@@ -1,5 +1,6 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/syntactic_entity.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
@@ -36,8 +37,11 @@ import '../ratchet.dart';
 /// - **正常离开的路径**：对位点的体做控制流分析（[_ExitPaths]）——落到末尾、`return`、
 ///   跳到体外的 `break` / `continue`；`throw` / `rethrow` / 静态类型 `Never` 的表达式
 ///   终止路径；`if` / `switch` / `try` / 循环 / 标签按分支合流，体内循环自己的
-///   `break` / `continue` 不算离开。回调体同理（`return` 即把失败换成正常值）；拆下来
-///   的回调看不到体，只有返回 `Never` 才算不离开。
+///   `break` / `continue` 不算离开。表达式内部同样按求值路径判：条件表达式两支、
+///   `switch` 表达式各支、`&&` / `||` / `??` / `??=` 的右侧、集合 `if` / `for` 元素、
+///   `?.` / `?[` / `?..` 短路掉的部分都只是「可能求值」，只有每条求值路径都经过的边界
+///   调用才算这条路径记过错。回调体同理（`return` 即把失败换成正常值）；拆下来的回调
+///   看不到体，只有返回 `Never` 才算不离开。
 /// - **逐条目**：位点在 `for` / `while` / `do` / 集合 `for` 里，或在交给 `Iterable` /
 ///   `Stream` / `Map` 迭代方法（按解析出的接收者类型）及 `Future.forEach` /
 ///   `Future.doWhile` 的逐元素回调里；锁闭包、zone、局部函数只是把方法体换个地方写，
@@ -219,10 +223,12 @@ class _Collector extends RecursiveAstVisitor<void> {
         case BlockFunctionBody(:final Block block):
           return _blockExits(block);
         case ExpressionFunctionBody(:final Expression expression):
-          if (_isThrow(expression)) {
-            return (leaves: false, leavesUnnoted: false);
-          }
-          return (leaves: true, leavesUnnoted: !_callsBoundary(expression));
+          final bool? noted = _ExitPaths(
+            handler.body,
+            _isBoundary,
+          ).expression(expression, false);
+          if (noted == null) return (leaves: false, leavesUnnoted: false);
+          return (leaves: true, leavesUnnoted: !noted);
         default:
           return (leaves: true, leavesUnnoted: true);
       }
@@ -233,7 +239,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   _Exits _blockExits(Block body) {
-    final _ExitPaths paths = _ExitPaths(body, _callsBoundary);
+    final _ExitPaths paths = _ExitPaths(body, _isBoundary);
     final bool? end = paths.statement(body, false);
     if (end != null) paths.leave(end);
     return (leaves: paths.leaves, leavesUnnoted: paths.leavesUnnoted);
@@ -326,30 +332,28 @@ class _Collector extends RecursiveAstVisitor<void> {
     );
   }
 
-  bool _callsBoundary(AstNode body) {
-    final _BoundaryCalls finder = _BoundaryCalls(library);
-    body.accept(finder);
-    return finder.found;
+  /// [call] 是不是调本库的统一边界（解析出的顶层函数元素）。
+  bool _isBoundary(MethodInvocation call) {
+    final Element? element = call.methodName.element;
+    return element is TopLevelFunctionElement &&
+        element.name == SyncStageErrorBoundaryRule.boundaryFunction &&
+        library != null &&
+        element.library.uri == library!.uri;
   }
 }
 
-/// 表达式终止它所在的路径：`throw` / `rethrow` / 静态类型 `Never`。
-bool _isThrow(Expression e) =>
-    e is ThrowExpression ||
-    e is RethrowExpression ||
-    (e.staticType?.isBottom ?? false);
-
-/// 一段位点体（catch 体 / 回调块体）的控制流出口分析。
+/// 一段位点体（catch 体 / 回调体）的控制流出口分析。
 ///
-/// [statement] 返回语句末尾的状态：`null` = 末尾不可达；否则 = 到达末尾的**每一条**
-/// 路径上是否都已调过统一边界。正常离开整段体的路径（`return`、跳到体外的
-/// `break` / `continue`；末尾由调用方按落空记）经 [leave] 记下。体内跳转（循环 /
-/// `switch` / 标签自己的 `break` / `continue`）记在目标上，到目标语句处合流。
+/// [statement] / [expression] 返回求值之后的状态：`null` = 那之后不可达；否则 = 到达
+/// 那里的**每一条**路径上是否都已调过统一边界。正常离开整段体的路径（`return`、跳到
+/// 体外的 `break` / `continue`；末尾由调用方按落空记）经 [leave] 记下。体内跳转（循环 /
+/// `switch` / 标签自己的 `break` / `continue`）记在目标上，到目标语句处合流。表达式
+/// 内部的条件求值（见类注释）同样分支合流。
 class _ExitPaths {
-  _ExitPaths(this.root, this.callsBoundary);
+  _ExitPaths(this.root, this.isBoundary);
 
   final AstNode root;
-  final bool Function(AstNode) callsBoundary;
+  final bool Function(MethodInvocation) isBoundary;
 
   bool leaves = false;
   bool leavesUnnoted = false;
@@ -386,9 +390,6 @@ class _ExitPaths {
     }
   }
 
-  bool _with(bool noted, AstNode? node) =>
-      noted || (node != null && callsBoundary(node));
-
   bool? statements(Iterable<Statement> list, bool noted) {
     bool? state = noted;
     for (final Statement s in list) {
@@ -403,11 +404,10 @@ class _ExitPaths {
       case Block(:final NodeList<Statement> statements):
         return this.statements(statements, noted);
       case ExpressionStatement(:final Expression expression):
-        if (_isThrow(expression)) return null;
-        return _with(noted, expression);
+        return this.expression(expression, noted);
       case ReturnStatement(:final Expression? expression):
-        if (expression != null && _isThrow(expression)) return null;
-        leave(_with(noted, expression));
+        final bool? out = this.expression(expression, noted);
+        if (out != null) leave(out);
         return null;
       case BreakStatement():
         _jump(s.target, noted);
@@ -416,8 +416,15 @@ class _ExitPaths {
         _jump(s.target, noted);
         return null;
       case IfStatement():
-        final bool c = _with(noted, s.expression);
-        final bool? then = statement(s.thenStatement, c);
+        final bool? c = expression(s.expression, noted);
+        if (c == null) return null;
+        final bool? matched = expression(
+          s.caseClause?.guardedPattern.whenClause?.expression,
+          c,
+        );
+        final bool? then = matched == null
+            ? null
+            : statement(s.thenStatement, matched);
         final Statement? otherwise = s.elseStatement;
         return _merge(then, otherwise == null ? c : statement(otherwise, c));
       case TryStatement():
@@ -436,7 +443,8 @@ class _ExitPaths {
           _merge(_jumpsTo(s), _jumpsTo(statement)),
         );
       case SwitchStatement():
-        final bool c = _with(noted, s.expression);
+        final bool? c = expression(s.expression, noted);
+        if (c == null) return null;
         bool? out;
         bool hasDefault = false;
         for (final SwitchMember member in s.members) {
@@ -447,7 +455,8 @@ class _ExitPaths {
         out = _merge(out, _jumpsTo(s));
         return hasDefault ? out : _merge(out, c);
       case ForStatement(:final ForLoopParts forLoopParts):
-        final bool c = _with(noted, forLoopParts);
+        final bool? c = _loopEntry(forLoopParts, noted);
+        if (c == null) return null;
         final bool infinite = switch (forLoopParts) {
           ForParts(:final Expression? condition) =>
             condition == null || _isTrue(condition),
@@ -456,46 +465,162 @@ class _ExitPaths {
         statement(s.body, c);
         return _merge(infinite ? null : c, _jumpsTo(s));
       case WhileStatement(:final Expression condition):
-        final bool c = _with(noted, condition);
+        final bool? c = expression(condition, noted);
+        if (c == null) return null;
         statement(s.body, c);
         return _merge(_isTrue(condition) ? null : c, _jumpsTo(s));
       case DoStatement():
         final bool? body = statement(s.body, noted);
         final bool? afterCondition = body == null
             ? null
-            : _with(body, s.condition);
+            : expression(s.condition, body);
         return _merge(
           _isTrue(s.condition) ? null : afterCondition,
           _jumpsTo(s),
         );
+      case AssertStatement():
+        // 断言在发布构建里不求值。
+        return noted;
       default:
-        return _with(noted, s);
+        return expression(s, noted);
     }
+  }
+
+  /// 进循环体前必经的求值：`for` 的初始化与条件、`for-in` 的迭代对象（更新子句在
+  /// 体之后、可能一次都不跑，不算）。
+  bool? _loopEntry(ForLoopParts parts, bool noted) => switch (parts) {
+    ForPartsWithDeclarations(
+      :final VariableDeclarationList variables,
+      :final Expression? condition,
+    ) =>
+      expression(condition, expression(variables, noted)),
+    ForPartsWithExpression(
+      :final Expression? initialization,
+      :final Expression? condition,
+    ) =>
+      expression(condition, expression(initialization, noted)),
+    ForPartsWithPattern(
+      :final PatternVariableDeclaration variables,
+      :final Expression? condition,
+    ) =>
+      expression(condition, expression(variables, noted)),
+    ForEachParts(:final Expression iterable) => expression(iterable, noted),
+  };
+
+  /// 求值 [node]（表达式，或语句 / 声明里只含表达式的部分）之后的状态：`null` = 每条
+  /// 求值路径都终止（`throw` / `rethrow` / `Never`）；否则 = 每条正常完成的求值路径上
+  /// 是否都已调过统一边界。只可能求值的部分（条件两支、短路右侧、`?.` 之后……）与
+  /// 没求值的路径合流；闭包体不求值。
+  bool? expression(AstNode? node, bool? noted) {
+    if (node == null || noted == null) return noted;
+    switch (node) {
+      case FunctionExpression():
+        return noted;
+      case ConditionalExpression():
+        final bool? c = expression(node.condition, noted);
+        if (c == null) return null;
+        return _merge(
+          expression(node.thenExpression, c),
+          expression(node.elseExpression, c),
+        );
+      case BinaryExpression(:final Token operator)
+          when operator.type == TokenType.AMPERSAND_AMPERSAND ||
+              operator.type == TokenType.BAR_BAR ||
+              operator.type == TokenType.QUESTION_QUESTION:
+        final bool? left = expression(node.leftOperand, noted);
+        if (left == null) return null;
+        return _merge(left, expression(node.rightOperand, left));
+      case AssignmentExpression(:final Token operator)
+          when operator.type == TokenType.QUESTION_QUESTION_EQ:
+        final bool? left = expression(node.leftHandSide, noted);
+        if (left == null) return null;
+        return _merge(left, expression(node.rightHandSide, left));
+      case SwitchExpression():
+        final bool? c = expression(node.expression, noted);
+        if (c == null) return null;
+        bool? out;
+        for (final SwitchExpressionCase arm in node.cases) {
+          final bool? matched = expression(
+            arm.guardedPattern.whenClause?.expression,
+            c,
+          );
+          out = _merge(out, expression(arm.expression, matched));
+        }
+        return out;
+      case IfElement():
+        final bool? c = expression(node.expression, noted);
+        if (c == null) return null;
+        final bool? matched = expression(
+          node.caseClause?.guardedPattern.whenClause?.expression,
+          c,
+        );
+        final CollectionElement? otherwise = node.elseElement;
+        return _merge(
+          expression(node.thenElement, matched),
+          otherwise == null ? c : expression(otherwise, c),
+        );
+      case ForElement():
+        final bool? c = _loopEntry(node.forLoopParts, noted);
+        if (c == null) return null;
+        expression(node.body, c);
+        return c;
+      case CascadeExpression():
+        final bool? target = expression(node.target, noted);
+        if (target == null) return null;
+        final bool? out = _children(node, noted);
+        return node.isNullAware ? _merge(target, out) : out;
+      case MethodInvocation():
+        final bool? done = _children(node, noted);
+        final bool? out = done == null || _isBottom(node)
+            ? null
+            : done || isBoundary(node);
+        return _nullShorting(node) ? _merge(noted, out) : out;
+      case PropertyAccess() || IndexExpression():
+        final bool? out = _children(node, noted);
+        return _nullShorting(node as Expression) ? _merge(noted, out) : out;
+      default:
+        final bool? out = _children(node, noted);
+        return out == null || _isBottom(node) ? null : out;
+    }
+  }
+
+  /// 按源码顺序依次求值 [node] 的子节点。
+  bool? _children(AstNode node, bool noted) {
+    bool? state = noted;
+    for (final SyntacticEntity child in node.childEntities) {
+      if (child is! AstNode) continue;
+      state = expression(child, state);
+      if (state == null) return null;
+    }
+    return state;
+  }
+
+  /// `throw` / `rethrow` / 静态类型 `Never`：求值到这里路径就终止。
+  static bool _isBottom(AstNode node) =>
+      node is ThrowExpression ||
+      node is RethrowExpression ||
+      (node is Expression && (node.staticType?.isBottom ?? false));
+
+  /// [node] 是不是可能被 `?.` / `?[` 短路掉（它自己或同一条成员链上更早的一环是
+  /// null-aware）。
+  static bool _nullShorting(Expression node) {
+    for (Expression? n = node; n != null;) {
+      switch (n) {
+        case MethodInvocation(:final Expression? target):
+          if (n.isNullAware) return true;
+          n = target;
+        case PropertyAccess(:final Expression? target):
+          if (n.isNullAware) return true;
+          n = target;
+        case IndexExpression(:final Expression? target):
+          if (n.isNullAware) return true;
+          n = target;
+        default:
+          return false;
+      }
+    }
+    return false;
   }
 
   static bool _isTrue(Expression e) => e is BooleanLiteral && e.value;
-}
-
-class _BoundaryCalls extends RecursiveAstVisitor<void> {
-  _BoundaryCalls(this.library);
-
-  final LibraryElement? library;
-  bool found = false;
-
-  @override
-  void visitFunctionExpression(FunctionExpression node) {
-    // 闭包里的调用不算这个 catch 走了边界（闭包可能根本不被调用）。
-  }
-
-  @override
-  void visitMethodInvocation(MethodInvocation node) {
-    final Element? element = node.methodName.element;
-    if (element is TopLevelFunctionElement &&
-        element.name == SyncStageErrorBoundaryRule.boundaryFunction &&
-        library != null &&
-        element.library.uri == library!.uri) {
-      found = true;
-    }
-    super.visitMethodInvocation(node);
-  }
 }

@@ -581,6 +581,126 @@ extension Stages on SyncOrchestrator {
 ''');
           await t.assertNoDiagnosticsInFile(path);
         },
+    // wave1f 复审变异：表达式内部的条件分支同样按求值路径判——条件表达式只有一支经
+    // 边界；自拟同类：switch 表达式一支吞掉、`??` 右侧（左侧非空就不求值）、表达式体
+    // 回调里的条件表达式。（边界返回 void，`&&` / `||` 的右侧放不进它。）
+    'perItem_expressionBranchSwallows_reported':
+        (SyncStageErrorBoundaryTest t) async {
+          const String src =
+              '''
+$_prelude
+Object? _seen(Object e) => null;
+
+extension Stages on SyncOrchestrator {
+  Future<void> a(List<String> items) async {
+    for (final String item in items) {
+      try {
+        await work();
+      } catch (e) {
+        e is FormatException ? _swallow(e) : _noteDimensionError(report, item, e);
+      }
+    }
+  }
+
+  Future<void> b(List<String> items) async {
+    for (final String item in items) {
+      try {
+        await work();
+      } catch (e) {
+        (switch (e) {
+          FormatException() => _swallow(e),
+          _ => _noteDimensionError(report, item, e),
+        });
+      }
+    }
+  }
+
+  Future<void> c(List<String> items) async {
+    for (final String item in items) {
+      try {
+        await work();
+      } catch (e) {
+        _seen(e) ?? _noteDimensionError(report, item, e);
+      }
+    }
+  }
+
+  Future<void> d(List<String> items) async {
+    for (final String item in items) {
+      await work().then<void>(
+        (_) {},
+        onError: (Object e) =>
+            e is Abort ? _swallow(e) : _noteDimensionError(report, item, e),
+      );
+    }
+  }
+}
+''';
+          final String path = t.writePackageFile(_lib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              'catch (e) {\n        e is FormatException ? _swallow(e) : _noteDimensionError(report, item, e);\n      }',
+            ),
+            t.lintAt(
+              src,
+              'catch (e) {\n        (switch (e) {\n          FormatException() => _swallow(e),\n          _ => _noteDimensionError(report, item, e),\n        });\n      }',
+            ),
+            t.lintAt(
+              src,
+              'catch (e) {\n        _seen(e) ?? _noteDimensionError(report, item, e);\n      }',
+            ),
+            t.lintAt(
+              src,
+              '(Object e) =>\n            e is Abort ? _swallow(e) : _noteDimensionError(report, item, e)',
+            ),
+          ]);
+        },
+    // 反向：每条求值路径都经边界或终止就不拦——条件表达式一支抛、一支经边界；边界在
+    // 条件里（两支之前必经）；switch 表达式各支都经边界或抛。
+    'perItem_expressionAllPathsNoted_clean':
+        (SyncStageErrorBoundaryTest t) async {
+          final String path = t.writePackageFile(_lib, '''
+$_prelude
+bool _after(void _) => true;
+
+extension Stages on SyncOrchestrator {
+  Future<void> a(List<String> items) async {
+    for (final String item in items) {
+      try {
+        await work();
+      } catch (e) {
+        e is Abort ? throw Abort(e) : _noteDimensionError(report, item, e);
+      }
+    }
+  }
+
+  Future<void> b(List<String> items) async {
+    for (final String item in items) {
+      try {
+        await work();
+      } catch (e) {
+        _after(_noteDimensionError(report, item, e)) ? _swallow(e) : _swallow(e);
+      }
+    }
+  }
+
+  Future<void> c(List<String> items) async {
+    for (final String item in items) {
+      try {
+        await work();
+      } catch (e) {
+        (switch (e) {
+          Abort() => _fail(e),
+          _ => _noteDimensionError(report, item, e),
+        });
+      }
+    }
+  }
+}
+''');
+          await t.assertNoDiagnosticsInFile(path);
+        },
     // ── 错误回调按形参元素认（wave1e 复审变异 2）──
     // StreamSubscription.onError（形参 handleError: Function?）、Future.ignore（直接吞）、
     // timeout 的 onTimeout（把超时换成正常值）。
