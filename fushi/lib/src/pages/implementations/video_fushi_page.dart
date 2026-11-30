@@ -7928,8 +7928,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// Start fresh at the explicit continue action; review playback never feeds
   /// the watch coverage ledger, completion callbacks, or study clock.
   void _ensureWatchTracker(VideoPlayerController controller, String title) {
-    _syncVideoPresence(controller, title);
     if (_sourceReviewActive || _discLearningBlocked) return;
+    // 动态与观看统计同一个身份点；回看与原盘菜单在上一行就拒了（两者都不报动态：回看态
+    // 只会从开页起、到「继续观看」止，进原盘菜单时 [_presence] 已随采集器一起清掉）。
+    _syncVideoPresence(controller, title);
     // 每次 load 按当前身份建 / 复用观看统计采集器（换片复用同一 controller 实例）。
     // BUG-2587 之前门是「[_bookRow] 非空 = 书架书」：媒体服务器（Jellyfin / Emby）与
     // 互联远端播放没有 VideoBooks 行，观看时长 / 字幕字数一秒不进学习统计——本机播的

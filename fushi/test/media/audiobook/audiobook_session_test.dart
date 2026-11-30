@@ -846,9 +846,7 @@ void main() {
     test('字幕书按 srt_books uid 判隐私；停会话清空、释放会话关槽', () async {
       final PresenceHub h = hub();
       // 先登记、后执行：teardown 逆序跑，这条在会话 dispose 之后才断言。
-      addTearDown(
-        () => expect(h.debugSlotCount, 0, reason: '释放会话要关掉动态槽位'),
-      );
+      addTearDown(() => expect(h.debugSlotCount, 0, reason: '释放会话要关掉动态槽位'));
       final AudiobookSession session = await startedSession(
         'srt-uid',
         presenceHub: h,
