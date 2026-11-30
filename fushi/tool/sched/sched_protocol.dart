@@ -72,7 +72,13 @@ const int kSchedProtocol = 1;
 /// is taken against what older tools hold at that moment; remote nodes are
 /// closed (every lock, held or being taken, let go) on reload and exit, and
 /// a kill that comes before a batch's process starts is kept.
-const int kSchedGeneration = 7;
+///
+/// 8: the process a local grant goes to holds its grant file
+/// (`granted.hold` / `runLocal.hold`, SchedGrantHold): a daemon that dies
+/// leaves its running grants visible to the next one as held, which counts
+/// them against slots and budget until their holders let go; grant files
+/// are scanned with the transition layer off too.
+const int kSchedGeneration = 8;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
@@ -132,11 +138,11 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'welcome': <String>['proto', 'generation', 'pid', 'session', 'hash'],
   'refuse': <String>['why', 'proto', 'generation'],
   'queued': <String>['id', 'ahead', 'etaMs', 'why'],
-  'granted': <String>['id', 'slot', 'waitedMs', 'env'],
+  'granted': <String>['id', 'slot', 'waitedMs', 'env', 'hold'],
   'hopeless': <String>['id', 'etaMs', 'waitedMs'],
   'superseded': <String>['id'],
   'failed': <String>['id', 'why', 'retiring'],
-  'runLocal': <String>['id', 'task', 'units', 'slot', 'env'],
+  'runLocal': <String>['id', 'task', 'units', 'slot', 'env', 'hold'],
   'cancelLocal': <String>['id', 'task'],
   'remoteStarted': <String>['id', 'task', 'node', 'slot', 'units'],
   'remoteLine': <String>['id', 'task', 'line'],

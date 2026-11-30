@@ -745,6 +745,7 @@ class _DaemonClient implements SchedClient {
             m['slot'] as int?,
             schedMs(m['waitedMs']) ?? Duration.zero,
             schedStringMap(m['env']),
+            SchedGrantHold.take(m['hold'] as String?),
           ),
         );
       case 'hopeless':
@@ -768,11 +769,22 @@ class _DaemonClient implements SchedClient {
 }
 
 class _DaemonLease implements SchedLease {
-  _DaemonLease(this._client, this._id, this.slot, this.waited, this._env);
+  _DaemonLease(
+    this._client,
+    this._id,
+    this.slot,
+    this.waited,
+    this._env,
+    this._hold,
+  );
 
   final _DaemonClient _client;
   final String _id;
   final Map<String, String> _env;
+
+  /// This process holds the grant while the work runs, so a daemon that
+  /// dies meanwhile leaves it visible to the next one.
+  final SchedGrantHold? _hold;
   bool _released = false;
 
   @override
@@ -788,6 +800,7 @@ class _DaemonLease implements SchedLease {
   Future<void> release({int? exitCode, int? peakMb, Duration? ran}) async {
     if (_released) return;
     _released = true;
+    _hold?.release();
     _client._send(
       schedMessage('release', <String, Object?>{
         'id': _id,
@@ -832,6 +845,10 @@ class _DaemonJob implements SchedJobHandle {
   final Queue<int> _doneSeqs = Queue<int>();
   int _moreSent = 0;
   bool _finished = false;
+
+  /// The grants of local tasks still running here, held until their
+  /// [localDone] (SchedGrantHold).
+  final Map<String, SchedGrantHold> _holds = <String, SchedGrantHold>{};
   bool _endedAdded = false;
 
   @override
@@ -855,6 +872,8 @@ class _DaemonJob implements SchedJobHandle {
           ),
         );
       case 'runLocal':
+        final SchedGrantHold? hold = SchedGrantHold.take(m['hold'] as String?);
+        if (hold != null) _holds[task] = hold;
         _event(
           SchedRunLocal(
             task: task,
@@ -924,6 +943,7 @@ class _DaemonJob implements SchedJobHandle {
 
   @override
   void localDone(String task, {int? exitCode, Duration? ran, int? peakMb}) {
+    _holds.remove(task)?.release();
     _client._send(
       schedMessage('localDone', <String, Object?>{
         'id': id,

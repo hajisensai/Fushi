@@ -134,6 +134,77 @@ RandomAccessFile? schedTryLock(File f) {
   }
 }
 
+/// Lock files held in this process (lower-cased path -> owner): a daemon's
+/// slot files and daemon.lock, a client's grant files ([SchedGrantHold]).
+/// POSIX record locks do not conflict within one process, so a daemon must
+/// not take or probe a file another owner in its process holds (tests run
+/// daemons and clients in one process).
+final Map<String, Object> schedProcessLocks = <String, Object>{};
+
+/// The [schedProcessLocks] key of [f].
+String schedLockKey(File f) =>
+    f.absolute.path.replaceAll(r'\', '/').toLowerCase();
+
+/// File names of local grants in the heavy directory:
+/// `grant-<daemon tag>-<task>.lock` with a `.json` beside it in the
+/// slot-N.json format plus `slot`.
+const String kSchedGrantFilePrefix = 'grant-';
+
+/// The lock the process a local grant was given to holds for as long as
+/// the grant's work runs (2026-11-30: the daemon held it, so a daemon that
+/// died left its grants running unseen and the next one booked their
+/// capacity again). The daemon writes the `.json` and names the file in
+/// `granted.hold` / `runLocal.hold`; any daemon counts a grant file locked
+/// by someone else as held, and deletes one nobody holds.
+class SchedGrantHold {
+  SchedGrantHold._(this._file, this._raf);
+
+  final File _file;
+  RandomAccessFile? _raf;
+
+  /// Locks [path]; null when there is none (an older daemon) or it cannot
+  /// be locked (then the daemon that granted it still counts it).
+  static SchedGrantHold? take(String? path) {
+    if (path == null || path.isEmpty) return null;
+    final File f = File(path);
+    final RandomAccessFile? raf;
+    try {
+      raf = schedTryLock(f);
+    } on FileSystemException {
+      return null;
+    }
+    if (raf == null) return null;
+    final SchedGrantHold h = SchedGrantHold._(f, raf);
+    schedProcessLocks[schedLockKey(f)] = h;
+    return h;
+  }
+
+  /// Lets go and deletes the grant's files; idempotent. Called before the
+  /// daemon is told the work is over.
+  void release() {
+    final RandomAccessFile? raf = _raf;
+    if (raf == null) return;
+    _raf = null;
+    schedProcessLocks.remove(schedLockKey(_file));
+    try {
+      raf.closeSync();
+    } on FileSystemException {
+      // The OS drops it with the handle anyway.
+    }
+    for (final File f in <File>[_file, schedGrantJson(_file)]) {
+      try {
+        f.deleteSync();
+      } on FileSystemException {
+        // Gone already, or a scan has it open: the next scan deletes it.
+      }
+    }
+  }
+}
+
+/// The `.json` beside grant lock file [lock].
+File schedGrantJson(File lock) =>
+    File('${lock.path.substring(0, lock.path.length - '.lock'.length)}.json');
+
 /// The `fushi/tool` directory holding sched.dart: [hint] when given, else
 /// found from the running script, else from the current directory upwards
 /// (as `tool/` or `fushi/tool/`). Null when none is found.

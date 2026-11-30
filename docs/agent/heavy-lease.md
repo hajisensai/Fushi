@@ -104,6 +104,12 @@
 - `.codex-test/dist/<runId>/run.log` 与 `batches.jsonl`：每个作业打印的每一行，及每个批次（本机或远端）的节点、单元、起止、退出码、结果；另有 `summary.md`、`batch-<id>.<节点>.jsonl|.stderr.log`、`timings.<节点>.json`。
 - `<状态目录>/history.jsonl`：每次 heavy 运行一行（类型、地点、排队、运行、退出码、记账、`staticMb`、峰值、`cwd`；`pre_push_check` / `flutter_test_failures` 的行带 `via`），超过 4 MB 丢较旧一半；实测记账与 `--replay` 读它。带 `via` 的行不算实测记账样本；`via=dist-local` 只在 2026-11-30 以前的行里。
 
+## 7b. 本机授权由干活的进程持有（代数 8）
+
+- **原因**：2026-11-30 守护进程崩溃后，它发出的本机授权还在跑，下一个守护进程看不见，又把同一份槽与内存发了出去。
+- **做法**：守护进程给出本机授权（租约 `granted`、作业 `runLocal`）时在 `<heavy>/` 写 `grant-<守护进程标记>-<任务>.json`（slot-N.json 格式加 `slot`），并在消息的 `hold` 里给出同名 `.lock`；拿到授权的客户端进程（heavy.dart / dist_test.dart）自己锁住它（`sched_launch.dart` `SchedGrantHold`），租约 `release`、作业 `localDone` 之前先放锁、删文件。任何守护进程（`compat` 关着也一样）扫到被别人锁着的 grant 文件就记为 foreign，占它的槽并按登记的记账计入预算；没人锁着的就是持有者已放手或已死，直接删。自己的在跑任务的 grant 文件不算 foreign。退休交接时同一槽既有旧守护进程的 slot 文件又有客户端的 grant 文件，按槽只算一次。
+- **没做的**：不让客户端向新守护进程「重新登记」授权——占用的真相是持有者手里的锁，新守护进程看锁即可，另立一份登记会和锁不一致；代价是孤儿授权在新守护进程的 `--status` 里显示为 foreign、它的 `release` 记录随旧守护进程一起丢失（heavy 自己的 `history.jsonl` 照记）。还没 rebase 的旧 heavy.dart 不认 grant 文件，旧守护进程死后它可能拿到孤儿授权的槽号，这属 §8 过渡期的已知缺口。
+
 ## 8. 过渡兼容层（待删）
 
 - **原因**：没 rebase 的 worktree 仍跑旧 `heavy.dart`，它靠 `<heavy>/slot-N.lock` 文件锁与 `slot-N.json` 记账准入。

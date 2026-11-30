@@ -172,6 +172,94 @@ void main() {
     return out;
   }
 
+  /// The grant lock files in the heavy directory.
+  List<File> grantFiles() => tmp.listSync().whereType<File>().where((File f) {
+    final String name = f.uri.pathSegments.last;
+    return name.startsWith(kSchedGrantFilePrefix) && name.endsWith('.lock');
+  }).toList();
+
+  group('grants held by their work (2026-11-30: a daemon that died left its '
+      'grants running unseen and the next one granted them again)', () {
+    test('a lease its holder still runs counts on the next daemon, compat '
+        'off too, until it is released', () async {
+      final SchedDaemon d1 = await startDaemon(
+        slots: 2,
+        budgetMb: 10000,
+        place: schedPlace,
+      );
+      final SchedClient c1 = await connect();
+      final SchedLease orphan = await c1.lease(
+        leaseReq('orphan', bookMb: 6000),
+      );
+      expect(grantFiles(), hasLength(1));
+      expect(
+        schedProcessLocks[schedLockKey(grantFiles().single)],
+        isA<SchedGrantHold>(),
+        reason: 'the holder, not the daemon, holds it',
+      );
+      await d1.stop();
+      daemons.remove(d1);
+      final SchedDaemon d2 = await startDaemon(
+        slots: 2,
+        budgetMb: 10000,
+        place: schedPlace,
+        compat: false,
+      );
+      await _until(() => d2.debugWorld().nodes.first.foreignSlots == 1);
+      expect(d2.debugWorld().nodes.first.foreignBookedMb, 6000);
+      final SchedClient c2 = await connect();
+      final Future<SchedLease> next = c2.lease(leaseReq('next', bookMb: 6000));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(
+        d2.debugWorld().running,
+        isEmpty,
+        reason: '6000 + 6000 > 10000 while the orphan still runs',
+      );
+      await orphan.release();
+      final SchedLease got = await next.timeout(const Duration(seconds: 20));
+      expect(d2.debugWorld().nodes.first.foreignSlots, 0);
+      expect(grantFiles(), hasLength(1), reason: "only next's own grant");
+      await got.release();
+      await _until(() => grantFiles().isEmpty);
+    });
+
+    test('a grant file nobody holds is deleted, not counted', () async {
+      File('${tmp.path}/grant-1x0badf00d-t9.lock').writeAsStringSync('');
+      File('${tmp.path}/grant-1x0badf00d-t9.json').writeAsStringSync(
+        '{"pid":1,"startedAt":1,"label":"dead","cwd":"","capMb":9000,'
+        '"slot":0}',
+      );
+      final SchedDaemon d = await startDaemon(slots: 2, budgetMb: 10000);
+      await _until(() => grantFiles().isEmpty);
+      expect(
+        File('${tmp.path}/grant-1x0badf00d-t9.json').existsSync(),
+        isFalse,
+      );
+      expect(d.debugWorld().nodes.first.foreignBookedMb, 0);
+    });
+
+    test("a job's local task holds its grant until its localDone", () async {
+      final SchedDaemon d = await startDaemon();
+      final SchedClient c = await connect();
+      final SchedJobHandle h = c.submit(jobReq(1, remote: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+      final SchedRunLocal run = ev.whereType<SchedRunLocal>().single;
+      expect(grantFiles(), hasLength(1));
+      expect(
+        schedProcessLocks[schedLockKey(grantFiles().single)],
+        isA<SchedGrantHold>(),
+      );
+      expect(
+        d.debugWorld().nodes.first.foreignSlots,
+        0,
+        reason: "the daemon's own task is not foreign",
+      );
+      h.localDone(run.task, exitCode: 0);
+      await _until(() => grantFiles().isEmpty);
+    });
+  });
+
   group('local leases', () {
     test('granted, queued behind, handed on at release', () async {
       final SchedDaemon d = await startDaemon();

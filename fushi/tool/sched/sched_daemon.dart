@@ -42,7 +42,9 @@
 // else as foreign: they take regular slots (SchedNode.foreignSlots) and
 // their recorded booking (or kUnknownHolderCapMb) counts against the budget
 // (SchedNode.foreignBookedMb). A retiring daemon's slots are foreign to its
-// successor the same way. Removal: drop [_takeLocalSlot]'s file lock,
+// successor the same way. (Grant files, `grant-*.lock`, are not part of
+// this layer: the process a local grant went to holds one, and they are
+// scanned with compat off too; heavy-lease.md section 7b.) Removal: drop [_takeLocalSlot]'s file lock,
 // [_scanForeign] and the `compat` option, and the foreign fields stay zero.
 
 import 'dart:async';
@@ -138,13 +140,6 @@ class SchedDaemonLocked implements Exception {
   @override
   String toString() => 'sched: another scheduler holds $path';
 }
-
-/// Lock files held by daemons in this process (lower-cased path -> owner).
-/// POSIX record locks do not conflict within one process, so two daemons in
-/// one process (tests) must not take or probe each other's files.
-final Map<String, Object> _processLocks = <String, Object>{};
-
-String _lockKey(File f) => f.absolute.path.replaceAll(r'\', '/').toLowerCase();
 
 class _Session {
   _Session(this.id, this.wire, this.pid, this.purpose);
@@ -534,12 +529,14 @@ class SchedDaemon {
   Future<void> start() async {
     stateDir.createSync(recursive: true);
     final File lockFile = File('${stateDir.path}/daemon.lock');
-    final String key = _lockKey(lockFile);
-    if (_processLocks.containsKey(key)) throw SchedDaemonLocked(lockFile.path);
+    final String key = schedLockKey(lockFile);
+    if (schedProcessLocks.containsKey(key)) {
+      throw SchedDaemonLocked(lockFile.path);
+    }
     final RandomAccessFile? lock = schedTryLock(lockFile);
     if (lock == null) throw SchedDaemonLocked(lockFile.path);
     _daemonLock = lock;
-    _processLocks[key] = this;
+    schedProcessLocks[key] = this;
     try {
       lock.truncateSync(0);
       lock.writeStringSync('$pid\n');
@@ -1132,8 +1129,8 @@ class SchedDaemon {
       final RandomAccessFile? lock = t.slotLock;
       if (lock != null) {
         _heldSlots.remove(t.slot);
-        _processLocks.remove(
-          _lockKey(File('${heavyDir.path}/slot-${t.slot}.lock')),
+        schedProcessLocks.remove(
+          schedLockKey(File('${heavyDir.path}/slot-${t.slot}.lock')),
         );
         try {
           lock.closeSync();
@@ -1588,6 +1585,7 @@ class SchedDaemon {
           'slot': slot,
           'waitedMs': (now - j.requestedUs) ~/ 1000,
           'env': childEnv,
+          'hold': _writeGrant(t, j),
         });
       } else {
         _send(j, 'runLocal', <String, Object?>{
@@ -1595,6 +1593,7 @@ class SchedDaemon {
           'units': units,
           'slot': slot,
           'env': childEnv,
+          'hold': _writeGrant(t, j),
         });
       }
     } else {
@@ -1604,35 +1603,34 @@ class SchedDaemon {
   }
 
   /// The local slot for [p]: its slot when free, else another free one of
-  /// the same lane; with the transition layer, the one whose slot-N.lock
-  /// this daemon could take (under admission.lock, like the old tool) with
-  /// slot-N.json written in the old format. Null when every file of the
-  /// lane is taken.
+  /// the same lane, taken under admission.lock against what others hold at
+  /// that moment; with the transition layer, the one whose slot-N.lock this
+  /// daemon could take (like the old tool) with slot-N.json written in the
+  /// old format. Null when every slot of the lane is taken or the budget no
+  /// longer fits.
   (int, RandomAccessFile?)? _takeLocalSlot(SchedPlacement p, _Job j) {
-    if (!compat) {
-      final List<int> free = _freeLocalSlots(p);
-      return free.isEmpty ? null : (free.first, null);
-    }
     return _underAdmission(() {
-      // What older tools hold now, not up to kSchedForeignScanEvery ago:
-      // one may have taken a slot since the policy looked, and the slot
-      // and the budget are checked again against that (2026-11-30: a
-      // stale view let both admit past the budget).
+      // What others hold now, not up to kSchedForeignScanEvery ago: one may
+      // have taken a slot since the policy looked, and the slot and the
+      // budget are checked again against that (2026-11-30: a stale view
+      // let both admit past the budget).
       _setForeign(_readForeign());
       if (!_fitsBudget(p)) {
         _log(
-          'local budget no longer fits $p (older tools took memory since '
-          'the last look); not starting it',
+          'local budget no longer fits $p (others took memory since the '
+          'last look); not starting it',
         );
         return null;
       }
-      for (final int i in _freeLocalSlots(p)) {
+      final List<int> free = _freeLocalSlots(p);
+      if (!compat) return free.isEmpty ? null : (free.first, null);
+      for (final int i in free) {
         final File f = File('${heavyDir.path}/slot-$i.lock');
-        final String key = _lockKey(f);
-        if (_processLocks.containsKey(key)) continue;
+        final String key = schedLockKey(f);
+        if (schedProcessLocks.containsKey(key)) continue;
         final RandomAccessFile? lock = schedTryLock(f);
         if (lock == null) continue;
-        _processLocks[key] = this;
+        schedProcessLocks[key] = this;
         _heldSlots[i] = lock;
         try {
           File('${heavyDir.path}/slot-$i.json').writeAsStringSync(
@@ -1644,13 +1642,7 @@ class SchedDaemon {
                 label: 'sched: ${j.label}',
                 cwd: j.cwd,
                 capMb: p.memMb,
-                kind: switch (j.kind) {
-                  SchedJobKind.analyze => HeavyKind.analyze.name,
-                  SchedJobKind.build => HeavyKind.build.name,
-                  SchedJobKind.other => HeavyKind.other.name,
-                  SchedJobKind.test ||
-                  SchedJobKind.itest => HeavyKind.test.name,
-                },
+                kind: _holderKind(j.kind),
               ).toJson(),
             ),
           );
@@ -1661,6 +1653,45 @@ class SchedDaemon {
       }
       return null;
     });
+  }
+
+  static String _holderKind(SchedJobKind kind) => switch (kind) {
+    SchedJobKind.analyze => HeavyKind.analyze.name,
+    SchedJobKind.build => HeavyKind.build.name,
+    SchedJobKind.other => HeavyKind.other.name,
+    SchedJobKind.test || SchedJobKind.itest => HeavyKind.test.name,
+  };
+
+  /// This daemon's grant files: `grant-<pid>x<token>-<task>.lock`.
+  late final String _grantTag =
+      '$kSchedGrantFilePrefix${pid}x${token.substring(0, 8)}-';
+
+  /// Writes local task [t]'s grant record and returns the lock file its
+  /// holder takes ([SchedGrantHold]); null when it cannot be written (the
+  /// grant then has no record beyond this daemon, as before generation 8).
+  String? _writeGrant(_Task t, _Job j) {
+    final File lock = File('${heavyDir.path}/$_grantTag${t.id}.lock').absolute;
+    try {
+      heavyDir.createSync(recursive: true);
+      schedGrantJson(lock).writeAsStringSync(
+        jsonEncode(<String, Object>{
+          ...SchedSlotHolder(
+            slot: t.slot,
+            pid: j.session.pid,
+            startedAtMs: DateTime.now().millisecondsSinceEpoch,
+            label: 'sched: ${j.label}',
+            cwd: j.cwd,
+            capMb: t.memMb,
+            kind: _holderKind(j.kind),
+          ).toJson(),
+          'slot': t.slot,
+        }),
+      );
+    } on FileSystemException catch (e) {
+      _log('grant record ${lock.path}: $e');
+      return null;
+    }
+    return lock.path;
   }
 
   /// The slots of [p]'s lane (its own first) neither this daemon's tasks
@@ -1715,10 +1746,11 @@ class SchedDaemon {
     }
   }
 
-  /// Transition layer: the slot files locked by anyone but this daemon,
-  /// read again now.
+  /// What others hold on this machine, read again now: grant files held
+  /// by their work's process (a daemon before this one, a retiring one) and,
+  /// with the transition layer, slot files older tools hold.
   void _scanForeign() {
-    if (!compat || _stopped) return;
+    if (_stopped) return;
     _setForeign(_underAdmission(_readForeign));
   }
 
@@ -1735,52 +1767,40 @@ class SchedDaemon {
     }
   }
 
-  /// The slot files locked by anyone but this daemon; the caller holds
-  /// admission.lock ([_underAdmission]).
+  /// What anyone but this daemon holds here, one entry per slot (a
+  /// retiring daemon's grant shows as its slot file and its holder's grant
+  /// file); the caller holds admission.lock ([_underAdmission]).
   List<_Foreign> _readForeign() {
-    final RegExp name = RegExp(r'^slot-(\d+)\.lock$');
-    {
-      final List<_Foreign> out = <_Foreign>[];
-      final List<FileSystemEntity> entries;
-      try {
-        entries = heavyDir.listSync(followLinks: false);
-      } on FileSystemException {
-        return out;
+    final RegExp slotFile = RegExp(r'^slot-(\d+)\.lock$');
+    final Map<int, _Foreign> bySlot = <int, _Foreign>{};
+    final List<_Foreign> unslotted = <_Foreign>[];
+    void add(_Foreign f) {
+      if (f.slot < 0) {
+        unslotted.add(f);
+        return;
       }
-      for (final FileSystemEntity e in entries) {
-        final RegExpMatch? m = name.firstMatch(
-          e.path.replaceAll(r'\', '/').split('/').last,
-        );
-        if (m == null) continue;
+      final _Foreign? had = bySlot[f.slot];
+      if (had == null || had.mb < f.mb) bySlot[f.slot] = f;
+    }
+
+    final List<FileSystemEntity> entries;
+    try {
+      entries = heavyDir.listSync(followLinks: false);
+    } on FileSystemException {
+      return const <_Foreign>[];
+    }
+    for (final FileSystemEntity e in entries) {
+      final String name = e.path.replaceAll(r'\', '/').split('/').last;
+      final File f = File(e.path);
+      final RegExpMatch? m = slotFile.firstMatch(name);
+      if (m != null) {
+        if (!compat || !_heldByAnother(f)) continue;
         final int slot = int.parse(m.group(1)!);
-        final File f = File(e.path);
-        final Object? owner = _processLocks[_lockKey(f)];
-        if (identical(owner, this)) continue;
-        if (owner == null) {
-          final RandomAccessFile? probe;
-          try {
-            probe = schedTryLock(f);
-          } on FileSystemException catch (err) {
-            _log('probe ${f.path}: $err');
-            continue;
-          }
-          if (probe != null) {
-            probe.closeSync();
-            continue;
-          }
-        }
-        SchedSlotHolder? h;
-        try {
-          h = SchedSlotHolder.fromJson(
-            slot,
-            jsonDecode(
-              File('${heavyDir.path}/slot-$slot.json').readAsStringSync(),
-            ),
-          );
-        } on Object {
-          h = null;
-        }
-        out.add(
+        final SchedSlotHolder? h = _readHolder(
+          File('${heavyDir.path}/slot-$slot.json'),
+          slot,
+        );
+        add(
           _Foreign(
             slot,
             h?.bookedMb ?? kUnknownHolderCapMb,
@@ -1788,8 +1808,67 @@ class SchedDaemon {
             h?.pid ?? 0,
           ),
         );
+        continue;
       }
-      return out;
+      if (!name.startsWith(kSchedGrantFilePrefix) || !name.endsWith('.lock')) {
+        continue;
+      }
+      if (name.startsWith(_grantTag) &&
+          _tasks.containsKey(
+            name.substring(_grantTag.length, name.length - '.lock'.length),
+          )) {
+        continue; // Counted as this daemon's own task.
+      }
+      if (!_heldByAnother(f)) {
+        // Its holder is gone (it let go, or died): nothing runs on it.
+        for (final File stale in <File>[f, schedGrantJson(f)]) {
+          try {
+            stale.deleteSync();
+          } on FileSystemException {
+            // Being taken or deleted by someone else right now.
+          }
+        }
+        continue;
+      }
+      final SchedSlotHolder? h = _readHolder(schedGrantJson(f), null);
+      add(
+        _Foreign(
+          h?.slot ?? -1,
+          h?.bookedMb ?? kUnknownHolderCapMb,
+          h?.label ?? '?',
+          h?.pid ?? 0,
+        ),
+      );
+    }
+    return <_Foreign>[...bySlot.values, ...unslotted];
+  }
+
+  /// Whether someone other than this daemon holds lock file [f] now.
+  bool _heldByAnother(File f) {
+    final Object? owner = schedProcessLocks[schedLockKey(f)];
+    if (identical(owner, this)) return false;
+    if (owner != null) return true;
+    final RandomAccessFile? probe;
+    try {
+      probe = schedTryLock(f);
+    } on FileSystemException catch (err) {
+      _log('probe ${f.path}: $err');
+      return false;
+    }
+    if (probe == null) return true;
+    probe.closeSync();
+    return false;
+  }
+
+  /// The holder record [json] keeps; [slot] when the file has none (slot-N
+  /// files are named by it). Null when unreadable.
+  static SchedSlotHolder? _readHolder(File json, int? slot) {
+    try {
+      final Object? data = jsonDecode(json.readAsStringSync());
+      final int? at = slot ?? (data is Map ? data['slot'] as int? : null);
+      return at == null ? null : SchedSlotHolder.fromJson(at, data);
+    } on Object {
+      return null;
     }
   }
 
@@ -2330,7 +2409,9 @@ class SchedDaemon {
     final RandomAccessFile? lock = _daemonLock;
     if (lock == null) return;
     _daemonLock = null;
-    _processLocks.remove(_lockKey(File('${stateDir.path}/daemon.lock')));
+    schedProcessLocks.remove(
+      schedLockKey(File('${stateDir.path}/daemon.lock')),
+    );
     try {
       lock.closeSync();
     } on FileSystemException catch (e) {
@@ -2372,8 +2453,8 @@ class SchedDaemon {
             .catchError((Object e) => _log('${n.name} close: $e')),
     ]);
     for (final MapEntry<int, RandomAccessFile> e in _heldSlots.entries) {
-      _processLocks.remove(
-        _lockKey(File('${heavyDir.path}/slot-${e.key}.lock')),
+      schedProcessLocks.remove(
+        schedLockKey(File('${heavyDir.path}/slot-${e.key}.lock')),
       );
       try {
         e.value.closeSync();
@@ -2421,8 +2502,8 @@ class SchedDaemon {
     );
     for (final _Foreign f in _foreign) {
       out.add(
-        '  foreign: slot ${f.slot} ${f.label} (pid ${f.pid}, ${f.mb} MB; an '
-        'older tool)',
+        '  foreign: slot ${f.slot} ${f.label} (pid ${f.pid}, ${f.mb} MB; '
+        'held outside this scheduler)',
       );
     }
     for (final _RemoteNode n in _remotes.values) {
