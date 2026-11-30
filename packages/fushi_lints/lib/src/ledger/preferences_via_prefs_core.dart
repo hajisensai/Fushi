@@ -14,8 +14,8 @@ abstract final class PreferencesViaPrefsCore {
   /// `preferences` / `db.managers.preferences`）。
   static const String table = 'table';
 
-  /// 字符串表达式求值后的整串 SQL 以 `preferences` 为表（`FROM` / `JOIN` / `INTO` /
-  /// `UPDATE` / `TABLE`，表名前可带 schema 限定）。
+  /// 交给 drift / sqlite3 执行原语的字符串，求值后的整串 SQL 以 `preferences` 为表
+  /// （`FROM` / `JOIN` / `INTO` / `UPDATE` / `TABLE`，表名前可带 schema 限定）。
   static const String sql = 'sql';
 
   /// 通用表遍历（`allTables` / `allSchemaEntities`）：不点名也能碰到 `preferences`。
@@ -31,9 +31,9 @@ abstract final class PreferencesViaPrefsCore {
   /// 工作……）有额度，理由里写明那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
   static const String readyCheck = 'ready-check';
 
-  /// 派生看不见执行的地方缺 `@throwsUntilLoaded`：「没就绪就抛」的成员覆盖的、不带标记
-  /// 也派生不出的成员（经接口类型的静态访问看不见实现），以及初始化式里的闭包会抛的顶层 /
-  /// 静态变量（provider 的创建函数在别处执行）。调用方接住它的 `try` 就认不出来。没有额度。
+  /// 创建函数派生出「没就绪就抛」的 riverpod provider 变量缺 `@throwsUntilLoaded`（创建
+  /// 函数由 `ref.watch` / `read` 在 riverpod 里执行，调用图看不到）：调用方接住它的 `try`
+  /// 就认不出来。没有额度。
   static const String unmarkedThrower = 'unmarked-thrower';
 
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /

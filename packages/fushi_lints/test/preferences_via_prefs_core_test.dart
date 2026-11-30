@@ -61,11 +61,15 @@ void f(FushiDatabase db, List<String> preferences) {
         },
     'sql_reported_perMatch': (PreferencesViaPrefsCoreTest t) async {
       const String src = '''
-void f(String k) {
+import 'package:drift/drift.dart';
+
+void f(DatabaseConnectionUser db, String k) {
   final String a = 'SELECT value FROM preferences WHERE key = ?';
   final String b = 'REPLACE INTO "preferences" (key) VALUES (\$k)';
   final String c = 'UPDATE OR IGNORE preferences SET value = 1';
-  a.length + b.length + c.length;
+  db.customStatement(a);
+  db.customStatement(b);
+  db.customStatement(c);
 }
 ''';
       await t.assertDiagnostics(src, <ExpectedDiagnostic>[
@@ -78,12 +82,14 @@ void f(String k) {
       // 复审变异实测漏网的写法：表名前带 schema 限定（裸 / 双引号 / 反引号 / 方括号），
       // 以及运行期的别名（`$alias.preferences`，backup_merge_engine 的现成写法）。
       const String src = '''
-void f(String alias) {
-  'DELETE FROM main.preferences';
-  'UPDATE "main"."preferences" SET value = 1';
-  'SELECT * FROM `main` . `preferences`';
-  'INSERT INTO [main].[preferences] (key) VALUES (1)';
-  'SELECT key FROM \$alias.preferences AS s';
+import 'package:drift/drift.dart';
+
+void f(DatabaseConnectionUser db, String alias) {
+  db.customStatement('DELETE FROM main.preferences');
+  db.customStatement('UPDATE "main"."preferences" SET value = 1');
+  db.customStatement('SELECT * FROM `main` . `preferences`');
+  db.customStatement('INSERT INTO [main].[preferences] (key) VALUES (1)');
+  db.customStatement('SELECT key FROM \$alias.preferences AS s');
 }
 ''';
       await t.assertDiagnostics(src, <ExpectedDiagnostic>[
@@ -100,6 +106,8 @@ void f(String alias) {
           // static const 字段、本文件 final 变量的初始化式一并按求值后的整串认。
           // 每个最外层表达式只算一处。
           const String src = '''
+import 'package:drift/drift.dart';
+
 const String _t = 'preferences';
 const String _del = 'DELETE FROM ';
 
@@ -107,13 +115,13 @@ class K {
   static const String table = 'preferences';
 }
 
-void f() {
-  'DELETE FROM ' 'preferences';
-  'DELETE FROM \$_t';
-  _del + _t;
-  'SELECT value FROM \${K.table} WHERE key = 1';
+void f(DatabaseConnectionUser db) {
+  db.customStatement('DELETE FROM ' 'preferences');
+  db.customStatement('DELETE FROM \$_t');
+  db.customStatement(_del + _t);
+  db.customStatement('SELECT value FROM \${K.table} WHERE key = 1');
   final String local = 'prefer' 'ences';
-  'DELETE FROM main.\$local';
+  db.customStatement('DELETE FROM main.\$local');
 }
 ''';
           await t.assertDiagnostics(src, <ExpectedDiagnostic>[
@@ -130,19 +138,21 @@ void f() {
       // 索引的 ON、RENAME TO、static final 加括号的 `+` 一并认；一条 SQL 里每个表引用
       // 各算一处。
       const String src = '''
+import 'package:drift/drift.dart';
+
 class K {
   static final String t = 'preferences';
 }
 
-void f() {
-  'SELECT m.id FROM media m, preferences p WHERE p.key = 1';
-  'SELECT 1 FROM media AS m, "main"."preferences" AS p, other o';
-  'SELECT * FROM media LEFT JOIN main.preferences p ON p.key = media.k';
-  'SELECT * FROM (SELECT key FROM preferences) AS s';
-  'CREATE TRIGGER tr AFTER UPDATE ON preferences BEGIN SELECT 1; END';
-  'CREATE INDEX IF NOT EXISTS i ON preferences (key)';
-  'ALTER TABLE preferences_new RENAME TO preferences';
-  ('DELETE ' + 'FROM ') + K.t;
+void f(DatabaseConnectionUser db) {
+  db.customStatement('SELECT m.id FROM media m, preferences p WHERE p.key = 1');
+  db.customStatement('SELECT 1 FROM media AS m, "main"."preferences" AS p, other o');
+  db.customStatement('SELECT * FROM media LEFT JOIN main.preferences p ON p.key = media.k');
+  db.customStatement('SELECT * FROM (SELECT key FROM preferences) AS s');
+  db.customStatement('CREATE TRIGGER tr AFTER UPDATE ON preferences BEGIN SELECT 1; END');
+  db.customStatement('CREATE INDEX IF NOT EXISTS i ON preferences (key)');
+  db.customStatement('ALTER TABLE preferences_new RENAME TO preferences');
+  db.customStatement(('DELETE ' + 'FROM ') + K.t);
 }
 ''';
       await t.assertDiagnostics(src, <ExpectedDiagnostic>[
@@ -173,12 +183,14 @@ void f() {
           // 表列表里的近名表、列名 / 别名叫 preferences、SQL 字符串字面量里的词都不是
           // 这张表的表引用。
           await t.assertNoDiagnostics('''
-void f() {
-  'SELECT * FROM a, preferences_backup b';
-  'SELECT preferences FROM media m, other o WHERE o.x = 1';
-  'SELECT * FROM media AS preferences';
-  "SELECT * FROM media WHERE note = 'FROM preferences'";
-  'UPDATE media SET x = 1 -- FROM preferences';
+import 'package:drift/drift.dart';
+
+void f(DatabaseConnectionUser db) {
+  db.customStatement('SELECT * FROM a, preferences_backup b');
+  db.customStatement('SELECT preferences FROM media m, other o WHERE o.x = 1');
+  db.customStatement('SELECT * FROM media AS preferences');
+  db.customStatement("SELECT * FROM media WHERE note = 'FROM preferences'");
+  db.customStatement('UPDATE media SET x = 1 -- FROM preferences');
 }
 ''');
         },
@@ -187,23 +199,27 @@ void f() {
           // 表名本身运行期才知道的不管（规则文档写明）；同名的 Dart 变量插值、
           // 带前缀的别的表名都不是这张表。
           await t.assertNoDiagnostics('''
+import 'package:drift/drift.dart';
+
 class P {
   bool einkMode = false;
 }
 
-void f(String table, P preferences) {
-  'DELETE FROM \$table';
-  'mode=\${preferences.einkMode}';
-  'SELECT * FROM main.preferences_backup';
-  'DELETE FROM ' 'preferences_old';
+void f(DatabaseConnectionUser db, String table, P preferences) {
+  db.customStatement('DELETE FROM \$table');
+  db.customStatement('mode=\${preferences.einkMode}');
+  db.customStatement('SELECT * FROM main.preferences_backup');
+  db.customStatement('DELETE FROM ' 'preferences_old');
 }
 ''');
         },
     'sqlWords_inComments_andOtherTables_clean':
         (PreferencesViaPrefsCoreTest t) async {
           await t.assertNoDiagnostics('''
+import 'package:drift/drift.dart';
+
 /// Never SELECT FROM preferences here.
-void f() {
+void f(DatabaseConnectionUser db) {
   // DELETE FROM preferences
   final String a = 'SELECT * FROM preferences_backup';
   final String b = 'user preferences page';
@@ -818,23 +834,29 @@ Object x3(C o) {
           await t.assertDiagnostics(src, <ExpectedDiagnostic>[
             // e 自己在 try 里调 `_require()` 再接住给默认值：它本身就是一处「靠异常问」；
             // 它对外不漏失败，所以 x3 对 o.e 的 try 不计。
-            t.lint(src.indexOf('_require();
-    } on StateError'), 8),
+            t.lint(
+              src.indexOf(
+                '_require();' + String.fromCharCode(10) + '    } on StateError',
+              ),
+              8,
+            ),
             t.lintAt(src, 'pub(app)', length: 3),
             t.lint(src.indexOf('o.a,') + 2, 1),
             t.lint(src.indexOf('o.c,') + 2, 1),
             t.lint(src.indexOf('o.g()') + 2, 1),
           ]);
         },
-    'unmarkedThrower_blindSpots_reported':
+    'unmarkedThrower_providerCreate_reported':
         (PreferencesViaPrefsCoreTest t) async {
-          // 不变式：派生看不见执行的地方，标记必须在。虚分派——「没就绪就抛」的成员覆盖了
-          // 派生范围内不带标记、自己也派生不出的成员（抽象接口 getter、给默认的基类实现），
-          // 计在覆盖方；被覆盖的带了标记就不计，经它的静态访问也就认得出来。延后执行——
-          // 顶层 / 静态变量初始化式里的闭包派生出「没就绪就抛」（provider 的创建函数）。
+          // 不变式：派生看不见执行的地方，标记必须在——只剩一处：riverpod provider 变量的
+          // 创建函数（初始化式里的闭包）由 `ref.watch` / `read` 在 riverpod 里执行，调用图
+          // 里看不到。计在变量上；带了标记不计。普通的函数值（不是 provider）是派生的边界
+          // （闭包值在调用方执行），不要求标记。虚分派不要求标记：经接口 / 基类的静态类型
+          // 访问时看不见别的库里的覆盖实现，是写明的边界（覆盖方自己的体照样派生）。
           t.writePackageFile('lib/src/models/app_model.dart', _appModel);
           t.writePackageFile('lib/src/host.dart', _host);
           const String src = '''
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/src/prefs/load_state.dart';
 import 'package:test/src/host.dart';
 import 'package:test/src/models/app_model.dart';
@@ -847,25 +869,26 @@ class Impl implements Host {
   bool get other => true;
 }
 
-class Impl2 implements MarkedHost {
-  Object get prefsRepo => throw PrefsNotLoadedError('x');
-}
-
 class Derived extends Base {
   Derived(this.app);
   final AppModel app;
   bool get flag => app.flagPref;
 }
 
-final Object provider = make((Object ref) => throw PrefsNotLoadedError('p'));
+final Provider<Object> provider =
+    Provider<Object>((Object ref) => throw PrefsNotLoadedError('p'));
 
 @throwsUntilLoaded
-final Object marked = make((Object ref) => throw PrefsNotLoadedError('p'));
+final Provider<Object> marked =
+    Provider<Object>((Object ref) => throw PrefsNotLoadedError('p'));
 
-final Object safeProvider = make((Object ref) => 1);
+final Provider<Object> safeProvider = Provider<Object>((Object ref) => 1);
+
+final Object plainClosure = make((Object ref) => throw PrefsNotLoadedError('p'));
 
 class P {
-  static final Object sp = make((Object r) => (r as AppModel).flagPref);
+  static final Provider<bool> sp =
+      Provider<bool>((Object r) => (r as AppModel).flagPref);
 }
 
 bool viaHost(Host h) {
@@ -887,15 +910,170 @@ bool viaMarked(MarkedHost h) {
           await t.assertDiagnostics(src, <ExpectedDiagnostic>[
             t.lintAt(
               src,
-              "Object get prefsRepo => _p ?? (throw PrefsNotLoadedError('x'));",
+              'provider =\n'
+              "    Provider<Object>((Object ref) => throw PrefsNotLoadedError('p'))",
             ),
-            t.lintAt(src, 'bool get flag => app.flagPref;'),
             t.lintAt(
               src,
-              "provider = make((Object ref) => throw PrefsNotLoadedError('p'))",
+              'sp =\n'
+              '      Provider<bool>((Object r) => (r as AppModel).flagPref)',
             ),
-            t.lintAt(src, 'sp = make((Object r) => (r as AppModel).flagPref)'),
             t.lintAt(src, 'prefsRepo == 1;', occurrence: 1, length: 9),
+          ]);
+        },
+    'readyCheck_lazyAndConstructorInitializers_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 复审变异 MUT7：读 `late` 字段 / 有初始化式的顶层与静态变量会跑它的初始化式，
+          // 构造会跑初始化列表、本类非 late 字段的初始化式（含没写出来的默认构造）与
+          // super 构造——它们和函数体一样派生「没就绪就抛」（同库与跨库都算）。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          t.writePackageFile('lib/src/lazy.dart', _lazy);
+          const String src = '''
+import 'package:test/src/lazy.dart';
+import 'package:test/src/models/app_model.dart';
+
+class W {
+  W(this.app);
+  final AppModel app;
+  late final bool _enabled = app.flagPref;
+
+  bool read() {
+    try {
+      return _enabled;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+final bool topFlag = AppModel().flagPref;
+
+class S {
+  static final bool s = AppModel().flagPref;
+}
+
+class F {
+  F(AppModel app) : v = app.flagPref;
+  final bool v;
+}
+
+class G {
+  G();
+  final bool g = AppModel().flagPref;
+}
+
+class Implicit {
+  final bool i = AppModel().flagPref;
+}
+
+class H extends F {
+  H(AppModel a) : super(a);
+}
+
+Object reads(AppModel a, Lazy l) {
+  try {
+    return <Object>[
+      topFlag,
+      S.s,
+      F(a),
+      G(),
+      Implicit(),
+      H(a),
+      l.enabled,
+      Lazy.st,
+      LazyCtor(a),
+    ];
+  } catch (_) {
+    return 0;
+  }
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, '_enabled;', length: 8),
+            t.lintAt(src, 'topFlag,', length: 7),
+            t.lintAt(src, 's,\n      F(a)', length: 1),
+            t.lintAt(src, 'F(a),', length: 1),
+            t.lintAt(src, 'G(),', length: 1),
+            t.lintAt(src, 'Implicit(),', length: 8),
+            t.lintAt(src, 'H(a),', length: 1),
+            t.lintAt(src, 'enabled,', length: 7),
+            t.lintAt(src, 'st,', length: 2),
+            t.lintAt(src, 'LazyCtor(a),', length: 8),
+          ]);
+        },
+    'readyCheck_lazyInitializers_boundaries_clean':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 不跑会抛代码的读：初始化式不读偏好、非 late 实例字段（构造时就跑完了）、
+          // 初始化式里的闭包（不在读的地方执行）。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String src = '''
+import 'package:test/src/models/app_model.dart';
+
+class N {
+  N(this.app);
+  final AppModel app;
+  late final bool _n = app.flag;
+  late final bool Function() _f = () => app.flagPref;
+  final int plain = 1;
+}
+
+Object reads(N n) {
+  try {
+    return <Object>[n._n, n._f, n.plain, n.app];
+  } catch (_) {
+    return 0;
+  }
+}
+''';
+          await t.assertNoDiagnostics(src);
+        },
+    'sql_onlyTextReachingAnExecutor_counts':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 不变式：只有交给执行原语（drift / sqlite3 收 SQL 文本的方法）的字符串才按 SQL
+          // 求值。值经 const / final 变量、本库函数的返回值与形参、条件式分支、集合字面量 +
+          // for-in 流过去的都算；报错信息、日志里的散文（`FROM preferences` 字样）不算。
+          const String src = '''
+import 'package:drift/drift.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+const String _sel = 'SELECT value FROM preferences';
+
+String _build() => 'DELETE FROM preferences';
+
+Future<void> _run(DatabaseConnectionUser db, String sql) =>
+    db.customStatement(sql);
+
+Future<void> f(DatabaseConnectionUser db, CommonDatabase raw, bool b) async {
+  db.customSelect(_sel);
+  await db.customStatement(_build());
+  await _run(db, 'UPDATE preferences SET value = 1');
+  final String q = b ? 'INSERT INTO preferences (key) VALUES (1)' : 'SELECT 1';
+  raw.execute(q);
+  for (final String s in <String>['DELETE FROM main.preferences']) {
+    raw.select(s);
+  }
+}
+
+void log(Object m) {}
+
+class LoadError {
+  LoadError(this.message);
+  final String message;
+}
+
+void g() {
+  log('copy rows FROM preferences into the backup');
+  final String msg = 'UPDATE preferences SET nothing';
+  log(msg);
+  throw LoadError('read before it was loaded: load it from preferences first');
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, "'SELECT value FROM preferences'"),
+            t.lintAt(src, "'DELETE FROM preferences'"),
+            t.lintAt(src, "'UPDATE preferences SET value = 1'"),
+            t.lintAt(src, "'INSERT INTO preferences (key) VALUES (1)'"),
+            t.lintAt(src, "'DELETE FROM main.preferences'"),
           ]);
         },
     'readyCheck_multiPartLibrary_privateFlowsAcrossParts':
@@ -1016,10 +1194,12 @@ void f(PrefsCore core) => core.seedRows(<String, String>{});
     },
     'allowance_exactCount_clean': (PreferencesViaPrefsCoreTest t) async {
       final String path = t.writePackageFile(_migrationImporter, '''
-void f() {
-  'INSERT INTO preferences (key) VALUES (1)';
-  'SELECT value FROM preferences';
-  'INSERT INTO preferences (key) VALUES (2)';
+import 'package:drift/drift.dart';
+
+void f(DatabaseConnectionUser db) {
+  db.customStatement('INSERT INTO preferences (key) VALUES (1)');
+  db.customStatement('SELECT value FROM preferences');
+  db.customStatement('INSERT INTO preferences (key) VALUES (2)');
 }
 ''');
       await t.assertNoDiagnosticsInFile(path);
@@ -1029,9 +1209,9 @@ void f() {
 import 'package:fushi_core/src/database/database.dart';
 
 void f(FushiDatabase db) {
-  'INSERT INTO preferences (key) VALUES (1)';
-  'SELECT value FROM preferences';
-  'INSERT INTO preferences (key) VALUES (2)';
+  db.customStatement('INSERT INTO preferences (key) VALUES (1)');
+  db.customStatement('SELECT value FROM preferences');
+  db.customStatement('INSERT INTO preferences (key) VALUES (2)');
   db.preferences;
 }
 ''';
@@ -1043,11 +1223,13 @@ void f(FushiDatabase db) {
     },
     'allowance_overBudget_reportsAll': (PreferencesViaPrefsCoreTest t) async {
       const String src = '''
-void f() {
-  'INSERT INTO preferences (key) VALUES (1)';
-  'SELECT value FROM preferences';
-  'INSERT INTO preferences (key) VALUES (2)';
-  'DELETE FROM preferences';
+import 'package:drift/drift.dart';
+
+void f(DatabaseConnectionUser db) {
+  db.customStatement('INSERT INTO preferences (key) VALUES (1)');
+  db.customStatement('SELECT value FROM preferences');
+  db.customStatement('INSERT INTO preferences (key) VALUES (2)');
+  db.customStatement('DELETE FROM preferences');
 }
 ''';
       final String path = t.writePackageFile(_migrationImporter, src);
@@ -1073,8 +1255,10 @@ void f() {}
       'entryFile_uncounted': (PreferencesEntryTest t) async {
         // 入口文件按路径整片不计数（真入口是数据库库的 part，这里只验证路径判据）。
         final String path = t.writePackageFile(_entryInPackage, '''
-void entry() {
-  'DELETE FROM preferences WHERE key = ?';
+import 'package:drift/drift.dart';
+
+void entry(DatabaseConnectionUser db) {
+  db.customStatement('DELETE FROM preferences WHERE key = ?');
 }
 ''');
         await t.assertNoDiagnosticsInFile(path);
@@ -1090,6 +1274,8 @@ const String _entryInPackage =
 
 /// 生成码的最小替身：类名与声明库和真的一致（规则按这两样认）。
 const String _database = '''
+import 'package:drift/drift.dart';
+
 class Batch {
   void insert(Object table, Object row) {}
 }
@@ -1114,7 +1300,7 @@ class Managers {
       \$\$PreferencesTableTableManager();
 }
 
-class FushiDatabase {
+class FushiDatabase extends DatabaseConnectionUser {
   late final \$PreferencesTable preferences = \$PreferencesTable();
   late final \$ProfilesTable profiles = \$ProfilesTable();
   Managers get managers => Managers();
@@ -1233,6 +1419,23 @@ class Base {
 }
 ''';
 
+/// 别的库里的懒初始化：`late` 字段、静态变量、构造时跑的初始化列表。
+const String _lazy = '''
+import 'package:test/src/models/app_model.dart';
+
+class Lazy {
+  Lazy(this.app);
+  final AppModel app;
+  late final bool enabled = app.flagPref;
+  static final bool st = AppModel().flagPref;
+}
+
+class LazyCtor {
+  LazyCtor(AppModel a) : v = a.flagPref;
+  final bool v;
+}
+''';
+
 /// 来源字段在声明类里的读写形态。
 const String _appModelOwner = '''
 import 'package:fushi_core/src/prefs/load_state.dart';
@@ -1287,7 +1490,27 @@ class PrefsNotLoadedError extends StateError {
 }
 ''';
 
+/// drift / sqlite3 执行 SQL 文本的原语（规则按声明包与方法名认）。
+const String _drift = '''
+class DatabaseConnectionUser {
+  Future<void> customStatement(String sql, [List<Object?>? args]) async {}
+  Object customSelect(String sql, {List<Object?> variables = const []}) => 1;
+}
+''';
+
+const String _sqlite3 = '''
+abstract class CommonDatabase {
+  void execute(String sql, [List<Object?> parameters = const []]);
+  Object select(String sql);
+}
+''';
+
 const String _riverpod = '''
+class Provider<T> {
+  Provider(this.create);
+  final T Function(Object ref) create;
+}
+
 class ProviderScope {
   static Object containerOf(Object context, {bool listen = true}) => 1;
 }
@@ -1326,6 +1549,8 @@ class PreferencesViaPrefsCoreTest extends FushiRuleTest {
     newPackage('flutter_riverpod')
         .addFile('lib/flutter_riverpod.dart', _riverpod);
     newPackage('flutter').addFile('lib/widgets.dart', _flutterWidgets);
+    newPackage('drift').addFile('lib/drift.dart', _drift);
+    newPackage('sqlite3').addFile('lib/sqlite3.dart', _sqlite3);
     super.setUp();
   }
 }
@@ -1338,6 +1563,7 @@ class PreferencesEntryTest extends FushiRuleTest {
   @override
   void setUp() {
     rule = PreferencesViaPrefsCoreRule();
+    newPackage('drift').addFile('lib/drift.dart', _drift);
     super.setUp();
   }
 }

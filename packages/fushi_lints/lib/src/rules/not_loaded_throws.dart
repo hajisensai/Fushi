@@ -96,11 +96,14 @@ final class ThrowSite {
 
 /// 「没就绪就抛」的派生，按调用图闭合、跨库（见规则文档 ready-check / unmarked-thrower）。
 ///
-/// 一个可执行体（getter / setter / 方法 / 顶层或局部函数 / 构造函数）是「没就绪就抛」的，
-/// 当且仅当它自己的体里（闭包体不算——闭包不在这里执行）有一处**没被自己接住**的：
+/// 一个可执行体（getter / setter / 方法 / 顶层或局部函数 / 构造函数，以及读它会跑初始化式
+/// 的懒初始化变量：`late` 实例字段、有初始化式的顶层 / 静态变量）是「没就绪就抛」的，当且
+/// 仅当它执行的代码里（[_Body.roots]：函数体；构造函数另加初始化列表、`super` /
+/// 重定向构造、本类非 `late` 字段的初始化式；懒初始化变量是初始化式。闭包体不算——闭包不在
+/// 这里执行）有一处**没被自己接住**的：
 /// * `throw` 一个静态类型是 `PrefsNotLoadedError`（或子类型）的值；
-/// * 访问带 `@throwsUntilLoaded` 的元素（派生看不见的地方：抽象成员、延后执行的
-///   provider 变量）、或外部登记的 `ProviderScope.containerOf`；
+/// * 访问带 `@throwsUntilLoaded` 的元素（派生看不见的地方：riverpod provider 变量的创建
+///   函数；标在抽象成员上也认）、或外部登记的 `ProviderScope.containerOf`；
 /// * 访问另一个「没就绪就抛」的可执行体（读 getter、调方法 / 函数 / 构造函数、写
 ///   setter；`async` / 生成器体只在 `await` 它时才在这里抛，方法 tear-off 不执行）。
 ///
@@ -164,17 +167,6 @@ final class NotLoadedThrows {
   /// 元素 / 外部实例 / 派生出来的可执行体，且 `async` / 生成器体被 `await` 了。
   bool throwsAt(ThrowSite site, NotLoadedFailure failure) =>
       _resolved.throwsAt(site, failure, null);
-
-  /// [element]（正在分析的库里有体的可执行体）是不是「没就绪就抛」的。
-  bool derives(Element element, NotLoadedFailure failure) =>
-      _resolved.derives(element.baseElement, failure);
-
-  /// 别的库里的 [element] 是不是「没就绪就抛」的（不看标记，只看体）。
-  bool derivesAnywhere(Element element, NotLoadedFailure failure) {
-    final Element base = element.baseElement;
-    if (base.library == library) return derives(base, failure);
-    return _session.parsedWorld.derives(base, failure);
-  }
 
   /// 从 [site] 往外走：碰到接得住 [failure] 的 `try`（[site] 在它的 `try` 体里）就返回
   /// 那个 `try`；先碰到函数体就返回函数体（失败带出了这个函数）。
@@ -358,14 +350,24 @@ final class _World {
     if (isSource(site, failure)) return true;
     final Object? target = site.target;
     if (target == null || !language.hasBody(target)) return false;
-    return derives(target is Element ? target.baseElement : target, failure);
+    return derives(_keyOf(target), failure);
   }
 
+  /// 从 [site] 往外走到接得住 [failure] 的 `try`，或到它所在那段代码的起点
+  /// （[_Body.roots] 的一种：函数体、构造函数初始化列表的一项、字段 / 顶层变量的
+  /// 初始化式）。
   AstNode escape(AstNode site, NotLoadedFailure failure, Object? ctx) {
     final DartType type = cache.failureType(failure);
+    if (site is ConstructorInitializer) return site;
     AstNode child = site;
     for (AstNode? p = site.parent; p != null; p = p.parent) {
-      if (p is FunctionBody) return p;
+      if (p is FunctionBody || p is ConstructorInitializer) return p;
+      if (p is VariableDeclaration &&
+          identical(p.initializer, child) &&
+          (p.parent?.parent is FieldDeclaration ||
+              p.parent?.parent is TopLevelVariableDeclaration)) {
+        return child;
+      }
       if (p is TryStatement &&
           identical(p.body, child) &&
           p.catchClauses.any((CatchClause c) => _catches(c, type, ctx))) {
@@ -413,13 +415,10 @@ final class _Solver {
     _onStack.add(v);
     bool r = false;
     final _Body? body = world.language.bodyOf(v);
-    if (body != null) {
-      for (final ThrowSite site in world.language.sitesOf(
-        body.body,
-        body.ctx,
-      )) {
+    for (final AstNode root in body?.roots ?? const <AstNode>[]) {
+      for (final ThrowSite site in world.language.sitesOf(root, body!.ctx)) {
         if (!world.language.surfaces(site, body.ctx)) continue;
-        if (!identical(world.escape(site.node, failure, body.ctx), body.body)) {
+        if (!identical(world.escape(site.node, failure, body.ctx), root)) {
           continue;
         }
         if (world.isSource(site, failure)) {
@@ -428,7 +427,7 @@ final class _Solver {
         }
         final Object? target = site.target;
         if (target == null || !world.language.hasBody(target)) continue;
-        final Object w = target is Element ? target.baseElement : target;
+        final Object w = _keyOf(target);
         if (target is Element && !world.language.owns(target)) {
           // 别的世界（当前库 → 解析树）：那边自己求完，没有回边。
           if (world.derives(w, failure)) r = true;
@@ -467,13 +466,71 @@ final class _Solver {
   static int _min(int a, int b) => a < b ? a : b;
 }
 
-/// 一个可执行体的体与名字解析上下文（解析树世界里是 [_Scope]）。
+/// 一个可执行体执行的代码与名字解析上下文（解析树世界里是 [_Scope]）。
+///
+/// [roots] 是执行时跑的各段：函数体；构造函数还有初始化列表的每一项和本类非 `late`
+/// 实例字段的初始化式（构造时跑）；懒初始化的变量（`late` 实例字段、顶层 / 静态变量）
+/// 是它的初始化式（第一次读时跑）。每段各是一个「往外走找 try」的终点（[_World.escape]）。
 final class _Body {
-  const _Body(this.body, this.ctx);
+  const _Body(this.roots, this.ctx);
 
-  final FunctionBody body;
+  final List<AstNode> roots;
   final Object? ctx;
 }
+
+/// 读它会执行初始化式的变量：有初始化式、不是 const 的顶层变量、静态字段、`late` 实例
+/// 字段（Dart 里它们都懒初始化，第一次读时跑初始化式）。[element] 是变量或它的隐式
+/// getter；别的返回 null。
+PropertyInducingElement? lazyInitialized(Element element) {
+  final Element e = element.baseElement;
+  final PropertyInducingElement? v = switch (e) {
+    GetterElement() when e.isOriginVariable => e.variable,
+    PropertyInducingElement() => e,
+    _ => null,
+  };
+  if (v == null || !v.hasInitializer || v.isConst) return null;
+  if (v is TopLevelVariableElement) return v;
+  if (v is FieldElement && (v.isStatic || v.isLate)) return v;
+  return null;
+}
+
+/// 派生图里 [target] 的节点：懒初始化的变量归到变量（读它的 getter 与它本身是同一次
+/// 初始化），别的取声明元素；局部函数声明节点原样。
+Object _keyOf(Object target) {
+  if (target is! Element) return target;
+  return lazyInitialized(target) ?? target.baseElement;
+}
+
+/// 构造时跑的、本类非 `late` 实例字段的初始化式（[members] 是类体成员）。
+List<AstNode> _fieldInitializers(Iterable<ClassMember> members) => <AstNode>[
+  for (final ClassMember m in members)
+    if (m is FieldDeclaration && !m.isStatic && m.fields.lateKeyword == null)
+      for (final VariableDeclaration v in m.fields.variables)
+        if (v.initializer != null) v.initializer!,
+];
+
+/// [node] 所在类体的成员（不在类 / 枚举 / mixin 里 = 空）。
+Iterable<ClassMember> _classMembers(AstNode node) {
+  for (AstNode? p = node.parent; p != null; p = p.parent) {
+    if (p is ClassDeclaration) return p.body.members;
+    if (p is EnumDeclaration) return p.body.members;
+    if (p is CompilationUnit) break;
+  }
+  return const <ClassMember>[];
+}
+
+/// 构造函数声明 [node] 构造时跑的各段（见 [_Body.roots]）。
+List<AstNode> _constructorRoots(ConstructorDeclaration node) => <AstNode>[
+  node.body,
+  ...node.initializers,
+  // 工厂 / 重定向构造不自己初始化字段（由被调的那个构造做）。
+  if (node.factoryKeyword == null &&
+      node.redirectedConstructor == null &&
+      !node.initializers.any(
+        (ConstructorInitializer i) => i is RedirectingConstructorInvocation,
+      ))
+    ..._fieldInitializers(_classMembers(node)),
+];
 
 /// 世界的「语言」：取体、列访问 / 抛出点、解析 `catch` 的类型。
 abstract class _Language {
@@ -527,30 +584,59 @@ abstract class _Language {
 
 // ── 已解析 AST（正在分析的库） ───────────────────────────────────────────────
 
-/// 当前库全部编译单元里的具名可执行体 → 体。
+/// 当前库全部编译单元里的可执行体 → 执行的各段（[_Body.roots]）：具名函数 / 方法 /
+/// 构造函数（含没写出来的默认构造），以及懒初始化的变量。
 class _ResolvedBodies extends RecursiveAstVisitor<void> {
-  final Map<Element, FunctionBody> map = <Element, FunctionBody>{};
+  final Map<Object, List<AstNode>> map = <Object, List<AstNode>>{};
 
-  void _put(Element? element, FunctionBody body) {
-    if (element != null) map[element.baseElement] = body;
+  void _put(Element? element, List<AstNode> roots) {
+    if (element != null) map[_keyOf(element)] = roots;
   }
 
   @override
   void visitMethodDeclaration(MethodDeclaration node) {
-    _put(node.declaredFragment?.element, node.body);
+    _put(node.declaredFragment?.element, <AstNode>[node.body]);
     super.visitMethodDeclaration(node);
   }
 
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
-    _put(node.declaredFragment?.element, node.functionExpression.body);
+    _put(node.declaredFragment?.element, <AstNode>[
+      node.functionExpression.body,
+    ]);
     super.visitFunctionDeclaration(node);
   }
 
   @override
   void visitConstructorDeclaration(ConstructorDeclaration node) {
-    _put(node.declaredFragment?.element, node.body);
+    _put(node.declaredFragment?.element, _constructorRoots(node));
     super.visitConstructorDeclaration(node);
+  }
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) {
+    _syntheticConstructor(node.declaredFragment?.element, node.body.members);
+    super.visitClassDeclaration(node);
+  }
+
+  /// 没写构造函数的类：默认构造跑字段初始化式。
+  void _syntheticConstructor(
+    InterfaceElement? owner,
+    Iterable<ClassMember> members,
+  ) {
+    final ConstructorElement? c = owner?.unnamedConstructor;
+    if (c == null || !c.isOriginImplicitDefault) return;
+    _put(c, _fieldInitializers(members));
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    final Element? element = node.declaredFragment?.element;
+    final Expression? init = node.initializer;
+    if (element != null && init != null && lazyInitialized(element) != null) {
+      _put(element, <AstNode>[init]);
+    }
+    super.visitVariableDeclaration(node);
   }
 }
 
@@ -558,7 +644,7 @@ final class _ResolvedLanguage extends _Language {
   _ResolvedLanguage(this.flow, this.bodies);
 
   final NotLoadedThrows flow;
-  final Map<Element, FunctionBody> bodies;
+  final Map<Object, List<AstNode>> bodies;
 
   @override
   bool owns(Element element) => element.library == flow.library;
@@ -566,20 +652,20 @@ final class _ResolvedLanguage extends _Language {
   @override
   bool hasBody(Object target) {
     if (target is! Element) return false;
-    if (owns(target)) return bodies.containsKey(target.baseElement);
+    if (owns(target)) return bodies.containsKey(_keyOf(target));
     return _executableWithBody(target) && flow.inDomain(target.library!);
   }
 
   @override
   _Body? bodyOf(Object key) {
-    final FunctionBody? body = key is Element ? bodies[key] : null;
-    return body == null ? null : _Body(body, null);
+    final List<AstNode>? roots = bodies[key];
+    return roots == null ? null : _Body(roots, null);
   }
 
   @override
   List<ThrowSite> sitesOf(AstNode root, Object? ctx) {
     final _ResolvedSites sites = _ResolvedSites();
-    root.visitChildren(sites);
+    root.accept(sites);
     return sites.sites;
   }
 
@@ -588,12 +674,14 @@ final class _ResolvedLanguage extends _Language {
       clause.exceptionType?.type;
 }
 
-/// 有没有可能有体（不是变量的合成访问器、不是抽象 / external）。
+/// 有没有可能执行代码：有体的可执行体（不是抽象 / external），或懒初始化的变量
+/// （[lazyInitialized]）。
 bool _executableWithBody(Element element) {
+  if (lazyInitialized(element) != null) return true;
   final Element e = element.baseElement;
   if (e is! ExecutableElement) return false;
   if (e.isAbstract || e.isExternal) return false;
-  // 变量的隐式访问器没有体（读字段不执行代码）。
+  // 别的变量的隐式访问器没有体（读字段不执行代码）。
   if (e is PropertyAccessorElement && e.isOriginVariable) return false;
   return e is GetterElement ||
       e is SetterElement ||
@@ -642,6 +730,22 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
     final ConstructorElement? c = node.constructorName.element;
     if (c != null) sites.add(ThrowSite(node.constructorName, c));
     super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitSuperConstructorInvocation(SuperConstructorInvocation node) {
+    final ConstructorElement? c = node.element;
+    if (c != null) sites.add(ThrowSite(node, c));
+    super.visitSuperConstructorInvocation(node);
+  }
+
+  @override
+  void visitRedirectingConstructorInvocation(
+    RedirectingConstructorInvocation node,
+  ) {
+    final ConstructorElement? c = node.element;
+    if (c != null) sites.add(ThrowSite(node, c));
+    super.visitRedirectingConstructorInvocation(node);
   }
 }
 
@@ -718,26 +822,38 @@ final class _ParsedLanguage extends _Language {
   _Body? bodyOf(Object key) {
     if (key is FunctionDeclaration) {
       final _Scope? scope = _localScopes[key];
-      return scope == null ? null : _Body(key.functionExpression.body, scope);
+      return scope == null
+          ? null
+          : _Body(<AstNode>[key.functionExpression.body], scope);
     }
     if (key is! Element) return null;
     final LibraryElement? library = key.library;
     if (library == null || !cache.inDomain(library)) return null;
     final ParsedLibraryResult? parsed = cache.parsedLibrary(library);
     if (parsed == null) return null;
-    final FragmentDeclarationResult? declaration = parsed
-        .getFragmentDeclaration(key.firstFragment);
-    final AstNode? node = declaration?.node;
-    final FunctionBody? body = switch (node) {
-      MethodDeclaration() => node.body,
-      FunctionDeclaration() => node.functionExpression.body,
-      ConstructorDeclaration() => node.body,
+    // 没写出来的默认构造：跑类的字段初始化式（声明节点取类的）。
+    final Element? owner = key.enclosingElement;
+    final bool synthetic =
+        key is ConstructorElement && key.isOriginImplicitDefault;
+    final Fragment fragment = synthetic && owner is InterfaceElement
+        ? owner.firstFragment
+        : key.firstFragment;
+    final AstNode? node = parsed.getFragmentDeclaration(fragment)?.node;
+    final List<AstNode>? roots = switch (node) {
+      MethodDeclaration() => <AstNode>[node.body],
+      FunctionDeclaration() => <AstNode>[node.functionExpression.body],
+      ConstructorDeclaration() => _constructorRoots(node),
+      ClassDeclaration() when synthetic => _fieldInitializers(
+        node.body.members,
+      ),
+      VariableDeclaration(:final Expression initializer?) => <AstNode>[
+        initializer,
+      ],
       _ => null,
     };
-    if (body == null) return null;
-    final Element? owner = key.enclosingElement;
+    if (roots == null) return null;
     return _Body(
-      body,
+      roots,
       _Scope(
         library,
         key.firstFragment.libraryFragment!.scope,
@@ -750,7 +866,7 @@ final class _ParsedLanguage extends _Language {
   List<ThrowSite> sitesOf(AstNode root, Object? ctx) {
     final _Scope scope = ctx! as _Scope;
     final _ParsedSites sites = _ParsedSites(this, scope);
-    root.visitChildren(sites);
+    root.accept(sites);
     return sites.sites;
   }
 
@@ -1168,6 +1284,35 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
       if (c != null) sites.add(ThrowSite(node.constructorName, c));
     }
     super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitSuperConstructorInvocation(SuperConstructorInvocation node) {
+    final InstanceElement? owner = scope.enclosing;
+    final InterfaceElement? sup = owner is InterfaceElement
+        ? owner.supertype?.element
+        : null;
+    final String? named = node.constructorName?.name;
+    final ConstructorElement? c = named == null
+        ? sup?.unnamedConstructor
+        : sup?.getNamedConstructor(named);
+    if (c != null) sites.add(ThrowSite(node, c));
+    super.visitSuperConstructorInvocation(node);
+  }
+
+  @override
+  void visitRedirectingConstructorInvocation(
+    RedirectingConstructorInvocation node,
+  ) {
+    final InstanceElement? owner = scope.enclosing;
+    final String? named = node.constructorName?.name;
+    if (owner is InterfaceElement) {
+      final ConstructorElement? c = named == null
+          ? owner.unnamedConstructor
+          : owner.getNamedConstructor(named);
+      if (c != null) sites.add(ThrowSite(node, c));
+    }
+    super.visitRedirectingConstructorInvocation(node);
   }
 
   @override

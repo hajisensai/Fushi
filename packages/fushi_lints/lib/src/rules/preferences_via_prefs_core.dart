@@ -23,8 +23,11 @@ import 'not_loaded_throws.dart';
 ///   判引用解析出的 getter 的返回类型是不是生成的表类 `$PreferencesTable` 或它的
 ///   manager（按声明库认）。`batch` / `all().get()` / `deleteAll()` / `managers` 都得先
 ///   拿到它；lambda 形参 `(t) => t.key...` 不是 getter，不重复计数。
-/// * `sql`——**不变式：求值后的 SQL 文本里，没有一个表引用（去掉 schema 限定与引号后的
-///   表标识符）是 `preferences`。** 按最外层字符串表达式整串求值（相邻字面量、插值、
+/// * `sql`——**不变式：交给执行原语的 SQL 文本求值后，没有一个表引用（去掉 schema 限定与
+///   引号后的表标识符）是 `preferences`。** 只看值流到执行原语的字符串（[_SqlSinks]：
+///   drift / sqlite3 里收 SQL 文本的方法的第一个位置实参，按已解析元素认；值经本库的
+///   变量、函数返回值、本库函数的形参、条件式分支、集合字面量 + for-in 流过去），报错
+///   信息、日志这类散文里的 `from preferences` 不是 SQL。按最外层字符串表达式整串求值（相邻字面量、插值、
 ///   字符串 `+`；const 变量代入常量值，本文件里有初始化式的 final 变量代入初始化式求值
 ///   的结果，其余运行期的值换成占位记号），再按 SQL 词法切词：跳过字符串字面量与注释，
 ///   在 `FROM` / `JOIN` / `INTO` / `UPDATE [OR x]` / `TABLE [IF [NOT] EXISTS]` /
@@ -61,14 +64,10 @@ import 'not_loaded_throws.dart';
 ///     `getElementForInheritedWidgetOfExactType` / `dependOnInheritedWidgetOfExactType` /
 ///     `getInheritedWidgetOfExactType` / `findAncestorWidgetOfExactType`，类型实参解析到
 ///     riverpod 的那两个类）的，每次探计一处。
-/// * `unmarked-thrower`——**不变式：派生看不见执行的地方，`@throwsUntilLoaded` 必须在。**
-///   标记只补派生的盲区，盲区由类型与数据流定、不靠名单：
-///   - 虚分派：一个「没就绪就抛」的实例成员（派生或带标记）覆盖了派生范围内的某个成员，
-///     而被覆盖的那个既不带标记、自己的体也派生不出（抽象接口成员、给默认的基类实现）——
-///     经接口类型的静态访问解析到被覆盖的那个，看不见实现，所以它必须带标记
-///     （`AudioProductionHost.prefsRepo` 一类）。计在覆盖方。
-///   - 延后执行：顶层 / 静态变量的初始化式里有闭包、闭包体派生出「没就绪就抛」（riverpod
-///     provider 的创建函数，由 `ref.watch` 在别处执行），变量必须带标记。计在变量上。
+/// * `unmarked-thrower`——**不变式：riverpod provider 的创建函数派生出「没就绪就抛」时，
+///   provider 变量带 `@throwsUntilLoaded`。** 创建函数（初始化式里的闭包）由 `ref.watch` /
+///   `read` 在 riverpod 里执行，调用图里看不到这条边；provider 按变量的静态类型认（类型或
+///   超类型声明在 riverpod 里）。计在变量上。别的「没就绪就抛」一律由体派生、不要标记。
 ///
 /// 管不到的（写在这里，靠行为测试守）：表名本身运行期才知道（`'FROM $table'`）、
 /// `TableUpdateQuery.onTableName` 这类按字符串点名的 drift API；`@loadState` 的跨库转发——
@@ -77,7 +76,11 @@ import 'not_loaded_throws.dart';
 /// `bool Function()`）在调用方计一处、被调方看不到；没有带 `@loadState` 的新装载状态
 /// 字段（新来源须标记）。「没就绪就抛」的派生：跨库取的是解析树、名字按元素模型解析，
 /// 查不出元素的（无类型注解又无初始化式的局部、动态调用、扩展成员、运算符方法、函数类型
-/// 的值）不当访问；闭包体里的访问不在闭包所在处执行，不算；`Future.catchError` /
+/// 的值）不当访问；闭包体里的访问不在闭包所在处执行，不算；虚分派只按静态目标派生——
+/// 经接口 / 基类的静态类型访问时，看不见别的库里覆盖它的实现（分析器插件的规则同步运行，
+/// 拿不到导入闭包以外库的元素模型：`AnalysisSession.getLibraryByUri` 是异步的），这类访问
+/// 的后续读取（`host.prefsRepo.x` 的 `.x`）照样由体派生；构造时隐式的 `super()` 不当访问；
+/// 别的库里经包装函数传进执行原语的 SQL 文本（sql 只追本库的数据流）看不到；`Future.catchError` /
 /// `runZonedGuarded` 这类不经 `catch` 子句的接法看不到；IDE 里只改别的库的函数体时，本库
 /// 的诊断要等本库重新分析才更新（命令行 / 门每次都全新分析）。这些靠
 /// `prefs_single_cache_guard_test` 的行为用例守（没装载就读抛的是专用类型、不被转成默认
@@ -168,7 +171,13 @@ class PreferencesViaPrefsCoreRule extends RatchetedRule {
     final _FinalInitializers finals = _FinalInitializers();
     unit.accept(finals);
     final _LoadStateFlow flow = _LoadStateFlow.of(libraryUnits);
-    final _Collector collector = _Collector(path, finals.map, flow, throws);
+    final _Collector collector = _Collector(
+      path,
+      finals.map,
+      flow,
+      throws,
+      _SqlSinks(libraryUnits),
+    );
     unit.accept(collector);
     return collector.sites;
   }
@@ -351,6 +360,160 @@ final class _SqlTables {
     final _SqlToken table = tokens[end - 1];
     return table.kind == _Tok.ident &&
         table.text.toLowerCase() == 'preferences';
+  }
+}
+
+// ── sql：SQL 文本流到执行原语 ───────────────────────────────────────────────
+
+/// 字符串的值能不能流到执行 SQL 的原语（见规则文档 sql）：只有交给执行原语的才是 SQL
+/// 文本，报错信息、日志、注释式散文里的 `from preferences` 不是。
+///
+/// 执行原语按已解析元素认：声明在 drift / sqlite3 里、名字是执行 SQL 文本的那几个方法
+/// （[_executors]）的第一个位置实参。值的流动按本库（含全部 part）的数据流：
+/// 括号 / 条件式分支 / `??` / `as` 原样传；变量的初始化式与赋值右边 → 读这个变量的地方；
+/// 函数 / 方法的返回值 → 调用它的地方；本库函数的实参 → 对应形参被读的地方；集合字面量
+/// 的元素 → 集合，集合被 `for-in` 遍历 → 循环变量。字符串插值 / `+` 拼进更长的串不算流动
+/// （外层串整串求值、自己判，见 [_Collector._text]）。
+final class _SqlSinks {
+  _SqlSinks(this.units);
+
+  final List<CompilationUnit> units;
+
+  /// drift（`customSelect` 等、执行器的 `run*`、`Migrator.issueCustomQuery`）与 sqlite3
+  /// （`execute` / `select` / `prepare*`）里收 SQL 文本的方法。
+  static const Set<String> _executors = <String>{
+    'customSelect', 'customStatement', 'customUpdate', 'customInsert', //
+    'customWriteReturning', 'runSelect', 'runCustom', 'runInsert',
+    'runUpdate', 'runDelete', 'issueCustomQuery', 'execute', 'select',
+    'prepare', 'prepareMultiple',
+  };
+
+  static const Set<String> _sqlPackages = <String>{'drift', 'sqlite3'};
+
+  late final Map<Element, List<SimpleIdentifier>> _reads = _index();
+  final Map<Element, bool> _memo = <Element, bool>{};
+
+  Map<Element, List<SimpleIdentifier>> _index() {
+    final _ReadIndex index = _ReadIndex();
+    for (final CompilationUnit u in units) {
+      u.accept(index);
+    }
+    return index.reads;
+  }
+
+  /// [value] 的值能不能流到执行原语的 SQL 实参。
+  bool reaches(Expression value) {
+    AstNode child = value;
+    AstNode? p = value.parent;
+    while (p != null) {
+      if (p is ParenthesizedExpression ||
+          p is AsExpression ||
+          p is NamedArgument ||
+          p is ConditionalExpression && !identical(p.condition, child) ||
+          p is BinaryExpression && p.operator.lexeme == '??') {
+        child = p;
+        p = p.parent;
+        continue;
+      }
+      if (p is ArgumentList) return _argument(child as Argument, p);
+      if (p is VariableDeclaration && identical(p.initializer, child)) {
+        return _variable(p.declaredFragment?.element);
+      }
+      if (p is AssignmentExpression && identical(p.rightHandSide, child)) {
+        return _variable(p.writeElement);
+      }
+      if (p is ExpressionFunctionBody || p is ReturnStatement) {
+        return _variable(_functionOf(p));
+      }
+      if (p is ListLiteral || p is SetOrMapLiteral) {
+        return reaches(p as Expression);
+      }
+      return false;
+    }
+    return false;
+  }
+
+  bool _argument(Argument arg, ArgumentList list) {
+    final AstNode? call = list.parent;
+    if (call is MethodInvocation &&
+        identical(list.arguments.firstOrNull, arg) &&
+        _isExecutor(call.methodName.element)) {
+      return true;
+    }
+    // 本库函数 / 方法 / 构造函数的形参：看它被读的地方。
+    return _variable(arg.correspondingParameter);
+  }
+
+  static bool _isExecutor(Element? element) {
+    if (element is! MethodElement || !_executors.contains(element.name)) {
+      return false;
+    }
+    final Uri uri = element.library.uri;
+    return uri.isScheme('package') &&
+        uri.pathSegments.isNotEmpty &&
+        _sqlPackages.contains(uri.pathSegments.first);
+  }
+
+  /// [element]（变量 / 形参 / 函数）的值被读（调用）的地方有没有一处流到执行原语。
+  bool _variable(Element? element) {
+    final Element? key = _canon(element?.baseElement);
+    if (key == null) return false;
+    final bool? hit = _memo[key];
+    if (hit != null) return hit;
+    _memo[key] = false; // 环：正在求的当流不到。
+    bool r = false;
+    for (final SimpleIdentifier read in _reads[key] ?? const []) {
+      if (_readReaches(read)) {
+        r = true;
+        break;
+      }
+    }
+    return _memo[key] = r;
+  }
+
+  bool _readReaches(SimpleIdentifier read) {
+    final AstNode? parent = read.parent;
+    // 调用：值是调用的结果。
+    Expression use = read;
+    if (parent is MethodInvocation && identical(parent.methodName, read)) {
+      use = parent;
+    } else if (parent is PrefixedIdentifier &&
+        identical(parent.identifier, read)) {
+      use = parent;
+    } else if (parent is PropertyAccess &&
+        identical(parent.propertyName, read)) {
+      use = parent;
+    }
+    final AstNode? up = use.parent;
+    if (up is ForEachParts && identical(up.iterable, use)) {
+      return up is ForEachPartsWithDeclaration &&
+          _variable(up.loopVariable.declaredFragment?.element);
+    }
+    return reaches(use);
+  }
+
+  static Element? _functionOf(AstNode node) {
+    final FunctionBody? body = node.thisOrAncestorOfType<FunctionBody>();
+    final AstNode? owner = body?.parent;
+    if (owner is MethodDeclaration) return owner.declaredFragment?.element;
+    if (owner is FunctionExpression) {
+      final AstNode? decl = owner.parent;
+      if (decl is FunctionDeclaration) return decl.declaredFragment?.element;
+    }
+    return null;
+  }
+}
+
+/// 一个库里每个元素（归一到变量）被读 / 调用的名字节点。
+class _ReadIndex extends RecursiveAstVisitor<void> {
+  final Map<Element, List<SimpleIdentifier>> reads =
+      <Element, List<SimpleIdentifier>>{};
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (node.inDeclarationContext() || !node.inGetterContext()) return;
+    final Element? key = _canon(node.element?.baseElement);
+    if (key != null) (reads[key] ??= <SimpleIdentifier>[]).add(node);
   }
 }
 
@@ -603,12 +766,13 @@ class _FinalInitializers extends RecursiveAstVisitor<void> {
 }
 
 class _Collector extends RecursiveAstVisitor<void> {
-  _Collector(this.path, this.finals, this.flow, this.throws);
+  _Collector(this.path, this.finals, this.flow, this.throws, this.sinks);
 
   final String path;
   final Map<Element, Expression> finals;
   final _LoadStateFlow flow;
   final NotLoadedThrows? throws;
+  final _SqlSinks sinks;
   final List<RuleSite> sites = <RuleSite>[];
 
   void _add(AstNode node, String kind, String detail) {
@@ -759,36 +923,8 @@ class _Collector extends RecursiveAstVisitor<void> {
     super.visitTryStatement(node);
   }
 
-  /// 虚分派的盲区：「没就绪就抛」的实例成员覆盖的、派生范围内的成员必须带标记或自己派生。
-  @override
-  void visitMethodDeclaration(MethodDeclaration node) {
-    final NotLoadedThrows? t = throws;
-    final Element? member = node.declaredFragment?.element;
-    if (t != null && member is ExecutableElement && !node.isStatic) {
-      final List<ExecutableElement> blind = <ExecutableElement>[
-        for (final ExecutableElement o in _overridden(member))
-          if (t.inDomain(o.library) && !hasThrowsMarker(o)) o,
-      ];
-      if (blind.isNotEmpty &&
-          (hasThrowsMarker(member) ||
-              t.derives(member, NotLoadedFailure.prefs))) {
-        for (final ExecutableElement o in blind) {
-          if (t.derivesAnywhere(o, NotLoadedFailure.prefs)) continue;
-          _add(
-            node,
-            PreferencesViaPrefsCore.unmarkedThrower,
-            '${member.displayName} throws PrefsNotLoadedError until loaded but '
-            'overrides ${o.enclosingElement?.displayName}.${o.displayName}, '
-            'which callers reach through its static type: mark that one '
-            '@throwsUntilLoaded',
-          );
-        }
-      }
-    }
-    super.visitMethodDeclaration(node);
-  }
-
-  /// 延后执行的盲区：顶层 / 静态变量初始化式里的闭包派生出「没就绪就抛」，变量须带标记。
+  /// 延后执行的盲区：riverpod provider 变量的创建函数（初始化式里的闭包）派生出「没就绪
+  /// 就抛」，变量须带标记——它由 `ref.watch` / `read` 在 riverpod 里执行，调用图里看不到。
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
     final NotLoadedThrows? t = throws;
@@ -798,6 +934,7 @@ class _Collector extends RecursiveAstVisitor<void> {
         init != null &&
         (variable is TopLevelVariableElement ||
             variable is FieldElement && variable.isStatic) &&
+        _isProvider((variable! as VariableElement).type) &&
         !hasThrowsMarker(variable)) {
       final _Closures closures = _Closures();
       init.accept(closures);
@@ -816,22 +953,13 @@ class _Collector extends RecursiveAstVisitor<void> {
     super.visitVariableDeclaration(node);
   }
 
-  /// [member] 覆盖的各超类型里同名、同种（getter / setter / 方法）的声明。
-  static List<ExecutableElement> _overridden(ExecutableElement member) {
-    final Element? owner = member.enclosingElement;
-    final String? name = member.name;
-    if (owner is! InterfaceElement || name == null) return const [];
-    return <ExecutableElement>[
-      for (final InterfaceType st in owner.allSupertypes)
-        if (switch (member) {
-              GetterElement() => st.element.getGetter(name),
-              SetterElement() => st.element.getSetter(name),
-              MethodElement() => st.element.getMethod(name),
-              _ => null,
-            }
-            case final ExecutableElement o)
-          o,
-    ];
+  /// [type] 是不是 riverpod 的 provider / family（类型或它的超类型声明在 riverpod 里）。
+  static bool _isProvider(DartType type) {
+    if (type is! InterfaceType) return false;
+    return <InterfaceType>[
+      type,
+      ...type.allSupertypes,
+    ].any((InterfaceType t) => isRiverpodLibrary(t.element.library.uri));
   }
 
   @override
@@ -873,6 +1001,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     final int n = PreferencesViaPrefsCoreRule.preferencesTableRefs(
       _text(node, <Element>{}),
     );
+    if (n == 0 || !sinks.reaches(node)) return;
     for (int i = 0; i < n; i++) {
       _add(
         node,
