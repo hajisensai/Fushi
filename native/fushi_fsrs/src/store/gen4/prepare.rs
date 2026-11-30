@@ -55,8 +55,6 @@
 //!
 //! # 补不了的（拦下，[BlockCode]）
 //!
-//! - 旧库里有 profile 没给缓存配置（`dedup` / `replay_pending` 要刷新协议 3 的缓存行，迁移也要）：Dart 按
-//!   `gen4_migrate_profiles`（[crate::store::gen4::legacy::all_profiles]）逐个给。
 //! - 拷副本之前 `PRAGMA quick_check` 不过（文件坏了）：不在坏文件上补。
 //! - 副本升级到这一版的 schema 之后，缺这一版协议 3 该有的表（[missing_tables]：schema 标记与表对不上，例如开发版
 //!   留下的库标了 13 却没有 v12 的 `sync2_replay_pending`）：协议 3 的命令在这种库上只会报「no such table」，补不了、
@@ -64,7 +62,6 @@
 //!
 //! 协议 1 的主库（`srs_entities` 在 app 主库里，D21）不在这里：那是另一个文件，G7-6 处理。
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
@@ -93,30 +90,12 @@ impl Plan {
     }
 }
 
-/// 只读：[src]（`dryrun::open_legacy` 的读快照，schema 是 [schema]）要补什么。补不了的直接给结论（`Ok(Err(..))`）：
-/// 缺缓存配置。
+/// 只读：[src]（`dryrun::open_legacy` 的读快照，schema 是 [schema]）要补什么。缓存配置全库一份、每个 profile 共用
+/// （[Options::cache_config]），没有按 profile 缺配置这一类拦下；补不了的（文件坏了等）在 [complete] 里判。
 ///
 /// schema 比这一版旧时表形态不同，`preflight` 读不了：全部 profile 都走一遍补完（命令对已经做完的 profile 什么都不写）。
-pub(crate) fn plan(
-    src: &Connection,
-    schema: i64,
-    caches: &BTreeMap<String, String>,
-) -> Result<Result<Plan, Outcome>, String> {
+pub(crate) fn plan(src: &Connection, schema: i64) -> Result<Plan, String> {
     let all = legacy::all_profiles(src)?;
-    let missing: Vec<&str> = all
-        .iter()
-        .filter(|p| !caches.contains_key(*p))
-        .map(String::as_str)
-        .collect();
-    if !missing.is_empty() {
-        return Ok(Err(blocked(
-            BlockCode::MissingCacheConfig,
-            format!(
-                "no cache configuration was given for profile(s) {}",
-                missing.join(", ")
-            ),
-        )));
-    }
     let upgrade = schema < SCHEMA_VERSION;
     let profiles = if upgrade {
         all
@@ -131,7 +110,7 @@ pub(crate) fn plan(
         }
         todo
     };
-    Ok(Ok(Plan { upgrade, profiles }))
+    Ok(Plan { upgrade, profiles })
 }
 
 /// 拷副本之前的完整性检查（`PRAGMA quick_check`）：不过 = 原因。
@@ -288,15 +267,11 @@ fn finish_profiles(
     let n = plan.profiles.len() as u64;
     let now = opts.now_ms;
     let batch = opts.batch.max(1);
+    // 全库一份（[Options::cache_config]），解析一次、每个 profile 的命令共用。
+    let caches: Value = serde_json::from_str(opts.cache_config)
+        .map_err(|e| format!("gen4 prepare: bad cache configuration: {e}"))?;
     for (i, p) in plan.profiles.iter().enumerate() {
         let at = i as u64;
-        // [plan] 已核对过每个 profile 都有。
-        let caches: Value = serde_json::from_str(
-            opts.caches
-                .get(p)
-                .ok_or_else(|| format!("gen4 prepare: no cache configuration for {p}"))?,
-        )
-        .map_err(|e| format!("gen4 prepare: bad cache configuration for {p}: {e}"))?;
         let steps: [(Value, fn(&Value) -> bool); 3] = [
             (
                 json!({"op": "migrate", "profile": p, "now": now, "limit": batch}),

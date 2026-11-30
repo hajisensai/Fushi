@@ -6,10 +6,13 @@
 # from every commit. A branch cut from an old clone still carries that history
 # (new SHAs share nothing with it), and merging or pushing it would bring the
 # whole ~3 GB back. Every old branch's history touches the generated i18n file
-# (fushi/lib/i18n/strings.g.dart, hibiki/lib/i18n/strings.g.dart before the
-# rename); no rewritten commit does (it is gitignored), so its presence in
-# HEAD's history identifies old history. Fix: rebase the branch's own commits onto the new origin/develop
-# (git rebase --onto origin/develop <old-develop> <branch>) or re-clone.
+# (under the app directory's current name or its pre-rename one); no rewritten
+# commit does (it is gitignored), so its presence in HEAD's history identifies
+# old history. The rule itself is tool/history_guard.sh -- one copy, which the
+# local pre-push check (fushi/tool/pre_push_check.dart) runs through this
+# step's own command line. Fix: rebase the branch's own commits onto the new
+# origin/develop (git rebase --onto origin/develop <old-develop> <branch>) or
+# re-clone.
 #
 # 第二个 job 守的是同一件事的另一面：仓库里的脚本不得把完整克隆的历史截断成浅克隆
 # （2026-11-28 真的截断过一次，本机的 .git 是主 checkout 与全部 worktree 共用的）。
@@ -39,12 +42,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Reject pre-rewrite history
-        run: |
-          old="$(git rev-list -n 1 HEAD -- fushi/lib/i18n/strings.g.dart hibiki/lib/i18n/strings.g.dart)"
-          if [ -n "$old" ]; then
-            echo "::error title=History guard::This branch contains pre-rewrite history (commit $old touches the generated strings.g.dart). Rebase your own commits onto the current origin/develop or re-clone; see .github/workflows/history-guard.yml."
-            exit 1
-          fi
+        run: bash tool/history_guard.sh
 
   no-shallow-fetch:
     runs-on: ubuntu-latest

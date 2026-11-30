@@ -192,7 +192,7 @@ class _SrsBrowseInspectorState extends ConsumerState<SrsBrowseInspector> {
     final int seq = ++_seq;
     final SrsCardDetail? detail;
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return;
       detail = await store.cardDetail(widget.row.cardId);
     } catch (e, stack) {
@@ -906,7 +906,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
   }
 
   Future<void> _read() async {
-    final SrsDbStore? store = await readSrsStore(ref);
+    final SrsCollection? store = await readSrsCollection(ref);
     if (store == null) return;
     final SrsCardHistory history = await store.history(widget.detail.card.id);
     final SrsDeckTree tree = await store.deckTree();

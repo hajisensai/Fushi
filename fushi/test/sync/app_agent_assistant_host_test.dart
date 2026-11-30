@@ -36,6 +36,7 @@ import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 class _Settings implements AiSettingsSource {
   _Settings(this.aiProviders);
@@ -464,7 +465,7 @@ void main() {
   Future<(FushiSyncServer, String)> startHost(
     HostAssistantProvider host,
   ) async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: 'tok',
@@ -525,7 +526,7 @@ void main() {
           ),
           (agentHost(ready: false), 'not_ready'),
         ]) {
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: p.join(tmp.path, 'sync-${identityHashCode(host)}'),
         port: 0,
         token: 'tok',
@@ -982,12 +983,14 @@ void main() {
       '释放 client', () async {
     // 与 `FushiServerController.revokePeer` 同一路径：删掉 per-peer 口令 + 清缓存。
     final Set<String> peerTokens = <String>{'peer-tok'};
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync-revoke'),
       port: 0,
       token: 'tok',
       assistant: agentHost(),
-    )..pairedPeerTokensProvider = () async => Set<String>.of(peerTokens);
+
+      pairedPeerTokensProvider: () async => Set<String>.of(peerTokens),
+    );
     await server.start();
     addTearDown(server.stop);
     final String url = 'http://127.0.0.1:${server.port}';
@@ -1119,12 +1122,14 @@ void main() {
           pairedAtMs: 1,
         ),
       );
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: p.join(tmp.path, 'sync'),
         port: 0,
         token: 'tok',
         assistant: host,
-      )..pairedPeerTokensProvider = () async => <String>{'peer-tok'};
+
+        pairedPeerTokensProvider: () async => <String>{'peer-tok'},
+      );
       await server.start();
       addTearDown(server.stop);
       final String url = 'http://127.0.0.1:${server.port}';

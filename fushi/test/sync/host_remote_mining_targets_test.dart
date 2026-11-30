@@ -4,6 +4,7 @@
 //
 // 装配与 main.dart 同形：AppModel 的生产工厂 `createRemoteMiningService()` 给出互联服务，经引擎的路由处理函数
 // 调用；复习是真实 srs.db + Rust 内核（SrsProfileStores 按 uid 开副本），只有平台 Anki 后端是内存替身。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -30,6 +31,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import '../helpers/fake_platform_services.dart';
 import '../srs/srs_test_support.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String _uidA = '01928c3e-0000-7000-8000-00000000000a';
 const String _uidB = '01928c3e-0000-7000-8000-00000000000b';
@@ -211,7 +213,6 @@ void main() {
     await app.setModuleEnabled(ModuleId.srs, true);
     app.srsProfileStoresReader = () => stores;
     revisionBumps = 0;
-    app.srsCardsAddedNotifier = () => revisionBumps++;
     // 主机默认那条链（main.dart 里读 hostMiningAnkiRepositoryProvider）：目标是复习时套激活配置的复习。
     app.hostMiningRepositoryReader = () => app.target == SrsMiningTarget.srs
         ? SrsMiningAnkiRepository(
@@ -321,6 +322,17 @@ void main() {
     });
 
     test('主机默认是 Anki、手机点名激活配置的复习：落激活配置复习并刷新牌组计数', () async {
+      // 牌组计数的重读信号来自库自己发的变更事件（本机写入），不靠制卡链路通知。
+      final SrsDbStore target = (await stores.storeFor(
+        _uidA,
+        fallbackRolloverHour: () => 4,
+      ))!;
+      final StreamSubscription<SrsStoreChange> changes = target.changes.listen((
+        SrsStoreChange c,
+      ) {
+        if (c.needsPush) revisionBumps++;
+      });
+      addTearDown(changes.cancel);
       final Map<String, dynamic> out = await buildRemoteMineResponse(
         _mineBody(
           '犬',
@@ -337,7 +349,8 @@ void main() {
       expect((out['landed'] as Map<String, Object?>)['profile'], _uidA);
       expect(anki.minedPayloads, isEmpty);
       expect(await hasTerm(_uidA, '犬', 'いぬ'), isTrue);
-      expect(revisionBumps, 1);
+      await pumpEventQueue();
+      expect(revisionBumps, greaterThan(0), reason: '激活配置的库发了本机写入事件');
     });
 
     test('显式 Anki 牌组：牌组写进单卡覆盖，landed 带它', () async {
@@ -603,7 +616,7 @@ void main() {
   test(
     '经真实互联服务（FushiSyncServer，与桌面 host 同一个类）：/api/mine/targets 回清单，/api/mine 照 target 落卡',
     () async {
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory('${tmp.path}/sync').path,
         port: 0,
         token: 'tok',

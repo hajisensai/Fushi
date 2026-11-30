@@ -141,18 +141,20 @@ void main() {
         markTestSkipped('库不带 ht_add_dht_nodes');
         return;
       }
+      // DHT 节点是 UDP 端点：必须用 udpPort，不能拿 TCP 的 listenPort 顶
+      // （BUG-5628：UDP bind 被拒时 BUG-2023 回退只挪 UDP，两者会不同）。
+      int a4Udp = 0;
+      int a6Udp = 0;
       await _pollUntil(
-        () => a4.listenPort > 0 && a6.listenPort > 0 && b.listenPort > 0,
+        () => b.listenPort > 0 && a4Udp > 0 && a6Udp > 0,
         timeout: const Duration(seconds: 10),
         what: 'listen ports',
+        onTick: () {
+          a4Udp = a4.sessionStatus()?.udpPort ?? 0;
+          a6Udp = a6.sessionStatus()?.udpPort ?? 0;
+        },
       );
-      expect(
-        b.addDhtNodes(<String>[
-          '127.0.0.1:${a4.listenPort}',
-          '[::1]:${a6.listenPort}',
-        ]),
-        2,
-      );
+      expect(b.addDhtNodes(<String>['127.0.0.1:$a4Udp', '[::1]:$a6Udp']), 2);
       // DHT 是异步起来的：libtorrent 的 session_impl::start_dht 在引导域名
       // （ht_session_create 写死的 dht_bootstrap_nodes）DNS 解析完成前直接
       // return，m_outstanding_router_lookups 归零后才建 dht_tracker；期间

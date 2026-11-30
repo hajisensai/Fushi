@@ -145,6 +145,11 @@ class HeavyLease {
   final File? _slotInfo;
   HeavyLeaseGuard? _guard;
 
+  /// Whether this lease holds its checkout's worktree lock (a
+  /// worktree-exclusive need, admitted with a slot): nothing else of the
+  /// checkout runs or swaps its native libraries until [release].
+  bool get holdsWorktreeLock => _worktreeLock != null;
+
   /// What happens when the guard finds the holder lost ([HeavyLeaseLoss])
   /// instead of leaving the process at once: a holder that has more to
   /// clean up than the lease and its own children (a command to kill and
@@ -159,10 +164,13 @@ class HeavyLease {
     guard.onLost = handler;
   }
 
-  /// Environment for children: nested tools see the lease as already held.
-  Map<String, String> get childEnvironment => slot == null
-      ? const <String, String>{}
-      : <String, String>{kHeavyLeaseEnv: '$pid'};
+  /// Environment for children: nested tools see what this lease holds as
+  /// held -- the slot ([kHeavyLeaseEnv]) and, separately, this checkout's
+  /// worktree lock ([kHeavyWorktreeLockEnv], only when [holdsWorktreeLock]).
+  Map<String, String> get childEnvironment => <String, String>{
+    if (slot != null) kHeavyLeaseEnv: '$pid',
+    if (_worktreeLock != null) kHeavyWorktreeLockEnv: _worktreeLock!.root,
+  };
 
   void release() {
     _guard?.stop();
@@ -290,6 +298,52 @@ int heavyLeaseLossExit(HeavyLeaseLoss why) => switch (why) {
   HeavyLeaseLoss.idle => kHeavyIdleExit,
 };
 
+/// The environment variable a holder of a checkout's worktree lock passes to
+/// its process tree: that checkout's root. Separate from [kHeavyLeaseEnv]
+/// (a held machine slot): an analyze holds a slot but no worktree lock, and a
+/// tool that holds only the worktree lock (ensure_native_libs.dart -- ...)
+/// holds no slot. A child skips the worktree lock only for the very checkout
+/// named here -- the OS lock is the parent's, and waiting for it from below
+/// would deadlock; any other checkout it locks as usual.
+const String kHeavyWorktreeLockEnv = 'FUSHI_HEAVY_WORKTREE_LOCK';
+
+/// [root] in one spelling for comparing checkouts (absolute, `/`, no trailing
+/// separator; case-folded where the file system is: Windows, macOS).
+String heavyWorktreeKey(String root) {
+  String s = Uri.file(
+    root,
+    windows: Platform.isWindows,
+  ).normalizePath().toFilePath(windows: false);
+  if (!s.startsWith('/') && !RegExp(r'^[A-Za-z]:').hasMatch(s)) {
+    s = '${Directory.current.path.replaceAll(r'\', '/')}/$s';
+  }
+  s = s.replaceAll(r'\', '/');
+  while (s.length > 1 && s.endsWith('/')) {
+    s = s.substring(0, s.length - 1);
+  }
+  return Platform.isWindows || Platform.isMacOS ? s.toLowerCase() : s;
+}
+
+/// Why no worktree lock is taken for [worktreeRoot] in [env], or null when
+/// one is: CI and FUSHI_HEAVY=off as for a lease, or a parent that holds this
+/// checkout's lock ([kHeavyWorktreeLockEnv] naming it). A parent's slot
+/// ([kHeavyLeaseEnv]) says nothing about the worktree lock.
+String? heavyWorktreeLockSkipReason(
+  Map<String, String> env,
+  String worktreeRoot,
+) {
+  if (env['CI'] == 'true') return 'CI';
+  if ((env['FUSHI_HEAVY'] ?? '').toLowerCase() == 'off') {
+    return 'FUSHI_HEAVY=off';
+  }
+  final String held = env[kHeavyWorktreeLockEnv] ?? '';
+  if (held.isNotEmpty &&
+      heavyWorktreeKey(held) == heavyWorktreeKey(worktreeRoot)) {
+    return 'held by the parent ($held)';
+  }
+  return null;
+}
+
 /// This process's own caller watch, made at the first lease it asks for.
 HeavyCallerWatch? _ownCaller;
 
@@ -402,7 +456,17 @@ Future<HeavyLease> acquireHeavyLease({
   }
   final String? skip = heavyLeaseSkipReason(env);
   final HeavyLease lease = skip != null
-      ? HeavyLease._(slot: null, skipReason: skip, waited: Duration.zero)
+      ? await _withoutSlot(
+          need: need,
+          label: label,
+          skip: skip,
+          worktreeRoot: worktreeRoot,
+          runKey: runKey,
+          waitMax: waitMax,
+          callerGone: callerGone,
+          say: say,
+          env: env,
+        )
       : await _acquire(
           need: need,
           label: label,
@@ -432,6 +496,103 @@ Future<HeavyLease> acquireHeavyLease({
   return lease;
 }
 
+/// Runs [body] holding this checkout's worktree lock -- the one every
+/// worktree-exclusive heavy run (a test, a build) holds for its whole run --
+/// but no machine slot and no memory booking. For work that must not overlap
+/// a run of this checkout yet uses no memory worth booking: swapping the
+/// prebuilt native libraries a running test has loaded
+/// (host_native_libs.dart).
+///
+/// Under a parent that holds this checkout's worktree lock
+/// ([kHeavyWorktreeLockEnv] naming it: waiting for it from below would
+/// deadlock), on CI and with FUSHI_HEAVY=off, [body] runs without it
+/// ([heavyWorktreeLockSkipReason]); a parent's slot alone ([kHeavyLeaseEnv],
+/// an analyze) does not count. [waitMax] bounds the wait for the lock as it
+/// bounds a lease's (null: no bound): past it, [HeavyLeaseTimeout] (`...
+/// gives up: ...`; heavy.dart exits 75 on it). [waited] hears how long the
+/// wait took once the lock is held (zero when none was taken), so a caller
+/// that queues afterwards can bound both waits by one limit.
+Future<T> withHeavyWorktreeLock<T>(
+  String worktreeRoot,
+  String label,
+  Future<T> Function() body, {
+  Duration? waitMax,
+  Map<String, String>? environment,
+  void Function(String)? log,
+  void Function(Duration waited)? waited,
+}) async {
+  final Map<String, String> env = environment ?? Platform.environment;
+  if (heavyWorktreeLockSkipReason(env, worktreeRoot) != null) {
+    waited?.call(Duration.zero);
+    return body();
+  }
+  final Stopwatch sw = Stopwatch()..start();
+  final _WorktreeLock lock = await _waitWorktreeLock(
+    worktreeRoot,
+    label,
+    sw,
+    waitMax,
+    log ?? (String l) => stderr.writeln(l),
+    null,
+    state: heavyStateDir(env)..createSync(recursive: true),
+  );
+  waited?.call(sw.elapsed);
+  try {
+    return await body();
+  } finally {
+    lock.release();
+  }
+}
+
+/// What is left of the wait limit [limit] (null: none) after [spent] went to
+/// an earlier wait for the same run (the worktree lock before the queue):
+/// never negative, so one limit bounds both waits together.
+Duration? heavyRemainingWait(Duration? limit, Duration spent) {
+  if (limit == null) return null;
+  return spent >= limit ? Duration.zero : limit - spent;
+}
+
+/// A lease without a slot ([skip]: CI, FUSHI_HEAVY=off, a parent's slot).
+/// Under a parent's slot alone the worktree lock is still this run's to take
+/// for a worktree-exclusive [need]: only [kHeavyWorktreeLockEnv] naming this
+/// checkout says the parent holds it (an analyze parent holds a slot, not the
+/// lock).
+Future<HeavyLease> _withoutSlot({
+  required HeavyNeed need,
+  required String label,
+  required String skip,
+  required String? worktreeRoot,
+  required String? runKey,
+  required Duration? waitMax,
+  required bool Function()? callerGone,
+  required void Function(String) say,
+  required Map<String, String> env,
+}) async {
+  final Stopwatch sw = Stopwatch()..start();
+  _WorktreeLock? worktree;
+  if (need.worktreeExclusive &&
+      worktreeRoot != null &&
+      heavyWorktreeLockSkipReason(env, worktreeRoot) == null) {
+    worktree = await _waitWorktreeLock(
+      worktreeRoot,
+      label,
+      sw,
+      waitMax,
+      say,
+      null,
+      state: heavyStateDir(env)..createSync(recursive: true),
+      runKey: runKey,
+      callerGone: callerGone,
+    );
+  }
+  return HeavyLease._(
+    slot: null,
+    skipReason: skip,
+    waited: sw.elapsed,
+    worktreeLock: worktree,
+  );
+}
+
 Future<HeavyLease> _acquire({
   required HeavyNeed need,
   required String label,
@@ -459,7 +620,9 @@ Future<HeavyLease> _acquire({
             );
 
   _WorktreeLock? worktree;
-  if (need.worktreeExclusive && worktreeRoot != null) {
+  if (need.worktreeExclusive &&
+      worktreeRoot != null &&
+      heavyWorktreeLockSkipReason(env, worktreeRoot) == null) {
     worktree = await _waitWorktreeLock(
       worktreeRoot,
       label,
@@ -530,9 +693,12 @@ Future<HeavyLease> _acquire({
 final Set<String> _heldWorktrees = <String>{};
 
 class _WorktreeLock {
-  _WorktreeLock(this.file, this.key, this.inheritedUs);
+  _WorktreeLock(this.file, this.key, this.inheritedUs, this.root);
   final RandomAccessFile file;
   final String key;
+
+  /// The checkout this locks (what [kHeavyWorktreeLockEnv] passes down).
+  final String root;
 
   /// When the queued run this one superseded while waiting for the lock had
   /// queued (its place in the queue is this run's now), else null.
@@ -580,7 +746,7 @@ Future<_WorktreeLock> _waitWorktreeLock(
           if (runKey != null) 'runKey': runKey,
         }),
       );
-      return _WorktreeLock(f, key, inheritedUs);
+      return _WorktreeLock(f, key, inheritedUs, root);
     }
     // The holder is this same run, still queued (a re-launched script): it
     // is told to leave and this one takes its place once the lock is free.
@@ -596,7 +762,7 @@ Future<_WorktreeLock> _waitWorktreeLock(
     }
     if (waitMax != null && sw.elapsed > waitMax) {
       throw HeavyLeaseTimeout(
-        'heavy: worktree still busy after '
+        'heavy: $label gives up: worktree still busy after '
         '${sw.elapsed.inMinutes} min (${_worktreeHolderText(info)})',
       );
     }
@@ -1524,3 +1690,142 @@ HeavyJob? joinHeavyJob(int? capMb, {void Function(String line)? log}) {
 /// The job this process joined ([joinHeavyJob]): what a held slot's guard
 /// reads the tree's CPU time from.
 HeavyJob? _joinedJob;
+
+const int _kProcessTerminate = 0x0001;
+const int _kProcessSetQuota = 0x0100;
+
+final int Function(int, int, int) _openProcess = _kernel32
+    .lookupFunction<
+      IntPtr Function(Uint32, Int32, Uint32),
+      int Function(int, int, int)
+    >('OpenProcess');
+final int Function(int) _closeHandle = _kernel32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+final int Function(int, int) _terminateJob = _kernel32
+    .lookupFunction<Int32 Function(IntPtr, Uint32), int Function(int, int)>(
+      'TerminateJobObject',
+    );
+
+/// One step's own Job Object, nested in the tool's ([joinHeavyJob]): a tool
+/// that runs several commands one after another (tool/pre_push_check.dart)
+/// gives each its kind's memory ceiling and ends whatever it left behind
+/// before the next one starts.
+///
+/// Without it every step shared the tool's one job, sized for a test batch:
+/// a full `flutter analyze` (ceiling 16 GB, peaks of 10-15 GB) ran under the
+/// test ceiling of 12 GB and died on it with 0xC0000409, and the analysis
+/// server it orphaned kept its memory while the next two analyzes ran --
+/// three analysis servers in one 12 GB job (2026-11-28/29, twice).
+class HeavyStepJob {
+  HeavyStepJob._(this._handle, this.capMb);
+
+  int _handle;
+
+  /// The step's memory ceiling in MB.
+  final int capMb;
+
+  /// A job with a [capMb] ceiling and kill-on-close, empty until [adopt].
+  /// Null wherever [joinHeavyJob] gives none (non-Windows, CI,
+  /// FUSHI_HEAVY=off) or the OS refuses: the step then runs in the tool's
+  /// job alone.
+  static HeavyStepJob? open(int capMb) {
+    if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
+    final String? skip = heavyLeaseSkipReason(Platform.environment);
+    if (skip == 'CI' || skip == 'FUSHI_HEAVY=off') return null;
+    final int job = _createJob(nullptr, nullptr);
+    if (job == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
+    try {
+      info.cast<Uint32>()[16 ~/ 4] = _kLimitKillOnJobClose | _kLimitJobMemory;
+      info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
+      if (_setJob(
+            job,
+            _kExtendedLimitInformation,
+            info.cast(),
+            _kExtendedLimitSize,
+          ) ==
+          0) {
+        _closeHandle(job);
+        return null;
+      }
+    } finally {
+      calloc.free(info);
+    }
+    return HeavyStepJob._(job, capMb);
+  }
+
+  /// Puts the process [pid] -- and everything it starts from now on -- into
+  /// this job. False when the OS refused (the process already ended, or the
+  /// job is closed): it then stays in the tool's job.
+  ///
+  /// The caller starts the process first and adopts it next, so a child the
+  /// process starts in between (cmd.exe starting the real command when the
+  /// caller runs it through a shell) is in the tool's job only: outside this
+  /// step's ceiling and not ended by [close]. The window is the few
+  /// milliseconds between the two calls (test/tools/heavy_step_job_test.dart
+  /// measures the usual case: the shell's child lands in the step's job).
+  /// What slips through is still inside the tool's job ([joinHeavyJob]): its
+  /// memory counts against the tool-wide ceiling and it dies with the tool.
+  bool adopt(int pid) {
+    if (_handle == 0) return false;
+    final int process = _openProcess(
+      _kProcessSetQuota | _kProcessTerminate,
+      0,
+      pid,
+    );
+    if (process == 0) return false;
+    try {
+      return _assignJob(_handle, process) != 0;
+    } finally {
+      _closeHandle(process);
+    }
+  }
+
+  /// CPU time (user + kernel) the step's tree has used so far, the
+  /// processes that already ended included; null when the OS does not say.
+  Duration? cpuTime() {
+    if (_handle == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kBasicAccountingSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kBasicAccountingInformation,
+        info.cast(),
+        _kBasicAccountingSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      final Pointer<Int64> t = info.cast<Int64>();
+      return Duration(microseconds: (t[0] + t[1]) ~/ 10);
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  /// Peak committed memory of the step's tree so far, in MB.
+  int? peakMb() {
+    if (_handle == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kExtendedLimitInformation,
+        info.cast(),
+        _kExtendedLimitSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      return info.cast<Uint64>()[136 ~/ 8] ~/ (1024 * 1024);
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  /// Ends every process still in the job and closes it; safe to call twice.
+  void close() {
+    if (_handle == 0) return;
+    _terminateJob(_handle, 1);
+    _closeHandle(_handle);
+    _handle = 0;
+  }
+}

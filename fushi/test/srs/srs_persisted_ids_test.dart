@@ -117,8 +117,7 @@ void main() {
 
     setUp(() async {
       final SrsStorage srs = await openSrsTestStorage();
-      srs.core.sync2(<String, Object?>{
-        'op': 'identity',
+      srs.core.sync2(SrsKernelOp.identity, <String, Object?>{
         'profile': kSrsTestProfile,
         'now': DateTime.now().millisecondsSinceEpoch,
       });

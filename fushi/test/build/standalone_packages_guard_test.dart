@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/pre_push_ci_gates.dart' show resolveBash;
 import '../helpers/workspace_pubspec.dart';
 
 const String _script = 'tool/pub_get_standalone.sh';
@@ -69,13 +70,45 @@ void main() {
   );
   final WorkspacePubspec workspace = WorkspacePubspec.load();
 
-  test('packages/ 下每个包：workspace 成员，或登记为各自求解，二者恰居其一', () {
-    final List<String> packages = <String>[
+  test('每个带 pubspec 的包（packages/ 下全部 + tool/dart_format.sh 排版范围内全部）：'
+      'workspace 成员，或登记为各自求解，二者恰居其一', () {
+    // 排版范围取自 tool/dart_format.sh 的 out_of_scope 清单（只写一次）：范围内
+    // 第三种状态的包（有 pubspec、没人解析）会被格式化器算给根包，本机解析过它的
+    // 人和 CI 排出两种风格（2026-11-29：tool/symindex、tool/barrel_imports）。
+    final RegExpMatch? scope = RegExp(
+      r'^out_of_scope=\(\n((?:.*\n)*?)\)$',
+      multiLine: true,
+    ).firstMatch(read('tool/dart_format.sh'));
+    expect(
+      scope,
+      isNotNull,
+      reason: 'tool/dart_format.sh 里找不到 out_of_scope 清单',
+    );
+    final List<String> excludes = <String>[
+      for (final String line in scope![1]!.split('\n'))
+        if (line.trim().isNotEmpty) line.trim().replaceAll("'", ''),
+    ];
+    expect(excludes, isNotEmpty);
+    final ProcessResult tracked = Process.runSync('git', <String>[
+      'ls-files',
+      '--',
+      '**/pubspec.yaml',
+      ...excludes,
+    ], workingDirectory: '..');
+    expect(tracked.exitCode, 0, reason: '${tracked.stderr}');
+    final List<String> inFormatScope = <String>[
+      for (final String line in (tracked.stdout as String).split('\n'))
+        if (line.trim().isNotEmpty)
+          line.trim().substring(0, line.trim().length - '/pubspec.yaml'.length),
+    ];
+    expect(inFormatScope, contains('tool/symindex'), reason: '排版范围的枚举塌了');
+    final List<String> packages = <String>{
       for (final FileSystemEntity e in Directory('../packages').listSync())
         if (e is Directory && File('${e.path}/pubspec.yaml').existsSync())
           'packages/${e.uri.pathSegments.lastWhere((String s) => s.isNotEmpty)}',
-    ]..sort();
-    expect(packages.length, greaterThanOrEqualTo(20), reason: '枚举塌了：实测 24 个包');
+      ...inFormatScope,
+    }.toList()..sort();
+    expect(packages.length, greaterThanOrEqualTo(20), reason: '枚举塌了：实测 27 个包');
     expect(standalone, isNotEmpty);
     expect(packages, containsAll(standalone), reason: '登记了不存在的包');
 
@@ -120,6 +153,62 @@ void main() {
             '要给它开例外）：不入库的话 CI 每次全新解析，门与包测试跑的版本没人钉',
       );
     }
+  });
+
+  // 用真脚本、在一个临时仓库里跑：自检写在脚本里，只查脚本文本抓不到「判错了目录」。
+  test('tool/dart_format.sh 自检：范围内有包没解析就拒绝，不拿别的包的语言版本排版', () {
+    final Directory repo = Directory.systemTemp.createTempSync(
+      'fushi_dart_format_selfcheck_',
+    );
+    addTearDown(() => repo.deleteSync(recursive: true));
+    void write(String path, String text) => File('${repo.path}/$path')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(text);
+    ProcessResult git(List<String> args) =>
+        Process.runSync('git', args, workingDirectory: repo.path);
+
+    write('tool/dart_format.sh', read('tool/dart_format.sh'));
+    write('pubspec.yaml', 'name: root\nworkspace:\n  - member\n');
+    write('member/pubspec.yaml', 'name: member\nresolution: workspace\n');
+    write('member/lib/a.dart', 'void a() {}\n');
+    write('alone/pubspec.yaml', 'name: alone\n');
+    write('alone/lib/b.dart', 'void b() {}\n');
+    // 范围外的包没解析不算数。
+    write('third_party/vendored/pubspec.yaml', 'name: vendored\n');
+    expect(git(<String>['init', '-q']).exitCode, 0);
+    expect(git(<String>['add', '-A']).exitCode, 0);
+
+    const String config = '{"configVersion": 2, "packages": []}';
+    ProcessResult check() => Process.runSync(resolveBash(), <String>[
+      'tool/dart_format.sh',
+      'check',
+    ], workingDirectory: repo.path);
+
+    final ProcessResult nothingResolved = check();
+    expect(nothingResolved.exitCode, 2, reason: '${nothingResolved.stderr}');
+    final String refused = '${nothingResolved.stderr}';
+    expect(refused, contains('package not resolved: . '));
+    expect(refused, contains('package not resolved: member '));
+    expect(refused, contains('package not resolved: alone '));
+    expect(refused, isNot(contains('third_party')));
+
+    // 根解析了：成员跟着算解析，各自求解的那个还没有。
+    write('.dart_tool/package_config.json', config);
+    final ProcessResult standaloneMissing = check();
+    expect(standaloneMissing.exitCode, 2);
+    expect(
+      '${standaloneMissing.stderr}',
+      contains('package not resolved: alone '),
+    );
+    expect('${standaloneMissing.stderr}', isNot(contains('member')));
+
+    write('alone/.dart_tool/package_config.json', config);
+    final ProcessResult resolved = check();
+    expect(
+      '${resolved.stderr}',
+      isNot(contains('package not resolved')),
+      reason: '都解析了还拒绝',
+    );
   });
 
   test('调用形状：命令位置上的 bash / Git Bash，提到文件名的文字不算', () {

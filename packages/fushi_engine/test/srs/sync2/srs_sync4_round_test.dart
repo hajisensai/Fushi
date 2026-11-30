@@ -14,7 +14,7 @@ import 'dart:typed_data';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsSync2Result;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 import 'package:test/test.dart';
 
 Uint8List _b(String s) => Uint8List.fromList(utf8.encode(s));
@@ -39,11 +39,17 @@ class _FakeHost implements SrsSync2Host {
 
   @override
   Future<SrsSync2Result> sync2Command(
-    Map<String, Object?> request, {
+    SrsKernelOp kernelOp, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> blobs = const <Uint8List>[],
-  }) async {
+  ]) async {
+    // 记成线上的形状（`op` 是命令名）：下面的断言按命令名筛。
+    final Map<String, Object?> request = <String, Object?>{
+      ...args,
+      'op': kernelOp.wire,
+    };
     requests.add(request);
-    final String op = request['op']! as String;
+    final String op = kernelOp.wire;
     switch (op) {
       case 'identity':
         return const SrsSync2Result(<String, Object?>{
