@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:drift/isolate.dart' show DriftIsolate;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart';
 
 /// 后台所有者 isolate 的调试名（测试据此确认命令确实不在调用方执行）。
@@ -72,10 +73,12 @@ final class AggregateSyncOwner {
   /// [debugAggregateSyncOwnerInline] 模式下的上下文（命令在调用方执行）。
   final AggregateOwnerContext? _inline;
   final Completer<SendPort> _ready = Completer<SendPort>();
-  final Map<int, Completer<Object?>> _pending = <int, Completer<Object?>>{};
+
+  /// 在等回信的命令（共享回信信封：失败以所有者 isolate 里的原错误对象结束）。
+  final PendingIsolateReplies<Object?> _pending =
+      PendingIsolateReplies<Object?>();
   final Completer<void> _exited = Completer<void>();
   SendPort? _commands;
-  int _nextId = 0;
   bool _closing = false;
 
   /// 为 [db] 起一个后台所有者。用完必须 [close]（放在 finally 里）。
@@ -122,11 +125,9 @@ final class AggregateSyncOwner {
     if (commands == null || _closing || _exited.isCompleted) {
       throw StateError('AggregateSyncOwner is closed');
     }
-    final int id = _nextId++;
-    final Completer<Object?> reply = Completer<Object?>();
-    _pending[id] = reply;
-    commands.send((id, command));
-    return (await reply.future) as R;
+    final ({int id, Future<Object?> result}) reply = _pending.open();
+    commands.send((reply.id, command));
+    return (await reply.result) as R;
   }
 
   /// 让所有者关掉自己的库连接并退出，等它真正退出再返回。幂等。
@@ -147,33 +148,22 @@ final class AggregateSyncOwner {
       _ready.complete(message);
       return;
     }
-    final (int id, bool ok, Object? value, String? stack) =
-        message! as (int, bool, Object?, String?);
-    if (id < 0) {
+    final IsolateReply reply = message! as IsolateReply;
+    if (reply.id == _kStartupFailure) {
       // 启动失败（接不上库）：所有者已自行退出。
-      _ready.completeError(value!, StackTrace.fromString(stack ?? ''));
+      final (Object error, StackTrace stack) = reply.failure;
+      _ready.completeError(error, stack);
       return;
     }
-    final Completer<Object?>? reply = _pending.remove(id);
-    if (reply == null) return;
-    if (ok) {
-      reply.complete(value);
-    } else {
-      reply.completeError(value!, StackTrace.fromString(stack ?? ''));
-    }
+    _pending.deliver(reply);
   }
 
   void _onExit() {
     _replies!.close();
     _exit!.close();
-    final StateError gone = StateError(
-      'AggregateSyncOwner isolate exited unexpectedly',
-    );
+    final RemoteError gone = isolateDeath(null, kAggregateSyncOwnerDebugName);
     if (!_ready.isCompleted) _ready.completeError(gone);
-    for (final Completer<Object?> reply in _pending.values) {
-      reply.completeError(gone);
-    }
-    _pending.clear();
+    _pending.failAll(gone);
     if (!_exited.isCompleted) _exited.complete();
   }
 
@@ -188,7 +178,7 @@ Future<void> _ownerMain((SendPort, DriftIsolate) args) async {
   try {
     db = FushiDatabase.shared(await connection.connect());
   } catch (e, stack) {
-    _sendReply(replies, -1, false, e, stack);
+    IsolateReply.sendError(replies, _kStartupFailure, e, stack);
     return;
   }
   final ReceivePort commands = ReceivePort(
@@ -202,9 +192,9 @@ Future<void> _ownerMain((SendPort, DriftIsolate) args) async {
       final (int id, AggregateOwnerCommand<Object?> command) =
           message as (int, AggregateOwnerCommand<Object?>);
       try {
-        _sendReply(replies, id, true, await command(context), null);
+        IsolateReply.sendValue(replies, id, await command(context));
       } catch (e, stack) {
-        _sendReply(replies, id, false, e, stack);
+        IsolateReply.sendError(replies, id, e, stack);
       }
     }
   } finally {
@@ -214,24 +204,5 @@ Future<void> _ownerMain((SendPort, DriftIsolate) args) async {
   }
 }
 
-/// 发一条回复。异常对象发不过去（持有不可发送的资源）时退成 [RemoteError]，
-/// 保住「调用方一定收到回复」，不让这条命令永远挂起。
-void _sendReply(
-  SendPort replies,
-  int id,
-  bool ok,
-  Object? value,
-  StackTrace? stack,
-) {
-  try {
-    replies.send((id, ok, value, stack?.toString()));
-  } catch (_) {
-    if (ok) rethrow; // 命令结果必须可发送：这是调用方代码的 bug，不掩盖。
-    replies.send((
-      id,
-      false,
-      RemoteError(value.toString(), stack?.toString() ?? ''),
-      stack?.toString(),
-    ));
-  }
-}
+/// 启动失败（接不上库）回信的编号（命令编号从 0 起）。
+const int _kStartupFailure = -1;

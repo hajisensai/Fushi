@@ -93,6 +93,9 @@ dependencies:
     path: ../packages/fushi_cli
   fushi_engine:
     path: ../packages/fushi_engine
+  # 跨 isolate 请求 / 回信的错误信封（唯一实现：原错误对象回到宿主、worker 死亡让在等的请求失败）。
+  fushi_isolate_reply:
+    path: ../packages/fushi_isolate_reply
   fushi_anki:
     path: ../packages/fushi_anki
   fushi_srs:

@@ -338,7 +338,8 @@ class _EngineOwner {
     }
   }
 
-  /// 结果发不过去时 `send` 抛 [ArgumentError]，落进调用方的 `catch` 当这条命令的失败回信。
+  /// 结果发不过去（引用了不可发送的对象）时由 [IsolateReply.sendValue] 自己以 `RemoteError`
+  /// 结束这次请求，不会抛进调用方的 `catch`。
   void _reply(int id, Object? value) {
     if (id < 0) return;
     IsolateReply.sendValue(_host, id, value);

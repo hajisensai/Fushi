@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 import 'fushi_rwkv_library.dart';
 import 'rwkv_native.dart';
@@ -398,6 +399,9 @@ class RwkvSchedWorker {
       _Boot(responses.sendPort, library.libraryPath, config),
       debugName: 'fushi-rwkv-sched',
       errorsAreFatal: false,
+      // 未捕获错误：输出流以 [isolateDeath] 出错并结束；退出（null）= 停了。
+      onError: responses.sendPort,
+      onExit: responses.sendPort,
     );
     final StreamIterator<Object?> first = StreamIterator<Object?>(responses);
     await first.moveNext();
@@ -405,7 +409,12 @@ class RwkvSchedWorker {
     if (hello is! SendPort) {
       responses.close();
       isolate.kill(priority: Isolate.immediate);
-      throw (hello! as _Failure).rebuild();
+      // 启动失败经共享回信信封带回原错误对象（缺库仍是 FushiRwkvUnavailableError）。
+      if (hello is IsolateReply) {
+        final (Object error, StackTrace stack) = hello.failure;
+        Error.throwWithStackTrace(error, stack);
+      }
+      throw isolateDeath(hello, 'fushi-rwkv-sched');
     }
     final RwkvSchedWorker worker = RwkvSchedWorker._(isolate, hello, bindings);
     unawaited(worker._pump(first, responses));
@@ -431,14 +440,16 @@ class RwkvSchedWorker {
     while (await responses.moveNext()) {
       final Object? message = responses.current;
       if (message == null) break;
-      if (message is _Failure) {
-        _outputs.addError(message.rebuild());
+      if (message is IsolateReply) {
+        final (Object error, StackTrace stack) = message.failure;
+        _outputs.addError(error, stack);
         continue;
       }
-      final Uint8List output = (message as TransferableTypedData)
-          .materialize()
-          .asUint8List();
-      _outputs.add(output);
+      if (message is! TransferableTypedData) {
+        _outputs.addError(isolateDeath(message, 'fushi-rwkv-sched'));
+        break;
+      }
+      _outputs.add(message.materialize().asUint8List());
     }
     port.close();
     _closed = true;
@@ -489,22 +500,8 @@ class _Boot {
   final Uint8List config;
 }
 
-/// 跨 isolate 传回的错误（异常对象本身不一定能发送）。
-class _Failure {
-  const _Failure(this.unavailable, this.message);
-
-  factory _Failure.of(Object error) => _Failure(
-    error is FushiRwkvUnavailableError,
-    error is RwkvNativeException ? error.message : error.toString(),
-  );
-
-  final bool unavailable;
-  final String message;
-
-  Object rebuild() => unavailable
-      ? FushiRwkvUnavailableError(message)
-      : RwkvNativeException(-4, message);
-}
+/// 失败回信的编号：启动失败与「这条输入处理失败」都只有一条在途，流按到达顺序对应。
+const int _kFailure = 0;
 
 Future<void> _main(_Boot boot) async {
   final _Bindings bindings;
@@ -525,8 +522,8 @@ Future<void> _main(_Boot boot) async {
     } finally {
       malloc.free(config);
     }
-  } catch (error) {
-    boot.reply.send(_Failure.of(error));
+  } catch (error, stack) {
+    IsolateReply.sendError(boot.reply, _kFailure, error, stack);
     return;
   }
   final ReceivePort inputs = ReceivePort();
@@ -546,8 +543,11 @@ Future<void> _main(_Boot boot) async {
         outLength,
       );
       if (out == nullptr) {
-        boot.reply.send(
-          _Failure(false, bindings.error('frwkv_sched_step failed')),
+        IsolateReply.sendError(
+          boot.reply,
+          _kFailure,
+          RwkvNativeException(-4, bindings.error('frwkv_sched_step failed')),
+          StackTrace.current,
         );
         break;
       }

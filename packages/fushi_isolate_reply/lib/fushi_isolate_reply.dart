@@ -37,6 +37,13 @@ final class IsolateReply {
   /// 回信的 isolate 的 `debugName`。
   final String? origin;
 
+  /// 失败回信（[ok] 为 false）的原错误对象与 worker 一侧的堆栈：不经 [PendingIsolateReplies]、
+  /// 直接把失败交给别的通道（流式 worker 的 `controller.addError`）时用。
+  (Object, StackTrace) get failure {
+    if (ok) throw StateError('IsolateReply $id is a success reply');
+    return (payload!, StackTrace.fromString(stack ?? ''));
+  }
+
   /// worker 侧：把 [value] 作为请求 [id] 的结果送回。[value] 发不过去（引用了不可发送的对象）
   /// 时这次请求以 [RemoteError] 失败结束：回信一定送到，worker 不因 `send` 抛出而死、请求不挂住。
   static void sendValue(SendPort port, int id, Object? value) {
@@ -151,5 +158,86 @@ final class PendingIsolateReplies<T> {
     for (final Completer<T> waiting in all) {
       waiting.completeError(error, stack);
     }
+  }
+}
+
+/// 一次性后台任务：新起一个 isolate 跑 [job]，以它的结果或**原错误对象**结束（与 `Isolate.run`
+/// 同一口径，回信走 [IsolateReply] / [PendingIsolateReplies]），另外：
+///
+/// - 进度：[job] 经第二个参数 `emit` 发回任意条进度消息，宿主一侧按到达顺序交给 [onProgress]
+///   （解包逐块回报字节数这类）；
+/// - 中止：[abort] 完成时杀掉 isolate，任务以 [abort] 给出的对象结束（调用方自己的「已取消」）；
+/// - worker 死亡（未捕获错误、被杀、没回信就退出）：任务以 [isolateDeath] 的 `RemoteError` 结束。
+///
+/// [job] 与 [argument] 要能发给新 isolate（顶层 / 静态函数，或只捕获可发送值的闭包）。
+Future<R> runIsolateJob<A, R>(
+  FutureOr<R> Function(A argument, void Function(Object? progress) emit) job,
+  A argument, {
+  void Function(Object? progress)? onProgress,
+  Future<Object>? abort,
+  String debugName = 'isolate-job',
+}) async {
+  final ReceivePort port = ReceivePort(debugName);
+  final PendingIsolateReplies<R> pending = PendingIsolateReplies<R>();
+  final ({int id, Future<R> result}) request = pending.open();
+  // 回信、进度、死亡消息走同一个端口：同一端口按发送顺序到达，回信一定先于 onExit。
+  port.listen((Object? message) {
+    if (message is IsolateReply) {
+      pending.deliver(message);
+    } else if (message is _JobProgress) {
+      onProgress?.call(message.value);
+    } else {
+      pending.failAll(isolateDeath(message, debugName));
+    }
+  });
+  Isolate? isolate;
+  bool aborted = false;
+  unawaited(
+    abort?.then((Object reason) {
+      aborted = true;
+      isolate?.kill(priority: Isolate.immediate);
+      pending.failAll(reason);
+    }),
+  );
+  try {
+    isolate = await Isolate.spawn<_JobStart<A, R>>(
+      _jobMain<A, R>,
+      _JobStart<A, R>(job, argument, request.id, port.sendPort),
+      onError: port.sendPort,
+      onExit: port.sendPort,
+      debugName: debugName,
+    );
+    if (aborted) isolate.kill(priority: Isolate.immediate);
+    return await request.result;
+  } finally {
+    port.close();
+    isolate?.kill(priority: Isolate.immediate);
+  }
+}
+
+/// [runIsolateJob] 的一条进度消息（与回信、死亡消息区分开）。
+final class _JobProgress {
+  const _JobProgress(this.value);
+  final Object? value;
+}
+
+final class _JobStart<A, R> {
+  const _JobStart(this.job, this.argument, this.id, this.port);
+  final FutureOr<R> Function(A argument, void Function(Object? progress) emit)
+  job;
+  final A argument;
+  final int id;
+  final SendPort port;
+}
+
+Future<void> _jobMain<A, R>(_JobStart<A, R> start) async {
+  try {
+    final R value = await start.job(
+      start.argument,
+      (Object? progress) => start.port.send(_JobProgress(progress)),
+    );
+    IsolateReply.sendValue(start.port, start.id, value);
+  } catch (error, stack) {
+    IsolateReply.sendError(start.port, start.id, error, stack);
   }
 }

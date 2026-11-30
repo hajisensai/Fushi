@@ -11,7 +11,6 @@
 // 状态监测用常驻的 [ThreadCpuWorker]，不每秒新起 isolate。
 
 import 'dart:async';
-import 'dart:collection';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -19,6 +18,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 /// 一条线程的读数。[id] 只在本进程内、该线程存活期间稳定（用来对齐前后两次读数）。
 @immutable
@@ -632,7 +632,8 @@ final class ThreadCpuWorker implements ThreadCpuSource {
       _threadCpuWorkerMain,
       (_responses.sendPort, uiThreadId),
       debugName: 'thread-cpu-sampler',
-      // 后台 isolate 意外退出时收到 null：还在等的读取以错误结束，之后不再可用。
+      // 后台 isolate 未捕获错误 / 意外退出：还在等的读取以错误结束，之后不再可用。
+      onError: _responses.sendPort,
       onExit: _responses.sendPort,
     );
     unawaited(
@@ -645,8 +646,10 @@ final class ThreadCpuWorker implements ThreadCpuSource {
   final ReceivePort _responses = ReceivePort('thread-cpu-sampler');
   late final Future<Isolate> _isolate;
   final Completer<SendPort> _requests = Completer<SendPort>();
-  final Queue<Completer<List<ThreadCpuTime>>> _pending =
-      Queue<Completer<List<ThreadCpuTime>>>();
+
+  /// 在等回信的读取（共享回信信封：失败以 worker 里的原错误对象结束）。
+  final PendingIsolateReplies<List<ThreadCpuTime>> _pending =
+      PendingIsolateReplies<List<ThreadCpuTime>>();
   bool _closed = false;
 
   @override
@@ -654,35 +657,25 @@ final class ThreadCpuWorker implements ThreadCpuSource {
     if (_closed) throw StateError('ThreadCpuWorker closed');
     final SendPort port = await _requests.future;
     if (_closed) throw StateError('ThreadCpuWorker closed');
-    final Completer<List<ThreadCpuTime>> done =
-        Completer<List<ThreadCpuTime>>();
-    _pending.addLast(done);
-    port.send(true);
-    return done.future;
+    final ({int id, Future<List<ThreadCpuTime>> result}) request = _pending
+        .open();
+    port.send(request.id);
+    return request.result;
   }
 
   void _onResponse(Object? message) {
-    if (message == null) {
-      close();
-      return;
-    }
     if (message is SendPort) {
       _requests.complete(message);
-      return;
-    }
-    if (_pending.isEmpty) return;
-    final Completer<List<ThreadCpuTime>> done = _pending.removeFirst();
-    if (message is List<ThreadCpuTime>) {
-      done.complete(message);
+    } else if (message is IsolateReply) {
+      _pending.deliver(message);
     } else {
-      done.completeError(StateError('thread cpu read failed: $message'));
+      _failAll(isolateDeath(message, 'thread-cpu-sampler'));
+      close();
     }
   }
 
   void _failAll(Object error, [StackTrace? stack]) {
-    while (_pending.isNotEmpty) {
-      _pending.removeFirst().completeError(error, stack);
-    }
+    _pending.failAll(error, stack);
     if (!_requests.isCompleted) _requests.completeError(error, stack);
     // 没人等这个 future 时别把错误抛成未处理异常。
     unawaited(_requests.future.then<void>((_) {}, onError: (_) {}));
@@ -703,16 +696,22 @@ final class ThreadCpuWorker implements ThreadCpuSource {
   }
 }
 
-/// 后台 isolate 入口：先回传自己的请求端口，之后每收到一个请求读一次。
+/// 后台 isolate 入口：先回传自己的请求端口，之后每收到一个请求（编号）读一次，结果或原错误
+/// 对象经 [IsolateReply] 送回。
 void _threadCpuWorkerMain((SendPort, int?) args) {
   final (SendPort reply, int? uiThreadId) = args;
   final ReceivePort requests = ReceivePort();
   reply.send(requests.sendPort);
-  requests.listen((Object? _) {
+  requests.listen((Object? message) {
+    final int id = message! as int;
     try {
-      reply.send(readThreadCpuTimes(uiThreadId: uiThreadId));
-    } on Object catch (e) {
-      reply.send('$e');
+      IsolateReply.sendValue(
+        reply,
+        id,
+        readThreadCpuTimes(uiThreadId: uiThreadId),
+      );
+    } catch (error, stack) {
+      IsolateReply.sendError(reply, id, error, stack);
     }
   });
 }

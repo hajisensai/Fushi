@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 /// ED2K chunk size (9500 KiB); hashing itself lives in native/fushi_compute
 /// (`ffc_hash_ed2k_*`, red + blue boundary variants: https://wiki.anidb.net/Ed2k-hash).
@@ -65,22 +66,22 @@ Future<AnidbEd2kHash> hashAnidbFile(
       if (message is SendPort) {
         cancellationPort = message;
         if (pendingError != null) message.send(true);
-      } else if (message is AnidbEd2kHash) {
+      } else if (message is IsolateReply) {
+        // 共享回信信封：结果，或 worker 里的原错误对象（缺 fushi_compute 仍是它的加载错误）。
         if (pendingError != null) {
           result.completeError(pendingError!, pendingStack);
+        } else if (message.ok) {
+          result.complete(message.payload! as AnidbEd2kHash);
         } else {
-          result.complete(message);
+          final (Object error, StackTrace stack) = message.failure;
+          result.completeError(error, stack);
         }
       } else if (message is List<int>) {
         if (pendingError == null) onProgress?.call(message[0], message[1]);
-      } else if (message is List && message.length == 2) {
+      } else {
+        // onError（[错误文本, 堆栈]）/ onExit（null）：worker 没回信就没了。
         result.completeError(
-          pendingError ?? message[0] as Object,
-          pendingStack ?? StackTrace.fromString(message[1].toString()),
-        );
-      } else if (message == null) {
-        result.completeError(
-          pendingError ?? StateError('ED2K worker exited without a result'),
+          pendingError ?? isolateDeath(message, 'ED2K worker'),
           pendingStack,
         );
       }
@@ -113,6 +114,9 @@ Future<AnidbEd2kHash> hashAnidbFile(
     port.close();
   }
 }
+
+/// 回信编号：一个 worker 只算一个文件、只有一条回信。
+const int _kHashReply = 0;
 
 Future<void> _hashFileWorker((String, SendPort) request) async {
   final (String path, SendPort port) = request;
@@ -164,7 +168,9 @@ Future<void> _hashFileWorker((String, SendPort) request) async {
       }
       final (String hash, String? alternative) = digest.finish();
       port.send(<int>[completed, before.size]);
-      port.send(
+      IsolateReply.sendValue(
+        port,
+        _kHashReply,
         AnidbEd2kHash(
           ed2k: hash,
           alternativeEd2k: alternative,
@@ -177,7 +183,7 @@ Future<void> _hashFileWorker((String, SendPort) request) async {
       digest.close();
     }
   } catch (error, stack) {
-    port.send(<Object>[error, stack.toString()]);
+    IsolateReply.sendError(port, _kHashReply, error, stack);
   } finally {
     cancellation.close();
   }

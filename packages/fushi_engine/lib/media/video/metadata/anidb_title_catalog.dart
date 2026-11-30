@@ -269,9 +269,11 @@ class AniDbTitleCatalog {
             parsed: await _readCache(cacheFile),
             nextRefreshAt: lastAttempt!.add(cacheTtl),
           );
-        } on Object {
-          // The persisted daily attempt still gates another download. Report
-          // unavailable below instead of hammering AniDB after every restart.
+        } on Exception {
+          // A corrupt / unreadable snapshot: the persisted daily attempt still
+          // gates another download, so report unavailable below instead of
+          // hammering AniDB after every restart. Native-library load failures
+          // (Error) are not "catalog unavailable" and propagate.
         }
       }
       throw const AniDbTitleCatalogException(
@@ -302,8 +304,10 @@ class AniDbTitleCatalog {
           parsed: await _readCache(cacheFile),
           nextRefreshAt: now.add(cacheTtl),
         );
-      } on Object {
-        // Report the refresh failure below; it is the actionable cause.
+      } on Exception {
+        // A corrupt / unreadable snapshot: report the refresh failure below; it
+        // is the actionable cause. Native-library load failures (Error)
+        // propagate instead of turning into "catalog unavailable".
       }
     }
     if (downloadError is AniDbTitleCatalogException) throw downloadError;

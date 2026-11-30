@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+
 import 'fushi_rwkv_library.dart';
 import 'rwkv_native.dart';
 import 'rwkv_rows.dart';
@@ -43,16 +45,24 @@ class RwkvWorker {
       ),
       debugName: 'fushi-rwkv',
       errorsAreFatal: false,
+      // 未捕获错误 / 退出：在等的调用以 [isolateDeath] 结束（见 [_onResponse]）。
+      onError: responses.sendPort,
+      onExit: responses.sendPort,
     );
     final StreamIterator<Object?> first = StreamIterator<Object?>(responses);
     await first.moveNext();
     final Object? hello = first.current;
-    if (hello is _Failure) {
+    if (hello is! _Ready) {
       responses.close();
       isolate.kill(priority: Isolate.immediate);
-      throw hello.rebuild();
+      // 启动失败经共享回信信封带回原错误对象（缺库仍是 FushiRwkvUnavailableError）。
+      if (hello is IsolateReply) {
+        final (Object error, StackTrace stack) = hello.failure;
+        Error.throwWithStackTrace(error, stack);
+      }
+      throw isolateDeath(hello, 'fushi-rwkv');
     }
-    final _Ready ready = hello! as _Ready;
+    final _Ready ready = hello;
     final StreamController<Object?> rest = StreamController<Object?>();
     unawaited(() async {
       while (await first.moveNext()) {
@@ -75,29 +85,25 @@ class RwkvWorker {
   late final StreamSubscription<Object?> _subscription;
   final RwkvModelKind kind;
   final RwkvPrecision precision;
-  final Map<int, Completer<Object?>> _pending = <int, Completer<Object?>>{};
-  int _next = 0;
+
+  /// 在等回信的调用（共享回信信封：失败以 worker 里的原错误对象结束）。
+  final PendingIsolateReplies<Object?> _pending =
+      PendingIsolateReplies<Object?>();
   bool _closed = false;
 
   void _onResponse(Object? message) {
-    final _Reply reply = message! as _Reply;
-    final Completer<Object?>? completer = _pending.remove(reply.id);
-    if (completer == null) return;
-    final Object? value = reply.value;
-    if (value is _Failure) {
-      completer.completeError(value.rebuild());
+    if (message is IsolateReply) {
+      _pending.deliver(message);
     } else {
-      completer.complete(value);
+      _pending.failAll(isolateDeath(message, 'fushi-rwkv'));
     }
   }
 
   Future<T> _call<T>(_Op op, [Object? argument]) {
     if (_closed) return Future<T>.error(StateError('RWKV worker closed'));
-    final int id = _next++;
-    final Completer<Object?> completer = Completer<Object?>();
-    _pending[id] = completer;
-    _commands.send(_Command(id, op, argument));
-    return completer.future.then((Object? value) => value as T);
+    final ({int id, Future<Object?> result}) request = _pending.open();
+    _commands.send(_Command(request.id, op, argument));
+    return request.result.then((Object? value) => value as T);
   }
 
   /// 追加回放；[predictions] 为 true 时返回每行作答前的 R。
@@ -243,10 +249,7 @@ class RwkvWorker {
       _closed = true;
       await _subscription.cancel();
       _isolate.kill(priority: Isolate.immediate);
-      for (final Completer<Object?> completer in _pending.values) {
-        completer.completeError(StateError('RWKV worker closed'));
-      }
-      _pending.clear();
+      _pending.failAll(StateError('RWKV worker closed'));
     }
   }
 }
@@ -301,38 +304,8 @@ class _Command {
   final Object? argument;
 }
 
-class _Reply {
-  const _Reply(this.id, this.value);
-  final int id;
-  final Object? value;
-}
-
-/// 跨 isolate 传回的错误（异常对象本身不一定能发送）。
-class _Failure {
-  const _Failure(this.kind, this.code, this.message);
-
-  factory _Failure.of(Object error) => switch (error) {
-    RwkvNativeException(:final int code, :final String message) => _Failure(
-      0,
-      code,
-      message,
-    ),
-    FushiRwkvUnavailableError() => _Failure(1, 0, error.toString()),
-    FileSystemException() => _Failure(2, 0, error.toString()),
-    _ => _Failure(3, 0, error.toString()),
-  };
-
-  final int kind;
-  final int code;
-  final String message;
-
-  Object rebuild() => switch (kind) {
-    0 => RwkvNativeException(code, message),
-    1 => FushiRwkvUnavailableError(message),
-    2 => FileSystemException(message),
-    _ => StateError(message),
-  };
-}
+/// 启动失败回信的编号（命令编号从 0 起，见 [PendingIsolateReplies.open]）。
+const int _kBootFailure = -1;
 
 Future<void> _main(_Boot boot) async {
   final RwkvNativeRuntime runtime;
@@ -351,8 +324,8 @@ Future<void> _main(_Boot boot) async {
       ),
       threads: boot.threads,
     );
-  } catch (error) {
-    boot.reply.send(_Failure.of(error));
+  } catch (error, stack) {
+    IsolateReply.sendError(boot.reply, _kBootFailure, error, stack);
     return;
   }
   final ReceivePort commands = ReceivePort();
@@ -361,13 +334,11 @@ Future<void> _main(_Boot boot) async {
   );
   await for (final Object? message in commands) {
     final _Command command = message! as _Command;
-    Object? value;
     try {
-      value = _run(runtime, command);
-    } catch (error) {
-      value = _Failure.of(error);
+      IsolateReply.sendValue(boot.reply, command.id, _run(runtime, command));
+    } catch (error, stack) {
+      IsolateReply.sendError(boot.reply, command.id, error, stack);
     }
-    boot.reply.send(_Reply(command.id, value));
     if (command.op == _Op.close) {
       commands.close();
     }

@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -497,6 +498,8 @@ class _AvifWorker {
         _avifWorkerMain,
         _receive.sendPort,
         debugName: 'fushi-avif',
+        // 未捕获错误：在等的请求以 [isolateDeath] 结束（正常退出前回复端口已关）。
+        onError: _receive.sendPort,
       ).then<void>((_) {}, onError: _onSpawnError);
     });
   }
@@ -509,8 +512,10 @@ class _AvifWorker {
   SendPort? _commands;
   final List<List<Object?>> _queued = <List<Object?>>[];
   Object? _spawnError;
-  final Map<int, Completer<Object?>> _pending = <int, Completer<Object?>>{};
-  int _nextRequest = 0;
+
+  /// 在等回信的请求（共享回信信封：结果，或 worker 里的原错误对象）。
+  final PendingIsolateReplies<Object?> _pending =
+      PendingIsolateReplies<Object?>();
 
   /// 已打开（含打开中）的句柄数。
   int _users = 0;
@@ -552,11 +557,7 @@ class _AvifWorker {
   void _onSpawnError(Object error, StackTrace stack) {
     _spawnError = error;
     _queued.clear();
-    final List<Completer<Object?>> waiting = _pending.values.toList();
-    _pending.clear();
-    for (final Completer<Object?> c in waiting) {
-      c.completeError(error, stack);
-    }
+    _pending.failAll(error, stack);
     if (identical(_instance, this)) _instance = null;
     _receive.close();
   }
@@ -564,11 +565,9 @@ class _AvifWorker {
   Future<Object?> _request(List<Object?> message) {
     final Object? spawnError = _spawnError;
     if (spawnError != null) return Future<Object?>.error(spawnError);
-    final int id = _nextRequest++;
-    final Completer<Object?> completer = Completer<Object?>();
-    _pending[id] = completer;
-    _send(<Object?>[id, ...message]);
-    return completer.future;
+    final ({int id, Future<Object?> result}) request = _pending.open();
+    _send(<Object?>[request.id, ...message]);
+    return request.result;
   }
 
   void _onMessage(Object? message) {
@@ -581,21 +580,19 @@ class _AvifWorker {
       _maybeExit();
       return;
     }
-    final List<Object?> reply = message! as List<Object?>;
-    final Completer<Object?>? completer = _pending.remove(reply[0]! as int);
-    if (completer == null) return;
-    final Object? body = reply[1];
-    if (body is _WorkerError) {
-      completer.completeError(body.error);
+    if (message is IsolateReply) {
+      _pending.deliver(message);
     } else {
-      completer.complete(body);
+      // onError：worker 崩了，全部在等的请求失败，下次再用时重新拉起。
+      _onSpawnError(isolateDeath(message, 'fushi-avif'), StackTrace.current);
+      return;
     }
     _maybeExit();
   }
 
   /// 打开 [path]：`widthLimit` / `heightLimit` 是物理像素上限（0 = 不限；高度按源宽高比
-  /// 折成宽度）。成功回首帧；失败抛 [FushiAnimatedAvifException] /
-  /// [FushiComputeUnavailableError] 的转述。
+  /// 折成宽度）。成功回首帧；坏图抛 [FushiAnimatedAvifException]，库缺失仍是 worker 里那个
+  /// [FushiComputeUnavailableError]（共享回信信封带回原对象）。
   Future<_AvifOpened> open(String path, int widthLimit, int heightLimit) async {
     final List<Object?> r =
         (await _request(<Object?>['open', path, widthLimit, heightLimit]))!
@@ -642,13 +639,6 @@ class _AvifWorker {
   }
 }
 
-/// worker 侧异常的可传递形态（异常对象本身未必能跨 isolate 发送）。
-class _WorkerError {
-  const _WorkerError(this.error);
-
-  final Object error;
-}
-
 /// 后台 isolate 入口：持有 [FfcAvifAnimation] 句柄，按请求逐帧解码。
 void _avifWorkerMain(SendPort reply) {
   final Map<int, FfcAvifAnimation> handles = <int, FfcAvifAnimation>{};
@@ -659,6 +649,14 @@ void _avifWorkerMain(SendPort reply) {
     final int id = m[0]! as int;
     final String op = m[1]! as String;
     Object? body;
+    if (op == 'exit') {
+      for (final FfcAvifAnimation anim in handles.values) {
+        anim.close();
+      }
+      handles.clear();
+      port.close();
+      return;
+    }
     try {
       switch (op) {
         case 'open':
@@ -681,28 +679,28 @@ void _avifWorkerMain(SendPort reply) {
                 ];
         case 'close':
           handles.remove(m[2]! as int)?.close();
-        case 'exit':
-          for (final FfcAvifAnimation anim in handles.values) {
-            anim.close();
-          }
-          handles.clear();
-          port.close();
-          return;
       }
-    } on FushiComputeUnavailableError catch (e) {
-      // 部署缺陷（库缺失 / 缺符号）：原样转述成同类型，UI 侧不当普通坏图吞掉。
-      body = _WorkerError(FushiComputeUnavailableError(e.message, e.attempts));
-    } on Object catch (e) {
-      body = _WorkerError(
-        e is FushiAnimatedAvifException
-            ? e
-            : FushiAnimatedAvifException(
-                op == 'open' ? m[2]! as String : '<handle>',
-                e.toString(),
-              ),
+    } on FushiAnimatedAvifException catch (e, stack) {
+      IsolateReply.sendError(reply, id, e, stack);
+      return;
+    } on Exception catch (e, stack) {
+      // 业务失败（读不到文件、坏图）：点名是哪张图。`Error`（库缺失 / 缺符号、程序错误）
+      // 不在这里折成坏图，原样送回，UI 侧不当普通坏图吞掉。
+      IsolateReply.sendError(
+        reply,
+        id,
+        FushiAnimatedAvifException(
+          op == 'open' ? m[2]! as String : '<handle>',
+          e.toString(),
+        ),
+        stack,
       );
+      return;
+    } catch (e, stack) {
+      IsolateReply.sendError(reply, id, e, stack);
+      return;
     }
-    reply.send(<Object?>[id, body]);
+    IsolateReply.sendValue(reply, id, body);
   };
   reply.send(port.sendPort);
 }

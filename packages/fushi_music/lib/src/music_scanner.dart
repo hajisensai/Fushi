@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 import 'fushi_music_library.dart';
 import 'scan_wire.dart';
@@ -231,15 +232,11 @@ Stream<MusicScanBatch> scanMusicRoot(
         }
         return;
       }
-      if (message is List && message.length == 2) {
-        // 原样转发后台 isolate 的异常（类型化的部署 / 根错误在那边已转成字符串 + 类别）。
-        final String kind = message[0] as String;
-        final String text = message[1] as String;
-        controller.addError(switch (kind) {
-          'unavailable' => FushiMusicUnavailableError(text),
-          'root' => MusicScanRootError(root, int.parse(text)),
-          _ => StateError(text),
-        });
+      if (message is IsolateReply) {
+        // 后台 isolate 的失败经共享回信信封带回原错误对象（缺库仍是
+        // FushiMusicUnavailableError、根不可扫仍是 MusicScanRootError）。
+        final (Object error, StackTrace stack) = message.failure;
+        controller.addError(error, stack);
         controller.close();
         rp.close();
         errors.close();
@@ -247,7 +244,7 @@ Stream<MusicScanBatch> scanMusicRoot(
     });
     errors.listen((Object? e) {
       if (controller.isClosed) return;
-      controller.addError(StateError('music scan isolate crashed: $e'));
+      controller.addError(isolateDeath(e, 'music scan isolate'));
       controller.close();
       rp.close();
       errors.close();
@@ -287,6 +284,9 @@ final class _ScanRequest {
   final int maxRecords;
 }
 
+/// 扫描流的失败回信编号（一次扫描只有一条失败回信，见 [IsolateReply.failure]）。
+const int _kScanFailure = 0;
+
 Future<void> _scanIsolateMain(_ScanRequest req) async {
   final ReceivePort control = ReceivePort();
   MusicScanSession? session;
@@ -296,26 +296,21 @@ Future<void> _scanIsolateMain(_ScanRequest req) async {
       recursive: req.recursive,
       known: req.known,
     );
-  } on FushiMusicUnavailableError catch (e) {
-    req.reply.send(<String>['unavailable', e.toString()]);
+    req.reply.send(control.sendPort);
+    // 按需拉：主 isolate 每消费一批要下一批，暂停的订阅不会被灌满。
+    await for (final Object? msg in control) {
+      if (msg != true) break;
+      final Uint8List bytes = session.nextBytes(maxRecords: req.maxRecords);
+      final bool done = decodeMusicScanBatchDone(bytes);
+      req.reply.send(TransferableTypedData.fromList(<TypedData>[bytes]));
+      if (done) break;
+    }
+  } catch (error, stack) {
+    IsolateReply.sendError(req.reply, _kScanFailure, error, stack);
+  } finally {
+    session?.close();
     control.close();
-    return;
-  } on MusicScanRootError catch (e) {
-    req.reply.send(<String>['root', '${e.status}']);
-    control.close();
-    return;
   }
-  req.reply.send(control.sendPort);
-  // 按需拉：主 isolate 每消费一批要下一批，暂停的订阅不会被灌满。
-  await for (final Object? msg in control) {
-    if (msg != true) break;
-    final Uint8List bytes = session.nextBytes(maxRecords: req.maxRecords);
-    final bool done = decodeMusicScanBatchDone(bytes);
-    req.reply.send(TransferableTypedData.fromList(<TypedData>[bytes]));
-    if (done) break;
-  }
-  session.close();
-  control.close();
 }
 
 /// 只读批头的 done 标志（后台 isolate 不必整批解码）。
@@ -544,19 +539,15 @@ Stream<MusicScanBatch> scanMusicListing({
         );
         return;
       }
-      if (message is List && message.length == 2) {
-        final String kind = message[0] as String;
-        final String text = message[1] as String;
-        controller.addError(switch (kind) {
-          'unavailable' => FushiMusicUnavailableError(text),
-          _ => StateError(text),
-        });
+      if (message is IsolateReply) {
+        final (Object error, StackTrace stack) = message.failure;
+        controller.addError(error, stack);
         finish();
       }
     });
     errs.listen((Object? e) {
       if (closed) return;
-      controller.addError(StateError('music remote scan isolate crashed: $e'));
+      controller.addError(isolateDeath(e, 'music remote scan isolate'));
       finish();
     });
     isolate = await Isolate.spawn<_RemoteScanRequest>(
@@ -609,49 +600,40 @@ Future<void> _remoteScanIsolateMain(_RemoteScanRequest req) async {
       req.listing.materialize().asUint8List(),
       known: req.known,
     );
-  } on FushiMusicUnavailableError catch (e) {
-    req.reply.send(<String>['unavailable', e.toString()]);
-    control.close();
-    return;
-  } on Object catch (e) {
-    req.reply.send(<String>['error', e.toString()]);
-    control.close();
-    return;
-  }
-  req.reply.send(control.sendPort);
-  // 主 isolate 发 true = 往下走一步；发 [offsets, datas] = 喂完 NEED 的字节再走一步。
-  await for (final Object? msg in control) {
-    if (msg is List && msg.length == 2) {
-      final List<Object?> offsets = msg[0] as List<Object?>;
-      final List<Object?> datas = msg[1] as List<Object?>;
-      for (int i = 0; i < offsets.length; i++) {
-        session.feed(
-          offsets[i]! as int,
-          (datas[i]! as TransferableTypedData).materialize().asUint8List(),
-        );
-      }
-    } else if (msg != true) {
-      break;
-    }
-    final MusicRemoteStep step = session.step(maxRecords: req.maxRecords);
-    switch (step) {
-      case MusicRemoteNeed(:final String path, :final ranges):
-        req.reply.send(<Object>[
-          'need',
-          path,
-          <int>[for (final ({int offset, int length}) r in ranges) r.offset],
-          <int>[for (final ({int offset, int length}) r in ranges) r.length],
-        ]);
-      case MusicRemoteBatch(:final Uint8List bytes):
-        final bool done = decodeMusicScanBatchDone(bytes);
-        req.reply.send(TransferableTypedData.fromList(<TypedData>[bytes]));
-        if (done) {
-          session.close();
-          control.close();
-          return;
+    req.reply.send(control.sendPort);
+    // 主 isolate 发 true = 往下走一步；发 [offsets, datas] = 喂完 NEED 的字节再走一步。
+    await for (final Object? msg in control) {
+      if (msg is List && msg.length == 2) {
+        final List<Object?> offsets = msg[0] as List<Object?>;
+        final List<Object?> datas = msg[1] as List<Object?>;
+        for (int i = 0; i < offsets.length; i++) {
+          session.feed(
+            offsets[i]! as int,
+            (datas[i]! as TransferableTypedData).materialize().asUint8List(),
+          );
         }
+      } else if (msg != true) {
+        break;
+      }
+      final MusicRemoteStep step = session.step(maxRecords: req.maxRecords);
+      switch (step) {
+        case MusicRemoteNeed(:final String path, :final ranges):
+          req.reply.send(<Object>[
+            'need',
+            path,
+            <int>[for (final ({int offset, int length}) r in ranges) r.offset],
+            <int>[for (final ({int offset, int length}) r in ranges) r.length],
+          ]);
+        case MusicRemoteBatch(:final Uint8List bytes):
+          final bool done = decodeMusicScanBatchDone(bytes);
+          req.reply.send(TransferableTypedData.fromList(<TypedData>[bytes]));
+          if (done) return;
+      }
     }
+  } catch (error, stack) {
+    IsolateReply.sendError(req.reply, _kScanFailure, error, stack);
+  } finally {
+    session?.close();
+    control.close();
   }
-  session.close();
-  control.close();
 }

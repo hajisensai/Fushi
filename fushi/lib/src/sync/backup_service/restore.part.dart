@@ -3082,75 +3082,50 @@ class BackupRestoreService {
   // file it still fully materializes (`_content is FileContent` → `.content` →
   // `toUint8List()`), so we stream the raw file-backed window directly instead.
 
-  /// Sent by the extract worker once every planned entry has been written.
-  static const String _extractDoneToken = '__fushi_backup_extract_done__';
-
   /// Streams the entries in [entries] (archive entry name → absolute dest path)
-  /// out of the zip at [zipPath] on a background isolate. [onBytes] is invoked on
-  /// THIS isolate with each chunk's byte count as it lands, so callers accumulate
-  /// determinate progress. Throws (on this isolate) if the worker reports an
-  /// error, preserving the caller's existing try/catch crash-safety.
+  /// out of the zip at [zipPath] on a background isolate ([runIsolateJob]: the
+  /// shared reply envelope). [onBytes] is invoked on THIS isolate with each
+  /// chunk's byte count as it lands, so callers accumulate determinate progress.
+  /// A worker failure is rethrown here as the worker's original error object
+  /// (a native zlib load failure stays an `Error`), preserving the caller's
+  /// existing try/catch crash-safety.
   static Future<void> _extractEntriesStreaming({
     required String zipPath,
     required List<MapEntry<String, String>> entries,
     void Function(int deltaBytes)? onBytes,
   }) async {
     if (entries.isEmpty) return;
-    final ReceivePort port = ReceivePort();
-    final Completer<void> completer = Completer<void>();
-    Isolate? isolate;
-    port.listen((dynamic message) {
-      if (message is int) {
-        onBytes?.call(message);
-      } else if (message == _extractDoneToken) {
-        if (!completer.isCompleted) completer.complete();
-        port.close();
-      } else {
-        // Worker failure ('errorText') or an uncaught isolate error
-        // ([error, stack]): fail the future so the caller's rollback runs.
-        if (!completer.isCompleted) {
-          completer.completeError(
-            StateError('Backup extraction failed: $message'),
-          );
-        }
-        port.close();
-      }
-    });
-    isolate = await Isolate.spawn(
+    await runIsolateJob<(String, List<MapEntry<String, String>>), void>(
       _backupExtractWorker,
-      _BackupExtractRequest(zipPath, entries, port.sendPort),
-      onError: port.sendPort,
+      (zipPath, entries),
+      onProgress: (Object? bytes) => onBytes?.call(bytes! as int),
+      debugName: 'backup-extract',
     );
-    try {
-      await completer.future;
-    } finally {
-      isolate.kill(priority: Isolate.immediate);
-    }
   }
 
-  /// Background-isolate entry point for [_extractEntriesStreaming]. Re-opens the
-  /// zip by path (the decoded [Archive] from the caller's isolate cannot cross
-  /// the boundary), then streams each requested entry to disk, reporting progress
-  /// and terminal status through the [SendPort].
-  static void _backupExtractWorker(_BackupExtractRequest request) {
-    final SendPort port = request.sendPort;
+  /// Background-isolate job for [_extractEntriesStreaming]. Re-opens the zip by
+  /// path (the decoded [Archive] from the caller's isolate cannot cross the
+  /// boundary), then streams each requested entry to disk, reporting progress
+  /// through [emit].
+  static void _backupExtractWorker(
+    (String, List<MapEntry<String, String>>) request,
+    void Function(Object? progress) emit,
+  ) {
+    final (String zipPath, List<MapEntry<String, String>> entries) = request;
     InputFileStream? input;
     try {
-      input = InputFileStream(request.zipPath);
+      input = InputFileStream(zipPath);
       final Archive archive = ZipDecoder().decodeBuffer(input);
       final Map<String, ArchiveFile> byName = <String, ArchiveFile>{
         for (final ArchiveFile file in archive.files) file.name: file,
       };
-      for (final MapEntry<String, String> entry in request.entries) {
+      for (final MapEntry<String, String> entry in entries) {
         final ArchiveFile? file = byName[entry.key];
         if (file == null) {
           throw StateError('Backup archive missing entry: ${entry.key}');
         }
-        _streamArchiveFileToDisk(file, entry.value, port);
+        _streamArchiveFileToDisk(file, entry.value, emit);
       }
-      port.send(_extractDoneToken);
-    } catch (error, stack) {
-      port.send('$error\n$stack');
     } finally {
       input?.closeSync();
     }
@@ -3159,7 +3134,7 @@ class BackupRestoreService {
   /// Streams one [file]'s uncompressed bytes to [destPath] without buffering the
   /// whole entry: STORE is copied and DEFLATE is inflated by the native zlib,
   /// both in bounded 4 MB chunks ([extractZipEntryToFile]), each written chunk's
-  /// uncompressed size reported via [port] so the progress bar keeps moving.
+  /// uncompressed size reported via [onBytes] so the progress bar keeps moving.
   ///
   /// Do NOT go back to archive 3.6.1's `Inflate.stream(raw, OutputFileStream)`:
   /// it resolves every LZ77 back-reference through `OutputFileStream.subset`
@@ -3168,9 +3143,9 @@ class BackupRestoreService {
   static void _streamArchiveFileToDisk(
     ArchiveFile file,
     String destPath,
-    SendPort port,
+    void Function(int bytes) onBytes,
   ) {
-    extractZipEntryToFile(file, destPath, onBytes: port.send);
+    extractZipEntryToFile(file, destPath, onBytes: onBytes);
   }
 }
 

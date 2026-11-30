@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 /// 导出 / 导入失败。[code] 稳定（路由的错误码、界面文案都按它分），[details] 是逐条
 /// 说明（缺失的文件、出错的卷）。
@@ -93,15 +94,15 @@ Future<void> writeMangaAudioPackageZip({
   final String partPath = '$outputPath.part';
   final File part = File(partPath);
   try {
-    await _runWorker(
+    await _runWorker<(String, List<String>, List<Object?>)>(
       _zipWorker,
-      <Object?>[
+      (
         partPath,
         <String>[for (final MangaPackageZipEntry e in entries) e.name],
         <Object?>[
           for (final MangaPackageZipEntry e in entries) e.sourcePath ?? e.bytes,
         ],
-      ],
+      ),
       onBytes: onBytes,
       cancel: cancel,
     );
@@ -122,9 +123,9 @@ Future<void> extractMangaAudioPackageZip({
   required String outputDir,
   void Function(int deltaBytes)? onBytes,
   MangaPackageCancelToken? cancel,
-}) => _runWorker(
+}) => _runWorker<(String, String)>(
   _unzipWorker,
-  <Object?>[zipPath, outputDir],
+  (zipPath, outputDir),
   onBytes: onBytes,
   cancel: cancel,
 );
@@ -183,86 +184,46 @@ Future<MangaAudioPackageManifest> readMangaAudioPackageManifest(
 // 工作 isolate
 // ─────────────────────────────────────────────────────────────────────────
 
-const String _kDone = 'done';
-
-/// 起一个工作 isolate 跑 [entry]（参数 = `[SendPort, ...args]`），转发进度、等它结束。
-/// 工作端发 int = 进度字节、`'done'` = 完成、`['error', 文本]` = 失败。取消时杀掉
-/// isolate 并抛 [MangaAudioPackageCancelled]。
-Future<void> _runWorker(
-  void Function(List<Object?> message) entry,
-  List<Object?> args, {
+/// 起一个工作 isolate 跑 [entry]（[runIsolateJob]：进度、结果与原错误对象经共享回信信封），
+/// 转发进度字节、等它结束。取消时杀掉 isolate 并抛 [MangaAudioPackageCancelled]。
+///
+/// 工作端的业务失败（`Exception`：读写文件、坏 zip）换成 [MangaAudioPackageException]
+/// （`io_failed`，界面按它出文案）；`Error`（原生 zlib 加载失败、程序错误）与 worker 死亡的
+/// `RemoteError` 原样抛出，不折成「读写失败」。
+Future<void> _runWorker<A>(
+  void Function(A argument, void Function(Object? progress) emit) entry,
+  A argument, {
   void Function(int deltaBytes)? onBytes,
   MangaPackageCancelToken? cancel,
 }) async {
   cancel?.throwIfCancelled();
-  final ReceivePort port = ReceivePort();
-  final ReceivePort exitPort = ReceivePort();
-  final ReceivePort errorPort = ReceivePort();
-  final Completer<void> done = Completer<void>();
-  Isolate? isolate;
-  void fail(Object error) {
-    if (!done.isCompleted) done.completeError(error);
-  }
-
-  port.listen((Object? message) {
-    if (message is int) {
-      onBytes?.call(message);
-    } else if (message == _kDone) {
-      if (!done.isCompleted) done.complete();
-    } else if (message is List && message.length == 2) {
-      fail(MangaAudioPackageException('io_failed', '${message[1]}'));
-    }
-  });
-  errorPort.listen((Object? message) {
-    fail(
-      MangaAudioPackageException(
-        'io_failed',
-        message is List && message.isNotEmpty ? '${message.first}' : '$message',
-      ),
-    );
-  });
-  exitPort.listen((Object? _) {
-    // 工作端正常收尾前一定先发 done；先收到退出说明它被杀掉或崩了。
-    fail(
-      cancel?.isCancelled ?? false
-          ? const MangaAudioPackageCancelled()
-          : const MangaAudioPackageException(
-              'io_failed',
-              'package worker exited unexpectedly',
-            ),
-    );
+  final Completer<Object> abort = Completer<Object>();
+  cancel?.onAbort(() {
+    if (!abort.isCompleted) abort.complete(const MangaAudioPackageCancelled());
   });
   try {
-    isolate = await Isolate.spawn<List<Object?>>(
+    await runIsolateJob<A, void>(
       entry,
-      <Object?>[port.sendPort, ...args],
-      onExit: exitPort.sendPort,
-      onError: errorPort.sendPort,
-      errorsAreFatal: true,
+      argument,
+      onProgress: (Object? bytes) => onBytes?.call(bytes! as int),
+      abort: abort.future,
+      debugName: 'manga-audio-package',
     );
-    cancel?.onAbort(() {
-      isolate?.kill(priority: Isolate.immediate);
-      fail(const MangaAudioPackageCancelled());
-    });
-    if (cancel?.isCancelled ?? false) {
-      isolate.kill(priority: Isolate.immediate);
-      fail(const MangaAudioPackageCancelled());
-    }
-    await done.future;
+  } on MangaAudioPackageCancelled {
+    rethrow;
+  } on Exception catch (e) {
+    throw MangaAudioPackageException('io_failed', '$e');
   } finally {
     cancel?.onAbort(null);
-    port.close();
-    exitPort.close();
-    errorPort.close();
   }
 }
 
-/// 写包的工作端：`[SendPort, partPath, names, sources]`。
-void _zipWorker(List<Object?> message) {
-  final SendPort out = message[0]! as SendPort;
-  final String partPath = message[1]! as String;
-  final List<String> names = (message[2]! as List<Object?>).cast<String>();
-  final List<Object?> sources = message[3]! as List<Object?>;
+/// 写包的工作端：`(partPath, names, sources)`。失败时关掉编码器再抛（半成品由主 isolate 删）。
+void _zipWorker(
+  (String, List<String>, List<Object?>) request,
+  void Function(Object? progress) emit,
+) {
+  final (String partPath, List<String> names, List<Object?> sources) = request;
   final ZipFileEncoder encoder = ZipFileEncoder();
   try {
     encoder.create(partPath);
@@ -277,29 +238,29 @@ void _zipWorker(List<Object?> message) {
         } else {
           addFileStored(encoder, file, name);
         }
-        out.send(size);
+        emit(size);
       } else if (source is Uint8List) {
         encoder.addArchiveFile(nativeDeflatedArchiveFile(name, source));
-        out.send(source.length);
+        emit(source.length);
       }
     }
     encoder.closeSync();
-    out.send(_kDone);
-  } on Object catch (e) {
+  } catch (_) {
     try {
       encoder.closeSync();
-    } on Object {
+    } on Exception {
       // 已经在失败路径上：关不掉也只剩删半成品，由主 isolate 做。
     }
-    out.send(<Object?>['error', '$e']);
+    rethrow;
   }
 }
 
-/// 解包的工作端：`[SendPort, zipPath, outputDir]`。
-void _unzipWorker(List<Object?> message) {
-  final SendPort out = message[0]! as SendPort;
-  final String zipPath = message[1]! as String;
-  final String outputDir = message[2]! as String;
+/// 解包的工作端：`(zipPath, outputDir)`。
+void _unzipWorker(
+  (String, String) request,
+  void Function(Object? progress) emit,
+) {
+  final (String zipPath, String outputDir) = request;
   InputFileStream? input;
   try {
     Directory(outputDir).createSync(recursive: true);
@@ -310,11 +271,8 @@ void _unzipWorker(List<Object?> message) {
       if (!isSafeMangaAudioPackagePath(file.name)) continue;
       final String? target = zipEntryOutputPath(outputDir, file.name);
       if (target == null) continue;
-      extractZipEntryToFile(file, target, onBytes: out.send, verifyCrc32: true);
+      extractZipEntryToFile(file, target, onBytes: emit, verifyCrc32: true);
     }
-    out.send(_kDone);
-  } on Object catch (e) {
-    out.send(<Object?>['error', '$e']);
   } finally {
     input?.closeSync();
   }

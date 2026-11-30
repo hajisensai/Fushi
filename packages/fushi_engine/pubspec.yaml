@@ -24,6 +24,9 @@ dependencies:
     path: ../fushi_anki
   fushi_dictionary:
     path: ../fushi_dictionary
+  # 跨 isolate 请求 / 回信的错误信封（唯一实现：原错误对象回到宿主、worker 死亡让在等的请求失败）。
+  fushi_isolate_reply:
+    path: ../fushi_isolate_reply
   fushi_platform:
     path: ../fushi_platform
   fushi_torrent:

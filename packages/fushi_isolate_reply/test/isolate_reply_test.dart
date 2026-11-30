@@ -165,4 +165,89 @@ void main() {
     IsolateReply.sendValue(local.sendPort, r.id, <String, int>{'n': 1});
     await expectLater(r.result, throwsA(isA<TypeError>()));
   });
+
+  group('runIsolateJob（一次性后台任务）', () {
+    test('进度按顺序到宿主，结果原样回来', () async {
+      final List<Object?> progress = <Object?>[];
+      final int result = await runIsolateJob<int, int>(
+        _countJob,
+        3,
+        onProgress: progress.add,
+        debugName: 'count-job',
+      );
+      expect(result, 3);
+      expect(progress, <Object?>[0, 1, 2]);
+    });
+
+    test('job 抛加载失败：宿主以同一类型结束（不是文本、不是业务异常）', () async {
+      await expectLater(
+        runIsolateJob<int, int>(_loadFailJob, 0),
+        throwsA(
+          isA<_LoadFailure>().having(
+            (_LoadFailure e) => e.library,
+            'library',
+            'libdemo',
+          ),
+        ),
+      );
+    });
+
+    test('job 抛业务异常：原对象回来', () async {
+      await expectLater(
+        runIsolateJob<int, int>(_businessFailJob, 0),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
+    test('worker 死亡（没回信就退出）：以 RemoteError 结束，不挂住', () async {
+      await expectLater(
+        runIsolateJob<int, int>(_exitJob, 0, debugName: 'dying-job'),
+        throwsA(
+          isA<RemoteError>().having(
+            (RemoteError e) => '$e',
+            'text',
+            contains('dying-job'),
+          ),
+        ),
+      );
+    });
+
+    test('中止：杀掉 isolate，以调用方给的对象结束', () async {
+      final Completer<Object> abort = Completer<Object>();
+      final Future<int> job = runIsolateJob<int, int>(
+        _hangJob,
+        0,
+        onProgress: (Object? _) => abort.complete(const _Cancelled()),
+        abort: abort.future,
+      );
+      await expectLater(job, throwsA(isA<_Cancelled>()));
+    });
+  });
+}
+
+/// 业务上的「已取消」。
+final class _Cancelled implements Exception {
+  const _Cancelled();
+}
+
+int _countJob(int n, void Function(Object? progress) emit) {
+  for (int i = 0; i < n; i++) {
+    emit(i);
+  }
+  return n;
+}
+
+int _loadFailJob(int _, void Function(Object? progress) emit) =>
+    throw _LoadFailure('libdemo');
+
+int _businessFailJob(int _, void Function(Object? progress) emit) =>
+    throw const FormatException('bad data');
+
+int _exitJob(int _, void Function(Object? progress) emit) => Isolate.exit();
+
+Future<int> _hangJob(int _, void Function(Object? progress) emit) {
+  // 开着一个端口让 isolate 活着，直到被杀。
+  ReceivePort();
+  emit('started');
+  return Completer<int>().future;
 }

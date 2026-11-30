@@ -14,6 +14,9 @@ dependencies:
   # Pointer.asTypedList 的唯一入口（绕开 Dart JIT 去优化物化视图的崩溃，见包内注释）。
   fushi_ffi_view:
     path: ../fushi_ffi_view
+  # 跨 isolate 请求 / 回信的错误信封（唯一实现：原错误对象回到宿主、worker 死亡让在等的请求失败）。
+  fushi_isolate_reply:
+    path: ../fushi_isolate_reply
 
 dev_dependencies:
   test: ^1.24.0

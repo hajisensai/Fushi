@@ -29,6 +29,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:isolate';
 
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -320,12 +321,8 @@ final class _Job<T> {
   final Completer<T> done;
 }
 
-final class _WorkerDied implements Exception {
-  const _WorkerDied();
-
-  @override
-  String toString() => 'SrsCoreWorkers: worker isolate exited mid-command';
-}
+/// 回信编号：每条命令有自己的回执端口，编号用不上，固定为 0。
+const int _kCommand = 0;
 
 /// 一条在途命令的回执标记（worker 退出时的 onExit 消息）。
 const String _kExited = 'srs-core-worker-exited';
@@ -362,20 +359,22 @@ final class _Worker {
       reply.close();
       _isolate.removeOnExitListener(reply.sendPort);
       if (m == _kExited) {
-        onReply(false, null, const _WorkerDied(), null);
+        // worker 死在命令中途：与共享信封的 worker 死亡同一口径（RemoteError，归 Error）。
+        onReply(
+          false,
+          null,
+          isolateDeath(null, 'srs-core-worker (mid-command)'),
+          null,
+        );
         return;
       }
-      final (bool ok, Object? value, String? stack) =
-          m! as (bool, Object?, String?);
-      if (ok) {
-        onReply(true, value, null, null);
+      // 共享回信信封：失败带回 worker 里的原错误对象（发不过去时退成 RemoteError）。
+      final IsolateReply r = m! as IsolateReply;
+      if (r.ok) {
+        onReply(true, r.payload, null, null);
       } else {
-        onReply(
-          true,
-          null,
-          value!,
-          stack == null ? StackTrace.empty : StackTrace.fromString(stack),
-        );
+        final (Object error, StackTrace stack) = r.failure;
+        onReply(true, null, error, stack);
       }
     };
     _isolate.addOnExitListener(reply.sendPort, response: _kExited);
@@ -414,14 +413,9 @@ void _workerMain((SendPort, String?) init) {
         address,
         libraryPath: libraryPath,
       );
-      reply.send((true, job(core), null));
+      IsolateReply.sendValue(reply, _kCommand, job(core));
     } catch (e, st) {
-      try {
-        reply.send((false, e, st.toString()));
-      } on ArgumentError {
-        // 错误对象不可发送：交回它的文字。
-        reply.send((false, StateError(e.toString()), st.toString()));
-      }
+      IsolateReply.sendError(reply, _kCommand, e, st);
     }
   });
 }
