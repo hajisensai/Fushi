@@ -9,7 +9,8 @@ abstract final class RemoteJsonParse {
 
   /// 取值入口交出的值违反不变式：推断出的结果类型在结构上含原始 JSON
   /// （`Object?` / `dynamic`）或惰性值（函数、`Future` / `Stream`、非 `List` / `Set` 的
-  /// `Iterable`），或解析回调沿局部数据流返回 `cast` / `castFrom` 类型视图。
+  /// `Iterable`），或解析回调区域里产生的惰性值（收窄的 `cast` / `castFrom` 活视图等）
+  /// 沿数据流流出区域（返回、进模型类构造、交给看不到体的函数、存进字段……）。
   static const String rawResult = 'raw_result';
 
   /// 远端 JSON 原语的结果没有直接交给 `parseRemoteJson`，也不在原语的实现 / 取值

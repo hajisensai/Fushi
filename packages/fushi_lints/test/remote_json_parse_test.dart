@@ -201,6 +201,155 @@ Future<void> read(SyncAssetStore store) async {
           t.lintAt(src, "store.readJsonAsset('d', parse)"),
         ]);
       },
+      // wave1f 复审变异（判据二按数据流）：模型类持有收窄视图；直接调用（不是拆下来）
+      // 本库 helper 返回视图再放进记录。
+      'castView_heldByModelOrReturnedByHelper_reported':
+          (RemoteJsonParseTest t) async {
+            const String src =
+                '''
+$_imports
+class Ids {
+  Ids(this.ids);
+  final Map<String, int> ids;
+}
+
+Map<String, int> _ids(Object? j) => (j as Map).cast<String, int>();
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) => Ids((j as Map).cast<String, int>()));
+  await store.readJsonAsset('b', (Object? j) => (ids: _ids(j), n: 1));
+}
+''';
+            final String path = t.writePackageFile(_consumer, src);
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintCall(src, "store.readJsonAsset('a',"),
+              t.lintCall(src, "store.readJsonAsset('b',"),
+            ]);
+          },
+      // 自拟同类：闭包捕获视图后进模型、视图塞进局部列表再返回、经本库 helper 形参进
+      // 模型、惰性 map 进模型字段、MapEntry 留住视图后经 Map.fromEntries 带出、记录字段
+      // 取出来再进模型、for-in 从装着视图的列表里取出来返回、异步 helper 的 Future 被丢弃。
+      'lazyValues_escapeAlongDataFlow_reported': (RemoteJsonParseTest t) async {
+        const String src =
+            '''
+$_imports
+class Lazy {
+  Lazy(this.read);
+  final int Function() read;
+}
+
+class Ids {
+  Ids(this.ids);
+  final Map<String, int> ids;
+}
+
+class Tags {
+  Tags(this.tags);
+  final Iterable<String> tags;
+}
+
+Ids _wrap(Map<String, int> m) => Ids(m);
+
+({Map<String, int> m}) _rec(Object? j) => (m: (j as Map).cast<String, int>());
+
+Future<void> _later(Object? j) async {}
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('c', (Object? j) {
+    final Set<int> xs = (j as Set).cast<int>();
+    return Lazy(() => xs.first);
+  });
+  await store.readJsonAsset('d', (Object? j) {
+    final List<Set<int>> out = <Set<int>>[];
+    out.add((j as Set).cast<int>());
+    return out;
+  });
+  await store.readJsonAsset('e', (Object? j) => _wrap((j as Map).cast<String, int>()));
+  await store.readJsonAsset(
+    'f',
+    (Object? j) => Tags((j as List).map((Object? e) => e as String)),
+  );
+  await store.readJsonAsset(
+    'g',
+    (Object? j) => Map<String, Set<int>>.fromEntries(<MapEntry<String, Set<int>>>[
+      MapEntry<String, Set<int>>('k', (j as Set).cast<int>()),
+    ]),
+  );
+  await store.readJsonAsset('h', (Object? j) {
+    final ({Map<String, int> m}) r = _rec(j);
+    return Ids(r.m);
+  });
+  await store.readJsonAsset('i', (Object? j) {
+    for (final Set<int> xs in <Set<int>>[(j as Set).cast<int>()]) {
+      return xs;
+    }
+    return <int>{};
+  });
+  await store.readJsonAsset('k', (Object? j) {
+    _later(j);
+    return 1;
+  });
+}
+''';
+        final String path = t.writePackageFile(_consumer, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintCall(src, "store.readJsonAsset('c',"),
+          t.lintCall(src, "store.readJsonAsset('d',"),
+          t.lintCall(src, "store.readJsonAsset('e',"),
+          t.lintCall(src, "store.readJsonAsset(\n    'f',"),
+          t.lintCall(src, "store.readJsonAsset(\n    'g',"),
+          t.lintCall(src, "store.readJsonAsset('h',"),
+          t.lintCall(src, "store.readJsonAsset('i',"),
+          t.lintCall(src, "store.readJsonAsset('k',"),
+        ]);
+      },
+      // 反向：当场消费的不拦——拷贝后进模型、非收窄 cast 进模型（取值不会失败）、局部
+      // 视图当场迭代、交给本库 helper 当场折叠、惰性链当场 toList、本库 helper 返回的
+      // 惰性 Iterable 在调用处 toList。
+      'lazyValues_consumedInPlace_clean': (RemoteJsonParseTest t) async {
+        final String path = t.writePackageFile(_consumer, '''
+$_imports
+class Ids {
+  Ids(this.ids);
+  final List<int> ids;
+}
+
+class Raw {
+  Raw(this.map);
+  final Map<String, Object?> map;
+}
+
+int _sum(Set<int> xs) => xs.length;
+
+Iterable<int> _ints(List<Object?> l) => l.map((Object? e) => e as int);
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) {
+    final List<int> xs = List<int>.of((j as Set).cast<int>());
+    return Ids(xs);
+  });
+  await store.readJsonAsset(
+    'b',
+    (Object? j) => Raw((j as Map).cast<String, Object?>()),
+  );
+  await store.readJsonAsset('c', (Object? j) {
+    final Map<String, int> m = (j as Map).cast<String, int>();
+    int sum = 0;
+    for (final int v in m.values) {
+      sum += v;
+    }
+    return sum;
+  });
+  await store.readJsonAsset('d', (Object? j) => _sum((j as Set).cast<int>()));
+  await store.readJsonAsset(
+    'e',
+    (Object? j) => (j as List).map((Object? e) => e as int).toList(),
+  );
+  await store.readJsonAsset('f', (Object? j) => _ints(j as List).toList());
+}
+''');
+        await t.assertNoDiagnosticsInFile(path);
+      },
       // 急切拷贝不拦：List.of、展开、集合 for、Map.of。
       'eagerCopies_clean': (RemoteJsonParseTest t) async {
         final String path = t.writePackageFile(_consumer, '''
