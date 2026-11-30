@@ -101,7 +101,7 @@ void main() {
       // Behaviour switch, like sync_audiobook_files — must NOT sit in the
       // device-local key catalog (which a backup import preserves).
       expect(
-        SyncRepository.deviceLocalPrefKeys,
+        SyncRepository.deviceLocalPrefKeys.keys,
         isNot(contains('sync_video_files_enabled')),
       );
     });
@@ -377,7 +377,7 @@ void main() {
         final FakeAssetStore store = FakeAssetStore();
         final SyncBackend backend = ObfuscatingSyncBackend(
           FakeSyncBackend(store),
-          tempRoot: Directory('${work.path}/obf_root'),
+          slotArea: Directory('${work.path}/obf_root'),
         );
         final Directory tmp = Directory('${work.path}/tmp')..createSync();
         final FushiDatabase db = _memDb();

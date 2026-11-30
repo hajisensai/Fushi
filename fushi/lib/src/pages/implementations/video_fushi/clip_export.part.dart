@@ -437,9 +437,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       );
     }
     final (InterconnectSyncBackend backend, String id, int episode) = target;
-    final Directory tmp = await Directory.systemTemp.createTemp(
-      'fushi_remote_clip',
-    );
+    final Directory tmp = await createScratchTemp('fushi_remote_clip');
     try {
       final File source = File(p.join(tmp.path, 'source.mp4'));
       try {
@@ -531,8 +529,9 @@ extension _VideoClipExport on _VideoFushiPageState {
       return _ensureMp4Extension(picked);
     }
     // Android 落外部 app 专属目录（USB / 电脑可直接拿走），iOS 落「文件」App 可见的 Documents。
-    final Directory docs = await AppPaths.userExportsBaseDirectory();
-    final Directory dir = Directory(p.join(docs.path, 'video_clips'));
+    final Directory dir = await AppPaths.areaDirectory(
+      AppStorageArea.videoClips,
+    );
     return p.join(dir.path, defaultName);
   }
 
@@ -787,7 +786,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     final bool isDesktop =
         Platform.isWindows || Platform.isMacOS || Platform.isLinux;
     try {
-      final Directory tmpDir = await getTemporaryDirectory();
+      final Directory tmpDir = await AppPaths.sessionTempDirectory();
       final String uniqueName = await uniqueVideoScreenshotBaseName(
         screenshotName,
         claim: (String name) =>

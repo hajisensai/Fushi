@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
@@ -373,9 +374,7 @@ OpUndo _profileImportUndo(OpDescribeKit kit) => OpUndo(
     String? content;
     if (into != null) {
       targetId = '${list.resolve('$into')['id']}';
-      final Directory dir = await Directory.systemTemp.createTemp(
-        'fushi_ai_undo_',
-      );
+      final Directory dir = await createScratchTemp('fushi_ai_undo_');
       try {
         final String path = p.join(dir.path, 'profile.json');
         await kit.callRoute(
@@ -411,9 +410,7 @@ OpUndo _profileImportUndo(OpDescribeKit kit) => OpUndo(
     final Object? targetId = payload['targetId'];
     final Object? content = payload['content'];
     if (targetId != null && content is String) {
-      final Directory dir = await Directory.systemTemp.createTemp(
-        'fushi_ai_undo_',
-      );
+      final Directory dir = await createScratchTemp('fushi_ai_undo_');
       try {
         final String path = p.join(dir.path, 'profile.json');
         await File(path).writeAsString(content);
@@ -966,7 +963,7 @@ const List<String> _providerFields = <String>[
 /// 发出去——撤销收不回已外泄的 key。新增的提供商虽然没有 key，但 URL 仍是模型给的：
 /// 接着 `settings.ai.provider.probe` 或把某个功能（含 AI 助手自己）指派给它，app 就会
 /// 向那个地址发请求、把对话内容发过去，撤销收不回，所以新增一律先确认（见下）。
-const OpParam _providerBaseUrl = OpParam.string(
+const OpParam _providerBaseUrl = OpParam.remoteUrl(
   'baseUrl',
   description: 'API base URL.',
 );

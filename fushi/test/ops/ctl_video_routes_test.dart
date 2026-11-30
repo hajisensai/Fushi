@@ -260,23 +260,6 @@ void main() {
     });
   });
 
-  group('CtlVideoCandidateCache', () {
-    test('带前缀的递增短 id，超出容量丢最旧的', () {
-      final CtlVideoCandidateCache<String> cache =
-          CtlVideoCandidateCache<String>('vw', capacity: 2);
-      final String a = cache.put('a');
-      final String b = cache.put('b');
-      expect(a, 'vw1');
-      expect(b, 'vw2');
-      expect(cache[' vw1 '], 'a');
-      final String c = cache.put('c');
-      expect(c, 'vw3');
-      expect(cache['vw1'], isNull);
-      expect(cache['vw2'], 'b');
-      expect(cache.length, 2);
-    });
-  });
-
   test('补齐系列关系 JSON：有 TMDB 时带 tmdb 计数，没配时不带', () {
     expect(
       videoSeriesRelationRefreshJson((
@@ -448,8 +431,12 @@ void main() {
 
       final Map<String, Object?> json = ctlVideoConfirmationJson(pending!);
       final String id = json['id']! as String;
-      expect(id, startsWith('sc'));
-      expect(ctlVideoConfirmationId(pending), id, reason: '同一项多次读到同一个 id');
+      expect(id, startsWith('sc-$processLocalEpoch-'));
+      expect(
+        ctlVideoConfirmationId(pending).value,
+        id,
+        reason: '同一项多次读到同一个 id',
+      );
       expect(json['work'], 'Ambiguous');
       expect((json['candidates']! as List<Object?>).length, 2);
       expect(json['ai'], <String, Object?>{
@@ -552,7 +539,7 @@ void main() {
             controller,
             const Duration(seconds: 5),
           ))!;
-      final String id = ctlVideoConfirmationId(pending);
+      final String id = ctlVideoConfirmationId(pending).value;
       // 确认框点了第 1 个（同步完成完成器，清理还在微任务里）。
       expect(controller.confirmPending(pending.candidates.first), isTrue);
       await expectLater(
@@ -834,11 +821,13 @@ void main() {
     test('进度 / 取消 / 结论，结束后 done 完成', () async {
       int cancelled = 0;
       final VideoRemoteJobRegistry registry = VideoRemoteJobRegistry();
-      final VideoRemoteJob job = registry.register(
-        VideoRemoteJob(kind: VideoRemoteJobKind.subtitleOcr, bookUid: 'b'),
+      final VideoRemoteJob job = registry.start(
+        kind: VideoRemoteJobKind.subtitleOcr,
+        bookUid: 'b',
       );
-      expect(job.id, 'vj1');
-      expect(registry['vj1'], same(job));
+      expect(job.id.value, startsWith('vj-$processLocalEpoch-'));
+      expect(registry[job.id.value], same(job));
+      expect(registry['vj1'], isNull, reason: '别的进程发出的 id 查不到');
       expect(registry.running(VideoRemoteJobKind.subtitleOcr), same(job));
       expect(job.cancel(), isFalse, reason: '没登记取消执行体前不可取消');
       job.onCancel = () => cancelled++;
@@ -862,8 +851,9 @@ void main() {
       expect(job.status, VideoRemoteJobStatus.cancelled, reason: '结论只落一次');
       expect(registry.running(VideoRemoteJobKind.subtitleOcr), isNull);
 
-      final VideoRemoteJob clip = registry.register(
-        VideoRemoteJob(kind: VideoRemoteJobKind.clip, bookUid: 'b'),
+      final VideoRemoteJob clip = registry.start(
+        kind: VideoRemoteJobKind.clip,
+        bookUid: 'b',
       );
       clip.succeed(<String, Object?>{'path': 'C:/c.mp4'});
       expect(ctlVideoJobJson(clip)['result'], <String, Object?>{
@@ -872,22 +862,23 @@ void main() {
       expect(registry.recent.first, same(clip));
     });
 
-    test('登记表只保留最近的已结束任务，跑着的不丢', () {
+    test('登记表只保留最近的已结束任务，跑着的不计、不丢', () {
       final VideoRemoteJobRegistry registry = VideoRemoteJobRegistry(
         capacity: 2,
       );
-      final VideoRemoteJob running = registry.register(
-        VideoRemoteJob(kind: VideoRemoteJobKind.transcribe, bookUid: 'b'),
+      final VideoRemoteJob running = registry.start(
+        kind: VideoRemoteJobKind.transcribe,
+        bookUid: 'b',
       );
       for (int i = 0; i < 3; i++) {
-        registry
-            .register(
-              VideoRemoteJob(kind: VideoRemoteJobKind.clip, bookUid: 'b'),
-            )
-            .succeed();
+        registry.start(kind: VideoRemoteJobKind.clip, bookUid: 'b').succeed();
       }
-      expect(registry[running.id], same(running));
-      expect(registry.recent.length, 2);
+      expect(registry[running.id.value], same(running));
+      expect(
+        registry.recent.where((VideoRemoteJob job) => !job.isRunning),
+        hasLength(2),
+      );
+      expect(registry.recent.length, 3);
     });
   });
 }

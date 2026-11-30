@@ -795,7 +795,7 @@ void main() {
         const AppVideoSubtitleOptions(),
       );
       expect(job.mirror.kind, VideoRemoteJobKind.subtitleGenerate);
-      expect(registry[job.mirror.id], same(job.mirror));
+      expect(registry[job.mirror.id.value], same(job.mirror));
       await job.done;
 
       expect(job.status, AppVideoSubtitleJobStatus.succeeded);

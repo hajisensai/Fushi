@@ -19,10 +19,11 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_server/src/server_paths.dart';
 
-const String kServerLockFileName = 'fushi_server.lock';
+export 'package:fushi_server/src/server_paths.dart' show kServerLockFileName;
 
 const int _kLockRegionStart = 1 << 20;
 
@@ -133,7 +134,7 @@ class ServerDataLock {
     required String mode,
     String? command,
   }) async {
-    final File file = File(p.join(dataDir, kServerLockFileName));
+    final File file = File(ServerStorageArea.dataLock.pathUnder(dataDir));
     await file.parent.create(recursive: true);
     // append：打开不截断——别人持有时不能把他写的持有者信息清掉。
     final RandomAccessFile raf = await file.open(mode: FileMode.append);

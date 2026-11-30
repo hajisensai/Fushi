@@ -41,17 +41,15 @@ typedef GraphicSubtitleTrackExtract =
 
 /// 带缓存与在途合并的图形字幕整轨抽取。
 class InterconnectGraphicSubtitleExporter {
+  /// [locateExportDirectory] 给出导出缓存的目录：宿主从登记表取
+  /// （`HostSubsystemArea.graphicSubTracks` 在它自己布局里的落点），引擎不自己找临时目录。
   InterconnectGraphicSubtitleExporter({
-    Directory? cacheDir,
+    required Future<Directory> Function() locateExportDirectory,
     GraphicSubtitleTrackExtract? extract,
-  }) : _cacheDirOverride = cacheDir,
+  }) : _locateExportDirectory = locateExportDirectory,
        _extract = extract ?? _defaultExtract;
 
-  /// 进程内共用的一份（缓存跨 host 重启保留在临时目录）。
-  static final InterconnectGraphicSubtitleExporter shared =
-      InterconnectGraphicSubtitleExporter();
-
-  final Directory? _cacheDirOverride;
+  final Future<Directory> Function() _locateExportDirectory;
   final GraphicSubtitleTrackExtract _extract;
   final Map<String, Future<GraphicSubtitleTrackExport?>> _inflight =
       <String, Future<GraphicSubtitleTrackExport?>>{};
@@ -67,10 +65,6 @@ class InterconnectGraphicSubtitleExporter {
     outputPath: outputPath,
     codec: codec,
   );
-
-  Directory get _cacheDir =>
-      _cacheDirOverride ??
-      Directory(p.join(Directory.systemTemp.path, 'fushi_graphic_sub_tracks'));
 
   /// [GraphicSubtitleTrackExporter] 签名的入口。解码不了的编码同步抛
   /// [GraphicSubtitleTrackExportUnsupported]（端点映射 415）。
@@ -110,10 +104,9 @@ class InterconnectGraphicSubtitleExporter {
     // 要么由自己登记——缓存命中检查放进登记的 Future 里，绝不在两段 await 之间漏判。
     final Future<GraphicSubtitleTrackExport?>? running = _inflight[key];
     if (running != null) return running;
-    final File payload = File(p.join(_cacheDir.path, '$key.bin'));
     final Future<GraphicSubtitleTrackExport?> loading =
         _cachedOrExtract(
-          payload,
+          key,
           kind,
           videoPath: videoPath,
           streamIndex: streamIndex,
@@ -127,12 +120,14 @@ class InterconnectGraphicSubtitleExporter {
   }
 
   Future<GraphicSubtitleTrackExport?> _cachedOrExtract(
-    File payload,
+    String key,
     BitmapSubtitleCodec kind, {
     required String videoPath,
     required int streamIndex,
     required String codec,
   }) async {
+    final Directory exportDirectory = await _locateExportDirectory();
+    final File payload = File(p.join(exportDirectory.path, '$key.bin'));
     final GraphicSubtitleTrackExport? cached = await _exportOf(payload, kind);
     if (cached != null) return cached;
     return _extractInto(
@@ -214,14 +209,3 @@ String graphicSubtitleExportCacheKey({
 }) => sha1
     .convert(utf8.encode('$videoPath|$sizeBytes|$modifiedMs|$streamIndex|v2'))
     .toString();
-
-/// `FushiSyncServer.graphicSubtitleTrackExporter` 的生产实现（app 与无头服务端同一份）。
-Future<GraphicSubtitleTrackExport?> exportGraphicSubtitleTrackForInterconnect({
-  required String videoPath,
-  required int streamIndex,
-  required String codec,
-}) => InterconnectGraphicSubtitleExporter.shared.export(
-  videoPath: videoPath,
-  streamIndex: streamIndex,
-  codec: codec,
-);

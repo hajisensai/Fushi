@@ -164,10 +164,14 @@ Future<OpTaskStatus> opAudiobookJobTaskStatus(
 const String _novelPrefix = 'novel:';
 const String _mangaPrefix = 'manga:';
 
+/// 漫画下载任务 id 是 32 位十六进制（`mangaDownloadJobId`），不含逗号。
+const String _mangaJobSeparator = ',';
+
 /// `online.source.download` 三个生态的结果形状不同：
 /// - novel：小说整本下载任务 `{id, status, …}` → `novel:<id>`；
-/// - manga：书架条目 + 入队章数 `{bookKey, queued, …}` → `manga:<queued>:<bookKey>`
-///   （章节进了漫画下载队列，没有单一任务 id；状态按这本书最近入队的那些任务汇总）；
+/// - manga：这次入队的漫画下载任务 `{jobIds, …}` → `manga:<jobId>,<jobId>,…`
+///   （章节进了漫画下载队列，没有单一任务 id；这一批的身份就是它入队的那些任务，
+///   同一本书再入队别的批次不会混进来）；
 /// - anime：`taskIds`（剧集 id）→ **不追踪**（返回 null）：剧集由下载管理器逐集
 ///   顺序启动、已下完的那集直接跳过不建任务，现有的剧集任务路由区分不了「还没
 ///   开始」与「被跳过」，读不出可信的终态。
@@ -178,10 +182,13 @@ String? opOnlineDownloadTaskIdOf(Object? result) {
       final String? id = _text(map['id']);
       return id == null ? null : '$_novelPrefix$id';
     case 'manga':
-      final int queued = (map['queued'] as num?)?.toInt() ?? 0;
-      final String? bookKey = _text(map['bookKey']);
-      if (queued <= 0 || bookKey == null) return null;
-      return '$_mangaPrefix$queued:$bookKey';
+      final List<String> jobIds = <String>[
+        for (final Object? id
+            in map['jobIds'] as List<Object?>? ?? const <Object?>[])
+          ?_text(id),
+      ];
+      if (jobIds.isEmpty) return null;
+      return '$_mangaPrefix${jobIds.join(_mangaJobSeparator)}';
   }
   return null;
 }
@@ -214,36 +221,36 @@ Future<OpTaskStatus> opOnlineDownloadTaskStatus(
   throw CtlFailure.badRequest('unknown online download task id: $taskId');
 }
 
-/// 漫画章节批：这本书在漫画下载队列（`MangaDownloadJobStatus`：queued / running /
-/// done / failed / cancelled）里最近入队的 `queued` 个任务。
-Future<OpTaskStatus> _mangaBatchStatus(OpDescribeKit kit, String rest) async {
-  final int colon = rest.indexOf(':');
-  final int count = colon < 0 ? 0 : int.tryParse(rest.substring(0, colon)) ?? 0;
-  final String bookKey = colon < 0 ? rest : rest.substring(colon + 1);
+/// 漫画章节批：这次入队的那些任务（[jobIds] 逗号分隔）在漫画下载队列
+/// （`MangaDownloadJobStatus`：queued / running / done / failed / cancelled）里的
+/// 现状。只认这些 id：同一本书后来再入队的批次、更早的任务都不算。
+///
+/// 一条都找不到（用户清了队列；或存档对话里旧形状的 `manga:<章数>:<bookKey>`，它
+/// 认不出自己是哪一批）→ 404，如实按「已不在」结束、不算成功。只少了一部分 →
+/// 少掉的那些算没完成（被删了），其余照常汇总。
+Future<OpTaskStatus> _mangaBatchStatus(OpDescribeKit kit, String jobIds) async {
+  final Set<String> wanted = <String>{
+    for (final String id in jobIds.split(_mangaJobSeparator))
+      if (id.trim().isNotEmpty) id.trim(),
+  };
   final Object? raw = await kit.callRoute(
     'GET',
     '/api/admin/online/manga-downloads',
-    body: <String, Object?>{'book': bookKey},
   );
-  final List<Map<String, Object?>> jobs =
-      <Map<String, Object?>>[
-        for (final Object? row
-            in _map(raw)['jobs'] as List<Object?>? ?? const <Object?>[])
-          if (_map(row)['bookKey'] == bookKey) _map(row),
-      ]..sort((Map<String, Object?> a, Map<String, Object?> b) {
-        final int byTime = ((b['createdAt'] as num?) ?? 0).compareTo(
-          (a['createdAt'] as num?) ?? 0,
-        );
-        return byTime != 0 ? byTime : '${b['id']}'.compareTo('${a['id']}');
-      });
-  final List<Map<String, Object?>> batch = jobs.take(count).toList();
+  final List<Map<String, Object?>> batch = <Map<String, Object?>>[
+    for (final Object? row
+        in _map(raw)['jobs'] as List<Object?>? ?? const <Object?>[])
+      if (wanted.contains('${_map(row)['id']}')) _map(row),
+  ];
   if (batch.isEmpty) {
-    // 任务都被删了（用户清了队列）：如实报结束、不算成功。
-    throw CtlFailure.notFound('manga download jobs of $bookKey are gone');
+    throw CtlFailure.notFound('manga download jobs of this batch are gone');
   }
+  final int removed = wanted.length - batch.length;
   int pending = 0;
   int done = 0;
-  final List<String> errors = <String>[];
+  final List<String> errors = <String>[
+    if (removed > 0) '$removed removed from the queue',
+  ];
   for (final Map<String, Object?> job in batch) {
     switch ('${job['status']}') {
       case 'done':
@@ -258,10 +265,10 @@ Future<OpTaskStatus> _mangaBatchStatus(OpDescribeKit kit, String rest) async {
     }
   }
   final Map<String, Object?> data = <String, Object?>{
-    'bookKey': bookKey,
+    'bookKey': batch.first['bookKey'],
     'jobs': batch,
   };
-  final String counts = '$done/${batch.length} chapters done';
+  final String counts = '$done/${wanted.length} chapters done';
   if (pending > 0) {
     return OpTaskStatus(
       terminal: false,

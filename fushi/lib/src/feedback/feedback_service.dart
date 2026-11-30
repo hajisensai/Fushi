@@ -37,6 +37,7 @@ import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/install_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 用户在提交页填写 / 勾选的内容。
 class FeedbackDraft {
@@ -781,8 +782,7 @@ class FeedbackService extends ChangeNotifier {
   /// 本机转码用的临时目录（`<数据根>/feedback/video_work/<时刻>`，用完即删）。
   Future<Directory> _videoWorkDir() async => Directory(
     p.join(
-      (await _supportRoot()).path,
-      'feedback',
+      AppStorageArea.feedback.pathUnder((await _supportRoot()).path),
       'video_work',
       '${DateTime.now().microsecondsSinceEpoch}',
     ),

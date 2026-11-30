@@ -8,13 +8,12 @@ import 'package:fushi/src/second_screen/companion/companion_snapshot.dart';
 import 'package:fushi/src/second_screen/companion/modules/srs_companion_schema.dart';
 
 /// The page's phase as the panel sees it (same precedence as the page body:
-/// loading, error, finished, engine cannot schedule, card).
+/// loading, error, finished, card).
 String srsCompanionPhase({
   required bool loading,
   required bool hasError,
   required bool finished,
   required bool rwkvPending,
-  required bool canSchedule,
   required bool hasCard,
   required bool showingAnswer,
 }) {
@@ -25,7 +24,6 @@ String srsCompanionPhase({
         ? SrsCompanionPhases.unavailable
         : SrsCompanionPhases.done;
   }
-  if (!canSchedule) return SrsCompanionPhases.unavailable;
   if (!hasCard) return SrsCompanionPhases.loading;
   return showingAnswer
       ? SrsCompanionPhases.answer

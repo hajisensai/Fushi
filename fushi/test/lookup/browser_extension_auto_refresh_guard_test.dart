@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:test/test.dart';
 
 /// BUG-726 生产接线守卫（源码扫描）：浏览器扩展「app 升级 → 磁盘副本刷新 → 扩展自
@@ -57,19 +58,24 @@ void main() {
       final String src = File(
         'lib/src/lookup/browser_extension_installer.dart',
       ).readAsStringSync();
+      // 目录名登记在存储区域上（现名 + 存量旧名），安装器从区域取。
+      expect(
+        AppStorageArea.browserExtension.relativePath,
+        'fushi-browser-extension',
+        reason: '新安装必须落在改名后的 fushi-browser-extension',
+      );
+      expect(AppStorageArea.browserExtension.legacyNames, <String>[
+        'hibiki-browser-extension',
+      ], reason: '旧目录名是老用户浏览器记着的绝对路径，不能删');
       expect(
         src,
-        contains(
-          "const String _kExtensionDirName = 'fushi-browser-extension';",
-        ),
-        reason: '新安装必须落在改名后的 fushi-browser-extension',
+        contains('AppStorageArea.browserExtension.pathUnder(support.path)'),
       );
       expect(
         src,
         contains(
-          "const String _kLegacyExtensionDirName = 'hibiki-browser-extension';",
+          'AppStorageArea.browserExtension.legacyPathsUnder(support.path)',
         ),
-        reason: '旧目录名是老用户浏览器记着的绝对路径，不能删',
       );
 
       // ① prepare 路径：解压时一并覆盖旧目录（存在才写）。

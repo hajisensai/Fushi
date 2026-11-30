@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:fushi_core/fushi_core.dart'
     show
         EpubBookRow,
@@ -39,6 +38,8 @@ import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_download_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/backup_archive_name.dart';
@@ -145,10 +146,18 @@ BackupService _backupServiceFor(AppModel appModel) => BackupService(
   dbDirectory: appModel.databaseDirectory.path,
   dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
   appVersion: appModel.packageInfo.version,
-  booksRootDirectory: p.join(appModel.appDirectory.path, 'fushi_books'),
-  audiobooksRootDirectory: p.join(appModel.appDirectory.path, 'audiobooks'),
-  fontsRootDirectory: p.join(appModel.appDirectory.path, 'custom_fonts'),
-  gameCoversRootDirectory: p.join(appModel.appDirectory.path, 'game_covers'),
+  booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
+    appModel.appDirectory.path,
+  ),
+  audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
+    appModel.appDirectory.path,
+  ),
+  fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+    appModel.appDirectory.path,
+  ),
+  gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
+    appModel.appDirectory.path,
+  ),
   srsStorage: appModel.srsStorageForBackup,
 );
 
@@ -570,11 +579,9 @@ Future<VideoDownloadJobRow> _requireJob(AppModel appModel, String id) async {
 DiscoveryDownloadQueue? _directQueue(AppModel appModel) =>
     appModel.isDatabaseReady ? appModel.discoveryDownloadQueue : null;
 
-DiscoveryDownloadTask _requireDirectTask(AppModel appModel, int taskId) {
-  for (final DiscoveryDownloadTask task
-      in _directQueue(appModel)?.tasks ?? const <DiscoveryDownloadTask>[]) {
-    if (task.taskId == taskId) return task;
-  }
+DiscoveryDownloadTask _requireDirectTask(AppModel appModel, String taskId) {
+  final DiscoveryDownloadTask? task = _directQueue(appModel)?.taskById(taskId);
+  if (task != null) return task;
   throw CtlFailure.notFound('没有这个直链任务：$kCtlDirectDownloadIdPrefix$taskId');
 }
 
@@ -665,7 +672,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       return directDownloadTaskToWire(_requireDirectTask(appModel, directId));
     }
@@ -779,7 +786,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       // 与下载页直链行「取消」同一入口：`.part` 保留，重试即续传。
       _directQueue(appModel)!.cancel(_requireDirectTask(appModel, directId));
@@ -812,7 +819,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       final DiscoveryDownloadTask task = _requireDirectTask(appModel, directId);
       if (task.status != DiscoveryDownloadStatus.failed &&
@@ -951,7 +958,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(call.params['id']!);
+    final String? directId = parseDirectDownloadTaskId(call.params['id']!);
     if (directId != null) {
       // 与下载页直链行「删除任务」同一入口（[DiscoveryDownloadQueue.remove]）：只摘
       // 行，`.part` 与已入库文件都不动——那边没有「连文件一起删」的语义。
@@ -1289,121 +1296,115 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
 
 // ── 存储 ─────────────────────────────────────────────────────────────
 
-List<CtlRoute> _storageRoutes(OpContext context, _CtlDataTasks tasks) =>
-    <CtlRoute>[
-      // 数据目录迁移：与设置 › 存储「更改位置」同一套 [planDataRootMigration]（解析 +
-      // 触发前校验）→ [runDataRootMigration]（关库 → 搬移 → 写位置 → 自动重启）。
-      // `dryRun` 只出解析后的两个落点（= 设置页确认框里列的那两行），不动任何东西。
-      // 真迁移要 `confirm: true`；它会关掉数据库并在成功后重启 app，所以在后台跑、
-      // 立即返回，进度用 GET 查（重启后控制通道换成新进程的）。
-      CtlRoute.post('/api/admin/storage/migrate', (CtlCall call) async {
-        final String path = call.requireString('path');
-        if (!p.isAbsolute(path)) {
-          throw CtlFailure.badRequest('目标目录必须是绝对路径：$path');
-        }
-        final bool dryRun = call.optBool('dryRun') ?? false;
-        if (!dryRun) _requireConfirm(call, '迁移数据目录');
-        final AppModel appModel = context.appModel;
-        if (appModel.dataRootMigrationActive) {
-          throw const CtlFailure.conflict('数据目录迁移已在进行中');
-        }
-        if (appModel.backupExportActive) {
-          throw const CtlFailure.conflict('备份导出进行中，先等它结束');
-        }
-        final DataRootMigrationPlan plan;
-        try {
-          plan = await planDataRootMigration(appModel: appModel, picked: path);
-        } on DataRootMigrationPrecheckFailure catch (e) {
-          throw CtlFailure.rejected(e.message);
-        }
-        final Map<String, Object?> planWire = <String, Object?>{
-          'path': path,
-          'documentsRoot': plan.target.documentsRoot.path,
-          'supportRoot': plan.target.supportRoot.path,
-          'defaultLocation': plan.target.isDefaultLocation,
-          'fromDocumentsRoot': plan.oldDocumentsRoot,
-          'fromSupportRoot': plan.oldSupportRoot,
-        };
-        if (dryRun) return <String, Object?>{...planWire, 'dryRun': true};
+List<CtlRoute> _storageRoutes(
+  OpContext context,
+  _CtlDataTasks tasks,
+) => <CtlRoute>[
+  // 数据目录迁移：与设置 › 存储「更改位置」同一套 [planDataRootMigration]（解析 +
+  // 触发前校验）→ [runDataRootMigration]（关库 → 搬移 → 写位置 → 自动重启）。
+  // `dryRun` 只出解析后的两个落点（= 设置页确认框里列的那两行），不动任何东西。
+  // 真迁移要 `confirm: true`；它会关掉数据库并在成功后重启 app，所以在后台跑、
+  // 立即返回，进度用 GET 查（重启后控制通道换成新进程的）。
+  CtlRoute.post('/api/admin/storage/migrate', (CtlCall call) async {
+    final String path = call.requireString('path');
+    if (!p.isAbsolute(path)) {
+      throw CtlFailure.badRequest('目标目录必须是绝对路径：$path');
+    }
+    final bool dryRun = call.optBool('dryRun') ?? false;
+    if (!dryRun) _requireConfirm(call, '迁移数据目录');
+    final AppModel appModel = context.appModel;
+    if (appModel.dataRootMigrationActive) {
+      throw const CtlFailure.conflict('数据目录迁移已在进行中');
+    }
+    if (appModel.backupExportActive) {
+      throw const CtlFailure.conflict('备份导出进行中，先等它结束');
+    }
+    final DataRootMigrationPlan plan;
+    try {
+      plan = await planDataRootMigration(appModel: appModel, picked: path);
+    } on DataRootMigrationPrecheckFailure catch (e) {
+      throw CtlFailure.rejected(e.message);
+    }
+    final Map<String, Object?> planWire = <String, Object?>{
+      'path': path,
+      'documentsRoot': plan.target.documentsRoot.path,
+      'supportRoot': plan.target.supportRoot.path,
+      'defaultLocation': plan.target.isDefaultLocation,
+      'fromDocumentsRoot': plan.oldDocumentsRoot,
+      'fromSupportRoot': plan.oldSupportRoot,
+    };
+    if (dryRun) return <String, Object?>{...planWire, 'dryRun': true};
+    tasks.lastMigration = <String, Object?>{
+      ...planWire,
+      'state': 'running',
+      'startedAt': DateTime.now().millisecondsSinceEpoch,
+    };
+    _runDetached('storage.migrate', () async {
+      try {
+        final DataRootMigrationRunOutcome outcome = await runDataRootMigration(
+          appModel: appModel,
+          plan: plan,
+        );
         tasks.lastMigration = <String, Object?>{
           ...planWire,
-          'state': 'running',
-          'startedAt': DateTime.now().millisecondsSinceEpoch,
+          'state': outcome.name,
+          if (appModel.dataRootMigrationFailure != null)
+            'message': appModel.dataRootMigrationFailure,
         };
-        _runDetached('storage.migrate', () async {
-          try {
-            final DataRootMigrationRunOutcome outcome =
-                await runDataRootMigration(appModel: appModel, plan: plan);
-            tasks.lastMigration = <String, Object?>{
-              ...planWire,
-              'state': outcome.name,
-              if (appModel.dataRootMigrationFailure != null)
-                'message': appModel.dataRootMigrationFailure,
-            };
-          } on DataRootMigrationPrecheckFailure catch (e) {
-            tasks.lastMigration = <String, Object?>{
-              ...planWire,
-              'state': 'failed',
-              'message': e.message,
-            };
-          }
-          return null;
-        });
-        return <String, Object?>{
+      } on DataRootMigrationPrecheckFailure catch (e) {
+        tasks.lastMigration = <String, Object?>{
           ...planWire,
-          'ok': true,
-          'started': true,
-          'message':
-              '已开始迁移（app 显示迁移遮罩，数据库已关闭）；成功后 app 会自动重启。'
-              '用 storage migrate-status 查进度，重启后 storage root 确认新位置',
+          'state': 'failed',
+          'message': e.message,
         };
-      }),
-      CtlRoute.get('/api/admin/storage/migrate', (CtlCall call) async {
-        final AppModel appModel = context.appModel;
-        final ({int copied, int total})? progress =
-            appModel.dataRootMigrationProgress;
-        return <String, Object?>{
-          'active': appModel.dataRootMigrationActive,
-          // 跨盘逐文件复制时才有（已复制文件数 / 总文件数）；同盘 rename 瞬时完成、无进度。
-          if (progress != null) 'copiedFiles': progress.copied,
-          if (progress != null) 'totalFiles': progress.total,
-          'failure': ?appModel.dataRootMigrationFailure,
-          'last': ?tasks.lastMigration,
-        };
-      }),
-      CtlRoute.get('/api/admin/storage/root', (CtlCall call) async {
-        final AppModel appModel = context.appModel;
-        final Directory documents = await AppPaths.documentsRootDirectory();
-        final Directory defaultDocuments =
-            await AppPaths.defaultLocationDocumentsRoot();
-        return <String, Object?>{
-          'documents': documents.path,
-          'support': (await AppPaths.supportRootDirectory()).path,
-          'temp': (await AppPaths.tempRootDirectory()).path,
-          'database': appModel.databaseDirectory.path,
-          'customDataRoot': !p.equals(documents.path, defaultDocuments.path),
-        };
-      }),
-      // 与设置 › 存储页同一个扫描器，只出类目合计（明细行要书目清单，存储页那份
-      // 组装逻辑在设置 schema 里，CLI 不复制）。
-      CtlRoute.get('/api/admin/storage/usage', (CtlCall call) async {
-        final AppModel appModel = context.appModel;
-        final List<Map<String, Object?>> categories = <Map<String, Object?>>[];
-        int total = 0;
-        await for (final StorageCategoryUsage usage
-            in StorageUsageService().scanCategories(
-              books: const <StorageBookRef>[],
-              dictionaryNames: <String>[
-                for (final Dictionary dictionary in appModel.dictionaries)
-                  dictionary.name,
-              ],
-            )) {
-          total += usage.bytes;
-          categories.add(<String, Object?>{
-            'id': usage.id.name,
-            'bytes': usage.bytes,
-          });
-        }
-        return <String, Object?>{'totalBytes': total, 'categories': categories};
-      }),
-    ];
+      }
+      return null;
+    });
+    return <String, Object?>{
+      ...planWire,
+      'ok': true,
+      'started': true,
+      'message':
+          '已开始迁移（app 显示迁移遮罩，数据库已关闭）；成功后 app 会自动重启。'
+          '用 storage migrate-status 查进度，重启后 storage root 确认新位置',
+    };
+  }),
+  CtlRoute.get('/api/admin/storage/migrate', (CtlCall call) async {
+    final AppModel appModel = context.appModel;
+    final ({int copied, int total})? progress =
+        appModel.dataRootMigrationProgress;
+    return <String, Object?>{
+      'active': appModel.dataRootMigrationActive,
+      // 跨盘逐文件复制时才有（已复制文件数 / 总文件数）；同盘 rename 瞬时完成、无进度。
+      if (progress != null) 'copiedFiles': progress.copied,
+      if (progress != null) 'totalFiles': progress.total,
+      'failure': ?appModel.dataRootMigrationFailure,
+      'last': ?tasks.lastMigration,
+    };
+  }),
+  CtlRoute.get('/api/admin/storage/root', (CtlCall call) async {
+    final AppModel appModel = context.appModel;
+    final Directory documents = await AppPaths.documentsRootDirectory();
+    final Directory defaultDocuments =
+        await AppPaths.defaultLocationDocumentsRoot();
+    return <String, Object?>{
+      'documents': documents.path,
+      'support': (await AppPaths.supportRootDirectory()).path,
+      'temp': (await AppPaths.tempRootDirectory()).path,
+      'database': appModel.databaseDirectory.path,
+      'customDataRoot': !p.equals(documents.path, defaultDocuments.path),
+    };
+  }),
+  // 与设置 › 存储页同一个服务、同一份占用快照与所有者接线，只出类目合计
+  // （无头服务端的同名路由出同一个形状）。
+  CtlRoute.get('/api/admin/storage/usage', (CtlCall call) async {
+    final StorageUsageReport report = await StorageUsageService.shared.report(
+      owners: StorageUsageActions.forApp(context.appModel, context.ref).owners,
+      // 合计不依赖认领：某个所有者这一轮列不出条目时，它的东西照常按
+      // 磁盘子项计入所属类目。
+      onEnumerateError: (Object e) =>
+          debugPrint('[storage] listing failed: $e'),
+    );
+    return report.toWire();
+  }),
+];

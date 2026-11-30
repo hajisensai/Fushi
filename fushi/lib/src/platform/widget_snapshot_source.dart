@@ -22,7 +22,6 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -77,6 +76,8 @@ import 'package:fushi/src/pages/implementations/audiobookshelf/audiobookshelf_ui
 import 'package:fushi/src/media/video/media_server/media_server_config.dart'
     show MediaServerConfig;
 import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 快照里每个封面最多探测的候选数 = 书架上限，封面文件探测只对入选的几条做。
 const int _kCoverProbeLimit = kWidgetShelfLimit;
@@ -560,8 +561,8 @@ class WidgetSnapshotSource {
     if (cover == null || cover.isEmpty) return '';
     try {
       if (cover.startsWith('http://') || cover.startsWith('https://')) {
-        final Directory dir = Directory(
-          '${(await getTemporaryDirectory()).path}/widget_now_playing',
+        final Directory dir = await AppPaths.areaDirectory(
+          AppStorageArea.widgetNowPlayingTemp,
         );
         final File file = File(
           '${dir.path}/${sha1.convert(cover.codeUnits).toString()}.img',

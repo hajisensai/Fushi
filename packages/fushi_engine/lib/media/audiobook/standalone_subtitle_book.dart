@@ -8,13 +8,13 @@ library;
 
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:path/path.dart' as p;
@@ -290,7 +290,7 @@ Future<String> importGeneratedSubtitleBody({
   Directory? tempDir,
   void Function()? onConverted,
 }) async {
-  final Directory tmp = tempDir ?? await enginePaths.tempRootDirectory();
+  final Directory tmp = tempDir ?? scratchSessionDirectory();
   final File epub = File(p.join(tmp.path, 'cues_to_epub_$uid.epub'));
   try {
     await CuesToEpub.convert(
@@ -342,7 +342,7 @@ Future<bool> rebuildGeneratedSubtitleBody({
 }) async {
   File? epub;
   try {
-    final Directory tmp = await enginePaths.tempRootDirectory();
+    final Directory tmp = scratchSessionDirectory();
     epub = File(p.join(tmp.path, 'cues_to_epub_${uid}_rebuild.epub'));
     await CuesToEpub.convert(
       title: title,
@@ -350,15 +350,16 @@ Future<bool> rebuildGeneratedSubtitleBody({
       outputPath: epub.path,
       author: author,
     );
-    final ({int chapterCount, String chaptersJson, String? coverPath}) parsed =
-        await EpubImporter.rebuildExtractedInPlace(
-          epubFilePath: epub.path,
-          extractDir: row.extractDir,
-        );
+    final RebuiltEpubTree parsed = await EpubImporter.rebuildExtractedInPlace(
+      epubFilePath: epub.path,
+      extractDir: row.extractDir,
+    );
+    // 目录随正文一起重新生成：换了树不写目录，目录 href 就指着旧章节文件。
     await db.updateEpubBookChapters(
       row.bookKey,
       chapterCount: parsed.chapterCount,
       chaptersJson: parsed.chaptersJson,
+      tocJson: Value(parsed.tocJson),
     );
     fushiDebugPrint(
       '[fushi-import] subtitle book body rebuilt key=${row.bookKey} '

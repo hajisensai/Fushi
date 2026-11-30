@@ -49,7 +49,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/misc/collection_exporter.dart';
@@ -70,6 +69,7 @@ import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
     show padSentenceRange;
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
@@ -5898,7 +5898,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           } else if (streamIndex != null) {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             try {
-              final Directory temp = await getTemporaryDirectory();
+              final Directory temp = await AppPaths.sessionTempDirectory();
               final File subtitle = File(
                 p.join(
                   temp.path,
@@ -8252,7 +8252,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required String? fileName,
     void Function(double progress)? onProgress,
   }) async {
-    final Directory temp = await getTemporaryDirectory();
+    final Directory temp = await AppPaths.sessionTempDirectory();
     final File subtitle = File(
       p.join(
         temp.path,
@@ -8284,7 +8284,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final int seq = _episodeLoadSeq;
     final String? cached = _remoteSidecarSubtitlePaths[sidecar.fileName];
     if (cached != null && await File(cached).exists()) return File(cached);
-    final Directory temp = await getTemporaryDirectory();
+    final Directory temp = await AppPaths.sessionTempDirectory();
     final File subtitle = File(
       p.join(
         temp.path,

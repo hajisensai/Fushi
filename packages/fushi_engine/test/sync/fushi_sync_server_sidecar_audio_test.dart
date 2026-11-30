@@ -20,9 +20,9 @@ import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 const String _token = 'sidecar-audio-token';
 
@@ -31,10 +31,9 @@ FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
-}) => LocalLibraryHostService(
-  db: db,
+}) => partialLibraryHost(
+  database: () => db,
   dictionaryResourceRoot: work,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
 );
@@ -162,8 +161,8 @@ void main() {
     test('与本机播放器同一份判据：同目录 + 子目录，只认这个视频自己的音轨', () async {
       await _seedMovie(db, work);
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      expect(svc, isA<VideoSidecarAudioListHost>());
-      final List<SidecarAudioTrackFile> got = await svc
+      expect(svc.modules.videoSidecarAudio.valueOrNull, isNotNull);
+      final List<SidecarAudioTrackFile> got = await svc.videos
           .listVideoSidecarAudioTracks('video/movie');
       final String dir = p.join(work.path, 'vids');
       expect(got.map((SidecarAudioTrackFile t) => t.path), <String>[
@@ -185,7 +184,10 @@ void main() {
 
     test('未知视频 → 空表', () async {
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      expect(await svc.listVideoSidecarAudioTracks('video/nope'), isEmpty);
+      expect(
+        await svc.videos.listVideoSidecarAudioTracks('video/nope'),
+        isEmpty,
+      );
     });
   });
 
@@ -199,7 +201,7 @@ void main() {
       work = await Directory.systemTemp.createTemp('sidecar_audio_e2e_');
       hostDb = _memDb();
       await _seedMovie(hostDb, work);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: _token,
@@ -277,7 +279,7 @@ void main() {
       expect(utf8.decode(br), 'AUDIO');
     });
 
-    test('缺 token 401、错 token 403、下标越界 404、释放流票后作废', () async {
+    test('缺 token / 错 token 403、下标越界 404、释放流票后作废', () async {
       final Map<String, Object?> json = await streamUrl();
       final RemoteVideoStreamUrls urls = RemoteVideoStreamUrls.fromJson(json);
       final Uri good = Uri.parse(urls.externalAudioTracks[0].url);
@@ -287,7 +289,7 @@ void main() {
         withQuery(<String, String>{'n': '0'}).toString(),
         basic: false,
       );
-      expect(missing, 401);
+      expect(missing, 403);
       final (int wrong, _) = await _get(
         withQuery(<String, String>{'token': 'nope', 'n': '0'}).toString(),
         basic: false,
@@ -324,7 +326,7 @@ void main() {
       final File video = File(p.join(work.path, 'Movie.mkv'))
         ..writeAsBytesSync(<int>[1, 2, 3]);
       File(p.join(work.path, 'Movie.jpn.mka')).writeAsStringSync('JPN');
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: _token,

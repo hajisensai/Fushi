@@ -177,8 +177,7 @@ class SrsAnkiConnectHandler {
     }
     if (store.core.isClosed) return;
     try {
-      await store.browseCommand(<String, Object?>{
-        'op': 'browse_close',
+      await store.browseCommand(SrsKernelOp.browseClose, <String, Object?>{
         'owner': browseOwner,
       });
     } on SrsCoreException catch (e) {
@@ -449,10 +448,10 @@ class SrsAnkiConnectHandler {
       case 'getTags':
         return <String>[
           for (final Object? t
-              in (await (await _store()).browseCommand(<String, Object?>{
-                    'op': 'anki_tags',
-                    'owner': browseOwner,
-                  })).map['tags']!
+              in (await (await _store()).browseCommand(
+                    SrsKernelOp.ankiTags,
+                    <String, Object?>{'owner': browseOwner},
+                  )).map['tags']!
                   as List<Object?>)
             t! as String,
         ];
@@ -716,14 +715,14 @@ class SrsAnkiConnectHandler {
     final SrsDbStore store = await _store();
     try {
       final SrsSearchNode node = parseAnkiSearch(query);
-      final SrsSync2Result r = await store.browseCommand(<String, Object?>{
-        'op': 'anki_find',
-        'owner': browseOwner,
-        ...await srsBrowseContext(store, rwkvInstant: false),
-        if (node is! SrsSearchAll) 'node': srsSearchNodeJson(node),
-        'mode': notes ? 'notes' : 'cards',
-        if (uuids) 'uuids': true,
-      });
+      final SrsSync2Result r = await store
+          .browseCommand(SrsKernelOp.ankiFind, <String, Object?>{
+            'owner': browseOwner,
+            ...await srsBrowseContext(store, rwkvInstant: false),
+            if (node is! SrsSearchAll) 'node': srsSearchNodeJson(node),
+            'mode': notes ? 'notes' : 'cards',
+            if (uuids) 'uuids': true,
+          });
       srsBrowseCheckResult(r.map, query);
       final Uint8List bytes = r.files
           .firstWhere(((String, Uint8List) f) => f.$1 == 'ids.i64')
@@ -848,8 +847,7 @@ class SrsAnkiConnectHandler {
     }
     if (lookups.isNotEmpty) {
       final List<Object?> dup =
-          (await s.store.browseCommand(<String, Object?>{
-                'op': 'anki_dupes',
+          (await s.store.browseCommand(SrsKernelOp.ankiDupes, <String, Object?>{
                 'owner': browseOwner,
                 'first': <String, Object?>{
                   for (final SrsNoteTypeView t in s.types)

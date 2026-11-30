@@ -15,6 +15,10 @@ test('bare heavy flutter / gradle runs are caught', () => {
     'HTTPS_PROXY=http://x flutter test test/y_test.dart | tail -5',
     '.\\gradlew.bat :app:assembleRelease',
     'cd android; ./gradlew assembleDebug',
+    'dart analyze lib/src/storage test/storage',
+    '/d/flutter_sdk/flutter_3.50.0/bin/dart analyze test/sync lib/src/sync',
+    '& D:\\flutter\\bin\\dart.bat analyze --fatal-infos',
+    'cd fushi && dart --suppress-analytics analyze lib/main.dart',
   ]) {
     assert.notEqual(findBareHeavyCommand(cmd), null, cmd);
   }
@@ -27,6 +31,11 @@ test('wrapped, self-leasing, light or unrelated commands pass', () => {
     'dart tool/flutter_test_failures.dart --output-dir=x',
     'flutter pub get',
     'flutter --version',
+    'dart tool/heavy.dart -- dart analyze lib/src/storage',
+    'dart format lib/a.dart',
+    'dart run tool/i18n_sync.dart --sort',
+    'dart test test/a_test.dart',
+    'grep -n "dart analyze" docs/agent/build.md',
     'grep -n "flutter test" docs/agent/fast-workflow.md',
     'echo flutter test',
     'git commit -m "flutter test fix"',
