@@ -533,17 +533,23 @@ Future<_ParsedPayload> _parseTitleCatalogSource(
     } on AniDbCatalogNativeError catch (error) {
       throw _catalogException(error);
     }
+    // 记录表交到 [_ParsedPayload] 手里之前出任何错，都得把原生表放掉；只有业务失败（解码出的
+    // 记录不合法）换成标题库异常，原生库加载失败等 Error 原样抛出。
+    bool handedOver = false;
     try {
-      return _ParsedPayload(
+      final _ParsedPayload payload = _ParsedPayload(
         address,
         AniDbCatalogNative.borrow(address, _materializeRecords),
       );
-    } catch (error) {
-      AniDbCatalogNative.adopt(address).dispose();
+      handedOver = true;
+      return payload;
+    } on Exception catch (error) {
       throw AniDbTitleCatalogException(
         'Unable to parse the AniDB title catalog',
         error.toString(),
       );
+    } finally {
+      if (!handedOver) AniDbCatalogNative.adopt(address).dispose();
     }
   } finally {
     builder.dispose();

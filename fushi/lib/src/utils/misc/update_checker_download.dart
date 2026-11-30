@@ -590,7 +590,9 @@ Future<File> _downloadUpdateAssetUncoalesced({
         onProgress: onProgress,
         onDiagnostics: onDiagnostics,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 只接业务失败（网络 / HTTP / 文件）：原生库加载失败（校验哈希走原生）换下一个镜像也一样，
+      // 不收进 failures，照原样抛出。
       // TODO-808：用户取消会经 abort 强断在途连接，使当前候选抛出 socket/HTTP 错误
       // 被收进 failures。若已取消（含最后一个候选——其后没有下一个边界来 throwIfCancelled），
       // 立即抛出取消异常收尾为「已取消」，而非把强断当成 update_network_failure 误报。

@@ -632,7 +632,9 @@ class AnimeEpisodeDownloader {
           );
         }
       }
-    } on Object {
+    } on Exception {
+      // 取消强断在途连接抛出的网络错误收尾成「已取消」；原生库加载失败（Error）不经这里，
+      // 照原样抛出，不被说成用户取消。
       if (cancelled) throw const RemoteDownloadCancelled();
       rethrow;
     } finally {

@@ -134,7 +134,8 @@ import '../helpers/source_guard.dart';
 ///   认不出来。
 /// - `throw <值>` 只在值是这次的异常变量 / 它的转手名、就地构造的加载异常类型、或就地构造的归到
 ///   `Error` 的类型（按仓里与 Dart SDK 的类头沿 `extends` / `implements` 解析，[_ThrowableKinds]）时
-///   算传出去；抛函数调用的结果（`throw _wrap(e)`）、字段、解析不到类头的类型一律算没传出去（偏严）。
+///   算传出去；抛一次函数调用的结果时按同名声明写明的返回类型判（每一种都得算传出去）。字段、
+///   返回类型没写明的调用、解析不到类头的类型一律算没传出去（偏严）。
 /// - 「信封丢类型」（[_lossyTypes]）只认入口所在库里交给错误通道的就地构造 / 本单元 `name = Type(`
 ///   赋过值的名字：`completeError` / `addError`、`IsolateReply.sendError` 的错误实参、
 ///   `PendingIsolateReplies.failAll` 的第一个实参（共享包的转发由 [_Channels] 从源码
@@ -1127,6 +1128,14 @@ int otherValue(Object? earlier) {
   }
   throw earlier!;
 }
+int viaBusinessHelper() {
+  try {
+    return FushiDemo.instance.call();
+  } catch (e) {
+    throw _wrapBusiness(e);
+  }
+}
+DemoCatalogException _wrapBusiness(Object e) => DemoCatalogException('wrapped', e);
 int rethrows() {
   try {
     return FushiDemo.instance.call();
@@ -1172,6 +1181,14 @@ int asLoadType() {
     throw FushiDemoUnavailableError();
   }
 }
+int viaErrorHelper() {
+  try {
+    return FushiDemo.instance.call();
+  } catch (e) {
+    throw _asBroken(e);
+  }
+}
+DemoBroken _asBroken(Object e) => DemoBroken();
 ''',
         });
         expect(
@@ -1186,6 +1203,7 @@ int asLoadType() {
             '4 37 catch 罩住 FushiDemo.instance',
             '4 44 catch 罩住 FushiDemo.instance',
             '4 51 on Object 罩住 FushiDemo.instance',
+            '4 59 catch 罩住 FushiDemo.instance',
           ],
         );
       },
@@ -3388,6 +3406,10 @@ final class _Parsed {
   /// 本文件里能把异常交出去的通道（[_Channels]）。
   late final _Channels channels = _Channels.of(this);
 
+  /// 只按本文件判定的通道（[_Scan.of] 在挂上跨文件转发表**之前**第一次取它）：汇总跨文件的
+  /// 静态 / 实例转发表用。按文件缓存——变异重扫复用没改的文件，不必每次重算。
+  late final _Channels localChannels = _Channels.of(this);
+
   /// 全部文件里公开类的静态转发函数（[_Scan.of] 每次扫描前挂上，见 [_Channels.qualified]）。
   Map<String, _Forwarder> qualified = const <String, _Forwarder>{};
 
@@ -3791,8 +3813,11 @@ final class _LoadPath {
   /// - 就地构造的类型归到 `Exception`（`throw const XCatalogException('…')`、
   ///   `throw XException('…', e)`，不管有没有把原异常包进去）——加载失败被换成了业务异常，调用方
   ///   「只接业务异常」的兜底就会把它当业务失败吞掉，算**没传出去**；
-  /// - 其余（归属认不出的类型、函数调用的结果、装着别的东西的变量如 `throw downloadError`）一律算
-  ///   没传出去（偏严）：看不出抛的是这次的失败。
+  /// - 值整个是一次函数 / 方法调用时，按被调函数写明的返回类型套上面两条
+  ///   （`throw lib.missingSymbols(…)` 返回 `XUnavailableError` 算传出去，
+  ///   `throw _catalogException(e)` 返回业务异常算没传出去）；
+  /// - 其余（归属认不出的类型、返回类型认不出或同名声明不止一种返回类型的调用、装着别的东西的
+  ///   变量如 `throw downloadError`）一律算没传出去（偏严）：看不出抛的是这次的失败。
   bool throws(String code, String raw, String carriers) {
     String c = code.trim();
     while (_wrapsWhole(c)) {
@@ -3803,6 +3828,20 @@ final class _LoadPath {
       final String type = built[1]!;
       if (loadTypes.contains(type)) return true;
       return kinds?.of(type) == _Throwable.error;
+    }
+    // 整个值就是一次函数 / 方法调用（`throw lib.missingSymbols('hash', e)`）：按被调函数写明的
+    // 返回类型判（全部扫描源码里同名声明的返回类型唯一时才认）。
+    final Match? call = _callAtStart.matchAsPrefix(c);
+    final _ThrowableKinds? known = kinds;
+    if (call != null &&
+        known != null &&
+        _matchParen(c, call.end - 1) == c.length - 1) {
+      final Set<String> types = known.returnTypesOf(call[1]!);
+      return types.isNotEmpty &&
+          types.every(
+            (String type) =>
+                loadTypes.contains(type) || known.of(type) == _Throwable.error,
+          );
     }
     final String name = c.replaceAll(RegExp(r'[\s!]'), '');
     return name == variable ||
@@ -4639,6 +4678,12 @@ final RegExp _constructorAtStart = RegExp(
   r'(?:(?:const|new)\s+)?([A-Z]\w*)\s*(?:<[^()]*>)?\s*(?:\.\s*[A-Za-z_]\w*)?\s*\(',
 );
 
+/// 开头是一次函数 / 方法调用（`f(`、`lib.missingSymbols(`、`_wrap<T>(`），第 1 组是被调的名字
+/// （小写或 `_` 开头：大写开头的是构造，归 [_constructorAtStart]）。
+final RegExp _callAtStart = RegExp(
+  r'(?:[A-Za-z_$][\w$]*\s*\.\s*)*([a-z_$][\w$]*)\s*(?:<[^()]*>)?\s*\(',
+);
+
 /// 异常类型的归属。
 enum _Throwable {
   /// 类头经 `extends` / `implements` / `with` 归到 `Exception`（同时也归到 `Error` 时仍算这一类：
@@ -4657,7 +4702,7 @@ enum _Throwable {
 /// `IOException implements Exception`），不手抄类型名单。同名的类（不同文件各声明一个）任何一个
 /// 归到 `Exception` 就按 `exception` 算（偏严）。
 final class _ThrowableKinds {
-  _ThrowableKinds(this._headers);
+  _ThrowableKinds(this._headers, this._codes);
 
   /// 全部扫描源码的类头，连同 SDK 的。
   factory _ThrowableKinds.of(Map<String, _Parsed> parsed) {
@@ -4670,13 +4715,37 @@ final class _ThrowableKinds {
         (headers[c.name] ??= <String>[]).add(c.header);
       }
     }
-    return _ThrowableKinds(headers);
+    return _ThrowableKinds(headers, <String>[
+      for (final _Parsed f in parsed.values) f.code,
+    ]);
   }
 
   final Map<String, List<String>> _headers;
+  final List<String> _codes;
   final Map<String, _Throwable> _memo = <String, _Throwable>{};
+  final Map<String, Set<String>> _returns = <String, Set<String>>{};
 
   _Throwable of(String type) => _memo[type] ??= _resolve(type);
+
+  /// 名为 [name] 的函数 / 方法写明的返回类型（去掉类型实参与 `?`）：全部扫描源码里同名声明的
+  /// 返回类型都给出来（不同类的同名成员各算一种），调用方要求**每一种**都算传出去才认；没有声明
+  /// 时为空。按名字找，不按接收者的类型分（偏严）。
+  Set<String> returnTypesOf(String name) {
+    final Set<String>? memo = _returns[name];
+    if (memo != null) return memo;
+    final RegExp declaration = RegExp(
+      r'(?<![\w$.])([A-Z][\w$]*)\s*'
+      r'(?:<[^;{}()=<>]*(?:<[^;{}()=<>]*>[^;{}()=<>]*)*>)?\??\s+'
+      '${RegExp.escape(name)}'
+      r'\s*(?:<[^;{}()=]*>)?\s*\(',
+    );
+    final Set<String> types = <String>{
+      for (final String code in _codes)
+        if (code.contains(name))
+          for (final RegExpMatch m in declaration.allMatches(code)) m[1]!,
+    };
+    return _returns[name] = types;
+  }
 
   _Throwable _resolve(String type) {
     final Set<String> seen = <String>{};
@@ -4888,9 +4957,10 @@ final class _Scan {
     final _Scan scan = _Scan._();
     // 异常类型归 Exception 还是 Error（抛出 / 信封判据共用一份）。
     final _ThrowableKinds kinds = _ThrowableKinds.of(parsed);
-    // 跨文件的静态 / 实例转发函数（只用各文件本地的通道判定，不再递归跨文件）。这里另算一份本地
-    // 通道，不碰 [_Parsed.channels]：那份是 late final，此刻算出来就缓存成「没挂跨文件转发」的
-    // 版本，之后本文件里经 `IsolateReply.sendError` 之类转发的局部函数就认不出了。
+    // 跨文件的静态 / 实例转发函数（只用各文件本地的通道判定，不再递归跨文件）。这里用
+    // [_Parsed.localChannels]，不碰 [_Parsed.channels]：那份是 late final，此刻算出来就缓存成
+    // 「没挂跨文件转发」的版本，之后本文件里经 `IsolateReply.sendError` 之类转发的局部函数就认不
+    // 出了。
     final Map<String, _Forwarder> qualified = <String, _Forwarder>{};
     final Map<String, _Forwarder> instanceQualified = <String, _Forwarder>{};
     for (final _Parsed f in parsed.values) {
@@ -4902,7 +4972,7 @@ final class _Scan {
     }
     for (final _Parsed f in parsed.values) {
       if (!_staticChannelHint.hasMatch(f.code)) continue;
-      final _Channels local = _Channels.of(f);
+      final _Channels local = f.localChannels;
       if (f.code.contains('static')) {
         qualified.addEntries(local.staticForwarders(f));
       }

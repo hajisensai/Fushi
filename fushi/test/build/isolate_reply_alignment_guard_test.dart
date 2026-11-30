@@ -93,11 +93,12 @@ void main() {
           'PendingIsolateReplies / runIsolateJob（失败带回原错误对象、worker 死亡让在等的请求失败）。'
           '\n${offenders.join('\n')}',
     );
-    // 规模哨兵：确实扫到了已迁过去的 worker。
+    // 规模哨兵：确实扫到了已迁过去的 worker（engine_isolate.dart 是 fushidicts.dart 的 part，
+    // 按所属库记）。
     expect(
       spawning,
       containsAll(<String>[
-        'packages/fushi_dictionary/lib/src/engine/engine_isolate.dart',
+        'packages/fushi_dictionary/lib/src/engine/fushidicts.dart',
         'packages/fushi_rwkv/lib/src/rwkv_worker.dart',
         'packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart',
       ]),

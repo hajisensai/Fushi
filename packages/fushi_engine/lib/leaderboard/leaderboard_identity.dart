@@ -129,11 +129,12 @@ class LeaderboardIdentity {
     if (d.length != _scalarBytes || _recoveryChecksum(d) != checksum) {
       throw const FormatException('recovery code checksum mismatch');
     }
-    try {
-      return LeaderboardIdentity.fromPrivateKey(d);
-    } on ArgumentError {
+    // 标量范围在这里先验（与 [fromPrivateKey] 同一判据）：不再靠接住 ArgumentError 翻译，
+    // 那会把原生库开库 / 绑符号失败（同样可能是 ArgumentError 一路）说成「恢复码无效」。
+    if (!_validScalar(_bytesToBigInt(d))) {
       throw const FormatException('recovery code key out of range');
     }
+    return LeaderboardIdentity.fromPrivateKey(d);
   }
 
   final BigInt _d;

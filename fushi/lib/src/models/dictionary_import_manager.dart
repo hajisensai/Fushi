@@ -405,13 +405,19 @@ class DictionaryImportManager {
       } finally {
         if (tempZip.existsSync()) tempZip.deleteSync();
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('DictImport(dir)', e, stack);
       // BUG-082: do not block 3s per failure; signal the memory case once and
       // rethrow so the caller can report the failure.
       final bool mem = _isMemoryError(e) && !lowMemoryMode;
       if (mem) onMemoryError?.call();
       throw DictionaryImportException(e, isMemoryError: mem);
+    } on Error catch (e, stack) {
+      // 原生库加载失败 / 内存耗尽 / 程序错误：记日志、提示内存模式后原样抛出，不包成「这一本导入
+      // 失败」的业务异常（批量调用方按「只接业务异常」整批中止）。
+      ErrorLogService.instance.log('DictImport(dir)', e, stack);
+      if (_isMemoryError(e) && !lowMemoryMode) onMemoryError?.call();
+      rethrow;
     }
   }
 
@@ -822,7 +828,7 @@ class DictionaryImportManager {
 
       progressNotifier.value = t.import_complete;
       onImportSuccess();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('DictImport(file)', e, stack);
       // BUG-082: do not block 3s per failed dictionary. Signal the memory case
       // once and rethrow a typed exception so the batch caller can collect the
@@ -830,6 +836,11 @@ class DictionaryImportManager {
       final bool mem = _isMemoryError(e) && !lowMemoryMode;
       if (mem) onMemoryError?.call();
       throw DictionaryImportException(e, isMemoryError: mem);
+    } on Error catch (e, stack) {
+      // 同目录导入：Error 记日志、提示内存模式后原样抛出，不包成业务异常。
+      ErrorLogService.instance.log('DictImport(file)', e, stack);
+      if (_isMemoryError(e) && !lowMemoryMode) onMemoryError?.call();
+      rethrow;
     }
   }
 
