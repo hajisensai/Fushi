@@ -30,6 +30,7 @@ import 'package:fushi/src/sync/sync_error_messages.dart'
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show backupCategoryLabel, restorePointUiFlowsFor;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -164,11 +165,10 @@ class AppRestorePointsHost implements RestorePointsHost {
       if (!shown) throw StateError('the share sheet did not open');
       return true;
     }
+    // 保存框只按文件名（带扩展名）落盘，不传 FileType.custom（BUG-2099 守卫：custom 只减不增）。
     final String? savePath = await FilePicker.platform.saveFile(
       dialogTitle: t.restore_points_action_export,
       fileName: name,
-      type: FileType.custom,
-      allowedExtensions: <String>[if (zip) 'zip' else 'db'],
     );
     if (savePath == null) return false;
     await File(source).copy(savePath);
@@ -842,9 +842,9 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
           subtitle: Text(_entryDetails(entry)),
           subtitleMaxLines: 6,
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
-          curve: Curves.easeOutCubic,
+          curve: FushiMotion.standard,
           alignment: AlignmentDirectional.topStart,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

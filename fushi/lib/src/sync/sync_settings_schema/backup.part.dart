@@ -1091,299 +1091,290 @@ Future<void> runBackupImportFlowForFile({
   }
   final void Function() endFlow = appModel.beginRestoreFlow();
   try {
-    await _runBackupImportFlowForFile(
-      appModel: appModel,
-      filePath: filePath,
-      onImportSucceeded: onImportSucceeded,
-      preset: preset,
-      confirmInitialMode: confirmInitialMode,
+    // appModel 驱动全程遮罩，此后不依赖任何页面 `mounted`/context；确认对话框由全局
+    // [AppModel.navigatorKey] 宿主弹出。
+    //
+    // BUG-2106：两个相位的遮罩宿主**不同**，别再当成同一件事：
+    //   * validating（本函数前半段）：DB 仍打开、可取消 → 遮罩是压在**调用方页面之上的
+    //     模态路由**（[_BackupValidatingOverlay]），调用方路由留在栈里。原先它也走换根，
+    //     整棵 Navigator 被卸载 → 引导向导整段蒸发、`await push` 的 future 永不完成、
+    //     失败提示无处可弹（= 用户报的「选完本地包强制退出引导且没有任何提醒」）。
+    //   * running/done/failed（后半段）：已 closeDatabase，页面再挂着就会查已关闭的库 →
+    //     必须换根独占（`main.dart` 的 [AppModel.backupImportOwnsAppRoot] 分支），随后重启。
+    //
+    // TODO-1151: 先上屏「正在读取备份…」全屏遮罩（validating 相位），再跑 validate + 合并
+    // 预览——大 zip 这段要数十秒，旧版只有设置行 24px 小圈无明显反馈。beginBackupValidating
+    // 返回本轮 token；用户点「取消」或新一轮校验会作废它，in-flight 后台 isolate 结果回来
+    // 时用 isBackupValidatingCurrent 判断是否仍是最新，陈旧结果直接丢弃（干净 token 判定）。
+    final int validatingToken = appModel.beginBackupValidating();
+    // BUG-2106：校验遮罩压成模态路由（不换根），调用方页面留在栈里。
+    final _BackupValidatingOverlay overlay = _BackupValidatingOverlay.show(
+      appModel,
     );
-  } finally {
-    endFlow();
-  }
-}
+    BackupMeta? meta;
+    BackupMergePreview? mergePreview;
+    BackupContentSummary? summary;
+    try {
+      // 校验 / 读包摘要是恢复侧的静态操作（B1 分家）：不再为此构造一个导出用的
+      // BackupService 实例。
+      final BackupMeta? validated = await BackupRestoreService.validateBackup(
+        filePath,
+      );
+      // 已取消/被新一轮校验取代 → 丢弃陈旧结果（遮罩已由 cancel 退出，无需再动）。
+      if (!appModel.isBackupValidatingCurrent(validatingToken)) return;
+      if (validated == null) {
+        await _endValidatingThenSnack(
+          appModel,
+          overlay,
+          t.backup_import_invalid,
+        );
+        return;
+      }
+      if (validated.schemaVersion > appModel.database.schemaVersion) {
+        await _endValidatingThenSnack(
+          appModel,
+          overlay,
+          t.backup_schema_newer(version: validated.schemaVersion.toString()),
+        );
+        return;
+      }
+      // 最低 schema 门槛：清单版本低于下限的老备份在关库之前就拒绝（活库零改动）。
+      // 清单可能与包里的库不一致，restoreBackup / mergeRestoreBackup 自己还会按
+      // 库文件头再判一次。
+      if (validated.schemaVersion > 0 &&
+          validated.schemaVersion < kMinSupportedSchemaVersion) {
+        await _endValidatingThenSnack(
+          appModel,
+          overlay,
+          t.backup_legacy_schema(
+            version: kLegacySchemaBridgeAppVersion,
+            url: kLegacySchemaBridgeReleaseUrl,
+          ),
+        );
+        return;
+      }
 
-Future<void> _runBackupImportFlowForFile({
-  required AppModel appModel,
-  required String filePath,
-  required Future<void> Function()? onImportSucceeded,
-  required BackupImportPreset? preset,
-  required BackupImportMode confirmInitialMode,
-}) async {
-  // appModel 驱动全程遮罩，此后不依赖任何页面 `mounted`/context；确认对话框由全局
-  // [AppModel.navigatorKey] 宿主弹出。
-  //
-  // BUG-2106：两个相位的遮罩宿主**不同**，别再当成同一件事：
-  //   * validating（本函数前半段）：DB 仍打开、可取消 → 遮罩是压在**调用方页面之上的
-  //     模态路由**（[_BackupValidatingOverlay]），调用方路由留在栈里。原先它也走换根，
-  //     整棵 Navigator 被卸载 → 引导向导整段蒸发、`await push` 的 future 永不完成、
-  //     失败提示无处可弹（= 用户报的「选完本地包强制退出引导且没有任何提醒」）。
-  //   * running/done/failed（后半段）：已 closeDatabase，页面再挂着就会查已关闭的库 →
-  //     必须换根独占（`main.dart` 的 [AppModel.backupImportOwnsAppRoot] 分支），随后重启。
-  //
-  // TODO-1151: 先上屏「正在读取备份…」全屏遮罩（validating 相位），再跑 validate + 合并
-  // 预览——大 zip 这段要数十秒，旧版只有设置行 24px 小圈无明显反馈。beginBackupValidating
-  // 返回本轮 token；用户点「取消」或新一轮校验会作废它，in-flight 后台 isolate 结果回来
-  // 时用 isBackupValidatingCurrent 判断是否仍是最新，陈旧结果直接丢弃（干净 token 判定）。
-  final int validatingToken = appModel.beginBackupValidating();
-  // BUG-2106：校验遮罩压成模态路由（不换根），调用方页面留在栈里。
-  final _BackupValidatingOverlay overlay = _BackupValidatingOverlay.show(
-    appModel,
-  );
-  BackupMeta? meta;
-  BackupMergePreview? mergePreview;
-  BackupContentSummary? summary;
-  try {
-    // 校验 / 读包摘要是恢复侧的静态操作（B1 分家）：不再为此构造一个导出用的
-    // BackupService 实例。
-    final BackupMeta? validated = await BackupRestoreService.validateBackup(
-      filePath,
-    );
-    // 已取消/被新一轮校验取代 → 丢弃陈旧结果（遮罩已由 cancel 退出，无需再动）。
-    if (!appModel.isBackupValidatingCurrent(validatingToken)) return;
-    if (validated == null) {
-      await _endValidatingThenSnack(appModel, overlay, t.backup_import_invalid);
+      // TODO-1195 part B: best-effort merge preview for the confirm dialog.
+      // Runs against the still-open live DB; null on any failure → generic UI.
+      final BackupMergePreview? preview =
+          await BackupRestoreService.previewMergeRestore(
+            liveDb: appModel.database,
+            dbDirectory: appModel.databaseDirectory.path,
+            zipPath: filePath,
+          );
+      if (!appModel.isBackupValidatingCurrent(validatingToken)) return;
+      // TODO-1358: read the archive "what is inside" manifest for the confirm
+      // dialog (per-category counts + the restore toggles). Cheap central-dir
+      // read; an empty summary just hides the manifest.
+      final BackupContentSummary contentSummary =
+          await BackupRestoreService.summarizeBackupFile(filePath);
+      if (!appModel.isBackupValidatingCurrent(validatingToken)) return;
+      meta = validated;
+      mergePreview = preview;
+      summary = contentSummary;
+    } catch (e) {
+      // validate/preview 阶段异常：DB 仍打开，无需重启进程。作废本轮、退出遮罩回调用方页
+      // 并提示（与 running 阶段的 failBackupImport「必须重启」出口区分）。
+      if (appModel.isBackupValidatingCurrent(validatingToken)) {
+        await _endValidatingThenSnack(
+          appModel,
+          overlay,
+          t.backup_import_failed(message: friendlySyncErrorDetail(e)),
+        );
+      }
       return;
+    } finally {
+      // BUG-2106：遮罩路由 `canPop:false`，任何一条退出路径（成功 / 无效 / 异常 /
+      // token 作废的早退）漏摘一次，app 就被永久挡在遮罩后面。幂等，重复调用无害。
+      overlay.dismiss();
     }
-    if (validated.schemaVersion > appModel.database.schemaVersion) {
-      await _endValidatingThenSnack(
-        appModel,
-        overlay,
-        t.backup_schema_newer(version: validated.schemaVersion.toString()),
+
+    // 校验成功、合并预览就绪：摘掉校验遮罩路由，在全局 navigator 的 context 上弹确认
+    // 对话框（调用方页面仍在栈里，但对话框统一由全局 navigatorKey 宿主，和 running 相位
+    // 的换根模型保持同一个出口）。
+    appModel.endBackupValidating();
+    final BuildContext? rootCtx = await _rootContextAfterOverlay(appModel);
+    if (rootCtx == null || !rootCtx.mounted) {
+      // BUG-2106：这条曾是「点了本地包之后什么都没发生」的最后一道静默门。现在遮罩不再
+      // 换根、navigator 全程挂着，走到这里已属异常；至少留诊断，别再无声吞掉整个流程。
+      ErrorLogService.instance.log(
+        'runBackupImportFlowForFile',
+        'no root context after the validating overlay; import confirm dialog '
+            'could not be shown (file=$filePath)',
       );
       return;
     }
-    // 最低 schema 门槛：清单版本低于下限的老备份在关库之前就拒绝（活库零改动）。
-    // 清单可能与包里的库不一致，restoreBackup / mergeRestoreBackup 自己还会按
-    // 库文件头再判一次。
-    if (validated.schemaVersion > 0 &&
-        validated.schemaVersion < kMinSupportedSchemaVersion) {
-      await _endValidatingThenSnack(
-        appModel,
-        overlay,
-        t.backup_legacy_schema(
-          version: kLegacySchemaBridgeAppVersion,
-          url: kLegacySchemaBridgeReleaseUrl,
-        ),
-      );
+
+    // 预设（控制通道）：调用方已拿到等价确认，跳过确认框，按与确认框同一套规则
+    // 折算分类（[backupImportPresetCategories]）。
+    final _BackupImportChoice? choice = preset != null
+        ? _BackupImportChoice(
+            mode: preset.mode,
+            importSettings:
+                preset.mode == BackupImportMode.overwrite &&
+                preset.importSettings,
+            categories: backupImportPresetCategories(
+              preset,
+              summary,
+              fullDatabase: meta.fullDatabase,
+            ),
+          )
+        : await _showBackupImportConfirmDialog(
+            rootCtx,
+            meta,
+            mergePreview,
+            summary,
+            initialMode: confirmInitialMode,
+          );
+    if (choice == null) {
+      // 用户取消确认 → 彻底退出遮罩态，回到调用方页面（validating 遮罩已退出）。
       return;
     }
+    // 复习（G11-4）：合并会把备份的复习数据并进本机复习库——来自另一个复习库、或带着本库不认识的旧档案标识 / 设备时
+    // 改的是本库的身份与绑定，必须用户亲自确认。答否 = 只合并其余内容（那样的复习数据不落，本机复习库不动）。预设
+    // （控制通道）不替用户确认这一项。
+    bool srsConfirmed = false;
+    if (preset == null &&
+        choice.mode == BackupImportMode.merge &&
+        choice.categories.contains(BackupCategory.srs) &&
+        summary.present.contains(BackupCategory.srs) &&
+        rootCtx.mounted) {
+      srsConfirmed = await showFushiConfirmDialog(
+        context: rootCtx,
+        title: t.backup_srs_merge_confirm_title,
+        message: t.backup_srs_merge_confirm,
+        confirmLabel: t.backup_srs_merge_confirm_ok,
+        cancelLabel: t.backup_srs_merge_confirm_skip,
+      );
+    }
 
-    // TODO-1195 part B: best-effort merge preview for the confirm dialog.
-    // Runs against the still-open live DB; null on any failure → generic UI.
-    final BackupMergePreview? preview =
-        await BackupRestoreService.previewMergeRestore(
-          liveDb: appModel.database,
+    final String booksRoot = EngineStorageArea.epubBooks.pathUnder(
+      appModel.appDirectory.path,
+    );
+    final String audiobooksRoot = EngineStorageArea.audiobooks.pathUnder(
+      appModel.appDirectory.path,
+    );
+    final String fontsRoot = AppStorageArea.customFonts.pathUnder(
+      appModel.appDirectory.path,
+    );
+    final String videosRoot = AppStorageArea.restoredVideos.pathUnder(
+      appModel.appDirectory.path,
+    );
+    final String gameCoversRoot = AppStorageArea.gameCovers.pathUnder(
+      appModel.appDirectory.path,
+    );
+
+    try {
+      // TODO-1151: 用户已确认 → 上屏全屏「正在导入备份，请勿关闭」遮罩（running 相位），
+      // 再关库解压。beginBackupImport notifyListeners → 根 widget 切到 running 遮罩（调用
+      // 方页面随之卸载，故此后不再依赖 `mounted`/页面 context，改由 appModel 驱动遮罩）。
+      appModel.beginBackupImport();
+      // BUG-810: beginBackupImport 只 SCHEDULE 根切换到 running 遮罩（notifyListeners →
+      // markNeedsBuild）。上面注释承诺「遮罩已上屏 → 关库 → 解压」，但不等这帧渲染就直接
+      // closeDatabase + restoreBackup 的部分同步 decode/DB 工作，会在遮罩首帧 raster
+      // 前占住 UI isolate（await 微任务不 pump 帧）——于是整个复制期屏幕停在旧设置页，没有
+      // 「请勿关闭」遮罩、没有进度条，直到进程重启。await endOfFrame 等这帧真正把遮罩画出来
+      // 再继续（复用 validating→app 切换 [_rootContextAfterOverlay] 已依赖的同一原语）。
+      await WidgetsBinding.instance.endOfFrame;
+      // 「合并导入时包含设置」（AWp-0BtDDv）要在关库之前读。
+      final bool mergeSettings =
+          choice.mode == BackupImportMode.merge &&
+          await SyncRepository(
+            appModel.database,
+          ).isBackupMergeSettingsEnabled();
+      await appModel.closeDatabase();
+      // 合并里没落的复习数据（要确认而没确认：用户在上面答了否，或预设 / 控制通道不替用户确认）：不能当作全部成功报，
+      // 完成提示里写明有几份没并入、要再导一次并确认。
+      int srsDeclined = 0;
+      if (choice.mode == BackupImportMode.merge) {
+        // TODO-888 merge: keep this device's library + settings, only ADD what
+        // the backup carries (row-level upsert + copy-if-absent content trees).
+        // Never overwrites/deletes existing data, so importSettings is moot.
+        final List<SrsBackupMergeResult>
+        srsResults = await BackupRestoreService.mergeRestoreBackup(
           dbDirectory: appModel.databaseDirectory.path,
           zipPath: filePath,
+          // Per-category merge selection (merge mode now honours the dialog's
+          // toggles): an unticked category adds neither rows nor files.
+          categories: choice.categories,
+          dictionaryResourceDirectory:
+              appModel.dictionaryResourceDirectory.path,
+          booksRootDirectory: booksRoot,
+          audiobooksRootDirectory: audiobooksRoot,
+          fontsRootDirectory: fontsRoot,
+          videosRootDirectory: videosRoot,
+          gameCoversRootDirectory: gameCoversRoot,
+          // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
+          onProgress: appModel.reportBackupImportProgress,
+          mergePortableSettings: mergeSettings,
+          srsConfirmed: srsConfirmed,
         );
-    if (!appModel.isBackupValidatingCurrent(validatingToken)) return;
-    // TODO-1358: read the archive "what is inside" manifest for the confirm
-    // dialog (per-category counts + the restore toggles). Cheap central-dir
-    // read; an empty summary just hides the manifest.
-    final BackupContentSummary contentSummary =
-        await BackupRestoreService.summarizeBackupFile(filePath);
-    if (!appModel.isBackupValidatingCurrent(validatingToken)) return;
-    meta = validated;
-    mergePreview = preview;
-    summary = contentSummary;
-  } catch (e) {
-    // validate/preview 阶段异常：DB 仍打开，无需重启进程。作废本轮、退出遮罩回调用方页
-    // 并提示（与 running 阶段的 failBackupImport「必须重启」出口区分）。
-    if (appModel.isBackupValidatingCurrent(validatingToken)) {
-      await _endValidatingThenSnack(
-        appModel,
-        overlay,
+        srsDeclined = srsResults
+            .where(
+              (SrsBackupMergeResult r) =>
+                  r.action == SrsBackupMergeAction.declined,
+            )
+            .length;
+        if (srsDeclined > 0) {
+          ErrorLogService.instance.log(
+            'backupImport.srsDeclined',
+            'merge left $srsDeclined review data unit(s) unmerged: they need '
+                'the user to confirm (preset=${preset != null})',
+          );
+        }
+      } else {
+        await BackupRestoreService.restoreBackup(
+          dbDirectory: appModel.databaseDirectory.path,
+          zipPath: filePath,
+          importSettings: choice.importSettings,
+          categories: choice.categories,
+          dictionaryResourceDirectory:
+              appModel.dictionaryResourceDirectory.path,
+          // Full-data restore: extract the content trees and rebase the DB's
+          // absolute paths onto this device's roots.
+          booksRootDirectory: booksRoot,
+          audiobooksRootDirectory: audiobooksRoot,
+          // BUG-183: restore the custom-font files and rebase the stored font
+          // config paths onto this device's root.
+          fontsRootDirectory: fontsRoot,
+          videosRootDirectory: videosRoot,
+          gameCoversRootDirectory: gameCoversRoot,
+          // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
+          onProgress: appModel.reportBackupImportProgress,
+        );
+      }
+
+      // TODO-1151: 导入成功。不再「延迟 500ms 后突然 exit」——那会让用户以为崩溃/失败。
+      // 切到确认视图（导入完成 → 立即重启），并在其可见 ~1s 后自动重启（用户诉求「导入完
+      // 自动重启，不再手动重开」）。与旧「500ms 后突然 exit」的关键区别：backupImportRestart
+      // 走 restartApp 真拉新进程重启（app 会自己回来），不是纯退出「凭空消失」；延时让「导入
+      // 成功」先可见一瞬，避免误判失败。「立即重启」按钮保留为手动兜底（可提前点，走同一函数）。
+      // Only successful restores may schedule source cleanup or onboarding.
+      // A receipt failure must not misreport an already restored database.
+      try {
+        await onImportSucceeded?.call();
+      } catch (e, s) {
+        ErrorLogService.instance.log('backupImport.successReceipt', e, s);
+      }
+      appModel.completeBackupImport(
+        srsDeclined > 0
+            ? t.backup_import_success_srs_declined(count: srsDeclined)
+            : t.backup_import_success,
+      );
+      await Future<void>.delayed(const Duration(seconds: 1));
+      // restartApp 成功会拉新进程并退出本进程；backupImportRestart 内部已吞掉重启失败并退回
+      // 纯退出兜底，故此处不会把「重启失败」冒泡成 catch 里的 failBackupImport（避免把成功的
+      // 导入错报为失败）。
+      await backupImportRestart(appModel);
+    } catch (e) {
+      // TODO-1183: DB 已关闭，无论成败都必须重启；失败走 failBackupImport → 遮罩画红色
+      // 错误图标 + 失败原因（根治 OOM/异常「失败却显绿✓成功」的误导）。
+      appModel.failBackupImport(
         t.backup_import_failed(message: friendlySyncErrorDetail(e)),
       );
     }
-    return;
   } finally {
-    // BUG-2106：遮罩路由 `canPop:false`，任何一条退出路径（成功 / 无效 / 异常 /
-    // token 作废的早退）漏摘一次，app 就被永久挡在遮罩后面。幂等，重复调用无害。
-    overlay.dismiss();
-  }
-
-  // 校验成功、合并预览就绪：摘掉校验遮罩路由，在全局 navigator 的 context 上弹确认
-  // 对话框（调用方页面仍在栈里，但对话框统一由全局 navigatorKey 宿主，和 running 相位
-  // 的换根模型保持同一个出口）。
-  appModel.endBackupValidating();
-  final BuildContext? rootCtx = await _rootContextAfterOverlay(appModel);
-  if (rootCtx == null || !rootCtx.mounted) {
-    // BUG-2106：这条曾是「点了本地包之后什么都没发生」的最后一道静默门。现在遮罩不再
-    // 换根、navigator 全程挂着，走到这里已属异常；至少留诊断，别再无声吞掉整个流程。
-    ErrorLogService.instance.log(
-      'runBackupImportFlowForFile',
-      'no root context after the validating overlay; import confirm dialog '
-          'could not be shown (file=$filePath)',
-    );
-    return;
-  }
-
-  // 预设（控制通道）：调用方已拿到等价确认，跳过确认框，按与确认框同一套规则
-  // 折算分类（[backupImportPresetCategories]）。
-  final _BackupImportChoice? choice = preset != null
-      ? _BackupImportChoice(
-          mode: preset.mode,
-          importSettings:
-              preset.mode == BackupImportMode.overwrite &&
-              preset.importSettings,
-          categories: backupImportPresetCategories(
-            preset,
-            summary,
-            fullDatabase: meta.fullDatabase,
-          ),
-        )
-      : await _showBackupImportConfirmDialog(
-          rootCtx,
-          meta,
-          mergePreview,
-          summary,
-          initialMode: confirmInitialMode,
-        );
-  if (choice == null) {
-    // 用户取消确认 → 彻底退出遮罩态，回到调用方页面（validating 遮罩已退出）。
-    return;
-  }
-  // 复习（G11-4）：合并会把备份的复习数据并进本机复习库——来自另一个复习库、或带着本库不认识的旧档案标识 / 设备时
-  // 改的是本库的身份与绑定，必须用户亲自确认。答否 = 只合并其余内容（那样的复习数据不落，本机复习库不动）。预设
-  // （控制通道）不替用户确认这一项。
-  bool srsConfirmed = false;
-  if (preset == null &&
-      choice.mode == BackupImportMode.merge &&
-      choice.categories.contains(BackupCategory.srs) &&
-      summary.present.contains(BackupCategory.srs) &&
-      rootCtx.mounted) {
-    srsConfirmed = await showFushiConfirmDialog(
-      context: rootCtx,
-      title: t.backup_srs_merge_confirm_title,
-      message: t.backup_srs_merge_confirm,
-      confirmLabel: t.backup_srs_merge_confirm_ok,
-      cancelLabel: t.backup_srs_merge_confirm_skip,
-    );
-  }
-
-  final String booksRoot = EngineStorageArea.epubBooks.pathUnder(
-    appModel.appDirectory.path,
-  );
-  final String audiobooksRoot = EngineStorageArea.audiobooks.pathUnder(
-    appModel.appDirectory.path,
-  );
-  final String fontsRoot = AppStorageArea.customFonts.pathUnder(
-    appModel.appDirectory.path,
-  );
-  final String videosRoot = AppStorageArea.restoredVideos.pathUnder(
-    appModel.appDirectory.path,
-  );
-  final String gameCoversRoot = AppStorageArea.gameCovers.pathUnder(
-    appModel.appDirectory.path,
-  );
-
-  try {
-    // TODO-1151: 用户已确认 → 上屏全屏「正在导入备份，请勿关闭」遮罩（running 相位），
-    // 再关库解压。beginBackupImport notifyListeners → 根 widget 切到 running 遮罩（调用
-    // 方页面随之卸载，故此后不再依赖 `mounted`/页面 context，改由 appModel 驱动遮罩）。
-    appModel.beginBackupImport();
-    // BUG-810: beginBackupImport 只 SCHEDULE 根切换到 running 遮罩（notifyListeners →
-    // markNeedsBuild）。上面注释承诺「遮罩已上屏 → 关库 → 解压」，但不等这帧渲染就直接
-    // closeDatabase + restoreBackup 的部分同步 decode/DB 工作，会在遮罩首帧 raster
-    // 前占住 UI isolate（await 微任务不 pump 帧）——于是整个复制期屏幕停在旧设置页，没有
-    // 「请勿关闭」遮罩、没有进度条，直到进程重启。await endOfFrame 等这帧真正把遮罩画出来
-    // 再继续（复用 validating→app 切换 [_rootContextAfterOverlay] 已依赖的同一原语）。
-    await WidgetsBinding.instance.endOfFrame;
-    // 「合并导入时包含设置」（AWp-0BtDDv）要在关库之前读。
-    final bool mergeSettings =
-        choice.mode == BackupImportMode.merge &&
-        await SyncRepository(appModel.database).isBackupMergeSettingsEnabled();
-    await appModel.closeDatabase();
-    // 合并里没落的复习数据（要确认而没确认：用户在上面答了否，或预设 / 控制通道不替用户确认）：不能当作全部成功报，
-    // 完成提示里写明有几份没并入、要再导一次并确认。
-    int srsDeclined = 0;
-    if (choice.mode == BackupImportMode.merge) {
-      // TODO-888 merge: keep this device's library + settings, only ADD what
-      // the backup carries (row-level upsert + copy-if-absent content trees).
-      // Never overwrites/deletes existing data, so importSettings is moot.
-      final List<SrsBackupMergeResult> srsResults =
-          await BackupRestoreService.mergeRestoreBackup(
-            dbDirectory: appModel.databaseDirectory.path,
-            zipPath: filePath,
-            // Per-category merge selection (merge mode now honours the dialog's
-            // toggles): an unticked category adds neither rows nor files.
-            categories: choice.categories,
-            dictionaryResourceDirectory:
-                appModel.dictionaryResourceDirectory.path,
-            booksRootDirectory: booksRoot,
-            audiobooksRootDirectory: audiobooksRoot,
-            fontsRootDirectory: fontsRoot,
-            videosRootDirectory: videosRoot,
-            gameCoversRootDirectory: gameCoversRoot,
-            // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
-            onProgress: appModel.reportBackupImportProgress,
-            mergePortableSettings: mergeSettings,
-            srsConfirmed: srsConfirmed,
-          );
-      srsDeclined = srsResults
-          .where(
-            (SrsBackupMergeResult r) =>
-                r.action == SrsBackupMergeAction.declined,
-          )
-          .length;
-      if (srsDeclined > 0) {
-        ErrorLogService.instance.log(
-          'backupImport.srsDeclined',
-          'merge left $srsDeclined review data unit(s) unmerged: they need '
-              'the user to confirm (preset=${preset != null})',
-        );
-      }
-    } else {
-      await BackupRestoreService.restoreBackup(
-        dbDirectory: appModel.databaseDirectory.path,
-        zipPath: filePath,
-        importSettings: choice.importSettings,
-        categories: choice.categories,
-        dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
-        // Full-data restore: extract the content trees and rebase the DB's
-        // absolute paths onto this device's roots.
-        booksRootDirectory: booksRoot,
-        audiobooksRootDirectory: audiobooksRoot,
-        // BUG-183: restore the custom-font files and rebase the stored font
-        // config paths onto this device's root.
-        fontsRootDirectory: fontsRoot,
-        videosRootDirectory: videosRoot,
-        gameCoversRootDirectory: gameCoversRoot,
-        // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
-        onProgress: appModel.reportBackupImportProgress,
-      );
-    }
-
-    // TODO-1151: 导入成功。不再「延迟 500ms 后突然 exit」——那会让用户以为崩溃/失败。
-    // 切到确认视图（导入完成 → 立即重启），并在其可见 ~1s 后自动重启（用户诉求「导入完
-    // 自动重启，不再手动重开」）。与旧「500ms 后突然 exit」的关键区别：backupImportRestart
-    // 走 restartApp 真拉新进程重启（app 会自己回来），不是纯退出「凭空消失」；延时让「导入
-    // 成功」先可见一瞬，避免误判失败。「立即重启」按钮保留为手动兜底（可提前点，走同一函数）。
-    // Only successful restores may schedule source cleanup or onboarding.
-    // A receipt failure must not misreport an already restored database.
-    try {
-      await onImportSucceeded?.call();
-    } catch (e, s) {
-      ErrorLogService.instance.log('backupImport.successReceipt', e, s);
-    }
-    appModel.completeBackupImport(
-      srsDeclined > 0
-          ? t.backup_import_success_srs_declined(count: srsDeclined)
-          : t.backup_import_success,
-    );
-    await Future<void>.delayed(const Duration(seconds: 1));
-    // restartApp 成功会拉新进程并退出本进程；backupImportRestart 内部已吞掉重启失败并退回
-    // 纯退出兜底，故此处不会把「重启失败」冒泡成 catch 里的 failBackupImport（避免把成功的
-    // 导入错报为失败）。
-    await backupImportRestart(appModel);
-  } catch (e) {
-    // TODO-1183: DB 已关闭，无论成败都必须重启；失败走 failBackupImport → 遮罩画红色
-    // 错误图标 + 失败原因（根治 OOM/异常「失败却显绿✓成功」的误导）。
-    appModel.failBackupImport(
-      t.backup_import_failed(message: friendlySyncErrorDetail(e)),
-    );
+    endFlow();
   }
 }
 
