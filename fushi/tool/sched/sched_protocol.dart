@@ -61,7 +61,18 @@ const int kSchedProtocol = 1;
 /// journals `outcome` (sched_stats.dart SchedTaskOutcome: busy apart from
 /// infra), `nodeSlots`, and `queuedUs` from when the batch's units last
 /// entered the queue.
-const int kSchedGeneration = 6;
+///
+/// 7: `unplaceable.noNode` only when the config has no node for the unit at
+/// all (schedNoConfiguredNode); speculation and hold-back see a straggler
+/// far past its estimate as needing that long again (schedExpectedEndUs)
+/// and node speed is corrected by the batches running there
+/// (schedLiveSpeed); worktree-exclusive runs compare checkouts as
+/// SchedWorktree (one spelling: heavyWorktreeKey); this machine's capacity
+/// comes from one node view, foreign light lanes included, and a local slot
+/// is taken against what older tools hold at that moment; remote nodes are
+/// closed (every lock, held or being taken, let go) on reload and exit, and
+/// a kill that comes before a batch's process starts is kept.
+const int kSchedGeneration = 7;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
@@ -247,6 +258,11 @@ class SchedLeaseWire {
   final Duration? waitMax;
   final String? via;
 
+  /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree):
+  /// what the daemon compares, never the string as the client spelled it.
+  SchedWorktree? get worktree =>
+      worktreeRoot == null ? null : SchedWorktree.of(worktreeRoot!);
+
   static SchedLeaseWire fromJson(Map<String, Object?> j) => SchedLeaseWire(
     id: j['id']! as String,
     kind: HeavyKind.values.byName(j['kind']! as String),
@@ -307,6 +323,10 @@ class SchedSubmitWire {
   final String? runKey;
   final Duration? waitMax;
   final Duration? maxRun;
+
+  /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
+  SchedWorktree? get worktree =>
+      worktreeRoot == null ? null : SchedWorktree.of(worktreeRoot!);
 
   Map<String, Object?> toJson() => schedMessage('submit', <String, Object?>{
     'id': id,

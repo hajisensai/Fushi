@@ -70,6 +70,7 @@ void main() {
     Duration stalledFor = kSchedStalledFor,
     List<String> localCaps = const <String>['golden'],
     Set<String> localExes = const <String>{},
+    Duration scanEvery = const Duration(milliseconds: 100),
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -96,7 +97,7 @@ void main() {
       localBudgetMb: budgetMb,
       budgetUnlimited: budgetMb == null,
       compat: compat,
-      scanEvery: const Duration(milliseconds: 100),
+      scanEvery: scanEvery,
       probeEvery: probeEvery,
       busyBackoff: busyBackoff,
       remoteIdleRelease: remoteIdleRelease,
@@ -390,10 +391,11 @@ void main() {
       r1.held.add(0);
       await _until(() => r1.releases.length >= 2);
       expect(r1.held, isEmpty);
-      // And at exit.
+      // And at exit: the node is closed (sched_remote.dart close: every
+      // lock, held or still being taken, is let go).
       r1.held.add(0);
       await d.stop();
-      expect(r1.releases.length, greaterThanOrEqualTo(3));
+      expect(r1.closes, 1);
       expect(r1.held, isEmpty);
     });
 
@@ -906,6 +908,92 @@ void main() {
       },
     );
 
+    test('light lanes an older tool holds are taken for the policy too: an '
+        'analyze then takes a regular slot (2026-11-30: only the wait '
+        'reason counted them)', () async {
+      final String? dart = _dartExecutable();
+      if (dart == null) {
+        markTestSkipped('no dart executable to hold a slot in a child');
+        return;
+      }
+      final SchedDaemon d = await startDaemon(
+        slots: 2,
+        budgetMb: 40000,
+        place: schedPlace,
+      );
+      for (final int lane in <int>[kLightSlotBase, kLightSlotBase + 1]) {
+        final Process holder = await _hold(
+          dart,
+          tmp,
+          '${tmp.path}/slot-$lane.lock',
+        );
+        children.add(holder);
+      }
+      await _until(() => d.debugWorld().nodes.first.foreignLanes.length == 2);
+      expect(d.debugWorld().nodes.first.foreignSlots, 0);
+      final SchedClient c = await connect();
+      final SchedLease l = await c.lease(
+        SchedLeaseRequest(
+          kind: HeavyKind.analyze,
+          label: 'analyze',
+          cwd: tmp.path,
+          worktreeRoot: null,
+          bookMb: 1000,
+          capMb: 1000,
+          light: true,
+          worktreeExclusive: false,
+        ),
+      );
+      expect(l.slot, lessThan(kLightSlotBase));
+      await l.release();
+    });
+
+    test('a local slot is taken against what older tools hold now, not the '
+        'last scan: one that took memory since does not let a grant past '
+        'the budget', () async {
+      final String? dart = _dartExecutable();
+      if (dart == null) {
+        markTestSkipped('no dart executable to hold a slot in a child');
+        return;
+      }
+      // The periodic scan never runs during the test: only the scan at
+      // the slot's taking can see the holder.
+      final SchedDaemon d = await startDaemon(
+        slots: 2,
+        budgetMb: 40000,
+        place: schedPlace,
+        scanEvery: const Duration(hours: 1),
+      );
+      final SchedClient c = await connect();
+      final SchedLease first = await c.lease(leaseReq('first'));
+      File('${tmp.path}/slot-1.json').writeAsStringSync(
+        '{"pid":1,"startedAt":1,"label":"old heavy","cwd":"","capMb":38000}',
+      );
+      final Process holder = await _hold(dart, tmp, '${tmp.path}/slot-1.lock');
+      children.add(holder);
+      expect(d.debugWorld().nodes.first.foreignBookedMb, 0, reason: 'stale');
+      await first.release();
+      final Future<SchedLease> second = c.lease(
+        leaseReq('second', bookMb: 3000),
+      );
+      await _until(() => d.debugWorld().nodes.first.foreignBookedMb == 38000);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(
+        d.debugWorld().running,
+        isEmpty,
+        reason: '38000 + 3000 > 40000 with the holder seen at the taking',
+      );
+      holder.stdin.close();
+      await holder.exitCode;
+      children.remove(holder);
+      // Seen gone at the next taking attempt (a round comes with the
+      // release of nothing; nudge one with another request).
+      final SchedLease third = await c.lease(leaseReq('third', bookMb: 100));
+      final SchedLease got = await second.timeout(const Duration(seconds: 20));
+      await got.release();
+      await third.release();
+    });
+
     test('retire hands over: endpoint and daemon.lock go, slots stay '
         'foreign until released', () async {
       final SchedDaemon d1 = await startDaemon(slots: 2);
@@ -1320,6 +1408,14 @@ class _FakeRemote implements SchedRemote {
   Future<void> release(int slot) async {
     releases.add(slot);
     held.remove(slot);
+  }
+
+  int closes = 0;
+
+  @override
+  Future<void> close() async {
+    closes++;
+    held.clear();
   }
 }
 

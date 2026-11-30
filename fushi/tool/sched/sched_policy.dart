@@ -37,7 +37,8 @@
 //    reserves its localMemMb: other jobs may then take local capacity only
 //    within budget - reserved.
 //  - Speculation: when a job has nothing pending and a task of it is
-//    expected to need more than [kSchedSpeculateMinMs] more, and a feasible
+//    expected ([schedExpectedEndUs]: a straggler far past its estimate
+//    needs as long again) to need more than [kSchedSpeculateMinMs] more, and a feasible
 //    slot elsewhere would finish a copy at least [kSchedSpeculateGainMs]
 //    earlier, and no other job can use that slot, place a copy
 //    (duplicateOf). At most one copy per task; never copies of copies.
@@ -65,6 +66,46 @@ const int kSchedSpeculateGainMs = 60 * 1000;
 /// Added to a batch's estimate on a slot not warm with the job's snapshot
 /// (checkout + worker_prepare with unchanged dependencies).
 const int kSchedColdPrepareMs = 20 * 1000;
+
+/// A running task past this many times its estimate is a straggler: its
+/// remaining time is then taken to be as long as it has run so far.
+const double kSchedStragglerFactor = 1.5;
+
+/// When [r] is expected to end, seen at [nowUs], for the decisions that
+/// must not be optimistic (speculation, hold-back): its estimate while it
+/// is within it; [kSchedStragglerFactor] x its estimate while it is a
+/// little over; and once past that, a straggler, now + what it has run so
+/// far (it went that slowly, nothing says it speeds up). [schedEta] keeps
+/// its own optimistic rule (an overdue task ends now) on purpose -- the
+/// two must not share one: 2026-11-30 a 25-suite local batch estimated at
+/// 1-2 min ran 923 s under load while a remote node sat idle, because
+/// speculation took "overdue" to mean "about to end" as the ETA does.
+int schedExpectedEndUs(SchedRunning r, int nowUs) {
+  final int estUs = r.estMs * 1000;
+  final int ran = nowUs - r.startedUs;
+  if (ran <= estUs) return r.startedUs + estUs;
+  final int straggleUs = (estUs * kSchedStragglerFactor).round();
+  if (ran < straggleUs) return r.startedUs + straggleUs;
+  return nowUs + ran;
+}
+
+/// A node's speed factor (wall ms per weight ms, SchedNode.speed) from the
+/// [measured] average of its finished batches, corrected by its batches
+/// running now: one that has already taken longer per weight than
+/// [measured] says (a loaded machine) proves the node is at least that
+/// slow now, without waiting for the batch to end and be recorded.
+double schedLiveSpeed(
+  double measured,
+  Iterable<({int ranMs, int weightMs})> running,
+) {
+  double out = measured;
+  for (final ({int ranMs, int weightMs}) r in running) {
+    if (r.weightMs <= 0) continue;
+    final double now = r.ranMs / r.weightMs;
+    if (now > out) out = now;
+  }
+  return out;
+}
 
 /// Facts the policy needs that are not about one node or one job alone.
 class SchedWorldExtras {
@@ -227,8 +268,12 @@ class SchedOutlet {
   /// Why no node can ever run it.
   final String? never;
 
-  /// With [never]: even without the job's avoid lists no node could
-  /// (nothing configured can run it at all), not "every node failed it".
+  /// With [never]: no configured node has the unit's platform and
+  /// capabilities at all ([schedNoConfiguredNode]) -- a fact of the config,
+  /// not of this job. A node that exists but is barred for this job (not in
+  /// its `--workers`, remote not allowed because no snapshot was made, a
+  /// different Flutter, failed it) leaves this false: the unit is then not
+  /// run, never "left to CI".
   final bool noNode;
 
   /// Why no node may run it now although one could later.
@@ -253,10 +298,7 @@ SchedOutlet schedUnitOutlet(
 }) {
   final String? never = _never(job, unit, nodes, avoid: true);
   if (never != null) {
-    return SchedOutlet.never(
-      never,
-      noNode: _never(job, unit, nodes, avoid: false) != null,
-    );
+    return SchedOutlet.never(never, noNode: schedNoConfiguredNode(unit, nodes));
   }
   final List<String> why = <String>[];
   for (final SchedNode n in nodes) {
@@ -272,6 +314,15 @@ SchedOutlet schedUnitOutlet(
     '${unit.path}: no node may run it now (${why.join('; ')})',
   );
 }
+
+/// Whether none of [nodes] (the whole config, healthy or not) could ever
+/// run [unit] by the unit's own needs -- platform and capabilities --
+/// whatever job it belongs to. The one structural judgment: a suite the
+/// config has no node for at all may be left to CI (sched_dist_job.dart,
+/// dist_plan.dart DistNoWorker.forUnit); a node that exists but is
+/// unavailable to this job, or right now, never makes it so.
+bool schedNoConfiguredNode(SchedUnit unit, List<SchedNode> nodes) =>
+    !nodes.any((SchedNode n) => _unitNeedsBar(unit, n) == null);
 
 /// The nodes that may run some pending unit of [job] now, by the same
 /// feasibility [schedPlace] uses (health, the job's nodes, local / remote
@@ -322,13 +373,8 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   return null;
 }
 
-/// Why [node] cannot take [unit] of [job] at all.
-String? _unitBar(
-  SchedJob job,
-  SchedUnit unit,
-  SchedNode node, {
-  bool avoid = true,
-}) {
+/// Why [node] lacks what [unit] itself needs (platform, capabilities).
+String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
   final Set<DistPlatform>? ps = unit.platforms;
   if (ps != null && !ps.contains(node.platform)) {
     return 'platform ${node.platform.name}';
@@ -336,6 +382,18 @@ String? _unitBar(
   if (!node.capabilities.containsAll(unit.capabilities)) {
     return 'missing ${unit.capabilities.difference(node.capabilities).join(',')}';
   }
+  return null;
+}
+
+/// Why [node] cannot take [unit] of [job] at all.
+String? _unitBar(
+  SchedJob job,
+  SchedUnit unit,
+  SchedNode node, {
+  bool avoid = true,
+}) {
+  final String? needs = _unitNeedsBar(unit, node);
+  if (needs != null) return needs;
   if (avoid && (job.avoid[node.name]?.contains(unit.id) ?? false)) {
     return 'avoided (failed it there)';
   }
@@ -360,7 +418,7 @@ class _Run {
   final bool light;
   final int memMb;
   final int endUs;
-  final String? worktreeExclusive;
+  final SchedWorktree? worktreeExclusive;
 }
 
 /// A free slot a job may take.
@@ -390,7 +448,7 @@ _Slot? _slotFor(
       count++;
     }
   }
-  final String? wx = job.worktreeExclusive;
+  final SchedWorktree? wx = job.worktreeExclusive;
   if (node.local && wx != null) {
     for (final _Run r in runs) {
       if (r.node == node.name && r.worktreeExclusive == wx) return null;
@@ -399,7 +457,10 @@ _Slot? _slotFor(
   final int? budget = node.memBudgetMb;
   if (budget != null) {
     final bool idle =
-        count == 0 && node.foreignSlots == 0 && node.foreignBookedMb == 0;
+        count == 0 &&
+        node.foreignSlots == 0 &&
+        node.foreignLanes.isEmpty &&
+        node.foreignBookedMb == 0;
     final bool fits =
         booked + node.foreignBookedMb + _memFor(job, node) <=
         budget - reservedMb;
@@ -407,8 +468,9 @@ _Slot? _slotFor(
   }
   if (job.light && node.local) {
     for (int i = 0; i < node.lightSlots; i++) {
-      if (!lanes.contains(kLightSlotBase + i)) {
-        return (slot: kLightSlotBase + i, light: true);
+      final int lane = kLightSlotBase + i;
+      if (!lanes.contains(lane) && !node.foreignLanes.contains(lane)) {
+        return (slot: lane, light: true);
       }
     }
   }
@@ -523,7 +585,7 @@ class _Round {
             slot: r.slot,
             light: r.light,
             memMb: r.memMb,
-            endUs: _endUs(r),
+            endUs: schedExpectedEndUs(r, world.nowUs),
             worktreeExclusive: r.worktreeExclusive,
           ),
       ],
@@ -733,15 +795,22 @@ class _Round {
       for (final SchedRunning r in world.running)
         if (r.duplicateOf != null) r.duplicateOf!,
     };
-    final List<SchedRunning> tails = <SchedRunning>[
-      for (final SchedRunning r in world.running)
-        if (r.duplicateOf == null &&
-            !copied.contains(r.task) &&
-            (byId[r.job]?.pending.isEmpty ?? false) &&
-            nodeOf.containsKey(r.node) &&
-            _endUs(r) - world.nowUs > kSchedSpeculateMinMs * 1000)
-          r,
-    ]..sort((SchedRunning a, SchedRunning b) => _endUs(b).compareTo(_endUs(a)));
+    final List<SchedRunning> tails =
+        <SchedRunning>[
+          for (final SchedRunning r in world.running)
+            if (r.duplicateOf == null &&
+                !copied.contains(r.task) &&
+                (byId[r.job]?.pending.isEmpty ?? false) &&
+                nodeOf.containsKey(r.node) &&
+                schedExpectedEndUs(r, world.nowUs) - world.nowUs >
+                    kSchedSpeculateMinMs * 1000)
+              r,
+        ]..sort(
+          (SchedRunning a, SchedRunning b) => schedExpectedEndUs(
+            b,
+            world.nowUs,
+          ).compareTo(schedExpectedEndUs(a, world.nowUs)),
+        );
     for (final SchedRunning r in tails) {
       final _JobState s = byId[r.job]!;
       final Map<int, SchedUnit> known = <int, SchedUnit>{
@@ -764,7 +833,7 @@ class _Round {
         if (slot == null) continue;
         final int est = _estMs(weight, n, slot.slot, commit);
         if (world.nowUs + est * 1000 >
-            _endUs(r) - kSchedSpeculateGainMs * 1000) {
+            schedExpectedEndUs(r, world.nowUs) - kSchedSpeculateGainMs * 1000) {
           continue;
         }
         if (wantedByOthers(s, n)) continue;

@@ -60,9 +60,11 @@ const Map<String, int> _allowed = <String, int>{
   'tool/sched.dart': 1,
   // schedToolDir: the client finding its own checkout's tool/.
   'tool/sched/sched_launch.dart': 3,
-  // locateCheckoutRoot (client side); heavyWorktreeKey resolves a relative
-  // root, and the daemon gets absolute ones only (schedWirePath).
-  'tool/test_flow/heavy_job.dart': 2,
+  // locateCheckoutRoot (client side).
+  'tool/test_flow/heavy_job.dart': 1,
+  // heavyWorktreeKey resolves a relative root; the daemon gets absolute ones
+  // only (schedWirePath checks before SchedWorktree.of is made).
+  'tool/test_flow/heavy_worktree_key.dart': 1,
 };
 
 void main() {

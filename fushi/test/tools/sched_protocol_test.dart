@@ -202,6 +202,37 @@ const Map<String, String> _released = <String, String>{
       'superseded:id;'
       'unplaceable:id,noNode,units,why;'
       'welcome:generation,hash,pid,proto,session',
+  '1/7':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,capMb,cwd,id,kind,label,light,runKey,via,waitMaxMs,'
+      'worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localCapMb,maxRunMs,nodes,prepareKey,runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,units,why;'
+      'welcome:generation,hash,pid,proto,session',
 };
 
 /// Types sorted, each with its fields sorted: `type:f1,f2;type2:...`.
@@ -324,6 +355,66 @@ void main() {
     expect((back.work as SchedTestWork).coverage, isTrue);
     expect(back.snapshot!.tree, 't1');
     expect(back.maxRun, const Duration(minutes: 30));
+  });
+
+  test('a lease and a job of one checkout, spelled differently, are one '
+      'worktree to the daemon; SchedWorktree is made nowhere else', () {
+    final String r = Directory.systemTemp.absolute.path;
+    final String back = Platform.isWindows ? r.replaceAll('/', r'\') : r;
+    final String slash = '${r.replaceAll(r'\', '/')}/';
+    final SchedLeaseWire lease = SchedLeaseWire.fromJson(<String, Object?>{
+      'id': 'l1',
+      'kind': 'test',
+      'label': 'flutter test',
+      'cwd': back,
+      'worktreeRoot': Platform.isWindows ? back.toUpperCase() : back,
+      'bookMb': 1,
+      'capMb': 1,
+      'worktreeExclusive': true,
+    });
+    final SchedSubmitWire job = SchedSubmitWire.fromJson(
+      SchedSubmitWire(
+        id: 'j1',
+        kind: SchedJobKind.test,
+        label: 'job',
+        cwd: slash,
+        worktreeRoot: slash,
+        units: const <SchedUnit>[
+          SchedUnit(id: 0, path: 'test/a_test.dart', weightMs: 1),
+        ],
+        work: const SchedTestWork(package: 'fushi'),
+        localBookMb: 1,
+        localCapMb: 1,
+        localAllowed: true,
+        snapshot: null,
+        flutterVersion: null,
+        prepareKey: null,
+        nodes: null,
+        light: false,
+        worktreeExclusive: true,
+        runKey: null,
+        waitMax: null,
+        maxRun: null,
+      ).toJson(),
+    );
+    expect(lease.worktree, isNotNull);
+    expect(lease.worktree, job.worktree);
+    // The daemon compares checkouts only as SchedWorktree, and only the
+    // wire decoder (and the history replay) makes one from a path.
+    final List<String> makers = <String>[
+      for (final File f
+          in Directory('tool')
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.dart')))
+        if (f.readAsStringSync().contains('SchedWorktree.of('))
+          f.path.replaceAll(r'\', '/'),
+    ]..sort();
+    expect(makers, <String>[
+      'tool/sched/sched_model.dart',
+      'tool/sched/sched_protocol.dart',
+      'tool/test_flow/heavy_replay.dart',
+    ]);
   });
 
   test(

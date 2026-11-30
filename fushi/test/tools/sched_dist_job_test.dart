@@ -13,6 +13,7 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_dist_job.dart';
 import '../../tool/sched/sched_local_runner.dart';
+import '../../tool/sched/sched_local_task.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
@@ -104,6 +105,10 @@ class FakeHandle implements SchedJobHandle {
     cancelled = true;
     unawaited(_events.close());
   }
+
+  /// Ends the event stream without a SchedJobEnded (the scheduler went
+  /// quiet about the job).
+  void close() => unawaited(_events.close());
 }
 
 class FakeClient implements SchedClient {
@@ -184,9 +189,13 @@ class FakeLocal implements SchedLocalExecutor {
   final List<SchedLocalBatchRequest> started = <SchedLocalBatchRequest>[];
   void Function(SchedLocalBatchRequest request)? onStart;
 
+  /// prepare() waits for this when set.
+  Completer<void>? prepareGate;
+
   @override
   Future<String?> prepare(void Function(String line) log) async {
     prepares++;
+    await prepareGate?.future;
     return prepareError;
   }
 
@@ -648,6 +657,30 @@ void main() {
       expect(runLog(), contains('left to CI'));
     });
 
+    test('a Linux-only suite whose Linux node exists but was barred for '
+        'this run (Flutter mismatch / no snapshot / --workers) is not run: '
+        'red, never left to CI', () async {
+      makeRepo(linux: true);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        final int linux = h.idOf('test/l_test.dart');
+        h.emit(
+          SchedUnplaceable(
+            units: <int>[linux],
+            why: 'linux: Flutter 3.49.0, job needs 3.50.0',
+          ),
+        );
+        h.remoteBatch('r1', 'self-mac', <int>[
+          for (final int id in h.unitIds)
+            if (id != linux) id,
+        ]);
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), 1);
+      expect(printed.last, contains('never ran'));
+      expect(printed.last, contains('test/l_test.dart'));
+      expect(runLog(), isNot(contains('left to CI')));
+    });
+
     test('Linux-only suite left to CI keeps the run green', () async {
       makeRepo(linux: true);
       final FakeClient client = FakeClient((FakeHandle h) {
@@ -822,6 +855,102 @@ void main() {
       });
     }
 
+    group('a stop reaches a local task in every phase (2026-11-30: only a '
+        'running one)', () {
+      test('while it prepares: it never starts', () async {
+        makeRepo();
+        final FakeLocal local = FakeLocal()..prepareGate = Completer<void>();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onLocalDone = (String task, int? code) =>
+              h.emit(const SchedJobEnded(SchedJobTimedOut(Duration.zero)));
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+          // The scheduler takes it back (its maxRun, a speculative win)
+          // before prepare is done.
+          h.emit(const SchedCancelLocal('t1'));
+          // Prepare ends only once the stop has reached the task: the
+          // stream may deliver the cancel after any number of microtasks.
+          unawaited(() async {
+            while (!File('$repo/run/run.log').existsSync() ||
+                !runLog().contains('stopped by the scheduler')) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+            local.prepareGate!.complete();
+          }());
+        });
+        expect(await runTest(client, spec(), local: local), 124);
+        expect(local.started, isEmpty);
+        expect(client.handles.single.localDones.single.exitCode, isNull);
+        expect(runLog(), contains('stopped by the scheduler (preparing)'));
+      });
+
+      test('while it waits for the worktree lock: the wait ends, it never '
+          'starts', () async {
+        makeRepo();
+        if (lockHolderFor(repo) == null) {
+          markTestSkipped('no worktree lock here (CI / FUSHI_HEAVY=off)');
+          return;
+        }
+        final HeavyWorktreeLock held = await takeHeavyWorktreeLock(
+          repo,
+          'another run',
+        );
+        addTearDown(held.release);
+        final FakeLocal local = FakeLocal();
+        late final FakeHandle handle;
+        final FakeClient client = FakeClient((FakeHandle h) {
+          handle = h;
+          h.onLocalDone = (String task, int? code) =>
+              h.emit(const SchedJobEnded(SchedJobTimedOut(Duration.zero)));
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+        });
+        final Future<int> code = runTest(client, spec(), local: local);
+        // Waiting for the lock another run holds.
+        for (int i = 0; i < 100 && !runLog().contains('[local] batch'); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        handle.emit(const SchedCancelLocal('t1'));
+        expect(await code.timeout(const Duration(seconds: 20)), 124);
+        expect(local.started, isEmpty);
+        expect(handle.localDones.single.exitCode, isNull);
+        expect(runLog(), contains('stopped by the scheduler (waitingLock)'));
+      });
+
+      test("the job's own end stops a task still preparing", () async {
+        makeRepo();
+        final FakeLocal local = FakeLocal()..prepareGate = Completer<void>();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+          h.emit(const SchedJobEnded(SchedSuperseded()));
+          scheduleMicrotask(() => local.prepareGate!.complete());
+        });
+        expect(await runTest(client, spec(), local: local), 79);
+        expect(local.started, isEmpty);
+        expect(client.handles.single.localDones.single.exitCode, isNull);
+      });
+    });
+
     test('a usage error is refused before submitting', () async {
       makeRepo();
       final FakeClient client = FakeClient((_) => fail('submitted'));
@@ -891,7 +1020,7 @@ void main() {
           final int code = await runSchedSingleJob(
             client,
             single(kind, work),
-            runHere: (SchedRunLocal g) async {
+            runHere: (SchedRunLocal g, SchedLocalTask _) async {
               envs.add(g.childEnvironment);
               return 0;
             },
@@ -927,7 +1056,7 @@ void main() {
       final int code = await runSchedSingleJob(
         client,
         single(SchedJobKind.analyze, analyze),
-        runHere: (SchedRunLocal g) async {
+        runHere: (SchedRunLocal g, SchedLocalTask _) async {
           ran.add(g.task);
           return 3;
         },
@@ -972,7 +1101,7 @@ void main() {
       final int code = await runSchedSingleJob(
         client,
         single(SchedJobKind.analyze, analyze),
-        runHere: (_) async => fail('ran here'),
+        runHere: (_, _) async => fail('ran here'),
         out: printed.add,
         err: printed.add,
         source: fakeSource,
@@ -1026,7 +1155,7 @@ void main() {
       final int code = await runSchedSingleJob(
         client,
         single(SchedJobKind.build, build),
-        runHere: (_) async {
+        runHere: (_, _) async {
           here++;
           return 0;
         },
@@ -1058,6 +1187,161 @@ void main() {
       ]);
     });
 
+    test(
+      'a stop reaches a single local task while it prepares and while '
+      'its command starts (2026-11-30: heavy had nothing to kill yet)',
+      () async {
+        final Completer<void> prepared = Completer<void>();
+        final List<String> stopped = <String>[];
+        late final FakeHandle handle;
+        final FakeClient client = FakeClient((FakeHandle h) {
+          handle = h;
+          h.emit(
+            const SchedRunLocal(
+              task: 't1',
+              units: <int>[0],
+              slot: 3,
+              childEnvironment: <String, String>{},
+            ),
+          );
+        });
+        final Future<int> code = runSchedSingleJob(
+          client,
+          single(SchedJobKind.analyze, analyze),
+          runHere: (SchedRunLocal g, SchedLocalTask task) async {
+            task.enter(SchedLocalPhase.preparing);
+            handle
+              ..emit(const SchedCancelLocal('t1'))
+              ..emit(
+                const SchedJobEnded(SchedJobTimedOut(Duration(minutes: 1))),
+              );
+            await prepared.future;
+            // The command starts: its stop runs at once.
+            task.running(() async => stopped.add('killed'));
+            return 0;
+          },
+          out: printed.add,
+          err: printed.add,
+          source: fakeSource,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        prepared.complete();
+        expect(await code, 124);
+        expect(stopped, <String>['killed']);
+        expect(handle.localDones.single.exitCode, isNull);
+        expect(runLog(), contains('stopped by the scheduler (preparing)'));
+      },
+    );
+
+    test('a compile check red elsewhere stands when this machine may not or '
+        'cannot build it (macOS build on Windows, --no-local, --workers '
+        'without local): the red is the verdict, never 75', () async {
+      final SchedBuildWork mac = SchedBuildWork.of(
+        distBuildOf(<String>['flutter', 'build', 'macos', '--debug'])!,
+      );
+      for (final (String what, SchedSingleJobSpec spec, SchedWork work)
+          in <(String, SchedSingleJobSpec, SchedWork)>[
+            ('macos build, windows host', single(SchedJobKind.build, mac), mac),
+            (
+              '--no-local',
+              SchedSingleJobSpec(
+                kind: SchedJobKind.build,
+                repoRoot: repo,
+                cwd: '$repo/fushi',
+                label: 'flutter build apk --release',
+                work: build,
+                remoteAllowed: true,
+                localAllowed: false,
+                localBookMb: 3000,
+                localCapMb: 6000,
+                outputDir: '$repo/run',
+              ),
+              build,
+            ),
+            (
+              '--workers without local',
+              SchedSingleJobSpec(
+                kind: SchedJobKind.build,
+                repoRoot: repo,
+                cwd: '$repo/fushi',
+                label: 'flutter build apk --release',
+                work: build,
+                remoteAllowed: true,
+                nodes: <String>{'self-mac'},
+                localBookMb: 3000,
+                localCapMb: 6000,
+                outputDir: '$repo/run',
+              ),
+              build,
+            ),
+          ]) {
+        expect(spec.work, work);
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h
+            ..emit(
+              const SchedRemoteStarted(
+                task: 'r1',
+                node: 'self-mac',
+                slot: 0,
+                units: <int>[0],
+              ),
+            )
+            ..emit(
+              const SchedRemoteDone(
+                task: 'r1',
+                node: 'self-mac',
+                exitCode: 1,
+                ran: Duration(seconds: 9),
+              ),
+            );
+        });
+        final int code = await runSchedSingleJob(
+          client,
+          spec,
+          runHere: (_, _) async => fail('built here ($what)'),
+          out: printed.add,
+          err: printed.add,
+          source: fakeSource,
+          hostPlatform: DistPlatform.windows,
+        );
+        expect(code, 1, reason: what);
+        expect(client.handles, hasLength(1), reason: what);
+        expect(printed.last, contains('so that result stands'), reason: what);
+      }
+    });
+
+    test('a single job no node can run exits 72 (not run), not 75', () async {
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.emit(const SchedUnplaceable(units: <int>[0], why: 'no macos node'));
+      });
+      final int code = await runSchedSingleJob(
+        client,
+        single(SchedJobKind.analyze, analyze),
+        runHere: (_, _) async => fail('ran here'),
+        out: printed.add,
+        err: printed.add,
+        source: fakeSource,
+      );
+      expect(code, kSchedUnplaceableExit);
+      expect(code, isNot(kSchedHopelessExit));
+      expect(printed.last, contains('NOT RUN - no node can run it'));
+    });
+
+    test('a job stream that closes without an end is the scheduler going '
+        'away (71, resubmitted once by the entry), not 75', () async {
+      final FakeClient client = FakeClient((FakeHandle h) => h.close());
+      final int code = await runSchedSingleJob(
+        client,
+        single(SchedJobKind.analyze, analyze),
+        runHere: (_, _) async => fail('ran here'),
+        out: printed.add,
+        err: printed.add,
+        source: fakeSource,
+      );
+      expect(code, kSchedUnavailableExit);
+      expect(printed.last, contains('closed the job without ending it'));
+    });
+
     test('hopeless single job exits 75 with the reason', () async {
       final FakeClient client = FakeClient((FakeHandle h) {
         h.emit(
@@ -1069,7 +1353,7 @@ void main() {
       final int code = await runSchedSingleJob(
         client,
         single(SchedJobKind.analyze, analyze),
-        runHere: (_) async => fail('ran here'),
+        runHere: (_, _) async => fail('ran here'),
         out: printed.add,
         err: printed.add,
         source: fakeSource,

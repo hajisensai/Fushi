@@ -101,12 +101,14 @@ import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
 import 'sched/sched_launch.dart' show schedStateDir;
+import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_stats.dart';
 import 'test_flow/bounded_log.dart';
 import 'test_flow/heavy_analyze_path.dart';
 import 'test_flow/heavy_android_key.dart';
 import 'test_flow/heavy_budget.dart';
+import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_command_check.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_i18n.dart';
@@ -138,7 +140,7 @@ Future<void> main(List<String> args) async {
       '       dart tool/heavy.dart --stats[=days]\n'
       '       dart tool/heavy.dart --replay[=days]',
     );
-    exit(64);
+    exit(kHeavyUsageExit);
   }
   // From here to the moment the command runs somewhere is what it queued.
   final Stopwatch total = Stopwatch()..start();
@@ -153,7 +155,7 @@ Future<void> main(List<String> args) async {
   );
   if (sdk.error != null) {
     stderr.writeln(sdk.error);
-    exit(2);
+    exit(kHeavySdkMismatchExit);
   }
   final List<String> asTyped = withDefaultTestConcurrency(sdk.command);
   final HeavyNeed classified = classifyHeavyCommand(asTyped);
@@ -162,7 +164,7 @@ Future<void> main(List<String> args) async {
     testPlan = classified.kind == HeavyKind.test ? _testPlan(asTyped) : null;
   } on TestEntryMismatch catch (e) {
     stderr.writeln('heavy: ${e.message}');
-    exit(64);
+    exit(kHeavyUsageExit);
   }
   // What runs here: the command under the runner of the package it was
   // started in (test_flow/test_entry.dart: by its pubspec, the same rule as
@@ -180,7 +182,7 @@ Future<void> main(List<String> args) async {
   );
   if (starts.error != null) {
     stderr.writeln(starts.error);
-    exit(127);
+    exit(kHeavyCannotStartExit);
   }
   final int? capOverride = _intArg(own, '--cap-mb=');
   // What the kind (a test: what it compiles, heavy_budget.dart testBookMb)
@@ -235,7 +237,7 @@ Future<void> main(List<String> args) async {
     if (hit != null) {
       stdout.writeln(hit.describe(DateTime.now()));
       _noteCacheHit(label, hit.ranS);
-      exit(0);
+      exit(kHeavyOkExit);
     }
   }
 
@@ -472,7 +474,8 @@ class _Heavy {
               );
             }),
       ctrlC: ProcessSignal.sigint.watch().listen(
-        (_) => leave(130, 'heavy: interrupted; ending $label'),
+        (_) =>
+            leave(kHeavyInterruptedExit, 'heavy: interrupted; ending $label'),
       ),
     );
   }
@@ -535,7 +538,6 @@ class _Heavy {
     final Directory out = Directory('$_repoRoot/.codex-test/dist/$runId');
     final Stopwatch sw = Stopwatch()..start();
     bool ranHere = false;
-    _LocalRun? here;
     final int code = await entry.runJob(
       (SchedClient client) => runSchedSingleJob(
         client,
@@ -563,14 +565,19 @@ class _Heavy {
                   .inMilliseconds,
           outputDir: out.path,
         ),
-        runHere: (SchedRunLocal grant) async {
+        runHere: (SchedRunLocal grant, SchedLocalTask task) async {
           // Its own watch: the command is killed here, the history written
           // by the run itself.
           w.watch?.cancel();
+          // A stop from the scheduler reaches the task in every phase
+          // (sched_local_task.dart): here before and after preparing, and
+          // the command itself through _LocalRun.kill.
+          task.enter(SchedLocalPhase.preparing);
           final int prep = await _prepareHere();
           if (prep != 0) return prep;
           ranHere = true;
-          final _LocalRun r = here = _LocalRun(this);
+          final _LocalRun r = _LocalRun(this);
+          task.running(() async => r.kill());
           return r.run(
             slot: grant.slot,
             environment: grant.childEnvironment,
@@ -583,7 +590,6 @@ class _Heavy {
                 grant.childEnvironment[kHeavyWorktreeLockEnv] != null,
           );
         },
-        cancelHere: () async => here?.kill(),
       ),
     );
     w.watch?.cancel();
@@ -641,10 +647,10 @@ class _Heavy {
       return kHeavySupersededExit;
     } on SchedHopeless catch (e) {
       stderr.writeln('heavy: $label $e');
-      return 75;
+      return kHeavyHopelessExit;
     } on HeavyWaitTimeout catch (e) {
       stderr.writeln(e.message);
-      return 75;
+      return kHeavyHopelessExit;
     } on SchedUnavailable catch (e) {
       stderr.writeln('heavy: $e; not running $label');
       return kSchedUnavailableExit;
@@ -697,11 +703,11 @@ class _Heavy {
         );
       } on HeavyWaitTimeout catch (e) {
         stderr.writeln(e.message);
-        return 75;
+        return kHeavyHopelessExit;
       }
       if (!native.ok) {
         stderr.writeln('heavy: ${native.message}');
-        return 69;
+        return kHeavyNativeLibsExit;
       }
       if (native.prepared) stderr.writeln('heavy: ${native.message}');
       _nativeLockWaited = native.lockWaited;
@@ -751,7 +757,7 @@ class _Heavy {
               final ProcessResult r = await Process.run(keytool, args);
               return r.exitCode;
             } on ProcessException {
-              return 127;
+              return kHeavyCannotStartExit;
             }
           },
         );
@@ -822,8 +828,13 @@ class _LocalRun {
   int? peakMb;
   Duration? ran;
 
-  /// Stops the command (the scheduler took the task back).
+  /// Set by [kill]: no attempt starts after it, one starting is killed.
+  bool _killed = false;
+
+  /// Stops the command (the scheduler took the task back), also when it
+  /// has not started yet.
   void kill() {
+    _killed = true;
     final Process? p = _p;
     if (p != null) killProcessTree(p.pid);
   }
@@ -880,7 +891,7 @@ class _LocalRun {
       if (native != null) {
         if (!native.ok) {
           stderr.writeln('heavy: ${native.message}');
-          return 69;
+          return kHeavyNativeLibsExit;
         }
         if (native.prepared) stderr.writeln('heavy: ${native.message}');
       }
@@ -962,6 +973,10 @@ class _LocalRun {
             ? File('${heavyStateDir().path}/load-watch/$pid-$attempt.jsonl')
             : null;
         report?.parent.createSync(recursive: true);
+        if (_killed) {
+          stderr.writeln('heavy: $label: stopped by the scheduler');
+          return kHeavyRedExit;
+        }
         final Process p;
         try {
           p = _p = await Process.start(
@@ -984,8 +999,10 @@ class _LocalRun {
           );
         } on ProcessException catch (e) {
           stderr.writeln('heavy: cannot start ${command.first}: ${e.message}');
-          return 127;
+          return kHeavyCannotStartExit;
         }
+        // Stopped while it was being started.
+        if (_killed) killProcessTree(p.pid);
         final SuiteLoadGuard? loadGuard = report == null
             ? null
             : SuiteLoadGuard(
@@ -1146,7 +1163,7 @@ Future<int> _genI18n(List<String> command, String checkout) async {
     return await p.exitCode;
   } on ProcessException catch (e) {
     stderr.writeln('heavy: cannot start $dart: ${e.message}');
-    return 127;
+    return kHeavyCannotStartExit;
   }
 }
 
@@ -1172,7 +1189,7 @@ Future<int> _genShaderBundles(List<String> command, String checkout) async {
     return code;
   } on ProcessException catch (e) {
     stderr.writeln('heavy: cannot start $dart: ${e.message}');
-    return 127;
+    return kHeavyCannotStartExit;
   }
 }
 
@@ -1199,7 +1216,7 @@ Future<int> _gradleConfig(String checkout) async {
     return await p.exitCode;
   } on ProcessException catch (e) {
     stderr.writeln('heavy: cannot start $flutter: ${e.message}');
-    return 127;
+    return kHeavyCannotStartExit;
   }
 }
 

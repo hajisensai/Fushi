@@ -4,12 +4,13 @@ import 'dart:io';
 import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
+import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_work.dart';
 import 'sched/sched_worker_config.dart';
 import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
-import 'test_flow/heavy_history.dart' show kHeavyCallerGoneExit;
+import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_job.dart';
 import 'test_flow/heavy_offload.dart'
     show
@@ -173,7 +174,9 @@ Future<void> main(List<String> args) async {
       : null;
   final StreamSubscription<ProcessSignal> ctrlC = ProcessSignal.sigint
       .watch()
-      .listen((_) => leave(130, 'dist_test: interrupted; ending'));
+      .listen(
+        (_) => leave(kHeavyInterruptedExit, 'dist_test: interrupted; ending'),
+      );
 
   final int code;
   if (test != null) {
@@ -212,7 +215,7 @@ Future<void> main(List<String> args) async {
           maxRun: maxRun,
           outputDir: o.outputDir,
         ),
-        runHere: (SchedRunLocal grant) async {
+        runHere: (SchedRunLocal grant, SchedLocalTask task) async {
           try {
             final Process p = here = await Process.start(
               argv.first,
@@ -222,17 +225,15 @@ Future<void> main(List<String> args) async {
               runInShell: Platform.isWindows,
               mode: ProcessStartMode.inheritStdio,
             );
+            // A stop that came while it was being started kills it now.
+            task.running(() async => killProcessTree(p.pid));
             return await p.exitCode;
           } on ProcessException catch (e) {
             stderr.writeln('dist_test: cannot start ${argv.first}: $e');
-            return 127;
+            return kHeavyCannotStartExit;
           } finally {
             here = null;
           }
-        },
-        cancelHere: () async {
-          final Process? p = here;
-          if (p != null) killProcessTree(p.pid);
         },
       ),
     );

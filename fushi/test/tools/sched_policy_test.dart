@@ -3,6 +3,8 @@
 // size, memory reservation, speculation, ETA and never-placeable reasons.
 // See docs/specs/2026-11-30-compute-scheduler-redesign.md §3.3.
 
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_model.dart';
@@ -105,7 +107,9 @@ SchedJob _job(
   avoid: avoid,
   localMemMb: localMemMb,
   light: light,
-  worktreeExclusive: worktreeExclusive,
+  worktreeExclusive: worktreeExclusive == null
+      ? null
+      : SchedWorktree.of(worktreeExclusive),
   flutterVersion: _flutter,
   prepareKey: prepareKey,
   blockedSinceUs: blockedSinceUs,
@@ -134,7 +138,9 @@ SchedRunning _run(
   startedUs: startedUs,
   estMs: estMs,
   light: light,
-  worktreeExclusive: worktreeExclusive,
+  worktreeExclusive: worktreeExclusive == null
+      ? null
+      : SchedWorktree.of(worktreeExclusive),
   duplicateOf: duplicateOf,
 );
 
@@ -483,6 +489,41 @@ void main() {
         'r',
         reason: 'remote runs do not touch this worktree',
       );
+    });
+
+    test('one checkout spelled two ways is one worktree (2026-11-30: a '
+        r'lease sent D:\..., a job D:/..., and both wrote build/)', () {
+      final String root = Directory.systemTemp.createTempSync('sched-wx-').path;
+      addTearDown(() => Directory(root).deleteSync(recursive: true));
+      final String back = Platform.isWindows
+          ? root.replaceAll('/', r'\')
+          : root;
+      final String slash = '${root.replaceAll(r'\', '/')}/';
+      expect(SchedWorktree.of(back), SchedWorktree.of(slash));
+      if (Platform.isWindows) {
+        expect(SchedWorktree.of(back.toUpperCase()), SchedWorktree.of(slash));
+      }
+      final SchedWorld w = _world(
+        <SchedNode>[_local(slots: 4)],
+        <SchedJob>[
+          _job(
+            'job',
+            pending: <SchedUnit>[_u(1, 1000)],
+            worktreeExclusive: slash,
+          ),
+        ],
+        running: <SchedRunning>[
+          _run(
+            't1',
+            'lease',
+            kSchedLocalNode,
+            0,
+            estMs: 600000,
+            worktreeExclusive: back,
+          ),
+        ],
+      );
+      expect(schedPlace(w), isEmpty);
     });
 
     test('light jobs take a light lane first, then a regular slot', () {
@@ -944,6 +985,69 @@ void main() {
       expect(p.estMs, 150000);
     });
 
+    test('a straggler far past its estimate gets a copy (2026-11-30: a '
+        '25-suite local batch estimated at ~2 min ran 923 s while self-mac '
+        'sat idle, because "overdue" read as "ends now")', () {
+      // 25 suites x 4 s on the loaded local machine, estimated 100 s,
+      // running for 600 s; the Mac is free (cold: + 20 s).
+      final List<SchedUnit> batch = _units(25, 4000);
+      final SchedWorld w = _world(
+        <SchedNode>[
+          _local(),
+          _remote('self-mac', platform: DistPlatform.macos, slots: 2),
+        ],
+        <SchedJob>[
+          _job('J', remoteAllowed: true, running: 1, runningUnits: batch),
+        ],
+        running: <SchedRunning>[
+          _run(
+            't1',
+            'J',
+            kSchedLocalNode,
+            0,
+            units: <int>[for (final SchedUnit u in batch) u.id],
+            startedUs: _now - 600 * _sec,
+            estMs: 100000,
+          ),
+        ],
+      );
+      final SchedPlacement p = schedPlace(w).single;
+      expect(p.duplicateOf, 't1');
+      expect(p.node, 'self-mac');
+      expect(p.units.length, 25);
+      // The ETA stays optimistic: the overdue task ends now.
+      final SchedRunning r = w.running.single;
+      expect(schedExpectedEndUs(r, _now), _now + 600 * _sec);
+      expect(
+        schedExpectedEndUs(r, r.startedUs + 120 * _sec),
+        r.startedUs + 150 * _sec,
+        reason: 'a little over its estimate: ends by 1.5 x estimate',
+      );
+      expect(
+        schedExpectedEndUs(r, r.startedUs + 50 * _sec),
+        r.startedUs + 100 * _sec,
+      );
+    });
+
+    test('schedLiveSpeed: a running batch slower than the measured speed '
+        'corrects it at once', () {
+      expect(schedLiveSpeed(1.0, const <({int ranMs, int weightMs})>[]), 1.0);
+      expect(
+        schedLiveSpeed(1.0, const <({int ranMs, int weightMs})>[
+          (ranMs: 923000, weightMs: 100000),
+          (ranMs: 10000, weightMs: 100000),
+        ]),
+        closeTo(9.23, 1e-9),
+      );
+      expect(
+        schedLiveSpeed(2.0, const <({int ranMs, int weightMs})>[
+          (ranMs: 50000, weightMs: 100000),
+        ]),
+        2.0,
+        reason: 'a batch still within the measured pace says nothing',
+      );
+    });
+
     test('not when the task is nearly done', () {
       expect(
         schedPlace(tail(startedAgoMs: 220000), extras: extras),
@@ -1306,6 +1410,47 @@ void main() {
       );
       expect(none.never, isNotNull);
       expect(none.noNode, isTrue);
+    });
+
+    test('noNode only when the config has no node for the unit at all: a '
+        'Linux node barred for this job (Flutter mismatch, no snapshot so '
+        'remote not allowed, left out by --workers) is not "no node"', () {
+      final List<SchedNode> withLinux = <SchedNode>[
+        _local(),
+        _remote('linux', flutterVersion: '3.49.0'),
+      ];
+      // Flutter 3.49.0 on the Linux node, the job pins 3.50.0.
+      final SchedOutlet mismatch = schedUnitOutlet(
+        _job('J', remoteAllowed: true),
+        linuxOnly,
+        withLinux,
+      );
+      expect(mismatch.never, contains('linux: Flutter 3.49.0'));
+      expect(mismatch.noNode, isFalse);
+      // The snapshot could not be made: remote not allowed.
+      final SchedOutlet noSnapshot = schedUnitOutlet(
+        _job('J'),
+        linuxOnly,
+        <SchedNode>[_local(), _remote('linux')],
+      );
+      expect(noSnapshot.never, contains('linux: remote not allowed'));
+      expect(noSnapshot.noNode, isFalse);
+      // --workers=local leaves the Linux node out.
+      final SchedOutlet excluded = schedUnitOutlet(
+        _job('J', remoteAllowed: true, nodes: <String>{kSchedLocalNode}),
+        linuxOnly,
+        <SchedNode>[_local(), _remote('linux')],
+      );
+      expect(excluded.never, contains('linux: not in job nodes'));
+      expect(excluded.noNode, isFalse);
+      expect(schedNoConfiguredNode(linuxOnly, <SchedNode>[_local()]), isTrue);
+      expect(
+        schedNoConfiguredNode(
+          _u(2, 1000, capabilities: <String>{'golden'}),
+          <SchedNode>[_local(), _remote('linux')],
+        ),
+        isTrue,
+      );
     });
 
     test('stalled while every possible node is unhealthy, cannot prepare, '

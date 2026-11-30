@@ -44,6 +44,12 @@ class _Job {
   bool get exclusive =>
       cwd != null &&
       (kind == HeavyKind.test.name || kind == HeavyKind.build.name);
+
+  /// The checkout this run kept others of the same checkout from, as the
+  /// scheduler compares checkouts (made once: it reads the file system).
+  late final SchedWorktree? worktree = exclusive
+      ? SchedWorktree.of(cwd!)
+      : null;
 }
 
 /// Queues the runs of [entries] that ran here again, in the order they were
@@ -127,7 +133,7 @@ HeavyReplay replayHeavyHistory(
                     ],
                     localMemMb: j.bookMb,
                     light: j.light,
-                    worktreeExclusive: j.exclusive ? j.cwd : null,
+                    worktreeExclusive: j.worktree,
                   ),
               ],
             ),
@@ -148,7 +154,7 @@ HeavyReplay replayHeavyHistory(
           // The replay's clock: a run takes what it took.
           estMs: j.ranMs,
           light: p.light,
-          worktreeExclusive: j.exclusive ? j.cwd : null,
+          worktreeExclusive: j.worktree,
         ),
       );
     }

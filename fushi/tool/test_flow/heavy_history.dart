@@ -19,29 +19,16 @@ import 'dart:io';
 
 import 'bounded_log.dart';
 import 'heavy_budget.dart';
+import 'heavy_exit_codes.dart' show kHeavyCallerGoneExit;
+
+export 'heavy_exit_codes.dart'
+    show kHeavyCallerGoneExit, kHeavyIdleExit, kHeavySupersededExit;
 
 /// File name under the heavy state directory.
 const String kHeavyHistoryFile = 'history.jsonl';
 
 /// Past this size the older half is dropped (about 20 000 runs fit).
 const int kHeavyHistoryMaxBytes = kBoundedLogMaxBytes;
-
-/// tool/heavy.dart's exit code (and the history's) for a run cancelled
-/// because whoever started it is gone (heavy_job.dart HeavyCallerWatch):
-/// it left the queue, never started, or was killed while it ran. Before
-/// 2026-11-20 such runs were admitted anyway and their command died at once
-/// with -1073741502 (0xC0000142), which the history kept as a crash.
-const int kHeavyCallerGoneExit = 78;
-
-/// Exit code (and the history's) of a holder that was ended because nothing
-/// it started used any CPU time for kHeavyIdleLimit (heavy_job.dart
-/// HeavyRunGuard): hung, holding a slot nobody else could use.
-const int kHeavyIdleExit = 76;
-
-/// tool/heavy.dart's exit code for a run a newer submission of the same
-/// command from the same directory replaced while it queued (the
-/// scheduler's run key, sched_dist_job.dart kSchedSupersededExit).
-const int kHeavySupersededExit = 79;
 
 /// [HeavyHistoryEntry.via] of the tools that take a local lease themselves;
 /// a heavy.dart run writes none. [kHeavyViaDistLocal] is only in lines the

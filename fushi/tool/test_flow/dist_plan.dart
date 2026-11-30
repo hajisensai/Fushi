@@ -5,6 +5,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'test_entry.dart';
 
@@ -17,6 +18,13 @@ import 'test_entry.dart';
 /// reported as such ([distNoWorker]). A Linux worker also takes the unpinned
 /// suites, analyze and Android compile checks.
 enum DistPlatform { windows, macos, linux }
+
+/// The platform of the machine this runs on: this machine's node.
+DistPlatform distHostPlatform() => Platform.isWindows
+    ? DistPlatform.windows
+    : Platform.isMacOS
+    ? DistPlatform.macos
+    : DistPlatform.linux;
 
 /// Platforms a manual pin (dist_affinity.json) or an integration test
 /// (dist_itests.json) may name: a Linux pin would strand its suite in every
@@ -700,6 +708,21 @@ class _SelectorEval {
 class DistNoWorker {
   const DistNoWorker(this.unit, {required this.leftToCi});
 
+  /// The one rule of what becomes of [unit] when nothing runs it:
+  /// [noConfiguredNode] says the config has no node with the unit's own
+  /// platform / capabilities at all (sched_policy.dart
+  /// schedNoConfiguredNode), and only then is a Linux suite left to CI. A
+  /// node that exists but was unavailable to the run (left out by
+  /// `--workers`, no snapshot for remote nodes, another Flutter, failed it)
+  /// makes the suite not run.
+  factory DistNoWorker.forUnit(
+    DistUnit unit, {
+    required bool noConfiguredNode,
+  }) => DistNoWorker(
+    unit,
+    leftToCi: noConfiguredNode && unit.platform == DistPlatform.linux,
+  );
+
   final DistUnit unit;
 
   /// It needs a Linux host and the config has none: CI runs every suite on
@@ -723,11 +746,10 @@ List<DistNoWorker> distNoWorker(
 }) => <DistNoWorker>[
   for (final DistUnit u in units)
     if (!anyEligible(u))
-      DistNoWorker(
+      DistNoWorker.forUnit(
         u,
-        leftToCi:
-            u.platform == DistPlatform.linux &&
-            !configPlatforms.contains(DistPlatform.linux),
+        noConfiguredNode:
+            u.platform != null && !configPlatforms.contains(u.platform),
       ),
 ];
 

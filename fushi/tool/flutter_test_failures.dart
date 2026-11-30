@@ -8,6 +8,7 @@ import 'sched/sched_entry.dart';
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
+import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_job.dart';
 import 'test_flow/host_native_libs.dart';
@@ -46,7 +47,7 @@ Future<void> main(List<String> args) async {
         '$kFlutterTestVerdictPrefix FAILED - not run: the native libraries '
         'do not match the source (tests completed: 0)',
       );
-      exit(69);
+      exit(kHeavyNativeLibsExit);
     }
     if (native.prepared) stderr.writeln(native.message);
   }
@@ -84,7 +85,7 @@ Future<void> main(List<String> args) async {
       '$kFlutterTestVerdictPrefix FAILED - not admitted: the '
       'machine had no room (tests completed: 0)',
     );
-    exit(75);
+    exit(kHeavyHopelessExit);
   }
   final Stopwatch held = Stopwatch()..start();
   final Directory outputDir = Directory(options.outputDir)
@@ -181,7 +182,7 @@ Future<void> main(List<String> args) async {
       'flutter exit code: $exitCode)',
     );
     await stdout.flush();
-    exit(exitCode != 0 ? exitCode : 1);
+    exit(exitCode != 0 ? exitCode : kHeavyRedExit);
   }
 
   stdout
@@ -226,7 +227,7 @@ Future<_TestRun> _runFlutterTest(
     ]);
   } on TestEntryMismatch catch (e) {
     stderr.writeln(e.message);
-    exit(64);
+    exit(kHeavyUsageExit);
   }
   final Process process = await Process.start(
     command.first,
@@ -375,7 +376,7 @@ class _FlutterTestFailureOptions {
         final int? parsed = int.tryParse(raw);
         if (parsed == null || parsed < 0) {
           stderr.writeln('Invalid --wait-max-min value: $raw');
-          exit(64);
+          exit(kHeavyUsageExit);
         }
         waitMaxMinutes = parsed;
       } else if (arg.startsWith('--output-dir=')) {
@@ -385,7 +386,7 @@ class _FlutterTestFailureOptions {
         final int? parsed = int.tryParse(raw);
         if (parsed == null || parsed < 0) {
           stderr.writeln('Invalid --min-tests value: $raw');
-          exit(64);
+          exit(kHeavyUsageExit);
         }
         minimumTests = parsed;
       } else if (arg.startsWith('--file-shard=')) {
@@ -396,14 +397,14 @@ class _FlutterTestFailureOptions {
             'Invalid --file-shard value: $raw '
             '(expected <index>/<total>, 0 <= index < total)',
           );
-          exit(64);
+          exit(kHeavyUsageExit);
         }
       } else if (arg.startsWith('--max-suites-per-run=')) {
         final String raw = arg.substring('--max-suites-per-run='.length);
         final int? parsed = int.tryParse(raw);
         if (parsed == null || parsed < 1) {
           stderr.writeln('Invalid --max-suites-per-run value: $raw');
-          exit(64);
+          exit(kHeavyUsageExit);
         }
         maxSuitesPerRun = parsed;
       } else if (arg == '--verbose-output') {
@@ -416,7 +417,7 @@ class _FlutterTestFailureOptions {
     if (maxSuitesPerRun > 0 && fileShard == null) {
       // Batching needs the explicit file list that only --file-shard builds.
       stderr.writeln('--max-suites-per-run needs --file-shard');
-      exit(64);
+      exit(kHeavyUsageExit);
     }
 
     return _FlutterTestFailureOptions(
@@ -454,7 +455,7 @@ List<String> _shardTestFiles(TestFileShard shard) {
       'File shard ${shard.index}/${shard.total} is empty '
       '(${weights.length} test files); lower --file-shard total.',
     );
-    exit(64);
+    exit(kHeavyUsageExit);
   }
   final int timed = bytes.keys.where(timings.containsKey).length;
   final int shardMs = selected.fold<int>(

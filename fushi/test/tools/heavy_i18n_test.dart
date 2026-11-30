@@ -301,7 +301,9 @@ void main() {
       heavy,
       'Future<int> _single(SchedEntry entry, HeavyOffload o) async {',
     );
-    final int here = single.indexOf('runHere: (SchedRunLocal grant) async {');
+    final int here = single.indexOf(
+      'runHere: (SchedRunLocal grant, SchedLocalTask task) async {',
+    );
     expect(here, greaterThan(0));
     expect(single.indexOf('await _prepareHere()', here), greaterThan(here));
   });

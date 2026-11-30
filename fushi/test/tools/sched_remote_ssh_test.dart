@@ -125,6 +125,17 @@ class _Transport {
   _Reply Function(_Call call) reply;
   final List<_Call> calls = <_Call>[];
 
+  /// Calls whose remote starts with `verb` do not start (Process.start does
+  /// not return) until `gate` completes.
+  ({String verb, Future<void> gate})? startHold;
+
+  /// Calls whose remote starts with `verb` do not answer until `gate`
+  /// completes.
+  ({String verb, Future<void> gate})? replyHold;
+
+  bool _matches(({String verb, Future<void> gate})? hold, _Call call) =>
+      hold != null && !call.isGit && call.remote.startsWith(hold.verb);
+
   Future<Process> start(
     String executable,
     List<String> arguments, {
@@ -133,16 +144,22 @@ class _Transport {
   }) async {
     final _Call call = _Call(executable, arguments, environment);
     calls.add(call);
+    if (_matches(startHold, call)) await startHold!.gate;
+    final Future<void> answer = _matches(replyHold, call)
+        ? replyHold!.gate
+        : Future<void>.value();
     late final _FakeProcess p;
     p = _FakeProcess((String input) {
       call.stdin = input;
       final _Reply r = reply(call);
-      scheduleMicrotask(() {
-        if (r.out.isNotEmpty) p.say(r.out);
-        if (r.err.isNotEmpty) p.complain(r.err);
-        final int? code = r.exit;
-        if (code != null) p.exit(code);
-      });
+      unawaited(
+        answer.then((_) {
+          if (r.out.isNotEmpty) p.say(r.out);
+          if (r.err.isNotEmpty) p.complain(r.err);
+          final int? code = r.exit;
+          if (code != null) p.exit(code);
+        }),
+      );
     });
     return p;
   }
@@ -501,6 +518,35 @@ void main() {
       expect((await pending).infra, 'killed');
     });
 
+    test("kill() before the batch's ssh has started is not lost: the batch "
+        'is killed as soon as it starts and is infra "killed"', () async {
+      final Completer<void> gate = Completer<void>();
+      t.startHold = (verb: 'run ', gate: gate.future);
+      // A batch that never ends by itself: only the kill can end it.
+      final Future<SchedRemoteResult> pending = run(
+        (_Call c) => (out: '', err: '', exit: null),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(t.where('run'), hasLength(1), reason: 'ssh is being started');
+      await node.kill(0);
+      expect(t.where('kill'), isEmpty, reason: 'nothing to kill yet');
+      gate.complete();
+      final SchedRemoteResult r = await pending.timeout(
+        const Duration(seconds: 5),
+      );
+      expect(r.infra, 'killed');
+      expect(t.where('kill').single.remote, 'kill 1');
+      // The next batch is not killed by the old request.
+      t.startHold = null;
+      expect((await run((_Call c) => _ok())).infra, isNull);
+    });
+
+    test('kill() with no batch in flight does nothing', () async {
+      await node.kill(0);
+      expect(t.where('kill'), isEmpty);
+      expect((await run((_Call c) => _ok())).infra, isNull);
+    });
+
     test('busy, refused, ssh dropped, toolchain missing: infra', () async {
       expect(
         (await run((_Call c) => _fail(1, 'busy: paused by the owner\n'))).infra,
@@ -622,6 +668,70 @@ void main() {
     await node.ready(1, _snapA, log: log);
     expect(t.where('lock'), hasLength(2));
     expect(t.pushes, hasLength(2));
+  });
+
+  test('close() lets go of locks whose take was in flight, after it lands; '
+      'nothing takes a lock afterwards', () async {
+    final Completer<void> gate = Completer<void>();
+    t.replyHold = (verb: 'lock ', gate: gate.future);
+    final Future<void> fetching = node.prefetch(_snapA, log: log);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final List<_Call> locks = t.where('lock').toList();
+    expect(locks, hasLength(2));
+    expect(node.heldSlots, isEmpty, reason: 'in flight, not held yet');
+
+    bool closed = false;
+    final Future<void> closing = node.close().then((_) => closed = true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(closed, isFalse, reason: 'waits for the takes in flight');
+    expect(t.where('finish'), isEmpty);
+
+    gate.complete();
+    await closing;
+    await fetching;
+    // Each lock taken is let go under the tenure it was taken with.
+    expect(
+      t.where('finish').map((_Call c) => c.remote),
+      unorderedEquals(<String>[
+        for (final _Call l in locks)
+          'finish ${l.remote.split(' ')[1]} ${l.remote.split(' ')[2]}',
+      ]),
+    );
+    expect(t.pushes, isEmpty, reason: 'closed while taking: nothing pushed');
+    expect(node.heldSlots, isEmpty);
+
+    // Closed for good: no take any more.
+    final int before = t.calls.length;
+    await node.prefetch(_snapB, log: log);
+    await expectLater(
+      node.ready(0, _snapA, log: log),
+      throwsA(
+        isA<SchedRemoteFailure>().having(
+          (SchedRemoteFailure f) => f.kind,
+          'kind',
+          SchedRemoteFailureKind.other,
+        ),
+      ),
+    );
+    await node.close();
+    expect(t.calls, hasLength(before));
+  });
+
+  test('close() releases held slots and a ready queued before it', () async {
+    await node.ready(0, _snapA, log: log);
+    final Completer<void> gate = Completer<void>();
+    t.replyHold = (verb: 'lock ', gate: gate.future);
+    final Future<void> readying = node.ready(1, _snapA, log: log);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final Future<void> closing = node.close();
+    gate.complete();
+    await expectLater(readying, throwsA(isA<SchedRemoteFailure>()));
+    await closing;
+    expect(
+      t.where('finish').map((_Call c) => c.remote.split(' ')[1]),
+      unorderedEquals(<String>['1', '2']),
+    );
+    expect(node.heldSlots, isEmpty);
   });
 
   group('trusted', () {

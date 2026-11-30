@@ -23,34 +23,40 @@ import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_snapshot.dart';
 import '../test_flow/heavy_budget.dart' show HeavyKind, heavyNeedFor;
+import '../test_flow/heavy_exit_codes.dart';
 import '../test_flow/heavy_job.dart' show withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/suite_timings.dart';
 import 'sched_client.dart';
 import 'sched_local_runner.dart';
+import 'sched_local_task.dart';
 import 'sched_model.dart';
 import 'sched_proc.dart' show kLocalMaxCommandChars;
 import 'sched_work.dart';
 
 /// Exit code of a job the scheduler would not admit in time (heavy's 75).
-const int kSchedHopelessExit = 75;
+const int kSchedHopelessExit = kHeavyHopelessExit;
 
 /// Exit code of a job a newer submission of the same command replaced.
-const int kSchedSupersededExit = 79;
+const int kSchedSupersededExit = kHeavySupersededExit;
 
 /// Exit code of a job cut off by its time limit.
-const int kSchedTimedOutExit = 124;
+const int kSchedTimedOutExit = kHeavyTimedOutExit;
 
 /// Exit code of a request that cannot be planned (usage error).
-const int kSchedUsageExit = 64;
+const int kSchedUsageExit = kHeavyUsageExit;
+
+/// Exit code of a job no node may run at all (heavy_exit_codes.dart
+/// kHeavyUnplaceableExit): not a wait that ran out.
+const int kSchedUnplaceableExit = kHeavyUnplaceableExit;
 
 /// Exit code of a job the scheduler could not take or finish: the daemon
 /// could not be reached or started, its connection was lost mid-job, or it
 /// retired (SchedFailed). Not a verdict on the work: the entries connect
 /// again and resubmit once (the job is idempotent), and only exit with this
 /// when that fails too.
-const int kSchedUnavailableExit = 71;
+const int kSchedUnavailableExit = kHeavyUnavailableExit;
 
 /// Whether a [kind] job's local task writes the checkout's build/ (native
 /// assets, sqlite3.dll, result files; an itest also build/windows): the
@@ -579,8 +585,17 @@ String _queuedLine(SchedQueued q) =>
   SchedSuperseded() => (code: kSchedSupersededExit, text: '$reason'),
   SchedJobTimedOut() => (code: kSchedTimedOutExit, text: '$reason'),
   SchedFailed() => (code: kSchedUnavailableExit, text: '$reason'),
-  _ => (code: 1, text: '$reason'),
+  _ => (code: kHeavyRedExit, text: '$reason'),
 };
+
+/// What a job's event stream closing without a [SchedJobEnded] means: the
+/// scheduler stopped talking about the job, the same failure as a lost
+/// connection -- kSchedUnavailableExit, which the entries answer with one
+/// reconnect and resubmit (sched_entry.dart SchedEntry.runJob). Never a
+/// verdict on the work and never a "wait ran out" (kSchedHopelessExit).
+const SchedFailed kSchedJobStreamClosed = SchedFailed(
+  'the scheduler closed the job without ending it',
+);
 
 // ---------------------------------------------------------------- test jobs
 
@@ -624,10 +639,10 @@ Future<int> runSchedTestJob(
         : null;
     if (spec.noLocal && src == null) {
       log.say(
-        'DIST TEST VERDICT: FAILED - no other machine may run it and '
-        'this one is left out (no snapshot / not offloadable)',
+        'DIST TEST VERDICT: NOT RUN - no node can run it: no other machine '
+        'may run it and this one is left out (no snapshot / not offloadable)',
       );
-      return 1;
+      return kSchedUnplaceableExit;
     }
     final SchedTestWork work = SchedTestWork(
       package: spec.package,
@@ -751,8 +766,10 @@ class _TestJob {
   final List<DistNotRerun> _notRerun = <DistNotRerun>[];
 
   final Map<String, _RemoteTask> _remote = <String, _RemoteTask>{};
-  final Map<String, SchedLocalBatch> _localRunning =
-      <String, SchedLocalBatch>{};
+
+  /// Every local task from its grant until it is done (sched_local_task.dart):
+  /// what a stop reaches, whatever phase the task is in.
+  final Map<String, SchedLocalTask> _localTasks = <String, SchedLocalTask>{};
   final Map<int, _Held> _heldByRetry = <int, _Held>{};
 
   /// Every local task's whole handling (run, localDone, journal, result).
@@ -798,13 +815,11 @@ class _TestJob {
       _on,
       onDone: () {
         if (_over) return;
-        log.say('the scheduler closed the job');
-        unawaited(_finish());
+        unawaited(_ended(kSchedJobStreamClosed));
       },
       onError: (Object e) {
         if (_over) return;
-        log.err('scheduler connection: $e');
-        unawaited(_finish());
+        unawaited(_ended(SchedFailed('scheduler connection: $e')));
       },
     );
     final int code = await _end.future;
@@ -831,14 +846,21 @@ class _TestJob {
         if (line != _lastQueued) log.say(line);
         _lastQueued = line;
       case SchedRunLocal():
+        // Registered now, before anything is awaited: a stop that comes
+        // while it prepares or waits for the worktree lock reaches it.
+        final SchedLocalTask task = SchedLocalTask(e.task);
+        _localTasks[e.task] = task;
         late final Future<void> flow;
-        flow = _runLocal(e).whenComplete(() => _localFlows.remove(flow));
+        flow = _runLocal(e, task).whenComplete(() => _localFlows.remove(flow));
         _localFlows.add(flow);
       case SchedCancelLocal():
-        final SchedLocalBatch? b = _localRunning[e.task];
-        if (b != null) {
-          log.say('[local] task ${e.task} stopped by the scheduler');
-          unawaited(b.cancel());
+        final SchedLocalTask? t = _localTasks[e.task];
+        if (t != null) {
+          log.say(
+            '[local] task ${e.task} stopped by the scheduler '
+            '(${t.phase.name})',
+          );
+          unawaited(t.cancel());
         }
       case SchedRemoteStarted():
         final _RemoteTask t = _RemoteTask(
@@ -902,7 +924,10 @@ class _TestJob {
                 splitByPathChars(files, kLocalMaxCommandChars).length
           : Duration.zero);
 
-  Future<void> _runLocal(SchedRunLocal g) async {
+  /// One local task, from its grant to its report; the task leaves
+  /// [_localTasks] before anything reports (localDone, the batch's result),
+  /// so [_advance] never waits for a task that is over.
+  Future<void> _runLocal(SchedRunLocal g, SchedLocalTask task) async {
     final int batch = _nextBatch++;
     final DateTime start = DateTime.now();
     final List<int> ids = g.units.where(_units.containsKey).toList();
@@ -912,9 +937,28 @@ class _TestJob {
       (int s, int id) => s + _units[id]!.unit.weightMs,
     );
     final Stopwatch sw = Stopwatch()..start();
-    _prepared ??= local.prepare(log.say).catchError((Object e) => '$e');
-    final String? cannot = await _prepared;
+    void retire() {
+      task.done();
+      _localTasks.remove(g.task);
+    }
+
+    String? cannot;
+    try {
+      task.enter(SchedLocalPhase.preparing);
+      _prepared ??= local.prepare(log.say).catchError((Object e) => '$e');
+      cannot = await _prepared;
+      if (cannot == null && !_over) task.enter(SchedLocalPhase.waitingLock);
+    } on SchedLocalCancelled {
+      // Stopped before it ran: reported as cancelled below.
+    }
+    if (task.cancelled || (_over && cannot == null)) {
+      retire();
+      _handle.localDone(g.task);
+      _journalCancelled(batch, g.task, ids, files, start, null);
+      return;
+    }
     if (cannot != null) {
+      retire();
       _handle.localDone(g.task, exitCode: -1, ran: sw.elapsed);
       if (_over) return;
       log.say('[local] cannot run tests here: ${cannot.split('\n').first}');
@@ -933,10 +977,6 @@ class _TestJob {
       );
       return;
     }
-    if (_over) {
-      _handle.localDone(g.task);
-      return;
-    }
     log.say('[local] batch $batch: ${files.length} suite(s)');
     final IOSink stderrLog = File(
       '${log.dir.path}/${_isRerun(ids) ? 'rerun' : 'batch'}-$batch.$kSchedLocalNode.stderr.log',
@@ -948,6 +988,7 @@ class _TestJob {
         spec.repoRoot,
         spec.label,
         (Map<String, String> lockEnvironment) async {
+          if (task.cancelled) throw SchedLocalCancelled(task.phase);
           final SchedLocalBatch running = local.start(
             SchedLocalBatchRequest(
               task: g.task,
@@ -960,22 +1001,28 @@ class _TestJob {
               stderrLog: stderrLog,
             ),
           );
-          _localRunning[g.task] = running;
-          try {
-            return await running.done;
-          } finally {
-            _localRunning.remove(g.task);
-          }
+          task.running(running.cancel);
+          return running.done;
         },
+        // The lock wait ends as soon as the task is stopped.
+        callerGone: () => task.cancelled,
         log: log.say,
       );
     } on Object catch (e) {
-      run = SchedLocalRun(
-        exitCode: -1,
-        lines: const <String>[],
-        infraError: 'could not hold the worktree: $e',
-      );
+      run = task.cancelled
+          ? const SchedLocalRun(
+              exitCode: -1,
+              lines: <String>[],
+              cancelled: true,
+              infraError: 'stopped while waiting for the worktree lock',
+            )
+          : SchedLocalRun(
+              exitCode: -1,
+              lines: const <String>[],
+              infraError: 'could not hold the worktree: $e',
+            );
     }
+    retire();
     await stderrLog.close();
     sw.stop();
     _handle.localDone(
@@ -985,22 +1032,7 @@ class _TestJob {
       peakMb: run.peakMb,
     );
     if (run.cancelled || _over) {
-      log.batch(
-        batch: batch,
-        task: g.task,
-        node: kSchedLocalNode,
-        purpose: _purposeOf(ids),
-        paths: files,
-        start: start,
-        end: DateTime.now(),
-        exitCode: null,
-        outcome: 'cancelled',
-        peakMb: run.peakMb,
-      );
-      if (run.cancelled && !_over) {
-        log.say('[local] batch $batch cancelled');
-      }
-      if (!_over) _advance();
+      _journalCancelled(batch, g.task, ids, files, start, run.peakMb);
       return;
     }
     _accept(
@@ -1016,6 +1048,32 @@ class _TestJob {
       infraError: run.infraError,
       peakMb: run.peakMb,
     );
+  }
+
+  /// A local batch stopped (or the job over) before it had a result.
+  void _journalCancelled(
+    int batch,
+    String task,
+    List<int> ids,
+    List<String> files,
+    DateTime start,
+    int? peakMb,
+  ) {
+    log.batch(
+      batch: batch,
+      task: task,
+      node: kSchedLocalNode,
+      purpose: _purposeOf(ids),
+      paths: files,
+      start: start,
+      end: DateTime.now(),
+      exitCode: null,
+      outcome: 'cancelled',
+      peakMb: peakMb,
+    );
+    if (_over) return;
+    log.say('[local] batch $batch cancelled');
+    _advance();
   }
 
   String _path(int id) => _units[id]!.unit.path;
@@ -1153,9 +1211,9 @@ class _TestJob {
       final _Unit u = _units[id]!;
       switch (u.purpose) {
         case _Purpose.first:
-          final DistNoWorker n = DistNoWorker(
+          final DistNoWorker n = DistNoWorker.forUnit(
             u.unit,
-            leftToCi: e.noNode && u.unit.platform == DistPlatform.linux,
+            noConfiguredNode: e.noNode,
           );
           _noWorker.add(n);
           log.say('  NO WORKER CAN RUN: ${n.line} (${e.why})');
@@ -1180,7 +1238,7 @@ class _TestJob {
   /// After every change: asks for the classification re-runs once all
   /// first results are in, and ends the job once those are in too.
   void _advance() {
-    if (_over || _pending.isNotEmpty || _localRunning.isNotEmpty) return;
+    if (_over || _pending.isNotEmpty || _localTasks.isNotEmpty) return;
     if (!_rerunsAsked) {
       _rerunsAsked = true;
       if (_askReruns()) return;
@@ -1272,9 +1330,10 @@ class _TestJob {
   }
 
   Future<void> _stopLocal() async {
-    final List<SchedLocalBatch> running = _localRunning.values.toList();
-    for (final SchedLocalBatch b in running) {
-      await b.cancel();
+    // Every task the job holds, whatever its phase: one still preparing or
+    // waiting for the worktree lock never starts.
+    for (final SchedLocalTask t in _localTasks.values.toList()) {
+      await t.cancel();
     }
     await Future.wait(<Future<void>>[
       for (final Future<void> f in _localFlows.toList()) f,
@@ -1368,7 +1427,7 @@ class _TestJob {
           : 'DIST TEST VERDICT: FAILED - $failure '
                 '(tests completed: ${verdict.testsCompleted})',
     );
-    _end.complete(failure == null ? 0 : 1);
+    _end.complete(failure == null ? kHeavyOkExit : kHeavyRedExit);
   }
 
   /// Merges the batches' lcov into [to] (only `lib/` records of [package]).
@@ -1433,8 +1492,10 @@ String _tagOf(SchedSingleJobSpec spec) => switch (spec.kind) {
 /// Runs an analyze / compile check / other heavy command through the
 /// scheduler; returns its exit code. Placed on this machine, [runHere] runs
 /// the entry's own command (with its junctions, i18n generation ...) and
-/// its code is the result; [cancelHere] stops it when the scheduler takes
-/// the task back. Placed elsewhere, the node's output is printed as it
+/// its code is the result; it gets the task's [SchedLocalTask], which a stop
+/// (the scheduler taking the task back, the job's end, its maxRun) reaches
+/// in any phase -- [runHere] checks it between its own steps and names what
+/// stops its process ([SchedLocalTask.running]). Placed elsewhere, the node's output is printed as it
 /// comes, then `DIST ANALYZE: ran on <node> in Ns -> exit N` /
 /// `DIST BUILD: <command> ran on <node> in Ns -> exit N`. A compile check
 /// red elsewhere is built here once more (that machine's toolchain may be
@@ -1442,11 +1503,12 @@ String _tagOf(SchedSingleJobSpec spec) => switch (spec.kind) {
 Future<int> runSchedSingleJob(
   SchedClient client,
   SchedSingleJobSpec spec, {
-  required Future<int> Function(SchedRunLocal grant) runHere,
-  Future<void> Function()? cancelHere,
+  required Future<int> Function(SchedRunLocal grant, SchedLocalTask task)
+  runHere,
   void Function(String line)? out,
   void Function(String line)? err,
   SchedSourceMaker source = schedJobSource,
+  DistPlatform? hostPlatform,
 }) async {
   final String runId = schedRunId();
   final Directory dir = Directory(
@@ -1464,8 +1526,11 @@ Future<int> runSchedSingleJob(
         ? await source(spec.repoRoot, log.say)
         : null;
     if (!spec.localAllowed && src == null) {
-      log.say('DIST $tag: NOT RUN - no other machine may run it');
-      return kSchedHopelessExit;
+      log.say(
+        'DIST $tag: NOT RUN - no node can run it: this machine is left out '
+        'and no other machine may run it',
+      );
+      return kSchedUnplaceableExit;
     }
     final DistBuild? build = work is SchedBuildWork ? work.build : null;
     final _SingleOutcome first = await _singleRound(
@@ -1477,13 +1542,25 @@ Future<int> runSchedSingleJob(
       source: src,
       localAllowed: spec.localAllowed,
       runHere: runHere,
-      cancelHere: cancelHere,
     );
     if (build != null &&
         first.node != null &&
         first.node != kSchedLocalNode &&
         first.code != 0 &&
         !first.ended) {
+      final String? why = schedLocalRecheckBar(
+        spec,
+        build,
+        host: hostPlatform ?? distHostPlatform(),
+      );
+      if (why != null) {
+        // Nothing here can say otherwise: that machine's red is the result.
+        log.say(
+          'the compile check was red on ${first.node}; not built again '
+          'here ($why), so that result stands',
+        );
+        return first.code;
+      }
       log.say(
         'the compile check was red on ${first.node}; building here once more '
         '(that machine\'s toolchain may be the cause)',
@@ -1497,7 +1574,6 @@ Future<int> runSchedSingleJob(
         source: null,
         localAllowed: true,
         runHere: runHere,
-        cancelHere: cancelHere,
       );
       return again.code;
     }
@@ -1505,6 +1581,29 @@ Future<int> runSchedSingleJob(
   } finally {
     log.close();
   }
+}
+
+/// Why a compile check red on another machine is not built here once more,
+/// or null when it is: only this machine, allowed for the run (not
+/// `--no-local`, in `--workers`), and able to build the target ([host]
+/// among the build's platforms -- a macOS build is not made on Windows)
+/// may overrule that machine's red. Otherwise the remote red is the
+/// verdict: asking this machine anyway could only end unplaceable and
+/// turn a real red into "not run".
+String? schedLocalRecheckBar(
+  SchedSingleJobSpec spec,
+  DistBuild build, {
+  required DistPlatform host,
+}) {
+  if (!spec.localAllowed) return 'this machine is left out (--no-local)';
+  final Set<String>? nodes = spec.nodes;
+  if (nodes != null && !nodes.contains(kSchedLocalNode)) {
+    return 'this machine is not in --workers';
+  }
+  if (!build.runsOn(host)) {
+    return 'this ${host.name} machine cannot build ${build.label}';
+  }
+  return null;
 }
 
 class _SingleOutcome {
@@ -1526,8 +1625,8 @@ Future<_SingleOutcome> _singleRound(
   required DistBuild? build,
   required SchedJobSource? source,
   required bool localAllowed,
-  required Future<int> Function(SchedRunLocal grant) runHere,
-  required Future<void> Function()? cancelHere,
+  required Future<int> Function(SchedRunLocal grant, SchedLocalTask task)
+  runHere,
 }) async {
   // A job without remote work never leaves this machine (no snapshot); the
   // request still names some work, which no node reads.
@@ -1573,42 +1672,51 @@ Future<_SingleOutcome> _singleRound(
   String? lastQueued;
   final Map<String, ({String node, DateTime start, File file})> remote =
       <String, ({String node, DateTime start, File file})>{};
-  String? localTask;
+  // The local task from its grant until it is done (sched_local_task.dart).
+  SchedLocalTask? localTask;
+  Future<void>? localFlow;
   void finish(_SingleOutcome o) {
     if (!done.isCompleted) done.complete(o);
   }
 
-  Future<void> runLocal(SchedRunLocal g) async {
-    localTask = g.task;
+  Future<void> runLocal(SchedRunLocal g, SchedLocalTask task) async {
     final DateTime start = DateTime.now();
     final Stopwatch sw = Stopwatch()..start();
     log.say('[local] $what: ${spec.label}');
     int code;
     try {
+      task.enter(SchedLocalPhase.waitingLock);
       code = await withHeavyWorktreeForRun(
         schedJobWritesWorktree(spec.kind),
         spec.repoRoot,
         spec.label,
-        (Map<String, String> lockEnvironment) => runHere(
-          SchedRunLocal(
-            task: g.task,
-            units: g.units,
-            slot: g.slot,
-            childEnvironment: <String, String>{
-              ...g.childEnvironment,
-              ...lockEnvironment,
-            },
-          ),
-        ),
+        (Map<String, String> lockEnvironment) {
+          if (task.cancelled) throw SchedLocalCancelled(task.phase);
+          return runHere(
+            SchedRunLocal(
+              task: g.task,
+              units: g.units,
+              slot: g.slot,
+              childEnvironment: <String, String>{
+                ...g.childEnvironment,
+                ...lockEnvironment,
+              },
+            ),
+            task,
+          );
+        },
+        // The lock wait ends as soon as the task is stopped.
+        callerGone: () => task.cancelled,
         log: log.say,
       );
     } on Object catch (e) {
-      log.err('[local] $what could not run: $e');
-      code = 1;
+      if (!task.cancelled) log.err('[local] $what could not run: $e');
+      code = kHeavyRedExit;
     }
     sw.stop();
-    final bool cancelled = localTask == null;
-    localTask = null;
+    final bool cancelled = task.cancelled;
+    task.done();
+    if (identical(localTask, task)) localTask = null;
     handle.localDone(
       g.task,
       exitCode: cancelled ? null : code,
@@ -1644,12 +1752,16 @@ Future<_SingleOutcome> _singleRound(
           if (line != lastQueued) log.say(line);
           lastQueued = line;
         case SchedRunLocal():
-          unawaited(runLocal(e));
+          // Registered now: a stop that comes while it prepares or waits
+          // for the worktree lock reaches it.
+          final SchedLocalTask task = SchedLocalTask(e.task);
+          localTask = task;
+          localFlow = runLocal(e, task);
         case SchedCancelLocal():
-          if (e.task == localTask) {
-            localTask = null;
-            log.say('[local] stopped by the scheduler');
-            if (cancelHere != null) unawaited(cancelHere());
+          final SchedLocalTask? task = localTask;
+          if (task != null && task.id == e.task) {
+            log.say('[local] stopped by the scheduler (${task.phase.name})');
+            unawaited(task.cancel());
           }
         case SchedRemoteStarted():
           remote[e.task] = (
@@ -1689,26 +1801,27 @@ Future<_SingleOutcome> _singleRound(
           finish(_SingleOutcome(e.exitCode, node: e.node));
         case SchedUnplaceable():
           log.say('DIST $tag: NOT RUN - no node can run it: ${e.why}');
-          finish(const _SingleOutcome(kSchedHopelessExit));
+          finish(const _SingleOutcome(kSchedUnplaceableExit));
         case SchedJobDone():
           break;
         case SchedJobEnded():
           final ({int code, String text}) end = _endedOf(e.reason);
-          if (localTask != null && cancelHere != null) {
-            localTask = null;
-            unawaited(cancelHere());
-          }
+          unawaited(localTask?.cancel());
           log.say('DIST $tag: NOT RUN - ${end.text}');
           finish(_SingleOutcome(end.code, ended: true));
       }
     },
     onDone: () {
       if (done.isCompleted || localTask != null) return;
-      log.say('DIST $tag: NOT RUN - the scheduler closed the job');
-      finish(const _SingleOutcome(kSchedHopelessExit));
+      final ({int code, String text}) end = _endedOf(kSchedJobStreamClosed);
+      log.say('DIST $tag: NOT RUN - ${end.text}');
+      finish(_SingleOutcome(end.code, ended: true));
     },
   );
   final _SingleOutcome outcome = await done.future;
+  // A local task stopped by the end is waited for: nothing it started
+  // outlives the job.
+  await localFlow;
   handle.cancel();
   await sub.cancel();
   return outcome;

@@ -50,7 +50,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/dist_plan.dart'
-    show DistPlatform, DistSpeed, kDistCoverageProcessCost;
+    show DistPlatform, DistSpeed, distHostPlatform, kDistCoverageProcessCost;
 import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_history.dart'
@@ -205,7 +205,7 @@ class _Job {
   final String? prepareKey;
   final Set<String>? nodes;
   final bool light;
-  final String? worktreeExclusive;
+  final SchedWorktree? worktreeExclusive;
   final String? runKey;
   final Duration? waitMax;
   final Duration? maxRun;
@@ -297,7 +297,7 @@ class _Task {
   final int startedUs;
   final int estMs;
   final bool light;
-  final String? worktreeExclusive;
+  final SchedWorktree? worktreeExclusive;
   String? duplicateOf;
   final int queuedUs;
   final String label;
@@ -480,11 +480,7 @@ class SchedDaemon {
 
   late final int slots;
   late final int? budgetMb;
-  late final DistPlatform platform = Platform.isWindows
-      ? DistPlatform.windows
-      : Platform.isMacOS
-      ? DistPlatform.macos
-      : DistPlatform.linux;
+  late final DistPlatform platform = distHostPlatform();
 
   ServerSocket? _server;
   RandomAccessFile? _daemonLock;
@@ -877,7 +873,7 @@ class SchedDaemon {
       prepareKey: null,
       nodes: null,
       light: r.light,
-      worktreeExclusive: r.worktreeExclusive ? r.worktreeRoot : null,
+      worktreeExclusive: r.worktreeExclusive ? r.worktree : null,
       runKey: r.runKey,
       waitMax: r.waitMax,
       maxRun: null,
@@ -927,7 +923,7 @@ class SchedDaemon {
       prepareKey: r.prepareKey,
       nodes: r.nodes,
       light: r.light,
-      worktreeExclusive: r.worktreeExclusive ? r.worktreeRoot : null,
+      worktreeExclusive: r.worktreeExclusive ? r.worktree : null,
       runKey: r.runKey,
       waitMax: r.waitMax,
       maxRun: r.maxRun,
@@ -1251,30 +1247,59 @@ class SchedDaemon {
     },
   );
 
-  List<SchedNode> _nodes(int now) {
-    final Set<int> foreignRegular = <int>{
+  /// [node]'s test speed for placement: the measured average corrected by
+  /// its test batches running now (sched_policy.dart schedLiveSpeed), so a
+  /// loaded node looks slow while its batch still runs, not only once it
+  /// ends and is recorded.
+  double _liveSpeed(String node, int now) => schedLiveSpeed(
+    _speed(node, SchedJobKind.test).factor,
+    <({int ranMs, int weightMs})>[
+      for (final _Task t in _tasks.values)
+        if (t.node == node &&
+            (t.kind == SchedJobKind.test || t.kind == SchedJobKind.itest))
+          if (_jobs[t.job] case final _Job j?)
+            (ranMs: (now - t.startedUs) ~/ 1000, weightMs: _weight(j, t.units)),
+    ],
+  );
+
+  /// This machine as a node: its slots, light lanes, budget and what
+  /// others (older tools, a retiring daemon) hold of them. The one place
+  /// this machine's capacity is put together: the policy, the wait reason
+  /// ([_whyWaiting]), the slot taken at start ([_takeLocalSlot]) and the
+  /// status all read it. 2026-11-30: foreign light lanes were counted only
+  /// by the wait reason, so the policy put an analyze on a lane an older
+  /// tool held.
+  SchedNode _localNode(int now) => SchedNode(
+    name: kSchedLocalNode,
+    platform: platform,
+    capabilities: _localCaps,
+    slots: slots,
+    lightSlots: kLightSlotCount,
+    memBudgetMb: budgetMb,
+    speed: _liveSpeed(kSchedLocalNode, now),
+    foreignBookedMb: _foreign.fold<int>(0, (int s, _Foreign f) => s + f.mb),
+    foreignSlots: <int>{
       for (final _Foreign f in _foreign)
         if (f.slot < slots) f.slot,
-    };
+    }.length,
+    foreignLanes: <int>{
+      for (final _Foreign f in _foreign)
+        if (f.slot >= kLightSlotBase &&
+            f.slot < kLightSlotBase + kLightSlotCount)
+          f.slot,
+    },
+  );
+
+  List<SchedNode> _nodes(int now) {
     return <SchedNode>[
-      SchedNode(
-        name: kSchedLocalNode,
-        platform: platform,
-        capabilities: _localCaps,
-        slots: slots,
-        lightSlots: kLightSlotCount,
-        memBudgetMb: budgetMb,
-        speed: _speed(kSchedLocalNode, SchedJobKind.test).factor,
-        foreignBookedMb: _foreign.fold<int>(0, (int s, _Foreign f) => s + f.mb),
-        foreignSlots: foreignRegular.length,
-      ),
+      _localNode(now),
       for (final _RemoteNode n in _remotes.values)
         SchedNode(
           name: n.name,
           platform: n.remote.platform,
           capabilities: <String>{...n.remote.capabilities, ...n.exes},
           slots: n.remote.slots,
-          speed: _speed(n.name, SchedJobKind.test).factor,
+          speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
           flutterVersion: n.flutterVersion,
@@ -1584,21 +1609,24 @@ class SchedDaemon {
   /// slot-N.json written in the old format. Null when every file of the
   /// lane is taken.
   (int, RandomAccessFile?)? _takeLocalSlot(SchedPlacement p, _Job j) {
-    final List<int> lane = p.light
-        ? <int>[for (int i = 0; i < kLightSlotCount; i++) kLightSlotBase + i]
-        : <int>[for (int i = 0; i < slots; i++) i];
-    final Set<int> mine = <int>{
-      for (final _Task t in _tasks.values)
-        if (t.local) t.slot,
-    };
-    final Set<int> foreign = <int>{for (final _Foreign f in _foreign) f.slot};
-    final List<int> candidates = <int>[
-      if (lane.contains(p.slot)) p.slot,
-      ...lane.where((int i) => i != p.slot),
-    ].where((int i) => !mine.contains(i) && !foreign.contains(i)).toList();
-    if (!compat) return candidates.isEmpty ? null : (candidates.first, null);
+    if (!compat) {
+      final List<int> free = _freeLocalSlots(p);
+      return free.isEmpty ? null : (free.first, null);
+    }
     return _underAdmission(() {
-      for (final int i in candidates) {
+      // What older tools hold now, not up to kSchedForeignScanEvery ago:
+      // one may have taken a slot since the policy looked, and the slot
+      // and the budget are checked again against that (2026-11-30: a
+      // stale view let both admit past the budget).
+      _setForeign(_readForeign());
+      if (!_fitsBudget(p)) {
+        _log(
+          'local budget no longer fits $p (older tools took memory since '
+          'the last look); not starting it',
+        );
+        return null;
+      }
+      for (final int i in _freeLocalSlots(p)) {
         final File f = File('${heavyDir.path}/slot-$i.lock');
         final String key = _lockKey(f);
         if (_processLocks.containsKey(key)) continue;
@@ -1635,6 +1663,45 @@ class SchedDaemon {
     });
   }
 
+  /// The slots of [p]'s lane (its own first) neither this daemon's tasks
+  /// nor anyone else holds.
+  List<int> _freeLocalSlots(SchedPlacement p) {
+    final List<int> lane = p.light
+        ? <int>[for (int i = 0; i < kLightSlotCount; i++) kLightSlotBase + i]
+        : <int>[for (int i = 0; i < slots; i++) i];
+    final Set<int> mine = <int>{
+      for (final _Task t in _tasks.values)
+        if (t.local) t.slot,
+    };
+    final Set<int> foreign = <int>{for (final _Foreign f in _foreign) f.slot};
+    return <int>[
+      if (lane.contains(p.slot)) p.slot,
+      ...lane.where((int i) => i != p.slot),
+    ].where((int i) => !mine.contains(i) && !foreign.contains(i)).toList();
+  }
+
+  /// Whether [p]'s booking fits this machine's budget with what runs here
+  /// and what others hold now (the policy's rule: an idle machine always
+  /// admits one).
+  bool _fitsBudget(SchedPlacement p) {
+    final SchedNode node = _localNode(_nowUs);
+    final int? budget = node.memBudgetMb;
+    if (budget == null) return true;
+    int booked = 0;
+    int count = 0;
+    for (final _Task t in _tasks.values) {
+      if (!t.local) continue;
+      booked += t.memMb;
+      count++;
+    }
+    final bool idle =
+        count == 0 &&
+        node.foreignSlots == 0 &&
+        node.foreignLanes.isEmpty &&
+        node.foreignBookedMb == 0;
+    return idle || booked + node.foreignBookedMb + p.memMb <= budget;
+  }
+
   T _underAdmission<T>(T Function() body) {
     heavyDir.createSync(recursive: true);
     final RandomAccessFile gate = File(
@@ -1648,11 +1715,31 @@ class SchedDaemon {
     }
   }
 
-  /// Transition layer: the slot files locked by anyone but this daemon.
+  /// Transition layer: the slot files locked by anyone but this daemon,
+  /// read again now.
   void _scanForeign() {
     if (!compat || _stopped) return;
+    _setForeign(_underAdmission(_readForeign));
+  }
+
+  void _setForeign(List<_Foreign> found) {
+    String sig(List<_Foreign> l) =>
+        (l.map((_Foreign f) => '${f.slot}:${f.mb}').toList()..sort()).join(',');
+    if (sig(found) != sig(_foreign)) {
+      _log(
+        'foreign slot holders: '
+        '${found.isEmpty ? 'none' : found.map((_Foreign f) => 'slot ${f.slot} ${f.label} (pid ${f.pid}, ${f.mb} MB)').join('; ')}',
+      );
+      _foreign = found;
+      _kick();
+    }
+  }
+
+  /// The slot files locked by anyone but this daemon; the caller holds
+  /// admission.lock ([_underAdmission]).
+  List<_Foreign> _readForeign() {
     final RegExp name = RegExp(r'^slot-(\d+)\.lock$');
-    final List<_Foreign> found = _underAdmission(() {
+    {
       final List<_Foreign> out = <_Foreign>[];
       final List<FileSystemEntity> entries;
       try {
@@ -1703,16 +1790,6 @@ class SchedDaemon {
         );
       }
       return out;
-    });
-    String sig(List<_Foreign> l) =>
-        (l.map((_Foreign f) => '${f.slot}:${f.mb}').toList()..sort()).join(',');
-    if (sig(found) != sig(_foreign)) {
-      _log(
-        'foreign slot holders: '
-        '${found.isEmpty ? 'none' : found.map((_Foreign f) => 'slot ${f.slot} ${f.label} (pid ${f.pid}, ${f.mb} MB)').join('; ')}',
-      );
-      _foreign = found;
-      _kick();
     }
   }
 
@@ -1783,17 +1860,12 @@ class SchedDaemon {
         }
         booked += t.memMb;
       }
-      final int foreignRegular = _foreign
-          .where((_Foreign f) => f.slot < slots)
-          .length;
-      final int foreignLight = _foreign
-          .where((_Foreign f) => f.slot >= kLightSlotBase)
-          .length;
-      booked += _foreign.fold<int>(0, (int s, _Foreign f) => s + f.mb);
+      final SchedNode node = _localNode(_nowUs);
+      booked += node.foreignBookedMb;
       final bool slotFree =
-          slots - foreignRegular - regular > 0 ||
-          (j.light && kLightSlotCount - foreignLight - light > 0);
-      final int? budget = budgetMb;
+          node.slots - node.foreignSlots - regular > 0 ||
+          (j.light && node.lightSlots - node.foreignLanes.length - light > 0);
+      final int? budget = node.memBudgetMb;
       final bool idle = local.isEmpty && _foreign.isEmpty;
       if (!slotFree) {
         parts.add('all $slots local slots busy');
@@ -2077,14 +2149,13 @@ class SchedDaemon {
     if (!_reloadPending || path == null) return;
     if (_tasks.values.any((_Task t) => !t.local)) return;
     _reloadPending = false;
+    // close(), not a release of heldSlots: a lock whose take is in flight
+    // (a prefetch) is not held yet and would be left behind with the old
+    // node object (sched_remote.dart SchedRemote.close).
     for (final _RemoteNode n in _remotes.values) {
-      for (final int slot in n.remote.heldSlots) {
-        unawaited(
-          n.remote
-              .release(slot)
-              .catchError((Object e) => _log('${n.name}#$slot release: $e')),
-        );
-      }
+      unawaited(
+        n.remote.close().catchError((Object e) => _log('${n.name} close: $e')),
+      );
     }
     _remotes.clear();
     try {
@@ -2293,14 +2364,13 @@ class SchedDaemon {
       }
       _finishTask(t, infra: 'scheduler $why');
     }
-    for (final _RemoteNode n in _remotes.values) {
-      for (final int slot in n.remote.heldSlots) {
-        await n.remote
-            .release(slot)
-            .timeout(const Duration(seconds: 30))
-            .catchError((Object e) => _log('${n.name}#$slot release: $e'));
-      }
-    }
+    await Future.wait(<Future<void>>[
+      for (final _RemoteNode n in _remotes.values)
+        n.remote
+            .close()
+            .timeout(const Duration(seconds: 60))
+            .catchError((Object e) => _log('${n.name} close: $e')),
+    ]);
     for (final MapEntry<int, RandomAccessFile> e in _heldSlots.entries) {
       _processLocks.remove(
         _lockKey(File('${heavyDir.path}/slot-${e.key}.lock')),
@@ -2338,9 +2408,10 @@ class SchedDaemon {
       for (final _Task t in _tasks.values)
         if (t.local) t,
     ];
+    final SchedNode localNode = _localNode(now);
     final int booked =
         local.fold<int>(0, (int s, _Task t) => s + t.memMb) +
-        _foreign.fold<int>(0, (int s, _Foreign f) => s + f.mb);
+        localNode.foreignBookedMb;
     out.add(
       'node local: ${local.where((_Task t) => t.slot < kLightSlotBase).length}'
       '/$slots slots, ${local.where((_Task t) => t.slot >= kLightSlotBase).length}'

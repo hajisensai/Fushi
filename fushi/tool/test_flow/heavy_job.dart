@@ -33,6 +33,9 @@ import 'package:ffi/ffi.dart';
 
 import 'heavy_budget.dart';
 import 'heavy_history.dart';
+import 'heavy_worktree_key.dart';
+
+export 'heavy_worktree_key.dart' show heavyWorktreeKey;
 
 /// Where this machine's heavy state lives: one directory per machine (per
 /// user): history, result cache, the scheduler's state (sched/).
@@ -234,23 +237,6 @@ class HeavyCallerGone implements Exception {
 /// here -- the OS lock is the parent's, and waiting for it from below would
 /// deadlock; any other checkout it locks as usual.
 const String kHeavyWorktreeLockEnv = 'FUSHI_HEAVY_WORKTREE_LOCK';
-
-/// [root] in one spelling for comparing checkouts (absolute, `/`, no trailing
-/// separator; case-folded where the file system is: Windows, macOS).
-String heavyWorktreeKey(String root) {
-  String s = Uri.file(
-    root,
-    windows: Platform.isWindows,
-  ).normalizePath().toFilePath(windows: false);
-  if (!s.startsWith('/') && !RegExp(r'^[A-Za-z]:').hasMatch(s)) {
-    s = '${Directory.current.path.replaceAll(r'\', '/')}/$s';
-  }
-  s = s.replaceAll(r'\', '/');
-  while (s.length > 1 && s.endsWith('/')) {
-    s = s.substring(0, s.length - 1);
-  }
-  return Platform.isWindows || Platform.isMacOS ? s.toLowerCase() : s;
-}
 
 /// Why no worktree lock is taken for [worktreeRoot] in [env], or null when
 /// one is: CI and FUSHI_HEAVY=off (the scheduler is off too), or a parent that holds this

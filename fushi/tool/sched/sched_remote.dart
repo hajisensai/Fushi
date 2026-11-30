@@ -141,10 +141,15 @@ abstract class SchedRemote {
   /// The slots whose checkout lock this node holds now: taken by [ready] or
   /// [prefetch], let go by [release] or found lost. The one record of the
   /// remote locks -- whoever takes a lock records it here, where it is
-  /// taken -- and what the daemon's idle release, config reload, retire and
-  /// exit go by. (2026-11-30: the daemon kept its own set, added to only
-  /// when a task started, so slots locked by a prefetch alone were never
-  /// let go and a successor daemon met them busy for 15 minutes.)
+  /// taken -- and what the daemon's idle release and status go by.
+  /// (2026-11-30: the daemon kept its own set, added to only when a task
+  /// started, so slots locked by a prefetch alone were never let go and a
+  /// successor daemon met them busy for 15 minutes.)
+  ///
+  /// Only locks already held: a take still in flight (in [ready] or
+  /// [prefetch]) is not here yet. Letting every lock go for good, in-flight
+  /// takes included (config reload, retire, exit), is [close], which does
+  /// not go by this set.
   Set<int> get heldSlots;
 
   /// Health, and with [executables] also which host executables the node
@@ -183,10 +188,24 @@ abstract class SchedRemote {
     required void Function(String line) log,
   });
 
-  /// Kills whatever runs on [slot] now (run() then returns infra 'killed').
+  /// Kills whatever runs on [slot] now (run() then returns infra 'killed'),
+  /// a run() whose process has not started yet included: it then does not
+  /// start it, or kills it as soon as it has.
   Future<void> kill(int slot);
 
   /// Lets the slot's lock go (worker finish / drop). The daemon calls it
-  /// after kSchedRemoteIdleRelease idle and on exit.
+  /// after kSchedRemoteIdleRelease idle.
   Future<void> release(int slot);
+
+  /// Ends the node's life (daemon exit, a config reload dropping this
+  /// object): from the call on, no [ready] or [prefetch] takes a lock
+  /// (ready throws [SchedRemoteFailure] `other`, prefetch does nothing), and
+  /// every slot is released after whatever is already queued on it -- so a
+  /// take in flight right now is let go as soon as it lands. Completes when
+  /// every slot has been released. Idempotent.
+  ///
+  /// (2026-11-30: the daemon released only [heldSlots] on reload / exit; a
+  /// take in flight then locked the slot afterwards with nobody left to let
+  /// it go, and a successor met the slot busy for 15 minutes.)
+  Future<void> close();
 }

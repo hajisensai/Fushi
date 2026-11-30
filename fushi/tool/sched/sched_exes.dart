@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/dist_plan.dart';
+import '../test_flow/suite_load_stall.dart' show killProcessTree;
 
 /// The arguments of worker_slot.sh `exes`: `<capability>=<program>,...`
 /// for a PATH lookup, `<capability>=:chrome` for a headless Chrome.
@@ -123,7 +124,8 @@ Future<bool> _headlessChrome(Map<String, String> env, Duration limit) async {
       final int code = await p.exitCode.timeout(
         limit,
         onTimeout: () {
-          p.kill(ProcessSignal.sigkill);
+          // Chrome starts renderer / GPU children: the whole tree goes.
+          killProcessTree(p.pid);
           return -1;
         },
       );

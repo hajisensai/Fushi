@@ -18,6 +18,16 @@
 //     tenure ends after kSchedRemoteIdleRelease idle), and the tenure ref is
 //     dropped by `finish` / `drop` at release.
 //   * warm: the commit checked out and prepared there.
+//   * running / killed: a run() is in flight (from its first line, before
+//     its ssh process exists) and kill() was asked for it.
+//
+// Lifecycle. The node is open until close(), then closed for good. A slot's
+// lock goes free -> taking -> held -> releasing -> free, every transition
+// inside one body on the slot's serial queue (_serial): ready / prefetch
+// take, release lets go. close() first marks the node closed (no queued or
+// later body takes a lock any more), then queues one release per slot
+// behind whatever is already there, so a take in flight is let go right
+// after it lands -- whether or not heldSlots listed it.
 //
 // Slots are 0-based here (0 .. slots - 1); the shim and the checkout names
 // count from 1 (`work`, `work-2`; `<workdir>`, `<workdir>-2`).
@@ -185,6 +195,12 @@ class _Slot {
   final Set<String> have = <String>{};
   String? warm;
   Process? process;
+
+  /// A run() is in flight on the slot: set on its first (synchronous) line,
+  /// before the ssh process exists, cleared when it returns.
+  bool running = false;
+
+  /// kill() was asked for the run in flight.
   bool killed = false;
 
   /// Serializes ready / prefetch / release on this slot.
@@ -219,6 +235,10 @@ class SshSchedRemote implements SchedRemote {
   final SchedProcessKill _killTree;
   final DateTime Function() _clock;
   final List<_Slot> _slots;
+
+  /// Set by [close]: no lock is taken any more.
+  bool _closed = false;
+  Future<void>? _closing;
 
   static Future<Process> _processStart(
     String executable,
@@ -266,6 +286,22 @@ class SshSchedRemote implements SchedRemote {
     for (final _Slot s in _slots)
       if (s.tenure != null) s.index,
   };
+
+  @override
+  Future<void> close() => _closing ??= () {
+    _closed = true;
+    return Future.wait(<Future<void>>[
+      for (final _Slot s in _slots) release(s.index),
+    ]).then((_) {});
+  }();
+
+  /// Whether [close] was called (tests, status).
+  bool get closed => _closed;
+
+  SchedRemoteFailure _closedFailure(_Slot s) => SchedRemoteFailure(
+    SchedRemoteFailureKind.other,
+    '$name#${s.index + 1}: node closed',
+  );
 
   bool get _shim => config.kind == DistWorkerKind.sshShim;
 
@@ -435,7 +471,9 @@ class SshSchedRemote implements SchedRemote {
     required void Function(String line) log,
   }) {
     final _Slot s = _slot(slot);
+    if (_closed) return Future<void>.error(_closedFailure(s));
     return _serial(s, () async {
+      if (_closed) throw _closedFailure(s);
       for (int attempt = 0; ; attempt++) {
         try {
           await _readyOnce(s, snapshot, log);
@@ -468,6 +506,8 @@ class SshSchedRemote implements SchedRemote {
     if (s.tenure != null && s.warm == snapshot.commit && !stale) return;
     if (s.tenure == null || (stale && s.process == null)) {
       await _take(s, log);
+      // Closed while taking: close()'s release is queued right behind.
+      if (_closed) throw _closedFailure(s);
     }
     if (!s.have.contains(snapshot.commit)) await _push(s, snapshot, log);
     if (s.warm != snapshot.commit) await _onto(s, snapshot.commit, log);
@@ -764,14 +804,18 @@ class SshSchedRemote implements SchedRemote {
     SchedSnapshot snapshot, {
     required void Function(String line) log,
   }) async {
+    if (_closed) return;
     await Future.wait(<Future<void>>[
       for (final _Slot s in _slots)
         if (!s.have.contains(snapshot.commit))
           _serial(s, () async {
-            if (s.have.contains(snapshot.commit)) return;
+            if (_closed || s.have.contains(snapshot.commit)) return;
             for (int attempt = 0; attempt < 2; attempt++) {
               try {
                 if (s.tenure == null) await _take(s, log);
+                // Closed while taking: close()'s release is queued right
+                // behind, nothing to push for.
+                if (_closed) return;
                 await _push(s, snapshot, log);
                 return;
               } on _LockLost catch (e) {
@@ -800,6 +844,28 @@ class SshSchedRemote implements SchedRemote {
     required void Function(String line) log,
   }) async {
     final _Slot s = _slot(slot);
+    // On record before the first await, so a kill() from here on is kept.
+    s
+      ..running = true
+      ..killed = false;
+    try {
+      return await _run(s, work, units, timeout, onLine, log);
+    } finally {
+      s
+        ..running = false
+        ..killed = false;
+    }
+  }
+
+  Future<SchedRemoteResult> _run(
+    _Slot s,
+    SchedWork work,
+    List<String> units,
+    Duration timeout,
+    void Function(String line) onLine,
+    void Function(String line) log,
+  ) async {
+    final int slot = s.index;
     final Stopwatch watch = Stopwatch()..start();
     SchedRemoteResult infra(String why) =>
         SchedRemoteResult(exitCode: 1, ran: watch.elapsed, infra: why);
@@ -813,7 +879,7 @@ class SshSchedRemote implements SchedRemote {
     } on DistWorkerError catch (e) {
       return infra(e.message);
     }
-    s.killed = false;
+    if (s.killed) return infra('killed');
     final Process p;
     try {
       p = await _start(distSshExecutable(), <String>[
@@ -824,6 +890,15 @@ class SshSchedRemote implements SchedRemote {
       return infra('could not start ssh: $e');
     }
     s.process = p;
+    String? ended;
+    Future<void> end(String why) async {
+      if (ended != null) return;
+      ended = why;
+      await _killRemote(s);
+    }
+
+    // kill() came while ssh was starting: it found no process to kill.
+    if (s.killed) unawaited(end('killed'));
     await _feed(p, request.input);
 
     const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
@@ -856,13 +931,6 @@ class SshSchedRemote implements SchedRemote {
           errors.writeln(line);
           log(line);
         });
-    String? ended;
-    Future<void> end(String why) async {
-      if (ended != null) return;
-      ended = why;
-      await _killRemote(s);
-    }
-
     final Timer limit = Timer(timeout, () {
       unawaited(
         end(
@@ -1024,8 +1092,10 @@ class SshSchedRemote implements SchedRemote {
   @override
   Future<void> kill(int slot) async {
     final _Slot s = _slot(slot);
-    if (s.process == null) return;
+    if (!s.running) return;
     s.killed = true;
+    // Not started yet: run() sees killed before or right after it starts.
+    if (s.process == null) return;
     await _killRemote(s);
   }
 

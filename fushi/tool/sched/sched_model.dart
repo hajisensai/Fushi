@@ -11,10 +11,24 @@
 // from history and runs the same policy.
 
 import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/heavy_worktree_key.dart';
 
 /// The name of this machine's node. Every other node is a dist worker slot
 /// group named as in workers.local.json.
 const String kSchedLocalNode = 'local';
+
+/// A checkout as the scheduler keeps worktree-exclusive local runs apart:
+/// made only from a path, through the one spelling of a checkout's identity
+/// (heavy_worktree_key.dart heavyWorktreeKey: absolute, links resolved,
+/// `/`, case-folded where the file system is). A raw path string does not
+/// type-check where one is wanted, so two spellings of one checkout cannot
+/// compare as two (2026-11-30: `D:\...` from heavy.dart and `D:/...` from
+/// jobs did, and both wrote one build/). sched_protocol.dart makes it from
+/// the wire field `worktreeRoot`; test/tools/sched_protocol_test.dart keeps
+/// that the only maker in the daemon.
+extension type const SchedWorktree._(String key) {
+  SchedWorktree.of(String root) : this._(heavyWorktreeKey(root));
+}
 
 /// What a job is. [test] and [itest] split into units that run in batches on
 /// any eligible node; the others are a single unit.
@@ -38,6 +52,7 @@ class SchedNode {
     this.warm = const <int, String>{},
     this.foreignBookedMb = 0,
     this.foreignSlots = 0,
+    this.foreignLanes = const <int>{},
   });
 
   final String name;
@@ -83,6 +98,10 @@ class SchedNode {
   /// a retiring daemon). They count against [memBudgetMb] and [slots].
   final int foreignBookedMb;
   final int foreignSlots;
+
+  /// Light lanes (kLightSlotBase + i) someone else holds (transition layer):
+  /// taken for analyze like [foreignSlots] are for the rest.
+  final Set<int> foreignLanes;
 }
 
 /// One unit of work: a test suite (path relative to the package), an itest
@@ -173,7 +192,7 @@ class SchedJob {
 
   /// Worktree root when its local runs write build/ (HeavyNeed
   /// .worktreeExclusive): no two such local tasks of one worktree overlap.
-  final String? worktreeExclusive;
+  final SchedWorktree? worktreeExclusive;
 
   /// fushi/.fvmrc of the job's snapshot; remote nodes must match.
   final String? flutterVersion;
@@ -226,7 +245,7 @@ class SchedRunning {
   /// Expected wall time on that node (weights x node speed).
   final int estMs;
   final bool light;
-  final String? worktreeExclusive;
+  final SchedWorktree? worktreeExclusive;
 
   /// A speculative copy of that task (first to finish wins).
   final String? duplicateOf;
