@@ -22,22 +22,20 @@ FushiDatabase _memDb() => FushiDatabase.forTesting(
 );
 
 /// 查词服务工厂恒抛：它在 [FushiSyncServer] 构造期被调用，即 `server.start()` 绑端口
-/// **之前**——正是原来没被 try 罩住的那一段。默认抛业务异常（[Exception]）；[failure]
-/// 换成 [Error] 时模拟原生库加载失败。
+/// **之前**——正是原来没被 try 罩住的那一段。默认抛业务异常（[Exception]）；[fail]
+/// 换成抛 [Error] 时模拟原生库加载失败。
 FushiSyncServerController _controller(
   FushiDatabase db, {
-  Object Function() failure = _businessFailure,
+  Never Function() fail = _businessFailure,
 }) => FushiSyncServerController(
   navigatorKey: GlobalKey<NavigatorState>(),
   database: () => db,
   syncDataDir: () => Directory.systemTemp.path,
-  services: partialAppHostServices(
-    remoteLookupServiceFactory: () => throw failure(),
-  ),
+  services: partialAppHostServices(remoteLookupServiceFactory: fail),
 );
 
-Object _businessFailure() =>
-    const FileSystemException('lookup factory exploded');
+Never _businessFailure() =>
+    throw const FileSystemException('lookup factory exploded');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -85,7 +83,7 @@ void main() {
       );
       final FushiSyncServerController controller = _controller(
         db,
-        failure: () => loadFailure,
+        fail: () => throw loadFailure,
       );
       addTearDown(controller.dispose);
 

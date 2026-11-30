@@ -5296,8 +5296,9 @@ final class _Channels {
       if (container == null || container.startsWith('_')) continue;
       if (u.isField || !_staticMember.hasMatch(u.text)) continue;
       final _Forwarder? f = _functions[u.name];
-      if (f != null)
+      if (f != null) {
         yield MapEntry<String, _Forwarder>('$container.${u.name}', f);
+      }
     }
   }
 
