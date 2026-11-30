@@ -13,7 +13,7 @@ import 'package:fushi_music/fushi_music.dart' show MusicPluginQuality;
 /// 在放行后抛它。
 class _Backend implements MusicOutputBackend {
   Completer<void>? hold;
-  Object? failNext;
+  MusicTrackOpenException? failNext;
   int plays = 0;
 
   final StreamController<MusicBackendEvent> controller =
@@ -44,7 +44,7 @@ class _Backend implements MusicOutputBackend {
     final Completer<void>? h = hold;
     hold = null;
     if (h != null) await h.future;
-    final Object? fail = failNext;
+    final MusicTrackOpenException? fail = failNext;
     failNext = null;
     if (fail != null) throw fail;
   }
