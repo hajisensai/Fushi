@@ -2332,9 +2332,13 @@ class AppModel
 
   /// 唯一的赋值口：只收已装载的仓库（没装载就交出 = 门放行后一读就抛），先
   /// `await loadFromDb()`（或 `core.load()`）再交出。
+  ///
+  /// 偏好派生的进程缓存随偏好一起装好：快捷键注册表（[shortcutRegistry]）在这里同步装载，
+  /// 所以「偏好可读、注册表还没装」这一态不存在（注册表装载前读就抛）。
   void _adoptLoadedPrefs(PreferencesRepository repo) {
     repo.core.requireLoaded();
     _prefsRepo = repo;
+    loadShortcutRegistry(shortcutRegistry, repo.core, defaultTargetPlatform);
   }
 
   /// 已装载的偏好仓库。没装载就读直接抛（不给默认值，也没有「装载了没有」可问）：偏好
@@ -6780,19 +6784,9 @@ class AppModel
         ]),
       ]);
 
-      // BUG-207: load the shortcut registry only AFTER preferences are loaded.
-      // Reading shortcut_bindings_json from an unloaded cache saw null ->
-      // resetToDefaults, and the write-through clobbered the saved JSON with
-      // 's:null', permanently dropping the user's custom keys on every launch.
-      // That state can no longer be read silently: PrefsCore throws on a read
-      // before load(). Profile switches replay the `shortcuts.registry`
-      // PrefMirror instead of calling this again.
+      // 快捷键注册表已在交出偏好时装好（_adoptLoadedPrefs；BUG-207 的「读到空缓存
+      // 回落默认」写不出来了），切 Profile 重放 `shortcuts.registry` 镜像。
       StartupTimeline.mark('enhancements+actions+sources');
-      await loadShortcutRegistry(
-        shortcutRegistry,
-        ReaderFushiSource.instance,
-        defaultTargetPlatform,
-      );
 
       debugPrint(
         '[Fushi] init: search preload (deferred to after first frame)',
@@ -7231,16 +7225,8 @@ class AppModel
         ]),
       ]);
 
-      // 弹窗进程也要加载用户的快捷键绑定：弹窗内的「上/下一个词条」（Alt+滚轮）由
-      // popup_settings_injection 把 shortcutRegistry 里的滚轮绑定注入给 popup.js，
-      // 不加载就只能发默认值、用户改的键在这个进程里不生效。与主 initialise() 同样
-      // 排在 ReaderFushiSource.initialise() 之后（BUG-207：偏好缓存必须先就位，
-      // 否则读到空缓存会把用户快照写成 's:null'）。
-      await loadShortcutRegistry(
-        shortcutRegistry,
-        ReaderFushiSource.instance,
-        defaultTargetPlatform,
-      );
+      // 弹窗内的「上/下一个词条」（Alt+滚轮）等绑定由 popup_settings_injection 从
+      // shortcutRegistry 注入给 popup.js：注册表在交出偏好时已装好（_adoptLoadedPrefs）。
 
       // 反馈 kEFPY4cuKZ：主进程正打开一部带作品级配置的作品时，本进程的查词 / 制卡 / 主题
       // 按同一份作品配置生效（镜像进本 isolate 的 [WorkProfileScope]）。
@@ -7282,7 +7268,7 @@ class AppModel
       (_) => platformServices.restoreAnkiBackendSelection(),
     AppPrefMirror.shortcutsRegistry => (_) => loadShortcutRegistry(
       shortcutRegistry,
-      ReaderFushiSource.instance,
+      prefsRepo.core,
       defaultTargetPlatform,
     ),
     AppPrefMirror.dictionaryMetadataFollowsProfile =>

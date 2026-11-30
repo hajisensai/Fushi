@@ -441,7 +441,7 @@ List<InputBinding> _appleShortcutBindings(
   ShortcutAction action,
 ) {
   final FushiShortcutRegistry? registry = ShortcutBindingScope.maybeOf(context);
-  if (registry != null && registry.isLoaded) {
+  if (registry != null) {
     return registry.bindingsFor(action).keyboardBindings;
   }
   return ShortcutDefaults.forPlatform(

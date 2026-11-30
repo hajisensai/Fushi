@@ -25,14 +25,15 @@ abstract final class PreferencesViaPrefsCore {
   static const String seedRows = 'seed-rows';
 
   /// 装载状态（带 `@loadState` 的来源及其局部派生值）每被读成一个值、「靠异常问」（`try`
-  /// 里读带 `@throwsUntilLoaded` 的访问器或 `ProviderScope.containerOf`，并有接得住那个
-  /// 失败的 `catch`）、按祖先探 riverpod 宿主在不在，各算一处：「还没就绪走另一条路」的
-  /// 分支点。只有生命周期门（根组件的加载态、入站链接队列、关库期间不开新工作……）有
-  /// 额度，理由里写明那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
+  /// 里做一次「没就绪就抛」的访问——按调用图跨库派生，含 `ProviderScope.containerOf`——
+  /// 并有接得住那个失败的 `catch`）、按祖先探 riverpod 宿主在不在，各算一处：「还没就绪
+  /// 走另一条路」的分支点。只有生命周期门（根组件的加载态、入站链接队列、关库期间不开新
+  /// 工作……）有额度，理由里写明那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
   static const String readyCheck = 'ready-check';
 
-  /// 直接抛 `PrefsNotLoadedError`（或经局部函数 / 单文件库私有成员抛出）的成员没带
-  /// `@throwsUntilLoaded`：调用方接住它的 `try` 就认不出来。没有额度。
+  /// 派生看不见执行的地方缺 `@throwsUntilLoaded`：「没就绪就抛」的成员覆盖的、不带标记
+  /// 也派生不出的成员（经接口类型的静态访问看不见实现），以及初始化式里的闭包会抛的顶层 /
+  /// 静态变量（provider 的创建函数在别处执行）。调用方接住它的 `try` 就认不出来。没有额度。
   static const String unmarkedThrower = 'unmarked-thrower';
 
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /

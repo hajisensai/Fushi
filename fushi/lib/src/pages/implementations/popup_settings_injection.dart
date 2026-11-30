@@ -27,7 +27,6 @@ import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -855,19 +854,12 @@ ${_popupEntriesMetaJs(result, pending: pending, idle: idle)}
 /// `dir` 取 `WheelEvent.deltaY` 的符号，`mods` 是必须**恰好**按下的修饰键集合
 /// （popup.js 侧全等比对，Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。绑定为空时发空表，
 /// popup.js 据此关掉该方向（而不是回退到默认，否则用户清空绑定等于没清）。
-String popupEntryWheelBindingsJson(
-  FushiShortcutRegistry registry,
-  TargetPlatform platform,
-) {
-  // 注册表还没装载时（弹窗进程的精简初始化早于 loadShortcutRegistry，或测试里的
-  // 裸 registry）每个动作都读到空绑定 —— 而空表在 popup.js 那边的语义是「用户关掉
-  // 了这个方向」，直接下发会让 Alt+滚轮静默失效。这种情况下回落到平台默认表。
-  final Map<ShortcutAction, ShortcutBindingSet>? fallback = registry.isLoaded
-      ? null
-      : ShortcutDefaults.forPlatform(platform);
-  List<WheelBinding> bindingsOf(ShortcutAction action) => fallback == null
-      ? registry.bindingsFor(action).wheelBindings
-      : (fallback[action]?.wheelBindings ?? const <WheelBinding>[]);
+String popupEntryWheelBindingsJson(FushiShortcutRegistry registry) {
+  // 注册表与偏好一起装载（主进程 / 弹窗进程初始化里 loadShortcutRegistry 紧跟偏好装载），
+  // 装载前读直接抛 PrefsNotLoadedError：空表在 popup.js 那边是「用户关掉了这个方向」，
+  // 回落平台默认又是拿出厂值冒充用户设置，两样都不下发。
+  List<WheelBinding> bindingsOf(ShortcutAction action) =>
+      registry.bindingsFor(action).wheelBindings;
   List<Map<String, Object>> encode(ShortcutAction action) =>
       <Map<String, Object>>[
         for (final WheelBinding b in bindingsOf(action))
@@ -914,17 +906,10 @@ String _webKeyName(LogicalKeyboardKey key) {
 ///
 /// `mods` 是必须**恰好**按下的修饰键集合（popup.js 侧全等比对，Ctrl+Enter 绝不会被
 /// Ctrl+Shift+Enter 误触）。空表 = 未绑/用户清空 → popup.js 关掉该动作的键盘触发（而不是
-/// 回退默认，否则「清空」等于没清）。注册表未装载时回落平台默认，理由同滚轮那条。
-String popupKeyBindingsJson(
-  FushiShortcutRegistry registry,
-  TargetPlatform platform,
-) {
-  final Map<ShortcutAction, ShortcutBindingSet>? fallback = registry.isLoaded
-      ? null
-      : ShortcutDefaults.forPlatform(platform);
-  List<InputBinding> bindingsOf(ShortcutAction action) => fallback == null
-      ? registry.bindingsFor(action).keyboardBindings
-      : (fallback[action]?.keyboardBindings ?? const <InputBinding>[]);
+/// 回退默认，否则「清空」等于没清）。注册表装载前读抛，理由同滚轮那条。
+String popupKeyBindingsJson(FushiShortcutRegistry registry) {
+  List<InputBinding> bindingsOf(ShortcutAction action) =>
+      registry.bindingsFor(action).keyboardBindings;
   List<Map<String, Object>> encode(ShortcutAction action) =>
       <Map<String, Object>>[
         for (final InputBinding b in bindingsOf(action))
@@ -950,17 +935,14 @@ String popupKeyBindingsJson(
 
 /// 「＋」按钮的制卡快捷键提示整句（如 `Create card (Ctrl+Enter)`）。[action] 为 null
 /// 或该动作没有键盘绑定（用户清空 / 移动端）时返回空串，popup.js 据此不提示。取第一条
-/// 键盘绑定；注册表未装载时回落平台默认，与 [popupKeyBindingsJson] 同口径。
+/// 键盘绑定；注册表装载前读抛，与 [popupKeyBindingsJson] 同口径。
 String popupMineShortcutHint(
   FushiShortcutRegistry registry,
   TargetPlatform platform,
   ShortcutAction? action,
 ) {
   if (action == null) return '';
-  final List<InputBinding> keys = registry.isLoaded
-      ? registry.bindingsFor(action).keyboardBindings
-      : (ShortcutDefaults.forPlatform(platform)[action]?.keyboardBindings ??
-            const <InputBinding>[]);
+  final List<InputBinding> keys = registry.bindingsFor(action).keyboardBindings;
   if (keys.isEmpty) return '';
   return t.popup_mine_shortcut_hint(
     shortcut: joinShortcutDisplayParts(
@@ -1119,13 +1101,12 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       _dictionaryFontStyleJsMemo(appModel, fontUrlBuilder: fontUrlBuilder);
   final String wheelBindingsJson = popupEntryWheelBindingsJson(
     appModel.shortcutRegistry,
-    theme.platform,
   );
   // 弹窗键盘绑定只对 **app 外**的裸 WebView2 表面（全局查词窗 / 剪贴板面板）下发真值。
   // in-app 宿主显式收 `null` 关掉 JS 侧判定，键盘由 Flutter 的单一消费者派发。
   // 两边同时启用会让同一次按键跨 WebView/Flutter 边界重复制卡。
   final String popupKeyBindings = options.globalLookup
-      ? popupKeyBindingsJson(appModel.shortcutRegistry, theme.platform)
+      ? popupKeyBindingsJson(appModel.shortcutRegistry)
       : 'null';
   final String mineShortcutHint = popupMineShortcutHint(
     appModel.shortcutRegistry,

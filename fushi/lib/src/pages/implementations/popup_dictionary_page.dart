@@ -216,13 +216,9 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   @override
   ThemeData get mixinTheme => Theme.of(context);
 
-  double get _dictionaryHeadwordScale {
-    try {
-      return appModel.dictionaryFontSize / appModel.defaultDictionaryFontSize;
-    } on Object {
-      return 1.0;
-    }
-  }
+  // 弹窗词典页只在宿主初始化完成（偏好已装载）后出现：直接读用户的字号。
+  double get _dictionaryHeadwordScale =>
+      appModel.dictionaryFontSize / appModel.defaultDictionaryFontSize;
 
   @override
   void initState() {

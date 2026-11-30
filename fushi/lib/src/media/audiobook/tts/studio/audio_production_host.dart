@@ -21,6 +21,7 @@ abstract interface class AudioProductionHost {
   Directory get databaseDirectory;
 
   /// 已装载的偏好仓库（制作台只在初始化完成后的界面里打开；没装载就读抛）。
+  @throwsUntilLoaded
   PreferencesRepository get prefsRepo;
 
   /// 全局有声书会话：重新生成 / 换掉一本书的音轨前要先停掉它。

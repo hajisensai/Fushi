@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
@@ -245,9 +246,7 @@ void main() {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows);
       final Map<String, dynamic> decoded =
-          jsonDecode(
-                popupEntryWheelBindingsJson(registry, TargetPlatform.windows),
-              )
+          jsonDecode(popupEntryWheelBindingsJson(registry))
               as Map<String, dynamic>;
       expect(decoded['next'], <Map<String, Object>>[
         <String, Object>{
@@ -271,50 +270,24 @@ void main() {
           const ShortcutBindingSet(),
         );
       final Map<String, dynamic> decoded =
-          jsonDecode(
-                popupEntryWheelBindingsJson(registry, TargetPlatform.windows),
-              )
+          jsonDecode(popupEntryWheelBindingsJson(registry))
               as Map<String, dynamic>;
       expect(decoded['next'], isEmpty);
       expect(decoded['prev'], isNotEmpty);
     });
 
-    test('注册表尚未装载时回落平台默认，绝不误发空表', () {
-      // 弹窗进程（Android :popup）的精简初始化早于 loadShortcutRegistry；此时每个
-      // action 都读到空绑定，与「用户清空」在数据上同形。若直接下发空表，popup.js
-      // 会认为用户关掉了这个功能 → Alt+滚轮在独立弹窗窗口里静默失效。
-      final Map<String, dynamic> decoded =
-          jsonDecode(
-                popupEntryWheelBindingsJson(
-                  FushiShortcutRegistry(),
-                  TargetPlatform.windows,
-                ),
-              )
-              as Map<String, dynamic>;
-      expect(decoded['next'], isNotEmpty);
-      expect(decoded['prev'], isNotEmpty);
-      expect(FushiShortcutRegistry().isLoaded, isFalse);
+    test('注册表尚未装载 → 抛 PrefsNotLoadedError，既不发空表也不回落平台默认', () {
+      // 空表在 popup.js 那边是「用户关掉了这个方向」，平台默认是拿出厂值冒充用户设置；
+      // 注册表与偏好一起装载（弹窗进程初始化里 loadShortcutRegistry 紧跟偏好装载）。
       expect(
-        (FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows))
-            .isLoaded,
-        isTrue,
-      );
-    });
-
-    test('弹窗进程的初始化会加载用户的快捷键绑定（否则改键在该进程不生效）', () {
-      final String appModel = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
-      final int popupInit = appModel.indexOf('initialiseForDictionaryPopup');
-      expect(popupInit, greaterThan(0));
-      final String popupInitBody = appModel.substring(
-        popupInit,
-        appModel.indexOf('Future<void> refreshPrefCache(', popupInit),
+        () => popupEntryWheelBindingsJson(FushiShortcutRegistry()),
+        throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        popupInitBody.contains('loadShortcutRegistry'),
-        isTrue,
-        reason: '弹窗进程没加载快捷键快照：注入给 popup.js 的只会是默认绑定',
+        popupEntryWheelBindingsJson(
+          FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows),
+        ),
+        isNotEmpty,
       );
     });
 

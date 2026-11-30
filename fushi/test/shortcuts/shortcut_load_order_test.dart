@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
@@ -103,14 +104,23 @@ void main() {
     MediaSource.setDatabase(cold);
 
     final FushiShortcutRegistry registry = FushiShortcutRegistry();
-    await expectLater(
-      loadShortcutRegistry(registry, source, TargetPlatform.windows),
-      throwsStateError,
+    expect(
+      () => loadShortcutRegistry(
+        registry,
+        appPrefsCore(cold),
+        TargetPlatform.windows,
+      ),
+      throwsA(isA<PrefsNotLoadedError>()),
+    );
+    // 没装成：注册表照样是「没装载」，读就抛，不拿空表 / 默认冒充用户绑定。
+    expect(
+      () => registry.bindingsFor(ShortcutAction.videoTogglePlayPause),
+      throwsA(isA<PrefsNotLoadedError>()),
     );
 
     // 装载之后照常读到存下的自定义键。
     await MediaSource.reloadSharedPreferences();
-    await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+    loadShortcutRegistry(registry, appPrefsCore(cold), TargetPlatform.windows);
     expect(
       registry.resolveKeyboard(
         LogicalKeyboardKey.keyG,
@@ -126,7 +136,7 @@ void main() {
     await db.setPref('src:${source.uniqueKey}:$_prefKey', customJson);
 
     final FushiShortcutRegistry registry = FushiShortcutRegistry();
-    await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+    loadShortcutRegistry(registry, appPrefsCore(db), TargetPlatform.windows);
 
     expect(
       registry.resolveKeyboard(
@@ -148,7 +158,7 @@ void main() {
       await MediaSource.reloadSharedPreferences();
 
       final FushiShortcutRegistry registry = FushiShortcutRegistry();
-      await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+      loadShortcutRegistry(registry, appPrefsCore(db), TargetPlatform.windows);
 
       // The custom KeyG binding for toggle-play-pause is now active.
       expect(

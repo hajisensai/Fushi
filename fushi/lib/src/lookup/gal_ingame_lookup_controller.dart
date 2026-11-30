@@ -1068,13 +1068,9 @@ class GalIngameLookupController {
     }
     final AppModel? model = _appModel;
     if (model == null) return false;
-    // best-effort：App 尚未初始化完时 prefsRepo 是 late 字段，读它会抛
-    // 读不到就按默认「关」处理——绝不因为读偏好失败把 galgame 会话本身带崩。
-    try {
-      return model.galIngameLookupEnabled;
-    } catch (_) {
-      return PreferencesRepository.galIngameLookupEnabledDefault;
-    }
+    // galgame 会话只在 AppModel 初始化完成后由界面发起，偏好已装载：直接读用户设置，
+    // 不靠异常问「装载了没有」再给默认（BUG-207 一类）。
+    return model.galIngameLookupEnabled;
   }
 
   Future<void> _syncEnabled() async {

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -83,7 +84,7 @@ void main() {
     expect(scope.active, isNull);
     await MediaSource.reloadSharedPreferences();
     final FushiShortcutRegistry registry = FushiShortcutRegistry();
-    await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+    loadShortcutRegistry(registry, appPrefsCore(db), TargetPlatform.windows);
     return registry;
   }
 
@@ -202,7 +203,7 @@ void main() {
     await openBoundWork();
     expect(scope.active?.prefs.containsKey(shortcutDbKey), isFalse);
     final FushiShortcutRegistry registry = FushiShortcutRegistry();
-    await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+    loadShortcutRegistry(registry, appPrefsCore(db), TargetPlatform.windows);
     expect(
       resolveG(registry),
       ShortcutAction.videoTogglePlayPause,

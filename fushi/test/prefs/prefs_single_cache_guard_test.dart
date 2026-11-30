@@ -243,8 +243,8 @@ void main() {
       final AppModel app = AppModel(testPlatformServices());
       // 没装载：读直接抛（不是默认值），也没有「装载了没有」可问。
       expect(() => app.prefsRepo, throwsA(isA<PrefsNotLoadedError>()));
-      // 跨库转发（lint 看不到别的库里转读了带标记访问器的公开成员）：抛的仍是专用类型，
-      // 没有哪一层把它转成「无设置」/ 默认值。
+      // 跨库转发（lint 按调用图派生、认得出对它的 try/catch；这里守运行期）：抛的仍是专用
+      // 类型，没有哪一层把它转成「无设置」/ 默认值。
       expect(
         () => ReaderFushiSource.resolveEffectiveReaderSettings(app),
         throwsA(isA<PrefsNotLoadedError>()),
@@ -292,9 +292,34 @@ void main() {
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(() => app.prefsRepo, throwsA(isA<PrefsNotLoadedError>()));
+      // 偏好派生的快捷键注册表同样：装载前读就抛（不给空表、不回落平台默认）。
+      expect(
+        () => app.shortcutRegistry.bindingsFor(ShortcutAction.globalBack),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      await db.setPref(
+        kShortcutBindingsPrefKey,
+        PrefCodec.encode(
+          jsonEncode(<String, dynamic>{
+            ShortcutAction.globalBack.key: <String, dynamic>{
+              'keyboard': <String>['KeyG'],
+              'gamepad': <String>[],
+              'mouse': <String>[],
+            },
+          }),
+        ),
+      );
       await cold.loadFromDb();
       app.wirePreferencesForTesting(cold);
       expect(identical(app.prefsRepo.core, cold.core), isTrue);
+      // 交出已装载的偏好时注册表随之装好，读的是库里的快照（不是默认）。
+      expect(
+        app.shortcutRegistry
+            .bindingsFor(ShortcutAction.globalBack)
+            .keyboardBindings
+            .map((InputBinding b) => b.key),
+        <LogicalKeyboardKey>[LogicalKeyboardKey.keyG],
+      );
       expect(app.mineNoticeFilter(MineToastStatus.added), isTrue);
       expect(app.statDayResetHour, 0);
     });
@@ -319,11 +344,7 @@ void main() {
           (replays[mirror] ??= <PrefsSnapshotCause?>[]).add(cause);
           switch (mirror) {
             case AppPrefMirror.shortcutsRegistry:
-              await loadShortcutRegistry(
-                registry,
-                source,
-                TargetPlatform.windows,
-              );
+              loadShortcutRegistry(registry, repo.core, TargetPlatform.windows);
             case AppPrefMirror.navRailExpanded:
               navRail.value = repo.navRailExpanded;
             default:

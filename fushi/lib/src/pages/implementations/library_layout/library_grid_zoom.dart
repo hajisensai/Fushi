@@ -428,7 +428,7 @@ class LibraryGridZoomSlider extends StatelessWidget {
 /// [ShortcutBindingScope]）时读用户绑定，否则（组件测试、启动早期）回落平台默认。
 List<InputBinding> _bindings(BuildContext context, ShortcutAction action) {
   final FushiShortcutRegistry? registry = ShortcutBindingScope.maybeOf(context);
-  if (registry != null && registry.isLoaded) {
+  if (registry != null) {
     return registry.bindingsFor(action).keyboardBindings;
   }
   return ShortcutDefaults.forPlatform(

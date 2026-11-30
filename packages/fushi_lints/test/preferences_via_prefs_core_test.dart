@@ -560,37 +560,215 @@ bool f(AppModel app) {
             t.lintAt(src, 'flagPref;', length: 8),
           ]);
         },
-    'unmarkedThrower_reported': (PreferencesViaPrefsCoreTest t) async {
-      // 不变式：直接抛 PrefsNotLoadedError（或它的子类型）的成员带 @throwsUntilLoaded。
-      // 经私有成员 / 局部函数抛出的算在带出它的那个成员上；接住了的不算；抛别的类型的
-      // 不算。私有的直接抛出者同时也是「没就绪就抛」的访问器：try 里调它并接住同样计
-      // ready-check。
-      const String src = '''
-import 'package:fushi_core/src/prefs/load_state.dart';
+    'readyCheck_catchForwarder_crossLibrary_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 复审变异 MUT_forwarder：别的库里不带标记、转读带标记访问器的公开成员（AppModel
+          // 上 `bool get x => prefsRepo.x` 一类），调用方 try/catch 它同样是靠异常问。
+          // 「没就绪就抛」按调用图跨库派生，不要求转发者带标记。自拟同类：经局部变量 /
+          // `this.` / 局部函数转读、两层转发（类型化 getter 读 `_core.get`）、setter 写、
+          // 继承来的成员、静态方法、前缀导入的顶层函数、构造函数体、`await` 的 async、
+          // 隔一个库的二次转发。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          t.writePackageFile('lib/src/models/forwarders.dart', _forwarders);
+          t.writePackageFile('lib/src/models/chain.dart', _chain);
+          const String src = '''
+import 'package:test/src/models/app_model.dart';
+import 'package:test/src/models/chain.dart';
+import 'package:test/src/models/forwarders.dart';
+import 'package:test/src/models/forwarders.dart' as f;
 
-final class Sub extends PrefsNotLoadedError {
-  Sub() : super('s');
+bool a(Model x) {
+  try {
+    return x.gapless;
+  } catch (_) {
+    return true;
+  }
 }
+
+bool b(Model x) {
+  try {
+    return x.viaLocal;
+  } catch (_) {
+    return true;
+  }
+}
+
+bool c(Model x) {
+  try {
+    return x.viaThis;
+  } on Object {
+    return true;
+  }
+}
+
+int d(Model x) {
+  try {
+    return x.repoSize;
+  } catch (_) {
+    return 0;
+  }
+}
+
+void e(Model x) {
+  try {
+    x.repoSize = 1;
+  } catch (_) {}
+}
+
+bool g(Model x) {
+  try {
+    return x.viaLocalFn;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool h(Sub x) {
+  try {
+    return x.inherited;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool j(AppModel app) {
+  try {
+    return Model.read(app);
+  } catch (_) {
+    return false;
+  }
+}
+
+bool k(AppModel app) {
+  try {
+    return f.topForward(app);
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<bool> l(Model x) async {
+  try {
+    return await x.load();
+  } catch (_) {
+    return false;
+  }
+}
+
+Object n(AppModel app) {
+  try {
+    return Ctor(app);
+  } catch (_) {
+    return 0;
+  }
+}
+
+bool o(Model x) {
+  try {
+    return viaChain(x);
+  } catch (_) {
+    return false;
+  }
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'gapless;', length: 7),
+            t.lintAt(src, 'viaLocal;', length: 8),
+            t.lintAt(src, 'viaThis;', length: 7),
+            t.lintAt(src, 'repoSize;', length: 8),
+            t.lintAt(src, 'repoSize = 1', length: 8),
+            t.lintAt(src, 'viaLocalFn;', length: 10),
+            t.lintAt(src, 'inherited;', length: 9),
+            t.lintAt(src, 'read(app)', length: 4),
+            t.lintAt(src, 'topForward(app)', length: 10),
+            t.lintAt(src, 'load()', length: 4),
+            t.lintAt(src, 'Ctor(app)', length: 4),
+            t.lintAt(src, 'viaChain(x)', length: 8),
+          ]);
+        },
+    'readyCheck_catchForwarder_boundaries_clean':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 反例：转发者自己接住了（不再带出）、async 没 `await`（失败进 Future、不在这里
+          // 抛）、生成器（调用时不跑体）、catch 的是无关类型、方法 tear-off、读别的
+          // 不抛的成员。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          t.writePackageFile('lib/src/models/forwarders.dart', _forwarders);
+          const String src = '''
+import 'package:test/src/models/forwarders.dart';
+
+bool a(Model x) {
+  try {
+    return x.safe;
+  } catch (_) {
+    return true;
+  }
+}
+
+Object b(Model x) {
+  try {
+    return x.load();
+  } catch (_) {
+    return 0;
+  }
+}
+
+Object c(Model x) {
+  try {
+    return x.gen();
+  } catch (_) {
+    return 0;
+  }
+}
+
+bool d(Model x) {
+  try {
+    return x.gapless;
+  } on FormatException {
+    return false;
+  }
+}
+
+Object e(Model x) {
+  try {
+    return x.load;
+  } catch (_) {
+    return 0;
+  }
+}
+
+Object g(Model x) {
+  try {
+    return x.plain;
+  } catch (_) {
+    return 0;
+  }
+}
+''';
+          await t.assertNoDiagnostics(src);
+        },
+    'readyCheck_catchForwarder_sameLibrary_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 复审变异 MUT_forwarder 的第二条：同一个文件里的公开转发；连同旧 unmarked-thrower
+          // 用例里的形态（直接抛的公开 getter、先 `_require()` 再返回、局部函数抛）——
+          // 它们不再要求带标记，调用方 try/catch 它们照样计；自己接住了的、抛别的类型的
+          // 不计。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String src = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+import 'package:test/src/models/app_model.dart';
+
+bool pub(AppModel a) => a.flagPref;
 
 class C {
   Object? _v;
 
   Object get a => _v ?? (throw PrefsNotLoadedError('x'));
 
-  @throwsUntilLoaded
-  Object get b => _v ?? (throw PrefsNotLoadedError('x'));
-
   void _require() {
     if (_v == null) throw PrefsNotLoadedError('x');
   }
 
   Object get c {
-    _require();
-    return _v!;
-  }
-
-  @throwsUntilLoaded
-  Object get d {
     _require();
     return _v!;
   }
@@ -613,16 +791,135 @@ class C {
   }
 }
 
-Object h() => throw Sub();
+bool x1(AppModel app) {
+  try {
+    return pub(app);
+  } on StateError {
+    return true;
+  }
+}
+
+Object x2(C o) {
+  try {
+    return <Object>[o.a, o.c, o.g()];
+  } catch (_) {
+    return 0;
+  }
+}
+
+Object x3(C o) {
+  try {
+    return <Object>[o.e, o.f];
+  } catch (_) {
+    return 0;
+  }
+}
 ''';
-      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
-        t.lintAt(src, "throw PrefsNotLoadedError('x')", occurrence: 0),
-        t.lintAt(src, '_require();', occurrence: 0, length: 8),
-        t.lintAt(src, '_require();', occurrence: 2, length: 8),
-        t.lintAt(src, 'check();', length: 5),
-        t.lintAt(src, 'throw Sub()'),
-      ]);
-    },
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'pub(app)', length: 3),
+            t.lint(src.indexOf('o.a,') + 2, 1),
+            t.lint(src.indexOf('o.c,') + 2, 1),
+            t.lint(src.indexOf('o.g()') + 2, 1),
+          ]);
+        },
+    'unmarkedThrower_blindSpots_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 不变式：派生看不见执行的地方，标记必须在。虚分派——「没就绪就抛」的成员覆盖了
+          // 派生范围内不带标记、自己也派生不出的成员（抽象接口 getter、给默认的基类实现），
+          // 计在覆盖方；被覆盖的带了标记就不计，经它的静态访问也就认得出来。延后执行——
+          // 顶层 / 静态变量初始化式里的闭包派生出「没就绪就抛」（provider 的创建函数）。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          t.writePackageFile('lib/src/host.dart', _host);
+          const String src = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+import 'package:test/src/host.dart';
+import 'package:test/src/models/app_model.dart';
+
+Object make(Object Function(Object) f) => f;
+
+class Impl implements Host {
+  Object? _p;
+  Object get prefsRepo => _p ?? (throw PrefsNotLoadedError('x'));
+  bool get other => true;
+}
+
+class Impl2 implements MarkedHost {
+  Object get prefsRepo => throw PrefsNotLoadedError('x');
+}
+
+class Derived extends Base {
+  Derived(this.app);
+  final AppModel app;
+  bool get flag => app.flagPref;
+}
+
+final Object provider = make((Object ref) => throw PrefsNotLoadedError('p'));
+
+@throwsUntilLoaded
+final Object marked = make((Object ref) => throw PrefsNotLoadedError('p'));
+
+final Object safeProvider = make((Object ref) => 1);
+
+class P {
+  static final Object sp = make((Object r) => (r as AppModel).flagPref);
+}
+
+bool viaHost(Host h) {
+  try {
+    return h.prefsRepo == 1;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool viaMarked(MarkedHost h) {
+  try {
+    return h.prefsRepo == 1;
+  } catch (_) {
+    return false;
+  }
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              "Object get prefsRepo => _p ?? (throw PrefsNotLoadedError('x'));",
+            ),
+            t.lintAt(src, 'bool get flag => app.flagPref;'),
+            t.lintAt(
+              src,
+              "provider = make((Object ref) => throw PrefsNotLoadedError('p'))",
+            ),
+            t.lintAt(src, 'sp = make((Object r) => (r as AppModel).flagPref)'),
+            t.lintAt(src, 'prefsRepo == 1;', occurrence: 1, length: 9),
+          ]);
+        },
+    'readyCheck_multiPartLibrary_privateFlowsAcrossParts':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 多文件库里的私有成员同样传播（规则拿得到库的全部编译单元）：part 里的私有
+          // getter 读装载状态，计在主文件读它的地方，part 里那次读取不算。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String mainSrc = '''
+import 'package:test/src/models/app_model.dart';
+
+part 'lib_part.dart';
+
+bool f(AppModel a) => _ready(a) ? true : false;
+''';
+          final String main = t.writePackageFile(
+            'lib/src/lib_main.dart',
+            mainSrc,
+          );
+          final String part = t.writePackageFile('lib/src/lib_part.dart', '''
+part of 'lib_main.dart';
+
+bool _ready(AppModel a) => a.isInitialised;
+''');
+          await t.assertDiagnosticsInFile(main, <ExpectedDiagnostic>[
+            t.lintAt(mainSrc, '_ready(a)', length: 6),
+          ]);
+          await t.assertNoDiagnosticsInFile(part);
+        },
     'readyCheck_missingProviderScope_reported':
         (PreferencesViaPrefsCoreTest t) async {
           // 宿主缺席也是装载状态：取不到容器就退回默认值（media_discovery_page /
@@ -844,6 +1141,91 @@ class AppModel {
   Object get prefsRepo => _prefs ?? (throw PrefsNotLoadedError('x'));
   @throwsUntilLoaded
   bool get flagPref => (_prefs ?? (throw PrefsNotLoadedError('x'))) == 1;
+}
+''';
+
+/// 别的库里不带标记的转发者（`AppModel` 上的 `=> prefsRepo.x`、类型化仓库 getter 一类）。
+const String _forwarders = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+import 'package:fushi_core/src/prefs/prefs_core.dart';
+import 'package:test/src/models/app_model.dart' as m;
+
+class Repo {
+  Repo(this._core);
+  final PrefsCore _core;
+  int get size => _core.get('size');
+  set size(int v) => _core.get('w');
+}
+
+class Model {
+  Model(this.app, this.repo);
+  final m.AppModel app;
+  final Repo repo;
+  int get plain => 1;
+  bool get gapless => app.flagPref;
+  bool get viaLocal {
+    final m.AppModel a = app;
+    return a.flagPref;
+  }
+  bool get viaThis => this.app.prefsRepo == 1;
+  int get repoSize => repo.size;
+  set repoSize(int v) => repo.size = v;
+  bool get viaLocalFn {
+    bool read() => app.flagPref;
+    return read();
+  }
+  bool get safe {
+    try {
+      return app.flagPref;
+    } on StateError {
+      return false;
+    }
+  }
+  Future<bool> load() async => app.flagPref;
+  Iterable<bool> gen() sync* {
+    yield app.flagPref;
+  }
+  static bool read(m.AppModel a) => a.flagPref;
+}
+
+class Sub extends Model {
+  Sub(super.app, super.repo);
+  bool get inherited => gapless;
+}
+
+class Ctor {
+  Ctor(m.AppModel app) : v = 1 {
+    app.flagPref;
+  }
+  final int v;
+}
+
+bool topForward(m.AppModel a) => a.flagPref;
+''';
+
+/// 隔一个库的二次转发。
+const String _chain = '''
+import 'package:test/src/models/forwarders.dart';
+
+bool viaChain(Model m) => m.gapless;
+''';
+
+/// 接口与基类（派生范围内：导入了标记声明库）。
+const String _host = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+
+abstract class Host {
+  Object get prefsRepo;
+  bool get other;
+}
+
+abstract class MarkedHost {
+  @throwsUntilLoaded
+  Object get prefsRepo;
+}
+
+class Base {
+  bool get flag => false;
 }
 ''';
 

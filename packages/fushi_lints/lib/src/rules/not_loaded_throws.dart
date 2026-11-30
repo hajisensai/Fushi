@@ -1,0 +1,1248 @@
+import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/session.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/scope.dart';
+import 'package:analyzer/dart/element/type.dart';
+import 'package:analyzer/dart/element/type_system.dart';
+
+/// 装载状态标记 `LoadState`、`ThrowsUntilLoaded` 与失败类型 `PrefsNotLoadedError` 的
+/// 声明库。
+final Uri loadStateLibrary = Uri.parse(
+  'package:fushi_core/src/prefs/load_state.dart',
+);
+
+/// [element] 上类名为 [marker] 的 fushi_core 标记注解的类型（注解常量的静态类型按类名与
+/// 声明库认）；没有 = null。显式 getter 的标记在 getter 上，字段的标记在字段上：两边都看。
+InterfaceType? markerOn(Element? element, String marker) {
+  final Element? base = element?.baseElement;
+  final List<Element?> candidates = <Element?>[
+    base,
+    if (base is PropertyAccessorElement) base.variable,
+    if (base is PropertyInducingElement) base.getter,
+  ];
+  for (final Element? e in candidates) {
+    if (e == null) continue;
+    for (final ElementAnnotation a in e.metadata.annotations) {
+      final DartType? type = a.computeConstantValue()?.type;
+      if (type is InterfaceType &&
+          type.element.name == marker &&
+          type.element.library.uri == loadStateLibrary) {
+        return type;
+      }
+    }
+  }
+  return null;
+}
+
+/// [element] 带不带 `@loadState`（fushi_core 的 `LoadState`）。
+bool hasLoadState(Element? element) => markerOn(element, 'LoadState') != null;
+
+/// [element] 带不带 `@throwsUntilLoaded`（fushi_core 的 `ThrowsUntilLoaded`）。
+bool hasThrowsMarker(Element? element) =>
+    markerOn(element, 'ThrowsUntilLoaded') != null;
+
+/// [type] 是不是 fushi_core 的 `PrefsNotLoadedError`（或它的子类型）。
+bool isPrefsNotLoaded(DartType? type) {
+  if (type is! InterfaceType) return false;
+  bool named(InterfaceType t) =>
+      t.element.name == 'PrefsNotLoadedError' &&
+      t.element.library.uri == loadStateLibrary;
+  return named(type) || type.allSupertypes.any(named);
+}
+
+/// riverpod 的库（`ProviderScope` 系列只认从这里解析到的）。
+bool isRiverpodLibrary(Uri uri) =>
+    uri.isScheme('package') &&
+    uri.pathSegments.isNotEmpty &&
+    const <String>{
+      'riverpod',
+      'flutter_riverpod',
+      'hooks_riverpod',
+    }.contains(uri.pathSegments.first);
+
+/// riverpod 的 `ProviderScope.containerOf`（外部访问器，改不了源码；取不到宿主抛
+/// `StateError`）。
+bool isContainerOf(Element? element) {
+  final Element? e = element?.baseElement;
+  if (e is! MethodElement || !e.isStatic) return false;
+  final Element? owner = e.enclosingElement;
+  return e.name == 'containerOf' &&
+      owner is InterfaceElement &&
+      owner.name == 'ProviderScope' &&
+      isRiverpodLibrary(e.library.uri);
+}
+
+/// 两种「没就绪就抛」的失败：偏好没装载（`PrefsNotLoadedError`）与取不到 riverpod 宿主
+/// （`ProviderScope.containerOf` 的 `StateError`）。各自一套派生：`catch` 接不接得住只看
+/// 失败类型，与派生结果无关，所以派生图的边是确定的。
+enum NotLoadedFailure { prefs, container }
+
+/// 函数体里的一处访问或抛出（见 [NotLoadedThrows]）。
+final class ThrowSite {
+  const ThrowSite(this.node, this.target, {this.direct});
+
+  /// 报告与「往外走找 try」的起点。
+  final AstNode node;
+
+  /// 被访问的可执行体：[Element]（库成员 / 局部函数元素）或局部函数的声明节点
+  /// （只在未解析的 AST 里出现）；直接抛出时为 null。
+  final Object? target;
+
+  /// 直接抛出的失败种类（`throw PrefsNotLoadedError(…)`）；访问时为 null。
+  final NotLoadedFailure? direct;
+}
+
+/// 「没就绪就抛」的派生，按调用图闭合、跨库（见规则文档 ready-check / unmarked-thrower）。
+///
+/// 一个可执行体（getter / setter / 方法 / 顶层或局部函数 / 构造函数）是「没就绪就抛」的，
+/// 当且仅当它自己的体里（闭包体不算——闭包不在这里执行）有一处**没被自己接住**的：
+/// * `throw` 一个静态类型是 `PrefsNotLoadedError`（或子类型）的值；
+/// * 访问带 `@throwsUntilLoaded` 的元素（派生看不见的地方：抽象成员、延后执行的
+///   provider 变量）、或外部登记的 `ProviderScope.containerOf`；
+/// * 访问另一个「没就绪就抛」的可执行体（读 getter、调方法 / 函数 / 构造函数、写
+///   setter；`async` / 生成器体只在 `await` 它时才在这里抛，方法 tear-off 不执行）。
+///
+/// 「接住」按类型系统判（`catch` 没有 `on`，或失败类型是 `on` 类型的子类型）。
+///
+/// 体的来源：正在分析的库用已解析的 AST（元素来自分析器）；别的库用分析会话同步给出的
+/// 解析树（`AnalysisSession.getParsedLibraryByElement`），名字按那个库的元素模型解析——
+/// 词法作用域里的局部 / 形参，外层类的成员（含继承），库作用域（含导入前缀），成员访问按
+/// 接收者的静态类型在元素模型里查（`InterfaceType.lookUpGetter` 等）。分析器插件只拿得到
+/// 当前库的已解析 AST（`RuleContext.allUnits`），别的库只有元素模型（摘要里没有函数体），
+/// 所以跨库只能这样取体。查不到元素的名字不当访问（漏报方向）。
+///
+/// 只往「能碰到这两种失败」的库里派生：导入闭包里有标记声明库或 riverpod 的库（SDK、
+/// Flutter 框架这类库的导入闭包里没有它们，体里不可能有这些访问，不展开）；riverpod
+/// 自己的库也不展开（外部实例按元素认）。
+///
+/// 环（互相调用）按强连通分量求：分量里任一成员抛，整个分量都抛（边只取没被接住的访问）。
+final class NotLoadedThrows {
+  NotLoadedThrows._(this.library, this.typeSystem, this._session);
+
+  /// [library] 的已解析编译单元 [units]（库的全部 part）。
+  factory NotLoadedThrows.of(
+    LibraryElement library,
+    TypeSystem typeSystem,
+    Iterable<CompilationUnit> units,
+  ) {
+    final _SessionCache session = _SessionCache.of(library, typeSystem);
+    session.findPrefsType(library);
+    final NotLoadedThrows flow = NotLoadedThrows._(
+      library,
+      typeSystem,
+      session,
+    );
+    final _ResolvedBodies bodies = _ResolvedBodies();
+    for (final CompilationUnit unit in units) {
+      unit.accept(bodies);
+    }
+    flow._resolved = _World(
+      _ResolvedLanguage(flow, bodies.map),
+      session,
+      parsed: session.parsedWorld,
+    );
+    return flow;
+  }
+
+  final LibraryElement library;
+  final TypeSystem typeSystem;
+  final _SessionCache _session;
+  late final _World _resolved;
+
+  /// 失败种类对应的静态类型（`catch` 接不接得住按它判）。
+  DartType failureType(NotLoadedFailure failure) =>
+      _session.failureType(failure);
+
+  /// 已解析 AST 里 [root]（函数体或 `try` 体）下的访问 / 抛出点（闭包与局部函数声明的
+  /// 体除外）。
+  List<ThrowSite> sitesOf(AstNode root) =>
+      _resolved.language.sitesOf(root, null);
+
+  /// [site]（已解析 AST）这次访问会不会在它所在的位置抛 [failure]：被访问的是带标记的
+  /// 元素 / 外部实例 / 派生出来的可执行体，且 `async` / 生成器体被 `await` 了。
+  bool throwsAt(ThrowSite site, NotLoadedFailure failure) =>
+      _resolved.throwsAt(site, failure, null);
+
+  /// [element]（正在分析的库里有体的可执行体）是不是「没就绪就抛」的。
+  bool derives(Element element, NotLoadedFailure failure) =>
+      _resolved.derives(element.baseElement, failure);
+
+  /// 别的库里的 [element] 是不是「没就绪就抛」的（不看标记，只看体）。
+  bool derivesAnywhere(Element element, NotLoadedFailure failure) {
+    final Element base = element.baseElement;
+    if (base.library == library) return derives(base, failure);
+    return _session.parsedWorld.derives(base, failure);
+  }
+
+  /// 从 [site] 往外走：碰到接得住 [failure] 的 `try`（[site] 在它的 `try` 体里）就返回
+  /// 那个 `try`；先碰到函数体就返回函数体（失败带出了这个函数）。
+  AstNode escape(AstNode site, NotLoadedFailure failure) =>
+      _resolved.escape(site, failure, null);
+
+  /// [library] 在不在派生范围里（见类文档）。
+  bool inDomain(LibraryElement library) => _session.inDomain(library);
+
+  /// 已解析的 [body]（闭包体也行）自己有没有一处没被接住、会抛 [failure] 的访问 / 抛出。
+  bool bodyThrows(FunctionBody body, NotLoadedFailure failure) {
+    for (final ThrowSite site in sitesOf(body)) {
+      if (throwsAt(site, failure) &&
+          identical(escape(site.node, failure), body)) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+/// 一个分析会话里共享的东西：跨库的解析树、跨库派生的结果、派生范围。会话在任何文件
+/// 变化后作废、换新，所以按会话缓存是可靠的。
+final class _SessionCache {
+  _SessionCache._(this.session, this.typeSystem, this._prefs, this._state);
+
+  static final Expando<_SessionCache> _bySession = Expando<_SessionCache>();
+
+  static _SessionCache of(LibraryElement library, TypeSystem typeSystem) {
+    final AnalysisSession session = library.session;
+    final _SessionCache? hit = _bySession[session];
+    if (hit != null) return hit;
+    final InterfaceType object = library.typeProvider.objectType;
+    // 找不到 StateError（精简的 SDK）时按 Object 算：只有 catch-all / on Object 接得住。
+    final DartType state =
+        object.element.library.getClass('StateError')?.thisType ?? object;
+    final _SessionCache cache = _SessionCache._(
+      session,
+      typeSystem,
+      null,
+      state,
+    );
+    _bySession[session] = cache;
+    return cache;
+  }
+
+  final AnalysisSession session;
+  final TypeSystem typeSystem;
+  DartType? _prefs;
+  final DartType _state;
+
+  late final _World parsedWorld = _World(_ParsedLanguage(this), this);
+
+  final Map<LibraryElement, ParsedLibraryResult?> _parsed =
+      <LibraryElement, ParsedLibraryResult?>{};
+  final Map<LibraryElement, bool> _domain = <LibraryElement, bool>{};
+
+  DartType failureType(NotLoadedFailure failure) => switch (failure) {
+    NotLoadedFailure.prefs => _prefs ?? _state,
+    NotLoadedFailure.container => _state,
+  };
+
+  /// 见到标记声明库里的 `PrefsNotLoadedError` 时记下它的类型。
+  void notePrefsType(LibraryElement markerLibrary) {
+    _prefs ??= markerLibrary.getClass('PrefsNotLoadedError')?.thisType;
+  }
+
+  /// 从 [library] 的导入闭包里找标记声明库，记下 `PrefsNotLoadedError` 的类型（找不到
+  /// = 这个库碰不到偏好失败，按 `StateError` 判也无妨）。
+  void findPrefsType(LibraryElement library) {
+    if (_prefs != null) return;
+    final Set<LibraryElement> seen = <LibraryElement>{library};
+    final List<LibraryElement> queue = <LibraryElement>[library];
+    while (queue.isNotEmpty) {
+      final LibraryElement l = queue.removeLast();
+      if (l.uri == loadStateLibrary) {
+        notePrefsType(l);
+        return;
+      }
+      if (_domain[l] == false) continue;
+      for (final LibraryFragment f in l.fragments) {
+        for (final LibraryElement i in f.importedLibraries) {
+          if (seen.add(i)) queue.add(i);
+        }
+      }
+      for (final LibraryElement e in l.exportedLibraries) {
+        if (seen.add(e)) queue.add(e);
+      }
+    }
+  }
+
+  ParsedLibraryResult? parsedLibrary(LibraryElement library) {
+    if (_parsed.containsKey(library)) return _parsed[library];
+    final SomeParsedLibraryResult result = session.getParsedLibraryByElement(
+      library,
+    );
+    final ParsedLibraryResult? parsed = result is ParsedLibraryResult
+        ? result
+        : null;
+    _parsed[library] = parsed;
+    return parsed;
+  }
+
+  bool inDomain(LibraryElement library) {
+    final bool? hit = _domain[library];
+    if (hit != null) return hit;
+    if (isRiverpodLibrary(library.uri)) return _domain[library] = false;
+    // 导入闭包里有没有标记声明库 / riverpod：广搜；没找到时闭包里的每个库也都没有。
+    final Set<LibraryElement> seen = <LibraryElement>{library};
+    final List<LibraryElement> queue = <LibraryElement>[library];
+    while (queue.isNotEmpty) {
+      final LibraryElement l = queue.removeLast();
+      if (l.uri == loadStateLibrary || isRiverpodLibrary(l.uri)) {
+        return _domain[library] = true;
+      }
+      if (_domain[l] == true) return _domain[library] = true;
+      if (_domain[l] == false) continue;
+      for (final LibraryFragment f in l.fragments) {
+        for (final LibraryElement i in <LibraryElement>[
+          ...f.importedLibraries,
+        ]) {
+          if (seen.add(i)) queue.add(i);
+        }
+      }
+      for (final LibraryElement e in l.exportedLibraries) {
+        if (seen.add(e)) queue.add(e);
+      }
+    }
+    for (final LibraryElement l in seen) {
+      if (!isRiverpodLibrary(l.uri)) _domain[l] = false;
+    }
+    return false;
+  }
+}
+
+/// 一套「体 + 名字解析」上的派生（已解析的当前库，或解析树的跨库世界）。
+final class _World {
+  _World(this.language, this.cache, {_World? parsed}) : _parsed = parsed;
+
+  final _Language language;
+  final _SessionCache cache;
+
+  /// 当前库的世界里，别的库的元素交给解析树世界（它从不回调当前库的世界，所以两个
+  /// 世界之间没有环）。
+  final _World? _parsed;
+
+  final Map<NotLoadedFailure, _Solver> _solvers = <NotLoadedFailure, _Solver>{};
+
+  _Solver _solver(NotLoadedFailure failure) =>
+      _solvers[failure] ??= _Solver(this, failure);
+
+  bool derives(Object key, NotLoadedFailure failure) {
+    final _World? parsed = _parsed;
+    if (parsed != null && key is Element && !language.owns(key)) {
+      return parsed.derives(key, failure);
+    }
+    return _solver(failure).solve(key);
+  }
+
+  /// [site] 处访问的东西（不看派生）本身就是 [failure] 的来源：带标记 / 外部实例 / 直接抛。
+  bool isSource(ThrowSite site, NotLoadedFailure failure) {
+    if (site.direct != null) return site.direct == failure;
+    final Object? target = site.target;
+    if (target is! Element) return false;
+    return switch (failure) {
+      NotLoadedFailure.prefs => _marked(target),
+      NotLoadedFailure.container => isContainerOf(target),
+    };
+  }
+
+  bool _marked(Element target) {
+    final InterfaceType? marker = markerOn(target, 'ThrowsUntilLoaded');
+    if (marker == null) return false;
+    cache.notePrefsType(marker.element.library);
+    return true;
+  }
+
+  /// [site] 的访问在它的位置会不会抛 [failure]（来源，或派生出来的可执行体）。
+  bool throwsAt(ThrowSite site, NotLoadedFailure failure, Object? ctx) {
+    if (!language.surfaces(site, ctx)) return false;
+    if (isSource(site, failure)) return true;
+    final Object? target = site.target;
+    if (target == null || !language.hasBody(target)) return false;
+    return derives(target is Element ? target.baseElement : target, failure);
+  }
+
+  AstNode escape(AstNode site, NotLoadedFailure failure, Object? ctx) {
+    final DartType type = cache.failureType(failure);
+    AstNode child = site;
+    for (AstNode? p = site.parent; p != null; p = p.parent) {
+      if (p is FunctionBody) return p;
+      if (p is TryStatement &&
+          identical(p.body, child) &&
+          p.catchClauses.any((CatchClause c) => _catches(c, type, ctx))) {
+        return p;
+      }
+      child = p;
+    }
+    return child;
+  }
+
+  bool _catches(CatchClause clause, DartType failure, Object? ctx) {
+    if (clause.exceptionType == null) return true;
+    final DartType? type = language.catchType(clause, ctx);
+    // 接哪种类型查不出来：当接不住（失败照样带出去）。
+    if (type == null) return false;
+    return cache.typeSystem.isSubtypeOf(failure, type);
+  }
+}
+
+/// 一个世界里按强连通分量求「没就绪就抛」（Tarjan）：边 = 体里没被接住的访问。
+final class _Solver {
+  _Solver(this.world, this.failure);
+
+  final _World world;
+  final NotLoadedFailure failure;
+
+  final Map<Object, bool> _done = <Object, bool>{};
+  final Map<Object, int> _index = <Object, int>{};
+  final Map<Object, int> _low = <Object, int>{};
+  final Map<Object, bool> _partial = <Object, bool>{};
+  final List<Object> _stack = <Object>[];
+  final Set<Object> _onStack = <Object>{};
+  int _counter = 0;
+
+  bool solve(Object key) {
+    final bool? done = _done[key];
+    if (done != null) return done;
+    if (_index.containsKey(key)) return _partial[key] ?? false;
+    return _visit(key);
+  }
+
+  bool _visit(Object v) {
+    _index[v] = _low[v] = _counter++;
+    _stack.add(v);
+    _onStack.add(v);
+    bool r = false;
+    final _Body? body = world.language.bodyOf(v);
+    if (body != null) {
+      for (final ThrowSite site in world.language.sitesOf(
+        body.body,
+        body.ctx,
+      )) {
+        if (!world.language.surfaces(site, body.ctx)) continue;
+        if (!identical(world.escape(site.node, failure, body.ctx), body.body)) {
+          continue;
+        }
+        if (world.isSource(site, failure)) {
+          r = true;
+          continue;
+        }
+        final Object? target = site.target;
+        if (target == null || !world.language.hasBody(target)) continue;
+        final Object w = target is Element ? target.baseElement : target;
+        if (target is Element && !world.language.owns(target)) {
+          // 别的世界（当前库 → 解析树）：那边自己求完，没有回边。
+          if (world.derives(w, failure)) r = true;
+          continue;
+        }
+        final bool? done = _done[w];
+        if (done != null) {
+          r = r || done;
+        } else if (!_index.containsKey(w)) {
+          r = _visit(w) || r;
+          _low[v] = _min(_low[v]!, _low[w]!);
+        } else if (_onStack.contains(w)) {
+          _low[v] = _min(_low[v]!, _index[w]!);
+        }
+      }
+    }
+    _partial[v] = r;
+    if (_low[v] == _index[v]) {
+      final List<Object> scc = <Object>[];
+      Object m;
+      do {
+        m = _stack.removeLast();
+        _onStack.remove(m);
+        scc.add(m);
+      } while (!identical(m, v));
+      final bool result = scc.any((Object x) => _partial[x] ?? false);
+      for (final Object x in scc) {
+        _done[x] = result;
+        _partial.remove(x);
+      }
+      return result;
+    }
+    return r;
+  }
+
+  static int _min(int a, int b) => a < b ? a : b;
+}
+
+/// 一个可执行体的体与名字解析上下文（解析树世界里是 [_Scope]）。
+final class _Body {
+  const _Body(this.body, this.ctx);
+
+  final FunctionBody body;
+  final Object? ctx;
+}
+
+/// 世界的「语言」：取体、列访问 / 抛出点、解析 `catch` 的类型。
+abstract class _Language {
+  /// [element] 归不归这个世界取体（当前库的世界只管当前库）。
+  bool owns(Element element);
+
+  bool hasBody(Object target);
+
+  _Body? bodyOf(Object key);
+
+  List<ThrowSite> sitesOf(AstNode root, Object? ctx);
+
+  DartType? catchType(CatchClause clause, Object? ctx);
+
+  /// [site] 的失败在它的位置上浮不浮出来：`async` 体要被 `await`，生成器体不在调用处跑。
+  bool surfaces(ThrowSite site, Object? ctx) {
+    final Object? target = site.target;
+    final (bool, bool) mode = switch (target) {
+      ExecutableElement(:final ExecutableFragment firstFragment) => (
+        firstFragment.isAsynchronous,
+        firstFragment.isGenerator,
+      ),
+      FunctionDeclaration() => (
+        target.functionExpression.body.isAsynchronous,
+        target.functionExpression.body.isGenerator,
+      ),
+      _ => (false, false),
+    };
+    if (mode.$2) return false;
+    if (!mode.$1) return true;
+    return awaited(site.node);
+  }
+
+  /// [node]（被访问的名字）所在的整个访问表达式是不是 `await` 的操作数。
+  static bool awaited(AstNode node) {
+    AstNode e = node;
+    final AstNode? p = node.parent;
+    if (p is MethodInvocation && identical(p.methodName, node) ||
+        p is PrefixedIdentifier && identical(p.identifier, node) ||
+        p is PropertyAccess && identical(p.propertyName, node) ||
+        p is FunctionExpressionInvocation && identical(p.function, node)) {
+      e = p!;
+    }
+    AstNode? up = e.parent;
+    while (up is ParenthesizedExpression) {
+      up = up.parent;
+    }
+    return up is AwaitExpression;
+  }
+}
+
+// ── 已解析 AST（正在分析的库） ───────────────────────────────────────────────
+
+/// 当前库全部编译单元里的具名可执行体 → 体。
+class _ResolvedBodies extends RecursiveAstVisitor<void> {
+  final Map<Element, FunctionBody> map = <Element, FunctionBody>{};
+
+  void _put(Element? element, FunctionBody body) {
+    if (element != null) map[element.baseElement] = body;
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    _put(node.declaredFragment?.element, node.body);
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    _put(node.declaredFragment?.element, node.functionExpression.body);
+    super.visitFunctionDeclaration(node);
+  }
+
+  @override
+  void visitConstructorDeclaration(ConstructorDeclaration node) {
+    _put(node.declaredFragment?.element, node.body);
+    super.visitConstructorDeclaration(node);
+  }
+}
+
+final class _ResolvedLanguage extends _Language {
+  _ResolvedLanguage(this.flow, this.bodies);
+
+  final NotLoadedThrows flow;
+  final Map<Element, FunctionBody> bodies;
+
+  @override
+  bool owns(Element element) => element.library == flow.library;
+
+  @override
+  bool hasBody(Object target) {
+    if (target is! Element) return false;
+    if (owns(target)) return bodies.containsKey(target.baseElement);
+    return _executableWithBody(target) && flow.inDomain(target.library!);
+  }
+
+  @override
+  _Body? bodyOf(Object key) {
+    final FunctionBody? body = key is Element ? bodies[key] : null;
+    return body == null ? null : _Body(body, null);
+  }
+
+  @override
+  List<ThrowSite> sitesOf(AstNode root, Object? ctx) {
+    final _ResolvedSites sites = _ResolvedSites();
+    root.visitChildren(sites);
+    return sites.sites;
+  }
+
+  @override
+  DartType? catchType(CatchClause clause, Object? ctx) =>
+      clause.exceptionType?.type;
+}
+
+/// 有没有可能有体（不是变量的合成访问器、不是抽象 / external）。
+bool _executableWithBody(Element element) {
+  final Element e = element.baseElement;
+  if (e is! ExecutableElement) return false;
+  if (e.isAbstract || e.isExternal) return false;
+  // 变量的隐式访问器没有体（读字段不执行代码）。
+  if (e is PropertyAccessorElement && e.isOriginVariable) return false;
+  return e is GetterElement ||
+      e is SetterElement ||
+      e is MethodElement ||
+      e is TopLevelFunctionElement ||
+      e is ConstructorElement ||
+      e is LocalFunctionElement;
+}
+
+/// 已解析的一个体里的访问 / 抛出点（闭包与嵌套局部函数声明的体除外：它们各自是
+/// 可执行体，调用它们才是访问）。
+class _ResolvedSites extends RecursiveAstVisitor<void> {
+  final List<ThrowSite> sites = <ThrowSite>[];
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
+
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    if (isPrefsNotLoaded(node.expression.staticType)) {
+      sites.add(ThrowSite(node, null, direct: NotLoadedFailure.prefs));
+    }
+    super.visitThrowExpression(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final Element? target = resolvedAccessTarget(node);
+    if (target != null) sites.add(ThrowSite(node, target));
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Element? setter = node.writeElement;
+    if (setter is SetterElement) {
+      sites.add(ThrowSite(_nameOf(node.leftHandSide), setter));
+    }
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final ConstructorElement? c = node.constructorName.element;
+    if (c != null) sites.add(ThrowSite(node.constructorName, c));
+    super.visitInstanceCreationExpression(node);
+  }
+}
+
+/// 已解析的 [node] 是不是一次执行代码的访问：读（getter 语境，变量 / getter）或调用
+/// （方法 / 函数）；方法 / 函数的 tear-off 不算（没执行就不会抛）。返回被访问的元素。
+Element? resolvedAccessTarget(SimpleIdentifier node) {
+  if (!node.inGetterContext()) return null;
+  final Element? element = node.element;
+  if (element == null) return null;
+  if (element is MethodElement ||
+      element is TopLevelFunctionElement ||
+      element is LocalFunctionElement) {
+    final AstNode? parent = node.parent;
+    final bool invoked =
+        parent is MethodInvocation && identical(parent.methodName, node) ||
+        parent is FunctionExpressionInvocation &&
+            identical(parent.function, node);
+    return invoked ? element : null;
+  }
+  if (element is PropertyAccessorElement || element is VariableElement) {
+    return element;
+  }
+  return null;
+}
+
+/// 赋值左边被写的名字节点（`a.b = …` 的 `b`）。
+AstNode _nameOf(Expression lhs) => switch (lhs) {
+  PrefixedIdentifier() => lhs.identifier,
+  PropertyAccess() => lhs.propertyName,
+  _ => lhs,
+};
+
+// ── 解析树（别的库）：按元素模型解析名字 ───────────────────────────────────────
+
+/// 解析树世界里一个体的名字解析上下文：库、库作用域、外层类型。
+final class _Scope {
+  const _Scope(this.library, this.scope, this.enclosing);
+
+  final LibraryElement library;
+  final Scope scope;
+  final InstanceElement? enclosing;
+}
+
+/// 局部名字的指代：局部变量 / 形参的声明节点（类型按声明或初始化式取），或局部函数。
+final class _Local {
+  const _Local(this.declaration);
+
+  final AstNode declaration;
+}
+
+final class _ParsedLanguage extends _Language {
+  _ParsedLanguage(this.cache);
+
+  final _SessionCache cache;
+
+  /// 局部函数声明节点 → 外层体的上下文。
+  final Map<FunctionDeclaration, _Scope> _localScopes =
+      <FunctionDeclaration, _Scope>{};
+
+  @override
+  bool owns(Element element) => true;
+
+  @override
+  bool hasBody(Object target) {
+    if (target is FunctionDeclaration) return true;
+    if (target is! Element) return false;
+    final LibraryElement? library = target.library;
+    return _executableWithBody(target) &&
+        library != null &&
+        cache.inDomain(library);
+  }
+
+  @override
+  _Body? bodyOf(Object key) {
+    if (key is FunctionDeclaration) {
+      final _Scope? scope = _localScopes[key];
+      return scope == null ? null : _Body(key.functionExpression.body, scope);
+    }
+    if (key is! Element) return null;
+    final LibraryElement? library = key.library;
+    if (library == null || !cache.inDomain(library)) return null;
+    final ParsedLibraryResult? parsed = cache.parsedLibrary(library);
+    if (parsed == null) return null;
+    final FragmentDeclarationResult? declaration = parsed
+        .getFragmentDeclaration(key.firstFragment);
+    final AstNode? node = declaration?.node;
+    final FunctionBody? body = switch (node) {
+      MethodDeclaration() => node.body,
+      FunctionDeclaration() => node.functionExpression.body,
+      ConstructorDeclaration() => node.body,
+      _ => null,
+    };
+    if (body == null) return null;
+    final Element? owner = key.enclosingElement;
+    return _Body(
+      body,
+      _Scope(
+        library,
+        key.firstFragment.libraryFragment!.scope,
+        owner is InstanceElement ? owner : null,
+      ),
+    );
+  }
+
+  @override
+  List<ThrowSite> sitesOf(AstNode root, Object? ctx) {
+    final _Scope scope = ctx! as _Scope;
+    final _ParsedSites sites = _ParsedSites(this, scope);
+    root.visitChildren(sites);
+    return sites.sites;
+  }
+
+  @override
+  DartType? catchType(CatchClause clause, Object? ctx) {
+    final TypeAnnotation? type = clause.exceptionType;
+    return type is NamedType ? namedType(type, ctx! as _Scope) : null;
+  }
+
+  // ── 名字与类型 ──
+
+  /// [type] 按 [scope] 解析到的接口类型（类型实参不展开）。
+  DartType? namedType(NamedType type, _Scope scope) {
+    final Element? e = _lookupQualified(
+      type.importPrefix?.name.lexeme,
+      type.name.lexeme,
+      scope,
+    );
+    return e is InterfaceElement ? e.thisType : null;
+  }
+
+  Element? _lookupQualified(String? prefix, String name, _Scope scope) {
+    if (prefix == null) return scope.scope.lookup(name).getter;
+    final Element? p = scope.scope.lookup(prefix).getter;
+    return p is PrefixElement ? p.scope.lookup(name).getter : null;
+  }
+
+  /// 裸名字 [node] 的指代：局部（[_Local]）、外层类型的成员、库作用域里的声明。
+  Object? resolveName(
+    SimpleIdentifier node,
+    _Scope scope, {
+    bool setter = false,
+  }) {
+    final String name = node.name;
+    final _Local? local = _lexical(node, name);
+    if (local != null) return local;
+    final InstanceElement? owner = scope.enclosing;
+    if (owner != null) {
+      final Element? member = _member(
+        owner,
+        name,
+        scope.library,
+        setter: setter,
+      );
+      if (member != null) return member;
+    }
+    final ScopeLookupResult r = scope.scope.lookup(name);
+    return setter ? r.setter : r.getter;
+  }
+
+  /// 类型 [owner] 里叫 [name] 的成员（含继承与静态）。
+  static Element? _member(
+    InstanceElement owner,
+    String name,
+    LibraryElement library, {
+    bool setter = false,
+  }) {
+    if (setter) {
+      return owner.getSetter(name) ??
+          (owner is InterfaceElement
+              ? owner.lookUpSetter(name: name, library: library)
+              : null);
+    }
+    return owner.getGetter(name) ??
+        owner.getMethod(name) ??
+        (owner is InterfaceElement
+            ? owner.lookUpGetter(name: name, library: library) ??
+                  owner.lookUpMethod(name: name, library: library)
+            : null);
+  }
+
+  /// 词法作用域里叫 [name] 的局部（同名局部遮住成员与库声明）。
+  _Local? _lexical(AstNode from, String name) {
+    for (AstNode? p = from.parent; p != null; p = p.parent) {
+      final _Local? hit = _declaredIn(p, name, from);
+      if (hit != null) return hit;
+      if (p is MethodDeclaration ||
+          p is ConstructorDeclaration ||
+          p is CompilationUnit) {
+        return null;
+      }
+      if (p is FunctionDeclaration && p.parent is CompilationUnit) return null;
+    }
+    return null;
+  }
+
+  _Local? _declaredIn(AstNode p, String name, AstNode from) {
+    FormalParameterList? params;
+    if (p is FunctionExpression) params = p.parameters;
+    if (p is MethodDeclaration) params = p.parameters;
+    if (p is ConstructorDeclaration) params = p.parameters;
+    if (params != null) {
+      for (final FormalParameter f in params.parameters) {
+        if (f.name?.lexeme == name) return _Local(f);
+      }
+    }
+    final List<AstNode> statements = switch (p) {
+      Block() => p.statements,
+      SwitchMember() => p.statements,
+      _ => const <AstNode>[],
+    };
+    for (final AstNode s in statements) {
+      if (s is VariableDeclarationStatement) {
+        for (final VariableDeclaration v in s.variables.variables) {
+          if (v.name.lexeme == name) return _Local(v);
+        }
+      } else if (s is FunctionDeclarationStatement) {
+        if (s.functionDeclaration.name.lexeme == name) {
+          return _Local(s.functionDeclaration);
+        }
+      } else if (s is PatternVariableDeclarationStatement) {
+        if (_patternBinds(s.declaration.pattern, name)) return _Local(s);
+      }
+    }
+    if (p is ForStatement || p is ForElement) {
+      final ForLoopParts parts = p is ForStatement
+          ? p.forLoopParts
+          : (p as ForElement).forLoopParts;
+      if (parts is ForEachPartsWithDeclaration &&
+          parts.loopVariable.name.lexeme == name) {
+        return _Local(parts.loopVariable);
+      }
+      if (parts is ForPartsWithDeclarations) {
+        for (final VariableDeclaration v in parts.variables.variables) {
+          if (v.name.lexeme == name) return _Local(v);
+        }
+      }
+      if (parts is ForEachPartsWithPattern &&
+          _patternBinds(parts.pattern, name)) {
+        return _Local(parts);
+      }
+    }
+    if (p is CatchClause &&
+        (p.exceptionParameter?.name.lexeme == name ||
+            p.stackTraceParameter?.name.lexeme == name)) {
+      return _Local(p);
+    }
+    final GuardedPattern? guarded = switch (p) {
+      SwitchPatternCase() => p.guardedPattern,
+      SwitchExpressionCase() => p.guardedPattern,
+      CaseClause() => p.guardedPattern,
+      _ => null,
+    };
+    if (guarded != null && _patternBinds(guarded.pattern, name)) {
+      return _Local(guarded);
+    }
+    if (p is IfStatement && p.caseClause != null) {
+      if (_patternBinds(p.caseClause!.guardedPattern.pattern, name)) {
+        return _Local(p.caseClause!);
+      }
+    }
+    return null;
+  }
+
+  static bool _patternBinds(DartPattern pattern, String name) {
+    final _PatternNames names = _PatternNames();
+    pattern.accept(names);
+    return names.names.contains(name);
+  }
+
+  /// [e] 的静态类型（查得出来的部分）；局部初始化式的环由 [visiting] 断开。
+  DartType? typeOf(Expression e, _Scope scope, [Set<AstNode>? visiting]) {
+    final Set<AstNode> seen = visiting ?? <AstNode>{};
+    final Expression x = e.unParenthesized;
+    switch (x) {
+      case ThisExpression():
+        return _thisType(scope);
+      case SimpleIdentifier():
+        return _typeOfRef(resolveName(x, scope), scope, seen);
+      case PrefixedIdentifier():
+        return _typeOfRef(
+          _memberOf(x.prefix, x.identifier.name, scope, seen),
+          scope,
+          seen,
+        );
+      case PropertyAccess():
+        final Expression? target = x.realTarget;
+        return _typeOfRef(
+          _memberOf(target, x.propertyName.name, scope, seen),
+          scope,
+          seen,
+        );
+      case MethodInvocation():
+        final Object? ref = _invoked(x, scope, seen);
+        return switch (ref) {
+          ConstructorElement() => ref.enclosingElement.thisType,
+          ExecutableElement() => ref.returnType,
+          _Local(declaration: final FunctionDeclaration f) =>
+            f.returnType is NamedType
+                ? namedType(f.returnType! as NamedType, scope)
+                : null,
+          _ => null,
+        };
+      case InstanceCreationExpression():
+        final NamedType t = x.constructorName.type;
+        return namedType(t, scope);
+      case AwaitExpression():
+        final DartType? t = typeOf(x.expression, scope, seen);
+        return t is InterfaceType &&
+                t.element.name == 'Future' &&
+                t.typeArguments.isNotEmpty
+            ? t.typeArguments.first
+            : t;
+      case PostfixExpression() when x.operator.lexeme == '!':
+        return typeOf(x.operand, scope, seen);
+      case AsExpression():
+        final TypeAnnotation t = x.type;
+        return t is NamedType ? namedType(t, scope) : null;
+      case CascadeExpression():
+        return typeOf(x.target, scope, seen);
+      default:
+        return null;
+    }
+  }
+
+  DartType? _thisType(_Scope scope) => switch (scope.enclosing) {
+    InterfaceElement(:final InterfaceType thisType) => thisType,
+    ExtensionElement(:final DartType extendedType) => extendedType,
+    _ => null,
+  };
+
+  DartType? _typeOfRef(Object? ref, _Scope scope, Set<AstNode> seen) {
+    switch (ref) {
+      case GetterElement():
+        return ref.returnType;
+      case VariableElement():
+        return ref.type;
+      case _Local(:final AstNode declaration):
+        if (!seen.add(declaration)) return null;
+        final AstNode d = declaration;
+        if (d is VariableDeclaration) {
+          final AstNode? list = d.parent;
+          final TypeAnnotation? declared = list is VariableDeclarationList
+              ? list.type
+              : null;
+          if (declared is NamedType) return namedType(declared, scope);
+          final Expression? init = d.initializer;
+          return init == null ? null : typeOf(init, scope, seen);
+        }
+        if (d is FormalParameter && d.type is NamedType) {
+          return namedType(d.type! as NamedType, scope);
+        }
+        if (d is DeclaredIdentifier && d.type is NamedType) {
+          return namedType(d.type! as NamedType, scope);
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  /// `target.name` 里 `name` 的指代：前缀导入里的声明、类型的静态成员、按接收者静态
+  /// 类型查到的实例成员（`super` 从外层类型的超类查）。
+  Object? _memberOf(
+    Expression? target,
+    String name,
+    _Scope scope,
+    Set<AstNode> seen, {
+    bool setter = false,
+    bool method = false,
+  }) {
+    if (target == null) {
+      final InstanceElement? owner = scope.enclosing;
+      return owner == null
+          ? null
+          : _member(owner, name, scope.library, setter: setter);
+    }
+    final Expression t = target.unParenthesized;
+    if (t is SimpleIdentifier) {
+      final Object? ref = resolveName(t, scope);
+      if (ref is PrefixElement) {
+        final ScopeLookupResult r = ref.scope.lookup(name);
+        return setter ? r.setter : r.getter;
+      }
+      if (ref is InstanceElement) {
+        return _member(ref, name, scope.library, setter: setter);
+      }
+    }
+    if (t is PrefixedIdentifier) {
+      final Object? ref = resolveName(t.prefix, scope);
+      if (ref is PrefixElement) {
+        final Element? type = ref.scope.lookup(t.identifier.name).getter;
+        if (type is InstanceElement) {
+          return _member(type, name, scope.library, setter: setter);
+        }
+      }
+    }
+    if (t is SuperExpression) {
+      final InstanceElement? owner = scope.enclosing;
+      final InterfaceType? sup = owner is InterfaceElement
+          ? owner.supertype
+          : null;
+      return sup == null ? null : _onType(sup, name, scope, setter, method);
+    }
+    final DartType? type = typeOf(t, scope, seen);
+    return type == null ? null : _onType(type, name, scope, setter, method);
+  }
+
+  Element? _onType(
+    DartType type,
+    String name,
+    _Scope scope,
+    bool setter,
+    bool method,
+  ) {
+    DartType t = type;
+    if (t is TypeParameterType) t = t.bound;
+    if (t is! InterfaceType) return null;
+    if (setter) return t.lookUpSetter(name, scope.library);
+    if (method) {
+      return t.lookUpMethod(name, scope.library) ??
+          t.lookUpGetter(name, scope.library);
+    }
+    return t.lookUpGetter(name, scope.library) ??
+        t.lookUpMethod(name, scope.library);
+  }
+
+  /// 调用 [node] 调到的东西：方法 / 函数 / 局部函数，或构造函数（解析树里不带 `new` 的
+  /// 构造调用长得像方法调用）。
+  Object? _invoked(MethodInvocation node, _Scope scope, Set<AstNode> seen) {
+    final Expression? target = node.realTarget;
+    final String name = node.methodName.name;
+    if (target == null) {
+      if (node.isCascaded) return null;
+      final Object? ref = resolveName(node.methodName, scope);
+      return switch (ref) {
+        InterfaceElement() => ref.unnamedConstructor,
+        _Local(declaration: final FunctionDeclaration f) => _Local(f),
+        _Local() => null,
+        _ => ref,
+      };
+    }
+    final Expression t = target.unParenthesized;
+    if (t is SimpleIdentifier) {
+      final Object? ref = resolveName(t, scope);
+      if (ref is InterfaceElement) {
+        return ref.getNamedConstructor(name) ??
+            _member(ref, name, scope.library);
+      }
+      if (ref is PrefixElement) {
+        final Element? e = ref.scope.lookup(name).getter;
+        return e is InterfaceElement ? e.unnamedConstructor : e;
+      }
+    }
+    return _memberOf(target, name, scope, seen, method: true);
+  }
+
+  /// 局部函数声明 [f] 在 [scope] 里（调用它时取体要用）。
+  _Local localFunction(FunctionDeclaration f, _Scope scope) {
+    _localScopes[f] = scope;
+    return _Local(f);
+  }
+}
+
+class _PatternNames extends RecursiveAstVisitor<void> {
+  final Set<String> names = <String>{};
+
+  @override
+  void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
+    names.add(node.name.lexeme);
+    super.visitDeclaredVariablePattern(node);
+  }
+}
+
+/// 解析树里一个体的访问 / 抛出点（闭包与嵌套局部函数声明的体除外）。
+class _ParsedSites extends RecursiveAstVisitor<void> {
+  _ParsedSites(this.language, this.scope);
+
+  final _ParsedLanguage language;
+  final _Scope scope;
+  final List<ThrowSite> sites = <ThrowSite>[];
+
+  void _add(AstNode node, Object? ref) {
+    final Object? target = switch (ref) {
+      _Local(declaration: final FunctionDeclaration f) =>
+        language.localFunction(f, scope).declaration,
+      _Local() => null,
+      Element() => ref,
+      _ => null,
+    };
+    if (target != null) sites.add(ThrowSite(node, target));
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
+
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    if (isPrefsNotLoaded(language.typeOf(node.expression, scope))) {
+      sites.add(ThrowSite(node, null, direct: NotLoadedFailure.prefs));
+    }
+    super.visitThrowExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    _add(node.methodName, language._invoked(node, scope, <AstNode>{}));
+    // 方法名本身不再按裸名字认一次。
+    node.target?.accept(this);
+    node.typeArguments?.accept(this);
+    node.argumentList.accept(this);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final DartType? type = language.namedType(node.constructorName.type, scope);
+    final String? named = node.constructorName.name?.name;
+    if (type is InterfaceType) {
+      final ConstructorElement? c = named == null
+          ? type.element.unnamedConstructor
+          : type.element.getNamedConstructor(named);
+      if (c != null) sites.add(ThrowSite(node.constructorName, c));
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    node.prefix.accept(this);
+    if (node.identifier.inGetterContext()) {
+      _add(
+        node.identifier,
+        _readable(
+          language._memberOf(
+            node.prefix,
+            node.identifier.name,
+            scope,
+            <AstNode>{},
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  void visitPropertyAccess(PropertyAccess node) {
+    node.target?.accept(this);
+    if (node.propertyName.inGetterContext()) {
+      _add(
+        node.propertyName,
+        _readable(
+          language._memberOf(
+            node.realTarget,
+            node.propertyName.name,
+            scope,
+            <AstNode>{},
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Expression lhs = node.leftHandSide;
+    final Object? setter = switch (lhs) {
+      SimpleIdentifier() => language.resolveName(lhs, scope, setter: true),
+      PrefixedIdentifier() => language._memberOf(
+        lhs.prefix,
+        lhs.identifier.name,
+        scope,
+        <AstNode>{},
+        setter: true,
+      ),
+      PropertyAccess() => language._memberOf(
+        lhs.realTarget,
+        lhs.propertyName.name,
+        scope,
+        <AstNode>{},
+        setter: true,
+      ),
+      _ => null,
+    };
+    if (setter is SetterElement) _add(_nameOf(lhs), setter);
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (node.inDeclarationContext() || !node.inGetterContext()) return;
+    final AstNode? parent = node.parent;
+    if (parent is Label || parent is ConstructorName) return;
+    _add(node, _readable(language.resolveName(node, scope)));
+  }
+
+  /// 读（不是调用）一个名字时，方法 / 函数是 tear-off，不执行。
+  static Object? _readable(Object? ref) => switch (ref) {
+    MethodElement() || TopLevelFunctionElement() => null,
+    _Local(declaration: FunctionDeclaration()) => null,
+    _ => ref,
+  };
+}

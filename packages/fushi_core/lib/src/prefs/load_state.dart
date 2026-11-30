@@ -15,17 +15,18 @@ final class LoadState {
 /// 见 [LoadState]。
 const LoadState loadState = LoadState();
 
-/// 标记「没装载就抛 [PrefsNotLoadedError]」的访问器（getter / 方法 / 顶层变量）。
+/// 标记「没装载就抛 [PrefsNotLoadedError]」、而 `fushi_lints` 从函数体派生不出来的访问器。
 ///
-/// 去掉「装载了没有」的分支以后，同一个问法的另一种写法是靠异常问：在 `try` 里读一个
-/// 没装载就抛的访问器、`catch` 住再给默认值。`fushi_lints` 的 ready-check 按这个标记认
-/// 这类访问器：`try` 体里读到它（或经本文件局部数据流读到它的局部函数 / 私有成员），而
-/// 某个 `catch` 子句接得住 [PrefsNotLoadedError]（无 `on`、`on Object` / `Error` /
-/// `StateError` / `PrefsNotLoadedError`），就计一处。
-///
-/// 直接 `throw PrefsNotLoadedError(...)`（或经同一库里的私有成员抛）的公开成员必须带这个
-/// 标记，规则的 `unmarked-thrower` 一类按抛出表达式的静态类型认、没带就红：标记集合由
-/// 抛出类型闭合，不靠手写名单。
+/// 去掉「装载了没有」的分支以后，同一个问法的另一种写法是靠异常问：在 `try` 里做一次没装载
+/// 就抛的访问、`catch` 住再给默认值。`fushi_lints` 的 ready-check 按调用图跨库派生这类
+/// 访问（体里有没被自己接住的 `throw PrefsNotLoadedError`，或访问了另一个这类成员），
+/// 转发者（`bool get x => prefsRepo.x`）、类型化 getter 都不用标。这个标记只补派生看不见
+/// 执行的两处，规则的 `unmarked-thrower` 一类要求它在：
+/// * 被「没装载就抛」的实现覆盖、自己又派生不出的成员（抽象接口 getter、给默认的基类实现）
+///   ——经接口类型的静态访问看不见实现；
+/// * 初始化式里的闭包会抛的顶层 / 静态变量（riverpod provider 的创建函数，由
+///   `ref.watch` 在别处执行）。
+/// 标在有体的成员上也认（当作这条失败的来源），只是不必要。
 final class ThrowsUntilLoaded {
   const ThrowsUntilLoaded();
 }

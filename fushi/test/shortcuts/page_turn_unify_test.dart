@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/media/manga/reader/manga_held_turn_gate.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
@@ -376,12 +377,12 @@ void main() {
       expect(spec.keyTokens, <String>['ArrowRight']);
     });
 
-    test('注册表未装载时原样返回', () {
+    test('注册表未装载时读就抛（不原样返回、不当成用户没绑）', () {
       const DictionaryPopupInputSpec base = DictionaryPopupInputSpec(
         keyTokens: <String>['Escape'],
       );
       expect(
-        withPopupArrowPageTurnKeys(
+        () => withPopupArrowPageTurnKeys(
           base,
           registry: FushiShortcutRegistry(),
           scope: ShortcutScope.reader,
@@ -389,7 +390,7 @@ void main() {
             ShortcutAction.readerPageForward,
           },
         ),
-        base,
+        throwsA(isA<PrefsNotLoadedError>()),
       );
     });
 

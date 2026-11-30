@@ -43,7 +43,7 @@ class FushiHeaderSearchKeys extends StatelessWidget {
     final FushiShortcutRegistry? registry = ShortcutBindingScope.maybeOf(
       context,
     );
-    if (registry != null && registry.isLoaded) {
+    if (registry != null) {
       return registry
           .bindingsFor(ShortcutAction.librarySearch)
           .keyboardBindings;
