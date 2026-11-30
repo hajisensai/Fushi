@@ -561,12 +561,10 @@ Future<void> main(List<String> args) async {
   // point of this checkout may have swapped them while this run waited. Now
   // that the lease holds the worktree lock nothing can any more: check once
   // more (read-only when they match), prepare again or refuse when not.
-  if (checksNative && lease.holdsWorktreeLock) {
-    final HostNativeLibsResult native = await ensureHostNativeLibs(
-      repoRoot: checkout,
-      prepare: runHostNativeStreamed,
-      lock: hostNativeLockHeld,
-    );
+  final HostNativeLibsResult? native = checksNative
+      ? await recheckHostNativeLibsAdmitted(lease: lease, repoRoot: checkout)
+      : null;
+  if (native != null) {
     if (!native.ok) {
       lease.release();
       await rival?.close();

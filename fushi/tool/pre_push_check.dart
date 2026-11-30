@@ -194,6 +194,24 @@ class _Leases {
     // A step that throws counts as failed in the history line.
     int exitCode = 1;
     try {
+      // A test batch loads the prebuilt native libraries: made to match
+      // before the gates, but another entry point of this checkout may have
+      // swapped them while the batch queued. Its lease holds the worktree
+      // lock from here on: check again, prepare again when they do not
+      // match, fail the step when they cannot be (as heavy.dart does once
+      // admitted, the same function).
+      if (kind == HeavyKind.test) {
+        final HostNativeLibsResult? native =
+            await recheckHostNativeLibsAdmitted(
+              lease: lease,
+              repoRoot: root,
+              log: (String l) => stdout.writeln('   $l'),
+            );
+        if (native != null && !native.ok) return (false, native.message);
+        if (native != null && native.prepared) {
+          notes.add('$what: ${native.message}');
+        }
+      }
       final (bool, String) result = await body(step);
       exitCode = result.$1 ? 0 : 1;
       return result;

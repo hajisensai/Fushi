@@ -48,7 +48,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'heavy_budget.dart' show HeavyKind, heavyLeaseSkipReason, kHeavyLeaseEnv;
-import 'heavy_lease.dart' show withHeavyWorktreeLock;
+import 'heavy_lease.dart' show HeavyLease, withHeavyWorktreeLock;
 
 /// What `host-stale` (tool/native_crates.py) says, from its `status\t<word>`
 /// line -- the only part of its output this file reads.
@@ -278,6 +278,32 @@ Future<HostNativeLibsResult> ensureHostNativeLibs({
         body,
         waitMax: waitMax,
       ))(locked);
+}
+
+/// The check every holder of a heavy lease runs once admitted (tool/heavy.dart
+/// before its command, tool/pre_push_check.dart before each test batch): the
+/// libraries were made to match before the queue, but another entry point of
+/// the checkout may have swapped them while this one waited. A [lease] that
+/// holds the worktree lock ([HeavyLease.holdsWorktreeLock]) keeps everyone
+/// else out from now on, so check again under it -- read-only when they
+/// match, preparing again (under the same hold) when not. Null for a lease
+/// without the worktree lock (an analyze, CI, FUSHI_HEAVY=off, nested):
+/// nothing here would be protected by a check now.
+Future<HostNativeLibsResult?> recheckHostNativeLibsAdmitted({
+  required HeavyLease lease,
+  required String repoRoot,
+  HostNativeRunner check = runHostNativeCaptured,
+  HostNativeRunner prepare = runHostNativeStreamed,
+  void Function(String line)? log,
+}) async {
+  if (!lease.holdsWorktreeLock) return null;
+  return ensureHostNativeLibs(
+    repoRoot: repoRoot,
+    check: check,
+    prepare: prepare,
+    lock: hostNativeLockHeld,
+    log: log,
+  );
 }
 
 /// Starts [command] (argv[0] the executable) and returns its exit code; the
