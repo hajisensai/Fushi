@@ -31,7 +31,6 @@ import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store.dart';
 
 /// 旧 Lapis 变体的识别依据。
 enum SrsLapisVariantKind {
@@ -750,20 +749,12 @@ extension SrsLegacyLapisMigrationOps on SrsDbStore {
   /// 仍是旧 Lapis、仍列在 [legacyLapisSources] 里，可以原样重试。分开写时，移牌组失败会留下「已是 Fushi
   /// 卡片、却还在原牌组」的笔记——它们不再是迁移源，迁移入口再也够不到它们。
   /// [debugFailAfter] 只给测试在步骤之间注入失败（见 [SrsDbStore.writeChange]）。
-  Future<int> migrateLegacyLapis(
+  Future<int> storeMigrateLegacyLapis(
     String sourceTypeId, {
     List<String>? noteIds,
     String? targetDeckId,
     @visibleForTesting String? debugFailAfter,
   }) {
-    final SrsDbStore self = this;
-    if (self is SrsRemoteForwarding) {
-      return (self as SrsRemoteForwarding).remoteMigrateLegacyLapis(
-        sourceTypeId,
-        noteIds: noteIds,
-        targetDeckId: targetDeckId,
-      );
-    }
     return _migrateLegacyLapisLocal(
       sourceTypeId,
       noteIds: noteIds,

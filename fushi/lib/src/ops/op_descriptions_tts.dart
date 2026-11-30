@@ -46,18 +46,60 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
   Future<String> bookKeyOf(CtlCall call) =>
       ttsMangaBookKey(deps, call.params['key'] ?? '');
 
+  // 任务 id = `<条目键>@<这一次的标识>`：路由回包里的 `taskId` 只是条目键，同一卷
+  // 之后再起的标注 / 生成（本进程里或重启后）也是它，光凭条目键分不清「我起的那
+  // 一次」。标注取 `startedAt`（任务只在进程内），生成取制作队列的任务 id（落盘）。
+  String? runTaskId(
+    Object? result,
+    Object? Function(Map<Object?, Object?>) run,
+  ) {
+    if (result is! Map) return null;
+    final Object? key = result['taskId'];
+    final Object? id = run(result);
+    return key == null || id == null ? null : '$key@$id';
+  }
+
+  String? annotateTaskId(Object? result) =>
+      runTaskId(result, (Map<Object?, Object?> r) => r['startedAt']);
+  String? renderTaskId(Object? result) => runTaskId(
+    result,
+    (Map<Object?, Object?> r) => switch (r['render']) {
+      final Map<Object?, Object?> render => render['id'],
+      _ => null,
+    },
+  );
+
   Future<OpTaskStatus> statusOf(String taskId, String field) async {
+    final int at = taskId.lastIndexOf('@');
+    if (at <= 0) {
+      // 没带「哪一次」的旧 id：认不出是哪个任务，不拿这一卷现在的任务顶替。
+      return OpTaskStatus(
+        terminal: true,
+        summary: '$field task $taskId is no longer tracked',
+      );
+    }
+    final String key = taskId.substring(0, at);
+    final String run = taskId.substring(at + 1);
     final Object? raw = await kit.callRoute(
       'GET',
       '$item/status',
-      params: <String, String>{'key': taskId},
+      params: <String, String>{'key': key},
     );
     final Object? task = raw is Map ? raw[field] : null;
     if (task is! Map) {
       return OpTaskStatus(
         terminal: true,
-        summary: '$field task of $taskId is gone',
+        summary: '$field task of $key is gone',
         data: raw,
+      );
+    }
+    if ('${task[field == 'annotate' ? 'startedAt' : 'id']}' != run) {
+      // 这一卷现在的任务是后来另起的那一次：它的进度 / 结局不是这条任务的。
+      return OpTaskStatus(
+        terminal: true,
+        summary:
+            '$field task $run of $key is no longer tracked (a newer $field '
+            'task took its place)',
       );
     }
     final String status = '${task['status']}';
@@ -140,6 +182,7 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       confirm: true,
       longRunning: true,
       taskStatus: (String id) => statusOf(id, 'annotate'),
+      taskIdOf: annotateTaskId,
       availability: manga,
       params: const <OpParam>[
         _keyParam,
@@ -472,6 +515,7 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       longRunning: true,
       taskStatus: (String id) => statusOf(id, 'render'),
+      taskIdOf: renderTaskId,
       availability: manga,
       params: const <OpParam>[
         _keyParam,
@@ -520,6 +564,7 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       risk: OpRisk.irreversible,
       longRunning: true,
       taskStatus: (String id) => statusOf(id, 'render'),
+      taskIdOf: renderTaskId,
       availability: manga,
       params: const <OpParam>[
         _keyParam,

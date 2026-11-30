@@ -536,7 +536,7 @@ class _LibraryManageHandlers {
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       throw CtlFailure.badRequest('url 只支持 http / https：$url');
     }
-    final Directory tmp = await Directory.systemTemp.createTemp('fushi_cover_');
+    final Directory tmp = await createScratchTemp('fushi_cover_');
     try {
       final File downloaded = File(
         p.join(tmp.path, 'cover${p.extension(uri.path)}'),

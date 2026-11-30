@@ -240,14 +240,14 @@ CtlDownloadTargetKind classifyDownloadTarget(String target) {
   throw const CtlFailure.badRequest('只认磁力链接（magnet:?…）或 .torrent 文件');
 }
 
-/// 直链任务在控制通道上的 id 前缀：视频下载任务的 id 是持久化字符串，直链队列的
-/// 任务 id 是进程内自增整数，加前缀避免两边撞号。
+/// 直链任务在控制通道上的 id 前缀：视频下载任务的 id 是持久化字符串，直链队列只活
+/// 在进程内（任务 id 由队列的 `ProcessLocalTable` 发，带进程纪元），加前缀分清走哪张表。
 const String kCtlDirectDownloadIdPrefix = 'direct:';
 
-/// `direct:<n>` → n；不是直链任务 id 返回 null。
-int? parseDirectDownloadTaskId(String id) =>
+/// `direct:<队列任务 id>` → 队列任务 id；不是直链任务 id 返回 null。
+String? parseDirectDownloadTaskId(String id) =>
     id.startsWith(kCtlDirectDownloadIdPrefix)
-    ? int.tryParse(id.substring(kCtlDirectDownloadIdPrefix.length))
+    ? id.substring(kCtlDirectDownloadIdPrefix.length)
     : null;
 
 /// `dl add <url> --kind` 的直链内容类型（决定下完后自动入哪个库）。

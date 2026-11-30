@@ -43,7 +43,6 @@ class AudiobookExportFailure implements Exception {
 }
 
 /// 移动端分享导出的暂存目录名（在系统临时目录下，app 自管）。
-const String kTtsAudiobookShareStagingDirName = 'fushi_m4b_share';
 
 /// 准备一次移动端分享导出的暂存目录 [root]：先删掉上一次导出留下的整本 M4B 与
 /// `.srt`，再建一个空目录给这一次用。

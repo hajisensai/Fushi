@@ -106,8 +106,9 @@ sha256 + 可选 Ed25519 签名）、原子安装、每次加载重新哈希、�
 | Android | `build_android_so.{ps1,sh}` | `prebuilt/android/<abi>/libfushi_music.so` | 未验证 |
 | iOS | 进 `native/fushi_ios_umbrella`（待接） | — | 未接 |
 
-App 打包（Windows CMake 已接；Linux CMake / Android Gradle / macOS / iOS 伞形库与 CI 的
-`setup-fushi-*` 动作待接）见 PR 说明。
+App 打包与 CI 备库都从登记表 `native/crates.json` 派生（五端 `required: always`；CI 的测试 job 经
+`.github/actions/host-test-libs`、Android 构建经 `.github/actions/android-native-libs`），见
+[docs/agent/build.md](../../docs/agent/build.md)「原生库登记表」。
 
 ## 许可
 

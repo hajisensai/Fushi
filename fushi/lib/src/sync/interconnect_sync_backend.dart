@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
     show parseDvdTitleAnglePath;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show isDvdTitlePath;
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_dav_tree_listing.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
@@ -1641,8 +1642,9 @@ class InterconnectSyncBackend extends SyncBackend
     }
     if (res.statusCode == 403) {
       final SyncErrorBody? body = await readSyncErrorBody(res);
-      final String reason = body?.reason ?? '';
-      if (reason.contains('disabled') || reason.contains('not_owner_device')) {
+      // 「不是我的设备」是端点表的判门拒绝；「关着」是 handler 的业务拒绝（`{"error":"disabled"}`）。
+      if (body?.denial == InterconnectDenial.notOwnerDevice ||
+          (body?.reason ?? '').contains('disabled')) {
         return null;
       }
       _ops!.checkStatus(
@@ -1945,7 +1947,7 @@ class InterconnectSyncBackend extends SyncBackend
   /// - [degradeOn404]：只有 videos / activity 这类**后加的**端点才降级——老 host 没有
   ///   它们，降级成空表是为了「不因老 server 缺端点让整页占位卡消失或转圈」。词典 /
   ///   书 / 本地音频 / 有声书是最老的端点，假定必然存在；给它们也加降级，会把「host
-  ///   把库服务关了（404 Library service off）」从可见错误变成静默空列表——那是真实的
+  ///   把库服务关了（404 `not_available`，旧版 host 是文本 `Library service off`）」从可见错误变成静默空列表——那是真实的
   ///   行为回归，不是「更健壮」。
   /// - 超时（BUG-1567）：所有域统一走 [requestTimeout] 封顶。此前只有 videos /
   ///   activity 有（旧 listTimeout），其余域在 host 停摆时永久转圈。
@@ -4006,7 +4008,7 @@ class InterconnectSyncBackend extends SyncBackend
   ///
   /// host 要先在本机整片读一遍抽轨（之后命中它的缓存），首字节可能要等几十秒——走
   /// [downloadContentFile] 的打包型首字节余量（[packageFirstByteTimeout]）。老 host 无
-  /// 该端点 → 404、没接入抽取 → 501、编码不支持 → 415，一律抛错由调用方退回边播边记。
+  /// 该端点 → 404、没接入抽取 → 404 `not_available`（更早的 host 回 501）、编码不支持 → 415，一律抛错由调用方退回边播边记。
   @override
   Future<void> getRemoteVideoGraphicSubtitleTrack(
     String id,

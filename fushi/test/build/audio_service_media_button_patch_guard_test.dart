@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/pubspec_lock.dart';
 
 /// BUG-3777 B：audio_service Android 原生层把真实的 `KEYCODE_MEDIA_PLAY` /
 /// `KEYCODE_MEDIA_PAUSE` 当成「单击」（切换）交给 Dart，蓝牙 / 车机补发的 PLAY 在
@@ -19,16 +20,8 @@ void main() {
   /// 测试 cwd 恒为 `fushi/`，仓库根是它的父目录。
   final Directory repoRoot = Directory.current.parent;
 
-  String lockedVersion(String package) {
-    final String lock = File(
-      '${repoRoot.path}/pubspec.lock',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final RegExpMatch? m = RegExp(
-      '\n  $package:\n(?:    .*\n|      .*\n)*?    version: "([^"]+)"',
-    ).firstMatch(lock);
-    if (m == null) throw StateError('pubspec.lock 里找不到 $package');
-    return m.group(1)!;
-  }
+  String lockedVersion(String package) =>
+      PubspecLock.ofRepo(repoRoot.path).versionOf(package);
 
   // late：在用例里才读 lock（声明期抛错会让整个 suite 装载失败、看不出原因）。
   late final String version = lockedVersion('audio_service');

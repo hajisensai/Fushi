@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show fushiDebugPrint, scratchRootDirectory;
 import 'package:meta/meta.dart';
 
 import 'lapis_blocks.dart';
@@ -1761,7 +1761,13 @@ String mimeTypeForPath(String path) {
 /// 必须共用 [ankiDictionaryMediaCacheDirPath] + [ankiDictionaryMediaCacheFilename]，
 /// 否则文件名对不上 → repo 读不到 → 卡片留下未替换的 `fushi_dict_N.ext` 坏图。
 String ankiDictionaryMediaCacheDirPath() =>
-    '${Directory.systemTemp.path}/anki-media';
+    '${scratchRootDirectory().path}/$kAnkiMediaStagingDirName';
+
+/// 交给 Anki 的媒体暂存目录在专属临时根下的名字（冻结名：Android 的
+/// `provider_paths.xml` 按它声明 FileProvider 根）。fushi_engine 用它登记
+/// `EngineStorageArea.ankiMediaStaging`；本包在登记表之下，只在
+/// [ankiDictionaryMediaCacheDirPath] 这一处拼路径。
+const String kAnkiMediaStagingDirName = 'anki-media';
 
 /// 词典媒体在缓存目录中的文件名：`fushi_dict_<sha1(dictionary NUL path)>.<ext>`。
 ///

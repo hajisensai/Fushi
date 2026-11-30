@@ -20,9 +20,9 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -119,10 +119,9 @@ void main() {
   /// [acceptsPdf] = host 有没有接 PDF 导入器（app host 有，无头服务端没有）。
   Future<void> startHost({required bool acceptsPdf}) async {
     pdfImports = <(String, List<int>)>[];
-    final LocalLibraryHostService libSvc = LocalLibraryHostService(
-      db: hostDb,
+    final LocalLibraryHostService libSvc = partialLibraryHost(
+      database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       importBookFromFile: (File f) async {
@@ -148,7 +147,7 @@ void main() {
             }
           : null,
     );
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,

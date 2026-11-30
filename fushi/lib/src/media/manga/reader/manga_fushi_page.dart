@@ -257,6 +257,7 @@ import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_dialog.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show KavitaProgress;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 part 'manga_jump_history.part.dart';
 part 'manga_fushi/companion.part.dart';
@@ -3153,7 +3154,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       late final OnlineMangaReaderSession session;
       session = await OnlineMangaReaderSession.open(
         cacheRoot: Directory(
-          p.join(appModel.temporaryDirectory.path, kMangaStreamCacheDirName),
+          AppStorageArea.mangaStreamCacheTemp.pathUnder(
+            appModel.temporaryDirectory.path,
+          ),
         ),
         bookKey: row.bookKey,
         chapterKey: chapter.key,
@@ -6238,9 +6241,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         tailPadMs: appModel.miningAudioTailPadMs,
       );
       if (clip == null || !await File(clip.inputPath).exists()) return null;
-      dir = await Directory.systemTemp.createTemp(
-        'fushi_manga_sentence_audio_',
-      );
+      dir = await createScratchTemp('fushi_manga_sentence_audio_');
       final MiningMediaCompression compression = MiningMediaCompression.resolve(
         imageTier: appModel.miningImageQuality,
         audioTier: appModel.miningAudioQuality,
@@ -6426,7 +6427,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         );
         return null;
       }
-      dir = await Directory.systemTemp.createTemp('fushi_manga_crop_');
+      dir = await createScratchTemp('fushi_manga_crop_');
       // 扩展名跟着真实编码走：两个 Anki 后端都按扩展名推导媒体类型。
       final File out = File(p.join(dir.path, 'card.${cropped.extension}'));
       await out.writeAsBytes(cropped.bytes, flush: true);

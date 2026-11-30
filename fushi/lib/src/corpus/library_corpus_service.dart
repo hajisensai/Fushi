@@ -11,12 +11,12 @@ import 'package:fushi_corpus/fushi_corpus.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
 import 'package:fushi_music/fushi_music.dart'
     show FushiLyrics, LyricTimeline, decodeLyricTimeline;
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/corpus/corpus_documents.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart'
     show parseStoredMusicLyrics, preferredMusicLyricRow;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一批句子 → fushidicts 语料词元线格式（原样交给 fushi_corpus）。在后台 isolate 里调用。
 typedef CorpusTermsFn = Uint8List Function(List<String> sentences);
@@ -575,5 +575,5 @@ class LibraryCorpusService {
 
   /// 语料目录：`<数据根>/corpus`。
   static String directoryUnder(String databaseDirectory) =>
-      p.join(databaseDirectory, 'corpus');
+      AppStorageArea.corpus.pathUnder(databaseDirectory);
 }

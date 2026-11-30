@@ -17,6 +17,7 @@ import 'package:fushi_engine/tts/providers/gpt_sovits_tts_provider.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 持久化：`{dir, port, source, owned}`（设备本地，不进同步 / 备份）。
 const String kGptSovitsLocalPrefKey = 'tts_gpt_sovits_local';
@@ -161,7 +162,7 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
 
   /// 默认安装位置：数据目录下（用户可在安装前换到空间大的盘）。
   static String defaultInstallDir(Directory supportRoot) =>
-      p.join(supportRoot.path, 'gpt_sovits');
+      EngineStorageArea.gptSovits.pathUnder(supportRoot.path);
 
   /// 下载并安装到 [installDir] 下的专属子目录（[gptSovitsPackageDir]）。记下的、
   /// 将来「删除」会删的只有那个子目录。
