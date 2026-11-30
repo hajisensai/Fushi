@@ -31,6 +31,7 @@ import 'package:fushi_engine/media/collections/library_organize/library_organize
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
+import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/media/library_curate/library_agent_review_state.dart';
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
@@ -275,10 +276,15 @@ Future<LibraryAgentReviewSessionResult?> runUnattendedLibraryReview(
   );
   try {
     if (!controller.hasProvider) return null;
-    await controller.send(
+    final AiAgentSendResult sent = await controller.send(
       prompt,
       context: const AgentUiContext(scene: kLibraryAgentReviewScene),
     );
+    // send 不抛错：这一轮出的错照旧交给调用方（它据此记失败、走熔断）。
+    final Object? error = sent.error;
+    if (error != null) {
+      Error.throwWithStackTrace(error, sent.stackTrace ?? StackTrace.current);
+    }
     return LibraryAgentReviewSessionResult(
       stopCodes: <String>[
         for (final AgentEntry e

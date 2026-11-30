@@ -309,7 +309,7 @@ typedef _VolumeIdDart =
     int Function(ffi.Pointer<ffi.Char> path, ffi.Pointer<ffi.Uint64> out);
 
 /// `ffsrs_*` 符号表。构造时就把全部符号解析完：缺符号 = 库不对，立刻抛
-/// [ArgumentError]，由 `FushiFsrs.tryLoad` 转成「不可用」。
+/// [ArgumentError]，由 `FushiFsrs.load` 转成带路径的 `FushiFsrsUnavailableError`。
 class FushiFsrsBindings {
   FushiFsrsBindings(ffi.DynamicLibrary lib)
     : ffsrs_call = lib.lookupFunction<_CallC, _CallC>('ffsrs_call'),

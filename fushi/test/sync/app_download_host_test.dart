@@ -31,6 +31,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/app_download_host.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import '../support/app_host_test_assembly.dart';
 
 const VideoDownloadBackendIdentity _identity = VideoDownloadBackendIdentity(
   kind: 'embedded',
@@ -89,7 +90,7 @@ void main() {
   );
 
   Future<FushiSyncServer> startHost(AppDownloadHost downloads) async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: 'tok',

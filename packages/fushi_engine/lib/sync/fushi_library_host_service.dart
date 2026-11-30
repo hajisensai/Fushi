@@ -11,6 +11,8 @@ import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
+import 'package:fushi_engine/media/video/video_sidecar.dart'
+    show SidecarAudioTrackFile;
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
@@ -84,6 +86,17 @@ const String kVideoSidecarSubtitleQueryParam = 'sidecar';
 /// `/api/host/info` 的能力位：host 会在 `/streamurl` 列出这一集的全部外挂字幕、
 /// 并接受 [kVideoSidecarSubtitleQueryParam]（[VideoSidecarSubtitleListHost]）。
 const String kVideoSidecarSubtitlesCapability = 'videoSidecarSubtitles';
+
+/// `GET /api/library/videos/<id>/sidecaraudio?token=<t>&n=<i>`：这一集第 i 条外挂
+/// 音轨的音频流（M9OEh1PeYH）。与 `/stream` 同待遇——豁免 Basic（播放器 `audio-add`
+/// 是裸 GET），门是 `/streamurl` 签的同一张短时 token（绑定视频与集）；`n` 只能落在
+/// host 自己枚举出的音轨表里（[VideoSidecarAudioListHost]），URL 持有者拿不到别的文件。
+const String kVideoSidecarAudioPathSuffix = 'sidecaraudio';
+
+/// `/api/host/info` 的能力位：host 会在 `/streamurl` 的 `externalAudioTracks` 下发这
+/// 一集的外挂音轨（[VideoSidecarAudioListHost]）。client 不靠它决定行为（老 host 不发
+/// 列表即可），只供诊断 / 混版本排查。
+const String kVideoSidecarAudioCapability = 'videoSidecarAudio';
 
 /// `/api/library/videos/<id>/fingerprint`：host 有这个端点、却担保不了这份字节时的
 /// 状态码（BUG-4782）。404 只留给「老 host 没有这个端点」，两者必须可区分。响应体
@@ -396,7 +409,7 @@ class RemoteAudiobookInfo {
 
 /// host 端「有声书调轴跨设备同步」的**可选**能力（互联完整支持批次；与视频
 /// [VideoDelayHost] 同范式——不并进主接口，避免十余个测试 fake 全量补桩）。
-/// server 用 `is` 探测，host 不实现 → `/delay` 落 404，client best-effort 降级。
+/// 装没装看 [LibraryHostModules] 的槽位，没装 → `/delay` 落 404，client best-effort 降级。
 abstract interface class AudiobookDelayHost {
   /// 读 host 端有声书 [identity] 的调轴。返回 (毫秒（可负）, 更新时刻毫秒)；
   /// 无带戳记录时值取既有 `audiobook_delay_` pref（时间戳 0），未知 identity
@@ -430,7 +443,7 @@ abstract interface class AudiobookContentRevisionHost {
 
 /// host 端「client 导入的字幕设为该视频默认字幕」的**可选**能力（远端视频导入 /
 /// 重定时字幕自动上传）。与 [AudiobookDelayHost] 同范式：不并进主接口，免得十余个
-/// 测试 fake 全量补桩；server 用 `is` 探测，实现了才在 `/api/capabilities` 声明
+/// 测试 fake 全量补桩；装没装看 [LibraryHostModules] 的槽位，装了才在 `/api/capabilities` 声明
 /// `liveLibrary.videoSubtitleDefault`；不实现时带 [kSubtitleDefaultHeader] 的 PUT
 /// 回 409、不落盘——**不能**退回 [FushiLibraryHostService.importVideoSubtitle]，那条
 /// 按 client 报的后缀覆盖同名旧字幕且不留备份（BUG-2728）。
@@ -472,6 +485,24 @@ abstract interface class VideoSidecarSubtitleListHost {
   /// 不必包含 host 用户另行选定、住在别处的默认字幕——服务端会把
   /// [FushiLibraryHostService.resolveVideoSubtitle] 的结果并进列表并标默认。
   Future<List<File>> listVideoSidecarSubtitles(
+    String id, {
+    int episodeIndex = 0,
+  });
+}
+
+/// host 端「列出某一集**全部**外挂音轨」的**可选**能力（M9OEh1PeYH；与
+/// [VideoSidecarSubtitleListHost] 同范式，不扩大主接口）。
+///
+/// 本机播放器起播时会挂上视频旁的外挂音轨（`ep01.jpn.mka`、`Audio 5.1/…`，BUG-5475），
+/// 远端经互联播放同一个视频却一条都拿不到：`/streamurl` 只下发字幕。实现了本接口的
+/// host 在 `/streamurl` 额外下发 `externalAudioTracks[]`（每条一个
+/// [kVideoSidecarAudioPathSuffix] 的 token URL），client 按在线源外挂音轨同一条路
+/// `audio-add … auto` 挂上。不实现 → 不下发，client 行为与从前一致。
+abstract interface class VideoSidecarAudioListHost {
+  /// 视频 [id] 第 [episodeIndex] 集旁的全部外挂音轨（判据与本机播放器同一份
+  /// `discoverSidecarAudioTrackFiles`：同目录 + 直接子目录），按发现顺序。未知视频 /
+  /// 网络流 / 光盘标题 / 目录读不了时返回空表。
+  Future<List<SidecarAudioTrackFile>> listVideoSidecarAudioTracks(
     String id, {
     int episodeIndex = 0,
   });
@@ -1255,21 +1286,40 @@ String? resolveEpubCoverFilePath({
   required String extractDir,
   required String? coverPath,
 }) {
-  bool exists(String path) {
+  for (final String candidate in _epubCoverCandidates(extractDir, coverPath)) {
     try {
-      return File(path).existsSync();
+      if (File(candidate).existsSync()) return candidate;
     } catch (_) {
-      return false;
+      // 探测失败按不存在处理（与旧实现同口径）。
     }
   }
+  return null;
+}
 
-  // 已是存在的绝对路径（视频封面就是绝对路径，故视频侧本就正常）：直接用。
-  if (coverPath != null && coverPath.isNotEmpty && exists(coverPath)) {
-    return coverPath;
+/// [resolveEpubCoverFilePath] 的异步形态（同一候选序）：互联 host 的单书封面端点
+/// 跑在 host 所在 isolate 上（app 里即 UI isolate），不做同步 stat。
+Future<String?> resolveEpubCoverFilePathAsync({
+  required String extractDir,
+  required String? coverPath,
+}) async {
+  for (final String candidate in _epubCoverCandidates(extractDir, coverPath)) {
+    try {
+      if (await File(candidate).exists()) return candidate;
+    } catch (_) {
+      // 探测失败按不存在处理（与同步形态同口径）。
+    }
   }
-  if (extractDir.isEmpty) return null;
+  return null;
+}
 
-  final List<String> candidates = <String>[];
+/// 封面探测候选（按序取首个存在者）：已是绝对路径的 [coverPath] 原样（视频封面就是
+/// 绝对路径），再 [extractDir] + 声明的相对 href（去掉前导 `/`），再约定名
+/// `cover.jpg/jpeg/png`。
+List<String> _epubCoverCandidates(String extractDir, String? coverPath) {
+  final List<String> candidates = <String>[
+    if (coverPath != null && coverPath.isNotEmpty) coverPath,
+  ];
+  if (extractDir.isEmpty) return candidates;
   if (coverPath != null && coverPath.isNotEmpty) {
     String rel = coverPath;
     if (rel.startsWith('/')) rel = rel.substring(1);
@@ -1282,10 +1332,7 @@ String? resolveEpubCoverFilePath({
   ]) {
     candidates.add(p.join(extractDir, name));
   }
-  for (final String candidate in candidates) {
-    if (exists(candidate)) return candidate;
-  }
-  return null;
+  return candidates;
 }
 
 /// host 端某本书的阅读进度（TODO-767 跨设备书籍进度同步）。
@@ -1556,7 +1603,7 @@ class MangaInterconnectUnsupported implements Exception {
 const String kBookProgressBatchPath = '/api/library/book-progress';
 
 /// 「一次交出 host 上全部书的阅读进度」的 host 能力（**可选**，[MangaLibraryHost]
-/// 同一范式：server 用 `is` 协商，不实现的 host 让 [kBookProgressBatchPath] 落 404）。
+/// 同一范式：装没装看 [LibraryHostModules] 的槽位，没装的 host 让 [kBookProgressBatchPath] 落 404）。
 ///
 /// 反馈 kM-Gb_Xnu-：互联 sweep 的书进度阶段原本每本书一次 `GET /progress`，100 本书
 /// 就是 100 次往返，绝大多数书两端早已一致、只是来问一句。这里把读一侧压成一次；
@@ -2341,6 +2388,18 @@ int capFutureSyncStamp(int atMs, {required int nowMs}) {
 int trustedStoredSyncStamp(int storedAtMs, {required int nowMs}) =>
     storedAtMs > nowMs + kSyncFutureStampToleranceMs ? 0 : storedAtMs;
 
+/// [capFutureSyncStamp] 的 SQLite 表达式版：[expr] 是一个非 NULL 整数列 / 表达式，
+/// 结果与 Dart 版逐值相同（同一个 [kSyncFutureStampToleranceMs]）。给只能写成
+/// SQL 的 LWW 合并用（备份合并，BUG-5612），口径不另定义。
+String capFutureSyncStampSql(String expr, {required int nowMs}) =>
+    'MIN($expr, ${nowMs + kSyncFutureStampToleranceMs})';
+
+/// [trustedStoredSyncStamp] 的 SQLite 表达式版：超出未来余量的毒戳按 0，其余原样。
+/// [expr] 是一个非 NULL 整数列 / 表达式。
+String trustedStoredSyncStampSql(String expr, {required int nowMs}) =>
+    '(CASE WHEN $expr > ${nowMs + kSyncFutureStampToleranceMs} '
+    'THEN 0 ELSE $expr END)';
+
 /// 书进度的「可信戳」视图：只把 [RemoteBookProgress.updatedAtMs] 换成
 /// [trustedStoredSyncStamp]（超限毒戳按 0），其余字段原样。戳本来可信时原样返回
 /// 同一个对象。比较前用它，书籍通道才与视频 / 有声书同样能自愈毒戳（BUG-3367 的
@@ -2471,7 +2530,7 @@ class LiveBookProgressWriteOutcome {
 }
 
 /// 可选 host 能力：带结果回执与前置条件的 live 写入（BUG-4431）。与
-/// [MangaLibraryHost] 同范式，server 用 `is` 协商；没实现的 host 端点照旧回 200 空体、
+/// [MangaLibraryHost] 同范式，装没装看 [LibraryHostModules] 的槽位；没装的 host 端点照旧回 200 空体、
 /// 不发 [kLiveWriteHeader]。
 abstract interface class LivePositionWriteHost {
   /// [expectedPositionsMs] 非 null 时是前置条件：host 当前位置不在其中 →
@@ -3272,6 +3331,7 @@ class RemoteVideoInfo {
     bool? hasCover,
     String? coverUrl,
     String? coverPath,
+    String? seriesCoverUrl,
     String? subtitleFileName,
     List<RemoteVideoEmbeddedSubtitleTrack>? embeddedSubtitleTracks,
     int? positionMs,
@@ -3300,7 +3360,7 @@ class RemoteVideoInfo {
     hasCover: hasCover ?? this.hasCover,
     coverUrl: coverUrl ?? this.coverUrl,
     coverPath: coverPath ?? this.coverPath,
-    seriesCoverUrl: seriesCoverUrl,
+    seriesCoverUrl: seriesCoverUrl ?? this.seriesCoverUrl,
     positionMs: positionMs ?? this.positionMs,
     positionUpdatedAtMs: positionUpdatedAtMs ?? this.positionUpdatedAtMs,
     delayMs: delayMs ?? this.delayMs,
@@ -3470,6 +3530,13 @@ class RemoteVideoExternalAudioTrack {
   /// 语言码（若来源给得出）；扩展只给标签时为 null。
   final String? language;
 
+  /// wire 形状（`/streamurl` 的 `externalAudioTracks[]`），缺省值不上 wire。
+  Map<String, Object?> toJson() => <String, Object?>{
+    'url': url,
+    'label': ?label,
+    'language': ?language,
+  };
+
   static RemoteVideoExternalAudioTrack? fromJson(Object? value) {
     if (value is! Map) return null;
     final String url = value['url']?.toString() ?? '';
@@ -3599,10 +3666,11 @@ List<RemoteVideoInfo> dedupeRemoteVideos({
 
 // ── Abstract service ───────────────────────────────────────────────────────
 
-/// host 侧「库感知」服务：把 host 的实时库即时 export/import/delete/list。
-/// 抽象不依赖 AppModel，便于测试用 fake 注入。所有实现里的库变动必须串行
-/// （经 runExclusiveWithSync）——见 LocalLibraryHostService（后续任务实现）。
-abstract class FushiLibraryHostService {
+/// 词典：host 实时词典的清单 / 打包 / 导入 / 删除。
+///
+/// 主库契约 [FushiLibraryHostService] 按域拆出的一块；`LocalLibraryHostService` 里每块是一个
+/// 各自持有装配期依赖的模块类。
+abstract interface class DictionaryLibraryHost {
   /// host 当前实时词典清单（从 DictionaryMeta 表读，不是从任何暂存目录）。
   Future<List<RemoteDictionaryInfo>> listDictionaries();
 
@@ -3615,9 +3683,13 @@ abstract class FushiLibraryHostService {
 
   /// 从 host 实时库删除名为 [name] 的词典（DB 元数据 + 资源目录）。
   Future<void> deleteDictionary(String name);
+}
 
-  // ── 书籍 ─────────────────────────────────────────────────────────────────
-
+/// 书籍：书库清单、EPUB 打包 / 导入 / 删除、阅读进度、封面。
+///
+/// 主库契约 [FushiLibraryHostService] 按域拆出的一块；`LocalLibraryHostService` 里每块是一个
+/// 各自持有装配期依赖的模块类。
+abstract interface class BookLibraryHost {
   /// host 当前书库清单（从 EpubBooks 表读）。
   Future<List<RemoteBookInfo>> listBooks();
 
@@ -3657,8 +3729,17 @@ abstract class FushiLibraryHostService {
   /// [progress] 严格新于 host 已存时间戳才覆盖，避免旧设备滞后上报回退新进度。
   Future<void> putBookProgress(String bookKey, RemoteBookProgress progress);
 
-  // ── 本地音频 ───────────────────────────────────────────────────────────────
+  /// 按 [id]（downloadId：bookKey 或 title）单查该书封面的磁盘绝对路径；无封面 /
+  /// 文件不存在 / id 未知时返回 null。与 [videoCoverPath] 同理——封面端点专用的
+  /// 单行查询，不 materialize 整份 [listBooks]。
+  Future<String?> bookCoverPath(String id);
+}
 
+/// 本地音频库：清单 / 打包 / 导入 / 删除。
+///
+/// 主库契约 [FushiLibraryHostService] 按域拆出的一块；`LocalLibraryHostService` 里每块是一个
+/// 各自持有装配期依赖的模块类。
+abstract interface class LocalAudioLibraryHost {
   /// host 当前本地音频来源清单（displayName + 内容身份 contentId）。
   Future<List<RemoteLocalAudioInfo>> listLocalAudio();
 
@@ -3679,9 +3760,13 @@ abstract class FushiLibraryHostService {
   /// [key] 不是合格内容身份时不删任何东西（幂等返回）。[key] 含路径穿越字符时抛
   /// [ArgumentError]。
   Future<void> deleteLocalAudio(String key);
+}
 
-  // ── 有声书包 ──────────────────────────────────────────────────────────────
-
+/// 有声书包：清单 / 打包 / 导入 / 删除、播放位置。
+///
+/// 主库契约 [FushiLibraryHostService] 按域拆出的一块；`LocalLibraryHostService` 里每块是一个
+/// 各自持有装配期依赖的模块类。
+abstract interface class AudiobookLibraryHost {
   /// host 当前可导出的有声书清单。
   Future<List<RemoteAudiobookInfo>> listAudiobooks();
 
@@ -3722,9 +3807,13 @@ abstract class FushiLibraryHostService {
     int positionMs,
     int updatedAtMs,
   );
+}
 
-  // ── 视频 ──────────────────────────────────────────────────────────────────────
-
+/// 视频：清单、上传、字幕、文件与封面解析、片段音频、播放断点。
+///
+/// 主库契约 [FushiLibraryHostService] 按域拆出的一块；`LocalLibraryHostService` 里每块是一个
+/// 各自持有装配期依赖的模块类。
+abstract interface class VideoLibraryHost {
   /// host 当前视频清单（从 VideoBooks 表读，按 importedAt DESC 排序）。
   ///
   /// 流式播放：视频文件通常数 GB，host→client 只按需流式传输（不走同步管道下发整
@@ -3784,10 +3873,6 @@ abstract class FushiLibraryHostService {
   /// 那一集的文件（仍 DB-only，不接受外部 path）；0 = 当前选中集（`videoPath`）。
   Future<File?> resolveVideoFile(String id, {int episodeIndex = 0});
 
-  /// host 最近 [limit] 条活动事件（`activity_events` 表，按精确时刻倒序），供
-  /// client 新首页 Activity 面板与本地事件混排展示（display-only，不落库）。
-  Future<List<RemoteActivityEvent>> listActivityEvents({int limit = 100});
-
   /// 按 [id]（即 `VideoBooks.bookUid`）单查该视频封面的磁盘绝对路径；无封面 /
   /// 文件不存在 / id 未知时返回 null。
   ///
@@ -3795,11 +3880,6 @@ abstract class FushiLibraryHostService {
   /// 整份 [listVideos] 清单（旧实现每张封面请求重跑全量清单——每行一次目录扫描 +
   /// 多次 DB 查询，N 张封面就是 O(N²)，大库浏览一次封面墙拖成分钟级）。
   Future<String?> videoCoverPath(String id);
-
-  /// 按 [id]（downloadId：bookKey 或 title）单查该书封面的磁盘绝对路径；无封面 /
-  /// 文件不存在 / id 未知时返回 null。与 [videoCoverPath] 同理——封面端点专用的
-  /// 单行查询，不 materialize 整份 [listBooks]。
-  Future<String?> bookCoverPath(String id);
 
   /// 按 [id] 查找对应视频的外挂字幕文件（sidecar）。
   ///
@@ -3847,8 +3927,16 @@ abstract class FushiLibraryHostService {
     int updatedAtMs, {
     int episodeIndex = 0,
   });
+}
 
-  // ── 聚合（统计 + 收藏，TODO-1056 phase C）────────────────────────────────────
+/// 同步状态：活动流、聚合快照、合集清单。
+///
+/// 主库契约 [FushiLibraryHostService] 按域拆出的一块；`LocalLibraryHostService` 里每块是一个
+/// 各自持有装配期依赖的模块类。
+abstract interface class LibrarySyncStateHost {
+  /// host 最近 [limit] 条活动事件（`activity_events` 表，按精确时刻倒序），供
+  /// client 新首页 Activity 面板与本地事件混排展示（display-only，不落库）。
+  Future<List<RemoteActivityEvent>> listActivityEvents({int limit = 100});
 
   /// 读 host 端当前聚合快照（四张统计表 + 挖掘计数 + 收藏词 + 收藏句），编码成互联
   /// 报文体（UTF-8 JSON，`aggregate_wire_codec.dart`），供 client 拉取 host 真相源做
@@ -3867,8 +3955,6 @@ abstract class FushiLibraryHostService {
   /// 不是 object），什么都不写，端点据此回 400。
   Future<bool> applyAggregateBody(Uint8List body);
 
-  // ── 合集清单（多端库联合视图 §2.3 任务5.2）──────────────────────────────────
-
   /// 读 host 当前合集全量快照清单（`loadLocalCollectionManifest` 结果）。GET
   /// `/api/library/collections` 返回其 canonicalJson，供 client 拉取 host 合集真相源
   /// 做读-合并-写。纯读，无副作用。
@@ -3885,10 +3971,24 @@ abstract class FushiLibraryHostService {
   );
 }
 
+/// host 侧「库感知」服务的主契约：把 host 的实时库即时 export/import/delete/list。
+///
+/// 是六块按域契约的并集（词典 / 书 / 本地音频 / 有声书 / 视频 / 同步状态），服务器的 handler 与测试
+/// 替身拿它当一个整体用；真实实现 `LocalLibraryHostService` 把每个方法转给对应域的模块类。
+/// 所有实现里的库变动必须串行（经库锁）。
+abstract interface class FushiLibraryHostService
+    implements
+        DictionaryLibraryHost,
+        BookLibraryHost,
+        LocalAudioLibraryHost,
+        AudiobookLibraryHost,
+        VideoLibraryHost,
+        LibrarySyncStateHost {}
+
 /// host 端「列删除墓碑」的**可选**能力（显式确认式删除传播，host→client 消费方向）。
 /// 与 [FushiLibraryHostService] 分开：不是每个 host 实现（尤其测试 fake）都需要它，
-/// 塞进主接口会强制全部实现者补方法（Never break userspace）。真实 host
-/// （[LocalLibraryHostService]）额外 implements 本接口；server 用 `is` 探测——不实现
+/// 塞进主接口会强制全部实现者补方法（Never break userspace）。真实 host 由
+/// [LocalLibraryHostService] 的同步状态模块提供；装没装看 [LibraryHostModules] 的槽位——没装
 /// 就 GET `/api/tombstones` → 404，client 侧 [getRemoteDeletionTombstones] 已优雅降级。
 abstract interface class DeletionTombstoneHost {
   /// 列出 host 当前全部删除墓碑（`sync_deletion_tombstones`）为 JSON 数组，供 client
@@ -3927,7 +4027,7 @@ abstract interface class PeerPushDeletionGate {
 /// userspace）。书 / 有声书 / 本地音频 / 词典的 delete 是主接口的历史既成事实，新增的
 /// 视频删除不再扩大那个面。
 ///
-/// server 用 `is` 探测——host 不实现就让 `DELETE /api/library/videos/<id>` 落 404，
+/// 装没装看 [LibraryHostModules] 的槽位——没装就让 `DELETE /api/library/videos/<id>` 落 404，
 /// client 侧 [RemoteVideoDeletionClient.deleteRemoteVideo] 已按 404/405 优雅降级
 /// （旧版本 host 天然如此）。
 abstract interface class VideoDeletionHost {
@@ -3946,7 +4046,7 @@ abstract interface class VideoDeletionHost {
 /// host 端「标签清单」的**可选**能力（互联标签同步，`tag_sync.dart`）。
 ///
 /// 与 [VideoMetadataHost] 同范式：不扩大主接口（十余个测试 fake 全量 implements），
-/// server 用 `is` 探测，不实现 → `/api/library/tags` 404，能力位
+/// 装没装看 [LibraryHostModules] 的槽位，没装 → `/api/library/tags` 404，能力位
 /// `liveLibrary.tags=false`，client 记一条「对端版本过旧」后跳过标签维度。
 abstract interface class TagSyncHost {
   /// host 全部宿主（书 / 漫画 / 字幕书 / 视频 / 合集 / 游戏）的标签时钟清单。纯读。
@@ -3958,19 +4058,25 @@ abstract interface class TagSyncHost {
 
 /// host 端「能否收下对端推来的 PDF 书」的**可选**能力（反馈 Jq1_ujHa4t）。
 ///
-/// 与 [TagSyncHost] 同范式（server 用 `is` 探测、不扩大主接口），但多一层运行时
-/// 判断：同一个 `LocalLibraryHostService` 在 app 里接了 PDF 导入器（pdfrx 量页数 /
-/// 渲染封面），在无头服务端则没有——能力位 `liveLibrary.pdfBooks` 取
-/// [acceptsPdfBooks]。client 只在它为 true 时才推 PDF，否则 PDF 留在本机，不往收不
-/// 下的 host 白传一遍再收 500。
+/// PDF 原件与 EPUB / 漫画包走同一个 books 端点推来，服务器按内容嗅探：是 PDF 就交给这个模块，
+/// [BookLibraryHost.importBook] 不碰 PDF。模块自己持有 PDF 导入器（app 里是 pdfrx 量页数 / 渲染封面），
+/// 无头服务端没有 PDF 引擎——装配期依赖不齐就**没有这个模块**（`LibraryHostModules.pdfBooks`），
+/// 能力位 `liveLibrary.pdfBooks` 就是模块在不在，推来的 PDF 由服务器当场 415 拒收，没有「模块在、
+/// 却收不下」的中间态。client 只在能力位为 true 时才推 PDF，否则 PDF 留在本机。
 abstract interface class PdfBookImportHost {
-  /// 这台 host 能否把推来的 PDF 原件导入书库。
-  bool get acceptsPdfBooks;
+  /// 把推来的 PDF 原件导入书库。[title] 是推送方 URL 里的书名（host 端 bookKey 由它派生）；
+  /// [displayTitle] / [displayTitleAt] 同 [BookLibraryHost.importBook]（BUG-1503，没带时 null / 0）。
+  Future<void> importPdfBook(
+    File pdfFile, {
+    required String title,
+    required String? displayTitle,
+    required int displayTitleAt,
+  });
 }
 
 /// host 端「作品图谱清单」的**可选**能力（互联作品图谱同步，`media_link_sync.dart`）。
 ///
-/// 与 [TagSyncHost] 同范式：server 用 `is` 探测，不实现 → `/api/library/media-links`
+/// 与 [TagSyncHost] 同范式：装没装看 [LibraryHostModules] 的槽位，没装 → `/api/library/media-links`
 /// 404，能力位 `liveLibrary.mediaLinks=false`，client 记一条「对端版本过旧」后跳过。
 abstract interface class MediaLinkSyncHost {
   /// host 全部作品连接（含建议与墓碑）的清单。纯读。
@@ -3983,7 +4089,7 @@ abstract interface class MediaLinkSyncHost {
 /// host 端「收下对端注册的流媒体书」的**可选**能力（拍板台 Z2OhxAjKVv，
 /// `stream_video_sync.dart`）。
 ///
-/// 与 [MediaLinkSyncHost] 同范式：server 用 `is` 探测，不实现 →
+/// 与 [MediaLinkSyncHost] 同范式：装没装看 [LibraryHostModules] 的槽位，没装 →
 /// `PUT /api/library/videos/<id>/streamentry` 404，能力位
 /// `liveLibrary.streamVideos=false`。client **先看能力位再推**：老 host 没有这条
 /// 路由，带后缀的 PUT 会落进「裸 id 上传视频」分支，把请求体当视频文件入库。
@@ -3999,7 +4105,7 @@ abstract interface class StreamVideoSyncHost {
 /// host 端「视频刮削元数据」的**可选**能力（`docs/specs/2026-09-12-interconnect-scrape-metadata.md`）。
 ///
 /// 与 [DeletionTombstoneHost] 同范式：主接口有十余个测试 fake 全量 implements，
-/// 新能力不扩大那个面。server 用 `is` 探测，不实现 → `/api/library/metadata*` 404，
+/// 新能力不扩大那个面。装没装看 [LibraryHostModules] 的槽位，没装 → `/api/library/metadata*` 404，
 /// 能力位 `liveLibrary.videoMetadata=false`，client 静默跳过。
 abstract interface class VideoMetadataHost {
   /// 7c：host 全部作品的刮削元数据（`VideoMetadataWorks` + 从属表反向装载）。
@@ -4040,8 +4146,8 @@ abstract interface class VideoMetadataHost {
 
 /// host 端「TMDB 备选排序」的**可选**能力（Shoko `PreferredAlternateOrderingID` 的
 /// 互联面）：客户端列出 host 上某部剧的 episode groups，选定后由 host 写作品行、
-/// 上 `episodeGroup` 锁并按分组重刮。与 [VideoMetadataHost] 同范式：server 用 `is`
-/// 探测，不实现 → `/api/library/metadata/episode-group*` 404，能力位
+/// 上 `episodeGroup` 锁并按分组重刮。与 [VideoMetadataHost] 同范式：装没装看 [LibraryHostModules] 的槽位，
+/// 没装 → `/api/library/metadata/episode-group*` 404，能力位
 /// `liveLibrary.videoMetadataOrdering=false`。
 abstract interface class VideoMetadataOrderingHost {
   /// [key] 对应作品的全部备选排序 + 当前选定。作品没有 TMDB 剧集身份 / host 无
@@ -4063,7 +4169,7 @@ abstract interface class VideoMetadataOrderingHost {
 /// 弹幕（弹弹play）按文件名 + 前 16 MiB md5 + 字节数匹配，client 远端流播时本机
 /// 没有文件、算不出指纹，弹幕整条短路。host 用自己的文件算好下发，client 再自己
 /// 去问弹弹play——与「下载到本机再播」走同一条匹配。与 [VideoPlaybackSyncHost]
-/// 同范式：server 用 `is` 探测，不实现 → `/api/library/videos/<id>/danmakukey` 404，
+/// 同范式：装没装看 [LibraryHostModules] 的槽位，没装 → `/api/library/videos/<id>/danmakukey` 404，
 /// client 当作没有弹幕来源（与改动前相同）。
 abstract interface class VideoDanmakuKeyHost {
   /// 视频 [id] 第 [episodeIndex] 集文件的弹弹play 指纹；视频未知 / 没有本地媒体
@@ -4072,8 +4178,8 @@ abstract interface class VideoDanmakuKeyHost {
 }
 
 /// host 端「把一张原盘按只读目录共享给对端」的**可选**能力（远端原盘第二期，
-/// `disc_share_routes.dart`）。与 [VideoDanmakuKeyHost] 同范式：server 用 `is`
-/// 探测，不实现 → `/api/library/videos/<id>/disc` 404、能力位不出现。
+/// `disc_share_routes.dart`）。与 [VideoDanmakuKeyHost] 同范式：装没装看 [LibraryHostModules] 的槽位，
+/// 没装 → `/api/library/videos/<id>/disc` 404、能力位不出现。
 abstract interface class VideoDiscShareHost {
   /// 视频 [id] 若是一条原盘标题（蓝光 `.mpls` / DVD title），返回它所在盘的本机
   /// 盘根（目录或 `.iso`）；不是原盘标题、行不存在或盘已不在 → null。路径只来自
@@ -4116,7 +4222,7 @@ const String kVideoClipAudioDiscTitleDvdAngleCapability =
 
 /// host 端「按（盘, title）裁音频」的**可选**能力（远端原盘会话：盘在 host 上，会话里
 /// 正在看的 title 可能是库里没有行的特典 / 菜单 title）。与 [VideoClipExportHost] 同范式：
-/// server 用 `is` 探测，不实现 → `clipaudio?discTitle=` 404、能力位
+/// 装没装看 [LibraryHostModules] 的槽位，没装 → `clipaudio?discTitle=` 404、能力位
 /// [kVideoClipAudioDiscTitleCapability] 为 false。
 abstract interface class VideoDiscTitleAudioHost {
   /// 在 host 本地裁出视频 [id] 那一行所在蓝光盘上 [discTitle]（相对盘根，
@@ -4142,7 +4248,7 @@ abstract interface class VideoDiscTitleAudioHost {
 /// 分工：host 只裁**无字幕**的原料段（本地文件、不经网络 / TLS，与 `clipaudio` 同一
 /// 理由——移动端 client ffmpeg 打不开 host 自签 https / token 流）；字幕烧录留在
 /// client，用它屏幕上正在显示的那份 cue（含 ASS 样式、用户调轴与字幕外观），与本机
-/// 导出共用同一个导出器。与 [VideoDiscShareHost] 同范式：server 用 `is` 探测，不实现
+/// 导出共用同一个导出器。与 [VideoDiscShareHost] 同范式：装没装看 [LibraryHostModules] 的槽位，不实现
 /// → `/api/library/videos/<id>/clipvideo` 404、能力位 [kVideoClipExportCapability]
 /// 为 false，client 提示「对端版本过低」而不发请求。
 abstract interface class VideoClipExportHost {
@@ -4166,7 +4272,7 @@ abstract interface class VideoClipExportHost {
 /// 与 [FushiLibraryHostService] 分开的理由同 [VideoDeletionHost]：主接口有十余个
 /// 测试 fake 用 `implements` 全量实现，往主接口加方法会强制它们全部补桩。
 ///
-/// server 用 `is` 探测——host 不实现就让 `GET/PUT /api/library/videos/<id>/playback`
+/// 装没装看 [LibraryHostModules] 的槽位——没装就让 `GET/PUT /api/library/videos/<id>/playback`
 /// 落 404；client 上报是 best-effort（失败只记日志），本地 prefs 已持久化，对旧
 /// host 优雅降级（Never break userspace）。
 abstract interface class VideoPlaybackSyncHost {

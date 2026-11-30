@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:fushi_core/fushi_core.dart'
     show
         EpubBookRow,
@@ -16,6 +15,7 @@ import 'package:fushi_core/fushi_core.dart'
         isDeviceBackupKey,
         isScheduledRestorePointId,
         kMinSupportedSchemaVersion,
+        kRestorePointMetaFileName,
         RestorePoint,
         VideoBookRow,
         VideoDownloadJobRow;
@@ -43,8 +43,10 @@ import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart'
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_download_support.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart';
@@ -149,6 +151,254 @@ void _runDetached(String label, Future<Object?> Function() body) {
     }),
   );
 }
+
+// ── 还原点 / 自动备份（docs/specs/2026-11-25-auto-backup-restore-points.md）──
+
+/// 还原点与自动备份的操作实现（声明见
+/// `packages/fushi_cli/lib/src/ops/specs/restore_point_ops.dart`，CLI 是 `fushi_cli backup points` /
+/// `point-restore` / `auto` / `auto-run`）。
+List<FushiOp> buildRestorePointOps(OpDescribeKit kit) {
+  final OpContext context = kit.context;
+  return <FushiOp>[
+    // 列出全部还原点（更新前 / 回滚前 / 定时 / 操作前，加覆盖前快照与检查数据库的备份）。
+    RestorePointOps.list.bind(
+      handler: (OpArgs args) async => <String, Object?>{
+        'points': <Map<String, Object?>>[
+          for (final RestorePointEntry e in _restorePointEntries(
+            context.appModel,
+          ))
+            _restorePointEntryToWire(e),
+        ],
+      },
+    ),
+    // 本机当互联 host 时别的设备复制过来的备份，按设备分组（本机自己的设备键不在里面）。
+    RestorePointOps.receivedList.bind(
+      handler: (OpArgs args) async {
+        final ReceivedDeviceBackups received = await _receivedDeviceBackups(
+          context.appModel,
+        );
+        return <String, Object?>{
+          'root': received.inbox.root,
+          'devices': <Map<String, Object?>>[
+            for (final ReceivedDeviceBackupGroup g in await received.list())
+              receivedDeviceBackupGroupToWire(g, received.inbox.root),
+          ],
+        };
+      },
+    ),
+    // 删收到的备份：给了 id 删那一份，否则删那台设备的全部。删了撤销不了，要用户表态。
+    RestorePointOps.receivedDelete.bind(
+      handler: (OpArgs args) async {
+        final String device = args.requiredText(
+          RestorePointOps.receivedDevice,
+        );
+        final String? id = args.text(RestorePointOps.receivedId);
+        // 参数先于 app 校验（键 / id 来自终端）。
+        if (!isDeviceBackupKey(device)) {
+          throw CtlFailure.badRequest('不是设备键：$device');
+        }
+        if (id != null && !isScheduledRestorePointId(id)) {
+          throw CtlFailure.badRequest('不是备份 id：$id');
+        }
+        final ReceivedDeviceBackups received = await _receivedDeviceBackups(
+          context.appModel,
+        );
+        final bool deleted;
+        try {
+          deleted = id == null
+              ? await received.deleteDevice(device)
+              : await received.deleteCopy(device, id);
+        } on ArgumentError catch (e) {
+          throw CtlFailure.badRequest('${e.name ?? 'device'}：${e.message}');
+        }
+        if (!deleted) {
+          throw CtlFailure.notFound(
+            id == null ? '没有这台设备的备份：$device' : '没有这份备份：$device/$id',
+          );
+        }
+        return <String, Object?>{
+          'device': device,
+          'id': ?id,
+          'deleted': true,
+          'message': id == null ? '已删除设备 $device 的全部备份' : '已删除备份 $device/$id',
+        };
+      },
+      gates: <OpParam, OpGateRule>{
+        RestorePointOps.receivedConfirm: OpGateRule(
+          refusal: () =>
+              const CtlFailure.badRequest('删除收到的备份 需要确认（confirm: true）'),
+        ),
+      },
+    ),
+    // 自动备份的设置与状态（与设置页状态行同源）。
+    RestorePointOps.autoStatus.bind(
+      handler: (OpArgs args) async {
+        final AppModel appModel = context.appModel;
+        final AutoBackupSettings settings = appModel.autoBackupSettings;
+        final AutoBackupStatus status = appModel.autoBackup.status.value;
+        final List<RestorePoint> kept = appModel.autoBackup.scheduledPoints(
+          settings,
+        );
+        return <String, Object?>{
+          'interval': settings.interval.name,
+          'preferredMinuteOfDay': ?settings.preferredMinuteOfDay,
+          'categories': <String>[
+            for (final BackupCategory c in settings.categories) c.name,
+          ],
+          'srsMedia': settings.includeSrsMedia,
+          'folder': appModel.autoBackup.scheduledStore(settings).root,
+          'running': appModel.autoBackup.running,
+          'lastResult': ?status.lastResult?.name,
+          'lastSuccessAt': ?status.lastSuccessMs,
+          'lastSuccessBytes': ?status.lastSuccessBytes,
+          'lastError': ?status.lastError,
+          if (status.missingData.isNotEmpty) 'missingData': status.missingData,
+          'overdue': isAutoBackupOverdue(
+            settings: settings,
+            now: DateTime.now(),
+            lastSatisfied: status.lastSatisfied,
+          ),
+          'kept': kept.length,
+          'keptBytes': kept.fold<int>(
+            0,
+            (int sum, RestorePoint point) => sum + point.totalBytes,
+          ),
+          // 副本（用户文件夹 / 云端 / 服务器）的复制状态：目标只是短键（不含句柄 / 凭据）。
+          'cloudCopies': settings.cloudCopies,
+          'serverCopies': settings.serverCopies,
+          if (status.mirror.toJson().isNotEmpty)
+            'folderCopy': status.mirror.toJson(),
+          if (status.cloud.toJson().isNotEmpty)
+            'cloudCopy': status.cloud.toJson(),
+          if (status.server.toJson().isNotEmpty)
+            'serverCopy': status.server.toJson(),
+        };
+      },
+    ),
+    // 立即自动备份：与设置页「立即备份」同一个 [AutoBackupController.backUpNow]（不看到期、不因
+    // 没变化跳过）。已有备份在跑时 409。撤销删掉它建的那个还原点。
+    RestorePointOps.autoRun.bind(
+      handler: (OpArgs args) async {
+        final AppModel appModel = context.appModel;
+        if (appModel.backupExportActive || appModel.autoBackup.running) {
+          throw const CtlFailure.conflict('已有一个备份在进行中');
+        }
+        final AutoBackupOutcome outcome = await appModel.autoBackup.backUpNow();
+        if (outcome == AutoBackupOutcome.busy) {
+          throw const CtlFailure.conflict('已有一个备份在进行中，或正在恢复数据');
+        }
+        final AutoBackupStatus status = appModel.autoBackup.status.value;
+        if (outcome == AutoBackupOutcome.failed) {
+          throw CtlFailure.rejected(
+            '自动备份失败：${redactCtlSecrets(status.lastError ?? '')}',
+          );
+        }
+        final RestorePoint? point = outcome == AutoBackupOutcome.created
+            ? appModel.autoBackup
+                  .scheduledPoints()
+                  .where((RestorePoint p) => p.id == status.lastSuccessPointId)
+                  .firstOrNull
+            : null;
+        return <String, Object?>{
+          'outcome': outcome.name,
+          'id': ?point?.id,
+          'path': ?point?.directory,
+          'bytes': ?point?.totalBytes,
+        };
+      },
+      undo: _createdRestorePointUndo(),
+    ),
+    // 从还原点恢复：fill = 只补缺合并（已有的行不动），replace = 先拍操作前还原点再整体换回。
+    // 两种都关库、走全屏遮罩并重启，与还原点页同一套动作；需要用户表态（与恢复备份同一道门）。
+    RestorePointOps.restore.bind(
+      handler: (OpArgs args) async {
+        final String id = args.requiredText(RestorePointOps.restoreId);
+        final String mode = args.requiredText(RestorePointOps.restoreMode);
+        final AppModel appModel = context.appModel;
+        if (appModel.backupExportActive) {
+          throw const CtlFailure.conflict('备份导出进行中，先等它结束');
+        }
+        final RestorePointEntry? entry = _restorePointEntries(
+          appModel,
+        ).where((RestorePointEntry e) => e.id == id).firstOrNull;
+        if (entry == null) throw CtlFailure.notFound('没有这个还原点：$id');
+        if (mode == 'fill') {
+          if (!entry.canFillIn) {
+            throw const CtlFailure.rejected('这个还原点不能补回内容（版本不兼容或没有主库副本）');
+          }
+          await _uiContext(context);
+          _runDetached(
+            'backup.restore-point.fill',
+            () => fillInFromRestorePoint(
+              appModel,
+              entry,
+              restorePointUiFlowsFor(appModel),
+            ),
+          );
+        } else {
+          // mode 的取值（fill / replace）由声明的 enumValues 在进实现之前校验过。
+          if (!entry.canReplace) {
+            throw const CtlFailure.rejected('这个还原点不能用来替换（版本不兼容或不是还原点）');
+          }
+          await _uiContext(context);
+          // 查锁、钉住目标点、拍操作前还原点：任何一步不成都在动任何东西之前抛出，同步等到
+          // 这一步，失败直接回终端。
+          final RestorePointReplaceTicket ticket;
+          try {
+            ticket = await prepareRestorePointReplace(appModel, entry);
+          } on RestorePointBusyException {
+            throw const CtlFailure.conflict('备份导出进行中，先等它结束');
+          } on NotEnoughSpaceException {
+            throw const CtlFailure.rejected(
+              '存储空间不够，没拍成替换前的还原点，什么都没替换（not_enough_space）',
+            );
+          }
+          _runDetached(
+            'backup.restore-point.replace',
+            () => runRestorePointReplace(
+              appModel,
+              ticket,
+              restorePointUiFlowsFor(appModel),
+            ),
+          );
+        }
+        return <String, Object?>{
+          'ok': true,
+          'started': true,
+          'id': id,
+          'mode': mode,
+          'message': '已开始恢复，完成后 app 会自动重启',
+        };
+      },
+      gates: <OpParam, OpGateRule>{
+        RestorePointOps.restoreConfirm: OpGateRule(
+          refusal: () =>
+              const CtlFailure.badRequest('从还原点恢复 需要确认（confirm: true）'),
+        ),
+      },
+    ),
+  ];
+}
+
+/// 「立即自动备份」的撤销：删掉它建的那个还原点目录（目录已不在 / 不是还原点 = superseded）。
+OpUndo _createdRestorePointUndo() => OpUndo(
+  record: (OpArgs call, Map<String, Object?> before, Object? result) {
+    final Object? path = result is Map ? result['path'] : null;
+    return OpUndoRecord(
+      payload: <String, Object?>{'path': path is String ? path : null},
+      after: path is String ? path : null,
+    );
+  },
+  revert: (Map<String, Object?> payload) async {
+    final Object? path = payload['path'];
+    if (path is! String) return const OpUndoOutcome.superseded('这次没有新建还原点');
+    if (!await File(p.join(path, kRestorePointMetaFileName)).exists()) {
+      return const OpUndoOutcome.superseded('还原点已不在');
+    }
+    await Directory(path).delete(recursive: true);
+    return const OpUndoOutcome.done();
+  },
+);
 
 // ── 备份 ─────────────────────────────────────────────────────────────
 
@@ -462,204 +712,6 @@ List<CtlRoute> _backupRoutes(
       'last': ?tasks.lastBackup,
     };
   }),
-  // ── 还原点 / 自动备份（docs/specs/2026-11-25-auto-backup-restore-points.md）──
-  // 列出全部还原点（更新前 / 回滚前 / 定时 / 操作前，加覆盖前快照与检查数据库的备份）。
-  CtlRoute.get('/api/admin/restore-points', (CtlCall call) async {
-    return <String, Object?>{
-      'points': <Map<String, Object?>>[
-        for (final RestorePointEntry e in _restorePointEntries(
-          context.appModel,
-        ))
-          _restorePointEntryToWire(e),
-      ],
-    };
-  }),
-  // 本机当互联 host 时别的设备复制过来的备份，按设备分组（本机自己的设备键不在里面）。
-  CtlRoute.get('/api/admin/restore-points/received', (CtlCall call) async {
-    final ReceivedDeviceBackups received = await _receivedDeviceBackups(
-      context.appModel,
-    );
-    return <String, Object?>{
-      'root': received.inbox.root,
-      'devices': <Map<String, Object?>>[
-        for (final ReceivedDeviceBackupGroup g in await received.list())
-          receivedDeviceBackupGroupToWire(g, received.inbox.root),
-      ],
-    };
-  }),
-  // 删收到的备份：给了 id 删那一份，否则删那台设备的全部。删了撤销不了，要 `confirm: true`。
-  CtlRoute.post('/api/admin/restore-points/received/delete', (
-    CtlCall call,
-  ) async {
-    _requireConfirm(call, '删除收到的备份');
-    final String device = call.requireString('device');
-    final String? id = call.optString('id');
-    // 参数先于 app 校验（键 / id 来自终端）。
-    if (!isDeviceBackupKey(device)) {
-      throw CtlFailure.badRequest('不是设备键：$device');
-    }
-    if (id != null && !isScheduledRestorePointId(id)) {
-      throw CtlFailure.badRequest('不是备份 id：$id');
-    }
-    final ReceivedDeviceBackups received = await _receivedDeviceBackups(
-      context.appModel,
-    );
-    final bool deleted;
-    try {
-      deleted = id == null
-          ? await received.deleteDevice(device)
-          : await received.deleteCopy(device, id);
-    } on ArgumentError catch (e) {
-      throw CtlFailure.badRequest('${e.name ?? 'device'}：${e.message}');
-    }
-    if (!deleted) {
-      throw CtlFailure.notFound(
-        id == null ? '没有这台设备的备份：$device' : '没有这份备份：$device/$id',
-      );
-    }
-    return <String, Object?>{
-      'device': device,
-      'id': ?id,
-      'deleted': true,
-      'message': id == null ? '已删除设备 $device 的全部备份' : '已删除备份 $device/$id',
-    };
-  }),
-  // 自动备份的设置与状态（与设置页状态行同源）。
-  CtlRoute.get('/api/admin/auto-backup/status', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    final AutoBackupSettings settings = appModel.autoBackupSettings;
-    final AutoBackupStatus status = appModel.autoBackup.status.value;
-    final List<RestorePoint> kept = appModel.autoBackup.scheduledPoints(
-      settings,
-    );
-    return <String, Object?>{
-      'interval': settings.interval.name,
-      'preferredMinuteOfDay': ?settings.preferredMinuteOfDay,
-      'categories': <String>[
-        for (final BackupCategory c in settings.categories) c.name,
-      ],
-      'srsMedia': settings.includeSrsMedia,
-      'folder': appModel.autoBackup.scheduledStore(settings).root,
-      'running': appModel.autoBackup.running,
-      'lastResult': ?status.lastResult?.name,
-      'lastSuccessAt': ?status.lastSuccessMs,
-      'lastSuccessBytes': ?status.lastSuccessBytes,
-      'lastError': ?status.lastError,
-      if (status.missingData.isNotEmpty) 'missingData': status.missingData,
-      'overdue': isAutoBackupOverdue(
-        settings: settings,
-        now: DateTime.now(),
-        lastSatisfied: status.lastSatisfied,
-      ),
-      'kept': kept.length,
-      'keptBytes': kept.fold<int>(
-        0,
-        (int sum, RestorePoint point) => sum + point.totalBytes,
-      ),
-      // 副本（用户文件夹 / 云端 / 服务器）的复制状态：目标只是短键（不含句柄 / 凭据）。
-      'cloudCopies': settings.cloudCopies,
-      'serverCopies': settings.serverCopies,
-      if (status.mirror.toJson().isNotEmpty)
-        'folderCopy': status.mirror.toJson(),
-      if (status.cloud.toJson().isNotEmpty) 'cloudCopy': status.cloud.toJson(),
-      if (status.server.toJson().isNotEmpty)
-        'serverCopy': status.server.toJson(),
-    };
-  }),
-  // 立即自动备份：与设置页「立即备份」同一个 [AutoBackupController.backUpNow]（不看到期、不因
-  // 没变化跳过）。已有备份在跑时 409。
-  CtlRoute.post('/api/admin/auto-backup/run', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    if (appModel.backupExportActive || appModel.autoBackup.running) {
-      throw const CtlFailure.conflict('已有一个备份在进行中');
-    }
-    final AutoBackupOutcome outcome = await appModel.autoBackup.backUpNow();
-    if (outcome == AutoBackupOutcome.busy) {
-      throw const CtlFailure.conflict('已有一个备份在进行中，或正在恢复数据');
-    }
-    final AutoBackupStatus status = appModel.autoBackup.status.value;
-    if (outcome == AutoBackupOutcome.failed) {
-      throw CtlFailure.rejected(
-        '自动备份失败：${redactCtlSecrets(status.lastError ?? '')}',
-      );
-    }
-    final RestorePoint? point = outcome == AutoBackupOutcome.created
-        ? appModel.autoBackup
-              .scheduledPoints()
-              .where((RestorePoint p) => p.id == status.lastSuccessPointId)
-              .firstOrNull
-        : null;
-    return <String, Object?>{
-      'outcome': outcome.name,
-      'id': ?point?.id,
-      'path': ?point?.directory,
-      'bytes': ?point?.totalBytes,
-    };
-  }),
-  // 从还原点恢复：fill = 只补缺合并（已有的行不动），replace = 先拍操作前还原点再整体换回。
-  // 两种都关库、走全屏遮罩并重启，与还原点页同一套动作；需要 `confirm: true`（与恢复备份同一道门）。
-  CtlRoute.post('/api/admin/restore-points/restore', (CtlCall call) async {
-    _requireConfirm(call, '从还原点恢复');
-    final String id = call.requireString('id');
-    final String mode = call.requireString('mode');
-    final AppModel appModel = context.appModel;
-    if (appModel.backupExportActive) {
-      throw const CtlFailure.conflict('备份导出进行中，先等它结束');
-    }
-    final RestorePointEntry? entry = _restorePointEntries(
-      appModel,
-    ).where((RestorePointEntry e) => e.id == id).firstOrNull;
-    if (entry == null) throw CtlFailure.notFound('没有这个还原点：$id');
-    switch (mode) {
-      case 'fill':
-        if (!entry.canFillIn) {
-          throw const CtlFailure.rejected('这个还原点不能补回内容（版本不兼容或没有主库副本）');
-        }
-        await _uiContext(context);
-        _runDetached(
-          'backup.restore-point.fill',
-          () => fillInFromRestorePoint(
-            appModel,
-            entry,
-            restorePointUiFlowsFor(appModel),
-          ),
-        );
-      case 'replace':
-        if (!entry.canReplace) {
-          throw const CtlFailure.rejected('这个还原点不能用来替换（版本不兼容或不是还原点）');
-        }
-        await _uiContext(context);
-        // 查锁、钉住目标点、拍操作前还原点：任何一步不成都在动任何东西之前抛出，同步等到这一步，
-        // 失败直接回终端。
-        final RestorePointReplaceTicket ticket;
-        try {
-          ticket = await prepareRestorePointReplace(appModel, entry);
-        } on RestorePointBusyException {
-          throw const CtlFailure.conflict('备份导出进行中，先等它结束');
-        } on NotEnoughSpaceException {
-          throw const CtlFailure.rejected(
-            '存储空间不够，没拍成替换前的还原点，什么都没替换（not_enough_space）',
-          );
-        }
-        _runDetached(
-          'backup.restore-point.replace',
-          () => runRestorePointReplace(
-            appModel,
-            ticket,
-            restorePointUiFlowsFor(appModel),
-          ),
-        );
-      default:
-        throw const CtlFailure.badRequest('mode 只能是 fill 或 replace');
-    }
-    return <String, Object?>{
-      'ok': true,
-      'started': true,
-      'id': id,
-      'mode': mode,
-      'message': '已开始恢复，完成后 app 会自动重启',
-    };
-  }),
   // 恢复备份：交给 app 既有的导入编排 [runBackupImportFlowForFile]（校验 → 确认框
   // 选覆盖 / 合并与分类 → 关库导入 → 自动重启）。
   //
@@ -847,11 +899,9 @@ Future<VideoDownloadJobRow> _requireJob(AppModel appModel, String id) async {
 DiscoveryDownloadQueue? _directQueue(AppModel appModel) =>
     appModel.isDatabaseReady ? appModel.discoveryDownloadQueue : null;
 
-DiscoveryDownloadTask _requireDirectTask(AppModel appModel, int taskId) {
-  for (final DiscoveryDownloadTask task
-      in _directQueue(appModel)?.tasks ?? const <DiscoveryDownloadTask>[]) {
-    if (task.taskId == taskId) return task;
-  }
+DiscoveryDownloadTask _requireDirectTask(AppModel appModel, String taskId) {
+  final DiscoveryDownloadTask? task = _directQueue(appModel)?.taskById(taskId);
+  if (task != null) return task;
   throw CtlFailure.notFound('没有这个直链任务：$kCtlDirectDownloadIdPrefix$taskId');
 }
 
@@ -942,7 +992,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       return directDownloadTaskToWire(_requireDirectTask(appModel, directId));
     }
@@ -1056,7 +1106,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       // 与下载页直链行「取消」同一入口：`.part` 保留，重试即续传。
       _directQueue(appModel)!.cancel(_requireDirectTask(appModel, directId));
@@ -1089,7 +1139,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(id);
+    final String? directId = parseDirectDownloadTaskId(id);
     if (directId != null) {
       final DiscoveryDownloadTask task = _requireDirectTask(appModel, directId);
       if (task.status != DiscoveryDownloadStatus.failed &&
@@ -1228,7 +1278,7 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         remote.release();
       }
     }
-    final int? directId = parseDirectDownloadTaskId(call.params['id']!);
+    final String? directId = parseDirectDownloadTaskId(call.params['id']!);
     if (directId != null) {
       // 与下载页直链行「删除任务」同一入口（[DiscoveryDownloadQueue.remove]）：只摘
       // 行，`.part` 与已入库文件都不动——那边没有「连文件一起删」的语义。
@@ -1661,19 +1711,20 @@ List<CtlRoute> _storageRoutes(OpContext context, _CtlDataTasks tasks) =>
           'customDataRoot': !p.equals(documents.path, defaultDocuments.path),
         };
       }),
-      // 与设置 › 存储页同一个扫描器，只出类目合计（明细行要书目清单，存储页那份
-      // 组装逻辑在设置 schema 里，CLI 不复制）。
+      // 与设置 › 存储页同一个扫描器、同一份所有者接线，只出类目合计。
       CtlRoute.get('/api/admin/storage/usage', (CtlCall call) async {
-        final AppModel appModel = context.appModel;
         final List<Map<String, Object?>> categories = <Map<String, Object?>>[];
         int total = 0;
         await for (final StorageCategoryUsage usage
             in StorageUsageService().scanCategories(
-              books: const <StorageBookRef>[],
-              dictionaryNames: <String>[
-                for (final Dictionary dictionary in appModel.dictionaries)
-                  dictionary.name,
-              ],
+              owners: StorageUsageActions.forApp(
+                context.appModel,
+                context.ref,
+              ).owners,
+              // 合计不依赖认领：某个所有者这一轮列不出条目时，它的东西照常按
+              // 磁盘子项计入所属类目。
+              onEnumerateError: (Object e) =>
+                  debugPrint('[storage] listing failed: $e'),
             )) {
           total += usage.bytes;
           categories.add(<String, Object?>{

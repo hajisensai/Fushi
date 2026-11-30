@@ -576,13 +576,10 @@ void _configureJob(ArgParser parser) {
   parser.addFlag('wait', negatable: false, help: '等任务结束再返回');
 }
 
-String _jobId(CtlCommandContext context) {
-  final String id = context.positional(0, '任务 id').trim();
-  if (!RegExp(r'^vj[1-9]\d*$').hasMatch(id)) {
-    throw CtlUsageError('任务 id 格式不对：$id（vj<N>，见 video jobs）');
-  }
-  return id;
-}
+/// 任务 id 是 app 发的不透明串（见 `video jobs`）：只当一个路径段带过去，不按形状
+/// 判——认不认得由 app 说（404）。
+String _jobId(CtlCommandContext context) =>
+    Uri.encodeComponent(context.positional(0, '任务 id').trim());
 
 CtlRequestSpec _buildJob(CtlCommandContext context) => CtlRequestSpec.get(
   '/api/admin/video/jobs/${_jobId(context)}',

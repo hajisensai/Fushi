@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:flutter/scheduler.dart';
@@ -48,6 +49,7 @@ import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
+import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -360,6 +362,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   @override
   void initState() {
     super.initState();
+    // BUG-5489：词典文件状态变了（装载判定 / 重新导入后）就重画空态说明与结果上方横幅。
+    DictionaryFileHealthMonitor.instance.addListener(_onDictionaryFileHealth);
     _popupHost =
         SharedLookupPopupScope.maybeOf(context) ??
         (_ownedPopupHost = SharedLookupPopupHost());
@@ -692,8 +696,15 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     return true;
   }
 
+  void _onDictionaryFileHealth() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    DictionaryFileHealthMonitor.instance.removeListener(
+      _onDictionaryFileHealth,
+    );
     _advancedMiningGate.dispose();
     _sourceScrollController.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -928,9 +939,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               // 是它唯一的可见出口——iOS 没有系统返回键，`canPop` 又在有查询词时
               // 关掉侧滑，藏掉页头就等于把用户锁在查词页里。
               // MD3 窄屏同理不画页头（见 [_hidesCompactPageHeader]）。
-              if ((!isCupertinoPlatform(context) &&
-                      !_hidesCompactPageHeader(context)) ||
-                  widget.showBackButton)
+              if (!_hidesCompactPageHeader(context) || widget.showBackButton)
                 _buildCollapsibleHeader(
                   collapsed: _collapsesLargeTitle(context),
                   child: _buildPageHeader(),
@@ -1175,9 +1184,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   Widget _buildSearchHeader() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool glass = isGlassDesign(context);
-    final double horizontalPadding = isCupertinoPlatform(context)
-        ? tokens.spacing.gap
-        : tokens.spacing.page;
+    final double horizontalPadding = tokens.spacing.page;
     // Apple 搜索栏的「取消」：搜索中（持焦或已有查询）才滑出，点了退出搜索。
     final bool showCancel = glass && (_searchRegionFocused || _hasActiveQuery);
     return Padding(
@@ -1259,7 +1266,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                   )
                 : const SizedBox.shrink(),
           ),
-          if (isCupertinoPlatform(context) || _hidesCompactPageHeader(context))
+          if (_hidesCompactPageHeader(context))
             FushiIconButton(
               key: const ValueKey<String>('home_dictionary_search_row_clear'),
               tooltip: t.clear_dictionary_title,
@@ -1343,6 +1350,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         child: FushiPlaceholderMessage(
           icon: FushiIcons.searchOff,
           message: t.no_search_results,
+          // BUG-5489：查不到是因为词典文件不在 / 读不到时如实说。
+          detailMaxLines: 5,
+          detail: dictionaryLookupFileNotice(
+            DictionaryFileHealthMonitor.instance.value,
+          ),
         ),
       ),
     );
@@ -2082,6 +2094,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         ? tokens.spacing.gap / 2
         : tokens.spacing.page;
     final double bodySideInset = compact ? 0 : tokens.spacing.gap / 2;
+    final String? fileNotice = dictionaryLookupFileNotice(
+      DictionaryFileHealthMonitor.instance.value,
+    );
     return FushiCard(
       margin: EdgeInsets.fromLTRB(
         cardSideMargin,
@@ -2137,6 +2152,27 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                 child: const FushiDivider(),
               ),
             ],
+            // BUG-5489：部分词典文件不在 / 读不到时，结果上方挂一条说明——结果不全的原因。
+            if (fileNotice != null)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  tokens.spacing.gap,
+                  tokens.spacing.gap,
+                  tokens.spacing.gap,
+                  0,
+                ),
+                child: FushiStaggeredEntrance(
+                  index: 0,
+                  child: FushiInlineNotice(
+                    key: const ValueKey<String>(
+                      'home_dictionary_file_health_notice',
+                    ),
+                    severity: FushiNoticeSeverity.warning,
+                    icon: FushiIcons.warning,
+                    message: fileNotice,
+                  ),
+                ),
+              ),
             // 根因修复（BUG-054）：结果区 WebView 仍整块在中和器下渲染（净缩放=1），否则被全局
             // 「界面大小」FittedBox 拉糊。源文本条是普通 app UI，留在中和器外继续吃界面大小。
             // TODO-617：嵌套弹窗栈不再挂在此页内 Stack（会被结果子区域 / DesktopContentLayout

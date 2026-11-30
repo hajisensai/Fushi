@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import '../support/app_host_test_assembly.dart';
 
 class _FakeMining implements FushiRemoteMiningService {
   Map<String, String>? lastFields;
@@ -119,7 +119,7 @@ Future<HttpClientResponse> _post(
 void main() {
   test('POST /api/mine maps result to JSON', () async {
     final mining = _FakeMining();
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',
@@ -140,7 +140,7 @@ void main() {
 
   test('POST /api/mine with screenshot routes to mineImmersion', () async {
     final mining = _FakeMining();
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',
@@ -165,7 +165,7 @@ void main() {
   });
 
   test('POST /api/mine without auth is 401', () async {
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',
@@ -183,7 +183,7 @@ void main() {
 
   test('POST /api/duplicate returns real duplicate flag (TODO-1176)', () async {
     final mining = _FakeMining()..dupResult = true;
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',
@@ -206,7 +206,7 @@ void main() {
     'POST /api/duplicate with empty expression short-circuits to false',
     () async {
       final mining = _FakeMining()..dupResult = true;
-      final server = FushiSyncServer(
+      final server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
         port: 0,
         token: 'tok',
@@ -225,7 +225,7 @@ void main() {
   );
 
   test('POST /api/duplicate without auth is 401', () async {
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',
@@ -253,7 +253,7 @@ void main() {
         ],
         css: '.card {}',
       );
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',
@@ -276,7 +276,7 @@ void main() {
     'POST /api/anki/note-type/styling writes through and echoes ok',
     () async {
       final mining = _FakeMining();
-      final server = FushiSyncServer(
+      final server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
         port: 0,
         token: 'tok',
@@ -297,7 +297,7 @@ void main() {
 
   test('POST /api/anki/note-type/templates writes through', () async {
     final mining = _FakeMining();
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',
@@ -319,7 +319,7 @@ void main() {
   });
 
   test('POST /api/anki/note-type/read with missing modelName is 400', () async {
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',
@@ -337,7 +337,7 @@ void main() {
   });
 
   test('POST /api/anki/note-type/read without auth is 401', () async {
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk').path,
       port: 0,
       token: 'tok',

@@ -1,0 +1,107 @@
+name: Android native libraries (registry-driven)
+description: >-
+  Cross-builds, for the given ABIs, every Rust library the Android app build refuses to package
+  without (native/crates.json: platforms.android.required = always), and verifies each .so.
+  Libraries an earlier step of the job already put in place are left alone.
+
+# Why: fushi/android/app/build.gradle (checkFushiNativeLibs) fails every variant, Debug included,
+# when one of these .so files is missing for a target ABI. Which libraries those are is decided in
+# ONE place, the registry; this action asks it (`tool/native_crates.py list --android-local`, the
+# same list tool/native_libs.ps1 -Android and the dist worker prepare) and names no library, so a
+# crate that becomes required reaches every job using this action without a workflow edit.
+# Guard: fushi/test/build/native_crate_registry_guard_test.dart (every job that builds the Android
+# app provides every required library).
+#
+# Toolchain: the pin every Rust crate here shares, read from
+# .github/actions/native-store-names/names.sh (P2P_RUST / CARGO_NDK). rustup ships on every
+# GitHub-hosted runner, so no dtolnay step.
+# No Swatinem/rust-cache: GitHub's 10 GB cache quota is this repo's bottleneck
+# (fushi/test/build/workflow_cache_quota_guard_test.dart). A job that wants a library from the
+# native artifact store restores it into native/<crate>/prebuilt/android before this action;
+# whatever is already there for every requested ABI is not rebuilt.
+inputs:
+  abis:
+    description: >-
+      Space-separated Android ABIs to build (e.g. 'arm64-v8a' or 'x86_64'): the ABIs the job's
+      APK build targets. Needs $ANDROID_NDK_LATEST_HOME.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Rust toolchain (Android targets)
+      id: rust
+      shell: bash
+      env:
+        ANDROID_ABIS: ${{ inputs.abis }}
+      run: |
+        set -euo pipefail
+        names=.github/actions/native-store-names/names.sh
+        toolchain="$(sed -n 's/^P2P_RUST=//p' "$names")"
+        cargo_ndk="$(sed -n 's/^CARGO_NDK=//p' "$names")"
+        if [ -z "$toolchain" ] || [ -z "$cargo_ndk" ]; then
+          echo "::error title=No Rust pin::$names has no P2P_RUST= / CARGO_NDK= line"
+          exit 1
+        fi
+        if [ -z "$ANDROID_ABIS" ]; then
+          echo "::error title=No ABI::android-native-libs needs a non-empty abis input"
+          exit 1
+        fi
+        rustup toolchain install "$toolchain" --profile minimal
+        targets=()
+        for abi in $ANDROID_ABIS; do
+          case "$abi" in
+            arm64-v8a) targets+=(aarch64-linux-android) ;;
+            armeabi-v7a) targets+=(armv7-linux-androideabi) ;;
+            x86_64) targets+=(x86_64-linux-android) ;;
+            *) echo "::error title=Unknown ABI::$abi"; exit 1 ;;
+          esac
+        done
+        rustup target add --toolchain "$toolchain" "${targets[@]}"
+        # Step outputs, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other
+        # crates' rust-toolchain.toml in later steps of the same job.
+        echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+        echo "cargo_ndk=$cargo_ndk" >> "$GITHUB_OUTPUT"
+        rustup run "$toolchain" cargo --version
+    - name: Install cargo-ndk
+      uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      with:
+        tool: cargo-ndk@${{ steps.rust.outputs.cargo_ndk }}
+    - name: Build the required Android .so files (native/crates.json)
+      shell: bash
+      env:
+        ANDROID_ABIS: ${{ inputs.abis }}
+        RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
+      run: |
+        set -euo pipefail
+        crates="$(python3 tool/native_crates.py list --android-local)"
+        if [ -z "$crates" ]; then
+          echo "::error title=Empty registry::tool/native_crates.py list --android-local listed nothing (native/crates.json)"
+          exit 1
+        fi
+        nm_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+        if [ ! -x "$nm_bin" ]; then nm_bin=nm; fi
+        for crate in $crates; do
+          artifact="$(python3 tool/native_crates.py get "$crate" platforms.android.artifact)"
+          script="$(python3 tool/native_crates.py get "$crate" build.android)"
+          need=()
+          for abi in $ANDROID_ABIS; do
+            [ -f "native/$crate/prebuilt/android/$abi/$artifact" ] || need+=("$abi")
+          done
+          if [ "${#need[@]}" -eq 0 ]; then
+            echo "ok: native/$crate ($ANDROID_ABIS) already in place"
+            continue
+          fi
+          echo "::group::build native/$crate (${need[*]})"
+          bash "native/$crate/$script" "$ANDROID_NDK_LATEST_HOME" "${need[@]}"
+          echo "::endgroup::"
+          for abi in "${need[@]}"; do
+            so="native/$crate/prebuilt/android/$abi/$artifact"
+            if [ ! -f "$so" ]; then
+              echo "::error title=Missing Android library::$so was not produced by native/$crate/$script"
+              exit 1
+            fi
+            if [ -f "native/$crate/verify_abi.sh" ]; then
+              bash "native/$crate/verify_abi.sh" "$so" "$nm_bin"
+            fi
+          done
+        done

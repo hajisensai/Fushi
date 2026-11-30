@@ -35,6 +35,7 @@ import 'package:fushi_server/src/backup/server_backup.dart';
 import 'package:fushi_server/src/backup/server_backup_status.dart';
 import 'package:fushi_server/src/backup/server_backup_store.dart';
 import 'package:fushi_server/src/config/server_backup_config.dart';
+import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_srs.dart'
     show ServerSrs, ServerSrsBackupHold;
 import 'package:path/path.dart' as p;
@@ -188,7 +189,7 @@ class ServerBackupService {
   /// 当前的计划设置。
   ServerBackupConfig get settings => _settings();
 
-  Directory get dir => Directory(p.join(dataDir, kServerBackupDirName));
+  Directory get dir => ServerPaths(dataDir).area(ServerStorageArea.backups);
 
   /// 正在写的文件名（任何来源；没在跑为 null）。
   String? get running => _running;

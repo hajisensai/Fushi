@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -36,6 +35,7 @@ import 'package:fushi/src/utils/components/fushi_expressive_progress.dart'
     show FushiWavyLinearProgress;
 import 'package:fushi/src/utils/components/fushi_haptics.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -141,12 +141,6 @@ Widget _maybeBadge({
 /// on the private widget type or the stock NavigationBar/NavigationRail (which
 /// this no longer uses on Material).
 const Key fushiMaterialNavKey = ValueKey<String>('fushi-material-nav');
-
-/// Marks the macOS-native (macos_ui) shell's content subtree so integration
-/// tests can locate the top-level destinations without depending on the
-/// MacosWindow/Sidebar internals. Mirrors [fushiMaterialNavKey] for the macOS
-/// design system.
-const Key fushiMacosNavKey = ValueKey<String>('fushi-macos-nav');
 
 /// Height of the mobile bottom bar's **content box**, in logical pixels —
 /// the system gesture inset is let through by [SafeArea] on top of this.
@@ -339,16 +333,31 @@ double adaptiveNavRailWidthFor(BuildContext context, {required bool extended}) {
       kMaterialNavRailFloatingInset;
 }
 
-/// 宽屏主导航此刻是否展开。默认按窗口尺寸档：expanded（≥840）展开、medium
-/// 收起。MD3 下用户可以用 rail 顶部的菜单钮手动切换并记忆（[userExpanded]，
-/// null = 没切过）；Apple 设计系统的侧栏没有这颗钮，恒按尺寸档。首页 rail 与
-/// 桌面标题栏的缩进都经这里，两边不会各算一套。
+/// 窗口本身该不该给展开的侧栏（不看用户手动收展）：expanded 档且不是横屏矮
+/// 窗口。Apple 设计系统据此决定画贴边侧栏还是窄条（`home_page.dart`）。
+bool adaptiveNavSidebarByWindow(
+  BuildContext context, {
+  required WindowSizeClass sizeClass,
+}) =>
+    sizeClass == WindowSizeClass.expanded &&
+    !isFushiCompactLandscapeWindow(context);
+
+/// 宽屏主导航此刻是否展开。默认按 [adaptiveNavSidebarByWindow]：expanded
+/// （≥840）展开、medium 收起；横屏矮窗口（横屏手机，见
+/// [isFushiCompactLandscapeWindow]）虽宽到 expanded 档也默认收起——展开侧栏占掉
+/// 四分之一宽，竖向只摆得下四个目的地，顶部菜单钮 + 品牌位又吃掉三分之一高。
+/// MD3 下用户可以用 rail 顶部的菜单钮手动切换并记忆（[userExpanded]，null = 没
+/// 切过）；Apple 设计系统的侧栏没有这颗钮，恒按窗口。首页 rail 与桌面标题栏的
+/// 缩进都经这里，两边不会各算一套。
 bool adaptiveNavRailExtended(
   BuildContext context, {
   required WindowSizeClass sizeClass,
   bool? userExpanded,
 }) {
-  final bool byWindow = sizeClass == WindowSizeClass.expanded;
+  final bool byWindow = adaptiveNavSidebarByWindow(
+    context,
+    sizeClass: sizeClass,
+  );
   if (isGlassDesign(context)) return byWindow;
   return userExpanded ?? byWindow;
 }
@@ -403,29 +412,6 @@ Widget adaptiveBottomBar({
   ValueChanged<int>? onDragSelect,
   AdaptiveNavBarStyle barStyle = AdaptiveNavBarStyle.flat,
 }) {
-  if (isCupertinoPlatform(context)) {
-    // Cupertino keeps the stock tab bar as a single whole-bar gamepad stop. iOS
-    // is touch-first and we don't self-draw its chrome; per-item focus is a
-    // Material-only refinement (the rail/bottom bar the gamepad users hit).
-    return GamepadNavCluster(
-      axis: Axis.horizontal,
-      count: items.length,
-      currentIndex: currentIndex,
-      onSelect: onTap,
-      child: CupertinoTabBar(
-        currentIndex: currentIndex,
-        onTap: onTap,
-        items: items
-            .map(
-              (AdaptiveNavItem e) => BottomNavigationBarItem(
-                icon: _maybeBadge(item: e, child: FushiIcon(e.icon)),
-                label: e.label,
-              ),
-            )
-            .toList(),
-      ),
-    );
-  }
   // Material: each destination is its OWN gamepad/keyboard focus target, so the
   // app focus ring hugs the single selected item instead of wrapping the whole
   // bar. Directional D-pad steps between adjacent tiles through the normal
@@ -4720,29 +4706,8 @@ PreferredSizeWidget adaptiveAppBar({
   double? titleSpacing,
   PreferredSizeWidget? bottom,
 }) {
-  if (isCupertinoPlatform(context)) {
-    final navBar = CupertinoNavigationBar(
-      leading: leading,
-      middle: title,
-      trailing: actions != null && actions.isNotEmpty
-          ? Row(mainAxisSize: MainAxisSize.min, children: actions)
-          : null,
-    );
-    if (bottom == null) return navBar;
-    return _CupertinoAppBarWithBottom(navBar: navBar, bottom: bottom);
-  }
-  if (isGlassDesign(context)) {
-    // 「玻璃」设计系统：与 [FushiAppBar] 同一套 Apple 26 顶栏（透明底、
-    // 圆形玻璃返回钮、actions 收进一枚玻璃胶囊）。
-    return FushiAppBar(
-      leading: leading,
-      title: title,
-      actions: actions,
-      titleSpacing: titleSpacing,
-      bottom: bottom,
-    );
-  }
-  // MD3 同样走设计系统分派的顶栏（统一的 arrow_back 返回键与顶栏主题）。
+  // [FushiAppBar] 自己按设计系统分派：Apple 26 顶栏（透明底、圆形玻璃返回钮、
+  // actions 收进一枚玻璃胶囊）/ MD3（统一的 arrow_back 返回键与顶栏主题）。
   return FushiAppBar(
     leading: leading,
     title: title,
@@ -4750,25 +4715,4 @@ PreferredSizeWidget adaptiveAppBar({
     titleSpacing: titleSpacing,
     bottom: bottom,
   );
-}
-
-class _CupertinoAppBarWithBottom extends StatelessWidget
-    implements PreferredSizeWidget {
-  final CupertinoNavigationBar navBar;
-  final PreferredSizeWidget bottom;
-
-  const _CupertinoAppBarWithBottom({
-    required this.navBar,
-    required this.bottom,
-  });
-
-  @override
-  Size get preferredSize => Size.fromHeight(
-    navBar.preferredSize.height + bottom.preferredSize.height,
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(mainAxisSize: MainAxisSize.min, children: [navBar, bottom]);
-  }
 }

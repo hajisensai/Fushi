@@ -9,6 +9,7 @@ import 'package:fushi/src/mining/web_mine_queue_store.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 「看完再制卡」的暂存队列（在线视频，见 `VideoOnlineMiningMode.deferred`）。
 ///
@@ -28,7 +29,7 @@ class VideoMineQueue {
   /// 暂存根目录（`<support>/video_mine_queue`），每行一个 `<id>/` 子目录。
   final Directory root;
 
-  static const String dirName = 'video_mine_queue';
+  static final String dirName = AppStorageArea.videoMineQueue.relativePath;
   static const String _metaFile = 'meta.json';
 
   WebMineQueueStore get _store => WebMineQueueStore(db);

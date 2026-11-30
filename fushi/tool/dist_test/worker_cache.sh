@@ -45,12 +45,12 @@ die() { echo "error: $*" >&2; exit 2; }
 
 # A content key: a git object id, with `+<features>` for a feature build.
 check_key() {
-  printf '%s\n' "$1" | grep -Eq '^[0-9a-f]{40,64}(\+[A-Za-z0-9_,]+)?$' ||
+  grep -Eq '^[0-9a-f]{40,64}(\+[A-Za-z0-9_,]+)?$' <<< "$1" ||
     die "bad key '$1'"
 }
 
 check_name() {
-  printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9_-]+$' || die "bad name '$1'"
+  grep -Eq '^[A-Za-z0-9_-]+$' <<< "$1" || die "bad name '$1'"
 }
 
 nonempty() { [ -d "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null)" ]; }

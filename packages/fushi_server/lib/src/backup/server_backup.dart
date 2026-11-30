@@ -39,11 +39,9 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/srs/srs_storage.dart'
-    show kSrsDatabaseFileName, kSrsGen4DatabaseFileName;
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_server/src/config/server_config.dart';
-import 'package:fushi_server/src/server_data_lock.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:path/path.dart' as p;
@@ -66,9 +64,6 @@ const Set<String> _excludedTopLevel = <String>{
   kServerBackupDirName,
   kServerLockFileName,
 };
-
-/// 数据目录下存放 admin API 生成的备份的子目录。
-const String kServerBackupDirName = 'backups';
 
 /// 主库、新代复习库及其伴生文件（快照替代它们），以及旧复习库的 `-shm` / `-journal`（旧库本体与 `-wal` 原样拷：
 /// 它不开着，两样合起来就是一致的）。
@@ -196,15 +191,14 @@ Future<File> createServerBackup({
   DateTime? now,
 }) async {
   final Directory data = Directory(dataDir);
-  final Directory scratch = Directory(p.join(dataDir, 'tmp'));
+  final ServerPaths paths = ServerPaths(dataDir);
+  final Directory scratch = paths.temp;
   await scratch.create(recursive: true);
   final File snapshot = File(
     p.join(scratch.path, 'backup-${DateTime.now().microsecondsSinceEpoch}.db'),
   );
   final File srsSnapshot = File('${snapshot.path}.srs');
-  final File liveSrs = File(
-    p.join(dataDir, 'support', kSrsGen4DatabaseFileName),
-  );
+  final File liveSrs = File(paths.area(EngineStorageArea.srsDatabase).path);
   final File partial = File('${output.path}.partial');
   try {
     await db.customStatement(
@@ -261,15 +255,20 @@ Future<File> createServerBackup({
 List<String> serverBackupSourceFiles(
   String dataDir, {
   required bool includeDocuments,
-}) => <String>[
-  for (final String db in <String>[
-    fushiDatabaseFileName,
-    kSrsGen4DatabaseFileName,
-  ])
-    for (final String suffix in <String>['', '-wal'])
-      p.join(dataDir, 'support', '$db$suffix'),
-  ..._dataFiles(Directory(dataDir), includeDocuments: includeDocuments).values,
-];
+}) {
+  final ServerPaths paths = ServerPaths(dataDir);
+  return <String>[
+    for (final String db in <String>[
+      fushiDatabasePathIn(paths.support.path),
+      paths.area(EngineStorageArea.srsDatabase).path,
+    ])
+      for (final String suffix in <String>['', '-wal']) '$db$suffix',
+    ..._dataFiles(
+      Directory(dataDir),
+      includeDocuments: includeDocuments,
+    ).values,
+  ];
+}
 
 /// 一份备份要写多少的上界（第五期空间检查）：[serverBackupSourceFiles] 的大小之和 + 配置文件，按不压缩算
 /// （zip 只会更小；documents/ 里的书 / 封面 / 音频本来就压不动）；`databases` 是主库与复习库（含 `-wal`）——
@@ -353,11 +352,13 @@ bool _startsWith(List<String> parts, List<String> prefix) {
   return true;
 }
 
-/// 设备备份收件箱相对数据目录的路径（`interconnect/sync-data/fushi-data/__backups__`）。
-String _deviceInboxRelative(String dataDir) => p.relative(
-  p.join(ServerPaths(dataDir).interconnectSyncRoot, kDeviceBackupsNamespace),
-  from: dataDir,
-);
+/// 设备备份收件箱（`<data_dir>/interconnect/sync-data/fushi-data/__backups__`）。
+String _deviceInboxPath(String dataDir) =>
+    p.join(ServerPaths(dataDir).interconnectSyncRoot, kDeviceBackupsNamespace);
+
+/// [_deviceInboxPath] 相对数据目录的路径。
+String _deviceInboxRelative(String dataDir) =>
+    p.relative(_deviceInboxPath(dataDir), from: dataDir);
 
 /// 列出 [dir] 下的全部文件（递归、不跟链接）。遍历途中消失的子目录（serve 在跑时的临时目录、
 /// 刚被清理的缓存）跳过；还在却读不了（权限）照样抛，由调用方记失败。
@@ -575,7 +576,7 @@ Future<ServerRestoreResult> restoreServerBackup({
     // 设备备份收件箱不在包里（各设备自己修剪、可以取回），也不是这台服务端「旧数据」的一部分：先搬进
     // 暂存数据的同一相对位置，随新数据一起换进来。老包（收件箱还进包的那几版）里带的那份比现场旧，丢掉。
     final String inboxRel = _deviceInboxRelative(dataDir);
-    final String liveInbox = p.join(dataDir, inboxRel);
+    final String liveInbox = _deviceInboxPath(dataDir);
     final String stagedInbox = p.join(staging.path, inboxRel);
     bool inboxCarried = false;
     final List<String> moved = <String>[];
@@ -646,7 +647,7 @@ Future<ServerRestoreResult> restoreServerBackup({
       previousData: moved.isEmpty ? null : previous,
       previousConfig: previousConfig,
       keptDocuments:
-          keepDocuments && Directory(p.join(dataDir, 'documents')).existsSync(),
+          keepDocuments && ServerPaths(dataDir).documents.existsSync(),
       keptDeviceBackups: inboxCarried,
     );
   } finally {

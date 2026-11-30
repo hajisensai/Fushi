@@ -576,7 +576,7 @@ void main() {
           '${dir.path}${Platform.pathSeparator}app',
         )..createSync();
         await PreviousExitLog.collect(
-          appDir: appDir,
+          diagnosticsDir: appDir,
           version: '1.2.2',
           isAndroid: false,
           isWindows: false,

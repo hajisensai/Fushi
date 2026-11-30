@@ -45,6 +45,7 @@ class AcHarness {
         bootClockMs: () => 0,
       ),
       styles: styles,
+      engine: FfiFsrsEngine.create(),
     );
     final AcHarness h = AcHarness._(store);
     h.handler = SrsAnkiConnectHandler(

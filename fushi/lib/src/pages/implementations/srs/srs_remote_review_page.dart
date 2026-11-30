@@ -2,7 +2,7 @@
 ///
 /// 入口在复习首页的「已配对设备」分区（`srs_deck_home_paired.dart`，用户 2026-11-07 拍板方案 A）：每台主机一组，
 /// 展开就是它的牌组树，与本机牌组同一个行组件。卡组不下载。复习页、笔记编辑、牌组设置、浏览、自定义学习都是
-/// 本机复习用的同一套页面，只是跑在 [SrsRemoteCollectionScope] 这个子作用域里：`srsStoreProvider` 换成转发到
+/// 本机复习用的同一套页面，只是跑在 [SrsRemoteCollectionScope] 这个子作用域里：`srsCollectionProvider` 换成转发到
 /// 主机的 [SrsRemoteStore]，媒体换成按名字从主机补拉的缓存（[SrsRemoteMediaStore]）。所以功能与在本机复习一致。
 library;
 
@@ -12,6 +12,7 @@ export 'package:fushi/src/pages/implementations/srs/srs_load_error.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart'
     show SrsRemoteServedProfile;
+import 'package:fushi_srs/fushi_srs.dart' show FsrsEngine;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -49,9 +50,12 @@ class SrsRemoteSession {
 
 /// 找主机、连主机。单独成一个 provider，测试换成打到内存主机的实现。
 class SrsRemoteHostConnector {
-  const SrsRemoteHostConnector(this.app);
+  const SrsRemoteHostConnector(this.app, this.engine);
 
   final AppModel app;
+
+  /// 本机的排程内核（[SrsRemoteStore.engine]：评分在主机上算，本机这份只给在本机算的展示用）。
+  final FsrsEngine engine;
 
   /// 互联配置在 app 库里；库还没开（启动早期 / 测试替身）时没有可用主机。
   SyncRepository? get repository =>
@@ -136,6 +140,7 @@ class SrsRemoteHostConnector {
     );
     final SrsRemoteStore store = await SrsRemoteStore.connect(
       client,
+      engine: engine,
       preferProfile: await _localProfileUid(),
       chooseProfile: chooseProfile,
       prefetchMedia: media.prefetch,
@@ -171,12 +176,15 @@ Future<String?> showSrsRemoteProfileChoice(
 
 final Provider<SrsRemoteHostConnector> srsRemoteHostConnectorProvider =
     Provider<SrsRemoteHostConnector>(
-      (Ref ref) => SrsRemoteHostConnector(ref.watch(appProvider)),
+      (Ref ref) => SrsRemoteHostConnector(
+        ref.watch(appProvider),
+        ref.watch(srsEngineProvider),
+      ),
     );
 
 /// 把主机上的复习库装进子作用域：作用域里的复习页 / 笔记编辑 / 牌组设置 / 浏览读写的都是主机的库。
 ///
-/// Riverpod 的子作用域只替换被覆盖的 provider：读了 `srsStoreProvider` 的派生 provider 若不在这里重建，
+/// Riverpod 的子作用域只替换被覆盖的 provider：读了 `srsCollectionProvider` 的派生 provider 若不在这里重建，
 /// 读到的仍是根容器（本机）的库，所以凡是可达页面用到的派生 provider 都在这里一并覆盖：
 /// - 媒体库与音频出口（卡面 / 原生 Fushi 卡片 / `[sound:]` 播放都经它们读媒体）；
 /// - RWKV 服务与 app 运行时置空：RWKV 与参数优化在主机上跑，本机的那份不碰主机的库；「等 RWKV」的状态换成
@@ -197,14 +205,17 @@ class SrsRemoteCollectionScope extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ProviderScope(
     overrides: <Override>[
-      srsStoreProvider.overrideWith((Ref ref) => store),
+      // 会话的库换成主机的；作用域里没有本机库（读 srsStoreProvider 得 null）。
+      ...srsCollectionScopeOverrides(store),
       srsMediaStoreProvider.overrideWith((Ref ref) => media),
       srsCardAudioOutputProvider.overrideWith(srsDefaultCardAudioOutput),
       srsRwkvServiceProvider.overrideWith((Ref ref) => null),
       srsRwkvStatusProvider.overrideWith((Ref ref) => store.hostRwkv),
       srsAppRuntimeProvider.overrideWith((Ref ref) => null),
-      srsRevisionProvider.overrideWith((Ref ref) => 0),
-      srsLocalWriteProvider.overrideWith((Ref ref) => 0),
+      // 变更流也是作用域自己的：订阅远程库（写操作成功后它自己合成事件），不与本机库的流相混。
+      srsStoreChangeFeedProvider.overrideWith(SrsStoreChangeFeed.new),
+      srsRevisionProvider.overrideWith(srsDataTickOf),
+      srsLocalWriteProvider.overrideWith(srsLocalWriteTickOf),
       // 「正在复习」的计数也是作用域自己的：本机 runtime 只按本机的复习页批量推送、给参数优化让路。
       srsActiveReviewSessionsProvider.overrideWith(
         (Ref ref) => ValueNotifier<int>(0),

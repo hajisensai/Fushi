@@ -435,7 +435,7 @@ class SrsBrowseResultGone implements Exception {
 /// 牌组数有关（RWKV 那份与它的到期卡数有关）。影响原生语料结构的部分（笔记类型、牌组名与排队方式）两种口径
 /// 相同，浏览页与 AnkiConnect 交替查询不会让语料重建。
 Future<Map<String, Object?>> srsBrowseContext(
-  SrsDbStore store, {
+  SrsCollection store, {
   bool rwkvInstant = true,
 }) async {
   final List<SrsNoteTypeView> types = await store.noteTypes();
@@ -550,7 +550,7 @@ Map<String, Object?> srsBrowseCheckResult(
 class SrsBrowseSession {
   SrsBrowseSession(this.store) : _owner = 'page:${_owners++}';
 
-  final SrsDbStore store;
+  final SrsCollection store;
 
   static int _owners = 0;
 
@@ -571,8 +571,7 @@ class SrsBrowseSession {
     final SrsSearchNode node = parseAnkiSearch(query);
     final SrsBrowseResult? last = _last;
     final Map<String, Object?> r = srsBrowseCheckResult(
-      (await store.browseCommand(<String, Object?>{
-        'op': 'browse_query',
+      (await store.browseCommand(SrsKernelOp.browseQuery, <String, Object?>{
         'owner': _owner,
         ...await srsBrowseContext(store),
         if (node is! SrsSearchAll) 'node': srsSearchNodeJson(node),
@@ -615,12 +614,14 @@ class SrsBrowseSession {
         nodes.add(false);
       }
     }
-    final Map<String, Object?> r = (await _command(<String, Object?>{
-      'op': 'browse_counts',
-      ...await srsBrowseContext(store),
-      'nodes': nodes,
-      'mode': mode.name,
-    })).map;
+    final Map<String, Object?> r = (await _command(
+      SrsKernelOp.browseCounts,
+      <String, Object?>{
+        ...await srsBrowseContext(store),
+        'nodes': nodes,
+        'mode': mode.name,
+      },
+    )).map;
     return <int>[
       for (final Object? c in r['counts']! as List<Object?>) c! as int,
     ];
@@ -633,8 +634,7 @@ class SrsBrowseSession {
     _last = null;
     if (store.isClosed) return;
     try {
-      await store.browseCommand(<String, Object?>{
-        'op': 'browse_close',
+      await store.browseCommand(SrsKernelOp.browseClose, <String, Object?>{
         'owner': _owner,
       });
     } on SrsCoreException catch (e) {
@@ -642,9 +642,12 @@ class SrsBrowseSession {
     }
   }
 
-  Future<SrsSync2Result> _command(Map<String, Object?> request) async {
+  Future<SrsSync2Result> _command(
+    SrsKernelOp op, [
+    Map<String, Object?> request = const <String, Object?>{},
+  ]) async {
     try {
-      return await store.browseCommand(<String, Object?>{
+      return await store.browseCommand(op, <String, Object?>{
         ...request,
         'owner': _owner,
       });
@@ -658,12 +661,10 @@ class SrsBrowseSession {
   }
 
   Future<List<SrsBrowseRow>> _rows(int gen, int from, int to) async {
-    final SrsSync2Result r = await _command(<String, Object?>{
-      'op': 'browse_rows',
-      'gen': gen,
-      'from': from,
-      'to': to,
-    });
+    final SrsSync2Result r = await _command(
+      SrsKernelOp.browseRows,
+      <String, Object?>{'gen': gen, 'from': from, 'to': to},
+    );
     final List<Object?> s = r.map['s']! as List<Object?>;
     Uint8List file(String name) =>
         r.files.firstWhere(((String, Uint8List) f) => f.$1 == name).$2;
@@ -737,10 +738,10 @@ class SrsBrowseSession {
   }
 
   Future<List<SrsBrowseSourceGroup>> _sources(int gen) async {
-    final Map<String, Object?> r = (await _command(<String, Object?>{
-      'op': 'browse_sources',
-      'gen': gen,
-    })).map;
+    final Map<String, Object?> r = (await _command(
+      SrsKernelOp.browseSources,
+      <String, Object?>{'gen': gen},
+    )).map;
     return <SrsBrowseSourceGroup>[
       for (final Object? g in r['groups']! as List<Object?>) _sourceGroupOf(g),
     ];
@@ -772,23 +773,20 @@ class SrsBrowseSession {
   }
 
   Future<List<String>> _ids(int gen, int from, int to) async {
-    final SrsSync2Result r = await _command(<String, Object?>{
-      'op': 'browse_ids',
-      'gen': gen,
-      'from': from,
-      'to': to,
-    });
+    final SrsSync2Result r = await _command(
+      SrsKernelOp.browseIds,
+      <String, Object?>{'gen': gen, 'from': from, 'to': to},
+    );
     return <String>[
       for (final Object? id in r.map['ids']! as List<Object?>) id! as String,
     ];
   }
 
   Future<List<int>> _find(int gen, List<String> ids) async {
-    final SrsSync2Result r = await _command(<String, Object?>{
-      'op': 'browse_ids',
-      'gen': gen,
-      'find': ids,
-    });
+    final SrsSync2Result r = await _command(
+      SrsKernelOp.browseIds,
+      <String, Object?>{'gen': gen, 'find': ids},
+    );
     return <int>[
       for (final Object? i in r.map['at']! as List<Object?>) i! as int,
     ];
@@ -805,11 +803,10 @@ class SrsBrowseSession {
         deckIds: <String>{},
       );
     }
-    final Map<String, Object?> r = (await _command(<String, Object?>{
-      'op': 'browse_targets',
-      'gen': gen,
-      'ids': ids,
-    })).map;
+    final Map<String, Object?> r = (await _command(
+      SrsKernelOp.browseTargets,
+      <String, Object?>{'gen': gen, 'ids': ids},
+    )).map;
     List<String> strings(String k) => <String>[
       for (final Object? v in r[k]! as List<Object?>) v! as String,
     ];

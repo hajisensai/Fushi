@@ -6,7 +6,9 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show buildFushiFallbackTheme;
 import 'package:fushi/src/models/preference_keys.dart'
-    show kAutoBackupServerPrefKey, kKnownPreferenceKeys;
+    show kAutoBackupServerPrefKey;
+import 'package:fushi/src/prefs/fushi_pref_registry.dart'
+    show kFushiPrefRegistry;
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
@@ -624,10 +626,10 @@ void main() {
         isTrue,
       );
       expect(
-        SyncRepository.deviceLocalPrefKeys,
-        contains('auto_backup_server'),
+        SyncRepository.deviceLocalPrefKeys.contains('auto_backup_server'),
+        isTrue,
       );
-      expect(kKnownPreferenceKeys, contains('auto_backup_server'));
+      expect(kFushiPrefRegistry.keyNamed('auto_backup_server'), isNotNull);
     });
 
     testWidgets('没有互联服务器：开关不可用，提示先去同步设置', (WidgetTester tester) async {

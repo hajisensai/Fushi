@@ -2,6 +2,7 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import '../ctl_commands.dart';
+import '../ops/specs/restore_point_ops.dart';
 import 'settings_ops_commands.dart' show plexLoginCommands, syncCompareCommands;
 
 /// data 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_data_routes.dart`）：
@@ -50,7 +51,8 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
       CtlCommandSpec(
         name: 'points',
         summary: '列出还原点（更新前 / 回滚前 / 自动备份 / 操作前，加覆盖前快照与检查数据库的备份）',
-        build: _backupPoints,
+        op: RestorePointOps.list,
+        call: _callBackupPoints,
         render: _renderBackupPoints,
       ),
       CtlCommandSpec(
@@ -60,13 +62,15 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
             '完成后 app 重启）',
         usage: '<id>',
         configure: _configurePointRestore,
-        build: _backupPointRestore,
+        op: RestorePointOps.restore,
+        call: _callBackupPointRestore,
         render: _renderMessage,
       ),
       CtlCommandSpec(
         name: 'received',
         summary: '列出本机当互联服务器时别的设备复制过来的备份（按设备分组；只能在原设备上恢复）',
-        build: _backupReceived,
+        op: RestorePointOps.receivedList,
+        call: _callBackupReceived,
         render: _renderBackupReceived,
       ),
       CtlCommandSpec(
@@ -74,19 +78,22 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         summary: '删除别的设备复制过来的备份（给了 <id> 删那一份，否则删那台设备的全部；撤销不了）',
         usage: '<device> [<id>]',
         configure: _configureYes,
-        build: _backupReceivedDelete,
+        op: RestorePointOps.receivedDelete,
+        call: _callBackupReceivedDelete,
         render: _renderMessage,
       ),
       CtlCommandSpec(
         name: 'auto',
         summary: '自动备份的设置与最近一次结果（间隔、时间、带哪些文件、文件夹、是否超期）',
-        build: _backupAutoStatus,
+        op: RestorePointOps.autoStatus,
+        call: _callBackupAutoStatus,
         render: _renderBackupAutoStatus,
       ),
       CtlCommandSpec(
         name: 'auto-run',
         summary: '立即做一份自动备份还原点（同设置页「立即备份」）',
-        build: _backupAutoRun,
+        op: RestorePointOps.autoRun,
+        call: _callBackupAutoRun,
         render: _renderBackupAutoRun,
       ),
     ],
@@ -567,8 +574,7 @@ CtlRequestSpec _backupRestore(CtlCommandContext c) {
 
 // ── 还原点 / 自动备份 ─────────────────────────────────────────────────
 
-CtlRequestSpec _backupPoints(CtlCommandContext c) =>
-    const CtlRequestSpec.get('/api/admin/restore-points');
+CtlOpCall _callBackupPoints(CtlCommandContext c) => const CtlOpCall();
 
 String _renderBackupPoints(Object? data) => renderCtlTable(
   data is Map
@@ -611,7 +617,7 @@ void _configurePointRestore(ArgParser parser) {
     );
 }
 
-CtlRequestSpec _backupPointRestore(CtlCommandContext c) {
+CtlOpCall _callBackupPointRestore(CtlCommandContext c) {
   final String id = c.positional(0, 'id');
   final bool fill = c.flag('fill');
   final bool replace = c.flag('replace');
@@ -619,18 +625,16 @@ CtlRequestSpec _backupPointRestore(CtlCommandContext c) {
     throw const CtlUsageError('--fill 与 --replace 必须且只能给一个');
   }
   _requireYes(c, '从还原点恢复');
-  return CtlRequestSpec.post(
-    '/api/admin/restore-points/restore',
-    body: <String, Object?>{
-      'id': id,
-      'mode': fill ? 'fill' : 'replace',
-      'confirm': true,
+  return CtlOpCall(
+    args: <String, Object?>{
+      RestorePointOps.restoreId.name: id,
+      RestorePointOps.restoreMode.name: fill ? 'fill' : 'replace',
+      RestorePointOps.restoreConfirm.name: true,
     },
   );
 }
 
-CtlRequestSpec _backupReceived(CtlCommandContext c) =>
-    const CtlRequestSpec.get('/api/admin/restore-points/received');
+CtlOpCall _callBackupReceived(CtlCommandContext c) => const CtlOpCall();
 
 String _renderBackupReceived(Object? data) {
   if (data is! Map) return renderCtlJson(data);
@@ -672,18 +676,20 @@ String _renderBackupReceived(Object? data) {
   ].join('\n\n');
 }
 
-CtlRequestSpec _backupReceivedDelete(CtlCommandContext c) {
+CtlOpCall _callBackupReceivedDelete(CtlCommandContext c) {
   final String device = c.positional(0, 'device');
   final String? id = c.optionalPositional(1);
   _requireYes(c, '删除收到的备份');
-  return CtlRequestSpec.post(
-    '/api/admin/restore-points/received/delete',
-    body: <String, Object?>{'device': device, 'id': ?id, 'confirm': true},
+  return CtlOpCall(
+    args: <String, Object?>{
+      RestorePointOps.receivedDevice.name: device,
+      RestorePointOps.receivedId.name: ?id,
+      RestorePointOps.receivedConfirm.name: true,
+    },
   );
 }
 
-CtlRequestSpec _backupAutoStatus(CtlCommandContext c) =>
-    const CtlRequestSpec.get('/api/admin/auto-backup/status');
+CtlOpCall _callBackupAutoStatus(CtlCommandContext c) => const CtlOpCall();
 
 String _renderBackupAutoStatus(Object? data) {
   if (data is! Map) return renderCtlJson(data);
@@ -712,8 +718,7 @@ String _renderBackupAutoStatus(Object? data) {
   ].join('\n');
 }
 
-CtlRequestSpec _backupAutoRun(CtlCommandContext c) =>
-    const CtlRequestSpec.post('/api/admin/auto-backup/run');
+CtlOpCall _callBackupAutoRun(CtlCommandContext c) => const CtlOpCall();
 
 String _renderBackupAutoRun(Object? data) {
   if (data is! Map) return renderCtlJson(data);
