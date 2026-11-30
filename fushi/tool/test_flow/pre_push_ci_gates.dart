@@ -88,12 +88,18 @@ class GateCoverage {
   /// step is left out when that workflow is due as well, because its step of
   /// the same gate checks a superset. With [hostBound] the verdict belongs
   /// to the job's host (reference images rendered there): a local run on
-  /// another kind of host skips the step with a note.
+  /// another kind of host skips the step with a note. With
+  /// [provisionsPackageTests] the step fetches an input the package tests
+  /// load (the RWKV weights, red when missing by the tests' own rule): the
+  /// [LocalGate.packageTests] gate runs its command lines, as written in the
+  /// workflow, before the package tests, as the CI job does. The step's
+  /// `if:` only reads CI's plan, which the local selection replaces.
   const GateCoverage.local(
     LocalGate this.gate, {
     this.onlyWithout,
     this.coveredBy,
     this.hostBound = false,
+    this.provisionsPackageTests = false,
   }) : reason = null;
 
   /// It only exists to set the job up (pub get, patches, caches): nothing to
@@ -103,20 +109,23 @@ class GateCoverage {
       reason = null,
       onlyWithout = null,
       coveredBy = null,
-      hostBound = false;
+      hostBound = false,
+      provisionsPackageTests = false;
 
   /// It stays on CI, for [reason].
   const GateCoverage.ciOnly(String this.reason)
     : gate = null,
       onlyWithout = null,
       coveredBy = null,
-      hostBound = false;
+      hostBound = false,
+      provisionsPackageTests = false;
 
   final LocalGate? gate;
   final String? reason;
   final String? onlyWithout;
   final String? coveredBy;
   final bool hostBound;
+  final bool provisionsPackageTests;
 
   bool get isSetup => gate == null && reason == null;
 }
@@ -152,12 +161,13 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Flutter pub get': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run workflow / release-script guard tests': GateCoverage.local(
       LocalGate.ciConfigGuardTests,
     ),
   },
   'dart-format.yml/format': <String, GateCoverage>{
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Flutter pub get': _setup,
     'Resolve the standalone packages': _setup,
     'Check dart format': GateCoverage.local(LocalGate.dartFormat),
@@ -182,7 +192,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   },
   'golden-tests.yml/goldens': <String, GateCoverage>{
     'Flutter pub get': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     // The same rule as fushi/test/build/golden_tests_location_guard_test.dart,
     // which the enumeration batch runs.
     'Golden tests live under test/goldens': GateCoverage.local(
@@ -198,11 +208,22 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Remove local proxy from gradle.properties': _setup,
     'Remove aliyun mirrors from gradle files': _setup,
     'Flutter pub get': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
+    'Patched packages diagnostic (links current, pub cache untouched)':
+        GateCoverage.ciOnly(
+          'reads the host pub cache: only a clean runner proves ci/apply-patches.sh '
+          'never writes it (a dev machine an older branch bootstrapped would be red '
+          'whatever the change)',
+        ),
     'Run dart analyze': GateCoverage.local(LocalGate.flutterAnalyze),
     'fushi_lints gate (plugin-loaded sentinel + allowance ratchet)':
         GateCoverage.local(LocalGate.fushiLintsGate),
-    'Fetch RWKV weights (pinned URL, SHA-256 checked)': _setup,
+    // Not setup: nothing else provides the weights locally, and without them
+    // every local run of the RWKV package's tests was red (2026-11-30).
+    'Fetch RWKV weights (pinned URL, SHA-256 checked)': GateCoverage.local(
+      LocalGate.packageTests,
+      provisionsPackageTests: true,
+    ),
     'Run package tests': GateCoverage.local(LocalGate.packageTests),
     'Analyze packages that mount fushi_lints': GateCoverage.local(
       LocalGate.packageAnalyze,
@@ -231,7 +252,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   },
   'main.yml/affected-tests': <String, GateCoverage>{
     'Flutter pub get': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run affected tests (guards + direct importers of the changed files)':
         GateCoverage.local(LocalGate.appTests),
     'Flutter GPU tests (when GPU rendering changed)': GateCoverage.ciOnly(
@@ -241,7 +262,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   },
   'server-gate.yml/server': <String, GateCoverage>{
     'Flutter pub get (workspace)': _setup,
-    'Apply pub cache patches': _setup,
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Analyze fushi_server': GateCoverage.local(LocalGate.packageAnalyze),
     // main.yml's step runs the whole gate, which includes this mount.
     'fushi_lints gate (plugin-loaded sentinel)': GateCoverage.local(
@@ -515,11 +536,15 @@ Set<String> ciComputedEnvOf(CiStep step) => <String>{
 /// Why a local run cannot reproduce [step] by running its command lines;
 /// null when it can. [provided] names the CI-computed variables the gate
 /// supplies itself (the merge base for the pull request's base SHA).
+/// [conditionIsLocalSelection]: the step's `if:` only reads CI's plan and the
+/// local run decides the same thing by its own selection
+/// ([GateCoverage.provisionsPackageTests]).
 String? ciStepNotReproducible(
   CiStep step, {
   Set<String> provided = const <String>{},
+  bool conditionIsLocalSelection = false,
 }) {
-  if (step.condition != null) {
+  if (step.condition != null && !conditionIsLocalSelection) {
     return 'it runs under `if: ${step.condition}`, which only CI evaluates';
   }
   if (step.shell != null && !kReproducibleShells.contains(step.shell)) {

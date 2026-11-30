@@ -106,7 +106,7 @@ Future<Uint8List> exportAnkiPackage({
   SrsMediaLoad? loadMedia,
   SrsAnkiExportOptions options = const SrsAnkiExportOptions(),
 }) async {
-  final Directory tmp = await Directory.systemTemp.createTemp('fushi_apkg_');
+  final Directory tmp = await createScratchTemp('fushi_apkg_');
   try {
     final File out = File('${tmp.path}${Platform.pathSeparator}out.apkg');
     await exportAnkiPackageFile(
@@ -362,7 +362,7 @@ class _Exporter {
     final int crtSecs = day.dayStartMs(crtDay) ~/ 1000;
     final int nowSecs = nowMs ~/ 1000;
 
-    final Directory tmp = await Directory.systemTemp.createTemp('fushi_apkg_');
+    final Directory tmp = await createScratchTemp('fushi_apkg_');
     final File dbFile = File('${tmp.path}${Platform.pathSeparator}c.anki21');
     // 兼容 Anki：只写 Anki 认识的条目，不附带 fushi-ext（日志也就不必写）。
     final File? extFile = options.ankiCompatible
