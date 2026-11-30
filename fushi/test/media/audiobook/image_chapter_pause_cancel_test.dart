@@ -278,10 +278,18 @@ void main() {
       expect(end, greaterThan(start));
       final String body = src.substring(start, end);
 
+      // 续播经 hold set（[_endIllustrationStay]）→ 按住目标的 resume 发起，不等它。
       expect(
-        body.contains('unawaited(_activateMainPlayer());'),
+        body.contains('\n    _endIllustrationStay();'),
         isTrue,
         reason: 'await 会把 reader 跨章 finally 押在播放激活上（TODO-2369）',
+      );
+      final int target = src.indexOf('class _AudiobookMainHoldTarget');
+      expect(target, isNonNegative);
+      expect(
+        src.substring(target).contains('unawaited(_c._activateMainPlayer());'),
+        isTrue,
+        reason: '按住目标的续播必须 unawaited 且走 _activateMainPlayer',
       );
       expect(
         body.contains('await _activateMainPlayer()'),

@@ -66,7 +66,8 @@ void main() {
       expect(
         source,
         contains(
-          '_readerMovedDuringImagePause = false;\n    unawaited(_player.pause());',
+          '_readerMovedDuringImagePause = false;\n'
+          '    _mainHolds.acquire(PlaybackHoldReason.illustrationStay);',
         ),
         reason: 'triggerImagePause arm 时必须复位标志。',
       );
