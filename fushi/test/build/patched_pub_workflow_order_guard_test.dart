@@ -61,6 +61,9 @@ void main() {
         'dart run melos bootstrap',
         'melos exec -- "dart analyze"',
         'cd fushi && flutter \\\n  test test/x_test.dart',
+        // 合并写的 shell 选项（-lc / -ec）后面的单引号串也是要执行的命令。
+        "bash -lc 'cd fushi && flutter pub get'",
+        "sh -ec 'dart test'",
       ]) {
         expect(firstResolve(cmd), isNotNull, reason: cmd);
       }
@@ -409,7 +412,7 @@ String _shell(String script) => script
     .join('\n')
     .replaceAll(RegExp(r'\\\n'), ' ')
     .replaceAllMapped(
-      RegExp(r"(\s-c\s+|\s-Command\s+)?'[^'\n]*'"),
+      RegExp(r"(\s-[A-Za-z]*c\s+|\s-Command\s+)?'[^'\n]*'"),
       (Match m) => m.group(1) != null ? m.group(0)! : "''",
     );
 
@@ -683,9 +686,8 @@ CiStep _step(List<String> item) {
     if (u != null) uses = u.group(1);
     final RegExpMatch? c = RegExp(r'^\s*if:\s*(.*)$').firstMatch(l);
     if (c != null) cond = c.group(1)!.trim();
-    final RegExpMatch? w = RegExp(
-      r'^\s*working-directory:\s*(\S+)',
-    ).firstMatch(l);
+    final RegExpMatch? w = RegExp(r'^\s*working-directory:\s*(\S+)')
+        .firstMatch(l);
     if (w != null) {
       workDir = w.group(1)!.replaceAll(RegExp(r'''^["']|["']$'''), '');
     }
