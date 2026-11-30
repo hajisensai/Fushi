@@ -134,6 +134,7 @@ class SchedJob {
     this.flutterVersion,
     this.prepareKey,
     this.blockedSinceUs,
+    this.runningUnits = const <SchedUnit>[],
   });
 
   final String id;
@@ -185,6 +186,12 @@ class SchedJob {
   /// this machine (set by the daemon from previous rounds); a job blocked
   /// longer than kSchedReserveAfter reserves its share (see the policy).
   final int? blockedSinceUs;
+
+  /// The units of this job's running batches (handed out, not finished).
+  /// The policy needs their platforms, capabilities and weights to place a
+  /// speculative copy of a running batch; a running task with a unit id
+  /// missing here is never copied.
+  final List<SchedUnit> runningUnits;
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
