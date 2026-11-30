@@ -1566,7 +1566,7 @@ fn template_ids_by(source: &str, text: IdText<'_>) -> Result<String, String> {
 }
 
 /// 协议 3 一侧（冻结的旧缓存重建，`compare.rs` [cache_pairs](super::compare::cache_pairs)）要的缓存配置：宿主交给新代
-/// 的是规范 ID 的那一份（`derive_cfg`，Dart `srsCacheConfigFor`；G9-7 起不再加盐），协议 3 的库里内置笔记类型、字段、
+/// 的是规范 ID 的那一份（`derive_cfg`，Dart `srsCacheConfig`；G9-7 起不再加盐），协议 3 的库里内置笔记类型、字段、
 /// 模板、默认牌组却是按 profile [uid] 加盐的存量 ID。这里按 [builtin_rule_canon] 的反向表（只取 [uid] 这一个盐）把配置里
 /// 嵌的规范内置 ID 换回带盐的那个：默认牌组、内置笔记类型的代码默认定义（字段 / 模板 ID、模板文本里的字段引用）、
 /// 读音字段，遍历与归一同一份（[config_ids_by]）。本来就是带盐的输入、不是内置实体的 ID 原样。
@@ -3376,7 +3376,7 @@ mod tests {
         }
     }
 
-    /// 一份内置 Lapis 的缓存配置（宿主 `srsCacheConfigFor` 的形状），内置 ID 按 [salt] 的规则派生（`None` = 规范）。
+    /// 一份内置 Lapis 的缓存配置（宿主 `srsCacheConfig` 的形状），内置 ID 按 [salt] 的规则派生（`None` = 规范）。
     fn lapis_cfg(salt: Option<&str>) -> Value {
         let num = rules::builtin_note_type_anki_num("lapis");
         let nt = rules::note_type(salt, num);

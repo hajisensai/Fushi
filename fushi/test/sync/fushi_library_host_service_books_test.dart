@@ -9,9 +9,9 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 // ── 辅助 ──────────────────────────────────────────────────────────────────
 
@@ -65,10 +65,9 @@ LocalLibraryHostService _buildSvc({
   List<File>? importedFiles,
   List<EpubBookRow>? deletedRows,
 }) {
-  return LocalLibraryHostService(
-    db: db,
+  return partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     importBookFromFile: importedFiles == null
@@ -757,10 +756,9 @@ void main() {
     });
 
     test('importBook 无回调时抛 UnsupportedError', () async {
-      final LocalLibraryHostService svc = LocalLibraryHostService(
-        db: db,
+      final LocalLibraryHostService svc = partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // importBookFromFile 未传 → null

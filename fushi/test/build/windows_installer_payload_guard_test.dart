@@ -13,19 +13,55 @@
 //
 // 这条守卫钉两件事：
 //   ① CI 在 ISCC 之前真的有这道门，且它是硬失败（throw）而不是 warning；
-//   ② 门禁里的 DLL 名与 Dart 侧 `DynamicLibrary.open` 的实参**逐字一致**——
-//      两处各自硬编码同一个字符串，这正是改名时会漂的地方。
+//   ② 门禁里的 DLL 名、Dart 加载器打开的名字都是登记表 `native/crates.json` 的
+//      `platforms.windows.artifact`。库名只有登记表一个真相源：加载器与门禁各写了一遍字面量，
+//      这里（以及 `tool/native_crates.py check`）把两处都对到登记表上，改名只改一处就红。
+//      门禁的覆盖面也从登记表派生：Windows 上 `required: always`、由 app 的 CMake 从源码编进包的
+//      库（`bundled_by` 不是 `app`；`app` 的那批 Rust 库由 native_crate_registry_guard_test
+//      的出包核对管）一个都不能漏。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
+import '../helpers/native_registry.dart';
 import '../helpers/source_guard.dart';
+
+/// 登记表里 Windows 上 `required: always`、且不是从 prebuilt 打包（`bundled_by` 不是 `app`）的库：
+/// 库名 → `platforms.windows.artifact`。经 `tool/native_crates.py` 读（登记表的唯一读取实现）。
+Map<String, String> _windowsSourceBuiltArtifacts(String repo) {
+  final Set<String> fromPrebuilt = nativeCrates(repo, <String>[
+    'list',
+    '--platform',
+    'windows',
+    '--bundled-by',
+    'app',
+  ]).toSet();
+  final Map<String, String> artifactOf = <String, String>{
+    for (final String row in nativeCrates(repo, <String>[
+      'artifacts',
+      'windows',
+    ]))
+      row.split('\t')[0]: row.split('\t')[1],
+  };
+  return <String, String>{
+    for (final String name in nativeCrates(repo, <String>[
+      'list',
+      '--platform',
+      'windows',
+      '--required',
+      'always',
+    ]))
+      if (!fromPrebuilt.contains(name)) name: artifactOf[name]!,
+  };
+}
 
 void main() {
   final File workflowFile = File('../.github/workflows/release-desktop.yml');
   final File bindingsFile = File(
     '../packages/fushi_dictionary/lib/src/ffi/fushidicts_ffi_bindings.dart',
   );
+  final String repo = p.normalize(p.absolute('..'));
 
   test('release-desktop.yml 在 ISCC 之前硬校验核心运行时', () {
     expect(
@@ -58,32 +94,40 @@ void main() {
     );
   });
 
-  test('CI 门禁里的 DLL 名与 Dart 侧 DynamicLibrary.open 实参逐字一致', () {
+  test('CI 门禁里的 DLL 名、Dart 加载器打开的名字都是登记表的 artifact', () {
     expect(
       bindingsFile.existsSync(),
       isTrue,
       reason: '找不到 ${bindingsFile.path}；守卫的扫描面失效了',
     );
 
-    // 从生产代码里把 Windows 分支真正传给 DynamicLibrary.open 的字面量抠出来，
-    // 不在测试里硬编码它——否则改名时测试会跟着一起「对」，两边一起漂。
-    final String bindings = maskComments(bindingsFile.readAsStringSync());
-    final RegExp windowsOpen = RegExp(
-      r"Platform\.isWindows\)\s*return\s+DynamicLibrary\.open\('([^']+)'\)",
-    );
-    final RegExpMatch? match = windowsOpen.firstMatch(bindings);
+    // 名字从登记表读，不在测试里硬编码——否则改名时测试会跟着一起「对」，几边一起漂。
+    final Map<String, String> artifacts = _windowsSourceBuiltArtifacts(repo);
+    final String? dllName = artifacts['fushidicts'];
     expect(
-      match,
+      dllName,
       isNotNull,
       reason:
-          'Windows 分支的 DynamicLibrary.open 调用形态变了，'
-          '这条守卫读不到真相源了',
+          '登记表里读不到 fushidicts 的 platforms.windows.artifact'
+          '（required: always、由 app 的 CMake 编进包），这条守卫读不到真相源了',
     );
-    final String dllName = match!.group(1)!;
     expect(
-      dllName.endsWith('.dll'),
+      dllName!.endsWith('.dll'),
       isTrue,
-      reason: 'Windows 侧应当加载 .dll，取到的是 $dllName',
+      reason: 'Windows 侧应当加载 .dll，登记表写的是 $dllName',
+    );
+
+    // 加载器：Windows 分支返回的就是登记表的名字（只看库名函数的函数体，注释里的不算）。
+    final String nameFn = methodBody(
+      bindingsFile.readAsStringSync(),
+      'String fushiDictsLibraryFileName()',
+    );
+    expect(
+      nameFn,
+      contains("if (Platform.isWindows) return '$dllName';"),
+      reason:
+          'fushidicts_ffi_bindings.dart 的 Windows 库名与登记表的 $dllName 不一致：'
+          '安装包按登记表的名字带库，加载器却去开另一个名字，app 起不来',
     );
 
     final String workflow = workflowFile.readAsStringSync();
@@ -96,12 +140,19 @@ void main() {
     final String gateBody = workflow.substring(gate, iscc);
 
     expect(
-      gateBody.contains("'$dllName'"),
-      isTrue,
-      reason:
-          '打包门禁没有校验 $dllName。两处各自硬编码这个名字，'
-          '改了一处不改另一处就会静默发出一个起不来的包'
-          '（hoshidicts_ffi.dll → fushidicts_ffi.dll 那次就是这个形状）',
+      artifacts.length,
+      greaterThanOrEqualTo(2),
+      reason: '登记表里 Windows 上由 CMake 从源码编进包的必需库至少有词典引擎与 AACS：$artifacts',
     );
+    for (final MapEntry<String, String> entry in artifacts.entries) {
+      expect(
+        gateBody.contains("'${entry.value}'"),
+        isTrue,
+        reason:
+            '打包门禁没有校验 ${entry.key} 的 ${entry.value}。门禁与登记表各写了一遍这个名字，'
+            '改了一处不改另一处就会静默发出一个起不来的包'
+            '（hoshidicts_ffi.dll → fushidicts_ffi.dll 那次就是这个形状）',
+      );
+    }
   });
 }

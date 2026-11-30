@@ -15,6 +15,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 
+import '../test/support/host_test_assembly.dart';
+
 const String kToken = 'interconnect-video-host-probe-token';
 const String kVideoId = 'video/probe-clip';
 
@@ -62,7 +64,7 @@ Future<void> main(List<String> args) async {
       : (SecurityContext()
           ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
           ..usePrivateKeyBytes(utf8.encode(identity.privateKeyPem)));
-  final FushiSyncServer server = FushiSyncServer(
+  final FushiSyncServer server = partialSyncServer(
     syncDataDir: dataDir.path,
     port: port,
     token: kToken,

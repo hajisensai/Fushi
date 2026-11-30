@@ -36,13 +36,15 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 目录文件名：数据根下 `asr_models.json`。
 ///
 /// 与包里 [AsrModelRegistry.resolve] 探测的 `models.json` **不同名**，故意的：
 /// 那份是「宿主之外的人手写的清单」（CLI 的 `--models`），这份是本 app 自己读写
 /// 的状态，两者混用会让「用户手写的清单被 app 覆盖掉」。
-const String kAsrModelCatalogFileName = 'asr_models.json';
+final String kAsrModelCatalogFileName =
+    AppStorageArea.asrModelCatalog.relativePath;
 
 /// 用户手动接入本地模型时，本仓给包 id 加的前缀。
 ///
@@ -526,7 +528,7 @@ AsrLocalModelScan scanLocalAsrModelDirectory({
 /// 目录文件的位置（数据根下）。
 Future<File> asrModelCatalogFile() async {
   final Directory root = await asrSupportRootDirectory();
-  return File(p.join(root.path, kAsrModelCatalogFileName));
+  return File(AppStorageArea.asrModelCatalog.pathUnder(root.path));
 }
 
 /// 读目录；文件不存在返回空目录。解析失败**抛**（配错了要当场报）。

@@ -5,9 +5,9 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// [LocalLibraryHostService.videoCoverPath] / [bookCoverPath] 单行直查行为
 /// （BUG-937 封面 O(N²) 根修的服务层）：结果必须与 listVideos()/listBooks()
@@ -18,10 +18,9 @@ LocalLibraryHostService _makeService({
 }) {
   final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
     ..createSync(recursive: true);
-  return LocalLibraryHostService(
-    db: db,
+  return partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: dictRoot,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     videoSubtitleExplicitLanguage: () => 'ja',

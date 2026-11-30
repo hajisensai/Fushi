@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/anki/lapis_backup_retention.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 显式「应用样式到 Anki」的结果（设置页据此提示/弹确认）。
 enum LapisApplyResult {
@@ -62,7 +63,9 @@ class LapisTemplateService {
 
   Future<Directory> backupDirectory() async {
     final Directory support = await AppPaths.supportRootDirectory();
-    final Directory dir = Directory(p.join(support.path, 'backups', 'lapis'));
+    final Directory dir = Directory(
+      p.join(AppStorageArea.ankiBackups.pathUnder(support.path), 'lapis'),
+    );
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }

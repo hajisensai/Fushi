@@ -94,7 +94,16 @@ void main() {
       int cap(List<String> argv) => classifyHeavyCommand(argv).capMb;
       final int test = heavyNeedFor(HeavyKind.test).capMb;
       final int analyze = heavyNeedFor(HeavyKind.analyze).capMb;
-      expect(cap(<String>['dart', 'tool/pre_push_check.dart']), test);
+      // One step at a time: the tree's ceiling is the largest step's own, so
+      // no step runs under another kind's (smaller) ceiling.
+      expect(cap(<String>['dart', 'tool/pre_push_check.dart']), analyze);
+      for (final HeavyKind kind in kPrePushStepKinds) {
+        expect(
+          prePushCheckCapMb(parallel: false),
+          greaterThanOrEqualTo(heavyNeedFor(kind).capMb),
+          reason: '$kind',
+        );
+      }
       expect(
         cap(<String>['dart', 'run', r'tool\pre_push_check.dart', '--parallel']),
         test + analyze,

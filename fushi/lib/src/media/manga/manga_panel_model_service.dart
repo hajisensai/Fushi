@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
 import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 class MangaPanelModelStatus {
   const MangaPanelModelStatus({
@@ -22,8 +23,6 @@ class MangaPanelModelStatus {
   final String? error;
 }
 
-const String kMangaPanelModelDirectory = 'manga_panel_detector';
-
 /// 模型文件修订号：每次下载并校验通过后 +1。阅读页缓存「模型不可用」时记下当时的
 /// 修订号，号变了就重试建检测器——这样无论从设置页还是制卡对话框下载，开着的书都能
 /// 立刻用上，又不必每次检测都对整份模型重算 sha256。
@@ -31,9 +30,7 @@ int mangaPanelModelRevision = 0;
 
 Future<Directory> mangaPanelModelDirectory() async {
   final Directory root = await enginePaths.supportRootDirectory();
-  return Directory(
-    '${root.path}${Platform.pathSeparator}$kMangaPanelModelDirectory',
-  );
+  return Directory(EngineStorageArea.mangaPanelDetector.pathUnder(root.path));
 }
 
 Future<File> mangaPanelModelFile() async {

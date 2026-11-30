@@ -110,16 +110,13 @@ class FushiP2pEndpoint {
   /// 创建端点。[secretKeyHex] 为 null = 新生成（之后从 [info] 取出持久化）；
   /// [relayUrls] 为空 = iroh 默认 n0 公共中继，否则只用这些自建 iroh-relay。
   ///
-  /// 原生库不可用时抛 [StateError]；创建失败抛 [FushiP2pException]。
+  /// 原生库加载不了抛 [FushiP2pUnavailableError]；创建失败抛 [FushiP2pException]。
   static FushiP2pEndpoint create({
     FushiP2p? library,
     String? secretKeyHex,
     List<String> relayUrls = const <String>[],
   }) {
-    final FushiP2p? lib = library ?? FushiP2p.instance;
-    if (lib == null) {
-      throw StateError('fushi_p2p native library is not available');
-    }
+    final FushiP2p lib = library ?? FushiP2p.instance;
     final FushiP2pBindings b = lib.bindings;
     final Pointer<Utf8> secret = secretKeyHex == null
         ? nullptr

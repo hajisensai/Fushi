@@ -40,6 +40,7 @@ import 'helpers/library_fixture.dart' show readyAppModel;
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 const String _token = 'ios-interconnect-video-itest-token';
 const String _videoId = 'video/itest-clip';
@@ -143,7 +144,7 @@ void main() {
               final SecurityContext context = SecurityContext()
                 ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
                 ..usePrivateKeyBytes(utf8.encode(identity.privateKeyPem));
-              server = FushiSyncServer(
+              server = partialSyncServer(
                 syncDataDir: hostRoot.path,
                 port: 0,
                 token: _token,

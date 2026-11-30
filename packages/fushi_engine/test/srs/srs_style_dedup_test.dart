@@ -61,6 +61,7 @@ void main() {
     styles: styleDir == null
         ? null
         : SrsStyleStore(Directory(p.join(tmp.path, styleDir))),
+    engine: FfiFsrsEngine.create(),
   );
 
   Future<SrsStorage> memDb() => openTestSrsStorage();

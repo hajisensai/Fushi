@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// v1 六列（无 `options`）。旧文件与旧 Hibiki 版本仍在用，读写两侧都必须继续认它。
 const String _profileHeaderV1 =
@@ -209,7 +210,10 @@ class LunaHookCodeProfileStore {
   static Future<LunaHookCodeProfileStore> openDefault() async {
     final Directory root = await AppPaths.supportRootDirectory();
     final File file = File(
-      p.join(root.path, 'galgame', 'luna_hook_profiles.tsv'),
+      p.join(
+        AppStorageArea.galgame.pathUnder(root.path),
+        'luna_hook_profiles.tsv',
+      ),
     );
     final LunaHookCodeProfileStore store = LunaHookCodeProfileStore(file);
     await store.ensureExists();

@@ -33,6 +33,9 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
+    show SourceScrapeReport;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
@@ -44,13 +47,18 @@ import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart'
     show HostSubscriptionRejected;
 import 'package:fushi_server/src/admin/admin_backups.dart';
+import 'package:fushi_server/src/admin/pair_link_qr.dart';
+import 'package:fushi_server/src/self_update/server_release.dart';
 import 'package:fushi_server/src/admin/admin_srs.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
+import 'package:fushi_server/src/admin/admin_task_outcomes.dart';
+import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_dictionaries.dart';
 import 'package:fushi_server/src/admin/resource_indexer_settings.dart';
 import 'package:fushi_server/src/admin/subtitle_provider_settings.dart';
 import 'package:fushi_server/src/anki_landing.dart';
+import 'package:fushi_server/src/admin/fs_browse.dart';
 import 'package:fushi_server/src/admin/upload_store.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/commands/dict_commands.dart'
@@ -67,6 +75,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_server/src/server_paths.dart';
 
 shelf.Response _json(Object body, {int status = 200}) => shelf.Response(
   status,
@@ -93,7 +102,7 @@ class AdminApi {
     http.Client Function()? btSiteProbeClient,
     DictArchiveImporter? dictionaryImporter,
   }) : uploads = UploadStore(
-         ledgerFile: File(p.join(ctx.paths.support.path, 'upload_ledger.json')),
+         ledgerFile: File(ctx.paths.area(ServerStorageArea.uploadLedger).path),
          quotaBytes: ctx.config.uploadQuotaBytes,
        ),
        _btSiteProbeClient = btSiteProbeClient ?? createAppHttpIoClient,
@@ -101,6 +110,10 @@ class AdminApi {
 
   final AdminContext ctx;
   final UploadStore uploads;
+
+  /// 后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的任务表：启动回包带 `taskId`，
+  /// `GET /api/admin/tasks/<id>` 读状态。进程内，重启即空。
+  final AdminTasks tasks = AdminTasks();
 
   /// 添加 / 重新检测 BT 站时探测用的 HTTP client 工厂（每次探测建一个、用完关）。
   /// 生产走全应用代理装配；测试注入假站点。
@@ -221,6 +234,25 @@ class AdminApi {
         );
       case ('POST', '/api/admin/scan'):
         return _scan(await _body(request));
+      case ('GET', '/api/admin/tasks'):
+        return _json(<String, Object?>{
+          'tasks': <Object?>[
+            for (final AdminTask task in tasks.list()) task.toJson(),
+          ],
+        });
+      case ('GET', _) when path.startsWith(_tasksPrefix):
+        final String id = Uri.decodeComponent(
+          path.substring(_tasksPrefix.length),
+        );
+        final AdminTask? task = tasks[id];
+        if (task == null) {
+          return _err(
+            404,
+            'task "$id" not found (the server restarted since it was '
+            'started, or it finished long ago)',
+          );
+        }
+        return _json(task.toJson());
       case ('GET', '/api/admin/jobs'):
         return _jobs();
       case ('DELETE', _) when path.startsWith('/api/admin/jobs/'):
@@ -366,6 +398,8 @@ class AdminApi {
         );
       case ('GET', '/api/admin/p2p'):
         return _json(ctx.host.p2pStatus());
+      case ('GET', '/api/admin/fs/browse'):
+        return _fsBrowse(request);
       case ('GET', '/api/admin/upload/folders'):
         return _json(<String, Object?>{
           'folders': await UploadStore.subfolders(_libraryFor(request)),
@@ -381,14 +415,25 @@ class AdminApi {
       case ('POST', '/api/admin/scrape/sweep'):
         final ServerVideoScrape? scrape = ctx.host.videoScrape;
         if (scrape == null) return _err(503, 'video scrape is not running');
-        // 不 await：一轮补刮可能很久，结果看 status.scrape / scrape/pending。
-        unawaited(
-          scrape.sweep().catchError(
-            (Object e, StackTrace st) =>
-                ctx.log.log('AdminApi.scrape.sweep', e, st),
-          ),
+        // 不等它跑完：一轮补刮可能很久。进度看 status.scrape / scrape/pending，
+        // 终态按回包里的 taskId 读 tasks/<id>。任务跟着这次请求对应的那一轮补刮
+        // 走：已有批次在跑时任务一直是 running，等兑现的那一轮收场才进终态。
+        final ({AdminTask task, bool started}) sweep = tasks.start(
+          AdminTaskKind.scrapeSweep,
+          run: () async {
+            final VideoScrapeSweepRound round = await scrape.sweep();
+            return scrapeSweepTaskOutcome(
+              round,
+              result: await scrape.sweepRoundJson(round),
+            );
+          },
+          onError: (Object e, StackTrace st) =>
+              ctx.log.log('AdminApi.scrape.sweep', e, st),
         );
-        return _json(const <String, Object?>{'started': true});
+        return _json(<String, Object?>{
+          'started': sweep.started,
+          'taskId': sweep.task.id.value,
+        });
       case ('POST', '/api/admin/scrape/ai-identify'):
         final ServerVideoScrape? scrape = ctx.host.videoScrape;
         if (scrape == null) return _err(503, 'video scrape is not running');
@@ -402,26 +447,37 @@ class AdminApi {
         )) {
           return _err(404, 'work "$id" is not in the pending list');
         }
-        // AI 识别要多轮请求，同样不阻塞；结果落库后 pending 清单会少一条。
-        unawaited(
-          scrape
-              .identifyPendingWithAi(id)
-              .then(
-                (Map<String, Object?> r) =>
-                    ctx.log.info('scrape ai-identify $id: $r'),
-              )
-              .catchError(
-                (Object e, StackTrace st) =>
-                    ctx.log.log('AdminApi.scrape.aiIdentify', e, st),
-              ),
+        // AI 识别要多轮请求，同样不阻塞；结果落库后 pending 清单会少一条，终态按
+        // 回包里的 taskId 读 tasks/<id>，口径见 [scrapeAiIdentifyTaskOutcome]：
+        // 协调器不把单部作品的错抛出来，要把报告读完才知道是认出来了、干净地没认
+        // 出来，还是出了错 / 根本没真正跑。
+        final ({AdminTask task, bool started}) identify = tasks.start(
+          AdminTaskKind.scrapeAiIdentify,
+          subject: id,
+          run: () async {
+            final SourceScrapeReport report = await scrape
+                .identifyPendingWithAi(id);
+            ctx.log.info('scrape ai-identify $id: ${scrapeReportJson(report)}');
+            return scrapeAiIdentifyTaskOutcome(
+              report,
+              aiAvailable: scrape.aiIdentityAvailable,
+            );
+          },
+          onError: (Object e, StackTrace st) =>
+              ctx.log.log('AdminApi.scrape.aiIdentify', e, st),
         );
-        return _json(<String, Object?>{'started': true, 'id': id});
+        return _json(<String, Object?>{
+          'started': identify.started,
+          'id': id,
+          'taskId': identify.task.id.value,
+        });
       case (_, _) when path.startsWith(_hostProxyPrefix):
         return _hostProxy(request, path.substring(_hostProxyPrefix.length));
     }
     return _err(404, 'unknown admin route $method $path');
   }
 
+  static const String _tasksPrefix = '/api/admin/tasks/';
   static const String _hostProxyPrefix = '/api/admin/host/';
   static const String _btSitesPrefix = '/api/admin/resource-indexers/bt-sites/';
 
@@ -595,12 +651,27 @@ class AdminApi {
       InterconnectOwnerDeviceStore(ctx.db);
 
   /// BUG-4391：签发一次性配对链接（票据配对不走 PIN 预算）。签不出时 409 + reason。
+  /// 运行在 Fushi 容器镜像里（与自更新的平台门同一个判据）。
+  bool get _inContainer =>
+      serverRunsInContainerImage(environment: ctx.environment);
+
   Future<shelf.Response> _createPairLink() async {
     final PairLinkOutcome outcome = await ctx.host.createPairLink();
     return switch (outcome) {
-      PairLinkIssued(:final String uri, :final DateTime expiresAt) =>
+      PairLinkIssued(
+        :final String uri,
+        :final DateTime expiresAt,
+        :final List<String> addressUrls,
+      ) =>
         _json(<String, Object?>{
           'uri': uri,
+          // 与链接同一次签发出的二维码（内联 SVG，白底深色，不随页面主题）。
+          'qrSvg': pairLinkQrSvg(uri),
+          // 没配公网地址且链接里全是回环 / Docker 桥接 / 链路本地地址：手机连不上。
+          'needsPublicAddress': pairLinkNeedsPublicAddress(
+            publicUrls: ctx.config.publicUrls,
+            addressUrls: addressUrls,
+          ),
           'expiresInSeconds': expiresAt
               .difference(DateTime.now())
               .inSeconds
@@ -698,10 +769,7 @@ class AdminApi {
   }
 
   Future<shelf.Response> _revokePeer(String peerId) async {
-    final int n = await ctx.db.revokePairedPeer(peerId);
-    await _ownerDevices.forgetPeer(peerId);
-    ctx.host.invalidatePeerTokens();
-    return _json(<String, Object?>{'ok': n > 0});
+    return _json(<String, Object?>{'ok': await ctx.host.revokePeer(peerId)});
   }
 
   // ── 库 ─────────────────────────────────────────────────────────────
@@ -860,18 +928,26 @@ class AdminApi {
     if (raw != null && raw is! bool) {
       throw const FormatException('prune must be a boolean');
     }
-    if (ctx.scanning) {
-      return _json(const <String, Object?>{'started': false, 'scanning': true});
-    }
-    // 不 await：扫描可能很久，WebUI 轮询 status 看结果。
-    ctx.scanLibraries(prune: raw as bool?).catchError((
-      Object e,
-      StackTrace st,
-    ) {
-      ctx.log.log('AdminApi.scan', e, st);
-      return ScanSummary();
+    // 已有扫描在跑（哪条路径起的都算）：不起第二次，`started: false`。回包照样带
+    // 任务 id——没有登记过任务的那次扫描（不是经本路由起的）在这里补登记，任务跟着
+    // 在跑的那一次结束（[AdminContext.scanLibraries] 在跑时返回同一个 Future）。
+    final bool alreadyScanning = ctx.scanning;
+    // 不等它跑完：扫描可能很久。WebUI 轮询 status 看进度，终态按 taskId 读 tasks/<id>。
+    final ({AdminTask task, bool started}) scan = tasks.start(
+      AdminTaskKind.scan,
+      run: () async {
+        // 任务跟的就是那一次真实扫描的 Future：扫描整体抛错 → failed + error。
+        // 扫描器逐文件 / 逐库根出的错不抛、只记在摘要里，终态按摘要判
+        // （[scanTaskOutcome]）。
+        return scanTaskOutcome(await ctx.scanLibraries(prune: raw as bool?));
+      },
+      onError: (Object e, StackTrace st) => ctx.log.log('AdminApi.scan', e, st),
+    );
+    return _json(<String, Object?>{
+      'started': scan.started && !alreadyScanning,
+      'scanning': true,
+      'taskId': scan.task.id.value,
     });
-    return _json(const <String, Object?>{'started': true, 'scanning': true});
   }
 
   // ── 任务 / 下载 ─────────────────────────────────────────────────────
@@ -1314,7 +1390,9 @@ class AdminApi {
     // plan() 每种语言都要探一次 ORT provider；WebUI 2.5s 轮询下别每次都探。
     final bool fresh =
         DateTime.now().difference(_modelsCacheAt) < const Duration(seconds: 5);
-    if (_modelsCache != null && fresh && _pulling.isEmpty) {
+    if (_modelsCache != null &&
+        fresh &&
+        !tasks.anyRunning(AdminTaskKind.modelPull)) {
       return _json(_modelsCache!);
     }
     final List<Object?> asrModels = <Object?>[];
@@ -1343,7 +1421,7 @@ class AdminApi {
             'provider': plan.expectedProvider.name,
             'obtainedBytes': plan.modelStatus.obtainedBytes,
             'totalBytes': plan.modelStatus.totalBytes,
-            'pulling': _pulling.contains(key),
+            'pulling': _pulling(key),
           });
         } catch (e) {
           asrModels.add(<String, Object?>{
@@ -1369,7 +1447,7 @@ class AdminApi {
           'ready': status.allReady,
           'obtainedBytes': status.obtainedBytes,
           'totalBytes': status.totalBytes,
-          'pulling': _pulling.contains('ocr:${entry.key}'),
+          'pulling': _pulling('ocr:${entry.key}'),
         });
       } catch (e) {
         ocrModels.add(<String, Object?>{
@@ -1390,7 +1468,7 @@ class AdminApi {
                 'obtainedBytes': ocr.obtainedBytes,
                 'diskBytes': ocr.diskBytes,
                 'totalBytes': ocr.totalBytes,
-                'pulling': _pulling.contains('ocr'),
+                'pulling': _pulling('ocr'),
               },
         'ocrModels': ocrModels,
       },
@@ -1416,61 +1494,81 @@ class AdminApi {
     _ => key,
   };
 
-  final Set<String> _pulling = <String>{};
+  /// [which] 这个模型此刻在不在拉（任务表里有没有它在跑的拉取任务）。
+  bool _pulling(String which) =>
+      tasks.running(AdminTaskKind.modelPull, subject: which) != null;
 
   Future<shelf.Response> _pullModel(Map<String, dynamic> body) async {
     final String which = (body['model'] ?? '').toString();
     if (which.isEmpty) {
       throw const FormatException('model required (asr language tag or "ocr")');
     }
-    if (_pulling.contains(which)) {
-      return _json(const <String, Object?>{'started': false, 'pulling': true});
-    }
-    _pulling.add(which);
-    Future<void> run() async {
-      try {
-        if (which == 'ocr' || which.startsWith('ocr:')) {
-          // `ocr` = 服务端默认模型（老 WebUI）；`ocr:<key>` = 点名的模型。
-          final MangaOcrService? ocr = which == 'ocr'
-              ? ctx.host.ocrService
-              : ctx.host.ocrModelServices[which.substring(4)];
-          if (ocr == null) throw StateError('ocr service unavailable: $which');
-          await for (final MangaOcrDownloadEvent _ in ocr.downloadModels()) {}
-        } else {
-          // `<tag>` = 有声书档；`<tag>@mixedAudio` = 视频档（同一语言可能是另一个包）。
-          final List<String> parts = which.split('@');
-          final asr.AsrLanguage? language = asr.AsrLanguage.fromTag(
-            parts.first,
-          );
-          if (language == null) {
-            throw FormatException('unknown language $which');
-          }
-          final asr.AsrAudioProfile profile = parts.length > 1
-              ? (parseAsrAudioProfile(parts[1]) ??
-                    (throw FormatException('unknown profile $which')))
-              : asr.AsrAudioProfile.cleanSpeech;
-          final asr.AsrTranscriptionService service =
-              createServerAsrTranscriptionService(audioProfile: profile);
-          final asr.AsrTranscribePlan plan = await service.plan(
-            language: language,
-            preference: asr.AsrAccelerationPreference.auto,
-          );
-          await for (final asr.ModelDownloadEvent _ in service.downloadModel(
-            language: language,
-            variant: plan.variant,
-          )) {}
+    Future<AdminTaskOutcome> run() async {
+      if (which == 'ocr' || which.startsWith('ocr:')) {
+        // `ocr` = 服务端默认模型（老 WebUI）；`ocr:<key>` = 点名的模型。
+        final MangaOcrService? ocr = which == 'ocr'
+            ? ctx.host.ocrService
+            : ctx.host.ocrModelServices[which.substring(4)];
+        if (ocr == null) throw StateError('ocr service unavailable: $which');
+        await for (final MangaOcrDownloadEvent _ in ocr.downloadModels()) {}
+        // 流正常结束不等于模型就绪：跑完再读一次状态定终态。
+        final MangaOcrModelStatus status = await ocr.modelStatus();
+        ctx.log.info('model pull done: $which (ready: ${status.allReady})');
+        return modelPullTaskOutcome(
+          which,
+          ready: status.allReady,
+          obtainedBytes: status.obtainedBytes,
+          totalBytes: status.totalBytes,
+        );
+      } else {
+        // `<tag>` = 有声书档；`<tag>@mixedAudio` = 视频档（同一语言可能是另一个包）。
+        final List<String> parts = which.split('@');
+        final asr.AsrLanguage? language = asr.AsrLanguage.fromTag(parts.first);
+        if (language == null) {
+          throw FormatException('unknown language $which');
         }
-        ctx.log.info('model pull done: $which');
-      } catch (e, st) {
-        ctx.log.log('AdminApi.pullModel($which)', e, st);
-      } finally {
-        _pulling.remove(which);
+        final asr.AsrAudioProfile profile = parts.length > 1
+            ? (parseAsrAudioProfile(parts[1]) ??
+                  (throw FormatException('unknown profile $which')))
+            : asr.AsrAudioProfile.cleanSpeech;
+        final asr.AsrTranscriptionService service =
+            createServerAsrTranscriptionService(audioProfile: profile);
+        final asr.AsrTranscribePlan plan = await service.plan(
+          language: language,
+          preference: asr.AsrAccelerationPreference.auto,
+        );
+        await for (final asr.ModelDownloadEvent _ in service.downloadModel(
+          language: language,
+          variant: plan.variant,
+        )) {}
+        final asr.AsrTranscribePlan after = await service.plan(
+          language: language,
+          preference: asr.AsrAccelerationPreference.auto,
+        );
+        ctx.log.info('model pull done: $which (ready: ${after.modelReady})');
+        return modelPullTaskOutcome(
+          which,
+          ready: after.modelReady,
+          obtainedBytes: after.modelStatus.obtainedBytes,
+          totalBytes: after.modelStatus.totalBytes,
+        );
       }
     }
 
-    // 后台跑，WebUI 轮询 /models 看 obtainedBytes。
-    run();
-    return _json(const <String, Object?>{'started': true, 'pulling': true});
+    // 后台跑：同一个模型已在拉就不起第二份（`started: false`，taskId 是在跑的那条）。
+    // WebUI 轮询 /models 看 obtainedBytes，终态按 taskId 读 tasks/<id>。
+    final ({AdminTask task, bool started}) pull = tasks.start(
+      AdminTaskKind.modelPull,
+      subject: which,
+      run: run,
+      onError: (Object e, StackTrace st) =>
+          ctx.log.log('AdminApi.pullModel($which)', e, st),
+    );
+    return _json(<String, Object?>{
+      'started': pull.started,
+      'pulling': true,
+      'taskId': pull.task.id.value,
+    });
   }
 
   // ── 互联配置文件寄存 ─────────────────────────────────────────────────
@@ -1528,6 +1626,8 @@ class AdminApi {
     'onnxruntimeLibrary': ctx.config.ortLibraryPath,
     'uploadQuotaBytes': ctx.config.uploadQuotaBytes,
     'adminPort': ctx.config.adminPort,
+    // 容器里 port / adminPort 是容器内端口（对外端口由 compose 的端口映射决定），页面据此只读。
+    'inContainer': _inContainer,
     'qbittorrent': <String, Object?>{
       'url': ctx.config.qbittorrentUrl,
       'username': ctx.config.qbittorrentUsername,
@@ -1616,6 +1716,25 @@ class AdminApi {
         'torrent.engine must be auto / embedded / qbittorrent, got "$engine"',
       );
     }
+    // 容器里监听端口由镜像 / compose 管：改了配置文件也与端口映射对不上，设备反而连不上。
+    // 页面只读不够（ctl / 脚本也能调），这里按「值变了」拒绝；原值回传（整表单保存）放行。
+    if (_inContainer) {
+      for (final String key in const <String>['port', 'adminPort']) {
+        final Object? v = body[key];
+        final int current = key == 'port'
+            ? ctx.config.port
+            : ctx.config.adminPort;
+        if (v is num && v.toInt() != current) {
+          return _json(<String, Object?>{
+            'error': tr(
+              '容器里不能改端口（$key）：请改 compose 里端口映射的宿主机一侧（FUSHI_SYNC_PORT / FUSHI_WEBUI_PORT），并在「设置 › 远程访问」填写公网地址',
+              'The port ($key) cannot be changed inside a container: change the host side of the port mapping in your compose file (FUSHI_SYNC_PORT / FUSHI_WEBUI_PORT) and set Settings › Remote access › Public addresses',
+            ),
+            'reason': 'container_port_locked',
+          }, status: 409);
+        }
+      }
+    }
     final List<String>? publicUrls = _remoteUrls(body, 'publicUrls');
     final List<String>? p2pRelays = _remoteUrls(body, 'p2pRelays');
     final Object? p2pRaw = body['p2p'];
@@ -1634,16 +1753,6 @@ class AdminApi {
       if (body[key] != null && body[key] is! bool) {
         throw FormatException('$key must be a boolean');
       }
-    }
-    // 只拦「从关到开」：原本就开着（手写 yaml）时照常能保存别的项、也能关掉。
-    if (p2p == true && !ctx.config.p2p && !ctx.host.p2pAvailable) {
-      return _json(<String, Object?>{
-        'error': tr(
-          'P2P 隧道不可用：没找到 libfushi_p2p（放在 bin/../lib/ 或设 FUSHI_P2P_LIB）',
-          'P2P tunnel unavailable: libfushi_p2p not found (put it in bin/../lib/ or set FUSHI_P2P_LIB)',
-        ),
-        'reason': 'p2p_unavailable',
-      }, status: 409);
     }
     final ({ServerAiConfig? ai, bool clear})? ai = _aiFromBody(
       body['ai'],
@@ -1814,6 +1923,20 @@ class AdminApi {
       urls.add(url);
     }
     return urls;
+  }
+
+  // ── 路径框「浏览…」 ───────────────────────────────────────────────────
+
+  /// WebUI 路径框的目录选择器：只列名字，见 [FsBrowser]。
+  Future<shelf.Response> _fsBrowse(shelf.Request request) async {
+    final Map<String, String> q = request.url.queryParameters;
+    try {
+      return _json(
+        await FsBrowser().browse(q['path'], includeFiles: q['files'] == '1'),
+      );
+    } on FsBrowseException catch (e) {
+      return _err(e.status, e.message);
+    }
   }
 
   // ── 上传 ─────────────────────────────────────────────────────────────

@@ -1,13 +1,13 @@
-/// 远程复习库的 shelf 路由（docs/specs/2026-11-01-srs-remote-review-design.md；线格式 V2 与协商见
+/// 远程复习库的 shelf 路由（docs/specs/2026-11-01-srs-remote-review-design.md；线格式的代与协商见
 /// srs_remote_generation.dart）。鉴权由 FushiSyncServer 的 middleware 统一做，这里不豁免任何端点。
 ///
 /// ```
-/// POST /api/srs/remote2/call         {g: 4, profile?, op, args, request?, col?, tz?}
-///                                    → {profile, col, ids, rev, fp, tt, now, ts, sched, rwkv, rk?, dev, result}
+/// POST /api/srs/remote2/call         {g: 5, profile?, op, args, request?, col?, tz?}
+///                                    → {profile, col, ids, rev, fp, tt, now, ts, rwkv, rk?, dev, result}
 /// GET  /api/srs/remote2/media/<名字>                                   → 字节
 /// *    /api/srs/remote/*（V1）                                         → 426 upgrade_required（拍板 D31 的拒绝桩）
 /// ```
-/// `g` 不是 4（缺、类型不对、别的代）→ 426 [SrsRemoteStoreError.upgradeRequired]，不碰库。`col` 是客户端握手时看到的
+/// `g` 不是 5（缺、类型不对、别的代——含第 4 代的旧客户端）→ 426 [SrsRemoteStoreError.upgradeRequired]，不碰库。`col` 是客户端握手时看到的
 /// 集合（写操作据此拒绝落到换过的集合上，[SrsRemoteStoreService.call]）。`tz` 是客户端设备此刻的 UTC 偏移（分钟，
 /// [kSrsRemoteDeviceOffsetKey]）：不是整数 → 400；整数但越界 → 当没带，按主机自己的偏移算。其余不认识的顶层键一律
 /// 忽略。失败一律 `{error: <机读码>}`（[SrsRemoteStoreError]）。
@@ -31,12 +31,8 @@ shelf.Response _json(Object? body, {int status = 200}) => shelf.Response(
 shelf.Response _error(int status, String code) =>
     _json(<String, Object?>{'error': code}, status: status);
 
-/// [reqPath] 是不是远程复习的端点（V2，或只回拒绝的 V1）。
-bool isSrsRemoteStorePath(String reqPath) =>
-    reqPath.startsWith(kSrsRemoteStoreV2PathPrefix) ||
-    reqPath.startsWith(kSrsRemoteStorePathPrefix);
-
-/// [reqPath] 满足 [isSrsRemoteStorePath] 时调用。
+/// [reqPath] 以 [kSrsRemoteStoreV2PathPrefix]（V2）或 [kSrsRemoteStorePathPrefix]（只回拒绝的 V1）开头时调用
+/// （互联端点表的 `srsRemoteStore` 模块）。
 Future<shelf.Response> handleSrsRemoteStoreRequest(
   SrsRemoteStoreService service,
   shelf.Request request,
@@ -74,7 +70,7 @@ Future<shelf.Response> handleSrsRemoteStoreRequest(
     final Object? decoded = jsonDecode(await request.readAsString());
     if (decoded is! Map) return _error(400, SrsRemoteStoreError.badRequest);
     final Map<String, Object?> body = decoded.cast<String, Object?>();
-    if (srsRemoteV2GenerationError(body[kSrsRemoteGenerationKey])
+    if (srsRemoteGenerationError(body[kSrsRemoteGenerationKey])
         case final SrsRemoteStoreError e) {
       return _error(e.status, e.code);
     }

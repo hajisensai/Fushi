@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 // TODO-961 M1 prereq #2: /api/pair/v2 配对会话的 TTL / 上限 / prune 行为。
 // 只发 pair/v2 不 confirm 的攻击者不得让 _pairSessions 永久堆积（慢速 DoS）。
@@ -16,17 +17,17 @@ void main() {
 
   Future<void> startServer() async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_prune_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'tok',
-            allowLan: true,
-            now: () => fakeNow,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async => true)
-          ..onPairPinGenerated = ((FushiPairSession s) => '000000')
-          ..lanRequiresPinProvider = (() async => false);
+    server = partialSyncServer(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'tok',
+      allowLan: true,
+      now: () => fakeNow,
+
+      onPairRequest: ((FushiPairRequest _) async => true),
+      onPairPinGenerated: ((FushiPairSession s) => '000000'),
+      lanRequiresPinProvider: (() async => false),
+    );
     await server.start();
   }
 

@@ -378,7 +378,6 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
         retractReviews: retractReviews,
         checkpoint: cp,
       );
-      if (mounted) bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_timeline_restore_done(time: time),
         severity: ToastSeverity.success,
@@ -422,7 +421,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     required ValueChanged<bool>? onChanged,
   }) => KeyedSubtree(
     key: key,
-    child: isGlassDesign(context) && !isCupertinoPlatform(context)
+    child: isGlassDesign(context)
         ? glassSettingsSwitch(
             context: context,
             value: value,
@@ -884,7 +883,6 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
             ),
       );
       if (r.declined) return;
-      if (mounted) bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_timeline_import_done(n: r.applied),
         severity: ToastSeverity.success,
@@ -1068,7 +1066,6 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
   Future<void> _openConflicts() async {
     await srsPushPage<void>(context, (_) => const SrsConflictsPage());
     if (!mounted) return;
-    bumpSrsRevision(ref);
     await _reload();
   }
 
@@ -1116,7 +1113,6 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     if (!ok) return;
     await _run('retireDevice', () async {
       await store.sync2Retire(d.id, retire: true);
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_device_retired_toast(device: name),
         severity: ToastSeverity.success,

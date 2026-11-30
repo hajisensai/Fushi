@@ -711,7 +711,6 @@ void _backgroundLookupMain(SendPort host) {
       case _WorkerStop():
         inbox.close();
       case final _WorkerLookup job:
-        _WorkerReply reply;
         try {
           // 绑定与库路径覆盖都是 isolate 局部的：按宿主给的库路径在本 isolate 建
           // 一次绑定后复用。
@@ -723,25 +722,29 @@ void _backgroundLookupMain(SendPort host) {
             },
           );
           cache.bindEngine(job.engineSerial);
-          reply = _WorkerReply(
-            id: job.id,
-            outcome: _computeLookupOutcome(
-              bindings: bindings,
-              handle: Pointer<Void>.fromAddress(job.address),
-              request: job.request,
-              cache: cache,
+          host.send(
+            _WorkerReply(
+              id: job.id,
+              outcome: _computeLookupOutcome(
+                bindings: bindings,
+                handle: Pointer<Void>.fromAddress(job.address),
+                request: job.request,
+                cache: cache,
+              ),
+              isolateName: isolateName,
             ),
-            isolateName: isolateName,
           );
         } catch (error, stack) {
-          reply = _WorkerReply(
-            id: job.id,
-            error: '$error',
-            stack: '$stack',
-            isolateName: isolateName,
+          // 原样转交宿主 isolate（含原生库加载不了）：那边按这次查词的失败抛给调用方。
+          host.send(
+            _WorkerReply(
+              id: job.id,
+              error: '$error',
+              stack: '$stack',
+              isolateName: isolateName,
+            ),
           );
         }
-        host.send(reply);
       default:
         break;
     }

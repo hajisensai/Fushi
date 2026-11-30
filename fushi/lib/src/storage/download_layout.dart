@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 下载根下各个域的子目录名。**目录名是磁盘持久化名，冻结。**
 ///
@@ -129,7 +130,9 @@ abstract final class DownloadRoot {
   /// 也就随之落在同一个临时根下，不会去碰 path_provider。
   static Future<String> defaultRoot() async {
     final String booksBase = await EpubStorage.baseDirectory();
-    return p.join(p.dirname(booksBase), 'anime_downloads', 'content');
+    return kAppHostAreas[HostSubsystemArea.downloadSaveRoot].pathUnder(
+      p.dirname(booksBase),
+    );
   }
 
   /// 当前生效的下载布局。

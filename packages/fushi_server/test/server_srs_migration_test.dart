@@ -4,7 +4,6 @@
 // 迁移执行端换成假的（[_FakeMigration]）：结论、进度与时序由测试控制。提交之后的开库走真 SrsStorage（空目录建新代库）。
 // 真协议 3 库的端到端迁移见 server_srs_migration_e2e_test.dart。
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
@@ -14,9 +13,8 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteMineErrorKind, RemoteMineResult;
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart' show SrsCtlHost;
-import 'package:fushi_engine/srs/srs_remote_generation.dart';
+import 'package:fushi_engine/srs/srs_db_store.dart' show srsCacheConfig;
 import 'package:fushi_engine/srs/srs_remote_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/web_ui.dart' show adminWebUiHtml;
@@ -25,9 +23,9 @@ import 'package:fushi_server/src/remote_mining_host.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
-import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
+import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'support/fake_rwkv.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
@@ -42,11 +40,9 @@ final class _FakeMigration implements SrsGen4MigrationBackend {
   /// 状态命令随 [SrsGenState.migrationFailed] 报的原因（内核判定）。
   SrsGen4MigrationFailure? failure;
   SrsGen4MigrationProgress? running;
-  List<String> legacy = <String>[kJa, kOrphan];
   final List<Completer<SrsGen4MigrationOutcome>> runs =
       <Completer<SrsGen4MigrationOutcome>>[];
-  final List<Map<String, Map<String, Object?>>> caches =
-      <Map<String, Map<String, Object?>>>[];
+  final List<Map<String, Object?>> cacheConfigs = <Map<String, Object?>>[];
   final List<String?> cancels = <String?>[];
 
   @override
@@ -54,16 +50,13 @@ final class _FakeMigration implements SrsGen4MigrationBackend {
       SrsGen4MigrationStatus(state: state, failure: failure, running: running);
 
   @override
-  Future<List<String>> legacyProfiles(String dir) async => legacy;
-
-  @override
   Future<SrsGen4MigrationOutcome> run(
     String dir, {
-    required Map<String, Map<String, Object?>> caches,
+    required Map<String, Object?> cacheConfig,
     required int nowMs,
     required String runId,
   }) {
-    this.caches.add(caches);
+    cacheConfigs.add(cacheConfig);
     final Completer<SrsGen4MigrationOutcome> c =
         Completer<SrsGen4MigrationOutcome>();
     runs.add(c);
@@ -120,7 +113,6 @@ void main() {
     deviceId: 'server-device',
     hostId: 'server-srs-migration-test',
     config: () => config,
-    engine: () => null,
     migration: fake,
     migrationPollInterval: poll,
     migrationRetryDelay: retry,
@@ -174,22 +166,12 @@ void main() {
 
   // 走 V2 端点（G10-2 起 V1 一律 426）。
   Future<(int, String?)> remoteHello([String? profile]) async {
-    final shelf.Response r = await handleSrsRemoteStoreRequest(
+    final (int status, Map<String, Object?> body) = await srsRemoteCall(
       srs.remoteStore!,
-      shelf.Request(
-        'POST',
-        Uri.parse('http://host${kSrsRemoteStoreV2PathPrefix}call'),
-        body: jsonEncode(<String, Object?>{
-          kSrsRemoteGenerationKey: kSrsRemoteStoreV2Generation,
-          'op': 'hello',
-          'profile': ?profile,
-        }),
-      ),
-      'POST',
-      '${kSrsRemoteStoreV2PathPrefix}call',
+      'hello',
+      profile: profile,
     );
-    final Object? body = jsonDecode(await r.readAsString());
-    return (r.statusCode, body is Map ? body['error'] as String? : null);
+    return (status, body['error'] as String?);
   }
 
   Future<CtlFailure> ctlRefusal(String? profile) async {
@@ -207,8 +189,8 @@ void main() {
     expect(srs.migrationRunning, isTrue, reason: '启动不等迁移跑完');
     expect(srs.generation.state, ServerSrsGenState.migrating);
     await runs(1);
-    // 缓存配置：旧库列出的（含孤儿 uid）∪ 配置里提供的。
-    expect(fake.caches.single.keys.toSet(), <String>{kJa, kZh, kOrphan});
+    // 缓存配置全库一份（不按 profile 列，旧库里的孤儿 uid 也用它）：就是开库注册的那一份。
+    expect(fake.cacheConfigs.single, equals(srsCacheConfig()));
 
     for (final String uid in <String>[kJa, kZh]) {
       expect(srs.profile(uid)!.state, ServerSrsProfileState.upgrading);
@@ -623,32 +605,26 @@ void main() {
     expect(fake.cancels, hasLength(1));
   });
 
-  test('前提 / 缺缓存配置 / 没有库：各有准确的处置说明，前提与没有库不引导重跑', () {
+  test('前提 / 没有库：各有准确的处置说明，都不引导重跑', () {
     String advice(String code) => ServerSrsGeneration(
       state: ServerSrsGenState.blocked,
       code: code,
     ).advice;
     final String unknown = advice('somethingNew');
     final String precondition = advice('precondition');
-    final String missing = advice('missingCacheConfig');
     final String noLibrary = advice('noLibrary');
     expect(
-      <String>{precondition, missing, noLibrary, unknown},
-      hasLength(4),
-      reason: '三类各一条，不套通用说明',
+      <String>{precondition, noLibrary, unknown},
+      hasLength(3),
+      reason: '两类各一条，不套通用说明',
     );
     expect(precondition, contains('cannot upgrade this review library yet'));
     expect(precondition, contains('same result'));
     expect(precondition, isNot(contains('`ctl srs migration start`')));
-    expect(missing, contains('listing the profiles'));
     expect(noLibrary, contains('no longer in the data directory'));
     expect(noLibrary, isNot(contains('`ctl srs migration start`')));
     expect(unknown, isNot(contains('`ctl srs migration start`')));
-    for (final String code in <String>[
-      'precondition',
-      'missingCacheConfig',
-      'noLibrary',
-    ]) {
+    for (final String code in <String>['precondition', 'noLibrary']) {
       expect(
         ServerSrsGeneration(
           state: ServerSrsGenState.blocked,

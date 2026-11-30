@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 各同步后端把「服务端修改时间」映射进 [AssetEntry.modifiedAt]（UTC 毫秒）。
 ///
@@ -225,7 +226,7 @@ void main() {
       probe = File('${dir.path}/probe');
       await probe.writeAsBytes(<int>[1]);
       token = FushiSyncServer.generateToken();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
