@@ -1,0 +1,532 @@
+// Finding and starting the scheduler daemon (sched_daemon.dart).
+//
+// State lives in <heavyStateDir>/sched (FUSHI_HEAVY_DIR is honoured):
+//   endpoint.json  port / pid / protocol / generation / token / source hash
+//                  of the daemon that admits work (written by it, atomically)
+//   daemon.lock    held exclusively by that daemon for its whole life: the
+//                  single-instance guarantee
+//   launch.lock    held by a client while it compiles and starts a daemon,
+//                  so two clients starting at once start one
+//   bin/<hash>.dill the compiled daemon, named by the hash of its sources
+//   daemon.log, tasks.jsonl  written by the daemon
+//
+// The daemon runs from a kernel file under bin/, with <state>/sched as its
+// working directory: never from a worktree, which may be deleted while the
+// daemon still runs. It is started detached and, on Windows, outside the
+// starting process's Job Object (heavy.dart puts itself into a kill-on-close
+// job; a daemon inside it would die with the first client).
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data' show BytesBuilder;
+
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:ffi/ffi.dart';
+
+import '../test_flow/heavy_lease.dart' show heavyStateDir;
+import 'sched_protocol.dart';
+
+/// The scheduler's state directory.
+Directory schedStateDir([Map<String, String>? environment]) =>
+    Directory('${heavyStateDir(environment).path}/sched');
+
+/// What endpoint.json says about the daemon that admits work.
+class SchedEndpoint {
+  const SchedEndpoint({
+    required this.port,
+    required this.pid,
+    required this.proto,
+    required this.generation,
+    required this.token,
+    required this.hash,
+  });
+
+  final int port;
+  final int pid;
+  final int proto;
+  final int generation;
+  final String token;
+  final String hash;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'port': port,
+    'pid': pid,
+    'proto': proto,
+    'generation': generation,
+    'token': token,
+    'hash': hash,
+  };
+
+  /// The endpoint in [stateDir], or null when there is none (or it cannot
+  /// be read: being replaced, or garbage).
+  static SchedEndpoint? read(Directory stateDir) {
+    final File f = File('${stateDir.path}/endpoint.json');
+    try {
+      final Object? j = jsonDecode(f.readAsStringSync());
+      if (j is! Map) return null;
+      return SchedEndpoint(
+        port: j['port']! as int,
+        pid: j['pid']! as int,
+        proto: j['proto']! as int,
+        generation: j['generation']! as int,
+        token: j['token']! as String,
+        hash: '${j['hash'] ?? ''}',
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Writes it to [stateDir] (temp file + rename: readers never see half).
+  void write(Directory stateDir) {
+    final File tmp = File('${stateDir.path}/endpoint.json.$pid.tmp');
+    tmp.writeAsStringSync(jsonEncode(toJson()), flush: true);
+    tmp.renameSync('${stateDir.path}/endpoint.json');
+  }
+
+  /// Deletes endpoint.json in [stateDir] if it still names [token].
+  static void deleteIfOurs(Directory stateDir, String token) {
+    final SchedEndpoint? now = read(stateDir);
+    if (now == null || now.token != token) return;
+    try {
+      File('${stateDir.path}/endpoint.json').deleteSync();
+    } on FileSystemException {
+      // Gone already, or being replaced by a newer daemon: either is fine.
+    }
+  }
+}
+
+/// A random token for endpoint.json.
+String schedNewToken() {
+  final Random r = Random.secure();
+  return <String>[
+    for (int i = 0; i < 16; i++)
+      r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+}
+
+/// Windows `ERROR_SHARING_VIOLATION`.
+const int _windowsSharingViolation = 32;
+
+/// An exclusive lock on [f], or null while another holder has it. As
+/// heavy_lease.dart _tryLock: a sharing violation on Windows (the file is
+/// being deleted) reads as held; any other open failure throws.
+RandomAccessFile? schedTryLock(File f) {
+  final RandomAccessFile raf;
+  try {
+    raf = f.openSync(mode: FileMode.append);
+  } on FileSystemException catch (e) {
+    if (Platform.isWindows &&
+        e.osError?.errorCode == _windowsSharingViolation) {
+      return null;
+    }
+    rethrow;
+  }
+  try {
+    raf.lockSync(FileLock.exclusive);
+    return raf;
+  } on FileSystemException {
+    raf.closeSync();
+    return null;
+  }
+}
+
+/// The `fushi/tool` directory holding sched.dart: [hint] when given, else
+/// found from the running script, else from the current directory upwards
+/// (as `tool/` or `fushi/tool/`). Null when none is found.
+String? schedToolDir({String? hint}) {
+  bool isTool(String dir) =>
+      File('$dir/sched.dart').existsSync() &&
+      Directory('$dir/sched').existsSync();
+  if (hint != null) return isTool(hint) ? hint : null;
+  final List<Directory> starts = <Directory>[];
+  try {
+    if (Platform.script.scheme == 'file') {
+      starts.add(File(Platform.script.toFilePath()).parent);
+    }
+  } on Object {
+    // Not a file script (a test runner's data: URI): the cwd decides.
+  }
+  starts.add(Directory.current.absolute);
+  for (final Directory start in starts) {
+    Directory d = start;
+    while (true) {
+      for (final String cand in <String>[
+        d.path,
+        '${d.path}/tool',
+        '${d.path}/fushi/tool',
+      ]) {
+        if (isTool(cand)) return Directory(cand).absolute.path;
+      }
+      final Directory up = d.parent;
+      if (up.path == d.path) break;
+      d = up;
+    }
+  }
+  return null;
+}
+
+/// The files the daemon is built from: tool/sched.dart, everything under
+/// tool/sched/, and every file under tool/ those import (relative imports,
+/// transitively). Sorted, absolute.
+List<String> schedSourceFiles(String toolDir) {
+  final String root = Directory(toolDir).absolute.path.replaceAll(r'\', '/');
+  final Set<String> seen = <String>{};
+  final List<String> todo = <String>['$root/sched.dart'];
+  final Directory schedDir = Directory('$root/sched');
+  if (schedDir.existsSync()) {
+    for (final FileSystemEntity e in schedDir.listSync(recursive: true)) {
+      if (e is File && e.path.endsWith('.dart')) {
+        todo.add(e.absolute.path.replaceAll(r'\', '/'));
+      }
+    }
+  }
+  final RegExp directive = RegExp(
+    r'''^\s*(?:import|export|part)\s+['"]([^'"]+)['"]''',
+    multiLine: true,
+  );
+  while (todo.isNotEmpty) {
+    final String path = _normalize(todo.removeLast());
+    if (!seen.add(path)) continue;
+    final File f = File(path);
+    if (!f.existsSync()) continue;
+    for (final RegExpMatch m in directive.allMatches(f.readAsStringSync())) {
+      final String uri = m.group(1)!;
+      if (uri.contains(':')) continue; // dart: / package:
+      todo.add('${f.parent.path.replaceAll(r'\', '/')}/$uri');
+    }
+  }
+  return seen.toList()..sort();
+}
+
+String _normalize(String path) {
+  final List<String> out = <String>[];
+  for (final String part in path.split('/')) {
+    if (part == '..' && out.isNotEmpty && out.last != '..') {
+      out.removeLast();
+    } else if (part != '.') {
+      out.add(part);
+    }
+  }
+  return out.join('/');
+}
+
+/// The hash a daemon build is named by: its source files (path relative to
+/// [toolDir] and content) and the Dart SDK version that compiles it.
+String schedSourceHash(String toolDir, {String? sdkVersion}) {
+  final String root = Directory(toolDir).absolute.path.replaceAll(r'\', '/');
+  final BytesBuilder b = BytesBuilder(copy: false);
+  b.add(utf8.encode('sdk ${sdkVersion ?? Platform.version}\n'));
+  for (final String path in schedSourceFiles(toolDir)) {
+    final String rel = path.startsWith(root)
+        ? path.substring(root.length)
+        : path;
+    b.add(utf8.encode('file $rel\n'));
+    b.add(File(path).readAsBytesSync());
+    b.add(const <int>[0]);
+  }
+  return sha256.convert(b.takeBytes()).toString().substring(0, 20);
+}
+
+/// The `dart` of the SDK this process runs on: this executable when it is
+/// dart itself, else the Flutter SDK's dart above it (a flutter_tester under
+/// bin/cache/artifacts), else FLUTTER_ROOT's, else `dart` on the PATH.
+String schedDartExecutable([Map<String, String>? environment]) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final String exe = Platform.isWindows ? 'dart.exe' : 'dart';
+  final String self = Platform.resolvedExecutable;
+  final String base = self.replaceAll(r'\', '/').split('/').last.toLowerCase();
+  if (base == exe) return self;
+  Directory d = File(self).parent;
+  while (true) {
+    final File cand = File('${d.path}/bin/cache/dart-sdk/bin/$exe');
+    if (cand.existsSync()) return cand.path;
+    final File inSdk = File('${d.path}/dart-sdk/bin/$exe');
+    if (inSdk.existsSync()) return inSdk.path;
+    final Directory up = d.parent;
+    if (up.path == d.path) break;
+    d = up;
+  }
+  final String? root = env['FLUTTER_ROOT'];
+  if (root != null && root.isNotEmpty) {
+    final File cand = File('$root/bin/cache/dart-sdk/bin/$exe');
+    if (cand.existsSync()) return cand.path;
+  }
+  return 'dart';
+}
+
+/// The VM to run the daemon's kernel file with: `dartvm` next to [dart]
+/// when the SDK has one (`dart` is then a launcher that runs `dartvm` as a
+/// child in a Job Object of its own; starting the VM directly leaves one
+/// process, outside any job), else [dart] itself.
+String schedVmExecutable(String dart) {
+  final String vm = Platform.isWindows ? 'dartvm.exe' : 'dartvm';
+  final File f = File('${File(dart).parent.path}/$vm');
+  return f.existsSync() ? f.path : dart;
+}
+
+/// Compiles tool/sched.dart to `<stateDir>/bin/<hash>.dill` unless that file
+/// exists; returns it. Builds older than a week are deleted.
+Future<File> schedCompileKernel({
+  required String toolDir,
+  required Directory stateDir,
+  required String dart,
+  required String hash,
+  void Function(String line)? log,
+}) async {
+  final Directory bin = Directory('${stateDir.path}/bin')
+    ..createSync(recursive: true);
+  final File dill = File('${bin.path}/$hash.dill');
+  if (dill.existsSync() && dill.lengthSync() > 0) return dill;
+  log?.call('sched: compiling the scheduler ($hash) ...');
+  final File tmp = File('${bin.path}/$hash.$pid.tmp');
+  final ProcessResult r = await Process.run(dart, <String>[
+    'compile',
+    'kernel',
+    '$toolDir/sched.dart',
+    '-o',
+    tmp.path,
+  ], workingDirectory: Directory(toolDir).parent.path);
+  if (r.exitCode != 0 || !tmp.existsSync()) {
+    throw StateError(
+      'sched: dart compile kernel failed (exit ${r.exitCode}): '
+      '${r.stdout}\n${r.stderr}',
+    );
+  }
+  tmp.renameSync(dill.path);
+  final DateTime cutoff = DateTime.now().subtract(const Duration(days: 7));
+  for (final FileSystemEntity e in bin.listSync()) {
+    if (e is! File || e.path == dill.path) continue;
+    try {
+      if (e.lastModifiedSync().isBefore(cutoff)) e.deleteSync();
+    } on FileSystemException {
+      // A daemon still runs from it (Windows keeps it open): next time.
+    }
+  }
+  return dill;
+}
+
+/// How [schedSpawnDetached] started the daemon (reported in logs / tests).
+enum SchedSpawnWay {
+  /// dart:io detached mode (POSIX, or Windows outside any job).
+  dartDetached,
+
+  /// WMI Win32_Process.Create (Windows inside a Job Object): the process
+  /// is created by the WMI service, outside every job of the caller.
+  ///
+  /// CREATE_BREAKAWAY_FROM_JOB is not used: measured 2026-11-30, with jobs
+  /// nested (heavy.dart's kill-on-close job around `dart`, whose launcher
+  /// runs `dartvm` in a job of its own that allows breakaway) the breakaway
+  /// "succeeds" but only leaves the innermost job, and the daemon died with
+  /// heavy's job; from a job without BREAKAWAY_OK it fails outright.
+  wmi,
+}
+
+/// Starts `[executable] [args]` detached from this process, with
+/// [workingDirectory] as its cwd, outside this process's Job Object on
+/// Windows. Returns its pid and how it was started. The child gets no
+/// handles of ours (no stdout pipe a waiting parent could hang on).
+///
+/// With [SchedSpawnWay.wmi] the child does not inherit this environment, so
+/// whatever it needs must be in [args].
+Future<(int, SchedSpawnWay)> schedSpawnDetached(
+  String executable,
+  List<String> args, {
+  required String workingDirectory,
+}) async {
+  if (!Platform.isWindows || !schedInJob()) {
+    final Process p = await Process.start(
+      executable,
+      args,
+      workingDirectory: workingDirectory,
+      mode: ProcessStartMode.detached,
+    );
+    return (p.pid, SchedSpawnWay.dartDetached);
+  }
+  final String cmd = <String>[
+    executable,
+    ...args,
+  ].map(_quoteWindowsArg).join(' ');
+  final ProcessResult r = await Process.run(
+    'powershell.exe',
+    <String>[
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r'$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create '
+          r'-Arguments @{CommandLine=$env:FUSHI_SCHED_CMD; '
+          r'CurrentDirectory=$env:FUSHI_SCHED_CWD}; '
+          r'[Console]::Out.WriteLine("$($r.ReturnValue) $($r.ProcessId)")',
+    ],
+    environment: <String, String>{
+      'FUSHI_SCHED_CMD': cmd,
+      'FUSHI_SCHED_CWD': workingDirectory,
+    },
+  );
+  final List<String> out = '${r.stdout}'.trim().split(RegExp(r'\s+'));
+  if (r.exitCode != 0 || out.length != 2 || out[0] != '0') {
+    throw StateError(
+      'sched: could not start the daemon outside this Job Object '
+      '(WMI: exit ${r.exitCode} ${r.stdout} ${r.stderr})',
+    );
+  }
+  return (int.parse(out[1]), SchedSpawnWay.wmi);
+}
+
+/// Quotes one argument for a Windows command line (CommandLineToArgvW
+/// rules: backslashes before a quote are doubled).
+String _quoteWindowsArg(String arg) {
+  if (arg.isNotEmpty && !arg.contains(RegExp(r'[\s"]'))) return arg;
+  final StringBuffer b = StringBuffer('"');
+  int slashes = 0;
+  for (final int c in arg.codeUnits) {
+    if (c == 0x5c) {
+      slashes++;
+      continue;
+    }
+    if (c == 0x22) {
+      b.write(r'\' * (slashes * 2 + 1));
+    } else {
+      b.write(r'\' * slashes);
+    }
+    slashes = 0;
+    b.writeCharCode(c);
+  }
+  b.write(r'\' * (slashes * 2));
+  b.write('"');
+  return b.toString();
+}
+
+/// Whether this process is inside any Job Object (Windows; false elsewhere).
+bool schedInJob() {
+  if (!Platform.isWindows) return false;
+  final Pointer<Int32> result = calloc<Int32>();
+  try {
+    if (_isProcessInJob(_getCurrentProcess(), 0, result) == 0) return false;
+    return result.value != 0;
+  } finally {
+    calloc.free(result);
+  }
+}
+
+DynamicLibrary get _kernel32 => DynamicLibrary.open('kernel32.dll');
+
+final int Function(int, int, Pointer<Int32>) _isProcessInJob = _kernel32
+    .lookupFunction<
+      Int32 Function(IntPtr, IntPtr, Pointer<Int32>),
+      int Function(int, int, Pointer<Int32>)
+    >('IsProcessInJob');
+final int Function() _getCurrentProcess = _kernel32
+    .lookupFunction<IntPtr Function(), int Function()>('GetCurrentProcess');
+
+/// Whether a daemon answers at [ep] (a TCP connect within [timeout]).
+Future<bool> schedEndpointAnswers(
+  SchedEndpoint ep, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  try {
+    final Socket s = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      ep.port,
+      timeout: timeout,
+    );
+    s.destroy();
+    return true;
+  } on Object {
+    return false;
+  }
+}
+
+/// Settings a launcher passes to the daemon it starts (as arguments: a WMI
+/// started daemon inherits no environment).
+List<String> schedServeArgs({
+  required Directory stateDir,
+  required String hash,
+  required Map<String, String> environment,
+}) => <String>[
+  'serve',
+  '--state=${stateDir.absolute.path.replaceAll(r'\', '/')}',
+  '--hash=$hash',
+  for (final String key in kSchedPassedEnv)
+    if ((environment[key] ?? '').isNotEmpty) '--env=$key=${environment[key]}',
+];
+
+/// Environment variables a launcher hands to the daemon it starts.
+const List<String> kSchedPassedEnv = <String>[
+  'FUSHI_HEAVY_SLOTS',
+  'FUSHI_HEAVY_BUDGET_MB',
+  'FUSHI_DIST_CONFIG',
+];
+
+/// Starts a daemon for [stateDir] unless one already answers: under
+/// launch.lock (one launcher at a time; the daemon's own daemon.lock is the
+/// real single-instance guard), compiles the kernel when needed, spawns it
+/// detached and waits until an endpoint of at least [kSchedGeneration]
+/// answers. Returns that endpoint. [isCurrent] says whether an endpoint is
+/// one the caller can use (a newer client passes "generation >= mine").
+Future<SchedEndpoint> schedLaunchDaemon({
+  required Directory stateDir,
+  required String toolDir,
+  required Map<String, String> environment,
+  required bool Function(SchedEndpoint ep) isCurrent,
+  void Function(String line)? log,
+  Duration timeout = const Duration(seconds: 120),
+}) async {
+  stateDir.createSync(recursive: true);
+  final Stopwatch sw = Stopwatch()..start();
+  final File lockFile = File('${stateDir.path}/launch.lock');
+  RandomAccessFile? lock;
+  while ((lock = schedTryLock(lockFile)) == null) {
+    if (sw.elapsed > timeout) {
+      throw TimeoutException('sched: another client is starting the daemon');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+  }
+  try {
+    final SchedEndpoint? before = SchedEndpoint.read(stateDir);
+    if (before != null &&
+        isCurrent(before) &&
+        await schedEndpointAnswers(before)) {
+      return before;
+    }
+    final String dart = schedDartExecutable(environment);
+    final String hash = schedSourceHash(toolDir);
+    final File dill = await schedCompileKernel(
+      toolDir: toolDir,
+      stateDir: stateDir,
+      dart: dart,
+      hash: hash,
+      log: log,
+    );
+    final (
+      int child,
+      SchedSpawnWay way,
+    ) = await schedSpawnDetached(schedVmExecutable(dart), <String>[
+      dill.path,
+      ...schedServeArgs(
+        stateDir: stateDir,
+        hash: hash,
+        environment: environment,
+      ),
+    ], workingDirectory: stateDir.absolute.path);
+    log?.call('sched: started the scheduler (pid $child, ${way.name})');
+    while (true) {
+      final SchedEndpoint? ep = SchedEndpoint.read(stateDir);
+      if (ep != null && isCurrent(ep) && await schedEndpointAnswers(ep)) {
+        return ep;
+      }
+      if (sw.elapsed > timeout) {
+        throw TimeoutException(
+          'sched: the scheduler (pid $child) did not come up; see '
+          '${stateDir.path}/daemon.log',
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  } finally {
+    lock!.closeSync();
+  }
+}
