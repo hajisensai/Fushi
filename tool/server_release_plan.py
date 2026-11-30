@@ -54,12 +54,17 @@ IRRELEVANT_PATH = re.compile(
 )
 # GitHub's compare API lists at most 300 files; a full list means "maybe more".
 COMPARE_FILE_CAP = 300
-# Oldest develop commit release-server.yml can build: #3400 (Flutter 3.50.0 pin),
-# which already contains #3468 (packages/fushi_server/tool/build_linux_bundle.sh).
-# App v3.3.0 (a2638e03) predates both and fails on either platform (fushi-server
-# run 45491284403). Bump this in the same commit as any change that stops the
-# workflow from building older sources.
-SERVER_BUILD_FLOOR = "283a92028615e3ddf92cd510d316234ae2ecbf35"
+# Oldest develop commit release-server.yml can build: the commit that added
+# packages/fushi_server/tool/build_windows_bundle.ps1 (#4696). Both platform jobs
+# prepare the workspace through their source tree's bundle script (`prepare`), and
+# since #4696 the patched packages are path overrides on links that must exist
+# before pub get; older sources have neither the Windows script nor the overrides.
+# Earlier floor: #3400 (283a920286, Flutter 3.50.0 pin + build_linux_bundle.sh);
+# app v3.3.0 (a2638e03) predates even that (fushi-server run 45491284403). Bump
+# this with any change that stops the workflow from building older sources (the
+# floor must be a commit that has the new contract; it cannot name itself, so it is
+# set in the commit right after, merged together).
+SERVER_BUILD_FLOOR = "1c843530d082d8dbaf5077f044738fe49f4bbb49"
 
 # endpoint -> parsed JSON, or None when the API answers 404.
 Fetch = Callable[[str], Optional[object]]
