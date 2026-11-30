@@ -193,7 +193,7 @@ class _SrsBrowseInspectorState extends ConsumerState<SrsBrowseInspector> {
     final int seq = ++_seq;
     final SrsCardDetail? detail;
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return;
       detail = await store.cardDetail(widget.row.cardId);
     } catch (e, stack) {
@@ -907,7 +907,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
   }
 
   Future<void> _read() async {
-    final SrsDbStore? store = await readSrsStore(ref);
+    final SrsCollection? store = await readSrsCollection(ref);
     if (store == null) return;
     final SrsCardHistory history = await store.history(widget.detail.card.id);
     final SrsDeckTree tree = await store.deckTree();
@@ -919,22 +919,20 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
     final SrsSchedulingConfig config = tree[deck] == null
         ? const SrsSchedulingConfig()
         : tree.schedulingConfig(deck);
-    final FsrsEngine? engine = store.engine;
+    final FsrsEngine engine = store.engine;
     final SrsAlgorithm alg = config.algorithm.memoryAlgorithm;
     final List<SrsReviewLog> logs = history.effective;
     final int interval = widget.row.intervalDays ?? 1;
-    final List<({int atMs, double r})> curve = engine == null
-        ? const <({int atMs, double r})>[]
-        : srsBrowseRetentionCurve(
-            engine: engine,
-            algorithm: alg,
-            params: config.params.length == alg.paramCount
-                ? config.params
-                : engine.defaultParams(alg),
-            logs: logs,
-            nowMs: nowMs,
-            futureDays: math.max(7, interval * 1.5),
-          );
+    final List<({int atMs, double r})> curve = srsBrowseRetentionCurve(
+      engine: engine,
+      algorithm: alg,
+      params: config.params.length == alg.paramCount
+          ? config.params
+          : engine.defaultParams(alg),
+      logs: logs,
+      nowMs: nowMs,
+      futureDays: math.max(7, interval * 1.5),
+    );
     if (!mounted) return;
     setState(() {
       _loadError = null;
@@ -1144,9 +1142,11 @@ class _LogRow extends StatelessWidget {
           if (days != null && days > 0) t.srs_browse_history_days(n: days),
         ].join(' · '),
       ),
-      trailing: log.durationMs > 0
+      trailing: srsCountedAnswerMs(log) > 0
           ? Text(
-              t.srs_browse_history_seconds(n: (log.durationMs / 1000).round()),
+              t.srs_browse_history_seconds(
+                n: (srsCountedAnswerMs(log) / 1000).round(),
+              ),
             )
           : null,
     );

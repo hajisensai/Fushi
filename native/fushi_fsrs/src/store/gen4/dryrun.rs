@@ -52,6 +52,7 @@ use super::compare::{
     Pair, STAT_COLS, Skip, rows_of, texts,
 };
 use super::derive::{Index, R_CONFLICT, R_WINNER, Ref, Settled, body_of};
+use super::diag;
 use super::import::{Imported, import_legacy_checked};
 use super::ingest::{Settle, ingest_settle};
 use super::legacy;
@@ -64,6 +65,7 @@ use crate::gen4::heritage::fingerprint;
 use crate::gen4::op::Body4;
 use crate::gen4::stamp::{HeritageStamp, StampHlc};
 use crate::registers::{StoredEdit, judge_register};
+use crate::store::caches::StatsProbe;
 use crate::store::sync2::collection_of;
 use crate::store::sync2::config::default_deck_id;
 use crate::sync2::dvv::Dvv;
@@ -86,7 +88,9 @@ use crate::sync2::vv::OpId;
 ///   再没改回来的日志结果，基准改回后重建，逐条佐证、不计入判定（反馈 RhMpA6bn8v）。
 /// - 6：`oldSideStaleResults` 也收协议 3 停在非代表副本上的重复日志（换成新代的最小操作号代表，PR #4245），多一项
 ///   `swaps`（其中换代表的条数），这类例子写成「日志 卡 op: M -> W keys: [换了的键] … res: …」。
-pub const REPORT_VERSION: i64 = 6;
+/// - 7：对拍不过的 profile 报告加 `statsTrace`（统计行差异逐条摊开，`diag.rs`）与 `tableCounts`（本 profile 各表行数）；
+///   `idTrace` 也摊开 `existingCachesVsRebuilt` 的例子，统计行按日志去重（反馈 QW3kL_jEQF）。
+pub const REPORT_VERSION: i64 = 7;
 
 /// `knownDifferences.entries` 最多列几条（只有 ID；超出的只计数，`truncated` 为真）。
 pub const KNOWN_ENTRIES: usize = 5_000;
@@ -158,10 +162,11 @@ impl Stop {
 
 /// 干跑的参数。
 pub struct Options<'a> {
-    /// 每个 profile 的缓存配置（`CacheConfig` 的 JSON 文本：默认牌组、内置笔记类型的代码默认值），与 app 交给新代内核的
-    /// 是同一份（规范 ID）；协议 3 一侧的重建用内核按 profile uid 派生的带盐那份（`compare.rs` `cache_pairs`）。没给的
-    /// profile 只有默认牌组（内置类型的笔记行会对不上，差异照报）。
-    pub caches: &'a BTreeMap<String, String>,
+    /// 缓存配置（`CacheConfig` 的 JSON 文本：默认牌组、内置笔记类型的代码默认值），与 app 交给新代内核的是同一份
+    /// （规范 ID），全库一份、每个 profile 共用（`migrate::Options::cache_config`）；协议 3 一侧的重建用内核按 profile uid
+    /// 派生的带盐那份（`compare.rs` `cache_pairs`）。没给（只有本地预演会这样）= 每个 profile 只有默认牌组（内置类型的
+    /// 笔记行会对不上，差异照报）。
+    pub cache_config: Option<&'a str>,
     /// 灌入每批条数。
     pub batch: u64,
     /// 跑完留下临时新库（只给本地排查用）。
@@ -426,15 +431,16 @@ const REHEARSAL_SEED: [u8; 32] = [0x6d; 32];
 
 /// 一个 profile 迁不了的原因（预演与真迁移同一份判据）：(哪种走法都拦的, 只有真迁移拦的)。前者是读入器读不全的
 /// （`legacy::preflight`）；后者是读入器读得全、但对拍会跳过或宿主输入不全的（`legacy::migration_blockers`、没给缓存
-/// 配置——没有它新代的缓存层建不出内置笔记类型的行，提交后读到的就是错的）。
+/// 配置——没有它新代的缓存层建不出内置笔记类型的行，提交后读到的就是错的）。[configured]：给了缓存配置（全库一份，
+/// 真迁移一定给；只有本地预演可以不给）。
 pub(crate) fn profile_blockers(
     src: &Connection,
     profile: &str,
-    caches: &BTreeMap<String, String>,
+    configured: bool,
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let hard = legacy::preflight(src, profile)?;
     let mut later = legacy::migration_blockers(src, profile)?;
-    if !caches.contains_key(profile) {
+    if !configured {
         later.push("no cache configuration was given for this profile".to_owned());
     }
     Ok((hard, later))
@@ -531,7 +537,7 @@ pub(crate) fn profile_stages(
     let mut out = Map::new();
     out.insert("profile".into(), json!(profile));
     opts.note("preflight", Some(profile));
-    let (mut blockers, later) = profile_blockers(src, profile, opts.caches)?;
+    let (mut blockers, later) = profile_blockers(src, profile, opts.cache_config.is_some())?;
     match mode {
         Mode::Migration { .. } => blockers.extend(later),
         Mode::Rehearsal if !later.is_empty() => {
@@ -549,14 +555,13 @@ pub(crate) fn profile_stages(
         Mode::Migration { now_ms, .. } => *now_ms,
     };
     let col = t.tx(|t| t.bind(profile, &collection_of(profile), profile))?;
-    let cfg = opts
-        .caches
-        .get(profile)
-        .cloned()
-        .unwrap_or_else(|| json!({"defaultDeck": default_deck_id(profile)}).to_string());
+    let cfg = opts.cache_config.map_or_else(
+        || json!({"defaultDeck": default_deck_id(profile)}).to_string(),
+        str::to_owned,
+    );
     out.insert(
         "cacheConfig".into(),
-        json!(if opts.caches.contains_key(profile) {
+        json!(if opts.cache_config.is_some() {
             "given"
         } else {
             "defaultDeckOnly"
@@ -653,12 +658,16 @@ pub(crate) fn profile_stages(
     let mut mark = |what: &str| {
         peaks.insert(what.into(), json!(mb(peak_mem_mb().0)));
     };
+    // 冻结重建里 Anki 副本去重的落选者（只是诊断：对拍不过时 `statsTrace` 用，不改任何结果）。
+    let mut probe = StatsProbe::default();
     let (diff, baseline, collided, known) = compare::against_protocol_3(
         src,
         profile,
         t,
         col,
-        &mut |src: &Connection, profile: &str, cfg: &str| old_caches(src, profile, cfg, &stale),
+        &mut |src: &Connection, profile: &str, cfg: &str| {
+            old_caches(src, profile, cfg, &stale, &mut probe)
+        },
         &skip,
     )?;
     mark("parity");
@@ -675,9 +684,13 @@ pub(crate) fn profile_stages(
             CacheBaseline::Unavailable(e) => json!({ "unavailable": e }),
         },
     );
+    let mut existing_diff: Diff = Diff::new();
     if let Some(rebuilt) = baseline.rows() {
-        let stale = existing_vs_rebuilt(src, profile, rebuilt, &skip)?;
-        out.insert("existingCachesVsRebuilt".into(), diff_json(&stale, opts));
+        existing_diff = existing_vs_rebuilt(src, profile, rebuilt, &skip)?;
+        out.insert(
+            "existingCachesVsRebuilt".into(),
+            diff_json(&existing_diff, opts),
+        );
     }
     mark("existingCaches");
     out.insert("compareS".into(), json!(secs(started)));
@@ -762,7 +775,8 @@ pub(crate) fn profile_stages(
             Err(e) => json!({ "error": e }),
         };
     }
-    let mut trace_ids = example_ids(&[&diff, &canonical_diff], opts.examples);
+    // 旧库现成缓存对冻结重建的差异（协议 3 ID）也摊开：现成的有、重建的没有的行，`p3` 里看得到它们的日志行与归属。
+    let mut trace_ids = example_ids(&[&diff, &canonical_diff, &existing_diff], opts.examples);
     trace_ids.extend(unverified.unwrap_or_default());
     out.insert(
         "idTrace".into(),
@@ -773,9 +787,29 @@ pub(crate) fn profile_stages(
             })
             .unwrap_or_else(|e| json!({ "error": e })),
     );
-    drop(baseline);
     mark("idTrace");
     let failing = failing || !canonical_diff.is_empty();
+    // 统计行差异逐条摊开（反馈 QW3kL_jEQF / hX_SnLpapZ：两侧统计归属不同、合成库复现不出时，靠它带回冻结规则下的归属组
+    // 与每条日志的去向）。只在不过时做：要多读旧库与按冻结规则重新分组。
+    if failing {
+        out.insert(
+            "statsTrace".into(),
+            diag::stats_trace(
+                src,
+                profile,
+                t,
+                col,
+                &canon,
+                baseline.rows(),
+                &probe,
+                &[&diff, &canonical_diff, &existing_diff],
+                opts.examples,
+            ),
+        );
+        out.insert("tableCounts".into(), diag::profile_counts(src, profile));
+    }
+    drop(baseline);
+    mark("statsTrace");
     out.insert("canonical".into(), diff_json(&canonical_diff, opts));
     out.insert(
         "canonicalCounts".into(),
@@ -1056,6 +1090,7 @@ fn old_caches(
     profile: &str,
     cfg: &str,
     stale: &[Stale],
+    probe: &mut StatsProbe,
 ) -> Result<CacheRows, OldCachesError> {
     old_caches_with(
         src,
@@ -1063,7 +1098,7 @@ fn old_caches(
         cfg,
         stale,
         &mut |src: &Connection, profile: &str, cfg| {
-            crate::store::caches::rebuild(src, profile, cfg).map(|_| ())
+            crate::store::caches::rebuild_probed(src, profile, cfg, Some(&mut *probe)).map(|_| ())
         },
     )
 }
@@ -1998,12 +2033,12 @@ pub(crate) mod tests {
     fn dry(d: &Device, stop: &Stop, progress: &mut dyn FnMut(&str, Option<&str>)) -> Value {
         let old = d._dir.0.join("srs.db");
         let work = d._dir.0.join("work");
-        let caches = BTreeMap::from([(P.to_owned(), cfg())]);
+        let cfg = cfg();
         run(
             &old,
             &work,
             Options {
-                caches: &caches,
+                cache_config: Some(&cfg),
                 batch: 3,
                 keep: false,
                 examples: DEFAULT_EXAMPLES,
@@ -2046,7 +2081,7 @@ pub(crate) mod tests {
         );
         // 单设备、无改名写入者：没有按类判定的差异，报告里照样有这一节（版本 3）。
         let k = &p["knownDifferences"];
-        assert_eq!(r["version"], 6);
+        assert_eq!(r["version"], 7);
         assert_eq!(
             (&k["total"], &k["unproven"]),
             (&json!(0), &json!(0)),
@@ -2159,12 +2194,12 @@ pub(crate) mod tests {
         let d = library("g4drytrace");
         let old = d._dir.0.join("srs.db");
         let work = d._dir.0.join("work");
-        let caches = BTreeMap::from([(P.to_owned(), cfg())]);
+        let cfg = cfg();
         let r = run(
             &old,
             &work,
             Options {
-                caches: &caches,
+                cache_config: Some(&cfg),
                 batch: 3,
                 keep: true,
                 examples: DEFAULT_EXAMPLES,
@@ -2338,7 +2373,8 @@ pub(crate) mod tests {
             .unwrap()
         };
         let n = count(&c);
-        let (notes, cards, stats) = old_caches(&c, P, &cfg(), &[]).unwrap();
+        let (notes, cards, stats) =
+            old_caches(&c, P, &cfg(), &[], &mut StatsProbe::default()).unwrap();
         assert_eq!((notes.len(), cards.len(), stats.len()), (2, 4, 2));
         assert_eq!(count(&c), n);
         let temps: i64 = c
@@ -2404,16 +2440,9 @@ pub(crate) mod tests {
             |_| std::env::temp_dir().join("fushi-gen4-dryrun"),
             PathBuf::from,
         );
-        let src = open_legacy(&old).unwrap();
-        let profiles = legacy::profiles(&src).unwrap();
-        drop(src);
         let cfg = std::env::var("FUSHI_GEN4_CACHE_CFG_FILE")
             .ok()
             .map(|p| std::fs::read_to_string(p).unwrap());
-        let caches: BTreeMap<String, String> = match cfg {
-            Some(c) => profiles.iter().map(|p| (p.clone(), c.clone())).collect(),
-            None => BTreeMap::new(),
-        };
         let stop = Stop::new();
         let started = Instant::now();
         let mut progress = |s: &str, p: Option<&str>| {
@@ -2428,7 +2457,7 @@ pub(crate) mod tests {
             &old,
             &work,
             Options {
-                caches: &caches,
+                cache_config: cfg.as_deref(),
                 batch: 20_000,
                 keep: std::env::var("FUSHI_GEN4_KEEP").is_ok(),
                 examples: DEFAULT_EXAMPLES,

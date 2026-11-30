@@ -1,27 +1,25 @@
 // G7-5：换代迁移控制器（srs_gen4_migration_controller.dart）——假执行端，不碰原生库。
-// 覆盖：每个 profile 交一份缓存配置、轮询进度、提交点前后能否取消、各种结论 / 报错落到 outcome / error、
+// 覆盖：全库只交一份缓存配置（不按 profile 列）、轮询进度、提交点前后能否取消、各种结论 / 报错落到 outcome / error、
 // 提交后才调 onCommitted、跑着时重复 start 无操作、关库前的 quiesce（提交点前叫停并等、之后只等）。
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/srs/srs_gen4_migration_controller.dart';
+import 'package:fushi_engine/srs/srs_db_store.dart' show srsCacheConfig;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:path/path.dart' as p;
 
 class FakeGen4Backend implements SrsGen4MigrationBackend {
   Completer<SrsGen4MigrationOutcome> pending =
       Completer<SrsGen4MigrationOutcome>();
   SrsGen4MigrationProgress? running;
-  final List<Map<String, Map<String, Object?>>> runs =
-      <Map<String, Map<String, Object?>>>[];
+  final List<Map<String, Object?>> runs = <Map<String, Object?>>[];
   final List<String?> cancels = <String?>[];
   String? lastRunId;
   Error? statusError;
-
-  /// `gen4_migrate_profiles`（旧库里的 profile，内核列；后台 isolate）。
-  List<String> legacyUids = const <String>[];
-  Error? legacyError;
-  int legacyCalls = 0;
 
   @override
   SrsGen4MigrationStatus status(String dir) {
@@ -40,21 +38,13 @@ class FakeGen4Backend implements SrsGen4MigrationBackend {
   }
 
   @override
-  Future<List<String>> legacyProfiles(String dir) async {
-    legacyCalls++;
-    final Error? e = legacyError;
-    if (e != null) throw e;
-    return legacyUids;
-  }
-
-  @override
   Future<SrsGen4MigrationOutcome> run(
     String dir, {
-    required Map<String, Map<String, Object?>> caches,
+    required Map<String, Object?> cacheConfig,
     required int nowMs,
     required String runId,
   }) {
-    runs.add(caches);
+    runs.add(cacheConfig);
     lastRunId = runId;
     return pending.future;
   }
@@ -71,11 +61,9 @@ class FakeGen4Backend implements SrsGen4MigrationBackend {
 
 SrsGen4MigrationController controllerFor(
   FakeGen4Backend backend, {
-  List<String> profiles = const <String>['p1', 'p2'],
   Future<void> Function()? onCommitted,
 }) => SrsGen4MigrationController(
   directory: 'dir',
-  profileUids: () async => profiles,
   onCommitted: onCommitted ?? () async {},
   backend: backend,
   pollInterval: const Duration(milliseconds: 5),
@@ -85,14 +73,15 @@ SrsGen4MigrationController controllerFor(
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 30));
 
 void main() {
-  test('start hands one cache config per profile and polls progress', () async {
+  test('start hands the one shared cache config and polls progress', () async {
     final FakeGen4Backend b = FakeGen4Backend();
     final SrsGen4MigrationController c = controllerFor(b);
     addTearDown(c.dispose);
     final Future<void> done = c.start();
     await settle();
     expect(c.phase, SrsGen4MigrationPhase.running);
-    expect(b.runs.single.keys, <String>['p1', 'p2']);
+    // 全库一份（不依赖 profile）：就是开库注册的那一份，不先列旧库的 profile。
+    expect(b.runs.single, equals(srsCacheConfig()));
     expect(c.progress, isNull);
     expect(c.canCancel, isTrue, reason: '还没轮询到进度时按提交点之前算');
 
@@ -111,29 +100,11 @@ void main() {
     expect(c.outcome?.verdict, SrsGen4MigrationVerdict.cancelled);
   });
 
-  test(
-    'orphan profiles listed by the kernel get a cache config too (union)',
-    () async {
-      final FakeGen4Backend b = FakeGen4Backend()
-        ..legacyUids = <String>['p2', 'orphan'];
-      final SrsGen4MigrationController c = controllerFor(b);
-      addTearDown(c.dispose);
-      final Future<void> done = c.start();
-      await settle();
-      expect(b.runs.single.keys.toSet(), <String>{'p1', 'p2', 'orphan'});
-      // 配置只取决于 uid：孤儿 uid 拿到的就是它自己的那份。
-      expect(b.runs.single['orphan'], isNotEmpty);
-      b.finish(<String, Object?>{'verdict': 'cancelled'});
-      await done;
-    },
-  );
-
   test('no new run once the database is closing', () async {
     final FakeGen4Backend b = FakeGen4Backend();
     bool open = true;
     final SrsGen4MigrationController c = SrsGen4MigrationController(
       directory: 'dir',
-      profileUids: () async => <String>['p1'],
       onCommitted: () async {},
       backend: b,
       databaseOpen: () => open,
@@ -252,7 +223,6 @@ void main() {
       final FakeGen4Backend b = FakeGen4Backend();
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         nowMs: () => 1,
@@ -358,23 +328,6 @@ void main() {
     });
   });
 
-  test(
-    'an unreadable legacy profile list falls back to the main profiles',
-    () async {
-      final FakeGen4Backend b = FakeGen4Backend()
-        ..legacyError = StateError('list failed');
-      final SrsGen4MigrationController c = controllerFor(b);
-      addTearDown(c.dispose);
-      final Future<void> done = c.start();
-      await settle();
-      expect(b.legacyCalls, 1);
-      // 列不出来只记日志：按主库的给，真缺了内核拦下并点名（missingCacheConfig）。
-      expect(b.runs.single.keys, <String>['p1', 'p2']);
-      b.finish(<String, Object?>{'verdict': 'cancelled'});
-      await done;
-    },
-  );
-
   test('starting up is not closing; reopening re-enables start', () async {
     final FakeGen4Backend b = FakeGen4Backend();
     final ChangeNotifier closing = ChangeNotifier();
@@ -385,7 +338,6 @@ void main() {
     bool open = false;
     final SrsGen4MigrationController c = SrsGen4MigrationController(
       directory: 'dir',
-      profileUids: () async => <String>['p1'],
       onCommitted: () async {},
       backend: b,
       databaseOpen: () => open,
@@ -439,5 +391,60 @@ void main() {
     expect(c.error, isA<SrsCoreException>());
     expect(c.outcome, isNull);
     expect(c.phase, SrsGen4MigrationPhase.idle);
+    expect(c.errorReportPath, isNull, reason: '目录里没有报告');
+  });
+
+  // 反馈 QW3kL_jEQF：内核出错时也写报告（verdict = error，带出错的步骤、错误原文与库的环境）；控制器认出这一次的那份，
+  // 页面据此给「发给开发者」。别的运行留下的、或中止报告不认。
+  test("a kernel error that left this run's error report exposes it", () async {
+    final Directory dir = await Directory.systemTemp.createTemp('gen4-err');
+    addTearDown(() => dir.delete(recursive: true));
+    final String path = p.join(dir.path, SrsGen4Migration.reportFileName);
+    Future<String?> errorReportAfter(Map<String, Object?>? report) async {
+      final FakeGen4Backend b = FakeGen4Backend();
+      final SrsGen4MigrationController c = SrsGen4MigrationController(
+        directory: dir.path,
+        onCommitted: () async {},
+        backend: b,
+        pollInterval: const Duration(milliseconds: 5),
+        nowMs: () => 1000,
+      );
+      addTearDown(c.dispose);
+      final File f = File(path);
+      if (f.existsSync()) f.deleteSync();
+      if (report != null) f.writeAsStringSync(jsonEncode(report));
+      final Future<void> done = c.start();
+      await settle();
+      b.pending.completeError(const SrsCoreException(-1, 'disk full'));
+      await done;
+      expect(c.error, isA<SrsCoreException>());
+      return c.errorReportPath;
+    }
+
+    expect(
+      await errorReportAfter(<String, Object?>{
+        'verdict': 'error',
+        'startedAtMs': 1000,
+        'error': 'disk full',
+      }),
+      path,
+    );
+    expect(
+      await errorReportAfter(<String, Object?>{
+        'verdict': 'error',
+        'startedAtMs': 999,
+      }),
+      isNull,
+      reason: '上一次运行的报告',
+    );
+    expect(
+      await errorReportAfter(<String, Object?>{
+        'verdict': 'aborted',
+        'startedAtMs': 1000,
+      }),
+      isNull,
+      reason: '中止报告由内核的失败原因给，不在这里认',
+    );
+    expect(await errorReportAfter(null), isNull);
   });
 }

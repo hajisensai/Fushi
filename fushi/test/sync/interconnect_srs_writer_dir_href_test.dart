@@ -14,8 +14,10 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 
 import '../srs/srs_test_support.dart' show openSrsTestStorage;
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-3576：旧版复习同步的写入者目录名是 `<deviceId>#<化身号>`。host 的 PROPFIND href 曾用
 /// `Uri.encodeFull`（不编码 `#`），客户端又 `Uri.decodeFull` 后把 href 原样当 URL 用，
@@ -49,13 +51,14 @@ void main() {
 
     setUp(() async {
       dataDir = Directory.systemTemp.createTempSync('fushi_srs_href_srv');
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: dataDir.path,
         port: 0,
         token: token,
         allowLan: false,
+
+        hostId: 'srs-href-host',
       );
-      server.hostId = 'srs-href-host';
       await server.start();
       base = 'http://127.0.0.1:${server.port}';
       db = FushiDatabase.forTesting(
@@ -109,6 +112,7 @@ void main() {
         core: srs.core,
         profileUid: 'href-profile',
         deviceId: 'probe_abc=',
+        engine: FfiFsrsEngine.create(),
       );
       for (int round = 1; round <= 3; round++) {
         // 每轮先有新操作：内容没变的一轮不写 head、也就不列设备目录取服务端时间（空 head 会唤醒连着同一 host

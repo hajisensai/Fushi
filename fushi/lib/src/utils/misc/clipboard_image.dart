@@ -16,12 +16,10 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/utils/misc/channel_constants.dart';
-
-/// 临时 PNG 的落点子目录（在系统临时目录下）。
-const String _kClipboardImageDirName = 'clipboard_image';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 把 [pngBytes] 放进系统剪贴板；平台没实现这条通道时返回 false。
 ///
@@ -34,8 +32,9 @@ const String _kClipboardImageDirName = 'clipboard_image';
 /// 用户预期内的。
 Future<bool> copyImageToClipboard(Uint8List pngBytes) async {
   if (pngBytes.isEmpty) return false;
-  final Directory tmpDir = await getTemporaryDirectory();
-  final Directory dir = Directory(p.join(tmpDir.path, _kClipboardImageDirName));
+  final Directory dir = await AppPaths.areaDirectory(
+    AppStorageArea.clipboardImageTemp,
+  );
   if (!await dir.exists()) await dir.create(recursive: true);
   _purge(dir);
 

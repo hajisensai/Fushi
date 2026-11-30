@@ -154,6 +154,104 @@ void main() {
     });
   });
 
+  group('冷却 / 退避在登记任务之前判（互联 client 同步过频）', () {
+    Future<(FushiDatabase, Directory)> setUpChannel() async {
+      final FushiDatabase db = _memDb();
+      final Directory work = await Directory.systemTemp.createTemp(
+        'sweep_precheck_',
+      );
+      addTearDown(() async {
+        await db.close();
+        if (work.existsSync()) await work.delete(recursive: true);
+      });
+      final SyncRepository repo = SyncRepository(db);
+      await repo.setAutoSyncEnabled(true);
+      await repo.setBackendType(SyncBackendType.fushiServer);
+      final ServerSocket dead = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final int deadPort = dead.port;
+      await dead.close();
+      await repo.setFushiClientUrls(<FushiClientUrl>[
+        FushiClientUrl(url: 'http://127.0.0.1:$deadPort'),
+      ]);
+      await repo.setFushiClientToken('tok');
+      return (db, work);
+    }
+
+    test('每条通道都在成功冷却窗里：不登记任务、只公布 cooledDown', () async {
+      final (FushiDatabase db, Directory work) = await setUpChannel();
+      final SyncRepository repo = SyncRepository(db);
+      final List<SyncChannel> channels = await autoSyncChannels(repo);
+      expect(channels, isNotEmpty);
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      for (final SyncChannel c in channels) {
+        await repo.setLastSyncMs(c.scope, now);
+      }
+      int taskEvents = 0;
+      void onTasks() {
+        if (syncTasks.value.isNotEmpty) taskEvents++;
+      }
+
+      syncTasks.addListener(onTasks);
+      addTearDown(() => syncTasks.removeListener(onTasks));
+      for (int i = 0; i < 3; i++) {
+        lastSyncOutcome.value = null;
+        await runAutoSyncAllForTest(
+          db: db,
+          dictionaryResourceRoot: work,
+          audioDatabaseRoot: work,
+          tempDir: work,
+        );
+        expect(lastSyncOutcome.value?.reason, SyncOutcomeReason.cooledDown);
+      }
+      expect(taskEvents, 0, reason: '冷却中的 tick 不得在任务表里开项（以前每分钟闪一项）');
+    });
+
+    test('失败退避窗内：不登记任务', () async {
+      final (FushiDatabase db, Directory work) = await setUpChannel();
+      noteAutoSweepOutcomeForBackoff(
+        SyncOutcomeReason.peerOffline,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      int taskEvents = 0;
+      void onTasks() {
+        if (syncTasks.value.isNotEmpty) taskEvents++;
+      }
+
+      syncTasks.addListener(onTasks);
+      addTearDown(() => syncTasks.removeListener(onTasks));
+      lastSyncOutcome.value = null;
+      await runAutoSyncAllForTest(
+        db: db,
+        dictionaryResourceRoot: work,
+        audioDatabaseRoot: work,
+        tempDir: work,
+      );
+      expect(lastSyncOutcome.value?.reason, SyncOutcomeReason.cooledDown);
+      expect(taskEvents, 0);
+    });
+
+    test('有一条通道过了冷却窗：照常登记任务开跑', () async {
+      final (FushiDatabase db, Directory work) = await setUpChannel();
+      int taskEvents = 0;
+      void onTasks() {
+        if (syncTasks.value.isNotEmpty) taskEvents++;
+      }
+
+      syncTasks.addListener(onTasks);
+      addTearDown(() => syncTasks.removeListener(onTasks));
+      await runAutoSyncAllForTest(
+        db: db,
+        dictionaryResourceRoot: work,
+        audioDatabaseRoot: work,
+        tempDir: work,
+      );
+      expect(taskEvents, greaterThan(0));
+    });
+  });
+
   group('BUG-1569② 合集观察者生命周期', () {
     test('uninstall 取消未决防抖 Timer：不再对（已关）库跑轻量同步', () async {
       final FushiDatabase db = _memDb();
@@ -179,45 +277,6 @@ void main() {
         reason:
             '未决防抖 Timer 必须随 uninstall 取消，'
             '否则会对已关闭的 db 跑 _runCollectionsSync（BUG-1569②）',
-      );
-    });
-
-    test('源码守卫：AppModel 三条关库/销毁路径都撤观察者', () {
-      final File f = File('lib/src/models/app_model.dart');
-      expect(
-        f.existsSync(),
-        isTrue,
-        reason: 'run from the fushi/ package root',
-      );
-      final String src = f.readAsStringSync();
-
-      String slice(String start, String end) {
-        final int a = src.indexOf(start);
-        expect(a, greaterThan(-1), reason: 'missing: $start');
-        final int b = src.indexOf(end, a);
-        expect(b, greaterThan(a), reason: 'missing end marker after $start');
-        return src.substring(a, b);
-      }
-
-      expect(
-        // 锚点去掉空参数表：退出路径要传 pipelineDrainTimeout（BUG-1505 的
-        // 上界只能给退出链，见 video_download_pipeline_service.stop 的注释），
-        // `closeDatabase()` 这个字面量已不存在。
-        slice('Future<void> closeDatabase(', 'Future<void> shutdown()'),
-        contains('uninstallCollectionsSyncWatcher()'),
-        reason: 'closeDatabase 必须撤合集观察者（BUG-1569②）',
-      );
-      expect(
-        slice('Future<void> closeForPopup()', 'void dispose()'),
-        contains('uninstallCollectionsSyncWatcher()'),
-        reason: 'closeForPopup 必须撤合集观察者（BUG-1569②）',
-      );
-      expect(
-        // 终点用带分号的真调用——dispose 顶部的 doc 注释里也写了「super.dispose()」，
-        // 不带分号的标记会把切片截在注释处。
-        slice('void dispose() {', 'super.dispose();'),
-        contains('uninstallCollectionsSyncWatcher()'),
-        reason: 'dispose 必须对称撤合集观察者（BUG-1569②）',
       );
     });
   });

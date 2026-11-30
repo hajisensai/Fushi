@@ -1,3 +1,4 @@
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
@@ -8,16 +9,6 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
-import 'package:macos_ui/macos_ui.dart'
-    show
-        MacosScaffold,
-        ToolBar,
-        ContentArea,
-        Sidebar,
-        SidebarItems,
-        SidebarItem,
-        MacosBackButton,
-        MacosIcon;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:fushi_anki/fushi_anki.dart' show AnkiMediaDedupReport;
@@ -128,7 +119,9 @@ import 'package:fushi/src/pages/implementations/browse_moved_notice.dart'
 import 'package:fushi/src/pages/implementations/overwrite_snapshot_notice.dart'
     show maybeShowOverwriteSnapshotNotice;
 import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart'
-    show maybeShowAndroidStorageMovePrompt;
+    show maybeShowAndroidStorageMoveBackPrompt, maybeShowLibraryVanishedAlert;
+import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
+    show openFeedbackComposeWith;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show startAndroidDocumentsMigration;
 import 'package:fushi/src/pages/implementations/media_server/media_server_browse_page.dart'
@@ -399,49 +392,6 @@ AdaptiveNavItem _homeNavItemBase(HomeTab tab) {
   }
 }
 
-/// 为根 [MacosWindow] 构建 macOS 原生 [Sidebar]。住在根（不在 HomePage 内）才能让
-/// pushed 路由——阅读器、设置详情、对话框——继承 MacosWindowScope 用原生 ToolBar。
-/// 侧栏项由 [activeTabs] 动态生成（与底栏/rail 的 [homeActiveTabs] 同一真值，video /
-/// games 开关变化时自动增删），选中身份走 [homeShellTabNotifier]。
-Sidebar buildFushiMacosSidebar({required List<HomeTab> activeTabs}) {
-  return Sidebar(
-    minWidth: 220,
-    builder: (BuildContext context, ScrollController scrollController) {
-      final List<AdaptiveNavItem> items = activeTabs
-          .map(homeNavItemFor)
-          .toList();
-      return ValueListenableBuilder<HomeTab>(
-        valueListenable: homeShellTabNotifier,
-        builder: (BuildContext context, HomeTab current, _) {
-          // 当前 tab 若已不在可见列表（刚关掉实验开关仍停在 video），回落到书架，
-          // 避免 SidebarItems.currentIndex 越界。
-          final int currentIndex = activeTabs.contains(current)
-              ? activeTabs.indexOf(current)
-              : 0;
-          return SidebarItems(
-            currentIndex: currentIndex,
-            onChanged: (int i) {
-              if (i >= 0 && i < activeTabs.length) {
-                // 只写共享真值；HomePage 监听它并走 _selectTab（保留 _previousTab /
-                // 焦点环复位语义），再写回，故三处入口同一条路径。
-                homeShellTabNotifier.value = activeTabs[i];
-              }
-            },
-            scrollController: scrollController,
-            items: <SidebarItem>[
-              for (final AdaptiveNavItem item in items)
-                SidebarItem(
-                  leading: MacosIcon(item.selectedIcon ?? item.icon),
-                  label: Text(item.label),
-                ),
-            ],
-          );
-        },
-      );
-    },
-  );
-}
-
 /// 纯函数：顶层同步态 [PopScope] 在收到系统返回时是否应弹「同步进行中」告警。
 ///
 /// 仅当**正在同步**且**当前不在设置 tab**时才告警。设置 tab 的返回由它自己的内层
@@ -511,9 +461,8 @@ class _HomePageState extends BasePageState<HomePage>
 
   HomeTab _currentTab = HomeTab.home;
 
-  /// BUG-2719：tab 正文（[_bodyWithMiniBar]）的唯一身份。三套布局把正文挂在不同的父链下
-  /// （底栏：`Scaffold.body > SafeArea`；侧栏：`Row > Expanded`；macOS：
-  /// `ContentArea`），而 [LayoutBuilder] 只按**当前宽度**挑其一。没有这把 key，
+  /// BUG-2719：tab 正文（[_bodyWithMiniBar]）的唯一身份。两套布局把正文挂在不同的父链下
+  /// （底栏：`Scaffold.body > SafeArea`；侧栏：`Row > Expanded`），而 [LayoutBuilder] 只按**当前宽度**挑其一。没有这把 key，
   /// 宽度一越过 600 的断点，整棵正文就被卸载重建，所有 tab 的 State 一起丢掉。
   /// 最常见的触发是手机竖屏点开视频：播放页转横屏，被它盖住的首页跟着变宽换成侧栏
   /// 布局，退出视频转回竖屏再换一次——视频库的分区（系列 / 全部视频 / 媒体服务器…）
@@ -782,15 +731,31 @@ class _HomePageState extends BasePageState<HomePage>
         );
       }
 
-      // Android 老安装：一次性提示把书库移到可访问的外部 app 专属目录（新装已在那里）。
-      // 选「现在迁移」时迁移遮罩接管界面并自动重启，后面的更新检查不会再跑。
+      // BUG-5586：启动期哨兵发现书库文件被清空（外部目录被文件管理器 / 清理工具删掉
+      // 之类），请用户带日志反馈。排在移回提示之前：先让用户知道丢了什么。
+      // BUG-5570：同一入口也接书库内容对账（哨兵还在、但成片的书 / 有声书文件不在），
+      // 五端都弹；可重新扫描书 / 漫画来源（与来源页「重新扫描」同一个扫描入口）。
       if (mounted) {
-        await maybeShowAndroidStorageMovePrompt(
+        await maybeShowLibraryVanishedAlert(
+          context: context,
+          supportRoot: appModelNoUpdate.databaseDirectory,
+          openFeedback: openFeedbackComposeWith,
+          contentAudit: appModelNoUpdate.libraryContentAudit,
+          countRescannableSources: () async =>
+              (await _loadLibraryRescanSources()).length,
+          rescanSources: _rescanLibrarySources,
+        );
+      }
+
+      // BUG-5586：书库还在外部 `Android/data` 的安装，一次性建议移回内部存储。
+      // 选「移回内部存储」时迁移遮罩接管界面并自动重启，后面的更新检查不会再跑。
+      if (mounted) {
+        await maybeShowAndroidStorageMoveBackPrompt(
           context: context,
           startMigration: () => startAndroidDocumentsMigration(
             context: context,
             appModel: appModelNoUpdate,
-            toExternal: true,
+            toExternal: false,
           ),
         );
       }
@@ -1040,7 +1005,11 @@ class _HomePageState extends BasePageState<HomePage>
     triggerAutoSyncOnAppOpen(
       db: appModel.database,
       dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
-      audioDatabaseRoot: Directory('${appModel.appDirectory.path}/audiobooks'),
+      audioDatabaseRoot: Directory(
+        EngineStorageArea.audiobooks.slashJoinedPathUnder(
+          appModel.appDirectory.path,
+        ),
+      ),
       tempDir: appModel.temporaryDirectory,
       localAudioEntries: appModel.localAudioDbsOnThisDevice,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
@@ -1527,7 +1496,7 @@ class _HomePageState extends BasePageState<HomePage>
     _selectTab(homeLandingTab(tabs));
   }
 
-  /// The macOS root sidebar writes [homeShellTabNotifier] directly; route that
+  /// 外部入口（ctl 路由等）直接写 [homeShellTabNotifier]；route that
   /// external request through the SAME [_selectTab] path so _previousTab and the
   /// focus-ring reset run identically to a rail/bottom-bar/shortcut switch. Guard
   /// against the echo from _selectTab's own write-back.
@@ -1712,14 +1681,6 @@ class _HomePageState extends BasePageState<HomePage>
                   // desktop locked to the nav-rail layout and the phone
                   // (bottom-bar) layout was unreachable however narrow the
                   // real window got dragged.
-                  // macOS-native shell: a real root MacosWindow + Sidebar
-                  // (built in main.dart, Approach B) replaces the self-drawn
-                  // rail/bottom-bar. MacosWindow manages its own breakpoints, so
-                  // HomePage only renders the tab body here — checked before the
-                  // size-class switch.
-                  if (isMacosPlatform(context)) {
-                    return _buildMacosLayout();
-                  }
                   final sizeClass = windowSizeClassReal(
                     constraints.maxWidth,
                     FushiAppUiScale.of(context),
@@ -2123,57 +2084,6 @@ class _HomePageState extends BasePageState<HomePage>
   List<AdaptiveNavItem> _navItems(List<HomeTab> tabs) =>
       tabs.map(_navItemFor).toList();
 
-  /// macOS-native shell (Approach B): the MacosWindow + Sidebar live at the app
-  /// ROOT (main.dart builder, via [buildFushiMacosSidebar]) so pushed routes
-  /// also inherit a MacosWindowScope. Here HomePage only renders the visible
-  /// tab's body in a [MacosScaffold] with a native ToolBar titled by the current
-  /// destination. Settings tab reuses the same full-screen two-pane content the
-  /// desktop layout uses (the sidebar IS the destination switcher, so no extra
-  /// back button). Tab identity is [HomeTab]-driven — the dynamic [_activeTabs]
-  /// list (video/games toggles) flows through the same enum, never int.
-  Widget _buildMacosLayout() {
-    _inMobileLayout = false;
-    _shellFabHostedByBar = false;
-    final AdaptiveNavItem currentItem = _navItemFor(_visibleTab);
-    // TODO-1375（症状③）：macOS ToolBar 的 automaticallyImplyLeading 只在
-    // route.canPop 时生成返回键；home（含 settings）是顶层 route、tab 是 IndexedStack
-    // 切换非 route push，故永远 canPop=false、无返回键。设计假设「设置靠根 sidebar 切
-    // 走」，可一旦 sidebar 因任何原因没了，设置 tab 就零出口困死。给设置 tab 一个**不
-    // 依赖 sidebar**的显式返回出口（切回来源 tab），与桌面 _buildDesktopLayout 的
-    // showBackButton:true 对齐——即便 sidebar 缺席也永不困死。
-    final bool showSettingsBack = _visibleTab == HomeTab.settings;
-    return KeyedSubtree(
-      key: fushiMacosNavKey,
-      child: MacosScaffold(
-        toolBar: ToolBar(
-          leading: showSettingsBack
-              ? MacosBackButton(
-                  fillColor: Colors.transparent,
-                  onPressed: () => _selectTab(_previousVisibleTab),
-                )
-              : null,
-          automaticallyImplyLeading: false,
-          title: Text(currentItem.label),
-          titleWidth: 240,
-        ),
-        children: <Widget>[
-          ContentArea(
-            builder: (BuildContext context, ScrollController _) {
-              // MacosWindow provides no Material ink surface, but the page bodies
-              // use Material widgets (InkWell chips, list tiles). A transparent
-              // Material gives them the required ancestor without painting over
-              // the native window background.
-              return Material(
-                type: MaterialType.transparency,
-                child: _bodyWithMiniBar(),
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildDesktopLayout(WindowSizeClass sizeClass) {
     _inMobileLayout = false;
     // Apple：「后台任务」入口进外壳大标题行（[_appleBackgroundTasksAction]）——
@@ -2223,7 +2133,9 @@ class _HomePageState extends BasePageState<HomePage>
         // NavRailContentSync 与 buildBody），免得它们每帧重排；可见内容照常
         // 随 rail 重排，否则右侧贴边内容整段过渡被裁、结束时弹回（BUG-3447）。
         child: NavRailContentSync(
-          child: isGlassDesign(context) && sizeClass == WindowSizeClass.expanded
+          child:
+              isGlassDesign(context) &&
+                  adaptiveNavSidebarByWindow(context, sizeClass: sizeClass)
               ? _appleSidebarShell(
                   tabs: tabs,
                   reversed: reversed,
@@ -3898,7 +3810,7 @@ class _HomePageState extends BasePageState<HomePage>
   /// 本身幂等、受总闸与退避记账约束（拍板台 gtpgyff3l7-oneshot-scrape）。
   void _onVideoSourcesChangedLibrary() {
     _notifyVideoLibraryChanged();
-    unawaited(_videoLibraryScrapeSweep.sweepOnce());
+    unawaited(_videoLibraryScrapeSweep.sweepRound());
   }
 
   VideoSourceScrapeTaskController get _videoSourceScrapeController =>
@@ -4180,7 +4092,7 @@ class _HomePageState extends BasePageState<HomePage>
     if (!mounted) return (proceed: false, grant: false);
     final bool? confirmed = await showAppDialog<bool>(
       context: context,
-      builder: (BuildContext dialogContext) => FushiAlertDialog.adaptive(
+      builder: (BuildContext dialogContext) => FushiAlertDialog(
         title: Text(t.video_source_scrape_external_overwrite_confirm_title),
         content: Text(t.video_source_scrape_external_overwrite_confirm_body),
         actions: <Widget>[
@@ -4210,6 +4122,32 @@ class _HomePageState extends BasePageState<HomePage>
       readonly: appModelNoUpdate.isMigrationReadonly,
       isModuleEnabled: visibility.isEnabled,
     );
+  }
+
+  /// BUG-5570：书库内容成片缺失时可重扫的来源：书 / 漫画来源（扫描会对照原件重建）。
+  /// 视频 / 音乐是原地播放，不在受管书库里，不在此列。库处于「已迁移只读」时一个都不扫。
+  Future<List<SourceLibraryRow>> _loadLibraryRescanSources() async {
+    if (appModelNoUpdate.isMigrationReadonly) return const <SourceLibraryRow>[];
+    final ModuleVisibility visibility = appModelNoUpdate.moduleVisibility;
+    return <SourceLibraryRow>[
+      for (final SourceLibraryRow source
+          in await appModelNoUpdate.database.getAllMediaSources())
+        if (switch (SourceLibraryKind.tryParse(source.mediaKind)) {
+          SourceLibraryKind.book => visibility.isEnabled(ModuleId.books),
+          SourceLibraryKind.manga => visibility.isEnabled(ModuleId.manga),
+          _ => false,
+        })
+          source,
+    ];
+  }
+
+  /// 「书库里有些文件不见了」提示选「重新扫描来源」：逐个走自动扫描同一个入口
+  /// （[_runAutoSourceScan]，与来源页「重新扫描」收尾一致、与其它扫描共用每来源锁），串行。
+  Future<void> _rescanLibrarySources() async {
+    for (final SourceLibraryRow source in await _loadLibraryRescanSources()) {
+      if (!mounted) return;
+      await _runAutoSourceScan(source);
+    }
   }
 
   /// 自动扫描一个来源，收尾与来源页「重新扫描」一致；分支（视频门被占延后、只在新增
@@ -4981,11 +4919,28 @@ String? homeShellBarTitleFor(
 ///   （Apple：[FushiAppleScrollEdgeBackdrop]）。外壳的带再从状态栏下沿起叠一条
 ///   不透明页面底色，正好横在状态栏与顶栏行之间，成了一条分割线（2026-11-25
 ///   用户 iPhone 截图，音乐页）。
+/// - 重设计外壳下的复习页：页头是 [FushiStaticMasthead]，`FushiPageScaffold`
+///   把它挂进同一套 `FushiFloatingChromeOverlay(masthead: true)`，与库页同理
+///   自带整块 scroll edge（2026-11-26 用户 iPhone 截图，复习页状态栏下沿白条）。
+///
+/// 穷举每个 tab：新增模块必须在这里表态它的顶部归谁画，不再靠白名单漏项。
 @visibleForTesting
 bool homeTabOwnsTopScrollEdge(HomeTab tab, {required bool redesign}) =>
-    tab == HomeTab.settings ||
-    _HomePageState._tabHasFloatingChrome(tab) ||
-    (redesign && tab == HomeTab.home);
+    switch (tab) {
+      HomeTab.settings => true,
+      HomeTab.books ||
+      HomeTab.manga ||
+      HomeTab.video ||
+      HomeTab.music ||
+      HomeTab.browse ||
+      HomeTab.games ||
+      HomeTab.web => _HomePageState._tabHasFloatingChrome(tab),
+      // 页头大字 overlay 只在重设计外壳下挂（墨水屏走旧页头，排在正文上面）。
+      HomeTab.home || HomeTab.srs => redesign,
+      // 查词页的页头排在 Column 里（iOS 不画页头），正文从内容区顶部起、
+      // 不铺进状态栏，内容区顶部那条渐隐仍由外壳画。
+      HomeTab.dictionaries => false,
+    };
 
 /// 「后台任务」入口（同步 / 复习同步 / 补刮）是否由外壳的栏承载（承载时首页
 /// body 不再画右下 FAB）。

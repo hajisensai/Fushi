@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 // ── live 分支集成：验证 InterconnectSyncBackend 路由到 host DELETE 端点 ─────
 
@@ -248,7 +249,7 @@ void main() {
       () async {
         const String token = 'test-token-propagate';
         final _FakeLibraryService lib = _FakeLibraryService();
-        final FushiSyncServer server = FushiSyncServer(
+        final FushiSyncServer server = partialSyncServer(
           syncDataDir: Directory.systemTemp.createTempSync('hbk_del_prop').path,
           port: 0,
           token: token,

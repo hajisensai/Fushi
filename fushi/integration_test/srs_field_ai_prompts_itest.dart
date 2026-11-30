@@ -2089,7 +2089,7 @@ void main() {
       c.noteA = await c.createNote(_noteA());
       c.noteB = await c.createNote(_noteB());
       c.noteC = await c.createNote(_noteC());
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       _log('notes A=${c.noteA} B=${c.noteB} C=${c.noteC} lang=${c.lang}');
 
       await _guard(c, 'S1 sheet', () => _s1Sheet(c));

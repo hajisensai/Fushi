@@ -6,6 +6,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 自动处理两次扫描之间的最短间隔。全量哈希媒体目录不便宜，每次启动都跑没
 /// 必要；用户手动触发不受这个节流影响。
@@ -70,7 +71,7 @@ class AnkiMediaDedupRunner {
   Future<Directory> journalDirectory() async {
     final Directory support = await AppPaths.supportRootDirectory();
     final Directory dir = Directory(
-      p.join(support.path, 'backups', 'media_dedup'),
+      p.join(AppStorageArea.ankiBackups.pathUnder(support.path), 'media_dedup'),
     );
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;

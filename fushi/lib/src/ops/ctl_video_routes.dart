@@ -58,6 +58,7 @@ import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
 import 'package:fushi/src/ops/ctl_video_player_routes.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_fetch_routes.dart';
+import 'package:fushi/src/ops/ctl_video_subtitle_fill_routes.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -106,17 +107,19 @@ List<CtlRoute> buildVideoCtlRoutes(OpContext context) {
     ...buildVideoSubtitleCtlRoutes(context),
     // ── 在线字幕：立即补 / 手动搜 / 点名下载（与刮削后自动补同一个服务） ──────
     ...buildVideoSubtitleFetchCtlRoutes(context),
+    // ── 整库补字幕：按语言判缺 → 内封 → OCR → 下载（原盘重定时）→ 生成 ──────
+    ...buildVideoSubtitleFillCtlRoutes(context),
   ];
 }
 
-/// `video discover` 的作品结果（`vw1`…）。
-final CtlVideoCandidateCache<VideoDiscoveryItem> _discoveredWorks =
-    CtlVideoCandidateCache<VideoDiscoveryItem>('vw');
+/// `video discover` 的作品结果（进程内暂存，id 不透明）。
+final ProcessLocalTable<VideoDiscoveryItem> _discoveredWorks =
+    ProcessLocalTable<VideoDiscoveryItem>('vw', capacity: 500);
 
-/// `video resources` 的资源候选（`vr1`…），连同作品身份快照与封面一起暂存——
+/// `video resources` 的资源候选（进程内暂存，id 不透明），连同作品身份快照与封面一起暂存——
 /// 入队时要的正是搜索那一刻的身份（资源搜索页提交时同样带当时的 media）。
-final CtlVideoCandidateCache<_ResourceEntry> _discoveredResources =
-    CtlVideoCandidateCache<_ResourceEntry>('vr');
+final ProcessLocalTable<_ResourceEntry> _discoveredResources =
+    ProcessLocalTable<_ResourceEntry>('vr', capacity: 500);
 
 /// AI 资源搜索里一条候选的学习适用性（反馈 nvXct9coD5）。
 typedef VideoResourceLearningFit = ({
@@ -585,7 +588,7 @@ class _VideoCtl {
       'pendingConfirmation': confirmation == null
           ? null
           : <String, Object?>{
-              'id': ctlVideoConfirmationId(confirmation),
+              'id': ctlVideoConfirmationId(confirmation).value,
               'work': confirmation.localWorkTitle,
               'source': confirmation.sourceLabel,
               'candidates': confirmation.candidates.length,
@@ -729,7 +732,7 @@ class _VideoCtl {
           continue;
         }
         works.add(<String, Object?>{
-          'id': _discoveredWorks.put(item),
+          'id': _discoveredWorks.put(item).value,
           'title': ref.title,
           'originalTitle': ref.originalTitle,
           'year': ref.year,
@@ -810,7 +813,7 @@ class _VideoCtl {
               media: media,
               resource: r,
               coverUrl: item.posterUrl,
-            )),
+            )).value,
             'title': r.title,
             'provider': r.providerId,
             'size': r.sizeBytes,

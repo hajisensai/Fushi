@@ -6,10 +6,13 @@ import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart' show fnv1a32Hex;
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/settings/storage_usage_actions.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/backup_archive_name.dart'
     show isBackupArchiveName;
+
+import '../helpers/storage_test_owners.dart';
 
 void main() {
   late Directory tempRoot;
@@ -73,35 +76,43 @@ void main() {
     });
   });
 
-  test('类目清单全覆盖 documents 白名单：每个顶层目录归属且只归属一个类目', () {
-    final List<String> assigned = <String>[
-      for (final List<String> children
-          in kStorageCategoryDocumentsChildren.values)
-        ...children,
-    ];
-    // 无重复归属。
-    expect(assigned.toSet().length, assigned.length, reason: '同一顶层目录被分进了多个类目');
-    // 与白名单互为全集（新目录加进 fushiOwnedDocumentsEntries 时，这里逼着
-    // 给它选一个存储类目——否则存储页总量会漏账）。
-    expect(
-      assigned.toSet(),
-      AppPaths.fushiOwnedDocumentsEntries,
-      reason: '存储类目清单必须与 AppPaths.fushiOwnedDocumentsEntries 全覆盖对齐',
-    );
-  });
-
-  test('audiobookPersistDirPath 与 AudiobookStorage 真实落盘目录逐字节一致', () async {
+  test('书籍所有者用的 persistDirPathUnder 就是真实落盘目录', () async {
     // 用真实导入原语落盘（不是自算哈希自验自证）：ensurePersistDir 是唯一的
-    // 持久目录创建点，扫描端的纯派生必须与它指向同一目录（审查 H1 的守卫）。
+    // 持久目录创建点，所有者枚举条目时用的是它背后的同一个函数（不再有扫描端
+    // 自己抄的一份派生）。
     AudiobookStorage.documentsRootResolver = () async => docs;
     addTearDown(() => AudiobookStorage.documentsRootResolver = null);
     const String persistKey = 'book-key-123';
     final Directory real = await AudiobookStorage.ensurePersistDir(persistKey);
-    expect(audiobookPersistDirPath(docs, persistKey), real.path);
+    expect(
+      AudiobookStorage.persistDirPathUnder(docs.path, persistKey),
+      real.path,
+    );
     // 哈希口径回归锚（与 fushi_core stable_hash 金标同源）。
     expect(
       real.path,
       p.join(docs.path, 'audiobooks', fnv1a32Hex(utf8.encode(persistKey))),
+    );
+  });
+
+  test('库里记着的音频路径：audioRoot 与 audioPathsJson 两列全取，坏值不抛', () {
+    expect(
+      AudiobookStorage.recordedAudioPaths(
+        audioRoot: '/a/root',
+        audioPathsJson: '["/a/root/1.mp3", "", 3, "/b/2.mp3"]',
+      ),
+      <String>['/a/root', '/a/root/1.mp3', '/b/2.mp3'],
+    );
+    expect(
+      AudiobookStorage.recordedAudioPaths(
+        audioRoot: '/a/root',
+        audioPathsJson: '{not json',
+      ),
+      <String>['/a/root'],
+    );
+    expect(
+      AudiobookStorage.recordedAudioPaths(audioRoot: '', audioPathsJson: null),
+      isEmpty,
     );
   });
 
@@ -115,7 +126,7 @@ void main() {
           1,
         );
         final List<StorageCategoryUsage> categories = await service()
-            .scanCategories(
+            .scanWith(
               books: const <StorageBookRef>[],
               dictionaryNames: const <String>[],
             )
@@ -128,8 +139,7 @@ void main() {
         expect(internal.entries, hasLength(2));
         expect(
           internal.entries.every(
-            (StorageEntryUsage entry) =>
-                entry.kind == StorageEntryKind.readOnly,
+            (StorageEntryUsage entry) => entry.wireKind == 'readOnly',
           ),
           isTrue,
         );
@@ -149,7 +159,7 @@ void main() {
       );
       writeFile(p.join(docs.path, 'srs_backups', 'media', 'a' * 64), 7);
       final List<StorageCategoryUsage> categories = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -161,7 +171,7 @@ void main() {
       expect(internal.entries, isNotEmpty);
       expect(
         internal.entries.every(
-          (StorageEntryUsage entry) => entry.kind == StorageEntryKind.readOnly,
+          (StorageEntryUsage entry) => entry.wireKind == 'readOnly',
         ),
         isTrue,
       );
@@ -194,7 +204,7 @@ void main() {
       writeFile(p.join(srtAudioA.path, 'audio2.mp3'), 40);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: <StorageBookRef>[
               StorageBookRef(
                 id: 'keyA',
@@ -232,7 +242,7 @@ void main() {
       expect(books.entries[2].label, 'fushi_books/orphan');
       expect(books.entries[2].bytes, 11);
       // 只读：裸删会绕过墓碑/引用护栏。
-      expect(books.entries[2].kind, StorageEntryKind.readOnly);
+      expect(books.entries[2].wireKind, 'readOnly');
       // 账对得上：明细之和 == 类目总量，页面上再没有解释不了的差额。
       expect(
         books.entries.fold<int>(
@@ -254,12 +264,14 @@ void main() {
       writeFile(p.join(plainDir, 'b.mp3'), 200);
       // 哈希目录根本不存在（同步导入从不建它）。
       expect(
-        Directory(audiobookPersistDirPath(docs, 'keyA')).existsSync(),
+        Directory(
+          AudiobookStorage.persistDirPathUnder(docs.path, 'keyA'),
+        ).existsSync(),
         isFalse,
       );
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: <StorageBookRef>[
               StorageBookRef(
                 id: 'keyA',
@@ -287,7 +299,7 @@ void main() {
       // 目录与它下面的文件同时喂进来时只留目录（去嵌套），不会 800 变 1500。
       expect(books.entries.single.paths, <String>[
         bookA,
-        audiobookPersistDirPath(docs, 'keyA'),
+        AudiobookStorage.persistDirPathUnder(docs.path, 'keyA'),
         plainDir,
       ]);
       expect(books.entries.single.externalPaths, isEmpty);
@@ -301,7 +313,7 @@ void main() {
       writeFile(p.join(persist.path, 'audio.mp3'), 640);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: <StorageBookRef>[
               StorageBookRef(
                 id: 'keyA',
@@ -337,14 +349,14 @@ void main() {
       writeFile(p.join(persist.path, 'sub.srt'), 20);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: <StorageBookRef>[
               const StorageBookRef(
                 id: 'srt-uid-1',
                 title: 'S',
                 extractDir: '',
                 persistKeys: <String>['srt-uid-1'],
-                kind: StorageEntryKind.srtBook,
+                standaloneSubtitleBook: true,
               ),
             ],
             dictionaryNames: const <String>[],
@@ -356,7 +368,7 @@ void main() {
       );
       final StorageEntryUsage entry = books.entries.single;
       expect(entry.id, 'srt-uid-1');
-      expect(entry.kind, StorageEntryKind.srtBook);
+      expect(entry.wireKind, 'srtBook');
       expect(entry.bytes, 320);
       // extractDir 为空串时不能混进求和路径（Directory('') 是个陷阱）。
       expect(entry.paths, <String>[persist.path]);
@@ -370,7 +382,7 @@ void main() {
       writeFile(external, 900);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: <StorageBookRef>[
               StorageBookRef(
                 id: 'keyA',
@@ -410,7 +422,7 @@ void main() {
       );
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>['JMdict', 'Pixiv'],
           )
@@ -441,6 +453,38 @@ void main() {
       );
     });
 
+    test('词典改名：明细显示用户改的名字，id 与磁盘目录仍是真名', () async {
+      // id 是删除路由主键（词典所有者按它调 AppModel.deleteDictionary），也是磁盘
+      // 目录名；翻译了会删不掉 / 删错目录。
+      final String dir = p.join(docs.path, 'dictionaryResources', 'JMdict');
+      writeFile(p.join(dir, 'a.bin'), 10);
+      final List<String> deleted = <String>[];
+      final List<StorageCategoryUsage> all = await service()
+          .scanCategories(
+            owners: fakeStorageActions(
+              dictionaryNames: const <String>['JMdict'],
+              dictionaryDisplayNames: const <String, String>{'JMdict': '我的词典'},
+              deleteDictionary: (String name) async {
+                deleted.add(name);
+                return null;
+              },
+            ).owners,
+          )
+          .toList();
+      final StorageEntryUsage entry = all
+          .singleWhere(
+            (StorageCategoryUsage u) => u.id == StorageCategoryId.dictionaries,
+          )
+          .entries
+          .single;
+      expect(entry.id, 'JMdict');
+      expect(entry.title, '我的词典');
+      expect(entry.paths, <String>[dir]);
+      expect(entry.wireKind, 'dictionary');
+      await deleteStorageEntry(entry);
+      expect(deleted, <String>['JMdict']);
+    });
+
     test('BUG-2096：推荐包暂存的整包 zip 出现在词典明细里，而不是只体现为差额', () async {
       // 用户实测：词典类目 11.3 GB，展开只有 583 MB 的词典条目——差的 10.7 GB
       // 是新手引导下载的推荐包（`recommended_pack/` 与 `dictionaryResources/`
@@ -455,7 +499,7 @@ void main() {
       );
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>['JMdict'],
           )
@@ -487,7 +531,7 @@ void main() {
       writeFile(p.join(bookA, 'audio', 'a.mp3'), 400);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: <StorageBookRef>[
               StorageBookRef(
                 id: 'keyA',
@@ -511,12 +555,17 @@ void main() {
     test('database 类目 = support 根整体减去 OCR 模型；ocrModels 单列', () async {
       writeFile(p.join(support.path, 'fushi.sqlite'), 1000);
       writeFile(
-        p.join(support.path, kOcrModelsSupportChild, 'manga', 'a.onnx'),
+        p.join(
+          support.path,
+          EngineStorageArea.ocrModels.relativePath,
+          'manga',
+          'a.onnx',
+        ),
         300,
       );
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -541,7 +590,10 @@ void main() {
     });
 
     test('字幕生成任务单列一类：任务缓存可删、登记着的产物只读，不再混进 database', () async {
-      final String asr = p.join(support.path, kAsrJobsSupportChild);
+      final String asr = p.join(
+        support.path,
+        EngineStorageArea.asrJobs.relativePath,
+      );
       final String videoJobs = p.join(asr, 'video_subtitles');
       writeFile(p.join(support.path, 'fushi.sqlite'), 1000);
       // 日语任务（state.json 记着媒体路径）与普通话任务（目录名带语言后缀）。
@@ -562,7 +614,7 @@ void main() {
       writeFile(p.join(asr, '0f0f', 'transcript.srt'), 70);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -578,21 +630,17 @@ void main() {
           File(p.join(videoJobs, 'aaa', 'state.json')).lengthSync() +
           File(p.join(videoJobs, 'bbb.zh', 'state.json')).lengthSync();
       expect(jobs.bytes, 200 + 300 + 40 + 50 + 60 + 70 + stateBytes);
-      final Map<String, StorageEntryKind> kinds = <String, StorageEntryKind>{
-        for (final StorageEntryUsage e in jobs.entries) e.label: e.kind,
+      final Map<String, String> kinds = <String, String>{
+        for (final StorageEntryUsage e in jobs.entries) e.label: e.wireKind,
       };
-      expect(kinds, <String, StorageEntryKind>{
-        'video_subtitles/ep01.mkv': StorageEntryKind.derivedFile,
-        'video_subtitles/ep02.mkv (zh)': StorageEntryKind.derivedFile,
-        'video_subtitles/disc_out/00001.ja.srt': StorageEntryKind.readOnly,
-        'music_subtitles/out/a.ja.srt': StorageEntryKind.readOnly,
-        'music_subtitles/plugin_audio': StorageEntryKind.derivedFile,
-        '0f0f': StorageEntryKind.derivedFile,
+      expect(kinds, <String, String>{
+        'video_subtitles/ep01.mkv': 'derivedFile',
+        'video_subtitles/ep02.mkv (zh)': 'derivedFile',
+        'video_subtitles/disc_out/00001.ja.srt': 'readOnly',
+        'music_subtitles/out/a.ja.srt': 'readOnly',
+        'music_subtitles/plugin_audio': 'derivedFile',
+        '0f0f': 'derivedFile',
       });
-      expect(
-        kDeletableEntryCategories,
-        contains(StorageCategoryId.subtitleJobs),
-      );
     });
 
     test('通用类目：明细 = 类目根下直接子项，label 带顶层目录前缀，总量 = 明细之和', () async {
@@ -602,7 +650,7 @@ void main() {
       writeFile(p.join(docs.path, 'custom_fonts', 'NotoSerif.ttf'), 55);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -636,16 +684,88 @@ void main() {
       expect(fonts.bytes, 55);
     });
 
+    test('BUG-5613：封面与着色器明细一律只读（有库行指着 / 混着用户数据）', () async {
+      // 封面根下的直接子项：成员封面（video_books.cover_path 指着）、来源账本
+      // （手动封面的 CoverOrigin.manual 就记在这里）、合集封面子目录、游戏封面
+      // （进备份包）、音乐封面（music_albums.cover_path 指着）、书籍 override 缩略图。
+      writeFile(p.join(docs.path, 'video_covers', 'uid1.jpg'), 10);
+      writeFile(p.join(docs.path, 'video_covers', 'cover_meta.json'), 10);
+      writeFile(p.join(docs.path, 'video_covers', 'collections', 'c1.jpg'), 10);
+      writeFile(p.join(docs.path, 'game_covers', '7.png'), 10);
+      writeFile(p.join(docs.path, 'music_covers', 'mbid-1.jpg'), 10);
+      writeFile(p.join(docs.path, 'thumbnails', '123456'), 10);
+      // 着色器：用户自导入的与 Anime4K 混放；Lua 脚本全是用户导入的。
+      writeFile(p.join(docs.path, 'mpv_shaders', 'my_own.glsl'), 10);
+      writeFile(p.join(docs.path, 'mpv_shaders', 'Anime4K_Clamp.glsl'), 10);
+      writeFile(p.join(docs.path, 'mpv_scripts', 'skip.lua'), 10);
+
+      final List<StorageCategoryUsage> all = await service()
+          .scanWith(
+            books: const <StorageBookRef>[],
+            dictionaryNames: const <String>[],
+          )
+          .toList();
+
+      for (final StorageCategoryId id in <StorageCategoryId>[
+        StorageCategoryId.covers,
+        StorageCategoryId.shaders,
+      ]) {
+        final StorageCategoryUsage usage = all.singleWhere(
+          (StorageCategoryUsage u) => u.id == id,
+        );
+        expect(usage.entries, isNotEmpty, reason: '$id 必须真的扫到明细，否则断言是空转');
+        for (final StorageEntryUsage entry in usage.entries) {
+          expect(
+            entry.wireKind,
+            'readOnly',
+            reason: '${entry.label} 裸删会丢用户数据或留下悬空引用',
+          );
+          expect(
+            entry.deletability,
+            StorageEntryDeletability.no,
+            reason: '${entry.label} 裸删会丢用户数据或留下悬空引用',
+          );
+        }
+        // 判据的出处是区域登记：这两个类目下的每个区域都声明成不可逐条删。
+        final List<StorageArea> areas = <StorageArea>[
+          for (final StorageArea a in kAppStorageAreas.areas)
+            if (a.category == id) a,
+        ];
+        expect(areas, isNotEmpty);
+        for (final StorageArea a in areas) {
+          expect(
+            a.entryDeletability,
+            StorageEntryDeletability.no,
+            reason: '${a.id} 不许逐条裸删',
+          );
+        }
+      }
+      expect(
+        all
+            .singleWhere(
+              (StorageCategoryUsage u) => u.id == StorageCategoryId.covers,
+            )
+            .entries
+            .length,
+        6,
+      );
+    });
+
     test('database 明细列出 support 根子项，且不含被单列的 OCR 模型目录', () async {
       writeFile(p.join(support.path, 'fushi.sqlite'), 1000);
       writeFile(p.join(support.path, 'local_audio_1.db'), 20);
       writeFile(
-        p.join(support.path, kOcrModelsSupportChild, 'manga', 'a.onnx'),
+        p.join(
+          support.path,
+          EngineStorageArea.ocrModels.relativePath,
+          'manga',
+          'a.onnx',
+        ),
         300,
       );
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -686,7 +806,7 @@ void main() {
       writeFile(p.join(support.path, 'fushi.db.corrupt-bak-2.db', 'x'), 2);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -696,9 +816,9 @@ void main() {
       );
 
       final StorageEntryUsage snapshots = db.entries.singleWhere(
-        (StorageEntryUsage e) => e.kind == StorageEntryKind.databaseSnapshots,
+        (StorageEntryUsage e) => e.wireKind == 'databaseSnapshots',
       );
-      expect(snapshots.id, StorageUsageService.kDatabaseSnapshotsEntryId);
+      expect(snapshots.id, DatabaseSnapshotsOwner.kEntryId);
       expect(snapshots.bytes, 7 + 5 + 3 + 1);
       expect(snapshots.paths.map(p.basename).toSet(), <String>{
         'fushi.db.corrupt-bak-1.db',
@@ -711,7 +831,7 @@ void main() {
       // 其余条目全是只读，且活库 + 侧车 + 活控制文件 + 无关文件 + 同名目录
       // 一个不少、一个不多。
       final List<StorageEntryUsage> readOnly = db.entries
-          .where((StorageEntryUsage e) => e.kind == StorageEntryKind.readOnly)
+          .where((StorageEntryUsage e) => e.wireKind == 'readOnly')
           .toList();
       expect(readOnly.map((StorageEntryUsage e) => e.label).toSet(), <String>{
         'support/fushi.db',
@@ -737,7 +857,7 @@ void main() {
       writeFile(p.join(support.path, 'fushi.db.corrupt-bak-9.db'), 7);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -746,7 +866,7 @@ void main() {
         (StorageCategoryUsage u) => u.id == StorageCategoryId.database,
       );
       final StorageEntryUsage snapshots = db.entries.singleWhere(
-        (StorageEntryUsage e) => e.kind == StorageEntryKind.databaseSnapshots,
+        (StorageEntryUsage e) => e.wireKind == 'databaseSnapshots',
       );
       expect(snapshots.paths.map(p.basename).toSet(), <String>{
         'fushi.db.corrupt-bak-9.db',
@@ -755,7 +875,7 @@ void main() {
       expect(snapshots.label, 'support/fushi.db.*');
       expect(
         db.entries
-            .where((StorageEntryUsage e) => e.kind == StorageEntryKind.readOnly)
+            .where((StorageEntryUsage e) => e.wireKind == 'readOnly')
             .map((StorageEntryUsage e) => e.label)
             .toSet(),
         containsAll(<String>[
@@ -770,7 +890,7 @@ void main() {
       writeFile(p.join(support.path, 'fushi.db.pre-restore.bak'), 300);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -779,7 +899,7 @@ void main() {
         (StorageCategoryUsage u) => u.id == StorageCategoryId.database,
       );
       final StorageEntryUsage snapshots = db.entries.singleWhere(
-        (StorageEntryUsage e) => e.kind == StorageEntryKind.databaseSnapshots,
+        (StorageEntryUsage e) => e.wireKind == 'databaseSnapshots',
       );
       expect(snapshots.paths.map(p.basename).toSet(), <String>{
         'fushi.db.pre-restore.bak',
@@ -792,7 +912,7 @@ void main() {
       writeFile(p.join(support.path, 'fushi.db-wal'), 100);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -801,15 +921,15 @@ void main() {
         (StorageCategoryUsage u) => u.id == StorageCategoryId.database,
       );
       expect(
-        db.entries.map((StorageEntryUsage e) => e.kind).toSet(),
-        <StorageEntryKind>{StorageEntryKind.readOnly},
+        db.entries.map((StorageEntryUsage e) => e.wireKind).toSet(),
+        <String>{'readOnly'},
       );
     });
 
     test('BUG-4991：互联 sync-data 拆成共享 / 复习同步 / 旧版残留 / 其他，总量不少算', () async {
       final String syncData = p.join(
         support.path,
-        kInterconnectSyncDataSupportChild,
+        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
       );
       final String root = p.join(syncData, 'fushi-data');
       writeFile(p.join(support.path, 'fushi.db'), 1000);
@@ -828,7 +948,7 @@ void main() {
       writeFile(p.join(syncData, 'manga_ocr_jobs', 'p.png'), 30);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -840,27 +960,25 @@ void main() {
           db.entries.singleWhere((StorageEntryUsage e) => e.id == id);
 
       final StorageEntryUsage shared = byId(
-        StorageUsageService.kInterconnectSharedEntryId,
+        InterconnectSyncDataOwner.kSharedEntryId,
       );
-      final StorageEntryUsage srs = byId(
-        StorageUsageService.kInterconnectSrsEntryId,
-      );
+      final StorageEntryUsage srs = byId(InterconnectSyncDataOwner.kSrsEntryId);
       final StorageEntryUsage legacy = byId(
-        StorageUsageService.kInterconnectLegacyEntryId,
+        InterconnectSyncDataOwner.kLegacyEntryId,
       );
       final StorageEntryUsage other = byId(
-        StorageUsageService.kInterconnectOtherEntryId,
+        InterconnectSyncDataOwner.kOtherEntryId,
       );
       expect(shared.bytes, 320);
-      expect(shared.kind, StorageEntryKind.readOnly);
+      expect(shared.wireKind, 'readOnly');
       expect(srs.bytes, 50);
-      expect(srs.kind, StorageEntryKind.readOnly);
+      expect(srs.wireKind, 'readOnly');
       expect(legacy.bytes, 4706);
       expect(legacy.itemCount, 2);
-      expect(legacy.kind, StorageEntryKind.interconnectLegacyFileBox);
+      expect(legacy.wireKind, 'interconnectLegacyFileBox');
       expect(legacy.paths, <String>[syncData]);
       expect(other.bytes, 41);
-      expect(other.kind, StorageEntryKind.readOnly);
+      expect(other.wireKind, 'readOnly');
 
       // 不再整块一行；类目总量 = 主库 + sync-data 整树，一字节不少。
       expect(
@@ -880,19 +998,19 @@ void main() {
         ),
       );
 
-      // 旧版残留不进「可直接裸删」的口径（一键清缓存不会碰它）。
-      expect(kDirectlyDeletableEntryKinds, isNot(contains(legacy.kind)));
+      // 旧版残留不进一键清缓存（走自己的删除原语、逐条确认）。
+      expect(legacy.deletability, StorageEntryDeletability.confirm);
     });
 
     test('BUG-4991：无旧版残留 / 无其他时只出共享与复习同步两条（0 也显示）', () async {
       final String syncData = p.join(
         support.path,
-        kInterconnectSyncDataSupportChild,
+        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
       );
       Directory(p.join(syncData, 'fushi-data')).createSync(recursive: true);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -901,8 +1019,8 @@ void main() {
         (StorageCategoryUsage u) => u.id == StorageCategoryId.database,
       );
       expect(db.entries.map((StorageEntryUsage e) => e.id).toSet(), <String>{
-        StorageUsageService.kInterconnectSharedEntryId,
-        StorageUsageService.kInterconnectSrsEntryId,
+        InterconnectSyncDataOwner.kSharedEntryId,
+        InterconnectSyncDataOwner.kSrsEntryId,
       });
       expect(db.bytes, 0);
     });
@@ -910,7 +1028,7 @@ void main() {
     test('BUG-4991：没有 sync-data 时不出任何互联条目', () async {
       writeFile(p.join(support.path, 'fushi.db'), 10);
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -925,7 +1043,7 @@ void main() {
 
     test('每个类目恰好产出一次结果', () async {
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -954,7 +1072,7 @@ void main() {
                 documentsRootIsFushiOwned: documentsRootIsFushiOwned,
                 sharedDocumentsRoots: sharedDocumentsRoots,
               )
-              .scanCategories(
+              .scanWith(
                 books: const <StorageBookRef>[],
                 dictionaryNames: const <String>[],
               )
@@ -992,7 +1110,7 @@ void main() {
 
       expect(backups.bytes, 12000);
       expect(backups.entries, hasLength(1));
-      expect(backups.entries.single.kind, StorageEntryKind.backupArchives);
+      expect(backups.entries.single.wireKind, 'backupArchives');
       expect(backups.entries.single.paths, hasLength(2));
       expect(cached.bytes, 700, reason: '总计必须每个字节只算一次');
       expect(
@@ -1022,7 +1140,7 @@ void main() {
         documentsRootIsFushiOwned: () async => true,
       );
       final List<StorageCategoryUsage> all = await svc
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
@@ -1047,40 +1165,39 @@ void main() {
       );
     });
 
-    test('可直接删的明细，其类目必须登记在 kDeletableEntryCategories', () async {
-      // 集合的文档说「只有该集合里的类目会产出 deleteFiles 明细」，而 backups 明明
-      // 也接通用文件删除原语。契约与事实分家时，这条断言先红。
+    test('可删明细的可删性来自所属区域：备份 / 缓存可删，封面只读（BUG-5613）', () async {
       writeFile(p.join(cache.path, 'fushi-backup-2026-08-31.fushi.zip'), 9000);
       writeFile(p.join(cache.path, 'ordinary-cache.bin'), 700);
       writeFile(p.join(docs.path, 'video_covers', 'c.jpg'), 100);
+      writeFile(p.join(docs.path, 'browser', 'Cookies'), 50);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
           )
           .toList();
+      StorageEntryUsage only(StorageCategoryId id) =>
+          all.firstWhere((StorageCategoryUsage u) => u.id == id).entries.single;
 
-      final Set<StorageCategoryId> deletableSeen = <StorageCategoryId>{};
-      for (final StorageCategoryUsage usage in all) {
-        for (final StorageEntryUsage entry in usage.entries) {
-          if (!kDirectlyDeletableEntryKinds.contains(entry.kind)) continue;
-          deletableSeen.add(usage.id);
-          expect(
-            kDeletableEntryCategories,
-            contains(usage.id),
-            reason:
-                '${usage.id} 产出了可直接删的明细（${entry.kind}），'
-                '却不在 kDeletableEntryCategories 里',
-          );
-        }
-      }
       expect(
-        deletableSeen,
-        contains(StorageCategoryId.backups),
-        reason: '本用例必须真的走到备份聚合项，否则断言是空转',
+        only(StorageCategoryId.backups).deletability,
+        StorageEntryDeletability.confirm,
       );
-      expect(deletableSeen, contains(StorageCategoryId.cache));
+      expect(
+        only(StorageCategoryId.cache).deletability,
+        StorageEntryDeletability.cacheBulk,
+      );
+      expect(only(StorageCategoryId.covers).wireKind, 'readOnly');
+      expect(
+        only(StorageCategoryId.covers).deletability,
+        StorageEntryDeletability.no,
+      );
+      expect(only(StorageCategoryId.web).wireKind, 'derivedFile');
+      expect(
+        only(StorageCategoryId.web).deletability,
+        StorageEntryDeletability.confirm,
+      );
     });
 
     test('备份聚合项的 label 是路径形状身份串，不是写死的英文 UI 文案', () async {
@@ -1094,6 +1211,52 @@ void main() {
         label,
         isNot(contains('backup archives')),
         reason: '显示名由 UI 按 paths.length 翻译；服务层不产出未翻译的英文',
+      );
+    });
+
+    test('书库根里的记账物（哨兵单文件、覆盖导入暂存目录）归登记的类目、只读，'
+        '不进 other、不重复计数', () async {
+      // documents 根下的单文件区域：它自己就是唯一的子项。
+      writeFile(p.join(docs.path, '.fushi_library_sentinel'), 32);
+      writeFile(p.join(docs.path, '.fushi_library_sentinel.tmp'), 5);
+      // 覆盖导入崩在半途留下的两棵暂存树（跟着目标的类目）。
+      writeFile(
+        p.join(docs.path, 'fushi_books.import-old', 'b1', 'a.html'),
+        70,
+      );
+      writeFile(p.join(docs.path, 'custom_fonts.import-tmp', 'f.ttf'), 11);
+      writeFile(p.join(support.path, 'srs_media.import-tmp', 'u', 'm.png'), 13);
+
+      final List<StorageCategoryUsage> all = await service()
+          .scanWith(
+            books: const <StorageBookRef>[],
+            dictionaryNames: const <String>[],
+          )
+          .toList();
+      StorageCategoryUsage of(StorageCategoryId id) =>
+          all.singleWhere((StorageCategoryUsage u) => u.id == id);
+      Map<String, String> kinds(StorageCategoryId id) => <String, String>{
+        for (final StorageEntryUsage e in of(id).entries) e.label: e.wireKind,
+      };
+
+      expect(kinds(StorageCategoryId.database), <String, String>{
+        '.fushi_library_sentinel': 'readOnly',
+        '.fushi_library_sentinel.tmp': 'readOnly',
+        'support/srs_media.import-tmp': 'readOnly',
+      });
+      expect(of(StorageCategoryId.database).bytes, 32 + 5 + 13);
+      expect(kinds(StorageCategoryId.books), <String, String>{
+        'fushi_books.import-old/b1': 'readOnly',
+      });
+      expect(of(StorageCategoryId.books).bytes, 70);
+      expect(kinds(StorageCategoryId.customFonts), <String, String>{
+        'custom_fonts.import-tmp/f.ttf': 'readOnly',
+      });
+      expect(of(StorageCategoryId.other).bytes, 0);
+      expect(
+        all.fold<int>(0, (int sum, StorageCategoryUsage u) => sum + u.bytes),
+        32 + 5 + 70 + 11 + 13,
+        reason: '每个字节只算进一个类目',
       );
     });
 
@@ -1186,7 +1349,7 @@ void main() {
       writeFile(outside, 9999);
 
       final List<StorageCategoryUsage> all = await service()
-          .scanCategories(
+          .scanWith(
             books: const <StorageBookRef>[],
             dictionaryNames: const <String>[],
             videos: <StorageVideoRef>[
@@ -1235,18 +1398,92 @@ void main() {
         ],
       );
       final StorageEntryUsage e2 = usage.entries[1];
-      expect(e2.kind, StorageEntryKind.videoBook);
+      expect(e2.wireKind, 'videoBook');
       expect(e2.group, 'W');
       expect(e2.bytes, 100);
       // anime_sources 目录只剩没人认领的 .part。
       final StorageEntryUsage rest = usage.entries[3];
-      expect(rest.kind, StorageEntryKind.readOnly);
+      expect(rest.wireKind, 'readOnly');
       expect(rest.bytes, 30);
       expect(
         usage.entries.where(
           (StorageEntryUsage e) => e.id == 'x' || e.id == 'n',
         ),
         isEmpty,
+      );
+    });
+  });
+
+  group('resolveStorageClaimPaths 去重去嵌套（storage-scan-ui-freeze）', () {
+    List<String> categoryRoots() => <String>[
+      p.join(docs.path, 'fushi_books'),
+      p.join(docs.path, 'audiobooks'),
+    ];
+
+    test('重复与被包住的路径都去掉，保留原序；兄弟目录与同前缀目录不误判', () {
+      final String root = p.join(docs.path, 'audiobooks', 'Book');
+      final String extract = p.join(docs.path, 'fushi_books', 'keyA');
+      final String external = p.join(tempRoot.path, 'external');
+      final StorageClaimPaths paths = resolveStorageClaimPaths(
+        claim: StorageClaim(
+          id: 'keyA',
+          label: 'A',
+          owner: const StorageFilesOwner(),
+          paths: <String>[extract],
+          referencedPaths: <String>[
+            p.join(root, 'disc1', '01.mp3'),
+            root,
+            // 同一目录的另一种写法（尾随分隔符 / `.` 段）只算一次。
+            '$root${p.separator}',
+            p.join(root, '.', 'disc2', '02.mp3'),
+            // 「Book2」与「Book」同前缀但不是父子，不能被吞。
+            p.join(docs.path, 'audiobooks', 'Book2', '01.mp3'),
+            p.join(external, 'a.mp3'),
+            p.join(external, 'a.mp3'),
+            external,
+          ],
+        ),
+        managedRoots: categoryRoots(),
+      );
+
+      expect(paths.counted, <String>[
+        extract,
+        root,
+        p.join(docs.path, 'audiobooks', 'Book2', '01.mp3'),
+      ]);
+      expect(paths.external, <String>[external]);
+    });
+
+    test('逐文件音频清单上千条也是近线性：不能在 UI isolate 上做 O(n²) 次 canonicalize', () {
+      // 用户真机：有声书 `audioPathsJson` 逐文件登记，几千条路径在 UI isolate 上
+      // 两两 canonicalize，开存储页整窗冻结 7～10 秒。旧实现 6000 条要数分钟。
+      final String root = p.join(docs.path, 'audiobooks', 'Long');
+      final List<String> files = <String>[
+        for (int i = 0; i < 3000; i++)
+          p.join(root, 'track${i.toString().padLeft(4, '0')}.mp3'),
+      ];
+      final List<String> siblings = <String>[
+        for (int i = 0; i < 3000; i++)
+          p.join(docs.path, 'audiobooks', 'Other', 'part$i.mp3'),
+      ];
+      final Stopwatch sw = Stopwatch()..start();
+      final StorageClaimPaths paths = resolveStorageClaimPaths(
+        claim: StorageClaim(
+          id: 'long',
+          label: 'Long',
+          owner: const StorageFilesOwner(),
+          referencedPaths: <String>[...files, root, ...siblings],
+        ),
+        managedRoots: categoryRoots(),
+      );
+      sw.stop();
+
+      expect(paths.counted, <String>[root, ...siblings]);
+      expect(paths.external, isEmpty);
+      expect(
+        sw.elapsed,
+        lessThan(const Duration(seconds: 3)),
+        reason: '6000 条路径去嵌套耗时 ${sw.elapsedMilliseconds} ms',
       );
     });
   });
@@ -1303,7 +1540,7 @@ void main() {
                 cacheRoots: () async => roots,
                 documentsRootIsFushiOwned: () async => true,
               )
-              .scanCategories(
+              .scanWith(
                 books: const <StorageBookRef>[],
                 dictionaryNames: const <String>[],
               )

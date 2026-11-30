@@ -1037,6 +1037,24 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Windows：点关闭按钮 / Alt+F4 时把主窗口收进托盘继续运行，而不是退出。默认关
+  /// （沿用「关闭 = 退出」）；托盘图标本身始终在，菜单里有「退出 Fushi」。
+  bool get desktopCloseToTray =>
+      getPref('desktop_close_to_tray', defaultValue: false) as bool;
+
+  Future<void> setDesktopCloseToTray(bool value) async {
+    await setPref('desktop_close_to_tray', value);
+    notifyListeners();
+  }
+
+  /// 第一次收进托盘时弹过「仍在后台运行」的系统通知了（只提示一次）。
+  bool get desktopTrayHintShown =>
+      getPref('desktop_tray_hint_shown', defaultValue: false) as bool;
+
+  Future<void> setDesktopTrayHintShown(bool value) async {
+    await setPref('desktop_tray_hint_shown', value);
+  }
+
   /// 后台为媒体库里的在线视频作品（在线视频源 / 媒体服务器的剧）补新集。默认开；
   /// 与「番剧新集提醒」是两个开关（那个只管通知）。
   bool get videoLibraryAutoUpdate =>
@@ -2089,7 +2107,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 「功能模块」的用户排序（底栏 / 侧栏 tab 顺序）。与开关同为设备本地键
-  /// （[ModuleId.devicePrefKeys]）；缺省空 = 枚举顺序。
+  /// （[ModuleId.prefKeyDefs]）；缺省空 = 枚举顺序。
   List<ModuleId> get moduleOrder => ModuleId.parseOrder(
     getPref(ModuleId.orderPrefKey, defaultValue: '') as String,
   );
@@ -7855,13 +7873,15 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// AI 库管家自动路径（spec docs/specs/2026-11-18-ai-library-curator-design.md §9，
-  /// 所有者 2026-11-18 拍板**默认开**）：入库 / 扫描后去抖跑一趟库管家（合集归属 →
-  /// 认身份 → 关系推断 → 作品层）。没给任何一步指派 AI 提供商时不发任何 AI 请求；
+  /// AI 库管家自动路径（spec docs/specs/2026-11-18-ai-library-curator-design.md §9）：
+  /// 入库 / 扫描后去抖跑一趟库管家（合集归属 → 认身份 → 关系推断 → 作品层）。
+  /// **默认关**：用户 2026-11-26 改拍板（原所有者 2026-11-18 定的默认开作废）——
+  /// 「不要自动开，要问了用户才开」，默认只有手动触发（设置里的「立即整理」/ CLI），
+  /// 用户自己打开这个开关后才自动跑。没给任何一步指派 AI 提供商时不发任何 AI 请求；
   /// 开着时它取代旧的「导入后自动整理」（[libraryOrganizeAuto] 只在它关掉时生效，
   /// 两套自动任务不会重复跑）。设备本地。
   bool get libraryCurateAuto =>
-      getPref('library_curate_auto', defaultValue: true) as bool;
+      getPref('library_curate_auto', defaultValue: false) as bool;
 
   Future<void> setLibraryCurateAuto(bool value) async {
     await setPref('library_curate_auto', value);
@@ -7877,11 +7897,13 @@ class PreferencesRepository extends ChangeNotifier
       setPref('library_curate_state', value);
 
   /// AI 管库自动复查（spec docs/specs/2026-11-22-ai-library-agent-design.md §7，所有者
-  /// 2026-11-22 拍板「流水线打底 + agent 自动复查」，**默认开**）：库管家自动路径跑完
-  /// 后起一场无人值守的 AI 助手会话复查新条目，首次 / 累积改动较多 / 隔一个月复查
-  /// 全库。没指派「AI 助手」提供商时不发请求。设备本地。
+  /// 2026-11-22 拍板「流水线打底 + agent 自动复查」）：库管家自动路径跑完后起一场
+  /// 无人值守的 AI 助手会话复查新条目，首次 / 累积改动较多 / 隔一个月复查全库。
+  /// **默认关**：用户 2026-11-26 改拍板（原 2026-11-22 的默认开作废），用户自己打开
+  /// 后才自动跑，默认只有手动（「整库重排」/ 助手对话）。没指派「AI 助手」提供商时
+  /// 不发请求。设备本地。
   bool get libraryAgentReviewAuto =>
-      getPref('library_agent_review_auto', defaultValue: true) as bool;
+      getPref('library_agent_review_auto', defaultValue: false) as bool;
 
   Future<void> setLibraryAgentReviewAuto(bool value) async {
     await setPref('library_agent_review_auto', value);
@@ -7907,7 +7929,7 @@ class PreferencesRepository extends ChangeNotifier
   //
   // ⚠️ 存量设备的 Drift `preferences` 行**不删**（没有迁移方案就别动持久化数据），
   // 而 `manga_cloud_ocr_api_key` 仍然留在
-  // `sync/pref_redaction_policy.dart` 的 `sensitiveKeys` 里 —— 老用户库里已经写
+  // 偏好键登记表里声明成凭据 —— 老用户库里已经写
   // 过的那个 key 必须继续被备份/Profile 快照/Profile 分享三条出境通道剔除。
   // 删代码不等于删数据，脱敏名单不能跟着删。
 
@@ -7926,7 +7948,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// TODO-1961：内置下载引擎的下载根（新任务落点）。空串 = 未设置 → 用默认根
   /// `<documents>/anime_downloads/content`（与本 key 出现之前逐字节一致）。
-  /// 设备本地路径，不进 Profile 快照（见 `ProfileKeys._excludedPrefKeys`）。
+  /// 设备本地路径，不进 Profile 快照（见 偏好键登记表 `kFushiPrefRegistry`）。
   /// 发现页「全部源」聚合排除的**内置**源 id（逗号分隔，默认空）。用户 BT 站
   /// 展开的发现源各自带 `enabled`，不进这里（旧版默认排除的内置成人站已不存在）。
   String get discoveryDisabledSources =>

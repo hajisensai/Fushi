@@ -1,4 +1,4 @@
-/// video 域控制通道的纯函数部分（解析 / 短 id 暂存 / JSON 形状），与路由分开以便单测。
+/// video 域控制通道的纯函数部分（解析 / 待确认项 id / JSON 形状），与路由分开以便单测。
 library;
 
 import 'dart:async';
@@ -162,32 +162,6 @@ VideoDownloadSubtitlePolicy parseCtlVideoSubtitlePolicy(String? raw) {
   throw CtlFailure.badRequest('未知字幕策略：$raw（none | bestEffort | required）');
 }
 
-/// 发现作品 / 资源候选按短 id（`<prefix>1`、`<prefix>2`…）暂存，后续命令取回原对象。
-///
-/// 发现条目与资源候选都没有跨进程稳定的短身份，而下载必须拿到搜索时的原对象，
-/// 所以由 app 进程持有，按插入顺序保留最近 [capacity] 条。
-class CtlVideoCandidateCache<T> {
-  CtlVideoCandidateCache(this.prefix, {this.capacity = 500});
-
-  final String prefix;
-  final int capacity;
-  final Map<String, T> _byId = <String, T>{};
-  int _next = 0;
-
-  String put(T value) {
-    final String id = '$prefix${++_next}';
-    _byId[id] = value;
-    while (_byId.length > capacity) {
-      _byId.remove(_byId.keys.first);
-    }
-    return id;
-  }
-
-  T? operator [](String id) => _byId[id.trim()];
-
-  int get length => _byId.length;
-}
-
 Map<String, Object?> ctlVideoLookupJson(
   VideoMetadataLookup lookup,
 ) => <String, Object?>{
@@ -258,18 +232,20 @@ Map<String, Object?> ctlVideoProgressJson(VideoSourceScrapeProgress progress) =>
 
 // ── 刮削待确认（app 内确认框与 CLI 共用同一个待决状态） ─────────────────────
 
-/// 待确认项的短 id（`sc1`、`sc2`…）：按对象身份分配、同一项多次读到同一个 id。
+/// 待确认项的 id：按对象身份分配、同一项多次读到同一个 id。
 ///
 /// CLI 作答时带回它，app 侧核对「答的还是不是这一项」——列出候选到作答之间，
 /// app 内可能已经有人答了、批次已推进到下一部作品；不带 id 核对，序号就会落到
-/// 下一部作品的候选上（写错身份）。
-final Expando<String> _confirmationIds = Expando<String>(
-  'ctlVideoConfirmation',
-);
-int _nextConfirmationId = 0;
+/// 下一部作品的候选上（写错身份）。待确认项只活在进程内，id 由登记表发（带进程
+/// 纪元）：app 重启后存档对话 / CLI 用户手里的旧 id 对不上任何待确认项，不会落到新
+/// 进程里另一部作品的候选上。同一时刻待确认的只有一项，留最近几项就够认「还是不是
+/// 这一项」。
+final ProcessLocalTable<VideoSourceScrapeConfirmation> _confirmations =
+    ProcessLocalTable<VideoSourceScrapeConfirmation>('sc', capacity: 16);
 
-String ctlVideoConfirmationId(VideoSourceScrapeConfirmation confirmation) =>
-    _confirmationIds[confirmation] ??= 'sc${++_nextConfirmationId}';
+ProcessLocalId ctlVideoConfirmationId(
+  VideoSourceScrapeConfirmation confirmation,
+) => _confirmations.idOf(confirmation);
 
 /// 待确认项的 wire 形状：候选带 1 起的序号（`video confirm <序号>` 用它）。
 Map<String, Object?> ctlVideoConfirmationJson(
@@ -277,7 +253,7 @@ Map<String, Object?> ctlVideoConfirmationJson(
 ) {
   final VideoSourceScrapeAiSuggestion? ai = confirmation.aiSuggestion;
   return <String, Object?>{
-    'id': ctlVideoConfirmationId(confirmation),
+    'id': ctlVideoConfirmationId(confirmation).value,
     'work': confirmation.localWorkTitle,
     'workId': ?confirmation.workStableKey,
     'sourceId': confirmation.sourceId,
@@ -373,7 +349,7 @@ Future<Map<String, Object?>> answerCtlVideoConfirmation(
     controller,
     expectedId,
   );
-  final String id = ctlVideoConfirmationId(confirmation);
+  final String id = ctlVideoConfirmationId(confirmation).value;
   switch (answer) {
     case CtlVideoSkipConfirmation():
       if (!controller.skipPendingConfirmation()) _alreadyAnswered(id);
@@ -425,7 +401,8 @@ VideoSourceScrapeConfirmation _requirePending(
   if (pending == null) {
     throw const CtlFailure.conflict('当前没有等待确认的刮削作品');
   }
-  if (expectedId != null && ctlVideoConfirmationId(pending) != expectedId) {
+  if (expectedId != null &&
+      !ctlVideoConfirmationId(pending).matches(expectedId)) {
     throw CtlFailure.conflict(
       '待确认项已变（现在是 ${ctlVideoConfirmationId(pending)}「'
       '${pending.localWorkTitle}」），先 video confirm 重新查看',

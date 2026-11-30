@@ -15,6 +15,9 @@
 > 手动改号用 `dart run tool/bug.dart renumber <old> <new>`
 > （文件名 + 正文 H2 + 代码/测试引用一把改 + 自校验；别手改——只改文件名不改正文 H2 会让 `bugs_per_file_guard_test` 变红）。
 > 改完某条 bug 文件后：`dart run tool/bug.dart reindex` 重建下面的索引表。
+> **自动进反馈**：develop 收到 push 时 `bug-feedback-sync.yml`（`tool/bug_feedback_sync.mjs`）把「① 未修复」的条目按 BUG 号
+> 幂等同步成应用内反馈里的一条（开发者处理台可见）；勾上 `[x] ①` 自动标已修复，文件删掉 / 改号 / 标 ❌ 未复现自动结案。
+> 不用再为仓库 BUG 手动 `fushi_cli feedback submit`（细节见 `docs/agent/build.md`「仓库 BUG 同步进反馈」）。
 >
 > 每条 bug 文件里：
 > - **是真 bug** → 记报告日期、根因 `file:line`，然后：
@@ -33,16 +36,145 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4731 条。点号进各自文件。
+> 共 4896 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5451](bugs/BUG-5451-srs-field-ai-no-language-for-new-text.md) | ✅ | ✅ | Card field AI: prompt never says which language new example text is written in |
-| [BUG-5450](bugs/BUG-5450-srs-field-ai-sample-loses-target-markup.md) | ✅ | ✅ | Card field AI: field contents lose the target-word bold, gain spaces at tags, and mix furigana readings into the text |
-> 共 4761 条。点号进各自文件。
-
-| BUG | 修复 | 测试 | 标题 |
-|---|:--:|:--:|---|
+| [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
+| [BUG-5628](bugs/BUG-5628-torrent-local-seeder-metadata-stall.md) | ✅ | ✅ | 本地 rig 拿不到元数据：做种端 UDP 被挪走后，重复 connect_peer 撤销 uTP→TCP 回退 |
+| [BUG-5627](bugs/BUG-5627-ios-umbrella-check-sigpipe-guard-gap.md) | ✅ | ✅ | iOS 伞形库检查 SIGPIPE 假红（BUG-2804 同一机制重演）：pipefail + `\| grep -q` 守卫只扫 workflow |
+| [BUG-5626](bugs/BUG-5626-torrent-upload-gate-swallowed-requests-stall.md) | ✅ | ✅ | 单种子停上传闸静默吞请求：截停期间被 unchoke 的连接，解除后下载卡满一分钟 |
+| [BUG-5622](bugs/BUG-5622-fsrs-cancel-test-races-fast-optimizer.md) | ✅ | ✅ | ffi_fsrs_engine_test 的跨 isolate 取消用例在快机器上红：优化在取消前就跑完 |
+| [BUG-5621](bugs/BUG-5621-suite-inline-media-probe-masks-async-io.md) | ✅ | ✅ | 套件级媒体路径探测默认把 host 的异步判存在换成同步 existsSync，网络盘零同步 IO 测试在 flutter test 下红 |
+| [BUG-5620](bugs/BUG-5620-atomic-write-lock-file-deleted-while-opening.md) | ✅ | ✅ | Windows 上原子写的锁文件正被别的进程删掉时，写入与读取以「拒绝访问」失败 |
+| [BUG-5618](bugs/BUG-5618-credential-shape-drops-content-keys.md) | ✅ | ✅ | 标识里带 secret / token / password 的书，听书进度与改名不进备份 |
+| [BUG-5616](bugs/BUG-5616-op-invoker-required-spread-param.md) | ✅ | ✅ | AI / ops-call 调 video.subtitle.glossary.set 必定 400（必填的 spread 参数永远判缺失） |
+| [BUG-5615](bugs/BUG-5615-drift-dev-version-pin-mismatch.md) | ✅ | ✅ | drift_dev 没和钉住的 drift 成对钉版，普通 codegen 生成的 database.g.dart 编不过 |
+| [BUG-5614](bugs/BUG-5614-sync-dimension-swallows-cancel-and-auth.md) | ✅ | ✅ | 同步编排各维度把取消与凭据失效吞成维度错误，整轮照常跑完 |
+| [BUG-5613](bugs/BUG-5613-storage-page-deletes-manual-covers.md) | ✅ | ✅ | storage-page-deletes-manual-covers |
+| [BUG-5612](bugs/BUG-5612-backup-merge-reader-positions-poison-stamp.md) | ✅ | ✅ | 备份合并的 LWW 没有毒戳防护：备份里的未来时间戳永久压住本机真实进度 |
+| [BUG-5611](bugs/BUG-5611-music-scrape-http-cache-bypassed.md) | ✅ | ✅ | music-scrape-http-cache-bypassed |
+| [BUG-5610](bugs/BUG-5610-audiobook-delay-write-not-atomic.md) | ✅ | ✅ | audiobook-delay-write-not-atomic |
+| [BUG-5609](bugs/BUG-5609-texthooker-fold-lines-profile-switch.md) | ✅ | ✅ | texthooker-fold-lines-profile-switch |
+| [BUG-5608](bugs/BUG-5608-library-missing-content-reimport-skipped.md) | ✅ | ✅ | 书文件丢了之后重新导入恢复不了：同名判重复只认原来源 |
+| [BUG-5607](bugs/BUG-5607-torrent-dht-test-default-timeout.md) | ✅ | ✅ | torrent-dht-test-default-timeout |
+| [BUG-5606](bugs/BUG-5606-host-isolate-offload.md) | ✅ | ✅ | 电脑当互联 host，iPhone 连过来同步时电脑界面一卡一卡 |
+| [BUG-5605](bugs/BUG-5605-video-network-mount-sync-stat-freeze.md) | ✅ | ✅ | video-network-mount-sync-stat-freeze |
+| [BUG-5603](bugs/BUG-5603-interconnect-client-sync-too-often.md) | ✅ | ✅ | 互联 client 同步过频：切模块 / 每分钟 / 退后台都对 host 跑一轮，电脑 host 持续卡 |
+| [BUG-5600](bugs/BUG-5600-jellyfin-show-in-library-hides-cloud-videos.md) | ✅ | ✅ | 开了 Jellyfin「显示在视频库」后云盘远端视频全部消失 |
+| [BUG-5599](bugs/BUG-5599-srs-donation-set-before-mounted.md) | 🚧 | 🚧 | srs-donation-set-before-mounted |
+| [BUG-5598](bugs/BUG-5598-apple-popup-native-material-default-tint.md) | 🚧 | 🚧 | apple-popup-native-material-default-tint |
+| [BUG-5597](bugs/BUG-5597-tts-srs-modules-in-max-import-cycle.md) | 🚧 | 🚧 | tts-srs-modules-in-max-import-cycle |
+| [BUG-5595](bugs/BUG-5595-startup-collection-items-full-scan.md) | ✅ | ✅ | 启动后切模块掉帧：合集成员表被反复整表读进 UI isolate |
+| [BUG-5594](bugs/BUG-5594-rwkv-int4-long-card-divergence.md) | ✅ | ✅ | RWKV 小模型 int4 卡片 / 笔记状态在超长复习历史上指数发散，之后该卡预测卡死 |
+| [BUG-5593](bugs/BUG-5593-tts-studio-voice-picker-no-add.md) | ✅ | ✅ | tts-studio-voice-picker-no-add |
+| [BUG-5592](bugs/BUG-5592-music-nav-peek-nsfw-cover-not-blurred.md) | ✅ | ✅ | 侧栏音乐速览卡不模糊 NSFW 专辑封面 |
+| [BUG-5591](bugs/BUG-5591-music-shuffle-always-first.md) | ✅ | ✅ | music-shuffle-always-first |
+| [BUG-5590](bugs/BUG-5590-srs-donation-status-device-local-mirror.md) | ✅ | ✅ | srs-donation-status-device-local-mirror |
+| [BUG-5589](bugs/BUG-5589-music-mv-auto-match-stalls.md) | ✅ | ✅ | 本地 MV 自动匹配停在几首整片音轨上，CD 曲目一首没对过 |
+| [BUG-5588](bugs/BUG-5588-notarize-poll-network-blip-drops-submission.md) | ✅ | ✅ | notarize-poll-network-blip-drops-submission |
+| [BUG-5587](bugs/BUG-5587-landscape-phone-detail-hero.md) | ✅ | ✅ | 横屏手机：详情页背景带占七成高度，标题与主按钮被挤出首屏 |
+| [BUG-5586](bugs/BUG-5586-landscape-phone-chrome.md) | ✅ | ✅ | 横屏手机：外壳按宽取档给了桌面页头 / 展开侧栏，快捷键页工具区挤没列表 |
+| [BUG-5585](bugs/BUG-5585-android-migrate-case-collision.md) | ✅ | ✅ | Android 书库移到外部：只差大小写的文件在目标上互相覆盖，校验照过、删源后永久丢失 |
+| [BUG-5584](bugs/BUG-5584-feedback-link-push-commits-truncated.md) | ✅ | ✅ | feedback-link-push-commits-truncated |
+| [BUG-5583](bugs/BUG-5583-idle-page-continuous-frames.md) | 🚧 | 🚧 | 页面静止时仍以接近屏幕刷新率持续出帧（视频库页 / 视频合集页） |
+| [BUG-5582](bugs/BUG-5582-route-transition-covered-page-full-replay.md) | ✅ | ✅ | 打开 / 返回二级页（视频合集等）转场掉帧：被盖住的那一页每帧整页重放绘制 |
+| [BUG-5581](bugs/BUG-5581-import-cycle-626-donation-subtitle-fill.md) | 🚧 | 🚧 | import-cycle-626-donation-subtitle-fill |
+| [BUG-5580](bugs/BUG-5580-manga-epub-raster-spine.md) | ✅ | ✅ | spine 直接引用位图的漫画 EPUB 打不开、导不进（no readable chapters） |
+| [BUG-5579](bugs/BUG-5579-debug-manifest-release-page-404.md) | ✅ | ✅ | 调试通道「打开发布页」落到 404：清单发布页按版本印记拼，包其实挂在滚动 release 上 |
+| [BUG-5578](bugs/BUG-5578-mdx-v1-key-info-terminator-drift.md) | ✅ | ✅ | MDict 1.2 版 .mdx 导入一律报 `record block info overflow` |
+| [BUG-5576](bugs/BUG-5576-flutter-logs-wipes-android-files-root.md) | ✅ | ✅ | flutter_logs 每 3 天冷启动整树删 Android 外部 files 根（外部书库、词典、有声书全没） |
+| [BUG-5572](bugs/BUG-5572-srs-kernel-bulk-reads-slow.md) | ✅ | ✅ | SRS 内核批量读慢：笔记 / 实体视图 / 卡历史每条约 3 ms |
+| [BUG-5571](bugs/BUG-5571-diag-log-trim-on-every-append-freezes-ui.md) | ✅ | ✅ | diag-log-trim-on-every-append-freezes-ui |
+| [BUG-5570](bugs/BUG-5570-library-partial-content-loss-undetected.md) | ✅ | ✅ | 书库内容部分丢失（哨兵还在）启动期毫无告警 |
+| [BUG-5569](bugs/BUG-5569-scan-skips-missing-managed-content.md) | ✅ | ✅ | 来源扫描遇到已入库的书不检查受管内容，丢失的解包书目录与有声书音频字幕永远不会从原件重建 |
+| [BUG-5568](bugs/BUG-5568-windows-hang-dump-dart-frames-unsymbolizable.md) | ✅ | ✅ | windows-hang-dump-dart-frames-unsymbolizable |
+| [BUG-5567](bugs/BUG-5567-overlay-pre-mine-sentence-edit.md) | ✅ | ✅ | overlay-pre-mine-sentence-edit |
+| [BUG-5566](bugs/BUG-5566-srs-donation-page-slow-load.md) | 🚧 | ✅ | srs-donation-page-slow-load |
+| [BUG-5565](bugs/BUG-5565-bluray-menu-click-after-title-return.md) | 🚧 | 🚧 | 远端蓝光原盘：播完 NCOP 回到「映像特典」子菜单后点 NCED 没反应（Android） |
+| [BUG-5564](bugs/BUG-5564-video-extras-ova-sibling-ambiguous.md) | ✅ | ✅ | 发布目录里正片旁并排 OVA 时，SPs 特典（NCOP / NCED / Menu）一个都不挂到正片作品下 |
+| [BUG-5563](bugs/BUG-5563-website-linux-download-missing.md) | ✅ | ✅ | 官网下载页没有 Linux，文档仍写「Linux 只能从源码构建」 |
+| [BUG-5562](bugs/BUG-5562-dict-missing-files-no-host-restore.md) | ✅ | ✅ | 词典文件丢了之后从互联 host 拉不回来：同步与「下载到本机」只看元数据判「已装」，还会把空目录打成包推出去 |
+| [BUG-5561](bugs/BUG-5561-srs-review-dismiss-dict-shortcut.md) | ✅ | ✅ | 复习时「关闭词典」快捷键无效：复习页查词弹窗只认写死的 Esc，「返回上一级」开着弹窗直接退出复习 |
+| [BUG-5560](bugs/BUG-5560-dev-console-image-viewer-no-close.md) | ✅ | ✅ | 反馈处理台看截图没有关闭键、列表只有「下一页」 |
+| [BUG-5559](bugs/BUG-5559-macos-pair-link-not-routed.md) | ✅ | ✅ | macOS 原生侧没放行 fushi://pair，配对链接到不了 Dart |
+| [BUG-5558](bugs/BUG-5558-srs4-migration-stats-owner-diagnostics.md) | ✅ | ✅ | 复习库升级对拍不过（统计归属两侧不同）：报告缺定位根因的诊断，出错时连报告都没有 |
+| [BUG-5557](bugs/BUG-5557-srs-donation-preview-ui-isolate-anr.md) | ✅ | ✅ | 安卓牌组页 ANR：复习历史捐赠页的预览在 UI isolate 上整库读笔记修改记录 / 血统 / 日志 |
+| [BUG-5556](bugs/BUG-5556-desktop-gamepad-global-commands.md) | ✅ | ✅ | 桌面手柄绑定的全屏 / AI 助手等 global 动作按了没反应 |
+| [BUG-5555](bugs/BUG-5555-webtoon-trackpad-native-wheel-animation.md) | ✅ | ✅ | Windows 触控板滑条漫不跟手（慢、滑不动、偶尔反向），鼠标滚轮正常 |
+| [BUG-5554](bugs/BUG-5554-ocr-frame-pick-main-window-stays-front.md) | ✅ | ✅ | ocr-frame-pick-main-window-stays-front |
+| [BUG-5553](bugs/BUG-5553-review-finished-wake.md) | ✅ | ✅ | 复习做完后几十秒到期的卡不自己出来：完成页只在库变化时重查 |
+| [BUG-5552](bugs/BUG-5552-sync-peer-unreachable-mid-run-raw-errors.md) | ✅ | ✅ | sync-peer-unreachable-mid-run-raw-errors |
+| [BUG-5551](bugs/BUG-5551-srs-import-media-pseudo-conflict.md) | ✅ | ✅ | srs-import-media-pseudo-conflict |
+| [BUG-5550](bugs/BUG-5550-gal-tts-loopback-slice-not-voice-evidence.md) | ✅ | ✅ | galgame 自动朗读「仅无原声的句子」在系统 loopback 会话里一句都不读 |
+| [BUG-5549](bugs/BUG-5549-leaderboard-deeplink.md) | ✅ | ✅ | leaderboard-deeplink |
+| [BUG-5548](bugs/BUG-5548-apple-sidebar-scope-rebuilds-hidden-library-pages.md) | ✅ | ✅ | Apple 宽窗侧栏外壳切 tab 后紧跟一帧：所有访问过的保活库页（含藏起的）整页重建 |
+| [BUG-5547](bugs/BUG-5547-srs-rules7-full-rebuild-killed-loop.md) | ✅ | ✅ | 升级到缓存口径 7 后复习一直在加载：开库整层重建几分钟、切后台被杀就回滚重来 |
+| [BUG-5546](bugs/BUG-5546-curator-auto-retries-ai-failures.md) | ✅ | ✅ | AI 库管家默认开、书架每次重载就跑一趟，额度用完还逐个单元问 AI、下一趟再问一遍 |
+| [BUG-5545](bugs/BUG-5545-curator-orphan-video-works.md) | ✅ | ✅ | 库管家每趟报 `libraryCurate.works.relations` 外键失败：视频作品 / 刮削快照的 owner 视频已不在库里 |
+| [BUG-5544](bugs/BUG-5544-masthead-tabs-hittest.md) | ✅ | ✅ | 页头大字收缩后嵌套标签行 / 工具行点不动 |
+| [BUG-5543](bugs/BUG-5543-web-video-subtitles.md) | ✅ | ✅ | web-video-subtitles |
+| [BUG-5542](bugs/BUG-5542-popup-srs-mining-read-only.md) | ✅ | ✅ | Android 应用外查词卡（:popup）制卡到 Fushi 复习报 SrsCoreReadOnlyException |
+| [BUG-5541](bugs/BUG-5541-popup-favorite-unwired.md) | ✅ | ✅ | Android 应用外查词卡（:popup）点 ☆ 收藏没反应 |
+| [BUG-5540](bugs/BUG-5540-music-tags-ext-hint.md) | ✅ | ✅ | music-tags-ext-hint |
+| [BUG-5539](bugs/BUG-5539-v182-collection-side-orphans-not-purged.md) | 🚧 | 🚧 | v182-collection-side-orphans-not-purged |
+| [BUG-5538](bugs/BUG-5538-curator-ai-blocked-no-auto-recovery.md) | 🚧 | 🚧 | curator-ai-blocked-no-auto-recovery |
+| [BUG-5537](bugs/BUG-5537-i18n-merge-driver-corrupts-flutter-sdk.md) | ✅ | ✅ | i18n-merge-driver-corrupts-flutter-sdk |
+| [BUG-5536](bugs/BUG-5536-storage-scan-ui-freeze.md) | ✅ | ✅ | 打开 设置 › 存储 扫描期间整窗冻结（有声书逐文件音频路径在 UI isolate 上 O(n²) 去嵌套） |
+| [BUG-5535](bugs/BUG-5535-masthead-icons-title-misaligned.md) | ✅ | ✅ | 页头大字顶栏的返回键、动作图标和页名上下没对齐（二级页收缩后返回键高出一截，库页动作组和页名错开） |
+| [BUG-5534](bugs/BUG-5534-feedback-video-diag-missing.md) | ✅ | ✅ | 反馈附带的日志里没有视频性能诊断（上屏 / 丢帧 / 帧耗时） |
+| [BUG-5533](bugs/BUG-5533-subtitle-fill-incomplete-download-stalls.md) | 🚧 | 🚧 | 整库补字幕遇到没下完的视频，每集卡到 5 分钟停滞超时才失败 |
+| [BUG-5532](bugs/BUG-5532-danmaku-clock-resnap-stutter.md) | ✅ | ✅ | danmaku-clock-resnap-stutter |
+| [BUG-5531](bugs/BUG-5531-srs-export-filtered-review-ease-zero.md) | ✅ | ✅ | srs-export-filtered-review-ease-zero |
+| [BUG-5530](bugs/BUG-5530-video-move-rebind-keeps-old-source.md) | ✅ | ✅ | 扫描搬家改指不改归属源、不迁路径关联列 |
+| [BUG-5529](bugs/BUG-5529-windows-update-launcher-locks-bundled-crt.md) | ✅ | ✅ | Windows 应用内更新卡在「Update did not finish」：msvcp140.dll 被 update launcher 占着换不掉 |
+| [BUG-5528](bugs/BUG-5528-bd-subtitle-version-merge.md) | 🚧 | 🚧 | 原盘下载字幕版本对不上时只能整份换 ASR 稿：缺 TV 版 / BD 版逐句合并 |
+| [BUG-5527](bugs/BUG-5527-work-network-duplicate-nodes-floating-labels.md) | ✅ | ✅ | 关系网：单视频合集与其唯一那集画成两个重复节点、建议边标签飘离连线、标题截断分不清前後編 |
+| [BUG-5526](bugs/BUG-5526-srs-link-retired-root-writer.md) | ✅ | ✅ | 平板复习同步永远不采用电脑的集合：集合目录里退役旧根的写入者被当成成员，关联判成「已关联」 |
+| [BUG-5525](bugs/BUG-5525-rwkv-cold-start-full-replay.md) | ✅ | ✅ | RWKV 冷启动逐卡重放全部历史，复习页首开等十几二十秒 |
+| [BUG-5524](bugs/BUG-5524-home-apple-collapsed-title-covered.md) | ✅ | ✅ | home-apple-collapsed-title-covered |
+| [BUG-5523](bugs/BUG-5523-srs-apple-status-bar-seam.md) | ✅ | ✅ | srs-apple-status-bar-seam |
+| [BUG-5522](bugs/BUG-5522-mdx-dict-script-click-looks-up.md) | ✅ | ✅ | MDX 词典自带的词性切换 / 页内跳转点了只会查词 |
+| [BUG-5521](bugs/BUG-5521-windows-maximized-startup-teal-flash.md) | ✅ | ✅ | Windows：上次最大化关掉，下次启动先显示几秒青绿色空窗 |
+| [BUG-5520](bugs/BUG-5520-sftp-dead-transport-hang.md) | ✅ | ✅ | SSH 传输断开后 SFTP 请求永远挂起：同步卡死、「本地 vs 远端」对比弹窗一直转圈 |
+| [BUG-5519](bugs/BUG-5519-pair-schemeless-https-timeout.md) | ✅ | ✅ | 互联手动添加不带 scheme 的地址配对 TLS host 报「对端没在时限内应答」 |
+| [BUG-5518](bugs/BUG-5518-ai-review-removal-blocks-readd.md) | ✅ | ✅ | AI 管库拆散 / 挪走的集，用户再「加入媒体库」也归不回合集 |
+| [BUG-5517](bugs/BUG-5517-srs-field-ai-no-language-for-new-text.md) | ✅ | ✅ | Card field AI: prompt never says which language new example text is written in |
+| [BUG-5516](bugs/BUG-5516-srs-field-ai-sample-loses-target-markup.md) | ✅ | ✅ | Card field AI: field contents lose the target-word bold, gain spaces at tags, and mix furigana readings into the text |
+| [BUG-5515](bugs/BUG-5515-windows-installer-tmp-unsigned-smart-app-control.md) | ✅ | ✅ | Windows 安装器在开着「智能应用控制」的机器上报 4551 拒绝启动（Inno 解出的 .tmp 安装程序没签名） |
+| [BUG-5514](bugs/BUG-5514-book-fan-covers-clipped-in-tall-block.md) | ✅ | ✅ | book-fan-covers-clipped-in-tall-block |
+| [BUG-5513](bugs/BUG-5513-media-link-removal-no-undo.md) | ✅ | ✅ | media-link-removal-no-undo |
+| [BUG-5512](bugs/BUG-5512-remote-collection-members-lack-info.md) | ✅ | ✅ | remote-collection-members-lack-info |
+| [BUG-5511](bugs/BUG-5511-hero-backdrop-band-collapses-on-rotate.md) | ✅ | ✅ | hero-backdrop-band-collapses-on-rotate |
+| [BUG-5510](bugs/BUG-5510-sync-sweep-audiobook-pull-untracked.md) | ✅ | ✅ | 同步 sweep 补拉有声书不进下载任务表、不与手动任务互斥 |
+| [BUG-5509](bugs/BUG-5509-interconnect-remote-sidecar-audio-missing.md) | ✅ | ✅ | 互联远端播放 host 的本地视频拿不到外挂音轨 |
+| [BUG-5508](bugs/BUG-5508-android-ort-java-heap-oom.md) | ✅ | ✅ | Android 跑 OCR / ASR 时 Java 堆 OOM 连环闪退 |
+| [BUG-5507](bugs/BUG-5507-anime-subtitle-cross-site-403.md) | ✅ | ✅ | anime-subtitle-cross-site-403 |
+| [BUG-5506](bugs/BUG-5506-video-autopause-skip-pulled-back.md) | ✅ | ✅ | video-autopause-skip-pulled-back |
+| [BUG-5505](bugs/BUG-5505-android-preview-audio-steals-focus.md) | ✅ | ✅ | android-preview-audio-steals-focus |
+| [BUG-5504](bugs/BUG-5504-music-player-embedded-cover.md) | ✅ | ✅ | music-player-embedded-cover |
+| [BUG-5503](bugs/BUG-5503-mine-overwrite-toast-empty-deck-name.md) | ✅ | ✅ | 覆盖已有卡片后提示「卡片已覆盖到『』」，牌组名为空 |
+| [BUG-5502](bugs/BUG-5502-srs-conflict-badge-misses-duplicate-groups.md) | ✅ | ✅ | 复习页「同步冲突」角标不数可能重复的笔记组，只有重复组时角标为 0、进去却有冲突 |
+| [BUG-5501](bugs/BUG-5501-web-video-no-resume-position.md) | ✅ | ✅ | PC 上 YouTube 不登录就记不住观看进度（网页档只写进度不读） |
+| [BUG-5500](bugs/BUG-5500-web-video-youtube-chat-replay-missing.md) | ✅ | ✅ | PC 上 YouTube 直播回放不出「聊天回放」按钮（网页档从不探测） |
+| [BUG-5499](bugs/BUG-5499-exit-verdict-ignores-pid-time.md) | ✅ | ✅ | 退出判定不看 pid / 时间，存活进程的厂商告警转储压过真死因 |
+| [BUG-5498](bugs/BUG-5498-crash-summary-platform-evidence-truncated.md) | ✅ | ✅ | 崩溃报告正文里会话标记的内存采样挤掉平台证据 |
+| [BUG-5497](bugs/BUG-5497-mac-ips-exception-reason-dropped.md) | ✅ | ✅ | macOS .ips 摘要丢掉 ObjC 异常原因与抛出处的栈 |
+| [BUG-5496](bugs/BUG-5496-gal-thread-memory-restore-no-retry-after-select-failure.md) | ✅ | ✅ | Galgame 记忆的文本线程一次选择失败后本会话不再恢复 |
+| [BUG-5495](bugs/BUG-5495-manga-window-ready-waits-page-images.md) | ✅ | ✅ | 漫画窗口文档就绪要等首屏页图取完，Android 上翻页被导航锁挡住 |
+| [BUG-5494](bugs/BUG-5494-android-screen-ocr-dart-engine-no-block.md) | ✅ | ✅ | Android 应用外截屏识字走本机模型 / Google Lens 时查词不跨 OCR 折行 |
+| [BUG-5493](bugs/BUG-5493-devconsole-sample-file-404.md) | ✅ | ✅ | 网页处理台样本文件下载 404 |
+| [BUG-5492](bugs/BUG-5492-android-external-library-wiped.md) | ✅ | ✅ | Android 外部书库被整树删掉，书与词典全没了 |
+| [BUG-5491](bugs/BUG-5491-rwkv-armv7-portable-fma-slow.md) | 🚧 | 🚧 | armeabi-v7a 与无 FMA 的老 x86 上 RWKV 回放走软件 FMA，比向量路径慢约 4–5 倍 |
+| [BUG-5490](bugs/BUG-5490-data-location-diag-not-retained.md) | ✅ | ✅ | 数据位置诊断只在内存且被普通诊断挤掉 |
+| [BUG-5489](bugs/BUG-5489-dict-files-missing-silent.md) | ✅ | ✅ | 词典文件缺失时界面静默只显示无释义 |
+| [BUG-5488](bugs/BUG-5488-rwkv-cross-platform-nondeterminism.md) | ✅ | ✅ | RWKV 同一复习日志在电脑与手机上回放出的 R 不同，到期数差一张（73 vs 72） |
+| [BUG-5487](bugs/BUG-5487-music-plugin-switch-cover-pixi-slow.md) | ✅ | ✅ | music-plugin-switch-cover-pixi-slow |
+| [BUG-5486](bugs/BUG-5486-engine-long-word-exceeds-scan-length.md) | 🚧 | 🚧 | 超过扫描长度的英文单词查不到（characteristically 等） |
+| [BUG-5485](bugs/BUG-5485-ext-scan-window-truncates-long-words.md) | ✅ | ✅ | 浏览器扩展取词上限 12 截断长英文词，procrastination 不出弹窗 |
+| [BUG-5484](bugs/BUG-5484-surface-pro-34-first-frame-never.md) | 🚧 | 🚧 | Surface Pro 7+（Intel Iris Xe）上 3.4 启动卡在首帧之前：Dart 等一个永不完成的 Future（根因待新取证） |
+| [BUG-5483](bugs/BUG-5483-windows-startup-hidden-zombie.md) | ✅ | ✅ | Windows 升级 3.4 后进程常驻后台、主窗永远不显示，再点图标无反应 |
+| [BUG-5482](bugs/BUG-5482-srs-rwkv-startup-due-fallback.md) | ✅ | ✅ | srs-rwkv-startup-due-fallback |
 | [BUG-5481](bugs/BUG-5481-subdeck-steps-not-inherited.md) | ✅ | ✅ | Anki 导入的子牌组带着旧步长，父牌组改 RWKV 后按 Again 仍进重学 |
 | [BUG-5480](bugs/BUG-5480-organizer-contradicts-server-series.md) | ✅ | ✅ | AI 整理把媒体服务器同一部剧的集从自己的合集移空、又塞进另一部剧的合集 |
 | [BUG-5479](bugs/BUG-5479-video-header-double-refresh.md) | ✅ | ✅ | 视频库页头点「刷新」后并排出现两颗刷新钮 |
@@ -129,11 +261,6 @@
 | [BUG-5376](bugs/BUG-5376-android-shared-prefs-multiprocess-clobber.md) | 🚧 | 🚧 | Android 多进程下 SharedPreferences 会被别的进程的旧副本整份覆盖 |
 | [BUG-5375](bugs/BUG-5375-android-library-anchor-clobbered-links-lost.md) | ✅ | ✅ | Android 更新后书库全部失去链接（书库位置锚点被别的进程冲掉 + 沙箱重基不经磁盘核实） |
 | [BUG-5374](bugs/BUG-5374-windows-dart-silent-black-window.md) | 🚧 | ✅ | Windows 缩窗后主窗口黑屏冻结，平台线程空闲而 Dart 不回应，旧看门狗量不到 |
-> 共 4676 条。点号进各自文件。
-
-| BUG | 修复 | 测试 | 标题 |
-|---|:--:|:--:|---|
-| [BUG-5380](bugs/BUG-5380-srs-browse-inspector-field-ai-missing.md) | ✅ | ✅ | 浏览页检查器的字段编辑器没有字段 AI 键 |
 | [BUG-5373](bugs/BUG-5373-tracking-series-merge-declined-pref-not-device-local.md) | ✅ | ✅ | 系列「不合并」偏好存本机合集 id 却随备份 / 设置同步出境 |
 | [BUG-5372](bugs/BUG-5372-tracking-series-attention-n-plus-one.md) | ✅ | ✅ | 追踪页加载时系列合并候选 / 系列待处理卷逐条查库（N+1） |
 | [BUG-5371](bugs/BUG-5371-anidb-tag-tree-backtick.md) | ✅ | ✅ | anidb-tag-tree-backtick |

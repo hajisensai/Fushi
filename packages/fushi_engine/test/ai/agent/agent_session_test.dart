@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show AgentAskState;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:test/test.dart';
 
 /// 回放固定回合的 stub 模型；记下每次收到的消息与工具。
@@ -649,7 +651,9 @@ void main() {
       (AgentEntry e) => e.kind == AgentEntryKind.toolCall,
     );
     expect((call.taskId, call.taskState), ('j1', 'running'));
-    expect(session.runningTaskIds, <String>['j1']);
+    expect(session.runningTasks, <({String opId, String taskId})>[
+      (opId: 'video.discovery.acquire', taskId: 'j1'),
+    ]);
 
     await session.continueAfterTask(
       'j1',
@@ -659,7 +663,7 @@ void main() {
       summary: 'ep3.mkv',
     );
     expect(call.taskState, 'done');
-    expect(session.runningTaskIds, isEmpty);
+    expect(session.runningTasks, isEmpty);
     final AgentEntry notice = session.entries.firstWhere(
       (AgentEntry e) => e.errorCode == AgentStopCode.taskFinished,
     );
@@ -808,4 +812,657 @@ void main() {
     expect(llm.requests, hasLength(2));
     expect(llm.requests.last.last.content, contains('"succeeded":false'));
   });
+
+  test('任务的身份是（操作, 任务 id）：两个操作的同名任务各算一条，结束只收自己那条', () async {
+    final _StubLlm llm = _StubLlm(<AiChatTurn>[
+      _call('video.discovery.acquire', <String, Object?>{'id': 'vr1'}),
+      _reply('已开始下载。'),
+      _reply('校验那条结束了。'),
+    ]);
+    final AgentSession live = _session(llm, _Toolbox(), _Host());
+    await live.send('下第三集');
+    // 存档里再加一条：另一个操作起的任务，任务 id 相同（同一本书的标注与生成）。
+    final Map<String, Object?> json =
+        jsonDecode(jsonEncode(live.toJson())) as Map<String, Object?>;
+    (json['entries']! as List<Object?>).add(<String, Object?>{
+      'id': 's1-other',
+      'kind': 'toolCall',
+      'createdAt': 1,
+      'toolName': 'video.verify',
+      'status': 'done',
+      'taskId': 'j1',
+      'taskState': 'running',
+    });
+    final AgentSession session = AgentSession.fromJson(
+      json,
+      llm: llm,
+      toolbox: _Toolbox(),
+      host: _Host(),
+    );
+    expect(session.runningTasks, <({String opId, String taskId})>[
+      (opId: 'video.discovery.acquire', taskId: 'j1'),
+      (opId: 'video.verify', taskId: 'j1'),
+    ]);
+
+    await session.continueAfterTask(
+      'j1',
+      opId: 'video.verify',
+      succeeded: false,
+    );
+    expect(session.runningTasks, <({String opId, String taskId})>[
+      (opId: 'video.discovery.acquire', taskId: 'j1'),
+    ], reason: '同名的另一条还在跑');
+    expect(
+      <String?>[
+        for (final AgentEntry e in session.entries)
+          if (e.taskId != null) '${e.toolName} ${e.taskState}',
+      ],
+      <String>['video.discovery.acquire running', 'video.verify failed'],
+    );
+  });
+
+  test('自动续轮正在跑时说的话排在它后面（不拒绝、不丢）；自己的上一句没跑完照旧拒绝', () async {
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = AgentSession(
+      id: 's1',
+      llm: llm,
+      toolbox: _Toolbox(),
+      host: _Host(),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(1000),
+    );
+    // 第 1 次请求 = 第一个任务的续轮，第 2 次 = 续轮期间又结束的任务，第 3 次 =
+    // 排队的那句话。
+    llm.gates[1] = Completer<void>();
+    llm.gates[2] = Completer<void>();
+    llm.gates[3] = Completer<void>();
+    final Future<void> taskTurn = session.continueAfterTask(
+      'j1',
+      opId: 'x.y',
+      succeeded: true,
+    );
+    expect((session.running, session.sending), (true, false));
+
+    final Future<void> queued = session.send('顺便补字幕');
+    expect(session.sending, isTrue);
+    // 已有一句在排队：再来一句是「上一句还没结束」，不接。
+    expect(await session.send('第二句'), AgentSendOutcome.busy);
+    // 续轮期间又有任务结束：它先续，排队的话仍在最后。
+    final Future<void> second = session.continueAfterTask(
+      'j2',
+      opId: 'x.y',
+      succeeded: true,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(llm.seen, hasLength(1));
+    expect(
+      session.entries.where((AgentEntry e) => e.kind == AgentEntryKind.user),
+      isEmpty,
+      reason: '排队的话还没进对话',
+    );
+
+    llm.gates[1]!.complete();
+    await _settle(() => llm.seen.length == 2);
+    expect(llm.seen[1].last.content, contains('j2'));
+    expect((session.running, session.sending), (true, true));
+    llm.gates[2]!.complete();
+    await _settle(() => llm.seen.length == 3);
+    expect(llm.seen[2].last.content, contains('顺便补字幕'));
+    expect(await session.send('第三句'), AgentSendOutcome.busy);
+    llm.gates[3]!.complete();
+    await Future.wait(<Future<void>>[taskTurn, second, queued]);
+    expect((session.running, session.sending), (false, false));
+    expect(llm.seen, hasLength(3));
+    expect(
+      <String>[
+        for (final AgentEntry e in session.entries)
+          if (e.kind == AgentEntryKind.user ||
+              e.kind == AgentEntryKind.assistant)
+            '${e.kind.name}:${e.text}',
+      ],
+      <String>['assistant:g1', 'assistant:g2', 'user:顺便补字幕', 'assistant:g3'],
+    );
+  });
+
+  List<String> userTexts(AgentSession session) => <String>[
+    for (final AgentEntry e in session.entries)
+      if (e.kind == AgentEntryKind.user) e.text,
+  ];
+
+  test('排队的话在会话关掉后不起轮：不发模型请求、不进对话；关掉之后说话 / 晚到的任务结果同样不起轮', () async {
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = _gatedSession(llm);
+    llm.gates[1] = Completer<void>();
+    final Future<void> taskTurn = session.continueAfterTask(
+      'j1',
+      opId: 'x.y',
+      succeeded: true,
+    );
+    final Future<AgentSendOutcome> queued = session.send('顺便补字幕');
+    expect(session.sending, isTrue);
+
+    session.dispose();
+    // 不等在途那一轮：这句话当场以「已关掉」结束。
+    expect(await queued, AgentSendOutcome.disposed);
+    expect(session.sending, isFalse);
+    llm.gates[1]!.complete();
+    await taskTurn;
+    await _quiet();
+    expect(llm.seen, hasLength(1), reason: '续轮结束后排队的话不得自己起一轮');
+    expect(userTexts(session), isEmpty);
+    expect(session.running, isFalse);
+
+    expect(await session.send('再说一句'), AgentSendOutcome.disposed);
+    await session.continueAfterTask('j2', opId: 'x.y', succeeded: true);
+    await _quiet();
+    expect(llm.seen, hasLength(1));
+    expect(userTexts(session), isEmpty);
+    // 晚到的任务结果没丢：随存档留着，下次续接后交给模型。
+    expect(jsonEncode(session.toJson()['pendingTaskEvents']), contains('j2'));
+  });
+
+  test('排队期间按停止：排队的话作废（回 cancelled），被停的那一轮之后不再自动续；'
+      '留下的任务结果随下一句话交出去', () async {
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = _gatedSession(llm);
+    llm.gates[1] = Completer<void>();
+    final Future<void> taskTurn = session.continueAfterTask(
+      'j1',
+      opId: 'x.y',
+      succeeded: true,
+    );
+    final Future<AgentSendOutcome> queued = session.send('顺便补字幕');
+    // 续轮期间又结束一个任务：正常情况下续轮结束后会为它再续一轮。
+    final Future<void> second = session.continueAfterTask(
+      'j2',
+      opId: 'x.y',
+      succeeded: true,
+    );
+
+    session.cancel();
+    expect(await queued, AgentSendOutcome.cancelled);
+    expect((session.running, session.sending), (true, false));
+    llm.gates[1]!.complete();
+    await Future.wait(<Future<void>>[taskTurn, second]);
+    await _quiet();
+    expect(llm.seen, hasLength(1), reason: '停止之后不发排队的话，也不为 j2 再续一轮');
+    expect(userTexts(session), isEmpty);
+    expect(session.running, isFalse);
+    expect(
+      session.entries.where(
+        (AgentEntry e) => e.errorCode == AgentStopCode.cancelled,
+      ),
+      hasLength(1),
+    );
+
+    // 停止只管到这里：用户再说话照常跑，j2 的结果随这句交给模型。
+    expect(await session.send('现在继续'), AgentSendOutcome.delivered);
+    expect(llm.seen, hasLength(2));
+    expect(llm.seen[1].last.content, allOf(contains('j2'), contains('现在继续')));
+    expect(userTexts(session), <String>['现在继续']);
+  });
+
+  test('被停掉的一轮留下的任务结果：下一次任务通知到来时按先后一并交出去', () async {
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = _gatedSession(llm);
+    llm.gates[1] = Completer<void>();
+    final Future<AgentSendOutcome> turn = session.send('开始');
+    await session.continueAfterTask('j1', opId: 'x.y', succeeded: true);
+    session.cancel();
+    llm.gates[1]!.complete();
+    expect(await turn, AgentSendOutcome.delivered);
+    await _quiet();
+    expect(llm.seen, hasLength(1));
+
+    await session.continueAfterTask('j2', opId: 'x.y', succeeded: false);
+    expect(llm.seen, hasLength(2));
+    final String update = llm.seen[1].last.content;
+    expect(update.indexOf('j1'), greaterThanOrEqualTo(0));
+    expect(update.indexOf('j2'), greaterThan(update.indexOf('j1')));
+  });
+
+  test('send 抛错时话进没进对话看错的类型：起了这一轮之后的错包成 '
+      'AgentSendFailedAfterEntry，之前的原样抛', () async {
+    final StateError boom = StateError('tool runtime');
+    final AgentSession session = AgentSession(
+      id: 's1',
+      llm: _CrashingLlm(boom),
+      toolbox: _Toolbox(),
+      host: _Host(),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(1000),
+    );
+    // 准备抛的：没进对话，原样抛。
+    final StateError prep = StateError('mcp');
+    await expectLater(
+      session.send('hi', prepare: () async => throw prep),
+      throwsA(same(prep)),
+    );
+    expect(session.entries, isEmpty);
+
+    // 这一轮里抛的：用户条目已经在对话里。
+    await expectLater(
+      session.send('把字幕调大'),
+      throwsA(
+        isA<AgentSendFailedAfterEntry>().having(
+          (AgentSendFailedAfterEntry e) => e.error,
+          'error',
+          same(boom),
+        ),
+      ),
+    );
+    expect(session.entries.single.text, '把字幕调大');
+    expect((session.running, session.sending), (false, false));
+
+    // 紧跟的续轮里抛的（这一轮期间任务结束，结果排着）：同样是进了对话之后。
+    final _GatedLlm gated = _GatedLlm();
+    gated.gates[1] = Completer<void>();
+    final AgentSession chained = _gatedSession(gated);
+    final Future<AgentSendOutcome> sent = chained.send('开始');
+    await _settle(() => gated.seen.length == 1);
+    await chained.continueAfterTask('j1', opId: 'jobs.start', succeeded: true);
+    // 续轮的模型请求（第 2 次）抛错；闸在被等之前就带着错，先标成已处理。
+    final StateError later = StateError('follow-up turn');
+    final Completer<void> crash = Completer<void>();
+    crash.future.ignore();
+    crash.completeError(later);
+    gated.gates[2] = crash;
+    gated.gates[1]!.complete();
+    await expectLater(
+      sent,
+      throwsA(
+        isA<AgentSendFailedAfterEntry>().having(
+          (AgentSendFailedAfterEntry e) => e.error,
+          'error',
+          same(later),
+        ),
+      ),
+    );
+    expect(
+      chained.entries.where((AgentEntry e) => e.kind == AgentEntryKind.user),
+      hasLength(1),
+    );
+    expect((chained.running, chained.sending), (false, false));
+  });
+
+  group('提问下场表（askId）', () {
+    List<String> wire(AgentSession s) => <String>[
+      for (final Map<String, Object?> row in s.asks.toWire())
+        '${row['id']}=${row['state']}',
+    ];
+
+    test('进了对话：queued → running → delivered，每一步都通知', () async {
+      final _GatedLlm llm = _GatedLlm();
+      final AgentSession session = _gatedSession(llm);
+      final Completer<void> ready = Completer<void>();
+      llm.gates[1] = Completer<void>();
+      final List<String> seen = <String>[];
+      session.changes.listen((_) {
+        final String now = wire(session).join();
+        if (seen.isEmpty || seen.last != now) seen.add(now);
+      });
+      final Future<AgentSendOutcome> sent = session.send(
+        'hi',
+        askId: 'a1',
+        prepare: () => ready.future,
+      );
+      expect(session.asks.stateOf('a1'), AgentAskState.queued);
+      ready.complete();
+      await _settle(() => llm.seen.length == 1);
+      expect(session.asks.stateOf('a1'), AgentAskState.running);
+      llm.gates[1]!.complete();
+      expect(await sent, AgentSendOutcome.delivered);
+      expect(session.asks.stateOf('a1'), AgentAskState.delivered);
+      await _quiet();
+      expect(seen, <String>['a1=queued', 'a1=running', 'a1=delivered']);
+      // 收轮的那次通知出去时已经是 delivered：没有「没在跑、却还标着在跑」的一版。
+      expect(session.running, isFalse);
+    });
+
+    test('排队时被停止 → cancelled；会话关掉 → disposed；作废当场通知', () async {
+      for (final (void Function(AgentSession) end, AgentAskState state)
+          in <(void Function(AgentSession), AgentAskState)>[
+            ((AgentSession s) => s.cancel(), AgentAskState.cancelled),
+            ((AgentSession s) => s.dispose(), AgentAskState.disposed),
+          ]) {
+        final AgentSession session = _gatedSession(_GatedLlm());
+        final Completer<void> ready = Completer<void>();
+        int changes = 0;
+        session.changes.listen((_) => changes++);
+        final Future<AgentSendOutcome> sent = session.send(
+          'hi',
+          askId: 'a1',
+          prepare: () => ready.future,
+        );
+        await _quiet();
+        final int before = changes;
+        end(session);
+        expect(session.asks.stateOf('a1'), state);
+        expect((await sent).askState, state);
+        await _quiet();
+        expect(changes, greaterThan(before), reason: '$state 要推给读回包的一方');
+        expect(state.entered, isFalse);
+        ready.complete();
+      }
+    });
+
+    test('已经关掉的会话：直接 disposed', () async {
+      final AgentSession session = _gatedSession(_GatedLlm())..dispose();
+      expect(await session.send('hi', askId: 'a1'), AgentSendOutcome.disposed);
+      expect(session.asks.stateOf('a1'), AgentAskState.disposed);
+    });
+
+    test('上一句没下场时再说一句：不接，回 busy 并记下，不动在途那句', () async {
+      final _GatedLlm llm = _GatedLlm();
+      final AgentSession session = _gatedSession(llm);
+      llm.gates[1] = Completer<void>();
+      final Future<AgentSendOutcome> first = session.send('一', askId: 'a1');
+      await _settle(() => llm.seen.length == 1);
+      expect(await session.send('二', askId: 'a2'), AgentSendOutcome.busy);
+      expect(wire(session), <String>['a1=running', 'a2=busy']);
+      // 不带 id 的同样不接，只是不记账。
+      expect(await session.send('三'), AgentSendOutcome.busy);
+      llm.gates[1]!.complete();
+      expect(await first, AgentSendOutcome.delivered);
+      expect(wire(session), <String>['a1=delivered', 'a2=busy']);
+      expect(
+        session.entries
+            .where((AgentEntry e) => e.kind == AgentEntryKind.user)
+            .map((AgentEntry e) => e.text),
+        <String>['一'],
+      );
+    });
+
+    test('准备出错 → failed（没进对话）；那一轮里出错仍是 delivered', () async {
+      final AgentSession session = _gatedSession(_GatedLlm());
+      await expectLater(
+        session.send(
+          'hi',
+          askId: 'a1',
+          prepare: () async => throw StateError('mcp'),
+        ),
+        throwsStateError,
+      );
+      expect(session.asks.stateOf('a1'), AgentAskState.failed);
+      expect(AgentAskState.failed.entered, isFalse);
+
+      final AgentSession broken = AgentSession(
+        id: 's2',
+        llm: _ThrowingLlm(),
+        toolbox: _Toolbox(),
+        host: _Host(),
+      );
+      await expectLater(
+        broken.send('hi', askId: 'a2'),
+        throwsA(isA<AgentSendFailedAfterEntry>()),
+      );
+      expect(broken.asks.stateOf('a2'), AgentAskState.delivered);
+    });
+
+    test('同一个 id 只能问一次；空白的一句与不带 id 的不记', () async {
+      final AgentSession session = _gatedSession(_GatedLlm());
+      expect(await session.send('  ', askId: 'a0'), AgentSendOutcome.empty);
+      expect(await session.send('hi'), AgentSendOutcome.delivered);
+      expect(session.asks.toWire(), isEmpty);
+      expect(await session.send('hi', askId: 'a1'), AgentSendOutcome.delivered);
+      await expectLater(
+        session.send('again', askId: 'a1'),
+        throwsArgumentError,
+      );
+      expect(wire(session), <String>['a1=delivered']);
+    });
+
+    test('只留最近 capacity 条，淘汰最早有定论的', () async {
+      final AgentSession session = _gatedSession(_GatedLlm());
+      for (int i = 0; i < AgentAskLedger.capacity + 3; i++) {
+        await session.send('q$i', askId: 'a$i');
+      }
+      expect(session.asks.toWire(), hasLength(AgentAskLedger.capacity));
+      expect(session.asks.stateOf('a0'), isNull);
+      expect(session.asks.stateOf('a2'), isNull);
+      expect(session.asks.stateOf('a3'), AgentAskState.delivered);
+    });
+
+    test('下场 ↔ 提问状态是一个换算：除了空白的一句都有对应', () {
+      for (final AgentSendOutcome outcome in AgentSendOutcome.values) {
+        final AgentAskState? state = outcome.askState;
+        if (outcome == AgentSendOutcome.empty) {
+          expect(state, isNull);
+          continue;
+        }
+        expect(state, isNotNull, reason: '$outcome');
+        // 有定论的下场不会是「还没定」。
+        expect(state!.entered, outcome == AgentSendOutcome.delivered);
+      }
+    });
+  });
+
+  test('准备期间（prepare）与排队同一口径：停止 / 关掉都作废这句话；准备完才起轮', () async {
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = _gatedSession(llm);
+    final Completer<void> ready = Completer<void>();
+    final Future<AgentSendOutcome> stopped = session.send(
+      'hi',
+      prepare: () => ready.future,
+    );
+    expect(session.sending, isTrue);
+    expect(await session.send('第二句'), AgentSendOutcome.busy);
+    session.cancel();
+    ready.complete();
+    expect(await stopped, AgentSendOutcome.cancelled);
+    expect(session.sending, isFalse);
+    expect(llm.seen, isEmpty);
+
+    // 准备抛错：这句话没进对话，错误原样给调用方，之后还能再说。
+    await expectLater(
+      session.send('hi', prepare: () async => throw StateError('mcp')),
+      throwsStateError,
+    );
+    expect((session.sending, llm.seen.length), (false, 0));
+
+    bool prepared = false;
+    expect(
+      await session.send('hi', prepare: () async => prepared = true),
+      AgentSendOutcome.delivered,
+    );
+    expect((prepared, llm.seen.length), (true, 1));
+
+    final Completer<void> again = Completer<void>();
+    final Future<AgentSendOutcome> closed = session.send(
+      'hi',
+      prepare: () => again.future,
+    );
+    session.dispose();
+    again.complete();
+    expect(await closed, AgentSendOutcome.disposed);
+    expect(await session.send(' '), AgentSendOutcome.empty);
+    expect(llm.seen, hasLength(1));
+  });
+
+  test('准备还没收尾就按停止 / 关掉：立刻给出下场、不等准备；下一句话接着等同一次准备', () async {
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = _gatedSession(llm);
+    // 调用方按在途去重的准备（如连外部 MCP server）：几次调用拿到同一个 Future。
+    final Completer<void> connecting = Completer<void>();
+    int prepares = 0;
+    Future<void> prepare() {
+      prepares++;
+      return connecting.future;
+    }
+
+    final Future<AgentSendOutcome> stopped = session.send(
+      'hi',
+      prepare: prepare,
+    );
+    session.cancel();
+    // 作废当场生效：被作废的那句还没醒来，下一句话已经可以接下——等的是同一次
+    // 准备，准备完才起轮。
+    expect(session.sending, isFalse);
+    final Future<AgentSendOutcome> next = session.send(
+      '再说一句',
+      prepare: prepare,
+    );
+    expect(await stopped, AgentSendOutcome.cancelled);
+    expect(connecting.isCompleted, isFalse, reason: '准备还没收尾，下场已经给了');
+    expect((session.sending, session.running), (true, false));
+    await _quiet();
+    expect((session.sending, llm.seen.length), (true, 0));
+    connecting.complete();
+    expect(await next, AgentSendOutcome.delivered);
+    expect((prepares, llm.seen.length), (2, 1));
+    expect(
+      <String>[
+        for (final AgentEntry e in session.entries)
+          if (e.kind == AgentEntryKind.user) e.text,
+      ],
+      <String>['再说一句'],
+    );
+
+    // 关掉同理：不等准备。
+    final Completer<void> never = Completer<void>();
+    final Future<AgentSendOutcome> closed = session.send(
+      'hi',
+      prepare: () => never.future,
+    );
+    session.dispose();
+    expect(await closed, AgentSendOutcome.disposed);
+    expect(never.isCompleted, isFalse);
+  });
+
+  test('被作废时放到后台的准备之后出错：只记日志，不成未处理的异步错误、不算在下一句话头上', () async {
+    final _RecordingLog log = _RecordingLog();
+    final EngineLogSink previous = engineLog;
+    engineLog = log;
+    addTearDown(() => engineLog = previous);
+    final _GatedLlm llm = _GatedLlm();
+    final AgentSession session = _gatedSession(llm);
+    final Completer<void> doomed = Completer<void>();
+    final Future<AgentSendOutcome> stopped = session.send(
+      'hi',
+      prepare: () => doomed.future,
+    );
+    session.cancel();
+    expect(await stopped, AgentSendOutcome.cancelled);
+
+    // 下一句话有它自己的准备；上一句留下的那次在它准备期间出错。
+    final Completer<void> own = Completer<void>();
+    final Future<AgentSendOutcome> next = session.send(
+      '再说一句',
+      prepare: () => own.future,
+    );
+    final StateError late = StateError('mcp went away');
+    doomed.completeError(late);
+    await _quiet();
+    expect(log.errors, <Object>[late]);
+    expect((session.sending, llm.seen.length), (true, 0));
+    own.complete();
+    expect(await next, AgentSendOutcome.delivered);
+    expect(llm.seen, hasLength(1));
+
+    // 没被作废的话：准备出的错照旧原样抛给它（同步抛的也一样），不进日志。
+    final StateError sync = StateError('sync');
+    await expectLater(
+      session.send('hi', prepare: () => throw sync),
+      throwsA(same(sync)),
+    );
+    expect(log.errors, hasLength(1));
+    expect(session.sending, isFalse);
+  });
+}
+
+/// 记下 [EngineLogSink.log] 收到的错。
+class _RecordingLog implements EngineLogSink {
+  final List<Object> errors = <Object>[];
+
+  @override
+  void log(String source, Object error, [StackTrace? stack]) =>
+      errors.add(error);
+
+  @override
+  void logDiagnostic(String source, Object info) {}
+
+  @override
+  void logFatal(String source, Object error, [StackTrace? stack]) =>
+      errors.add(error);
+}
+
+/// 每次请求都抛 [failure]：模型客户端以外的异常（不是 [AiChatFailure]，不会被
+/// 记成停止条目）。
+class _CrashingLlm implements AgentLlm {
+  _CrashingLlm(this.failure);
+
+  final StateError failure;
+
+  @override
+  bool get supportsTools => true;
+
+  @override
+  AiModelPricing get pricing => const AiModelPricing();
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    throw failure;
+  }
+}
+
+AgentSession _gatedSession(_GatedLlm llm) => AgentSession(
+  id: 's1',
+  llm: llm,
+  toolbox: _Toolbox(),
+  host: _Host(),
+  clock: () => DateTime.fromMillisecondsSinceEpoch(1000),
+);
+
+/// 让已排上的微任务 / 零延时回调都跑完（「之后什么都没发生」的断言前用）。
+Future<void> _quiet() async {
+  for (int i = 0; i < 20; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+/// 模型客户端以外的异常（那一轮里出的错）。
+class _ThrowingLlm implements AgentLlm {
+  @override
+  bool get supportsTools => true;
+
+  @override
+  AiModelPricing get pricing => const AiModelPricing();
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async => throw StateError('boom');
+}
+
+/// 第 n 次请求（1 起）等 [gates] 里对应的闸放开才答（模拟一轮正在跑）。
+class _GatedLlm implements AgentLlm {
+  final Map<int, Completer<void>> gates = <int, Completer<void>>{};
+  final List<List<AiChatMessage>> seen = <List<AiChatMessage>>[];
+
+  @override
+  bool get supportsTools => true;
+
+  @override
+  AiModelPricing get pricing => const AiModelPricing();
+
+  @override
+  Future<AiChatTurn> chat(
+    List<AiChatMessage> messages,
+    List<AiChatToolSpec> tools,
+  ) async {
+    seen.add(List<AiChatMessage>.of(messages));
+    final int n = seen.length;
+    await gates[n]?.future;
+    return _reply('g$n');
+  }
+}
+
+Future<void> _settle(bool Function() ready) async {
+  for (int i = 0; i < 200; i++) {
+    if (ready()) return;
+    await Future<void>.delayed(Duration.zero);
+  }
+  fail('condition never became true');
 }

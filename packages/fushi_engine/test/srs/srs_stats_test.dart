@@ -359,8 +359,11 @@ void main() {
         srsDateToDay(2026, 10, 14),
       });
       expect(rows.cards, hasLength(2));
-      // 可提取度由内核按真 FSRS 公式算（不回调注入的 Dart 引擎）：有引擎就有值。
-      expect(rows.retrievabilityAvailable, isTrue);
+      // 可提取度由内核按真 FSRS 公式算（不回调注入的 Dart 引擎）：答过的卡有值。
+      expect(
+        rows.cards.any((StatCardRow c) => c.retrievability != null),
+        isTrue,
+      );
       final SrsStatsReport d = await b.report();
       expect(d.todayStats.count, 2);
       expect(d.todayStats.durationMs, 10000);

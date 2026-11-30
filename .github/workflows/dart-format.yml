@@ -20,6 +20,7 @@ on:
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'tool/dart_format.sh'
+      - 'tool/pub_get_standalone.sh'
       - '.github/workflows/dart-format.yml'
   push:
     branches: ['develop']
@@ -28,6 +29,7 @@ on:
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'tool/dart_format.sh'
+      - 'tool/pub_get_standalone.sh'
       - '.github/workflows/dart-format.yml'
 
 permissions:
@@ -52,5 +54,12 @@ jobs:
       - name: Flutter pub get
         working-directory: fushi
         run: flutter pub get
+      # Packages outside the root pub workspace (tool/pub_get_standalone.sh) have
+      # their own package_config.json. Unresolved, the formatter finds only the
+      # root one, files them under the root package `fushi_workspace` and formats
+      # them with ITS language version instead of their own — a different style,
+      # so correctly formatted files are reported as changed.
+      - name: Resolve the standalone packages
+        run: bash tool/pub_get_standalone.sh --enforce-lockfile
       - name: Check dart format
         run: bash tool/dart_format.sh check

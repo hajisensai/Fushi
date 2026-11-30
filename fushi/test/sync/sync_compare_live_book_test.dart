@@ -13,6 +13,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_compare_dialog.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -259,7 +260,7 @@ void main() {
         } catch (_) {}
       });
 
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: '${tempDir.path}/server',
         port: 0,
         token: 'compare-live-token',
@@ -310,7 +311,7 @@ void main() {
       } catch (_) {}
     });
 
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: '${tempDir.path}/server',
       port: 0,
       token: 'compare-live-manga',

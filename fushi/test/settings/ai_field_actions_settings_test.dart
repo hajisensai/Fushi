@@ -8,11 +8,11 @@ import 'package:fushi/src/ai/ai_srs_field_actions.dart';
 import 'package:fushi/src/ai/ai_srs_field_assistant.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/preference_keys.dart'
-    show kKnownPreferenceKeys;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/settings_index.dart' show isModelWritableSetting;
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_action.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart'
+    show isKnownPreferenceKey;
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -203,16 +203,16 @@ void main() {
       kAiFieldActionsPrefKey,
       'ai_output_language',
     ]) {
-      expect(SyncRepository.deviceLocalPrefKeys, contains(key));
+      expect(SyncRepository.deviceLocalPrefKeys.contains(key), isTrue);
       expect(PrefRedactionPolicy.isDeviceLocalOrCredential(key), isTrue);
       expect(ProfileKeys.isExcludedPref(key), isTrue);
       expect(PortableSettingsPolicy.isPortable(key), isFalse);
-      expect(kKnownPreferenceKeys, contains(key));
+      expect(isKnownPreferenceKey(key), isTrue);
     }
     // 已保存的提示词不在这次改动里：照旧跨设备。
     expect(
-      SyncRepository.deviceLocalPrefKeys,
-      isNot(contains('ai_saved_prompts')),
+      SyncRepository.deviceLocalPrefKeys.contains('ai_saved_prompts'),
+      isFalse,
     );
   });
 }

@@ -38,6 +38,9 @@ class _FakeLibrary extends ChangeNotifier implements AiAgentSessionLibrary {
   bool _running = false;
 
   @override
+  bool get sending => false;
+
+  @override
   bool get running => _running;
   set running(bool value) {
     _running = value;
@@ -143,9 +146,6 @@ void main() {
   ThemeData theme({required bool apple}) => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
-    designSystem: apple
-        ? FushiDesignSystem.cupertino
-        : FushiDesignSystem.material,
     glass: FushiGlassMaterial.off,
     glassDesign: apple,
   );

@@ -20,7 +20,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -61,6 +60,8 @@ import 'package:fushi/src/utils/misc/system_tts.dart'
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_model.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 export 'package:fushi/src/pages/implementations/srs/srs_field_model.dart';
 
@@ -145,9 +146,9 @@ Future<SrsPickedMedia?> _pasteClipboardImage() async {
 }
 
 Future<SrsPickedMedia?> _recordAudio(BuildContext context) async {
-  final Directory tmp = await getTemporaryDirectory();
+  final Directory scratch = await AppPaths.scratchDirectory();
   final String path = p.join(
-    tmp.path,
+    scratch.path,
     'srs_record',
     '${DateTime.now().millisecondsSinceEpoch}',
     'recording.m4a',
@@ -190,9 +191,7 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
         installedDictionaryLanguages:
             appModel.installedDictionarySourceLanguages,
       ),
-      outputDir: Directory(
-        p.join((await getTemporaryDirectory()).path, 'fushi_srs_tts'),
-      ),
+      outputDir: await AppPaths.areaDirectory(AppStorageArea.srsTtsTemp),
       systemTts: (String text, String outputPath, String? languageTag) =>
           TtsChannel.instance.ttsToFile(
             text,

@@ -4,14 +4,17 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 
+import '../helpers/source_guard.dart';
 import 'fushi_sync_server_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联「配置文件」（Profile）搬运的端点与门控测试。
 ///
@@ -19,6 +22,14 @@ import 'fushi_sync_server_source_corpus.dart';
 /// 这里覆盖不需要真 TLS 也能判定的两类不变式：
 ///   * 明文会话上端点恒 403（整份配置不允许降级到明文，与 service-config 同规矩）；
 ///   * host 能力位与「开关默认关 / 依赖未接线即不可用」的判据。
+/// 只为让配置搬运「已装配」：端点表的门先看装没装（404 `not_available`），再看 HTTPS（403）。
+/// 明文会话过不了门，方法一个都不会被调到。
+class _ProfileCapableLibrary
+    implements FushiLibraryHostService, InterconnectProfileHost {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   group('端点安全门（明文会话）', () {
     late Directory tempDir;
@@ -27,11 +38,12 @@ void main() {
 
     setUp(() async {
       tempDir = Directory.systemTemp.createTempSync('hbk_profile_xfer');
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
         allowLan: false,
+        libraryService: _ProfileCapableLibrary(),
       );
       await server.start();
     });
@@ -75,6 +87,26 @@ void main() {
       );
     });
 
+    test('没装配配置搬运的 host：404 not_available，先于 HTTPS 那道门', () async {
+      final FushiSyncServer bare = partialSyncServer(
+        syncDataDir: '${tempDir.path}/bare',
+        port: 0,
+        token: token,
+        allowLan: false,
+      );
+      await bare.start();
+      addTearDown(bare.stop);
+      final http.Response res = await http.get(
+        Uri.parse('http://127.0.0.1:${bare.port}$kInterconnectProfilePath'),
+        headers: authHeaders(),
+      );
+      expect(res.statusCode, 404);
+      expect(
+        InterconnectDenial.parseBody(res.body),
+        InterconnectDenial.notAvailable,
+      );
+    });
+
     test('其它方法一律 405（端点只认 GET/PUT）', () async {
       final http.Response res = await http.delete(
         profileUri(),
@@ -111,10 +143,9 @@ void main() {
     late Directory tempDir;
 
     LocalLibraryHostService buildHost({required bool wireProfileCallbacks}) {
-      return LocalLibraryHostService(
-        db: db,
+      return partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: tempDir,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         isProfileTransferEnabled: wireProfileCallbacks
@@ -144,7 +175,7 @@ void main() {
         wireProfileCallbacks: true,
       );
       expect(
-        await host.isInterconnectProfileTransferEnabled(),
+        await host.profile.isInterconnectProfileTransferEnabled(),
         isFalse,
         reason: '整份配置的读写必须是用户显式 opt-in（BUG-988 的规矩）',
       );
@@ -155,7 +186,7 @@ void main() {
       final LocalLibraryHostService host = buildHost(
         wireProfileCallbacks: true,
       );
-      expect(await host.isInterconnectProfileTransferEnabled(), isTrue);
+      expect(await host.profile.isInterconnectProfileTransferEnabled(), isTrue);
     });
 
     test('依赖未接线时即使开关为真也不可用（不会抛给对端 500）', () async {
@@ -163,11 +194,17 @@ void main() {
       final LocalLibraryHostService host = buildHost(
         wireProfileCallbacks: false,
       );
-      expect(await host.isInterconnectProfileTransferEnabled(), isFalse);
+      expect(
+        await host.profile.isInterconnectProfileTransferEnabled(),
+        isFalse,
+      );
       // 端点在开关判据为假时就 403 了，永远走不到这两个方法；真被调到也要如实抛，
       // 不能静默返回空串让对端导入一份空配置。
-      expect(host.exportInterconnectProfile(), throwsUnsupportedError);
-      expect(host.importInterconnectProfile('{}'), throwsUnsupportedError);
+      expect(host.profile.exportInterconnectProfile(), throwsUnsupportedError);
+      expect(
+        host.profile.importInterconnectProfile('{}'),
+        throwsUnsupportedError,
+      );
     });
 
     test('开关是设备本地的持久化偏好，读回与写入一致', () async {
@@ -188,20 +225,42 @@ void main() {
       src = readFushiSyncServerSource();
     });
 
-    test('handler 依次过 TLS → peer token → 能力探测 → 用户开关', () {
+    test('门声明在端点表上（TLS + 已配对 + 已装配），handler 里只剩用户开关', () {
+      // 判门的顺序与拒绝回包由端点表统一执行（引擎侧 interconnect_module_layer_test 的「判门」组与
+      // 门的声明快照钉住）；这里钉这条路由用的确实是那个功能声明 + 那扇门，以及用户开关还在 handler 里。
+      final int decl = src.indexOf(
+        'late final InterconnectFeature<InterconnectProfileHost> profile =',
+      );
+      expect(decl, greaterThan(0), reason: '找不到配置传输的功能声明');
+      final String featureDecl = compactCode(src.substring(decl, decl + 400));
+      expect(
+        featureDecl,
+        contains(
+          compactCode(
+            "InterconnectFeature<InterconnectProfileHost>('profileTransfer',"
+            '() => _m?.profile.valueOrNull,'
+            'tlsRequired: true,)',
+          ),
+        ),
+        reason: '功能声明必须要求 TLS，且「没装配」由同一个声明决定（先于 TLS / 配对回 404）',
+      );
+      expect(
+        compactCode(src),
+        contains(
+          compactCode(
+            '_on(const InterconnectPath.exact(kInterconnectProfilePath),'
+            'f.profile, InterconnectGate.pairedPeer(),',
+          ),
+        ),
+        reason: '配置传输路由必须挂在 profile 功能上、只收已配对 peer token',
+      );
       final int at = src.indexOf(
         'Future<shelf.Response> _handleInterconnectProfile(',
       );
       expect(at, greaterThan(0), reason: '找不到配置传输端点 handler');
       final String body = src.substring(at, at + 2400);
-      final int tls = body.indexOf('_securityContext == null');
-      final int auth = body.indexOf('_validatePeerAuth(');
-      final int cap = body.indexOf('library is! InterconnectProfileHost');
       final int gate = body.indexOf('isInterconnectProfileTransferEnabled()');
-      expect(tls, greaterThan(0), reason: '必须要求 TLS');
-      expect(auth, greaterThan(tls), reason: '必须要求已配对 peer token');
-      expect(cap, greaterThan(auth), reason: '能力探测在鉴权之后');
-      expect(gate, greaterThan(cap), reason: 'host 侧用户开关是最后一道门');
+      expect(gate, greaterThan(0), reason: 'host 侧用户开关是 handler 的第一件事');
       // 开关关着必须是 403（明确拒绝），不能是 404（会被 client 当成「不支持」而静默）。
       final String gateTail = body.substring(gate, gate + 240);
       expect(

@@ -3,8 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show fushiDatabaseFileName, legacyHibikiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart' show legacyHibikiDatabaseFileName;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +12,7 @@ import 'package:fushi/src/diagnostics/previous_exit_log.dart'
     show activityNameFromBreadcrumbFileName;
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/storage/android_library_db_witness.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/directory_move.dart'
     show kDirectoryCopyPartSuffix, moveDirectoryMerging;
 import 'package:fushi/src/storage/macos_data_root_access.dart';
@@ -95,7 +95,7 @@ class AppPaths {
     }
     // BUG-1115：默认 documents 布局的判定**只在这里**做一次（启动期，真实异步环境）。
     // 判定要探测文件系统，绝不能塞进 [_resolveDocumentsRoot]——那条路径会被运行时的静态
-    // 便捷层（`documentsSubdirectory` 等）高频调用，其中就包括 widget 测试里的封面/资源
+    // 便捷层（`areaDirectory` 等）高频调用，其中就包括 widget 测试里的封面/资源
     // 解析：`testWidgets` 跑在 FakeAsync 上，真实文件 IO 的 future 在那里永不完成、
     // `.timeout()` 还会留下 pending timer，整批页面测试会挂死或报「Timer is still pending」。
     await _ensureDocumentsLayoutDecided();
@@ -259,11 +259,12 @@ class AppPaths {
   ///
   /// - 外部 = `getExternalFilesDir(null)/data`（`Android/data/<包名>/files/data`）：
   ///   USB / 电脑能直接拿到有声书、下载、字幕与转录结果；不需要任何存储权限，卸载时随
-  ///   app 一起删除。**全新安装默认外部**。
-  /// - 内部 = `app_flutter` 下的旧布局（flat 或 nested）。**升级上来的老安装锚定内部**、
-  ///   一个字节都不自动搬：内部到外部跨挂载点，只能逐文件复制，GB 级书库在启动期悄悄搬
-  ///   会卡死启动画面。老用户由首页一次性提示（或设置「数据存储位置」）走带进度的
-  ///   `DataRootMigrator` 迁移，迁完提交本锚点。
+  ///   app 一起删除。也正因为外部可见，文件管理器、电脑、手机清理工具都能把它整树删掉，
+  ///   **不再是任何安装的默认位置**（BUG-5492），只保留给 3.4.0 已经迁过去的安装。
+  /// - 内部 = `app_flutter` 下的布局（flat 或 nested），只有 Fushi 自己读写得到。新装与
+  ///   没有锚点的安装一律落这里。已在外部的安装不自动搬（跨挂载点只能逐文件复制，GB 级
+  ///   书库在启动期悄悄搬会卡死启动画面），由首页一次性提示（或设置「数据存储位置」）
+  ///   走带进度的 `DataRootMigrator` 迁回，迁完提交本锚点。
   ///
   /// 数据库（support 根）两种情况下都留在内部 `filesDir`，不随本锚点移动。
   static const String androidDocumentsLocationPrefKey =
@@ -271,9 +272,14 @@ class AppPaths {
   static const String androidDocumentsLocationInternal = 'internal';
   static const String androidDocumentsLocationExternal = 'external';
 
-  /// 老安装「把书库移到可访问文件夹」一次性提示已处理（弹过 / 已迁移）的标记。
+  /// 3.4.0「把书库移到可访问文件夹」一次性提示已处理的标记（冻结名，只由迁移提交照写；
+  /// 那个提示已撤掉，BUG-5492）。
   static const String androidDocumentsMovePromptedPrefKey =
       'android_documents_move_prompted';
+
+  /// 书库在外部时「建议移回内部存储」一次性提示已弹过的标记（BUG-5492）。
+  static const String androidDocumentsMoveBackPromptedPrefKey =
+      'android_documents_move_back_prompted';
 
   /// 外部 app 专属目录下书库根的子目录名。不直接用 `files/` 本身：`files/logs`（诊断）、
   /// `files/video_clips`（导出剪辑）、`files/Download`（浏览器下载兜底）与书库并列，
@@ -282,6 +288,11 @@ class AppPaths {
 
   /// 本进程已判定的 Android 书库位置；[_ensureAndroidDocumentsLocationDecided] 启动期写一次。
   static String? _androidDocumentsLocation;
+
+  /// 本进程已判定的 Android 书库位置（`internal` / `external`）；非 Android 或还没判定时
+  /// 为 null。只读，供诊断记录（BUG-5490 数据位置取证环）。
+  static String? get decidedAndroidDocumentsLocation =>
+      _androidDocumentsLocation;
 
   /// 启动期解析到的 `getExternalFilesDir(null)`（null：没解析过或外部存储未挂载）。
   static Directory? _androidExternalFilesDir;
@@ -296,19 +307,18 @@ class AppPaths {
     _androidExternalFilesDir = externalFilesDir;
   }
 
-  /// 纯判定（测试钉住）：已有合法锚点就沿用；否则按「本机是否已有跑过的安装」决定——
-  /// 老安装 = 内部（不自动搬），全新安装 = 外部。
-  static String decideAndroidDocumentsLocation({
-    required String? stored,
-    required bool existingInstall,
-  }) {
+  /// 纯判定（测试钉住）：已有合法锚点就沿用（3.4.0 起已在外部的安装不被挪动，由首页
+  /// 一次性提示建议迁回）；没有锚点一律内部——新装与老安装都一样。
+  ///
+  /// BUG-5492：外部 `Android/data/<包名>/files/data` 能被文件管理器、电脑 USB、手机清理
+  /// 工具整树删掉（反馈 cH-HbP8XkQ 报告人手动删了 `Android/data/app.fushi.reader`，
+  /// MXX0xhQDgt 迁移成功后外部书库被清空），而 Fushi 拦不住，书库默认不再放那里。
+  static String decideAndroidDocumentsLocation({required String? stored}) {
     if (stored == androidDocumentsLocationInternal ||
         stored == androidDocumentsLocationExternal) {
       return stored!;
     }
-    return existingInstall
-        ? androidDocumentsLocationInternal
-        : androidDocumentsLocationExternal;
+    return androidDocumentsLocationInternal;
   }
 
   /// 外部书库根的展示串（外部存储不可用、拿不到真实路径时给逃生屏用）。
@@ -347,10 +357,7 @@ class AppPaths {
       final String? stored =
           anchor?.location ??
           (await _prefsOrNull())?.getString(androidDocumentsLocationPrefKey);
-      final String decided = decideAndroidDocumentsLocation(
-        stored: stored,
-        existingInstall: stored != null || await existingInstallHasDatabase(),
-      );
+      final String decided = decideAndroidDocumentsLocation(stored: stored);
       _androidExternalFilesDir = await getExternalStorageDirectory();
       final Directory? ext = _androidExternalFilesDir;
       final List<AndroidInternalLibraryCandidate> candidates =
@@ -638,18 +645,26 @@ class AppPaths {
   /// `.nomedia`）或只放过程性临时物，与「书库在不在这个根」无关。#4366 指出：已中招
   /// 的安装（书库在内部、锚点指向外部）外部根里恰好只有冷启动建出的
   /// `fushiExport/.nomedia`，把它当书库就会让对账认定「锚定的根有书」、永远不自愈。
-  static const Set<String> libraryEvidenceIgnoredEntries = <String>{
-    'fushiExport',
-    'hibikiExport',
-    'dictionaryImportWorkingDirectory',
-    'recommended_pack',
-    'onboarding_tutorial',
-  };
+  /// 由区域登记表派生（`StorageArea.countsAsLibraryEvidence`，见 `app_storage_areas.dart`）。
+  static final Set<String> libraryEvidenceIgnoredEntries =
+      Set<String>.unmodifiable(
+        kAppStorageAreas.libraryEvidenceIgnoredDocumentsEntries,
+      );
+
+  /// 书库根里 app 自己放的记账物的名字（书库消失哨兵及其写到一半的那份、覆盖导入的
+  /// 同级暂存目录）：由区域登记表派生——documents 根下既不算书库证据、也不随数据根
+  /// 迁移的顶层项（`StorageAreaRegistry.libraryRootBookkeepingNames`）。
+  static final Set<String> libraryRootBookkeepingNames =
+      Set<String>.unmodifiable(kAppStorageAreas.libraryRootBookkeepingNames);
 
   /// 不算书库证据的文件名：`.nomedia` 是排除媒体扫描的占位（0 字节），任何目录都可能被
-  /// 顺手放一个；`*.fushi-part` 是中断的跨盘复制留下的半截临时文件，不是书。
+  /// 顺手放一个；`*.fushi-part` 是中断的跨盘复制留下的半截临时文件，不是书；书库根里
+  /// app 自己的记账物（[libraryRootBookkeepingNames]：书库消失哨兵及其写到一半的那份）
+  /// 是 app 放的标记，不能让迁移目标核对把它当成「目标里有源里没有的书」挡住迁移。
   static bool isLibraryEvidenceFileName(String name) =>
-      name != '.nomedia' && !name.endsWith(kDirectoryCopyPartSuffix);
+      name != '.nomedia' &&
+      !name.endsWith(kDirectoryCopyPartSuffix) &&
+      !libraryRootBookkeepingNames.contains(name);
 
   /// [root] 下 Fushi 自有顶层项（[fushiOwnedDocumentsEntries]，去掉
   /// [libraryEvidenceIgnoredEntries]）里是否至少有一个书库**文件**。只认文件不认目录：
@@ -838,15 +853,17 @@ class AppPaths {
   // ---- Android 书库位置锚点文件 ----
 
   /// support 根（Android `filesDir`）下的锚点文件名。
-  static const String androidLibraryAnchorFileName =
-      'android_library_location.json';
+  static String get androidLibraryAnchorFileName =>
+      AppStorageArea.androidLibraryAnchor.relativePath;
 
   /// 读锚点文件；不存在 / 损坏返回 null（按旧版 prefs 种子与安装状态重判）。
   static Future<AndroidLibraryAnchor?> readAndroidLibraryAnchor(
     Directory support,
   ) async {
     try {
-      final File f = File(p.join(support.path, androidLibraryAnchorFileName));
+      final File f = File(
+        AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
+      );
       if (!await f.exists()) return null;
       return AndroidLibraryAnchor.tryParse(await f.readAsString());
     } catch (_) {
@@ -861,7 +878,7 @@ class AppPaths {
     AndroidLibraryAnchor anchor,
   ) async {
     final File target = File(
-      p.join(support.path, androidLibraryAnchorFileName),
+      AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
     );
     final File tmp = File('${target.path}.$pid.tmp');
     await tmp.writeAsString(anchor.encode(), flush: true);
@@ -890,7 +907,9 @@ class AppPaths {
       await writeAndroidLibraryAnchor(support, previous);
       return;
     }
-    final File f = File(p.join(support.path, androidLibraryAnchorFileName));
+    final File f = File(
+      AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
+    );
     if (await f.exists()) await f.delete();
   }
 
@@ -1359,10 +1378,10 @@ class AppPaths {
       final Directory platformDocuments =
           await getApplicationDocumentsDirectory();
       final bool legacyExists = await Directory(
-        p.join(platformDocuments.path, 'Hibiki', 'data'),
+        p.join(platformDocuments.path, documentsContainerHibiki, 'data'),
       ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true);
       final bool newExists = await Directory(
-        p.join(platformDocuments.path, 'Fushi', 'data'),
+        p.join(platformDocuments.path, documentsContainerFushi, 'data'),
       ).exists().timeout(const Duration(seconds: 2), onTimeout: () => false);
       decided = (legacyExists && !newExists) ? 'Hibiki' : 'Fushi';
     } catch (_) {
@@ -1387,11 +1406,18 @@ class AppPaths {
   static Future<bool> existingInstallHasDatabase() async {
     try {
       final Directory support = await _resolveSupportRoot();
-      Future<bool> dbExists(String fileName) => File(
-        p.join(support.path, fileName),
-      ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true);
-      return await dbExists(fushiDatabaseFileName) ||
-          await dbExists(legacyHibikiDatabaseFileName);
+      const AppStorageArea database = AppStorageArea.mainDatabase;
+      for (final String path in <String>[
+        database.pathUnder(support.path),
+        ...database.legacyPathsUnder(support.path),
+      ]) {
+        if (await File(
+          path,
+        ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true)) {
+          return true;
+        }
+      }
+      return false;
     } catch (_) {
       return true;
     }
@@ -1413,8 +1439,20 @@ class AppPaths {
     if (dataRoot != null) {
       return Directory(p.join(dataRoot.path, dataRootSupportChild));
     }
-    return getApplicationSupportDirectory();
+    return platformSupportRootDirectory();
   }
+
+  /// 平台的 Application Support 目录本身（[StorageRootId.platformSupport]）：不经数据根
+  /// 解析，数据根搬走以后它留在原地。
+  ///
+  /// 全应用**唯一**允许调 `getApplicationSupportDirectory()` 的地方
+  /// （`storage_area_derivation_guard_test.dart` 守着）：测试 / 隔离运行模式
+  /// （[fushiTestDirectory]）下它必须落在测试根里，与 [supportRootDirectory] 的测试
+  /// 分支同一个目录——直接调平台接口的派生点会绕过测试根，把开发者 / 用户真实的
+  /// Application Support 当成测试实例的数据来读写。
+  static Future<Directory> platformSupportRootDirectory() async =>
+      fushiTestDirectory('app-support') ??
+      await getApplicationSupportDirectory();
 
   // tempRoot 永远走系统临时目录（可丢弃、与数据根解耦）：迁移不搬 temp，dataRoot 也不接管它。
   static Future<Directory> _resolveTempRoot() async =>
@@ -1439,91 +1477,16 @@ class AppPaths {
   /// 用户自己的文件和 shell junction）。迁移引擎对共享根**只搬这份白名单里的顶层项**，
   /// 绝不整树搬移 / 整树删除用户 `Documents`。BUG-1115 之后新装走
   /// `<Documents>/Fushi/data`（Fushi 专属根，迁移走整树语义），白名单对它不生效——但
-  /// 老安装可能永远停在扁平布局，故白名单及其守卫**长期有效**，新增
-  /// `<documents>/<child>` 派生点仍必须收进来。每一项都必须对应仓库里一个真实的派生点：
+  /// 老安装可能永远停在扁平布局，故白名单**长期有效**。
   ///
-  ///  - `audiobooks` —— [audiobooksDirectory]；`AppModel` 各处
-  ///    `join(appDirectory, 'audiobooks')`；`AudiobookStorage.ensurePersistDir`。
-  ///  - `fushi_books` —— [epubBooksDirectory]；`EpubStorage`；backup restore。
-  ///  - `hoshi_books` —— 上一条的存量旧名。启动就地改名 `fushi_books`
-  ///    （W2-7，`books_directory.dart`），改名失败留在旧名时数据根搬迁必须
-  ///    继续认它。无派生点是有意的（同 `hibikiExport` 条目）。
-  ///  - `video_covers` —— [videoCoversDirectory]；`VideoStorage.coversDirName`。
-  ///  - `game_covers` —— [gameCoversDirectory]；游戏库封面（手选 + 自动获取）。
-  ///  - `video_subtitles` —— [videoSubtitlesDirectory]；`VideoStorage.subtitlesDirName`。
-  ///  - `mpv_shaders` —— [mpvShadersDirectory]。
-  ///  - `mpv_scripts` —— [mpvLuaScriptsDirectory]。
-  ///  - `remote_videos` —— [remoteVideosDirectory]。
-  ///  - `videos` —— backup restore 的视频落点（`backup.part.dart`
-  ///    `join(appDirectory, 'videos')`）。
-  ///  - `custom_fonts` —— 字体导入/加载（`custom_fonts_page.dart` 等
-  ///    `join(appDirectory, 'custom_fonts')`）。
-  ///  - `fushiExport` —— `AppModel.prepareExportDirectory`（`export_directory.dart`）。
-  ///  - `hibikiExport` —— 上一条的存量旧名。启动准备目录时就地改名 `fushiExport`
-  ///    （W2-4），但改名可能因句柄占用等失败而留在旧名——数据根搬迁必须继续认它，
-  ///    否则旧目录会被留在旧位置（数据分家）。无派生点是有意的（守卫单向：派生点
-  ///    必须进白名单，白名单允许含仅存量的旧名）。
-  ///  - `browser` / `thumbnails` / `dictionaryResources` /
-  ///    `dictionaryImportWorkingDirectory` / `webArchive` ——
-  ///    `AppModel` 运行时目录系列派生。
-  ///
-  /// **刻意不收**：`video_clips` 与桌面导出目录 `Hibiki`（直连 path_provider 的用户可见
-  /// 导出物，属用户文件语义）。错误日志 / 面包屑 / 诊断日志不在 documents 下，见
-  /// [diagnosticsDirectory]（4w_veZGiQ7：它们曾直落平台 Documents 根）。
-  ///
-  /// 守卫测试 `test/storage/documents_whitelist_guard_test.dart` 扫描源码派生点，
-  /// 新增 `<documents>/<child>` 派生而漏加这里会红。
-  static const Set<String> fushiOwnedDocumentsEntries = <String>{
-    'audiobooks',
-    'fushi_books',
-    'hoshi_books',
-    'video_covers',
-    'game_covers',
-    // 音乐刮削下载的 Cover Art Archive 专辑封面（`<documents>/music_covers/<发行 MBID>.jpg`，
-    // music_albums.cover_path 指向它；数据根迁移按 DataRootMigrator._rebaseMusicAlbums 改写）。
-    'music_covers',
-    'video_subtitles',
-    'mpv_shaders',
-    'mpv_scripts',
-    'remote_videos',
-    'videos',
-    'anime_downloads',
-    'custom_fonts',
-    'fushiExport',
-    'hibikiExport',
-    'browser',
-    'thumbnails',
-    'dictionaryResources',
-    'dictionaryImportWorkingDirectory',
-    'webArchive',
-    // 新手引导推荐包的下载暂存目录（含 .part 半截文件，随根搬走以免续传丢进度；
-    // 导入成功后由向导 initState 整目录删除，常态下为空/不存在）。
-    'recommended_pack',
-    'onboarding_tutorial',
-    // 下载页「手动添加任务」落的 .torrent 元数据，随任务长期持久化，必须随数据根走
-    // （留在旧根 = 换根后任务恢复不出种子）。派生点：AppModel 的
-    // manualTorrentDirectory。
-    'manual_torrents',
-    // 卡片来源回看的待回写草稿（临时音频/图片/字段，`card_source_drafts/<sourceId>`），
-    // 失败后可恢复提交，必须随数据根走。派生点：card_source_router.dart。
-    'card_source_drafts',
-    // 删 Profile 前自动做的复习数据备份（`.fushisrs`，撤销途径，BUG-3818），必须随数据根走。
-    // 派生点：AppPaths.srsProfileBackupsDirectory（srs_profile_cleanup.dart 使用）。
-    'srs_profile_backups',
-    // 音频 CD 抓轨产物（BUG-3312，`<documents>/audio_cd/<卷标> (<光盘id>)/`）。导入后的
-    // 视频条目 videoPath 指向这里，必须随数据根走。派生点：audio_cd_import.dart。
-    'audio_cd',
-    // 在线音源插件曲目下载（`<documents>/music_downloads/<插件>/<专辑>/`）。导入后的曲目
-    // path 指向这里，必须随数据根走。派生点：music_plugin_download.dart。
-    'music_downloads',
-    // 旧版复习自动备份（`<documents>/srs_backups/`）。同步 v2 已取消定时备份（时间线 + 归档 + 手动
-    // 导出取代），旧文件升级后再留 30 天（srs_legacy_backup_cleanup.dart），这期间仍随数据根走。
-    'srs_backups',
-    // iOS「文件」App 收件箱收进来的文件（拍板台 nLXhu0d7gV，`<documents>/inbox_imports/<域>/<批次>/`）。
-    // 视频 / 曲目条目原地引用这里，必须随数据根走、随容器漂移重基。派生点：
-    // AppPaths.inboxImportsDirectory（import_inbox.dart / media_sources_view.dart 使用）。
-    'inbox_imports',
-  };
+  /// 由区域登记表派生（D1）：documents 根下随数据根迁移的区域的顶层名 + 存量旧名
+  /// （`fushi_books` 的 `hoshi_books`、`fushiExport` 的旧名），见 `app_storage_areas.dart`
+  /// 与 fushi_engine `storage_area.dart`。新增 `<documents>/<child>` 只在登记表加一个
+  /// 区域，所有者经 [areaDirectory] 取目录。**刻意不收**的 `video_clips` 登记在
+  /// `StorageRootId.userExports` 根下（直连平台目录、不随数据根走）。错误日志 / 面包屑
+  /// / 诊断日志不在 documents 下，见 [diagnosticsDirectory]（4w_veZGiQ7）。
+  static final Set<String> fushiOwnedDocumentsEntries =
+      Set<String>.unmodifiable(kAppStorageAreas.dataRootDocumentsEntries);
 
   /// BUG-1115：[newDataRoot] 落在**共享** documents 根（老安装的扁平布局 = 平台
   /// `Documents`）内部时，它是否是一个安全的迁移目标。
@@ -1543,8 +1506,9 @@ class AppPaths {
   static bool isSafeNestedTargetInSharedDocuments({
     required String sharedDocumentsRoot,
     required String newDataRoot,
-    Set<String> ownedEntries = fushiOwnedDocumentsEntries,
+    Set<String>? ownedEntries,
   }) {
+    final Set<String> owned = ownedEntries ?? fushiOwnedDocumentsEntries;
     final String canonRoot = p.canonicalize(sharedDocumentsRoot);
     final String canonNew = p.canonicalize(newDataRoot);
     if (!p.isWithin(canonRoot, canonNew)) return false;
@@ -1552,9 +1516,7 @@ class AppPaths {
         .split(p.relative(canonNew, from: canonRoot))
         .first
         .toLowerCase();
-    return !ownedEntries.any(
-      (String owned) => owned.toLowerCase() == firstSegment,
-    );
+    return !owned.any((String name) => name.toLowerCase() == firstSegment);
   }
 
   // ---- 诊断目录（错误日志 / 崩溃面包屑 / 诊断日志） ----
@@ -1590,6 +1552,24 @@ class AppPaths {
 
   static Future<Directory>? _diagnosticsDirectory;
 
+  /// 必须撑过「书库被外部清空」的诊断落点（BUG-5492）：数据位置取证环
+  /// （`ErrorLogService.logDataLocation`）就是为丢数据之后追查写的，却和外部书库一起住在
+  /// Android 的 `Android/data/<包名>/files/logs`——文件管理器 / 电脑 / 清理工具删掉
+  /// `Android/data/<包名>` 时取证一起没了（反馈 MXX0xhQDgt 的日志里迁移那天一条都不剩）。
+  /// Android 落内部 support 根下的 `logs`（`/data/user/0/<包名>/files/logs`，只有 Fushi 读得
+  /// 到）；其它平台 [diagnosticsDirectory] 本来就在 app 私有目录，原样返回。
+  static Future<Directory> durableDiagnosticsDirectory() async {
+    final Directory? test = fushiTestDirectory('app-documents');
+    if (test != null || !Platform.isAndroid) return diagnosticsDirectory();
+    final Directory dir = Directory(
+      AppStorageArea.diagnosticsLogs.pathUnder(
+        (await platformSupportRootDirectory()).path,
+      ),
+    );
+    await dir.create(recursive: true);
+    return dir;
+  }
+
   /// 启动期把旧诊断文件搬进 [diagnosticsDirectory] 时失败的条目（`文件名: 原因`）。
   /// 搬迁跑在错误日志就绪之前，由 `ErrorLogService.init` 读出写进错误日志，不吞。
   static List<String> get diagnosticsMigrationFailures =>
@@ -1608,7 +1588,10 @@ class AppPaths {
       final Directory? ext = await androidExternalFilesDirectory();
       // 外部存储本次不可用：留在 app_flutter（下次可用时再搬）。
       if (ext == null) return legacy;
-      final Directory dir = Directory(p.join(ext.path, 'logs'));
+      // 同一个诊断目录名，只是 Android 上落在外部文件目录下（不是登记表里的任何根）。
+      final Directory dir = Directory(
+        p.join(ext.path, AppStorageArea.diagnosticsLogs.topLevelName),
+      );
       await dir.create(recursive: true);
       _diagnosticsMigrationFailures.addAll(
         await migrateLegacyDiagnostics(from: legacy, to: dir),
@@ -1618,8 +1601,10 @@ class AppPaths {
     if (!isDesktopPlatform && !Platform.isIOS) {
       return getApplicationDocumentsDirectory();
     }
-    final Directory support = await getApplicationSupportDirectory();
-    final Directory dir = Directory(p.join(support.path, 'logs'));
+    final Directory support = await platformSupportRootDirectory();
+    final Directory dir = Directory(
+      AppStorageArea.diagnosticsLogs.pathUnder(support.path),
+    );
     await dir.create(recursive: true);
     final Directory legacy = await getApplicationDocumentsDirectory();
     if (Platform.isIOS) {
@@ -1760,62 +1745,85 @@ class AppPaths {
   /// 需要「这个目录里的东西全是我们的」时（存储页统计 / 清理）用它。
   static Future<Directory> appCacheRootDirectory() => _resolveAppCacheRoot();
 
-  /// `<documents>/<child>` 的绝对路径目录（不创建）。集中派生点，保证各模块对同一
-  /// 子目录名拿到逐字节一致的绝对路径。
-  static Future<Directory> documentsSubdirectory(String child) async {
-    final Directory root = await _resolveDocumentsRoot();
-    return Directory(p.join(root.path, child));
+  /// [root] 的绝对路径。
+  static Future<Directory> rootDirectory(StorageRootId root) => switch (root) {
+    StorageRootId.documents => _resolveDocumentsRoot(),
+    StorageRootId.support => _resolveSupportRoot(),
+    // 平台目录本身：不经数据根解析（区域登记见 `AppStorageArea.diagnosticsLogs` 等）。
+    StorageRootId.platformSupport => platformSupportRootDirectory(),
+    StorageRootId.temp => _resolveTempRoot(),
+    StorageRootId.appCache => _resolveAppCacheRoot(),
+    StorageRootId.userExports => userExportsBaseDirectory(),
+    StorageRootId.hostData => throw StateError(
+      'the app has no ${root.name} root (headless server only)',
+    ),
+  };
+
+  /// 各功能一次性临时文件的落点（`EngineStorageArea.scratch`），保证存在。固定名字的
+  /// 临时目录各有自己的区域，不放这里。
+  static Future<Directory> scratchDirectory() async {
+    final Directory dir = await areaDirectory(EngineStorageArea.scratch);
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// 受管区域 [area] 的绝对路径目录（不创建）。目录名只登记在区域上
+  /// （`app_storage_areas.dart` / fushi_engine `storage_area.dart`），各模块经这里拿到
+  /// 逐字节一致的绝对路径。
+  static Future<Directory> areaDirectory(StorageArea area) async {
+    final Directory root = await rootDirectory(area.root);
+    return Directory(area.pathUnder(root.path));
   }
 
   /// 有声书音频持久根 `<documents>/audiobooks`（复制导入的统一落点）。
   static Future<Directory> audiobooksDirectory() =>
-      documentsSubdirectory('audiobooks');
+      areaDirectory(EngineStorageArea.audiobooks);
 
   /// EPUB 解压正文根 `<documents>/fushi_books`。
   static Future<Directory> epubBooksDirectory() =>
-      documentsSubdirectory('fushi_books');
+      areaDirectory(EngineStorageArea.epubBooks);
 
   /// 视频封面目录 `<documents>/video_covers`。
   static Future<Directory> videoCoversDirectory() =>
-      documentsSubdirectory('video_covers');
+      areaDirectory(EngineStorageArea.videoCovers);
 
   /// 游戏库封面目录 `<documents>/game_covers`（手动设置与自动获取的统一落点，
   /// 文件名是 `<GalgameEntry.id>.<ext>`）。
   static Future<Directory> gameCoversDirectory() =>
-      documentsSubdirectory('game_covers');
+      areaDirectory(AppStorageArea.gameCovers);
 
   /// 音乐刮削封面目录 `<documents>/music_covers`（文件名 = 发行 MBID）。
   static Future<Directory> musicCoversDirectory() =>
-      documentsSubdirectory('music_covers');
+      areaDirectory(AppStorageArea.musicCovers);
 
   /// 视频外挂字幕副本目录 `<documents>/video_subtitles`。
   static Future<Directory> videoSubtitlesDirectory() =>
-      documentsSubdirectory('video_subtitles');
+      areaDirectory(EngineStorageArea.videoSubtitles);
 
   /// mpv 着色器目录 `<documents>/mpv_shaders`。
   static Future<Directory> mpvShadersDirectory() =>
-      documentsSubdirectory('mpv_shaders');
+      areaDirectory(AppStorageArea.mpvShaders);
 
   /// mpv Lua 脚本目录 `<documents>/mpv_scripts`。
   static Future<Directory> mpvLuaScriptsDirectory() =>
-      documentsSubdirectory('mpv_scripts');
+      areaDirectory(AppStorageArea.mpvScripts);
 
   /// 远程视频下载目录 `<documents>/remote_videos`。
   static Future<Directory> remoteVideosDirectory() =>
-      documentsSubdirectory('remote_videos');
+      areaDirectory(EngineStorageArea.remoteVideos);
 
   /// 旧版复习自动备份根 `<documents>/srs_backups`（只剩升级后 30 天的清理在用）。
   static Future<Directory> srsBackupsDirectory() =>
-      documentsSubdirectory('srs_backups');
+      areaDirectory(AppStorageArea.srsBackups);
 
   /// iOS 收件箱批次落点 `<documents>/inbox_imports`（见 `import_inbox.dart`）。
   static Future<Directory> inboxImportsDirectory() =>
-      documentsSubdirectory('inbox_imports');
+      areaDirectory(AppStorageArea.inboxImports);
 
   /// 删 Profile 前自动做的复习数据备份 `<documents>/srs_profile_backups`（`.fushisrs`，撤销途径；
   /// 不进旧备份的 30 天清理，见 `srs_profile_cleanup.dart`）。
   static Future<Directory> srsProfileBackupsDirectory() =>
-      documentsSubdirectory('srs_profile_backups');
+      areaDirectory(AppStorageArea.srsProfileBackups);
 }
 
 /// Android 书库位置锚点（[AppPaths.androidLibraryAnchorFileName] 的内容）。
@@ -1999,3 +2007,15 @@ class AndroidMigrationTargetBlocker {
   @override
   String toString() => 'AndroidMigrationTargetBlocker($kind, $file)';
 }
+
+/// BUG-5490：数据根快照的诊断文本（[ErrorLogService.logDataLocationIfChanged] 按
+/// 文本比较，同样的根必须得出逐字相同的串）。
+String dataRootsDiagnostic({
+  required String libraryRoot,
+  required String supportRoot,
+  String? androidLocation,
+}) => <String>[
+  'libraryRoot=$libraryRoot',
+  'supportRoot=$supportRoot',
+  if (androidLocation != null) 'androidLocation=$androidLocation',
+].join('\n');

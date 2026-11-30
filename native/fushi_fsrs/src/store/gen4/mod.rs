@@ -48,6 +48,7 @@ pub mod cmd;
 pub mod compact;
 pub(crate) mod compare;
 pub mod derive;
+pub(crate) mod diag;
 pub mod digest;
 pub mod discard;
 pub mod dispatch;
@@ -71,6 +72,7 @@ pub mod media;
 pub mod migrate;
 pub mod native;
 pub mod oldroot;
+pub mod op_catalog;
 pub(crate) mod pack;
 #[cfg(test)]
 pub(crate) mod parity;

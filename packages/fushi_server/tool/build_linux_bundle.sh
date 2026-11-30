@@ -10,9 +10,10 @@
 #
 # Bundle (build/fushi_server_linux/bundle):
 #   bin/fushi_server, bin/fushi-anki-sync (+ its AGPL SOURCE.txt)
-#   lib/*.so: sqlite3 (dart build native asset), torrent bridge (static
-#     libtorrent), fushi_p2p, fushi_fsrs, fushi_compute, fushi_rwkv,
-#     fushidicts, onnxruntime
+#   lib/*.so: sqlite3 (dart build native asset), onnxruntime, and every native
+#     library the registry marks `server: true` (native/crates.json, read through
+#     tool/native_crates.py; the Rust ones are not listed in this script): the
+#     torrent bridge (static libtorrent), the Rust crates, fushidicts
 #   share/fushi/transforms (fushidicts deinflection tables)
 # No release.json / README: the release "Package" step and the Docker image add
 # what they need.
@@ -20,7 +21,8 @@
 # Usage: bash packages/fushi_server/tool/build_linux_bundle.sh <subcommand> [args]
 #   prepare               flutter pub get (workspace) + ci/apply-patches.sh
 #   torrent <vcpkg-root>  static libtorrent bridge + exported ABI check
-#   rust <crate>          fushi_p2p | fushi_fsrs | fushi_compute | fushi_rwkv,
+#   rust <crate>          one of the registry's `server: true` Rust crates
+#                         (tool/native_crates.py list --server --language rust),
 #                         then its ABI check
 #   cli                   dart build cli; copy the torrent / Rust libraries;
 #                         onnxruntime from NuGet (pinned sha256)
@@ -39,7 +41,22 @@ ROOT="$(cd "$(dirname "$SELF")/../../.." && pwd)"
 cd "$ROOT"
 OUT=build/fushi_server_linux
 BUNDLE="$OUT/bundle"
-RUST_CRATES=(fushi_p2p fushi_fsrs fushi_compute fushi_rwkv)
+# The bundle's native libraries come from the registry (`server: true`); a failing reader
+# fails the script right here (set -e covers both assignments).
+RUST_CRATES=($(python3 tool/native_crates.py list --server --language rust))
+[[ ${#RUST_CRATES[@]} -gt 0 ]] || { echo "tool/native_crates.py listed no server Rust crate (native/crates.json)" >&2; exit 1; }
+# One `<crate> <artifact> <language>` line (tab separated) per server library.
+SERVER_LIBS="$(python3 tool/native_crates.py artifacts linux --server)"
+
+# server_artifact <crate> : the crate's Linux artifact name (registry).
+server_artifact() {
+  local crate artifact language
+  while IFS=$'\t' read -r crate artifact language; do
+    if [[ "$crate" == "$1" ]]; then printf '%s' "$artifact"; return 0; fi
+  done <<< "$SERVER_LIBS"
+  echo "$1 is not a server library in native/crates.json" >&2
+  return 1
+}
 ORT_VERSION="${ORT_VERSION:-1.22.0}"
 
 usage() {
@@ -74,7 +91,9 @@ cmd_rust() {
   # so the build host's glibc is the bundle's floor.
   step "native: $crate"
   bash "native/$crate/build_linux_so.sh"
-  bash "native/$crate/verify_abi.sh" "native/$crate/prebuilt/linux-x64/lib$crate.so" nm
+  local artifact
+  artifact="$(server_artifact "$crate")"
+  bash "native/$crate/verify_abi.sh" "native/$crate/prebuilt/linux-x64/$artifact" nm
 }
 
 cmd_cli() {
@@ -83,10 +102,11 @@ cmd_cli() {
   dart build cli --target packages/fushi_server/bin/fushi_server.dart --output "$OUT"
   mkdir -p "$BUNDLE/lib"
   cp native/fushi_torrent/prebuilt/linux-x64/libfushi_torrent_ffi.so "$BUNDLE/lib/"
-  cp native/fushi_p2p/prebuilt/linux-x64/libfushi_p2p.so "$BUNDLE/lib/"
-  cp native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so "$BUNDLE/lib/"
-  cp native/fushi_compute/prebuilt/linux-x64/libfushi_compute.so "$BUNDLE/lib/"
-  cp native/fushi_rwkv/prebuilt/linux-x64/libfushi_rwkv.so "$BUNDLE/lib/"
+  local crate artifact
+  for crate in "${RUST_CRATES[@]}"; do
+    artifact="$(server_artifact "$crate")"
+    cp "native/$crate/prebuilt/linux-x64/$artifact" "$BUNDLE/lib/"
+  done
   # github.com/microsoft/onnxruntime release assets 404 since 2026-11-17; the
   # same official build comes from NuGet, pinned by sha256 in the script.
   python3 .github/scripts/fetch_onnxruntime_nuget.py "$ORT_VERSION" linux-x64 "$BUNDLE/lib"
@@ -132,10 +152,10 @@ cmd_anki_sync() {
 
 cmd_verify() {
   step "verify bundle"
-  local missing=0 f
-  for f in bin/fushi_server bin/fushi-anki-sync \
-           lib/libfushi_torrent_ffi.so lib/libfushi_p2p.so lib/libfushi_fsrs.so \
-           lib/libfushi_compute.so lib/libfushi_rwkv.so lib/libfushidicts_ffi.so \
+  local missing=0 f libs
+  # Every `server: true` library of the registry, whichever subcommand put it there.
+  libs="$(printf '%s\n' "$SERVER_LIBS" | cut -f2 | sed 's|^|lib/|')"
+  for f in bin/fushi_server bin/fushi-anki-sync $libs \
            lib/libonnxruntime.so share/fushi/transforms/manifest.json; do
     if [[ -e "$BUNDLE/$f" ]]; then echo "ok   $f"; else echo "MISS $f"; missing=1; fi
   done

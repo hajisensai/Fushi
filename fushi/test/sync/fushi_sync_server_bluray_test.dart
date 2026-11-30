@@ -16,6 +16,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
 
 import '../media/video/bluray_fixture.dart';
+import '../support/app_host_test_assembly.dart';
 
 // 互联 client 播放蓝光标题：host 下发段表 + 按段供流（加密段经解密回环转发），
 // 转码分段经共享蓝光输入改写。过去 host 把几 KB 的 `.mpls` 当视频直传。
@@ -182,7 +183,7 @@ void main() {
       runnerCalls.add(args);
       return Uint8List.fromList(<int>[0x47]);
     });
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_bd_sync').path,
       port: 0,
       token: token,
@@ -342,9 +343,10 @@ void main() {
       return res.statusCode;
     }
 
+    // 缺 token：端点表的票据门回 403 `invalid_ticket`（与错 token 同一个拒绝）。
     expect(
       await status(clip.replace(queryParameters: <String, String>{'n': '0'})),
-      401,
+      403,
     );
     expect(
       await status(clip.replace(path: '/api/library/videos/plain/bdclip.m2ts')),

@@ -3,7 +3,6 @@
 /// store/browse.rs）。
 library;
 
-export 'search_kernel.dart'
-    show kSrsSearchKernelUnavailable, srsDupeNormBatch, srsSearchNodeJson;
+export 'search_kernel.dart' show srsDupeNormBatch, srsSearchNodeJson;
 export 'search_node.dart';
 export 'search_parser.dart' show parseAnkiSearch;

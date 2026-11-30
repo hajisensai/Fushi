@@ -39,6 +39,15 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
+import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
+    show
+        FushiFloatingChromeController,
+        FushiFloatingChromeOverlay,
+        FushiFloatingChromeScope;
+import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
+    show FushiScrollAwayChrome;
+import 'package:fushi/src/utils/components/fushi_static_masthead.dart'
+    show FushiStaticMasthead;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_poster_block.dart'
     show fushiPosterColors, fushiPosterHue;
@@ -67,7 +76,11 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'srs_test_support.dart'
-    show SrsTestAppModel, openSrsTestStorage, srsSettle;
+    show
+        SrsTestAppModel,
+        openSrsTestStorage,
+        srsSettle,
+        srsTestDonationOverrides;
 import 'support/srs_write_settle.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
@@ -316,6 +329,7 @@ Future<void> _pumpPage(
     ProviderScope(
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => appModel),
+        ...srsTestDonationOverrides,
         srsStoreProvider.overrideWith((Ref ref) async => store),
         // 复习页先等 RWKV 服务装配到 store 上：测试不起真服务（会去下载权重），要用 RWKV 的用例自己给
         // `store.rwkv` 装替身。
@@ -334,9 +348,6 @@ Future<void> _pumpPage(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -482,6 +493,64 @@ void main() {
       },
     );
 
+    testWidgets('[$ds] 首页页头大字与库页同一套：随滚动收缩、正文从页头底下穿过', (
+      WidgetTester tester,
+    ) async {
+      final SrsDbStore store = await _openStore(tester);
+      await _addLapis(tester, store, '食べる');
+      await _pumpPage(
+        tester,
+        store: store,
+        apple: apple,
+        size: const Size(420, 800),
+        page: const SrsDeckListPage(),
+      );
+      final Finder masthead = find.byType(FushiStaticMasthead);
+      expect(masthead, findsOneWidget);
+      // 与首页 / 库页同一套页头大字工具区，不再是「收起外壳 + 正文」竖排（大字
+      // 钉死不收、正文在页头下沿硬切）。
+      expect(
+        find.ancestor(
+          of: masthead,
+          matching: find.byType(FushiFloatingChromeOverlay),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(
+          of: masthead,
+          matching: find.byType(FushiScrollAwayChrome),
+        ),
+        findsNothing,
+      );
+      // 正文铺到页头底下：主滚动区的顶边不低于页头顶边。
+      final Finder body = find
+          .descendant(
+            of: find.byType(SrsDeckListPage),
+            matching: find.byWidgetPredicate(
+              (Widget w) =>
+                  w is Scrollable &&
+                  axisDirectionToAxis(w.axisDirection) == Axis.vertical,
+            ),
+          )
+          .first;
+      expect(
+        tester.getTopLeft(body).dy,
+        lessThanOrEqualTo(tester.getTopLeft(masthead).dy),
+      );
+      final FushiFloatingChromeController chrome =
+          FushiFloatingChromeScope.maybeOf(tester.element(masthead))!;
+      expect(chrome.mastheadScrollOffset.value, 0);
+      await tester.drag(body, const Offset(0, -200));
+      await _settle(tester);
+      expect(
+        chrome.mastheadScrollOffset.value,
+        greaterThan(0),
+        reason: '滚动驱动页头大字收缩',
+      );
+      await _unmount(tester);
+    });
+
     testWidgets('[$ds] 牌组列表：空库给出「添加第一张卡」，加卡后显示新卡计数', (
       WidgetTester tester,
     ) async {
@@ -514,11 +583,6 @@ void main() {
         find.byKey(const ValueKey<String>('srs-masthead-start')),
         findsNothing,
         reason: '没有卡：没有今日计划，页头也不给「开始复习」',
-      );
-      // 排程内核可用：不出「内核不可用」横幅。
-      expect(
-        find.byKey(const ValueKey<String>('srs-engine-missing')),
-        findsNothing,
       );
 
       await _unmount(tester);
@@ -1447,7 +1511,7 @@ void main() {
       await tester.runAsync(() => store.deleteDeck(kanji));
       ProviderScope.containerOf(
         tester.element(find.byType(SrsDeckListPage)),
-      ).read(srsRevisionProvider.notifier).state++;
+      ).read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester, rounds: 40);
       expect(row(kanji), findsNothing);
       expect(detail(spark), findsOneWidget, reason: '悬空选中 id 已丢弃');
@@ -1515,11 +1579,11 @@ void main() {
       // 之后别处（同步来的对端改动）把它改成展开、列表重读：以重读的数据为准，本地覆盖
       // 不能把它一直钉在「收起」。
       await tester.runAsync(() => store.setDeckCollapsed(parent, false));
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester);
       expect(childHeight(), greaterThan(0), reason: '重读的数据晚于本地写入：撤掉覆盖');
       await tester.runAsync(() => store.setDeckCollapsed(parent, true));
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await _settle(tester, rounds: _kTreeSettleRounds);
       expect(childHeight(), 0);
 
@@ -4108,25 +4172,6 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('排程内核不可用：横幅提示，复习页不给评分', (WidgetTester tester) async {
-    final SrsStorage srs = (await tester.runAsync(openSrsTestStorage))!;
-    final SrsDbStore store = (await tester.runAsync(
-      () =>
-          SrsDbStore.open(core: srs.core, profileUid: _kProfile, deviceId: 'd'),
-    ))!;
-    await _pumpPage(
-      tester,
-      store: store,
-      apple: false,
-      page: const SrsDeckListPage(),
-    );
-    expect(
-      find.byKey(const ValueKey<String>('srs-engine-missing')),
-      findsOneWidget,
-    );
-    await _unmount(tester);
-  });
-
   testWidgets('新手引导的复习介绍：四个要点都能渲染', (WidgetTester tester) async {
     final List<OnboardingTutorialItem> items = srsOnboardingTutorialItems();
     expect(items, hasLength(4));
@@ -4678,7 +4723,6 @@ void _appleHomeTests() {
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: FushiDesignSystem.cupertino,
             glass: FushiGlassMaterial.off,
             glassDesign: true,
           ),
