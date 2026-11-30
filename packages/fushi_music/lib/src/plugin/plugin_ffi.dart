@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_music_library.dart';
@@ -406,7 +407,7 @@ final class MusicPluginStepWorker {
 
   static Future<MusicPluginStepWorker> spawn() async {
     final ReceivePort replies = ReceivePort('music-plugin-step');
-    final Isolate isolate = await Isolate.spawn<SendPort>(
+    final Isolate isolate = await spawnOwnedIsolate<SendPort>(
       _main,
       replies.sendPort,
       debugName: 'music-plugin-step',

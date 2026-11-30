@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import 'fushi_rwkv_library.dart';
@@ -393,7 +394,7 @@ class RwkvSchedWorker {
         : FushiRwkv.load(libraryPath: libraryPath);
     final _Bindings bindings = _Bindings(library.library);
     final ReceivePort responses = ReceivePort('fushi-rwkv-sched');
-    final Isolate isolate = await Isolate.spawn<_Boot>(
+    final Isolate isolate = await spawnOwnedIsolate<_Boot>(
       _main,
       _Boot(responses.sendPort, library.libraryPath, config),
       debugName: 'fushi-rwkv-sched',

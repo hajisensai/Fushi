@@ -34,6 +34,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_engine/ocr/charspot_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/ctc_column_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/manga_ocr_custom_model.dart';
@@ -1134,7 +1135,7 @@ class _IsolatePageSession
     _events.listen(_onMessage);
     unawaited(() async {
       try {
-        await Isolate.spawn<_PageSessionIsolateArgs>(
+        await spawnOwnedIsolate<_PageSessionIsolateArgs>(
           _pageSessionIsolateMain,
           _PageSessionIsolateArgs(
             events: _events.sendPort,
@@ -1446,7 +1447,7 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
     _events.listen(_onMessage);
     unawaited(() async {
       try {
-        await Isolate.spawn<_JobIsolateArgs>(
+        await spawnOwnedIsolate<_JobIsolateArgs>(
           _volumeJobIsolateMain,
           _JobIsolateArgs(
             events: _events.sendPort,
