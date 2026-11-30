@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 锁外探测目标的调用：`exists` / `stat` / `length`（含同步版）在 Windows 内核里
 /// 都会短暂打开目标（BUG-5651）。
 final RegExp _outsideLockProbe = RegExp(
@@ -21,13 +23,7 @@ const Set<String> _controlKeywords = <String>{
   'catch',
 };
 
-/// 把 `//` 注释换成等长空格（偏移不变），免得注释里的字眼被当成代码。
-String _blankLineComments(String source) => source.replaceAllMapped(
-  RegExp(r'//[^\n]*'),
-  (Match m) => ' ' * m.group(0)!.length,
-);
-
-/// [index] 所在函数体从 `{` 到 [index] 的那一段（[source] 已去注释）。从 [index]
+/// [index] 所在函数体从 `{` 到 [index] 的那一段（[source] 已用 [maskComments] 掩掉注释）。从 [index]
 /// 往外逐层找没配对的 `{`，第一个前面是参数表（`)`，可带 `async` / `async*` /
 /// `sync*`）且不是 if / for / while / switch / catch 的就是函数体。找不到时
 /// 返回从文件开头起的一段。
@@ -76,7 +72,7 @@ String enclosingBodyPrefix(String source, int index) {
 
 /// [source] 里每次原子读之前、同一函数体内锁外探测的位置（`行号: 那一行`）。
 List<String> outsideLockProbesBeforeAtomicReads(String source) {
-  final String code = _blankLineComments(source);
+  final String code = maskComments(source);
   final List<String> hits = <String>[];
   for (final Match read in _atomicRead.allMatches(code)) {
     final String prefix = enclosingBodyPrefix(code, read.start);
