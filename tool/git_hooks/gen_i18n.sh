@@ -19,7 +19,8 @@
 #
 # Skipped, with a line saying why, when the workspace is not resolved yet (a
 # fresh `git worktree add`: tool/setup_worktree.ps1 / bootstrap generates it
-# after pub get) or the dependencies changed since the last pub get (`dart run
+# after pub get; the patched-package links are created right away, so the first
+# resolution finds them) or the dependencies changed since the last pub get (`dart run
 # slang` would resolve them itself, from the network, without the pub-cache
 # patches -- run the bootstrap instead). Nothing to do on a ref that still
 # tracks strings.g.dart (no fushi/tool/gen_i18n.dart).
@@ -44,7 +45,28 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 gen="$root/fushi/tool/gen_i18n.dart"
 [ -f "$gen" ] || exit 0
 cfg="$root/.dart_tool/package_config.json"
+patched="$root/fushi/tool/patched_pub.dart"
 if [ ! -f "$cfg" ]; then
+  # A fresh checkout: the root pubspec's path overrides point at links under
+  # .dart_tool/fushi_patched/ that nothing created yet, so the FIRST resolution
+  # (`dart run melos bootstrap` resolves the workspace before its pre hook runs)
+  # would fail. Create them now; patched_pub.dart needs only dart:*, so any Dart
+  # works (the one of FLUTTER_ROOT / next to flutter on PATH, as ci/apply-patches.sh).
+  if [ -f "$patched" ]; then
+    d=
+    if [ -n "${FLUTTER_ROOT:-}" ] && [ -x "$FLUTTER_ROOT/bin/dart" ]; then
+      d="$FLUTTER_ROOT/bin/dart"
+    elif command -v flutter >/dev/null 2>&1; then
+      d="$(dirname "$(command -v flutter)")/dart"
+    elif command -v dart >/dev/null 2>&1; then
+      d=dart
+    fi
+    if [ -n "$d" ] && "$d" "$patched" link "--repo=$root" >/dev/null; then
+      say "patched packages linked (.dart_tool/fushi_patched/)"
+    else
+      say "could not link the patched packages; run bash ci/apply-patches.sh before the first pub get / melos bootstrap"
+    fi
+  fi
   say "workspace not resolved yet (no .dart_tool/package_config.json); tool/setup_worktree.ps1 or tool/bootstrap.sh generates strings.g.dart after pub get"
   exit 0
 fi
@@ -76,7 +98,6 @@ fi
 # .dart_tool/fushi_patched/ (fushi/tool/patched_pub.dart): a ref with another
 # patch set needs them pointed at its copies before anything compiles (and
 # before `dart run slang` checks the resolution). A no-op when they match.
-patched="$root/fushi/tool/patched_pub.dart"
 if [ -f "$patched" ] && ! "$dart" "$patched" link "--repo=$root" >/dev/null; then
   say "fushi/tool/patched_pub.dart link failed; patched packages are stale -- run: bash ci/apply-patches.sh"
   hook_exit 1

@@ -295,6 +295,12 @@ jobs:
     - name: Flutter pub get
       working-directory: fushi
       run: flutter pub get
+    # On this clean runner the pub cache holds only what pub get just extracted, so a
+    # patch file found there means ci/apply-patches.sh wrote the global cache again
+    # (the bug fushi/tool/patched_pub.dart exists to prevent); stale links fail too.
+    # A diagnostic of the host, so it runs here and not inside flutter test.
+    - name: Patched packages diagnostic (links current, pub cache untouched)
+      run: dart fushi/tool/patched_pub.dart check
 
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n

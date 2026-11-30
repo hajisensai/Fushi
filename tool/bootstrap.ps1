@@ -1,5 +1,7 @@
 ﻿# Workspace bootstrap for Windows (workaround for melos CJK encoding bug).
-# On Linux/CI, use `dart run melos bootstrap` instead.
+# On Linux/macOS use tool/bootstrap.sh. A fresh clone cannot start with `dart run melos bootstrap`:
+# melos resolves the workspace before its pre hook, and the patched-package links do not exist yet
+# (run bash ci/apply-patches.sh first; docs/agent/build.md).
 #
 # 网络：`flutter pub get` 走的是本进程的环境变量（HTTPS_PROXY / HTTP_PROXY /
 # NO_PROXY），子进程只能继承，不会自己去找代理。而 agent 每次工具调用都是新

@@ -44,7 +44,7 @@ bundle 布局：`build/linux/x64/<mode>/bundle/{fushi, lib/, data/, mihon_bridge
 
 ## 准备 + 构建
 
-`tool/bootstrap.sh`（Windows：`.\tool\bootstrap.ps1`）一条命令完成：取回不入库的预编译二进制（见「vendored 二进制」）→ `ci/apply-patches.sh`（建补丁包链接 + Flutter SDK 补丁，必须在 pub get 之前）→ `flutter pub get`。`melos bootstrap` 经 pre / post hook 做同样两步。然后：
+`tool/bootstrap.sh`（Windows：`.\tool\bootstrap.ps1`）一条命令完成：取回不入库的预编译二进制（见「vendored 二进制」）→ `ci/apply-patches.sh`（建补丁包链接 + Flutter SDK 补丁，必须在 pub get 之前）→ `flutter pub get`。`melos bootstrap` 经 pre / post hook 做同样两步，**但新 clone 上 `dart run melos bootstrap` 不能当第一步**：melos 是根 dev_dependency，`dart run melos` 先解析 workspace，这时补丁包的 path override（`.dart_tool/fushi_patched/<包>`）还没有链接，直接报「could not find package … at .dart_tool/fushi_patched/…」，到不了 pre 钩子（2026-11-30 实测）。新 clone 的正确顺序：`bash ci/apply-patches.sh`（或直接 `tool/bootstrap.sh` / `bootstrap.ps1`）→ `dart run melos bootstrap`。装了本仓 git 钩子（`tool/git_hooks/install.sh`）的 `git worktree add` / checkout 会在 post-checkout 里先建好链接（`gen_i18n.sh`），之后 melos 也能直接起。然后：
 
 > **代理**：`pub get` 只认继承来的 `HTTPS_PROXY`/`HTTP_PROXY`，而 agent 每次工具调用都是新 shell —— 上一条命令里设的代理不会留到下一条，这是「`setup_worktree.ps1` 首跑 socket error、带代理重跑就过」的根因。`bootstrap.ps1` 按 `调用方环境变量 > FUSHI_BOOTSTRAP_PROXY > <主 checkout>/tool/bootstrap.local.env`（gitignore，本机私有，一次配好所有 worktree 通用）取代理，三者都没有也照常直连跑（CI 不受影响），只是会先探一次 pub.dev 并在不通时把配法打在前面——**探测只示警不拦路**（实测单次探测会误报：探测 10s 超时失败的同一时刻，`pub get` 自带重试仍 45s 跑通），真判死刑交给 `pub get` 自己，失败时把同一份配法作为报错抛出。代理地址绝不写进入库脚本。
 

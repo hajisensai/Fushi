@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
@@ -129,40 +128,28 @@ void main() {
     expect(tool, contains('_isWithin(pubCache, store)'));
   });
 
-  test('真正的 pub cache 里没有补丁文件（有就是旧分支 apply-patches 留的残留）', () {
-    final String cache = defaultPubCache(Platform.environment);
-    final List<String> residue = <String>[];
-    void scan(String patchDir, String cacheDir) {
-      if (!Directory(cacheDir).existsSync()) return;
-      for (final String rel in relativeFiles(Directory(patchDir))) {
-        final File inCache = File('$cacheDir/$rel');
-        if (!inCache.existsSync()) continue;
-        final Uint8List a = inCache.readAsBytesSync();
-        final Uint8List b = File('$patchDir/$rel').readAsBytesSync();
-        if (a.length == b.length && _same(a, b)) residue.add('$cacheDir/$rel');
-      }
-    }
-
-    for (final String id in dirNames('ci/patches/hosted')) {
-      scan('$root/ci/patches/hosted/$id', '$cache/hosted/pub.dev/$id');
-    }
-    for (final String id in dirNames('ci/patches/git')) {
-      scan('$root/ci/patches/git/$id', '$cache/git/$id');
-    }
+  // 「真正的 pub cache 里没有补丁文件」读的是宿主状态：迁移期间机器上只要有旧分支
+  // bootstrap 过，它在所有新分支和 dist slot 上都会红、与被测代码无关。所以它是
+  // `patched_pub.dart check` 诊断子命令，由干净 runner 上的 CI job 显式调用；这里只
+  // 钉住那一步还在、且在 pub get 之后（判据本身的单测在 patched_pub_test.dart）。
+  test('pub cache 残留诊断由干净 runner 上的 CI job 调用（main.yml build，pub get 之后）', () {
+    final String main = read('.github/workflows/main.yml');
+    final int build = main.indexOf('\n  build:\n');
+    final int next = main.indexOf(
+      RegExp(r'\n  [a-z][a-z0-9_-]*:\n'),
+      build + 1,
+    );
+    final String job = main.substring(build, next < 0 ? main.length : next);
+    final int get = job.indexOf('run: flutter pub get');
+    final int check = job.indexOf(
+      'run: dart fushi/tool/patched_pub.dart check',
+    );
+    expect(get, greaterThan(0), reason: 'main.yml build 没有 pub get 了？');
     expect(
-      residue,
-      isEmpty,
+      check,
+      greaterThan(get),
       reason:
-          '全局 pub cache 里有与补丁逐字相同的文件——还在用旧 ci/apply-patches.sh 的'
-          '分支 bootstrap 过。跑一次 `bash ci/apply-patches.sh`（patched_pub.dart sync）'
-          '会按 pub.dev 原包恢复；那个分支合入 develop 后不再复发：\n${residue.join('\n')}',
+          'main.yml build 在 pub get 之后要跑 `dart fushi/tool/patched_pub.dart check`',
     );
   });
-}
-
-bool _same(Uint8List a, Uint8List b) {
-  for (int i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }

@@ -2,7 +2,9 @@
 //
 //   dart fushi/tool/patched_pub.dart sync    # heal the pub cache + link (bootstrap / prepare / CI)
 //   dart fushi/tool/patched_pub.dart link    # link only (git hooks after a branch switch)
-//   dart fushi/tool/patched_pub.dart check   # exit 1 when a link is missing or stale (no network)
+//   dart fushi/tool/patched_pub.dart check   # diagnostic: exit 1 when a link is missing / stale or the
+//                                            # pub cache holds patch files (no network; CI calls it)
+//   dart fushi/tool/patched_pub.dart gc      # store housekeeping only (sync does it too)
 //
 // Called through `bash ci/apply-patches.sh`, which every flow runs BEFORE its
 // first pub get in the workspace (bootstrap, dist worker prepare, every CI job).
@@ -56,22 +58,36 @@ Future<void> main(List<String> args) async {
       case 'sync':
         await healPubCache(env);
         await linkAll(env);
+        gcStore(env);
       case 'link':
         await linkAll(env);
       case 'heal':
         await healPubCache(env);
+      case 'gc':
+        gcStore(env);
       case 'check':
-        final List<String> problems = checkLinks(env);
+        final List<String> problems = <String>[
+          ...checkLinks(env),
+          for (final String f in pubCacheResidue(env))
+            'pub cache holds a patch file (an older branch\'s ci/apply-patches.sh '
+                'copied it there): $f',
+        ];
         for (final String p in problems) {
           stderr.writeln('patched_pub: $p');
         }
         if (problems.isNotEmpty) {
-          stderr.writeln('patched_pub: run `bash ci/apply-patches.sh`');
+          stderr.writeln(
+            'patched_pub: run `bash ci/apply-patches.sh` (links + pub cache heal)',
+          );
           exitCode = 1;
+        } else {
+          stdout.writeln(
+            'patched_pub: links current, no patch file in the pub cache (${env.pubCache})',
+          );
         }
       default:
         stderr.writeln(
-          'usage: dart fushi/tool/patched_pub.dart sync|link|heal|check [--repo=<root>]',
+          'usage: dart fushi/tool/patched_pub.dart sync|link|heal|gc|check [--repo=<root>]',
         );
         exitCode = 64;
     }
@@ -427,7 +443,9 @@ void deleteTree(Directory dir) {
 /// remove + create of one link, which is not atomic (a junction cannot be
 /// renamed over another), and fail on each other's half-done swap. The OS
 /// file lock goes away with the process, so a killed run leaves none behind.
-/// Store entries need no lock: they are built under unique temp names.
+/// Store entries are built under unique temp names; the store's GC lock, held
+/// shared here (see [gcStore]), keeps an entry from being collected between
+/// being found and being linked.
 Future<void> linkAll(PatchedPubEnv env) async {
   final List<PatchTarget> targets = readTargets(env.repoRoot);
   final Directory linkDir = Directory('${env.repoRoot}/$kLinkDir')
@@ -437,7 +455,17 @@ Future<void> linkAll(PatchedPubEnv env) async {
   ).openSync(mode: FileMode.append);
   try {
     lock.lockSync(FileLock.blockingExclusive);
-    await _linkAllLocked(env, targets, linkDir);
+    Directory(env.store).createSync(recursive: true);
+    final RandomAccessFile gc = File(
+      '${env.store}/$_gcLockName',
+    ).openSync(mode: FileMode.append);
+    try {
+      gc.lockSync(FileLock.blockingShared);
+      await _linkAllLocked(env, targets, linkDir);
+      _registerCheckout(env, targets);
+    } finally {
+      gc.closeSync();
+    }
   } finally {
     lock.closeSync();
   }
@@ -507,6 +535,191 @@ List<String> checkLinks(PatchedPubEnv env) {
     }
   }
   return problems;
+}
+
+/// Files in the real pub cache that are byte-identical to a patch overlay file:
+/// what an older branch's ci/apply-patches.sh (which copied the overlay into the
+/// cache) leaves behind. `check` reports them; `sync` / `heal` restore them.
+/// Reads only this host's state, so it is a diagnostic for a clean CI runner
+/// (`patched_pub.dart check` after pub get), not a unit-test assertion.
+List<String> pubCacheResidue(PatchedPubEnv env) {
+  final List<String> residue = <String>[];
+  for (final PatchTarget t in readTargets(env.repoRoot)) {
+    final String cacheDir = switch (t) {
+      HostedTarget() =>
+        '${env.pubCache}/hosted/${_hostedDirName(env.hostedUrl)}/${t.name}-${t.version}',
+      GitTarget() => '${env.pubCache}/git/${_baseName(t.patchDir)}',
+    };
+    if (!Directory(cacheDir).existsSync()) continue;
+    for (final String rel in relativeFiles(t.patchDir)) {
+      final File inCache = File('$cacheDir/$rel');
+      if (!inCache.existsSync()) continue;
+      final File patch = File('${t.patchDir.path}/$rel');
+      if (inCache.lengthSync() != patch.lengthSync()) continue;
+      if (_bytesEqual(inCache.readAsBytesSync(), patch.readAsBytesSync())) {
+        residue.add('$cacheDir/$rel');
+      }
+    }
+  }
+  return residue;
+}
+
+// ---------------------------------------------------------------------------
+// Store housekeeping.
+//
+// The store only grows otherwise: every patch-set change is a new entry, and a
+// killed build leaves its half-written `.tmp/<key>-<pid>-<micros>` behind.
+// Entries are collected only when no registered checkout links them any more
+// and they have been idle for [kEntryMaxIdle]; a checkout registers itself
+// (`refs/<hash of its path>`) on every link and is forgotten once its link
+// directory is gone. A collected entry that some unregistered checkout still
+// needed is rebuilt by its next `link` (heavy.dart, the git hooks and every
+// bootstrap run it), from the archive cache or the network.
+
+const String _gcLockName = '.gc.lock';
+
+/// Left-over temp builds older than this are from killed runs (a build takes seconds).
+const Duration kTmpMaxAge = Duration(hours: 1);
+
+/// Unreferenced entries / archives idle this long are collected.
+const Duration kEntryMaxIdle = Duration(days: 14);
+
+const Set<String> _storeHousekeeping = <String>{
+  '.tmp',
+  'archives',
+  'verified',
+  'refs',
+  'used',
+};
+
+void _registerCheckout(PatchedPubEnv env, List<PatchTarget> targets) {
+  final String id = sha256Hex(
+    utf8.encode(_norm(env.repoRoot)),
+  ).substring(0, 16);
+  _writeAtomic(File('${env.store}/refs/$id'), '${env.repoRoot}\n');
+  final DateTime now = DateTime.now();
+  for (final PatchTarget t in targets) {
+    final File used = File('${env.store}/used/${storeKey(t)}');
+    // One write a day per entry is enough for a 14-day idle clock.
+    if (used.existsSync() &&
+        now.difference(used.lastModifiedSync()) < const Duration(days: 1)) {
+      continue;
+    }
+    used.parent.createSync(recursive: true);
+    used.writeAsStringSync('${now.toUtc().toIso8601String()}\n');
+  }
+}
+
+void _writeAtomic(File f, String content) {
+  f.parent.createSync(recursive: true);
+  final File part = File('${f.path}.$pid.part')..writeAsStringSync(content);
+  part.renameSync(f.path);
+}
+
+/// Removes stale temp builds, then entries / archives no registered checkout
+/// uses. Skips the entry / archive part (the temp cleanup still runs) while
+/// another process links: it holds the store's GC lock shared.
+void gcStore(PatchedPubEnv env, {DateTime? now}) {
+  final DateTime at = now ?? DateTime.now();
+  if (!Directory(env.store).existsSync()) return;
+  int removed = 0;
+
+  // 1. Killed runs' temp builds; the name carries its start time.
+  for (final Directory d in _listDirs('${env.store}/.tmp') ?? <Directory>[]) {
+    final int? micros = int.tryParse(_baseName(d).split('-').last);
+    final DateTime started = micros != null
+        ? DateTime.fromMicrosecondsSinceEpoch(micros)
+        : d.statSync().modified;
+    if (at.difference(started) > kTmpMaxAge && _tryDelete(d, env)) removed++;
+  }
+  for (final File f in _listFiles('${env.store}/archives')) {
+    if (f.path.endsWith('.part') &&
+        at.difference(f.lastModifiedSync()) > kTmpMaxAge) {
+      f.deleteSync();
+      removed++;
+    }
+  }
+
+  final RandomAccessFile lock = File(
+    '${env.store}/$_gcLockName',
+  ).openSync(mode: FileMode.append);
+  try {
+    try {
+      lock.lockSync(FileLock.exclusive);
+    } on FileSystemException {
+      env.log('patched_pub: store gc skipped entries (a link is running)');
+      return;
+    }
+    // 2. Entries still linked from a registered checkout.
+    final Set<String> live = <String>{};
+    for (final File ref in _listFiles('${env.store}/refs')) {
+      if (ref.path.endsWith('.part')) continue;
+      final String checkout = ref.readAsStringSync().trim();
+      final Directory links = Directory('$checkout/$kLinkDir');
+      if (!links.existsSync()) {
+        ref.deleteSync();
+        continue;
+      }
+      for (final FileSystemEntity e in links.listSync(followLinks: false)) {
+        if (e is! Link) continue;
+        final String target = e.targetSync();
+        if (_isWithin(env.store, target)) {
+          live.add(_baseName(Directory(target)));
+        }
+      }
+    }
+    // 3. Unreferenced, idle entries.
+    final List<String> kept = <String>[];
+    for (final Directory d in _listDirs(env.store) ?? <Directory>[]) {
+      final String key = _baseName(d);
+      if (key.startsWith('.') || _storeHousekeeping.contains(key)) continue;
+      final File used = File('${env.store}/used/$key');
+      final DateTime last = used.existsSync()
+          ? used.lastModifiedSync()
+          : d.statSync().modified;
+      if (live.contains(key) || at.difference(last) <= kEntryMaxIdle) {
+        kept.add(key);
+        continue;
+      }
+      if (_tryDelete(d, env)) {
+        removed++;
+        if (used.existsSync()) used.deleteSync();
+        env.log('patched_pub: store gc removed $key (no checkout links it)');
+      } else {
+        kept.add(key);
+      }
+    }
+    // 4. Archives no kept entry is built from, idle as long.
+    for (final File f in _listFiles('${env.store}/archives')) {
+      final String name = _baseName(f);
+      if (!name.endsWith('.tar.gz')) continue;
+      final String id = name.substring(0, name.length - '.tar.gz'.length);
+      if (kept.any((String k) => k.startsWith('$id-'))) continue;
+      if (at.difference(f.lastModifiedSync()) > kEntryMaxIdle) {
+        f.deleteSync();
+        removed++;
+      }
+    }
+  } finally {
+    lock.closeSync();
+  }
+  if (removed > 0) env.log('patched_pub: store gc removed $removed item(s)');
+}
+
+bool _tryDelete(Directory d, PatchedPubEnv env) {
+  try {
+    deleteTree(d);
+    return true;
+  } on FileSystemException catch (e) {
+    // Still open somewhere (Windows): try again on the next sync.
+    env.log('patched_pub: store gc could not remove ${d.path}: ${e.message}');
+    return false;
+  }
+}
+
+List<File> _listFiles(String dir) {
+  if (!Directory(dir).existsSync()) return <File>[];
+  return Directory(dir).listSync(followLinks: false).whereType<File>().toList();
 }
 
 // ---------------------------------------------------------------------------

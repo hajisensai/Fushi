@@ -200,6 +200,12 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Remove aliyun mirrors from gradle files': _setup,
     'Flutter pub get': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
+    'Patched packages diagnostic (links current, pub cache untouched)':
+        GateCoverage.ciOnly(
+          'reads the host pub cache: only a clean runner proves ci/apply-patches.sh '
+          'never writes it (a dev machine an older branch bootstrapped would be red '
+          'whatever the change)',
+        ),
     'Run dart analyze': GateCoverage.local(LocalGate.flutterAnalyze),
     'fushi_lints gate (plugin-loaded sentinel + allowance ratchet)':
         GateCoverage.local(LocalGate.fushiLintsGate),

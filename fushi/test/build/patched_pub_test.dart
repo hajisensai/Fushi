@@ -404,6 +404,89 @@ void main() {
     );
   });
 
+  test('pubCacheResidue（check 诊断的判据）：缓存里与补丁逐字相同的文件才算，heal 后清零', () async {
+    seedPristineCache();
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final PatchedPubEnv e = env(a, <String>[]);
+    expect(pubCacheResidue(e), isEmpty);
+    // 旧 apply-patches 的做法：把补丁 cp 进 pub cache。
+    File(
+      '${fooInCache()}/lib/foo.dart',
+    ).writeAsStringSync('int answer() => 42;\n');
+    expect(
+      pubCacheResidue(e).map((String p) => p.replaceAll(r'\', '/')),
+      <String>['${fooInCache()}/lib/foo.dart'.replaceAll(r'\', '/')],
+    );
+    await healPubCache(e);
+    expect(pubCacheResidue(e), isEmpty);
+  });
+
+  test('store gc：清被杀进程的 .tmp 残骸、没有 checkout 再链的闲置条目；在用的、新的不动', () async {
+    final List<String> log = <String>[];
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final String b = checkout(
+      'b',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 43;\n'},
+    );
+    await linkAll(env(a, log));
+    await linkAll(env(b, log));
+    final String entryA = linkTarget(a);
+    final String entryB = linkTarget(b);
+    expect(entryA, isNot(entryB));
+    final String store = '${tmp.path}/store';
+    final DateTime now = DateTime.now();
+    final Directory killed = Directory(
+      '$store/.tmp/foo-1.0.0-0123456789abcdef-4242-'
+      '${now.subtract(const Duration(hours: 3)).microsecondsSinceEpoch}',
+    )..createSync(recursive: true);
+    File('${killed.path}/lib/foo.dart')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('half');
+    final Directory building = Directory(
+      '$store/.tmp/foo-1.0.0-0123456789abcdef-4243-${now.microsecondsSinceEpoch}',
+    )..createSync(recursive: true);
+    // b 这个 checkout 被删了（先删链接，别顺着 junction 删进 store）。
+    Link('$b/$kLinkDir/foo').deleteSync();
+    Directory(b).deleteSync(recursive: true);
+
+    gcStore(env(a, log), now: now);
+    expect(killed.existsSync(), isFalse, reason: '超时的 .tmp 是被杀进程留下的');
+    expect(building.existsSync(), isTrue, reason: '正在建的 .tmp 不能动');
+    expect(Directory(entryB).existsSync(), isTrue, reason: '刚用过的条目先留着');
+
+    gcStore(env(a, log), now: now.add(const Duration(days: 15)));
+    expect(Directory(entryB).existsSync(), isFalse, reason: '没人链、闲置过期');
+    expect(Directory(entryA).existsSync(), isTrue, reason: 'a 还链着它');
+    expect(File('$a/$kLinkDir/foo/lib/foo.dart').existsSync(), isTrue);
+    expect(
+      File('$store/archives/foo-1.0.0.tar.gz').existsSync(),
+      isTrue,
+      reason: '还有条目由它建成',
+    );
+    expect(
+      Directory('$store/refs').listSync().length,
+      1,
+      reason: '已删的 checkout 的登记跟着清掉',
+    );
+    // 被回收的条目若还有人要，下次 link 重建。
+    final String c = checkout(
+      'c',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 43;\n'},
+    );
+    await linkAll(env(c, log));
+    expect(linkTarget(c), entryB);
+    expect(
+      File('$c/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
+      'int answer() => 43;\n',
+    );
+  });
+
   test('store 不许放进 pub cache 里', () {
     expect(
       () => PatchedPubEnv(
