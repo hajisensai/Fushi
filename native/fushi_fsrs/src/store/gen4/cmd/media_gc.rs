@@ -5,7 +5,7 @@
 //!
 //! 逐名回收（裸文件名、存活引用不区分大小写、读不到文件移出、宽限期内留着、删不掉留着）`media_gc::sweep`、参数解析
 //! `CollectArgs`、直接给的名字 `add_names`、`media_refs` 列的拆分 `add_refs`、笔记类型文本里的引用与「只留裸文件名」
-//! `finish_live_refs` / `caches::note_type_view_texts` 都与协议 3 同一个函数。这里只换「从哪读、存哪」：
+//! `finish_live_refs` / `caches::NoteTypeMedia` 都与协议 3 同一个函数。这里只换「从哪读、存哪」：
 //!
 //! - **待回收集合**是本机状态（不进真相、不同步、不参与对拍）：存在新代本机状态行（`gen4/local.rs`，`srs_meta` 键
 //!   `local_state/<profile>`）的 `mediaGc` 键里，键名与形态同协议 3（排序的字符串数组，空集合时没有这个键）。按 profile
@@ -37,7 +37,7 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::ref_of;
-use crate::store::caches::{CacheConfig, note_type_view_texts};
+use crate::store::caches::{CacheConfig, NoteTypeMedia};
 use crate::store::gen4::derive::{Index, Ref};
 use crate::store::gen4::local;
 use crate::store::gen4::schema::sql;
@@ -156,7 +156,7 @@ fn live_refs(
 ) -> Result<BTreeSet<String>, String> {
     let mut out: BTreeSet<String> = BTreeSet::new();
     each_refs(t, LIVE_SQL, col, alive_after, &mut out)?;
-    finish_live_refs(&mut out, &note_type_texts(t, col, cfg)?);
+    finish_live_refs(&mut out, &note_type_media(t, col, cfg)?);
     Ok(out)
 }
 
@@ -176,10 +176,10 @@ fn each_refs(
     Ok(())
 }
 
-/// 这个集合全部笔记类型（含已删除的）物化视图里的模板与 CSS 文本（协议 3 `caches::note_type_texts` 的新代版）：每个
-/// 规范笔记类型一份视图——身份记录取类的定义（`Index::definition`），修改按类判定（`Index::class_lines`），与缓存层
-/// 物化笔记类型同一套读法。
-fn note_type_texts(t: &Truth<'_>, col: i64, cfg: &CacheConfig) -> Result<Vec<String>, String> {
+/// 这个集合全部笔记类型（含已删除的）物化视图里的存活引用来源（模板与 CSS 文本、媒体别名表的存储名；协议 3
+/// `caches::note_type_media` 的新代版）：每个规范笔记类型一份视图——身份记录取类的定义（`Index::definition`），修改
+/// 按类判定（`Index::class_lines`），与缓存层物化笔记类型同一套读法。
+fn note_type_media(t: &Truth<'_>, col: i64, cfg: &CacheConfig) -> Result<NoteTypeMedia, String> {
     let ids: Vec<Ref> = t
         .conn()
         .prepare_cached(TYPES_SQL)
@@ -193,7 +193,7 @@ fn note_type_texts(t: &Truth<'_>, col: i64, cfg: &CacheConfig) -> Result<Vec<Str
     for id in &ids {
         canon.insert(ix.canonical(id)?);
     }
-    let mut out = Vec::new();
+    let mut out = NoteTypeMedia::default();
     for c in &canon {
         let Some((kind, _, payload)) = ix.definition(c)? else {
             continue;
@@ -206,7 +206,7 @@ fn note_type_texts(t: &Truth<'_>, col: i64, cfg: &CacheConfig) -> Result<Vec<Str
             lines.iter().map(|(j, s)| (j.as_str(), *s, None)).collect();
         let view =
             crate::registers::note_type_view_of(&payload, &stored, &cfg.builtin_of(&payload))?;
-        note_type_view_texts(&view, &mut out);
+        out.add_view(&view);
     }
     Ok(out)
 }

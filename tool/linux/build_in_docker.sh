@@ -45,18 +45,8 @@ if [[ "$CLEAN" == 1 ]]; then
 fi
 
 echo "==> sync source into volume $SRC_VOL"
-# Remove tracked/untracked source files first so deletions propagate; keep build
-# outputs (fushi/build, native/*/target, native/*/prebuilt, .dart_tool) for speed.
-docker run --rm -v "$SRC_VOL:/src" "$IMAGE" bash -c '
-  cd /src 2>/dev/null || exit 0
-  find . -mindepth 1 -maxdepth 1 ! -name fushi ! -name native ! -name packages -exec rm -rf {} +
-  find fushi -mindepth 1 -maxdepth 1 ! -name build ! -name .dart_tool -exec rm -rf {} + 2>/dev/null || true
-  for d in native/*/; do find "$d" -mindepth 1 -maxdepth 1 ! -name target ! -name prebuilt ! -name "build-linux-x64" -exec rm -rf {} +; done 2>/dev/null || true
-  find packages -mindepth 1 -maxdepth 2 ! -name .dart_tool -path "packages/*/*" -exec rm -rf {} + 2>/dev/null || true
-'
+bash "$(dirname "${BASH_SOURCE[0]}")/sync_src_volume.sh" "$ROOT" "$SRC_VOL" "$IMAGE"
 commit="$(git -C "$ROOT" rev-parse HEAD)"
-(cd "$ROOT" && git ls-files -co --exclude-standard -z | tar --null -T - -cf -) \
-  | docker run --rm -i -v "$SRC_VOL:/src" "$IMAGE" tar -xf - -C /src
 
 mkdir -p "$ROOT/build/linux-dist"
 run_args=(

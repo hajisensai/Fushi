@@ -22,6 +22,7 @@ import 'deck.dart';
 import 'entities.dart';
 import 'ffi/fushi_fsrs_library.dart';
 import 'field_edit.dart';
+import 'media_aliases.dart';
 import 'scheduler.dart';
 import 'source_ref.dart';
 
@@ -395,6 +396,7 @@ SrsNoteTypeView srsNoteTypeViewOfKernel(
     },
     deletedAt: v['da'] as int?,
     builtinKey: v['bk'] as String?,
+    mediaAliases: SrsMediaAliases.fromWire(v['ma']),
     edits: _edits(r, edits),
   );
 }
