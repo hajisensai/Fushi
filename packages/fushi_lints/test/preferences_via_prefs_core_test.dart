@@ -816,6 +816,10 @@ Object x3(C o) {
 }
 ''';
           await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            // e 自己在 try 里调 `_require()` 再接住给默认值：它本身就是一处「靠异常问」；
+            // 它对外不漏失败，所以 x3 对 o.e 的 try 不计。
+            t.lint(src.indexOf('_require();
+    } on StateError'), 8),
             t.lintAt(src, 'pub(app)', length: 3),
             t.lint(src.indexOf('o.a,') + 2, 1),
             t.lint(src.indexOf('o.c,') + 2, 1),

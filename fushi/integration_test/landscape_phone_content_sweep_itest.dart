@@ -92,7 +92,7 @@ void main() {
 
     // 阅读器读的是进程里那一份活设置（不是新 new 的 DB 实例）。
     final ReaderSettings readerSettings =
-        ReaderFushiSource.resolveEffectiveReaderSettings(appModel)!;
+        ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
     final _DetailArt art = await _writeDetailArt();
     final String viewModeBefore = readerSettings.viewMode;
     final String designBefore = appModel.themeNotifier.designSystem;
