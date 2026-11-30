@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 导出目录（制卡图片/音频、thumbnail.jpg 等导出物落点）的目录名。
 ///
@@ -23,18 +23,22 @@ Directory prepareExportDirectoryAt(
   String appDirectoryPath, {
   void Function(Object error, StackTrace stack)? onMigrationError,
 }) {
-  final String directoryPath = p.join(appDirectoryPath, kExportDirectoryName);
+  final String directoryPath = AppStorageArea.exports.pathUnder(
+    appDirectoryPath,
+  );
   final Directory exportDirectory = Directory(directoryPath);
   if (!exportDirectory.existsSync()) {
-    final Directory legacy = Directory(
-      p.join(appDirectoryPath, kLegacyExportDirectoryName),
-    );
-    if (legacy.existsSync()) {
+    for (final String legacyPath in AppStorageArea.exports.legacyPathsUnder(
+      appDirectoryPath,
+    )) {
+      final Directory legacy = Directory(legacyPath);
+      if (!legacy.existsSync()) continue;
       try {
         legacy.renameSync(directoryPath);
       } catch (e, stack) {
         onMigrationError?.call(e, stack);
       }
+      break;
     }
   }
   if (!exportDirectory.existsSync()) {

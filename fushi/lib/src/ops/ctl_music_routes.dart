@@ -155,7 +155,7 @@ enum MusicScrapeJobStatus { running, done, failed, cancelled }
 class MusicScrapeJob {
   MusicScrapeJob(this.id, this.startedAt);
 
-  final String id;
+  final ProcessLocalId id;
   final int startedAt;
   MusicScrapeJobStatus status = MusicScrapeJobStatus.running;
   int done = 0;
@@ -166,7 +166,7 @@ class MusicScrapeJob {
   String? error;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'status': status.name,
     'done': done,
     'total': total,
@@ -193,14 +193,22 @@ class MusicScrapeJobs {
 
   static final MusicScrapeJobs instance = MusicScrapeJobs();
 
-  MusicScrapeJob? last;
-  int _seq = 0;
+  /// 在跑的不淘汰，已结束的只留最后一个。
+  final ProcessLocalTable<MusicScrapeJob> _jobs =
+      ProcessLocalTable<MusicScrapeJob>(
+        'music-scrape',
+        capacity: 1,
+        evictable: (MusicScrapeJob job) =>
+            job.status != MusicScrapeJobStatus.running,
+      );
+
+  MusicScrapeJob? get last => _jobs.values.lastOrNull;
 
   MusicScrapeJob? get running =>
       last?.status == MusicScrapeJobStatus.running ? last : null;
 
   MusicScrapeJob start(int now) =>
-      last = MusicScrapeJob('music-scrape-$now-${++_seq}', now);
+      _jobs.add((ProcessLocalId id) => MusicScrapeJob(id, now));
 }
 
 /// 路由表本体：数据库、模块门、播放器、识别入口、来源移除按回调注入，测试不必起
@@ -480,14 +488,14 @@ List<CtlRoute> buildMusicCtlRoutesFor({
           job.finishedAt = now();
         }
       }();
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
     CtlRoute.post('$kMusicCtlRoot/scrape/cancel', (CtlCall call) async {
       requireMusic();
       final MusicScrapeJob? job = registry.running;
       if (job == null) throw const CtlFailure.notFound('没有正在跑的整库识别');
       job.cancelRequested = true;
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
 
     // ── 扫描根 ─────────────────────────────────────────────────────────

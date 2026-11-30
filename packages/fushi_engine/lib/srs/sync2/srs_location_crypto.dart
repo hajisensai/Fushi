@@ -25,7 +25,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsSync2Result;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
 /// 位置开了加密但本机没有口令：这一轮不同步该位置（UI 提示输入口令）。
 const String kSrsSync2NeedsKey = 'srs location needs passphrase';
@@ -182,14 +182,14 @@ Future<SrsLocationKey> srsDeriveLocationKey(
   bool pendingEnable = false,
 }) async {
   final SrsKdf k = kdf ?? SrsKdf.fresh();
-  final SrsSync2Result r = await host.sync2Command(<String, Object?>{
-    'op': 'derive_key',
-    'passphrase': passphrase,
-    'salt': k.saltHex,
-    'm': k.memoryKib,
-    't': k.iterations,
-    'p': k.parallelism,
-  });
+  final SrsSync2Result r = await host
+      .sync2Command(SrsKernelOp.deriveKey, <String, Object?>{
+        'passphrase': passphrase,
+        'salt': k.saltHex,
+        'm': k.memoryKib,
+        't': k.iterations,
+        'p': k.parallelism,
+      });
   return SrsLocationKey(
     keyHex: r.map['key']! as String,
     kdf: k,
@@ -237,8 +237,7 @@ Future<SrsLocationSeal> srsLocationSealed(
   SrsSync2Host host,
   String locationId,
 ) async => SrsLocationSeal._of(
-  (await host.sync2Command(<String, Object?>{
-    'op': 'location_sealed',
+  (await host.sync2Command(SrsKernelOp.locationSealed, <String, Object?>{
     'location': locationId,
   })).map,
 );
@@ -256,15 +255,15 @@ Future<SrsLocationSeal> srsNoteLocationSealed(
   List<Uint8List> segmentPrefixes = const <Uint8List>[],
 }) async => SrsLocationSeal._of(
   (await host.sync2Command(
+    SrsKernelOp.locationSeal,
     <String, Object?>{
-      'op': 'location_seal',
       'location': locationId,
       'now': nowMs,
       if (kdf != null)
         'kdf': <String, Object?>{...kdf.toJson(), 'check': ?check},
       if (seen) 'seen': true,
     },
-    blobs: <Uint8List>[
+    <Uint8List>[
       for (final Uint8List s in segmentPrefixes)
         Uint8List.sublistView(s, 0, min(s.length, kSrsSegmentPrefixBytes)),
     ],
@@ -495,14 +494,14 @@ class SrsMediaCipher {
 
   Future<Uint8List> seal(String name, Uint8List plain) async =>
       (await host.sync2Command(
-        <String, Object?>{'op': 'seal', 'key': keyHex, 'name': name},
-        blobs: <Uint8List>[plain],
+        SrsKernelOp.seal,
+        <String, Object?>{'key': keyHex, 'name': name},
+        <Uint8List>[plain],
       )).files.single.$2;
 
   /// 把明文文件 [src] 封进 [dst]，返回明文的 sha256（与 [src] 此刻被读到的内容一致——内容寻址的核对不必再读一遍）。
   Future<String> sealFile(String name, File src, File dst) async =>
-      (await host.sync2Command(<String, Object?>{
-            'op': 'seal_file',
+      (await host.sync2Command(SrsKernelOp.sealFile, <String, Object?>{
             'key': keyHex,
             'name': name,
             'src': src.path,
@@ -514,8 +513,7 @@ class SrsMediaCipher {
   Future<SrsMediaOpened> openFile(String name, File src, File dst) async {
     final Map<String, Object?> r;
     try {
-      r = (await host.sync2Command(<String, Object?>{
-        'op': 'open_file',
+      r = (await host.sync2Command(SrsKernelOp.openFile, <String, Object?>{
         'key': keyHex,
         'name': name,
         'src': src.path,
@@ -539,8 +537,9 @@ class SrsMediaCipher {
   Future<Uint8List?> open(String name, Uint8List sealed) async {
     try {
       return (await host.sync2Command(
-        <String, Object?>{'op': 'open', 'key': keyHex, 'name': name},
-        blobs: <Uint8List>[sealed],
+        SrsKernelOp.open,
+        <String, Object?>{'key': keyHex, 'name': name},
+        <Uint8List>[sealed],
       )).files.single.$2;
     } on Object {
       return null;

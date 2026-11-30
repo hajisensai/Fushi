@@ -17,6 +17,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, ProcessLocalTable;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
@@ -36,7 +38,7 @@ class MangaAudioPackageTask extends ChangeNotifier {
     required this.createdAt,
   });
 
-  final String id;
+  final ProcessLocalId id;
   final MangaAudioPackageTaskKind kind;
 
   /// 导出的目标文件 / 导入的包文件。
@@ -98,7 +100,7 @@ class MangaAudioPackageTask extends ChangeNotifier {
   }
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'taskId': id,
+    'taskId': id.value,
     'kind': kind.name,
     'path': path,
     'status': status.name,
@@ -132,22 +134,21 @@ class MangaAudioPackageTasks extends ChangeNotifier {
   static const int kMaxFinished = 20;
 
   final DateTime Function() _now;
-  final List<MangaAudioPackageTask> _tasks = <MangaAudioPackageTask>[];
-  int _seq = 0;
+  final ProcessLocalTable<MangaAudioPackageTask> _tasks =
+      ProcessLocalTable<MangaAudioPackageTask>(
+        'manga-pkg',
+        capacity: kMaxFinished,
+        evictable: (MangaAudioPackageTask task) => task.isTerminal,
+      );
 
   List<MangaAudioPackageTask> get tasks =>
-      List<MangaAudioPackageTask>.unmodifiable(_tasks);
+      List<MangaAudioPackageTask>.unmodifiable(_tasks.values);
 
-  MangaAudioPackageTask? byId(String id) {
-    for (final MangaAudioPackageTask task in _tasks) {
-      if (task.id == id) return task;
-    }
-    return null;
-  }
+  MangaAudioPackageTask? byId(String id) => _tasks[id];
 
   /// 正在写 [path] 的导出任务（同一个目标文件不并发写）。
   MangaAudioPackageTask? activeExportTo(String path) {
-    for (final MangaAudioPackageTask task in _tasks) {
+    for (final MangaAudioPackageTask task in _tasks.values) {
       if (task.kind == MangaAudioPackageTaskKind.export &&
           p.equals(task.path, path) &&
           !task.isTerminal) {
@@ -163,7 +164,7 @@ class MangaAudioPackageTasks extends ChangeNotifier {
     MangaAudioPackageTask? except,
   }) {
     final String claim = mangaPackageBookClaim(bookKey);
-    for (final MangaAudioPackageTask task in _tasks) {
+    for (final MangaAudioPackageTask task in _tasks.values) {
       if (task.kind == MangaAudioPackageTaskKind.import &&
           !task.isTerminal &&
           !identical(task, except) &&
@@ -179,7 +180,7 @@ class MangaAudioPackageTasks extends ChangeNotifier {
     String path,
     Set<String> claims,
   ) {
-    for (final MangaAudioPackageTask task in _tasks) {
+    for (final MangaAudioPackageTask task in _tasks.values) {
       if (task.kind != MangaAudioPackageTaskKind.import || task.isTerminal) {
         continue;
       }
@@ -220,15 +221,16 @@ class MangaAudioPackageTasks extends ChangeNotifier {
       );
     }
     final int now = _now().millisecondsSinceEpoch;
-    final MangaAudioPackageTask task = MangaAudioPackageTask._(
-      id: 'manga-pkg-${kind.name}-$now-${_seq++}',
-      kind: kind,
-      path: path,
-      createdAt: now,
+    final MangaAudioPackageTask task = _tasks.add(
+      (ProcessLocalId id) => MangaAudioPackageTask._(
+        id: id,
+        kind: kind,
+        path: path,
+        createdAt: now,
+      ),
+      kind: 'manga-pkg-${kind.name}',
     );
     if (kind == MangaAudioPackageTaskKind.import) task._claims.addAll(claims);
-    _tasks.add(task);
-    _trimFinished();
     notifyListeners();
     unawaited(() async {
       try {
@@ -249,6 +251,7 @@ class MangaAudioPackageTasks extends ChangeNotifier {
           ..error = '$e';
       } finally {
         task._settle();
+        _tasks.prune();
         notifyListeners();
       }
     }());
@@ -260,16 +263,5 @@ class MangaAudioPackageTasks extends ChangeNotifier {
     if (task.committing) return MangaAudioPackageCancelOutcome.committing;
     task.cancelToken.cancel();
     return MangaAudioPackageCancelOutcome.requested;
-  }
-
-  void _trimFinished() {
-    final List<MangaAudioPackageTask> finished = <MangaAudioPackageTask>[
-      for (final MangaAudioPackageTask t in _tasks)
-        if (t.isTerminal) t,
-    ];
-    final int extra = finished.length - kMaxFinished;
-    for (int i = 0; i < extra; i++) {
-      _tasks.remove(finished[i]);
-    }
   }
 }

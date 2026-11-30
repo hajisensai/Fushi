@@ -108,9 +108,15 @@ class AudiobookSubtitleRefreshException implements Exception {
 }
 
 class SyncAssetPackageService {
-  SyncAssetPackageService({required FushiDatabase db}) : _db = db;
+  SyncAssetPackageService({required FushiDatabase db}) : _database = (() => db);
 
-  final FushiDatabase _db;
+  /// 每次操作现取连接的那一种：长活的宿主（互联 host 的库服务）用它，库换代（切档案 / 恢复备份）之后
+  /// 不会还攥着启动时的那条连接。
+  SyncAssetPackageService.live(FushiDatabase Function() database)
+    : _database = database;
+
+  final FushiDatabase Function() _database;
+  FushiDatabase get _db => _database();
 
   Future<File> exportDictionaryPackage({
     required String dictionaryName,

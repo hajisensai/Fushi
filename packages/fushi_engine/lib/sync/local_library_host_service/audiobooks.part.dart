@@ -1,9 +1,29 @@
 part of '../local_library_host_service.dart';
 
 /// 有声书域（B4 按域拆出）：清单、字幕延迟、导出 / 打包 / 导入 / 删除、播放位置。
-/// 方法逐字搬自 LocalLibraryHostService。
-mixin _LocalLibraryHostAudiobooks
-    on _LocalLibraryHostBase, _LocalLibraryHostShared {
+/// 持有自己的装配期依赖（见构造器）。
+@hostAssembly
+final class LocalAudiobookLibraryHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements
+        AudiobookLibraryHost,
+        AudiobookDelayHost,
+        AudiobookSubtitleHost,
+        AudiobookContentRevisionHost {
+  LocalAudiobookLibraryHost({
+    required LibraryHostContext context,
+    required Directory audioDatabaseRoot,
+    required LocalProgressOnlyHost progressOnly,
+  }) : _audioDatabaseRoot = audioDatabaseRoot,
+       _progressOnly = progressOnly,
+       super(context);
+
+  /// importAudiobook 音频文件落盘根目录。
+  final Directory _audioDatabaseRoot;
+
+  /// 有声书不在库时的断点记录（progress-only，与书 / 视频模块共用一个）。
+  final LocalProgressOnlyHost _progressOnly;
+
   /// host 当前可导出的有声书清单。
   ///
   /// 两类：
@@ -156,26 +176,14 @@ mixin _LocalLibraryHostAudiobooks
       updatedAtMs,
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
-    final ({int delayMs, int updatedAtMs}) current = await getAudiobookDelay(
-      identity,
-    );
-    final ({int delayMs, int updatedAtMs}) winner = resolveDelayLww(
-      aDelayMs: current.delayMs,
-      aUpdatedAtMs: current.updatedAtMs,
-      bDelayMs: clamped,
-      bUpdatedAtMs: cappedAt,
-    );
-    if (winner.updatedAtMs == current.updatedAtMs &&
-        winner.delayMs == current.delayMs) {
-      return; // host 已存更新或相等，no-op。
-    }
-    await _db.setPrefTyped<int>(
-      audiobookDelayPrefKey(identity),
-      winner.delayMs,
-    );
-    await _db.setPrefTyped<int>(
-      audiobookDelayAtPrefKey(identity),
-      winner.updatedAtMs,
+    // 「严格较新者胜」（[resolveDelayLww] 的 a=已存值 平局规则）的比较与写入同一
+    // 事务（BUG-5610）：旧实现先读后写，读与写之间 host 本机调轴写下的更新值会被
+    // 这次过期判定盖掉，值与戳也分两次提交。
+    await _db.applyStampedIntPrefIfNewer(
+      valueKey: audiobookDelayPrefKey(identity),
+      stampKey: audiobookDelayAtPrefKey(identity),
+      value: clamped,
+      stampMs: cappedAt,
     );
   }
 
@@ -276,18 +284,12 @@ mixin _LocalLibraryHostAudiobooks
   }
 
   /// 把有声书包文件导入 host（解包写 DB + 音频文件）。
-  /// 需要在构造器传入 [audioDatabaseRoot]；为 null 时抛 [UnsupportedError]。
   @override
   Future<void> importAudiobook(
     File packageFile, {
     String? bookKeyOverride,
   }) async {
-    final Directory? root = _audioDatabaseRoot;
-    if (root == null) {
-      throw UnsupportedError(
-        'importAudiobook requires audioDatabaseRoot to be provided',
-      );
-    }
+    final Directory root = _audioDatabaseRoot;
     await _runExclusive(() async {
       await _packages.importAudioDatabasePackage(
         packageFile: packageFile,
@@ -410,7 +412,6 @@ mixin _LocalLibraryHostAudiobooks
   ///
   /// host 库里没有这本有声书时写它的 progress-only 记录：已有就照常更新；没有且
   /// [createProgressOnly] → 新建（受上限约束）；否则 missing（规则见 [ProgressOnlyHost]）。
-  @override
   Future<LivePositionWriteOutcome> putAudiobookPositionChecked(
     String identity,
     int positionMs,
@@ -419,7 +420,7 @@ mixin _LocalLibraryHostAudiobooks
     bool createProgressOnly = false,
   }) async {
     final String bookKey = identity;
-    await _ensureProgressOnlyAdopted();
+    await _progressOnly._ensureAdopted();
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
@@ -433,7 +434,7 @@ mixin _LocalLibraryHostAudiobooks
         // uid 查 SrtBooks。进度 pref key = audiobook_pos_<identity>：standalone 的
         // identity=uid 恰为 SrtBook 进度键，故写穿即写到正确命名空间。
         if (!await _audiobookRowExists(bookKey)) {
-          outcome = await _putProgressOnlyPosition(
+          outcome = await _progressOnly._putPosition(
             ProgressOnlyPositionKind.audiobook,
             bookKey,
             positionMs: positionMs,

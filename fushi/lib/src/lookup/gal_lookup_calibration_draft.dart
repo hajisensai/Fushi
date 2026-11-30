@@ -9,6 +9,7 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// Reference points belong to a frozen screenshot, never the live game. Their
 /// normalized coordinates survive preview zoom without changing calibration.
@@ -268,9 +269,8 @@ class GalLookupCalibrationStore {
     final Directory root =
         directory ??
         Directory(
-          p.join(
+          AppStorageArea.galLookupCalibration.pathUnder(
             (await AppPaths.supportRootDirectory()).path,
-            'gal_lookup_calibration',
           ),
         );
     await root.create(recursive: true);

@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 本机排行榜账户（字段语义见 app 侧同名类）。
 class ServerLeaderboardAccount {
@@ -144,15 +145,19 @@ class ServerLeaderboardStore {
   final Directory supportRoot;
   final int profileId;
 
-  File get file =>
-      File(p.join(supportRoot.path, 'leaderboard', 'profile_$profileId.json'));
+  File get file => File(
+    p.join(_directoryUnder(supportRoot).path, 'profile_$profileId.json'),
+  );
+
+  static Directory _directoryUnder(Directory supportRoot) =>
+      Directory(EngineStorageArea.leaderboard.pathUnder(supportRoot.path));
 
   static final RegExp _fileName = RegExp(r'^profile_(\d+)\.json$');
 
   /// 本机正在上传的 Profile（账户在、同意上传、没被别的设备顶掉），选同机代表 Profile
   /// 用（`leaderboardUnattributedOwner`，BUG-2870）。读不出的文件跳过。
   static Future<Set<int>> uploadingProfileIds(Directory supportRoot) async {
-    final Directory dir = Directory(p.join(supportRoot.path, 'leaderboard'));
+    final Directory dir = _directoryUnder(supportRoot);
     if (!await dir.exists()) return <int>{};
     final Set<int> out = <int>{};
     for (final FileSystemEntity e in dir.listSync()) {

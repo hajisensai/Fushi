@@ -18,7 +18,7 @@ const List<CtlCommandSpec> videoSubtitleFetchCommands = <CtlCommandSpec>[
   ),
   CtlCommandSpec(
     name: 'sub-search',
-    summary: '手动搜在线字幕（同字幕面板；只列候选与各来源失败原因，候选号给 sub-get）',
+    summary: '手动搜在线字幕（同字幕面板；只列候选与各来源失败原因，候选 id 给 sub-get）',
     usage: '<bookUid>',
     configure: _configureSearch,
     build: _buildSearch,
@@ -27,7 +27,7 @@ const List<CtlCommandSpec> videoSubtitleFetchCommands = <CtlCommandSpec>[
   CtlCommandSpec(
     name: 'sub-get',
     summary: '下载 sub-search 列出的一条字幕放到视频旁（不覆盖已有同名字幕）',
-    usage: '<候选号 vsN>',
+    usage: '<候选 id>',
     build: _buildGet,
     render: _renderInstall,
   ),
@@ -118,7 +118,7 @@ String _renderSearch(Object? data) {
 
 CtlRequestSpec _buildGet(CtlCommandContext context) => CtlRequestSpec.post(
   _getPath,
-  body: <String, Object?>{'id': context.positional(0, '候选号')},
+  body: <String, Object?>{'id': context.positional(0, '候选 id')},
 );
 
 String _renderInstall(Object? data) {

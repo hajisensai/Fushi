@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
@@ -20,12 +21,6 @@ import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
-
-/// 不实现 [ProgressOnlyHost] 的库服务替身（别的成员一律走 noSuchMethod，本测试碰不到）。
-class _NoProgressOnlyHost implements FushiLibraryHostService {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
 
 /// admin API / WebUI 的 progress-only 记录管理面（设计稿
 /// `docs/specs/2026-11-28-progress-only-books-design.md` §8.2）：经真 `HeadlessHost.libraryService`
@@ -56,7 +51,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     svc = host.libraryService;
     api = AdminApi(
@@ -104,7 +98,7 @@ void main() {
   Future<void> seed() async {
     final int now = DateTime.now().millisecondsSinceEpoch;
     expect(
-      (await svc.putBookProgressChecked(
+      (await svc.livePositions.putBookProgressChecked(
         bookKey,
         RemoteBookProgress(
           sectionIndex: 3,
@@ -117,7 +111,7 @@ void main() {
       LiveWriteResult.applied,
     );
     expect(
-      (await svc.putAudiobookPositionChecked(
+      (await svc.livePositions.putAudiobookPositionChecked(
         audiobookKey,
         61000,
         now - 20000,
@@ -126,7 +120,7 @@ void main() {
       LiveWriteResult.applied,
     );
     expect(
-      (await svc.putVideoPositionChecked(
+      (await svc.livePositions.putVideoPositionChecked(
         videoKey,
         3723000,
         now - 10000,
@@ -230,7 +224,7 @@ void main() {
 
   group('库服务不支持 progress-only', () {
     final AdminProgressOnly unsupported = AdminProgressOnly(
-      () => _NoProgressOnlyHost(),
+      () => const HostNotApplicable<ProgressOnlyHost>('测试：没装'),
     );
 
     Future<({int status, Map<String, dynamic> json})> direct(

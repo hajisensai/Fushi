@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -137,13 +138,27 @@ void main() {
 
   test('installEntryPointHostBindings wires the engine data root and log '
       'sink to the app implementations', () {
-    enginePaths = const UninstalledEnginePaths();
-    engineLog = const StderrEngineLogSink();
-    addTearDown(installEngineHostBindings);
+    resetEngineBindings();
+    addTearDown(() {
+      resetEngineBindings();
+      installEngineHostBindings();
+    });
+    expect(enginePaths, isA<UninstalledEnginePaths>());
+    expect(engineLog, isA<StderrEngineLogSink>());
 
     installEntryPointHostBindings();
 
+    expect(isEngineInstalled, isTrue);
     expect(enginePaths, isA<AppPathsEngineBridge>());
     expect(identical(engineLog, ErrorLogService.instance), isTrue);
+  });
+
+  test('the engine bindings install once per isolate: a second install throws '
+      'instead of silently replacing the first', () {
+    // flutter_test_config 已经装过一次。两处入口各装各的、后装的悄悄顶掉先装的，
+    // 正是装配漂移的来源（审计 engine-global-host-bindings）。
+    expect(isEngineInstalled, isTrue);
+    expect(installEngineHostBindings, throwsStateError);
+    expect(() => installEngine(appEngineHostBindings()), throwsStateError);
   });
 }

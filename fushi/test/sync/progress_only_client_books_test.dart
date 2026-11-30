@@ -23,9 +23,8 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -150,7 +149,7 @@ void main() {
   const String token = 'progress-only-client-token';
 
   Future<void> startServer(FushiLibraryHostService svc) async {
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
@@ -174,10 +173,9 @@ void main() {
   });
 
   Future<void> startLocalHost() => startServer(
-    LocalLibraryHostService(
-      db: hostDb,
+    partialLibraryHost(
+      database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     ),

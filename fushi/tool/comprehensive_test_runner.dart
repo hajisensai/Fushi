@@ -3,6 +3,8 @@ import 'dart:io';
 import 'test_flow/comprehensive_test_executor.dart';
 import 'test_flow/comprehensive_test_matrix.dart';
 import 'test_flow/comprehensive_test_reporter.dart';
+import 'test_flow/heavy_lease.dart' show locateCheckoutRoot;
+import 'test_flow/host_native_libs.dart';
 
 Future<void> main(List<String> args) async {
   final _RunnerOptions options = _RunnerOptions.parse(args);
@@ -22,6 +24,20 @@ Future<void> main(List<String> args) async {
       hostPlatform: host,
     );
   } else {
+    // The scenarios start `flutter test` / `flutter drive` here: the prebuilt
+    // native libraries must be what this source builds first
+    // (test_flow/host_native_libs.dart).
+    final String? checkout = locateCheckoutRoot();
+    if (checkout != null) {
+      final HostNativeLibsResult native = await ensureHostNativeLibs(
+        repoRoot: checkout,
+        prepare: runHostNativeStreamed,
+      );
+      if (!native.ok) {
+        stderr.writeln(native.message);
+        exit(69);
+      }
+    }
     report = await buildExecutionReport(
       matrix: buildComprehensiveMatrix(),
       selectedPlatforms: platforms,

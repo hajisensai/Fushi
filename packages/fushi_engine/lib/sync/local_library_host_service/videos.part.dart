@@ -1,10 +1,62 @@
 part of '../local_library_host_service.dart';
 
 /// 视频域（B4 按域拆出）：清单与 DTO 组装、封面 / 文件 / 字幕解析、剪音频、播放位置与偏好、删除、上传落地。
-/// 方法逐字搬自 LocalLibraryHostService。封面守卫登记（media_cover_write_guard_test）指向本文件：
+/// 持有自己的装配期依赖（见构造器）。封面守卫登记（media_cover_write_guard_test）指向本文件：
 /// importVideo 派生 VideoStorage.coversDir，裸写只在 _moveFileInto 搬视频本体与字幕。
-mixin _LocalLibraryHostVideos
-    on _LocalLibraryHostBase, _LocalLibraryHostShared {
+@hostAssembly
+final class LocalVideoLibraryHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements
+        VideoLibraryHost,
+        VideoDeletionHost,
+        VideoPlaybackSyncHost,
+        VideoDanmakuKeyHost,
+        VideoDiscShareHost,
+        VideoClipExportHost,
+        VideoDiscTitleAudioHost,
+        VideoSubtitleDefaultHost,
+        VideoSubtitleClearHost,
+        VideoSidecarSubtitleListHost,
+        VideoSidecarAudioListHost,
+        StreamVideoSyncHost {
+  LocalVideoLibraryHost({
+    required LibraryHostContext context,
+    required Directory uploadedVideoRoot,
+    required LibraryVideoCoversDirectory videoCoversDirectory,
+    required LibraryVideoCoverExtractor videoCoverExtractor,
+    required String Function() videoSubtitleExplicitLanguage,
+    required String Function() videoDefaultContentLanguage,
+    required LocalProgressOnlyHost progressOnly,
+  }) : _uploadedVideoRoot = uploadedVideoRoot,
+       _progressOnly = progressOnly,
+       _videoCoversDirectory = videoCoversDirectory,
+       _extractVideoCover = videoCoverExtractor,
+       _videoSubtitleExplicitLanguage = videoSubtitleExplicitLanguage,
+       _videoDefaultContentLanguage = videoDefaultContentLanguage,
+       super(context);
+
+  /// 全局显式字幕语言（现读，空串 = 没设）。每个视频挑 sidecar 的目标语言按
+  /// `resolveVideoSubtitleLanguageTarget` 逐个解析（合集系列字幕语言 > 本项 > 本视频
+  /// 语言 > 刮削原语言 > [_videoDefaultContentLanguage]），不再是一个全库固定的码。
+  final String Function() _videoSubtitleExplicitLanguage;
+
+  /// 全局默认内容语言（现读，空串 = 没设）。
+  final String Function() _videoDefaultContentLanguage;
+
+  /// 视频不在库时整条（第 0 集）的断点记录（progress-only，与书 / 有声书模块共用一个）。
+  final LocalProgressOnlyHost _progressOnly;
+
+  /// client→host 上传视频的落盘根目录。生产传 `<documents>/remote_videos`
+  /// （[AppPaths.remoteVideosDirectory] 同目录，与 client 下载远端视频落点一致）。
+  final Directory _uploadedVideoRoot;
+
+  /// 视频封面目录（生产传 `VideoStorage.coversDir`）。
+  final LibraryVideoCoversDirectory _videoCoversDirectory;
+
+  /// 上传视频后的封面抽取（best-effort）。生产传 `extractVideoCover`（桌面 ffmpeg 抽帧；
+  /// 没有 ffmpeg 的平台返 null、留空占位）。
+  final LibraryVideoCoverExtractor _extractVideoCover;
+
   /// videoBookUid → 标签名列表 的一趟映射（TODO-1165）。
   Future<Map<String, List<String>>> _tagNamesByVideoUid() async =>
       (await _db.allVideoTagAddedAtByName()).map(
@@ -791,7 +843,6 @@ mixin _LocalLibraryHostVideos
   /// （与清单同一派生函数，BUG-4430）。存在性闸门在端点（404），这里不重复——除了
   /// 整条（第 0 集）：host 库里没有这条视频时写它的 progress-only 记录（端点放行，规则见
   /// [ProgressOnlyHost]：已有照常更新；没有且 [createProgressOnly] → 新建；否则 missing）。
-  @override
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
     String id,
     int positionMs,
@@ -800,7 +851,7 @@ mixin _LocalLibraryHostVideos
     List<int>? expectedPositionsMs,
     bool createProgressOnly = false,
   }) async {
-    if (episodeIndex <= 0) await _ensureProgressOnlyAdopted();
+    if (episodeIndex <= 0) await _progressOnly._ensureAdopted();
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
@@ -811,7 +862,7 @@ mixin _LocalLibraryHostVideos
       () => _db.transaction(() async {
         if (episodeIndex <= 0) {
           if (await _db.getVideoBookByBookUid(id) == null) {
-            outcome = await _putProgressOnlyPosition(
+            outcome = await _progressOnly._putPosition(
               ProgressOnlyPositionKind.video,
               id,
               positionMs: positionMs,
@@ -1132,8 +1183,7 @@ mixin _LocalLibraryHostVideos
   /// host 用户自己导入的原片不在这个目录下，所以这条 [p.isWithin] 判据就是
   /// 「这些字节是 app 自己搬进来的」的证明；判据不成立时一个字节都不动。
   Future<void> _deleteUploadedVideoCopy(VideoBookRow row) async {
-    final Directory? root = _uploadedVideoRoot;
-    if (root == null) return;
+    final Directory root = _uploadedVideoRoot;
     final Directory owned = Directory(
       p.join(root.path, _sanitizeVideoIdForPath(row.bookUid)),
     );
@@ -1159,12 +1209,7 @@ mixin _LocalLibraryHostVideos
     String? originalFileName,
   }) async {
     _assertSafeVideoId(id);
-    final Directory? root = _uploadedVideoRoot;
-    if (root == null) {
-      throw UnsupportedError(
-        'importVideo requires uploadedVideoRoot to be provided',
-      );
-    }
+    final Directory root = _uploadedVideoRoot;
     await _runExclusive(() async {
       final String safeUid = _sanitizeVideoIdForPath(id);
       final Directory destDir = Directory(p.join(root.path, safeUid));
@@ -1186,45 +1231,38 @@ mixin _LocalLibraryHostVideos
     });
     // 封面 best-effort，与建行解耦：抽帧走 ffmpeg 慢，失败留空占位（移动端无 ffmpeg
     // 返 null），绝不让封面失败使整个上传报错。
-    final Future<String?> Function({
-      required String videoPath,
-      required String bookUid,
-    })?
-    extractor = _extractVideoCover;
-    if (extractor != null) {
-      final VideoScrapeOperationLease? lease =
-          VideoScrapeOperationGate.tryEnterOperation();
-      if (lease != null) {
-        try {
-          await VideoCoverMutationGate.runExclusive(() async {
-            final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
-            if (row == null) return;
-            final CoverMetaStore store = CoverMetaStore(
-              _videoCoversDirectory ?? await VideoStorage.coversDir(),
-            );
-            if (!await store.allowsAutoFrameWrite(id)) return;
-            final String? coverPath = await extractor(
-              videoPath: row.videoPath,
-              bookUid: id,
-            );
-            if (coverPath != null && coverPath.isNotEmpty) {
-              await _db.updateVideoBookCover(id, coverPath);
-              final bool committed = await store.markAutoFrameAfterWrite(id);
-              if (!committed) {
-                engineLog.log(
-                  'sync.videoCover.provenanceConflict',
-                  StateError('封面来源在自动抽帧期间发生变化: $id'),
-                  StackTrace.current,
-                );
-              }
+    final VideoScrapeOperationLease? lease =
+        VideoScrapeOperationGate.tryEnterOperation();
+    if (lease != null) {
+      try {
+        await VideoCoverMutationGate.runExclusive(() async {
+          final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
+          if (row == null) return;
+          final CoverMetaStore store = CoverMetaStore(
+            await _videoCoversDirectory(),
+          );
+          if (!await store.allowsAutoFrameWrite(id)) return;
+          final String? coverPath = await _extractVideoCover(
+            videoPath: row.videoPath,
+            bookUid: id,
+          );
+          if (coverPath != null && coverPath.isNotEmpty) {
+            await _db.updateVideoBookCover(id, coverPath);
+            final bool committed = await store.markAutoFrameAfterWrite(id);
+            if (!committed) {
+              engineLog.log(
+                'sync.videoCover.provenanceConflict',
+                StateError('封面来源在自动抽帧期间发生变化: $id'),
+                StackTrace.current,
+              );
             }
-          });
-        } catch (error, stack) {
-          // best-effort：封面失败不影响上传成功。
-          engineLog.log('sync.videoCover.backfill', error, stack);
-        } finally {
-          lease.release();
-        }
+          }
+        });
+      } catch (error, stack) {
+        // best-effort：封面失败不影响上传成功。
+        engineLog.log('sync.videoCover.backfill', error, stack);
+      } finally {
+        lease.release();
       }
     }
   }
@@ -1264,7 +1302,7 @@ mixin _LocalLibraryHostVideos
           _db,
           bookUid: id,
           url: entry.url,
-          coversDir: _videoCoversDirectory ?? await VideoStorage.coversDir(),
+          coversDir: await _videoCoversDirectory(),
         );
       } catch (error, stack) {
         // best-effort：封面失败不影响注册成功。

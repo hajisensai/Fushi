@@ -19,6 +19,13 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show
+        AgentAskReport,
+        AgentAskState,
+        kAgentAskIdKey,
+        kAgentAsksKey,
+        newAgentAskId;
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -34,6 +41,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 const String kAiAgentRemoteUnavailableCode = 'remote_unavailable';
 
 class RemoteAiAgentSession extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController, AiAgentSessionLibrary {
   RemoteAiAgentSession._({
     required InterconnectAssistantClient client,
@@ -96,6 +104,14 @@ class RemoteAiAgentSession extends ChangeNotifier
   bool _lost = false;
   bool _disposed = false;
 
+  /// 在途那句话在等的信号：来了新快照、连不上了、会话换了 / 没了、被放弃、本对象
+  /// 被释放时都响一次（[_askFate] 醒来重新看）。
+  Completer<void>? _askWake;
+
+  /// 用户对在途那句话按了停止，而此刻连不上执行设备（停止发不过去）：不再等它的
+  /// 下场，把话还给用户。
+  bool _askAbandoned = false;
+
   /// 在途的「关 host 会话」请求：[dispose] 等它们发完再释放 client，换场时
   /// 关旧会话的请求不会被随后的 dispose 掐掉。
   final Set<Future<void>> _hostCloses = <Future<void>>{};
@@ -155,12 +171,12 @@ class RemoteAiAgentSession extends ChangeNotifier
       _client.listHistory(_target, feature: kHostAssistantFeatureAgent);
 
   /// 续接 host 上的一场存档会话：先在 host 上开成活的，开上了再关掉手上这场
-  /// （续接失败时手上这场不动）。跑着时不切（与本机同一判据）。
+  /// （续接失败时手上这场不动）。忙着时不切（与本机同一判据）。
   @override
   Future<bool> switchToSession(String sessionId) async {
     if (_disposed) return false;
     if (sessionId == currentSessionId) return true;
-    if (running) return false;
+    if (busy) return false;
     final HostAssistantEnvelope envelope;
     try {
       envelope = await _openHost(resume: sessionId);
@@ -295,23 +311,120 @@ class RemoteAiAgentSession extends ChangeNotifier
   @override
   bool get acceptsImages => false;
 
+  /// [send] 的远端实现。这句话带一个提问 id 过线，下场取自执行设备快照里按这个
+  /// id 记的那一项（[_askFate]）——与本机会话同一个判定：进了对话才回 entered；在
+  /// 那边排队时被停止 / 会话被关、上一句没跑完没接，都如实回来，界面把话还给
+  /// 输入框。等到它有定论（进了对话或作废）才返回，之后那一轮由快照的 `running`
+  /// 接着表示在忙。
+  ///
+  /// 没送到（会话没了 / 这次请求没到执行设备）回 [AiAgentSendFate.undelivered]。
+  /// 请求出错时不猜：当场按 id 问执行设备一次收没收到（[_confirmAsk]），收到了就
+  /// 接着等它的下场，没收到才还给用户——应答丢了、那边其实已经接下的那句话不会
+  /// 再被还回来说第二遍。这一问也问不到（执行设备连不上）时不扣着用户的字等网络
+  /// 回来，照没送到还给他：那一刻对端收没收到无从得知，宁可让用户看到两份也不丢
+  /// 他打的字。执行设备是不回报下场的老版本时退回升级前的口径：接下即 entered，
+  /// 请求出错即还给用户。截图不过线（[acceptsImages] 恒为 false）。
   @override
-  Future<void> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
-  }) {
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+    required String? askId,
+  }) async {
     final String trimmed = text.trim();
-    if (trimmed.isEmpty) return Future<void>.value();
-    return _act(<String, Object?>{
+    if (trimmed.isEmpty) return const AiAgentSendResult(AiAgentSendFate.empty);
+    final String id = askId ?? newAgentAskId();
+    final int generation = _generation;
+    // 发之前手上的快照说明执行设备回不回报下场（回报的每一版都带 asks）。
+    final bool reports = AgentAskReport.fromWire(_view[kAgentAsksKey]) != null;
+    _askAbandoned = false;
+    final HostAssistantEnvelope? ack = await _actEnvelope(<String, Object?>{
       'type': 'text',
       'text': trimmed,
       if (context != null) 'context': context.toJson(),
+      kAgentAskIdKey: id,
     });
+    return AiAgentSendResult(
+      await _askFate(id, ack: ack, reports: reports, generation: generation),
+    );
+  }
+
+  /// 提问 [askId] 的下场。[ack] = 这次动作的回包（请求出错为 null）；[reports] =
+  /// 执行设备回不回报下场。
+  Future<AiAgentSendFate> _askFate(
+    String askId, {
+    required HostAssistantEnvelope? ack,
+    required bool reports,
+    required int generation,
+  }) async {
+    // 请求出了错：对端收没收到不知道。老版本没处问，照旧还给用户；回报下场的
+    // 执行设备当场问一次——要的是出错**之后**发起的一次读，此前在途的长轮询应答
+    // 可能生成于这句话到达之前。
+    final HostAssistantEnvelope? first =
+        ack ?? (reports ? await _confirmAsk(generation) : null);
+    if (first == null) return AiAgentSendFate.undelivered;
+    Map<String, Object?> view = first.view;
+    while (true) {
+      final AgentAskReport? report = AgentAskReport.fromWire(
+        view[kAgentAsksKey],
+      );
+      // 老版本：动作被接下了（能走到这里就是有回包），按升级前的口径算进了对话。
+      if (report == null) return AiAgentSendFate.entered;
+      // 执行设备没见过这次提问：请求没到它那里。
+      if (!report.knows(askId)) return AiAgentSendFate.undelivered;
+      final AgentAskState? state = report.stateOf(askId);
+      // 本端不认识的短码（更新的执行设备）：它接下了，按进了对话算。
+      final AiAgentSendFate? fate = state == null
+          ? AiAgentSendFate.entered
+          : AiAgentSendFate.ofAsk(state);
+      if (fate != null) return fate;
+      // 还在那边排队 / 准备：等下一版快照。等之前等之后都看一眼还等不等——
+      // 会话换了 / 没了 / 本对象已释放：那边的会话随之关掉，这句话不会再进对话；
+      // 用户在连不上时按了停止：不再等。
+      bool gaveUp() =>
+          _disposed || _lost || generation != _generation || _askAbandoned;
+      if (gaveUp()) return AiAgentSendFate.undelivered;
+      await (_askWake ??= Completer<void>()).future;
+      if (gaveUp()) return AiAgentSendFate.undelivered;
+      // 只认不比 [first] 旧的快照：断线恢复时 [_apply] 会收下此前在途的旧应答，
+      // 那一版生成于这句话到达之前，里面没有它。
+      if (_revision >= first.revision) view = _view;
+    }
+  }
+
+  /// 请求出错之后当场问执行设备一次现状。这一次也问不到（连不上 / 会话没了）回
+  /// null：不扣着用户的话等网络回来，照「没送到」还给他。
+  Future<HostAssistantEnvelope?> _confirmAsk(int generation) async {
+    final String? id = _id;
+    if (_disposed || _lost || id == null || generation != _generation) {
+      return null;
+    }
+    try {
+      final HostAssistantEnvelope envelope = await _client.read(_target, id);
+      if (generation != _generation) return null;
+      _apply(envelope);
+      return envelope;
+    } on Object catch (error) {
+      if (generation == _generation) _onError(error, 'confirmAsk');
+      return null;
+    }
+  }
+
+  void _wakeAsk() {
+    final Completer<void>? wake = _askWake;
+    _askWake = null;
+    wake?.complete();
   }
 
   @override
-  void cancel() => unawaited(_act(const <String, Object?>{'type': 'cancel'}));
+  void cancel() {
+    // 连不上时停止发不过去：在途那句话不再等下场，还给用户（[_askFate]）。
+    if (_offline && sending) {
+      _askAbandoned = true;
+      _wakeAsk();
+    }
+    unawaited(_act(const <String, Object?>{'type': 'cancel'}));
+  }
 
   @override
   Future<AgentUndoResult> undoEntry(String entryId) async {
@@ -398,6 +511,7 @@ class RemoteAiAgentSession extends ChangeNotifier
     _notices.clear();
     _unreachable = false;
     _lost = false;
+    _wakeAsk();
   }
 
   Future<void> _reopen({bool awaitClose = false}) async {
@@ -432,17 +546,32 @@ class RemoteAiAgentSession extends ChangeNotifier
     unawaited(_pollLoop(_generation));
   }
 
-  Future<void> _act(Map<String, Object?> action) async {
-    if (_disposed) return;
+  /// 把一个动作发给执行设备；返回对端有没有接下（应答回来了）。
+  Future<bool> _act(Map<String, Object?> action) async =>
+      await _actEnvelope(action) != null;
+
+  /// 把一个动作发给执行设备；返回它的应答，没接下（会话没了 / 请求出错）为 null。
+  Future<HostAssistantEnvelope?> _actEnvelope(
+    Map<String, Object?> action,
+  ) async {
+    if (_disposed) return null;
     final String? id = _id;
     if (_lost || id == null) {
       _markUnavailable();
-      return;
+      return null;
     }
     try {
-      _apply(await _client.act(_target, id, action));
+      final HostAssistantEnvelope envelope = await _client.act(
+        _target,
+        id,
+        action,
+      );
+      _apply(envelope);
+      // 应答属于已经换掉的那一场：不算数。
+      return envelope.id == _id ? envelope : null;
     } on Object catch (error) {
       _onError(error, 'act');
+      return null;
     }
   }
 
@@ -486,6 +615,7 @@ class RemoteAiAgentSession extends ChangeNotifier
           in (_view['entries'] as List? ?? const <Object?>[]))
         if (raw is Map) _liveEntry(Map<String, Object?>.from(raw)),
     ];
+    _wakeAsk();
     notifyListeners();
     if (settled) _bumpSessions();
   }
@@ -509,6 +639,7 @@ class RemoteAiAgentSession extends ChangeNotifier
   }
 
   void _markUnavailable() {
+    _wakeAsk();
     if (_unreachable) {
       notifyListeners();
       return;
@@ -568,6 +699,7 @@ class RemoteAiAgentSession extends ChangeNotifier
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _wakeAsk();
     if (identical(active, this)) active = null;
     final String? hostSession = _lost ? null : _id;
     // 退出即关 host 上的会话（待答卡片在 host 上按拒绝收尾）；失败只记诊断，

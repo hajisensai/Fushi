@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show ffmpegRemoteInputRouteResolver;
 import 'package:fushi_engine/media/cover_file_writer.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_hdr_tone_map.dart';
@@ -31,6 +33,9 @@ import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart'
 // 从这里 re-export 让既有 importer 与测试仍从本文件解析它。
 export 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show resolveFfmpegExecutable;
+
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show ffmpegRemoteInputRouteResolver;
 
 typedef FfmpegFailureReporter = void Function(String summary);
 
@@ -234,8 +239,7 @@ String ffmpegRemoteInputFor(String inputPath) =>
 /// 地址查宿主的登记表——与中继自己按原点登记（钉扎原点 / TLS 终结原点）同构。
 /// 不经参数一路传：抽取函数与它们的注入式 typedef 是整条制卡链共用的，多一个参数
 /// 就要改动所有调用点与测试假件，而它们对这件事一无所知。
-FfmpegRemoteInputRoute? Function(String inputPath)?
-ffmpegRemoteInputRouteResolver;
+// `ffmpegRemoteInputRouteResolver` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
 
 Future<String>? _hlsDemuxerHelpText;
 

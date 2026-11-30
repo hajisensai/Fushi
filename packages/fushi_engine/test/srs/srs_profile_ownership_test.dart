@@ -23,16 +23,14 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
-import 'package:fushi_engine/srs/srs_edit_history.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart';
-import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/srs_fake_engine.dart';
+import 'support/srs_remote_wire.dart';
 import 'support/srs_test_storage.dart';
 
 const String kA = '01928c3e-0000-7000-8000-0000000000a1';
@@ -364,28 +362,8 @@ Future<(int, Map<String, Object?>)> _remote(
   String op,
   Map<String, Object?> args, {
   String? request,
-}) async {
-  final shelf.Response res = await handleSrsRemoteStoreRequest(
-    service,
-    shelf.Request(
-      'POST',
-      Uri.parse('http://host/api/srs/remote2/call'),
-      body: jsonEncode(<String, Object?>{
-        'g': 4,
-        'profile': profile,
-        'op': op,
-        'args': args,
-        'request': ?request,
-      }),
-    ),
-    'POST',
-    '/api/srs/remote2/call',
-  );
-  return (
-    res.statusCode,
-    (jsonDecode(await res.readAsString()) as Map).cast<String, Object?>(),
-  );
-}
+}) =>
+    srsRemoteCall(service, op, profile: profile, args: args, request: request);
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;

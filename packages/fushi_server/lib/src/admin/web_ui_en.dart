@@ -119,6 +119,12 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'A single-use link carries its own ticket, so pairing needs no PIN. It works even while PIN pairing from the internet is paused.',
   '生成配对链接': 'Create pairing link',
   '复制': 'Copy',
+  '这是容器内的端口。要改设备连接用的端口，请改 compose 里端口映射的宿主机一侧（FUSHI_SYNC_PORT / FUSHI_WEBUI_PORT），并在「设置 › 远程访问」填写公网地址。':
+      'This is the port inside the container. To change the port devices connect to, change the host side of the port mapping in your compose file (FUSHI_SYNC_PORT / FUSHI_WEBUI_PORT), and set Settings › Remote access › Public addresses.',
+  '用手机上的 Fushi 扫码：互联 › 配对 › 扫码':
+      'Scan with Fushi on your phone: Interconnect › Pair › Scan',
+  '链接里只有容器内部 / 本机地址，手机连不上。请先在「设置 › 远程访问」的公网地址里填写手机能访问到的地址。':
+      'This link only contains container-internal or local addresses, so your phone cannot reach it. First enter an address your phone can reach under Settings › Remote access › Public addresses.',
   '{0} 分钟内有效，只能用一次。在 Fushi 的互联设置里点「粘贴配对链接」使用。':
       'Valid for {0} minutes, single use. In the interconnect settings of Fushi, tap "Paste pairing link".',
   '浏览器不让复制，请手动选中':
@@ -431,9 +437,6 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'The review library upgrade did not finish; handle it on the server (ctl srs migration)',
   '已开启': 'On',
   '未开启（没有勾选配置文件）': 'Off (no profile ticked)',
-  '调度器': 'Scheduler',
-  'FSRS 可用': 'FSRS available',
-  '没找到 fushi_fsrs（只能浏览 / 加卡）': 'fushi_fsrs not found (browse / add cards only)',
   '监听 {0}:{1}': 'Listening on {0}:{1}',
   '未监听': 'Not listening',
   ' · {0} 条笔记': ' · {0} notes',
@@ -558,8 +561,6 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '自建中继（每行一个，空 = iroh 公共中继）':
       'Self-hosted relays (one per line; empty = iroh public relays)',
   '这三项保存即生效，无需重启。': 'These three apply on save; no restart needed.',
-  '不可用：没找到 libfushi_p2p（放在 bin/../lib/ 或设环境变量 FUSHI_P2P_LIB）':
-      'Unavailable: libfushi_p2p not found (put it in bin/../lib/ or set FUSHI_P2P_LIB)',
   '未开启': 'Off',
   '互联 host 未运行': 'Interconnect host not running',
   '未生效：bind 只监听本机（127.0.0.1），隧道不对外开':
@@ -623,10 +624,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '频率': 'Frequency',
   '音调': 'Pitch',
   '汉字': 'Kanji',
-  '引擎': 'Engine',
   '已加载': 'Loaded',
-  '不可用': 'Unavailable',
-  '不可用：{0}': 'Unavailable: {0}',
   '已装载': 'Loaded dictionaries',
   '{0} 本': '{0}',
   '变形表（去屈折）': 'Transform tables (deinflection)',
@@ -673,6 +671,11 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '已导入「{0}」（{1}，{2} 词条{3}）': 'Imported "{0}" ({1}, {2} entries{3})',
   '，{0} 汉字': ', {0} kanji',
   '导入失败：{0}': 'Import failed: {0}',
+  '{0} 个文件：{1}': '{0} files: {1}',
+  '（{0}/{1}）{2}：': '({0}/{1}) {2}: ',
+  '导入完成：{0} 个成功，{1} 个失败': 'Import finished: {0} succeeded, {1} failed',
+  '{0} / {1} 个词典导入失败': '{0} of {1} dictionaries failed to import',
+  '「{0}」导入失败：{1}': '"{0}" failed to import: {1}',
   '按「{0}」查': 'Looked up as "{0}"',
   '没有结果': 'No results',
   // ── 日志 / 标题栏 ──
@@ -768,4 +771,17 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '系统': 'System',
   '收起侧边栏': 'Collapse sidebar',
   '展开侧边栏': 'Expand sidebar',
+  // 路径框「浏览…」目录选择器
+  '浏览…': 'Browse…',
+  '选择文件夹': 'Choose a folder',
+  '选择文件': 'Choose a file',
+  '上一级': 'Up one level',
+  '输入路径后按回车': 'Type a path and press Enter',
+  '选择': 'Select',
+  '打不开：{0}': 'Cannot open: {0}',
+  '路径不存在，已打开最近的上级目录':
+      'That path does not exist; opened the nearest existing parent folder',
+  '只显示前 {0} 项': 'Showing the first {0} entries',
+  '这里是空的': 'This folder is empty',
+  '这里没有子文件夹': 'No subfolders here',
 };

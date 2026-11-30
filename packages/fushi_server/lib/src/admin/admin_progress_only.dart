@@ -13,13 +13,14 @@
 /// 还留着这个条目的设备下次推进度时会重新建一条（设计如此，§5.4），所以不进远端 AI 助手的操作目录
 /// （见 admin_ops.dart「不描述」）。
 ///
-/// 库服务不是 [ProgressOnlyHost] 时（不支持这项能力）：列表回 `supported: false` 的空表（同下载 /
-/// 订阅没装配时的口径），删除回 409 `progress_only_unsupported`。
+/// 库服务的模块表里没装 `progressOnly`（[ProgressOnlyHost]）时：列表回 `supported: false` 的空表（同
+/// 下载 / 订阅没装配时的口径），删除回 409 `progress_only_unsupported`。
 library;
 
 import 'dart:convert';
 
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
 const String kAdminProgressOnlyPath = '/api/admin/progress-only';
@@ -28,11 +29,11 @@ const String kAdminProgressOnlyPath = '/api/admin/progress-only';
 const String kAdminProgressOnlyUnsupported = 'progress_only_unsupported';
 
 class AdminProgressOnly {
-  /// [libraryService] 取互联 host 的库服务（生产是 `HeadlessHost.libraryService`）；每次请求现取，
-  /// 用 `is` 协商能力，同互联端点对 [ProgressOnlyHost] 的协商方式。
-  AdminProgressOnly(this._libraryService);
+  /// [progressOnly] 取互联 host 库服务模块表里的 `progressOnly` 槽位（生产是
+  /// `HeadlessHost.libraryService.modules.progressOnly`）；每次请求现取，与互联端点读同一个槽位。
+  AdminProgressOnly(this._progressOnly);
 
-  final FushiLibraryHostService Function() _libraryService;
+  final HostSlot<ProgressOnlyHost> Function() _progressOnly;
 
   Future<shelf.Response?> route(
     String method,
@@ -62,14 +63,13 @@ class AdminProgressOnly {
         '${ProgressOnlyRecordKind.values.map((ProgressOnlyRecordKind k) => k.wireValue).join(' / ')}',
       );
     }
-    final FushiLibraryHostService svc = _libraryService();
-    if (svc is! ProgressOnlyHost) {
+    final ProgressOnlyHost? host = _progressOnly().valueOrNull;
+    if (host == null) {
       return _jsonResponse(<String, Object?>{
         'error': kAdminProgressOnlyUnsupported,
       }, 409);
     }
-    final bool deleted = await (svc as ProgressOnlyHost)
-        .deleteProgressOnlyRecord(kind, key);
+    final bool deleted = await host.deleteProgressOnlyRecord(kind, key);
     if (!deleted) {
       return _jsonResponse(<String, Object?>{'error': 'not found'}, 404);
     }
@@ -77,8 +77,8 @@ class AdminProgressOnly {
   }
 
   Future<shelf.Response> _list() async {
-    final FushiLibraryHostService svc = _libraryService();
-    if (svc is! ProgressOnlyHost) {
+    final ProgressOnlyHost? host = _progressOnly().valueOrNull;
+    if (host == null) {
       return _jsonResponse(const <String, Object?>{
         'supported': false,
         'count': 0,
@@ -86,7 +86,6 @@ class AdminProgressOnly {
         'records': <Object?>[],
       });
     }
-    final ProgressOnlyHost host = svc as ProgressOnlyHost;
     final List<ProgressOnlyRecordInfo> records = await host
         .listProgressOnlyRecords();
     return _jsonResponse(<String, Object?>{

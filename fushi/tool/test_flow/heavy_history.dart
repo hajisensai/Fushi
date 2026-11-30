@@ -32,6 +32,11 @@ const int kHeavyHistoryMaxBytes = 4 * 1024 * 1024;
 /// with -1073741502 (0xC0000142), which the history kept as a crash.
 const int kHeavyCallerGoneExit = 78;
 
+/// Exit code (and the history's) of a holder that was ended because nothing
+/// it started used any CPU time for [kHeavyIdleLimit] (heavy_lease.dart
+/// HeavyLeaseGuard): hung, holding a slot nobody else could use.
+const int kHeavyIdleExit = 76;
+
 /// [HeavyHistoryEntry.via] of the tools that take the lease themselves; a
 /// heavy.dart run writes none.
 const String kHeavyViaDistLocal = 'dist-local';

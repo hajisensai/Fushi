@@ -7,6 +7,8 @@
 # else is accepted. stdout and the exit code are flutter analyze's.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+# shellcheck source=worker_proc.sh
+. tool/dist_test/worker_proc.sh
 state="$(cd .. && pwd)/.git/fushi-dist"
 mkdir -p "$state"
 
@@ -25,7 +27,7 @@ while IFS= read -r f || [ -n "$f" ]; do
   case "$f" in
     *..*) echo "error: rejected path '$f'" >&2; exit 2 ;;
   esac
-  if ! printf '%s\n' "$f" | grep -Eq "$path_re"; then
+  if ! grep -Eq "$path_re" <<< "$f"; then
     echo "error: rejected path '$f'" >&2
     exit 2
   fi
@@ -36,33 +38,31 @@ while IFS= read -r f || [ -n "$f" ]; do
   paths+=("$f")
 done
 
-# Heartbeat of the checkout lock and the pid files worker_kill.sh reads, as in
-# worker_run.sh.
-(while sleep 60; do touch -c "$state/lock"; done) > /dev/null 2>&1 < /dev/null &
-heartbeat=$!
+# The holder record and the heartbeat of the checkout lock, as in
+# worker_run.sh (worker_proc.sh).
 pid=
-trap 'kill "$heartbeat" 2>/dev/null; [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; rm -f "$state/run.pid" "$state/runner.pid"; exit 143' TERM INT HUP
-touch -c "$state/lock" 2>/dev/null
-echo "$$" > "$state/runner.pid"
+trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; exit 143' TERM INT HUP
+wp_work_begin "$state" analyze
 
 # pubspec.yaml lists the Flutter GPU shader bundles (build/shaderbundles/,
 # untracked hook output) as assets and analyze runs no build hook: build them
 # with the app's own hook first, its output on stderr so stdout stays the
 # analyzer's (tool/gen_shader_bundles.dart).
-"$(dirname "$(command -v flutter)")/dart" tool/gen_shader_bundles.dart >&2 < /dev/null
+"$(dirname "$(command -v flutter)")/dart" tool/gen_shader_bundles.dart >&2 < /dev/null &
+pid=$!
+wp_holder "$state" analyze "$pid"
+wait "$pid"
 gen=$?
 if [ "$gen" -ne 0 ]; then
   echo "error: tool/gen_shader_bundles.dart failed (exit $gen)" >&2
-  kill "$heartbeat" 2>/dev/null
-  rm -f "$state/runner.pid"
+  wp_work_end "$state"
   exit "$gen"
 fi
 
 flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null &
 pid=$!
-echo "$pid" > "$state/run.pid"
+wp_holder "$state" analyze "$pid"
 wait "$pid"
 rc=$?
-kill "$heartbeat" 2>/dev/null
-rm -f "$state/run.pid" "$state/runner.pid"
+wp_work_end "$state"
 exit "$rc"

@@ -14,10 +14,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 互联视频刮削元数据 host 端（7c 列出 / 7a 无刮削链降级 / 7b 回写与覆盖保护），
 /// 走真 HTTP + 真 `LocalLibraryHostService` + 内存 DB。
@@ -118,15 +117,14 @@ void main() {
     );
     final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true);
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token,
       allowLan: false,
-      libraryService: LocalLibraryHostService(
-        db: db,
+      libraryService: partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: dictRoot,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // 无刮削控制器：7a 端点必须降级而不是 500。
