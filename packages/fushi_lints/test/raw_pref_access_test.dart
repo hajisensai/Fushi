@@ -199,6 +199,127 @@ class Cas {
         t.lintAt(src, 'runIfUnchanged', occurrence: 1),
       ]);
     },
+    // 复审 wave1g must-fix：前缀族原语（标记声明 `prefixKey: true`）的实参是键族前缀，
+    // 不是确切键。空前缀 = 整表、与门状态键有前缀重叠（`module_`、`mod`）= 读得到门状态，
+    // 都要标记；常量 / 局部变量 / 同库 getter / 插值开头 / 枚举字段的同类变体一并覆盖。
+    'prefixPrimitive_overlapOrWholeTable_reported':
+        (RawPrefAccessTest t) async {
+          const String src = '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+/// 引入门状态键（`ModuleId`）的作用域。
+final List<ModuleId> modules = ModuleId.values;
+
+const String kModulePrefix = 'module_';
+
+enum Family {
+  all(''),
+  safe('safe_');
+
+  const Family(this.prefix);
+  final String prefix;
+}
+
+class Prefixed {
+  Prefixed(this.db);
+  final FushiDatabase db;
+
+  String get _everything => '';
+
+  Future<Map<String, String>> moduleFlags() => db.getPrefsByPrefix('module_');
+  Future<Map<String, String>> everything() => db.getPrefsByPrefix('');
+  Future<List<PreferenceRow>> allRows() => db.getPrefRowsByPrefix('');
+  Future<Map<String, String>> shortPrefix() => db.getPrefsByPrefix('mod');
+  Future<Map<String, String>> viaConst() => db.getPrefsByPrefix(kModulePrefix);
+  Future<Map<String, String>> viaLocal() {
+    final String p = '';
+    return db.getPrefsByPrefix(p);
+  }
+  Future<Map<String, String>> viaGetter() => db.getPrefsByPrefix(_everything);
+  Future<Map<String, String>> interpolated(String m) =>
+      db.getPrefsByPrefix('module_\$m');
+  Future<Map<String, String>> trailingOnly(String m) =>
+      db.getPrefsByPrefix('\${m}_enabled');
+  Future<Map<String, String>> byFamily(Family f) =>
+      db.getPrefsByPrefix(f.prefix);
+  Future<Map<String, String>> callerPrefix(String p) => db.getPrefsByPrefix(p);
+}
+''';
+          final String path = t.writePackageFile(
+            'lib/src/models/prefixed.dart',
+            src,
+          );
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 0),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 1),
+            t.lintAt(src, 'getPrefRowsByPrefix', occurrence: 0),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 2),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 3),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 4),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 5),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 6),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 7),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 8),
+            t.lintAt(src, 'getPrefsByPrefix', occurrence: 9),
+          ]);
+        },
+    // 前缀族原语读一个与门状态键不相交的非空键族（`kVideoDurationPrefPrefix` 那种）→ 受限，
+    // 不要求标记；同一个常量交给确切键原语时仍按确切键判（门状态键 `module_video_enabled`
+    // 的前缀 `module_video` 当确切键读不到门状态）。
+    'prefixPrimitive_disjointFamily_clean': (RawPrefAccessTest t) async {
+      final String path = t.writePackageFile('lib/src/models/disjoint.dart', '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+final List<ModuleId> modules = ModuleId.values;
+
+const String kVideoDurationPrefPrefix = 'video_duration_';
+
+class Disjoint {
+  Disjoint(this.db);
+  final FushiDatabase db;
+
+  Future<Map<String, String>> durations() =>
+      db.getPrefsByPrefix(kVideoDurationPrefPrefix);
+  Future<List<PreferenceRow>> rows(String id) =>
+      db.getPrefRowsByPrefix('online_library_\$id');
+  Future<String?> exact() => db.getPref('module_video');
+  Future<Map<String, String>> viaLocal() {
+    final String p = 'resume_';
+    return db.getPrefsByPrefix(p);
+  }
+}
+''');
+      await t.assertNoDiagnosticsInFile(path);
+    },
+    // 覆写前缀族原语的子类：键语义从被覆写成员的标记继承（不在覆写上重打标记也按前缀判）。
+    'prefixPrimitive_inheritedSemantics': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+final List<ModuleId> modules = ModuleId.values;
+
+class Sub extends FushiDatabase {
+  @override
+  Future<Map<String, String>> getPrefsByPrefix(String prefix) async =>
+      <String, String>{};
+}
+
+class User {
+  User(this.db);
+  final Sub db;
+
+  Future<Map<String, String>> all() => db.getPrefsByPrefix('');
+  Future<Map<String, String>> safe() => db.getPrefsByPrefix('safe_');
+}
+''';
+      final String path = t.writePackageFile('lib/src/models/sub.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'getPrefsByPrefix', occurrence: 1),
+      ]);
+    },
     'outsideScope_notChecked': (RawPrefAccessTest t) async {
       final String path = t.writePackageFile('test/x_test.dart', '''
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -245,6 +366,12 @@ class FushiDatabase {
   Future<int> delete(Object table) async => 0;
   @rawPrefAccess
   Future<String?> getPref(String key) async => null;
+  @rawPrefPrefixAccess
+  Future<Map<String, String>> getPrefsByPrefix(String prefix) async =>
+      <String, String>{};
+  @rawPrefPrefixAccess
+  Future<List<PreferenceRow>> getPrefRowsByPrefix(String prefix) async =>
+      <PreferenceRow>[];
   @rawPrefAccess
   Future<bool> runIfUnchanged({
     required String stampKey,

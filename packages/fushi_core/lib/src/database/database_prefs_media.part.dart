@@ -71,8 +71,8 @@ mixin _FushiDbPrefsMedia
   ///
   /// 「每本一个键」的偏好族（有声书健康度覆盖等）在列表页要为每本各查一次
   /// [getPref]，库越大 N+1 越重；这里一条 `LIKE 'prefix%'` 取完。[prefix] 里的
-  /// `%` / `_` 按字面转义，不当通配符。
-  @rawPrefAccess
+  /// `%` / `_` 按字面转义，不当通配符。空串 = 整表。
+  @rawPrefPrefixAccess
   Future<Map<String, String>> getPrefsByPrefix(String prefix) async {
     return <String, String>{
       for (final PreferenceRow row in await getPrefRowsByPrefix(prefix))
@@ -82,7 +82,7 @@ mixin _FushiDbPrefsMedia
 
   /// [getPrefsByPrefix] 的整行版（带 LWW 时间戳）。只返回键**区分大小写**地以
   /// [prefix] 开头的行（SQLite 的 `LIKE` 对 ASCII 不分大小写，这里再精确筛一遍）。
-  @rawPrefAccess
+  @rawPrefPrefixAccess
   Future<List<PreferenceRow>> getPrefRowsByPrefix(String prefix) async {
     final String escaped = prefix
         .replaceAll(r'\', r'\\')

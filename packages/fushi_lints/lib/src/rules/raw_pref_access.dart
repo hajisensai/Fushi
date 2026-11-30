@@ -2,6 +2,7 @@ import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/dart/element/type_system.dart';
@@ -28,8 +29,10 @@ import 'ops_gate_reads.dart';
 /// - 一处读 = 引用解析到 [isRawPrefAccess] 的元素（调用、tear-off、取值、`[]` 运算符）。
 ///   原语的键 = 它第一个 `String` 型位置参数在调用处的实参；取值型原语（整份快照）紧跟
 ///   `[k]` 时键 = `k`。
-/// - 带键的读：键**受限**——常量且不是门状态键；以非空常量前缀开头、且没有门状态键以它
-///   开头；枚举值上的构造字段（值域由枚举常量闭合，按常量值判）；经函数调用算出（视为该
+/// - 键参数的语义由原语自己的标记声明（`@rawPrefAccess` = 确切的键，
+///   `@rawPrefPrefixAccess` = 键族前缀，见 [_KeyDomain]），规则不按成员名区分。
+/// - 带键的读：键**受限**——常量且不是门状态键（前缀型：非空、且没有门状态键以它开头）；
+///   以非空常量前缀开头、且没有门状态键以它开头；枚举值上的构造字段（值域由枚举常量闭合，按常量值判）；经函数调用算出（视为该
 ///   函数定义的键族）；或只引用局部变量 / 局部函数形参 / 同库 getter，它们的每个来源也都
 ///   受限——就不算交出。键来自成员自己的形参、`this` 的实例成员、门状态读取面 → 交出，
 ///   必须带标记。键来自闭包形参 → 闭包被成员原样交出（声明类型能接住函数）时才算。
@@ -85,10 +88,14 @@ class RawPrefAccessRule extends RatchetedRule {
       ]);
 }
 
-/// 标记声明处。
+/// 标记声明处：标记是这个库里 `RawPrefAccess` 类型的常量（按常量值的**类型**认，不按
+/// 标记名）。
 const String _markerLibrary =
     'package:fushi_core/src/prefs/raw_pref_access.dart';
-const String _markerName = 'rawPrefAccess';
+const String _markerType = 'RawPrefAccess';
+
+/// 标记上声明键参数语义的字段：true = 键族前缀，false = 确切的键。
+const String _prefixKeyField = 'prefixKey';
 
 /// [element] 在偏好原语读取面上：自己带标记；或覆写 / 实现了某个超类型里带标记的同名成员；
 /// 或是取值型成员、值的类型（含其超类型）带标记（drift 的整表句柄）。
@@ -96,8 +103,16 @@ bool isRawPrefAccess(Element element) =>
     _isRawPrefMember(element) || _isRawPrefHandle(element);
 
 /// 自己带标记，或覆写 / 实现了超类型里带标记的同名成员。
-bool _isRawPrefMember(Element element) {
-  if (_marked(element)) return true;
+bool _isRawPrefMember(Element element) => _memberMarker(element) != null;
+
+/// 原语成员 [element] 的键参数语义：它（或它覆写的超类型成员）上的标记声明的是键族前缀。
+bool _prefixKeyed(Element element) =>
+    _memberMarker(element)?.getField(_prefixKeyField)?.toBoolValue() ?? false;
+
+/// [element] 自己的标记，或它覆写 / 实现的超类型同名成员上的标记；都没有为 null。
+DartObject? _memberMarker(Element element) {
+  final DartObject? own = _markerOf(element);
+  if (own != null) return own;
   final Element? owner = element.enclosingElement;
   final String? name = element.name;
   if (owner is InterfaceElement &&
@@ -110,11 +125,12 @@ bool _isRawPrefMember(Element element) {
         s.getGetter(name),
         s.getField(name),
       ]) {
-        if (m != null && _marked(m)) return true;
+        final DartObject? inherited = m == null ? null : _markerOf(m);
+        if (inherited != null) return inherited;
       }
     }
   }
-  return false;
+  return null;
 }
 
 /// 取值型成员，值的类型（含其超类型）带标记：整表读取句柄。
@@ -134,20 +150,33 @@ bool _isRawPrefHandle(Element element) {
   return false;
 }
 
-bool _marked(Element element) =>
-    _hasMarker(element) ||
-    (element is PropertyAccessorElement && _hasMarker(element.variable));
+bool _marked(Element element) => _markerOf(element) != null;
 
-bool _hasMarker(Element element) {
+/// [element]（取值器连同它的字段）上的标记常量。
+DartObject? _markerOf(Element element) =>
+    _ownMarker(element) ??
+    (element is PropertyAccessorElement ? _ownMarker(element.variable) : null);
+
+bool _hasMarker(Element element) => _ownMarker(element) != null;
+
+DartObject? _ownMarker(Element element) {
   for (final ElementAnnotation a in element.metadata.annotations) {
-    final Element? m = a.element;
-    if (m is PropertyAccessorElement &&
-        m.name == _markerName &&
-        m.library.uri.toString() == _markerLibrary) {
-      return true;
-    }
+    final DartObject? value = _markerValue(a);
+    if (value != null) return value;
   }
-  return false;
+  return null;
+}
+
+/// 注解 [a] 是标记时它的常量值：值的类型是标记库里的 [_markerType]。
+DartObject? _markerValue(ElementAnnotation a) {
+  final DartObject? value = a.computeConstantValue();
+  final DartType? type = value?.type;
+  if (type is InterfaceType &&
+      type.element.name == _markerType &&
+      type.element.library.uri.toString() == _markerLibrary) {
+    return value;
+  }
+  return null;
 }
 
 /// [unit] 里没带标记、却按不受限的键读原语并交还结果的每一处读。[libraryUnits] 是同库的
@@ -243,9 +272,10 @@ class _Declarations extends RecursiveAstVisitor<void> {
       ]) {
         if (m == null || _isRawPrefMember(m)) continue;
         final Annotation at =
-            metadata
-                .where((Annotation a) => a.name.name == _markerName)
-                .firstOrNull ??
+            metadata.where((Annotation a) {
+              final ElementAnnotation? e = a.elementAnnotation;
+              return e != null && _markerValue(e) != null;
+            }).firstOrNull ??
             metadata.first;
         sites.add(
           RuleSite(
@@ -369,7 +399,11 @@ class _Reads extends RecursiveAstVisitor<void> {
     super.visitIndexExpression(node);
     final Element? element = node.element;
     if (element == null || !_isRawPrefMember(element)) return;
-    if (_keyHandsOut(node.index)) unbounded.add(node);
+    final _KeyDomain domain = _KeyDomain(
+      stateKeys,
+      prefix: _prefixKeyed(element),
+    );
+    if (_keyHandsOut(node.index, domain)) unbounded.add(node);
   }
 
   /// [node]（解析到原语 [element]）这次读是否把值交给了调用方。
@@ -377,7 +411,13 @@ class _Reads extends RecursiveAstVisitor<void> {
     final AstNode? parent = node.parent;
     if (parent is MethodInvocation && identical(parent.methodName, node)) {
       final List<Expression>? keys = _keyArguments(parent, element);
-      if (keys != null) return keys.any(_keyHandsOut);
+      if (keys != null) {
+        final _KeyDomain domain = _KeyDomain(
+          stateKeys,
+          prefix: _prefixKeyed(element),
+        );
+        return keys.any((Expression k) => _keyHandsOut(k, domain));
+      }
       final DartType? value = parent.staticType;
       return value == null || _escapes(value);
     }
@@ -394,7 +434,7 @@ class _Reads extends RecursiveAstVisitor<void> {
     }
     final AstNode? indexed = value.parent;
     if (indexed is IndexExpression && identical(indexed.target, value)) {
-      return _keyHandsOut(indexed.index);
+      return _keyHandsOut(indexed.index, _KeyDomain(stateKeys, prefix: false));
     }
     final DartType? whole = node.staticType;
     return whole == null || _escapes(whole);
@@ -427,8 +467,8 @@ class _Reads extends RecursiveAstVisitor<void> {
     ];
   }
 
-  bool _keyHandsOut(Expression key) {
-    final _KeyVerdict verdict = _keyVerdict(key, <Element>{});
+  bool _keyHandsOut(Expression key, _KeyDomain domain) {
+    final _KeyVerdict verdict = _keyVerdict(key, domain, <Element>{});
     return switch (verdict) {
       _KeyVerdict.bounded => false,
       _KeyVerdict.caller => true,
@@ -436,27 +476,25 @@ class _Reads extends RecursiveAstVisitor<void> {
     };
   }
 
-  _KeyVerdict _keyVerdict(Expression key, Set<Element> visited) {
+  _KeyVerdict _keyVerdict(
+    Expression key,
+    _KeyDomain domain,
+    Set<Element> visited,
+  ) {
     final String? constant = key.computeConstantValue()?.value?.toStringValue();
     if (constant != null) {
-      return stateKeys.containsKey(constant)
+      return domain.overlaps(constant)
           ? _KeyVerdict.caller
           : _KeyVerdict.bounded;
     }
-    final String prefix = _constantPrefix(key);
-    final String suffix = _constantSuffix(key);
-    if (prefix.isNotEmpty || suffix.isNotEmpty) {
-      return stateKeys.keys.any(
-            (String k) => k.startsWith(prefix) && k.endsWith(suffix),
-          )
-          ? _KeyVerdict.caller
-          : _KeyVerdict.bounded;
-    }
-    final _KeySources sources = _KeySources(
-      stateKeys,
-      values,
-      _sources.closures,
+    final bool? partial = domain.partialOverlaps(
+      _constantPrefix(key),
+      _constantSuffix(key),
     );
+    if (partial != null) {
+      return partial ? _KeyVerdict.caller : _KeyVerdict.bounded;
+    }
+    final _KeySources sources = _KeySources(domain, values, _sources.closures);
     key.accept(sources);
     if (sources.caller) return _KeyVerdict.caller;
     _KeyVerdict verdict = sources.viaClosure
@@ -471,7 +509,7 @@ class _Reads extends RecursiveAstVisitor<void> {
       if (from == null) return _KeyVerdict.caller;
       for (final Expression? e in from) {
         if (e == null) return _KeyVerdict.caller;
-        final _KeyVerdict inner = _keyVerdict(e, visited);
+        final _KeyVerdict inner = _keyVerdict(e, domain, visited);
         if (inner == _KeyVerdict.caller) return _KeyVerdict.caller;
         if (inner == _KeyVerdict.closure) verdict = _KeyVerdict.closure;
       }
@@ -506,6 +544,39 @@ class _Reads extends RecursiveAstVisitor<void> {
 
 /// 键的判定：受限 / 调用方直接左右 / 只经闭包形参（闭包交出去才算）。
 enum _KeyVerdict { bounded, caller, closure }
+
+/// 原语键参数的取值语义（由原语标记的 `prefixKey` 声明）连同门状态键：判一个值代表的键
+/// 集合与门状态键是否重叠。
+///
+/// - 确切的键：值本身就是那一个键。
+/// - 键族前缀：值代表以它开头的全部键。空串 = 整表（与 `getAllPrefs` 等价，恒不受限）；
+///   有门状态键以它开头（`'module_'`）= 读得到门状态。常量开头的非常量值（`'p_$x'`）代表
+///   「以那段常量开头」的子族，按那段常量判；结尾的常量对前缀不构成约束（键族里的键后面
+///   还能接任何东西）。
+final class _KeyDomain {
+  const _KeyDomain(this.stateKeys, {required this.prefix});
+
+  final Map<String, String> stateKeys;
+  final bool prefix;
+
+  /// 常量值 [value] 代表的键（族）与门状态键重叠，或是整表。
+  bool overlaps(String value) => prefix
+      ? value.isEmpty || stateKeys.keys.any((String k) => k.startsWith(value))
+      : stateKeys.containsKey(value);
+
+  /// 非常量值以常量 [head] 开头、以常量 [tail] 结尾时，它代表的键（族）是否与门状态键
+  /// 重叠；两头的常量不足以界定时为 null（交给数据流追来源）。
+  bool? partialOverlaps(String head, String tail) {
+    if (prefix) {
+      if (head.isEmpty) return null;
+      return stateKeys.keys.any((String k) => k.startsWith(head));
+    }
+    if (head.isEmpty && tail.isEmpty) return null;
+    return stateKeys.keys.any(
+      (String k) => k.startsWith(head) && k.endsWith(tail),
+    );
+  }
+}
 
 DartType _unwrapAsync(DartType type) {
   if (type is InterfaceType &&
@@ -669,9 +740,9 @@ String _constantPrefix(Expression key) {
 /// getter 留给调用方追来源（[deferred]）；枚举值上的字段按各枚举常量的取值判；经函数调用
 /// 算出的键视为那个函数定义的键族。
 class _KeySources extends RecursiveAstVisitor<void> {
-  _KeySources(this.stateKeys, this.values, this.closures);
+  _KeySources(this.domain, this.values, this.closures);
 
-  final Map<String, String> stateKeys;
+  final _KeyDomain domain;
   final Map<Element, Expression> values;
   final Set<Element> closures;
   bool caller = false;
@@ -705,7 +776,7 @@ class _KeySources extends RecursiveAstVisitor<void> {
     }
     final List<String>? enumValues = _enumFieldValues(node);
     if (enumValues != null) {
-      if (enumValues.any(stateKeys.containsKey)) caller = true;
+      if (enumValues.any(domain.overlaps)) caller = true;
       return true;
     }
     if (values.containsKey(element.baseElement)) {

@@ -8439,10 +8439,6 @@ class PreferencesRepository extends ChangeNotifier
   }
 }
 
-/// [AiKeyHealthStore] 的偏好表实现（[PreferencesRepository.loadFromDb] 装配）。
-/// 读走偏好缓存（同步，请求热路径上不等 IO）；更新在缓存里同步生效、后台按条
-/// 合并落库（见 [PreferencesRepository.updateAiKeyHealth]），失败只记日志——
-/// 丢一次冷却记录只等于那把 key 下次照常再试，不该打断这次 AI 请求。
 /// [PreferencesRepository] 的进程内偏好缓存（键 → 编码值）。
 ///
 /// 读口（按键读、查键、整份视图）是偏好原语读取面，带 [rawPrefAccess]；底层 map 本身也带
@@ -8473,6 +8469,10 @@ final class _PrefCache {
     ..addAll(entries);
 }
 
+/// [AiKeyHealthStore] 的偏好表实现（[PreferencesRepository.loadFromDb] 装配）。
+/// 读走偏好缓存（同步，请求热路径上不等 IO）；更新在缓存里同步生效、后台按条
+/// 合并落库（见 [PreferencesRepository.updateAiKeyHealth]），失败只记日志——
+/// 丢一次冷却记录只等于那把 key 下次照常再试，不该打断这次 AI 请求。
 class _PrefsAiKeyHealthStore implements AiKeyHealthStore {
   _PrefsAiKeyHealthStore(this._prefs);
 
