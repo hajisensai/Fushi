@@ -10,7 +10,7 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/settings/theme_preset_card.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
-import 'package:fushi_core/fushi_core.dart' show PrefCodec;
+import 'package:fushi_core/fushi_core.dart' show PrefCodec, fushiTestRootPath;
 import 'package:integration_test/integration_test.dart';
 import 'package:window_manager/window_manager.dart';
 

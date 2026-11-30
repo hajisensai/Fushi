@@ -62,8 +62,7 @@ class CompanionBridge implements CompanionControllerSink {
        _nowPlaying = nowPlaying,
        _countUnclaimedLookup = countUnclaimedLookup,
        _onMined = onMined,
-       _spillRoot =
-           spillRoot ?? secondScreenSpillRoot('second_screen_companion'),
+       _spillRoot = spillRoot ?? secondScreenCompanionSpillRoot(),
        _untilNextDay = untilNextDay {
     final SecondScreenHost? h = host;
     if (h != null) {

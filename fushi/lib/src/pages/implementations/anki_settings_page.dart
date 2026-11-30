@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -32,7 +33,6 @@ import 'package:fushi/src/anki/ankimobile_mined_ledger.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickFilesByExtensions;
 import 'package:file_picker/file_picker.dart' show FilePickerResult;
-import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 import 'package:fushi/src/anki/anki_media_dedup_dialogs.dart';
 import 'package:fushi/src/anki/anki_settings_actions.dart';
 import 'package:fushi/src/anki/lapis_backup_retention.dart';
@@ -1720,7 +1720,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       );
       final String? path = picked?.files.single.path;
       if (path == null) return;
-      final Directory temp = await getTemporaryDirectory();
+      final Directory temp = await AppPaths.sessionTempDirectory();
       final Set<String> words = await readAnkiBackupFirstFields(
         backupPath: path,
         workDir:

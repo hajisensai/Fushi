@@ -11,7 +11,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart' show XFile;
 
@@ -27,7 +30,6 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 /// 移动端分享字幕的暂存目录名（系统临时目录下，app 自管；与 M4B 分享的暂存目录
 /// 分开，两种导出互不清掉对方正在分享的文件）。
-const String kAudiobookSubtitleShareStagingDirName = 'fushi_srt_share';
 
 /// 导出用的默认文件名：有本地音频时与转录弹层的「导出字幕文件」同名（首个音频去
 /// 扩展名 + `.srt`）；没有（远程串流）时取书名。
@@ -92,12 +94,7 @@ Future<bool> runAudiobookSubtitleExport({
       return true;
     }
     final Directory staging = await prepareTtsAudiobookShareStagingDir(
-      Directory(
-        p.join(
-          Directory.systemTemp.path,
-          kAudiobookSubtitleShareStagingDirName,
-        ),
-      ),
+      appScratchDirectory(AppStorageArea.audiobookSubtitleShareStaging),
     );
     final String path = p.join(staging.path, fileName);
     await File(path).writeAsString(srt, flush: true);

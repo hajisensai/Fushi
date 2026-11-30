@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 
 /// Longest message (UTF-16 code units) handed to the relay as is.
 ///
@@ -16,11 +19,14 @@ const int kSecondScreenInlineMessageUnits = 64 * 1024;
 /// themselves are JSON objects, so they never start with it.
 const String _spilledPrefix = '@file:';
 
-/// Where both ends of one second-screen client's pipe spill big messages: a
-/// directory named [client] in the app's temporary directory, which both
-/// processes share.
-Directory secondScreenSpillRoot(String client) =>
-    Directory('${Directory.systemTemp.path}${Platform.pathSeparator}$client');
+/// Where both ends of the companion pipe spill big messages: a registered
+/// area of the scratch root, which both processes share.
+Directory secondScreenCompanionSpillRoot() =>
+    appScratchDirectory(AppStorageArea.secondScreenCompanionSpill);
+
+/// Where both ends of the game stream pipe spill big messages (same shape).
+Directory secondScreenGameStreamSpillRoot() =>
+    appScratchDirectory(AppStorageArea.gameStreamCompanionSpill);
 
 /// One end of a message pipe between the main engine and the panel on the
 /// second display (game stream panel or companion).

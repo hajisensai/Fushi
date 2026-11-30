@@ -63,7 +63,7 @@ Future<SrsImportReport> importAnkiPackage({
   bool Function()? shouldStop,
 }) async {
   // 内存里的包落一份临时文件，走与 [importAnkiPackageFile] 同一条流式路径（只有一条解包实现）。
-  final Directory tmp = await Directory.systemTemp.createTemp('fushi_apkg_in_');
+  final Directory tmp = await createScratchTemp('fushi_apkg_in_');
   try {
     final File f = File('${tmp.path}${Platform.pathSeparator}package.apkg');
     await f.writeAsBytes(bytes, flush: true);
@@ -105,7 +105,7 @@ Future<SrsImportReport> importAnkiPackageFile({
   final SrsZstdFileDecoder zstdFile =
       zstdDecompressFile ??
       (zstdDecompress == null ? _defaultZstdFile : _fileViaBytes(zstd));
-  final Directory work = await Directory.systemTemp.createTemp('fushi_apkg_');
+  final Directory work = await createScratchTemp('fushi_apkg_');
   final String path = file.path;
   final String workPath = work.path;
   final SrsAnkiPackage pkg;

@@ -18,6 +18,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -171,10 +172,8 @@ Future<SrsPickedMedia?> _pasteClipboardImage() async {
 }
 
 Future<SrsPickedMedia?> _recordAudio(BuildContext context) async {
-  final Directory scratch = await AppPaths.scratchDirectory();
   final String path = p.join(
-    scratch.path,
-    'srs_record',
+    appScratchPath(AppStorageArea.srsRecordTemp),
     '${DateTime.now().millisecondsSinceEpoch}',
     'recording.m4a',
   );

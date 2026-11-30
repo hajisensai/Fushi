@@ -9,8 +9,12 @@ import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_obfuscator.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/scratch_root.dart'
+    show ProcessDirectoryLock, tryLockProcessDirectory;
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/sdk_dart_executable.dart';
 
 /// 记录型 fake inner backend：捕获上传到「云端」的字节（content/cover），
 /// 下载时把预置的「云端字节」写到目标文件。其余方法 noSuchMethod 兜底。
@@ -152,74 +156,52 @@ Directory _testTempRoot() {
   return root;
 }
 
-/// [root] 下残留的混淆临时目录 / 文件（排除槽位骨架：注册锁、槽位目录、所有者锁）。
+/// [root] 下残留的混淆临时目录 / 文件（排除槽位骨架：槽位目录本身）。
 Future<List<String>> _leftoverTemps(Directory root) async {
   final List<String> all = await _listRel(root);
   return all.where((String rel) {
     final List<String> parts = rel.split('/');
-    if (parts.length == 1) {
-      return parts[0] != '.registry.lock' && !parts[0].startsWith('p_');
-    }
-    if (parts.length == 2 && parts[0].startsWith('p_')) {
-      return parts[1] != '.owner.lock';
-    }
-    return true;
+    return !(parts.length == 1 && parts[0].startsWith('p_'));
   }).toList();
 }
 
-/// 找到与当前 flutter_tester 同一 SDK 的 dart 可执行文件（用来起「别的进程」）。
-String _dartExecutable() {
-  Directory d = File(Platform.resolvedExecutable).parent;
-  for (int i = 0; i < 12; i++) {
-    if (p.basename(d.path) == 'cache') {
-      final String exe = p.join(
-        d.path,
-        'dart-sdk',
-        'bin',
-        Platform.isWindows ? 'dart.exe' : 'dart',
-      );
-      if (File(exe).existsSync()) return exe;
-    }
+/// 本测试进程用的包配置（子进程要 import fushi_core）：从当前目录往上找。
+String _packageConfigPath() {
+  Directory d = Directory.current.absolute;
+  while (true) {
+    final File config = File(
+      p.join(d.path, '.dart_tool', 'package_config.json'),
+    );
+    if (config.existsSync()) return config.path;
     final Directory parent = d.parent;
-    if (parent.path == d.path) break;
+    if (parent.path == d.path) {
+      throw StateError('找不到 .dart_tool/package_config.json');
+    }
     d = parent;
   }
-  final String? flutterRoot = Platform.environment['FLUTTER_ROOT'];
-  if (flutterRoot != null) {
-    final String exe = p.join(
-      flutterRoot,
-      'bin',
-      'cache',
-      'dart-sdk',
-      'bin',
-      Platform.isWindows ? 'dart.exe' : 'dart',
-    );
-    if (File(exe).existsSync()) return exe;
-  }
-  throw StateError(
-    '找不到 dart 可执行文件（resolvedExecutable=${Platform.resolvedExecutable}）',
-  );
 }
 
-/// 起一个真实的子进程独占锁住 [lockFile]，模拟「另一个活着的 Fushi 进程」。
-/// 子进程锁好后才返回；测试收尾时杀掉它。
-Future<Process> _holdLockInChildProcess(File lockFile) async {
+/// 起一个真实的子进程锁住槽位目录 [slot]（目录锁，与生产的槽位认领同一个原语），模拟
+/// 「另一个活着的 Fushi 进程」。子进程锁好后才返回；测试收尾时让它退出。
+Future<Process> _holdLockInChildProcess(Directory slot) async {
   final Directory scriptDir = Directory.systemTemp.createTempSync('obf_child_');
   final File script = File(p.join(scriptDir.path, 'hold_lock.dart'))
     ..writeAsStringSync(r'''
 import 'dart:io';
 
+import 'package:fushi_core/scratch_root.dart';
+
 Future<void> main(List<String> args) async {
-  final RandomAccessFile raf = await File(args[0]).open(mode: FileMode.append);
-  await raf.lock(FileLock.exclusive);
-  stdout.writeln('locked');
+  final ProcessDirectoryLock? lock = tryLockProcessDirectory(args[0]);
+  stdout.writeln(lock == null ? 'not locked' : 'locked');
   await stdout.flush();
   await stdin.drain<void>();
 }
 ''');
-  final Process child = await Process.start(_dartExecutable(), <String>[
+  final Process child = await Process.start(sdkDartExecutable(), <String>[
+    '--packages=${_packageConfigPath()}',
     script.path,
-    lockFile.path,
+    slot.path,
   ]);
   addTearDown(() async {
     // 关 stdin 让子进程自己正常退出：Windows 上 `dart x.dart` 的真正 VM 可能是
@@ -507,19 +489,24 @@ void main() {
             ..writeAsStringSync(content);
         }
 
-        // 另一个活着的进程（真实子进程持有所有者锁），正在上传。
-        mk('p_1_live/.owner.lock', '');
+        // 另一个活着的进程（真实子进程锁着槽位目录），正在上传。槽位里没有任何锁文件：
+        // 判活只看目录本身被不被锁着（复审：锁文件可以被第三方单独删掉）。
         mk('p_1_live/obf_up_inflight/blob');
-        await _holdLockInChildProcess(
-          File(p.join(root.path, 'p_1_live', '.owner.lock')),
-        );
-        // 死进程：锁文件在但没人持有（进程退出锁已释放）。
+        await _holdLockInChildProcess(Directory(p.join(root.path, 'p_1_live')));
+        // 死进程：目录没人锁着（旧布局留下的所有者锁文件跟着删）。
         mk('p_2_dead/.owner.lock', '');
         mk('p_2_dead/obf_up_AAAA/blob');
-        // 死在认领途中：连锁文件都没有。
-        Directory(p.join(root.path, 'p_3_nolock')).createSync();
-        // 同 pid（同进程另一个 isolate）：fcntl 锁判不了活，必须当活的留着。
+        // 死在认领途中：只剩没人锁着的临时名。
+        Directory(p.join(root.path, 'p_3_x.abc.claim')).createSync();
+        // 旧布局的注册锁文件：不再有用，顺手删掉。
+        mk('.registry.lock', '');
+        // 同进程另一个 isolate 的活槽位：目录锁按打开的文件对象记，同一个进程里也锁不上，
+        // 不需要按 pid 特判。
         mk('p_${pid}_sibling/obf_dn_BBBB/blob');
+        final ProcessDirectoryLock sibling = tryLockProcessDirectory(
+          p.join(root.path, 'p_${pid}_sibling'),
+        )!;
+        addTearDown(sibling.release);
         // 根下不是槽位的东西不碰。
         mk('keep_me/blob');
 
@@ -561,7 +548,8 @@ void main() {
         // 所以「活槽位还在」单看目录在不在不够：清理压根不许去删它。
         expect(sweepErrors(), sweepErrorsBefore, reason: '不许尝试删活进程的槽位');
         expect(top, isNot(contains('p_2_dead')));
-        expect(top, isNot(contains('p_3_nolock')));
+        expect(top, isNot(contains('p_3_x.abc.claim')));
+        expect(top, isNot(contains('.registry.lock')));
         expect(top, contains('p_${pid}_sibling'));
         expect(top, contains('keep_me'));
         // 本进程的临时文件建在自己新认领的槽位里，用完即删。
@@ -570,12 +558,9 @@ void main() {
         );
         expect(own, startsWith('p_${pid}_'));
         expect(own, isNot('p_${pid}_sibling'));
-        expect(
-          Directory(
-            p.join(root.path, own),
-          ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
-          <String>['.owner.lock'],
-        );
+        expect(Directory(p.join(root.path, own)).listSync(), isEmpty);
+        // 自己的槽位目录本身被本进程锁着（另开句柄锁不上）。
+        expect(tryLockProcessDirectory(p.join(root.path, own)), isNull);
       },
       timeout: const Timeout(Duration(minutes: 2)),
     );

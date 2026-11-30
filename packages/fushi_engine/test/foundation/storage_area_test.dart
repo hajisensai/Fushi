@@ -133,7 +133,11 @@ void main() {
           for (final StorageRootId root in StorageRootId.values)
             if (root.wholeRootIsCache) root,
         },
-        <StorageRootId>{StorageRootId.temp, StorageRootId.appCache},
+        <StorageRootId>{
+          StorageRootId.temp,
+          StorageRootId.scratch,
+          StorageRootId.appCache,
+        },
       );
       for (final StorageRootId root in StorageRootId.values) {
         expect(

@@ -351,7 +351,7 @@ class WebBrowserDownloader {
     File? part;
     try {
       final String directory = share
-          ? (await getTemporaryDirectory()).path
+          ? (await AppPaths.sessionTempDirectory()).path
           : await _downloadsDirectory();
       await Directory(directory).create(recursive: true);
       if (request.url.scheme == 'data') {

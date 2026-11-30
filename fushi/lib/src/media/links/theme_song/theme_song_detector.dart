@@ -19,7 +19,10 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
@@ -215,8 +218,7 @@ class ThemeSongDetector {
 
   Future<Directory> _workDir() async {
     final Directory dir =
-        _workDirectory ??
-        Directory(p.join(Directory.systemTemp.path, 'fushi_theme_song'));
+        _workDirectory ?? appScratchDirectory(AppStorageArea.themeSongTemp);
     if (!dir.existsSync()) await dir.create(recursive: true);
     return dir;
   }

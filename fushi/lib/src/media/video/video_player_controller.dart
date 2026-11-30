@@ -21,6 +21,9 @@ import 'package:fushi/src/media/video/video_episode_start_policy.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
 import 'package:fushi/src/media/video/video_external_audio_tracks.dart';
 import 'package:fushi/src/media/video/video_local_sidecar_audio.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoExternalAudioTrack;
 import 'package:fushi/src/startup/media_handle_registry.dart';
@@ -3424,15 +3427,15 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// 写盘期间可能已 dispose / 换 Player / 换片（[_isCurrentLoad] 失效）：dispose 与
   /// [_releaseMediaHandles] 已经把那时的镜像文件收走删掉，这份新文件若再挂上去就再也
-  /// 没人删，留在 `systemTemp/fushi_lua_subtitle_mirror`。所以失效时当场删掉、返回
+  /// 没人删，留在 `<专属临时根>/fushi_lua_subtitle_mirror`。所以失效时当场删掉、返回
   /// null；写盘本身失败也删掉半成品再抛出。
   Future<File?> _writeLuaSubtitleMirrorFile(
     String srt,
     Player player,
     int loadToken,
   ) async {
-    final Directory dir = Directory(
-      p.join(Directory.systemTemp.path, 'fushi_lua_subtitle_mirror'),
+    final Directory dir = appScratchDirectory(
+      AppStorageArea.luaSubtitleMirrorTemp,
     );
     if (!await dir.exists()) await dir.create(recursive: true);
     final File file = File(

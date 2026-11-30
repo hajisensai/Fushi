@@ -489,6 +489,14 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
         )
         .route,
   );
+  routes.add(
+    ServerStorageOps.usage
+        .bind(
+          handler: (OpArgs args) =>
+              adminCall(dispatch(), 'GET', ServerStorageOps.usagePath),
+        )
+        .route,
+  );
   read(
     'server.status',
     '/api/admin/status',

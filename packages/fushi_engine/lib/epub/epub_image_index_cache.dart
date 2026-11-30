@@ -8,6 +8,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 
 /// 插图表的盘上缓存（BUG-3433）。
 ///
@@ -81,11 +82,13 @@ const Duration kEpubImageIndexOrphanTmpAge = Duration(minutes: 10);
 /// 互斥协议本身，不是一条缓存（见 [_withCacheDirLock]）。目录不存在 = 空。同步执行，
 /// 供后台 isolate 调用。
 ({int count, int bytes}) measureEpubImageIndexCache(Directory indexDir) {
+  // 量占用只经唯一的遍历实现（storage_tree_walk），这里只按条目判据筛。
   int count = 0;
   int bytes = 0;
-  for (final File file in _cacheEntriesIn(indexDir)) {
+  for (final StorageFileEntry file in treeFilesSync(indexDir.path)) {
+    if (!_isCacheEntry(indexDir, file.path)) continue;
     count++;
-    bytes += file.statSync().size;
+    bytes += file.bytes;
   }
   return (count: count, bytes: bytes);
 }
@@ -103,8 +106,10 @@ class EpubImageIndexClearResult {
 
 /// 清空缓存目录 [cacheDir]——缓存所有者给存储页的删除原语。
 ///
-/// 整个过程持目录的排他锁（[FileLock.blockingExclusive]）：读者此刻手里没有开着的缓存
-/// 文件，替换方也进不来，删除与它们互斥，不会出现「Windows 上开着的文件删不掉」。
+/// 整个过程持目录的排他锁（[FileLock.blockingExclusive]）。Windows 上读者此刻手里没有
+/// 开着的缓存文件，替换方也进不来，不会出现「开着的文件删不掉」；POSIX 上同进程的
+/// isolate 不受这把锁约束，清空与读 / 写并行，靠文件系统语义保证正确
+/// （见 [_withCacheDirLock]）。
 /// **锁文件本身不删**：POSIX 上把它 unlink 掉，之后的写者拿到的是另一个 inode，与还握着
 /// 旧锁的读者不再互斥。写到一半的临时文件只回收孤儿（[kEpubImageIndexOrphanTmpAge]）。
 ///
@@ -143,12 +148,15 @@ List<File> _cacheEntriesIn(Directory indexDir) {
   if (!indexDir.existsSync()) return const <File>[];
   return <File>[
     for (final FileSystemEntity e in indexDir.listSync(followLinks: false))
-      if (e is File &&
-          p.basename(e.path) != kEpubImageIndexLockFileName &&
-          (e.path.endsWith('.json') || e.path.endsWith(_kTmpSuffix)))
-        e,
+      if (e is File && _isCacheEntry(indexDir, e.path)) e,
   ];
 }
+
+/// [path] 是 [indexDir] 里的一条缓存条目（直接子项、不是锁文件、`.json` 或临时文件）。
+bool _isCacheEntry(Directory indexDir, String path) =>
+    p.equals(p.dirname(path), indexDir.path) &&
+    p.basename(path) != kEpubImageIndexLockFileName &&
+    (path.endsWith('.json') || path.endsWith(_kTmpSuffix));
 
 /// [book] 的章节文件指纹。任一章没有盘上文件（eager 章节：DB 回退、测试构造）时
 /// 返回 null——无从判断是否过期，不缓存。
@@ -247,15 +255,24 @@ List<EpubImageRef>? _readCache(
   List<EpubImageIndexCacheFailure> failures,
 ) {
   try {
-    // 不存在 / 指纹不符是正常的未命中，不算失败。
+    // 不存在 / 指纹不符是正常的未命中，不算失败。这一眼只是省掉「为了读一个不存在的
+    // 文件去开锁文件」，不是存在性的判据——判据是下面那次打开。
     if (!file.existsSync()) return null;
-    // 读整份内容时持共享锁：别的 isolate 此刻不能替换它（见 [_withCacheLock]）。
-    // existsSync 之后、加锁之前文件被删书删掉时 readAsStringSync 会抛，那是真异常，照报。
-    final String text = _withCacheLock(
-      file,
-      FileLock.blockingShared,
-      file.readAsStringSync,
-    );
+    final String text;
+    try {
+      // 读整份内容时持共享锁：别的 isolate 此刻不能替换它（见 [_withCacheLock]）。
+      text = _withCacheLock(
+        file,
+        FileLock.blockingShared,
+        file.readAsStringSync,
+      );
+    } on PathNotFoundException {
+      // 上面那一眼之后文件（或整个缓存目录）被删了：删书、存储页清空缓存。「打开时
+      // 不在」与「看的时候不在」是同一回事——未命中。锁挡不住这个窗口：加锁在
+      // existsSync 之后，而且 POSIX 上同进程的 isolate 之间锁根本不互斥
+      // （见 [_withCacheLock]），清空会和读者并行。
+      return null;
+    }
     final Object? decoded = jsonDecode(text);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('cache root is not a JSON object');
@@ -298,8 +315,17 @@ File _lockFileIn(Directory indexDir) =>
 /// 这两种拒绝不是坏缓存，也不该当成未命中吞掉；正确做法是让读与换互斥。
 ///
 /// Windows 的 `LockFileEx` 按句柄生效，同进程不同 isolate、不同进程之间都互斥。POSIX 上
-/// `dart:io` 走 fcntl 锁，同进程的 isolate 之间不互斥——那里 rename 本就原子、不碍着
-/// 开着的读者，不需要它。锁只围住读一次 / rename 一次，不嵌套，不会死锁。
+/// `dart:io` 走 fcntl 锁，**同进程的 isolate 之间不互斥**（fcntl 锁归进程所有），所以
+/// POSIX 上本缓存的正确性**不靠这把锁**，靠的是文件系统语义，三条都不需要互斥：
+///
+/// - 替换：rename 原子，开着旧文件的读者读完的是完整的旧内容；
+/// - 删除 / 清空：unlink 不碍着开着的读者；读者在「看一眼存在」与「打开」之间被删，
+///   按未命中处理（[_readCache] 接 [PathNotFoundException]）；
+/// - 写：每次写用独立的临时文件名（[_uniqueTmpFor]），清空只回收孤儿临时文件
+///   （[kEpubImageIndexOrphanTmpAge]）。
+///
+/// 也就是说锁只是 Windows 上「开着的文件不能被替换 / 删除」的解法；任何调用方都不能
+/// 假设持锁期间别的 isolate 进不来。锁只围住读一次 / rename 一次，不嵌套，不会死锁。
 T _withCacheLock<T>(File cacheFile, FileLock mode, T Function() body) =>
     _withCacheDirLock(cacheFile.parent, mode, body);
 

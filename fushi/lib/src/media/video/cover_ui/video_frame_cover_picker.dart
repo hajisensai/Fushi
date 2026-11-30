@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -77,9 +78,7 @@ Future<int?> showVideoFrameCoverPicker({
   VideoFrameDurationProbe probeDurationMs = probeVideoDurationMs,
   VideoFrameFileGrabber grabFrame = grabVideoFrameToFile,
 }) async {
-  final Directory tempDir = await Directory.systemTemp.createTemp(
-    'fushi_frame_preview_',
-  );
+  final Directory tempDir = await createScratchTemp('fushi_frame_preview_');
   // 弹窗关掉时仍在跑的预览 ffmpeg 会把已删的目录重新建出来（抽帧前
   // `createSync(recursive: true)`），所以在途请求回来后发现弹窗已关，
   // 就由它自己把整个目录删掉并丢弃结果。
@@ -117,7 +116,7 @@ Future<bool> applyVideoFrameCoverAt({
 }) async {
   Directory? tempDir;
   try {
-    tempDir = await Directory.systemTemp.createTemp('fushi_frame_cover_');
+    tempDir = await createScratchTemp('fushi_frame_cover_');
     final String? framePath = await grabFrame(
       videoPath: videoPath,
       atMs: atMs,

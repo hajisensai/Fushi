@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -10,7 +12,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
-import 'package:path/path.dart' as p;
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -65,7 +66,6 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
-import 'package:fushi/src/storage/app_paths.dart';
 
 enum _CollectionType { sentence, mined, word }
 
@@ -957,10 +957,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   }) async {
     setState(() => _playingItemKey = itemKey);
     try {
-      final Directory scratch = await AppPaths.scratchDirectory();
-      final String outputPath = p.join(
-        scratch.path,
-        'collections_audio_segment.aac',
+      final String outputPath = appScratchPath(
+        AppStorageArea.collectionsAudioSegmentTemp,
       );
 
       final String? result = await TtsChannel.instance.extractAudioSegment(

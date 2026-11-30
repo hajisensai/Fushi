@@ -22,10 +22,12 @@ import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:image/image.dart' as img;
-import 'package:path/path.dart' as p;
 
 /// 一帧截图的像素上限（宽 × 高）：8K 以内。
 const int kLocalScreenOcrMaxPixels = 7680 * 4320;
@@ -36,8 +38,7 @@ class LocalScreenOcr implements SystemOcrPlatform {
     Directory? workDir,
     this.idleTimeout = const Duration(minutes: 1),
   }) : _workDir =
-           workDir ??
-           Directory(p.join(Directory.systemTemp.path, 'fushi_screen_ocr'));
+           workDir ?? appScratchDirectory(AppStorageArea.localScreenOcrTemp);
 
   final MangaOcrService _service;
   final Directory _workDir;

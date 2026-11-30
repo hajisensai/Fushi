@@ -102,9 +102,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         if (vetoPush != null && await vetoPush()) {
           return _peerPushVetoedResponse(request);
         }
-        final Directory tmpDir = await Directory.systemTemp.createTemp(
-          tempPrefix,
-        );
+        final Directory tmpDir = await createScratchTemp(tempPrefix);
         final File tmp = File(p.join(tmpDir.path, '$id$tempExtension'));
         final IOSink sink = tmp.openWrite();
         try {

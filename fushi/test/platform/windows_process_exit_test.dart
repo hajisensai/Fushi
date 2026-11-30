@@ -10,6 +10,8 @@ import 'package:test/test.dart';
 
 import '../helpers/source_guard.dart' show maskComments;
 
+import '../helpers/sdk_dart_executable.dart';
+
 typedef _OpenMutexWNative =
     IntPtr Function(
       Uint32 dwDesiredAccess,
@@ -37,42 +39,6 @@ const int _synchronizeAccess = 0x00100000;
 const int _waitAbandoned = 0x00000080;
 const int _waitTimeout = 0x00000102;
 const int _errorFileNotFound = 2;
-
-String _dartExecutable() {
-  final String resolved = Platform.resolvedExecutable;
-  if (p.basename(resolved).toLowerCase() == 'dart.exe' &&
-      File(resolved).existsSync()) {
-    return resolved;
-  }
-  Directory dir = File(resolved).parent;
-  for (int i = 0; i < 12; i++) {
-    if (p.basename(dir.path) == 'cache') {
-      final String candidate = p.join(
-        dir.path,
-        'dart-sdk',
-        'bin',
-        Platform.isWindows ? 'dart.exe' : 'dart',
-      );
-      if (File(candidate).existsSync()) return candidate;
-    }
-    final Directory parent = dir.parent;
-    if (parent.path == dir.path) break;
-    dir = parent;
-  }
-  final String? flutterRoot = Platform.environment['FLUTTER_ROOT'];
-  if (flutterRoot != null && flutterRoot.isNotEmpty) {
-    final String candidate = p.join(
-      flutterRoot,
-      'bin',
-      'cache',
-      'dart-sdk',
-      'bin',
-      Platform.isWindows ? 'dart.exe' : 'dart',
-    );
-    if (File(candidate).existsSync()) return candidate;
-  }
-  throw StateError('找不到 dart 可执行文件（resolvedExecutable=$resolved）');
-}
 
 String _packageConfigPath() {
   final File workspaceConfig = File('../.dart_tool/package_config.json');
@@ -179,7 +145,7 @@ void main() {
 
       setUp(() {
         tempDir = Directory.systemTemp.createTempSync('fushi_win_exit_test_');
-        dartExe = _dartExecutable();
+        dartExe = sdkDartExecutable();
         packageConfig = _packageConfigPath();
       });
 

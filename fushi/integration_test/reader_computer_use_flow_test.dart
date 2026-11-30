@@ -21,6 +21,7 @@ import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show resolveReaderArrowPageTurn;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/startup/test_environment.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart';

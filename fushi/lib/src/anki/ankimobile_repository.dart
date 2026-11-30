@@ -9,6 +9,8 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, scratchSessionDirectory;
 import 'package:url_launcher/url_launcher.dart';
 
 typedef AnkiMobileUrlOpener = Future<bool> Function(Uri uri);
@@ -732,7 +734,7 @@ class AnkiMobileRepository extends BaseAnkiRepository {
         final data = AnkiAudioRef.decodeDataUri(audio);
         if (data == null) return const _AnkiMobileAudioField('');
         final tempFile = File(
-          '${Directory.systemTemp.path}'
+          '${scratchSessionDirectory().path}'
           '${Platform.pathSeparator}fushi_word_audio_'
           '${DateTime.now().microsecondsSinceEpoch}.${data.extension}',
         );
@@ -839,9 +841,7 @@ class _AnkiMobileMediaServer {
   var _closed = false;
 
   static Future<_AnkiMobileMediaServer> start() async {
-    final tempDir = await Directory.systemTemp.createTemp(
-      'fushi_ankimobile_media_',
-    );
+    final tempDir = await createScratchTemp('fushi_ankimobile_media_');
     try {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       return _AnkiMobileMediaServer._(server, tempDir);

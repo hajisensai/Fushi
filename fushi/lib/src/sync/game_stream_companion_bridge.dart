@@ -549,8 +549,7 @@ DictionaryPopupMedia? decodeGameStreamCompanionMedia(Object? value) {
 /// page's side deletes it when the session ends
 /// ([SecondScreenPipe.clearSpills]), so a message nobody read (a panel that
 /// closed first) does not stay behind.
-Directory gameStreamCompanionSpillRoot() =>
-    secondScreenSpillRoot('game_stream_companion');
+Directory gameStreamCompanionSpillRoot() => secondScreenGameStreamSpillRoot();
 
 // ---------------------------------------------------------------------------
 // Companion side: request bookkeeping and the relayed popup resources

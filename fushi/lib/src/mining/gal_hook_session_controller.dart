@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -45,6 +46,8 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 /// hook 台词到达后多久把字数写穿（去抖：连续几行只写一次）。
@@ -3713,9 +3716,8 @@ class GalHookSessionController extends ChangeNotifier {
       return null;
     }
     try {
-      final Directory dir = Directory(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}'
-        'fushi_gal_track_preview',
+      final Directory dir = appScratchDirectory(
+        AppStorageArea.galTrackPreviewTemp,
       );
       await dir.create(recursive: true);
       final File out = File(
@@ -3783,9 +3785,8 @@ class GalHookSessionController extends ChangeNotifier {
     final GalAudioSlice? slice = _lineVoiceCache[lineId];
     if (slice != null && !slice.isEmpty) {
       try {
-        final Directory dir = Directory(
-          '${Directory.systemTemp.path}${Platform.pathSeparator}'
-          'fushi_gal_track_preview',
+        final Directory dir = appScratchDirectory(
+          AppStorageArea.galTrackPreviewTemp,
         );
         await dir.create(recursive: true);
         final File out = File(
@@ -5382,7 +5383,7 @@ class GalHookSessionController extends ChangeNotifier {
         details: <String, Object?>{'lineId': lineId, 'durationMs': durationMs},
       );
     }
-    final Directory jobDirectory = await Directory.systemTemp.createTemp(
+    final Directory jobDirectory = await createScratchTemp(
       'fushi-gal-mining-job-',
     );
     try {

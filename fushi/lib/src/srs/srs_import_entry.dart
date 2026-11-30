@@ -39,9 +39,9 @@ import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart'
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -514,9 +514,8 @@ Future<void> openSrsExport(
   await writeSrsExportOptions(prefs, options);
   try {
     final String fileName = srsExportFileName(deckName);
-    final Directory staging = await (await getTemporaryDirectory()).createTemp(
-      'fushi_srs_export_',
-    );
+    final Directory staging = await (await AppPaths.sessionTempDirectory())
+        .createTemp('fushi_srs_export_');
     final SrsAnkiExport export = await buildSrsAnkiExport(
       store: store,
       media: media,

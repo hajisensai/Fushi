@@ -5,6 +5,12 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart'
+    show
+        createScratchTemp,
+        SyncTombstoneKind,
+        fushiDebugPrint,
+        mimeTypeForFilePath;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -101,8 +107,6 @@ import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show SyncTombstoneKind, fushiDebugPrint, mimeTypeForFilePath;
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 import 'package:meta/meta.dart';
 import 'package:crypto/crypto.dart';
@@ -1981,8 +1985,9 @@ class ExportPackageCache {
     if (_closed) throw StateError(_kClosedExportCache);
     final Directory? root = _root;
     if (root != null) return root;
-    final Directory created = await (_rootCreating ??= Directory.systemTemp
-        .createTemp('fushi_export_cache'));
+    final Directory created = await (_rootCreating ??= createScratchTemp(
+      'fushi_export_cache',
+    ));
     return _root ??= created;
   }
 

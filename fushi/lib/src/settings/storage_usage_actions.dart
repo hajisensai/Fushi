@@ -1,7 +1,6 @@
 import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:path/path.dart' as p;
 
@@ -60,8 +59,7 @@ class StorageUsageActions {
     this.anime4kDelete = deleteAnime4kShaderFiles,
     this.pruneInterconnectFileBox = pruneDeadInterconnectFileBox,
     this.measureInterconnectSyncData,
-    this.interconnectHostStatus,
-    this.isInterconnectHostRunning,
+    this.interconnectHostRunning,
     this.subsystemOwners = const <StorageAreaOwner>[],
   });
 
@@ -75,9 +73,10 @@ class StorageUsageActions {
       StorageUsageActions(
         // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
         // ChangeNotifier，起停都 notify），不另存一份。
-        interconnectHostStatus: appModel.syncServerController,
-        isInterconnectHostRunning: () =>
-            appModel.syncServerController.isRunning,
+        interconnectHostRunning: ObservedCondition(
+          isActive: () => appModel.syncServerController.isRunning,
+          changes: appModel.syncServerController,
+        ),
         booksProvider: () => loadStorageBookRefs(appModel.database),
         dictionaryNamesProvider: () async => <String>[
           for (final Dictionary d in appModel.dictionaries) d.name,
@@ -188,13 +187,10 @@ class StorageUsageActions {
   final Future<List<String>> Function(String syncDataDir)
   pruneInterconnectFileBox;
 
-  /// 互联 host 起停时通知（真实现就是 `FushiSyncServerController`）。null = 不监听。
-  final Listenable? interconnectHostStatus;
-
-  /// 互联 host 此刻是否在运行（真实现读 `FushiSyncServerController.isRunning`）。
-  /// 运行中不清理「旧版残留」：在跑的旧版本客户端可能正往这些书文件夹里写（用户
-  /// 2026-11-21 拍板）。null = 视为没在运行。
-  final bool Function()? isInterconnectHostRunning;
+  /// 互联 host 此刻是否在运行，连同起停通知（真实现读 / 听
+  /// `FushiSyncServerController`）。运行中不清理「旧版残留」：在跑的旧版本客户端可能
+  /// 正往这些书文件夹里写（用户 2026-11-21 拍板）。null = 视为没在运行。
+  final ObservedCondition? interconnectHostRunning;
 
   /// 互联同步数据按用途归类的量法；null = 默认（后台 isolate 跑 fushi_engine
   /// `measureInterconnectSyncData`）。widget 测试注假实现。
@@ -212,6 +208,7 @@ class StorageUsageActions {
         clear: () async => (await tts().cache()).clear(),
         // 这次运行里没人开过缓存，就不可能有句子被钉着。
         inUse: () => TtsServices.existing?.openedCache?.hasPins ?? false,
+        inUseChanges: () => tts().cacheUsageChanges,
       ),
       LocalTtsEnginesStorageOwner(
         engines: () {
@@ -224,6 +221,8 @@ class StorageUsageActions {
               installDir: () => gpt.settings.dir,
               canDeleteFiles: () => gpt.canDeleteFiles,
               isBusy: () => gpt.server.isRunning || gpt.installer.isBusy,
+              busyChanges: () =>
+                  notifierChanges(gpt.addListener, gpt.removeListener),
               remove: () => gpt.remove(deleteFiles: true),
             ),
             LocalTtsEngineRef(
@@ -232,6 +231,8 @@ class StorageUsageActions {
               canDeleteFiles: () => irodori.canDeleteFiles,
               isBusy: () =>
                   irodori.server.isRunning || irodori.installer.isBusy,
+              busyChanges: () =>
+                  notifierChanges(irodori.addListener, irodori.removeListener),
               remove: () => irodori.remove(deleteFiles: true),
             ),
             for (final (String label, VoicevoxLocalEngine engine)
@@ -244,6 +245,8 @@ class StorageUsageActions {
                 installDir: () => engine.settings.dir,
                 canDeleteFiles: () => engine.canDeleteFiles,
                 isBusy: () => engine.server.isRunning || engine.isInstalling,
+                busyChanges: () =>
+                    notifierChanges(engine.addListener, engine.removeListener),
                 remove: () => engine.remove(deleteFiles: true),
               ),
           ];
@@ -277,19 +280,19 @@ class StorageUsageActions {
         measure == null
             ? InterconnectSyncDataOwner(
                 prune: pruneInterconnectFileBox,
-                hostStatus: interconnectHostStatus,
-                isHostRunning: isInterconnectHostRunning,
+                hostRunning: interconnectHostRunning,
               )
             : InterconnectSyncDataOwner(
                 prune: pruneInterconnectFileBox,
                 measure: measure,
-                hostStatus: interconnectHostStatus,
-                isHostRunning: isInterconnectHostRunning,
+                hostRunning: interconnectHostRunning,
               ),
         BackupArchivesOwner(deleteFiles: deleteFiles),
         SubtitleJobsStorageOwner(files: files),
         // 不依赖任何 app 对象，恒接：缓存有自己的锁协议，没有「没接所有者」这种形态。
         const EpubImageIndexStorageOwner(),
+        // 同上：在用的进程会话必须只读，没有「没接所有者」这种形态。
+        const ScratchSessionsOwner(),
         ...subsystemOwners,
       ],
     );
@@ -307,22 +310,6 @@ String? storageVideoDeleteFailureReason(VideoLibraryDeleteResult result) {
     return '${p.basename(first.path)}: ${first.error}';
   }
   return null;
-}
-
-/// 一次性扫完全部类目（控制通道用；页面走渐进的
-/// [StorageUsageService.scanCategories] 流）。按体积降序。
-Future<List<StorageCategoryUsage>> scanAllStorageCategories(
-  StorageUsageService service,
-  StorageUsageActions actions,
-) async {
-  final List<StorageCategoryUsage> usage = await service
-      .scanCategories(owners: actions.owners)
-      .toList();
-  usage.sort((StorageCategoryUsage a, StorageCategoryUsage b) {
-    final int byBytes = b.bytes.compareTo(a.bytes);
-    return byBytes != 0 ? byBytes : a.id.index.compareTo(b.id.index);
-  });
-  return usage;
 }
 
 /// 类目显示名（页面与控制通道共用）。
@@ -420,6 +407,7 @@ class StorageCacheClearOutcome {
 /// 一条删不掉不影响其余，失败原因逐条汇总进 [StorageCacheClearOutcome.failures]，
 /// 本函数自身不抛。
 Future<StorageCacheClearOutcome> clearStorageCache(
+  StorageUsageService service,
   StorageCacheClearPlan plan,
 ) async {
   int freed = 0;
@@ -428,7 +416,7 @@ Future<StorageCacheClearOutcome> clearStorageCache(
   for (final StorageEntryUsage entry in plan.entries) {
     String? failure;
     try {
-      failure = (await deleteStorageEntry(entry)).failure;
+      failure = (await service.deleteEntry(entry)).failure;
     } catch (e) {
       // 不吞：记成这一条的失败原因逐条报给用户；不中断其余明细（与页面单删
       // `_deleteEntry` 同口径，任何异常都转成失败原因）。

@@ -7,7 +7,7 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 
 import 'package:fushi/src/lookup/lookup_deep_link.dart';
 import 'package:fushi/src/platform/source_url_channel.dart';
-import 'package:fushi/src/startup/test_environment.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 
 /// 关闭桌面控制通道的环境变量（值为 `off`）。
 const String kDesktopCtlDisableEnv = 'FUSHI_CTL';

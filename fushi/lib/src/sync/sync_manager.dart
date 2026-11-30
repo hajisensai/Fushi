@@ -1489,9 +1489,7 @@ class SyncManager {
         );
       }
       if (!present) {
-        final Directory tmpDir = Directory.systemTemp.createTempSync(
-          'fushi_epub_export',
-        );
+        final Directory tmpDir = createScratchTempSync('fushi_epub_export');
         final File epubTmp = File(p.join(tmpDir.path, fileName));
         try {
           // 漫画 → 书目录整树 zip（manga.json 标记 + 页图）；EPUB → 既有重打包。

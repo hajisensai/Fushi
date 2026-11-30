@@ -1714,11 +1714,11 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
                 db: db,
                 backend: backend,
                 onError: task.fail,
-                // 合集维度不触碰词典/音频/临时目录；systemTemp 仅为满足构造器形参，
+                // 合集维度不触碰词典/音频/临时目录；专属临时根仅为满足构造器形参，
                 // runCollectionsOnly 保证不落任何文件。
-                dictionaryResourceRoot: Directory.systemTemp,
-                audioDatabaseRoot: Directory.systemTemp,
-                tempDir: Directory.systemTemp,
+                dictionaryResourceRoot: scratchSessionDirectory(),
+                audioDatabaseRoot: scratchSessionDirectory(),
+                tempDir: scratchSessionDirectory(),
                 deviceId: await repo.getOrCreateDeviceId(),
                 syncStats: false,
                 syncFavorites: false,

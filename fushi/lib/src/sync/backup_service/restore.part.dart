@@ -259,9 +259,7 @@ class BackupRestoreService {
     String zipPath,
     String dbEntryName,
   ) async {
-    final Directory tmp = await Directory.systemTemp.createTemp(
-      'fushi_content_peek_',
-    );
+    final Directory tmp = await createScratchTemp('fushi_content_peek_');
     final String dbTmp = p.join(tmp.path, _dbName);
     try {
       await _extractEntriesStreaming(

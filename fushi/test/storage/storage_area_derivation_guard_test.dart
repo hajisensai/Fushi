@@ -312,7 +312,7 @@ void main() {
     test('有证据不是根的变量：绑定自 createTemp / 区域接口 / 就地拼出来的子目录', () {
       expect(
         hits(
-          "final Directory tmp = createSourceScanTempDir('scan_');\n"
+          "final Directory tmp = createScratchTempSync('scan_');\n"
           "final Directory root = Directory(p.join(tmp.path, 'volume'));",
         ),
         isEmpty,
@@ -953,7 +953,7 @@ void main() {
           '（app_storage_areas.dart 的 AppStorageArea / fushi_engine 的 '
           'EngineStorageArea、HostSubsystemArea，写明类目、性质与可删性），再用 '
           'AppPaths.areaDirectory / area.pathUnder(根路径) 取路径；一次性临时文件放 '
-          'AppPaths.scratchDirectory()（fushi_scratch 区域）。手拼的条目不在登记表里：'
+          'createScratchTemp（专属临时根）。手拼的条目不在登记表里：'
           '存储页会把它归进「数据库 · 只读」，迁移 / 清理也不认识它。区域内部的目录别起'
           '根的名字（见判据说明）。下面几张清单按（文件，段文本，处数）记，都只许减，'
           '不是可以往里加的基线：\n'
@@ -1027,7 +1027,7 @@ const DerivationCounts _registeredNameBaseline = <String, Map<String, int>>{
 };
 
 /// 第 3 层的全部已知派生点：下面几张清单的合计，按（文件，段文本，处数）记。每张都
-/// **只许减**——清单外多出一处就红（去登记，或用 fushi_scratch 区域；同一个文件里再写
+/// **只许减**——清单外多出一处就红（去登记，或用 createScratchTemp；同一个文件里再写
 /// 一处段文本相同的也算多出一处），清单里的迁走了也红（把那一条删掉 / 把处数减下来）。
 DerivationCounts _knownRootDerivations() =>
     mergeDerivationCounts(<DerivationCounts>[
@@ -1162,74 +1162,19 @@ const DerivationCounts _platformPublicDirectories = <String, Map<String, int>>{
   },
 };
 
-/// `Directory.systemTemp` 下名字固定的目录 / 文件。它们与已登记的临时根区域同型，但取的
-/// 是系统临时目录而不是登记的临时根（`AppPaths.tempRootDirectory`：macOS 上两者不是
-/// 同一个目录，测试 / 隔离运行模式下后者落测试根），所以现在登记不上；要登记得先把取根
-/// 改经 `AppPaths` / `enginePaths`（多数是同步调用点，要连带改成异步）。存储页不受影响：
-/// 它们不在任何受管根里。
+/// 落点由**别人**约定的文件，Dart 这边只能照着同一个名字去操作系统的临时目录里找
+/// （`systemTempRootDirectory()`）：hook DLL / 全局查词宿主（原生侧）按 `GetTempPath`
+/// 自己拼路径；原子替换的跨进程锁要和已发布的旧版本、另一个宿主锁同一个文件才互斥
+/// （跨版本契约）。专属临时根（D5）落地后 Fushi 自己决定落点的固定名目录全部登记成了
+/// `StorageRootId.scratch` 下的区域，这张清单只剩这三条。
 const DerivationCounts _systemTempFixedNames = <String, Map<String, int>>{
-  '../packages/fushi_engine/lib/media/music/host/music_stream_materializer.dart':
-      <String, int>{r'fushi_music_streams': 1},
-  '../packages/fushi_engine/lib/media/video/video_subtitle_source.dart':
-      <String, int>{r'fushi_vsub_cache': 1},
-  '../packages/fushi_engine/lib/sync/online_manga_host_reader.dart':
-      <String, int>{r'fushi_interconnect_manga': 1},
   '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart':
       <String, int>{r'kAtomicWriteReplaceLockFileName': 1},
   'lib/src/lookup/global_lookup_log.dart': <String, int>{
     r'hibiki_glookup.log': 1,
   },
-  'lib/src/media/audiobook/audiobook_subtitle_export_flow.dart': <String, int>{
-    r'kAudiobookSubtitleShareStagingDirName': 1,
-  },
-  'lib/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart':
-      <String, int>{r'kTtsAudiobookShareStagingDirName': 1},
-  'lib/src/media/links/theme_song/theme_song_detector.dart': <String, int>{
-    r'fushi_theme_song': 1,
-  },
-  'lib/src/media/manga/audio/manga_audio_package_page.dart': <String, int>{
-    r'fushi_manga_audio_share': 1,
-  },
-  'lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': <String, int>{
-    r'fushi_mokuro_moe': 1,
-  },
-  'lib/src/media/music/analysis/music_audio_analysis_service.dart':
-      <String, int>{r'fushi_music_analysis': 1},
-  'lib/src/media/music/metadata/music_scrape_service.dart': <String, int>{
-    r'fushi_music_acoustid': 1,
-  },
-  'lib/src/media/nsfw/nsfw_card_image.dart': <String, int>{
-    r'fushi_nsfw_card_images': 1,
-  },
-  'lib/src/media/source_library/source_scan_temp.dart': <String, int>{
-    r'kSourceScanTempRootName': 1,
-  },
-  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart':
-      <String, int>{r'fushi_remote_subtitle_jobs': 1},
-  'lib/src/media/video/video_graphic_subtitle_regions.dart': <String, int>{
-    r'fushi_graphic_sub_regions': 1,
-  },
-  'lib/src/media/video/video_player_controller.dart': <String, int>{
-    r'fushi_lua_subtitle_mirror': 1,
-  },
-  'lib/src/mining/gal_hook_session_controller.dart': <String, int>{
-    r'fushi_gal_track_preview': 2,
-  },
   'lib/src/mining/galgame_audio_source.dart': <String, int>{
     r'fushi_gal_voice': 1,
-  },
-  'lib/src/ocr/local_screen_ocr.dart': <String, int>{r'fushi_screen_ocr': 1},
-  'lib/src/ops/ctl_game_routes.dart': <String, int>{r'fushi_cli': 1},
-  'lib/src/pages/implementations/music/music_mv_page.dart': <String, int>{
-    r'fushi_karaoke': 1,
-  },
-  'lib/src/pages/implementations/music/music_playlist_actions.dart':
-      <String, int>{r'fushi_playlist_export': 1},
-  'lib/src/updates/local_update_notifier.dart': <String, int>{
-    r'fushi_notification_attachments': 1,
-  },
-  'lib/src/utils/misc/word_audio_cache.dart': <String, int>{
-    r'fushi_word_audio': 1,
   },
 };
 
@@ -1237,7 +1182,7 @@ const DerivationCounts _systemTempFixedNames = <String, Map<String, int>>{
 /// 序号、哈希、对端给的文件名），以及名字带 temp / tmp / cache 的形参——调用方传进来的
 /// 是按任务建的工作目录或某个子系统自己的缓存目录，函数在里面放自己的条目。缓存根整根
 /// 都是缓存（`StorageRootId.wholeRootIsCache`），这些条目不登记也按纯缓存算；新代码的
-/// 一次性文件放 `AppPaths.scratchDirectory()`（fushi_scratch 区域），缓存目录从区域取并
+/// 一次性文件放 `createScratchTemp`（专属临时根），缓存目录从区域取并
 /// 起它自己的名字。
 const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/epub/epub_image_index_cache.dart':
@@ -1245,10 +1190,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/media/audiobook/audiobookshelf/audiobookshelf_subtitle_book.dart':
       <String, int>{r"'abs_${itemId}_$safeName'": 1},
   '../packages/fushi_engine/lib/media/audiobook/standalone_subtitle_book.dart':
-      <String, int>{
-        r"'cues_to_epub_$uid.epub'": 1,
-        r"'cues_to_epub_${uid}_rebuild.epub'": 1,
-      },
+      <String, int>{r"'cues_to_epub_$uid.epub'": 1},
   '../packages/fushi_engine/lib/media/metadata/image_download.dart':
       <String, int>{r"'fushi_scrape_${url.hashCode.toRadixString(16)}.img'": 1},
   '../packages/fushi_engine/lib/media/music/host/music_stream_materializer.dart':
@@ -1262,40 +1204,25 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         r"'sub_${track.streamIndex}${subtitleExtensionForFormat(format)}'": 1,
         r"'sub_${track.streamIndex}${_ext(fmt)}'": 1,
       },
-  '../packages/fushi_engine/lib/srs/srs_media_sync.dart': <String, int>{
-    r"'fushi_srs_media_${tag}_${DateTime.now().microsecondsSinceEpoch}_' '${rand.nextInt(1 << 30)}'":
-        1,
-  },
   '../packages/fushi_engine/lib/srs/sync2/srs_location_store.dart': <String, int>{
     r"'fushi_srs2_${DateTime.now().microsecondsSinceEpoch}_${_rand.nextInt(1 << 30)}'":
         1,
   },
   'lib/src/anki/ankimobile_repository.dart': <String, int>{
-    r'fushi_word_audio_${DateTime.now().microsecondsSinceEpoch}.${data.extension}':
-        1,
     r'$id-$sourceName': 1,
   },
   'lib/src/creator/enhancements/local_audio_enhancement.dart': <String, int>{
     r'word_audio_remote.$ext': 1,
-  },
-  'lib/src/media/audiobook/book_import_dialog.dart': <String, int>{
-    r"'audio_cover_${DateTime.now().millisecondsSinceEpoch}.jpg'": 1,
   },
   'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String, int>{
     r'_digest(bookKey)': 1,
   },
   'lib/src/media/music/analysis/music_audio_analysis_service.dart':
       <String, int>{r"'mana_${_tempTag}_$token.s16le'": 1},
-  'lib/src/media/source_library/source_scan_temp.dart': <String, int>{
-    r'name': 1,
-    r"'$name$_lockSuffix'": 2,
-  },
   'lib/src/media/video/remote_video_subtitle_refetch.dart': <String, int>{
     r'option.localFileName(video.id)': 1,
   },
   'lib/src/media/video/video_graphic_subtitle_regions.dart': <String, int>{
-    r"'fushi_graphic_sub_track_${pid}_' '${DateTime.now().microsecondsSinceEpoch}_${_seq++}'":
-        1,
     r"'$key.json'": 1,
   },
   'lib/src/media/video/video_thumbnail_preview_controller.dart': <String, int>{
@@ -1317,13 +1244,6 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
     r'immersion_audio_gain.${immersionMiningAudioExtension()}': 1,
     r'$name': 1,
   },
-  'lib/src/pages/implementations/anki_settings_page.dart': <String, int>{
-    r'anki_backup_import_${DateTime.now().microsecondsSinceEpoch}': 1,
-  },
-  'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart':
-      <String, int>{
-        r"'mine_snapshot_${DateTime.now().microsecondsSinceEpoch}.mkv'": 1,
-      },
   'lib/src/media/video/cover_ui/video_frame_cover_picker.dart': <String, int>{
     r"'preview_$seq.jpg'": 1,
   },
@@ -1338,41 +1258,13 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         r'chunk.cacheName': 1,
         r'chunk.webm': 1,
       },
-  'lib/src/pages/implementations/media_sources_view.dart': <String, int>{
-    r'fileName': 1,
-  },
-  'lib/src/pages/implementations/reader_fushi/audiobook.part.dart':
-      <String, int>{r"'audiobook_clip_$stamp'": 1},
-  'lib/src/pages/implementations/video_fushi/advanced_mining.part.dart':
-      <String, int>{
-        r"'advanced_mining_${DateTime.now().microsecondsSinceEpoch}.mkv'": 1,
-        r"'advanced_mining_frame_${DateTime.now().microsecondsSinceEpoch}.jpg'":
-            1,
-      },
-  'lib/src/pages/implementations/video_fushi/clip_export.part.dart':
-      <String, int>{r'name': 1, r'uniqueName': 1},
   'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    r"_remoteSubtitleTempFileName( info.id, track.fileName ?? 'embedded_${track.streamIndex}.srt', )":
-        1,
-    r"_remoteSubtitleTempFileName( '${info.id}_sec${track.streamIndex}', track.fileName ?? 'embedded_${track.streamIndex}.srt', )":
-        1,
-    r"_remoteSubtitleTempFileName( '${info.id}_sec$streamIndex', 'embedded_$streamIndex.srt', )":
-        1,
     r"'fushi_remote_graphic_${safeId}_e${episodeIndex}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
         1,
   },
-  'lib/src/pages/implementations/video_fushi_page.dart': <String, int>{
-    r"_remoteSubtitleTempFileName( '${info.id}_emb$streamIndex', track?.fileName ?? 'embedded_$streamIndex.srt', )":
-        1,
-    r"_remoteSubtitleTempFileName('${info.id}_ep$index', fileName)": 1,
-    r"_remoteSubtitleTempFileName( '${info.id}_ep${index}_sc', sidecar.fileName, )":
-        1,
-  },
-  'lib/src/second_screen/second_screen_pipe.dart': <String, int>{r'$client': 1},
   'lib/src/sync/font_sync.dart': <String, int>{
     r"'font-sync-${DateTime.now().microsecondsSinceEpoch}'": 1,
   },
-  'lib/src/sync/ftp_sync_backend.dart': <String, int>{r'$name': 1},
   'lib/src/sync/fushi_remote_lookup_client.dart': <String, int>{
     r"'$digest.$extension'": 1,
   },
@@ -1394,15 +1286,9 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   'lib/src/sync/sync_settings_schema/backup.part.dart': <String, int>{
     r'filename': 1,
   },
-  'lib/src/utils/misc/fushi_share.dart': <String, int>{r'name': 1},
   'lib/src/utils/misc/local_audio_db.dart': <String, int>{
     r'local_audio_$key$ext': 1,
     r'local_audio_$legacyKey$ext': 1,
   },
-  'lib/src/utils/misc/log_exporter.dart': <String, int>{r'$fileName': 1},
   'lib/src/utils/misc/word_audio_cache.dart': <String, int>{r'$name': 1},
-  'lib/src/web_browser/tab_view/web_browser_downloader.dart': <String, int>{
-    r'fileName': 1,
-    r"'$base ($i)$ext'": 1,
-  },
 };

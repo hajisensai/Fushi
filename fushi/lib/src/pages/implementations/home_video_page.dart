@@ -5464,9 +5464,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       if (option == null || !mounted) return;
     }
     final SubtitleAttachResult result;
-    final Directory tempDir = await Directory.systemTemp.createTemp(
-      'fushi_subtitle_refetch',
-    );
+    final Directory tempDir = await createScratchTemp('fushi_subtitle_refetch');
     try {
       result = await refetchRemoteVideoSubtitle(
         client: client,

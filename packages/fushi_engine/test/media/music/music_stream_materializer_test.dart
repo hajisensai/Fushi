@@ -69,7 +69,7 @@ void main() {
       const MusicFfmpegInput('b', version: '1'),
     );
     // 淘汰是异步的：等它跑完。
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await m.evictionSettled;
     expect(first.existsSync(), isFalse);
     expect(second.existsSync(), isTrue);
   });

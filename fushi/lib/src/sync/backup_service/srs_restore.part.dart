@@ -108,9 +108,7 @@ Future<_SrsRestoreUnits?> _prepareSrsRestoreUnits({
       }
     }
   }
-  final Directory work = await Directory.systemTemp.createTemp(
-    'fushi_srs_restore_',
-  );
+  final Directory work = await createScratchTemp('fushi_srs_restore_');
   final _SrsRestoreUnits out = _SrsRestoreUnits(work, <SrsBackupLandUnit>[]);
   try {
     if (manifest != null) {

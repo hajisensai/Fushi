@@ -44,5 +44,6 @@ export 'src/utils/media_title_clean.dart';
 export 'src/utils/media_title_fold.dart';
 export 'src/utils/mime_types.dart';
 export 'src/utils/path_identity.dart';
+export 'src/utils/scratch_root.dart';
 export 'src/utils/stable_hash.dart';
 export 'src/utils/video_book_uid.dart';

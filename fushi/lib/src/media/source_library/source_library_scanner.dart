@@ -2444,7 +2444,7 @@ class SourceLibraryScanner {
     String localBook = item.bookPath;
     try {
       if (!fs.isLocal) {
-        bookTmp = createSourceScanTempDir('m1c_scan_books_');
+        bookTmp = createScratchTempSync('m1c_scan_books_');
         localBook = await fs.copyToLocal(item.bookPath, bookTmp.path);
       }
       // DuplicatePolicy.skip() reuses the sanitizeTtuFilename identity key so
@@ -2546,7 +2546,7 @@ class SourceLibraryScanner {
     try {
       String local = localBookPath ?? item.bookPath;
       if (localBookPath == null && !fs.isLocal) {
-        tmp = createSourceScanTempDir('m1c_scan_book_repair_');
+        tmp = createScratchTempSync('m1c_scan_book_repair_');
         local = await fs.copyToLocal(item.bookPath, tmp.path);
       }
       final bool structureChanged;
@@ -2721,7 +2721,7 @@ class SourceLibraryScanner {
   }
 
   /// 删一个扫描临时目录（null / 已不在都算完成）。删不掉（文件被占着）不是这次导入
-  /// 的失败：留在本进程的会话目录里，由 [sweepDeadSourceScanSessions] 之后回收。
+  /// 的失败：留在本进程的会话目录里，进程结束后随会话一起被回收。
   static void _deleteScanTempDir(Directory? dir) {
     if (dir == null) return;
     try {
@@ -2824,7 +2824,7 @@ class SourceLibraryScanner {
     Future<T> Function(List<String> local) body,
   ) async {
     if (fs.isLocal) return body(paths);
-    final Directory tmp = createSourceScanTempDir('m1c_scan_book_sidecars_');
+    final Directory tmp = createScratchTempSync('m1c_scan_book_sidecars_');
     int slot = 0;
     Future<String> download(String remote) {
       final Directory dir = Directory(p.join(tmp.path, '${slot++}'))
@@ -3246,7 +3246,7 @@ class SourceLibraryScanner {
       );
     }
 
-    final Directory tmp = createSourceScanTempDir('m1c_scan_manga_');
+    final Directory tmp = createScratchTempSync('m1c_scan_manga_');
     try {
       // 逐页镜像，**连页图根一起原样保留**（`<根>/<url>`）：本地导入器对着镜像
       // 目录再解析一次根，两边同一口径，于是镜像布局与远端逐段同构。`..` 段直接
@@ -3316,7 +3316,7 @@ class SourceLibraryScanner {
         : await id.policyFor(item.mokuroPath, title);
     if (policy == null) return false;
     final String prefix = parentDir.isEmpty ? '' : '$parentDir/';
-    final Directory tmp = createSourceScanTempDir('m1c_scan_manga_legacy_');
+    final Directory tmp = createScratchTempSync('m1c_scan_manga_legacy_');
     try {
       // 标题已按远端路径定好并显式传给导入器，镜像根叫什么不影响身份。
       final Directory root = Directory(p.join(tmp.path, 'volume'))
@@ -3377,7 +3377,7 @@ class SourceLibraryScanner {
         ? const DuplicatePolicy.skip()
         : await id.policyFor(path, title);
     if (policy == null) return false;
-    final Directory tmp = createSourceScanTempDir('m1c_scan_manga_archive_');
+    final Directory tmp = createScratchTempSync('m1c_scan_manga_archive_');
     try {
       final String localArchive = await fs.copyToLocal(path, tmp.path);
       final String? sidecar = item.mokuroSidecarPath;
@@ -3420,7 +3420,7 @@ class SourceLibraryScanner {
         ? const DuplicatePolicy.skip()
         : await id.policyFor(item.folderPath, title);
     if (policy == null) return false;
-    final Directory tmp = createSourceScanTempDir('m1c_scan_manga_folder_');
+    final Directory tmp = createScratchTempSync('m1c_scan_manga_folder_');
     try {
       final Directory volumeDir = Directory(p.join(tmp.path, 'volume'))
         ..createSync();
@@ -3721,7 +3721,7 @@ class SourceLibraryScanner {
             ).toStorageJson();
           } else if (item.subtitlePath != null) {
             final String fmt = _extOf(p.basename(item.subtitlePath!));
-            subtitleTmp ??= createSourceScanTempDir('m1c_scan_subs_');
+            subtitleTmp ??= createScratchTempSync('m1c_scan_subs_');
             final String localSub = await fs.copyToLocal(
               item.subtitlePath!,
               subtitleTmp.path,
@@ -3952,7 +3952,7 @@ class SourceLibraryScanner {
           sourceEntryBasename(item.playlistPath),
         );
 
-        playlistTmp ??= createSourceScanTempDir('m1c_scan_pls_');
+        playlistTmp ??= createScratchTempSync('m1c_scan_pls_');
         final String localM3u8 = await fs.copyToLocal(
           item.playlistPath,
           playlistTmp.path,

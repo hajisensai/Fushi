@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/startup/media_handle_registry.dart';
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show whenMediaVolumeRecovered;
 import 'package:fushi_engine/media/video/video_member_file.dart'
@@ -597,7 +598,7 @@ class OffscreenVideoFrameGrabber {
     required void Function() onTimedOut,
   }) async {
     try {
-      final String dir = ffmpegTempDir ?? Directory.systemTemp.path;
+      final String dir = ffmpegTempDir ?? scratchSessionDirectory().path;
       final String outPath =
           '$dir/fushi_thumb_${identityHashCode(this)}_${_ffmpegSeq++}.jpg';
       final String? produced = await _frameExtractor(

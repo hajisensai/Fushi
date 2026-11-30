@@ -21,8 +21,8 @@ import 'package:fushi_engine/srs/sync2/srs_fushisrs.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/components/fushi_date_time_picker.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
@@ -830,9 +830,8 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
       return;
     }
     // 移动端走系统分享面板（iOS「存储到文件」/ iCloud 云盘、AirDrop；Android 各存储 app）。
-    final Directory staging = await (await getTemporaryDirectory()).createTemp(
-      'fushi_srs_export_',
-    );
+    final Directory staging = await (await AppPaths.sessionTempDirectory())
+        .createTemp('fushi_srs_export_');
     final File out = File('${staging.path}${Platform.pathSeparator}$name');
     await srsExportFushiSrs(store, out, mediaRoot: mediaRoot);
     await FushiShare.shareFiles(<XFile>[

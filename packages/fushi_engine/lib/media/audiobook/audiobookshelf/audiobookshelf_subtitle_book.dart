@@ -12,7 +12,6 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show parseCuesForFormat;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
@@ -35,7 +34,7 @@ Future<File> downloadAudiobookshelfSubtitle({
   Directory? tempDir,
 }) async {
   final List<int> bytes = await api.fetchLibraryTextFile(itemId, file.ino);
-  final Directory dir = tempDir ?? await enginePaths.tempRootDirectory();
+  final Directory dir = tempDir ?? scratchSessionDirectory();
   await dir.create(recursive: true);
   final String safeName = safeWindowsFileName(p.basename(file.filename));
   final File out = File(p.join(dir.path, 'abs_${itemId}_$safeName'));

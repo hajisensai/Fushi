@@ -136,6 +136,9 @@ const Set<String> kGalgameHelperInstallerImports = <String>{
   'dart:io',
   'package:archive/archive.dart',
   'package:crypto/crypto.dart',
+  // 只有专属临时根那一个文件（dart:io + 读本进程启动时刻的 dart:ffi 调用，没有网络
+  // 通道）；不是 fushi_core 的总入口。
+  'package:fushi_core/scratch_root.dart',
   'package:material_ui/material_ui.dart',
   'package:path/path.dart',
   'package:fushi/i18n/strings.g.dart',
@@ -149,6 +152,7 @@ const Set<String> kMagpieInstallerImports = <String>{
   'package:archive/archive.dart',
   'package:crypto/crypto.dart',
   'package:flutter/foundation.dart',
+  'package:fushi_core/scratch_root.dart',
   'package:path/path.dart',
   'package:fushi/src/mining/galgame_helper_installer.dart',
 };

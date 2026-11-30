@@ -85,7 +85,7 @@ final class LocalAudioSourceLibraryHost extends _LibraryHostModule
       throw StateError('local audio DB file not found: ${entry.path}');
     }
 
-    final Directory tmpDir = await Directory.systemTemp.createTemp(
+    final Directory tmpDir = await createScratchTemp(
       'fushi_local_audio_export',
     );
     // 包文件名不取 displayName：key 改认 contentId 后显示名不再经过

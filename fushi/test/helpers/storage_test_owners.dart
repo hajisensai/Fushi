@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show Listenable;
 import 'package:fushi_core/fushi_core.dart' show DatabaseSnapshotDeletionResult;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage;
@@ -28,8 +27,7 @@ StorageUsageActions fakeStorageActions({
   Future<List<String>> Function(String syncDataDir)? pruneInterconnectFileBox,
   Future<InterconnectSyncDataUsage> Function(String syncDataDir)?
   measureInterconnectSyncData,
-  Listenable? interconnectHostStatus,
-  bool Function()? isInterconnectHostRunning,
+  ObservedCondition? interconnectHostRunning,
   List<StorageAreaOwner> subsystemOwners = const <StorageAreaOwner>[],
 }) {
   final Future<List<StorageVideoRef>> Function()? videoRows =
@@ -55,8 +53,7 @@ StorageUsageActions fakeStorageActions({
     pruneInterconnectFileBox:
         pruneInterconnectFileBox ?? (String _) async => const <String>[],
     measureInterconnectSyncData: measureInterconnectSyncData,
-    interconnectHostStatus: interconnectHostStatus,
-    isInterconnectHostRunning: isInterconnectHostRunning,
+    interconnectHostRunning: interconnectHostRunning,
     subsystemOwners: subsystemOwners,
   );
 }
@@ -81,4 +78,23 @@ extension StorageScanForTest on StorageUsageService {
       measureInterconnectSyncData: measureInterconnectSyncData,
     ).owners,
   );
+
+  /// 全量重扫一遍（`StorageUsageFreshness.rescan`），按类目声明顺序逐个给出——测试改完盘
+  /// 再扫要看到新结果，不吃占用快照。
+  Stream<StorageCategoryUsage> scanCategories({
+    required StorageOwners owners,
+    void Function(Object error)? onEnumerateError,
+  }) async* {
+    final StorageUsageReport report = await this.report(
+      owners: owners,
+      freshness: StorageUsageFreshness.rescan,
+      onEnumerateError: onEnumerateError,
+    );
+    yield* Stream<StorageCategoryUsage>.fromIterable(report.categories);
+  }
 }
+
+/// 后台执行环境换成同步执行的服务（不注入根目录）：只用它的删除 / 失效，不扫描。
+StorageUsageService inlineStorageService() => StorageUsageService(
+  isolateRunner: <R>(R Function() computation) async => computation(),
+);

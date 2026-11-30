@@ -593,11 +593,10 @@ void main() {
     late LocalLibraryHostService online;
 
     setUp(() {
-      // 现取页的临时缓存按 bookKey 定位在系统临时目录；先清掉上次残留，免得命中旧页。
+      // 现取页的临时缓存按 bookKey 定位在登记区域里；先清掉上次残留，免得命中旧页。
       final Directory pageCache = Directory(
         p.join(
-          Directory.systemTemp.path,
-          'fushi_interconnect_manga',
+          onlineMangaPageCacheRoot().path,
           mangaChapterDigest('mihon-none'),
         ),
       );

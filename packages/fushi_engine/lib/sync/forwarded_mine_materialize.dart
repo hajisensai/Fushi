@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTempSync;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 
 /// 把 [payload] 的媒体字节落成本机临时文件 / 词典缓存、重建 [AnkiMiningContext]，
@@ -42,7 +43,7 @@ Future<T> withMaterializedMiningContext<T>(
   String rawPayloadJson = bundledMediaOnly
       ? _stripUnbundledMedia(payload)
       : payload.rawPayloadJson;
-  final Directory tmp = Directory.systemTemp.createTempSync('fushi_fwd_mine_');
+  final Directory tmp = createScratchTempSync('fushi_fwd_mine_');
   try {
     // ① 封面 → 临时文件 → context.coverPath
     String? coverPath;
