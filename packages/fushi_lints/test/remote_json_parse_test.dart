@@ -304,20 +304,16 @@ Future<void> read(SyncAssetStore store) async {
         t.lintCall(src, "store.readJsonAsset('k',"),
       ]);
     },
-    // 反向：当场消费的不拦——拷贝后进模型、非收窄 cast 进模型（取值不会失败）、局部
-    // 视图当场迭代、交给本库 helper 当场折叠、惰性链当场 toList、本库 helper 返回的
-    // 惰性 Iterable 在调用处 toList。
+    // 反向：当场消费的不拦——拷贝后进模型、局部视图当场迭代、交给本库 helper 当场
+    // 折叠、惰性链当场 toList、本库 helper 返回的惰性 Iterable 在调用处 toList。（非收窄
+    // cast 进模型字段 `Map<String, Object?>` 是原始 JSON 进模型，wave1h 起红，见
+    // rawJson_heldByModel_reported。）
     'lazyValues_consumedInPlace_clean': (RemoteJsonParseTest t) async {
       final String path = t.writePackageFile(_consumer, '''
 $_imports
 class Ids {
   Ids(this.ids);
   final List<int> ids;
-}
-
-class Raw {
-  Raw(this.map);
-  final Map<String, Object?> map;
 }
 
 int _sum(Set<int> xs) => xs.length;
@@ -329,10 +325,6 @@ Future<void> read(SyncAssetStore store) async {
     final List<int> xs = List<int>.of((j as Set).cast<int>());
     return Ids(xs);
   });
-  await store.readJsonAsset(
-    'b',
-    (Object? j) => Raw((j as Map).cast<String, Object?>()),
-  );
   await store.readJsonAsset('c', (Object? j) {
     final Map<String, int> m = (j as Map).cast<String, int>();
     int sum = 0;
@@ -531,6 +523,279 @@ Future<void> read(SyncAssetStore store) async {
 }
 ''');
       await t.assertNoDiagnosticsInFile(path);
+    },
+    // wave1h 复审 medium（原始 JSON 进模型类字段）：probeA——包一层 json map 的模型；
+    // 非收窄 cast（取值不失败、但仍是原始 JSON）进模型。自拟同类：子对象进 `Object?`
+    // 字段、for-in 取出的元素 add 进 `List<Object?>` 后进模型、初始化列表存子 map、
+    // 模式变量（无类型）进模型、`forEach` 回调形参 add 后进模型、别的库的模型类构造
+    // （体不可见、字段装得下原始 JSON）、点简写构造 `.new(...)`、局部 helper 原样返回
+    // 子对象再进模型、体不可见的实例方法（接收者可能留住）。
+    'rawJson_heldByModel_reported': (RemoteJsonParseTest t) async {
+      t.writePackageFile('lib/src/sync/doc_model.dart', '''
+class Doc {
+  Doc(this.m);
+  final Map<String, Object?> m;
+}
+
+abstract class RawSink {
+  void put(Object? json);
+}
+
+RawSink makeSink() => throw 0;
+''');
+      const String src =
+          '''
+import 'doc_model.dart';
+$_imports
+class Manifest {
+  Manifest(this.raw);
+  final Map<String, Object?> raw;
+  int get version => raw['v']! as int;
+}
+
+class Raw {
+  Raw(this.map);
+  final Map<String, Object?> map;
+}
+
+class Wrap {
+  Wrap(this.inner);
+  final Object? inner;
+}
+
+class Bag {
+  Bag(this.parts);
+  final List<Object?> parts;
+}
+
+class Meta {
+  Meta.fromJson(Map<String, Object?> m)
+    : extra = m['extra']! as Map<String, Object?>;
+  final Map<String, Object?> extra;
+}
+
+Object? _pick(Map<String, Object?> m) => m['inner'];
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) => Manifest(j! as Map<String, Object?>));
+  await store.readJsonAsset('b', (Object? j) => Raw((j as Map).cast<String, Object?>()));
+  await store.readJsonAsset('c', (Object? j) => Wrap((j as Map)['inner']));
+  await store.readJsonAsset('d', (Object? j) {
+    final List<Object?> parts = <Object?>[];
+    for (final Object? e in j! as List<Object?>) {
+      parts.add(e);
+    }
+    return Bag(parts);
+  });
+  await store.readJsonAsset('e', (Object? j) => Meta.fromJson(j! as Map<String, Object?>));
+  await store.readJsonAsset('f', (Object? j) {
+    if (j case {'inner': final inner}) return Wrap(inner);
+    throw const FormatException('shape');
+  });
+  await store.readJsonAsset('g', (Object? j) {
+    final List<Object?> parts = <Object?>[];
+    (j! as Map<String, Object?>).forEach((String k, Object? v) => parts.add(v));
+    return Bag(parts);
+  });
+  await store.readJsonAsset('h', (Object? j) => Doc(j! as Map<String, Object?>));
+  await store.readJsonAsset('i', (Object? j) {
+    final Manifest m = .new(j! as Map<String, Object?>);
+    return m;
+  });
+  await store.readJsonAsset('k', (Object? j) => Wrap(_pick(j! as Map<String, Object?>)));
+  await store.readJsonAsset('l', (Object? j) {
+    makeSink().put(j);
+    return 1;
+  });
+}
+''';
+      final String path = t.writePackageFile(_consumer, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintCall(src, "store.readJsonAsset('a',"),
+        t.lintCall(src, "store.readJsonAsset('b',"),
+        t.lintCall(src, "store.readJsonAsset('c',"),
+        t.lintCall(src, "store.readJsonAsset('d',"),
+        t.lintCall(src, "store.readJsonAsset('e',"),
+        t.lintCall(src, "store.readJsonAsset('f',"),
+        t.lintCall(src, "store.readJsonAsset('g',"),
+        t.lintCall(src, "store.readJsonAsset('h',"),
+        t.lintCall(src, "store.readJsonAsset('i',"),
+        t.lintCall(src, "store.readJsonAsset('k',"),
+        t.lintCall(src, "store.readJsonAsset('l',"),
+      ]);
+    },
+    // 反向：逐字段定型后进模型不拦——`as` 成 int / String、`dynamic` 隐式向下转型到
+    // 形参类型、带类型的模式变量、非收窄 cast 后逐字段取值、本库 helper 把字段定型后
+    // 交出、`forEach` 回调里判型后累加、`jsonEncode` 成文本（按签名消费）、别的库的
+    // 模型类构造（字段都不含顶层类型）。
+    'rawJson_typedFieldByField_clean': (RemoteJsonParseTest t) async {
+      t.writePackageFile('lib/src/sync/typed_model.dart', '''
+class Typed {
+  Typed(this.n);
+  factory Typed.fromJson(Map<String, Object?> m) => Typed(m['n']! as int);
+  final int n;
+}
+''');
+      final String path = t.writePackageFile(_consumer, '''
+import 'dart:convert';
+
+import 'typed_model.dart';
+$_imports
+class Entry {
+  Entry(this.name, this.size);
+  final String name;
+  final int size;
+}
+
+class Text {
+  Text(this.text);
+  final String text;
+}
+
+int _n(Map<String, Object?> m) => m['n']! as int;
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) {
+    final Map<String, Object?> m = j! as Map<String, Object?>;
+    return Entry(m['name']! as String, m['size']! as int);
+  });
+  await store.readJsonAsset('b', (Object? j) {
+    final Map<String, dynamic> m = j! as Map<String, dynamic>;
+    return Entry(m['name'], m['size']);
+  });
+  await store.readJsonAsset('c', (Object? j) {
+    if (j case {'name': final String name, 'size': final int size}) {
+      return Entry(name, size);
+    }
+    throw const FormatException('shape');
+  });
+  await store.readJsonAsset('d', (Object? j) {
+    final Map<String, Object?> m = (j as Map).cast<String, Object?>();
+    return Entry(m['name']! as String, _n(m));
+  });
+  await store.readJsonAsset('e', (Object? j) {
+    int sum = 0;
+    (j! as Map<String, Object?>).forEach((String k, Object? v) {
+      if (v is int) sum += v;
+    });
+    return Entry('sum', sum);
+  });
+  await store.readJsonAsset('f', (Object? j) => Text(jsonEncode(j)));
+  await store.readJsonAsset('g', (Object? j) => Typed.fromJson(j! as Map<String, Object?>));
+}
+''');
+      await t.assertNoDiagnosticsInFile(path);
+    },
+    // wave1h 复审 low（体不可见的被调方）：probeG——抽象方法的空体不是「当场消费」。
+    // 自拟同类：`external` 函数；具体实例方法被本库子类覆写、覆写把视图存进字段
+    // （按静态目标与覆写的并集追）；点简写调 factory，工厂体里视图进模型。
+    'invisibleOrOverriddenCallees_reported': (RemoteJsonParseTest t) async {
+      const String src =
+          '''
+$_imports
+abstract class IdSink {
+  void put(Set<int> s);
+  List<int> done();
+}
+
+IdSink make() => throw 0;
+
+class Built {
+  Built(this.ids);
+  final List<int> ids;
+}
+
+external void stash(Set<int> s);
+
+class Sink {
+  void put(Set<int> s) {}
+}
+
+class Keeper extends Sink {
+  Set<int>? kept;
+  @override
+  void put(Set<int> s) {
+    kept = s;
+  }
+}
+
+class Ids {
+  Ids(this.ids);
+  factory Ids.fromJson(Object? j) => Ids((j as Map).cast<String, int>());
+  final Map<String, int> ids;
+}
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) {
+    final IdSink sink = make();
+    sink.put((j as Set).cast<int>());
+    return Built(sink.done());
+  });
+  await store.readJsonAsset('b', (Object? j) {
+    stash((j as Set).cast<int>());
+    return 1;
+  });
+  await store.readJsonAsset('c', (Object? j) {
+    final Sink sink = Sink();
+    sink.put((j as Set).cast<int>());
+    return 1;
+  });
+  await store.readJsonAsset('d', (Object? j) {
+    final Ids ids = .fromJson(j);
+    return ids;
+  });
+}
+''';
+      final String path = t.writePackageFile(_consumer, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintCall(src, "store.readJsonAsset('a',"),
+        t.lintCall(src, "store.readJsonAsset('b',"),
+        t.lintCall(src, "store.readJsonAsset('c',"),
+        t.lintCall(src, "store.readJsonAsset('d',"),
+      ]);
+    },
+    // 转发解析回调的本库包装（派生取值入口）：它的调用处按取值入口查回调（恒等回调
+    // 红），它里面把文档交给转发的回调、把回调转给取值入口都不算流出；派生入口里
+    // 直接用原语照样红。
+    'forwardingWrapper_derivedFunnel': (RemoteJsonParseTest t) async {
+      const String src =
+          '''
+import 'dart:convert';
+
+$_imports
+Future<T?> _readMirrored<T extends Object>(
+  SyncAssetStore store,
+  String? mirrored,
+  T Function(Object? json) parse,
+) async {
+  if (mirrored != null) return parseRemoteJson('m', jsonDecode(mirrored), parse);
+  String? text;
+  final T? value = await store.readJsonAsset('a', (Object? json) {
+    text = jsonEncode(json);
+    return parse(json);
+  });
+  return text == null ? null : value;
+}
+
+Future<T?> _leaky<T extends Object>(
+  SyncAssetStore store,
+  T Function(Object? json) parse,
+) async {
+  final Object? raw = await store.getJsonAsset('b');
+  return parseRemoteJson('b', raw, parse);
+}
+
+Future<void> read(SyncAssetStore store) async {
+  await _readMirrored(store, null, Foo.fromJson);
+  await _readMirrored(store, null, (Object? j) => j!);
+  await _leaky(store, Foo.fromJson);
+}
+''';
+      final String path = t.writePackageFile(_consumer, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, "store.getJsonAsset('b')"),
+        t.lintAt(src, '_readMirrored(store, null, (Object? j) => j!)'),
+      ]);
     },
     // 急切拷贝不拦：List.of、展开、集合 for、Map.of。
     'eagerCopies_clean': (RemoteJsonParseTest t) async {

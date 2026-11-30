@@ -39,17 +39,37 @@ import '../ratchet.dart';
 ///     恒等回调 `(json) => json`、`(j) => list.map(...)`、`(j) => () => ...` 都红。
 ///   - 按数据流（[_LazyFlow]）：解析回调、以及从它经调用 / 构造 / 拆下来可达的本库
 ///     可执行声明（函数、方法、构造函数——含 factory、初始化列表、重定向）合起来是
-///     「区域」；区域里产生的每个惰性值——收窄的 `dart:core` 活视图（`cast` /
-///     `castFrom`：静态类型是急切的 `List<int>`，取值时的 `as` 却在之后）、静态类型含
-///     惰性类型的表达式、返回惰性值的本库函数的调用——只许当场消费，不许流出区域：被
-///     存进字段（构造的字段形参、初始化列表、赋值）、交给看不到体的函数 / 构造、被
-///     嵌套闭包返回 / 捕获后随闭包流出、经本库 helper 返回再塞进结果，都红。要急切拷贝
-///     （`List.of` / `Map.of` / 展开）或当场迭代。
+///     「区域」。沿数据流追两种值，都只许当场消费、不许流出区域：
+///     - **原始 JSON**：从解析回调的文档形参出发、静态类型在结构上仍含顶层类型
+///       （`Object` / `dynamic`）的值——文档本身、`as Map` / 下标 / `entries` 取出来
+///       没收窄的部分。每一步按当前表达式的静态类型重算：`as int`、判型提升、隐式
+///       向下转型到不含顶层类型的形参 / 字段就是消费（取值已在边界里做完）。
+///     - **惰性值**：收窄的 `dart:core` 活视图（`cast` / `castFrom`：静态类型是急切的
+///       `List<int>`，取值时的 `as` 却在之后）、静态类型含惰性类型的表达式、返回
+///       惰性值的本库函数的调用。
+///     被存进字段（构造的字段形参、初始化列表、赋值）、交给看不到体的函数 / 构造、
+///     被嵌套闭包返回 / 捕获后随闭包流出、经本库 helper 返回再塞进结果，都红。惰性值要
+///     急切拷贝（`List.of` / `Map.of` / 展开）或当场迭代；原始 JSON 要逐字段定型。
 ///   取值入口自身转发时的类型形参不算。
 ///
-/// 边界：别的库里声明的函数 / 构造看不到体——惰性值交给它们一律按流出算（保守）。
-/// 经字节下载再自行解码的读法（`getAsset` 落盘后 `jsonDecode`）不在原语判据内，
-/// `jsonDecode` 本身不知道数据从哪来（这类读法须自己用 `is` 逐字段校验）。
+/// 取值入口除了上面登记的几个，还包括**转发解析回调的本库函数**（派生入口）：它的
+/// 函数形参被直接交给取值入口当回调，或在取值入口的回调里被调用（
+/// `_readManifestJson(…, parse)` 这类镜像 / 缓存包装）。它的调用处按取值入口判（回调
+/// 在那里查），它里面调用 / 转发这个形参不算流出。派生入口不享有原语豁免。
+///
+/// 边界：
+/// - 体不可见的声明（别的库里的函数 / 构造、本库的抽象 / `external` 成员、函数值）：
+///   惰性值交给它们一律按流出算；原始 JSON 交给它们时按**声明签名**判——接收它的
+///   形参不含顶层类型就是在调用处定型（消费）；否则看它可能被留在哪：实例成员的
+///   接收者（运行时可能是字段更多的子类 / 实现，SDK 类型以外一律按能留住算）；调用
+///   结果（构造即所属类）与其余非函数实参按静态类型**连同名义类的实例字段**（传递地、
+///   按类型实参代换）能装下原始 JSON 就算流出；函数实参按「原始 JSON 交给这个函数值」
+///   接着判。体不可见的代码写进全局 / 静态状态、返回静态类型的子类型时多出的字段
+///   看不到。
+/// - 可被覆写的实例成员按本库里静态目标与全部覆写的并集追；本库外的覆写（公开成员被
+///   别的库的子类覆写）看不到。
+/// - 经字节下载再自行解码的读法（`getAsset` 落盘后 `jsonDecode`）不在原语判据内，
+///   `jsonDecode` 本身不知道数据从哪来（这类读法须自己用 `is` 逐字段校验）。
 class RemoteJsonParseRule extends RatchetedRule {
   RemoteJsonParseRule()
     : super(RemoteJsonParse.ledger, description: '远端 JSON 只在形状边界里取值');
@@ -160,66 +180,121 @@ class _Collector extends RecursiveAstVisitor<void> {
     }
     final TypeSystem? typeSystem = library?.typeSystem;
     if (typeSystem == null) return;
+    final ExecutableElement? enclosing = _enclosingExecutable(node);
     for (final Argument a in node.argumentList.arguments) {
       final Expression callback = a.argumentExpression;
       if (callback.staticType is! FunctionType) continue;
-      for (final AstNode root in _callbackScopes(callback, <Object>{})) {
-        final String? why = _LazyFlow(
-          _declarations,
-          typeSystem,
-          _isFunnel,
-        ).escapeFrom(root);
-        if (why != null) {
-          sites.add(
-            RuleSite(
-              node,
-              RemoteJsonParse.rawResult,
-              '${funnel.name}: $why; consume it inside the callback (copy '
-              'eagerly with List.of / Map.of, or iterate it there).',
-            ),
-          );
-          return;
-        }
+      final List<AstNode> scopes = <AstNode>[];
+      final List<Expression> opaque = <Expression>[];
+      _callbackScopes(callback, <Object>{}, scopes, opaque);
+      String? why;
+      for (final AstNode root in scopes) {
+        why ??= _flow(typeSystem).escapeFrom(root);
+      }
+      for (final Expression o in opaque) {
+        // 派生入口把自己的回调形参原样转发：回调在派生入口的调用处查。
+        if (_isForwardedCallback(_LazyFlow._tornOff(o), enclosing)) continue;
+        why ??= _flow(typeSystem).intoOpaqueCallback(o);
+      }
+      if (why != null) {
+        sites.add(
+          RuleSite(
+            node,
+            RemoteJsonParse.rawResult,
+            '${funnel.name}: $why; consume it inside the callback (type '
+            'each field there; copy lazy views eagerly with List.of / '
+            'Map.of, or iterate them there).',
+          ),
+        );
+        return;
       }
     }
   }
 
-  /// [callback] 的可执行作用域（见 [_Declarations]）：闭包、局部变量里的闭包（全部
-  /// 来源）、本库声明的函数 / 方法 / 构造函数拆下来。
-  List<AstNode> _callbackScopes(Expression callback, Set<Object> seen) {
-    Expression e = callback;
-    while (true) {
-      if (e is ParenthesizedExpression) {
-        e = e.expression;
-      } else if (e is AsExpression) {
-        e = e.expression;
-      } else {
-        break;
+  _LazyFlow _flow(TypeSystem typeSystem) => _LazyFlow(
+    _declarations,
+    typeSystem,
+    _isFunnel,
+    (Element? e) =>
+        e != null &&
+        _forwarded.values.any((Set<Element> s) => s.contains(e.baseElement)),
+  );
+
+  /// [callback] 的去处（见 [_Declarations]）：看得到体的可执行作用域（闭包、局部变量
+  /// 里的闭包——全部来源——、本库声明的函数 / 方法 / 构造函数拆下来，可覆写的实例
+  /// 成员连同本库里的全部覆写）进 [scopes]；看不到体的函数值（别的库的声明拆下来、
+  /// 抽象 / `external` 成员、形参 / 字段 / getter 里的函数值……）进 [opaque]。
+  void _callbackScopes(
+    Expression callback,
+    Set<Object> seen,
+    List<AstNode> scopes,
+    List<Expression> opaque,
+  ) {
+    final Expression e = _LazyFlow._unwrapFunction(callback);
+    if (e is FunctionExpression) {
+      scopes.add(e.body);
+      return;
+    }
+    final Element? element = _LazyFlow._tornOff(e);
+    if (element != null && !seen.add(element)) return;
+    final Element? base = element?.baseElement;
+    if (base is ExecutableElement) {
+      final List<ExecutableElement>? targets = _dispatchTargets(
+        _declarations,
+        base,
+      );
+      if (targets != null) {
+        for (final ExecutableElement t in targets) {
+          scopes.add(_declarations[t]!);
+        }
+        return;
       }
     }
-    if (e is FunctionExpression) return <AstNode>[e.body];
-    final Element? element = switch (e) {
-      Identifier() => e.element,
-      PropertyAccess(:final SimpleIdentifier propertyName) =>
-        propertyName.element,
-      ConstructorReference(:final ConstructorName constructorName) =>
-        constructorName.element,
-      _ => null,
-    };
-    if (element == null || !seen.add(element)) return const <AstNode>[];
-    final Element base = element.baseElement;
-    final AstNode? declared = _declarations[base];
-    if (declared != null) return <AstNode>[declared];
-    if (base is! LocalVariableElement) return const <AstNode>[];
-    final AstNode? scope = _LazyFlow._scopeOf(e);
-    if (scope == null) return const <AstNode>[];
-    final _Sources sources = _Sources(base);
-    scope.accept(sources);
-    return <AstNode>[
-      for (final Expression source in sources.found)
-        ..._callbackScopes(source, seen),
-    ];
+    if (base is LocalVariableElement) {
+      final AstNode? scope = _LazyFlow._scopeOf(e);
+      if (scope != null) {
+        final _Sources sources = _Sources(base);
+        scope.accept(sources);
+        for (final Expression source in sources.found) {
+          _callbackScopes(source, seen, scopes, opaque);
+        }
+        return;
+      }
+    }
+    opaque.add(e);
   }
+
+  /// [element] 是不是 [enclosing]（派生取值入口）转发的回调形参。
+  bool _isForwardedCallback(Element? element, ExecutableElement? enclosing) {
+    if (element == null || enclosing == null) return false;
+    return _forwarded[enclosing.baseElement]?.contains(element.baseElement) ??
+        false;
+  }
+
+  /// 派生取值入口 → 它转发的回调形参（见类注释）。按不动点算：派生入口的调用也是
+  /// 取值入口调用。
+  late final Map<ExecutableElement, Set<Element>> _forwarded = () {
+    final Map<ExecutableElement, Set<Element>> out =
+        <ExecutableElement, Set<Element>>{};
+    while (true) {
+      final _Forwarding v = _Forwarding(
+        _declarations,
+        (ExecutableElement e) =>
+            _isBaseFunnel(e) || out.containsKey(e.baseElement),
+      );
+      for (final CompilationUnit u in _units) {
+        u.accept(v);
+      }
+      bool changed = false;
+      v.found.forEach((ExecutableElement owner, Set<Element> params) {
+        final Set<Element> known = out.putIfAbsent(owner, () => <Element>{});
+        final int before = known.length;
+        known.addAll(params);
+        if (known.length != before) changed = true;
+      });
+      if (!changed) return out;
+    }
+  }();
 
   /// 拆下来的原语（`final read = store.getJsonAsset;`）同样把文档带出边界。
   @override
@@ -240,7 +315,8 @@ class _Collector extends RecursiveAstVisitor<void> {
   void _checkRawUse(Expression node, ExecutableElement element) {
     if (node is MethodInvocation && _handedToParse(node)) return;
     final ExecutableElement? enclosing = _enclosingExecutable(node);
-    if (enclosing != null && (_isRaw(enclosing) || _isFunnel(enclosing))) {
+    // 派生取值入口（转发回调的包装）不享有原语豁免。
+    if (enclosing != null && (_isRaw(enclosing) || _isBaseFunnel(enclosing))) {
       return;
     }
     sites.add(
@@ -295,8 +371,13 @@ class _Collector extends RecursiveAstVisitor<void> {
       e.name == RemoteJsonParse.parseFunction &&
       e.library.uri.toString() == RemoteJsonParse.remoteJsonLibrary;
 
-  /// 取值入口：形状边界本身与包着它的几个读 JSON 入口。
-  bool _isFunnel(ExecutableElement e) {
+  /// 取值入口：登记的入口（[_isBaseFunnel]）与转发解析回调的本库函数（派生入口，
+  /// 见类注释）。
+  bool _isFunnel(ExecutableElement e) =>
+      _isBaseFunnel(e) || _forwarded.containsKey(e.baseElement);
+
+  /// 登记的取值入口：形状边界本身与包着它的几个读 JSON 入口。
+  bool _isBaseFunnel(ExecutableElement e) {
     if (_isParseFunction(e)) return true;
     final String uri = e.library.uri.toString();
     final Element? container = e.enclosingElement;
@@ -371,7 +452,8 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   /// [t] 在结构上（穿过记录字段、集合元素 / 值、`FutureOr`）含原始 JSON（[raw] 为
   /// false 时不看）或惰性值时，返回是哪一种；否则 null。类型形参（取值入口转发）不算。
-  /// 名义类（模型类）的字段不在类型里，由判据二按数据流追。
+  /// 名义类（模型类）的字段不在这个类型里：原始 JSON 与惰性值进模型字段都由判据二
+  /// （[_LazyFlow]）按数据流追——原始 JSON 从解析回调的文档形参出发。
   static String? _rawOrLazy(DartType t, {bool raw = true}) {
     if (t is DynamicType) return raw ? 'raw JSON' : null;
     if (t is TypeParameterType) return null;
@@ -436,6 +518,11 @@ class _Collector extends RecursiveAstVisitor<void> {
 /// 本库里声明的可执行声明元素 → 它的**可执行作用域**：函数 / 方法（含局部函数）是
 /// 函数体；构造函数是整个 [ConstructorDeclaration]（形参在初始化列表、
 /// `super` / `this` 实参与体里都能读，重定向 factory 的目标也挂在它上面）。
+///
+/// 只登记**看得到体**的声明：抽象方法 / getter / setter、`external` 声明没有体，实际
+/// 执行的是别处（子类、别的库、平台）的实现，不登记，于是和别的库的声明走同一个
+/// 「体不可见」出口。生成构造没有体（`X(this.a);`）与重定向 factory（`= Y.b`）的
+/// 作用域是整个声明，照常登记；`external` 构造不登记。
 abstract final class _Declarations {
   static Map<Element, AstNode> of(List<CompilationUnit> units) {
     final _DeclarationVisitor v = _DeclarationVisitor();
@@ -449,83 +536,151 @@ abstract final class _Declarations {
 class _DeclarationVisitor extends RecursiveAstVisitor<void> {
   final Map<Element, AstNode> scopes = <Element, AstNode>{};
 
+  /// 有体（不抽象、不 `external`、体不是空体）才登记。
+  static bool _hasBody(ExecutableElement e, FunctionBody body) =>
+      !e.isAbstract && !e.isExternal && body is! EmptyFunctionBody;
+
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
-    final Element? e = node.declaredFragment?.element;
-    if (e != null) scopes[e] = node.functionExpression.body;
+    final ExecutableElement? e = node.declaredFragment?.element;
+    final FunctionBody body = node.functionExpression.body;
+    if (e != null && _hasBody(e, body)) scopes[e] = body;
     super.visitFunctionDeclaration(node);
   }
 
   @override
   void visitMethodDeclaration(MethodDeclaration node) {
-    final Element? e = node.declaredFragment?.element;
-    if (e != null) scopes[e] = node.body;
+    final ExecutableElement? e = node.declaredFragment?.element;
+    if (e != null && _hasBody(e, node.body)) scopes[e] = node.body;
     super.visitMethodDeclaration(node);
   }
 
   @override
   void visitConstructorDeclaration(ConstructorDeclaration node) {
-    final Element? e = node.declaredFragment?.element;
-    if (e != null) scopes[e] = node;
+    final ConstructorElement? e = node.declaredFragment?.element;
+    if (e != null && !e.isExternal) scopes[e] = node;
     super.visitConstructorDeclaration(node);
   }
 }
 
-/// 沿数据流追的东西：惰性值的类型 [lazy]，以及当前表达式是它本身（`carried` 为
-/// false）还是装着它的值（集合 / 记录字面量、被留住的 `dart:core` 结果）。
-typedef _Flow = ({DartType? lazy, bool carried});
+/// [callee] 实际可能执行的本库声明：静态目标，加上可被覆写的实例成员在本库里的
+/// 全部覆写（类是 `final` / `sealed` 还是普通类都一样按本库覆写的并集追；本库外的
+/// 覆写看不到，见 [RemoteJsonParseRule] 的边界）。静态目标体不可见（别的库、抽象、
+/// `external`）时返回 null——实际执行的是看不到的实现，按「体不可见」处理。
+List<ExecutableElement>? _dispatchTargets(
+  Map<Element, AstNode> declarations,
+  ExecutableElement callee,
+) {
+  final ExecutableElement e = callee.baseElement;
+  if (!declarations.containsKey(e)) return null;
+  final Element? container = e.enclosingElement;
+  if (e.isStatic || e is ConstructorElement || container is! InterfaceElement) {
+    return <ExecutableElement>[e];
+  }
+  final List<ExecutableElement> out = <ExecutableElement>[e];
+  for (final Element d in declarations.keys) {
+    if (d is! ExecutableElement ||
+        identical(d, e) ||
+        d.isStatic ||
+        d.kind != e.kind ||
+        d.name != e.name) {
+      continue;
+    }
+    final Element? owner = d.enclosingElement;
+    if (owner is InterfaceElement &&
+        owner.allSupertypes.any(
+          (InterfaceType s) => s.element.baseElement == container.baseElement,
+        )) {
+      out.add(d);
+    }
+  }
+  return out;
+}
+
+/// 沿数据流追的东西：惰性值的类型 [lazy]；当前表达式是它本身（`carried` 为 false）
+/// 还是装着它的值（集合 / 记录字面量、被留住的 `dart:core` 结果）；[raw] 为 true 时
+/// 追的是原始 JSON（每一步按静态类型重算，`carried` 恒为 true）。
+typedef _Flow = ({DartType? lazy, bool carried, bool raw});
 
 /// 声明签名里的类型怎样引用类型形参（见 [_LazyFlow._coreArgument]）。
 enum _Link { none, contents, itself }
 
-/// 解析回调里的惰性值逃逸分析（`raw_result` 判据二）。
+/// 解析回调里的逃逸分析（`raw_result` 判据二）。
+///
+/// **原始 JSON**：解析回调的文档形参，以及沿数据流从它得到、静态类型在结构上仍含
+/// 顶层类型（`Object` / `dynamic`；类型形参按上界）的值。
 ///
 /// **惰性值**：之后再用时才去读它背后的数据的值——
 /// - `dart:core` 的活视图：`cast` / `castFrom` 的结果，只要有一个目标类型实参比 JSON
 ///   在那个位置能给出的类型窄（Map 键位 `String`、其余位置 `Object?`；`cast<String,
-///   Object?>()` 取值时不会失败，不算）；活视图上的 `cast` / `asMap` 仍是它的视图；
+///   Object?>()` 取值时不会失败，不算惰性——它仍是原始 JSON，按原始 JSON 追）；活视图
+///   上的 `cast` / `asMap` 仍是它的视图；
 /// - 静态类型在结构上含惰性类型的表达式（函数、`Future` / `Stream`、`Iterator`、不是
 ///   `List` / `Set` 的 `Iterable`）；
 /// - 返回惰性值的本库函数的调用。
 ///
 /// **不变式**：区域（解析回调，以及从它经调用 / 构造 / 拆下来可达的本库可执行声明——
-/// 函数、方法、构造函数的初始化列表与体）里产生的每个惰性值，沿数据流只被当场消费，
-/// 不流出区域。当场消费 = 作为接收者取成员 / 下标、被调用、被 `await`、`for-in` 迭代、
-/// 展开、字符串插值、比较 / 判型 / 条件；或交给 `dart:core` 的调用、且按该成员的
-/// **声明签名**不被结果或接收者留住（见 [_coreArgument]：`List.of(view)` 消费、
-/// `MapEntry(k, view)` / `list.add(view)` 留住，与类型实参是不是 `Object?` 无关）；或交给
-/// 取值入口（它自己的回调另判）。经局部变量、本库函数 / 构造的形参（含重定向 factory、
-/// `super.x` 形参）、条件 / 括号 / `as` / `!` / `??`、记录 / 集合字面量、被留住的
-/// `dart:core` 结果继续沿数据流追；本库函数返回它，调用处就是惰性值。其余去向（解析
-/// 回调 / 嵌套闭包 / 构造的返回值、`yield`、字段（字段形参、初始化列表、赋值）/ 顶层
-/// 变量、看不到体的函数 / 构造、`dart:core` 以外的调用……）都算流出。
+/// 函数、方法（连同本库里的覆写）、构造函数的初始化列表与体）里的每个原始 JSON 值与
+/// 惰性值，沿数据流只被当场消费，不流出区域。
+///
+/// 当场消费 = 作为接收者取成员 / 下标（原始 JSON 取出来仍不收窄的接着追）、被调用、
+/// 被 `await`、`for-in` 迭代、展开、字符串插值、比较 / 判型 / 条件；原始 JSON 收窄成
+/// 不含顶层类型（`as`、判型提升、隐式向下转型到形参 / 字段 / 返回类型、带类型的模式
+/// 变量）；交给 `dart:core` 的调用、且按该成员的**声明签名**不被结果或接收者留住
+/// （见 [_coreArgument]）；交给取值入口（它自己的回调另判）。经局部变量、模式变量
+/// （原始 JSON）、本库函数 / 构造的形参（含重定向 factory、`super.x` 形参、覆写）、
+/// 本库扩展成员的 `this`、交给 `dart:core` 调用的闭包的形参（原始 JSON）、条件 / 括号 /
+/// `as` / `!` / `??`、记录 / 集合字面量、被留住的 `dart:core` 结果继续沿数据流追；本库
+/// 函数返回它，调用处接着追。其余去向（解析回调 / 嵌套闭包 / 构造的返回值、`yield`、
+/// 字段（字段形参、初始化列表、赋值）/ 顶层变量、体不可见的函数 / 构造（原始 JSON 按
+/// 签名判，见 [_invisible]）、`dart:core` 以外的调用……）都算流出。
 final class _LazyFlow {
-  _LazyFlow(this._declarations, this._typeSystem, this._isFunnel);
+  _LazyFlow(
+    this._declarations,
+    this._typeSystem,
+    this._isFunnel,
+    this._isForwarded,
+  );
 
   /// 见 [_Declarations]。
   final Map<Element, AstNode> _declarations;
   final TypeSystem _typeSystem;
   final bool Function(ExecutableElement) _isFunnel;
 
-  /// 返回惰性值的本库函数 → 返回的是什么（不动点迭代里只增不减）。
-  final Map<Element, _Flow> _returnsLazy = <Element, _Flow>{};
+  /// 派生取值入口转发的回调形参（调用它 = 交给回调，在派生入口的调用处另判）。
+  final bool Function(Element?) _isForwarded;
+
+  static const _Flow _rawJson = (lazy: null, carried: true, raw: true);
+
+  /// 返回惰性值 / 原始 JSON 的本库函数（键的第二项是 [_Flow.raw]）→ 返回的是什么
+  /// （不动点迭代里只增不减）。
+  final Map<(Element, bool), _Flow> _returnsLazy = <(Element, bool), _Flow>{};
 
   /// 解析回调的可执行作用域（闭包体，或拆下来的本库声明的作用域）。
   late AstNode _root;
-  final Set<AstNode> _visited = <AstNode>{};
+  final Set<(Expression, bool)> _visited = <(Expression, bool)>{};
 
   bool isFunnelCall(MethodInvocation node) {
     final Element? callee = node.methodName.element;
     return callee is ExecutableElement && _isFunnel(callee);
   }
 
-  /// 以 [root] 为解析回调的可执行作用域：有惰性值流出时返回描述，否则 null。
+  /// 以 [root] 为解析回调的可执行作用域：有原始 JSON / 惰性值流出时返回描述，否则
+  /// null。
   String? escapeFrom(AstNode root) {
     _root = root;
     final List<AstNode> region = _region(root);
     while (true) {
       final int before = _returnsLazy.length;
       _visited.clear();
+      for (final FormalParameterElement p in _parametersOf(root)) {
+        if (!_carriesRaw(p.type)) continue;
+        final String? why =
+            p is FieldFormalParameterElement || p is SuperFormalParameterElement
+            ? _intoParameter(p, _rawJson)
+            : _readsOf(p, root, _rawJson);
+        if (why != null) return 'raw JSON ${p.name} $why';
+      }
       for (final AstNode scope in region) {
         final _Producers producers = _Producers(this);
         scope.accept(producers);
@@ -536,6 +691,32 @@ final class _LazyFlow {
       }
       if (_returnsLazy.length == before) return null;
     }
+  }
+
+  /// 解析回调的函数值 [callback] 体不可见（别的库的声明拆下来、抽象成员、形参 /
+  /// 字段里的函数值）：文档交给它，按签名判（见 [_intoOpaqueFunction]）。
+  String? intoOpaqueCallback(Expression callback) {
+    final String? why = _intoOpaqueFunction(callback, _rawJson);
+    return why == null ? null : 'raw JSON $why';
+  }
+
+  /// 可执行作用域 [root] 的形参（闭包 / 函数 / 方法 / 构造）。
+  static List<FormalParameterElement> _parametersOf(AstNode root) {
+    final AstNode? parent = root.parent;
+    final FormalParameterList? list = switch (root) {
+      ConstructorDeclaration() => root.parameters,
+      FunctionBody() => switch (parent) {
+        FunctionExpression() => parent.parameters,
+        MethodDeclaration() => parent.parameters,
+        _ => null,
+      },
+      _ => null,
+    };
+    return <FormalParameterElement>[
+      for (final FormalParameter p
+          in list?.parameters ?? const <FormalParameter>[])
+        ?p.declaredFragment?.element,
+    ];
   }
 
   /// 区域：[root] 与从它经调用 / 构造 / 拆下来可达的本库可执行作用域（传递闭包）。
@@ -552,12 +733,15 @@ final class _LazyFlow {
     return region;
   }
 
-  /// [node] 若是惰性值，返回它是什么与从它出发的流；否则 null。
-  (String, _Flow)? producedBy(Expression node) {
-    final _Flow self = (lazy: node.staticType, carried: false);
+  /// [node] 若是惰性值 / 本库函数返回的原始 JSON，返回它是什么与从它出发的流。
+  List<(String, _Flow)> producedBy(Expression node) {
+    final _Flow self = (lazy: node.staticType, carried: false, raw: false);
     if (node is MethodInvocation && _isNarrowingView(node)) {
-      return ('a narrowing cast view (${node.staticType})', self);
+      return <(String, _Flow)>[
+        ('a narrowing cast view (${node.staticType})', self),
+      ];
     }
+    final List<(String, _Flow)> out = <(String, _Flow)>[];
     final Element? callee = switch (node) {
       MethodInvocation(:final SimpleIdentifier methodName) =>
         methodName.element,
@@ -569,21 +753,30 @@ final class _LazyFlow {
       SimpleIdentifier() => node.element,
       _ => null,
     };
-    final _Flow? returned = callee == null
-        ? null
-        : _returnsLazy[callee.baseElement];
-    if (callee != null && returned != null) {
-      final bool isCall =
-          node is MethodInvocation || node is FunctionExpressionInvocation;
-      if (isCall || callee is GetterElement) {
-        return ('a lazy value returned by ${callee.name}', returned);
+    final bool isCall =
+        node is MethodInvocation || node is FunctionExpressionInvocation;
+    if (callee is ExecutableElement && (isCall || callee is GetterElement)) {
+      for (final ExecutableElement t
+          in _dispatchTargets(_declarations, callee) ??
+              const <ExecutableElement>[]) {
+        for (final bool raw in const <bool>[false, true]) {
+          final _Flow? returned = _returnsLazy[(t, raw)];
+          if (returned != null) {
+            out.add((
+              raw
+                  ? 'raw JSON returned by ${callee.name}'
+                  : 'a lazy value returned by ${callee.name}',
+              returned,
+            ));
+          }
+        }
       }
     }
     final DartType? type = node.staticType;
     if (type != null && _lazyType(type) != null) {
-      return ('a lazy value ($type)', self);
+      out.add(('a lazy value ($type)', self));
     }
-    return null;
+    return out;
   }
 
   /// `dart:core` 的 `cast` / `castFrom`，且目标类型实参比 JSON 在该位置能给出的类型窄。
@@ -617,11 +810,19 @@ final class _LazyFlow {
     };
   }
 
-  /// 惰性值（或装着它的值，见 [_Flow]）[e] 的去向：流出区域时返回描述，当场消费返回
-  /// null。
+  /// [e]（原始 JSON、惰性值或装着它的值，见 [_Flow]）的去向：流出区域时返回描述，
+  /// 当场消费返回 null。
   String? _follow(Expression e, _Flow f) {
-    if (!_visited.add(e)) return null;
+    // 原始 JSON：每一步按当前表达式的静态类型重算——收窄成不含顶层类型就是取值已在
+    // 这里做完。
+    if (f.raw && !_carriesRaw(e.staticType)) return null;
+    if (!_visited.add((e, f.raw))) return null;
     final AstNode? parent = e.parent;
+    if (parent == null) return 'flows out';
+    final List<DartPattern>? patterns = _scrutinized(parent, e);
+    if (patterns != null) {
+      return f.raw ? _bound(patterns, f) : 'is bound by a pattern';
+    }
     switch (parent) {
       case ParenthesizedExpression() || AsExpression():
         return _follow(parent as Expression, f);
@@ -631,9 +832,15 @@ final class _LazyFlow {
       case ConditionalExpression(:final Expression condition):
         return identical(condition, e) ? null : _follow(parent, f);
       case BinaryExpression(:final Token operator):
-        return operator.type == TokenType.QUESTION_QUESTION
+        // `??` 的值可能就是它；原始 JSON 上的其余运算是动态调用，结果按类型重算。
+        return operator.type == TokenType.QUESTION_QUESTION || f.raw
             ? _follow(parent, f)
             : null;
+      case PrefixExpression() || PostfixExpression() when f.raw:
+        return _follow(parent as Expression, f);
+      case FunctionExpressionInvocation(:final Expression function)
+          when f.raw && identical(function, e):
+        return _follow(parent, f);
       case SwitchExpressionCase(:final Expression expression):
         final AstNode? owner = parent.parent;
         return identical(expression, e) && owner is SwitchExpression
@@ -649,7 +856,8 @@ final class _LazyFlow {
         return identical(target, e) ? _follow(parent, f) : null;
       case AwaitExpression():
         final DartType? type = e.staticType;
-        return type != null &&
+        return !f.raw &&
+                type != null &&
                 (type.isDartAsyncFuture || type.isDartAsyncFutureOr)
             ? null
             : _follow(parent, f);
@@ -665,12 +873,6 @@ final class _LazyFlow {
       case IndexExpression():
         // 下标取值当场读；从装着惰性值的集合 / 映射里取出来的元素可能就是它。
         return identical(parent.target, e) ? _receiver(parent, null, f) : null;
-      case IfStatement(:final CaseClause? caseClause)
-          when caseClause != null && identical(parent.expression, e):
-        return 'is bound by a pattern';
-      case IfElement(:final CaseClause? caseClause)
-          when caseClause != null && identical(parent.expression, e):
-        return 'is bound by a pattern';
       case ForEachParts():
         return f.carried ? _iterated(parent, f) : null;
       case SpreadElement():
@@ -684,11 +886,12 @@ final class _LazyFlow {
           DoStatement() ||
           ForParts() ||
           AssertStatement() ||
-          AssertInitializer():
+          AssertInitializer() ||
+          WhenClause():
         return null;
       case ExpressionStatement():
         final DartType? type = e.staticType;
-        return type != null && type.isDartAsyncFuture
+        return !f.raw && type != null && type.isDartAsyncFuture
             ? 'is discarded while still running'
             : null;
       case NamedArgument():
@@ -696,14 +899,18 @@ final class _LazyFlow {
       case ArgumentList():
         return _argument(e, e, f);
       case VariableDeclaration():
-        final Element? variable = parent.declaredFragment?.element;
+        final VariableElement? variable = parent.declaredFragment?.element;
         if (variable is LocalVariableElement) {
           return _flowIntoVariable(variable, parent, f);
+        }
+        if (f.raw && variable != null && !_carriesRaw(variable.type)) {
+          return null;
         }
         return 'is stored in ${variable?.name ?? 'a variable'}';
       case AssignmentExpression(:final Expression leftHandSide):
         if (!identical(parent.rightHandSide, e)) return null;
-        return _assignedTo(leftHandSide, f) ?? _follow(parent, f);
+        return _assignedTo(leftHandSide, f, declared: parent.writeType) ??
+            _follow(parent, f);
       case ReturnStatement():
         return _returned(parent, f);
       case ExpressionFunctionBody():
@@ -716,11 +923,14 @@ final class _LazyFlow {
           ForElement() ||
           NullAwareElement():
         if (parent is IfElement && identical(parent.expression, e)) return null;
-        return _followElement(parent!, f);
+        return _followElement(parent, f);
       case ConstructorFieldInitializer(:final SimpleIdentifier fieldName):
-        return identical(parent.expression, e)
-            ? 'is stored in the field ${fieldName.name}'
-            : null;
+        if (!identical(parent.expression, e)) return null;
+        final Element? field = fieldName.element;
+        if (f.raw && field is FieldElement && !_carriesRaw(field.type)) {
+          return null;
+        }
+        return 'is stored in the field ${fieldName.name}';
       case YieldStatement():
         return 'is yielded';
       case ThrowExpression():
@@ -730,9 +940,60 @@ final class _LazyFlow {
     }
   }
 
-  static _Flow _carried(_Flow f) => (lazy: f.lazy, carried: true);
+  static _Flow _carried(_Flow f) => (lazy: f.lazy, carried: true, raw: f.raw);
 
-  /// 集合元素 / 记录具名字段 [element] 里的惰性值：随它所在的字面量继续追（装着它）。
+  /// [e] 是 [parent] 的模式匹配对象时，匹配它的全部模式；否则 null。
+  static List<DartPattern>? _scrutinized(AstNode parent, Expression e) =>
+      switch (parent) {
+        SwitchExpression(:final Expression expression)
+            when identical(expression, e) =>
+          <DartPattern>[
+            for (final SwitchExpressionCase c in parent.cases)
+              c.guardedPattern.pattern,
+          ],
+        SwitchStatement(:final Expression expression)
+            when identical(expression, e) =>
+          <DartPattern>[
+            for (final SwitchMember m in parent.members)
+              if (m is SwitchPatternCase) m.guardedPattern.pattern,
+          ],
+        PatternVariableDeclaration(:final Expression expression)
+            when identical(expression, e) =>
+          <DartPattern>[parent.pattern],
+        PatternAssignment(:final Expression expression)
+            when identical(expression, e) =>
+          <DartPattern>[parent.pattern],
+        IfStatement(:final Expression expression, :final CaseClause? caseClause)
+            when caseClause != null && identical(expression, e) =>
+          <DartPattern>[caseClause.guardedPattern.pattern],
+        IfElement(:final Expression expression, :final CaseClause? caseClause)
+            when caseClause != null && identical(expression, e) =>
+          <DartPattern>[caseClause.guardedPattern.pattern],
+        _ => null,
+      };
+
+  /// 原始 JSON 被 [patterns] 匹配：追每个模式变量（带类型的模式变量收窄即消费）。
+  String? _bound(List<DartPattern> patterns, _Flow f) {
+    final _PatternVariables variables = _PatternVariables();
+    for (final DartPattern p in patterns) {
+      p.accept(variables);
+    }
+    for (final (AstNode at, Element? variable) in variables.found) {
+      final Element? v = variable?.baseElement;
+      final String? why = switch (v) {
+        final LocalVariableElement l => _flowIntoVariable(l, at, f),
+        final FormalParameterElement p => switch (_scopeOf(at)) {
+          final AstNode scope => _readsOf(p, scope, f),
+          null => 'is bound by a pattern into ${p.name}',
+        },
+        _ => 'is bound by a pattern into ${v?.name}',
+      };
+      if (why != null) return why;
+    }
+    return null;
+  }
+
+  /// 集合元素 / 记录具名字段 [element] 里的值：随它所在的字面量继续追（装着它）。
   String? _followElement(AstNode element, _Flow f) {
     for (AstNode? n = element.parent; n != null; n = n.parent) {
       if (n is ListLiteral || n is SetOrMapLiteral || n is RecordLiteral) {
@@ -742,9 +1003,9 @@ final class _LazyFlow {
     return 'flows into ${element.runtimeType}';
   }
 
-  /// `for-in` 迭代装着惰性值的集合：循环变量可能就是它。
+  /// `for-in` 迭代装着它的集合：循环变量可能就是它。
   String? _iterated(ForEachParts parts, _Flow f) {
-    final _Flow element = (lazy: f.lazy, carried: false);
+    final _Flow element = (lazy: f.lazy, carried: f.raw, raw: f.raw);
     return switch (parts) {
       ForEachPartsWithDeclaration(:final DeclaredIdentifier loopVariable) =>
         switch (loopVariable.declaredFragment?.element) {
@@ -752,24 +1013,31 @@ final class _LazyFlow {
           _ => 'is iterated into ${loopVariable.name.lexeme}',
         },
       ForEachPartsWithIdentifier(:final SimpleIdentifier identifier) =>
-        _assignedTo(identifier, element),
+        _assignedTo(identifier, element, declared: identifier.staticType),
       ForEachPartsWithPattern() => 'is bound by a pattern',
     };
   }
 
-  /// 惰性值作接收者取成员 / 下标（[member] 为 null 即下标）。
+  /// 作接收者取成员 / 下标（[member] 为 null 即下标）。
   ///
-  /// 装着它的值（字面量、被留住的 `dart:core` 结果、记录）：取出来的东西类型上装得下
-  /// 它（或就是它）就接着追。惰性值本身：活视图上的 `cast` / `asMap` 仍是它的视图，接着
-  /// 追；别的库扩展把接收者当 `this` 交出去，看不到体就算流出；其余当场消费（成员结果
-  /// 若仍惰性，按自己的类型另判）。
+  /// 扩展成员：接收者就是它的 `this`——本库的扩展追 `this` 的去向，别的库的按体不
+  /// 可见判。原始 JSON：取出来的东西按类型重算接着追；交给成员的闭包，形参接着追
+  /// （`entries` / `forEach` / `map` 的回调拿到的就是原始 JSON 的一部分）。装着惰性值
+  /// 的值（字面量、被留住的 `dart:core` 结果、记录）：取出来的东西类型上装得下它（或
+  /// 就是它）就接着追。惰性值本身：活视图上的 `cast` / `asMap` 仍是它的视图，接着追；
+  /// 其余当场消费（成员结果若仍惰性，按自己的类型另判）。
   String? _receiver(Expression access, Element? member, _Flow f) {
-    // 别的库的扩展把接收者（惰性值本身或装着它的值）当 `this` 交出去，看不到体。
     if (member is ExecutableElement &&
         member.enclosingElement is ExtensionElement &&
         !member.library.isDartCore &&
         !member.library.isDartAsync) {
-      return 'is handed to the extension member ${member.name}';
+      return _intoThis(member.baseElement, access, f, <Element>{});
+    }
+    if (f.raw) {
+      return _follow(access, f) ??
+          (access is MethodInvocation
+              ? _intoFunctionArguments(access.argumentList, f)
+              : null);
     }
     if (f.carried) {
       final DartType? lazy = f.lazy;
@@ -780,7 +1048,7 @@ final class _LazyFlow {
       // 「装着」继续追（比「就是它」更保守）；类型上只可能就是它时按它本身追。
       if (_isTop(result) || _mayHold(result, lazy)) return _follow(access, f);
       if (_typeSystem.isSubtypeOf(lazy, result)) {
-        return _follow(access, (lazy: lazy, carried: false));
+        return _follow(access, (lazy: lazy, carried: false, raw: false));
       }
       return null;
     }
@@ -788,7 +1056,31 @@ final class _LazyFlow {
     return null;
   }
 
-  /// 惰性值 [e] 作调用实参 [argument]。
+  /// 扩展成员 [member] 的 `this`（[access] 处的接收者）：本库声明的追它在体里的每次
+  /// 使用（显式 `this`、隐式 `this` 调同一扩展的成员）；体不可见按 [_invisible] 判。
+  String? _intoThis(
+    ExecutableElement member,
+    Expression? access,
+    _Flow f,
+    Set<Element> seen,
+  ) {
+    if (!seen.add(member)) return null;
+    final AstNode? scope = _declarations[member];
+    if (scope == null) return _invisible(member, null, access, null, f);
+    final _ThisUses uses = _ThisUses(member.enclosingElement);
+    scope.accept(uses);
+    for (final ThisExpression t in uses.explicit) {
+      final String? why = _follow(t, f);
+      if (why != null) return why;
+    }
+    for (final ExecutableElement other in uses.implicit) {
+      final String? why = _intoThis(other, null, f, seen);
+      if (why != null) return why;
+    }
+    return null;
+  }
+
+  /// [e] 作调用实参 [argument]。
   String? _argument(Argument argument, Expression e, _Flow f) {
     final AstNode? list = argument.parent;
     final AstNode? invocation = list?.parent;
@@ -797,13 +1089,18 @@ final class _LazyFlow {
         methodName.element,
       InstanceCreationExpression(:final ConstructorName constructorName) =>
         constructorName.element,
-      FunctionExpressionInvocation() => invocation.element,
+      FunctionExpressionInvocation() =>
+        invocation.element ?? _tornOff(invocation.function),
       DotShorthandConstructorInvocation() => invocation.element,
+      DotShorthandInvocation(:final SimpleIdentifier memberName) =>
+        memberName.element,
       // 初始化列表里的 `super(...)` / `this(...)`。
       SuperConstructorInvocation() => invocation.element,
       RedirectingConstructorInvocation() => invocation.element,
       _ => null,
     };
+    // 调用派生取值入口转发的回调形参 = 交给回调（在派生入口的调用处另判）。
+    if (_isForwarded(callee)) return null;
     if (callee is! ExecutableElement || invocation == null) {
       return 'is passed to code the rule cannot see';
     }
@@ -813,48 +1110,251 @@ final class _LazyFlow {
       if (!f.carried && _isCoreView(base, viewsOnly: true)) {
         return _follow(invocation, f);
       }
-      return _coreArgument(invocation, base, argument, f);
+      return _coreArgument(invocation, base, argument, f) ??
+          (f.raw ? _intoFunctionArguments(_argumentsOf(invocation), f) : null);
     }
-    return _intoCallee(base, argument, f);
+    return _intoCallee(base, argument, invocation, f);
   }
 
   /// 交给本库可执行声明 [callee] 的实参：追到它声明处的形参。重定向 factory
-  /// （`factory X.a(v) = Y.b;`）把实参原样转给目标构造，接着追目标。
-  String? _intoCallee(ExecutableElement callee, Argument argument, _Flow f) {
+  /// （`factory X.a(v) = Y.b;`）把实参原样转给目标构造，接着追目标；可覆写的实例成员
+  /// 追本库里全部覆写的形参（见 [_dispatchTargets]）；体不可见按 [_invisible] 判。
+  String? _intoCallee(
+    ExecutableElement callee,
+    Argument argument,
+    AstNode invocation,
+    _Flow f,
+  ) {
     ExecutableElement target = callee;
-    final Set<Element> seen = <Element>{};
-    while (seen.add(target)) {
+    final Set<Element> seen = <Element>{target};
+    while (true) {
       final AstNode? scope = _declarations[target];
-      if (scope == null) {
-        return target is ConstructorElement
-            ? 'is held by ${target.enclosingElement.name}, whose constructor '
-                  'is not visible'
-            : 'is passed to ${target.name}, whose body is not visible';
-      }
       final ConstructorElement? redirect = scope is ConstructorDeclaration
           ? scope.redirectedConstructor?.element?.baseElement
           : null;
-      if (redirect != null) {
-        target = redirect;
-        continue;
-      }
-      final FormalParameterElement? parameter = _declaredParameter(
-        target,
-        argument,
-      );
-      if (parameter == null) return 'is passed to ${target.name}';
-      return _intoParameter(parameter, f);
+      if (redirect == null) break;
+      if (!seen.add(redirect)) return 'is passed around a redirect cycle';
+      target = redirect;
     }
-    return 'is passed around a redirect cycle';
+    final List<ExecutableElement>? targets = _dispatchTargets(
+      _declarations,
+      target,
+    );
+    if (targets == null) {
+      return _invisible(
+        target,
+        _declaredParameter(target, argument),
+        invocation,
+        argument,
+        f,
+      );
+    }
+    for (final ExecutableElement t in targets) {
+      final FormalParameterElement? parameter = _declaredParameter(t, argument);
+      if (parameter == null) return 'is passed to ${t.name}';
+      final String? why = _intoParameter(parameter, f);
+      if (why != null) return why;
+    }
+    return null;
   }
 
-  /// 落进形参 [parameter] 的惰性值：字段形参（`this.x`）存进字段；`super.x` 形参转给
-  /// 父类构造对应的形参；其余追它在所属可执行作用域里的全部读取。
+  /// 交给体不可见的 [callee]（别的库、抽象 / `external`）：惰性值一律流出。原始 JSON
+  /// 按**声明签名**判：接收它的形参 [parameter] 不含顶层类型就是在调用处定型（消费）；
+  /// 否则看它能被留在哪——调用结果（构造即所属类）、实例成员的接收者、其余非函数
+  /// 实参——这些类型连同名义类的实例字段能装下原始 JSON（[_canHoldRaw]）就算流出；
+  /// 函数实参会拿到它，按 [_intoFunctionArguments] 接着判。
+  String? _invisible(
+    ExecutableElement callee,
+    FormalParameterElement? parameter,
+    AstNode? invocation,
+    Argument? argument,
+    _Flow f,
+  ) {
+    final String what = callee is ConstructorElement
+        ? 'the constructor of ${callee.enclosingElement.name}'
+        : '${callee.name}';
+    if (!f.raw) return 'is passed to $what, whose body is not visible';
+    if (parameter != null && !_carriesRaw(parameter.type)) return null;
+    final Element? container = callee.enclosingElement;
+    final DartType? self = switch (container) {
+      InterfaceElement() => container.thisType,
+      _ => null,
+    };
+    final DartType? result = switch (invocation) {
+      SuperConstructorInvocation() ||
+      RedirectingConstructorInvocation() => self,
+      Expression() => invocation.staticType,
+      _ => callee is ConstructorElement ? self : callee.returnType,
+    };
+    final Expression? receiver = switch (invocation) {
+      MethodInvocation() => invocation.realTarget,
+      PropertyAccess() => invocation.realTarget,
+      PrefixedIdentifier() => invocation.prefix,
+      IndexExpression() => invocation.realTarget,
+      _ => null,
+    };
+    final ArgumentList? arguments = _argumentsOf(invocation);
+    // 实例成员可能把它存进接收者（扩展成员的接收者就是它自己，不算）。接收者的运行时
+    // 类型可能是看不到的子类 / 实现、字段多于静态类型，除 SDK 类型外一律按能留住算。
+    final DartType? holder =
+        container is InterfaceElement &&
+            !callee.isStatic &&
+            callee is! ConstructorElement
+        ? receiver?.staticType ?? self
+        : null;
+    if (holder is InterfaceType && !holder.element.library.isInSdk) {
+      return 'is passed to $what, whose body is not visible, and its '
+          'receiver ($holder) may keep it';
+    }
+    final List<DartType> holders = <DartType>[
+      ?result,
+      ?holder,
+      for (final Argument a in arguments?.arguments ?? const <Argument>[])
+        if (!identical(a, argument) &&
+            a.argumentExpression.staticType is! FunctionType)
+          ?a.argumentExpression.staticType,
+    ];
+    for (final DartType t in holders) {
+      if (_canHoldRaw(t, <Element>{})) {
+        return 'is passed to $what, whose body is not visible, and $t can '
+            'hold it';
+      }
+    }
+    return _intoFunctionArguments(arguments, f);
+  }
+
+  /// [invocation] 的实参表。
+  static ArgumentList? _argumentsOf(AstNode? invocation) =>
+      switch (invocation) {
+        MethodInvocation() => invocation.argumentList,
+        InstanceCreationExpression() => invocation.argumentList,
+        FunctionExpressionInvocation() => invocation.argumentList,
+        DotShorthandConstructorInvocation() => invocation.argumentList,
+        DotShorthandInvocation() => invocation.argumentList,
+        SuperConstructorInvocation() => invocation.argumentList,
+        RedirectingConstructorInvocation() => invocation.argumentList,
+        _ => null,
+      };
+
+  /// 原始 JSON 会被交给 [arguments] 里的函数值（`dart:core` 的 `map` / `forEach`
+  /// 回调、体不可见的 helper 的回调）：每个函数值按 [_intoFunctionValue] 接着判。
+  String? _intoFunctionArguments(ArgumentList? arguments, _Flow f) {
+    for (final Argument a in arguments?.arguments ?? const <Argument>[]) {
+      final String? why = _intoFunctionValue(a.argumentExpression, f);
+      if (why != null) return why;
+    }
+    return null;
+  }
+
+  /// 原始 JSON 交给函数值 [value]：闭包追形参（类型含顶层类型的）在体里的读取；
+  /// 本库声明拆下来追声明处形参（连同覆写）；体不可见按 [_intoOpaqueFunction] 判。
+  String? _intoFunctionValue(Expression value, _Flow f) {
+    if (value.staticType is! FunctionType) return null;
+    final Expression e = _unwrapFunction(value);
+    if (e is FunctionExpression) {
+      for (final FormalParameter p
+          in e.parameters?.parameters ?? const <FormalParameter>[]) {
+        final FormalParameterElement? element = p.declaredFragment?.element;
+        if (element == null || !_carriesRaw(element.type)) continue;
+        final String? why = _readsOf(element, e.body, f);
+        if (why != null) return why;
+      }
+      return null;
+    }
+    final Element? element = _tornOff(e)?.baseElement;
+    if (element is ExecutableElement && !_isFunnel(element)) {
+      final List<ExecutableElement>? targets = _dispatchTargets(
+        _declarations,
+        element,
+      );
+      if (targets != null) {
+        for (final ExecutableElement t in targets) {
+          for (final FormalParameterElement p in t.formalParameters) {
+            if (!_carriesRaw(p.type)) continue;
+            final String? why = _intoParameter(p, f);
+            if (why != null) return why;
+          }
+        }
+        return null;
+      }
+    }
+    if (_isForwarded(element)) return null;
+    return _intoOpaqueFunction(e, f);
+  }
+
+  /// 原始 JSON 交给体不可见的函数值 [fn]：按它的静态函数类型判——接收它的形参都不含
+  /// 顶层类型就是在调用处定型；否则返回类型、实例方法拆下来时的接收者能装下原始
+  /// JSON（[_canHoldRaw]）就算流出。函数值捕获了什么看不到（边界）。
+  String? _intoOpaqueFunction(Expression fn, _Flow f) {
+    final DartType? type = fn.staticType;
+    if (type is! FunctionType) return null;
+    if (!type.formalParameters.any(
+      (FormalParameterElement p) => _carriesRaw(p.type),
+    )) {
+      return null;
+    }
+    final Element? element = _tornOff(fn);
+    final Expression? target = switch (fn) {
+      PropertyAccess() => fn.realTarget,
+      PrefixedIdentifier() => fn.prefix,
+      _ => null,
+    };
+    final Element? container = element?.enclosingElement;
+    final DartType? receiver =
+        element is MethodElement &&
+            !element.isStatic &&
+            container is InterfaceElement
+        ? target?.staticType ?? container.thisType
+        : null;
+    // 实例方法拆下来带着接收者：SDK 以外的接收者按能留住算（同 [_invisible]）。
+    if (receiver is InterfaceType && !receiver.element.library.isInSdk) {
+      return 'is handed to $fn, whose body is not visible, and its receiver '
+          '($receiver) may keep it';
+    }
+    for (final DartType t in <DartType>[type.returnType, ?receiver]) {
+      if (_canHoldRaw(t, <Element>{})) {
+        return 'is handed to $fn, whose body is not visible, and $t can hold '
+            'it';
+      }
+    }
+    return null;
+  }
+
+  /// 函数值表达式去掉括号 / `as` / 显式类型实参（`f<int>`）。
+  static Expression _unwrapFunction(Expression value) {
+    Expression e = value;
+    while (true) {
+      switch (e) {
+        case ParenthesizedExpression(:final Expression expression) ||
+            AsExpression(:final Expression expression) ||
+            FunctionReference(function: final Expression expression):
+          e = expression;
+        default:
+          return e;
+      }
+    }
+  }
+
+  /// 拆下来的函数值 [e] 解析到的元素（标识符、成员、构造）。
+  static Element? _tornOff(Expression? e) => switch (e) {
+    Identifier() => e.element,
+    PropertyAccess(:final SimpleIdentifier propertyName) =>
+      propertyName.element,
+    ConstructorReference(:final ConstructorName constructorName) =>
+      constructorName.element,
+    FunctionReference(:final Expression function) => _tornOff(function),
+    _ => null,
+  };
+
+  /// 落进形参 [parameter] 的值：字段形参（`this.x`）存进字段（原始 JSON 落进不含顶层
+  /// 类型的字段是隐式定型，消费）；`super.x` 形参转给父类构造对应的形参；其余追它在
+  /// 所属可执行作用域里的全部读取。
   String? _intoParameter(FormalParameterElement parameter, _Flow f) {
     FormalParameterElement p = parameter.baseElement;
     final Set<Element> seen = <Element>{};
     while (seen.add(p)) {
       if (p is FieldFormalParameterElement) {
+        if (f.raw && !_carriesRaw(p.type)) return null;
         return 'is stored in the field ${p.field?.name ?? p.name}';
       }
       if (p is SuperFormalParameterElement) {
@@ -866,7 +1366,9 @@ final class _LazyFlow {
       final Element? owner = p.enclosingElement?.baseElement;
       final AstNode? scope = owner == null ? null : _declarations[owner];
       if (scope == null) {
-        return 'is passed to ${owner?.name}, whose body is not visible';
+        return owner is ExecutableElement
+            ? _invisible(owner, p, null, null, f)
+            : 'is passed to ${owner?.name}, whose body is not visible';
       }
       return _readsOf(p, scope, f);
     }
@@ -877,13 +1379,14 @@ final class _LazyFlow {
   /// **声明签名**判它被不被留住，不看这次调用的类型实参。
   ///
   /// 声明处形参的类型（在泛型声明上）若就是被调成员的某个类型形参（`add(E)`、
-  /// `MapEntry(K, V)`；`dynamic` 同等看待——`List.from(Iterable)` 这类按 `E` 收），
-  /// 实参本身被留住；若只在里层引用类型形参（`addAll(Iterable<E>)`、
-  /// `List.of(Iterable<E>)`、`Map.addAll(Map<K, V>)`），被留住的是实参里装的东西——
-  /// 实参装着惰性值时才算留住，实参就是惰性值时它被当场遍历拷贝（消费）。不引用类型
-  /// 形参（`contains(Object?)`、`remove(Object?)`）不留住。留在哪：返回类型引用该类型
-  /// 形参（构造函数即所属类）就随结果继续追；是接收者类的类型形参、且是实例成员，就随
-  /// 接收者（局部变量）继续追。保守处：`indexOf(E)` 这类按签名也算留住。
+  /// `MapEntry(K, V)`），或是顶层的 `dynamic`，实参本身被留住；若只在里层引用类型
+  /// 形参（`addAll(Iterable<E>)`、`List.of(Iterable<E>)`、`Map.addAll(Map<K, V>)`；
+  /// `List.from(Iterable<dynamic>)` 的 `dynamic` 也在里层），被留住的是实参里装的
+  /// 东西——实参装着惰性值（或是原始 JSON）时才算留住，实参就是惰性值时它被当场
+  /// 遍历拷贝（消费）。不引用类型形参（`contains(Object?)`、`remove(Object?)`）不留住。
+  /// 留在哪：返回类型引用该类型形参（构造函数即所属类）就随结果继续追；是接收者类的
+  /// 类型形参、且是实例成员，就随接收者继续追。保守处：`indexOf(E)` 这类按签名也算
+  /// 留住。
   String? _coreArgument(
     Expression invocation,
     ExecutableElement base,
@@ -925,7 +1428,7 @@ final class _LazyFlow {
       if (cascade is CascadeExpression && identical(cascade.target, receiver)) {
         return _follow(receiver, _carried(f));
       }
-      return _assignedTo(receiver, _carried(f));
+      return _assignedTo(receiver, _carried(f), declared: receiver.staticType);
     }
     return null;
   }
@@ -973,9 +1476,10 @@ final class _LazyFlow {
     return false;
   }
 
-  /// 惰性值落进 [target]：局部变量 / 形参（或它的下标）就追它的全部读取；否则流出。
-  /// 返回 null 表示 [target] 是局部的且读取都当场消费。
-  String? _assignedTo(Expression target, _Flow f) {
+  /// 落进 [target]：局部变量 / 形参（或它的下标）就追它的全部读取；否则流出——原始
+  /// JSON 落进声明类型 [declared] 不含顶层类型的位置是隐式定型（消费）。返回 null 表示
+  /// 当场消费（含 [target] 是局部的且读取都当场消费）。
+  String? _assignedTo(Expression target, _Flow f, {DartType? declared}) {
     Expression t = target;
     _Flow flow = f;
     while (true) {
@@ -998,6 +1502,7 @@ final class _LazyFlow {
         if (scope != null) return _readsOf(variable, scope, flow);
       }
     }
+    if (f.raw && declared != null && !_carriesRaw(declared)) return null;
     return 'is stored in $target';
   }
 
@@ -1034,12 +1539,26 @@ final class _LazyFlow {
     return null;
   }
 
-  /// 惰性值被 `return` / 表达式体返回。
+  /// [body] 所属函数的返回类型。
+  static DartType? _returnTypeOf(FunctionBody body) {
+    final AstNode? owner = body.parent;
+    return switch (owner) {
+      FunctionExpression() => owner.declaredFragment?.element.returnType,
+      MethodDeclaration() => owner.declaredFragment?.element.returnType,
+      ConstructorDeclaration() => owner.declaredFragment?.element.returnType,
+      _ => null,
+    };
+  }
+
+  /// 被 `return` / 表达式体返回。原始 JSON 返回到不含顶层类型的返回类型是隐式定型
+  /// （消费）；嵌套闭包交给 `dart:core` 调用时，它返回的原始 JSON 随那次调用的结果接着
+  /// 追（按类型重算）。
   String? _returned(AstNode at, _Flow f) {
     final FunctionBody? body = at is FunctionBody
         ? at
         : at.thisOrAncestorOfType<FunctionBody>();
     if (body == null) return 'is returned';
+    if (f.raw && !_carriesRaw(_returnTypeOf(body))) return null;
     final AstNode? owner = body.parent;
     if (identical(body, _root) || identical(owner, _root)) {
       return 'is returned from the parse callback';
@@ -1055,8 +1574,28 @@ final class _LazyFlow {
       _ => null,
     };
     if (declared != null && identical(_declarations[declared], body)) {
-      _returnsLazy.putIfAbsent(declared, () => f);
+      _returnsLazy.putIfAbsent((declared, f.raw), () => f);
       return null;
+    }
+    if (f.raw && owner is FunctionExpression) {
+      final AstNode? argument = owner.parent is NamedArgument
+          ? owner.parent
+          : owner;
+      final AstNode? list = argument?.parent;
+      final AstNode? invocation = list?.parent;
+      final Element? callee = switch (invocation) {
+        MethodInvocation(:final SimpleIdentifier methodName) =>
+          methodName.element,
+        InstanceCreationExpression(:final ConstructorName constructorName) =>
+          constructorName.element,
+        _ => null,
+      };
+      if (list is ArgumentList &&
+          invocation is Expression &&
+          callee != null &&
+          callee.library?.isDartCore == true) {
+        return _follow(invocation, f);
+      }
     }
     return 'is returned from a nested closure';
   }
@@ -1093,6 +1632,61 @@ final class _LazyFlow {
       t is VoidType ||
       t.isDartCoreObject;
 
+  /// [t] 在结构上（穿过记录字段、全部类型实参、函数返回类型）含顶层类型
+  /// （`Object` / `dynamic`；类型形参按上界）——这样的值可能就是 / 装着原始 JSON。
+  /// 类型未知（null）按含算。`Null` / `void` / `Never` 不算。
+  static bool _carriesRaw(DartType? t) {
+    if (t == null || t is DynamicType || t is InvalidType) return true;
+    if (t.isDartCoreObject) return true;
+    return switch (t) {
+      TypeParameterType(:final DartType bound) => _carriesRaw(bound),
+      RecordType() =>
+        t.positionalFields.any(
+              (RecordTypePositionalField f) => _carriesRaw(f.type),
+            ) ||
+            t.namedFields.any((RecordTypeNamedField f) => _carriesRaw(f.type)),
+      FunctionType() => _carriesRaw(t.returnType),
+      InterfaceType() => t.typeArguments.any(_carriesRaw),
+      _ => false,
+    };
+  }
+
+  /// [t] 的值能不能装下原始 JSON：结构上含顶层类型（[_carriesRaw]），或是函数（可能
+  /// 捕获），或是 SDK 以外的名义类、它（连同超类型）的实例字段——包括抽象 getter——
+  /// 按类型实参代换后能装下（传递地查，[seen] 防环）。原始 JSON 只能存进声明类型装得下
+  /// 它的位置，而装得下 `Map<String, dynamic>` / `List<dynamic>` 的类型都含顶层类型。
+  static bool _canHoldRaw(DartType t, Set<Element> seen) {
+    if (_carriesRaw(t)) return true;
+    switch (t) {
+      case FunctionType():
+        return true;
+      case RecordType():
+        return t.positionalFields.any(
+              (RecordTypePositionalField f) => _canHoldRaw(f.type, seen),
+            ) ||
+            t.namedFields.any(
+              (RecordTypeNamedField f) => _canHoldRaw(f.type, seen),
+            );
+      case InterfaceType():
+        if (t.typeArguments.any((DartType a) => _canHoldRaw(a, seen))) {
+          return true;
+        }
+        if (t.element.library.isInSdk || !seen.add(t.element.baseElement)) {
+          return false;
+        }
+        for (final InterfaceType s in <InterfaceType>[t, ...t.allSupertypes]) {
+          if (s.element.library.isInSdk) continue;
+          for (final GetterElement g in s.getters) {
+            if (g.isStatic || !(g.isOriginVariable || g.isAbstract)) continue;
+            if (_canHoldRaw(g.returnType, seen)) return true;
+          }
+        }
+        return false;
+      default:
+        return false;
+    }
+  }
+
   static InterfaceType? _supertype(
     InterfaceType t,
     bool Function(InterfaceType) test,
@@ -1108,7 +1702,8 @@ final class _LazyFlow {
   static String? _lazyType(DartType t) => _Collector._rawOrLazy(t, raw: false);
 }
 
-/// 区域里的惰性值（只取「值」位置的表达式：不取被调用的方法名、成员名、声明本身）。
+/// 区域里的惰性值与本库函数返回的原始 JSON（只取「值」位置的表达式：不取被调用的
+/// 方法名、成员名、声明本身）。
 class _Producers extends GeneralizingAstVisitor<void> {
   _Producers(this.flow);
 
@@ -1131,8 +1726,9 @@ class _Producers extends GeneralizingAstVisitor<void> {
   @override
   void visitNode(AstNode node) {
     if (node is Expression && _isValue(node)) {
-      final (String, _Flow)? produced = flow.producedBy(node);
-      if (produced != null) found.add((node, produced.$1, produced.$2));
+      for (final (String what, _Flow f) in flow.producedBy(node)) {
+        found.add((node, what, f));
+      }
     }
     // 交给取值入口的实参（它自己的解析回调）在那次调用处另判，这里不进去。
     if (node is MethodInvocation && flow.isFunnelCall(node)) {
@@ -1176,8 +1772,9 @@ class _Producers extends GeneralizingAstVisitor<void> {
 }
 
 /// 可执行作用域里引用到的本库可执行声明（调用、拆下来、构造、`super(...)` /
-/// `this(...)`、重定向 factory 的目标、隐式调用的父类构造）的作用域。交给取值入口的
-/// 实参（它自己的解析回调）不算这个回调可达——那次调用处另判。
+/// `this(...)`、重定向 factory 的目标、隐式调用的父类构造；可覆写的实例成员连同本库
+/// 里的覆写）的作用域。交给取值入口的实参（它自己的解析回调）不算这个回调可达——那次
+/// 调用处另判。
 class _References extends RecursiveAstVisitor<void> {
   _References(this.declarations, this.flow);
 
@@ -1186,10 +1783,13 @@ class _References extends RecursiveAstVisitor<void> {
   final List<AstNode> scopes = <AstNode>[];
 
   void _add(Element? element) {
-    final AstNode? scope = element == null
-        ? null
-        : declarations[element.baseElement];
-    if (scope != null) scopes.add(scope);
+    final Element? base = element?.baseElement;
+    if (base is! ExecutableElement) return;
+    for (final ExecutableElement t
+        in _dispatchTargets(declarations, base) ??
+            const <ExecutableElement>[]) {
+      scopes.add(declarations[t]!);
+    }
   }
 
   @override
@@ -1242,6 +1842,116 @@ class _References extends RecursiveAstVisitor<void> {
   void visitConstructorDeclaration(ConstructorDeclaration node) {
     _add(node.declaredFragment?.element.superConstructor);
     super.visitConstructorDeclaration(node);
+  }
+}
+
+/// 派生取值入口（见 [RemoteJsonParseRule]）：本库可执行声明的函数形参，被直接交给
+/// 取值入口当回调，或在交给取值入口的闭包里被调用。
+class _Forwarding extends RecursiveAstVisitor<void> {
+  _Forwarding(this.declarations, this.isFunnel);
+
+  final Map<Element, AstNode> declarations;
+  final bool Function(ExecutableElement) isFunnel;
+  final Map<ExecutableElement, Set<Element>> found =
+      <ExecutableElement, Set<Element>>{};
+
+  void _note(Element? element) {
+    final Element? p = element?.baseElement;
+    if (p is! FormalParameterElement || p.type is! FunctionType) return;
+    final Element? owner = p.enclosingElement?.baseElement;
+    if (owner is ExecutableElement && declarations.containsKey(owner)) {
+      found.putIfAbsent(owner, () => <Element>{}).add(p);
+    }
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final Element? callee = node.methodName.element;
+    if (callee is ExecutableElement && isFunnel(callee)) {
+      for (final Argument a in node.argumentList.arguments) {
+        final Expression e = _LazyFlow._unwrapFunction(a.argumentExpression);
+        if (e is FunctionExpression) {
+          final _Invoked invoked = _Invoked();
+          e.body.accept(invoked);
+          invoked.found.forEach(_note);
+        } else if (e.staticType is FunctionType) {
+          _note(_LazyFlow._tornOff(e));
+        }
+      }
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// 被直接调用的函数值（`f(x)`）解析到的元素。
+class _Invoked extends RecursiveAstVisitor<void> {
+  final List<Element?> found = <Element?>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.target == null) found.add(node.methodName.element);
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
+    found.add(_LazyFlow._tornOff(node.function));
+    super.visitFunctionExpressionInvocation(node);
+  }
+}
+
+/// 模式里绑定的变量（声明的、赋值给已有变量的）。
+class _PatternVariables extends RecursiveAstVisitor<void> {
+  final List<(AstNode, Element?)> found = <(AstNode, Element?)>[];
+
+  @override
+  void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
+    found.add((node, node.declaredFragment?.element));
+    super.visitDeclaredVariablePattern(node);
+  }
+
+  @override
+  void visitAssignedVariablePattern(AssignedVariablePattern node) {
+    found.add((node, node.element));
+    super.visitAssignedVariablePattern(node);
+  }
+}
+
+/// 扩展成员体里 `this` 的使用：显式 `this`，与隐式 `this` 调用同一扩展的实例成员。
+class _ThisUses extends RecursiveAstVisitor<void> {
+  _ThisUses(this.extension);
+
+  final Element? extension;
+  final List<ThisExpression> explicit = <ThisExpression>[];
+  final Set<ExecutableElement> implicit = <ExecutableElement>{};
+
+  @override
+  void visitThisExpression(ThisExpression node) {
+    explicit.add(node);
+    super.visitThisExpression(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final Element? e = node.element?.baseElement;
+    if (e is ExecutableElement &&
+        !e.isStatic &&
+        e.enclosingElement == extension &&
+        _implicitThis(node)) {
+      implicit.add(e);
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  static bool _implicitThis(SimpleIdentifier node) {
+    final AstNode? p = node.parent;
+    return switch (p) {
+      MethodInvocation() => !identical(p.methodName, node) || p.target == null,
+      PropertyAccess() => !identical(p.propertyName, node),
+      PrefixedIdentifier() => !identical(p.identifier, node),
+      CommentReference() => false,
+      _ => true,
+    };
   }
 }
 
