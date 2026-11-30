@@ -137,15 +137,10 @@ void main() {
       );
     });
 
-    test('treeBytes / fileBytesOrZero：不存在为 0，递归数普通文件', () {
+    test('fileBytesOrZero：不存在为 0', () {
       final Directory tmp = Directory.systemTemp.createTempSync('fushi_space_');
       addTearDown(() => tmp.deleteSync(recursive: true));
-      File(p.join(tmp.path, 'a', 'b.bin'))
-        ..parent.createSync(recursive: true)
-        ..writeAsBytesSync(List<int>.filled(300, 1));
       File(p.join(tmp.path, 'c.bin')).writeAsBytesSync(List<int>.filled(7, 1));
-      expect(treeBytes(tmp.path), 307);
-      expect(treeBytes(p.join(tmp.path, 'missing')), 0);
       expect(fileBytesOrZero(p.join(tmp.path, 'c.bin')), 7);
       expect(fileBytesOrZero(p.join(tmp.path, 'missing')), 0);
     });

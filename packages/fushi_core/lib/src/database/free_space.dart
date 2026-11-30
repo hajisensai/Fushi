@@ -159,27 +159,3 @@ int fileBytesOrZero(String path) {
     return 0;
   }
 }
-
-/// 目录树里普通文件的大小之和（不跟链接）；不存在为 0，遍历途中消失 / 读不了的部分不计。
-int treeBytes(String directory) {
-  int total = 0;
-  final Directory dir = Directory(directory);
-  if (!dir.existsSync()) return 0;
-  try {
-    for (final FileSystemEntity e in dir.listSync(
-      recursive: true,
-      followLinks: false,
-    )) {
-      if (e is File) {
-        try {
-          total += e.lengthSync();
-        } on FileSystemException {
-          // 正在被删 / 改名：不计。
-        }
-      }
-    }
-  } on FileSystemException {
-    // 列到一半目录没了：照已数到的算。
-  }
-  return total;
-}

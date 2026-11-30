@@ -634,7 +634,8 @@ class AutoBackupController {
     final int fileBytes = await BackupService.sourceBytesOf(sources);
     ensureFreeSpace(<SpaceNeed>[
       SpaceNeed(store.root, databases + fileBytes),
-      SpaceNeed(Directory.systemTemp.path, databases),
+      // 导出时主库的干净副本写在本进程的会话目录里（BackupService 经 createScratchTemp）。
+      SpaceNeed(scratchSessionDirectory().path, databases),
     ], probe: _freeBytes);
   }
 

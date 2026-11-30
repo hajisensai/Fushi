@@ -15,6 +15,7 @@ import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart'
     show DeviceBackupInbox, ReceivedDeviceBackup, ReceivedDeviceBackupGroup;
+import 'package:fushi_engine/storage/storage_tree_walk.dart' show treeBytesSync;
 import 'package:fushi_engine/sync/sync_root_folder.dart'
     show kSyncRootFolderName;
 import 'package:path/path.dart' as p;
@@ -44,6 +45,7 @@ List<ReceivedDeviceBackupGroup> listReceivedDeviceBackupsSync(
 ) => <ReceivedDeviceBackupGroup>[
   for (final ReceivedDeviceBackupGroup g in DeviceBackupInbox(
     syncRootDirectory,
+    treeBytes: treeBytesSync,
   ).list())
     if (g.deviceKey != ownDeviceKey) g,
 ];
@@ -53,7 +55,7 @@ class ReceivedDeviceBackups {
   ReceivedDeviceBackups({
     required this.syncRootDirectory,
     required this.ownDeviceKey,
-  }) : inbox = DeviceBackupInbox(syncRootDirectory);
+  }) : inbox = DeviceBackupInbox(syncRootDirectory, treeBytes: treeBytesSync);
 
   /// app 的收件箱：`<databaseDirectory>/sync-data/fushi-data/__backups__`。
   factory ReceivedDeviceBackups.forApp({
