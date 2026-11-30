@@ -21,11 +21,11 @@ import 'package:fushi_engine/tts/tts_pronunciation.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/system_tts_provider.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 class TtsServices {
   TtsServices._(this.prefs)
@@ -130,12 +130,15 @@ class TtsServices {
 
   TtsAudioCache? _cache;
 
+  /// 这次运行里已经打开过的缓存；还没人用过朗读时为 null（不为了查询去建它）。
+  TtsAudioCache? get openedCache => _cache;
+
   Future<TtsAudioCache> cache() async {
     final TtsAudioCache? existing = _cache;
     if (existing != null) return existing;
     final Directory support = await enginePaths.supportRootDirectory();
     return _cache ??= TtsAudioCache(
-      root: Directory(p.join(support.path, 'tts_cache')),
+      root: Directory(AppStorageArea.ttsCache.pathUnder(support.path)),
     );
   }
 

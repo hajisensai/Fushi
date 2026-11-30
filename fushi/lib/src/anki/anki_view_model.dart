@@ -831,15 +831,14 @@ BaseAnkiRepository _withSrsMining(
       ? ref.watch(srsMiningToReviewProvider)
       : ref.watch(hostSrsMiningToReviewProvider);
   if (!toReview) return repo;
-  // 制卡写进复习后递增刷新信号：牌组列表与首页复习条的计数随之重读。
-  final StateController<int> revision = ref.read(srsRevisionProvider.notifier);
   final AppModel appModel = ref.read(appProvider);
   return SrsMiningAnkiRepository(
     inner: repo,
     miner: () => _readSrsMiner(ref, followWorkSession: followWorkSession),
-    onCardsAdded: () => revision.state++,
     backgroundMining: background ? () => appModel.srsMiningBackground : null,
     onBackgroundOutcome: background ? showSrsBackgroundMineOutcome : null,
+    // 只读打开复习库的辅助进程（Android `:popup` 查词窗 / 第二块屏面板）里，写入转交主进程执行（BUG-5542）。
+    writer: appModel.srsNoteWriter,
     // 「打开笔记」= 复习的笔记编辑页（复习模块开着时 SrsAppHost 已装上）。作品会话期间
     // 卡在作品配置的复习副本里，编辑页套那份副本打开。
     openNote: (String noteId) =>

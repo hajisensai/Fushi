@@ -119,6 +119,15 @@ main .card .empty-state{background:none;padding:16px 8px}
 .bytes-ctl{display:flex;gap:8px;min-width:0}
 .bytes-ctl > input{flex:1 1 auto;min-width:0}
 .bytes-ctl > .fgs,.bytes-ctl > select{flex:0 0 104px}
+/* 路径框 +「浏览…」按钮；目录选择对话框 */
+.path-ctl{display:flex;gap:8px;align-items:center;min-width:0}
+.path-ctl > input{flex:1 1 auto;min-width:0}
+.path-ctl > .icon-button{flex:none}
+.fs-dialog{width:min(600px,calc(100vw - 32px));max-width:none}
+.fs-dialog > h2{margin:0 0 12px}
+.fs-list{max-height:min(52vh,440px);overflow-y:auto;margin-top:12px}
+.fs-list .setting-copy strong{overflow-wrap:anywhere}
+.fs-dialog .note{margin:8px 4px 0}
 .kind-hint{color:var(--md-sys-color-on-surface-variant);font-weight:400}
 /* 「需要处理」 */
 .attn .setting-row{cursor:pointer}
@@ -219,7 +228,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="setting-list is-surface" id="libs"><div class="skeleton"></div><div class="skeleton"></div></div>
 <div class="card"><h2 class="kit-title-medium">添加</h2>
 <div class="form-grid">
-<label class="field is-wide">路径<input type="text" id="lib-path" placeholder="/srv/media/anime"></label>
+<label class="field is-wide">路径<div class="path-ctl"><input type="text" id="lib-path" placeholder="/srv/media/anime" spellcheck="false"><button class="icon-button" type="button" data-browse="lib-path" title="浏览…" aria-label="浏览…"><span class="msr-slot" data-fushi-icon="folder_open"></span></button></div></label>
 <div class="field is-wide">类型<div class="segmented" id="lib-kind" role="radiogroup">
 <label><input type="radio" name="lib-kind" value="video" checked><span><span class="msr-slot" data-fushi-icon="movie"></span>视频</span></label>
 <label><input type="radio" name="lib-kind" value="book"><span><span class="msr-slot" data-fushi-icon="book"></span>书</span></label>
@@ -247,7 +256,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="card"><div class="kv-grid" id="dict-engine"></div></div>
 <p class="note">已配对设备查词时只把要查的文字发过来，去屈折（「食べた」→「食べる」）在本机用本机的变形表做，所以变形表装在服务端即可，各设备无需自带。</p>
 <div class="card"><h2 class="kit-title-medium">导入词典</h2>
-<div class="form-grid"><div class="field is-wide">词典包<label class="dropzone"><input type="file" id="dict-file" accept=".zip,.fushidict,.mdx,.dsl"><span class="msr-slot" data-fushi-icon="upload_file"></span><span class="dropzone-label">拖放文件到这里，或点击选择</span><span class="dropzone-files" id="dict-file-name"></span></label></div></div>
+<div class="form-grid"><div class="field is-wide">词典包<label class="dropzone"><input type="file" id="dict-file" accept=".zip,.fushidict,.mdx,.dsl" multiple><span class="msr-slot" data-fushi-icon="upload_file"></span><span class="dropzone-label">拖放文件到这里，或点击选择</span><span class="dropzone-files" id="dict-file-name"></span></label></div></div>
 <div class="action-row"><button class="primary-button" id="btn-dict-up"><span class="msr-slot" data-fushi-icon="upload"></span>导入</button><span class="field-hint">支持 Fushi app 导出的 .fushidict 词典包，以及 Yomitan（.zip）、MDX、DSL 词典。同名词典视为更新，保留排序与设置。导入完立即生效，计入上传配额；也可以在 Fushi 的「词典 · 传输」推送过来。</span></div>
 <p class="kit-supporting" id="dict-up-state"></p>
 </div>
@@ -401,6 +410,11 @@ main{grid-column:1;padding:4px 16px 48px}
 </div>
 <dialog class="kit-dialog" id="dlg"><div class="kit-dialog-icon"><span class="msr-slot" data-fushi-icon="help" data-fushi-icon-size="24"></span></div><p class="kit-dialog-body" id="dlg-msg"></p>
 <div class="kit-dialog-actions"><button class="plain-button" id="dlg-no" type="button">取消</button><button class="primary-button" id="dlg-ok" type="button">确定</button></div></dialog>
+<dialog class="kit-dialog fs-dialog" id="fs-dlg" aria-labelledby="fs-title"><h2 class="kit-title-medium" id="fs-title">选择文件夹</h2>
+<div class="path-ctl"><button class="icon-button" type="button" id="fs-up" title="上一级" aria-label="上一级"><span class="msr-slot" data-fushi-icon="arrow_upward"></span></button><input type="text" id="fs-path" aria-label="路径" placeholder="输入路径后按回车" spellcheck="false"></div>
+<p class="note" id="fs-note" hidden></p>
+<div class="setting-list fs-list" id="fs-list" role="listbox" aria-labelledby="fs-title"></div>
+<div class="kit-dialog-actions"><button class="plain-button" id="fs-no" type="button">取消</button><button class="primary-button" id="fs-ok" type="button">选择</button></div></dialog>
 <div class="toast is-floating" id="toast" role="status" aria-live="polite"></div>
 __FUSHI_KIT_BODY__
 <script>
@@ -414,7 +428,7 @@ function translateStatic(root){
   if (LANG !== 'en') return;
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = w.nextNode(); n; n = w.nextNode()){ const k = n.data.trim(); if (k && EN[k]) n.data = n.data.replace(k, EN[k]); }
-  root.querySelectorAll('[placeholder],[title]').forEach(el=>{ for (const a of ['placeholder','title']){ const v = el.getAttribute(a); if (v && EN[v]) el.setAttribute(a, EN[v]); } });
+  root.querySelectorAll('[placeholder],[title],[aria-label]').forEach(el=>{ for (const a of ['placeholder','title','aria-label']){ const v = el.getAttribute(a); if (v && EN[v]) el.setAttribute(a, EN[v]); } });
 }
 translateStatic(document.body);
 const $ = (s) => document.querySelector(s);
@@ -441,6 +455,62 @@ function ask(msg, danger){
     d.showModal(); $('#dlg-no').focus();
   });
 }
+// 路径框「浏览…」：服务端目录选择器（GET fs/browse，只列名字）。目录点进去；文件模式下单击选中、
+// 双击 / Enter 确认。路径框照样能手打 / 粘贴；对话框顶上的路径框回车直接跳转。
+const browseBtn = (target, files) => `<button class="icon-button" type="button" data-browse="${esc(target)}"${files?' data-browse-files="1"':''} title="${esc(T('浏览…'))}" aria-label="${esc(T('浏览…'))}">${icon('folder_open')}</button>`;
+const pathCtl = (id, v, files) => `<div class="path-ctl"><input type="text" id="${id}" value="${esc(v??'')}" spellcheck="false">${browseBtn(id, files)}</div>`;
+function pickPath(initial, files){
+  const d=$('#fs-dlg'), list=$('#fs-list'), note=$('#fs-note'), inp=$('#fs-path'), ok=$('#fs-ok'), up=$('#fs-up');
+  $('#fs-title').textContent = files ? T('选择文件') : T('选择文件夹');
+  let cur=null, chosen=null, seq=0;
+  const sync = () => { ok.disabled = files ? !chosen : !(cur && cur.path); };
+  const mark = () => list.querySelectorAll('[data-fs]').forEach(el=>{ const on = !!chosen && cur.entries[+el.dataset.fs]===chosen; el.classList.toggle('is-selected', on); el.setAttribute('aria-selected', on?'true':'false'); });
+  const showNote = (text, err) => { note.textContent=text; note.hidden=!text; note.classList.toggle('err-text', !!err); };
+  // seq：连点目录时只认最后一次请求的回包。
+  const open = async (path) => {
+    const my = ++seq;
+    let r;
+    try { r = await api('fs/browse?path='+encodeURIComponent(path||'')+(files?'&files=1':'')); }
+    catch(e){ if(my===seq) showNote(T('打不开：{0}', e.message), true); return; }
+    if (my!==seq) return;
+    const hadFocus = list.contains(document.activeElement);
+    cur = r; chosen = r.selected ? (r.entries.find(x=>!x.dir && x.name===r.selected) || null) : null;
+    inp.value = r.path; up.disabled = r.parent==null;
+    const msgs = [];
+    if (r.fellBack) msgs.push(T('路径不存在，已打开最近的上级目录'));
+    if (r.truncated) msgs.push(T('只显示前 {0} 项', r.entries.length));
+    showNote(msgs.join(' · '), false);
+    list.innerHTML = r.entries.map((x,i)=>`<div class="setting-row is-clickable" data-fs="${i}" tabindex="0" role="option" aria-selected="false"><div class="list-lead">${icon(r.path===''?'dns':(x.dir?'folder':'receipt_long'))}</div><div class="setting-copy"><strong>${esc(x.name)}</strong></div>${x.dir?icon('chevron','chev'):''}</div>`).join('') || empty(files?T('这里是空的'):T('这里没有子文件夹'), 'folder');
+    mark(); list.scrollTop = 0;
+    const sel = list.querySelector('.is-selected'); if (sel) sel.scrollIntoView({block:'nearest'});
+    if (hadFocus){ const first = sel || list.querySelector('[data-fs]'); (first || inp).focus(); }
+    sync();
+  };
+  const entryOf = (e) => { const el = e.target.closest('[data-fs]'); return el && cur ? cur.entries[+el.dataset.fs] : null; };
+  const activate = (x, confirm) => { if (x.dir){ open(x.path); return; } chosen = x; mark(); sync(); if (confirm) ok.click(); };
+  list.onclick = (e) => { const x = entryOf(e); if (x) activate(x, false); };
+  list.ondblclick = (e) => { const x = entryOf(e); if (x && !x.dir) activate(x, true); };
+  list.onkeydown = (e) => { const x = entryOf(e); if (x && (e.key==='Enter' || e.key===' ')){ e.preventDefault(); activate(x, e.key==='Enter'); } else if (e.key==='Backspace' && cur && cur.parent!=null){ e.preventDefault(); open(cur.parent); } };
+  inp.onkeydown = (e) => { if (e.key==='Enter'){ e.preventDefault(); open(inp.value.trim()); } };
+  up.onclick = () => { if (cur && cur.parent!=null) open(cur.parent); };
+  list.innerHTML = '<div class="skeleton"></div>'; showNote('', false); ok.disabled = true; up.disabled = true; inp.value = initial || '';
+  return new Promise((resolve)=>{
+    const done = (v) => { seq++; d.onclose=null; ok.onclick=null; $('#fs-no').onclick=null; if (d.open) d.close(); resolve(v); };
+    ok.onclick = () => { if (!ok.disabled) done(files ? chosen.path : cur.path); };
+    $('#fs-no').onclick = () => done(null); d.onclose = () => done(null);
+    d.showModal(); inp.focus(); open(initial);
+  });
+}
+// 所有带 data-browse 的按钮（静态的库路径框、设置页动态渲染的文件框）共用一个委托：选完写回目标框并
+// 发 input / change，设置页的「未保存」计数照常更新。
+document.addEventListener('click', guard(async (e)=>{
+  const b = e.target.closest('[data-browse]'); if (!b) return;
+  e.preventDefault();
+  const el = $('#'+b.dataset.browse); if (!el) return;
+  const v = await pickPath(el.value.trim(), b.dataset.browseFiles==='1');
+  if (v==null) return;
+  el.value = v; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); el.focus();
+}));
 const REASON_TEXT = {not_running:T('互联服务没在运行'), no_reachable_address:T('没有能放进链接的地址：配对链接只收 HTTPS 地址或 P2P 隧道。请开启 TLS、在「设置 › 远程访问」填写 HTTPS 公网地址，或开启 P2P 隧道'), disabled:T('订阅已停用，请先启用'), unrecognized:T('无法识别这个站点：可以粘贴它的解析规则后再添加'), timedOut:T('站点响应超时'), ruleRequestFailed:T('按解析规则打不开站点的搜索页：请检查地址，或登录 Cookie 是否已过期'), ruleMatchedNothing:T('按解析规则在搜索页上没解析出任何结果：请检查规则里的选择器，或站点是否需要登录 Cookie'), invalidUrl:T('地址无效'), insecureHttp:T('这是明文 HTTP 地址：请改用 HTTPS，或勾选「允许明文 HTTP」')};
 async function api(path, opts){
   const r = await fetch('/api/admin/'+path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
@@ -503,10 +573,11 @@ function syncRail(){
 }
 $('#btn-rail').onclick = ()=>{ const expanded=$('#rail').classList.contains('is-expanded'); try{ localStorage.setItem(RAIL_KEY, expanded?'compact':'expanded'); }catch(e){} syncRail(); };
 narrow.addEventListener('change', syncRail); wide.addEventListener('change', syncRail);
-// 拖放区：显示选中的文件名。
+// 拖放区：显示选中的文件名（多个时前面带个数）。input 透明铺满整个拖放区，拖进来的文件由浏览器
+// 直接落到 input 上；带 multiple 的 input 一次可收多个。
 for (const [inp, out] of [['#up-files','#up-files-names'],['#dict-file','#dict-file-name']]){
   const el=$(inp), zone=el.closest('.dropzone');
-  el.addEventListener('change', ()=>{ $(out).textContent = Array.from(el.files).map(f=>f.name).join(T('、')); });
+  el.addEventListener('change', ()=>{ const names=Array.from(el.files).map(f=>f.name); $(out).textContent = names.length>1 ? T('{0} 个文件：{1}', names.length, names.join(T('、'))) : names.join(''); });
   zone.addEventListener('dragover', ()=>zone.classList.add('is-over')); zone.addEventListener('dragleave', ()=>zone.classList.remove('is-over')); zone.addEventListener('drop', ()=>zone.classList.remove('is-over'));
 }
 
@@ -545,7 +616,7 @@ function scrapeSummary(sc){
   return (sc.enabled ? T('空闲') : T('自动补刮已关闭')) + last + tail;
 }
 // 运行状态里要人处理的项提到顶上，点一下去能修它的那一页。
-const P2P_BAD = new Set(['unavailable','start_failed','loopback_bind']);
+const P2P_BAD = new Set(['start_failed','loopback_bind']);
 function renderAttention(s){
   const items = [];
   if (s.ocr && !s.ocr.ready) items.push(['models', T('漫画 OCR 模型缺失'), T('在「模型」页下载后才能识别漫画文字。')]);
@@ -589,10 +660,20 @@ $('#btn-scan').onclick = guard(async()=>{ await post('scan'); toast(T('已开始
 // ── 配对 ──
 function setPairBadge(pending){ $('#pair-badge').hidden = !pending; }
 // BUG-4391：管理员签发一次性配对链接（票据配对不走 PIN 预算）。再签一张即作废上一张。
+let pairLinkTimer = null;
+function clearPairLink(){
+  clearTimeout(pairLinkTimer);
+  const out = $('#pair-link-out');
+  out.innerHTML = '';
+  out.hidden = true;
+}
 $('#btn-pair-link').onclick = guard(async()=>{
+  clearPairLink();
   const r = await post('pairing/link');
   const out = $('#pair-link-out');
-  out.innerHTML = `<div class="action-row"><input id="pair-link-uri" class="mono" readonly value="${esc(r.uri)}"><button class="text-button" id="btn-pair-link-copy">${esc(T('复制'))}</button></div><p class="kit-supporting">${esc(T('{0} 分钟内有效，只能用一次。在 Fushi 的互联设置里点「粘贴配对链接」使用。', Math.max(1, Math.round(r.expiresInSeconds/60))))}</p>`;
+  // 二维码是服务端按同一条链接渲染的 SVG（白底深色，不随主题）；到期就清掉，不留作废的码。
+  out.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin:8px 0"><div style="width:min(100%,max(240px,40vmin));background:#fff;border-radius:8px;overflow:hidden;line-height:0">${r.qrSvg}</div><p class="kit-supporting" style="margin:0;text-align:center">${esc(T('用手机上的 Fushi 扫码：互联 › 配对 › 扫码'))}</p></div>${r.needsPublicAddress ? `<p class="kit-supporting" role="alert" style="color:var(--md-sys-color-error,#b3261e)">${esc(T('链接里只有容器内部 / 本机地址，手机连不上。请先在「设置 › 远程访问」的公网地址里填写手机能访问到的地址。'))}</p>` : ''}<div class="action-row"><input id="pair-link-uri" class="mono" readonly value="${esc(r.uri)}"><button class="text-button" id="btn-pair-link-copy">${esc(T('复制'))}</button></div><p class="kit-supporting">${esc(T('{0} 分钟内有效，只能用一次。在 Fushi 的互联设置里点「粘贴配对链接」使用。', Math.max(1, Math.round(r.expiresInSeconds/60))))}</p>`;
+  pairLinkTimer = setTimeout(clearPairLink, Math.max(1, r.expiresInSeconds) * 1000);
   out.hidden = false;
   $('#btn-pair-link-copy').onclick = guard(async()=>{
     const input = $('#pair-link-uri');
@@ -1027,7 +1108,6 @@ async function loadSrs(){
   const ac = st.ankiConnect || {};
   const kv = [
     [T('状态'), st.enabled ? T('已开启') : T('未开启（没有勾选配置文件）')],
-    [T('调度器'), st.scheduler ? T('FSRS 可用') : T('没找到 fushi_fsrs（只能浏览 / 加卡）')],
     ['AnkiConnect', ac.listening ? T('监听 {0}:{1}', ac.bind, ac.listeningPort) : (ac.enabled ? T('未监听') + (ac.lastError ? T('：') + ac.lastError : '') : T('关闭'))],
   ];
   $('#srs-status').innerHTML = kvHtml(kv);
@@ -1085,7 +1165,7 @@ async function loadSrs(){
     toast(T('已保存')); srsFormKey=null; loadSrs();
   });
 
-  $('#srs-rwkv').innerHTML = `<div class="form-grid"><label class="field">${esc(T('使用的模型'))}<select id="srs-rwkv-model">${[['small',T('Small（默认，准确度最好）')],['tiny',T('Tiny（每张卡省约 30% 内存，准确度略差）')]].map(([v,l])=>`<option value="${v}" ${(cfg.rwkvModel||'small')===v?'selected':''}>${esc(l)}</option>`).join('')}</select></label></div>`;
+  $('#srs-rwkv').innerHTML = `<div class="form-grid"><label class="field">${esc(T('使用的模型'))}<select id="srs-rwkv-model">${[['tiny',T('Tiny（默认，每张卡省约 30% 内存，准确度只差约 0.6%）')],['small',T('Small（准确度最好）')]].map(([v,l])=>`<option value="${v}" ${(cfg.rwkvModel||'tiny')===v?'selected':''}>${esc(l)}</option>`).join('')}</select></label></div>`;
   $('#srs-rwkv-model').onchange = guard(async()=>{ try { await put('srs', {rwkvModel: $('#srs-rwkv-model').value}); toast(T('已切换 RWKV 模型')); } finally { srsFormKey=null; loadSrs(); } });
 
   const setNote = (isSet) => isSet ? ` <span class="muted">${esc(T('(已设置，留空不改)'))}</span>` : '';
@@ -1115,8 +1195,8 @@ const FIELDS = [
   ['subtitleLanguage',T('字幕语言'),'choice:subtitleLanguage','media'],['metadataLocale',T('刮削资料语言（BCP-47，如 ja / zh-CN）'),'choice:metadataLocale','media'],
   ['scanScrape',T('扫描后自动补刮视频资料'),'bool','media'],['tmdbApiKey',T('TMDB API key（服务端没有内置 key，不填则 TMDB 不可用）'),'secret:tmdbApiKeySet','media'],['scanPrune',T('扫描后清理文件已消失的视频条目'),'bool','media'],['uploadQuotaBytes',T('上传配额'),'bytes','media'],
   ['profileTransfer',T('允许已配对设备推送 / 拉取配置文件（Profile）'),'bool','access'],['remoteUpdate',T('允许已配对设备远程更新本服务端（仅发布包；装完退出码 10，由服务管理器重启）'),'bool','access'],['leaderboardLink',T('允许「我的设备」跟随本机 Fushi 排行榜账户自动登录'),'bool','access'],['lookupChineseScriptVariants',T('中文查词简繁互查（只管不自带开关的浏览器扩展 / 旧客户端；新版 app 用自己的开关）'),'bool','access'],
-  ['ffmpeg',T('ffmpeg 路径（空=PATH）'),'text','tools'],['ffprobe',T('ffprobe 路径（空=PATH）'),'text','tools'],['onnxruntimeLibrary',T('onnxruntime 动态库'),'text','tools'],
-  ['torrent.engine',T('torrent 引擎'),'select:auto,embedded,qbittorrent','downloads'],['torrent.library',T('内置引擎库路径（空=随包/系统）'),'text','downloads'],['torrent.listen',T('libtorrent 监听接口'),'text','downloads'],
+  ['ffmpeg',T('ffmpeg 路径（空=PATH）'),'file','tools'],['ffprobe',T('ffprobe 路径（空=PATH）'),'file','tools'],['onnxruntimeLibrary',T('onnxruntime 动态库'),'file','tools'],
+  ['torrent.engine',T('torrent 引擎'),'select:auto,embedded,qbittorrent','downloads'],['torrent.library',T('内置引擎库路径（空=随包/系统）'),'file','downloads'],['torrent.listen',T('libtorrent 监听接口'),'text','downloads'],
   ['torrent.uploadEnabled',T('允许上传 / 做种（关 = 不给任何 peer 上传，已完成的种子暂停做种）'),'bool','downloads'],['torrent.uploadLimitKbps',T('上传限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.downloadLimitKbps',T('下载限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.limitLocalPeers',T('限速也作用于局域网 peer'),'bool','downloads'],['torrent.maxActiveDownloads',T('同时下载的种子数（-1 = 不限，0 = libtorrent 默认 3）'),'number','downloads'],['torrent.maxActiveSeeds',T('同时做种的种子数（-1 = 不限，0 = libtorrent 默认 5）'),'number','downloads'],['torrent.maxConnections',T('最大连接数（0 = 按内存自动推导）'),'number','downloads'],['torrent.seedRatioLimit',T('分享率上限（0 = 不限；开上传时生效）'),'number','downloads'],['torrent.seedTimeLimitMinutes',T('做种时长上限 分钟（0 = 不限；开上传时生效）'),'number','downloads'],
   ['qbittorrent.url',T('qBittorrent WebUI 地址'),'text','downloads'],['qbittorrent.username',T('qBittorrent 用户名'),'text','downloads'],['qbittorrent.password',T('qBittorrent 密码'),'password','downloads'],
   ['ai.preset',T('AI 提供商（手机「AI 下视频」选本机执行时用；空 = 不用 AI、不发任何 AI 请求）'),'dyn:aiPresets','ai'],['ai.apiKey','AI API key','secret:ai.apiKeySet','ai'],
@@ -1133,7 +1213,7 @@ const splitLabel = (l) => { const m = LABEL_SPLIT.exec(l); return m ? [m[1], m[2
 const BIND_CHOICES = () => [['0.0.0.0',T('所有网络（0.0.0.0）')],['127.0.0.1',T('仅本机（127.0.0.1）')]];
 const CHOICES = {
   bind: BIND_CHOICES,
-  subtitleLanguage: (s) => (s.subtitleLanguageOptions||[]).map(o=>[o.code, `${o.name} (${o.code})`]),
+  subtitleLanguage: (s) => [['', T('自动（跟随每个视频的语言）')], ...(s.subtitleLanguageOptions||[]).map(o=>[o.code, `${o.name} (${o.code})`])],
   metadataLocale: (s) => (s.metadataLocaleOptions||[]).map(o=>[o.code, `${o.name} (${o.code})`]),
 };
 const OTHER = '__other';
@@ -1189,17 +1269,20 @@ async function loadSettings(){
     if(k==='ai.preset'&&s.ai) extra = s.ai.status==='ready' ? tag('ok', T('可用')) : tag('warn', T('未配全：{0}', s.ai.problem||''));
     let ctl;
     let wrapped = false;
+    const locked = !!s.inContainer && (k==='port'||k==='adminPort');
     if(type.startsWith('dyn:')) ctl = `<select id="${id}">${['',...(s[type.slice(4)]||[])].map(o=>`<option value="${esc(o)}" ${o===(v??'')?'selected':''}>${esc(k==='ai.preset'?aiPresetLabel(s,o):o)}</option>`).join('')}</select>`;
     else if(type.startsWith('choice:')){ ctl = choiceCtl(id, CHOICES[type.slice(7)](s), v); wrapped = true; }
     else if(type==='bytes'){ ctl = bytesCtl(id, v); wrapped = true; }
+    else if(type==='file'){ ctl = pathCtl(id, v, true); wrapped = true; }
     else if(type==='aimodel') ctl = `<input type="text" id="${id}" list="ai-model-list" value="${esc(v??'')}" autocomplete="off"><datalist id="ai-model-list"></datalist>`;
     else if(type==='bool') ctl = `<span class="switch"><input type="checkbox" id="${id}" ${v?'checked':''}><span></span></span>`;
     else if(type.startsWith('seg:')) ctl = `<div class="segmented" id="${id}" role="radiogroup">${type.slice(4).split(',').map(o=>`<label><input type="radio" name="${id}" value="${esc(o)}" ${o===v?'checked':''}><span>${esc(LANGUAGE_NAMES[o]||o)}</span></label>`).join('')}</div>`;
     else if(type.startsWith('select:')) ctl = `<select id="${id}">${type.slice(7).split(',').map(o=>`<option value="${esc(o)}" ${o===v?'selected':''}>${esc(k==='language'?LANGUAGE_NAMES[o]:o)}</option>`).join('')}</select>`;
     else if(type==='password'){ extra += setNote(s.qbittorrent.passwordSet); ctl = `<input type="password" id="${id}" value="" autocomplete="off">`; }
     else if(type.startsWith('secret:')){ const sk=type.slice(7); const isSet = sk.includes('.') ? (s[sk.split('.')[0]]||{})[sk.split('.')[1]] : s[sk]; extra += setNote(isSet); ctl = `<input type="password" id="${id}" value="" autocomplete="off">`; }
-    else ctl = `<input type="${type}" id="${id}" value="${esc(v??'')}">`;
-    const [title, sub] = splitLabel(label);
+    else ctl = `<input type="${type}" id="${id}" value="${esc(v??'')}"${locked?' readonly':''}>`;
+    let [title, sub] = splitLabel(label);
+    if(locked) sub = T('这是容器内的端口。要改设备连接用的端口，请改 compose 里端口映射的宿主机一侧（FUSHI_SYNC_PORT / FUSHI_WEBUI_PORT），并在「设置 › 远程访问」填写公网地址。');
     return `<div class="setting-row"><label class="setting-copy" for="${id}"><strong>${esc(title)}${RESTART.has(k)?tag('warn', T('需重启')):''}${extra}</strong>${sub?`<small>${esc(sub)}</small>`:''}</label><div class="setting-trail${type==='bool'?'':' is-field'}">${ctl}</div></div>`;
   };
   $('#settings-form').innerHTML = SETTING_GROUPS.map(([g,name])=>`<h3 class="kit-section-title">${esc(name)}</h3><div class="setting-list is-surface">${FIELDS.filter(f=>f[3]===g).map(field).join('')}</div>`).join('');
@@ -1207,11 +1290,13 @@ async function loadSettings(){
   settingsBaseline = FIELDS.map(([k,,type])=>fieldValue(k,type));
   updateDirty();
 }
+// 空串本身是有效取值的下拉（字幕语言：空 = 自动），不能像别的字段那样把空当「没填」。
+const EMPTY_IS_VALUE = new Set(['subtitleLanguage']);
 // 表单里一项的当前值（与保存请求体同一套换算）。
 function fieldValue(k, type){
   const id='f-'+k.replace('.','-');
   if(type.startsWith('seg:')) return (document.querySelector(`input[name="${id}"]:checked`)||{}).value;
-  if(type.startsWith('choice:')) return choiceValue(id);
+  if(type.startsWith('choice:')) return choiceValue(id) ?? (EMPTY_IS_VALUE.has(k) ? '' : null);
   if(type==='bytes') return bytesValue(id);
   const el=$('#'+id); let v=el.value;
   if(type==='bool') v=el.checked; else if(type==='number') v=Number(v);
@@ -1271,20 +1356,17 @@ $('#btn-subs-save').onclick = guard(async()=>{
 
 // ── 远程访问（公网地址 / P2P / 自建中继：保存即生效）──
 const lines = (s)=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-const P2P_REASON = {unavailable:T('不可用：没找到 libfushi_p2p（放在 bin/../lib/ 或设环境变量 FUSHI_P2P_LIB）'), disabled:T('未开启'), host_stopped:T('互联 host 未运行'), loopback_bind:T('未生效：bind 只监听本机（127.0.0.1），隧道不对外开'), start_failed:T('启动失败，详见日志')};
+const P2P_REASON = {disabled:T('未开启'), host_stopped:T('互联 host 未运行'), loopback_bind:T('未生效：bind 只监听本机（127.0.0.1），隧道不对外开'), start_failed:T('启动失败，详见日志')};
 function p2pSummary(st){ if(!st) return '—'; return st.active ? T('已启用') : (P2P_REASON[st.reason]||st.reason||'—'); }
 function renderP2pState(st){
   if(!st) return;
-  const cb=$('#rr-p2p');
-  // 不可用时置灰；但原本就开着（手写 yaml）时仍允许关掉。
-  cb.disabled = !st.available && !cb.checked;
   const el=$('#rr-state');
   if(st.active){
     el.innerHTML = `${tag('ok', T('已启用'))} NodeId <code>${esc(st.nodeId)}</code>`
       + (st.relayUrl?`<br><span class="muted">${esc(T('中继 {0}', st.relayUrl))}</span>`:'')
       + ((st.directAddrs||[]).length?`<br><span class="muted">${esc(T('直连 {0}', st.directAddrs.join(', ')))}</span>`:'');
   } else {
-    const bad = st.reason==='unavailable'||st.reason==='start_failed'||st.reason==='loopback_bind';
+    const bad = P2P_BAD.has(st.reason);
     el.innerHTML = tag(bad?'err':'', p2pSummary(st))
       + (st.nodeId?` NodeId <code>${esc(st.nodeId)}</code>`:'')
       + (st.lastError?`<br><span style="color:var(--md-sys-color-error)">${esc(st.lastError)}</span>`:'');
@@ -1358,12 +1440,10 @@ function renderDictionaries(r){
   dictsLoaded=true;
   const e = r.engine || {};
   $('#dict-engine').innerHTML = kvHtml([
-    [T('引擎'), e.available ? tag('ok', T('已加载')) : tag('err', e.reason ? T('不可用：{0}', e.reason) : T('不可用')), true],
-    [T('已装载'), e.available ? T('{0} 本', e.loadedCount) : '—'],
+    [T('已装载'), T('{0} 本', e.loadedCount || 0)],
     [T('变形表（去屈折）'), e.transformsLoaded ? tag('ok', T('已加载')) : `<span style="color:var(--md-sys-color-error)">${esc(T('缺失：只能查原形（设 FUSHI_TRANSFORMS_DIR 或随包放 share/fushi/transforms）'))}</span>`, true],
     [T('原生库'), e.libraryPath || T('默认搜索路径')],
   ]);
-  $('#btn-dict-reload').disabled = !e.available;
   const rows = r.dictionaries || [];
   dictNames = rows.map(d=>d.name);
   const list = $('#dicts');
@@ -1433,16 +1513,34 @@ function uploadDictionary(file, onProgress){
     x.send(file);
   });
 }
+// 可一次选 / 拖入多个词典：逐个顺序 PUT（复用单文件端点），一个失败不影响其余；结束后统一报
+// 成功 / 失败清单、只刷新一次清单。失败的文件留在选择框里，可直接再点「导入」重试。
 $('#btn-dict-up').onclick = guard(async()=>{
-  const f = $('#dict-file').files[0]; if(!f) throw new Error(T('先选择一个词典文件'));
-  const btn=$('#btn-dict-up'), st=$('#dict-up-state'); btn.disabled=true; st.style.color='';
+  const input=$('#dict-file'), files=Array.from(input.files); if(!files.length) throw new Error(T('先选择一个词典文件'));
+  const btn=$('#btn-dict-up'), st=$('#dict-up-state'); btn.disabled=true; st.style.color=''; st.style.whiteSpace='pre-line';
+  const many=files.length>1, done=[], failed=[];
+  const describe = (r)=>{ const args=[r.name, DICT_TYPE[r.type]||r.type, r.termCount, r.kanjiCount?T('，{0} 汉字', r.kanjiCount):'']; return r.replaced ? T('已更新「{0}」（{1}，{2} 词条{3}）', ...args) : T('已导入「{0}」（{1}，{2} 词条{3}）', ...args); };
   try{
-    const r = await uploadDictionary(f, (p)=>{ st.textContent = p<1 ? T('上传中 {0}%', Math.round(p*100)) : T('导入中…（大词典要几分钟）'); });
-    const args = [r.name, DICT_TYPE[r.type]||r.type, r.termCount, r.kanjiCount?T('，{0} 汉字', r.kanjiCount):''];
-    st.textContent = r.replaced ? T('已更新「{0}」（{1}，{2} 词条{3}）', ...args) : T('已导入「{0}」（{1}，{2} 词条{3}）', ...args);
-    toast(st.textContent); $('#dict-file').value=''; $('#dict-file-name').textContent=''; await loadDictionaries();
-  }catch(e){ st.style.color='var(--md-sys-color-error)'; st.textContent=T('导入失败：{0}', e.message); throw e; }
-  finally{ btn.disabled=false; }
+    for (const [i, f] of files.entries()){
+      const prefix = many ? T('（{0}/{1}）{2}：', i+1, files.length, f.name) : '';
+      try{
+        const r = await uploadDictionary(f, (p)=>{ st.textContent = prefix + (p<1 ? T('上传中 {0}%', Math.round(p*100)) : T('导入中…（大词典要几分钟）')); });
+        done.push(describe(r));
+      }catch(e){ failed.push({file:f, error:e.message}); }
+    }
+    const keep = new DataTransfer(); failed.forEach(x=>keep.items.add(x.file)); input.files = keep.files; input.dispatchEvent(new Event('change'));
+    if (done.length) await loadDictionaries();
+    if (!many){
+      if (failed.length){ st.style.color='var(--md-sys-color-error)'; st.textContent=T('导入失败：{0}', failed[0].error); throw new Error(failed[0].error); }
+      st.textContent=done[0]; toast(st.textContent); return;
+    }
+    const head = T('导入完成：{0} 个成功，{1} 个失败', done.length, failed.length);
+    // 部分失败：只把失败行标红，成功行照常；提示条说「N / M 个失败」而不是套一层「失败: 导入完成…」。
+    const line = (text, err) => `<span${err?' class="err-text"':''}>${esc(text)}</span>`;
+    st.innerHTML = [line(head), ...done.map(t=>line(t)), ...failed.map(x=>line(T('「{0}」导入失败：{1}', x.file.name, x.error), true))].join('<br>');
+    if (failed.length){ toast(T('{0} / {1} 个词典导入失败', failed.length, files.length), true); return; }
+    toast(head);
+  }finally{ btn.disabled=false; }
 });
 $('#btn-dict-reload').onclick = guard(async()=>{
   $('#btn-dict-reload').disabled=true;

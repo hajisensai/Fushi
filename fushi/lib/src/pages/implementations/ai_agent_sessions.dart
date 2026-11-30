@@ -264,10 +264,10 @@ class _AiAgentSessionListState extends State<AiAgentSessionList> {
                 ),
               ),
               FushiPressScale(
-                enabled: !_library.running,
+                enabled: !_library.busy,
                 child: FushiFilledButton.tonal(
                   key: kAiAgentSessionsNewKey,
-                  onPressed: _library.running
+                  onPressed: _library.busy
                       ? null
                       : () => unawaited(_newSession()),
                   child: Row(
@@ -373,7 +373,7 @@ class _AiAgentSessionListState extends State<AiAgentSessionList> {
   Widget _row(BuildContext context, AiAgentSessionSummary session) {
     final bool current = session.id == _library.currentSessionId;
     final bool switching = _switching == session.id;
-    final bool locked = _library.running && !current;
+    final bool locked = _library.busy && !current;
     return FushiPressScale(
       enabled: !locked,
       child: FushiListItem(

@@ -65,6 +65,26 @@ void main() {
       );
     });
 
+    test('复习历史捐赠 iOS 不加，判据只写在 store_compliance.dart 一处', () {
+      expect(srsDonationAvailableOn(isIOS: true), isFalse);
+      expect(srsDonationAvailableOn(isIOS: false), isTrue);
+      expect(
+        compactCode(read('lib/src/models/store_compliance.dart')),
+        contains('boolsrsDonationAvailableOn({requiredboolisIOS})=>!isIOS;'),
+      );
+      // 消费端只问判据，不自己判平台。
+      for (final FileSystemEntity e in Directory(
+        'lib/src/srs/donation',
+      ).listSync(recursive: true)) {
+        if (e is! File || !e.path.endsWith('.dart')) continue;
+        expect(
+          maskComments(e.readAsStringSync()),
+          isNot(contains('isIOS')),
+          reason: '${e.path} 不得自己判 iOS，问 srsDonationAvailable。',
+        );
+      }
+    });
+
     test('内置源 / 扩展宿主 / 下载中心在 iOS 上仍然受限（放开用户服务器时不变）', () {
       // 逐个点名，而不是只靠上面「遍历全部枚举值」：有人把某个值从枚举里删掉、
       // 改成恒 true 的独立判据（照用户服务器那样「放开」）时，遍历测试照样绿。
@@ -407,7 +427,7 @@ void main() {
           'StoreRestrictedCapability.externalDiscovery.isAvailable;'
           'finalbooluserServerSources='
           'userConfiguredServersAvailable&&isPreferencesReady;'
-          'return_mediaDiscoveryService=MediaDiscoveryService('
+          'returnMediaDiscoveryService('
           'sources:<MediaDiscoverySource>['
           'if(builtInSources)..._builtInDiscoverySources(),'
           'if(userServerSources)..._userServerDiscoverySources(),],);',
@@ -1269,7 +1289,10 @@ void main() {
       );
       expect(
         app,
-        contains('pluginRelayHost:()=>isMusicPluginSourcesAvailable?'),
+        contains(
+          'pluginRelayHost:HostProvided<InterconnectPluginRelayHost?Function()>('
+          '()=>isMusicPluginSourcesAvailable?',
+        ),
       );
       expect(
         compactCode(read('lib/src/media/music/plugin/music_plugins.dart')),
@@ -1536,22 +1559,33 @@ void main() {
       expect(
         compactCode(read('lib/src/engine_bindings.dart')),
         contains(
-          'aacsDecryptionAvailable='
-          'StoreRestrictedCapability.aacsDecryption.isAvailable;',
+          'aacsDecryptionAvailable:'
+          'StoreRestrictedCapability.aacsDecryption.isAvailable,',
         ),
+      );
+      // 门是引擎装配（EngineHostBindings）里的必填项；没装过装配的 isolate 读到的默认装配按同一判据
+      // fail-closed，转发给后台 isolate 的那份（forwardingWorker）一律不解密。
+      final String bindings = compactCode(
+        read(
+          '../packages/fushi_engine/lib/foundation/engine_host_bindings.dart',
+        ),
+      );
+      expect(bindings, contains('requiredthis.aacsDecryptionAvailable,'));
+      expect(
+        bindings,
+        contains('aacsDecryptionAvailable:!Platform.isIOS,'),
+        reason: '没装过装配的 isolate：iOS 也必须默认不解密、不下载 KEYDB。',
+      );
+      expect(
+        bindings,
+        contains('aacsDecryptionAvailable=false,'),
+        reason: '转发给后台 isolate 的装配不带解密许可',
       );
       final String session = compactCode(
         read(
           '../packages/fushi_engine/lib/media/video/bluray/'
           'aacs_media_session.dart',
         ),
-      );
-      expect(
-        session,
-        contains('boolaacsDecryptionAvailable=!Platform.isIOS;'),
-        reason:
-            '全局变量带不过 isolate 边界：后台 isolate 里没人赋值时，'
-            'iOS 也必须默认不解密、不下载 KEYDB。',
       );
       expect(
         session,

@@ -134,15 +134,42 @@ void main() {
       body.contains('RecommendedPackDownloadMiniBar('),
       isTrue,
       reason:
-          '迷你条必须挂在三套布局（移动底栏 / 桌面 rail / macOS）的共用点里，'
+          '迷你条必须挂在两套布局（移动底栏 / 桌面 rail）的共用点里，'
           '否则换个平台就看不见',
     );
-    // 三处布局都得走这个共用点，否则「共用」本身是假的。
+    // 每套布局都得走这个共用点，否则「共用」本身是假的。原来按「出现次数 ≥ 4」
+    // 数（一处定义 + 移动 / 桌面 rail / 隐藏的 macOS 原生侧栏壳各一处）；隐藏
+    // 设计系统整删后只数次数既对不上、也说明不了是哪套布局漏了，改成逐个布局
+    // 钉调用链：移动布局直接调共用点；两套宽屏布局（MD3 rail、Apple 侧栏壳）都
+    // 经 `_homeContentPane()`，后者调共用点。
+    String memberBody(String anchor, String terminator) {
+      final int memberAt = home.indexOf(anchor);
+      expect(memberAt, greaterThan(0), reason: '$anchor 改名了，守卫需更新');
+      final int memberEnd = home.indexOf(terminator, memberAt);
+      expect(memberEnd, greaterThan(memberAt), reason: '找不到 $anchor 的结尾');
+      return home.substring(memberAt, memberEnd);
+    }
+
     expect(
-      RegExp(r'_bodyWithMiniBar\(\)').allMatches(home).length,
-      greaterThanOrEqualTo(4),
-      reason: '一处定义 + 三套布局各一处调用；少一处就有平台看不见迷你条',
+      memberBody('Widget _buildMobileLayout() {', '\n  }\n'),
+      contains('_bodyWithMiniBar()'),
+      reason: '移动布局必须经共用点挂迷你条',
     );
+    expect(
+      memberBody('Widget _homeContentPane() =>', '\n  );\n'),
+      contains('_bodyWithMiniBar()'),
+      reason: '宽屏内容区必须经共用点挂迷你条',
+    );
+    for (final String wideLayout in <String>[
+      'Widget _buildDesktopLayout(WindowSizeClass sizeClass) {',
+      'Widget _appleSidebarShell({',
+    ]) {
+      expect(
+        memberBody(wideLayout, '\n  }\n'),
+        contains('_homeContentPane()'),
+        reason: '$wideLayout 必须用共用的宽屏内容区，否则这套布局看不见迷你条',
+      );
+    }
   });
 
   test('设置页宽屏内联路径同样订阅下载阶段', () {

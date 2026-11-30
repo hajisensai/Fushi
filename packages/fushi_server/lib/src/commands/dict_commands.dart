@@ -448,15 +448,9 @@ Dictionaries (offline; changes reach the engine after serve restarts):
     FushiDicts.nativeLibraryPath = lib;
     try {
       FushiDicts.probeDictContent(rt.paths.dictionaryResources.path);
-    } catch (e) {
-      stderr.writeln(
-        tr(
-          '词典引擎原生库不可用（${lib ?? 'libfushidicts_ffi 裸名'}）：$e\n'
-              '把 libfushidicts_ffi 放到 bin/../lib/，或设 $kFushiDictsLibEnv 指向它',
-          'The dictionary engine native library is unavailable (${lib ?? 'bare libfushidicts_ffi name'}): $e\n'
-              'Put libfushidicts_ffi in bin/../lib/, or set $kFushiDictsLibEnv to point to it',
-        ),
-      );
+    } on ArgumentError catch (e) {
+      // 与服务端启动同一条错误（点名库与修法）；这里是一次性命令，报错退出即可。
+      stderr.writeln(ServerDictionaryEngineLoadError(lib, e));
       return 69;
     }
     stderr.writeln(tr('导入 ${archive.path} …', 'Importing ${archive.path} …'));

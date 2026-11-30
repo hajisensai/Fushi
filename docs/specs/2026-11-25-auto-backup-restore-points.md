@@ -35,15 +35,16 @@ Differences from the design text below, and details the design left open:
   calls it before constructing `FushiDatabase`, and `_openDb` calls it again (main process only). The
   target snapshot is `quick_check`ed and the live file is test-renamed before the journal is written,
   so a locked or bad file fails without leaving a journal behind.
-- **Review DB.** Generation 4 has **no in-place schema upgrade today**: `check_kind` refuses every
-  `schema != SCHEMA` (older or newer). So the Rust writer (`store/gen4/restore_point.rs`,
-  `snapshot_before_upgrade`) exists and is tested but is not called yet; `check_kind` documents that a
-  future upgrade ladder must call it first. A too-new `srs4.db` has no dedicated surface in the app
-  (it is a generic SRS open failure inside the review module, the app itself still starts), so there is
-  no separate SRS rollback screen. When the main DB is rolled back, the review DB goes with it if an SRS
-  `pre_update` point was created between that main point and the next one **and** `srs4.db` still sits
-  at that point's `toSchema` (`RestorePointStore.companionSrsPoint`); this is dormant until the ladder
-  exists.
+- **Review DB.** Generation 4 upgrades in place only from the schemas in `ADDITIVE_FROM`
+  (`store/gen4/schema.rs`; additive upgrades that only create objects); `check_kind` refuses every
+  other `schema != SCHEMA`. `schema::open` calls `snapshot_before_upgrade` (`store/gen4/restore_point.rs`)
+  before `install` rewrites such a library, so every in-place upgrade leaves a `pre_update` point
+  (failure only recorded, open goes on; test `open_snapshots_before_an_additive_upgrade_only`). A
+  too-new `srs4.db` has no dedicated surface in the app (it is a generic SRS open failure inside the
+  review module, the app itself still starts), so there is no separate SRS rollback screen. When the
+  main DB is rolled back, the review DB goes with it if an SRS `pre_update` point was created between
+  that main point and the next one **and** `srs4.db` still sits at that point's `toSchema`
+  (`RestorePointStore.companionSrsPoint`).
 - **UI.** `RestorePointRollbackPanel` (downgrade screen; unrecoverable-DB screen unless the cause is a
   full disk) lists compatible points (date, schema from → to, size), confirms with
   `showFushiConfirmDialog` (destructive), runs `AppModel.rollbackToRestorePoint` (closes SRS + drift

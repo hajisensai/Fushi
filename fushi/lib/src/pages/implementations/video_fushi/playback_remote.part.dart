@@ -465,6 +465,18 @@ class _VideoPagePlaybackRemote
     if (subtitleFormatForPath(path) == null) {
       throw VideoRemoteFailure('unsupported', '不支持的字幕格式：${p.extension(path)}');
     }
+    if (_state._webMode) {
+      // 网页档：登记成站点视频的一条轨（主 / 副字幕都可），与面板「导入字幕文件」同一条链路。
+      final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
+      final String? done = await _collectingOsd(
+        osd,
+        () => _state._importWebSubtitleFile(path, secondary: secondary),
+      );
+      if (done == null) {
+        throw VideoRemoteFailure('failed', _failureText(osd, '字幕没有导入'));
+      }
+      return done;
+    }
     final bool remote = _state._isRemote;
     if (!remote && _state._currentVideoPath == null) {
       throw const VideoRemoteFailure('unsupported', '当前视频没有可挂字幕的本机文件');
@@ -514,8 +526,9 @@ class _VideoPagePlaybackRemote
     if (running != null) {
       throw VideoRemoteFailure('busy', '已有同类任务 ${running.id} 在进行');
     }
-    final VideoRemoteJob job = videoRemoteJobs.register(
-      VideoRemoteJob(kind: kind, bookUid: _state._activeBookUid),
+    final VideoRemoteJob job = videoRemoteJobs.start(
+      kind: kind,
+      bookUid: _state._activeBookUid,
     );
     final List<_VideoOsdMessage> osd = <_VideoOsdMessage>[];
     unawaited(() async {
@@ -726,7 +739,7 @@ class _VideoPagePlaybackRemote
         try {
           return await transcriber.transcribe(
             AudiobookTranscribeJob(
-              id: job.id,
+              id: job.id.value,
               title: _state._title ?? p.basename(audioPath),
               audioPaths: <String>[audioPath],
               createdAt: now,
@@ -844,8 +857,7 @@ class _VideoPagePlaybackRemote
       final String target = _state._ensureMp4Extension(
         outputPath ??
             p.join(
-              (await AppPaths.userExportsBaseDirectory()).path,
-              'video_clips',
+              (await AppPaths.areaDirectory(AppStorageArea.videoClips)).path,
               _state._clipExportFileName(
                 inputPath: inputPath,
                 startMs: startMs,

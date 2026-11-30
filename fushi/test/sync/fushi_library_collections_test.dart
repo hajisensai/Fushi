@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
@@ -9,13 +10,14 @@ import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
+import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi/src/sync/sync_backend.dart' show syncChannelScopeOf;
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'local_library_host_service_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 合集能力测试（多端库联合视图 §2.3 任务5）：
 /// - 目录响应含合集归属（[RemoteBookInfo.collection] / [RemoteVideoInfo.collection]）；
@@ -31,10 +33,9 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    db: db,
+  LocalLibraryHostService buildSvc(FushiDatabase db) => partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
   );
@@ -113,10 +114,9 @@ void main() {
 
       int wideLockCalls = 0;
       int narrowLockCalls = 0;
-      final LocalLibraryHostService svc = LocalLibraryHostService(
-        db: db,
+      final LocalLibraryHostService svc = partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) {
           wideLockCalls++;
@@ -431,7 +431,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_coll_srv').path,
         port: 0,
         token: token,
@@ -665,6 +665,117 @@ void main() {
       expect(again.collectionsUpdated, 0);
       expect(await orderOf(hostDb, 'S'), <String>['v3', 'v1', 'v2']);
     });
+
+    test('手机先推自建合集、后推书到 host：主归属立即命中合集不拆散且无重复', () async {
+      Future<String> insertBook(FushiDatabase db, String title) async {
+        await db.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: title,
+            title: title,
+            epubPath: '/tmp/$title.epub',
+            extractDir: '/tmp/$title',
+            chapterCount: 1,
+            chaptersJson: '[]',
+            importedAt: 1000,
+          ),
+        );
+        return (await db.resolveEpubBookUid(title))!;
+      }
+
+      final FushiDatabase clientDb = memDb();
+      final InterconnectSyncBackend backend = await buildBackend(clientDb);
+      final String clientUid1 = await insertBook(clientDb, '雪国');
+      final String clientUid2 = await insertBook(clientDb, '伊豆の踊子');
+      final int cc = await clientDb.createMediaCollection(
+        '川端康成',
+        collectionType: 'collection',
+      );
+      await clientDb.addToCollection(cc, MediaKind.epub, clientUid1);
+      await clientDb.addToCollection(cc, MediaKind.epub, clientUid2);
+      await tick();
+
+      // 第一步：合集先同步到 host（此时 host 尚未收到这两本书）。
+      await orchestrator(
+        clientDb,
+        backend,
+      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      expect(await orderOf(hostDb, '川端康成', 'collection'), <String>[
+        '雪国',
+        '伊豆の踊子',
+      ]);
+
+      // 第二步：手机稍后把书推入 host（insertEpubBook 落库）。
+      final String hostUid1 = await insertBook(hostDb, '雪国');
+      final String hostUid2 = await insertBook(hostDb, '伊豆の踊子');
+
+      // 书一落库，host 成员表必须已立即升格为本机 uid，主归属不再掉成散书。
+      expect(await orderOf(hostDb, '川端康成', 'collection'), <String>[
+        hostUid1,
+        hostUid2,
+      ]);
+      final Map<String, int> hostPrimary = await hostDb
+          .getPrimaryCollectionIdByEntry();
+      final int hostColId = (await hostDb.getMediaCollectionByNaturalKey(
+        '川端康成',
+        'collection',
+      ))!.id;
+      expect(hostPrimary['epub|$hostUid1'], hostColId);
+      expect(hostPrimary['epub|$hostUid2'], hostColId);
+      expect(hostPrimary.containsKey('epub|雪国'), isFalse);
+      expect(hostPrimary.containsKey('epub|伊豆の踊子'), isFalse);
+
+      final List<RemoteBookInfo> listed = await buildSvc(hostDb).listBooks();
+      expect(
+        listed.map((RemoteBookInfo b) => b.collection?.collectionName).toList(),
+        <String?>['川端康成', '川端康成'],
+      );
+
+      // 第三步：下一轮同步双方零变更、不产生重复。
+      await tick();
+      final SyncRunReport steady = SyncRunReport();
+      await orchestrator(
+        clientDb,
+        backend,
+      ).syncCollectionsLiveForTest(steady, backend);
+      expect(steady.errors, isEmpty);
+      expect(steady.collectionsUpdated, 0);
+      expect(await orderOf(hostDb, '川端康成', 'collection'), <String>[
+        hostUid1,
+        hostUid2,
+      ]);
+    });
+
+    test('host 已有双行重复脏数据时，mergeCollectionManifest 入口先自愈去重', () async {
+      await hostDb.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: '吾輩は猫である',
+          title: '吾輩は猫である',
+          epubPath: '/tmp/neko.epub',
+          extractDir: '/tmp/neko',
+          chapterCount: 1,
+          chaptersJson: '[]',
+          importedAt: 1000,
+        ),
+      );
+      final String hostUid = (await hostDb.resolveEpubBookUid('吾輩は猫である'))!;
+      final int hc = await hostDb.createMediaCollection(
+        '夏目漱石',
+        collectionType: 'collection',
+      );
+      await hostDb.addToCollection(hc, MediaKind.epub, hostUid);
+      await hostDb.addToCollection(hc, MediaKind.epub, '吾輩は猫である');
+      expect(await orderOf(hostDb, '夏目漱石', 'collection'), hasLength(2));
+
+      final FushiDatabase clientDb = memDb();
+      final InterconnectSyncBackend backend = await buildBackend(clientDb);
+      await tick();
+      await orchestrator(
+        clientDb,
+        backend,
+      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+
+      expect(await orderOf(hostDb, '夏目漱石', 'collection'), <String>[hostUid]);
+    });
   });
 
   // ── 稳态不回写：host 不存 publishedAt，client 不得每轮重盖 now 再整份 POST ──
@@ -678,20 +789,21 @@ void main() {
     setUp(() async {
       hostDb = memDb();
       hostSvc = _CountingCollectionsHostService(
-        db: hostDb,
-        dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: hostDb),
-        refreshDictionaryCache: () async {},
-        runExclusive: (Future<void> Function() body) => body(),
+        partialLibraryHost(
+          database: () => hostDb,
+          dictionaryResourceRoot: Directory.systemTemp,
+          refreshDictionaryCache: () async {},
+          runExclusive: (Future<void> Function() body) => body(),
+        ),
       );
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_steady')
             .path,
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: hostSvc,
+        libraryModules: hostSvc.modules,
       );
       await server.start();
       base = 'http://127.0.0.1:${server.port}';
@@ -818,7 +930,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_published')
             .path,
@@ -1003,17 +1115,24 @@ void main() {
   });
 }
 
-/// 记录 host 收到几次合集清单 POST（[mergeCollectionManifest]）。
-class _CountingCollectionsHostService extends LocalLibraryHostService {
-  _CountingCollectionsHostService({
-    required super.db,
-    required super.dictionaryResourceRoot,
-    required super.packages,
-    required super.refreshDictionaryCache,
-    required super.runExclusive,
-  });
+/// 记录 host 收到几次合集清单 POST：包在真实库服务外面，主契约的 [mergeCollectionManifest] 与
+/// 后台报文体模块的 [mergeManifestBody]（BUG-5606，POST 端点走这条）各套一层计数。
+class _CountingCollectionsHostService extends DelegatingLibraryHostService {
+  _CountingCollectionsHostService(LocalLibraryHostService super.inner)
+    : _local = inner;
+
+  final LocalLibraryHostService _local;
 
   int mergePosts = 0;
+
+  /// 交给 server 的模块表：库服务与报文体模块换成带计数的这两层，其余模块原样。
+  late final LibraryHostModules modules = replaceLibraryModules(
+    _local.modules,
+    library: this,
+    manifestBodies: HostProvided<HostManifestBodyHost>(
+      _CountingManifestBodies(this, _local.syncState),
+    ),
+  );
 
   @override
   Future<CollectionManifest> mergeCollectionManifest(
@@ -1021,5 +1140,26 @@ class _CountingCollectionsHostService extends LocalLibraryHostService {
   ) {
     mergePosts++;
     return super.mergeCollectionManifest(incoming);
+  }
+}
+
+class _CountingManifestBodies implements HostManifestBodyHost {
+  _CountingManifestBodies(this._owner, this._inner);
+
+  final _CountingCollectionsHostService _owner;
+  final HostManifestBodyHost _inner;
+
+  @override
+  Future<HostManifestBody> getManifestBody(HostManifestKind kind) =>
+      _inner.getManifestBody(kind);
+
+  @override
+  Future<HostManifestMergeResult> mergeManifestBody(
+    HostManifestKind kind,
+    Uint8List body, {
+    String? encodingName,
+  }) {
+    if (kind == HostManifestKind.collections) _owner.mergePosts++;
+    return _inner.mergeManifestBody(kind, body, encodingName: encodingName);
   }
 }

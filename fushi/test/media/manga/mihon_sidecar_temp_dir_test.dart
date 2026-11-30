@@ -141,9 +141,11 @@ void main() {
         'lib/src/media/manga/mihon/desktop_mihon_runtime.dart',
       ).readAsStringSync(),
     );
+    // 临时目录建在这个 runtime 自己的数据目录下（构造时注入的那个字段）。
+    expect(source, contains('final Directory runtimeDirectory;'));
     expect(
       source,
-      matches(RegExp(r'MihonSidecarTempDir\.create\(\s*dataDirectory')),
+      matches(RegExp(r'MihonSidecarTempDir\.create\(\s*runtimeDirectory\b')),
     );
     expect(source, contains(r"'-Djava.io.tmpdir=${tempDir.directory.path}'"));
     expect(

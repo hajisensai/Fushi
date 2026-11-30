@@ -173,39 +173,39 @@ Uri discShareBaseUri(Uri requestedUri, String token) => Uri(
   path: '$kDiscShareRoutePrefix$token/',
 );
 
-/// 处理 `/api/library/disc/<token>/...`。[reqPath] 已 URL 解码、带前导 `/`。
+/// 一条已过门的原盘请求：会话 + token 之后的路径尾（`manifest.json` / `files/<相对路径>`）。
+typedef DiscShareAccess = ({DiscShareSession session, String tail});
+
+/// `/api/library/disc/<token>/...` 的门（端点表的票据校验器）：取出路径里的会话 token，会话仍在、签发它的
+/// 凭据仍有效才放行。[reqPath] 已 URL 解码、带前导 `/`。回 null = 拒绝（表回 403 `invalid_ticket`）。
 ///
-/// [issuerValid] 给了时，每次请求都用它核对会话的签发凭据仍有效；不再有效即删会话、
-/// 回 403（BUG-4393：吊销已配对设备连带作废它签出的原盘会话）。
-Future<shelf.Response> handleDiscShareRequest(
+/// [issuerValid] 给了时，每次请求都用它核对会话的签发凭据仍有效；不再有效即删会话
+/// （BUG-4393：吊销已配对设备连带作废它签出的原盘会话）。
+Future<DiscShareAccess?> admitDiscShareRequest(
   DiscShareTokenStore store,
-  shelf.Request request,
-  String method,
   String reqPath, {
   Future<bool> Function(String? issuer)? issuerValid,
 }) async {
-  if (method != 'GET') return shelf.Response(405);
   final String rest = reqPath.substring(kDiscShareRoutePrefix.length);
   final int slash = rest.indexOf('/');
-  if (slash <= 0) return shelf.Response.notFound('Not found');
+  if (slash <= 0) return null;
   final String token = rest.substring(0, slash);
-  final String tail = rest.substring(slash + 1);
   final DiscShareSession? session = store.touch(token);
-  if (session == null) {
-    return shelf.Response(
-      401,
-      body: 'Disc share session expired',
-      headers: const <String, String>{'Content-Type': 'text/plain'},
-    );
-  }
+  if (session == null) return null;
   if (issuerValid != null && !await issuerValid(session.issuer)) {
     store.revoke(token);
-    return shelf.Response(
-      403,
-      body: 'Disc share session revoked',
-      headers: const <String, String>{'Content-Type': 'text/plain'},
-    );
+    return null;
   }
+  return (session: session, tail: rest.substring(slash + 1));
+}
+
+/// 服务一条已过门（[admitDiscShareRequest]）的原盘 GET。
+Future<shelf.Response> serveDiscShareRequest(
+  DiscShareAccess access,
+  shelf.Request request,
+) async {
+  final DiscShareSession session = access.session;
+  final String tail = access.tail;
   if (tail == 'manifest.json') {
     return shelf.Response.ok(
       jsonEncode(session.manifest.toJson()),

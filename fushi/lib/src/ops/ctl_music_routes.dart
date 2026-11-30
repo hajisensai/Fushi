@@ -73,7 +73,7 @@ abstract interface class MusicCtlPlayer {
   Duration? get duration;
   Future<void> playQueue(
     List<MusicPlayItem> items, {
-    int startIndex,
+    int? startIndex,
     MusicQueueContext context,
     bool shuffle,
   });
@@ -103,7 +103,7 @@ class EngineMusicCtlPlayer implements MusicCtlPlayer {
   @override
   Future<void> playQueue(
     List<MusicPlayItem> items, {
-    int startIndex = 0,
+    int? startIndex,
     MusicQueueContext context = MusicQueueContext.mixed,
     bool shuffle = false,
   }) => engine.playQueue(
@@ -155,7 +155,7 @@ enum MusicScrapeJobStatus { running, done, failed, cancelled }
 class MusicScrapeJob {
   MusicScrapeJob(this.id, this.startedAt);
 
-  final String id;
+  final ProcessLocalId id;
   final int startedAt;
   MusicScrapeJobStatus status = MusicScrapeJobStatus.running;
   int done = 0;
@@ -166,7 +166,7 @@ class MusicScrapeJob {
   String? error;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'status': status.name,
     'done': done,
     'total': total,
@@ -193,14 +193,22 @@ class MusicScrapeJobs {
 
   static final MusicScrapeJobs instance = MusicScrapeJobs();
 
-  MusicScrapeJob? last;
-  int _seq = 0;
+  /// 在跑的不淘汰，已结束的只留最后一个。
+  final ProcessLocalTable<MusicScrapeJob> _jobs =
+      ProcessLocalTable<MusicScrapeJob>(
+        'music-scrape',
+        capacity: 1,
+        evictable: (MusicScrapeJob job) =>
+            job.status != MusicScrapeJobStatus.running,
+      );
+
+  MusicScrapeJob? get last => _jobs.values.lastOrNull;
 
   MusicScrapeJob? get running =>
       last?.status == MusicScrapeJobStatus.running ? last : null;
 
   MusicScrapeJob start(int now) =>
-      last = MusicScrapeJob('music-scrape-$now-${++_seq}', now);
+      _jobs.add((ProcessLocalId id) => MusicScrapeJob(id, now));
 }
 
 /// 路由表本体：数据库、模块门、播放器、识别入口、来源移除按回调注入，测试不必起
@@ -480,14 +488,14 @@ List<CtlRoute> buildMusicCtlRoutesFor({
           job.finishedAt = now();
         }
       }();
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
     CtlRoute.post('$kMusicCtlRoot/scrape/cancel', (CtlCall call) async {
       requireMusic();
       final MusicScrapeJob? job = registry.running;
       if (job == null) throw const CtlFailure.notFound('没有正在跑的整库识别');
       job.cancelRequested = true;
-      return <String, Object?>{'taskId': job.id, ...job.toJson()};
+      return <String, Object?>{'taskId': job.id.value, ...job.toJson()};
     }),
 
     // ── 扫描根 ─────────────────────────────────────────────────────────
@@ -614,7 +622,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         // 专辑页「全部播放」/「随机播放」。
         items = <MusicPlayItem>[
           for (final MusicTrackRow t in snap.tracksOfAlbum(albumUid))
-            musicPlayItemOf(t, album: album),
+            musicPlayItemOf(t, album: album, trackPathOf: snap.trackPathOf),
         ];
         queueContext = MusicQueueContext.album;
       } else {
@@ -625,15 +633,20 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         items = <MusicPlayItem>[
           for (final String uid in trackUids)
             if (byUid[uid] case final MusicTrackRow t)
-              musicPlayItemOf(t, album: snap.albumByUid[t.albumUid])
+              musicPlayItemOf(
+                t,
+                album: snap.albumByUid[t.albumUid],
+                trackPathOf: snap.trackPathOf,
+              )
             else
               throw CtlFailure.notFound('曲库里没有曲目 $uid'),
         ];
         queueContext = MusicQueueContext.mixed;
       }
       if (items.isEmpty) throw const CtlFailure.conflict('专辑里没有曲目');
-      final int index = call.optInt('index') ?? 0;
-      if (index < 0 || index >= items.length) {
+      // 没给 index = 不指定起点：顺序从第一首，随机则整队随机。
+      final int? index = call.optInt('index');
+      if (index != null && (index < 0 || index >= items.length)) {
         throw CtlFailure.badRequest('index 越界：$index（共 ${items.length} 首）');
       }
       await p.playQueue(

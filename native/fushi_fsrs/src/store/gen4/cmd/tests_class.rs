@@ -404,6 +404,12 @@ fn logs_by_time_give_one_representative_per_class() {
             let (_, logs) = read(t, col, json!({"q": "logs", "cards": [card.text()]}));
             assert_eq!(col_of(&logs, 0), [w.c_log.text()], "{}", card.text());
             assert_eq!(col_of(&logs, 1), [w.c_card.text()]);
+            // BUG-5476：`oid` 交回代表的原值日志 ID（规范 ID 从没出现在操作里），Dart 按它排序、选副本。
+            let oid = &logs[0][4];
+            assert!(
+                w.log.iter().any(|l| l.text() == *oid),
+                "oid {oid} is a raw member"
+            );
         }
     });
 }
@@ -667,7 +673,7 @@ fn stats_see_one_canonical_card_and_take_member_ids_in_the_request() {
         let w = land(t, col);
         let deck = id(DECK).text();
         let req = json!({
-            "now": ANKI_REVLOG + 86_400_000, "utcOff": 0, "rollover": 4,
+            "now": ANKI_REVLOG + 86_400_000, "utcOff": 0, "rollover": 4, "models": [],
             "recallDecks": [deck], "recall": {"ids": [w.card[1].text()], "r": [0.3]},
         });
         let rows = stats_rows(t, col, &req).unwrap();
@@ -699,7 +705,7 @@ fn stats_see_one_canonical_card_and_take_member_ids_in_the_request() {
         let report = stats_report(
             t,
             col,
-            &json!({"now": 1, "utcOff": 0, "rollover": 4, "decks": [deck]}),
+            &json!({"now": 1, "utcOff": 0, "rollover": 4, "models": [], "decks": [deck]}),
         );
         assert!(report.is_ok());
         assert!(t.conn().is_autocommit());
@@ -1502,7 +1508,7 @@ fn real_db_conflict_edits_bench() {
         }
         let kind = EntKind::ALL.into_iter().find(|x| *x as i64 == k).unwrap();
         covered.insert(format!("{}/{}", kind.wire(), c.text()));
-        let (lines, _) = ix.class_lines_by(kind, &c, &Pick::All, false).unwrap();
+        let (lines, _) = ix.class_lines_by(kind, &c, &Pick::All, false, "").unwrap();
         let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (f, j, _) in lines {
             if kind == EntKind::Note && f == "tags" {

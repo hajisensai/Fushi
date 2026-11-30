@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -19,6 +20,7 @@ import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../../fushi_engine/test/support/host_test_assembly.dart';
 
 /// 服务端有声书根（kind=audiobook）：含音频的目录 / 散放音频文件各算一本，交给引擎
 /// 同一套有声书判据入库；音频引用导入（不拷进数据目录）；源目录消失后对账回收。
@@ -51,6 +53,7 @@ void main() {
     paths = ServerPaths(p.join(tmp.path, 'data'));
     await paths.ensureLayout();
     // 与生产同一个装配入口：有声书持久根 / 书目录根都落在 data 目录下。
+    resetEngineBindings();
     installServerHostBindings(
       config: ServerConfig.defaults(dataDir: paths.dataDir),
       paths: paths,
@@ -155,6 +158,30 @@ void main() {
     expect(second.audiobooksAdded, 0);
     expect(second.audiobooksSkipped, 1);
     expect(await db.getAllEpubBooks(), hasLength(1));
+  });
+
+  test('配置字幕语言留空（自动）：有声书仍按学习语言挑 .ja 字幕，不按字典序拿 .en（BUG-5465）', () async {
+    scanner = LibraryScanner(
+      db: db,
+      subtitleLanguage: '',
+      extractCovers: false,
+    );
+    _write(p.join(root.path, 'Neko', 'neko.mp3'));
+    _writeText(
+      p.join(root.path, 'Neko', 'neko.en.srt'),
+      '1\n00:00:00,000 --> 00:00:02,000\nI am a cat.\n',
+    );
+    _writeText(p.join(root.path, 'Neko', 'neko.ja.srt'), _kSrt);
+
+    final ScanSummary summary = await scan();
+
+    expect(summary.errors, isEmpty);
+    expect(summary.audiobooksAdded, 1);
+    final List<EpubBookRow> books = await db.getAllEpubBooks();
+    expect(books, hasLength(1));
+    final SrtBookRow? srt = await db.getSrtBookByBookKey(books.single.bookKey);
+    expect(srt, isNotNull);
+    expect(File(srt!.srtPath).readAsStringSync(), contains('吾輩は猫である'));
   });
 
   test('EPUB + 字幕 + 音频走对齐落库：有声书行引用库根里的音频', () async {
@@ -541,11 +568,10 @@ void main() {
   // ── 互联清单的内容版本（contentRevision）────────────────────────────────
 
   test('清单的 contentRevision：没变的重扫不变；补分段、换字幕各变一次', () async {
-    final LocalLibraryHostService host = LocalLibraryHostService(
-      db: db,
+    final LocalLibraryHostService host = partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
         ..createSync(),
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
@@ -554,7 +580,7 @@ void main() {
       expect(list, hasLength(1));
       final String? rev = list.single.contentRevision;
       expect(
-        await host.audiobookContentRevision(list.single.identity),
+        await host.audiobooks.audiobookContentRevision(list.single.identity),
         rev,
         reason: '包端点给导出缓存定版本用的值必须与清单同源',
       );

@@ -11,6 +11,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_server/src/backup/server_backup.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -33,7 +34,6 @@ void main() {
     deviceId: 'server-device',
     hostId: 'host',
     config: () => config,
-    engine: () => null,
   );
 
   setUp(() async {
@@ -64,6 +64,7 @@ void main() {
           core: storage.core,
           profileUid: kJa,
           deviceId: 'server-device',
+          engine: FfiFsrsEngine.create(),
         ),
       );
     } finally {

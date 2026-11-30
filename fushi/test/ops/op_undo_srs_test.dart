@@ -49,11 +49,7 @@ class _Ops {
     final OpContext context = OpContext(ref: _UnusedRef());
     debugOverrideSrsCtlDeps(
       context,
-      SrsCtlDeps(
-        store: () async => store,
-        moduleEnabled: () => true,
-        changed: () => changed++,
-      ),
+      SrsCtlDeps(store: () async => store, moduleEnabled: () => true),
     );
     catalog = buildAppOpCatalog(context, buildDomainOpRoutes(context));
     invoker = OpInvoker(catalog);
@@ -61,7 +57,6 @@ class _Ops {
 
   late final OpCatalog catalog;
   late final OpInvoker invoker;
-  int changed = 0;
 
   Future<(Object?, OpUndoRecord)> run(
     String id,

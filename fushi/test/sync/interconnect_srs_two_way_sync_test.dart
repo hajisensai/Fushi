@@ -23,6 +23,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 
 import '../srs/srs_test_support.dart' show openSrsTestStorage;
+import '../support/app_host_test_assembly.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000000dd';
 const String kHostId = 'srs-two-way-host';
@@ -46,13 +47,14 @@ void main() {
 
   setUp(() async {
     dataDir = Directory.systemTemp.createTempSync('fushi_srs_two_way_srv');
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: dataDir.path,
       port: 0,
       token: kToken,
       allowLan: false,
+
+      hostId: kHostId,
     );
-    server.hostId = kHostId;
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
     clientAppDb = FushiDatabase.forTesting(
@@ -72,7 +74,12 @@ void main() {
 
   Future<SrsDbStore> device(String id) async {
     final SrsStorage srs = await openSrsTestStorage();
-    return SrsDbStore.open(core: srs.core, profileUid: kProfile, deviceId: id);
+    return SrsDbStore.open(
+      core: srs.core,
+      profileUid: kProfile,
+      deviceId: id,
+      engine: FfiFsrsEngine.create(),
+    );
   }
 
   Future<String> addNote(SrsDbStore s, String expression) => s.createNote(
@@ -554,5 +561,6 @@ class _LinkedDevice {
     core: srs.core,
     profileUid: await db.profileUidOf(profileId),
     deviceId: deviceId,
+    engine: FfiFsrsEngine.create(),
   );
 }

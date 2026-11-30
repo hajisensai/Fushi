@@ -35,11 +35,10 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/srs/srs_storage.dart'
-    show kSrsDatabaseFileName, kSrsGen4DatabaseFileName;
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_server/src/config/server_config.dart';
-import 'package:fushi_server/src/server_data_lock.dart';
+import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
@@ -61,9 +60,6 @@ const Set<String> _excludedTopLevel = <String>{
   kServerBackupDirName,
   kServerLockFileName,
 };
-
-/// 数据目录下存放 admin API 生成的备份的子目录。
-const String kServerBackupDirName = 'backups';
 
 /// 主库、新代复习库及其伴生文件（快照替代它们），以及旧复习库的 `-shm` / `-journal`（旧库本体与 `-wal` 原样拷：
 /// 它不开着，两样合起来就是一致的）。
@@ -191,15 +187,14 @@ Future<File> createServerBackup({
   DateTime? now,
 }) async {
   final Directory data = Directory(dataDir);
-  final Directory scratch = Directory(p.join(dataDir, 'tmp'));
+  final ServerPaths paths = ServerPaths(dataDir);
+  final Directory scratch = paths.temp;
   await scratch.create(recursive: true);
   final File snapshot = File(
     p.join(scratch.path, 'backup-${DateTime.now().microsecondsSinceEpoch}.db'),
   );
   final File srsSnapshot = File('${snapshot.path}.srs');
-  final File liveSrs = File(
-    p.join(dataDir, 'support', kSrsGen4DatabaseFileName),
-  );
+  final File liveSrs = File(paths.area(EngineStorageArea.srsDatabase).path);
   final File partial = File('${output.path}.partial');
   try {
     await db.customStatement(

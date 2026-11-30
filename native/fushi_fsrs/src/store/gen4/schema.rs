@@ -73,8 +73,19 @@ use rusqlite::Connection;
 /// 40025 分给同批别的 PR、最后没用）；第六波合流起 `40027`（`40026` 的形状再加 develop 上 G8-3 修复的 `media_seen`
 /// 按代号一行的集合、主键多一列 `gen`——那次修复在 develop 上单独用了 `40020`，与本线 40020 的预分配撞号，合流后
 /// 两边的表合起来才是终态，另起新号，不复用任何一边进过构建的号）。
+/// BUG-5525 起 `40028`（缓存层派生表 `rwkv_last` 与卡行删除时连带删它的触发器 `cards_gone_rwkv_last`，`cache.rs`
+/// `DDL`）：第一次给已有用户的新代库升号，只加对象，走 [ADDITIVE_FROM] 的就地升级。
 /// 整批推送前每个改表的 PR 各自用分到的号。
-pub const SCHEMA: i64 = 40_027;
+pub const SCHEMA: i64 = 40_028;
+
+/// 可以就地升到 [SCHEMA] 的旧号：从这些号到 [SCHEMA] 只**新增**表 / 索引 / 触发器（没改、没删任何已有对象），
+/// [install] 每次开库都跑的 `CREATE … IF NOT EXISTS` 补齐新对象、再写下 [SCHEMA]，就是完整的升级。新对象若是派生
+/// 层的，同一次改动升 `cache.rs` 的 `CACHE_RULES`，开库时整层重建一次填上数据。改了已有对象的升号不能进这张表，
+/// 要写真正的迁移。测试 `guards_tests.rs` `every_additive_schema_upgrades_in_place_to_the_frozen_shape` 钉住
+/// 「旧号形状的库开一次 = 新建库的形状」。升级后的库旧版本打不开（[check_kind] 的「比本版本新」）。
+///
+/// - 40027 → 40028：`rwkv_last` + `cards_gone_rwkv_last`（BUG-5525）。
+pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027];
 
 /// 新代的号段从这里起：`schema` 小于它的都不是新代库（协议 3 的 1～29 与封存值 39999）。
 pub const GEN_FLOOR: i64 = 40_000;
@@ -544,7 +555,7 @@ CREATE TABLE IF NOT EXISTS dg_dirty (
 ";
 
 /// 派生表的名字（每张都有 `col` 列）。
-pub(crate) const DERIVED_TABLES: [&str; 19] = [
+pub(crate) const DERIVED_TABLES: [&str; 20] = [
     "ent_ix",
     "reg_ix",
     "log_ix",
@@ -562,6 +573,7 @@ pub(crate) const DERIVED_TABLES: [&str; 19] = [
     "dg_dirty",
     "notes",
     "cards",
+    "rwkv_last",
     "stats",
     "anki_members",
 ];
@@ -621,10 +633,8 @@ pub(crate) fn check_kind(conn: &Connection) -> Result<(), String> {
             "gen4 store: schema {v} is newer than this build ({SCHEMA})"
         ));
     }
-    // gen4 目前没有原地升级路径：任何比 SCHEMA 旧的 gen4 schema 一律在此拒绝。
-    // 日后若加升级阶梯，必须在改动任何内容之前先调用
-    // `restore_point::snapshot_before_upgrade(path, from, SCHEMA)` 留还原点（失败只记录，不阻断）。
-    if v != SCHEMA {
+    // 比 SCHEMA 旧的只有 [ADDITIVE_FROM] 里的号能就地升级（[open] 在升级之前先留还原点），其余一律拒绝。
+    if v != SCHEMA && !ADDITIVE_FROM.contains(&v) {
         return Err(format!(
             "gen4 store: not a generation 4 library of this build (schema {v})"
         ));
@@ -792,6 +802,7 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(sql)?;
     conn.busy_timeout(BUSY_TIMEOUT).map_err(sql)?;
     check_kind(&conn)?;
+    snapshot_before_additive_upgrade(&conn, path);
     configure(&conn)?;
     in_write_tx(&conn, |c| {
         // 还没有任何表 = 这一笔建库：从第一页起就开着 `secure_delete`，记下来（`scrub.rs` 第 3 条：有这个标记的库
@@ -808,6 +819,30 @@ pub fn open(path: &Path) -> Result<Connection, String> {
         Ok(())
     })?;
     Ok(conn)
+}
+
+/// [check_kind] 放行的库若停在 [ADDITIVE_FROM] 的旧号，[install] 马上会把它就地升到 [SCHEMA]（升完旧版本就打不开了）：
+/// 动手之前先留一份 `pre_update` 还原点（`restore_point.rs`，与 Dart 侧主库同一套格式与目录）。快照失败只记进状态文件、
+/// 不阻断开库。新建库 / 已是 [SCHEMA] 的库什么都不做。
+fn snapshot_before_additive_upgrade(conn: &Connection, path: &Path) {
+    let Some(from) = stored_schema(conn) else {
+        return;
+    };
+    if !ADDITIVE_FROM.contains(&from) {
+        return;
+    }
+    // 失败原因已由 `snapshot_before_upgrade` 写进 `last_snapshot_status.srs.json`，app 启动后据此提示一次。
+    let _ = super::restore_point::snapshot_before_upgrade(path, from, SCHEMA, None);
+}
+
+/// `srs_meta` 里记的 `schema`；没有这张表 / 这一行 / 不是数字时为 `None`。只读。
+fn stored_schema(conn: &Connection) -> Option<i64> {
+    conn.query_row("SELECT value FROM srs_meta WHERE key = 'schema'", [], |r| {
+        r.get::<_, String>(0)
+    })
+    .ok()?
+    .parse::<i64>()
+    .ok()
 }
 
 /// [open] 给连接设的忙等时长（别的连接拿着锁时等多久再报 `database is locked`）。与协议 3 `store/mod.rs` 的
@@ -1090,10 +1125,23 @@ mod tests {
         }
         conn.execute_batch(&format!("PRAGMA application_id = {APPLICATION_ID};"))
             .unwrap();
-        // 魔数对、号是新代号段里更早的一版。
-        for v in [GEN_FLOOR, SCHEMA - 1] {
+        // 魔数对、号是新代号段里更早、又不能就地升级的一版。
+        let oldest_additive = *ADDITIVE_FROM.iter().min().unwrap();
+        for v in [GEN_FLOOR, oldest_additive - 1] {
             set_schema(v);
             refused("of this build");
+        }
+        // 能就地升级的旧号：认，建表补齐后写下本版本的号。
+        for &v in ADDITIVE_FROM {
+            set_schema(v);
+            assert_eq!(check_kind(&conn), Ok(()));
+            in_tx(&conn, install).unwrap();
+            let now: String = conn
+                .query_row("SELECT value FROM srs_meta WHERE key = 'schema'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(now, SCHEMA.to_string());
         }
         // 魔数对、号比本版本新。
         set_schema(SCHEMA + 1);
@@ -1396,6 +1444,53 @@ mod tests {
             })
             .unwrap();
         assert_eq!(probe, "1");
+    }
+
+    /// 停在 [ADDITIVE_FROM] 旧号的库：[open] 就地升级之前先留一份 `pre_update` 还原点（schema 旧号 → [SCHEMA]，快照里
+    /// 还是旧号）；已是 [SCHEMA] 的库再打开不留。
+    #[test]
+    fn open_snapshots_before_an_additive_upgrade_only() {
+        let dir = crate::store::sync2::tests::tempdir::new("gen4-open-snapshot");
+        let path = dir.0.join("srs4.db");
+        let store = dir.0.join(super::super::restore_point::STORE_DIR);
+        let from = *ADDITIVE_FROM.iter().min().unwrap();
+        {
+            let conn = open(&path).unwrap();
+            conn.execute(
+                "UPDATE srs_meta SET value = ?1 WHERE key = 'schema'",
+                [from.to_string()],
+            )
+            .unwrap();
+        }
+        assert!(
+            super::super::restore_point::list(&store, super::super::restore_point::DATABASE)
+                .is_empty(),
+            "a fresh install takes no restore point"
+        );
+        drop(open(&path).unwrap());
+        let points =
+            super::super::restore_point::list(&store, super::super::restore_point::DATABASE);
+        assert_eq!(points.len(), 1);
+        let (id, meta) = &points[0];
+        assert_eq!(meta.kind, "pre_update");
+        assert_eq!((meta.from_schema, meta.to_schema), (from, SCHEMA));
+        let snap = Connection::open(store.join(id).join("srs4.db")).unwrap();
+        let v: String = snap
+            .query_row("SELECT value FROM srs_meta WHERE key = 'schema'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            v,
+            from.to_string(),
+            "the snapshot holds the pre-upgrade library"
+        );
+        drop(open(&path).unwrap());
+        assert_eq!(
+            super::super::restore_point::list(&store, super::super::restore_point::DATABASE).len(),
+            1,
+            "an up-to-date library takes no further restore point"
+        );
     }
 
     /// [in_write_tx] 在跑 [f] 之前就拿到写锁：闭包里只读，别的连接也已经拿不到写锁（延迟事务这时还没锁，读完再升级

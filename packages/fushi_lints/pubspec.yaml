@@ -1,0 +1,35 @@
+name: fushi_lints
+description: >-
+  Fushi 仓库自己的 analyzer 插件：把「纯语法 / 纯 import / 纯调用形状」的代码
+  不变式写成 lint 规则，随 `flutter analyze` / `dart analyze` 与 IDE 一起报，
+  取代 fushi/test 下读源码文本的守卫测试。
+publish_to: none
+
+# 本包**不是**根 pub workspace 的成员（没有 `resolution: workspace`，根 pubspec 的
+# `workspace:` 里也没有它），有自己入库的 pubspec.lock：
+#   - 插件怎么加载与 workspace 的求解无关——分析服务器为启用的插件生成一个合成包、
+#     把本包当路径依赖、自己跑一次 pub 求解（analysis_server_plugin 的
+#     doc/using_plugins.md），用不到这里的 lock，也用不到根的 lock；
+#   - 放进 workspace 的统一求解，本包要的 analyzer 大版本就和应用侧代码生成器
+#     （fushi_core 钉的 drift_dev 等 build_runner 一族）绑在一起，两边互相卡死。
+# 这里的依赖只给「直接跑本包自己的代码」用：门（tool/gate.dart）与包测试。解析
+# 入口是 tool/pub_get_standalone.sh（本机 bootstrap、dist worker、CI 的门都调它）。
+#
+# 版本下限由分析服务器定：它为插件生成的入口包要求
+# `analysis_server_plugin: ^0.3.21-dev`（Flutter 3.50 / Dart 3.14 实测），低于它
+# 插件装不上、诊断静默消失。analysis_server_plugin 与 analyzer_testing 都把
+# analyzer 钉成精确版本，升级时三者一起挪。
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  analysis_server_plugin: ^0.3.26
+  analyzer: ^14.7.0
+  # 下面三个只给 tool/gate.dart 的仓库检查用（都是 analyzer 自己的依赖）。
+  glob: ^2.1.2
+  path: ^1.9.0
+  yaml: ^3.1.2
+
+dev_dependencies:
+  analyzer_testing: ^0.4.5
+  test: ^1.24.0

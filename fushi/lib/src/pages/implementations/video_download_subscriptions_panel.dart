@@ -70,6 +70,8 @@ import 'package:fushi/src/media/downloads/download_task_card.dart'
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ContextMenuTrigger;
 
 part '../../media/downloads/apple/apple_download_subscriptions.dart';
 
@@ -1238,7 +1240,7 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              FushiSwitch.adaptive(
+              FushiSwitch(
                 key: ValueKey<String>(
                   'video-subscription-toggle-${subscription.subscriptionId}',
                 ),

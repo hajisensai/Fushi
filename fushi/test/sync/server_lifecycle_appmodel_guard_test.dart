@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'sync_orchestrator_source_corpus.dart';
 import 'sync_settings_schema_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -27,8 +28,10 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => Directory.systemTemp.path,
-        remoteLookupServiceFactory: () =>
-            throw StateError('must not build the server while disabled'),
+        services: partialAppHostServices(
+          remoteLookupServiceFactory: () =>
+              throw StateError('must not build the server while disabled'),
+        ),
       );
 
       expect(controller.isRunning, isFalse);
@@ -51,9 +54,10 @@ void main() {
         'lib/src/sync/fushi_server_controller.dart',
       ).readAsStringSync();
       expect(
-        src.contains('libraryService:'),
+        src.contains('library: services.libraryFactory.map('),
         isTrue,
-        reason: 'controller 必须把库服务注入 server，否则 host 端点恒 404',
+        reason:
+            'controller 必须把库服务的模块表填进 FushiHostAssembly.library，否则 host 端点恒 404',
       );
     });
 
@@ -67,19 +71,20 @@ void main() {
         reason: 'AppModel 必须构造并注入 LocalLibraryHostService',
       );
       expect(
-        src.contains('libraryServiceFactory'),
+        src.contains('libraryFactory: HostProvided<AppLibraryHost>('),
         isTrue,
-        reason: 'AppModel 必须把 libraryServiceFactory 传给 controller',
+        reason:
+            'AppModel 必须把库服务的模块表交给 controller（AppHostServices.libraryFactory）',
       );
     });
 
-    test('AppModel passes target language into video sidecar matcher', () {
+    test('AppModel passes live subtitle languages into the host, not a fixed '
+        'Japanese code', () {
       final String src = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
       final int factory = src.indexOf(
-        'libraryServiceFactory: () => '
-        'LocalLibraryHostService(',
+        '(LibraryHostDependencies hostDependencies) => LocalLibraryHostService(',
       );
       expect(factory, greaterThanOrEqualTo(0));
       final int removeLocalAudio = src.indexOf(
@@ -87,40 +92,34 @@ void main() {
         factory,
       );
       expect(removeLocalAudio, greaterThan(factory));
-      final int languageArg = src.indexOf(
-        'videoSubtitleLangCode: JapaneseLanguage.instance.languageCode',
-        factory,
-      );
-      expect(
-        languageArg,
-        greaterThan(factory),
-        reason: '生产 host service 不能落回构造器默认 ja',
-      );
-      expect(
-        languageArg,
-        lessThan(removeLocalAudio),
-        reason: 'sidecar 语言匹配应使用当前学习语言偏好',
-      );
+      for (final String arg in <String>[
+        'videoSubtitleExplicitLanguage: () => jimakuDefaultLanguage',
+        'videoDefaultContentLanguage: () => defaultContentLanguage',
+      ]) {
+        final int at = src.indexOf(arg, factory);
+        expect(at, greaterThan(factory), reason: '生产 host service 要接 $arg');
+        expect(at, lessThan(removeLocalAudio), reason: '$arg 必须在 host 构造里');
+      }
+      // 每个视频按自己的语言挑 sidecar：不许再把全库钉死成日语（BUG：字幕自动
+      // 加载硬编码日语）。
+      expect(src.contains('videoSubtitleLangCode: JapaneseLanguage'), isFalse);
     });
   });
 
   group(
     'source guards: AppModel wires audio params into host service (T3.4)',
     () {
-      test(
-        'AppModel 传 localAudioEntriesProvider: 到 LocalLibraryHostService',
-        () {
-          final String src = File(
-            'lib/src/models/app_model.dart',
-          ).readAsStringSync();
-          // BUG-2815：必须是现读的 provider，不是互联启动时的快照。
-          expect(
-            src.contains('localAudioEntriesProvider: () => localAudioDbs'),
-            isTrue,
-            reason: 'AppModel 必须把现读的本地音频清单传给 LocalLibraryHostService',
-          );
-        },
-      );
+      test('AppModel 传现读的 localAudioEntries: 到 LocalLibraryHostService', () {
+        final String src = File(
+          'lib/src/models/app_model.dart',
+        ).readAsStringSync();
+        // BUG-2815：必须是现读的 provider，不是互联启动时的快照。
+        expect(
+          src.contains('localAudioEntries: () => localAudioDbs'),
+          isTrue,
+          reason: 'AppModel 必须把现读的本地音频清单传给 LocalLibraryHostService',
+        );
+      });
 
       test('AppModel 传 audioDatabaseRoot: 到 LocalLibraryHostService', () {
         final String src = File(

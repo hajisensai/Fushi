@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # macOS 版 libfushi_web_core.dylib（只出 Apple Silicon arm64：macOS 版不再支持 Intel Mac），
-# 给 app bundle 的 Contents/Frameworks 用（fushi/macos/bundle_fushi_web_core.sh 在 Xcode
+# 给 app bundle 的 Contents/Frameworks 用（fushi/macos/bundle_native_libs.sh 在 Xcode
 # 构建阶段拷进去）。
 #
 # 用法: build_macos_dylib.sh
@@ -39,13 +39,17 @@ built="target/$target/release/libfushi_web_core.dylib"
 
 mkdir -p "$OUT_DIR"
 out="$OUT_DIR/libfushi_web_core.dylib"
-cp -f "$built" "$out"
-/usr/bin/strip -x "$out"
+tmp="$out.$$.tmp"
+trap 'rm -f "${tmp:-}"' EXIT
+# 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名落位：测试进程可能正映射着旧库，原地覆盖会让它崩。
+cp -f "$built" "$tmp"
+/usr/bin/strip -x "$tmp"
 # 真加载一次：坏掉的 LINKEDIT 只有 dlopen 才暴露（nm / otool 照样读得出符号）。
-python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$out" || {
+python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$tmp" || {
   echo "dlopen failed: $out" >&2
   exit 1
 }
-lipo -info "$out"
-otool -L "$out"
+lipo -info "$tmp"
+otool -L "$tmp"
+mv -f "$tmp" "$out"
 echo "==> Done: $out ($(wc -c < "$out") bytes)"

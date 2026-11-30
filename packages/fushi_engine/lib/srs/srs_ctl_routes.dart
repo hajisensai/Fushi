@@ -46,17 +46,17 @@ class SrsCtlTarget {
 
   final SrsDbStore store;
 
-  /// 多 profile 宿主（无头服务端）里这份库的 profile uid：进撤销载荷，撤销时回到同一份；写后通知也按它。
+  /// 多 profile 宿主（无头服务端）里这份库的 profile uid：进撤销载荷，撤销时回到同一份。
   /// 单库宿主（app：只有当前 profile）为 null，撤销载荷里不带。
   final String? profile;
 }
 
-/// 路由与撤销共用的宿主依赖：取库（含宿主自己的门：模块开关、库是否就绪、点名的 profile 有没有提供）、
-/// 写后通知。
+/// 路由与撤销共用的宿主依赖：取库（含宿主自己的门：模块开关、库是否就绪、点名的 profile 有没有提供）。
+/// 没有「写后通知」：宿主要在写入后做事（app 的界面重读与推送、服务端把那份 profile 发出去）就订阅库自己的
+/// 变更流（[SrsDbStore.changes]），路由写库即可。
 class SrsCtlHost {
   const SrsCtlHost({
     required this.open,
-    required this.changed,
     this.libraryDir,
     this.retainedCopy = const SrsNativeRetainedCopyBackend(),
   });
@@ -64,9 +64,6 @@ class SrsCtlHost {
   /// 取这次调用作用的库。[profile] = 调用方给的 [kSrsCtlProfileParam]（没给 = null）；撤销时是执行那次
   /// 记进载荷的 [SrsCtlTarget.profile]。不可用时抛 [CtlFailure]。
   final Future<SrsCtlTarget> Function(String? profile) open;
-
-  /// 写完后通知宿主（app：让打开着的复习页面重读；服务端：把这份 profile 发出去）。
-  final void Function(SrsCtlTarget target) changed;
 
   /// 复习库所在目录（`srs4.db` / 保留副本 `srs.db` 所在，迁移与保留副本的全局命令按它）；宿主没有 / 还没就绪 =
   /// null（保留副本路由回 422）。整个目录一份，与 [kSrsCtlProfileParam] 无关。
@@ -345,7 +342,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
     srsCtlUndo[call] = (await store.undoable(
       () => store.sync2Resolve(held['id']! as String, delete: true),
     )).$2;
-    host.changed(target);
     return <String, Object?>{
       'conflict': held['id'],
       'entityKind': kind.wire,
@@ -368,7 +364,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
       );
     }
     await store.sync2Resolve(held['id']! as String, delete: false);
-    host.changed(target);
     return <String, Object?>{
       'conflict': held['id'],
       'entityKind': held['entityKind'],
@@ -404,7 +399,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
     srsCtlUndo[call] = (await store.undoable(
       () => store.resolveConflict(kind, entity, key, value),
     )).$2;
-    host.changed(target);
     return <String, Object?>{
       'kind': kind.wire,
       'entity': entity,
@@ -439,7 +433,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
           ? CtlFailure.notFound(message)
           : CtlFailure.badRequest(message);
     }
-    host.changed(target);
     final SrsNoteView? kept = await store.note(keep);
     return <String, Object?>{
       'keep': keep,
@@ -465,7 +458,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
     srsCtlUndo[call] = (await store.undoable(
       () => store.dismissDuplicates(notes),
     )).$2;
-    host.changed(target);
     return <String, Object?>{'dismissed': notes};
   }),
   // 批量改笔记（浏览页批量菜单的「设置卡型 / 设置字段 / 查找替换」同一组引擎函数）。
@@ -484,7 +476,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
         plan,
       );
       srsCtlUndo[call] = applied.undo;
-      if (applied.changes.isNotEmpty) host.changed(target);
       return srsCtlNotePlanJson(plan, echo, dryRun: false, applied: applied);
     }),
 ];

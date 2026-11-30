@@ -41,6 +41,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
     show kSrsSync2Namespace;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 
 import 'srs_test_support.dart';
@@ -197,6 +198,7 @@ void main() {
     await expectLater(
       SrsRemoteStore.connect(
         SrsRemoteHostClient(repository: repo, peer: oldHost.peer),
+        engine: FfiFsrsEngine.create(),
       ),
       throwsA(
         isA<InterconnectHostError>()

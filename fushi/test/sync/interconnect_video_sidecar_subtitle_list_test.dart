@@ -25,8 +25,8 @@ import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 const String _token = 'sidecar-list-token';
 
@@ -36,13 +36,12 @@ FushiDatabase _memDb() =>
 LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
-}) => LocalLibraryHostService(
-  db: db,
+}) => partialLibraryHost(
+  database: () => db,
   dictionaryResourceRoot: work,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
-  videoSubtitleLangCode: 'ja',
+  videoSubtitleExplicitLanguage: () => 'ja',
 );
 
 Future<InterconnectSyncBackend> _clientBackend(String base) async {
@@ -232,8 +231,8 @@ void main() {
     test('同目录多条 sidecar 全部列出，不含别的视频 / 非字幕文件，按名排序', () async {
       await _seedMovieWithSidecars(db, work);
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      expect(svc, isA<VideoSidecarSubtitleListHost>());
-      final List<File> files = await svc.listVideoSidecarSubtitles(
+      expect(svc.modules.videoSidecarSubtitles.valueOrNull, isNotNull);
+      final List<File> files = await svc.videos.listVideoSidecarSubtitles(
         'video/movie',
       );
       expect(files.map((File f) => p.basename(f.path)), <String>[
@@ -249,7 +248,7 @@ void main() {
 
     test('未知视频 → 空表', () async {
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      expect(await svc.listVideoSidecarSubtitles('video/nope'), isEmpty);
+      expect(await svc.videos.listVideoSidecarSubtitles('video/nope'), isEmpty);
     });
   });
 
@@ -263,7 +262,7 @@ void main() {
       work = await Directory.systemTemp.createTemp('sidecar_list_e2e_');
       hostDb = _memDb();
       await _seedMovieWithSidecars(hostDb, work);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: _token,
@@ -383,7 +382,7 @@ void main() {
       final File subtitle = File(p.join(work.path, 'movie.ja.srt'))
         ..writeAsStringSync(_srt('legacy'));
       File(p.join(work.path, 'movie.zh.srt')).writeAsStringSync(_srt('zh'));
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: _token,

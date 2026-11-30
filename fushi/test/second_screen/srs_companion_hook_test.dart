@@ -12,7 +12,6 @@ String _phase({
   bool hasError = false,
   bool finished = false,
   bool rwkvPending = false,
-  bool canSchedule = true,
   bool hasCard = true,
   bool showingAnswer = false,
 }) => srsCompanionPhase(
@@ -20,7 +19,6 @@ String _phase({
   hasError: hasError,
   finished: finished,
   rwkvPending: rwkvPending,
-  canSchedule: canSchedule,
   hasCard: hasCard,
   showingAnswer: showingAnswer,
 );
@@ -35,7 +33,6 @@ void main() {
         _phase(finished: true, rwkvPending: true),
         SrsCompanionPhases.unavailable,
       );
-      expect(_phase(canSchedule: false), SrsCompanionPhases.unavailable);
       expect(_phase(hasCard: false), SrsCompanionPhases.loading);
       expect(_phase(), SrsCompanionPhases.question);
       expect(_phase(showingAnswer: true), SrsCompanionPhases.answer);

@@ -40,9 +40,9 @@ class _CountingRuntime extends SrsAppRuntime {
         app: app,
         readStore: () async => null,
         readMedia: () async => null,
-        engine: () => null,
-        bumpRevision: () {},
-        bumpPulledRevision: () {},
+        engine: () => const SrsTestEngine(),
+        noteDetachedLocalWrite: () {},
+        noteSyncRoundChanged: () {},
       );
 
   int syncs = 0;
@@ -99,6 +99,7 @@ void main() {
       ProviderScope(
         overrides: <Override>[
           appProvider.overrideWith((Ref ref) => app),
+          ...srsTestDonationOverrides,
           srsStoreProvider.overrideWith((Ref ref) async => store),
           srsAppRuntimeProvider.overrideWithValue(runtime),
           srsRwkvServiceProvider.overrideWith((Ref ref) async => null),
@@ -113,7 +114,6 @@ void main() {
             theme: buildFushiThemeData(
               scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
               textTheme: Typography.material2021().black,
-              designSystem: FushiDesignSystem.material,
               glass: FushiGlassMaterial.off,
               glassDesign: false,
             ),

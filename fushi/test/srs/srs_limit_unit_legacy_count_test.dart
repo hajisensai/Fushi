@@ -38,7 +38,7 @@ Future<void> _ship(
 }
 
 Future<int> _count(ProviderContainer container) async {
-  container.read(srsRevisionProvider.notifier).state++;
+  container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
   return container.read(srsLimitUnitLegacyCountProvider.future);
 }
 
@@ -97,7 +97,7 @@ void main() {
     );
     clock.advance(const Duration(minutes: 1));
     await b.answer(card, 3);
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     final Future<int> second = container.read(
       srsLimitUnitLegacyCountProvider.future,
     );

@@ -585,7 +585,7 @@ void main() {
         return runMangaAudioPackageImport(
           target,
           first,
-          runId: task.id,
+          runId: task.id.value,
           onCommit: task.markCommitting,
           onCreated: (String bookKey) {
             created.add(bookKey);

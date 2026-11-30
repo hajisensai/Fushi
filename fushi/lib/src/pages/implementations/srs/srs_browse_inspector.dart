@@ -33,6 +33,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_browse_preview.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart'
     show srsSoundPlayerProvider;
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_field_ai_action.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_editors.dart';
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart' show srsPlainText;
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -191,7 +192,7 @@ class _SrsBrowseInspectorState extends ConsumerState<SrsBrowseInspector> {
     final int seq = ++_seq;
     final SrsCardDetail? detail;
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return;
       detail = await store.cardDetail(widget.row.cardId);
     } catch (e, stack) {
@@ -524,7 +525,7 @@ class _PreviewTab extends ConsumerWidget {
 
 // ---------------------------------------------------------------- 编辑
 
-class _EditTab extends StatefulWidget {
+class _EditTab extends ConsumerStatefulWidget {
   const _EditTab({
     super.key,
     required this.detail,
@@ -539,10 +540,10 @@ class _EditTab extends StatefulWidget {
   final void Function(String noteId) onOpenEditor;
 
   @override
-  State<_EditTab> createState() => _EditTabState();
+  ConsumerState<_EditTab> createState() => _EditTabState();
 }
 
-class _EditTabState extends State<_EditTab> {
+class _EditTabState extends ConsumerState<_EditTab> {
   final Map<String, SrsFieldModel> _models = <String, SrsFieldModel>{};
 
   /// 每个字段最近一次落库（或载入）的值：外部重读时只重置没在改的字段。
@@ -746,6 +747,20 @@ class _EditTabState extends State<_EditTab> {
                 key: ValueKey<String>('srs-browse-field-${f.name}'),
                 name: f.name,
                 model: _models[f.id]!,
+                // 与编辑页同一个字段 AI 键（BUG-5470）：结果换进模型后照常停笔自动保存，经浏览页写入压进撤销栈。
+                headerActions: srsFieldAiHeaderActions(
+                  this.context,
+                  ref,
+                  logTag: 'SrsBrowse.inlineFieldAi',
+                  noteType: type,
+                  field: f,
+                  model: () => _models[f.id],
+                  valuesById: () => <String, String>{
+                    for (final MapEntry<String, SrsFieldModel> e
+                        in _models.entries)
+                      e.key: e.value.value,
+                  },
+                ),
                 speechSources: srsSpeechSourcesOf<SrsFieldModel>(
                   f.name,
                   <({String name, SrsFieldModel value})>[
@@ -891,7 +906,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
   }
 
   Future<void> _read() async {
-    final SrsDbStore? store = await readSrsStore(ref);
+    final SrsCollection? store = await readSrsCollection(ref);
     if (store == null) return;
     final SrsCardHistory history = await store.history(widget.detail.card.id);
     final SrsDeckTree tree = await store.deckTree();
@@ -903,22 +918,20 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
     final SrsSchedulingConfig config = tree[deck] == null
         ? const SrsSchedulingConfig()
         : tree.schedulingConfig(deck);
-    final FsrsEngine? engine = store.engine;
+    final FsrsEngine engine = store.engine;
     final SrsAlgorithm alg = config.algorithm.memoryAlgorithm;
     final List<SrsReviewLog> logs = history.effective;
     final int interval = widget.row.intervalDays ?? 1;
-    final List<({int atMs, double r})> curve = engine == null
-        ? const <({int atMs, double r})>[]
-        : srsBrowseRetentionCurve(
-            engine: engine,
-            algorithm: alg,
-            params: config.params.length == alg.paramCount
-                ? config.params
-                : engine.defaultParams(alg),
-            logs: logs,
-            nowMs: nowMs,
-            futureDays: math.max(7, interval * 1.5),
-          );
+    final List<({int atMs, double r})> curve = srsBrowseRetentionCurve(
+      engine: engine,
+      algorithm: alg,
+      params: config.params.length == alg.paramCount
+          ? config.params
+          : engine.defaultParams(alg),
+      logs: logs,
+      nowMs: nowMs,
+      futureDays: math.max(7, interval * 1.5),
+    );
     if (!mounted) return;
     setState(() {
       _loadError = null;
@@ -1128,9 +1141,11 @@ class _LogRow extends StatelessWidget {
           if (days != null && days > 0) t.srs_browse_history_days(n: days),
         ].join(' · '),
       ),
-      trailing: log.durationMs > 0
+      trailing: srsCountedAnswerMs(log) > 0
           ? Text(
-              t.srs_browse_history_seconds(n: (log.durationMs / 1000).round()),
+              t.srs_browse_history_seconds(
+                n: (srsCountedAnswerMs(log) / 1000).round(),
+              ),
             )
           : null,
     );

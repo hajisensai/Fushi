@@ -20,9 +20,16 @@ on:
     paths:
       - '.github/**'
       - 'tool/**'
+      # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
+      # （standalone_packages_guard_test.dart）读它们。
+      - 'packages/*/tool/**'
       - '.claude/agents/**'
       # 代理定义内嵌根 CLAUDE.md（tool/claude_hooks/sync_agent_claude_md.mjs），改它要跑同步守卫。
       - 'CLAUDE.md'
+      # tool/check_release_policy.ps1 也守 Inno 安装器的签名契约（BUG-5515）。
+      - 'fushi/windows/installer/fushi.iss'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
   # 本仓日常大量直推 develop（不走 PR），而发布 workflow 的 push 已不再因 workflow / tool
   # 改动触发——直推也要有门。
   push:
@@ -30,9 +37,16 @@ on:
     paths:
       - '.github/**'
       - 'tool/**'
+      # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
+      # （standalone_packages_guard_test.dart）读它们。
+      - 'packages/*/tool/**'
       - '.claude/agents/**'
       # 代理定义内嵌根 CLAUDE.md（tool/claude_hooks/sync_agent_claude_md.mjs），改它要跑同步守卫。
       - 'CLAUDE.md'
+      # tool/check_release_policy.ps1 也守 Inno 安装器的签名契约（BUG-5515）。
+      - 'fushi/windows/installer/fushi.iss'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
 
 permissions:
   contents: read
@@ -72,9 +86,10 @@ jobs:
         run: python3 tool/symindex/symdb_test.py
       # 下面的磁盘枚举按「引用了 .github / tool 文件」整文件收测试，其中有十几个会 import
       # package:fushi、pump 真页面（如 test/reader/continuous_*_test.dart 构建设置 schema）。
-      # app 代码对 fushi_web_core 是硬依赖（设置 schema 的「广告拦截」分区在顶层取
-      # AdblockCore.catalog()），与 main.yml unit-tests 一样先编好库、经 FUSHI_WEB_CORE_LIB 指过去。
-      - uses: ./.github/actions/fushi-web-core-linux
+      # app 代码对主机测试库（登记表 native/crates.json 的 host_test_lib）是硬依赖，与 main.yml unit-tests
+      # 同一口径：先按登记表编出全部并导出 <CRATE>_LIB。清单由 action 读登记表，这里不列库名。
+      - name: Build the host test libraries (native/crates.json)
+        uses: ./.github/actions/host-test-libs
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.50.0'
@@ -98,8 +113,6 @@ jobs:
       - name: Run workflow / release-script guard tests
         working-directory: fushi
         shell: bash
-        env:
-          FUSHI_WEB_CORE_LIB: ${{ github.workspace }}/native/fushi_web_core/prebuilt/linux-x64/libfushi_web_core.so
         run: |
           set -euo pipefail
           mapfile -t files < <(grep -rlE '\.github/|\.\./tool/|\.\./\.\./tool/' test --include='*_test.dart' | sort)
