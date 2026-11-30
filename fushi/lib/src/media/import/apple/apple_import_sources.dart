@@ -352,7 +352,10 @@ class AppleImportSourceRow extends StatelessWidget {
               FushiIconButton(
                 key: ValueKey<String>('import-source-delete-${data.id}'),
                 icon: FushiIcons.removeCircle,
-                tooltip: remove?.label ?? t.media_source_remove,
+                tooltip:
+                    remove?.visibleDisabledReason ??
+                    remove?.label ??
+                    t.media_source_remove,
                 enabled: remove?.onTap != null,
                 onTap: remove?.onTap,
                 enabledColor: colors.destructive,
