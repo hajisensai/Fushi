@@ -8,18 +8,30 @@ import 'package:test/test.dart';
 /// 「找不到 path 依赖」，跑在后面则是旧机制的顺序（补丁在 pub get 之后打进全局
 /// pub cache）。
 ///
-/// 「会解析」不只是显式的 `pub get`：`flutter test|build|analyze|run|drive` 不带
-/// `--no-pub` 时先隐式 pub get，`dart run|test|build` 先查解析是否最新、过期就自己
-/// 解析，melos 的命令（含 `dart run melos ...`）读 workspace 之前先解析。
-/// 这里逐个 CI job（本地 composite action `uses: ./.github/actions/<名>` 展开成它
-/// 自己的步骤）、逐个本地入口核对顺序；每个真实 job 再做一次变异（拿掉 apply）
-/// 确认它真的会红。
+/// 「会解析」不只是显式的 `pub get`：`pub upgrade|downgrade|deps|outdated|add|remove|run`
+/// 同样先解析，`flutter test|build|analyze|run|drive` 不带 `--no-pub` 时先隐式 pub get，
+/// `dart run|test|build` 先查解析是否最新、过期就自己解析，melos 的命令（含
+/// `dart run melos ...`）读 workspace 之前先解析。
+///
+/// 这里逐个 CI job 核对顺序：本地 composite action（`uses: ./.github/actions/<名>`）
+/// 展开成它自己的步骤；`run:` 里调起的仓库内脚本（`bash|sh|source x.sh`、
+/// `pwsh|powershell [-File] x.ps1`、`./x.sh`）就地展开、递归往里看；带 `if:` 的备补丁
+/// 步骤只对同一条件下的后续步骤算数（条件不成立时它被跳过）。边界：经 Dart / Python
+/// 工具、变量拼出的路径、make 调起的脚本不往里看。每个真实 job 再做两种变异（拿掉
+/// 备补丁、给备补丁加一个别的条件），确认它真的会红。最后核对各本地入口的顺序。
 void main() {
   /// 测试 cwd 恒为 `fushi/`。
   final String root = Directory.current.parent.path;
 
   String read(String rel) =>
       File('$root/$rel').readAsStringSync().replaceAll('\r\n', '\n');
+
+  String? repoFile(String rel) {
+    final File f = File('$root/$rel');
+    return f.existsSync()
+        ? f.readAsStringSync().replaceAll('\r\n', '\n')
+        : null;
+  }
 
   Map<String, List<CiStep>> actions() => <String, List<CiStep>>{
     for (final Directory d in Directory(
@@ -31,11 +43,14 @@ void main() {
   };
 
   group('解析器自检', () {
-    test('隐式解析：flutter 不带 --no-pub、dart run/test/build、melos 都算', () {
+    test('隐式解析：pub 各子命令、flutter 不带 --no-pub、dart run/test/build、melos 都算', () {
       for (final String cmd in <String>[
         'flutter pub get',
         'dart pub get',
         'flutter pub upgrade',
+        'flutter pub deps --style=compact',
+        'dart pub outdated',
+        'flutter pub downgrade',
         'flutter test test/a_test.dart',
         'flutter build windows --release',
         'flutter analyze',
@@ -65,7 +80,7 @@ void main() {
       }
     });
 
-    test('同 job 先 apply 后解析算对；反过来、缺失、藏在 action 里都算错', () {
+    test('同 job 先 apply 后解析算对；反过来、缺失、藏在 action / 脚本里、条件不同都算错', () {
       const String wf = '''
 jobs:
   good:
@@ -101,6 +116,11 @@ jobs:
     steps:
       - run: flutter analyze
       - run: bash ci/apply-patches.sh
+  deps:
+    runs-on: x
+    steps:
+      - run: flutter pub deps --style=compact
+      - run: bash ci/apply-patches.sh
   nopub:
     runs-on: x
     steps:
@@ -114,6 +134,41 @@ jobs:
     runs-on: x
     steps:
       - uses: ./.github/actions/applies
+      - run: flutter test
+  conditional:
+    runs-on: x
+    steps:
+      - if: github.event_name == 'push'
+        run: bash ci/apply-patches.sh
+      - run: flutter pub get
+  samecondition:
+    runs-on: x
+    steps:
+      - if: steps.c.outputs.go == 'true'
+        run: bash ci/apply-patches.sh
+      - if: steps.c.outputs.go == 'true'
+        run: flutter pub get
+  conditionalaction:
+    runs-on: x
+    steps:
+      - uses: ./.github/actions/applies
+        if: runner.os == 'Linux'
+      - run: flutter test
+  viascript:
+    runs-on: x
+    steps:
+      - run: bash tool/ci/resolve.sh
+      - run: bash ci/apply-patches.sh
+  viascriptwd:
+    runs-on: x
+    steps:
+      - working-directory: fushi
+        run: pwsh -NoProfile -File ../tool/ci/nested.ps1
+      - run: bash ci/apply-patches.sh
+  scriptapplies:
+    runs-on: x
+    steps:
+      - run: ./tool/ci/prepare.sh
       - run: flutter test
   missing:
     runs-on: x
@@ -147,21 +202,36 @@ runs:
         bash ci/apply-patches.sh
 '''),
       };
-      expect(jobsResolvingBeforePatches(wf, fake), <String>[
-        'late',
-        'implicit',
-        'viaaction',
-        'missing',
-        'melos',
-      ]);
+      final Map<String, String> scripts = <String, String>{
+        'tool/ci/resolve.sh':
+            '#!/bin/sh\n# flutter test in a comment\nflutter pub get\n',
+        'tool/ci/nested.ps1': '& bash tool/ci/resolve.sh\n',
+        'tool/ci/prepare.sh': 'bash ci/apply-patches.sh\nflutter pub get\n',
+      };
+      expect(
+        jobsResolvingBeforePatches(wf, fake, (String p) => scripts[p]),
+        <String>[
+          'late',
+          'implicit',
+          'deps',
+          'viaaction',
+          'conditional',
+          'conditionalaction',
+          'viascript',
+          'viascriptwd',
+          'missing',
+          'melos',
+        ],
+      );
     });
   });
 
-  test('每个 CI job：workspace 第一次解析依赖之前先备补丁包（变异：拿掉 apply 必红）', () {
+  test('每个 CI job：workspace 第一次解析依赖之前先备补丁包（变异：拿掉 / 加条件必红）', () {
     final Map<String, List<CiStep>> acts = actions();
     final List<String> bad = <String>[];
     final List<String> unkillable = <String>[];
     int resolvingJobs = 0;
+    int inlinedScripts = 0;
     for (final File f in Directory(
       '$root/.github/workflows',
     ).listSync().whereType<File>().where((File f) => f.path.endsWith('.yml'))) {
@@ -169,37 +239,56 @@ runs:
       final String name = f.path.replaceAll(r'\', '/').split('/').last;
       final Map<String, List<CiStep>> jobs = workflowJobs(text);
       for (final MapEntry<String, List<CiStep>> job in jobs.entries) {
-        final List<String> flat = expandSteps(job.value, acts);
-        if (!flat.any((String s) => firstResolve(s) != null)) continue;
+        final List<FlatStep> flat = expandSteps(job.value, acts, repoFile);
+        if (!flat.any((FlatStep s) => firstResolve(s.script) != null)) continue;
         resolvingJobs++;
+        for (final CiStep s in job.value) {
+          if (inlineScripts(s.run, s.workDir, repoFile).length >
+              _shell(s.run).length + 1) {
+            inlinedScripts++;
+          }
+        }
         if (!resolvesAfterPatches(flat)) {
           bad.add('$name/${job.key}');
           continue;
         }
-        // 变异：同一个 job 去掉备补丁的那一步，守卫必须报它。
-        final List<String> mutated = <String>[
-          for (final String s in flat) s.replaceAll(_patches, 'true'),
+        // 变异 1：同一个 job 去掉备补丁（含被调起脚本里的），守卫必须报它。
+        final List<FlatStep> stripped = <FlatStep>[
+          for (final FlatStep s in flat)
+            FlatStep(s.script.replaceAll(_patches, 'true'), s.cond),
         ];
-        if (resolvesAfterPatches(mutated)) unkillable.add('$name/${job.key}');
+        // 变异 2：备补丁的步骤换成一个别的条件（可能被跳过），守卫也必须报它。
+        final List<FlatStep> skipped = <FlatStep>[
+          for (final FlatStep s in flat)
+            _patches.hasMatch(_shell(s.script))
+                ? FlatStep(s.script, '__mutant_${s.cond}')
+                : s,
+        ];
+        if (resolvesAfterPatches(stripped) || resolvesAfterPatches(skipped)) {
+          unkillable.add('$name/${job.key}');
+        }
       }
     }
     expect(resolvingJobs, greaterThan(20), reason: '扫描面空了，这条守卫等于没跑');
+    expect(inlinedScripts, greaterThan(5), reason: '没有展开任何被调起的仓库脚本');
     expect(
       bad,
       isEmpty,
       reason:
-          '这些 job 在备补丁包（ci/apply-patches.sh / build_*_bundle prepare）之前（或根本没备）'
-          '就解析了 workspace 依赖（pub get，或不带 --no-pub 的 flutter test/build/analyze、'
-          'dart run/test/build、melos）：\n${bad.join('\n')}\n'
-          '在第一个会解析的命令之前加一步 `bash ci/apply-patches.sh`。',
+          '这些 job 在备补丁包（ci/apply-patches.sh / build_*_bundle prepare）之前（或根本没备、'
+          '或只在别的 if: 条件下备）就解析了 workspace 依赖（pub get/upgrade/deps/outdated…，'
+          '或不带 --no-pub 的 flutter test/build/analyze、dart run/test/build、melos，'
+          '含它调起的仓库脚本里的）：\n${bad.join('\n')}\n'
+          '在第一个会解析的命令之前加一步无条件的 `bash ci/apply-patches.sh`。',
     );
     expect(unkillable, isEmpty, reason: '变异后仍判绿，判据失效：$unkillable');
   });
 
   test('本地 composite action 自己不解析 workspace（要解析就在 action 里先备补丁包）', () {
+    final Map<String, List<CiStep>> acts = actions();
     final List<String> bad = <String>[
-      for (final MapEntry<String, List<CiStep>> a in actions().entries)
-        if (!resolvesAfterPatches(expandSteps(a.value, actions()))) a.key,
+      for (final MapEntry<String, List<CiStep>> a in acts.entries)
+        if (!resolvesAfterPatches(expandSteps(a.value, acts, repoFile))) a.key,
     ];
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
@@ -296,7 +385,10 @@ final RegExp _patches = RegExp(
 );
 
 final List<RegExp> _resolvers = <RegExp>[
-  RegExp(r'\b(?:flutter|dart)\s+pub\s+(?:get|upgrade|downgrade|add|remove)\b'),
+  // Every pub subcommand that resolves (or reads a resolution it refreshes first).
+  RegExp(
+    r'\b(?:flutter|dart)\s+pub\s+(?:get|upgrade|downgrade|add|remove|deps|outdated|run|publish|unpack)\b',
+  ),
   RegExp(r'\bflutter\s+(?:test|build|analyze|run|drive|gen-l10n)\b'),
   RegExp(r'\bdart\s+(?:run|test|build)\b'),
   RegExp(
@@ -305,7 +397,9 @@ final List<RegExp> _resolvers = <RegExp>[
 ];
 
 /// [script] as the shell sees the commands: comments dropped, `\`-continued
-/// lines joined.
+/// lines joined, single-quoted strings (literal data in sh and PowerShell, e.g.
+/// a policy script's `'flutter build windows --release'` needle) emptied unless
+/// they are the command of `sh -c` / `pwsh -Command`.
 String _shell(String script) => script
     .split('\n')
     .map((String l) {
@@ -313,7 +407,11 @@ String _shell(String script) => script
       return hash < 0 ? l : l.substring(0, hash);
     })
     .join('\n')
-    .replaceAll(RegExp(r'\\\n'), ' ');
+    .replaceAll(RegExp(r'\\\n'), ' ')
+    .replaceAllMapped(
+      RegExp(r"(\s-c\s+|\s-Command\s+)?'[^'\n]*'"),
+      (Match m) => m.group(1) != null ? m.group(0)! : "''",
+    );
 
 /// Offset (in [_shell] of [script]) of the first command that resolves the
 /// workspace, or null. A `flutter` command with `--no-pub` in its own segment
@@ -351,55 +449,146 @@ int? _firstResolveIn(String text) {
   return best;
 }
 
-/// True when no script resolves the workspace before the patched packages are
-/// prepared (by an earlier script, or earlier in the same one).
-bool resolvesAfterPatches(List<String> scripts) {
-  for (final String s in scripts) {
-    final String text = _shell(s);
+/// One step after expansion: its script (repo scripts it calls inlined) and
+/// the `if:` it runs under ('' = always; a local action's steps inherit the
+/// `uses:` step's condition).
+class FlatStep {
+  FlatStep(this.script, this.cond);
+  final String script;
+  final String cond;
+}
+
+/// True when every command that resolves the workspace runs after the patched
+/// packages were prepared: by an earlier step that always runs or runs under
+/// the same `if:`, or earlier in the same script. A preparing step under
+/// another condition does not count -- it may have been skipped.
+bool resolvesAfterPatches(List<FlatStep> steps) {
+  final Set<String> prepared = <String>{};
+  for (final FlatStep s in steps) {
+    final String text = _shell(s.script);
     final int? get = _firstResolveIn(text);
     final int apply = _patches.firstMatch(text)?.start ?? -1;
-    if (get != null) return apply >= 0 && apply < get;
-    if (apply >= 0) return true;
+    if (get != null &&
+        !prepared.contains('') &&
+        !prepared.contains(s.cond) &&
+        !(apply >= 0 && apply < get)) {
+      return false;
+    }
+    if (apply >= 0) prepared.add(s.cond);
   }
   return true;
 }
 
-/// One workflow / action step: its `run:` script, or the local action it `uses:`.
+/// One workflow / action step: its `run:` script, or the local action it
+/// `uses:`, its `if:` and `working-directory:`.
 class CiStep {
-  CiStep({this.run = '', this.uses});
+  CiStep({this.run = '', this.uses, this.cond = '', this.workDir = ''});
   final String run;
   final String? uses;
+  final String cond;
+  final String workDir;
 }
 
-/// The run scripts of [steps], local actions replaced by their own steps.
-List<String> expandSteps(
+/// Reads a repo file by its repo-relative path, or null when there is none.
+typedef RepoReader = String? Function(String relativePath);
+
+/// The steps of [steps] as they execute: local actions replaced by their own
+/// steps, and every repo script a `run:` calls (`bash|sh|source|. x.sh`,
+/// `pwsh|powershell [-File] x.ps1`, `./x.sh`) inlined right after the call,
+/// recursively. Boundary: scripts reached any other way (a Dart / Python tool,
+/// a path built from a variable, `make`) are not followed.
+List<FlatStep> expandSteps(
   List<CiStep> steps,
-  Map<String, List<CiStep>> actions, [
+  Map<String, List<CiStep>> actions,
+  RepoReader repo, [
+  String parentCond = '',
   int depth = 0,
 ]) {
-  final List<String> out = <String>[];
+  final List<FlatStep> out = <FlatStep>[];
   for (final CiStep s in steps) {
+    final String cond = <String>[
+      parentCond,
+      s.cond,
+    ].where((String c) => c.isNotEmpty).join(' && ');
     final String? uses = s.uses;
     if (uses != null && uses.startsWith('./') && depth < 5) {
       final List<CiStep>? inner = actions[uses.replaceAll(RegExp(r'/$'), '')];
       if (inner == null) {
         throw StateError('local action $uses has no action.yml');
       }
-      out.addAll(expandSteps(inner, actions, depth + 1));
+      out.addAll(expandSteps(inner, actions, repo, cond, depth + 1));
     } else {
-      out.add(s.run);
+      out.add(FlatStep(inlineScripts(s.run, s.workDir, repo), cond));
     }
   }
   return out;
 }
 
+final RegExp _scriptCall = RegExp(
+  r'(?:^|[\s;&|(])(?:(?:bash|sh|source|\.|pwsh|powershell(?:\.exe)?)(?:\s+-[A-Za-z]+(?:\s+(?!-)\S+)?)*\s+)?'
+  r'''["']?((?:\.{1,2}/)?[\w.\-/]+\.(?:sh|ps1))["']?''',
+);
+
+/// [script] with each repo script it calls inlined after the call.
+String inlineScripts(
+  String script,
+  String workDir,
+  RepoReader repo, [
+  Set<String>? seen,
+]) {
+  final Set<String> visiting = seen ?? <String>{};
+  final StringBuffer out = StringBuffer();
+  for (final String line in _shell(script).split('\n')) {
+    out.writeln(line);
+    for (final RegExpMatch m in _scriptCall.allMatches(line)) {
+      final String rel = _normalize(
+        workDir.isEmpty ? m.group(1)! : '$workDir/${m.group(1)!}',
+      );
+      if (visiting.contains(rel)) continue;
+      final String? body = repo(rel);
+      if (body == null) continue;
+      final String dir = rel.contains('/')
+          ? rel.substring(0, rel.lastIndexOf('/'))
+          : '';
+      // Inside a script, relative calls are from the repo root or the
+      // script's own directory; scripts here cd to the root first.
+      out.writeln(
+        inlineScripts(
+          body,
+          '',
+          (String p) => repo(p) ?? repo('$dir/$p'),
+          <String>{...visiting, rel},
+        ),
+      );
+    }
+  }
+  return out.toString();
+}
+
+String _normalize(String path) {
+  final List<String> parts = <String>[];
+  for (final String p in path.replaceAll(r'\', '/').split('/')) {
+    if (p.isEmpty || p == '.') continue;
+    if (p == '..') {
+      if (parts.isNotEmpty) parts.removeLast();
+      continue;
+    }
+    parts.add(p);
+  }
+  return parts.join('/');
+}
+
 /// Jobs of [workflow] that resolve the workspace before preparing the patched packages.
 List<String> jobsResolvingBeforePatches(
   String workflow,
-  Map<String, List<CiStep>> actions,
-) => <String>[
+  Map<String, List<CiStep>> actions, [
+  RepoReader? repo,
+]) => <String>[
   for (final MapEntry<String, List<CiStep>> j in workflowJobs(workflow).entries)
-    if (!resolvesAfterPatches(expandSteps(j.value, actions))) j.key,
+    if (!resolvesAfterPatches(
+      expandSteps(j.value, actions, repo ?? (String _) => null),
+    ))
+      j.key,
 ];
 
 /// `jobs:` of a workflow: job id -> steps.
@@ -474,7 +663,8 @@ int _indent(String l) => l.length - l.trimLeft().length;
   return (<CiStep>[for (final List<String> it in items) _step(it)], i);
 }
 
-/// The `run:` script (inline or block scalar) and `uses:` of one step item.
+/// The `run:` script (inline or block scalar), `uses:`, `if:` and
+/// `working-directory:` of one step item.
 CiStep _step(List<String> item) {
   // Make the `- ` item marker a plain key indent, so every key has the same indent.
   final List<String> ls = <String>[
@@ -484,11 +674,21 @@ CiStep _step(List<String> item) {
   final int keyIndent = _indent(ls.first);
   String run = '';
   String? uses;
+  String cond = '';
+  String workDir = '';
   for (int i = 0; i < ls.length; i++) {
     final String l = ls[i];
     if (_indent(l) != keyIndent) continue;
     final RegExpMatch? u = RegExp(r'^\s*uses:\s*(\S+)').firstMatch(l);
     if (u != null) uses = u.group(1);
+    final RegExpMatch? c = RegExp(r'^\s*if:\s*(.*)$').firstMatch(l);
+    if (c != null) cond = c.group(1)!.trim();
+    final RegExpMatch? w = RegExp(
+      r'^\s*working-directory:\s*(\S+)',
+    ).firstMatch(l);
+    if (w != null) {
+      workDir = w.group(1)!.replaceAll(RegExp(r'''^["']|["']$'''), '');
+    }
     final RegExpMatch? r = RegExp(r'^\s*run:\s*(.*)$').firstMatch(l);
     if (r == null) continue;
     final String head = r.group(1)!.trim();
@@ -503,5 +703,5 @@ CiStep _step(List<String> item) {
     }
     run = body.join('\n');
   }
-  return CiStep(run: run, uses: uses);
+  return CiStep(run: run, uses: uses, cond: cond, workDir: workDir);
 }

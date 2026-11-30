@@ -23,6 +23,8 @@ void main() {
   late String hosted;
   late String hostDir;
   int archiveRequests = 0;
+  // true: the archive download sends a few bytes, then nothing (a hung transfer).
+  bool stallArchive = false;
   final Map<String, Uint8List> archives = <String, Uint8List>{};
 
   // 上游 foo 1.0.0。
@@ -36,6 +38,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('patched_pub_test_');
     archiveRequests = 0;
+    stallArchive = false;
     archives
       ..clear()
       ..['foo-1.0.0'] = Uint8List.fromList(
@@ -46,10 +49,12 @@ void main() {
     hostDir = '127.0.0.1%58${server.port}';
     server.listen((HttpRequest req) async {
       final String p = req.uri.path;
-      final RegExpMatch? api = RegExp(r'^/api/packages/(\w+)/versions/(.+)$')
-          .firstMatch(p);
-      final RegExpMatch? arc = RegExp(r'^/archives/(.+)\.tar\.gz$')
-          .firstMatch(p);
+      final RegExpMatch? api = RegExp(
+        r'^/api/packages/(\w+)/versions/(.+)$',
+      ).firstMatch(p);
+      final RegExpMatch? arc = RegExp(
+        r'^/archives/(.+)\.tar\.gz$',
+      ).firstMatch(p);
       if (api != null) {
         final String id = '${api[1]}-${Uri.decodeComponent(api[2]!)}';
         final Uint8List? a = archives[id];
@@ -65,6 +70,13 @@ void main() {
         }
       } else if (arc != null && archives.containsKey(arc[1])) {
         archiveRequests++;
+        if (stallArchive) {
+          req.response.add(archives[arc[1]]!.sublist(0, 10));
+          await req.response.flush();
+          // Hang until the client gives up (or tearDown closes the server).
+          await Future<void>.delayed(const Duration(seconds: 30));
+          return;
+        }
         req.response.add(archives[arc[1]]!);
       } else {
         req.response.statusCode = 404;
@@ -139,12 +151,17 @@ void main() {
         ),
   };
 
-  PatchedPubEnv env(String repo, List<String> log) => PatchedPubEnv(
+  PatchedPubEnv env(
+    String repo,
+    List<String> log, {
+    Duration stall = const Duration(seconds: 60),
+  }) => PatchedPubEnv(
     repoRoot: repo,
     pubCache: cacheDir(),
     store: '${tmp.path}/store',
     hostedUrl: hosted,
     log: log.add,
+    httpStall: stall,
   );
 
   String linkTarget(String repo) =>
@@ -227,8 +244,11 @@ void main() {
         reason: '上游的可执行位要保留（pub 解压时也保留）',
       );
     }
-    // B 不打 foo 的补丁：什么都不链。
-    expect(Directory('$b/$kLinkDir').listSync(), isEmpty);
+    // B 不打 foo 的补丁：什么都不链（只有说明文件）。
+    expect(
+      Directory('$b/$kLinkDir').listSync(followLinks: false).whereType<Link>(),
+      isEmpty,
+    );
     // 同一份补丁只建一次，后来者复用。
     expect(logA.where((String l) => l.contains('built ')).length, 1);
     // 全局 pub cache 原封不动（B 编到的就是 pub.dev 原包）。
@@ -254,8 +274,9 @@ void main() {
     final String first = linkTarget(a);
     expect(linkTarget(a2), first, reason: '同一份补丁在两个 checkout 里是同一个条目');
 
-    File('$a/ci/patches/hosted/foo-1.0.0/lib/foo.dart')
-        .writeAsStringSync('int answer() => 43;\n');
+    File(
+      '$a/ci/patches/hosted/foo-1.0.0/lib/foo.dart',
+    ).writeAsStringSync('int answer() => 43;\n');
     expect(checkLinks(env(a, <String>[])), isNotEmpty, reason: '补丁变了，链接就过期');
     await linkAll(env(a, <String>[]));
     expect(linkTarget(a), isNot(first));
@@ -329,8 +350,9 @@ void main() {
       'a',
       patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
     );
-    File('$a/ci/patches/hosted.sha256')
-        .writeAsStringSync('${'0' * 64}  foo-1.0.0\n');
+    File(
+      '$a/ci/patches/hosted.sha256',
+    ).writeAsStringSync('${'0' * 64}  foo-1.0.0\n');
     await expectLater(
       linkAll(env(a, <String>[])),
       throwsA(isA<PatchedPubException>()),
@@ -409,8 +431,9 @@ void main() {
     final PatchedPubEnv e = env(a, <String>[]);
     expect(pubCacheResidue(e), isEmpty);
     // 旧 apply-patches 的做法：把补丁 cp 进 pub cache。
-    File('${fooInCache()}/lib/foo.dart')
-        .writeAsStringSync('int answer() => 42;\n');
+    File(
+      '${fooInCache()}/lib/foo.dart',
+    ).writeAsStringSync('int answer() => 42;\n');
     expect(
       pubCacheResidue(e).map((String p) => p.replaceAll(r'\', '/')),
       <String>['${fooInCache()}/lib/foo.dart'.replaceAll(r'\', '/')],
@@ -484,6 +507,160 @@ void main() {
       File('$c/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
       'int answer() => 43;\n',
     );
+  });
+
+  String dartExe() {
+    final String? sdk = Platform.environment['FLUTTER_ROOT'];
+    expect(sdk, isNotNull, reason: 'flutter test 会把 FLUTTER_ROOT 传给测试进程');
+    return '$sdk/bin/cache/dart-sdk/bin/dart${Platform.isWindows ? '.exe' : ''}';
+  }
+
+  test('下载卡住：无进展超时即失败，临时目录清掉，不留条目', () async {
+    stallArchive = true;
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final Stopwatch sw = Stopwatch()..start();
+    await expectLater(
+      linkAll(env(a, <String>[], stall: const Duration(seconds: 1))),
+      throwsA(
+        isA<PatchedPubException>().having(
+          (PatchedPubException e) => e.message,
+          'message',
+          contains('no progress'),
+        ),
+      ),
+    );
+    expect(sw.elapsed, lessThan(const Duration(seconds: 20)));
+    final String store = '${tmp.path}/store';
+    expect(Directory('$store/.tmp').listSync(), isEmpty);
+    expect(
+      Directory(store).listSync().whereType<Directory>().where(
+        (Directory d) => d.path.contains('foo-1.0.0-'),
+      ),
+      isEmpty,
+    );
+  });
+
+  test('缺清单（没走完校验）的条目不算数：check 报不完整，link 按同一个键重建', () async {
+    final List<String> log = <String>[];
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    await linkAll(env(a, log));
+    final String entry = linkTarget(a);
+    final String key = entry.split('/').last;
+    expect(entryComplete(Directory(entry), key), isTrue);
+    expect(
+      File('$a/$kLinkDir/$kLinkDirReadme').readAsStringSync(),
+      contains('bash ci/apply-patches.sh'),
+      reason: 'pub 只报找不到包，链接目录里要有修法',
+    );
+    // 一个被打断的构建：少文件、没有清单。
+    File('$entry/$kEntryManifest').deleteSync();
+    File('$entry/lib/src/util.dart').deleteSync();
+    expect(checkLinks(env(a, log)), contains(contains('incomplete')));
+    await linkAll(env(a, log));
+    expect(linkTarget(a), entry);
+    expect(entryComplete(Directory(entry), key), isTrue);
+    expect(
+      File('$a/$kLinkDir/foo/lib/src/util.dart').readAsStringSync(),
+      'int util() => 2;\n',
+    );
+    expect(checkLinks(env(a, log)), isEmpty);
+    expect(
+      Directory('$a/$kLinkDir').listSync().map((FileSystemEntity e) => e.path),
+      hasLength(2),
+      reason: '链接与 README，旧链接清理不删 README',
+    );
+  });
+
+  test('store gc：属主进程活着的临时构建不清（再老也不清），属主没了才清', () async {
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final String store = '${tmp.path}/store';
+    final File script = File('${tmp.path}/owner_child.dart')
+      ..writeAsStringSync('''
+import 'dart:io';
+import '${File('tool/patched_pub.dart').absolute.uri}';
+Future<void> main(List<String> a) async {
+  final PatchedPubEnv env = PatchedPubEnv(
+    repoRoot: a[0], pubCache: a[1], store: a[2], hostedUrl: 'http://127.0.0.1:9');
+  final OwnedTemp o = OwnedTemp.create(env, 'foo-1.0.0-0123456789abcdef');
+  File('\${o.dir.path}/half').writeAsStringSync('x');
+  stdout.writeln(o.dir.path);
+  await stdin.first;
+}
+''');
+    final Process p = await Process.start(dartExe(), <String>[
+      script.path,
+      a,
+      cacheDir(),
+      store,
+    ]);
+    final StringBuffer err = StringBuffer();
+    unawaited(p.stderr.transform(utf8.decoder).forEach(err.write));
+    final String dir =
+        (await p.stdout
+                .transform(utf8.decoder)
+                .transform(const LineSplitter())
+                .first)
+            .trim();
+    expect(Directory(dir).existsSync(), isTrue, reason: '$err');
+    // 远超「1 小时」：只看时间的话这里就删了。
+    final DateTime later = DateTime.now().add(const Duration(days: 2));
+    gcStore(env(a, <String>[]), now: later);
+    expect(Directory(dir).existsSync(), isTrue, reason: '属主进程还活着（还在下载）');
+    p.kill(ProcessSignal.sigkill);
+    await p.exitCode;
+    // Windows 在进程结束后异步释放它的文件锁（LockFileEx 文档：取决于系统资源），
+    // 所以这里给几秒让锁落地；gc 自己从不等，下次 sync 再看。
+    for (int i = 0; i < 50 && Directory(dir).existsSync(); i++) {
+      gcStore(env(a, <String>[]), now: later);
+      if (Directory(dir).existsSync()) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+    expect(Directory(dir).existsSync(), isFalse, reason: '属主被杀，残骸要清');
+    expect(File('$dir$kOwnerSuffix').existsSync(), isFalse);
+  });
+
+  test('heal 持 store 共享锁：gc 拿着独占锁时 heal 等它放开，不和删除撞上', () async {
+    seedPristineCache();
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final String store = '${tmp.path}/store';
+    Directory(store).createSync(recursive: true);
+    final RandomAccessFile held = File(
+      '$store/.gc.lock',
+    ).openSync(mode: FileMode.append)..lockSync(FileLock.exclusive);
+    final Process p = await Process.start(
+      dartExe(),
+      <String>['tool/patched_pub.dart', 'heal', '--repo=$a'],
+      environment: <String, String>{
+        'PUB_CACHE': cacheDir(),
+        'FUSHI_PATCHED_PUB_STORE': store,
+        'PUB_HOSTED_URL': hosted,
+      },
+    );
+    final StringBuffer out = StringBuffer();
+    final Future<void> drained = Future.wait(<Future<void>>[
+      p.stdout.transform(utf8.decoder).forEach(out.write),
+      p.stderr.transform(utf8.decoder).forEach(out.write),
+    ]);
+    int? early;
+    unawaited(p.exitCode.then((int c) => early = c));
+    await Future<void>.delayed(const Duration(seconds: 3));
+    expect(early, isNull, reason: 'gc 持独占锁时 heal 必须等：$out');
+    held.closeSync();
+    expect(await p.exitCode, 0, reason: '$out');
+    await drained;
   });
 
   test('store 不许放进 pub cache 里', () {

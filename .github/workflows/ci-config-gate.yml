@@ -61,6 +61,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        # Full history, blobs on demand: tool/server_release_plan_test.py checks that
+        # SERVER_BUILD_FLOOR is an ancestor of HEAD (git merge-base --is-ancestor).
+        with:
+          fetch-depth: 0
+          filter: blob:none
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       # 必须紧跟 checkout（vendored_binaries_manifest_guard_test 钉住）。
       - name: Fetch vendored binaries
