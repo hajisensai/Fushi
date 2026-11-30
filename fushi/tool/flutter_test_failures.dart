@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_client.dart';
+import 'sched/sched_dist_job.dart' show kSchedUnavailableExit;
+import 'sched/sched_entry.dart';
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
-import 'test_flow/heavy_lease.dart';
+import 'test_flow/heavy_job.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/suite_timings.dart';
@@ -17,8 +20,8 @@ Future<void> main(List<String> args) async {
   final _FlutterTestFailureOptions options = _FlutterTestFailureOptions.parse(
     args,
   );
-  // The machine-wide heavy-run lease (test_flow/heavy_lease.dart; nothing on
-  // CI): a slot, and this worktree's build/ and default
+  // The machine-wide heavy-run lease (the scheduler, sched/sched_entry.dart;
+  // nothing on CI): a slot, and this worktree's build/ and default
   // output directory to itself -- two runs in one checkout used to fight over
   // sqlite3.dll and flutter_test.jsonl.
   final HeavyNeed need = heavyNeedFor(HeavyKind.test);
@@ -47,18 +50,36 @@ Future<void> main(List<String> args) async {
     }
     if (native.prepared) stderr.writeln(native.message);
   }
-  final HeavyLease lease;
+  final SchedEntry entry;
+  final SchedHeld lease;
   try {
-    lease = await acquireHeavyLease(
-      need: need,
-      label: label,
-      worktreeRoot: checkout,
-      waitMax: options.waitMaxMinutes > 0
-          ? Duration(minutes: options.waitMaxMinutes)
-          : null,
+    entry = await SchedEntry.open(label, log: stderr.writeln);
+    lease = await entry.holdHere(
+      SchedLeaseRequest(
+        kind: need.kind,
+        label: label,
+        cwd: Directory.current.absolute.path,
+        worktreeRoot: checkout,
+        bookMb: need.bookedMb,
+        capMb: need.capMb,
+        light: need.light,
+        worktreeExclusive: need.worktreeExclusive,
+        waitMax: options.waitMaxMinutes > 0
+            ? Duration(minutes: options.waitMaxMinutes)
+            : null,
+        via: kHeavyViaFlutterTestFailures,
+      ),
+      log: stderr.writeln,
     );
-  } on HeavyLeaseTimeout catch (e) {
-    stderr.writeln(e.message);
+  } on SchedUnavailable catch (e) {
+    stderr.writeln('$e');
+    stdout.writeln(
+      '$kFlutterTestVerdictPrefix FAILED - not run: $e (tests completed: 0)',
+    );
+    exit(kSchedUnavailableExit);
+  } on Object catch (e) {
+    if (e is! SchedHopeless && e is! HeavyWaitTimeout) rethrow;
+    stderr.writeln('$e');
     stdout.writeln(
       '$kFlutterTestVerdictPrefix FAILED - not admitted: the '
       'machine had no room (tests completed: 0)',
@@ -108,8 +129,9 @@ Future<void> main(List<String> args) async {
   }
   await logSink.close();
   await stderrSink.close();
-  lease.release();
   final int? peak = job?.peakMb();
+  await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
+  await entry.close();
   // A holder of the machine-wide queue like a heavy.dart run: one history
   // line (heavy.dart --stats / --replay). None when no slot was taken
   // (nested under a lease, CI).

@@ -24,9 +24,9 @@
 //   * analyze runs after the tests, not alongside (--parallel restores the old
 //     overlap for a machine nobody else is using);
 //   * every `flutter test` batch and every analyze holds the machine-wide
-//     heavy-run lease (test_flow/heavy_lease.dart, shared with tool/heavy.dart
-//     and flutter_test_failures.dart): an OS-locked slot and the worktree's
-//     build/ to itself (no memory admission since 2026-10-03). Steps queue
+//     heavy-run lease (the machine's scheduler, tool/sched/, shared with
+//     tool/heavy.dart and flutter_test_failures.dart): a slot whose memory
+//     booking fits next to the others', and the worktree's build/ to itself. Steps queue
 //     first come, first served until admitted; only an explicit
 //     --gate-timeout-min=N fails a step not admitted in time. The old
 //     process-counting gate ran "anyway" and raced, which is how the machine
@@ -89,12 +89,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_client.dart';
+import 'sched/sched_entry.dart';
 import 'test_flow/ci_workflows.dart';
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
-import 'test_flow/heavy_lease.dart';
+import 'test_flow/heavy_job.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
@@ -121,7 +123,7 @@ class _Step {
   final Duration elapsed;
 }
 
-/// The machine-wide heavy-run lease (test_flow/heavy_lease.dart) around every
+/// The machine-wide heavy-run lease (the scheduler, sched/sched_entry.dart) around every
 /// Flutter test batch and analyze: a free slot and, for test batches, this
 /// worktree's build/ to itself. Steps queue until admitted; only with an
 /// explicit --gate-timeout-min=N does a step that is never admitted fail (it
@@ -151,7 +153,7 @@ class _Leases {
   void carryWait(Duration waited) => _carried += waited;
 
   /// Runs one step under the lease of its [kind] and in a job of its own
-  /// (heavy_lease.dart HeavyStepJob), which [body] hands to every process it
+  /// (heavy_job.dart HeavyStepJob), which [body] hands to every process it
   /// starts ([_spawn]): the step has its kind's memory ceiling -- an analyze
   /// 16 GB, a test batch 12 GB -- and whatever it leaves behind (an analysis
   /// server orphaned by a crashed `flutter analyze`, a lingering
@@ -169,24 +171,54 @@ class _Leases {
     }
     final HeavyNeed need = heavyNeedFor(kind);
     final String label = 'pre-push $what';
-    final HeavyLease lease;
     final Duration? limit = heavyRemainingWait(waitMax, _carried);
     _carried = Duration.zero;
+    // One connection per step: this tool ends by setting exitCode, and an
+    // open connection would keep it alive.
+    final SchedEntry entry;
     try {
-      lease = await acquireHeavyLease(
-        need: need,
-        label: label,
-        worktreeRoot: root,
-        waitMax: limit,
+      entry = await SchedEntry.open(
+        label,
         log: (String l) => stdout.writeln('   $l'),
       );
-    } on HeavyLeaseTimeout catch (e) {
+    } on SchedUnavailable catch (e) {
       _refused = true;
-      notes.add('$what not admitted: ${e.message}');
+      notes.add('$what not run: $e');
+      return (false, 'not run: $e (see gate notes)');
+    }
+    final SchedHeld lease;
+    try {
+      lease = await entry.holdHere(
+        SchedLeaseRequest(
+          kind: kind,
+          label: label,
+          cwd: root,
+          worktreeRoot: root,
+          bookMb: need.bookedMb,
+          capMb: need.capMb,
+          light: need.light,
+          worktreeExclusive: need.worktreeExclusive,
+          waitMax: limit,
+          via: kHeavyViaPrePush,
+        ),
+        log: (String l) => stdout.writeln('   $l'),
+      );
+    } on Object catch (e) {
+      await entry.close();
+      final String? why = switch (e) {
+        SchedHopeless() || HeavyWaitTimeout() => '$e',
+        SchedUnavailable() => '$e',
+        _ => null,
+      };
+      if (why == null) rethrow;
+      _refused = true;
+      notes.add('$what not admitted: $why');
       return (
         false,
-        'not run: the machine had no room within ${waitMax?.inMinutes} min '
-            '(see gate notes)',
+        e is SchedUnavailable
+            ? 'not run: $e (see gate notes)'
+            : 'not run: not admitted, the machine had no room within '
+                  '${waitMax?.inMinutes} min (see gate notes)',
       );
     }
     if (lease.skipReason != null && notes.isEmpty) {
@@ -213,7 +245,7 @@ class _Leases {
       if (kind == HeavyKind.test) {
         final HostNativeLibsResult? native =
             await recheckHostNativeLibsAdmitted(
-              lease: lease,
+              holdsWorktreeLock: lease.holdsWorktreeLock,
               repoRoot: root,
               log: (String l) => stdout.writeln('   $l'),
             );
@@ -230,7 +262,8 @@ class _Leases {
       // every step so far and said nothing about this one.
       final int? peak = step?.peakMb() ?? job?.peakMb();
       step?.close();
-      lease.release();
+      await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
+      await entry.close();
       // A holder of the machine-wide queue like a heavy.dart run: one
       // history line (heavy.dart --stats / --replay); none without a slot.
       if (lease.slot != null) {
@@ -642,7 +675,7 @@ Future<void> main(List<String> args) async {
           );
           gate.carryWait(native.lockWaited);
           return (native.ok, native.message);
-        } on HeavyLeaseTimeout catch (e) {
+        } on HeavyWaitTimeout catch (e) {
           return (false, e.message);
         }
       }),

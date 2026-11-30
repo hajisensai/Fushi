@@ -17,7 +17,7 @@
 // It also gives a subagent's `tool/heavy.dart` run a wait limit
 // (`--wait-max-min=10`, unless it set one): a queue that already says the
 // run will not get a slot within that leaves at once with exit 75 and a
-// `gives up now` line (test_flow/heavy_wait_estimate.dart) -- the subagent
+// `gives up now` line (the scheduler's ETA, fushi/tool/sched/sched_policy.dart schedEta) -- the subagent
 // reports it not run and its delegator runs it with the batch -- instead of
 // the subagent waiting out a queue it cannot outlast (owner, 2026-11-22).
 //

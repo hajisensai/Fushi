@@ -1,9 +1,8 @@
 // This machine's executor for the test batches the scheduler hands back to
 // a job's client (SchedRunLocal, sched_dist_job.dart): `flutter test` /
 // `dart test` with the JSON reporter, or desktop integration tests, in this
-// checkout. Replaces LocalDistWorker (test_flow/dist_workers.dart) without
-// its run-long lease: the daemon admits each batch on its own, and each
-// batch runs in a Job Object of its own (heavy_lease.dart HeavyStepJob:
+// checkout, without a run-long lease: the daemon admits each batch on its own, and each
+// batch runs in a Job Object of its own (heavy_job.dart HeavyStepJob:
 // memory ceiling, leftovers ended when the batch ends).
 
 import 'dart:async';
@@ -19,7 +18,17 @@ import '../test_flow/dist_plan.dart'
         splitByPathChars;
 import '../test_flow/dist_results.dart'
     show distItestReport, expandDistItestReports, kDriveProgressLine;
-import '../test_flow/dist_workers.dart'
+import '../test_flow/flutter_sdk_executables.dart';
+import '../test_flow/heavy_budget.dart' show kDefaultTestConcurrency;
+import '../test_flow/heavy_job.dart' show HeavyStepJob;
+import '../test_flow/host_native_libs.dart';
+import '../test_flow/suite_load_stall.dart'
+    show
+        SuiteLoadGuard,
+        killProcessTree,
+        kSuiteLoadStallLimit,
+        loadStallMessage;
+import 'sched_proc.dart'
     show
         DistWorkerStalled,
         collectDistProcess,
@@ -27,16 +36,11 @@ import '../test_flow/dist_workers.dart'
         distEffectiveConcurrency,
         distKillStepTree,
         distTestEnvironment,
-        kDistAliveMarker,
         kDistLocalNativeCeiling,
         kDistLocalNativeStall,
         kLocalMaxCommandChars;
-import '../test_flow/flutter_sdk_executables.dart';
-import '../test_flow/heavy_budget.dart' show kDefaultTestConcurrency;
-import '../test_flow/heavy_lease.dart' show HeavyStepJob;
-import '../test_flow/host_native_libs.dart';
-import '../test_flow/suite_load_stall.dart' show killProcessTree;
 import 'sched_work.dart';
+import 'sched_worker_config.dart' show kDistAliveMarker;
 
 /// What one local batch came to. Same shape as a remote batch once its
 /// lines are parsed: raw JSON reporter lines (itest: expanded fushiItest
@@ -284,6 +288,10 @@ class SchedLocalRunner implements SchedLocalExecutor {
         final _Drive run = await batch.drive(
           process,
           timeout: _left(r.timeout, elapsed),
+          // A `flutter test` loads its suites one by one: a load that stops
+          // is ended here and the batch counts as an infrastructure failure
+          // (the scheduler runs its suites again, elsewhere if it can).
+          watchLoad: !dart,
         );
         if (covFile != null && covFile.existsSync()) {
           lcov.add(covFile.readAsStringSync());
@@ -560,6 +568,7 @@ class _LocalBatch implements SchedLocalBatch {
     Process process, {
     required Duration timeout,
     bool echo = false,
+    bool watchLoad = false,
   }) async {
     _job?.adopt(process.pid);
     _process = process;
@@ -567,10 +576,25 @@ class _LocalBatch implements SchedLocalBatch {
     unawaited(process.stdin.close());
     const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
     final List<String> lines = <String>[];
+    // Followed through the JSON reporter on stdout, with this batch's job's
+    // CPU time (test_flow/suite_load_stall.dart); no job (CI, off, not
+    // Windows): nothing is judged.
+    final SuiteLoadGuard? load = watchLoad
+        ? SuiteLoadGuard(
+            onStall: (List<String> suites) {
+              request.stderrLog.writeln(
+                loadStallMessage(suites, kSuiteLoadStallLimit),
+              );
+              killProcessTree(process.pid);
+            },
+            cpuTime: _job?.cpuTime,
+          )
+        : null;
     final Future<void> out = process.stdout
         .transform(decoder)
         .transform(const LineSplitter())
         .forEach((String line) {
+          load?.watch.addLine(line);
           lines.add(line);
           if (echo) request.stderrLog.writeln(line);
           request.onLine?.call(line);
@@ -589,6 +613,7 @@ class _LocalBatch implements SchedLocalBatch {
     });
     final int exitCode = await process.exitCode;
     timer.cancel();
+    load?.stop();
     _process = null;
     try {
       await Future.wait(<Future<void>>[
@@ -603,6 +628,9 @@ class _LocalBatch implements SchedLocalBatch {
       lines: lines,
       infraError: timedOut
           ? 'timed out after ${timeout.inMinutes} min and was killed'
+          : load?.stalledSuites != null
+          ? 'suite load stalled (${load!.stalledSuites!.join(', ')}) and '
+                'was killed'
           : null,
     );
   }

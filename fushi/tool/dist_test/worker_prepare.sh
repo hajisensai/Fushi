@@ -40,7 +40,7 @@ fi
 # Housekeeping of this checkout's objects here, not inside the next push:
 # receive-pack's auto gc runs after the ref report and before the push
 # returns, printing nothing, and the coordinator kills a push that is silent
-# for two minutes (dist_workers.dart kDistPushStall). This script comes with
+# for two minutes (sched_worker_config.dart kDistPushStall). This script comes with
 # the snapshot, so it also reaches workers whose shim predates that setting.
 git config receive.autogc false
 phase "git gc --auto" 600 1800
