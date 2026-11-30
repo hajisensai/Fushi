@@ -1016,6 +1016,36 @@ void main() {
       );
     });
 
+    test('合集：条目已删、成员行还在的死成员也能移出', () async {
+      // 只删视频行、成员行留着（配对设备副本 / 备份恢复的单删路径）。原先移出前要
+      // 先在库里查到条目，死成员报 404，用户与 AI 管家都清不掉它。
+      await addVideo('v1');
+      await addVideo('v2');
+      final int id = (await shelf.createCollection('盘'))['id']! as int;
+      await shelf.addMembers(id, <LibraryCtlKey>[
+        key('video:v1'),
+        key('video:v2'),
+      ]);
+      await db.deleteVideoBooks(<String>['v1'], removeFromCollections: false);
+
+      final Map<String, Object?> removed = await shelf.removeMembers(
+        id,
+        <LibraryCtlKey>[key('video:v1'), key('video:没有')],
+      );
+      expect(
+        (removed['results']! as List<Object?>).map(
+          (Object? r) => (r! as Map<String, Object?>)['status'],
+        ),
+        <String>['removed', 'absent'],
+      );
+      expect(
+        (await db.getCollectionItems(
+          id,
+        )).map((MediaCollectionItemRow i) => i.entryKey),
+        <String>['v2'],
+      );
+    });
+
     test('标签：新建 / 重名 409 / 打标签（epub 按 bookKey，--create）/ 改名 / 摘 / 删', () async {
       await addBook('猫');
       final Map<String, Object?> tag = await shelf.createTag(

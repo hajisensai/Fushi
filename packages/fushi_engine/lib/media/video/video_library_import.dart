@@ -5,6 +5,7 @@ library;
 import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_core/fushi_core.dart' show coreDiscMemberVideoBookUid;
 import 'package:fushi_engine/media/video/external_video.dart'
     show decodedSourceBasename;
 import 'package:fushi_engine/media/video/subtitle/plain_subtitle_overlap.dart';
@@ -38,8 +39,12 @@ String _crossPlatformBasenameWithoutExtension(String path) {
 /// 为单个视频文件生成跨设备稳定 bookUid：`video/<sanitize(文件名去扩展名)>`。
 ///
 /// 纯函数。与 [playlistBookUid] 同源：只取文件名经 [sanitizeTtuFilename] 派生，
-/// 不含目录/绝对路径，同名碰撞由 [uniqueVideoBookUid] 加后缀去重。
+/// 不含目录/绝对路径，同名碰撞由 [uniqueVideoBookUid] 加后缀去重。原盘成员
+/// （`BDMV/PLAYLIST/*.mpls`、`VIDEO_TS/TITLE_nn.dvdtitle`）的文件名不带作品信息，
+/// 身份改取「盘名 - 标题号」（fushi_core [coreDiscMemberVideoBookUid]，单一实现）。
 String singleVideoBookUid(String videoPath) {
+  final String? disc = coreDiscMemberVideoBookUid(videoPath);
+  if (disc != null) return disc;
   final String base = _crossPlatformBasenameWithoutExtension(videoPath);
   return 'video/${sanitizeTtuFilename(base)}';
 }

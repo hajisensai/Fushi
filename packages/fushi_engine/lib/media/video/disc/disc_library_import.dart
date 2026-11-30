@@ -252,7 +252,7 @@ class DiscLibraryImporter {
       for (final BlurayDisc disc in set.discs) {
         final List<String> extras = <String>[
           for (final BlurayTitle extra in disc.extras)
-            if (!deleted.contains(blurayExtraTombstoneKey(extra.playlistPath)))
+            if (!isBlurayExtraDeleted(deleted, extra.playlistPath))
               extra.playlistPath,
         ];
         if (extras.isNotEmpty) {
@@ -1399,8 +1399,7 @@ class DiscLibraryImporter {
           deletedExtras[collection.name] ?? const <String>{};
       final List<String> extras = <String>[
         for (final DvdTitle extra in disc.extras)
-          if (!deleted.contains(blurayExtraTombstoneKey(extra.titlePath)))
-            extra.titlePath,
+          if (!isBlurayExtraDeleted(deleted, extra.titlePath)) extra.titlePath,
       ];
       if (extras.isNotEmpty) {
         await ensureDvdDiscExtrasInLibrary(
