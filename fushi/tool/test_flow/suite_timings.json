@@ -1857,7 +1857,6 @@
     "test/models/app_model_pref_refresh_gating_test.dart": 200,
     "test/models/app_model_refresh_system_palette_guard_test.dart": 100,
     "test/models/app_model_search_pure_logic_test.dart": 100,
-    "test/models/app_model_shortcut_load_order_guard_test.dart": 100,
     "test/models/app_model_storage_permission_test.dart": 100,
     "test/models/app_model_synced_local_audio_test.dart": 900,
     "test/models/app_ui_font_chain_test.dart": 100,
