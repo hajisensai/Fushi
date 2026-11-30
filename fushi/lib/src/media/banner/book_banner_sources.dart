@@ -35,8 +35,7 @@ import 'package:fushi/src/media/metadata/book_art_store.dart';
 import 'package:fushi/src/media/metadata/book_metadata_scraper.dart';
 import 'package:fushi/src/reader/reader_collection_volumes.dart'
     show parseVolumeBookForPeekOffUi;
-import 'package:fushi/src/utils/cover_image.dart'
-    show evictLocalCoverCache, resizedFileImage;
+import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/utils/net/app_http_image.dart';
 
 /// 追踪映射 / 刮削来源里 AniList 与 MangaBaka 的名字（`media_tracking_mappings.provider`
@@ -313,15 +312,14 @@ Future<BannerPickerTarget> loadBookBannerPickerTarget({
         : null,
     download: download,
     apply: (File file, {String? sourceUrl}) async {
-      final String dest = await writer.setUserImageFromFile(
+      // 落盘走引擎的封面写入器（copyCoverFileAtomically），写完即驱逐这条路径的
+      // 图片缓存：用户再换一张同扩展名的图落在同一路径，详情页 / 首页也立刻画新图。
+      await writer.setUserImageFromFile(
         key,
         MediaImageKind.backdrop,
         file,
         sourceUrl: sourceUrl,
       );
-      // 用户再换一张同扩展名的图会落在同一路径：清掉图片缓存，详情页 / 首页立刻
-      // 画新图。
-      await evictLocalCoverCache(dest);
     },
     clear: () => writer.clearUserImage(key, MediaImageKind.backdrop),
   );
