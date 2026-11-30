@@ -453,7 +453,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     _ReaderResourceResponse response;
     try {
       response = await _readerResourcePayload(url);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.interceptResource', e, stack);
       response = _notFound('resource intercept failed: $url');
     }
@@ -475,7 +475,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       response = _isReaderResourceUrl(request.url)
           ? await _readerResourcePayload(request.url)
           : _notFound('unknown custom scheme URL: ${request.url}');
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushi.customSchemeResource',
         e,
@@ -717,7 +717,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           );
           if (!mounted || _styleEpoch != styleEpochAtStart) return;
           _putChapterHtml(filePath, built);
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushi._prefetchAdjacentChapter',
             e,
@@ -983,7 +983,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     if (!mounted || controller == null || _settings == null) return;
     try {
       await controller.evaluateJavascript(source: _liveEngineConfigJs());
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushi.pushPageTurnMotionLive',
         e,
@@ -2519,7 +2519,7 @@ updateLive: function(patch) {
                 ReaderSelectionData.fromJson(payload),
                 controllerLookup: payload['controllerLookup'],
               );
-            } catch (e, stack) {
+            } on Exception catch (e, stack) {
               ErrorLogService.instance.log(
                 'ReaderFushi.onTextSelected',
                 e,
@@ -3551,7 +3551,7 @@ updateLive: function(patch) {
           unawaited(_toggleLyricsMode());
         }
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushi._onChapterLoadComplete',
         e,

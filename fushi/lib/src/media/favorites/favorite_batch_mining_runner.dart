@@ -84,7 +84,7 @@ class FavoriteBatchMiningRunner {
   ) async {
     try {
       return await _mine(item, payload);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('FavoriteBatchMining.mine', e, stack);
       return FavoriteBatchMineOutcome(
         FavoriteBatchItemResult(

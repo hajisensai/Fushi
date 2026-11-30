@@ -847,7 +847,7 @@ class GalIngameLookupController {
     try {
       await _forwardInput(input, generation, route);
       if (!done.isCompleted) done.complete();
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       glog(
         'gal-ingame: input kind=${input.kind} EXCEPTION $error\n$stackTrace',
       );
@@ -1022,7 +1022,7 @@ class GalIngameLookupController {
           '-> ${result.error ?? (result.explicitOk ? "ok" : "malformed_reply")}',
         );
       }
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // release 位于 capture 的 finally；它绝不能用恢复异常覆盖“已成功采到的像素”，
       // 更不能让 acquire 失败被 GIF 的普通 fail-open 路径吞掉。记录后尽力发普通
       // dismiss 清掉 native suppress；下一次查询仍可按正常 full present 重建卡片。

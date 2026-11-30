@@ -235,7 +235,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
       });
       // 报告 = f(原料, 牌组的卡集)：重读后牌组可能被删（回落到全部）或卡换了牌组，按新的卡集重出。
       unawaited(_refreshCalibrationReport());
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       if (error is SrsStoreOpenBlocked ||
           error is SrsLegacyMainDatabasePending) {
         if (mounted) {
@@ -1523,7 +1523,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
         _calibrationFingerprint = fingerprint;
         _calibration = null;
       });
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'SrsStatisticsTab.calibration',
         error,

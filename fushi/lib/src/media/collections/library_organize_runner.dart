@@ -146,7 +146,7 @@ Future<void> runLibraryOrganizeInteractive({
             );
           },
         );
-  } on Object catch (error, stack) {
+  } on Exception catch (error, stack) {
     ErrorLogService.instance.log('libraryOrganize.manual', error, stack);
   } finally {
     handle.close();
@@ -329,7 +329,7 @@ Future<LibraryOrganizeResult?> runAutomaticLibraryOrganize(
       );
     }
     return result;
-  } on Object catch (error, stack) {
+  } on Exception catch (error, stack) {
     ErrorLogService.instance.log('libraryOrganize.automatic', error, stack);
     return null;
   } finally {

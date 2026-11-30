@@ -141,7 +141,7 @@ class AdminApi {
         'error': e.message,
         'reason': e.reason,
       }, status: e.status);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ctx.log.log('AdminApi $method $path', e, stack);
       return _err(500, '$e');
     }

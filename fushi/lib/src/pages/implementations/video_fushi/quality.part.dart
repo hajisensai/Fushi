@@ -202,7 +202,7 @@ extension _VideoQuality on _VideoFushiPageState {
       if (set.variants.isEmpty) {
         _showOsd(t.video_quality_load_failed, severity: ToastSeverity.error);
       }
-    } catch (_) {
+    } on Exception catch (_) {
       if (!mounted || seq != _episodeLoadSeq) return;
       _rebuild(() => _youtubeVariantsLoading = false);
       _showOsd(t.video_quality_load_failed, severity: ToastSeverity.error);

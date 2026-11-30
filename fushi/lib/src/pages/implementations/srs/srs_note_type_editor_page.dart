@@ -124,7 +124,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
         _all = all;
         _loading = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteTypeEditor.load', e, stack);
       if (mounted) {
         setState(() {
@@ -158,7 +158,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
         await body(store);
         if (!mounted) return;
         await _reload();
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log(where, e, stack);
         FushiToast.show(
           msg: srsActionFailedText(e),
@@ -520,7 +520,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
       if (!mounted) return;
       await _reload();
       if (mounted) await _openTemplate(_type ?? type, id);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteTypeEditor.addTemplate', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

@@ -2571,7 +2571,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         videos: videos,
         deletedKeys: deletedVideoKeys,
       );
-    } catch (e) {
+    } on Exception catch (e) {
       // spec §2.4 离线语义：拉取失败 → 这个来源的占位卡不出现（其它来源照旧）。
       // 云盘侧清单结构非法（FormatException）也落这里 → 本轮云视频不可用。
       // 原始异常只落 debugPrint 供排查；显式下拉刷新时的用户可见反馈用本地化友好
@@ -11865,7 +11865,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                     deletedKeys: deleted,
                   ),
                 );
-              } on Object catch (e, stack) {
+              } on Exception catch (e, stack) {
                 debugPrint(
                   '[home-video] collection members from '
                   '${source.remoteLibrarySourceId} failed: $e',
@@ -12052,7 +12052,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         msg: t.remote_collection_scrape_unavailable,
         severity: ToastSeverity.warning,
       );
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('video.chooseTmdbOrderingOnHost', e, stack);
       if (!mounted) return;
       FushiToast.show(
@@ -12126,7 +12126,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         msg: t.remote_collection_scrape_unavailable,
         severity: ToastSeverity.warning,
       );
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('video.scrapeCollectionOnHost', e, stack);
       if (!mounted) return;
       FushiToast.show(
@@ -12260,7 +12260,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         for (final RemoteVideoInfo v in await _readRemoteVideoListNow(source)) {
           titles[v.id] = v.title;
         }
-      } catch (_) {
+      } on Exception catch (_) {
         // 取不到标题就显示 bookUid，不阻断选择。
       }
     }

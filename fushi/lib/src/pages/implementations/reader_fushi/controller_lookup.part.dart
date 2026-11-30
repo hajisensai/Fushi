@@ -197,7 +197,7 @@ class _ReaderControllerLookupTarget extends ControllerLookupTarget {
       if (snap != null) {
         await _wordStepMove(web, lyrics: lyrics, delta: snap);
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // A half-torn-down WebView throws on evaluateJavascript (BUG-005 root
       // cause); the step is simply not made.
       ErrorLogService.instance.log('ReaderFushi.controllerWordStep', e, stack);

@@ -374,7 +374,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
           }
         }
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.load', e, stack);
       if (mounted) {
         setState(() {
@@ -688,7 +688,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         FushiToast.show(msg: t.srs_settings_optimize_kept);
       }
       await _load();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.optimize', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -721,7 +721,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         severity: ToastSeverity.success,
       );
       await _load();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.resetParams', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

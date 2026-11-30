@@ -174,7 +174,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         _applyType(type, from: note);
         if (note != null) _tags.text = note.tags.join(' ');
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteEditorPage.load', e, stack);
       if (mounted) {
         setState(() {

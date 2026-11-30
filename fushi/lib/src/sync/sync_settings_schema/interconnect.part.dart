@@ -351,7 +351,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     if (!forget || !mounted) return;
     try {
       await widget.settingsContext.appModel.forgetRemoteDictionaryHost(hostId);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SyncConfig.forgetDictionaries', e, stack);
     }
     await _loadDictionarySummaries();
@@ -1355,7 +1355,7 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
               ? null
               : _pairV2FailureMessage(reason);
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('PairV2:$baseUrl', e, stack);
       message = t.sync_pair_failed;
     } finally {
@@ -2432,7 +2432,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
     } on InterconnectAddressOwnerConflict catch (e, stack) {
       ErrorLogService.instance.log('LanDiscovery.pair:$baseUrl', e, stack);
       message = t.sync_pair_address_owner_conflict;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // Pairing probe failed (no server/timeout/declined). Keep the URL; record
       // why instead of swallowing.
       ErrorLogService.instance.log('LanDiscovery.pair:$baseUrl', e, stack);

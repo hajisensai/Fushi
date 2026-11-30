@@ -288,7 +288,7 @@ class _TorrentSettingsSectionState
       );
       if (!mounted) return;
       setState(() => _trackerPreview = trackers);
-    } on Object catch (error) {
+    } on Exception catch (error) {
       if (!mounted) return;
       setState(() {
         _trackerPreview = const <String>[];

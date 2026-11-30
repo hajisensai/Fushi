@@ -865,7 +865,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         currentSecondarySubtitleSource: _currentSecondarySubtitleSource,
         currentSecondaryCues: controller.secondaryCues,
       );
-    } catch (_) {
+    } on Exception catch (_) {
       enumerated = null;
     }
     if (!mounted ||
@@ -3846,7 +3846,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       } else {
         await _importExternalSubtitle(controller, target);
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'video.subtitleBilingualSplit',
         error,
@@ -3961,7 +3961,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           await _setDelayMs(0);
         }
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'video.subtitleSpeechGeneration',
         error,
@@ -4844,7 +4844,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         subtitlePath,
         confirm: confirm,
       );
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       // 读写字幕文件失败（文件中途被删 / 字幕目录不可写）：说出来，不静默。
       debugPrint('[fushi-video] reference sync failed: $error\n$stack');
       if (mounted) {

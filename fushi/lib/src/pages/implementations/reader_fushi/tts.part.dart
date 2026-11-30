@@ -110,7 +110,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     if (!completed) return;
     try {
       await _resolveAudioSlot(forceReload: true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.openTtsStudio', e, stack);
     }
     if (mounted) _rebuild(() {});
@@ -301,7 +301,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
           await _openTtsVoiceSettings();
       }
       return;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.startTts', e, stack);
       if (mounted) {
         FushiToast.show(

@@ -282,7 +282,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   Future<void> _loadLyricsPage() async {
     try {
       await _loadLyricsPageUnguarded();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.loadLyricsPage', e, stack);
     }
   }
@@ -487,7 +487,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           ),
         );
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 与 _applyStylesLive/_reloadWithCurrentSettings 对称：半销毁 WebView 上
       // eval 抛 PlatformException，安全 no-op（lyrics 路径也不再裸露孤儿 await）。
       ErrorLogService.instance.log(
@@ -1750,7 +1750,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 ReaderSelectionData.fromJson(payload),
                 controllerLookup: payload['controllerLookup'],
               );
-            } catch (e, stack) {
+            } on Exception catch (e, stack) {
               ErrorLogService.instance.log(
                 'ReaderFushi.lyrics.onTextSelected',
                 e,

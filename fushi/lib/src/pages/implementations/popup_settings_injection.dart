@@ -314,25 +314,19 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
       ? view.prefs.defaultContentLanguage
       : appModel.prefsRepo.defaultContentLanguage;
   // 内容语言字体链：词典名 -> 释义语言。memo 键必须带上它，否则用户在词典设置里
-  // 改了语言、字体列表没变 -> 命中旧 memo -> 改了不生效。
-  // `dictRepo` 是 late 字段，且 `_databaseOpened` 先于它置位，所以这里不能只看
-  // settings 判空——初始化早期 / 测试 seam 会命中「DB 就绪但词典仓库还
-  // 没建」的窗口，直接读会抛 LateInitializationError。
-  // 未就绪时退化成空列表：只出兜底链，不做 per-dictionary 分流，不崩。
-  final List<Dictionary>? dictionaries = view != null
+  // 改了语言、字体列表没变 -> 命中旧 memo -> 改了不生效。词典仓库没装载就抛
+  // （BUG-5637），不退化成「没有词典」的兜底链。
+  final List<Dictionary> dictionaries = view != null
       ? view.dictionaries
-      : appModel.isDictionaryRepoReady
-      ? appModel.dictionaries
-      : null;
-  final List<DictionaryLanguageEntry> dictionaryLanguages = dictionaries != null
-      ? <DictionaryLanguageEntry>[
-          for (final Dictionary d in dictionaries)
-            DictionaryLanguageEntry(
-              name: d.name,
-              glossaryLanguage: d.effectiveTargetLanguage,
-            ),
-        ]
-      : const <DictionaryLanguageEntry>[];
+      : appModel.dictionaries;
+  final List<DictionaryLanguageEntry> dictionaryLanguages =
+      <DictionaryLanguageEntry>[
+        for (final Dictionary d in dictionaries)
+          DictionaryLanguageEntry(
+            name: d.name,
+            glossaryLanguage: d.effectiveTargetLanguage,
+          ),
+      ];
   final String languageFingerprint = dictionaryLanguages
       .map((DictionaryLanguageEntry e) => '${e.name}=${e.glossaryLanguage}')
       .join('|');

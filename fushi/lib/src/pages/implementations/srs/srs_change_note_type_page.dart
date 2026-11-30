@@ -101,7 +101,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
         templateMap: _templateMap,
       );
       if (mounted && seq == _previewSeq) setState(() => _preview = p);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsChangeNoteType.preview', e, stack);
     }
   }
@@ -239,7 +239,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
         severity: ToastSeverity.success,
       );
       Navigator.of(context).pop(true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsChangeNoteType.apply', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

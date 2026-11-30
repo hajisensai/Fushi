@@ -2827,7 +2827,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       // 异步错误、测试里让 binding 断言。
       try {
         await _applyStylesLive();
-      } catch (e, s) {
+      } on Exception catch (e, s) {
         ErrorLogService.instance.log('ReaderFushi.onSettingsChangedLive', e, s);
       }
       if (!mounted) return;
@@ -3531,7 +3531,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 恢复机制），绝不让 spinner 永挂。这是根因修，非纯计时绕过。
     try {
       await _initBookInner();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       debugPrint('[ReaderFushi] _initBook failed: $e\n$stack');
       ErrorLogService.instance.log('ReaderFushi._initBook', e, stack);
       if (!mounted) return;
@@ -5333,7 +5333,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
               '${hoverLookupModifierJs(ReaderFushiSource.instance.hoverLookupModifier)}',
         );
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushi.applyHoverAutoLookupLive',
         e,

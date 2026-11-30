@@ -2932,7 +2932,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         chapterIndex: chapterIndex,
         explicitInitialPage: explicitPage,
       );
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.loadOnlineShelf',
         error,
@@ -3168,7 +3168,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         streaming: true,
       );
       return true;
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       await pendingSession?.close();
       ErrorLogService.instance.log(
         'MangaFushiPage.openStreamingChapter',
@@ -3294,7 +3294,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         _payload?.ocr,
         localEngineSignature: p.basename(cacheDir),
       );
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.relayoutCheck',
         error,
@@ -3364,7 +3364,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           );
         }
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.recoverIncrementalOcrCache',
         error,
@@ -4422,7 +4422,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           !_chapterNotDownloaded) {
         _recordProgress();
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       _einkTurnPendingOnWindowReady = false;
       ErrorLogService.instance.log(
         'MangaFushiPage.switchChapter',
@@ -5526,7 +5526,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           setState(() {});
           _readAloud._failWaiters(MangaPageTextUnavailableReason.lensDeclined);
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.autoVolumeOcr',
         error,
@@ -5685,7 +5685,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         case MangaStreamOcrUnsupported():
           _readAloud._failWaiters(MangaPageTextUnavailableReason.failed);
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.streamOcr', error, stack);
       _readAloud._failWaiters(MangaPageTextUnavailableReason.failed);
     } finally {
@@ -6232,7 +6232,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         return null;
       }
       return (path: path, dir: dir);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.miningSentenceAudio',
         error,
@@ -6384,7 +6384,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       final File out = File(p.join(dir.path, 'card.${cropped.extension}'));
       await out.writeAsBytes(cropped.bytes, flush: true);
       return (path: out.path, dir: dir);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.cropCover', error, stack);
       if (dir != null) unawaited(_deleteTempDir(dir));
       return null;
@@ -6621,7 +6621,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       // 失败结局一律经 .failed(outcome) 这一个入口，别在各表面散写判据。
       // 失败原因交给弹窗就地说，不另弹 toast（见 MinePopupResult.message）。
       return MinePopupResult.failed(outcome, message: described.message);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('MangaFushiPage.onMineFromPopup', e, stack);
       return const MinePopupResult();
     } finally {
@@ -7307,7 +7307,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           await appModel.database.setMangaReaderOverride(row.uid, value);
           try {
             await _reapplyReaderPreferences();
-          } on Object catch (error, stack) {
+          } on Exception catch (error, stack) {
             ErrorLogService.instance.log(
               'MangaFushiPage.readerSettingsApply',
               error,
@@ -7335,7 +7335,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           }
           try {
             await _reapplyReaderPreferences();
-          } on Object catch (error, stack) {
+          } on Exception catch (error, stack) {
             ErrorLogService.instance.log(
               'MangaFushiPage.readerSettingsApply',
               error,
@@ -7508,7 +7508,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           );
         }
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.devicePreferences',
         error,
@@ -7688,7 +7688,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               if (!mounted) return;
               try {
                 await _reapplyReaderPreferences();
-              } on Object catch (error, stack) {
+              } on Exception catch (error, stack) {
                 ErrorLogService.instance.log(
                   'MangaFushiPage.quickSettingsApply',
                   error,

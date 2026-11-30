@@ -685,7 +685,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       if (srsCanonicalIdIn(canonical, stored) == store.lapisNoteTypeId) {
         await appModelNoUpdate.setSrsMiningNoteTypeId('');
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 复习库打不开时制卡照样回落默认（见 resolveSrsMiningDestination），只留痕。
       ErrorLogService.instance.log('onboarding.adoptFushiCard', e, stack);
     }

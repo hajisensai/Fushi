@@ -148,7 +148,7 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
                 // Anki 设置派生的 Riverpod 状态订阅着「偏好快照替换」，自己失效
                 // （fiwDIpFep7）。
                 await appModel.refreshForWarmDictionaryPopup();
-              } on Object catch (e, stack) {
+              } on Exception catch (e, stack) {
                 ErrorLogService.instance.log(
                   'popupMain.refreshForWarmDictionaryPopup',
                   e,

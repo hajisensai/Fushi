@@ -634,7 +634,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         autoOcr: appModel.mangaDownloadAutoOcr,
       );
       if (mounted) FushiToast.show(msg: t.manga_chapter_download_queued);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.enqueue', error, stack);
       if (mounted) {
         FushiToast.show(
@@ -872,7 +872,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           msg: t.manga_series_download_all_queued(count: pending.length),
         );
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.downloadAll', error, stack);
       if (mounted) {
         FushiToast.show(
@@ -1440,7 +1440,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           severity: ToastSeverity.error,
         );
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.refresh', error, stack);
       if (!mounted) return;
       final OnlineMangaUnavailable wrapped = OnlineMangaUnavailable(
@@ -1473,7 +1473,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         _entry = OnlineMangaLibraryEntry.tryParse(row.sourceMetadata) ?? entry;
       });
       unawaited(_refreshDownloadState());
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.add', error, stack);
       if (mounted) {
         FushiToast.show(
@@ -1647,7 +1647,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         setState(() => _refreshError = error);
         FushiToast.show(msg: error.userMessage, severity: ToastSeverity.error);
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.openChapter', error, stack);
       if (mounted) {
         FushiToast.show(

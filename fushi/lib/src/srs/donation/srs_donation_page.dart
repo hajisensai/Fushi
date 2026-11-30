@@ -98,7 +98,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     try {
       store = await readSrsStore(ref);
       if (store == null) throw StateError('srs store unavailable');
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDonationPage.load', e, stack);
       if (!mounted) return;
       setState(() => _storeFailed = true);

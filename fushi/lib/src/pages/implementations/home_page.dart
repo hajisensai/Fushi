@@ -3350,7 +3350,7 @@ class _HomePageState extends BasePageState<HomePage>
         );
       }
       return;
-    } on Object {
+    } on Exception {
       client.dispose();
       if (context.mounted) {
         _showVideoDiscoveryMessage(

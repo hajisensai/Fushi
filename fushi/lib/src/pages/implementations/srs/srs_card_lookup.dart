@@ -63,7 +63,7 @@ SrsCardLookupSettings srsCardLookupSettingsFromReader() {
       tap: ReaderFushiSource.instance.highlightOnTap,
       hoverAuto: ReaderFushiSource.instance.hoverAutoLookup,
     );
-  } catch (_) {
+  } on Exception catch (_) {
     return (tap: true, hoverAuto: false);
   }
 }

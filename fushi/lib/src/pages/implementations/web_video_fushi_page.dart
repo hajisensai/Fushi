@@ -728,7 +728,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Future<void> _initGuarded() async {
     try {
       await _init();
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // release 版 Windows 上 stdout 无人接收，debugPrint 等于丢弃——而 BUG-2230
       // 的立论就是「异常无归宿」。给了用户归宿（失败终态）就不能把诊断也扔了：
       // WebViewEnvironment.create 失败 / 资源缺失 / cookie 拷贝 IO 错这三类根因
@@ -1936,7 +1936,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         tempDir: tempDir,
         repo: ref.read(ankiRepositoryProvider),
       );
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('web_video.mineQueue', e, st);
       await _mineQueue.markFailed(row.id, '$e');
       return '$e';

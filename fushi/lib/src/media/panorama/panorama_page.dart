@@ -64,7 +64,7 @@ final AutoDisposeFutureProvider<PanoramaLibrary> panoramaLibraryProvider =
       SrsDbStore? srs;
       try {
         srs = await ref.watch(srsStoreProvider.future);
-      } catch (e, s) {
+      } on Exception catch (e, s) {
         // 复习库打不开：照样出封面，只是没有词（记日志，不静默）。
         ErrorLogService.instance.log('panoramaLibraryProvider.srs', e, s);
         srs = null;

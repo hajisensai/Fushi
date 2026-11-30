@@ -276,7 +276,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
       _debounce?.cancel();
       setState(() => _loading = false);
       _refreshPreview();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsTemplateEditor.load', e, stack);
       if (mounted) {
         setState(() {

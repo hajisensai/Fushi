@@ -501,7 +501,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       _ensureWatchTracker(controller, selected.title);
       _syncDiscTrackSelection(controller);
       unawaited(_refreshFavoritedCueCache());
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('VideoDiscMenu.bindTitle', error, stack);
       if (current()) {
         _showOsd(

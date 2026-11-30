@@ -974,7 +974,7 @@ Future<SrsMiner?> _readSrsMiner(
           ? app.srsMiningDestination
           : app.hostSrsMiningDestination,
     );
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     // 库在换代途中不是「打不开」：原样交给 [SrsMiningAnkiRepository]，制卡失败据它提示去复习页完成升级
     // （BUG-5085，[SrsMinerResolver] 的契约）。
     if (isSrsGenerationBlocked(e)) rethrow;

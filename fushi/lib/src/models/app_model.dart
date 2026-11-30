@@ -1130,11 +1130,12 @@ class AppModel
   }) {
     // 与生产同一套生命周期：关库 / 重试 / dispose 都经这一代收尾（不建 SRS 存储）。
     // 同步接线：测试 seam 不 await。
-    final DatabaseSession session = _beginDatabaseSession(db, 'test');
+    final DatabaseSession session = _beginDatabaseSession(
+      db,
+      'test',
+      dictionaryRepository: dictionaryRepository,
+    );
     _ownDatabaseCloseQuiescers(session);
-    if (dictionaryRepository != null) {
-      _ownDictionaryRepository(session, () => dictionaryRepository);
-    }
   }
 
   /// Test seam：当前这一代的生命周期（断言「某个资源确实登记在这一代上」用）。
@@ -1832,7 +1833,7 @@ class AppModel
               '[sync] skip deletion of unknown mediaType ${c.mediaType}/${c.itemKey}',
             );
         }
-      } catch (e) {
+      } on Exception catch (e) {
         debugPrint('[sync] apply deletion ${c.mediaType}/${c.itemKey}: $e');
       }
     }
@@ -1991,7 +1992,15 @@ class AppModel
   }
 
   /// [_openDatabaseSession] 的同步部分（测试 seam [wireDatabaseForTesting] 也走它）。
-  DatabaseSession _beginDatabaseSession(FushiDatabase database, String label) {
+  ///
+  /// 本代的词典仓库在这里随会话一起建（[dictionaryRepository] 是测试 seam 注入的替身）：
+  /// 「会话开着」与「有词典仓库」是同一个状态，没有「库开了、仓库还没建」的窗口
+  /// （BUG-5637）。仓库自己的数据由各初始化路径装载（装载前读抛）。
+  DatabaseSession _beginDatabaseSession(
+    FushiDatabase database,
+    String label, {
+    DictionaryRepository? dictionaryRepository,
+  }) {
     final DatabaseSession? previous = _session;
     assert(
       previous == null || previous.isClosed,
@@ -2025,6 +2034,18 @@ class AppModel
     );
     // 媒体源偏好读的是「当前这一代连接」：引用随代登记，测试 seam 与生产同一处接上。
     _attachMediaSourceDatabase(session);
+    _ownDictionaryRepository(
+      session,
+      () =>
+          dictionaryRepository ??
+          DictionaryRepository(
+            session.database,
+            onCacheRebuild: _rebuildDictPathsCache,
+            // 查词历史在首帧之后才落进内存（主进程 deferHistory），到了让词典页重画。
+            onHistoryLoaded: notifyListeners,
+            isLowMemory: () => prefsRepo.lowMemoryMode,
+          ),
+    );
     return session;
   }
 
@@ -2149,8 +2170,7 @@ class AppModel
     session.own<DictionaryRepository>(
       () {
         final DictionaryRepository repository = create();
-        dictRepo = repository;
-        _dictionaryRepoReady = true;
+        _dictRepo = repository;
         return repository;
       },
       (DictionaryRepository repo) async {
@@ -2163,9 +2183,8 @@ class AppModel
             stack,
           );
         }
-        if (_dictionaryRepoReady && identical(dictRepo, repo)) {
-          _dictionaryRepoReady = false;
-        }
+        // 一次只有一代会话（[_beginDatabaseSession] 断言上一代已关完），这里清的就是本代的。
+        _dictRepo = null;
         repo.dispose();
       },
       label: 'dictRepo',
@@ -2295,7 +2314,7 @@ class AppModel
       _adoptLoadedPrefs(prefs);
       _isInitialised = true;
       notifyListeners();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.srsWriteHostInit', e, stack);
       _initError = '$e';
       notifyListeners();
@@ -2813,8 +2832,18 @@ class AppModel
       'hajisensai/Fushi/$_mediaTrackingAppVersion '
       '(https://fushi.moe)';
 
-  /// Dictionary metadata, history, and search caches.
-  late DictionaryRepository dictRepo;
+  /// 本代库会话的词典仓库（元数据、查词历史、查词缓存）。与本代 [DatabaseSession] 同生同灭：
+  /// 会话一打开就建（三条初始化路径都在开会话之后第一件事建它，见
+  /// [_ownDictionaryRepository]），关会话时丢弃。null = 没有开着的会话。
+  @loadState
+  DictionaryRepository? _dictRepo;
+
+  /// 本代的词典仓库。没有开着的库会话就抛（BUG-5637：以前是 late 字段 + 一个没标记的
+  /// 「就绪了没有」布尔，约 20 处读成值给空表 / 默认值）；仓库自己装载前读也抛
+  /// （[DictionaryRepository] 的派生数据）。
+  DictionaryRepository get dictRepo =>
+      _dictRepo ??
+      (throw PrefsNotLoadedError('词典仓库还没建：没有开着的库会话（AppModel 初始化前 / 关库后）'));
 
   /// **当前查词来源**的内容语言（BCP-47），决定查词卡里**词头**（`.expression`
   /// 与振假名）用哪条字体链。null = 未知 → 词头跟随弹窗的兜底链。
@@ -2859,8 +2888,6 @@ class AppModel
     DictionaryLookupFilters? filters,
     bool? requestedScriptVariants,
   }) {
-    final DictionaryLookupFilters? effectiveFilters =
-        filters ?? (_dictionaryRepoReady ? dictRepo.lookupFilters : null);
     return lookupUsesChineseScriptVariants(
       enabled:
           requestedScriptVariants ??
@@ -2869,12 +2896,7 @@ class AppModel
         requested: requested,
         prefs: prefs,
       ),
-      filters:
-          effectiveFilters ??
-          const DictionaryLookupFilters(
-            hiddenDictionaryNames: <String>{},
-            termDictionaryOrder: <String>[],
-          ),
+      filters: filters ?? dictRepo.lookupFilters,
     );
   }
 
@@ -2889,15 +2911,6 @@ class AppModel
       globalDefault: defaultContentLanguage,
     );
   }
-
-  /// [dictRepo] 是否已经赋值。
-  ///
-  /// 它是 late 字段，而本代 [DatabaseSession] 在它被赋值**之前**就已打开，所以
-  /// 「DB 已就绪」并不蕴含「词典仓库已就绪」——初始化早期与测试 seam 都能撞进这段
-  /// 窗口，此时读 [dictionaries] 会抛 LateInitializationError。需要在初始化完成前
-  /// 读词典（例如查词弹窗注入按词典语言分流的字体 CSS）的调用方必须先问这个。
-  bool _dictionaryRepoReady = false;
-  bool get isDictionaryRepoReady => _dictionaryRepoReady;
 
   /// Extracted sub-managers.
   late final AudioController audioCtrl = AudioController();
@@ -3875,7 +3888,7 @@ class AppModel
     if (previous != null && !previous.isClosed) {
       try {
         await _flushDictionaryWritesBeforeClose();
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         // Keep the old connection/repository alive if flushing fails; opening
         // another DB instance would abandon the uncommitted state.
         ErrorLogService.instance.log(
@@ -4384,18 +4397,15 @@ class AppModel
 
   /// 已装词典声明的词头语言（[Dictionary.effectiveSourceLanguage]，未声明为
   /// null）。系统语音兜底定语言用（`resolveSystemTtsLanguageTag` 第 3 级，
-  /// BUG-3669）；词典仓库还没就位时为空。
-  List<String?> get installedDictionarySourceLanguages => _dictionaryRepoReady
-      ? <String?>[
-          for (final Dictionary d in dictionaries) d.effectiveSourceLanguage,
-        ]
-      : const <String?>[];
+  /// BUG-3669）；词典仓库没装载就抛（不当成「没装词典」）。
+  List<String?> get installedDictionarySourceLanguages => <String?>[
+    for (final Dictionary d in dictionaries) d.effectiveSourceLanguage,
+  ];
 
   /// 名为 [dictionaryName] 的已装词典声明的词头语言；名字为空、没装这本或它没
   /// 声明时为 null。
   String? dictionarySourceLanguageOf(String? dictionaryName) {
     if (dictionaryName == null || dictionaryName.isEmpty) return null;
-    if (!_dictionaryRepoReady) return null;
     for (final Dictionary d in dictionaries) {
       if (d.name == dictionaryName) return d.effectiveSourceLanguage;
     }
@@ -4440,12 +4450,9 @@ class AppModel
   /// 弹窗呈现（折叠 / 展开）该看的词典列表：打开的作品带着作品级配置时是那份配置的视图，
   /// 否则是激活配置（与 [hiddenDictionaryNames] 同一口径，反馈 r9SgiayKxa）。
   ///
-  /// 词典仓库未就绪（启动早期、或 [_dictionaryRepoReady] 在重建期间置回 false）时返回空表：
-  /// 浏览器扩展取主题（[browserExtensionThemeColors] → [_activePopupDisplayPrefs]）可能
-  /// 在这段窗口里到达，不能去碰 late 的 [dictRepo]（BUG-4935 引入的依赖）。
+  /// 词典仓库没装载就抛（BUG-5637），不给空表冒充「没装词典」。
   List<Dictionary> get lookupViewDictionaries =>
-      WorkProfileScope.instance.lookupView?.dictionaries ??
-      (_dictionaryRepoReady ? dictionaries : const <Dictionary>[]);
+      WorkProfileScope.instance.lookupView?.dictionaries ?? dictionaries;
 
   bool _dictSourceBackfillStarted = false;
 
@@ -4545,7 +4552,7 @@ class AppModel
               '[Fushi] reclassified kanji→term (mixed dict): ${d.name}',
             );
           }
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log(
             'AppModel.dictKanjiReclassify',
             e,
@@ -4654,7 +4661,7 @@ class AppModel
                 )
               : null,
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.dictSourceBackfill', e, stack);
     }
   }
@@ -4797,7 +4804,7 @@ class AppModel
       await _rebuildDictPathsCacheAsync();
       dictRepo.clearDictionaryResultsCache();
       dictionarySearchAgainNotifier.notifyListeners();
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('AppModel.lateDictReload', e, st);
     }
   }
@@ -5038,7 +5045,7 @@ class AppModel
           'redirect_glossary.flag 补写失败（读不了）: ${unreadable.join(', ')}',
         );
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.redirectFlagMigration', e, stack);
     }
   }
@@ -5284,13 +5291,10 @@ class AppModel
       dictRepo.dictionaryHistory;
 
   /// 冷启动后查词历史还在后台装载：[dictionaryHistory] 暂时为空，不等于「没查过词」。
-  bool get dictionaryHistoryLoading =>
-      _dictionaryRepoReady && dictRepo.dictionaryHistoryLoading;
+  bool get dictionaryHistoryLoading => dictRepo.dictionaryHistoryLoading;
 
   /// 查词历史装载落定（没有在途装载时立即完成）。
-  Future<void> get dictionaryHistoryLoaded => _dictionaryRepoReady
-      ? dictRepo.dictionaryHistoryLoaded
-      : Future<void>.value();
+  Future<void> get dictionaryHistoryLoaded => dictRepo.dictionaryHistoryLoaded;
 
   // ── audio & media streams (delegated to AudioController) ────────────
 
@@ -5712,7 +5716,7 @@ class AppModel
           (List<FushiClientUrl> Function(List<FushiClientUrl>) transform) =>
               SyncRepository(_database).updateFushiClientUrls(transform),
     );
-    if (_dictionaryRepoReady) await dictRepo.reloadRemoteDictionaries();
+    await dictRepo.reloadRemoteDictionaries();
   }
 
   /// 每台 host 本次运行里最近一次互联往返的结局（来源卡片的在线 / 连不上）。与查词
@@ -6466,16 +6470,6 @@ class AppModel
         // 只在 applyProfile（用户操作）里调，那时 late 的资源目录早已就位。
         isDictionaryInstalled: isDictionaryInstalledOnDisk,
       );
-      _ownDictionaryRepository(
-        session,
-        () => DictionaryRepository(
-          session.database,
-          onCacheRebuild: _rebuildDictPathsCache,
-          // 查词历史在首帧之后才落进内存（见下方 deferHistory），到了让首页词典页重画。
-          onHistoryLoaded: notifyListeners,
-          isLowMemory: () => prefsRepo.lowMemoryMode,
-        ),
-      );
       // 系统语音兜底（「朗读声音」里的系统语音预设拿不到 AppModel）按已装词典
       // 的词头语言定语言：现读，词典增删即时生效（BUG-3669）。
       systemTtsDictionaryLanguages = () => installedDictionarySourceLanguages;
@@ -6960,7 +6954,7 @@ class AppModel
         }
         try {
           await maybeAutoUpdateDictionaries();
-        } catch (e, s) {
+        } on Exception catch (e, s) {
           ErrorLogService.instance.log(
             'AppModel.maybeAutoUpdateDictionaries',
             e,
@@ -7063,7 +7057,7 @@ class AppModel
       _unrecoverableDbError = e;
       _initError = '$e';
       notifyListeners();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       debugPrint('[Fushi] init FAILED: $e\n$stack');
       ErrorLogService.instance.log('AppModel.initialise', e, stack);
       _initError = '$e';
@@ -7136,24 +7130,18 @@ class AppModel
       await installDriftAnkiSettingsStore(() => _database);
       await platformServices.init();
       await installAppNetworkBindings();
-      _forwardPreferenceChanges(session);
       // BUG-1647：同主进程路径，替换前取消旧实例可能挂起的重试定时器。
       _mediaTrackingServiceSlot.replace(session, _buildMediaTrackingService);
 
-      _ownDictionaryRepository(
-        session,
-        () => DictionaryRepository(
-          session.database,
-          onCacheRebuild: _rebuildDictPathsCache,
-          isLowMemory: () => prefsRepo.lowMemoryMode,
-        ),
-      );
       // 系统语音兜底（「朗读声音」里的系统语音预设拿不到 AppModel）按已装词典
       // 的词头语言定语言：现读，词典增删即时生效（BUG-3669）。
       systemTtsDictionaryLanguages = () => installedDictionarySourceLanguages;
       // 制卡抽取并发按低内存模式现算（引擎不持有 AppModel）。
       ImmersionMiningEngine.lowMemoryModeReader = () => prefsRepo.lowMemoryMode;
       await dictRepo.loadFromDb();
+      // 偏好变化转发在词典装载之后接上（同主进程）：转发的监听器（作品查词视图的装载集合）
+      // 读词典，装载前的变化由上面的整表装载覆盖。
+      _forwardPreferenceChanges(session);
       // 同主进程：全局「远程查词」并入每台 host 的开关（幂等，主进程先跑过就是
       // no-op）。更新后第一次查词可能先拉起弹窗进程，不能只靠主进程迁移。
       if (await loadedPrefs.settleRemoteLookupHostSwitches(
@@ -7235,7 +7223,7 @@ class AppModel
       debugPrint('[Fushi-popup] init: DONE');
       _isInitialised = true;
       notifyListeners();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.popupInit', e, stack);
       debugPrint('[Fushi-popup] init FAILED: $e\n$stack');
       _initError = '$e';
@@ -7287,7 +7275,7 @@ class AppModel
     // 同步全量装载推给下一次查词；按旧集合算出的结果装完后一并作废（与词典开关切换走
     // `_onCacheRebuild` 清缓存同口径）。
     AppPrefMirror.dictionaryLookupViewLoadSet => (_) async {
-      if (_dictionaryRepoReady && await _rescheduleDictsForLookupView()) {
+      if (await _rescheduleDictsForLookupView()) {
         await FushiDicts.loadPendingAsync();
         dictRepo.clearDictionaryResultsCache();
       }
@@ -9795,7 +9783,7 @@ class AppModel
     starting = () async {
       try {
         await startAnimeDownloadService();
-      } catch (e, s) {
+      } on Exception catch (e, s) {
         // 启动所属的那一代在途中开始关闭：启动按设计停在那一步，不是失败，不记错误日志
         // （与 DatabaseWorkCancelledException 同一口径）。其余一律照记。
         final bool endedWithItsSession =
@@ -11894,7 +11882,7 @@ class AppModel
             }
             await redownloadAndReimportDictionary(dictionary, remote, job);
             completedCount++;
-          } catch (e, stack) {
+          } on Exception catch (e, stack) {
             if (DictionaryDownloadController.isCancellation(e)) break;
             // 单本失败不中断其余（移植 Hoshi 的 failures-collect 语义）。
             ErrorLogService.instance.log(
@@ -12137,7 +12125,7 @@ class AppModel
       } else {
         dictionaryResourceDirectory.createSync(recursive: true);
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('deleteDictionaries', e, stack);
       FushiToast.show(
         msg: t.dictionaries_delete_failed,
@@ -12186,7 +12174,7 @@ class AppModel
       // 不再把删除传播到远端（BUG-086 / BUG-1566 那套已退役，BUG-2762）：两条同步
       // 通道都不再自动并集同步词典，远端那份不会被下一轮拉回来；它是用户经设置页
       // 「词典 · 传输」显式放上去的备份，本地删一本不该连坐删掉它。
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('deleteDictionary', e, stack);
       FushiToast.show(
         msg: t.dictionary_delete_failed,
@@ -12543,7 +12531,6 @@ class AppModel
 
   /// 开着查词的 host 全部判为不可达：远端这一路已知是死的。
   bool get _remoteDictionaryLookupKnownDead =>
-      _dictionaryRepoReady &&
       _remoteDictionaryReachability.allSkipped(dictRepo.remoteLookupHostIds);
 
   /// 测试可见：查词此刻是否因可达性追踪而整路跳过远端。
@@ -12663,17 +12650,13 @@ class AppModel
   /// 普通远端查词、游戏串流与视频遥控查词共用这一份：用户在词典管理里对这台 host 做的
   /// 隐藏与排序在三条路径上一致生效（拍板台 pr3602：尊重接收端的选择）。
   ///
-  /// 词典仓库未就绪（启动早期、重建窗口）且没给 [profileView] 时返回 null：本端此刻
-  /// 说不出选择，请求按旧版形状发、host 用自己的配置。不能去碰 late 的 [dictRepo]——
-  /// 那会让整次远端查词抛 LateInitializationError（遥控 / 串流查词直接失败），与
-  /// [lookupViewDictionaries] 同一条就绪门。
+  /// 词典仓库没装载就抛（BUG-5637）：不把「没装载」当成「没有选择」按旧版形状发。
   RemoteLookupDictionaryConfig? remoteLookupDictionaryConfigFor(
     FushiClientUrl candidate, {
     ProfileSettingsView? profileView,
   }) {
     final String hostId = remoteDictionaryHostIdOf(candidate);
     if (profileView != null) return profileView.filtersForHost(hostId);
-    if (!_dictionaryRepoReady) return null;
     return dictRepo.filtersForHost(hostId);
   }
 
@@ -12725,7 +12708,7 @@ class AppModel
       // 首次发现全部不可达（之后的查词直接跳过，见上）。
       ErrorLogService.instance.log('remoteDictionaryLookup', e, stack);
       return null;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('remoteDictionaryLookup', e, stack);
       return null;
     }
@@ -13878,9 +13861,9 @@ class AppModel
 
   /// Metadata operations queued in Dart have not necessarily reached Drift.
   /// Every DB close boundary must drain them, including partial-init retries.
-  Future<void> _flushDictionaryWritesBeforeClose() async {
-    if (_dictionaryRepoReady) await dictRepo.flushPendingWritesNow();
-  }
+  /// 只在本代会话还开着时调（会话开着就有仓库，见 [_beginDatabaseSession]）。
+  Future<void> _flushDictionaryWritesBeforeClose() =>
+      dictRepo.flushPendingWritesNow();
 
   /// Safely shutdown and stop database operations.
   Future<void> shutdown() async {
@@ -14608,7 +14591,7 @@ class AppModel
         await _writeSrsDayRollover(store, hour);
         return;
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('setStatDayResetHourByUser', e, stack);
     }
     await prefsRepo.setPref(_srsDayRolloverPendingKey(uid), hour);
@@ -14625,7 +14608,7 @@ class AppModel
     if (pending is! int || pending < 0) return;
     try {
       await _writeSrsDayRollover(store, pending);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('flushPendingDayRollover', e, stack);
     }
   }
@@ -14703,8 +14686,7 @@ class AppModel
   /// 口径）才为 true。用户拍板（2026-11-09）删掉了与每台 host 开关重复的全局开关；
   /// 存量偏好 `remote_lookup_enabled` 只剩一次性迁移读它
   /// （[PreferencesRepository.settleRemoteLookupHostSwitches]），没有任何 UI 再写它。
-  bool get remoteLookupEnabled =>
-      _dictionaryRepoReady && dictRepo.remoteLookupHostIds.isNotEmpty;
+  bool get remoteLookupEnabled => dictRepo.remoteLookupHostIds.isNotEmpty;
 
   /// 配对列表的内存副本（主进程跟随 [SyncRepository.fushiClientUrlsRevision]），只给
   /// 设置页「查词 › 词典服务器」那行的同步副标题用（[remoteDictionaryServersSummary]）。
@@ -15726,7 +15708,7 @@ class AppModel
         profileUid,
       );
       return view == null ? null : await extensionSrsMinerForView(view);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       if (isSrsGenerationBlocked(e)) rethrow;
       ErrorLogService.instance.log('hostReviewMiningMiner', e, stack);
       return null;
@@ -15763,7 +15745,7 @@ class AppModel
         destination: srsMiningDestinationIn(view.prefs),
         fallbackRolloverHour: () => view.prefs.statDayResetHour,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       if (isSrsGenerationBlocked(e)) rethrow;
       ErrorLogService.instance.log('extensionSrsMinerForView', e, stack);
       return null;
@@ -15775,7 +15757,7 @@ class AppModel
   Future<SrsMiner?> _extensionSrsMinerProbe(ProfileSettingsView view) async {
     try {
       return await extensionSrsMinerForView(view);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       if (isSrsGenerationBlocked(e)) return null;
       rethrow;
     }
@@ -15955,7 +15937,7 @@ class AppModel
   Future<void> _prepareLocalAudioForPlayback() async {
     try {
       await _localAudioManager.migrateTemporaryReferences(temporaryDirectory);
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       // 迁移事务失败已恢复旧配置；发音库故障不能阻止用户打开书籍和诊断页。
       ErrorLogService.instance.log('AppModel.migrateLocalAudio', error, stack);
     }
@@ -16104,7 +16086,7 @@ class AppModel
   Future<void> _normalizeLocalAudioLibrariesQuietly() async {
     try {
       await normalizeLocalAudioLibraries();
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'AppModel.normalizeLocalAudioLibraries',
         error,
@@ -16879,7 +16861,7 @@ class _AppModelRemoteLookupService
           await repo.mineEntry(rawPayloadJson: raw, context: context),
         ),
       );
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       return remoteMineError(
         'Anki.mineForwarded',
         '服务端制卡失败',
@@ -17075,7 +17057,7 @@ class _AppModelRemoteLookupService
   Future<bool> allowsDuplicates() async {
     try {
       return await ankiMinedTapMinesNewDirectly(_miningRepository);
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('RemoteMining.allowsDuplicates', e, st);
       return false;
     }
@@ -17091,7 +17073,7 @@ class _AppModelRemoteLookupService
     try {
       final BaseAnkiRepository repo = _miningRepository;
       return await repo.openWordInAnki(expression, reading);
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('Anki.openWordInAnki.extension', e, st);
       return AnkiOpenWordOutcome.failed;
     }

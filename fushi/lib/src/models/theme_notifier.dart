@@ -2188,7 +2188,7 @@ class ThemeNotifier extends ChangeNotifier {
       if (notifyOnReload && before != designSystem && hasListeners) {
         notifyListeners();
       }
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       debugPrint(
         '[ThemeNotifier] design_system migration write failed: $error\n'
         '$stackTrace',

@@ -1343,7 +1343,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final int generation = ++_loadGeneration;
     try {
       await _loadDashboardDataUnsafe(generation);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('HomeDashboardPage.load', e, stack);
     } finally {
       // 只有最新一轮能宣告「已载入」：被取代的旧轮次（切配置前发出的）晚到时，

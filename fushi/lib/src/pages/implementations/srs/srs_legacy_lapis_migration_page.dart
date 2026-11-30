@@ -117,7 +117,7 @@ class _SrsLegacyLapisMigrationPageState
         _unavailable = false;
         _loading = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsLegacyLapisMigration.load', e, stack);
       // 读失败不能显示成「没有可迁移的」：同样给说明与「重试」。
       if (mounted) {
@@ -141,7 +141,7 @@ class _SrsLegacyLapisMigrationPageState
       final String done = await body(store);
       if (!mounted) return;
       FushiToast.show(msg: done, severity: ToastSeverity.success);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(where, e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

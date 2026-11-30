@@ -160,7 +160,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
           'matches=${result.matches.length}',
         );
       }
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[VideoDanmaku] online load failed: $e');
     } finally {
       client.close();
@@ -295,7 +295,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
         '[VideoDanmaku] manual bind episode=${episode.episodeId} '
         'comments=${result.items.length}',
       );
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[VideoDanmaku] manual bind failed: $e');
       // UI 巡检 PR-4：失败给可见反馈（此前只 debugPrint，用户选完集面板不关、
       // 弹幕不出现、零提示）。原始异常只留日志，不进 UI。

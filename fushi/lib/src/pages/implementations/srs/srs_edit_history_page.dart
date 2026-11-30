@@ -74,7 +74,7 @@ class _SrsEditHistoryPageState extends ConsumerState<SrsEditHistoryPage> {
   Future<void> _load() async {
     try {
       await _loadRows();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsEditHistory.load', e, stack);
       if (!mounted) return;
       setState(() {

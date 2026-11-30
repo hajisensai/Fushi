@@ -59,7 +59,7 @@ extension _MangaKavitaSyncExtension on _MangaFushiPageState {
       session?.onLateAdopt = (int page) =>
           _acceptKavitaLateAdopt(session, payloadAtOpen, page);
       return session?.adoptedPage;
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('MangaFushiPage.attachKavitaSync', e, stack);
     }
     return null;

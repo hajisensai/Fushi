@@ -619,7 +619,7 @@ Future<Map<String, Object?>> _importDictionaries(
             // 同名已存在时导入管理器按「已是最新」跳过，不算失败。
             if (added.isEmpty) 'message': job.message.value,
           });
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log('CtlDictionaryImport', e, stack);
           results.add(<String, Object?>{
             'path': entity.path,
@@ -844,7 +844,7 @@ class _CtlDictionaryUpdateJobs {
         },
       );
       return _installResult(rec, 'installed');
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       if (DictionaryDownloadController.isCancellation(e)) {
         return _installResult(rec, 'cancelled');
       }
@@ -895,7 +895,7 @@ class _CtlDictionaryUpdateJobs {
       }
       await model.redownloadAndReimportDictionary(dictionary, remote, job);
       return _updateResult(dictionary, 'updated', revision: remote.revision);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       if (DictionaryDownloadController.isCancellation(e)) {
         return _updateResult(dictionary, 'cancelled');
       }

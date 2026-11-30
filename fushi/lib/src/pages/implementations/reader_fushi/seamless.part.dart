@@ -152,7 +152,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
         );
         if (stale()) return;
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.seamlessActivated', e, stack);
       return;
     }

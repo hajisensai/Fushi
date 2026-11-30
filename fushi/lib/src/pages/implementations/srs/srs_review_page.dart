@@ -527,7 +527,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final SrsCollection? store;
     try {
       store = await readSrsCollection(ref);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 打开失败：原样交给错误态（[SrsLoadErrorView] 出可读说明 + 重试），不再报成「内核不可用」。
       ErrorLogService.instance.log('SrsReviewPage.openStore', e, stack);
       if (mounted) {
@@ -554,7 +554,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     try {
       // 本机复习：就是 RWKV 服务（[srsRwkvServiceProvider]，读它即完成装配）；远程复习：主机状态的影子。
       rwkv = await ref.read(srsRwkvStatusProvider.future);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsReviewPage.rwkv', e, stack);
     }
     if (!mounted) return;
@@ -659,7 +659,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           audioOwner: ctx.audioOwner,
           stamp: ctx.stamp,
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsReviewPage.prefetch', e, stack);
         return null;
       }
@@ -798,7 +798,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         after: plan?.after,
       );
       unawaited(_completeShown(id, _shownGeneration, counted: true));
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsReviewPage.loadNext', e, stack);
       if (mounted) {
         setState(() {

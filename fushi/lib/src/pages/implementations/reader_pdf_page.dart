@@ -884,7 +884,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       session.attachReader(this);
       setState(() => _audiobookController = controller);
       _syncCueHighlight(force: true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdf.startAudiobook', e, stack);
       if (mounted) {
         FushiToast.show(
@@ -1253,7 +1253,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       }
       // 失败原因交给弹窗就地说，不另弹 toast（见 MinePopupResult.message）。
       return MinePopupResult.failed(outcome, message: described.message);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.onMineFromPopup', e, stack);
       return const MinePopupResult();
     } finally {

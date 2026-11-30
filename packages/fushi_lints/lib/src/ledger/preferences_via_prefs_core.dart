@@ -29,6 +29,8 @@ abstract final class PreferencesViaPrefsCore {
   /// 并有接得住那个失败的 `catch`）、按祖先探 riverpod 宿主在不在，各算一处：「还没就绪
   /// 走另一条路」的分支点。只有生命周期门（根组件的加载态、入站链接队列、关库期间不开新
   /// 工作……）有额度，理由里写明那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
+  /// 错误边界也没有额度：接得住「没装载」的 catch-all 一律收窄为 `on Exception`
+  /// （`PrefsNotLoadedError` 是 `StateError`，不再被吞，2026-11-30 拍板）。
   static const String readyCheck = 'ready-check';
 
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /
@@ -172,24 +174,6 @@ abstract final class PreferencesViaPrefsCore {
           '取已关的连接、不出绑库入口（兼作测试 seam 的另登记 BUG-5638）',
     ),
     Allowance(
-      'fushi/lib/src/media/favorites/favorite_batch_mining_runner.dart',
-      readyCheck,
-      1,
-      '通用错误边界：任何未预期失败（含偏好没装载）都折成失败态 / 记日志，不给偏好默认值',
-    ),
-    Allowance(
-      'fushi/lib/src/media/manga/reader/manga_fushi/kavita.part.dart',
-      readyCheck,
-      1,
-      'Kavita 进度同步挂接的错误边界：挂接失败（含读服务器配置）只记日志、不同步',
-    ),
-    Allowance(
-      'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
-      readyCheck,
-      1,
-      '漫画制卡的错误边界：制卡失败（含读模糊开关）报错提示，不给默认值',
-    ),
-    Allowance(
       'fushi/lib/src/media/music/server/music_servers.dart',
       readyCheck,
       2,
@@ -199,12 +183,11 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/models/app_model.dart',
       readyCheck,
-      34,
-      'AppModel 自己的装载 / 关库流程：初始化幂等与串行、关库收尾、第二块屏控制器等'
-          '初始化、dispose 释放（装载前退出也要释放）；初始化路径的错误边界（交出已装载'
-          '仓库的断言、镜像登记、一次性迁移失败记 initError / 日志）；库的生命周期门（绑库'
-          '服务的 database 闭包换库窗口给 null、换库窗口不开新的库工作、通知落点 / 互联 / '
-          '词典传输在库关着时不取连接）；日界写入 / 远程查词的错误边界',
+      23,
+      'AppModel 自己的装载 / 关库流程：初始化幂等与串行（重复调 initialise* 直接返回、复习写入'
+          '转交等初始化完成、第二块屏控制器初始化完再起）、dispose 只释放已装载的仓库（装载前退出也要释放）；库的生命周期门'
+          '（绑库服务的 database 闭包换库窗口给 null、换库窗口不开新的库工作、通知落点 / 互联 / '
+          '词典传输在库关着时不取连接）',
     ),
     Allowance(
       'fushi/lib/src/ops/ctl_data_routes.dart',
@@ -230,12 +213,6 @@ abstract final class PreferencesViaPrefsCore {
       readyCheck,
       1,
       '关库那一帧首页不画（根组件随即换成迁移 / 恢复遮罩）',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/migration_page.dart',
-      readyCheck,
-      1,
-      '迁移导出的错误边界：导出失败（含写只读标志）报错，不给默认值',
     ),
     Allowance(
       'fushi/lib/src/pages/implementations/music/music_album_page.dart',
@@ -266,12 +243,6 @@ abstract final class PreferencesViaPrefsCore {
           '取已关的连接、不出绑库入口（兼作测试 seam 的另登记 BUG-5638）',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/music/music_lyrics_page.dart',
-      readyCheck,
-      1,
-      '歌词制卡的错误边界：制卡失败（含读模糊开关）报错提示，不给默认值',
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/music/music_plugin_actions.dart',
       readyCheck,
       5,
@@ -293,30 +264,6 @@ abstract final class PreferencesViaPrefsCore {
           '取已关的连接、不出绑库入口（兼作测试 seam 的另登记 BUG-5638）',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/reader_fushi/kavita.part.dart',
-      readyCheck,
-      1,
-      'Kavita 进度同步挂接的错误边界：挂接失败（含读服务器配置）只记日志、不同步',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/reader_history/remote.part.dart',
-      readyCheck,
-      1,
-      '远程书架加载的错误边界：加载失败（含读隐藏清单）显示失败态',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/reader_pdf_page.dart',
-      readyCheck,
-      1,
-      'PDF 制卡的错误边界：制卡失败（含读模糊开关）报错提示，不给默认值',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/reading_statistics_page.dart',
-      readyCheck,
-      1,
-      '阅读统计加载的错误边界：加载失败显示失败态',
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/srs/srs_history_page.dart',
       readyCheck,
       1,
@@ -329,12 +276,6 @@ abstract final class PreferencesViaPrefsCore {
       1,
       '库的生命周期门：关库（备份恢复 / 数据根迁移 / 重试初始化 / 退出）开始后仍挂着的页面不'
           '取已关的连接、不出绑库入口（兼作测试 seam 的另登记 BUG-5638）',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/web_video_fushi_page.dart',
-      readyCheck,
-      1,
-      '网页视频初始化的错误边界（BUG-2230）：任何失败落进带 AppBar 的失败态并记日志',
     ),
     Allowance(
       'fushi/lib/src/platform/home_widgets/apple_widgets_host.dart',
@@ -376,9 +317,8 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/srs/srs_app_runtime.dart',
       readyCheck,
-      5,
-      '复习后台同步：库关着（备份恢复 / 数据根迁移 / 退出）时不开新一'
-          '轮；冲突提示的错误边界（读忽略清单 / 写偏好失败记日志，不给默认值）',
+      2,
+      '复习后台同步：库关着（备份恢复 / 数据根迁移 / 退出）时不开新一轮、不联网',
     ),
     Allowance(
       'fushi/lib/src/srs/srs_gen4_migration_controller.dart',

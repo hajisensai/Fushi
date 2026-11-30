@@ -292,7 +292,7 @@ class WidgetSnapshotSource {
           _downloadsPublishedAt = DateTime.now();
           await _publisher.publish(snapshot);
           _afterPublish(snapshot);
-        } on Object catch (error, stack) {
+        } on Exception catch (error, stack) {
           debugPrint('WidgetSnapshotSource: collect failed: $error\n$stack');
         }
       } while (_rerun);
@@ -468,7 +468,7 @@ class WidgetSnapshotSource {
         _lastSnapshot = next;
         await _publisher.publish(next);
       } while (_nowPlayingRerun);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       debugPrint('WidgetSnapshotSource: nowPlaying failed: $error\n$stack');
     } finally {
       _nowPlayingRunning = false;
@@ -705,7 +705,7 @@ class WidgetSnapshotSource {
         reviewsNextDay: data.reviewsNextDay,
         dayIndexOf: load.day.dayIndexOf,
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       debugPrint('WidgetSnapshotSource: srs stats failed: $error');
       return null;
     }
@@ -803,7 +803,7 @@ class WidgetSnapshotSource {
       _downloadsPublishedAt = DateTime.now();
       await _publisher.publish(next);
       if (input.hasActive) _scheduleDownloadsTick();
-    } on Object catch (error) {
+    } on Exception catch (error) {
       debugPrint('WidgetSnapshotSource: downloads tick failed: $error');
     }
   }

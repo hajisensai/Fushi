@@ -1830,7 +1830,7 @@ Future<void> srsPlayCardSoundFile(
   SrsMediaStore? store;
   try {
     store = await ref.read(srsMediaStoreProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log(logTag, e, stack);
   }
   final File? file = store?.resolve(name);
@@ -2270,7 +2270,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
   Future<SrsMediaStore?> _mediaStore() async {
     try {
       return await ref.read(srsMediaStoreProvider.future);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsWebCardFace.mediaStore', e, stack);
       return null;
     }

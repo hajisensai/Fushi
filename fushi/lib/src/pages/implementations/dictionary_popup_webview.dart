@@ -3653,7 +3653,7 @@ JSON.stringify((function(){
                 }
                 return outcome.name;
               }
-            } catch (e, stack) {
+            } on Exception catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.openInAnki',
                 e,

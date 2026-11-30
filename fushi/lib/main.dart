@@ -1101,7 +1101,7 @@ void main([List<String> args = const <String>[]]) {
               // 闩（`_started`）、生产路径没有 stop，所以关掉 games 模块要到下次
               // 启动才真的不装 galgame 钩子；这正是用户选的「不切断进行中的任务」。
               await startDesktopLookupSurfaces(appModel);
-            } catch (e, st) {
+            } on Exception catch (e, st) {
               // 🔴 这里以前只有 debugPrint —— release 构建下它**无处可去**。于是这一整段
               // 桌面查词启动链（全局查词覆盖窗 / galgame 台词浮窗）里任何一步抛异常，
               // 都会静默地把后面全部跳过：用户看到的是"某个功能
@@ -2248,7 +2248,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         }
         try {
           await runInterconnectLinkPairingFlow(navContext, appModel, link);
-        } catch (error, stackTrace) {
+        } on Exception catch (error, stackTrace) {
           ErrorLogService.instance.log('PairLink.open', error, stackTrace);
           FushiToast.show(msg: t.sync_pair_failed);
         }

@@ -87,7 +87,7 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
   Future<void> _syncPrefsChangedElsewhere() async {
     try {
       await appModel.refreshForWarmDictionaryPopup();
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'FloatingDict.refreshForWarmDictionaryPopup',
         e,
@@ -116,7 +116,7 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
           _isSearching = false;
         });
       }
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[FloatingDict] search error: $e');
       if (mounted) {
         setState(() => _isSearching = false);
@@ -288,12 +288,9 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
     return DictionaryPopupNative(
       result: _result!,
       onMineEntry: _exportToAnki,
-      // 词典改名（v95）：真名 -> 显示名，只含改过名的。悬浮窗走的是精简初始化
-      // 路径，词典仓库可能还没建好（dictRepo 是 late 字段，直接读会抛），未就绪
-      // 时给空表 = 全部显示真名。
-      dictionaryDisplayNames: appModel.isDictionaryRepoReady
-          ? appModel.dictionaryDisplayNameOverrides
-          : const <String, String>{},
+      // 词典改名（v95）：真名 -> 显示名，只含改过名的。有查词结果就说明词典仓库已
+      // 装载（查词本身读它）；没装载就抛（BUG-5637），不给空表冒充「没改过名」。
+      dictionaryDisplayNames: appModel.dictionaryDisplayNameOverrides,
     );
   }
 

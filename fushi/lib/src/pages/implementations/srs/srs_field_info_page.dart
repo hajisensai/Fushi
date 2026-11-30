@@ -184,7 +184,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
       _description.text = _saved;
       _spot = _renderSpotlight(type);
       setState(() => _loading = false);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldInfo.load', e, stack);
       if (mounted) {
         setState(() {

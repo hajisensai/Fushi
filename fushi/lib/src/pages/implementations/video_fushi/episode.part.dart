@@ -186,7 +186,7 @@ extension _VideoEpisode on _VideoFushiPageState {
           targetEpisode,
           intent: EpisodeStartIntent.autoAdvance,
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         debugPrint('[VideoFushiPage] auto-advance failed: $e\n$stack');
       } finally {
         _autoAdvanceInFlight = false;

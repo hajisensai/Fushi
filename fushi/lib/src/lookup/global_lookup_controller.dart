@@ -502,7 +502,7 @@ class GlobalLookupController {
     // best-effort：失败不打断启动链（热键注册等）。
     try {
       await GlobalLookupChannel.setBlockCapture(appModel.lookupBlockCapture);
-    } catch (e) {
+    } on Exception catch (e) {
       glog('start: setBlockCapture FAILED (non-fatal): $e');
     }
   }
@@ -531,7 +531,7 @@ class GlobalLookupController {
       final int h = (overlaySize.height * model.appUiScale * dpr).round();
       await GlobalLookupChannel.prewarmWebView(width: w, height: h);
       glog('start: overlay prewarm requested w=$w h=$h');
-    } catch (e) {
+    } on Exception catch (e) {
       glog('start: overlay prewarm FAILED (non-fatal): $e');
     }
   }
@@ -1240,7 +1240,7 @@ class GlobalLookupController {
         // 卡上「高级制卡」转交主窗时带过去的前后句（拍板台 rf--UcsGta-overlay）。
         capturedContext: sentences,
       );
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       glog('hotkey: EXCEPTION $e\n$st');
     } finally {
       if (!shown) _endAbortedRoute(route);
@@ -1927,7 +1927,7 @@ class GlobalLookupController {
       final int safeH = (cardH * dpr).round();
       _scheduleReadyDrivenSafety(safeW, safeH, attempt: 0);
       return true;
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       glog('lookup: EXCEPTION $e\n$st');
       if (_isCurrentRoute) {
         try {
@@ -2820,7 +2820,7 @@ class GlobalLookupController {
       // (The parent-card highlight already ran above, together with the
       // whole-word anchor round-trip it shares — BUG-2054.)
       _autoReadFirstEntry(model, result);
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // The ancestor-replacement fast path keeps old physical descendants only
       // while its search is in flight. If that search fails, converge the host
       // to the already-authoritative pruned Dart prefix instead of leaving

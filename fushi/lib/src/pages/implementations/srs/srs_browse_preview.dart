@@ -157,7 +157,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
         _error = null;
         _loading = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowsePreview.load', e, stack);
       if (!mounted || seq != _loadSeq) return;
       setState(() {

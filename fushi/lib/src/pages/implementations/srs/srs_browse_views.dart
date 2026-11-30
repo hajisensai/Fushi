@@ -883,7 +883,7 @@ class _SrsBrowseSourcesViewState extends ConsumerState<SrsBrowseSourcesView> {
       });
     } on SrsBrowseResultGone {
       // 结果被换掉：浏览页会带新结果重建本视图。
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.sources', e, stack);
       if (mounted && seq == _seq) {
         setState(() => _groups = const <SrsBrowseSourceGroup>[]);

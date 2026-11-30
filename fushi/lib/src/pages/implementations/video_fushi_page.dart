@@ -5084,7 +5084,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Future<void> _init() async {
     try {
       await _initVideo();
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       debugPrint('[VideoFushiPage] init failed: $error\n$stack');
       ErrorLogService.instance.log('VideoFushi.init', error, stack);
       final VideoPlayerController? pending = _pendingController;
@@ -5328,7 +5328,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         }
         _resolvedStreamInfo = launch.info;
         _adoptOwnedStreamClient(launch.client);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         sourceUrlResolver?.close();
         debugPrint('[VideoFushiPage] stream book launch build failed: $e');
         // 失败原因必须进错误日志：页面上只有一句归类后的文案，YouTube 兜底链逐 client
@@ -6112,7 +6112,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (seq == _episodeLoadSeq && mounted && !_failed) {
         unawaited(_recoverFromExternalAudioFailure());
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       debugPrint(
         '[VideoFushiPage] remote episode $index load failed: $e\n$stack',
       );
@@ -7428,7 +7428,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         ),
         subtitleLanguageTag: _subtitleLanguageTag,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       debugPrint('[VideoFushiPage] video load failed: $e\n$stack');
       ErrorLogService.instance.log('VideoFushi.load', e, stack);
       releaseOwnInitialController(); // BUG-772：在途结束（失败），清标记
@@ -7640,7 +7640,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (mounted) {
         try {
           await _openRemoteVideoFavorite(widget.initialRemoteFavorite!);
-        } catch (error, stack) {
+        } on Exception catch (error, stack) {
           // 可预期的失败（歧义 / 字幕缺失 / 来源不可用）带自己的稳定码报回手机。
           if (error is VideoRemoteException) {
             appModel.videoRemoteHost.reportError(
@@ -10032,7 +10032,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       navigator.pop();
       await route.completed;
       return true;
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'VideoFushiPage.externalNavigation',
         error,

@@ -266,7 +266,7 @@ extension _MangaCompanion on _MangaFushiPageState {
             MangaCompanionOcrResult.unsupported,
           );
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.companionOcr', error, stack);
       return MangaCompanionOcrOutcome(
         MangaCompanionOcrResult.failed,

@@ -614,7 +614,7 @@ Future<Object?> _refreshTrackers(
       'count': trackers.length,
       'trackers': trackers,
     };
-  } on Object catch (error) {
+  } on Exception catch (error) {
     return <String, Object?>{
       'ok': false,
       'url': url,

@@ -547,7 +547,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
           severity: ToastSeverity.success,
         );
       }
-    } catch (error) {
+    } on Exception catch (error) {
       if (!_gameStreamStarted) sync.configureGameStreamMining(null);
       if (mounted) {
         FushiToast.show(

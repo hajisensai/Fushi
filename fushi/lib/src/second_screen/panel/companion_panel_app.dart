@@ -137,7 +137,7 @@ class _CompanionPanelAppState extends ConsumerState<CompanionPanelApp> {
             LocaleSettings.setLocaleRaw(tag);
           }
           setState(() {});
-        } catch (error, stack) {
+        } on Exception catch (error, stack) {
           ErrorLogService.instance.log(
             'CompanionPanelApp.reloadPrefs',
             error,

@@ -551,7 +551,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         _fonts = customFontCatalogRowsFromState(state);
         _fontsLoading = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('CustomFontsPage.initializeFonts', e, stack);
       if (!mounted) return;
       setState(() => _fontsLoading = false);

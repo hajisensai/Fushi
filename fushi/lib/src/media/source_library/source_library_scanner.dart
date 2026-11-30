@@ -2221,7 +2221,7 @@ class SourceLibraryScanner {
           // 同上：游戏来源分流给 [_scanGameSource]。
           throw StateError('game sources are routed to _scanGameSource');
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
       if (e is DatabaseWorkCancelledException) rethrow;
       scanError = e.toString();

@@ -1155,7 +1155,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         kSystemOcrModelUnavailableReason => t.floating_ball_ocr_model_missing,
         _ => t.floating_ball_ocr_failed,
       };
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       message = t.floating_ball_ocr_failed;
     }
@@ -1297,7 +1297,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
             ? t.floating_ball_ocr_model_missing
             : t.floating_ball_ocr_failed,
       };
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       return <String, Object?>{'message': t.floating_ball_ocr_failed};
     } finally {
@@ -1867,7 +1867,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         _toast(t.floating_ball_ocr_failed);
       }
       return;
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       _toast(t.floating_ball_ocr_failed);
       return;

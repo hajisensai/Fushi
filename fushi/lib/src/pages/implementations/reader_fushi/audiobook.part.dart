@@ -2081,7 +2081,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
             isDesktop: isDesktop,
           );
       if (mounted) toastAudiobookClipDelivery(delivered);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.exportClip.pipeline', e, stack);
       debugPrint('[ReaderFushi] export-clip pipeline error: $e');
       if (mounted) {
@@ -2315,7 +2315,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     try {
       // 导入了新音频：强制重 load（停旧会话再起新），否则同书会复用旧控制器不换源。
       await _resolveAudioSlot(forceReload: true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.openAudioImport', e, stack);
       debugPrint('[ReaderFushi] resolveAudioSlot after import failed: $e');
     }
@@ -2368,7 +2368,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         await _primeAudioCuesForCurrentBook();
       }
       if (mounted) _rebuild(() {});
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.srtBookReimport', e, stack);
       debugPrint('[ReaderFushi] srtBookReimport failed: $e');
       if (mounted) {

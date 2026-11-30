@@ -575,7 +575,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
           _firstBatchAt ??= DateTime.now();
         }
       });
-    } catch (e) {
+    } on Exception catch (e) {
       if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
