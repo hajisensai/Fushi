@@ -1,13 +1,14 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:flutter/foundation.dart' show Listenable;
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart'
+    show TtsServices;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult, deleteVideoBooksWithDecision;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
@@ -15,21 +16,34 @@ import 'package:fushi_engine/media/video/video_book_repository.dart'
 import 'package:fushi_engine/sync/deletion_propagation.dart'
     show DeleteDecision, DeleteScope;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
-    show pruneDeadInterconnectFileBox;
+    show InterconnectSyncDataUsage, pruneDeadInterconnectFileBox;
+import 'package:fushi_engine/tts/local/gpt_sovits_local_engine.dart'
+    show GptSovitsLocalEngine;
+import 'package:fushi_engine/tts/local/irodori_local_engine.dart'
+    show IrodoriLocalEngine;
+import 'package:fushi_engine/tts/local/voicevox_local_engine.dart'
+    show VoicevoxLocalEngine;
 import 'package:fushi/src/media/video/video_shader_downloader.dart'
     show anime4kInstalledBytes, deleteAnime4kShaderFiles;
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show bookTagMapProvider, srtBookTagMapProvider;
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/storage_owners.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
-/// 设置 →「存储」页的取数与删除原语集合：页面（`StorageUsageView`）与控制通道
-/// （`ctl_settings_body_storage.dart`）共用同一份接线，删除一律走各域既有路径
-/// （书 `ReaderFushiSource.deleteBook`、纯字幕书 `SrtBookRepository.delete`、
-/// 词典 `AppModel.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`、
-/// Anime4K `deleteAnime4kShaderFiles`）。
+export 'package:fushi/src/settings/storage_owners.dart';
+
+/// 设置 →「存储」页的取数与删除原语接线：页面（`StorageUsageView`）与控制通道
+/// （`ctl_settings_body_storage.dart`）共用同一份。各域既有的删除链（书
+/// `ReaderFushiSource.deleteBook`、纯字幕书 `SrtBookRepository.delete`、词典
+/// `AppModel.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
+/// 所有者（[owners]，见 `storage_owners.dart`）：扫描器向它们要条目，页面与控制通道
+/// 经条目上的所有者删除，不再按条目种类分流。
+///
+/// Anime4K 预设的删除仍是着色器类目行上的专用按钮与控制通道的
+/// `storage.cli.anime4k_delete`（改成所有者给出的聚合条目会动页面与 CLI 表面，待拍板）。
 class StorageUsageActions {
   const StorageUsageActions({
     required this.booksProvider,
@@ -45,87 +59,99 @@ class StorageUsageActions {
     this.anime4kBytesProvider = anime4kInstalledBytes,
     this.anime4kDelete = deleteAnime4kShaderFiles,
     this.pruneInterconnectFileBox = pruneDeadInterconnectFileBox,
+    this.measureInterconnectSyncData,
     this.interconnectHostStatus,
     this.isInterconnectHostRunning,
+    this.subsystemOwners = const <StorageAreaOwner>[],
   });
 
-  /// 真实接线（原 `settings_schema_storage.dart` 里的闭包）。
-  factory StorageUsageActions.of(SettingsContext c) => StorageUsageActions(
-    // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
-    // ChangeNotifier，起停都 notify），不另存一份。
-    interconnectHostStatus: c.appModel.syncServerController,
-    isInterconnectHostRunning: () => c.appModel.syncServerController.isRunning,
-    booksProvider: () => loadStorageBookRefs(c.appModel.database),
-    dictionaryNamesProvider: () async => <String>[
-      for (final Dictionary d in c.appModel.dictionaries) d.name,
-    ],
-    // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
-    dictionaryDisplayNamesProvider: () async =>
-        c.appModel.dictionaryDisplayNameOverrides,
-    deleteBook: (String bookKey) async {
-      final DeleteBookResult result = await ReaderFushiSource.instance
-          .deleteBook(
-            db: c.appModel.database,
-            bookKey: bookKey,
-            appModel: c.appModel,
-          );
-      if (result.deleted) {
-        // 与书架删除路径同款缓存失效（books.part.dart）。invalidate 整个
-        // family，不假设学习语言。
-        c.ref.invalidate(fushiBooksProvider);
-        c.ref.invalidate(bookTagMapProvider);
-        c.ref.invalidate(srtBookTagMapProvider);
-      }
-      return result.deleted ? null : result.failureReason;
-    },
-    // BUG-1893：standalone 字幕书没有 EpubBooks 行，删除原语是
-    // SrtBookRepository.delete（连带持久目录 + cue）。行本来就不在 = 目标状态
-    // 已达成，按成功处理。
-    deleteSrtBook: (String uid) async {
-      await SrtBookRepository(c.appModel.database).delete(uid);
-      c.ref.invalidate(fushiBooksProvider);
-      c.ref.invalidate(srtBookTagMapProvider);
-      return null;
-    },
-    // BUG-1870：主库快照残留的删除原语在 fushi_core（与扫描侧识别口径同源）。
-    videosProvider: () => loadStorageVideoRefs(c.appModel.database),
-    // 视频库自己的删除链（与视频页单删、下载中心「删除（连同文件）」同一条）：
-    // 放播放器句柄 → 下载任务标 skip → 删行 + app 副本 → 删文件 → 对账下载任务。
-    // 只删本机（不立跨端墓碑）、不动统计——这里是「腾空间」，不是「从库里抹掉」。
-    deleteVideo: (String bookUid) async {
-      final FushiDatabase db = c.appModel.database;
-      final VideoLibraryDeleteResult result =
-          await deleteVideoBooksWithDecision(
-            repo: VideoBookRepository(db),
-            database: db,
-            pipeline: c.appModel.videoDownloadPipelineService,
-            bookUids: <String>[bookUid],
-            decision: const DeleteDecision(
-              scope: DeleteScope.keepLocalOnly,
-              deleteLocalFiles: true,
-            ),
-          );
-      return storageVideoDeleteFailureReason(result);
-    },
-    deleteDatabaseSnapshots: () async =>
-        deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
-    deleteFiles: deleteStorageDerivedFiles,
-    deleteDictionary: (String name) async {
-      // AppModel.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
-      // 以「删除后该名是否仍在词典表」为准回报（审查 M1）。找不到该名 = 目标
-      // 状态已达成，按成功处理。
-      for (final Dictionary d in c.appModel.dictionaries) {
-        if (d.name == name) {
-          await c.appModel.deleteDictionary(d);
-          final bool stillPresent = c.appModel.dictionaries.any(
-            (Dictionary x) => x.name == name,
-          );
-          return stillPresent ? t.storage_dictionary_delete_incomplete : null;
-        }
-      }
-      return null;
-    },
-  );
+  /// 真实接线：设置页与控制通道的设置路由从 [SettingsContext] 取。
+  factory StorageUsageActions.of(SettingsContext c) =>
+      StorageUsageActions.forApp(c.appModel, c.ref);
+
+  /// 真实接线（原 `settings_schema_storage.dart` 里的闭包）。没有设置上下文的
+  /// 调用点（`/api/admin/storage/usage`）直接用它，不另拼一份所有者。
+  factory StorageUsageActions.forApp(AppModel appModel, WidgetRef ref) =>
+      StorageUsageActions(
+        // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
+        // ChangeNotifier，起停都 notify），不另存一份。
+        interconnectHostStatus: appModel.syncServerController,
+        isInterconnectHostRunning: () =>
+            appModel.syncServerController.isRunning,
+        booksProvider: () => loadStorageBookRefs(appModel.database),
+        dictionaryNamesProvider: () async => <String>[
+          for (final Dictionary d in appModel.dictionaries) d.name,
+        ],
+        // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
+        dictionaryDisplayNamesProvider: () async =>
+            appModel.dictionaryDisplayNameOverrides,
+        deleteBook: (String bookKey) async {
+          final DeleteBookResult result = await ReaderFushiSource.instance
+              .deleteBook(
+                db: appModel.database,
+                bookKey: bookKey,
+                appModel: appModel,
+              );
+          if (result.deleted) {
+            // 与书架删除路径同款缓存失效（books.part.dart）。invalidate 整个
+            // family，不假设学习语言。
+            ref.invalidate(fushiBooksProvider);
+            ref.invalidate(bookTagMapProvider);
+            ref.invalidate(srtBookTagMapProvider);
+          }
+          return result.deleted ? null : result.failureReason;
+        },
+        // BUG-1893：standalone 字幕书没有 EpubBooks 行，删除原语是
+        // SrtBookRepository.delete（连带持久目录 + cue）。行本来就不在 = 目标状态
+        // 已达成，按成功处理。
+        deleteSrtBook: (String uid) async {
+          await SrtBookRepository(appModel.database).delete(uid);
+          ref.invalidate(fushiBooksProvider);
+          ref.invalidate(srtBookTagMapProvider);
+          return null;
+        },
+        // BUG-1870：主库快照残留的删除原语在 fushi_core（与扫描侧识别口径同源）。
+        videosProvider: () => loadStorageVideoRefs(appModel.database),
+        // 视频库自己的删除链（与视频页单删、下载中心「删除（连同文件）」同一条）：
+        // 放播放器句柄 → 下载任务标 skip → 删行 + app 副本 → 删文件 → 对账下载任务。
+        // 只删本机（不立跨端墓碑）、不动统计——这里是「腾空间」，不是「从库里抹掉」。
+        deleteVideo: (String bookUid) async {
+          final FushiDatabase db = appModel.database;
+          final VideoLibraryDeleteResult result =
+              await deleteVideoBooksWithDecision(
+                repo: VideoBookRepository(db),
+                database: db,
+                pipeline: appModel.videoDownloadPipelineService,
+                bookUids: <String>[bookUid],
+                decision: const DeleteDecision(
+                  scope: DeleteScope.keepLocalOnly,
+                  deleteLocalFiles: true,
+                ),
+              );
+          return storageVideoDeleteFailureReason(result);
+        },
+        deleteDatabaseSnapshots: () async =>
+            deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
+        subsystemOwners: _subsystemOwnersFor(appModel),
+        deleteFiles: deleteStorageDerivedFiles,
+        deleteDictionary: (String name) async {
+          // AppModel.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
+          // 以「删除后该名是否仍在词典表」为准回报（审查 M1）。找不到该名 = 目标
+          // 状态已达成，按成功处理。
+          for (final Dictionary d in appModel.dictionaries) {
+            if (d.name == name) {
+              await appModel.deleteDictionary(d);
+              final bool stillPresent = appModel.dictionaries.any(
+                (Dictionary x) => x.name == name,
+              );
+              return stillPresent
+                  ? t.storage_dictionary_delete_incomplete
+                  : null;
+            }
+          }
+          return null;
+        },
+      );
 
   /// 书籍清单取数（真实现读 `epub_books` + `srt_books` + `audiobooks`）。
   final Future<List<StorageBookRef>> Function() booksProvider;
@@ -150,16 +176,14 @@ class StorageUsageActions {
   final Future<DatabaseSnapshotDeletionResult> Function()
   deleteDatabaseSnapshots;
 
-  /// 删除 [StorageEntryKind.derivedFile] / [StorageEntryKind.backupArchives]
-  /// 明细指向的路径（文件或目录）。
+  /// 「删除 = 删路径」的原语（没有专门所有者的磁盘子项、备份包）。
   final Future<String?> Function(List<String> paths) deleteFiles;
 
   final Future<int> Function() anime4kBytesProvider;
   final Future<List<String>> Function() anime4kDelete;
 
   /// 清掉互联 host 同步数据里的「旧版残留」书文件夹（BUG-4991；参数是
-  /// `<sync-data>` 目录，即 [StorageEntryKind.interconnectLegacyFileBox] 明细的
-  /// `paths.single`）。真实现 fushi_engine `pruneDeadInterconnectFileBox`：识别口径
+  /// `<sync-data>` 目录）。真实现 fushi_engine `pruneDeadInterconnectFileBox`：识别口径
   /// 与扫描侧同源，单个目录删不掉只记日志、不抛，返回删掉的目录名。
   final Future<List<String>> Function(String syncDataDir)
   pruneInterconnectFileBox;
@@ -171,40 +195,105 @@ class StorageUsageActions {
   /// 运行中不清理「旧版残留」：在跑的旧版本客户端可能正往这些书文件夹里写（用户
   /// 2026-11-21 拍板）。null = 视为没在运行。
   final bool Function()? isInterconnectHostRunning;
-}
 
-/// 派生 / 缓存类明细（封面缩略图、浏览器数据、OCR 模型、着色器、临时文件、
-/// 备份包）的删除原语。这些路径没有任何 DB 行引用，裸删不绕过墓碑/引用护栏。
-/// 已经不在磁盘上 = 目标状态已达成，按成功处理。返回 null = 成功。
-Future<String?> deleteStorageDerivedFiles(List<String> paths) async {
-  for (final String path in paths) {
-    try {
-      final FileSystemEntityType type = await FileSystemEntity.type(path);
-      switch (type) {
-        case FileSystemEntityType.directory:
-          await Directory(path).delete(recursive: true);
-        case FileSystemEntityType.notFound:
-          break;
-        default:
-          await File(path).delete();
-      }
-    } on FileSystemException catch (e) {
-      return '${p.basename(path)}: $e';
-    }
+  /// 互联同步数据按用途归类的量法；null = 默认（后台 isolate 跑 fushi_engine
+  /// `measureInterconnectSyncData`）。widget 测试注假实现。
+  final Future<InterconnectSyncDataUsage> Function(String syncDataDir)?
+  measureInterconnectSyncData;
+
+  /// 各子系统自己声明的所有者（朗读合成缓存、本地语音合成引擎…）：条目枚举、条目级
+  /// 可删性、运行中的拦截与删除原语都在所有者里，这里只是把它们接上真实对象。
+  final List<StorageAreaOwner> subsystemOwners;
+
+  static List<StorageAreaOwner> _subsystemOwnersFor(AppModel appModel) {
+    TtsServices tts() => TtsServices.of(appModel.prefsRepo);
+    return <StorageAreaOwner>[
+      TtsCacheStorageOwner(
+        clear: () async => (await tts().cache()).clear(),
+        // 这次运行里没人开过缓存，就不可能有句子被钉着。
+        inUse: () => TtsServices.existing?.openedCache?.hasPins ?? false,
+      ),
+      LocalTtsEnginesStorageOwner(
+        engines: () {
+          final TtsServices services = tts();
+          final GptSovitsLocalEngine gpt = services.localGptSovits;
+          final IrodoriLocalEngine irodori = services.localIrodori;
+          return <LocalTtsEngineRef>[
+            LocalTtsEngineRef(
+              label: 'GPT-SoVITS',
+              installDir: () => gpt.settings.dir,
+              canDeleteFiles: () => gpt.canDeleteFiles,
+              isBusy: () => gpt.server.isRunning || gpt.installer.isBusy,
+              remove: () => gpt.remove(deleteFiles: true),
+            ),
+            LocalTtsEngineRef(
+              label: 'Irodori-TTS',
+              installDir: () => irodori.settings.dir,
+              canDeleteFiles: () => irodori.canDeleteFiles,
+              isBusy: () =>
+                  irodori.server.isRunning || irodori.installer.isBusy,
+              remove: () => irodori.remove(deleteFiles: true),
+            ),
+            for (final (String label, VoicevoxLocalEngine engine)
+                in <(String, VoicevoxLocalEngine)>[
+                  ('VOICEVOX', services.localVoicevox),
+                  ('AivisSpeech', services.localAivisSpeech),
+                ])
+              LocalTtsEngineRef(
+                label: label,
+                installDir: () => engine.settings.dir,
+                canDeleteFiles: () => engine.canDeleteFiles,
+                isBusy: () => engine.server.isRunning || engine.isInstalling,
+                remove: () => engine.remove(deleteFiles: true),
+              ),
+          ];
+        },
+      ),
+    ];
   }
-  return null;
-}
 
-/// 一次删除的结果：[failure] 为 null = 全部成功；[changed] = 磁盘确实变了
-/// （快照删除逐文件容错，部分成功也要重扫）。
-class StorageEntryDeleteOutcome {
-  const StorageEntryDeleteOutcome({
-    required this.failure,
-    required this.changed,
-  });
-
-  final String? failure;
-  final bool changed;
+  /// 这份接线装配出来的所有者。新增一种可清理的数据 = 往这里加一个所有者。
+  StorageOwners get owners {
+    final StorageFilesOwner files = StorageFilesOwner(deleteFiles: deleteFiles);
+    final Future<List<StorageVideoRef>> Function()? videos = videosProvider;
+    final Future<InterconnectSyncDataUsage> Function(String syncDataDir)?
+    measure = measureInterconnectSyncData;
+    return StorageOwners(
+      files: files,
+      areaOwners: <StorageAreaOwner>[
+        BookStorageOwner(
+          books: booksProvider,
+          deleteBook: deleteBook,
+          deleteSrtBook: deleteSrtBook,
+        ),
+        DictionaryStorageOwner(
+          names: dictionaryNamesProvider,
+          displayNames: dictionaryDisplayNamesProvider,
+          deleteDictionary: deleteDictionary,
+        ),
+        if (videos != null)
+          VideoStorageOwner(videos: videos, deleteVideo: deleteVideo),
+        DatabaseSnapshotsOwner(deleteSnapshots: deleteDatabaseSnapshots),
+        measure == null
+            ? InterconnectSyncDataOwner(
+                prune: pruneInterconnectFileBox,
+                hostStatus: interconnectHostStatus,
+                isHostRunning: isInterconnectHostRunning,
+              )
+            : InterconnectSyncDataOwner(
+                prune: pruneInterconnectFileBox,
+                measure: measure,
+                hostStatus: interconnectHostStatus,
+                isHostRunning: isInterconnectHostRunning,
+              ),
+        BackupArchivesOwner(deleteFiles: deleteFiles),
+        SubtitleJobsStorageOwner(files: files),
+        // 不依赖任何 app 对象，恒接：缓存有自己的锁协议，没有「没接所有者」这种形态。
+        const EpubImageIndexStorageOwner(),
+        ...subsystemOwners,
+      ],
+    );
+  }
 }
 
 /// 一次视频删除的失败摘要：行没删掉 / 文件没删掉都算失败（文件留在盘上，用户
@@ -220,234 +309,20 @@ String? storageVideoDeleteFailureReason(VideoLibraryDeleteResult result) {
   return null;
 }
 
-/// 明细能不能删（只读子项删它就是绕过护栏的裸删）。
-bool isStorageEntryDeletable(
-  StorageEntryUsage entry, {
-  bool canDeleteVideos = true,
-}) => switch (entry.kind) {
-  StorageEntryKind.readOnly => false,
-  StorageEntryKind.videoBook => canDeleteVideos,
-  _ => true,
-};
-
-/// 按明细 kind 分流到对应删除原语（页面与控制通道共用，确认由调用方负责）。
-/// 只读明细抛 [StateError]。
-Future<StorageEntryDeleteOutcome> deleteStorageEntry(
-  StorageUsageActions actions,
-  StorageEntryUsage entry,
-) async {
-  switch (entry.kind) {
-    case StorageEntryKind.book:
-      final String? failure = await actions.deleteBook(entry.id);
-      return StorageEntryDeleteOutcome(
-        failure: failure,
-        changed: failure == null,
-      );
-    case StorageEntryKind.srtBook:
-      final String? failure = await actions.deleteSrtBook(entry.id);
-      return StorageEntryDeleteOutcome(
-        failure: failure,
-        changed: failure == null,
-      );
-    case StorageEntryKind.dictionary:
-      final String? failure = await actions.deleteDictionary(entry.id);
-      return StorageEntryDeleteOutcome(
-        failure: failure,
-        changed: failure == null,
-      );
-    case StorageEntryKind.databaseSnapshots:
-      final DatabaseSnapshotDeletionResult result = await actions
-          .deleteDatabaseSnapshots();
-      return StorageEntryDeleteOutcome(
-        failure: storageSnapshotDeleteFailureReason(result),
-        changed: result.deleted.isNotEmpty,
-      );
-    case StorageEntryKind.videoBook:
-      final Future<String?> Function(String bookUid)? deleteVideo =
-          actions.deleteVideo;
-      if (deleteVideo == null) throw StateError('video delete not wired');
-      final String? failure = await deleteVideo(entry.id);
-      return StorageEntryDeleteOutcome(
-        failure: failure,
-        changed: failure == null,
-      );
-    case StorageEntryKind.backupArchives:
-    case StorageEntryKind.derivedFile:
-      final String? failure = await actions.deleteFiles(entry.paths);
-      return StorageEntryDeleteOutcome(
-        failure: failure,
-        changed: failure == null,
-      );
-    case StorageEntryKind.interconnectLegacyFileBox:
-      // 存储页按钮在 host 运行时已禁用；控制通道 `rm` 也走这里，同一道闸。
-      if (actions.isInterconnectHostRunning?.call() ?? false) {
-        return StorageEntryDeleteOutcome(
-          failure: t.storage_entry_interconnect_legacy_host_running,
-          changed: false,
-        );
-      }
-      final List<String> removed = await actions.pruneInterconnectFileBox(
-        entry.paths.single,
-      );
-      // 原语自身吞错（被占用的目录只记日志）：删掉的少于扫描时数到的 = 部分失败，
-      // 如实告诉用户；host 下次启动还会再收一遍。
-      final int left = entry.itemCount - removed.length;
-      return StorageEntryDeleteOutcome(
-        failure: left > 0
-            ? t.storage_entry_interconnect_legacy_partial(n: left)
-            : null,
-        changed: removed.isNotEmpty,
-      );
-    case StorageEntryKind.readOnly:
-      throw StateError('read-only entry');
-  }
-}
-
-/// 快照批量删除的失败摘要：全成功 → null；否则「第一个失败的文件名: 原因
-/// (+还有几个)」。
-String? storageSnapshotDeleteFailureReason(
-  DatabaseSnapshotDeletionResult result,
-) {
-  if (!result.hasFailures) return null;
-  final MapEntry<String, String> first = result.failures.entries.first;
-  final int rest = result.failures.length - 1;
-  final String head = '${p.basename(first.key)}: ${first.value}';
-  return rest > 0 ? '$head (+$rest)' : head;
-}
-
 /// 一次性扫完全部类目（控制通道用；页面走渐进的
 /// [StorageUsageService.scanCategories] 流）。按体积降序。
 Future<List<StorageCategoryUsage>> scanAllStorageCategories(
   StorageUsageService service,
   StorageUsageActions actions,
 ) async {
-  final List<StorageBookRef> books = await actions.booksProvider();
-  final List<String> dictNames = await actions.dictionaryNamesProvider();
-  final Map<String, String> displayNames =
-      await actions.dictionaryDisplayNamesProvider?.call() ??
-      const <String, String>{};
-  final List<StorageVideoRef> videos =
-      await actions.videosProvider?.call() ?? const <StorageVideoRef>[];
   final List<StorageCategoryUsage> usage = await service
-      .scanCategories(
-        books: books,
-        dictionaryNames: dictNames,
-        dictionaryDisplayNames: displayNames,
-        videos: videos,
-      )
+      .scanCategories(owners: actions.owners)
       .toList();
   usage.sort((StorageCategoryUsage a, StorageCategoryUsage b) {
     final int byBytes = b.bytes.compareTo(a.bytes);
     return byBytes != 0 ? byBytes : a.id.index.compareTo(b.id.index);
   });
   return usage;
-}
-
-/// 存储页书籍条目的扫描输入：`epub_books` + `srt_books` + `audiobooks` 三张表。
-///
-/// 有声书 persist 目录的真实键口径与删除侧一致（审查 H1）：EPUB 配音频用
-/// bookKey，字幕书音频用关联 SrtBooks.uid。音频的真相源是 DB 里记的路径
-/// （BUG-1893，`audioRoot` / `audioPathsJson`）。standalone 字幕书（bookKey 恒空）
-/// 没有 EpubBooks 行，单独成条（[StorageEntryKind.srtBook]）。
-///
-/// `epub_books` 只读瘦投影（[FushiDatabase.getEpubBookMetas]）：整行里每本几十 KB
-/// 的 `chaptersJson` / `tocJson` 这里用不上，几百本书整行读就是几十 MB 字符串经
-/// drift 后台 isolate 拷回 UI isolate 解码——开存储页卡顿的根因
-/// （settings-storage-page-open-jank）。
-Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
-  final List<EpubBookMeta> rows = await db.getEpubBookMetas();
-  final List<SrtBookRow> srtRows = await db.getAllSrtBooks();
-  final List<AudiobookRow> audiobookRows = await db.getAllAudiobooks();
-  final Map<String, List<String>> audioPathsByBookKey =
-      <String, List<String>>{};
-  for (final AudiobookRow ab in audiobookRows) {
-    if (ab.bookKey.isEmpty) continue;
-    (audioPathsByBookKey[ab.bookKey] ??= <String>[]).addAll(
-      storageAudioPathsOf(ab.audioRoot, ab.audioPathsJson),
-    );
-  }
-  final Map<String, List<String>> srtUidsByBookKey = <String, List<String>>{};
-  final List<SrtBookRow> standaloneSrtRows = <SrtBookRow>[];
-  for (final SrtBookRow srt in srtRows) {
-    if (srt.bookKey.isEmpty) {
-      standaloneSrtRows.add(srt);
-      continue;
-    }
-    (srtUidsByBookKey[srt.bookKey] ??= <String>[]).add(srt.uid);
-    (audioPathsByBookKey[srt.bookKey] ??= <String>[]).addAll(
-      storageAudioPathsOf(srt.audioRoot, srt.audioPathsJson),
-    );
-  }
-  return <StorageBookRef>[
-    for (final EpubBookMeta row in rows)
-      StorageBookRef(
-        id: row.bookKey,
-        title: row.title,
-        extractDir: row.extractDir,
-        persistKeys: <String>[
-          row.bookKey,
-          ...srtUidsByBookKey[row.bookKey] ?? const <String>[],
-        ],
-        audioPaths: audioPathsByBookKey[row.bookKey] ?? const <String>[],
-      ),
-    for (final SrtBookRow srt in standaloneSrtRows)
-      StorageBookRef(
-        id: srt.uid,
-        title: srt.title,
-        // 无 EPUB 正文载体：磁盘占用全在 persist 目录 / audioRoot 里。
-        extractDir: '',
-        persistKeys: <String>[srt.uid],
-        audioPaths: storageAudioPathsOf(srt.audioRoot, srt.audioPathsJson),
-        kind: StorageEntryKind.srtBook,
-      ),
-  ];
-}
-
-/// 存储页视频条目的扫描输入：`video_books` 全部行 + 所属作品（视频合集）名。
-///
-/// 一条视频可属于多个合集：取 id 最小的那个（最早建立的，一般就是下载 / 导入时
-/// 自动建的作品合集），保证每条视频只出现在一个组里。归组在 SQL 侧做完
-/// （[FushiDatabase.videoBookPrimaryCollectionNames]）：整表读合集成员到 UI isolate
-/// 再内存过滤，用户库是 85k 行只为用上几百行（BUG-5536）。
-Future<List<StorageVideoRef>> loadStorageVideoRefs(FushiDatabase db) async {
-  // 瘦投影（同 [loadStorageBookRefs]）：只取 uid / 标题 / 路径三列。
-  final List<({String bookUid, String title, String videoPath})> rows = await db
-      .allVideoBookPaths();
-  final Map<String, String> groupOf = await db
-      .videoBookPrimaryCollectionNames();
-  return <StorageVideoRef>[
-    for (final (:String bookUid, :String title, :String videoPath) in rows)
-      StorageVideoRef(
-        id: bookUid,
-        title: title,
-        videoPath: videoPath,
-        group: groupOf[bookUid],
-      ),
-  ];
-}
-
-/// DB 里一行有声书/字幕书的音频真实路径：legacy 的 `audioRoot`（目录模式）加
-/// `audioPathsJson`（文件列表模式），两列全取、重叠交给
-/// `resolveBookStoragePaths` 去嵌套。坏 JSON 降级成空列表，不能炸整页扫描。
-List<String> storageAudioPathsOf(
-  final String? audioRoot,
-  final String? audioPathsJson,
-) {
-  final List<String> out = <String>[
-    if (audioRoot != null && audioRoot.isNotEmpty) audioRoot,
-  ];
-  if (audioPathsJson == null || audioPathsJson.isEmpty) return out;
-  try {
-    final Object? decoded = jsonDecode(audioPathsJson);
-    if (decoded is List) {
-      for (final Object? item in decoded) {
-        if (item is String && item.isNotEmpty) out.add(item);
-      }
-    }
-  } on FormatException {
-    // 旧行/手改坏值：当作没有文件列表，仍保留 audioRoot。
-  }
-  return out;
 }
 
 /// 类目显示名（页面与控制通道共用）。
@@ -465,54 +340,16 @@ String storageCategoryTitle(StorageCategoryId id) => switch (id) {
   StorageCategoryId.backups => t.storage_category_backups,
   StorageCategoryId.database => t.storage_category_database,
   StorageCategoryId.ocrModels => t.storage_category_ocr_models,
+  StorageCategoryId.models => t.storage_category_models,
   StorageCategoryId.cache => t.storage_category_cache,
   StorageCategoryId.other => t.storage_category_other,
-};
-
-/// 条目显示名：快照 / 备份聚合条目按文件数翻译，互联同步数据拆出的各条按
-/// 用途翻译（BUG-4991），其余用服务层给的 label。
-String storageEntryTitle(StorageEntryUsage entry) => switch (entry.kind) {
-  StorageEntryKind.databaseSnapshots =>
-    t.storage_entry_database_snapshots_label(n: entry.paths.length),
-  StorageEntryKind.backupArchives => t.storage_entry_backups_label(
-    n: entry.paths.length,
-  ),
-  StorageEntryKind.interconnectLegacyFileBox =>
-    t.storage_entry_interconnect_legacy_label(n: entry.itemCount),
-  _ => switch (entry.id) {
-    StorageUsageService.kInterconnectSharedEntryId =>
-      t.storage_entry_interconnect_shared_label,
-    StorageUsageService.kInterconnectSrsEntryId =>
-      t.storage_entry_interconnect_srs_label,
-    StorageUsageService.kInterconnectOtherEntryId =>
-      t.storage_entry_interconnect_other_label,
-    _ => entry.label,
-  },
-};
-
-/// 「一键清除全部缓存」覆盖的类目（反馈 jg3XoDVISk）。
-///
-/// 判据比 [kDeletableEntryCategories]（「删了不留悬空引用」）更严：**只收纯缓存**
-/// ——根下的东西没有任何 DB 行 / 配置 / 用户产物指着，删掉后各自的生产方会按需
-/// 重新生成或重新拉取，系统本身也随时可能清掉它（iOS `Library/Caches`、沙盒 `tmp`）。
-///
-/// 刻意**不含**（它们可删，但删的是用户数据或用户要付出代价才能找回的东西，
-/// 只走存储页逐条删除、各自确认）：
-/// - covers：`video_covers` / `game_covers` 里有用户手动设置的封面（`CoverOrigin.manual`），
-///   `game_covers` 还进备份包——是用户数据，不是缓存；
-/// - web：`browser` 是浏览器登录态 / Cookie，`webArchive` 是用户存档；
-/// - exports：用户导出的文件与待回写 Anki 的卡片草稿；
-/// - backups：本地备份归档，内容就是用户数据的副本；
-/// - ocrModels / shaders：要重新下载几百 MB，`mpv_shaders` 里还混着用户自导入的着色器。
-const Set<StorageCategoryId> kClearAllCacheCategories = <StorageCategoryId>{
-  StorageCategoryId.cache,
 };
 
 /// 一键清缓存的计划：按类目分组的待删明细（确认框据此逐类列出名称与大小）。
 class StorageCacheClearPlan {
   const StorageCacheClearPlan({required this.categories});
 
-  /// 只含 [kClearAllCacheCategories] 里、且有可删明细的类目，按体积降序。
+  /// 只含有 [StorageEntryDeletability.cacheBulk] 明细的类目，按体积降序。
   final List<StorageCategoryUsage> categories;
 
   int get bytes => categories.fold<int>(
@@ -529,24 +366,30 @@ class StorageCacheClearPlan {
   bool get isEmpty => entries.isEmpty;
 }
 
-/// 从扫描结果里挑出一键清缓存要删的明细。只取
-/// [kDirectlyDeletableEntryKinds] 的明细——即便以后有人往
-/// [kClearAllCacheCategories] 里加了带只读 / 带删除链明细的类目，这里也只会裸删
-/// 「无引用的派生文件」，不会绕过书 / 词典 / 视频各自的删除原语。
+/// 从扫描结果里挑出一键清缓存要删的明细（反馈 jg3XoDVISk）：只取标成
+/// [StorageEntryDeletability.cacheBulk] 的明细——**只收纯缓存**：没有任何 DB 行 /
+/// 配置 / 用户产物指着，删掉后各自的生产方会按需重新生成或重新拉取，系统本身也随时
+/// 可能清掉它（iOS `Library/Caches`、沙盒 `tmp`）。
+///
+/// cacheBulk 只有两个出处，都在登记表里：缓存区域（[StorageAreaRegistry] 构造期拒绝
+/// 非缓存区域声明它）和整根都是缓存的根（[StorageRootId.wholeRootIsCache]，登记表拒绝
+/// 往这种根下挂非缓存区域）。扫描器自己不写可删性。条目这一侧，[StorageEntryUsage]
+/// 构造时拒绝「删除不是删路径」的所有者带 cacheBulk（真校验，不是 assert），而清理
+/// 本身也经条目的所有者执行（[clearStorageCache]）——所以它在结构上绕不过书 / 词典 /
+/// 视频各自的删除链。
 StorageCacheClearPlan buildStorageCacheClearPlan(
   Iterable<StorageCategoryUsage> usage,
 ) {
   final List<StorageCategoryUsage> categories = <StorageCategoryUsage>[
     for (final StorageCategoryUsage u in usage)
-      if (kClearAllCacheCategories.contains(u.id))
-        StorageCategoryUsage(
-          id: u.id,
-          bytes: u.bytes,
-          entries: <StorageEntryUsage>[
-            for (final StorageEntryUsage e in u.entries)
-              if (kDirectlyDeletableEntryKinds.contains(e.kind)) e,
-          ],
-        ),
+      StorageCategoryUsage(
+        id: u.id,
+        bytes: u.bytes,
+        entries: <StorageEntryUsage>[
+          for (final StorageEntryUsage e in u.entries)
+            if (e.deletability == StorageEntryDeletability.cacheBulk) e,
+        ],
+      ),
   ]..removeWhere((StorageCategoryUsage u) => u.entries.isEmpty);
   categories.sort((StorageCategoryUsage a, StorageCategoryUsage b) {
     final int byBytes = b.bytes.compareTo(a.bytes);
@@ -573,10 +416,10 @@ class StorageCacheClearOutcome {
   final bool changed;
 }
 
-/// 按 [plan] 逐条删除（确认由调用方负责）。每条明细独立：一条删不掉不影响其余，
-/// 失败原因逐条汇总进 [StorageCacheClearOutcome.failures]，本函数自身不抛。
+/// 按 [plan] 逐条删除（确认由调用方负责），每条交给它自己的所有者。每条明细独立：
+/// 一条删不掉不影响其余，失败原因逐条汇总进 [StorageCacheClearOutcome.failures]，
+/// 本函数自身不抛。
 Future<StorageCacheClearOutcome> clearStorageCache(
-  StorageUsageActions actions,
   StorageCacheClearPlan plan,
 ) async {
   int freed = 0;
@@ -585,7 +428,7 @@ Future<StorageCacheClearOutcome> clearStorageCache(
   for (final StorageEntryUsage entry in plan.entries) {
     String? failure;
     try {
-      failure = await actions.deleteFiles(entry.paths);
+      failure = (await deleteStorageEntry(entry)).failure;
     } catch (e) {
       // 不吞：记成这一条的失败原因逐条报给用户；不中断其余明细（与页面单删
       // `_deleteEntry` 同口径，任何异常都转成失败原因）。
@@ -595,7 +438,7 @@ Future<StorageCacheClearOutcome> clearStorageCache(
       freed += entry.bytes;
       changed = true;
     } else {
-      failures[storageEntryTitle(entry)] = failure;
+      failures[entry.title] = failure;
     }
   }
   return StorageCacheClearOutcome(

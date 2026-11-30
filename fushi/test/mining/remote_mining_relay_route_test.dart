@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
+import 'package:fushi/src/utils/net/ffmpeg_relay_route.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression, FfmpegFailureReporter;
@@ -145,16 +148,10 @@ void main() {
   test('宿主装配：installEngineHostBindings 把登记表接到引擎装配点', () {
     // 没接线时视频页照样改写地址、照样登记，引擎却永远查不到——ffmpeg 拿着中继形式的
     // 明文地址直连，静默失败。
-    final String bindings = maskComments(
-      File('lib/src/engine_bindings.dart').readAsStringSync(),
-    );
-    expect(
-      containsCodeLine(
-        methodBody(bindings, 'void installEngineHostBindings('),
-        'ffmpegRemoteInputRouteResolver = ffmpegRelayRouteFor;',
-      ),
-      isTrue,
-    );
+    final HostSlot<FfmpegRemoteInputRouteResolver> slot =
+        appEngineHostBindings().ffmpegRemoteInputRoute;
+    expect(slot, isA<HostProvided<FfmpegRemoteInputRouteResolver>>());
+    expect(identical(slot.valueOrNull, ffmpegRelayRouteFor), isTrue);
   });
 
   group('源码扫描守卫：视频页只对在线流改道，并把登记信号交给请求', () {

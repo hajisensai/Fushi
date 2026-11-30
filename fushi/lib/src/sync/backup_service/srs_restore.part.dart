@@ -30,12 +30,10 @@ class SrsRestoreBlockedException implements Exception {
       'take a restore right now ($reason); nothing was changed';
 }
 
-/// 还原覆盖新代库时的暂存目录名（与主库同目录，换库是同盘改名）。
-const String _srsStagedDirName = 'srs-restore-staged';
-
-/// 覆盖还原的暂存目录。
+/// 覆盖还原的暂存目录（与主库同目录，换库是同盘改名；登记在
+/// [AppStorageArea.srsRestoreStaging]）。
 String _srsStagedDir(String dbDirectory) =>
-    p.join(dbDirectory, _srsStagedDirName);
+    AppStorageArea.srsRestoreStaging.pathUnder(dbDirectory);
 
 /// 覆盖还原换下来的本机新代库的回退副本名（[stamp] 是还原开始的时间）。
 String _srsRollbackName(DateTime stamp) {
@@ -366,7 +364,9 @@ Future<void> _recoverSrsRestorePlan(String dbDirectory, Object? plan) async {
   if (plan is! String) return;
   final File staged = File(BackupRestoreService._srsStagedPath(dbDirectory));
   if (staged.existsSync()) {
-    final String kept = '${staged.path}-unapplied';
+    final String kept = AppStorageArea.legacySrsRestoreUnapplied.pathUnder(
+      dbDirectory,
+    );
     await staged.rename(kept);
     debugPrint(
       'srs restore recovery: a protocol 3 restore plan ($plan) was left by an '

@@ -989,7 +989,6 @@ class _TorrentSettingsSectionState
                 id: 'downloads.encryption',
                 child: AdaptiveSettingsSegmentedRow<int>(
                   title: t.settings_downloads_encryption_title,
-                  controlBelow: false,
                   segments: <ButtonSegment<int>>[
                     ButtonSegment<int>(
                       value: QbConnectionConfig.encryptionPrefer,

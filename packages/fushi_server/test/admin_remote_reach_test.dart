@@ -36,7 +36,6 @@ void main() {
   });
 
   Future<({AdminApi api, AdminContext ctx, HeadlessHost host})> build({
-    required bool p2pAvailable,
     ServerConfig Function(ServerConfig)? tweak,
   }) async {
     ServerConfig config = ServerConfig.defaults(
@@ -54,7 +53,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => p2pAvailable,
     );
     final AdminContext ctx = AdminContext(
       config: config,
@@ -89,8 +87,8 @@ void main() {
     );
   }
 
-  test('GET settings 默认值：三项为空 / 关，P2P 状态如实报不可用', () async {
-    final (:AdminApi api, ctx: _, host: _) = await build(p2pAvailable: false);
+  test('GET settings 默认值：三项为空 / 关，P2P 状态报未开启', () async {
+    final (:AdminApi api, ctx: _, host: _) = await build();
     final (:int status, :Map<String, dynamic> json) = await call(
       api,
       'GET',
@@ -103,9 +101,13 @@ void main() {
     final Map<String, dynamic> st = Map<String, dynamic>.from(
       json['p2pStatus'] as Map,
     );
-    expect(st['available'], isFalse);
+    expect(
+      st.containsKey('available'),
+      isFalse,
+      reason: 'fushi_p2p 是硬依赖，没有「可用性」这个状态',
+    );
     expect(st['active'], isFalse);
-    expect(st['reason'], 'unavailable');
+    expect(st['reason'], 'disabled');
     expect(
       (json['restartRequiredKeys'] as List).contains('p2p'),
       isFalse,
@@ -114,9 +116,8 @@ void main() {
   });
 
   test('PUT 公网地址与中继：去空白 / 空行 / 重复后写回 yaml，并推进 host 的实时配置', () async {
-    final (:AdminApi api, :AdminContext ctx, :HeadlessHost host) = await build(
-      p2pAvailable: false,
-    );
+    final (:AdminApi api, :AdminContext ctx, :HeadlessHost host) =
+        await build();
     final (:int status, :Map<String, dynamic> json) = await call(
       api,
       'PUT',
@@ -162,9 +163,7 @@ void main() {
   });
 
   test('非法 URL 一律 400，且整个请求不落盘（不留半截）', () async {
-    final (:AdminApi api, :AdminContext ctx, host: _) = await build(
-      p2pAvailable: false,
-    );
+    final (:AdminApi api, :AdminContext ctx, host: _) = await build();
     final String before = await configFile.readAsString();
     final List<Map<String, Object?>> bad = <Map<String, Object?>>[
       <String, Object?>{
@@ -209,63 +208,9 @@ void main() {
     expect(ctx.config.publicUrls, isEmpty);
   });
 
-  test('原生库不可用时开 P2P → 409 p2p_unavailable，不落盘', () async {
-    final (:AdminApi api, :AdminContext ctx, host: _) = await build(
-      p2pAvailable: false,
-    );
-    final String before = await configFile.readAsString();
-    final (:int status, :Map<String, dynamic> json) = await call(
-      api,
-      'PUT',
-      'settings',
-      <String, Object?>{'p2p': true},
-    );
-    expect(status, 409);
-    expect(json['reason'], 'p2p_unavailable');
-    expect(json['error'], contains('libfushi_p2p'));
-    expect(ctx.config.p2p, isFalse);
-    expect(await configFile.readAsString(), before);
-
-    final ({int status, Map<String, dynamic> json}) st = await call(
-      api,
-      'GET',
-      'p2p',
-    );
-    expect(st.status, 200);
-    expect(st.json['available'], isFalse);
-    expect(st.json['reason'], 'unavailable');
-  });
-
-  test('yaml 里本就 p2p: true 而库不可用：照常能保存别的项、也能关掉（只拦从关到开）', () async {
-    final (:AdminApi api, :AdminContext ctx, host: _) = await build(
-      p2pAvailable: false,
-      tweak: (ServerConfig c) => c.copyWith(p2p: true),
-    );
-    final ({int status, Map<String, dynamic> json}) keep = await call(
-      api,
-      'PUT',
-      'settings',
-      <String, Object?>{
-        'p2p': true,
-        'publicUrls': <String>['https://nas.example.com'],
-      },
-    );
-    expect(keep.status, 200, reason: '${keep.json}');
-    final ({int status, Map<String, dynamic> json}) off = await call(
-      api,
-      'PUT',
-      'settings',
-      <String, Object?>{'p2p': false},
-    );
-    expect(off.status, 200);
-    expect(ctx.config.p2p, isFalse);
-    expect((await ServerConfig.load(configFile)).p2p, isFalse);
-  });
-
-  test('库可用、host 未运行：开关照常写回，状态报 host_stopped；关回去报 disabled', () async {
-    final (:AdminApi api, :AdminContext ctx, :HeadlessHost host) = await build(
-      p2pAvailable: true,
-    );
+  test('host 未运行：开关照常写回，状态报 host_stopped；关回去报 disabled', () async {
+    final (:AdminApi api, :AdminContext ctx, :HeadlessHost host) =
+        await build();
     final ({int status, Map<String, dynamic> json}) on = await call(
       api,
       'PUT',
@@ -279,7 +224,6 @@ void main() {
     final Map<String, dynamic> st = Map<String, dynamic>.from(
       on.json['p2pStatus'] as Map,
     );
-    expect(st['available'], isTrue);
     expect(st['enabled'], isTrue);
     expect(st['active'], isFalse);
     expect(st['reason'], 'host_stopped');

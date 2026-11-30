@@ -18,6 +18,7 @@ import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 视频播放页控制路由（CLI 侧命令见
 /// `packages/fushi_cli/lib/src/commands/video_player_commands.dart`）。
@@ -352,7 +353,7 @@ class _VideoPlayerCtl {
     final Directory support = await AppPaths.supportRootDirectory();
     return VideoMineQueue(
       db: appModel.database,
-      root: Directory(p.join(support.path, VideoMineQueue.dirName)),
+      root: Directory(AppStorageArea.videoMineQueue.pathUnder(support.path)),
     );
   }
 

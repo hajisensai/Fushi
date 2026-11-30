@@ -173,18 +173,35 @@ class HostJobsInterconnectModule extends InterconnectHostModule {
   final HostJobManager? jobs;
 
   @override
-  String get capabilityKey => 'jobs';
+  String get name => 'jobs';
 
   @override
+  List<InterconnectCapability> get capabilities => <InterconnectCapability>[
+    InterconnectCapability('jobs', capability),
+  ];
+
+  /// 能力值；null = 本 host 此刻不提供（键不出现）。
   Future<Object?> capability() async => jobs?.capability();
 
   @override
-  List<String> get routePrefixes => const <String>['/api/jobs'];
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute.on<InterconnectCaller, HostJobManager>(
+      const InterconnectPath.subtree('/api/jobs'),
+      feature: feature,
+      gate: InterconnectGate.credential(),
+      handler: handle,
+    ),
+  ];
 
-  @override
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final HostJobManager? j = jobs;
-    if (j == null) return shelf.Response.notFound('Host jobs off');
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<HostJobManager> feature =
+      InterconnectFeature<HostJobManager>('jobs', () => jobs);
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    HostJobManager j,
+  ) async {
     return handleHostJobRequest(
       j,
       request.raw,

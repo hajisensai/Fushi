@@ -69,6 +69,9 @@ class TtsAudioCache {
 
   bool isPinned(String key) => _pins.containsKey(key);
 
+  /// 此刻有没有句子被钉着（存储页据此决定现在能不能清缓存）。
+  bool get hasPins => _pins.isNotEmpty;
+
   File _meta(String key) => File(p.join(root.path, '$key.json'));
 
   /// 音频文件的固定路径（与格式无关，容器格式记在元数据里、播放 / ffmpeg 按内容

@@ -96,9 +96,9 @@ SettingsDestination buildStorageDestination() {
         ],
       ),
     ],
-    // 原语逐个透传收口在 [StorageUsageView.fromActions]，这里不再手写逐参转发
+    // 页面只收一份原语接线（与控制通道同一份），不逐个原语转发
     // （曾漏传 videosProvider / deleteVideo，视频明细在设置页里退回空列表）。
-    body: (SettingsContext c) => StorageUsageView.fromActions(
+    body: (SettingsContext c) => StorageUsageView(
       service: StorageUsageService(),
       actions: StorageUsageActions.of(c),
     ),

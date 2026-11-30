@@ -56,7 +56,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     return AdminApi(
       AdminContext(

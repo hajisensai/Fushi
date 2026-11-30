@@ -11,6 +11,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
+import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
 import 'package:fushi/src/lookup/gal_ingame_lookup_controller.dart';
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
@@ -28,6 +29,7 @@ import 'package:fushi_engine/models/content_language.dart'
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/src/mining/gal_hook_mining_coordinator.dart';
 import 'package:fushi/src/mining/gal_hook_mining_failure_text.dart';
@@ -57,7 +59,6 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
-import 'package:path/path.dart' as p;
 
 typedef GalHookPreferenceReader =
     Object? Function(String key, {required Object? defaultValue});
@@ -864,7 +865,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     return AppFontLoader.resolveForNativeOverlay(
       settings.gameLookupFonts,
       allowedDirectories: <String>[
-        p.join(model.appDirectory.path, 'custom_fonts'),
+        AppStorageArea.customFonts.pathUnder(model.appDirectory.path),
       ],
     );
   }
@@ -2940,9 +2941,14 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
     final BaseAnkiRepository repo = model.miningAnkiRepository;
     final TexthookerLineEntry? entry = _session.entryById(lineId);
-    final String? cardSentence = entry == null
-        ? sentenceOverride
-        : _cardSentenceForGame(entry, sentenceOverride ?? entry.text);
+    // 反馈 uEnwXmBIR0：用户在查词卡「编辑例句后制卡」里改过的例句原样上卡，不再按台词行
+    // 重新取句 / 过滤；台词行仍用来对齐游戏画面与语音。
+    final String? editedSentence = editedMineSentenceOf(fields);
+    final String? cardSentence =
+        editedSentence ??
+        (entry == null
+            ? sentenceOverride
+            : _cardSentenceForGame(entry, sentenceOverride ?? entry.text));
     // 全局 gal 制卡设置 + 当前游戏的覆盖层（反馈 3dRZdakRdJ）。
     final GalMiningSettings mining = model.galMiningSettingsForGame(
       _session.activityGameKey,
@@ -2951,7 +2957,8 @@ class GalHookTextOverlayController extends ChangeNotifier {
       lineId: lineId,
       fields: fields,
       sentenceOverride:
-          sentenceOverride != null ||
+          editedSentence != null ||
+              sentenceOverride != null ||
               (entry != null && cardSentence != entry.text)
           ? cardSentence
           : null,

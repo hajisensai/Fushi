@@ -24,39 +24,70 @@ abstract interface class BlurayAacsModule {
 /// Bumped together with FUSHI_AACS_ABI_VERSION in native/fushi_aacs.
 const int kFushiAacsAbiVersion = 1;
 
-/// File name each platform's libbluray resolves (see native/fushi_aacs).
-/// Android ships an APK-safe name whose soname is `libaacs.so.0`; loading it
-/// here first lets bionic satisfy libbluray's later `dlopen("libaacs.so.0")`.
-String? fushiAacsLibraryName() {
-  if (Platform.isWindows) return 'libaacs.dll';
-  if (Platform.isAndroid) return 'libfushi_aacs.so';
-  if (Platform.isMacOS) return 'libaacs.dylib';
-  return null;
+/// File name each platform's libbluray resolves (see native/fushi_aacs), keyed
+/// by [Platform.operatingSystem]. Android ships an APK-safe name whose soname is
+/// `libaacs.so.0`; loading it here first lets bionic satisfy libbluray's later
+/// `dlopen("libaacs.so.0")`.
+///
+/// This is the registry's `fushi_aacs.platforms` (native/crates.json), entry
+/// for entry — `native_crate_registry_guard_test.dart` compares the two. A
+/// platform the registry does not list has no bundled module and never loads
+/// one (Linux uses the system libmpv/libbluray and whatever libaacs that
+/// system provides); a platform it does list requires it.
+const Map<String, String> kFushiAacsLibraryNames = <String, String>{
+  'windows': 'libaacs.dll',
+  'macos': 'libaacs.dylib',
+  'android': 'libfushi_aacs.so',
+};
+
+/// The bundled module's file name on this platform; null = not bundled here.
+String? fushiAacsLibraryName() =>
+    kFushiAacsLibraryNames[Platform.operatingSystem];
+
+/// Whether this platform bundles the module (see [kFushiAacsLibraryNames]).
+bool blurayAacsModuleBundled() => fushiAacsLibraryName() != null;
+
+/// The bundled module could not be loaded: the file is missing or damaged, a
+/// symbol is absent, or its ABI is not [kFushiAacsAbiVersion]. fushi_aacs is a
+/// hard dependency wherever the registry lists it, so this is a packaging
+/// defect to report, never "this platform has no module".
+final class FushiAacsUnavailableError extends Error {
+  FushiAacsUnavailableError(this.library, this.reason);
+
+  final String library;
+  final String reason;
+
+  @override
+  String toString() =>
+      'FushiAacsUnavailableError: cannot load $library (fushi_aacs): $reason';
 }
 
 BlurayAacsModule? _module;
-bool _moduleResolved = false;
 
-/// The process-wide module, or null where it is not bundled (Linux uses the
-/// system libmpv/libbluray and whatever libaacs that system provides).
-BlurayAacsModule? loadBlurayAacsModule() {
-  if (_moduleResolved) return _module;
-  _moduleResolved = true;
+/// The process-wide module. Call it only where [blurayAacsModuleBundled];
+/// throws [FushiAacsUnavailableError] when the bundled library does not load.
+BlurayAacsModule loadBlurayAacsModule() {
+  final BlurayAacsModule? loaded = _module;
+  if (loaded != null) return loaded;
   final String? name = fushiAacsLibraryName();
-  if (name == null) return null;
-  try {
-    _module = _FfiBlurayAacsModule(DynamicLibrary.open(name));
-  } on Object {
-    _module = null;
+  if (name == null) {
+    throw UnsupportedError(
+      'fushi_aacs is not bundled on ${Platform.operatingSystem}',
+    );
   }
-  return _module;
+  try {
+    return _module = _FfiBlurayAacsModule(name, DynamicLibrary.open(name));
+  } on ArgumentError catch (e) {
+    // DynamicLibrary.open / lookupFunction: file or symbol not found.
+    throw FushiAacsUnavailableError(name, '$e');
+  }
 }
 
 typedef _SetDiscKeyNative = Int32 Function(Pointer<Uint8>, Pointer<Uint8>);
 typedef _SetDiscKeyDart = int Function(Pointer<Uint8>, Pointer<Uint8>);
 
 final class _FfiBlurayAacsModule implements BlurayAacsModule {
-  _FfiBlurayAacsModule(DynamicLibrary library)
+  _FfiBlurayAacsModule(String name, DynamicLibrary library)
     : _setDiscKey = library.lookupFunction<_SetDiscKeyNative, _SetDiscKeyDart>(
         'fushi_aacs_set_disc_key',
       ) {
@@ -65,7 +96,10 @@ final class _FfiBlurayAacsModule implements BlurayAacsModule {
           'fushi_aacs_abi_version',
         )();
     if (version != kFushiAacsAbiVersion) {
-      throw StateError('fushi_aacs ABI $version != $kFushiAacsAbiVersion');
+      throw FushiAacsUnavailableError(
+        name,
+        'ABI $version != $kFushiAacsAbiVersion',
+      );
     }
   }
 
@@ -126,15 +160,16 @@ typedef BlurayAacsConfigurationLoader =
 /// KEYDB guidance as title playback instead of opening a black menu.
 Future<BlurayMenuAacsState> prepareBlurayMenuAacs(
   String discRoot, {
-  BlurayAacsModule? Function() module = loadBlurayAacsModule,
+  bool Function() bundled = blurayAacsModuleBundled,
+  BlurayAacsModule Function() module = loadBlurayAacsModule,
   BlurayAacsConfigurationLoader loadConfiguration = loadAacsConfiguration,
   Future<bool> Function(String streamPath) isEncryptedStream =
       isAacsEncryptedStreamFile,
 }) async {
   final File unitFile = File(p.join(discRoot, 'AACS', 'Unit_Key_RO.inf'));
   if (!await unitFile.exists()) return BlurayMenuAacsState.notProtected;
-  final BlurayAacsModule? native = module();
-  if (native == null) return BlurayMenuAacsState.unmanaged;
+  if (!bundled()) return BlurayMenuAacsState.unmanaged;
+  final BlurayAacsModule native = module();
   try {
     final ({Uint8List unitKeyFile, Uint8List volumeUniqueKey}) configuration =
         await loadConfiguration(discRoot);
@@ -164,7 +199,8 @@ Future<BlurayMenuAacsState> prepareBlurayMenuAacs(
 Future<BlurayMenuAacsState> prepareRemoteBlurayMenuAacs({
   required bool sharedAacs,
   required Future<Uint8List?> Function() readUnitKeyFile,
-  BlurayAacsModule? Function() module = loadBlurayAacsModule,
+  bool Function() bundled = blurayAacsModuleBundled,
+  BlurayAacsModule Function() module = loadBlurayAacsModule,
   Future<({Uint8List unitKeyFile, Uint8List volumeUniqueKey})> Function(
         Uint8List unitKeyFile,
       )
@@ -172,8 +208,8 @@ Future<BlurayMenuAacsState> prepareRemoteBlurayMenuAacs({
       loadAacsConfigurationForUnitKeyFile,
 }) async {
   if (!sharedAacs) return BlurayMenuAacsState.notProtected;
-  final BlurayAacsModule? native = module();
-  if (native == null) return BlurayMenuAacsState.unmanaged;
+  if (!bundled()) return BlurayMenuAacsState.unmanaged;
+  final BlurayAacsModule native = module();
   final Uint8List? unitFile = await readUnitKeyFile();
   if (unitFile == null) {
     throw const AacsConfigurationException(

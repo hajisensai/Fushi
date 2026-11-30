@@ -267,6 +267,79 @@ void main() {
       expect(miss.json, table());
     });
 
+    // 批量导入译文（2026-11-28，15 种语言补译约 13 万条）：逐条 --set 撑爆命令行，
+    // 绕开工具手写 json 又违反 i18n 纪律。--set-file 把 {key: value} 展开成同序的
+    // --set，语义（只改该 locale、原位改值、未知 key 整轮中止）与单条 --set 完全一致。
+    test('--set-file 展开成同序 --set，只改该 locale、键序不动', () {
+      final List<SetValueOp> ops = setValueOpsFromJson(
+        locale: 'test',
+        source: '{"gamma": "C2", "alpha": "A2"}',
+        origin: 'f.json',
+      );
+      expect(ops.map((SetValueOp o) => o.key).toList(), <String>[
+        'gamma',
+        'alpha',
+      ]);
+      final I18nApplyResult hit = applyI18nOps(
+        json: table(),
+        ops: ops,
+        isZhCn: false,
+        label: 'strings_test.i18n.json',
+      );
+      expect(hit.json, <String, dynamic>{
+        'alpha': 'A2',
+        'beta': 'B',
+        'gamma': 'C2',
+      });
+      expect(hit.json.keys.toList(), <String>['alpha', 'beta', 'gamma']);
+
+      final I18nApplyResult miss = applyI18nOps(
+        json: table(),
+        ops: ops,
+        isZhCn: false,
+        label: 'strings_ja.i18n.json',
+      );
+      expect(miss.changed, isFalse);
+    });
+
+    test('--set-file 里有不存在的 key → 抛 I18nOpError（整轮不写）', () {
+      expect(
+        () => applyI18nOps(
+          json: table(),
+          ops: setValueOpsFromJson(
+            locale: 'test',
+            source: '{"alpha": "A2", "nope": "X"}',
+            origin: 'f.json',
+          ),
+          isZhCn: false,
+          label: 'strings_test.i18n.json',
+        ),
+        throwsA(isA<I18nOpError>()),
+      );
+    });
+
+    test('--set-file 载荷不合法（非 JSON / 非对象 / 非字符串值 / 文件不存在）→ usage error', () {
+      for (final String bad in <String>['{', '["a"]', '{"alpha": 1}']) {
+        expect(
+          () => setValueOpsFromJson(locale: 'test', source: bad, origin: 'f'),
+          throwsA(isA<I18nUsageError>()),
+          reason: bad,
+        );
+      }
+      expect(
+        () => parseI18nCommand(<String>[
+          '--set-file',
+          'ja',
+          'definitely/missing/file.json',
+        ]),
+        throwsA(isA<I18nUsageError>()),
+      );
+      expect(
+        () => parseI18nCommand(<String>['--set-file', 'ja']),
+        throwsA(isA<I18nUsageError>()),
+      );
+    });
+
     test('--set 不存在的 key → 抛 I18nOpError（不偷偷新增）', () {
       expect(
         () => run(<String>['--set', 'nope', 'test', 'X'], table()),
@@ -571,9 +644,9 @@ void main() {
         return r;
       }
 
-      void write(Map<String, dynamic> json) =>
-          File('${repo.path}/s.i18n.json')
-              .writeAsStringSync(encodeI18nJson(json));
+      void write(Map<String, dynamic> json) => File(
+        '${repo.path}/s.i18n.json',
+      ).writeAsStringSync(encodeI18nJson(json));
 
       expect(git(<String>['init', '-q', '-b', 'main']).exitCode, 0);
       git(<String>['config', 'core.autocrlf', 'false']);
@@ -582,8 +655,9 @@ void main() {
         'merge.fushi-i18n-json.driver',
         'dart "${driver.replaceAll('\\', '/')}" %O %A %B',
       ]);
-      File('${repo.path}/.gitattributes')
-          .writeAsStringSync('*.i18n.json merge=fushi-i18n-json\n');
+      File(
+        '${repo.path}/.gitattributes',
+      ).writeAsStringSync('*.i18n.json merge=fushi-i18n-json\n');
       write(<String, dynamic>{'a': '1', 'b': '2'});
       git(<String>['add', '.']);
       git(<String>['commit', '-q', '-m', 'base']);
@@ -609,9 +683,9 @@ void main() {
             '相邻 key 按行合并必冲突，驱动没生效才会到这里：'
             '${merge.stdout}${merge.stderr}',
       );
-      final Map<String, dynamic> merged = jsonDecode(
-        File('${repo.path}/s.i18n.json').readAsStringSync(),
-      ) as Map<String, dynamic>;
+      final Map<String, dynamic> merged =
+          jsonDecode(File('${repo.path}/s.i18n.json').readAsStringSync())
+              as Map<String, dynamic>;
       expect(merged.keys.toList(), <String>['a', 'a_x', 'a_y', 'b']);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
@@ -631,8 +705,9 @@ void main() {
       // .dart_tool/package_config.json，入口脚本退回 PATH 上的 dart。
       Directory('$root/layout/tool/git_hooks').createSync(recursive: true);
       Directory('$root/layout/fushi/tool').createSync(recursive: true);
-      File('../tool/git_hooks/i18n_merge_driver.sh')
-          .copySync('$root/layout/tool/git_hooks/i18n_merge_driver.sh');
+      File(
+        '../tool/git_hooks/i18n_merge_driver.sh',
+      ).copySync('$root/layout/tool/git_hooks/i18n_merge_driver.sh');
       final String probe = '$root/layout/fushi/tool/i18n_merge_driver.dart';
       File(probe).writeAsStringSync('''
 import 'dart:io';

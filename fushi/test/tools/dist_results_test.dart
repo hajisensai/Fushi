@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/dist_results.dart';
 
 /// One json-reporter run where every suite in [suites] passes one test.
@@ -222,6 +223,50 @@ void main() {
       ).failure,
       contains('batch(es) failed'),
     );
+  });
+
+  group('run verdict: placements no worker can run', () {
+    const DistUnit linuxOnly = DistUnit(
+      path: 'test/linux_only_test.dart',
+      weightMs: 1,
+      platform: DistPlatform.linux,
+    );
+    const DistUnit macOnly = DistUnit(
+      path: 'test/mac_only_test.dart',
+      weightMs: 1,
+      platform: DistPlatform.macos,
+    );
+
+    test('left to CI: not red, named in the summary', () {
+      final DistRunVerdict v = DistRunVerdict(
+        results: <DistBatchResult>[_result(files, _run(files))],
+        requested: files,
+        noWorker: const <DistNoWorker>[DistNoWorker(linuxOnly, leftToCi: true)],
+      );
+      expect(v.failure, isNull);
+      expect(v.leftToCi.single.unit, linuxOnly);
+      final String summary = renderDistSummary(
+        verdict: v,
+        estimatedMsByBatch: const <int, int>{},
+        wall: Duration.zero,
+        snapshot: 'abc',
+      );
+      expect(summary, contains('## No worker can run'));
+      expect(
+        summary,
+        contains('test/linux_only_test.dart needs linux: no worker can run it'),
+      );
+    });
+
+    test('stranded: red, and the reason says nobody can run it', () {
+      final DistRunVerdict v = DistRunVerdict(
+        results: <DistBatchResult>[_result(files, _run(files))],
+        requested: <String>[...files, macOnly.path],
+        noWorker: const <DistNoWorker>[DistNoWorker(macOnly, leftToCi: false)],
+      );
+      expect(v.failure, contains('no worker can run them'));
+      expect(v.notRun, <String>[macOnly.path]);
+    });
   });
 
   group('run verdict: every requested suite must come back', () {

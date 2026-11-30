@@ -453,7 +453,6 @@ OpUndo _editUndo(
         : await legacy?.call(store, payload) ?? SrsEditUndo.empty;
     if (undo.isEmpty) return const OpUndoOutcome.done();
     final SrsEditUndoResult r = await store.revertEdits(undo);
-    host.changed(target);
     return srsUndoOutcome(r);
   },
 );
