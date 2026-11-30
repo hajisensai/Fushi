@@ -174,9 +174,10 @@ final class PrefPolicy {
     installScoped: true,
   );
 
-  /// 只收紧「跨设备同步」这一条通道、其余字段都是合并的单位元：给形状兜底
-  /// （[PrefShapeRule]）用，不是给键声明用的预设。
-  static const PrefPolicy unsyncableOnly = PrefPolicy(
+  /// 随 Profile、不同步、进备份设置类：键或值里是这台设备的事实（本机路径、窗口几何、
+  /// 外部工具地址），但不是机密。只收紧「跨设备同步」这一条通道、其余字段都是合并的
+  /// 单位元，所以不可移植形状兜底（[PrefShapeRule]）并进来的也是它。
+  static const PrefPolicy profileUnsynced = PrefPolicy(
     profileScoped: true,
     syncable: false,
     backedUp: true,
@@ -420,6 +421,14 @@ final class PrefKey<T> extends PrefKeyDef {
 /// 一族动态键：`<prefix><运行时段><suffix>`，或者键里含 [marker] 的一族。
 ///
 /// [prefix] / [suffix] / [marker] 至少给一个；给了几个就要几个同时成立。
+///
+/// 运行时段是**内容的标识**（书的标识、书名、视频 uid、游戏 exe 路径……），不是键名：
+/// 族的声明就是族里每个键的策略，登记表不拿运行时段去对名字形状兜底
+/// （[PrefShapeRule]）——标识里带 `secret` / `token` 的书不是凭据（BUG-5618）。所以一个
+/// 族里若有成员的值是凭据、或键 / 值里是本机路径，要把**这个族本身**声明成
+/// [PrefPolicy.credentialOnly] / [PrefPolicy.profileUnsynced] 等，没有别的兜底。
+///
+/// 唯一的例外是 [PrefKeyFamily.openNamespace]：前缀底下是各自起名、还没逐个登记的键。
 final class PrefKeyFamily<T> extends PrefKeyDef {
   /// 动态键族。
   const PrefKeyFamily({
@@ -431,10 +440,41 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
     required super.kind,
     PrefValueCodec<T>? codec,
   }) : _codec = codec,
+       isOpenNamespace = false,
        assert(
          prefix != '' || suffix != '' || marker != '',
          'a family needs a prefix, a suffix or a marker',
        );
+
+  const PrefKeyFamily._openNamespace({
+    required this.prefix,
+    required this.defaultValue,
+    required super.policy,
+    required super.kind,
+    required PrefValueCodec<T> codec,
+  }) : suffix = '',
+       marker = '',
+       _codec = codec,
+       isOpenNamespace = true,
+       assert(prefix != '', 'an open namespace needs a prefix');
+
+  /// 开放命名空间：[prefix] 底下是**各自起名的键**（`src:<来源>:<设置名>`），还没逐个
+  /// 登记进登记表。这条登记只给整个命名空间定策略的下限；成员在登记表看来仍是
+  /// 「没有声明的键」，名字形状兜底照常生效——哪个来源日后写了 `src:<来源>:api_token`，
+  /// 不会因为落在命名空间里就出境。成员另被固定键 / 键族声明了，就按那条声明算。
+  ///
+  /// 只减不增（app 侧守卫有棘轮）：成员逐个登记成 [PrefKey] 之后删掉。
+  static PrefKeyFamily<Object?> openNamespace({
+    required String prefix,
+    required PrefPolicy policy,
+    required PrefKind kind,
+  }) => PrefKeyFamily<Object?>._openNamespace(
+    prefix: prefix,
+    defaultValue: null,
+    policy: policy,
+    kind: kind,
+    codec: const PrefUntypedCodec(),
+  );
 
   /// 值类型还没声明的键族。
   static PrefKeyFamily<Object?> untyped({
@@ -465,10 +505,17 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
   /// 缺行时的值。
   final T defaultValue;
 
+  /// 是不是开放命名空间（见 [PrefKeyFamily.openNamespace]）。
+  final bool isOpenNamespace;
+
   final PrefValueCodec<T>? _codec;
 
   /// 编解码；缺省是 [PrefTaggedCodec]。
   PrefValueCodec<T> get codec => _codec ?? PrefTaggedCodec<T>();
+
+  /// 族名里写死的部分拼成的键（运行时段为空的那个成员）。登记表拿它对名字形状兜底，
+  /// 校验族的声明不比自己的名字宽。
+  String get staticName => '$prefix$marker$suffix';
 
   /// 族里 [segment] 对应的完整键（只对前缀 / 后缀族有意义）。
   String keyFor(String segment) {
@@ -510,11 +557,13 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
   String toString() => 'PrefKeyFamily<$T>($pattern)';
 }
 
-/// 名字形状兜底：不看登记、只看键名长什么样的一条策略。命中的键把 [policy] 并进生效策略
-/// （[PrefPolicy.merge]，只会更严）。
+/// 名字形状兜底：只看键名长什么样的一条策略，**只对没有声明的键生效**——没有任何登记
+/// 命中，或只落在开放命名空间（[PrefKeyFamily.openNamespace]）里。命中的键把 [policy]
+/// 并进生效策略（[PrefPolicy.merge]，只会更严）。
 ///
-/// 存在的理由：外部导入、扩展、旧版本都会写进没登记的键，运行时段（书名、源 id）里也可能
-/// 带着凭据形状——这些键不能因为没登记就出境。
+/// 存在的理由：外部导入、扩展、旧版本都会写进没登记的键——这些键不能因为没登记就出境。
+/// 已声明的键不猜：固定键与键族写死的名字在登记表构造期对过形状（名字像凭据就必须声明成
+/// 凭据），键族的运行时段是内容标识，拿它猜只会误伤（BUG-5618）。
 abstract base class PrefShapeRule {
   /// [name] 给诊断与报错用。
   const PrefShapeRule({required this.name, required this.policy});
@@ -558,7 +607,8 @@ final class PrefSubstringShapeRule extends PrefShapeRule {
 ///
 /// [contains] 是逐键判定；[keys] / [families] / [shapes] 是同一个集合的枚举形态（给要拼
 /// SQL、要列清单的通道）。两者由 [PrefTrait] 的单调性保证一致：
-/// `contains(k)` ⇔ `k ∈ keys` 或某个 [families] 匹配 `k` 或某条 [shapes] 命中 `k`
+/// `contains(k)` ⇔ `k ∈ keys` 或某个 [families] 匹配 `k`，或 `k` 没有声明
+/// （[PrefKeyRegistry.isDeclared] 为 false）且某条 [shapes] 命中 `k`
 /// （[coversUnregistered] 为 true 时再加上「没有任何登记匹配 `k`」）。
 final class PrefKeySelection {
   PrefKeySelection._(
@@ -581,7 +631,7 @@ final class PrefKeySelection {
   /// 有这条性质的键族（按具体程度降序）。
   final List<PrefKeyFamily<Object?>> families;
 
-  /// 有这条性质的形状兜底。
+  /// 有这条性质的形状兜底（只对没有声明的键生效）。
   final List<PrefShapeRule> shapes;
 
   /// 未登记键的兜底策略本身就有这条性质（那样的集合没法枚举完）。
@@ -597,18 +647,21 @@ final class PrefKeySelection {
 
 /// 登记表：全部 [PrefKeyDef]，加名字形状兜底（[PrefShapeRule]）。
 ///
-/// 一个键的**生效策略**只有一个算法（[policyOf]）：命中的固定键声明 + 每个匹配的键族 +
-/// 每条命中的形状兜底，按 [PrefPolicy.merge] 合并；一条登记都没命中时以 [fallbackPolicy]
-/// 起算。各通道只通过两个入口问它，两者同源：
+/// 一个键的**生效策略**只有一个算法（[policyOf]）：命中的固定键声明 + 每个匹配的键族，
+/// 按 [PrefPolicy.merge] 合并；一条登记都没命中时以 [fallbackPolicy] 起算。键没有声明
+/// （[isDeclared] 为 false）时再并上每条命中的形状兜底。各通道只通过两个入口问它，
+/// 两者同源：
 /// - [has]：逐键判定；
 /// - [select]：同一条性质的枚举形态（固定键 + 键族 + 形状兜底）。
 final class PrefKeyRegistry {
   /// 构造期校验，违反即抛 [StateError]——登记表在启动期构造，测试第一时间就红：
   /// - 固定键名不重复、不为空，键族模式不重复；
   /// - **声明不得比生效策略宽**：固定键声明的策略必须等于它的生效策略（并上所有包住它的
-  ///   键族与命中的形状兜底之后不变）；被另一个键族整个包住的键族同理。声明写的是什么，
-  ///   各通道判出来的就是什么——名字像凭据却没声明成凭据、落在设备本地族里却声明成普通
-  ///   设置，都在这里拦下。
+  ///   键族之后不变）；被另一个键族整个包住的键族同理。声明写的是什么，各通道判出来的
+  ///   就是什么——落在设备本地族里却声明成普通设置，在这里拦下。
+  /// - **声明不得比自己的名字宽**：固定键的名字、键族写死的那段名字
+  ///   （[PrefKeyFamily.staticName]）命中哪条形状兜底，声明就必须已经含着那条的策略。
+  ///   形状兜底在运行期不管已声明的键，所以名字像凭据却没声明成凭据必须在这里拦下。
   PrefKeyRegistry(
     Iterable<PrefKeyDef> defs, {
     this.shapeRules = const <PrefShapeRule>[credentialShapeRule],
@@ -641,7 +694,7 @@ final class PrefKeyRegistry {
           : a.pattern.compareTo(b.pattern);
     });
     for (final PrefKey<Object?> key in _keys.values) {
-      final PrefPolicy effective = policyOf(key.name);
+      final PrefPolicy effective = _withShapesOf(key.name, policyOf(key.name));
       if (effective != key.policy) {
         throw StateError(
           'PrefKeyRegistry: "${key.name}" is declared wider than its '
@@ -652,6 +705,15 @@ final class PrefKeyRegistry {
       }
     }
     for (final PrefKeyFamily<Object?> family in _families) {
+      final PrefPolicy named = _withShapesOf(family.staticName, family.policy);
+      if (named != family.policy) {
+        throw StateError(
+          'PrefKeyRegistry: family "${family.pattern}" is declared wider '
+          'than its own name allows.\n  declared:  ${family.policy}\n'
+          '  required: $named\n'
+          '  tightened by: ${_shapeReasonsOf(family.staticName).join(', ')}',
+        );
+      }
       for (final PrefKeyFamily<Object?> outer in _families) {
         if (identical(outer, family) || !outer.encloses(family)) continue;
         final PrefPolicy effective = family.policy.merge(outer.policy);
@@ -716,16 +778,39 @@ final class PrefKeyRegistry {
   /// [key] 的生效策略——各通道判定与派生名单共用的唯一算法（见类文档）。
   PrefPolicy policyOf(String key) {
     PrefPolicy? merged = _keys[key]?.policy;
+    bool declared = merged != null;
     for (final PrefKeyFamily<Object?> family in _families) {
       if (!family.matches(key)) continue;
       merged = merged == null ? family.policy : merged.merge(family.policy);
+      declared = declared || !family.isOpenNamespace;
     }
-    PrefPolicy policy = merged ?? fallbackPolicy;
-    for (final PrefShapeRule rule in shapeRules) {
-      if (rule.matches(key)) policy = policy.merge(rule.policy);
-    }
-    return policy;
+    final PrefPolicy policy = merged ?? fallbackPolicy;
+    return declared ? policy : _withShapesOf(key, policy);
   }
+
+  /// [key] 有没有**声明**：是一个固定键，或落在某个键族里（开放命名空间不算，见
+  /// [PrefKeyFamily.openNamespace]）。有声明的键策略只看声明，形状兜底只管没声明的。
+  bool isDeclared(String key) =>
+      _keys.containsKey(key) ||
+      _families.any(
+        (PrefKeyFamily<Object?> family) =>
+            !family.isOpenNamespace && family.matches(key),
+      );
+
+  /// [policy] 并上名字 [name] 命中的每条形状兜底。
+  PrefPolicy _withShapesOf(String name, PrefPolicy policy) {
+    PrefPolicy result = policy;
+    for (final PrefShapeRule rule in shapeRules) {
+      if (rule.matches(name)) result = result.merge(rule.policy);
+    }
+    return result;
+  }
+
+  /// 名字 [name] 命中的形状兜底（报错用）。
+  List<String> _shapeReasonsOf(String name) => <String>[
+    for (final PrefShapeRule rule in shapeRules)
+      if (rule.reasonFor(name) case final String reason) reason,
+  ];
 
   /// [key] 在生效策略下是否有 [trait]。
   bool has(String key, PrefTrait trait) => trait.of(policyOf(key));
@@ -756,7 +841,6 @@ final class PrefKeyRegistry {
   List<String> _contributorsOf(String key) => <String>[
     for (final PrefKeyFamily<Object?> family in _families)
       if (family.matches(key)) 'family "${family.pattern}"',
-    for (final PrefShapeRule rule in shapeRules)
-      if (rule.reasonFor(key) case final String reason) reason,
+    ..._shapeReasonsOf(key),
   ];
 }

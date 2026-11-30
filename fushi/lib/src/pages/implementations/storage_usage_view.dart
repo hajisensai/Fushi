@@ -333,6 +333,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
         StorageCategoryId.backups: FushiIcons.backup,
         StorageCategoryId.database: FushiIcons.storage,
         StorageCategoryId.ocrModels: FushiIcons.ocr,
+        StorageCategoryId.models: FushiIcons.ai,
         StorageCategoryId.cache: FushiIcons.history,
         StorageCategoryId.other: FushiIcons.moreHoriz,
       };

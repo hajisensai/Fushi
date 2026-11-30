@@ -366,6 +366,8 @@ void main() {
 /// BUG-5176 起旧 Lapis 迁移与补迁的逐条判定在内核里做（`change` 的 `retype` 段），Dart 不再物化这批笔记：迁移再少 3 条、
 /// 补迁再少 2 条，且都不随笔记数增长。BUG-5572 起 [SrsDbStore.notes] 每块只发一条内核读 `read note_views`（以前是身份
 /// 记录、修改记录两条预读再物化）：换笔记类型再少 1 条。
-const int kChangeNoteTypeStatements = 4;
-const int kMigrateLegacyLapisStatements = 8;
-const int kApplyLapisBackfillStatements = 6;
+/// 笔记类型的物化视图改由内核一跳给（`read note_type_views`，以前是实体原料、修改记录两条读再在 Dart 里物化）：
+/// 换笔记类型再少 1 条、迁移再少 3 条、补迁再少 2 条。
+const int kChangeNoteTypeStatements = 3;
+const int kMigrateLegacyLapisStatements = 5;
+const int kApplyLapisBackfillStatements = 4;

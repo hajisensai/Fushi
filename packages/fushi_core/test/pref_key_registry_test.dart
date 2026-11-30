@@ -26,7 +26,7 @@ void main() {
         policy: PrefPolicy.progress,
         kind: PrefKind.state,
       ),
-      PrefKeyFamily.untyped(
+      PrefKeyFamily.openNamespace(
         prefix: 'src:',
         policy: PrefPolicy.profile,
         kind: PrefKind.setting,
@@ -73,11 +73,90 @@ void main() {
       expect(registry.policyOf('unknown_key'), PrefPolicy.profile);
     });
 
-    test('形状兜底：未登记或运行时段带凭据形状的键照样按凭据拦', () {
+    test('形状兜底：没有声明的键（未登记、只落在开放命名空间里）名字像凭据就按凭据拦', () {
       expect(registry.policyOf('some_new_api_key').redacted, isTrue);
-      expect(registry.policyOf('src:my_token_source:x').redacted, isTrue);
       expect(registry.policyOf('Some_PASSWORD').credential, isTrue);
       expect(registry.policyOf('reader_follow_layout').redacted, isFalse);
+      // 开放命名空间的成员是各自起名的键，没有逐个声明：形状兜底照常生效。
+      expect(registry.isDeclared('src:1:api_token'), isFalse);
+      expect(registry.policyOf('src:1:api_token').credential, isTrue);
+      expect(registry.policyOf('src:my_token_source:x').redacted, isTrue);
+      expect(registry.policyOf('src:1:font'), PrefPolicy.profile);
+    });
+
+    test('已声明键族的运行时段不按形状猜：标识里带 secret / token / password 不是凭据'
+        '（BUG-5618）', () {
+      for (final String id in <String>[
+        'The Secret Garden',
+        'token_ring_handbook',
+        'password-manager-guide',
+        'My Credential Story',
+        'private_key 入門',
+        'api_key_cookbook',
+      ]) {
+        for (final String key in <String>[
+          'audiobook_pos_$id',
+          'audiobook_pos_at_$id',
+          'src:reader_fushi:override_title://fushi://book/$id',
+        ]) {
+          expect(registry.isDeclared(key), isTrue, reason: key);
+          final PrefPolicy p = registry.policyOf(key);
+          expect(p.credential, isFalse, reason: key);
+          expect(p.redacted, isFalse, reason: key);
+          expect(p.backedUp, isTrue, reason: key);
+        }
+        expect(
+          registry.policyOf('audiobook_pos_$id'),
+          PrefPolicy.progress,
+          reason: id,
+        );
+        expect(
+          registry.policyOf('src:1:override_title://$id'),
+          PrefPolicy.content,
+          reason: id,
+        );
+      }
+    });
+
+    test('族里真有凭据：把族本身声明成凭据，写死的名字像凭据却没声明的族在构造期被拦', () {
+      final PrefKeyRegistry r = PrefKeyRegistry(<PrefKeyDef>[
+        PrefKeyFamily.untyped(
+          prefix: 'media_source_secret_',
+          policy: PrefPolicy.credentialOnly,
+          kind: PrefKind.state,
+        ),
+      ]);
+      expect(r.policyOf('media_source_secret_42').credential, isTrue);
+      expect(r.has('media_source_secret_42', PrefTrait.notBackedUp), isTrue);
+      for (final PrefKeyFamily<Object?> wide in <PrefKeyFamily<Object?>>[
+        PrefKeyFamily.untyped(
+          prefix: 'media_source_secret_',
+          policy: PrefPolicy.profile,
+          kind: PrefKind.state,
+        ),
+        PrefKeyFamily.untyped(
+          prefix: 'peer_',
+          suffix: '_token',
+          policy: PrefPolicy.unscoped,
+          kind: PrefKind.state,
+        ),
+        PrefKeyFamily.untyped(
+          marker: '/password/',
+          policy: PrefPolicy.local,
+          kind: PrefKind.state,
+        ),
+        PrefKeyFamily.openNamespace(
+          prefix: 'vault_secret:',
+          policy: PrefPolicy.profile,
+          kind: PrefKind.setting,
+        ),
+      ]) {
+        expect(
+          () => PrefKeyRegistry(<PrefKeyDef>[wide]),
+          throwsStateError,
+          reason: wide.pattern,
+        );
+      }
     });
 
     test('select 与 has 同源：枚举形态（固定键 + 键族 + 形状兜底）等于逐键判定', () {
@@ -101,7 +180,10 @@ void main() {
         'src:1:override_title://x',
         'src:1:font',
         'src:my_token_source:x',
+        'src:1:override_title://my_secret_book',
+        'audiobook_pos_my_token_book',
         'media_tracking_bgm_declined_v1',
+        'media_tracking_password_declined_v1',
         'media_tracking_bgm',
         'some_new_api_key',
         'nobody_registered_me',
@@ -114,7 +196,8 @@ void main() {
               selection.families.any(
                 (PrefKeyFamily<Object?> f) => f.matches(key),
               ) ||
-              selection.shapes.any((PrefShapeRule r) => r.matches(key)) ||
+              (!registry.isDeclared(key) &&
+                  selection.shapes.any((PrefShapeRule r) => r.matches(key))) ||
               (selection.coversUnregistered && registry.lookup(key) == null);
           expect(
             selection.contains(key),
@@ -307,7 +390,7 @@ void main() {
     test('形状兜底可扩展：只收紧同步的规则不动其它通道，声明成可同步的固定键被拦', () {
       const PrefShapeRule windowShape = PrefSubstringShapeRule(
         name: 'non-portable',
-        policy: PrefPolicy.unsyncableOnly,
+        policy: PrefPolicy.profileUnsynced,
         substrings: <String>['window'],
       );
       final PrefKeyRegistry r = PrefKeyRegistry(

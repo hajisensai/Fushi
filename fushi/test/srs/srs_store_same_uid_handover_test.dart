@@ -23,6 +23,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
@@ -98,12 +99,14 @@ void main() {
       // 在跑的写入不受再激活影响。
       final Future<String> inflight = first.createDeck('在途');
       int rebound = 0;
+      // 换一份不同的内核实例，才看得出 rebind 真把它换上了。
+      final FfiFsrsEngine swapped = FfiFsrsEngine.create();
       final SrsDbStore again = await stores.activate(
         kSrsTestProfile,
         () => openOn(kSrsTestProfile),
         reuse: (SrsDbStore current) {
           rebound++;
-          current.rebind(engine: null, fallbackRolloverHour: () => 7);
+          current.rebind(engine: swapped, fallbackRolloverHour: () => 7);
           return true;
         },
       );
@@ -112,7 +115,7 @@ void main() {
       expect(rebound, 1);
       expect(first.isUsable, isTrue);
       expect(first.isWindingDown, isFalse);
-      expect(first.engine, isNull, reason: '参数就地换上');
+      expect(identical(first.engine, swapped), isTrue, reason: '参数就地换上');
       await inflight;
       await first.createDeck('之后');
 

@@ -14,6 +14,9 @@ import 'dart:io';
 
 import 'package:fushi_engine/foundation/storage_area.dart';
 
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show enginePaths;
+
 abstract class EnginePaths {
   const EnginePaths();
 
@@ -35,11 +38,12 @@ abstract class EnginePaths {
   }
 
   /// [root] 的绝对路径。三个通用根由上面的抽象方法给出；其余根只有部分宿主有
-  /// （app 的缓存 / 导出根、服务端的 `data_dir`），宿主覆写 [hostRootDirectory]。
+  /// （app 的平台 support / 缓存 / 导出根、服务端的 `data_dir`），宿主覆写 [hostRootDirectory]。
   Future<Directory> rootDirectory(StorageRootId root) => switch (root) {
     StorageRootId.documents => documentsRootDirectory(),
     StorageRootId.support => supportRootDirectory(),
     StorageRootId.temp => tempRootDirectory(),
+    StorageRootId.platformSupport ||
     StorageRootId.appCache ||
     StorageRootId.userExports ||
     StorageRootId.hostData => hostRootDirectory(root),
@@ -130,5 +134,5 @@ class UninstalledEnginePaths extends EnginePaths {
   Future<Directory> tempRootDirectory() async => _fail();
 }
 
-/// 全局装配点。宿主进程入口写一次。
-EnginePaths enginePaths = const UninstalledEnginePaths();
+// `enginePaths`：本 isolate 的数据根，读 `EngineHostBindings.paths`（宿主经 `installEngine` 装）。
+// `enginePaths` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。

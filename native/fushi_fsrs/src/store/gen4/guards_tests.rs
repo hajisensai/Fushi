@@ -10,7 +10,7 @@
 //!   必须等于 [FROZEN] 里最后一条为当前 [schema::SCHEMA] 记下的那份。改了表 / 索引 / 触发器却没升 SCHEMA（旧库
 //!   打开时认成同一版、不补建）、或升了 SCHEMA 没记新指纹，都在这里红。
 //! - **每条命令都登记**：规划写的是 `store/ops.rs`；`ops.rs` 只在没合入的 `pr/srs-ffi-op-meta` 分支上，集成分支上
-//!   命令的登记表是 [dispatch::wiring]。这里按源码核对：分发器 `run` 里的每个命令臂都登记成 `Wired`，登记成 `Wired`
+//!   命令的登记表是 [super::op_catalog::OP_CATALOG]（[dispatch::wiring] 从它派生）。这里按源码核对：分发器 `run` 里的每个命令臂都登记成 `Wired`，登记成 `Wired`
 //!   的每条都有臂（漏臂在运行时才报 `NO_ARM`）。协议 3 的每条命令都有去向由 `ffi.rs`
 //!   `every_protocol_3_command_has_a_gen4_wiring` 管；Dart 发出的命令都在登记表里由 Dart 侧守卫管。
 
@@ -899,9 +899,9 @@ fn every_dispatched_command_is_registered_and_every_registered_one_has_an_arm() 
     let src = std::fs::read_to_string(src_root().join("store/gen4/dispatch.rs"))
         .unwrap()
         .replace("\r\n", "\n");
-    let registered: BTreeSet<String> = arms(fn_body(&src, "pub fn wiring("), 8)
-        .into_iter()
-        .flat_map(|(names, _)| names)
+    let registered: BTreeSet<String> = super::op_catalog::OP_CATALOG
+        .iter()
+        .map(|m| m.name.to_owned())
         .collect();
     assert!(
         registered.len() > 120,
@@ -928,7 +928,7 @@ fn every_dispatched_command_is_registered_and_every_registered_one_has_an_arm() 
         .collect();
     assert!(
         unregistered.is_empty(),
-        "dispatcher arms not registered as Wired in dispatch::wiring: {unregistered:?}"
+        "dispatcher arms not registered as Wired in op_catalog::OP_CATALOG: {unregistered:?}"
     );
     let armless: Vec<&String> = wired.difference(&handled).collect();
     assert!(

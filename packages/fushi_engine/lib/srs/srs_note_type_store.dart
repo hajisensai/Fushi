@@ -18,7 +18,6 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store.dart';
 
 /// 新建笔记类型的起点（Anki「添加笔记类型」里的基础类型）。
 enum SrsStockNoteType {
@@ -102,14 +101,6 @@ class SrsNoteTypeChangePreview {
 }
 
 extension SrsNoteTypeStoreOps on SrsDbStore {
-  Future<SrsNoteTypeView> _requireType(String id) async {
-    final SrsNoteTypeView? t = await noteType(id);
-    if (t == null || t.deletedAt != null) {
-      throw ArgumentError.value(id, 'noteTypeId', 'note type not found');
-    }
-    return t;
-  }
-
   /// 内置字段（内置类型 Lapis / Fushi 卡片的代码默认字段）：不能删。
   bool isBuiltinField(SrsNoteTypeView t, String fieldId) =>
       srsBuiltinNoteTypeForKey(
@@ -134,14 +125,10 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
 
   /// 某笔记类型下的笔记（未删除），按落库顺序。走 idx_srs_notes_cache_type、只读 id 列；
   /// [limit] 给了就只取前几条（取样本预览用）。
-  Future<List<String>> noteIdsOfType(String noteTypeId, {int? limit}) async {
-    final SrsDbStore self = this;
-    if (self is SrsRemoteForwarding) {
-      return (self as SrsRemoteForwarding).remoteNoteIdsOfType(
-        noteTypeId,
-        limit: limit,
-      );
-    }
+  Future<List<String>> storeNoteIdsOfType(
+    String noteTypeId, {
+    int? limit,
+  }) async {
     return (await noteColumns(
       const <String>['id'],
       <String, Object?>{'typeId': noteTypeId, 'alive': true, 'limit': ?limit},
@@ -406,28 +393,6 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
     ]);
   }
 
-  /// 改字段说明：写独立的说明键（[SrsFieldKeys.fieldDescription]），不动字段定义。
-  /// 说明没变时不写记录；清空写空串（与「从没写过」可区分，导入不会把它复活）。
-  Future<void> setFieldDescription(
-    String noteTypeId,
-    String fieldId,
-    String description,
-  ) async {
-    final SrsNoteTypeView t = await _requireType(noteTypeId);
-    final SrsFieldDef? f = t.fieldById(fieldId);
-    if (f == null) throw ArgumentError.value(fieldId, 'fieldId');
-    final String next = description.trim();
-    if (next == f.description) return;
-    await writeEdits(<SrsEditSpec>[
-      SrsEditSpec(
-        SrsEntityKind.noteType,
-        noteTypeId,
-        SrsFieldKeys.fieldDescription(fieldId),
-        next,
-      ),
-    ]);
-  }
-
   /// 删字段：定义标删除，模板里对它的引用一起去掉（rslib 同语义）；笔记里残留的值读时忽略。
   /// 最后一个字段、内置字段不能删（抛 [StateError]）。
   ///
@@ -615,56 +580,6 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
     return nid.id;
   }
 
-  /// 模板编辑器的一次保存：模板正文、类型 CSS、若干字段说明合成**一次** [writeEdits]（一个事务、
-  /// 一次缓存刷新）。以前三类各写一次，每次各刷新一遍缓存。没变的项不写（[front] / [back] / [css]
-  /// 为 null = 不改；字段说明与现值相同、或字段已不存在的跳过）。返回是否写了记录。
-  Future<bool> saveTemplateEdits(
-    String noteTypeId,
-    String templateId, {
-    String? front,
-    String? back,
-    String? css,
-    Map<String, String> fieldDescriptions = const <String, String>{},
-  }) async {
-    final SrsNoteTypeView t = await _requireType(noteTypeId);
-    final List<SrsEditSpec> edits = <SrsEditSpec>[];
-    if (front != null || back != null) {
-      final SrsTemplateDef? tpl = t.templates
-          .where((SrsTemplateDef x) => x.id == templateId)
-          .firstOrNull;
-      if (tpl == null) throw ArgumentError.value(templateId, 'templateId');
-      edits.add(
-        SrsEditSpec(
-          SrsEntityKind.noteType,
-          noteTypeId,
-          SrsFieldKeys.templateDef(templateId),
-          tpl.copyWith(front: front, back: back).toValue(),
-        ),
-      );
-    }
-    if (css != null && css != t.css) {
-      edits.add(
-        SrsEditSpec(SrsEntityKind.noteType, noteTypeId, SrsFieldKeys.css, css),
-      );
-    }
-    for (final MapEntry<String, String> e in fieldDescriptions.entries) {
-      final SrsFieldDef? f = t.fieldById(e.key);
-      final String next = e.value.trim();
-      if (f == null || next == f.description) continue;
-      edits.add(
-        SrsEditSpec(
-          SrsEntityKind.noteType,
-          noteTypeId,
-          SrsFieldKeys.fieldDescription(e.key),
-          next,
-        ),
-      );
-    }
-    if (edits.isEmpty) return false;
-    await writeEdits(edits);
-    return true;
-  }
-
   /// 改模板的名字 / 正面 / 背面（正文是 fieldId 引用形式）。
   Future<void> updateTemplate(
     String noteTypeId,
@@ -729,51 +644,18 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
 
   // ------------------------------------------------------------------ 更改笔记类型
 
-  /// 这些笔记的（共同）当前类型；不是同一个类型时抛 [ArgumentError]（与 Anki 一样一次只换一种源类型）。
-  Future<SrsNoteTypeView> sourceTypeOf(List<String> noteIds) async =>
-      _sourceTypeIn(noteIds, await notes(noteIds));
-
-  /// [sourceTypeOf] 在一份已读好的笔记上判（笔记按块一次预读，不逐条查）。
-  Future<SrsNoteTypeView> _sourceTypeIn(
-    List<String> noteIds,
-    Map<String, SrsNoteView?> views,
-  ) async {
-    if (noteIds.isEmpty) throw ArgumentError('no notes');
-    String? typeId;
-    for (final String id in noteIds) {
-      final SrsNoteView? n = views[id];
-      if (n == null) throw ArgumentError.value(id, 'noteId', 'not found');
-      if (typeId != null && typeId != n.noteTypeId) {
-        throw ArgumentError('notes have different note types');
-      }
-      typeId = n.noteTypeId;
-    }
-    final SrsNoteTypeView? t = await noteType(typeId!);
-    if (t == null) throw ArgumentError.value(typeId, 'noteTypeId');
-    return t;
-  }
-
   /// 预演一次更改笔记类型（不写库）。映射见 [srsPlanNoteTypeChange]。
   ///
   /// [views]：调用方刚读过这批笔记（[SrsDbStore.notes] 对 [noteIds] 的结果）、接着还要用同一份视图算别的东西时
   /// 给它，这里就不再读一遍（旧 Lapis 迁移：换类型的计划与补迁要基于同一份现值，各读各的既多物化一遍，两次读
   /// 之间落了别的写入时还会一半按旧值、一半按新值算）。远程复习库不看它（预演在主机上做）。
-  Future<SrsNoteTypeChangePreview> previewNoteTypeChange({
+  Future<SrsNoteTypeChangePreview> storePreviewNoteTypeChange({
     required List<String> noteIds,
     required String targetTypeId,
     required Map<String, String?> fieldMap,
     required Map<String, String?> templateMap,
     Map<String, SrsNoteView?>? views,
   }) async {
-    final SrsDbStore self = this;
-    if (self is SrsRemoteForwarding) {
-      return (self as SrsRemoteForwarding).remotePreviewNoteTypeChange(
-        noteIds: noteIds,
-        targetTypeId: targetTypeId,
-        fieldMap: fieldMap,
-        templateMap: templateMap,
-      );
-    }
     // 笔记与它们的卡各按块一次读（以前每条笔记各读两遍笔记、一遍卡，BUG-3543）。
     final Map<String, SrsNoteView?> byId = views ?? await notes(noteIds);
     final SrsNoteTypeView from = await _sourceTypeIn(noteIds, byId);
@@ -810,21 +692,12 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
   /// （[SrsDbStore.writeChange]）。
   /// 复习日志一条不改；新卡的历史 = 自己 + 前身卡的日志（见 [SrsDbStore.history]）。
   /// 预演与写入在同一个独占区里：算计划时读到的现值就是落库时的现值。
-  Future<void> changeNoteType({
+  Future<void> storeChangeNoteType({
     required List<String> noteIds,
     required String targetTypeId,
     required Map<String, String?> fieldMap,
     required Map<String, String?> templateMap,
   }) {
-    final SrsDbStore self = this;
-    if (self is SrsRemoteForwarding) {
-      return (self as SrsRemoteForwarding).remoteChangeNoteType(
-        noteIds: noteIds,
-        targetTypeId: targetTypeId,
-        fieldMap: fieldMap,
-        templateMap: templateMap,
-      );
-    }
     return _changeNoteTypeLocal(
       noteIds: noteIds,
       targetTypeId: targetTypeId,
@@ -851,4 +724,113 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
       checkpoint: (name: p.to.name, reason: 'note_type'),
     );
   });
+}
+
+/// 笔记类型上复习会话可达的那几个流程（模板编辑器保存、字段说明、换笔记类型时认源类型）：只用
+/// [SrsCollection] 的成员，所以本机库与远程库同一份实现。结构编辑（加删字段 / 模板、建删类型）在
+/// [SrsNoteTypeStoreOps]，只在本机库上开。
+extension SrsNoteTypeSessionOps on SrsCollection {
+  Future<SrsNoteTypeView> _requireType(String id) async {
+    final SrsNoteTypeView? t = await noteType(id);
+    if (t == null || t.deletedAt != null) {
+      throw ArgumentError.value(id, 'noteTypeId', 'note type not found');
+    }
+    return t;
+  }
+
+  /// 改字段说明：写独立的说明键（[SrsFieldKeys.fieldDescription]），不动字段定义。
+  /// 说明没变时不写记录；清空写空串（与「从没写过」可区分，导入不会把它复活）。
+  Future<void> setFieldDescription(
+    String noteTypeId,
+    String fieldId,
+    String description,
+  ) async {
+    final SrsNoteTypeView t = await _requireType(noteTypeId);
+    final SrsFieldDef? f = t.fieldById(fieldId);
+    if (f == null) throw ArgumentError.value(fieldId, 'fieldId');
+    final String next = description.trim();
+    if (next == f.description) return;
+    await writeEdits(<SrsEditSpec>[
+      SrsEditSpec(
+        SrsEntityKind.noteType,
+        noteTypeId,
+        SrsFieldKeys.fieldDescription(fieldId),
+        next,
+      ),
+    ]);
+  }
+
+  /// 模板编辑器的一次保存：模板正文、类型 CSS、若干字段说明合成**一次** [writeEdits]（一个事务、
+  /// 一次缓存刷新）。以前三类各写一次，每次各刷新一遍缓存。没变的项不写（[front] / [back] / [css]
+  /// 为 null = 不改；字段说明与现值相同、或字段已不存在的跳过）。返回是否写了记录。
+  Future<bool> saveTemplateEdits(
+    String noteTypeId,
+    String templateId, {
+    String? front,
+    String? back,
+    String? css,
+    Map<String, String> fieldDescriptions = const <String, String>{},
+  }) async {
+    final SrsNoteTypeView t = await _requireType(noteTypeId);
+    final List<SrsEditSpec> edits = <SrsEditSpec>[];
+    if (front != null || back != null) {
+      final SrsTemplateDef? tpl = t.templates
+          .where((SrsTemplateDef x) => x.id == templateId)
+          .firstOrNull;
+      if (tpl == null) throw ArgumentError.value(templateId, 'templateId');
+      edits.add(
+        SrsEditSpec(
+          SrsEntityKind.noteType,
+          noteTypeId,
+          SrsFieldKeys.templateDef(templateId),
+          tpl.copyWith(front: front, back: back).toValue(),
+        ),
+      );
+    }
+    if (css != null && css != t.css) {
+      edits.add(
+        SrsEditSpec(SrsEntityKind.noteType, noteTypeId, SrsFieldKeys.css, css),
+      );
+    }
+    for (final MapEntry<String, String> e in fieldDescriptions.entries) {
+      final SrsFieldDef? f = t.fieldById(e.key);
+      final String next = e.value.trim();
+      if (f == null || next == f.description) continue;
+      edits.add(
+        SrsEditSpec(
+          SrsEntityKind.noteType,
+          noteTypeId,
+          SrsFieldKeys.fieldDescription(e.key),
+          next,
+        ),
+      );
+    }
+    if (edits.isEmpty) return false;
+    await writeEdits(edits);
+    return true;
+  }
+
+  /// 这些笔记的（共同）当前类型；不是同一个类型时抛 [ArgumentError]（与 Anki 一样一次只换一种源类型）。
+  Future<SrsNoteTypeView> sourceTypeOf(List<String> noteIds) async =>
+      _sourceTypeIn(noteIds, await notes(noteIds));
+
+  /// [sourceTypeOf] 在一份已读好的笔记上判（笔记按块一次预读，不逐条查）。
+  Future<SrsNoteTypeView> _sourceTypeIn(
+    List<String> noteIds,
+    Map<String, SrsNoteView?> views,
+  ) async {
+    if (noteIds.isEmpty) throw ArgumentError('no notes');
+    String? typeId;
+    for (final String id in noteIds) {
+      final SrsNoteView? n = views[id];
+      if (n == null) throw ArgumentError.value(id, 'noteId', 'not found');
+      if (typeId != null && typeId != n.noteTypeId) {
+        throw ArgumentError('notes have different note types');
+      }
+      typeId = n.noteTypeId;
+    }
+    final SrsNoteTypeView? t = await noteType(typeId!);
+    if (t == null) throw ArgumentError.value(typeId, 'noteTypeId');
+    return t;
+  }
 }

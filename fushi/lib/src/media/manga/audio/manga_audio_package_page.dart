@@ -608,7 +608,7 @@ class _MangaAudioPackageImportPageState
         run: (MangaAudioPackageTask task) => runMangaAudioPackageImport(
           widget.appModel,
           plan,
-          runId: task.id,
+          runId: task.id.value,
           busy: mangaAudioPackageBusyCheck(
             widget.appModel,
             packages: _tasks,

@@ -166,31 +166,16 @@ class SrsTextFile {
 }
 
 /// 在后台 isolate 里解析 [path]（原生内核 `text_import_parse`）。[delimiter] / [html] 为 null 时按文件头或猜；
-/// [limit] 只取前几条（预览）。内核不可用抛 [SrsImportException]（needsKernel）。
+/// [limit] 只取前几条（预览）。
 Future<SrsTextFile> parseSrsTextFile(
   String path, {
   String? delimiter,
   bool? html,
   int? limit,
 }) async {
-  final FushiFsrs? lib = FushiFsrs.instance;
-  if (lib == null) {
-    throw const SrsImportException(
-      SrsImportException.needsKernel,
-      'scheduling kernel unavailable',
-    );
-  }
-  final String? libraryPath = lib.libraryPath;
+  final String? libraryPath = FushiFsrs.instance.libraryPath;
   final Map<String, Object?> raw = await Isolate.run(() {
-    final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
-      libraryPath: libraryPath,
-    );
-    if (engine == null) {
-      throw const SrsImportException(
-        SrsImportException.needsKernel,
-        'scheduling kernel unavailable',
-      );
-    }
+    final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
     return engine.textImportParse(
       path,
       delimiter: delimiter,
@@ -397,23 +382,25 @@ Future<SrsImportReport> runSrsTextImport({
         if (norms[i].isNotEmpty && rows[i].guid.isEmpty) i,
     ];
     if (at.isNotEmpty) {
-      final Object? ids = (await store.browseCommand(<String, Object?>{
-        'op': 'anki_dupes',
-        'owner': 'text_import',
-        'first': <String, Object?>{type.id: fieldIds.first},
-        'cands': <Map<String, Object?>>[
-          for (final int i in at)
-            <String, Object?>{
-              'norm': norms[i],
-              'type': type.id,
-              'all': false,
-              // 还没建的牌组里不会有已有笔记：范围是空集。
-              'decks': byDeck
-                  ? <String>[if (rows[i].deckId case final String d) d]
-                  : null,
-            },
-        ],
-      })).map['ids'];
+      final Object? ids = (await store.browseCommand(
+        SrsKernelOp.ankiDupes,
+        <String, Object?>{
+          'owner': 'text_import',
+          'first': <String, Object?>{type.id: fieldIds.first},
+          'cands': <Map<String, Object?>>[
+            for (final int i in at)
+              <String, Object?>{
+                'norm': norms[i],
+                'type': type.id,
+                'all': false,
+                // 还没建的牌组里不会有已有笔记：范围是空集。
+                'decks': byDeck
+                    ? <String>[if (rows[i].deckId case final String d) d]
+                    : null,
+              },
+          ],
+        },
+      )).map['ids'];
       if (ids is List) {
         for (int k = 0; k < at.length && k < ids.length; k++) {
           final Object? hit = ids[k];

@@ -18,7 +18,8 @@ app 内**网页内容**的计算核心（Rust），给 Dart FFI（`packages/fush
   慢调用（引擎编译、整批图片判定）放后台 isolate。
 - UI、平台插件、WebView 桥、i18n、**联网**留在 Dart（联网必须走 app 的 `createAppHttpClient` 全局代理）。
 - 原生库是**硬依赖**：Dart 侧没有「缺库判不可用」的分支，缺库抛 `FushiWebCoreLibraryMissing`；
-  Profile / Release 打包缺库直接构建失败；测试找不到库就失败，不 skip。
+  登记表 `native/crates.json` 五端都是 `required: always`——缺库任何构建配置（Debug 也一样）都直接构建失败；
+  测试找不到库就失败，不 skip。
 
 ### 广告拦截（`AdblockCore`）
 
@@ -157,10 +158,10 @@ fushi_fsrs 合成一个归档，同理。
 
 | 平台 | 命令 | 产物 | 怎么进包 |
 |---|---|---|---|
-| Windows x64 | `powershell -ExecutionPolicy Bypass -File native/fushi_web_core/build_windows_dll.ps1` | `prebuilt/windows-x64/fushi_web_core.dll` | `fushi/windows/CMakeLists.txt` 装到 exe 同级；Profile/Release 缺库构建失败 |
-| Android | `build_android_so.ps1 [-NdkRoot …] [-Abis …]` / `build_android_so.sh <ndk-root> [abi…]`（cargo-ndk，API 24） | `prebuilt/android/<abi>/libfushi_web_core.so` | `build.gradle` 的 `jniLibs.srcDirs`；release 构建按 target-platform 逐 ABI 核对，缺库失败 |
-| Linux x64 | `build_linux_so.sh` | `prebuilt/linux-x64/libfushi_web_core.so` | `fushi/linux/CMakeLists.txt` 装到 `bundle/lib/`；Profile/Release 缺库失败；CI 单测经 `FUSHI_WEB_CORE_LIB` 加载 |
-| macOS | `build_macos_dylib.sh`（只出 arm64） | `prebuilt/macos/libfushi_web_core.dylib` | Runner 构建阶段「Bundle native libraries」拷进 `Contents/Frameworks`；Release/Profile 缺库失败 |
+| Windows x64 | `powershell -ExecutionPolicy Bypass -File native/fushi_web_core/build_windows_dll.ps1` | `prebuilt/windows-x64/fushi_web_core.dll` | `fushi/windows/CMakeLists.txt` 装到 exe 同级；缺库 CMake 配置期 `FATAL_ERROR`（Debug 也一样） |
+| Android | `build_android_so.ps1 [-NdkRoot …] [-Abis …]` / `build_android_so.sh <ndk-root> [abi…]`（cargo-ndk，API 24） | `prebuilt/android/<abi>/libfushi_web_core.so` | `build.gradle` 的 `jniLibs.srcDirs`；`checkFushiNativeLibs` 挂每个变体的 `merge<Variant>JniLibFolders`，按本次要出的 ABI 逐个核对，缺库失败（Debug 也一样） |
+| Linux x64 | `build_linux_so.sh` | `prebuilt/linux-x64/libfushi_web_core.so` | `fushi/linux/CMakeLists.txt` 装到 `bundle/lib/`；缺库 CMake 配置期 `FATAL_ERROR`（Debug 也一样）；CI 单测经 `FUSHI_WEB_CORE_LIB` 加载（`.github/actions/host-test-libs` 导出） |
+| macOS | `build_macos_dylib.sh`（只出 arm64） | `prebuilt/macos/libfushi_web_core.dylib` | Runner 构建阶段「Bundle native libraries」（`fushi/macos/bundle_native_libs.sh`）拷进 `Contents/Frameworks`；缺库该阶段失败（Debug 也一样） |
 | iOS | **并入伞形库** `native/fushi_ios_umbrella/build_ios_staticlib.sh` | `libfushi_ios_umbrella.a` | Runner `-force_load`，Dart 侧 `DynamicLibrary.process()`；出包后核对 `fwc_*` 符号 |
 
 - 测试：`cargo test --release`（含回归向量；开发循环用 `cargo test --profile quick --lib <过滤>`，见
