@@ -29,6 +29,7 @@ import 'package:fushi_core/fushi_core.dart'
         databasePreRestoreSnapshotFileName,
         databaseRestorePendingMarkerFileName,
         fushiDatabaseFileName,
+        kRestorePointsDirName,
         legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
@@ -712,6 +713,18 @@ enum AppStorageArea implements StorageArea {
     root: StorageRootId.support,
     relativePath: fushiDatabaseFileName,
     legacyNames: <String>[legacyHibikiDatabaseFileName],
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 更新前 / 定时还原点 `<support>/restore_points`（fushi_core `RestorePointStore`，目录名
+  /// [kRestorePointsDirName]）：还原点在主库与复习库旁边，回滚靠同盘改名换回，只能与主库
+  /// 同目录。删除 / 回滚归还原点自己的流程（保留策略自动清旧点），存储页只读
+  /// （`RestorePointsStorageOwner` 给它起名字）。
+  restorePoints(
+    id: 'restore_points',
+    root: StorageRootId.support,
+    relativePath: kRestorePointsDirName,
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),
