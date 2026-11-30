@@ -3831,7 +3831,7 @@ final class _LoadPath {
     }
     // 整个值就是一次函数 / 方法调用（`throw lib.missingSymbols('hash', e)`）：按被调函数写明的
     // 返回类型判（全部扫描源码里同名声明的返回类型唯一时才认）。
-    final Match? call = _callAtStart.matchAsPrefix(c);
+    final Match? call = _invocationAtStart.matchAsPrefix(c);
     final _ThrowableKinds? known = kinds;
     if (call != null &&
         known != null &&
@@ -4680,7 +4680,7 @@ final RegExp _constructorAtStart = RegExp(
 
 /// 开头是一次函数 / 方法调用（`f(`、`lib.missingSymbols(`、`_wrap<T>(`），第 1 组是被调的名字
 /// （小写或 `_` 开头：大写开头的是构造，归 [_constructorAtStart]）。
-final RegExp _callAtStart = RegExp(
+final RegExp _invocationAtStart = RegExp(
   r'(?:[A-Za-z_$][\w$]*\s*\.\s*)*([a-z_$][\w$]*)\s*(?:<[^()]*>)?\s*\(',
 );
 
