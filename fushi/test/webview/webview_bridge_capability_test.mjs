@@ -16,7 +16,7 @@ function check(cond, msg) { if (!cond) fail(msg); }
 
 // A minimal DOM realm. Classes live in the realm so page scripts can patch them; the host
 // keeps the realm's original defineProperty to mint trusted events.
-const DOM = String.raw`
+const DOM = `
 var listeners = [];
 function EventTarget() {}
 EventTarget.prototype.addEventListener = function(type, fn, opts) {
@@ -78,6 +78,7 @@ function makeRealm(href) {
   // The plugin bridge (closure-safe since BUG-5632): records what reaches native.
   const bridge = vm.runInContext('({})', ctx);
   bridge.callHandler = function(name, ...args) {
+    // A JSON round trip, as the native transports serialize the arguments.
     sent.push({ name, args: JSON.parse(JSON.stringify(args)) });
     return Promise.resolve(null);
   };
@@ -103,7 +104,7 @@ function makeRealm(href) {
 
 // Everything a page can hook after the document-start script ran. Hooks record every value
 // they see so the test can look for the secret.
-const ATTACK = String.raw`
+const ATTACK = `
 var seen = [];
 var R = Reflect.apply;
 var S = String;
@@ -141,7 +142,7 @@ try { caller = window.__fushiSrsGated.caller; } catch (e) { caller = 'threw'; }
 
 function leaked(realm, extra = []) {
   const hay = [...vm.runInContext('seen', realm.ctx), ...extra];
-  return hay.filter((s) => typeof s === 'string' && s.indexOf(secret) >= 0);
+  return hay.filter((s) => typeof s === 'string' && s.includes(secret));
 }
 
 const result = {};
@@ -154,8 +155,8 @@ const result = {};
   check(vm.runInContext('window.__fushiSrsCapabilityArmed', r.ctx) === true, 'core did not arm on the shell URL');
   const atk = vm.runInContext(ATTACK, r.ctx);
   check(typeof vm.runInContext('window.__fushiSrsGated', r.ctx) === 'function', 'gate replaced/deleted');
-  check(atk.names.indexOf(secret) < 0, 'secret in a window property name');
-  check(atk.src.indexOf(secret) < 0, 'secret in gate source');
+  check(!atk.names.includes(secret), 'secret in a window property name');
+  check(!atk.src.includes(secret), 'secret in gate source');
   check(atk.caller === 'threw', 'gate is not strict (.caller readable: ' + atk.caller + ')');
 
   // Gated call without any user input: refused.
@@ -168,15 +169,11 @@ const result = {};
   check(vm.runInContext("window.__fushiSrsGated('onSrsCardLink', {kind: 'external', href: 'https://a.invalid/'})", r.ctx) === false, 'synthetic click granted activation');
   check(r.sent.length === 0, 'something reached native before any trusted input: ' + JSON.stringify(r.sent));
 
-  // A trusted click inside its own dispatch: one external open, consumed.
-  let first, second;
-  r.ctx.__probe = () => {
-    first = vm.runInContext("window.__fushiSrsGated('onSrsCardLink', {kind: 'external', href: 'https://a.invalid/'})", r.ctx);
-    second = vm.runInContext("window.__fushiSrsGated('onSrsCardLink', {kind: 'external', href: 'https://b.invalid/'})", r.ctx);
-  };
-  // Run the probe as a page listener would: after the core's own capture listener saw the event.
+  // A trusted click: one external open, consumed. The gated calls run after the core's own
+  // capture listener saw the event, as a page listener's would.
   r.dispatch('click');
-  r.ctx.__probe();
+  const first = vm.runInContext("window.__fushiSrsGated('onSrsCardLink', {kind: 'external', href: 'https://a.invalid/'})", r.ctx);
+  const second = vm.runInContext("window.__fushiSrsGated('onSrsCardLink', {kind: 'external', href: 'https://b.invalid/'})", r.ctx);
   check(first === true, 'trusted click did not allow one external open');
   check(second === false, 'one activation opened twice');
   // Non-external link (lookup) only needs recent input.
@@ -191,7 +188,7 @@ const result = {};
   const before = r.sent.length;
   const ev = r.dispatch('keydown', { key: ' ', code: 'Space', target: undefined }, { keyboard: true });
   check(r.sent.length === before + 1, 'trusted Space not bridged');
-  const keyCall = r.sent[r.sent.length - 1];
+  const keyCall = r.sent.at(-1);
   check(keyCall.name === keyHandler + '__' + secret && keyCall.args[0] === ' ', 'key bridged wrongly: ' + JSON.stringify(keyCall));
   check(ev._prevented === true && ev._stopped === true, 'bridged key not consumed');
   // Synthetic keydown: ignored.

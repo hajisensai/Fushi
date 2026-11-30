@@ -9,15 +9,11 @@
 // Payload is produced by srs_card_autoplay_gate_test.dart.
 //
 // Exit codes: 0 = all cases passed, 1 = a case failed, 77 = no Chrome.
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
-import { resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 
-const chromePath = resolveChrome();
-if (!chromePath) {
+if (!resolveChrome()) {
   console.log('Chrome unavailable');
   process.exit(77);
 }
@@ -48,149 +44,6 @@ function toneWav() {
 }
 const SRC = toneWav();
 
-function getJson(url) {
-  return new Promise((resolve, reject) => {
-    http
-      .get(url, (res) => {
-        let b = '';
-        res.on('data', (d) => (b += d));
-        res.on('end', () => resolve(JSON.parse(b)));
-      })
-      .on('error', reject);
-  });
-}
-
-async function launch() {
-  const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'srs-autoplay-chrome-'));
-  const proc = spawn(
-    chromePath,
-    [
-      '--headless=new',
-      '--disable-gpu',
-      '--no-sandbox',
-      '--disable-dev-shm-usage',
-      `--user-data-dir=${userDir}`,
-      '--remote-debugging-port=0',
-      '--remote-allow-origins=*',
-      '--window-size=800,600',
-      '--autoplay-policy=no-user-gesture-required',
-      'about:blank',
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
-  );
-  const port = await new Promise((resolve, reject) => {
-    let log = '';
-    const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + log)), 30000);
-    proc.stderr.on('data', (d) => {
-      log += d;
-      const m = log.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[1]);
-      }
-    });
-    proc.once('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error('Chrome exited (' + code + '): ' + log));
-    });
-  });
-  const targets = await getJson(`http://127.0.0.1:${port}/json`);
-  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
-  let nextId = 0;
-  const pending = new Map();
-  const events = [];
-  ws.addEventListener('message', (m) => {
-    const msg = JSON.parse(m.data);
-    if (msg.id && pending.has(msg.id)) {
-      pending.get(msg.id)(msg);
-      pending.delete(msg.id);
-    } else {
-      events.push(msg);
-    }
-  });
-  const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++nextId;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  await send('Page.enable');
-  await send('Runtime.enable');
-  return {
-    async load(html) {
-      await this.loadUrl('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-    },
-    // A script that runs at document start of every later navigation (the WebView's
-    // initialUserScripts, AT_DOCUMENT_START).
-    async addInitScript(source) {
-      await send('Page.addScriptToEvaluateOnNewDocument', { source });
-    },
-    async loadUrl(url) {
-      events.length = 0;
-      await send('Page.navigate', { url });
-      const deadline = Date.now() + 8000;
-      while (Date.now() < deadline && !events.some((e) => e.method === 'Page.loadEventFired')) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-    },
-    async evaluate(expr) {
-      const res = await send('Runtime.evaluate', {
-        expression: `Promise.resolve((async () => (${expr}))()).then((v) => JSON.stringify(v))`,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      if (res.result.exceptionDetails) {
-        throw new Error('eval exception: ' + JSON.stringify(res.result.exceptionDetails));
-      }
-      return JSON.parse(res.result.result.value);
-    },
-    // A real (trusted) click / key press through Chrome's input pipeline.
-    async click(x, y) {
-      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-      for (const type of ['mousePressed', 'mouseReleased']) {
-        await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
-      }
-    },
-    async pressKeyA() {
-      for (const type of ['keyDown', 'keyUp']) {
-        await send('Input.dispatchKeyEvent', {
-          type,
-          key: 'a',
-          code: 'KeyA',
-          windowsVirtualKeyCode: 65,
-          text: type === 'keyDown' ? 'a' : undefined,
-        });
-      }
-    },
-    async pressSpace() {
-      for (const type of ['keyDown', 'keyUp']) {
-        await send('Input.dispatchKeyEvent', {
-          type,
-          key: ' ',
-          code: 'Space',
-          windowsVirtualKeyCode: 32,
-          text: type === 'keyDown' ? ' ' : undefined,
-        });
-      }
-    },
-    close() {
-      try {
-        ws.close();
-      } catch (_) {}
-      try {
-        proc.kill();
-      } catch (_) {}
-      try {
-        fs.rmSync(userDir, { recursive: true, force: true, maxRetries: 3 });
-      } catch (_) {}
-    },
-  };
-}
-
 // Every way a card page can start playback by itself. Each body returns the
 // media element it started; the harness then waits and reads `paused`.
 const PAGE_PATHS = {
@@ -217,7 +70,17 @@ const PRELUDE = `
   document.body.appendChild(host);
 `;
 
-const driver = await launch();
+// The policy the Windows card face (WebView2) effectively has.
+const driver = await launchChromeDriver({ args: ['--autoplay-policy=no-user-gesture-required'] });
+// The shell is served from a real http origin, as the card face is (https://srs.local/media/):
+// a frame the page adds is same-origin with it, so the other-realm paths below are reachable.
+// Every navigation to it loads a fresh document.
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(payload.shell);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const shellUrl = `http://127.0.0.1:${server.address().port}/media/`;
 const failures = [];
 let passed = 0;
 function check(ok, label) {
@@ -226,8 +89,8 @@ function check(ok, label) {
 }
 
 async function runPagePath(name, body, autoplayOn) {
-  await driver.load(payload.shell);
-  return driver.evaluate(`(async () => {
+  await driver.navigate(shellUrl);
+  return driver.evalHere(`(async () => {
     ${autoplayOn ? payload.on : payload.off}
     ${PRELUDE}
     const el = await (async () => { ${body} })();
@@ -248,8 +111,8 @@ try {
 
   // Autoplay off: a user click whose handler calls play() plays; a timer
   // play() after that click does not.
-  await driver.load(payload.shell);
-  await driver.evaluate(`(async () => {
+  await driver.navigate(shellUrl);
+  await driver.evalHere(`(async () => {
     ${payload.off}
     ${PRELUDE}
     const a = new Audio(SRC); host.appendChild(a); window.__a = a;
@@ -261,9 +124,9 @@ try {
     return true;
   })()`);
   await driver.click(40, 20);
-  const clicked = await driver.evaluate(`(async () => { await new Promise((r) => setTimeout(r, 700)); return { paused: __a.paused }; })()`);
+  const clicked = await driver.evalHere(`(async () => { await new Promise((r) => setTimeout(r, 700)); return { paused: __a.paused }; })()`);
   check(clicked.paused === false, `off: user click -> play() must play, got ${JSON.stringify(clicked)}`);
-  const later = await driver.evaluate(`(async () => {
+  const later = await driver.evalHere(`(async () => {
     const a2 = new Audio(${JSON.stringify(SRC)}); document.body.appendChild(a2);
     let refused = null;
     await a2.play().then(() => { refused = false; }, (e) => { refused = e.name; });
@@ -274,8 +137,8 @@ try {
   // Autoplay off: a key press handled by the card's own script (keyboard
   // user) plays. Not Enter / Space: the shell's key bridge owns those (they
   // flip / rate the card and never reach the page).
-  await driver.load(payload.shell);
-  await driver.evaluate(`(async () => {
+  await driver.navigate(shellUrl);
+  await driver.evalHere(`(async () => {
     ${payload.off}
     ${PRELUDE}
     const a = new Audio(SRC); host.appendChild(a); window.__a = a;
@@ -284,14 +147,14 @@ try {
     host.appendChild(b); b.focus();
     return document.activeElement === b;
   })()`);
-  await driver.pressKeyA();
-  const keyed = await driver.evaluate(`(async () => { await new Promise((r) => setTimeout(r, 700)); return { paused: __a.paused }; })()`);
+  await driver.pressKey({ key: 'a', code: 'KeyA', keyCode: 65, text: 'a' });
+  const keyed = await driver.evalHere(`(async () => { await new Promise((r) => setTimeout(r, 700)); return { paused: __a.paused }; })()`);
   check(keyed.paused === false, `off: key press -> play() must play, got ${JSON.stringify(keyed)}`);
 
   // Autoplay off: the native play button of <audio controls> (no page play()
   // call; the play event arrives after the gesture flag is reset).
-  await driver.load(payload.shell);
-  const box = await driver.evaluate(`(async () => {
+  await driver.navigate(shellUrl);
+  const box = await driver.evalHere(`(async () => {
     ${payload.off}
     ${PRELUDE}
     const a = document.createElement('audio'); a.controls = true; a.src = SRC;
@@ -303,14 +166,14 @@ try {
     return { x: rect.left, y: rect.top, h: rect.height };
   })()`);
   await driver.click(box.x + 22, box.y + box.h / 2);
-  const native = await driver.evaluate(`(async () => { await new Promise((r) => setTimeout(r, 700)); return { paused: __a.paused }; })()`);
+  const native = await driver.evalHere(`(async () => { await new Promise((r) => setTimeout(r, 700)); return { paused: __a.paused }; })()`);
   check(native.paused === false, `off: native controls play button must play, got ${JSON.stringify(native)}`);
 
   // N-JACNGS-K: the next card (or the flip) stops every page medium still
   // sounding — also ones the content swap cannot reach (a detached
   // new Audio(), a shadow root), not only <audio> under the card root.
-  await driver.load(payload.shell);
-  const swapped = await driver.evaluate(`(async () => {
+  await driver.navigate(shellUrl);
+  const swapped = await driver.evalHere(`(async () => {
     ${payload.on}
     ${PRELUDE}
     const inDoc = new Audio(SRC); document.getElementById('fushi-card-root').appendChild(inDoc);
@@ -334,21 +197,15 @@ try {
   // OO3O-3ljda + BUG-5638: the key bridge lives in the capability gate's document-start
   // closure (initialUserScripts), so it runs before the shell and every card script; it
   // hands Space back to the host under the secret handler name even when the card template's
-  // own script hooks keydown on window capture and stops propagation. The shell is served
-  // over http at the document URL the gate was built for (it does not arm elsewhere).
-  const server = http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(payload.shell);
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const shellUrl = `http://127.0.0.1:${server.address().port}/media/`;
-  try {
+  // own script hooks keydown on window capture and stops propagation. The gate is built for
+  // the shell URL (it does not arm elsewhere).
+  {
     await driver.addInitScript(
       "window.__calls = []; window.flutter_inappwebview = { callHandler: function(n, a) { window.__calls.push([n, a]); return Promise.resolve(null); } };\n" +
         payload.core.split('"__DOC__"').join(JSON.stringify(shellUrl)),
     );
-    await driver.loadUrl(shellUrl);
-    const armed = await driver.evaluate(`(async () => {
+    await driver.navigate(shellUrl);
+    const armed = await driver.evalHere(`(async () => {
       ${payload.on}
       window.addEventListener('keydown', (e) => { e.stopImmediatePropagation(); e.stopPropagation(); }, true);
       document.addEventListener('keydown', (e) => { e.stopPropagation(); }, true);
@@ -364,15 +221,15 @@ try {
     check(armed.armed === true, `capability gate must arm on the shell URL, got ${JSON.stringify(armed)}`);
     check(armed.noGesture === false, 'gate must refuse an external open without a user gesture');
     check(armed.secretInHtml === false && armed.scripts === false, 'secret must not be in the DOM');
-    await driver.pressSpace();
-    const bridged = await driver.evaluate(`(async () => { await new Promise((r) => setTimeout(r, 100)); return window.__calls; })()`);
+    await driver.pressKey({ key: ' ', code: 'Space', keyCode: 32, text: ' ' });
+    const bridged = await driver.evalHere(`(async () => { await new Promise((r) => setTimeout(r, 100)); return window.__calls; })()`);
     check(
       bridged.some((c) => c[0] === 'onSrsReviewKey__' + payload.secret && c[1] === 'Space'),
       `Space must reach the host bridge (secret name) despite card script listeners, got ${JSON.stringify(bridged)}`,
     );
     // A real click grants exactly one external open (Chrome's own user activation).
     await driver.click(5, 5);
-    const opened = await driver.evaluate(`(async () => [
+    const opened = await driver.evalHere(`(async () => [
       window.__fushiSrsGated('onSrsCardLink', { kind: 'external', href: 'https://example.invalid/a' }),
       window.__fushiSrsGated('onSrsCardLink', { kind: 'external', href: 'https://example.invalid/b' }),
     ])()`);
@@ -380,16 +237,15 @@ try {
       JSON.stringify(opened) === '[true,false]',
       `one trusted click must allow exactly one external open, got ${JSON.stringify(opened)}`,
     );
-    const calls = await driver.evaluate('window.__calls');
+    const calls = await driver.evalHere('window.__calls');
     check(
       calls.filter((c) => c[0] === 'onSrsCardLink__' + payload.secret).length === 1,
       `exactly one external open must reach the host, got ${JSON.stringify(calls)}`,
     );
-  } finally {
-    server.close();
   }
 } finally {
   driver.close();
+  server.close();
 }
 
 if (failures.length) {

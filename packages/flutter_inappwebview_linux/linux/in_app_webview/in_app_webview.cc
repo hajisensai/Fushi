@@ -8183,11 +8183,11 @@ static void FinishCustomSchemeRequest(WebKitURISchemeRequest* request,
   SoupMessageHeaders* responseHeaders = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
   bool hasContentType = false;
   if (response.headers.has_value()) {
-    for (const auto& header : response.headers.value()) {
-      if (g_ascii_strcasecmp(header.first.c_str(), "Content-Type") == 0) {
+    for (const auto& [name, value] : response.headers.value()) {
+      if (g_ascii_strcasecmp(name.c_str(), "Content-Type") == 0) {
         hasContentType = true;
       }
-      soup_message_headers_append(responseHeaders, header.first.c_str(), header.second.c_str());
+      soup_message_headers_append(responseHeaders, name.c_str(), value.c_str());
     }
   }
   if (!hasContentType && !mediaType.empty()) {

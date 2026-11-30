@@ -148,12 +148,7 @@ const driver = await launchChromeDriver();
 // A real (trusted) left click at the point the page helper [point] returns.
 async function trustedTap(point) {
   const [x, y] = await driver.evalHere(`window.__T.${point}()`);
-  await driver.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  for (const type of ['mousePressed', 'mouseReleased']) {
-    await driver.send('Input.dispatchMouseEvent', {
-      type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1,
-    });
-  }
+  await driver.click(x, y);
 }
 
 async function runCase(shell, body) {

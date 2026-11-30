@@ -23,12 +23,11 @@ const send = driver.send;
 // only arms on the card shell URL; the page server gives each case its own URL, so the shell
 // URL check is pointed at the page's own href (URL scoping is covered by
 // webview_bridge_capability_test.dart).
-await send('Page.addScriptToEvaluateOnNewDocument', {
-  source:
-    'window.__calls = []; window.flutter_inappwebview = { callHandler: function(n, a) { ' +
+await driver.addInitScript(
+  'window.__calls = []; window.flutter_inappwebview = { callHandler: function(n, a) { ' +
     'window.__calls.push([n, a]); return Promise.resolve(null); } }; ' +
     core.split(shellUrlLiteral).join('href'),
-});
+);
 const frame = 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))';
 const TRANSPARENT = 'rgba(0, 0, 0, 0)';
 
@@ -57,24 +56,8 @@ const state = `(() => {
   return { unclamped: main.classList.contains('fc-gloss--unclamped'), hidden: btn.hidden };
 })()`;
 
-async function key(k, code, vk) {
-  for (const type of ['keyDown', 'keyUp']) {
-    await send('Input.dispatchKeyEvent', {
-      type,
-      key: k,
-      code,
-      windowsVirtualKeyCode: vk,
-      text: type === 'keyDown' && k === 'Enter' ? '\r' : undefined,
-    });
-  }
-}
-
-async function click(x, y) {
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  for (const type of ['mousePressed', 'mouseReleased']) {
-    await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
-  }
-}
+const ENTER = { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' };
+const TAB = { key: 'Tab', code: 'Tab', keyCode: 9 };
 
 let passed = 0;
 try {
@@ -136,7 +119,7 @@ try {
       check(!(await driver.evalHere(state)).unclamped, 'press released elsewhere does not expand');
 
       // 3. Whole row clickable: a real click at the far right end (where the pill had nothing).
-      await click(rect.x + rect.w - 6, rect.y + rect.h / 2);
+      await driver.click(rect.x + rect.w - 6, rect.y + rect.h / 2);
       await driver.evalHere(frame);
       const afterClick = await driver.evalHere(state);
       check(afterClick.unclamped && afterClick.hidden, 'click at right end expands: ' + JSON.stringify(afterClick));
@@ -156,21 +139,21 @@ try {
         return { x: r.left + 8, y: r.top + r.height / 2 };
       })()`);
       if (sum) {
-        await click(sum.x, sum.y);
-        await key('Enter', 'Enter', 13);
+        await driver.click(sum.x, sum.y);
+        await driver.pressKey(ENTER);
         const bridged = await driver.evalHere(`window.__docSaw === 0`);
         check(bridged, 'Enter after a mouse click on a control still goes to the host bridge');
       }
       await driver.evalHere(`(document.activeElement && document.activeElement.blur(), window.focus(), true)`);
       let focused = false;
       for (let i = 0; i < 40 && !focused; i++) {
-        await key('Tab', 'Tab', 9);
+        await driver.pressKey(TAB);
         focused = await driver.evalHere(`document.activeElement === document.querySelector('.fc-clamp-toggle')`);
       }
       check(focused, 'Tab reaches the row');
       const ring = await driver.evalHere(`getComputedStyle(document.querySelector('.fc-clamp-toggle')).outlineStyle`);
       check(ring !== 'none', 'keyboard focus ring: ' + ring);
-      await key('Enter', 'Enter', 13);
+      await driver.pressKey(ENTER);
       await driver.evalHere(frame);
       const afterEnter = await driver.evalHere(state);
       check(afterEnter.unclamped && afterEnter.hidden, 'Enter expands: ' + JSON.stringify(afterEnter));

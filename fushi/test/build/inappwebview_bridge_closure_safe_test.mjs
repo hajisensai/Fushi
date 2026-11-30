@@ -27,13 +27,35 @@ const ARGS_JSON = '["' + ARG + '",{"k":"' + ARG_VALUE + '"}]';
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 // ---- leak scanner (host realm; never invokes page getters) -----------------
+// Own data properties of `value` as [key, value] pairs. Accessors are skipped
+// (reading them would run page code); a proxy that throws yields nothing.
+function ownDataEntries(value) {
+  let keys;
+  try {
+    keys = Reflect.ownKeys(value);
+  } catch {
+    return [];
+  }
+  const entries = [];
+  for (const key of keys) {
+    let desc;
+    try {
+      desc = Reflect.getOwnPropertyDescriptor(value, key);
+    } catch {
+      continue;
+    }
+    if (desc && Object.hasOwn(desc, 'value')) entries.push([key, desc.value]);
+  }
+  return entries;
+}
+
 function findLeaks(leaks, needles, objects) {
   const hits = [];
   const seen = new Set();
   const visit = (value, path) => {
     if (typeof value === 'string') {
-      for (const needle of needles) {
-        if (value.includes(needle)) hits.push(path + ' contains ' + needle);
+      for (const needle of needles.filter((n) => value.includes(n))) {
+        hits.push(path + ' contains ' + needle);
       }
       return;
     }
@@ -41,23 +63,7 @@ function findLeaks(leaks, needles, objects) {
     if (objects.includes(value)) hits.push(path + ' is an app argument object');
     if (seen.has(value) || typeof value === 'function') return;
     seen.add(value);
-    let keys;
-    try {
-      keys = Reflect.ownKeys(value);
-    } catch {
-      return;
-    }
-    for (const key of keys) {
-      let desc;
-      try {
-        desc = Reflect.getOwnPropertyDescriptor(value, key);
-      } catch {
-        continue;
-      }
-      if (desc && Object.prototype.hasOwnProperty.call(desc, 'value')) {
-        visit(desc.value, path + '.' + String(key));
-      }
-    }
+    for (const [key, child] of ownDataEntries(value)) visit(child, path + '.' + String(key));
   };
   leaks.forEach(([tag, values], i) => visit(values, 'leak#' + i + '(' + tag + ')'));
   return hits;
@@ -94,11 +100,10 @@ function makeRealm({ top = null, setup = () => {} } = {}) {
     })();`,
     ctx,
   );
-  const topGlobal = top === null ? global : top.global;
+  // Read-only like the real window.top.
   Object.defineProperty(global, 'top', {
-    get() {
-      return topGlobal;
-    },
+    value: top === null ? global : top.global,
+    writable: false,
     configurable: false,
   });
   setup(global);
@@ -657,8 +662,8 @@ async function androidScenario() {
   assert.equal(bare.app.results.first, false);
   assert.equal(log.length, 5);
 
-  for (const realm of [top, sub, bare]) {
-    assertNoLeaks(realm, 'android ' + (realm === top ? 'top' : realm === sub ? 'sub' : 'bare'));
+  for (const [name, realm] of Object.entries({ top, sub, bare })) {
+    assertNoLeaks(realm, 'android ' + name);
   }
   console.log('[android] ok');
 }
