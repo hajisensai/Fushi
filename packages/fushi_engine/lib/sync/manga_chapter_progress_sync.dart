@@ -463,8 +463,9 @@ class MangaChapterProgressMerge {
 /// - **收养**：host 书库收下同键作品时（`insertEpubBook`），记录同事务搬进 `manga_chapter_states`。
 /// - **与删除无关**、不过期；只有管理页删除或收养会让它消失。
 ///
-/// server 用 `is` 协商能力位 [kLiveLibraryProgressOnlyMangaChaptersCapability]；继承
-/// [MangaChapterProgressHost]，所以报了这一位的 host 一定有这条路由。
+/// 是库服务模块表里的一个槽位（`LibraryHostModules.progressOnlyMangaChapters`）：能力位
+/// [kLiveLibraryProgressOnlyMangaChaptersCapability] 与 [MangaChapterProgressInterconnectModule] 的 `PUT` 分支
+/// 读的是同一个槽位，不做类型探测。继承 [MangaChapterProgressHost]，所以报了这一位的 host 一定有这条路由。
 abstract interface class ProgressOnlyMangaChapterHost
     implements MangaChapterProgressHost {
   /// 把 [incoming] 按章 LWW 合并进作品 [bookKey]：host 书库有这部作品就落进它的章状态；没有就落进
@@ -482,28 +483,53 @@ abstract interface class ProgressOnlyMangaChapterHost
 /// [kMangaChapterProgressCapability]。由 `FushiSyncServer` 按库服务是否实现该能力自动装配（它是库服务
 /// 的一部分，跟书进度端点一样，不另设装配点）。
 class MangaChapterProgressInterconnectModule extends InterconnectHostModule {
-  MangaChapterProgressInterconnectModule(this.host);
+  MangaChapterProgressInterconnectModule(
+    this.host, {
+    required this.progressOnly,
+  });
 
   /// null = 这台 host 的库服务不提供章级进度（能力位不出现、路由 404）。
   final MangaChapterProgressHost? host;
 
-  @override
-  String get capabilityKey => kMangaChapterProgressCapability;
+  /// 替 client 记住 host 没有的作品的章状态（[ProgressOnlyMangaChapterHost]）；null = 不提供，`PUT`
+  /// 走只落书库条目的 [MangaChapterProgressHost.mergeMangaChapterProgress]。
+  final ProgressOnlyMangaChapterHost? progressOnly;
 
   @override
-  Future<Object?> capability() async => host == null
-      ? null
-      : const <String, Object?>{'v': kMangaChapterProgressWireVersion};
+  String get name => kMangaChapterProgressCapability;
 
   @override
-  List<String> get routePrefixes => const <String>[kMangaChapterProgressPath];
+  List<InterconnectCapability> get capabilities => <InterconnectCapability>[
+    InterconnectCapability(kMangaChapterProgressCapability, capability),
+  ];
+
+  /// 能力值；null = 本 host 此刻不提供（键不出现）。
+  Future<Object?> capability() async => feature.isAvailable
+      ? const <String, Object?>{'v': kMangaChapterProgressWireVersion}
+      : null;
 
   @override
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final MangaChapterProgressHost? h = host;
-    if (h == null) {
-      return shelf.Response.notFound('Manga chapter progress unsupported');
-    }
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute.on<InterconnectCaller, MangaChapterProgressHost>(
+      const InterconnectPath.subtree(kMangaChapterProgressPath),
+      feature: feature,
+      gate: InterconnectGate.credential(),
+      handler: handle,
+    ),
+  ];
+
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<MangaChapterProgressHost> feature =
+      InterconnectFeature<MangaChapterProgressHost>(
+        kMangaChapterProgressCapability,
+        () => host,
+      );
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    MangaChapterProgressHost h,
+  ) async {
     if (!request.path.startsWith('$kMangaChapterProgressPath/')) {
       return shelf.Response.notFound('Not found');
     }
@@ -533,14 +559,15 @@ class MangaChapterProgressInterconnectModule extends InterconnectHostModule {
         } on FormatException catch (e) {
           return shelf.Response(400, body: e.message);
         }
-        if (h is! ProgressOnlyMangaChapterHost) {
+        final ProgressOnlyMangaChapterHost? recorder = progressOnly;
+        if (recorder == null) {
           final Map<String, RemoteMangaChapterState>? merged = await h
               .mergeMangaChapterProgress(bookKey, incoming);
           if (merged == null) return shelf.Response.notFound('Book not found');
           return _json(encodeMangaChapterStates(merged));
         }
         final Object? title = body[kMangaChapterProgressTitleKey];
-        final MangaChapterProgressMerge outcome = await h
+        final MangaChapterProgressMerge outcome = await recorder
             .mergeMangaChapterProgressChecked(
               bookKey,
               incoming,

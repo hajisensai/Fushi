@@ -3,6 +3,13 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
+/// 遗留书签偏好键族的前缀：`bookmarks_<旧 bookKey>`（书签进 `bookmarks` 表之前存在偏好
+/// 里，值是 JSON 列表；更早是 `bookmarks_<ttu_book_id>`）。旧 bookKey 由书名派生，所以这是
+/// 一个**内容键族**：读写它的两处（[_FushiDbPrefsMedia.migrateLegacyBookmarkPreferences]、
+/// fushi_audio 的 `BookmarkRepository`）与 app 偏好键登记表里的键族声明共用这个常量
+/// （BUG-5618）。键名冻结，不追改。
+const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
+
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
@@ -365,6 +372,54 @@ mixin _FushiDbPrefsMedia
     return true;
   });
 
+  // ── 带戳 int 偏好对（BUG-5610）────────────────────────────────────
+  //
+  // 有声书断点 `audiobook_pos_` / 调轴 `audiobook_delay_` 等是「值键 + `…at_` 戳键」
+  // 成对存在偏好表里的 LWW 状态：值与戳必须同一事务读、判、写，否则并发写者能插进
+  // 两次提交之间（落下「对端的值 + 本机的戳」），进程死在中间则是「新值 + 旧戳」，
+  // 「先读后写」的 LWW 还会拿过期快照把更新的值覆盖掉。这一对只经下面两个入口写。
+
+  /// 本机发起的带戳写（用户调轴 / 播放器落断点）：值没变（缺省按 0 读）什么都不写、
+  /// 返回 false（戳的语义是「值最后一次变动的时刻」，BUG-2328）；变了就把值与戳**一次提交**
+  /// 写下，返回 true。
+  ///
+  /// 戳取 `max(now, 已存戳 + 1)`：已存戳可能来自时钟略快的对端（host 允许 +5 分钟
+  /// 偏差），本机这次写入在因果上晚于它，必须严格更新，否则下一轮 LWW 会让旧的
+  /// 对端值把用户刚做的改动拉回去。
+  Future<bool> writeLocalStampedIntPref({
+    required String valueKey,
+    required String stampKey,
+    required int value,
+  }) => transaction(() async {
+    if (await getPrefTyped<int>(valueKey, 0) == value) return false;
+    final int stored = await getPrefTyped<int>(stampKey, 0);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    await setPrefs(<String, String>{
+      valueKey: PrefCodec.encode(value),
+      stampKey: PrefCodec.encode(now > stored ? now : stored + 1),
+    });
+    return true;
+  });
+
+  /// 落地对端带戳值（同步 pull / host 收 PUT）：仅当 [stampMs] **严格大于**库里
+  /// [stampKey] 的当前值（缺省 0）时把值与戳一次提交写下，返回是否写入。重读与
+  /// 写入同一事务，调用方拿着过期快照也不会盖掉期间本机写下的更新值。平局保留已存
+  /// 值（与 `resolveDelayLww` 的 a 侧平局规则一致）。
+  Future<bool> applyStampedIntPrefIfNewer({
+    required String valueKey,
+    required String stampKey,
+    required int value,
+    required int stampMs,
+  }) => transaction(() async {
+    final int stored = await getPrefTyped<int>(stampKey, 0);
+    if (stampMs <= stored) return false;
+    await setPrefs(<String, String>{
+      valueKey: PrefCodec.encode(value),
+      stampKey: PrefCodec.encode(stampMs),
+    });
+    return true;
+  });
+
   Future<void> deletePref(String key) async {
     await (delete(preferences)..where((t) => t.key.equals(key))).go();
   }
@@ -397,9 +452,9 @@ mixin _FushiDbPrefsMedia
     final Map<String, String> allPrefs = await getAllPrefs();
     await transaction(() async {
       for (final MapEntry<String, String> entry in allPrefs.entries) {
-        if (!entry.key.startsWith('bookmarks_')) continue;
+        if (!entry.key.startsWith(kLegacyBookmarksPrefKeyPrefix)) continue;
         final int? ttuBookId = int.tryParse(
-          entry.key.substring('bookmarks_'.length),
+          entry.key.substring(kLegacyBookmarksPrefKeyPrefix.length),
         );
         if (ttuBookId == null || entry.value.isEmpty) continue;
         final QueryRow countRow = await customSelect(

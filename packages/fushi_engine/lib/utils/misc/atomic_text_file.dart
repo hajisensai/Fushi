@@ -138,6 +138,9 @@ Future<void> _replaceTarget(File temporary, File target) {
 /// 路径不同但指向同一个文件（junction / 符号链接 / 8.3 短名）的两个调用方算不到
 /// 同一个字节上，互斥不了；同一份数据的读写者都从同一个根路径拼出目标，不会这样。
 ///
+/// 锁文件由 [_openWindowsReplaceLockFile] 打开：它正被别人删掉的那一刻打不开，
+/// 那里等删除过去再开（BUG-5620）。
+///
 /// 系统临时目录不存在或不可写时锁文件打不开，这里抛 [FileSystemException]：
 /// Windows 上的原子写与配套的读都依赖 `%TEMP%` 可用（BUG-4801 备注）。
 Future<T> _withWindowsTargetLock<T>(
@@ -154,9 +157,7 @@ Future<T> _withWindowsTargetLock<T>(
     if (previous != null) await previous;
     await _windowsLockSectionSlots.acquire();
     try {
-      final RandomAccessFile lock = await _windowsReplaceLockFile.open(
-        mode: FileMode.append,
-      );
+      final RandomAccessFile lock = await _openWindowsReplaceLockFile();
       try {
         await lock.lock(mode, offset, offset + 1);
         try {
@@ -218,8 +219,71 @@ class _LockSectionSlots {
   }
 }
 
+/// 打开 [_windowsReplaceLockFile]（不存在就建出来）。
+///
+/// 锁文件是整机共用的一个固定路径，放在系统临时目录里，随时可能被别的进程删掉
+/// （临时目录清理工具；任何对它调 `DeleteFile` 的程序）。有人开着它的时候删不掉
+/// ——`dart:io` 打开文件不带 `FILE_SHARE_DELETE`，删除方拿到「共享冲突」——所以
+/// 锁不会被删成两份。但没人开着它的那一刻删除方得手，在它动手到收手之间来打开
+/// 的人会失败（BUG-5620，本机四个进程循环开关、一个进程循环删，约 6% 的打开
+/// 失败）：
+///
+/// - `ERROR_SHARING_VIOLATION`（32）：删除方为了删它开着一个带 `DELETE` 权限的
+///   句柄，我们的打开不带 `FILE_SHARE_DELETE`，与它不相容；
+/// - `ERROR_ACCESS_DENIED`（5）：删除方已经给文件打上删除标记、句柄还没关。
+///   `DeleteFile` 的文档原话：文件在最后一个句柄关闭时才真正删除，在那之前对它
+///   的 `CreateFile` 以 `ERROR_ACCESS_DENIED` 失败。
+///
+/// 这两种都是「这个名字正在被删」的过渡状态，删除方关句柄就结束，结束之后名字
+/// 空出来、再开就是新建。系统不提供「等一个名字删完」的通知，等它过去的唯一办法
+/// 是隔一会儿再开。这与后面阻塞等字节锁是同一件事——等别人把占着的东西放开
+/// ——不是拿重试盖住一个会坏的操作：目标的临时文件早已写完，这里什么都还没做。
+///
+/// 同样的两个错误码也可能是长久的（`%TEMP%` 不可写、锁文件被设了拒绝访问的
+/// ACL），从错误码上分不出来。所以只等 [kAtomicWriteLockFileOpenWaitLimit]，
+/// 过了还打不开就把最后一次的错误原样抛出去；别的错误（目录不存在等）不等，
+/// 立刻抛。
+Future<RandomAccessFile> _openWindowsReplaceLockFile() async {
+  final Stopwatch waited = Stopwatch()..start();
+  Duration pause = const Duration(milliseconds: 1);
+  while (true) {
+    try {
+      return await _windowsReplaceLockFile.open(mode: FileMode.append);
+    } on FileSystemException catch (error) {
+      if (!_isWindowsFileBeingDeleted(error) ||
+          waited.elapsed >= kAtomicWriteLockFileOpenWaitLimit) {
+        rethrow;
+      }
+    }
+    await Future<void>.delayed(pause);
+    if (pause < _kLockFileOpenMaxPause) pause *= 2;
+  }
+}
+
+/// 打开失败是不是因为文件正在被别人删（见 [_openWindowsReplaceLockFile]）。
+bool _isWindowsFileBeingDeleted(FileSystemException error) {
+  final int? code = error.osError?.errorCode;
+  return code == _kWindowsErrorAccessDenied ||
+      code == _kWindowsErrorSharingViolation;
+}
+
+/// `ERROR_ACCESS_DENIED`。
+const int _kWindowsErrorAccessDenied = 5;
+
+/// `ERROR_SHARING_VIOLATION`。
+const int _kWindowsErrorSharingViolation = 32;
+
+/// 锁文件正在被删时最多等多久。删除方从动手到关句柄是连着的几个系统调用，正常
+/// 是微秒级；留到秒级是给整机满载时被调度走的删除方，和跟着删除方一起开着它的
+/// 杀软 / 索引器。
+const Duration kAtomicWriteLockFileOpenWaitLimit = Duration(seconds: 5);
+
+/// 两次打开之间的间隔从 1 毫秒起翻倍，到这个值为止。
+const Duration _kLockFileOpenMaxPause = Duration(milliseconds: 64);
+
 /// Windows 上读写互斥用的锁文件：系统临时目录里固定的一个，内容永远为空（锁的是
-/// 文件末尾之外的字节区间）。被清理工具删掉也无妨，下次用到时重新建出来。
+/// 文件末尾之外的字节区间）。没人开着它时会被清理工具删掉，下次用到时重新建
+/// 出来；正被删的那一刻怎么打开见 [_openWindowsReplaceLockFile]。
 final File _windowsReplaceLockFile = File(
   p.join(Directory.systemTemp.path, kAtomicWriteReplaceLockFileName),
 );

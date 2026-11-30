@@ -58,9 +58,6 @@ Future<void> pumpView(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -229,7 +226,6 @@ void main() {
         int committed = 0;
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async => committed++,
           backend: b,
           pollInterval: const Duration(milliseconds: 50),
@@ -316,7 +312,6 @@ void main() {
         final FakeReportActions actions = FakeReportActions(desktop: apple);
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           nowMs: () => 1,
@@ -356,7 +351,6 @@ void main() {
       // 原因读不出来（坏数据）也不空着：说笼统的「出错停止了」，没有报告可给。
       final SrsGen4MigrationController unknown = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: FakeGen4Backend(),
         nowMs: () => 1,
@@ -383,7 +377,6 @@ void main() {
       final FakeReportActions actions = FakeReportActions(desktop: apple);
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         nowMs: () => 1,
@@ -472,7 +465,6 @@ void main() {
       final FakeReportActions actions = FakeReportActions(desktop: apple);
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: dir.path,
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         nowMs: () => 1,
@@ -531,17 +523,10 @@ void main() {
               false,
               true,
             ),
-            // 补完之后仍不过 / 缺缓存配置：原文给出来，可以重新升级（补完每次重做能补的）。
+            // 补完之后仍不过：原文给出来，可以重新升级（补完每次重做能补的）。
             (
               'precondition',
               'p1: legacy rows are not migrated into the op log yet',
-              t.srs_gen4_blocked_unfinished,
-              true,
-              true,
-            ),
-            (
-              'missingCacheConfig',
-              'no cache configuration was given for profile(s) p9',
               t.srs_gen4_blocked_unfinished,
               true,
               true,
@@ -565,7 +550,6 @@ void main() {
         final FakeGen4Backend b = FakeGen4Backend();
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           nowMs: () => 1,
@@ -620,7 +604,6 @@ void main() {
       bool open = true;
       final SrsGen4MigrationController c = SrsGen4MigrationController(
         directory: 'dir',
-        profileUids: () async => <String>['p1'],
         onCommitted: () async {},
         backend: b,
         databaseOpen: () => open,
@@ -657,7 +640,6 @@ void main() {
         bool open = false;
         final SrsGen4MigrationController c = SrsGen4MigrationController(
           directory: 'dir',
-          profileUids: () async => <String>['p1'],
           onCommitted: () async {},
           backend: b,
           databaseOpen: () => open,

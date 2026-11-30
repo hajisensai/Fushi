@@ -816,14 +816,31 @@ const String _kPreOverwriteSnapshotSuffix = '.pre-overwrite.bak';
 const String databasePreOverwriteSnapshotFileName =
     '$fushiDatabaseFileName$_kPreOverwriteSnapshotSuffix';
 
-/// 层 (b) 的所有权表：**快照文件名 → 持有它的恢复流程标记文件名**。真相源是
-/// `backup_service`（`_preserveSidecar` / `_mergeSidecar` 与 `recoverPendingRestore`
-/// / `recoverMergeRestore` 的成对删除）。
+/// 覆盖导入动手前的整库快照 `<主库名>.pre-restore.bak`（`backup_service`；成功后改名成
+/// [databasePreOverwriteSnapshotFileName]，半途失败时留着给启动恢复用）。
+const String databasePreRestoreSnapshotFileName =
+    '$fushiDatabaseFileName.pre-restore.bak';
+
+/// 合并导入动手前的整库快照 `<主库名>.pre-merge.bak`。
+const String databasePreMergeSnapshotFileName =
+    '$fushiDatabaseFileName.pre-merge.bak';
+
+/// 覆盖导入的待恢复标记 `<主库名>.sync-preserve.json`（先于破坏性覆盖写下，启动恢复
+/// 读它重放本机的同步配置；持有 [databasePreRestoreSnapshotFileName]）。
+const String databaseRestorePendingMarkerFileName =
+    '$fushiDatabaseFileName.sync-preserve.json';
+
+/// 合并导入的待清理标记 `<主库名>.merge-preserve.json`（持有
+/// [databasePreMergeSnapshotFileName]）。
+const String databaseMergePendingMarkerFileName =
+    '$fushiDatabaseFileName.merge-preserve.json';
+
+/// 层 (b) 的所有权表：**快照文件名 → 持有它的恢复流程标记文件名**。产出方是
+/// `backup_service`（`recoverPendingRestore` / `recoverMergeRestore` 成对删除），两边
+/// 用的是上面同一组名字常量。
 const Map<String, String> _kSnapshotOwnerSidecar = <String, String>{
-  '$fushiDatabaseFileName.pre-restore.bak':
-      '$fushiDatabaseFileName.sync-preserve.json',
-  '$fushiDatabaseFileName.pre-merge.bak':
-      '$fushiDatabaseFileName.merge-preserve.json',
+  databasePreRestoreSnapshotFileName: databaseRestorePendingMarkerFileName,
+  databasePreMergeSnapshotFileName: databaseMergePendingMarkerFileName,
 };
 
 /// 层 (a)：[name] 命中快照白名单时返回它所属的主库名（[fushiDatabaseFileName] 或

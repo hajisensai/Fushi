@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:fushi_cli/fushi_cli.dart' show OpTaskStatus, OpTaskWatcher;
 import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
@@ -18,6 +20,9 @@ class _StubLlm implements AgentLlm {
   final Queue<AiChatTurn> _turns;
   int requests = 0;
 
+  /// 第 n 次请求（1 起）等这里对应的闸放开才答（模拟一轮正在跑）。
+  final Map<int, Completer<void>> gates = <int, Completer<void>>{};
+
   @override
   bool get supportsTools => true;
 
@@ -30,6 +35,7 @@ class _StubLlm implements AgentLlm {
     List<AiChatToolSpec> tools,
   ) async {
     requests++;
+    await gates[requests]?.future;
     if (_turns.isEmpty) throw const AiChatFailure('empty_response');
     return _turns.removeFirst();
   }
@@ -150,6 +156,7 @@ Future<void> _until(bool Function() ready) async {
   _StubLlm llm, {
   String? blocked,
   List<String>? persisted,
+  OpTaskWatcher? tasks,
 }) {
   final _Toolbox toolbox = _Toolbox();
   final List<int> released = <int>[];
@@ -162,6 +169,7 @@ Future<void> _until(bool Function() ready) async {
     open: (String locale) async => AgentSessionParts(
       llm: llm,
       toolbox: toolbox,
+      tasks: tasks,
       release: () => released.add(1),
     ),
   );
@@ -292,6 +300,73 @@ void main() {
       expect(parts.released, <int>[1]);
     });
 
+    test('长任务结束：只认本场会话；插通知、自动续一轮并存档（没有客户端动作）；关闭后不再续', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[
+        _reply('started'),
+        _reply('task seen'),
+      ]);
+      final List<String> persisted = <String>[];
+      final OpTaskWatcher tasks = OpTaskWatcher(opOf: (String _) => null);
+      final ({AgentAssistantHost host, _Toolbox toolbox, List<int> released})
+      parts = _host(llm, persisted: persisted, tasks: tasks);
+      final HostAssistantSession session = await parts.host.open(
+        kHostAssistantFeatureAgent,
+        locale: 'zh',
+      );
+      await session.act(<String, Object?>{'type': 'text', 'text': 'download'});
+      await _until(
+        () => session.snapshot()['running'] == false && persisted.isNotEmpty,
+      );
+      final int savedBefore = persisted.length;
+      const OpTaskStatus done = OpTaskStatus(
+        terminal: true,
+        succeeded: true,
+        summary: 'download finished',
+      );
+
+      // 别的会话的任务：不动这场对话，不发模型请求，不存档。
+      tasks.onFinished!('other', 'download.add', 't1', done);
+      await Future<void>.delayed(Duration.zero);
+      expect(llm.requests, 1);
+      expect(persisted.length, savedBefore);
+      expect(
+        _entries(
+          session,
+        ).any((Map<String, Object?> e) => e['kind'] == 'notice'),
+        isFalse,
+      );
+
+      tasks.onFinished!('rmtest', 'download.add', 't1', done);
+      await _until(() => llm.requests == 2 && persisted.length > savedBefore);
+      final Map<String, Object?> notice = _entries(
+        session,
+      ).firstWhere((Map<String, Object?> e) => e['kind'] == 'notice');
+      expect(notice['errorCode'], AgentStopCode.taskFinished);
+      expect(notice['toolName'], 'download.add');
+      expect(notice['text'], 'download finished');
+      expect(
+        _entries(
+          session,
+        ).any((Map<String, Object?> e) => e['text'] == 'task seen'),
+        isTrue,
+      );
+
+      // 续的那一轮模型出错（回合已用完）：仍然存档，不留未处理的异常。
+      final int savedAfterFirst = persisted.length;
+      tasks.onFinished!('rmtest', 'download.add', 't2', done);
+      await _until(
+        () => llm.requests == 3 && persisted.length > savedAfterFirst,
+      );
+
+      await session.close();
+      final int requestsAtClose = llm.requests;
+      final int savedAtClose = persisted.length;
+      tasks.onFinished!('rmtest', 'download.add', 't3', done);
+      await Future<void>.delayed(Duration.zero);
+      expect(llm.requests, requestsAtClose);
+      expect(persisted.length, savedAtClose);
+    });
+
     test('不可逆操作：快照报 pending confirm；客户端同意后才执行', () async {
       final _StubLlm llm = _StubLlm(<AiChatTurn>[
         _call('library.file.delete', <String, Object?>{'path': '/a'}),
@@ -352,6 +427,59 @@ void main() {
         session.act(<String, Object?>{'type': 'cancel'}),
         throwsA(isA<StateError>()),
       );
+    });
+
+    test('排在自动续轮后面的话被 cancel 动作作废：不等续轮收尾就不再占着「上一句在途」，'
+        '下一句照常接下', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[
+        _reply('started'),
+        _reply('task seen'),
+        _reply('answered'),
+      ]);
+      final List<String> persisted = <String>[];
+      final OpTaskWatcher tasks = OpTaskWatcher(opOf: (String _) => null);
+      final ({AgentAssistantHost host, _Toolbox toolbox, List<int> released})
+      parts = _host(llm, persisted: persisted, tasks: tasks);
+      final AgentAssistantHostSession session =
+          await parts.host.open(kHostAssistantFeatureAgent, locale: 'zh')
+              as AgentAssistantHostSession;
+      await session.act(<String, Object?>{'type': 'text', 'text': 'download'});
+      await _until(
+        () => session.snapshot()['running'] == false && persisted.isNotEmpty,
+      );
+      // 长任务结束后的续轮（第 2 次模型请求）卡着。
+      llm.gates[2] = Completer<void>();
+      tasks.onFinished!(
+        'rmtest',
+        'download.add',
+        't1',
+        const OpTaskStatus(terminal: true, succeeded: true, summary: 'ok'),
+      );
+      await _until(() => llm.requests == 2);
+      await session.act(<String, Object?>{'type': 'text', 'text': 'queued'});
+      expect(session.session.sending, isTrue);
+
+      await session.act(<String, Object?>{'type': 'cancel'});
+      expect(
+        (session.session.sending, session.session.running),
+        (false, true),
+        reason: '续轮还没收尾，排队的话已经作废',
+      );
+      // 所以下一句不会被当成「上一句还在途」忽略。
+      await session.act(<String, Object?>{'type': 'text', 'text': 'again'});
+      expect(session.session.sending, isTrue);
+      llm.gates[2]!.complete();
+      await _until(
+        () => llm.requests == 3 && session.snapshot()['running'] == false,
+      );
+      expect(
+        <Object?>[
+          for (final Map<String, Object?> e in _entries(session))
+            if (e['kind'] == 'user') e['text'],
+        ],
+        <String>['download', 'again'],
+      );
+      await session.close();
     });
 
     test('cancel 动作：待答确认按拒绝收尾，loop 停下', () async {
@@ -629,6 +757,126 @@ void main() {
           reason: '$bad',
         );
       }
+      await session.close();
+    });
+  });
+
+  group('提问下场（askId → 快照 asks）', () {
+    List<String> asks(HostAssistantSession s) => <String>[
+      for (final Object? row in s.snapshot()['asks']! as List)
+        '${(row! as Map)['id']}=${(row as Map)['state']}',
+    ];
+    List<String> userTexts(HostAssistantSession s) => <String>[
+      for (final Map<String, Object?> e in _entries(s))
+        if (e['kind'] == 'user') '${e['text']}',
+    ];
+
+    test('带 id 的一句：下场进快照；重发同一个 id 不再问；版本号当场进一', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[_reply('one'), _reply('two')]);
+      llm.gates[1] = Completer<void>();
+      final HostAssistantSession session = await _host(
+        llm,
+      ).host.open(kHostAssistantFeatureAgent, locale: 'zh');
+      expect(session.snapshot()['asks'], isEmpty);
+      final int before = session.revision;
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': 'hi',
+        'askId': 'a1',
+      });
+      // 动作的回包（act 返回时取的快照）已经带着这句话，且比动作之前的任何一版新。
+      expect(session.revision, greaterThan(before));
+      expect(asks(session), <String>['a1=running']);
+      // 重发：不排队、不记 busy、不进对话。
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': 'hi',
+        'askId': 'a1',
+      });
+      expect(asks(session), <String>['a1=running']);
+      llm.gates[1]!.complete();
+      await _until(() => asks(session).single == 'a1=delivered');
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': 'hi',
+        'askId': 'a1',
+      });
+      await _until(() => session.snapshot()['running'] == false);
+      expect(userTexts(session), <String>['hi']);
+      expect(llm.requests, 1);
+      await session.close();
+    });
+
+    test('上一句没跑完时再说一句：带 id 的记成 busy（不静默吞掉）；旧客户端照旧忽略', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[_reply('one')]);
+      llm.gates[1] = Completer<void>();
+      final HostAssistantSession session = await _host(
+        llm,
+      ).host.open(kHostAssistantFeatureAgent, locale: 'zh');
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': '一',
+        'askId': 'a1',
+      });
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': '二',
+        'askId': 'a2',
+      });
+      await session.act(<String, Object?>{'type': 'text', 'text': '三'});
+      expect(asks(session), <String>['a1=running', 'a2=busy']);
+      llm.gates[1]!.complete();
+      await _until(() => asks(session).first == 'a1=delivered');
+      expect(userTexts(session), <String>['一']);
+      await session.close();
+    });
+
+    test('排队时被停止：那句话记成 cancelled，没进对话', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[_reply('task seen')]);
+      llm.gates[1] = Completer<void>();
+      final AgentAssistantHostSession session =
+          await _host(llm).host.open(kHostAssistantFeatureAgent, locale: 'zh')
+              as AgentAssistantHostSession;
+      // 长任务结束后的续轮卡在模型请求上：这时说的话排在它后面。
+      unawaited(
+        session.continueAfterOpTask(
+          opId: 'jobs.start',
+          taskId: 't1',
+          status: const OpTaskStatus(terminal: true, succeeded: true),
+        ),
+      );
+      await _until(() => llm.requests == 1);
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': '排队的话',
+        'askId': 'a1',
+      });
+      expect(asks(session), <String>['a1=queued']);
+      final int before = session.revision;
+      await session.act(<String, Object?>{'type': 'cancel'});
+      expect(asks(session), <String>['a1=cancelled']);
+      await _until(() => session.revision > before);
+      llm.gates[1]!.complete();
+      await _until(() => session.snapshot()['running'] == false);
+      expect(userTexts(session), isEmpty);
+      await session.close();
+    });
+
+    test('askId 形状不对 → ArgumentError（路由 400）', () async {
+      final HostAssistantSession session = await _host(
+        _StubLlm(<AiChatTurn>[]),
+      ).host.open(kHostAssistantFeatureAgent, locale: 'zh');
+      for (final Object? bad in <Object?>[1, '', 'x' * 65]) {
+        await expectLater(
+          session.act(<String, Object?>{
+            'type': 'text',
+            'text': 'hi',
+            'askId': bad,
+          }),
+          throwsArgumentError,
+        );
+      }
+      expect(session.snapshot()['asks'], isEmpty);
       await session.close();
     });
   });

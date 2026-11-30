@@ -42,16 +42,16 @@ class MihonSidecarTempDir {
   static final Set<String> _liveInThisProcess = <String>{};
 
   /// 全部 JVM 临时目录的上级：`<数据目录>/sidecar-tmp`。
-  static Directory rootOf(Directory dataDirectory) =>
-      Directory(p.join(dataDirectory.path, 'sidecar-tmp'));
+  static Directory rootOf(Directory runtimeDirectory) =>
+      Directory(p.join(runtimeDirectory.path, 'sidecar-tmp'));
 
   /// 测试注入点：创建方建好锁文件、还没锁上时调用，用来模拟别的进程的清扫插进来。
   @visibleForTesting
   static Future<void> Function(File lockFile)? debugBeforeLock;
 
   /// 清掉持有者已不在的旧目录，再建一个新目录并锁住。
-  static Future<MihonSidecarTempDir> create(Directory dataDirectory) async {
-    final Directory root = rootOf(dataDirectory);
+  static Future<MihonSidecarTempDir> create(Directory runtimeDirectory) async {
+    final Directory root = rootOf(runtimeDirectory);
     await root.create(recursive: true);
     await sweepStale(root);
     while (true) {

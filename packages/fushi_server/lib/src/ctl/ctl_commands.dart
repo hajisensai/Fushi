@@ -12,6 +12,7 @@
 /// fushi_server ctl libraries [ls] | libraries add <path> [--kind video|book|manga|audiobook] [--id x]
 ///                                 | libraries rm <id> [--purge]
 /// fushi_server ctl scan [--prune | --no-prune]
+/// fushi_server ctl tasks [ls] | tasks get <taskId>
 /// fushi_server ctl jobs [ls] | jobs rm <id>
 /// fushi_server ctl downloads [ls] | downloads add <magnet> --title t [--media-kind movie|tv]
 ///                                 | downloads cancel|retry|rm <id>
@@ -224,7 +225,8 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   pairing link                             出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
   pairing owner <peerId> on|off            标记 / 取消「我的设备」（可跟随本机排行榜账户自动登录）
   libraries [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
-  scan [--prune|--no-prune]                触发一次库扫描（后台进行）
+  scan [--prune|--no-prune]                触发一次库扫描（后台进行，回 taskId）
+  tasks [ls] | get <taskId>                后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态；重启后清空
   jobs [ls] | rm <id>                      通用任务（ASR 等）
   downloads [ls] | cancel|retry|rm <id> | subtitles <id>
   downloads add --title t (<magnet> | --magnet m | --torrent <路径|URL>) [--select <正则>]... [--index n]...
@@ -278,7 +280,8 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   pairing link                             Issue a one-time pairing link (peer: `fushi_cli peer pair <link> --yes`)
   pairing owner <peerId> on|off            Mark / unmark "my device" (may follow the local leaderboard account for auto sign-in)
   libraries [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
-  scan [--prune|--no-prune]                Trigger a library scan (runs in the background)
+  scan [--prune|--no-prune]                Trigger a library scan (runs in the background, returns a taskId)
+  tasks [ls] | get <taskId>                State of background actions (scan / sweep / AI identify / model pull); cleared on restart
   jobs [ls] | rm <id>                      Generic jobs (ASR etc.)
   downloads [ls] | cancel|retry|rm <id> | subtitles <id>
   downloads add --title t (<magnet> | --magnet m | --torrent <path|URL>) [--select <regex>]... [--index n]...
@@ -878,6 +881,15 @@ _CtlRequest? _parseAction(
           if (command.wasParsed('prune')) 'prune': command['prune'] as bool,
         },
       );
+
+    case 'tasks':
+      switch (sub) {
+        case '' || 'ls':
+          return _list('GET', '$_api/tasks', 'tasks');
+        case 'get' when arg(0) != null:
+          return _CtlRequest('GET', '$_api/tasks/${adminPathSegment(arg(0)!)}');
+      }
+      return usage('tasks [ls] | tasks get <taskId>');
 
     case 'jobs':
       switch (sub) {

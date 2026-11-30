@@ -8,6 +8,7 @@ import 'package:fushi/src/migration/migration_exporter.dart';
 import 'package:fushi/src/migration/migration_importer.dart';
 import 'package:fushi/src/migration/migration_readonly.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show backupImportRestart;
@@ -30,7 +31,6 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
-        fushiDatabaseFileName,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
@@ -215,22 +215,20 @@ class _MigrationImportPageState extends State<MigrationImportPage>
       appModel.beginBackupImport();
       await WidgetsBinding.instance.endOfFrame;
       await appModel.closeDatabase();
-      final String booksRoot = p.join(
+      final String booksRoot = EngineStorageArea.epubBooks.pathUnder(
         appModel.appDirectory.path,
-        'fushi_books',
       );
-      final String audiobooksRoot = p.join(
+      final String audiobooksRoot = EngineStorageArea.audiobooks.pathUnder(
         appModel.appDirectory.path,
-        'audiobooks',
       );
-      final String fontsRoot = p.join(
+      final String fontsRoot = AppStorageArea.customFonts.pathUnder(
         appModel.appDirectory.path,
-        'custom_fonts',
       );
-      final String videosRoot = p.join(appModel.appDirectory.path, 'videos');
-      final String gameCoversRoot = p.join(
+      final String videosRoot = AppStorageArea.restoredVideos.pathUnder(
         appModel.appDirectory.path,
-        'game_covers',
+      );
+      final String gameCoversRoot = AppStorageArea.gameCovers.pathUnder(
+        appModel.appDirectory.path,
       );
       for (final MigrationImportBatch batch in scan.ready) {
         // **不能裸调 setState**：beginBackupImport() 上的是全屏遮罩，本页已被
@@ -273,9 +271,8 @@ class _MigrationImportPageState extends State<MigrationImportPage>
       // 合并导入落到的是活库 fushi.db。改名前的 legacy hibiki.db 已不再被改名：
       // 门槛以下的库（含目录里只有 hibiki.db 的情形）在 mergeRestoreBackup 开库前
       // 就以 UnsupportedLegacySchemaException 拒绝，走不到这里。
-      final String dbPath = p.join(
+      final String dbPath = AppStorageArea.mainDatabase.pathUnder(
         appModel.databaseDirectory.path,
-        fushiDatabaseFileName,
       );
       final List<String> countProblems = MigrationImporter.verifyImportedCounts(
         dbPath: dbPath,

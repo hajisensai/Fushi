@@ -14,7 +14,25 @@ part of '../local_library_host_service.dart';
 ///     真正的页在 `<extractDir>/chapters/<digest>/{manga.json, images/…}`，每章一份。
 ///     `mangaManifest` 对它返回**已完整下载**的章表（`chapters`，pages 为空），页表按章
 ///     走 [mangaChapterManifest] / [mangaChapterPageFile]。
-mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
+@hostAssembly
+final class LocalMangaLibraryHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements MangaLibraryHost, ProgressOnlyMangaChapterHost {
+  LocalMangaLibraryHost({
+    required LibraryHostContext context,
+    required HostSlot<OnlineMangaHostReader> onlineMangaReader,
+    required LocalProgressOnlyHost progressOnly,
+  }) : _onlineMangaReaderSlot = onlineMangaReader,
+       _progressOnly = progressOnly,
+       super(context);
+
+  /// 作品不在库时的章状态记录（progress-only，与书 / 有声书 / 视频模块共用一个：同一个上限与收养）。
+  final LocalProgressOnlyHost _progressOnly;
+
+  /// 在线漫画按需取页（app 装配；槽位没接 = 只供 host 已下载的章，无头服务端即此）。
+  final HostSlot<OnlineMangaHostReader> _onlineMangaReaderSlot;
+  OnlineMangaHostReader? get _onlineMangaReader =>
+      _onlineMangaReaderSlot.valueOrNull;
   @override
   Future<RemoteMangaManifest> mangaManifest(String bookKey) async {
     _assertSafeName(bookKey);
@@ -592,7 +610,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     String bookKey,
   ) async {
     if (bookKey.isEmpty) return null;
-    await _ensureProgressOnlyAdopted();
+    await _progressOnly._ensureAdopted();
     final EpubBookRow? row = await _mangaRowOrNull(bookKey);
     if (row != null) return readMangaChapterStates(_db, row.uid);
     final Map<String, RemoteMangaChapterState> record =
@@ -625,7 +643,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     String title = '',
   }) async {
     if (bookKey.isEmpty) return const MangaChapterProgressMerge.missing();
-    await _ensureProgressOnlyAdopted();
+    await _progressOnly._ensureAdopted();
     late MangaChapterProgressMerge outcome;
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
@@ -648,7 +666,9 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
             outcome = const MangaChapterProgressMerge.missing();
             return;
           }
-          switch (await _progressOnlyCreation(requested: createProgressOnly)) {
+          switch (await _progressOnly._creation(
+            requested: createProgressOnly,
+          )) {
             case _ProgressOnlyCreation.allowed:
               break;
             case _ProgressOnlyCreation.notRequested:

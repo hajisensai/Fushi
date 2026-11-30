@@ -20,8 +20,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -30,18 +30,23 @@ const String _videoUid = 'vid-live-race';
 
 /// 可以把 live 位置写入挂住的 host：[gate] 非 null 时每次 PUT 先等它，并计数
 /// 到达 host 的 PUT 与 GET。
-class _GatedHost extends LocalLibraryHostService {
-  _GatedHost({
-    required super.db,
-    required super.dictionaryResourceRoot,
-    required super.packages,
-    required super.refreshDictionaryCache,
-    required super.runExclusive,
-  });
+class _GatedHost extends DelegatingLibraryHostService {
+  _GatedHost(LocalLibraryHostService super.inner) : _local = inner;
+
+  final LocalLibraryHostService _local;
 
   Completer<void>? gate;
   int puts = 0;
   int gets = 0;
+
+  /// 交给 server 的模块表：库服务与 live 位置写入模块换成带计数 / 闸门的这两层，其余模块原样。
+  late final LibraryHostModules modules = replaceLibraryModules(
+    _local.modules,
+    library: this,
+    livePositionWrite: HostProvided<LivePositionWriteHost>(
+      _GatedLiveWrites(this, _local.livePositions),
+    ),
+  );
 
   @override
   Future<({int positionMs, int updatedAtMs})> getVideoPosition(
@@ -51,6 +56,12 @@ class _GatedHost extends LocalLibraryHostService {
     gets++;
     return super.getVideoPosition(id, episodeIndex: episodeIndex);
   }
+}
+
+class _GatedLiveWrites extends DelegatingLivePositionWriteHost {
+  _GatedLiveWrites(this._owner, super.inner);
+
+  final _GatedHost _owner;
 
   @override
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
@@ -61,8 +72,8 @@ class _GatedHost extends LocalLibraryHostService {
     List<int>? expectedPositionsMs,
     bool createProgressOnly = false,
   }) async {
-    puts++;
-    final Completer<void>? g = gate;
+    _owner.puts++;
+    final Completer<void>? g = _owner.gate;
     if (g != null) await g.future;
     return super.putVideoPositionChecked(
       id,
@@ -102,11 +113,12 @@ void main() {
     work = await Directory.systemTemp.createTemp('live_race_');
     hostDb = _memDb();
     host = _GatedHost(
-      db: hostDb,
-      dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
-      refreshDictionaryCache: () async {},
-      runExclusive: (Future<void> Function() body) => body(),
+      partialLibraryHost(
+        database: () => hostDb,
+        dictionaryResourceRoot: Directory(work.path),
+        refreshDictionaryCache: () async {},
+        runExclusive: (Future<void> Function() body) => body(),
+      ),
     );
     final File videoFile = File(p.join(work.path, 'race.mp4'))
       ..writeAsBytesSync(<int>[0, 1, 2, 3]);
@@ -117,12 +129,12 @@ void main() {
         videoPath: videoFile.path,
       ),
     );
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
       allowLan: false,
-      libraryService: host,
+      libraryModules: host.modules,
     );
     await server.start();
     clientDb = _memDb();

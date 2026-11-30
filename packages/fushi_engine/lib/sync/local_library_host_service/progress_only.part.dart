@@ -1,6 +1,6 @@
 part of '../local_library_host_service.dart';
 
-/// [_LocalLibraryHostProgressOnly._progressOnlyCreation] 的结论：host 库里没有这个条目、
+/// [LocalProgressOnlyHost._creation] 的结论：host 库里没有这个条目、
 /// 也没有它的记录时，能不能新建一条 progress-only 记录。
 enum _ProgressOnlyCreation {
   /// client 要求建、上限未到。
@@ -16,36 +16,42 @@ enum _ProgressOnlyCreation {
 /// progress-only 记录（[ProgressOnlyHost]，设计稿
 /// `docs/specs/2026-11-28-progress-only-books-design.md`）：书 / 有声书 / 视频写入路径共用的
 /// 「建不建、写记录」判定，启动后一次的收养兜底，以及管理页的列出 / 删除。
-mixin _LocalLibraryHostProgressOnly on _LocalLibraryHostBase {
+///
+/// 书 / 有声书 / 视频三个模块（[LocalBookLibraryHost] / [LocalAudiobookLibraryHost] /
+/// [LocalVideoLibraryHost]）持有同一个实例，写入路径调它的库内私有方法（[_ensureAdopted] /
+/// [_creation] / [_putPosition]）；对端看到的是模块表里的 `progressOnly` 一个能力。
+@hostAssembly
+final class LocalProgressOnlyHost extends _LibraryHostModule
+    implements ProgressOnlyHost {
+  LocalProgressOnlyHost({required LibraryHostContext context}) : super(context);
+
   /// 本进程第一次碰进度之前做一次的全量收养（[FushiDatabase.adoptAllProgressOnlyRecords]）：
   /// 兜住旧版本写下的库、以及守卫看不见的入库路径。失败不吞：本次调用照抛，下次重试。
-  Future<void>? _progressOnlyAdoption;
+  Future<void>? _adoption;
 
   @override
   int get progressOnlyRecordLimit => kProgressOnlyRecordLimit;
 
-  @override
-  Future<void> _ensureProgressOnlyAdopted() =>
-      _progressOnlyAdoption ??= _db.adoptAllProgressOnlyRecords().then<void>(
+  /// 本进程第一次碰进度之前做一次全量收养。
+  Future<void> _ensureAdopted() =>
+      _adoption ??= _db.adoptAllProgressOnlyRecords().then<void>(
         (_) {},
         onError: (Object e, StackTrace st) {
-          _progressOnlyAdoption = null;
+          _adoption = null;
           Error.throwWithStackTrace(e, st);
         },
       );
 
-  @override
-  Future<_ProgressOnlyCreation> _progressOnlyCreation({
-    required bool requested,
-  }) async {
+  /// 没有条目也没有记录时能否新建记录。
+  Future<_ProgressOnlyCreation> _creation({required bool requested}) async {
     if (!requested) return _ProgressOnlyCreation.notRequested;
     return await _db.countProgressOnlyRecords() >= progressOnlyRecordLimit
         ? _ProgressOnlyCreation.limitReached
         : _ProgressOnlyCreation.allowed;
   }
 
-  @override
-  Future<LivePositionWriteOutcome> _putProgressOnlyPosition(
+  /// 有声书 / 视频不在库时写 progress-only 记录（须在调用方的事务与窄锁内）。
+  Future<LivePositionWriteOutcome> _putPosition(
     ProgressOnlyPositionKind kind,
     String key, {
     required int positionMs,
@@ -58,7 +64,7 @@ mixin _LocalLibraryHostProgressOnly on _LocalLibraryHostBase {
       key,
     );
     if (record == null) {
-      final _ProgressOnlyCreation creation = await _progressOnlyCreation(
+      final _ProgressOnlyCreation creation = await _creation(
         requested: createProgressOnly,
       );
       if (creation != _ProgressOnlyCreation.allowed) {
@@ -103,7 +109,7 @@ mixin _LocalLibraryHostProgressOnly on _LocalLibraryHostBase {
   @override
   Future<Map<String, ({int positionMs, int updatedAtMs})>>
   getProgressOnlyPositions(ProgressOnlyPositionKind kind) async {
-    await _ensureProgressOnlyAdopted();
+    await _ensureAdopted();
     return <String, ({int positionMs, int updatedAtMs})>{
       for (final ProgressOnlyPositionRow r
           in await _db.getProgressOnlyPositions(kind))
@@ -116,7 +122,7 @@ mixin _LocalLibraryHostProgressOnly on _LocalLibraryHostBase {
     ProgressOnlyPositionKind kind,
     String key,
   ) async {
-    await _ensureProgressOnlyAdopted();
+    await _ensureAdopted();
     final ProgressOnlyPositionRow? r = await _db.getProgressOnlyPosition(
       kind,
       key,
@@ -128,7 +134,7 @@ mixin _LocalLibraryHostProgressOnly on _LocalLibraryHostBase {
 
   @override
   Future<List<ProgressOnlyRecordInfo>> listProgressOnlyRecords() async {
-    await _ensureProgressOnlyAdopted();
+    await _ensureAdopted();
     final List<ProgressOnlyRecordInfo> out = <ProgressOnlyRecordInfo>[
       for (final ProgressOnlyBookRow r in await _db.getAllProgressOnlyBooks())
         ProgressOnlyRecordInfo(

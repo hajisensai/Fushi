@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -19,6 +20,7 @@ import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../../fushi_engine/test/support/host_test_assembly.dart';
 
 /// 服务端有声书根（kind=audiobook）：含音频的目录 / 散放音频文件各算一本，交给引擎
 /// 同一套有声书判据入库；音频引用导入（不拷进数据目录）；源目录消失后对账回收。
@@ -51,6 +53,7 @@ void main() {
     paths = ServerPaths(p.join(tmp.path, 'data'));
     await paths.ensureLayout();
     // 与生产同一个装配入口：有声书持久根 / 书目录根都落在 data 目录下。
+    resetEngineBindings();
     installServerHostBindings(
       config: ServerConfig.defaults(dataDir: paths.dataDir),
       paths: paths,
@@ -565,11 +568,10 @@ void main() {
   // ── 互联清单的内容版本（contentRevision）────────────────────────────────
 
   test('清单的 contentRevision：没变的重扫不变；补分段、换字幕各变一次', () async {
-    final LocalLibraryHostService host = LocalLibraryHostService(
-      db: db,
+    final LocalLibraryHostService host = partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
         ..createSync(),
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
@@ -578,7 +580,7 @@ void main() {
       expect(list, hasLength(1));
       final String? rev = list.single.contentRevision;
       expect(
-        await host.audiobookContentRevision(list.single.identity),
+        await host.audiobooks.audiobookContentRevision(list.single.identity),
         rev,
         reason: '包端点给导出缓存定版本用的值必须与清单同源',
       );

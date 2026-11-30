@@ -15,6 +15,7 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 反馈 uaBRMzK_WM「缺少高画质选项，内网甚至可以看 BD 满码率」端到端：真
 /// [FushiSyncServer] 起在 127.0.0.1，client 走真 [InterconnectSyncBackend]。
@@ -114,7 +115,7 @@ void main() {
     } else {
       setTranscodeAvailableForTesting(false);
     }
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_aql_srv').path,
       port: 0,
       token: token,

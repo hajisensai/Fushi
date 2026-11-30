@@ -7,16 +7,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:test/test.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 的 progress-only 记录（设计稿
 /// `docs/specs/2026-11-28-progress-only-books-design.md`）：host 库里没有的书 / 有声书 /
 /// 视频，client 显式要求时替它记进度；真条目入库时同事务收养；与删除无关；有上限。
-LocalLibraryHostService _svc(FushiDatabase db) => LocalLibraryHostService(
-  db: db,
+LocalLibraryHostService _svc(FushiDatabase db) => partialLibraryHost(
+  database: () => db,
   dictionaryResourceRoot: Directory.systemTemp,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
 );
@@ -70,10 +69,8 @@ void main() {
 
   group('书', () {
     test('host 没这本书：不带 createProgressOnly 照旧 missing、不建记录', () async {
-      final LiveBookProgressWriteOutcome o = await svc.putBookProgressChecked(
-        'vol 1',
-        _p(4, now),
-      );
+      final LiveBookProgressWriteOutcome o = await svc.livePositions
+          .putBookProgressChecked('vol 1', _p(4, now));
       expect(o.result, LiveWriteResult.missing);
       expect(o.progressOnlyLimitReached, isFalse);
       expect(await db.getProgressOnlyBook('vol 1'), isNull);
@@ -81,7 +78,7 @@ void main() {
     });
 
     test('带 createProgressOnly 建记录；之后不带标志的 client 也能更新、GET 读得到', () async {
-      final LiveBookProgressWriteOutcome created = await svc
+      final LiveBookProgressWriteOutcome created = await svc.livePositions
           .putBookProgressChecked(
             'vol 1',
             _p(4, now - 1000),
@@ -92,7 +89,7 @@ void main() {
       expect(row.sectionIndex, 4);
       final int createdAt = row.createdAt;
 
-      final LiveBookProgressWriteOutcome updated = await svc
+      final LiveBookProgressWriteOutcome updated = await svc.livePositions
           .putBookProgressChecked('vol 1', _p(9, now));
       expect(updated.result, LiveWriteResult.applied);
       final ProgressOnlyBookRow after = (await db.getProgressOnlyBook(
@@ -102,7 +99,7 @@ void main() {
       expect(after.createdAt, createdAt, reason: '首次写入时刻不随更新改');
 
       expect((await svc.getBookProgress('vol 1')).sectionIndex, 9);
-      final Map<String, RemoteBookProgress> all = await svc
+      final Map<String, RemoteBookProgress> all = await svc.books
           .getAllBookProgress();
       expect(all['vol 1']!.sectionIndex, 9);
       // 记录从不进 reader_positions。
@@ -110,25 +107,26 @@ void main() {
     });
 
     test('记录也走前置条件：host 值不在期望里 → 409、不写', () async {
-      await svc.putBookProgressChecked(
+      await svc.livePositions.putBookProgressChecked(
         'vol 1',
         _p(4, now - 1000),
         createProgressOnly: true,
       );
-      final LiveBookProgressWriteOutcome o = await svc.putBookProgressChecked(
-        'vol 1',
-        _p(7, now),
-        expected: <BookProgressBaseline>[
-          const BookProgressBaseline(sectionIndex: 1, normCharOffset: 10),
-        ],
-      );
+      final LiveBookProgressWriteOutcome o = await svc.livePositions
+          .putBookProgressChecked(
+            'vol 1',
+            _p(7, now),
+            expected: <BookProgressBaseline>[
+              const BookProgressBaseline(sectionIndex: 1, normCharOffset: 10),
+            ],
+          );
       expect(o.result, LiveWriteResult.preconditionFailed);
       expect((await db.getProgressOnlyBook('vol 1'))!.sectionIndex, 4);
     });
 
     test('未来时间戳截短到 host 当前时刻 + 余量', () async {
       final int future = now + const Duration(days: 365).inMilliseconds;
-      await svc.putBookProgressChecked(
+      await svc.livePositions.putBookProgressChecked(
         'vol 1',
         _p(4, future),
         createProgressOnly: true,
@@ -141,7 +139,7 @@ void main() {
 
     test('记录数到上限：新建回 missing + progressOnlyLimitReached；已有记录照常更新', () async {
       await _fillBookRecords(db, kProgressOnlyRecordLimit - 1);
-      final LiveBookProgressWriteOutcome last = await svc
+      final LiveBookProgressWriteOutcome last = await svc.livePositions
           .putBookProgressChecked(
             'last',
             _p(1, now - 10),
@@ -150,7 +148,7 @@ void main() {
       expect(last.result, LiveWriteResult.applied);
       expect(await db.countProgressOnlyRecords(), kProgressOnlyRecordLimit);
 
-      final LiveBookProgressWriteOutcome refused = await svc
+      final LiveBookProgressWriteOutcome refused = await svc.livePositions
           .putBookProgressChecked(
             'one more',
             _p(1, now),
@@ -167,13 +165,13 @@ void main() {
       );
       expect(await db.getProgressOnlyBook('one more'), isNull);
 
-      final LiveBookProgressWriteOutcome update = await svc
+      final LiveBookProgressWriteOutcome update = await svc.livePositions
           .putBookProgressChecked('last', _p(2, now));
       expect(update.result, LiveWriteResult.applied);
     });
 
     test('host 之后导入同键的书：入库同事务收养进 reader_positions，记录消失', () async {
-      await svc.putBookProgressChecked(
+      await svc.livePositions.putBookProgressChecked(
         'vol 1',
         _p(6, now),
         createProgressOnly: true,
@@ -230,13 +228,13 @@ void main() {
         "chapter_count, chapters_json, imported_at) VALUES ('vol 1', 'u-1', "
         "'vol 1', '/tmp/a.epub', '/tmp/a', 1, '[]', 1)",
       );
-      await svc.putBookProgressChecked('other', _p(1, now));
+      await svc.livePositions.putBookProgressChecked('other', _p(1, now));
       expect(await db.getProgressOnlyBook('vol 1'), isNull);
       expect((await db.getReaderPosition('u-1'))!.sectionIndex, 5);
     });
 
     test('client 删书（host 收到不存在书的删除）不碰记录', () async {
-      await svc.putBookProgressChecked(
+      await svc.livePositions.putBookProgressChecked(
         'vol 1',
         _p(3, now),
         createProgressOnly: true,
@@ -249,19 +247,26 @@ void main() {
   group('有声书', () {
     test('没有这本有声书：带标志建记录，GET 读记录；入库（ensureAudiobookRow）收养进断点偏好', () async {
       expect(
-        (await svc.putAudiobookPositionChecked('ab', 1000, now - 5)).result,
+        (await svc.livePositions.putAudiobookPositionChecked(
+          'ab',
+          1000,
+          now - 5,
+        )).result,
         LiveWriteResult.missing,
       );
-      final LivePositionWriteOutcome o = await svc.putAudiobookPositionChecked(
-        'ab',
-        42000,
-        now,
-        createProgressOnly: true,
-      );
+      final LivePositionWriteOutcome o = await svc.livePositions
+          .putAudiobookPositionChecked(
+            'ab',
+            42000,
+            now,
+            createProgressOnly: true,
+          );
       expect(o.result, LiveWriteResult.applied);
       expect((await svc.getAudiobookPosition('ab')).positionMs, 42000);
       expect(
-        await svc.getProgressOnlyPositions(ProgressOnlyPositionKind.audiobook),
+        await svc.progressOnly.getProgressOnlyPositions(
+          ProgressOnlyPositionKind.audiobook,
+        ),
         <String, ({int positionMs, int updatedAtMs})>{
           'ab': (positionMs: 42000, updatedAtMs: o.updatedAtMs),
         },
@@ -290,15 +295,16 @@ void main() {
 
   group('视频', () {
     test('没有这条视频：带标志建记录；入库（upsertVideoBook）收养进断点偏好并镜像行', () async {
-      final LivePositionWriteOutcome o = await svc.putVideoPositionChecked(
-        'video/ep01',
-        90000,
-        now,
-        createProgressOnly: true,
-      );
+      final LivePositionWriteOutcome o = await svc.livePositions
+          .putVideoPositionChecked(
+            'video/ep01',
+            90000,
+            now,
+            createProgressOnly: true,
+          );
       expect(o.result, LiveWriteResult.applied);
       expect(
-        await svc.getProgressOnlyPosition(
+        await svc.progressOnly.getProgressOnlyPosition(
           ProgressOnlyPositionKind.video,
           'video/ep01',
         ),
@@ -327,24 +333,24 @@ void main() {
 
   group('管理页', () {
     test('列出三种记录（新改的在前）、按种类删一条', () async {
-      await svc.putBookProgressChecked(
+      await svc.livePositions.putBookProgressChecked(
         'vol 1',
         _p(1, now - 3000),
         createProgressOnly: true,
       );
-      await svc.putAudiobookPositionChecked(
+      await svc.livePositions.putAudiobookPositionChecked(
         'ab',
         1,
         now - 2000,
         createProgressOnly: true,
       );
-      await svc.putVideoPositionChecked(
+      await svc.livePositions.putVideoPositionChecked(
         'video/x',
         2,
         now - 1000,
         createProgressOnly: true,
       );
-      final List<ProgressOnlyRecordInfo> all = await svc
+      final List<ProgressOnlyRecordInfo> all = await svc.progressOnly
           .listProgressOnlyRecords();
       expect(
         all.map((ProgressOnlyRecordInfo r) => r.kind).toList(),
@@ -355,20 +361,20 @@ void main() {
         ],
       );
       expect(
-        await svc.deleteProgressOnlyRecord(
+        await svc.progressOnly.deleteProgressOnlyRecord(
           ProgressOnlyRecordKind.book,
           'vol 1',
         ),
         isTrue,
       );
       expect(
-        await svc.deleteProgressOnlyRecord(
+        await svc.progressOnly.deleteProgressOnlyRecord(
           ProgressOnlyRecordKind.book,
           'vol 1',
         ),
         isFalse,
       );
-      expect(await svc.listProgressOnlyRecords(), hasLength(2));
+      expect(await svc.progressOnly.listProgressOnlyRecords(), hasLength(2));
     });
   });
 
@@ -380,7 +386,7 @@ void main() {
     String auth() => 'Basic ${base64Encode(utf8.encode('hibiki:$token'))}';
 
     setUp(() async {
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('po_srv').path,
         port: 0,
         token: token,

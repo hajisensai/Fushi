@@ -6,10 +6,11 @@
 // 图标），于是同一导航里「发现」页与「全部视频」页两种外观，用户报了这条。改回
 // [SearchBar] 或换掉任一参数，下面的断言会直接红。
 //
-// 期望值的来源（**改了那边就要改这边**）：
-//   fushi/lib/src/pages/implementations/home_video_page.dart      `_buildVideoSearchBar`
-//   fushi/lib/src/pages/implementations/reader_fushi_history_page.dart `_buildSearchBar`
-//   fushi/lib/src/pages/implementations/games_library_page.dart   `_buildToolbar`
+// 期望值的来源：40 / 18 当年逐字抄自书架 / 视频库 / 游戏库三处手写的工具条
+// 搜索框；那几处手写实现（视频库 `_buildVideoSearchBar`、书架 `_buildSearchBar`）
+// 已随隐藏的 Cupertino 版面删除，现在这组数只有一份，就是组件自己的
+// `kFushiSearchFieldHeight` / `kFushiSearchFieldIconSize`（发现页页头、浏览器
+// 地址栏等与搜索框并排的控件都对齐这两个常量）。
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -19,7 +20,7 @@ import 'widget_test_helpers.dart';
 import '../helpers/glass_unwrap.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-/// 三大库页搜索框的形态参数，逐字抄自上面三处调用点。
+/// 库页工具条搜索框的形态参数（见文件头「期望值的来源」）。
 const double _libraryPageFieldHeight = 40;
 const double _libraryPageIconSize = 18;
 

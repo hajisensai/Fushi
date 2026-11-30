@@ -20,6 +20,8 @@ import 'flutter_sdk_executables.dart';
 import 'heavy_budget.dart';
 import 'heavy_history.dart';
 import 'heavy_lease.dart';
+import 'host_native_libs.dart';
+import 'suite_load_stall.dart' show killProcessTree;
 
 /// Options on every ssh connection (also used as `GIT_SSH_COMMAND` for the
 /// snapshot push).
@@ -766,22 +768,76 @@ abstract class DistWorker {
 /// itself), and the checkouts have no hooks.
 const Duration kDistPushStall = Duration(seconds: 120);
 
-/// A prepare step that went silent for its whole stall limit and was
-/// killed: the link died without either end noticing. A failure of this
-/// worker, not "busy for now".
+/// A prepare step that stopped making progress and was killed: silent for
+/// its whole stall limit here (the link died without either end noticing),
+/// past its ceiling, or ended by the worker's own watch
+/// (tool/dist_test/worker_watch.sh, exit [kDistWorkerStalledExit]). A
+/// failure of this worker, not "busy for now": it is dropped, not asked
+/// again.
 class DistWorkerStalled extends DistWorkerError {
-  DistWorkerStalled(super.message);
+  DistWorkerStalled(super.message, {super.waited});
 }
+
+/// worker_watch.sh: a phase of the prepare made no progress (no output, no
+/// CPU time) for its stall limit or ran past its ceiling; the watch killed
+/// its process group and gave the checkout lock up. The reason is the
+/// `stalled: ` line it ends its stderr with (which also survives a Windows
+/// sshd that reports every failure as 1).
+const int kDistWorkerStalledExit = 76;
+
+/// Whether a failed prepare step ([exitCode], [stderr]) was ended by the
+/// worker's watch for making no progress.
+bool distWorkerSaidStalled(int exitCode, String stderr) =>
+    exitCode != 0 &&
+    (exitCode == kDistWorkerStalledExit ||
+        stderr.trim().split('\n').last.trim().startsWith('stalled: '));
+
+/// How long a prepare that reports as it goes (worker_watch.sh: the step's
+/// output as it comes, and a line every 30 s without any) may print nothing
+/// before the link counts as dead. Counted from its first output on: a
+/// worker behind a shim that predates the watch prints the whole log at the
+/// end and is bounded by [kDistPrepareCeiling] only.
+const Duration kDistPrepareStall = Duration(seconds: 150);
+
+/// The most a whole prepare step may take, whatever it prints. The worker's
+/// watch ends a phase long before (its ceilings add up to less than this for
+/// a first build of every crate); this bounds a worker that cannot report.
+const Duration kDistPrepareCeiling = Duration(hours: 3);
+
+/// The most `git checkout` + `git clean` of a pushed snapshot may take on a
+/// trusted worker (seconds on a warm checkout; it prints nothing while it
+/// works, so only a ceiling can bound it).
+const Duration kDistCheckoutCeiling = Duration(minutes: 15);
+
+/// The most one short exchange with a worker may take (`yield`, `drop`,
+/// `kill`, `hello`, the status line): worker_kill.sh at its longest (TERM,
+/// 10 s, KILL) plus the connection, several times over. ssh's own
+/// ServerAlive probes end a connection whose far end is gone; this ends one
+/// whose relay keeps answering them while nothing behind it does.
+const Duration kDistControlCeiling = Duration(minutes: 3);
+
+/// How much longer than the queue wait it asked for an ask for a checkout
+/// (`lock` / `init`) may take: the connection, and worker_kill.sh ending
+/// what a run that is gone left on the checkout (TERM, 10 s, KILL).
+const Duration kDistTakeGrace = Duration(seconds: 90);
+
+/// This machine's own native library preparation (`tool/native_libs.ps1` /
+/// `tool/native_libs.sh` through host_native_libs.dart, kind `local`): how
+/// long it may print nothing, and how long it may take in all -- the limits
+/// worker_prepare.sh gives its native phase, with the silence limit raised
+/// because only output can be watched from here.
+const Duration kDistLocalNativeStall = Duration(minutes: 20);
+const Duration kDistLocalNativeCeiling = Duration(minutes: 90);
+
+/// The line a worker script writes to stderr every 30 s while a batch, an
+/// analyze or a build runs (tool/dist_test/worker_proc.sh `WP_ALIVE`): the
+/// write is how it notices that this end is gone. Not part of the step's
+/// output.
+const String kDistAliveMarker = '::fushi-dist alive::';
 
 /// Kills a prepare step [p] with its children (git push's ssh; a shell's
 /// child on Windows), the local end only.
-Future<void> distKillStepTree(Process p) async {
-  if (Platform.isWindows) {
-    await Process.run('taskkill', <String>['/PID', '${p.pid}', '/T', '/F']);
-  } else {
-    p.kill();
-  }
-}
+Future<void> distKillStepTree(Process p) async => killProcessTree(p.pid);
 
 /// How long [collectDistProcess] waits for a process's stdout / stderr to
 /// close once it exited: a grandchild that outlived it (or the kill) may
@@ -791,44 +847,62 @@ const Duration kDistPipeDrain = Duration(seconds: 10);
 
 /// Collects [p]'s output and exit code. With [stallAfter], [kill] is called
 /// once [p] printed nothing on stdout or stderr for that long (looked at
-/// every quarter of it, at most every 5 s), and the result says `stalled`.
+/// every quarter of it, at most every 5 s), and the result says `stalled`;
+/// with [onceStreaming] the silence only counts from the first output on (a
+/// step that reports as it goes when the far end can, and all at once at its
+/// end when it cannot). With [ceiling], [kill] is called once [p] ran that
+/// long whatever it printed, and the result says `overran`.
 /// After [p] exits its pipes get [kDistPipeDrain] to close; what came by
 /// then is the output.
-Future<({ProcessResult result, bool stalled})> collectDistProcess(
+Future<({ProcessResult result, bool stalled, bool overran})> collectDistProcess(
   Process p, {
   Duration? stallAfter,
+  bool onceStreaming = false,
+  Duration? ceiling,
   required Future<void> Function() kill,
 }) async {
   final Stopwatch quiet = Stopwatch()..start();
   bool stalled = false;
+  bool overran = false;
+  bool streaming = !onceStreaming;
+  void end() => unawaited(
+    kill().catchError((Object _) {
+      // Already gone, or taskkill missing: the exit / drain below copes.
+    }),
+  );
   Timer? watchdog;
   if (stallAfter != null) {
     final Duration tick = stallAfter ~/ 4 < const Duration(seconds: 5)
         ? stallAfter ~/ 4
         : const Duration(seconds: 5);
     watchdog = Timer.periodic(tick, (Timer t) {
-      if (quiet.elapsed < stallAfter) return;
+      if (!streaming || quiet.elapsed < stallAfter) return;
       t.cancel();
       stalled = true;
-      unawaited(
-        kill().catchError((Object _) {
-          // Already gone, or taskkill missing: the exit / drain below copes.
-        }),
-      );
+      end();
     });
   }
+  final Timer? limit = ceiling == null
+      ? null
+      : Timer(ceiling, () {
+          if (stalled) return;
+          overran = true;
+          end();
+        });
   final StringBuffer out = StringBuffer();
   final StringBuffer err = StringBuffer();
   Future<void> drain(Stream<List<int>> s, StringBuffer into) => s
       .transform(const Utf8Decoder(allowMalformed: true))
       .forEach((String chunk) {
         quiet.reset();
+        streaming = true;
         into.write(chunk);
       });
   final Future<void> outDone = drain(p.stdout, out);
   final Future<void> errDone = drain(p.stderr, err);
   final int code = await p.exitCode;
   watchdog?.cancel();
+  limit?.cancel();
   try {
     await Future.wait(<Future<void>>[outDone, errDone]).timeout(kDistPipeDrain);
   } on TimeoutException {
@@ -837,6 +911,7 @@ Future<({ProcessResult result, bool stalled})> collectDistProcess(
   return (
     result: ProcessResult(p.pid, code, out.toString(), err.toString()),
     stalled: stalled,
+    overran: overran,
   );
 }
 
@@ -897,12 +972,15 @@ Future<DistBatchRun> _drive(
       .transform(decoder)
       .transform(const LineSplitter())
       .forEach(lines.add);
-  final Future<void> err = process.stderr.transform(decoder).forEach((
-    String chunk,
-  ) {
-    stderrLog.write(chunk);
-    stderrCopy?.write(chunk);
-  });
+  final Future<void> err = process.stderr
+      .transform(decoder)
+      .transform(const LineSplitter())
+      .forEach((String line) {
+        // The worker's probe of this connection, not output of the step.
+        if (line.trim() == kDistAliveMarker) return;
+        stderrLog.writeln(line);
+        stderrCopy?.writeln(line);
+      });
   bool timedOut = false;
   final Timer timer = Timer(timeout, () {
     timedOut = true;
@@ -944,6 +1022,11 @@ class LocalDistWorker extends DistWorker {
   @override
   int get maxCommandChars => kLocalMaxCommandChars;
 
+  /// Called when whoever started this process is gone while the lease is
+  /// held (heavy_lease.dart HeavyLeaseGuard), instead of leaving at once:
+  /// dist_test.dart stops every worker first.
+  void Function()? onCallerGone;
+
   /// The current [prepare]'s abandon token. One per call: a worker the
   /// scheduler let go may be prepared again for the leftovers while the
   /// abandoned call still sits in the heavy queue (it notices only at its
@@ -954,6 +1037,41 @@ class LocalDistWorker extends DistWorker {
 
   @override
   Future<void> abandon() async => _wait?.abandoned = true;
+
+  /// Runs the native library preparation [argv] in [repoRoot], bounded like
+  /// a remote prepare's native phase (worker_prepare.sh): cargo prints as it
+  /// compiles, so silence for [kDistLocalNativeStall], or
+  /// [kDistLocalNativeCeiling] in all, means it hangs.
+  Future<HostNativeStep> _prepareNativeLibs(
+    List<String> argv,
+    IOSink log,
+  ) async {
+    final Process p = await Process.start(
+      argv.first,
+      argv.sublist(1),
+      workingDirectory: repoRoot,
+    );
+    unawaited(p.stdin.close());
+    final ({ProcessResult result, bool stalled, bool overran}) done =
+        await collectDistProcess(
+          p,
+          stallAfter: kDistLocalNativeStall,
+          ceiling: kDistLocalNativeCeiling,
+          kill: () => distKillStepTree(p),
+        );
+    final ProcessResult r = done.result;
+    log
+      ..write(r.stdout)
+      ..write(r.stderr);
+    if (done.stalled || done.overran) {
+      throw DistWorkerStalled(
+        '${argv.join(' ')} '
+        '${done.stalled ? 'printed nothing for ${kDistLocalNativeStall.inMinutes} min' : 'was still running after ${kDistLocalNativeCeiling.inMinutes} min'} '
+        'and was killed',
+      );
+    }
+    return (exitCode: r.exitCode, output: '${r.stdout}${r.stderr}');
+  }
 
   @override
   Future<void> prepare(DistSnapshot snapshot, String runId, IOSink log) async {
@@ -967,20 +1085,21 @@ class LocalDistWorker extends DistWorker {
         'tool/setup_worktree.ps1 first',
       );
     }
-    if (Platform.isWindows) {
-      final ProcessResult r = await Process.run('powershell', <String>[
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        '$repoRoot/tool/native_libs.ps1',
-      ], workingDirectory: repoRoot);
-      log
-        ..write(r.stdout)
-        ..write(r.stderr);
-      if (r.exitCode != 0) {
-        throw DistWorkerError('tool/native_libs.ps1 failed (${r.exitCode})');
-      }
+    // The prebuilt native libraries this checkout's tests load must be what
+    // its source builds (test_flow/host_native_libs.dart: check, prepare when
+    // they do not match, refuse when they cannot be) -- on every host, as a
+    // remote prepare builds them from the snapshot (worker_prepare.sh).
+    {
+      final HostNativeLibsResult native = await ensureHostNativeLibs(
+        repoRoot: repoRoot,
+        check: (List<String> argv) async {
+          final HostNativeStep r = await runHostNativeCaptured(argv);
+          log.write(r.output);
+          return r;
+        },
+        prepare: (List<String> argv) => _prepareNativeLibs(argv, log),
+      );
+      if (!native.ok) throw DistWorkerError(native.message);
     }
     // One flutter test at a time in this checkout, like every other heavy
     // run on this machine; held for the whole dist run. Queued like any
@@ -992,7 +1111,13 @@ class LocalDistWorker extends DistWorker {
       label: _leaseLabel,
       worktreeRoot: repoRoot,
       rival: wait,
+      // Held for the whole dist run, most of it waiting on other machines
+      // with nothing running here: no CPU time says nothing about this
+      // holder. Its batches have their own timeouts.
+      idleLimit: null,
     );
+    final void Function()? gone = onCallerGone;
+    if (gone != null) lease.onLost = (_) => gone();
     if (wait.abandoned) {
       // Admitted on a lane that skips slots (nested lease, CI) after the
       // scheduler had let go of this worker: nothing may run on it.
@@ -1100,7 +1225,7 @@ class LocalDistWorker extends DistWorker {
           process,
           stderrLog: stderrLog,
           timeout: left.isNegative ? Duration.zero : left,
-          kill: () async => _killTree(process),
+          kill: () async => killProcessTree(process.pid),
           connectionFailure: null,
         );
       } finally {
@@ -1337,7 +1462,7 @@ class LocalDistWorker extends DistWorker {
         process,
         stderrLog: stderrLog,
         timeout: timeout,
-        kill: () async => _killTree(process),
+        kill: () async => killProcessTree(process.pid),
         connectionFailure: null,
       );
       stderrLog
@@ -1346,16 +1471,6 @@ class LocalDistWorker extends DistWorker {
       return run;
     } finally {
       _process = null;
-    }
-  }
-
-  void _killTree(Process p) {
-    // By exact PID, never by process name: dart.exe is also the IDE's
-    // analysis server.
-    if (Platform.isWindows) {
-      Process.runSync('taskkill', <String>['/PID', '${p.pid}', '/T', '/F']);
-    } else {
-      p.kill(ProcessSignal.sigkill);
     }
   }
 
@@ -1384,7 +1499,7 @@ class LocalDistWorker extends DistWorker {
   @override
   Future<void> cancel() async {
     final Process? p = _process;
-    if (p != null) _killTree(p);
+    if (p != null) killProcessTree(p.pid);
   }
 
   @override
@@ -1492,10 +1607,33 @@ class SshDistWorker extends DistWorker {
 
   /// `-n`: no stdin to forward, so ssh can finish as soon as the remote
   /// command does.
-  Future<ProcessResult> _ssh(String remoteCommand) => Process.run(
-    distSshExecutable(),
-    <String>['-n', ..._sshBase, remoteCommand],
-  );
+  Future<ProcessResult> _ssh(String remoteCommand) =>
+      _control(<String>['-n', ..._sshBase, remoteCommand]);
+
+  /// One short exchange with the worker outside a prepare step or a batch
+  /// (`yield`, `drop` / `finish`, `kill`, `hello`, the status line), with
+  /// [input] on its stdin. Bounded by [kDistControlCeiling] like every other
+  /// connection: past it the ssh is killed and the answer is a connection
+  /// failure ([kSshConnectionFailure]) that says so -- a run must be able to
+  /// end, and to release its lease here, whatever a worker does.
+  Future<ProcessResult> _control(List<String> args, {String? input}) async {
+    final Process p = await Process.start(distSshExecutable(), args);
+    await _feed(p, input);
+    final ({ProcessResult result, bool stalled, bool overran}) done =
+        await collectDistProcess(
+          p,
+          ceiling: kDistControlCeiling,
+          kill: () => distKillStepTree(p),
+        );
+    if (!done.overran) return done.result;
+    return ProcessResult(
+      p.pid,
+      kSshConnectionFailure,
+      done.result.stdout,
+      '${done.result.stderr}\n$name did not answer within '
+      '${kDistControlCeiling.inSeconds}s; the connection was dropped\n',
+    );
+  }
 
   /// The prepare step's process (ssh / git push) while one runs.
   Process? _stepProcess;
@@ -1503,20 +1641,32 @@ class SshDistWorker extends DistWorker {
   /// [abandon] was called: no further prepare step starts.
   bool _abandoned = false;
 
-  /// Runs one prepare step as a process [abandon] can stop. With [stallAfter]
-  /// the step is killed once it printed nothing (stdout or stderr) for that
-  /// long, and fails with [DistWorkerStalled]: for a step that reports
-  /// progress while it works (`git push --progress`), silence means the link
-  /// died without either end noticing.
+  /// Runs one prepare step ([what], for the error) as a process [abandon]
+  /// can stop. With [stallAfter] the step is killed once it printed nothing
+  /// (stdout or stderr) for that long -- with [onceStreaming], counted from
+  /// its first output on -- and fails with [DistWorkerStalled]: for a step
+  /// that reports progress while it works (`git push --progress`, a prepare
+  /// under worker_watch.sh), silence means the link died without either end
+  /// noticing. With [ceiling] it is killed, and fails the same way, once it
+  /// ran that long. Every step has at least one of the two: no step waits
+  /// for a worker without a bound.
   Future<ProcessResult> _step(
+    String what,
     String executable,
     List<String> args, {
     Map<String, String>? environment,
     String? workingDirectory,
     String? input,
     Duration? stallAfter,
+    bool onceStreaming = false,
+    Duration? ceiling,
   }) async {
+    assert(
+      stallAfter != null || ceiling != null,
+      '$what: a step needs a bound',
+    );
     if (_abandoned) throw DistWorkerError('$name: no longer needed');
+    final Stopwatch watch = Stopwatch()..start();
     final Process p = await Process.start(
       executable,
       args,
@@ -1525,20 +1675,26 @@ class SshDistWorker extends DistWorker {
     );
     _stepProcess = p;
     await _feed(p, input);
-    final ({ProcessResult result, bool stalled}) done =
+    final ({ProcessResult result, bool stalled, bool overran}) done =
         await collectDistProcess(
           p,
           stallAfter: stallAfter,
+          onceStreaming: onceStreaming,
+          ceiling: ceiling,
           kill: () => _killStep(p),
         );
     _stepProcess = null;
     final ProcessResult r = done.result;
     if (_abandoned) throw DistWorkerError('$name: no longer needed');
-    if (done.stalled) {
+    if (done.stalled || done.overran) {
+      final String last = distLastProgressLine('${r.stderr}${r.stdout}');
       throw DistWorkerStalled(
-        '${args.isEmpty ? executable : '$executable ${args.first}'} to $name '
-        'printed nothing for ${stallAfter!.inSeconds}s and was killed '
-        '(${distLastProgressLine('${r.stderr}')})',
+        done.stalled
+            ? '$what on $name printed nothing for ${stallAfter!.inSeconds}s '
+                  'and was killed ($last)'
+            : '$what on $name was still running after '
+                  '${ceiling!.inSeconds}s and was killed ($last)',
+        waited: watch.elapsed,
       );
     }
     return r;
@@ -1552,8 +1708,9 @@ class SshDistWorker extends DistWorker {
     _abandoned = true;
     final Process? p = _stepProcess;
     if (p == null) return;
-    // The local end only (with git push's ssh child): a remote prepare runs
-    // on to warm the caches, and the next run's worker_kill.sh waits for it.
+    // The local end (with git push's ssh child). A remote prepare goes with
+    // it: worker_watch.sh notices at its next write that the session is
+    // gone, kills the prepare's process group and gives the lock up.
     await _killStep(p);
   }
 
@@ -1569,18 +1726,8 @@ class SshDistWorker extends DistWorker {
   }
 
   /// A remote command with [input] on its stdin (a script for `bash -s`).
-  Future<ProcessResult> _sshInput(String remoteCommand, String input) async {
-    final Process p = await Process.start(distSshExecutable(), <String>[
-      ..._sshBase,
-      remoteCommand,
-    ]);
-    const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
-    final Future<String> out = p.stdout.transform(decoder).join();
-    final Future<String> err = p.stderr.transform(decoder).join();
-    await _feed(p, input);
-    final int code = await p.exitCode;
-    return ProcessResult(p.pid, code, await out, await err);
-  }
+  Future<ProcessResult> _sshInput(String remoteCommand, String input) =>
+      _control(<String>[..._sshBase, remoteCommand], input: input);
 
   /// tool/dist_test/worker_slot.sh as this checkout has it. A trusted
   /// machine gets it on stdin: the checkout there may hold any commit.
@@ -1610,6 +1757,9 @@ class SshDistWorker extends DistWorker {
     if (r.exitCode == 0) return;
     final String tail = '${r.stderr}'.trim().split('\n').last;
     final String message = '$step failed on $name (exit ${r.exitCode}): $tail';
+    if (distWorkerSaidStalled(r.exitCode, '${r.stderr}')) {
+      throw DistWorkerStalled(message, waited: watch.elapsed);
+    }
     if (distRemoteExitCode(
           r.exitCode,
           printedNothing: '${r.stdout}'.trim().isEmpty,
@@ -1624,13 +1774,29 @@ class SshDistWorker extends DistWorker {
     throw DistWorkerError(message, waited: watch.elapsed);
   }
 
-  Future<void> _sshChecked(String step, String command, IOSink log) async {
+  Future<void> _sshChecked(
+    String step,
+    String command,
+    IOSink log, {
+    Duration? stallAfter,
+    bool onceStreaming = false,
+    required Duration ceiling,
+  }) async {
     final Stopwatch watch = Stopwatch()..start();
-    final ProcessResult r = await _step(distSshExecutable(), <String>[
-      '-n',
-      ..._sshBase,
-      command,
-    ]);
+    final ProcessResult r;
+    try {
+      r = await _step(
+        step,
+        distSshExecutable(),
+        <String>['-n', ..._sshBase, command],
+        stallAfter: stallAfter,
+        onceStreaming: onceStreaming,
+        ceiling: ceiling,
+      );
+    } on DistWorkerStalled catch (e) {
+      log.writeln('== $step (stalled, ${watch.elapsed.inSeconds}s)\n$e');
+      rethrow;
+    }
     _report(step, r, watch, log);
   }
 
@@ -1674,9 +1840,11 @@ class SshDistWorker extends DistWorker {
   /// Takes the checkout's lock for [runId] through the worker's queue
   /// (worker_slot.sh `take`): one run per checkout, the oldest one asking
   /// first, waiting there up to [queueWaitSeconds]. The lock's mtime is the
-  /// heartbeat (worker_run.sh touches it while a batch runs); one silent for
-  /// [kDistLockStaleMinutes] belongs to a coordinator that died and is taken
-  /// over.
+  /// heartbeat (the worker script at work touches it while it lives and
+  /// makes progress); one silent for [kDistLockStaleMinutes] belongs to a
+  /// coordinator that died and is taken over. The ask itself is bounded
+  /// ([kDistTakeGrace] past its queue wait) and fails with
+  /// [DistWorkerStalled] beyond that.
   Future<void> _take(
     String runId,
     IOSink log, {
@@ -1697,16 +1865,22 @@ class SshDistWorker extends DistWorker {
                 '[ ! -d "\$HOME"/${shellQuote(config.seedRepo!)}/.git/objects ] || '
                 'echo "\$HOME"/${shellQuote(config.seedRepo!)}/.git/objects '
                 '> .git/objects/info/alternates; }';
-      r = await _step(distSshExecutable(), <String>[
-        ..._sshBase,
-        '${_pathPrefix}mkdir -p "\$HOME"/$workdir && cd "\$HOME"/$workdir && '
-            '{ [ -d .git ] || git init -q; }$seed && '
-            // No gc inside receive-pack: it runs after the ref report and
-            // before the push returns, printing nothing (kDistPushStall).
-            // worker_prepare.sh runs `git gc --auto` instead.
-            'git config receive.autogc false && '
-            '${_slotCommand('take', runId, '$waitSeconds')}',
-      ], input: _slotScript());
+      r = await _step(
+        step,
+        distSshExecutable(),
+        ceiling: Duration(seconds: waitSeconds) + kDistTakeGrace,
+        input: _slotScript(),
+        <String>[
+          ..._sshBase,
+          '${_pathPrefix}mkdir -p "\$HOME"/$workdir && cd "\$HOME"/$workdir && '
+              '{ [ -d .git ] || git init -q; }$seed && '
+              // No gc inside receive-pack: it runs after the ref report and
+              // before the push returns, printing nothing (kDistPushStall).
+              // worker_prepare.sh runs `git gc --auto` instead.
+              'git config receive.autogc false && '
+              '${_slotCommand('take', runId, '$waitSeconds')}',
+        ],
+      );
     }
     try {
       _report(step, r, watch, log, reach: true);
@@ -1722,8 +1896,10 @@ class SshDistWorker extends DistWorker {
   Future<ProcessResult> _takeShim(String runId, int waitSeconds) async {
     final String slot = '${config.slotIndex}';
     Future<ProcessResult> lock(List<String> args) => _step(
+      'lock',
       distSshExecutable(),
       <String>['-n', ..._sshBase, shimRequest('lock', args)],
+      ceiling: Duration(seconds: waitSeconds) + kDistTakeGrace,
     );
     if (!_legacyShim) {
       final ProcessResult r = await lock(<String>[slot, runId, '$waitSeconds']);
@@ -1757,6 +1933,9 @@ class SshDistWorker extends DistWorker {
           snapshot.commit,
         ]),
         log,
+        stallAfter: kDistPrepareStall,
+        onceStreaming: true,
+        ceiling: kDistPrepareCeiling,
       );
       return;
     }
@@ -1771,18 +1950,23 @@ class SshDistWorker extends DistWorker {
       '${_prefix}git checkout -q --detach --force ${snapshot.commit} && '
           "git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'",
       log,
+      ceiling: kDistCheckoutCeiling,
     );
-    // Output goes to a file on the worker and is printed afterwards: pub /
-    // cargo / flutter can leave a daemon behind that inherits stdout, and an
-    // inherited ssh channel keeps the connection open forever (seen on the
-    // Mac: prepare finished, ssh never returned).
+    // worker_prepare.sh runs itself under worker_watch.sh, which is all that
+    // holds this connection: it passes the prepare's output on as it comes
+    // (the output itself goes to a file there -- pub / cargo / flutter can
+    // leave a daemon behind that inherits stdout, and an inherited ssh
+    // channel keeps the connection open forever; seen on the Mac: prepare
+    // finished, ssh never returned), ends a phase that makes no progress,
+    // and ends the whole prepare once this connection is gone.
     await _sshChecked(
       'prepare',
       '$_prefix${env.isEmpty ? '' : 'env $env '}'
-          'bash fushi/tool/dist_test/worker_prepare.sh '
-          '> .git/fushi-dist-prepare.log 2>&1 < /dev/null; rc=\$?; '
-          'cat .git/fushi-dist-prepare.log; exit \$rc',
+          'bash fushi/tool/dist_test/worker_prepare.sh',
       log,
+      stallAfter: kDistPrepareStall,
+      onceStreaming: true,
+      ceiling: kDistPrepareCeiling,
     );
   }
 
@@ -1868,6 +2052,7 @@ class SshDistWorker extends DistWorker {
     final ProcessResult push;
     try {
       push = await _step(
+        'git push',
         'git',
         <String>[
           'push',
@@ -2121,21 +2306,12 @@ class SshDistWorker extends DistWorker {
   /// script goes over on stdin, so both kinds report their toolchains alike.
   Future<ProcessResult> _hello() async {
     if (_shim) return _ssh('hello');
-    final Process p = await Process.start(distSshExecutable(), <String>[
-      ..._sshBase,
+    return _sshInput(
       '${_pathPrefix}SSH_ORIGINAL_COMMAND=hello bash -s',
-    ]);
-    p.stdin.write(
       File(
         '$repoRoot/fushi/tool/dist_test/worker_shim.sh',
       ).readAsStringSync().replaceAll('\r\n', '\n'),
     );
-    await p.stdin.close();
-    const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
-    final Future<String> out = p.stdout.transform(decoder).join();
-    final Future<String> err = p.stderr.transform(decoder).join();
-    final int code = await p.exitCode;
-    return ProcessResult(p.pid, code, await out, await err);
   }
 
   Future<void> _killRemote() async {

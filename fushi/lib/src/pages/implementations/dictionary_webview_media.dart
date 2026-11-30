@@ -371,6 +371,8 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
     return;
   }
 
+  // 取引擎放在逐条 try 之外：结算待办时会加载 fushidicts，加载不了不是「写盘失败」。
+  final FushiDicts dicts = FushiDicts.instance;
   for (final dynamic raw in entries) {
     if (raw is! Map) continue;
     final String dict = raw['dictionary']?.toString() ?? '';
@@ -384,7 +386,7 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
     );
     if (file.existsSync()) continue; // 幂等：已缓存。
     try {
-      final Uint8List? bytes = FushiDicts.instance.getMediaFile(dict, path);
+      final Uint8List? bytes = dicts.getMediaFile(dict, path);
       if (bytes == null || bytes.isEmpty) {
         // 最常见的一条：词典里取不到这个资源（分卷 MDD 未挂载、资源名对不上、
         // 词典已删除重导）。以前这里连 debugPrint 都没有。
@@ -440,11 +442,10 @@ _DictionaryMediaResponse? _dictionaryMediaResponse(Uri url) {
     }
     if (!FushiDicts.isInitialized) return _DictionaryMediaResponse.notFound();
 
+    // 取引擎放在 try 之外（同上）：加载失败不并进「这份媒体取不到」。
+    final FushiDicts dicts = FushiDicts.instance;
     try {
-      final Uint8List? data = FushiDicts.instance.getMediaFile(
-        dictName,
-        mediaPath,
-      );
+      final Uint8List? data = dicts.getMediaFile(dictName, mediaPath);
       if (data != null) {
         final String mime = dictionaryMediaMimeType(mediaPath);
         return _DictionaryMediaResponse.ok(

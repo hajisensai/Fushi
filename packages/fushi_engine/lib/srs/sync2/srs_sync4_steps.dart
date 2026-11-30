@@ -11,7 +11,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsSync2Result;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
 List<String> _strings(Object? list) => <String>[
   for (final Object? p in (list as List?) ?? const <Object?>[]) p! as String,
@@ -88,11 +88,10 @@ Future<void> srsSync4TakeOldRoot({
             'modified': f.modifiedAt,
           },
   ];
-  final Map<String, Object?> first = (await host.sync2Command(<String, Object?>{
-    'op': 'oldroot_scan',
-    'location': locationId,
-    'listing': listing,
-  })).map;
+  final Map<String, Object?> first = (await host.sync2Command(
+    SrsKernelOp.oldrootScan,
+    <String, Object?>{'location': locationId, 'listing': listing},
+  )).map;
   if (first['changed'] != true) return;
   final Object? fp = first['fp'];
   final Map<String, int> sizeOf = <String, int>{
@@ -116,8 +115,8 @@ Future<void> srsSync4TakeOldRoot({
     bool settle = false,
   }) async {
     final Map<String, Object?> r = (await host.sync2Command(
+      SrsKernelOp.oldrootIngest,
       <String, Object?>{
-        'op': 'oldroot_ingest',
         'location': locationId,
         'fp': fp,
         'paths': paths,
@@ -128,7 +127,7 @@ Future<void> srsSync4TakeOldRoot({
         if (settle) 'settle': true,
         if (settle) 'listing': listing,
       },
-      blobs: <Uint8List>[...heads, ...blobs],
+      <Uint8List>[...heads, ...blobs],
     )).map;
     final int applied = (r['applied'] as int?) ?? 0;
     report.applied += applied;
@@ -234,11 +233,13 @@ Future<void> srsSync4UploadHeritage({
   required SrsSync2Report report,
   SrsSyncStepCallback? onStep,
 }) async {
-  final Map<String, Object?> plan = (await host.sync2Command(<String, Object?>{
-    'op': 'heritage_plan',
-    'progress': progressId,
-    'listing': srsDeviceListing(listed),
-  })).map;
+  final Map<String, Object?> plan = (await host.sync2Command(
+    SrsKernelOp.heritagePlan,
+    <String, Object?>{
+      'progress': progressId,
+      'listing': srsDeviceListing(listed),
+    },
+  )).map;
   // 两种回包都带：指纹没变（`skip`）时本机照样可能还扣着待确认作者的承袭日志，提示不能因此消失。
   report.heritageUnvouched = _strings(plan['unvouched']);
   report.heritagePending = _strings(plan['pending']);
@@ -251,15 +252,15 @@ Future<void> srsSync4UploadHeritage({
     location.get,
   );
   final SrsSync2Result out = await host.sync2Command(
+    SrsKernelOp.heritageOutbox,
     <String, Object?>{
-      'op': 'heritage_outbox',
       'key': keyHex,
       'paths': <String>[
         for (int i = 0; i < read.length; i++)
           if (got[i] != null) read[i],
       ],
     },
-    blobs: <Uint8List>[for (final Uint8List? b in got) ?b],
+    <Uint8List>[for (final Uint8List? b in got) ?b],
   );
   await srsRunPooled(out.files, kSrsSync2Concurrency, (
     (String, Uint8List) f,
@@ -278,8 +279,7 @@ Future<void> srsSync4UploadHeritage({
     report.errors.add('heritage: forked segment kept at $f');
   }
   if (blocked.isNotEmpty || forked.isNotEmpty || got.contains(null)) return;
-  await host.sync2Command(<String, Object?>{
-    'op': 'heritage_ack',
+  await host.sync2Command(SrsKernelOp.heritageAck, <String, Object?>{
     'progress': progressId,
     'listing': srsDeviceListing(listed),
   });
@@ -296,8 +296,7 @@ Future<void> srsSync4MediaManifestsIn({
   required int Function() nowMs,
 }) async {
   final List<String> fetch = _strings(
-    (await host.sync2Command(<String, Object?>{
-      'op': 'media_manifests',
+    (await host.sync2Command(SrsKernelOp.mediaManifests, <String, Object?>{
       'location': locationId,
       'listing': srsDeviceListing(listed),
     })).map['fetch'],
@@ -309,14 +308,14 @@ Future<void> srsSync4MediaManifestsIn({
     location.get,
   );
   final Map<String, Object?> r = (await host.sync2Command(
+    SrsKernelOp.mediaManifestIngest,
     <String, Object?>{
-      'op': 'media_manifest_ingest',
       'location': locationId,
       'paths': fetch,
       'present': <bool>[for (final Uint8List? b in got) b != null],
       'now': nowMs(),
     },
-    blobs: <Uint8List>[for (final Uint8List? b in got) ?b],
+    <Uint8List>[for (final Uint8List? b in got) ?b],
   )).map;
   _addErrors(report, r['errors'], 'media manifest: ');
 }
@@ -336,19 +335,18 @@ Future<void> srsSync4MediaManifestsOut({
       if (n.startsWith('mf-'))
         if (int.tryParse(n.substring(3).split('-').first) case final int g) g,
   ];
-  final SrsSync2Result built = await host.sync2Command(<String, Object?>{
-    'op': 'media_manifest_build',
-    'location': locationId,
-    'loc': loc,
-    'ownGens': own,
-  });
+  final SrsSync2Result built = await host.sync2Command(
+    SrsKernelOp.mediaManifestBuild,
+    <String, Object?>{'location': locationId, 'loc': loc, 'ownGens': own},
+  );
   if (built.map['built'] != true) return;
   final (String path, Uint8List bytes) = built.files.single;
   await location.put(path, bytes);
   _noteWritten(listed, path);
   await host.sync2Command(
-    <String, Object?>{'op': 'media_manifest_published', 'location': locationId},
-    blobs: <Uint8List>[bytes],
+    SrsKernelOp.mediaManifestPublished,
+    <String, Object?>{'location': locationId},
+    <Uint8List>[bytes],
   );
 }
 
@@ -367,22 +365,23 @@ Future<void> srsSync4Relay({
 }) async {
   List<String> delete = const <String>[];
   while (true) {
-    final SrsSync2Result out = await host.sync2Command(<String, Object?>{
-      'op': 'relay_outbox',
-      'location': locationId,
-      'key': keyHex,
-    });
+    final SrsSync2Result out = await host.sync2Command(
+      SrsKernelOp.relayOutbox,
+      <String, Object?>{'location': locationId, 'key': keyHex},
+    );
     await srsRunPooled(out.files, kSrsSync2Concurrency, (
       (String, Uint8List) f,
     ) async {
       await location.put(f.$1, f.$2);
       report.relayed++;
     });
-    final Map<String, Object?> ack = (await host.sync2Command(<String, Object?>{
-      'op': 'relay_ack',
-      'location': locationId,
-      'paths': <String>[for (final (String, Uint8List) f in out.files) f.$1],
-    })).map;
+    final Map<String, Object?> ack = (await host.sync2Command(
+      SrsKernelOp.relayAck,
+      <String, Object?>{
+        'location': locationId,
+        'paths': <String>[for (final (String, Uint8List) f in out.files) f.$1],
+      },
+    )).map;
     delete = _strings(ack['delete']);
     if (out.map['more'] != true || out.files.isEmpty) break;
     if (shouldStop?.call() ?? false) return;
@@ -403,8 +402,7 @@ Future<void> srsSync4Relay({
     });
   }
   if (deleted.isEmpty) return;
-  await host.sync2Command(<String, Object?>{
-    'op': 'relay_ack',
+  await host.sync2Command(SrsKernelOp.relayAck, <String, Object?>{
     'location': locationId,
     'deleted': deleted,
   });
@@ -420,10 +418,10 @@ Future<void> srsSync4Relay({
 Future<Map<String, Object?>> srsSync4ForgetLocation(
   SrsSync2Host host,
   String locationId,
-) async => (await host.sync2Command(<String, Object?>{
-  'op': 'location_forget',
-  'location': locationId,
-})).map;
+) async => (await host.sync2Command(
+  SrsKernelOp.locationForget,
+  <String, Object?>{'location': locationId},
+)).map;
 
 /// 本机旧身份（`obsolete` 回包的 [former]）目录里的旧 head（内核 `obsolete_former`：只删比最新 head 旧两代以上的，
 /// 段一个不删）。删不掉的记进 [SrsSync2Report.formerSweepErrors]，下一轮再删。
@@ -437,8 +435,7 @@ Future<void> srsSync4SweepFormer({
 }) async {
   for (final String device in _strings(former)) {
     final List<String> delete = _strings(
-      (await host.sync2Command(<String, Object?>{
-        'op': 'obsolete_former',
+      (await host.sync2Command(SrsKernelOp.obsoleteFormer, <String, Object?>{
         'device': device,
         'present': listed['devices/$device'] ?? const <String>[],
         'archive': archive,

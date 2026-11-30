@@ -27,8 +27,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -288,10 +288,9 @@ void main() {
     setUp(() async {
       work = await Directory.systemTemp.createTemp('po_manga_host_');
       hostDb = _memDb();
-      svc = LocalLibraryHostService(
-        db: hostDb,
+      svc = partialLibraryHost(
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );
@@ -304,9 +303,9 @@ void main() {
 
     test('只按请求建；已有记录不带请求也更新；GET 回记录，没有记录 404', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      expect(await svc.readMangaChapterProgress(key), isNull);
+      expect(await svc.manga.readMangaChapterProgress(key), isNull);
       expect(
-        await svc.mergeMangaChapterProgress(
+        await svc.manga.mergeMangaChapterProgress(
           key,
           <String, RemoteMangaChapterState>{'c1': _state(3, now - 100)},
         ),
@@ -315,7 +314,7 @@ void main() {
       );
       expect(await hostDb.countProgressOnlyRecords(), 0);
 
-      final MangaChapterProgressMerge empty = await svc
+      final MangaChapterProgressMerge empty = await svc.manga
           .mergeMangaChapterProgressChecked(
             key,
             const <String, RemoteMangaChapterState>{},
@@ -323,7 +322,7 @@ void main() {
           );
       expect(empty.states, isNull, reason: '没有章可写不建空记录');
 
-      final MangaChapterProgressMerge created = await svc
+      final MangaChapterProgressMerge created = await svc.manga
           .mergeMangaChapterProgressChecked(
             key,
             <String, RemoteMangaChapterState>{'c1': _state(3, now - 100)},
@@ -333,19 +332,19 @@ void main() {
       expect(created.states!['c1']!.lastPage, 3);
       expect((await hostDb.getProgressOnlyMangaSeries(key))!.title, 'Frieren');
 
-      final Map<String, RemoteMangaChapterState>? updated = await svc
+      final Map<String, RemoteMangaChapterState>? updated = await svc.manga
           .mergeMangaChapterProgress(key, <String, RemoteMangaChapterState>{
             'c1': _state(9, now - 50),
             'c2': _state(1, now - 40),
           });
       expect(updated!['c1']!.lastPage, 9);
       expect(updated['c2']!.lastPage, 1);
-      final Map<String, RemoteMangaChapterState>? stale = await svc
+      final Map<String, RemoteMangaChapterState>? stale = await svc.manga
           .mergeMangaChapterProgress(key, <String, RemoteMangaChapterState>{
             'c1': _state(2, now - 90),
           });
       expect(stale!['c1']!.lastPage, 9, reason: '按章 LWW，较旧的不盖');
-      expect((await svc.readMangaChapterProgress(key))!.keys, <String>[
+      expect((await svc.manga.readMangaChapterProgress(key))!.keys, <String>[
         'c1',
         'c2',
       ]);
@@ -360,7 +359,7 @@ void main() {
         _entry(OnlineMangaRuntimeKind.mihon),
         uid: 'host-uid',
       );
-      final MangaChapterProgressMerge merged = await svc
+      final MangaChapterProgressMerge merged = await svc.manga
           .mergeMangaChapterProgressChecked(
             row.bookKey,
             <String, RemoteMangaChapterState>{'c1': _state(4, now)},
@@ -379,7 +378,7 @@ void main() {
       final OnlineMangaLibraryEntry entry = _entry(
         OnlineMangaRuntimeKind.mihon,
       );
-      await svc.mergeMangaChapterProgressChecked(
+      await svc.manga.mergeMangaChapterProgressChecked(
         onlineMangaBookKeyOf(entry),
         <String, RemoteMangaChapterState>{'c1': _state(6, now, readAt: now)},
         createProgressOnly: true,
@@ -392,14 +391,16 @@ void main() {
       expect(adopted.readAt, now);
       expect(await hostDb.countProgressOnlyRecords(), 0);
       expect(
-        (await svc.readMangaChapterProgress(row.bookKey))!['c1']!.lastPage,
+        (await svc.manga.readMangaChapterProgress(
+          row.bookKey,
+        ))!['c1']!.lastPage,
         6,
       );
     });
 
     test('上限：一部作品算一条，与书 / 播放位置共用；满了回 limitReached、已有记录照常更新', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      await svc.mergeMangaChapterProgressChecked(
+      await svc.manga.mergeMangaChapterProgressChecked(
         key,
         <String, RemoteMangaChapterState>{'c1': _state(1, now - 10)},
         createProgressOnly: true,
@@ -412,7 +413,7 @@ void main() {
         '1, 1 FROM seq',
       );
       expect(await hostDb.countProgressOnlyRecords(), kProgressOnlyRecordLimit);
-      final MangaChapterProgressMerge refused = await svc
+      final MangaChapterProgressMerge refused = await svc.manga
           .mergeMangaChapterProgressChecked(
             'web-other',
             <String, RemoteMangaChapterState>{'c1': _state(1, now)},
@@ -420,7 +421,7 @@ void main() {
           );
       expect(refused.progressOnlyLimitReached, isTrue);
       expect(refused.states, isNull);
-      final MangaChapterProgressMerge more = await svc
+      final MangaChapterProgressMerge more = await svc.manga
           .mergeMangaChapterProgressChecked(
             key,
             <String, RemoteMangaChapterState>{'c2': _state(2, now)},
@@ -431,7 +432,7 @@ void main() {
 
     test('管理页：列出一部作品一行；按 manga_chapters 删整部', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      await svc.mergeMangaChapterProgressChecked(
+      await svc.manga.mergeMangaChapterProgressChecked(
         key,
         <String, RemoteMangaChapterState>{
           'c1': _state(19, now - 20, readAt: now - 20),
@@ -441,22 +442,22 @@ void main() {
         title: 'Frieren',
       );
       final ProgressOnlyRecordInfo info =
-          (await svc.listProgressOnlyRecords()).single;
+          (await svc.progressOnly.listProgressOnlyRecords()).single;
       expect(info.kind, ProgressOnlyRecordKind.mangaChapters);
       expect(info.toJson(), containsPair('title', 'Frieren'));
       expect(info.chapterCount, 2);
       expect(info.readChapterCount, 1);
       expect(info.updatedAtMs, now - 10);
       expect(
-        await svc.deleteProgressOnlyRecord(
+        await svc.progressOnly.deleteProgressOnlyRecord(
           ProgressOnlyRecordKind.mangaChapters,
           key,
         ),
         isTrue,
       );
-      expect(await svc.readMangaChapterProgress(key), isNull);
+      expect(await svc.manga.readMangaChapterProgress(key), isNull);
       expect(
-        await svc.deleteProgressOnlyRecord(
+        await svc.progressOnly.deleteProgressOnlyRecord(
           ProgressOnlyRecordKind.mangaChapters,
           key,
         ),
@@ -473,7 +474,7 @@ void main() {
     const String token = 'progress-only-manga-token';
 
     Future<void> startServer(FushiLibraryHostService svc) async {
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,
@@ -485,10 +486,9 @@ void main() {
     }
 
     Future<void> startLocalHost() => startServer(
-      LocalLibraryHostService(
-        db: hostDb,
+      partialLibraryHost(
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       ),

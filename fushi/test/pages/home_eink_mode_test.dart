@@ -501,9 +501,25 @@ void main() {
       final String src = read(
         'lib/src/pages/implementations/home_video_page.dart',
       );
-      // 筛选 chip 视觉已收进库页共用的 LibraryFilterChip（书架 / 游戏库同用）；
-      // 视频页必须仍走它，否则换回私有 chip 时这里不会报。
-      expect(src, contains('LibraryFilterChip('));
+      // 视频页的筛选维度收在「筛选」面板里（showLibraryFilterPanel，与游戏库同
+      // 一个），页头下只列生效中的条件，用库页共用的 LibraryActiveFilterChip
+      // （内部是公共 FushiTagChip）；必须仍走共用件，换回私有 chip 时这里要报。
+      // 行内常驻的 LibraryFilterChip 筛选胶囊只属于已删的隐藏 Cupertino 版面，
+      // 视频页不再有；它的墨水屏反色仍由下面的 library_filter_dropdown 断言守着
+      // （书架 / 发现页等还在用）。
+      expect(src, contains('LibraryActiveFilterChip('));
+      expect(src, contains('showLibraryFilterPanel('));
+      expect(
+        src,
+        isNot(contains('LibraryFilterChip(')),
+        reason: '视频页不另起行内筛选胶囊',
+      );
+      expect(
+        read('lib/src/pages/implementations/library_filter_panel.dart'),
+        matches(
+          RegExp(r'class LibraryActiveFilterChip[\s\S]*?return FushiTagChip\('),
+        ),
+      );
       expect(
         read('lib/src/pages/implementations/library_filter_dropdown.dart'),
         // eink 分支拆成独立的 _buildEink：激活态反色填充前景色。

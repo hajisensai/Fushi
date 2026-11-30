@@ -2,12 +2,12 @@
 // 两台「手机」各用一份 profile（一门语言一份）往服务端目录里同步。
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
@@ -18,12 +18,13 @@ import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
-import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext, SrsNoteView;
+import 'package:fushi_srs/fushi_srs.dart'
+    show FfiFsrsEngine, SrsDayContext, SrsKernelOp, SrsNoteView;
 import 'package:path/path.dart' as p;
-import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'dart:convert';
 
+import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'support/fake_rwkv.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
@@ -52,7 +53,6 @@ void main() {
       deviceId: 'server-device',
       hostId: kHostId,
       config: () => config,
-      engine: () => null,
       onPublished: () => published++,
     );
   });
@@ -76,6 +76,7 @@ void main() {
       core: storage.core,
       profileUid: uid,
       deviceId: deviceId,
+      engine: FfiFsrsEngine.create(),
     );
   }
 
@@ -207,7 +208,6 @@ void main() {
       deviceId: 'server-device',
       hostId: kHostId,
       config: () => const ServerSrsConfig(profiles: <String>[kJa]),
-      engine: () => null,
     );
     addTearDown(broken.stop);
     await broken.start();
@@ -258,6 +258,78 @@ void main() {
     // 日语那份不受影响。
     expect((await phoneSync(ja)).error, isNull);
     expect(await expressions(ja), <String>['食べる']);
+  });
+
+  // 架构重构 K3：没有「写完记得通知」的入口（原 notifyWrite / SrsRemoteStoreService.onWrite / SrsCtlHost.changed）。
+  // 那份 profile 订着库自己的变更流：谁往库里写（远程复习、AnkiConnect、互联制卡、admin / ctl）都去抖后发出去；
+  // 同步一轮自己拉进来的变化不再唤醒下一轮；只存媒体不写库走 storeMedia，它自己排一轮。
+  test('服务端写库不用通知就发出去；拉入不自己唤醒自己；媒体落盘走 storeMedia', () async {
+    srs = ServerSrs(
+      rwkvHttpClient: noNetworkHttpClient,
+      support: support,
+      syncData: syncData,
+      deviceId: 'server-device',
+      hostId: kHostId,
+      config: () => config,
+      writeDebounce: const Duration(milliseconds: 40),
+    );
+    final SrsDbStore ja = await phone(kJa, 'phone-ja');
+    await addNote(ja, '食べる');
+    expect((await phoneSync(ja)).error, isNull);
+    config = const ServerSrsConfig(profiles: <String>[kJa]);
+    await srs.start();
+    await srs.syncNow();
+    final ServerSrsProfile prof = srs.profile(kJa)!;
+
+    /// 等到没有排着 / 跑着的轮次：连着几个去抖周期「上次同步时刻」都没动（这里不主动跑轮次——每跑一轮时刻都会
+    /// 变）。一轮自己唤醒下一轮的话这里永远等不到，测试超时。
+    Future<DateTime?> quiet() async {
+      DateTime? last = prof.lastSyncAt;
+      for (int same = 0; same < 6;) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await prof.settled;
+        final DateTime? at = prof.lastSyncAt;
+        same = at == last ? same + 1 : 0;
+        last = at;
+      }
+      return last;
+    }
+
+    /// 等到「上次同步时刻」离开 [from]（最多 10 秒），再等这一轮跑完。
+    Future<void> woken(DateTime? from) async {
+      for (int i = 0; i < 200 && prof.lastSyncAt == from; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      await prof.settled;
+    }
+
+    // 直接往库里写，不调任何通知：去抖后自己跑一轮，手机收得到。
+    final DateTime? before = await quiet();
+    await addNote(srs.storeFor(kJa)!, '飲む');
+    await woken(before);
+    expect(prof.lastSyncAt, isNot(before), reason: '库的本机写入事件唤醒了一轮');
+    await quiet();
+    expect((await phoneSync(ja)).error, isNull);
+    expect(await expressions(ja), <String>['食べる', '飲む']);
+
+    // 手机写、服务端拉：拉入的变化不是本机写入，这一轮跑完之后不再有下一轮。
+    await addNote(ja, '走る');
+    expect((await phoneSync(ja)).error, isNull);
+    await srs.syncNow(kJa);
+    expect(await expressions(srs.storeFor(kJa)!), contains('走る'));
+    final DateTime? settled = prof.lastSyncAt;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await prof.settled;
+    expect(prof.lastSyncAt, settled, reason: '同步自己唤醒了自己');
+
+    // 只存媒体不写库：storeMedia 自己排一轮。
+    final String stored = await prof.storeMedia(
+      'a.mp3',
+      Uint8List.fromList(<int>[1, 2, 3]),
+    );
+    expect(File(p.join(prof.media!.root.path, stored)).existsSync(), isTrue);
+    await woken(settled);
+    expect(prof.lastSyncAt, isNot(settled), reason: '媒体落盘排了一轮');
   });
 
   // BUG-4286：状态里的笔记数是打开时从同步位置读的设备报数，之后服务端加卡 / 设备再同步都不变。
@@ -320,7 +392,6 @@ void main() {
       deviceId: 'server-device',
       hostId: kHostId,
       config: () => config,
-      engine: () => null,
       deviceName: () => 'NAS',
     );
     // 几份说明文件之间怎么挑名字不看目录列举顺序（[serverSrsPickReportedName]，两种顺序在下面的单测里各跑一遍）；
@@ -447,8 +518,7 @@ void main() {
 
     // kJa 并入位置目录 `0000-home` 上的集合：之后那个目录的写入叫醒它，它原来的 uid 目录不再算它的。
     final Map<String, Object?> joined =
-        (await ja.sync2Command(<String, Object?>{
-          'op': 'collection_join',
+        (await ja.sync2Command(SrsKernelOp.collectionJoin, <String, Object?>{
           'into': '0193a1b2-0000-7000-8000-0000000000aa',
           'dir': '0000-home',
           'now': ja.now().$1,
@@ -461,8 +531,7 @@ void main() {
 
     // 补充名同样按绑定的目录：落在 kJa 绑定目录里的段补上（再补同名 = 没变），没人绑的目录里的段不碰库。
     Future<bool?> hinted(String device, String name) async =>
-        (await ja.sync2Command(<String, Object?>{
-              'op': 'device_hint',
+        (await ja.sync2Command(SrsKernelOp.deviceHint, <String, Object?>{
               'device': device,
               'hint': name,
             })).map['changed']
@@ -554,24 +623,14 @@ void main() {
 
     config = const ServerSrsConfig(profiles: <String>[kZh]);
     await srs.applyConfig();
-    final shelf.Response gone = await handleSrsRemoteStoreRequest(
+    final (int goneStatus, Map<String, Object?> gone) = await srsRemoteCall(
       remote,
-      shelf.Request(
-        'POST',
-        Uri.parse('http://host/api/srs/remote2/call'),
-        body: jsonEncode(<String, Object?>{
-          'g': 4,
-          'op': 'hello',
-          'profile': kJa,
-        }),
-      ),
-      'POST',
-      '/api/srs/remote2/call',
+      'hello',
+      profile: kJa,
     );
-    expect(gone.statusCode, 409);
     expect(
-      (jsonDecode(await gone.readAsString()) as Map)['error'],
-      SrsRemoteStoreError.profileChanged,
+      (goneStatus, gone['error']),
+      (409, SrsRemoteStoreError.profileChanged),
     );
   });
 }
@@ -580,16 +639,10 @@ Future<Map<String, Object?>> _call(
   SrsRemoteStoreService service,
   Map<String, Object?> body,
 ) async {
-  final shelf.Response res = await handleSrsRemoteStoreRequest(
+  final (int status, Map<String, Object?> res) = await srsRemoteRoute(
     service,
-    shelf.Request(
-      'POST',
-      Uri.parse('http://host/api/srs/remote2/call'),
-      body: jsonEncode(<String, Object?>{'g': 4, ...body}),
-    ),
-    'POST',
-    '/api/srs/remote2/call',
+    body,
   );
-  expect(res.statusCode, 200);
-  return (jsonDecode(await res.readAsString()) as Map).cast<String, Object?>();
+  expect(status, 200, reason: '$res');
+  return res;
 }

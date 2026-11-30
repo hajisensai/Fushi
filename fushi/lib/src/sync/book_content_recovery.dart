@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
@@ -116,7 +117,7 @@ class BookContentRecovery {
       Isolate.run(
         () => books.where((EpubBookRow book) {
           if (p.basename(p.dirname(p.normalize(book.extractDir))) !=
-              'fushi_books') {
+              EngineStorageArea.epubBooks.topLevelName) {
             return false;
           }
           try {

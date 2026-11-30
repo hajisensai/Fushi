@@ -7,6 +7,7 @@ import 'package:fushi/src/media/video/youtube_range_relay.dart'
     show parseContentRange;
 import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
@@ -18,13 +19,25 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 /// 「服务端回的是网页而不是协议响应」——这决定 403 落成哪一种
 /// [SyncAuthFailureKind]（见 [WebDavOps.checkStatus]）。
 class SyncErrorBody {
-  const SyncErrorBody({required this.reason, required this.isHtmlPage});
+  const SyncErrorBody({
+    required this.reason,
+    required this.isHtmlPage,
+    this.denial,
+  });
 
   /// 纯文本原因（既有调用面：测试与「服务端就说了一句话」的场景）。
-  const SyncErrorBody.text(String this.reason) : isHtmlPage = false;
+  const SyncErrorBody.text(String this.reason, {this.denial})
+    : isHtmlPage = false;
 
   final String? reason;
   final bool isHtmlPage;
+
+  /// 响应体是互联 host 端点表的判门拒绝（`{error, message}`，`InterconnectDenial`）时的那一项；
+  /// 别的服务端 / 别的错误体为 null。调用方按它分支，不去 [reason] 里找子串。
+  final InterconnectDenial? denial;
+
+  /// 给用户看的原因：判门拒绝取它的 `message`，其余取 [reason] 原文。
+  String? get displayReason => denial?.message ?? reason;
 
   /// 403 应落成的种类：网页 → [SyncAuthFailureKind.htmlPage]；否则按策略拒绝算。
   SyncAuthFailureKind get forbiddenKind =>
@@ -78,7 +91,10 @@ SyncErrorBody? parseSyncErrorBody(String body, {bool declaredHtml = false}) {
   }
   if (trimmed.isEmpty) return null;
   if (trimmed.length <= _kMaxServerReasonChars) {
-    return SyncErrorBody.text(trimmed);
+    return SyncErrorBody.text(
+      trimmed,
+      denial: InterconnectDenial.parseBody(trimmed),
+    );
   }
   return SyncErrorBody.text(
     '${trimmed.substring(0, _kMaxServerReasonChars)}...',
@@ -821,7 +837,7 @@ class WebDavOps {
       throw SyncAuthError(
         'Server refused (403): $context',
         kind: serverReason?.forbiddenKind ?? SyncAuthFailureKind.forbidden,
-        serverReason: serverReason?.reason,
+        serverReason: serverReason?.displayReason,
       );
     }
     if (statusCode == 404) {

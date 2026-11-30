@@ -29,7 +29,7 @@ export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.1}"
 cd "$SCRIPT_DIR"
 
 # 编一个 target 的 staticlib，把 rustc 报出的「链接方还需要的系统库」写到 $2。
-# 与 native/fushi_p2p/build_ios_staticlib.sh 同一套：先 clean 本 crate 保证 rustc 真的重新
+# 先 clean 本 crate 保证 rustc 真的重新
 # 编译并打印 native-static-libs（依赖 crate 的缓存不受影响）。
 build_target() {
   local target="$1" libs_out="$2"
