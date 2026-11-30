@@ -18,6 +18,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
 
 /// 一条线程的读数。[id] 只在本进程内、该线程存活期间稳定（用来对齐前后两次读数）。
@@ -628,7 +629,7 @@ abstract interface class ThreadCpuSource {
 final class ThreadCpuWorker implements ThreadCpuSource {
   ThreadCpuWorker({int? uiThreadId}) {
     _responses.listen(_onResponse);
-    _isolate = Isolate.spawn<(SendPort, int?)>(
+    _isolate = spawnOwnedIsolate<(SendPort, int?)>(
       _threadCpuWorkerMain,
       (_responses.sendPort, uiThreadId),
       debugName: 'thread-cpu-sampler',

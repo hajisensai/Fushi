@@ -3,14 +3,17 @@
 //
 // 起因：同一 profile 手机端 App Data 15.6 GB、桌面 srs.db 只有 2.68 GB，却不知道手机上
 // 是库本体、WAL、媒体、备份快照还是缓存在胀；让用户跑 adb run-as 不现实。只记大小与
-// App 数据根下的相对路径（不含用户名 / 外部存储），不读文件内容。
+// App 自己数据目录下的相对路径（Android 另量外部 app 专属目录 `Android/data/<包名>/files`；
+// 不含用户名，不碰别的外部存储），不读文件内容。
 
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// 日志 source 标签（不是 i18n key）。
@@ -86,87 +89,38 @@ String formatFootprintBytes(int bytes) {
 }
 
 /// 同步走一遍 [root]（不跟随符号链接）。在后台 isolate 调（[logStorageFootprint]）。
+/// 走树用的是存储占用的同一份遍历实现（fushi_engine `storage_tree_walk.dart`）。
 StorageFootprint measureStorageFootprint(Directory root) {
-  final String sep = Platform.pathSeparator;
-  final int base = root.path.endsWith(sep)
-      ? root.path.length
-      : root.path.length + 1;
-  final Map<String, int> dirSizes = <String, int>{};
-  final List<(String, int)> big = <(String, int)>[];
-  int files = 0;
-  int unreadable = 0;
-
-  // 返回 [dir] 的总字节；[depth] 是它在根下的层数（根 = 0）。
-  int walk(Directory dir, int depth) {
-    int sum = 0;
-    final List<FileSystemEntity> entries;
-    try {
-      entries = dir.listSync(followLinks: false);
-    } on FileSystemException {
-      unreadable++;
-      return 0;
-    }
-    for (final FileSystemEntity e in entries) {
-      if (e is Directory) {
-        sum += walk(e, depth + 1);
-      } else if (e is File) {
-        final int len;
-        try {
-          len = e.lengthSync();
-        } on FileSystemException {
-          unreadable++;
-          continue;
-        }
-        files++;
-        sum += len;
-        if (len >= kStorageFootprintBigFileBytes) {
-          big.add((_relative(e.path, base, sep), len));
-        }
-      }
-    }
-    if (depth >= 1 && depth <= kStorageFootprintDirDepth) {
-      dirSizes[_relative(dir.path, base, sep)] = sum;
-    }
-    return sum;
-  }
-
-  final int total = walk(root, 0);
-  // 大小降序；同样大（父目录只含一个子目录）按路径升序，父目录在前——`List.sort` 不稳定。
-  int bySizeDesc((String, int) a, (String, int) b) {
-    final int bySize = b.$2.compareTo(a.$2);
-    return bySize != 0 ? bySize : a.$1.compareTo(b.$1);
-  }
-
-  final List<(String, int)> dirs = <(String, int)>[
-    for (final MapEntry<String, int> e in dirSizes.entries)
-      if (e.value >= kStorageFootprintDirMinBytes) (e.key, e.value),
-  ]..sort(bySizeDesc);
-  big.sort(bySizeDesc);
+  final StorageTreeDetail detail = measureTreeDetailSync(
+    root,
+    dirDepth: kStorageFootprintDirDepth,
+    dirMinBytes: kStorageFootprintDirMinBytes,
+    bigFileBytes: kStorageFootprintBigFileBytes,
+    bigFileLimit: kStorageFootprintBigFileLimit,
+  );
   return StorageFootprint(
-    totalBytes: total,
-    fileCount: files,
-    unreadable: unreadable,
-    dirs: dirs,
-    bigFiles: big.length > kStorageFootprintBigFileLimit
-        ? big.sublist(0, kStorageFootprintBigFileLimit)
-        : big,
+    totalBytes: detail.totalBytes,
+    fileCount: detail.fileCount,
+    unreadable: detail.unreadable,
+    dirs: detail.dirs,
+    bigFiles: detail.bigFiles,
   );
 }
-
-String _relative(String path, int base, String sep) =>
-    (path.length > base ? path.substring(base) : path).replaceAll(sep, '/');
 
 /// App 自己的数据根：Android = `/data/user/<u>/<包名>`（`files/` 的上一层，含 `app_flutter`、
 /// `databases`、`cache`、`app_webview`…）；iOS = 沙盒容器（`Documents/` 的上一层）；桌面 =
 /// Application Support 目录。
 Future<(Directory, String)> resolveStorageFootprintRoot() async {
   if (Platform.isAndroid) {
-    return ((await getApplicationSupportDirectory()).parent, 'android-data');
+    return (
+      (await AppPaths.platformSupportRootDirectory()).parent,
+      'android-data',
+    );
   }
   if (Platform.isIOS) {
     return ((await getApplicationDocumentsDirectory()).parent, 'ios-container');
   }
-  return (await getApplicationSupportDirectory(), 'support');
+  return (await AppPaths.platformSupportRootDirectory(), 'support');
 }
 
 /// 量一次 [root] 并记进诊断日志。走目录在后台 isolate（大库下几万个媒体文件也不卡 UI）。
@@ -188,13 +142,31 @@ Future<void> logStorageFootprint({
   }
 }
 
-/// 生产启动时调一次：[kStorageFootprintDelay] 后量 App 数据根（[resolveStorageFootprintRoot]）。
+/// Android 上 App 的另一块数据：外部 app 专属目录 `Android/data/<包名>/files`（书库根
+/// 可能在它下面的 `data/`，诊断日志与导出剪辑也在这里）。不在 [resolveStorageFootprintRoot]
+/// 量的 `/data/user/<u>/<包名>` 里——只量那一块时，书库迁到外部后的统计里根本看不到书库，
+/// 用户报「迁移后书库空了」就分不清书是真没了还是好好躺在外部。其它平台、外部存储不可用
+/// 时返回 null。
+Future<(Directory, String)?> resolveAndroidExternalFootprintRoot() async {
+  if (!Platform.isAndroid) return null;
+  final Directory? external = await AppPaths.androidExternalFilesDirectory();
+  if (external == null) return null;
+  return (external, 'android-external');
+}
+
+/// 生产启动时调一次：[kStorageFootprintDelay] 后量 App 数据根（[resolveStorageFootprintRoot]），
+/// Android 再量外部 app 专属目录（[resolveAndroidExternalFootprintRoot]）。
 void scheduleStorageFootprintLog() {
   Timer(kStorageFootprintDelay, () async {
     try {
       final (Directory root, String label) =
           await resolveStorageFootprintRoot();
       await logStorageFootprint(root: root, rootLabel: label);
+      final (Directory, String)? external =
+          await resolveAndroidExternalFootprintRoot();
+      if (external != null) {
+        await logStorageFootprint(root: external.$1, rootLabel: external.$2);
+      }
     } on Object catch (e, st) {
       ErrorLogService.instance.log(kStorageFootprintSource, e, st);
     }

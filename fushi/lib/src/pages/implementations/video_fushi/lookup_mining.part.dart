@@ -901,7 +901,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
           };
     // 不 await：先把本任务按点击顺序送进共享落卡队列，临时目录由引擎的抽取段自己等。
     // 否则两个连续点击可能因 path_provider 返回先后不同而逆序入队。
-    final Future<String> tempDir = getTemporaryDirectory().then(
+    final Future<String> tempDir = AppPaths.sessionTempDirectory().then(
       (Directory value) => value.path,
     );
     // 在线视频：这句多半刚播完、还在播放器缓冲里——点击当下就让播放器把它落成本地
@@ -1033,7 +1033,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 audioChannels: ac,
                 audioBitrate: bitrate,
               );
-              if (dest.existsSync() && dest.lengthSync() > 0) return dest.path;
+              if (await dest.exists() && await dest.length() > 0) {
+                return dest.path;
+              }
             } catch (e, st) {
               // 老 host 无端点(404)/网络失败：记录并回 null，让引擎回退直连 ffmpeg 抽取。
               ErrorLogService.instance.log(
@@ -1042,11 +1044,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 st,
               );
             }
-            if (dest.existsSync()) {
-              try {
-                dest.deleteSync();
-              } catch (_) {}
-            }
+            try {
+              if (await dest.exists()) await dest.delete();
+            } catch (_) {}
             return null;
           };
     }

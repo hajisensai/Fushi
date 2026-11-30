@@ -1,4 +1,4 @@
-# fushi_server — 无头 Fushi 服务端（Linux / Windows / macOS）
+# fushi_server — 无头 Fushi 服务端（Linux / Windows，Docker 镜像）
 
 `fushi_server` 是 Fushi 的无 GUI 服务端：一个 CLI 进程，跑与桌面 Fushi **同一份**互联
 host（`packages/fushi_engine`），带 WebUI。装在 NAS / 家用服务器 / VPS 上，手机和桌面
@@ -277,7 +277,7 @@ WebUI「设置」页改的就是这个文件；端口 / TLS / 绑定 / torrent /
 「设置」页的「远程访问」卡片管 `public_urls` / `p2p` / `p2p_relays` 三项，**保存即生效、不用重启**：
 公网地址由地址集实时读；打开 P2P 会在正在跑的 host 上起 iroh 端点 + 信任区监听口，关掉则停入站、关监听口、关端点（不再连中继）；
 改自建中继会关掉旧端点按新中继重建（NodeId 不变，私钥存在数据目录的偏好表里）。多次快速切换按提交顺序串行执行，以最后一次为准。
-没随包 `libfushi_p2p`（`bin/../lib/` 或 `FUSHI_P2P_LIB`）时开关置灰，API 拒绝从关到开（409）；`bind` 只监听本机时隧道不启用。
+`libfushi_p2p` 随包（`bin/../lib/`，或 `FUSHI_P2P_LIB` 指定）是硬依赖：加载不了时端点启动失败并报出库名与试过的路径；`bind` 只监听本机时隧道不启用。
 卡片里显示 P2P 是否生效、本机 NodeId、当前中继与直连地址。
 
 ## CLI
@@ -327,7 +327,13 @@ fushi_server ctl status | logs | p2p
 fushi_server ctl pairing [ls] | revoke <peerId> | owner <peerId> on|off   已配对设备 / 标记「我的设备」
 fushi_server ctl pairing link                                         出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
 fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
-fushi_server ctl scan [--prune|--no-prune]
+fushi_server ctl scan [--prune|--no-prune]                             后台扫描，回包带 taskId
+fushi_server ctl tasks [ls] | get <taskId>                            后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态与终态；只在进程内，重启后清空
+  终态口径（四个动作同一张表，按结果对象判、不只看有没有抛）：被取消 → failed `cancelled`；有出错 / 被跳过没真正跑、
+  且一项都没成 → failed，summary 带错误摘要（资料源 5xx / 写库出错 / AniDB 封禁期间跳过、AI 请求失败或本机没配 AI、
+  扫描一个条目都没处理成、拉完模型仍未就绪）；干净跑完只是没有收获 → succeeded（AI 没认出来 = `not identified`）；
+  有成功也有出错 → succeeded，summary 带出错数（扫描是 `errors N`），明细在 result。补刮总闸 `scan_scrape` 关着 = failed。
+  补刮撞上在跑的刮削批次时任务保持 running，等门空了、它自己的那一轮跑完才进终态；补刮 result.pending 是这一批跑完之后的数。
 fushi_server ctl dl [ls] | cancel|retry|rm <id> | subtitles <id>（该任务的字幕行：来源 / 语言 / 原文件名 / 落盘路径 / 错误）
 fushi_server ctl dl add --title t (<magnet> | --magnet m | --torrent <路径|URL>)
                   [--select <正则>]... [--index n]... [--year y]
@@ -451,7 +457,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET|PUT srs` / `GET srs/profiles` / `GET srs/decks?profile=<uid>` / `POST srs/sync {profile?}` | Fushi 复习：状态与配置 / 同步目录里能选的配置文件 / 那份已提供配置文件的牌组全名（`{decks}`，没提供 404 `profile_not_served`）/ 立即同步。PUT 只改带了的字段：`profiles`（整份）或 `addProfiles` / `removeProfiles`、`defaultProfile`、`rolloverHour`、`miningTarget`、`miningDecks`（整份替换）或 `miningDecksPatch`（只改给了的那几份，`""` 删掉那一项）、`profileNames`（整份替换，`""` = 不起名；最长 100 字符、不收控制字符）、`ankiConnect {enabled, bind, port, apiKey, profileKeys, corsOrigins}`。key 不回显（只报 `apiKeySet` / `profileKeysSet`），`apiKey: ""` 清掉；AnkiConnect 配置起不来（非本机地址没 key、key 重复）回 409 `ankiconnect_invalid`，不落地 |
 | `GET srs/retained` / `POST srs/retained/delete {confirm: true}` | 旧版本保留副本（换代迁移时原位封存的协议 3 `srs.db`）：`{copy: sealed|tombstone|absent|other, bytes, dueAtMs, due, error}` / 立即删除（不可撤销；先核对新代库，核对不过 409 `retained_copy_kept`、什么都不动；不带 `confirm: true` 400）。WebUI 复习页「删除保留副本」与 `ctl srs retained [status] | delete --yes` 走的就是它 |
 | `GET|PUT upload?library=<id>&path=<相对路径>` / `GET upload/folders?library=<id>` | 分块上传 / 库根下已有子目录（下节） |
-| `GET|PUT dictionaries` / `PUT dictionaries/order {names}` / `PATCH dictionaries/<名> {hidden}` / `DELETE dictionaries/<名>` / `GET dictionaries/lookup?q=` | 词典（WebUI「词典」页）：引擎状态（`engine.available` / `reason` / `transformsLoaded`）+ 清单 / 正文为 Yomitan zip 的导入（同名视为更新；引擎没加载回 409，导入失败 422）/ 整份新顺序（必须恰好列全）/ 日语隐藏标记 / 删除 / 试查。改动与互联推送共用库锁，即时进引擎 |
+| `GET|PUT dictionaries` / `PUT dictionaries/order {names}` / `PATCH dictionaries/<名> {hidden}` / `DELETE dictionaries/<名>` / `GET dictionaries/lookup?q=` | 词典（WebUI「词典」页）：引擎状态（`engine.loadedCount` / `transformsLoaded` / `libraryPath`）+ 清单 / 正文为 Yomitan zip 的导入（同名视为更新；互联主机没在运行回 409，导入失败 422）/ 整份新顺序（必须恰好列全）/ 日语隐藏标记 / 删除 / 试查。改动与互联推送共用库锁，即时进引擎 |
 
 ### 远程访问三项
 
@@ -462,15 +468,15 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 ```
 
 - `publicUrls` / `p2pRelays` 必须是字符串数组；每条去首尾空白，空行与重复项丢弃；必须 `http://` 或 `https://` 且带主机名，任一条不合法整个请求 400、什么都不写。空数组 = 清空。
-- `p2p` 必须是布尔；没有原生库时从关到开返回 409 `{"error": …, "reason": "p2p_unavailable"}`（原本就开着时仍能保存别的项、也能关掉）。
+- `p2p` 必须是布尔。libfushi_p2p 是硬依赖（随包）：加载不了不是一种「不可用」状态，开启后端点启动失败，`p2pStatus.reason` 为 `start_failed`，`lastError` 带库名与试过的路径。
 - 返回同 `GET settings`，其中 `p2pStatus`（也是 `GET p2p` 的返回）：
 
 ```json
-{"available": true, "enabled": true, "active": true, "nodeId": "…", "address": "p2p://…?tls=1&addr=…",
+{"enabled": true, "active": true, "nodeId": "…", "address": "p2p://…?tls=1&addr=…",
  "relayUrl": null, "directAddrs": ["192.168.1.30:50506"], "reason": null, "lastError": null}
 ```
 
-`reason` 在未生效时说明原因：`unavailable`（没原生库）/ `disabled` / `host_stopped` / `loopback_bind`（`bind` 只监听本机）/ `start_failed`（看 `lastError` 与日志）。
+`reason` 在未生效时说明原因：`disabled` / `host_stopped` / `loopback_bind`（`bind` 只监听本机）/ `start_failed`（看 `lastError` 与日志）。
 
 ### AI 下视频（`/api/assistant`）
 
@@ -531,6 +537,9 @@ NFO sidecar，随后自动补刮一轮（`scan_scrape`，默认开）。补刮�
 
 - 资料源与 app 相同（默认主源 AniDB，TMDB 补充 / 兜底）。**TMDB 需要自己配 `tmdb_api_key`**
   （服务端没有 app 的内置 key）；AniDB 读偏好表里的账号 / 客户端，缺了就判不可用，不冒用别人的客户端标识。
+- 没配置的资料源不算出错：配好的源都答「查无」、其余只是没配置 → 这部作品是查无（待确认清单里 `notFound`，
+  补刮 / AI 识别任务照常 succeeded）。配好的源请求失败 / 被限流，或一家都没配，才是资料源不可用。
+  之后配上 `tmdb_api_key` 重启，刮削配置变了，之前记成查无的作品不等 7 天、下一轮补刮就重试。
 - 查无 / 歧义的作品留在待确认队列：在客户端经互联「手动指定身份 / 重新刮削」（以前服务端没接这条，恒返回空）。
 - 下载管线导入后的刮削、客户端远程重刮与扫描补刮共用同一个协调器与同一把互斥门。
 - WebUI 状态页「刮削」一行显示进度与上次结果；`GET status` 的 `scrape` 字段同源。
@@ -668,12 +677,13 @@ Anki 不可达 / 开了「批量制卡」的卡进待发队列，同步时经互
 - **原生库**：复习库与 FSRS 调度都在随包的 `libfushi_fsrs` 里（正式发布包已带；按 `FUSHI_FSRS_LIB` →
   `bin/../lib/` 定位）。没找到时各份配置文件显示出错，其余功能照常。
 - **RWKV 调度**：算法是 RWKV 的牌组在服务端与在 app 上同一个出卡口径（按 RWKV 回忆率出卡），用随包的
-  `libfushi_rwkv`（`FUSHI_RWKV_LIB` → `bin/../lib/`）。第一次用到时下载权重（436 KB，走全局代理设置）到
-  `<data>/support/srs_rwkv/models/`；不能出网的机器把 `sm98_weights.int8.bin` 手动放进这个目录即可（校验通过
-  就用）。状态快照在 `<data>/support/srs_rwkv/state/`。**模型档位**在 WebUI「复习 → RWKV 模型」里选
-  （也可 `PUT /api/admin/srs {"rwkvModel":"tiny"}` 或 `fushi-server ctl srs config '{"rwkvModel":"tiny"}'`）：
-  Tiny 是省内存的 sm101（权重 `sm101_weights.int8.bin`，409 KB；每卡状态约小 30%，准确度略差；快照在
-  `state-tiny/`），默认是 Small（sm98）。选了当场生效，不用重启：首次会下载新权重，没有该档快照时全量重放一次。
+  `libfushi_rwkv`（`FUSHI_RWKV_LIB` → `bin/../lib/`）。第一次用到时下载权重（默认档 239 KB，走全局代理设置）到
+  `<data>/support/srs_rwkv/models/`；不能出网的机器把该档的权重文件（默认 `sm130io_weights.int8.bin`）手动放进
+  这个目录即可（校验通过就用）。**模型档位**在 WebUI「复习 → RWKV 模型」里选
+  （也可 `PUT /api/admin/srs {"rwkvModel":"small"}` 或 `fushi-server ctl srs config '{"rwkvModel":"small"}'`）：
+  默认是六层 Tiny（sm130io，快照在 `<data>/support/srs_rwkv/state-tiny/`）；Small 是 sm113（权重
+  `sm113_weights.int8.bin`，436 KB；准确度最好，每卡状态约大 40%；快照在 `state/`）。2026-11-27 起默认从
+  Small 改成 Tiny，没有设置文件的机器随之换到 Tiny。选了当场生效，不用重启：首次会下载新权重，没有该档快照时全量重放一次。
   档位存在整台设备的设置文件 `<data>/support/srs_rwkv/model_size`（与 app 同一个文件、同一套读法），手改这个文件
   也会在下一次对齐配置（改任何复习配置，或兜底定时器）时生效。**RWKV 没准备好（权重没下到 / 正在回放历史 /
   出错）时这些牌组不出复习卡**，远程复习页显示「准备中」或错误与「重试」，不会退回按 FSRS 的到期日出卡；WebUI
@@ -688,10 +698,13 @@ Anki 不可达 / 开了「批量制卡」的卡进待发队列，同步时经互
 带上 `libfushidicts_ffi`（与 app 同一个 C++ 引擎，源码 `native/fushidicts/`）时，服务端提供互联查词：
 `/api/lookup/dictionary`（含 `popupOnly`）、词典图片 `/api/media/dictionary`，以及查词历史（`record: true` 落服务端
 DB 的 `dictionary_history` / `search_history_items`）。`/api/capabilities` 的 `lookup.dictionary` / `lookup.history`
-如实反映引擎是否加载成功；加载失败 serve 照常起，查词路由不注册（客户端按不可用处理）。
+恒为可用：词典引擎的原生库是硬依赖，加载失败时 serve 启动失败并报出库路径与修法（放到 `bin/../lib/`
+或设 `FUSHI_DICTS_LIB`），不存在「起来了但查不了词」的状态。
 
 - 简繁互查（中文查词时简体词也查繁體词头、反之亦然）：新版 app 每次查词带上**请求方自己的**开关（app「设置 › 查词 › 简繁互查」），以它为准；不带开关的请求方（浏览器扩展、旧客户端）用服务端配置 `lookup_chinese_script_variants`（默认关，WebUI「设置」页或 `fushi_server ctl settings set '{"lookupChineseScriptVariants":true}'` 改，保存即生效）。两种情况都只在请求声明的查词语言是中文时才互查，语言未知不互查。
 - 原生库定位：`FUSHI_DICTS_LIB` 环境变量 → `bin/../lib/libfushidicts_ffi.so`（Windows `.dll`、macOS `.dylib`）。
+  Windows 自编：`powershell -ExecutionPolicy Bypass -File native/fushidicts/build_windows_dll.ps1`（CMake + VS 2022），
+  macOS 自编：`bash native/fushidicts/build_macos_dylib.sh`（CMake + Xcode），产物在 `native/fushidicts/prebuilt/<平台>/`。
   Linux 自编：`CC=gcc-14 CXX=g++-14 bash native/fushidicts/build_linux_so.sh`，产物
   `native/fushidicts/prebuilt/linux-x64/libfushidicts_ffi.so`（静态链 libstdc++，只动态依赖 glibc；需要支持
   `std::ranges::to` 的编译器，即 GCC 14+，GCC 13 编不过）。CI 的 `build-multiplatform.yml` linux-server 产物与正式发布包
@@ -739,5 +752,5 @@ dart analyze          # CI 用 dart analyze，info 也致命
 dart test             # 配置往返 / 上传分块 / 随包库定位
 ```
 
-引擎纯度守卫：`fushi/test/build/fushi_engine_purity_guard_test.dart`（`fushi_engine` 不得 import
-`package:flutter` / `dart:ui` / 插件 / `package:fushi`）。`dart build cli` 出 bundle 是最终门。
+引擎纯度：analyzer 规则 `fushi_pure_dart_package_imports`（`packages/fushi_lints`；`fushi_engine` / `fushi_server` / `fushi_core` / `fushi_audio` 不得 import
+`package:flutter` / `dart:ui` / 插件 / `package:fushi`，沿传递闭包判定）；pubspec 不声明 Flutter 由 `fushi/test/build/fushi_engine_purity_guard_test.dart` 守。`dart build cli` 出 bundle 是最终门。

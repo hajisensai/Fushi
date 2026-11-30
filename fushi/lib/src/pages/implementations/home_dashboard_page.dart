@@ -3377,7 +3377,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
               SrsReviewPage(deckId: deck.deck.id, deckName: deck.fullName),
         ),
       );
-      if (mounted) bumpSrsRevision(ref);
     });
   }
 

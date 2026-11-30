@@ -125,6 +125,11 @@ jobs:
           INPUT_TAG_NAME: ${{ inputs.tag_name }}
           CALLER_REPO: ${{ github.repository }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          # 暂停调试版自动发布（2026-11-27）：与 release.yml / release-desktop.yml 同名同判据，
+          # 'true' 时 auto 不再挑「develop 新提交 → debug」，formal / beta 照常；显式 channel
+          # 不看它。可复用 workflow 的 vars 取**调用方**仓（hajisensai/fushi-server）的变量，
+          # 所以要停服务端 debug 得在 fushi-server 上另设同名变量（docs/agent/build.md）。
+          PAUSE_DEBUG_RELEASE: ${{ vars.FUSHI_PAUSE_DEBUG_RELEASE }}
         run: python3 tool/server_release_plan.py
       # 公开仓 60 天没有活动会停掉定时 workflow；每轮 auto 调一次 enable（已启用时是空操作）
       # 续期。失败不影响发布。
@@ -296,7 +301,7 @@ jobs:
       # 与 build-multiplatform.yml 各 job 同一步：fushi_asr_onnx_ffi 钉 archive ^4 而本仓钉
       # ^3.6.1，ci/patches/ 里那一行 readBytes→content 补丁不打，dart build cli 直接
       # 编译失败（首跑 run 34798601057 实测，两个平台同一原因）。prepare 两件都做。
-      - name: Pub get (workspace) + pub cache patches
+      - name: Patched pub packages + pub get (workspace)
         shell: bash
         run: bash packages/fushi_server/tool/build_linux_bundle.sh prepare
       - name: Resolve vcpkg cache identity
@@ -441,15 +446,15 @@ jobs:
           trap 'kill $pid 2>/dev/null || true' EXIT
           for _ in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:48780/ && break; sleep 0.5; done
           status="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/status)"
-          echo "$status" | grep -q '"backend":"embedded"' || { echo "::error::embedded torrent engine not loaded"; cat "$cfg/serve.log"; exit 1; }
+          grep -q '"backend":"embedded"' <<< "$status" || { echo "::error::embedded torrent engine not loaded"; cat "$cfg/serve.log"; exit 1; }
           models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"
-          echo "$models" | grep -q '"error"' && { echo "::error::ASR plan error (onnxruntime not loadable?)"; echo "$models"; exit 1; }
-          curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/subscriptions | grep -q '"supported":true' \
-            || { echo "::error::subscriptions capability not reported"; exit 1; }
+          grep -q '"error"' <<< "$models" && { echo "::error::ASR plan error (onnxruntime not loadable?)"; echo "$models"; exit 1; }
+          subs="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/subscriptions)" || { echo "::error::subscriptions endpoint unreachable"; cat "$cfg/serve.log"; exit 1; }
+          grep -q '"supported":true' <<< "$subs" || { echo "::error::subscriptions capability not reported"; exit 1; }
           kill $pid; wait $pid || true
       # 用 **bundle 里那一份** .so 跑 packages/fushi_p2p 的真隧道测试（同进程两端点经直连
       # 地址互拨，不依赖外网）：验的是要发出去的文件能 dlopen、与 Dart 绑定的 ABI 对得上。
-      # 库加载失败时测试整组 skip 且退出码 0，所以还要断言 skip 原因没出现。
+      # 原生库是硬依赖：加载不了测试直接红，退出码就是判据。
       - name: fushi_p2p FFI tests against the bundled .so
         shell: bash
         working-directory: packages/fushi_p2p
@@ -459,12 +464,8 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_P2P_LIB" || { echo "::error::$FUSHI_P2P_LIB missing"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_p2p_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_p2p_test.log"; then
-            echo "::error::fushi_p2p tests were skipped: $FUSHI_P2P_LIB did not load"
-            exit 1
-          fi
-      # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_srs 的真 FFI 测试，并断言没有整组 skip。
+          dart test --reporter expanded
+      # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_srs 的真 FFI 测试。
       - name: fushi_fsrs FFI tests against the bundled .so
         shell: bash
         working-directory: packages/fushi_srs
@@ -474,12 +475,8 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_FSRS_LIB" || { echo "::error::$FUSHI_FSRS_LIB missing"; exit 1; }
           dart pub get
-          dart test test/ffi_fsrs_engine_test.dart --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_fsrs_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_fsrs_test.log"; then
-            echo "::error::fushi_fsrs tests were skipped: $FUSHI_FSRS_LIB did not load"
-            exit 1
-          fi
-      # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_compute 的整个 test 目录，断言没有 skip。
+          dart test test/ffi_fsrs_engine_test.dart --reporter expanded
+      # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_compute 的整个 test 目录。
       - name: fushi_compute FFI tests against the bundled .so
         shell: bash
         working-directory: packages/fushi_compute
@@ -489,11 +486,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_COMPUTE_LIB" || { echo "::error::$FUSHI_COMPUTE_LIB missing"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_compute_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_compute_test.log"; then
-            echo "::error::fushi_compute tests were skipped: $FUSHI_COMPUTE_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       # 拿 bundle 里那一份 libfushi_rwkv.so 做 dlopen 冒烟（ABI 版本取自 src/lib.rs）。
       - name: fushi_rwkv smoke-load from the bundle (Linux)
         shell: bash
@@ -548,17 +541,15 @@ jobs:
         with:
           flutter-version: '3.50.0'
           cache: true
-      - name: Pub get (workspace)
-        working-directory: fushi
-        run: flutter pub get
-      # 与 build-multiplatform.yml 各 job 同一步：fushi_asr_onnx_ffi 钉 archive ^4 而本仓钉
-      # ^3.6.1，ci/patches/ 里那一行 readBytes→content 补丁不打，dart build cli 直接
-      # 编译失败（首跑 run 34798601057 实测，两个平台同一原因）。
-      - name: Apply pub cache patches
-        shell: bash
-        run: |
-          chmod +x ci/apply-patches.sh
-          bash ci/apply-patches.sh
+      # 怎么备 workspace（补丁包链接必须先于 pub get、Flutter SDK 补丁）写在源码树里，随
+      # source_sha 一起走：这个 workflow 构建的是任意 app 提交，配方写在这里就会拿新配方
+      # 去套旧源码。与 linux job 的 build_linux_bundle.sh prepare 对称；不再兼容的旧源码
+      # 由 tool/server_release_plan.py 的 SERVER_BUILD_FLOOR 挡在外面。fushi_asr_onnx_ffi
+      # 钉 archive ^4 而本仓钉 ^3.6.1，补丁不在位 dart build cli 直接编译失败（首跑 run
+      # 34798601057 实测）。
+      - name: Patched pub packages + pub get (workspace)
+        shell: pwsh
+        run: ./packages/fushi_server/tool/build_windows_bundle.ps1 prepare
       - name: Resolve vcpkg cache identity
         id: vcpkg_cache_id
         shell: pwsh
@@ -662,19 +653,16 @@ jobs:
       # 词典引擎 fushidicts_ffi.dll：同 linux job，服务端查词按 bin/../lib/ 定位、变形表按
       # bin/../share/fushi/transforms 定位。此前 Windows 包漏了这一步，互联查词在 Windows
       # 服务端上不可用（启动日志「fushidicts 原生库加载失败 … error code: 126」）。
-      # 编法同 native-fushidicts-gate.yml 的 ctest-msvc：VS 生成器（不用先 source vcvars），
-      # 构建目录放 RUNNER_TEMP 短路径（深路径撞 CMAKE_OBJECT_PATH_MAX）。运行库同 torrent
-      # DLL / app：动态 MSVC 运行库（VC++ 运行库）。失败即 job 失败，不发缺查词能力的包。
+      # 编法只有一份：native/fushidicts/build_windows_dll.ps1（登记表 build.windows，主机测试库
+      # 也是它编的）——VS 生成器（不用先 source vcvars），构建目录放 RUNNER_TEMP 短路径（深路径撞
+      # CMAKE_OBJECT_PATH_MAX），编完自己真加载一次。运行库同 torrent DLL / app：动态 MSVC 运行库
+      # （VC++ 运行库）。失败即 job 失败，不发缺查词能力的包。
       - name: Build and bundle fushidicts (Windows x64)
         shell: pwsh
         run: |
-          $build = "$env:RUNNER_TEMP\fushidicts"
-          cmake -S native/fushidicts -B $build -G "Visual Studio 17 2022" -A x64
-          if ($LASTEXITCODE -ne 0) { throw "fushidicts cmake configure failed ($LASTEXITCODE)" }
-          cmake --build $build --config Release --target fushidicts_ffi
-          if ($LASTEXITCODE -ne 0) { throw "fushidicts cmake build failed ($LASTEXITCODE)" }
+          & native/fushidicts/build_windows_dll.ps1
           $lib = "build/fushi_server_win/bundle/lib/fushidicts_ffi.dll"
-          Copy-Item "$build/Release/fushidicts_ffi.dll" $lib -Force
+          Copy-Item native/fushidicts/prebuilt/windows-x64/fushidicts_ffi.dll $lib -Force
           $env:DICTS_LIB = (Resolve-Path $lib).Path
           @'
           import ctypes
@@ -733,7 +721,7 @@ jobs:
           } finally {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
           }
-      # 同 linux job：拿 bundle 里那一份 DLL 跑真隧道测试，并断言没有整组 skip。
+      # 同 linux job：拿 bundle 里那一份 DLL 跑真隧道测试（加载不了直接红）。
       - name: fushi_p2p FFI tests against the bundled DLL
         shell: bash
         working-directory: packages/fushi_p2p
@@ -743,11 +731,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_P2P_LIB" || { echo "::error::$FUSHI_P2P_LIB missing"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_p2p_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_p2p_test.log"; then
-            echo "::error::fushi_p2p tests were skipped: $FUSHI_P2P_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       - name: fushi_fsrs FFI tests against the bundled DLL
         shell: bash
         working-directory: packages/fushi_srs
@@ -757,12 +741,8 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_FSRS_LIB" || { echo "::error::$FUSHI_FSRS_LIB missing"; exit 1; }
           dart pub get
-          dart test test/ffi_fsrs_engine_test.dart --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_fsrs_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_fsrs_test.log"; then
-            echo "::error::fushi_fsrs tests were skipped: $FUSHI_FSRS_LIB did not load"
-            exit 1
-          fi
-      # 同上：拿 bundle 里那一份 DLL 跑 packages/fushi_compute 的整个 test 目录，断言没有 skip。
+          dart test test/ffi_fsrs_engine_test.dart --reporter expanded
+      # 同上：拿 bundle 里那一份 DLL 跑 packages/fushi_compute 的整个 test 目录。
       - name: fushi_compute FFI tests against the bundled DLL
         shell: bash
         working-directory: packages/fushi_compute
@@ -772,11 +752,7 @@ jobs:
           set -euo pipefail
           test -f "$FUSHI_COMPUTE_LIB" || { echo "::error::$FUSHI_COMPUTE_LIB missing"; exit 1; }
           dart pub get
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_compute_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_compute_test.log"; then
-            echo "::error::fushi_compute tests were skipped: $FUSHI_COMPUTE_LIB did not load"
-            exit 1
-          fi
+          dart test --reporter expanded
       # 拿 bundle 里那一份 fushi_rwkv.dll 做 dlopen 冒烟（ABI 版本取自 src/lib.rs）。
       - name: fushi_rwkv smoke-load from the bundle (Windows)
         shell: bash

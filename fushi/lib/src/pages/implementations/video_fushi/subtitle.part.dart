@@ -195,7 +195,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     BuildContext context,
     VideoPlayerController controller,
   ) {
-    // 网页档：字幕轨来自站点（bridge 抓的整集轨 + DOM 采样 live 轨），见 web_source.part.dart。
+    // 网页档：字幕轨来自站点（bridge 抓的整集轨 + DOM 采样 live 轨）+ 本机导入的轨，副字幕同样
+    // 按「站点视频 → 轨」管，整块见 web_source.part.dart [VideoWebSubtitleTrackRows]。
     if (_webMode) return _buildWebSubtitleTrackRows(context);
     // 选中行前景：M3E 交给面板列表主题（secondaryContainer 色块 +
     // onSecondaryContainer），Apple 照旧强调色。
@@ -2015,20 +2016,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return false;
     }
     // 复制到 video_subtitles/ 持久目录再应用：远端选择按文件路径持久化（见
-    // _applyRemoteSubtitle），原始 pick 可能是 SAF 临时缓存，退出后失效；复制到 app
-    // 拥有的目录才能在重进时按路径重放。复制失败则退回原路径（尽力而为，不阻断应用）。
-    String applyPath = path;
-    try {
-      final Directory destDir = await AppPaths.videoSubtitlesDirectory();
-      await destDir.create(recursive: true);
-      final String dest = p.join(destDir.path, p.basename(path));
-      if (!p.equals(path, dest)) {
-        await File(path).copy(dest);
-      }
-      applyPath = dest;
-    } catch (_) {
-      // 保留原始 pick 路径应用；本次可播，只是可能不持久。
-    }
+    // _applyRemoteSubtitle），见 [_copyImportedSubtitleIntoLibrary]。
+    final String applyPath = await _copyImportedSubtitleIntoLibrary(path);
     // BUG-1861：与远端 Jimaku 下载同理，导入的档案要在字幕轨列表里有自己的行。
     _registerImportedSubtitleSource(applyPath);
     final bool applied = await _applyRemoteSubtitle(controller, applyPath);
@@ -2257,7 +2246,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
     final String label = _remoteEmbeddedSubtitleLabel(track);
     final String source = _remoteEmbeddedSubtitleSource(track);
-    final Directory temp = await getTemporaryDirectory();
+    final Directory temp = await AppPaths.sessionTempDirectory();
     final File subtitle = File(
       p.join(
         temp.path,
@@ -2415,7 +2404,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
               track: track,
               containerOrdinal: ordinal,
               episodeIndex: subEp,
-              tempDirectory: getTemporaryDirectory,
+              tempDirectory: AppPaths.sessionTempDirectory,
             ),
     );
     if (!shown || !mounted || seq != _episodeLoadSeq) return shown;
@@ -2519,7 +2508,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (client == null || info == null) return;
     final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
-    final Directory temp = await getTemporaryDirectory();
+    final Directory temp = await AppPaths.sessionTempDirectory();
     final File subtitle = File(
       p.join(
         temp.path,
@@ -2632,7 +2621,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
-    String applyPath = path;
+    final String applyPath = await _copyImportedSubtitleIntoLibrary(path);
+    // BUG-1861：与远端主字幕导入同理，档案要在**副**字幕轨列表里有自己的行。
+    _registerImportedSubtitleSource(applyPath);
+    await _applyRemoteSecondarySubtitle(controller, applyPath);
+  }
+
+  /// 把用户挑的字幕文件 [path] 拷进 app 自己的 `video_subtitles/` 目录，返回拷贝路径（远端 /
+  /// 网页档的导入共用）：原始 pick 可能是 SAF 临时缓存，退出后失效，拷进 app 拥有的目录才能
+  /// 按路径重放。拷贝失败退回原路径（尽力而为：本次照样能用，只是可能不持久）。
+  Future<String> _copyImportedSubtitleIntoLibrary(String path) async {
     try {
       final Directory destDir = await AppPaths.videoSubtitlesDirectory();
       await destDir.create(recursive: true);
@@ -2640,13 +2638,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (!p.equals(path, dest)) {
         await File(path).copy(dest);
       }
-      applyPath = dest;
+      return dest;
     } catch (_) {
-      // 保留原始 pick 路径应用；本次可用，只是可能不持久。
+      return path;
     }
-    // BUG-1861：与远端主字幕导入同理，档案要在**副**字幕轨列表里有自己的行。
-    _registerImportedSubtitleSource(applyPath);
-    await _applyRemoteSecondarySubtitle(controller, applyPath);
   }
 
   /// 远端模式：关闭副字幕（清副层 + 带戳「显式清除」）。清除也走带戳写（值空 +
@@ -2689,7 +2684,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (streamIndex == null || client == null || info == null) return;
       final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
       try {
-        final Directory temp = await getTemporaryDirectory();
+        final Directory temp = await AppPaths.sessionTempDirectory();
         final File subtitle = File(
           p.join(
             temp.path,
@@ -2925,7 +2920,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         track: track,
         containerOrdinal: ordinal,
         episodeIndex: episode,
-        tempDirectory: getTemporaryDirectory,
+        tempDirectory: AppPaths.sessionTempDirectory,
       );
     }
     return controller.graphicSubtitleTimingInputForTrack(
@@ -3099,7 +3094,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           cancel.future.then((_) => false),
         ]).whenComplete(() => extractDone = true);
       } else {
-        final Directory dir = work = await Directory.systemTemp.createTemp(
+        final Directory dir = work = await createScratchTemp(
           'fushi_graphic_sub_track_',
         );
         payloadPath = p.join(dir.path, 'track.bin');
@@ -3620,7 +3615,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteDiscHostTitle? discTitle = _remoteDiscHostTitle();
     if (discTitle != null) {
       final RemoteVideoSubtitleService remoteService =
-          appRemoteVideoSubtitleService(appModel);
+          appRemoteVideoSubtitleService(appModel.database);
       final RemoteVideoSubtitleTarget remoteTarget = _remoteDiscSubtitleTarget(
         discTitle,
         audioTrack: controller.currentAudioStreamIndex,
@@ -3649,7 +3644,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         audioLanguages: _audioTrackLanguagesOf(controller),
       );
       final RemoteVideoSubtitleService remoteService =
-          appRemoteVideoSubtitleService(appModel);
+          appRemoteVideoSubtitleService(appModel.database);
       return (BuildContext context) => RemoteVideoSubtitleSheet(
         embedded: true,
         service: remoteService,
@@ -4040,7 +4035,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final (InterconnectSyncBackend _, String videoId, int episode) = host;
     await showRemoteVideoSubtitleSheet(
       context: context,
-      service: appRemoteVideoSubtitleService(appModel),
+      service: appRemoteVideoSubtitleService(appModel.database),
       target: _remoteHostSubtitleTarget(
         videoId,
         episode,
@@ -4112,7 +4107,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }) async {
     await showRemoteVideoSubtitleSheet(
       context: context,
-      service: appRemoteVideoSubtitleService(appModel),
+      service: appRemoteVideoSubtitleService(appModel.database),
       target: _remoteDiscSubtitleTarget(
         title,
         audioTrack: controller.currentAudioStreamIndex,
@@ -4662,14 +4657,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
         final Future<String?> fetch = _remoteTimingAudioFetches.putIfAbsent(
           key,
           () async {
-            final Directory dir = await getTemporaryDirectory();
+            final Directory timingAudio = await AppPaths.areaDirectory(
+              AppStorageArea.timingAudioTemp,
+            );
             return extractAudioSegmentViaFfmpeg(
               inputPath: audio.path,
               startMs: 0,
               endMs: durationMs,
               outputPath: p.join(
-                dir.path,
-                'fushi_timing_audio',
+                timingAudio.path,
                 'speech_${DateTime.now().microsecondsSinceEpoch}.aac',
               ),
               audioStreamIndex: audio.audioStreamIndex,
@@ -5108,11 +5104,17 @@ extension _VideoSubtitle on _VideoFushiPageState {
     VideoPlayerController controller,
     String srcPath,
   ) async {
-    if (_currentVideoPath == null) return;
+    // 网页档（站点视频）没有本机视频文件，字幕登记成站点视频的一条轨（反馈 WNUWVgsr6Q：
+    // 此前这里遇到 `_currentVideoPath == null` 直接早退，拖放字幕到网页档播放区静默无反应）。
+    if (!_webMode && _currentVideoPath == null) return;
     if (_subtitleImportsInFlight.contains(srcPath)) return;
     _subtitleImportsInFlight.add(srcPath);
     try {
-      await _importExternalSubtitleInner(controller, srcPath);
+      if (_webMode) {
+        await _importWebSubtitleFile(srcPath, secondary: false);
+      } else {
+        await _importExternalSubtitleInner(controller, srcPath);
+      }
     } finally {
       _subtitleImportsInFlight.remove(srcPath);
     }
@@ -5922,8 +5924,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       headers: headers,
     );
     await relayed.ready;
-    final Directory dir = Directory(
-      p.join((await getTemporaryDirectory()).path, 'fushi_timing_audio'),
+    final Directory dir = await AppPaths.areaDirectory(
+      AppStorageArea.timingAudioTemp,
     );
     await dir.create(recursive: true);
     return extractAudioSegmentViaFfmpeg(
@@ -5954,8 +5956,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     File? dest;
     try {
-      final Directory dir = Directory(
-        p.join((await getTemporaryDirectory()).path, 'fushi_timing_audio'),
+      final Directory dir = await AppPaths.areaDirectory(
+        AppStorageArea.timingAudioTemp,
       );
       await dir.create(recursive: true);
       dest = File(
@@ -5964,12 +5966,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 单声道 64k（clipaudio 默认）：与制卡压缩档同规格，波形 / 互相关 / 16 kHz 转录
       // 都绰绰有余，24 分钟一集约 11 MB。
       await download(dest);
-      if (dest.existsSync() && dest.lengthSync() > 0) return dest.path;
+      if (await dest.exists() && await dest.length() > 0) return dest.path;
     } catch (e, st) {
       ErrorLogService.instance.log('video.remoteTimingAudio', e, st);
     }
     try {
-      if (dest != null && dest.existsSync()) dest.deleteSync();
+      if (dest != null && await dest.exists()) await dest.delete();
     } catch (_) {}
     return null;
   }
@@ -5978,10 +5980,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   void _discardRemoteTimingAudio() {
     for (final Future<String?> fetch in _remoteTimingAudioFetches.values) {
       unawaited(
-        fetch.then((String? path) {
+        fetch.then((String? path) async {
           if (path == null) return;
           try {
-            File(path).deleteSync();
+            await File(path).delete();
           } catch (_) {}
         }),
       );
@@ -6329,7 +6331,7 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
         debugPrint('[VideoFushiPage] remote graphic subtitle track: $error');
         return null;
       }
-      if (!payload.existsSync()) return null;
+      if (!await payload.exists()) return null;
       // 轨头：VobSub / DVB 的 extradata 不在载荷里；PGS 没有也能解（host 404 即无）。
       final File header = File('$stem.header.download.json');
       bool hasHeader = true;
@@ -6344,10 +6346,8 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
         debugPrint('[VideoFushiPage] remote graphic subtitle header: $error');
         hasHeader = false;
       }
-      return (
-        payload: payload,
-        header: hasHeader && header.existsSync() ? header : null,
-      );
+      final bool headerWritten = hasHeader && await header.exists();
+      return (payload: payload, header: headerWritten ? header : null);
     },
   );
 }

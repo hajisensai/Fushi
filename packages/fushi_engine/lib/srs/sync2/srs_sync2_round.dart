@@ -23,7 +23,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart';
 import 'package:fushi_engine/srs/sync2/srs_v1_fence.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsSync2Result;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
 /// 一轮同步要的内核接口（[SrsDbStore] 实现；测试可替身）。
 abstract interface class SrsSync2Host {
@@ -31,9 +31,10 @@ abstract interface class SrsSync2Host {
 
   /// 不改投影的命令（看 head、发件、写 head、摘要、状态）。
   Future<SrsSync2Result> sync2Command(
-    Map<String, Object?> request, {
+    SrsKernelOp op, [
+    Map<String, Object?> args = const <String, Object?>{},
     List<Uint8List> blobs = const <Uint8List>[],
-  });
+  ]);
 
   /// 开一段收段（Dart 侧：整 profile 的 RWKV 回放排到它之后）。新代内核没有收段会话：每批一个写事务，分叉点记在
   /// 库里，[sync2IngestFinish] 换身份（内核 `cmd/sync.rs`）。
@@ -248,10 +249,10 @@ Future<SrsSync2Report> srsSync2Round({
 }) async {
   final SrsSync2Report report = SrsSync2Report();
   onStep?.call('identity');
-  final Map<String, Object?> id = (await host.sync2Command(<String, Object?>{
-    'op': 'identity',
-    'now': nowMs(),
-  })).map;
+  final Map<String, Object?> id = (await host.sync2Command(
+    SrsKernelOp.identity,
+    <String, Object?>{'now': nowMs()},
+  )).map;
   report.locationDir = id['dir'] as String?;
   onStep?.call('handshake');
   final SrsLocationRoot? rooted = await srsSync4LocationRoot(
@@ -301,8 +302,7 @@ Future<SrsSync2Report> srsSync2Round({
   }
   // 收段时可能换了身份（分叉）：发件用换完之后的身份。
   final String self =
-      (await host.sync2Command(<String, Object?>{
-            'op': 'identity',
+      (await host.sync2Command(SrsKernelOp.identity, <String, Object?>{
             'now': nowMs(),
           })).map['device']!
           as String;
@@ -351,14 +351,14 @@ Future<SrsSync2Report> srsSync2Round({
   );
   bool audited = false;
   while (true) {
-    final SrsSync2Result out = await host.sync2Command(<String, Object?>{
-      'op': 'outbox',
-      'progress': progressId,
-      'key': keyHex,
-      if (outboxBudgetBytes != null) 'maxBytes': outboxBudgetBytes,
-      if (outboxSegmentBytes != null) 'segBytes': outboxSegmentBytes,
-      if (!audited) 'present': present,
-    });
+    final SrsSync2Result out = await host
+        .sync2Command(SrsKernelOp.outbox, <String, Object?>{
+          'progress': progressId,
+          'key': keyHex,
+          if (outboxBudgetBytes != null) 'maxBytes': outboxBudgetBytes,
+          if (outboxSegmentBytes != null) 'segBytes': outboxSegmentBytes,
+          if (!audited) 'present': present,
+        });
     audited = true;
     if (out.files.isEmpty) break;
     await srsRunPooled(out.files, kSrsSync2Concurrency, (
@@ -367,11 +367,13 @@ Future<SrsSync2Report> srsSync2Round({
       await location.put(f.$1, f.$2);
       report.uploaded++;
     });
-    final Map<String, Object?> ack = (await host.sync2Command(<String, Object?>{
-      'op': 'outbox_ack',
-      'progress': progressId,
-      'segments': out.map['segments'],
-    })).map;
+    final Map<String, Object?> ack = (await host.sync2Command(
+      SrsKernelOp.outboxAck,
+      <String, Object?>{
+        'progress': progressId,
+        'segments': out.map['segments'],
+      },
+    )).map;
     if (ack['accepted'] != true) {
       // 发件与确认之间本机日志变了（清除了这一批里的操作）：这一轮不写 head，下一轮按当前日志重切。
       return report..error = kSrsSync2OutboxRecut;
@@ -383,7 +385,6 @@ Future<SrsSync2Report> srsSync2Round({
   // 4. head：内容与上次写到这个位置的相同、离上次没满心跳间隔就不写（每写一次 head 都会唤醒连着这个位置的设备）；
   // 上次那个 head 此刻不在位置上就照写。
   Map<String, Object?> headRequest({required bool skip}) => <String, Object?>{
-    'op': 'head',
     'location': locationId,
     'progress': progressId,
     'loc': loc,
@@ -391,10 +392,13 @@ Future<SrsSync2Report> srsSync2Round({
     'now': nowMs(),
     if (skip) 'skipUnchangedMs': kSrsSync2HeadHeartbeat.inMilliseconds,
   };
-  SrsSync2Result head = await host.sync2Command(headRequest(skip: true));
+  SrsSync2Result head = await host.sync2Command(
+    SrsKernelOp.head,
+    headRequest(skip: true),
+  );
   if (head.map['unchanged'] == true &&
       !await location.exists(head.map['path']! as String)) {
-    head = await host.sync2Command(headRequest(skip: false));
+    head = await host.sync2Command(SrsKernelOp.head, headRequest(skip: false));
   }
   String? written;
   int? writtenAtBootMs;
@@ -416,8 +420,8 @@ Future<SrsSync2Report> srsSync2Round({
     }
   }
   final Map<String, Object?> obsolete = (await host.sync2Command(
+    SrsKernelOp.obsolete,
     <String, Object?>{
-      'op': 'obsolete',
       'progress': progressId,
       'archive': archive,
       'present': <String>[
@@ -547,8 +551,8 @@ Future<SrsLocationRoot?> srsSync4LocationRoot({
   final String? keyHex = hs.keyHex;
   report.encrypted = keyHex != null;
   final SrsSync2Result root = await host.sync2Command(
+    SrsKernelOp.locationRoot,
     <String, Object?>{
-      'op': 'location_root',
       'location': locationId,
       'now': nowMs(),
       'has4': meta4 != null,
@@ -558,7 +562,7 @@ Future<SrsLocationRoot?> srsSync4LocationRoot({
       'locs': locs,
       'enableKdf': view.writtenKdf,
     },
-    blobs: <Uint8List>[?meta4, ?meta3],
+    <Uint8List>[?meta4, ?meta3],
   );
   final String state = root.map['state']! as String;
   if (state == kSrs4RootNeedsUpgrade) {
@@ -765,8 +769,8 @@ Future<bool> srsSync2Pull({
       ? kSrs4NoLocation
       : srsLocationOfProgressId(progressId);
   final Map<String, Object?> plan = (await host.sync2Command(
+    SrsKernelOp.plan,
     <String, Object?>{
-      'op': 'plan',
       'location': planLocation,
       'now': nowMs(),
       'loc': ?loc,
@@ -776,7 +780,7 @@ Future<bool> srsSync2Pull({
       },
       'relayed': relayedHeads.length,
     },
-    blobs: <Uint8List>[...heads, ...relayedHeads],
+    <Uint8List>[...heads, ...relayedHeads],
   )).map;
   report.errors.addAll(<String>[
     for (final Object? x in (plan['errors'] as List?) ?? const <Object?>[])

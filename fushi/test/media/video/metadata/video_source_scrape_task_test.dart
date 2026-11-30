@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_pending_note.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
@@ -27,6 +29,123 @@ void main() {
     sortOrder: 0,
     createdAt: 1,
   );
+
+  group('报告里的「出错」与「干净没认出来」', () {
+    SourceScrapeIssue noted(VideoScrapePendingCause cause, String reason) =>
+        SourceScrapeIssue(
+          workTitle: 'w',
+          message: encodeVideoScrapePendingNote(
+            VideoScrapePendingNote(
+              cause: cause,
+              aiOutcome: VideoScrapeAiOutcome.notAsked,
+              candidateCount: 0,
+              workKeys: const <String>['book:w'],
+              reason: reason,
+            ),
+          ),
+        );
+
+    test('原因码逐个表态：只有资料源不可用与出错算出错', () {
+      expect(
+        <VideoScrapePendingCause>[
+          for (final VideoScrapePendingCause cause
+              in VideoScrapePendingCause.values)
+            if (cause.isFault) cause,
+        ],
+        <VideoScrapePendingCause>[
+          VideoScrapePendingCause.providerUnavailable,
+          VideoScrapePendingCause.error,
+        ],
+      );
+    });
+
+    test('查无记在 errors / failedWorks 里，但不算出错', () {
+      final SourceScrapeReport report = SourceScrapeReport(
+        sourceIds: const <int>[1],
+        totalWorks: 2,
+        failedWorks: 1,
+        pendingConfirmations: 1,
+        errors: <SourceScrapeIssue>[
+          noted(VideoScrapePendingCause.notFound, '查无'),
+        ],
+      );
+      expect(report.errors.single.isFault, isFalse);
+      expect(report.errors.single.reason, '查无');
+      expect(report.faults, isEmpty);
+      expect(report.faultedWorks, 0);
+      expect(report.unidentifiedWorks, 2);
+    });
+
+    test('资料源不可用 / 出错 / 不带标记的条目都是出错；封禁跳过一条记录顶多部作品', () {
+      final SourceScrapeReport report = SourceScrapeReport(
+        sourceIds: const <int>[1],
+        totalWorks: 6,
+        succeededWorks: 1,
+        failedWorks: 5,
+        errors: <SourceScrapeIssue>[
+          noted(VideoScrapePendingCause.notFound, '查无'),
+          noted(VideoScrapePendingCause.error, 'db exploded'),
+          // 封禁后整批跳过：一条来源级记录，failedWorks 加的是作品数（这里 3 部）。
+          noted(VideoScrapePendingCause.providerUnavailable, 'AniDB banned'),
+          // 成功作品的侧车写入失败：不带标记、不计 failedWorks。
+          const SourceScrapeIssue(workTitle: 'ok', message: 'nfo write failed'),
+        ],
+      );
+      expect(report.faults.map((SourceScrapeIssue i) => i.reason), <String>[
+        'db exploded',
+        'AniDB banned',
+        'nfo write failed',
+      ]);
+      expect(report.faultedWorks, 4);
+      expect(report.unidentifiedWorks, 1);
+    });
+
+    test('merge 之后分类不变', () {
+      final SourceScrapeReport merged =
+          SourceScrapeReport(
+            sourceIds: const <int>[1],
+            totalWorks: 1,
+            failedWorks: 1,
+            errors: <SourceScrapeIssue>[
+              noted(VideoScrapePendingCause.notFound, '查无'),
+            ],
+          ).merge(
+            SourceScrapeReport(
+              sourceIds: const <int>[2],
+              totalWorks: 1,
+              failedWorks: 1,
+              errors: <SourceScrapeIssue>[
+                noted(VideoScrapePendingCause.error, 'boom'),
+              ],
+            ),
+          );
+      expect(merged.faultedWorks, 1);
+      expect(merged.unidentifiedWorks, 1);
+    });
+
+    test('AI 请求失败从 warnings 的 ai:failed 记录读', () {
+      final SourceScrapeReport report = SourceScrapeReport(
+        sourceIds: const <int>[1],
+        totalWorks: 1,
+        pendingConfirmations: 1,
+        warnings: <SourceScrapeIssue>[
+          SourceScrapeIssue(
+            workTitle: 'w',
+            message: encodeVideoScrapeAiFailedNote('timeout'),
+          ),
+          SourceScrapeIssue(
+            workTitle: 'w',
+            message: encodeVideoScrapeAiDeclinedNote(
+              const AiVideoIdentityDecision(key: null, confidence: 0.2),
+            ),
+          ),
+        ],
+      );
+      expect(report.aiFailures.single.reason, 'timeout');
+      expect(report.faults, isEmpty, reason: '协调器把它记成待确认，不算错');
+      expect(report.faultedWorks, 0);
+    });
+  });
 
   test('哈希字节进度只节流通知，阶段/作品变化立即通知，尾沿补上最后一条', () async {
     final _HashProgressRunner runner = _HashProgressRunner();

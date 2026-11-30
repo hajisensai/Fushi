@@ -26,7 +26,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'srs_location_store.dart';
 import 'srs_sync2_round.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsSync2Result;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
 /// 位置开了加密但本机没有口令：这一轮不同步该位置（UI 提示输入口令）。
 const String kSrsSync2NeedsKey = 'srs location needs passphrase';
@@ -183,14 +183,14 @@ Future<SrsLocationKey> srsDeriveLocationKey(
   bool pendingEnable = false,
 }) async {
   final SrsKdf k = kdf ?? SrsKdf.fresh();
-  final SrsSync2Result r = await host.sync2Command(<String, Object?>{
-    'op': 'derive_key',
-    'passphrase': passphrase,
-    'salt': k.saltHex,
-    'm': k.memoryKib,
-    't': k.iterations,
-    'p': k.parallelism,
-  });
+  final SrsSync2Result r = await host
+      .sync2Command(SrsKernelOp.deriveKey, <String, Object?>{
+        'passphrase': passphrase,
+        'salt': k.saltHex,
+        'm': k.memoryKib,
+        't': k.iterations,
+        'p': k.parallelism,
+      });
   return SrsLocationKey(
     keyHex: r.map['key']! as String,
     kdf: k,
@@ -328,16 +328,18 @@ class SrsMediaCipher {
 
   Future<Uint8List> seal(String name, Uint8List plain) async =>
       (await host.sync2Command(
-        <String, Object?>{'op': 'seal', 'key': keyHex, 'name': name},
-        blobs: <Uint8List>[plain],
+        SrsKernelOp.seal,
+        <String, Object?>{'key': keyHex, 'name': name},
+        <Uint8List>[plain],
       )).files.single.$2;
 
   /// 解不开（被篡改 / 口令不对）时返回 null。
   Future<Uint8List?> open(String name, Uint8List sealed) async {
     try {
       return (await host.sync2Command(
-        <String, Object?>{'op': 'open', 'key': keyHex, 'name': name},
-        blobs: <Uint8List>[sealed],
+        SrsKernelOp.open,
+        <String, Object?>{'key': keyHex, 'name': name},
+        <Uint8List>[sealed],
       )).files.single.$2;
     } on Object {
       return null;

@@ -37,6 +37,9 @@ on:
       - 'packages/fushi_audio/test/parsers/subtitle_parity_corpus.dart'
       - '.github/actions/setup-fushi-compute/**'
       - '.github/workflows/native-compute-gate.yml'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
 
 permissions:
   contents: read
@@ -126,6 +129,10 @@ jobs:
           cache: true
       - name: Build fushi_compute (macOS arm64 dylib)
         uses: ./.github/actions/setup-fushi-compute
+      # Before any pub get in the workspace: the root pubspec overrides the patched
+      # packages with links under .dart_tool/fushi_patched/ that this creates.
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        run: bash ci/apply-patches.sh
       - name: Subtitle native parity (arm64 digests)
         shell: bash
         working-directory: packages/fushi_audio

@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -224,7 +225,7 @@ class MigrationManifest {
         orElse: () => null,
       );
       if (entry == null) return (const <String, int>{}, null);
-      tmp = await Directory.systemTemp.createTemp('fushi_migration_manifest_');
+      tmp = await createScratchTemp('fushi_migration_manifest_');
       final String dbPath = p.join(tmp.path, entry.name);
       final OutputFileStream out = OutputFileStream(dbPath);
       writeZipEntryStreaming(entry, out);

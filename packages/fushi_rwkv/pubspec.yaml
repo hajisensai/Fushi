@@ -1,7 +1,7 @@
 name: fushi_rwkv
 resolution: workspace
 description: >-
-  native/fushi_rwkv（Rust RWKV-Instant 推理：大模型 / Instant-Only sm98 小模型，AGPL-3.0-or-later）的 FFI 绑定、
+  native/fushi_rwkv（Rust RWKV-Instant 推理：大模型 / Instant-Only 小模型 sm113 / sm130io，AGPL-3.0-or-later）的 FFI 绑定、
   库定位与常驻 worker isolate。纯 Dart，不依赖 Flutter / 插件。硬依赖：库加载失败抛带原因的
   FushiRwkvUnavailableError，没有 Dart 回退实现。
 publish_to: none
@@ -14,6 +14,9 @@ dependencies:
   # Pointer.asTypedList 的唯一入口（绕开 Dart JIT 去优化物化视图的崩溃，见包内注释）。
   fushi_ffi_view:
     path: ../fushi_ffi_view
+  # 后台 isolate 随所有者退出（spawnOwnedIsolate，owned_isolate.dart）。
+  fushi_core:
+    path: ../fushi_core
 
 dev_dependencies:
   test: ^1.24.0

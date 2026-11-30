@@ -1708,6 +1708,14 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
     super.dispose();
   }
 
+  /// P2P 开关 / 中继保存之后：隧道没挂上就把原因报出来（与启动失败同一条提示通道）。
+  void _reportP2pFailure() {
+    final String? error = _serverController.p2pLastError;
+    if (error != null && mounted) {
+      _showSnackBar(context, t.sync_error(message: error));
+    }
+  }
+
   void _onRoleRevision() {
     if (mounted) setState(() {});
   }
@@ -1993,39 +2001,48 @@ class _ServerModeWidgetState extends State<_ServerModeWidget> {
               minLines: 1,
               onChanged: _setPublicUrls,
             ),
-            // P2P 隧道：原生库随包的平台才出现（缺库时整个能力不可用）。
-            if (InterconnectP2pRuntime.isAvailable) ...<Widget>[
-              const SizedBox(height: 8),
-              AdaptiveSettingsSwitchRow(
-                title: t.sync_p2p_enable,
-                subtitle: t.sync_p2p_enable_hint,
-                value: _p2pEnabled,
-                onChanged: (bool v) async {
-                  setState(() => _p2pEnabled = v);
-                  await _serverController.setP2pEnabled(v);
-                },
+            // P2P 隧道（fushi_p2p 是硬依赖，每个平台都随包）。
+            const SizedBox(height: 8),
+            AdaptiveSettingsSwitchRow(
+              title: t.sync_p2p_enable,
+              // 隧道没挂上（含原生库加载不了）时这一行直接显示原因：开关表示的是用户的
+              // 选择，不能让它在失败时看起来和成功一样。
+              subtitle: switch (_serverController.p2pLastError) {
+                final String error when _p2pEnabled => t.sync_error(
+                  message: error,
+                ),
+                _ => t.sync_p2p_enable_hint,
+              },
+              value: _p2pEnabled,
+              onChanged: (bool v) async {
+                setState(() => _p2pEnabled = v);
+                await _serverController.setP2pEnabled(v);
+                _reportP2pFailure();
+              },
+            ),
+            if (_p2pEnabled) ...<Widget>[
+              FushiTextField(
+                controller: _p2pRelayController,
+                labelText: t.sync_p2p_relay_urls,
+                hintText: t.sync_p2p_relay_urls_hint,
+                keyboardType: TextInputType.multiline,
+                maxLines: 3,
+                minLines: 1,
               ),
-              if (_p2pEnabled) ...<Widget>[
-                FushiTextField(
-                  controller: _p2pRelayController,
-                  labelText: t.sync_p2p_relay_urls,
-                  hintText: t.sync_p2p_relay_urls_hint,
-                  keyboardType: TextInputType.multiline,
-                  maxLines: 3,
-                  minLines: 1,
-                ),
-                // 显式保存才重建端点：多行框里回车只是换行，逐字重建又会在半截
-                // 地址上反复断连。
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FushiTextButton(
-                    onPressed: () => _serverController.setP2pRelayUrls(
+              // 显式保存才重建端点：多行框里回车只是换行，逐字重建又会在半截
+              // 地址上反复断连。
+              Align(
+                alignment: Alignment.centerRight,
+                child: FushiTextButton(
+                  onPressed: () async {
+                    await _serverController.setP2pRelayUrls(
                       _p2pRelayController.text.split(RegExp(r'[\r\n]+')),
-                    ),
-                    child: Text(t.dialog_save),
-                  ),
+                    );
+                    _reportP2pFailure();
+                  },
+                  child: Text(t.dialog_save),
                 ),
-              ],
+              ),
             ],
             const SizedBox(height: 12),
             Text(
@@ -2631,7 +2648,9 @@ class _InterconnectProfileTransferWidgetState
     final String json = await repo.exportProfileToJson(
       activeId,
       // 与「配置管理」页导出同参：剥掉指向本机 custom_fonts/ 的绝对路径。
-      fontsRootDirectory: p.join(appModel.appDirectory.path, 'custom_fonts'),
+      fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
+        appModel.appDirectory.path,
+      ),
     );
     return InterconnectSyncBackend.instance.putRemoteProfileJson(
       json,

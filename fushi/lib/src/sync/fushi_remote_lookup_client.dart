@@ -9,6 +9,8 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show kRemoteDictionaryMediaMaxBytes, safeDictionaryMediaPath;
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show StorageFileEntry, measureTreeFiles;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show
         RemoteLookupDictionaryConfig,
@@ -20,6 +22,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 互联配对查询：本次调用尝试了至少一个已启用候选地址，但**没有任何一个候选
 /// 返回过 HTTP 响应**（连接拒绝 / 超时 / DNS 解析失败等传输层失败）——即
@@ -125,7 +128,9 @@ class FushiRemoteLookupClient {
 
   static Future<Directory> _defaultPinnedAudioCacheDirectory() async {
     final Directory supportRoot = await AppPaths.supportRootDirectory();
-    return Directory(p.join(supportRoot.path, 'remote_lookup_audio_cache'));
+    return Directory(
+      AppStorageArea.remoteLookupAudioCache.pathUnder(supportRoot.path),
+    );
   }
 
   /// 查远端词典。三种结局（与 [lookupAudioUrl] 对称）：
@@ -557,43 +562,52 @@ Future<void> _pruneRemoteAudioCache(
   final DateTime now = DateTime.now();
   final DateTime expiresBefore = now.subtract(kRemoteAudioMaterializedCacheTtl);
   final DateTime staleStagingBefore = now.subtract(const Duration(hours: 1));
-  final List<({File file, FileStat stat})> survivors =
-      <({File file, FileStat stat})>[];
 
+  // 写到一半被打断的暂存目录（`write_*`）：只看目录本身的修改时刻，不量大小。
   await for (final FileSystemEntity entity in cache.list(followLinks: false)) {
+    if (entity is! Directory || !p.basename(entity.path).startsWith('write_')) {
+      continue;
+    }
     try {
-      final FileStat stat = await entity.stat();
-      if (entity is Directory) {
-        if (p.basename(entity.path).startsWith('write_') &&
-            stat.modified.isBefore(staleStagingBefore)) {
-          await entity.delete(recursive: true);
-        }
-        continue;
+      if ((await entity.stat()).modified.isBefore(staleStagingBefore)) {
+        await entity.delete(recursive: true);
       }
-      if (entity is! File) continue;
-      if (entity.path != protectedPath &&
-          stat.accessed.isBefore(expiresBefore)) {
-        await entity.delete();
-        continue;
-      }
-      survivors.add((file: entity, stat: stat));
     } on FileSystemException {
       // Cache cleanup is best-effort. A concurrent lookup can rename/delete an
       // entry between list() and stat()/delete(); the next pass reconciles it.
     }
   }
 
-  int totalBytes = survivors.fold<int>(
-    0,
-    (int total, ({File file, FileStat stat}) entry) => total + entry.stat.size,
+  // 成品（缓存目录第一层的文件）的大小与访问时刻经唯一的占用遍历取（后台 isolate），
+  // 不在这里另列目录量一遍。
+  final List<StorageFileEntry> survivors = <StorageFileEntry>[];
+  for (final StorageFileEntry entry in await measureTreeFiles(cache.path)) {
+    if (!p.equals(p.dirname(entry.path), cache.path)) continue;
+    if (entry.path != protectedPath && entry.accessed.isBefore(expiresBefore)) {
+      try {
+        await File(entry.path).delete();
+      } on FileSystemException {
+        // Concurrent cache consumers may already have removed this entry.
+      }
+      continue;
+    }
+    survivors.add(entry);
+  }
+
+  int totalBytes = 0;
+  for (final StorageFileEntry entry in survivors) {
+    totalBytes += entry.bytes;
+  }
+  survivors.sort(
+    (StorageFileEntry a, StorageFileEntry b) =>
+        a.accessed.compareTo(b.accessed),
   );
-  survivors.sort((a, b) => a.stat.accessed.compareTo(b.stat.accessed));
-  for (final ({File file, FileStat stat}) entry in survivors) {
+  for (final StorageFileEntry entry in survivors) {
     if (totalBytes <= kRemoteAudioMaterializedCacheMaxBytes) break;
-    if (entry.file.path == protectedPath) continue;
+    if (entry.path == protectedPath) continue;
     try {
-      await entry.file.delete();
-      totalBytes -= entry.stat.size;
+      await File(entry.path).delete();
+      totalBytes -= entry.bytes;
     } on FileSystemException {
       // Concurrent cache consumers may already have removed this entry.
     }

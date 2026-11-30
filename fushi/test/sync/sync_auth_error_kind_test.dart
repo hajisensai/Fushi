@@ -7,6 +7,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 
 import '../helpers/source_guard.dart';
 
@@ -517,6 +518,38 @@ void main() {
       }
       expect(caught!.kind, SyncAuthFailureKind.forbidden);
       expect(friendlySyncError(caught), contains('HTTPS required'));
+    });
+
+    test('互联 host 的判门拒绝（统一 JSON）：给用户看 message，不是整段 JSON', () {
+      final SyncErrorBody? body = parseSyncErrorBody(
+        InterconnectDenial.httpsRequired.body,
+      );
+      expect(body!.denial, InterconnectDenial.httpsRequired);
+      expect(body.displayReason, InterconnectDenial.httpsRequired.message);
+      final WebDavOps peer = WebDavOps(
+        baseUrl: 'http://127.0.0.1:1/dav',
+        username: 'hibiki',
+        password: 't',
+      );
+      SyncAuthError? caught;
+      try {
+        peer.checkStatus(403, 'GET /svc', serverReason: body);
+      } on SyncAuthError catch (e) {
+        caught = e;
+      }
+      expect(caught!.kind, SyncAuthFailureKind.forbidden);
+      expect(caught.serverReason, InterconnectDenial.httpsRequired.message);
+      // 旧版 host 的纯文本原因、别的服务端的 JSON 都不是判门拒绝。
+      expect(
+        parseSyncErrorBody('HTTPS required for service config')!.denial,
+        isNull,
+      );
+      expect(parseSyncErrorBody('{"error":"disabled"}')!.denial, isNull);
+      // 旧版 host 的 `peer_token_required` 读成同一项。
+      expect(
+        parseSyncErrorBody('{"error":"peer_token_required"}')!.denial,
+        InterconnectDenial.pairedPeerRequired,
+      );
     });
 
     test('一台对端都没配对：不再把裸英文原文摔给用户', () {

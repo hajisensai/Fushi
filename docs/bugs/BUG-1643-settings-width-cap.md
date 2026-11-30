@@ -18,5 +18,10 @@
   `fushi/test/pages/popup_layout_width_columns_test.dart`、
   `fushi/test/pages/settings_wide_left_aligned_test.dart`。
   变异实测：把 `null` 改回 `960` → 守卫红（exit 1，2 个失败）；还原 → 绿（5 tests passed）。
+- **后续（2026-11-28）**：`DesktopContentKind.settings` 档位已删。它最后一个使用点是设置主页的
+  Cupertino 窄屏分支（随隐藏的 Cupertino 设计系统删除），`ModuleSettingsView` 自 BUG-1658 起就不套
+  `DesktopContentLayout`；`platform_utils_settings_width_test.dart` 随档位一起删除，上面三份既有契约
+  里钉它的断言同步去掉。`DesktopContentLayout` 现存两档（`readerShelf` / `dictionary`）都不限宽、
+  不留白，由 `platform_layout_test.dart` 遍历枚举钉住。
 - **备注**：阅读器内的设置**弹窗**（`FushiSettingsDialogPage` 的 `kFushiSettingsDialogMaxWidth` = 900）
   是弹窗尺寸、且是 BUG-1546 按用户要求从 560 放宽来的，不在本次范围内，未动。

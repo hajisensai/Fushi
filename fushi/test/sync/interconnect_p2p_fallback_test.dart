@@ -28,6 +28,7 @@ import 'package:http/http.dart' as http;
 
 import '../srs/srs_test_support.dart';
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String _hostId = 'HOST-P2P';
 const String _token = 'shared-token';
@@ -91,18 +92,18 @@ void main() {
             : null;
       },
     );
-    server =
-        FushiSyncServer(
-            syncDataDir: dir.path,
-            port: 0,
-            token: _token,
-            allowLan: true,
-          )
-          ..hostId = _hostId
-          ..interfaceLister = (() async => <NetworkInterface>[])
-          ..srsRemoteStoreProvider = (() => service);
+    server = partialSyncServer(
+      syncDataDir: dir.path,
+      port: 0,
+      token: _token,
+      allowLan: true,
+
+      hostId: _hostId,
+      srsRemoteStoreProvider: (() => service),
+      interfaceLister: () async => <NetworkInterface>[],
+    );
     await server.start();
-    tunnelPort = await server.startP2pListener();
+    tunnelPort = await server.startP2pListener(peerResolver: (int _) => null);
     deadDirect = await closedLocalUrl();
     node = InterconnectP2pNode.forTesting(
       _TunnelPort(() => tunnelPort),
@@ -201,7 +202,7 @@ void main() {
       peer: peerWith(_token),
     );
     addTearDown(client.cancelPending);
-    final Map<String, dynamic> hello = await client.call('hello');
+    final Map<String, dynamic> hello = await client.call(SrsCollectionOp.hello);
     expect(hello, isNotEmpty, reason: '不等 30 秒 TTL：组内 p2p:// 就是可拨的转发口');
     expect(await client.media('card.png'), <int>[1, 2, 3, 4]);
     expect(hostOps, containsAll(<String>['store', 'media/card.png']));
@@ -232,7 +233,7 @@ void main() {
     );
     addTearDown(client.cancelPending);
     await expectLater(
-      client.call('hello'),
+      client.call(SrsCollectionOp.hello),
       throwsA(
         isA<SyncAuthError>().having(
           (SyncAuthError e) => e.kind,

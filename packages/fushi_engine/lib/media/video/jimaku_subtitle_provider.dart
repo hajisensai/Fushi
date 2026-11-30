@@ -84,6 +84,7 @@ class JimakuVideoSubtitleProvider
         // 按集问服务端失败：本条目已拿到的可用候选（本地筛中的单集 + 整季包）照样
         // 交出去，失败如实带回，不继续问后面的条目（失败多半是限流，再问只会更糟）。
         Object? episodeLookupError;
+        StackTrace? episodeLookupStack;
         try {
           // 先列一次全表：整季压缩包（BUG-3000 跟进，`Show (01-26).zip` 猜不出单集，
           // 服务端 `?episode=` 会把它滤掉）只能从全表补，这一次省不掉。
@@ -125,8 +126,9 @@ class JimakuVideoSubtitleProvider
                 ),
                 ...files,
               ];
-            } on Object catch (error) {
+            } on Object catch (error, stack) {
               episodeLookupError = error;
+              episodeLookupStack = stack;
             }
           }
         } on Object catch (error) {
@@ -170,7 +172,8 @@ class JimakuVideoSubtitleProvider
         }
         if (episodeLookupError != null) {
           if (candidates.isEmpty) {
-            throw episodeLookupError;
+            // 原样重抛（保留原栈），与本条目在全表那一步失败时的传播一致。
+            Error.throwWithStackTrace(episodeLookupError, episodeLookupStack!);
           }
           failures.add(_jimakuFailure('search', episodeLookupError));
           break;

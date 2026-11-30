@@ -79,14 +79,28 @@ AgentToolSpec serverAgentToolSpecOf(FushiOp op) {
 ///
 /// 与 app 的 `AiAgentToolbox` 同一套执行规则（app 那份依赖 Flutter 侧装配，服务端
 /// 不能直接复用）：可逆操作直接注入表态参数、不可逆 / 强制确认的只在
-/// [AgentToolInvocation.confirmed] 时注入；撤销按记录里的载荷调 [OpUndo.revert]。
+/// [AgentToolInvocation.confirmed] 时注入；撤销按记录里的载荷调 [OpUndo.revert]；
+/// 长任务（`longRunning`，如 `server.download.add`）用与 app 同一份 [OpTaskWatcher]
+/// 轮询，结束后在对话里报告并自动续一轮（spec §6.1）。
 class ServerAgentToolbox implements AgentToolbox {
   ServerAgentToolbox({
     required this.invoker,
     required this.db,
     DateTime Function()? clock,
     this.resident = kServerAgentResidentOps,
-  }) : _clock = clock ?? DateTime.now;
+    Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
+  }) : _clock = clock ?? DateTime.now,
+       tasks = OpTaskWatcher(
+         opOf: (String id) => invoker.catalog[id],
+         clock: clock,
+         pollInterval: taskPollInterval,
+       );
+
+  /// 长任务轮询；结束时经 [OpTaskWatcher.onFinished] 通知。
+  final OpTaskWatcher tasks;
+
+  /// 停掉所有在途的长任务轮询。
+  void dispose() => tasks.dispose();
 
   final OpInvoker invoker;
   final FushiDatabase db;
@@ -154,8 +168,11 @@ class ServerAgentToolbox implements AgentToolbox {
       }
       return AgentToolResult.error('internal', '$error');
     }
+    // 任务 id 一律经 tasks.track 取（长任务随即开始盯）：只读操作不记操作日志，
+    // 但它起的长任务同样要有人盯到终态。
+    final String? taskId = tasks.track(invocation.sessionId, op, result.result);
     if (spec.risk == OpRisk.read) {
-      return AgentToolResult.ok(result.result, taskId: _taskId(result.result));
+      return AgentToolResult.ok(result.result, taskId: taskId);
     }
     final int actionId = await _record(
       invocation,
@@ -168,7 +185,7 @@ class ServerAgentToolbox implements AgentToolbox {
       actionId: result.undo == null ? null : '$actionId',
       before: result.undo?.before,
       after: result.undo?.after,
-      taskId: _taskId(result.result),
+      taskId: taskId,
     );
   }
 
@@ -237,12 +254,6 @@ class ServerAgentToolbox implements AgentToolbox {
     }
     return AgentUndoResult(status, outcome.message);
   }
-
-  static String? _taskId(Object? result) {
-    if (result is! Map) return null;
-    final Object? id = result['taskId'] ?? result['jobId'];
-    return id == null ? null : '$id';
-  }
 }
 
 /// 服务端多久清一次过期的 AI 助手存档。
@@ -299,7 +310,7 @@ AiProviderConfig? resolveServerAgentProvider(ServerAiSettings settings) =>
 
 /// 装配服务端的 AI 助手 provider。[dispatch] 现取：admin API 在 host 启动之后才建，
 /// 还没接上时报 `not_ready`。[srs] 现取复习库：给了才带复习库内容的操作
-/// （admin_srs_ctl.dart）。[llmFactory] / [clock] 只给测试注入。
+/// （admin_srs_ctl.dart）。[llmFactory] / [clock] / [taskPollInterval] 只给测试注入。
 AgentAssistantHost createServerAgentAssistantHost({
   required ServerConfig Function() config,
   required FushiDatabase db,
@@ -307,6 +318,7 @@ AgentAssistantHost createServerAgentAssistantHost({
   ServerSrs? Function()? srs,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
+  Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
 }) {
   final ServerAiSettings settings = ServerAiSettings(() => config().ai);
   OpInvoker? cached;
@@ -358,10 +370,21 @@ AgentAssistantHost createServerAgentAssistantHost({
         client = AiChatClient();
         llm = AiClientAgentLlm(client: client, provider: provider);
       }
+      final ServerAgentToolbox toolbox = ServerAgentToolbox(
+        invoker: ops,
+        db: db,
+        clock: clock,
+        taskPollInterval: taskPollInterval,
+      );
       return AgentSessionParts(
         llm: llm,
-        toolbox: ServerAgentToolbox(invoker: ops, db: db, clock: clock),
-        release: () => client?.close(),
+        toolbox: toolbox,
+        // 长任务结束：host 会话层接通知——在对话里报告、自动续一轮并存档。
+        tasks: toolbox.tasks,
+        release: () {
+          toolbox.dispose();
+          client?.close();
+        },
       );
     },
   );

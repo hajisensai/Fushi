@@ -40,6 +40,7 @@ import 'dart:isolate';
 
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsOpTooLargeException;
@@ -154,9 +155,7 @@ Future<SrsFushiSrsExport> srsExportFushiSrs(
   Directory? mediaRoot,
   bool withMedia = true,
 }) async {
-  final Directory staging = await Directory.systemTemp.createTemp(
-    'fushi_srs_export_',
-  );
+  final Directory staging = await createScratchTemp('fushi_srs_export_');
   try {
     final String opsPath = p.join(staging.path, 'ops.bin');
     final Map<String, Object?> core = await store.sync2ExportOps(opsPath);
@@ -243,9 +242,7 @@ Future<SrsFushiSrsImport> srsImportFushiSrs(
   Directory? mediaRoot,
   Future<bool> Function(SrsFushiSrsForeign foreign)? confirmForeign,
 }) async {
-  final Directory staging = await Directory.systemTemp.createTemp(
-    'fushi_srs_import_',
-  );
+  final Directory staging = await createScratchTemp('fushi_srs_import_');
   try {
     final String opsPath = p.join(staging.path, 'ops.bin');
     final _FushiSrsRead read = await _runReadFushiSrs(

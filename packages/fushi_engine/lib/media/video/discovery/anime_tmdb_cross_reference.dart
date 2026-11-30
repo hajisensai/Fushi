@@ -27,6 +27,7 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_transport.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 只读交叉引用端口（测试注入假实现）。
 abstract interface class AnimeTmdbCrossReference {
@@ -184,8 +185,9 @@ class AnimeTmdbCrossReferenceStore implements AnimeTmdbCrossReference {
         _directory ??
         Directory(
           p.join(
-            (await enginePaths.supportRootDirectory()).path,
-            'video_metadata',
+            EngineStorageArea.videoMetadata.pathUnder(
+              (await enginePaths.supportRootDirectory()).path,
+            ),
             'fribb',
           ),
         );

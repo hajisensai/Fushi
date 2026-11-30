@@ -121,13 +121,46 @@ abstract final class AudiobookStorage {
   /// 固化进 `<docs>/audiobooks/<hash>/` 持久目录名，不得漂移。
   static String _stableHash(String input) => fnv1a32Hex(utf8.encode(input));
 
+  /// [bookUid] 的 persist 目录 `<documents>/audiobooks/<fnv1a32Hex(bookUid)>` 的纯派生
+  /// （**不创建**）。[ensurePersistDir] 与存储页的占用统计都走这一处：persist 目录
+  /// 长什么样只有这里知道，别处不另抄一份哈希规则。
+  static String persistDirPathUnder(String documentsRootPath, String bookUid) =>
+      p.join(_persistRootUnder(documentsRootPath), _stableHash(bookUid));
+
+  static String _persistRootUnder(String documentsRootPath) =>
+      p.join(documentsRootPath, 'audiobooks');
+
+  /// 一行有声书 / 字幕书在库里记着的音频真实路径：legacy 的 `audioRoot`（目录模式）加
+  /// `audioPathsJson`（文件列表模式），两列全取（重叠由调用方去嵌套）。同步导入的
+  /// 有声书落的是明文目录而不是 [persistDirPathUnder] 的哈希目录（BUG-1893），所以
+  /// 「这本书的音频在哪」必须以这两列为准。坏 JSON 降级成没有文件列表。
+  static List<String> recordedAudioPaths({
+    required String? audioRoot,
+    required String? audioPathsJson,
+  }) {
+    final List<String> out = <String>[
+      if (audioRoot != null && audioRoot.isNotEmpty) audioRoot,
+    ];
+    if (audioPathsJson == null || audioPathsJson.isEmpty) return out;
+    try {
+      final Object? decoded = jsonDecode(audioPathsJson);
+      if (decoded is List) {
+        for (final Object? item in decoded) {
+          if (item is String && item.isNotEmpty) out.add(item);
+        }
+      }
+    } on FormatException {
+      // 旧行 / 手改坏值：当作没有文件列表，仍保留 audioRoot。
+    }
+    return out;
+  }
+
   static Future<Directory> ensurePersistDir(String bookUid) async {
     final Directory docs = await _documentsRoot();
-    final String hash = _stableHash(bookUid);
     final Directory oldDir = Directory(
-      p.join(docs.path, 'audiobooks', bookUid.hashCode.toRadixString(16)),
+      p.join(_persistRootUnder(docs.path), bookUid.hashCode.toRadixString(16)),
     );
-    final Directory dir = Directory(p.join(docs.path, 'audiobooks', hash));
+    final Directory dir = Directory(persistDirPathUnder(docs.path, bookUid));
     if (!dir.existsSync() && oldDir.existsSync()) {
       oldDir.renameSync(dir.path);
     }
@@ -176,7 +209,7 @@ abstract final class AudiobookStorage {
   static Future<Directory> stagingDir() async {
     final Directory docs = await _documentsRoot();
     final Directory dir = Directory(
-      p.join(docs.path, 'audiobooks', stagingDirName),
+      p.join(_persistRootUnder(docs.path), stagingDirName),
     );
     await dir.create(recursive: true);
     return dir;
@@ -350,7 +383,7 @@ abstract final class AudiobookStorage {
   /// `<appDoc>/audiobooks` 的绝对路径（复制导入的统一持久根）。
   static Future<String> audiobooksRootDir() async {
     final Directory docs = await _documentsRoot();
-    return p.join(docs.path, 'audiobooks');
+    return _persistRootUnder(docs.path);
   }
 
   /// 任一 [paths] 落在持久根之外即视为「引用导入」。空列表返回 false。
@@ -697,7 +730,10 @@ abstract final class AudiobookStorage {
       _stableHash(bookUid),
       bookUid.hashCode.toRadixString(16),
     ]) {
-      if (_isInside(Directory(p.join(docs.path, 'audiobooks', name)), path)) {
+      if (_isInside(
+        Directory(p.join(_persistRootUnder(docs.path), name)),
+        path,
+      )) {
         return true;
       }
     }
@@ -706,14 +742,13 @@ abstract final class AudiobookStorage {
 
   static Future<void> deletePersistDir(String bookUid) async {
     final Directory docs = await _documentsRoot();
-    final String hash = _stableHash(bookUid);
-    final Directory dir = Directory(p.join(docs.path, 'audiobooks', hash));
+    final Directory dir = Directory(persistDirPathUnder(docs.path, bookUid));
     if (dir.existsSync()) {
       await dir.delete(recursive: true);
       fushiDebugPrint('[fushi-import] deleted persist dir: ${dir.path}');
     }
     final Directory oldDir = Directory(
-      p.join(docs.path, 'audiobooks', bookUid.hashCode.toRadixString(16)),
+      p.join(_persistRootUnder(docs.path), bookUid.hashCode.toRadixString(16)),
     );
     if (oldDir.existsSync()) {
       await oldDir.delete(recursive: true);
