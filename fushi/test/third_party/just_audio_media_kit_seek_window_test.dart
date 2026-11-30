@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:test/test.dart';
 
-// 补丁源码本身（纯 dart:async），不经 pub 缓存里打过补丁的副本：测的就是仓库里这一份。
+// 补丁源码本身（纯 dart:async），不经 pub 缓存里打过补丁的副本：测的就是仓库里这一份
+// （它不属于任何包的 lib/ 对外 API，相对导入是有意的）。
+// ignore: avoid_relative_lib_imports
 import '../../../ci/patches/hosted/just_audio_media_kit-2.1.0/lib/src/seek_window.dart';
 
 /// 架构重构 H4：just_audio_media_kit 补丁里 seek 的生命周期（[SeekWindow]）。

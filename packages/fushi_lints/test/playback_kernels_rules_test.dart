@@ -466,6 +466,39 @@ class VideoEpisodeSlot {
         t.writePackageFile(_sessionLib, _sessionSrc),
       );
     },
+    // 真实代码里的形状（片段导出：第一次按只标起点，分支里 await 探 host 后 return）：
+    // await 所在分支必定 return，分支之后开任务票不算 await 之后；分支不 return、或
+    // return 只在一半路径上时照报。
+    'afterAwait_inExitingBranch_clean_nonExiting_reported':
+        (_SessionTest t) async {
+          const String src = '''
+import '../../media/video/session/video_episode_session.dart';
+
+class Page {
+  final VideoEpisodeSlot slot = VideoEpisodeSlot();
+  bool marking = false;
+  Future<void> toggle(Future<bool> probe) async {
+    if (!marking) {
+      if (!await probe) return;
+      marking = true;
+      return;
+    }
+    slot.currentTask(1).session.state.path = 'ok';
+  }
+  Future<void> half(Future<bool> probe) async {
+    if (!marking) {
+      if (await probe) return;
+      marking = true;
+    }
+    slot.currentTask(2).session.state.path = 'late';
+  }
+}
+''';
+          final String path = t.writePackageFile(_page, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'slot.currentTask(2)'),
+          ]);
+        },
     'otherCurrentGetter_clean': (_SessionTest t) async {
       final String path = t.writePackageFile(_page, '''
 import '../../media/video/session/video_episode_session.dart';

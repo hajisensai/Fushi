@@ -39,10 +39,12 @@ import '../ratchet.dart';
 ///   「一侧是 `x ± 余量`」的 int 比较：余量是具名的（const、带常量默认值的参数），
 ///   或是字面量且比较里读了跨帧存活的 int（记下的目标）；和集合长度比的下标边界不算；
 /// - [SeekLandingGuess.elapsedLifetime]：时间寿命——`DateTime.difference` /
-///   `Stopwatch.elapsed*` / 「现在 − 记下的时间戳」与常量比大小；截止时刻与时钟读数
-///   比（关系运算，或 `DateTime.isAfter` / `isBefore` / `compareTo`）；以常量时长构造
-///   的 `Timer` / `Future.delayed` 在回调里、或 `await Future.delayed(常量)` 之后在同一
-///   块里改写跨帧存活的数（int / double / `Duration` / `DateTime`）；
+///   `Stopwatch.elapsed*` / 「现在 − 记下的时间戳」与常量比大小；
+/// - [SeekLandingGuess.deadlineLifetime]：截止时刻——「时钟 ± 常量」（可经字段）与
+///   时钟读数比（关系运算，或 `DateTime.isAfter` / `isBefore` / `compareTo`）；
+/// - [SeekLandingGuess.timedLifetime]：定时改写——以常量时长构造的 `Timer` /
+///   `Future.delayed` 在回调里、或 `await Future.delayed(常量)` 之后在同一块里改写
+///   跨帧存活的数（int / double / `Duration` / `DateTime`）；
 /// - [SeekLandingGuess.trackerTargetArithmetic]：拿 `SeekRequest.targetMs` 做算术 /
 ///   比较（目标只用来发 seek 与显示，落没落地问 tracker）；
 /// - [SeekLandingGuess.eventFabrication]：构造 `SeekBackendEvent`——只有后端能宣布
@@ -843,7 +845,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     sites.add(
       RuleSite(
         node,
-        SeekLandingGuess.elapsedLifetime,
+        SeekLandingGuess.deadlineLifetime,
         'comparing the clock with a deadline (clock + constant) is a '
         'time-lifetime guess.',
       ),
@@ -951,7 +953,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     sites.add(
       RuleSite(
         node,
-        SeekLandingGuess.elapsedLifetime,
+        SeekLandingGuess.timedLifetime,
         'rewriting a remembered number after a constant delay is a '
         'time-lifetime guess.',
       ),

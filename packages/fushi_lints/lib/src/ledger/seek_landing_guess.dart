@@ -27,6 +27,14 @@ abstract final class SeekLandingGuess {
   /// 与常量比大小。
   static const String elapsedLifetime = 'elapsedLifetime';
 
+  /// 截止时刻：「时钟读数 + 常量」（可以先存进字段）再与时钟读数比（关系运算，或
+  /// `DateTime.isAfter` / `isBefore` / `compareTo`）。
+  static const String deadlineLifetime = 'deadlineLifetime';
+
+  /// 定时改写：以常量时长构造的 `Timer` / `Future.delayed` 在回调里、或
+  /// `await Future.delayed(常量)` 之后在同一块里改写跨帧存活的数。
+  static const String timedLifetime = 'timedLifetime';
+
   /// 拿 `SeekRequest.targetMs` 做算术 / 比较。
   static const String trackerTargetArithmetic = 'trackerTargetArithmetic';
 
@@ -57,6 +65,8 @@ abstract final class SeekLandingGuess {
       intDistance,
       toleranceWindow,
       elapsedLifetime,
+      deadlineLifetime,
+      timedLifetime,
       trackerTargetArithmetic,
       eventFabrication,
       eventSourceImpl,
@@ -214,6 +224,12 @@ abstract final class SeekLandingGuess {
         _refCount,
       ),
       Allowance(
+        'fushi/lib/src/media/video/video_subtitle_jump_panel.dart',
+        timedLifetime,
+        1,
+        '「已复制」角标的显示时长（UI 反馈，不推断 seek / 播放到没到）',
+      ),
+      Allowance(
         'fushi/lib/src/media/video/web_mine_return_state.dart',
         elapsedLifetime,
         1,
@@ -296,6 +312,12 @@ abstract final class SeekLandingGuess {
         elapsedLifetime,
         1,
         '双击判定间隔',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/web_video_fushi_page.dart',
+        deadlineLifetime,
+        2,
+        'BUG-5642：等站点音轨 / 画面就绪用截止时刻轮询，改事件驱动另开一程',
       ),
       Allowance(
         'fushi/lib/src/sync/interconnect_adaptive_quality.dart',

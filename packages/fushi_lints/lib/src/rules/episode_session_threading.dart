@@ -587,7 +587,9 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   /// [read] 在 [owner] 的函数体里排在某个 `await` 之后，或在一个含 `await` 的循环里。
-  /// 闭包体里的 await 不算外层的（闭包另算）；局部函数按外层算。
+  /// 闭包体里的 await 不算外层的（闭包另算）；局部函数按外层算。await 所在的 `if`
+  /// 分支必定 `return` / `throw`、而 [read] 不在这个分支里时，这个 await 到不了 [read]
+  /// （`if (!marking) { await probe(); …; return; }` 之后的读不算 await 之后）。
   static bool _afterAwait(AstNode read, AstNode owner) {
     final FunctionBody? body = switch (owner) {
       MethodDeclaration() => owner.body,
@@ -599,7 +601,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     final _Awaits awaits = _Awaits(body);
     body.accept(awaits);
     for (final AstNode a in awaits.found) {
-      if (a.end <= read.offset) return true;
+      if (a.end <= read.offset && _reaches(a, read)) return true;
       // 循环：这次读排在 await 前面，但下一圈就在它之后。
       for (AstNode? n = read.parent; n != null && n != body; n = n.parent) {
         if ((n is ForStatement || n is WhileStatement || n is DoStatement) &&
@@ -612,6 +614,39 @@ class _Collector extends RecursiveAstVisitor<void> {
     return false;
   }
 }
+
+/// 排在 [read] 前面的 [await] 能不能走到 [read]：从 [await] 往上，到包含 [read] 的
+/// 那一层之前，经过的某个 `if` 分支必定 `return` / `throw` 就走不到。
+bool _reaches(AstNode await, AstNode read) {
+  for (AstNode? n = await; n != null; n = n.parent) {
+    if (read.offset >= n.offset && read.end <= n.end) return true;
+    final AstNode? parent = n.parent;
+    if (parent is IfStatement &&
+        (identical(parent.thenStatement, n) ||
+            identical(parent.elseStatement, n)) &&
+        _alwaysExits(n as Statement)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// [s] 的每条路径都以 `return` / `throw` / `rethrow` 结束。
+bool _alwaysExits(Statement s) => switch (s) {
+  ReturnStatement() => true,
+  ExpressionStatement(:final Expression expression) =>
+    expression is ThrowExpression || expression is RethrowExpression,
+  Block(:final NodeList<Statement> statements) =>
+    statements.isNotEmpty && _alwaysExits(statements.last),
+  IfStatement(
+    :final Statement thenStatement,
+    :final Statement? elseStatement,
+  ) =>
+    elseStatement != null &&
+        _alwaysExits(thenStatement) &&
+        _alwaysExits(elseStatement),
+  _ => false,
+};
 
 /// 本函数里赋给局部变量 [variable] 的闭包（初始化与 `=` 赋值）。
 class _LocalClosures extends RecursiveAstVisitor<void> {
