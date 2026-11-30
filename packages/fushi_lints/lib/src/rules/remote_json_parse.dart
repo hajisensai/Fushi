@@ -563,6 +563,10 @@ class _DeclarationVisitor extends RecursiveAstVisitor<void> {
   }
 }
 
+/// 本库可执行声明表 → 按名字索引的实例成员（[_dispatchTargets] 找覆写用）。
+final Expando<Map<String, List<ExecutableElement>>> _instanceMembers =
+    Expando<Map<String, List<ExecutableElement>>>();
+
 /// [callee] 实际可能执行的本库声明：静态目标，加上可被覆写的实例成员在本库里的
 /// 全部覆写（类是 `final` / `sealed` 还是普通类都一样按本库覆写的并集追；本库外的
 /// 覆写看不到，见 [RemoteJsonParseRule] 的边界）。静态目标体不可见（别的库、抽象、
@@ -577,15 +581,22 @@ List<ExecutableElement>? _dispatchTargets(
   if (e.isStatic || e is ConstructorElement || container is! InterfaceElement) {
     return <ExecutableElement>[e];
   }
+  final Map<String, List<ExecutableElement>> byName =
+      _instanceMembers[declarations] ??= () {
+        final Map<String, List<ExecutableElement>> index =
+            <String, List<ExecutableElement>>{};
+        for (final Element d in declarations.keys) {
+          final String? name = d.name;
+          if (d is ExecutableElement && !d.isStatic && name != null) {
+            index.putIfAbsent(name, () => <ExecutableElement>[]).add(d);
+          }
+        }
+        return index;
+      }();
   final List<ExecutableElement> out = <ExecutableElement>[e];
-  for (final Element d in declarations.keys) {
-    if (d is! ExecutableElement ||
-        identical(d, e) ||
-        d.isStatic ||
-        d.kind != e.kind ||
-        d.name != e.name) {
-      continue;
-    }
+  for (final ExecutableElement d
+      in byName[e.name] ?? const <ExecutableElement>[]) {
+    if (identical(d, e) || d.kind != e.kind) continue;
     final Element? owner = d.enclosingElement;
     if (owner is InterfaceElement &&
         owner.allSupertypes.any(
@@ -1635,18 +1646,22 @@ final class _LazyFlow {
   /// [t] 在结构上（穿过记录字段、全部类型实参、函数返回类型）含顶层类型
   /// （`Object` / `dynamic`；类型形参按上界）——这样的值可能就是 / 装着原始 JSON。
   /// 类型未知（null）按含算。`Null` / `void` / `Never` 不算。
-  static bool _carriesRaw(DartType? t) {
+  static bool _carriesRaw(DartType? t, [Set<Element>? bounds]) {
     if (t == null || t is DynamicType || t is InvalidType) return true;
     if (t.isDartCoreObject) return true;
+    // F 界（`T extends Node<T>`）按上界展开时防环。
+    final Set<Element> seen = bounds ?? <Element>{};
+    bool carries(DartType u) => _carriesRaw(u, seen);
     return switch (t) {
-      TypeParameterType(:final DartType bound) => _carriesRaw(bound),
+      TypeParameterType(:final DartType bound) =>
+        seen.add(t.element.baseElement) && carries(bound),
       RecordType() =>
         t.positionalFields.any(
-              (RecordTypePositionalField f) => _carriesRaw(f.type),
+              (RecordTypePositionalField f) => carries(f.type),
             ) ||
-            t.namedFields.any((RecordTypeNamedField f) => _carriesRaw(f.type)),
-      FunctionType() => _carriesRaw(t.returnType),
-      InterfaceType() => t.typeArguments.any(_carriesRaw),
+            t.namedFields.any((RecordTypeNamedField f) => carries(f.type)),
+      FunctionType() => carries(t.returnType),
+      InterfaceType() => t.typeArguments.any(carries),
       _ => false,
     };
   }
