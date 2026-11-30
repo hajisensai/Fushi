@@ -34,6 +34,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_engine/ocr/charspot_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/ctc_column_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/manga_ocr_custom_model.dart';
@@ -53,7 +54,8 @@ import 'package:fushi_engine/ocr/ppocr_line_detector.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:fushi_engine/ocr/routing_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/text_detector.dart';
-import 'package:fushi_engine/utils/misc/directory_bytes.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show measureTreeBytes;
 
 /// 纯函数：`Platform.operatingSystem` 字符串 → [OcrPlatform]。
 /// 未知平台（fuchsia 等）落 linux 档（纯 CPU），不会选到不存在的 EP。
@@ -1133,7 +1135,7 @@ class _IsolatePageSession
     _events.listen(_onMessage);
     unawaited(() async {
       try {
-        await Isolate.spawn<_PageSessionIsolateArgs>(
+        await spawnOwnedIsolate<_PageSessionIsolateArgs>(
           _pageSessionIsolateMain,
           _PageSessionIsolateArgs(
             events: _events.sendPort,
@@ -1445,7 +1447,7 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
     _events.listen(_onMessage);
     unawaited(() async {
       try {
-        await Isolate.spawn<_JobIsolateArgs>(
+        await spawnOwnedIsolate<_JobIsolateArgs>(
           _volumeJobIsolateMain,
           _JobIsolateArgs(
             events: _events.sendPort,
@@ -1714,7 +1716,7 @@ class MangaOcrServiceImpl
           (_superseded?.isCompleteIn(dir) ?? false),
       // 占用按目录实际大小，不按清单累加：`.part` 残留与遗留旧档同样占磁盘，
       // 用户看到的数字必须能被「删除」兑现（BUG-1732）。
-      diskBytes: await measureDirectoryBytes(dir),
+      diskBytes: await measureTreeBytes(dir.path),
       totalBytes: totalBytes,
       obtainedBytes: obtainedBytes,
     );
@@ -1739,7 +1741,7 @@ class MangaOcrServiceImpl
       return 0;
     }
     // 先量后删：删完再量只会得到 0，用户就永远拿不到「到底释放了多少」。
-    final int freed = await measureDirectoryBytes(dir);
+    final int freed = await measureTreeBytes(dir.path);
     await dir.delete(recursive: true);
     return freed;
   }

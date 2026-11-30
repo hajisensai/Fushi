@@ -300,9 +300,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       if (method == 'PUT') {
         final String suffix =
             _decodeHeaderValue(request, kSubtitleSuffixHeader) ?? '';
-        final Directory tmpDir = await Directory.systemTemp.createTemp(
-          'fushi_subtitle_in',
-        );
+        final Directory tmpDir = await createScratchTemp('fushi_subtitle_in');
         final File tmp = File(p.join(tmpDir.path, 'upload.bin'));
         final IOSink sink = tmp.openWrite();
         try {
@@ -827,9 +825,7 @@ extension _FushiSyncServerVideo on FushiSyncServer {
         request,
         kVideoFilenameHeader,
       );
-      final Directory tmpDir = await Directory.systemTemp.createTemp(
-        'fushi_video_in',
-      );
+      final Directory tmpDir = await createScratchTemp('fushi_video_in');
       final File tmp = File(p.join(tmpDir.path, 'upload.bin'));
       final IOSink sink = tmp.openWrite();
       try {

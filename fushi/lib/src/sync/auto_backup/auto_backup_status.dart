@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path/path.dart' as p;
 
 /// 状态文件名（默认还原点目录下）。
@@ -501,23 +502,16 @@ Future<String> computeAutoBackupFingerprint({
       continue;
     }
     int count = 0;
-    int bytes = 0;
     int newest = 0;
-    try {
-      for (final FileSystemEntity e in dir.listSync(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (e is! File) continue;
-        final FileStat st = e.statSync();
+    // 遍历中途被删 / 无权限的项跳过（共用遍历的容错），最多多备份一次。
+    final int bytes = walkStorageTreeSync(
+      dir,
+      onFile: (File file, FileStat st) {
         count++;
-        bytes += st.size;
         final int ms = st.modified.millisecondsSinceEpoch;
         if (ms > newest) newest = ms;
-      }
-    } on FileSystemException {
-      // 遍历中途被删 / 无权限：照已数到的写，最多多备份一次。
-    }
+      },
+    );
     out.write('|$path/:$count:$bytes:$newest');
   }
   return out.toString();

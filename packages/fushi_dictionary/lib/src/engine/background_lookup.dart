@@ -526,6 +526,8 @@ class FushiBackgroundLookupException implements Exception {
 ///   回信（原生调用不可中断，回信前绝不能 release 借来的句柄）后再停掉 isolate。
 /// * 后台 isolate 意外退出（未捕获错误）：在飞任务以错误结束（原生调用已随 isolate
 ///   结束而结束，此时归还借用是安全的），下一次查词重新拉起。
+/// * 宿主 isolate 退出（没调 [shutdown]）：后台 isolate 跟着退出（[spawnOwnedIsolate]）。宿主不一定与进程
+///   同寿：`dart test` 每个测试文件一个 isolate、跑完 kill，不绑的话后台 isolate 连同整个 isolate 组留在进程里。
 /// * 热重启 / 进程退出：VM 连同后台 isolate 一起收掉，无需额外清理。
 class _BackgroundLookupClient {
   _BackgroundLookupClient() {
@@ -617,7 +619,8 @@ class _BackgroundLookupClient {
     final Completer<SendPort> started = _starting = Completer<SendPort>();
     final RawReceivePort port = _port = RawReceivePort(_onMessage);
     port.keepIsolateAlive = true;
-    Isolate.spawn<SendPort>(
+    // 客户端按 isolate 各一份，没 [shutdown] 时常驻到所有者退出为止。
+    spawnOwnedIsolate<SendPort>(
       _backgroundLookupMain,
       port.sendPort,
       debugName: kBackgroundLookupIsolateName,

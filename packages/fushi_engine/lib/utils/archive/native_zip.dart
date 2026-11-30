@@ -25,6 +25,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:path/path.dart' as p;
 
 /// 读 / 写的分块大小：每块的堆峰值。
@@ -325,7 +326,7 @@ ArchiveFile nativeDeflatedArchiveFile(
 /// 把磁盘文件 [file] 以 [name] 加进 [encoder]：原生 deflate 分块读文件、增量算 CRC。
 ///
 /// 内存峰值有界：不超过 [kNativeZipInMemoryDeflateBytes] 的文件压缩结果留在内存；更大的
-/// 文件把压缩结果分块写进临时文件（[tempDirectory]，缺省系统临时目录），再由 archive 从
+/// 文件把压缩结果分块写进临时文件（[tempDirectory]，缺省本进程会话目录），再由 archive 从
 /// 临时文件分块拷进 zip——以前整份压缩结果攒在 `BytesBuilder` 里、`takeBytes` 再拷一份，
 /// 几百 MB 的条目在手机上能把 app 挤爆。
 ///
@@ -386,7 +387,7 @@ void addFileNativeDeflate(
   }
 
   final Directory scratchParent = tempDirectory == null
-      ? Directory.systemTemp
+      ? scratchSessionDirectory()
       : Directory(tempDirectory);
   final Directory tmpDir = scratchParent.createTempSync('fushi_deflate_');
   try {
