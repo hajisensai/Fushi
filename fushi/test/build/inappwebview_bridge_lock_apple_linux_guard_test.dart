@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/pubspec_lock.dart';
+
 /// Source guard for the Linux / iOS / macOS bridge lock (BUG-3762, contract in
 /// `docs/specs/2026-10-23-dictionary-script-sandbox.md`).
 ///
@@ -194,13 +196,8 @@ void main() {
           '$platform/Classes';
 
       test('pubspec.lock pins the patched version', () {
-        final RegExpMatch? m = RegExp(
-          'flutter_inappwebview_$platform:\\n(?:\\s{4}.*\\n)*?'
-          '\\s{4}version: "([^"]+)"',
-        ).firstMatch(_read('pubspec.lock'));
-        expect(m, isNotNull);
         expect(
-          m!.group(1),
+          PubspecLock.ofRepo().versionOf('flutter_inappwebview_$platform'),
           '1.1.2',
           reason:
               'version drift makes apply-patches.sh skip the overlay with a '

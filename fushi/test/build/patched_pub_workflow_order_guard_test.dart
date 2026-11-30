@@ -686,8 +686,9 @@ CiStep _step(List<String> item) {
     if (u != null) uses = u.group(1);
     final RegExpMatch? c = RegExp(r'^\s*if:\s*(.*)$').firstMatch(l);
     if (c != null) cond = c.group(1)!.trim();
-    final RegExpMatch? w = RegExp(r'^\s*working-directory:\s*(\S+)')
-        .firstMatch(l);
+    final RegExpMatch? w = RegExp(
+      r'^\s*working-directory:\s*(\S+)',
+    ).firstMatch(l);
     if (w != null) {
       workDir = w.group(1)!.replaceAll(RegExp(r'''^["']|["']$'''), '');
     }

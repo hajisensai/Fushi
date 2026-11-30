@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/patched_pub.dart';
+import '../helpers/pubspec_lock.dart';
 
 /// 打过补丁的第三方包：补丁目录、根 pubspec 的 path override、pubspec.lock、
 /// ci/patches/hosted.sha256 四处必须一一对应，且补丁永远不进全局 pub cache。
@@ -30,13 +31,7 @@ void main() {
       ..sort();
   }
 
-  /// pubspec.lock 里 [name] 那一段。
-  String? lockEntry(String name) {
-    final RegExpMatch? m = RegExp(
-      '\n  $name:\n((?:    .*\n|      .*\n)+)',
-    ).firstMatch(read('pubspec.lock'));
-    return m?.group(1);
-  }
+  late final PubspecLock lock = PubspecLock.ofRepo(root);
 
   test('每个 hosted 补丁目录都有 path override、lock 版本一致、钉了归档 sha256', () {
     final List<String> hosted = dirNames('ci/patches/hosted');
@@ -54,11 +49,11 @@ void main() {
           '（没有 override 的补丁目录不会生效；已不需要的补丁就删掉目录）',
         );
       }
-      final String? entry = lockEntry(name);
+      final LockedPackage? entry = lock.packages[name];
       if (entry == null ||
-          !entry.contains('path: "$kLinkDir/$name"') ||
-          !entry.contains('source: path') ||
-          !entry.contains('version: "$version"')) {
+          entry.path != '$kLinkDir/$name' ||
+          !entry.isPath ||
+          entry.version != version) {
         problems.add(
           '$id: pubspec.lock 里 $name 应是 source: path、path "$kLinkDir/$name"、'
           'version "$version"（先 bash ci/apply-patches.sh 再 flutter pub get）',
@@ -89,13 +84,19 @@ void main() {
             'ci/patches/git/$id: 根 pubspec.yaml 没有指进 $kLinkDir/$repo/ 的 override',
       );
       expect(
-        read('pubspec.lock'),
-        contains('path: "$kLinkDir/$repo/'),
+        lock.packages.values.any(
+          (LockedPackage p) =>
+              p.isPath && (p.path ?? '').startsWith('$kLinkDir/$repo/'),
+        ),
+        isTrue,
         reason: 'pubspec.lock 里没有来自 $kLinkDir/$repo/ 的包',
       );
       // 同仓同 sha 的包若还有一个走 git 源，pub 会解析出两份副本，只有一份带补丁。
       expect(
-        RegExp('url: "[^"]*/$repo(\\.git)?"').hasMatch(read('pubspec.lock')),
+        lock.packages.values.any(
+          (LockedPackage p) =>
+              p.isGit && RegExp('/$repo(\\.git)?\$').hasMatch(p.url ?? ''),
+        ),
         isFalse,
         reason: 'pubspec.lock 里还有直接来自 git 的 $repo 包：给它也加 path override',
       );
