@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' show Random;
 
@@ -129,16 +130,24 @@ Future<File> _writeHashed(
   return writeAnkiMediaStagingFile(name, bytes: bytes, dir: cacheDir);
 }
 
-/// Anki 媒体暂存目录（[ankiDictionaryMediaCacheDirPath]）的**唯一写入口**：把 [bytes]
-/// 或 [copyFrom] 的内容落成 [dir]（默认就是暂存目录）里名为 [name] 的文件，返回落好的
-/// 文件。
+/// Anki 媒体暂存目录（[ankiDictionaryMediaCacheDirPath]）的**唯一写入口**：保证 [dir]
+/// （默认就是暂存目录）里名为 [name] 的文件内容恰好是 [bytes] 或 [copyFrom] 的内容，返回
+/// 这个文件。
 ///
 /// 这个目录是多写者共享的：一次制卡里单词音频与句子音频可能是同一个文件，按内容哈希得到
 /// 同一个名字、并发落盘；app 与 fushi_server 两个宿主、多个进程也写同一个固定目录；读方
-/// （AnkiDroid 经 FileProvider、AnkiConnect 上传、AnkiMobile）随时可能在读。所以先写到同
-/// 目录下本次调用独有的临时名，再一次原子改名到位：读方只会看到完整文件，同名并发写互不
-/// 踩（名字由内容 / 词典条目派生，同名即同内容，后到的覆盖等价）。原地 `copy` /
-/// `writeAsBytes` 会被并发写截断；Windows 上 `copy` 撞到已存在的目标还会直接失败。
+/// （AnkiDroid 经 FileProvider、AnkiConnect 上传、AnkiMobile）随时可能在读。所以：
+///
+/// * 目标已经是这份内容就不再写（名字多由内容派生，同名同内容是常态）：不去替换一个
+///   读方可能正打开着的文件。Windows 上替换一个正被打开 / 正被另一次改名替换的目标，
+///   `MoveFileEx` 直接报 ACCESS_DENIED。
+/// * 要写时先写到同目录下本次调用独有的临时名，再一次原子改名到位：读方只会看到完整
+///   文件；内容不同的同名写照旧原子替换（后到的赢）。原地 `copy` / `writeAsBytes` 会被
+///   并发写截断；Windows 上 `copy` 撞到已存在的目标还会直接失败。
+/// * 本 isolate 里同一目标的写按调用顺序串行：后到的先看到前一次落好的结果，同内容就
+///   不再写，不会两次改名撞在同一个目标上。
+/// * 别的进程 / isolate 同时改名到同一目标而本次改名失败时，目标若已是这份内容，要的
+///   结果已经成立，按落好返回；否则原错误照常抛出。
 Future<File> writeAnkiMediaStagingFile(
   String name, {
   List<int>? bytes,
@@ -156,10 +165,30 @@ Future<File> writeAnkiMediaStagingFile(
     throw ArgumentError.value(name, 'name', 'must be a plain file name');
   }
   final Directory target = dir ?? Directory(ankiDictionaryMediaCacheDirPath());
+  final File dest = File('${target.path}${Platform.pathSeparator}$name');
+  return _serializedPerTarget<File>(
+    _stagingTargetKey(dest),
+    () => _landStagingFile(
+      target,
+      name,
+      dest,
+      bytes: bytes,
+      copyFrom: copyFrom,
+    ),
+  );
+}
+
+Future<File> _landStagingFile(
+  Directory target,
+  String name,
+  File dest, {
+  List<int>? bytes,
+  File? copyFrom,
+}) async {
   await target.create(recursive: true);
-  final String sep = Platform.pathSeparator;
+  if (await _holdsContent(dest, bytes: bytes, copyFrom: copyFrom)) return dest;
   final File part = File(
-    '${target.path}$sep.$name.${pid}_'
+    '${target.path}${Platform.pathSeparator}.$name.${pid}_'
     '${_stagingRandom.nextInt(1 << 32).toRadixString(36)}.part',
   );
   try {
@@ -168,14 +197,63 @@ Future<File> writeAnkiMediaStagingFile(
     } else {
       await part.writeAsBytes(bytes!, flush: true);
     }
-    return await part.rename('${target.path}$sep$name');
-  } catch (_) {
-    // 原错误照常抛出；这里只收拾本次调用自己的临时名，收拾不掉不该盖住原错误。
+    return await part.rename(dest.path);
+  } catch (error) {
+    // 只收拾本次调用自己的临时名；收拾不掉不该盖住原错误。
     if (await part.exists()) {
       await part.delete().then((_) {}, onError: (Object _) {});
     }
+    // 改名撞上别的写者：目标已是这份内容就是要的结果。读不了目标 = 确认不了，按原
+    // 错误抛。
+    if (error is FileSystemException) {
+      bool landed;
+      try {
+        landed = await _holdsContent(dest, bytes: bytes, copyFrom: copyFrom);
+      } on FileSystemException {
+        landed = false;
+      }
+      if (landed) return dest;
+    }
     rethrow;
   }
+}
+
+/// [file] 存在且内容恰好是 [bytes] / [copyFrom] 的内容。先比长度，长度不同不读内容。
+Future<bool> _holdsContent(
+  File file, {
+  List<int>? bytes,
+  File? copyFrom,
+}) async {
+  if (!await file.exists()) return false;
+  final int length = await file.length();
+  if (length != (bytes?.length ?? await copyFrom!.length())) return false;
+  final List<int> want = bytes ?? await copyFrom!.readAsBytes();
+  final List<int> have = await file.readAsBytes();
+  for (int i = 0; i < have.length; i++) {
+    if (have[i] != want[i]) return false;
+  }
+  return true;
+}
+
+/// 同一目标文件在本 isolate 里的写入队尾（按 [_stagingTargetKey]）。
+final Map<String, Future<void>> _stagingTails = <String, Future<void>>{};
+
+/// 同一 [key] 的 [body] 按调用顺序一个接一个跑；队列空了就把条目删掉。
+Future<T> _serializedPerTarget<T>(String key, Future<T> Function() body) {
+  final Future<void> previous = _stagingTails[key] ?? Future<void>.value();
+  final Completer<void> done = Completer<void>();
+  final Future<void> tail = done.future;
+  _stagingTails[key] = tail;
+  return previous.then((_) => body()).whenComplete(() {
+    done.complete();
+    if (identical(_stagingTails[key], tail)) _stagingTails.remove(key);
+  });
+}
+
+/// 目标文件的队列键：绝对路径；Windows 的路径不分大小写，统一成小写。
+String _stagingTargetKey(File dest) {
+  final String path = dest.absolute.path;
+  return Platform.isWindows ? path.toLowerCase() : path;
 }
 
 final Random _stagingRandom = Random();

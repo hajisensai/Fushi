@@ -67,6 +67,44 @@ void main() {
     expect(entries(), <String>['fushi_audio_y.mp3', 'src.bin']);
   });
 
+  test('目标已是这份内容且正被读方打开着：不再替换，直接返回', () async {
+    // Windows 上改名替换一个被打开着的目标会 ACCESS_DENIED（读方：AnkiDroid 经
+    // FileProvider、AnkiConnect 上传）；同内容本来就不用再写。
+    final List<int> bytes = <int>[4, 5, 6, 7];
+    final File existing = File('${dir.path}/fushi_audio_open.mp3')
+      ..writeAsBytesSync(bytes);
+    final RandomAccessFile reader = existing.openSync();
+    addTearDown(reader.closeSync);
+
+    final File out = await writeAnkiMediaStagingFile(
+      'fushi_audio_open.mp3',
+      bytes: bytes,
+      dir: dir,
+    );
+
+    expect(
+      out.path,
+      '${dir.path}${Platform.pathSeparator}fushi_audio_open.mp3',
+    );
+    expect(out.readAsBytesSync(), bytes);
+    expect(entries(), <String>['fushi_audio_open.mp3']);
+  });
+
+  test('同名不同内容的并发写按调用顺序落位，最后一次的内容留下', () async {
+    final List<File> written = await Future.wait(<Future<File>>[
+      for (int i = 0; i < 6; i++)
+        writeAnkiMediaStagingFile(
+          'fushi_dict_x.png',
+          bytes: List<int>.filled(64 * 1024 + i, i),
+          dir: dir,
+        ),
+    ]);
+
+    expect(written.map((File f) => f.path).toSet(), hasLength(1));
+    expect(entries(), <String>['fushi_dict_x.png']);
+    expect(written.first.readAsBytesSync(), List<int>.filled(64 * 1024 + 5, 5));
+  });
+
   test('写失败照常抛出，不留临时名', () async {
     await expectLater(
       writeAnkiMediaStagingFile(
