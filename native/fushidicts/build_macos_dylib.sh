@@ -44,20 +44,23 @@ built="$build_dir/$artifact"
 out_dir="$SCRIPT_DIR/prebuilt/macos"
 mkdir -p "$out_dir"
 out="$out_dir/$artifact"
-cp -f "$built" "$out"
+tmp="$out.$$.tmp"
+trap 'rm -f "${tmp:-}"' EXIT
+# 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名落位：测试进程可能正映射着旧库，原地覆盖会让它崩。
+cp -f "$built" "$tmp"
 # 去本地符号用 Apple 的 strip（写绝对路径，免得 PATH 上的 llvm-strip 顶替；理由见
 # native/fushi_p2p/build_macos_dylib.sh）。strip 会使链接器的 ad-hoc 签名失效，arm64 上没有
 # 有效签名的 Mach-O 不许加载，所以重签一次。
-/usr/bin/strip -x "$out"
-codesign --force --sign - "$out"
+/usr/bin/strip -x "$tmp"
+codesign --force --sign - "$tmp"
 
-install_name="$(otool -D "$out" | tail -n +2)"
+install_name="$(otool -D "$tmp" | tail -n +2)"
 if [[ "$install_name" != "@rpath/$artifact" ]]; then
   echo "unexpected install name: $install_name (want @rpath/$artifact)" >&2
   exit 1
 fi
 # 真加载一次并建 / 销毁一个引擎：坏掉的 Mach-O、缺导出只有 dlopen 才暴露。
-python3 - "$out" <<'PY'
+python3 - "$tmp" <<'PY'
 import ctypes
 import sys
 
@@ -70,6 +73,7 @@ if not handle:
 lib.fushidicts_destroy(handle)
 print("fushidicts dylib smoke ok")
 PY
-lipo -info "$out"
-otool -L "$out"
+lipo -info "$tmp"
+otool -L "$tmp"
+mv -f "$tmp" "$out"
 echo "==> Done: $out ($(wc -c < "$out") bytes)"

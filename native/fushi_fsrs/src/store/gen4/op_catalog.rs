@@ -6,7 +6,7 @@
 //!   逐字节相同（CI 的 `native-fsrs-gate` 跑）。Dart 不再手抄命令名与分类。
 //!
 //! 只登记**内核自己的事实**：去向、改不改投影、分派到哪个常驻会话、是不是读绑定本身。宿主的调度与安全策略
-//! （进不进 Dart 写锁、走哪条 worker 道、带不带缓存配置、能不能替远程发）不在这里，写在 Dart 的
+//! （进不进 Dart 写锁、走哪条 worker 道、能不能替远程发）不在这里，写在 Dart 的
 //! `packages/fushi_engine/lib/srs/srs_kernel_op_policy.dart`，那边用穷举 switch 强制每条新命令表态。
 //!
 //! 加一条命令：在 [OP_CATALOG] 加一行，在 `dispatch.rs` 的 `run` 里加臂，跑 `bash tool/gen_srs_kernel_ops.sh`，
@@ -335,7 +335,7 @@ pub fn dart_enum() -> String {
     s.push_str("// dart format off\n\n");
     s.push_str("/// 内核命令分派到的常驻会话。\n");
     s.push_str("enum SrsKernelOpSession { none, browse, stats }\n\n");
-    s.push_str("/// `ffsrs_store_sync2` 的一条命令与它在内核里的事实。宿主策略（写锁 / worker 道 / 缓存配置 / 远程白名单）\n");
+    s.push_str("/// `ffsrs_store_sync2` 的一条命令与它在内核里的事实。宿主策略（写锁 / worker 道 / 远程白名单）\n");
     s.push_str("/// 不在这里，见 fushi_engine 的 srs_kernel_op_policy.dart。\n");
     s.push_str("enum SrsKernelOp {\n");
     let wired: Vec<&OpMeta> = OP_CATALOG

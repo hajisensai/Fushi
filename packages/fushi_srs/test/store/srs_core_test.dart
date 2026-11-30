@@ -533,7 +533,7 @@ void main() {
       final SrsGen4MigrationOutcome o =
           await SrsGen4Migration.run(
             dir.path,
-            caches: const <String, Map<String, Object?>>{},
+            cacheConfig: const <String, Object?>{'defaultDeck': 'default'},
             nowMs: DateTime.now().millisecondsSinceEpoch,
           ).catchError(
             (Object e) => const SrsGen4MigrationOutcome(

@@ -80,6 +80,31 @@ GateRun runOf(LocalGate gate) => switch (gate) {
   LocalGate.ciConfigGuardTests => GateRun.inSelection,
 };
 
+/// Whether [gate] runs Flutter / Dart tests here that load the prebuilt
+/// native libraries (native/<crate>/prebuilt/<host>/): pre_push_check makes
+/// them match the source first (host_native_libs.dart). The quick Rust tests
+/// build from source with cargo; the JS suites load nothing native.
+bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
+  LocalGate.appTests ||
+  LocalGate.ciConfigGuardTests ||
+  LocalGate.packageTests ||
+  LocalGate.goldenTests => true,
+  LocalGate.oldHistoryGuard ||
+  LocalGate.shallowFetchGuard ||
+  LocalGate.rustFormat ||
+  LocalGate.dartFormat ||
+  LocalGate.claudeHookTests ||
+  LocalGate.releasePolicy ||
+  LocalGate.toolPythonTests ||
+  LocalGate.leaderboardWorkerTests ||
+  LocalGate.nativeQuickRustTests ||
+  LocalGate.jsBehaviorTests ||
+  LocalGate.extensionJsTests ||
+  LocalGate.flutterAnalyze ||
+  LocalGate.packageAnalyze ||
+  LocalGate.fushiLintsGate => false,
+};
+
 /// The CI-computed environment variables a [GateRun.ciCommands] gate
 /// supplies itself (pre_push_ci_gates.dart ciStepNotReproducible).
 Set<String> providedEnvOf(LocalGate gate) => switch (gate) {

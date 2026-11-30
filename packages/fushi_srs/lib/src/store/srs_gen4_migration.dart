@@ -140,7 +140,7 @@ enum SrsGen4BlockedReason {
   /// 旧库文件坏了 / 不是复习库（`corrupt` / `notProtocol3`）：重试不会变，原样保留、带日志联系支持。
   damaged,
 
-  /// 其余（`missingCacheConfig` / `precondition` / 目录状态对不上 / 不认识的 code）：原因原文给用户看，可以重新升级
+  /// 其余（`precondition` / 目录状态对不上 / 不认识的 code）：原因原文给用户看，可以重新升级
   /// （前提补完每次都会重做一遍能补的部分）。
   precondition;
 
@@ -157,7 +157,6 @@ enum SrsGen4BlockedReason {
   static const List<String> kernelCodes = <String>[
     'migrating',
     'busy',
-    'missingCacheConfig',
     'schemaNewer',
     'notProtocol3',
     'corrupt',
@@ -248,8 +247,8 @@ abstract final class SrsGen4Migration {
     return SrsGen4MigrationStatus.fromJson((r! as Map).cast<String, Object?>());
   }
 
-  /// 旧库里全部有数据的 profile uid（内核 `legacy::all_profiles`，含主库 profile 表里没有的孤儿 uid）：[run] 的
-  /// `caches` 要每个都有。要读旧库的几张大表（每张按 profile 跳着取），在后台 isolate 里调。没有旧库 / 读不了 =
+  /// 旧库里全部有数据的 profile uid（内核 `legacy::all_profiles`，含主库 profile 表里没有的孤儿 uid；旧备份恢复按它
+  /// 挑要落的 profile）。要读旧库的几张大表（每张按 profile 跳着取），在后台 isolate 里调。没有旧库 / 读不了 =
   /// [SrsCoreException]。
   static Future<List<String>> legacyProfiles(
     String dir, {
@@ -271,12 +270,13 @@ abstract final class SrsGen4Migration {
     return <String>[for (final Object? u in (r as List?) ?? const []) '$u'];
   }
 
-  /// 跑一次迁移（阻塞几十秒到几分钟，放后台 isolate）。[caches]：每个 profile uid → 它的缓存配置（只有 Dart 知道
-  /// 的内置笔记类型默认值与默认牌组；[legacyProfiles] 里每个都要有，缺了迁移拦下、`code` 为 `missingCacheConfig`）。
-  /// [runId] 让早于开跑到达的 [cancel] 不丢。进度用 [status] 轮询。
+  /// 跑一次迁移（阻塞几十秒到几分钟，放后台 isolate）。[cacheConfig]：缓存配置（只有 Dart 知道的内置笔记类型默认值与
+  /// 默认牌组，`srsCacheConfig()`），**全库一份**、旧库里每个 profile（含孤儿 uid）共用：它不依赖 profile，按 profile
+  /// 各交一份只会让请求随 profile 数线性膨胀（内核 `migrate::Options::cache_config`）。[runId] 让早于开跑到达的
+  /// [cancel] 不丢。进度用 [status] 轮询。
   static Future<SrsGen4MigrationOutcome> run(
     String dir, {
-    required Map<String, Map<String, Object?>> caches,
+    required Map<String, Object?> cacheConfig,
     required int nowMs,
     String? runId,
     int? batch,
@@ -288,7 +288,7 @@ abstract final class SrsGen4Migration {
     final Map<String, Object?> request = <String, Object?>{
       'op': 'gen4_migrate_run',
       'dir': dir,
-      'caches': caches,
+      'caches': cacheConfig,
       'now': nowMs,
       'runId': ?runId,
       'batch': ?batch,
@@ -319,12 +319,10 @@ abstract final class SrsGen4Migration {
 abstract interface class SrsGen4MigrationBackend {
   SrsGen4MigrationStatus status(String dir);
 
-  /// 旧库里全部有数据的 profile（[SrsGen4Migration.legacyProfiles]，后台 isolate）。
-  Future<List<String>> legacyProfiles(String dir);
-
+  /// [SrsGen4Migration.run]：[cacheConfig] 全库一份。
   Future<SrsGen4MigrationOutcome> run(
     String dir, {
-    required Map<String, Map<String, Object?>> caches,
+    required Map<String, Object?> cacheConfig,
     required int nowMs,
     required String runId,
   });
@@ -332,7 +330,7 @@ abstract interface class SrsGen4MigrationBackend {
   bool cancel(String dir, {String? runId});
 }
 
-/// 真实的执行端：原生库的全局命令（[SrsGen4Migration]；`run` / `legacyProfiles` 在后台 isolate）。
+/// 真实的执行端：原生库的全局命令（[SrsGen4Migration]；`run` 在后台 isolate）。
 final class SrsNativeGen4MigrationBackend implements SrsGen4MigrationBackend {
   const SrsNativeGen4MigrationBackend();
 
@@ -340,16 +338,17 @@ final class SrsNativeGen4MigrationBackend implements SrsGen4MigrationBackend {
   SrsGen4MigrationStatus status(String dir) => SrsGen4Migration.status(dir);
 
   @override
-  Future<List<String>> legacyProfiles(String dir) =>
-      SrsGen4Migration.legacyProfiles(dir);
-
-  @override
   Future<SrsGen4MigrationOutcome> run(
     String dir, {
-    required Map<String, Map<String, Object?>> caches,
+    required Map<String, Object?> cacheConfig,
     required int nowMs,
     required String runId,
-  }) => SrsGen4Migration.run(dir, caches: caches, nowMs: nowMs, runId: runId);
+  }) => SrsGen4Migration.run(
+    dir,
+    cacheConfig: cacheConfig,
+    nowMs: nowMs,
+    runId: runId,
+  );
 
   @override
   bool cancel(String dir, {String? runId}) =>
