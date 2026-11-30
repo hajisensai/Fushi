@@ -1123,7 +1123,7 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
 /// 目录是一条带名字的只读明细。回滚与删除归还原点自己的流程（「数据与恢复」页、保留策略
 /// 自动清旧点），存储页不给裸删——裸删会把回滚日志进行到一半的还原点一起删掉。
 class RestorePointsStorageOwner extends StorageAreaOwner
-    implements StorageEntryOwner {
+    with StorageEntryOwner {
   const RestorePointsStorageOwner();
 
   /// 条目的域内主键。
@@ -1170,15 +1170,6 @@ class RestorePointsStorageOwner extends StorageAreaOwner
   @override
   StorageDeletePrompt promptOf(StorageEntryUsage entry) =>
       StorageDeletePrompt(body: t.storage_entry_delete_files_confirm_body);
-
-  @override
-  String? blockedReasonOf(StorageEntryUsage entry) => null;
-
-  @override
-  Listenable? get blockStatus => null;
-
-  @override
-  bool get deletesPlainFiles => false;
 
   @override
   Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async =>
