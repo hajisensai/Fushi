@@ -116,7 +116,7 @@ void main() {
     ).readAsStringSync();
     // 抑制守卫必须在写 _lastSaved* / upsert 之前（debounce 与退出 flush 都汇聚此处）。
     final int guardIdx = src.indexOf('if (_suppressPositionPersist)');
-    final int persistIdx = src.indexOf('_lastSavedSection = section;');
+    final int persistIdx = src.indexOf('_savedBaseline.markSaved(');
     expect(
       guardIdx,
       greaterThanOrEqualTo(0),

@@ -23,15 +23,31 @@ class ReaderPositionRepository {
     };
   }
 
-  Future<void> save({
+  /// 本机阅读器「此刻读到这里」的落库口（EPUB / PDF / 漫画书级位置 / Kavita 采用）。
+  ///
+  /// **位置没变就不写、`updatedAt` 原样**（BUG-5630）：阅读位置跨设备（互联实时
+  /// 进度、云同步）按 `updatedAt` 新者胜，书架「最近阅读」也按它排；只开书不读就关、
+  /// 或窗口就绪 / 重排后把原地不动的位置再报一遍，若照样换新戳，这台设备会盖掉别的
+  /// 设备更远的进度、把书顶到最近阅读前面。「位置」= 落库后的 section、量化分数
+  /// （`normCharOffset`）与精确锚（`charOffset`，漫画条漫里装页内千分比偏移）三列：
+  /// - 三列全同 → 不写；
+  /// - section 与分数同、只是补上了原来没有的精确锚（或反之失效成 -1）→ 写锚、
+  ///   戳原样：同一位置多了 / 少了一项坐标，不是一次阅读（同步采用来的位置只有
+  ///   分数，开书落在同处量出锚就是这种）；
+  /// - 其余（换 section、分数变、两个已知锚不同）→ 真移动，照常写并换新戳。
+  ///
+  /// 返回这次是不是一次**移动**（换了新戳）。读-比较-写在一个事务里，与同步落地
+  /// （`upsertReaderPositionIfUnchanged`）互斥。
+  ///
+  /// 要带自己的时间戳写入的路径（同步采用、互联 host 落地、重置进度、外部导入）
+  /// 不走这里，直接用 [FushiDatabase.upsertReaderPosition]。
+  Future<bool> save({
     required String bookUid,
     required int sectionIndex,
     required int normCharOffset,
     int? charOffset,
-  }) async {
-    final ReaderPositionRow? existing = charOffset == null
-        ? await _db.getReaderPosition(bookUid)
-        : null;
+  }) => _db.transaction(() async {
+    final ReaderPositionRow? existing = await _db.getReaderPosition(bookUid);
     // TODO-1292 / BUG（退出图1重进图2）：char_offset（精确锚）与 norm_char_offset（分数）
     // 是同一位置的两套坐标，恢复时精确锚优先（reader shell 在 initialCharOffset>=0 时走
     // restoreToCharOffset）。此前同 section 传 null（WebView 当帧算不出精确偏移：竖排/ruby
@@ -55,6 +71,28 @@ class ReaderPositionRepository {
     } else {
       charOffsetValue = const Value.absent();
     }
+    final bool samePlace =
+        existing != null &&
+        existing.sectionIndex == sectionIndex &&
+        existing.normCharOffset == normCharOffset;
+    if (samePlace) {
+      final int nextCharOffset = charOffsetValue.present
+          ? charOffsetValue.value
+          : existing.charOffset;
+      if (nextCharOffset == existing.charOffset) return false;
+      if (nextCharOffset < 0 || existing.charOffset < 0) {
+        await _db.upsertReaderPosition(
+          ReaderPositionsCompanion(
+            bookUid: Value(bookUid),
+            sectionIndex: Value(sectionIndex),
+            normCharOffset: Value(normCharOffset),
+            charOffset: Value(nextCharOffset),
+            updatedAt: Value(existing.updatedAt),
+          ),
+        );
+        return false;
+      }
+    }
     await _db.upsertReaderPosition(
       ReaderPositionsCompanion(
         bookUid: Value(bookUid),
@@ -64,7 +102,8 @@ class ReaderPositionRepository {
         updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
     );
-  }
+    return true;
+  });
 
   Future<void> delete(String bookUid) => _db.deleteReaderPosition(bookUid);
 

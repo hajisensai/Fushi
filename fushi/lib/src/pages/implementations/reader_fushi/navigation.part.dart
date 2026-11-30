@@ -1648,8 +1648,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     if (_restoreInFlight) {
       return;
     }
-    if (section == _lastSavedSection &&
-        (progress - _lastSavedProgress).abs() < 0.001) {
+    if (!_savedBaseline.shouldDebounceSave(
+      section: section,
+      progress: progress,
+    )) {
       return;
     }
 
@@ -1676,8 +1678,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     if (bookUid == null) {
       return;
     }
-    _lastSavedSection = section;
-    _lastSavedProgress = progress;
+    _savedBaseline.markSaved(section: section, progress: progress);
 
     // BUG-162/BUG-285：量化 + 精确锚取舍已凿进纯函数 readerPositionSaveArgs
     // （有真行为测），此处只做接线。
@@ -1906,6 +1907,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   Future<void> _flushPosition() async {
     _saveDebounce?.cancel();
     if (!_hasEverLoaded || _lastProgressSection < 0) {
+      return;
+    }
+    // BUG-5630：开书落在已存位置、之后没读动（只差重排漂移）就不落盘——原样再存会换上
+    // 新的 updatedAt，盖掉别的设备更远的进度、把书顶到最近阅读前面。
+    if (!_savedBaseline.shouldFlush(
+      section: _lastProgressSection,
+      progress: _lastProgressValue,
+    )) {
       return;
     }
     await _persistPosition(
