@@ -1,6 +1,6 @@
 # 算力共享重设计：单一常驻调度器（fushi_sched）
 
-> 状态：**待拍板**（拍板台 `design-compute-scheduler`）。用户 2026-11-30：「现在的负载均衡太垃圾了，从根本上重新设计」。
+> 状态：**已实施（2026-11-30）**，现行机制说明见 [heavy-lease.md](../agent/heavy-lease.md)；与本文设计不同之处见末尾「8. 与实现的差异」。用户 2026-11-30：「现在的负载均衡太垃圾了，从根本上重新设计」。
 > 范围：`fushi/tool/heavy.dart` + `fushi/tool/test_flow/heavy_*.dart`（本机租约 / 排队 / 外包）、`fushi/tool/dist_test.dart` + `fushi/tool/test_flow/dist_*.dart`（跨机分流）、`fushi/tool/dist_test/worker_*.sh`（worker 侧）、`pre_push_check.dart` / `flutter_test_failures.dart` 的租约入口。
 
 ## 1. 实测：现在差在哪（2026-11-23～11-30）
@@ -82,3 +82,22 @@ heavy.dart / pre_push_check / flutter_test_failures / dist_test   ← 全部变�
 ## 7. 为什么补丁不行
 
 上面第 2 节的每一条都已被修补过至少一轮（见 `docs/agent/heavy-lease.md` 2026-11-10～11-29 各条），效果停在「一半问询被拒、远端利用率约 7%、本机排队 64 h / 周」。问题出在没有全局视图、调度单位错误这两处结构上，在 N 个协调者 + 文件锁共识上再调参数或加规则，只会继续叠复杂度。
+
+## 8. 与实现的差异（2026-11-30 实施后核对代码）
+
+以代码为准（`fushi/tool/sched/`，各文件头注释）：
+
+- **一次做完，没有分期**：三期的删除清单一次删完（`heavy_lease.dart` / `heavy_offload_rival.dart` / `heavy_wait_estimate.dart` / `dist_breaker.dart` / `dist_stop.dart` / `dist_workers.dart` / `pid_alive.dart`、worker 票队列与 `yield`、`dist_test --offload` / `--offload-claim` / `--busy-retries` / `--config`）；进程治理迁 `test_flow/heavy_job.dart`，worker 配置与 ssh 纯函数迁 `sched/sched_worker_config.dart` / `sched_proc.dart`。只剩 §5 的过渡兼容层。
+- **传输**：不是命名管道 / unix socket，而是回环 TCP，端口与随机 token 写在 `<state>/sched/endpoint.json`；单实例靠 `daemon.lock`。兼容用 `kSchedProtocol` + `kSchedGeneration`，老代数的守护进程被新客户端请退休；**只按代数判，源码哈希不同但代数相同时不换**。
+- **守护进程从编译好的 kernel 脱离启动**：`<state>/sched/bin/<源码哈希>.dill`，工作目录是状态目录；Windows 上用 WMI `Win32_Process.Create` 跳出调用方的 Job（`CREATE_BREAKAWAY_FROM_JOB` 实测只跳出最内层）。
+- **本机任务由客户端在授权下执行，不由守护进程执行**：本机租约回 `granted`，作业的本机批次回 `runLocal`，命令在客户端进程及其 Job Object 里跑（`sched_local_runner.dart`、heavy 的 `_LocalRun`）。所以 §3.1 图里「self-win 本机执行器（Job Object / 内存封顶 / analyze junction / 绿结果缓存）」实际在客户端侧；守护进程只做放置与远端驱动。`HeavyCallerWatch` 没删：它不再参与调度，只决定客户端自己何时退出（退出即关连接 = 取消）。
+- **远端不是常驻 agent，仍是每步一条 ssh**（`sched_remote_ssh.dart`）：`hello` / `lock` / push / `prepare` / `run` / `analyze` / `build` / `kill` / `finish` 各一条 ssh 命令。改变的是锁的归属：每槽的 checkout 锁由守护进程以一个 tenure 拿一次、**跨批次跨作业长期持有**，空闲 10 分钟或退出才放；批间超过 8 分钟未确认就以同一 tenure 续一次。§3.1 的「持久 ssh 会话 + JSON 行协议」与 §5 的「朋友机器需重跑 worker_setup 装新 agent」都没有做——旧 shim 动词原样可用，朋友机器不重装也能接（重装只换掉票队列版 `slot.sh`、多报 `min_free_disk_gb`）。
+- **checkout 缓存只有一份**：每槽记 `have`（本 tenure 推过的提交）与 `warm`（当前 checkout + prepare 的提交），不是「按快照 tree 的多份 prepare 状态 + LRU」；多份原生库 / hook 预热由 worker 侧 `worker_cache.sh` 按内容键保存（原有）。新增**预推**：作业提交即给每个健康远端槽推快照。
+- **健康探测**：有客户端时每 60 秒一次 `hello`，判连不上 / 暂停 / 磁盘低于 `min_free_disk_gb` / Flutter 版本未知；**不探测 github / pub 可达性与原生库缓存**。prepare 失败按 prepare key（pubspec / lockfile / `ci/patches` 的哈希）把该节点对同 key 作业冷却 30 分钟（cannotPrepare），等于每台每 30 分钟最多撞一次。`SchedProbe.setupWhy`（shim 太旧）字段在，探测解析从不填它。
+- **朋友机器 git 依赖离线推送：未实现（遗留）**。worker 的 `worker_prepare.sh` 仍在对方机器上 `flutter pub get --enforce-lockfile`，git 依赖要对方能连 github。影响：连不上 github 的朋友机器每个新 prepare key 都会失败一次，随后 30 分钟不再派；本机设计 §1 记的「wight-win 接下 15 次、跑批 0 次」这一类损失变成「每 30 分钟最多浪费一次 prepare」，但这台机器在这种网络下仍然一批也跑不了。要让它真正可用，需要把 git 依赖（或整份 pub cache 增量）由协调端推过去，登记为遗留项。
+- **调度器重启不恢复远端在跑的任务**：正常退出 / 退休会先跑完或杀掉在途任务并 `finish` 锁；崩溃时远端活随 ssh 会话结束（worker 侧会话绑定），锁等 worker 15 分钟陈旧接管。客户端发现断线就重连重投一次，再失败退 71（新增退出码 `kSchedUnavailableExit`），不静默改成本机直跑。
+- **同键重复提交**：落成「接替排队中的旧请求」（新提交继承旧的提交时刻，旧的以 79 结束），只对尚未开跑的；不是「新连接接管旧任务的结果流」。
+- **公平的具体口径**：按「在跑的非投机批次数 → 剩余权重 → 提交时刻」轮流挑作业，而不是按剩余工作量做加权公平；另加了 hold-back（单单元作业等更快的忙节点）与内存预留（只因本机内存被挡超过 5 分钟的作业预留其记账）。投机副本门槛：预计还需 ≥90 秒、副本能早 ≥60 秒。远端节点没有内存预算，只按槽。
+- **§5 过渡层的口径**：守护进程不是「持有本机全部 `slot-*.lock`」，而是每给一个本机授权就拿对应的 `slot-N.lock`（并写旧格式的 `slot-N.json`），同时每 2 秒把别人锁着的 slot 文件当 foreign 计入槽与预算。
+- **退出码**：在 0 / 75 / 78 / 124 / 130 之外，heavy 与 dist_test 新增 71（调度器不可用）；79（被接替）、76（挂死）、2 / 64 / 69 / 127 沿用。
+- **实施后发现的疑似 bug**（未修，见 [heavy-lease.md](../agent/heavy-lease.md)「已知问题」）：本机作业批次不做 worktree 互斥；预推拿的远端锁不进 `held`、不随空闲 / 退出释放；`tasks.jsonl` 无大小上限。

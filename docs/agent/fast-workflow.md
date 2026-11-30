@@ -78,7 +78,7 @@ S/A 级同理裁剪：S 级连 worktree bootstrap 都可 `-SkipBootstrap` 到底
     只被 `test/lookup` 的定向测试擦肩而过，红直接进了 develop（TODO-2745）。
 - **`flutter analyze` 全量只在合并时跑一次**（含 test 目录；2026-11-24 用户拍板：开 PR 前不跑，PR 上由 CI 快门跑，合并任务在合并结果上跑一次）——它每次要 2–3 分钟（实测 125–171 s，不含排队）、一个 3.4–4 GB 的 analysis server，开发中改一处就全量跑一遍、批量合并时逐分支各跑一遍都是白烧（2026-10-25 用户拍板：开发中用 `dart tool/heavy.dart -- dart analyze <改动文件>`，全量留到合并 / 集成结果上一次）。租约上 analyze 是轻量任务：不占测试槽位、不排队，只记 4.5 GB 内存预算（[heavy-lease.md](heavy-lease.md)）。
 - **分支 draft PR**：`dart format` + 定向测试做完即可 push（2026-11-24 起开 PR 前不跑全量 analyze；定向测试在开发中按需跑）；守卫与受影响的测试由 PR CI 的快门跑（`Build Android APK` 的 `build` + `affected-tests`，2026-11-18 起 PR 上默认不跑全量；全量在合并后的 `develop` 上由 **Build Release APK 的 Run unit tests** 跑，按需在分支上跑见 [build.md](build.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）。**推完就结束会话，不等 PR CI**；快门结论由合并任务在合并前读一次（[等待与缓存](#等待与缓存)）。声明「修好了」的真机复测门槛**不变**（[integration-testing.md](integration-testing.md)）。
-- **合入 `develop`**：integration owner 本地全量 analyze + 定向 test + 「目录枚举型守卫」整批；**不再本地跑全量 test**（用户 2026-09-06 拍板：`dart run tool/flutter_test_failures.dart` 全量 / 裸 `flutter test` 全量一律不跑，全量只由 PR CI 兜底）。真要跑全量 / 成片目录时走跨机分流 `dart tool/dist_test.dart --config=D:/fushi-dist/workers.local.json`（2026-10-27 用户拍板，见根 `CLAUDE.md`「验证」），不单机裸跑。别 `| tail` 吞退出码；重叠跑会互抢 `sqlite3.dll`，见下节。
+- **合入 `develop`**：integration owner 本地全量 analyze + 定向 test + 「目录枚举型守卫」整批；**不再本地跑全量 test**（用户 2026-09-06 拍板：`dart run tool/flutter_test_failures.dart` 全量 / 裸 `flutter test` 全量一律不跑，全量只由 PR CI 兜底）。真要跑全量 / 成片目录时走跨机分流 `dart tool/dist_test.dart`（节点取 `FUSHI_DIST_CONFIG`，主力机设为 `D:/fushi-dist/workers.local.json`；`--config=` 已删；2026-10-27 用户拍板，见根 `CLAUDE.md`「验证」），不单机裸跑。别 `| tail` 吞退出码；重叠跑会互抢 `sqlite3.dll`，见下节。
 
 ## 并发伪红判别
 
@@ -94,7 +94,7 @@ S/A 级同理裁剪：S 级连 worktree bootstrap 都可 `-SkipBootstrap` 到底
 
 出处：② PR#716 实测（7 路并发 / 27 个 dart+flutter_tester 进程；分片对账 325 + 2602 = 2927 ≈ 2923 完成 + 4 个没装载上）；③ PR#728 实测。
 
-**2026-10-01 起这三类与下面的僵尸变体都有结构性规避**——前提是运行走了本机重活租约（`dart tool/heavy.dart -- <命令>`；`pre_push_check` / `flutter_test_failures` 已内置，见根 `CLAUDE.md`「本机重活一律走租约」）：同一 worktree 写 `build/` 的运行互斥（①③不再在同一 checkout 里重叠）、全机并发由槽位封顶（②的 7 路并发不会再出现；2026-10-03 起不再做内存准入）、Job Object 关闭时连带杀掉残留 `flutter_tester`（僵尸变体）。**所以裸跑撞上这些形态，第一反应是改成走租约重跑，而不是去分型**；走了租约仍红，才按下表分型。`dart tool/heavy.dart --status` 能直接看到本机此刻谁占着槽位。
+**2026-10-01 起这三类与下面的僵尸变体都有结构性规避**——前提是运行经过本机调度器（`dart tool/heavy.dart -- <命令>`；`pre_push_check` / `flutter_test_failures` 本身就是调度器客户端，见根 `CLAUDE.md`「本机重活一律经 heavy.dart」与 [heavy-lease.md](heavy-lease.md)）：heavy 本机直跑的 test / build 在同一 worktree 里互斥（①③不再在同一 checkout 里重叠）、全机并发由槽位与 5/8 内存预算封顶（②的 7 路并发不会再出现）、Job Object 关闭时连带杀掉残留 `flutter_tester`（僵尸变体）。**例外（2026-11-30 起的疑似 bug）**：外包作业里放到本机的 test / itest 批次目前不做 worktree 互斥，同一 checkout 可能并行几批，见 heavy-lease.md「已知问题」。**所以裸跑撞上这些形态，第一反应是改成经 heavy.dart 重跑，而不是去分型**；经过调度器仍红，才按下表分型。`dart tool/heavy.dart --status` 能直接看到本机此刻在跑什么、谁在排队。
 
 **形态 ① 有一个很具体、且不需要别人并发就能自己撞上的变体：僵尸 `flutter_tester` 锁住自己 worktree 的 `sqlite3.dll`。** 症状是
 

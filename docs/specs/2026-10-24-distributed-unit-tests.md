@@ -2,6 +2,8 @@
 
 日期：2026-10-24　状态：第一期（本机 + 自己的 Mac）、第二期（朋友机器：shim / 暂停 / 资源上限 / 种子仓）、第三期（红 suite 跨机复跑分型、平台原因跳过报告、桌面集成测试分流 `--itest`）已实现。朋友真机与 Tailscale 共享尚未接入，见「第二期实现」末尾的验证范围。
 
+> **调度部分已被 2026-11-30 重设计取代**（[2026-11-30-compute-scheduler-redesign.md](2026-11-30-compute-scheduler-redesign.md)，现行说明 [heavy-lease.md](../agent/heavy-lease.md)）：哪一批在哪台机器跑、本机与远端的取舍、重问与熔断，现在全由本机常驻调度器（`fushi/tool/sched/`）决定，`dist_test.dart` 与 `heavy.dart` 只是它的客户端。下文的 `dist_test.dart --offload` / `--offload-claim` / `--busy-retries` / `--config`、退出码 76（`kDistOffloadBusy`）、`dist_workers.dart`（含 `LocalDistWorker` 整轮租约、`distRetryWhileBusy`）、`dist_stop.dart`、`dist_breaker.dart`、`heavy_offload_rival.dart`、worker 侧票队列与 `yield` 均已删除，只作历史记录；远端 ssh 驱动在 `sched/sched_remote_ssh.dart`，配置与 ssh 纯函数在 `sched/sched_worker_config.dart` / `sched_proc.dart`，作业执行与判决在 `sched/sched_dist_job.dart`、`sched/sched_local_runner.dart`。快照、worker 脚本、shim 安全模型、动态批次（`distChunkBudgetMs`）、判绿与复跑分型仍按本文。
+
 ## 集成测试分流（`--itest`，2026-10-25）
 
 ### 形态
@@ -58,6 +60,8 @@
 
 ## heavy.dart 自动外包（`--offload` / `--analyze` / `--build`，2026-10-30）
 
+> 本节的外包协议（`--offload` 回退 75、认领文件、本机排队期间重问、熔断）已被 2026-11-30 重设计取代：heavy.dart 现在把可外包的命令直接提交为调度器作业，本机只是调度器的一个节点，没有「没人接就回本机」这一步；仍然成立的是可外包判定（`heavy_offload.dart`）、构建白名单、coverage 合并、编译检查远端红本机再编、过滤时单批零执行不判红。
+
 用户：「我电脑上好卡，但是其他电脑上很闲」。`tool/heavy.dart` 在排本机租约前，把能外包的重活自动交给本工具：
 
 - `flutter test`（test/ 下）→ `dist_test.dart --offload`：别的机器都没接（不可达 / 忙 / 暂停 / 平台不符）时退出码 75（`kDistOffloadDeclined`），heavy.dart 改在本机照原样跑。忙的机器只再问 `--busy-retries=2` 次。
@@ -88,14 +92,14 @@
   | 动词 | 作用 |
   |---|---|
   | `hello` | 平台、Flutter 版本、核数、空闲内存 / 磁盘、槽位上限、是否暂停（`--status` 用它） |
-  | `lock <slot> <runId> [wait]` | 拿该槽位 checkout 的锁（同第一期的 `mkdir` 锁 + 心跳 + 15 分钟接管），借种子仓 / 首槽位的对象库。2026-11-15 起装了 `slot.sh`（`worker_slot.sh`）的机器按入队先后给锁，可在 worker 上等 `[wait]` 秒；没装的照旧先到先得、整轮占用 |
-  | `yield <slot> <runId>` | （2026-11-15）一个批次跑完后问：有别的运行在等就交出锁（回 `yielded`，本轮 ref 保留，之后再 `lock` 排队），否则 `kept` |
+  | `lock <slot> <runId> [wait]` | 拿该槽位 checkout 的锁（同第一期的 `mkdir` 锁 + 心跳 + 15 分钟接管），借种子仓 / 首槽位的对象库。2026-11-30 起调度器以一个 tenure 拿一次、跨批次跨作业长期持有，`slot.sh` 只剩立即拿锁或回 busy（`[wait]` 接受但忽略；2026-11-15～11-29 的入队先后给锁已删） |
+  | ~~`yield <slot> <runId>`~~ | （2026-11-15～11-29，已删）批后让位；调度器长期持锁后不再需要 |
   | `git-receive-pack '<work\|work-N>'` | 收快照推送；只认这两种名字，映射到 shim 自己的目录，且必须先 `lock` |
   | `prepare <slot> <sha>` | checkout + clean + `worker_prepare.sh`（只带主人的 `prepare.env`） |
   | `run <slot> <concurrency> [flutter 参数]` | 跑一批，测试文件从 stdin 读（`worker_run.sh` 逐行校验） |
   | `analyze <slot> [--[no-]fatal-*]` | `flutter analyze`，路径从 stdin 读（`worker_analyze.sh` 校验） |
   | `build <slot> flutter\|gradle ...` | 编译检查（`worker_build.sh`），只回日志与退出码 |
-  | `kill <slot>` / `finish <slot> <runId>` | 停批次 / 删本轮 ref、排队票并释放自己的锁 |
+  | `kill <slot>` / `finish <slot> <runId>` | 停批次 / 删本轮 ref 并释放自己的锁 |
 
   请求先过字符集 `[A-Za-z0-9_ ,.:=+-]`（不认引号 / `$` / `;` / 反引号 / 斜杠），再逐参数按模式校验；flutter 参数只认 `--name`、`--name=朴素值` 或紧随其后的朴素值（不能以 `-` 开头），协调者在本机先用同一套规则拒绝（`shimRequest`），不把会被拒的请求发出去。
 - 主人侧设置全在 `~/.fushi-worker/`，请求方一个都改不了：`limits`（`MAX_SLOTS` 默认 1、`MAX_CONCURRENCY` 默认核数/2、`MIN_FREE_MEM_MB` 默认 4096、`MIN_FREE_DISK_GB` 默认 20；只按 `KEY=数字` 解析、不执行）、`path`（Flutter / cargo 的 bin，sshd 的非交互 shell 不读 profile）、`prepare.env`（只给准备步骤，如代理）、`seed`（公开仓的裸 clone）、`pause`。因此 `ssh-shim` 配置里出现 `workdir` / `seedRepo` / `path` / `prepareEnv` 直接报配置错误。
@@ -149,7 +153,7 @@ dart tool/dist_test.dart --dry-run           # 看哪些 suite 只能在哪跑
 
 ### 文件
 
-入口 `fushi/tool/dist_test.dart`；模块 `fushi/tool/test_flow/dist_{plan,snapshot,workers,results,console}.dart`；worker 端脚本 `fushi/tool/dist_test/worker_{prepare,run,kill}.sh`（随快照推过去，与代码同版本）；配置 `fushi/tool/dist_test/workers.local.json`（`.gitignore`，从 `workers.example.json` 复制）；手工钉选 `fushi/tool/test_flow/dist_affinity.json`。契约测试 `fushi/test/tools/dist_{plan,snapshot,results,workers}_test.dart`。
+入口 `fushi/tool/dist_test.dart`；模块 `fushi/tool/test_flow/dist_{plan,snapshot,results,console,coverage}.dart`（2026-11-30 起 `dist_workers.dart` 已删，执行与调度见文首说明的 `fushi/tool/sched/`）；worker 端脚本 `fushi/tool/dist_test/worker_{prepare,run,kill}.sh`（随快照推过去，与代码同版本）；配置 `fushi/tool/dist_test/workers.local.json`（`.gitignore`，从 `workers.example.json` 复制）；手工钉选 `fushi/tool/test_flow/dist_affinity.json`。契约测试 `fushi/test/tools/dist_{plan,snapshot,results,workers}_test.dart`。
 
 ### 调度：按实测速度动态分块（取代原设计的固定批次）
 
@@ -170,7 +174,7 @@ dart tool/dist_test.dart --dry-run           # 看哪些 suite 只能在哪跑
 - **worker 上的活绑定会话与进展（2026-11-29）**。起因：Linux worker 上实测到三种表现，同一个根因——worker 上的活既没有停滞上限，也不跟协调端的生死走，而心跳是一个脱离主进程的 `while sleep 60; touch lock` 子进程。(a) prepare 的联网步骤（`flutter --version` 触发的制品下载、`flutter pub get --enforce-lockfile`）停在一条不再收发的连接上，CPU≈0 挂了 17～37 分钟，心跳照样续锁，这台机器对之后所有运行都答 `in use by dist_test run …`；(b) 协调端被杀或超时后，远端 `bash worker_prepare.sh` / dart 不退出（ssh 没分配 tty，输出又重定向进文件，断线后既收不到 HUP 也写不到断掉的管道），成了 ppid=1 的孤儿，叠了十来个；旧 `worker_kill.sh` 还会替它续锁、等它最多 30 分钟；(c) 「warm native-asset hooks」那步的 `flutter test` 在 3.4 GB 内存的机器上挂了 20 多分钟（输出丢进 `/dev/null`，无从判断）。现在：
   - **一条规则管 worker 上所有的活**（`fushi/tool/dist_test/worker_proc.sh`，被 `worker_watch.sh` / `worker_run.sh` / `worker_analyze.sh` / `worker_build.sh` / `worker_kill.sh` source）：① 活跟着要它的 ssh 会话——往会话里写一次就是探测，写失败（协调端被杀、连接断了、sshd 退了）就杀掉这份活；② 锁的心跳只由干活的脚本在自己活着时给，没有能比它活得久的脱离循环；③ 谁在 checkout 上干活写在 `.git/fushi-dist/holder`：`<pid> <启动时间> <what> [<子进程 pid> <子进程启动时间>]`，启动时间取内核记的（`/proc/<pid>/stat` 第 22 列，macOS 取 `ps -o lstart=`），重启或 pid 回绕后被复用的 pid 不会被当成持有者。
   - **prepare 整个跑在 `worker_watch.sh` 底下**（`worker_prepare.sh` 开头自己 `exec` 进去，脚本里没有一行在它外面；旧 shim 直接调 `worker_prepare.sh` 也一样）：命令是独立进程组，输出进文件；watch 每 2 秒看一次，**进展 = 有新输出、进了新阶段、或进程组累计 CPU 时间涨了 1 秒**（Linux 读 `/proc`，macOS 读 `ps`）。首次原生构建一小时都在编译和打印，不受影响；停在死连接上的 `pub get` 两样都没有。CPU 这条的门槛是「停滞限额内累计 1 秒」，即 300 秒的阶段约 0.33% 个核：挂住但 CPU 高于这个数的进程（空转的定时器、自旋）不算停滞，由阶段上限兜底（warm 20 分钟、原生构建 90 分钟）；门槛不往上提，是因为安静的慢下载本来就只用这么点 CPU。每个阶段用 `phase <名字> <停滞秒> <上限秒>` 报自己的限额：联网阶段（flutter sdk / pub get / 补丁 / vendored binaries）300 秒无进展即失败，上限 30～60 分钟；warm 300 秒 / 上限 20 分钟；原生构建 600 秒 / 上限 90 分钟。超限时 watch 杀掉整个进程组（`wp_kill`：进程树 + 进程组，TERM、10 秒、KILL）、**释放 checkout 锁**（锁还是开始时那次运行的才放）、退 76，stderr 末行 `stalled: prepare (<阶段>) made no progress for Ns … and was killed` / `… ran past its Ns ceiling …`。读不到 CPU 的地方（Windows worker 的 Git Bash 只看得到 msys 进程）只能按输出判，停滞限额乘 4，阶段上限照旧。warm 那步的输出不再丢弃（它就是进展信号，也是挂住时唯一的线索）。
-  - **协调端**（`dist_workers.dart`）：prepare 的每一步都有界，超界即 `DistWorkerStalled` → `[worker] DROPPED: prepare failed: <原因>`，不进重问循环（`distRetryWhileBusy` 只重问 `DistWorkerBusy`）。取锁（`lock` / `init`）= 排队等待秒数 + 90 秒（`kDistTakeGrace`）；`git push` 120 秒无输出（原有）；`checkout` 15 分钟；`prepare` 从第一行输出起 150 秒无输出判链路已死（`kDistPrepareStall`，watch 没有新输出时每 30 秒报一行；旧 shim 把整段日志攒到最后才吐，从未开始流式输出的不按这条判），整步上限 3 小时。worker 自己判的停滞按退出码 76 或 stderr 末行 `stalled: ` 前缀识别（Windows sshd 把退出码压成 1 时前缀还在）。`abandon()` 杀掉本端 ssh 后，远端 prepare 在下一次写时（≤30 秒）发现会话没了，自己退并放锁——**不再「留在后台把缓存暖完」**。
+  - **协调端**（当时是 `dist_workers.dart`，2026-11-30 起这些上限由 `sched/sched_remote_ssh.dart` 沿用 `sched_worker_config.dart` 的同名常量）：prepare 的每一步都有界，超界即 `DistWorkerStalled` → `[worker] DROPPED: prepare failed: <原因>`，不进重问循环（`distRetryWhileBusy` 只重问 `DistWorkerBusy`）。取锁（`lock` / `init`）= 排队等待秒数 + 90 秒（`kDistTakeGrace`）；`git push` 120 秒无输出（原有）；`checkout` 15 分钟；`prepare` 从第一行输出起 150 秒无输出判链路已死（`kDistPrepareStall`，watch 没有新输出时每 30 秒报一行；旧 shim 把整段日志攒到最后才吐，从未开始流式输出的不按这条判），整步上限 3 小时。worker 自己判的停滞按退出码 76 或 stderr 末行 `stalled: ` 前缀识别（Windows sshd 把退出码压成 1 时前缀还在）。`abandon()` 杀掉本端 ssh 后，远端 prepare 在下一次写时（≤30 秒）发现会话没了，自己退并放锁——**不再「留在后台把缓存暖完」**。
   - **批次 / analyze / 构建**：脚本的 stdout 是结果流，所以探测写在 stderr 上——每 30 秒一行 `::fushi-dist alive::`（`kDistAliveMarker`，协调端 `_drive` 丢掉这一行，不进日志）；写失败就给脚本自己发 HUP，trap 杀掉测试树。心跳循环里的 `sleep` 不带会话的任何 fd（`2> /dev/null`）：`wp_work_end` 结束的是循环、不是它正睡着的那个 `sleep`，而 sshd 要等最后一个握着管道的进程退出才关连接——带着的话每一批都要晚回来最多 30 秒（VM103 实测一个 1 秒的批次 30.2 s → 1.2 s）。锁不由脚本释放，等 15 分钟的陈旧上限：批次命令不带 runId、脚本也不核对锁归属，协调端只是断了一次连接的话会在同一 checkout 接着跑下一批，这时放锁就会让两次运行同时用一个 checkout。代价是「协调端在批次途中被 `kill -9`」后这个槽位要 busy 15 分钟；要缩短它得先让每条批次命令带 runId 并由脚本核对（改 shim 的命令语法，已安装的 shim 要重装），未做、待拍板。
   - **陈旧锁接管**（`worker_slot.sh` `try_lock`）：锁 15 分钟没心跳；或 `holder` 写的是 prepare、那个进程（pid + 启动时间）已不在、且锁 120 秒没动——活着的协调端在 prepare 失败后几秒内就会 `drop`，所以这把锁后面没有人。`holder` 写的是批次时不提前接管。被回绝的运行在 busy 行里看得到占用者：`busy: in use by dist_test run <id> (prepare at 'pub get', pid 123 alive, last progress 42s ago; 0 other run(s) waiting)`。因排队顺序被回绝（锁空着，但更早问的运行排在前面）是另一句，不借用占用者的格式：`busy: free, but 1 run(s) that asked earlier go first (1 other run(s) waiting)`。
   - **`worker_kill.sh`**（下一次运行拿到锁之后、或协调端超时 / Ctrl-C 时）：结束 `holder` 点名且身份对得上的脚本与子进程，不再等残留的 prepare；老快照脚本留下的裸 pid 文件（`runner.pid` / `run.pid` / `prepare.pid`，没有启动时间）只在命令行仍是 worker 脚本 / flutter / dart 时才认。
@@ -179,7 +183,7 @@ dart tool/dist_test.dart --dry-run           # 看哪些 suite 只能在哪跑
   - **返修后实跑（2026-11-29，VM103，同一条命令，快照 `812cb49acb`）**：先在 `work` 里放一个与现场同型的孤儿（`setsid` 起的 `worker_run.sh`，ppid=1，工作目录在 `work/fushi`，带每 60 秒续锁的脱离心跳，**没有任何 pid 文件**）。第一次 `take` 就按 cwd 找到并清掉：`ended an orphaned run.sh (pid 506801): its ssh session was gone` → `locked`；prepare 到 warm 后 301 秒无进展被杀并放锁，协调端 `[self-linux] DROPPED: prepare failed: … (exit 76): stalled: prepare (warm native-asset hooks) made no progress for 301s (no output, no CPU time) and was killed`，整次运行 6 分 11 秒 `FAILED - no batch ran`；事后 worker 上没有残留进程、没有 `lock` / `holder`、队列为空。同机脚本级另验了一遍带活持有者的情形：别的运行来问时，孤儿被清、正在 watch 下跑的 prepare 不动，busy 行给出 `prepare at 'pub get', pid … alive`；prepare 停滞被杀后下一次 `take` 直接 `locked`。
   - **Windows worker 上杀进程树（`wp_kill` / `end_tree` / shim 的 `quiet_step`）**：两棵树都要走。Windows 程序（dart、flutter_tester、git.exe）只挂在某个 msys 进程的 Windows pid 底下，`taskkill /F /T` 才够得着；被 `exec` 出来的 msys 程序是一个新的 Windows 进程、它的 Windows 父进程已经没了，只有 msys 的父子关系（`/proc/<pid>/ppid`）还连着它（本机实测：对子 shell 的 winpid `taskkill /T` 之后，它 `exec` 出来的 `sleep` 还活着并握着管道）。所以先沿 msys 树收齐所有后代（Git Bash 没有 `pgrep`，读 `/proc/*/ppid`），逐个 `taskkill.exe /F /T` 它的 winpid 再 `kill`。**`taskkill.exe` 必须写全名**：bash 在 PATH 上先认没有扩展名的同名文件，本机 `C:\Windows\System32\` 里就有一个 0 字节的 `taskkill`（某次重定向留下的），不写 `.exe` 时杀进程是一个退出码为 0 的空操作。
   - **`ssh-shim` 机器**：停滞上限、心跳规则、`holder`、批次的会话探测都随快照到（脚本在 checkout 里）；**prepare 的会话绑定与流式输出要对方重跑一次 `worker_setup`**（已安装的 shim 把 prepare 的输出重定向进文件，watch 写不到会话；新 shim 遇到带 `worker_watch.sh` 的快照直接 `exec`），没更新的 shim 上，协调端死后 prepare 最多再活到当前阶段的停滞 / 上限，然后自己放锁。陈旧锁的 holder 规则、按 cwd 清孤儿与 busy 行里的占用者信息在 `slot.sh` 里，同样要重装。shim 的 prepare 里 `git checkout` + `git clean` 那一段在 watch 之外（watch 本身就在要 checkout 的快照里），由 shim 自己管（`quiet_step`）：每 30 秒往会话写一行 `.. checkout: Ns in`（协调端的 150 秒静默从这行起算，写失败即协调端已不在），900 秒（`DIST_CHECKOUT_MAX`，与可信 worker 的 `kDistCheckoutCeiling` 相同）还没完就杀掉、放锁、退 76 `stalled: checkout ran past its 900s ceiling and was killed`——此前这一段只受协调端 3 小时总上限约束。
-  - **本机 worker（kind `local`）**：`tool/native_libs.ps1` 20 分钟无输出或总共 90 分钟即杀（`kDistLocalNativeStall` / `kDistLocalNativeCeiling`）；dist_test 进程自己加入 Job Object（kill-on-close），被杀时它起的 ssh 与本机 `flutter_tester` 一起没；租约侧见 [heavy-lease.md](../agent/heavy-lease.md#持槽者绑定调用方与进展2026-11-29)。
+  - **本机 worker（kind `local`）**：`tool/native_libs.ps1` 20 分钟无输出或总共 90 分钟即杀（`kDistLocalNativeStall` / `kDistLocalNativeCeiling`）；dist_test 进程自己加入 Job Object（kill-on-close），被杀时它起的 ssh 与本机 `flutter_tester` 一起没；（2026-11-30 起没有本机 worker 与整轮租约：本机批次由调度器逐批授权、在客户端的嵌套 Job 里跑，见 [heavy-lease.md](../agent/heavy-lease.md)。）
   - 测试：`fushi/test/tools/dist_worker_watch_test.dart`（真 bash + 会挂住的命令：停滞 / 上限在限内失败、进程组清掉、锁释放、会话断开、持续输出不被杀且只有进展才续锁、pid 复用不误杀、陈旧 prepare 锁接管、busy 行的占用者与「锁空着、排在后面」那一句、没有 pid 文件的孤儿批次连同脱离的心跳被按 cwd 清掉、当前持有者不被当成孤儿、批次结束后会话立即交还），`dist_shim_test.dart`（shim 的 checkout 挂住时到上限即杀并放锁），`dist_workers_test.dart`（`collectDistProcess` 的上限与「开始流式后才计静默」）。
 - Windows 上远端命令用系统 OpenSSH（`C:\Windows\System32\OpenSSH\ssh.exe`，`FUSHI_DIST_SSH` 可覆盖）：Git for Windows 自带的 msys `ssh.exe` 在 Dart 给的管道上做 select 模拟，长输出会卡死在半行（实测一批卡 10 分钟）。快照推送仍用 git 自己的 ssh。
 - 本机 `flutter.bat` 走 `cmd.exe`，命令行上限 8191 字符，本机 worker 把一批拆成多个连续进程（每个 ≤6000 字符路径），事件流按 `start` 拆段合并判绿。
@@ -282,7 +286,7 @@ worker 必须跑**和本机完全一致**的代码，包括没提交的改动。
 | `flutter pub get --enforce-lockfile` + `ci/apply-patches.sh` | 全部 `pubspec.lock` + `ci/patches/` 哈希 | 1–2 分钟 |
 | 原生测试库 | 各 `native/fushi_*/` 源码树哈希（同 `tool/native_libs.ps1` 的判据） | 首次 5–10 分钟，之后增量 |
 
-2026-11-16 起 checkout 按批次在运行之间换手（`worker_slot.sh` 的 `yield`），两个快照不同的运行会在同一 checkout 上来回切。为此原生库与 hook 预热不再是「当前一份」的单值戳记，而由 `fushi/tool/dist_test/worker_cache.sh` 按内容键存多份：`.git/fushi-dist/native/<crate>/<key>/` 存每个键编出的整套 `prebuilt/<平台>`，切回见过的键只拷回来；`pub-warm/<key>` 记哪些依赖键预热过（hook 输出本身在 `.dart_tool/hooks_runner` 按输入哈希分目录，本就多版本共存）。各缓存只留最近用过的 3 个键。`pub get` 仍在依赖键变了时照跑（共享 pub cache 下只需数秒），以它为准写解析结果。
+2026-11-16 起 checkout 按批次在运行之间换手（当时是 `worker_slot.sh` 的 `yield`；2026-11-30 起是调度器在同一 tenure 下把不同作业的快照轮流 checkout 到同一槽），两个快照不同的运行会在同一 checkout 上来回切。为此原生库与 hook 预热不再是「当前一份」的单值戳记，而由 `fushi/tool/dist_test/worker_cache.sh` 按内容键存多份：`.git/fushi-dist/native/<crate>/<key>/` 存每个键编出的整套 `prebuilt/<平台>`，切回见过的键只拷回来；`pub-warm/<key>` 记哪些依赖键预热过（hook 输出本身在 `.dart_tool/hooks_runner` 按输入哈希分目录，本就多版本共存）。各缓存只留最近用过的 3 个键。`pub get` 仍在依赖键变了时照跑（共享 pub cache 下只需数秒），以它为准写解析结果。
 
 准备失败的 worker 本轮直接退出队列，批次由其它机器接走；报告里写明哪台、为什么。
 
