@@ -34,7 +34,88 @@ bool isCoarseDesktopPointerScrollDelta(
 /// 粗滚轮一档的最小物理像素（见 [isCoarseDesktopPointerScrollDelta]）。
 const double kCoarseWheelMinPhysicalDelta = 30;
 
-const Duration kDesktopWheelScrollDuration = Duration(milliseconds: 140);
+/// 一档滚轮从起步到停稳的滑行时长（[WheelGlideSimulation]）。
+///
+/// 旧值 140ms + 每档重开一条 `easeOutCubic`：连拨时（一档间隔 30～60ms）每档开头
+/// 速度冲到 3Δ/T、到下一档前又衰减到四成，速度锯齿式一冲一顿，手感「一格一格」。
+/// 现在滑行更长、并且**接续上一档的速度**（见 [WheelGlideSimulation]），连拨时
+/// 速度连续、匀速推进；单拨首帧就走出约 15%，起步不拖。
+const Duration kDesktopWheelScrollDuration = Duration(milliseconds: 240);
+
+/// 一档滚轮的滑行轨迹：三次 Hermite 曲线，从 [from] 以 [startVelocity] 起步、在
+/// [duration] 末端以速度 0 落到 [to]。
+///
+/// 手感要点（「无极滚动」BUG-2834 的第二版）：
+/// - **速度连续**：连拨时新一档从上一档当前的速度接着走（[velocityAtLastFrame]），
+///   不再每档从头冲刺再刹车；只往上补到起步冲量，不往下砍。
+/// - **起步冲量**：静止起步的初速是 `2.4 Δ / T`（介于 easeOutQuad 的 2 与
+///   easeOutCubic 的 3 之间）——首帧就有明显位移，尾段又比 cubic 柔。
+/// - **不过冲**：初速上限 `3 Δ / T`（此时正是 easeOutCubic），超过会在末端反向。
+/// - **无空帧**：`AnimationController` 第一拍的 elapsed 是 0，旧实现每档都有一帧
+///   原地不动（连拨时每档一顿）。这里整条时间轴前移 [lead]（一帧），第一拍就是
+///   「上一帧之后一帧」的位置。
+/// - 落点精确等于 [to]（不经浮点插值），已烘焙面的物理像素格对齐不被破坏。
+class WheelGlideSimulation extends Simulation {
+  WheelGlideSimulation({
+    required this.from,
+    required this.to,
+    required double startVelocity,
+    Duration duration = kDesktopWheelScrollDuration,
+    Duration lead = Duration.zero,
+  }) : _t = duration.inMicroseconds / Duration.microsecondsPerSecond,
+       _lead = lead.inMicroseconds / Duration.microsecondsPerSecond {
+    final double delta = to - from;
+    // 归一化初速 s = v·T/Δ；方向相反（或 Δ=0）按静止起步。
+    final double s = delta == 0 ? 0 : startVelocity * _t / delta;
+    _s = s.isFinite
+        ? s.clamp(kWheelGlideMinStartSlope, kWheelGlideMaxStartSlope).toDouble()
+        : kWheelGlideMinStartSlope;
+  }
+
+  final double from;
+  final double to;
+  final double _t;
+  final double _lead;
+  late final double _s;
+
+  /// 最近一次被求值的时刻（= 最近一帧画出来的位置），供下一档接续速度。
+  double _lastT = 0;
+
+  double _u(double time) => ((time + _lead) / _t).clamp(0.0, 1.0).toDouble();
+
+  @override
+  double x(double time) {
+    _lastT = time;
+    final double u = _u(time);
+    if (u >= 1) return to;
+    final double u2 = u * u;
+    final double u3 = u2 * u;
+    // Hermite：h10·s + h01（p0 项已并进 from）。
+    final double f = _s * (u3 - 2 * u2 + u) + 3 * u2 - 2 * u3;
+    return from + (to - from) * f;
+  }
+
+  @override
+  double dx(double time) {
+    final double u = _u(time);
+    if (u >= 1) return 0;
+    // f'(u) = (1-u)(s + u(6-3s))
+    final double fp = (1 - u) * (_s + u * (6 - 3 * _s));
+    return (to - from) * fp / _t;
+  }
+
+  /// 最近一帧（最近一次 [x] 求值时刻）的速度，逻辑 px / 秒。
+  double get velocityAtLastFrame => dx(_lastT);
+
+  @override
+  bool isDone(double time) => time + _lead >= _t;
+}
+
+/// 静止起步时的归一化初速（见 [WheelGlideSimulation]）。
+const double kWheelGlideMinStartSlope = 2.4;
+
+/// 归一化初速上限：超过 3 的三次 Hermite 会在末端反向（过冲）。
+const double kWheelGlideMaxStartSlope = 3;
 
 /// 把滚轮补间的落点对齐到**物理像素格**：返回离 [offset] 最近的、乘以
 /// [physicalPixelsPerUnit]（每滚动单位对应的物理像素）后是整数的偏移；后者为 null
@@ -137,10 +218,13 @@ class _WheelStep {
 }
 
 class _WheelEase {
-  _WheelEase(this.target, this.forward);
+  _WheelEase(this.target, this.forward, this.glide);
 
   final double target;
   final bool forward;
+
+  /// 自绘的滑行轨迹；null = 回退到 `animateTo` 的那类 position（无法接续速度）。
+  final WheelGlideSimulation? glide;
 }
 
 class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
@@ -285,18 +369,54 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       _eases.remove(p);
       return;
     }
-    final _WheelEase ease = _WheelEase(target, forward);
+    // 同向连拨接续上一档当前速度；反拨从静止起步（立即响应）。
+    final double carry = running != null && running.forward == forward
+        ? running.glide?.velocityAtLastFrame ?? 0
+        : 0;
+    final Future<void> done;
+    final WheelGlideSimulation? glide;
+    if (p is ScrollPositionWithSingleContext) {
+      glide = WheelGlideSimulation(
+        from: step.from,
+        to: target,
+        startVelocity: carry,
+        lead: _frameInterval(p),
+      );
+      final DrivenScrollActivity activity = DrivenScrollActivity.simulation(
+        p,
+        glide,
+        vsync: p.context.vsync,
+      );
+      p.beginActivity(activity);
+      done = activity.done;
+    } else {
+      // NestedScrollView 等协调式 position 不是自己的 activity 委托，走它们
+      // 自己的 animateTo（协调器内部会分配给内外两层）。
+      glide = null;
+      done = p.animateTo(
+        target,
+        duration: kDesktopWheelScrollDuration,
+        curve: Curves.easeOutCubic,
+      );
+    }
+    final _WheelEase ease = _WheelEase(target, forward, glide);
     _eases[p] = ease;
     unawaited(
-      p
-          .animateTo(
-            target,
-            duration: kDesktopWheelScrollDuration,
-            curve: Curves.easeOutCubic,
-          )
-          .whenComplete(() {
-            if (identical(_eases[p], ease)) _eases.remove(p);
-          }),
+      done.whenComplete(() {
+        if (identical(_eases[p], ease)) _eases.remove(p);
+      }),
+    );
+  }
+
+  /// 一帧的时长（按 [p] 所在显示器刷新率），作为滑行轨迹的起步提前量。
+  static Duration _frameInterval(ScrollPosition p) {
+    final BuildContext context = p.context.storageContext;
+    final double hz = context.mounted
+        ? View.maybeOf(context)?.display.refreshRate ?? 60
+        : 60;
+    final double safeHz = hz.isFinite && hz >= 24 ? hz : 60;
+    return Duration(
+      microseconds: (Duration.microsecondsPerSecond / safeHz).round(),
     );
   }
 
