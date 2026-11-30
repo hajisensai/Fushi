@@ -20,6 +20,7 @@ import 'flutter_sdk_executables.dart';
 import 'heavy_budget.dart';
 import 'heavy_history.dart';
 import 'heavy_lease.dart';
+import 'host_native_libs.dart';
 import 'suite_load_stall.dart' show killProcessTree;
 
 /// Options on every ssh connection (also used as `GIT_SSH_COMMAND` for the
@@ -820,7 +821,8 @@ const Duration kDistControlCeiling = Duration(minutes: 3);
 /// what a run that is gone left on the checkout (TERM, 10 s, KILL).
 const Duration kDistTakeGrace = Duration(seconds: 90);
 
-/// This machine's own prepare (`tool/native_libs.ps1`, kind `local`): how
+/// This machine's own native library preparation (`tool/native_libs.ps1` /
+/// `tool/native_libs.sh` through host_native_libs.dart, kind `local`): how
 /// long it may print nothing, and how long it may take in all -- the limits
 /// worker_prepare.sh gives its native phase, with the silence limit raised
 /// because only output can be watched from here.
@@ -1036,6 +1038,41 @@ class LocalDistWorker extends DistWorker {
   @override
   Future<void> abandon() async => _wait?.abandoned = true;
 
+  /// Runs the native library preparation [argv] in [repoRoot], bounded like
+  /// a remote prepare's native phase (worker_prepare.sh): cargo prints as it
+  /// compiles, so silence for [kDistLocalNativeStall], or
+  /// [kDistLocalNativeCeiling] in all, means it hangs.
+  Future<HostNativeStep> _prepareNativeLibs(
+    List<String> argv,
+    IOSink log,
+  ) async {
+    final Process p = await Process.start(
+      argv.first,
+      argv.sublist(1),
+      workingDirectory: repoRoot,
+    );
+    unawaited(p.stdin.close());
+    final ({ProcessResult result, bool stalled, bool overran}) done =
+        await collectDistProcess(
+          p,
+          stallAfter: kDistLocalNativeStall,
+          ceiling: kDistLocalNativeCeiling,
+          kill: () => distKillStepTree(p),
+        );
+    final ProcessResult r = done.result;
+    log
+      ..write(r.stdout)
+      ..write(r.stderr);
+    if (done.stalled || done.overran) {
+      throw DistWorkerStalled(
+        '${argv.join(' ')} '
+        '${done.stalled ? 'printed nothing for ${kDistLocalNativeStall.inMinutes} min' : 'was still running after ${kDistLocalNativeCeiling.inMinutes} min'} '
+        'and was killed',
+      );
+    }
+    return (exitCode: r.exitCode, output: '${r.stdout}${r.stderr}');
+  }
+
   @override
   Future<void> prepare(DistSnapshot snapshot, String runId, IOSink log) async {
     final DistLocalLeaseWait wait = DistLocalLeaseWait();
@@ -1048,39 +1085,21 @@ class LocalDistWorker extends DistWorker {
         'tool/setup_worktree.ps1 first',
       );
     }
-    if (Platform.isWindows) {
-      // Bounded like a remote prepare's native phase (worker_prepare.sh):
-      // cargo prints as it compiles, so silence for the stall limit, or the
-      // ceiling, means it hangs.
-      final Process p = await Process.start('powershell', <String>[
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        '$repoRoot/tool/native_libs.ps1',
-      ], workingDirectory: repoRoot);
-      unawaited(p.stdin.close());
-      final ({ProcessResult result, bool stalled, bool overran}) done =
-          await collectDistProcess(
-            p,
-            stallAfter: kDistLocalNativeStall,
-            ceiling: kDistLocalNativeCeiling,
-            kill: () => distKillStepTree(p),
-          );
-      final ProcessResult r = done.result;
-      log
-        ..write(r.stdout)
-        ..write(r.stderr);
-      if (done.stalled || done.overran) {
-        throw DistWorkerStalled(
-          'tool/native_libs.ps1 '
-          '${done.stalled ? 'printed nothing for ${kDistLocalNativeStall.inMinutes} min' : 'was still running after ${kDistLocalNativeCeiling.inMinutes} min'} '
-          'and was killed',
-        );
-      }
-      if (r.exitCode != 0) {
-        throw DistWorkerError('tool/native_libs.ps1 failed (${r.exitCode})');
-      }
+    // The prebuilt native libraries this checkout's tests load must be what
+    // its source builds (test_flow/host_native_libs.dart: check, prepare when
+    // they do not match, refuse when they cannot be) -- on every host, as a
+    // remote prepare builds them from the snapshot (worker_prepare.sh).
+    {
+      final HostNativeLibsResult native = await ensureHostNativeLibs(
+        repoRoot: repoRoot,
+        check: (List<String> argv) async {
+          final HostNativeStep r = await runHostNativeCaptured(argv);
+          log.write(r.output);
+          return r;
+        },
+        prepare: (List<String> argv) => _prepareNativeLibs(argv, log),
+      );
+      if (!native.ok) throw DistWorkerError(native.message);
     }
     // One flutter test at a time in this checkout, like every other heavy
     // run on this machine; held for the whole dist run. Queued like any

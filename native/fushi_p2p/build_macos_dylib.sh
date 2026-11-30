@@ -39,13 +39,17 @@ built="target/$target/release/libfushi_p2p.dylib"
 
 mkdir -p "$OUT_DIR"
 out="$OUT_DIR/libfushi_p2p.dylib"
-cp -f "$built" "$out"
-/usr/bin/strip -x "$out"
+tmp="$out.$$.tmp"
+trap 'rm -f "${tmp:-}"' EXIT
+# 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名落位：测试进程可能正映射着旧库，原地覆盖会让它崩。
+cp -f "$built" "$tmp"
+/usr/bin/strip -x "$tmp"
 # 真加载一次：坏掉的 LINKEDIT 只有 dlopen 才暴露（nm / otool 照样读得出符号）。
-python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$out" || {
+python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$tmp" || {
   echo "dlopen failed: $out" >&2
   exit 1
 }
-lipo -info "$out"
-otool -L "$out"
+lipo -info "$tmp"
+otool -L "$tmp"
+mv -f "$tmp" "$out"
 echo "==> Done: $out ($(wc -c < "$out") bytes)"

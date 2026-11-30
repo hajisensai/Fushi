@@ -2,7 +2,8 @@
 // 自动无头迁移、提交、开库；之前被杀留下的半成品不挡续做；迁完后重启直接开新代库、不再迁移。
 //
 // 夹具 fixtures/srs_protocol3_two_profiles.db.gz：协议 3（schema 29）的库，生成器源码在同目录的
-// srs_protocol3_two_profiles_generator.rs.txt（贴进 native/fushi_fsrs/src/store/gen4/prepare_tests.rs 末尾跑）。
+// srs_protocol3_two_profiles_generator.rs.txt（贴进 native/fushi_fsrs/src/store/gen4/prepare_tests.rs 末尾跑；迁移只交一份
+// 缓存配置，孤儿 uid 与主 profile 共用）。
 import 'dart:convert';
 import 'dart:io';
 

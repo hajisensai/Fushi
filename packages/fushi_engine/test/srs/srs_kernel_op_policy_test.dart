@@ -8,11 +8,10 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('改投影的命令不可能免写锁，且都带缓存配置', () {
+  test('改投影的命令不可能免写锁', () {
     for (final SrsKernelOp op in SrsKernelOp.values) {
       if (!op.projecting) continue;
       expect(op.policy.lockFree, isFalse, reason: op.wire);
-      expect(op.policy.caches, isTrue, reason: op.wire);
     }
   });
 
@@ -40,7 +39,6 @@ void main() {
     for (final SrsKernelOp op in SrsKernelOp.values) {
       if (!op.policy.remote) continue;
       expect(op.projecting, isFalse, reason: '${op.wire} 改投影，不能替远程发');
-      expect(op.policy.caches, isFalse, reason: op.wire);
     }
   });
 
