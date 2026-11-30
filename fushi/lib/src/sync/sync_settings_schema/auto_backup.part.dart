@@ -321,8 +321,10 @@ class _AutoBackupFolderRow extends StatelessWidget {
 
   final SettingsContext settingsContext;
 
-  Future<void> _choose() async {
-    final String? path = await FilePicker.platform.getDirectoryPath(
+  Future<void> _choose(BuildContext context) async {
+    final String? path = await pickRealDirectoryPath(
+      context: context,
+      appModel: settingsContext.appModel,
       dialogTitle: t.auto_backup_folder_choose,
     );
     if (path == null || path.trim().isEmpty) return;
@@ -354,7 +356,7 @@ class _AutoBackupFolderRow extends StatelessWidget {
           icon: FushiIcons.folder,
           showIcon: true,
           subtitleMaxLines: 3,
-          onTap: supportsCustom ? () => unawaited(_choose()) : null,
+          onTap: supportsCustom ? () => unawaited(_choose(context)) : null,
           trailing: supportsCustom
               ? Wrap(
                   spacing: 4,
@@ -380,7 +382,7 @@ class _AutoBackupFolderRow extends StatelessWidget {
                         key: const ValueKey<String>(
                           'auto-backup-folder-choose',
                         ),
-                        onPressed: () => unawaited(_choose()),
+                        onPressed: () => unawaited(_choose(context)),
                         child: Text(t.auto_backup_folder_choose),
                       ),
                     ),

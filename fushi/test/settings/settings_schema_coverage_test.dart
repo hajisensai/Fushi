@@ -26,7 +26,6 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show fushiM3eMenuAnimationStyle;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
@@ -53,6 +52,11 @@ import '../helpers/test_platform_services.dart';
 const String _kFloatingBallSceneButtons =
     'test/floating_ball/app_floating_ball_host_test.dart: 只显示为当前场景勾选的按钮 / '
     '各场景的勾选互不影响 / 勾选了但页面此刻没提供的专属按钮跳过';
+
+/// 自动备份「备份内容」各文件类别勾选行的共同证据（见 [kCoveredElsewhere] 里自动备份那组）。
+const String _kAutoBackupContentRows =
+    'test/sync/auto_backup_controller_test.dart: 默认定时点是整库 / 内容设置变了都不跳过；'
+    'test/sync/backup_full_database_test.dart: 只挑字体时书文件不进包';
 
 const Map<String, String> kCoveredElsewhere = <String, String>{
   // 外壳样式（PR #3397）：生效点是外壳侧栏 / 库页 / 色块墙 / 主题层表面形状，
@@ -381,6 +385,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'system/Auto-add new episodes to the video library':
       'test/updates/update_check_scheduler_test.dart（番剧新集域只看 '
       'video_library_auto_update，不看提醒开关）',
+  // 「关闭时最小化到托盘」：只在 Windows 显示（visible: hostPlatform.isWindows），Linux CI
+  // 的 harness 看不到它，Windows 本机才会枚举到。写 prefsRepo 后推给原生托盘通道，
+  // 生效点在原生侧拦 SC_CLOSE；由托盘通道用例与原生关闭契约守卫咬住。
+  'system/Minimize to tray when closing':
+      'test/platform/desktop/desktop_tray_test.dart（开关变化立即重推 closeToTray；'
+      '原生只拦 SC_CLOSE 且受 close_to_tray_ 门控）',
   'system/Notify about app releases':
       'test/updates/update_feed_service_test.dart（关掉的域整批丢弃）',
   'system/System notifications':
@@ -823,7 +833,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'video/Auto-fetch series info':
       'test/media/video/scraper/auto_scrape_service_test.dart',
   // 库内自动补刮总闸。写 prefsRepo（changed=true），生效点在
-  // VideoLibraryScrapeSweep.sweepOnce 的进场门（关=不发起任何补刮批次），不是
+  // VideoLibraryScrapeSweep.sweepRound 的进场门（关=不发起任何补刮批次），不是
   // reader CSS / 主题树，无适用探针；由专项测试咬住（总闸关=不补刮但队列仍可见、
   // 总闸开=只补无规范身份的作品）。
   'video/Auto-fill missing series info':
@@ -1335,6 +1345,23 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'syncBackup/Sync dictionaries': 'test/sync/sync_gating_test.dart',
   'syncBackup/Upload audiobook files': 'test/sync/sync_orchestrator_test.dart',
   'syncBackup/Sync local audio': 'test/sync/sync_orchestrator_test.dart',
+  // 自动备份（定时还原点，docs/specs/2026-11-25-auto-backup-restore-points.md 第二层）：写
+  // auto_backup_* 设备本地键，生效点是 AutoBackupController 的到期判断与每份定时还原点
+  // 带哪些文件树；harness 里没有定时器在跑、也不真打包，专项测试咬住。
+  'syncBackup/Frequency':
+      'test/sync/auto_backup_schedule_test.dart: 间隔按日历日算 / 每日 / 每 3 天到期判断',
+  'syncBackup/Dictionaries': _kAutoBackupContentRows,
+  'syncBackup/Books': _kAutoBackupContentRows,
+  'syncBackup/Audiobook audio': _kAutoBackupContentRows,
+  'syncBackup/Custom fonts': _kAutoBackupContentRows,
+  'syncBackup/Videos': _kAutoBackupContentRows,
+  'syncBackup/Local audio databases': _kAutoBackupContentRows,
+  'syncBackup/Games': _kAutoBackupContentRows,
+  // 云端副本（第三期）：写 auto_backup_cloud，生效点是每份定时还原点写好后传到同步后端。
+  'syncBackup/Copy to cloud':
+      'test/sync/auto_backup_controller_test.dart: 写好的定时还原点传到云端（设备子目录），状态单独记',
+  'syncBackup/Include review media':
+      'test/sync/auto_backup_controller_test.dart: 数据变了、内容设置变了都不跳过',
   // TODO-212: video destination items are behavior-heavy; schema coverage proves
   // focus/change/persist/restore here, while these narrower probes guard their
   // runtime consumption or the desktop/device seam.
@@ -1401,6 +1428,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/media/video/video_asbplayer_config_test.dart + test/pages/video_settings_schema_guard_test.dart',
   'video/Seek seconds':
       'test/media/video/video_asbplayer_config_test.dart + test/media/video/video_seek_relative_test.dart',
+  // 第二档「长步进」秒数：消费点是视频页 Shift+←/→ 快捷键、控制条长步进按钮与
+  // 手机遥控 seekStep，harness 设置页里没有播放页。
+  'video/Long seek step':
+      'test/media/video/video_asbplayer_config_test.dart（longSeekSeconds 默认 / 旧档 / 夹值）+ '
+      'test/shortcuts/video_shortcut_registry_test.dart（Shift+←/→ 派发长步进回调）+ '
+      'test/sync/video_remote_host_seek_step_test.dart（快照 longSeekSeconds / seekStep 命令）',
   'video/Subtitle pause playback mode':
       'test/media/video/video_asbplayer_config_test.dart',
   'video/Quality enhancement':
@@ -2292,9 +2325,6 @@ void main() {
               colorScheme: ColorScheme.fromSeed(
                 seedColor: const Color(0xFF386A58),
               ),
-              extensions: <ThemeExtension<dynamic>>[
-                FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-              ],
             ),
             home: Consumer(
               builder: (BuildContext ctx, WidgetRef ref, Widget? _) {

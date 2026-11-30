@@ -8,12 +8,12 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/backup_merge_engine.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1502（改名跨端 LWW）+ BUG-1503（push 方向带显示名）。
 ///
@@ -74,10 +74,9 @@ void main() {
     FushiDatabase db, {
     Future<String?> Function(File)? importBookFromFile,
     ReaderFushiSource? source,
-  }) => LocalLibraryHostService(
-    db: db,
+  }) => partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     importBookFromFile: importBookFromFile,

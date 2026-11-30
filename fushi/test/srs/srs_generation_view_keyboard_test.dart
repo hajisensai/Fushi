@@ -53,9 +53,6 @@ Future<void> _pumpApp(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -121,7 +118,6 @@ Future<int> _tabToStart(WidgetTester tester, {int maxSteps = 20}) async {
 SrsGen4MigrationController _controller(FakeGen4Backend b) =>
     SrsGen4MigrationController(
       directory: 'dir',
-      profileUids: () async => <String>['p1'],
       onCommitted: () async {},
       backend: b,
       pollInterval: const Duration(milliseconds: 50),

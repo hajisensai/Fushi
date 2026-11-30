@@ -147,8 +147,10 @@ void main() {
       'lib/src/pages/implementations/dictionary_dialog_page.dart',
     ).readAsStringSync();
 
-    expect(source, contains('_buildMobilePageActions'));
-    expect(source, contains('_buildDesktopPageActions'));
+    // Apple 各宽度同一份平铺动作，放不下由导航栏收进「⋯」；不再自带第二个
+    // 溢出菜单（窄屏曾出现「⋮」「⋯」两颗溢出钮并排）。
+    expect(source, contains('_buildApplePageActions'));
+    expect(source, isNot(contains('_buildMobilePageActions')));
     expect(source, contains('MediaQuery.sizeOf(context).width < 480'));
     expect(source, contains('dictionaryManagerUsesSplitLayout(width)'));
     expect(source, contains('_buildSplitBody('));
@@ -304,11 +306,8 @@ void main() {
 
     // Material path empties the app bar and renders an in-page action bar.
     expect(source, contains('_buildActionBar'));
-    expect(
-      source,
-      contains('if (!cupertino) _buildActionBar(compact: compact)'),
-    );
-    expect(source, contains('final List<Widget> actions = cupertino'));
+    expect(source, contains('if (!glass) _buildActionBar(compact: compact)'));
+    expect(source, contains('final List<Widget> actions = glass'));
 
     // The four actions are labeled buttons reusing the existing i18n keys.
     for (final String label in <String>[

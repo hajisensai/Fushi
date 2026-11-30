@@ -15,6 +15,8 @@ import 'package:fushi_engine/media/video/disc/disc_share_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 
+import '../test/support/host_test_assembly.dart';
+
 const String kToken = 'disc-share-host-probe-token';
 const String kVideoId = 'video/probe-disc';
 
@@ -51,7 +53,7 @@ Future<void> main(List<String> args) async {
   final Directory dataDir = Directory.systemTemp.createTempSync(
     'fushi_disc_share_probe_',
   );
-  final FushiSyncServer server = FushiSyncServer(
+  final FushiSyncServer server = partialSyncServer(
     syncDataDir: dataDir.path,
     port: port,
     token: kToken,

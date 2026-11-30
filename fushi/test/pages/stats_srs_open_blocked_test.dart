@@ -66,7 +66,6 @@ void main() {
     final AppModel appModel = AppModel(testPlatformServices());
     final SrsGen4MigrationController controller = SrsGen4MigrationController(
       directory: 'unused',
-      profileUids: () async => <String>[],
       onCommitted: () async {},
     );
     addTearDown(controller.dispose);
@@ -85,7 +84,6 @@ void main() {
             theme: buildFushiThemeData(
               scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
               textTheme: Typography.material2021().black,
-              designSystem: FushiDesignSystem.material,
               glass: FushiGlassMaterial.off,
               glassDesign: false,
             ),

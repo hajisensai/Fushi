@@ -8,7 +8,9 @@ import 'package:test/test.dart';
 /// 找到（packages/fushi_srs `FushiFsrs.libraryCandidates`）。**发布产物不许带审计**——这里钉住做到这一点的几处：
 ///
 /// 1. 打包只拷 `prebuilt/<平台>/` 里的普通库：各平台的打包文件不提 `id_audit`。
-/// 2. 发布 / 构建流水线不编那份库：workflow 与 composite action 里不出现 `FUSHI_FSRS_ID_AUDIT_VARIANT`、`-IdAudit`。
+/// 2. 发布 / 构建流水线不编那份库：workflow 与 composite action 里不出现 `ID_AUDIT_VARIANT`、`-IdAudit`。唯一的例外
+///    是给测试 job 备库的 `.github/actions/host-test-libs`（按登记表 `id_audit` 编出审计那份并把测试指过去）；
+///    用它的 job 不出桌面包 / 服务端 bundle，由 native_crate_registry_guard_test 钉住。
 /// 3. 发布产物过 `verify_abi.sh` 时顺带查「不带审计」（`verify_id_audit.sh … absent`）；Windows 的构建脚本自己查。
 /// 4. 本机 prebuilt 里的两份库确实一份不带、一份带（存在才查）。
 void main() {
@@ -24,15 +26,46 @@ void main() {
   test('打包文件只认普通库，不提 id_audit', () {
     // 每个平台把 fushi_fsrs 带进包的那个文件。它们都必须提到 fushi_fsrs（否则清单过期了），且不提审计那份。
     const List<String> bundlers = <String>[
-      'windows/CMakeLists.txt',
-      'linux/CMakeLists.txt',
-      'macos/bundle_fushi_fsrs.sh',
-      'android/app/build.gradle',
       '../native/fushi_ios_umbrella/build_ios_staticlib.sh',
       '../native/fushi_fsrs/build_ios_staticlib.sh',
       '../native/fushi_fsrs/build_android_so.sh',
       '../native/fushi_fsrs/build_android_so.ps1',
     ];
+    // Windows / Linux CMake、macOS 阶段与 Android gradle 按登记表随包（native/crates.json 里 fushi_fsrs
+    // 在桌面三端 bundled_by=app、Android 上由 build.gradle 读登记表的 platforms.android），实现里不写
+    // crate 名，只查它们不提审计那份。
+    for (final String path in <String>[
+      'windows/CMakeLists.txt',
+      'linux/CMakeLists.txt',
+      '../native/fushi_native_libs.cmake',
+      'macos/bundle_native_libs.sh',
+      'android/app/build.gradle',
+    ]) {
+      final String text = read(path);
+      expect(text, isNot(contains('id_audit')), reason: path);
+      expect(text, isNot(contains('ID_AUDIT')), reason: path);
+    }
+    final String registry = read('../native/crates.json');
+    final int fsrs = registry.indexOf('"name": "fushi_fsrs"');
+    final String entry = registry.substring(
+      fsrs,
+      registry.indexOf('\n    },', fsrs),
+    );
+    for (final String platform in <String>['windows', 'linux', 'macos']) {
+      expect(
+        RegExp('"$platform": \\{[^}]*"bundled_by": "app"').hasMatch(entry),
+        isTrue,
+        reason: 'native/crates.json：fushi_fsrs 在 $platform 上应由登记表随包',
+      );
+    }
+    expect(
+      RegExp(
+        '"android": \\{ "artifact": "libfushi_fsrs\\.so"[^}]*'
+        '"bundled_by": "fushi/android/app/build\\.gradle"',
+      ).hasMatch(entry),
+      isTrue,
+      reason: 'native/crates.json：fushi_fsrs 在 Android 上应有产物并由 build.gradle 随包',
+    );
     for (final String path in bundlers) {
       final String text = read(path);
       expect(text, contains('fushi_fsrs'), reason: path);
@@ -54,14 +87,16 @@ void main() {
     ];
     // 扫描规模哨兵：目录搬走时别静默变成「零个文件全都合格」。
     expect(files.length, greaterThan(20));
+    // 测试 job 的备库 action 是唯一编审计那份库的地方（变量名由登记表派生，所以按后缀找）。
+    const String testLibsAction = '.github/actions/host-test-libs/action.yml';
     final List<String> offenders = <String>[
       for (final File f in files)
         if (RegExp(
-          r'FUSHI_FSRS_ID_AUDIT_VARIANT|-IdAudit\b',
+          r'ID_AUDIT_VARIANT|-IdAudit\b',
         ).hasMatch(f.readAsStringSync()))
-          f.path,
+          f.path.replaceAll(r'\', '/').replaceFirst('../', ''),
     ];
-    expect(offenders, isEmpty);
+    expect(offenders, <String>[testLibsAction]);
   });
 
   test('发布产物的校验里查了「不带审计」', () {
@@ -116,10 +151,8 @@ void main() {
 
     final File plain = File('$crate/prebuilt/$platformDir/$name');
     final File variant = File('$crate/prebuilt/$platformDir/id_audit/$name');
-    // CI 的 Dart 测试库是带 `id_audit` 编进普通路径的（.github/actions/test-native-linux，FUSHI_FSRS_ID_AUDIT=1）：
-    // 那是只给测试用的库，不查它。
-    if (plain.existsSync() &&
-        Platform.environment['FUSHI_FSRS_ID_AUDIT'] != '1') {
+    // CI 的测试 job（.github/actions/host-test-libs）与本机同一布局：审计那份只在 id_audit 目录里。
+    if (plain.existsSync()) {
       expect(audited(plain), isFalse, reason: plain.path);
     }
     if (variant.existsSync()) {

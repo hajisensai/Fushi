@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/book_content_restore.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -39,6 +40,11 @@ class PdfImporter {
   /// 书目录内固定的封面文件名。
   static const String kCoverFileName = 'cover.png';
 
+  /// 把 PDF 原件拷成书目录里的 [kPdfFileName]：首次导入与原地重建共用这一处裸写
+  /// （cover_write_sink_bug_2496_guard_test 按锚点数这一行）。
+  static Future<File> _copyPdfInto(String filePath, String dir) =>
+      File(filePath).copy(p.join(dir, kPdfFileName));
+
   /// 从磁盘路径导入一份 PDF。成功返回 bookKey（= 净化后的标题，`EpubBooks` 主键）；
   /// 用户在同名弹窗取消时抛 [DuplicateImportCancelledException]（由调用方按取消处理）；
   /// 其它失败抛异常并回滚本次自己建的行与目录。
@@ -54,7 +60,12 @@ class PdfImporter {
     int? sourceId,
   }) async {
     // 跳过策略（批量 / 后台）先判重再开 PDF：已在库的卷不再白白打开文档、栅格化封面。
-    await _precheckSkippedDuplicate(db: db, title: title, policy: policy);
+    await precheckSkippedDuplicate(
+      db: db,
+      proposedTitle: title,
+      format: BookFormat.pdf.dbValue,
+      policy: policy,
+    );
 
     await PdfEngine.ensureInitialized();
 
@@ -112,18 +123,46 @@ class PdfImporter {
     String? placedDir;
     String? insertedKey;
     try {
-      final ({String storedTitle, String bookKey, int importedAtMs})
+      final ({
+        String storedTitle,
+        String bookKey,
+        int importedAtMs,
+        bool restored,
+      })
       placed = await EpubImporter.placeUnderResolvedTitle(
         db: db,
         proposedTitle: title,
         policy: policy,
+        format: BookFormat.pdf.dbValue,
+        // 同名 PDF 书受管内容已丢（UXtYShn4Yj）：备好的 document.pdf + 封面原子换进
+        // 它的书目录，回写页数，不插行。
+        restore: (EpubBookRow existing) async {
+          EpubStorage.moveDirIntoPlace(
+            srcDir: Directory(stagedDir!),
+            targetDir: existing.extractDir,
+            liveExtractDirs: const <String>[],
+          );
+          await writeRestoredBookMetadata(
+            db: db,
+            existing: existing,
+            chapterCount: pageCount,
+            chaptersJson: existing.chaptersJson,
+            coverPath: coverRel,
+          );
+          return (
+            storedTitle: existing.title,
+            bookKey: existing.bookKey,
+            importedAtMs: existing.importedAt,
+            restored: true,
+          );
+        },
         // 书名键在锁内被别人占了要重新定夺时会再进来一次，已备好的不重做。
         stage: () async {
           if (staged) return;
           final String dir = await EpubImporter.createStagingDir(db);
           stagedDir = dir;
           // 把 PDF 拷进书目录（原文件在缓存/外部目录，阅读器需稳定内部副本）。
-          await File(filePath).copy(p.join(dir, kPdfFileName));
+          await _copyPdfInto(filePath, dir);
           // BUG-2496：封面走收口（校验完整可解码 + 原子写）。pdfrx 渲染出的字节
           // 理应是完整 PNG，但栅格化失败/半截时不能让整本 PDF 导入失败——记诊断、
           // coverPath 留空，书架回落占位图。
@@ -170,9 +209,12 @@ class PdfImporter {
                 storedTitle: storedTitle,
                 bookKey: bookKey,
                 importedAtMs: importedAtMs,
+                restored: false,
               );
             },
       );
+      // 就地恢复不是新导入：不写「added」活动事件。
+      if (placed.restored) return placed.bookKey;
 
       // 与 EpubImporter 一致：写一条「added」活动事件喂首页时间轴。best-effort。
       try {
@@ -227,20 +269,84 @@ class PdfImporter {
     }
   }
 
-  /// [DuplicatePolicy.skip] 的导入前预检：[title] 已在书库里时直接按跳过中止，
-  /// 其它策略不碰数据库（落位时的判重照旧）。
-  static Future<void> _precheckSkippedDuplicate({
-    required FushiDatabase db,
-    required String title,
-    required DuplicatePolicy policy,
+  /// 用 [filePath] 这份 PDF **就地重建**一本已入库 PDF 书的书目录 [extractDir]
+  /// （`document.pdf` + 栅格化首页封面），返回页数与封面相对路径（栅格化失败为 null）。
+  ///
+  /// 来源扫描发现书目录丢了、而原件还在时用（BUG-5569）：不插新行、不派生新 bookKey、
+  /// 不动 `extract_dir` 列，书的身份 / 进度 / 合集原样保留。与 EPUB 的
+  /// [EpubImporter.rebuildExtractedInPlace] 同一套原子替换：新目录先备进暂存，持落位锁
+  /// 经 [EpubStorage.moveDirIntoPlace] 换上（目标就是本书自己的目录，`liveExtractDirs`
+  /// 传空 = 允许覆盖它）。
+  static Future<({int pageCount, String? coverRel})> rebuildBookDirInPlace({
+    required String filePath,
+    required String extractDir,
   }) async {
-    if (policy is! SkipDuplicate) return;
-    final List<EpubBookMeta> books = await db.getEpubBookMetas();
-    throwIfSkippedDuplicate(
-      existingTitles: <String>[for (final EpubBookMeta b in books) b.title],
-      proposedTitle: title,
-      policy: policy,
+    await PdfEngine.ensureInitialized();
+    final int pageCount;
+    Uint8List? coverPng;
+    final PdfDocument document = await PdfDocument.openFile(filePath);
+    try {
+      pageCount = document.pages.length;
+      if (pageCount <= 0) {
+        throw StateError('PDF 无任何页：$filePath');
+      }
+      coverPng = await _renderCoverPng(document.pages.first);
+    } finally {
+      await document.dispose();
+    }
+    final String? coverRel = await restoreRenderedInPlace(
+      filePath: filePath,
+      extractDir: extractDir,
+      coverPng: coverPng,
     );
+    return (pageCount: pageCount, coverRel: coverRel);
+  }
+
+  /// [rebuildBookDirInPlace] 的落盘段（页数与封面字节已在手），返回封面相对路径。
+  ///
+  /// 公开只为测试（PDF 栅格化要 pdfium，单测里起不来）。
+  @visibleForTesting
+  static Future<String?> restoreRenderedInPlace({
+    required String filePath,
+    required String extractDir,
+    required Uint8List? coverPng,
+  }) async {
+    final String staging = await EpubStorage.createStagingDirectory();
+    try {
+      await _copyPdfInto(filePath, staging);
+      String? coverRel;
+      if (coverPng != null) {
+        try {
+          await writeCoverBytesAtomically(
+            bytes: coverPng,
+            destPath: p.join(staging, kCoverFileName),
+          );
+          coverRel = kCoverFileName;
+        } on CoverImageInvalidException catch (e) {
+          ErrorLogService.instance.logDiagnostic('PdfImporter.cover', e);
+        }
+      }
+      await EpubStorage.withBookPlacementLock(() async {
+        EpubStorage.moveDirIntoPlace(
+          srcDir: Directory(staging),
+          targetDir: extractDir,
+          liveExtractDirs: const <String>[],
+        );
+      });
+      return coverRel;
+    } catch (_) {
+      try {
+        final Directory dir = Directory(staging);
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      } catch (cleanupError, stack) {
+        ErrorLogService.instance.log(
+          'PdfImporter.rebuildInPlace',
+          cleanupError,
+          stack,
+        );
+      }
+      rethrow;
+    }
   }
 
   /// PDF 书目录 → `EpubBooks` 行：导入（[importFromPath]）与「孤儿书目录重新登记」

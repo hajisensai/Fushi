@@ -42,6 +42,7 @@ import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 钉死色上的文字色：黑 / 白里取 WCAG 对比度更高的那个。
 ///
@@ -555,8 +556,7 @@ class EinkNoPageTransitionsBuilder extends PageTransitionsBuilder {
 
 /// E-ink route transition for the platforms whose *only* way back out of a
 /// pushed page is the Cupertino edge-swipe gesture (iOS has no system back
-/// button, and `isCupertinoPlatform` is false under the default `auto` design
-/// system, so every page there is a plain [MaterialPageRoute] whose gesture
+/// button, and every page there is a plain [MaterialPageRoute] whose gesture
 /// comes solely from this [PageTransitionsTheme] entry).
 ///
 /// [EinkNoPageTransitionsBuilder] returns `child` verbatim, which never
@@ -944,7 +944,10 @@ class ThemeNotifier extends ChangeNotifier {
   /// 反馈 kEFPY4cuKZ：随配置（Profile）走的主题键——打开带作品级配置的作品时按作品配置读写
   /// （[WorkProfileScope]），离开作品读回全局。图标取色缓存与页面背景图片路径 / 取色缓存描述的
   /// 是这台设备（后者已由 `ProfileKeys.isExcludedPref` 排除），不在其列。
-  static const Set<String> _profileThemePrefKeys = <String>{
+  ///
+  /// 作品级归属还没迁进偏好键登记表（要先给 `PrefPolicy` 加作品级字段）：这份名单只减不增，
+  /// 条数由 `preference_keys_guard_test.dart` 的棘轮盯着。
+  static const Set<String> profileThemePrefKeys = <String>{
     'app_theme_key',
     'brightness_mode',
     'design_system',
@@ -978,7 +981,7 @@ class ThemeNotifier extends ChangeNotifier {
 
   /// [key] 是否本类持有、随配置走的主题键（含旧的扁平自定义主题 `custom_theme_*`）。
   static bool isProfileThemePrefKey(String key) =>
-      _profileThemePrefKeys.contains(key) || key.startsWith('custom_theme_');
+      profileThemePrefKeys.contains(key) || key.startsWith('custom_theme_');
 
   /// 作品级配置会话是否接管 [key]（只读视图有自己那份配置的偏好，不叠会话）。
   bool _workScoped(String key) =>
@@ -1174,8 +1177,7 @@ class ThemeNotifier extends ChangeNotifier {
   }
 
   static Future<Directory> _defaultPageBackdropImageDirectory() async {
-    final Directory root = await AppPaths.supportRootDirectory();
-    return Directory('${root.path}${Platform.pathSeparator}page_backdrop');
+    return AppPaths.areaDirectory(AppStorageArea.pageBackdrop);
   }
 
   /// 解析本机背景图目录（[pageBackdropImageDirectory]，测试可替换），交给
@@ -2614,9 +2616,12 @@ class ThemeNotifier extends ChangeNotifier {
       ShellLayoutInstallDefault.fresh;
 
   /// 没选过库页布局时生效的布局（新安装拼贴、升级上来的老用户封面网格），也是
-  /// 设置页「恢复默认」的目标。
-  ShellContentLayout get shellContentLayoutDefault =>
-      shellLayoutInstallDefault.layout;
+  /// 设置页「恢复默认」的目标。Apple（Cupertino，`design_system = glass`）设计
+  /// 系统下一律封面网格（用户 2026-11-25「cupertino 默认用封面网格」）：拼贴是
+  /// M3E 的色块语言，与 iOS 27 的封面墙不搭；选过布局的照旧按所选。
+  ShellContentLayout get shellContentLayoutDefault => designSystem == 'glass'
+      ? ShellContentLayout.grid
+      : shellLayoutInstallDefault.layout;
 
   ShellContentLayout get shellContentLayout => ShellContentLayout.fromPref(
     _get('shell_content_layout', defaultValue: '') as String,
@@ -2714,8 +2719,10 @@ class ThemeNotifier extends ChangeNotifier {
 
   // ── Design system override ────────────────────────────────────────
 
-  /// 对外开放的设计系统值：auto / material（MD3）/ glass（玻璃）。玻璃是 MD3
-  /// 组件之上的一层材质皮肤，渲染器仍走 Material（见 [designSystemTheme]）。
+  /// 设计系统偏好（冻结键 `design_system`）的合法值：auto / material（MD3）/
+  /// glass（玻璃）。auto 与 material 渲染相同（五平台统一 MD3）；glass 是唯一
+  /// 改变外观的取值，经 [FushiGlassTheme.glassDesign] 进主题（[isGlassDesign]）。
+  /// 其余旧值（早年的 cupertino / macos 等）一律归一成 auto，读写两头都走这里。
   static String normalizeDesignSystemPreference(Object? value) {
     if (value == 'material' || value == 'glass') return value! as String;
     return 'auto';
@@ -2739,20 +2746,6 @@ class ThemeNotifier extends ChangeNotifier {
   Future<void> setDesignSystem(String value) async {
     await _set('design_system', normalizeDesignSystemPreference(value));
     notifyListeners();
-  }
-
-  FushiDesignSystem get designSystemTheme {
-    switch (designSystem) {
-      case 'material':
-      case 'glass':
-        return FushiDesignSystem.material;
-      case 'cupertino':
-        return FushiDesignSystem.cupertino;
-      case 'macos':
-        return FushiDesignSystem.macos;
-      default:
-        return FushiDesignSystem.auto;
-    }
   }
 
   static String normalizeAppUiScaleMode(String value) {
@@ -3101,7 +3094,6 @@ class ThemeNotifier extends ChangeNotifier {
     scheme: scheme,
     textTheme: _textThemeBuilder(),
     eink: einkMode,
-    designSystem: designSystemTheme,
     glass: glassMaterial,
     glassDesign: designSystem == 'glass',
     shell: shellTheme,
@@ -3115,7 +3107,6 @@ class ThemeNotifier extends ChangeNotifier {
         scheme: inputs.scheme,
         textTheme: inputs.textTheme,
         eink: inputs.eink,
-        designSystem: inputs.designSystem,
         glass: inputs.glass,
         glassDesign: inputs.glassDesign,
         shell: inputs.shell,
@@ -3214,7 +3205,7 @@ class ThemeNotifier extends ChangeNotifier {
   // Storage: the new `custom_themes` pref holds a List<String>, each element a
   // JSON-encoded [CustomThemeEntry]; `selected_custom_theme_id` holds the
   // currently-selected entry id. Both are per-Profile (NOT in
-  // ProfileKeys._excludedPrefKeys) so the existing snapshot/apply/prune machinery
+  // 偏好键登记表 kFushiPrefRegistry) so the existing snapshot/apply/prune machinery
   // carries them, exactly like the legacy flat custom_theme_* keys.
   //
   // The legacy flat 11-key custom theme is migrated into a single list entry on
@@ -3583,7 +3574,6 @@ ThemeData buildFushiThemeData({
   required ColorScheme scheme,
   required TextTheme textTheme,
   bool eink = false,
-  FushiDesignSystem designSystem = FushiDesignSystem.auto,
   FushiGlassMaterial glass = FushiGlassMaterial.off,
   bool glassDesign = false,
   bool monochromeAccent = false,
@@ -3823,7 +3813,6 @@ ThemeData buildFushiThemeData({
             alpha: appleColors.tertiaryFill.a / 2,
           ),
     extensions: <ThemeExtension<dynamic>>[
-      FushiDesignSystemTheme(designSystem),
       FushiEinkTheme(eink),
       FushiGlassTheme(glass, glassDesign: glassDesign && !eink),
       shell,
@@ -4413,9 +4402,6 @@ ThemeData rethemeFushiWithScheme(ThemeData base, ColorScheme scheme) {
     scheme: scheme,
     textTheme: base.textTheme,
     eink: base.extension<FushiEinkTheme>()?.einkMode ?? false,
-    designSystem:
-        base.extension<FushiDesignSystemTheme>()?.designSystem ??
-        FushiDesignSystem.auto,
     glass: glass?.material ?? FushiGlassMaterial.off,
     glassDesign: glass?.glassDesign ?? false,
     shell: base.extension<FushiShellTheme>() ?? const FushiShellTheme(),
@@ -4516,7 +4502,6 @@ class _ThemeDataInputs {
     required this.scheme,
     required this.textTheme,
     required this.eink,
-    required this.designSystem,
     required this.glass,
     required this.glassDesign,
     required this.shell,
@@ -4527,7 +4512,6 @@ class _ThemeDataInputs {
   final ColorScheme scheme;
   final TextTheme textTheme;
   final bool eink;
-  final FushiDesignSystem designSystem;
   final FushiGlassMaterial glass;
   final bool glassDesign;
   final FushiShellTheme shell;
@@ -4540,7 +4524,6 @@ class _ThemeDataInputs {
       other.scheme == scheme &&
       other.textTheme == textTheme &&
       other.eink == eink &&
-      other.designSystem == designSystem &&
       other.glass == glass &&
       other.glassDesign == glassDesign &&
       other.shell == shell &&
@@ -4552,7 +4535,6 @@ class _ThemeDataInputs {
     scheme,
     textTheme,
     eink,
-    designSystem,
     glass,
     glassDesign,
     shell,

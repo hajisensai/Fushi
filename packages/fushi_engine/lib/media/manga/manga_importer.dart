@@ -7,6 +7,9 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/book_content_restore.dart'
+    show writeRestoredBookMetadata;
+import 'package:fushi_engine/epub/book_content_restore.dart' as restore;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -33,6 +36,22 @@ enum MangaPageSource {
   /// 此前这些暂存目录也走拷贝：导入一个 4 GiB 的包，磁盘峰值是「原包 + 暂存 4 GiB +
   /// 书目录 4 GiB」，空间紧的平板会在拷贝中途写满。
   disposable,
+}
+
+/// BUG-5569：「就地重建」的目标——一本**已入库**漫画卷的主键与书目录。
+///
+/// 来源扫描发现一卷的书目录丢了（原件还在）时，把它交给导入入口（[MangaImporter]
+/// 的 `rebuildInto`）：导入器照常校验 / 解压 / 备页，但不定书名、不插新行，而是把
+/// 暂存目录原子换到 [extractDir] 上、只回写这一行的页数（封面指针失效时一并回写）。
+/// bookKey / uid / 阅读进度 / 合集 / 标签全挂在原行上，原样保留。
+class MangaRebuildTarget {
+  const MangaRebuildTarget({required this.bookKey, required this.extractDir});
+
+  /// 原行主键。
+  final String bookKey;
+
+  /// 原行的书目录（`extract_dir` 列，绝对路径），重建后不变。
+  final String extractDir;
 }
 
 /// 已知漫画页图扩展名（mokuro 惯例）＝漫画页图共享表（基集 + `.avif`）。
@@ -128,6 +147,7 @@ class MangaImporter {
     int? sourceId,
     String? sourceMetadata,
     MangaPageSource pageSource = MangaPageSource.borrowed,
+    MangaRebuildTarget? rebuildInto,
   }) async {
     final Directory root = Directory(imageDirPath);
     final String proposedTitle = title?.trim().isNotEmpty == true
@@ -135,7 +155,8 @@ class MangaImporter {
         : (p.basename(root.path).isEmpty ? 'manga' : p.basename(root.path));
     // 跳过策略在逐页读尺寸之前判重（manga-10）：重导一个大半已入库的文件夹时，
     // 已有的卷不再把每页读一遍才被跳过。目录不在时照旧报「not found」。
-    if (root.existsSync()) {
+    // 就地重建（[rebuildInto]）不判重：标题本来就是库里那一行的。
+    if (rebuildInto == null && root.existsSync()) {
       await precheckSkippedDuplicate(
         db: db,
         proposedTitle: proposedTitle,
@@ -153,11 +174,13 @@ class MangaImporter {
       sourceId: sourceId,
       sourceMetadata: sourceMetadata,
       pageSource: pageSource,
+      rebuildInto: rebuildInto,
     );
   }
 
-  /// [DuplicatePolicy.skip] 的导入前预检（manga-10）：[proposedTitle] 已在书库里时抛
-  /// [DuplicateImportCancelledException]，否则什么都不做。只读一次瘦投影书目快照。
+  /// [DuplicatePolicy.skip] 的导入前预检（manga-10）：[proposedTitle] 已在书库里、且
+  /// 撞上的行不能就地恢复（受管内容完好 / 不是漫画，判据见 `book_content_restore.dart`）
+  /// 时抛 [DuplicateImportCancelledException]，否则什么都不做。
   ///
   /// 给「定书名之前要先做重活」的入口用（压缩包整包解压、页图文件夹逐页读尺寸）；
   /// 落位时 [EpubImporter.placeUnderResolvedTitle] 的判重照旧保留。其它策略直接返回，
@@ -166,15 +189,12 @@ class MangaImporter {
     required FushiDatabase db,
     required String proposedTitle,
     required DuplicatePolicy policy,
-  }) async {
-    if (policy is! SkipDuplicate) return;
-    final List<EpubBookMeta> books = await db.getEpubBookMetas();
-    throwIfSkippedDuplicate(
-      existingTitles: <String>[for (final EpubBookMeta b in books) b.title],
-      proposedTitle: proposedTitle,
-      policy: policy,
-    );
-  }
+  }) => restore.precheckSkippedDuplicate(
+    db: db,
+    proposedTitle: proposedTitle,
+    format: BookFormat.manga.dbValue,
+    policy: policy,
+  );
 
   /// 「一个装着页图的文件夹」→ [MokuroPayload] 的**唯一**枚举/解码口径：自然序枚举
   /// [root] 下的页图，逐张解码取真实宽高（`bakeOrientation` 后，EXIF 旋转过的页不会
@@ -454,6 +474,7 @@ class MangaImporter {
     void Function(int done, int total)? onProgress,
     int? sourceId,
     MangaPageSource pageSource = MangaPageSource.borrowed,
+    MangaRebuildTarget? rebuildInto,
   }) async {
     final File mokuroFile = File(mokuroPath);
     if (!mokuroFile.existsSync()) {
@@ -472,6 +493,7 @@ class MangaImporter {
       onProgress: onProgress,
       sourceId: sourceId,
       pageSource: pageSource,
+      rebuildInto: rebuildInto,
     );
   }
 
@@ -490,6 +512,7 @@ class MangaImporter {
     void Function(int done, int total)? onProgress,
     int? sourceId,
     MangaPageSource pageSource = MangaPageSource.borrowed,
+    MangaRebuildTarget? rebuildInto,
   }) async {
     final MokuroPayload payload = document.payload;
     if (payload.images.isEmpty) {
@@ -541,6 +564,7 @@ class MangaImporter {
       onProgress: onProgress,
       sourceId: sourceId,
       pageSource: pageSource,
+      rebuildInto: rebuildInto,
     );
   }
 
@@ -628,6 +652,7 @@ class MangaImporter {
     int? sourceId,
     String? sourceMetadata,
     MangaPageSource pageSource = MangaPageSource.borrowed,
+    MangaRebuildTarget? rebuildInto,
   }) async {
     // 第一遍：规划每页 destRel（sanitize + 保留子目录 + 去重）并校验源图存在 + 防路径穿越。
     // 全部在任何落盘/落库之前完成——校验失败零副作用，无需回滚。
@@ -635,69 +660,110 @@ class MangaImporter {
       srcDir: srcDir,
       payload: payload,
     );
+    if (rebuildInto != null) {
+      return _rebuildInPlace(
+        db: db,
+        srcDir: srcDir,
+        payload: payload,
+        destRels: destRels,
+        target: rebuildInto,
+        onProgress: onProgress,
+        pageSource: pageSource,
+      );
+    }
 
     String? stagedDir;
     ({int pageCount, String coverRel})? artifacts;
     String? placedDir;
     String? insertedKey;
     try {
-      final ({String storedTitle, String bookKey, int importedAtMs}) placed =
-          await EpubImporter.placeUnderResolvedTitle(
+      final ({
+        String storedTitle,
+        String bookKey,
+        int importedAtMs,
+        bool restored,
+      })
+      placed = await EpubImporter.placeUnderResolvedTitle(
+        db: db,
+        proposedTitle: proposedTitle,
+        policy: policy,
+        format: BookFormat.manga.dbValue,
+        // 同名漫画受管内容已丢（UXtYShn4Yj）：备好的页图 + manga.json 原子换进它的
+        // 书目录，回写页数（封面按 [writeRestoredBookMetadata] 的同一规则）。
+        restore: (EpubBookRow existing) async {
+          EpubStorage.moveDirIntoPlace(
+            srcDir: Directory(stagedDir!),
+            targetDir: existing.extractDir,
+            liveExtractDirs: const <String>[],
+          );
+          await writeRestoredBookMetadata(
             db: db,
-            proposedTitle: proposedTitle,
-            policy: policy,
-            // 第二遍：拷图 + 写 manga.json，进暂存目录。书名键在锁内被别人占了要
-            // 重新定夺时会再进来一次，已备好的不重做。
-            stage: () async {
-              if (artifacts != null) return;
-              final String dir = await EpubImporter.createStagingDir(db);
-              stagedDir = dir;
-              artifacts = await copyMangaArtifacts(
-                srcDir: srcDir,
-                payload: payload,
-                destRels: destRels,
-                bookDir: dir,
-                onProgress: onProgress,
-                pageSource: pageSource,
+            existing: existing,
+            chapterCount: artifacts!.pageCount,
+            chaptersJson: existing.chaptersJson,
+            coverPath: artifacts!.coverRel,
+          );
+          return (
+            storedTitle: existing.title,
+            bookKey: existing.bookKey,
+            importedAtMs: existing.importedAt,
+            restored: true,
+          );
+        },
+        // 第二遍：拷图 + 写 manga.json，进暂存目录。书名键在锁内被别人占了要
+        // 重新定夺时会再进来一次，已备好的不重做。
+        stage: () async {
+          if (artifacts != null) return;
+          final String dir = await EpubImporter.createStagingDir(db);
+          stagedDir = dir;
+          artifacts = await copyMangaArtifacts(
+            srcDir: srcDir,
+            payload: payload,
+            destRels: destRels,
+            bookDir: dir,
+            onProgress: onProgress,
+            pageSource: pageSource,
+          );
+        },
+        place:
+            (
+              String storedTitle,
+              String bookKey,
+              List<EpubBookMeta> liveBooks,
+            ) async {
+              final String bookDir = EpubStorage.moveDirIntoPlace(
+                srcDir: Directory(stagedDir!),
+                targetDir: await MangaStorage.bookPath(bookKey),
+                liveExtractDirs: liveBooks.map(
+                  (EpubBookMeta b) => b.extractDir,
+                ),
+              );
+              placedDir = bookDir;
+              final int importedAtMs = DateTime.now().millisecondsSinceEpoch;
+              // 封面 = 第一页页图的相对路径（书架封面解析器
+              // `p.join(extractDir, coverPath)`）。
+              insertedKey = await db.insertEpubBook(
+                bookRowFor(
+                  bookKey: bookKey,
+                  title: storedTitle,
+                  coverRel: artifacts!.coverRel,
+                  bookDir: bookDir,
+                  pageCount: artifacts!.pageCount,
+                  importedAt: importedAtMs,
+                  sourceId: sourceId,
+                  sourceMetadata: sourceMetadata,
+                ),
+              );
+              return (
+                storedTitle: storedTitle,
+                bookKey: bookKey,
+                importedAtMs: importedAtMs,
+                restored: false,
               );
             },
-            place:
-                (
-                  String storedTitle,
-                  String bookKey,
-                  List<EpubBookMeta> liveBooks,
-                ) async {
-                  final String bookDir = EpubStorage.moveDirIntoPlace(
-                    srcDir: Directory(stagedDir!),
-                    targetDir: await MangaStorage.bookPath(bookKey),
-                    liveExtractDirs: liveBooks.map(
-                      (EpubBookMeta b) => b.extractDir,
-                    ),
-                  );
-                  placedDir = bookDir;
-                  final int importedAtMs =
-                      DateTime.now().millisecondsSinceEpoch;
-                  // 封面 = 第一页页图的相对路径（书架封面解析器
-                  // `p.join(extractDir, coverPath)`）。
-                  insertedKey = await db.insertEpubBook(
-                    bookRowFor(
-                      bookKey: bookKey,
-                      title: storedTitle,
-                      coverRel: artifacts!.coverRel,
-                      bookDir: bookDir,
-                      pageCount: artifacts!.pageCount,
-                      importedAt: importedAtMs,
-                      sourceId: sourceId,
-                      sourceMetadata: sourceMetadata,
-                    ),
-                  );
-                  return (
-                    storedTitle: storedTitle,
-                    bookKey: bookKey,
-                    importedAtMs: importedAtMs,
-                  );
-                },
-          );
+      );
+      // 就地恢复不是新导入：不写「added」活动事件。
+      if (placed.restored) return placed.bookKey;
 
       // 与 EPUB/PDF 一致：写一条「added」活动事件喂首页时间轴。best-effort。
       try {
@@ -735,6 +801,62 @@ class MangaImporter {
         } catch (cleanupError, stack) {
           engineLog.log('MangaImporter.rollbackDir', cleanupError, stack);
         }
+      }
+      rethrow;
+    }
+  }
+
+  /// [_copyAndInsert] 的就地重建分支（BUG-5569）：页图 + `manga.json` 照常备进本次
+  /// 独占的 `.tmp-*`，持落位锁经 [EpubStorage.moveDirIntoPlace] 原子换到
+  /// [MangaRebuildTarget.extractDir] 上（目标就是这本书自己的目录，`liveExtractDirs`
+  /// 传空 = 允许覆盖它；中途失败 `.bak` 回滚），再回写原行的页数。封面列只在它为空、
+  /// 或指着的文件在新目录里已不存在时才换成新的第一页——用户换过的封面不被覆盖。
+  /// 不插行、不写「added」活动事件。
+  static Future<String> _rebuildInPlace({
+    required FushiDatabase db,
+    required Directory srcDir,
+    required MokuroPayload payload,
+    required List<String> destRels,
+    required MangaRebuildTarget target,
+    void Function(int done, int total)? onProgress,
+    MangaPageSource pageSource = MangaPageSource.borrowed,
+  }) async {
+    final EpubBookRow? row = await db.getEpubBook(target.bookKey);
+    if (row == null) {
+      throw MangaImportException('Book to rebuild is gone: ${target.bookKey}');
+    }
+    final String staged = await EpubImporter.createStagingDir(db);
+    try {
+      final ({int pageCount, String coverRel}) artifacts =
+          await copyMangaArtifacts(
+            srcDir: srcDir,
+            payload: payload,
+            destRels: destRels,
+            bookDir: staged,
+            onProgress: onProgress,
+            pageSource: pageSource,
+          );
+      await EpubStorage.withBookPlacementLock(() async {
+        EpubStorage.moveDirIntoPlace(
+          srcDir: Directory(staged),
+          targetDir: target.extractDir,
+          liveExtractDirs: const <String>[],
+        );
+      });
+      await writeRestoredBookMetadata(
+        db: db,
+        existing: row,
+        chapterCount: artifacts.pageCount,
+        chaptersJson: row.chaptersJson,
+        coverPath: artifacts.coverRel,
+      );
+      return target.bookKey;
+    } catch (_) {
+      try {
+        final Directory dir = Directory(staged);
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      } catch (cleanupError, stack) {
+        engineLog.log('MangaImporter.rebuildInPlace', cleanupError, stack);
       }
       rethrow;
     }

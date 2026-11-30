@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart' show Uint8List, debugPrint;
 import 'package:flutter/services.dart'
     show MethodChannel, MissingPluginException, PlatformException;
 import 'package:image/image.dart' as img;
-import 'package:path_provider/path_provider.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// TODO-901：Windows 桌面换图标后，把桌面 / 开始菜单的快捷方式（.lnk）图标同步成
 /// 用户当前选的图。纯 Dart 侧负责 PNG → 多尺寸 .ico 编码 + 落盘（带内容哈希文件
@@ -113,7 +113,7 @@ String shortcutIcoFileName(Uint8List sourceBytes) {
 /// 写新文件前清理目录里其它 `shortcut_icon_*.ico` 旧版（哈希命名会留旧文件，避免
 /// app support 目录膨胀）。
 Future<String?> ensureShortcutIcoFile(Uint8List sourceBytes) async {
-  final Directory dir = await getApplicationSupportDirectory();
+  final Directory dir = await AppPaths.platformSupportRootDirectory();
   final String name = shortcutIcoFileName(sourceBytes);
   final File dest = File('${dir.path}${Platform.pathSeparator}$name');
   if (await dest.exists() && await dest.length() > 0) return dest.path;
