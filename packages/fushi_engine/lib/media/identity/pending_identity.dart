@@ -51,6 +51,22 @@ enum PendingIdentityCause {
 
   final String wire;
 
+  /// 这个原因是不是「出了错 / 没真正跑」，而不是「跑完了、只是没认出来」。
+  ///
+  /// 资料源不可用（含封禁期间整批跳过）与出错时，这一条根本没有得到结论；其余
+  /// 原因都是干净跑完后的结论（查无、候选要人确认、用户取消……）。把一次刮削
+  /// 报成成功还是失败的地方（服务端后台任务的终态）只认这一个判据，穷举写死：
+  /// 新增原因时必须在这里表态。
+  bool get isFault => switch (this) {
+    PendingIdentityCause.providerUnavailable ||
+    PendingIdentityCause.error => true,
+    PendingIdentityCause.hashConflict ||
+    PendingIdentityCause.noUsableCandidate ||
+    PendingIdentityCause.awaitingConfirmation ||
+    PendingIdentityCause.dismissed ||
+    PendingIdentityCause.notFound => false,
+  };
+
   static PendingIdentityCause? fromWire(String value) {
     for (final PendingIdentityCause cause in values) {
       if (cause.wire == value) return cause;

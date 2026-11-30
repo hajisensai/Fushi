@@ -163,12 +163,15 @@ String _relative(String path, int base, String sep) =>
 /// Application Support 目录。
 Future<(Directory, String)> resolveStorageFootprintRoot() async {
   if (Platform.isAndroid) {
-    return ((await getApplicationSupportDirectory()).parent, 'android-data');
+    return (
+      (await AppPaths.platformSupportRootDirectory()).parent,
+      'android-data',
+    );
   }
   if (Platform.isIOS) {
     return ((await getApplicationDocumentsDirectory()).parent, 'ios-container');
   }
-  return (await getApplicationSupportDirectory(), 'support');
+  return (await AppPaths.platformSupportRootDirectory(), 'support');
 }
 
 /// 量一次 [root] 并记进诊断日志。走目录在后台 isolate（大库下几万个媒体文件也不卡 UI）。

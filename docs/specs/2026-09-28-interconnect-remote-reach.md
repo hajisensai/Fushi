@@ -81,7 +81,7 @@ fushi://pair?v=1&h=<hostId>&n=<展示名>&fp=<证书指纹>&k=<ticketId>.<secret
 - 地址集里以 `p2p://<nodeId>` 出现，rank 最低：**同组直连地址全部失败才建 P2P 隧道**（避免每次选路都去连一次中继）。选择器遇到 `p2p://` 先确保隧道、再把该候选的 url 改写为本地转发地址后探测；改写只存在于内存，不落库。「转发口 → `p2p://`」的反查映射由 engine 随转发口持有，撤口 / 关端点时一并回收。
 - 中继：默认 iroh 公共中继（限速，仅适合同步/查词/看书）；设置里可填**自建 iroh-relay** 地址（§6）。
 - 已知坑：桌面开 Clash TUN 模式时 UDP 源端口被改写 → 100% 走中继。检测到只走中继时在 UI 提示。
-- 平台：Windows / Android 本机可编；macOS / iOS / Linux 走 CI。库缺失 → 该能力判不可用，其余互联照旧。
+- 平台：Windows / Android 本机可编；macOS / iOS / Linux 走 CI。（2026-11-28 更正：原写「库缺失 → 该能力判不可用，其余互联照旧」，已废——`fushi_p2p` 五端都是硬依赖（登记表 `required: always`），缺库构建失败，运行期加载不了抛 `FushiP2pUnavailableError`，P2P 开关不再按「库在不在」显隐。）
 
 ## 6. 用户自填中继
 

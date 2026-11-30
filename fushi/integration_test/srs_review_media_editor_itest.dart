@@ -187,7 +187,7 @@ void main() {
           srsFushiCardFieldId(uid, e.key): e.value,
       },
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     final double dpr = tester.view.devicePixelRatio;
     _log('view=${tester.view.physicalSize / dpr} dpr=$dpr');
 

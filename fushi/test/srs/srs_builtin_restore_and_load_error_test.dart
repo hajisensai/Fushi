@@ -72,9 +72,6 @@ Future<void> _pump(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -120,7 +117,7 @@ void main() {
 
     testWidgets('复习模块不可用（库为 null）：明说，不转圈', (WidgetTester tester) async {
       await _pump(tester, store: () async => null, page: const SrsBrowsePage());
-      expect(find.text(t.srs_engine_unavailable), findsOneWidget);
+      expect(find.text(t.srs_sync_store_unavailable), findsOneWidget);
       expect(find.byType(FushiLoadingView), findsNothing);
     });
 

@@ -20,6 +20,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 互联配对查询：本次调用尝试了至少一个已启用候选地址，但**没有任何一个候选
 /// 返回过 HTTP 响应**（连接拒绝 / 超时 / DNS 解析失败等传输层失败）——即
@@ -125,7 +126,9 @@ class FushiRemoteLookupClient {
 
   static Future<Directory> _defaultPinnedAudioCacheDirectory() async {
     final Directory supportRoot = await AppPaths.supportRootDirectory();
-    return Directory(p.join(supportRoot.path, 'remote_lookup_audio_cache'));
+    return Directory(
+      AppStorageArea.remoteLookupAudioCache.pathUnder(supportRoot.path),
+    );
   }
 
   /// 查远端词典。三种结局（与 [lookupAudioUrl] 对称）：

@@ -215,6 +215,10 @@ abstract class StorageScanContext {
   /// 数据库 / 模型根。
   Directory get support;
 
+  /// 平台的 Application Support 目录（[StorageRootId.platformSupport]）。默认数据根下
+  /// 与 [support] 是同一个目录。
+  Directory get platformSupport;
+
   /// 后台执行环境（列目录 / 求和等同步 IO 放这里跑）。
   StorageIsolateRunner get run;
 

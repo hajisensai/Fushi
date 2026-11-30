@@ -220,7 +220,6 @@ void main() {
     final SrsMediaStore media = (await container.read(
       srsMediaStoreProvider.future,
     ))!;
-    expect(store.canSchedule, isTrue, reason: '排程内核不可用时复习页不出卡面');
 
     int shotNo = 0;
 

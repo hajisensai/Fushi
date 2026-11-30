@@ -254,6 +254,7 @@ import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_dialog.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show KavitaProgress;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 part 'manga_jump_history.part.dart';
 part 'manga_fushi/companion.part.dart';
@@ -3103,7 +3104,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       late final OnlineMangaReaderSession session;
       session = await OnlineMangaReaderSession.open(
         cacheRoot: Directory(
-          p.join(appModel.temporaryDirectory.path, kMangaStreamCacheDirName),
+          AppStorageArea.mangaStreamCacheTemp.pathUnder(
+            appModel.temporaryDirectory.path,
+          ),
         ),
         bookKey: row.bookKey,
         chapterKey: chapter.key,

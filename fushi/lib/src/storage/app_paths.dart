@@ -3,8 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show fushiDatabaseFileName, legacyHibikiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart' show legacyHibikiDatabaseFileName;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -652,17 +651,20 @@ class AppPaths {
         kAppStorageAreas.libraryEvidenceIgnoredDocumentsEntries,
       );
 
-  /// 书库消失哨兵文件名（BUG-5492，`LibrarySentinel`）：放在书库根，内容是随机 token。
-  static const String librarySentinelFileName = '.fushi_library_sentinel';
+  /// 书库根里 app 自己放的记账物的名字（书库消失哨兵及其写到一半的那份、覆盖导入的
+  /// 同级暂存目录）：由区域登记表派生——documents 根下既不算书库证据、也不随数据根
+  /// 迁移的顶层项（`StorageAreaRegistry.libraryRootBookkeepingNames`）。
+  static final Set<String> libraryRootBookkeepingNames =
+      Set<String>.unmodifiable(kAppStorageAreas.libraryRootBookkeepingNames);
 
   /// 不算书库证据的文件名：`.nomedia` 是排除媒体扫描的占位（0 字节），任何目录都可能被
-  /// 顺手放一个；`*.fushi-part` 是中断的跨盘复制留下的半截临时文件，不是书；书库消失
-  /// 哨兵（及其写到一半的 `.tmp`）是 app 自己放的标记，不能让迁移目标核对把它当成
-  /// 「目标里有源里没有的书」挡住迁移。
+  /// 顺手放一个；`*.fushi-part` 是中断的跨盘复制留下的半截临时文件，不是书；书库根里
+  /// app 自己的记账物（[libraryRootBookkeepingNames]：书库消失哨兵及其写到一半的那份）
+  /// 是 app 放的标记，不能让迁移目标核对把它当成「目标里有源里没有的书」挡住迁移。
   static bool isLibraryEvidenceFileName(String name) =>
       name != '.nomedia' &&
       !name.endsWith(kDirectoryCopyPartSuffix) &&
-      !name.startsWith(librarySentinelFileName);
+      !libraryRootBookkeepingNames.contains(name);
 
   /// [root] 下 Fushi 自有顶层项（[fushiOwnedDocumentsEntries]，去掉
   /// [libraryEvidenceIgnoredEntries]）里是否至少有一个书库**文件**。只认文件不认目录：
@@ -851,15 +853,17 @@ class AppPaths {
   // ---- Android 书库位置锚点文件 ----
 
   /// support 根（Android `filesDir`）下的锚点文件名。
-  static const String androidLibraryAnchorFileName =
-      'android_library_location.json';
+  static String get androidLibraryAnchorFileName =>
+      AppStorageArea.androidLibraryAnchor.relativePath;
 
   /// 读锚点文件；不存在 / 损坏返回 null（按旧版 prefs 种子与安装状态重判）。
   static Future<AndroidLibraryAnchor?> readAndroidLibraryAnchor(
     Directory support,
   ) async {
     try {
-      final File f = File(p.join(support.path, androidLibraryAnchorFileName));
+      final File f = File(
+        AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
+      );
       if (!await f.exists()) return null;
       return AndroidLibraryAnchor.tryParse(await f.readAsString());
     } catch (_) {
@@ -874,7 +878,7 @@ class AppPaths {
     AndroidLibraryAnchor anchor,
   ) async {
     final File target = File(
-      p.join(support.path, androidLibraryAnchorFileName),
+      AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
     );
     final File tmp = File('${target.path}.$pid.tmp');
     await tmp.writeAsString(anchor.encode(), flush: true);
@@ -903,7 +907,9 @@ class AppPaths {
       await writeAndroidLibraryAnchor(support, previous);
       return;
     }
-    final File f = File(p.join(support.path, androidLibraryAnchorFileName));
+    final File f = File(
+      AppStorageArea.androidLibraryAnchor.pathUnder(support.path),
+    );
     if (await f.exists()) await f.delete();
   }
 
@@ -1372,10 +1378,10 @@ class AppPaths {
       final Directory platformDocuments =
           await getApplicationDocumentsDirectory();
       final bool legacyExists = await Directory(
-        p.join(platformDocuments.path, 'Hibiki', 'data'),
+        p.join(platformDocuments.path, documentsContainerHibiki, 'data'),
       ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true);
       final bool newExists = await Directory(
-        p.join(platformDocuments.path, 'Fushi', 'data'),
+        p.join(platformDocuments.path, documentsContainerFushi, 'data'),
       ).exists().timeout(const Duration(seconds: 2), onTimeout: () => false);
       decided = (legacyExists && !newExists) ? 'Hibiki' : 'Fushi';
     } catch (_) {
@@ -1400,11 +1406,18 @@ class AppPaths {
   static Future<bool> existingInstallHasDatabase() async {
     try {
       final Directory support = await _resolveSupportRoot();
-      Future<bool> dbExists(String fileName) => File(
-        p.join(support.path, fileName),
-      ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true);
-      return await dbExists(fushiDatabaseFileName) ||
-          await dbExists(legacyHibikiDatabaseFileName);
+      const AppStorageArea database = AppStorageArea.mainDatabase;
+      for (final String path in <String>[
+        database.pathUnder(support.path),
+        ...database.legacyPathsUnder(support.path),
+      ]) {
+        if (await File(
+          path,
+        ).exists().timeout(const Duration(seconds: 2), onTimeout: () => true)) {
+          return true;
+        }
+      }
+      return false;
     } catch (_) {
       return true;
     }
@@ -1426,8 +1439,20 @@ class AppPaths {
     if (dataRoot != null) {
       return Directory(p.join(dataRoot.path, dataRootSupportChild));
     }
-    return getApplicationSupportDirectory();
+    return platformSupportRootDirectory();
   }
+
+  /// 平台的 Application Support 目录本身（[StorageRootId.platformSupport]）：不经数据根
+  /// 解析，数据根搬走以后它留在原地。
+  ///
+  /// 全应用**唯一**允许调 `getApplicationSupportDirectory()` 的地方
+  /// （`storage_area_derivation_guard_test.dart` 守着）：测试 / 隔离运行模式
+  /// （[fushiTestDirectory]）下它必须落在测试根里，与 [supportRootDirectory] 的测试
+  /// 分支同一个目录——直接调平台接口的派生点会绕过测试根，把开发者 / 用户真实的
+  /// Application Support 当成测试实例的数据来读写。
+  static Future<Directory> platformSupportRootDirectory() async =>
+      fushiTestDirectory('app-support') ??
+      await getApplicationSupportDirectory();
 
   // tempRoot 永远走系统临时目录（可丢弃、与数据根解耦）：迁移不搬 temp，dataRoot 也不接管它。
   static Future<Directory> _resolveTempRoot() async =>
@@ -1537,7 +1562,9 @@ class AppPaths {
     final Directory? test = fushiTestDirectory('app-documents');
     if (test != null || !Platform.isAndroid) return diagnosticsDirectory();
     final Directory dir = Directory(
-      p.join((await getApplicationSupportDirectory()).path, 'logs'),
+      AppStorageArea.diagnosticsLogs.pathUnder(
+        (await platformSupportRootDirectory()).path,
+      ),
     );
     await dir.create(recursive: true);
     return dir;
@@ -1561,7 +1588,10 @@ class AppPaths {
       final Directory? ext = await androidExternalFilesDirectory();
       // 外部存储本次不可用：留在 app_flutter（下次可用时再搬）。
       if (ext == null) return legacy;
-      final Directory dir = Directory(p.join(ext.path, 'logs'));
+      // 同一个诊断目录名，只是 Android 上落在外部文件目录下（不是登记表里的任何根）。
+      final Directory dir = Directory(
+        p.join(ext.path, AppStorageArea.diagnosticsLogs.topLevelName),
+      );
       await dir.create(recursive: true);
       _diagnosticsMigrationFailures.addAll(
         await migrateLegacyDiagnostics(from: legacy, to: dir),
@@ -1571,8 +1601,10 @@ class AppPaths {
     if (!isDesktopPlatform && !Platform.isIOS) {
       return getApplicationDocumentsDirectory();
     }
-    final Directory support = await getApplicationSupportDirectory();
-    final Directory dir = Directory(p.join(support.path, 'logs'));
+    final Directory support = await platformSupportRootDirectory();
+    final Directory dir = Directory(
+      AppStorageArea.diagnosticsLogs.pathUnder(support.path),
+    );
     await dir.create(recursive: true);
     final Directory legacy = await getApplicationDocumentsDirectory();
     if (Platform.isIOS) {
@@ -1717,6 +1749,8 @@ class AppPaths {
   static Future<Directory> rootDirectory(StorageRootId root) => switch (root) {
     StorageRootId.documents => _resolveDocumentsRoot(),
     StorageRootId.support => _resolveSupportRoot(),
+    // 平台目录本身：不经数据根解析（区域登记见 `AppStorageArea.diagnosticsLogs` 等）。
+    StorageRootId.platformSupport => platformSupportRootDirectory(),
     StorageRootId.temp => _resolveTempRoot(),
     StorageRootId.appCache => _resolveAppCacheRoot(),
     StorageRootId.userExports => userExportsBaseDirectory(),
@@ -1724,6 +1758,14 @@ class AppPaths {
       'the app has no ${root.name} root (headless server only)',
     ),
   };
+
+  /// 各功能一次性临时文件的落点（`EngineStorageArea.scratch`），保证存在。固定名字的
+  /// 临时目录各有自己的区域，不放这里。
+  static Future<Directory> scratchDirectory() async {
+    final Directory dir = await areaDirectory(EngineStorageArea.scratch);
+    await dir.create(recursive: true);
+    return dir;
+  }
 
   /// 受管区域 [area] 的绝对路径目录（不创建）。目录名只登记在区域上
   /// （`app_storage_areas.dart` / fushi_engine `storage_area.dart`），各模块经这里拿到

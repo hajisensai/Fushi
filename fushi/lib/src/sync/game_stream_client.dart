@@ -13,6 +13,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
 import 'package:fushi_engine/sync/game_stream/game_stream_library.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:http/http.dart' as http;
 import 'package:fushi/src/sync/game_stream_virtual_button.dart';
 
@@ -111,16 +112,20 @@ class InterconnectGameStreamTransport implements GameStreamTransport {
           GameStreamLaunchFailure.busy,
         };
         final Object? code = json?['code'];
+        // 准入拒绝由 host 端点表按互联统一格式回（`{error, message}`）；游戏串流自己的错误体带
+        // `version` + `code`（旧版 host 的准入拒绝也是这个形状）。
+        final InterconnectDenial? denial = InterconnectDenial.fromJson(json);
         rejection = GameStreamRequestError(
           statusCode: status,
           code:
-              json?['version'] == kGameStreamWireVersion &&
-                  code is String &&
-                  codes.contains(code)
-              ? code
-              : (status >= 200 && status < 300
-                    ? 'invalid_response'
-                    : 'http_rejected'),
+              (denial == null ? null : GameStreamRejection.ofDenial(denial)) ??
+              (json?['version'] == kGameStreamWireVersion &&
+                      code is String &&
+                      codes.contains(code)
+                  ? code
+                  : (status >= 200 && status < 300
+                        ? 'invalid_response'
+                        : 'http_rejected')),
         );
       },
     );

@@ -6,7 +6,7 @@
 // 不重试；信号超时明确 fail。
 //
 // 两种信号，按页面怎么通知写入选：
-// - [srsSettleUntilWritten]：页面在写命令返回（已提交）之后才 `bumpSrsRevision`，[srsRevisionProvider] 越过
+// - [srsSettleUntilWritten]：写命令提交时库发变更事件，[srsRevisionProvider] 越过
 //   操作前的值 = 整个页面操作写完了。绝大多数页面写入走这条。
 // - [srsSettleUntilStoreWritten]：页面刻意不发修订号的写入（牌组收起 / 展开、复习页评分 / 撤销），等
 //   [SrsDbStore.revision]——它只由内核提交后的回包赋值，越过操作前的值 = 这次写命令已落库。

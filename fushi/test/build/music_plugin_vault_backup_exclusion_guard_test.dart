@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:test/test.dart';
 
 /// 音乐插件凭据（`<support>/music_plugins/.credentials/` 的密文，与 flutter_secure_storage 里的
@@ -9,15 +10,19 @@ void main() {
   String read(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
 
   test('插件根目录仍是 <数据库目录>/music_plugins', () {
+    // 目录从登记表取：support 根（Android 上即 `files/`）下的 music_plugins 区域。
     expect(
       read('lib/src/models/app_model.dart'),
-      contains("path.join(databaseDirectory.path, 'music_plugins')"),
+      contains('AppStorageArea.musicPlugins.pathUnder(databaseDirectory.path)'),
     );
+    expect(AppStorageArea.musicPlugins.root, StorageRootId.support);
+    expect(AppStorageArea.musicPlugins.relativePath, 'music_plugins');
   });
 
   test('Android 两份备份规则都排除凭据保险库', () {
-    const List<String> rules = <String>[
-      '<exclude domain="file" path="music_plugins/.credentials/" />',
+    final List<String> rules = <String>[
+      '<exclude domain="file" '
+          'path="${AppStorageArea.musicPlugins.relativePath}/.credentials/" />',
       '<exclude domain="sharedpref" path="FlutterSecureStorage.xml" />',
       '<exclude domain="sharedpref" path="FlutterSecureKeyStorage.xml" />',
     ];

@@ -306,7 +306,7 @@ extension _AppleSrsHome on _SrsDeckListPageState {
             key: const ValueKey<String>('srs-deck-list-unavailable'),
             icon: FushiIcons.error,
             tone: FushiPlaceholderTone.error,
-            message: t.srs_engine_unavailable,
+            message: t.srs_sync_store_unavailable,
             action: fushiAppleBorderedButton(
               context,
               prominent: false,

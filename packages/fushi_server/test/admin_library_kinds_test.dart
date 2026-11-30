@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -55,6 +56,7 @@ void main() {
     await config.save(configFile);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
+    resetEngineBindings();
     installServerHostBindings(
       config: config,
       paths: paths,
@@ -69,7 +71,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     final AdminContext ctx = AdminContext(
       config: config,

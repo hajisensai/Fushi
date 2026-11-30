@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一个图片文件的身份：大小 + 修改时间（毫秒）。两者都没变视作同一份内容。
 typedef MusicDiscArtFileStamp = ({int size, int modifiedMs});
@@ -38,7 +39,12 @@ class MusicDiscArtStore {
   static Future<File?> _defaultFile() async {
     try {
       final Directory root = await AppPaths.appCacheRootDirectory();
-      return File(p.join(root.path, 'music', 'disc_art_cache.json'));
+      return File(
+        p.join(
+          AppStorageArea.musicCache.pathUnder(root.path),
+          'disc_art_cache.json',
+        ),
+      );
     } on Object {
       return null;
     }

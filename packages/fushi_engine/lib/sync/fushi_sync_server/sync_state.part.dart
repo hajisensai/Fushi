@@ -9,9 +9,8 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   Future<shelf.Response> _handleLibraryActivity(
     shelf.Request request,
     String method,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
     if (method != 'GET') return shelf.Response(405);
     final int limit =
         (int.tryParse(request.url.queryParameters['limit'] ?? '') ?? 100).clamp(
@@ -42,10 +41,8 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
     shelf.Request request,
     String method,
     String reqPath,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-
     switch (method) {
       // HBK-AUDIT-028：快照的组装、裁剪、折叠与 JSON 编 / 解码都在 host 服务的
       // 后台所有者里做（app 里 host 与 UI 同一个 isolate），这里只搬字节。
@@ -86,18 +83,22 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   /// 鉴权：不在中间件豁免名单，故自动走 Basic token 全量校验（已配对 peer 才可访问，
   /// 与 aggregate 端点同纪律）。容错：坏 JSON / 非法/高版本清单 → 400（不静默按旧
   /// 语义误读新字段污染 host 数据，与 [CollectionManifest.fromJson] 的版本闸门一致）。
+  /// 清单体的引擎侧整包编码模块（[HostManifestBodyHost]）；没装回 null，走逐条 JSON 的旧路径。
+  HostManifestBodyHost? get _manifestBodies =>
+      _libraryModules?.manifestBodies.valueOrNull;
+
   Future<shelf.Response> _handleLibraryCollections(
     shelf.Request request,
     String method,
     String reqPath,
+    FushiLibraryHostService svc,
   ) async {
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-    if (svc is HostManifestBodyHost) {
+    final HostManifestBodyHost? bodies = _manifestBodies;
+    if (bodies != null) {
       return _handleManifestBody(
         request,
         method,
-        svc as HostManifestBodyHost,
+        bodies,
         HostManifestKind.collections,
       );
     }
@@ -203,16 +204,14 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   Future<shelf.Response> _handleLibraryTags(
     shelf.Request request,
     String method,
+    TagSyncHost host,
   ) async {
-    // Object? 局部量才能被 `is` 提升（TagSyncHost 不是 FushiLibraryHostService 的子类型）。
-    final Object? svc = _libraryService;
-    if (svc is! TagSyncHost) return shelf.Response.notFound('Tag sync off');
-    final TagSyncHost host = svc;
-    if (svc is HostManifestBodyHost) {
+    final HostManifestBodyHost? bodies = _manifestBodies;
+    if (bodies != null) {
       return _handleManifestBody(
         request,
         method,
-        svc as HostManifestBodyHost,
+        bodies,
         HostManifestKind.tags,
       );
     }
@@ -251,17 +250,14 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   Future<shelf.Response> _handleLibraryMediaLinks(
     shelf.Request request,
     String method,
+    MediaLinkSyncHost host,
   ) async {
-    final Object? svc = _libraryService;
-    if (svc is! MediaLinkSyncHost) {
-      return shelf.Response.notFound('Media link sync off');
-    }
-    final MediaLinkSyncHost host = svc;
-    if (svc is HostManifestBodyHost) {
+    final HostManifestBodyHost? bodies = _manifestBodies;
+    if (bodies != null) {
       return _handleManifestBody(
         request,
         method,
-        svc as HostManifestBodyHost,
+        bodies,
         HostManifestKind.mediaLinks,
       );
     }
@@ -301,12 +297,8 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   Future<shelf.Response> _handleLibraryOnlineItems(
     shelf.Request request,
     String method,
+    OnlineLibrarySyncHost host,
   ) async {
-    final Object? svc = _libraryService;
-    if (svc is! OnlineLibrarySyncHost) {
-      return shelf.Response.notFound('Online library sync off');
-    }
-    final OnlineLibrarySyncHost host = svc;
     switch (method) {
       case 'GET':
         final List<OnlineLibraryManifest> manifests = await host
@@ -348,24 +340,14 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   /// HTTPS is mandatory, only a per-peer token is accepted, and no write method
   /// exists. The legacy shared server token remains valid elsewhere for
   /// compatibility but is explicitly rejected here.
+  ///
+  /// 这三道门（HTTPS、已配对设备、只有 GET）声明在端点表上（host_routes.part 的 `serviceConfig` 功能声明
+  /// + 已配对门），由表判，能力位从同一份声明派生。
   Future<shelf.Response> _handleInterconnectServiceConfig(
-    shelf.Request request,
-    String method,
+    InterconnectServiceConfigHost host,
   ) async {
-    if (method != 'GET') return shelf.Response(405);
-    if (_securityContext == null) {
-      return shelf.Response.forbidden('HTTPS required for service config');
-    }
-    if (!await _validatePeerAuth(request.headers['authorization'])) {
-      return shelf.Response.forbidden('Paired-device token required');
-    }
-    final FushiLibraryHostService? library = _libraryService;
-    if (library is! InterconnectServiceConfigHost) {
-      return shelf.Response.notFound('Service config capability off');
-    }
-    final InterconnectServiceConfigSnapshot snapshot =
-        await (library as InterconnectServiceConfigHost)
-            .getInterconnectServiceConfig();
+    final InterconnectServiceConfigSnapshot snapshot = await host
+        .getInterconnectServiceConfig();
     return shelf.Response.ok(
       jsonEncode(snapshot.toJson()),
       headers: const <String, String>{
@@ -379,9 +361,10 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   ///
   /// 与 `service-config`（自动跟随的小白名单、单向下行）分工不同：这条是用户**显式点
   /// 一次**的整份 Profile 搬运，双向。安全门与 service-config 同级并更严一档：
-  ///   * **必须 TLS**（`_securityContext != null`）——载荷是用户的整套设置，明文链路上
+  ///   * **必须 TLS**——载荷是用户的整套设置，明文链路上
   ///     不给（同 BUG-1311 给 service-config 立的规矩）；
-  ///   * **必须已配对 peer token**（`_validatePeerAuth`，未进鉴权豁免名单）；
+  ///   * **必须已配对 peer token**；以上两道声明在端点表上（host_routes.part 的 `_HostFeatures.profile` 与路由的 `pairedPeer` 门），
+  ///     由表判，不在这里；
   ///   * **host 侧用户开关**：默认关。没有这道门，入站 PUT 就是一条「无 UI 无开关的
   ///     隐形写入通道」，正是 BUG-988 点名要避免的形状。开关关着返回 403（而不是 404），
   ///     好让 client 把「host 不支持」与「host 关着」两种情况分开报。
@@ -393,23 +376,8 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   Future<shelf.Response> _handleInterconnectProfile(
     shelf.Request request,
     String method,
+    InterconnectProfileHost host,
   ) async {
-    if (method != 'GET' && method != 'PUT') return shelf.Response(405);
-    if (_securityContext == null) {
-      return _interconnectProfileDenied(
-        InterconnectProfileDenial.httpsRequired,
-      );
-    }
-    if (!await _validatePeerAuth(request.headers['authorization'])) {
-      return _interconnectProfileDenied(
-        InterconnectProfileDenial.peerTokenRequired,
-      );
-    }
-    final FushiLibraryHostService? library = _libraryService;
-    if (library is! InterconnectProfileHost) {
-      return shelf.Response.notFound('Profile transfer capability off');
-    }
-    final InterconnectProfileHost host = library as InterconnectProfileHost;
     if (!await host.isInterconnectProfileTransferEnabled()) {
       return _interconnectProfileDenied(InterconnectProfileDenial.disabled);
     }
@@ -461,20 +429,16 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   /// GET `/api/tombstones`：列 host 全部删除墓碑为 JSON 数组，供 client 拉取后与本地
   /// 在库键求交、弹逐条确认删本地（显式确认式删除传播，host→client 消费方向）。走已配对
   /// peer 的 Basic token 校验（与 collections/aggregate 同纪律，未进鉴权豁免名单）。
+  ///
+  /// host 未实现删除墓碑列举（老 host / 测试 fake）→ 端点表回「没装」的 404，client 侧
+  /// getRemoteDeletionTombstones 已优雅降级（不崩、跳过删除墓碑消费）。
   Future<shelf.Response> _handleTombstones(
-    shelf.Request request,
     String method,
+    DeletionTombstoneHost host,
   ) async {
     if (method != 'GET') return shelf.Response(405);
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return shelf.Response.notFound('Library service off');
-    // 可选能力探测：host 未实现删除墓碑列举（老 host / 测试 fake）→ 404，client 侧
-    // getRemoteDeletionTombstones 已优雅降级（不崩、跳过删除墓碑消费）。
-    if (svc is! DeletionTombstoneHost) {
-      return shelf.Response.notFound('No deletion tombstone capability');
-    }
     final List<({String mediaType, String itemKey, int deletedAt})> rows =
-        await (svc as DeletionTombstoneHost).listDeletionTombstones();
+        await host.listDeletionTombstones();
     final List<Map<String, Object?>> body = <Map<String, Object?>>[
       for (final r in rows)
         <String, Object?>{

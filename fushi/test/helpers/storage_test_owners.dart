@@ -30,6 +30,7 @@ StorageUsageActions fakeStorageActions({
   measureInterconnectSyncData,
   Listenable? interconnectHostStatus,
   bool Function()? isInterconnectHostRunning,
+  List<StorageAreaOwner> subsystemOwners = const <StorageAreaOwner>[],
 }) {
   final Future<List<StorageVideoRef>> Function()? videoRows =
       videosProvider ?? (videos == null ? null : () async => videos);
@@ -56,6 +57,7 @@ StorageUsageActions fakeStorageActions({
     measureInterconnectSyncData: measureInterconnectSyncData,
     interconnectHostStatus: interconnectHostStatus,
     isInterconnectHostRunning: isInterconnectHostRunning,
+    subsystemOwners: subsystemOwners,
   );
 }
 

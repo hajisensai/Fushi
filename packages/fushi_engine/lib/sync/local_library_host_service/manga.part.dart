@@ -14,7 +14,20 @@ part of '../local_library_host_service.dart';
 ///     真正的页在 `<extractDir>/chapters/<digest>/{manga.json, images/…}`，每章一份。
 ///     `mangaManifest` 对它返回**已完整下载**的章表（`chapters`，pages 为空），页表按章
 ///     走 [mangaChapterManifest] / [mangaChapterPageFile]。
-mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
+@hostAssembly
+final class LocalMangaLibraryHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements MangaLibraryHost, MangaChapterProgressHost {
+  LocalMangaLibraryHost({
+    required LibraryHostContext context,
+    required HostSlot<OnlineMangaHostReader> onlineMangaReader,
+  }) : _onlineMangaReaderSlot = onlineMangaReader,
+       super(context);
+
+  /// 在线漫画按需取页（app 装配；槽位没接 = 只供 host 已下载的章，无头服务端即此）。
+  final HostSlot<OnlineMangaHostReader> _onlineMangaReaderSlot;
+  OnlineMangaHostReader? get _onlineMangaReader =>
+      _onlineMangaReaderSlot.valueOrNull;
   @override
   Future<RemoteMangaManifest> mangaManifest(String bookKey) async {
     _assertSafeName(bookKey);

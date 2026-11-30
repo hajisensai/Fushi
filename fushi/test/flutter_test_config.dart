@@ -62,9 +62,10 @@ import 'package:fushi_web_core/testing.dart';
 ///    [installReleaseOfParkedDatabaseWork].
 /// 11. Clears the interconnect capability cache before every test. See
 ///    [installPerTestInterconnectCapabilitiesCache].
-/// 12. Answers the media path probe's "does this file exist" on the calling
-///    isolate, so its timeout timer never outlives a widget test. See
-///    [installInlineMediaPathProbe].
+/// 12. Inside widget tests (FakeAsync) only, answers the media path probe's
+///    "does this file exist" on the calling isolate, so its timeout timer never
+///    outlives the test; plain `test()` cases keep the production async stat.
+///    See [installInlineMediaPathProbe].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -107,31 +108,41 @@ void installInlineStatFacts() {
   debugVideoMembershipInline = true;
 }
 
-/// 媒体路径探测（`probeMediaPath` / `awaitMediaPathExists`，BUG-5605）的底层判存在在
-/// 整个 `test/` 套件里**在调用方 isolate 上同步作答**（结果仍以 Future 交回）。
+/// 媒体路径探测（`probeMediaPath` / `awaitMediaPathExists`，BUG-5605）的底层判存在：
+/// **只在组件测试的 FakeAsync 里**在调用方 isolate 上同步作答（结果仍以 Future 交回），
+/// 其余用例一律是生产默认的异步 `File(path).exists()`。
 ///
-/// 生产默认是 `File(path).exists()`：答复经 dart:io 的 IO 线程回到真实事件循环。组件
-/// 测试跑在 FakeAsync 里，这个真实 I/O 的完成不受 `pump` 驱动——用例体结束时它多半还
-/// 没回来，探测给它配的 `kMediaPathProbeTimeout` 超时定时器（进程级状态，不随页面销
-/// 毁）就挂到 widget 树销毁之后，报 `A Timer is still pending`。凡是挂载期间会探测媒体
-/// 路径的界面（导入书对话框读音频元数据、视频页起播前的路径重定位……）都会中招，
-/// 所以收在这里一次钉住，不逐个用例补 `pump(2 秒)`。
+/// 为什么组件测试要就地作答：生产默认的答复经 dart:io 的 IO 线程回到真实事件循环，
+/// 组件测试跑在 FakeAsync 里，这个真实 I/O 的完成不受 `pump` 驱动——用例体结束时它
+/// 多半还没回来，探测给它配的 `kMediaPathProbeTimeout` 超时定时器（进程级状态，不随
+/// 页面销毁）就挂到 widget 树销毁之后，报 `A Timer is still pending`。凡是挂载期间会
+/// 探测媒体路径的界面（导入书对话框读音频元数据、视频页起播前的路径重定位……）都会
+/// 中招，所以收在这里一次钉住，不逐个用例补 `pump(2 秒)`。同步 `existsSync` 的答案与
+/// 异步 `exists` 相同，只是在微任务里就交回，超时定时器随即取消。
 ///
-/// 同步 `existsSync` 的答案与异步 `exists` 相同，只是在微任务里就交回，超时定时器随即
-/// 取消。探测自身的超时 / 卡卷 / 并发语义由 `test/media/video/media_path_probe_test.dart`
-/// 注入可阻塞的假实现来测，优先于此默认。
+/// 为什么不能对全部用例生效（BUG-5621）：普通 `test()` 跑在真实事件循环上，没有上面
+/// 的问题；对它们也换成 `existsSync`，就是把「探测永不同步碰文件系统」这条生产契约在
+/// 整个套件里换掉——验证互联 host 对网络盘零同步文件调用的用例（BUG-3756）会被套件
+/// 默认自己塞进去的 `existsSync` 打红。判据是 [_inFakeAsyncWidgetTest]，逐次调用现判，
+/// 同一个文件里混用 `test()` 与 `testWidgets()` 也各得其所。
 ///
-/// 例外：调用时处在 [IOOverrides] 里就走生产的异步 `exists`。装 IOOverrides 的用例是在
-/// **审计生产代码的真实 IO 形态**（网络盘零同步调用守卫 BUG-3756 等，跑在真实事件循环
-/// 上，异步 IO 能回来）；这里若一律 `existsSync`，假实现自己就成了被抓的同步调用，
-/// 守卫红的不是生产代码。
+/// 探测自身的超时 / 卡卷 / 并发语义由 `test/media/video/media_path_probe_test.dart`
+/// 注入可阻塞的假实现来测，优先于此默认。本默认的两半由
+/// `test/media/video/media_path_probe_suite_default_test.dart` 钉住。
 void installInlineMediaPathProbe() {
   debugOverrideMediaPathExists(
-    (String path) async => IOOverrides.current != null
-        ? File(path).exists()
-        : File(path).existsSync(),
+    (String path) => _inFakeAsyncWidgetTest()
+        ? Future<bool>.value(File(path).existsSync())
+        : File(path).exists(),
   );
 }
+
+/// 当前是否在一条 `testWidgets` 用例体内（[TestWidgetsFlutterBinding.inTest]，即
+/// FakeAsync 生效期间）。没建过测试 binding 的用例（纯 `test()` 文件）恒 false，且不
+/// 因为这次询问而去建 binding。
+bool _inFakeAsyncWidgetTest() =>
+    BindingBase.debugBindingType() != null &&
+    TestWidgetsFlutterBinding.instance.inTest;
 
 /// 封面取色（进程级 [coverColorSchemeCache]）在整个 `test/` 套件里**不设加载超时**。
 ///
