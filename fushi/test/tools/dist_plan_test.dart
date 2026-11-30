@@ -125,7 +125,7 @@ void main() {
         "// $_testOn('linux')\nvoid main() {}",
         "/* $_testOn('linux') /* nested */ */ void main() {}",
         "void main() { print('${_platform}isWindows'); }",
-        "/// ${_platform}isMacOS\nvoid main() {}",
+        '/// ${_platform}isMacOS\nvoid main() {}',
         "final String f = \"$_tags(['$_goldenTag'])\";",
         "final String f = \"x($_tagsArg ['$_chrome'])\";",
         "void main() {} // $_tagsArg '$_ffmpeg'",

@@ -17,6 +17,7 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_protocol.dart';
+import '../helpers/source_guard.dart';
 
 /// The files `dart compile kernel tool/sched.dart` takes in: tool/sched.dart
 /// and its relative imports, transitively.
@@ -72,10 +73,13 @@ void main() {
     for (final String path in _daemonClosure()) {
       final String rel = path.replaceAll(r'\', '/').substring(root.length + 1);
       int n = 0;
-      final List<String> src = File(path).readAsLinesSync();
+      // Comments masked (same length, same line breaks), code and string
+      // literals kept: a relative literal in File('...') is what we look for.
+      final List<String> src = maskComments(
+        File(path).readAsStringSync(),
+      ).split('\n');
       for (int i = 0; i < src.length; i++) {
         final String l = src[i];
-        if (l.trimLeft().startsWith('//')) continue;
         if (_cwdLookup.hasMatch(l)) {
           n++;
           lines.add('$rel:${i + 1}: ${l.trim()}');

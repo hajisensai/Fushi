@@ -720,19 +720,17 @@ void main() {
     );
   });
 
-  test('the daemon takes a trusted slot with its bundled worker_slot.sh, '
-      'from a working directory outside any checkout', () async {
+  test('the daemon takes a trusted slot with its bundled worker_slot.sh '
+      'and reads no file to do it', () async {
     // The daemon runs from <state>/sched/bin with <state>/sched as its cwd
     // (sched_launch.dart): nothing of the checkout is reachable by a
     // relative path there (2026-11-30: `take on self-linux#1:
-    // PathNotFoundException: tool/dist_test/worker_slot.sh`).
-    final Directory home = Directory.current;
-    final String toolDir = '${home.absolute.path}/tool';
+    // PathNotFoundException: tool/dist_test/worker_slot.sh`). Now the
+    // script is loaded once from the bundle and travels as content: with
+    // the bundle gone afterwards, the take still sends it.
+    final String toolDir = File('tool').absolute.path;
     final Directory tmp = Directory.systemTemp.createTempSync('sched_res_');
-    addTearDown(() {
-      Directory.current = home;
-      tmp.deleteSync(recursive: true);
-    });
+    addTearDown(() => tmp.deleteSync(recursive: true));
     final Directory bin = Directory('${tmp.path}/sched/bin')
       ..createSync(recursive: true);
     final Directory res = schedBundleResources(
@@ -757,8 +755,8 @@ void main() {
           ],
         }),
       );
-    Directory.current = Directory('${tmp.path}/sched');
     final SchedResources loaded = SchedResources.load(res.path);
+    res.deleteSync(recursive: true);
     t.reply = (_Call c) => !c.isGit && c.remote.contains('bash -s -- take')
         ? _ok('locked\n')
         : _ok();
@@ -774,7 +772,7 @@ void main() {
     );
     expect(take.stdin, _slotScript);
 
-    // Relative paths are refused, not resolved against this directory.
+    // Relative paths are refused, not resolved against the cwd.
     expect(() => SchedResources.load('tool'), throwsStateError);
     expect(
       () => createSchedRemotes('workers.local.json', slotScript: _slotScript),

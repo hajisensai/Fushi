@@ -279,7 +279,7 @@ void main() {
     );
     expect(
       local.indexOf('await _prepareHere()'),
-      allOf(greaterThan(0), lessThan(local.indexOf('await entry.lease('))),
+      allOf(greaterThan(0), lessThan(local.indexOf('await entry.holdHere('))),
     );
     expect(local, contains('if (prep != 0) return prep;'));
   });
