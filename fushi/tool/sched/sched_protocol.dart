@@ -45,7 +45,13 @@ const int kSchedProtocol = 1;
 /// 3: runs outside every checkout for real: worker_slot.sh bundled next to
 /// the kernel and loaded at start (--resources), relative paths refused
 /// (wire fields, workers config, state dir).
-const int kSchedGeneration = 3;
+///
+/// 4: one judgment of a unit's way out (sched_policy.dart schedUnitOutlet)
+/// asked for every pending unit every round: never placeable -> handed back
+/// at once, stalled (unhealthy / cannot prepare / every slot busy elsewhere)
+/// -> handed back after kSchedStalledFor; a second unreachable / prepare
+/// failure of a unit on a node avoids that node.
+const int kSchedGeneration = 4;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

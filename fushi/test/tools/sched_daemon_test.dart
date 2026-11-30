@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:test/test.dart';
 
@@ -58,7 +59,6 @@ void main() {
   Future<SchedDaemon> startDaemon({
     SchedPlaceFn? place,
     SchedEtaFn? eta,
-    SchedNeverFn? never,
     List<SchedRemote> remotes = const <SchedRemote>[],
     int slots = 1,
     int? budgetMb,
@@ -66,6 +66,7 @@ void main() {
     Duration probeEvery = const Duration(hours: 1),
     Duration busyBackoff = kSchedBusyBackoff,
     Duration remoteIdleRelease = kSchedRemoteIdleRelease,
+    Duration stalledFor = kSchedStalledFor,
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -86,7 +87,6 @@ void main() {
       environment: env(),
       place: place ?? _GreedyPolicy().call,
       eta: eta ?? _noEta,
-      never: never ?? _neverNull,
       remotes: (String _) => remotes,
       localSlots: slots,
       localBudgetMb: budgetMb,
@@ -96,6 +96,7 @@ void main() {
       probeEvery: probeEvery,
       busyBackoff: busyBackoff,
       remoteIdleRelease: remoteIdleRelease,
+      stalledFor: stalledFor,
     );
     await d.start();
     daemons.add(d);
@@ -134,15 +135,18 @@ void main() {
     bool remote = true,
     Duration? maxRun,
     String? prepareKey,
+    List<SchedUnit>? unitList,
   }) => SchedJobRequest(
     kind: SchedJobKind.test,
     label: 'job',
     cwd: tmp.path,
     worktreeRoot: null,
-    units: <SchedUnit>[
-      for (int i = 0; i < units; i++)
-        SchedUnit(id: i, path: 'test/u${i}_test.dart', weightMs: 1000),
-    ],
+    units:
+        unitList ??
+        <SchedUnit>[
+          for (int i = 0; i < units; i++)
+            SchedUnit(id: i, path: 'test/u${i}_test.dart', weightMs: 1000),
+        ],
     work: const SchedTestWork(package: 'fushi'),
     localBookMb: 1000,
     localCapMb: 1000,
@@ -547,21 +551,220 @@ void main() {
     });
 
     test('a unit no configured node can take comes back with noNode', () async {
-      await startDaemon(
-        never: (SchedJob j, SchedUnit u, List<SchedNode> nodes) =>
-            u.path.contains('u1') ? 'no linux node' : null,
+      final SchedDaemon d = await startDaemon();
+      final DistPlatform elsewhere = DistPlatform.values.firstWhere(
+        (DistPlatform p) => p != d.platform,
       );
       final SchedClient c = await connect();
-      final SchedJobHandle h = c.submit(jobReq(2, remote: false));
+      final SchedJobHandle h = c.submit(
+        jobReq(
+          0,
+          remote: false,
+          unitList: <SchedUnit>[
+            const SchedUnit(id: 0, path: 'test/u0_test.dart', weightMs: 1000),
+            SchedUnit(
+              id: 1,
+              path: 'test/u1_test.dart',
+              weightMs: 1000,
+              platforms: <DistPlatform>{elsewhere},
+            ),
+          ],
+        ),
+      );
       final List<SchedJobEvent> ev = collect(h);
       await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
       final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
       expect(u.units, <int>[1]);
-      expect(u.why, 'no linux node');
+      expect(u.why, contains('platform ${d.platform.name}'));
       expect(u.noNode, isTrue);
       h.localDone(ev.whereType<SchedRunLocal>().single.task, exitCode: 0);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
+
+    test('a unit whose only possible node failed it comes back instead of '
+        'queueing forever', () async {
+      // 2026-11-30 live run: a Linux-only unit failed its take on the only
+      // Linux node; this machine (another platform) could not take it, so
+      // it sat in the queue ("1 suites left") because the never-placeable
+      // verdict was cached from before the failure and the re-check
+      // ignored platforms.
+      final DistPlatform elsewhere = DistPlatform.values.firstWhere(
+        (DistPlatform p) => p != _here(),
+      );
+      final _FakeRemote only = _FakeRemote('only', platform: elsewhere)
+        ..autoInfra = 'take: PathNotFoundException';
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[only],
+        place: schedPlace,
+      );
+      final SchedClient c = await connect();
+      await _until(
+        () => d.debugWorld().nodes.every((SchedNode n) => n.healthy),
+      );
+      final SchedJobHandle h = c.submit(
+        jobReq(
+          0,
+          unitList: <SchedUnit>[
+            SchedUnit(
+              id: 0,
+              path: 'test/only_there_test.dart',
+              weightMs: 1000,
+              platforms: <DistPlatform>{elsewhere},
+            ),
+          ],
+        ),
+      );
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(only.runCount, 1);
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.units, <int>[0]);
+      expect(u.why, contains('only: avoided'));
+      expect(u.noNode, isFalse);
+      expect(ev.whereType<SchedRunLocal>(), isEmpty);
+    });
+
+    test('a unit stalled on unhealthy / foreign-busy nodes comes back after '
+        'stalledFor; busy is no failure and another slot is used', () async {
+      // Busy: slot 0 answers busy, slot 1 of the same node takes the unit;
+      // the unit is not avoided there.
+      final _FakeRemote two = _FakeRemote('two', slots: 2);
+      two.readyScript.add(
+        const SchedRemoteFailure(SchedRemoteFailureKind.busy, 'another run'),
+      );
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[two],
+        stalledFor: const Duration(milliseconds: 600),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final SchedJobHandle h = c.submit(jobReq(1, localAllowed: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => two.running.containsKey(1));
+      expect(d.debugWorld().jobs.single.avoid, isEmpty);
+      two.finish(1, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+
+      // Every slot busy with someone else's run, again and again (the
+      // backoff runs out, the slot is asked again, busy again): the unit
+      // comes back once stalled long enough, not after the first answer.
+      for (int i = 0; i < 1000; i++) {
+        two.readyScript.add(
+          const SchedRemoteFailure(SchedRemoteFailureKind.busy, 'another run'),
+        );
+      }
+      final SchedJobHandle h2 = c.submit(jobReq(1, localAllowed: false));
+      final List<SchedJobEvent> ev2 = collect(h2);
+      await _until(() => ev2.whereType<SchedJobDone>().isNotEmpty);
+      final SchedUnplaceable u2 = ev2.whereType<SchedUnplaceable>().single;
+      expect(u2.why, contains('every slot busy'));
+      expect(u2.noNode, isFalse);
+    });
+
+    test('a unit whose only node stays unhealthy comes back after '
+        'stalledFor', () async {
+      final _FakeRemote down = _FakeRemote('down')
+        ..probeGate = Completer<void>();
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[down],
+        stalledFor: const Duration(milliseconds: 400),
+      );
+      final SchedClient c = await connect();
+      final SchedJobHandle h = c.submit(jobReq(1, localAllowed: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(d.debugWorld().nodes.last.healthy, isFalse);
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.why, contains('no node may run it now'));
+      expect(u.why, contains('down: unhealthy'));
+      down.probeGate!.complete();
+    });
+
+    test('every unit ends, whatever the nodes do (random failure '
+        'sequences)', () async {
+      // The invariant behind "1 suites left" forever: under any sequence of
+      // busy / unreachable / prepare / other failures, on nodes of any
+      // platform, a job always ends, and every unit ran or came back.
+      const List<SchedRemoteFailureKind> kinds = SchedRemoteFailureKind.values;
+      for (int seed = 0; seed < 24; seed++) {
+        final Random rnd = Random(seed);
+        DistPlatform anyPlatform() =>
+            DistPlatform.values[rnd.nextInt(DistPlatform.values.length)];
+        final List<_FakeRemote> rs = <_FakeRemote>[
+          for (int i = 0; i < 3; i++)
+            _FakeRemote(
+                'r$i',
+                platform: anyPlatform(),
+                slots: 1 + rnd.nextInt(2),
+              )
+              ..autoFinish = true
+              ..readyFault = () {
+                final int k = rnd.nextInt(kinds.length + 2);
+                return k < kinds.length
+                    ? SchedRemoteFailure(kinds[k], 'fault $k')
+                    : null;
+              }
+              ..runFault = () => rnd.nextInt(4) == 0 ? 'ssh dropped' : null,
+        ];
+        final SchedDaemon d = await startDaemon(
+          remotes: rs,
+          place: schedPlace,
+          compat: false,
+          busyBackoff: const Duration(milliseconds: 30),
+          probeEvery: const Duration(milliseconds: 50),
+          stalledFor: const Duration(milliseconds: 300),
+        );
+        final SchedClient c = await connect();
+        final List<SchedUnit> units = <SchedUnit>[
+          for (int i = 0; i < 6; i++)
+            SchedUnit(
+              id: i,
+              path: 'test/u${i}_test.dart',
+              weightMs: 1000 + i,
+              platforms: rnd.nextBool() ? null : <DistPlatform>{anyPlatform()},
+            ),
+        ];
+        final SchedJobHandle h = c.submit(
+          jobReq(
+            0,
+            localAllowed: rnd.nextBool(),
+            prepareKey: rnd.nextBool() ? 'pk' : null,
+            unitList: units,
+          ),
+        );
+        final Set<int> ended = <int>{};
+        final Map<String, List<int>> started = <String, List<int>>{};
+        final Completer<void> done = Completer<void>();
+        h.events.listen((SchedJobEvent e) {
+          switch (e) {
+            case SchedRunLocal():
+              ended.addAll(e.units);
+              h.localDone(e.task, exitCode: 0);
+            case SchedRemoteStarted():
+              started[e.task] = e.units;
+            case SchedRemoteDone():
+              ended.addAll(started[e.task] ?? const <int>[]);
+            case SchedUnplaceable():
+              ended.addAll(e.units);
+            case SchedJobDone():
+              if (!done.isCompleted) done.complete();
+            default:
+          }
+        });
+        await done.future.timeout(
+          const Duration(seconds: 20),
+          onTimeout: () => fail(
+            'seed $seed: the job never ended\n${d.statusLines().join('\n')}',
+          ),
+        );
+        expect(ended, <int>{0, 1, 2, 3, 4, 5}, reason: 'seed $seed');
+        await c.close();
+        clients.remove(c);
+        await d.stop();
+        daemons.remove(d);
+      }
+    }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('a policy error ends the waiting jobs instead of queueing them '
         'forever', () async {
@@ -786,9 +989,14 @@ Duration? _noEta(
   SchedWorldExtras extras = const SchedWorldExtras(),
 }) => null;
 
-String? _neverNull(SchedJob job, SchedUnit unit, List<SchedNode> nodes) => null;
-
 /// Polls [cond] until it holds (or fails the test after [timeout]).
+/// This machine's platform, as the daemon names its own node's.
+DistPlatform _here() => Platform.isWindows
+    ? DistPlatform.windows
+    : Platform.isMacOS
+    ? DistPlatform.macos
+    : DistPlatform.linux;
+
 Future<void> _until(
   bool Function() cond, {
   Duration timeout = const Duration(seconds: 10),
@@ -882,16 +1090,16 @@ class _GreedyPolicy {
 }
 
 class _FakeRemote implements SchedRemote {
-  _FakeRemote(this.name);
+  _FakeRemote(this.name, {this.platform = DistPlatform.macos, this.slots = 1});
 
   @override
   final String name;
   @override
-  DistPlatform get platform => DistPlatform.macos;
+  final DistPlatform platform;
   @override
   Set<String> get capabilities => const <String>{};
   @override
-  int get slots => 1;
+  final int slots;
   @override
   int? get concurrency => null;
   @override
@@ -902,6 +1110,16 @@ class _FakeRemote implements SchedRemote {
 
   /// Set: every run() comes back at once with this infra failure.
   String? autoInfra;
+
+  /// Asked when [readyScript] is empty: a failure for this ready(), or null.
+  SchedRemoteFailure? Function()? readyFault;
+
+  /// Asked when [autoInfra] is null: an infra failure for this run(), or
+  /// null for a verdict.
+  String? Function()? runFault;
+
+  /// run() comes back at once with exit 0 instead of waiting for finish().
+  bool autoFinish = false;
 
   /// Set: probe() waits for it.
   Completer<void>? probeGate;
@@ -948,6 +1166,8 @@ class _FakeRemote implements SchedRemote {
     required void Function(String line) log,
   }) async {
     if (readyScript.isNotEmpty) throw readyScript.removeAt(0);
+    final SchedRemoteFailure? fault = readyFault?.call();
+    if (fault != null) throw fault;
     held.add(slot);
     log('ready');
   }
@@ -974,10 +1194,15 @@ class _FakeRemote implements SchedRemote {
     required void Function(String line) log,
   }) {
     runCount++;
-    final String? infra = autoInfra;
+    final String? infra = autoInfra ?? runFault?.call();
     if (infra != null) {
       return Future<SchedRemoteResult>.value(
         SchedRemoteResult(exitCode: -1, ran: Duration.zero, infra: infra),
+      );
+    }
+    if (autoFinish) {
+      return Future<SchedRemoteResult>.value(
+        const SchedRemoteResult(exitCode: 0, ran: Duration(milliseconds: 5)),
       );
     }
     final Completer<SchedRemoteResult> c = Completer<SchedRemoteResult>();

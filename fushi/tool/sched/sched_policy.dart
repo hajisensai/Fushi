@@ -187,21 +187,90 @@ Duration? schedEta(
 }
 
 /// Why no node can ever run [unit] of [job] with [nodes] as they are (all
-/// healthy or not), or null when one can. Used to hand units back to the
-/// client as unplaceable instead of queueing them forever.
+/// healthy or not), or null when one can. The static part of
+/// [schedUnitOutlet].
 String? schedNeverPlaceable(
   SchedJob job,
   SchedUnit unit,
   List<SchedNode> nodes,
-) {
+) => _never(job, unit, nodes, avoid: true);
+
+String? _never(
+  SchedJob job,
+  SchedUnit unit,
+  List<SchedNode> nodes, {
+  required bool avoid,
+}) {
   if (nodes.isEmpty) return '${unit.path}: no nodes';
   final List<String> why = <String>[];
   for (final SchedNode n in nodes) {
-    final String? bar = _nodeBar(job, n, now: false) ?? _unitBar(job, unit, n);
+    final String? bar =
+        _nodeBar(job, n, now: false) ?? _unitBar(job, unit, n, avoid: avoid);
     if (bar == null) return null;
     why.add('${n.name}: $bar');
   }
   return '${unit.path}: no node can run it (${why.join('; ')})';
+}
+
+/// Where a pending unit stands: some node may take it now ([open]), none
+/// ever will ([never]), or none may now but one may later ([stalled]:
+/// every node that could is unhealthy, has failed to prepare the job, has
+/// not said its Flutter version yet, or is unavailable as the caller says,
+/// e.g. every slot busy with someone else's run). Slots taken by this
+/// scheduler's own work do not count: a unit waiting for one is open.
+class SchedOutlet {
+  const SchedOutlet.open() : never = null, noNode = false, stalled = null;
+  const SchedOutlet.never(String this.never, {required this.noNode})
+    : stalled = null;
+  const SchedOutlet.stalled(String this.stalled) : never = null, noNode = false;
+
+  /// Why no node can ever run it.
+  final String? never;
+
+  /// With [never]: even without the job's avoid lists no node could
+  /// (nothing configured can run it at all), not "every node failed it".
+  final bool noNode;
+
+  /// Why no node may run it now although one could later.
+  final String? stalled;
+
+  bool get open => never == null && stalled == null;
+}
+
+/// The one judgment of whether [unit] of [job] still has a way out with
+/// [nodes]: the same feasibility [schedPlace] uses (health, the job's
+/// nodes, local / remote allowed, Flutter version, a failed prepare,
+/// platform, capabilities, the job's avoid list), slots free or not;
+/// [unavailable] names nodes that cannot take anything now, with why. The
+/// daemon asks it after every change and hands back a never-placeable unit
+/// at once and a stalled one after a bounded wait (sched_daemon.dart
+/// kSchedStalledFor), so no unit queues forever.
+SchedOutlet schedUnitOutlet(
+  SchedJob job,
+  SchedUnit unit,
+  List<SchedNode> nodes, {
+  Map<String, String> unavailable = const <String, String>{},
+}) {
+  final String? never = _never(job, unit, nodes, avoid: true);
+  if (never != null) {
+    return SchedOutlet.never(
+      never,
+      noNode: _never(job, unit, nodes, avoid: false) != null,
+    );
+  }
+  final List<String> why = <String>[];
+  for (final SchedNode n in nodes) {
+    if (_nodeBar(job, n, now: false) != null ||
+        _unitBar(job, unit, n, avoid: true) != null) {
+      continue;
+    }
+    final String? bar = _nodeBar(job, n, now: true) ?? unavailable[n.name];
+    if (bar == null) return const SchedOutlet.open();
+    why.add('${n.name}: $bar');
+  }
+  return SchedOutlet.stalled(
+    '${unit.path}: no node may run it now (${why.join('; ')})',
+  );
 }
 
 /// The nodes that may run some pending unit of [job] now, by the same
@@ -254,7 +323,12 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
 }
 
 /// Why [node] cannot take [unit] of [job] at all.
-String? _unitBar(SchedJob job, SchedUnit unit, SchedNode node) {
+String? _unitBar(
+  SchedJob job,
+  SchedUnit unit,
+  SchedNode node, {
+  bool avoid = true,
+}) {
   final Set<DistPlatform>? ps = unit.platforms;
   if (ps != null && !ps.contains(node.platform)) {
     return 'platform ${node.platform.name}';
@@ -262,7 +336,9 @@ String? _unitBar(SchedJob job, SchedUnit unit, SchedNode node) {
   if (!node.capabilities.containsAll(unit.capabilities)) {
     return 'missing ${unit.capabilities.difference(node.capabilities).join(',')}';
   }
-  if (job.avoid[node.name]?.contains(unit.id) ?? false) return 'avoided';
+  if (avoid && (job.avoid[node.name]?.contains(unit.id) ?? false)) {
+    return 'avoided (failed it there)';
+  }
   return null;
 }
 

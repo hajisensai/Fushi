@@ -1261,6 +1261,81 @@ void main() {
     });
   });
 
+  group('schedUnitOutlet: the one judgment of a way out', () {
+    final SchedUnit linuxOnly = _u(
+      1,
+      1000,
+      platforms: <DistPlatform>{DistPlatform.linux},
+    );
+
+    test('open while a healthy node may take it, slots taken or not', () {
+      expect(
+        schedUnitOutlet(_job('J', remoteAllowed: true), linuxOnly, <SchedNode>[
+          _local(),
+          _remote('linux'),
+        ]).open,
+        isTrue,
+      );
+    });
+
+    test('never once the only possible node failed it (the 2026-11-30 '
+        'stuck unit), and noNode tells that apart from nothing configured', () {
+      final SchedOutlet failed = schedUnitOutlet(
+        _job(
+          'J',
+          remoteAllowed: true,
+          avoid: <String, Set<int>>{
+            'linux': <int>{1},
+          },
+        ),
+        linuxOnly,
+        <SchedNode>[
+          _local(),
+          _remote('mac', platform: DistPlatform.macos),
+          _remote('linux'),
+        ],
+      );
+      expect(failed.never, contains('linux: avoided'));
+      expect(failed.never, contains('local: platform windows'));
+      expect(failed.noNode, isFalse);
+
+      final SchedOutlet none = schedUnitOutlet(
+        _job('J', remoteAllowed: true),
+        linuxOnly,
+        <SchedNode>[_local(), _remote('mac', platform: DistPlatform.macos)],
+      );
+      expect(none.never, isNotNull);
+      expect(none.noNode, isTrue);
+    });
+
+    test('stalled while every possible node is unhealthy, cannot prepare, '
+        'or unavailable; open again when one is not', () {
+      final SchedJob j = _job('J', remoteAllowed: true, prepareKey: 'k');
+      expect(
+        schedUnitOutlet(
+          j,
+          linuxOnly,
+          <SchedNode>[
+            _local(),
+            _remote('a', healthy: false),
+            _remote('b', cannotPrepare: <String>{'k'}),
+            _remote('c'),
+          ],
+          unavailable: const <String, String>{'c': 'every slot busy'},
+        ).stalled,
+        allOf(
+          contains('a: unhealthy'),
+          contains('b: cannot prepare k'),
+          contains('c: every slot busy'),
+        ),
+      );
+      expect(
+        schedUnitOutlet(j, linuxOnly, <SchedNode>[_local(), _remote('c')]).open,
+        isTrue,
+      );
+    });
+  });
+
   group('scenarios: local 3 slots 40 GB + mac 2 + linux 2', () {
     const SchedWorldExtras extras = SchedWorldExtras(
       jobCommit: <String, String>{'T': 'c', 'T2': 'c'},

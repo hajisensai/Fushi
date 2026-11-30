@@ -19,8 +19,12 @@
 // taken for [kSchedBusyBackoff]; an unreachable node is unhealthy until a
 // probe succeeds; a prepare failure keeps jobs with the same prepare key off
 // that node for [kSchedCannotPrepareFor]; anything else keeps those units
-// off that node. A unit that failed on two different nodes may then only
-// run locally (when its job allows) or is handed back as unplaceable.
+// off that node, and so does a second unreachable / prepare failure of a
+// unit there. A unit that failed on two different nodes may then only run
+// locally (when its job allows). Whether a pending unit still has a way out
+// is decided in one place ([_checkPlaceable] -> schedUnitOutlet), every
+// round: none ever -> unplaceable now; none for now -> unplaceable after
+// [kSchedStalledFor].
 //
 // Errors are never swallowed: an exception while handling a message ends
 // that request with `failed`; an exception in a placement round (a policy
@@ -73,10 +77,6 @@ typedef SchedEtaFn =
       SchedWorldExtras extras,
     });
 
-/// The never-placeable check (sched_policy.dart schedNeverPlaceable).
-typedef SchedNeverFn =
-    String? Function(SchedJob job, SchedUnit unit, List<SchedNode> nodes);
-
 /// Builds the remote nodes of a workers config (sched_remote_ssh.dart).
 typedef SchedRemotesFn = List<SchedRemote> Function(String configPath);
 
@@ -88,6 +88,15 @@ const Duration kSchedBusyBackoff = Duration(seconds: 30);
 
 /// A node that failed to prepare a prepare key is skipped for it this long.
 const Duration kSchedCannotPrepareFor = Duration(minutes: 30);
+
+/// A pending unit no node may take now, though one could later
+/// (sched_policy.dart SchedOutlet.stalled: every node that could is
+/// unhealthy, failed to prepare the job, or has every slot busy with
+/// someone else's run), is handed back as unplaceable once it has been
+/// stalled this long in total since it last started running, instead of
+/// queueing for as long as a node stays down or taken. Time spent open
+/// (waiting for a slot of this scheduler's own work) does not count.
+const Duration kSchedStalledFor = Duration(minutes: 10);
 
 /// How often the daemon looks at slot files it does not hold (transition
 /// layer) and runs its housekeeping.
@@ -201,7 +210,20 @@ class _Job {
   final Set<String> tasks = <String>{};
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
   final Map<int, Set<String>> infraNodes = <int, Set<String>>{};
-  final Set<int> neverChecked = <int>{};
+
+  /// Unit id -> how long it has been stalled since it last started running
+  /// ([kSchedStalledFor]), and when the last round saw it stalled.
+  final Map<int, int> stalledUs = <int, int>{};
+  final Map<int, int> stalledSeenUs = <int, int>{};
+
+  /// [units] started running somewhere: their stall clocks start over.
+  void ran(Iterable<int> units) {
+    for (final int id in units) {
+      stalledUs.remove(id);
+      stalledSeenUs.remove(id);
+    }
+  }
+
   int? blockedSinceUs;
   bool started = false;
   bool ended = false;
@@ -345,7 +367,6 @@ class SchedDaemon {
     Map<String, String>? environment,
     this.place = schedPlace,
     this.eta = schedEta,
-    this.never = schedNeverPlaceable,
     SchedRemotesFn? remotes,
     SchedResources? resources,
     int? localSlots,
@@ -358,6 +379,7 @@ class SchedDaemon {
     this.remoteIdleRelease = kSchedRemoteIdleRelease,
     this.scanEvery = kSchedForeignScanEvery,
     this.busyBackoff = kSchedBusyBackoff,
+    this.stalledFor = kSchedStalledFor,
     this.onLog,
   }) : heavyDir = heavyDir ?? stateDir.parent,
        env = environment ?? Platform.environment,
@@ -379,7 +401,6 @@ class SchedDaemon {
   final Map<String, String> env;
   final SchedPlaceFn place;
   final SchedEtaFn eta;
-  final SchedNeverFn never;
   final SchedRemotesFn remotes;
 
   /// The real remote nodes ([createSchedRemotes]) with the daemon's loaded
@@ -404,6 +425,7 @@ class SchedDaemon {
   final Duration remoteIdleRelease;
   final Duration scanEvery;
   final Duration busyBackoff;
+  final Duration stalledFor;
 
   /// Also gets every daemon.log line (tests).
   final void Function(String line)? onLog;
@@ -944,7 +966,7 @@ class SchedDaemon {
       j.units[u.id] = u;
       j.pending.add(u);
       j.unresolved.add(u.id);
-      j.neverChecked.remove(u.id);
+      j.ran(<int>[u.id]);
       j.infraNodes.remove(u.id);
     }
     final Object? avoid = m['avoid'];
@@ -1269,49 +1291,66 @@ class SchedDaemon {
   /// The world as the policy would see it now (tests, status).
   SchedWorld debugWorld() => _world(_nowUs);
 
-  /// Hands back units no node can ever run: the policy's verdict
-  /// ([never]), units that failed on two different nodes (only local is
-  /// left for them, if allowed), units every eligible node is to avoid.
+  /// Gives every pending unit without a way out a definite end. The one
+  /// judgment is the policy's (sched_policy.dart schedUnitOutlet: the same
+  /// feasibility placement uses, with this round's nodes and avoid lists,
+  /// plus the remote nodes whose every slot is busy with someone else's
+  /// run), asked for every pending unit in every round, so a verdict never
+  /// goes stale: never placeable -> unplaceable now; stalled -> unplaceable
+  /// once stalled for [stalledFor] in total since it last ran. Failures
+  /// only ever narrow the way out ([_remoteFailed]: avoid lists), so every
+  /// unit ends: run, run here, or handed back.
   void _checkPlaceable(int now) {
     List<SchedNode>? nodes;
+    Map<String, String>? unavailable;
     for (final _Job j in _jobs.values.toList()) {
-      if (j.ended || j.doneSent || j.pending.isEmpty) continue;
+      if (j.ended || j.doneSent || j.pending.isEmpty) {
+        j.stalledSeenUs.clear();
+        continue;
+      }
+      nodes ??= _nodes(now);
+      unavailable ??= _foreignBusyNodes(now);
+      final SchedJob view = _jobView(j);
       // why -> (units, noNode: no configured node could ever take them).
       final Map<String, (List<int>, bool)> gone = <String, (List<int>, bool)>{};
-      SchedJob? view;
+      final Set<int> pendingIds = <int>{};
       for (final SchedUnit u in j.pending) {
-        String? why;
-        bool noNode = false;
-        if (!j.neverChecked.contains(u.id)) {
-          nodes ??= _nodes(now);
-          view ??= _jobView(j);
-          why = never(view, u, nodes);
-          noNode = why != null;
-          if (why == null) j.neverChecked.add(u.id);
+        pendingIds.add(u.id);
+        final SchedOutlet o = schedUnitOutlet(
+          view,
+          u,
+          nodes,
+          unavailable: unavailable,
+        );
+        final String? never = o.never;
+        final String? stalled = o.stalled;
+        if (never != null) {
+          (gone[never] ??= (<int>[], o.noNode)).$1.add(u.id);
+          continue;
         }
-        final Set<String>? failedOn = j.infraNodes[u.id];
-        if (why == null && failedOn != null && failedOn.length >= 2) {
-          if (j.localAllowed &&
-              (j.nodes == null || j.nodes!.contains(kSchedLocalNode))) {
-            for (final String r in _remotes.keys) {
-              (j.avoid[r] ??= <int>{}).add(u.id);
-            }
-          } else {
-            why =
-                'infrastructure failures on ${(failedOn.toList()..sort()).join(', ')}';
-          }
+        if (stalled == null) {
+          j.stalledSeenUs.remove(u.id);
+          continue;
         }
-        if (why == null) {
-          final (String, bool)? none = _noCandidate(j, u);
-          if (none != null) (why, noNode) = none;
+        final int? seen = j.stalledSeenUs[u.id];
+        final int total =
+            (j.stalledUs[u.id] ?? 0) + (seen == null ? 0 : now - seen);
+        j.stalledUs[u.id] = total;
+        j.stalledSeenUs[u.id] = now;
+        if (total >= stalledFor.inMicroseconds) {
+          final String why =
+              '$stalled, stalled for ${stalledFor.inSeconds} s in total';
+          (gone[why] ??= (<int>[], false)).$1.add(u.id);
         }
-        if (why != null) (gone[why] ??= (<int>[], noNode)).$1.add(u.id);
       }
+      // Not pending (in flight): not stalled now.
+      j.stalledSeenUs.removeWhere((int id, int _) => !pendingIds.contains(id));
       if (gone.isEmpty) continue;
       for (final MapEntry<String, (List<int>, bool)> g in gone.entries) {
         final List<int> ids = g.value.$1;
         j.pending.removeWhere((SchedUnit u) => ids.contains(u.id));
         j.unresolved.removeAll(ids);
+        j.ran(ids);
         _log('${j.key}: units $ids unplaceable: ${g.key}');
         if (j.isLease) {
           _end(j, kSchedEndFailed, why: 'unplaceable: ${g.key}');
@@ -1327,30 +1366,16 @@ class SchedDaemon {
     }
   }
 
-  /// Why no node may take [u] of [j] given where it may go and what it is to
-  /// avoid (and whether that is because no such node is configured at all),
-  /// or null when some node may.
-  (String, bool)? _noCandidate(_Job j, SchedUnit u) {
-    final List<String> candidates = <String>[
-      if (j.localAllowed) kSchedLocalNode,
-      if (j.remoteAllowed) ..._remotes.keys,
-    ].where((String n) => j.nodes == null || j.nodes!.contains(n)).toList();
-    if (candidates.isEmpty) {
-      return (
-        j.remoteAllowed || j.nodes != null
-            ? 'no node it may run on is configured'
-            : 'local runs not allowed and no snapshot to run elsewhere',
-        true,
-      );
-    }
-    if (candidates.every((String n) => j.avoid[n]?.contains(u.id) ?? false)) {
-      return (
-        'every node it may run on failed it (${candidates.join(', ')})',
-        false,
-      );
-    }
-    return null;
-  }
+  /// Remote nodes whose every slot answered busy (someone else's run holds
+  /// it, [kSchedBusyBackoff]) and none runs work of ours: no unit can go
+  /// there now, and it is not this scheduler's own queue.
+  Map<String, String> _foreignBusyNodes(int now) => <String, String>{
+    for (final _RemoteNode n in _remotes.values)
+      if (n.remote.slots > 0 &&
+          n.busyUntilUs.length >= n.remote.slots &&
+          !_tasks.values.any((_Task t) => t.node == n.name))
+        n.name: 'every slot busy with another run',
+  };
 
   void _start(SchedPlacement p, int now) {
     final _Job? j = _jobs[p.job];
@@ -1449,6 +1474,7 @@ class SchedDaemon {
       '${dup == null ? '' : ' (copy of $dup)'}',
     );
     if (local) {
+      j.ran(units);
       final Map<String, String> childEnv = <String, String>{
         kHeavyLeaseEnv: '${j.session.pid}/${t.id}',
       };
@@ -1770,6 +1796,7 @@ class SchedDaemon {
       _kick();
       return;
     }
+    j.ran(t.units);
     _send(j, 'remoteStarted', <String, Object?>{
       'task': t.id,
       'node': n.name,
@@ -1876,7 +1903,20 @@ class SchedDaemon {
     }
     if (kind != SchedRemoteFailureKind.busy) {
       for (final int id in t.units) {
-        (j.infraNodes[id] ??= <String>{}).add(n.name);
+        // Unreachable / prepare mark the node for a while; a unit that
+        // meets it a second time there stops going there, so a node that
+        // keeps coming back and failing cannot keep a unit forever.
+        // Busy is not a failure of the unit (another run holds the slot).
+        if (!(j.infraNodes[id] ??= <String>{}).add(n.name)) {
+          (j.avoid[n.name] ??= <int>{}).add(id);
+        }
+        if (j.infraNodes[id]!.length >= 2) {
+          // Failed on two different nodes: only this machine is left for
+          // it (when its job allows; schedUnitOutlet decides).
+          for (final String r in _remotes.keys) {
+            (j.avoid[r] ??= <int>{}).add(id);
+          }
+        }
       }
     }
     if (t.duplicateOf == null) {
@@ -1981,9 +2021,6 @@ class SchedDaemon {
       _log('remote nodes: ${_remotes.keys.join(', ')}');
     } on Object catch (e, st) {
       _log('remote nodes from $path: $e\n$st (local node only)');
-    }
-    for (final _Job j in _jobs.values) {
-      j.neverChecked.clear();
     }
     if (_sessions.isNotEmpty) _probeAll();
     _kick();
