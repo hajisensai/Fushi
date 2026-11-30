@@ -19,6 +19,7 @@ import 'dart:io';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/backup/server_backup.dart';
+import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_srs.dart'
     show ServerSrs, ServerSrsBackupHold;
 import 'package:path/path.dart' as p;
@@ -43,8 +44,7 @@ class AdminBackups {
   Future<void>? _job;
   String? _lastError;
 
-  Directory get _dir =>
-      Directory(p.join(ctx.config.dataDir, kServerBackupDirName));
+  Directory get _dir => ctx.paths.area(ServerStorageArea.backups);
 
   /// 进行中的那份（测试用来等它跑完）。
   Future<void>? get pending => _job;

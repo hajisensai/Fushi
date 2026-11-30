@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 进度阶段。
 enum AnkiRepositionStage { fetch, rank, write }
@@ -172,7 +173,9 @@ class AnkiDeckRepositionRunner {
 
   static Future<Directory> _defaultSnapshotDirectory(String folder) async {
     final Directory support = await AppPaths.supportRootDirectory();
-    final Directory dir = Directory(p.join(support.path, 'backups', folder));
+    final Directory dir = Directory(
+      p.join(AppStorageArea.ankiBackups.pathUnder(support.path), folder),
+    );
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }

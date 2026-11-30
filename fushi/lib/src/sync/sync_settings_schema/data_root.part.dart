@@ -169,7 +169,8 @@ Future<DataRootMigrationPlan> planDataRootMigration({
   final DataRootMigrationTarget target;
   try {
     final Directory defaultDocs = await AppPaths.defaultLocationDocumentsRoot();
-    final Directory platformSupport = await getApplicationSupportDirectory();
+    final Directory platformSupport =
+        await AppPaths.platformSupportRootDirectory();
     target = resolveDataRootMigrationTarget(
       pickedRoot: picked,
       defaultDocumentsRoot: defaultDocs.path,

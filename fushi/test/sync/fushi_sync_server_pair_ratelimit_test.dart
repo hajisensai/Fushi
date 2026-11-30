@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:shelf/shelf.dart' as shelf;
+import '../support/app_host_test_assembly.dart';
 
 /// 进程内请求的 TCP 对端（[FushiSyncServer.handleInProcess] 没有真连接）。
 class _FakeConnectionInfo implements HttpConnectionInfo {
@@ -39,17 +40,17 @@ void main() {
 
   Future<void> startServer({bool approve = true}) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_rl_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'super-secret-token',
-            allowLan: true,
-            now: () => fakeNow,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async => approve)
-          ..onPairPinGenerated = ((FushiPairSession _) => shownPin)
-          ..lanRequiresPinProvider = (() async => true);
+    server = partialSyncServer(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'super-secret-token',
+      allowLan: true,
+      now: () => fakeNow,
+
+      onPairRequest: ((FushiPairRequest _) async => approve),
+      onPairPinGenerated: ((FushiPairSession _) => shownPin),
+      lanRequiresPinProvider: (() async => true),
+    );
   }
 
   tearDown(() async {
@@ -223,17 +224,17 @@ void main() {
 
   test('PIN-free sessions are never rate limited', () async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_rl_free_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'super-secret-token',
-            allowLan: true,
-            now: () => fakeNow,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async => true)
-          ..onPairPinGenerated = ((FushiPairSession _) => shownPin)
-          ..lanRequiresPinProvider = (() async => false);
+    server = partialSyncServer(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'super-secret-token',
+      allowLan: true,
+      now: () => fakeNow,
+
+      onPairRequest: ((FushiPairRequest _) async => true),
+      onPairPinGenerated: ((FushiPairSession _) => shownPin),
+      lanRequiresPinProvider: (() async => false),
+    );
     for (int i = 0; i < 10; i++) {
       final Map<String, dynamic> start = await startSession('cn-free-$i');
       final ({int statusCode, String body}) r = await post(

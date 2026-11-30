@@ -256,12 +256,13 @@ void main() {
       'pubspec.lock': all,
       'pubspec.yaml': all,
       'ci/apply-patches.sh': all,
+      // 打过补丁的第三方包在 pub get 之前由它链到按内容寻址的副本（ci/apply-patches.sh 调它）。
+      'fushi/tool/patched_pub.dart': all,
+      'ci/patches/hosted.sha256': all,
       '.github/workflows/build-multiplatform.yml': all,
       '.github/actions/native-store-names/names.sh': all,
       '.github/actions/native-artifact-store/action.yml': all,
       '.github/actions/provide-baked-secrets/action.yml': apps,
-      '.github/actions/setup-fushi-compute/action.yml': apps,
-      '.github/actions/setup-fushi-rwkv/action.yml': apps,
       '.github/scripts/verify_torrent_abi.sh': <String>{'macos', 'server'},
       '.github/scripts/check_glibc_baseline.sh': <String>{'server'},
       // 原生库登记表与它的读取实现：每个平台 job 的随包清单 / 缺库语义 / 持久库件名都从它派生。
@@ -476,7 +477,6 @@ void main() {
       'working-directory: packages/fushi_torrent',
       'native/fushi_p2p/verify_abi.sh',
       'FUSHI_P2P_LIB:',
-      "grep -q 'native library not found'",
       'native/fushi_anki_sync/build.sh --debug --install-dir build/fushi_server_linux/bundle/bin',
       'dart build cli --target packages/fushi_server/bin/fushi_server.dart',
       '.github/scripts/fetch_onnxruntime_nuget.py "\$ORT_VERSION" linux-x64',

@@ -293,7 +293,7 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       pattern: '/api/admin/sources/:sourceId/downloads',
       summary:
           'Download chapters / episodes of an online work. manga: adds to shelf and '
-          'queues unlocked chapters (online.manga-download.list); anime: queues '
+          'queues unlocked chapters (returns jobIds, see online.manga-download.list); anime: queues '
           'episodes in the download center (returns taskIds); novel: starts a '
           'whole-book download task (returns task id, see online.task.get). Undo '
           'cancels / removes what was queued and the shelf entry it created.',
@@ -444,7 +444,8 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       pattern: '/api/admin/discovery/search',
       summary:
           'Search discovery sources for downloadable resources. Result ids '
-          '(r1, r2…) are valid for online.discovery.acquire during this app run.',
+          'are opaque and valid for online.discovery.acquire during this app '
+          'run only.',
       params: const <OpParam>[
         _domainOptional,
         OpParam.string('q', description: 'Search keywords.', required: true),
@@ -1218,8 +1219,9 @@ class _OnlineUndo {
 
   /// 下载的撤销，按生态：
   /// - novel：任务还在跑 → 取消；已完成 → 删掉它建的那本书（没被读过）；
-  /// - manga：取消 + 删除这次新入队的章节任务（按书 + 执行前任务 id 差集），再删
-  ///   这次新进书架的条目；
+  /// - manga：取消 + 删除这次新入队的章节任务（回包的 `jobIds` 里执行前还不存在的
+  ///   那些——执行前就在队列里的任务不是这次建的，别的批次后来入队的也不是），
+  ///   再删这次新进书架的条目；
   /// - anime：未完成的剧集任务暂停后连 `.part` 放弃；已下完的保留并在消息里说明。
   OpUndo sourceDownloadUndo() => OpUndo(
     capture: (CtlCall call) async {
@@ -1237,6 +1239,7 @@ class _OnlineUndo {
         payload: <String, Object?>{
           ...before,
           'bookKey': r['bookKey'],
+          'jobIds': r['jobIds'],
           'taskId': r['id'],
           'taskIds': r['taskIds'],
         },
@@ -1298,6 +1301,11 @@ class _OnlineUndo {
           in payload['jobsBefore'] as List? ?? const <Object?>[])
         '$id',
     };
+    // 升级前落盘的撤销记录没有 jobIds（当时的回包不带）：只剩「执行前不存在」
+    // 这一个判据可用。
+    final Set<String>? queuedHere = (payload['jobIds'] as List?)
+        ?.map((Object? id) => '$id')
+        .toSet();
     for (final Map<String, Object?> job in _rows(
       await kit.callRoute(
         'GET',
@@ -1308,6 +1316,7 @@ class _OnlineUndo {
     )) {
       final String id = '${job['id']}';
       if (before.contains(id)) continue;
+      if (queuedHere != null && !queuedHere.contains(id)) continue;
       final Map<String, String> params = <String, String>{'id': id};
       if (job['status'] == 'queued' || job['status'] == 'running') {
         await kit.callRoute(

@@ -831,7 +831,7 @@ Future<void> runBackupExportFlow({
   // 词典都不进包，而导出照样报「成功」——用户下次在新设备恢复才会发现词典全没了。
   List<String> skippedDictionaries = const <String>[];
   try {
-    final Directory tmpDir = await getTemporaryDirectory();
+    final Directory tmpDir = await AppPaths.tempRootDirectory();
     await _sweepStaleBackupArchives(tmpDir);
     final String filename = service.defaultFilename();
     final String tmpPath = p.join(tmpDir.path, filename);

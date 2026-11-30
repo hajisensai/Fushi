@@ -23,6 +23,9 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -86,8 +89,7 @@ class MokuroMoeVolumeDownloader {
     this.progressByteInterval = kMokuroMoeProgressInterval,
   }) : _createClient = createClient ?? _defaultClient,
        _stagingRoot =
-           stagingRoot ??
-           Directory(p.join(Directory.systemTemp.path, 'fushi_mokuro_moe'));
+           stagingRoot ?? appScratchDirectory(AppStorageArea.mokuroMoeTemp);
 
   final MokuroMoeClient client;
   final HttpClient Function() _createClient;

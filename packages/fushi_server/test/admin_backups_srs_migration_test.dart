@@ -42,12 +42,9 @@ final class _HeldMigration implements SrsGen4MigrationBackend {
       SrsGen4MigrationStatus(state: state);
 
   @override
-  Future<List<String>> legacyProfiles(String dir) async => <String>[kJa];
-
-  @override
   Future<SrsGen4MigrationOutcome> run(
     String dir, {
-    required Map<String, Map<String, Object?>> caches,
+    required Map<String, Object?> cacheConfig,
     required int nowMs,
     required String runId,
   }) {
@@ -120,7 +117,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
       srsMigration: migration,
     );
     await host.start();

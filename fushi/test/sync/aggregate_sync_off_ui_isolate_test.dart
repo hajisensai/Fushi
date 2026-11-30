@@ -11,10 +11,10 @@ import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'fake_asset_store.dart';
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 // 反馈 c2voByEqPq（BUG-4958）→ HBK-AUDIT-028（BUG-5102 / BUG-5149）：聚合同步的整份
 // 快照工作（DB 组装、墓碑裁剪、折叠、差集、报文体编解码）一度全在调用方 isolate
@@ -275,10 +275,9 @@ void main() {
     LocalLibraryHostService host(
       FushiDatabase db, {
       Future<void> Function(Future<void> Function() body)? syncStateLock,
-    }) => LocalLibraryHostService(
-      db: db,
+    }) => partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       runSyncStateExclusive: syncStateLock,

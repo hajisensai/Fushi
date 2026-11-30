@@ -19,6 +19,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show Digest, sha256;
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
@@ -259,7 +260,8 @@ class _Presence {
     final String? k = key;
     if (k == null) return listed = seed;
     final Map<String, Object?> known = (await store.sync2Command(
-      <String, Object?>{'op': 'media_known', 'location': k},
+      SrsKernelOp.mediaKnown,
+      <String, Object?>{'location': k},
     )).map;
     present.addAll((known['present']! as List<Object?>).cast<String>());
     knownAbsent.addAll((known['absent']! as List<Object?>).cast<String>());
@@ -276,8 +278,7 @@ class _Presence {
         !seeded) {
       return;
     }
-    await store.sync2Command(<String, Object?>{
-      'op': 'media_record',
+    await store.sync2Command(SrsKernelOp.mediaRecord, <String, Object?>{
       'location': k,
       'present': confirmedPresent.toList(),
       'absent': confirmedAbsent.toList(),
@@ -359,7 +360,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
   final Random rand = Random();
   File scratch(String tag) => File(
     p.join(
-      Directory.systemTemp.path,
+      scratchSessionDirectory().path,
       'fushi_srs_media_${tag}_${DateTime.now().microsecondsSinceEpoch}_'
       '${rand.nextInt(1 << 30)}',
     ),
@@ -391,8 +392,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
       min(prepared + kSrsMediaPrepareBatch, names.length),
     );
     files.addAll(
-      (await store.sync2Command(<String, Object?>{
-            'op': 'media_hash',
+      (await store.sync2Command(SrsKernelOp.mediaHash, <String, Object?>{
             'root': mediaRoot.path,
             'names': batch,
           })).map['files']!
@@ -401,13 +401,14 @@ Future<SrsMediaSyncReport> srsSyncMedia({
     prepared += batch.length;
   }
   report.deferred += names.length - prepared;
-  final Map<String, Object?> scanned =
-      (await store.sync2Command(<String, Object?>{
-        'op': 'media_scan',
-        'names': names.sublist(0, prepared),
-        'files': files,
-        'now': store.now().$1,
-      })).map;
+  final Map<String, Object?> scanned = (await store.sync2Command(
+    SrsKernelOp.mediaScan,
+    <String, Object?>{
+      'names': names.sublist(0, prepared),
+      'files': files,
+      'now': store.now().$1,
+    },
+  )).map;
   final List<_MediaItem> items = <_MediaItem>[
     for (final Object? m in scanned['items']! as List<Object?>)
       _MediaItem((m! as Map<Object?, Object?>).cast<String, Object?>()),
@@ -614,8 +615,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
     );
   } finally {
     if (landed.isNotEmpty) {
-      await store.sync2Command(<String, Object?>{
-        'op': 'media_landed',
+      await store.sync2Command(SrsKernelOp.mediaLanded, <String, Object?>{
         'root': mediaRoot.path,
         'items': <Map<String, String>>[
           for (final (String name, String sha) in landed)
@@ -680,11 +680,10 @@ Future<void> _reconcile({
       // 内容：只删过期名字绑定、且不被任何存活名字绑定的那几份（内核按绑定算，`media_doomed`）。
       final List<String> doomed = <String>[
         for (final Object? s
-            in (await store.sync2Command(<String, Object?>{
-                  'op': 'media_doomed',
-                  'expired': expired,
-                  'live': live,
-                })).map['sha']!
+            in (await store.sync2Command(
+                  SrsKernelOp.mediaDoomed,
+                  <String, Object?>{'expired': expired, 'live': live},
+                )).map['sha']!
                 as List<Object?>)
           if (content.present.contains(s) || content.suspect.contains(s))
             s! as String,

@@ -9,7 +9,7 @@
 /// 目录向绑定要，`identity` 回包的 `dir`）。写命令落下的实体以回包的 `entityWrites` 为准（`SrsDbStore` 建实体的入口）。
 ///
 /// 一批一次 FFI（[SrsKernelIds.ask]），同步调用（纯函数，不碰库），原生库是硬依赖：加载失败抛
-/// [SrsKernelIdsUnavailableError]，没有 Dart 回退。由父 ID 派生、不带盐的规则（字段、模板、卡、导入日志……）
+/// [FushiFsrsUnavailableError]，没有 Dart 回退。由父 ID 派生、不带盐的规则（字段、模板、卡、导入日志……）
 /// 仍在 [SrsIds]。
 library;
 
@@ -17,14 +17,6 @@ import 'dart:convert';
 
 import 'ffi/ffi_fsrs_engine.dart';
 import 'ffi/fushi_fsrs_library.dart';
-
-/// 原生库加载失败：向内核要 ID 没有 Dart 回退。
-final class SrsKernelIdsUnavailableError extends StateError {
-  SrsKernelIdsUnavailableError()
-    : super(
-        'fushi_fsrs native library unavailable: SRS ids come from the kernel',
-      );
-}
 
 /// 「不合并笔记类型」导入时，来源笔记类型里一个字段 / 模板的身份：[configId] 有就用它，没有用 [name]。
 typedef SrsDupPart = ({int? configId, String name});
@@ -44,9 +36,7 @@ final class SrsKernelIds {
     if (library != null) return FfiFsrsEngine(library);
     final FfiFsrsEngine? cached = _shared;
     if (cached != null) return cached;
-    final FushiFsrs lib =
-        FushiFsrs.instance ?? (throw SrsKernelIdsUnavailableError());
-    return _shared = FfiFsrsEngine(lib);
+    return _shared = FfiFsrsEngine(FushiFsrs.instance);
   }
 
   /// Dart 字符串里落单的代理项编码成 UTF-8 时记作 U+FFFD（改造前的派生就是对 `utf8.encode` 的结果哈希）；

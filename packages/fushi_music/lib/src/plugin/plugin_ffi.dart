@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_music_library.dart';
@@ -197,15 +198,11 @@ Pointer<Uint8> _copyIn(Uint8List bytes, Allocator alloc) {
 /// 插件运行时的同步 FFI 入口（`native/fushi_music/src/plugin`）。返回 JSON 对象；校验 / 加载
 /// 失败时对象里带 `error`（不是异常）。会执行 JS 或读写插件目录的调用用 [MusicPluginNativeAsync]。
 abstract final class MusicPluginNative {
-  /// 本平台的原生库是否带插件运行时（iOS 伞形库不带：缺符号即不支持）。
-  static bool get isSupported {
-    try {
-      _PluginBindings.instance;
-      return true;
-    } on FushiMusicUnavailableError {
-      return false;
-    }
-  }
+  /// 本平台的原生库是否带插件运行时：iOS 伞形库按 App Store 合规不编 `plugin` 特性
+  /// （native/fushi_ios_umbrella/Cargo.toml），库里没有 `ffm_plugin_*`。只问「这份已加载的库导没导出
+  /// 插件符号」；库本身加载不了不是「不支持」，[FushiMusicUnavailableError] 原样抛。
+  static bool get isSupported =>
+      FushiMusic.instance.library.providesSymbol('ffm_plugin_api_version');
 
   static int get apiVersion => _PluginBindings.instance.apiVersion();
 
@@ -410,7 +407,7 @@ final class MusicPluginStepWorker {
 
   static Future<MusicPluginStepWorker> spawn() async {
     final ReceivePort replies = ReceivePort('music-plugin-step');
-    final Isolate isolate = await Isolate.spawn<SendPort>(
+    final Isolate isolate = await spawnOwnedIsolate<SendPort>(
       _main,
       replies.sendPort,
       debugName: 'music-plugin-step',

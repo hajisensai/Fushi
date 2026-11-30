@@ -9,6 +9,7 @@ import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// Explicit, backed-up video adaptation of the currently selected note type.
 class AnkiVideoTemplateService {
@@ -397,8 +398,9 @@ class AnkiVideoTemplateService {
     final Directory directory = _backupDirectoryResolver == null
         ? Directory(
             p.join(
-              (await AppPaths.supportRootDirectory()).path,
-              'backups',
+              AppStorageArea.ankiBackups.pathUnder(
+                (await AppPaths.supportRootDirectory()).path,
+              ),
               'video-templates',
             ),
           )

@@ -34,6 +34,7 @@ import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart'
     show srsSync4ForgetLocation;
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 
 import 'srs_test_support.dart';
@@ -520,6 +521,7 @@ void main() {
       core: store.core,
       profileUid: 'other-profile',
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     SrsDbStore active = store;
     final _RecordingLinker linker = _RecordingLinker();
@@ -554,6 +556,7 @@ void main() {
       core: store.core,
       profileUid: 'other-profile',
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     SrsDbStore active = store;
     final _RecordingLinker linker = _RecordingLinker(
@@ -649,6 +652,7 @@ void main() {
       core: store.core,
       profileUid: 'remote-uid',
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     final _RecordingLinker linker = _RecordingLinker(
       conflictFor: <String>{kSrsTestProfile},

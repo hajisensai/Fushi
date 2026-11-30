@@ -150,7 +150,7 @@ SrsFieldDef? srsFieldByName(SrsNoteTypeView type, String name) {
 /// 逐条笔记（连同它的笔记类型）算出要写的字段值；[edit] 返回 null = 这条笔记的类型不适用
 /// （记入 skipped），返回空 map = 适用但没有要改的。
 Future<SrsNoteFieldPlan> _plan(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds,
   Map<String, String>? Function(SrsNoteView note, SrsNoteTypeView type) edit,
 ) async {
@@ -212,7 +212,7 @@ Future<SrsNoteFieldPlan> _plan(
 /// 设卡型：打开 [type] 对应的开关（写 [kSrsCardTypeFlagOn]），关掉其余三个。笔记类型一个开关
 /// 字段都没有（不是 Lapis 系模板）的笔记跳过。
 Future<SrsNoteFieldPlan> srsPlanCardType(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds,
   SrsCardType type,
 ) => _plan(store, noteIds, (SrsNoteView note, SrsNoteTypeView nt) {
@@ -231,7 +231,7 @@ Future<SrsNoteFieldPlan> srsPlanCardType(
 
 /// 把字段 [fieldName] 设成 [value]（空串 = 清空）。
 Future<SrsNoteFieldPlan> srsPlanSetField(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds,
   String fieldName,
   String value,
@@ -243,7 +243,7 @@ Future<SrsNoteFieldPlan> srsPlanSetField(
 /// 查找替换（Anki「查找并替换」）：[fieldName] 为 null = 所有字段。[regex] 时 [find] 是正则、
 /// [replace] 里 `$1` / `${name}` 引用分组；否则按字面替换。不合法的正则抛 [FormatException]。
 Future<SrsNoteFieldPlan> srsPlanFindReplace(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds, {
   String? fieldName,
   required String find,
@@ -345,7 +345,7 @@ class SrsNoteFieldApplied {
 /// 比对与写入是内核的一条命令（[SrsDbStore.editNoteFieldsIf]）：现值在内核的写锁里读，比对与写入之间插不进别的
 /// 写入。写下的修改记成撤销凭据（[SrsDbStore.editNoteFieldsIfUndoable]），撤销按凭据还原（[SrsDbStore.revertEdits]）。
 Future<SrsNoteFieldApplied> srsApplyNoteFieldPlan(
-  SrsDbStore store,
+  SrsCollection store,
   SrsNoteFieldPlan plan,
 ) async {
   if (plan.isEmpty) {
@@ -387,7 +387,7 @@ SrsEditUndo srsLegacyNoteFieldUndo(List<SrsNoteFieldChange> changes) =>
 /// 把 [changes] 写回原值。字段当前值已不是 `after`（之后又被改过 / 笔记被删）的不动；
 /// 返回撤不掉的笔记数。比对与写回同样是一条内核命令（见 [srsApplyNoteFieldPlan]）。
 Future<int> srsRevertNoteFieldChanges(
-  SrsDbStore store,
+  SrsCollection store,
   List<SrsNoteFieldChange> changes,
 ) async => (await store.editNoteFieldsIf(<SrsNoteFieldWrite>[
   for (final SrsNoteFieldChange c in changes)

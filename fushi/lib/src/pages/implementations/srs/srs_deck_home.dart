@@ -2339,7 +2339,7 @@ Future<void> _showDeckMenu(
   }
 }
 
-/// 牌组页的横幅（导入任务 / Lapis 迁移提醒 / 引擎不可用 / 空库）：首页根层树的最前面。
+/// 牌组页的横幅（导入任务 / Lapis 迁移提醒 / 空库）：首页根层树的最前面。
 List<Widget> _srsDeckBanners(
   BuildContext context, {
   required SrsDeckListData data,
@@ -2465,18 +2465,6 @@ List<Widget> _srsDeckBanners(
           children: <Widget>[
             const FushiIcon(FushiIcons.cloudSync),
             Expanded(child: Text(t.srs_sync_join_provisional_hint)),
-          ],
-        ),
-      ),
-    if (!data.store.canSchedule)
-      FushiCard(
-        key: const ValueKey<String>('srs-engine-missing'),
-        tone: FushiCardTone.error,
-        child: Row(
-          spacing: tokens.spacing.gap * 1.5,
-          children: <Widget>[
-            const FushiIcon(FushiIcons.warning),
-            Expanded(child: Text(t.srs_engine_unavailable)),
           ],
         ),
       ),

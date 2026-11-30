@@ -21,6 +21,10 @@ String? _resolveLibPath() {
   return null;
 }
 
+/// `FtPeerInfo.flagsBits` 的 remote_choked 位（对端 choke 着我方；契约见
+/// `fushi_torrent.h` 的 ht_torrent_peers）。
+const int _remoteChoked = 1 << 3;
+
 Future<void> _pollUntil(
   bool Function() done, {
   required Duration timeout,
@@ -229,14 +233,30 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
       expect(leech()!.done, 0, reason: 'blocked seeder leaked payload');
+      // 截停的做种方必须 choke 着对端（协议里的「别要了」），不能 unchoke 着
+      // 把请求静默吞掉：被吞的请求在下载方仍算在途，要等 libtorrent 的
+      // request_timeout（60 s）才重发，解除后照样卡一分钟。
+      final List<FtPeerInfo> seen =
+          leecher.torrentPeers(rig.infoHash) ?? <FtPeerInfo>[];
+      expect(seen, isNotEmpty, reason: 'leecher lost the seeder');
+      expect(
+        seen.every((FtPeerInfo p) => p.flagsBits & _remoteChoked != 0),
+        isTrue,
+        reason:
+            'blocked seeder left the leecher unchoked '
+            '(flags ${seen.map((FtPeerInfo p) => p.flagsBits.toRadixString(16))})',
+      );
 
       expect(
         rig.seeder.setTorrentUploadBlocked(rig.infoHash, blocked: false),
         isTrue,
       );
+      // 解除后下载立刻续上：上限远低于 libtorrent 的 piece_timeout（20 s）与
+      // request_timeout（60 s），被吞 / 没被拒绝的请求要靠超时才重发时这里必红，
+      // 而不是贴着 60 s 时灵时不灵。
       await _pollUntil(
         () => leech()?.isFinished ?? false,
-        timeout: const Duration(seconds: 60),
+        timeout: const Duration(seconds: 15),
         what: 'download completion after unblocking the seeder',
         onTick: () =>
             leecher.connectPeer(rig.infoHash, '127.0.0.1', rig.seederPort),

@@ -163,6 +163,9 @@ HT_EXPORT char* ht_make_torrent(const char* content_path,
                                 const char* out_torrent_path);
 
 // 手动连接 peer（本地测试 / LAN 直连；绕过 DHT/tracker）。1 成功 0 失败。
+// [port] 是对方的 TCP 监听口。新 peer 先试 uTP、连不上落回 TCP；重复调用
+// 不会把已落回 TCP 的 peer 拉回 uTP（BUG-5628：对方 UDP 被挪到别的端口时
+// 旧实现会反复拨不存在的 uTP 端点、进 60 s 重连退避）。
 HT_EXPORT int ht_connect_peer(void* session, const char* info_hash,
                               const char* ip, int port);
 
@@ -345,7 +348,10 @@ HT_EXPORT int ht_set_file_priority(void* session, const char* info_hash,
                                    int file_index, int priority);
 
 // 会话协议状态（详情页 Overview 的协议区）：
-// {"ok":true,"listen_port","dht_running"(bool),
+// {"ok":true,"listen_port"(TCP 监听口),
+//  "udp_port"(与 listen_port 同一监听地址的 UDP 口，uTP 与 DHT 走它；
+//   BUG-2023 回退下可能与 listen_port 不同；未知为 0。BUG-5628),
+//  "dht_running"(bool),
 //  "dht_nodes"(DHT 路由表节点数，双栈 / 多网卡下为全部 DHT 实例之和，
 //   取自 session_stats 的 dht.dht_nodes；DHT 关着时 0；-1 = 尚未统计到),
 //  "lsd_enabled","upnp_enabled","natpmp_enabled"(settings 现值),

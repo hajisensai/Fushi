@@ -7,7 +7,8 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show fushiDebugPrint, spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:meta/meta.dart';
 
@@ -26,6 +27,8 @@ import 'transform_asset_loader_stub.dart'
     if (dart.library.ui) 'transform_asset_loader_flutter.dart';
 import 'fushidicts_models.dart';
 
+export '../ffi/fushidicts_ffi_bindings.dart'
+    show fushiDictsLibraryFileName, kFushiDictsLibEnv;
 export 'fushidicts_models.dart';
 export 'background_borrow.dart' show BackgroundBorrowLedger, borrowNativeHandle;
 export 'lookup_scheduler.dart' show LookupJobScheduler;

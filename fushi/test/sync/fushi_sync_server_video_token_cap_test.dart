@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1568（BUG-908(a) 的视频同形问题）：视频流 token 签发侧必须有上限 + 过期清理。
 ///
@@ -50,7 +51,7 @@ void main() {
       tempDir = Directory.systemTemp.createTempSync('hbk_video_cap');
       final File video = File('${tempDir.path}/sample.mp4')
         ..writeAsBytesSync(<int>[0, 1, 2, 3]);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,

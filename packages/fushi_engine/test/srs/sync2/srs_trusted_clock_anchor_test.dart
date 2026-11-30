@@ -260,7 +260,7 @@ void main() {
       core: st.core,
       profileUid: kProfile,
       deviceId: 'A',
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
       trustedClock: c,
       fallbackRolloverHour: () => 4,
       localOffsetMin: () => 480,
@@ -322,7 +322,7 @@ void main() {
       core: st.core,
       profileUid: kProfile,
       deviceId: 'A',
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
       trustedClock: clock,
     );
     await s.createNote(
@@ -364,7 +364,7 @@ void main() {
       core: st.core,
       profileUid: kProfile,
       deviceId: 'A',
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
       trustedClock: clock,
     );
     await s.createNote(

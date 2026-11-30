@@ -1,0 +1,356 @@
+/// 由**本进程**（不是某个 isolate）持有、绑在**目录本身**上的独占锁：「这个目录还有活
+/// 进程在用」的唯一判据。专属临时根的进程会话（`scratch_root.dart`）、Mihon sidecar 的
+/// JVM 临时目录、同步混淆的进程槽位都用它判活。
+///
+/// 不变式：**一个目录在用 ⇔ 有活进程持着绑在这个目录（inode / 文件对象）上的锁。**
+/// 判据里不出现任何「旁边的锁文件名在不在盘上」：
+///
+/// - 以前的做法是目录旁（或目录里）放一个锁文件、锁那个文件。锁文件的名字可以被第三方
+///   单独删掉——Windows 上持有句柄带 `FILE_SHARE_DELETE` 时谁都删得掉，POSIX 的 `unlink`
+///   从来不受锁阻拦，系统清理（Storage Sense、macOS 的 `$TMPDIR` 定期清理、Android 清除
+///   缓存）都会删。名字一没，清扫方只看见目录、看不见锁，就把活进程的目录整个删掉。
+/// - 现在锁就是目录自己：POSIX 上 `flock` 目录的 fd（锁跟着 inode 走，改名不丢，目录的
+///   名字被删就等于目录被删）；Windows 上用不共享删除、带 `DELETE` 访问的目录句柄独占它
+///   ——持着时别的进程删不掉、改不了名，也打不开同样的句柄（这就是试锁）。
+///
+/// 句柄是原生的（POSIX 的 fd、Windows 的 HANDLE），不挂 Dart 终结器：不随 isolate 退出、
+/// 不随 GC 关掉，进程活多久就持多久；进程一死（正常退出、闪退、被杀）内核放锁。锁按
+/// 「打开的文件对象」记，所以同一个进程里另开句柄试锁也会撞上它（`dart:io` 的
+/// `RandomAccessFile.lock` 在 POSIX 上是按进程记的 `fcntl` 锁，同进程再锁总是成功、关掉
+/// 任何一个句柄都会把锁放掉，判不出自己持没持着）。句柄不被子进程继承（`O_CLOEXEC` /
+/// 不可继承的 HANDLE）：Fushi 起的外部程序（ffmpeg、JVM）活得比 Fushi 久，也不会替它把
+/// 目录撑成「还在用」。
+///
+/// 新目录只以「已经持着锁」的状态出现在最终名字下（[claimProcessDirectory]）：先建随机
+/// 临时名 `<名字>.<随机>.claim`、锁住、再改名到位。清扫方看见没人持着的 `.claim` 才删；
+/// 认领方的临时名被删掉时改名失败，换一个名字重来。
+///
+/// 边界：第三方把**整个目录**删掉（POSIX 的 `rm -rf`、Android 清除缓存）删的是目录里的
+/// 在途文件本身，不归锁管；持有方下次取目录时发现它没了，按认领协议重新认领。
+library;
+
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:ffi/ffi.dart';
+import 'package:path/path.dart' as p;
+
+/// 认领中的临时名的后缀：`<名字>.<随机>.claim`。
+const String kProcessDirectoryClaimSuffix = '.claim';
+
+/// 一把持着的目录锁（[tryLockProcessDirectory] / [claimProcessDirectory] 的结果）。
+final class ProcessDirectoryLock {
+  ProcessDirectoryLock._(this._path, this._handle);
+
+  String _path;
+  int? _handle;
+
+  /// 锁住的目录现在的路径（认领后是最终名字）。
+  String get path => _path;
+
+  /// 还持着（没放过）。
+  bool get held => _handle != null;
+
+  /// 放锁并关掉句柄，目录留在盘上。
+  void release() {
+    final int? handle = _handle;
+    _handle = null;
+    if (handle == null) return;
+    if (Platform.isWindows) {
+      _windows.closeHandle(handle);
+    } else {
+      _posix.close(handle);
+    }
+  }
+
+  /// 持着锁删掉整个目录（内容与目录本身），再放锁。目录已经不在算删掉了；删不掉的
+  /// （文件被别的程序占着）照常抛 [FileSystemException]，锁照样放掉。
+  void deleteAndRelease() {
+    final int? handle = _handle;
+    if (handle == null) {
+      throw StateError('lock on $_path is not held');
+    }
+    try {
+      if (Platform.isWindows) {
+        // 自己的句柄不共享删除：按路径删目录本身会撞上它，先清内容、再用句柄标删除，
+        // 关句柄时目录才真正消失。
+        _deleteChildren(_path);
+        if (Directory(_path).existsSync()) {
+          _windows.markDeleted(handle, _path);
+        }
+      } else {
+        try {
+          Directory(_path).deleteSync(recursive: true);
+        } on PathNotFoundException {
+          // 已经不在了。
+        }
+      }
+    } finally {
+      release();
+    }
+  }
+
+  /// 把锁住的目录改名到 [target]（同一个目录、锁照旧）。[target] 已经在了、或目录已经
+  /// 被删掉时返回 false。
+  bool _renameTo(String target) {
+    final int handle = _handle!;
+    if (Platform.isWindows) {
+      if (!_windows.renameByHandle(handle, target)) return false;
+    } else {
+      try {
+        Directory(_path).renameSync(target);
+      } on FileSystemException {
+        return false;
+      }
+    }
+    _path = target;
+    return true;
+  }
+}
+
+void _deleteChildren(String directory) {
+  final List<FileSystemEntity> children;
+  try {
+    children = Directory(directory).listSync(followLinks: false);
+  } on PathNotFoundException {
+    return;
+  }
+  for (final FileSystemEntity child in children) {
+    try {
+      child.deleteSync(recursive: true);
+    } on PathNotFoundException {
+      // 别人先删了。
+    }
+  }
+}
+
+/// 试着锁 [path] 这个**已经存在**的目录：拿到返回锁（调用方持着，句柄活到放锁或进程
+/// 退出）；目录不在、不是目录、或有人持着（本进程别的句柄也算）返回 null。不等待。
+///
+/// 区分「不在」与「有人持着」：返回 null 后目录还在，就是有人持着。
+ProcessDirectoryLock? tryLockProcessDirectory(String path) {
+  if (FileSystemEntity.typeSync(path, followLinks: false) !=
+      FileSystemEntityType.directory) {
+    return null;
+  }
+  final int? handle = Platform.isWindows
+      ? _windows.tryLock(path)
+      : _posix.tryLock(path);
+  return handle == null ? null : ProcessDirectoryLock._(path, handle);
+}
+
+/// 在 [parent] 下认领一个叫 [name] 的新目录：它只以「本进程已经持着锁」的状态出现在
+/// 最终名字下（见库注释的认领协议）。[name] 已经被占（盘上已有同名的东西）返回 null。
+///
+/// 同名只可能被同一个持有者自己并发认领（会话名只属于一个进程，别的名字带随机后缀）：
+/// POSIX 的 `rename` 会替换一个空的同名目录，两个 isolate 同时认领同一个会话时后到的
+/// 那个可能替换掉先到的空目录——最终名字下仍是本进程持着锁的目录，锁的语义不受影响。
+ProcessDirectoryLock? claimProcessDirectory(String parent, String name) {
+  final String target = p.join(parent, name);
+  while (true) {
+    if (FileSystemEntity.typeSync(target, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      return null;
+    }
+    Directory(parent).createSync(recursive: true);
+    final String claimPath = p.join(
+      parent,
+      '$name.${_randomToken()}$kProcessDirectoryClaimSuffix',
+    );
+    Directory(claimPath).createSync();
+    final ProcessDirectoryLock? lock = tryLockProcessDirectory(claimPath);
+    if (lock == null) {
+      // 清扫方此刻持着这个刚建的临时名（判它没人持、要删），或者已经删了：换个名字。
+      continue;
+    }
+    if (lock._renameTo(target)) return lock;
+    // 最终名字被占了，或临时名在拿锁前已被清扫方删掉（锁拿在一个没有名字的目录上）。
+    try {
+      lock.deleteAndRelease();
+    } on FileSystemException {
+      // 删不掉的临时名没人持着，清扫方会收。
+    }
+  }
+}
+
+final Random _random = Random.secure();
+
+String _randomToken() =>
+    _random.nextInt(1 << 32).toRadixString(36).padLeft(7, '0');
+
+// ── POSIX：open(O_RDONLY | O_CLOEXEC) 目录 + flock(LOCK_EX | LOCK_NB) ──────────
+
+typedef _OpenNative = Int32 Function(Pointer<Utf8>, Int32, VarArgs<(Int32,)>);
+typedef _Open = int Function(Pointer<Utf8>, int, int);
+typedef _FlockNative = Int32 Function(Int32, Int32);
+typedef _Flock = int Function(int, int);
+typedef _CloseNative = Int32 Function(Int32);
+typedef _Close = int Function(int);
+
+final _Posix _posix = _Posix();
+
+final class _Posix {
+  _Posix() {
+    final DynamicLibrary libc = Platform.isAndroid
+        ? DynamicLibrary.open('libc.so')
+        : DynamicLibrary.process();
+    _open = libc.lookupFunction<_OpenNative, _Open>('open');
+    _flock = libc.lookupFunction<_FlockNative, _Flock>('flock');
+    close = libc.lookupFunction<_CloseNative, _Close>('close');
+  }
+
+  late final _Open _open;
+  late final _Flock _flock;
+  late final _Close close;
+
+  static const int _oRdonly = 0;
+  static const int _lockEx = 2;
+  static const int _lockNb = 4;
+
+  /// `O_CLOEXEC` 的取值按平台不同（Darwin 与 Linux 的头文件；Linux 各架构相同）。
+  static int get _oCloexec =>
+      Platform.isMacOS || Platform.isIOS ? 0x1000000 : 0x80000;
+
+  int? tryLock(String path) {
+    final Pointer<Utf8> native = path.toNativeUtf8();
+    final int fd;
+    try {
+      fd = _open(native, _oRdonly | _oCloexec, 0);
+    } finally {
+      malloc.free(native);
+    }
+    if (fd < 0) return null;
+    if (_flock(fd, _lockEx | _lockNb) != 0) {
+      close(fd);
+      return null;
+    }
+    return fd;
+  }
+}
+
+// ── Windows：CreateFileW（目录、DELETE 访问、不共享删除、不可继承） ─────────────
+
+typedef _CreateFileNative =
+    IntPtr Function(
+      Pointer<Utf16> name,
+      Uint32 access,
+      Uint32 share,
+      Pointer<Void> security,
+      Uint32 disposition,
+      Uint32 flags,
+      IntPtr template,
+    );
+typedef _CreateFile =
+    int Function(
+      Pointer<Utf16> name,
+      int access,
+      int share,
+      Pointer<Void> security,
+      int disposition,
+      int flags,
+      int template,
+    );
+typedef _SetFileInformationByHandleNative =
+    Int32 Function(
+      IntPtr file,
+      Int32 infoClass,
+      Pointer<Uint8> info,
+      Uint32 size,
+    );
+typedef _SetFileInformationByHandle =
+    int Function(int file, int infoClass, Pointer<Uint8> info, int size);
+typedef _CloseHandleNative = Int32 Function(IntPtr);
+typedef _CloseHandle = int Function(int);
+
+final _Windows _windows = _Windows();
+
+final class _Windows {
+  _Windows() {
+    final DynamicLibrary kernel32 = DynamicLibrary.open('kernel32.dll');
+    _createFile = kernel32.lookupFunction<_CreateFileNative, _CreateFile>(
+      'CreateFileW',
+    );
+    _setInfo = kernel32
+        .lookupFunction<
+          _SetFileInformationByHandleNative,
+          _SetFileInformationByHandle
+        >('SetFileInformationByHandle');
+    closeHandle = kernel32.lookupFunction<_CloseHandleNative, _CloseHandle>(
+      'CloseHandle',
+    );
+  }
+
+  late final _CreateFile _createFile;
+  late final _SetFileInformationByHandle _setInfo;
+  late final _CloseHandle closeHandle;
+
+  /// `DELETE`：改名 / 删除要用自己的句柄做（不共享删除时按路径做会撞上自己）。
+  static const int _delete = 0x00010000;
+
+  /// 只共享读 / 写，**不共享删除**：持着时别的进程删不掉、改不了名，要 `DELETE` 访问的
+  /// 句柄也打不开（试锁撞上的就是这个）。
+  static const int _shareReadWrite = 0x1 | 0x2;
+  static const int _openExisting = 3;
+
+  /// 打开目录必须带它。
+  static const int _backupSemantics = 0x02000000;
+  static const int _invalidHandle = -1;
+  static const int _fileRenameInfo = 3;
+  static const int _fileDispositionInfo = 4;
+
+  int? tryLock(String path) {
+    final Pointer<Utf16> native = path.toNativeUtf16();
+    final int handle;
+    try {
+      // lpSecurityAttributes 传空：句柄不可继承。
+      handle = _createFile(
+        native,
+        _delete,
+        _shareReadWrite,
+        nullptr,
+        _openExisting,
+        _backupSemantics,
+        0,
+      );
+    } finally {
+      malloc.free(native);
+    }
+    if (handle == _invalidHandle || handle == 0) return null;
+    return handle;
+  }
+
+  /// `FILE_RENAME_INFO`：`{ BOOLEAN ReplaceIfExists（与 DWORD Flags 共用，按指针对齐）;
+  /// HANDLE RootDirectory; DWORD FileNameLength; WCHAR FileName[]; }`。不替换已有的。
+  bool renameByHandle(int handle, String target) {
+    final int ptr = sizeOf<IntPtr>();
+    final int nameOffset = 2 * ptr + 4;
+    final int nameBytes = target.length * 2;
+    final int size = nameOffset + nameBytes + 2;
+    final Pointer<Uint8> info = calloc<Uint8>(size);
+    try {
+      info.cast<Uint32>().value = 0; // ReplaceIfExists = FALSE
+      (info + ptr).cast<IntPtr>().value = 0; // RootDirectory = NULL
+      (info + 2 * ptr).cast<Uint32>().value = nameBytes;
+      final Pointer<Uint16> name = (info + nameOffset).cast<Uint16>();
+      for (int i = 0; i < target.length; i++) {
+        name[i] = target.codeUnitAt(i);
+      }
+      return _setInfo(handle, _fileRenameInfo, info, size) != 0;
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  /// `FILE_DISPOSITION_INFO { BOOLEAN DeleteFile; }`：关句柄时删掉（目录须已清空）。
+  void markDeleted(int handle, String path) {
+    final Pointer<Uint8> info = calloc<Uint8>(1)..value = 1;
+    try {
+      if (_setInfo(handle, _fileDispositionInfo, info, 1) == 0) {
+        throw FileSystemException('cannot delete locked directory', path);
+      }
+    } finally {
+      calloc.free(info);
+    }
+  }
+}
