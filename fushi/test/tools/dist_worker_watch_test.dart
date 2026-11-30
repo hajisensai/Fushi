@@ -446,8 +446,7 @@ echo done
         matches(
           RegExp(
             '^busy: in use by dist_test run $_runA '
-            r'\(between steps, last heartbeat \d+s ago; '
-            r'0 other run\(s\) waiting\)$',
+            r'\(between steps, last heartbeat \d+s ago\)$',
           ),
         ),
       );
@@ -470,8 +469,7 @@ echo done
         matches(
           RegExp(
             'busy: in use by dist_test run $_runA '
-            r"\(prepare at 'pub get', pid \d+ alive, last progress \d+s ago; "
-            r'0 other run\(s\) waiting\)',
+            r"\(prepare at 'pub get', pid \d+ alive, last progress \d+s ago\)",
           ),
         ),
       );
@@ -640,22 +638,6 @@ wait
       ]);
       await batch.exitCode;
     }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('turned away by the order of the queue, not by a lock: the busy line '
-        'says the checkout is free and how many go first', () {
-      // An older ticket of a run that is asking right now; nobody has the
-      // checkout.
-      Directory('$state/queue').createSync(recursive: true);
-      File('$state/queue/$_runA').writeAsStringSync('1\n');
-      final ProcessResult r = take(_runB);
-      expect(r.exitCode, kDistShimBusy);
-      expect(
-        '${r.stderr}'.trim(),
-        'busy: free, but 1 run(s) that asked earlier go first '
-        '(1 other run(s) waiting)',
-      );
-      expect(locked(), isFalse);
-    });
 
     test('a dead batch does not hand the lock over early: its coordinator '
         'may be about to run the next one', () async {

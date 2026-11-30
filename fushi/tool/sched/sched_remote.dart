@@ -116,6 +116,8 @@ abstract class SchedRemote {
   String get name;
   DistPlatform get platform;
   Set<String> get capabilities;
+
+  /// Every `slot` argument below is 0-based (0 .. slots - 1).
   int get slots;
 
   /// Owner cap on test processes per batch (workers.local.json concurrency).
