@@ -221,8 +221,8 @@ fn logged_profiles(conn: &Connection) -> Result<std::collections::BTreeSet<Strin
 }
 
 /// 旧库里**全部**有数据的 profile（uid 文本，升序）：协议 3 一侧的（[profiles]）并上只在投影表里的（没启用过协议 3、
-/// 删除时没清干净 / 备份并入留下的孤儿 uid）。迁移要给其中每一个缓存配置（`gen4_migrate_profiles`，
-/// G7-2b）；前提补完（`prepare.rs`）把只在投影表里的那些先用冻结的协议 3 代码包进操作日志，迁移后它们的卡片与日志
+/// 删除时没清干净 / 备份并入留下的孤儿 uid）。全局命令 `gen4_migrate_profiles` 回给 Dart（G7-2b，旧备份恢复按它挑
+/// profile；迁移的缓存配置全库一份、不按它列）；前提补完（`prepare.rs`）把只在投影表里的那些先用冻结的协议 3 代码包进操作日志，迁移后它们的卡片与日志
 /// 一条不丢。缺表的跳过：schema 较老、还没升级的库也列得出来。
 pub fn all_profiles(conn: &Connection) -> Result<Vec<String>, String> {
     let mut all = logged_profiles(conn)?;
