@@ -36,10 +36,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4900 条。点号进各自文件。
+> 共 4901 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5652](bugs/BUG-5652-retype-apply-slow.md) | ✅ | ✅ | 「更改笔记类型」执行一万多条笔记要两分多钟：内核换类型段每条笔记把整条笔记的修改行按类拼好几遍、逐键整份重解析 |
 | [BUG-5650](bugs/BUG-5650-change-note-type-oom.md) | ✅ | ✅ | 浏览器全选一万多条笔记「更改笔记类型」：每改一次映射内存再涨一截，涨到 8.7 GB 后闪退 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |

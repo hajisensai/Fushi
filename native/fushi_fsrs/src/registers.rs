@@ -1409,7 +1409,16 @@ fn entity_json(ent: &Entity<'_, '_>, view: Option<Value>) -> Value {
 /// (落库 JSON 或瘦存 `jslim`, 服务器时刻, 瘦存时同一行的列)。
 pub(crate) type StoredEdit<'a> = (&'a str, Option<i64>, Option<&'a EditCols>);
 
+#[cfg(test)]
+thread_local! {
+    /// 测试钩子：本线程上 [parse_stored] 解析过的修改行条数（成本守卫：一批里同一个实体逐键判「没变」时只解析一遍，
+    /// `store/gen4/cmd/writes_retype_cost_tests.rs`）。
+    pub(crate) static PARSED_LINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn parse_stored<'a>(edits: &[StoredEdit<'a>]) -> Result<Vec<Edit<'a>>, String> {
+    #[cfg(test)]
+    PARSED_LINES.with(|c| c.set(c.get() + edits.len() as u64));
     let ns = uuid_bytes(SRS_NAMESPACE);
     edits
         .iter()
@@ -1568,15 +1577,34 @@ pub(crate) fn write_is_noop(
     key: &str,
     value: &Value,
 ) -> Result<bool, String> {
-    let parsed = parse_stored(edits)?;
-    let ent = Entity::build(&parsed);
-    Ok(match ent.reg(key) {
-        Some(r) if !r.conflicted => r
-            .live
-            .first()
-            .is_some_and(|&i| same_value(&parsed[i].value, value)),
-        _ => false,
-    })
+    Ok(EntityJudge::of(edits)?.write_is_noop(key, value))
+}
+
+/// 一个实体的修改行解析一次、合并一次，之后逐键回答 [write_is_noop]：一批里同一个实体写好几个键（换笔记类型一条笔记
+/// 二十几个字段、批量改字段、合并笔记）时，不再每问一个键就把整个实体的修改行（字段正文可能几十 KB）重新解析、
+/// 重新合并一遍——那是每个实体 O(写的键数 × 修改行数) 的解析量。
+pub(crate) struct EntityJudge<'a> {
+    edits: Vec<Edit<'a>>,
+    regs: Vec<Register>,
+}
+
+impl<'a> EntityJudge<'a> {
+    pub(crate) fn of(edits: &[StoredEdit<'a>]) -> Result<Self, String> {
+        let edits = parse_stored(edits)?;
+        let regs = Entity::build(&edits).regs;
+        Ok(EntityJudge { edits, regs })
+    }
+
+    /// 往字段键 [key] 写 [value] 是不是什么都不改（[write_is_noop] 的判据）。
+    pub(crate) fn write_is_noop(&self, key: &str, value: &Value) -> bool {
+        match self.regs.iter().find(|r| r.key == key) {
+            Some(r) if !r.conflicted => r
+                .live
+                .first()
+                .is_some_and(|&i| same_value(&self.edits[i].value, value)),
+            _ => false,
+        }
+    }
 }
 
 /// 撤销校验里「我们写的那条」：dot（写入者, 序号）与它落库的值。
