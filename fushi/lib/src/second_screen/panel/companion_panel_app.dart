@@ -34,7 +34,7 @@ Future<void> runCompanionPanel(MethodChannel channel) async {
   final SecondScreenPipe pipe = SecondScreenPipe(
     post: (String raw) => channel.invokeMethod<bool>('send', raw),
     spillDirectory: Directory(
-      '${secondScreenSpillRoot('second_screen_companion').path}'
+      '${secondScreenCompanionSpillRoot().path}'
       '${Platform.pathSeparator}panel',
     ),
   );

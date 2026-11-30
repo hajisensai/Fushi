@@ -573,10 +573,6 @@ void main() {
     expect(
       under(StorageRootId.temp),
       <String, (StorageCategoryId, StorageEntryDeletability)>{
-        'fushi_scratch': (
-          StorageCategoryId.cache,
-          StorageEntryDeletability.cacheBulk,
-        ),
         'fushi_mining_tts': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
@@ -658,6 +654,7 @@ void main() {
       for (final StorageRootId root in <StorageRootId>[
         StorageRootId.appCache,
         StorageRootId.temp,
+        StorageRootId.scratch,
       ])
         for (final StorageArea a in kAppStorageAreas.under(root))
           a.relativePath,

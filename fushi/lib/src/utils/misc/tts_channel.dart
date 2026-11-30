@@ -4,7 +4,7 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_music/fushi_music.dart'
     show MusicTagField, MusicTagFieldsIo, MusicTagWriteException;
@@ -316,7 +316,7 @@ class TtsChannel {
       // getTemporaryDirectory 走平台插件，必须留在调用方 isolate；同步 SQLite
       // blob 读取 + 写盘挪进 Isolate.run（同 [queryLocalAudio]，闭包只捕获纯
       // 字符串，Directory 在 worker isolate 内重建）。
-      final Directory dir = await getTemporaryDirectory();
+      final Directory dir = await AppPaths.sessionTempDirectory();
       final String cacheDirPath = dir.path;
       // 同 [queryLocalAudio]：blob 读取也必须排在自家绑定期建索引之后，否则
       // 撞上 CREATE INDEX 的独占锁 → busy 超时 → extractBlob catch 吞成 null

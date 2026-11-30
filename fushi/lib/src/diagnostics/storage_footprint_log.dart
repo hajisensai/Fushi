@@ -13,6 +13,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// 日志 source 标签（不是 i18n key）。
@@ -88,75 +89,23 @@ String formatFootprintBytes(int bytes) {
 }
 
 /// 同步走一遍 [root]（不跟随符号链接）。在后台 isolate 调（[logStorageFootprint]）。
+/// 走树用的是存储占用的同一份遍历实现（fushi_engine `storage_tree_walk.dart`）。
 StorageFootprint measureStorageFootprint(Directory root) {
-  final String sep = Platform.pathSeparator;
-  final int base = root.path.endsWith(sep)
-      ? root.path.length
-      : root.path.length + 1;
-  final Map<String, int> dirSizes = <String, int>{};
-  final List<(String, int)> big = <(String, int)>[];
-  int files = 0;
-  int unreadable = 0;
-
-  // 返回 [dir] 的总字节；[depth] 是它在根下的层数（根 = 0）。
-  int walk(Directory dir, int depth) {
-    int sum = 0;
-    final List<FileSystemEntity> entries;
-    try {
-      entries = dir.listSync(followLinks: false);
-    } on FileSystemException {
-      unreadable++;
-      return 0;
-    }
-    for (final FileSystemEntity e in entries) {
-      if (e is Directory) {
-        sum += walk(e, depth + 1);
-      } else if (e is File) {
-        final int len;
-        try {
-          len = e.lengthSync();
-        } on FileSystemException {
-          unreadable++;
-          continue;
-        }
-        files++;
-        sum += len;
-        if (len >= kStorageFootprintBigFileBytes) {
-          big.add((_relative(e.path, base, sep), len));
-        }
-      }
-    }
-    if (depth >= 1 && depth <= kStorageFootprintDirDepth) {
-      dirSizes[_relative(dir.path, base, sep)] = sum;
-    }
-    return sum;
-  }
-
-  final int total = walk(root, 0);
-  // 大小降序；同样大（父目录只含一个子目录）按路径升序，父目录在前——`List.sort` 不稳定。
-  int bySizeDesc((String, int) a, (String, int) b) {
-    final int bySize = b.$2.compareTo(a.$2);
-    return bySize != 0 ? bySize : a.$1.compareTo(b.$1);
-  }
-
-  final List<(String, int)> dirs = <(String, int)>[
-    for (final MapEntry<String, int> e in dirSizes.entries)
-      if (e.value >= kStorageFootprintDirMinBytes) (e.key, e.value),
-  ]..sort(bySizeDesc);
-  big.sort(bySizeDesc);
+  final StorageTreeDetail detail = measureTreeDetailSync(
+    root,
+    dirDepth: kStorageFootprintDirDepth,
+    dirMinBytes: kStorageFootprintDirMinBytes,
+    bigFileBytes: kStorageFootprintBigFileBytes,
+    bigFileLimit: kStorageFootprintBigFileLimit,
+  );
   return StorageFootprint(
-    totalBytes: total,
-    fileCount: files,
-    unreadable: unreadable,
-    dirs: dirs,
-    bigFiles: big.length > kStorageFootprintBigFileLimit
-        ? big.sublist(0, kStorageFootprintBigFileLimit)
-        : big,
+    totalBytes: detail.totalBytes,
+    fileCount: detail.fileCount,
+    unreadable: detail.unreadable,
+    dirs: detail.dirs,
+    bigFiles: detail.bigFiles,
   );
 }
-
-String _relative(String path, int base, String sep) =>
-    (path.length > base ? path.substring(base) : path).replaceAll(sep, '/');
 
 /// App 自己的数据根：Android = `/data/user/<u>/<包名>`（`files/` 的上一层，含 `app_flutter`、
 /// `databases`、`cache`、`app_webview`…）；iOS = 沙盒容器（`Documents/` 的上一层）；桌面 =

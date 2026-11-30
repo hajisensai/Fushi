@@ -1480,7 +1480,7 @@ class BackupService {
     // 整库备份：数据类别一律在（读不了的除外），[categories] 只挑文件树。
     bool keepsData(BackupCategory c) =>
         !unavailableData.contains(c) && (fullDatabase || wants(c));
-    final tmpDir = await Directory.systemTemp.createTemp('fushi_backup_');
+    final tmpDir = await createScratchTemp('fushi_backup_');
     try {
       final cleanDbPath = p.join(tmpDir.path, _dbName);
       try {

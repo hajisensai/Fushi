@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 /// 「入口返回即退出」在这种 isolate 上永远不成立，每跑一次就漏一个 isolate。
 ///
 /// 扫本包 `lib/`，以及同仓的 `fushi/lib/`、`packages/fushi_server/lib/`（存在时）：
-/// 找出参数里带 `bootstrap` / `RootIsolateToken` 的 `Isolate.spawn(入口, ...)`，
+/// 找出参数里带 `bootstrap` / `RootIsolateToken` 的 `Isolate.spawn(入口, ...)` / `spawnOwnedIsolate(入口, ...)`，
 /// 要求同文件里该入口函数体内出现 `Isolate.exit(`。
 
 /// 从 [open]（指向 `(` 或 `{`）起按括号配对，返回到配对闭括号为止的文本。
@@ -40,7 +40,7 @@ List<Directory> _roots() {
 void main() {
   test('带 bootstrap 的 Isolate.spawn 入口都显式 Isolate.exit', () {
     final RegExp spawn = RegExp(
-      r'Isolate\.spawn(?:<[^>(]*>)?\(\s*([A-Za-z_]\w*)\s*,',
+      r'(?:Isolate\.spawn|spawnOwnedIsolate)(?:<[^>(]*>)?\(\s*([A-Za-z_]\w*)\s*,',
     );
     final List<String> checked = <String>[];
     final List<String> violations = <String>[];
@@ -48,7 +48,10 @@ void main() {
       for (final FileSystemEntity entity in root.listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
         final String source = entity.readAsStringSync();
-        if (!source.contains('Isolate.spawn')) continue;
+        if (!source.contains('Isolate.spawn') &&
+            !source.contains('spawnOwnedIsolate')) {
+          continue;
+        }
         for (final RegExpMatch match in spawn.allMatches(source)) {
           final int open = source.indexOf('(', match.start);
           final String call = _balanced(source, open);

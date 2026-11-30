@@ -46,7 +46,10 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/video/bluray/bluray_angle.dart'
     show parseBlurayAnglePath;
 import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
@@ -549,9 +552,8 @@ class RemoteVideoSubtitleService {
   final Future<Directory> Function() _workRoot;
   final Future<Directory> Function() _subtitlesDir;
 
-  static Future<Directory> _defaultWorkRoot() async => Directory(
-    p.join(Directory.systemTemp.path, 'fushi_remote_subtitle_jobs'),
-  );
+  static Future<Directory> _defaultWorkRoot() async =>
+      appScratchDirectory(AppStorageArea.remoteSubtitleJobsTemp);
 
   /// 按（目标, 语言）记的最近一次任务：同一集的日语与普通话是两件事，互不接回。
   final Map<String, RemoteVideoSubtitleJob> _latest =

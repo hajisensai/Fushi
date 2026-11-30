@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/scratch_root.dart' show createScratchTemp;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -565,7 +566,7 @@ class GalgameHelperInstaller {
   }) async {
     // 解压到 staging 临时目录（保留 x64 unity_audio_runtime/ 子目录结构），先在
     //    staging 里验完清单再换入——坏包/缺文件在触碰安装目录之前就被拒。
-    final Directory staging = await Directory.systemTemp.createTemp(
+    final Directory staging = await createScratchTemp(
       'fushi_voice_hook_staging_',
     );
     try {
