@@ -16,6 +16,8 @@ abstract final class ScratchRootReach {
     'fushi_core',
     'fushi_dictionary',
     'fushi_engine',
+    'fushi_music',
+    'fushi_rwkv',
     'fushi_server',
     // PACKAGES-END
   };
