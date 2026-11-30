@@ -604,6 +604,25 @@ SettingsDestination buildVideoDestination() {
             },
             defaultValue: VideoAsbplayerConfig.defaults.longPressSpeed,
           ),
+          // 键盘长按快进键（默认 →）临时倍速，倍速取上面的「长按倍速」。全平台可见：
+          // 平板外接键盘、电视遥控器的方向键右也走这条键盘通道。
+          SettingsSwitchItem(
+            id: 'video.playback.hold_seek_forward_speed',
+            title: t.video_setting_hold_seek_forward_speed,
+            subtitle: t.video_setting_hold_seek_forward_speed_hint,
+            icon: Icons.keyboard_outlined,
+            video: VideoPlacement(group: VideoGroup.playback, order: 61),
+            value: (SettingsContext settingsContext) =>
+                currentVideoAsbConfig(settingsContext).holdSeekForwardSpeed,
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await commitVideoAsbConfig(
+                settingsContext,
+                (VideoAsbplayerConfig c) =>
+                    c.copyWith(holdSeekForwardSpeed: value),
+              );
+            },
+            defaultValue: VideoAsbplayerConfig.defaults.holdSeekForwardSpeed,
+          ),
           SettingsStepperItem(
             id: 'video.playback.seek_seconds',
             title: t.video_setting_seek_seconds,

@@ -4184,6 +4184,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 轮询的 [GamepadButtonReleaseIntent]。
   GamepadButton? _holdSpeedGamepadButton;
 
+  /// 快进键「短按快进、长按临时倍速」（[VideoAsbplayerConfig.holdSeekForwardSpeed]）
+  /// 正按住的那个键（非空 = 按下沿已接管、还没松开）。重复 / 松开只认此键。
+  LogicalKeyboardKey? _seekHoldKey;
+
+  /// 按住达到 [kVideoSeekForwardHoldThreshold] 的计时器；到点仍按着就进入临时倍速。
+  Timer? _seekHoldTimer;
+
+  /// 这次快进键按住是否真的接管了临时倍速。只有它接管的才由它松开恢复——键盘 E /
+  /// 手柄 / 手势已占着临时倍速时，[_engageHoldSpeed] 不接管，松开也不越权恢复。
+  bool _seekHoldEngaged = false;
+
   /// TODO-1154：长按倍速指示徽章的跟随锚点（局部坐标，即 GestureDetector/Stack 同一坐标系
   /// 的 `details.localPosition`）+ 当前速度。非空时在指针上方渲染「Nx」徽章跟手移动
   /// （B 站/YouTube 长按倍速气泡观感），松手清空。**不**复用钉死左上角的 [_showOsd]。
@@ -8614,6 +8625,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _stagedMineCount.dispose();
     _portraitTab.dispose();
     _longPressSpeedBadge.dispose();
+    _seekHoldTimer?.cancel();
     _subtitleStyleNotifier.dispose();
     _autoAdvanceCountdownTimer?.cancel();
     _autoAdvanceCountdownNotifier.dispose();
@@ -10790,9 +10802,72 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 解析到了但本页没接线（universal scope 里 globalBack 之外的动作）：不消费，
         // 交回既有路径——与 [_handleVideoGamepadButton] 的 `callback == null` 同款。
         if (callback == null) return false;
+        if (action == ShortcutAction.videoSeekForward &&
+            event is KeyDownEvent &&
+            _asbConfig.holdSeekForwardSpeed) {
+          _beginSeekForwardTapHold(event.logicalKey);
+          return true;
+        }
         callback();
         return true;
     }
+  }
+
+  /// 快进键按下沿（已过主通道全部门控、解析为 videoSeekForward）：先不快进，等
+  /// 松开或阈值到点再决定是短按还是长按（对齐 B 站：短按快进、按住临时倍速、松开
+  /// 恢复，按住全程不跳进度）。
+  void _beginSeekForwardTapHold(LogicalKeyboardKey key) {
+    _seekHoldTimer?.cancel();
+    _seekHoldKey = key;
+    _seekHoldEngaged = false;
+    _seekHoldTimer = Timer(kVideoSeekForwardHoldThreshold, () {
+      _seekHoldTimer = null;
+      if (!mounted || _seekHoldKey != key) return;
+      // 松开沿丢了（窗口失焦等）就不进加速，免得倍速卡住没人恢复。
+      if (!HardwareKeyboard.instance.isLogicalKeyPressed(key)) {
+        _seekHoldKey = null;
+        return;
+      }
+      if (_holdSpeedActive || _longPressPreviousSpeed != null) return;
+      _runWhenImmersiveAllowsShortcuts(_engageHoldSpeed);
+      _seekHoldEngaged = _holdSpeedActive;
+    });
+  }
+
+  /// 快进键按下之后的重复 / 松开沿（判据见纯函数
+  /// [resolveSeekForwardTapHoldFollowUp]）。必须排在主通道之前：主通道会把重复沿
+  /// 解析成连发快进，松开沿则只有这里认。
+  bool _handleSeekForwardTapHoldKey(KeyEvent event) {
+    switch (resolveSeekForwardTapHoldFollowUp(
+      event: event,
+      pendingKey: _seekHoldKey,
+      holdEngaged: _seekHoldEngaged,
+    )) {
+      case SeekForwardTapHoldTransition.none:
+        return false;
+      case SeekForwardTapHoldTransition.swallow:
+        return true;
+      case SeekForwardTapHoldTransition.tapSeek:
+        _endSeekForwardTapHold();
+        final VideoPlayerController? controller = _controller;
+        if (controller != null) {
+          videoActionCallbacks(
+            _buildVideoShortcutActions(controller),
+          )[ShortcutAction.videoSeekForward]?.call();
+        }
+        return true;
+      case SeekForwardTapHoldTransition.releaseHold:
+        _endSeekForwardTapHold();
+        _releaseHoldSpeed();
+        return true;
+    }
+  }
+
+  void _endSeekForwardTapHold() {
+    _seekHoldTimer?.cancel();
+    _seekHoldTimer = null;
+    _seekHoldKey = null;
+    _seekHoldEngaged = false;
   }
 
   /// TODO-1342：把整页子树包进手柄输入层。外层 [Actions] 接桌面轮询派发的
@@ -10842,6 +10917,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           // 主通道之前：主通道只看按下 / 重复沿，松开沿只有这里认。
           if (!_discLearningBlocked &&
               _handleHoldSpeedKey(event) == KeyEventResult.handled) {
+            return KeyEventResult.handled;
+          }
+          // 快进键短按 / 长按：按下沿由主通道接管后，重复与松开沿在这里判。
+          if (_handleSeekForwardTapHoldKey(event)) {
             return KeyEventResult.handled;
           }
           // 视频快捷键主通道（方案 D）：press-time 问注册表，整页唯一挂载点。

@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "Uit",
   "video_setting_hdr_tone_mapping": "HDR-tonemapping",
   "video_setting_hdr_tone_mapping_hint": "Curve die wordt gebruikt als een HDR-bron op een SDR-scherm moet worden geperst. ‘Automatisch’ laat mpv per bron kiezen.",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "Immersieve modus",
   "video_setting_immersive_mode_hint": "Bepaalt wat beschikbaar blijft na het indrukken van de vergrendelknop aan de zijkant",
   "video_setting_immersive_tap_reveal": "Tik op beeld om ondertitels te tonen",

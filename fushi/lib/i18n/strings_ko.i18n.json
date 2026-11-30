@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "끄기",
   "video_setting_hdr_tone_mapping": "HDR 톤 매핑",
   "video_setting_hdr_tone_mapping_hint": "HDR 소스를 SDR 디스플레이에 맞출 때 쓰는 곡선입니다. ‘자동’은 mpv가 소스마다 고르게 합니다.",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "몰입 모드",
   "video_setting_immersive_mode_hint": "측면 잠금 버튼을 누른 뒤에도 어떤 조작이 가능한지 제어합니다",
   "video_setting_immersive_tap_reveal": "화면을 탭하여 자막 표시",

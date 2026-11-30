@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "Tắt",
   "video_setting_hdr_tone_mapping": "Ánh xạ tông màu HDR",
   "video_setting_hdr_tone_mapping_hint": "Đường cong dùng khi phải nén nguồn HDR xuống màn hình SDR. “Tự động” để mpv chọn theo từng nguồn.",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "Chế độ đắm chìm",
   "video_setting_immersive_mode_hint": "Quyết định những gì vẫn khả dụng sau khi nhấn nút khóa bên cạnh",
   "video_setting_immersive_tap_reveal": "Chạm vào hình để hiện phụ đề",

@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "关闭",
   "video_setting_hdr_tone_mapping": "HDR 色调映射",
   "video_setting_hdr_tone_mapping_hint": "把 HDR 片源压到 SDR 屏幕上时用的曲线。自动 = 交给 mpv 按片源挑。",
+  "video_setting_hold_seek_forward_speed": "长按 → 临时倍速",
+  "video_setting_hold_seek_forward_speed_hint": "短按快进键（默认 →）快进，按住则按「长按倍速」播放，松开恢复。",
   "video_setting_immersive_mode": "沉浸模式",
   "video_setting_immersive_mode_hint": "控制按下侧边锁后仍允许哪些操作",
   "video_setting_immersive_tap_reveal": "沉浸时点画面显示字幕",

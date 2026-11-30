@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "關閉",
   "video_setting_hdr_tone_mapping": "HDR 色調映射",
   "video_setting_hdr_tone_mapping_hint": "把 HDR 片源壓進 SDR 螢幕時用的曲線。自動 = 交給 mpv 按片源決定。",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "沉浸模式",
   "video_setting_immersive_mode_hint": "控制按下側邊鎖後仍可使用哪些操作",
   "video_setting_immersive_tap_reveal": "沉浸時點畫面顯示字幕",

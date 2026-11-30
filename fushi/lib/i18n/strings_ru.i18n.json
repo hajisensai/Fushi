@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "Выключено",
   "video_setting_hdr_tone_mapping": "Тональное отображение HDR",
   "video_setting_hdr_tone_mapping_hint": "Кривая, по которой HDR-источник укладывается в SDR-экран. «Авто» оставляет выбор за mpv для каждого источника.",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "Иммерсивный режим",
   "video_setting_immersive_mode_hint": "Определяет, что остаётся доступным после нажатия боковой кнопки блокировки",
   "video_setting_immersive_tap_reveal": "Касание изображения показывает субтитры",

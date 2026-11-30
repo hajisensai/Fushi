@@ -593,6 +593,49 @@ HoldSpeedKeyTransition resolveHoldSpeedTransition<T extends Object>({
   }
 }
 
+/// 快进键「短按快进、长按临时倍速」（用户请求，对齐 B 站网页播放器）：按住超过这个
+/// 时长仍未松开，就进入临时倍速；在它之前松开算短按，松开时快进一次。
+const Duration kVideoSeekForwardHoldThreshold = Duration(milliseconds: 350);
+
+/// 快进键按下之后，后续按键事件在「短按 / 长按」状态机里的结论
+/// （[resolveSeekForwardTapHoldFollowUp]）。
+enum SeekForwardTapHoldTransition {
+  /// 与这次按住无关：不消费，交回既有解析路径。
+  none,
+
+  /// 按住期间的重复沿（或个别平台报成按下的重复）：消费、什么都不做——不能再让
+  /// OS key-repeat 冒泡成连发快进。
+  swallow,
+
+  /// 阈值前松开：是一次短按，执行一次快进。
+  tapSeek,
+
+  /// 已进入临时倍速后松开：恢复原速，不快进。
+  releaseHold,
+}
+
+/// 快进键按下沿已被接管（[pendingKey] 非空）后，后续事件的判定（纯函数，供视频页
+/// 最外层 Focus.onKeyEvent 调用与单测）。
+///
+/// 只认**触发键本身**、不看修饰键：按住期间松开修饰键时 keyup 仍能命中，绝不把倍速
+/// 卡在加速态（与 [resolveHoldSpeedTransition] 同一条原则）。[holdEngaged] 为 true 表示
+/// 阈值已到、这次按住真的接管了临时倍速。
+SeekForwardTapHoldTransition resolveSeekForwardTapHoldFollowUp({
+  required KeyEvent event,
+  required LogicalKeyboardKey? pendingKey,
+  required bool holdEngaged,
+}) {
+  if (pendingKey == null || event.logicalKey != pendingKey) {
+    return SeekForwardTapHoldTransition.none;
+  }
+  if (event is KeyUpEvent) {
+    return holdEngaged
+        ? SeekForwardTapHoldTransition.releaseHold
+        : SeekForwardTapHoldTransition.tapSeek;
+  }
+  return SeekForwardTapHoldTransition.swallow;
+}
+
 /// keydown 是否命中注册表里 [ShortcutAction.videoHoldSpeed] 的键盘绑定。
 ///
 /// 修饰键取 [HardwareKeyboard] 实时状态（与 SingleActivator 同口径）；physicalKey

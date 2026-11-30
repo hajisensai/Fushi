@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "ปิด",
   "video_setting_hdr_tone_mapping": "การแมปโทน HDR",
   "video_setting_hdr_tone_mapping_hint": "เส้นโค้งที่ใช้เมื่อต้องบีบแหล่ง HDR ลงบนจอ SDR \"อัตโนมัติ\" ให้ mpv เลือกตามแต่ละแหล่ง",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "โหมดดื่มด่ำ",
   "video_setting_immersive_mode_hint": "ควบคุมว่าหลังกดปุ่มล็อกด้านข้างแล้วยังใช้อะไรได้บ้าง",
   "video_setting_immersive_tap_reveal": "แตะภาพเพื่อแสดงคำบรรยาย",

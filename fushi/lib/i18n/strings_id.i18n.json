@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "Mati",
   "video_setting_hdr_tone_mapping": "Pemetaan nada HDR",
   "video_setting_hdr_tone_mapping_hint": "Kurva yang dipakai saat sumber HDR harus dipadatkan ke layar SDR. \"Otomatis\" membiarkan mpv memilih per sumber.",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "Mode imersif",
   "video_setting_immersive_mode_hint": "Mengatur apa yang tetap tersedia setelah menekan tombol kunci samping",
   "video_setting_immersive_tap_reveal": "Ketuk gambar untuk menampilkan subtitle",

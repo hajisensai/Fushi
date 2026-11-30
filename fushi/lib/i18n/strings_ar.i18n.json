@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "إيقاف",
   "video_setting_hdr_tone_mapping": "تعيين ألوان HDR",
   "video_setting_hdr_tone_mapping_hint": "المنحنى المستخدم عند ضغط مصدر HDR على شاشة SDR. «تلقائي» يترك الاختيار لـ mpv حسب كل مصدر.",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "وضع الانغماس",
   "video_setting_immersive_mode_hint": "يتحكم في ما يبقى متاحًا بعد الضغط على زر القفل الجانبي",
   "video_setting_immersive_tap_reveal": "النقر على الصورة لإظهار الترجمات",

@@ -14443,6 +14443,8 @@
   "video_setting_hdr_output_off": "Disattivato",
   "video_setting_hdr_tone_mapping": "Mappatura tonale HDR",
   "video_setting_hdr_tone_mapping_hint": "Curva usata quando una sorgente HDR va compressa su uno schermo SDR. «Automatico» lascia scegliere a mpv per ogni sorgente.",
+  "video_setting_hold_seek_forward_speed": "Hold → for temporary speed",
+  "video_setting_hold_seek_forward_speed_hint": "Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released.",
   "video_setting_immersive_mode": "Modalità immersiva",
   "video_setting_immersive_mode_hint": "Controlla cosa resta disponibile dopo aver premuto il pulsante di blocco laterale",
   "video_setting_immersive_tap_reveal": "Tocca l'immagine per mostrare i sottotitoli",
