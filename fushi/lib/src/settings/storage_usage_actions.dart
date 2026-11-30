@@ -293,6 +293,8 @@ class StorageUsageActions {
         const EpubImageIndexStorageOwner(),
         // 同上：在用的进程会话必须只读，没有「没接所有者」这种形态。
         const ScratchSessionsOwner(),
+        // 还原点只读、不依赖 app 对象，恒接（删除 / 回滚归还原点自己的流程）。
+        const RestorePointsStorageOwner(),
         ...subsystemOwners,
       ],
     );

@@ -41,13 +41,14 @@ void main() {
     List<String> idsOf(SettingsSection s) =>
         s.items.map((SettingsItem i) => i.id).toList();
 
-    test('regroups into six intent-based sections', () {
+    test('regroups into seven intent-based sections', () {
       // 互联（client 配置 / LAN 发现 / host 模式）已拆到独立的
       // buildInterconnectDestination（见下方 group），「数据存储位置」已挪到
       // 「存储」大类展示（buildDataStorageLocationSection，见下方 group），
-      // 同步分类剩：method / what / remote entries / when / assets / backup
-      // （C1：开关、时机、动作各自成节，不再混排；远端占位卡是显示偏好、不是
-      // 「同步什么」，单独成节）。
+      // 同步分类剩：method / what / remote entries / when / assets / backup /
+      // auto backup（C1：开关、时机、动作各自成节，不再混排；远端占位卡是显示
+      // 偏好、不是「同步什么」，单独成节；自动备份（定时还原点）的节奏 / 内容 /
+      // 落点在手动备份之后单独成节）。
       expect(dest.sections.map((SettingsSection s) => s.id), <String>[
         'sync.method.section',
         'sync.content.section',
@@ -55,6 +56,7 @@ void main() {
         'sync.when.section',
         'sync.assets.section',
         'sync.backup.section',
+        'sync.auto_backup.section',
       ]);
       expect(
         dest.sections
