@@ -541,17 +541,15 @@ jobs:
         with:
           flutter-version: '3.50.0'
           cache: true
-      # 与 build-multiplatform.yml 各 job 同一步：fushi_asr_onnx_ffi 钉 archive ^4 而本仓钉
-      # ^3.6.1，ci/patches/ 里那一行 readBytes→content 补丁不打，dart build cli 直接
-      # 编译失败（首跑 run 34798601057 实测，两个平台同一原因）。
-      - name: Patched pub packages + Flutter SDK patches (before pub get)
-        shell: bash
-        run: |
-          chmod +x ci/apply-patches.sh
-          bash ci/apply-patches.sh
-      - name: Pub get (workspace)
-        working-directory: fushi
-        run: flutter pub get
+      # 怎么备 workspace（补丁包链接必须先于 pub get、Flutter SDK 补丁）写在源码树里，随
+      # source_sha 一起走：这个 workflow 构建的是任意 app 提交，配方写在这里就会拿新配方
+      # 去套旧源码。与 linux job 的 build_linux_bundle.sh prepare 对称；不再兼容的旧源码
+      # 由 tool/server_release_plan.py 的 SERVER_BUILD_FLOOR 挡在外面。fushi_asr_onnx_ffi
+      # 钉 archive ^4 而本仓钉 ^3.6.1，补丁不在位 dart build cli 直接编译失败（首跑 run
+      # 34798601057 实测）。
+      - name: Patched pub packages + pub get (workspace)
+        shell: pwsh
+        run: ./packages/fushi_server/tool/build_windows_bundle.ps1 prepare
       - name: Resolve vcpkg cache identity
         id: vcpkg_cache_id
         shell: pwsh

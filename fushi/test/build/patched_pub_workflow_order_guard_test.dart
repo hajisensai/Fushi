@@ -143,7 +143,7 @@ String _code(String text) => text
 
 final RegExp _pubGet = RegExp(r'\b(flutter|dart) pub get\b');
 final RegExp _patches = RegExp(
-  r'ci/apply-patches\.sh|build_linux_bundle\.sh prepare',
+  r'ci/apply-patches\.sh|build_linux_bundle\.sh prepare|build_windows_bundle\.ps1 prepare',
 );
 
 bool _hasWorkspacePubGet(List<String> steps) =>
