@@ -428,6 +428,10 @@ final class _SqlSinks {
       if (p is ListLiteral || p is SetOrMapLiteral) {
         return reaches(p as Expression);
       }
+      // 被 for-in 遍历的集合：元素流到循环变量。
+      if (p is ForEachPartsWithDeclaration && identical(p.iterable, child)) {
+        return _variable(p.loopVariable.declaredFragment?.element);
+      }
       return false;
     }
     return false;
@@ -440,8 +444,33 @@ final class _SqlSinks {
         _isExecutor(call.methodName.element)) {
       return true;
     }
-    // 本库函数 / 方法 / 构造函数的形参：看它被读的地方。
-    return _variable(arg.correspondingParameter);
+    // 本库函数 / 方法 / 构造函数的形参：看它被读的地方（按位置 / 名字对到被调声明的形参）。
+    final Element? callee = switch (call) {
+      MethodInvocation() => call.methodName.element,
+      InstanceCreationExpression() => call.constructorName.element,
+      FunctionExpressionInvocation() => call.element,
+      _ => null,
+    };
+    if (callee is! ExecutableElement) return false;
+    final List<FormalParameterElement> params =
+        callee.baseElement.formalParameters;
+    if (arg is NamedArgument) {
+      for (final FormalParameterElement f in params) {
+        if (f.isNamed && f.name == arg.name.lexeme) return _variable(f);
+      }
+      return false;
+    }
+    final int index = list.arguments
+        .where((Argument a) => a is! NamedArgument)
+        .toList()
+        .indexOf(arg);
+    final List<FormalParameterElement> positional = <FormalParameterElement>[
+      for (final FormalParameterElement f in params)
+        if (f.isPositional) f,
+    ];
+    return index >= 0 && index < positional.length
+        ? _variable(positional[index])
+        : false;
   }
 
   static bool _isExecutor(Element? element) {
@@ -483,11 +512,6 @@ final class _SqlSinks {
     } else if (parent is PropertyAccess &&
         identical(parent.propertyName, read)) {
       use = parent;
-    }
-    final AstNode? up = use.parent;
-    if (up is ForEachParts && identical(up.iterable, use)) {
-      return up is ForEachPartsWithDeclaration &&
-          _variable(up.loopVariable.declaredFragment?.element);
     }
     return reaches(use);
   }
