@@ -590,7 +590,7 @@ Future<void> read(SyncAssetStore store) async {
   await store.readJsonAsset('e', (Object? j) => Meta.fromJson(j! as Map<String, Object?>));
   await store.readJsonAsset('f', (Object? j) {
     if (j case {'inner': final inner}) return Wrap(inner);
-    throw const FormatException('shape');
+    throw 0; // 测试 SDK 的 FormatException 没有 const 构造。
   });
   await store.readJsonAsset('g', (Object? j) {
     final List<Object?> parts = <Object?>[];
@@ -667,7 +667,7 @@ Future<void> read(SyncAssetStore store) async {
     if (j case {'name': final String name, 'size': final int size}) {
       return Entry(name, size);
     }
-    throw const FormatException('shape');
+    throw 0; // 测试 SDK 的 FormatException 没有 const 构造。
   });
   await store.readJsonAsset('d', (Object? j) {
     final Map<String, Object?> m = (j as Map).cast<String, Object?>();
