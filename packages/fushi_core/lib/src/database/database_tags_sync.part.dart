@@ -1453,6 +1453,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   // 住这一层而不是 _FushiDbStatistics：删除原语在 _FushiDbContentMisc、写入 /
   // 读取在 _FushiDbStatistics，mixin 只能向下看，公共解析点必须在两者之下。
 
+  @rawPrefAccess
   Future<String?> _prefValueOf(String key) async {
     final PreferenceRow? row = await (select(
       preferences,

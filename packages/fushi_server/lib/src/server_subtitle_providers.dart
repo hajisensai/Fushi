@@ -21,6 +21,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
@@ -214,12 +215,14 @@ SubsCredentials resolveSubsCredentials(
 }
 
 /// 偏好里的字符串（去首尾空白；不是字符串按空串）。
+@rawPrefAccess
 String prefString(PrefStore prefs, String key) {
   final Object? value = prefs.getPref(key, defaultValue: '');
   return value is String ? value.trim() : '';
 }
 
 /// 偏好里的布尔（不是布尔按 [defaultValue]）。
+@rawPrefAccess
 bool prefBool(PrefStore prefs, String key, {required bool defaultValue}) {
   final Object? value = prefs.getPref(key, defaultValue: defaultValue);
   return value is bool ? value : defaultValue;

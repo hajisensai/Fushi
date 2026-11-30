@@ -13,6 +13,7 @@ const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
+  @rawPrefAccess
   Future<String?> getPref(String key) async {
     final q = select(preferences)..where((t) => t.key.equals(key));
     final row = await q.getSingleOrNull();
@@ -27,6 +28,7 @@ mixin _FushiDbPrefsMedia
   /// 这里重读 [key] 那一行、与上次读到的值比较，没变就不发（别的偏好写入不惊动订阅方）。
   /// 订阅时先读一次当基线；基线还没读完时到来的写入照发（宁可多刷一次）。读失败
   /// （库已关闭等）作为错误事件交给订阅方。
+  @rawPrefAccess
   Stream<void> watchPrefChanged(String key) {
     late final StreamController<void> controller;
     StreamSubscription<String?>? updatesSub;
@@ -70,6 +72,7 @@ mixin _FushiDbPrefsMedia
   /// 「每本一个键」的偏好族（有声书健康度覆盖等）在列表页要为每本各查一次
   /// [getPref]，库越大 N+1 越重；这里一条 `LIKE 'prefix%'` 取完。[prefix] 里的
   /// `%` / `_` 按字面转义，不当通配符。
+  @rawPrefAccess
   Future<Map<String, String>> getPrefsByPrefix(String prefix) async {
     return <String, String>{
       for (final PreferenceRow row in await getPrefRowsByPrefix(prefix))
@@ -79,6 +82,7 @@ mixin _FushiDbPrefsMedia
 
   /// [getPrefsByPrefix] 的整行版（带 LWW 时间戳）。只返回键**区分大小写**地以
   /// [prefix] 开头的行（SQLite 的 `LIKE` 对 ASCII 不分大小写，这里再精确筛一遍）。
+  @rawPrefAccess
   Future<List<PreferenceRow>> getPrefRowsByPrefix(String prefix) async {
     final String escaped = prefix
         .replaceAll(r'\', r'\\')
@@ -202,6 +206,7 @@ mixin _FushiDbPrefsMedia
   /// This is the DB-level primitive for migrations that start from a cached
   /// preference snapshot. An unconditional [setPref] would let an old process
   /// overwrite a newer cross-process choice after its snapshot went stale.
+  @rawPrefAccess
   Future<bool> compareAndSetPref(
     String key, {
     required String expectedValue,
@@ -243,6 +248,7 @@ mixin _FushiDbPrefsMedia
   /// looking at anything, and the existence check is the primary-key conflict
   /// itself. The prefs-version bump rides the same transaction only when a row
   /// actually landed, so other processes reload exactly when something changed.
+  @rawPrefAccess
   Future<bool> insertPrefIfAbsent(String key, String value) {
     return transaction(() async {
       final int inserted = await customUpdate(
@@ -310,6 +316,7 @@ mixin _FushiDbPrefsMedia
   ///
   /// Bumps the cross-process prefs version exactly when it writes, so a popup /
   /// second process re-reads instead of serving a stale cached name.
+  @rawPrefAccess
   Future<bool> setPrefIfNewer(
     String key,
     String value, {
@@ -337,6 +344,7 @@ mixin _FushiDbPrefsMedia
   /// The LWW stamp of one preference row (BUG-1502); null when the row is
   /// absent. 0 means "written before v84 / by a device that had no clock" —
   /// see [Preferences.updatedAt].
+  @rawPrefAccess
   Future<int?> getPrefUpdatedAt(String key) async {
     final PreferenceRow? row = await (select(
       preferences,
@@ -344,6 +352,7 @@ mixin _FushiDbPrefsMedia
     return row?.updatedAt;
   }
 
+  @rawPrefAccess
   Future<T> getPrefTyped<T>(String key, T defaultValue) async {
     final raw = await getPref(key);
     if (raw == null) return defaultValue;
@@ -361,6 +370,7 @@ mixin _FushiDbPrefsMedia
   /// 可能已写进更新的断点；时间戳一变，旧决策即作废，放弃这次落地交给下一轮。
   /// 重读与 [write] 同在一个事务里（[write] 内的 drift 写自动落进同一事务），
   /// 中间不会有写者插队。
+  @rawPrefAccess
   Future<bool> runIfIntPrefUnchanged({
     required String stampKey,
     required int expectedStamp,
@@ -386,6 +396,7 @@ mixin _FushiDbPrefsMedia
   /// 戳取 `max(now, 已存戳 + 1)`：已存戳可能来自时钟略快的对端（host 允许 +5 分钟
   /// 偏差），本机这次写入在因果上晚于它，必须严格更新，否则下一轮 LWW 会让旧的
   /// 对端值把用户刚做的改动拉回去。
+  @rawPrefAccess
   Future<bool> writeLocalStampedIntPref({
     required String valueKey,
     required String stampKey,
@@ -405,6 +416,7 @@ mixin _FushiDbPrefsMedia
   /// [stampKey] 的当前值（缺省 0）时把值与戳一次提交写下，返回是否写入。重读与
   /// 写入同一事务，调用方拿着过期快照也不会盖掉期间本机写下的更新值。平局保留已存
   /// 值（与 `resolveDelayLww` 的 a 侧平局规则一致）。
+  @rawPrefAccess
   Future<bool> applyStampedIntPrefIfNewer({
     required String valueKey,
     required String stampKey,
@@ -424,6 +436,7 @@ mixin _FushiDbPrefsMedia
     await (delete(preferences)..where((t) => t.key.equals(key))).go();
   }
 
+  @rawPrefAccess
   Future<Map<String, String>> getAllPrefs() async {
     final rows = await select(preferences).get();
     return Map.fromEntries(rows.map((r) => MapEntry(r.key, r.value)));
@@ -432,6 +445,7 @@ mixin _FushiDbPrefsMedia
   /// Every preference row WITH its LWW stamp (BUG-1502) — the [getAllPrefs]
   /// sibling for callers that must ship the stamp across the wire (interconnect
   /// host book manifest) rather than just display the value.
+  @rawPrefAccess
   Future<List<PreferenceRow>> getAllPrefRows() => select(preferences).get();
 
   Future<void> migrateLegacyBookmarkPreferences() async {

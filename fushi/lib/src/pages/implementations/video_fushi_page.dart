@@ -6281,6 +6281,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   // 「从未设过」at==0 区分）。与 host 侧 getVideoPlayback 同一键、同一语义。
 
   /// 读远端播放偏好的字符串值键（缺失/空串 → null）。
+  @rawPrefAccess
   String? _readRemoteStringPref(String key) {
     final Object? raw = appModel.prefsRepo.getPref(key, defaultValue: '');
     final String s = raw?.toString() ?? '';
@@ -6288,6 +6289,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 读远端播放偏好的 at 键（缺失 → 0）。
+  @rawPrefAccess
   int _readRemoteAtPref(String key) {
     final Object? raw = appModel.prefsRepo.getPref(key, defaultValue: 0);
     final int v = raw is num

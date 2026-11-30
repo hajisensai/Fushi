@@ -237,6 +237,78 @@ Future<bool> f(FushiDatabase db, String key, ModuleId module) async {
           t.lintAt(src, 'preferences'),
         ]);
       },
+      // 复审变异 M1（wave1f）：整份快照按非常量键取模块开关；同类：快照经接口变量 / 字段 /
+      // tear-off（getter 没有 tear-off，取 compareAndSetPrefs）/ 计算键转手，compareAndSet
+      // 读持久化原值。都由声明处的 `@rawPrefAccess` 派生认出。
+      'snapshotAndCompareAndSet_reported': (OpsGateReadsTest t) async {
+        const String src = '''
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+
+class Box {
+  Box(this.repo);
+  final PreferencesRepository repo;
+}
+
+Future<void> f(AppModel app, String id) async {
+  final String mxName = ModuleId.video.name;
+  if (app.prefsRepo.prefsSnapshot['module_\${mxName}_enabled'] == 'false') {
+    throw 'M1';
+  }
+  final Box box = Box(app.prefsRepo);
+  final Map<String, String> all = box.repo.prefsSnapshot;
+  if (all[id + '_enabled'] == 'false') throw 'off';
+  final Future<bool> Function({
+    required Map<String, String?> expectedRaw,
+    required Map<String, Object?> updates,
+  }) cas = app.prefsRepo.compareAndSetPrefs;
+  if (await cas(expectedRaw: <String, String?>{id: 'false'}, updates: {})) {
+    throw 'off';
+  }
+}
+''';
+        final String path = t.writePackageFile(_handler, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'prefsSnapshot', occurrence: 0),
+          t.lintAt(src, 'prefsSnapshot', occurrence: 1),
+          t.lintAt(src, 'compareAndSetPrefs'),
+        ]);
+      },
+      // 自拟同类变体：ops 外的包装方法带了标记，经它读同样算偏好直读（标记派生、按覆写查）；
+      // 带标记的 `[]` 运算符按元素认。
+      'annotatedWrapperAndOperator_reported': (OpsGateReadsTest t) async {
+        t.writePackageFile('lib/src/models/wrap.dart', '''
+import 'package:fushi_core/fushi_core.dart';
+
+abstract class RawReader {
+  @rawPrefAccess
+  String? read(String key);
+  @rawPrefAccess
+  String? operator [](String key);
+}
+
+class Impl extends RawReader {
+  @override
+  String? read(String key) => null;
+  @override
+  String? operator [](String key) => null;
+}
+''');
+        const String src = '''
+import '../models/wrap.dart';
+
+void f(Impl r, String k) {
+  if (r.read('module_' + k) == 'false') throw 'off';
+  if (r['module_' + k] == 'false') throw 'off';
+}
+''';
+        final String path = t.writePackageFile(_handler, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'read'),
+          t.lintAt(src, "r['module_' + k]"),
+        ]);
+      },
       // 边界（规则文档写明）：`dynamic` 接收者解析不出元素，静态分析认不出；这类手写门
       // 由门回包的行为测试（route_gate_replies_test 对 develop 基线）守住。
       'dynamicReceiver_beyondStaticAnalysis': (OpsGateReadsTest t) async {
@@ -324,6 +396,45 @@ bool f(OpAvailability a) => a.isAvailable;
 
 const String _handler = 'lib/src/ops/ctl_x_routes.dart';
 
+/// 标记声明处（与 `packages/fushi_core/lib/src/prefs/raw_pref_access.dart` 同形）。
+const String marker = '''
+const RawPrefAccess rawPrefAccess = RawPrefAccess._();
+
+final class RawPrefAccess {
+  const RawPrefAccess._();
+}
+''';
+
+const String _marker = marker;
+
+/// 偏好仓库桩：原语读取面只由 `@rawPrefAccess` 标出（复审点名漏掉的 `prefsSnapshot`、
+/// `compareAndSetPrefs` 也在内），规则里没有成员名单。
+const String prefsRepo = '''
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
+
+import 'module_id.dart';
+
+class PreferencesRepository implements PrefStore {
+  @override
+  Object? getPref(String key, {Object? defaultValue}) => null;
+  @override
+  Future<void> setPref(String key, Object? value) async {}
+  @rawPrefAccess
+  bool containsKey(String key) => false;
+  @rawPrefAccess
+  Map<String, String> get prefsSnapshot => const <String, String>{};
+  @rawPrefAccess
+  Future<bool> compareAndSetPrefs({
+    required Map<String, String?> expectedRaw,
+    required Map<String, Object?> updates,
+  }) async => false;
+  bool moduleEnabled(ModuleId module) => getPref(module.prefKey) == true;
+}
+''';
+
+const String _prefsRepo = prefsRepo;
+
 const String _opGates = '''
 import 'package:fushi/src/models/app_model.dart';
 
@@ -340,31 +451,49 @@ class OpsGateReadsTest extends FushiRuleTest {
   @override
   void setUp() {
     newPackage('fushi_core')
+      ..addFile('lib/src/prefs/raw_pref_access.dart', _marker)
       ..addFile('lib/src/database/storage_write_gate.dart', '''
 class StorageWriteGate {
   bool get isReadonly => false;
 }
 ''')
       ..addFile('lib/src/database/database.dart', '''
+import '../prefs/raw_pref_access.dart';
 import 'storage_write_gate.dart';
 
+@rawPrefAccess
+class Preferences {}
+
+class \$PreferencesTable extends Preferences {}
+
 abstract class _\$FushiDatabase {
-  final Object preferences = Object();
+  final \$PreferencesTable preferences = \$PreferencesTable();
 }
 
-class FushiDatabase extends _\$FushiDatabase {
-  final StorageWriteGate writeGate = StorageWriteGate();
+mixin _PrefsPart on _\$FushiDatabase {
+  @rawPrefAccess
   Future<String?> getPref(String key) async => null;
+  @rawPrefAccess
   Future<Map<String, String>> getAllPrefs() async => <String, String>{};
+  Future<void> setPref(String key, String value) async {}
+}
+
+class FushiDatabase extends _\$FushiDatabase with _PrefsPart {
+  final StorageWriteGate writeGate = StorageWriteGate();
 }
 ''')
       ..addFile('lib/fushi_core.dart', '''
 export 'src/database/database.dart';
 export 'src/database/storage_write_gate.dart';
+export 'src/prefs/raw_pref_access.dart';
 ''');
     newPackage('fushi_engine').addFile('lib/foundation/pref_store.dart', '''
+import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
+
 abstract interface class PrefStore {
+  @rawPrefAccess
   Object? getPref(String key, {Object? defaultValue});
+  Future<void> setPref(String key, Object? value);
 }
 ''');
     newPackage('flutter').addFile('lib/src/foundation/platform.dart', '''
@@ -385,18 +514,7 @@ class ModuleVisibility {
   bool isEnabled(int m) => true;
 }
 ''')
-      ..addFile('lib/src/models/preferences_repository.dart', '''
-import 'package:fushi_engine/foundation/pref_store.dart';
-
-import 'module_id.dart';
-
-class PreferencesRepository implements PrefStore {
-  @override
-  Object? getPref(String key, {Object? defaultValue}) => null;
-  bool containsKey(String key) => false;
-  bool moduleEnabled(ModuleId module) => getPref(module.prefKey) == true;
-}
-''')
+      ..addFile('lib/src/models/preferences_repository.dart', _prefsRepo)
       ..addFile('lib/src/migration/migration_readonly.dart', '''
 import 'package:fushi/src/models/preferences_repository.dart';
 

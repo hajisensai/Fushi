@@ -2695,6 +2695,7 @@ class BackupRestoreService {
   /// exactly how the two sides would drift: every key the strip removed but the
   /// list did not name would be deleted from the imported DB and never restored,
   /// silently wiping this device's own SFTP passwords / API keys on import.
+  @rawPrefAccess
   static Future<Map<String, String>> _readDeviceLocalPrefs(
     String dbDirectory,
   ) async {

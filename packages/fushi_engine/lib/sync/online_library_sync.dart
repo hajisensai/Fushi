@@ -23,7 +23,6 @@ library;
 
 import 'dart:convert';
 
-import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/foundation/host_slot.dart';
@@ -224,9 +223,7 @@ class OnlineLibraryMailbox {
 
   /// 全部设备的清单；读不出的那份跳过（下一次那台设备推送时覆盖）。
   Future<List<OnlineLibraryManifest>> readAll() async {
-    final List<PreferenceRow> rows = await (_db.select(
-      _db.preferences,
-    )..where(($PreferencesTable t) => t.key.like('$keyPrefix%'))).get();
+    final List<PreferenceRow> rows = await _db.getPrefRowsByPrefix(keyPrefix);
     final List<OnlineLibraryManifest> out = <OnlineLibraryManifest>[];
     for (final PreferenceRow row in rows) {
       if (!row.key.startsWith(keyPrefix)) continue;

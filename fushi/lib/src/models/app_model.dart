@@ -7412,6 +7412,7 @@ class AppModel
 
   // ── sync pref helpers (delegated to PreferencesRepository) ──────────
 
+  @rawPrefAccess
   dynamic _getPref(String key, {dynamic defaultValue}) =>
       prefsRepo.getPref(key, defaultValue: defaultValue);
 

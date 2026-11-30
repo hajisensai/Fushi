@@ -157,6 +157,7 @@ class InterconnectServiceConfigSnapshot {
   /// （[kBangumiTokenScopedWatermarkPrefs]），与设置页写令牌那条路径共用同一条
   /// 不变式：不归零，子设备就永远不会把「换账号之前看完的条目」推给新账号。
   /// 水位归零本身不计入返回值——它是令牌那一行的副作用，不是导入的一条配置。
+  @rawPrefAccess
   Future<int> applyTo(FushiDatabase db) async {
     int changed = 0;
     bool bangumiTokenChanged = false;

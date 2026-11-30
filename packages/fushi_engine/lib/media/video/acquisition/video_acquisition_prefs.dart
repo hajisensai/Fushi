@@ -5,7 +5,7 @@
 /// 与「跳过特典」只在这里拼一次。**键值冻结**（存量持久化名）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_core/fushi_core.dart' show MediaSourceRow, rawPrefAccess;
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart';
 
@@ -25,6 +25,7 @@ const String kAiVideoDownloadSubtitleLanguagePref =
 /// 下载进受管视频来源时跳过特典。
 const String kVideoDownloadSkipExtrasPref = 'video_download_skip_extras';
 
+@rawPrefAccess
 String _string(PrefStore prefs, String key) =>
     prefs.getPref(key, defaultValue: '') as String;
 

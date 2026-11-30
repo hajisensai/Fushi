@@ -200,7 +200,7 @@ Map<String, PortableSettingValue> settingsToAdopt({
 Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   FushiDatabase db,
 ) async {
-  final List<PreferenceRow> rows = await db.select(db.preferences).get();
+  final List<PreferenceRow> rows = await db.getAllPrefRows();
   return <String, PortableSettingValue>{
     for (final PreferenceRow r in rows)
       if (PortableSettingsPolicy.isPortable(r.key))
@@ -209,6 +209,7 @@ Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
 }
 
 /// 把 [adopt] 写进本机（沿用对端时刻，严格更新才写）；返回实际改动的行数。
+@rawPrefAccess
 Future<int> applyAdoptedSettings(
   FushiDatabase db,
   Map<String, PortableSettingValue> adopt,

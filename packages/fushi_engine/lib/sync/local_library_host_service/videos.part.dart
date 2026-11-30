@@ -921,6 +921,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
 
   /// prefs 里的可空字符串字段读数：缺失/空串 → null（「未设」与「显式清除」由
   /// at 键区分：at>0 且值空 = 显式清除）。
+  @rawPrefAccess
   Future<String?> _readNullableStringPref(String key) async {
     final String raw = await _db.getPrefTyped<String>(key, '');
     return raw.isEmpty ? null : raw;

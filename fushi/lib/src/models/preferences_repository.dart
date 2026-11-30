@@ -1,3 +1,4 @@
+import 'dart:collection' show UnmodifiableMapView;
 import 'dart:convert';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -326,14 +327,12 @@ class PreferencesRepository extends ChangeNotifier
   static const String prefsVersionKey = FushiDatabase.prefsVersionKey;
 
   final FushiDatabase _db;
-  final Map<String, String> _prefCache = {};
+  final _PrefCache _prefCache = _PrefCache();
 
   Future<void> loadFromDb() async {
     _ensureWritable('loadFromDb');
     final all = await _db.getAllPrefs();
-    _prefCache
-      ..clear()
-      ..addAll(all);
+    _prefCache.replaceAll(all);
     // 启动即把弹幕来源配置推进进程级静态，供播放页里无参构造的 DandanplayClient 读取
     // （它在 prefs 加载后才会被构造，故此处一次推送即可覆盖首次播放）。
     DandanplayConfig.current = DandanplayConfig.decode(
@@ -441,10 +440,12 @@ class PreferencesRepository extends ChangeNotifier
     FushiDicts.scanLengthReader = () => lookupScanLength;
   }
 
+  /// 整份生效偏好（叠上作品会话）的只读快照：任何键都读得到（[rawPrefAccess]）。
+  @rawPrefAccess
   Map<String, String> get prefsSnapshot => Map<String, String>.unmodifiable(
     _readOnly
-        ? _prefCache
-        : WorkProfileScope.instance.effectivePrefs(_prefCache),
+        ? _prefCache.view
+        : WorkProfileScope.instance.effectivePrefs(_prefCache.view),
   );
 
   /// 反馈 kEFPY4cuKZ：打开的作品带着作品级配置时，作品级键（阅读样式 / 悬浮字幕样式）
@@ -488,6 +489,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   @override
+  @rawPrefAccess
   dynamic getPref(String key, {dynamic defaultValue}) {
     final raw = _workScoped(key)
         ? WorkProfileScope.instance.scopedRaw(key)
@@ -556,6 +558,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
   /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。
+  @rawPrefAccess
   Future<bool> compareAndSetPrefs({
     required Map<String, String?> expectedRaw,
     required Map<String, dynamic> updates,
@@ -631,6 +634,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// [key] 在库里的当前原始值（同时刷新本进程缓存）；给 [popupWrittenKeys] 的读改写用。
+  @rawPrefAccess
   Future<String?> _freshRaw(String key) async {
     final String? raw = await _db.getPref(key);
     if (raw == null) {
@@ -641,6 +645,8 @@ class PreferencesRepository extends ChangeNotifier
     return raw;
   }
 
+  /// [key] 有没有值：键由调用方给（[rawPrefAccess]）。
+  @rawPrefAccess
   bool containsKey(String key) => _workScoped(key)
       ? WorkProfileScope.instance.scopedRaw(key) != null
       : _prefCache.containsKey(key);
@@ -4745,6 +4751,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。
+  @rawPrefAccess
   bool _moduleStored(ModuleId module) =>
       getPref(module.prefKey, defaultValue: null) != null;
 
@@ -4945,6 +4952,7 @@ class PreferencesRepository extends ChangeNotifier
     ('gal_mining_image_mode', 'gal_mining_clip_format'),
   ];
 
+  @rawPrefAccess
   VideoMiningImageMode _miningImageMode(
     String key, {
     VideoMiningImageMode fallback = VideoMiningImageMode.videoClip,
@@ -5161,6 +5169,7 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  @rawPrefAccess
   MiningClipFormat _miningClipFormat(String formatKey, String modeKey) {
     final String? legacyMode = getPref(modeKey, defaultValue: null) as String?;
     return MiningClipFormat.fromWireName(
@@ -5589,6 +5598,7 @@ class PreferencesRepository extends ChangeNotifier
   static const int galHookTextOutlineColorDefault = 0xE0000000;
   static const double galHookTextBackgroundOpacityDefault = 0.0;
 
+  @rawPrefAccess
   double _galHookDouble(
     String key, {
     required double fallback,
@@ -5600,6 +5610,7 @@ class PreferencesRepository extends ChangeNotifier
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _galHookColor(String key, int fallback) {
     final Object? stored = getPref(key, defaultValue: fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();
@@ -8360,6 +8371,7 @@ class PreferencesRepository extends ChangeNotifier
   static const int _kGoalMinutesMax = 24 * 60;
   static const int _kGoalCountMax = 1000000;
 
+  @rawPrefAccess
   int _goal(String key, int max) =>
       (getPref(key, defaultValue: 0) as int).clamp(0, max);
 
@@ -8431,6 +8443,36 @@ class PreferencesRepository extends ChangeNotifier
 /// 读走偏好缓存（同步，请求热路径上不等 IO）；更新在缓存里同步生效、后台按条
 /// 合并落库（见 [PreferencesRepository.updateAiKeyHealth]），失败只记日志——
 /// 丢一次冷却记录只等于那把 key 下次照常再试，不该打断这次 AI 请求。
+/// [PreferencesRepository] 的进程内偏好缓存（键 → 编码值）。
+///
+/// 读口（按键读、查键、整份视图）是偏好原语读取面，带 [rawPrefAccess]；底层 map 本身也带
+/// 标记，于是在这里新加一个交出值的成员而不打标记，`fushi_raw_pref_access` 判红。写口只按键
+/// 写入、不交出值。
+final class _PrefCache {
+  @rawPrefAccess
+  final Map<String, String> _values = <String, String>{};
+
+  @rawPrefAccess
+  String? operator [](String key) => _values[key];
+
+  @rawPrefAccess
+  bool containsKey(String key) => _values.containsKey(key);
+
+  /// 整份缓存的只读视图（随缓存变化）。
+  @rawPrefAccess
+  Map<String, String> get view => UnmodifiableMapView<String, String>(_values);
+
+  void operator []=(String key, String value) => _values[key] = value;
+
+  void remove(String key) => _values.remove(key);
+
+  void addAll(Map<String, String> entries) => _values.addAll(entries);
+
+  void replaceAll(Map<String, String> entries) => _values
+    ..clear()
+    ..addAll(entries);
+}
+
 class _PrefsAiKeyHealthStore implements AiKeyHealthStore {
   _PrefsAiKeyHealthStore(this._prefs);
 
