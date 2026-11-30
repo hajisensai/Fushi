@@ -301,7 +301,7 @@ jobs:
       # 与 build-multiplatform.yml 各 job 同一步：fushi_asr_onnx_ffi 钉 archive ^4 而本仓钉
       # ^3.6.1，ci/patches/ 里那一行 readBytes→content 补丁不打，dart build cli 直接
       # 编译失败（首跑 run 34798601057 实测，两个平台同一原因）。prepare 两件都做。
-      - name: Pub get (workspace) + pub cache patches
+      - name: Patched pub packages + pub get (workspace)
         shell: bash
         run: bash packages/fushi_server/tool/build_linux_bundle.sh prepare
       - name: Resolve vcpkg cache identity
@@ -541,17 +541,17 @@ jobs:
         with:
           flutter-version: '3.50.0'
           cache: true
-      - name: Pub get (workspace)
-        working-directory: fushi
-        run: flutter pub get
       # 与 build-multiplatform.yml 各 job 同一步：fushi_asr_onnx_ffi 钉 archive ^4 而本仓钉
       # ^3.6.1，ci/patches/ 里那一行 readBytes→content 补丁不打，dart build cli 直接
       # 编译失败（首跑 run 34798601057 实测，两个平台同一原因）。
-      - name: Apply pub cache patches
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
         shell: bash
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
+      - name: Pub get (workspace)
+        working-directory: fushi
+        run: flutter pub get
       - name: Resolve vcpkg cache identity
         id: vcpkg_cache_id
         shell: pwsh

@@ -1005,8 +1005,8 @@ TarTree readTar(Uint8List data) {
       name = longName;
       longName = null;
     }
-    if (type != 0x30 && type != 0 && type != 0x37)
-      continue; // regular files only
+    // regular files only
+    if (type != 0x30 && type != 0 && type != 0x37) continue;
     final List<String> parts = name
         .replaceAll(r'\', '/')
         .split('/')

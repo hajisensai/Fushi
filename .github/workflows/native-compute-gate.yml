@@ -129,6 +129,10 @@ jobs:
           cache: true
       - name: Build fushi_compute (macOS arm64 dylib)
         uses: ./.github/actions/setup-fushi-compute
+      # Before any pub get in the workspace: the root pubspec overrides the patched
+      # packages with links under .dart_tool/fushi_patched/ that this creates.
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        run: bash ci/apply-patches.sh
       - name: Subtitle native parity (arm64 digests)
         shell: bash
         working-directory: packages/fushi_audio

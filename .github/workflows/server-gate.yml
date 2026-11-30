@@ -113,17 +113,17 @@ jobs:
       - uses: ./.github/actions/pdfium-hook-cache
         with:
           purpose: test
+      # fushi_asr_onnx_ffi 的 archive 兼容补丁（见 CLAUDE.md「archive override + ci/patches」），
+      # 缺了服务端编不过。
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        run: |
+          chmod +x ci/apply-patches.sh
+          bash ci/apply-patches.sh
       # 服务端是 pub workspace 成员；解析依赖仍要 Flutter SDK（fushi_anki / fushi_dictionary /
       # fushi_platform 尚声明 flutter），与 build-multiplatform.yml linux-server job 同一个入口解析整个 workspace。
       - name: Flutter pub get (workspace)
         working-directory: fushi
         run: flutter pub get
-      # fushi_asr_onnx_ffi 的 archive 兼容补丁（见 CLAUDE.md「archive override + ci/patches」），
-      # 缺了服务端编不过。
-      - name: Apply pub cache patches
-        run: |
-          chmod +x ci/apply-patches.sh
-          bash ci/apply-patches.sh
       - name: Analyze fushi_server
         working-directory: packages/fushi_server
         run: dart analyze

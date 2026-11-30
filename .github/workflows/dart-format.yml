@@ -49,6 +49,10 @@ jobs:
         with:
           flutter-version: '3.50.0'
           cache: true
+      # Before any pub get in the workspace: the root pubspec overrides the patched
+      # packages with links under .dart_tool/fushi_patched/ that this creates.
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        run: bash ci/apply-patches.sh
       # The formatter reads each package's language version from the workspace
       # package_config.json, so resolve first (no build hooks run here).
       - name: Flutter pub get

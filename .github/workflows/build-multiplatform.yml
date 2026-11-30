@@ -168,12 +168,12 @@ jobs:
           echo "event=$EVENT all=$all changed files: $(wc -l < "$files")"
           cat "$files"
 
-          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/(fushidicts|fushi_p2p|fushi_aacs|fushi_fsrs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|packages/(fushi_p2p|fushi_srs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache)/)'
+          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/(fushidicts|fushi_p2p|fushi_aacs|fushi_fsrs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|packages/(fushi_p2p|fushi_srs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/patched_pub\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache)/)'
           smoke='^fushi/(integration_test/(app_smoke_test\.dart$|test_helpers\.dart$|support/|helpers/)|tool/(comprehensive_test_runner\.dart$|generate_test_fixtures\.dart$|test_flow/))'
           windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|native/(fushi_torrent|galgame_hook|fushi_anki_sync)/|packages/fushi_torrent/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/|m_extension_server/|jogamp/|mihon_build/)|native/fushi_native_libs\.cmake$|tool/mihon/|tool/engine_overlay\.ps1$|tools/(build_magpie_slim|bundle_7za)\.ps1$|\.github/actions/(setup-fushi-anki-sync|flutter-engine-overlay)/)'
           macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|native/(fushi_anki_sync|fushi_torrent)/|packages/fushi_torrent/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/|m_extension_server/|jogamp/|mihon_build/)|tool/mihon/|\.github/actions/setup-fushi-anki-sync/)'
           ios_only='^(fushi/(ios|apple)/|native/fushi_ios_umbrella/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
-          server_only='^(pubspec\.(yaml|lock)$|ci/|packages/(fushi_server|fushi_engine|fushi_core|fushi_anki|fushi_audio|fushi_dictionary|fushi_platform|fushi_torrent|fushi_p2p|fushi_srs|fushi_compute|fushi_rwkv)/|native/(fushi_torrent|fushi_p2p|fushi_fsrs|fushi_compute|fushi_rwkv|fushi_anki_sync|fushidicts)/|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-anki-sync)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|packages/(fushi_server|fushi_engine|fushi_core|fushi_anki|fushi_audio|fushi_dictionary|fushi_platform|fushi_torrent|fushi_p2p|fushi_srs|fushi_compute|fushi_rwkv)/|native/(fushi_torrent|fushi_p2p|fushi_fsrs|fushi_compute|fushi_rwkv|fushi_anki_sync|fushidicts)/|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-anki-sync)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # route <output> <正则变量名...>：清单里任一路径命中这些正则之一即开。
           route() {
@@ -278,6 +278,10 @@ jobs:
           key: ${{ runner.os }}-gradle-v2-${{ hashFiles('fushi/android/**/*.gradle*', 'fushi/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-gradle-v2-
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        run: |
+          chmod +x ci/apply-patches.sh
+          bash ci/apply-patches.sh
       - name: Flutter pub get
         working-directory: fushi
         run: flutter pub get
@@ -286,10 +290,6 @@ jobs:
         run: |
           sed -i "/maven.*aliyun/d" build.gradle
           sed -i "/maven.*aliyun/d" settings.gradle
-      - name: Apply pub cache patches
-        run: |
-          chmod +x ci/apply-patches.sh
-          bash ci/apply-patches.sh
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         uses: ./.github/actions/gen-i18n
@@ -424,17 +424,17 @@ jobs:
       - uses: ./.github/actions/pdfium-hook-cache
         with:
           purpose: test
+      # fushi_asr_onnx_ffi 的 archive 兼容补丁（见 CLAUDE.md「archive override + ci/patches」），
+      # 缺了服务端编不过。
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        run: |
+          chmod +x ci/apply-patches.sh
+          bash ci/apply-patches.sh
       # 服务端是 pub workspace 成员；解析依赖仍要 Flutter SDK（fushi_anki / fushi_dictionary /
       # fushi_platform 尚声明 flutter），与 server-gate.yml 同一个入口解析整个 workspace。
       - name: Flutter pub get
         working-directory: fushi
         run: flutter pub get
-      # fushi_asr_onnx_ffi 的 archive 兼容补丁（见 CLAUDE.md「archive override + ci/patches」），
-      # 缺了服务端编不过。
-      - name: Apply pub cache patches
-        run: |
-          chmod +x ci/apply-patches.sh
-          bash ci/apply-patches.sh
       # 互联 P2P 隧道（iroh）Linux .so：服务端按 bin/../lib/libfushi_p2p.so 定位。
       # 失败口径同 libtorrent：构建失败即 job 失败。rust-cache 的 key 按平台分；缓存未命中
       # 只会变慢，没有任何步骤的成败挂在 cache-hit 上。持久库命中时跳过 Rust 工具链与
@@ -935,13 +935,13 @@ jobs:
           key: ${{ runner.os }}-pods-${{ hashFiles('fushi/ios/Podfile.lock', 'fushi/macos/Podfile.lock', 'pubspec.lock') }}
           restore-keys: |
             ${{ runner.os }}-pods-
-      - name: Flutter pub get
-        working-directory: fushi
-        run: flutter pub get
-      - name: Apply pub cache patches
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
+      - name: Flutter pub get
+        working-directory: fushi
+        run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         uses: ./.github/actions/gen-i18n
@@ -1558,13 +1558,13 @@ jobs:
           key: ${{ runner.os }}-pods-${{ hashFiles('fushi/ios/Podfile.lock', 'fushi/macos/Podfile.lock', 'pubspec.lock') }}
           restore-keys: |
             ${{ runner.os }}-pods-
-      - name: Flutter pub get
-        working-directory: fushi
-        run: flutter pub get
-      - name: Apply pub cache patches
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
+      - name: Flutter pub get
+        working-directory: fushi
+        run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         uses: ./.github/actions/gen-i18n
@@ -1696,14 +1696,14 @@ jobs:
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
           opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
           acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
-      - name: Flutter pub get
-        working-directory: fushi
-        run: flutter pub get
-      - name: Apply pub cache patches
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
         shell: bash
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
+      - name: Flutter pub get
+        working-directory: fushi
+        run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         uses: ./.github/actions/gen-i18n

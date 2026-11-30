@@ -95,15 +95,19 @@ void main() {
       first: 'bash ci/apply-patches.sh',
       gen: genScript,
     );
+    // melos：补丁包在 pub get 之前（pre 钩子）备好，生成在装完依赖之后（post 钩子）。
     final String pubspec = stripComments(read('pubspec.yaml'));
+    final int pre = pubspec.indexOf('pre: |');
     final int post = pubspec.indexOf('post: |');
-    expect(post, greaterThanOrEqualTo(0), reason: 'melos bootstrap post 钩子没了');
+    expect(pre, greaterThanOrEqualTo(0), reason: 'melos bootstrap pre 钩子没了');
+    expect(post, greaterThan(pre), reason: 'melos bootstrap post 钩子没了');
     expectOrdered(
-      'pubspec.yaml melos bootstrap post 钩子',
-      pubspec.substring(post),
+      'pubspec.yaml melos bootstrap 钩子',
+      pubspec.substring(pre),
       first: 'bash ci/apply-patches.sh',
       gen: genScript,
     );
+    expect(pubspec.substring(post), contains(genScript));
   });
 
   test(
