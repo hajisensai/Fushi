@@ -53,6 +53,9 @@ import 'not_loaded_throws.dart';
 ///     闭合（`not_loaded_throws.dart` 的 [NotLoadedThrows]）：一个可执行体自己的体里有一处
 ///     没被自己接住的 `throw PrefsNotLoadedError`、对带 `@throwsUntilLoaded` 元素的访问、
 ///     对外部登记实例 riverpod `ProviderScope.containerOf`（失败类型 `StateError`）的访问，
+///     经 riverpod 的 `watch` / `read` / `listen` / `refresh` 读 provider（执行它的创建函数
+///     与 `.select` 的选择函数——provider 按变量认，family 调用、`.notifier` / `.future`
+///     一并认），
 ///     或对另一个这类可执行体的访问（读 getter、调方法 / 函数 / 构造函数、写 setter；
 ///     `async` / 生成器体只在 `await` 它时算），它就是这类可执行体——`AppModel` 上的
 ///     `bool get x => prefsRepo.x` 转发、`PreferencesRepository` / `ReaderSettings` 的类型化
@@ -64,10 +67,6 @@ import 'not_loaded_throws.dart';
 ///     `getElementForInheritedWidgetOfExactType` / `dependOnInheritedWidgetOfExactType` /
 ///     `getInheritedWidgetOfExactType` / `findAncestorWidgetOfExactType`，类型实参解析到
 ///     riverpod 的那两个类）的，每次探计一处。
-/// * `unmarked-thrower`——**不变式：riverpod provider 的创建函数派生出「没就绪就抛」时，
-///   provider 变量带 `@throwsUntilLoaded`。** 创建函数（初始化式里的闭包）由 `ref.watch` /
-///   `read` 在 riverpod 里执行，调用图里看不到这条边；provider 按变量的静态类型认（类型或
-///   超类型声明在 riverpod 里）。计在变量上。别的「没就绪就抛」一律由体派生、不要标记。
 ///
 /// 管不到的（写在这里，靠行为测试守）：表名本身运行期才知道（`'FROM $table'`）、
 /// `TableUpdateQuery.onTableName` 这类按字符串点名的 drift API；`@loadState` 的跨库转发——
@@ -75,8 +74,9 @@ import 'not_loaded_throws.dart';
 /// （需要它对外暴露时加 `@loadState`，读它的地方就都计）；注入的闭包（构造参数传进来的
 /// `bool Function()`）在调用方计一处、被调方看不到；没有带 `@loadState` 的新装载状态
 /// 字段（新来源须标记）。「没就绪就抛」的派生：跨库取的是解析树、名字按元素模型解析，
-/// 查不出元素的（无类型注解又无初始化式的局部、动态调用、扩展成员、运算符方法、函数类型
-/// 的值）不当访问；闭包体里的访问不在闭包所在处执行，不算；虚分派只按静态目标派生——
+/// 查不出元素的（无类型注解又无初始化式的局部——别的库里 provider 创建函数不写类型的
+/// `(ref)` 也在内、动态调用、扩展成员、运算符方法、函数类型的值）不当访问；返回 provider
+/// 的函数（`prefProvider(key)`）不经返回值追到 provider，那个函数要带 `@throwsUntilLoaded`；闭包体里的访问不在闭包所在处执行，不算；虚分派只按静态目标派生——
 /// 经接口 / 基类的静态类型访问时，看不见别的库里覆盖它的实现（分析器插件的规则同步运行，
 /// 拿不到导入闭包以外库的元素模型：`AnalysisSession.getLibraryByUri` 是异步的），这类访问
 /// 的后续读取（`host.prefsRepo.x` 的 `.x`）照样由体派生；构造时隐式的 `super()` 不当访问；
@@ -947,45 +947,6 @@ class _Collector extends RecursiveAstVisitor<void> {
     super.visitTryStatement(node);
   }
 
-  /// 延后执行的盲区：riverpod provider 变量的创建函数（初始化式里的闭包）派生出「没就绪
-  /// 就抛」，变量须带标记——它由 `ref.watch` / `read` 在 riverpod 里执行，调用图里看不到。
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    final NotLoadedThrows? t = throws;
-    final Element? variable = node.declaredFragment?.element;
-    final Expression? init = node.initializer;
-    if (t != null &&
-        init != null &&
-        (variable is TopLevelVariableElement ||
-            variable is FieldElement && variable.isStatic) &&
-        _isProvider((variable! as VariableElement).type) &&
-        !hasThrowsMarker(variable)) {
-      final _Closures closures = _Closures();
-      init.accept(closures);
-      if (closures.bodies.any(
-        (FunctionBody b) => t.bodyThrows(b, NotLoadedFailure.prefs),
-      )) {
-        _add(
-          node,
-          PreferencesViaPrefsCore.unmarkedThrower,
-          'a closure in this initializer throws PrefsNotLoadedError until '
-          'loaded and runs wherever the value is used (a provider\'s create '
-          'function): mark the variable @throwsUntilLoaded',
-        );
-      }
-    }
-    super.visitVariableDeclaration(node);
-  }
-
-  /// [type] 是不是 riverpod 的 provider / family（类型或它的超类型声明在 riverpod 里）。
-  static bool _isProvider(DartType type) {
-    if (type is! InterfaceType) return false;
-    return <InterfaceType>[
-      type,
-      ...type.allSupertypes,
-    ].any((InterfaceType t) => isRiverpodLibrary(t.element.library.uri));
-  }
-
   @override
   void visitSimpleStringLiteral(SimpleStringLiteral node) {
     _sqlRoot(node);
@@ -1137,16 +1098,5 @@ final class _ProviderScopeProbe {
       }
     }
     return false;
-  }
-}
-
-/// 初始化式里的闭包体。
-class _Closures extends RecursiveAstVisitor<void> {
-  final List<FunctionBody> bodies = <FunctionBody>[];
-
-  @override
-  void visitFunctionExpression(FunctionExpression node) {
-    bodies.add(node.body);
-    super.visitFunctionExpression(node);
   }
 }

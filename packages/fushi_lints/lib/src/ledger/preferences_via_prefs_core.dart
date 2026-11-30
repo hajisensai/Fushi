@@ -31,11 +31,6 @@ abstract final class PreferencesViaPrefsCore {
   /// 工作……）有额度，理由里写明那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
   static const String readyCheck = 'ready-check';
 
-  /// 创建函数派生出「没就绪就抛」的 riverpod provider 变量缺 `@throwsUntilLoaded`（创建
-  /// 函数由 `ref.watch` / `read` 在 riverpod 里执行，调用图看不到）：调用方接住它的 `try`
-  /// 就认不出来。没有额度。
-  static const String unmarkedThrower = 'unmarked-thrower';
-
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /
   /// `setPref` 系 / `putPrefStateRow` / `deletePrefStateRows` / `writePrefRowsDirect` /
   /// 变化信号 `watchPref*`）与 `PrefsCore` 的持久层适配都在这一个文件里。
@@ -416,14 +411,7 @@ abstract final class PreferencesViaPrefsCore {
       'packages/fushi_server/bin/',
       'packages/fushi_audio/lib/',
     ],
-    kinds: <String>{
-      table,
-      sql,
-      allTables,
-      seedRows,
-      readyCheck,
-      unmarkedThrower,
-    },
+    kinds: <String>{table, sql, allTables, seedRows, readyCheck},
     allowances: exemptions,
     uncounted: <String, List<String>>{
       table: <String>[entry],

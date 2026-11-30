@@ -320,7 +320,7 @@ final class _World {
 
   bool derives(Object key, NotLoadedFailure failure) {
     final _World? parsed = _parsed;
-    if (parsed != null && key is Element && !language.owns(key)) {
+    if (parsed != null && !language.ownsKey(key)) {
       return parsed.derives(key, failure);
     }
     return _solver(failure).solve(key);
@@ -330,6 +330,9 @@ final class _World {
   bool isSource(ThrowSite site, NotLoadedFailure failure) {
     if (site.direct != null) return site.direct == failure;
     final Object? target = site.target;
+    if (target is ProviderCreate) {
+      return failure == NotLoadedFailure.prefs && _marked(target.variable);
+    }
     if (target is! Element) return false;
     return switch (failure) {
       NotLoadedFailure.prefs => _marked(target),
@@ -428,7 +431,7 @@ final class _Solver {
         final Object? target = site.target;
         if (target == null || !world.language.hasBody(target)) continue;
         final Object w = _keyOf(target);
-        if (target is Element && !world.language.owns(target)) {
+        if (!world.language.ownsKey(w)) {
           // 别的世界（当前库 → 解析树）：那边自己求完，没有回边。
           if (world.derives(w, failure)) r = true;
           continue;
@@ -501,6 +504,90 @@ Object _keyOf(Object target) {
   return lazyInitialized(target) ?? target.baseElement;
 }
 
+/// riverpod provider 的创建函数：provider 变量 [variable] 初始化式里的闭包。`ref.watch` /
+/// `read` / `listen` / `refresh`（[isProviderRead]）它时由 riverpod 执行。
+final class ProviderCreate {
+  const ProviderCreate(this.variable);
+
+  final PropertyInducingElement variable;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProviderCreate && other.variable == variable;
+
+  @override
+  int get hashCode => variable.hashCode;
+}
+
+/// [element] 是不是 riverpod 里执行 provider 的读法（`Ref` / `WidgetRef` /
+/// `ProviderContainer` 的 `watch` / `read` / `listen` / `refresh`）。
+bool isProviderRead(Element? element) {
+  final Element? e = element?.baseElement;
+  return e is MethodElement &&
+      const <String>{'watch', 'read', 'listen', 'refresh'}.contains(e.name) &&
+      e.enclosingElement is InterfaceElement &&
+      isRiverpodLibrary(e.library.uri);
+}
+
+/// 初始化式 [init] 里不嵌在别的闭包里的闭包体（provider 的创建函数）。
+List<AstNode> _createRoots(Expression init) {
+  final _OuterClosures closures = _OuterClosures();
+  init.accept(closures);
+  return closures.bodies;
+}
+
+class _OuterClosures extends RecursiveAstVisitor<void> {
+  final List<AstNode> bodies = <AstNode>[];
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    bodies.add(node.body);
+  }
+}
+
+/// 读 provider 的实参 [e] 执行到的东西：provider 变量（[onVariable]，含 family 调用
+/// `fam(x)`、`.notifier` / `.future` / `.stream`），以及 `.select(f)` 的闭包
+/// （[onClosure]，选择函数在读的地方执行）。[resolve] 按所在世界解析名字。
+void providerParts(
+  Expression e,
+  Element? Function(Expression name) resolve,
+  void Function(PropertyInducingElement variable) onVariable,
+  void Function(FunctionExpression closure) onClosure,
+) {
+  void variable(Expression name) {
+    final Element? element = resolve(name);
+    final PropertyInducingElement? v = element == null
+        ? null
+        : lazyInitialized(element);
+    if (v != null) onVariable(v);
+  }
+
+  const Set<String> wrappers = <String>{'notifier', 'future', 'stream'};
+  final Expression x = e.unParenthesized;
+  switch (x) {
+    case MethodInvocation(:final Expression target)
+        when x.methodName.name == 'select':
+      for (final Argument a in x.argumentList.arguments) {
+        final Expression f = a.argumentExpression.unParenthesized;
+        if (f is FunctionExpression) onClosure(f);
+      }
+      providerParts(target, resolve, onVariable, onClosure);
+    case MethodInvocation():
+      variable(x);
+    case FunctionExpressionInvocation():
+      providerParts(x.function, resolve, onVariable, onClosure);
+    case PrefixedIdentifier() when wrappers.contains(x.identifier.name):
+      providerParts(x.prefix, resolve, onVariable, onClosure);
+    case PropertyAccess(:final Expression target)
+        when wrappers.contains(x.propertyName.name):
+      providerParts(target, resolve, onVariable, onClosure);
+    case SimpleIdentifier() || PrefixedIdentifier() || PropertyAccess():
+      variable(x);
+    default:
+      break;
+  }
+}
+
 /// 构造时跑的、本类非 `late` 实例字段的初始化式（[members] 是类体成员）。
 List<AstNode> _fieldInitializers(Iterable<ClassMember> members) => <AstNode>[
   for (final ClassMember m in members)
@@ -537,6 +624,14 @@ abstract class _Language {
   /// [element] 归不归这个世界取体（当前库的世界只管当前库）。
   bool owns(Element element);
 
+  /// 派生图节点 [key] 归不归这个世界（元素与 provider 创建函数按声明库，闭包 / 局部
+  /// 函数声明节点总归找到它的世界）。
+  bool ownsKey(Object key) => switch (key) {
+    Element() => owns(key),
+    ProviderCreate(:final PropertyInducingElement variable) => owns(variable),
+    _ => true,
+  };
+
   bool hasBody(Object target);
 
   _Body? bodyOf(Object key);
@@ -556,6 +651,10 @@ abstract class _Language {
       FunctionDeclaration() => (
         target.functionExpression.body.isAsynchronous,
         target.functionExpression.body.isGenerator,
+      ),
+      FunctionExpression() => (
+        target.body.isAsynchronous,
+        target.body.isGenerator,
       ),
       _ => (false, false),
     };
@@ -633,8 +732,12 @@ class _ResolvedBodies extends RecursiveAstVisitor<void> {
   void visitVariableDeclaration(VariableDeclaration node) {
     final Element? element = node.declaredFragment?.element;
     final Expression? init = node.initializer;
-    if (element != null && init != null && lazyInitialized(element) != null) {
+    final PropertyInducingElement? lazy = element == null
+        ? null
+        : lazyInitialized(element);
+    if (lazy != null && init != null) {
       _put(element, <AstNode>[init]);
+      map[ProviderCreate(lazy)] = _createRoots(init);
     }
     super.visitVariableDeclaration(node);
   }
@@ -651,6 +754,11 @@ final class _ResolvedLanguage extends _Language {
 
   @override
   bool hasBody(Object target) {
+    if (target is FunctionExpression) return true;
+    if (target is ProviderCreate) {
+      final PropertyInducingElement v = target.variable;
+      return owns(v) ? bodies.containsKey(target) : flow.inDomain(v.library);
+    }
     if (target is! Element) return false;
     if (owns(target)) return bodies.containsKey(_keyOf(target));
     return _executableWithBody(target) && flow.inDomain(target.library!);
@@ -658,6 +766,7 @@ final class _ResolvedLanguage extends _Language {
 
   @override
   _Body? bodyOf(Object key) {
+    if (key is FunctionExpression) return _Body(<AstNode>[key.body], null);
     final List<AstNode>? roots = bodies[key];
     return roots == null ? null : _Body(roots, null);
   }
@@ -740,6 +849,27 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
   }
 
   @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final NodeList<Argument> args = node.argumentList.arguments;
+    if (args.isNotEmpty && isProviderRead(node.methodName.element)) {
+      providerParts(
+        args.first.argumentExpression,
+        (Expression name) => switch (name) {
+          SimpleIdentifier() => name.element,
+          PrefixedIdentifier() => name.identifier.element,
+          PropertyAccess() => name.propertyName.element,
+          MethodInvocation() => name.methodName.element,
+          _ => null,
+        },
+        (PropertyInducingElement v) =>
+            sites.add(ThrowSite(node.methodName, ProviderCreate(v))),
+        (FunctionExpression f) => sites.add(ThrowSite(node.methodName, f)),
+      );
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  @override
   void visitRedirectingConstructorInvocation(
     RedirectingConstructorInvocation node,
   ) {
@@ -808,9 +938,18 @@ final class _ParsedLanguage extends _Language {
   @override
   bool owns(Element element) => true;
 
+  /// `select` 闭包 → 外层体的上下文。
+  final Map<FunctionExpression, _Scope> _closureScopes =
+      <FunctionExpression, _Scope>{};
+
   @override
   bool hasBody(Object target) {
-    if (target is FunctionDeclaration) return true;
+    if (target is FunctionDeclaration || target is FunctionExpression) {
+      return true;
+    }
+    if (target is ProviderCreate) {
+      return cache.inDomain(target.variable.library);
+    }
     if (target is! Element) return false;
     final LibraryElement? library = target.library;
     return _executableWithBody(target) &&
@@ -825,6 +964,15 @@ final class _ParsedLanguage extends _Language {
       return scope == null
           ? null
           : _Body(<AstNode>[key.functionExpression.body], scope);
+    }
+    if (key is FunctionExpression) {
+      final _Scope? scope = _closureScopes[key];
+      return scope == null ? null : _Body(<AstNode>[key.body], scope);
+    }
+    if (key is ProviderCreate) {
+      final _Body? init = bodyOf(key.variable);
+      final AstNode? root = init?.roots.firstOrNull;
+      return root is Expression ? _Body(_createRoots(root), init!.ctx) : null;
     }
     if (key is! Element) return null;
     final LibraryElement? library = key.library;
@@ -1266,7 +1414,43 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    _add(node.methodName, language._invoked(node, scope, <AstNode>{}));
+    final Object? invoked = language._invoked(node, scope, <AstNode>{});
+    final NodeList<Argument> args = node.argumentList.arguments;
+    if (args.isNotEmpty && invoked is Element && isProviderRead(invoked)) {
+      providerParts(
+        args.first.argumentExpression,
+        (Expression name) => switch (name) {
+          SimpleIdentifier() => _element(language.resolveName(name, scope)),
+          PrefixedIdentifier() => _element(
+            language._memberOf(
+              name.prefix,
+              name.identifier.name,
+              scope,
+              <AstNode>{},
+            ),
+          ),
+          PropertyAccess() => _element(
+            language._memberOf(
+              name.realTarget,
+              name.propertyName.name,
+              scope,
+              <AstNode>{},
+            ),
+          ),
+          MethodInvocation() => _element(
+            language._invoked(name, scope, <AstNode>{}),
+          ),
+          _ => null,
+        },
+        (PropertyInducingElement v) =>
+            sites.add(ThrowSite(node.methodName, ProviderCreate(v))),
+        (FunctionExpression f) {
+          language._closureScopes[f] = scope;
+          sites.add(ThrowSite(node.methodName, f));
+        },
+      );
+    }
+    _add(node.methodName, invoked);
     // 方法名本身不再按裸名字认一次。
     node.target?.accept(this);
     node.typeArguments?.accept(this);
@@ -1383,6 +1567,8 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
     if (parent is Label || parent is ConstructorName) return;
     _add(node, _readable(language.resolveName(node, scope)));
   }
+
+  static Element? _element(Object? ref) => ref is Element ? ref : null;
 
   /// 读（不是调用）一个名字时，方法 / 函数是 tear-off，不执行。
   static Object? _readable(Object? ref) => switch (ref) {

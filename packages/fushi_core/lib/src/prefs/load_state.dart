@@ -15,18 +15,15 @@ final class LoadState {
 /// 见 [LoadState]。
 const LoadState loadState = LoadState();
 
-/// 标记「没装载就抛 [PrefsNotLoadedError]」、而 `fushi_lints` 从函数体派生不出来的访问器。
+/// 标记「没装载就抛 [PrefsNotLoadedError]」、而 `fushi_lints` 从调用图派生不出来的访问。
 ///
 /// 去掉「装载了没有」的分支以后，同一个问法的另一种写法是靠异常问：在 `try` 里做一次没装载
 /// 就抛的访问、`catch` 住再给默认值。`fushi_lints` 的 ready-check 按调用图跨库派生这类
-/// 访问（体里有没被自己接住的 `throw PrefsNotLoadedError`，或访问了另一个这类成员），
-/// 转发者（`bool get x => prefsRepo.x`）、类型化 getter 都不用标。这个标记只补派生看不见
-/// 执行的两处，规则的 `unmarked-thrower` 一类要求它在：
-/// * 被「没装载就抛」的实现覆盖、自己又派生不出的成员（抽象接口 getter、给默认的基类实现）
-///   ——经接口类型的静态访问看不见实现；
-/// * 初始化式里的闭包会抛的顶层 / 静态变量（riverpod provider 的创建函数，由
-///   `ref.watch` 在别处执行）。
-/// 标在有体的成员上也认（当作这条失败的来源），只是不必要。
+/// 访问（体里有没被自己接住的 `throw PrefsNotLoadedError`，或访问了另一个这类成员——转发者、
+/// 类型化 getter、懒初始化字段、构造初始化、`ref.watch` / `read` 读到的 provider 创建函数都
+/// 由体派生），不要求标记。这个标记只是派生边界外的补充来源，不是必须的：返回 provider 的
+/// 函数（`prefProvider(key)`，读它的地方经函数返回值才到 provider）、抽象接口成员（经接口
+/// 的静态类型访问看不见别的库里的实现）。标在有体的成员上也认，只是不必要。
 final class ThrowsUntilLoaded {
   const ThrowsUntilLoaded();
 }

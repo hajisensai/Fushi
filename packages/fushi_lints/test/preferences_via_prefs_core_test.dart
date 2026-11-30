@@ -846,49 +846,50 @@ Object x3(C o) {
             t.lint(src.indexOf('o.g()') + 2, 1),
           ]);
         },
-    'unmarkedThrower_providerCreate_reported':
+    'readyCheck_providerReadsDerive_reported':
         (PreferencesViaPrefsCoreTest t) async {
-          // 不变式：派生看不见执行的地方，标记必须在——只剩一处：riverpod provider 变量的
-          // 创建函数（初始化式里的闭包）由 `ref.watch` / `read` 在 riverpod 里执行，调用图
-          // 里看不到。计在变量上；带了标记不计。普通的函数值（不是 provider）是派生的边界
-          // （闭包值在调用方执行），不要求标记。虚分派不要求标记：经接口 / 基类的静态类型
-          // 访问时看不见别的库里的覆盖实现，是写明的边界（覆盖方自己的体照样派生）。
+          // 不变式：经 riverpod 的 watch / read 读 provider 会执行它的创建函数与 `.select`
+          // 的选择函数，二者派生出「没就绪就抛」时，读它的地方就是一次会抛的访问（同库、跨库
+          // 都派生，不要标记）。provider 变量带标记照样认；普通函数值（不是经 riverpod 读的）
+          // 是闭包值的边界，不算。虚分派按静态目标派生：经接口类型读别的库里的实现看不见
+          // （边界），接口成员带了标记就认。
           t.writePackageFile('lib/src/models/app_model.dart', _appModel);
           t.writePackageFile('lib/src/host.dart', _host);
+          t.writePackageFile('lib/src/providers.dart', _providers);
           const String src = '''
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/src/prefs/load_state.dart';
 import 'package:test/src/host.dart';
 import 'package:test/src/models/app_model.dart';
+import 'package:test/src/providers.dart';
 
 Object make(Object Function(Object) f) => f;
 
-class Impl implements Host {
-  Object? _p;
-  Object get prefsRepo => _p ?? (throw PrefsNotLoadedError('x'));
-  bool get other => true;
-}
-
-class Derived extends Base {
-  Derived(this.app);
-  final AppModel app;
-  bool get flag => app.flagPref;
-}
-
-final Provider<Object> provider =
-    Provider<Object>((Object ref) => throw PrefsNotLoadedError('p'));
+final Provider<Object> local =
+    Provider<Object>((Ref ref) => throw PrefsNotLoadedError('p'));
 
 @throwsUntilLoaded
-final Provider<Object> marked =
-    Provider<Object>((Object ref) => throw PrefsNotLoadedError('p'));
+final Provider<Object> marked = Provider<Object>((Ref ref) => 1);
 
-final Provider<Object> safeProvider = Provider<Object>((Object ref) => 1);
+final Provider<Object> safe = Provider<Object>((Ref ref) => 1);
 
 final Object plainClosure = make((Object ref) => throw PrefsNotLoadedError('p'));
 
-class P {
-  static final Provider<bool> sp =
-      Provider<bool>((Object r) => (r as AppModel).flagPref);
+Object reads(Ref ref) {
+  try {
+    return <Object>[
+      ref.watch(local),
+      ref.read(marked),
+      ref.watch(safe),
+      ref.watch(appProvider.select((AppModel m) => m.flagPref)),
+      ref.watch(appProvider.select((AppModel m) => m.flag)),
+      ref.watch(remoteFlag),
+      ref.read(remoteSafe),
+      plainClosure,
+    ];
+  } catch (_) {
+    return 0;
+  }
 }
 
 bool viaHost(Host h) {
@@ -908,16 +909,12 @@ bool viaMarked(MarkedHost h) {
 }
 ''';
           await t.assertDiagnostics(src, <ExpectedDiagnostic>[
-            t.lintAt(
-              src,
-              'provider =\n'
-              "    Provider<Object>((Object ref) => throw PrefsNotLoadedError('p'))",
-            ),
-            t.lintAt(
-              src,
-              'sp =\n'
-              '      Provider<bool>((Object r) => (r as AppModel).flagPref)',
-            ),
+            t.lintAt(src, 'watch(local)', length: 5),
+            t.lintAt(src, 'read(marked)', length: 4),
+            // 读带标记的变量本身也是一处来源（标记的含义是「访问它就会抛」）。
+            t.lintAt(src, 'marked),', length: 6),
+            t.lintAt(src, 'watch(appProvider', length: 5),
+            t.lintAt(src, 'watch(remoteFlag)', length: 5),
             t.lintAt(src, 'prefsRepo == 1;', occurrence: 1, length: 9),
           ]);
         },
@@ -1419,6 +1416,21 @@ class Base {
 }
 ''';
 
+/// 别的库里的 provider：创建函数经调用图派生（读它的地方在另一个库）。
+const String _providers = '''
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:test/src/models/app_model.dart';
+
+final Provider<AppModel> appProvider = Provider<AppModel>((Ref ref) => AppModel());
+
+final Provider<bool> remoteFlag = Provider<bool>((Ref ref) {
+  final AppModel a = ref.watch(appProvider);
+  return a.flagPref;
+});
+
+final Provider<int> remoteSafe = Provider<int>((Ref ref) => 1);
+''';
+
 /// 别的库里的懒初始化：`late` 字段、静态变量、构造时跑的初始化列表。
 const String _lazy = '''
 import 'package:test/src/models/app_model.dart';
@@ -1506,9 +1518,19 @@ abstract class CommonDatabase {
 ''';
 
 const String _riverpod = '''
-class Provider<T> {
+class Ref {
+  T watch<T>(ProviderListenable<T> p) => throw 0;
+  T read<T>(ProviderListenable<T> p) => throw 0;
+}
+
+class ProviderListenable<T> {
+  ProviderListenable<S> select<S>(S Function(T value) f) =>
+      ProviderListenable<S>();
+}
+
+class Provider<T> extends ProviderListenable<T> {
   Provider(this.create);
-  final T Function(Object ref) create;
+  final T Function(Ref ref) create;
 }
 
 class ProviderScope {
