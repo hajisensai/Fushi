@@ -169,6 +169,7 @@ void main() {
         NativeDatabase.memory(),
       );
       addTearDown(other.close);
+      await appPrefsCore(other).load();
       final ReaderSettings otherReader = ReaderSettings(other);
       await otherReader.initialise();
       await otherReader.setCustomFonts(font('B'));

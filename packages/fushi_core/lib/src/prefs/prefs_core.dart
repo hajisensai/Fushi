@@ -265,8 +265,7 @@ final class PrefsCore {
     throw PrefsNotLoadedError(
       'PrefsCore read before load(): preferences are not loaded yet, a read '
       'here would pass defaults off as user settings. Await load() first '
-      '(PreferencesRepository.loadFromDb / ServerPrefs.open / '
-      'ReaderSettings.initialise).',
+      '(PreferencesRepository.loadFromDb / ServerPrefs.open / PrefsCore.load).',
     );
   }
 

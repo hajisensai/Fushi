@@ -314,8 +314,11 @@ void main() {
       }
     });
 
-    test('DB / prefs 未就绪时返回空集而不是抛异常', () {
-      expect(configuredDictionaryFontPaths(_UnreadyAppModel()), isEmpty);
+    test('偏好没装载就取白名单直接抛专用错误，不拿空集冒充用户设置', () {
+      expect(
+        () => configuredDictionaryFontPaths(_UnreadyAppModel()),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
     });
 
     // BUG-2916：iOS / macOS 不再把字体 base64 内联进静态段。注入侧在这两个平台
