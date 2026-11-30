@@ -12,8 +12,9 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show commandChainWantsJson;
 import 'package:fushi_server/src/commands/import_commands.dart';
-import 'package:fushi_server/src/json_stdout_isolation.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

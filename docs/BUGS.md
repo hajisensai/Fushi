@@ -36,10 +36,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4899 条。点号进各自文件。
+> 共 4900 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5646](bugs/BUG-5646-cli-json-render-not-unified.md) | 🚧 | 🚧 | CLI --json 结果渲染格式未收成一份 |
 | [BUG-5643](bugs/BUG-5643-isolate-envelopes-torrent-aacs.md) | ✅ | ✅ | 内嵌 torrent worker 仍手写错误信封（失败只剩文本），没走 fushi_isolate_reply |
 | [BUG-5640](bugs/BUG-5640-isolate-error-envelopes-hand-rolled.md) | ✅ | ✅ | 其余 worker isolate 各自手写错误信封（丢类型 / 按标签重建 / 重复实现），没走共享的 fushi_isolate_reply |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |

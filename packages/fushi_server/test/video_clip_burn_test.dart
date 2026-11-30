@@ -11,8 +11,7 @@ import 'package:args/args.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
 import 'package:fushi_server/src/commands/command_io.dart'
-    show kExitFailure, kExitOk, kExitUnavailable, kExitUsage;
-import 'package:fushi_server/src/commands/video_cli_support.dart';
+    show CommandIo, kExitFailure, kExitOk, kExitUnavailable, kExitUsage;
 import 'package:fushi_server/src/commands/video_commands.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -188,7 +187,7 @@ void main() {
         p.join(temp.path, 'o.mp4'),
         ...extra,
       ]),
-      io: CliIo(out: StringBuffer(), err: err),
+      io: CommandIo(out: StringBuffer(), err: err),
       deps: VideoDeps(
         ffmpegProblem: ({required bool probe}) async => null,
         ffmpegBackend: () => backend,
@@ -314,7 +313,7 @@ void main() {
           subs.path,
           '--json',
         ]),
-        io: CliIo(out: json, err: err, json: true),
+        io: CommandIo(out: json, err: err, json: true),
         deps: const VideoDeps(),
       );
       expect(code, kExitOk, reason: '$json\n$err');

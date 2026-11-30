@@ -210,7 +210,7 @@ class AudiobookCommands extends CliModule {
       );
       final AudiobookHealth health = result.health;
       if (json) {
-        _io.json(<String, Object?>{
+        _io.writeJson(<String, Object?>{
           'bookKey': bookKey,
           'subtitle': subtitle,
           'audio': result.persistedAudioPaths,

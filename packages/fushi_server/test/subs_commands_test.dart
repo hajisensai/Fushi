@@ -18,8 +18,13 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/subs_commands.dart';
 import 'package:fushi_server/src/commands/command_io.dart'
-    show kExitFailure, kExitNoInput, kExitOk, kExitUnavailable, kExitUsage;
-import 'package:fushi_server/src/commands/video_cli_support.dart';
+    show
+        CommandIo,
+        kExitFailure,
+        kExitNoInput,
+        kExitOk,
+        kExitUnavailable,
+        kExitUsage;
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:path/path.dart' as p;
@@ -354,7 +359,7 @@ void main() {
             '--json',
           ]),
           rt: rt,
-          io: CliIo(out: out, err: StringBuffer(), json: true),
+          io: CommandIo(out: out, err: StringBuffer(), json: true),
           deps: SubsDeps(
             providerFactory: (String id, SubsCredentials c) => provider,
             environment: const <String, String>{kJimakuApiKeyEnv: 'jk'},
@@ -409,7 +414,7 @@ void main() {
         (ServerRuntime rt) => runSubsCommand(
           _parse(<String>['search', video.path, '--provider', 'jimaku']),
           rt: rt,
-          io: CliIo(out: StringBuffer(), err: StringBuffer()),
+          io: CommandIo(out: StringBuffer(), err: StringBuffer()),
           deps: deps,
         ),
       );
@@ -424,7 +429,7 @@ void main() {
             '--json',
           ]),
           rt: rt,
-          io: CliIo(out: out, err: StringBuffer(), json: true),
+          io: CommandIo(out: out, err: StringBuffer(), json: true),
           deps: deps,
         ),
       );
@@ -450,7 +455,7 @@ void main() {
             video.path,
           ]),
           rt: rt,
-          io: CliIo(out: StringBuffer(), err: StringBuffer()),
+          io: CommandIo(out: StringBuffer(), err: StringBuffer()),
           deps: deps,
         ),
       );
@@ -460,7 +465,7 @@ void main() {
         (ServerRuntime rt) => runSubsCommand(
           _parse(args),
           rt: rt,
-          io: CliIo(out: StringBuffer(), err: StringBuffer()),
+          io: CommandIo(out: StringBuffer(), err: StringBuffer()),
           deps: deps,
         ),
       );
@@ -491,7 +496,7 @@ void main() {
             '--json',
           ]),
           rt: rt,
-          io: CliIo(out: out, err: StringBuffer(), json: true),
+          io: CommandIo(out: out, err: StringBuffer(), json: true),
           deps: SubsDeps(
             providerFactory: (String id, SubsCredentials c) {
               built = true;
@@ -514,7 +519,7 @@ void main() {
         (ServerRuntime rt) => runSubsCommand(
           _parse(<String>['search', video.path, '--provider', 'jimaku']),
           rt: rt,
-          io: CliIo(out: StringBuffer(), err: StringBuffer()),
+          io: CommandIo(out: StringBuffer(), err: StringBuffer()),
           deps: SubsDeps(
             providerFactory: (String id, SubsCredentials c) => provider,
             environment: const <String, String>{kJimakuApiKeyEnv: 'jk'},
@@ -601,7 +606,7 @@ void main() {
             'jimaku',
           ]),
           rt: rt,
-          io: CliIo(out: StringBuffer(), err: StringBuffer()),
+          io: CommandIo(out: StringBuffer(), err: StringBuffer()),
           deps: SubsDeps(
             providerFactory: (String id, SubsCredentials c) => provider,
             environment: const <String, String>{kJimakuApiKeyEnv: 'jk'},
@@ -630,7 +635,7 @@ void main() {
       final StringBuffer out = StringBuffer();
       final int code = await subsCheck(
         _parse(<String>['check', video.path, sub.path, '--json']),
-        io: CliIo(out: out, err: StringBuffer(), json: true),
+        io: CommandIo(out: out, err: StringBuffer(), json: true),
         deps: SubsDeps(probeDurationMs: (String path) async => durationMs),
       );
       return (code, jsonDecode(out.toString()) as Map<String, Object?>);
@@ -664,7 +669,7 @@ void main() {
     });
 
     test('缺文件 66、缺参数 64', () async {
-      final CliIo io = CliIo(out: StringBuffer(), err: StringBuffer());
+      final CommandIo io = CommandIo(out: StringBuffer(), err: StringBuffer());
       expect(
         await subsCheck(
           _parse(<String>['check', video.path]),
@@ -691,7 +696,10 @@ void main() {
       final File sub = File(p.join(temp.path, 'sync.srt'))
         ..writeAsStringSync(_srt(_irregularStarts(30)));
       await withRt((ServerRuntime rt) async {
-        final CliIo io = CliIo(out: StringBuffer(), err: StringBuffer());
+        final CommandIo io = CommandIo(
+          out: StringBuffer(),
+          err: StringBuffer(),
+        );
         expect(
           await subsSync(
             _parse(<String>['sync', video.path, sub.path]),
@@ -706,7 +714,7 @@ void main() {
         expect(
           await subsSync(
             _parse(<String>['sync', video.path, sub.path, '--json']),
-            io: CliIo(out: out, err: StringBuffer(), json: true),
+            io: CommandIo(out: out, err: StringBuffer(), json: true),
             deps: SubsDeps(
               ffmpegProblem: ({required bool probe}) async => null,
               loadReferences: (String path) async => const [],
@@ -767,7 +775,7 @@ void main() {
           final StringBuffer out = StringBuffer();
           final int code = await subsSync(
             _parse(<String>['sync', video.path, sub.path, '--force', '--json']),
-            io: CliIo(out: out, err: StringBuffer(), json: true),
+            io: CommandIo(out: out, err: StringBuffer(), json: true),
             deps: const SubsDeps(),
           );
           final Map<String, Object?> json =
@@ -785,7 +793,7 @@ void main() {
           expect(
             await subsSync(
               _parse(<String>['sync', video.path, sub.path]),
-              io: CliIo(out: StringBuffer(), err: StringBuffer()),
+              io: CommandIo(out: StringBuffer(), err: StringBuffer()),
               deps: const SubsDeps(),
             ),
             kExitFailure,
@@ -793,7 +801,7 @@ void main() {
           expect(
             await subsRestore(
               _parse(<String>['restore', sub.path]),
-              io: CliIo(out: StringBuffer(), err: StringBuffer()),
+              io: CommandIo(out: StringBuffer(), err: StringBuffer()),
             ),
             kExitOk,
           );
@@ -803,7 +811,7 @@ void main() {
           expect(
             await subsCheck(
               _parse(<String>['check', video.path, ref.path]),
-              io: CliIo(out: StringBuffer(), err: StringBuffer()),
+              io: CommandIo(out: StringBuffer(), err: StringBuffer()),
               deps: const SubsDeps(),
             ),
             kExitOk,

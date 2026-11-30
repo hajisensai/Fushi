@@ -23,6 +23,8 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show addJsonFlag, wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 
@@ -317,7 +319,7 @@ class StatsModule extends CliModule {
 
   @override
   void register(ArgParser parser) {
-    parser.addCommand('stats').addCommand('show')
+    addJsonFlag(parser.addCommand('stats').addCommand('show'))
       ..addOption(
         'window',
         abbr: 'w',
@@ -344,8 +346,7 @@ class StatsModule extends CliModule {
         'media',
         help: tr('按媒体最多列出几条', 'Maximum number of media entries to list'),
         defaultsTo: '20',
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      );
   }
 
   @override
@@ -423,7 +424,7 @@ stats show [--window today|7d|30d|all] [--kind read|watch|play] [--json]
       );
       return _exitUsage;
     }
-    final bool json = sub['json'] as bool;
+    final bool json = wantsJson(sub);
     return ctx.withRuntime((ServerRuntime rt) async {
       applyStatDayResetHourFromPrefs(rt.prefs);
       final StatFacts facts = await loadStatFacts(rt.db, activityLimit: 0);

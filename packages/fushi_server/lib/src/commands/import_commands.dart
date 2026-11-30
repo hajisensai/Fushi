@@ -688,7 +688,7 @@ class ImportCommands extends CliModule {
     final int skipped = count('skipped');
     final int failed = count('failed');
     if (json) {
-      _io.json(<String, Object?>{
+      _io.writeJson(<String, Object?>{
         'imported': imported,
         'skipped': skipped,
         'failed': failed,
@@ -725,7 +725,7 @@ class ImportCommands extends CliModule {
   Future<int> _backfillIsbn(ServerRuntime rt, {required bool json}) async {
     final int written = await backfillEpubIsbns(rt.db);
     if (json) {
-      _io.json(<String, Object?>{'written': written});
+      _io.writeJson(<String, Object?>{'written': written});
     } else {
       _io.out.writeln(
         tr('已回填 ISBN: $written 本', 'ISBN backfilled: $written books'),

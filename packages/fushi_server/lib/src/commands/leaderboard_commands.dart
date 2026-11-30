@@ -47,6 +47,9 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/command_io.dart'
     show
+        CommandIo,
+        addJsonFlag,
+        wantsJson,
         kExitDataError,
         kExitFailure,
         kExitNoPerm,
@@ -54,7 +57,6 @@ import 'package:fushi_server/src/commands/command_io.dart'
         kExitTempFail,
         kExitUnavailable,
         kExitUsage;
-import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/leaderboard_store.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
@@ -402,10 +404,10 @@ class LeaderboardModule extends CliModule {
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
     final ArgResults? sub = command.command;
-    final CliIo io = CliIo(
+    final CommandIo io = CommandIo(
       out: out ?? stdout,
       err: err ?? stderr,
-      json: sub != null && jsonFlag(sub),
+      json: sub != null && wantsJson(sub),
     );
     if (sub == null) {
       io.err.writeln(_usage);
@@ -460,7 +462,7 @@ class LeaderboardModule extends CliModule {
     });
   }
 
-  Future<int> _requestCode(ArgResults sub, CliIo io) async {
+  Future<int> _requestCode(ArgResults sub, CommandIo io) async {
     final String email = ((sub['email'] as String?) ?? '').trim();
     if (!isPlausibleLeaderboardEmail(email)) {
       return io.fail(
@@ -560,7 +562,7 @@ class _Session {
 
   final LeaderboardModule module;
   final ServerRuntime rt;
-  final CliIo io;
+  final CommandIo io;
   final int profileId;
   final ServerLeaderboardStore store;
 

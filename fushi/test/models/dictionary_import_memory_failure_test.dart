@@ -25,6 +25,13 @@ final class _LoadFailure extends Error {
   String toString() => '_LoadFailure: libfushidicts';
 }
 
+/// 文本里带「out of memory」、但不是 [OutOfMemoryError] 的程序错误：照样属于「其余
+/// Error」，不能因为文案像内存问题就弹内存模式提示。
+final class _MemoryWordedError extends Error {
+  @override
+  String toString() => 'native assertion: out of memory pool index';
+}
+
 const FushiImportResult _nativeRejected = FushiImportResult(
   success: false,
   title: '',
@@ -156,6 +163,21 @@ void main() {
       throwsA(isA<_LoadFailure>()),
     );
     expect(run.nativeCalls, <String>['a_unloadable']);
+    expect(memoryHints, 0);
+  });
+
+  test('其余 Error 文本里带 out of memory：照样原样抛出，不弹内存模式提示', () async {
+    final _Run run = await _setUp(<String, FushiImportResult Function()>{
+      'a_worded': () => throw _MemoryWordedError(),
+      'b_never': () => _nativeRejected,
+    });
+    int memoryHints = 0;
+
+    await expectLater(
+      _importBatch(run, onMemoryError: () => memoryHints++),
+      throwsA(isA<_MemoryWordedError>()),
+    );
+    expect(run.nativeCalls, <String>['a_worded']);
     expect(memoryHints, 0);
   });
 }

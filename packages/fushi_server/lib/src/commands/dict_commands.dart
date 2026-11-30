@@ -21,6 +21,8 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show addJsonFlag, wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
@@ -347,13 +349,7 @@ class DictCliModule extends CliModule {
 
   @override
   void register(ArgParser parser) {
-    parser
-        .addCommand('dict')
-        .addFlag(
-          'json',
-          negatable: false,
-          help: tr('机器可读输出', 'Machine-readable output'),
-        );
+    addJsonFlag(parser.addCommand('dict'));
   }
 
   @override
@@ -372,7 +368,7 @@ Dictionaries (offline; changes reach the engine after serve restarts):
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final bool json = command['json'] as bool;
+    final bool json = wantsJson(command);
     final List<String> rest = command.rest;
     final String verb = rest.isEmpty ? '' : rest.first;
     switch (verb) {

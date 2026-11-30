@@ -16,6 +16,7 @@ import 'package:args/args.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 import 'package:fushi_server/src/ctl/admin_client.dart';
+import 'package:fushi_server/src/commands/command_io.dart' show wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 
 /// 往 `ctl` 参数表里补 `downloads add` 用到的选项。
@@ -171,7 +172,7 @@ Future<int> runCtlDownloadAdd(
     }
   }
   if (listFiles) {
-    _renderFileList(meta!, out, json: command['json'] as bool);
+    _renderFileList(meta!, out, json: wantsJson(command));
     return 0;
   }
 
@@ -231,12 +232,12 @@ Future<int> runCtlDownloadAdd(
     response = await client.post('/api/admin/downloads', body: body);
   } on AdminApiException catch (ex) {
     err.writeln(tr('POST downloads 失败: $ex', 'POST downloads failed: $ex'));
-    if (command['json'] as bool && ex.body != null) {
+    if (wantsJson(command) && ex.body != null) {
       out.writeln(_pretty(ex.body));
     }
     return exitCodeFor(ex);
   }
-  if (command['json'] as bool) {
+  if (wantsJson(command)) {
     out.writeln(_pretty(response));
     return 0;
   }

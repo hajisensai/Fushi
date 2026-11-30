@@ -421,24 +421,25 @@ class DictionaryImportManager {
         if (tempZip.existsSync()) tempZip.deleteSync();
       }
     } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('DictImport(dir)', e, stack);
-      // BUG-082: do not block 3s per failure; signal the memory case once and
-      // rethrow so the caller can report the failure.
-      final bool mem = _isMemoryError(e) && !lowMemoryMode;
-      if (mem) onMemoryError?.call();
-      throw DictionaryImportException(e, isMemoryError: mem);
+      throw _oneDictionaryFailed(
+        'DictImport(dir)',
+        e,
+        stack,
+        lowMemoryMode,
+        onMemoryError,
+      );
     } on OutOfMemoryError catch (e, stack) {
-      // 内存耗尽是「这一本太大」：照旧提示一次内存模式、记成这一本失败（BUG-082 逐本收集），
-      // 批量调用方接着导下一本。它不是原生库加载失败，不会把加载失败换成业务异常。
-      ErrorLogService.instance.log('DictImport(dir)', e, stack);
-      final bool mem = !lowMemoryMode;
-      if (mem) onMemoryError?.call();
-      throw DictionaryImportException(e, isMemoryError: mem);
+      throw _oneDictionaryFailed(
+        'DictImport(dir)',
+        e,
+        stack,
+        lowMemoryMode,
+        onMemoryError,
+      );
     } on Error catch (e, stack) {
-      // 原生库加载失败 / 程序错误：记日志后原样抛出，不包成「这一本导入失败」的业务异常（批量
-      // 调用方按「只接业务异常」整批中止）。
+      // 原生库加载失败 / 程序错误：只记日志后原样抛出，不包成「这一本导入失败」的业务异常
+      // （批量调用方按「只接业务异常」整批中止）。
       ErrorLogService.instance.log('DictImport(dir)', e, stack);
-      if (_isMemoryError(e) && !lowMemoryMode) onMemoryError?.call();
       rethrow;
     }
   }
@@ -851,23 +852,24 @@ class DictionaryImportManager {
       progressNotifier.value = t.import_complete;
       onImportSuccess();
     } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('DictImport(file)', e, stack);
-      // BUG-082: do not block 3s per failed dictionary. Signal the memory case
-      // once and rethrow a typed exception so the batch caller can collect the
-      // failure and show a single summary at the end.
-      final bool mem = _isMemoryError(e) && !lowMemoryMode;
-      if (mem) onMemoryError?.call();
-      throw DictionaryImportException(e, isMemoryError: mem);
+      throw _oneDictionaryFailed(
+        'DictImport(file)',
+        e,
+        stack,
+        lowMemoryMode,
+        onMemoryError,
+      );
     } on OutOfMemoryError catch (e, stack) {
-      // 同目录导入：内存耗尽记成这一本失败、提示一次内存模式，批量接着导下一本。
-      ErrorLogService.instance.log('DictImport(file)', e, stack);
-      final bool mem = !lowMemoryMode;
-      if (mem) onMemoryError?.call();
-      throw DictionaryImportException(e, isMemoryError: mem);
+      throw _oneDictionaryFailed(
+        'DictImport(file)',
+        e,
+        stack,
+        lowMemoryMode,
+        onMemoryError,
+      );
     } on Error catch (e, stack) {
-      // 同目录导入：其余 Error 记日志后原样抛出，不包成业务异常。
+      // 同目录导入：其余 Error 只记日志后原样抛出，不包成业务异常。
       ErrorLogService.instance.log('DictImport(file)', e, stack);
-      if (_isMemoryError(e) && !lowMemoryMode) onMemoryError?.call();
       rethrow;
     }
   }
@@ -1248,9 +1250,28 @@ class DictionaryImportManager {
     return <String, String>{...fromIndex, ...override};
   }
 
-  static bool _isMemoryError(Object e) {
-    final msg = e.toString().toLowerCase();
-    return e is OutOfMemoryError || msg.contains('out of memory');
+  /// 逐本导入失败的分类，目录导入与同目录导入共用这一份（BUG-082 逐本收集）。
+  ///
+  /// [failure] 只会是这一本的业务失败（[Exception]）或内存耗尽（[OutOfMemoryError]，
+  /// 「这一本太大」，不是原生库加载失败）：记日志后包成 [DictionaryImportException] 交批量
+  /// 调用方收集、接着导下一本；内存类（[OutOfMemoryError]，或原生层报上来的
+  /// 「out of memory」异常）在非低内存模式下提示一次。其余 [Error] 不经这里：调用点只记
+  /// 日志后原样 rethrow，批量整批中止。
+  static DictionaryImportException _oneDictionaryFailed(
+    String tag,
+    Object failure,
+    StackTrace stack,
+    bool lowMemoryMode,
+    VoidCallback? onMemoryError,
+  ) {
+    assert(failure is Exception || failure is OutOfMemoryError);
+    ErrorLogService.instance.log(tag, failure, stack);
+    final bool mem =
+        !lowMemoryMode &&
+        (failure is OutOfMemoryError ||
+            failure.toString().toLowerCase().contains('out of memory'));
+    if (mem) onMemoryError?.call();
+    return DictionaryImportException(failure, isMemoryError: mem);
   }
 
   /// 「已是最新、跳过」的提示：进度文字 + 一条 toast，**不阻塞**导入循环。

@@ -40,7 +40,7 @@ import 'package:fushi_server/src/admin/admin_server.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/cli_modules.dart';
 import 'package:fushi_server/src/commands/command_io.dart'
-    show kExitUnavailable;
+    show commandChainWantsJson, kExitUnavailable;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/dictionary_host.dart'
@@ -60,7 +60,8 @@ const String kDefaultConfigFileName = 'fushi_server.yaml';
 bool? _explicitFlag(ArgResults results, String name) =>
     results.wasParsed(name) ? results[name] as bool : null;
 
-ArgParser _buildParser() {
+/// 整个 CLI 的参数表（顶层选项 + `ctl` + 全部 [kCliModules]）。守卫测试也从这里取同一份。
+ArgParser buildFushiServerCliParser() {
   final ArgParser parser = ArgParser()
     ..addOption(
       'config',
@@ -213,7 +214,7 @@ Future<int> runFushiServerCli(List<String> args) async {
     args,
     defaultConfigFileName: kDefaultConfigFileName,
   );
-  final ArgParser parser = _buildParser();
+  final ArgParser parser = buildFushiServerCliParser();
   final ArgResults results;
   try {
     results = parser.parse(args);

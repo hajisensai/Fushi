@@ -16,6 +16,8 @@ import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show addJsonFlag, wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
@@ -134,7 +136,7 @@ class ExportModule extends CliModule {
 
   @override
   void register(ArgParser parser) {
-    parser.addCommand('export')
+    addJsonFlag(parser.addCommand('export'))
       ..addOption(
         'out',
         abbr: 'o',
@@ -144,8 +146,7 @@ class ExportModule extends CliModule {
         'force',
         negatable: false,
         help: tr('覆盖已存在的输出文件', 'Overwrite an existing output file'),
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      );
   }
 
   @override
@@ -214,7 +215,7 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
         if (await partial.exists()) await partial.delete();
       }
       final int bytes = await written.length();
-      if (command['json'] as bool) {
+      if (wantsJson(command)) {
         o.writeln(
           jsonEncode(<String, Object?>{
             'kind': kind.arg,

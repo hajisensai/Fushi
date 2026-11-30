@@ -250,11 +250,12 @@ class RwkvWorker {
     );
   }
 
-  /// 释放 runtime 并结束 isolate；挂起的调用以 [StateError] 结束。
+  /// 释放 runtime 并结束 isolate；挂起的调用以 [StateError] 结束。worker 已判死时没有
+  /// runtime 可释放，跳过发送直接收尾，不把判死的错误再抛一次。
   Future<void> close() async {
     if (_closed) return;
     try {
-      await _call<void>(_Op.close);
+      if (_death == null) await _call<void>(_Op.close);
     } finally {
       _closed = true;
       await _subscription.cancel();

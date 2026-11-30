@@ -14,6 +14,8 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_server/src/assistant_host.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show addJsonFlag, wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 
@@ -92,7 +94,7 @@ class DiscoverModule extends CliModule {
 
   @override
   void register(ArgParser parser) {
-    parser.addCommand('discover').addCommand('search')
+    addJsonFlag(parser.addCommand('discover').addCommand('search'))
       ..addOption(
         'domain',
         help: tr(
@@ -121,8 +123,7 @@ class DiscoverModule extends CliModule {
           '资料语言（缺省读配置 metadata_locale / 偏好）',
           'Metadata language (defaults to the metadata_locale config / preference)',
         ),
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      );
   }
 
   @override
@@ -234,7 +235,7 @@ discover search <query> [--category movie|tv|anime] [--year Y] [--page N] [--siz
             ),
           );
         }
-        if (sub['json'] as bool) {
+        if (wantsJson(sub)) {
           o.writeln(const JsonEncoder.withIndent('  ').convert(report));
         } else {
           final List<Object?> items = report['items']! as List<Object?>;

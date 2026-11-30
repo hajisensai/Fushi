@@ -23,6 +23,8 @@ import 'package:args/args.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_api.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_tv_auth.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show addJsonFlag, wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:http/http.dart' as http;
@@ -193,13 +195,9 @@ class MediaServerModule extends CliModule {
           defaultsTo: '10',
         );
     plex.addCommand('logout');
-    plex
-        .addCommand('status')
-        .addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
-    plex
-        .addCommand('servers')
-        .addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
-    plex.addCommand('ls')
+    addJsonFlag(plex.addCommand('status'));
+    addJsonFlag(plex.addCommand('servers'));
+    addJsonFlag(plex.addCommand('ls'))
       ..addOption(
         'server',
         help: tr(
@@ -226,8 +224,7 @@ class MediaServerModule extends CliModule {
         help: tr('分页起点', 'Page start offset'),
         defaultsTo: '0',
       )
-      ..addOption('size', help: tr('每页条数', 'Items per page'), defaultsTo: '60')
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      ..addOption('size', help: tr('每页条数', 'Items per page'), defaultsTo: '60');
   }
 
   @override
@@ -305,7 +302,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
               'clientIdentifier': cred.clientIdentifier,
             };
             o.writeln(
-              sub['json'] as bool
+              wantsJson(sub)
                   ? jsonEncode(status)
                   : (cred.signedIn
                         ? tr(
@@ -333,7 +330,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
               final List<PlexResource> servers = await tv.resources(
                 cred.accountToken!,
               );
-              _renderServers(servers, sub['json'] as bool, o);
+              _renderServers(servers, wantsJson(sub), o);
               return _exitOk;
             } finally {
               tv.close();
@@ -616,7 +613,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
       e.writeln(why);
       return code;
     }
-    final bool json = sub['json'] as bool;
+    final bool json = wantsJson(sub);
     try {
       if (section == null && sub.rest.isEmpty) {
         final List<PlexSection> sections = await api.sections();

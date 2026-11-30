@@ -42,7 +42,15 @@ import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/subs_commands.dart'
     show ffmpegUnavailableReason;
 import 'package:fushi_server/src/commands/command_io.dart'
-    show kExitFailure, kExitNoInput, kExitOk, kExitUnavailable, kExitUsage;
+    show
+        CommandIo,
+        addJsonFlag,
+        wantsJson,
+        kExitFailure,
+        kExitNoInput,
+        kExitOk,
+        kExitUnavailable,
+        kExitUsage;
 import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
@@ -95,7 +103,7 @@ class VideoCliModule extends CliModule {
       return Future<int>.value(kExitUsage);
     }
     final ArgResults leaf = sub.command ?? sub;
-    final CliIo io = CliIo(json: jsonFlag(leaf));
+    final CommandIo io = CommandIo(json: wantsJson(leaf));
     // hash / probe-bluray 是纯本地文件操作，不开数据库也能跑——但 identify / sidecar
     // 要 DB 与偏好，统一走 runtime 保持一处前置（配置缺失照样 66）。
     return ctx.withRuntime(
@@ -220,7 +228,7 @@ class VideoDeps {
 Future<int> runVideoCommand(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   VideoDeps deps = const VideoDeps(),
 }) async {
   switch (sub.name) {
@@ -248,7 +256,7 @@ Future<int> runVideoCommand(
   return io.fail(kExitUsage, _usage);
 }
 
-int? _requireOneFile(ArgResults sub, CliIo io, String usage) {
+int? _requireOneFile(ArgResults sub, CommandIo io, String usage) {
   if (sub.rest.length != 1) {
     return io.fail(kExitUsage, tr('用法: $usage', 'Usage: $usage'));
   }
@@ -262,7 +270,7 @@ int? _requireOneFile(ArgResults sub, CliIo io, String usage) {
 }
 
 /// 长任务进度：每过 5% 在 stderr 刷一次（不打满屏）。
-void Function(int, int) _progressPrinter(CliIo io, String label) {
+void Function(int, int) _progressPrinter(CommandIo io, String label) {
   int lastPercent = -1;
   return (int done, int total) {
     if (total <= 0) return;
@@ -290,7 +298,7 @@ Map<String, Object?> _hashJson(String path, AnidbEd2kHash hash) =>
 
 Future<int> videoHash(
   ArgResults sub, {
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
   final int? bad = _requireOneFile(sub, io, 'video hash <file>');
@@ -414,7 +422,7 @@ int aniDbFailureExitCode(Object? error) {
 Future<int> videoIdentify(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
   final int? bad = _requireOneFile(sub, io, 'video identify <file>');
@@ -544,7 +552,7 @@ Future<SourceScrapeReport?> _productionSidecarRewriter(
 Future<int> videoSidecarWrite(
   ArgResults leaf, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
   final bool all = leaf['all'] as bool;
@@ -663,7 +671,7 @@ List<AudioCue>? parseSubtitleFileCues(String path, String content) {
 
 Future<int> videoClip(
   ArgResults sub, {
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
   const String usage = 'video clip <file> --from <t> --to <t> -o <out>';
@@ -901,7 +909,7 @@ Future<int> _videoClipBurn({
   required int endMs,
   required int? audioTrack,
   required int? bitrate,
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
   final String subs = p.absolute(subtitlePath);
@@ -1039,7 +1047,7 @@ Map<String, Object?> _factsJson(VideoProbeFacts facts) => <String, Object?>{
   ],
 };
 
-Future<int> videoProbeBluray(ArgResults sub, {required CliIo io}) async {
+Future<int> videoProbeBluray(ArgResults sub, {required CommandIo io}) async {
   if (sub.rest.length != 1) {
     return io.fail(
       kExitUsage,

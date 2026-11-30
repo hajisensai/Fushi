@@ -12,7 +12,7 @@
 ///   `print` 都落到 stderr；
 /// - 根 isolate 的 `stdout`（`dart:io` 的 getter）经 [IOOverrides] 换成写在**原 fd 1
 ///   副本**上的 [Stdout]：命令模块照旧 `stdout.writeln(jsonEncode(…))` /
-///   `CommandIo.json`，结果仍进真正的 stdout。
+///   `CommandIo.writeJson`，结果仍进真正的 stdout。
 ///
 /// 仅 Linux / macOS 生效（libc `dup` / `dup2` / `write`）。Windows 的 Dart VM 静态
 /// 链接 CRT，外部 `_dup2` 改不到它的 fd 1，这里退化为不隔离（与改动前同行为）。
@@ -24,7 +24,6 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:args/args.dart';
 import 'package:fushi_server/src/server_language.dart';
 
 typedef _DupNative = Int32 Function(Int32 fd);
@@ -41,16 +40,6 @@ typedef _CloseDart = int Function(int fd);
   isLeaf: true,
 )
 external int _posixWrite(int fd, Pointer<Uint8> buf, int count);
-
-/// 这次调用的命令链（`audiobook` → `align` …）里有没有哪一层要了 `--json`。
-bool commandChainWantsJson(ArgResults results) {
-  ArgResults? level = results;
-  while (level != null) {
-    if (level.options.contains('json') && level['json'] == true) return true;
-    level = level.command;
-  }
-  return false;
-}
 
 class _Libc {
   _Libc._(this.dup, this.dup2, this.close);

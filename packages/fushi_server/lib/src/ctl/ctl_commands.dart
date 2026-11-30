@@ -48,11 +48,13 @@ import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_host_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_srs_commands.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show addJsonFlag, wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 
 /// `ctl` 子命令的参数表；所有动作的选项平铺在这一层（动词在 rest 里）。
 ArgParser buildCtlParser() {
-  final ArgParser parser = _buildBaseCtlParser();
+  final ArgParser parser = addJsonFlag(_buildBaseCtlParser());
   addCtlHostOptions(parser);
   addCtlDownloadOptions(parser);
   addCtlSrsOptions(parser);
@@ -101,11 +103,6 @@ ArgParser _buildBaseCtlParser() => ArgParser()
       'videos / books ls：只列标题 / id / 文件名包含该串的条目（不区分大小写）',
       'videos / books ls: only list entries whose title / id / file name contains this string (case-insensitive)',
     ),
-  )
-  ..addFlag(
-    'json',
-    negatable: false,
-    help: tr('原样输出服务端 JSON', 'Print the server JSON as is'),
   )
   ..addOption(
     'kind',
@@ -503,7 +500,7 @@ Future<int> runCtlAction(
         '${request.method} ${request.path} failed: $ex',
       ),
     );
-    if (command['json'] as bool && ex.body != null) {
+    if (wantsJson(command) && ex.body != null) {
       out.writeln(_pretty(ex.body));
     }
     return _exitCodeFor(ex);
@@ -512,7 +509,7 @@ Future<int> runCtlAction(
   final Object? shown = grep == null || grep.trim().isEmpty
       ? response
       : grepRows(response, grep);
-  if (command['json'] as bool) {
+  if (wantsJson(command)) {
     out.writeln(_pretty(shown));
   } else {
     request.render(shown, out);
@@ -684,7 +681,7 @@ Future<int> _upload(
         }
       }
       results.add(<String, Object?>{'file': local, 'path': rel, 'bytes': size});
-      if (!(command['json'] as bool)) {
+      if (!wantsJson(command)) {
         out.writeln(
           tr('已上传 $local → $library:$rel', 'Uploaded $local -> $library:$rel'),
         );
@@ -694,7 +691,7 @@ Future<int> _upload(
       return _exitCodeFor(ex);
     }
   }
-  if (command['json'] as bool) {
+  if (wantsJson(command)) {
     out.writeln(_pretty(<String, Object?>{'uploaded': results}));
   }
   return 0;

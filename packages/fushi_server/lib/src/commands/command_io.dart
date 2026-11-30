@@ -37,18 +37,36 @@ const int kExitConflict = kExitTempFail;
 /// 鉴权失败（EX_NOPERM）。
 const int kExitNoPerm = 77;
 
-/// 一个命令模块的输出端。
+/// 一个命令模块的输出端：全部 CLI 命令模块共用这一份（`subs` / `video` / `leaderboard`
+/// 原先另有一份 `CliIo`，已收进这里；守卫 `cli_output_convention_guard_test.dart` 钉住
+/// 「CLI 输出约定只定义一次」）。
+///
+/// [json] 是这次调用要不要机器可读输出；命令按需用 [withJson] 换开关，[fail] 在
+/// `--json` 时额外给 stdout 一份 `{"ok":false,...}`。
 class CommandIo {
-  const CommandIo({StringSink? out, StringSink? err}) : _out = out, _err = err;
+  const CommandIo({StringSink? out, StringSink? err, this.json = false})
+    : _out = out,
+      _err = err;
 
   final StringSink? _out;
   final StringSink? _err;
 
+  /// 是否以 JSON 输出结果。
+  final bool json;
+
+  /// 结果（人读文本或 `--json` 的 JSON）。缺省取进程的 stdout，取用时才解析，
+  /// 以便 CLI 入口的 stdout 隔离（json_stdout_isolation.dart）先接管。
   StringSink get out => _out ?? stdout;
+
+  /// 进度与诊断。
   StringSink get err => _err ?? stderr;
 
+  /// 换一个 json 开关的同通道副本。
+  CommandIo withJson(bool value) =>
+      CommandIo(out: _out, err: _err, json: value);
+
   /// `--json` 结果（缩进两格，便于人眼复查；脚本照样能 `jq`）。
-  void json(Object? value) =>
+  void writeJson(Object? value) =>
       out.writeln(const JsonEncoder.withIndent('  ').convert(value));
 
   /// 用法错误：消息 + 用法行打到 stderr，返回 64。
@@ -57,9 +75,28 @@ class CommandIo {
     err.writeln(tr('用法: $usageLine', 'Usage: $usageLine'));
     return kExitUsage;
   }
+
+  /// 统一的错误出口：`--json` 时同时在 stdout 给一个 `{"ok":false,...}`，脚本不用
+  /// 解析 stderr 也能拿到原因；返回 [code] 便于 `return io.fail(...)`。
+  int fail(
+    int code,
+    String message, {
+    Map<String, Object?> extra = const <String, Object?>{},
+  }) {
+    err.writeln(message);
+    if (json) {
+      writeJson(<String, Object?>{
+        'ok': false,
+        'exitCode': code,
+        'error': message,
+        ...extra,
+      });
+    }
+    return code;
+  }
 }
 
-/// 子命令（`import epub` 里的 `epub`）的叶子参数表上都挂同一个 `--json`。
+/// 全部 CLI 命令的 `--json` 都由这里挂上（叶子参数表或命令层），help 文案只有这一份。
 ArgParser addJsonFlag(ArgParser parser) => parser
   ..addFlag(
     'json',
@@ -67,6 +104,16 @@ ArgParser addJsonFlag(ArgParser parser) => parser
     help: tr('输出机器可读 JSON（stdout）', 'Output machine-readable JSON (stdout)'),
   );
 
-/// 叶子命令有没有要 `--json`。
-bool wantsJson(ArgResults leaf) =>
-    leaf.options.contains('json') && leaf['json'] as bool;
+/// 这一层参数表有没有要 `--json`（未登记 `--json` 时按 false）。
+bool wantsJson(ArgResults results) =>
+    results.options.contains('json') && results['json'] as bool;
+
+/// 这次调用的命令链（`audiobook` → `align` …）里有没有哪一层要了 `--json`。
+bool commandChainWantsJson(ArgResults results) {
+  ArgResults? level = results;
+  while (level != null) {
+    if (wantsJson(level)) return true;
+    level = level.command;
+  }
+  return false;
+}

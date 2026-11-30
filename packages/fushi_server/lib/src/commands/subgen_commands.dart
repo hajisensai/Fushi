@@ -796,7 +796,7 @@ Future<int> runSubgen(
   }
 
   if (options.json) {
-    io.json(<String, Object?>{
+    io.writeJson(<String, Object?>{
       'recognizer': choice.recognizer.id,
       if (choice.mossBackend != null) 'mossBackend': choice.mossBackend!.name,
       if (choice.mossUnavailableReason != null)

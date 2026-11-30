@@ -29,7 +29,7 @@ class BackupModule extends CliModule {
 
   @override
   void register(ArgParser parser) {
-    parser.addCommand('backup')
+    addJsonFlag(parser.addCommand('backup'))
       ..addOption(
         'out',
         abbr: 'o',
@@ -68,8 +68,7 @@ class BackupModule extends CliModule {
           'restore：不还原配置文件，只还原数据',
           'restore: do not restore the config file, only the data',
         ),
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      );
   }
 
   @override
@@ -152,7 +151,7 @@ backup restore <file> --yes [--no-config] [--json]
         includeDocuments: command['documents'] as bool,
       );
       final int bytes = await written.length();
-      if (command['json'] as bool) {
+      if (wantsJson(command)) {
         o.writeln(
           jsonEncode(<String, Object?>{'file': written.path, 'bytes': bytes}),
         );
@@ -249,7 +248,7 @@ backup restore <file> --yes [--no-config] [--json]
         dataDir: config.dataDir,
         configFile: (command['no-config'] as bool) ? null : ctx.configFile,
       );
-      if (command['json'] as bool) {
+      if (wantsJson(command)) {
         o.writeln(
           jsonEncode(<String, Object?>{
             'createdAt': r.manifest.createdAt.toUtc().toIso8601String(),

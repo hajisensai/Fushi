@@ -353,7 +353,10 @@ class OcrCommands extends CliModule {
       if (action == 'rm') {
         final int freed = await service.deleteModels();
         if (json) {
-          _io.json(<String, Object?>{'model': target, 'freedBytes': freed});
+          _io.writeJson(<String, Object?>{
+            'model': target,
+            'freedBytes': freed,
+          });
         } else {
           _io.out.writeln(
             tr(
@@ -381,7 +384,7 @@ class OcrCommands extends CliModule {
       }
       final MangaOcrModelStatus status = await service.modelStatus();
       if (json) {
-        _io.json(<String, Object?>{
+        _io.writeJson(<String, Object?>{
           'model': target,
           'ready': status.allReady,
           'diskBytes': status.diskBytes,
@@ -436,7 +439,7 @@ class OcrCommands extends CliModule {
       });
     }
     if (json) {
-      _io.json(<String, Object?>{
+      _io.writeJson(<String, Object?>{
         'runtimeAvailable': ortProblem == null,
         'runtimeProblem': ortProblem,
         'models': rows,
@@ -526,7 +529,7 @@ class OcrCommands extends CliModule {
         return kExitFailure;
       }
       if (json) {
-        _io.json(<String, Object?>{'model': key, 'results': reports});
+        _io.writeJson(<String, Object?>{'model': key, 'results': reports});
         return kExitOk;
       }
       for (final Map<String, Object?> report in reports) {
@@ -846,7 +849,7 @@ class OcrCommands extends CliModule {
       }
       await _writeMangaJson(mangaJsonPath, payload);
       if (json) {
-        _io.json(<String, Object?>{
+        _io.writeJson(<String, Object?>{
           'bookKey': bookKey,
           'model': key,
           'pagesTotal': pages.length,
@@ -1087,7 +1090,7 @@ class OcrCommands extends CliModule {
             r['status'] == PanelDetectionStatus.unavailable.name,
       );
       if (json) {
-        _io.json(<String, Object?>{
+        _io.writeJson(<String, Object?>{
           'direction': direction.name,
           'images': rows,
         });
@@ -1166,7 +1169,7 @@ class OcrCommands extends CliModule {
       final bool ready = await verifyMangaPanelModelFile(model);
       final int bytes = await model.exists() ? await model.length() : 0;
       if (json) {
-        _io.json(<String, Object?>{
+        _io.writeJson(<String, Object?>{
           'ready': ready,
           'path': model.path,
           'bytes': bytes,

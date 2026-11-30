@@ -37,7 +37,15 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/command_io.dart'
-    show kExitFailure, kExitNoInput, kExitOk, kExitUnavailable, kExitUsage;
+    show
+        CommandIo,
+        addJsonFlag,
+        wantsJson,
+        kExitFailure,
+        kExitNoInput,
+        kExitOk,
+        kExitUnavailable,
+        kExitUsage;
 import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
@@ -83,7 +91,7 @@ class SubsCliModule extends CliModule {
       stderr.writeln(_usage);
       return Future<int>.value(kExitUsage);
     }
-    final CliIo io = CliIo(json: jsonFlag(sub));
+    final CommandIo io = CommandIo(json: wantsJson(sub));
     return ctx.withRuntime(
       (ServerRuntime rt) => runSubsCommand(sub, rt: rt, io: io),
     );
@@ -227,7 +235,7 @@ Future<String?> ffmpegUnavailableReason({required bool probe}) async {
 Future<int> runSubsCommand(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   SubsDeps deps = const SubsDeps(),
 }) async {
   switch (sub.name) {
@@ -337,7 +345,7 @@ int? _intOption(ArgResults sub, String name) {
 Future<int> subsSearch(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   required SubsDeps deps,
 }) async {
   if (sub.rest.length != 1) {
@@ -576,7 +584,7 @@ String defaultSubtitleOutputPath({
 Future<int> subsDownload(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   required SubsDeps deps,
 }) async {
   if (sub.rest.length != 1) {
@@ -798,7 +806,12 @@ Future<SubtitleTimingCheck> _timingCheck(
 // ─── sync / restore / check ─────────────────────────────────────────
 
 /// 两个位置参数都得是存在的文件；不满足时返回退出码，满足返回 null。
-int? _requireFiles(ArgResults sub, CliIo io, List<String> names, String usage) {
+int? _requireFiles(
+  ArgResults sub,
+  CommandIo io,
+  List<String> names,
+  String usage,
+) {
   if (sub.rest.length != names.length) {
     return io.fail(kExitUsage, tr('用法: $usage', 'Usage: $usage'));
   }
@@ -840,7 +853,7 @@ Map<String, Object?> referenceSyncJson(EmbeddedReferenceSyncResult result) =>
 
 Future<int> subsSync(
   ArgResults sub, {
-  required CliIo io,
+  required CommandIo io,
   required SubsDeps deps,
 }) async {
   final int? bad = _requireFiles(sub, io, <String>[
@@ -1012,7 +1025,7 @@ Future<int> subsSync(
   return null;
 }
 
-Future<int> subsRestore(ArgResults sub, {required CliIo io}) async {
+Future<int> subsRestore(ArgResults sub, {required CommandIo io}) async {
   final int? bad = _requireFiles(sub, io, <String>[
     tr('字幕文件', 'Subtitle file'),
   ], 'subs restore <subtitle>');
@@ -1049,7 +1062,7 @@ Future<int> subsRestore(ArgResults sub, {required CliIo io}) async {
 
 Future<int> subsCheck(
   ArgResults sub, {
-  required CliIo io,
+  required CommandIo io,
   required SubsDeps deps,
 }) async {
   final int? bad = _requireFiles(sub, io, <String>[

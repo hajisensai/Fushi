@@ -21,6 +21,8 @@ import 'package:fushi_engine/media/tracking/bangumi_api_client.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show addJsonFlag, wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 
@@ -58,19 +60,15 @@ class TrackingModule extends CliModule {
   @override
   void register(ArgParser parser) {
     final ArgParser tracking = parser.addCommand('tracking');
-    tracking.addCommand('sync')
-      ..addFlag(
-        'force',
-        negatable: false,
-        help: tr(
-          '忽略退避窗口，所有待发条目立刻重试',
-          'Ignore the back-off window and retry all pending entries immediately',
-        ),
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
-    tracking
-        .addCommand('status')
-        .addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+    addJsonFlag(tracking.addCommand('sync')).addFlag(
+      'force',
+      negatable: false,
+      help: tr(
+        '忽略退避窗口，所有待发条目立刻重试',
+        'Ignore the back-off window and retry all pending entries immediately',
+      ),
+    );
+    addJsonFlag(tracking.addCommand('status'));
   }
 
   @override
@@ -152,7 +150,7 @@ tracking sync [--force] [--json] | tracking status [--json]
                 },
             ],
           };
-          if (sub['json'] as bool) {
+          if (wantsJson(sub)) {
             o.writeln(const JsonEncoder.withIndent('  ').convert(status));
           } else {
             o.writeln(
@@ -191,7 +189,7 @@ tracking sync [--force] [--json] | tracking status [--json]
           'pending': r.pending,
           'unauthorized': r.unauthorized,
         };
-        if (sub['json'] as bool) {
+        if (wantsJson(sub)) {
           o.writeln(jsonEncode(report));
         } else {
           o.writeln(

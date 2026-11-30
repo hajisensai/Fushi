@@ -30,6 +30,8 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show addJsonFlag, wantsJson;
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
@@ -555,7 +557,7 @@ class SyncModule extends CliModule {
   @override
   void register(ArgParser parser) {
     final ArgParser sync = parser.addCommand('sync');
-    sync.addCommand('pull')
+    addJsonFlag(sync.addCommand('pull'))
       ..addOption(
         'fingerprint',
         help: tr(
@@ -596,20 +598,15 @@ class SyncModule extends CliModule {
           '同步浏览器历史（默认关：浏览轨迹须显式开启）',
           'Sync browser history (off by default: browsing traces must be enabled explicitly)',
         ),
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
-    sync.addCommand('pair')
-      ..addOption(
-        'fingerprint',
-        help: tr(
-          'host 证书 SHA-256 指纹（必填，从 host 的配对页抄）',
-          'Host certificate SHA-256 fingerprint (required, copy it from the host pairing page)',
-        ),
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
-    sync
-        .addCommand('peers')
-        .addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      );
+    addJsonFlag(sync.addCommand('pair')).addOption(
+      'fingerprint',
+      help: tr(
+        'host 证书 SHA-256 指纹（必填，从 host 的配对页抄）',
+        'Host certificate SHA-256 fingerprint (required, copy it from the host pairing page)',
+      ),
+    );
+    addJsonFlag(sync.addCommand('peers'));
     sync.addCommand('forget');
   }
 
@@ -649,7 +646,7 @@ sync peers [--json] | sync forget <url>''',
         return ctx.withRuntime((ServerRuntime rt) async {
           final List<SyncPeerCredential> peers =
               await SyncPeerCredentialStore.under(rt.paths.support).load();
-          if (sub!['json'] as bool) {
+          if (wantsJson(sub!)) {
             o.writeln(
               const JsonEncoder.withIndent('  ').convert(<Object?>[
                 for (final SyncPeerCredential c in peers)
@@ -777,7 +774,7 @@ sync peers [--json] | sync forget <url>''',
           'host': target.url.toString(),
           ...result,
         };
-        if (sub['json'] as bool) {
+        if (wantsJson(sub)) {
           o.writeln(const JsonEncoder.withIndent('  ').convert(report));
         } else {
           final Object? pulled = result['pulled'];
@@ -896,7 +893,7 @@ sync peers [--json] | sync forget <url>''',
               pairedAt: DateTime.now().millisecondsSinceEpoch,
             ),
           );
-          if (sub['json'] as bool) {
+          if (wantsJson(sub)) {
             o.writeln(
               jsonEncode(<String, Object?>{
                 'url': url.toString(),
