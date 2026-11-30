@@ -1241,8 +1241,9 @@ Future<void> _showOverviewTab(WidgetTester tester, HomeTab tab) async {
       // 「浏览」默认落在发现页，没装在线源时几乎是空的；拍下载任务页。
       HomePage.debugOpenBrowseTab!(BrowseTab.downloads);
     case HomeTab.video:
-      // 视频库「首页」分区只排继续观看（演示素材没有刮削出的作品行）；拍「全部视频」。
-      // 走页签自己的回调，与用户点页签同一条路径。
+      // 视频库「首页」分区只排继续观看（演示素材没有刮削出的作品行）；拍「系列」海报墙：
+      // 演示素材是竖版海报，「全部视频」是横版卡，竖海报两侧只剩模糊填充（用户 11-30 指出）。
+      // 系列页不按刮削门控（BUG-1839），独立视频也各自成卡。走页签自己的回调，与用户点页签同一条路径。
       HomePage.debugSelectTab!(tab);
       await _hold(tester, const Duration(milliseconds: 800));
       final Iterable<Widget> layouts = tester.widgetList(
@@ -1253,7 +1254,7 @@ Future<void> _showOverviewTab(WidgetTester tester, HomeTab tab) async {
       expect(layouts, isNotEmpty, reason: '视频库外壳应已挂载');
       for (final Widget w in layouts) {
         (w as LibraryLayout<VideoLibrarySection>).spec.onSelect(
-          VideoLibrarySection.allVideos,
+          VideoLibrarySection.series,
         );
       }
     case HomeTab.dictionaries:
