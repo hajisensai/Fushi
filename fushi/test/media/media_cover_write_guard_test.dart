@@ -625,7 +625,10 @@ void main() {
       File('lib/src/engine_bindings.dart').readAsStringSync(),
     );
     expect(
-      bindings.contains('evictImageCacheForFile = _evictImageCacheForFile;'),
+      RegExp(
+        r'evictImageCacheForFile:\s*const HostProvided<EngineImageCacheHook>\(\s*'
+        r'_evictImageCacheForFile\b',
+      ).hasMatch(bindings),
       isTrue,
     );
     expect(

@@ -41,6 +41,12 @@ void main() {
       expect(sh, contains(excluded), reason: excluded);
     }
     expect(sh, contains('--set-exit-if-changed'));
+    // The self-check (every package in scope resolved, else exit 2) comes
+    // before any file is handed to the formatter; its behaviour is exercised
+    // in standalone_packages_guard_test.dart.
+    final int selfCheck = sh.indexOf('dart_format: package not resolved');
+    expect(selfCheck, isNonNegative);
+    expect(sh.indexOf('xargs -0 -s 7000 dart format'), greaterThan(selfCheck));
     // dart.bat goes through cmd.exe (8191-char command line): bounded batches.
     expect(sh, contains('xargs -0 -s 7000 dart format'));
   });

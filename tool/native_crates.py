@@ -4,8 +4,9 @@
 Every script that needs "which native libraries exist / which ones a platform needs / which source tree
 an artifact was built from" calls this file instead of keeping its own list:
 
-  tool/native_libs.ps1                 list --host-local <platform> / --android-local, key --require-clean
-  tool/bootstrap.sh                    list --host-local <platform> (release build: --host-build)
+  tool/native_libs.ps1                 list --host-local <platform> / --android-local, key --require-clean,
+                                       host-local-libs, stamp-check / stamp-json, host-stale (-Check)
+  tool/native_libs.sh (bootstrap.sh)   the same on Linux / macOS (stamp-write; --release: list --host-build)
   .github/actions/host-test-libs       host-test-libs / host-test-checks / host-test-env, build-env (CI test jobs)
   .github/actions/android-native-libs  list --android-local
   fushi/tool/dist_test/worker_*.sh     list ..., key
@@ -49,7 +50,9 @@ Commands (cwd anywhere inside the repo):
       the artifact itself, before any test loads it. Nothing is printed for a crate without them.
   host-test-env <platform> --root <dir> [--server]
       `NAME=VALUE` lines that point a test host at those libraries: `<CRATE>_LIB=<dir>/<loaded library>`
-      and, for an `id_audit` crate, `<CRATE>_ID_AUDIT=1`. Exits 1 when a library is not on disk.
+      and, for an `id_audit` crate, `<CRATE>_ID_AUDIT=1`; last `FUSHI_HOST_LIBS_BUILT=server|all` (see
+      HOST_LIBS_BUILT_ENV: the caller built every library of that scope from this source, so `host-stale`
+      answers `external`). Exits 1 when a library is not on disk.
   get <crate> <field[.field...]>
       one registry value (strings raw, lists one item per line, everything else JSON).
   paths <crate>
@@ -59,6 +62,29 @@ Commands (cwd anywhere inside the repo):
       source key of the crate = tree-key over `paths <crate>`. --features appends `+<test_features>`
       (the host test library is built with them). --require-clean: exit 3 without output when any of
       the paths has uncommitted changes (the artifact's source cannot be named).
+  host-local-libs <platform> [<crate>]
+      `<name>\t<library>` (relative to the repo root) for every library `list --host-local <platform>`
+      prepares: the plain one, and the `id_audit` variant for an `id_audit` crate. What native_libs.ps1
+      / native_libs.sh put under prebuilt/ and stamp.
+  host-stale <platform>
+      whether the libraries of `host-local-libs <platform>` are what the current source builds. First
+      line `status\t<word>` -- the only part callers read: fresh | prepare | dirty | external (STATUS_*
+      below; see host_stale for `FUSHI_HOST_LIBS_BUILT` and `<CRATE>_LIB`). Then one
+      `<state>\t<name>\t<library>` line per library that is not vouched for: `missing` (no file), `stale`
+      (its stamp does not name `key <crate> --features`, or the file changed after stamping), `dirty`
+      (the crate has uncommitted changes; native_libs builds it from the work tree every time),
+      `override` (a `<CRATE>_LIB` the caller set: not checked, always listed), `external`. Exit 0
+      whenever a status was printed. The check
+      every local entry point that loads them runs first (`native_libs.ps1 -Check` / `native_libs.sh
+      --check`, fushi/tool/test_flow/host_native_libs.dart).
+  stamp-check <tree> <library>...
+      prints each library whose stamp (`<library>.source`, see STAMP_SUFFIX) holds for <tree>; exit 0
+      when all of them do, 1 otherwise. The one implementation of the stamp rule.
+  stamp-json <library> [<tree>]
+      the stamp's path, and with <tree> a second line: the stamp to write for <library> now. For
+      native_libs.ps1, which writes it with its own atomic rename (Win32 POSIX-semantics rename).
+  stamp-write <library> [<tree>]
+      writes the stamp (temp file + os.replace), or deletes it without <tree>. For native_libs.sh.
   tree-key <path>...
       sha256 over `git ls-tree -r --full-tree HEAD -- <path>...` minus Markdown blobs. Fails when a
       path matches nothing (a renamed directory must not turn a key into a constant).
@@ -82,9 +108,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -331,7 +359,7 @@ def tree_key(root: Path, paths: Sequence[str], strict: bool) -> str:
     if not paths:
         raise RegistryError("tree-key needs at least one path")
     listing = _git(root, "ls-tree", "-r", "--full-tree", "HEAD", "--", *paths)
-    lines = [line for line in listing.split(b"\n") if line and not line.lower().endswith(b".md")]
+    lines = [line for line in listing.split(b"\n") if line and is_key_input(line.split(b"\t", 1)[-1].decode("utf-8", "replace"))]
     if not lines:
         raise RegistryError(f"git ls-tree HEAD matched nothing for: {' '.join(paths)}")
     if strict:
@@ -343,9 +371,31 @@ def tree_key(root: Path, paths: Sequence[str], strict: bool) -> str:
     return hashlib.sha256(b"\n".join(lines) + b"\n").hexdigest()
 
 
+def is_key_input(path: str) -> bool:
+    """Whether a file enters the source key. Markdown does not: no build reads a .md, and a README edit
+    used to cold-rebuild every platform. `tree_key` and `is_dirty` both filter through this, so an
+    uncommitted README edit does not make a crate dirty either."""
+    return not path.lower().endswith(".md")
+
+
 def is_dirty(root: Path, paths: Sequence[str]) -> bool:
-    status = _git(root, "status", "--porcelain", "--untracked-files=all", "--", *paths)
-    return bool(status.strip())
+    """Uncommitted changes (untracked files included) to a file that enters the key."""
+    status = _git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--", *paths)
+    entries = status.decode("utf-8", "replace").split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        names = [entry[3:]]
+        if entry[0] in "RC":
+            # -z: a rename / copy carries its source as the next entry.
+            names.append(entries[i] if i < len(entries) else "")
+            i += 1
+        if any(is_key_input(n) for n in names if n):
+            return True
+    return False
 
 
 def crate_key(root: Path, crates: Sequence[Crate], crate: Crate, with_features: bool) -> str:
@@ -420,7 +470,166 @@ def host_test_env(crates: Sequence[Crate], platform: str, server: bool, root: Pa
         env.append((f"{c.env_prefix}_LIB", str(lib)))
         if c.id_audit:
             env.append((f"{c.env_prefix}_ID_AUDIT", "1"))
+    env.append((HOST_LIBS_BUILT_ENV, HOST_LIBS_SCOPE_SERVER if server else HOST_LIBS_SCOPE_ALL))
     return env
+
+
+def host_local_libs(crates: Sequence[Crate], platform: str) -> List[Tuple[Crate, List[str]]]:
+    """(crate, libraries) for every crate `list --host-local <platform>` prepares, paths relative to the
+    repo root: the plain library, plus the `id_audit` variant the same build script call produces."""
+    if platform not in HOST_PLATFORMS:
+        raise RegistryError(f"host libraries exist for {HOST_PLATFORMS}, got {platform!r}")
+    out: List[Tuple[Crate, List[str]]] = []
+    for c in select(crates, host_local=platform):
+        entry = c.platforms.get(platform)
+        if entry is None or not entry.artifact or platform not in c.build:
+            raise RegistryError(f"{c.name}: a host library needs platforms.{platform}.artifact and build.{platform}")
+        base = f"{c.dir}/prebuilt/{HOST_PREBUILT_DIRS[platform]}"
+        libs = [f"{base}/{entry.artifact}"]
+        if c.id_audit:
+            libs.append(f"{base}/{ID_AUDIT_DIR}/{entry.artifact}")
+        out.append((c, libs))
+    return out
+
+
+# --- stamps --------------------------------------------------------------------------------------
+# A prepared library carries a stamp: `<library>.source`, JSON {tree, length, mtimeUtcTicks} -- the
+# source key it was built from (`key --features`), and its size and modification time when stamped, so
+# a library rebuilt or overwritten since (by hand, by another worktree) no longer passes for that tree.
+# Ticks are .NET ticks (100 ns since 0001-01-01 UTC): the format native_libs.ps1 has always written.
+# Android .so live in gradle's jniLibs source directory (prebuilt/android/), where any extra file gets
+# packaged; their stamps go to prebuilt/android-stamps/ instead.
+STAMP_SUFFIX = ".source"
+_EPOCH_TICKS = 621355968000000000
+
+
+def stamp_path(lib: str) -> str:
+    norm = lib.replace("\\", "/")
+    if "/prebuilt/android/" in norm:
+        return norm.replace("/prebuilt/android/", "/prebuilt/android-stamps/") + STAMP_SUFFIX
+    return lib + STAMP_SUFFIX
+
+
+def _mtime_ticks(st: "os.stat_result") -> int:
+    return st.st_mtime_ns // 100 + _EPOCH_TICKS
+
+
+def stamp_json(lib: str, tree: str) -> str:
+    st = os.stat(lib)
+    return json.dumps({"tree": tree, "length": st.st_size, "mtimeUtcTicks": _mtime_ticks(st)}, separators=(",", ":"))
+
+
+def stamp_holds(lib: str, tree: str) -> bool:
+    """`lib` exists and its stamp says it was built from `tree` and has not changed since."""
+    if not tree:
+        return False
+    try:
+        st = os.stat(lib)
+        with open(stamp_path(lib), encoding="utf-8-sig") as f:
+            stamp = json.load(f)
+        return (
+            stamp.get("tree") == tree
+            and int(stamp.get("length", -1)) == st.st_size
+            and int(stamp.get("mtimeUtcTicks", -1)) == _mtime_ticks(st)
+        )
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def stamp_write(lib: str, tree: Optional[str]) -> None:
+    path = stamp_path(lib)
+    if not tree:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    text = stamp_json(lib, tree)
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+# host-stale statuses (the `status\t<word>` line; host_native_libs.dart reads only this word).
+STATUS_FRESH = "fresh"  # every library is what the current source builds
+STATUS_PREPARE = "prepare"  # something is missing or stale: run native_libs
+STATUS_DIRTY = "dirty"  # only crates with uncommitted changes remain: native_libs builds them from the work tree
+STATUS_EXTERNAL = "external"  # the caller built what this run loads (FUSHI_HOST_LIBS_BUILT): nothing to check
+
+# Written by `host-test-env` (CI's host-test-libs action exports it with the `<CRATE>_LIB`s): the caller
+# built every host test library of the scope from this very source -- `server` (`--server`: what the
+# headless server's tests load) or `all` -- and the run it sets up loads nothing else. A declaration of
+# the caller, not a guess from which variables happen to be set: the server gate exports five of the
+# eight libraries and must not be taken for a stale checkout.
+HOST_LIBS_BUILT_ENV = "FUSHI_HOST_LIBS_BUILT"
+HOST_LIBS_SCOPE_SERVER = "server"
+HOST_LIBS_SCOPE_ALL = "all"
+
+
+def host_stale(
+    root: Path, crates: Sequence[Crate], platform: str, env: Dict[str, str]
+) -> Tuple[str, List[Tuple[str, str, str]]]:
+    """(status, [(state, crate, library)]) for the libraries of `host_local_libs` (see `host-stale`).
+
+    With HOST_LIBS_BUILT_ENV set (by `host-test-env`), every `<CRATE>_LIB` of its scope must be set too,
+    and the answer is `external`: nothing under prebuilt/ is loaded by that run.
+
+    Otherwise a `<CRATE>_LIB` the caller set is the caller's: the test host loads that file instead of
+    the one under prebuilt/, it is not checked, and it is always listed (`override`). It stands in only
+    for the library the test host loads: the crate's prebuilt that `flutter build` packages is checked
+    as always (for a crate whose test host loads the packaged library itself, that is the same file).
+    """
+    built = env.get(HOST_LIBS_BUILT_ENV, "")
+    if built:
+        if built not in (HOST_LIBS_SCOPE_SERVER, HOST_LIBS_SCOPE_ALL):
+            raise RegistryError(
+                f"{HOST_LIBS_BUILT_ENV}={built!r}: expected {HOST_LIBS_SCOPE_SERVER!r} or {HOST_LIBS_SCOPE_ALL!r}"
+            )
+        scope = host_test_libs(crates, platform, built == HOST_LIBS_SCOPE_SERVER)
+        unset = [f"{c.env_prefix}_LIB" for c, _plain, _lib in scope if not env.get(f"{c.env_prefix}_LIB")]
+        if unset:
+            raise RegistryError(
+                f"{HOST_LIBS_BUILT_ENV}={built} says the caller built these libraries, but {', '.join(unset)} "
+                "is not set (export all of `host-test-env`, or none of it)"
+            )
+        return STATUS_EXTERNAL, [("external", c.name, env[f"{c.env_prefix}_LIB"]) for c, _plain, _lib in scope]
+    test_libs = {c.name: (f"{c.env_prefix}_LIB", plain, lib) for c, plain, lib in host_test_libs(crates, platform, False)}
+    rows: List[Tuple[str, str, str]] = []
+    for c, libs in host_local_libs(crates, platform):
+        var, plain, loaded = test_libs.get(c.name, ("", "", ""))
+        override = env.get(var) if var else None
+        todo = list(libs)
+        if override:
+            rows.append(("override", c.name, override))
+            if not (loaded == plain and packaged_prebuilt(c, platform)):
+                todo = [rel for rel in libs if rel != loaded]
+        if not todo:
+            continue
+        dirty = is_dirty(root, source_paths(crates, c))
+        tree = "" if dirty else crate_key(root, crates, c, with_features=True)
+        for rel in todo:
+            lib = str(root / rel)
+            if not os.path.isfile(lib):
+                rows.append(("missing", c.name, rel))
+            elif dirty:
+                rows.append(("dirty", c.name, rel))
+            elif not stamp_holds(lib, tree):
+                rows.append(("stale", c.name, rel))
+    states = {state for state, _, _ in rows}
+    if states & {"missing", "stale"}:
+        status = STATUS_PREPARE
+    elif "dirty" in states:
+        status = STATUS_DIRTY
+    else:
+        status = STATUS_FRESH
+    return status, rows
 
 
 def required_everywhere(crate: Crate, platform: str) -> bool:
@@ -839,13 +1048,52 @@ def _raw_crate(root: Path, name: str) -> dict:
 
 def main(argv: Sequence[str]) -> int:
     # Plain \n on every OS: the shell callers split / compare the output (Git Bash would keep the \r).
-    sys.stdout.reconfigure(newline="\n")  # type: ignore[attr-defined]
+    # UTF-8 on every OS too: library paths come back through stamp-check / host-stale, and native_libs.ps1
+    # and host_native_libs.dart decode UTF-8.
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[attr-defined]
     root = repo_root()
     if not argv:
         print(__doc__, file=sys.stderr)
         return 2
     cmd, args = argv[0], list(argv[1:])
+    # The stamp commands read no registry: they are about one file and the tree it is checked against.
+    if cmd == "stamp-check":
+        if len(args) < 2:
+            raise RegistryError("usage: stamp-check <tree> <library>...")
+        tree, libs = args[0], args[1:]
+        holding = [lib for lib in libs if stamp_holds(lib, tree)]
+        for lib in holding:
+            print(lib)
+        return 0 if len(holding) == len(libs) else 1
+    if cmd in ("stamp-json", "stamp-write"):
+        if len(args) not in (1, 2):
+            raise RegistryError(f"usage: {cmd} <library> [<tree>]")
+        lib, tree = args[0], (args[1] if len(args) == 2 else None)
+        if cmd == "stamp-write":
+            stamp_write(lib, tree)
+            return 0
+        print(stamp_path(lib))
+        if tree:
+            print(stamp_json(lib, tree))
+        return 0
     crates = load(root)
+    if cmd == "host-local-libs":
+        if len(args) not in (1, 2):
+            raise RegistryError("usage: host-local-libs <platform> [<crate>]")
+        for c, libs in host_local_libs(crates, args[0]):
+            if len(args) == 2 and c.name != args[1]:
+                continue
+            for lib in libs:
+                print(f"{c.name}\t{lib}")
+        return 0
+    if cmd == "host-stale":
+        if len(args) != 1:
+            raise RegistryError("usage: host-stale <platform>")
+        status, rows = host_stale(root, crates, args[0], dict(os.environ))
+        print(f"status\t{status}")
+        for state, name, lib in rows:
+            print(f"{state}\t{name}\t{lib}")
+        return 0
     if cmd == "list":
         opts = {"host_test": False, "android_local": False, "ios_umbrella": False, "server": False}
         platform = bundled = required = language = host_build = host_local = None

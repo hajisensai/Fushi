@@ -63,7 +63,7 @@ path_re='^test/[A-Za-z0-9_./-]+_test\.dart$'
 [ -n "$itest" ] && path_re='^integration_test/[A-Za-z0-9_./-]+_test\.dart$'
 runner=flutter
 if [ -n "$pkg" ]; then
-  if [ -n "$itest" ] || ! printf '%s\n' "$pkg" | grep -Eq '^[a-z0-9_]+$' ||
+  if [ -n "$itest" ] || ! grep -Eq '^[a-z0-9_]+$' <<< "$pkg" ||
      [ ! -f "../packages/$pkg/pubspec.yaml" ]; then
     echo "error: rejected package '$pkg'" >&2
     exit 2
@@ -83,7 +83,7 @@ while IFS= read -r f || [ -n "$f" ]; do
   case "$f" in
     *..*) echo "error: rejected test path '$f'" >&2; exit 2 ;;
   esac
-  if ! printf '%s\n' "$f" | grep -Eq "$path_re"; then
+  if ! grep -Eq "$path_re" <<< "$f"; then
     echo "error: rejected test path '$f'" >&2
     exit 2
   fi

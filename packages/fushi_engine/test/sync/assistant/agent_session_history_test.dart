@@ -216,7 +216,10 @@ const HostAssistantCaller _tablet = HostAssistantCaller(
 /// 端点表的门要的「认人」：`x-test-peer` 头里是设备口令就是那台已配对设备，没有这个头就是共享口令
 /// （认得出是合法调用方、认不出是哪台设备）。
 class _Authority implements InterconnectGateAuthority {
-  final LibraryMediaStreams _streams = LibraryMediaStreams(now: DateTime.now);
+  final LibraryMediaStreams _streams = LibraryMediaStreams(
+    now: DateTime.now,
+    libraryConnection: () => null,
+  );
 
   @override
   bool get tlsEnabled => false;

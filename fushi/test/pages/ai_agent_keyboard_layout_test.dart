@@ -67,6 +67,7 @@ class _FakeController extends ChangeNotifier
     String text, {
     required AgentUiContext? context,
     required List<AiChatImage> images,
+    required String? askId,
   }) async {
     sentContexts.add(context);
     return const AiAgentSendResult(AiAgentSendFate.entered);

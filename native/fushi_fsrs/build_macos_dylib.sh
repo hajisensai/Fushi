@@ -10,7 +10,8 @@
 # src/store/ids.rs `audit`；外加 FUSHI_FSRS_FEATURES）到 prebuilt/macos/id_audit/libfushi_fsrs.dylib。只给本机的调试构建与测试宿主用
 # （Dart 侧 packages/fushi_srs 的 kFushiFsrsIdAuditDir：断言开着才去找它），不随包——
 # fushi/macos/bundle_native_libs.sh 只拷上一级目录里的普通库。tool/bootstrap.sh 设它；发布流水线不设，产物与以前
-# 相同。不设它重编时会删掉已有的 id_audit 目录：那份库对应的是上一次的源码，留着会被调试构建优先加载。
+# 相同。不设它重编时，普通库落位后只删 id_audit/libfushi_fsrs.dylib 这一个过期文件（存在才删，不删目录）：那份库对应的是
+# 上一次的源码，留着会被调试构建优先加载。两份产物都在同目录的唯一临时名上加工、最后 mv 原子改名落位，不原地覆盖。
 #
 # 环境变量 FUSHI_FSRS_FEATURES（可选，逗号分隔）：额外的 cargo feature，只给测试用的库（dist worker、本机备库
 # 脚本带 `raw_sql`，见 build_linux_so.sh）。随包发布的构建不设它。每份产物编完都按「这一份该带什么」核对原始
@@ -45,41 +46,49 @@ echo "==> MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET${FUSHI_FSRS_FEATURE
 # 路径，免得 PATH 上的 llvm-strip 顶替）；install name 在链接时由 ld 的 -install_name 设好，不再
 # 事后 install_name_tool 改写。verify_abi.sh 按 dyld 的同一套规则静态核对对齐；下面的 dlopen
 # 冒烟只有在 macOS 27 上才测得出这一个问题。
-# build_one <产物路径> <absent|present> [额外的 cargo 参数…]：编一份并落到产物路径。两份（普通 / 带审计）共用
-# 一个 target 目录、同名产物轮流覆盖，所以每份编完立刻拷走，并核对它带不带审计（verify_id_audit.sh）与原始
-# 通道（verify_raw_sql.sh：两份口径相同，都跟 FUSHI_FSRS_FEATURES 走）。
+# build_one <产物路径> <absent|present> <target 目录> [额外的 cargo 参数…]：编一份并落到产物路径，并核对它带不带
+# 审计（verify_id_audit.sh）与原始通道（verify_raw_sql.sh：两份口径相同，都跟 FUSHI_FSRS_FEATURES 走）。两份
+# （普通 / 带审计）各用各的 target 目录：共用一个时 cdylib 同名产物轮流覆盖，cargo 每次都把本 crate 重编、重做
+# fat LTO 链接（2026-11-30 在 Windows 上实测：什么都没改，换另一份之后再编仍要 201 秒）。
 build_one() {
-  local out="$1" audit="$2"
-  shift 2
-  echo "==> cargo rustc --release --lib --target $target --crate-type cdylib $* -> $out"
-  cargo rustc --release --lib --target "$target" --crate-type cdylib "$@" -- \
+  local out="$1" audit="$2" target_dir="$3"
+  shift 3
+  echo "==> cargo rustc --release --lib --target $target --target-dir $target_dir --crate-type cdylib $* -> $out"
+  cargo rustc --release --lib --target "$target" --target-dir "$target_dir" --crate-type cdylib "$@" -- \
     -C strip=none -C "link-arg=-Wl,-install_name,@rpath/libfushi_fsrs.dylib"
-  local built="target/$target/release/libfushi_fsrs.dylib"
+  local built="$target_dir/$target/release/libfushi_fsrs.dylib"
   [[ -f "$built" ]] || { echo "missing $built" >&2; exit 1; }
 
   mkdir -p "$(dirname "$out")"
-  cp -f "$built" "$out"
-  /usr/bin/strip -x "$out"
+  # 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名：测试进程可能正映射着旧库，原地覆盖会让它崩。
+  tmp="$out.$$.tmp"
+  cp -f "$built" "$tmp"
+  /usr/bin/strip -x "$tmp"
   # 真加载一次：坏掉的 LINKEDIT 只有 dlopen 才暴露（nm / otool 照样读得出符号）。
-  python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$out" || {
+  python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$tmp" || {
     echo "dlopen failed: $out" >&2
     exit 1
   }
-  bash "$SCRIPT_DIR/verify_raw_sql.sh" "$out" "$want_raw"
-  bash "$SCRIPT_DIR/verify_id_audit.sh" "$out" "$audit"
-  lipo -info "$out"
-  otool -L "$out"
+  bash "$SCRIPT_DIR/verify_raw_sql.sh" "$tmp" "$want_raw"
+  bash "$SCRIPT_DIR/verify_id_audit.sh" "$tmp" "$audit"
+  lipo -info "$tmp"
+  otool -L "$tmp"
+  mv -f "$tmp" "$out"
   echo "==> Done: $out ($(wc -c < "$out") bytes)"
 }
 
-rm -rf "$OUT_DIR/id_audit"
+tmp=""
+trap 'rm -f "${tmp:-}"' EXIT
 # 普通库按 FUSHI_FSRS_FEATURES 编；它里头显式带了 id_audit 时审计应在，否则不该在。原始通道同理。
 want_raw=absent
 case ",${FUSHI_FSRS_FEATURES:-}," in *,raw_sql,*) want_raw=present ;; esac
 main_audit=absent
 case ",${FUSHI_FSRS_FEATURES:-}," in *,id_audit,*) main_audit=present ;; esac
-build_one "$OUT_DIR/libfushi_fsrs.dylib" "$main_audit" ${FEATURES[@]+"${FEATURES[@]}"}
-if [[ "${FUSHI_FSRS_ID_AUDIT_VARIANT:-}" == 1 ]]; then
+build_one "$OUT_DIR/libfushi_fsrs.dylib" "$main_audit" target ${FEATURES[@]+"${FEATURES[@]}"}
+if [[ "${FUSHI_FSRS_ID_AUDIT_VARIANT:-}" != 1 ]]; then
+  # 不设变量：只删这一个过期文件，不动目录（别的进程可能正映射着目录里的库）。
+  rm -f "$OUT_DIR/id_audit/libfushi_fsrs.dylib"
+else
   echo "==> id_audit variant (debug builds / test hosts only, never bundled)"
-  build_one "$OUT_DIR/id_audit/libfushi_fsrs.dylib" present --features "id_audit${FUSHI_FSRS_FEATURES:+,$FUSHI_FSRS_FEATURES}"
+  build_one "$OUT_DIR/id_audit/libfushi_fsrs.dylib" present target/id_audit --features "id_audit${FUSHI_FSRS_FEATURES:+,$FUSHI_FSRS_FEATURES}"
 fi

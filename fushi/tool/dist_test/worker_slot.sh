@@ -61,7 +61,7 @@ verb=${1:-}
 dir=${2:-}
 run=${3:-}
 [ -n "$dir" ] && [ -d "$dir/.git" ] || die "no checkout at '$dir'"
-printf '%s\n' "$run" | grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' ||
+grep -Eq '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' <<< "$run" ||
   die "bad run id '$run'"
 cd "$dir" || die "cannot enter $dir"
 state=.git/fushi-dist
@@ -247,7 +247,7 @@ checkout_scripts() {
       sed -n 's|^.* /proc/\([0-9]*\)/cwd -> \(.*\)$|\1 \2|p' |
       while read -r p cwd; do
         case "$cwd/" in "$root"/*) ;; *) continue ;; esac
-        cmdline_of "$p" | grep -Eq "$WORKER_SCRIPT" && echo "$p"
+        grep -Eq "$WORKER_SCRIPT" < <(cmdline_of "$p") && echo "$p"
       done
   else
     pids=$(pgrep -f "$WORKER_SCRIPT" 2>/dev/null | paste -sd, -)
@@ -344,7 +344,7 @@ sweep_orphans() {
     # Gone already, also with the tree of one ended just before.
     kill -0 "$p" 2>/dev/null || continue
     cmd=$(cmdline_of "$p")
-    printf '%s\n' "$cmd" | grep -Eq "$WORKER_SCRIPT" || continue
+    grep -Eq "$WORKER_SCRIPT" <<< "$cmd" || continue
     of_holder "$p" && continue
     in_session "$p" && continue
     end_tree "$p"

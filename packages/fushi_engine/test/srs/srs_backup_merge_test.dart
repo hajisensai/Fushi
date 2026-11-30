@@ -270,10 +270,10 @@ void main() {
         isTrue,
         reason: '$locations',
       );
-      final Object? before = localSrs.core.sync2(<String, Object?>{
-        'op': 'collection_info',
-        'profile': localUid,
-      }).map['collection'];
+      final Object? before = localSrs.core.sync2(
+        SrsKernelOp.collectionInfo,
+        <String, Object?>{'profile': localUid},
+      ).map['collection'];
       locals.add((id: 1, name: '日语', uid: localUid));
 
       final List<SrsBackupMergeResult> r = await merge(units);
@@ -283,8 +283,7 @@ void main() {
       expect(await noteCount(localSrs.core, uid), 1);
       expect(await noteCount(localSrs.core, localUid), 0);
       expect(
-        localSrs.core.sync2(<String, Object?>{
-          'op': 'collection_info',
+        localSrs.core.sync2(SrsKernelOp.collectionInfo, <String, Object?>{
           'profile': localUid,
         }).map['collection'],
         before,

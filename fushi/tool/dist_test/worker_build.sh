@@ -66,8 +66,7 @@ case "$tool" in
       case "$a" in
         -Ptarget-platform=*) platforms=${a#-Ptarget-platform=} ;;
         *)
-          printf '%s\n' "$a" |
-            grep -Eq '^(:app:)?(assemble|bundle)(Debug|Profile|Release)$' ||
+          grep -Eq '^(:app:)?(assemble|bundle)(Debug|Profile|Release)$' <<< "$a" ||
             refuse "rejected gradle task '$a'"
           case "$a" in *Release) release=1 ;; esac ;;
       esac
@@ -76,8 +75,7 @@ case "$tool" in
   *) refuse "usage: worker_build.sh flutter|gradle ..." ;;
 esac
 if [ -n "$platforms" ]; then
-  printf '%s\n' "$platforms" |
-    grep -Eq '^android-(arm|arm64|x64)(,android-(arm|arm64|x64))*$' ||
+  grep -Eq '^android-(arm|arm64|x64)(,android-(arm|arm64|x64))*$' <<< "$platforms" ||
     refuse "rejected target platforms '$platforms'"
 fi
 

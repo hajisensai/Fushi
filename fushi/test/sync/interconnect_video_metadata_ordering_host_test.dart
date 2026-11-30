@@ -13,10 +13,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 端「TMDB 备选排序」（Shoko `PreferredAlternateOrderingID` 的互联面）：
 /// `POST /api/library/metadata/episode-groups` 列分组 + 当前选定，
@@ -168,15 +167,14 @@ void main() {
     controller = VideoSourceScrapeTaskController(runner);
     final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true);
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token,
       allowLan: false,
-      libraryService: LocalLibraryHostService(
-        db: db,
+      libraryService: partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: dictRoot,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         scrapeController: () async => controller,

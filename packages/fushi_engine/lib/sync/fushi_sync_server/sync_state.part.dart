@@ -83,17 +83,22 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   /// 鉴权：不在中间件豁免名单，故自动走 Basic token 全量校验（已配对 peer 才可访问，
   /// 与 aggregate 端点同纪律）。容错：坏 JSON / 非法/高版本清单 → 400（不静默按旧
   /// 语义误读新字段污染 host 数据，与 [CollectionManifest.fromJson] 的版本闸门一致）。
+  /// 清单体的引擎侧整包编码模块（[HostManifestBodyHost]）；没装回 null，走逐条 JSON 的旧路径。
+  HostManifestBodyHost? get _manifestBodies =>
+      _libraryModules?.manifestBodies.valueOrNull;
+
   Future<shelf.Response> _handleLibraryCollections(
     shelf.Request request,
     String method,
     String reqPath,
     FushiLibraryHostService svc,
   ) async {
-    if (svc is HostManifestBodyHost) {
+    final HostManifestBodyHost? bodies = _manifestBodies;
+    if (bodies != null) {
       return _handleManifestBody(
         request,
         method,
-        svc as HostManifestBodyHost,
+        bodies,
         HostManifestKind.collections,
       );
     }
@@ -201,10 +206,14 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
     String method,
     TagSyncHost host,
   ) async {
-    // Object 局部量才能被 `is` 提升（HostManifestBodyHost 不是 TagSyncHost 的子类型）。
-    final Object svc = host;
-    if (svc is HostManifestBodyHost) {
-      return _handleManifestBody(request, method, svc, HostManifestKind.tags);
+    final HostManifestBodyHost? bodies = _manifestBodies;
+    if (bodies != null) {
+      return _handleManifestBody(
+        request,
+        method,
+        bodies,
+        HostManifestKind.tags,
+      );
     }
     const Map<String, String> jsonHeaders = <String, String>{
       'Content-Type': 'application/json; charset=utf-8',
@@ -243,12 +252,12 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
     String method,
     MediaLinkSyncHost host,
   ) async {
-    final Object svc = host;
-    if (svc is HostManifestBodyHost) {
+    final HostManifestBodyHost? bodies = _manifestBodies;
+    if (bodies != null) {
       return _handleManifestBody(
         request,
         method,
-        svc,
+        bodies,
         HostManifestKind.mediaLinks,
       );
     }

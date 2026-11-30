@@ -15,7 +15,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show ankiDictionaryMediaCacheDirPath, ankiDictionaryMediaCacheFilename;
+    show
+        ankiDictionaryMediaCacheDirPath,
+        ankiDictionaryMediaCacheFilename,
+        writeAnkiMediaStagingFile;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
@@ -295,8 +298,6 @@ class ServerDictionaryHost {
         st,
       );
     }
-    // 删 / 覆盖词典目录前释放映射（BUG-1756），与 app 的装配一致。
-    withDictionaryMappingsReleased = FushiDicts.withMappingsReleased;
     await _preloadTransforms();
     await upgradeDictionaryFormats();
     await refresh();
@@ -628,9 +629,8 @@ class ServerDictionaryHost {
       final String dict = raw['dictionary']?.toString() ?? '';
       final String path = raw['path']?.toString() ?? '';
       if (dict.isEmpty || path.isEmpty) continue;
-      final File file = File(
-        p.join(dir.path, ankiDictionaryMediaCacheFilename(dict, path)),
-      );
+      final String name = ankiDictionaryMediaCacheFilename(dict, path);
+      final File file = File(p.join(dir.path, name));
       if (file.existsSync()) continue;
       final Uint8List? bytes = mediaFile(dict, path);
       if (bytes == null || bytes.isEmpty) {
@@ -643,7 +643,7 @@ class ServerDictionaryHost {
         );
         continue;
       }
-      await file.writeAsBytes(bytes, flush: true);
+      await writeAnkiMediaStagingFile(name, bytes: bytes, dir: dir);
     }
   }
 }

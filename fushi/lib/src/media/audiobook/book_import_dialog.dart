@@ -8,9 +8,9 @@ import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
@@ -1092,7 +1092,7 @@ class _BookImportDialogState extends State<BookImportDialog>
 
   Future<void> _runCoverExtraction(int token) async {
     if (_audioPaths.isEmpty) return;
-    final Directory tmpDir = await getTemporaryDirectory();
+    final Directory tmpDir = await AppPaths.sessionTempDirectory();
     final String outputPath = p.join(
       tmpDir.path,
       'audio_cover_${DateTime.now().millisecondsSinceEpoch}.jpg',
@@ -1393,7 +1393,7 @@ class _BookImportDialogState extends State<BookImportDialog>
       audioPaths: _audioPaths,
       copyAudio: !referenceAudio,
       policy: DuplicatePolicy.ask(_askOnDuplicate),
-      tempDir: await getTemporaryDirectory(),
+      tempDir: await AppPaths.sessionTempDirectory(),
       persistCover: (Directory persistDir) async {
         // TODO-1034：与主路径同根因——读 _audioCoverPath 前必须先等内嵌封面抽取
         // 落定，否则用户在 ffmpeg probe 未返回时点「导入」会把封面吞掉。
