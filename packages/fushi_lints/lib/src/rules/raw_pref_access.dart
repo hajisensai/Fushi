@@ -27,20 +27,19 @@ import 'ops_gate_reads.dart';
 ///
 /// 全部按解析出的元素与静态类型判：
 /// - 一处读 = 引用解析到 [isRawPrefAccess] 的元素（调用、tear-off、取值、`[]` 运算符）。
-///   原语的键 = 它第一个 `String` 型位置参数在调用处的实参；取值型原语（整份快照）紧跟
-///   `[k]` 时键 = `k`。
-/// - 键参数的语义由原语自己的标记声明（`@rawPrefAccess` = 确切的键，
-///   `@rawPrefPrefixAccess` = 键族前缀，见 [_KeyDomain]），规则不按成员名区分。调用处
-///   判的键参数 = 第一个 `String` 型位置参数，没有就是全部 `String` 型命名参数
-///   （[_keyParams]）。
-/// - **键语义沿包装推导、不由作者选**：带标记成员的标记必须等于它体内的实际值流
+///   原语的键 = 它的键参数（第一个 `String` 型位置参数，没有就是全部 `String` 型命名
+///   参数，[_keyParams]）在调用处的实参；取值型原语（整份快照）紧跟 `[k]` 时键 = `k`。
+/// - 键参数的语义由标记声明（[_KeyKind]：`@rawPrefAccess` = 确切的键，
+///   `@rawPrefPrefixAccess` = 键族前缀，见 [_KeyDomain]；`@rawPrefOpaqueAccess` = 实参
+///   变形后才成为键，每次调用都不受限），规则不按成员名区分。
+/// - **键语义沿包装推导、不由作者选**：带标记成员的标记必须等于它体内值流推导出的语义
 ///   （[_KeySemantics]，种类 `misdeclared`）——形参原样流进前缀原语的键 → 它自己就是前缀
-///   原语，必须 `@rawPrefPrefixAccess`；只流进确切键原语 → 必须 `@rawPrefAccess`；流进键
-///   的形参必须是调用处会判的键参数；形参变形后（插值 / 拼接 / 取字段 / 经调用）才进键 →
-///   红（调用处的实参不是真正读的键，标记描述不了）。分析器在 lint 里拿不到别的库的 AST，
-///   所以推导结果落在标记上、由声明处这项检查保证与值流相等；调用处只看签名 + 标记，
-///   任意层包装都按推导出的语义判。最底层原语（体内直接查表）没有可追的原语调用，语义
-///   就是它的标记。
+///   原语，必须 `@rawPrefPrefixAccess`；只原样流进确切键原语 → 必须 `@rawPrefAccess`；
+///   变形后（插值 / 拼接 / 取字段 / 经调用）才进键、流进 opaque 原语、或流进键却不是调用处
+///   会判的键参数 → 必须 `@rawPrefOpaqueAccess`（或改签名让调用方给整个键）。分析器在
+///   lint 里拿不到别的库的 AST，所以推导结果落在标记上、由声明处这项检查保证与值流相等；
+///   调用处只看签名 + 标记，调用图上任意层包装都按推导出的语义判。最底层原语（体内直接
+///   查表）没有可追的原语调用，语义就是它的标记。
 /// - 键是几个分支之一（条件 / `??` / switch 表达式）时按各分支的并集判，分支里的常量同样
 ///   过门状态键判据；选分支的条件不进键值。
 /// - 带键的读：键**受限**——常量且不是门状态键（前缀型：非空、且没有门状态键以它开头）；
@@ -74,11 +73,12 @@ class RawPrefAccessRule extends RatchetedRule {
     ruleName,
     'Undeclared raw preference read surface ({0}): {1}',
     correctionMessage:
-        'Annotate the member (package:fushi_core) with @rawPrefAccess when '
-        'its key parameter is forwarded as one exact key, or with '
-        '@rawPrefPrefixAccess when it is forwarded as a key-family prefix, so '
-        'fushi_ops_gate_reads counts every caller; or read a fixed key / a '
-        'constant-prefixed key family instead.',
+        'Annotate the member (package:fushi_core) with the marker its body '
+        'derives: @rawPrefAccess when its key parameter is forwarded as one '
+        'exact key, @rawPrefPrefixAccess when it is forwarded as a key-family '
+        'prefix, @rawPrefOpaqueAccess when callers\' arguments only become '
+        'the key after a transformation; so fushi_ops_gate_reads counts every '
+        'caller. Or read a fixed key / a constant-prefixed key family instead.',
     severity: DiagnosticSeverity.WARNING,
   );
 
