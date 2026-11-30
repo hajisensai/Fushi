@@ -107,7 +107,9 @@ final class ThrowSite {
 /// * 访问另一个「没就绪就抛」的可执行体（读 getter、调方法 / 函数 / 构造函数、写
 ///   setter；`async` / 生成器体只在 `await` 它时才在这里抛，方法 tear-off 不执行）。
 ///
-/// 「接住」按类型系统判（`catch` 没有 `on`，或失败类型是 `on` 类型的子类型）。
+/// 「接住」按 Dart 的 catch 语义判：源码顺序里第一个类型覆盖失败的子句（`catch` 没有
+/// `on`，或失败类型是 `on` 类型的子类型）处理它；那个子句的体只经 `rethrow` / `throw`
+/// 离开时（[handlerAlwaysThrows]）失败照样往外走，不算接住。
 ///
 /// 体的来源：正在分析的库用已解析的 AST（元素来自分析器）；别的库用分析会话同步给出的
 /// 解析树（`AnalysisSession.getParsedLibraryByElement`），名字按那个库的元素模型解析——
@@ -371,10 +373,15 @@ final class _World {
               p.parent?.parent is TopLevelVariableDeclaration)) {
         return child;
       }
-      if (p is TryStatement &&
-          identical(p.body, child) &&
-          p.catchClauses.any((CatchClause c) => _catches(c, type, ctx))) {
-        return p;
+      if (p is TryStatement && identical(p.body, child)) {
+        // Dart 的 catch 按源码顺序取第一个类型覆盖失败的子句；那个子句的体只经
+        // `rethrow` / `throw` 离开（不会正常走完、没有 return / 跳出）时失败照样往外走，
+        // 这个 try 不算接住。
+        for (final CatchClause c in p.catchClauses) {
+          if (!_catches(c, type, ctx)) continue;
+          if (!handlerAlwaysThrows(c.body)) return p;
+          break;
+        }
       }
       child = p;
     }
@@ -387,6 +394,118 @@ final class _World {
     // 接哪种类型查不出来：当接不住（失败照样带出去）。
     if (type == null) return false;
     return cache.typeSystem.isSubtypeOf(failure, type);
+  }
+}
+
+/// catch 子句体 [handler] 是不是一定以 `rethrow` / `throw` 离开：不会正常走完，也没有
+/// 一条路经 `return` 或跳出到 [handler] 外的 `break` / `continue` 离开（闭包 / 局部函数体
+/// 里的不算，它们不在这里执行）。按语句的控制流判：块里某条语句一定抛、它前面的语句都没有
+/// 离开的出口；`if` 两支都一定抛；嵌套 `try` 的 `finally` 一定抛，或体与全部 catch 体都
+/// 一定抛。别的语句（循环、`switch`、带标签语句）当会走完（不当「一定抛」，偏向计数）。
+bool handlerAlwaysThrows(Block handler) => _alwaysThrows(handler, handler);
+
+bool _alwaysThrows(Statement s, Block boundary) {
+  switch (s) {
+    case ExpressionStatement(:final Expression expression):
+      final Expression e = expression.unParenthesized;
+      return e is ThrowExpression || e is RethrowExpression;
+    case Block(:final NodeList<Statement> statements):
+      for (final Statement st in statements) {
+        if (_alwaysThrows(st, boundary)) return true;
+        if (_hasExit(st, boundary)) return false;
+      }
+      return false;
+    case IfStatement(
+      :final Statement thenStatement,
+      :final Statement? elseStatement,
+    ):
+      return elseStatement != null &&
+          _alwaysThrows(thenStatement, boundary) &&
+          _alwaysThrows(elseStatement, boundary);
+    case TryStatement(
+      :final Block body,
+      :final NodeList<CatchClause> catchClauses,
+      :final Block? finallyBlock,
+    ):
+      if (finallyBlock != null && _alwaysThrows(finallyBlock, boundary)) {
+        return true;
+      }
+      if (finallyBlock != null && _hasExit(finallyBlock, boundary)) {
+        return false;
+      }
+      return _alwaysThrows(body, boundary) &&
+          catchClauses.every(
+            (CatchClause c) => _alwaysThrows(c.body, boundary),
+          );
+    default:
+      return false;
+  }
+}
+
+/// [s] 里有没有离开 [boundary] 的出口：`return`，或目标在 [boundary] 外的 `break` /
+/// `continue`（闭包 / 局部函数体里的不算）。
+bool _hasExit(Statement s, Block boundary) {
+  final _Exits exits = _Exits(boundary);
+  s.accept(exits);
+  return exits.found;
+}
+
+class _Exits extends RecursiveAstVisitor<void> {
+  _Exits(this.boundary);
+
+  final Block boundary;
+  bool found = false;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
+
+  @override
+  void visitReturnStatement(ReturnStatement node) {
+    found = true;
+  }
+
+  @override
+  void visitBreakStatement(BreakStatement node) {
+    if (!_targetInside(node, node.label?.name.lexeme, isContinue: false)) {
+      found = true;
+    }
+  }
+
+  @override
+  void visitContinueStatement(ContinueStatement node) {
+    if (!_targetInside(node, node.label?.name.lexeme, isContinue: true)) {
+      found = true;
+    }
+  }
+
+  /// 跳转 [node] 的目标在不在 [boundary] 里：无标签的 `break` 找最近的循环 / `switch`，
+  /// `continue` 找最近的循环；有标签的找同名的带标签语句（`continue` 也认 `switch` 分支
+  /// 上的标签）。
+  bool _targetInside(AstNode node, String? label, {required bool isContinue}) {
+    for (AstNode? p = node.parent; p != null; p = p.parent) {
+      if (identical(p, boundary)) return false;
+      if (label == null) {
+        final bool loop =
+            p is ForStatement || p is WhileStatement || p is DoStatement;
+        if (loop || !isContinue && (p is SwitchStatement)) return true;
+      } else {
+        if (p is LabeledStatement &&
+            p.labels.any((Label l) => l.name.lexeme == label)) {
+          return true;
+        }
+        if (p is SwitchStatement &&
+            p.members.any(
+              (SwitchMember m) =>
+                  m.labels.any((Label l) => l.name.lexeme == label),
+            )) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 }
 

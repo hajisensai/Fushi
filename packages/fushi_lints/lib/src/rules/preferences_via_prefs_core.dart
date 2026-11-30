@@ -26,7 +26,8 @@ import 'not_loaded_throws.dart';
 /// * `sql`——**不变式：交给执行原语的 SQL 文本求值后，没有一个表引用（去掉 schema 限定与
 ///   引号后的表标识符）是 `preferences`。** 只看值流到执行原语的字符串（[_SqlSinks]：
 ///   drift / sqlite3 里收 SQL 文本的方法的第一个位置实参，按已解析元素认；值经本库的
-///   变量、函数返回值、本库函数的形参、条件式分支、集合字面量 + for-in 流过去），报错
+///   变量、函数返回值、本库函数的形参、条件式分支、集合字面量 + for-in、dart:core 字符串 /
+///   `Iterable` 上返回字符串的方法如 `trim` / `join` / `replaceAll` 流过去），报错
 ///   信息、日志这类散文里的 `from preferences` 不是 SQL。按最外层字符串表达式整串求值（相邻字面量、插值、
 ///   字符串 `+`；const 变量代入常量值，本文件里有初始化式的 final 变量代入初始化式求值
 ///   的结果，其余运行期的值换成占位记号），再按 SQL 词法切词：跳过字符串字面量与注释，
@@ -61,7 +62,10 @@ import 'not_loaded_throws.dart';
 ///     `bool get x => prefsRepo.x` 转发、`PreferencesRepository` / `ReaderSettings` 的类型化
 ///     getter、别的库的公开 helper 都由体派生，不靠标记。「接得住」按类型系统判：`catch`
 ///     子句没有 `on`，或失败类型是 `on` 类型的子类型（`Object` / `Error` / `StateError` /
-///     专用类型都算，无关类型不算）；每次访问只计在最内层接得住它的 `try` 上。
+///     专用类型都算，无关类型不算），按 Dart 语义只看源码顺序里第一个覆盖它的子句，那个子句
+///     只经 `rethrow` / `throw` 离开（日志 / 清理后重抛、`on PrefsNotLoadedError { rethrow; }`）
+///     就不算接住、失败继续往外走（这样的包装函数本身也派生成「没就绪就抛」）；每次访问只计在
+///     最内层接住它的 `try` 上。
 ///   - 宿主缺席的另一种问法：按祖先探一下有没有 riverpod 的 `ProviderScope` /
 ///     `UncontrolledProviderScope`（`BuildContext` 的
 ///     `getElementForInheritedWidgetOfExactType` / `dependOnInheritedWidgetOfExactType` /
@@ -415,6 +419,16 @@ final class _SqlSinks {
         p = p.parent;
         continue;
       }
+      // 字符串上的变换（`sql.trim()`、`.replaceAll(…)`、`[...].join(';')`）：接收者的文本
+      // 流到结果里。按已解析元素认：dart:core 的 `String` / `Iterable` 上返回 `String` 的
+      // 实例方法。
+      if (p is MethodInvocation &&
+          identical(p.target, child) &&
+          _isTextTransform(p.methodName.element)) {
+        child = p;
+        p = p.parent;
+        continue;
+      }
       if (p is ArgumentList) return _argument(child as Argument, p);
       if (p is VariableDeclaration && identical(p.initializer, child)) {
         return _variable(p.declaredFragment?.element);
@@ -471,6 +485,21 @@ final class _SqlSinks {
     return index >= 0 && index < positional.length
         ? _variable(positional[index])
         : false;
+  }
+
+  /// [element] 是不是 dart:core 的 `String` / `Iterable` 上返回 `String` 的实例方法（接收者
+  /// 的文本流进结果：`trim` / `replaceAll` / `toLowerCase` / `join` 等）。
+  static bool _isTextTransform(Element? element) {
+    final Element? e = element?.baseElement;
+    if (e is! MethodElement || e.isStatic) return false;
+    final Element? owner = e.enclosingElement;
+    if (owner is! InterfaceElement ||
+        !e.library.isDartCore ||
+        !const <String>{'String', 'Iterable'}.contains(owner.name)) {
+      return false;
+    }
+    final DartType ret = e.returnType;
+    return ret is InterfaceType && ret.isDartCoreString;
   }
 
   static bool _isExecutor(Element? element) {
@@ -806,6 +835,52 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitComment(Comment node) {}
+
+  /// `@throwsUntilLoaded` 只补派生看不见的地方：抽象 / external 成员（没有体）与返回
+  /// riverpod provider 的函数（不经返回值追到 provider）。有体的成员由体派生，再标就是
+  /// 与派生漂移的第二份真相（复审 wave1i nit），一律报、不吃额度。
+  @override
+  void visitAnnotation(Annotation node) {
+    final DartType? type = node.elementAnnotation?.computeConstantValue()?.type;
+    if (type is InterfaceType &&
+        type.element.name == 'ThrowsUntilLoaded' &&
+        type.element.library.uri == loadStateLibrary &&
+        !_markerNeeded(node.parent)) {
+      sites.add(
+        RuleSite(
+          node,
+          PreferencesViaPrefsCore.readyCheck,
+          '@throwsUntilLoaded on a member with a body duplicates what the '
+          'derivation reads from the body; keep it only on abstract / external '
+          'members and on functions that return a riverpod provider',
+          allowable: false,
+        ),
+      );
+    }
+    super.visitAnnotation(node);
+  }
+
+  /// 标记放在 [declaration] 上是不是派生的边界（见 [visitAnnotation]）。
+  static bool _markerNeeded(AstNode? declaration) {
+    bool returnsProvider(ExecutableElement? e) {
+      final DartType? ret = e?.returnType;
+      return ret is InterfaceType && isRiverpodLibrary(ret.element.library.uri);
+    }
+
+    return switch (declaration) {
+      // 没有体（抽象 / external）的体是 EmptyFunctionBody。
+      MethodDeclaration() =>
+        declaration.body is EmptyFunctionBody ||
+            returnsProvider(declaration.declaredFragment?.element),
+      FunctionDeclaration() =>
+        declaration.functionExpression.body is EmptyFunctionBody ||
+            returnsProvider(declaration.declaredFragment?.element),
+      FieldDeclaration() =>
+        declaration.abstractKeyword != null ||
+            declaration.externalKeyword != null,
+      _ => false,
+    };
+  }
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {

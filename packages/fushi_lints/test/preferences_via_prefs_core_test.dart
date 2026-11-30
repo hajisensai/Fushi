@@ -478,6 +478,8 @@ bool j(AppModel app) {
 }
 ''';
           await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            // 标在变量上的标记派生不需要，按 wave1i nit 报冗余（照样当来源认）。
+            t.lint(src.indexOf('@throwsUntilLoaded'), 18),
             t.lintAt(src, 'flagPref;', occurrence: 1, length: 8),
             t.lintAt(src, 'flagPref;', occurrence: 2, length: 8),
             t.lintAt(src, 'prefsRepo;', occurrence: 0, length: 9),
@@ -846,6 +848,147 @@ Object x3(C o) {
             t.lint(src.indexOf('o.g()') + 2, 1),
           ]);
         },
+    'readyCheck_rethrowingHandler_firstMatch':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 复审变异 wave1i：catch 按 Dart 语义取源码顺序第一个覆盖失败的子句；那个子句只经
+          // rethrow / throw 离开时失败照样往外走——不计、而且包装函数本身派生成「没就绪就抛」，
+          // 调用方吞掉它的 try 才计。前面先有个接得住的普通子句、或处理体有一条路 return /
+          // 走完，照样计。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String src = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+import 'package:test/src/models/app_model.dart';
+
+bool a(AppModel app) {
+  try {
+    return app.flagPref;
+  } on PrefsNotLoadedError {
+    rethrow;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool h(AppModel app) {
+  try {
+    return app.flagPref;
+  } catch (e) {
+    print(e);
+    rethrow;
+  }
+}
+
+bool callsH(AppModel app) {
+  try {
+    return h(app);
+  } catch (_) {
+    return false;
+  }
+}
+
+bool cleanup(AppModel app, List<int> l) {
+  try {
+    return app.flagPref;
+  } on Object {
+    try {
+      l.clear();
+    } catch (_) {}
+    if (l.isEmpty) {
+      throw StateError('a');
+    } else {
+      rethrow;
+    }
+  }
+}
+
+bool callsA(AppModel app) {
+  try {
+    return a(app);
+  } on Exception {
+    return false;
+  }
+}
+
+bool c(AppModel app, bool x) {
+  try {
+    return app.flagPref;
+  } catch (e) {
+    if (x) return false;
+    rethrow;
+  }
+}
+
+bool d(AppModel app, List<int> l) {
+  for (final int _ in l) {
+    try {
+      return app.flagPref;
+    } catch (e) {
+      if (l.isEmpty) break;
+      rethrow;
+    }
+  }
+  return true;
+}
+
+bool e(AppModel app) {
+  try {
+    return app.flagPref;
+  } on Exception {
+    return false;
+  } catch (_) {
+    return true;
+  }
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            // h 吞不掉、callsH 吞了：计在 callsH。
+            t.lintAt(src, 'h(app);', length: 1),
+            // c：一条路 return；d：break 跳出 catch。
+            t.lint(src.indexOf('flagPref', src.indexOf('bool c(')), 8),
+            t.lint(src.indexOf('flagPref', src.indexOf('bool d(')), 8),
+            // e：第一个覆盖它的是 catch (_)，它会 return。
+            t.lint(src.indexOf('flagPref', src.indexOf('bool e(')), 8),
+          ]);
+        },
+    'readyCheck_redundantMarker_reported':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 复审 wave1i nit：`@throwsUntilLoaded` 只留在派生看不见的地方——抽象 / external
+          // 成员、返回 riverpod provider 的函数；有体的 getter / 方法 / 函数 / provider 变量
+          // 由体派生，再标就报（不吃额度）。
+          const String src = '''
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/src/prefs/load_state.dart';
+
+abstract class Host {
+  @throwsUntilLoaded
+  Object get prefsRepo;
+
+  @throwsUntilLoaded
+  Object get forwarded => prefsRepo;
+
+  @throwsUntilLoaded
+  int m() => throw PrefsNotLoadedError('x');
+}
+
+@throwsUntilLoaded
+ProviderListenable<int> family(String key) => ProviderListenable<int>();
+
+@throwsUntilLoaded
+final Provider<int> p = Provider<int>((Ref ref) => throw PrefsNotLoadedError('x'));
+
+@throwsUntilLoaded
+int f() => throw PrefsNotLoadedError('x');
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lint(
+              src.indexOf('@throwsUntilLoaded\n  Object get forwarded'),
+              18,
+            ),
+            t.lint(src.indexOf('@throwsUntilLoaded\n  int m()'), 18),
+            t.lint(src.indexOf('@throwsUntilLoaded\nfinal Provider'), 18),
+            t.lint(src.indexOf('@throwsUntilLoaded\nint f()'), 18),
+          ]);
+        },
     'readyCheck_providerReadsDerive_reported':
         (PreferencesViaPrefsCoreTest t) async {
           // 不变式：经 riverpod 的 watch / read 读 provider 会执行它的创建函数与 `.select`
@@ -909,6 +1052,8 @@ bool viaMarked(MarkedHost h) {
 }
 ''';
           await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            // 标在变量上的标记由创建函数派生，按 wave1i nit 报冗余（照样当来源认）。
+            t.lint(src.indexOf('@throwsUntilLoaded'), 18),
             t.lintAt(src, 'watch(local)', length: 5),
             t.lintAt(src, 'read(marked)', length: 4),
             // 读带标记的变量本身也是一处来源（标记的含义是「访问它就会抛」）。
@@ -1028,7 +1173,7 @@ Object reads(N n) {
         (PreferencesViaPrefsCoreTest t) async {
           // 不变式：只有交给执行原语（drift / sqlite3 收 SQL 文本的方法）的字符串才按 SQL
           // 求值。值经 const / final 变量、本库函数的返回值与形参、条件式分支、集合字面量 +
-          // for-in 流过去的都算；报错信息、日志里的散文（`FROM preferences` 字样）不算。
+          // for-in、字符串上返回字符串的方法（trim / join / replaceAll）流过去的都算；报错信息、日志里的散文（`FROM preferences` 字样）不算。
           const String src = '''
 import 'package:drift/drift.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -1049,6 +1194,10 @@ Future<void> f(DatabaseConnectionUser db, CommonDatabase raw, bool b) async {
   for (final String s in <String>['DELETE FROM main.preferences']) {
     raw.select(s);
   }
+  await db.customStatement(' DELETE FROM preferences WHERE 1 '.toUpperCase());
+  raw.execute('DROP TABLE IF EXISTS preferences'.toLowerCase());
+  raw.execute('SELECT * FROM preferences -- x'.substring(0, 25));
+  log(' UPDATE preferences SET x = 2 '.toUpperCase());
 }
 
 void log(Object m) {}
@@ -1071,6 +1220,13 @@ void g() {
             t.lintAt(src, "'UPDATE preferences SET value = 1'"),
             t.lintAt(src, "'INSERT INTO preferences (key) VALUES (1)'"),
             t.lintAt(src, "'DELETE FROM main.preferences'"),
+            // 字符串上返回字符串的方法照样流到执行原语，流到日志的不算（判据按 dart:core
+            // `String` / `Iterable` 上返回 `String` 的实例方法，真 SDK 里 trim / join /
+            // replaceAll 同属这一类；测试用的精简 SDK 只有 toUpperCase / toLowerCase /
+            // substring）。
+            t.lintAt(src, "' DELETE FROM preferences WHERE 1 '"),
+            t.lintAt(src, "'DROP TABLE IF EXISTS preferences'"),
+            t.lintAt(src, "'SELECT * FROM preferences -- x'"),
           ]);
         },
     'readyCheck_multiPartLibrary_privateFlowsAcrossParts':

@@ -1483,7 +1483,6 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// [AppModel.prefsRepo] 那份 [PrefsCore] 的视图，new 出来就读得到当前生效值，纯内存，
   /// 热路径可调用。查词界面只在偏好装载后出现：没装载就抛（不返回「无设置」让调用方降级
   /// 成出厂值）；换库窗口里读到的是上一代已装载的值（见 [AppModel.prefsRepo]）。
-  @throwsUntilLoaded
   static ReaderSettings resolveEffectiveReaderSettings(AppModel appModel) =>
       readerSettings ?? ReaderSettings.onCore(appModel.prefsRepo.core);
 

@@ -2354,7 +2354,6 @@ class AppModel
   /// [isDatabaseReady] 改道给默认值。
   @override
   @nonVirtual
-  @throwsUntilLoaded
   PreferencesRepository get prefsRepo =>
       _prefsRepo ?? (throw PrefsNotLoadedError('偏好还没装载：偏好只在 AppModel 初始化完成后读'));
 

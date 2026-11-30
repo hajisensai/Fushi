@@ -21,7 +21,6 @@ import 'package:fushi/src/models/prefs_core_access.dart';
 
 /// 本进程的偏好缓存。偏好只在 `AppModel` 初始化完成后读：没装载就读抛（与
 /// `AppModel.prefsRepo` 同一判据），不给默认值。
-@throwsUntilLoaded
 final Provider<PrefsCore> prefsCoreProvider = Provider<PrefsCore>(
   (Ref<PrefsCore> ref) =>
       ref.watch(appProvider.select((AppModel model) => model.prefsRepo.core)),
@@ -29,7 +28,6 @@ final Provider<PrefsCore> prefsCoreProvider = Provider<PrefsCore>(
 
 /// 一个键的生效原始编码值（没有这一行 = null）；这个键的生效值变了才重算。
 /// [prefProvider] 建在它上面。
-@throwsUntilLoaded
 final ProviderFamily<String?, String> prefRawProvider =
     Provider.family<String?, String>((Ref<String?> ref, String key) {
       final PrefsCore core = ref.watch(prefsCoreProvider);
