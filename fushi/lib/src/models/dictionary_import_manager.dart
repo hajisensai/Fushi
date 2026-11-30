@@ -231,7 +231,7 @@ class DictionaryImportManager {
             lowMemoryMode: lowMemoryMode,
             onMemoryError: onMemoryError,
           );
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log('DictImport.importZip', e, stack);
           failedNames.add(
             DictionaryTaskFailure(
@@ -587,7 +587,7 @@ class DictionaryImportManager {
             lowMemoryMode: lowMemoryMode,
             onMemoryError: onMemoryError,
           );
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log('DictImport.multiArchive', e, stack);
           failedNames.add(
             DictionaryTaskFailure(

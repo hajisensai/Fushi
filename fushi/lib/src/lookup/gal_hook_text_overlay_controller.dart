@@ -1193,7 +1193,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
         _scheduleSyncRetry();
       }
       return acknowledged;
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // The controller records the desired lifecycle edge before awaiting the
       // platform reply, so a later central sync can retry it. A transient
       // channel failure must not also suppress the independent text overlay.

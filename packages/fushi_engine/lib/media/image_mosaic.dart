@@ -155,7 +155,7 @@ MosaicEncodedImage? mosaicEncodedImage(
           : img.encodeJpg(out, quality: jpegQuality.clamp(1, 100)),
       isPng: png,
     );
-  } catch (_) {
+  } on Exception catch (_) {
     return null;
   }
 }

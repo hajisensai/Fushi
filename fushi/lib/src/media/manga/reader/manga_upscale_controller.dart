@@ -218,8 +218,9 @@ class MangaUpscaleService {
   static final MangaUpscaleService instance = MangaUpscaleService._();
 
   Future<bool>? _started;
-  Future<MangaUpscaleActivation?> _tail =
-      Future<MangaUpscaleActivation?>.value();
+
+  /// 上一次 [activate] 结束的信号（只正常结束，见 [activate]）。
+  Future<void> _tail = Future<void>.value();
   final Map<String, Future<void>> _downloads = <String, Future<void>>{};
 
   Stream<FfcUpscaleEvent> get events => FushiComputeUpscale.instance.events;
@@ -263,16 +264,22 @@ class MangaUpscaleService {
 
   /// 启用 [requested] 档（串行：同一时刻只有一次配置在进行）。不可用返回 null。要下载模型时先调
   /// [onDownload]。
+  ///
+  /// 串行靠一条只表示「上一次配置结束了」的链（[_tail] 由 Completer 正常结束，从不带错误）：上一次
+  /// 的失败已经交给了它自己的调用方，这里不必、也不该再把它接住换成「接着跑」。
   Future<MangaUpscaleActivation?> activate(
     FfcUpscaleTier requested, {
     void Function()? onDownload,
-  }) {
-    final Future<MangaUpscaleActivation?> next = _tail.then(
-      (_) => _activate(requested, onDownload),
-      onError: (Object _) => _activate(requested, onDownload),
-    );
-    _tail = next;
-    return next;
+  }) async {
+    final Future<void> previous = _tail;
+    final Completer<void> settled = Completer<void>();
+    _tail = settled.future;
+    try {
+      await previous;
+      return await _activate(requested, onDownload);
+    } finally {
+      settled.complete();
+    }
   }
 
   Future<MangaUpscaleActivation?> _activate(

@@ -1933,17 +1933,27 @@ class GlobalLookupController {
       final int safeH = (cardH * dpr).round();
       _scheduleReadyDrivenSafety(safeW, safeH, attempt: 0);
       return true;
-    } catch (e, st) {
-      glog('lookup: EXCEPTION $e\n$st');
-      if (_isCurrentRoute) {
-        try {
-          await GlobalLookupChannel.hide(notify: false);
-        } catch (_) {
-          // The original failure remains authoritative. Cleanup is best effort
-          // and must not turn a rejected lookup into an unhandled exception.
-        }
-      }
+    } on Exception catch (e, st) {
+      // 业务失败（查词 / 渲染 / 窗口通道）：收起卡片，这次查词算没成。
+      await _abandonFailedLookup(e, st);
       return false;
+    } catch (e, st) {
+      // 原生库加载失败等 Error（BUG-5633）：卡片照样收起，然后抛到调用方 / zone 总出口，
+      // 不折成「这次没查到」。
+      await _abandonFailedLookup(e, st);
+      rethrow;
+    }
+  }
+
+  /// 查词中途失败：留痕并收起还挂着的卡片。
+  Future<void> _abandonFailedLookup(Object e, StackTrace st) async {
+    glog('lookup: EXCEPTION $e\n$st');
+    if (!_isCurrentRoute) return;
+    try {
+      await GlobalLookupChannel.hide(notify: false);
+    } on Exception {
+      // The original failure remains authoritative. Cleanup is best effort
+      // and must not turn a rejected lookup into an unhandled exception.
     }
   }
 

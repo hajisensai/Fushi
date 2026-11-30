@@ -118,7 +118,7 @@ class FontSyncService {
           'name': font.name,
           'file': assetName,
         });
-      } catch (e) {
+      } on Exception catch (e) {
         report.errors.add('${font.name}: $e');
       }
     }
@@ -194,7 +194,7 @@ class FontSyncService {
         localPathByAsset[assetName] = path;
         resolved[id] = (name: name, path: path);
         report.filesDownloaded++;
-      } catch (e) {
+      } on Exception catch (e) {
         report.errors.add('$name: $e');
       }
     }
@@ -224,7 +224,7 @@ class FontSyncService {
       if (!file.existsSync()) continue;
       try {
         byAsset[await fontAssetNameFor(file)] = path;
-      } catch (_) {
+      } on Exception catch (_) {
         // 读不了的本机文件当它不在：远端那份照常下载。
       }
     }

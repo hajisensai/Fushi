@@ -308,7 +308,7 @@ class SrsAnkiConnectHandler {
       return <String, Object?>{'result': null, 'error': e.message};
     } on SrsAnkiMediaException catch (e) {
       return <String, Object?>{'result': null, 'error': e.message};
-    } on Object catch (e) {
+    } on Exception catch (e) {
       return <String, Object?>{'result': null, 'error': '$e'};
     }
   }

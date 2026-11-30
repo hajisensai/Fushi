@@ -256,7 +256,7 @@ class LibraryCorpusService {
         final int opened = await _openInBackground(dir);
         _address = opened;
         return opened;
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
         _opening = null;
         ErrorLogService.instance.log('corpus.open', error, stack);
         return null;
@@ -333,7 +333,7 @@ class LibraryCorpusService {
         for (final CorpusGroup g in r.groups)
           if (g.kind == kind) ...g.items,
       ];
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('corpus.searchText', error, stack);
       return const <CorpusHit>[];
     }
@@ -363,7 +363,7 @@ class LibraryCorpusService {
     if (!_started) return null;
     try {
       return await _withIndex(_statsOp);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('corpus.stats', error, stack);
       return null;
     }
@@ -530,7 +530,7 @@ class LibraryCorpusService {
         );
       }
       return t.copyWith(offsetMs: row.offsetMs);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('corpus.lyrics', error, stack);
       return null;
     }

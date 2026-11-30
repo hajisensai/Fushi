@@ -725,7 +725,7 @@ class AnimeEpisodeDownloader {
         readyBytes += await audios[i].length();
       } on RemoteDownloadCancelled {
         rethrow;
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
         if (cancelled) throw const RemoteDownloadCancelled();
         firstError ??= error;
         firstStack ??= stack;

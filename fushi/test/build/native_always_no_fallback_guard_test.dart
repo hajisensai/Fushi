@@ -39,21 +39,26 @@ import '../helpers/source_guard.dart';
 ///    触发加载的成员如 `FushiDicts.probeDictContent()` 这类探针、发给引擎 isolate 的命令，一视同仁），它的裸 `catch` /
 ///    `on Object` / `on Error` / `on ArgumentError`（`DynamicLibrary.open` 抛的就是它）/ 加载异常的
 ///    父类型处理块同样必须把加载异常传出去——除非前面已有一个点名加载异常并传出去的子句。要兜别的
-///    失败，只接业务异常（`on Exception`：加载异常全是 `Error`）。
+///    失败，只接业务异常（`on Exception`：加载异常全是 `Error`）。这条的前提是加载失败到了调用方仍是
+///    `Error`：引擎 isolate 的回信信封（`package:fushi_isolate_reply`）把原错误对象带回宿主。信封一旦
+///    把失败换成业务异常（宿主用就地构造的 `Exception` 类型结束在等的请求），`on Exception` /
+///    `on <那个类型>` / `.onError<Exception>` 罩住这个库的入口时就按兜底子句判（[_lossyTypes]）。
 ///
 ///    不变式按值写：**异步入口的 Future（入口产出的值）不得在任何兜底处理块之下被 `await` / 处理。**
 ///    同步入口在调用点抛，异步入口的加载失败随 Future 的值传到 `await` / `catchError` 那里，跟调用点
 ///    在不在 `try` 里无关——所以「碰到入口」按数据流算（[_Carriers]）：`try` 体 / 接收者链直接引用了
 ///    入口，或读了本文件里装着入口产出值的名字——局部变量、字段（`this.x`）、顶层变量、集合元素
 ///    （`xs.add(f)` 后的 `xs`、`for (f in xs)` 的 `f`）、`Completer.complete(f)` 的 completer、闭包
-///    （调用它得到的 Future）。存进去的是 `await` 之后的完成值不算（失败已在那个 `await` 处抛出）。
-///    本文件里经一个普通函数 / 方法转手（`Future<X> _split(t) => Entry.words(t)` 后
-///    `try { await _split(t); } catch (_) {}`）不在这里追：那要做调用图上的返回值分析，按名字认
-///    会把同名的别人的成员（`other.startIfEnabled()`）也算进来；这一类登记为 BUG-5633，由行为测试
-///    与那张 BUG 的盘点守住。
+///    （调用它得到的 Future）、本文件里的转手函数（体里引用了入口 / 装着它的名字 / 别的转手函数的
+///    函数、方法、getter：`Future<X> _split(t) => Entry.words(t)` 后 `try { await _split(t); }`）。
+///    转手函数的名字按作用域解析——顶层函数、同一个类里不带限定名的成员、`this.m`、静态的 `类.m`；
+///    别的对象的同名成员（`other.split(t)`）不算。存进去的是 `await` 之后的完成值不算（失败已在那个
+///    `await` 处抛出）。
 ///
 ///    表达式形态的错误处理一视同仁：`<接收者>.catchError(h)`、`.then(…, onError: h)`、
-///    `.onError<E>(h)`、`.handleError(h)`（含 `?.` / 级联）里，接收者链就是 `try` 体，处理函数 `h`
+///    `.onError<E>(h)`、`.handleError(h)`、`.ignore()`（没有处理函数、失败直接丢掉，永远算没传出去；
+///    接收者是一个名字且同一个声明里之后又读了它时不算——错误在那次 `await` 处照样抛出）（含 `?.` /
+///    级联）里，接收者链就是 `try` 体，处理函数 `h`
 ///    就是处理块（[_ExpressionHandler]）。`h` 正常返回（`=> <String>[text]`、`return null;`、走到
 ///    底）就是把失败换成了完成值；它得抛出，或把这次的异常交给错误通道后不带值地结束。`h` 不是
 ///    闭包时只认「它本身就是错误通道」（`completer.completeError`），别的 tear-off 看不见体，当作
@@ -170,6 +175,28 @@ void main() {
     ];
   }
 
+  /// 同 [mutate]，一次改几个文件（文件 → 把首个 [Pattern] 换成的结果）。
+  List<_Finding> mutateMany(
+    Map<String, (Pattern, String Function(Match m))> edits,
+  ) {
+    final Map<String, _Parsed> changed = <String, _Parsed>{...parsed};
+    for (final MapEntry<String, (Pattern, String Function(Match m))> e
+        in edits.entries) {
+      final String original = sources[e.key]!;
+      final String next = original.replaceFirstMapped(e.value.$1, e.value.$2);
+      expect(next, isNot(original), reason: '${e.key} 里找不到变异锚点 ${e.value.$1}');
+      changed[e.key] = _Parsed.of(e.key, next);
+    }
+    final _Scan mutated = _Scan.of(crates, changed);
+    final Set<String> before = <String>{
+      for (final _Finding f in scan.findings) f.identity,
+    };
+    return <_Finding>[
+      for (final _Finding f in mutated.findings)
+        if (!before.contains(f.identity)) f,
+    ];
+  }
+
   test('规模哨兵：登记表、绑定文件、加载入口、句柄类型、异常类型都认出来了', () {
     expect(
       crates.map((_AlwaysCrate c) => c.name),
@@ -238,16 +265,17 @@ void main() {
   });
 
   test('登记只减不增：每条登记恰好对上一个现存的 finding，总数不超过上限', () {
-    final Map<String, int> counts = <String, int>{};
+    final Map<String, List<int>> lines = <String, List<int>>{};
     for (final _Finding f in scan.findings) {
-      counts[f.identity] = (counts[f.identity] ?? 0) + 1;
+      (lines[f.identity] ??= <int>[]).add(f.line);
     }
     for (final MapEntry<String, String> e in _registered.entries) {
+      final List<int> at = lines[e.key] ?? const <int>[];
       expect(
-        counts[e.key] ?? 0,
+        at.length,
         1,
         reason:
-            '登记项 ${e.key}（${e.value}）现在对上 ${counts[e.key] ?? 0} 个处理块：'
+            '登记项 ${e.key}（${e.value}）现在对上 ${at.length} 个处理块（行 $at）：'
             '0 个 = 已经收掉或换了写法，删掉这一行并把 _registeredCeiling 调小；'
             '多于 1 个 = 同一个入口又多了一处兜底，按规则改掉。',
       );
@@ -791,6 +819,113 @@ void main() {
       expect(c.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         '4 on Object 罩住 TokenizationService.words',
       ]);
+    });
+
+    test('(w) 分词的 Future 发出去就 .ignore()：失败丢掉，判红；之后还 await 同一个 Future 不红', () {
+      final List<_Finding> added = mutate(
+        'fushi/lib/src/sync/texthooker_word_cache.dart',
+        RegExp(r'$'),
+        (Match m) =>
+            '\nvoid wordsIgnored(String text) {\n'
+            '  TokenizationService.words(text).ignore();\n'
+            '}\n'
+            'Future<List<String>> wordsIgnoredThenAwaited(String text) async {\n'
+            '  final Future<List<String>> pending = TokenizationService.words(text);\n'
+            '  pending.ignore();\n'
+            '  return await pending;\n'
+            '}\n',
+      );
+      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 .ignore 罩住 TokenizationService.words',
+      ]);
+    });
+
+    test(
+      '(x) 词典引擎的回信信封改回「换成业务异常」：on Exception / onError<Exception> 罩住引擎命令判红',
+      () {
+        const String engine =
+            'packages/fushi_dictionary/lib/src/engine/engine_isolate.dart';
+        const String user = 'fushi/lib/src/sync/texthooker_word_cache.dart';
+        final (Pattern, String Function(Match m)) businessCatch = (
+          RegExp(r'$'),
+          (Match m) =>
+              '\nFuture<List<String>> wordsQuietly(String text) async {\n'
+              '  try {\n'
+              '    return await TokenizationService.words(text);\n'
+              '  } on Exception {\n'
+              '    return <String>[text];\n'
+              '  }\n'
+              '}\n'
+              'Future<List<String>> wordsOnError(String text) =>\n'
+              '    TokenizationService.words(text).onError<Exception>(\n'
+              '      (Object e, StackTrace st) => <String>[text],\n'
+              '    );\n',
+        );
+        // 信封带原错误对象（现状）：只接业务异常不会接住加载失败，不红。
+        expect(
+          mutateMany(<String, (Pattern, String Function(Match m))>{
+            user: businessCatch,
+          }),
+          isEmpty,
+        );
+        // 引擎 isolate 没了时交出去的类型改成业务异常：同样的处理块就接得住加载失败了。
+        final List<_Finding>
+        lossy = mutateMany(<String, (Pattern, String Function(Match m))>{
+          engine: (
+            'final class FushiBackgroundLookupException extends Error {',
+            (Match m) =>
+                'final class FushiBackgroundLookupException implements Exception {',
+          ),
+          user: businessCatch,
+        });
+        expect(
+          lossy.map((_Finding f) => '${f.rule} ${f.what}'),
+          containsAll(<String>[
+            '4 on Exception 罩住 TokenizationService.words',
+            '4 .onError 罩住 TokenizationService.words',
+          ]),
+        );
+      },
+    );
+
+    test('(y) 经本文件转手函数到入口的兜底改回接全部（BUG-5633）：查词预热 / 逐本导入 / 字体同步都红', () {
+      // 查词预热：lookup → 本文件的查词管线 → 词典引擎命令。
+      final List<_Finding> warmup = mutate(
+        'fushi/lib/src/models/app_model.dart',
+        RegExp(
+          r"\} on Exception catch \(e, stack\) \{\s*ErrorLogService\.instance\.log\('AppModel\.searchWarmup'",
+        ),
+        (Match m) => m[0]!.replaceFirst('} on Exception catch', '} catch'),
+      );
+      expect(
+        warmup.map((_Finding f) => '${f.rule} ${f.what.split(' ').first}'),
+        <String>['4 catch'],
+        reason: warmup.join('\n'),
+      );
+      // 逐本导入：importFromFile → 本文件的导入函数 → 词典引擎导入命令；加载失败要整批中止。
+      final List<_Finding> import = mutate(
+        'fushi/lib/src/models/dictionary_import_manager.dart',
+        RegExp(
+          r"\} on Exception catch \(e, stack\) \{\s*ErrorLogService\.instance\.log\('DictImport\.importZip'",
+        ),
+        (Match m) => m[0]!.replaceFirst('} on Exception catch', '} catch'),
+      );
+      expect(
+        import.map((_Finding f) => '${f.rule} ${f.what.split(' ').first}'),
+        <String>['4 catch'],
+        reason: import.join('\n'),
+      );
+      // 字体同步：本文件取字体名的函数 → 原生哈希；加载失败不能变成 report.errors 里的一行。
+      final List<_Finding> font = mutate(
+        'fushi/lib/src/sync/font_sync.dart',
+        RegExp(r'\} on Exception catch \('),
+        (Match m) => '} catch (',
+      );
+      expect(
+        font.map((_Finding f) => '${f.rule} ${f.what.split(' ').first}'),
+        <String>['4 catch'],
+        reason: font.join('\n'),
+      );
     });
 
     test('(v) RWKV 起内核失败改回「转交后带值返回」/ 音乐插件改回「rethrow 进 unawaited 之外的吞法」', () {
@@ -2209,14 +2344,40 @@ Future<List<String>> other(Future<List<String>> pending) async {
     return <String>[];
   }
 }
-// 分析边界（BUG-5633）：经本文件普通函数的返回值转手不追，这里钉住「现在不红」，收掉那张 BUG
-// 时把它挪回上面的红用例。
-Future<List<String>> _split(String text) => DemoService.words(text);
-Future<List<String>> viaLocalHelper(String text) async {
+// 转手函数按作用域解析：别的对象的同名成员不是它；只接业务异常不红。
+class Other {
+  Future<List<String>> split(String t) async => <String>[t];
+}
+Future<List<String>> split(String text) => DemoService.words(text);
+Future<List<String>> otherObjectSameName(Other o, String t) async {
   try {
-    return await _split(text);
+    return await o.split(t);
   } catch (_) {
-    return <String>[text];
+    return <String>[];
+  }
+}
+Future<List<String>> businessOnlyViaHelper(String t) async {
+  try {
+    return await split(t);
+  } on FormatException {
+    return <String>[t];
+  }
+}
+// `.ignore()` 之后又 await 同一个 Future：错误在 await 处照样抛出。
+Future<List<String>> ignoredThenAwaited(String t) async {
+  final Future<List<String>> pending = DemoService.words(t);
+  pending.ignore();
+  return await pending;
+}
+// 转手方法撕下来当回调交出去：它在别处（流的事件里）跑，抛出的不经这里的处理块。
+class Listener {
+  Future<void> _onText(String t) async {
+    await DemoService.words(t);
+  }
+  void attach(Stream<String> texts) {
+    try {
+      texts.listen(_onText);
+    } catch (_) {}
   }
 }
 class Resetter {
@@ -2235,6 +2396,166 @@ class Resetter {
       // `other` 的形参是跨函数的数据流，按文件头「看不见的」交给行为测试（偏松，写明了边界）。
       expect(s.findings, isEmpty, reason: s.findings.join('\n'));
     });
+
+    test(
+      '转手函数（BUG-5633）：入口经本文件函数 / 方法 / getter 转手，再在兜底下 await 或调用，都红；.ignore() 也红',
+      () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart':
+              '$demoLibrary$demoService',
+          'fushi/lib/src/demo_user.dart': '''
+Future<List<String>> _split(String text) => DemoService.words(text);
+Future<List<String>> viaLocalHelper(String text) async {
+  try {
+    return await _split(text);
+  } catch (_) {
+    return <String>[text];
+  }
+}
+Future<List<String>> _twice(String text) => _split(text);
+Future<List<String>> viaHelperOfHelper(String text) async {
+  try {
+    return await _twice(text);
+  } on Object {
+    return <String>[];
+  }
+}
+class Holder {
+  Future<List<String>> _load(String t) async => DemoService.words(t);
+  static Future<List<String>> loadStatic(String t) => DemoService.words(t);
+  Future<List<String>> viaMember(String t) async {
+    try {
+      return await _load(t);
+    } catch (_) {
+      return <String>[];
+    }
+  }
+  Future<List<String>> viaThis(String t) async {
+    try {
+      return await this._load(t);
+    } catch (_) {
+      return <String>[];
+    }
+  }
+  Future<List<String>> viaStored(String t) async {
+    final pending = _load(t);
+    try {
+      return await pending;
+    } on Error {
+      return <String>[];
+    }
+  }
+  Future<List<String>> get _pending => DemoService.words('x');
+  Future<List<String>> viaGetter() async {
+    try {
+      return await _pending;
+    } catch (_) {
+      return <String>[];
+    }
+  }
+}
+Future<List<String>> viaStatic(String t) =>
+    Holder.loadStatic(t).catchError((Object _) => <String>[]);
+int _syncUse() => FushiDemo.instance.call();
+int viaSyncHelper() {
+  try {
+    return _syncUse();
+  } catch (_) {
+    return 0;
+  }
+}
+void fireAndForget(String t) {
+  DemoService.words(t).ignore();
+}
+''',
+        });
+        expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+          '4 catch 罩住 DemoService.words',
+          '4 on Object 罩住 DemoService.words',
+          '4 catch 罩住 DemoService.words',
+          '4 catch 罩住 DemoService.words',
+          '4 on Error 罩住 DemoService.words',
+          '4 catch 罩住 DemoService.words',
+          '4 .catchError 罩住 DemoService.words',
+          '4 catch 罩住 FushiDemo.instance',
+          '4 .ignore 罩住 DemoService.words',
+        ]);
+      },
+    );
+
+    test(
+      '信封丢类型：引擎客户端用业务异常结束在等的请求时，on Exception / on <信封类型> / onError<Exception> 罩住命令都红；信封带原对象时不红',
+      () {
+        String client(String kind) =>
+            '''
+class DemoLookupException $kind {
+  DemoLookupException(this.message);
+  final String message;
+}
+class DemoClient {
+  static final DemoClient instance = DemoClient();
+  final Map<int, Completer<Object?>> _waiting = <int, Completer<Object?>>{};
+  Future<Object?> lookup(String q) {
+    final Completer<Object?> c = Completer<Object?>();
+    _waiting[0] = c;
+    return c.future;
+  }
+  void _onReply(int id, String? error) {
+    final DemoLookupException gone = DemoLookupException(error!);
+    _waiting.remove(id)!.completeError(gone);
+  }
+}
+''';
+        const String user = '''
+Future<Object?> businessCatch(String q) async {
+  try {
+    return await DemoClient.instance.lookup(q);
+  } on Exception {
+    return null;
+  }
+}
+Future<Object?> envelopeCatch(String q) async {
+  try {
+    return await DemoClient.instance.lookup(q);
+  } on DemoLookupException {
+    return null;
+  }
+}
+Future<Object?> viaOnError(String q) => DemoClient.instance
+    .lookup(q)
+    .onError<Exception>((Object e, StackTrace st) => null);
+''';
+        _Scan scanWith(String kind) => _Scan.of(
+          <_AlwaysCrate>[crate],
+          <String, _Parsed>{
+            'packages/fushi_demo/lib/src/demo_library.dart': _Parsed.of(
+              'packages/fushi_demo/lib/src/demo_library.dart',
+              '$demoLibrary${client(kind)}',
+            ),
+            'fushi/lib/src/demo_user.dart': _Parsed.of(
+              'fushi/lib/src/demo_user.dart',
+              user,
+            ),
+          },
+          gates: const <String, List<String>>{
+            'packages/fushi_demo/lib/src/demo_library.dart': <String>[
+              'DemoClient.lookup',
+            ],
+          },
+        );
+        final _Scan lossy = scanWith('implements Exception');
+        expect(
+          lossy.findings.map((_Finding f) => '${f.rule} ${f.what}'),
+          <String>[
+            '4 on Exception 罩住 DemoClient.lookup',
+            '4 on DemoLookupException 罩住 DemoClient.lookup',
+            '4 .onError 罩住 DemoClient.lookup',
+          ],
+        );
+        final _Scan intact = scanWith('extends Error');
+        expect(intact.findings, isEmpty, reason: intact.findings.join('\n'));
+      },
+    );
 
     test('转发函数与状态事件通道：形参值流进错误通道 / StreamController 才算转交', () {
       final _Scan s = run(<String, String>{
@@ -2499,6 +2820,7 @@ final class _ExpressionHandler {
     required this.bodyStart,
     required this.bodyEnd,
     required this.tearOff,
+    this.ignores = false,
   });
 
   /// `.catchError` 那个 `.` 的下标。
@@ -2523,7 +2845,14 @@ final class _ExpressionHandler {
 
   /// 处理函数不是闭包时它的原文（tear-off：`completer.completeError`、`_onFail`）。
   final String? tearOff;
+
+  /// `.ignore()`：没有处理函数，失败直接丢掉——永远算没传出去（接收者之后还被读的除外，见
+  /// [_Scan.of]：错误仍在那次读 / `await` 处抛出）。
+  final bool ignores;
 }
+
+/// `<接收者>.ignore()`：Future 上丢掉错误的 API。
+final RegExp _ignoreCall = RegExp(r'\.\s*ignore\s*\(\s*\)');
 
 final RegExp _expressionHandlerCall = RegExp(
   r'\.\s*(catchError|onError|then|handleError)\s*'
@@ -2633,6 +2962,28 @@ Iterable<_ExpressionHandler> _expressionHandlers(String code) sync* {
       tearOff: bodyStart < 0
           ? code.substring(hs, he).replaceAll(RegExp(r'\s+'), '')
           : null,
+    );
+  }
+  for (final RegExpMatch m in _ignoreCall.allMatches(code)) {
+    final int receiverEnd = m.start > 0 && code[m.start - 1] == '?'
+        ? m.start - 1
+        : m.start;
+    yield _ExpressionHandler(
+      offset: m.start,
+      form: '.ignore',
+      receiverStart: _receiverStart(
+        code,
+        receiverEnd > 0 && code[receiverEnd - 1] == '.'
+            ? receiverEnd - 1
+            : receiverEnd,
+      ),
+      receiverEnd: receiverEnd,
+      type: null,
+      variable: null,
+      bodyStart: -1,
+      bodyEnd: -1,
+      tearOff: null,
+      ignores: true,
     );
   }
 }
@@ -2797,6 +3148,9 @@ final class _Parsed {
 
   /// 本文件里能把异常交出去的通道（[_Channels]）。
   late final _Channels channels = _Channels.of(this);
+
+  /// 全部文件里公开类的静态转发函数（[_Scan.of] 每次扫描前挂上，见 [_Channels.qualified]）。
+  Map<String, _Forwarder> qualified = const <String, _Forwarder>{};
 
   /// 本文件里可能把值存起来的写入点（[_CarrierSite]，Future 数据流用）。
   late final List<_CarrierSite> carrierSites = _carrierSites(this);
@@ -3458,6 +3812,7 @@ final class _FlowScope {
   /// 不是闭包时只认「它就是一条错误通道」（`completer.completeError`、`port.send`、
   /// `FlutterError.reportError`）；别的 tear-off 看不见体，当作没传出去。
   bool expressionHandlerPasses(_ExpressionHandler h) {
+    if (h.ignores) return false;
     final String? tearOff = h.tearOff;
     if (tearOff != null) {
       final String chain = tearOff.replaceAll('!', '');
@@ -4095,8 +4450,23 @@ final class _Scan {
       'reach only: ${reach.keys.difference(acquire.keys).toList()..sort()}\n'
       'findings:\n${findings.join('\n')}';
 
-  static _Scan of(List<_AlwaysCrate> crates, Map<String, _Parsed> parsed) {
+  static _Scan of(
+    List<_AlwaysCrate> crates,
+    Map<String, _Parsed> parsed, {
+    Map<String, List<String>> gates = _isolateGates,
+  }) {
     final _Scan scan = _Scan._();
+    // 跨文件的静态转发函数（只用各文件本地的通道判定，不再递归跨文件）。
+    final Map<String, _Forwarder> qualified = <String, _Forwarder>{
+      for (final _Parsed f in parsed.values)
+        if (f.code.contains('static') && _staticChannelHint.hasMatch(f.code))
+          for (final MapEntry<String, _Forwarder> e
+              in f.channels.staticForwarders(f))
+            e.key: e.value,
+    };
+    for (final _Parsed f in parsed.values) {
+      f.qualified = qualified;
+    }
     final Set<String> allLoaders = <String>{};
     final Set<String> loaderClasses = <String>{};
     final Set<String> errorSupers = <String>{};
@@ -4115,6 +4485,10 @@ final class _Scan {
       for (final _AlwaysCrate _ in crates) _Entries(),
     ];
     final List<Set<String>> errorTypesBy = <Set<String>>[
+      for (final _AlwaysCrate _ in crates) <String>{},
+    ];
+    // 与 [crates] 同下标：跨 isolate 的信封把这个库的失败换成了哪些业务异常类型（见 [_lossyTypes]）。
+    final List<Set<String>> lossyBy = <Set<String>>[
       for (final _AlwaysCrate _ in crates) <String>{},
     ];
 
@@ -4236,8 +4610,11 @@ final class _Scan {
       // 0 级入口之二：句柄归另一个 isolate 持有时，调用图在 `SendPort.send` 处断开——
       // 装载在对面发生，失败随回信回来。宿主这边「会让对面装载 / 用句柄」的那个发命令
       // 出口按 [_isolateGates] 点名，只算「会触发加载」，不算拿句柄。
-      for (final MapEntry<String, List<String>> gate in _isolateGates.entries) {
+      for (final MapEntry<String, List<String>> gate in gates.entries) {
         if (!bindingLayer.contains(gate.key)) continue;
+        lossyBy[perCrate.length - 1].addAll(
+          _lossyTypes(parsed, bindingLayer, gate.key, headers),
+        );
         for (final String key in gate.value) {
           final List<_Unit> hit = <_Unit>[
             for (final _Unit u in parsed[gate.key]!.units)
@@ -4502,6 +4879,12 @@ final class _Scan {
         for (final _Handler h in t.handlers) {
           final Set<int> named = cratesOf(h.type);
           final bool wide = h.type == null || catchAll.contains(h.type);
+          // 信封把这个库的失败换成了 [lossyBy] 里的业务异常类型：接这些类型的处理块同样接得到
+          // 它的加载失败。
+          final Set<int> lossy = <int>{
+            for (final int c in touched.difference(passedOn))
+              if (lossyBy[c].contains(h.type)) c,
+          };
           // 这个处理块可能接到哪些库的加载失败。
           final Set<int> atStake = named.isNotEmpty
               ? named
@@ -4509,7 +4892,7 @@ final class _Scan {
               ? loading
               : wide
               ? touched.difference(passedOn)
-              : const <int>{};
+              : lossy;
           int? swallowed;
           for (final int c in atStake) {
             if (!flowOf(file, h.variable, errorTypesBy[c]).handlerPasses(h)) {
@@ -4550,13 +4933,20 @@ final class _Scan {
                     null)
                   c,
           };
+          // `x.ignore()` 之后同一个声明里还读 `x`（`await x`）：错误在那里照样抛出，ignore 只是
+          // 让它在没人读之前不算未处理。
+          if (h.ignores && _readAfter(file, receiver, h.offset)) continue;
           final Set<int> named = cratesOf(h.type);
           final bool wide = h.type == null || catchAll.contains(h.type);
+          final Set<int> lossy = <int>{
+            for (final int c in touched)
+              if (lossyBy[c].contains(h.type)) c,
+          };
           final Set<int> atStake = named.isNotEmpty
               ? named
               : wide
               ? touched
-              : const <int>{};
+              : lossy;
           int? swallowed;
           for (final int c in atStake) {
             if (!flowOf(
@@ -4642,6 +5032,99 @@ final class _Scan {
     return scan;
   }
 }
+
+/// `<receiver>.ignore()`（`.` 在 [at]）的接收者是一个名字（`x` / `this.x`），并且同一个声明里在
+/// 它之后又读了这个名字（`await x`、`x.then(…)`）。
+bool _readAfter(_Parsed file, String receiver, int at) {
+  final RegExpMatch? name = RegExp(
+    r'^\s*(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*$',
+  ).firstMatch(receiver);
+  if (name == null) return false;
+  final _Unit? unit = file.unitAt(at);
+  if (unit == null) return false;
+  final String rest = file.code.substring(at + 1, unit.end);
+  for (final RegExpMatch m in RegExp(
+    '(?<![\\w\$])${RegExp.escape(name[1]!)}(?![\\w\$])',
+  ).allMatches(rest)) {
+    final int before = _skipSpaceBack(rest, m.start - 1);
+    if (before >= 0 && rest[before] == '.') {
+      if (_wordEndingAt(rest, _skipSpaceBack(rest, before - 1)) != 'this') {
+        continue;
+      }
+    }
+    final int after = _skipSpace(rest, m.end);
+    // 只是重新赋值（`x = …`）不是读。
+    if (after < rest.length &&
+        rest[after] == '=' &&
+        !rest.startsWith('==', after)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/// 跨 isolate 的错误信封丢了类型：引擎 isolate 的宿主客户端（[gate] 所在的库，限 [bindingLayer]
+/// 里的文件）用一个**就地构造的业务异常**（类头经 `extends` / `implements` 归到 `Exception`）去
+/// 结束在等的请求——`completeError(XException(error, stack))`，或先存进局部变量再交给
+/// `completeError`。返回这些类型连同 `Exception` 本身；信封带原错误对象（或换成的类型是 `Error`）
+/// 时为空。
+///
+/// 规则 4 认定「只接业务异常（`on Exception`）不会接住加载失败」，前提是加载失败到了调用方仍是
+/// `Error`。信封一旦把它换成业务异常，接 `Exception` / 那个类型的处理块就和兜底子句一样接得住
+/// 加载失败，所以它们罩住这个库的入口时按兜底子句判。
+Set<String> _lossyTypes(
+  Map<String, _Parsed> parsed,
+  Set<String> bindingLayer,
+  String gate,
+  Map<String, String> headers,
+) {
+  final _Parsed? gateFile = parsed[gate];
+  if (gateFile == null) return const <String>{};
+  final String library = _libraryOf(gateFile);
+  bool isException(String type, Set<String> seen) {
+    if (type == 'Exception') return true;
+    final String? header = headers[type];
+    if (header == null || !seen.add(type)) return false;
+    for (final RegExpMatch m in _supertypes.allMatches(header)) {
+      for (final RegExpMatch t in _typeName.allMatches(m[1]!)) {
+        if (isException(t[0]!, seen)) return true;
+      }
+    }
+    return false;
+  }
+
+  final Set<String> out = <String>{};
+  for (final String f in bindingLayer) {
+    final _Parsed file = parsed[f]!;
+    if (_libraryOf(file) != library) continue;
+    final String code = file.code;
+    for (final RegExpMatch m in _completesWith.allMatches(code)) {
+      final String first = m[1]!;
+      final int after = _skipSpace(code, m.end);
+      String? type;
+      if (after < code.length && code[after] == '(') {
+        type = first;
+      } else {
+        // 局部变量：找它的初始化式 / 赋值 `first = Type(`。
+        type = RegExp(
+          '(?<![\\w\$.])${RegExp.escape(first)}\\s*=\\s*([A-Z]\\w*)\\s*\\(',
+        ).firstMatch(code)?.group(1);
+      }
+      if (type != null && isException(type, <String>{})) {
+        out
+          ..add(type)
+          ..add('Exception');
+      }
+    }
+  }
+  return out;
+}
+
+/// `.completeError(<名字>`：结束在等的请求时交出去的第一个实参（构造调用或变量）。
+final RegExp _completesWith = RegExp(
+  r'\.\s*completeError\s*\(\s*([A-Za-z_$][\w$]*)',
+);
 
 /// 类型测试（起于 [from]）所在的 `if`：它位于某个 `if (…)` 的条件里时返回那个 `if` 的下标；不在
 /// 条件里（`final ok = e is X;`、三目、`=>`、条件里的闭包体）返回 null。
@@ -4790,13 +5273,33 @@ List<(int, int)> _topLevelArguments(String code, int open, int close) {
 /// - **转发函数**：本文件里某个函数的形参值（原样，或先存进函数里的局部变量）流进了上面这些通道
 ///   或别的转发函数的实参——`_die(Object e) { for (c in waiting) c.completeError(e); }`、
 ///   `_set(Status s) { _status.add(s); }`、`_failed(Object e) { _set(Status(failed, error: e)); }`。
-///   函数体里的条件 / 循环不追：通道对「此刻没人在等 / 流已关」本来就是空操作。只认本文件、按名字
-///   调用的函数（`_die(e)` / `this._die(e)`），跨文件的转发函数看不见（当作没转交，偏严）。
+///   函数体里的条件 / 循环不追：通道对「此刻没人在等 / 流已关」本来就是空操作。认本文件按名字调用
+///   的函数（`_die(e)` / `this._die(e)`），以及别的文件里公开类的**静态**转发函数按 `类.成员(…)`
+///   调用（[qualified]：`IsolateReply.sendError(port, id, error, stack)`，名字静态可解析）；跨文件的
+///   实例方法 / 顶层函数看不见（当作没转交，偏严）。
 final class _Channels {
   _Channels._(this._controllers, this._functions);
 
   final Set<String> _controllers;
   final Map<String, _Forwarder> _functions;
+
+  /// 别的文件里的**静态**转发函数（`类.成员` → 它转发的形参，见 [_Scan.of]）：按 `类.成员(…)`
+  /// 调用，名字静态可解析（`IsolateReply.sendError(port, id, error, stack)`）。
+  Map<String, _Forwarder> get qualified =>
+      _file?.qualified ?? const <String, _Forwarder>{};
+  _Parsed? _file;
+
+  /// 本文件里公开类的静态转发函数（`类.成员` → 转发的形参）：跨文件转发的来源。
+  Iterable<MapEntry<String, _Forwarder>> staticForwarders(_Parsed file) sync* {
+    for (final _Unit u in file.units) {
+      final String? container = u.container;
+      if (container == null || container.startsWith('_')) continue;
+      if (u.isField || !_staticMember.hasMatch(u.text)) continue;
+      final _Forwarder? f = _functions[u.name];
+      if (f != null)
+        yield MapEntry<String, _Forwarder>('$container.${u.name}', f);
+    }
+  }
 
   /// 调用链 [chain]（已去掉空白与 `!`）是不是一个通道。
   _ChannelHit? hit(String chain) {
@@ -4819,6 +5322,14 @@ final class _Channels {
         if (member == 'add') return _ChannelHit('~$base', state: true);
         if (member == 'addError') return _ChannelHit(base, state: false);
       }
+      final _Forwarder? remote = qualified[c];
+      if (remote != null) {
+        return _ChannelHit(
+          remote.state ? '~$c' : c,
+          state: remote.state,
+          via: remote,
+        );
+      }
       return null;
     }
     final _Forwarder? f = _functions[c];
@@ -4830,7 +5341,7 @@ final class _Channels {
     final _Channels out = _Channels._(<String>{
       for (final RegExpMatch m in _controllerDeclaration.allMatches(file.code))
         (m[1] ?? m[2])!,
-    }, <String, _Forwarder>{});
+    }, <String, _Forwarder>{}).._file = file;
     bool grew = true;
     while (grew) {
       grew = false;
@@ -4933,6 +5444,16 @@ final class _Channels {
     return names;
   }
 }
+
+/// 文件里可能有静态转发函数（有 `static`，也有错误 / 状态通道调用）：粗筛，免得给每个文件都算通道。
+final RegExp _staticChannelHint = RegExp(
+  r'\.\s*(?:send|completeError|addError|add)\s*\(',
+);
+
+/// 声明以 `static` 开头（前面可以有注解）。
+final RegExp _staticMember = RegExp(
+  r'^\s*(?:@[\w.]+(?:\([^)]*\))?\s*)*static\b',
+);
 
 /// `StreamController<T> name` / `name = StreamController…`。
 final RegExp _controllerDeclaration = RegExp(
@@ -5110,10 +5631,23 @@ final RegExp _asyncCarrierType = RegExp(
 ///   引用了就算（调用它得到的 Future 带着它）。局部变量的作用域是所在的声明，字段（`this.x`、
 ///   类里声明的同名字段）是整个类，顶层变量是整个文件；`for (x in xs)` 的循环变量随 `xs`。
 ///
-/// 看不见的：值经本文件普通函数的返回值转手（BUG-5633，见规则 4）、经形参 / 返回值跨文件流动（`void f(Future<X> pending)` 在别的文件被调用；别的文件的
-/// 普通函数返回入口的 Future——包里的服务转发由「转交层」闭包认）、注入的闭包字段（构造时传进来的
-/// `Future<…> Function(…)`）、经 `Completer.complete(入口的 Future)` 之外的间接容器（`Map` 的
-/// `entries`、记录字段）。这几类由行为测试守住（见文件头「看不见的」）。
+/// - **本文件的函数 / 方法 / getter**（转手函数）：体里引用了入口、装着入口产出值的名字，或别的
+///   转手函数（到不动点）——`Future<X> _split(t) => Entry.words(t)`、`String _hash(f) =>
+///   ffcSha256File(f)`。调用它就是调用那个入口：同步的在调用点抛，异步的随它返回的 Future 走到
+///   `await` 处。名字按作用域解析，不按拼写：顶层函数在整个文件可见；成员只认同一个类里不带限定名
+///   的调用、`this.m(…)` 与静态的 `类.m(…)`——`other.m(…)`（别的对象的同名成员）、`).m(…)` 不算。
+///   存进变量的是转手函数的返回值时，只有异步的转手函数（返回 Future / Stream 或带 `async`）带着
+///   没抛出来的加载失败。
+///
+/// 看不见的：经形参 / 返回值跨文件流动（`void f(Future<X> pending)` 在别的文件被调用；别的文件的
+/// 普通函数返回入口的 Future——包里的服务转发由「转交层」闭包认）、函数体里的局部函数声明、同一个
+/// 库里别的 part / 扩展里声明的成员、注入的闭包字段（构造时传进来的 `Future<…> Function(…)`）、
+/// 经 `Completer.complete(入口的 Future)` 之外的间接容器（`Map` 的 `entries`、记录字段）。这几类
+/// 由行为测试守住（见文件头「看不见的」）。偏严的一面：转手函数体里只在闭包里（不调用就不跑）引用
+/// 入口也算。
+/// 一个转手函数：声明它的类（顶层为 null）、它带着的入口、是不是异步声明、是不是 getter。
+typedef _Relay = ({String? container, String origin, bool async, bool getter});
+
 final class _Carriers {
   _Carriers._(this._origins);
 
@@ -5121,6 +5655,17 @@ final class _Carriers {
   final Map<String, String> _origins;
   final List<({String name, int start, int end})> _names =
       <({String name, int start, int end})>[];
+
+  /// 转手函数：名字 → 声明它的类（顶层为 null）、它带着的入口、是不是异步声明、是不是 getter。
+  final Map<String, List<_Relay>> _relays = <String, List<_Relay>>{};
+
+  static final RegExp _getterHead = RegExp(r'\bget\s+$');
+
+  /// [u] 是 getter：名字前面紧挨着 `get`（读它就是调用它）。
+  static bool _getterOf(_Unit u) {
+    final int at = u.text.indexOf(RegExp('\\b${RegExp.escape(u.name)}\\b'));
+    return at > 0 && _getterHead.hasMatch(u.text.substring(0, at));
+  }
 
   static final RegExp _asyncType = RegExp(r'\b(?:Future|FutureOr|Stream)\b');
   static final RegExp _asyncBody = RegExp(r'\)\s*async\b');
@@ -5132,12 +5677,32 @@ final class _Carriers {
 
   static _Carriers of(_Parsed file, _Entries reach, Set<String> asyncKeys) {
     final _Carriers out = _Carriers._(<String, String>{});
-    // 变量 / 字段 / 集合（到不动点：`final b = a;` 之后的 `b` 也算）。
+    // 变量 / 字段 / 集合与转手函数一起到不动点：`final b = a;` 之后的 `b`、读字段的 getter、
+    // 调转手函数的转手函数都算。
     final List<_CarrierSite> sites = file.carrierSites;
     final Set<int> taken = <int>{};
+    final Set<int> relayed = <int>{};
     bool grew = true;
     while (grew) {
       grew = false;
+      for (int i = 0; i < file.units.length; i++) {
+        if (relayed.contains(i)) continue;
+        final _Unit u = file.units[i];
+        if (u.isField || u.name == 'new') continue;
+        final String? origin =
+            reach.firstRef(u.text, file.file, u.container) ??
+            out._nameRef(u.text, u.start) ??
+            out._relayRef(u.text, u.container);
+        if (origin == null) continue;
+        relayed.add(i);
+        (out._relays[u.name] ??= <_Relay>[]).add((
+          container: u.container,
+          origin: origin,
+          async: isAsync(u),
+          getter: _getterOf(u),
+        ));
+        grew = true;
+      }
       for (int i = 0; i < sites.length; i++) {
         if (taken.contains(i)) continue;
         final _CarrierSite site = sites[i];
@@ -5161,9 +5726,11 @@ final class _Carriers {
         // 这里已经抛了。
         final String? origin = closure
             ? reach.firstRef(value, file.file, container) ??
-                  out._nameRef(value, site.valueStart)
+                  out._nameRef(value, site.valueStart) ??
+                  out._relayRef(value, container)
             : _asyncRef(file, reach, value, container, asyncKeys) ??
-                  out._nameRef(value, site.valueStart);
+                  out._nameRef(value, site.valueStart) ??
+                  out._relayRef(value, container, asyncOnly: true);
         if (origin == null) continue;
         taken.add(i);
         final (int start, int end) = _scopeOf(file, site);
@@ -5225,14 +5792,69 @@ final class _Carriers {
     return null;
   }
 
-  /// [text] 直接引用了入口，或读了装着入口产出值的名字：返回那个入口。
+  /// [text]（位于 [container] 里）调用 / 引用了一个转手函数：返回它带着的入口。[asyncOnly] 时只认
+  /// 异步的转手函数（取它的返回值存起来的场合）。
+  ///
+  /// 名字按作用域解析：不带限定名的只认顶层函数与同一个类里的成员；`this.m` 认同一个类的成员；
+  /// `类.m` 认那个类的（静态）成员；别的限定（`other.m`、`).m`、`?.m`）不算。写它（`m = …`）、
+  /// 命名实参的标签不算。只认**调用**（`m(…)` / `m<T>(…)`）与 getter 的读取：把方法撕下来当回调
+  /// 交出去（`stream.listen(_onOutput)`）时它不在这里跑，抛出的也不经这里的处理块。
+  String? _relayRef(String text, String? container, {bool asyncOnly = false}) {
+    if (_relays.isEmpty) return null;
+    for (final RegExpMatch m in _identifier.allMatches(text)) {
+      final List<_Relay>? hits = _relays[m[0]!];
+      if (hits == null) continue;
+      String? owner;
+      final int before = _skipSpaceBack(text, m.start - 1);
+      if (before >= 0 && text[before] == '.') {
+        owner = _wordEndingAt(text, _skipSpaceBack(text, before - 1));
+        if (owner.isEmpty) continue;
+      } else if (m.start > 0 && _wordChar.hasMatch(text[m.start - 1])) {
+        continue;
+      }
+      final int after = _skipSpace(text, m.end);
+      if (after < text.length) {
+        if (text.startsWith('??=', after)) continue;
+        if (text[after] == '=' &&
+            !text.startsWith('==', after) &&
+            !text.startsWith('=>', after)) {
+          continue;
+        }
+        if (text[after] == ':' &&
+            (before < 0 ||
+                text[before] == '(' ||
+                text[before] == ',' ||
+                text[before] == '{')) {
+          continue;
+        }
+      }
+      final bool call =
+          after < text.length && (text[after] == '(' || text[after] == '<');
+      for (final _Relay r in hits) {
+        if (asyncOnly && !r.async) continue;
+        if (!call && !r.getter) continue;
+        final bool inScope = switch (owner) {
+          null => r.container == null || r.container == container,
+          'this' => r.container != null && r.container == container,
+          _ => r.container != null && r.container == owner,
+        };
+        if (inScope) return r.origin;
+      }
+    }
+    return null;
+  }
+
+  /// [text] 直接引用了入口、读了装着入口产出值的名字，或调用了转手函数：返回那个入口。
   String? firstRef(
     _Parsed file,
     _Entries reach,
     String text,
     int offset,
     String? container,
-  ) => reach.firstRef(text, file.file, container) ?? _nameRef(text, offset);
+  ) =>
+      reach.firstRef(text, file.file, container) ??
+      _nameRef(text, offset) ??
+      _relayRef(text, container);
 
   /// [site] 写入的那个名字的静态类型：这一处就是声明时用它；否则找字段 / 顶层变量的声明类型，
   /// 再找同一个声明（函数）里同名的那个声明。没写类型为空串，找不到为 null（按值推）。

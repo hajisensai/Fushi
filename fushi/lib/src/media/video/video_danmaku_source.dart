@@ -82,7 +82,7 @@ Future<VideoDanmakuLoadResult> loadDanmakuSidecarFile(
       ext == '.json',
     ));
     return VideoDanmakuLoadResult(items: items, sourcePath: file.path);
-  } catch (e) {
+  } on Exception catch (e) {
     return VideoDanmakuLoadResult(
       items: const <VideoDanmakuItem>[],
       sourcePath: file.path,

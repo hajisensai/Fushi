@@ -4597,7 +4597,8 @@ class AppModel
       await _rebuildDictPathsCacheAsync();
       dictRepo.clearDictionaryResultsCache();
       dictionarySearchAgainNotifier.notifyListeners();
-    } catch (e, st) {
+    } on Exception catch (e, st) {
+      // 业务失败（读库 / 解析）只记日志；词典引擎加载失败是 Error，抛到 zone 总出口（BUG-5633）。
       ErrorLogService.instance.log('AppModel.lateDictReload', e, st);
     }
   }
@@ -4637,7 +4638,7 @@ class AppModel
         );
         await Future<void>.delayed(Duration.zero);
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.searchWarmup', e, stack);
       debugPrint('[Fushi] search warmup failed (non-fatal): $e');
     }
@@ -4783,7 +4784,9 @@ class AppModel
           '${upgraded.upgraded.map(path.basename).join(', ')}',
         );
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 升级的业务失败（读写词典文件）只记日志，下次启动再试；词典引擎加载失败是 Error，抛到
+      // zone 总出口（BUG-5633）。
       ErrorLogService.instance.log(
         DictionaryFormatUpgradeCoordinator.logTag,
         e,
@@ -6737,10 +6740,11 @@ class AppModel
       // （browserExtension 模块仅桌面存在）。挂 browserExtension 门会一次犯两个错：
       // 移动端直接失去该服务，桌面端则开关显示「开」而服务不跑。
       if (fushiApiServerEnabled) {
-        // fail-open：自启动失败绝不阻塞 init、不改开关语义，但必须留痕（BUG-911），
-        // 与邻居 startSyncServer / refreshBrowserExtensionCopy 一致记日志，避免静默吞异常。
+        // fail-open：自启动的业务失败（端口被占等）绝不阻塞 init、不改开关语义，但必须留痕
+        // （BUG-911），与邻居 startSyncServer / refreshBrowserExtensionCopy 一致记日志。原生库
+        // 加载失败是 Error，不在这里接，抛到 zone 总出口。
         unawaited(
-          startFushiApiServer().catchError((Object e, StackTrace s) {
+          startFushiApiServer().onError<Exception>((Exception e, StackTrace s) {
             ErrorLogService.instance.log(
               'AppModel.startFushiApiServer.autostart',
               e,
@@ -7081,12 +7085,22 @@ class AppModel
       // cache so the first warm-reuse lookup doesn't trigger a redundant reload.
       _lastSeenPrefsVersion = prefsRepo.prefsVersion;
       notifyListeners();
+    } on Exception catch (e, stack) {
+      _failPopupInit(e, stack);
     } catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.popupInit', e, stack);
-      debugPrint('[Fushi-popup] init FAILED: $e\n$stack');
-      _initError = '$e';
-      notifyListeners();
+      // 原生库加载失败等 Error：错误屏照样显示，同时抛到 zone 总出口——硬依赖缺失不只是这一屏
+      // 的事，不能停在「显示了错误」就算处理完。
+      _failPopupInit(e, stack);
+      rethrow;
     }
+  }
+
+  /// 弹窗 / 副屏进程初始化失败：留痕并停在错误屏（[initError]）。
+  void _failPopupInit(Object e, StackTrace stack) {
+    ErrorLogService.instance.log('AppModel.popupInit', e, stack);
+    debugPrint('[Fushi-popup] init FAILED: $e\n$stack');
+    _initError = '$e';
+    notifyListeners();
   }
 
   /// Reload the preference cache from the database, e.g. after a profile
@@ -12021,7 +12035,7 @@ class AppModel
       } else {
         dictionaryResourceDirectory.createSync(recursive: true);
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('deleteDictionaries', e, stack);
       FushiToast.show(
         msg: t.dictionaries_delete_failed,
@@ -12070,7 +12084,7 @@ class AppModel
       // 不再把删除传播到远端（BUG-086 / BUG-1566 那套已退役，BUG-2762）：两条同步
       // 通道都不再自动并集同步词典，远端那份不会被下一轮拉回来；它是用户经设置页
       // 「词典 · 传输」显式放上去的备份，本地删一本不该连坐删掉它。
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('deleteDictionary', e, stack);
       FushiToast.show(
         msg: t.dictionary_delete_failed,
@@ -12183,7 +12197,7 @@ class AppModel
         final _LocalDictionaryLookup localLookup;
         try {
           localLookup = await local;
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           // 本机这份失败不拖垮远端已给出的结果（与以前「远端命中就不看本地」同口径），
           // 但要留痕。
           ErrorLogService.instance.log('localDictionaryLookup', e, stack);
@@ -13134,7 +13148,8 @@ class AppModel
   void _onWorkProfileScopeChanged() {
     _workProfileScopeReload = _workProfileScopeReload
         .then((_) => _reloadForWorkProfileScope())
-        .catchError((Object e, StackTrace stack) {
+        // 业务失败（读库）只记日志、链照常往下走；原生库加载失败是 Error，不在这里接。
+        .onError<Exception>((Exception e, StackTrace stack) {
           ErrorLogService.instance.log('workProfileScopeReload', e, stack);
         });
   }

@@ -1006,7 +1006,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
           resumed,
           await srsListRemoteProfiles(backend),
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         onError?.call('SrsProfileLinker.cleanup', e, stack);
       }
       await _settle(resumed, directoryKey);
@@ -1298,9 +1298,8 @@ class SrsDbProfileLinker implements SrsProfileLinker {
           where: 'adopt',
         );
       }
-    } on StateError {
-      rethrow;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 内核的 StateError（上面「意外结果」）与原生库加载失败都是 Error，不在这里接，照常抛出。
       // 认领已在内核提交；位置上的收拾下一轮补：旧目录照样按「本机的旧化身」不算别人的数据，提示由每轮发布
       // （[publish] → [_ensureJoinHints]）按日志补写。
       onError?.call('SrsProfileLinker.adoptCleanup', e, stack);

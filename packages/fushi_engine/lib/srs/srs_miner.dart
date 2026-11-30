@@ -681,7 +681,7 @@ class SrsMiner with AnkiNoteComposer {
   }) async {
     try {
       return await _mine(settings, rawPayloadJson, context);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       return MineOutcome.failure(
         'Fushi review: $e',
         error: e,

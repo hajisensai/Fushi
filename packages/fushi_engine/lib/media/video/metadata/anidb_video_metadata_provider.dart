@@ -368,7 +368,7 @@ class AniDbVideoMetadataProvider
         );
         if (parsed != null && (fresh || !isHttpApiAvailable)) return parsed;
         stale = parsed;
-      } on Object {
+      } on Exception {
         // 坏缓存当没有：下面照常远程。
       }
     }

@@ -150,14 +150,7 @@ final class SrsCoreWorkers {
       );
     }
     final Completer<T> done = Completer<T>();
-    _lanes[lane]!.submit(
-      _Job<Object?>(
-        address,
-        job,
-        (Object? value) => done.complete(value as T),
-        (Object error, StackTrace stack) => done.completeError(error, stack),
-      ),
-    );
+    _lanes[lane]!.submit(_Job<Object?>(address, job, done));
     return done.future;
   }
 
@@ -272,7 +265,7 @@ final class _Lane {
                 },
                 onError: (Object e, StackTrace s) {
                   _live--;
-                  j.fail(e, s);
+                  j.done.completeError(e, s);
                   if (_waiting.isNotEmpty && _live < max) {
                     _spawnFor(_waiting.removeFirst());
                   }
@@ -291,9 +284,9 @@ final class _Lane {
       // 先归还（并发出下一条排队命令），再把结果交给调用方。
       _release(w, healthy: healthy);
       if (error == null) {
-        j.ok(value);
+        j.done.complete(value);
       } else {
-        j.fail(error, stack ?? StackTrace.empty);
+        j.done.completeError(error, stack ?? StackTrace.empty);
       }
     });
   }
@@ -315,14 +308,16 @@ final class _Lane {
   }
 }
 
-/// 一条排队 / 在途的命令：结果经 [ok] / [fail] 交回调用方的 Completer。
+/// 一条排队 / 在途的命令：结果 / 失败直接交给调用方的 [done]（失败是原错误对象，起不来 worker
+/// 时是 spawn 的错误）。
 final class _Job<T> {
-  _Job(this.address, this.job, this.ok, this.fail);
+  _Job(this.address, this.job, this.done);
 
   final int address;
   final SrsCoreJob<T> job;
-  final void Function(Object? value) ok;
-  final void Function(Object error, StackTrace stack) fail;
+
+  /// 调用方在等的那个 Completer（运行期类型是 `Completer<调用方的 T>`，结果由 [job] 产出、类型对得上）。
+  final Completer<T> done;
 }
 
 final class _WorkerDied implements Exception {

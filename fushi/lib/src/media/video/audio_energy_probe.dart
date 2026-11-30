@@ -332,7 +332,7 @@ Future<List<double>> extractAudioEnergyEnvelope({
   } on ProcessException catch (e) {
     debugPrint('[audio-energy] ffmpeg unavailable: $e');
     return const <double>[];
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     debugPrint('[audio-energy] failed: $e\n$stack');
     return const <double>[];
   } finally {

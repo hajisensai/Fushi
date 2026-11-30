@@ -487,7 +487,7 @@ class OnnxPanelDetector implements PanelDetector {
         panels: ordered,
         textBoxes: List<PanelTextBox>.unmodifiable(text),
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       return PanelDetectionResult(
         status: PanelDetectionStatus.failed,
         panels: const <PanelRect>[],

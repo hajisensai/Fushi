@@ -464,6 +464,10 @@ class FushiSyncServerController extends ChangeNotifier {
   /// 修法是把「同一时刻只允许一次启动编排」变成状态机的一部分：并发调用返回同一个
   /// future，而不是各干各的。
   Future<FushiServerStartOutcome>? _starting;
+
+  /// 在飞那次启动**落地**的信号：不论成败都正常完成，只给 [stop] 排序用（它要等启动落地再拆，
+  /// 但启动的失败归 [start] 的调用方处理，不该在停机路径上被接住吞掉）。
+  Future<void>? _startSettled;
   // Active LAN discovery browsers registered for app-exit teardown. Discovery is
   // owned by the sync-settings page widget (it lives only while that page is
   // open), but its underlying Bonsoir browser posts mDNS events onto the
@@ -681,9 +685,15 @@ class FushiSyncServerController extends ChangeNotifier {
     final Future<FushiServerStartOutcome>? inFlight = _starting;
     if (inFlight != null) return inFlight;
     final Future<FushiServerStartOutcome> started = _start();
+    final Completer<void> settled = Completer<void>();
     _starting = started;
+    _startSettled = settled.future;
     return started.whenComplete(() {
-      if (identical(_starting, started)) _starting = null;
+      if (identical(_starting, started)) {
+        _starting = null;
+        _startSettled = null;
+      }
+      settled.complete();
     });
   }
 
@@ -707,7 +717,7 @@ class FushiSyncServerController extends ChangeNotifier {
       // retries automatically.
       notifyListeners();
       return FushiServerPortInUse(e.port);
-    } catch (e) {
+    } on Exception catch (e) {
       // BUG-1551：同上，只清自己。此外这个 catch 罩着 `_startBroadcast`——广播失败
       // 时 socket 已经绑上了，直接把句柄丢掉就是泄漏一个停不掉的监听端口，故先把它
       // 关干净再报错。
@@ -716,6 +726,12 @@ class FushiSyncServerController extends ChangeNotifier {
       // the user's hosting preference.
       notifyListeners();
       return FushiServerStartError(friendlySyncErrorDetail(e));
+    } catch (_) {
+      // 原生库加载失败等 Error（BUG-5633）：不是「这次没起来」的业务结果，照样回滚已持有的
+      // 资源，然后抛给调用方 / zone 总出口，不折成 [FushiServerStartError]。
+      await _rollbackFailedStart(server);
+      notifyListeners();
+      rethrow;
     }
   }
 
@@ -1029,14 +1045,10 @@ class FushiSyncServerController extends ChangeNotifier {
     // BUG-1551：先让在飞的那次启动落地，再拆。否则「拨开→立刻拨关」会是：stop 看到
     // `_server == null` 空转并写 serverEnabled=false，随后 start 落地绑上端口并把
     // 意图改写回 true —— 开关显示关闭、host 却在跑并对外广播，下次启动还自动开。
-    final Future<FushiServerStartOutcome>? inFlight = _starting;
-    if (inFlight != null) {
-      try {
-        await inFlight;
-      } catch (_) {
-        // 启动失败本身不该挡住停机路径；下面的拆卸对 null 句柄是幂等的。
-      }
-    }
+    // 等的是「落地」信号而不是启动 future 本身：启动失败归 [start] 的调用方处理，这里不接它
+    // 的异常；下面的拆卸对 null 句柄是幂等的。
+    final Future<void>? settling = _startSettled;
+    if (settling != null) await settling;
     // BUG-1573：**先摘句柄再 await**，让 stop 对并发调用幂等。dispose 自己会拆一次，
     // 而调用方（AppModel.dispose）还会 `unawaited(stop())` 一次；两次并发拆卸若各自
     // 先 await 再置空，就会各看到同一个非 null 实例、对它重复 stop。

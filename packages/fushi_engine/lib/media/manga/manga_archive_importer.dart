@@ -477,7 +477,7 @@ abstract final class MangaArchiveImporter {
       // to the modern `.mokuro` payload. The manifest is a stronger manga
       // signal than those compatibility files are a text-book signal.
       return hasImage && (hasMokuro || !hasMarkup);
-    } catch (e) {
+    } on Exception catch (e) {
       // 打不开的包在导入框里表现为「不支持的文件格式 .zip」——此前这里静默 false，
       // 反馈日志里没有任何导入相关条目（Shift_JIS 文件名的包就是这样无声失败的）。
       engineLog.logDiagnostic(
@@ -1222,7 +1222,7 @@ abstract final class MangaArchiveImporter {
         extractEntry: _isNotPageImageEntry,
       );
       return _pureImageEpubRejection(book);
-    } catch (e) {
+    } on Exception catch (e) {
       // OjZ-K53WBY：此前这里静默 false，用户只看到「不是漫画」，反馈里没有任何
       // 可定位的线索（解析失败？哪一页有文字？哪张图扩展名不认？）。
       return 'probe failed: $e';

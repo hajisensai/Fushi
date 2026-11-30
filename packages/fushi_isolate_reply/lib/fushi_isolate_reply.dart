@@ -89,6 +89,9 @@ final class PendingIsolateReplies<T> {
   /// 没有在等的请求。
   bool get isEmpty => _waiting.isEmpty;
 
+  /// 有在等的请求。
+  bool get isNotEmpty => _waiting.isNotEmpty;
+
   /// 登记一个请求：返回发给 worker 的编号与等它回信的 Future。
   ({int id, Future<T> result}) open() {
     final int id = _next++;

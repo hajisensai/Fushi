@@ -244,7 +244,7 @@ class AniDbTitleCatalog {
           parsed: parsed,
           nextRefreshAt: modifiedAt.add(cacheTtl),
         );
-      } on Object {
+      } on Exception {
         // A fresh but corrupt cache is not useful. Download a fully validated
         // replacement before changing the live file.
       }
@@ -290,7 +290,7 @@ class AniDbTitleCatalog {
         parsed: downloaded.parsed,
         nextRefreshAt: now.add(cacheTtl),
       );
-    } catch (error) {
+    } on Exception catch (error) {
       downloadError = error;
     }
 

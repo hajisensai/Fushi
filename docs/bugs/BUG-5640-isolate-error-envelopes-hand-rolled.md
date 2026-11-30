@@ -1,0 +1,14 @@
+## BUG-5640 · 其余 worker isolate 各自手写错误信封（丢类型 / 按标签重建 / 重复实现），没走共享的 fushi_isolate_reply
+- **报告**：2026-11-30（PR #4679 返修五轮修 BUG-5633 ① 时按类盘点 `Isolate.spawn` 的回信路径）
+- **真实性**：✅ 真问题（同一类，按类登记）。PR #4679 把「跨 isolate 请求的失败以原错误对象回到宿主、显式成败标记、对象发不过去退 `RemoteError`、worker 死亡让在等的请求失败」抽成了唯一实现 `packages/fushi_isolate_reply`，词典引擎 isolate（`engine_isolate.dart`）与音乐插件 step worker（`plugin_ffi.dart`）已换上。仓里其余手写 `Isolate.spawn` 回信的 worker 还各写各的信封：
+  - **把错误压成文本（类型丢失，原生库加载失败到了宿主变成字符串 / 业务异常）**：
+    - `packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart:1062` / `:1066`（`_PageErrorMessage(id, '$e', '$stack')` / `_PageSessionFailedMessage`；OCR 走 fushi_compute，`FushiComputeUnavailableError` 过边界后只剩文本）。
+    - `fushi/lib/src/media/manga/audio/manga_audio_package_io.dart:294` / `:317`（`['error', '$e']`）。
+    - `fushi/lib/src/media/manga/online/mokuro_moe_volume_downloader.dart:590`、`fushi/lib/src/sync/backup_service/restore.part.dart:3153`（`'$error\n$stack'`）。
+    - `fushi/lib/src/diagnostics/thread_cpu_sampler.dart:715`（`reply.send('$e')`）。
+  - **按标签在宿主重建类型（规则 5 的登记项）**：`packages/fushi_music/lib/src/music_scanner.dart:300` / `:613` / `:617`（`['unavailable', text]`）、`packages/fushi_rwkv/lib/src/rwkv_sched.dart` / `rwkv_worker.dart`（`_Failure.of` / `_Failure.rebuild`，守卫 `_registered` 的两条信封登记）。
+  - **语义已对、形态重复（原对象 + 成败位 + 不可发送退化）**：`packages/fushi_engine/lib/srs/srs_core_workers.dart:425`、`packages/fushi_engine/lib/sync/aggregate_sync_owner.dart:227`、`packages/fushi_engine/lib/media/video/metadata/anidb_ed2k.dart:180`。
+- **根本方案**：上面每一处的 worker 侧改用 `IsolateReply.sendValue` / `sendError`，宿主侧用 `PendingIsolateReplies`（spawn 挂 `onError` / `onExit`，`isolateDeath` → `failAll`）；按标签重建的两处随之删掉 `_Failure` / `'unavailable'` 标签，`_registered` 的两条信封登记一并收掉（`_registeredCeiling` 3 → 1）。再给守卫加一条「`Isolate.spawn` 的回信路径只走 `fushi_isolate_reply`」的对齐规则，让第三份手写信封写不出来。
+- **[ ] ① 未修复** — 涉及 OCR / 漫画音频包 / 在线漫画下载 / 备份恢复 / 诊断采样 / 曲库扫描 / RWKV / SRS 内核 / 聚合同步九个子系统的 worker 协议，超出 PR #4679（查词文档流）的范围，单独成批做。
+- **[ ] ② 未加自动化测试** — 修时每个 worker 一条「worker 里抛原生库加载失败 → 宿主以同一类型结束、不是文本」的行为测试，加守卫对齐规则的红用例。
+- **备注**：共享包的行为测试见 `packages/fushi_isolate_reply/test/isolate_reply_test.dart`。

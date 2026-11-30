@@ -1431,7 +1431,7 @@ Future<void> _seedStagingFromLegacyPart(
     await stagingPaths.directory.create(recursive: true);
     await paths.partFile.copy(stagingPaths.partFile.path);
     await metadata.write(stagingPaths.metadataFile);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log(
       'UpdateChecker.seedLegacyDownloadPart',
       e,

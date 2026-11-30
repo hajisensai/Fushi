@@ -256,7 +256,7 @@ void main() {
     final setup = await _setUp(
       p2pEnabled: true,
       broadcastFactory: (BonsoirService s) =>
-          throw StateError('broadcast exploded'),
+          throw const SocketException('broadcast exploded'),
     );
     final FushiSyncServerController controller = setup.controller;
     addTearDown(controller.dispose);
