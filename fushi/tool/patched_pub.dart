@@ -293,9 +293,8 @@ String gitUrlFor(String repoRoot, String repo, String sha) {
   final List<File> pubspecs = <File>[
     File('$repoRoot/pubspec.yaml'),
     File('$repoRoot/fushi/pubspec.yaml'),
-    ...?_listDirs(
-      '$repoRoot/packages',
-    )?.map((Directory d) => File('${d.path}/pubspec.yaml')),
+    ...?_listDirs('$repoRoot/packages')
+        ?.map((Directory d) => File('${d.path}/pubspec.yaml')),
   ];
   final RegExp url = RegExp(
     r'''^\s+url:\s*["']?(\S+?)["']?\s*$''',
@@ -450,15 +449,13 @@ Future<void> linkAll(PatchedPubEnv env) async {
   final List<PatchTarget> targets = readTargets(env.repoRoot);
   final Directory linkDir = Directory('${env.repoRoot}/$kLinkDir')
     ..createSync(recursive: true);
-  final RandomAccessFile lock = File(
-    '${env.repoRoot}/$kLinkDir.lock',
-  ).openSync(mode: FileMode.append);
+  final RandomAccessFile lock = File('${env.repoRoot}/$kLinkDir.lock')
+      .openSync(mode: FileMode.append);
   try {
     lock.lockSync(FileLock.blockingExclusive);
     Directory(env.store).createSync(recursive: true);
-    final RandomAccessFile gc = File(
-      '${env.store}/$_gcLockName',
-    ).openSync(mode: FileMode.append);
+    final RandomAccessFile gc = File('${env.store}/$_gcLockName')
+        .openSync(mode: FileMode.append);
     try {
       gc.lockSync(FileLock.blockingShared);
       await _linkAllLocked(env, targets, linkDir);
@@ -593,9 +590,8 @@ const Set<String> _storeHousekeeping = <String>{
 };
 
 void _registerCheckout(PatchedPubEnv env, List<PatchTarget> targets) {
-  final String id = sha256Hex(
-    utf8.encode(_norm(env.repoRoot)),
-  ).substring(0, 16);
+  final String id = sha256Hex(utf8.encode(_norm(env.repoRoot)))
+      .substring(0, 16);
   _writeAtomic(File('${env.store}/refs/$id'), '${env.repoRoot}\n');
   final DateTime now = DateTime.now();
   for (final PatchTarget t in targets) {
@@ -640,9 +636,8 @@ void gcStore(PatchedPubEnv env, {DateTime? now}) {
     }
   }
 
-  final RandomAccessFile lock = File(
-    '${env.store}/$_gcLockName',
-  ).openSync(mode: FileMode.append);
+  final RandomAccessFile lock = File('${env.store}/$_gcLockName')
+      .openSync(mode: FileMode.append);
   try {
     try {
       lock.lockSync(FileLock.exclusive);
@@ -654,7 +649,17 @@ void gcStore(PatchedPubEnv env, {DateTime? now}) {
     final Set<String> live = <String>{};
     for (final File ref in _listFiles('${env.store}/refs')) {
       if (ref.path.endsWith('.part')) continue;
-      final String checkout = ref.readAsStringSync().trim();
+      final String checkout;
+      try {
+        checkout = utf8.decode(ref.readAsBytesSync()).trim();
+      } on FormatException {
+        // Not a path (a damaged file): it protects nothing. The checkout it
+        // stood for registers again on its next link, and until then its
+        // entries still have the idle clock.
+        env.log('patched_pub: store gc dropped unreadable ref ${ref.path}');
+        ref.deleteSync();
+        continue;
+      }
       final Directory links = Directory('$checkout/$kLinkDir');
       if (!links.existsSync()) {
         ref.deleteSync();
@@ -769,18 +774,14 @@ Future<Uint8List> hostedArchive(
     if (expectSha256 == null || sha256Hex(bytes) == expectSha256) return bytes;
     cached.deleteSync();
   }
-  final Map<String, Object?> info =
-      jsonDecode(
-            utf8.decode(
-              await _httpGet(
-                '${env.hostedUrl}/api/packages/$name/versions/${Uri.encodeComponent(version)}',
-                headers: <String, String>{
-                  'accept': 'application/vnd.pub.v2+json',
-                },
-              ),
-            ),
-          )
-          as Map<String, Object?>;
+  final Map<String, Object?> info = jsonDecode(
+    utf8.decode(
+      await _httpGet(
+        '${env.hostedUrl}/api/packages/$name/versions/${Uri.encodeComponent(version)}',
+        headers: <String, String>{'accept': 'application/vnd.pub.v2+json'},
+      ),
+    ),
+  ) as Map<String, Object?>;
   final String? archiveUrl = info['archive_url'] as String?;
   final String? want =
       expectSha256 ?? (info['archive_sha256'] as String?)?.toLowerCase();
@@ -914,9 +915,8 @@ List<File> _lockFiles(String repoRoot) {
   // Packages outside the workspace keep their own lock (tool/pub_get_standalone.sh).
   final File standalone = File('$repoRoot/tool/pub_get_standalone.sh');
   if (standalone.existsSync()) {
-    final RegExpMatch? m = RegExp(
-      r'standalone_packages=\(([^)]*)\)',
-    ).firstMatch(standalone.readAsStringSync());
+    final RegExpMatch? m = RegExp(r'standalone_packages=\(([^)]*)\)')
+        .firstMatch(standalone.readAsStringSync());
     for (final String p in (m?.group(1) ?? '').split(RegExp(r'\s+'))) {
       if (p.isEmpty || p.startsWith('#')) continue;
       out.add(File('$repoRoot/$p/pubspec.lock'));
@@ -962,9 +962,8 @@ List<HostedLockEntry> hostedLockEntries(String lock) {
     if (v != null) version = v.group(1);
     final RegExpMatch? s = RegExp(r'^    source: (\S+)').firstMatch(raw);
     if (s != null) source = s.group(1);
-    final RegExpMatch? h = RegExp(
-      r'^      sha256: "?([0-9a-f]{64})"?',
-    ).firstMatch(raw);
+    final RegExpMatch? h = RegExp(r'^      sha256: "?([0-9a-f]{64})"?')
+        .firstMatch(raw);
     if (h != null) sha = h.group(1);
   }
   flush();

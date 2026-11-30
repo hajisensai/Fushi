@@ -46,12 +46,10 @@ void main() {
     hostDir = '127.0.0.1%58${server.port}';
     server.listen((HttpRequest req) async {
       final String p = req.uri.path;
-      final RegExpMatch? api = RegExp(
-        r'^/api/packages/(\w+)/versions/(.+)$',
-      ).firstMatch(p);
-      final RegExpMatch? arc = RegExp(
-        r'^/archives/(.+)\.tar\.gz$',
-      ).firstMatch(p);
+      final RegExpMatch? api = RegExp(r'^/api/packages/(\w+)/versions/(.+)$')
+          .firstMatch(p);
+      final RegExpMatch? arc = RegExp(r'^/archives/(.+)\.tar\.gz$')
+          .firstMatch(p);
       if (api != null) {
         final String id = '${api[1]}-${Uri.decodeComponent(api[2]!)}';
         final Uint8List? a = archives[id];
@@ -256,9 +254,8 @@ void main() {
     final String first = linkTarget(a);
     expect(linkTarget(a2), first, reason: '同一份补丁在两个 checkout 里是同一个条目');
 
-    File(
-      '$a/ci/patches/hosted/foo-1.0.0/lib/foo.dart',
-    ).writeAsStringSync('int answer() => 43;\n');
+    File('$a/ci/patches/hosted/foo-1.0.0/lib/foo.dart')
+        .writeAsStringSync('int answer() => 43;\n');
     expect(checkLinks(env(a, <String>[])), isNotEmpty, reason: '补丁变了，链接就过期');
     await linkAll(env(a, <String>[]));
     expect(linkTarget(a), isNot(first));
@@ -332,9 +329,8 @@ void main() {
       'a',
       patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
     );
-    File(
-      '$a/ci/patches/hosted.sha256',
-    ).writeAsStringSync('${'0' * 64}  foo-1.0.0\n');
+    File('$a/ci/patches/hosted.sha256')
+        .writeAsStringSync('${'0' * 64}  foo-1.0.0\n');
     await expectLater(
       linkAll(env(a, <String>[])),
       throwsA(isA<PatchedPubException>()),
@@ -413,9 +409,8 @@ void main() {
     final PatchedPubEnv e = env(a, <String>[]);
     expect(pubCacheResidue(e), isEmpty);
     // 旧 apply-patches 的做法：把补丁 cp 进 pub cache。
-    File(
-      '${fooInCache()}/lib/foo.dart',
-    ).writeAsStringSync('int answer() => 42;\n');
+    File('${fooInCache()}/lib/foo.dart')
+        .writeAsStringSync('int answer() => 42;\n');
     expect(
       pubCacheResidue(e).map((String p) => p.replaceAll(r'\', '/')),
       <String>['${fooInCache()}/lib/foo.dart'.replaceAll(r'\', '/')],
@@ -451,6 +446,9 @@ void main() {
     final Directory building = Directory(
       '$store/.tmp/foo-1.0.0-0123456789abcdef-4243-${now.microsecondsSinceEpoch}',
     )..createSync(recursive: true);
+    // 损坏的登记文件（不是 UTF-8）：丢掉它，gc 照常跑完，不让 sync 崩。
+    final File damaged = File('$store/refs/ffffffffffffffff')
+      ..writeAsBytesSync(<int>[0xff, 0xfe, 0x00, 0xc3]);
     // b 这个 checkout 被删了（先删链接，别顺着 junction 删进 store）。
     Link('$b/$kLinkDir/foo').deleteSync();
     Directory(b).deleteSync(recursive: true);
@@ -458,6 +456,7 @@ void main() {
     gcStore(env(a, log), now: now);
     expect(killed.existsSync(), isFalse, reason: '超时的 .tmp 是被杀进程留下的');
     expect(building.existsSync(), isTrue, reason: '正在建的 .tmp 不能动');
+    expect(damaged.existsSync(), isFalse, reason: '读不出路径的登记直接丢掉');
     expect(Directory(entryB).existsSync(), isTrue, reason: '刚用过的条目先留着');
 
     gcStore(env(a, log), now: now.add(const Duration(days: 15)));
