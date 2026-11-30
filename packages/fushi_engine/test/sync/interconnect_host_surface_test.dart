@@ -52,7 +52,8 @@ const String _kMinimalCapabilitiesJson =
     ',"mining":false,"gameStream":false,"hostUpdate":false,"webdav":{"t'
     'reeListingLevels":2},"liveLibrary":{"dictionaries":false,"books":f'
     'alse,"audio":false,"localAudioContentIdV2":false,"videos":false,"m'
-    'anga":false,"videoMetadata":false,"tags":false,"pdfBooks":false,"m'
+    'anga":false,"videoMetadata":false,"tags":false,"progressOnly":false,'
+    '"pdfBooks":false,"m'
     'ediaLinks":false,"onlineItems":false,"streamVideos":false,"deletio'
     'nTombstones":false,"videoDeletion":false,"videoTranscode":false,"v'
     'ideoSubtitleDefault":false,"videoSubtitleDefaultEpisode":false,"vi'
@@ -72,7 +73,7 @@ const String _kMaximalCapabilitiesJson =
     'tUpdate":true,"webdav":{"treeListingLevels":2},"liveLibrary":{"dic'
     'tionaries":true,"books":true,"audio":true,"localAudioContentIdV2":'
     'true,"videos":true,"manga":true,"videoMetadata":true,"tags":true,"'
-    'pdfBooks":true,"mediaLinks":true,"onlineItems":true,"streamVideos"'
+    'progressOnly":true,"pdfBooks":true,"mediaLinks":true,"onlineItems":true,"streamVideos"'
     ':true,"deletionTombstones":true,"videoDeletion":true,"videoTransco'
     'de":true,"videoSubtitleDefault":true,"videoSubtitleDefaultEpisode"'
     ':true,"videoSubtitleClear":true,"videoSidecarSubtitles":true,"vide'
@@ -866,6 +867,21 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'MKCOL /api/library/book-progress':
       '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/book-progress':
+      '405 denied:method_not_allowed / 405 denied:method_not_allowed',
+  'GET /api/library/progress-only-positions':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'HEAD /api/library/progress-only-positions': '401 / 405',
+  'POST /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'PUT /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'DELETE /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'PROPFIND /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'MKCOL /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'OPTIONS /api/library/progress-only-positions':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/books':
       '401 denied:unauthorized / 404 denied:not_available',
@@ -2194,6 +2210,21 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
   'MKCOL /api/library/book-progress': '401 denied:unauthorized / 405',
   'OPTIONS /api/library/book-progress':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
+  'GET /api/library/progress-only-positions':
+      '401 denied:unauthorized / 400 Unknown kind',
+  'HEAD /api/library/progress-only-positions': '401 / 405',
+  'POST /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'PUT /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'DELETE /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'PROPFIND /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'MKCOL /api/library/progress-only-positions':
+      '401 denied:unauthorized / 405 denied:method_not_allowed',
+  'OPTIONS /api/library/progress-only-positions':
+      '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/books':
       '401 denied:unauthorized / 500 Internal Server Error',
   'HEAD /api/library/books': '401 / 405',
@@ -2736,6 +2767,7 @@ const List<String> _kProbePaths = <String>[
   '/api/library/dictionaries',
   '/api/library/dictionaries/d1',
   '/api/library/book-progress',
+  '/api/library/progress-only-positions',
   '/api/library/books',
   '/api/library/books/b1',
   '/api/library/manga',
@@ -2814,7 +2846,8 @@ class _Library
         InterconnectServiceConfigHost,
         InterconnectProfileHost,
         MangaChapterProgressHost,
-        BookProgressBatchHost {
+        BookProgressBatchHost,
+        ProgressOnlyHost {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');

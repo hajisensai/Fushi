@@ -2,7 +2,9 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show
         kLiveLibraryDeletionTombstonesCapability,
         kLiveLibraryLocalAudioContentIdCapability,
-        kLiveLibraryVideoDeletionCapability;
+        kLiveLibraryProgressOnlyCapability,
+        kLiveLibraryVideoDeletionCapability,
+        kProgressOnlyRecordLimit;
 import 'package:fushi_engine/sync/online_library_sync.dart'
     show kLiveLibraryOnlineItemsCapability;
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
@@ -71,6 +73,17 @@ enum SyncPeerGapDimension {
     capabilityKey: kLiveLibraryPdfBooksCapability,
     reportWhenDeclaredOff: true,
   ),
+
+  /// host 没有的本地条目（书 / 有声书 / 视频）的进度：新 host 替配对设备记
+  /// progress-only 记录（设计稿 2026-11-28 progress-only），老 host 不记。
+  progressOnly(
+    label: 'live progress-only',
+    consequence:
+        'progress of items the host does not have (kept only on this device) '
+        'was not synced',
+    capabilityKey: kLiveLibraryProgressOnlyCapability,
+    reportWhenDeclaredOff: true,
+  ),
   localAudioIdentity(
     label: 'local audio',
     consequence:
@@ -137,3 +150,10 @@ class SyncPeerGap {
       : '${dimension.label}: the peer does not support this, so '
             '${dimension.consequence}.';
 }
+
+/// 「host 的 progress-only 记录已满」写进同步报告 / 日志的原句
+/// （`SyncRunReport.noteProgressOnlyLimitReached`）；任务面板按精确等值换成本地化说明。
+const String kSyncProgressOnlyLimitReachedMessage =
+    'live progress-only: the host already keeps progress for '
+    '$kProgressOnlyRecordLimit items it does not have; new ones were not '
+    'saved (remove old entries on the host)';

@@ -538,6 +538,10 @@ const List<String> _deviceLocalTables = <String>[
   'pending_mine_queue',
   // v137：字幕书与远端音频的绑定。指向本机设置里的服务器配置 id，别的设备上没有意义。
   'remote_audio_bindings',
+  // v183：本机作为互联 host 替 client 记着的 progress-only 进度。client 会重建；带到别的
+  // 设备会给那台设备可能用别的键存的条目种下进度。
+  'progress_only_books',
+  'progress_only_positions',
   'clipboard_history',
   // v124：AI 整理记录（子表先删）。描述「这台设备做过哪些整理」，撤销按合集名找，
   // 恢复后对不上的记录只是撤销时找不到目标，不会误删。
@@ -597,6 +601,8 @@ const List<String> _deviceLocalTables = <String>[
 
 const List<String> _deviceLocalTablesParentFirst = <String>[
   'clipboard_history',
+  'progress_only_positions',
+  'progress_only_books',
   'remote_audio_bindings',
   'pending_mine_queue',
   'manga_download_jobs',

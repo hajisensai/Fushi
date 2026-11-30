@@ -38,6 +38,7 @@ const InterconnectCapabilityGroup _kLiveLibraryGroup =
       'manga',
       'videoMetadata',
       'tags',
+      kLiveLibraryProgressOnlyCapability,
       kLiveLibraryPdfBooksCapability,
       'mediaLinks',
       kLiveLibraryOnlineItemsCapability,
@@ -162,6 +163,12 @@ final class _HostFeatures {
       InterconnectFeature<BookProgressBatchHost>(
         'bookProgressBatch',
         () => _m?.bookProgressBatch.valueOrNull,
+      );
+
+  late final InterconnectFeature<ProgressOnlyHost> progressOnly =
+      InterconnectFeature<ProgressOnlyHost>(
+        'progressOnly',
+        () => _m?.progressOnly.valueOrNull,
       );
 
   late final InterconnectFeature<MangaLibraryHost> manga =
@@ -766,6 +773,27 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             f.library,
             (InterconnectRequest r, FushiLibraryHostService svc) =>
                 _handleLibraryBooks(r.raw, r.upperMethod, r.path, svc),
+          ),
+        ],
+      ),
+      // 替 client 记住 host 库里没有的书 / 有声书 / 视频的进度（progress-only 记录，设计稿
+      // docs/specs/2026-11-28-progress-only-books-design.md）。老 host 无此能力位 → client 不把本机独有的
+      // 有声书 / 视频算进进度 sweep，并提示升级对端。书的记录走逐本 / 批量书进度端点，这里只有有声书 /
+      // 视频位置记录的批量读。
+      _HostModule(
+        'libraryProgressOnly',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(const <String>[
+            kLiveLibraryProgressOnlyCapability,
+          ], f.progressOnly),
+        ],
+        routes: <InterconnectRoute<Object?>>[
+          _of(
+            const InterconnectPath.exact(kProgressOnlyPositionsPath),
+            f.progressOnly,
+            (InterconnectRequest r, ProgressOnlyHost host) =>
+                _handleProgressOnlyPositions(r.raw, host),
+            methods: _kGet,
           ),
         ],
       ),

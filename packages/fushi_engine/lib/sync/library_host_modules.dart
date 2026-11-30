@@ -29,6 +29,7 @@ final class LibraryHostModules {
     required this.manga,
     required this.mangaChapterProgress,
     required this.livePositionWrite,
+    required this.progressOnly,
     required this.pdfBooks,
     required this.tombstones,
     required this.peerPushDeletionGate,
@@ -78,6 +79,9 @@ final class LibraryHostModules {
 
   /// live 位置写入的结果回执与前置条件（BUG-4431）。
   final HostSlot<LivePositionWriteHost> livePositionWrite;
+
+  /// 替对端记住 host 库里没有的书 / 有声书 / 视频的进度（progress-only 记录）。
+  final HostSlot<ProgressOnlyHost> progressOnly;
 
   /// 收下对端推来的 PDF 书。
   final HostSlot<PdfBookImportHost> pdfBooks;
@@ -160,6 +164,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.manga', manga),
     HostSlotEntry('library.mangaChapterProgress', mangaChapterProgress),
     HostSlotEntry('library.livePositionWrite', livePositionWrite),
+    HostSlotEntry('library.progressOnly', progressOnly),
     HostSlotEntry('library.pdfBooks', pdfBooks),
     HostSlotEntry('library.tombstones', tombstones),
     HostSlotEntry('library.peerPushDeletionGate', peerPushDeletionGate),

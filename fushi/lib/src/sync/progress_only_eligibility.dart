@@ -1,0 +1,56 @@
+import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
+import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/external_video.dart'
+    show kExternalVideoBookUidPrefix;
+import 'package:fushi_engine/media/video/video_member_file.dart'
+    show videoPathLacksSingleMediaFile;
+import 'package:fushi_engine/sync/online_novel_book.dart'
+    show isLnReaderOnlineBookMetadata;
+
+/// 互联 host 的 progress-only 记录（设计稿
+/// `docs/specs/2026-11-28-progress-only-books-design.md` §6.1）：哪些本地条目可以请 host
+/// 替它记进度（`createProgressOnly`）。sweep、退出条目同步、对比弹窗与 CLI 镜像都只问这里。
+///
+/// 判据是「两台设备各自有一份同样的本地文件、键跨设备一致」：只收本地内容条目，在线源
+/// 条目（在线漫画任一运行时、在线小说）不收；键按本机路径派生的条目（外部打开视频、纯字幕
+/// 书 uid）不收——别的设备不会用同一个键来问。
+
+/// 这本书能不能请 host 记 progress-only 进度。
+///
+/// - 互联书级 wire 键就是本机键（[InterconnectBookProgressSync.hostBookKeyOf]）：互联
+///   收下的漫画行 host 本来就有（按对端键），章节式的不走书级进度；
+/// - 不是在线源条目：不是任何运行时的 [OnlineMangaLibraryEntry]（Mihon / Aidoku / 互联 /
+///   网页 / Kavita），也不是在线小说（[isLnReaderOnlineBookMetadata]）。
+///
+/// 于是剩下本地 EPUB、PDF、本地漫画卷 / mokuro。
+bool progressOnlyEligibleBook(EpubBookRow book) {
+  if (InterconnectBookProgressSync.hostBookKeyOf(book) != book.bookKey) {
+    return false;
+  }
+  if (OnlineMangaLibraryEntry.tryParse(book.sourceMetadata) != null) {
+    return false;
+  }
+  return !isLnReaderOnlineBookMetadata(book.sourceMetadata);
+}
+
+/// 这本有声书能不能请 host 记 progress-only 断点：本地 `audiobooks` 行即可（身份 =
+/// `bookKey`，正文书按书名派生的键，跨设备一致）。纯字幕书（身份 = 每台设备各自的
+/// `srt_books.uid`）与只有断点偏好的键（从 host 流式听的远端有声书）不传进来，也就不收。
+bool progressOnlyEligibleAudiobook(AudiobookRow row) => row.bookKey.isNotEmpty;
+
+/// 一条 `VideoBooks` 行是不是**本地单文件**视频：不是流媒体（`streamSpecJson` / 网络流地址
+/// / `.strm`）、不是原盘成员（[videoPathLacksSingleMediaFile]）、不是多集播放列表。互联上传
+/// 视频与 progress-only 判据共用这一份。
+bool isSingleFileLocalVideo(VideoBookRow v) {
+  if (v.streamSpecJson != null) return false;
+  if (v.playlistJson != null) return false;
+  return !videoPathLacksSingleMediaFile(v.videoPath);
+}
+
+/// 这条视频能不能请 host 记 progress-only 断点：本地单文件视频（[isSingleFileLocalVideo]），
+/// 且 uid 按文件名派生（`video/<name>`）——外部打开的 `video/ext/<路径哈希>` 每台设备不同，
+/// 不收。只记整条（第 0 集）。
+bool progressOnlyEligibleVideo(VideoBookRow v) =>
+    isSingleFileLocalVideo(v) &&
+    !v.bookUid.startsWith(kExternalVideoBookUidPrefix);

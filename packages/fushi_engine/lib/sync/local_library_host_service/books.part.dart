@@ -12,7 +12,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     required LibraryOverrideTitleAdopter adoptOverrideTitle,
     required HostSlot<LibraryBookDiskCleanup> bookDiskCleanup,
     required HostSlot<OnlineMangaHostReader> onlineMangaReader,
+    required LocalProgressOnlyHost progressOnly,
   }) : _importBookFromFile = importBookFromFile,
+       _progressOnly = progressOnly,
        _adoptOverrideTitle = adoptOverrideTitle,
        _bookDiskCleanup = bookDiskCleanup,
        _onlineMangaReaderSlot = onlineMangaReader,
@@ -21,6 +23,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   /// 书籍导入回调。BUG-1503：返回落地后的真实 bookKey（重名加 `(2)` 后缀会改变派生键），
   /// 供 [importBook] 把推送方随行的显示名挂到正确的书上。
   final Future<String?> Function(File epubFile) _importBookFromFile;
+
+  /// 书不在库时的进度记录（progress-only，与有声书 / 视频模块共用一个）。
+  final LocalProgressOnlyHost _progressOnly;
 
   /// 推送方随书带来的显示名 → host 本机 override（LWW）。app 注入
   /// `ReaderFushiSource.adoptOverrideTitleIfNewer`（要写穿 MediaSource 内存缓存）；
@@ -464,14 +469,21 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     });
   }
 
-  /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。直读 host 自己的
-  /// `reader_positions` 表（与 host 本地阅读该书时同一真相源）；无记录返回
-  /// [RemoteBookProgress.empty]。
+  /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。书在库 → 直读 host 自己的
+  /// `reader_positions`（与 host 本地阅读该书时同一真相源）；书不在库 → 这个书键的
+  /// progress-only 记录（[ProgressOnlyHost]）；都没有返回 [RemoteBookProgress.empty]。
   @override
   Future<RemoteBookProgress> getBookProgress(String bookKey) async {
-    // v82：wire 键 bookKey → 本地子表键 uid 换算；书不在库视同无记录。
+    // v82：wire 键 bookKey → 本地子表键 uid 换算。
     final EpubBookRow? book = await _db.getEpubBook(bookKey);
-    if (book == null || book.uid.isEmpty) return RemoteBookProgress.empty;
+    if (book == null || book.uid.isEmpty) {
+      final ProgressOnlyBookRow? record = await _db.getProgressOnlyBook(
+        bookKey,
+      );
+      return record == null
+          ? RemoteBookProgress.empty
+          : _progressOfRecord(record);
+    }
     final ReaderPositionRow? row = await _db.getReaderPosition(book.uid);
     if (row == null) return RemoteBookProgress.empty;
     return RemoteBookProgress(
@@ -484,8 +496,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
 
   /// 全库书籍进度一次读齐（[BookProgressBatchHost]，反馈 kM-Gb_Xnu-）。
   ///
-  /// 与 [getBookProgress] 同口径：wire 键 bookKey 经 epub_books 换算成本地 uid，
-  /// 书不在库 / uid 为空 / 无 `reader_positions` 行的书不进结果。两趟全表读，无逐书查询。
+  /// 与 [getBookProgress] 同口径：书库的书经 epub_books 换算成本地 uid 读
+  /// `reader_positions`；不在书库的书键给它的 progress-only 记录。书库的书压过记录（收养
+  /// 之后本不会两边都有）。三趟全表读，无逐书查询。
   @override
   Future<Map<String, RemoteBookProgress>> getAllBookProgress() async {
     final Map<String, String> bookKeyByUid = <String, String>{
@@ -493,6 +506,8 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         if (b.uid.isNotEmpty) b.uid: b.bookKey,
     };
     return <String, RemoteBookProgress>{
+      for (final ProgressOnlyBookRow r in await _db.getAllProgressOnlyBooks())
+        r.bookKey: _progressOfRecord(r),
       for (final ReaderPositionRow r in await _db.getAllReaderPositions())
         if (bookKeyByUid[r.bookUid] case final String key)
           key: RemoteBookProgress(
@@ -517,24 +532,19 @@ final class LocalBookLibraryHost extends _LibraryHostModule
 
   /// 带回执与可选前置条件的书进度写入（BUG-4431，[LivePositionWriteHost]）。判定口径
   /// 只在 [resolveLiveBookProgressWrite] 一处。
+  ///
+  /// 书在库 → 写 `reader_positions`。书不在库 → 写这个书键的 progress-only 记录：已有就
+  /// 照常更新；没有且 [createProgressOnly] → 新建（受 [kProgressOnlyRecordLimit] 约束）；
+  /// 否则 missing，不写（规则见 [ProgressOnlyHost]）。`reader_positions` 从不写孤儿行：
+  /// 那张表无外键也无 GC，孤儿行会在 host 之后导入同名书时被当成它的位置（进度污染）；
+  /// progress-only 记录住在自己的表里，由入库单点显式收养。
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {
     List<BookProgressBaseline>? expected,
+    bool createProgressOnly = false,
   }) async {
-    // host 书库不存在该 bookKey → missing，不写孤儿 `reader_positions` 行。
-    // （reader_positions 无外键也无 GC，任意 client 上报任意 bookKey 都会落库；
-    // 之后 host 若导入同名 sanitize bookKey 的书，恢复时会取到来自别处设备、host
-    // 从没读过的陈旧位置 = 进度污染。与视频 `updateVideoBookPosition`「UPDATE
-    // 不存在即 no-op」语义对齐。syncContent 开时 client 独有书已先经
-    // `_syncBooksContentLive` importBook 推成 host 书，故正常同步不被此闸门误挡。）
-    final EpubBookRow? hostBook = await _db.getEpubBook(bookKey);
-    if (hostBook == null || hostBook.uid.isEmpty) {
-      return const LiveBookProgressWriteOutcome(
-        result: LiveWriteResult.missing,
-        current: RemoteBookProgress.empty,
-      );
-    }
+    await _progressOnly._ensureAdopted();
     // 窄锁而非 _runExclusive：后者在 app 里罩着整个自动同步轮（含云备份，动辄
     // 几分钟），对端这条单行 PUT 排在后面拿不到响应头，15s 判超时——而 host 等锁
     // 放开后照样落库，对端便漏记「已对齐」，下一轮误报进度冲突。读-比较-写整段在
@@ -544,29 +554,79 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     // 这把锁，前者改用 `upsertReaderPositionIfUnchanged` 在事务里比较后写入
     // （BUG-3537）。这里的读-比较-写也放进同一个 DB 事务，两边才互不插队：否则
     // 出站落地正好写在本端「读 current」与「写 winner」之间时，会被这里按旧的
-    // current 算出的 winner 盖掉。前置条件也在同一事务里比较，才是原子的。
+    // current 算出的 winner 盖掉。前置条件也在同一事务里比较，才是原子的。书在不在库
+    // 也在事务里判：与入库（同事务收养记录）互不插队。
     late LiveBookProgressWriteOutcome outcome;
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
-        final RemoteBookProgress current = await getBookProgress(bookKey);
+        final int nowMs = DateTime.now().millisecondsSinceEpoch;
+        final EpubBookRow? hostBook = await _db.getEpubBook(bookKey);
+        if (hostBook != null && hostBook.uid.isNotEmpty) {
+          // 正常为空操作：万一有漏收养的记录，先并进来再按书库的位置判定。
+          await _db.adoptProgressOnlyBooks(bookKey: bookKey);
+          final ({LiveWriteResult result, RemoteBookProgress next}) decision =
+              resolveLiveBookProgressWrite(
+                current: await getBookProgress(bookKey),
+                incoming: progress,
+                expected: expected,
+                nowMs: nowMs,
+              );
+          if (decision.result == LiveWriteResult.applied) {
+            final RemoteBookProgress next = decision.next;
+            await _db.upsertReaderPosition(
+              ReaderPositionsCompanion(
+                bookUid: Value(hostBook.uid),
+                sectionIndex: Value(next.sectionIndex),
+                normCharOffset: Value(next.normCharOffset),
+                charOffset: Value(next.charOffset),
+                updatedAt: Value(next.updatedAtMs),
+              ),
+            );
+          }
+          outcome = LiveBookProgressWriteOutcome(
+            result: decision.result,
+            current: decision.next,
+          );
+          return;
+        }
+        final ProgressOnlyBookRow? record = await _db.getProgressOnlyBook(
+          bookKey,
+        );
+        if (record == null) {
+          final _ProgressOnlyCreation creation = await _progressOnly._creation(
+            requested: createProgressOnly,
+          );
+          if (creation != _ProgressOnlyCreation.allowed) {
+            outcome = LiveBookProgressWriteOutcome(
+              result: LiveWriteResult.missing,
+              current: RemoteBookProgress.empty,
+              progressOnlyLimitReached:
+                  creation == _ProgressOnlyCreation.limitReached,
+            );
+            return;
+          }
+        }
         // 未来时间戳防护在判定函数里：上报戳截到 host 当前时刻 + 余量，已存的
         // 超限毒戳按 0 比较。
         final ({LiveWriteResult result, RemoteBookProgress next}) decision =
             resolveLiveBookProgressWrite(
-              current: current,
+              current: record == null
+                  ? RemoteBookProgress.empty
+                  : _progressOfRecord(record),
               incoming: progress,
               expected: expected,
-              nowMs: DateTime.now().millisecondsSinceEpoch,
+              nowMs: nowMs,
             );
         if (decision.result == LiveWriteResult.applied) {
           final RemoteBookProgress next = decision.next;
-          await _db.upsertReaderPosition(
-            ReaderPositionsCompanion(
-              bookUid: Value(hostBook.uid),
-              sectionIndex: Value(next.sectionIndex),
-              normCharOffset: Value(next.normCharOffset),
+          await _db.upsertProgressOnlyBook(
+            ProgressOnlyBooksCompanion.insert(
+              bookKey: bookKey,
+              sectionIndex: next.sectionIndex,
+              normCharOffset: next.normCharOffset,
               charOffset: Value(next.charOffset),
-              updatedAt: Value(next.updatedAtMs),
+              updatedAt: next.updatedAtMs,
+              createdAt: record?.createdAt ?? nowMs,
             ),
           );
         }
@@ -578,6 +638,14 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     );
     return outcome;
   }
+
+  RemoteBookProgress _progressOfRecord(ProgressOnlyBookRow r) =>
+      RemoteBookProgress(
+        sectionIndex: r.sectionIndex,
+        normCharOffset: r.normCharOffset,
+        charOffset: r.charOffset,
+        updatedAtMs: r.updatedAt,
+      );
 
   /// 按 [id]（downloadId：bookKey 或 title）单查书封面磁盘路径（对称
   /// [videoCoverPath]）。优先按 bookKey 单行查；未命中（旧 client 用 title 当

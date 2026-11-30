@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:fushi_core/fushi_core.dart'
     show
         createScratchTemp,
+        ProgressOnlyPositionKind,
         SyncTombstoneKind,
         fushiDebugPrint,
         mimeTypeForFilePath;
