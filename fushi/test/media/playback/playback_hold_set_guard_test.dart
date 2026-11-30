@@ -73,39 +73,39 @@ void main() {
         path == 'lib/src/models/app_model.dart' ||
         path == 'lib/src/sync/video_remote_host.dart';
     // 路径 → 名字 → 它为什么不是「临时按住播放后替用户续播」的私账。
-    const Map<String, Map<String, String>> allowed =
-        <String, Map<String, String>>{
-          'lib/src/media/playback/playback_hold_set.dart': <String, String>{
-            '_wasPlaying': '内核自己观察「停 → 播」跳变',
-          },
-          'lib/src/media/audiobook/audiobook_controller.dart': <String, String>{
-            'resumeMain':
-                'stopClip 的参数：放开 PlaybackHoldReason.clipPreview 时要不要让 hold set 续播主音频',
-          },
-          'lib/src/pages/implementations/reader_fushi_page.dart':
-              <String, String>{'resumeMain': '同上（调用参数）'},
-          'lib/src/media/audiobook/remote/audiobookshelf_progress_sync.dart':
-              <String, String>{'_wasPlaying': '上报进度用的播放态边沿，不碰播放'},
-          'lib/src/media/audiobook/tts/tts_read_along.dart': <String, String>{
-            '_wasPlaying': '朗读跟读的播放态边沿',
-            'wasPlaying': '换音源后按原播放态重开（不是暂停后续播）',
-            '_resumeAfterFailure': 'TTS 合成失败后的重试',
-          },
-          'lib/src/pages/implementations/reader_fushi/tts.part.dart':
-              <String, String>{'wasPlaying': '换音源后按原播放态重开'},
-          'lib/src/media/music/mpv_music_output_backend.dart': <String, String>{
-            'wasPlaying': '换输出设备后按原播放态重开',
-          },
-          'lib/src/media/music/apple_music/apple_music_web_bridge.dart':
-              <String, String>{'wasPlaying': 'MusicKit 状态机的边沿'},
-          'lib/src/pages/implementations/video_fushi_page.dart':
-              <String, String>{
-                '_playAfterSourceReviewIfReady': '片源确认后的首次起播',
-                '_resumeAfterBackgroundIfNeeded': '回前台时放开 background 持有的入口',
-                'resumeOnLookupLeave': '「鼠标移开查词后续播」设置项',
-                'shouldAutoResumeOnHoverLeave': '同上的判定',
-              },
-        };
+    const Map<String, Map<String, String>>
+    allowed = <String, Map<String, String>>{
+      'lib/src/media/playback/playback_hold_set.dart': <String, String>{
+        '_wasPlaying': '内核自己观察「停 → 播」跳变',
+      },
+      'lib/src/media/audiobook/audiobook_controller.dart': <String, String>{
+        'resumeMain':
+            'stopClip 的参数：放开 PlaybackHoldReason.clipPreview 时要不要让 hold set 续播主音频',
+      },
+      'lib/src/pages/implementations/reader_fushi_page.dart': <String, String>{
+        'resumeMain': '同上（调用参数）',
+      },
+      'lib/src/media/audiobook/remote/audiobookshelf_progress_sync.dart':
+          <String, String>{'_wasPlaying': '上报进度用的播放态边沿，不碰播放'},
+      'lib/src/media/audiobook/tts/tts_read_along.dart': <String, String>{
+        '_wasPlaying': '朗读跟读的播放态边沿',
+        'wasPlaying': '换音源后按原播放态重开（不是暂停后续播）',
+        '_resumeAfterFailure': 'TTS 合成失败后的重试',
+      },
+      'lib/src/pages/implementations/reader_fushi/tts.part.dart':
+          <String, String>{'wasPlaying': '换音源后按原播放态重开'},
+      'lib/src/media/music/mpv_music_output_backend.dart': <String, String>{
+        'wasPlaying': '换输出设备后按原播放态重开',
+      },
+      'lib/src/media/music/apple_music/apple_music_web_bridge.dart':
+          <String, String>{'wasPlaying': 'MusicKit 状态机的边沿'},
+      'lib/src/pages/implementations/video_fushi_page.dart': <String, String>{
+        '_playAfterSourceReviewIfReady': '片源确认后的首次起播',
+        '_resumeAfterBackgroundIfNeeded': '回前台时放开 background 持有的入口',
+        'resumeOnLookupLeave': '「鼠标移开查词后续播」设置项',
+        'shouldAutoResumeOnHoverLeave': '同上的判定',
+      },
+    };
     final List<String> unexpected = <String>[];
     final Map<String, Set<String>> seen = <String, Set<String>>{};
     masked().forEach((String path, String code) {
