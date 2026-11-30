@@ -255,7 +255,14 @@ Future<File> createServerBackup({
 List<String> serverBackupSourceFiles(
   String dataDir, {
   required bool includeDocuments,
-}) {
+}) => <String>[
+  ..._serverDatabaseFiles(dataDir),
+  ..._dataFiles(Directory(dataDir), includeDocuments: includeDocuments).values,
+];
+
+/// 主库、新代复习库与各自的 `-wal`（备份读的数据库文件）：主库经 fushi_core
+/// [fushiDatabasePathIn]，复习库经 [EngineStorageArea.srsDatabase]。
+List<String> _serverDatabaseFiles(String dataDir) {
   final ServerPaths paths = ServerPaths(dataDir);
   return <String>[
     for (final String db in <String>[
@@ -263,10 +270,6 @@ List<String> serverBackupSourceFiles(
       paths.area(EngineStorageArea.srsDatabase).path,
     ])
       for (final String suffix in <String>['', '-wal']) '$db$suffix',
-    ..._dataFiles(
-      Directory(dataDir),
-      includeDocuments: includeDocuments,
-    ).values,
   ];
 }
 
@@ -279,13 +282,8 @@ List<String> serverBackupSourceFiles(
   required bool includeDocuments,
 }) {
   int databases = 0;
-  for (final String db in <String>[
-    fushiDatabaseFileName,
-    kSrsGen4DatabaseFileName,
-  ]) {
-    for (final String suffix in <String>['', '-wal']) {
-      databases += fileBytesOrZero(p.join(dataDir, 'support', '$db$suffix'));
-    }
+  for (final String f in _serverDatabaseFiles(dataDir)) {
+    databases += fileBytesOrZero(f);
   }
   int total = configPath == null ? 0 : fileBytesOrZero(configPath);
   for (final String f in serverBackupSourceFiles(
@@ -319,7 +317,7 @@ Future<void> ensureServerBackupSpace({
   ensureFreeSpace(
     <SpaceNeed>[
       SpaceNeed(outputDir, size.total),
-      SpaceNeed(p.join(dataDir, 'tmp'), size.databases),
+      SpaceNeed(ServerPaths(dataDir).temp.path, size.databases),
     ],
     probe: probe ?? _overrideProbe(),
     volumeId: volumeId,

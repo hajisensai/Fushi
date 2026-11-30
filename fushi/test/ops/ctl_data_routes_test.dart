@@ -23,6 +23,7 @@ import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart'
     show HostDownloadJob, HostDownloadTarget;
@@ -61,9 +62,16 @@ class _UnusedRef implements WidgetRef {
 }
 
 void main() {
-  final List<CtlRoute> routes = buildDataCtlRoutes(
-    OpContext(ref: _UnusedRef(), focusMainWindow: () async {}),
+  final OpContext context = OpContext(
+    ref: _UnusedRef(),
+    focusMainWindow: () async {},
   );
+  // 还原点 / 自动备份 / 收到的设备备份走 OpSpec（RestorePointOps），路由由绑定派生。
+  final List<CtlRoute> routes = <CtlRoute>[
+    ...buildDataCtlRoutes(context),
+    for (final FushiOp op in buildRestorePointOps(OpDescribeKit(context)))
+      op.route,
+  ];
 
   group('路由表', () {
     test('全部在 /api/admin/ 下，method + path 不重复', () {

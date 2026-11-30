@@ -1580,9 +1580,9 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
           subtitle: Text(_receivedCopyDetails(copy)),
           subtitleMaxLines: 5,
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
-          curve: Curves.easeOutCubic,
+          curve: FushiMotion.standard,
           alignment: AlignmentDirectional.topStart,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1667,9 +1667,9 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
         ),
         for (final ReceivedDeviceBackup copy in group.copies)
           _receivedCopyRow(device, copy),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
-          curve: Curves.easeOutCubic,
+          curve: FushiMotion.standard,
           alignment: AlignmentDirectional.topStart,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

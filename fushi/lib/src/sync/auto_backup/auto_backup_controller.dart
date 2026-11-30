@@ -621,8 +621,8 @@ class AutoBackupController {
     final String dbDir = host.databaseDirectory;
     final bool srs = !unavailable.contains(BackupCategory.srs);
     final List<String> dbFiles = <String>[
-      p.join(dbDir, RestorePointDatabase.fushi.fileName),
-      if (srs) p.join(dbDir, RestorePointDatabase.srs.fileName),
+      restorePointDatabasePath(RestorePointDatabase.fushi, dbDir),
+      if (srs) restorePointDatabasePath(RestorePointDatabase.srs, dbDir),
     ];
     final int databases = await Isolate.run(
       () => dbFiles.fold<int>(

@@ -19,14 +19,16 @@ import 'package:fushi_engine/sync/sync_root_folder.dart'
     show kSyncRootFolderName;
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/storage/storage_usage_service.dart'
-    show kInterconnectSyncDataSupportChild;
+import 'package:fushi/src/storage/app_storage_areas.dart' show kAppHostAreas;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show HostSubsystemArea, StorageAreaPath;
 
 /// app 当 host 时客户端同步根（`<数据根>/sync-data/fushi-data`）的位置；[databaseDirectory] 是
 /// `AppModel.databaseDirectory`。
 String appInterconnectSyncRoot(String databaseDirectory) => p.join(
-  databaseDirectory,
-  kInterconnectSyncDataSupportChild,
+  kAppHostAreas[HostSubsystemArea.interconnectSyncData].pathUnder(
+    databaseDirectory,
+  ),
   kSyncRootFolderName,
 );
 

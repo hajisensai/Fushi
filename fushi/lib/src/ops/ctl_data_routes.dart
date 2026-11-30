@@ -189,9 +189,7 @@ List<FushiOp> buildRestorePointOps(OpDescribeKit kit) {
     // 删收到的备份：给了 id 删那一份，否则删那台设备的全部。删了撤销不了，要用户表态。
     RestorePointOps.receivedDelete.bind(
       handler: (OpArgs args) async {
-        final String device = args.requiredText(
-          RestorePointOps.receivedDevice,
-        );
+        final String device = args.requiredText(RestorePointOps.receivedDevice);
         final String? id = args.text(RestorePointOps.receivedId);
         // 参数先于 app 校验（键 / id 来自终端）。
         if (!isDeviceBackupKey(device)) {
