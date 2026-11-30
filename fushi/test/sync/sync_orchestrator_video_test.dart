@@ -377,7 +377,7 @@ void main() {
         final FakeAssetStore store = FakeAssetStore();
         final SyncBackend backend = ObfuscatingSyncBackend(
           FakeSyncBackend(store),
-          tempRoot: Directory('${work.path}/obf_root'),
+          slotArea: Directory('${work.path}/obf_root'),
         );
         final Directory tmp = Directory('${work.path}/tmp')..createSync();
         final FushiDatabase db = _memDb();

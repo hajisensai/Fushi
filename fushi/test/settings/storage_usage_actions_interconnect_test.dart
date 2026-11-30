@@ -1,10 +1,11 @@
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
 // BUG-4991：「旧版残留」清理在互联 host 运行时被拒——存储页按钮禁用之外，控制通道 `rm`
-// 走的 deleteStorageEntry 也是同一道闸（所有者的 blockedReasonOf，执行端再判一次）。
+// 走的 deleteStorageEntry 也是同一道闸（所有者的 deleteBlock，执行端再判一次）。
 
 StorageEntryUsage _legacy({
   required bool Function() hostRunning,
@@ -19,7 +20,10 @@ StorageEntryUsage _legacy({
       pruned.add(dir);
       return const <String>['Book A'];
     },
-    isHostRunning: hostRunning,
+    hostRunning: ObservedCondition(
+      isActive: hostRunning,
+      changes: ChangeNotifier(),
+    ),
   ),
   deletability: StorageEntryDeletability.confirm,
   itemCount: 1,

@@ -288,14 +288,22 @@ jobs:
         sed -i "/maven.*aliyun/d" build.gradle
         sed -i "/maven.*aliyun/d" settings.gradle
 
-    - name: Flutter pub get
-      working-directory: fushi
-      run: flutter pub get
-
-    - name: Apply pub cache patches
+    - name: Patched pub packages + Flutter SDK patches (before pub get)
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
+    - name: Flutter pub get
+      working-directory: fushi
+      run: flutter pub get
+    # Not a blank pub cache: flutter-action (cache: true) restores the one an earlier
+    # run saved, which a run of the old ci/apply-patches.sh may have polluted. The
+    # `sync` above heals such residue before pub get, so a patch file found here means
+    # this checkout's ci/apply-patches.sh wrote the global cache, or its heal missed
+    # one (either is the bug fushi/tool/patched_pub.dart exists to prevent); stale
+    # links fail too. A diagnostic of the host, so it runs here and not in flutter test.
+    - name: Patched packages diagnostic (links current, pub cache untouched)
+      run: dart fushi/tool/patched_pub.dart check
+
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
       uses: ./.github/actions/gen-i18n
@@ -617,14 +625,14 @@ jobs:
         opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
+    - name: Patched pub packages + Flutter SDK patches (before pub get)
+      run: |
+        chmod +x ci/apply-patches.sh
+        bash ci/apply-patches.sh
     - name: Flutter pub get
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
-    - name: Apply pub cache patches
-      run: |
-        chmod +x ci/apply-patches.sh
-        bash ci/apply-patches.sh
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
       uses: ./.github/actions/gen-i18n
@@ -795,14 +803,14 @@ jobs:
         opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
+    - name: Patched pub packages + Flutter SDK patches (before pub get)
+      run: |
+        chmod +x ci/apply-patches.sh
+        bash ci/apply-patches.sh
     - name: Flutter pub get
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
-    - name: Apply pub cache patches
-      run: |
-        chmod +x ci/apply-patches.sh
-        bash ci/apply-patches.sh
     - name: Generate i18n
       uses: ./.github/actions/gen-i18n
 
