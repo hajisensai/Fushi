@@ -22,9 +22,8 @@ import '../test_flow/heavy_job.dart'
         HeavyCallerGone,
         HeavyWorktreeLock,
         heavyRemainingWait,
-        heavyWorktreeLockSkipReason,
-        kHeavyCallerCheckEvery,
-        takeHeavyWorktreeLock;
+        holdHeavyWorktreeForRun,
+        kHeavyCallerCheckEvery;
 import '../test_flow/heavy_budget.dart' show heavyLeaseSkipReason;
 import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
@@ -202,17 +201,12 @@ class SchedEntry {
       onQueue: onQueue,
       callerGone: callerGone,
     );
-    final String? root = request.worktreeRoot;
-    if (!request.worktreeExclusive ||
-        root == null ||
-        heavyWorktreeLockSkipReason(Platform.environment, root) != null) {
-      return SchedHeld._(lease, null);
-    }
     try {
       return SchedHeld._(
         lease,
-        await takeHeavyWorktreeLock(
-          root,
+        await holdHeavyWorktreeForRun(
+          request.worktreeExclusive,
+          request.worktreeRoot,
           request.label,
           waitMax: heavyRemainingWait(request.waitMax, sw.elapsed),
           callerGone: callerGone,

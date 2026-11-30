@@ -240,6 +240,7 @@ void main() {
         worktreeRoot: null,
         bookMb: 1000,
         capMb: 1000,
+        worktreeExclusive: false,
       ),
     );
     final Process p = await Process.start(

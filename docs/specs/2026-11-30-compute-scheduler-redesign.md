@@ -100,4 +100,4 @@ heavy.dart / pre_push_check / flutter_test_failures / dist_test   ← 全部变�
 - **公平的具体口径**：按「在跑的非投机批次数 → 剩余权重 → 提交时刻」轮流挑作业，而不是按剩余工作量做加权公平；另加了 hold-back（单单元作业等更快的忙节点）与内存预留（只因本机内存被挡超过 5 分钟的作业预留其记账）。投机副本门槛：预计还需 ≥90 秒、副本能早 ≥60 秒。远端节点没有内存预算，只按槽。
 - **§5 过渡层的口径**：守护进程不是「持有本机全部 `slot-*.lock`」，而是每给一个本机授权就拿对应的 `slot-N.lock`（并写旧格式的 `slot-N.json`），同时每 2 秒把别人锁着的 slot 文件当 foreign 计入槽与预算。
 - **退出码**：在 0 / 75 / 78 / 124 / 130 之外，heavy 与 dist_test 新增 71（调度器不可用）；79（被接替）、76（挂死）、2 / 64 / 69 / 127 沿用。
-- **实施后发现的疑似 bug**（未修，见 [heavy-lease.md](../agent/heavy-lease.md)「已知问题」）：本机作业批次不做 worktree 互斥；预推拿的远端锁不进 `held`、不随空闲 / 退出释放；`tasks.jsonl` 无大小上限。
+- **实施后发现、已按根因修掉的问题**（2026-11-30，现行行为见 [heavy-lease.md](../agent/heavy-lease.md)）：本机作业批次不做 worktree 互斥（现在所有本机执行路径都从 `HeavyNeed.worktreeExclusive` 派生，策略层串行 + 执行层持锁）；预推拿的远端锁不进 `held`、不随空闲 / 退出释放、预推不看可行性（现在锁由节点在拿锁处登记，预推只给 `schedFeasibleNodes`）；`tasks.jsonl` 无大小上限（状态目录日志统一 `appendBoundedLog`）；代数不变时源码改动不换守护进程（行为哈希守卫逼着行为改动加代数）；`dist_test.dart` 透传不认识的参数（白名单 `parseDistTestArgs`）。

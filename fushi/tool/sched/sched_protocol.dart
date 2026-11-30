@@ -32,9 +32,16 @@ import 'sched_work.dart';
 /// The wire format version.
 const int kSchedProtocol = 1;
 
-/// The behaviour version: bump it for any change a peer of the previous one
-/// would get wrong.
-const int kSchedGeneration = 1;
+/// The behaviour version: bump it for any change of what the daemon does
+/// (a peer of the previous one would get it wrong, or the running daemon
+/// should be replaced). sched_launch.dart schedBehaviourHash +
+/// sched_generation.json make a behaviour change without a bump fail
+/// test/tools/sched_protocol_test.dart.
+///
+/// 2: prefetch only to nodes the policy may give the job, remote slot locks
+/// recorded by the node (released when idle / at exit even when only a
+/// prefetch took them).
+const int kSchedGeneration = 2;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

@@ -231,6 +231,40 @@ String schedSourceHash(String toolDir, {String? sdkVersion}) {
   return sha256.convert(b.takeBytes()).toString().substring(0, 20);
 }
 
+/// Where the behaviour hash of the current [kSchedGeneration] is recorded
+/// (relative to tool/): `{"generation": N, "behaviourHash": "..."}`.
+const String kSchedGenerationFile = 'sched/sched_generation.json';
+
+/// The daemon's behaviour as text: the code of [schedSourceFiles] with
+/// full-line comments and all whitespace taken out, so a comment, a
+/// reformat or a doc edit leaves it alone and any code change does not.
+///
+/// Which daemon serves is decided by [kSchedGeneration] alone, never by the
+/// source hash (checkouts of different source would replace each other's
+/// daemon back and forth). So a change of behaviour must bump the
+/// generation, and test/tools/sched_protocol_test.dart makes forgetting it
+/// impossible: it compares this hash with the one [kSchedGenerationFile]
+/// records for the current generation. Behaviour changed: bump
+/// kSchedGeneration and record the new hash; a pure refactor: record the
+/// new hash only.
+String schedBehaviourHash(String toolDir) {
+  final String root = Directory(toolDir).absolute.path.replaceAll(r'\', '/');
+  final BytesBuilder b = BytesBuilder(copy: false);
+  final RegExp space = RegExp(r'\s+');
+  for (final String path in schedSourceFiles(toolDir)) {
+    final String rel = path.startsWith(root)
+        ? path.substring(root.length)
+        : path;
+    final String code = File(path)
+        .readAsLinesSync()
+        .where((String l) => !l.trimLeft().startsWith('//'))
+        .join('\n')
+        .replaceAll(space, '');
+    b.add(utf8.encode('file $rel\n$code\n'));
+  }
+  return sha256.convert(b.takeBytes()).toString().substring(0, 20);
+}
+
 /// The `dart` of the SDK this process runs on: this executable when it is
 /// dart itself, else the Flutter SDK's dart above it (a flutter_tester under
 /// bin/cache/artifacts), else FLUTTER_ROOT's, else `dart` on the PATH.

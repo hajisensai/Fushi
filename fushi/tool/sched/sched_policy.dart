@@ -204,6 +204,20 @@ String? schedNeverPlaceable(
   return '${unit.path}: no node can run it (${why.join('; ')})';
 }
 
+/// The nodes that may run some pending unit of [job] now, by the same
+/// feasibility [schedPlace] uses (health, the job's nodes, local / remote
+/// allowed, Flutter version, a failed prepare of its prepare key, a unit's
+/// platform / capabilities / avoid list), slots free or not. The daemon
+/// pushes a job's snapshot ahead (prefetch) only to these: a node the
+/// policy would never give the job need not get its snapshot nor have its
+/// slots locked for it.
+Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
+  for (final SchedNode n in nodes)
+    if (_nodeBar(job, n, now: true) == null &&
+        job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
+      n.name,
+};
+
 // ---------------------------------------------------------------------------
 // Feasibility.
 

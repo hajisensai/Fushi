@@ -65,6 +65,7 @@ void main() {
     bool compat = true,
     Duration probeEvery = const Duration(hours: 1),
     Duration busyBackoff = kSchedBusyBackoff,
+    Duration remoteIdleRelease = kSchedRemoteIdleRelease,
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -94,6 +95,7 @@ void main() {
       scanEvery: const Duration(milliseconds: 100),
       probeEvery: probeEvery,
       busyBackoff: busyBackoff,
+      remoteIdleRelease: remoteIdleRelease,
     );
     await d.start();
     daemons.add(d);
@@ -121,6 +123,7 @@ void main() {
     worktreeRoot: null,
     bookMb: bookMb,
     capMb: bookMb,
+    worktreeExclusive: false,
     runKey: runKey,
     waitMax: waitMax,
   );
@@ -144,6 +147,7 @@ void main() {
     localBookMb: 1000,
     localCapMb: 1000,
     localAllowed: localAllowed,
+    worktreeExclusive: false,
     snapshot: remote
         ? const SchedSnapshot(repoRoot: '/r', commit: 'c', base: 'b', tree: 't')
         : null,
@@ -319,6 +323,70 @@ void main() {
         <int>[0, 1],
       );
       expect(local.childEnvironment[kHeavyLeaseEnv], isNotEmpty);
+    });
+
+    test('a slot only a prefetch locked is released when idle and at exit; '
+        'prefetch goes only to nodes that may run the job', () async {
+      final _FakeRemote r1 = _FakeRemote('r1');
+      final _FakeRemote old = _FakeRemote('old')..flutterVersion = '3.47.6';
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1, old],
+        remoteIdleRelease: const Duration(milliseconds: 300),
+        slots: 1,
+      );
+      final SchedClient c = await connect();
+      await _until(
+        () =>
+            d.debugWorld().nodes.where((SchedNode n) => n.healthy).length == 3,
+      );
+      // A job every node may run (old only by its Flutter version not).
+      final SchedJobHandle h0 = c.submit(jobReq(1));
+      collect(h0);
+      // A job pinned to this machine:
+      final SchedJobHandle h1 = c.submit(
+        SchedJobRequest(
+          kind: SchedJobKind.test,
+          label: 'pinned',
+          cwd: tmp.path,
+          worktreeRoot: null,
+          units: const <SchedUnit>[
+            SchedUnit(id: 0, path: 'test/p_test.dart', weightMs: 1000),
+          ],
+          work: const SchedTestWork(package: 'fushi'),
+          localBookMb: 1000,
+          localCapMb: 1000,
+          worktreeExclusive: false,
+          snapshot: const SchedSnapshot(
+            repoRoot: '/r',
+            commit: 'pinned',
+            base: 'b',
+            tree: 't',
+          ),
+          flutterVersion: '3.50.0',
+          nodes: const <String>{kSchedLocalNode},
+        ),
+      );
+      collect(h1);
+      await _until(() => r1.prefetched.isNotEmpty || r1.runCount > 0);
+      expect(r1.prefetched, isNot(contains('pinned')));
+      expect(old.prefetched, isEmpty, reason: 'Flutter 3.47.6 != 3.50.0');
+      // r1 took slot 0 for jobReq's snapshot (prefetch or a batch); once
+      // nothing runs there it is let go after the idle time.
+      await _until(() => r1.held.isNotEmpty);
+      for (final int slot in r1.running.keys.toList()) {
+        r1.finish(slot, exitCode: 0);
+      }
+      await _until(() => r1.releases.isNotEmpty);
+      expect(r1.held, isEmpty);
+      // A slot locked by a prefetch alone, no task ever on it: idle too.
+      r1.held.add(0);
+      await _until(() => r1.releases.length >= 2);
+      expect(r1.held, isEmpty);
+      // And at exit.
+      r1.held.add(0);
+      await d.stop();
+      expect(r1.releases.length, greaterThanOrEqualTo(3));
+      expect(r1.held, isEmpty);
     });
 
     test('infra failures move units to another node, then local or '
@@ -832,6 +900,13 @@ class _FakeRemote implements SchedRemote {
   int runCount = 0;
   final List<int> kills = <int>[];
   final List<int> releases = <int>[];
+
+  /// What probe() reports.
+  String flutterVersion = '3.50.0';
+
+  /// Snapshots prefetch() was asked for; a prefetch takes slot 0's lock.
+  final List<String> prefetched = <String>[];
+  final Set<int> held = <int>{};
   final Map<int, Completer<SchedRemoteResult>> running =
       <int, Completer<SchedRemoteResult>>{};
 
@@ -854,7 +929,7 @@ class _FakeRemote implements SchedRemote {
     probes++;
     final Completer<void>? gate = probeGate;
     if (gate != null) await gate.future;
-    return const SchedProbe(reachable: true, flutterVersion: '3.50.0');
+    return SchedProbe(reachable: true, flutterVersion: flutterVersion);
   }
 
   @override
@@ -864,6 +939,7 @@ class _FakeRemote implements SchedRemote {
     required void Function(String line) log,
   }) async {
     if (readyScript.isNotEmpty) throw readyScript.removeAt(0);
+    held.add(slot);
     log('ready');
   }
 
@@ -871,7 +947,13 @@ class _FakeRemote implements SchedRemote {
   Future<void> prefetch(
     SchedSnapshot snapshot, {
     required void Function(String line) log,
-  }) async {}
+  }) async {
+    prefetched.add(snapshot.commit);
+    held.add(0);
+  }
+
+  @override
+  Set<int> get heldSlots => <int>{...held};
 
   @override
   Future<SchedRemoteResult> run(
@@ -910,7 +992,10 @@ class _FakeRemote implements SchedRemote {
   }
 
   @override
-  Future<void> release(int slot) async => releases.add(slot);
+  Future<void> release(int slot) async {
+    releases.add(slot);
+    held.remove(slot);
+  }
 }
 
 /// The SDK's dart next to the running flutter (FLUTTER_ROOT is set by the

@@ -281,10 +281,84 @@ class HeavyWaitTimeout implements Exception {
   String toString() => message;
 }
 
+/// The worktree lock a local run of a checkout holds while it runs, or null
+/// when it holds none: [worktreeExclusive] -- the run's
+/// [HeavyNeed.worktreeExclusive] (heavyNeedFor: the one judge of "writes
+/// this checkout's build/"), carried as a lease request's or a job's
+/// `worktreeExclusive` -- is false, there is no checkout, or
+/// [heavyWorktreeLockSkipReason] says so for [environment].
+///
+/// Every way a command runs on this machine takes its lock here: a lease
+/// (sched_entry.dart SchedEntry.holdHere: heavy.dart's local runs,
+/// pre_push_check, flutter_test_failures) and a job's local task
+/// (sched_dist_job.dart: test / itest batches and single jobs placed here),
+/// so no two of them write one checkout's build/ at once -- the scheduler
+/// keeps its own worktree-exclusive tasks apart, the lock keeps out what it
+/// does not schedule (another state directory's scheduler, the native
+/// library swap). test/tools/heavy_worktree_writes_guard_test.dart checks
+/// that nothing else takes the lock for a run. Throws what
+/// [takeHeavyWorktreeLock] throws.
+Future<HeavyWorktreeLock?> holdHeavyWorktreeForRun(
+  bool worktreeExclusive,
+  String? worktreeRoot,
+  String label, {
+  Duration? waitMax,
+  bool Function()? callerGone,
+  Map<String, String>? environment,
+  void Function(String)? log,
+}) async {
+  if (!worktreeExclusive || worktreeRoot == null) return null;
+  if (heavyWorktreeLockSkipReason(
+        environment ?? Platform.environment,
+        worktreeRoot,
+      ) !=
+      null) {
+    return null;
+  }
+  return takeHeavyWorktreeLock(
+    worktreeRoot,
+    label,
+    waitMax: waitMax,
+    callerGone: callerGone,
+    log: log,
+  );
+}
+
+/// Runs [body] as a local run of [worktreeRoot], holding the
+/// worktree lock [holdHeavyWorktreeForRun] decides on; [body] gets the
+/// environment for the processes it starts (the lock's holder, so a nested
+/// tool does not wait for it; empty when no lock is held).
+Future<T> withHeavyWorktreeForRun<T>(
+  bool worktreeExclusive,
+  String? worktreeRoot,
+  String label,
+  Future<T> Function(Map<String, String> childEnvironment) body, {
+  Duration? waitMax,
+  bool Function()? callerGone,
+  Map<String, String>? environment,
+  void Function(String)? log,
+}) async {
+  final HeavyWorktreeLock? lock = await holdHeavyWorktreeForRun(
+    worktreeExclusive,
+    worktreeRoot,
+    label,
+    waitMax: waitMax,
+    callerGone: callerGone,
+    environment: environment,
+    log: log,
+  );
+  try {
+    return await body(lock?.childEnvironment ?? const <String, String>{});
+  } finally {
+    lock?.release();
+  }
+}
+
 /// Runs [body] holding this checkout's worktree lock (see the file comment).
 /// For work that must not overlap a run of this checkout that writes its
 /// build/: swapping the prebuilt native libraries a running test has loaded
-/// (host_native_libs.dart).
+/// (host_native_libs.dart). A run of a command takes it through
+/// [holdHeavyWorktreeForRun] instead.
 ///
 /// Under a parent that holds this checkout's worktree lock
 /// ([kHeavyWorktreeLockEnv] naming it: waiting for it from below would

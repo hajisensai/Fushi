@@ -173,6 +173,57 @@ Set<String> _nodesOf(List<SchedPlacement> ps) => <String>{
 
 void main() {
   group('feasibility', () {
+    test('schedFeasibleNodes: who may get a job snapshot ahead '
+        '(the prefetch set)', () {
+      final List<SchedNode> nodes = <SchedNode>[
+        _local(),
+        _remote('ok'),
+        _remote('old', flutterVersion: '3.47.6'),
+        _remote('down', healthy: false),
+        _remote('nopub', cannotPrepare: const <String>{'pk'}),
+        _remote('mac', platform: DistPlatform.macos),
+        _remote('busy', slots: 1),
+      ];
+      final SchedJob job = _job(
+        'j',
+        pending: <SchedUnit>[
+          _u(
+            1,
+            1000,
+            platforms: const <DistPlatform>{
+              DistPlatform.windows,
+              DistPlatform.linux,
+            },
+          ),
+        ],
+        remoteAllowed: true,
+        prepareKey: 'pk',
+      );
+      // Slots taken do not matter: only whether the job may ever go there.
+      expect(schedFeasibleNodes(job, nodes), <String>{
+        kSchedLocalNode,
+        'ok',
+        'busy',
+      });
+      expect(
+        schedFeasibleNodes(
+          _job(
+            'k',
+            pending: _units(1, 1000),
+            remoteAllowed: true,
+            nodes: const <String>{'ok'},
+          ),
+          nodes,
+        ),
+        <String>{'ok'},
+      );
+      expect(
+        schedFeasibleNodes(_job('l', pending: _units(1, 1000)), nodes),
+        <String>{kSchedLocalNode},
+        reason: 'remote not allowed: no snapshot to push anywhere',
+      );
+    });
+
     test('unit platforms pin it to matching nodes', () {
       final List<SchedPlacement> ps = schedPlace(
         _world(

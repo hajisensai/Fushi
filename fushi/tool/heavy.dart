@@ -555,7 +555,6 @@ class _Heavy {
           localBookMb: need.bookedMb,
           localCapMb: need.capMb,
           light: need.light,
-          worktreeExclusive: need.worktreeExclusive,
           runKey: runKey,
           waitMax: waitMax,
           maxRun: _maxRun,
@@ -577,6 +576,11 @@ class _Heavy {
             environment: grant.childEnvironment,
             waited: sw.elapsed,
             skipReason: entry.off,
+            // The job's local task holds the worktree lock for a
+            // worktree-exclusive run (sched_dist_job.dart) and says so in
+            // the grant's environment.
+            holdsWorktree:
+                grant.childEnvironment[kHeavyWorktreeLockEnv] != null,
           );
         },
         cancelHere: () async => here?.kill(),
@@ -596,10 +600,12 @@ class _Heavy {
   Future<int> _local(SchedEntry entry) async {
     final int prep = await _prepareHere();
     if (prep != 0) return prep;
-    final SchedLease lease;
+    final SchedHeld lease;
     String? lastQueued;
     try {
-      lease = await entry.lease(
+      // The lease, and for a run that writes this checkout's build/ its
+      // worktree lock (holdHeavyWorktreeForRun, test_flow/heavy_job.dart).
+      lease = await entry.holdHere(
         SchedLeaseRequest(
           kind: need.kind,
           label: label,
@@ -636,6 +642,9 @@ class _Heavy {
     } on SchedHopeless catch (e) {
       stderr.writeln('heavy: $label $e');
       return 75;
+    } on HeavyWaitTimeout catch (e) {
+      stderr.writeln(e.message);
+      return 75;
     } on SchedUnavailable catch (e) {
       stderr.writeln('heavy: $e; not running $label');
       return kSchedUnavailableExit;
@@ -649,6 +658,7 @@ class _Heavy {
         environment: lease.childEnvironment,
         waited: lease.waited,
         skipReason: lease.skipReason,
+        holdsWorktree: lease.holdsWorktreeLock,
       );
       peak = r.peakMb;
       return code;
@@ -823,8 +833,8 @@ class _LocalRun {
     required Map<String, String> environment,
     required Duration waited,
     required String? skipReason,
+    required bool holdsWorktree,
   }) async {
-    final String label = h.label;
     final Duration queued = h.total.elapsed;
 
     // Admitted after its caller went (between two polls): not started.
@@ -834,46 +844,14 @@ class _LocalRun {
       return kHeavyCallerGoneExit;
     }
 
-    // A run that writes this checkout's build/ holds its worktree lock while
-    // it runs: the scheduler keeps two such runs of a checkout apart, the
-    // lock keeps out the native library swap of tools it does not schedule
-    // (ensure_native_libs.dart, test_flow/heavy_job.dart).
-    final String? root = h.checkout;
-    HeavyWorktreeLock? worktree;
-    if (root != null &&
-        h.need.worktreeExclusive &&
-        heavyWorktreeLockSkipReason(Platform.environment, root) == null) {
-      try {
-        worktree = await takeHeavyWorktreeLock(
-          root,
-          label,
-          waitMax: h.waitMax,
-          callerGone: h.caller.watching ? h.caller.gone : null,
-        );
-      } on HeavyWaitTimeout catch (e) {
-        stderr.writeln(e.message);
-        return 75;
-      } on HeavyCallerGone {
-        h._record(HeavyRanWhere.here, queued, kHeavyCallerGoneExit);
-        stderr.writeln('$kHeavyCallerGoneText. Not running it.');
-        return kHeavyCallerGoneExit;
-      }
-    }
-    try {
-      return await _run(
-        slot: slot,
-        environment: <String, String>{
-          ...environment,
-          ...?worktree?.childEnvironment,
-        },
-        waited: waited,
-        skipReason: skipReason,
-        queued: queued,
-        holdsWorktree: worktree != null,
-      );
-    } finally {
-      worktree?.release();
-    }
+    return _run(
+      slot: slot,
+      environment: environment,
+      waited: waited,
+      skipReason: skipReason,
+      queued: queued,
+      holdsWorktree: holdsWorktree,
+    );
   }
 
   Future<int> _run({

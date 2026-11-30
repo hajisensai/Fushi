@@ -270,6 +270,12 @@ class SshSchedRemote implements SchedRemote {
   /// The tenure [slot]'s lock is held under (tests, status).
   String? tenureOf(int slot) => _slot(slot).tenure;
 
+  @override
+  Set<int> get heldSlots => <int>{
+    for (final _Slot s in _slots)
+      if (s.tenure != null) s.index,
+  };
+
   bool get _shim => config.kind == DistWorkerKind.sshShim;
 
   _Slot _slot(int slot) {

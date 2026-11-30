@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_work.dart';
@@ -11,6 +15,37 @@ import '../../tool/sched/sched_work.dart';
 /// new entry here; editing an existing entry is the mistake this catches.
 const Map<String, String> _released = <String, String>{
   '1/1':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,capMb,cwd,id,kind,label,light,runKey,via,waitMaxMs,'
+      'worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localCapMb,maxRunMs,nodes,prepareKey,runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/2':
       'cancel:id;'
       'cancelLocal:id,task;'
       'failed:id,retiring,why;'
@@ -53,6 +88,26 @@ String _canonical(Map<String, List<String>> table) {
 }
 
 void main() {
+  test('a behaviour change comes with a new generation', () {
+    final Map<String, Object?> recorded =
+        jsonDecode(File('tool/$kSchedGenerationFile').readAsStringSync())
+            as Map<String, Object?>;
+    final String now = schedBehaviourHash('tool');
+    expect(
+      (recorded['generation'], recorded['behaviourHash']),
+      (kSchedGeneration, now),
+      reason:
+          'the code of the scheduler daemon changed (sched_launch.dart '
+          'schedSourceFiles: tool/sched.dart, tool/sched/ and what they '
+          'import). Which daemon serves is decided by kSchedGeneration '
+          'alone, so: behaviour changed -> bump kSchedGeneration '
+          '(sched_protocol.dart) and write {"generation": <new>, '
+          '"behaviourHash": "$now"} to tool/$kSchedGenerationFile; a pure '
+          'refactor -> write only the new behaviourHash there '
+          '(docs/agent/heavy-lease.md 代数与退休)',
+    );
+  });
+
   test('message fields change only with a new generation', () {
     const String key = '$kSchedProtocol/$kSchedGeneration';
     final String? pinned = _released[key];

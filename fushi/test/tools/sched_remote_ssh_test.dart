@@ -244,6 +244,9 @@ void main() {
         ]),
       );
       expect(push.environment?['GIT_SSH_COMMAND'], isNotNull);
+      // The locks a prefetch took are on record like any other (the
+      // daemon's idle release and exit go by heldSlots).
+      expect(node.heldSlots, <int>{0, 1});
 
       // Prefetched: ready only prepares.
       await node.ready(0, _snapA, log: log);
@@ -570,11 +573,16 @@ void main() {
   });
 
   test('release finishes the tenure once and forgets the slot', () async {
+    expect(node.heldSlots, isEmpty);
     await node.ready(1, _snapA, log: log);
     final String tenure = node.tenureOf(1)!;
+    expect(node.heldSlots, <int>{
+      1,
+    }, reason: 'the lock is recorded where taken');
     await node.release(1);
     expect(t.where('finish').single.remote, 'finish 2 $tenure');
     expect(node.tenureOf(1), isNull);
+    expect(node.heldSlots, isEmpty);
     expect(node.warmCommit(1), isNull);
     await node.release(1);
     expect(t.where('finish'), hasLength(1));

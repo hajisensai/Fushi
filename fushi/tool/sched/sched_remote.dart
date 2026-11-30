@@ -6,7 +6,8 @@
 // yield): ready() pushes the job's snapshot only when the slot does not have
 // it yet and re-prepares only when the slot is not warm with it. The lock is
 // let go by release() when the daemon has had nothing for the node for a
-// while (kSchedRemoteIdleRelease) or exits.
+// while (kSchedRemoteIdleRelease) or exits; which slots are locked is the
+// node's own record (heldSlots), never a guess of the daemon's.
 //
 // Implementation: SshSchedRemote in sched_remote_ssh.dart, reusing the ssh
 // plumbing of sched_worker_config.dart (ssh options, shim requests,
@@ -128,6 +129,15 @@ abstract class SchedRemote {
 
   /// The commit slot [slot] holds checked out and prepared, if any.
   String? warmCommit(int slot);
+
+  /// The slots whose checkout lock this node holds now: taken by [ready] or
+  /// [prefetch], let go by [release] or found lost. The one record of the
+  /// remote locks -- whoever takes a lock records it here, where it is
+  /// taken -- and what the daemon's idle release, config reload, retire and
+  /// exit go by. (2026-11-30: the daemon kept its own set, added to only
+  /// when a task started, so slots locked by a prefetch alone were never
+  /// let go and a successor daemon met them busy for 15 minutes.)
+  Set<int> get heldSlots;
 
   Future<SchedProbe> probe();
 

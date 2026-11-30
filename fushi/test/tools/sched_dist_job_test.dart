@@ -16,6 +16,8 @@ import '../../tool/sched/sched_local_runner.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
+import '../../tool/test_flow/heavy_budget.dart';
+import '../../tool/test_flow/heavy_job.dart';
 
 // ------------------------------------------------------------ fake client
 
@@ -356,6 +358,14 @@ List<Map<String, Object?>> batches() => <Map<String, Object?>>[
 
 String runLog() => File('$repo/run/run.log').readAsStringSync();
 
+/// What a local run of [repo] that writes its build/ gets in its
+/// environment: the worktree lock's holder, unless this test runs where no
+/// worktree lock is taken (CI, FUSHI_HEAVY=off).
+String? lockHolderFor(String root) =>
+    heavyWorktreeLockSkipReason(Platform.environment, root) == null
+    ? root
+    : null;
+
 void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('sched_dist_job_');
@@ -371,6 +381,58 @@ void main() {
   });
 
   group('test jobs', () {
+    test('local batches are worktree-exclusive, held under the worktree '
+        'lock (2026-11-30: they were neither)', () async {
+      makeRepo();
+      final List<bool> lockedDuring = <bool>[];
+      final FakeLocal local = FakeLocal()
+        ..onStart = (SchedLocalBatchRequest r) {
+          // The lock is ours while the batch runs: another holder would
+          // have to wait.
+          lockedDuring.add(
+            File('$repo/.codex-test/heavy/worktree.lock').existsSync(),
+          );
+        };
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onLocalDone = (String task, int? code) =>
+            h.emit(const SchedJobDone());
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{'FUSHI_HEAVY_LEASE': '1'},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(remote: false), local: local), 0);
+      final FakeHandle h = client.handles.single;
+      expect(h.request.worktreeExclusive, isTrue);
+      expect(h.request.worktreeRoot, repo);
+      final Map<String, String> env = local.started.single.environment;
+      expect(env['FUSHI_HEAVY_LEASE'], '1');
+      expect(env[kHeavyWorktreeLockEnv], lockHolderFor(repo));
+      if (lockHolderFor(repo) != null) expect(lockedDuring, <bool>[true]);
+    });
+
+    test('the job judges build/ writers by the one HeavyNeed table', () {
+      for (final SchedJobKind k in SchedJobKind.values) {
+        final HeavyKind hk = switch (k) {
+          SchedJobKind.test || SchedJobKind.itest => HeavyKind.test,
+          SchedJobKind.analyze => HeavyKind.analyze,
+          SchedJobKind.build => HeavyKind.build,
+          SchedJobKind.other => HeavyKind.other,
+        };
+        expect(
+          schedJobWritesWorktree(k),
+          heavyNeedFor(hk).worktreeExclusive,
+          reason: '$k',
+        );
+      }
+      expect(schedJobWritesWorktree(SchedJobKind.itest), isTrue);
+      expect(schedJobWritesWorktree(SchedJobKind.analyze), isFalse);
+    });
+
     test('all local: one batch here, native prep once, green', () async {
       makeRepo();
       final FakeLocal local = FakeLocal();
@@ -805,6 +867,49 @@ void main() {
     );
     final SchedBuildWork build = SchedBuildWork.of(
       distBuildOf(<String>['flutter', 'build', 'apk', '--release'])!,
+    );
+
+    test(
+      'placed here: a build holds the worktree lock, an analyze does not',
+      () async {
+        for (final (SchedJobKind kind, SchedWork work)
+            in <(SchedJobKind, SchedWork)>[
+              (SchedJobKind.build, build),
+              (SchedJobKind.analyze, analyze),
+            ]) {
+          final List<Map<String, String>> envs = <Map<String, String>>[];
+          final FakeClient client = FakeClient((FakeHandle h) {
+            h.emit(
+              const SchedRunLocal(
+                task: 't1',
+                units: <int>[0],
+                slot: 3,
+                childEnvironment: <String, String>{'FUSHI_HEAVY_LEASE': '1'},
+              ),
+            );
+          });
+          final int code = await runSchedSingleJob(
+            client,
+            single(kind, work),
+            runHere: (SchedRunLocal g) async {
+              envs.add(g.childEnvironment);
+              return 0;
+            },
+            out: printed.add,
+            err: printed.add,
+            source: fakeSource,
+          );
+          expect(code, 0, reason: '$kind');
+          final bool writes = kind == SchedJobKind.build;
+          expect(client.handles.single.request.worktreeExclusive, writes);
+          expect(envs.single['FUSHI_HEAVY_LEASE'], '1');
+          expect(
+            envs.single[kHeavyWorktreeLockEnv],
+            writes ? lockHolderFor(repo) : null,
+            reason: '$kind',
+          );
+        }
+      },
     );
 
     test('placed here: the entry runs it, its code counts', () async {

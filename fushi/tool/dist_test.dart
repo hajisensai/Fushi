@@ -208,7 +208,6 @@ Future<void> main(List<String> args) async {
           localBookMb: need.bookedMb,
           localCapMb: need.capMb,
           light: need.light,
-          worktreeExclusive: need.worktreeExclusive,
           nodes: nodes,
           maxRun: maxRun,
           outputDir: o.outputDir,

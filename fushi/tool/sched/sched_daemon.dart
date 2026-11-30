@@ -270,7 +270,9 @@ class _RemoteNode {
   int lastProbeUs = 0;
   final Map<int, int> busyUntilUs = <int, int>{};
   final Map<String, int> cannotPrepareUntilUs = <String, int>{};
-  final Set<int> held = <int>{};
+
+  /// Last time a held slot ([SchedRemote.heldSlots]) ran or was first seen
+  /// held: the idle release counts from here.
   final Map<int, int> lastUsedUs = <int, int>{};
 }
 
@@ -821,8 +823,15 @@ class SchedDaemon {
     _admit(s, j);
     final SchedSnapshot? snap = r.snapshot;
     if (snap != null) {
+      // Ahead of placement, only to the nodes the policy would give this
+      // job (schedFeasibleNodes: the same feasibility as placement), not
+      // every friend's machine on every submission.
+      final Set<String> feasible = schedFeasibleNodes(
+        _jobView(j),
+        _nodes(_nowUs),
+      );
       for (final _RemoteNode n in _remotes.values) {
-        if (!n.healthy || !(r.nodes?.contains(n.name) ?? true)) continue;
+        if (!feasible.contains(n.name)) continue;
         unawaited(
           n.remote
               .prefetch(snap, log: (String l) => _log('${n.name} prefetch: $l'))
@@ -1723,7 +1732,6 @@ class SchedDaemon {
     void say(String line) => _send(j, 'note', <String, Object?>{
       'text': '${n.name}#${t.slot}: $line',
     });
-    n.held.add(t.slot);
     try {
       await n.remote.ready(t.slot, j.snapshot!, log: say);
     } on SchedRemoteFailure catch (f) {
@@ -1916,7 +1924,7 @@ class SchedDaemon {
     if (_tasks.values.any((_Task t) => !t.local)) return;
     _reloadPending = false;
     for (final _RemoteNode n in _remotes.values) {
-      for (final int slot in n.held) {
+      for (final int slot in n.remote.heldSlots) {
         unawaited(
           n.remote
               .release(slot)
@@ -2020,15 +2028,18 @@ class SchedDaemon {
       _readTypical();
     }
     for (final _RemoteNode n in _remotes.values) {
-      for (final int slot in n.held.toList()) {
+      final Set<int> held = n.remote.heldSlots;
+      n.lastUsedUs.removeWhere((int slot, int _) => !held.contains(slot));
+      for (final int slot in held) {
         if (_tasks.values.any(
           (_Task t) => t.node == n.name && t.slot == slot,
         )) {
           continue;
         }
-        final int last = n.lastUsedUs[slot] ?? now;
+        // Held without ever running (a prefetch took it): idle from now.
+        final int last = n.lastUsedUs.putIfAbsent(slot, () => now);
         if (now - last < remoteIdleRelease.inMicroseconds) continue;
-        n.held.remove(slot);
+        n.lastUsedUs.remove(slot);
         _log('${n.name}#$slot idle: releasing');
         unawaited(
           n.remote
@@ -2113,13 +2124,12 @@ class SchedDaemon {
       _finishTask(t, infra: 'scheduler $why');
     }
     for (final _RemoteNode n in _remotes.values) {
-      for (final int slot in n.held) {
+      for (final int slot in n.remote.heldSlots) {
         await n.remote
             .release(slot)
             .timeout(const Duration(seconds: 30))
             .catchError((Object e) => _log('${n.name}#$slot release: $e'));
       }
-      n.held.clear();
     }
     for (final MapEntry<int, RandomAccessFile> e in _heldSlots.entries) {
       _processLocks.remove(

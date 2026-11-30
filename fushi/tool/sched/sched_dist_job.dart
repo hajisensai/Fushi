@@ -22,6 +22,8 @@ import '../test_flow/dist_coverage.dart';
 import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_snapshot.dart';
+import '../test_flow/heavy_budget.dart' show HeavyKind, heavyNeedFor;
+import '../test_flow/heavy_job.dart' show withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/suite_timings.dart';
@@ -49,6 +51,21 @@ const int kSchedUsageExit = 64;
 /// again and resubmit once (the job is idempotent), and only exit with this
 /// when that fails too.
 const int kSchedUnavailableExit = 71;
+
+/// Whether a [kind] job's local task writes the checkout's build/ (native
+/// assets, sqlite3.dll, result files; an itest also build/windows): the
+/// [heavyNeedFor] table's answer, the one judge every local run is held to.
+/// The job asks the scheduler to keep such tasks of one worktree apart
+/// (`worktreeExclusive`), and runs each one here holding the worktree lock
+/// (withHeavyWorktreeForRun): two local batches of one job, two jobs of one
+/// checkout, and a job batch next to heavy.dart's own run of a test / build
+/// no longer write one build/ at once (2026-11-30: job batches did neither).
+bool schedJobWritesWorktree(SchedJobKind kind) => heavyNeedFor(switch (kind) {
+  SchedJobKind.test || SchedJobKind.itest => HeavyKind.test,
+  SchedJobKind.analyze => HeavyKind.analyze,
+  SchedJobKind.build => HeavyKind.build,
+  SchedJobKind.other => HeavyKind.other,
+}).worktreeExclusive;
 
 /// A test or itest run.
 class SchedTestJobSpec {
@@ -128,7 +145,6 @@ class SchedSingleJobSpec {
     required this.localBookMb,
     required this.localCapMb,
     this.light = false,
-    this.worktreeExclusive = false,
     this.nodes,
     this.runKey,
     this.waitMax,
@@ -151,7 +167,6 @@ class SchedSingleJobSpec {
   final int localBookMb;
   final int localCapMb;
   final bool light;
-  final bool worktreeExclusive;
   final Set<String>? nodes;
   final String? runKey;
   final Duration? waitMax;
@@ -751,6 +766,8 @@ class _TestJob {
   /// Set once the job is over (verdict or ended): late events are ignored.
   bool _over = false;
 
+  SchedJobKind get _kind => spec.itest ? SchedJobKind.itest : SchedJobKind.test;
+
   Future<int> run() async {
     final List<SchedUnit> first = <SchedUnit>[
       for (final DistUnit u in plan.units) _add(u, _Purpose.first).sched,
@@ -758,7 +775,7 @@ class _TestJob {
     _wall.start();
     _handle = client.submit(
       SchedJobRequest(
-        kind: spec.itest ? SchedJobKind.itest : SchedJobKind.test,
+        kind: _kind,
         label: spec.label,
         cwd: '${spec.repoRoot}/${spec.package}',
         worktreeRoot: spec.repoRoot,
@@ -767,6 +784,7 @@ class _TestJob {
         localBookMb: spec.localBookMb,
         localCapMb: spec.localCapMb,
         localAllowed: !spec.noLocal,
+        worktreeExclusive: schedJobWritesWorktree(_kind),
         snapshot: source?.snapshot,
         flutterVersion: source?.flutterVersion,
         prepareKey: source?.prepareKey,
@@ -923,18 +941,41 @@ class _TestJob {
     final IOSink stderrLog = File(
       '${log.dir.path}/${_isRerun(ids) ? 'rerun' : 'batch'}-$batch.$kSchedLocalNode.stderr.log',
     ).openWrite();
-    final SchedLocalBatch running = local.start(
-      SchedLocalBatchRequest(
-        task: g.task,
-        files: files,
-        environment: g.childEnvironment,
-        timeout: _timeout(files, weight),
-        stderrLog: stderrLog,
-      ),
-    );
-    _localRunning[g.task] = running;
-    final SchedLocalRun run = await running.done;
-    _localRunning.remove(g.task);
+    SchedLocalRun run;
+    try {
+      run = await withHeavyWorktreeForRun(
+        schedJobWritesWorktree(_kind),
+        spec.repoRoot,
+        spec.label,
+        (Map<String, String> lockEnvironment) async {
+          final SchedLocalBatch running = local.start(
+            SchedLocalBatchRequest(
+              task: g.task,
+              files: files,
+              environment: <String, String>{
+                ...g.childEnvironment,
+                ...lockEnvironment,
+              },
+              timeout: _timeout(files, weight),
+              stderrLog: stderrLog,
+            ),
+          );
+          _localRunning[g.task] = running;
+          try {
+            return await running.done;
+          } finally {
+            _localRunning.remove(g.task);
+          }
+        },
+        log: log.say,
+      );
+    } on Object catch (e) {
+      run = SchedLocalRun(
+        exitCode: -1,
+        lines: const <String>[],
+        infraError: 'could not hold the worktree: $e',
+      );
+    }
     await stderrLog.close();
     sw.stop();
     _handle.localDone(
@@ -1521,7 +1562,7 @@ Future<_SingleOutcome> _singleRound(
       prepareKey: source?.prepareKey,
       nodes: spec.nodes,
       light: spec.light,
-      worktreeExclusive: spec.worktreeExclusive,
+      worktreeExclusive: schedJobWritesWorktree(spec.kind),
       runKey: spec.runKey,
       waitMax: spec.waitMax,
       maxRun: spec.maxRun,
@@ -1544,7 +1585,23 @@ Future<_SingleOutcome> _singleRound(
     log.say('[local] $what: ${spec.label}');
     int code;
     try {
-      code = await runHere(g);
+      code = await withHeavyWorktreeForRun(
+        schedJobWritesWorktree(spec.kind),
+        spec.repoRoot,
+        spec.label,
+        (Map<String, String> lockEnvironment) => runHere(
+          SchedRunLocal(
+            task: g.task,
+            units: g.units,
+            slot: g.slot,
+            childEnvironment: <String, String>{
+              ...g.childEnvironment,
+              ...lockEnvironment,
+            },
+          ),
+        ),
+        log: log.say,
+      );
     } on Object catch (e) {
       log.err('[local] $what could not run: $e');
       code = 1;

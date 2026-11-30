@@ -53,8 +53,6 @@ String _require(Map<String, String> opts, String key) {
 
 Never _usage(String reason) {
   stderr.writeln(reason);
-  stderr.writeln(
-    '用法：dart tool/asr_convert_fp16.dart --in <onnx> --out <onnx>',
-  );
+  stderr.writeln('用法：dart tool/asr_convert_fp16.dart --in <onnx> --out <onnx>');
   exit(64);
 }
