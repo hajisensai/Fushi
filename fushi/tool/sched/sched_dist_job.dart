@@ -22,13 +22,13 @@ import '../test_flow/dist_coverage.dart';
 import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_snapshot.dart';
-import '../test_flow/dist_workers.dart' show kLocalMaxCommandChars;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/suite_timings.dart';
 import 'sched_client.dart';
 import 'sched_local_runner.dart';
 import 'sched_model.dart';
+import 'sched_proc.dart' show kLocalMaxCommandChars;
 import 'sched_work.dart';
 
 /// Exit code of a job the scheduler would not admit in time (heavy's 75).
@@ -42,6 +42,13 @@ const int kSchedTimedOutExit = 124;
 
 /// Exit code of a request that cannot be planned (usage error).
 const int kSchedUsageExit = 64;
+
+/// Exit code of a job the scheduler could not take or finish: the daemon
+/// could not be reached or started, its connection was lost mid-job, or it
+/// retired (SchedFailed). Not a verdict on the work: the entries connect
+/// again and resubmit once (the job is idempotent), and only exit with this
+/// when that fails too.
+const int kSchedUnavailableExit = 71;
 
 /// A test or itest run.
 class SchedTestJobSpec {
@@ -556,6 +563,7 @@ String _queuedLine(SchedQueued q) =>
   SchedHopeless() => (code: kSchedHopelessExit, text: '$reason'),
   SchedSuperseded() => (code: kSchedSupersededExit, text: '$reason'),
   SchedJobTimedOut() => (code: kSchedTimedOutExit, text: '$reason'),
+  SchedFailed() => (code: kSchedUnavailableExit, text: '$reason'),
   _ => (code: 1, text: '$reason'),
 };
 

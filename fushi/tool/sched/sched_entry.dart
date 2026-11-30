@@ -1,0 +1,295 @@
+// What every entry (tool/heavy.dart, tool/dist_test.dart,
+// tool/pre_push_check.dart, tool/flutter_test_failures.dart) does with its
+// scheduler connection, in one place:
+//
+//   * connect (SchedClient.connect: off mode under CI / FUSHI_HEAVY=off /
+//     a parent's grant, where nothing is contacted or started);
+//   * when the daemon goes away mid-request (connection lost, a retiring
+//     daemon handing over, SchedFailed): connect again and ask once more --
+//     a lease or a job is idempotent -- and only when that fails too give up
+//     with [SchedUnavailable] (the entries exit kSchedUnavailableExit). Work
+//     never silently runs here instead;
+//   * a queued lease ends when the entry's caller is gone (HeavyCallerWatch):
+//     the connection closes, which takes the request out of the queue.
+//
+// Design: docs/specs/2026-11-30-compute-scheduler-redesign.md.
+
+import 'dart:async';
+import 'dart:io';
+
+import '../test_flow/heavy_job.dart'
+    show
+        HeavyCallerGone,
+        HeavyWorktreeLock,
+        heavyRemainingWait,
+        heavyWorktreeLockSkipReason,
+        kHeavyCallerCheckEvery,
+        takeHeavyWorktreeLock;
+import '../test_flow/heavy_budget.dart' show heavyLeaseSkipReason;
+import 'sched_client.dart';
+import 'sched_dist_job.dart' show kSchedUnavailableExit;
+import 'sched_launch.dart' show schedStateDir;
+
+/// The scheduler could not be reached, or went away twice for one request.
+class SchedUnavailable implements Exception {
+  const SchedUnavailable(this.why);
+  final String why;
+  @override
+  String toString() => 'scheduler unavailable: $why';
+}
+
+/// One entry's session with the scheduler; [client] changes when it
+/// reconnects.
+class SchedEntry {
+  SchedEntry._(this.purpose, this._client, this._log, this._connect);
+
+  /// Connects for [purpose]. Throws [SchedUnavailable].
+  static Future<SchedEntry> open(
+    String purpose, {
+    void Function(String line)? log,
+    Map<String, String>? environment,
+    Future<SchedClient> Function()? connect,
+  }) async {
+    final void Function(String) say = log ?? (String _) {};
+    final Future<SchedClient> Function() dial =
+        connect ??
+        () => SchedClient.connect(
+          purpose: purpose,
+          log: say,
+          environment: environment,
+        );
+    return SchedEntry._(purpose, await _dial(dial), say, dial);
+  }
+
+  final String purpose;
+  final void Function(String line) _log;
+  final Future<SchedClient> Function() _connect;
+  SchedClient _client;
+
+  SchedClient get client => _client;
+
+  /// Off mode's reason (CI, FUSHI_HEAVY=off, a parent's grant), else null.
+  String? get off => _client.off;
+
+  static Future<SchedClient> _dial(Future<SchedClient> Function() dial) async {
+    try {
+      return await dial();
+    } on Object catch (e) {
+      throw SchedUnavailable('$e');
+    }
+  }
+
+  /// Drops the current connection and makes a new one.
+  Future<void> reconnect(String why) async {
+    _log('sched: $why; connecting again and resubmitting');
+    try {
+      await _client.close();
+    } on Object {
+      // Already gone.
+    }
+    _client = await _dial(_connect);
+  }
+
+  /// Runs a job through [body] (runSchedTestJob / runSchedSingleJob). A
+  /// result of kSchedUnavailableExit (the daemon went away) is answered by
+  /// one reconnect and one more run; the second such result stands.
+  Future<int> runJob(Future<int> Function(SchedClient client) body) async {
+    final int first = await body(_client);
+    if (first != kSchedUnavailableExit || _client.off != null) return first;
+    try {
+      await reconnect('the scheduler went away during the job');
+    } on SchedUnavailable catch (e) {
+      _log('sched: $e');
+      return kSchedUnavailableExit;
+    }
+    return body(_client);
+  }
+
+  /// Queues [request] for local capacity. A [SchedFailed] (connection lost,
+  /// retiring daemon) reconnects and asks once more, with what is left of
+  /// [SchedLeaseRequest.waitMax]; a second one is [SchedUnavailable]. While
+  /// queued, [callerGone] is asked every [every]: once it says so the
+  /// connection closes (the daemon drops the request) and [HeavyCallerGone]
+  /// is thrown. Also throws [SchedHopeless], [SchedSuperseded].
+  Future<SchedLease> lease(
+    SchedLeaseRequest request, {
+    void Function(SchedQueued update)? onQueue,
+    bool Function()? callerGone,
+    Duration every = kHeavyCallerCheckEvery,
+  }) async {
+    final Stopwatch waited = Stopwatch()..start();
+    for (int attempt = 0; ; attempt++) {
+      final Duration? limit = request.waitMax;
+      final SchedLeaseRequest r = attempt == 0 || limit == null
+          ? request
+          : SchedLeaseRequest(
+              kind: request.kind,
+              label: request.label,
+              cwd: request.cwd,
+              worktreeRoot: request.worktreeRoot,
+              bookMb: request.bookMb,
+              capMb: request.capMb,
+              light: request.light,
+              worktreeExclusive: request.worktreeExclusive,
+              runKey: request.runKey,
+              waitMax: waited.elapsed >= limit
+                  ? Duration.zero
+                  : limit - waited.elapsed,
+              via: request.via,
+            );
+      try {
+        return await _leaseWatched(r, onQueue, callerGone, every);
+      } on SchedFailed catch (e) {
+        if (attempt > 0) throw SchedUnavailable(e.why);
+        await reconnect(e.retiring ? 'the scheduler is handing over' : e.why);
+      }
+    }
+  }
+
+  Future<SchedLease> _leaseWatched(
+    SchedLeaseRequest r,
+    void Function(SchedQueued update)? onQueue,
+    bool Function()? callerGone,
+    Duration every,
+  ) async {
+    final Future<SchedLease> asked = _client.lease(r, onQueue: onQueue);
+    if (callerGone == null || _client.off != null) return asked;
+    final Completer<SchedLease> out = Completer<SchedLease>();
+    final Timer watch = Timer.periodic(every, (Timer t) {
+      if (out.isCompleted || !callerGone()) return;
+      t.cancel();
+      out.completeError(const HeavyCallerGone());
+      // Closing the session takes the queued request with it.
+      unawaited(_client.close());
+    });
+    asked.then(
+      (SchedLease l) {
+        if (out.isCompleted) {
+          unawaited(l.release());
+        } else {
+          out.complete(l);
+        }
+      },
+      onError: (Object e, StackTrace st) {
+        if (!out.isCompleted) out.completeError(e, st);
+      },
+    );
+    try {
+      return await out.future;
+    } finally {
+      watch.cancel();
+    }
+  }
+
+  /// [lease], then -- for a [SchedLeaseRequest.worktreeExclusive] request of
+  /// a checkout, unless CI / FUSHI_HEAVY=off / a parent holds it -- this
+  /// checkout's worktree file lock for as long as the work runs (the
+  /// scheduler keeps its own tasks of one worktree apart; the lock keeps out
+  /// the native library swap of tools it does not schedule,
+  /// ensure_native_libs.dart). What pre_push_check and flutter_test_failures
+  /// hold around a run here. Throws what [lease] throws, and
+  /// [HeavyWaitTimeout] when the lock is not had within what is left of
+  /// [SchedLeaseRequest.waitMax].
+  Future<SchedHeld> holdHere(
+    SchedLeaseRequest request, {
+    void Function(SchedQueued update)? onQueue,
+    bool Function()? callerGone,
+    void Function(String line)? log,
+  }) async {
+    final Stopwatch sw = Stopwatch()..start();
+    final SchedLease lease = await this.lease(
+      request,
+      onQueue: onQueue,
+      callerGone: callerGone,
+    );
+    final String? root = request.worktreeRoot;
+    if (!request.worktreeExclusive ||
+        root == null ||
+        heavyWorktreeLockSkipReason(Platform.environment, root) != null) {
+      return SchedHeld._(lease, null);
+    }
+    try {
+      return SchedHeld._(
+        lease,
+        await takeHeavyWorktreeLock(
+          root,
+          request.label,
+          waitMax: heavyRemainingWait(request.waitMax, sw.elapsed),
+          callerGone: callerGone,
+          log: log,
+        ),
+      );
+    } on Object {
+      await lease.release();
+      rethrow;
+    }
+  }
+
+  Future<void> close() => _client.close();
+}
+
+/// `heavy.dart --status` / `dist_test.dart --status`: the scheduler's live
+/// view (nodes, running tasks, queue) on [out]. Never starts a scheduler;
+/// in off mode (CI, FUSHI_HEAVY=off, a parent's grant) contacts nothing.
+/// Returns 0, or [kSchedUnavailableExit] when a scheduler is on record but
+/// does not answer.
+Future<int> schedPrintStatus({
+  required void Function(String line) out,
+  Map<String, String>? environment,
+}) async {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final String? off = heavyLeaseSkipReason(env);
+  if (off != null) {
+    out('heavy: scheduler off ($off): runs start at once');
+    return 0;
+  }
+  final SchedClient? c;
+  try {
+    c = await schedConnectExisting(purpose: 'status', environment: env);
+  } on Object catch (e) {
+    out('heavy: the scheduler does not answer: $e');
+    return kSchedUnavailableExit;
+  }
+  if (c == null) {
+    out(
+      'heavy: no scheduler running (${schedStateDir(env).path}); the next '
+      'heavy run starts one',
+    );
+    return 0;
+  }
+  try {
+    (await c.status()).lines.forEach(out);
+    return 0;
+  } on SchedFailed catch (e) {
+    out('heavy: $e');
+    return kSchedUnavailableExit;
+  } finally {
+    await c.close();
+  }
+}
+
+/// A local lease plus, when the run writes the checkout's build/, its
+/// worktree lock ([SchedEntry.holdHere]).
+class SchedHeld {
+  SchedHeld._(this.lease, this._worktree);
+
+  final SchedLease lease;
+  final HeavyWorktreeLock? _worktree;
+
+  int? get slot => lease.slot;
+  String? get skipReason => lease.skipReason;
+  Duration get waited => lease.waited;
+  bool get holdsWorktreeLock => _worktree != null;
+
+  /// For the processes the run starts: the lease's grant and the lock's
+  /// holder, so a nested heavy.dart neither queues nor waits for either.
+  Map<String, String> get childEnvironment => <String, String>{
+    ...lease.childEnvironment,
+    ...?_worktree?.childEnvironment,
+  };
+
+  Future<void> release({int? exitCode, int? peakMb, Duration? ran}) async {
+    _worktree?.release();
+    await lease.release(exitCode: exitCode, peakMb: peakMb, ran: ran);
+  }
+}
