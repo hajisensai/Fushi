@@ -30,6 +30,7 @@ import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart';
 import '../../tool/test_flow/pre_push_gate_plan.dart';
+import '../../tool/test_flow/pre_push_selection.dart';
 
 void main() {
   final String repo = Directory.current.parent.path;
@@ -630,6 +631,38 @@ jobs:
         for (final CiGateStep s in all)
           if (s.coverage.provisionsPackageTests) s.step.name,
       ], contains(startsWith('Fetch RWKV weights')));
+    });
+
+    test('单独分析的包：本机与 CI 用同一条 --list-mounts 命令列，不手抄名单', () {
+      // CI 的步骤真的用这条命令列挂载点（本机 pre_push_check 跑的就是它）。
+      final String command = 'dart ${kListLintMountsArgs.join(' ')}';
+      final List<CiGateStep> analyze = <CiGateStep>[
+        for (final CiGateStep s in all)
+          if (s.coverage.gate == LocalGate.packageAnalyze) s,
+      ];
+      expect(analyze, isNotEmpty);
+      expect(
+        analyze.any(
+          (CiGateStep s) =>
+              s.step.commands.any((String l) => l.contains(command)),
+        ),
+        isTrue,
+        reason:
+            'packageAnalyze 的 CI 步骤不再用「$command」列挂载点：'
+            '同步改 pre_push_selection.dart 的 kListLintMountsArgs',
+      );
+      // 列表的解析：只取 packages/<名>，fushi/ 归 flutter analyze。
+      expect(
+        separatelyAnalyzedPackagesOf(
+          'fushi\npackages/fushi_core\r\npackages/fushi_rwkv\n\n',
+        ),
+        <String>{'fushi_core', 'fushi_rwkv'},
+      );
+      // 本机没有第二份手抄名单。
+      expect(
+        File('tool/test_flow/pre_push_selection.dart').readAsStringSync(),
+        isNot(contains('kSeparatelyAnalyzedPackages')),
+      );
     });
 
     test('本机门按 workflow 自己的路径过滤触发', () {

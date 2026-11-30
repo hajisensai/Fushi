@@ -513,9 +513,13 @@ Future<void> main(List<String> args) async {
             )
             .toList()
           ..sort());
-  final List<String> analyzePackages = changedTestablePackages(
-    changed,
-  ).where(kSeparatelyAnalyzedPackages.contains).toList()..sort();
+  final Set<String> changedPackages = changedTestablePackages(changed);
+  final List<String> analyzePackages = changedPackages.isEmpty
+      ? <String>[]
+      : (changedPackages
+            .where(_separatelyAnalyzedPackages(root).contains)
+            .toList()
+          ..sort());
   final bool js = !appTestsOnly && touchesJsSuites(changed);
   final Set<LocalGate> scheduled = scheduledGates(
     due,
@@ -1224,6 +1228,27 @@ void _report(List<_Step> steps, {List<String> gateNotes = const <String>[]}) {
         : 'PRE-PUSH VERDICT: FAILED - fix the steps above before pushing',
   );
   exitCode = ok ? 0 : 1;
+}
+
+/// The packages CI analyzes on their own, listed by the command CI lists them
+/// with ([kListLintMountsArgs]).
+Set<String> _separatelyAnalyzedPackages(String root) {
+  final ProcessResult r = Process.runSync(
+    Platform.resolvedExecutable,
+    kListLintMountsArgs,
+    workingDirectory: root,
+  );
+  if (r.exitCode != 0) {
+    _fail(
+      'listing the fushi_lints mounts failed (exit ${r.exitCode}): '
+      'dart ${kListLintMountsArgs.join(' ')}\n${r.stderr}',
+    );
+  }
+  final Set<String> packages = separatelyAnalyzedPackagesOf('${r.stdout}');
+  if (packages.isEmpty) {
+    _fail('dart ${kListLintMountsArgs.join(' ')} listed no package');
+  }
+  return packages;
 }
 
 Never _fail(String message) {

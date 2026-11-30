@@ -94,16 +94,27 @@ const Set<String> kCiSkippedPackages = <String>{
   'fushi_torrent',
 };
 
-/// Pure-Dart packages that CI also `dart analyze`s on their own (main.yml's
-/// "Analyze packages that mount fushi_lints" step and server-gate.yml); `flutter analyze` in
-/// fushi/ does not cover them. They are exactly the scope of the analyzer rule
-/// `fushi_pure_dart_package_imports` (packages/fushi_lints), whose diagnostics
-/// only appear when these packages themselves are analyzed.
-const Set<String> kSeparatelyAnalyzedPackages = <String>{
-  'fushi_audio',
-  'fushi_core',
-  'fushi_engine',
-  'fushi_server',
+/// How CI lists the packages it also `dart analyze`s on their own (main.yml's
+/// "Analyze packages that mount fushi_lints" step, from the repository root):
+/// every package that mounts the fushi_lints analyzer plugin, whose
+/// diagnostics only appear when that package itself is analyzed (`flutter
+/// analyze` in fushi/ does not cover them). pre_push_check runs the same
+/// command instead of keeping a copy of the list (a copy of four went stale
+/// when fushi_anki / fushi_dictionary / fushi_music / fushi_rwkv mounted the
+/// plugin); the parity guard pins that the step still runs it.
+const List<String> kListLintMountsArgs = <String>[
+  'run',
+  'packages/fushi_lints/tool/gate.dart',
+  '--list-mounts',
+];
+
+/// The packages a `--list-mounts` listing ([kListLintMountsArgs]) names: its
+/// `packages/<name>` lines. `fushi` is left out, as CI's step leaves it out:
+/// `flutter analyze` already covers it.
+Set<String> separatelyAnalyzedPackagesOf(String listing) => <String>{
+  for (final String line in listing.split('\n'))
+    if (line.trim().startsWith('packages/'))
+      line.trim().substring('packages/'.length),
 };
 
 /// `package:` URIs that import the library a changed file belongs to.
