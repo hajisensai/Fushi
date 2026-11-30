@@ -387,7 +387,7 @@ fn cfg_test_item_end(shape: &[char], from: usize) -> usize {
 /// 文件里的非测试代码：去掉注释，再把每个 `#[cfg(test)]` 连同它管的那一个条目（见 [cfg_test_item_end]）换成空格。
 /// 不截到文件尾：活文件中间的测试注入点（`#[cfg(test)] meter::record(…);`、`#[cfg(test)] thread_local! { … }`、
 /// 一串 `#[cfg(test)] mod x;`）后面还是生产代码。行数不变（报错的行号就是源码行号）。
-fn live_code(src: &str) -> String {
+pub(super) fn live_code(src: &str) -> String {
     let code: Vec<char> = mask_comments(&src.replace("\r\n", "\n")).chars().collect();
     let shape = blank_literals(&code);
     let attr: Vec<char> = "#[cfg(test)]".chars().collect();

@@ -174,14 +174,22 @@ fn counted(m: &super::dispatch_tests::Migrated, req: &Value) -> (Value, [u64; 4]
 /// - 解析的修改行条数每条笔记不超过 6 × (字段数 + 1)：读现值（16 行）、`chg` 判「没变」（16 行，一个实体解析一次）、
 ///   刷新缓存（换完 33 行）、卡片若干。逐键各解析一遍整个实体（之前的做法）每条笔记是 17 × 16 行，超界。
 /// - 解写入者设备 ID 的次数不超过拼行次数的两倍（这里全是本机一个写入者）：按行对解（之前）是每次拼行几百次。
+/// - 落库时别名闸问「这个实体出现过没有」的索引查询每条笔记不超过两次（BUG-5654：答「是」的记住，同一条笔记的下一个
+///   字段不再查；之前每条修改各查一次，每条笔记 16 次）。
 #[test]
 fn retype_reads_each_note_once_and_parses_linearly() {
     const NOTES: usize = 205;
     const FIELDS: usize = 16;
     let m = library(NOTES, FIELDS, &|k, i| format!("v{k}-{i}"));
+    let q0 = cost::get(&cost::OBSERVED_QUERIES);
     let (v, [builds, note_builds, writer_parses, parsed]) = counted(&m, &retype_req(NOTES, FIELDS));
+    let observed_queries = cost::get(&cost::OBSERVED_QUERIES) - q0;
     assert_eq!(v["retyped"], json!(NOTES), "{v}");
     let notes = NOTES as u64;
+    assert!(
+        observed_queries <= 2 * notes,
+        "alias gate entity lookups {observed_queries} > 2 per note ({notes} notes)"
+    );
     assert!(
         note_builds <= 2 * notes,
         "note line builds {note_builds} > 2 per note ({notes} notes)"

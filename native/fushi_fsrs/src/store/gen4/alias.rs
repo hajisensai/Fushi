@@ -579,6 +579,8 @@ impl Index<'_, '_> {
     /// 清除状态变了的修改记录：证据多了或少了一条。
     pub(super) fn alias_purge_flipped(&mut self) {
         self.alias_dirty = true;
+        // 判成已清除的行不再算出现过（[Index::observed]）。
+        self.observed.clear();
     }
 
     fn alias_neutral(&mut self, k: i64, body: &Body4, add: bool) -> Result<bool, String> {
@@ -602,7 +604,7 @@ impl Index<'_, '_> {
                 if evidence_key(reg.ekind, &reg.key) {
                     return Ok(false);
                 }
-                self.entity_observed(reg.ekind, &reg.ent)
+                self.entity_seen_before(reg.ekind, reg.ent)
             }
             Body4::Log(l) => {
                 if !add {
@@ -655,8 +657,24 @@ impl Index<'_, '_> {
             .unwrap_or_default())
     }
 
+    /// [Index::entity_observed]，答「是」的记进 [Index::observed]：一批里同一个实体的修改（换笔记类型一条笔记二十几个
+    /// 字段、批量改字段）只查一次索引。记住的「是」在下一次拿走行或判出清除之前一直成立（字段注释）。
+    fn entity_seen_before(&mut self, ekind: i64, ent: Ref) -> Result<bool, String> {
+        let key = (ekind, ent);
+        if self.observed.contains(&key) {
+            return Ok(true);
+        }
+        let seen = self.entity_observed(key.0, &key.1)?;
+        if seen {
+            self.observed.insert(key);
+        }
+        Ok(seen)
+    }
+
     /// 这个实体是不是已经在同种类的证据里（身份记录，或一条没被清除的修改记录）。
     fn entity_observed(&self, ekind: i64, ent: &Ref) -> Result<bool, String> {
+        #[cfg(test)]
+        super::derive::cost::bump(&super::derive::cost::OBSERVED_QUERIES);
         self.t
             .conn()
             .prepare_cached(

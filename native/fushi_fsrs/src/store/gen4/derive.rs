@@ -417,6 +417,10 @@ pub struct Index<'t, 'c> {
     pub(super) alias_held: bool,
     /// 只添了证据、等收尾时试增量证明的那些（`alias.rs`）。
     pub(super) alias_delta: super::alias::AliasDelta,
+    /// 逐条维护的别名闸问过、答「已出现过」的实体 (种类, 实体)（`alias.rs` [Index::entity_seen_before]）：同一个实体的
+    /// 下一条修改不再查索引。只记「是」：索引只往里添行时它一直成立；让它变回「否」的只有拿走行（[Index::remove]）与
+    /// 把行判成已清除（`weigh.rs` `mark_purged` → [Index::alias_purge_flipped]），两处都清空它。
+    pub(super) observed: BTreeSet<(i64, Ref)>,
     /// 带盐的操作进出过，或信任状态变了：盐集合要重算。
     pub(super) salts_dirty: bool,
     /// 这一批里缓存层要重看的（`cache.rs`）。
@@ -471,6 +475,7 @@ impl<'t, 'c> Index<'t, 'c> {
             alias_dirty: false,
             alias_held: false,
             alias_delta: Default::default(),
+            observed: BTreeSet::new(),
             salts_dirty: false,
             dirt: Dirt::default(),
             alias_moves: BTreeSet::new(),
@@ -523,6 +528,10 @@ impl<'t, 'c> Index<'t, 'c> {
 
     fn touch(&mut self, e: &Entry, add: bool) -> Result<(), String> {
         self.writing()?;
+        if !add {
+            // 拿走行：「已出现过」可能不再成立（[Index::observed]）。
+            self.observed.clear();
+        }
         if let SlotBody::Alias(a) = &e.body {
             // 副本记录不应用，但它的旧戳算进闭包（协议 3 的副本骨架同理）。
             if let Some(s) = &a.stamp {
@@ -1697,6 +1706,8 @@ pub(crate) mod cost {
         pub(crate) static LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static NOTE_LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static WRITER_PARSES: Cell<u64> = const { Cell::new(0) };
+        /// 别名闸查索引问「实体出现过没有」的次数（`alias.rs` `entity_observed`）。
+        pub(crate) static OBSERVED_QUERIES: Cell<u64> = const { Cell::new(0) };
     }
 
     pub(crate) fn bump(c: &'static LocalKey<Cell<u64>>) {
