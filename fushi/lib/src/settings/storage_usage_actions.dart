@@ -1,7 +1,6 @@
 import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:path/path.dart' as p;
 
@@ -60,8 +59,7 @@ class StorageUsageActions {
     this.anime4kDelete = deleteAnime4kShaderFiles,
     this.pruneInterconnectFileBox = pruneDeadInterconnectFileBox,
     this.measureInterconnectSyncData,
-    this.interconnectHostStatus,
-    this.isInterconnectHostRunning,
+    this.interconnectHostRunning,
     this.subsystemOwners = const <StorageAreaOwner>[],
   });
 
@@ -75,9 +73,10 @@ class StorageUsageActions {
       StorageUsageActions(
         // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
         // ChangeNotifier，起停都 notify），不另存一份。
-        interconnectHostStatus: appModel.syncServerController,
-        isInterconnectHostRunning: () =>
-            appModel.syncServerController.isRunning,
+        interconnectHostRunning: ObservedCondition(
+          isActive: () => appModel.syncServerController.isRunning,
+          changes: appModel.syncServerController,
+        ),
         booksProvider: () => loadStorageBookRefs(appModel.database),
         dictionaryNamesProvider: () async => <String>[
           for (final Dictionary d in appModel.dictionaries) d.name,
@@ -188,13 +187,10 @@ class StorageUsageActions {
   final Future<List<String>> Function(String syncDataDir)
   pruneInterconnectFileBox;
 
-  /// 互联 host 起停时通知（真实现就是 `FushiSyncServerController`）。null = 不监听。
-  final Listenable? interconnectHostStatus;
-
-  /// 互联 host 此刻是否在运行（真实现读 `FushiSyncServerController.isRunning`）。
-  /// 运行中不清理「旧版残留」：在跑的旧版本客户端可能正往这些书文件夹里写（用户
-  /// 2026-11-21 拍板）。null = 视为没在运行。
-  final bool Function()? isInterconnectHostRunning;
+  /// 互联 host 此刻是否在运行，连同起停通知（真实现读 / 听
+  /// `FushiSyncServerController`）。运行中不清理「旧版残留」：在跑的旧版本客户端可能
+  /// 正往这些书文件夹里写（用户 2026-11-21 拍板）。null = 视为没在运行。
+  final ObservedCondition? interconnectHostRunning;
 
   /// 互联同步数据按用途归类的量法；null = 默认（后台 isolate 跑 fushi_engine
   /// `measureInterconnectSyncData`）。widget 测试注假实现。
@@ -284,14 +280,12 @@ class StorageUsageActions {
         measure == null
             ? InterconnectSyncDataOwner(
                 prune: pruneInterconnectFileBox,
-                hostStatus: interconnectHostStatus,
-                isHostRunning: isInterconnectHostRunning,
+                hostRunning: interconnectHostRunning,
               )
             : InterconnectSyncDataOwner(
                 prune: pruneInterconnectFileBox,
                 measure: measure,
-                hostStatus: interconnectHostStatus,
-                isHostRunning: isInterconnectHostRunning,
+                hostRunning: interconnectHostRunning,
               ),
         BackupArchivesOwner(deleteFiles: deleteFiles),
         SubtitleJobsStorageOwner(files: files),

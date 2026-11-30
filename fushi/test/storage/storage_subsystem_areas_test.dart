@@ -206,18 +206,18 @@ void main() {
       ],
     ))[StorageCategoryId.cache]!;
     final StorageEntryUsage tts = cacheUsage.entries.single;
-    expect(tts.owner.blockedReasonOf(tts), isNotNull);
+    expect(tts.owner.deleteBlock!.reasonOf(tts), isNotNull);
     final StorageEntryDeleteOutcome blocked = await deleteStorageEntry(tts);
     expect(blocked.failure, isNotNull);
     expect(blocked.changed, false);
     expect(cleared, 0);
 
     // 放开最后一句时所有者发变化事件，页面据此重建这一行（不必等重新扫描）。
-    final Future<void> changed = tts.owner.blockChanges!.first;
+    final Future<void> changed = tts.owner.deleteBlock!.changes!.first;
     pinned = false;
     pins.add(null);
     await changed;
-    expect(tts.owner.blockedReasonOf(tts), isNull);
+    expect(tts.owner.deleteBlock!.reasonOf(tts), isNull);
     expect((await deleteStorageEntry(tts)).failure, isNull);
     expect(cleared, 1);
   });
@@ -291,12 +291,12 @@ void main() {
         subsystemOwners: <StorageAreaOwner>[owner()],
       ))[StorageCategoryId.models]!;
       final StorageEntryUsage engine = entryOf(models, 'GPT-SoVITS');
-      // 服务起来时引擎发变化通知，所有者把它转成 blockChanges，页面据此重建这一行。
-      final Future<void> changed = engine.owner.blockChanges!.first;
+      // 服务起来时引擎发变化通知，所有者把它转成 deleteBlock.changes，页面据此重建这一行。
+      final Future<void> changed = engine.owner.deleteBlock!.changes!.first;
       busy = true;
       engineChanges.add(null);
       await changed;
-      expect(engine.owner.blockedReasonOf(engine), isNotNull);
+      expect(engine.owner.deleteBlock!.reasonOf(engine), isNotNull);
       final StorageEntryDeleteOutcome outcome = await deleteStorageEntry(
         engine,
       );

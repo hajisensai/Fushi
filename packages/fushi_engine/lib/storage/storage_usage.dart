@@ -78,22 +78,32 @@ abstract mixin class StorageEntryOwner {
   /// 删除前的确认内容。只会对可删的明细调用。
   StorageDeletePrompt promptOf(StorageEntryUsage entry);
 
-  /// 这条明细此刻不能删的原因（例如互联 host 正在运行）；null = 可以。执行端
-  /// （[deleteStorageEntry]）会再判一次，不只靠页面把按钮禁掉。
-  String? blockedReasonOf(StorageEntryUsage entry) => null;
-
-  /// [blockedReasonOf] 的答案可能变化时发事件（互联 host 起停、缓存被钉住 / 放开）：
-  /// 页面据此重建这个所有者的明细行。null = 没有会变的条件。所有者模型里「此刻能不能
-  /// 删」的知识连同它的变化通知都在所有者上，出口不点名任何一个所有者。
-  Stream<void>? get blockChanges => null;
+  /// 这个所有者的明细「此刻能不能删」的判据连同它的变化通知；null = 永远不拦。
+  /// 两者收在一个 [StorageEntryBlock] 里，构造时都必填：给了原因就必须交代它会不会
+  /// 变、怎么通知，编译器保证成对。出口不点名任何一个所有者。
+  StorageEntryBlock? get deleteBlock => null;
 
   /// 删除原语就是「把这些路径删掉」，没有库行 / 引用要一起处理。只有这样的所有者的
   /// 明细才允许标成 [StorageEntryDeletability.cacheBulk]（[StorageEntryUsage] 构造期
   /// 校验）：一键清缓存因此在结构上绕不过书 / 词典 / 视频各自的删除链。
   bool get deletesPlainFiles => false;
 
-  /// 删除。只会对可删、且 [blockedReasonOf] 为 null 的明细调用。
+  /// 删除。只会对可删、且 [deleteBlock] 不拦的明细调用。
   Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry);
+}
+
+/// 所有者「此刻不让删」的判据与它的变化通知（[StorageEntryOwner.deleteBlock]）。
+final class StorageEntryBlock {
+  /// [reasonOf] 与 [changes] 都必填；原因不随时间变（常量）的显式传 `changes: null`。
+  const StorageEntryBlock({required this.reasonOf, required this.changes});
+
+  /// 这条明细此刻不能删的原因（例如互联 host 正在运行）；null = 可以。执行端
+  /// （[deleteStorageEntry]）会再判一次，不只靠页面把按钮禁掉。
+  final String? Function(StorageEntryUsage entry) reasonOf;
+
+  /// [reasonOf] 的答案可能变化时发事件（互联 host 起停、缓存被钉住 / 放开）：页面据此
+  /// 重建这个所有者的明细行。null = 原因是常量。
+  final Stream<void>? changes;
 }
 
 /// 一个类目内的单条可展开条目（一本书 / 一部词典 / 区域根下的一个子项）。
@@ -279,13 +289,13 @@ class StorageOwners {
 bool isStorageEntryDeletable(StorageEntryUsage entry) => entry.deletable;
 
 /// 删一条明细（页面与控制通道共用，确认由调用方负责）：交给它的所有者。
-/// 只读明细抛 [StateError]；所有者此刻不让删（[StorageEntryOwner.blockedReasonOf]）
+/// 只读明细抛 [StateError]；所有者此刻不让删（[StorageEntryOwner.deleteBlock]）
 /// 时不执行，原因作为失败返回。
 Future<StorageEntryDeleteOutcome> deleteStorageEntry(
   StorageEntryUsage entry,
 ) async {
   if (!entry.deletable) throw StateError('read-only entry');
-  final String? blocked = entry.owner.blockedReasonOf(entry);
+  final String? blocked = entry.owner.deleteBlock?.reasonOf(entry);
   if (blocked != null) {
     return StorageEntryDeleteOutcome(failure: blocked, changed: false);
   }

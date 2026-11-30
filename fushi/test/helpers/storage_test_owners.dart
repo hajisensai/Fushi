@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show Listenable;
 import 'package:fushi_core/fushi_core.dart' show DatabaseSnapshotDeletionResult;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage;
@@ -28,8 +27,7 @@ StorageUsageActions fakeStorageActions({
   Future<List<String>> Function(String syncDataDir)? pruneInterconnectFileBox,
   Future<InterconnectSyncDataUsage> Function(String syncDataDir)?
   measureInterconnectSyncData,
-  Listenable? interconnectHostStatus,
-  bool Function()? isInterconnectHostRunning,
+  ObservedCondition? interconnectHostRunning,
   List<StorageAreaOwner> subsystemOwners = const <StorageAreaOwner>[],
 }) {
   final Future<List<StorageVideoRef>> Function()? videoRows =
@@ -55,8 +53,7 @@ StorageUsageActions fakeStorageActions({
     pruneInterconnectFileBox:
         pruneInterconnectFileBox ?? (String _) async => const <String>[],
     measureInterconnectSyncData: measureInterconnectSyncData,
-    interconnectHostStatus: interconnectHostStatus,
-    isInterconnectHostRunning: isInterconnectHostRunning,
+    interconnectHostRunning: interconnectHostRunning,
     subsystemOwners: subsystemOwners,
   );
 }

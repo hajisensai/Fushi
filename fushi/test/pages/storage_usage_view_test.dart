@@ -109,10 +109,12 @@ void main() {
         anime4kDelete: anime4kDelete,
         pruneInterconnectFileBox: pruneInterconnect,
         measureInterconnectSyncData: measureSyncData,
-        interconnectHostStatus: hostRunning,
-        isInterconnectHostRunning: hostRunning == null
+        interconnectHostRunning: hostRunning == null
             ? null
-            : () => hostRunning.value,
+            : ObservedCondition(
+                isActive: () => hostRunning.value,
+                changes: hostRunning,
+              ),
       ),
     );
   }

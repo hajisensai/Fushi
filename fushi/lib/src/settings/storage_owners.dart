@@ -57,7 +57,19 @@ Future<String?> deleteStorageDerivedFiles(List<String> paths) async {
   return null;
 }
 
-/// [listenable] 的通知转成事件流（所有者的 `blockChanges` 用：引擎层的所有者接口不
+/// 一个会变的条件：此刻成不成立，连同它的变化通知。两者成对必填，缺一个编不过
+/// （所有者据它给 [StorageEntryBlock]：有判据就有通知）。
+class ObservedCondition {
+  const ObservedCondition({required this.isActive, required this.changes});
+
+  /// 条件此刻是否成立。
+  final bool Function() isActive;
+
+  /// [isActive] 的答案可能变化时通知。
+  final Listenable changes;
+}
+
+/// [listenable] 的通知转成事件流（所有者的 [StorageEntryBlock.changes] 用：引擎层的所有者接口不
 /// 依赖 Flutter）。有人听才挂监听，没人听就摘掉。
 Stream<void> listenableChanges(Listenable listenable) =>
     notifierChanges(listenable.addListener, listenable.removeListener);
@@ -750,8 +762,7 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
   const InterconnectSyncDataOwner({
     required this.prune,
     this.measure = _measureInIsolate,
-    this.hostStatus,
-    this.isHostRunning,
+    this.hostRunning,
   });
 
   static const String kLegacyWireKind = 'interconnectLegacyFileBox';
@@ -770,11 +781,9 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
   /// 执行环境。widget 测试的 FakeAsync 区里真 isolate / 异步 IO 都不完成，注假实现）。
   final Future<InterconnectSyncDataUsage> Function(String syncDataDir) measure;
 
-  /// 互联 host 起停时通知（真实现就是 `FushiSyncServerController`）。
-  final Listenable? hostStatus;
-
-  /// 互联 host 此刻是否在运行。null = 视为没在运行。
-  final bool Function()? isHostRunning;
+  /// 互联 host 此刻是否在运行，连同起停通知（真实现读 / 听
+  /// `FushiSyncServerController`）。null = 没有 host，视为没在运行。
+  final ObservedCondition? hostRunning;
 
   static Future<InterconnectSyncDataUsage> _measureInIsolate(
     String syncDataDir,
@@ -853,15 +862,15 @@ class InterconnectSyncDataOwner extends StorageAreaOwner
   );
 
   @override
-  String? blockedReasonOf(StorageEntryUsage entry) =>
-      entry.deletable && (isHostRunning?.call() ?? false)
-      ? t.storage_entry_interconnect_legacy_host_running
-      : null;
-
-  @override
-  Stream<void>? get blockChanges {
-    final Listenable? status = hostStatus;
-    return status == null ? null : listenableChanges(status);
+  StorageEntryBlock? get deleteBlock {
+    final ObservedCondition? host = hostRunning;
+    if (host == null) return null;
+    return StorageEntryBlock(
+      reasonOf: (StorageEntryUsage entry) => entry.deletable && host.isActive()
+          ? t.storage_entry_interconnect_legacy_host_running
+          : null,
+      changes: listenableChanges(host.changes),
+    );
   }
 
   @override
@@ -1009,11 +1018,11 @@ class TtsCacheStorageOwner extends StorageAreaOwner with StorageEntryOwner {
       StorageDeletePrompt(body: t.storage_entry_delete_tts_cache_confirm_body);
 
   @override
-  String? blockedReasonOf(StorageEntryUsage entry) =>
-      inUse() ? t.storage_entry_tts_cache_in_use : null;
-
-  @override
-  Stream<void> get blockChanges => inUseChanges();
+  StorageEntryBlock get deleteBlock => StorageEntryBlock(
+    reasonOf: (StorageEntryUsage _) =>
+        inUse() ? t.storage_entry_tts_cache_in_use : null,
+    changes: inUseChanges(),
+  );
 
   /// 删除走缓存自己的清空原语，不是裸删路径。
   @override
@@ -1209,15 +1218,14 @@ class LocalTtsEnginesStorageOwner extends StorageAreaOwner
       StorageDeletePrompt(body: t.storage_entry_delete_tts_engine_confirm_body);
 
   @override
-  String? blockedReasonOf(StorageEntryUsage entry) =>
-      (_engineOf(entry)?.isBusy() ?? false)
-      ? t.storage_entry_tts_engine_busy
-      : null;
-
-  @override
-  Stream<void> get blockChanges => mergedChanges(<Stream<void>>[
-    for (final LocalTtsEngineRef engine in engines()) engine.busyChanges(),
-  ]);
+  StorageEntryBlock get deleteBlock => StorageEntryBlock(
+    reasonOf: (StorageEntryUsage entry) => (_engineOf(entry)?.isBusy() ?? false)
+        ? t.storage_entry_tts_engine_busy
+        : null,
+    changes: mergedChanges(<Stream<void>>[
+      for (final LocalTtsEngineRef engine in engines()) engine.busyChanges(),
+    ]),
+  );
 
   @override
   bool get deletesPlainFiles => false;

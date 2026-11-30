@@ -754,26 +754,25 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   }
 
   Widget _buildEntryRow(StorageEntryUsage entry) {
-    final Stream<void>? blockChanges = entry.deletable
-        ? entry.owner.blockChanges
+    final StorageEntryBlock? block = entry.deletable
+        ? entry.owner.deleteBlock
         : null;
-    if (blockChanges != null) {
+    final Stream<void>? changes = block?.changes;
+    if (changes != null) {
       // 所有者「此刻能不能删」变化时只重建这一行（按钮可用性与说明跟着变）。
       return StreamBuilder<void>(
-        stream: blockChanges,
+        stream: changes,
         builder: (BuildContext _, AsyncSnapshot<void> _) =>
-            _buildEntryRowNow(entry),
+            _buildEntryRowNow(entry, block),
       );
     }
-    return _buildEntryRowNow(entry);
+    return _buildEntryRowNow(entry, block);
   }
 
-  Widget _buildEntryRowNow(StorageEntryUsage entry) {
+  Widget _buildEntryRowNow(StorageEntryUsage entry, StorageEntryBlock? block) {
     final bool deletable = entry.deletable;
     // 所有者此刻不让删（例如互联 host 运行中），副标题写明原因。
-    final String? blocked = deletable
-        ? entry.owner.blockedReasonOf(entry)
-        : null;
+    final String? blocked = block?.reasonOf(entry);
     final String? actionLabel = deletable
         ? entry.owner.promptOf(entry).actionLabel
         : null;
