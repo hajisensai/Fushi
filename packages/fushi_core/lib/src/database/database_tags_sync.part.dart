@@ -1127,13 +1127,19 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   });
 
   /// 按 LWW 落地别的设备的覆写。[overridesJson] 是覆写表的 JSON 对象文本（同步 sidecar /
-  /// 互联书目带来的不透明载荷，在各自的形状边界里已规范化）；不是对象 / 坏文本当空表。
+  /// 互联书目带来的不透明载荷，在各自的形状边界里已规范化）。
+  ///
+  /// 契约：调用方只交规范化的 JSON 对象文本。坏文本 / 不是对象属于调用方的程序错误，
+  /// 在读写任何行之前抛 [FormatException]——不当空表回退：空表在这里会落成带新
+  /// `updatedAt` 的删除墓碑，按 LWW 删掉本机覆写并随下一轮同步扩散。
   Future<bool> mergeMangaReaderOverride(
     String bookUid, {
     required String overridesJson,
     required int updatedAt,
     required bool deleted,
   }) => transaction(() async {
+    final Map<String, Object?> sparse = _decodeOverrideObject(overridesJson)
+      ..removeWhere((String key, Object? value) => value == null);
     if (bookUid.isEmpty ||
         updatedAt < 0 ||
         await (select(
@@ -1146,8 +1152,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       bookUid,
     );
     if (current != null && current.updatedAt >= updatedAt) return false;
-    final Map<String, Object?> sparse = _decodeOverrideObject(overridesJson)
-      ..removeWhere((String key, Object? value) => value == null);
     await into(mangaReaderOverrides).insertOnConflictUpdate(
       MangaReaderOverrideRow(
         bookUid: bookUid,
@@ -1159,19 +1163,17 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     return true;
   });
 
-  /// 覆写表 JSON 对象文本 → 键值表；不是对象或坏文本当空表（坏值不再传播）。
+  /// 覆写表 JSON 对象文本 → 键值表。坏文本由 [jsonDecode] 抛 [FormatException]；
+  /// 解出来不是 JSON 对象同样抛 [FormatException]（见 [mergeMangaReaderOverride] 的契约）。
   static Map<String, Object?> _decodeOverrideObject(String text) {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(text);
-    } on FormatException {
-      return <String, Object?>{};
+    final Object? decoded = jsonDecode(text);
+    if (decoded is! Map<String, Object?>) {
+      throw FormatException(
+        'manga reader overrides are not a JSON object',
+        text,
+      );
     }
-    return <String, Object?>{
-      if (decoded is Map)
-        for (final MapEntry<Object?, Object?> e in decoded.entries)
-          e.key.toString(): e.value,
-    };
+    return Map<String, Object?>.of(decoded);
   }
 
   // ── per-book 自定义 CSS 跨端同步（LWW by updatedAt）──────────────────────────
