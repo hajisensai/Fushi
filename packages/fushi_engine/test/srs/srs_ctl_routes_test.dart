@@ -7,6 +7,7 @@
 //   （哪怕宿主的「没点名」解析之后变了）；单库宿主（app）的载荷不带这个键。
 // app 侧的同一批行为（单库装配）仍由 fushi/test/ops/ctl_srs_routes_test.dart、op_undo_srs_test.dart、
 // op_srs_note_batch_test.dart 覆盖。
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -75,8 +76,25 @@ class _Env {
   /// 没点名时解析到哪份（null = 拒绝，要求点名）。
   String? fallback;
 
-  /// 写后通知收到的 profile。
-  final List<String?> changed = <String?>[];
+  /// 两份库各自发过「要推送」的变更事件没有（库自己的变更流：宿主订阅它，路由不另发写后通知）。
+  final Set<String> _wrote = <String>{};
+
+  /// 上次问过之后写过库的 profile（先让广播流把已经发的事件送完）；问完清零。
+  Future<Set<String>> wrote() async {
+    await Future<void>.delayed(Duration.zero);
+    final Set<String> out = Set<String>.of(_wrote);
+    _wrote.clear();
+    return out;
+  }
+
+  void _watch() {
+    for (final SrsDbStore s in <SrsDbStore>[ja, zh]) {
+      final StreamSubscription<SrsStoreChange> sub = s.changes
+          .where((SrsStoreChange c) => c.needsPush)
+          .listen((_) => _wrote.add(s.profileUid));
+      addTearDown(sub.cancel);
+    }
+  }
 
   SrsDbStore of(String uid) => uid == kJa ? ja : zh;
 
@@ -91,16 +109,19 @@ class _Env {
       }
       return SrsCtlTarget(of(uid), profile: uid);
     },
-    changed: (SrsCtlTarget target) => changed.add(target.profile),
   );
 
   late final List<CtlRoute> routes = srsCtlRoutes(host);
 
   static Future<_Env> open() async {
     final SrsStorage st = await openTestSrsStorage();
-    Future<SrsDbStore> store(String uid) =>
-        SrsDbStore.open(core: st.core, profileUid: uid, deviceId: 'dev');
-    return _Env(await store(kJa), await store(kZh));
+    Future<SrsDbStore> store(String uid) => SrsDbStore.open(
+      core: st.core,
+      profileUid: uid,
+      deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
+    );
+    return _Env(await store(kJa), await store(kZh)).._watch();
   }
 }
 
@@ -132,6 +153,7 @@ void main() {
       fish = await _addNote(env.ja, '魚', sentence: '魚を食べる');
       await _addNote(env.ja, '犬');
       await _addNote(env.zh, '吃饭');
+      await env.wrote(); // 上面铺数据的写入不算
     });
 
     test('decks / notes / note / stats 读的是点名的那一份，两份互不串', () async {
@@ -236,7 +258,7 @@ void main() {
         }),
         _failure(404),
       );
-      expect(env.changed, isEmpty, reason: '只读路由不发写后通知');
+      expect(await env.wrote(), isEmpty, reason: '只读路由不写库');
     });
 
     test('宿主的拒绝原样抛出：没点名 / 没提供的 profile', () async {
@@ -269,6 +291,7 @@ void main() {
       final String other = await _addNote(env.ja, '雪');
       final String rainA = await _addNote(env.ja, '雨');
       final String rainB = await _addNote(env.ja, '雨');
+      await env.wrote(); // 上面铺数据的写入不算
       const Map<String, Object?> ja = <String, Object?>{'profile': kJa};
 
       Future<List<Map<String, Object?>>> duplicates() async => _rows(
@@ -318,7 +341,7 @@ void main() {
         ),
         _failure(404),
       );
-      expect(env.changed, isEmpty, reason: '被拒的写不发通知');
+      expect(await env.wrote(), isEmpty, reason: '被拒的写不落库');
 
       final Map<String, Object?> merged = _map(
         await _call(
@@ -334,7 +357,7 @@ void main() {
       );
       expect(merged['absorbed'], <String>[other]);
       expect(merged['linkedCards'], 1);
-      expect(env.changed, <String?>[kJa]);
+      expect(await env.wrote(), <String>{kJa});
       expect((await env.ja.note(other))?.deletedAt, isNotNull);
       expect(await duplicates(), hasLength(1));
 
@@ -361,7 +384,7 @@ void main() {
       );
       expect(await duplicates(), isEmpty);
       expect((await env.ja.note(rainB))!.deletedAt, isNull);
-      expect(env.changed, <String?>[kJa, kJa]);
+      expect(await env.wrote(), <String>{kJa});
     });
 
     test('被扣住的删除 / 被覆盖的标志：不存在的冲突 404', () async {
@@ -414,6 +437,7 @@ void main() {
     test('批量改笔记：预演不写；没给目标 400；真改只动点名那份里的笔记', () async {
       final String ja = await _addNote(env.ja, '魚', sentence: 'old');
       final String zh = await _addNote(env.zh, '鱼', sentence: 'old');
+      await env.wrote(); // 上面铺数据的写入不算
       const String path = '$kSrsCtlRoot/notes/batch/set-field';
 
       await expectLater(
@@ -439,7 +463,7 @@ void main() {
       expect(preview['notes'], 1);
       expect(_rows(preview['sample']).single['after'], 'new');
       expect(await _field(env.ja, ja, 'Sentence'), 'old');
-      expect(env.changed, isEmpty);
+      expect(await env.wrote(), isEmpty);
 
       final Map<String, Object?> done = _map(
         await _call(env.routes, 'POST', path, <String, Object?>{
@@ -453,7 +477,7 @@ void main() {
       expect(done['notes'], 1);
       expect(await _field(env.ja, ja, 'Sentence'), 'new');
       expect(await _field(env.zh, zh, 'Sentence'), 'old');
-      expect(env.changed, <String?>[kJa]);
+      expect(await env.wrote(), <String>{kJa});
 
       final Map<String, Object?> replaced = _map(
         await _call(
@@ -508,6 +532,7 @@ void main() {
       final String dupA = await _addNote(env.ja, '雪');
       final String dupB = await _addNote(env.ja, '雪');
       final String zh = await _addNote(env.zh, '鱼', sentence: 'old');
+      await env.wrote(); // 上面铺数据的写入不算
       // 本机操作日志条数（内核 `status` 的 `ops`）：一条都不该多。
       Future<Object?> edits() async => (await env.ja.sync2Status())['ops'];
       final Object? editsBefore = await edits();
@@ -567,7 +592,7 @@ void main() {
         _failure(404),
       );
 
-      expect(env.changed, isEmpty);
+      expect(await env.wrote(), isEmpty);
       expect(await _field(env.ja, ja, 'Sentence'), 'old');
       expect((await env.ja.note(dupB))!.deletedAt, isNull);
       expect(await env.ja.duplicateNoteGroups(), hasLength(1));
@@ -728,7 +753,7 @@ void main() {
 
       // 之后「没点名」变成解析到中文那份：撤销仍然回日语那份。
       env.fallback = kZh;
-      env.changed.clear();
+      await env.wrote();
       final OpUndoOutcome outcome = await invoker
           .catalog['server.srs.notes.set-field']!
           .undo!
@@ -736,7 +761,7 @@ void main() {
       expect(outcome.status, OpUndoStatus.done);
       expect(await _field(env.ja, ja, 'Sentence'), 'old');
       expect(await _field(env.zh, zh, 'Sentence'), 'old');
-      expect(env.changed, <String?>[kJa]);
+      expect(await env.wrote(), <String>{kJa});
 
       // 预演不写入：载荷为空，撤销是空操作。
       final OpInvocation preview = await invoker.invoke(
@@ -864,11 +889,10 @@ void main() {
     });
 
     test('单库宿主（app 的装配）：载荷不带 profile，撤销照常', () async {
-      int changed = 0;
       final SrsCtlHost single = SrsCtlHost(
         open: (String? profile) async => SrsCtlTarget(env.ja),
-        changed: (SrsCtlTarget target) => changed++,
       );
+      await env.wrote();
       final OpInvoker invoker = OpInvoker(
         OpCatalog.build(srsCtlRoutes(single), srsCtlOpDescriptions(single)),
       );
@@ -886,7 +910,7 @@ void main() {
       final Map<String, Object?> payload = roundTrip(done.undo!);
       expect(payload.containsKey('profile'), isFalse);
       expect(payload.keys.toSet(), <String>{'notes', 'undo'});
-      expect(changed, 1);
+      expect(await env.wrote(), <String>{kJa});
       expect(
         (await invoker.catalog['srs.notes.set-field']!.undo!.revert(
           payload,
@@ -894,7 +918,7 @@ void main() {
         OpUndoStatus.done,
       );
       expect(await _field(env.ja, note, 'Sentence'), 'old');
-      expect(changed, 2);
+      expect(await env.wrote(), <String>{kJa});
     });
   });
 
@@ -903,7 +927,6 @@ void main() {
     SrsCtlHost hostWith(_FakeRetained fake, {String? dir = 'D:/lib'}) =>
         SrsCtlHost(
           open: (String? _) async => throw const CtlFailure.rejected('no'),
-          changed: (SrsCtlTarget _) {},
           libraryDir: () => dir,
           retainedCopy: fake,
         );

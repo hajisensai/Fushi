@@ -8,8 +8,9 @@ import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 系统分享面板**呈现**的上限。
 ///
@@ -101,8 +102,8 @@ class FushiShare {
 
   /// `getTemporaryDirectory()` 在 Android 上是 cacheDir，被 `provider_paths.xml`
   /// 的 `cache-path` 覆盖，`FushiFileProvider` 能直接给出 `content://` URI。
-  static Future<Directory> _defaultAndroidShareStagingRoot() async =>
-      Directory(p.join((await getTemporaryDirectory()).path, 'fushi_share'));
+  static Future<Directory> _defaultAndroidShareStagingRoot() =>
+      AppPaths.areaDirectory(AppStorageArea.shareTemp);
 
   /// 把 [files] 落成一份分享快照，返回快照路径（与 [files] 同序）。
   ///
@@ -293,7 +294,7 @@ class FushiShare {
         String path = file.path;
         if (path.isEmpty) {
           // 内存型 XFile：落盘到临时文件，供非结果分享通道读取。
-          tmpDir ??= await getTemporaryDirectory();
+          tmpDir ??= await AppPaths.sessionTempDirectory();
           final String name = file.name.isNotEmpty
               ? file.name
               : 'fushi_share_${DateTime.now().microsecondsSinceEpoch}';

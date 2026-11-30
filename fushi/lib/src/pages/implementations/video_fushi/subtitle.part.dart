@@ -2246,7 +2246,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
     final String label = _remoteEmbeddedSubtitleLabel(track);
     final String source = _remoteEmbeddedSubtitleSource(track);
-    final Directory temp = await getTemporaryDirectory();
+    final Directory temp = await AppPaths.sessionTempDirectory();
     final File subtitle = File(
       p.join(
         temp.path,
@@ -2404,7 +2404,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
               track: track,
               containerOrdinal: ordinal,
               episodeIndex: subEp,
-              tempDirectory: getTemporaryDirectory,
+              tempDirectory: AppPaths.sessionTempDirectory,
             ),
     );
     if (!shown || !mounted || seq != _episodeLoadSeq) return shown;
@@ -2508,7 +2508,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (client == null || info == null) return;
     final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
-    final Directory temp = await getTemporaryDirectory();
+    final Directory temp = await AppPaths.sessionTempDirectory();
     final File subtitle = File(
       p.join(
         temp.path,
@@ -2684,7 +2684,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (streamIndex == null || client == null || info == null) return;
       final (_, int ep) = _remotePositionKeyForIndex(_currentEpisode);
       try {
-        final Directory temp = await getTemporaryDirectory();
+        final Directory temp = await AppPaths.sessionTempDirectory();
         final File subtitle = File(
           p.join(
             temp.path,
@@ -2920,7 +2920,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         track: track,
         containerOrdinal: ordinal,
         episodeIndex: episode,
-        tempDirectory: getTemporaryDirectory,
+        tempDirectory: AppPaths.sessionTempDirectory,
       );
     }
     return controller.graphicSubtitleTimingInputForTrack(
@@ -3094,7 +3094,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           cancel.future.then((_) => false),
         ]).whenComplete(() => extractDone = true);
       } else {
-        final Directory dir = work = await Directory.systemTemp.createTemp(
+        final Directory dir = work = await createScratchTemp(
           'fushi_graphic_sub_track_',
         );
         payloadPath = p.join(dir.path, 'track.bin');
@@ -4657,14 +4657,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
         final Future<String?> fetch = _remoteTimingAudioFetches.putIfAbsent(
           key,
           () async {
-            final Directory dir = await getTemporaryDirectory();
+            final Directory timingAudio = await AppPaths.areaDirectory(
+              AppStorageArea.timingAudioTemp,
+            );
             return extractAudioSegmentViaFfmpeg(
               inputPath: audio.path,
               startMs: 0,
               endMs: durationMs,
               outputPath: p.join(
-                dir.path,
-                'fushi_timing_audio',
+                timingAudio.path,
                 'speech_${DateTime.now().microsecondsSinceEpoch}.aac',
               ),
               audioStreamIndex: audio.audioStreamIndex,
@@ -5923,8 +5924,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       headers: headers,
     );
     await relayed.ready;
-    final Directory dir = Directory(
-      p.join((await getTemporaryDirectory()).path, 'fushi_timing_audio'),
+    final Directory dir = await AppPaths.areaDirectory(
+      AppStorageArea.timingAudioTemp,
     );
     await dir.create(recursive: true);
     return extractAudioSegmentViaFfmpeg(
@@ -5955,8 +5956,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     File? dest;
     try {
-      final Directory dir = Directory(
-        p.join((await getTemporaryDirectory()).path, 'fushi_timing_audio'),
+      final Directory dir = await AppPaths.areaDirectory(
+        AppStorageArea.timingAudioTemp,
       );
       await dir.create(recursive: true);
       dest = File(
@@ -5965,12 +5966,12 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 单声道 64k（clipaudio 默认）：与制卡压缩档同规格，波形 / 互相关 / 16 kHz 转录
       // 都绰绰有余，24 分钟一集约 11 MB。
       await download(dest);
-      if (dest.existsSync() && dest.lengthSync() > 0) return dest.path;
+      if (await dest.exists() && await dest.length() > 0) return dest.path;
     } catch (e, st) {
       ErrorLogService.instance.log('video.remoteTimingAudio', e, st);
     }
     try {
-      if (dest != null && dest.existsSync()) dest.deleteSync();
+      if (dest != null && await dest.exists()) await dest.delete();
     } catch (_) {}
     return null;
   }
@@ -5979,10 +5980,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   void _discardRemoteTimingAudio() {
     for (final Future<String?> fetch in _remoteTimingAudioFetches.values) {
       unawaited(
-        fetch.then((String? path) {
+        fetch.then((String? path) async {
           if (path == null) return;
           try {
-            File(path).deleteSync();
+            await File(path).delete();
           } catch (_) {}
         }),
       );
@@ -6330,7 +6331,7 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
         debugPrint('[VideoFushiPage] remote graphic subtitle track: $error');
         return null;
       }
-      if (!payload.existsSync()) return null;
+      if (!await payload.exists()) return null;
       // 轨头：VobSub / DVB 的 extradata 不在载荷里；PGS 没有也能解（host 404 即无）。
       final File header = File('$stem.header.download.json');
       bool hasHeader = true;
@@ -6345,10 +6346,8 @@ GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput({
         debugPrint('[VideoFushiPage] remote graphic subtitle header: $error');
         hasHeader = false;
       }
-      return (
-        payload: payload,
-        header: hasHeader && header.existsSync() ? header : null,
-      );
+      final bool headerWritten = hasHeader && await header.exists();
+      return (payload: payload, header: headerWritten ? header : null);
     },
   );
 }

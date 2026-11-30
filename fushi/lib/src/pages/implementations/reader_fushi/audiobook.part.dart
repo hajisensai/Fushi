@@ -1816,7 +1816,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// （M2，复用 [extractAudioSegmentViaFfmpeg]）→ 文本离屏渲 PNG（M3，复用
   /// [renderAudiobookClipTextToPng]）→ 图+音频合成 H.264 .mp4（M4，复用
   /// [synthAudiobookClipVideoViaFfmpeg]）→ 分享/存盘（M5，桌面 FilePicker / 移动
-  /// Share）。任一步失败各自 toast，绝不崩。临时文件落 systemTemp，桌面导出后清理。
+  /// Share）。任一步失败各自 toast，绝不崩。临时文件落专属临时根，桌面导出后清理。
   Future<void> _runAudiobookClipPipeline({
     required String text,
     required File inputFile,
@@ -1859,7 +1859,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       final double lineHeight = _settings?.lineHeight ?? 1.65;
       final OverlayState? overlay = Overlay.maybeOf(context);
 
-      final Directory tmpDir = await getTemporaryDirectory();
+      final Directory tmpDir = await AppPaths.sessionTempDirectory();
       final String stamp = DateTime.now().millisecondsSinceEpoch.toString();
       final String base = p.join(tmpDir.path, 'audiobook_clip_$stamp');
 

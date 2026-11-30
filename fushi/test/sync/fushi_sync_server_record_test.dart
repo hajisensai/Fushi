@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import '../support/app_host_test_assembly.dart';
 
 class _StubLookup implements FushiRemoteLookupService {
   @override
@@ -58,7 +58,7 @@ Future<HttpClientResponse> _post(int port, Object body, String token) async {
 void main() {
   test('record:true writes history, default does not', () async {
     final history = _RecordingHistory();
-    final server = FushiSyncServer(
+    final server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('h').path,
       port: 0,
       token: 't',

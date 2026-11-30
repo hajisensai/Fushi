@@ -23,9 +23,11 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show audiobookRowHasRegistration;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
-Directory _castDir(AudioProductionHost appModel) =>
-    Directory(p.join(appModel.databaseDirectory.path, 'tts_cast'));
+Directory _castDir(AudioProductionHost appModel) => Directory(
+  AppStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
+);
 
 /// 每卷演出稿：`<db>/tts_cast/<sha1>.manga-script.json`。
 MangaAudioScriptStore mangaAudioScriptStoreFor(AudioProductionHost appModel) =>
@@ -37,16 +39,18 @@ MangaAnnotationLedgerStore mangaAnnotationLedgerStoreFor(
 ) => MangaAnnotationLedgerStore(_castDir(appModel));
 
 /// 成品根目录。
-Directory mangaAudioRoot(AudioProductionHost appModel) =>
-    Directory(p.join(appModel.databaseDirectory.path, 'manga_audio'));
+Directory mangaAudioRoot(AudioProductionHost appModel) => Directory(
+  AppStorageArea.mangaAudio.pathUnder(appModel.databaseDirectory.path),
+);
 
 /// 一卷的成品清单文件。
 File mangaRenderManifestFile(AudioProductionHost appModel, String bookKey) =>
     MangaRenderManifest.fileFor(mangaAudioRoot(appModel), bookKey);
 
 /// 广播剧 / 动画音轨成品根目录。
-Directory mangaDramaRoot(AudioProductionHost appModel) =>
-    Directory(p.join(appModel.databaseDirectory.path, 'manga_drama'));
+Directory mangaDramaRoot(AudioProductionHost appModel) => Directory(
+  AppStorageArea.mangaDrama.pathUnder(appModel.databaseDirectory.path),
+);
 
 /// 一卷的广播剧成品清单文件。
 File mangaDramaManifestFile(AudioProductionHost appModel, String bookKey) =>

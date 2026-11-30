@@ -29,7 +29,7 @@ const int kSrsCanonicalIdsBatchMax = 4096;
 typedef SrsCanonicalIdsLookup = Future<List<String>> Function(List<String> ids);
 
 /// [store] 那个 profile 的 `canonical_ids`（[SrsDbStore.canonicalIds]，只读命令；一次一个读快照）。
-SrsCanonicalIdsLookup srsStoreCanonicalIds(SrsDbStore store) =>
+SrsCanonicalIdsLookup srsStoreCanonicalIds(SrsCollection store) =>
     store.canonicalIds;
 
 /// [ids] 里每个非空 ID → 它的规范 ID（去重后按 [kSrsCanonicalIdsBatchMax] 分批问 [lookup]）。空串不问（偏好里的

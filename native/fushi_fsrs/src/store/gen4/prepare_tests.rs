@@ -3,7 +3,6 @@
 //! 对拍通过、日志条数不少；补完在副本上做，原件在提交点之前逐字节不变——补完途中叫停 / panic / 进程被杀之后原件仍是
 //! 写它的那个协议 3 版本能打开的库，重跑提交；提交点之后、封存之前被杀，Primary 打开补封原件。
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -11,6 +10,7 @@ use rusqlite::{Connection, OpenFlags, params};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::gen4_ids::rules;
 use crate::store::gen4::dryrun::Stop;
 use crate::store::gen4::dryrun::tests::{N1, N2, T0, cfg};
 use crate::store::gen4::files::{GEN4_FILE, GEN4_TEMP, LEGACY_FILE, OpenMode, open_gen4};
@@ -32,12 +32,9 @@ fn fixed_device(profile: &str, _now: i64) -> Id {
     Id([if profile == P { 0x4e } else { 0x4f }; 16])
 }
 
-fn cfg_of(profile: &str) -> String {
-    json!({"defaultDeck": default_deck_id(profile)}).to_string()
-}
-
-fn caches() -> BTreeMap<String, String> {
-    BTreeMap::from([(P.to_owned(), cfg()), (ORPHAN.to_owned(), cfg_of(ORPHAN))])
+/// 全库一份的缓存配置（规范 ID，与 app 交的同形）：[P] 与孤儿 uid 共用，各自按自己的盐归一。
+fn caches() -> String {
+    json!({"defaultDeck": rules::builtin_default_deck(rules::CANONICAL).text()}).to_string()
 }
 
 fn note(id: &str, nt: &str) -> Value {
@@ -186,11 +183,11 @@ fn copy_left(dir: &Path) -> bool {
     dir.join(crate::store::gen4::files::PREPARE_COPY).exists()
 }
 
-fn migrate_with(dir: &Path, caches: &BTreeMap<String, String>, stop: &Stop) -> migrate::Outcome {
+fn migrate_with(dir: &Path, cache_config: &str, stop: &Stop) -> migrate::Outcome {
     run(
         dir,
         migrate::Options {
-            caches,
+            cache_config,
             batch: 2,
             now_ms: NOW,
             stop,
@@ -201,10 +198,10 @@ fn migrate_with(dir: &Path, caches: &BTreeMap<String, String>, stop: &Stop) -> m
     .unwrap()
 }
 
-/// 只读：[dir] 的补完计划（缓存配置给全）。
+/// 只读：[dir] 的补完计划。
 fn plan_of(dir: &Path) -> Plan {
     let src = crate::store::gen4::dryrun::open_legacy(&dir.join(LEGACY_FILE)).unwrap();
-    let p = plan(&src, schema_of(dir), &caches()).unwrap().unwrap();
+    let p = plan(&src, schema_of(dir)).unwrap();
     let _ = src.execute_batch("ROLLBACK");
     p
 }
@@ -281,7 +278,7 @@ fn a_never_synced_library_is_completed_and_migrated() {
     let out = run(
         &dir.0,
         migrate::Options {
-            caches: &caches(),
+            cache_config: &caches(),
             batch: 2,
             now_ms: NOW,
             stop: &Stop::new(),
@@ -403,9 +400,9 @@ fn only_replay_and_cache_leftovers_are_finished() {
     assert_committed(&dir.0, &out, logs, 1);
 }
 
-/// 旧库里多出一个主库 profile 表里没有的孤儿 uid（只在投影表里，没进过操作日志）：`gen4_migrate_profiles` 把它列出来，
-/// 按列表给全缓存配置后迁移提交，它的牌组与复习日志成了新代库里的第二个集合，一条不丢。只给主库那个 profile 的配置 =
-/// 拦下（`missingCacheConfig`，点名缺的 uid），旧库不动。
+/// 旧库里多出一个主库 profile 表里没有的孤儿 uid（只在投影表里，没进过操作日志）：`gen4_migrate_profiles` 把它列出来；
+/// 迁移只交一份缓存配置（全库共用，不按 profile 列），孤儿 uid 同样用它，迁移提交，它的牌组与复习日志成了新代库里的
+/// 第二个集合，一条不丢。旧版按 profile 交的 `{uid: 配置}` 形状被拒（不是一份配置），旧库不动。
 #[test]
 fn an_orphan_profile_is_listed_and_migrated() {
     let dir = unsynced_dir("g72b-orphan", &|d| {
@@ -434,22 +431,22 @@ fn an_orphan_profile_is_listed_and_migrated() {
     assert_eq!(listed, want);
     let logs = count(&raw(&dir.0), "SELECT COUNT(*) FROM srs_review_logs");
 
-    // 只给主库里那个 profile 的配置：拦下、点名孤儿 uid、旧库不动。
+    // 旧版按 profile 交的形状（`{uid: 配置}`）不是一份配置：全局命令报错，旧库不动。
     let before = legacy_bytes(&dir.0);
-    let only_p = BTreeMap::from([(P.to_owned(), cfg())]);
-    let out = migrate_with(&dir.0, &only_p, &Stop::new());
-    let migrate::Outcome::Blocked { code, reason } = &out else {
-        panic!("{out:?}")
-    };
-    assert_eq!(*code, BlockCode::MissingCacheConfig);
-    assert!(reason.contains(ORPHAN), "{reason}");
+    let per_profile: serde_json::Map<String, Value> = listed
+        .iter()
+        .map(|p| (p.clone(), serde_json::from_str(&caches()).unwrap()))
+        .collect();
+    let e = global(
+        "gen4_migrate_run",
+        &json!({"dir": d, "caches": per_profile, "now": NOW, "batch": 2}),
+    )
+    .unwrap_err();
+    assert!(e.contains("defaultDeck"), "{e}");
     assert_eq!(legacy_bytes(&dir.0), before);
 
-    // 按列表交配置（与 Dart 同一条路：全局命令、JSON 配置对象）。
-    let caches: serde_json::Map<String, Value> = listed
-        .iter()
-        .map(|p| (p.clone(), serde_json::from_str(&cfg_of(p)).unwrap()))
-        .collect();
+    // 一份配置（与 Dart 同一条路：全局命令、JSON 配置对象），两个 profile 共用。
+    let caches: Value = serde_json::from_str(&caches()).unwrap();
     let r = global(
         "gen4_migrate_run",
         &json!({"dir": d, "caches": caches, "now": NOW, "batch": 2}),
@@ -505,7 +502,7 @@ fn a_ready_library_needs_no_completion() {
     let out = run(
         &dir.0,
         migrate::Options {
-            caches: &caches(),
+            cache_config: &caches(),
             batch: 2,
             now_ms: NOW,
             stop: &Stop::new(),
@@ -630,7 +627,7 @@ fn a_cancelled_or_panicking_completion_leaves_the_original_untouched() {
             run(
                 &dir.0,
                 migrate::Options {
-                    caches: &caches,
+                    cache_config: &caches,
                     batch: 1,
                     now_ms: NOW,
                     stop: &stop,
@@ -684,7 +681,7 @@ fn a_v3_3_0_library_is_upgraded_in_the_copy_and_migrated() {
     let out = run(
         &dir.0,
         migrate::Options {
-            caches: &caches(),
+            cache_config: &caches(),
             batch: 2,
             now_ms: NOW,
             stop: &Stop::new(),
@@ -733,7 +730,7 @@ fn a_stopped_v3_3_0_completion_leaves_a_v3_3_0_library() {
             run(
                 &dir.0,
                 migrate::Options {
-                    caches: &caches,
+                    cache_config: &caches,
                     batch: 1,
                     now_ms: NOW,
                     stop: &stop,
@@ -847,7 +844,7 @@ fn prepare_child_process_half() {
     let r = run(
         Path::new(&dir),
         migrate::Options {
-            caches: &caches,
+            cache_config: &caches,
             batch: 1,
             now_ms: NOW,
             stop: &stop,

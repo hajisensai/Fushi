@@ -1551,11 +1551,9 @@ class AppVideoSubtitleService {
       consistencyOnly: consistencyOnly,
     );
     final AppSubtitleOutputSink sink = _sinkOf(target);
-    job.mirror = _jobRegistry.register(
-      VideoRemoteJob(
-        kind: sink.mirrorKind,
-        bookUid: sink.mirrorSubject(target),
-      ),
+    job.mirror = _jobRegistry.start(
+      kind: sink.mirrorKind,
+      bookUid: sink.mirrorSubject(target),
     )..onCancel = job.cancel;
     _active = job;
     _latestByTarget[target.key] = job;

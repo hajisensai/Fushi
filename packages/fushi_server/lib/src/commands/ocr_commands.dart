@@ -55,6 +55,7 @@ import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 String get kOcrUsage => tr(
   '''
@@ -1119,8 +1120,7 @@ class OcrCommands extends CliModule {
   /// （同一份数据目录理论上可被桌面 Fushi 直接打开）。
   Future<File> _panelModelFile(ServerRuntime rt) async => File(
     p.join(
-      rt.paths.support.path,
-      'manga_panel_detector',
+      rt.paths.area(EngineStorageArea.mangaPanelDetector).path,
       kMangaPanelModelManifest.fileName,
     ),
   );

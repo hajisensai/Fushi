@@ -9,6 +9,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart'
     show libraryContentMissingFeedbackPrefill;
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_prefill.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/library_content_audit.dart';
 import 'package:fushi/src/storage/library_sentinel.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
@@ -200,7 +201,9 @@ void main() {
     expect(audit.status, LibraryContentAuditStatus.rootUnreadable);
     expect(await LibraryContentAudit.pendingLoss(support), isNull);
     expect(
-      File(p.join(support.path, LibraryContentAudit.fileName)).existsSync(),
+      File(
+        AppStorageArea.libraryContentAudit.pathUnder(support.path),
+      ).existsSync(),
       isFalse,
     );
   });

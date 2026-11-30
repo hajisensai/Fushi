@@ -3,7 +3,7 @@
 #
 # ── 补的是哪个缺口（与 native-compute-gate.yml 的 rust-tests job 同一形态）─────────────
 #   build_windows_dll.ps1 / build_linux_so.sh / build_macos_dylib.sh / iOS 伞形库
-#       -> build-multiplatform.yml 与 .github/actions/test-native-linux 只**编** .so / dylib 并跑
+#       -> build-multiplatform.yml 与 .github/actions/host-test-libs 只**编** .so / dylib 并跑
 #          verify_abi.sh 核对导出符号，不跑任何测试。
 #   src/ 下各模块的单元测试（KRC / QRC 解密与解压上限、`[kana:]` 注音轨、TTML、合并……）与
 #   tests/ 的集成测试（lyrics.rs 的格式 golden、scan.rs / remote.rs 的曲库扫描 golden）
@@ -25,7 +25,7 @@ on:
     branches: ['main', 'develop']
     paths:
       - 'native/fushi_music/**'
-      # #[path] 编进 fushi_music 的 crate 外源码（native/fushi_music/external_sources.txt）。
+      # #[path] 编进 fushi_music 的 crate 外源码（native/crates.json external_sources）。
       - 'native/fushi_compute/src/legacy_text.rs'
       - '.github/workflows/native-music-gate.yml'
 

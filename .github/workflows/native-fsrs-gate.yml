@@ -27,6 +27,9 @@ on:
     paths:
       - 'native/fushi_fsrs/**'
       - 'packages/fushi_srs/lib/src/ffi/**'
+      # 内核命令目录生成的 Dart 枚举与生成脚本：只动 Dart 侧（手改生成物、合并时解错）也要过 dart_enum_is_current。
+      - 'packages/fushi_srs/lib/src/store/srs_kernel_ops.g.dart'
+      - 'tool/gen_srs_kernel_ops.sh'
       - '.github/workflows/native-fsrs-gate.yml'
       - '.cargo/config.toml'
       - 'tool/rust_test.sh'
@@ -38,6 +41,9 @@ on:
     paths:
       - 'native/fushi_fsrs/**'
       - 'packages/fushi_srs/lib/src/ffi/**'
+      # 内核命令目录生成的 Dart 枚举与生成脚本：只动 Dart 侧（手改生成物、合并时解错）也要过 dart_enum_is_current。
+      - 'packages/fushi_srs/lib/src/store/srs_kernel_ops.g.dart'
+      - 'tool/gen_srs_kernel_ops.sh'
       - '.github/workflows/native-fsrs-gate.yml'
       - '.cargo/config.toml'
       - 'tool/rust_test.sh'

@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/engine_storage_sandbox.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联「重新拉取有声书 / 字幕」端到端：真 host（[LocalLibraryHostService] +
 /// [FushiSyncServer]）↔ 真 client（[InterconnectSyncBackend]），两端各一份内存库。
@@ -216,15 +217,14 @@ void main() {
       Directory(p.join(temp.path, 'host-solo')),
     );
 
-    final LocalLibraryHostService svc = LocalLibraryHostService(
-      db: hostDb,
+    final LocalLibraryHostService svc = partialLibraryHost(
+      database: () => hostDb,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       audioDatabaseRoot: Directory(p.join(temp.path, 'host-audiobooks')),
     );
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: (Directory(
         p.join(temp.path, 'srv'),
       )..createSync(recursive: true)).path,

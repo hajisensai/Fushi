@@ -33,6 +33,8 @@ import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_server/src/server_paths.dart';
 
 const int _exitOk = 0;
 const int _exitFailure = 1;
@@ -102,7 +104,12 @@ class SyncPeerCredentialStore {
 
   factory SyncPeerCredentialStore.under(Directory support) =>
       SyncPeerCredentialStore(
-        File(p.join(support.path, 'interconnect_client', 'peers.json')),
+        File(
+          p.join(
+            ServerStorageArea.interconnectClient.pathUnder(support.path),
+            'peers.json',
+          ),
+        ),
       );
 
   final File file;

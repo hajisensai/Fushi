@@ -1,0 +1,518 @@
+/// 操作声明 [OpSpec] 与统一参数解析 [OpArgs]（架构重构 C1，
+/// `docs/specs/2026-11-28-architecture-redesign.md`）。
+///
+/// 一个操作只声明一次：[OpSpec]（const，纯数据：id、method、pattern、带类型的
+/// 参数表、风险级与几个标记）。CLI 命令按对象引用它（`CtlCommandSpec.op`），不写
+/// 路径字面量；app / 服务端用 [OpSpec.bind] 把 handler、可用性、撤销挂上去，得到
+/// 一条 [FushiOp]，控制通道路由（[FushiOp.route]）与操作目录条目都从它派生——不再
+/// 有「路由一份、描述一份、靠 `METHOD pattern` 字符串配对」。
+///
+/// 参数解析只有一处：[OpArgs.parse]。HTTP 直连（[CtlServer]）与进程内调用
+/// （[OpInvoker]：AI 助手、`/api/admin/ops/call`、MCP）都经它得到 [OpArgs]，handler
+/// 只用 [OpArgs] 的带类型取值，不再自己 `optString` / 判空 / 判枚举；转换与校验只有
+/// [coerceOpParam] 一份。所有调用面同一个口径：**进实现之前全部校验完**（未知参数、
+/// 必填、类型、枚举、下限、http(s) 地址），参数错误的 400 先于实现里的模块门 / 只读门。
+///
+/// 表态参数（用户同意门）不由实现读：[OpSpec.bind] 时给每个表态参数一条 [OpGateRule]
+/// （何时需要、没表态回什么、表态后做什么），[FushiOp.run] 在调实现之前执行。
+library;
+
+import '../ctl_routes.dart';
+import 'fushi_op.dart';
+
+/// handler：拿按参数表解析的 [OpArgs]（带类型取值）。返回值必须可 JSON 编码；
+/// null 视为 `{"ok": true}`。
+typedef OpHandler = Future<Object?> Function(OpArgs args);
+
+/// 一个操作的声明。const、纯数据，CLI 与 app 共用同一个对象。
+///
+/// 构造期约束（[validateOpSpec]，在 [OpSpec.bind] / 组目录时执行，违反即抛
+/// [ArgumentError]）：
+/// - `inPath` 参数与 [pattern] 的 `:段` 一一对应；参数名不重复；
+/// - 名字是地址类（[kAddressParamName]）的参数必须显式选语义角色（[OpParamRole]），
+///   不许是 `plain`——默认拒绝；
+/// - id 是「装第三方代码」形状（[kCodeInstallOpId]）的操作必须声明 [installsCode]；
+/// - 声明了 [OpParamRole.remoteUrl] 参数（向调用方给的地址发请求，撤销收不回，
+///   spec §5.2）或 [installsCode]（装扩展 / 加仓库 = 执行不可信代码，D9）的操作，
+///   必须 [needsConfirmation]。
+///
+/// 绑定期约束（[OpSpec.bind] / [FushiOp]）：每个表态参数（[OpParam.userGate]）都要
+/// 有一条 [OpGateRule]；[longRunning] 的操作必须给 `taskStatus`。
+class OpSpec {
+  const OpSpec({
+    required this.id,
+    required this.method,
+    required this.pattern,
+    required this.summary,
+    this.params = const <OpParam>[],
+    this.risk = OpRisk.read,
+    this.longRunning = false,
+    this.needsUi = false,
+    this.confirm = false,
+    this.sensitiveResult = false,
+    this.installsCode = false,
+    this.requiresReady = true,
+    this.inProcessOnly = false,
+  });
+
+  /// 点分域名（`url.import`），稳定，持久化进操作记录。
+  final String id;
+
+  /// `GET` / `POST` / `PUT` / `DELETE`。
+  final String method;
+
+  /// 路由模式（`/api/admin/library/items/:key`，`:name` 匹配一段）。
+  final String pattern;
+
+  /// 给模型和 `op ls` 用的英文一句话。
+  final String summary;
+
+  final List<OpParam> params;
+  final OpRisk risk;
+
+  /// 见 [FushiOpSpec.longRunning]。
+  final bool longRunning;
+
+  /// 见 [FushiOpSpec.needsUi]。
+  final bool needsUi;
+
+  /// 即使可撤销也必须先出确认卡片。
+  final bool confirm;
+
+  /// 见 [FushiOpSpec.sensitiveResult]。
+  final bool sensitiveResult;
+
+  /// 执行不可信代码（装扩展、加扩展仓库，spec D9）：声明了就必须先确认。
+  final bool installsCode;
+
+  /// app 未初始化完成时直接回 409（绝大多数操作都要 AppModel）。
+  final bool requiresReady;
+
+  /// 只在进程内有意义（导航类）：不进 HTTP / CLI。
+  final bool inProcessOnly;
+
+  /// AI 执行前要不要用户点确认：不可逆，或声明了强制确认。
+  bool get needsConfirmation => risk == OpRisk.irreversible || confirm;
+
+  /// 路由模式里的 `:name` 段名。
+  List<String> get pathSegmentNames => <String>[
+    for (final String seg in pattern.split('/'))
+      if (seg.startsWith(':')) seg.substring(1),
+  ];
+
+  /// 用 [pathArgs] 代入 `:段` 得到请求路径（逐段 URI 编码）。缺段抛 [ArgumentError]
+  /// （调用方的编程错误，不是用户输入错误）。
+  String fillPath([Map<String, String> pathArgs = const <String, String>{}]) =>
+      pattern
+          .split('/')
+          .map((String seg) {
+            if (!seg.startsWith(':')) return seg;
+            final String name = seg.substring(1);
+            final String? value = pathArgs[name];
+            if (value == null) {
+              throw ArgumentError('$id：缺路径参数 $name（$pattern）');
+            }
+            return Uri.encodeComponent(value);
+          })
+          .join('/');
+
+  /// 挂上实现，得到可执行、可进目录的 [FushiOp]。
+  FushiOp bind({
+    required OpHandler handler,
+    OpAvailability Function()? availability,
+    OpUndo? undo,
+    Future<OpTaskStatus> Function(String taskId)? taskStatus,
+    String? Function(Object? result)? taskIdOf,
+    bool Function()? consentGranted,
+    Map<OpParam, OpGateRule> gates = const <OpParam, OpGateRule>{},
+  }) => FushiOp.fromSpec(
+    this,
+    handler: handler,
+    availability: availability,
+    undo: undo,
+    taskStatus: taskStatus,
+    taskIdOf: taskIdOf,
+    consentGranted: consentGranted,
+    gates: gates,
+  );
+}
+
+/// 一个表态参数（[OpParam.userGate]）的规则，[OpSpec.bind] 时声明，[FushiOp.run] 在
+/// 调实现之前执行（[OpArgs.enforceGates]）——实现拿不到表态参数的值，漏查这道门写不
+/// 出来。
+class OpGateRule {
+  const OpGateRule({required this.refusal, this.needed, this.onGranted});
+
+  /// 这次调用要不要用户表态；null = 每次都要。不需要时（比如已有长期同意）表态参数
+  /// 给没给都不看。
+  final bool Function()? needed;
+
+  /// 需要表态而调用方没给时回什么（现算：文案可以带当前配置）。
+  final CtlFailure Function() refusal;
+
+  /// 用户表了态之后、调实现之前做什么（比如把这次同意记成长期同意）。
+  final Future<void> Function()? onGranted;
+}
+
+/// 「地址类」参数名：值可能是一个会被请求的位置。命中它的参数**必须**显式选语义
+/// 角色（[OpParamRole.remoteUrl] / `fixedHostUrl` / `storedAddress` / `entityRef`），
+/// 不许留在 [OpParamRole.plain]——默认拒绝，不靠作者记得标注。
+final RegExp kAddressParamName = RegExp(
+  r'(^|[a-z])(url|uri|link|endpoint|magnet|href|host|address)s?$',
+  caseSensitive: false,
+);
+
+/// 「把第三方代码装进来」的操作 id 形状：名词段是扩展 / 插件 / 扩展仓库，动作是
+/// 装 / 升级 / 加 / 导入（`online.extension.install`、`online.repo.add`、
+/// `music.plugin.install`，以及以后的 `…extension.install-from-url` 这类变体）。命中它
+/// 的操作**必须**声明 [OpSpec.installsCode]（于是必须先确认，spec D9）。
+final RegExp kCodeInstallOpId = RegExp(
+  r'(^|\.)(extension|plugin|addon|repo)\.'
+  r'(install|update|upgrade|add|import|sideload)[a-z0-9-]*$',
+);
+
+/// 能装下一个地址的参数类型（布尔 / 数字装不下，不管名字）。
+const Set<OpParamType> _addressCapableTypes = <OpParamType>{
+  OpParamType.string,
+  OpParamType.stringList,
+  OpParamType.object,
+  OpParamType.objectList,
+};
+
+/// [OpSpec] 的构造期约束（见 [OpSpec] 文档）。违反抛 [ArgumentError]。
+void validateOpSpec(OpSpec spec) {
+  final Set<String> names = <String>{};
+  for (final OpParam p in spec.params) {
+    if (!names.add(p.name)) {
+      throw ArgumentError('${spec.id}：参数 ${p.name} 重复声明');
+    }
+    if (p.userGate && p.type != OpParamType.boolean) {
+      throw ArgumentError('${spec.id}：表态参数 ${p.name} 必须是布尔');
+    }
+    if (p.httpOnly && p.type != OpParamType.string) {
+      throw ArgumentError('${spec.id}：httpOnly 参数 ${p.name} 必须是字符串');
+    }
+    if (p.min != null &&
+        p.type != OpParamType.integer &&
+        p.type != OpParamType.number) {
+      throw ArgumentError('${spec.id}：只有数字参数能声明下限（${p.name}）');
+    }
+    if (p.role == OpParamRole.plain &&
+        !p.userGate &&
+        _addressCapableTypes.contains(p.type) &&
+        kAddressParamName.hasMatch(p.name)) {
+      throw ArgumentError(
+        '${spec.id}：参数 ${p.name} 的名字是地址类，必须显式选语义角色：会去请求它用 '
+        'OpParam.remoteUrl（操作先确认）；只发往固定主机用 fixedHostUrl；只存不请求用 '
+        'storedAddress；本地条目 / 扩展作品引用用 entityRef',
+      );
+    }
+  }
+  final Set<String> inPath = <String>{
+    for (final OpParam p in spec.params)
+      if (p.inPath) p.name,
+  };
+  final Set<String> segments = spec.pathSegmentNames.toSet();
+  if (inPath.length != segments.length || !inPath.containsAll(segments)) {
+    throw ArgumentError(
+      '${spec.id}：inPath 参数 $inPath 要与 ${spec.pattern} 的 :段 $segments 一致',
+    );
+  }
+  if (kCodeInstallOpId.hasMatch(spec.id) && !spec.installsCode) {
+    throw ArgumentError(
+      '${spec.id}：装扩展 / 插件 / 加扩展仓库是执行不可信代码，必须声明 installsCode: true'
+      '（于是必须先确认，D9）',
+    );
+  }
+  if (!spec.needsConfirmation) {
+    for (final OpParam p in spec.params) {
+      if (p.role == OpParamRole.remoteUrl) {
+        throw ArgumentError(
+          '${spec.id}：参数 ${p.name} 是会被请求的外部地址（remoteUrl），操作必须先确认'
+          '（risk: irreversible，或可撤销写操作 confirm: true）',
+        );
+      }
+    }
+    if (spec.installsCode) {
+      throw ArgumentError('${spec.id}：装扩展 / 执行不可信代码必须先确认（D9）');
+    }
+  }
+}
+
+/// 一次调用按 [OpSpec] 参数表解析后的参数。
+///
+/// 是一个 [CtlCall]（原始 body / query / 路径参数原样保留，撤销闭包与旧 handler
+/// 照旧能读）。[parse] 当场把全部参数校验、转换完，之后 handler 只用带类型的取值
+/// （[text] / [integer] / [boolean] …）——取值不再抛 400。参数对象必须是本操作声明里
+/// 的那一个（按对象身份比；两个操作里字面量完全相同的 const 参数是同一个对象，
+/// 等价），类型对不上、拿 [requiredText] 读非必填参数、读表态参数都是编程错误，抛
+/// [StateError]。
+///
+/// 表态参数（[OpParam.userGate]）实现读不到：它只由 [enforceGates] 按绑定时声明的
+/// [OpGateRule] 在调实现之前判（HTTP、进程内、撤销 / 组合都经同一个 [FushiOp.run]）。
+class OpArgs extends CtlCall {
+  OpArgs._({
+    required this.spec,
+    required Map<String, Object?> spread,
+    required super.method,
+    required super.path,
+    super.params,
+    super.query,
+    super.body,
+    super.fromModel,
+  }) : _spread = spread;
+
+  /// 这次调用的操作声明。
+  final OpSpec spec;
+
+  /// `spread` 参数收到的键值（顶层的未声明键）。
+  final Map<String, Object?> _spread;
+
+  /// 转换后的参数值（[parse] 时全部算好，按名字记；没给的不在里面）。
+  final Map<String, Object> _coerced = <String, Object>{};
+
+  /// 唯一的参数解析入口：按 [spec] 的参数表读 [call] 的路径参数、body（优先）、query，
+  /// **当场**校验全部参数——未声明的参数（400 `未知参数：x`）、必填、类型、枚举、下限、
+  /// http(s) 地址。HTTP 直连与进程内调用同一个口径。错误一律 [CtlFailure.badRequest]。
+  ///
+  /// [typedHandler]：实现用 [OpArgs] 的带类型取值读参数（[OpSpec.bind] 来路）。这时
+  /// 字符串参数「空白 = 没给」在这里就定了：必填的字符串给了空白回 400 `x 缺失`。
+  /// 旧路径（[OpDescription]）的实现自己读 body、自己定空白算不算数，传 false。调用方
+  /// 一般不直接调这里，走 [FushiOp.parse]（它知道自己是哪种来路）。
+  ///
+  /// 带 `spread` 参数的操作按动态键名读 body，顶层的未声明键归进那个参数，不算未知。
+  static OpArgs parse(OpSpec spec, CtlCall call, {required bool typedHandler}) {
+    final Map<String, OpParam> declared = <String, OpParam>{
+      for (final OpParam p in spec.params)
+        if (!p.inPath) p.name: p,
+    };
+    final OpParam? spread = spec.params
+        .where((OpParam p) => p.spread)
+        .firstOrNull;
+    final Map<String, Object?> spreadValues = <String, Object?>{};
+    for (final String key in <String>{...call.body.keys, ...call.query.keys}) {
+      if (declared.containsKey(key)) continue;
+      if (spread == null) throw CtlFailure.badRequest('未知参数：$key');
+      spreadValues[key] = call.body[key] ?? call.query[key];
+    }
+    final OpArgs args = OpArgs._(
+      spec: spec,
+      spread: spreadValues,
+      method: call.method,
+      path: call.path,
+      params: call.params,
+      query: call.query,
+      body: call.body,
+      fromModel: call.fromModel,
+    );
+    for (final OpParam param in spec.params) {
+      final Object? raw = args._raw(param);
+      final bool given =
+          raw != null &&
+          !(typedHandler &&
+              param.type == OpParamType.string &&
+              '$raw'.trim().isEmpty);
+      if (!given) {
+        if (param.required) throw CtlFailure.badRequest('${param.name} 缺失');
+        continue;
+      }
+      args._coerced[param.name] = coerceOpParam(param, raw);
+    }
+    return args;
+  }
+
+  /// 进程内直接调另一个已迁到 [OpSpec] 的操作（撤销、组合操作）时拼原始调用：路径
+  /// 参数代入 [OpSpec.pattern]，其余进 body，再走 [parse]（调用方是本仓代码，写错参数
+  /// 名立刻炸）。
+  static OpArgs direct(
+    OpSpec spec, {
+    Map<String, String> pathArgs = const <String, String>{},
+    Map<String, Object?> body = const <String, Object?>{},
+  }) => parse(
+    spec,
+    CtlCall(
+      method: spec.method,
+      path: spec.fillPath(pathArgs),
+      params: pathArgs,
+      body: body,
+    ),
+    typedHandler: true,
+  );
+
+  /// [param] 的原始值：路径段、`spread` 收到的键值、body（优先）或 query。
+  Object? _raw(OpParam param) => param.inPath
+      ? params[param.name]
+      : param.spread
+      ? (_spread.isEmpty ? null : _spread)
+      : body[param.name] ?? query[param.name];
+
+  Object? _value(OpParam param, Set<OpParamType> types) {
+    if (!spec.params.any((OpParam p) => identical(p, param))) {
+      throw StateError('${spec.id} 没有声明参数 ${param.name}（传的是别的操作的参数对象？）');
+    }
+    if (!types.contains(param.type)) {
+      throw StateError('${spec.id}：参数 ${param.name} 是 ${param.type.name}');
+    }
+    if (param.userGate) {
+      throw StateError(
+        '${spec.id}：${param.name} 是表态参数，实现不读它——绑定时用 OpGateRule 声明规则',
+      );
+    }
+    return _coerced[param.name];
+  }
+
+  String? _trimmed(OpParam param) {
+    final Object? raw = _value(param, const <OpParamType>{OpParamType.string});
+    if (raw == null) return null;
+    final String trimmed = (raw as String).trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  /// 字符串参数（去首尾空白，空白视为没给）。
+  String? text(OpParam param) => _trimmed(param);
+
+  /// 必填的字符串参数（去首尾空白）。缺失 / 空白已在 [parse] 回过 400，这里一定有值；
+  /// [param] 没声明必填是编程错误。
+  String requiredText(OpParam param) {
+    if (!param.required) {
+      throw StateError('${spec.id}：${param.name} 没声明必填，用 text() 读');
+    }
+    return _trimmed(param)!;
+  }
+
+  /// 字符串参数原值（不去空白；正文类参数用）。
+  String? rawText(OpParam param) =>
+      _value(param, const <OpParamType>{OpParamType.string}) as String?;
+
+  int? integer(OpParam param) =>
+      _value(param, const <OpParamType>{OpParamType.integer}) as int?;
+
+  num? number(OpParam param) =>
+      _value(param, const <OpParamType>{OpParamType.number}) as num?;
+
+  bool? boolean(OpParam param) =>
+      _value(param, const <OpParamType>{OpParamType.boolean}) as bool?;
+
+  /// 按绑定时声明的规则判表态参数（[FushiOp.run] 在调实现之前调）：需要表态而没给 →
+  /// 抛那条规则的拒绝；给了 → 先做完「表态后做什么」。实现拿不到表态参数的值。
+  Future<void> enforceGates(Map<OpParam, OpGateRule> rules) async {
+    for (final MapEntry<OpParam, OpGateRule> entry in rules.entries) {
+      final OpParam param = entry.key;
+      if (!param.userGate ||
+          !spec.params.any((OpParam p) => identical(p, param))) {
+        throw StateError('${spec.id} 没有表态参数 ${param.name}');
+      }
+      final OpGateRule rule = entry.value;
+      if (!(rule.needed?.call() ?? true)) continue;
+      if (_coerced[param.name] != true) throw rule.refusal();
+      await rule.onGranted?.call();
+    }
+  }
+
+  /// 字符串数组（去空白、丢空项；缺省为空表）。
+  List<String> strings(OpParam param) {
+    final Object? raw = _value(param, const <OpParamType>{
+      OpParamType.stringList,
+    });
+    if (raw == null) return const <String>[];
+    return <String>[
+      for (final String item in raw as List<String>)
+        if (item.trim().isNotEmpty) item.trim(),
+    ];
+  }
+
+  Map<String, Object?>? object(OpParam param) =>
+      _value(param, const <OpParamType>{OpParamType.object})
+          as Map<String, Object?>?;
+
+  List<Map<String, Object?>>? objects(OpParam param) =>
+      _value(param, const <OpParamType>{OpParamType.objectList})
+          as List<Map<String, Object?>>?;
+}
+
+/// 把一个原始值按 [param] 的声明转换并校验——唯一的一份实现，所有调用面同一个口径：
+/// 类型（`1.5` 不是整数）、枚举、数字下限（[OpParam.min]）、http(s) 地址
+/// （[OpParam.httpOnly]，空白不查——空白是「没给」）。错误回 [CtlFailure.badRequest]，
+/// 文案都带参数名。
+Object coerceOpParam(OpParam param, Object value) {
+  switch (param.type) {
+    case OpParamType.string:
+      final String text = value is String ? value : '$value';
+      final List<String>? allowed = param.enumValues;
+      if (allowed != null && !allowed.contains(text)) {
+        throw CtlFailure.badRequest('${param.name} 只能是 ${allowed.join(' / ')}');
+      }
+      final String trimmed = text.trim();
+      if (param.httpOnly && trimmed.isNotEmpty && !isHttpUrl(trimmed)) {
+        throw CtlFailure.badRequest('${param.name} 只认 http(s) 地址：$trimmed');
+      }
+      return text;
+    case OpParamType.integer:
+      final int? parsed = value is int
+          ? value
+          : value is num
+          // 非有限数（JSON 里的 1e999 解出来是 Infinity）不是整数：`toInt()` 会抛。
+          ? (value.isFinite && value == value.roundToDouble()
+                ? value.toInt()
+                : null)
+          : int.tryParse('$value'.trim());
+      if (parsed == null) {
+        throw CtlFailure.badRequest('${param.name} 必须是整数');
+      }
+      _requireMin(param, parsed);
+      return parsed;
+    case OpParamType.number:
+      final num? parsed = value is num ? value : num.tryParse('$value'.trim());
+      // NaN / Infinity 不是能用的数字（也过不了任何下限比较）。
+      if (parsed == null || !parsed.isFinite) {
+        throw CtlFailure.badRequest('${param.name} 必须是数字');
+      }
+      _requireMin(param, parsed);
+      return parsed;
+    case OpParamType.boolean:
+      if (value is bool) return value;
+      switch ('$value'.trim().toLowerCase()) {
+        case 'true' || '1' || 'yes' || 'on':
+          return true;
+        case 'false' || '0' || 'no' || 'off':
+          return false;
+      }
+      throw CtlFailure.badRequest('${param.name} 必须是布尔值');
+    case OpParamType.stringList:
+      if (value is List) {
+        return <String>[for (final Object? item in value) '$item'];
+      }
+      if (value is String) return <String>[value];
+      throw CtlFailure.badRequest('${param.name} 必须是字符串数组');
+    case OpParamType.object:
+      if (value is Map) return Map<String, Object?>.from(value);
+      throw CtlFailure.badRequest('${param.name} 必须是对象');
+    case OpParamType.objectList:
+      if (value is List && value.every((Object? e) => e is Map)) {
+        return <Map<String, Object?>>[
+          for (final Object? e in value) Map<String, Object?>.from(e! as Map),
+        ];
+      }
+      throw CtlFailure.badRequest('${param.name} 必须是对象数组');
+  }
+}
+
+/// [OpParam.min]：小于下限回 400。
+void _requireMin(OpParam param, num value) {
+  final int? min = param.min;
+  if (min == null || value >= min) return;
+  throw CtlFailure.badRequest(switch (min) {
+    1 => '${param.name} 必须为正',
+    0 => '${param.name} 不能为负',
+    _ => '${param.name} 不能小于 $min',
+  });
+}
+
+/// http(s) 且有主机的地址——全仓唯一的一份判据（[OpParam.httpOnly]、CLI 本地拦截、
+/// app 的 `isPlayableStreamUrl` 都是它）。纯字符串判定，不碰文件系统 / 网络。
+bool isHttpUrl(String raw) {
+  final Uri? uri = Uri.tryParse(raw.trim());
+  if (uri == null) return false;
+  final String scheme = uri.scheme.toLowerCase();
+  return (scheme == 'http' || scheme == 'https') && uri.host.isNotEmpty;
+}

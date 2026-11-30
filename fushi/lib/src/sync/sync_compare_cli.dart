@@ -13,15 +13,15 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_compare_dialog.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart'
     show runExclusiveWithSync;
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart' show SyncDirection;
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 
 /// 条目 id（见库注释）。
@@ -219,7 +219,7 @@ Future<Map<String, Object?>> applySyncCompareForCli(
   final List<SyncCompareEntry> books = plan.books;
   final List<SyncCompareEntry> downloads = plan.downloads;
 
-  final Directory tempDir = Directory.systemTemp;
+  final Directory tempDir = scratchSessionDirectory();
   final SyncCompareApplyResult result = await applySyncCompareChoices(
     db: appModel.database,
     backend: backend,
@@ -239,7 +239,7 @@ Future<Map<String, Object?>> applySyncCompareForCli(
           entry: e,
           tempDir: tempDir,
           audioDatabaseRoot: Directory(
-            p.join(appModel.appDirectory.path, 'audiobooks'),
+            EngineStorageArea.audiobooks.pathUnder(appModel.appDirectory.path),
           ),
         ),
       );

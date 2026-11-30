@@ -120,9 +120,14 @@ class HostDownloadsInterconnectModule extends InterconnectHostModule {
   final HostDownloadHost? host;
 
   @override
-  String get capabilityKey => 'downloads';
+  String get name => 'downloads';
 
   @override
+  List<InterconnectCapability> get capabilities => <InterconnectCapability>[
+    InterconnectCapability('downloads', capability),
+  ];
+
+  /// 能力值；null = 本 host 此刻不提供（键不出现）。
   Future<Object?> capability() async {
     final Map<String, Object?>? downloads = await host?.capability();
     if (downloads == null) return null;
@@ -135,12 +140,24 @@ class HostDownloadsInterconnectModule extends InterconnectHostModule {
   }
 
   @override
-  List<String> get routePrefixes => const <String>['/api/downloads'];
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute.on<InterconnectCaller, HostDownloadHost>(
+      const InterconnectPath.subtree('/api/downloads'),
+      feature: feature,
+      gate: InterconnectGate.credential(),
+      handler: handle,
+    ),
+  ];
 
-  @override
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final HostDownloadHost? h = host;
-    if (h == null) return shelf.Response.notFound('Host downloads off');
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<HostDownloadHost> feature =
+      InterconnectFeature<HostDownloadHost>('downloads', () => host);
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    HostDownloadHost h,
+  ) async {
     return handleHostDownloadRequest(
       h,
       request.raw,

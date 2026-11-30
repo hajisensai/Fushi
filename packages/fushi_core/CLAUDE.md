@@ -16,13 +16,14 @@
 
 - `FushiDatabase` -- 全部数据访问层，提供 media items / anki mappings / search history / audiobooks / audio cues / srt books / reader positions / bookmarks / reading statistics / preferences / dictionary metadata / epub books / book tags / profiles 等完整 CRUD API。
 - `PrefCodec` -- 偏好值的 `encode<T>` / `decode<T>` 泛型编解码。
+- `PrefKey<T>` / `PrefKeyFamily<T>` / `PrefKeyRegistry`（`lib/src/prefs/pref_key.dart`，架构重构 F1）-- 偏好键登记表的类型：键名 + 类型与编解码 + 默认值 + 正交策略（`PrefPolicy`：随 Profile、可同步、备份归属、设备本地、凭据、安装级）+ 类别（设置 / 状态）+ 动态键族；`lookup(String)` 反查、`policyOf(String)` 按「更严」合并命中的登记并叠加凭据形状兜底。app 的登记表在 `fushi/lib/src/prefs/fushi_pref_registry.dart`。
 - `FushiTextSelection` -- 跨模块共享的文本选区数据模型。
 
 ## 关键依赖与配置
 
 - `drift: ">=2.33.0 <2.34.0"` + `sqlite3` -- ORM 与 SQLite 绑定。**本包零 Flutter**（pubspec 不声明 `sdk: flutter`，包测试用 `package:test`）；SQLite 原生库由 `sqlite3` 3.x 的 build hook 作为 native asset 提供：app 随 `flutter build` 打包，服务端走 `dart build cli`；不要加 `sqlite3_flutter_libs`（只配 2.x，会多塞一份 SQLite）。
 - `path: ^1.8.2` -- 路径处理。
-- 代码生成：`drift_dev: ^2.23.0` + `build_runner`，生成 `database.g.dart`。
+- 代码生成：`drift_dev`（精确钉版，全仓只在本包声明，须与上面的 drift 系列成对，BUG-5615）+ `build_runner`，在本目录直接 `dart run build_runner build --delete-conflicting-outputs` 生成 `database.g.dart`（约 3～5 分钟），不需要隔离副本；升 drift 时同步改 drift_dev 钉版与守卫 `fushi/test/build/drift_codegen_pin_guard_test.dart` 的登记表。
 
 ## 数据模型
 

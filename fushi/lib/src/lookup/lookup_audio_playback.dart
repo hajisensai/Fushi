@@ -25,7 +25,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionaryEntry, FushiDicts;
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show normalizeDictionaryMediaPath;
-import 'package:path_provider/path_provider.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 export 'package:fushi/src/utils/misc/word_audio_cache.dart'
     show kWordAudioCacheMaxFiles;
@@ -159,9 +160,7 @@ Future<String?> _synthesizeLookupTtsFallback(
                   d.effectiveSourceLanguage,
               ],
       ),
-      outputDir: Directory(
-        '${(await getTemporaryDirectory()).path}/fushi_lookup_tts',
-      ),
+      outputDir: await AppPaths.areaDirectory(AppStorageArea.lookupTtsTemp),
       systemTts: (String text, String outputPath, String? languageTag) =>
           TtsChannel.instance.ttsToFile(
             text,
