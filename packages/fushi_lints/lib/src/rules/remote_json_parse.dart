@@ -526,7 +526,7 @@ final class _LazyFlow {
     final List<FunctionBody> region = <FunctionBody>[root];
     final Set<FunctionBody> seen = <FunctionBody>{root};
     for (int i = 0; i < region.length; i++) {
-      final _References refs = _References(_declarations);
+      final _References refs = _References(_declarations, this);
       region[i].accept(refs);
       for (final FunctionBody body in refs.bodies) {
         if (seen.add(body)) region.add(body);
@@ -1028,12 +1028,23 @@ class _Producers extends GeneralizingAstVisitor<void> {
   }
 }
 
-/// 函数体里引用到的本库函数（调用或拆下来）的体。
+/// 函数体里引用到的本库函数（调用或拆下来）的体。交给取值入口的实参（它自己的解析
+/// 回调）不算这个回调可达——那次调用处另判。
 class _References extends RecursiveAstVisitor<void> {
-  _References(this.declarations);
+  _References(this.declarations, this.flow);
 
   final Map<Element, FunctionBody> declarations;
+  final _LazyFlow flow;
   final List<FunctionBody> bodies = <FunctionBody>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (flow.isFunnelCall(node)) {
+      node.target?.accept(this);
+      return;
+    }
+    super.visitMethodInvocation(node);
+  }
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
