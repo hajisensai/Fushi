@@ -1015,6 +1015,9 @@ void main() {
         );
         final Set<int> ended = <int>{};
         final Map<String, List<int>> started = <String, List<int>>{};
+        // Every remote batch announced hears how it ended (remoteDone /
+        // remoteLost): a client never waits for one that is over.
+        final Set<String> open = <String>{};
         final Completer<void> done = Completer<void>();
         h.events.listen((SchedJobEvent e) {
           switch (e) {
@@ -1023,7 +1026,11 @@ void main() {
               h.localDone(e.task, exitCode: 0);
             case SchedRemoteStarted():
               started[e.task] = e.units;
+              open.add(e.task);
+            case SchedRemoteLost():
+              expect(open.remove(e.task), isTrue, reason: e.task);
             case SchedRemoteDone():
+              expect(open.remove(e.task), isTrue, reason: e.task);
               ended.addAll(started[e.task] ?? const <int>[]);
             case SchedUnplaceable():
               ended.addAll(e.units);
@@ -1039,6 +1046,11 @@ void main() {
           ),
         );
         expect(ended, <int>{0, 1, 2, 3, 4, 5}, reason: 'seed $seed');
+        expect(
+          open,
+          isEmpty,
+          reason: 'seed $seed: remote batches started and never ended',
+        );
         await c.close();
         clients.remove(c);
         await d.stop();

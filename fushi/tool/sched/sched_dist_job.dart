@@ -917,6 +917,8 @@ class _TestJob {
         log.say(e.text);
       case SchedRemoteDone():
         _remoteDone(e);
+      case SchedRemoteLost():
+        _remoteLost(e);
       case SchedUnplaceable():
         _unplaceable(e);
       case SchedJobDone():
@@ -924,6 +926,28 @@ class _TestJob {
       case SchedJobEnded():
         unawaited(_ended(e.reason));
     }
+  }
+
+  /// A remote batch with no verdict: journaled now; its units are the
+  /// daemon's to move on.
+  void _remoteLost(SchedRemoteLost e) {
+    final _RemoteTask? t = _remote.remove(e.task);
+    if (t == null) return;
+    log.say('[${e.node}] batch ${t.batch}: no result (${e.why})');
+    log.batch(
+      batch: t.batch,
+      task: e.task,
+      node: e.node,
+      purpose: _purposeOf(t.units),
+      paths: <String>[
+        for (final int id in t.units)
+          if (_units.containsKey(id)) _path(id),
+      ],
+      start: t.start,
+      end: DateTime.now(),
+      exitCode: null,
+      outcome: 'infra',
+    );
   }
 
   void _remoteDone(SchedRemoteDone e) {
@@ -1719,6 +1743,10 @@ Future<_SingleOutcome> _singleRound(
   // The local task from its grant until it is done (sched_local_task.dart).
   SchedLocalTask? localTask;
   Future<void>? localFlow;
+  // A local run that could not start while a remote copy was out: the
+  // job's result if that copy ends without one too (SchedRemoteLost) or
+  // the daemon has nothing left for the job (SchedJobDone).
+  _SingleOutcome? localNoVerdict;
   void finish(_SingleOutcome o) {
     if (!done.isCompleted) done.complete(o);
   }
@@ -1789,8 +1817,13 @@ Future<_SingleOutcome> _singleRound(
     // A run that could not start is no verdict while a copy of the job
     // runs on another node: that copy's result stands (the daemon keeps
     // it going). With none, it ends the job red as before.
-    if (!cancelled && (infra == null || remote.isEmpty)) {
-      finish(_SingleOutcome(code, node: kSchedLocalNode));
+    if (!cancelled) {
+      final _SingleOutcome mine = _SingleOutcome(code, node: kSchedLocalNode);
+      if (infra == null || remote.isEmpty) {
+        finish(mine);
+      } else {
+        localNoVerdict = mine;
+      }
     }
   }
 
@@ -1853,11 +1886,32 @@ Future<_SingleOutcome> _singleRound(
             '${e.ran.inSeconds}s -> exit ${e.exitCode}',
           );
           finish(_SingleOutcome(e.exitCode, node: e.node));
+        case SchedRemoteLost():
+          final ({String node, DateTime start, File file})? t = remote.remove(
+            e.task,
+          );
+          log.batch(
+            batch: 1,
+            task: e.task,
+            node: e.node,
+            purpose: what,
+            paths: <String>[spec.label],
+            start: t?.start ?? DateTime.now(),
+            end: DateTime.now(),
+            exitCode: null,
+            outcome: 'infra',
+          );
+          log.say('[${e.node}] no result (${e.why})');
+          final _SingleOutcome? mine = localNoVerdict;
+          if (mine != null && remote.isEmpty) finish(mine);
         case SchedUnplaceable():
           log.say('DIST $tag: NOT RUN - no node can run it: ${e.why}');
           finish(const _SingleOutcome(kSchedUnplaceableExit));
         case SchedJobDone():
-          break;
+          // Nothing more is coming for the job: a local run that could
+          // not start while a copy was out is all there is.
+          final _SingleOutcome? mine = localNoVerdict;
+          if (mine != null) finish(mine);
         case SchedJobEnded():
           final ({int code, String text}) end = _endedOf(e.reason);
           unawaited(localTask?.cancel());

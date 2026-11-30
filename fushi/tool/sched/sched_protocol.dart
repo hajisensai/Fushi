@@ -93,7 +93,14 @@ const int kSchedProtocol = 1;
 /// and an untaken grant of a live issuer counts as held (the issuer drops
 /// it when its task ends) -- no longer covered only by the transition
 /// layer; the prepare key comes from the snapshot's own worker_prepare.sh.
-const int kSchedGeneration = 10;
+///
+/// 11: a remote batch announced with `remoteStarted` that ends without a
+/// verdict (infrastructure failure, busy at run time, killed) is announced
+/// as `remoteLost`, so a client never waits for a batch that is over (a
+/// single job whose remote copy failed waited for it forever); a daemon
+/// takes its `.alive` lock under admission.lock, where the scan that
+/// deletes unheld `.alive` files runs.
+const int kSchedGeneration = 11;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
@@ -163,6 +170,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'remoteLine': <String>['id', 'task', 'line'],
   'note': <String>['id', 'text'],
   'remoteDone': <String>['id', 'task', 'node', 'exitCode', 'ranMs'],
+  'remoteLost': <String>['id', 'task', 'node', 'why'],
   'unplaceable': <String>['id', 'units', 'why', 'noNode'],
   'jobDone': <String>['id', 'seq'],
   'jobEnded': <String>['id', 'reason', 'etaMs', 'waitedMs', 'limitMs', 'why'],

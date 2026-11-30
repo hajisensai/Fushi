@@ -210,8 +210,8 @@ class SchedNote extends SchedJobEvent {
 }
 
 /// A remote batch's verdict. Infrastructure failures never arrive here:
-/// the daemon moves those units elsewhere (or hands them back with
-/// SchedRunLocal / SchedUnplaceable).
+/// they come as [SchedRemoteLost], and the daemon moves those units
+/// elsewhere (or hands them back with SchedRunLocal / SchedUnplaceable).
 class SchedRemoteDone extends SchedJobEvent {
   const SchedRemoteDone({
     required this.task,
@@ -223,6 +223,20 @@ class SchedRemoteDone extends SchedJobEvent {
   final String node;
   final int exitCode;
   final Duration ran;
+}
+
+/// A remote batch announced by [SchedRemoteStarted] ended without a
+/// verdict ([why]: infrastructure failure, busy, killed); the daemon has
+/// already moved its units on (another node, a copy, back to the queue).
+class SchedRemoteLost extends SchedJobEvent {
+  const SchedRemoteLost({
+    required this.task,
+    required this.node,
+    required this.why,
+  });
+  final String task;
+  final String node;
+  final String why;
 }
 
 /// No node can run these units (nothing with that platform / capability,
@@ -926,6 +940,10 @@ class _DaemonJob implements SchedJobHandle {
             exitCode: m['exitCode'] as int? ?? -1,
             ran: schedMs(m['ranMs']) ?? Duration.zero,
           ),
+        );
+      case 'remoteLost':
+        _event(
+          SchedRemoteLost(task: task, node: '${m['node']}', why: '${m['why']}'),
         );
       case 'unplaceable':
         _event(

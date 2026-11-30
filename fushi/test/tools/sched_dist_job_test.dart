@@ -18,6 +18,7 @@ import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/heavy_budget.dart';
+import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
 
 // ------------------------------------------------------------ fake client
@@ -1085,6 +1086,96 @@ void main() {
       expect(client.handles.single.request.kind, SchedJobKind.analyze);
       expect(batches().single['node'], kSchedLocalNode);
       expect(batches().single['outcome'], 'failed');
+    });
+
+    group('a local run that cannot start while a remote copy is out ends '
+        'red, never hangs (review of #4694: a remote copy that failed was '
+        'only a note, and the job waited for it forever)', () {
+      for (final bool remoteFirst in <bool>[true, false]) {
+        test(remoteFirst ? 'copy lost first' : 'copy lost after', () async {
+          final FakeClient client = FakeClient((FakeHandle h) {
+            h
+              ..emit(
+                const SchedRemoteStarted(
+                  task: 'r1',
+                  node: 'self-mac',
+                  slot: 0,
+                  units: <int>[0],
+                ),
+              )
+              ..emit(
+                const SchedRunLocal(
+                  task: 't1',
+                  units: <int>[0],
+                  slot: 0,
+                  childEnvironment: <String, String>{},
+                ),
+              );
+            const SchedRemoteLost lost = SchedRemoteLost(
+              task: 'r1',
+              node: 'self-mac',
+              why: 'other: ssh dropped',
+            );
+            if (remoteFirst) {
+              h.emit(lost);
+            } else {
+              h.onLocalDone = (String task, int? exitCode) {
+                scheduleMicrotask(() => h.emit(lost));
+              };
+            }
+          });
+          final int code = await runSchedSingleJob(
+            client,
+            single(SchedJobKind.analyze, analyze),
+            runHere: (_, _) async {
+              await Future<void>.delayed(Duration.zero);
+              throw StateError('cannot start');
+            },
+            out: printed.add,
+            err: printed.add,
+            source: fakeSource,
+          ).timeout(const Duration(seconds: 10));
+          expect(code, kHeavyRedExit);
+          expect(
+            batches().map((Map<String, Object?> b) => b['outcome']),
+            containsAll(<String>['infra']),
+          );
+        });
+      }
+
+      test('the daemon has nothing more for the job', () async {
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h
+            ..emit(
+              const SchedRemoteStarted(
+                task: 'r1',
+                node: 'self-mac',
+                slot: 0,
+                units: <int>[0],
+              ),
+            )
+            ..emit(
+              const SchedRunLocal(
+                task: 't1',
+                units: <int>[0],
+                slot: 0,
+                childEnvironment: <String, String>{},
+              ),
+            );
+          h.onLocalDone = (String task, int? exitCode) {
+            scheduleMicrotask(() => h.emit(const SchedJobDone()));
+          };
+        });
+        final int code = await runSchedSingleJob(
+          client,
+          single(SchedJobKind.analyze, analyze),
+          runHere: (_, _) async => throw StateError('cannot start'),
+          out: printed.add,
+          err: printed.add,
+          source: fakeSource,
+        ).timeout(const Duration(seconds: 10));
+        expect(code, kHeavyRedExit);
+      });
     });
 
     test('placed elsewhere: its lines, then DIST ANALYZE', () async {

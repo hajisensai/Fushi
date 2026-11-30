@@ -57,7 +57,7 @@
 - **hold-back**：单单元作业（analyze / 编译检查 / 单套件测试）若某台此刻忙的机器按**本调度器自己在跑任务**的估计会更早空出并更早做完，就不在较慢的节点上开跑。只认这一种估计：别人占着的槽（本机 foreign、远端 busy）、不健康 / cannotPrepare / avoid 的节点都没有可预期的空出时刻，从不作为让路理由（守卫：`sched_policy_test.dart`「only this scheduler's own task estimates are waited for」、`sched_daemon_test.dart`「a remote slot that keeps answering busy never holds a one-suite job back」）。
 - **批大小**（test / itest）：`distChunkBudgetMs` 引导式自调度——该节点能跑的剩余权重 × 它的速度占比 ÷ 2，夹在 20 秒～4 分钟墙钟（未测速的节点先领 1 分钟探测批；coverage 一次领满）；切法同旧队列：钉选的先、重的先、至少一个。批与批之间天然可以换作业，不需要让位。
 - **内存预留**：一个作业从**第一次**因本机内存被挡起算（之后等待原因变成「槽满」也不重置，直到它有一批开跑，`schedBlockedSince`）超过 5 分钟，就预留它的本机记账，之后别的作业只能在「预算 − 预留」里拿本机容量。记账超过整机预算的作业同样如此：预留后别的作业都进不来，本机排空后它独占运行。（代数 10；此前原因一变成「槽满」就清零，小作业持续进来时大作业永远攒不够 5 分钟。）
-- **投机副本**：**只给结论由快照决定的作业（analyze、编译检查，`schedKindSpeculates`）**。作业已无待派单元、某个在跑任务预计还要 ≥90 秒、别处有可行槽能早 ≥60 秒做完、且没有别的作业要用那个槽时，放一份副本；先出结论的算数，另一份停掉；没出结论的一份（本机跑不起来，`localDone.infra`；远端基础设施失败）不停另一份。每个任务最多一份，不复制副本。测试作业从不投机（代数 10）：同一套件两次运行可能一红一绿或一挂，副本先绿会把原件的红 / 挂盖掉，还会写进 heavy 的绿缓存；跑超时的测试批次按基础设施失败重派。
+- **投机副本**：**只给结论由快照决定的作业（analyze、编译检查，`schedKindSpeculates`）**。作业已无待派单元、某个在跑任务预计还要 ≥90 秒、别处有可行槽能早 ≥60 秒做完、且没有别的作业要用那个槽时，放一份副本；先出结论的算数，另一份停掉；没出结论的一份（本机跑不起来，`localDone.infra`；远端基础设施失败）不停另一份。客户端对每个开跑过的远端批次都会收到结局：有结论是 `remoteDone`，没结论（基础设施失败、槽忙、被停）是 `remoteLost`（代数 11；此前只有一行 note，单次作业的远端副本失败、本机又起不来时永远等那份副本）。每个任务最多一份，不复制副本。测试作业从不投机（代数 10）：同一套件两次运行可能一红一绿或一挂，副本先绿会把原件的红 / 挂盖掉，还会写进 heavy 的绿缓存；跑超时的测试批次按基础设施失败重派。
 - **ETA 与 waitMax**：排队中的作业每轮用 `schedEta`（把 `schedPlace` 在模拟时间里往前推，在跑任务按估计结束、不来新活，故意偏乐观）算还要等多久，变了才推一行 `heavy: queued: N ahead, about M min (原因)`。带 `waitMax` 时：已等满就 `not admitted after N s`，已等 + ETA 超过上限就立即 `gives up now: predicted to wait about N more min`，两者都退 75。只管到第一批开跑。
 
 ## 5. 入口行为
@@ -107,7 +107,7 @@
 ## 7b. 本机授权由干活的进程持有（代数 8）
 
 - **原因**：2026-11-30 守护进程崩溃后，它发出的本机授权还在跑，下一个守护进程看不见，又把同一份槽与内存发了出去。
-- **做法**：守护进程给出本机授权（租约 `granted`、作业 `runLocal`）时在 `<heavy>/` 写 `grant-<守护进程标记>-<任务>.json`（slot-N.json 格式加 `slot`），并在消息的 `hold` 里给出同名 `.lock`；拿到授权的客户端进程（heavy.dart / dist_test.dart）自己锁住它（`sched_launch.dart` `SchedGrantHold`），租约 `release`、作业 `localDone` 之前先放锁、删文件。任何守护进程（`compat` 关着也一样）扫到被别人锁着的 grant 文件就记为 foreign，占它的槽并按登记的记账计入预算。授权消息发出到客户端加锁之间文件还没人锁：每个守护进程从启动到退出（含退休期）都锁着自己的 `grant-<标记>.alive`，签发方还活着的未领取授权同样记为 foreign（代数 10；此前这段空窗只靠兼容层的 slot 文件挡着，继任者会把它当没人持有删掉、重复授予）；签发方在任务结束时删掉没人领取的 grant 文件（客户端加锁前断线不留残余）。签发方已不在、又没人锁着的才是持有者已放手或已死，直接删；没人锁着的 `.alive` 同样删。自己的在跑任务的 grant 文件不算 foreign。退休交接时同一槽既有旧守护进程的 slot 文件又有客户端的 grant 文件，按槽只算一次。
+- **做法**：守护进程给出本机授权（租约 `granted`、作业 `runLocal`）时在 `<heavy>/` 写 `grant-<守护进程标记>-<任务>.json`（slot-N.json 格式加 `slot`），并在消息的 `hold` 里给出同名 `.lock`；拿到授权的客户端进程（heavy.dart / dist_test.dart）自己锁住它（`sched_launch.dart` `SchedGrantHold`），租约 `release`、作业 `localDone` 之前先放锁、删文件。任何守护进程（`compat` 关着也一样）扫到被别人锁着的 grant 文件就记为 foreign，占它的槽并按登记的记账计入预算。授权消息发出到客户端加锁之间文件还没人锁：每个守护进程从启动到退出（含退休期）都锁着自己的 `grant-<标记>.alive`，签发方还活着的未领取授权同样记为 foreign（代数 10；`.alive` 在 `admission.lock` 下建并加锁（代数 11），与删无人持有 `.alive` 的扫描互斥；此前这段空窗只靠兼容层的 slot 文件挡着，继任者会把它当没人持有删掉、重复授予）；签发方在任务结束时删掉没人领取的 grant 文件（客户端加锁前断线不留残余）。签发方已不在、又没人锁着的才是持有者已放手或已死，直接删；没人锁着的 `.alive` 同样删。自己的在跑任务的 grant 文件不算 foreign。退休交接时同一槽既有旧守护进程的 slot 文件又有客户端的 grant 文件，按槽只算一次。
 - **没做的**：不让客户端向新守护进程「重新登记」授权——占用的真相是持有者手里的锁，新守护进程看锁即可，另立一份登记会和锁不一致；代价是孤儿授权在新守护进程的 `--status` 里显示为 foreign、它的 `release` 记录随旧守护进程一起丢失（heavy 自己的 `history.jsonl` 照记）。还没 rebase 的旧 heavy.dart 不认 grant 文件，旧守护进程死后它可能拿到孤儿授权的槽号，这属 §8 过渡期的已知缺口。
 
 ## 8. 过渡兼容层（待删）
@@ -115,7 +115,7 @@
 - **原因**：没 rebase 的 worktree 仍跑旧 `heavy.dart`，它靠 `<heavy>/slot-N.lock` 文件锁与 `slot-N.json` 记账准入。
 - **做法**（`sched_daemon.dart` 文件头 TRANSITION LAYER，`compat` 默认开）：守护进程每给出一个本机授权，就在 `admission.lock` 下拿对应的 `slot-N.lock` 并按旧格式写 `slot-N.json`，旧工具因此看到槽被占；每 2 秒扫一遍被别人锁着的 slot 文件，记为 foreign——占常规槽，并按其登记的记账（没有就按 16 GB）计入预算。退休中的守护进程持有的槽对继任者也是 foreign。
 - **影响范围**：只有本机准入；远端节点不经这一层。它不承担调度器自身的正确性——授权在途的空窗由 §7b 的 `.alive` 锁覆盖（代数 10），删掉这层不会重复授予。
-- **清理条件**（登记在 [BUG-5648](../bugs/BUG-5648-sched-compat-layer-cleanup.md)，可逐条检查）：① `git worktree list` 里每个 worktree 都有 `fushi/tool/sched/sched_daemon.dart`（没有还跑旧 `heavy.dart` 的 checkout）；② 最近 7 天的 `<状态目录>/sched/daemon.log` 里 `foreign slot holders:` 行没有标签不以 `sched:` 开头的持有者（`grep -oE "slot [0-9]+ [^;]*\(pid" daemon.log | grep -v " sched: "` 为空）。两条都满足后删 `_takeLocalSlot` 的文件锁、`_scanForeign` 里的 slot 文件分支与 `compat` 选项（spec 第 3 期）。
+- **清理条件**（登记在 [BUG-5648](../bugs/BUG-5648-sched-compat-layer-cleanup.md)，可逐条检查）：① `git worktree list` 里每个 worktree 的 `kSchedGeneration`（`fushi/tool/sched/sched_protocol.dart`）≥ 10（没有还跑旧 `heavy.dart` 的 checkout，也没有不认 `.alive` 的代数 9 守护进程）；② 最近 7 天的 `<状态目录>/sched/daemon.log` 里 `foreign slot holders:` 行没有标签不以 `sched:` 开头的持有者（`grep -oE "slot [0-9]+ [^;]*\(pid" daemon.log | grep -v " sched: "` 为空）。两条都满足后删 `_takeLocalSlot` 的文件锁、`_scanForeign` 里的 slot 文件分支与 `compat` 选项（spec 第 3 期）。
 
 ## 9. 朋友机器（`ssh-shim`）
 

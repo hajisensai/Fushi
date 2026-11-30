@@ -320,6 +320,10 @@ class _Task {
   /// The grant lock file this local task's holder takes (`hold`), null
   /// for remote tasks or when it could not be written.
   String? grant;
+
+  /// Remote: the client was told it started (`remoteStarted`); it then
+  /// hears how it ended, `remoteDone` or `remoteLost`.
+  bool announced = false;
   bool killed = false;
 
   /// Why the daemon stopped it ([SchedTaskOutcome.cancelled] /
@@ -583,11 +587,17 @@ class SchedDaemon {
     } on FileSystemException {
       // Diagnostics only: the lock is what counts.
     }
-    heavyDir.createSync(recursive: true);
+    // Made and locked under admission.lock, where the scan that deletes
+    // unheld .alive files runs: else a scan could delete it between its
+    // creation and its lock (this daemon would hold a lock on a deleted
+    // file nobody sees) or hold it in a probe while this lock is tried
+    // (review of #4694).
     final File alive = File('${heavyDir.path}/$_aliveName');
-    final RandomAccessFile? aliveLock = schedTryLock(alive);
+    final RandomAccessFile? aliveLock = _underAdmission(
+      () => schedTryLock(alive),
+    );
     if (aliveLock == null) {
-      // pid and token are this process's: nobody else can hold it.
+      // pid and token are this process's, and no scan probes it now.
       throw StateError('${alive.path} is held by someone else');
     }
     _aliveLock = aliveLock;
@@ -2132,6 +2142,7 @@ class SchedDaemon {
       return;
     }
     j.ran(t.units);
+    t.announced = true;
     _send(j, 'remoteStarted', <String, Object?>{
       'task': t.id,
       'node': n.name,
@@ -2173,6 +2184,7 @@ class SchedDaemon {
     _guard('remote result', () {
       if (t.killed) {
         _finishTask(t, exitCode: r.exitCode, infra: r.infra ?? 'killed');
+        _sendRemoteLost(t, r.infra ?? 'killed');
         _kick();
         return;
       }
@@ -2203,6 +2215,21 @@ class SchedDaemon {
     });
   }
 
+  /// Tells [t]'s client that the remote batch it was told started is over
+  /// without a verdict (2026-11-30, review of #4694: only a note said so,
+  /// and a single job whose remote copy failed and whose local run could
+  /// not start waited for that copy forever).
+  void _sendRemoteLost(_Task t, String why) {
+    if (!t.announced) return;
+    final _Job? j = _jobs[t.job];
+    if (j == null || j.ended) return;
+    _send(j, 'remoteLost', <String, Object?>{
+      'task': t.id,
+      'node': t.node,
+      'why': why,
+    });
+  }
+
   /// A remote batch did not come to a verdict: record what it says about
   /// the node, and give its units back to the queue (or to its copy).
   void _remoteFailed(
@@ -2217,6 +2244,7 @@ class SchedDaemon {
       infra: '${kind.name}: $message',
       busy: kind == SchedRemoteFailureKind.busy,
     );
+    _sendRemoteLost(t, '${kind.name}: $message');
     final _Job? j = _jobs[t.job];
     if (t.killed || j == null || j.ended) {
       _kick();
