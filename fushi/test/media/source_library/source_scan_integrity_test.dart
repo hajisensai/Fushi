@@ -193,8 +193,7 @@ void main() {
     tmp = Directory.systemTemp.createTempSync('scan_integrity_');
   });
   tearDown(() {
-    debugResetSourceScanTempSession();
-    debugSourceScanTempRoot = null;
+    debugScratchRootOverride = null;
     try {
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     } on FileSystemException {
@@ -1131,7 +1130,7 @@ void main() {
     setUp(() {
       books = Directory(p.join(tmp.path, 'bookroot'))..createSync();
       EpubStorage.debugBaseDirectoryOverride = books.path;
-      debugSourceScanTempRoot = Directory(p.join(tmp.path, 'scan_tmp'));
+      debugScratchRootOverride = Directory(p.join(tmp.path, 'scan_tmp'));
     });
     tearDown(() {
       EpubStorage.debugBaseDirectoryOverride = null;
@@ -1178,7 +1177,7 @@ void main() {
     setUp(() {
       EpubStorage.debugBaseDirectoryOverride = p.join(tmp.path, 'bookroot');
       Directory(p.join(tmp.path, 'bookroot')).createSync();
-      debugSourceScanTempRoot = Directory(p.join(tmp.path, 'scan_tmp'));
+      debugScratchRootOverride = Directory(p.join(tmp.path, 'scan_tmp'));
     });
     tearDown(() {
       EpubStorage.debugBaseDirectoryOverride = null;
@@ -1350,56 +1349,6 @@ void main() {
       expect(await sweepStaleOneShotSources(db), 0);
       expect((await _rowsByUid(db)).keys, <String>['video/01']);
     });
-
-    test('临时目录清扫：死会话的目录被回收，本进程自己的会话不动', () async {
-      final Directory root = Directory(p.join(tmp.path, 'scan_tmp'));
-      debugSourceScanTempRoot = root;
-      final Directory mine = createSourceScanTempDir('m1c_scan_books_');
-      File(p.join(mine.path, 'book.epub')).writeAsBytesSync(<int>[1]);
-
-      // 死会话：锁文件在、没人持锁，目录里留着半本书。
-      File(p.join(root.path, 's4242_1.lock')).writeAsBytesSync(<int>[]);
-      final Directory dead = Directory(
-        p.join(root.path, 's4242_1', 'm1c_scan_manga_x'),
-      )..createSync(recursive: true);
-      File(p.join(dead.path, 'p001.jpg')).writeAsBytesSync(<int>[1, 2]);
-      // 清到一半的残留：有目录没锁文件。
-      final Directory orphan = Directory(p.join(root.path, 's7_7'))
-        ..createSync();
-
-      final int reclaimed = await sweepDeadSourceScanSessions();
-
-      expect(reclaimed, 2);
-      expect(dead.parent.existsSync(), isFalse);
-      expect(File(p.join(root.path, 's4242_1.lock')).existsSync(), isFalse);
-      expect(orphan.existsSync(), isFalse);
-      expect(
-        File(p.join(mine.path, 'book.epub')).existsSync(),
-        isTrue,
-        reason: '本进程正在用的临时目录不能被自己的清扫删掉',
-      );
-    });
-
-    test(
-      '临时目录清扫：另一个句柄持着锁的会话（活着的另一个实例）原样留着',
-      () async {
-        final Directory root = Directory(p.join(tmp.path, 'scan_tmp'))
-          ..createSync();
-        debugSourceScanTempRoot = root;
-        final RandomAccessFile holder = File(
-          p.join(root.path, 's9_9.lock'),
-        ).openSync(mode: FileMode.write)..lockSync(FileLock.exclusive);
-        addTearDown(holder.closeSync);
-        final Directory theirs = Directory(p.join(root.path, 's9_9', 'x'))
-          ..createSync(recursive: true);
-
-        expect(await sweepDeadSourceScanSessions(), 0);
-        expect(theirs.existsSync(), isTrue);
-      },
-      // POSIX 的文件锁按进程算，同一进程里第二个句柄照样拿得到，测不出「别的进程
-      // 持锁」；Windows 的锁按句柄算，同进程就能验。
-      skip: Platform.isWindows ? false : 'POSIX 文件锁是进程级的，同进程无法模拟',
-    );
   });
 }
 

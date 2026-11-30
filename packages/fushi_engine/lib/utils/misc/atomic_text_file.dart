@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
 import 'package:path/path.dart' as p;
 
 /// 本 isolate 的临时文件名标签：`pid` 区分进程，随机数区分同一进程里的各个
@@ -281,14 +282,19 @@ const Duration kAtomicWriteLockFileOpenWaitLimit = Duration(seconds: 5);
 /// 两次打开之间的间隔从 1 毫秒起翻倍，到这个值为止。
 const Duration _kLockFileOpenMaxPause = Duration(milliseconds: 64);
 
-/// Windows 上读写互斥用的锁文件：系统临时目录里固定的一个，内容永远为空（锁的是
-/// 文件末尾之外的字节区间）。没人开着它时会被清理工具删掉，下次用到时重新建
-/// 出来；正被删的那一刻怎么打开见 [_openWindowsReplaceLockFile]。
+/// Windows 上读写互斥用的锁文件：操作系统临时目录（`%TEMP%`，按用户分）里固定的
+/// 一个，内容永远为空（锁的是文件末尾之外的字节区间）。没人开着它时会被清理工具删掉，
+/// 下次用到时重新建出来；正被删的那一刻怎么打开见 [_openWindowsReplaceLockFile]。
+///
+/// **落点是跨版本的互斥契约，不随专属临时根搬**：同一个用户同时开着的新旧版本进程
+/// （升级途中没退的旧 fushi_server + 新 app）必须锁同一个文件，搬走的那一版与没搬的
+/// 那一版之间互斥就失效了。它是 0 字节的锁，不是 Fushi 的临时数据，不进存储统计，
+/// 旧残留清扫也不认它（不在登记表里）。
 final File _windowsReplaceLockFile = File(
-  p.join(Directory.systemTemp.path, kAtomicWriteReplaceLockFileName),
+  p.join(systemTempRootDirectory().path, kAtomicWriteReplaceLockFileName),
 );
 
-/// [_windowsReplaceLockFile] 的文件名。
+/// [_windowsReplaceLockFile] 的文件名（冻结名）。
 const String kAtomicWriteReplaceLockFileName = 'fushi-atomic-write.lock';
 
 /// [target] 在锁文件上对应的字节偏移：规范化路径（Windows 上不分大小写）的

@@ -328,6 +328,22 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  // Runs here: the patched third-party packages are path overrides on links
+  // under .dart_tool/fushi_patched/ (fushi/tool/patched_pub.dart); a checkout
+  // / merge since the last run may have changed ci/patches, so the links are
+  // brought to this tree's patch set first (a no-op when they already are).
+  if (checkout != null &&
+      File('$checkout/fushi/tool/patched_pub.dart').existsSync()) {
+    final int link = await _linkPatchedPub(command, checkout);
+    if (link != 0) {
+      stderr.writeln(
+        'heavy: fushi/tool/patched_pub.dart link failed (exit $link); not '
+        'running $label against stale patched packages',
+      );
+      exit(link);
+    }
+  }
+
   // Runs here: strings.g.dart is not tracked, so a checkout / merge since the
   // last run may have deleted or outdated it (test_flow/heavy_i18n.dart).
   if (checkout != null &&
@@ -1049,6 +1065,33 @@ class _DistAttempt implements HeavyOffloadAttempt {
       return kHeavyCallerGoneExit;
     }
     return code;
+  }
+}
+
+/// Runs `fushi/tool/patched_pub.dart link` (a no-op when the links already
+/// match ci/patches) with the SDK of [command]; its exit code. Output goes to
+/// stderr so an analyze's stdout stays the analyzer's.
+Future<int> _linkPatchedPub(List<String> command, String checkout) async {
+  final String dart = heavyI18nDart(
+    command,
+    checkout: checkout,
+    fallback: Platform.resolvedExecutable,
+    isWindows: Platform.isWindows,
+  );
+  try {
+    final Process p = await Process.start(dart, <String>[
+      '$checkout/fushi/tool/patched_pub.dart',
+      'link',
+      '--repo=$checkout',
+    ]);
+    final Future<void> out = p.stdout.forEach(stderr.add);
+    final Future<void> err = p.stderr.forEach(stderr.add);
+    final int code = await p.exitCode;
+    await Future.wait(<Future<void>>[out, err]);
+    return code;
+  } on ProcessException catch (e) {
+    stderr.writeln('heavy: cannot start $dart: ${e.message}');
+    return 127;
   }
 }
 
