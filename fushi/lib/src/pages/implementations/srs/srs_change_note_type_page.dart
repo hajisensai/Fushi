@@ -89,6 +89,8 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
 
   bool get _standardPair => !widget.from.isCloze && !_to.isCloze;
 
+  /// 重算「会丢掉几张卡」。预演只读卡片缓存（不物化笔记，BUG-5650），只取决于目标类型与模板映射：
+  /// 换目标类型、改模板映射时调；改字段映射不影响它，不调。
   Future<void> _refreshPreview() async {
     final int seq = ++_previewSeq;
     try {
@@ -97,7 +99,6 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
       final SrsNoteTypeChangePreview p = await store.previewNoteTypeChange(
         noteIds: widget.noteIds,
         targetTypeId: _to.id,
-        fieldMap: _fieldMap,
         templateMap: _templateMap,
       );
       if (mounted && seq == _previewSeq) setState(() => _preview = p);
@@ -106,7 +107,8 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
     }
   }
 
-  void _update(VoidCallback change) {
+  /// 改了目标类型或模板映射：卡片计数随之重算。
+  void _updateCards(VoidCallback change) {
     setState(change);
     unawaited(_refreshPreview());
   }
@@ -140,7 +142,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
     final SrsNoteTypeView to = widget.targets.firstWhere(
       (SrsNoteTypeView v) => v.id == id,
     );
-    _update(() {
+    _updateCards(() {
       _to = to;
       _fieldMap = srsDefaultFieldMap(widget.from, to);
       _templateMap = srsDefaultTemplateMap(widget.from, to);
@@ -167,7 +169,8 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
       ],
     );
     if (id == null || !mounted) return;
-    _update(() => _fieldMap[target.id] = id == _none ? null : id);
+    // 字段映射只决定写进去的正文，不影响卡片计数：不重算预演。
+    setState(() => _fieldMap[target.id] = id == _none ? null : id);
   }
 
   Future<void> _pickTemplate(SrsTemplateDef target) async {
@@ -187,7 +190,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
       ],
     );
     if (id == null || !mounted) return;
-    _update(() {
+    _updateCards(() {
       // 一张旧卡只能被一个新模板接手：选中的旧模板从别的新模板上摘掉。
       if (id != _none) {
         for (final String k in _templateMap.keys.toList()) {

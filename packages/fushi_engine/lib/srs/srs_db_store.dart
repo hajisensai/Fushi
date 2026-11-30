@@ -536,20 +536,19 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   Future<List<String>> noteIdsOfType(String noteTypeId, {int? limit}) =>
       storeNoteIdsOfType(noteTypeId, limit: limit);
 
-  /// [views]：调用方刚读过这批笔记时给它，这里不再读一遍（见 `storePreviewNoteTypeChange`）。
+  @override
+  Future<SrsNoteTypeView> sourceTypeOf(List<String> noteIds) =>
+      storeSourceTypeOf(noteIds);
+
   @override
   Future<SrsNoteTypeChangePreview> previewNoteTypeChange({
     required List<String> noteIds,
     required String targetTypeId,
-    required Map<String, String?> fieldMap,
     required Map<String, String?> templateMap,
-    Map<String, SrsNoteView?>? views,
   }) => storePreviewNoteTypeChange(
     noteIds: noteIds,
     targetTypeId: targetTypeId,
-    fieldMap: fieldMap,
     templateMap: templateMap,
-    views: views,
   );
 
   @override

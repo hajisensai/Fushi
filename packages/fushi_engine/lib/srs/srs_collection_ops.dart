@@ -222,6 +222,16 @@ enum SrsCollectionOp<Req, Res> {
     SrsRemoteWire.stringsFrom,
   ),
 
+  /// 「更改笔记类型」认源类型：回类型引用，或说明为什么认不出（类型不一、笔记不存在）——客户端据此抛与本机库相同的
+  /// [ArgumentError]（主机的异常过线只剩一个 400，分不出这两种情况）。
+  sourceTypeOf<List<String>, SrsRemoteSourceType>(
+    'sourceTypeOf',
+    _idsArgs,
+    _idsReq,
+    SrsRemoteWire.sourceType,
+    SrsRemoteWire.sourceTypeFrom,
+  ),
+
   /// 浏览命令是查询会话（结果可能很大），不进幂等缓存；浏览里的批量改走写操作。请求里的命令只能是内核目录里
   /// 标了浏览会话、且宿主策略放行远程的那几条（[_browseReq]）。
   browseCommand<SrsBrowseRequest, SrsSync2Result>(

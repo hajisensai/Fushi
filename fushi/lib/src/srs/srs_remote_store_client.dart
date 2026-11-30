@@ -889,18 +889,40 @@ class SrsRemoteStore implements SrsCollection {
       _invoke(SrsCollectionOp.noteIdsOfType, (type: noteTypeId, limit: limit));
 
   @override
+  Future<SrsNoteTypeView> sourceTypeOf(List<String> noteIds) async {
+    if (noteIds.isEmpty) throw ArgumentError('no notes');
+    final SrsRemoteSourceType r = await _invoke(
+      SrsCollectionOp.sourceTypeOf,
+      noteIds,
+    );
+    if (r.missing case final String id) {
+      throw ArgumentError.value(id, 'noteId', 'not found');
+    }
+    final SrsRemoteTypeRef? ref = r.type;
+    if (ref == null) throw ArgumentError('notes have different note types');
+    final List<SrsNoteTypeView> types = await _typesOf(<SrsRemoteTypeRef>[ref]);
+    if (types.length != 1) {
+      throw SrsRemoteBadResponse(
+        SrsCollectionOp.sourceTypeOf.wire,
+        const SrsRemoteWireError('sourceTypeOf.type'),
+      );
+    }
+    return types.single;
+  }
+
+  @override
   Future<SrsNoteTypeChangePreview> previewNoteTypeChange({
     required List<String> noteIds,
     required String targetTypeId,
-    required Map<String, String?> fieldMap,
     required Map<String, String?> templateMap,
   }) async {
     const SrsCollectionOp<SrsNoteTypeChangeRequest, SrsRemoteNoteTypeChange>
     op = SrsCollectionOp.previewNoteTypeChange;
+    // 请求与 changeNoteType 共用一个形状；预演只看模板映射（卡片计数），字段映射不过线。
     final SrsRemoteNoteTypeChange c = await _invoke(op, (
       noteIds: noteIds,
       targetTypeId: targetTypeId,
-      fieldMap: fieldMap,
+      fieldMap: const <String, String?>{},
       templateMap: templateMap,
     ));
     final List<SrsNoteTypeView> types = await _typesOf(<SrsRemoteTypeRef>[
@@ -916,7 +938,8 @@ class SrsRemoteStore implements SrsCollection {
     return SrsNoteTypeChangePreview(
       from: types[0],
       to: types[1],
-      plans: c.plans,
+      linkedCards: c.linkedCards,
+      droppedCards: c.droppedCards,
     );
   }
 
