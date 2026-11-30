@@ -6,8 +6,9 @@ import 'package:flutter/painting.dart'
 import 'package:flutter/services.dart' show ByteData, rootBundle;
 import 'package:fushi/src/utils/components/accent_logo_image.dart';
 import 'package:fushi/src/utils/misc/logo_accent_tint.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 图标预设偏好键（与已有 Android 切换共用同一 key）。
 const String iconPresetPrefKey = 'app_icon_preset';
@@ -163,7 +164,7 @@ String? windowIconAssetForPreset(String key) {
 Future<String> exportPresetIconToFile(String presetKey) async {
   final String asset =
       windowIconAssetForPreset(presetKey) ?? presetIconAssets['default']!;
-  final Directory dir = await getApplicationSupportDirectory();
+  final Directory dir = await AppPaths.platformSupportRootDirectory();
   final File file = File('${dir.path}/window_icon_$presetKey.png');
   final ByteData data = await rootBundle.load(asset);
   await file.writeAsBytes(
@@ -176,9 +177,9 @@ Future<String> exportPresetIconToFile(String presetKey) async {
 /// 把用户选择的自定义图片拷贝到 app support 目录（稳定路径，便于启动重应用）。
 /// 返回拷贝后的路径。
 Future<String> persistCustomIconFile(String sourcePath) async {
-  final Directory dir = await getApplicationSupportDirectory();
+  final Directory dir = await AppPaths.platformSupportRootDirectory();
   // 固定单一落点：原生 WIC 按内容解码不依赖扩展名，固定路径避免换图时残留孤儿文件。
-  final File dest = File('${dir.path}/window_icon_custom.png');
+  final File dest = File(AppStorageArea.windowIconCustom.pathUnder(dir.path));
   await File(sourcePath).copy(dest.path);
   return dest.path;
 }

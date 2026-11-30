@@ -27,8 +27,31 @@ import 'package:fushi_server/src/native_libs.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
 
-/// 词典引擎原生库路径的环境变量覆盖（与 `FUSHI_P2P_LIB` 同一约定）。
-const String kFushiDictsLibEnv = 'FUSHI_DICTS_LIB';
+/// fushidicts 原生库加载不了（文件缺失 / 架构不符 / 缺导出）。
+///
+/// fushidicts 是**硬依赖**（native/crates.json：`required: always`，服务端 bundle 随包）：走到
+/// 这里说明部署坏了，所以服务端启动失败并点名库与修法，而不是带着「查词不可用」照常起服务
+/// （拍板 design-arch-b1-native-no-fallback-rest）。
+///
+/// 是 [Error] 而不是 [Exception]：部署缺陷，调用方不该当业务失败接住重试。
+final class ServerDictionaryEngineLoadError extends Error {
+  ServerDictionaryEngineLoadError(this.libraryPath, this.cause);
+
+  /// 点名加载的路径；null = 按加载器的默认顺序找（[kFushiDictsLibEnv]、随包位置、裸名）。
+  final String? libraryPath;
+
+  /// 加载器抛出的原始错误（`DynamicLibrary.open` / 符号查找的 [ArgumentError]）。
+  final Object cause;
+
+  @override
+  String toString() => tr(
+    'fushidicts 原生库加载失败（${libraryPath ?? 'libfushidicts_ffi 裸名'}）：$cause\n'
+        '把 libfushidicts_ffi 放到 bin/../lib/，或设 $kFushiDictsLibEnv 指向它',
+    'Failed to load the fushidicts native library '
+        '(${libraryPath ?? 'libfushidicts_ffi bare name'}): $cause\n'
+        'Put libfushidicts_ffi in bin/../lib/, or set $kFushiDictsLibEnv to point to it',
+  );
+}
 
 /// 变形表目录（含 `manifest.json` + `<lang>.json`）的环境变量覆盖。
 const String kFushiTransformsDirEnv = 'FUSHI_TRANSFORMS_DIR';
@@ -238,8 +261,6 @@ class ServerDictionaryHost {
   final String? _libraryPath;
   final Directory? _transformsDir;
 
-  bool _available = false;
-  String? _unavailableReason;
   _DictionarySnapshot _snapshot = const _DictionarySnapshot(
     termOrder: <String>[],
     hidden: <String>{},
@@ -247,12 +268,6 @@ class ServerDictionaryHost {
   );
   int _loadedCount = 0;
   bool _transformsLoaded = false;
-
-  /// 引擎是否可用（原生库加载成功）。不可用时互联的查词 / 词典媒体路由不接线。
-  bool get available => _available;
-
-  /// 不可用的原因（给日志 / WebUI）；可用时为 null。
-  String? get unavailableReason => _unavailableReason;
 
   /// 当前装进引擎的词典数（四桶合计，不去重）。
   int get loadedCount => _loadedCount;
@@ -266,33 +281,23 @@ class ServerDictionaryHost {
   /// 变形表是否已预载进引擎（给 WebUI 状态行：没装时「食べた」查不到「食べる」）。
   bool get transformsLoaded => _transformsLoaded;
 
-  /// 加载原生库、预载变形表、按 DB 装载词典。原生库加载不了返回 false 并记下原因，
-  /// 服务端照常起（词典只是存储中转，查词不可用）。
-  Future<bool> start() async {
+  /// 加载原生库、预载变形表、按 DB 装载词典。原生库加载不了抛
+  /// [ServerDictionaryEngineLoadError]：服务端启动失败，不带着查不了词的引擎起服务。
+  Future<void> start() async {
     FushiDicts.nativeLibraryPath = _libraryPath;
     FushiDicts.unionFilterCacheDirectory = indexCacheDirectory?.path;
     try {
       // 空引擎探一次原生库：dlopen / 符号缺失在这里暴露，而不是在第一次查词时。
       FushiDicts.initializeTyped();
-    } catch (e, st) {
-      _available = false;
-      _unavailableReason = tr(
-        'fushidicts 原生库加载失败'
-            '（${_libraryPath ?? 'libfushidicts_ffi 裸名'}）：$e',
-        'Failed to load the fushidicts native library '
-            '(${_libraryPath ?? 'libfushidicts_ffi bare name'}): $e',
+    } on ArgumentError catch (e, st) {
+      Error.throwWithStackTrace(
+        ServerDictionaryEngineLoadError(_libraryPath, e),
+        st,
       );
-      engineLog.log('ServerDictionaryHost.start', e, st);
-      return false;
     }
-    _available = true;
-    _unavailableReason = null;
-    // 删 / 覆盖词典目录前释放映射（BUG-1756），与 app 的装配一致。
-    withDictionaryMappingsReleased = FushiDicts.withMappingsReleased;
     await _preloadTransforms();
     await upgradeDictionaryFormats();
     await refresh();
-    return true;
   }
 
   /// 把 DB 里全部词典目录原地升级到当前磁盘格式（[FushiDicts.upgradeDictionaryFormats]），
@@ -304,7 +309,6 @@ class ServerDictionaryHost {
   /// 不阻止启动。与删 / 覆盖词典（管理接口经 [withDictionaryMappingsReleased]）的
   /// 串行由 [FushiDicts.upgradeDictionaryFormats] 的借用账本保证。
   Future<void> upgradeDictionaryFormats() async {
-    if (!_available) return;
     try {
       final List<DictionaryMetaRow> rows = await db.getAllDictionaryMetadata();
       final List<String> dirs = <String>[
@@ -377,7 +381,6 @@ class ServerDictionaryHost {
   /// 部分的 kanjiHidden 仍按 metadata 在装载时生效（请求方的名单只按名字，表达不了
   /// 「这本的汉字部分」）。
   Future<void> refresh() async {
-    if (!_available) return;
     final List<DictionaryMetaRow> rows = await db.getAllDictionaryMetadata()
       ..sort(
         (DictionaryMetaRow a, DictionaryMetaRow b) =>
@@ -498,7 +501,6 @@ class ServerDictionaryHost {
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     RemoteLookupDictionaryConfig? config,
   }) {
-    if (!_available) return null;
     final String term = normalizeServerSearchTerm(rawTerm);
     if (term.trim().isEmpty) return null;
     final ServerDictionarySelection selection = _selectionFor(config);
@@ -548,7 +550,6 @@ class ServerDictionaryHost {
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     RemoteLookupDictionaryConfig? config,
   }) {
-    if (!_available) return null;
     final String term = normalizeServerSearchTerm(rawTerm);
     if (term.trim().isEmpty) return null;
     final ServerDictionarySelection selection = _selectionFor(config);
@@ -592,15 +593,13 @@ class ServerDictionaryHost {
 
   /// 词典名 → 词典自带 CSS，给 `/api/lookup/dictionary/styles`（对端弹窗渲染本机结果）。
   Map<String, String> styles() {
-    if (!_available || !FushiDicts.isInitialized) {
-      return const <String, String>{};
-    }
+    if (!FushiDicts.isInitialized) return const <String, String>{};
     return FushiDicts.dictionaryStyles;
   }
 
   /// 词典媒体字节（外字 / 音调图），给 `/api/media/dictionary` 与制卡落缓存。
   Uint8List? mediaFile(String dictionary, String path) {
-    if (!_available || !FushiDicts.isInitialized) return null;
+    if (!FushiDicts.isInitialized) return null;
     return FushiDicts.instance.getMediaFile(dictionary, path);
   }
 
@@ -878,7 +877,7 @@ String? resolveFushiDictsLibraryPath({
   final String? env = (environment ?? Platform.environment)[kFushiDictsLibEnv];
   if (env != null && env.trim().isNotEmpty) return env.trim();
   return locateBundledLibrary(
-    fushiDictsLibraryName(),
+    fushiDictsLibraryFileName(),
     executablePath: executablePath,
   );
 }

@@ -47,6 +47,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
+    show ShelfCoverPlaceholder;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -560,13 +562,8 @@ class _CurrentBanner extends StatelessWidget {
               child: Image(
                 image: image,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => ColoredBox(
-                  color: scheme.surfaceContainerHighest,
-                  child: FushiIcon(
-                    FushiIcons.brokenImage,
-                    color: scheme.outline,
-                  ),
-                ),
+                errorBuilder: (_, _, _) =>
+                    const ShelfCoverPlaceholder(icon: FushiIcons.brokenImage),
               ),
             ),
           ),
@@ -610,7 +607,6 @@ class _CandidateTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final String? label = candidate.label;
     return FushiHoverLift(
       enabled: enabled,
@@ -628,13 +624,8 @@ class _CandidateTile extends StatelessWidget {
                 image: candidate.preview,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
-                errorBuilder: (_, _, _) => ColoredBox(
-                  color: scheme.surfaceContainerHighest,
-                  child: FushiIcon(
-                    FushiIcons.brokenImage,
-                    color: scheme.outline,
-                  ),
-                ),
+                errorBuilder: (_, _, _) =>
+                    const ShelfCoverPlaceholder(icon: FushiIcons.brokenImage),
               ),
               if (label != null)
                 Align(

@@ -300,7 +300,7 @@ class _PackageHandlers {
           final Map<String, Object?> result = await runMangaAudioPackageImport(
             _deps.appModel,
             plan,
-            runId: task.id,
+            runId: task.id.value,
             busy: (String bookKey) =>
                 ttsMangaBusyReason(_deps, bookKey, except: task),
             onProgress: task.report,

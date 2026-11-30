@@ -57,7 +57,6 @@ Future<void> main() async {
       db: db,
       prefs: prefs,
       identity: await ServerIdentity.loadOrCreate(prefs),
-      p2pAvailable: () => true,
     );
     host = h;
     await h.start();

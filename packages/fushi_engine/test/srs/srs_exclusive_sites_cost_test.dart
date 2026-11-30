@@ -10,7 +10,6 @@
 //   `media_gc_collect`；
 // - 保留期维护：`media_gc_queue` + `media_gc_collect`；
 // - 带基准的远程作答：读卡缓存行 + 预览 + `apply` → 预览 + 带 `expectLast` 的 `apply`。
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -21,13 +20,12 @@ import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_purge.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
-import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
-import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/srs_bulk_fixture.dart';
+import 'support/srs_remote_wire.dart';
 import 'package:fushi_engine/srs/srs_reads.dart';
 
 typedef _Cost = ({int statements, int core});
@@ -147,29 +145,20 @@ void main() {
       readMedia: (String name) async => null,
     );
     Future<int> answer(String card, String? base, String request) async {
-      final shelf.Response res = await handleSrsRemoteStoreRequest(
+      final (int status, _) = await srsRemoteCall(
         service,
-        shelf.Request(
-          'POST',
-          Uri.parse('http://host/api/srs/remote2/call'),
-          body: jsonEncode(<String, Object?>{
-            'g': 4,
-            'profile': kBulkUid,
-            'op': 'answerAndStudy',
-            'request': request,
-            'args': <String, Object?>{
-              'card': card,
-              'rating': 3,
-              'durationMs': 1000,
-              'checkBase': true,
-              'base': base,
-            },
-          }),
-        ),
-        'POST',
-        '/api/srs/remote2/call',
+        'answerAndStudy',
+        profile: kBulkUid,
+        request: request,
+        args: <String, Object?>{
+          'card': card,
+          'rating': 3,
+          'durationMs': 1000,
+          'checkBase': true,
+          'base': base,
+        },
       );
-      return res.statusCode;
+      return status;
     }
 
     // 远程复习 V2（G10-2）每个回包的信封带牌组树标签（`tt`，srs_remote_store.dart `_treeWire`），按结构键缓存在服务
@@ -211,7 +200,11 @@ void main() {
     print('WRITE_COST reads cold: $coldReads | warm: $warmReads');
     // 路由上剩下的 srs.db 往返都是内核读命令（计数器只数读命令；写在内核命令里），以前是 Drift 的 SELECT。
     // 钉住读了哪几种：多出别的读（例如整表扫日志）就是路由变重了。
-    expect(coldKinds, <String>{'edits', 'entities'}, reason: coldReads);
+    expect(coldKinds, <String>{
+      'edits',
+      'deck_tree',
+      'entities',
+    }, reason: coldReads);
     expect(warmKinds, isEmpty, reason: warmReads);
     expect(costs, <String, _Cost>{
       'applyPlan': (statements: 0, core: 1),
@@ -219,9 +212,9 @@ void main() {
       'mergeNotes': (statements: 0, core: 1),
       'purgeNotesNow': (statements: 0, core: 3),
       'purgeExpired': (statements: 0, core: 2),
-      // 冷的 4 条都是读命令（上面钉了种类），不是这一步收掉的那条读卡缓存行；读站点改成命令归第 14 步。原期望
+      // 冷的 3 条都是读命令（牌组树由内核一跳物化，少了一条实体原料读）（上面钉了种类），不是这一步收掉的那条读卡缓存行；读站点改成命令归第 14 步。原期望
       // （6 条、2 条命令）量的是 V1 路由。
-      'remoteAnswerCold': (statements: 4, core: 3),
+      'remoteAnswerCold': (statements: 3, core: 3),
       'remoteAnswer': (statements: 0, core: 2),
     });
   });

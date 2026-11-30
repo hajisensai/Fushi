@@ -72,6 +72,7 @@ pub mod media;
 pub mod migrate;
 pub mod native;
 pub mod oldroot;
+pub mod op_catalog;
 pub(crate) mod pack;
 #[cfg(test)]
 pub(crate) mod parity;

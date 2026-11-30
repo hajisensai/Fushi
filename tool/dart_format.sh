@@ -15,8 +15,14 @@
 #   ci/patches/                     patch payloads applied verbatim to the pub cache
 #   packages/flutter_inappwebview_{linux,windows}/  forks rebased against upstream
 #   *.g.dart / *.freezed.dart / *.mocks.dart        generator output
-# Run after pub get: the formatter reads each package's language version from
-# .dart_tool/package_config.json.
+# Run after pub get — the workspace one AND tool/pub_get_standalone.sh (bootstrap
+# does both): the formatter reads each package's language version from the
+# nearest .dart_tool/package_config.json. A standalone package that was not
+# resolved has none of its own, so its files fall under the root package
+# `fushi_workspace` and get that package's language version (another style).
+# The script checks this itself before formatting and exits 2 when a package
+# in scope is not resolved (guards: fushi/test/build/dart_format_gate_guard_test.dart,
+# fushi/test/build/standalone_packages_guard_test.dart).
 set -euo pipefail
 
 mode="${1:-}"
@@ -31,14 +37,18 @@ esac
 
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
+out_of_scope=(
+  ':(exclude)third_party/**'
+  ':(exclude)references/**'
+  ':(exclude)ci/patches/**'
+  ':(exclude)packages/flutter_inappwebview_linux/**'
+  ':(exclude)packages/flutter_inappwebview_windows/**'
+)
+
 list="$(mktemp)"
 trap 'rm -f "$list"' EXIT
 git ls-files -z -- '*.dart' \
-  ':(exclude)third_party/**' \
-  ':(exclude)references/**' \
-  ':(exclude)ci/patches/**' \
-  ':(exclude)packages/flutter_inappwebview_linux/**' \
-  ':(exclude)packages/flutter_inappwebview_windows/**' \
+  "${out_of_scope[@]}" \
   ':(exclude,glob)**/*.g.dart' \
   ':(exclude,glob)**/*.freezed.dart' \
   ':(exclude,glob)**/*.mocks.dart' >"$list"
@@ -46,6 +56,31 @@ git ls-files -z -- '*.dart' \
 if [ ! -s "$list" ]; then
   echo "dart_format: no Dart files selected (pathspec broken?)" >&2
   exit 1
+fi
+
+# Self-check: every package in scope is resolved. A workspace member
+# (`resolution: workspace`) is covered by the root package_config.json, any
+# other package (the root itself, and the ones tool/pub_get_standalone.sh
+# lists) by its own. Without it the formatter would not fail: it would hand
+# the package's files to the next package_config.json up the tree and format
+# them at that package's language version -- a wrong verdict in `check`, a
+# wrong rewrite in `fix`. So an unresolved package is refused here.
+unresolved=()
+while IFS= read -r -d '' pubspec; do
+  dir="$(dirname "$pubspec")"
+  if grep -qE '^resolution:[[:space:]]*workspace[[:space:]]*$' "$pubspec"; then
+    config=.dart_tool/package_config.json
+  else
+    config="$dir/.dart_tool/package_config.json"
+  fi
+  if [ ! -f "$config" ]; then
+    unresolved+=("$dir (no $config)")
+  fi
+done < <(git ls-files -z -- 'pubspec.yaml' '**/pubspec.yaml' "${out_of_scope[@]}")
+if [ "${#unresolved[@]}" -ne 0 ]; then
+  printf 'dart_format: package not resolved: %s\n' "${unresolved[@]}" >&2
+  echo "::error title=dart format::Unresolved packages above: their files would be formatted at another package's language version. Run: flutter pub get && bash tool/pub_get_standalone.sh" >&2
+  exit 2
 fi
 
 set +e

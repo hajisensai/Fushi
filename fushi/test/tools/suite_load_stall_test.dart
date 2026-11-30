@@ -1,0 +1,449 @@
+// 测试运行卡在套件加载阶段：分钟级判停滞、报出套件名、只重试一次
+// （tool/test_flow/suite_load_stall.dart）。
+//
+// 背景（2026-11-29）：packages/fushi_engine 的一次运行卡在某个套件的加载阶段，
+// 30 分钟后才被 heavy 的「无 CPU」上限结束；该套件单独跑是绿的。
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/test_flow/flutter_test_failure_filter.dart';
+import '../../tool/test_flow/suite_load_stall.dart';
+
+String _suite(int id, String path) => jsonEncode(<String, Object?>{
+  'type': 'suite',
+  'suite': <String, Object?>{'id': id, 'platform': 'vm', 'path': path},
+});
+
+String _start(int id, int suite, String name) => jsonEncode(<String, Object?>{
+  'type': 'testStart',
+  'test': <String, Object?>{
+    'id': id,
+    'name': name,
+    'suiteID': suite,
+    'groupIDs': <int>[],
+  },
+});
+
+String _done(int id, {bool hidden = false, String result = 'success'}) =>
+    jsonEncode(<String, Object?>{
+      'type': 'testDone',
+      'testID': id,
+      'result': result,
+      'hidden': hidden,
+      'skipped': false,
+    });
+
+String _group(int id, int suite, int tests) => jsonEncode(<String, Object?>{
+  'type': 'group',
+  'group': <String, Object?>{
+    'id': id,
+    'suiteID': suite,
+    'parentID': null,
+    'name': '',
+    'testCount': tests,
+  },
+});
+
+String _error(int test) => jsonEncode(<String, Object?>{
+  'type': 'error',
+  'testID': test,
+  'error': 'boom',
+  'stackTrace': '',
+  'isFailure': true,
+});
+
+/// 套件 0 跑完（2 个用例），套件 1 还在加载。
+List<String> _oneFinishedOneLoading({bool firstFails = false}) => <String>[
+  _suite(0, 'test/a_test.dart'),
+  _start(1, 0, 'loading test/a_test.dart'),
+  _suite(1, 'test/b_test.dart'),
+  _start(2, 1, 'loading test/b_test.dart'),
+  _done(1, hidden: true),
+  _group(3, 0, 2),
+  _start(4, 0, 'a one'),
+  if (firstFails) _error(4),
+  _done(4, result: firstFails ? 'failure' : 'success'),
+  _start(5, 0, 'a two'),
+  _done(5),
+];
+
+void main() {
+  DateTime clock = DateTime(2026, 11, 29, 12);
+  SuiteLoadWatch watch() => SuiteLoadWatch(now: () => clock);
+
+  setUp(() => clock = DateTime(2026, 11, 29, 12));
+
+  test('上限是分钟级，且高于冷编译的无事件时间', () {
+    expect(
+      kSuiteLoadStallLimit,
+      lessThanOrEqualTo(const Duration(minutes: 10)),
+    );
+    expect(kSuiteLoadStallLimit, greaterThan(const Duration(minutes: 4)));
+  });
+
+  test('有套件在加载、且超过上限没有任何事件：报出这些套件', () {
+    final SuiteLoadWatch w = watch();
+    _oneFinishedOneLoading().forEach(w.addLine);
+    expect(w.loading, <String>['test/b_test.dart']);
+    expect(w.stalled(), isEmpty);
+    clock = clock.add(kSuiteLoadStallLimit - const Duration(seconds: 1));
+    expect(w.stalled(), isEmpty);
+    clock = clock.add(const Duration(seconds: 1));
+    expect(w.stalled(), <String>['test/b_test.dart']);
+  });
+
+  test('别的套件还在出事件：不算停滞（共用一个编译器，排队加载是常态）', () {
+    final SuiteLoadWatch w = watch();
+    _oneFinishedOneLoading().forEach(w.addLine);
+    clock = clock.add(kSuiteLoadStallLimit - const Duration(seconds: 1));
+    w.addLine(_start(9, 0, 'late'));
+    clock = clock.add(const Duration(minutes: 1));
+    expect(w.stalled(), isEmpty);
+  });
+
+  test('没有套件在加载：再久没事件也不归这里管（长用例有自己的超时）', () {
+    final SuiteLoadWatch w = watch();
+    w
+      ..addLine(_suite(0, 'test/a_test.dart'))
+      ..addLine(_start(1, 0, 'loading test/a_test.dart'))
+      ..addLine(_done(1, hidden: true))
+      ..addLine(_group(2, 0, 1))
+      ..addLine(_start(3, 0, 'slow'));
+    clock = clock.add(const Duration(hours: 1));
+    expect(w.loading, isEmpty);
+    expect(w.stalled(), isEmpty);
+  });
+
+  test('跑完的套件：根 group 的用例数都收到了 testDone', () {
+    final SuiteLoadWatch w = watch();
+    final List<String> lines = _oneFinishedOneLoading();
+    lines.take(lines.length - 1).forEach(w.addLine);
+    expect(w.finished, isEmpty, reason: '还差一个用例');
+    w.addLine(lines.last);
+    expect(w.finished, <String>{'test/a_test.dart'});
+  });
+
+  group('重试范围', () {
+    test('点名了文件：只重跑没跑完的', () {
+      expect(
+        rerunAfterLoadStall(
+          <String>['test/a_test.dart', 'test/b_test.dart', 'test/c_test.dart'],
+          <String>{r'D:\repo\fushi\test\a_test.dart'},
+        ),
+        <String>['test/b_test.dart', 'test/c_test.dart'],
+      );
+    });
+
+    test('没点名文件、或点的是目录：整条命令重跑', () {
+      expect(rerunAfterLoadStall(<String>[], <String>{}), isNull);
+      expect(rerunAfterLoadStall(<String>['test/goldens'], <String>{}), isNull);
+    });
+  });
+
+  group('重试后的结论', () {
+    FlutterTestRunSummary retry({bool? success = true}) =>
+        FlutterTestRunSummary(
+          errors: const <FlutterTestErrorEvent>[],
+          success: success,
+          testsCompleted: 3,
+        );
+
+    test('被掐断那次里跑完的套件照算：用例数相加', () {
+      final SuiteLoadWatch w = watch();
+      final List<String> lines = _oneFinishedOneLoading();
+      lines.forEach(w.addLine);
+      final FlutterTestRunSummary merged = mergeAfterLoadStall(
+        w.finishedLines(lines),
+        retry(),
+      );
+      expect(merged.testsCompleted, 5);
+      expect(merged.success, isTrue);
+      expect(merged.failureReason(), isNull);
+    });
+
+    test('被掐断那次里跑完的套件有红：重试全绿也是红', () {
+      final SuiteLoadWatch w = watch();
+      final List<String> lines = _oneFinishedOneLoading(firstFails: true);
+      lines.forEach(w.addLine);
+      final FlutterTestRunSummary merged = mergeAfterLoadStall(
+        w.finishedLines(lines),
+        retry(),
+      );
+      expect(merged.success, isFalse);
+      expect(merged.errors.single.suitePath, 'test/a_test.dart');
+    });
+
+    test('没跑完的套件的事件不带进结论（它会整个重跑）', () {
+      final SuiteLoadWatch w = watch();
+      final List<String> lines = <String>[
+        ..._oneFinishedOneLoading(),
+        _error(2),
+      ];
+      lines.forEach(w.addLine);
+      expect(
+        mergeAfterLoadStall(w.finishedLines(lines), retry()).errors,
+        isEmpty,
+      );
+    });
+
+    test('重试没有 done：整体没有结论（红）', () {
+      expect(
+        mergeAfterLoadStall(const <String>[], retry(success: null)).success,
+        isNull,
+      );
+    });
+  });
+
+  test('--experimental-faster-testing 先把全部套件编成一个 kernel：不按逐个加载判', () {
+    expect(loadsSuitesOneByOne(<String>['test', '--reporter', 'json']), isTrue);
+    expect(
+      loadsSuitesOneByOne(<String>['test', '--experimental-faster-testing']),
+      isFalse,
+    );
+  });
+
+  test('守着 file reporter 的尾巴：分块到达、半行不丢', () async {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_load_');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final File report = File('${dir.path}/r.jsonl');
+    List<String>? cut;
+    final SuiteLoadGuard guard = SuiteLoadGuard(
+      watch: watch(),
+      every: const Duration(milliseconds: 20),
+      onStall: (List<String> suites) => cut = suites,
+      cpuTime: () => Duration.zero,
+    );
+    final JsonReportTail tail = JsonReportTail(report, guard);
+    tail.pump(); // 文件还没出现
+    final String text = '${_oneFinishedOneLoading().join('\n')}\n';
+    report.writeAsStringSync(text.substring(0, 150));
+    tail.pump();
+    report.writeAsStringSync(text.substring(150), mode: FileMode.append);
+    tail.pump();
+    expect(guard.watch.loading, <String>['test/b_test.dart']);
+    expect(guard.watch.finished, <String>{'test/a_test.dart'});
+    clock = clock.add(kSuiteLoadStallLimit);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(cut, <String>['test/b_test.dart']);
+    expect(guard.stalledSuites, <String>['test/b_test.dart']);
+    tail.close();
+    expect(report.existsSync(), isFalse);
+  });
+
+  // 2026-11-29 实测：内存耗尽的机器上冷编译 13 分钟没有一个事件，只看事件会把
+  // 一次慢加载当成卡死掐掉。卡死的那次整棵树不用 CPU，慢加载一直在用。
+  group('停滞 = 没有事件、并且进程树不用 CPU', () {
+    late Duration cpu;
+    late List<List<String>> cuts;
+    SuiteLoadGuard guard({Duration? Function()? cpuTime}) {
+      final SuiteLoadGuard g = SuiteLoadGuard(
+        watch: watch(),
+        // 不靠定时器：每一眼由测试自己看。
+        every: const Duration(days: 1),
+        onStall: cuts.add,
+        cpuTime: cpuTime,
+      );
+      addTearDown(g.stop);
+      _oneFinishedOneLoading().forEach(g.watch.addLine);
+      return g;
+    }
+
+    setUp(() {
+      cpu = Duration.zero;
+      cuts = <List<String>>[];
+    });
+
+    test('一直在用 CPU：再久没事件也不掐', () {
+      final SuiteLoadGuard g = guard(cpuTime: () => cpu);
+      for (int i = 0; i < 120; i++) {
+        clock = clock.add(const Duration(seconds: 10));
+        cpu += const Duration(seconds: 2);
+        g.check();
+      }
+      expect(cuts, isEmpty, reason: '20 分钟的慢加载被当成卡死');
+    });
+
+    test('CPU 停了：从停的那一刻起满上限才掐，只报一次', () {
+      final SuiteLoadGuard g = guard(cpuTime: () => cpu);
+      for (int i = 0; i < 60; i++) {
+        clock = clock.add(const Duration(seconds: 10));
+        cpu += const Duration(seconds: 2);
+        g.check();
+      }
+      clock = clock.add(kSuiteLoadStallLimit - const Duration(seconds: 1));
+      g.check();
+      expect(cuts, isEmpty);
+      clock = clock.add(const Duration(seconds: 1));
+      g.check();
+      g.check();
+      expect(cuts, <List<String>>[
+        <String>['test/b_test.dart'],
+      ]);
+    });
+
+    test('空转的 VM 定时器那点 CPU 不算在干活：攒不出一次「有进展」', () {
+      final SuiteLoadGuard g = guard(cpuTime: () => cpu);
+      for (
+        Duration quiet = Duration.zero;
+        quiet < kSuiteLoadStallLimit;
+        quiet += const Duration(seconds: 10)
+      ) {
+        clock = clock.add(const Duration(seconds: 10));
+        // 每分钟 0.6 秒：一个窗口里不到门槛，跨窗口累计早就超过了。
+        cpu += const Duration(milliseconds: 100);
+        g.check();
+      }
+      expect(cuts, hasLength(1));
+      expect(
+        kSuiteLoadWorkCpu.inMilliseconds * kSuiteLoadStallLimit.inMinutes,
+        lessThan(
+          const Duration(milliseconds: 100).inMilliseconds *
+              6 *
+              kSuiteLoadStallLimit.inMinutes *
+              10,
+        ),
+      );
+    });
+
+    test('读不到 CPU（没有 job：别的宿主、CI）：不判', () {
+      final SuiteLoadGuard none = guard();
+      expect(none.watching, isFalse);
+      clock = clock.add(const Duration(hours: 1));
+      none.check();
+      expect(cuts, isEmpty);
+      // 这一眼读不出来：这一眼不下结论。
+      Duration? reading = Duration.zero;
+      final SuiteLoadGuard g = guard(cpuTime: () => reading);
+      expect(g.watching, isTrue);
+      reading = null;
+      clock = clock.add(const Duration(hours: 1));
+      g.check();
+      expect(cuts, isEmpty);
+    });
+  });
+
+  test('读事件文件出错不是这次运行的错：下一次轮询再读', () {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_load_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    // 路径上是个目录：existsSync 为 false；换成打不开的文件名同理不抛。
+    final SuiteLoadGuard guard = SuiteLoadGuard(
+      watch: watch(),
+      onStall: (_) {},
+      cpuTime: null,
+    );
+    JsonReportTail(File(dir.path), guard).pump();
+    JsonReportTail(File('${dir.path}/no/such/dir/r.jsonl'), guard).pump();
+    final String source = File(
+      'tool/test_flow/suite_load_stall.dart',
+    ).readAsStringSync();
+    final String pump = source.substring(
+      source.indexOf('void pump() {'),
+      source.indexOf('void close() {'),
+    );
+    expect(
+      pump.indexOf('try {'),
+      lessThan(pump.indexOf('file.')),
+      reason: 'pump 里碰文件的调用必须都在 try 里：它跑在定时器上，抛出去就把整个工具带走',
+    );
+  });
+
+  test('每个本机测试入口都接了加载停滞的监视，并把自己的 job 的 CPU 读数交给它', () {
+    for (final String entry in <String>[
+      'tool/heavy.dart',
+      'tool/pre_push_check.dart',
+      'tool/flutter_test_failures.dart',
+    ]) {
+      final String source = File(entry).readAsStringSync();
+      expect(source, contains('SuiteLoadGuard('), reason: entry);
+      expect(source, contains('loadStallMessage('), reason: entry);
+      final String call = source.substring(source.indexOf('SuiteLoadGuard('));
+      expect(
+        RegExp(
+          r'cpuTime: \w+\??\.cpuTime',
+        ).hasMatch(call.substring(0, call.length.clamp(0, 700))),
+        isTrue,
+        reason: '$entry 没把 job 的 CPU 读数交给监视：它就只能看事件，慢加载会被当成卡死',
+      );
+    }
+  });
+
+  test('报出来的话带套件名与上限', () {
+    expect(
+      loadStallMessage(<String>['test/b_test.dart'], kSuiteLoadStallLimit),
+      allOf(
+        contains('test/b_test.dart'),
+        contains('${kSuiteLoadStallLimit.inMinutes} min'),
+        contains('retrying once'),
+      ),
+    );
+    expect(
+      loadStallMessage(
+        <String>['test/b_test.dart'],
+        kSuiteLoadStallLimit,
+        again: true,
+      ),
+      contains('not retried a second time'),
+    );
+  });
+
+  // 2026-11-29：杀进程树曾有四份实现（heavy、dist 的本机 worker、dist 的准备步骤、
+  // 这里），POSIX 上三份只杀根进程。现在工具只有 killProcessTree 一份。
+  group('killProcessTree 是 fushi/tool 下杀进程树的唯一实现', () {
+    test('别处不再自己调 taskkill / 发 SIGKILL', () {
+      final List<String> own = <String>[];
+      for (final File f
+          in Directory('tool')
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.dart'))) {
+        final String path = f.path.replaceAll(r'\', '/');
+        if (path.endsWith('test_flow/suite_load_stall.dart')) continue;
+        final String code = f.readAsStringSync().replaceAll(
+          RegExp(r'(^|\s)//.*$', multiLine: true),
+          '',
+        );
+        if (RegExp(r'''['"]taskkill(\.exe)?['"]''').hasMatch(code) ||
+            code.contains('ProcessSignal.sigkill')) {
+          own.add(path);
+        }
+      }
+      expect(
+        own,
+        isEmpty,
+        reason:
+            '这些文件自己杀进程：改用 test_flow/suite_load_stall.dart 的 killProcessTree',
+      );
+    });
+
+    test('真的把整棵树收掉：外壳连同它起的子进程', () async {
+      // 外壳起一个睡 60 秒的子进程；杀外壳的 pid，子进程也得没。
+      final Process shell = Platform.isWindows
+          ? await Process.start('cmd.exe', <String>[
+              '/c',
+              'ping -n 60 127.0.0.1 > NUL',
+            ])
+          : await Process.start('sh', <String>['-c', 'sleep 60; true']);
+      addTearDown(() => shell.kill(ProcessSignal.sigkill));
+      List<int> children() => <int>[
+        for (final (int pid, int parent) in processTable())
+          if (parent == shell.pid) pid,
+      ];
+      List<int> before = children();
+      for (int i = 0; i < 50 && before.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        before = children();
+      }
+      expect(before, isNotEmpty, reason: '外壳的子进程没起来');
+      expect(killProcessTreeCounted(shell.pid), greaterThanOrEqualTo(2));
+      await shell.exitCode.timeout(const Duration(seconds: 20));
+      final Set<int> alive = <int>{
+        for (final (int pid, int _) in processTable()) pid,
+      };
+      expect(alive.intersection(before.toSet()), isEmpty);
+    });
+  });
+}

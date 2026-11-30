@@ -4663,8 +4663,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
               startMs: 0,
               endMs: durationMs,
               outputPath: p.join(
-                dir.path,
-                'fushi_timing_audio',
+                AppStorageArea.timingAudioTemp.pathUnder(dir.path),
                 'speech_${DateTime.now().microsecondsSinceEpoch}.aac',
               ),
               audioStreamIndex: audio.audioStreamIndex,
@@ -5923,8 +5922,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       headers: headers,
     );
     await relayed.ready;
-    final Directory dir = Directory(
-      p.join((await getTemporaryDirectory()).path, 'fushi_timing_audio'),
+    final Directory dir = await AppPaths.areaDirectory(
+      AppStorageArea.timingAudioTemp,
     );
     await dir.create(recursive: true);
     return extractAudioSegmentViaFfmpeg(
@@ -5955,8 +5954,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     File? dest;
     try {
-      final Directory dir = Directory(
-        p.join((await getTemporaryDirectory()).path, 'fushi_timing_audio'),
+      final Directory dir = await AppPaths.areaDirectory(
+        AppStorageArea.timingAudioTemp,
       );
       await dir.create(recursive: true);
       dest = File(

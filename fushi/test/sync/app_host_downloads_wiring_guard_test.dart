@@ -17,12 +17,28 @@ void main() {
 
   test('AppModel 把三面工厂交给 FushiSyncServerController', () {
     final String src = read('lib/src/models/app_model.dart');
-    expect(src, contains('downloadsFactory: () => appDownloadHost'));
+    final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
     expect(
-      src,
-      contains('subscriptionsFactory: () => appDownloadHost.subscriptions'),
+      flat,
+      contains(
+        'downloadsFactory: HostProvided<HostDownloadHost Function()>( '
+        '() => appDownloadHost, )',
+      ),
     );
-    expect(src, contains('hostJobsFactory: () async {'));
+    expect(
+      flat,
+      contains(
+        'subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>( '
+        '() => appDownloadHost.subscriptions, )',
+      ),
+    );
+    expect(
+      flat,
+      contains(
+        'hostJobsFactory: HostProvided<Future<HostJobManager> Function()>( '
+        '() async {',
+      ),
+    );
     expect(
       src,
       contains('AsrHostJobRunner('),
@@ -44,12 +60,14 @@ void main() {
 
   test('FushiSyncServerController 把三面传给 FushiSyncServer', () {
     final String src = read('lib/src/sync/fushi_server_controller.dart');
-    expect(src, contains('downloads: _downloadsFactory?.call()'));
-    expect(src, contains('subscriptions: _subscriptionsFactory?.call()'));
-    expect(src, contains('hostJobs: hostJobs'));
+    // 三面都是 FushiHostAssembly 的 required 槽位（漏一个编不过）；这里守的是「接的是 AppHostServices
+    // 里那一份」，而不是在控制器里另起一个。
+    expect(src, contains('downloads: services.downloadsFactory.map('));
+    expect(src, contains('subscriptions: services.subscriptionsFactory.map('));
+    expect(src, contains('hostJobs: services.hostJobsFactory.map('));
     expect(
       src,
-      contains('await _hostJobsFactory?.call()'),
+      contains('await services.hostJobsFactory.valueOrNull'),
       reason: '任务管理器要 load() 磁盘记录后再挂，工厂必须被 await',
     );
   });
@@ -58,8 +76,11 @@ void main() {
     final String model = read('lib/src/models/app_model.dart');
     expect(
       model,
-      contains('assistantFactory: () => createAppAssistantHost(this)'),
+      contains(
+        'assistantFactory: HostProvided<HostAssistantProvider Function()>(',
+      ),
     );
+    expect(model, contains('() => createAppAssistantHost(this)'));
     // 组合 provider：AI 下视频与 AI 助手并存，AI 下视频仍是首页同一份装配。
     final String assembly = read(
       'lib/src/ai/agent/ai_agent_assistant_host.dart',
@@ -67,7 +88,7 @@ void main() {
     expect(assembly, contains('createVideoAcquisitionAssistantHost('));
     expect(assembly, contains('createAppAgentAssistantHost(appModel)'));
     final String controller = read('lib/src/sync/fushi_server_controller.dart');
-    expect(controller, contains('assistant: _assistantFactory?.call()'));
+    expect(controller, contains('assistant: services.assistantFactory.map('));
     final String home = read('lib/src/pages/implementations/home_page.dart');
     expect(
       home,

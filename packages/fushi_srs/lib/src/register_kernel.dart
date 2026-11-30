@@ -6,7 +6,7 @@
 /// （canonical JSON 的 UTF-8 + 服务器时刻）整块交过去，不在 Dart 侧解析；结果里的寄存器只带下标，
 /// 某条记录真要用到时才按需解析（[SrsEditItem.edit]）。
 ///
-/// 原生库是硬依赖：加载失败抛 [SrsRegisterKernelUnavailableError]，没有 Dart 回退。
+/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，没有 Dart 回退。
 library;
 
 import 'dart:convert';
@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'algorithm.dart';
 import 'deck.dart';
@@ -24,22 +25,10 @@ import 'field_edit.dart';
 import 'scheduler.dart';
 import 'source_ref.dart';
 
-/// 原生字段寄存器内核（fushi_fsrs）不可用：库没随包 / 编出来的库缺 `ffsrs_materialize`。
-final class SrsRegisterKernelUnavailableError extends StateError {
-  SrsRegisterKernelUnavailableError()
-    : super(
-        'field register kernel (fushi_fsrs ffsrs_materialize) is not available; '
-        'build native/fushi_fsrs (tool/native_libs.ps1) or set FUSHI_FSRS_LIB',
-      );
-}
-
 /// 「没有」在 i64 列里的哨兵（registers.rs `NONE_I64`）。
 const int _none = -0x8000000000000000;
 
-FushiFsrs _library(FushiFsrs? library) =>
-    library ??
-    FushiFsrs.instance ??
-    (throw SrsRegisterKernelUnavailableError());
+FushiFsrs _library(FushiFsrs? library) => library ?? FushiFsrs.instance;
 
 /// 一个要物化的实体：身份记录的 payload（规范 JSON 原文，落库的 `payload_json`）与它的全部修改记录。
 class SrsEntitySource {
@@ -200,7 +189,41 @@ List<SrsEntityEdits> srsEntityEditsOf(
   ];
 }
 
+/// 内核读命令算好的一个实体视图（`read deck_tree` / `read note_type_views` / `read note_views`，
+/// native/fushi_fsrs/src/store/gen4/cmd/reads.rs）：规范 ID、它的修改记录（按内核物化时的顺序，[view] 里寄存器的
+/// 下标指向它）、内核算好的那一项（寄存器 + 视图）。笔记的字段正文在单独的列里（[fields]），别的类没有。
+///
+/// 本机库（`SrsDbStore`）读出来就是它，远程复习的主机原样搬它，两端经同一份解码（[deck] / [noteType] / [note]）
+/// 得到视图——没有第二条「搬原料、客户端再物化一遍」的路。
+class SrsKernelView {
+  const SrsKernelView({
+    required this.id,
+    required this.edits,
+    required this.view,
+    this.fields,
+  });
+
+  final String id;
+  final List<SrsEditItem> edits;
+  final Map<String, Object?> view;
+
+  /// 笔记的字段（字段 ID → 正文）；牌组 / 笔记类型为 null。
+  final Map<String, String>? fields;
+
+  SrsDeckView get deck => srsDeckViewOfKernel(id, edits, view);
+
+  SrsNoteTypeView get noteType => srsNoteTypeViewOfKernel(id, edits, view);
+
+  /// [as]：视图用的 ID（本机按请求里的 ID 交回，别名成员保持调用方给的那一个）；不给就是规范 ID。
+  SrsNoteView note({String? as}) =>
+      srsNoteViewOfKernel(as ?? id, edits, view, fields: fields);
+}
+
 /// 一批笔记的物化视图，与输入同序；整批一次 FFI 调用。
+///
+/// 只给测试（寄存器向量、内核物化的对照）：产品代码的视图一律来自内核读命令（[SrsKernelView]），不把原料读出来
+/// 再送回内核物化。[srsMaterializeNoteTypes] / [srsMaterializeDecks] 同。
+@visibleForTesting
 List<SrsNoteView> srsMaterializeNotes(
   List<SrsEntitySource> notes, {
   FushiFsrs? library,
@@ -279,6 +302,8 @@ Map<String, Object?> srsBuiltinNoteTypeKernelValue(SrsBuiltinNoteType b) =>
     };
 
 /// 一批笔记类型的物化视图（[builtin] 是内置类型的代码默认值，没有 = null），与输入同序；整批一次 FFI 调用。
+/// 只给测试，见 [srsMaterializeNotes]。
+@visibleForTesting
 List<SrsNoteTypeView> srsMaterializeNoteTypes(
   List<(SrsEntitySource, SrsBuiltinNoteType?)> types, {
   FushiFsrs? library,
@@ -297,7 +322,11 @@ List<SrsNoteTypeView> srsMaterializeNoteTypes(
   final List<Object?> out = b.run(library);
   return <SrsNoteTypeView>[
     for (int i = 0; i < types.length; i++)
-      _noteTypeView(types[i].$1, (out[i]! as Map).cast<String, Object?>()),
+      srsNoteTypeViewOfKernel(
+        types[i].$1.id,
+        types[i].$1.edits,
+        (out[i]! as Map).cast<String, Object?>(),
+      ),
   ];
 }
 
@@ -326,10 +355,17 @@ SrsTemplateDef _templateDef(Object? j) {
   );
 }
 
-SrsNoteTypeView _noteTypeView(SrsEntitySource s, Map<String, Object?> r) {
+/// 内核算好的一个笔记类型（`ffsrs_materialize` 的 `notetype` 组那一项，或内核读命令 `read note_type_views` 表 `t`
+/// 的 `v`：native/fushi_fsrs/src/store/gen4/cmd/reads.rs）解成 [SrsNoteTypeView]。[edits] 是它的修改记录，按内核
+/// 物化时的顺序（[r] 里寄存器的下标指向它）。
+SrsNoteTypeView srsNoteTypeViewOfKernel(
+  String id,
+  List<SrsEditItem> edits,
+  Map<String, Object?> r,
+) {
   final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
   return SrsNoteTypeView(
-    id: s.id,
+    id: id,
     ankiNum: v['ak']! as int,
     kind: v['nk']! as String,
     name: v['nm']! as String,
@@ -359,12 +395,13 @@ SrsNoteTypeView _noteTypeView(SrsEntitySource s, Map<String, Object?> r) {
     },
     deletedAt: v['da'] as int?,
     builtinKey: v['bk'] as String?,
-    edits: _edits(r, s.edits),
+    edits: _edits(r, edits),
   );
 }
 
 /// 一批牌组的物化视图，与输入同序；整批一次 FFI 调用。参数组 / 步长 / RWKV 排队设置是值对象，
-/// 内核给原值，这里用各自的值对象解析（别处也在用同一份）。
+/// 内核给原值，这里用各自的值对象解析（别处也在用同一份）。只给测试，见 [srsMaterializeNotes]。
+@visibleForTesting
 List<SrsDeckView> srsMaterializeDecks(
   List<SrsEntitySource> decks, {
   FushiFsrs? library,
@@ -376,7 +413,11 @@ List<SrsDeckView> srsMaterializeDecks(
   final List<Object?> out = b.run(library);
   return <SrsDeckView>[
     for (int i = 0; i < decks.length; i++)
-      _deckView(decks[i], (out[i]! as Map).cast<String, Object?>()),
+      srsDeckViewOfKernel(
+        decks[i].id,
+        decks[i].edits,
+        (out[i]! as Map).cast<String, Object?>(),
+      ),
   ];
 }
 
@@ -387,10 +428,16 @@ List<double> _steps(Object? v, List<double> fallback) => v is List
       )
     : fallback;
 
-SrsDeckView _deckView(SrsEntitySource s, Map<String, Object?> r) {
+/// 内核算好的一个牌组（`ffsrs_materialize` 的 `deck` 组那一项，或内核读命令 `read deck_tree` 表 `t` 的 `v`）解成
+/// [SrsDeckView]。[edits] 是它的修改记录，按内核物化时的顺序（[r] 里寄存器的下标指向它）。
+SrsDeckView srsDeckViewOfKernel(
+  String id,
+  List<SrsEditItem> edits,
+  Map<String, Object?> r,
+) {
   final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
   return SrsDeckView(
-    id: s.id,
+    id: id,
     name: v['nm']! as String,
     parentId: v['pa'] as String?,
     ownParams: v['own'] == true,
@@ -424,7 +471,7 @@ SrsDeckView _deckView(SrsEntitySource s, Map<String, Object?> r) {
     deletedAt: v['da'] as int?,
     builtinKey: v['bk'] as String?,
     createdAt: v['ca']! as int,
-    edits: _edits(r, s.edits),
+    edits: _edits(r, edits),
   );
 }
 

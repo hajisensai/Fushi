@@ -18,7 +18,7 @@
 #
 # ── 不负责什么 ────────────────────────────────────────────────────────────────────
 #   * Windows / Linux / macOS / iOS 的随包产物由 build-multiplatform.yml 的四个平台 job 编和核对
-#     （fushi_rwkv 是 app 的硬依赖，见 fushi/test/build/fushi_rwkv_hard_dependency_guard_test.dart），
+#     （fushi_rwkv 是 app 的硬依赖，见 fushi/test/build/native_crate_registry_guard_test.dart），
 #     这里不重复；不碰发布路径（全程只读，不上传产物）；不跑 tools/oracle。
 #   * 权重不入库：fetch_model.sh 按钉死 URL 下载大模型权重（~11 MB）与小模型 sm113 / sm130io（Instant-Only）的文件
 #     （int8 / f32 权重、architecture.json、黄金向量）并校验 SHA-256，actions/cache 的 key 带它们的哈希。

@@ -44,6 +44,7 @@ import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
 import 'package:fushi/src/srs/srs_app_host.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show desktopShouldHandleCopyGesture;
@@ -1191,7 +1192,7 @@ class DictionaryPopupWebViewState
     try {
       final String appDir = ref.read(appProvider).appDirectory.path;
       return _dictionaryFontRootsCache = <String>[
-        p.join(appDir, 'custom_fonts'),
+        AppStorageArea.customFonts.pathUnder(appDir),
       ];
     } catch (_) {
       return null;

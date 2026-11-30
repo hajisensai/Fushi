@@ -15,8 +15,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show ProfileRow;
-import 'package:fushi_engine/srs/srs_db_store.dart' show srsCacheConfigFor;
+import 'package:fushi_engine/srs/srs_db_store.dart' show srsCacheConfig;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 
@@ -39,7 +38,6 @@ enum SrsGen4MigrationPhase {
 class SrsGen4MigrationController extends ChangeNotifier {
   SrsGen4MigrationController({
     required this.directory,
-    required this.profileUids,
     required this.onCommitted,
     this.backend = const SrsNativeGen4MigrationBackend(),
     this.pollInterval = const Duration(milliseconds: 250),
@@ -58,11 +56,6 @@ class SrsGen4MigrationController extends ChangeNotifier {
 
   /// 库目录（`<数据库目录>`）。
   final String directory;
-
-  /// 本机全部 profile 的 uid（主库的 profile 表）。迁移给缓存配置的是它与内核列出的旧库 profile
-  /// （[SrsGen4MigrationStatus.profiles]，含主库里没有的孤儿 uid：删除没清干净、备份并入留下的）的并集，每个按
-  /// [srsCacheConfigFor] 交一份（只取决于 uid）：孤儿 profile 的卡片与日志照样迁过去，不丢。
-  final Future<List<String>> Function() profileUids;
 
   /// 提交之后：让存储重开、作废缓存着错误的 provider。
   final Future<void> Function() onCommitted;
@@ -135,7 +128,7 @@ class SrsGen4MigrationController extends ChangeNotifier {
   bool get cancelRequested => _cancelRequested;
 
   /// 现在能开始一次迁移：没在跑、主库开着。关库开始之后（关库前的静默已经等过 / 正在等这个控制器）不再开始：不然
-  /// 迁移会跑在已关的主库与正被换掉的目录上。启动初始化完成之前也不能开始（主库的 profile 表还读不了）。
+  /// 迁移会跑在已关的主库与正被换掉的目录上。启动初始化完成之前（主库还没开好）也不能开始。
   bool get canStart =>
       _phase != SrsGen4MigrationPhase.running && _databaseOpen();
 
@@ -165,29 +158,10 @@ class SrsGen4MigrationController extends ChangeNotifier {
     _notify();
     _poll = Timer.periodic(pollInterval, (_) => _pollStatus());
     try {
-      // 主库的 profile ∪ 旧库里的（内核列，含孤儿 uid；读旧库的大表，后台 isolate）。列表读不到只记日志、按主库的
-      // 给：结论以 run 为准，真缺了哪个 profile 的配置，内核拦下并点名（missingCacheConfig），旧库不动。
-      List<String> legacy = const <String>[];
-      try {
-        legacy = await backend.legacyProfiles(directory);
-      } catch (e, stack) {
-        ErrorLogService.instance.log(
-          'SrsGen4Migration.legacyProfiles',
-          e,
-          stack,
-        );
-      }
-      final Map<String, Map<String, Object?>> caches =
-          <String, Map<String, Object?>>{
-            for (final String uid in <String>{
-              ...await profileUids(),
-              ...legacy,
-            })
-              uid: srsCacheConfigFor(uid),
-          };
+      // 缓存配置全库一份（不依赖 profile）：旧库里每个 profile（含主库里没有的孤儿 uid）都用它，不用先列 profile。
       final SrsGen4MigrationOutcome o = await backend.run(
         directory,
-        caches: caches,
+        cacheConfig: srsCacheConfig(),
         nowMs: startedAt,
         runId: runId,
       );
@@ -310,10 +284,6 @@ final Provider<SrsGen4MigrationController> srsGen4MigrationProvider =
         databaseOpen: () => app.isDatabaseOpen,
         databaseClosing: app.databaseCloseNotifier,
         databaseChanged: app,
-        profileUids: () async => <String>[
-          for (final ProfileRow row in await app.database.getAllProfiles())
-            if (row.uid case final String uid) uid,
-        ],
         onCommitted: () async {
           await app.srsStorage.reopen();
           ref.invalidate(srsStorageProvider);

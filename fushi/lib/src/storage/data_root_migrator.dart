@@ -14,6 +14,7 @@ import 'package:fushi/src/models/local_audio_manager.dart'
     show LocalAudioManager;
 import 'package:fushi/src/profile/profile_keys.dart' show ProfileKeys;
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/path_rebase_coverage.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart'
@@ -449,7 +450,7 @@ class DataRootMigrator {
       await _rollbackMoves(done);
       final String dbHome =
           File(
-            p.join(req.oldSupportRoot.path, fushiDatabaseFileName),
+            AppStorageArea.mainDatabase.pathUnder(req.oldSupportRoot.path),
           ).existsSync()
           ? req.oldSupportRoot.path
           : newSupport.path;
@@ -1791,14 +1792,12 @@ class DataRootMigrator {
     }
   }
 
-  /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`。
-  /// 派生点与 `AppModel.startAnimeDownloadService`（`documentsSubdirectory(
-  /// 'anime_downloads')` + [kEmbeddedTorrentFastResumeDirName]）一致。
+  /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`
+  /// （[HostSubsystemArea.torrentFastResume] 在 app 上的落点，
+  /// `AppModel.startAnimeDownloadService` 取的是同一个区域）。
   static String embeddedTorrentFastResumeDirectory(String documentsRoot) =>
-      p.join(
+      kAppHostAreas[HostSubsystemArea.torrentFastResume].pathUnder(
         documentsRoot,
-        'anime_downloads',
-        kEmbeddedTorrentFastResumeDirName,
       );
 
   /// BUG-3541：把 [documentsRoot] 下内置引擎 fast-resume 文件里的绝对 `save_path`

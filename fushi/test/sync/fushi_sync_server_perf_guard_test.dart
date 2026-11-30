@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 互联传输层性能守卫（BUG-937 / 提速批次）：
 ///
@@ -101,7 +102,7 @@ void main() {
       final File bookCover = File(p.join(tmp.path, 'b.jpg'))
         ..writeAsBytesSync(<int>[5, 6, 7]);
       lib = _CoverGuardService(videoCover, bookCover);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(tmp.path, 'sync1'),
         port: 0,
         token: token,
@@ -168,7 +169,7 @@ void main() {
     setUp(() async {
       cover = File(p.join(tmp.path, 'gz.jpg'))
         ..writeAsBytesSync(List<int>.filled(64, 9));
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(tmp.path, 'sync2'),
         port: 0,
         token: token,

@@ -33,7 +33,7 @@ void main() {
   /// 理由必须说清「为什么这里手写是对的」。只写文件名的白名单两个月后就退化成
   /// 「往里塞一行」的橡皮图章。
   const Map<String, String> allowed = <String, String>{
-    'test/helpers/source_guard.dart':
+    'test/helpers/source_mask.dart':
         '共享 helper 的**实现本体**。maskCommentsAndScriptLines 里那一遍「整行以 '
         '// 开头」是有意保留的保守超集（并集，只会掩得更多、绝不更少），'
         '用来兜住三引号串里 JS 词法器没覆盖到的边角。',

@@ -362,7 +362,7 @@ void _configureConfirm(ArgParser parser) {
     ..addOption('id', help: '手动指定身份：该资料源上的作品 id（正整数）')
     ..addOption('type', help: 'tv | movie（TMDB 的剧集 / 电影是两个 id 空间）')
     ..addFlag('skip', negatable: false, help: '跳过这部作品（留在待确认清单里）')
-    ..addOption('expect', help: '只在当前待确认项仍是这个 id（video confirm 显示的 sc<N>）时作答')
+    ..addOption('expect', help: '只在当前待确认项仍是这个 id（video confirm 显示的那个）时作答')
     ..addFlag('wait', negatable: false, help: '没有待确认项时等到出现或批次结束')
     ..addOption('timeout', help: '--wait 最多等多少秒（缺省 60，上限 600）');
 }
