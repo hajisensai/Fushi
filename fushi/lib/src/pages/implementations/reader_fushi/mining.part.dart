@@ -147,7 +147,7 @@ extension _ReaderMining on _ReaderFushiPageState {
           sentenceAudioFailure = e.runtimeType.toString();
         }
         if (audioInput != null) {
-          sentenceAudioTempDir = Directory.systemTemp.createTempSync(
+          sentenceAudioTempDir = createScratchTempSync(
             'fushi_mine_sentence_audio_',
           );
           // 句子音频容器与视频制卡保持同一平台规则：iOS 用 `.m4a`，让 AnkiMobile

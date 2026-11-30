@@ -492,7 +492,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         session,
         clip.line.page,
       );
-      workDir = await Directory.systemTemp.createTemp('fushi_manga_clip_');
+      workDir = await createScratchTemp('fushi_manga_clip_');
       final MangaAudioClipExportResult result = pageBytes == null
           ? const MangaAudioClipExportResult.failure(
               MangaAudioClipExportFailure.pageImage,

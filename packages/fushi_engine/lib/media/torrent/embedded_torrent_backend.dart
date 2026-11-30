@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
@@ -258,7 +259,8 @@ class EmbeddedTorrentBackend
   }) async {
     Directory? temporaryDirectory;
     try {
-      final Directory root = _metainfoTempDirectory ?? Directory.systemTemp;
+      final Directory root =
+          _metainfoTempDirectory ?? scratchSessionDirectory();
       await root.create(recursive: true);
       temporaryDirectory = await root.createTemp('fushi-metainfo-');
       final String fileName = _safeMetainfoFileName(payload.fileName);
@@ -310,7 +312,8 @@ class EmbeddedTorrentBackend
     Directory? temporaryDirectory;
     String? addedTorrentId;
     try {
-      final Directory root = _metainfoTempDirectory ?? Directory.systemTemp;
+      final Directory root =
+          _metainfoTempDirectory ?? scratchSessionDirectory();
       await root.create(recursive: true);
       temporaryDirectory = await root.createTemp('fushi-metainfo-');
       final String fileName = _safeMetainfoFileName(payload.fileName);

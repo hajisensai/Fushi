@@ -11,6 +11,8 @@ import 'package:fushi/src/mining/galgame_hook_runtime_stage.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart'
     show PcmFormat, transcodeVoiceResourcesToMiningAudio;
 import 'package:fushi/src/mining/gal_voice_dump_index.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show scratchSessionDirectory, systemTempRootDirectory;
 
 /// galgame 一键制卡（docs/specs/galgame-mining）的音频来源抽象。
 ///
@@ -2902,7 +2904,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     }
     return transcodeVoiceResourcesToMiningAudio(
       resourcePaths: <String>[for (final File file in picked) file.path],
-      tempDir: Directory.systemTemp.path,
+      tempDir: scratchSessionDirectory().path,
       outputExtension: outputExtension,
     );
   }
@@ -2995,11 +2997,11 @@ class EngineHookGalAudioSource implements GalAudioSource {
   }
 
   /// hook DLL dump 语音 OGG 的目录：`<GetTempPath>fushi_gal_voice`（hook DLL 用 `GetTempPathW`
-  /// 落盘，Dart [Directory.systemTemp] 同走 GetTempPath，路径一致）。仅在 Windows 调用。
+  /// 落盘，Dart 的系统临时目录（`systemTempRootDirectory()`）同走 GetTempPath，路径一致）。仅在 Windows 调用。
   Directory _galVoiceDumpDir() => _voiceDumpIndex.directory;
 
   static Directory _defaultGalVoiceDumpDirectory() => Directory(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}fushi_gal_voice',
+    '${systemTempRootDirectory().path}${Platform.pathSeparator}fushi_gal_voice',
   );
 
   /// 取路径 [path] 的文件名（最后一段，兼容 `\` 与 `/` 分隔）。
