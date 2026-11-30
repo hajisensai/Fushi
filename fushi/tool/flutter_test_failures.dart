@@ -7,6 +7,7 @@ import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_lease.dart';
+import 'test_flow/host_native_libs.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/suite_timings.dart';
 import 'test_flow/test_entry.dart';
@@ -25,6 +26,27 @@ Future<void> main(List<String> args) async {
   _job = job;
   final String label = 'flutter_test_failures -> ${options.outputDir}';
   final String? checkout = locateCheckoutRoot();
+  // The prebuilt native libraries the suites load must be what this source
+  // builds (test_flow/host_native_libs.dart); before the queue, so a build
+  // does not hold a test slot. Wrapped in heavy.dart this is a second, cheap
+  // check; on CI the libraries come from source and nothing is checked.
+  // On CI every <CRATE>_LIB is set (host-test-libs built them from source):
+  // the check answers `external` and prepares nothing.
+  if (checkout != null) {
+    final HostNativeLibsResult native = await ensureHostNativeLibs(
+      repoRoot: checkout,
+      prepare: runHostNativeStreamed,
+    );
+    if (!native.ok) {
+      stderr.writeln(native.message);
+      stdout.writeln(
+        '$kFlutterTestVerdictPrefix FAILED - not run: the native libraries '
+        'do not match the source (tests completed: 0)',
+      );
+      exit(69);
+    }
+    if (native.prepared) stderr.writeln(native.message);
+  }
   final HeavyLease lease;
   try {
     lease = await acquireHeavyLease(
