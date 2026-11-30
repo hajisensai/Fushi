@@ -37,11 +37,30 @@ final class IsolateReply {
   /// 回信的 isolate 的 `debugName`。
   final String? origin;
 
-  /// worker 侧：把 [value] 作为请求 [id] 的结果送回。[value] 发不过去时 `send` 抛
-  /// [ArgumentError]，由调用方的 `catch` 交给 [sendError]。
-  static void sendValue(SendPort port, int id, Object? value) => port.send(
-    IsolateReply._(id, true, value, null, Isolate.current.debugName),
-  );
+  /// worker 侧：把 [value] 作为请求 [id] 的结果送回。[value] 发不过去（引用了不可发送的对象）
+  /// 时这次请求以 [RemoteError] 失败结束：回信一定送到，worker 不因 `send` 抛出而死、请求不挂住。
+  static void sendValue(SendPort port, int id, Object? value) {
+    final String? origin = Isolate.current.debugName;
+    try {
+      port.send(IsolateReply._(id, true, value, null, origin));
+    } on ArgumentError catch (error, stack) {
+      // `send` 拒收不可发送的对象时抛 ArgumentError（Illegal argument in isolate message）；
+      // 它的 invalidValue 可能正引用着那个对象，不原样转发。
+      port.send(
+        IsolateReply._(
+          id,
+          false,
+          RemoteError(
+            'result of type ${value.runtimeType} cannot be sent: '
+                '${error.message}',
+            '$stack',
+          ),
+          '$stack',
+          origin,
+        ),
+      );
+    }
+  }
 
   /// worker 侧：把请求 [id] 的失败原样（错误对象 + 堆栈）送回；对象发不过去时退成保留类型名与
   /// 文本的 [RemoteError]。

@@ -128,14 +128,28 @@ void main() {
     expect(await ask('value'), <String, int>{'n': 1});
   });
 
-  test('结果发不过去：这次请求以失败结束', () async {
-    await expectLater(ask('unsendable-value'), throwsA(isA<RemoteError>()));
+  test('结果发不过去：这次请求以 RemoteError 失败结束，worker 照常', () async {
+    await expectLater(
+      ask('unsendable-value'),
+      throwsA(
+        isA<RemoteError>().having(
+          (RemoteError e) => '$e',
+          'text',
+          contains('cannot be sent'),
+        ),
+      ),
+    );
+    expect(await ask('value'), <String, int>{'n': 1});
   });
 
   test('worker 死亡：全部在等的请求以错误结束', () async {
-    final Future<Object?> other = ask('never-answered');
+    // 两个请求的失败都先挂上处理，再等 worker 死。
+    final Future<void> other = expectLater(
+      ask('never-answered'),
+      throwsA(isA<RemoteError>()),
+    );
     await expectLater(ask('die'), throwsA(isA<RemoteError>()));
-    await expectLater(other, throwsA(isA<RemoteError>()));
+    await other;
     expect(deaths, hasLength(1));
     expect(pending.isEmpty, isTrue);
   });
