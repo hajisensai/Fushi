@@ -443,16 +443,9 @@ Dictionaries (offline; changes reach the engine after serve restarts):
   }
 
   Future<int> _add(ServerRuntime rt, File archive, {required bool json}) async {
-    // 导入器就是词典引擎的原生库：先确认能加载，缺库报 69 而不是导入半截。
-    final String? lib = resolveFushiDictsLibraryPath();
-    FushiDicts.nativeLibraryPath = lib;
-    try {
-      await FushiDicts.ensureNativeLibrary();
-    } on FushiBackgroundLookupException catch (e) {
-      // 与服务端启动同一条错误（点名库与修法）；这里是一次性命令，报错退出即可。
-      stderr.writeln(ServerDictionaryEngineLoadError(lib, e));
-      return 69;
-    }
+    // 导入器就是词典引擎的原生库：先确认能加载，缺库在导入之前抛
+    // ServerDictionaryEngineLoadError（与服务端启动同一条），由 CLI 总出口报错并退出 69。
+    await ensureServerDictionaryEngine(resolveFushiDictsLibraryPath());
     stderr.writeln(tr('导入 ${archive.path} …', 'Importing ${archive.path} …'));
     final DictImportOutcome r;
     try {

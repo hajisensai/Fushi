@@ -1,0 +1,133 @@
+/// 跨 isolate 请求 / 回信的错误信封：worker 一侧 [IsolateReply.sendValue] /
+/// [IsolateReply.sendError]，宿主一侧 [PendingIsolateReplies]。
+///
+/// 不变式：**worker 里一条请求的失败，到了宿主那边以同一个错误对象结束**（同一 isolate 组里
+/// `SendPort.send` 能直接传对象）。原生库加载失败过了 isolate 边界仍是它原来的类型（`Error`
+/// 一族），调用方「只接业务异常（`on Exception`）」才不会把它当成业务失败吞掉。
+///
+/// - 成败显式标记（[IsolateReply.ok]），不按「结果长什么样」猜：worker 抛出一个 `Map` / `List`
+///   也还是失败。
+/// - 错误对象发不过去（引用了 `ReceivePort`、原生资源等不可发送的对象）时退成
+///   [RemoteError]：保留原类型名与文本、worker 堆栈，失败一定能到达宿主，不会因为 `send` 在
+///   `catch` 里再抛一次而让 worker 死掉、请求挂到超时。[RemoteError] 实现的是 `Error`，退化后
+///   照样接不进 `on Exception`。
+/// - worker 死亡（spawn 时把 `onError` / `onExit` 挂到同一个端口）：宿主用 [isolateDeath] 把那条
+///   消息变成错误，[PendingIsolateReplies.failAll] 让全部在等的请求以它结束。
+library;
+
+import 'dart:async';
+import 'dart:isolate';
+
+/// worker → 宿主的一封回信。
+final class IsolateReply {
+  const IsolateReply._(this.id, this.ok, this.payload, this.stack, this.origin);
+
+  /// 请求编号（[PendingIsolateReplies.open] 发的）。
+  final int id;
+
+  /// 成败标记：true = [payload] 是结果；false = [payload] 是失败的错误对象。
+  final bool ok;
+
+  /// 结果，或错误对象（失败时非空）。
+  final Object? payload;
+
+  /// 失败时 worker 一侧的堆栈文本；成功为 null。
+  final String? stack;
+
+  /// 回信的 isolate 的 `debugName`。
+  final String? origin;
+
+  /// worker 侧：把 [value] 作为请求 [id] 的结果送回。[value] 发不过去时 `send` 抛
+  /// [ArgumentError]，由调用方的 `catch` 交给 [sendError]。
+  static void sendValue(SendPort port, int id, Object? value) => port.send(
+    IsolateReply._(id, true, value, null, Isolate.current.debugName),
+  );
+
+  /// worker 侧：把请求 [id] 的失败原样（错误对象 + 堆栈）送回；对象发不过去时退成保留类型名与
+  /// 文本的 [RemoteError]。
+  static void sendError(SendPort port, int id, Object error, StackTrace stack) {
+    final String? origin = Isolate.current.debugName;
+    try {
+      port.send(IsolateReply._(id, false, error, '$stack', origin));
+    } on ArgumentError {
+      // `send` 拒收不可发送的对象时抛 ArgumentError（Illegal argument in isolate message）。
+      port.send(
+        IsolateReply._(
+          id,
+          false,
+          RemoteError('${error.runtimeType}: $error', '$stack'),
+          '$stack',
+          origin,
+        ),
+      );
+    }
+  }
+}
+
+/// spawn 时挂在回信端口上的 `onError`（`[错误文本, 堆栈文本]`）/ `onExit`（null）消息 → 让在等的
+/// 请求结束的错误。[name] 写进文本，点名是哪个 isolate 没了。
+RemoteError isolateDeath(Object? message, String name) {
+  if (message is List && message.isNotEmpty) {
+    return RemoteError(
+      '$name failed: ${message.first}',
+      message.length > 1 ? '${message[1]}' : '',
+    );
+  }
+  return RemoteError('$name exited', '');
+}
+
+/// 宿主侧：发出去、还在等回信的请求。
+///
+/// [T] 是请求结果的类型；回信里的结果经 [decode] 换成它（不给就直接按 [T] 取）。
+final class PendingIsolateReplies<T> {
+  PendingIsolateReplies({T Function(Object? value)? decode}) : _decode = decode;
+
+  final T Function(Object? value)? _decode;
+  final Map<int, Completer<T>> _waiting = <int, Completer<T>>{};
+  int _next = 0;
+
+  /// 没有在等的请求。
+  bool get isEmpty => _waiting.isEmpty;
+
+  /// 登记一个请求：返回发给 worker 的编号与等它回信的 Future。
+  ({int id, Future<T> result}) open() {
+    final int id = _next++;
+    final Completer<T> waiting = Completer<T>();
+    _waiting[id] = waiting;
+    return (id: id, result: waiting.future);
+  }
+
+  /// 把 [reply] 交给在等它的请求：成功以结果结束，失败以**原错误对象**与 worker 堆栈结束。返回
+  /// 有没有请求在等它（没有 = 已经以别的方式结束了，回信丢掉）。
+  bool deliver(IsolateReply reply) {
+    final Completer<T>? waiting = _waiting.remove(reply.id);
+    if (waiting == null) return false;
+    if (!reply.ok) {
+      waiting.completeError(
+        reply.payload!,
+        StackTrace.fromString(reply.stack ?? ''),
+      );
+      return true;
+    }
+    final T value;
+    try {
+      final T Function(Object? value)? decode = _decode;
+      value = decode == null ? reply.payload as T : decode(reply.payload);
+    } catch (error, stack) {
+      // 结果对不上类型 / 解码失败：这次请求以它结束，不让它从消息处理里漏出去、请求挂住。
+      waiting.completeError(error, stack);
+      return true;
+    }
+    waiting.complete(value);
+    return true;
+  }
+
+  /// worker 没了 / 关闭：全部在等的请求以 [error] 结束。
+  void failAll(Object error, [StackTrace? stack]) {
+    final List<Completer<T>> all = _waiting.values.toList(growable: false);
+    _waiting.clear();
+    for (final Completer<T> waiting in all) {
+      waiting.completeError(error, stack);
+    }
+  }
+}

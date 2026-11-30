@@ -14,6 +14,9 @@ dependencies:
   # Pointer.asTypedList 的唯一入口（绕开 Dart JIT 去优化物化视图的崩溃，见包内注释）。
   fushi_ffi_view:
     path: ../fushi_ffi_view
+  # 插件 step worker 回信的错误信封（原错误对象过 isolate 边界，与词典引擎 isolate 共用）。
+  fushi_isolate_reply:
+    path: ../fushi_isolate_reply
 
 dev_dependencies:
   # 测试里现场打插件包（zip + sha256 清单）。

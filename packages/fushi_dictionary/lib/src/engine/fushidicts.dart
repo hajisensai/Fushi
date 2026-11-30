@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart';
 
 import '../ffi/fushidicts_ffi_bindings.dart';
@@ -415,8 +416,8 @@ abstract final class FushiDicts {
 
   /// 批量最长匹配分词（一条命令切完整批；每段可带读音）。返回与 [texts] 等长的
   /// 列表；引擎里没有装任何集合时返回 null。某段原生分词失败（切出来的总长对不上
-  /// 原文）整条命令以 [FushiBackgroundLookupException] 结束——不给「这一段没切」的
-  /// null 让调用方悄悄退化成逐码元。
+  /// 原文）整条命令以引擎里抛的 [StateError] 结束（回信信封带回原对象）——不给
+  /// 「这一段没切」的 null 让调用方悄悄退化成逐码元。
   ///
   /// [withReadings] 为 false 时只切分、不逐段查读音（`readings` 为空表）。
   static Future<List<FushiTokenizedText>?> tokenize(
@@ -556,8 +557,8 @@ abstract final class FushiDicts {
   ///   [FushiRedirectFlagReport.deferred]（下次调用再补）；
   /// * 开始前目录已不存在（刚被删）的跳过。
   ///
-  /// 随包原生库没有这个导出时以 [FushiBackgroundLookupException] 结束（维护 isolate
-  /// 里抛的 [UnsupportedError]；宿主 isolate 不为查导出加载原生库）。
+  /// 随包原生库没有这个导出时以维护 isolate 里抛的 [UnsupportedError] 结束（回信信封
+  /// 带回原对象；宿主 isolate 不为查导出加载原生库）。
   static Future<FushiRedirectFlagReport> ensureRedirectFlags(
     List<String> termDictDirs,
   ) async {
@@ -594,8 +595,7 @@ abstract final class FushiDicts {
   /// 目录照样占位，所以 `done / total` 单调、最后一本落在 total），`total` 恒为
   /// `dictDirs.length`。
   ///
-  /// 随包原生库没有这个导出时以 [FushiBackgroundLookupException] 结束（同
-  /// [ensureRedirectFlags]）。
+  /// 随包原生库没有这个导出时以 [UnsupportedError] 结束（同 [ensureRedirectFlags]）。
   static Future<FushiDictUpgradeReport> upgradeDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
@@ -609,7 +609,7 @@ abstract final class FushiDicts {
   /// [upgradeDictionaryFormats]（拍板台 pr3554：升级会整本改写用户词典目录，先提示）。
   ///
   /// 串行化、作用域 deferred、进度回调口径与 [upgradeDictionaryFormats] 完全相同，
-  /// 缺导出时同样以 [FushiBackgroundLookupException] 结束。
+  /// 缺导出时同样以 [UnsupportedError] 结束。
   static Future<FushiDictUpgradeReport> tidyDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
@@ -645,7 +645,7 @@ abstract final class FushiDicts {
   }
 
   /// 显式确认原生库可用：引擎 isolate 加载原生库并绑定全部符号，失败（dlopen /
-  /// 符号缺失）以 [FushiBackgroundLookupException] 结束。不建句柄、不碰词典目录。
+  /// 符号缺失）以引擎里抛的原错误（[ArgumentError]）结束。不建句柄、不碰词典目录。
   /// 纯 Dart 宿主（无头服务端、`dict add`）在用引擎之前调一次，让缺库在启动时暴露。
   static Future<void> ensureNativeLibrary() =>
       _EngineClient.instance.request<void>(const _CmdNativeReady());
@@ -657,8 +657,8 @@ abstract final class FushiDicts {
   /// 引擎 isolate 的维护命令（与 [ensureRedirectFlags] 同一套：在维护 isolate 里跑、
   /// 登记在借用账本里，[withMappingsReleased] 会等它）。纯 kanji 词典要把整张 hash 表
   /// 扫完，所以不在宿主 isolate 上同步做。返回 null = 这次没探：目录已不存在，或处于
-  /// 映射释放作用域内（不落「探过」标记，下次再探）。原生库加载失败以
-  /// [FushiBackgroundLookupException] 结束。
+  /// 映射释放作用域内（不落「探过」标记，下次再探）。原生库加载失败以引擎里抛的原
+  /// 错误（[ArgumentError]）结束。
   static Future<int?> probeDictContent(String dir) async {
     final Object? out = await _EngineClient.instance.request<Object?>(
       _CmdMaintain(_Maintenance.probeContent, dir),
@@ -671,8 +671,8 @@ abstract final class FushiDicts {
   ///
   /// 与 [probeDictContent] 同一条维护命令通道（维护 isolate 里读盘、登记在借用账本里）。
   /// 返回 null = 这次没探（目录 / 记录文件不在、文件不足一个头、映射释放作用域内）；
-  /// 否则 `type` 是解出的类型（不是 freq / pitch 时为 null）。读盘失败以
-  /// [FushiBackgroundLookupException] 结束。
+  /// 否则 `type` 是解出的类型（不是 freq / pitch 时为 null）。读盘失败以维护 isolate
+  /// 里抛的原异常（`FileSystemException`）结束。
   static Future<({DictionaryType? type})?> probeDictMetaType(String dir) async {
     final Object? out = await _EngineClient.instance.request<Object?>(
       _CmdMaintain(_Maintenance.metaType, dir),

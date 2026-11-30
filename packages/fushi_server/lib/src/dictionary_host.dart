@@ -40,8 +40,8 @@ final class ServerDictionaryEngineLoadError extends Error {
   /// 点名加载的路径；null = 按加载器的默认顺序找（[kFushiDictsLibEnv]、随包位置、裸名）。
   final String? libraryPath;
 
-  /// 加载器的原始错误（引擎 isolate 里 `DynamicLibrary.open` / 符号查找失败，随
-  /// [FushiBackgroundLookupException] 带回来的错误文本）。
+  /// 加载器的原始错误（引擎 isolate 里 `DynamicLibrary.open` / 符号查找抛的
+  /// [ArgumentError]，经共享回信信封原样带回宿主）。
   final Object cause;
 
   @override
@@ -52,6 +52,24 @@ final class ServerDictionaryEngineLoadError extends Error {
         '(${libraryPath ?? 'libfushidicts_ffi bare name'}): $cause\n'
         'Put libfushidicts_ffi in bin/../lib/, or set $kFushiDictsLibEnv to point to it',
   );
+}
+
+/// 显式确认 fushidicts 原生库可用（引擎 isolate 加载原生库、绑定全部符号），加载不了抛
+/// [ServerDictionaryEngineLoadError]（点名库与修法）。服务端启动（[ServerDictionaryHost.start]）
+/// 与 `dict add` 共用这一处：缺库在用引擎之前暴露，失败一路抛到各自的总出口（启动失败 /
+/// CLI 退出码 69），没有「起来了但查不了词」的状态。
+Future<void> ensureServerDictionaryEngine(String? libraryPath) async {
+  FushiDicts.nativeLibraryPath = libraryPath;
+  try {
+    await FushiDicts.ensureNativeLibrary();
+  } on ArgumentError catch (e, st) {
+    // 引擎 isolate 里 `DynamicLibrary.open` / `lookupFunction` 抛的原错误：换成点名库与修法
+    // 的部署错误再抛，不在这里吞。
+    Error.throwWithStackTrace(
+      ServerDictionaryEngineLoadError(libraryPath, e),
+      st,
+    );
+  }
 }
 
 /// 变形表目录（含 `manifest.json` + `<lang>.json`）的环境变量覆盖。
@@ -102,18 +120,10 @@ class ServerDictionaryHost {
   /// 加载原生库、预载变形表、按 DB 装载词典。原生库加载不了抛
   /// [ServerDictionaryEngineLoadError]：服务端启动失败，不带着查不了词的引擎起服务。
   Future<void> start() async {
-    FushiDicts.nativeLibraryPath = _libraryPath;
     FushiDicts.unionFilterCacheDirectory = indexCacheDirectory?.path;
-    try {
-      // 显式的原生库就绪命令：引擎 isolate 加载原生库、绑定全部符号，dlopen / 符号
-      // 缺失在这里暴露，而不是在第一次查词时。词典由下面的 refresh 排期装载。
-      await FushiDicts.ensureNativeLibrary();
-    } on FushiBackgroundLookupException catch (e, st) {
-      Error.throwWithStackTrace(
-        ServerDictionaryEngineLoadError(_libraryPath, e),
-        st,
-      );
-    }
+    // 显式的原生库就绪命令：dlopen / 符号缺失在这里暴露，而不是在第一次查词时。词典由
+    // 下面的 refresh 排期装载。
+    await ensureServerDictionaryEngine(_libraryPath);
     await _preloadTransforms();
     await upgradeDictionaryFormats();
     await refresh();

@@ -186,31 +186,22 @@ class _Envelope {
   final _Cmd command;
 }
 
-/// 引擎 isolate 的回信。
-class _Reply {
-  const _Reply({
-    required this.id,
-    this.value,
-    this.error,
-    this.stack,
-    required this.isolateName,
-  });
-  final int id;
-  final Object? value;
-  final String? error;
-  final String? stack;
-  final String isolateName;
-}
-
 /// 引擎变化后推给宿主的快照事件。
 class _SnapshotEvent {
   const _SnapshotEvent(this.snapshot);
   final EngineSnapshot snapshot;
 }
 
-/// 引擎 isolate 抛回来的错误（原样带着那边的错误文本与栈）。
-class FushiBackgroundLookupException implements Exception {
-  const FushiBackgroundLookupException(this.message, [this.remoteStack]);
+/// 引擎 isolate **没了**（意外退出 / 起不来）时，在等的命令以它结束。
+///
+/// 命令自己的失败不用它：回信走共享信封（`package:fushi_isolate_reply`），宿主以引擎里抛出的
+/// **原错误对象**结束等待——原生库加载失败到了调用方仍是 `DynamicLibrary.open` 的
+/// `ArgumentError`，读盘失败仍是 `FileSystemException`。这里只剩送不过去的场合。
+///
+/// 是 [Error] 不是 [Exception]：引擎 isolate 死亡不是「这一项业务失败」，调用方的业务兜底
+/// （`on Exception` / 具体业务类型）不该接住它当降级；下一条命令会重新拉起引擎。
+final class FushiBackgroundLookupException extends Error {
+  FushiBackgroundLookupException(this.message, [this.remoteStack]);
   final String message;
   final String? remoteStack;
 
@@ -236,7 +227,6 @@ class _EngineOwner {
 
   final SendPort _host;
   final void Function() _closeInbox;
-  final String _isolateName = Isolate.current.debugName ?? '';
 
   FushiDictsEngine? _engine;
 
@@ -311,16 +301,10 @@ class _EngineOwner {
         _reply(envelope.id, out);
       }
     } catch (error, stack) {
-      // 命令的失败（含原生库加载失败）原样发回宿主：在等这条命令的 Future 以
-      // 错误结束。不等回信的命令（id < 0）也发——宿主那边没有登记的 id 直接丢。
-      _host.send(
-        _Reply(
-          id: envelope.id,
-          error: error.toString(),
-          stack: stack.toString(),
-          isolateName: _isolateName,
-        ),
-      );
+      // 命令的失败（含原生库加载失败）把原错误对象与堆栈发回宿主：在等这条命令的
+      // Future 以同一个错误对象结束（对象发不过去时是保留类型名与文本的 RemoteError）。
+      // 不等回信的命令（id < 0）也发——宿主那边没有登记的 id 直接丢。
+      IsolateReply.sendError(_host, envelope.id, error, stack);
     }
   }
 
@@ -350,20 +334,14 @@ class _EngineOwner {
     try {
       _reply(id, await result);
     } catch (error, stack) {
-      _host.send(
-        _Reply(
-          id: id,
-          error: error.toString(),
-          stack: stack.toString(),
-          isolateName: _isolateName,
-        ),
-      );
+      IsolateReply.sendError(_host, id, error, stack);
     }
   }
 
+  /// 结果发不过去时 `send` 抛 [ArgumentError]，落进调用方的 `catch` 当这条命令的失败回信。
   void _reply(int id, Object? value) {
     if (id < 0) return;
-    _host.send(_Reply(id: id, value: value, isolateName: _isolateName));
+    IsolateReply.sendValue(_host, id, value);
   }
 
   void _publishSnapshot() => _host.send(_SnapshotEvent(_snapshot()));
@@ -715,13 +693,13 @@ class _EngineClient {
   SendPort? _worker;
   Isolate? _isolate;
   Completer<SendPort>? _starting;
-  int _nextId = 0;
   int _sentCatalogRevision = -1;
   bool _closed = false;
 
   /// 上一个引擎 isolate 是意外退出的：下一次启动要补发最后一份 spec。
   bool _replayOnStart = false;
-  final Map<int, Completer<Object?>> _waiting = <int, Completer<Object?>>{};
+  final PendingIsolateReplies<Object?> _waiting =
+      PendingIsolateReplies<Object?>();
 
   Future<FushiLookupOutcome?> submitLookup(FushiLookupRequest request) =>
       _scheduler.submit(request);
@@ -772,12 +750,10 @@ class _EngineClient {
       );
       _sentCatalogRevision = revision;
     }
-    final int id = _nextId++;
-    final Completer<Object?> reply = Completer<Object?>();
-    _waiting[id] = reply;
+    final ({int id, Future<Object?> result}) reply = _waiting.open();
     _port?.keepIsolateAlive = true;
-    worker.send(_Envelope(id, command));
-    return (await reply.future) as T;
+    worker.send(_Envelope(reply.id, command));
+    return (await reply.result) as T;
   }
 
   Future<void> dispose() async {
@@ -864,30 +840,21 @@ class _EngineClient {
       _snapshots.add(message.snapshot);
       return;
     }
-    if (message is _Reply) {
-      final Completer<Object?>? reply = _waiting.remove(message.id);
-      _updateKeepAlive();
-      if (reply == null) return;
-      debugLastEngineIsolate = message.isolateName;
-      final String? error = message.error;
-      if (error == null) {
-        reply.complete(message.value);
-      } else {
-        reply.completeError(
-          FushiBackgroundLookupException(error, message.stack),
-        );
+    if (message is IsolateReply) {
+      // 成功以结果结束；失败以引擎里抛出的原错误对象结束（共享信封）。
+      if (_waiting.deliver(message)) {
+        debugLastEngineIsolate = message.origin ?? '';
       }
+      _updateKeepAlive();
       return;
     }
     // onError（[错误文本, 栈]）或 onExit（null）：引擎 isolate 没了（句柄随进程内
     // 的原生析构 / isolate 结束而不再被调用）。在等的命令以错误结束。
-    final String reason = message is List && message.isNotEmpty
-        ? '${message.first}'
-        : 'dictionary engine isolate exited';
-    final List<Completer<Object?>> orphans = _waiting.values.toList(
-      growable: false,
+    final RemoteError death = isolateDeath(message, kDictEngineIsolateName);
+    final FushiBackgroundLookupException gone = FushiBackgroundLookupException(
+      '$death',
+      '${death.stackTrace}',
     );
-    _waiting.clear();
     final Completer<SendPort>? starting = _starting;
     _teardown();
     _replayOnStart = true;
@@ -895,11 +862,9 @@ class _EngineClient {
     lastSnapshot = EngineSnapshot.empty;
     _snapshots.add(EngineSnapshot.empty);
     if (starting != null && !starting.isCompleted) {
-      starting.completeError(FushiBackgroundLookupException(reason));
+      starting.completeError(gone);
     }
-    for (final Completer<Object?> orphan in orphans) {
-      orphan.completeError(FushiBackgroundLookupException(reason));
-    }
+    _waiting.failAll(gone);
   }
 
   void _updateKeepAlive() {

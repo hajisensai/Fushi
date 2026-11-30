@@ -4419,8 +4419,9 @@ class AppModel
       final ({DictionaryType? type})? probe;
       try {
         probe = await FushiDicts.probeDictMetaType(probeDir);
-      } on FushiBackgroundLookupException catch (e, stack) {
-        // 读盘失败（这一本读不了）：留痕，本次不落标记。
+      } on FileSystemException catch (e, stack) {
+        // 读盘失败（这一本读不了；维护 isolate 里抛的原异常经回信信封原样到这里）：留痕，
+        // 本次不落标记。原生库加载失败是 Error，不在这里接，沿迁移链抛出。
         ErrorLogService.instance.log('AppModel.dictTypeMigration', e, stack);
         continue;
       }

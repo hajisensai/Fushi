@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 import '../fushi_music_library.dart';
 
@@ -407,37 +408,82 @@ abstract interface class MusicPluginStepper {
 /// 一个插件实例专属的长驻后台 isolate：step（执行 JS）全在这里跑，不每步新起 isolate。
 ///
 /// 字节走 [TransferableTypedData]（转移所有权、不复制），ops / 结果的 JSON 编解码也在后台
-/// isolate 做；UI isolate 只交出结构化的操作表与一块二进制区。step 的失败把异常对象原样送回
-/// （同一 isolate 组里可直接传），原生库加载失败到了宿主这边仍是 [FushiMusicUnavailableError]。
+/// isolate 做；UI isolate 只交出结构化的操作表与一块二进制区。回信走共享信封
+/// （`package:fushi_isolate_reply`，与词典引擎 isolate 同一份实现）：成败显式标记；step 的失败
+/// 把**原错误对象**送回，原生库加载失败到了宿主这边仍是 [FushiMusicUnavailableError]；对象发不
+/// 过去时退成保留类型名与文本的 [RemoteError]。后台 isolate 死了（spawn 挂着 `onError` /
+/// `onExit`），全部在等的 step 以错误结束，之后的 step 直接失败。
 final class MusicPluginStepWorker implements MusicPluginStepper {
-  MusicPluginStepWorker._(this._isolate, this._send, this._replies);
+  MusicPluginStepWorker._(
+    this._isolate,
+    this._send,
+    this._replies,
+    this._pending,
+  );
 
   final Isolate _isolate;
   final SendPort _send;
   final ReceivePort _replies;
-  final Map<int, Completer<({Map<String, Object?> out, Uint8List blob})>>
-  _pending = <int, Completer<({Map<String, Object?> out, Uint8List blob})>>{};
-  int _next = 0;
+  final PendingIsolateReplies<({Map<String, Object?> out, Uint8List blob})>
+  _pending;
   bool _closed = false;
 
+  /// 后台 isolate 死了的原因（非 null 之后的 step 直接以它失败）。
+  RemoteError? _dead;
+
+  static const String _name = 'music-plugin-step';
+
   static Future<MusicPluginStepWorker> spawn() async {
-    final ReceivePort replies = ReceivePort('music-plugin-step');
-    final Isolate isolate = await Isolate.spawn<SendPort>(
-      _main,
-      replies.sendPort,
-      debugName: 'music-plugin-step',
-    );
+    final ReceivePort replies = ReceivePort(_name);
+    final PendingIsolateReplies<({Map<String, Object?> out, Uint8List blob})>
+    pending =
+        PendingIsolateReplies<({Map<String, Object?> out, Uint8List blob})>(
+          decode: _decodeStep,
+        );
     final Completer<SendPort> ready = Completer<SendPort>();
-    late final MusicPluginStepWorker worker;
+    MusicPluginStepWorker? worker;
     replies.listen((Object? m) {
-      if (!ready.isCompleted) {
-        ready.complete(m! as SendPort);
+      if (m is SendPort) {
+        if (!ready.isCompleted) ready.complete(m);
         return;
       }
-      worker._onReply(m! as List<Object?>);
+      if (m is IsolateReply) {
+        pending.deliver(m);
+        return;
+      }
+      // onError（[错误文本, 堆栈]）/ onExit（null）：后台 isolate 没了。
+      final RemoteError death = isolateDeath(m, _name);
+      worker?._dead = death;
+      if (!ready.isCompleted) ready.completeError(death, death.stackTrace);
+      pending.failAll(death, death.stackTrace);
     });
-    worker = MusicPluginStepWorker._(isolate, await ready.future, replies);
-    return worker;
+    final Isolate isolate;
+    final SendPort send;
+    try {
+      isolate = await Isolate.spawn<SendPort>(
+        _main,
+        replies.sendPort,
+        debugName: _name,
+        onError: replies.sendPort,
+        onExit: replies.sendPort,
+      );
+      send = await ready.future;
+    } on Object {
+      // 起不来：关掉回信端口（不留一个永远没人发的 ReceivePort 拖住宿主），原样抛给调用方。
+      replies.close();
+      rethrow;
+    }
+    return worker = MusicPluginStepWorker._(isolate, send, replies, pending);
+  }
+
+  static ({Map<String, Object?> out, Uint8List blob}) _decodeStep(
+    Object? value,
+  ) {
+    final List<Object?> r = value! as List<Object?>;
+    return (
+      out: (r[0]! as Map<Object?, Object?>).cast<String, Object?>(),
+      blob: (r[1]! as TransferableTypedData).materialize().asUint8List(),
+    );
   }
 
   /// 在后台 isolate 里跑一次 [MusicPluginNative.step]。
@@ -447,33 +493,25 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
     List<Map<String, Object?>> ops,
     TransferableTypedData blob,
   ) {
+    final RemoteError? dead = _dead;
+    if (dead != null) {
+      return Future<({Map<String, Object?> out, Uint8List blob})>.error(
+        dead,
+        dead.stackTrace,
+      );
+    }
     if (_closed) {
       return Future<({Map<String, Object?> out, Uint8List blob})>.error(
         StateError('插件后台 isolate 已关闭'),
       );
     }
-    final int id = ++_next;
-    final Completer<({Map<String, Object?> out, Uint8List blob})> c =
-        Completer<({Map<String, Object?> out, Uint8List blob})>();
-    _pending[id] = c;
-    _send.send(<Object?>[id, handle, ops, blob]);
-    return c.future;
-  }
-
-  void _onReply(List<Object?> m) {
-    final Completer<({Map<String, Object?> out, Uint8List blob})>? c = _pending
-        .remove(m[0]! as int);
-    if (c == null) return;
-    final Object result = m[1]!;
-    if (result is! Map<Object?, Object?>) {
-      // 失败：后台 isolate 送回的异常对象与它的堆栈（文本）。
-      c.completeError(result, StackTrace.fromString(m[2]! as String));
-      return;
-    }
-    c.complete((
-      out: result.cast<String, Object?>(),
-      blob: (m[2]! as TransferableTypedData).materialize().asUint8List(),
-    ));
+    final ({
+      int id,
+      Future<({Map<String, Object?> out, Uint8List blob})> result,
+    })
+    request = _pending.open();
+    _send.send(<Object?>[request.id, handle, ops, blob]);
+    return request.result;
   }
 
   @override
@@ -482,11 +520,7 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
     _closed = true;
     _replies.close();
     _isolate.kill(priority: Isolate.immediate);
-    for (final Completer<({Map<String, Object?> out, Uint8List blob})> c
-        in _pending.values) {
-      c.completeError(StateError('插件后台 isolate 已关闭'));
-    }
-    _pending.clear();
+    _pending.failAll(StateError('插件后台 isolate 已关闭'));
   }
 
   static void _main(SendPort replies) {
@@ -501,14 +535,14 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
               for (final Object? o in m[2]! as List<Object?>)
                 (o! as Map<Object?, Object?>).cast<String, Object?>(),
             ], (m[3]! as TransferableTypedData).materialize().asUint8List());
-        replies.send(<Object?>[
-          id,
+        IsolateReply.sendValue(replies, id, <Object?>[
           r.out,
           TransferableTypedData.fromList(<TypedData>[r.blob]),
         ]);
       } catch (error, stack) {
-        // 异常对象原样送回（同一 isolate 组），宿主那边按原类型结束这次 step。
-        replies.send(<Object?>[id, error, '$stack']);
+        // 原错误对象送回宿主（共享信封；发不过去时退成 RemoteError），宿主按原类型结束这次
+        // step。
+        IsolateReply.sendError(replies, id, error, stack);
       }
     });
   }

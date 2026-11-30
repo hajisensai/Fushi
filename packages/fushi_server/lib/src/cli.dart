@@ -39,8 +39,12 @@ import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_server.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/cli_modules.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show kExitUnavailable;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
+import 'package:fushi_server/src/dictionary_host.dart'
+    show ServerDictionaryEngineLoadError;
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/json_stdout_isolation.dart';
@@ -231,13 +235,20 @@ Future<int> runFushiServerCli(List<String> args) async {
   final File configFile = File(p.absolute(results['config'] as String));
   final bool verbose = results['verbose'] as bool;
   final String label = _commandLabel(command);
-  // --json：stdout 只留给最终 JSON，后台 isolate / 原生库的打印整体改道 stderr。
-  if (commandChainWantsJson(command)) {
-    return runWithJsonStdoutIsolation(
-      () => _dispatch(parser, command, configFile, verbose, label),
-    );
+  try {
+    // --json：stdout 只留给最终 JSON，后台 isolate / 原生库的打印整体改道 stderr。
+    if (commandChainWantsJson(command)) {
+      return await runWithJsonStdoutIsolation(
+        () => _dispatch(parser, command, configFile, verbose, label),
+      );
+    }
+    return await _dispatch(parser, command, configFile, verbose, label);
+  } on ServerDictionaryEngineLoadError catch (e) {
+    // 进程的总出口：fushidicts 是硬依赖，加载不了的命令（`serve` 启动、`dict add`）在这里
+    // 报出点名库与修法的错误并以 69（EX_UNAVAILABLE）退出，不带着查不了词的引擎继续。
+    stderr.writeln(e);
+    return kExitUnavailable;
   }
-  return _dispatch(parser, command, configFile, verbose, label);
 }
 
 /// 命令链摘要（`audiobook align`），写进数据目录锁文件。
