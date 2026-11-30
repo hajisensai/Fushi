@@ -88,12 +88,18 @@ class GateCoverage {
   /// step is left out when that workflow is due as well, because its step of
   /// the same gate checks a superset. With [hostBound] the verdict belongs
   /// to the job's host (reference images rendered there): a local run on
-  /// another kind of host skips the step with a note.
+  /// another kind of host skips the step with a note. With
+  /// [provisionsPackageTests] the step fetches an input the package tests
+  /// load (the RWKV weights, red when missing by the tests' own rule): the
+  /// [LocalGate.packageTests] gate runs its command lines, as written in the
+  /// workflow, before the package tests, as the CI job does. The step's
+  /// `if:` only reads CI's plan, which the local selection replaces.
   const GateCoverage.local(
     LocalGate this.gate, {
     this.onlyWithout,
     this.coveredBy,
     this.hostBound = false,
+    this.provisionsPackageTests = false,
   }) : reason = null;
 
   /// It only exists to set the job up (pub get, patches, caches): nothing to
@@ -103,20 +109,23 @@ class GateCoverage {
       reason = null,
       onlyWithout = null,
       coveredBy = null,
-      hostBound = false;
+      hostBound = false,
+      provisionsPackageTests = false;
 
   /// It stays on CI, for [reason].
   const GateCoverage.ciOnly(String this.reason)
     : gate = null,
       onlyWithout = null,
       coveredBy = null,
-      hostBound = false;
+      hostBound = false,
+      provisionsPackageTests = false;
 
   final LocalGate? gate;
   final String? reason;
   final String? onlyWithout;
   final String? coveredBy;
   final bool hostBound;
+  final bool provisionsPackageTests;
 
   bool get isSetup => gate == null && reason == null;
 }
@@ -209,7 +218,12 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Run dart analyze': GateCoverage.local(LocalGate.flutterAnalyze),
     'fushi_lints gate (plugin-loaded sentinel + allowance ratchet)':
         GateCoverage.local(LocalGate.fushiLintsGate),
-    'Fetch RWKV weights (pinned URL, SHA-256 checked)': _setup,
+    // Not setup: nothing else provides the weights locally, and without them
+    // every local run of the RWKV package's tests was red (2026-11-30).
+    'Fetch RWKV weights (pinned URL, SHA-256 checked)': GateCoverage.local(
+      LocalGate.packageTests,
+      provisionsPackageTests: true,
+    ),
     'Run package tests': GateCoverage.local(LocalGate.packageTests),
     'Analyze packages that mount fushi_lints': GateCoverage.local(
       LocalGate.packageAnalyze,
@@ -522,11 +536,15 @@ Set<String> ciComputedEnvOf(CiStep step) => <String>{
 /// Why a local run cannot reproduce [step] by running its command lines;
 /// null when it can. [provided] names the CI-computed variables the gate
 /// supplies itself (the merge base for the pull request's base SHA).
+/// [conditionIsLocalSelection]: the step's `if:` only reads CI's plan and the
+/// local run decides the same thing by its own selection
+/// ([GateCoverage.provisionsPackageTests]).
 String? ciStepNotReproducible(
   CiStep step, {
   Set<String> provided = const <String>{},
+  bool conditionIsLocalSelection = false,
 }) {
-  if (step.condition != null) {
+  if (step.condition != null && !conditionIsLocalSelection) {
     return 'it runs under `if: ${step.condition}`, which only CI evaluates';
   }
   if (step.shell != null && !kReproducibleShells.contains(step.shell)) {

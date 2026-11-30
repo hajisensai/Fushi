@@ -848,24 +848,72 @@ Future<void> main(List<String> args) async {
     return out;
   }
 
-  Future<List<_Step>> packageTestSteps() async => <_Step>[
-    for (final String p in packages)
-      await _timed(
-        'package tests (packages/$p)',
-        () => gate.run(
-          HeavyKind.test,
-          'packages/$p tests',
-          (HeavyStepJob? step) => _flutterTests(
-            flutter,
-            '$root/packages/$p',
-            const <String>[],
-            '$root/.codex-test/pre-push/pkg-$p',
-            concurrency,
-            step: step,
+  /// The CI steps that fetch an input the package tests load
+  /// ([GateCoverage.provisionsPackageTests]): their command lines, as written
+  /// in the workflow, from the step's directory and environment.
+  Future<List<_Step>> provisionSteps() async {
+    final List<_Step> out = <_Step>[];
+    for (final CiGateStep s in ciStepsOf(LocalGate.packageTests, workflows)) {
+      if (!s.coverage.provisionsPackageTests) continue;
+      out.add(
+        await _timed('${s.step.name} [${s.workflow}]', () async {
+          final String? no = ciStepNotReproducible(
+            s.step,
+            conditionIsLocalSelection: true,
+          );
+          if (no != null) return (false, 'cannot run this CI step here: $no');
+          final String cwd = localDirOfCiStep(s.step, root);
+          final Map<String, String> env = localEnvOfCiStep(s.step);
+          for (final String line in s.step.commands) {
+            stdout.writeln('   \$ $line');
+            final List<String>? argv = localArgvOfCiCommand(
+              line,
+              cwd,
+              env: env,
+            );
+            if (argv == null) {
+              return (false, 'cannot run this CI command here: $line');
+            }
+            final int code = await _stream(
+              argv.first,
+              argv.sublist(1),
+              cwd,
+              env: env,
+            );
+            if (code != 0) return (false, 'exit $code: $line');
+          }
+          return (true, '${s.step.commands.length} command(s)');
+        }),
+      );
+    }
+    return out;
+  }
+
+  Future<List<_Step>> packageTestSteps() async {
+    // As the CI job: the inputs first (a red one is its own verdict; the
+    // packages that do not load it are still tested), then each package.
+    final List<_Step> out = await provisionSteps();
+    for (final String p in packages) {
+      out.add(
+        await _timed(
+          'package tests (packages/$p)',
+          () => gate.run(
+            HeavyKind.test,
+            'packages/$p tests',
+            (HeavyStepJob? step) => _flutterTests(
+              flutter,
+              '$root/packages/$p',
+              const <String>[],
+              '$root/.codex-test/pre-push/pkg-$p',
+              concurrency,
+              step: step,
+            ),
           ),
         ),
-      ),
-  ];
+      );
+    }
+    return out;
+  }
 
   Future<List<_Step>> packageAnalyzeSteps() async => <_Step>[
     for (final String p in analyzePackages)

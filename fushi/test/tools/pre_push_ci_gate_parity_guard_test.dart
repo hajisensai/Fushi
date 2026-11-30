@@ -585,6 +585,29 @@ jobs:
         if (s.coverage.onlyWithout != null) {
           expect(runOf(s.coverage.gate!), GateRun.ciCommands, reason: where);
         }
+        if (s.coverage.provisionsPackageTests) {
+          // 包测试要的输入（RWKV 权重）：本机在包测试前照 workflow 的命令行取，
+          // 步骤的 if 只读 CI 的 plan，由本机选包代替。
+          expect(s.coverage.gate, LocalGate.packageTests, reason: where);
+          expect(
+            ciStepNotReproducible(s.step, conditionIsLocalSelection: true),
+            isNull,
+            reason: where,
+          );
+          expect(s.step.commands, isNotEmpty, reason: where);
+          for (final String line in s.step.commands) {
+            expect(
+              localArgvOfCiCommand(
+                line,
+                localDirOfCiStep(s.step, repo),
+                bash: () => 'bash',
+                env: localEnvOfCiStep(s.step),
+              ),
+              isNotNull,
+              reason: '$where：本机起不了「$line」',
+            );
+          }
+        }
         final String? wider = s.coverage.coveredBy;
         if (wider != null) {
           expect(
@@ -602,6 +625,11 @@ jobs:
       expect(ciJobRunsOnThisHost('ubuntu-24.04-arm', os: 'linux'), isTrue);
       expect(ciJobRunsOnThisHost(r'${{ matrix.os }}', os: 'macos'), isTrue);
       expect(ciConfigGuardPattern(workflows), isNotNull);
+      // fushi_rwkv 的端到端测试缺权重判红、不 skip：本机跑包测试前必须有取权重的步骤。
+      expect(<String>[
+        for (final CiGateStep s in all)
+          if (s.coverage.provisionsPackageTests) s.step.name,
+      ], contains(startsWith('Fetch RWKV weights')));
     });
 
     test('本机门按 workflow 自己的路径过滤触发', () {
