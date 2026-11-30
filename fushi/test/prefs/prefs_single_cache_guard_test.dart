@@ -219,12 +219,17 @@ void main() {
         <Object>['src:reader_fushi:font_size', PrefCodec.encode(28.0)],
       );
       final ReaderSettings reader = ReaderSettings(cold);
-      expect(() => reader.fontSize, throwsStateError);
+      expect(() => reader.fontSize, throwsA(isA<PrefsNotLoadedError>()));
       expect(
         () => PreferencesRepository(cold).statDayResetHour,
-        throwsStateError,
+        throwsA(isA<PrefsNotLoadedError>()),
       );
-      // 入口统一等装载。
+      // 阅读器设置不自己装载、也不问「装载了没有」：装载由初始化路径负责。
+      await expectLater(
+        reader.initialise(),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      await appPrefsCore(cold).load();
       await reader.initialise();
       expect(reader.fontSize, 28);
     });
@@ -236,32 +241,56 @@ void main() {
       addTearDown(db.close);
       final AppModel app = AppModel(testPlatformServices());
       // 没装载：读直接抛（不是默认值），也没有「装载了没有」可问。
-      expect(() => app.prefsRepo, throwsStateError);
-      expect(() => app.workProfileScopeSettled, throwsStateError);
-      expect(() => app.statDayResetHour, throwsStateError);
-      expect(() => app.mineToServerEnabled, throwsStateError);
+      expect(() => app.prefsRepo, throwsA(isA<PrefsNotLoadedError>()));
+      // 跨库转发（lint 看不到别的库里转读了带标记访问器的公开成员）：抛的仍是专用类型，
+      // 没有哪一层把它转成「无设置」/ 默认值。
+      expect(
+        () => ReaderFushiSource.resolveEffectiveReaderSettings(app),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.workProfileScopeSettled,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(() => app.statDayResetHour, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.mineToServerEnabled,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
       // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
       // 查词样式、音乐音效……拿默认值冒充用户设置是 BUG-207 一类）。
-      expect(() => app.moduleEnabled(ModuleId.video), throwsStateError);
-      expect(() => app.moduleOrder, throwsStateError);
-      expect(() => app.moduleSettingsSlot, throwsStateError);
-      expect(() => app.popupBottomDockedIn(ModuleId.video), throwsStateError);
-      expect(() => app.qbConnectionConfig, throwsStateError);
-      expect(() => app.btSites, throwsStateError);
-      expect(() => app.dictStyleRules, throwsStateError);
-      expect(() => app.effectiveLookupImeLanguage, throwsStateError);
-      expect(() => app.musicAudioEffects, throwsStateError);
-      expect(() => app.musicEqPreset, throwsStateError);
+      expect(
+        () => app.moduleEnabled(ModuleId.video),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(() => app.moduleOrder, throwsA(isA<PrefsNotLoadedError>()));
+      expect(() => app.moduleSettingsSlot, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.popupBottomDockedIn(ModuleId.video),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(() => app.qbConnectionConfig, throwsA(isA<PrefsNotLoadedError>()));
+      expect(() => app.btSites, throwsA(isA<PrefsNotLoadedError>()));
+      expect(() => app.dictStyleRules, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.effectiveLookupImeLanguage,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(() => app.musicAudioEffects, throwsA(isA<PrefsNotLoadedError>()));
+      expect(() => app.musicEqPreset, throwsA(isA<PrefsNotLoadedError>()));
       // 制卡提示过滤同样直接读开关：AnkiMobile 回跳在初始化完成前只入队（main.dart），
       // 装载前不会有制卡结果提示。
       expect(
         () => app.mineNoticeFilter(MineToastStatus.added),
-        throwsStateError,
+        throwsA(isA<PrefsNotLoadedError>()),
       );
       // 建了没装载的仓库交不进去——「门已放行、缓存还没装载」这一态不存在。
       final PreferencesRepository cold = PreferencesRepository(db);
-      expect(() => app.wirePreferencesForTesting(cold), throwsStateError);
-      expect(() => app.prefsRepo, throwsStateError);
+      expect(
+        () => app.wirePreferencesForTesting(cold),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(() => app.prefsRepo, throwsA(isA<PrefsNotLoadedError>()));
       await cold.loadFromDb();
       app.wirePreferencesForTesting(cold);
       expect(identical(app.prefsRepo.core, cold.core), isTrue);

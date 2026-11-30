@@ -55,6 +55,7 @@ import 'package:fushi/src/media/video/web_video_shaders.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
@@ -1148,12 +1149,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     if (!_playheadIsUsers) return;
     if (posMs < kWebVideoMinPersistPositionMs || _row == null) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
+    // 偏好在 try 外取：下面的 catch 只兜写库失败，不兜「偏好没装载」。
+    final PreferencesRepository prefs = _appModel.prefsRepo;
     try {
-      await _appModel.prefsRepo.setPref(
+      await prefs.setPref(
         videoRemotePositionEpisodePrefKey(widget.bookUid, 0),
         posMs,
       );
-      await _appModel.prefsRepo.setPref(
+      await prefs.setPref(
         videoRemotePositionEpisodeAtPrefKey(widget.bookUid, 0),
         now,
       );

@@ -273,7 +273,6 @@ class _FontStyleMemoSlot {
 
 final _FontStyleMemoSlot _fontStyleMemoInline = _FontStyleMemoSlot();
 final _FontStyleMemoSlot _fontStyleMemoUrl = _FontStyleMemoSlot();
-final Object _noSettingsFontStyleToken = Object();
 
 /// 测试用：清空两个字体 memo 槽，避免用例之间互相污染。
 @visibleForTesting
@@ -314,9 +313,7 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
   // 与词典语言一样必须进 memo 键。
   final String defaultContentLanguage = view != null
       ? view.prefs.defaultContentLanguage
-      : appModel.isDatabaseReady
-      ? appModel.prefsRepo.defaultContentLanguage
-      : '';
+      : appModel.prefsRepo.defaultContentLanguage;
   // 内容语言字体链：词典名 -> 释义语言。memo 键必须带上它，否则用户在词典设置里
   // 改了语言、字体列表没变 -> 命中旧 memo -> 改了不生效。
   // `dictRepo` 是 late 字段，且 `_databaseOpened` 先于它置位，所以这里不能只看
@@ -369,18 +366,15 @@ typedef ExtensionDictionaryFont = ({
 ///   * 兜底链挂在 `#entries-container` 而不是 `html, body`（shadow root 里没有后两者）。
 ///
 /// 按指纹 memo：它挂在每次查词都会调用的 provider 上。
-ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) {
-  ReaderSettings? settings;
-  try {
-    settings = ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-  } catch (_) {
-    // 早期 / 测试 seam 里 AppModel 的 late 字段可能还没赋值：与「没配字体」同义。
-  }
-  if (settings == null) return _kNoExtensionDictionaryFont;
-  return _extensionDictionaryFontFrom(
-    _resolveDictionaryFontInputs(appModel, settings),
-  );
-}
+///
+/// 偏好没装载就抛（扩展端点只在初始化完成后起），不当成「没配字体」。
+ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) =>
+    _extensionDictionaryFontFrom(
+      _resolveDictionaryFontInputs(
+        appModel,
+        ReaderFushiSource.resolveEffectiveReaderSettings(appModel),
+      ),
+    );
 
 /// 反馈 biLEesNqWb：[browserExtensionDictionaryFont] 按浏览器扩展所选的**非激活**配置
 /// 算——词典字体列表取 [view] 合成的阅读器设置，语言分流取 [view] 的词典与默认内容
@@ -390,8 +384,7 @@ ExtensionDictionaryFont browserExtensionDictionaryFontForView(
   AppModel appModel,
   ProfileSettingsView view,
 ) {
-  if (!appModel.isDatabaseReady) return _kNoExtensionDictionaryFont;
-  final ReaderSettings settings = ReaderSettings(appModel.database)
+  final ReaderSettings settings = ReaderSettings.onCore(appModel.prefsRepo.core)
     ..applyPrefsSnapshot(view.prefsMap);
   appModel.extensionProfileViewDictionaryFontPaths.addAll(
     enabledDictionaryFontPaths(settings.dictionaryFonts),
@@ -469,12 +462,6 @@ typedef _ExtensionDictionaryFont = ({
 
 _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
 
-const ExtensionDictionaryFont _kNoExtensionDictionaryFont = (
-  faces: <Map<String, String>>[],
-  css: '',
-  languages: <String, String>{},
-);
-
 ({String cacheKey, Object cacheToken, String js}) _dictionaryFontStyleJsMemo(
   AppModel appModel, {
   String Function(String safePath)? fontUrlBuilder,
@@ -494,19 +481,10 @@ const ExtensionDictionaryFont _kNoExtensionDictionaryFont = (
   // 的白名单（configuredDictionaryFontPaths）必须解析出与这里同一份设置，两边分叉
   // 就是「CSS 里引了某个字体、拦截器却回 403」的哑失败。所以取值统一走
   // [ReaderFushiSource.resolveEffectiveReaderSettings]，不要在这里重新拼一次。
-  // 拿不到（DB / prefs 仓库未就绪）时退回不注入字体，与修复前一致。
-  final ReaderSettings? settings =
-      ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-  if (settings == null) {
-    return (
-      cacheKey: 'no-settings',
-      cacheToken: _noSettingsFontStyleToken,
-      js: '',
-    );
-  }
+  // 偏好没装载就抛（查词界面只在初始化完成后出现），不退回「不注入字体」。
   final _DictionaryFontInputs inputs = _resolveDictionaryFontInputs(
     appModel,
-    settings,
+    ReaderFushiSource.resolveEffectiveReaderSettings(appModel),
   );
   final List<Map<String, dynamic>> fonts = inputs.fonts;
   final List<String> allowedDirectories = inputs.allowedDirectories;

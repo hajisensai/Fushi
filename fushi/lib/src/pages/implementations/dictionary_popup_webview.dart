@@ -41,7 +41,6 @@ import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -348,19 +347,14 @@ double? resolvePopupViewportHeight({
 ///
 /// 顶层函数而不是 State 私有方法：这是唯一能被测试**直接**调到的真实取值路径，
 /// 而这条回归当初正是因为所有用例都手工构造白名单才零成本溜过去的。
-Set<String> configuredDictionaryFontPaths(AppModel appModel) {
-  final ReaderSettings? settings;
-  try {
-    settings = ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-  } catch (_) {
-    // 早期 / 测试 seam 里 AppModel 的 late 字段可能还没赋值；拿不到就整条短路，
-    // 与「没有配置任何字体」同义（那时也不会有字体 URL 请求）。
-    return const <String>{};
-  }
-  return enabledDictionaryFontPaths(
-    settings?.dictionaryFonts ?? const <Map<String, dynamic>>[],
-  );
-}
+///
+/// 偏好没装载就抛（查词界面只在初始化完成后出现），不当成「没有配置任何字体」。
+Set<String> configuredDictionaryFontPaths(AppModel appModel) =>
+    enabledDictionaryFontPaths(
+      ReaderFushiSource.resolveEffectiveReaderSettings(
+        appModel,
+      ).dictionaryFonts,
+    );
 
 /// 词典字体列表里**启用中**条目的规范化路径（[configuredDictionaryFontPaths] 与浏览器
 /// 扩展所选配置的视图共用这一份判据）。

@@ -1,0 +1,6 @@
+## BUG-5638 · 页面 / 任务区里的 `isDatabaseReady` 门兼作测试 seam（生产代码里的测试退回）
+- **报告**：2026-11-30（架构重构 prefs-core 第五轮把 `AppModel.isDatabaseReady` 标成 `@loadState`、逐处盘点时发现）
+- **真实性**：✅ 同类形态。根因：关库的每条路径都先把 `isInitialised` 置 false，根组件随即换成专屏（`fushi/lib/src/startup/root_app_view.dart` `rootShowsAppShell`），所以页面里「库没开就不取连接 / 不出入口」的分支在生产上只在「关库开始到根组件换屏」之间的异步续体里可达；而它们的注释写明是给轻量 widget 测试 / 桩留的：`audiobook_transcribe_tasks_section.dart` `appQueue`、`discovery_download_tasks_section.dart` `appQueue`、`manga_download_tasks_section.dart` `MangaDownloadTaskSources.ofApp`、`torrent_settings_section.dart` `loadDownloadExecutionHostUrls`、音乐页（`music_album_page` / `music_library_page` / `music_track_list` / `music_plugin_actions` / `music_server_pages` / `music_local_playlist_*`）的按钮与菜单项、`download_location_section`、`srs_history_page`；同一机制靠异常问的还有 `pending_mines_page.dart` `_load` 的 `catch (_) {}`（「未初始化的最小宿主（widget 测试）没有库：当关」）。
+- **[ ] ① 未修复** —
+- **[ ] ② 未加自动化测试** —
+- **备注**：本轮这些门都按「库的生命周期门：关库开始后仍挂着的页面 / 常驻服务不取已关的连接」进了 `fushi_lints` 账本（`ready-check` 计数），偏好默认值类的已删。根本方案：测试一律经 `MemoryHost`（`fushi/test/helpers/memory_prefs.dart`）显式注入装载好的内存库，页面层的门删掉；真正的「关库途中的异步续体」收成一处（库会话的 `DatabaseSessionClosedException` 由会话统一吞掉 / 撤订阅），不在每个页面各判一次。涉及几十个页面测试的夹具改造，单独做。

@@ -104,7 +104,10 @@ bool isFontTargetAvailableOnPlatform(FontTarget target) => switch (target) {
 /// 带标签格式——双编码是存量持久化格式。统一成标签格式属于持久化格式变化，归架构重构第 3
 /// 批的单次迁移（方案 §8），这里不动；读侧 [PrefCodec.decodeUntyped] 两种都认。
 class ReaderSettings {
-  ReaderSettings(FushiDatabase db) : _cache = _ReaderPrefsView(db);
+  ReaderSettings(FushiDatabase db) : this.onCore(appPrefsCore(db));
+
+  /// 建在一份偏好缓存上（`AppModel.prefsRepo.core` 与 [appPrefsCore] 取到的是同一个实例）。
+  ReaderSettings.onCore(PrefsCore core) : _cache = _ReaderPrefsView(core);
 
   final _ReaderPrefsView _cache;
 
@@ -137,10 +140,10 @@ class ReaderSettings {
     await _runMigrations();
   }
 
-  /// 等连接的偏好装载好（没装载过就装载一次），再在 live 偏好上跑本源的一次性迁移
-  /// （边距 / 字体目录，幂等）。
+  /// 在 live 偏好上跑本源的一次性迁移（边距 / 字体目录，幂等）。连接的偏好必须已由
+  /// AppModel 的初始化路径装载好，没装载就抛（不在这里顺手装载）。
   Future<void> initialise() async {
-    await _cache.ensureLoaded();
+    _cache.requireLoaded();
     await _runMigrations();
   }
 
@@ -1565,20 +1568,17 @@ class ReaderCustomFontCss {
 /// （[ReaderSettings.applyPrefsSnapshot]）。除此之外本视图不持有任何偏好值——「算出来还没
 /// 落盘」的值也不留（守卫 `prefs_single_cache_guard_test` 钉住）。
 final class _ReaderPrefsView {
-  _ReaderPrefsView(this._db);
-
-  final FushiDatabase _db;
+  _ReaderPrefsView(this._core);
 
   static final String _prefix = dbSourcePrefKey(kReaderSourcePersistedKey, '');
 
-  PrefsCore get _core => appPrefsCore(_db);
+  final PrefsCore _core;
 
   Map<String, String>? _detached;
 
-  /// 连接的偏好还没装载过就装载一次。
-  Future<void> ensureLoaded() async {
-    if (!_core.isLoaded) await _core.load();
-  }
+  /// 断言连接的偏好已装载（没装载就抛 `PrefsNotLoadedError`）：装载由 AppModel 的初始化
+  /// 路径负责，阅读器设置不问「装载了没有」、不自己另装载一遍。
+  void requireLoaded() => _core.requireLoaded();
 
   void detach(Map<String, String> snapshot) {
     _detached = <String, String>{

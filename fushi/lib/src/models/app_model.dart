@@ -1960,6 +1960,11 @@ class AppModel
   ///
   /// 与「懒建的绑库服务还能不能登记」是同一个条件（[DatabaseSession.isOpen]）：门闩为 true
   /// 时 `OwnedSlot.obtain` 一定不会因为这一代在关而抛，为 false 时调用方本来就不该再取。
+  ///
+  /// 它是装载状态（`@loadState`）：只当**库的**生命周期门用（换库窗口里不取 [database]、
+  /// 不开新的库工作），每一处在 lint 账本里写明理由；不拿它门控偏好读取给默认值——偏好
+  /// 直接读 [prefsRepo]（换库窗口里是上一代已装载的值）。
+  @loadState
   bool get isDatabaseReady => _session?.isOpen ?? false;
 
   /// 打开新的一代：旧的一代必须已经关完（每条换库路径都先 [_closeDatabaseSession]）。
@@ -2318,20 +2323,17 @@ class AppModel
   /// 本进程**已装载**的偏好仓库；没装载完时为 null。
   ///
   /// 「偏好能不能读」只有这一个判据：字段只经 [_adoptLoadedPrefs] 赋值，而它只收
-  /// `core.isLoaded` 的仓库——三条初始化路径都是先建局部仓库、`await loadFromDb()` 完
+  /// 已装载（`core.requireLoaded()` 不抛）的仓库——三条初始化路径都是先建局部仓库、`await loadFromDb()` 完
   /// 再交出（与 `ServerPrefs.open` 同一形态），所以不存在「门已放行、缓存还没装载」的窗口。
   /// 只有 [prefsRepo] 读它（没装载就抛）；「偏好装载了没有」不对外暴露成可分支的值：
   /// 装载前会跑的代码（入站链接、根组件）一律等 [isInitialised] 的生命周期门。
   @loadState
   PreferencesRepository? _prefsRepo;
 
-  /// 唯一的赋值口：只收已装载的仓库（没装载就交出 = 门放行后一读就抛）。
+  /// 唯一的赋值口：只收已装载的仓库（没装载就交出 = 门放行后一读就抛），先
+  /// `await loadFromDb()`（或 `core.load()`）再交出。
   void _adoptLoadedPrefs(PreferencesRepository repo) {
-    if (!repo.core.isLoaded) {
-      throw StateError(
-        'AppModel 只接受已装载的偏好仓库：先 await loadFromDb()（或 core.load()）再交出',
-      );
-    }
+    repo.core.requireLoaded();
     _prefsRepo = repo;
   }
 
@@ -2342,10 +2344,15 @@ class AppModel
   ///
   /// `@nonVirtual`：子类（含测试替身）不能另立「偏好可读」的判据，测试经
   /// [wirePreferencesForTesting] / [wireLocalAudioForTesting] 注入已装载的仓库。
+  ///
+  /// 换库窗口（旧一代在关、新一代还没装载完）里读到的是上一代已装载的值：那仍是用户的
+  /// 设置、不是出厂值，新一代由 [_adoptLoadedPrefs] 整体替换；不在读取方按
+  /// [isDatabaseReady] 改道给默认值。
   @override
   @nonVirtual
+  @throwsUntilLoaded
   PreferencesRepository get prefsRepo =>
-      _prefsRepo ?? (throw StateError('偏好还没装载：偏好只在 AppModel 初始化完成后读'));
+      _prefsRepo ?? (throw PrefsNotLoadedError('偏好还没装载：偏好只在 AppModel 初始化完成后读'));
 
   /// v101 统一更新提醒。懒建：四个投递方（番剧订阅检查、漫画库刷新、扩展检查、
   /// app 版本检查）与更新页共用这一份，进程内单例。
@@ -3046,8 +3053,8 @@ class AppModel
       ),
       capabilitiesOf: (MusicPlayItem item) =>
           musicBackendCapabilitiesFor(backendRoutes, item),
-      gaplessEnabled: () => !isDatabaseReady || prefsRepo.musicGapless,
-      replayGainEnabled: () => !isDatabaseReady || prefsRepo.musicReplayGain,
+      gaplessEnabled: () => prefsRepo.musicGapless,
+      replayGainEnabled: () => prefsRepo.musicReplayGain,
       baseSettings: _musicBaseOutputSettings,
     );
     final MusicSession session = MusicSession(
@@ -3097,7 +3104,7 @@ class AppModel
       isPlaying: () => engine.isPlaying,
       play: engine.play,
       pause: engine.pause,
-      settingEnabled: () => isDatabaseReady && prefsRepo.musicLyricsLookupPause,
+      settingEnabled: () => prefsRepo.musicLyricsLookupPause,
     );
     GlobalLookupController.instance.addHiddenListener(lookupPause.lookupClosed);
     FloatingLyricLookupNotifier.instance.lookupClosed.addListener(
@@ -3146,16 +3153,13 @@ class AppModel
         onNext: () => unawaited(engine.skipNext()),
         onClose: () => unawaited(setMusicDesktopLyrics(false)),
       ),
-      desktopEnabled: () => isDatabaseReady && prefsRepo.musicDesktopLyrics,
+      desktopEnabled: () => prefsRepo.musicDesktopLyrics,
       // 与有声书悬浮字幕同一个「同时显示句数」：自动 = 填满窗口（拖高看到更多行）。
       desktopSpan: () => floatingLyricVisibleSpan(
-        isDatabaseReady
-            ? prefsRepo.floatingLyricVisibleLines
-            : PreferencesRepository.floatingLyricVisibleLinesDefault,
+        prefsRepo.floatingLyricVisibleLines,
         autoFillsWindow: !Platform.isAndroid,
       ),
-      mediaSessionEnabled: () =>
-          isDatabaseReady && prefsRepo.musicLyricsMediaSession,
+      mediaSessionEnabled: () => prefsRepo.musicLyricsMediaSession,
       sessionOwnerChanged: audioCtrl.sessionOwner,
       musicOwnsSession: () =>
           audioCtrl.sessionOwner.value == MediaSessionOwner.music,
@@ -3203,7 +3207,7 @@ class AppModel
     session.serverLoudnessMeasurer = MusicServerLoudnessMeasurer(
       database: () => isDatabaseReady ? database : null,
       serverLoudness: _musicServerLoudness.serverLoudness,
-      enabled: () => isDatabaseReady && prefsRepo.musicLoudnessScan,
+      enabled: () => prefsRepo.musicLoudnessScan,
     );
     // 「正在播放」里服务器曲目的收藏。
     session.serverFavorites = MusicServerTrackFavorites(
@@ -3235,8 +3239,7 @@ class AppModel
     _musicStudy = MusicStudyTracker(
       engine: engine,
       database: () => isDatabaseReady ? database : null,
-      listeningCountsAsStudy: () =>
-          isDatabaseReady && prefsRepo.musicListeningCountsAsStudy,
+      listeningCountsAsStudy: () => prefsRepo.musicListeningCountsAsStudy,
       idleTimeout: () => readingIdleTimeout,
       lyricsFor: live.timelineFor,
       setLyricsWanted: live.setStudyWanted,
@@ -3337,7 +3340,7 @@ class AppModel
           mediaPath: audioPath,
           path: path,
         ),
-    onlineEnabled: () => isDatabaseReady && prefsRepo.musicLyricsOnline,
+    onlineEnabled: () => prefsRepo.musicLyricsOnline,
     serverLyrics: (String trackUid, String path) async {
       final MusicServerResolvedTrack? ref = await musicServerTracks.resolve(
         trackUid: trackUid,
@@ -3461,10 +3464,9 @@ class AppModel
   /// 音乐刮削（设计 §8）：MusicBrainz 主源 + AcoustID（有应用 key 才用）+ CAA + VGMdb（开关）。
   late final MusicScrapeService musicScrape = MusicScrapeService(
     database: () => isDatabaseReady ? database : null,
-    acoustidApiKey: () => resolveMusicAcoustidApiKey(
-      isDatabaseReady ? prefsRepo.musicAcoustidApiKey : '',
-    ),
-    vgmdbEnabled: () => isDatabaseReady && prefsRepo.musicVgmdbEnabled,
+    acoustidApiKey: () =>
+        resolveMusicAcoustidApiKey(prefsRepo.musicAcoustidApiKey),
+    vgmdbEnabled: () => prefsRepo.musicVgmdbEnabled,
   );
 
   String get musicAcoustidApiKey => prefsRepo.musicAcoustidApiKey;
@@ -3498,13 +3500,13 @@ class AppModel
   /// 本地 MV 后台自动匹配（音乐来源扫完后跑；「有 MV 时背景放 MV」关着不跑）。
   late final MusicVideoAutoMatcher musicVideoAutoMatch = MusicVideoAutoMatcher(
     database: () => isDatabaseReady ? database : null,
-    enabled: () => isDatabaseReady && prefsRepo.musicLyricsMvBackdrop,
+    enabled: () => prefsRepo.musicLyricsMvBackdrop,
   );
 
   /// 后台响度扫描（缺 ReplayGain 标签的曲目，设计 §7.3）。
   late final MusicLoudnessScanner musicLoudness = MusicLoudnessScanner(
     database: () => isDatabaseReady ? database : null,
-    enabled: () => isDatabaseReady && prefsRepo.musicLoudnessScan,
+    enabled: () => prefsRepo.musicLoudnessScan,
   );
 
   bool get musicLoudnessScan => prefsRepo.musicLoudnessScan;
@@ -3513,14 +3515,9 @@ class AppModel
     if (value) unawaited(musicLoudness.schedule());
   }
 
-  /// 音乐输出偏好（设计 §7.4）。库没开时给默认值（不碰 late 偏好）。
+  /// 音乐输出偏好（设计 §7.4）。直接读偏好：音乐会话首次播放才建，那时偏好早已装载；
+  /// 换库窗口里读到的是上一代已装载的值（见 [prefsRepo]），不给出厂值。
   MusicOutputSettings _musicBaseOutputSettings() {
-    if (!isDatabaseReady) {
-      return const MusicOutputSettings(
-        gapless: true,
-        replayGain: MusicReplayGainMode.off,
-      );
-    }
     return MusicOutputSettings(
       gapless: prefsRepo.musicGapless,
       replayGain: MusicReplayGainMode.off,
@@ -6423,9 +6420,9 @@ class AppModel
       DownloadRoot.install(currentDownloadLayout);
       // 导入 / 归组后的合集 AI 排序（自动路径）按偏好里的 AI 指派决定发不发请求；
       // 每次现取，设置页改了立即生效。弹窗进程不装，自动路径在那边是 no-op。
-      installCollectionAiOrderSettings(prefsRepo);
+      installCollectionAiOrderSettings(loadedPrefs);
       // 音乐列表 / 网格的「色块 / 列表」样式记忆（按视图种类分键）读写这份仓库。
-      MusicViewStyleStore.instance.bind(prefsRepo);
+      MusicViewStyleStore.instance.bind(loadedPrefs);
       // 库页 / 更新中心等共用的二级页签：没有显式顺序存储时读写这份偏好。
       sectionTabOrderAppFallback = _appSectionTabOrderStore;
       // 「互联主机」AI 提供商的客户端出口：按 hostId 找已配对主机、经它的鉴权通道转发
@@ -6436,7 +6433,7 @@ class AppModel
       installLibraryOrganizeAutomatic(
         LibraryOrganizeAutoHost(
           db: _database,
-          prefs: prefsRepo,
+          prefs: loadedPrefs,
           nameLanguage: () => appLocale.toLanguageTag(),
         ),
       );
@@ -6445,7 +6442,7 @@ class AppModel
       // 编排器经进程级操作上下文拿操作目录，根组件登记前那几次触发什么都不做。
       installLibraryCurateAutomatic(
         LibraryCurateAutoHost(
-          settings: prefsRepo,
+          settings: loadedPrefs,
           autoOn: () => prefsRepo.libraryCurateAuto,
           aiModuleEnabled: () => isAiModuleEnabled(moduleVisibility),
         ),
@@ -6497,7 +6494,7 @@ class AppModel
       // 已配对 host 的开关一次性关掉，更新后不会突然开始向服务器查词 / 拉目录。必须
       // 先于目录服务启动（它一启动就给查词 host 拉目录）；改了配对列表就让词典仓库
       // 按新的 host 集合重读。
-      if (await prefsRepo.settleRemoteLookupHostSwitches(
+      if (await loadedPrefs.settleRemoteLookupHostSwitches(
         SyncRepository(_database),
       )) {
         await dictRepo.reloadRemoteDictionaries();
@@ -6505,14 +6502,14 @@ class AppModel
       // v153：服务器托管词典目录（词典仓库已装载，目录对账后让它重读）。
       _startRemoteDictionaryCatalog();
       _forwardPreferenceChanges(session);
-      navRailExpandedNotifier.value = prefsRepo.navRailExpanded;
+      navRailExpandedNotifier.value = loadedPrefs.navRailExpanded;
       // 封面模式默认是音画同步片段：2026-09-28 被钉成 GIF 的存量安装在这里迁一次。
-      await prefsRepo.settleMiningImageModeInstallDefault();
+      await loadedPrefs.settleMiningImageModeInstallDefault();
       // 阅读器工具栏样式一次性强制悬浮（含各 Profile 快照），之后尊重用户选择。
-      await prefsRepo.settleReaderToolbarStyleFloating();
+      await loadedPrefs.settleReaderToolbarStyleFloating();
       // 「挖词目标」出厂默认：新装 Fushi 复习、老用户照旧 Anki 且复习模块保持关（不提醒）。
       // 推荐包回执是设备本地文件、不随备份恢复消失：据它认出「新用户在引导里导入了推荐包」。
-      await prefsRepo.settleSrsMiningTargetInstallDefault(
+      await loadedPrefs.settleSrsMiningTargetInstallDefault(
         freshOnboardingPackImport: await RecommendedPackTutorialState(
           appDirectory,
         ).hasImportReceipt,
@@ -6525,13 +6522,13 @@ class AppModel
       // 只在日界从没设过时写（老用户迁移后复习是关的，走不到这里）。
       // 经模块可见性判：正式版构建里复习整体缺席，不该替用户改统计日界。
       if (moduleVisibility.isEnabled(ModuleId.srs) &&
-          prefsRepo.getPref(kStatDayResetHourPrefKey) == null) {
+          loadedPrefs.getPref(kStatDayResetHourPrefKey) == null) {
         await setStatDayResetHour(SrsDayContext.defaultRolloverHour);
       }
       // TexthookerService 是没有 ref 的进程级单例：接上现读偏好的读取器，不推副本。
       // 推副本要在启动 / 改开关 / 切 Profile 各补一次，漏了切 Profile 那次开关就停在
       // 旧 Profile 的值上（BUG-5609）。
-      bindTexthookerPreferenceReaders(TexthookerService.instance, prefsRepo);
+      bindTexthookerPreferenceReaders(TexthookerService.instance, loadedPrefs);
       // 代理是**进程级**网络出口配置，却只存在偏好里；同步层的单例（GoogleDriveAuth 等）
       // 拿不到 AppModel，以前就只能各自裸连——BUG-1348 的谷歌云盘登录超时正是如此。四个
       // 代理读取器的绑定已下沉到 `PreferencesRepository.loadFromDb()`（偏好变得可读的
@@ -6550,10 +6547,10 @@ class AppModel
       _startTrackingPlugins();
       // 互联「来源共享」收插件时用的本机插件体系（同步编排在别处建，经全局装配点取）。
       sourceSharePluginStores = sourceSharePluginStoresOf;
-      sourceSharePrefWriter = prefsRepo.replaceSharedSourceListPref;
+      sourceSharePrefWriter = loadedPrefs.replaceSharedSourceListPref;
       // Media tracking module: decided once from existing sign-ins (before
       // the first sync asks the switch).
-      await prefsRepo.settleTrackingModuleInstallDefault(
+      await loadedPrefs.settleTrackingModuleInstallDefault(
         hasPluginSignIn: await _trackingPluginManager?.hasAnySignIn() ?? false,
       );
       // After the module default is settled: the token move below removes
@@ -6621,13 +6618,13 @@ class AppModel
       // 不再命中）。pref 门控幂等；清扫不干净（rename 失败）不落标记，下次
       // 启动重试。放在 thumbnails 目录建好、DB 迁移已跑完之后。
       StartupTimeline.mark('runtime-dirs+palette');
-      if (!prefsRepo.containsKey(kOverrideThumbnailPrefixMigratedPrefKey)) {
+      if (!loadedPrefs.containsKey(kOverrideThumbnailPrefixMigratedPrefKey)) {
         final bool clean = await migrateOverrideThumbnailPrefixes(
           db: _database,
           thumbnailsDirectory: thumbnailsDirectory,
         );
         if (clean) {
-          await prefsRepo.setPref(
+          await loadedPrefs.setPref(
             kOverrideThumbnailPrefixMigratedPrefKey,
             true,
           );
@@ -6645,7 +6642,7 @@ class AppModel
 
       StartupTimeline.mark('dict-paths');
       _localAudioManager = LocalAudioManager(
-        prefsRepo: prefsRepo,
+        prefsRepo: loadedPrefs,
         databaseDirectory: _databaseDirectory,
       );
       _fileExportManager = FileExportManager(
@@ -7166,7 +7163,7 @@ class AppModel
       await dictRepo.loadFromDb();
       // 同主进程：全局「远程查词」并入每台 host 的开关（幂等，主进程先跑过就是
       // no-op）。更新后第一次查词可能先拉起弹窗进程，不能只靠主进程迁移。
-      if (await prefsRepo.settleRemoteLookupHostSwitches(
+      if (await loadedPrefs.settleRemoteLookupHostSwitches(
         SyncRepository(_database),
       )) {
         await dictRepo.reloadRemoteDictionaries();
@@ -7207,7 +7204,7 @@ class AppModel
       await _rebuildDictPathsCacheAsync();
 
       _localAudioManager = LocalAudioManager(
-        prefsRepo: prefsRepo,
+        prefsRepo: loadedPrefs,
         databaseDirectory: _databaseDirectory,
       );
       _fileExportManager = FileExportManager(
@@ -11256,13 +11253,15 @@ class AppModel
   /// 本方法先于首页跑，全新安装此时两者都不存在），或旧内置源的启停偏好、订阅 / 任务
   /// 上引用旧内置 provider id 的数据。iOS 上旧版从没有发现源 / 下载中心，对应的站点不迁。
   Future<void> _settleLegacyBuiltinBtSites() async {
-    bool stored(String key) =>
-        prefsRepo.getPref(key, defaultValue: null) != null;
+    // 偏好在 try 外读：下面的 catch 只兜迁移本身的失败，不兜「偏好没装载」。
+    final PreferencesRepository prefs = prefsRepo;
+    bool stored(String key) => prefs.getPref(key, defaultValue: null) != null;
+    final bool existingInstall =
+        stored('first_time_setup') || stored('onboarding_completed');
     try {
       await runLegacyBuiltinBtSitesMigration(
-        prefsRepo,
-        existingInstall:
-            stored('first_time_setup') || stored('onboarding_completed'),
+        prefs,
+        existingInstall: existingInstall,
         usage: await scanLegacyBtSourceUsage(_database),
         hostHadDiscoverySources:
             StoreRestrictedCapability.externalDiscovery.isAvailable,

@@ -148,11 +148,13 @@ abstract class MediaSource {
   String _dbPrefKey(String key) => dbSourcePrefKey(uniqueKey, key);
 
   /// This function is run at startup. It is not called again if already run.
+  ///
+  /// 共享偏好缓存由 AppModel 的初始化路径先装载（各条路径都在交出已装载的偏好仓库之后
+  /// 才初始化来源）：来源不问「装载了没有」、不自己装载，装载顺序错了读偏好就抛。
   Future<void> initialise() async {
     if (_initialised) {
       return;
     } else {
-      if (!_prefs.isLoaded) await _prefs.load();
       await prepareResources();
       _initialised = true;
     }

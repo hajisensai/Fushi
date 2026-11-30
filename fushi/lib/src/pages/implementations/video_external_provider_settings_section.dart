@@ -334,17 +334,10 @@ class _VideoExternalProviderSettingsSectionState
   }
 
   Future<void> _load() async {
-    final VideoExternalSettingsStore? injected = widget.store;
-    final AppModel? appModel = injected == null ? ref.read(appProvider) : null;
-    final VideoExternalSettingsStore? store =
-        injected ??
-        (appModel!.isDatabaseReady
-            ? AppVideoExternalSettingsStore(appModel)
-            : null);
-    if (store == null) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
+    // 注入的存储（测试）或 app 的存储：设置页只在初始化完成后出现，不按「库开着没有」
+    // 改道成空白页。
+    final VideoExternalSettingsStore store =
+        widget.store ?? AppVideoExternalSettingsStore(ref.read(appProvider));
     _store = store;
     try {
       final VideoExternalSettingsSnapshot snapshot = await store.load();

@@ -280,9 +280,8 @@ void main() {
 
     test('注入侧产的每条字体 URL，拦截器都必须放行（两侧同源的端到端断言）', () async {
       // 注入侧：与 popup_settings_injection 完全同一条取值 + 同一个 URL 构造器。
-      final ReaderSettings? injected =
+      final ReaderSettings injected =
           ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-      expect(injected, isNotNull);
       final ({
         String fontFamily,
         String fontFaces,
@@ -290,7 +289,7 @@ void main() {
         List<DictionaryFontFaceSource> faceSources,
       })
       css = DictionaryFontCss.build(
-        injected!.dictionaryFonts,
+        injected.dictionaryFonts,
         allowedDirectories: <String>[allowed.path],
         fontUrlBuilder: dictionaryFontUrl,
       );
@@ -330,7 +329,7 @@ void main() {
         try {
           expect(kInAppPopupFontUrlSupported, isTrue);
           final ReaderSettings injected =
-              ReaderFushiSource.resolveEffectiveReaderSettings(appModel)!;
+              ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
           final String fontFaces = DictionaryFontCss.build(
             injected.dictionaryFonts,
             allowedDirectories: <String>[allowed.path],

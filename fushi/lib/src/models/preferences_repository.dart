@@ -400,15 +400,15 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> _load(PrefsSnapshotCause? cause) async {
     _ensureWritable('loadFromDb');
-    // 镜像登记时要按当前偏好推导一次，所以第一次必须先装载（没装载就读直接抛）。
-    final bool firstLoad = !_core.isLoaded;
-    if (firstLoad) await _core.load();
-    _ensureProcessMirrors();
+    // 先整表读进来（[cause] 非 null 走快照替换管线：顺带按登记顺序重放已有镜像、发快照
+    // 替换事件），再登记本进程的镜像（按名幂等，登记时按刚读到的偏好推导一次）。不问
+    // 「装载过没有」：第一次与之后走同一条路径，每次都整表读一遍。
     if (cause != null) {
       await _core.reload(cause);
-    } else if (!firstLoad) {
+    } else {
       await _core.load();
     }
+    _ensureProcessMirrors();
     await _repairOpenSubtitlesEnabledOnce();
     await _migrateAiWebSearchKeyStorage();
     // 上面那次修复写会经 setPref 抬高持久化版本号，而缓存是**在它之前**读的。
@@ -536,11 +536,9 @@ class PreferencesRepository extends ChangeNotifier
   /// 别的进程改过偏好才重载（`prefs_version` 一行读门控）；返回是否重载过。
   Future<bool> refreshFromDbIfChanged() async {
     _ensureWritable('refreshFromDbIfChanged');
-    // 还没装载过：没有「上次对账的水位」可比，直接装载（顺带登记镜像）。
-    if (!_core.isLoaded) {
-      await loadFromDb();
-      return true;
-    }
+    // 只在已装载的仓库上对账（AppModel 只交出已装载的仓库）：没装载就抛，不在这里顺手
+    // 装载、不另走一条「第一次」的路径。
+    _core.requireLoaded();
     return _core.reloadIfVersionChanged();
   }
 
