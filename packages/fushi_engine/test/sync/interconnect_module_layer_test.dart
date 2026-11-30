@@ -2020,6 +2020,7 @@ void main() {
       'libraryDictionaries: * /api/library/dictionaries/** → credential @library',
       'libraryBooks: * /api/library/book-progress → credential @bookProgressBatch',
       'libraryBooks: * /api/library/books/** → credential @library',
+      'libraryProgressOnly: GET /api/library/progress-only-positions → credential @progressOnly',
       'libraryLocalAudio: * /api/library/localaudio/** → credential @library',
       'libraryAudiobooks: * /api/library/audiobooks/** → credential @library',
       'libraryVideos: GET /api/library/videos/**? → ticket(视频流 token) @library',
