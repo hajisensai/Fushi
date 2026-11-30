@@ -139,6 +139,27 @@ class RestorePointFile {
   };
 }
 
+/// 还原点目录 [directory] 里写入方放进去的文件 [names] 的清单（按名字排序，不在盘上的跳过）。
+///
+/// 清单只认写入方自己写的那几个名字、逐个取大小，不列目录：点目录里的文件是写入方定的，
+/// 点的总大小（[RestorePoint.totalBytes]，保留规则的预算口径）不该把别的东西算进来；求目录
+/// 占用只有存储页那一份遍历实现。
+List<RestorePointFile> _restorePointManifestOf(
+  String directory,
+  Iterable<String> names,
+) {
+  final List<RestorePointFile> files = <RestorePointFile>[
+    for (final String name in names.toSet())
+      if (FileStat.statSync(p.join(directory, name)) case final FileStat st
+          when st.type == FileSystemEntityType.file)
+        RestorePointFile(name: name, size: st.size),
+  ];
+  files.sort(
+    (RestorePointFile a, RestorePointFile b) => a.name.compareTo(b.name),
+  );
+  return files;
+}
+
 /// 一个完整的还原点（目录里有可解析的元数据）。
 class RestorePoint {
   const RestorePoint({
@@ -1103,14 +1124,13 @@ class RestorePointStore {
     final Directory dir = Directory(backupDir);
     if (!dir.existsSync()) return;
     if (File(p.join(backupDir, kRestorePointMetaFileName)).existsSync()) return;
+    // 第 1 步搬进来的只有活库与它的旁路文件：清单按这几个名字取，不列目录。
     final List<RestorePointFile> files =
-        <RestorePointFile>[
-          for (final FileSystemEntity f in dir.listSync())
-            if (f is File)
-              RestorePointFile(name: p.basename(f.path), size: f.lengthSync()),
-        ]..sort(
-          (RestorePointFile a, RestorePointFile b) => a.name.compareTo(b.name),
-        );
+        _restorePointManifestOf(backupDir, <String>[
+          entry.database.fileName,
+          for (final String suffix in _kSidecarSuffixes)
+            '${entry.database.fileName}$suffix',
+        ]);
     if (files.isEmpty) {
       _deleteDirQuietly(backupDir);
       return;
