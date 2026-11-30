@@ -1268,9 +1268,6 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   'lib/src/sync/fushi_remote_lookup_client.dart': <String, int>{
     r"'$digest.$extension'": 1,
   },
-  'lib/src/sync/obfuscating_sync_backend.dart': <String, int>{
-    r'_registryLockName': 1,
-  },
   'lib/src/sync/sync_compare_dialog.dart': <String, int>{
     r"'fushi-compare-audio-' '${DateTime.now().microsecondsSinceEpoch}.fushiaudio'":
         1,

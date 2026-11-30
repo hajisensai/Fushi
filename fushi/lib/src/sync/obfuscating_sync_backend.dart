@@ -42,13 +42,13 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 /// 下载时原样落地仍可导入；新上传带魔数混淆，逐步重传即全部变混淆，无需一键全重传。
 class ObfuscatingSyncBackend extends SyncBackend
     implements RemoteListingCapable {
-  /// [tempRoot] 仅供测试注入：替代 [defaultTempRoot] 作为临时根（槽位认领 / 死槽位
+  /// [slotArea] 仅供测试注入：替代 [defaultTempRoot] 作为槽位所在目录（槽位认领 / 死槽位
   /// 清理照常在它下面进行），测试不碰真实的 app 缓存目录。
-  ObfuscatingSyncBackend(this._inner, {Directory? tempRoot})
-    : _tempRoot = tempRoot;
+  ObfuscatingSyncBackend(this._inner, {Directory? slotArea})
+    : _slotArea = slotArea;
 
   final SyncBackend _inner;
-  final Directory? _tempRoot;
+  final Directory? _slotArea;
 
   /// 暴露被包裹的真后端（测试 / 诊断用）。
   SyncBackend get inner => _inner;
@@ -272,17 +272,17 @@ class ObfuscatingSyncBackend extends SyncBackend
   }
 
   Future<File> _createTempFile(String prefix) async {
-    final Directory root = _tempRoot ?? await defaultTempRoot();
-    _TempSlot slot = await _claimSlot(root);
+    final Directory area = _slotArea ?? await defaultTempRoot();
+    _TempSlot slot = await _claimSlot(area);
     if (!await slot.dir.exists()) {
       // 槽位被外部删了（系统清缓存）：放掉旧锁，重新认领一个。
-      final String key = root.absolute.path;
+      final String key = area.absolute.path;
       final Future<_TempSlot>? current = _slots[key];
       if (current != null && identical(await current, slot)) {
         _slots.remove(key);
         slot.lock.release();
       }
-      slot = await _claimSlot(root);
+      slot = await _claimSlot(area);
     }
     final Directory dir = await slot.dir.createTemp(prefix);
     return File(p.join(dir.path, _blobName));

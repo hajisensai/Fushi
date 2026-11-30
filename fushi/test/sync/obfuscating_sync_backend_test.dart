@@ -260,7 +260,7 @@ void main() {
         final inner = _RecordingBackend();
         final backend = ObfuscatingSyncBackend(
           inner,
-          tempRoot: _testTempRoot(),
+          slotArea: _testTempRoot(),
         );
         final plain = Uint8List.fromList(
           List<int>.generate(5000, (i) => i & 0xFF),
@@ -289,7 +289,7 @@ void main() {
         final inner = _RecordingBackend();
         final backend = ObfuscatingSyncBackend(
           inner,
-          tempRoot: _testTempRoot(),
+          slotArea: _testTempRoot(),
         );
         final plain = Uint8List.fromList(
           List<int>.generate(8000, (i) => (i * 3) & 0xFF),
@@ -305,7 +305,7 @@ void main() {
 
     test('full round-trip: upload then download yields original', () async {
       final inner = _RecordingBackend();
-      final backend = ObfuscatingSyncBackend(inner, tempRoot: _testTempRoot());
+      final backend = ObfuscatingSyncBackend(inner, slotArea: _testTempRoot());
       final plain = Uint8List.fromList(
         List<int>.generate(12345, (i) => (i * 7 + 1) & 0xFF),
       );
@@ -327,7 +327,7 @@ void main() {
     test('obfuscation failure still removes the temp dir', () async {
       final Directory root = _testTempRoot();
       final inner = _RecordingBackend();
-      final backend = ObfuscatingSyncBackend(inner, tempRoot: root);
+      final backend = ObfuscatingSyncBackend(inner, slotArea: root);
       // 源文件不存在 → Rust 混淆失败（建好临时目录之后才失败）。
       final File missing = File('${root.path}/does_not_exist.m4b');
 
@@ -351,7 +351,7 @@ void main() {
     test('inner upload failure removes the temp dir', () async {
       final Directory root = _testTempRoot();
       final inner = _FailingUploadBackend();
-      final backend = ObfuscatingSyncBackend(inner, tempRoot: root);
+      final backend = ObfuscatingSyncBackend(inner, slotArea: root);
       final Directory srcDir = await Directory.systemTemp.createTemp('b4227s_');
       addTearDown(() => srcDir.delete(recursive: true));
       final File src = File('${srcDir.path}/a.bin')
@@ -417,7 +417,7 @@ void main() {
     test('successful upload leaves nothing under the temp root', () async {
       final Directory root = _testTempRoot();
       final inner = _RecordingBackend();
-      final backend = ObfuscatingSyncBackend(inner, tempRoot: root);
+      final backend = ObfuscatingSyncBackend(inner, slotArea: root);
       final Directory srcDir = await Directory.systemTemp.createTemp('b4227s_');
       addTearDown(() => srcDir.delete(recursive: true));
       final File src = File('${srcDir.path}/a.bin')
@@ -518,7 +518,7 @@ void main() {
             .length;
         final int sweepErrorsBefore = sweepErrors();
         final inner = _PathRecordingBackend();
-        final backend = ObfuscatingSyncBackend(inner, tempRoot: root);
+        final backend = ObfuscatingSyncBackend(inner, slotArea: root);
         final Directory srcDir = Directory.systemTemp.createTempSync(
           'obf_src_',
         );
@@ -573,7 +573,7 @@ void main() {
         final inner = _RecordingBackend();
         final backend = ObfuscatingSyncBackend(
           inner,
-          tempRoot: _testTempRoot(),
+          slotArea: _testTempRoot(),
         );
         // 现有 Drive 明文：无 magic header。
         final legacy = Uint8List.fromList(
