@@ -1,0 +1,270 @@
+// The scheduler's world as the placement policy sees it (sched_policy.dart).
+//
+// One resident scheduler (tool/sched.dart, sched_daemon.dart) is the only
+// place that decides where heavy work runs: on this machine or on another
+// one of the dist workers. Every entry (heavy.dart, dist_test.dart,
+// pre_push_check.dart, flutter_test_failures.dart) is a client of it
+// (sched_client.dart). Design: docs/specs/2026-11-30-compute-scheduler-redesign.md.
+//
+// Pure data: no IO, no clocks. The daemon builds a [SchedWorld] from its live
+// state; the policy turns it into [SchedPlacement]s; `--replay` builds worlds
+// from history and runs the same policy.
+
+import '../test_flow/dist_plan.dart' show DistPlatform;
+
+/// The name of this machine's node. Every other node is a dist worker slot
+/// group named as in workers.local.json.
+const String kSchedLocalNode = 'local';
+
+/// What a job is. [test] and [itest] split into units that run in batches on
+/// any eligible node; the others are a single unit.
+enum SchedJobKind { test, itest, analyze, build, other }
+
+/// One machine. A remote node with `slots: 2` in workers.local.json is ONE
+/// node with [slots] = 2, not two nodes.
+class SchedNode {
+  const SchedNode({
+    required this.name,
+    required this.platform,
+    required this.capabilities,
+    required this.slots,
+    this.lightSlots = 0,
+    this.memBudgetMb,
+    this.speed = 1.0,
+    this.healthy = true,
+    this.unhealthyWhy,
+    this.flutterVersion,
+    this.cannotPrepare = const <String>{},
+    this.warm = const <int, String>{},
+    this.foreignBookedMb = 0,
+    this.foreignSlots = 0,
+  });
+
+  final String name;
+  bool get local => name == kSchedLocalNode;
+  final DistPlatform platform;
+  final Set<String> capabilities;
+
+  /// Concurrent heavy tasks (tests, builds, other; analyze on remote nodes).
+  final int slots;
+
+  /// Extra lanes only analyze tasks use (this machine: kLightSlotCount); an
+  /// analyze task prefers a light lane and falls back to a regular slot.
+  final int lightSlots;
+
+  /// Memory all running tasks together may book (this machine:
+  /// defaultHeavyBudgetMb); null = not limited by booking (remote nodes
+  /// guard their own memory: worker_shim MIN_FREE_MEM_MB).
+  final int? memBudgetMb;
+
+  /// Wall ms per weight ms (DistSpeed.factor); lower is faster.
+  final double speed;
+
+  /// False: no new task goes here ([unhealthyWhy] says why: unreachable,
+  /// paused, low disk, wrong Flutter, worker setup too old).
+  final bool healthy;
+  final String? unhealthyWhy;
+
+  /// The Flutter version the node runs; a job pinned to another version
+  /// (fushi/.fvmrc of its snapshot) does not go here. Null = unknown (not
+  /// probed yet): treated as unhealthy for remote nodes.
+  final String? flutterVersion;
+
+  /// Prepare keys (pub key of a snapshot, see [SchedJob.prepareKey]) this
+  /// node failed to prepare recently (e.g. pub get could not reach github):
+  /// jobs with such a key do not go here until the daemon forgets it.
+  final Set<String> cannotPrepare;
+
+  /// Slot index -> snapshot commit already checked out and prepared there.
+  final Map<int, String> warm;
+
+  /// Only this machine, during the transition: memory and regular slots held
+  /// by tools outside the scheduler (older checkouts' heavy.dart file locks,
+  /// a retiring daemon). They count against [memBudgetMb] and [slots].
+  final int foreignBookedMb;
+  final int foreignSlots;
+}
+
+/// One unit of work: a test suite (path relative to the package), an itest
+/// file, or the whole of a single-unit job (analyze / build / other: path is
+/// a label).
+class SchedUnit {
+  const SchedUnit({
+    required this.id,
+    required this.path,
+    required this.weightMs,
+    this.platforms,
+    this.capabilities = const <String>{},
+  });
+
+  /// Unique within its job.
+  final int id;
+  final String path;
+
+  /// Estimated wall time on a speed-1.0 node (suite_timings.json weight, or
+  /// the median of the kind for single-unit jobs).
+  final int weightMs;
+
+  /// Null: any platform.
+  final Set<DistPlatform>? platforms;
+  final Set<String> capabilities;
+
+  /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
+  bool get pinned => platforms != null || capabilities.isNotEmpty;
+}
+
+/// A job as the policy sees it.
+class SchedJob {
+  const SchedJob({
+    required this.id,
+    required this.session,
+    required this.kind,
+    required this.submittedUs,
+    required this.pending,
+    this.running = 0,
+    this.runningSpeculative = 0,
+    this.localAllowed = true,
+    this.remoteAllowed = false,
+    this.nodes,
+    this.avoid = const <String, Set<int>>{},
+    required this.localMemMb,
+    this.remoteMemMb = 0,
+    this.light = false,
+    this.worktreeExclusive,
+    this.flutterVersion,
+    this.prepareKey,
+    this.blockedSinceUs,
+  });
+
+  final String id;
+
+  /// The client connection it belongs to (fairness is per job, not session).
+  final String session;
+  final SchedJobKind kind;
+  final int submittedUs;
+
+  /// Units not placed yet. Empty with [running] > 0: the job's tail.
+  final List<SchedUnit> pending;
+
+  /// Batches of this job running now (all nodes), and how many of those are
+  /// speculative duplicates.
+  final int running;
+  final int runningSpeculative;
+
+  final bool localAllowed;
+  final bool remoteAllowed;
+
+  /// Null: every node; else only these node names (dist_test --workers).
+  final Set<String>? nodes;
+
+  /// Node name -> unit ids that must not go to that node
+  /// again (a rerun of a red suite on another machine; a unit that hit an
+  /// infrastructure failure there).
+  final Map<String, Set<int>> avoid;
+
+  /// What one batch of this job books on this machine (heavy_budget
+  /// testBookMb / measured book / heavyNeedFor().bookedMb).
+  final int localMemMb;
+  final int remoteMemMb;
+
+  /// Analyze: may use a light lane.
+  final bool light;
+
+  /// Worktree root when its local runs write build/ (HeavyNeed
+  /// .worktreeExclusive): no two such local tasks of one worktree overlap.
+  final String? worktreeExclusive;
+
+  /// fushi/.fvmrc of the job's snapshot; remote nodes must match.
+  final String? flutterVersion;
+
+  /// Hash of the snapshot's dependency inputs (worker_prepare pub.key);
+  /// see [SchedNode.cannotPrepare].
+  final String? prepareKey;
+
+  /// Since when the job's next unit fits nowhere only because of memory on
+  /// this machine (set by the daemon from previous rounds); a job blocked
+  /// longer than kSchedReserveAfter reserves its share (see the policy).
+  final int? blockedSinceUs;
+
+  int get pendingMs =>
+      pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
+}
+
+/// A batch running now.
+class SchedRunning {
+  const SchedRunning({
+    required this.task,
+    required this.job,
+    required this.node,
+    required this.slot,
+    required this.units,
+    required this.memMb,
+    required this.startedUs,
+    required this.estMs,
+    this.light = false,
+    this.worktreeExclusive,
+    this.duplicateOf,
+  });
+
+  final String task;
+  final String job;
+  final String node;
+
+  /// Slot index on the node (light lanes: kLightSlotBase + i).
+  final int slot;
+  final List<int> units;
+  final int memMb;
+  final int startedUs;
+
+  /// Expected wall time on that node (weights x node speed).
+  final int estMs;
+  final bool light;
+  final String? worktreeExclusive;
+
+  /// A speculative copy of that task (first to finish wins).
+  final String? duplicateOf;
+}
+
+class SchedWorld {
+  const SchedWorld({
+    required this.nowUs,
+    required this.nodes,
+    required this.jobs,
+    required this.running,
+  });
+
+  final int nowUs;
+  final List<SchedNode> nodes;
+  final List<SchedJob> jobs;
+  final List<SchedRunning> running;
+}
+
+/// One decision: run [units] of [job] on [slot] of [node].
+class SchedPlacement {
+  const SchedPlacement({
+    required this.job,
+    required this.node,
+    required this.slot,
+    required this.units,
+    required this.memMb,
+    required this.estMs,
+    this.light = false,
+    this.duplicateOf,
+  });
+
+  final String job;
+  final String node;
+  final int slot;
+  final List<int> units;
+  final int memMb;
+  final int estMs;
+  final bool light;
+
+  /// Set for a speculative copy of a running task.
+  final String? duplicateOf;
+
+  @override
+  String toString() =>
+      'SchedPlacement($job -> $node#$slot units=$units mem=$memMb est=$estMs'
+      '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'})';
+}
