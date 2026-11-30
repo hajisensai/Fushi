@@ -3,11 +3,11 @@ import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:just_audio/just_audio.dart';
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/storage/app_paths.dart';
-import 'package:path/path.dart' as p;
 
 /// Serializes the asynchronous operations that toggle a shared just_audio
 /// player's platform activation, so two playback cycles can never interleave on
@@ -253,9 +253,8 @@ class DesktopAudioPlayback {
     _warmUpQueued = true;
     _activation.run<void>(() async {
       try {
-        final Directory scratch = await AppPaths.scratchDirectory();
         final File silent = File(
-          p.join(scratch.path, 'fushi_audio_warmup.wav'),
+          appScratchPath(AppStorageArea.audioWarmupTemp),
         );
         if (!silent.existsSync()) {
           silent.parent.createSync(recursive: true);
