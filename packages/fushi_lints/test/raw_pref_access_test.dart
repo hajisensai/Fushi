@@ -320,6 +320,142 @@ class User {
         t.lintAt(src, 'getPrefsByPrefix', occurrence: 1),
       ]);
     },
+    // 复审 wave1h must-fix：包装成员的键语义沿值流推导，标记必须与之相等（种类
+    // `misdeclared`）。原样转给前缀原语（含经局部变量 / 分支 / 另一层带标记包装）却标确切
+    // 键 → 红；转给确切键原语却标前缀 → 红；形参变形后才进键（插值、枚举字段）→ 红；
+    // 流进键的形参不是调用处会判的键参数 → 红。语义一致的包装（含经局部函数）不报。
+    'wrapperKeySemantics_mustMatchValueFlow': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+final List<ModuleId> modules = ModuleId.values;
+
+class Wrap {
+  Wrap(this.db);
+  final FushiDatabase db;
+
+  @rawPrefAccess
+  Future<Map<String, String>> exactOverPrefix(String arg1) =>
+      db.getPrefsByPrefix(arg1);
+  @rawPrefPrefixAccess
+  Future<String?> prefixOverExact(String arg2) => db.getPref(arg2);
+  @rawPrefAccess
+  Future<Map<String, String>> viaLocal(String arg3) {
+    final String loc3 = arg3;
+    return db.getPrefsByPrefix(loc3);
+  }
+  @rawPrefAccess
+  Future<Map<String, String>> viaBranch(String arg4, bool all) =>
+      db.getPrefsByPrefix(all ? '' : arg4);
+  @rawPrefAccess
+  Future<String?> transformed(String arg5) =>
+      db.getPref('module_\${arg5}_enabled');
+  @rawPrefAccess
+  Future<String?> byModule(ModuleId arg6) => db.getPref(arg6.prefKey);
+  @rawPrefAccess
+  Future<String?> secondKey(String arg7, String arg8) async {
+    final String? first = await db.getPref(arg7);
+    return first ?? await db.getPref(arg8);
+  }
+  @rawPrefAccess
+  Future<Map<String, String>> overWrapper(String arg9) => goodPrefix(arg9);
+  @rawPrefPrefixAccess
+  Future<Map<String, String>> goodPrefix(String p) => db.getPrefsByPrefix(p);
+  @rawPrefAccess
+  Future<String?> goodExact(String k) => db.getPref(k);
+  @rawPrefAccess
+  Future<String?> goodLocalFn(String outer) {
+    Future<String?> read(String k) => db.getPref(k);
+    return read(outer);
+  }
+}
+''';
+      final String path = t.writePackageFile('lib/src/models/wraps.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'arg1', occurrence: 1),
+        t.lintAt(src, 'arg2', occurrence: 1),
+        t.lintAt(src, 'loc3', occurrence: 1),
+        t.lintAt(src, "all ? '' : arg4"),
+        t.lintAt(src, "'module_\${arg5}_enabled'"),
+        t.lintAt(src, 'arg6.prefKey'),
+        t.lintAt(src, 'arg8', occurrence: 1),
+        t.lintAt(src, 'arg9', occurrence: 1),
+      ]);
+    },
+    // 前缀语义经包装传递：标对了 `@rawPrefPrefixAccess` 的包装，下一层不带标记的调用方传
+    // 空串 / 门状态键前缀 → 红（与直接调前缀原语同一判据）；不相交的键族不报。
+    'prefixWrapper_secondLevelCallers': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+final List<ModuleId> modules = ModuleId.values;
+
+class Server {
+  Server(this.db);
+  final FushiDatabase db;
+
+  @rawPrefPrefixAccess
+  Future<Map<String, String>> rawByPrefix(String prefix) =>
+      db.getPrefsByPrefix(prefix);
+
+  Future<Map<String, String>> everything() => rawByPrefix('');
+  Future<Map<String, String>> moduleFlags() => rawByPrefix('module_');
+  Future<Map<String, String>> safe() => rawByPrefix('safe_');
+}
+''';
+      final String path = t.writePackageFile('lib/src/models/server.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'rawByPrefix', occurrence: 1),
+        t.lintAt(src, 'rawByPrefix', occurrence: 2),
+      ]);
+    },
+    // 复审 wave1h nit：整体不是常量的键里，分支（条件 / `??` / switch 表达式）上的常量
+    // 同样过门状态键判据；各分支都受限时，选分支的条件来自调用方也不算交出。
+    'branchConstants_checked': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+final List<ModuleId> modules = ModuleId.values;
+
+const String kVideoDurationPrefPrefix = 'video_duration_';
+
+class Branches {
+  Branches(this.db);
+  final FushiDatabase db;
+
+  Future<Map<String, String>> wholeTable() {
+    final bool all = DateTime.now().hashCode.isEven;
+    return db.getPrefsByPrefix(all ? '' : kVideoDurationPrefPrefix);
+  }
+  Future<String?> gateBranch(bool flag) =>
+      db.getPref(flag ? 'module_video_enabled' : 'x_key');
+  Future<Map<String, String>> nullish(String? cached) =>
+      db.getPrefsByPrefix(cached ?? 'safe_');
+  Future<String?> switched(int n) =>
+      db.getPref(switch (n) { 0 => 'a_key', _ => 'module_video_enabled' });
+  Future<String?> bothBounded(bool flag) =>
+      db.getPref(flag ? 'a_key' : 'b_key');
+  Future<Map<String, String>> localBranch(bool flag) {
+    final String p = flag ? 'safe_' : 'resume_';
+    return db.getPrefsByPrefix(p);
+  }
+}
+''';
+      final String path = t.writePackageFile(
+        'lib/src/models/branches.dart',
+        src,
+      );
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'getPrefsByPrefix', occurrence: 0),
+        // 'getPref' 的第 1 / 3 处（第 0 / 2 处是 getPrefsByPrefix 的开头）。
+        t.lintAt(src, 'getPref', occurrence: 1),
+        t.lintAt(src, 'getPrefsByPrefix', occurrence: 1),
+        t.lintAt(src, 'getPref', occurrence: 3),
+      ]);
+    },
     'outsideScope_notChecked': (RawPrefAccessTest t) async {
       final String path = t.writePackageFile('test/x_test.dart', '''
 import 'package:fushi/src/models/preferences_repository.dart';

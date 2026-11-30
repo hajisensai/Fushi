@@ -11,6 +11,10 @@ abstract final class RawPrefAccessLedger {
   /// 没带标记的原语读取面成员体内的一处不受限读取。
   static const String undeclared = 'undeclared';
 
+  /// 带标记的成员，标记声明的键语义（哪些形参是键、确切键还是键族前缀）与它体内把形参
+  /// 交给原语键的实际值流不一致：调用它的地方会按错的键语义判。
+  static const String misdeclared = 'misdeclared';
+
   static const List<Allowance> allowances = <Allowance>[
     // ALLOWANCES-BEGIN
     // ALLOWANCES-END
@@ -25,7 +29,7 @@ abstract final class RawPrefAccessLedger {
       'packages/fushi_engine/lib/',
       'packages/fushi_server/lib/',
     ],
-    kinds: <String>{undeclared},
+    kinds: <String>{undeclared, misdeclared},
     allowances: allowances,
   );
 }

@@ -30,7 +30,19 @@ import 'ops_gate_reads.dart';
 ///   原语的键 = 它第一个 `String` 型位置参数在调用处的实参；取值型原语（整份快照）紧跟
 ///   `[k]` 时键 = `k`。
 /// - 键参数的语义由原语自己的标记声明（`@rawPrefAccess` = 确切的键，
-///   `@rawPrefPrefixAccess` = 键族前缀，见 [_KeyDomain]），规则不按成员名区分。
+///   `@rawPrefPrefixAccess` = 键族前缀，见 [_KeyDomain]），规则不按成员名区分。调用处
+///   判的键参数 = 第一个 `String` 型位置参数，没有就是全部 `String` 型命名参数
+///   （[_keyParams]）。
+/// - **键语义沿包装推导、不由作者选**：带标记成员的标记必须等于它体内的实际值流
+///   （[_KeySemantics]，种类 `misdeclared`）——形参原样流进前缀原语的键 → 它自己就是前缀
+///   原语，必须 `@rawPrefPrefixAccess`；只流进确切键原语 → 必须 `@rawPrefAccess`；流进键
+///   的形参必须是调用处会判的键参数；形参变形后（插值 / 拼接 / 取字段 / 经调用）才进键 →
+///   红（调用处的实参不是真正读的键，标记描述不了）。分析器在 lint 里拿不到别的库的 AST，
+///   所以推导结果落在标记上、由声明处这项检查保证与值流相等；调用处只看签名 + 标记，
+///   任意层包装都按推导出的语义判。最底层原语（体内直接查表）没有可追的原语调用，语义
+///   就是它的标记。
+/// - 键是几个分支之一（条件 / `??` / switch 表达式）时按各分支的并集判，分支里的常量同样
+///   过门状态键判据；选分支的条件不进键值。
 /// - 带键的读：键**受限**——常量且不是门状态键（前缀型：非空、且没有门状态键以它开头）；
 ///   以非空常量前缀开头、且没有门状态键以它开头；枚举值上的构造字段（值域由枚举常量闭合，按常量值判）；经函数调用算出（视为该
 ///   函数定义的键族）；或只引用局部变量 / 局部函数形参 / 同库 getter，它们的每个来源也都
@@ -51,7 +63,9 @@ class RawPrefAccessRule extends RatchetedRule {
   RawPrefAccessRule()
     : super(
         RawPrefAccessLedger.ledger,
-        description: '按调用方给的键（或整表）读偏好并交还结果的成员必须带 @rawPrefAccess',
+        description:
+            '按调用方给的键（或整表）读偏好并交还结果的成员必须带标记，'
+            '标记的键语义与体内值流一致',
       );
 
   static const String ruleName = RawPrefAccessLedger.ruleName;
@@ -60,8 +74,10 @@ class RawPrefAccessRule extends RatchetedRule {
     ruleName,
     'Undeclared raw preference read surface ({0}): {1}',
     correctionMessage:
-        'Annotate the member with @rawPrefAccess (package:fushi_core) so '
-        'fushi_ops_gate_reads counts every caller, or read a fixed key / a '
+        'Annotate the member (package:fushi_core) with @rawPrefAccess when '
+        'its key parameter is forwarded as one exact key, or with '
+        '@rawPrefPrefixAccess when it is forwarded as a key-family prefix, so '
+        'fushi_ops_gate_reads counts every caller; or read a fixed key / a '
         'constant-prefixed key family instead.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -253,7 +269,18 @@ class _Declarations extends RecursiveAstVisitor<void> {
     final ExecutableElement? element = node.declaredFragment?.element;
     if (element != null) {
       _contract(element, node.metadata);
+      _conform(element, node.body);
       _check(element, element.returnType, node.body, element.displayName);
+    }
+  }
+
+  /// 带标记的成员：标记声明的键语义必须与体内的实际值流一致（[_KeySemantics]）。
+  void _conform(ExecutableElement element, AstNode body) {
+    if (!_isRawPrefMember(element)) return;
+    final _KeySemantics semantics = _KeySemantics(element, body);
+    body.accept(semantics);
+    for (final (AstNode at, String message) in semantics.mismatches()) {
+      sites.add(RuleSite(at, RawPrefAccessLedger.misdeclared, message));
     }
   }
 
@@ -296,6 +323,7 @@ class _Declarations extends RecursiveAstVisitor<void> {
     if (node.parent is! CompilationUnit) return;
     final ExecutableElement? element = node.declaredFragment?.element;
     if (element != null) {
+      _conform(element, node.functionExpression.body);
       _check(
         element,
         element.returnType,
@@ -363,6 +391,278 @@ bool _isVoidLike(DartType type) {
     return type.typeArguments.single is VoidType;
   }
   return false;
+}
+
+/// 调用处按哪些形参判键：原语 / 包装成员 [element] 的第一个 `String` 型位置参数；没有位置
+/// 的就是全部 `String` 型命名参数（`runIfIntPrefUnchanged(stampKey: …)`）。按参数的
+/// **类型**认，不看参数名；没有 `String` 型参数时为空（不带键）。带标记成员的实际值流必须
+/// 落在这组形参里（[_KeySemantics]），所以调用处只看签名也不会漏判。
+Set<Element> _keyParams(ExecutableElement element) {
+  final List<FormalParameterElement> params = element.formalParameters;
+  final FormalParameterElement? positional = params
+      .where(
+        (FormalParameterElement p) => p.isPositional && p.type.isDartCoreString,
+      )
+      .firstOrNull;
+  return <Element>{
+    if (positional != null)
+      positional.baseElement
+    else
+      for (final FormalParameterElement p in params)
+        if (p.isNamed && p.type.isDartCoreString) p.baseElement,
+  };
+}
+
+/// 原语 [element] 的键参数（[_keyParams]）在 [call] 里的实参；原语不带键时为 null。
+List<Expression>? _keyArgumentsOf(MethodInvocation call, Element element) {
+  if (element is! ExecutableElement) return null;
+  final Set<Element> keyParams = _keyParams(element);
+  if (keyParams.isEmpty) return null;
+  return <Expression>[
+    for (final Argument a in call.argumentList.arguments)
+      if (keyParams.contains(a.correspondingParameter?.baseElement))
+        a.argumentExpression,
+  ];
+}
+
+/// 表达式的值来自哪些「整值」子表达式：去掉括号 / `!` / `as`，条件表达式取两个分支、
+/// `??` 取两侧、switch 表达式取各分支体（递归展开）。别的形状就是它自己（单元素）。
+/// 条件、switch 的匹配对象、守卫只决定选哪一个，不进值。
+List<Expression> _valueLeaves(Expression e) => switch (e) {
+  ParenthesizedExpression(:final Expression expression) => _valueLeaves(
+    expression,
+  ),
+  PostfixExpression(:final Expression operand, :final Token operator)
+      when operator.type == TokenType.BANG =>
+    _valueLeaves(operand),
+  AsExpression(:final Expression expression) => _valueLeaves(expression),
+  ConditionalExpression(
+    :final Expression thenExpression,
+    :final Expression elseExpression,
+  ) =>
+    <Expression>[
+      ..._valueLeaves(thenExpression),
+      ..._valueLeaves(elseExpression),
+    ],
+  BinaryExpression(
+    :final Expression leftOperand,
+    :final Token operator,
+    :final Expression rightOperand,
+  )
+      when operator.type == TokenType.QUESTION_QUESTION =>
+    <Expression>[..._valueLeaves(leftOperand), ..._valueLeaves(rightOperand)],
+  SwitchExpression(:final NodeList<SwitchExpressionCase> cases) => <Expression>[
+    for (final SwitchExpressionCase c in cases) ..._valueLeaves(c.expression),
+  ],
+  _ => <Expression>[e],
+};
+
+/// 带标记成员的形参交给原语键时的形态。
+enum _KeyRole {
+  /// 原样作为确切键原语的整个键。
+  exact,
+
+  /// 原样作为键族前缀原语的整个键。
+  prefix,
+
+  /// 先变形（插值 / 拼接 / 取字段 / 经调用）再进键：调用处的实参不是原语看到的键。
+  transformed,
+}
+
+/// 带标记成员 [member] 的**实际键语义**：沿声明体的值流（局部变量、局部函数形参、分支）
+/// 追它的形参流进了哪些原语调用的键实参、以什么形态（[_KeyRole]）。被调的原语按它自己的
+/// 键语义（[_keyParams] + 标记的 `prefixKey`）算——包装链逐层由各自声明处的这项检查保证
+/// 标记与值流一致，所以调用图上任意深的包装都能只看签名 + 标记判对。
+///
+/// 一致 = 每个流进键的形参都原样流进（不变形）、都是调用处会判的键参数（[_keyParams]）、
+/// 且流进的原语键语义与 [member] 标记声明的一致（任一流进前缀原语 → 必须
+/// `@rawPrefPrefixAccess`；只流进确切键原语 → 必须 `@rawPrefAccess`）。不流进任何原语键
+/// 的 `String` 形参不受约束（调用处把它当键判只会更严）；最底层原语（体内直接查表）没有
+/// 可追的原语调用，键语义就是它标记声明的那一种。
+final class _KeySemantics extends RecursiveAstVisitor<void> {
+  _KeySemantics(this.member, AstNode body)
+    : params = <Element>{
+        for (final FormalParameterElement p in member.formalParameters)
+          p.baseElement,
+      },
+      _sources = _collectSources(body);
+
+  final ExecutableElement member;
+  final Set<Element> params;
+  final _Sources _sources;
+
+  /// 形参 → 它的每种形态第一次出现的键实参位置。
+  final Map<Element, Map<_KeyRole, AstNode>> roles =
+      <Element, Map<_KeyRole, AstNode>>{};
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    super.visitMethodInvocation(node);
+    final Element? element = node.methodName.element;
+    if (element == null || !_isRawPrefMember(element)) return;
+    final List<Expression>? keys = _keyArgumentsOf(node, element);
+    if (keys == null) return;
+    final bool prefix = _prefixKeyed(element);
+    for (final Expression k in keys) {
+      _trace(k, prefix, k, verbatim: true, visited: <Element>{});
+    }
+  }
+
+  @override
+  void visitIndexExpression(IndexExpression node) {
+    super.visitIndexExpression(node);
+    final Element? element = node.element;
+    if (element != null && _isRawPrefMember(element)) {
+      _trace(
+        node.index,
+        _prefixKeyed(element),
+        node.index,
+        verbatim: true,
+        visited: <Element>{},
+      );
+      return;
+    }
+    // 取值型原语（整份快照）紧跟 `[k]`：k 是确切键。
+    final Expression? target = node.target;
+    final SimpleIdentifier? name = switch (target) {
+      SimpleIdentifier() => target,
+      PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier,
+      PropertyAccess(:final SimpleIdentifier propertyName) => propertyName,
+      _ => null,
+    };
+    final Element? read = name?.element;
+    if (read is PropertyAccessorElement && _isRawPrefMember(read)) {
+      _trace(
+        node.index,
+        false,
+        node.index,
+        verbatim: true,
+        visited: <Element>{},
+      );
+    }
+  }
+
+  void _trace(
+    Expression key,
+    bool prefix,
+    AstNode at, {
+    required bool verbatim,
+    required Set<Element> visited,
+  }) {
+    for (final Expression leaf in _valueLeaves(key)) {
+      final Element? element = leaf is SimpleIdentifier ? leaf.element : null;
+      if (element != null && params.contains(element.baseElement)) {
+        _record(
+          element.baseElement,
+          !verbatim
+              ? _KeyRole.transformed
+              : (prefix ? _KeyRole.prefix : _KeyRole.exact),
+          at,
+        );
+        continue;
+      }
+      if (element != null && _isLocalSource(element)) {
+        _follow(element, prefix, at, verbatim: verbatim, visited: visited);
+        continue;
+      }
+      // 变形后的键：里面引用到的形参（直接或经局部变量）都按变形算。
+      leaf.accept(_Referenced(this, prefix, at, visited));
+    }
+  }
+
+  void _follow(
+    Element local,
+    bool prefix,
+    AstNode at, {
+    required bool verbatim,
+    required Set<Element> visited,
+  }) {
+    if (!visited.add(local.baseElement)) return;
+    for (final Expression? from
+        in _sources.byElement[local.baseElement] ?? const <Expression?>[]) {
+      if (from != null) {
+        _trace(from, prefix, at, verbatim: verbatim, visited: visited);
+      }
+    }
+  }
+
+  bool _isLocalSource(Element element) =>
+      element is LocalVariableElement ||
+      (element is FormalParameterElement &&
+          element.enclosingElement is LocalFunctionElement);
+
+  void _record(Element param, _KeyRole role, AstNode at) {
+    (roles[param] ??= <_KeyRole, AstNode>{}).putIfAbsent(role, () => at);
+  }
+
+  /// 与 [member] 的标记 / 签名不一致的每一处：(位置, 说明)。
+  List<(AstNode, String)> mismatches() {
+    final Set<Element> checked = _keyParams(member);
+    final bool declaredPrefix = _prefixKeyed(member);
+    final String name = member.displayName;
+    final List<(AstNode, String)> out = <(AstNode, String)>[];
+    for (final MapEntry<Element, Map<_KeyRole, AstNode>> e in roles.entries) {
+      final String param = e.key.displayName;
+      final Map<_KeyRole, AstNode> r = e.value;
+      final AstNode? transformed = r[_KeyRole.transformed];
+      if (transformed != null) {
+        out.add((
+          transformed,
+          '$name turns its parameter `$param` into a different key before '
+              'reading; callers are checked against the value they pass, not '
+              'the key actually read. Take the whole key as the parameter.',
+        ));
+        continue;
+      }
+      final AstNode at = r[_KeyRole.prefix] ?? r[_KeyRole.exact]!;
+      if (!checked.contains(e.key)) {
+        out.add((
+          at,
+          '$name forwards `$param` as a preference key, but callers are only '
+              'checked on its first positional String parameter (or all named '
+              'String parameters when it has no positional one).',
+        ));
+        continue;
+      }
+      final bool prefix = r.containsKey(_KeyRole.prefix);
+      if (prefix && !declaredPrefix) {
+        out.add((
+          at,
+          '$name forwards `$param` as a key-family prefix; annotate it with '
+              '@rawPrefPrefixAccess so callers passing \'\' or a gate-key '
+              'prefix are checked.',
+        ));
+      } else if (!prefix && declaredPrefix) {
+        out.add((
+          at,
+          '$name forwards `$param` as an exact key; annotate it with '
+              '@rawPrefAccess.',
+        ));
+      }
+    }
+    return out;
+  }
+}
+
+/// 变形键里引用到的 [_KeySemantics.member] 形参与局部来源。
+class _Referenced extends RecursiveAstVisitor<void> {
+  _Referenced(this.owner, this.prefix, this.at, this.visited);
+
+  final _KeySemantics owner;
+  final bool prefix;
+  final AstNode at;
+  final Set<Element> visited;
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final Element? element = node.element;
+    if (element == null) return;
+    if (owner.params.contains(element.baseElement)) {
+      owner._record(element.baseElement, _KeyRole.transformed, at);
+    } else if (owner._isLocalSource(element)) {
+      owner._follow(element, prefix, at, verbatim: false, visited: visited);
+    }
+  }
 }
 
 /// 一个声明体里交还调用方的原语读。
@@ -440,32 +740,8 @@ class _Reads extends RecursiveAstVisitor<void> {
     return whole == null || _escapes(whole);
   }
 
-  /// 原语的键参数在 [call] 里的实参：第一个 `String` 型位置参数；没有位置的就是全部
-  /// `String` 型命名参数（`runIfIntPrefUnchanged(stampKey: …)`）。按参数的**类型**认，
-  /// 不看参数名。原语没有 `String` 型参数时为 null（不带键）。
-  List<Expression>? _keyArguments(MethodInvocation call, Element element) {
-    if (element is! ExecutableElement) return null;
-    final List<FormalParameterElement> params = element.formalParameters;
-    final FormalParameterElement? positional = params
-        .where(
-          (FormalParameterElement p) =>
-              p.isPositional && p.type.isDartCoreString,
-        )
-        .firstOrNull;
-    final Set<Element> keyParams = <Element>{
-      if (positional != null)
-        positional.baseElement
-      else
-        for (final FormalParameterElement p in params)
-          if (p.isNamed && p.type.isDartCoreString) p.baseElement,
-    };
-    if (keyParams.isEmpty) return null;
-    return <Expression>[
-      for (final Argument a in call.argumentList.arguments)
-        if (keyParams.contains(a.correspondingParameter?.baseElement))
-          a.argumentExpression,
-    ];
-  }
+  List<Expression>? _keyArguments(MethodInvocation call, Element element) =>
+      _keyArgumentsOf(call, element);
 
   bool _keyHandsOut(Expression key, _KeyDomain domain) {
     final _KeyVerdict verdict = _keyVerdict(key, domain, <Element>{});
@@ -486,6 +762,19 @@ class _Reads extends RecursiveAstVisitor<void> {
       return domain.overlaps(constant)
           ? _KeyVerdict.caller
           : _KeyVerdict.bounded;
+    }
+    // 整体不是常量、但值是几个分支之一（条件 / `??` / switch 表达式）：键的取值集合就是
+    // 各分支的并集，逐个分支判（分支里的常量同样过 [_KeyDomain.overlaps]）；选哪个分支的
+    // 条件不进键值，不看。
+    final List<Expression> leaves = _valueLeaves(key);
+    if (leaves.length != 1 || !identical(leaves.single, key)) {
+      _KeyVerdict verdict = _KeyVerdict.bounded;
+      for (final Expression leaf in leaves) {
+        final _KeyVerdict inner = _keyVerdict(leaf, domain, visited);
+        if (inner == _KeyVerdict.caller) return _KeyVerdict.caller;
+        if (inner == _KeyVerdict.closure) verdict = _KeyVerdict.closure;
+      }
+      return verdict;
     }
     final bool? partial = domain.partialOverlaps(
       _constantPrefix(key),
