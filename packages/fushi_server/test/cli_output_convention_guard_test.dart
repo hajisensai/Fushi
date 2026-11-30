@@ -19,6 +19,7 @@
 library;
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:args/args.dart';
 import 'package:fushi_server/src/cli.dart';
@@ -26,8 +27,10 @@ import 'package:fushi_server/src/commands/command_io.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// command_io.dart 相对 `packages/fushi_server/` 的路径（唯一允许定义约定的文件）。
-final String _kHome = p.join('lib', 'src', 'commands', 'command_io.dart');
+/// fushi_server 的 `lib/`：按包解析，不依赖测试从哪个目录起跑。
+Future<Directory> _packageLib() async => Directory.fromUri(
+  (await Isolate.resolvePackageUri(Uri.parse('package:fushi_server/')))!,
+);
 
 /// 源码层的违例判据：每条是「名字 → 正则」。
 final Map<String, RegExp> _kSourceRules = <String, RegExp>{
@@ -82,8 +85,16 @@ void main() {
     expect(wantsJson(ArgParser().parse(<String>[])), isFalse);
   });
 
-  test('lib/ 下只有 command_io.dart 定义 CLI 输出约定', () {
-    final List<File> sources = Directory('lib')
+  test('lib/ 下只有 command_io.dart 定义 CLI 输出约定', () async {
+    final Directory lib = await _packageLib();
+    // 唯一允许定义约定的文件。
+    final String homePath = p.join(
+      lib.path,
+      'src',
+      'commands',
+      'command_io.dart',
+    );
+    final List<File> sources = lib
         .listSync(recursive: true)
         .whereType<File>()
         .where((File f) => f.path.endsWith('.dart'))
@@ -91,13 +102,13 @@ void main() {
     expect(sources.length, greaterThanOrEqualTo(80), reason: '实测 110 左右');
     final List<String> violations = <String>[
       for (final File f in sources)
-        if (p.normalize(f.path) != p.normalize(_kHome))
+        if (!p.equals(f.path, homePath))
           for (final String rule in _sourceViolations(f.readAsStringSync()))
             '${f.path}: $rule',
     ];
     expect(violations, isEmpty);
     // 唯一的一份确实在 home 里（防止判据因改名整体失效而空过）。
-    final String home = File(_kHome).readAsStringSync();
+    final String home = File(homePath).readAsStringSync();
     expect(home, contains('class CommandIo'));
     expect(home, contains('ArgParser addJsonFlag(ArgParser parser)'));
     expect(home, contains('bool wantsJson(ArgResults results)'));
