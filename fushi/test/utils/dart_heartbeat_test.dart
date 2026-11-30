@@ -30,12 +30,27 @@ void main() {
     });
   });
 
-  test('非 Windows：不起定时器', () {
+  test('Linux：同样每秒心跳（BUG-5625 Linux runner 看门狗）', () {
     fakeAsync((FakeAsync async) {
       int beats = 0;
       installDartHeartbeat(
         send: () async => beats++,
         isWindows: false,
+        isLinux: true,
+        isDebug: false,
+      );
+      async.elapse(const Duration(seconds: 3));
+      expect(beats, 3);
+    });
+  });
+
+  test('非 Windows / Linux：不起定时器', () {
+    fakeAsync((FakeAsync async) {
+      int beats = 0;
+      installDartHeartbeat(
+        send: () async => beats++,
+        isWindows: false,
+        isLinux: false,
         isDebug: false,
       );
       async.elapse(const Duration(seconds: 5));

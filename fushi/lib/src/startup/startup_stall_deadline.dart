@@ -55,13 +55,8 @@ Timer? armStartupStallDeadline({
   if (!(isWindows ?? Platform.isWindows)) return null;
   return Timer(after, () {
     if ((isSealed ?? () => StartupTimeline.isSealed)()) return;
-    final File? file =
-        (resolveLogFile ??
-                () => HangWatchdogLog.resolveLogFile(
-                  isWindows: Platform.isWindows,
-                  localAppData: Platform.environment['LOCALAPPDATA'],
-                ))
-            .call();
+    final File? file = (resolveLogFile ?? HangWatchdogLog.resolveCurrentLogFile)
+        .call();
     if (file == null) return;
     final List<StartupMark> marks = StartupTimeline.marks;
     final String line = describeStartupStall(

@@ -1,6 +1,6 @@
-## BUG-5625 · Linux 版停在主页卡死（外部反馈，待补信息）
+## BUG-5625 · Linux 版停在主页卡死（外部反馈，等看门狗记录）
 - **报告**：2026-11-29（外部用户，服务端 Docker 更新讨论里顺带提：「Fushi on Linux just freezes on the home screen」；之后补了一段 `PortalGlobalHotKeyBackend` 的 AccessDenied 日志，并认为是它导致的卡顿）
-- **真实性**：❌ 未复现（待补信息）。
+- **真实性**：❌ 未复现（等看门狗记录）。
   - 反馈人怀疑的 AccessDenied 已单独立为 BUG-5624 并修复。它是真 bug（Flatpak 里应用外快捷键绑不上），但不会造成卡死：错误异步抛出，被 `PortalGlobalHotKeyBackend._serial` 的 `catchError` 接住并记日志，UI isolate 不受影响；`main.dart` 里调 `startDesktopLookupSurfaces` 的地方也是 `unawaited` + try/catch。
   - 复现尝试：VM103（Ubuntu 26.04，Xvfb，Mesa llvmpipe 上跑 Impeller OpenGLES），全新数据目录，冷启动 v3.4.2 发布包 `fushi-3.4.2-linux-x64.tar.gz`。
     1. 普通会话总线，X11：进到引导页，点击有响应。
@@ -16,13 +16,19 @@
     - `GDK_BACKEND=wayland`：同样卡死。主页的 Continue、Today、Review 都停在骨架屏，和正常启动一样。→ 也不是 xwayland-satellite 独有的问题。
     - 推断（未证实）：Linux 嵌入层里 Dart UI isolate 跑在 GTK 主线程上（线程列表里没有单独的 ui 线程），主线程上一次长时间同步阻塞就会让画面和输入一起停。卡住的时间点跟渲染速度有关：软件渲染慢，卡之前多加载了一些数据。这和「UI 空闲后才触发」的任务对得上，首个嫌疑是 WebView 预热（`runWebViewPrewarmWhenIdle` → `HeadlessInAppWebView.run()`，WPE WebKit）：第一次的终端输出里没有 `WebView engine pre-warm ended`。容器里（Xvfb、llvmpipe）同一个提交的预热能正常 `loaded`。
     - 反馈人仍怀疑是 AccessDenied（BUG-5624）。那条路只在 `XDG_SESSION_TYPE=wayland` 时走，可以用下面的 D 直接排除或确认。
-- **[ ] ① 未修复** — 根因不明，等补信息。
-- **第三轮要请反馈人做的**：
+  - **第三轮复现（2026-11-30，不再找反馈人）**：同一 Flatpak 提交 `ce37fe5`，VM103 特权容器，都未复现：
+    - 按反馈人的模块组合（只开 home / music / browse / srs，引导已完成）冷启动直接进主页，Xvfb + llvmpipe：主页正常、点击有响应。
+    - sway headless（pixman）+ XWayland，Flatpak 原样启动：主页正常。
+    - Niri（嵌套在 Xvfb 里，llvmpipe）+ 从源码编的 xwayland-satellite，Flatpak 原样启动，窗口最大化到 2560×1440：主页正常，主线程停在 `poll_schedule_timeout`。
+    - 顺带发现：主页 / 引导页静止时持续出帧（llvmpipe 吃 7.5～8.4 核），与 BUG-5583 同一类（静止页面持续出帧），已在那条补证据；它让软件渲染很卡，但不会让主页冻住。
+  - **决定（用户 2026-11-30）**：不再让反馈人跑命令（D～G 撤回）。给 Linux runner 补卡顿看门狗，让 app 自己取证：主循环 ≥3 秒不应答，或主循环在转但 Dart 心跳 ≥10 秒静默，就把全线程状态和原生栈写进 `~/.cache/fushi/crashdumps/hang_watchdog.log`（Flatpak：`~/.var/app/app.fushi.reader/cache/…`），下次启动折进错误日志（`MainThread.hangRecovered`），反馈人在 app 里「发送给开发者」就能带上。拿到记录再定根因。
+- **[ ] ① 未修复** — 根因不明，等看门狗记录（反馈人更新到带看门狗的版本、复现一次卡死、重启后发送错误日志）。
+- **[x] ② 取证手段已加自动化测试**（不是根因回归测试，根因修复时另补）— `fushi/linux/runner/hang_watchdog.{h,cc}`（接线：`my_application.cc` 的 `app.fushi/window` `dartHeartbeat`、release / profile 启动、shutdown 停止）；Dart 侧 `dart_heartbeat.dart` / `window_caption_channel.dart` / `hang_watchdog_log.dart` 扩到 Linux。测试 `fushi/test/build/linux_hang_watchdog_guard_test.dart`：接线与日志路径两侧一致，并在 Linux 上真编 `test/build/linux_hang_watchdog/harness.cc` 跑起来——GLib 主循环在 `FushiHarnessStuckInMainLoop` 里卡 1.5 秒，记录里要有主线程原生栈、该函数名、恢复行，以及 Dart 心跳静默记录和恢复行（VM103 实跑通过）。单测：`test/utils/dart_heartbeat_test.dart`、`test/utils/misc/hang_watchdog_log_test.dart`。
+- **（已撤回）第三轮原打算请反馈人做的**：
   - D. `flatpak run --env=XDG_SESSION_TYPE=x11 app.fushi.reader`：快捷键改走 X11 keybinder，不碰 GlobalShortcuts portal。还卡就排除 BUG-5624。
-  - E. 卡住时：`P=$(pgrep -x fushi | head -1); echo main: $(cat /proc/$P/task/$P/wchan); top -H -b -n 1 -p $P | head -25`。看主线程停在哪、哪个线程在吃 CPU。
-  - F. gdb（NixOS：`nix-shell -p gdb`）：`sudo gdb -p $P -batch -ex "set sysroot /proc/$P/root" -ex 'thread apply all bt 30' > fushi-bt.txt`，把文件发来。主线程（Thread 1）栈里出现 `libWPEWebKit` / `wpe` 就坐实预热这条路。
-  - G. 如果能在卡住前进到「设置 › 杂项」打开「低内存模式」（它会跳过 WebView 预热），再正常启动一次，看还卡不卡。
-- **[ ] ② 未加自动化测试** —
+  - E. 卡住时：`P=$(pgrep -x fushi | head -1); echo main: $(cat /proc/$P/task/$P/wchan); top -H -b -n 1 -p $P | head -25`。
+  - F. gdb：`sudo gdb -p $P -batch -ex "set sysroot /proc/$P/root" -ex 'thread apply all bt 30'`。
+  - G. 「设置 › 杂项」打开「低内存模式」（跳过 WebView 预热）再启动一次。
 - **备注**：第二轮要请反馈人做的（第 1、2 项已给）：
   - A. 卡住时各线程停在哪（不用 gdb）：`P=$(pgrep -f 'app/bin/fushi' | head -1); for t in /proc/$P/task/*; do echo "$(cat $t/comm) $(cut -d' ' -f3 $t/stat) $(cat $t/wchan)"; done`。重点看 `io.flutter.raster`（或 `*.raster`）与主线程：卡在 `amdgpu` / `drm` / `dma_fence` 一类的 wchan，就是 GPU 驱动那条路。
   - B. 对照实验，每次一条，看主页还卡不卡：
