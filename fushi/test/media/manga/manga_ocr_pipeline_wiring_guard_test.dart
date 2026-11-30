@@ -83,7 +83,10 @@ void main() {
 
   // Windows 上读者把缓存文件打开着的那一刻，写者的 rename 会「拒绝访问」
   // （BUG-4801）；与原子写配套的读 helper 和替换互斥。行为测试在引擎包的
-  // atomic_text_file_concurrent_test.dart，这里只钉 Lens 逐页缓存接上了它。
+  // atomic_text_file_concurrent_test.dart，这里只钉 Lens 逐页缓存接上了它：
+  // 不存在与大小上限都交给锁里那次打开判（BUG-5651）。「调用前不在锁外
+  // exists / stat / length」对全仓调用方的约束在
+  // test/sync/manga_ocr_output_atomic_readers_guard_test.dart，这里不重复。
   test('Lens 逐页缓存的读走与原子写配套的读 helper', () {
     final String source = _source(
       'lib/src/media/manga/ocr/google_lens_ocr_service.dart',
@@ -93,7 +96,8 @@ void main() {
     expect(readStart, greaterThanOrEqualTo(0));
     expect(readEnd, greaterThan(readStart));
     final String readBody = source.substring(readStart, readEnd);
-    expect(readBody, contains('readAtomicallyWrittenTextFile(file)'));
+    expect(readBody, contains('readAtomicallyWrittenTextFileIfExists('));
+    expect(readBody, contains('maxBytes: kGoogleLensMaximumCachedPageBytes'));
     expect(readBody, isNot(contains('.readAsString(')));
   });
 }

@@ -26,6 +26,9 @@ void main() {
     'fushi/tool/dist_test/worker_run.sh':
         'dist worker：库由 worker_prepare.sh 按快照源码编',
     'tool/run_game_stream_android_qa.ps1': 'Android 真机，不加载主机 prebuilt',
+    '.github/scripts/run_windows_only_tests.sh':
+        '只在 CI 的 windows job 里跑：同一 job 前面已按本次提交的源码编好全部原生 DLL'
+        '（FUSHI_COMPUTE_LIB 等已写进环境），没有可能过期的本机 prebuilt；本机跑这些测试走 heavy.dart',
   };
 
   // A statement that starts Flutter with one of the verbs (directly, through a
