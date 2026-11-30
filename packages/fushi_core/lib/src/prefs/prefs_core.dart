@@ -12,8 +12,9 @@
 ///   （[setRaw] 等）是乐观的，调用那一刻新值挂在**在途层**（[PrefWriteTicket]）上盖住已提交
 ///   值，这次写所在的最外层事务提交 / 回滚时摘掉——提交了已提交层就是它，回滚了自动露出
 ///   库里的真值。
-/// * **先装载再读**：没装载过（[isLoaded] 为 false）的实例一读就抛 [StateError]，拿默认值
-///   冒充用户设置（BUG-207）写不出来。
+/// * **先装载再读**：没装载过的实例一读就抛 [PrefsNotLoadedError]，拿默认值冒充用户设置
+///   （BUG-207）写不出来。「装载了没有」不对外暴露成可分支的值：读入口都带
+///   `@throwsUntilLoaded`，要断言用 [requireLoaded]。
 /// * **叠加层是它上面的视图**：作品级配置会话（[PrefsOverlay]）接管的键，读先看叠加层、
 ///   写改道进叠加层，全局值不动。
 /// * **按生效值变化发按键信号**：单键写入、整表重载、叠加层进出三种来源都只在某个键的
@@ -29,6 +30,7 @@ library;
 import 'dart:async';
 
 import 'package:fushi_core/src/database/pref_codec.dart';
+import 'package:fushi_core/src/prefs/load_state.dart';
 import 'package:fushi_core/src/prefs/pref_key.dart';
 
 /// [PrefsCore] 的持久层：`preferences` 表的整表读与按键写。
@@ -253,12 +255,14 @@ final class PrefsCore {
       <String, List<PrefWriteTicket>>{};
   bool _loaded = false;
 
-  /// 整表至少读过一次（或本来就是固定快照）。
-  bool get isLoaded => _loaded;
-
-  void _requireLoaded() {
+  /// 整表至少读过一次（或本来就是固定快照）才返回，否则抛 [PrefsNotLoadedError]。
+  ///
+  /// 只用来断言（「只收已装载的缓存」这类交接口）；「装载了没有」不对外暴露成可以分支的
+  /// 值——要先装载就 `await load()`，不先问。
+  @throwsUntilLoaded
+  void requireLoaded() {
     if (_loaded) return;
-    throw StateError(
+    throw PrefsNotLoadedError(
       'PrefsCore read before load(): preferences are not loaded yet, a read '
       'here would pass defaults off as user settings. Await load() first '
       '(PreferencesRepository.loadFromDb / ServerPrefs.open / '
@@ -422,10 +426,11 @@ final class PrefsCore {
   // ── 读 ──────────────────────────────────────────────────────────
 
   /// [key] 的生效原始编码值（叠加层接管的键取会话值）；没有这一行 = null。没装载过就读抛
-  /// [StateError]（所有读入口都经这里或 [baseRawOf] / [effectiveSnapshot] /
+  /// [PrefsNotLoadedError]（所有读入口都经这里或 [baseRawOf] / [effectiveSnapshot] /
   /// [keysWithPrefix]）。
+  @throwsUntilLoaded
   String? rawOf(String key) {
-    _requireLoaded();
+    requireLoaded();
     return _effectiveRaw(key);
   }
 
@@ -433,15 +438,18 @@ final class PrefsCore {
       _overlaid(key) ? _overlay!.overlayRaw(key) : _globalRaw(key);
 
   /// [key] 的**全局**原始编码值，不看叠加层。
+  @throwsUntilLoaded
   String? baseRawOf(String key) {
-    _requireLoaded();
+    requireLoaded();
     return _globalRaw(key);
   }
 
   /// [key] 有没有生效值。
+  @throwsUntilLoaded
   bool containsKey(String key) => rawOf(key) != null;
 
   /// 类型化读：按 [key] 自己的编解码与默认值解码，同一原始值只解一次。
+  @throwsUntilLoaded
   T get<T>(PrefKey<T> key) {
     final String? raw = rawOf(key.name);
     if (raw == null) return key.defaultValue;
@@ -455,12 +463,14 @@ final class PrefsCore {
   }
 
   /// 按 [defaultValue] 的类型解码（[PrefCodec.decode]）；没有这一行返回 [defaultValue]。
+  @throwsUntilLoaded
   T decode<T>(String key, T defaultValue) {
     final String? raw = rawOf(key);
     return raw == null ? defaultValue : PrefCodec.decode<T>(raw, defaultValue);
   }
 
   /// 不带类型提示的解码（[PrefCodec.decodeUntyped]），同一原始值只解一次；没有 = null。
+  @throwsUntilLoaded
   Object? getUntyped(String key) {
     final String? raw = rawOf(key);
     if (raw == null) return null;
@@ -472,8 +482,9 @@ final class PrefsCore {
   }
 
   /// 整份生效偏好的只读副本（全局值叠上当前会话）。
+  @throwsUntilLoaded
   Map<String, String> effectiveSnapshot() {
-    _requireLoaded();
+    requireLoaded();
     return _effectiveMap();
   }
 
@@ -491,8 +502,9 @@ final class PrefsCore {
   }
 
   /// 生效键里以 [prefix] 开头的那些。
+  @throwsUntilLoaded
   Iterable<String> keysWithPrefix(String prefix) sync* {
-    _requireLoaded();
+    requireLoaded();
     final PrefsOverlay? overlay = _overlay;
     final bool overlaid =
         overlay != null && _bypassOverlay == 0 && overlay.isActive;

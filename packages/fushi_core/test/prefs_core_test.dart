@@ -290,19 +290,20 @@ void main() {
   });
 
   group('先装载再读', () {
-    test('没装载过的实例：每个读入口都抛，不拿默认值冒充用户设置', () {
+    test('没装载过的实例：每个读入口都抛专用的 PrefsNotLoadedError，不拿默认值冒充用户设置', () {
       final PrefsCore cold = PrefsCore(
         _Backing()..rows['font_size'] = _enc(18),
       );
-      expect(cold.isLoaded, isFalse);
-      expect(() => cold.get(_size), throwsStateError);
-      expect(() => cold.rawOf('font_size'), throwsStateError);
-      expect(() => cold.baseRawOf('font_size'), throwsStateError);
-      expect(() => cold.containsKey('font_size'), throwsStateError);
-      expect(() => cold.getUntyped('font_size'), throwsStateError);
-      expect(() => cold.decode<int>('font_size', 0), throwsStateError);
-      expect(() => cold.effectiveSnapshot(), throwsStateError);
-      expect(() => cold.keysWithPrefix('font').toList(), throwsStateError);
+      final Matcher notLoaded = throwsA(isA<PrefsNotLoadedError>());
+      expect(cold.requireLoaded, notLoaded);
+      expect(() => cold.get(_size), notLoaded);
+      expect(() => cold.rawOf('font_size'), notLoaded);
+      expect(() => cold.baseRawOf('font_size'), notLoaded);
+      expect(() => cold.containsKey('font_size'), notLoaded);
+      expect(() => cold.getUntyped('font_size'), notLoaded);
+      expect(() => cold.decode<int>('font_size', 0), notLoaded);
+      expect(() => cold.effectiveSnapshot(), notLoaded);
+      expect(() => cold.keysWithPrefix('font').toList(), notLoaded);
     });
 
     test('装载后照常读；固定快照天生已装载', () async {
@@ -310,7 +311,9 @@ void main() {
         _Backing()..rows['font_size'] = _enc(18),
       );
       await cold.load();
+      cold.requireLoaded();
       expect(cold.get(_size), 18);
+      PrefsCore.fixed(const <String, String>{}).requireLoaded();
       expect(PrefsCore.fixed(const <String, String>{}).get(_size), 16);
     });
   });

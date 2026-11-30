@@ -24,9 +24,6 @@ mixin _FushiDbPrefsMedia
     versionKey: FushiDatabase.prefsVersionKey,
   );
 
-  /// 已经建过的 [prefsCore]；没人取过 = null。
-  PrefsCore? get prefsCoreOrNull => _prefsCore;
-
   /// 事务帧的 zone key：**每条连接一个**。别的连接的事务 zone 里调本连接的写入口时，本连接
   /// 看不到那一帧，自己开最外层帧、提交后报告给自己的缓存。
   final Object _prefTxZoneKey = Object();

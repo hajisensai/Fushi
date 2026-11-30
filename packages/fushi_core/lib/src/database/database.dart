@@ -1381,7 +1381,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
-    prefsCoreOrNull?.dispose();
+    _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
     await super.close();
