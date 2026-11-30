@@ -16,6 +16,9 @@
 ///   `SrsDbStore`（它带着 Future 等不可发送的对象）。
 /// - worker 意外退出（原生崩溃以外的致命错误）：在途命令报错，那个 worker 丢弃，之后按需再起。起 worker 失败：
 ///   那条命令报错，排着的下一条接着去起（全都起不来时排队的命令逐条报错，不会永远挂着）。
+/// - 寿命：池子按 isolate 各一份、没有关闭入口，worker 随起池的 isolate 一起退出（[exitWhenOwnerExits]）。以前
+///   worker 与起池的 isolate 互相独立：`dart test` 每个测试文件一个 isolate、跑完 kill，文件里起过的 worker 连同
+///   整个 isolate 组都留在进程里，fushi_engine 全包从约 1 GB 涨到 12 GB 封顶崩溃（2026-11-30）。
 /// - 句柄关闭（[SrsStorage.close] 调 [SrsCoreWorkers.forget]）：各 worker 丢掉为它包的 [SrsCore]，换 profile /
 ///   覆盖恢复反复开关库时不再越攒越多。
 /// - 调度不经调用方的 zone：取 worker、发命令、收回执、归还 worker、把下一条排队命令发出去，全在回执端口
@@ -29,6 +32,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show exitWhenOwnerExits;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -83,8 +87,8 @@ final class SrsCoreWorkers {
   /// 本 isolate 的内核命令一律就地同步执行、不起 worker（静态量按 isolate 各一份，只影响调用它的这个 isolate）。
   ///
   /// 给一次性的专用后台 isolate 用（srs_store_background.dart：导出 .apkg / 捐赠包）：那里本来就不是 UI isolate，
-  /// 再起一池 worker 不但多付起 isolate + 解析符号的开销，`Isolate.run` 结束时这些 worker 还不会跟着退出（子 isolate
-  /// 与父 isolate 互相独立），每导出一次漏几个常驻 isolate。只能在这种 isolate 一开头调，调了不能撤销。
+  /// 再起一池 worker 只多付起 isolate + 解析符号的开销（worker 会随那个 isolate 退出，见库注释「寿命」）。只能在这种
+  /// isolate 一开头调，调了不能撤销。
   static void runInlineInThisIsolate() => _inline = true;
 
   static bool _inline = false;
@@ -352,10 +356,11 @@ final class _Worker {
 
   static Future<_Worker> spawn(String? libraryPath) async {
     final ReceivePort ready = ReceivePort();
-    final Isolate iso = await Isolate.spawn<(SendPort, String?)>(_workerMain, (
-      ready.sendPort,
-      libraryPath,
-    ), debugName: 'srs-core-worker');
+    final Isolate iso = await Isolate.spawn<(SendPort, String?, Isolate)>(
+      _workerMain,
+      (ready.sendPort, libraryPath, Isolate.current),
+      debugName: 'srs-core-worker',
+    );
     final SendPort inbox = await ready.first as SendPort;
     return _Worker._(iso, inbox);
   }
@@ -401,8 +406,10 @@ final Map<int, SrsCore> _workerCores = <int, SrsCore>{};
 @visibleForTesting
 int srsCoreWorkerCachedCores(SrsCore _) => _workerCores.length;
 
-void _workerMain((SendPort, String?) init) {
-  final (SendPort ready, String? libraryPath) = init;
+void _workerMain((SendPort, String?, Isolate) init) {
+  final (SendPort ready, String? libraryPath, Isolate owner) = init;
+  // 池子没有关闭入口，worker 常驻到所有者（起池的 isolate）退出为止（owned_isolate.dart）。
+  exitWhenOwnerExits(owner);
   final ReceivePort inbox = ReceivePort();
   ready.send(inbox.sendPort);
   inbox.listen((Object? m) {
