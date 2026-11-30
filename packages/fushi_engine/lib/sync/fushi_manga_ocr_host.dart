@@ -1165,18 +1165,35 @@ class MangaOcrInterconnectModule extends InterconnectHostModule {
   final MangaOcrHostJobManager? manager;
 
   @override
-  String get capabilityKey => 'mangaOcr';
+  String get name => 'mangaOcr';
 
   @override
+  List<InterconnectCapability> get capabilities => <InterconnectCapability>[
+    InterconnectCapability('mangaOcr', capability),
+  ];
+
+  /// 能力值；null = 本 host 此刻不提供（键不出现）。
   Future<Object?> capability() async => manager?.capability();
 
   @override
-  List<String> get routePrefixes => const <String>['/api/ocr/job'];
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute.on<InterconnectCaller, MangaOcrHostJobManager>(
+      const InterconnectPath.subtree('/api/ocr/job'),
+      feature: feature,
+      gate: InterconnectGate.credential(),
+      handler: handle,
+    ),
+  ];
 
-  @override
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final MangaOcrHostJobManager? m = manager;
-    if (m == null) return shelf.Response.notFound('Manga OCR off');
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<MangaOcrHostJobManager> feature =
+      InterconnectFeature<MangaOcrHostJobManager>('mangaOcr', () => manager);
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    MangaOcrHostJobManager m,
+  ) async {
     return handleMangaOcrRequest(
       m,
       request.raw,

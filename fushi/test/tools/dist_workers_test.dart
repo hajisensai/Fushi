@@ -749,7 +749,7 @@ void main() {
           '  await Future<void>.delayed(const Duration(seconds: 60));',
         );
         final Stopwatch sw = Stopwatch()..start();
-        final ({ProcessResult result, bool stalled}) r =
+        final ({ProcessResult result, bool stalled, bool overran}) r =
             await collectDistProcess(
               p,
               stallAfter: const Duration(seconds: 2),
@@ -769,13 +769,14 @@ void main() {
         '    await Future<void>.delayed(const Duration(milliseconds: 200));\n'
         '  }',
       );
-      final ({ProcessResult result, bool stalled}) r = await collectDistProcess(
-        p,
-        // Above the script's own startup silence even on a loaded machine;
-        // the ticks themselves take 3 s in all, longer than a tick gap.
-        stallAfter: const Duration(seconds: 10),
-        kill: () => killTree(p),
-      );
+      final ({ProcessResult result, bool stalled, bool overran}) r =
+          await collectDistProcess(
+            p,
+            // Above the script's own startup silence even on a loaded machine;
+            // the ticks themselves take 3 s in all, longer than a tick gap.
+            stallAfter: const Duration(seconds: 10),
+            kill: () => killTree(p),
+          );
       expect(r.stalled, isFalse);
       expect(r.result.exitCode, 0);
       expect('${r.result.stdout}', contains('tick 14'));
@@ -806,12 +807,96 @@ void main() {
       );
     });
 
+    test('a step past its ceiling is killed however much it prints', () async {
+      final Process p = await script(
+        '  while (true) {\n'
+        "    stdout.writeln('tick');\n"
+        '    await Future<void>.delayed(const Duration(milliseconds: 200));\n'
+        '  }',
+      );
+      final Stopwatch sw = Stopwatch()..start();
+      final ({ProcessResult result, bool stalled, bool overran}) r =
+          await collectDistProcess(
+            p,
+            stallAfter: const Duration(seconds: 30),
+            ceiling: const Duration(seconds: 3),
+            kill: () => killTree(p),
+          );
+      expect(r.overran, isTrue);
+      expect(r.stalled, isFalse);
+      expect(sw.elapsed, lessThan(const Duration(seconds: 40)));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a prepare behind a shim that cannot report (silent until its end) '
+        'is not taken for a dead link', () async {
+      // No output at all for longer than the stall limit, then everything.
+      final File f = File('${scratch.path}/quiet.dart')
+        ..writeAsStringSync(
+          "import 'dart:io';\n"
+          'Future<void> main() async {\n'
+          '  await Future<void>.delayed(const Duration(seconds: 4));\n'
+          "  stdout.writeln('==> ready');\n"
+          '}\n',
+        );
+      final String dart = FlutterSdkExecutables.current().dart();
+      final Process p = await Process.start(dart, <String>[
+        f.path,
+      ], runInShell: dart.toLowerCase().endsWith('.bat'));
+      final ({ProcessResult result, bool stalled, bool overran}) r =
+          await collectDistProcess(
+            p,
+            stallAfter: const Duration(seconds: 1),
+            onceStreaming: true,
+            kill: () => killTree(p),
+          );
+      expect(r.stalled, isFalse);
+      expect(r.result.exitCode, 0);
+      expect('${r.result.stdout}', contains('==> ready'));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('one that reports as it goes and then goes silent is', () async {
+      final Process p = await script(
+        '  await Future<void>.delayed(const Duration(seconds: 60));',
+      );
+      final ({ProcessResult result, bool stalled, bool overran}) r =
+          await collectDistProcess(
+            p,
+            stallAfter: const Duration(seconds: 2),
+            onceStreaming: true,
+            kill: () => killTree(p),
+          );
+      expect(r.stalled, isTrue);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('the worker\'s own verdict on a prepare that made no progress is '
+        'read from its exit code or, behind a Windows sshd, its last line', () {
+      expect(distWorkerSaidStalled(kDistWorkerStalledExit, ''), isTrue);
+      expect(
+        distWorkerSaidStalled(
+          1,
+          'warning: x\nstalled: prepare (pub get) made no progress for 300s '
+          '(no output, no CPU time) and was killed\n',
+        ),
+        isTrue,
+      );
+      expect(distWorkerSaidStalled(0, 'stalled: old line\n'), isFalse);
+      expect(
+        distWorkerSaidStalled(75, 'busy: in use by dist_test run x\n'),
+        isFalse,
+      );
+      // The worker reports every 30 s; the link counts as dead after
+      // several missed reports, long before the push-sized hangs seen.
+      expect(kDistPrepareStall, greaterThan(const Duration(seconds: 90)));
+      expect(kDistPrepareStall, lessThan(const Duration(seconds: 312)));
+    });
+
     test('without a limit nothing watches', () async {
       final Process p = await script('');
-      final ({ProcessResult result, bool stalled}) r = await collectDistProcess(
-        p,
-        kill: () async => fail('no limit, no kill'),
-      );
+      final ({ProcessResult result, bool stalled, bool overran}) r =
+          await collectDistProcess(
+            p,
+            kill: () async => fail('no limit, no kill'),
+          );
       expect(r.stalled, isFalse);
       expect(r.result.exitCode, 0);
     }, timeout: const Timeout(Duration(minutes: 2)));

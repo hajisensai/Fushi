@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
@@ -32,6 +33,7 @@ void main() {
     paths = ServerPaths(p.join(tmp.path, 'data'));
     await paths.ensureLayout();
     // 与生产同一个装配入口：有声书持久目录的根也由它装上。
+    resetEngineBindings();
     installServerHostBindings(
       config: ServerConfig.defaults(dataDir: paths.dataDir),
       paths: paths,

@@ -9,10 +9,11 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
     show LyricVisualizerAssetPlacement, lyricVisualizerIsValidPackName;
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 包目录里存逐张摆放的文件名（不是图片扩展名，[LyricVisualizerAssetStore.list] 不会列出它）。
 const String kLyricVisualizerPlacementFile = 'placement.json';
@@ -47,9 +48,9 @@ class LyricVisualizerAssetStore {
   static Future<LyricVisualizerAssetStore> open() async {
     final LyricVisualizerAssetStore? s = _shared;
     if (s != null) return s;
-    final Directory support = await getApplicationSupportDirectory();
+    final Directory support = await AppPaths.platformSupportRootDirectory();
     return _shared = LyricVisualizerAssetStore(
-      Directory(p.join(support.path, 'visualizer_assets')),
+      Directory(AppStorageArea.visualizerAssets.pathUnder(support.path)),
     );
   }
 

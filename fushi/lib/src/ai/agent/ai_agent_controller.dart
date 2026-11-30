@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/agent/agent_op_task.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -13,6 +14,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_config.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_in_process_ops.dart';
@@ -22,6 +24,10 @@ import 'package:fushi/src/ai/mcp_client/ai_mcp_client_runtime.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/op_context.dart';
+
+/// 本机没指派「AI 助手」提供商时 [AiAgentController.ensureSession] 抛出的
+/// `StateError` 的 message（控制通道在调用前已用 `hasProvider` 挡掉）。
+const String kAiAgentNoProviderError = 'ai_agent_no_provider';
 
 /// 「AI 助手」当前可用的提供商；null = 未指派（不发任何请求，引导去设置）。
 AiProviderConfig? resolveAiAgentProvider(AiSettingsSource settings) => settings
@@ -100,6 +106,7 @@ class AiAgentUnattendedHost extends AiAgentUiHost {
 /// 重命名、删除。存档每轮对话后整场重存；标题与所属 Profile 首次落库时定下，之后
 /// 不随重存改写（[FushiDatabase.saveAiAgentSessionSnapshot]）。
 class AiAgentController extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController, AiAgentSessionLibrary {
   AiAgentController._({
     required this.database,
@@ -110,9 +117,11 @@ class AiAgentController extends ChangeNotifier
     AgentLiveSessions? live,
     AiAgentUiHost? host,
     AgentLimits limits = const AgentLimits(),
+    Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
   }) : _opContext = opContext,
        _llmFactory = llmFactory,
        _limits = limits,
+       _taskPollInterval = taskPollInterval,
        _clock = clock ?? DateTime.now,
        _live = live ?? appAgentLiveSessions,
        host = host ?? AiAgentUiHost() {
@@ -168,6 +177,7 @@ class AiAgentController extends ChangeNotifier
     AgentLiveSessions? live,
     McpClientToolbox? mcpToolbox,
     AgentLimits limits = const AgentLimits(),
+    Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
   }) =>
       AiAgentController._(
           database: database,
@@ -177,6 +187,7 @@ class AiAgentController extends ChangeNotifier
           clock: clock,
           live: live ?? AgentLiveSessions(),
           limits: limits,
+          taskPollInterval: taskPollInterval,
         )
         .._invoker = invoker
         .._mcp = mcpToolbox;
@@ -190,6 +201,9 @@ class AiAgentController extends ChangeNotifier
 
   /// 本控制器新开会话的运行时限额（无人值守的复查设 token 上限）。
   final AgentLimits _limits;
+
+  /// 长任务轮询间隔（只给测试注入）。
+  final Duration _taskPollInterval;
 
   /// 进程里正打开着的会话（与互联 host 的远端会话共用）：别处开着的不续接。
   final AgentLiveSessions _live;
@@ -297,7 +311,8 @@ class AiAgentController extends ChangeNotifier
     ),
     database: database,
     clock: _clock,
-  )..onTaskFinished = _onTaskFinished;
+    taskPollInterval: _taskPollInterval,
+  )..tasks.onFinished = _onTaskFinished;
 
   /// 用户接入的外部 MCP server 的工具箱（spec
   /// `docs/specs/2026-11-05-ai-mcp-client-design.md`）。每轮对话前 [send] 先
@@ -317,8 +332,10 @@ class AiAgentController extends ChangeNotifier
     <AgentToolbox>[mcpToolbox],
   );
 
-  /// 长任务结束（spec §6.1）：还是当前这场对话就报告并自动续一轮；对话已换掉的
-  /// 只在操作记录里留着（下次恢复那场对话时条目仍显示为进行中）。
+  /// 长任务结束（spec §6.1）：在当前这场对话里报告并自动续一轮，跑完存档。
+  ///
+  /// 对话换掉时它的轮询随之停掉（[_detach]），存档里的条目留在 running；下次续接
+  /// 那场对话时 [_attach] 重新盯——任务已结束 / 已不存在的当场进终态并续一轮。
   void _onTaskFinished(
     String sessionId,
     String opId,
@@ -327,21 +344,35 @@ class AiAgentController extends ChangeNotifier
   ) {
     final AgentSession? session = _session;
     if (session == null || session.id != sessionId) return;
-    final Object? data = status.data;
     unawaited(
-      session
-          .continueAfterTask(
-            taskId,
-            opId: opId,
-            succeeded: status.succeeded,
-            status: <String, Object?>{
-              if (status.summary != null) 'summary': status.summary,
-              if (data != null) 'data': data,
-            },
-            summary: status.summary,
-          )
-          .whenComplete(() => _save(session)),
+      _continueAfterTask(session, opId: opId, taskId: taskId, status: status),
     );
+  }
+
+  /// 任务结束后的续轮：出错记日志，无论如何都存档（与互联 host 会话层的
+  /// `continueAfterOpTask` 同一口径）。
+  Future<void> _continueAfterTask(
+    AgentSession session, {
+    required String opId,
+    required String taskId,
+    required OpTaskStatus status,
+  }) async {
+    try {
+      await continueAgentSessionAfterOpTask(
+        session,
+        opId: opId,
+        taskId: taskId,
+        status: status,
+      );
+    } on Object catch (error, stack) {
+      engineLog.log('AiAgentController.taskFinished', error, stack);
+    } finally {
+      try {
+        await _save(session);
+      } on Object catch (error, stack) {
+        engineLog.log('AiAgentController.taskFinished.save', error, stack);
+      }
+    }
   }
 
   /// 没有会话就开一场（[scene] 记进存档，便于操作记录页分组）。
@@ -349,7 +380,7 @@ class AiAgentController extends ChangeNotifier
     final AgentSession? existing = _session;
     if (existing != null) return existing;
     final AiProviderConfig? provider = resolveAiAgentProvider(settings);
-    if (provider == null) throw StateError('ai_agent_no_provider');
+    if (provider == null) throw StateError(kAiAgentNoProviderError);
     _scene = scene;
     final AgentSession session = AgentSession(
       id: _newSessionId(),
@@ -363,25 +394,92 @@ class AiAgentController extends ChangeNotifier
     return session;
   }
 
-  /// 说一句话。没指派提供商时抛 `StateError('ai_agent_no_provider')`——调用方
-  /// 在此之前已经用 [hasProvider] 引导用户去设置，这里是兜底，不发请求。
+  /// [send] 的本机实现。长任务结束后的自动续轮不算 [sending]——新的一句话排在
+  /// 续轮后面，不必让调用方重试；排队本身在 [AgentSession.send] 里，各宿主同一口径。
+  ///
+  /// 下场取自会话本身，不靠「抛没抛错」推断：还在准备 / 排在收尾那一轮后面时被
+  /// [cancel]、或这场对话被换掉（[newSession] / [resume] / 删除 / 控制器销毁），
+  /// 这句话就不进对话、不发模型请求；[AgentSendFailedAfterEntry] 与收尾存档失败
+  /// 都发生在进了对话之后，仍回 [AiAgentSendFate.entered]，错放进结果并记日志。
   @override
-  Future<void> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+    required String? askId,
   }) async {
-    final AgentSession session = ensureSession(scene: context?.scene ?? _scene);
-    _sessionProfileUid ??= await database.resolveActiveProfileUid();
-    unawaited(_pruneOnce());
-    // MCP 工具按需加载，工具箱接口是同步的：本轮的 search / describe 读这次 prepare
-    // 的结果。连不上的 server 只记状态，不挡对话。
-    await mcpToolbox.prepare();
-    try {
-      await session.send(text, context: context, images: images);
-    } finally {
-      await _save(session);
+    if (_session == null && !hasProvider) {
+      return const AiAgentSendResult(AiAgentSendFate.noProvider);
     }
+    final AgentSession session = ensureSession(scene: context?.scene ?? _scene);
+    unawaited(_pruneOnce());
+    AiAgentSendResult result;
+    try {
+      // 准备交给 session.send 自己等：从这里起这句话就算接下了，准备期间与排队
+      // 期间（长任务刚结束、收尾那一轮正在跑，续接存档对话时几乎必然）同一口径，
+      // 停止 / 换对话都能作废它。
+      final AgentSendOutcome outcome = await session.send(
+        text,
+        context: context,
+        images: images,
+        prepare: () => _prepareTurn(session),
+        askId: askId,
+      );
+      // 与过线的两个入口同一个换算：先成提问的下场，再成这句话的下场。空白的一句
+      // 不是一次提问；send 返回时下场已定，不会是「还没定」。
+      result = AiAgentSendResult(switch (outcome.askState) {
+        null => AiAgentSendFate.empty,
+        final AgentAskState state => AiAgentSendFate.ofAsk(state)!,
+      });
+    } on AgentSendFailedAfterEntry catch (failure) {
+      result = AiAgentSendResult(
+        AiAgentSendFate.entered,
+        error: failure.error,
+        stackTrace: failure.stackTrace,
+      );
+    } on Object catch (error, stack) {
+      // 会话在起这一轮之前抛的（准备出错）：话没进对话。
+      result = AiAgentSendResult(
+        AiAgentSendFate.failed,
+        error: error,
+        stackTrace: stack,
+      );
+    }
+    if (result.error != null) {
+      engineLog.log('AiAgentController.send', result.error!, result.stackTrace);
+    }
+    // 没进对话的那句没给这场对话添任何东西，没有要存的：下场立刻交回去（被作废的
+    // 话立刻回到输入框），不排在一次写库后面。它被作废时还在跑的那一轮（长任务结束
+    // 后的续轮）由起它的一方收尾存档（[_continueAfterTask]）；换对话时各自存。
+    if (!result.entered) return result;
+    try {
+      await _save(session);
+    } on Object catch (error, stack) {
+      engineLog.log('AiAgentController.send.save', error, stack);
+      // 存档没写成不改变话进没进对话；它那一轮没出错时把存档的错报给调用方。
+      if (result.error == null) {
+        result = AiAgentSendResult(
+          result.fate,
+          error: error,
+          stackTrace: stack,
+        );
+      }
+    }
+    return result;
+  }
+
+  /// 一轮开始前的准备：认下这场对话归哪个 Profile、按设置连外部 MCP server。
+  Future<void> _prepareTurn(AgentSession session) async {
+    if (_sessionProfileUid == null) {
+      final String active = await database.resolveActiveProfileUid();
+      // 解析期间对话换掉了：归属是那一场的事，不写到别的对话头上。
+      if (identical(session, _session)) _sessionProfileUid ??= active;
+    }
+    // MCP 工具按需加载，工具箱接口是同步的：本轮的 search / describe 读这次
+    // prepare 的结果。连不上的 server 只记状态，不挡对话。准备期间这句话被作废时
+    // 会话不等它（AgentSession.send），连接留在后台做完；下一句话再调到这里时
+    // 工具箱按在途去重，接着等同一次连接，不重连。
+    await mcpToolbox.prepare();
   }
 
   @override
@@ -490,14 +588,14 @@ class AiAgentController extends ChangeNotifier
   }
 
   /// 切过 Profile 之后再打开 AI 助手：手上这场属于别的 Profile（它不会出现在当前
-  /// 会话列表里），没在跑就换成一场新对话；归属不明的旧存档、还没说话的新会话不动。
+  /// 会话列表里），不忙就换成一场新对话；归属不明的旧存档、还没说话的新会话不动。
   Future<void> syncWithActiveProfile() async {
     final AgentSession? session = _session;
     final String? owner = _sessionProfileUid;
-    if (session == null || running || owner == null || owner.isEmpty) return;
+    if (session == null || busy || owner == null || owner.isEmpty) return;
     final String active = await database.resolveActiveProfileUid();
     // 解析期间会话换了 / 开始跑了：以那边为准，不在这里抢着换。
-    if (owner == active || !identical(session, _session) || running) return;
+    if (owner == active || !identical(session, _session) || busy) return;
     await newSession();
   }
 
@@ -534,13 +632,19 @@ class AiAgentController extends ChangeNotifier
     _live.claim(session.id);
     _session = session;
     _changes = session.changes.listen((_) => notifyListeners());
+    // 续接的会话带着存档里仍是 running 的任务：重新盯（新开的会话没有，空转）。
+    rewatchAgentSessionOpTasks(session, toolbox.tasks);
   }
 
   void _detach() {
     unawaited(_changes?.cancel());
     _changes = null;
     final AgentSession? session = _session;
-    if (session != null) _live.release(session.id);
+    if (session != null) {
+      _live.release(session.id);
+      // 这场离开内存：停掉它的任务轮询，下次续接时重新盯。
+      _toolbox?.tasks.release(session.id);
+    }
     session?.dispose();
     _session = null;
     _sessionProfileUid = null;

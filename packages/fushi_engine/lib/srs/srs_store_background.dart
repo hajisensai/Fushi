@@ -80,6 +80,7 @@ final class SrsStoreReopenSpec {
       ),
       profileUid: profileUid,
       deviceId: deviceId,
+      engine: FfiFsrsEngine.create(libraryPath: libraryPath),
       // 开机时钟恒 0：本机状态行里的校时锚点不会被认下（[SrsTrustedClock.restoreAnchor] 要求开机时钟不倒退），
       // 「此刻」恒等于交接时主副本的可信时间。
       trustedClock: SrsTrustedClock(

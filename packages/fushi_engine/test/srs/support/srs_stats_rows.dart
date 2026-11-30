@@ -96,15 +96,13 @@ final class StatsRows {
             title: s[1]! as String,
             notes: s[2]! as int,
           ),
-      ],
-      retrievabilityAvailable = j['retrievabilityAvailable']! as bool;
+      ];
 
   final int today;
   final List<StatCardRow> cards;
   final List<StatReviewRow> reviews;
   final List<StatMaturityRow> maturity;
   final List<SrsSourceShare> sources;
-  final bool retrievabilityAvailable;
 }
 
 /// 按 [loadSrsStats] 的口径读一次 `stats_rows`。

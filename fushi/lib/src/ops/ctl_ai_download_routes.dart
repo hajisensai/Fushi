@@ -112,9 +112,9 @@ class _AiDownloadCtl {
             ).contains(onlineDomain),
       ),
       acquire: _acquire,
-      cancelTask: (String taskId) {
+      cancelTask: (ProcessLocalId taskId) {
         try {
-          CtlOnlineTaskRegistry.instance.cancel(taskId);
+          CtlOnlineTaskRegistry.instance.cancel(taskId.value);
         } on CtlFailure {
           // 任务已结束 / 已被淘汰：没有可取消的东西。
         }

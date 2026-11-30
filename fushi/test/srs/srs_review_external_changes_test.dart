@@ -117,7 +117,6 @@ Future<void> _pumpReview(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: false,
           ),
@@ -139,14 +138,14 @@ Future<void> _unmount(WidgetTester tester) async {
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(SrsReviewPage)));
 
-/// 同步拉入了变更（与 runtime 的 `bumpPulledRevision` 同一条路径）。
-void _bumpPulled(WidgetTester tester) => SrsRevisionOrigin().bumpPulled(
-  _container(tester).read(srsRevisionProvider.notifier),
-);
+/// 同步拉入了变更（库发的事件，来源 pulled）。
+void _bumpPulled(WidgetTester tester) => _container(tester)
+    .read(srsStoreChangeFeedProvider.notifier)
+    .debugEmit(const SrsStoreChange.everything(SrsChangeOrigin.pulled));
 
 /// 本机别处写入（操作目录 / AI、压在上面的页面）后发的信号。
 void _bumpLocal(WidgetTester tester) =>
-    _container(tester).read(srsRevisionProvider.notifier).state++;
+    _container(tester).read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -479,7 +478,6 @@ void main() {
         deckId: 'deck',
       );
       expect(find.textContaining('srs.db corrupt'), findsOneWidget);
-      expect(find.text(t.srs_engine_unavailable), findsNothing);
       expect(
         find.byKey(const ValueKey<String>('srs-review-load-retry')),
         findsOneWidget,
@@ -536,7 +534,6 @@ void main() {
           SrsCtlDeps(
             store: () => readSrsStore(failing),
             moduleEnabled: () => true,
-            changed: () {},
           ),
         ).then((_) {}, onError: (Object e) => ctlError = e),
       );

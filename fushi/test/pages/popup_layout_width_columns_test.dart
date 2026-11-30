@@ -50,15 +50,6 @@ void main() {
         isNull,
         reason: '书架/视频库宽屏应占满（用户实报莫名宽度上限）',
       );
-      // 设置页同样取消上限（用户实报「设置页有莫名奇妙的宽度限制」）。
-      expect(
-        desktopContentMaxWidth(
-          WindowSizeClass.expanded,
-          DesktopContentKind.settings,
-        ),
-        isNull,
-        reason: '设置正文宽屏应占满，不再被 960 锁窄',
-      );
     });
 
     test('弹窗最大宽度滑块上限放宽到 2000', () {

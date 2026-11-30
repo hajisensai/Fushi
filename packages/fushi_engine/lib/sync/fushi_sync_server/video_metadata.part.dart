@@ -19,13 +19,8 @@ extension _FushiSyncServerVideoMetadata on FushiSyncServer {
     shelf.Request request,
     String method,
     String reqPath,
+    VideoMetadataHost host,
   ) async {
-    final Object? svc = _libraryService;
-    if (svc is! VideoMetadataHost) {
-      return shelf.Response.notFound('Video metadata host off');
-    }
-    final VideoMetadataHost host = svc;
-
     if (reqPath == '/api/library/metadata') {
       switch (method) {
         case 'GET':
@@ -118,49 +113,47 @@ extension _FushiSyncServerVideoMetadata on FushiSyncServer {
       return _writeResultResponse(result);
     }
 
-    // TMDB 备选排序（Shoko PreferredAlternateOrderingID）：host 不实现该可选能力
-    // → 404，客户端归一成「对端不支持」。
-    if (reqPath == '/api/library/metadata/episode-groups' ||
-        reqPath == '/api/library/metadata/episode-group') {
-      if (method != 'POST') return shelf.Response(405);
-      final Object? orderingService = _libraryService;
-      if (orderingService is! VideoMetadataOrderingHost) {
-        return shelf.Response.notFound('Video metadata ordering host off');
-      }
-      final VideoMetadataOrderingHost ordering = orderingService;
-      final Map<String, dynamic>? json = await readJsonObjectBody(request);
-      if (json == null) return shelf.Response(400, body: 'Invalid JSON');
-      final VideoMetadataWorkKey key;
-      try {
-        key = VideoMetadataWorkKey.fromJson(json['key']);
-      } on FormatException catch (e) {
-        return shelf.Response(400, body: 'Invalid body: $e');
-      }
-      if (reqPath.endsWith('/episode-groups')) {
-        final VideoMetadataEpisodeGroupListing? listing = await ordering
-            .listVideoMetadataEpisodeGroups(key: key);
-        if (listing == null) {
-          return _writeResultResponse(
-            const VideoMetadataWriteResult.conflict(
-              VideoMetadataConflict.ambiguousWork,
-            ),
-          );
-        }
-        return jsonResponse(listing.toJson());
-      }
-      final Object? groupId = json['groupId'];
-      if (groupId != null && groupId is! String) {
-        return shelf.Response(400, body: 'Invalid body: groupId');
-      }
-      return _writeResultResponse(
-        await ordering.setVideoMetadataEpisodeGroup(
-          key: key,
-          groupId: groupId as String?,
-        ),
-      );
-    }
-
     return shelf.Response.notFound('Not found');
+  }
+
+  /// `POST /api/library/metadata/episode-groups` 与 `…/episode-group`：TMDB 备选排序（Shoko
+  /// PreferredAlternateOrderingID）。可选能力：host 不实现 [VideoMetadataOrderingHost] 时由端点表回
+  /// 「没装」的 404（host_routes.part 的 `videoMetadataOrdering`），客户端归一成「对端不支持」。
+  Future<shelf.Response> _handleVideoMetadataOrdering(
+    shelf.Request request,
+    String reqPath,
+    VideoMetadataOrderingHost ordering,
+  ) async {
+    final Map<String, dynamic>? json = await readJsonObjectBody(request);
+    if (json == null) return shelf.Response(400, body: 'Invalid JSON');
+    final VideoMetadataWorkKey key;
+    try {
+      key = VideoMetadataWorkKey.fromJson(json['key']);
+    } on FormatException catch (e) {
+      return shelf.Response(400, body: 'Invalid body: $e');
+    }
+    if (reqPath.endsWith('/episode-groups')) {
+      final VideoMetadataEpisodeGroupListing? listing = await ordering
+          .listVideoMetadataEpisodeGroups(key: key);
+      if (listing == null) {
+        return _writeResultResponse(
+          const VideoMetadataWriteResult.conflict(
+            VideoMetadataConflict.ambiguousWork,
+          ),
+        );
+      }
+      return jsonResponse(listing.toJson());
+    }
+    final Object? groupId = json['groupId'];
+    if (groupId != null && groupId is! String) {
+      return shelf.Response(400, body: 'Invalid body: groupId');
+    }
+    return _writeResultResponse(
+      await ordering.setVideoMetadataEpisodeGroup(
+        key: key,
+        groupId: groupId as String?,
+      ),
+    );
   }
 
   /// 成功 200、可解释拒绝 409，body 都是 [VideoMetadataWriteResult.toJson]。

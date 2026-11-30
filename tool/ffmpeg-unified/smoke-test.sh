@@ -230,7 +230,7 @@ fi
 AV1_FIXTURE="$WORK/av1.mp4"
 AV1_FIXTURE_ENCODER=""
 for candidate in libsvtav1 libaom-av1; do
-  if "$FIXTURE_FFMPEG" -hide_banner -encoders 2>/dev/null | grep -qw "$candidate"; then
+  if grep -qw "$candidate" < <("$FIXTURE_FFMPEG" -hide_banner -encoders 2>/dev/null); then
     AV1_FIXTURE_ENCODER="$candidate"
     break
   fi
@@ -257,8 +257,8 @@ echo "[ffmpeg-min-smoke] exporting sentence audio"
 # Windows Galgame 资源链需要专用 xWMA demuxer；只有 wav demuxer + WMA decoder
 # 无法打开 RIFF/XWMA。真实游戏样本不入库，这里至少把随包二进制的能力位钉住。
 if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]]; then
-  "$FFMPEG_MIN" -hide_banner -demuxers 2>&1 |
-    grep -Eq '^[[:space:]]*D[[:space:]]+xwma([[:space:]]|$)' || {
+  grep -Eq '^[[:space:]]*D[[:space:]]+xwma([[:space:]]|$)' \
+    < <("$FFMPEG_MIN" -hide_banner -demuxers 2>&1) || {
       echo "[ffmpeg-min-smoke] missing Windows xwma demuxer" >&2
       exit 1
     }
@@ -353,7 +353,7 @@ assert_nonempty "$WORK/asr.pcm"
 echo "[ffmpeg-min-smoke] TLS certificate pinning option (-tls_pin_sha256, BUG-3504)"
 # Desktop mining from a paired Fushi host passes the TOFU fingerprint of its
 # self-signed cert; an ffmpeg without the pin patch rejects the whole command.
-if ! "$FFMPEG_MIN" -hide_banner -h protocol=tls 2>&1 | grep -q tls_pin_sha256; then
+if ! grep -q tls_pin_sha256 < <("$FFMPEG_MIN" -hide_banner -h protocol=tls 2>&1); then
   echo "MISSING OPTION: tls protocol has no tls_pin_sha256 (patch not applied)" >&2
   exit 1
 fi

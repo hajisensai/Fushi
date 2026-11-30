@@ -1242,8 +1242,6 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
       if (_memory == _MemoryView.retrievability && h.total > 0)
         (t.srs_stats_knowledge, t.srs_stats_cards_total(n: h.sum.round())),
     ];
-    final bool unavailable =
-        _memory == _MemoryView.retrievability && !data.retrievabilityAvailable;
     return StatSectionCard(
       key: const ValueKey<String>('srs-stats-memory'),
       title: t.srs_stats_memory_title,
@@ -1285,13 +1283,11 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
             },
           ),
           SizedBox(height: tokens.spacing.card),
-          if (unavailable || h.total == 0)
+          if (h.total == 0)
             Padding(
               padding: EdgeInsets.symmetric(vertical: tokens.spacing.card),
               child: Text(
-                unavailable
-                    ? t.srs_stats_retrievability_unavailable
-                    : t.srs_stats_memory_empty,
+                t.srs_stats_memory_empty,
                 textAlign: TextAlign.center,
                 style: tokens.type.metadata.copyWith(
                   color: scheme.onSurfaceVariant,

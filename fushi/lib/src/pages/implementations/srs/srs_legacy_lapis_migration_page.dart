@@ -135,16 +135,10 @@ class _SrsLegacyLapisMigrationPageState
   ) async {
     if (_busy) return;
     setState(() => _busy = true);
-    // 刷新信号先取出来：写库途中用户可能已经返回（本页销毁后不能再碰 ref），写成功了其它页面
-    // （牌组列表 / 笔记类型 / 浏览）照样要重读。
-    final StateController<int> revision = ref.read(
-      srsRevisionProvider.notifier,
-    );
     try {
       final SrsDbStore? store = await readSrsStore(ref);
       if (store == null) throw StateError('srs store unavailable');
       final String done = await body(store);
-      revision.state++;
       if (!mounted) return;
       FushiToast.show(msg: done, severity: ToastSeverity.success);
     } catch (e, stack) {

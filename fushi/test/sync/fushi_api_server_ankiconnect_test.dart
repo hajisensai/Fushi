@@ -13,6 +13,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import '../srs/srs_test_support.dart' show openSrsTestStorage;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 
 class _NoLookup implements FushiRemoteLookupService {
   @override
@@ -70,6 +71,7 @@ void main() {
       core: srs.core,
       profileUid: '01928c3e-0000-7000-8000-0000000000ff',
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     endpoint = SrsAnkiConnectEndpoint(
       handler: SrsAnkiConnectHandler(

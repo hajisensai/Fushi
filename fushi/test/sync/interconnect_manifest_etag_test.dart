@@ -11,10 +11,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/http_etag.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-5606 审查第 8 条：client 的三条清单 GET（合集 / 标签 / 作品图谱）带
 /// `If-None-Match`，host 回 304 时复用上一次解析出的清单（不下载、不解析）；老 host
@@ -52,15 +51,14 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_etag_srv').path,
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: LocalLibraryHostService(
-          db: hostDb,
+        libraryService: partialLibraryHost(
+          database: () => hostDb,
           dictionaryResourceRoot: Directory.systemTemp,
-          packages: SyncAssetPackageService(db: hostDb),
           refreshDictionaryCache: () async {},
           runExclusive: (Future<void> Function() body) => body(),
         ),

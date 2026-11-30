@@ -36,6 +36,7 @@ import 'support/fake_ankiconnect.dart';
 import 'support/fake_ankiconnect_setup.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 const String _sentence = '猫がいる';
 const String _peerToken = 'video-remote-integration-paired-token';
@@ -253,15 +254,16 @@ void main() {
           );
         }
 
-        server = FushiSyncServer(
+        server = partialSyncServer(
           syncDataDir: temp.path,
           port: 0,
           token: 'legacy-not-used',
           allowLan: _phoneHoldSeconds > 0,
           remoteLookupService: appModel.createRemoteLookupService(),
           videoRemoteService: recording,
+
+          pairedPeerTokensProvider: () async => <String>{_peerToken},
         );
-        server.pairedPeerTokensProvider = () async => <String>{_peerToken};
         await server.start();
         int requestSerial = 0;
         Map<String, dynamic> state = <String, dynamic>{};

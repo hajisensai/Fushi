@@ -60,7 +60,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
         srsLocationDirOf;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds, SrsKernelOp;
 
 /// srs.db `srs_meta`：本设备改用别的 uid 之前用过的同步 v2 设备身份（JSON 数组）。换 uid 后本机在新集合里是新的
 /// v2 设备，旧集合的本机身份行也随并入删掉了——不记下来就认不出同步目录里那个旧 uid 目录是自己留下的孤儿。
@@ -1146,11 +1146,12 @@ class SrsDbProfileLinker implements SrsProfileLinker {
     SrsDbStore store, {
     bool includeOtherCollections = false,
   }) async {
-    final Map<String, Object?> info =
-        (await store.sync2Command(<String, Object?>{
-          'op': 'collection_info',
-          if (includeOtherCollections) 'includeOtherCollections': true,
-        })).map;
+    final Map<String, Object?> info = (await store.sync2Command(
+      SrsKernelOp.collectionInfo,
+      <String, Object?>{
+        if (includeOtherCollections) 'includeOtherCollections': true,
+      },
+    )).map;
     final List<({String from, String? dir})> joins = srsTrustedJoins(
       info['joins'],
     );
@@ -1258,14 +1259,15 @@ class SrsDbProfileLinker implements SrsProfileLinker {
               (oldDevice == null || w != srsV2WriterName(oldDevice)),
         ) ??
         false;
-    final Map<String, Object?> out =
-        (await store.sync2Command(<String, Object?>{
-          'op': 'collection_adopt',
-          'collection': target.collection,
-          'dir': target.uid,
-          'confirmed': true,
-          'now': store.now().$1,
-        })).map;
+    final Map<String, Object?> out = (await store.sync2Command(
+      SrsKernelOp.collectionAdopt,
+      <String, Object?>{
+        'collection': target.collection,
+        'dir': target.uid,
+        'confirmed': true,
+        'now': store.now().$1,
+      },
+    )).map;
     final Object? outcome = out['outcome'];
     try {
       switch (outcome) {

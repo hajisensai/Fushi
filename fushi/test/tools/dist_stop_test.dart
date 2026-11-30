@@ -153,6 +153,35 @@ void main() {
     await stopper.dispose();
   });
 
+  test('a caller that is gone stops the run itself with 78: every remote '
+      'run killed and every checkout released first', () async {
+    final List<String> calls = <String>[];
+    final Completer<int> exited = Completer<int>();
+    final DistStopper stopper =
+        DistStopper(
+            exitWith: (int code) {
+              exited.complete(code);
+              throw _Exited(code);
+            },
+          )
+          ..register(<DistWorker>[_FakeWorker('a', calls)])
+          ..runId = 'r1';
+    bool gone = false;
+    runZonedGuarded(
+      () => stopper.watch(
+        callerGone: () => gone,
+        callerCheckEvery: const Duration(milliseconds: 20),
+      ),
+      (Object e, StackTrace _) {},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(calls, isEmpty, reason: 'the caller is still there');
+    gone = true;
+    expect(await exited.future, 78);
+    expect(calls, <String>['abandon a', 'cancel a', 'finish a r1']);
+    await stopper.dispose();
+  });
+
   test('an untouched stopper lets the run end normally', () async {
     final DistStopper stopper = DistStopper(exitWith: _throwExit)
       ..watch(deadline: const Duration(minutes: 5));

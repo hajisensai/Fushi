@@ -177,7 +177,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
   bool _popPending = false;
   Object? _error;
 
-  SrsDbStore? _store;
+  SrsCollection? _store;
   SrsNoteTypeView? _type;
   SrsTemplateDef? _template;
   SrsNoteView? _sample;
@@ -246,7 +246,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
 
   Future<void> _load() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) throw StateError('srs store unavailable');
       final SrsNoteTypeView? type = await store.noteType(widget.noteTypeId);
       final SrsTemplateDef? tpl = type?.templates
@@ -494,7 +494,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
   }
 
   Future<void> _save() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsNoteTypeView? type = _type;
     final SrsTemplateDef? tpl = _template;
     if (store == null || type == null || tpl == null || _saving) return;
@@ -535,7 +535,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
     try {
       final Map<String, String> nameToId = _nameToId;
       // 模板 / CSS / 字段说明一次写入（一个事务、一次缓存刷新），见 saveTemplateEdits。
-      final bool wrote = await store.saveTemplateEdits(
+      await store.saveTemplateEdits(
         type.id,
         tpl.id,
         front: templateChanged ? templateNamesToIds(front, nameToId) : null,
@@ -544,7 +544,6 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
         fieldDescriptions: descriptions,
       );
       if (!mounted) return;
-      if (wrote) bumpSrsRevision(ref);
       setState(() {
         _savedFront = front;
         _savedBack = back;
@@ -656,7 +655,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
   /// 「恢复内置模板」：只在内置笔记类型的模板 / 样式偏离内置版本时出现（确认后写回，可撤销；
   /// 恢复后编辑框重读，未保存的改动随之放弃）。
   FushiToolbarItem? get _restoreItem {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsNoteTypeView? type = _type;
     if (store == null || type == null || _saving) return null;
     if (!store.builtinTemplatesModified(type)) return null;

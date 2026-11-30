@@ -149,7 +149,7 @@ fn subset(v: &View, keep: &[usize]) -> View {
 }
 
 fn agg(s: &Snapshot, v: &View, req: Value) -> Value {
-    aggregate(s, v, JST, true, false, &req)
+    aggregate(s, v, JST, false, &req)
 }
 
 #[test]
@@ -605,7 +605,7 @@ fn snapshot_reads_visible_cards_sources_and_indexes_review_cards() {
     assert_eq!(s.reviews[1].card, 4);
     assert_eq!(s.reviews[2].rating, None);
 
-    let ctx = Ctx::parse(&json!({"now": 0, "utcOff": 0, "rollover": 0})).unwrap();
+    let ctx = Ctx::parse(&json!({"now": 0, "utcOff": 0, "rollover": 0, "models": []})).unwrap();
     let all = report(&s, &ctx, &json!({"range": "all"}));
     // 归属到不可见卡的复习在全部范围里照算，牌组筛选后不算。
     assert_eq!(all["countsByDay"], json!([[0, 2]]));
@@ -613,14 +613,19 @@ fn snapshot_reads_visible_cards_sources_and_indexes_review_cards() {
     assert_eq!(all["sources"], json!([["", "", 2], ["book", "A", 2]]));
     let d = report(&s, &ctx, &json!({"range": "all", "decks": ["d"]}));
     assert_eq!(d["countsByDay"], json!([[0, 1]]));
-    assert_eq!(all["retrievabilityAvailable"], false);
+    // 模型表是请求的必带项：统计与排程内核同库，没有「不带模型」的调用方。
+    assert_eq!(
+        Ctx::parse(&json!({"now": 0, "utcOff": 0, "rollover": 0})).err(),
+        Some("stats: missing models".to_owned())
+    );
 }
 
 /// 原料按 profile + 指纹 + 写入代数缓存：写一笔之后（哪怕指纹没变）重读。
 #[test]
 fn snapshot_cache_rereads_after_a_write() {
     let core = super::super::kernel_reads_tests::open("stats_cache");
-    let req = json!({"key": "k1", "now": 0, "utcOff": 0, "rollover": 0, "range": "all"});
+    let req =
+        json!({"key": "k1", "now": 0, "utcOff": 0, "rollover": 0, "models": [], "range": "all"});
     let a = core.stats_snapshot("p", "k1").unwrap();
     let b = core.stats_snapshot("p", "k1").unwrap();
     assert!(Arc::ptr_eq(&a, &b), "same key, no write: reused");
@@ -680,7 +685,7 @@ fn home_today_by_deck_and_recent_window() {
     );
     // 牌组子树：只数这些牌组里的卡。
     let sub = subset(&v, &[1]);
-    let r = aggregate(&s, &sub, JST, true, true, &json!({}));
+    let r = aggregate(&s, &sub, JST, true, &json!({}));
     assert_eq!(r["todayByDeck"], json!({"child": 1}));
 }
 
@@ -820,7 +825,7 @@ fn sources_count_series_notes_under_the_series_title() {
         };
         in_savepoint(&w, |c| refresh(c, P, &cfg, all)).unwrap();
     }
-    let req = json!({"key": "k", "now": 1_700_000_000_000i64, "utcOff": 0, "rollover": 0, "range": "all"});
+    let req = json!({"key": "k", "now": 1_700_000_000_000i64, "utcOff": 0, "rollover": 0, "models": [], "range": "all"});
     let r = d.core.stats_report(P, &req).unwrap();
     assert_eq!(r["cardCounts"][0], 6, "one card per note: {r}");
     // 笔记数倒序，同数按种类、标题（UTF-16 序）：三条没有系列的记在集标题下，两集 RWBY 记在系列名下，一条没有出处。

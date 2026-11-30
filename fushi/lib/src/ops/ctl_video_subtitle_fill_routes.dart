@@ -101,7 +101,10 @@ class CtlVideoSubtitleFillHandlers {
       await job.done;
       return job.reportJson();
     }
-    return <String, Object?>{...job.summaryJson(), 'videoJob': job.mirror.id};
+    return <String, Object?>{
+      ...job.summaryJson(),
+      'videoJob': job.mirror.id.value,
+    };
   }
 
   /// 范围：`collectionId`（合集成员）或 `bookUids`，都不给 = 全库。

@@ -91,7 +91,7 @@ done
 
 if [ -n "$TEAM_ID" ]; then
   echo "team id:"
-  if printf '%s' "$TEAM_ID" | grep -Eq '^[A-Z0-9]{10}$'; then
+  if grep -Eq '^[A-Z0-9]{10}$' <<< "$TEAM_ID"; then
     ok "$TEAM_ID"
   else
     fail "'$TEAM_ID' 不是 10 位大写字母数字的 Team ID（在 developer.apple.com 的 Membership 页）"
@@ -100,7 +100,7 @@ fi
 
 if [ -n "$ASC_ISSUER_ID" ]; then
   echo "asc issuer id:"
-  if printf '%s' "$ASC_ISSUER_ID" | grep -Eiq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'; then
+  if grep -Eiq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' <<< "$ASC_ISSUER_ID"; then
     ok "$ASC_ISSUER_ID"
   else
     fail "'$ASC_ISSUER_ID' 不是 UUID 形态的 Issuer ID"
@@ -115,7 +115,7 @@ if [ -n "$ASC_KEY" ]; then
   else
     fail "无法解析：App Store Connect 下载的是 PEM 文本的 .p8，不要转码或改行尾"
   fi
-  if [ -n "$ASC_KEY_ID" ] && ! printf '%s' "$ASC_KEY" | grep -q "$ASC_KEY_ID"; then
+  if [ -n "$ASC_KEY_ID" ] && ! grep -q "$ASC_KEY_ID" <<< "$ASC_KEY"; then
     echo "  ! 文件名不含 Key ID $ASC_KEY_ID —— 只是提醒，不影响 CI（CI 按 secret 重新落盘）"
   fi
 fi
@@ -133,7 +133,7 @@ verify_p12() {
   fi
   local subject
   subject="$(printf '%s' "$certs" | openssl x509 -noout -subject 2>/dev/null || true)"
-  if printf '%s' "$subject" | grep -q "$expect_cn"; then
+  if grep -q "$expect_cn" <<< "$subject"; then
     ok "$subject"
   else
     fail "证书不是 '$expect_cn' 类型：$subject"
@@ -157,8 +157,8 @@ verify_p12() {
     fail "p12 里没有私钥 —— 只导出证书是签不了名的，导出时要选证书下面挂的那把密钥"
   fi
 
-  if printf '%s' "$(openssl pkcs12 -in "$p12" -passin "pass:$password" -nokeys -cacerts 2>/dev/null)" \
-      | grep -q 'Worldwide Developer Relations'; then
+  if grep -q 'Worldwide Developer Relations' \
+      <<< "$(openssl pkcs12 -in "$p12" -passin "pass:$password" -nokeys -cacerts 2>/dev/null)"; then
     ok "带 WWDR 中间证书（证书链自足）"
   else
     echo "  ! 不含 WWDR 中间证书。runner 上通常预装了，但打进 p12 更稳"
@@ -243,7 +243,7 @@ fi
 # 但一旦给了扩展描述文件，就必须是一份能用的。
 WIDGETS_APP_GROUP=group.app.fushi.reader
 if [ -n "$IOS_PROFILE" ] && [ -n "${PROFILE_PLIST:-}" ] && [ -f "$PROFILE_PLIST" ]; then
-  if /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$PROFILE_PLIST" 2>/dev/null | grep -qF "$WIDGETS_APP_GROUP"; then
+  if grep -qF "$WIDGETS_APP_GROUP" < <(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$PROFILE_PLIST" 2>/dev/null); then
     ok "主描述文件带 App Group $WIDGETS_APP_GROUP（主屏小组件可签）"
   else
     echo "  ! 主描述文件没有 App Group $WIDGETS_APP_GROUP：TestFlight 包不带主屏小组件（见 apple-signing.md「主屏小组件」）"
@@ -265,7 +265,7 @@ if [ -n "$IOS_WIDGETS_PROFILE" ]; then
     if /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$W_PLIST" >/dev/null 2>&1; then
       fail "含 ProvisionedDevices —— 这是 development/ad-hoc 描述文件，不是 App Store 的"
     fi
-    if /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$W_PLIST" 2>/dev/null | grep -qF "$WIDGETS_APP_GROUP"; then
+    if grep -qF "$WIDGETS_APP_GROUP" < <(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$W_PLIST" 2>/dev/null); then
       ok "带 App Group $WIDGETS_APP_GROUP"
     else
       fail "扩展描述文件没有 App Group $WIDGETS_APP_GROUP（App ID 勾 App Groups 并选中这个组后重新生成）"

@@ -5,6 +5,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// TODO-1330：互联「测试连接」端到端回归——复现用户的内网场景整链：
 ///   1. host 起真 FushiSyncServer（默认开 TLS，自签证书）+ per-peer token 存储。
@@ -34,21 +35,21 @@ void main() {
 
     const String sharedToken = 'host-shared-token';
     final Set<String> peerTokens = <String>{};
-    final FushiSyncServer server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: sharedToken,
-            allowLan: true,
-            securityContext: serverCtx,
-            hostFingerprint: fingerprint,
-          )
-          ..onPairRequest = ((FushiPairRequest r) async => true)
-          ..lanRequiresPinProvider = (() async => false)
-          ..onPeerPaired = ((FushiPairedPeerRegistration reg) async {
-            peerTokens.add(reg.token);
-          })
-          ..pairedPeerTokensProvider = (() async => peerTokens);
+    final FushiSyncServer server = partialSyncServer(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: sharedToken,
+      allowLan: true,
+      securityContext: serverCtx,
+      hostFingerprint: fingerprint,
+
+      onPairRequest: ((FushiPairRequest r) async => true),
+      lanRequiresPinProvider: (() async => false),
+      onPeerPaired: ((FushiPairedPeerRegistration reg) async {
+        peerTokens.add(reg.token);
+      }),
+      pairedPeerTokensProvider: (() async => peerTokens),
+    );
     await server.start();
     final String baseUrl = 'https://127.0.0.1:${server.port}';
 

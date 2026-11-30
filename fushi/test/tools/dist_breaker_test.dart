@@ -68,7 +68,19 @@ void main() {
     // from heavy.dart's queue it would hang the full stall limit each time.
     expect(
       distBreakerReason(DistWorkerStalled('git push to wight-win printed ...')),
-      'push stalled',
+      'stalled',
+    );
+    // So is a prepare phase the worker's own watch ended (2026-11-29: the
+    // warm step's compiler was killed for lack of memory on a 3.4 GB
+    // machine, and `flutter test` then sat there for ever).
+    expect(
+      distBreakerReason(
+        DistWorkerStalled(
+          'prepare failed on self-linux (exit 76): stalled: prepare (warm '
+          'native-asset hooks) made no progress for 300s',
+        ),
+      ),
+      'stalled',
     );
     expect(
       distBreakerAnswered(DistWorkerStalled('git push to wight-win ...')),

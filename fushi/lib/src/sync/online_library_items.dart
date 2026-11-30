@@ -481,11 +481,18 @@ class OnlineLibraryApplier {
 
 /// app 当互联 host 时的本机参与方（装进 `LocalLibraryHostService`）。
 class AppOnlineLibraryParticipant implements OnlineLibraryParticipant {
-  AppOnlineLibraryParticipant(this._db, {OnlineLibraryApplier? applier})
-    : _applier = applier ?? OnlineLibraryApplier(_db);
+  AppOnlineLibraryParticipant(
+    FushiDatabase Function() database, {
+    OnlineLibraryApplier? applier,
+  }) : _database = database,
+       _fixedApplier = applier;
 
-  final FushiDatabase _db;
-  final OnlineLibraryApplier _applier;
+  /// 每次现取连接（互联 host 长活，库会换代）。
+  final FushiDatabase Function() _database;
+  FushiDatabase get _db => _database();
+  final OnlineLibraryApplier? _fixedApplier;
+  OnlineLibraryApplier get _applier =>
+      _fixedApplier ?? OnlineLibraryApplier(_db);
 
   @override
   Future<String> onlineLibraryDeviceId() =>

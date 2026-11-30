@@ -258,6 +258,10 @@ String tlsSafeCommonName(String name) {
 /// 设备名里一个可用字符都没有时证书用的名字。
 const String kTlsFallbackCommonName = 'fushi-host';
 
+/// 互联 host 基目录下放 TLS 身份的目录名（`HostSubsystemArea.interconnectTlsIdentity`，
+/// 两个宿主的落点表都引用它）。
+const String kInterconnectTlsDirName = 'sync-tls';
+
 /// 生成 / 加载 / 持久化 host TLS 身份。私钥仅落数据目录下 sync-tls/ 子目录，
 /// 靠 OS 文件权限保护（取舍 D：不接系统密钥库）。
 class FushiTlsIdentityStore {
@@ -267,11 +271,10 @@ class FushiTlsIdentityStore {
   /// <dataDir>/sync-tls/。
   final String dataDir;
 
-  static const String _subDir = 'sync-tls';
   static const String _certFile = 'identity-cert.pem';
   static const String _keyFile = 'identity-key.pem';
 
-  String get _tlsDir => p.join(dataDir, _subDir);
+  String get _tlsDir => p.join(dataDir, kInterconnectTlsDirName);
   String get _certPath => p.join(_tlsDir, _certFile);
   String get _keyPath => p.join(_tlsDir, _keyFile);
 

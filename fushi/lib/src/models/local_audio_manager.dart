@@ -8,6 +8,7 @@ import 'package:path/path.dart' as path;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
@@ -61,7 +62,7 @@ class LocalAudioManager {
     try {
       if (!await _databaseDirectory.exists()) return;
       final RandomAccessFile lock = await File(
-        path.join(directory, 'local_audio_migration.lock'),
+        AppStorageArea.localAudioMigrationLock.pathUnder(directory),
       ).open(mode: FileMode.append);
       bool acquired = false;
       try {

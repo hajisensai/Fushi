@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:meta/meta.dart';
 
 /// Manages on-disk storage of extracted EPUB content.
@@ -29,7 +30,9 @@ class EpubStorage {
   /// through to [AppPaths.documentsRootDirectory].
   @visibleForTesting
   static set debugBaseDirectoryOverride(String? path) {
-    _cachedBaseDir = path == null ? null : p.join(path, 'fushi_books');
+    _cachedBaseDir = path == null
+        ? null
+        : EngineStorageArea.epubBooks.pathUnder(path);
   }
 
   static int _stagingSeq = 0;
@@ -438,7 +441,7 @@ class EpubStorage {
     // TODO-935 E0：经唯一入口 [AppPaths] 取 documents 根（内部 honor 测试分支），
     // 派生 `<documents>/fushi_books`——与旧解析逐字节等价。
     final Directory appDir = await enginePaths.documentsRootDirectory();
-    _cachedBaseDir = p.join(appDir.path, 'fushi_books');
+    _cachedBaseDir = EngineStorageArea.epubBooks.pathUnder(appDir.path);
     return _cachedBaseDir!;
   }
 

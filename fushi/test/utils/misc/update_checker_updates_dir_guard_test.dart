@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:test/test.dart';
 
 /// BUG-4118：更新清理会删掉 updates 目录里所有不是临时文件的条目，所以这个目录必须
@@ -15,7 +16,7 @@ void main() {
       'Future<Directory> _updatesDirectoryForCurrentPlatform()',
     );
     expect(start, isNot(-1));
-    final int end = source.indexOf('\n}\n', start);
+    final int end = source.indexOf(';\n', start);
     return source.substring(start, end);
   }
 
@@ -29,9 +30,25 @@ void main() {
   test(
     'non-Windows uses the app-only cache dir, always in an updates child',
     () {
+      // 目录从登记表取：非 Windows 是 updateDownloadsCache，Windows 是 updateDownloads。
       final String body = updatesDirFunction();
-      expect(body, contains('AppPaths.appCacheRootDirectory()'));
-      expect(body, contains("updates'"));
+      expect(body, contains('AppPaths.areaDirectory('));
+      expect(
+        body.replaceAll(RegExp(r'\s+'), ' '),
+        contains(
+          'Platform.isWindows ? AppStorageArea.updateDownloads '
+          ': AppStorageArea.updateDownloadsCache',
+        ),
+      );
+      // 登记表里这两个区域的落点：非 Windows 在本 app 专属的缓存根（不是共享临时根），
+      // 两个平台都是根下的 `updates` 子目录。
+      expect(AppStorageArea.updateDownloadsCache.root, StorageRootId.appCache);
+      expect(AppStorageArea.updateDownloadsCache.relativePath, 'updates');
+      expect(
+        AppStorageArea.updateDownloads.root,
+        StorageRootId.platformSupport,
+      );
+      expect(AppStorageArea.updateDownloads.relativePath, 'updates');
     },
   );
 }

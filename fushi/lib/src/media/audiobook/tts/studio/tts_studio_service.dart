@@ -12,7 +12,6 @@ import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_runner.dart';
@@ -20,6 +19,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
     show kMangaPackageImportingCode, mangaVolumeImportBlocker;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 TtsRenderQueue? _queue;
 
@@ -29,7 +29,7 @@ TtsRenderQueue ttsRenderQueueFor(AudioProductionHost appModel) {
   if (existing != null) return existing;
   final TtsRenderQueue queue = TtsRenderQueue(
     store: File(
-      p.join(appModel.databaseDirectory.path, 'tts_render_jobs.json'),
+      AppStorageArea.ttsRenderJobs.pathUnder(appModel.databaseDirectory.path),
     ),
     workRoot: ttsRenderWorkRoot(appModel),
     runner: AppTtsRenderRunner(appModel: appModel),
@@ -44,12 +44,13 @@ TtsRenderQueue ttsRenderQueueFor(AudioProductionHost appModel) {
 }
 
 /// 制作任务的工作目录根（每个任务一个子目录，放按章编码的成品与校对产物）。
-Directory ttsRenderWorkRoot(AudioProductionHost appModel) =>
-    Directory(p.join(appModel.databaseDirectory.path, 'tts_render'));
+Directory ttsRenderWorkRoot(AudioProductionHost appModel) => Directory(
+  AppStorageArea.ttsRender.pathUnder(appModel.databaseDirectory.path),
+);
 
 /// 每本书的选角表（多声优配音）：`<db>/tts_cast/`。
 TtsCastStore ttsCastStoreFor(AudioProductionHost appModel) => TtsCastStore(
-  Directory(p.join(appModel.databaseDirectory.path, 'tts_cast')),
+  Directory(AppStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path)),
 );
 
 /// 书架行 → EPUB（只认 epub 格式且解包目录还在）。

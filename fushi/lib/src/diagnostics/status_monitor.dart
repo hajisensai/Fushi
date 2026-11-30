@@ -263,12 +263,10 @@ List<String> _platformMemoryNotes() {
     processRssBreakdownProbe,
     srsMemoryProbe,
   ]) {
-    try {
-      final String? v = probe();
-      if (v != null && v.isNotEmpty) out.add(v);
-    } on Object {
-      // 原生库不可用等：这一项不列。
-    }
+    // 不包 try：两个探针自己把「这个平台没有这项读数」折成 null；剩下会抛的只有 fushi_fsrs
+    // 加载不了（硬依赖，部署缺陷），那不是「这一项不列」。
+    final String? v = probe();
+    if (v != null && v.isNotEmpty) out.add(v);
   }
   return out;
 }
@@ -516,12 +514,8 @@ class StatusMonitor extends ChangeNotifier {
     } on Object {
       heap = null;
     }
-    List<String> notes = const <String>[];
-    try {
-      notes = src.memoryNotes?.call() ?? const <String>[];
-    } on Object {
-      notes = const <String>[];
-    }
+    // 不兜底（见 [_platformMemoryNotes]）：读数来源抛的是原生库加载失败，交给调用方的错误通道。
+    final List<String> notes = src.memoryNotes?.call() ?? const <String>[];
 
     final double rate = src.refreshRate();
     final int budgetMicros = (1000000 / rate).round();

@@ -14,7 +14,7 @@
 ///
 /// 改动类端点（排序 / PATCH / 删除 / 重载）回整份 `GET` 回包；导入回导入结果。
 /// 改动与互联推送走同一把库锁，完成后按 DB 重载引擎，即时生效（离线 `dict` 命令要重启）。
-/// 引擎没加载时 `.fushidict` 导入 / 删除照样落 DB 与资源目录（与互联推送一致），原始
+/// 互联主机没在运行（引擎随它起停）时 `.fushidict` 导入 / 删除照样落 DB 与资源目录（与互联推送一致），原始
 /// 词典包导入、试查与重载报 409。
 ///
 /// 已配对设备按自己的配置（Profile）在查词请求里带词典选择；这里的 `hidden` /
@@ -110,10 +110,6 @@ class AdminDictionaries {
     final List<DictionaryMetaRow> rows = await _sortedRows();
     return <String, Object?>{
       'engine': <String, Object?>{
-        'available': engine?.available ?? false,
-        'reason':
-            engine?.unavailableReason ??
-            (engine == null ? 'the interconnect host is not running' : null),
         'libraryPath': engine?.libraryPath,
         'transformsLoaded': engine?.transformsLoaded ?? false,
         'transformsPath': engine?.transformsPath,
@@ -152,7 +148,7 @@ class AdminDictionaries {
   /// 导入：协议见 [AdminDictionaryImport]。回 `{name, format, type, termCount,
   /// kanjiCount, replaced, language, dictionary}`（`format` 是 `fushidict` / `archive`；
   /// `.fushidict` 不带词条数，两个 count 为 null；`dictionary` 是 [dictionaryEntry]）。
-  /// 拒收：400 空文件 / 认不出的包，409 词典引擎不可用，413 超上传配额，415 扩展名
+  /// 拒收：400 空文件 / 认不出的包，409 互联主机没在运行（引擎随它起停），413 超上传配额，415 扩展名
   /// 不收，422 原生导入器报错。
   Future<shelf.Response> _import(shelf.Request request) async {
     final AdminDictionaryImportOutcome r;
@@ -303,14 +299,12 @@ class AdminDictionaries {
   }
 
   /// `POST /api/admin/dictionaries/reload`：按 DB 重载引擎（手工改过资源目录后用），
-  /// 在库锁里跑，不与导入 / 删除交错。引擎没加载时 409。
+  /// 在库锁里跑，不与导入 / 删除交错。互联主机没在运行（引擎随它起停）时 409。
   Future<shelf.Response> _reload() async {
-    final ServerDictionaryHost? engine = ctx.host.dictionaries;
-    if (engine == null || !engine.available) {
+    if (ctx.host.dictionaries == null) {
       return _err(
         409,
-        'dictionary engine unavailable: '
-        '${engine?.unavailableReason ?? 'the interconnect host is not running'}',
+        'dictionary engine unavailable: the interconnect host is not running',
       );
     }
     await _mutate(() async {});
@@ -329,7 +323,7 @@ class AdminDictionaries {
 
   Future<shelf.Response> _lookup(String query) async {
     final ServerDictionaryHost? engine = ctx.host.dictionaries;
-    if (engine == null || !engine.available) {
+    if (engine == null) {
       return _err(409, 'dictionary engine unavailable');
     }
     if (query.trim().isEmpty) return _err(400, 'q is required');
