@@ -147,7 +147,7 @@ void main() {
           },
         ),
       );
-      expect(r.prompt.user, '[一行目\n二行目三\n毎日<b>通う</b>]');
+      expect(r.prompt.user, '[一行目\n二行目\n三\n毎日<b>通う</b>]');
     });
 
     test('空的要写字段：{{target_content}} 与 {{字段名}} 都代入 (empty)', () {
