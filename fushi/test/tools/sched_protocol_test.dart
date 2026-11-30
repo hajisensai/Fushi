@@ -295,6 +295,37 @@ const Map<String, String> _released = <String, String>{
       'superseded:id;'
       'unplaceable:id,noNode,units,why;'
       'welcome:generation,hash,pid,proto,session',
+  '1/10':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,capMb,cwd,id,kind,label,light,runKey,via,waitMaxMs,'
+      'worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localCapMb,maxRunMs,nodes,prepareKey,runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,units,why;'
+      'welcome:generation,hash,pid,proto,session',
 };
 
 /// Types sorted, each with its fields sorted: `type:f1,f2;type2:...`.

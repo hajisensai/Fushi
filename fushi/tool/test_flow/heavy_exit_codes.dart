@@ -61,8 +61,10 @@ const int kHeavyIdleExit = 76;
 const int kHeavyCallerGoneExit = 78;
 
 /// A newer submission of the same command from the same directory took
-/// its place.
-const int kHeavySupersededExit = 79;
+/// its place. Not 79: that is package:test's "no tests ran"
+/// (dist_results.dart kTestNoTestsRanExitCode), which a wrapped
+/// `flutter test` passes through -- the two read alike (review of #4694).
+const int kHeavySupersededExit = 80;
 
 /// --max-minutes ran out.
 const int kHeavyTimedOutExit = 124;

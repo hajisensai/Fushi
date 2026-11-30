@@ -89,7 +89,13 @@ class FakeHandle implements SchedJobHandle {
   Stream<SchedJobEvent> get events => _events.stream;
 
   @override
-  void localDone(String task, {int? exitCode, Duration? ran, int? peakMb}) {
+  void localDone(
+    String task, {
+    int? exitCode,
+    Duration? ran,
+    int? peakMb,
+    String? infra,
+  }) {
     localDones.add((task: task, exitCode: exitCode));
     onLocalDone?.call(task, exitCode);
   }
@@ -119,6 +125,9 @@ class FakeClient implements SchedClient {
 
   @override
   String? get off => null;
+
+  @override
+  bool get lost => false;
 
   @override
   Future<SchedLease> lease(
@@ -823,7 +832,7 @@ void main() {
           ),
           (
             reason: const SchedSuperseded(),
-            code: 79,
+            code: kSchedSupersededExit,
             text: 'NOT RUN - superseded by a newer run of the same command',
           ),
           (
@@ -945,7 +954,10 @@ void main() {
           h.emit(const SchedJobEnded(SchedSuperseded()));
           scheduleMicrotask(() => local.prepareGate!.complete());
         });
-        expect(await runTest(client, spec(), local: local), 79);
+        expect(
+          await runTest(client, spec(), local: local),
+          kSchedSupersededExit,
+        );
         expect(local.started, isEmpty);
         expect(client.handles.single.localDones.single.exitCode, isNull);
       });
@@ -1367,60 +1379,81 @@ void main() {
     });
   });
 
-  test(
-    'prepare key matches worker_prepare.sh (ls-files -s | hash-object)',
-    () async {
-      Future<ProcessResult> git(List<String> args) =>
-          Process.run('git', <String>['-C', repo, ...args]);
-      await git(<String>['init', '-q']);
-      await git(<String>['config', 'user.email', 't@example.invalid']);
-      await git(<String>['config', 'user.name', 't']);
-      await git(<String>['config', 'core.autocrlf', 'false']);
-      for (final String p in <String>[
-        'pubspec.yaml',
-        'pubspec.lock',
-        'a/pubspec.yaml',
-        'a.b/pubspec.yaml',
-        'packages/x/pubspec.lock',
-        'ci/patches/one.patch',
-        'ci/apply-patches.sh',
-        'ci/other.sh',
-        'lib/main.dart',
-      ]) {
-        File('$repo/$p')
-          ..parent.createSync(recursive: true)
-          ..writeAsStringSync('content of $p\n');
-      }
-      await git(<String>['add', '-A']);
-      await git(<String>['commit', '-q', '-m', 'x']);
-      final ProcessResult ls = await git(<String>[
-        'ls-files',
-        '-s',
-        '--',
-        ':(glob)**/pubspec.yaml',
-        ':(glob)**/pubspec.lock',
-        'ci/patches',
-        'ci/apply-patches.sh',
-      ]);
-      final Process hash = await Process.start('git', <String>[
-        '-C',
-        repo,
-        'hash-object',
-        '--stdin',
-      ]);
-      hash.stdin.write(ls.stdout);
-      await hash.stdin.close();
-      final String expected = (await hash.stdout.transform(utf8.decoder).join())
-          .trim();
-      final String tree =
-          '${(await git(<String>['rev-parse', 'HEAD^{tree}'])).stdout}'.trim();
-      expect(await schedPrepareKey(repo, tree), expected);
-      expect(
-        '${ls.stdout}'.split('\n').where((String l) => l.isNotEmpty),
-        hasLength(7),
-      );
-    },
-  );
+  test("prepare key: the snapshot's own worker_prepare.sh pub_key line, run by "
+      'bash on a checkout of it, gives the same key (review of #4694: a '
+      'copied input list missed patched_pub.dart)', () async {
+    Future<ProcessResult> git(List<String> args) =>
+        Process.run('git', <String>['-C', repo, ...args]);
+    await git(<String>['init', '-q']);
+    await git(<String>['config', 'user.email', 't@example.invalid']);
+    await git(<String>['config', 'user.name', 't']);
+    await git(<String>['config', 'core.autocrlf', 'false']);
+    // This checkout's script, plus an input it may gain later: the key
+    // follows whatever the snapshot's script says.
+    final String real = File(
+      '${Directory.current.parent.path}/$kSchedWorkerPreparePath',
+    ).readAsStringSync();
+    final String script = real.replaceFirst(
+      'ci/apply-patches.sh',
+      'ci/apply-patches.sh \\\n  fushi/tool/extra_input.dart',
+    );
+    for (final String p in <String>[
+      'pubspec.yaml',
+      'pubspec.lock',
+      'a/pubspec.yaml',
+      'a.b/pubspec.yaml',
+      'packages/x/pubspec.lock',
+      'ci/patches/one.patch',
+      'ci/apply-patches.sh',
+      'ci/other.sh',
+      'fushi/tool/extra_input.dart',
+      'lib/main.dart',
+    ]) {
+      File('$repo/$p')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('content of $p\n');
+    }
+    File('$repo/$kSchedWorkerPreparePath')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(script);
+    await git(<String>['add', '-A']);
+    await git(<String>['commit', '-q', '-m', 'x']);
+    expect(
+      schedPubKeyPathspecs(script),
+      contains('fushi/tool/extra_input.dart'),
+    );
+    // The worker's own computation: the script's pub_key assignment
+    // evaluated by bash in the checkout.
+    final RegExpMatch line = RegExp(
+      r'^pub_key=\$\((?:[^\n]*\\\r?\n)*[^\n]*\)\s*$',
+      multiLine: true,
+    ).firstMatch(script)!;
+    final ProcessResult bash = await Process.run('bash', <String>[
+      '-c',
+      '${line.group(0)!.trim()}\nprintf %s "\$pub_key"',
+    ], workingDirectory: repo);
+    expect(bash.exitCode, 0, reason: '${bash.stderr}');
+    final String tree =
+        '${(await git(<String>['rev-parse', 'HEAD^{tree}'])).stdout}'.trim();
+    expect(await schedPrepareKey(repo, tree), '${bash.stdout}');
+  });
+
+  test('schedPubKeyPathspecs: the real script parses; a changed formula '
+      'fails loudly', () {
+    final List<String> specs = schedPubKeyPathspecs(
+      File(
+        '${Directory.current.parent.path}/$kSchedWorkerPreparePath',
+      ).readAsStringSync(),
+    );
+    expect(
+      specs,
+      containsAll(<String>[':(glob)**/pubspec.yaml', 'ci/patches']),
+    );
+    expect(
+      () => schedPubKeyPathspecs('pub_key=\$(sha1sum pubspec.lock)\n'),
+      throwsFormatException,
+    );
+  });
 
   group('local runner (real processes)', () {
     final String root = Directory.current.parent.absolute.path.replaceAll(

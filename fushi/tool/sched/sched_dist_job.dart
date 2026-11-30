@@ -257,80 +257,118 @@ String? readFvmrcFlutterVersion(String repoRoot) {
   }
 }
 
-/// Whether [path] (repo-relative) is a dependency input of worker_prepare's
-/// pub.key: `**/pubspec.yaml`, `**/pubspec.lock`, `ci/patches`,
-/// `ci/apply-patches.sh`.
-bool isSchedPrepareInput(String path) {
-  final String name = path.split('/').last;
-  return name == 'pubspec.yaml' ||
-      name == 'pubspec.lock' ||
-      path == 'ci/apply-patches.sh' ||
-      path == 'ci/patches' ||
-      path.startsWith('ci/patches/');
+/// Where worker_prepare.sh sits in a checkout: the one place pub.key's
+/// formula is written.
+const String kSchedWorkerPreparePath = 'fushi/tool/dist_test/worker_prepare.sh';
+
+/// The pathspecs of worker_prepare.sh's
+/// `pub_key=$(git ls-files -s -- <pathspecs> | git hash-object --stdin)`,
+/// read from the script itself [script] (continuation lines joined, quotes
+/// dropped). The daemon computes a snapshot's prepare key from the
+/// snapshot's own script instead of a copy of the list here: a copy went
+/// stale the day an input was added (review of #4694: patched_pub.dart).
+/// Throws [FormatException] when the script has no such line -- a changed
+/// formula must fail loudly, not key every snapshot alike.
+List<String> schedPubKeyPathspecs(String script) {
+  final String joined = script.replaceAll(RegExp(r'\\\r?\n'), ' ');
+  final RegExpMatch? m = RegExp(
+    r'^pub_key=\$\(git ls-files -s -- (.+?) \| git hash-object --stdin\)\s*$',
+    multiLine: true,
+  ).firstMatch(joined);
+  if (m == null) {
+    throw const FormatException(
+      '$kSchedWorkerPreparePath: no "pub_key=\$(git ls-files -s -- ... | '
+      'git hash-object --stdin)" line',
+    );
+  }
+  final List<String> specs = <String>[
+    for (final String w in m.group(1)!.trim().split(RegExp(r'\s+')))
+      if (w.startsWith("'") && w.endsWith("'") && w.length >= 2)
+        w.substring(1, w.length - 1)
+      else if (w.contains(RegExp(r'[\x22\x27$`*?\[]')))
+        throw FormatException(
+          '$kSchedWorkerPreparePath: pub_key pathspec $w is not a plain or '
+          'single-quoted word',
+        )
+      else
+        w,
+  ];
+  if (specs.isEmpty) {
+    throw const FormatException('$kSchedWorkerPreparePath: no pathspecs');
+  }
+  return specs;
 }
 
-/// worker_prepare.sh's pub.key for the checkout of [tree]:
-/// `git ls-files -s -- <inputs> | git hash-object --stdin`, computed from
-/// the tree (the index of a fresh checkout of it lists the same entries).
+/// worker_prepare.sh's pub.key for a checkout of [tree], computed the way
+/// the worker does on it: the pathspecs from that tree's own
+/// worker_prepare.sh ([schedPubKeyPathspecs]), `git ls-files -s` over an
+/// index read from [tree] (what a fresh checkout's index holds), piped to
+/// `git hash-object --stdin`. Git does the matching; nothing here repeats
+/// it.
 Future<String> schedPrepareKey(String repoRoot, String tree) async {
-  final ProcessResult ls = await Process.run('git', <String>[
-    '-C',
-    repoRoot,
-    'ls-tree',
-    '-r',
-    '-z',
-    '--full-tree',
-    tree,
-  ], stdoutEncoding: utf8);
-  if (ls.exitCode != 0) {
-    throw StateError('git ls-tree $tree: ${ls.stderr}'.trim());
-  }
-  final List<({String mode, String sha, String path})> entries =
-      <({String mode, String sha, String path})>[];
-  for (final String raw in '${ls.stdout}'.split('\x00')) {
-    final int tab = raw.indexOf('\t');
-    if (tab < 0) continue;
-    final List<String> head = raw.substring(0, tab).split(' ');
-    final String path = raw.substring(tab + 1);
-    if (head.length < 3 || !isSchedPrepareInput(path)) continue;
-    entries.add((mode: head[0], sha: head[2], path: path));
-  }
-  // The index orders by the path's bytes.
-  int byBytes(String a, String b) {
-    final List<int> x = utf8.encode(a);
-    final List<int> y = utf8.encode(b);
-    for (int i = 0; i < x.length && i < y.length; i++) {
-      if (x[i] != y[i]) return x[i] - y[i];
-    }
-    return x.length - y.length;
-  }
-
-  entries.sort(
-    (
-      ({String mode, String sha, String path}) a,
-      ({String mode, String sha, String path}) b,
-    ) => byBytes(a.path, b.path),
+  Future<ProcessResult> git(
+    List<String> args, {
+    Map<String, String>? environment,
+  }) => Process.run(
+    'git',
+    <String>['-C', repoRoot, ...args],
+    environment: environment,
+    stdoutEncoding: null,
   );
-  final String listing = entries
-      .map(
-        (({String mode, String sha, String path}) e) =>
-            '${e.mode} ${e.sha} 0\t${e.path}\n',
-      )
-      .join();
-  final Process hash = await Process.start('git', <String>[
-    '-C',
-    repoRoot,
-    'hash-object',
-    '--stdin',
+  String text(Object? bytes) => utf8.decode(bytes! as List<int>);
+
+  final ProcessResult show = await git(<String>[
+    'show',
+    '$tree:$kSchedWorkerPreparePath',
   ]);
-  hash.stdin.add(utf8.encode(listing));
-  await hash.stdin.close();
-  final Future<String> out = hash.stdout.transform(utf8.decoder).join();
-  final Future<String> err = hash.stderr.transform(utf8.decoder).join();
-  if (await hash.exitCode != 0) {
-    throw StateError('git hash-object: ${await err}'.trim());
+  if (show.exitCode != 0) {
+    throw StateError(
+      'git show $tree:$kSchedWorkerPreparePath: ${show.stderr}'.trim(),
+    );
   }
-  return (await out).trim();
+  final List<String> specs = schedPubKeyPathspecs(text(show.stdout));
+  final Directory tmp = Directory.systemTemp.createTempSync('sched_pubkey');
+  try {
+    final Map<String, String> index = <String, String>{
+      'GIT_INDEX_FILE': '${tmp.path}/index',
+    };
+    final ProcessResult read = await git(<String>[
+      'read-tree',
+      tree,
+    ], environment: index);
+    if (read.exitCode != 0) {
+      throw StateError('git read-tree $tree: ${read.stderr}'.trim());
+    }
+    final ProcessResult ls = await git(<String>[
+      'ls-files',
+      '-s',
+      '--',
+      ...specs,
+    ], environment: index);
+    if (ls.exitCode != 0) {
+      throw StateError('git ls-files: ${ls.stderr}'.trim());
+    }
+    final Process hash = await Process.start('git', <String>[
+      '-C',
+      repoRoot,
+      'hash-object',
+      '--stdin',
+    ]);
+    hash.stdin.add(ls.stdout as List<int>);
+    await hash.stdin.close();
+    final Future<String> out = hash.stdout.transform(utf8.decoder).join();
+    final Future<String> err = hash.stderr.transform(utf8.decoder).join();
+    if (await hash.exitCode != 0) {
+      throw StateError('git hash-object: ${await err}'.trim());
+    }
+    return (await out).trim();
+  } finally {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A temp index; the OS temp cleaner gets it.
+    }
+  }
 }
 
 /// A run id: `YYYYMMDD-HHMMSS-xxxx` (the random tail keeps two runs started
@@ -959,7 +997,12 @@ class _TestJob {
     }
     if (cannot != null) {
       retire();
-      _handle.localDone(g.task, exitCode: -1, ran: sw.elapsed);
+      _handle.localDone(
+        g.task,
+        exitCode: -1,
+        ran: sw.elapsed,
+        infra: 'cannot run tests here: ${cannot.split('\n').first}',
+      );
       if (_over) return;
       log.say('[local] cannot run tests here: ${cannot.split('\n').first}');
       _accept(
@@ -1030,6 +1073,7 @@ class _TestJob {
       exitCode: run.cancelled ? null : run.exitCode,
       ran: sw.elapsed,
       peakMb: run.peakMb,
+      infra: run.cancelled ? null : run.infraError,
     );
     if (run.cancelled || _over) {
       _journalCancelled(batch, g.task, ids, files, start, run.peakMb);
@@ -1684,6 +1728,7 @@ Future<_SingleOutcome> _singleRound(
     final Stopwatch sw = Stopwatch()..start();
     log.say('[local] $what: ${spec.label}');
     int code;
+    String? infra;
     try {
       task.enter(SchedLocalPhase.waitingLock);
       code = await withHeavyWorktreeForRun(
@@ -1712,6 +1757,7 @@ Future<_SingleOutcome> _singleRound(
     } on Object catch (e) {
       if (!task.cancelled) log.err('[local] $what could not run: $e');
       code = kHeavyRedExit;
+      infra = 'could not run: $e';
     }
     sw.stop();
     final bool cancelled = task.cancelled;
@@ -1721,6 +1767,7 @@ Future<_SingleOutcome> _singleRound(
       g.task,
       exitCode: cancelled ? null : code,
       ran: sw.elapsed,
+      infra: cancelled ? null : infra,
     );
     log.batch(
       batch: 1,
@@ -1733,11 +1780,18 @@ Future<_SingleOutcome> _singleRound(
       exitCode: cancelled ? null : code,
       outcome: cancelled
           ? 'cancelled'
+          : infra != null
+          ? 'infra'
           : code == 0
           ? 'ok'
           : 'failed',
     );
-    if (!cancelled) finish(_SingleOutcome(code, node: kSchedLocalNode));
+    // A run that could not start is no verdict while a copy of the job
+    // runs on another node: that copy's result stands (the daemon keeps
+    // it going). With none, it ends the job red as before.
+    if (!cancelled && (infra == null || remote.isEmpty)) {
+      finish(_SingleOutcome(code, node: kSchedLocalNode));
+    }
   }
 
   final StreamSubscription<SchedJobEvent> sub = handle.events.listen(

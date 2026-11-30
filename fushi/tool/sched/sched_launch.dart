@@ -150,6 +150,10 @@ String schedLockKey(File f) =>
 /// slot-N.json format plus `slot`.
 const String kSchedGrantFilePrefix = 'grant-';
 
+/// `grant-<daemon tag>.alive`: locked by the daemon that issues grants of
+/// that tag for as long as it runs (sched_daemon.dart `_aliveLock`).
+const String kSchedGrantAliveSuffix = '.alive';
+
 /// The lock the process a local grant was given to holds for as long as
 /// the grant's work runs (2026-11-30: the daemon held it, so a daemon that
 /// died left its grants running unseen and the next one booked their
@@ -167,6 +171,9 @@ class SchedGrantHold {
   static SchedGrantHold? take(String? path) {
     if (path == null || path.isEmpty) return null;
     final File f = File(path);
+    // Its record is gone: its issuer dropped it (the grant is over), and
+    // locking would only create an empty file in its name.
+    if (!schedGrantJson(f).existsSync()) return null;
     final RandomAccessFile? raf;
     try {
       raf = schedTryLock(f);
@@ -731,6 +738,20 @@ Future<SchedEndpoint> schedLaunchDaemon({
       final SchedEndpoint? ep = SchedEndpoint.read(stateDir);
       if (ep != null && isCurrent(ep) && await schedEndpointAnswers(ep)) {
         return ep;
+      }
+      // Another launcher's daemon the caller cannot use (an older
+      // generation) came up meanwhile and holds daemon.lock: the one
+      // started here gives up, so waiting out [timeout] would only stall
+      // the caller (review of #4694). It retires that one and launches
+      // again.
+      if (ep != null &&
+          ep.pid != child &&
+          !isCurrent(ep) &&
+          await schedEndpointAnswers(ep)) {
+        throw StateError(
+          'sched: a scheduler of generation ${ep.generation} (pid ${ep.pid}) '
+          'came up meanwhile',
+        );
       }
       if (sw.elapsed > timeout) {
         throw TimeoutException(

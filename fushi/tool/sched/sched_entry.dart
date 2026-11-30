@@ -90,11 +90,13 @@ class SchedEntry {
   }
 
   /// Runs a job through [body] (runSchedTestJob / runSchedSingleJob). A
-  /// result of kSchedUnavailableExit (the daemon went away) is answered by
-  /// one reconnect and one more run; the second such result stands.
+  /// job the daemon's going away ended (the connection was [SchedClient.lost]
+  /// and the job came back kSchedUnavailableExit) is answered by one
+  /// reconnect and one more run; the second such result stands. A 71 with
+  /// the connection intact is the command's own code and stands.
   Future<int> runJob(Future<int> Function(SchedClient client) body) async {
     final int first = await body(_client);
-    if (first != kSchedUnavailableExit || _client.off != null) return first;
+    if (first != kSchedUnavailableExit || !_client.lost) return first;
     try {
       await reconnect('the scheduler went away during the job');
     } on SchedUnavailable catch (e) {

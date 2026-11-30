@@ -84,7 +84,16 @@ const int kSchedProtocol = 1;
 /// task ending when the backoff does: hold-back, the earliest finish,
 /// speculation and the ETA wait only for this scheduler's own tasks; the
 /// busy backoff doubles for each busy answer in a row (up to 8x).
-const int kSchedGeneration = 9;
+///
+/// 10: only analyze / compile-check jobs get speculative copies
+/// (schedKindSpeculates), and a copy that came to no verdict (`localDone`
+/// `infra`) never stops the other; the memory-reservation clock starts at
+/// the first memory block and runs until a batch starts
+/// (schedBlockedSince); each daemon holds `grant-<tag>.alive` for its life,
+/// and an untaken grant of a live issuer counts as held (the issuer drops
+/// it when its task ends) -- no longer covered only by the transition
+/// layer; the prepare key comes from the snapshot's own worker_prepare.sh.
+const int kSchedGeneration = 10;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
@@ -135,7 +144,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'waitMaxMs',
     'maxRunMs',
   ],
-  'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb'],
+  'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
   'cancel': <String>['id'],
   'status': <String>['id'],

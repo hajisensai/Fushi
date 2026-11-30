@@ -238,6 +238,55 @@ void main() {
       expect(d.debugWorld().nodes.first.foreignBookedMb, 0);
     });
 
+    test('a grant not taken yet counts while its issuer is alive, compat '
+        'off (review of #4694: between the grant message and the '
+        "holder's lock a retiring daemon's successor deleted it and booked "
+        'it again)', () async {
+      final File alive = File('${tmp.path}/grant-7x1234abcd.alive');
+      final RandomAccessFile issuer = schedTryLock(alive)!;
+      final Object owner = Object();
+      schedProcessLocks[schedLockKey(alive)] = owner;
+      final File lock = File('${tmp.path}/grant-7x1234abcd-t1.lock')
+        ..writeAsStringSync('');
+      File('${tmp.path}/grant-7x1234abcd-t1.json').writeAsStringSync(
+        '{"pid":7,"startedAt":1,"label":"on its way","cwd":"","capMb":9000,'
+        '"slot":0}',
+      );
+      final SchedDaemon d = await startDaemon(
+        slots: 2,
+        budgetMb: 10000,
+        compat: false,
+      );
+      await _until(() => d.debugWorld().nodes.first.foreignSlots == 1);
+      expect(d.debugWorld().nodes.first.foreignBookedMb, 9000);
+      expect(lock.existsSync(), isTrue);
+      // The issuer is gone: nobody will take it.
+      schedProcessLocks.remove(schedLockKey(alive));
+      issuer.closeSync();
+      await _until(() => !lock.existsSync() && !alive.existsSync());
+      await _until(() => d.debugWorld().nodes.first.foreignSlots == 0);
+    });
+
+    test('a grant its holder never took goes with its task', () async {
+      final SchedDaemon d = await startDaemon();
+      final SchedClient c = await connect();
+      final SchedJobHandle h = c.submit(jobReq(1, remote: false));
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+      // As if the client never locked it: let go of its hold.
+      final File g = grantFiles().single;
+      final Object? hold = schedProcessLocks[schedLockKey(g)];
+      expect(hold, isA<SchedGrantHold>());
+      (hold! as SchedGrantHold).release();
+      File(g.path).writeAsStringSync('');
+      schedGrantJson(g).writeAsStringSync('{"slot":0}');
+      await c.close();
+      clients.remove(c);
+      await _until(() => d.debugWorld().running.isEmpty);
+      await _until(() => grantFiles().isEmpty);
+      expect(schedGrantJson(g).existsSync(), isFalse);
+    });
+
     test("a job's local task holds its grant until its localDone", () async {
       final SchedDaemon d = await startDaemon();
       final SchedClient c = await connect();

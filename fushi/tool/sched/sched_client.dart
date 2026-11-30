@@ -306,8 +306,17 @@ abstract class SchedJobHandle {
   String get id;
   Stream<SchedJobEvent> get events;
 
-  /// A local task ended (or was cancelled: [exitCode] null).
-  void localDone(String task, {int? exitCode, Duration? ran, int? peakMb});
+  /// A local task ended (or was cancelled: [exitCode] null). [infra]
+  /// non-null: it came to no verdict (it could not run here); the daemon
+  /// then lets a copy of it, or the original it copies, go on instead of
+  /// stopping that one as beaten.
+  void localDone(
+    String task, {
+    int? exitCode,
+    Duration? ran,
+    int? peakMb,
+    String? infra,
+  });
 
   /// Adds units (reruns of red suites elsewhere, retries of a local batch
   /// that got no fair run): [avoid] = unit id -> the node it must not go to
@@ -336,6 +345,12 @@ abstract class SchedClient {
 
   /// Off mode (CI / FUSHI_HEAVY=off / nested): the reason, else null.
   String? get off;
+
+  /// The connection to the daemon ended without [close] (the daemon went
+  /// away). What sched_entry.dart runJob reconnects on -- never a job's
+  /// exit code alone, which may be the command's own (review of #4694: a
+  /// command exiting 71 was run a second time).
+  bool get lost;
 
   /// Queues for local capacity. [onQueue] sees every SchedQueued update.
   /// Throws [SchedHopeless] / [SchedSuperseded].
@@ -589,6 +604,11 @@ class _DaemonClient implements SchedClient {
   @override
   String? get off => null;
 
+  bool _closing = false;
+
+  @override
+  bool get lost => _closed && !_closing;
+
   void _send(Map<String, Object?> m) => _wire.send(m);
 
   @override
@@ -671,6 +691,7 @@ class _DaemonClient implements SchedClient {
   @override
   Future<void> close() async {
     if (_closed) return;
+    _closing = true;
     await _wire.close();
     _lost(null);
   }
@@ -942,7 +963,13 @@ class _DaemonJob implements SchedJobHandle {
   };
 
   @override
-  void localDone(String task, {int? exitCode, Duration? ran, int? peakMb}) {
+  void localDone(
+    String task, {
+    int? exitCode,
+    Duration? ran,
+    int? peakMb,
+    String? infra,
+  }) {
     _holds.remove(task)?.release();
     _client._send(
       schedMessage('localDone', <String, Object?>{
@@ -951,6 +978,7 @@ class _DaemonJob implements SchedJobHandle {
         'exitCode': exitCode,
         'ranMs': ran?.inMilliseconds,
         'peakMb': peakMb,
+        'infra': infra,
       }),
     );
   }
@@ -987,6 +1015,9 @@ class _OffClient implements SchedClient {
 
   @override
   final String off;
+
+  @override
+  bool get lost => false;
 
   @override
   Future<SchedLease> lease(
@@ -1057,7 +1088,13 @@ class _OffJob implements SchedJobHandle {
   }
 
   @override
-  void localDone(String task, {int? exitCode, Duration? ran, int? peakMb}) {
+  void localDone(
+    String task, {
+    int? exitCode,
+    Duration? ran,
+    int? peakMb,
+    String? infra,
+  }) {
     if (!_live.remove(task) || _over) return;
     // Done leaves the job open: more() may follow, cancel() ends it.
     if (_live.isEmpty) _ctl.add(const SchedJobDone());

@@ -36,8 +36,9 @@
 //    weight eligible for that node, the node's speed, and the summed speed
 //    of the nodes the job runs on (including this one); units cut like
 //    DistSuiteQueue.take (pinned first, heaviest first, at least one).
-//  - Memory reservation: a job whose next unit has been blocked only by this
-//    machine's memory for longer than [kSchedReserveAfter] (blockedSinceUs)
+//  - Memory reservation: a job whose next unit was first blocked by this
+//    machine's memory longer than [kSchedReserveAfter] ago
+//    ([schedBlockedSince])
 //    reserves its localMemMb: other jobs may then take local capacity only
 //    within budget - reserved.
 //  - Speculation: when a job has nothing pending and a task of it is
@@ -46,6 +47,8 @@
 //    slot elsewhere would finish a copy at least [kSchedSpeculateGainMs]
 //    earlier, and no other job can use that slot, place a copy
 //    (duplicateOf). At most one copy per task; never copies of copies.
+//    Only for jobs whose verdict is a function of their snapshot
+//    ([schedKindSpeculates]): the first copy to finish stands for both.
 
 import '../test_flow/dist_plan.dart'
     show
@@ -58,8 +61,36 @@ import '../test_flow/dist_plan.dart'
 import '../test_flow/heavy_budget.dart' show kLightSlotBase;
 import 'sched_model.dart';
 
+/// Whether a job of [kind] may get speculative copies. The first copy to
+/// come to a verdict stands for the units and the other stops, so only
+/// work whose verdict is a function of its snapshot qualifies: analyze and
+/// compile checks. Tests do not -- a suite can pass on one run and fail or
+/// hang on another, and a copy that passes first would hide the original's
+/// red (or the hang, itself a finding) behind a green that also goes into
+/// heavy.dart's result cache. A test batch that overruns ends at its
+/// timeout as an infrastructure failure and is rerun like any other.
+bool schedKindSpeculates(SchedJobKind kind) => switch (kind) {
+  SchedJobKind.analyze || SchedJobKind.build => true,
+  SchedJobKind.test || SchedJobKind.itest || SchedJobKind.other => false,
+};
+
 /// How long a job may be blocked only by local memory before it reserves.
 const Duration kSchedReserveAfter = Duration(minutes: 5);
+
+/// The job's [SchedJob.blockedSinceUs] after a round in which it did not
+/// start: the first round local memory kept it out starts the clock, and
+/// the clock runs on until a batch of the job starts (the daemon clears it
+/// then) -- whatever it waits for meanwhile. A slot that small jobs keep
+/// taking first turns the reason into "all slots busy" for a round; had
+/// that reset the clock (2026-11-30, review of #4694), a steady stream of
+/// small jobs kept a big one from ever reserving. A job whose booking is
+/// more than the whole budget is blocked by memory too, so once reserving
+/// it holds others back until the machine drains and it runs alone.
+int? schedBlockedSince({
+  required int? previousUs,
+  required bool memoryBlocked,
+  required int nowUs,
+}) => previousUs ?? (memoryBlocked ? nowUs : null);
 
 /// A task must be expected to run at least this much longer to be copied.
 const int kSchedSpeculateMinMs = 90 * 1000;
@@ -818,6 +849,7 @@ class _Round {
             if (r.duplicateOf == null &&
                 !copied.contains(r.task) &&
                 (byId[r.job]?.pending.isEmpty ?? false) &&
+                schedKindSpeculates(byId[r.job]!.job.kind) &&
                 nodeOf.containsKey(r.node) &&
                 schedExpectedEndUs(r, world.nowUs) - world.nowUs >
                     kSchedSpeculateMinMs * 1000)

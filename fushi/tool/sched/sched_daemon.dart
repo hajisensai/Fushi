@@ -316,6 +316,10 @@ class _Task {
   final String label;
   final SchedJobKind kind;
   RandomAccessFile? slotLock;
+
+  /// The grant lock file this local task's holder takes (`hold`), null
+  /// for remote tasks or when it could not be written.
+  String? grant;
   bool killed = false;
 
   /// Why the daemon stopped it ([SchedTaskOutcome.cancelled] /
@@ -501,6 +505,19 @@ class SchedDaemon {
 
   ServerSocket? _server;
   RandomAccessFile? _daemonLock;
+
+  /// Held from start to the end of shutdown (through a retire): while it is
+  /// held, a grant file of this daemon that nobody has locked yet is a
+  /// grant on its way to its holder, which any other daemon counts as held
+  /// ([_readForeign]). 2026-11-30 (review of #4694): an unlocked grant read
+  /// as "its holder let go", so between the grant message and the client's
+  /// lock a retiring daemon's successor deleted it and booked the capacity
+  /// again; only the transition layer's slot files covered that.
+  RandomAccessFile? _aliveLock;
+
+  /// `grant-<pid>x<token>.alive`: [_aliveLock]'s file.
+  String get _aliveName =>
+      '${_grantTag.substring(0, _grantTag.length - 1)}$kSchedGrantAliveSuffix';
   late final String token = schedNewToken();
   final Completer<void> _done = Completer<void>();
   final int _startedUs = DateTime.now().microsecondsSinceEpoch;
@@ -566,6 +583,15 @@ class SchedDaemon {
     } on FileSystemException {
       // Diagnostics only: the lock is what counts.
     }
+    heavyDir.createSync(recursive: true);
+    final File alive = File('${heavyDir.path}/$_aliveName');
+    final RandomAccessFile? aliveLock = schedTryLock(alive);
+    if (aliveLock == null) {
+      // pid and token are this process's: nobody else can hold it.
+      throw StateError('${alive.path} is held by someone else');
+    }
+    _aliveLock = aliveLock;
+    schedProcessLocks[schedLockKey(alive)] = this;
     // Before any client is served: a unit that needs one of them must not
     // meet a local node that has not looked yet (it would be judged never
     // placeable here).
@@ -1019,9 +1045,27 @@ class SchedDaemon {
     }
     final int? exitCode = m['exitCode'] as int?;
     final Duration? ran = schedMs(m['ranMs']);
+    final String? infra = m['infra'] as String?;
     final bool wasKilled = t.killed;
-    _finishTask(t, exitCode: exitCode, peakMb: m['peakMb'] as int?);
+    _finishTask(
+      t,
+      exitCode: exitCode,
+      infra: infra,
+      peakMb: m['peakMb'] as int?,
+    );
     if (j.ended || wasKilled) {
+      _kick();
+      return;
+    }
+    if (infra != null) {
+      // No verdict: never a reason to stop another copy of the units.
+      _log('${j.key} local ${t.id} came to no verdict: $infra');
+      if (!_handOverToCopy(j, t)) {
+        // No other copy runs: the client decides (it gives the units
+        // back with more(), or takes this as the end).
+        j.unresolved.removeAll(t.units);
+        _maybeDone(j);
+      }
       _kick();
       return;
     }
@@ -1148,6 +1192,7 @@ class SchedDaemon {
     if (_tasks.remove(t.id) == null) return;
     _journal(t, exitCode: exitCode, infra: infra, peakMb: peakMb, busy: busy);
     if (t.local) {
+      _dropUntakenGrant(t);
       final RandomAccessFile? lock = t.slotLock;
       if (lock != null) {
         _heldSlots.remove(t.slot);
@@ -1173,8 +1218,43 @@ class SchedDaemon {
     }
   }
 
+  /// Deletes local task [t]'s grant files unless its holder has them
+  /// locked: a client that went away before it took the grant (or never
+  /// got the message) leaves nothing behind. A holder still running keeps
+  /// them, and deletes them itself when it lets go.
+  void _dropUntakenGrant(_Task t) {
+    final String? path = t.grant;
+    if (path == null) return;
+    final File lock = File(path);
+    if (_heldByAnother(lock)) return;
+    for (final File f in <File>[lock, schedGrantJson(lock)]) {
+      try {
+        if (f.existsSync()) f.deleteSync();
+      } on FileSystemException catch (e) {
+        _log('grant ${f.path}: $e');
+      }
+    }
+  }
+
+  /// [t] (finished already) came to no verdict: whether another copy of
+  /// its units runs on and stands for them -- the original [t] copied, or
+  /// [t]'s copy, which becomes the original. Their units stay open.
+  bool _handOverToCopy(_Job j, _Task t) {
+    final String? original = t.duplicateOf;
+    if (original != null) return _tasks[original]?.job == j.key;
+    for (final _Task o in _tasks.values) {
+      if (o.job == j.key && o.duplicateOf == t.id) {
+        o.duplicateOf = null;
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// [t]'s units have their verdict: they leave the job's open set and any
-  /// other copy of them stops.
+  /// other copy of them stops. Only jobs whose verdict is a function of
+  /// their snapshot have copies (schedKindSpeculates), so which copy came
+  /// first does not decide the verdict.
   void _resolved(_Job j, _Task t) {
     j.unresolved.removeAll(t.units);
     for (final _Task other in _tasks.values.toList()) {
@@ -1573,12 +1653,13 @@ class SchedDaemon {
       final Map<String, String> childEnv = <String, String>{
         kHeavyLeaseEnv: '${j.session.pid}/${t.id}',
       };
+      final String? hold = t.grant = _writeGrant(t, j);
       if (j.isLease) {
         _send(j, 'granted', <String, Object?>{
           'slot': slot,
           'waitedMs': (now - j.requestedUs) ~/ 1000,
           'env': childEnv,
-          'hold': _writeGrant(t, j),
+          'hold': hold,
         });
       } else {
         _send(j, 'runLocal', <String, Object?>{
@@ -1586,7 +1667,7 @@ class SchedDaemon {
           'units': units,
           'slot': slot,
           'env': childEnv,
-          'hold': _writeGrant(t, j),
+          'hold': hold,
         });
       }
     } else {
@@ -1782,6 +1863,30 @@ class SchedDaemon {
     } on FileSystemException {
       return const <_Foreign>[];
     }
+    // Grant prefixes (`grant-<pid>x<token>-`) of the daemons alive now
+    // other than this one; their .alive files nobody holds are left over
+    // from daemons that died and go.
+    final List<String> aliveIssuers = <String>[];
+    for (final FileSystemEntity e in entries) {
+      final String name = e.path.replaceAll(r'\', '/').split('/').last;
+      if (!name.startsWith(kSchedGrantFilePrefix) ||
+          !name.endsWith(kSchedGrantAliveSuffix) ||
+          name == _aliveName) {
+        continue;
+      }
+      final File f = File(e.path);
+      if (_heldByAnother(f)) {
+        aliveIssuers.add(
+          '${name.substring(0, name.length - kSchedGrantAliveSuffix.length)}-',
+        );
+      } else {
+        try {
+          f.deleteSync();
+        } on FileSystemException {
+          // Being deleted by its owner right now.
+        }
+      }
+    }
     for (final FileSystemEntity e in entries) {
       final String name = e.path.replaceAll(r'\', '/').split('/').last;
       final File f = File(e.path);
@@ -1812,8 +1917,13 @@ class SchedDaemon {
           )) {
         continue; // Counted as this daemon's own task.
       }
-      if (!_heldByAnother(f)) {
-        // Its holder is gone (it let go, or died): nothing runs on it.
+      final bool onItsWay = aliveIssuers.any(name.startsWith);
+      if (!onItsWay && !_heldByAnother(f)) {
+        // Nobody holds it and its issuer is gone or done with it (this
+        // daemon's own, its task over): its holder let go, died, or never
+        // took it. Nothing runs on it. One whose issuer is alive is on its
+        // way to its holder (or that daemon drops it when its task ends):
+        // counted as held below.
         for (final File stale in <File>[f, schedGrantJson(f)]) {
           try {
             stale.deleteSync();
@@ -1873,11 +1983,11 @@ class SchedDaemon {
     int now,
   ) {
     final (String why, bool memoryOnly) = _whyWaiting(j);
-    if (memoryOnly) {
-      j.blockedSinceUs ??= now;
-    } else {
-      j.blockedSinceUs = null;
-    }
+    j.blockedSinceUs = schedBlockedSince(
+      previousUs: j.blockedSinceUs,
+      memoryBlocked: memoryOnly,
+      nowUs: now,
+    );
     final String key = '$position|$why';
     final bool changed = key != j.lastQueuedKey;
     final Duration waited = Duration(microseconds: now - j.requestedUs);
@@ -2151,26 +2261,18 @@ class SchedDaemon {
         }
       }
     }
-    if (t.duplicateOf == null) {
-      _Task? copy;
-      for (final _Task o in _tasks.values) {
-        if (o.duplicateOf == t.id) copy = o;
-      }
-      if (copy != null) {
-        copy.duplicateOf = null;
-      } else {
-        final Set<int> pendingIds = <int>{
-          for (final SchedUnit u in j.pending) u.id,
-        };
-        final List<SchedUnit> back = <SchedUnit>[
-          for (final int id in t.units)
-            if (!pendingIds.contains(id) && j.unresolved.contains(id))
-              j.units[id]!,
-        ];
-        j.pending.insertAll(0, back);
-        for (final SchedUnit u in back) {
-          j.pendingSinceUs[u.id] = now;
-        }
+    if (!_handOverToCopy(j, t)) {
+      final Set<int> pendingIds = <int>{
+        for (final SchedUnit u in j.pending) u.id,
+      };
+      final List<SchedUnit> back = <SchedUnit>[
+        for (final int id in t.units)
+          if (!pendingIds.contains(id) && j.unresolved.contains(id))
+            j.units[id]!,
+      ];
+      j.pending.insertAll(0, back);
+      for (final SchedUnit u in back) {
+        j.pendingSinceUs[u.id] = now;
       }
     }
     if (kind != SchedRemoteFailureKind.busy) {
@@ -2402,6 +2504,22 @@ class SchedDaemon {
     _kick();
   }
 
+  /// Last at shutdown: from now on this daemon's untaken grants read as
+  /// abandoned (none are left: every task has finished and dropped them).
+  void _releaseAliveLock() {
+    final RandomAccessFile? lock = _aliveLock;
+    if (lock == null) return;
+    _aliveLock = null;
+    final File f = File('${heavyDir.path}/$_aliveName');
+    schedProcessLocks.remove(schedLockKey(f));
+    try {
+      lock.closeSync();
+      f.deleteSync();
+    } on FileSystemException catch (e) {
+      _log('$_aliveName: $e');
+    }
+  }
+
   void _releaseDaemonLock() {
     final RandomAccessFile? lock = _daemonLock;
     if (lock == null) return;
@@ -2462,6 +2580,7 @@ class SchedDaemon {
     _heldSlots.clear();
     SchedEndpoint.deleteIfOurs(stateDir, token);
     _releaseDaemonLock();
+    _releaseAliveLock();
     _log('stopped');
     if (!_done.isCompleted) _done.complete();
   }

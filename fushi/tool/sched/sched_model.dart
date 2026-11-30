@@ -212,9 +212,10 @@ class SchedJob {
   /// see [SchedNode.cannotPrepare].
   final String? prepareKey;
 
-  /// Since when the job's next unit fits nowhere only because of memory on
-  /// this machine (set by the daemon from previous rounds); a job blocked
-  /// longer than kSchedReserveAfter reserves its share (see the policy).
+  /// Since when the job has waited, counted from the first round this
+  /// machine's memory kept it out (schedBlockedSince; cleared when a batch
+  /// of it starts); a job blocked longer than kSchedReserveAfter reserves
+  /// its share (see the policy).
   final int? blockedSinceUs;
 
   /// The units of this job's running batches (handed out, not finished).

@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_dist_job.dart';
+import '../../tool/test_flow/dist_results.dart' show kTestNoTestsRanExitCode;
 import '../../tool/test_flow/heavy_exit_codes.dart';
 import '../helpers/source_mask.dart';
 
@@ -32,6 +33,12 @@ void main() {
       reason: 'the scheduler entries return only codes of the table',
     );
     expect(kSchedUnplaceableExit, isNot(kSchedHopelessExit));
+    // A wrapped command's own code passes through: none of the table's
+    // codes but red may be one the wrapped test runner gives its own
+    // meaning (79 was both "no tests ran" and "superseded").
+    for (final int own in <int>[kTestNoTestsRanExitCode]) {
+      expect(codes, isNot(contains(own)), reason: '$own');
+    }
   });
 
   test('docs/agent/heavy-lease.md carries the table rendered from code', () {

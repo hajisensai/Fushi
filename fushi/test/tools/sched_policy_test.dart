@@ -1037,6 +1037,70 @@ void main() {
       expect(place(kSchedReserveAfter.inMicroseconds - _sec).single.job, 'S');
     });
 
+    test('the clock starts at the first memory block and runs on', () {
+      expect(
+        schedBlockedSince(previousUs: null, memoryBlocked: false, nowUs: _now),
+        isNull,
+      );
+      final int? first = schedBlockedSince(
+        previousUs: null,
+        memoryBlocked: true,
+        nowUs: _now,
+      );
+      expect(first, _now);
+      // Small jobs took the slots first: the reason is "slots busy" for a
+      // round, the clock is not reset (else a stream of small jobs starves
+      // the big one forever).
+      expect(
+        schedBlockedSince(
+          previousUs: first,
+          memoryBlocked: false,
+          nowUs: _now + 60 * _sec,
+        ),
+        first,
+      );
+      expect(
+        schedBlockedSince(
+          previousUs: first,
+          memoryBlocked: true,
+          nowUs: _now + 120 * _sec,
+        ),
+        first,
+      );
+    });
+
+    test('a job booking more than the whole budget drains, then runs', () {
+      SchedWorld world(List<SchedRunning> running) => _world(
+        <SchedNode>[_local(memBudgetMb: 10000)],
+        <SchedJob>[
+          _job(
+            'R',
+            pending: <SchedUnit>[_u(1, 10000)],
+            localMemMb: 12000,
+            blockedSinceUs: _now - 10 * 60 * _sec,
+          ),
+          _job(
+            'S',
+            submittedUs: 10,
+            pending: <SchedUnit>[_u(2, 1000)],
+            localMemMb: 1000,
+          ),
+        ],
+        running: running,
+      );
+      // Reserving: nothing else starts while anything still runs.
+      expect(
+        schedPlace(
+          world(<SchedRunning>[
+            _run('x', 'X', kSchedLocalNode, 0, memMb: 1000, estMs: 600000),
+          ]),
+        ),
+        isEmpty,
+      );
+      // Drained: it runs alone.
+      expect(schedPlace(world(<SchedRunning>[])).single.job, 'R');
+    });
+
     test('the reserving job itself starts when its memory frees', () {
       final List<SchedPlacement> ps = schedPlace(
         _world(
@@ -1072,6 +1136,7 @@ void main() {
       List<SchedJob> others = const <SchedJob>[],
       List<SchedNode> moreNodes = const <SchedNode>[],
       List<SchedUnit>? runningUnits,
+      SchedJobKind kind = SchedJobKind.analyze,
     }) => _world(
       <SchedNode>[
         _remote('linux', slots: 1, warm: <int, String>{0: 'c'}),
@@ -1087,6 +1152,7 @@ void main() {
       <SchedJob>[
         _job(
           'T',
+          kind: kind,
           localAllowed: false,
           remoteAllowed: true,
           running: 1 + extra.length,
@@ -1109,6 +1175,22 @@ void main() {
       ],
     );
 
+    test('only jobs whose verdict is a function of their snapshot get '
+        'copies: a test batch never (a copy passing first would hide the '
+        "original's red or hang; review of #4694)", () {
+      for (final SchedJobKind k in SchedJobKind.values) {
+        expect(
+          schedPlace(tail(kind: k), extras: extras).isNotEmpty,
+          schedKindSpeculates(k),
+          reason: k.name,
+        );
+      }
+      expect(schedKindSpeculates(SchedJobKind.test), isFalse);
+      expect(schedKindSpeculates(SchedJobKind.itest), isFalse);
+      expect(schedKindSpeculates(SchedJobKind.analyze), isTrue);
+      expect(schedKindSpeculates(SchedJobKind.build), isTrue);
+    });
+
     test('a long tail task gets a copy on a faster free node', () {
       final SchedPlacement p = schedPlace(tail(), extras: extras).single;
       expect(p.duplicateOf, 't1');
@@ -1118,10 +1200,10 @@ void main() {
     });
 
     test('a straggler far past its estimate gets a copy (2026-11-30: a '
-        '25-suite local batch estimated at ~2 min ran 923 s while self-mac '
-        'sat idle, because "overdue" read as "ends now")', () {
-      // 25 suites x 4 s on the loaded local machine, estimated 100 s,
-      // running for 600 s; the Mac is free (cold: + 20 s).
+        'local batch estimated at ~2 min ran 923 s while self-mac sat idle, '
+        'because "overdue" read as "ends now")', () {
+      // A compile check weighing 100 s on the loaded local machine, running
+      // for 600 s; the Mac is free (cold: + 20 s).
       final List<SchedUnit> batch = _units(25, 4000);
       final SchedWorld w = _world(
         <SchedNode>[
@@ -1129,7 +1211,13 @@ void main() {
           _remote('self-mac', platform: DistPlatform.macos, slots: 2),
         ],
         <SchedJob>[
-          _job('J', remoteAllowed: true, running: 1, runningUnits: batch),
+          _job(
+            'J',
+            kind: SchedJobKind.build,
+            remoteAllowed: true,
+            running: 1,
+            runningUnits: batch,
+          ),
         ],
         running: <SchedRunning>[
           _run(
@@ -1225,6 +1313,7 @@ void main() {
         <SchedJob>[
           _job(
             'T',
+            kind: SchedJobKind.analyze,
             localAllowed: false,
             remoteAllowed: true,
             running: 1,
@@ -1252,6 +1341,7 @@ void main() {
       final SchedWorld pending = _world(w.nodes, <SchedJob>[
         _job(
           'T',
+          kind: SchedJobKind.analyze,
           localAllowed: false,
           remoteAllowed: true,
           running: 1,
