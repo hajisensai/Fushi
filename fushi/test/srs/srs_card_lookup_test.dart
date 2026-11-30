@@ -611,9 +611,9 @@ void main() {
       ]) {
         final String m = origin.mediaPrefix;
         expect(of(m, origin: origin), NavigationActionPolicy.ALLOW);
-        expect(of('${m}#target', origin: origin), NavigationActionPolicy.ALLOW);
+        expect(of('$m#target', origin: origin), NavigationActionPolicy.ALLOW);
         expect(of('${m}_x.png', origin: origin), NavigationActionPolicy.CANCEL);
-        expect(of('${m}?q=1', origin: origin), NavigationActionPolicy.CANCEL);
+        expect(of('$m?q=1', origin: origin), NavigationActionPolicy.CANCEL);
       }
       expect(
         of('http://127.0.0.1:41234/other/media/', origin: loopback),
