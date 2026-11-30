@@ -109,6 +109,14 @@ void main() {
           '.values.reduce((a, b) => a + b);',
       'final sizes = <int>[]..addAll(d.listSync().whereType<File>()'
           '.map((f) => f.statSync().size)); return sizes.sum;',
+      // wave1f 复审 (a)(b)(c)：实体 / FileStat 先收进集合再累加。
+      'for (final e in d.listSync(recursive: true)) { if (e is File) '
+          'files.add(e); } for (final f in files) { total += f.lengthSync(); }',
+      '<File>[for (final e in d.listSync(recursive: true)) if (e is File) e]'
+          '.fold(0, (s, f) => s + f.lengthSync());',
+      'final es = d.listSync(); '
+          'final stats = await Future.wait(es.map((e) => e.stat())); '
+          'for (final s in stats) { total += s.size; }',
     ]) {
       expect(looksLikeSizedWalk(src), isTrue, reason: src);
     }
@@ -208,6 +216,12 @@ bool looksLikeSizedWalk(String code) {
     r'\b(\w+)\s*=\s*(?:await\s+)?[\w.!?]+\.stat(?:Sync)?\(\)\s*;',
   ).allMatches(code)) {
     operands.add(RegExp.escape(m.group(1)!) + r'\.size\b');
+  }
+  // FileStat 先收进集合（`Future.wait(es.map((e) => e.stat()))`、`stats.add(e.statSync())`）
+  // 再按元素取 `.size`：与规则一样，实体 / FileStat / 大小的集合同等对待。源码兜底分不清
+  // 元素从哪来，文件里有 `stat()` 时任何 `x.size` 都按大小算。
+  if (RegExp(r'\.stat(?:Sync)?\(\)').hasMatch(code)) {
+    operands.add(r'[\w.!?()]+\.size\b');
   }
   // 返回文件大小的函数：`int _sizeOf(...) => …lengthSync()…;` 或块体里 `return …;`。
   for (final RegExpMatch m in RegExp(

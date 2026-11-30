@@ -22,24 +22,29 @@ import '../ratchet.dart';
 /// `recursive:`）出来的实体的文件大小，**经任何一条局部数据流**流进一次数值归约，就报。
 ///
 /// 判据只有这一个，按已解析元素、静态类型和数据流认，不按写法枚举。数据流是一个在整个
-/// 编译单元上求不动点的「装着什么」分类，每个局部变量 / 形参 / 字段（按元素认，字段的
-/// getter / setter 归到同一个字段）归进下面五类：
+/// 编译单元上求不动点的「装着什么」分类，按两个维度给每个局部变量 / 形参 / 字段（按
+/// 元素认，字段的 getter / setter 归到同一个字段）归类：**种类** K ∈ {实体, FileStat,
+/// 大小} × **单值还是集合**。
 ///
-/// 1. **枚举结果**：目录枚举调用；它经过保持元素的链（`where` / `whereType` / `toList` /
-///    `map` …）；存它的变量；同一个编译单元里返回它的函数（看一层）。
-/// 2. **实体**：遍历枚举结果的 `for` / `await for` / collection-for 变量，枚举结果上的闭包
-///    里实体类型的形参，用实体路径新建的 `File(...)` 等。
-/// 3. **FileStat**：实体的 `stat()` / `statSync()`、`FileStat.stat(实体路径)`。
-/// 4. **大小**：`File.length()` / `lengthSync()`、`FileStat.size`、同单元 helper 返回的
-///    实体大小（看一层）、大小集合的元素（遍历变量、闭包形参、下标、`first` …）。
-/// 5. **大小集合**：元素是大小的集合 / 流——集合字面量（含 collection-for / if / 展开、
-///    map 字面量的值）、闭包返回大小的 `map` / `expand`、`add` / `addAll` / `insert` /
-///    下标赋值 / `putIfAbsent` 写进大小的变量或字段（含级联）、保持元素的链、
-///    `Future.wait`、`List.of` / `from`、`.values`、同单元 helper 返回的大小集合。
+/// 种类之间只有「产生」关系，各写一次：目录枚举调用本身是「实体的集合」；用实体路径
+/// 新建的 `File(...)` 等是实体；实体的 `stat()` / `statSync()`、`FileStat.stat(实体路径)`
+/// 是 FileStat；`File.length()` / `lengthSync()`、`FileStat.size` 是大小。
+///
+/// 集合与单值之间的转换**对每种 K 是同一套**，不给某一种单写：
+/// - 产生「K 的集合」：集合字面量（含 collection-for / if / 展开、map 字面量的值）、
+///   `add` / `insert` / `addAll` / `insertAll` / 下标赋值 / `putIfAbsent` / `update` 写进
+///   K 的变量或字段（含级联）、闭包返回 K 的 `map` / `expand`、保持元素的链（`where` /
+///   `whereType` / `toList` …）、`Future.wait`、`List.of` / `from`、`.values`、同单元
+///   helper 返回的 K 的集合（看一层）。
+/// - 从「K 的集合」还原成 K：`for` / `await for` / collection-for 变量、元素回调的形参
+///   （`forEach` / `map` / `where` / `listen` …取第一个，`fold` 取第二个，`reduce` /
+///   `sort` 全部）、下标、`first` / `last` / `single`、`elementAt` / `firstWhere` …、
+///   同单元 helper 返回的 K（看一层）。
 ///
 /// **数值归约**是：大小作 `+` / `+=` 的操作数；大小集合的 `sum`；大小集合的 `fold` /
 /// `reduce` 交给一个累加形参的同单元函数（闭包的形参本身就是大小，落到 `+` 上）；把大小 /
-/// 大小集合交给一个累加形参的同单元函数（看一层）；以及大小集合**离开本库**——库外
+/// 大小集合交给一个累加形参的同单元函数（看一层，被调函数的形参按实参装着的种类预置）；
+/// 以及大小集合**离开本库**——库外
 /// 可见的声明（名字与所在类型都不是私有的）把它 `return` 出去、`yield` 大小 /
 /// `yield*` 大小集合：调用方在别的库里，看不见它怎么用，按归约算。私有声明的返回值只在
 /// 本库里用，按调用方的数据流判（同单元调用方拿到的就是大小集合）。
@@ -177,9 +182,10 @@ const Set<String> _mapsElements = <String>{
   'asyncExpand',
 };
 
-/// 大小集合上这些方法的闭包，第一个形参是集合元素。
+/// 集合 / 流上这些方法的闭包，第一个形参是集合元素。
 const Set<String> _elementCallbacks = <String>{
   'forEach',
+  'listen',
   'map',
   'asyncMap',
   'expand',
@@ -194,8 +200,21 @@ const Set<String> _elementCallbacks = <String>{
   'skipWhile',
 };
 
-/// 大小集合上取一个元素。
+/// 集合 / 流上这些方法的闭包，所有形参都是集合元素。
+const Set<String> _pairCallbacks = <String>{'reduce', 'sort'};
+
+/// 集合上取一个元素的 getter。
 const Set<String> _elementGetters = <String>{'first', 'last', 'single'};
+
+/// 集合上取一个元素的方法。
+const Set<String> _elementMethods = <String>{
+  'elementAt',
+  'firstWhere',
+  'lastWhere',
+  'singleWhere',
+  'removeAt',
+  'removeLast',
+};
 
 /// 写进集合：实参是元素。
 const Set<String> _addsElement = <String>{'add', 'insert'};
@@ -225,15 +244,23 @@ Expression _strip(Expression e) {
   }
 }
 
-/// 被调函数的形参怎么预置：[entities] = 实参装的是实体 / 枚举结果，[sizes] = 实参装的
-/// 是大小 / 大小集合。
-enum _Seed { none, entities, sizes }
+/// 值的种类（见规则类注释）。`Future<K>` 与 `K` 同类（`await` 剥掉后就是它）。
+enum _Kind {
+  /// 目录枚举出的实体（或用它的路径新建的文件系统实体）。
+  entity,
+
+  /// 实体的 `FileStat`。
+  stat,
+
+  /// 实体的文件大小。
+  size,
+}
 
 /// 一段代码上的数据流（见规则类注释）：整个编译单元（depth 0），或顺着调用看一层的被调
-/// 函数（depth 1，形参按 [_Seed] 预置，不再往下看）。
+/// 函数（depth 1，形参按 [seed] 预置成该种类的单值与集合，不再往下看）。
 class _Flow {
-  _Flow(this.unit, this.root, {this.depth = 0, _Seed seed = _Seed.none}) {
-    if (seed == _Seed.none) return;
+  _Flow(this.unit, this.root, {this.depth = 0, _Kind? seed}) {
+    if (seed == null) return;
     final FormalParameterList? parameters = switch (root) {
       FunctionDeclaration(:final FunctionExpression functionExpression) =>
         functionExpression.parameters,
@@ -244,13 +271,8 @@ class _Flow {
         in parameters?.parameters ?? const <FormalParameter>[]) {
       final Element? element = parameter.declaredFragment?.element;
       if (element == null) continue;
-      if (seed == _Seed.entities) {
-        entities.add(element);
-        listings.add(element);
-      } else {
-        sizes.add(element);
-        sizeCollections.add(element);
-      }
+      _scalars[seed]!.add(element);
+      _collections[seed]!.add(element);
     }
   }
 
@@ -258,21 +280,23 @@ class _Flow {
   final AstNode root;
   final int depth;
 
-  final Set<Element> listings = <Element>{};
-  final Set<Element> entities = <Element>{};
-  final Set<Element> stats = <Element>{};
-  final Set<Element> sizes = <Element>{};
-  final Set<Element> sizeCollections = <Element>{};
+  /// 每种 K：装着一个 K 的量。
+  final Map<_Kind, Set<Element>> _scalars = <_Kind, Set<Element>>{
+    for (final _Kind k in _Kind.values) k: <Element>{},
+  };
 
-  /// depth 0 上被调函数的分析结果（同一个被调函数、同一种问法只算一次）。
-  final Map<(Element, _Seed), _Flow> _callees = <(Element, _Seed), _Flow>{};
+  /// 每种 K：装着「K 的集合 / 流」的量。
+  final Map<_Kind, Set<Element>> _collections = <_Kind, Set<Element>>{
+    for (final _Kind k in _Kind.values) k: <Element>{},
+  };
 
-  int get _known =>
-      listings.length +
-      entities.length +
-      stats.length +
-      sizes.length +
-      sizeCollections.length;
+  /// depth 0 上被调函数的分析结果（同一个被调函数、同一种预置只算一次）。
+  final Map<(Element, _Kind?), _Flow> _callees = <(Element, _Kind?), _Flow>{};
+
+  int get _known => _Kind.values.fold(
+    0,
+    (int n, _Kind k) => n + _scalars[k]!.length + _collections[k]!.length,
+  );
 
   void run() {
     int before;
@@ -280,6 +304,16 @@ class _Flow {
       before = _known;
       root.accept(_Collect(this));
     } while (_known != before);
+  }
+
+  void addScalar(_Kind kind, Element? element) {
+    final Element? key = _key(element);
+    if (key != null) _scalars[kind]!.add(key);
+  }
+
+  void addCollection(_Kind kind, Element? element) {
+    final Element? key = _key(element);
+    if (key != null) _collections[kind]!.add(key);
   }
 
   // ── 表达式装着什么 ────────────────────────────────────────────────────────
@@ -292,195 +326,219 @@ class _Flow {
     _ => false,
   };
 
-  /// [e] 是目录枚举的结果（或它经过保持元素的链之后的一部分）。
-  bool isListing(Expression e) {
-    final Expression x = _strip(e);
-    if (_isIn(listings, x)) return true;
-    if (x is MethodInvocation) {
-      final String name = x.methodName.name;
-      if (_listMethods.contains(name) &&
-          _isIoMember(x, const <String>{'Directory'})) {
-        return true;
-      }
-      final Expression? target = x.realTarget;
-      if (target != null &&
-          (_keepsElements.contains(name) || _mapsElements.contains(name)) &&
-          isListing(target)) {
-        return true;
-      }
-      return _calleeReturns(
-        x,
-        _Seed.none,
-        (_Flow flow, Expression returned) => flow.isListing(returned),
-      );
-    }
-    return false;
-  }
+  bool isSize(Expression e) => isScalar(_Kind.size, e);
 
-  /// [e] 是一个枚举出的实体（或用它的路径新建的文件系统实体）。
-  bool isEntity(Expression e) {
-    final Expression x = _strip(e);
-    if (_isIn(entities, x)) return true;
-    if (x is InstanceCreationExpression) {
-      return _isIoType(x.staticType, _entityTypes) &&
-          _refersTo(x.argumentList, entities);
-    }
-    return false;
-  }
+  bool isSizes(Expression e) => isCollection(_Kind.size, e);
 
-  /// [e] 是一个枚举出的实体的 `FileStat`。
-  bool isStat(Expression e) {
+  /// [e] 装着一个 [kind]：种类自己的产生方式（下面 [_producesScalar]），或者从「[kind]
+  /// 的集合」里取一个元素（`first` / `last` / `single`、`elementAt` / `firstWhere` …、
+  /// 下标），或者同单元 helper 返回一个 [kind]（看一层）。取元素对每种 K 一样。
+  bool isScalar(_Kind kind, Expression e) {
     final Expression x = _strip(e);
-    if (_isIn(stats, x)) return true;
-    if (x is MethodInvocation && _statMethods.contains(x.methodName.name)) {
-      if (_isIoMember(x, const <String>{'FileStat'})) {
-        // `FileStat.stat(path)` / `FileStat.statSync(path)`。
-        return _refersTo(x.argumentList, entities);
-      }
-      final Expression? target = x.realTarget;
-      return target != null && _isIoMember(x, _entityTypes) && isEntity(target);
-    }
-    return false;
-  }
-
-  /// [e] 是一个枚举出的实体的大小（或大小集合里的一个元素）。
-  bool isSize(Expression e) {
-    final Expression x = _strip(e);
-    if (_isIn(sizes, x)) return true;
+    if (_isIn(_scalars[kind]!, x)) return true;
+    if (_producesScalar(kind, x)) return true;
     switch (x) {
       case MethodInvocation():
         final Expression? target = x.realTarget;
-        final String name = x.methodName.name;
-        if (_lengthMethods.contains(name) &&
-            target != null &&
-            _isIoMember(x, const <String>{'File'}) &&
-            isEntity(target)) {
+        if (target != null &&
+            _elementMethods.contains(x.methodName.name) &&
+            isCollection(kind, target)) {
           return true;
         }
-        if (name == 'elementAt' && target != null && isSizeCollection(target)) {
-          return true;
-        }
-        return _declaredHere(x.methodName.element) &&
-            _calleeReturns(
-              x,
-              _seedFor(x.argumentList),
-              (_Flow flow, Expression returned) => flow.isSize(returned),
-            );
+        return _calleeReturns(
+          x,
+          _seedFor(x.argumentList),
+          (_Flow flow, Expression returned) => flow.isScalar(kind, returned),
+        );
       case PropertyAccess():
-        final String name = x.propertyName.name;
-        return (name == 'size' && isStat(x.realTarget)) ||
-            (_elementGetters.contains(name) && isSizeCollection(x.realTarget));
+        return _elementGetters.contains(x.propertyName.name) &&
+            isCollection(kind, x.realTarget);
       case PrefixedIdentifier():
-        final String name = x.identifier.name;
-        return (name == 'size' && isStat(x.prefix)) ||
-            (_elementGetters.contains(name) && isSizeCollection(x.prefix));
+        return _elementGetters.contains(x.identifier.name) &&
+            isCollection(kind, x.prefix);
       case IndexExpression():
-        return isSizeCollection(x.realTarget);
+        return isCollection(kind, x.realTarget);
       case ConditionalExpression():
-        return isSize(x.thenExpression) || isSize(x.elseExpression);
+        return isScalar(kind, x.thenExpression) ||
+            isScalar(kind, x.elseExpression);
       default:
         return false;
     }
   }
 
-  /// [e] 是一个元素为大小的集合 / 流（见规则类注释第 5 类）。
-  bool isSizeCollection(Expression e) {
+  /// 每种 K 从上一种 K 产生的方式：实体 → `stat()` / `FileStat.stat(实体路径)` →
+  /// `.size`；实体 → `File.length()` / `lengthSync()`；实体路径 → `File(…)` 等。
+  bool _producesScalar(_Kind kind, Expression x) {
+    switch (kind) {
+      case _Kind.entity:
+        return x is InstanceCreationExpression &&
+            _isIoType(x.staticType, _entityTypes) &&
+            _refersTo(x.argumentList, _scalars[_Kind.entity]!);
+      case _Kind.stat:
+        if (x is! MethodInvocation ||
+            !_statMethods.contains(x.methodName.name)) {
+          return false;
+        }
+        if (_isIoMember(x, const <String>{'FileStat'})) {
+          // `FileStat.stat(path)` / `FileStat.statSync(path)`。
+          return _refersTo(x.argumentList, _scalars[_Kind.entity]!);
+        }
+        final Expression? target = x.realTarget;
+        return target != null &&
+            _isIoMember(x, _entityTypes) &&
+            isScalar(_Kind.entity, target);
+      case _Kind.size:
+        return switch (x) {
+          MethodInvocation(:final Expression? realTarget) =>
+            _lengthMethods.contains(x.methodName.name) &&
+                realTarget != null &&
+                _isIoMember(x, const <String>{'File'}) &&
+                isScalar(_Kind.entity, realTarget),
+          PropertyAccess(:final Expression realTarget) =>
+            x.propertyName.name == 'size' && isScalar(_Kind.stat, realTarget),
+          PrefixedIdentifier(:final SimpleIdentifier prefix) =>
+            x.identifier.name == 'size' && isScalar(_Kind.stat, prefix),
+          _ => false,
+        };
+    }
+  }
+
+  /// [e] 是一个「[kind] 的集合 / 流」（见规则类注释）。构造方式对每种 K 一样；目录枚举
+  /// 调用本身是「实体的集合」。
+  bool isCollection(_Kind kind, Expression e) {
     final Expression x = _strip(e);
-    if (_isIn(sizeCollections, x)) return true;
+    if (_isIn(_collections[kind]!, x)) return true;
     switch (x) {
       case ListLiteral(:final NodeList<CollectionElement> elements):
       case SetOrMapLiteral(:final NodeList<CollectionElement> elements):
-        return elements.any(_carriesSize);
+        return elements.any((CollectionElement c) => _carries(kind, c));
       case CascadeExpression():
-        return isSizeCollection(x.target) ||
+        return isCollection(kind, x.target) ||
             x.cascadeSections.any(
-              (Expression s) => s is MethodInvocation && _writesSize(s),
+              (Expression s) =>
+                  (s is MethodInvocation && _writes(kind, s)) ||
+                  (s is AssignmentExpression &&
+                      s.leftHandSide is IndexExpression &&
+                      isScalar(kind, s.rightHandSide)),
             );
       case PropertyAccess():
         return x.propertyName.name == 'values' &&
-            isSizeCollection(x.realTarget);
+            isCollection(kind, x.realTarget);
       case PrefixedIdentifier():
-        return x.identifier.name == 'values' && isSizeCollection(x.prefix);
+        return x.identifier.name == 'values' && isCollection(kind, x.prefix);
       case InstanceCreationExpression():
-        // `List.of(sizes)` / `List.from(sizes)` / `Set.of(…)`。
+        // `List.of(xs)` / `List.from(xs)` / `Set.of(…)`。
         return _isCoreCollection(x.staticType) &&
-            _values(x.argumentList).any(isSizeCollection);
+            _values(x.argumentList)
+                .any((Expression v) => isCollection(kind, v));
+      case ConditionalExpression():
+        return isCollection(kind, x.thenExpression) ||
+            isCollection(kind, x.elseExpression);
       case MethodInvocation():
         final String name = x.methodName.name;
         final Expression? target = x.realTarget;
+        if (kind == _Kind.entity &&
+            _listMethods.contains(name) &&
+            _isIoMember(x, const <String>{'Directory'})) {
+          return true;
+        }
         if (target != null) {
-          if (_keepsElements.contains(name) && isSizeCollection(target)) {
+          if (_keepsElements.contains(name) && isCollection(kind, target)) {
             return true;
           }
           if (_mapsElements.contains(name) &&
-              (isListing(target) || isSizeCollection(target)) &&
-              _values(x.argumentList).any(_returnsSizeOrSizes)) {
+              _values(x.argumentList)
+                  .any((Expression a) => _returnsKind(kind, a))) {
             return true;
           }
         }
         if (name == 'wait' &&
             _isStaticOf(x, 'Future', 'dart:async') &&
-            _values(x.argumentList).any(isSizeCollection)) {
+            _values(x.argumentList)
+                .any((Expression v) => isCollection(kind, v))) {
           return true;
         }
-        return _declaredHere(x.methodName.element) &&
-            _calleeReturns(
-              x,
-              _seedFor(x.argumentList),
-              (_Flow flow, Expression returned) =>
-                  flow.isSizeCollection(returned),
-            );
+        return _calleeReturns(
+          x,
+          _seedFor(x.argumentList),
+          (_Flow flow, Expression returned) =>
+              flow.isCollection(kind, returned),
+        );
       default:
         return false;
     }
   }
 
-  /// 集合字面量的一个元素带出大小。
-  bool _carriesSize(CollectionElement element) => switch (element) {
-    Expression() => isSize(element),
-    ForElement(:final CollectionElement body) => _carriesSize(body),
+  /// [e] 是任一种 K 的集合。
+  bool isAnyCollection(Expression e) =>
+      _Kind.values.any((_Kind k) => isCollection(k, e));
+
+  /// 集合字面量的一个元素带出 [kind]。
+  bool _carries(_Kind kind, CollectionElement element) => switch (element) {
+    Expression() => isScalar(kind, element),
+    ForElement(:final CollectionElement body) => _carries(kind, body),
     IfElement(
       :final CollectionElement thenElement,
       :final CollectionElement? elseElement,
     ) =>
-      _carriesSize(thenElement) ||
-          (elseElement != null && _carriesSize(elseElement)),
-    SpreadElement(:final Expression expression) => isSizeCollection(expression),
-    MapLiteralEntry(:final Expression value) => isSize(value),
+      _carries(kind, thenElement) ||
+          (elseElement != null && _carries(kind, elseElement)),
+    SpreadElement(:final Expression expression) => isCollection(
+      kind,
+      expression,
+    ),
+    MapLiteralEntry(:final Expression value) => isScalar(kind, value),
     _ => false,
   };
 
-  /// [argument] 是一个返回大小（或大小集合）的闭包。
-  bool _returnsSizeOrSizes(Expression argument) {
+  /// [argument] 是一个返回 [kind]（`map`）或 [kind] 的集合（`expand`）的闭包。实体还
+  /// 认「从实体推出来的值」（如 `e.path`）：拿它新建的 `File(…)` 仍是那个实体。
+  bool _returnsKind(_Kind kind, Expression argument) {
     if (argument is! FunctionExpression) return false;
     final _Returns returns = _Returns(argument);
     argument.body.accept(returns);
     return returns.values.any(
-      (Expression v) => isSize(v) || isSizeCollection(v),
+      (Expression v) =>
+          isScalar(kind, v) ||
+          isCollection(kind, v) ||
+          (kind == _Kind.entity && _refersTo(v, _scalars[_Kind.entity]!)),
     );
   }
 
-  /// [call] 把大小写进它的接收者（`add` / `insert` / `addAll` / `insertAll` /
+  /// [call] 把 [kind] 写进它的接收者（`add` / `insert` / `addAll` / `insertAll` /
   /// `putIfAbsent` / `update`）。
-  bool _writesSize(MethodInvocation call) {
+  bool _writes(_Kind kind, MethodInvocation call) {
     final String name = call.methodName.name;
     final Iterable<Expression> arguments = _values(call.argumentList);
-    if (_addsElement.contains(name)) return arguments.any(isSize);
-    if (_addsElements.contains(name)) return arguments.any(isSizeCollection);
+    if (_addsElement.contains(name)) {
+      return arguments.any((Expression v) => isScalar(kind, v));
+    }
+    if (_addsElements.contains(name)) {
+      return arguments.any((Expression v) => isCollection(kind, v));
+    }
     if (name == 'putIfAbsent' || name == 'update') {
-      return arguments.any(_returnsSizeOrSizes);
+      return arguments.any((Expression v) => _returnsKind(kind, v));
     }
     return false;
   }
 
-  _Seed _seedFor(ArgumentList arguments) {
-    for (final Expression v in _values(arguments)) {
-      if (isSize(v) || isSizeCollection(v)) return _Seed.sizes;
+  /// 被调函数的形参按实参装着什么预置：大小优先，其次 FileStat，再次实体（实参里引用
+  /// 了实体也算，如 `helper(e.path)`）。
+  _Kind? _seedFor(ArgumentList arguments) {
+    for (final _Kind kind in const <_Kind>[_Kind.size, _Kind.stat]) {
+      for (final Expression v in _values(arguments)) {
+        if (isScalar(kind, v) || isCollection(kind, v)) return kind;
+      }
     }
-    if (_refersTo(arguments, entities) || _refersTo(arguments, listings)) {
-      return _Seed.entities;
+    if (_values(arguments).any(
+          (Expression v) =>
+              isScalar(_Kind.entity, v) || isCollection(_Kind.entity, v),
+        ) ||
+        _refersTo(arguments, _scalars[_Kind.entity]!) ||
+        _refersTo(arguments, _collections[_Kind.entity]!)) {
+      return _Kind.entity;
     }
-    return _Seed.none;
+    return null;
   }
 
   /// [node] 的子树里有没有引用 [elements] 里的量。
@@ -490,11 +548,6 @@ class _Flow {
     node.accept(refers);
     return refers.found;
   }
-
-  /// [call] 调的同单元函数在 [seed] 预置下的数据流；不是同单元函数、或已经在被调函数
-  /// 里（只看一层）时为 null。
-  _Flow? callee(MethodInvocation call, _Seed seed) =>
-      calleeOf(call.methodName.element, seed);
 
   /// 本编译单元里声明的顶层函数与方法（按元素查声明）。
   late final Map<Element, AstNode> _declarations = () {
@@ -507,9 +560,11 @@ class _Flow {
   bool _declaredHere(Element? element) =>
       depth == 0 && element != null && _declarations.containsKey(element);
 
-  _Flow? calleeOf(Element? element, _Seed seed) {
+  /// [element] 调的同单元函数在 [seed] 预置下的数据流；不是同单元函数、或已经在被调
+  /// 函数里（只看一层）时为 null。
+  _Flow? calleeOf(Element? element, _Kind? seed) {
     if (!_declaredHere(element)) return null;
-    final (Element, _Seed) key = (element!, seed);
+    final (Element, _Kind?) key = (element!, seed);
     final _Flow? cached = _callees[key];
     if (cached != null) return cached;
     final AstNode body = _declarations[element]!;
@@ -522,10 +577,10 @@ class _Flow {
   /// [call] 调的同单元函数有一个返回值满足 [test]（在被调函数自己的数据流里判）。
   bool _calleeReturns(
     MethodInvocation call,
-    _Seed seed,
+    _Kind? seed,
     bool Function(_Flow flow, Expression returned) test,
   ) {
-    final _Flow? inner = callee(call, seed);
+    final _Flow? inner = calleeOf(call.methodName.element, seed);
     if (inner == null) return false;
     final _Returns returns = _Returns(inner.root);
     inner.root.accept(returns);
@@ -534,7 +589,7 @@ class _Flow {
 
   /// 被调函数把预置成大小的形参归约掉了（`+`、`sum`、`fold` …，见 [_Reductions]）。
   bool calleeReduces(Element? element) {
-    final _Flow? inner = calleeOf(element, _Seed.sizes);
+    final _Flow? inner = calleeOf(element, _Kind.size);
     if (inner == null) return false;
     final _Reductions reductions = _Reductions(
       inner,
@@ -547,13 +602,11 @@ class _Flow {
 
   /// 把 [value] 流进 [element]：按 [value] 装着什么给 [element] 归类。
   void flowInto(Element? element, Expression? value) {
-    final Element? key = _key(element);
-    if (key == null || value == null) return;
-    if (isListing(value)) listings.add(key);
-    if (isEntity(value)) entities.add(key);
-    if (isStat(value)) stats.add(key);
-    if (isSize(value)) sizes.add(key);
-    if (isSizeCollection(value)) sizeCollections.add(key);
+    if (value == null) return;
+    for (final _Kind kind in _Kind.values) {
+      if (isScalar(kind, value)) addScalar(kind, element);
+      if (isCollection(kind, value)) addCollection(kind, element);
+    }
   }
 }
 
@@ -609,7 +662,7 @@ bool _isCoreCollection(DartType? type) {
   return matches(type) || type.allSupertypes.any(matches);
 }
 
-/// 一轮收集：哪些量装着什么。
+/// 一轮收集：哪些量装着什么。每条规则对每种 K 一样。
 class _Collect extends RecursiveAstVisitor<void> {
   _Collect(this.flow);
 
@@ -629,10 +682,12 @@ class _Collect extends RecursiveAstVisitor<void> {
     final TokenType op = node.operator.type;
     final Expression left = node.leftHandSide;
     if (left is IndexExpression) {
-      // `sizes[k] = size`：大小写进集合。
-      if (flow.isSize(node.rightHandSide)) {
-        final Element? target = _writeTarget(left.realTarget);
-        if (target != null) flow.sizeCollections.add(target);
+      // `xs[k] = x`：一个 K 写进集合。
+      final Element? target = _writeTarget(left.realTarget);
+      for (final _Kind kind in _Kind.values) {
+        if (flow.isScalar(kind, node.rightHandSide)) {
+          flow.addCollection(kind, target);
+        }
       }
     } else if (op == TokenType.EQ || op == TokenType.QUESTION_QUESTION_EQ) {
       flow.flowInto(node.writeElement, node.rightHandSide);
@@ -642,17 +697,19 @@ class _Collect extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (flow._writesSize(node)) {
-      final Element? target = _writeTarget(node.realTarget);
-      if (target != null) flow.sizeCollections.add(target);
+    final Element? target = _writeTarget(node.realTarget);
+    if (target != null) {
+      for (final _Kind kind in _Kind.values) {
+        if (flow._writes(kind, node)) flow.addCollection(kind, target);
+      }
     }
     super.visitMethodInvocation(node);
   }
 
   void _loopVariable(Element? element, Expression iterable) {
-    if (element == null) return;
-    if (flow.isListing(iterable)) flow.entities.add(element);
-    if (flow.isSizeCollection(iterable)) flow.sizes.add(element);
+    for (final _Kind kind in _Kind.values) {
+      if (flow.isCollection(kind, iterable)) flow.addScalar(kind, element);
+    }
   }
 
   @override
@@ -663,7 +720,7 @@ class _Collect extends RecursiveAstVisitor<void> {
 
   @override
   void visitForEachPartsWithIdentifier(ForEachPartsWithIdentifier node) {
-    _loopVariable(_key(node.identifier.element), node.iterable);
+    _loopVariable(node.identifier.element, node.iterable);
     super.visitForEachPartsWithIdentifier(node);
   }
 
@@ -671,34 +728,23 @@ class _Collect extends RecursiveAstVisitor<void> {
   void visitFunctionExpression(FunctionExpression node) {
     final AstNode? arguments = node.parent;
     final AstNode? call = arguments?.parent;
-    final List<FormalParameter> parameters =
-        node.parameters?.parameters ?? const <FormalParameter>[];
     if (arguments is ArgumentList &&
         call is MethodInvocation &&
         call.realTarget != null) {
-      final Expression target = call.realTarget!;
-      if (flow.isListing(target)) {
-        // 枚举结果上的闭包：实体类型的形参是实体。
-        for (final FormalParameter parameter in parameters) {
-          final FormalParameterElement? element =
-              parameter.declaredFragment?.element;
-          if (element != null && _isIoType(element.type, _entityTypes)) {
-            flow.entities.add(element);
-          }
-        }
-      }
-      if (flow.isSizeCollection(target)) {
-        // 大小集合上的闭包：元素形参是大小。
-        final String name = call.methodName.name;
-        final Iterable<FormalParameter> elementParameters = switch (name) {
-          'reduce' => parameters,
-          'fold' => parameters.skip(1).take(1),
-          _ when _elementCallbacks.contains(name) => parameters.take(1),
-          _ => const <FormalParameter>[],
-        };
+      // 「K 的集合」上的闭包：元素形参是 K。
+      final List<FormalParameter> parameters =
+          node.parameters?.parameters ?? const <FormalParameter>[];
+      final String name = call.methodName.name;
+      final Iterable<FormalParameter> elementParameters = switch (name) {
+        _ when _pairCallbacks.contains(name) => parameters,
+        'fold' => parameters.skip(1).take(1),
+        _ when _elementCallbacks.contains(name) => parameters.take(1),
+        _ => const <FormalParameter>[],
+      };
+      for (final _Kind kind in _Kind.values) {
+        if (!flow.isCollection(kind, call.realTarget!)) continue;
         for (final FormalParameter parameter in elementParameters) {
-          final Element? element = parameter.declaredFragment?.element;
-          if (element != null) flow.sizes.add(element);
+          flow.addScalar(kind, parameter.declaredFragment?.element);
         }
       }
     }
@@ -775,7 +821,7 @@ class _Reductions extends RecursiveAstVisitor<void> {
   void _checkHandOff(AstNode at, Element? function, ArgumentList arguments) {
     if (reduction != null || !flow._declaredHere(function)) return;
     final bool carries = _values(arguments)
-        .any((Expression v) => flow.isSize(v) || flow.isSizeCollection(v));
+        .any((Expression v) => flow.isSize(v) || flow.isSizes(v));
     if (carries && flow.calleeReduces(function)) _reduced(at);
   }
 
@@ -790,13 +836,13 @@ class _Reductions extends RecursiveAstVisitor<void> {
         _isIoMember(node, const <String>{'Directory'})) {
       sources.add(node.methodName);
     } else if (flow._declaredHere(node.methodName.element) &&
-        (flow.isListing(node) || flow.isSizeCollection(node))) {
+        flow.isAnyCollection(node)) {
       // 返回枚举结果 / 大小集合的同单元函数：枚举来的数据从这里进入本声明。
       sources.add(node.methodName);
     }
     if (target != null &&
         (name == 'sum' || name == 'fold' || name == 'reduce') &&
-        flow.isSizeCollection(target)) {
+        flow.isSizes(target)) {
       if (name == 'sum') _reduced(node.methodName);
       // 合并函数是同单元函数的引用（闭包的形参已经是大小，落在 `+` 上）。
       for (final Expression a in _values(node.argumentList)) {
@@ -812,8 +858,7 @@ class _Reductions extends RecursiveAstVisitor<void> {
 
   @override
   void visitPropertyAccess(PropertyAccess node) {
-    if (node.propertyName.name == 'sum' &&
-        flow.isSizeCollection(node.realTarget)) {
+    if (node.propertyName.name == 'sum' && flow.isSizes(node.realTarget)) {
       _reduced(node.propertyName);
     }
     _checkPlus(node);
@@ -822,7 +867,7 @@ class _Reductions extends RecursiveAstVisitor<void> {
 
   @override
   void visitPrefixedIdentifier(PrefixedIdentifier node) {
-    if (node.identifier.name == 'sum' && flow.isSizeCollection(node.prefix)) {
+    if (node.identifier.name == 'sum' && flow.isSizes(node.prefix)) {
       _reduced(node.identifier);
     }
     _checkPlus(node);
@@ -856,10 +901,7 @@ class _Reductions extends RecursiveAstVisitor<void> {
   @override
   void visitReturnStatement(ReturnStatement node) {
     final Expression? value = node.expression;
-    if (_escapes &&
-        _closures == 0 &&
-        value != null &&
-        flow.isSizeCollection(value)) {
+    if (_escapes && _closures == 0 && value != null && flow.isSizes(value)) {
       _reduced(value);
     }
     super.visitReturnStatement(node);
@@ -867,7 +909,7 @@ class _Reductions extends RecursiveAstVisitor<void> {
 
   @override
   void visitExpressionFunctionBody(ExpressionFunctionBody node) {
-    if (_escapes && _closures == 0 && flow.isSizeCollection(node.expression)) {
+    if (_escapes && _closures == 0 && flow.isSizes(node.expression)) {
       _reduced(node.expression);
     }
     super.visitExpressionFunctionBody(node);
@@ -877,9 +919,7 @@ class _Reductions extends RecursiveAstVisitor<void> {
   void visitYieldStatement(YieldStatement node) {
     if (_escapes && _closures == 0) {
       final Expression value = node.expression;
-      if (node.star == null
-          ? flow.isSize(value)
-          : flow.isSizeCollection(value)) {
+      if (node.star == null ? flow.isSize(value) : flow.isSizes(value)) {
         _reduced(value);
       }
     }

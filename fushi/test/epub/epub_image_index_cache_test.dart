@@ -278,6 +278,10 @@ void main() {
       File('${cache.path}/b.json.1.2.3.tmp').writeAsStringSync('123');
       File('${cache.path}/$kEpubImageIndexLockFileName').writeAsStringSync('');
       File('${cache.path}/stranger.bin').writeAsStringSync('1234567');
+      // 子目录里的同名后缀文件不是本缓存写的（条目只在缓存目录的第一层）。
+      File('${cache.path}/sub/c.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('99');
       expect(measureEpubImageIndexCache(cache), (count: 2, bytes: 8));
       expect(measureEpubImageIndexCache(Directory('${dir.path}/missing')), (
         count: 0,

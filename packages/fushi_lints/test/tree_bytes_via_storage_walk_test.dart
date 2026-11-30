@@ -309,6 +309,158 @@ Future<int> bytes(Directory d) async {
 ''';
       await t.assertWalkReported(src, 'listSync');
     },
+    // wave1f 复审 (a)：实体经 add 收进列表，再遍历列表累加——「实体的集合」与「大小的
+    // 集合」走同一套构造 / 取元素规则。
+    'entitiesAdded_thenLoop_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  final List<File> files = <File>[];
+  for (final FileSystemEntity e in d.listSync(recursive: true)) {
+    if (e is File) files.add(e);
+  }
+  int total = 0;
+  for (final File f in files) {
+    total += f.lengthSync();
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // wave1f 复审 (b)：实体经 collection-for 进列表字面量，再 fold。
+    'entityCollectionFor_fold_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) => <File>[
+  for (final FileSystemEntity e in d.listSync(recursive: true))
+    if (e is File) e,
+].fold(0, (int s, File f) => s + f.lengthSync());
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // wave1f 复审 (c)：FileStat 经 Future.wait 收进列表，再遍历累加 size。
+    'statsFutureWait_thenLoop_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+Future<num> bytes(Directory d) async {
+  final List<FileSystemEntity> es = d.listSync();
+  final stats = await Future.wait(es.map((FileSystemEntity e) => e.stat()));
+  num total = 0;
+  for (final s in stats) {
+    total += s.size;
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：FileStat 经下标写进 map，再在 values 上的闭包里累加。
+    'statsIndexWrite_valuesForEach_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+num bytes(Directory d) {
+  final Map<String, Object> stats = <String, Object>{};
+  for (final FileSystemEntity e in d.listSync()) {
+    stats[e.path] = e.statSync();
+  }
+  num total = 0;
+  stats.values.forEach((dynamic s) {
+    total = total + s.size;
+  });
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：实体经 List.of 拷贝、按下标取出再累加。
+    'entitiesListOf_index_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  final List<FileSystemEntity> all = List.of(d.listSync());
+  int total = 0;
+  for (int i = 0; i < all.length; i++) {
+    final FileSystemEntity e = all[i];
+    if (e is File) total += e.lengthSync();
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：FileStat 经级联 add 进列表，取 first 的 size 累加进字段。
+    'statsCascadeAdd_first_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+class Sizer {
+  num total = 0;
+
+  void scan(Directory d) {
+    for (final FileSystemEntity e in d.listSync()) {
+      final List<Object> one = <Object>[]..add(e.statSync());
+      total += (one.first as dynamic).size;
+    }
+  }
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 自拟同类变体：实体收进集合后经展开进另一个字面量，在闭包形参上 reduce 大小。
+    'entitiesSpread_mapReduce_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bytes(Directory d) {
+  final List<File> files = d.listSync().whereType<File>().toList();
+  final List<File> copy = <File>[...files];
+  return copy
+      .map((File f) => f.lengthSync())
+      .reduce((int a, int b) => a + b);
+}
+''';
+      await t.assertWalkReported(src, 'listSync');
+    },
+    // 反例：实体收进集合后只数个数、比单个文件大小，不求和。
+    'entitiesCollected_countOnly_clean': (TreeBytesWalkTest t) async {
+      await t.assertWalkClean('''
+import 'dart:io';
+
+import 'io_mock.dart';
+
+int bigFiles(Directory d, int max) {
+  final List<File> files = <File>[];
+  for (final FileSystemEntity e in d.listSync()) {
+    if (e is File) files.add(e);
+  }
+  int count = 0;
+  for (final File f in files) {
+    if (f.lengthSync() > max) count++;
+  }
+  return count + files.length;
+}
+''');
+    },
     // 自拟同类变体：大小经字段跨声明流转——一个方法写进字段，另一个按下标循环累加。
     'fieldAcrossDeclarations_indexLoop_reported': (TreeBytesWalkTest t) async {
       const String src = '''

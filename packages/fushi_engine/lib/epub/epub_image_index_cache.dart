@@ -8,6 +8,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 
 /// 插图表的盘上缓存（BUG-3433）。
 ///
@@ -81,11 +82,13 @@ const Duration kEpubImageIndexOrphanTmpAge = Duration(minutes: 10);
 /// 互斥协议本身，不是一条缓存（见 [_withCacheDirLock]）。目录不存在 = 空。同步执行，
 /// 供后台 isolate 调用。
 ({int count, int bytes}) measureEpubImageIndexCache(Directory indexDir) {
+  // 量占用只经唯一的遍历实现（storage_tree_walk），这里只按条目判据筛。
   int count = 0;
   int bytes = 0;
-  for (final File file in _cacheEntriesIn(indexDir)) {
+  for (final StorageFileEntry file in treeFilesSync(indexDir.path)) {
+    if (!_isCacheEntry(indexDir, file.path)) continue;
     count++;
-    bytes += file.statSync().size;
+    bytes += file.bytes;
   }
   return (count: count, bytes: bytes);
 }
@@ -145,12 +148,15 @@ List<File> _cacheEntriesIn(Directory indexDir) {
   if (!indexDir.existsSync()) return const <File>[];
   return <File>[
     for (final FileSystemEntity e in indexDir.listSync(followLinks: false))
-      if (e is File &&
-          p.basename(e.path) != kEpubImageIndexLockFileName &&
-          (e.path.endsWith('.json') || e.path.endsWith(_kTmpSuffix)))
-        e,
+      if (e is File && _isCacheEntry(indexDir, e.path)) e,
   ];
 }
+
+/// [path] 是 [indexDir] 里的一条缓存条目（直接子项、不是锁文件、`.json` 或临时文件）。
+bool _isCacheEntry(Directory indexDir, String path) =>
+    p.equals(p.dirname(path), indexDir.path) &&
+    p.basename(path) != kEpubImageIndexLockFileName &&
+    (path.endsWith('.json') || path.endsWith(_kTmpSuffix));
 
 /// [book] 的章节文件指纹。任一章没有盘上文件（eager 章节：DB 回退、测试构造）时
 /// 返回 null——无从判断是否过期，不缓存。
