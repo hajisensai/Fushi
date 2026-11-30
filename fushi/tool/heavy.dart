@@ -1,18 +1,18 @@
 // Runs one heavy command through the machine's scheduler (tool/sched/,
 // docs/specs/2026-11-30-compute-scheduler-redesign.md):
 //
-//   dart run tool/heavy.dart [--wait-max-min=0] [--max-minutes=120]
-//                            [--cap-mb=N] [--here] [--check-only] [--no-cache]
-//                            -- <command...>
-//   dart run tool/heavy.dart --status          the scheduler's live view
-//   dart run tool/heavy.dart --stats[=days]    how long runs queued and ran,
-//                                              and how busy each node was
-//   dart run tool/heavy.dart --replay[=days]   the recorded local runs queued
-//                                              again by the scheduler's policy
+//   dart tool/heavy.dart [--wait-max-min=0] [--max-minutes=120]
+//                        [--cap-mb=N] [--here] [--check-only] [--no-cache]
+//                        -- <command...>
+//   dart tool/heavy.dart --status          the scheduler's live view
+//   dart tool/heavy.dart --stats[=days]    how long runs queued and ran,
+//                                          and how busy each node was
+//   dart tool/heavy.dart --replay[=days]   the recorded local runs queued
+//                                          again by the scheduler's policy
 //
-//   e.g. dart run tool/heavy.dart -- flutter test test/foo_test.dart --no-pub
-//        dart run tool/heavy.dart -- flutter analyze --no-pub
-//        dart run tool/heavy.dart -- .\gradlew.bat :app:assembleRelease
+//   e.g. dart tool/heavy.dart -- flutter test test/foo_test.dart --no-pub
+//        dart tool/heavy.dart -- flutter analyze --no-pub
+//        dart tool/heavy.dart -- .\gradlew.bat :app:assembleRelease
 //
 // It is a client of the resident scheduler (tool/sched.dart, started by the
 // first client and gone after 30 idle minutes): the scheduler alone decides
@@ -132,10 +132,10 @@ Future<void> main(List<String> args) async {
   final int sep = args.indexOf('--');
   if (sep < 0 || sep == args.length - 1) {
     stderr.writeln(
-      'usage: dart run tool/heavy.dart [options] -- <command...>\n'
-      '       dart run tool/heavy.dart --status\n'
-      '       dart run tool/heavy.dart --stats[=days]\n'
-      '       dart run tool/heavy.dart --replay[=days]',
+      'usage: dart tool/heavy.dart [options] -- <command...>\n'
+      '       dart tool/heavy.dart --status\n'
+      '       dart tool/heavy.dart --stats[=days]\n'
+      '       dart tool/heavy.dart --replay[=days]',
     );
     exit(64);
   }

@@ -2,7 +2,7 @@
 // → AsrCueBuilder → transcript.srt + tokens sidecar → 与 app 相同的对齐收尾链
 // → transcript.aligned.srt。不跑 ASR、不碰数据库，用于 cue 构建 / 匹配层 A/B。
 //
-//   dart run tool/asr_rebuild_eval.dart <epub> <segments.jsonl> <输出作业目录> [extractDir]
+//   dart tool/asr_rebuild_eval.dart <epub> <segments.jsonl> <输出作业目录> [extractDir]
 import 'dart:convert';
 import 'dart:io';
 

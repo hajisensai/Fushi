@@ -4,7 +4,7 @@
 /// 用法（在 `fushi/` 下）：
 ///
 /// ```text
-/// dart run tool/asr_build_greedy_graph.dart \
+/// dart tool/asr_build_greedy_graph.dart \
 ///   --decoder <decoder.onnx> --joiner <joiner.onnx> --out <greedy.onnx> \
 ///   --blank 0 --unk 5222 [--context-size 2]
 /// ```
@@ -74,7 +74,7 @@ int _requireInt(Map<String, String> opts, String key) {
 Never _usage(String reason) {
   stderr.writeln(reason);
   stderr.writeln(
-    '用法：dart run tool/asr_build_greedy_graph.dart --decoder <onnx> '
+    '用法：dart tool/asr_build_greedy_graph.dart --decoder <onnx> '
     '--joiner <onnx> --out <onnx> --blank <id> --unk <id> [--context-size 2]',
   );
   exit(64);

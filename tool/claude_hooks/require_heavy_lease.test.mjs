@@ -59,6 +59,9 @@ test('real runs after quotes or heredocs are still caught', () => {
     "cat > x.txt <<'EOF'\nhello\nEOF\nflutter analyze --no-pub",
     '"C:/Program Files/flutter/bin/flutter" test test/a_test.dart',
     'echo "a;b" && ./gradlew assembleDebug',
+    // A mention of heavy.dart elsewhere in the line used to exempt it all.
+    'grep -n heavy.dart docs/agent/heavy-lease.md; flutter test test/a_test.dart',
+    'dart tool/heavy.dart -- flutter analyze && flutter test test/a_test.dart',
   ]) {
     assert.notEqual(findBareHeavyCommand(cmd), null, cmd);
   }

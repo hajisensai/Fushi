@@ -1,7 +1,7 @@
 // Pre-push check: the parts of CI a local run can reproduce cheaply, in one
 // command, so that "it passed locally" means "CI will not turn red on it".
 //
-//   dart run tool/pre_push_check.dart [--base=<ref>] [--list] [--quick|--wide]
+//   dart tool/pre_push_check.dart [--base=<ref>] [--list] [--quick|--wide]
 //                                     [--skip-analyze] [--parallel]
 //                                     [--concurrency=4] [--batch-size=20]
 //                                     [--gate=1] [--gate-timeout-min=0]

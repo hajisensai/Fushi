@@ -2,7 +2,7 @@
 // 书架 / 视频库 / 漫画库 / 游戏库（官网「App 全貌」截图用）。
 //
 // 用法（在 fushi/ 下）：
-//   dart run tool/site_previews/fetch_library_fixtures.dart --out <缓存目录>
+//   dart tool/site_previews/fetch_library_fixtures.dart --out <缓存目录>
 //     [--manifest tool/site_previews/library_sources.json]
 //     [--proxy http://127.0.0.1:7890]   默认读 HTTPS_PROXY / HTTP_PROXY
 //     [--ffmpeg ffmpeg]                 视频截取 / 静帧生成用

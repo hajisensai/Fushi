@@ -1,7 +1,7 @@
 // 把官网 fushi.moe 首页公开的交互 demo 素材抽成中立格式的夹具。
 //
 // 用法（在 fushi/ 下）：
-//   dart run tool/site_previews/extract_demo_fixtures.dart \
+//   dart tool/site_previews/extract_demo_fixtures.dart \
 //     --site <官网仓根目录> --out <输出目录>
 //
 // 数据来源（都在官网仓 public/index.html 的内联 <script> 里，单行 JSON 字面量）：
@@ -67,7 +67,7 @@ Future<void> main(List<String> args) async {
   final String? out = opts['out'];
   if (site == null || out == null) {
     stderr.writeln(
-      'usage: dart run tool/site_previews/extract_demo_fixtures.dart '
+      'usage: dart tool/site_previews/extract_demo_fixtures.dart '
       '--site <fushi.moe 仓库根> --out <输出目录>',
     );
     exitCode = 64;

@@ -4,7 +4,7 @@
 /// 用法（在 `fushi/` 下）：
 ///
 /// ```text
-/// dart run tool/asr_convert_fp16.dart --in <encoder.onnx> --out <encoder.fp16.onnx>
+/// dart tool/asr_convert_fp16.dart --in <encoder.onnx> --out <encoder.fp16.onnx>
 /// ```
 ///
 /// 只依赖 `dart:io` 与纯 Dart 的 `onnx_proto` / `asr_fp16_graph`，不拉 Flutter。
@@ -54,7 +54,7 @@ String _require(Map<String, String> opts, String key) {
 Never _usage(String reason) {
   stderr.writeln(reason);
   stderr.writeln(
-    '用法：dart run tool/asr_convert_fp16.dart --in <onnx> --out <onnx>',
+    '用法：dart tool/asr_convert_fp16.dart --in <onnx> --out <onnx>',
   );
   exit(64);
 }

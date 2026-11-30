@@ -5,7 +5,7 @@
 // `injectAssetLicenses()`（`lib/src/models/asset_licenses.dart`）按生成的 `index.json` 注册。
 //
 // 用法（在 `fushi/` 下，需要 cargo 与网络——cargo metadata 要拉 crate 源码）：
-//   dart run tool/native_licenses.dart
+//   dart tool/native_licenses.dart
 //
 // 输入：
 //   * `native/*/Cargo.lock`（自动发现：新加一个 Rust 原生模块，重跑即覆盖，无需改本工具）；
@@ -49,7 +49,7 @@ const String kNativeLicenseManifestPath =
 
 /// 守卫与报错里提示的重跑命令。
 const String kNativeLicenseRegenerateCommand =
-    'cd fushi && dart run tool/native_licenses.dart';
+    'cd fushi && dart tool/native_licenses.dart';
 
 /// 文件内容指纹：统一换行后取 sha256（Windows 检出可能是 CRLF，CI 是 LF）。
 String nativeLicenseFingerprint(String content) =>
