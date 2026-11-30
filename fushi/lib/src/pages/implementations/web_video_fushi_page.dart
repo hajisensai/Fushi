@@ -78,7 +78,6 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
@@ -1759,7 +1758,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         // 封面不带站点控制栏（Dart 驱动的 seek/pause 会让控件浮出来）；字幕轨关掉、音轨对齐。
         await _setPlayerChromeHidden(true);
         await _prepareSiteForReplay();
-        final String tempDir = (await getTemporaryDirectory()).path;
+        final String tempDir = (await AppPaths.sessionTempDirectory()).path;
         final MiningMediaCompression compression =
             MiningMediaCompression.resolve(
               imageTier: _appModel.miningImageQuality,

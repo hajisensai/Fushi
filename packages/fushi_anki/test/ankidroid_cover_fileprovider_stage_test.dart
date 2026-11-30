@@ -3,19 +3,24 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, scratchRootDirectory;
 
 /// BUG-827 回归守卫：安卓阅读器制卡书籍封面缺失。
 ///
 /// 根因：AnkiDroid 经原生 `FileProvider.getUriForFile` 摄取媒体，FileProvider 只服务
 /// `provider_paths.xml` 声明过的根（code_cache/files/cache/external*）。句子音频/视频封面/
-/// 词典媒体都先落在 Dart 的 [Directory.systemTemp]（=Android code_cache）下，故能被服务；
+/// 词典媒体都先落在专属临时根（fushi_core [scratchRootDirectory]，Android 上就是
+/// 系统临时目录 = code_cache）下，故能被服务；
 /// 唯独**书籍封面**直接从 EPUB 解压目录取——解压目录 base 是
 /// `getApplicationDocumentsDirectory()` = `/data/data/<pkg>/app_flutter`（不在任何配置根
 /// 下），`getUriForFile` 抛「Failed to find configured root」被吞掉 → coverRef=null →
 /// `{card-image}` 恒空（仅 AnkiDroid；AnkiConnect 传字节、书架直接读文件，都正常）。
 ///
 /// 修复：[AnkiRepository] 把交给 AnkiDroid 的媒体在进原生前，若源不在 code_cache
-/// （[Directory.systemTemp]）下就先复制进 FileProvider 覆盖的 `anki-media` 缓存。
+/// （专属临时根）下就先复制进 FileProvider 覆盖的 `anki-media` 缓存。判据只有
+/// [scratchRootDirectory] 一个：本测试与实现共用它，不另拿 [Directory.systemTemp]
+/// 比（桌面上专属临时根不等于系统临时目录，Linux 上甚至不在它下面）。
 class _ConfiguredAnkiRepository extends AnkiRepository {
   _ConfiguredAnkiRepository(this.settings);
 
@@ -94,9 +99,9 @@ void main() {
 
   group('BUG-827 book cover FileProvider staging (AnkiDroid)', () {
     test(
-      '封面源在 code_cache(systemTemp) 之外(模拟 app_flutter 解压目录) → 被搬进 anki-media 缓存',
+      '封面源在 code_cache(专属临时根) 之外(模拟 app_flutter 解压目录) → 被搬进 anki-media 缓存',
       () async {
-        // 造一个不在 systemTemp 下的“解压目录”封面（真实 bug：app_flutter 不在配置根内）。
+        // 造一个不在专属临时根下的“解压目录”封面（真实 bug：app_flutter 不在配置根内）。
         final Directory outside = Directory(
           '${Directory.current.path}/.dart_tool/fushi_bug825_extract',
         );
@@ -106,8 +111,8 @@ void main() {
         });
         final File cover = File('${outside.path}/Cover.jpg')
           ..writeAsBytesSync(_jpegBytes);
-        // 前置断言：这个源确实不在 systemTemp 下（否则本测无意义）。
-        expect(cover.path.startsWith(Directory.systemTemp.path), isFalse);
+        // 前置断言：这个源确实不在专属临时根下（否则本测无意义）。
+        expect(cover.path.startsWith(scratchRootDirectory().path), isFalse);
 
         final MineOutcome outcome = await _ConfiguredAnkiRepository(_settings)
             .mineEntry(
@@ -121,10 +126,10 @@ void main() {
         expect(outcome.result, MineResult.success);
 
         final String stagedPath = _coverCall()['filename']!;
-        // 交给原生 FileProvider 的路径必须落在 systemTemp(=code_cache) 下，而不是原
+        // 交给原生 FileProvider 的路径必须落在专属临时根(=code_cache) 下，而不是原
         // app_flutter 解压路径——否则 getUriForFile 抛「Failed to find configured root」。
         expect(
-          stagedPath.startsWith(Directory.systemTemp.path),
+          stagedPath.startsWith(scratchRootDirectory().path),
           isTrue,
           reason:
               '封面必须被搬进 FileProvider 覆盖的 code_cache 缓存，'
@@ -138,16 +143,14 @@ void main() {
       },
     );
 
-    test('封面源已在 code_cache(systemTemp) 下 → 原样提交，不多余复制(无回归)', () async {
-      final Directory inside = Directory.systemTemp.createTempSync(
-        'fushi_bug825_incache',
-      );
+    test('封面源已在 code_cache(专属临时根) 下 → 原样提交，不多余复制(无回归)', () async {
+      final Directory inside = await createScratchTemp('fushi_bug825_incache');
       addTearDown(() {
         if (inside.existsSync()) inside.deleteSync(recursive: true);
       });
       final File cover = File('${inside.path}/cover.jpg')
         ..writeAsBytesSync(_jpegBytes);
-      expect(cover.path.startsWith(Directory.systemTemp.path), isTrue);
+      expect(cover.path.startsWith(scratchRootDirectory().path), isTrue);
 
       final MineOutcome outcome = await _ConfiguredAnkiRepository(_settings)
           .mineEntry(
