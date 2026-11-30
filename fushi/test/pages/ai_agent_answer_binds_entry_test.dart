@@ -7,7 +7,6 @@ import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
@@ -15,6 +14,7 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _RecordingController extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController {
   _RecordingController(this.entries);
 
@@ -47,11 +47,12 @@ class _RecordingController extends ChangeNotifier
   @override
   bool get acceptsImages => false;
   @override
-  Future<void> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
-  }) async {}
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+    required String? askId,
+  }) async => const AiAgentSendResult(AiAgentSendFate.entered);
   @override
   Future<AgentUndoResult> undoEntry(String entryId) =>
       throw UnimplementedError();
@@ -96,7 +97,6 @@ Future<void> _pump(WidgetTester tester, _RecordingController controller) async {
       seedColor: kFushiDefaultSeed,
       brightness: Brightness.light,
     ),
-    designSystem: FushiDesignSystem.auto,
     glassDesign: false,
     textTheme: FushiTypeScale.buildTextTheme(const TextStyle()),
   );

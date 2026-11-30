@@ -673,7 +673,7 @@ fn stats_see_one_canonical_card_and_take_member_ids_in_the_request() {
         let w = land(t, col);
         let deck = id(DECK).text();
         let req = json!({
-            "now": ANKI_REVLOG + 86_400_000, "utcOff": 0, "rollover": 4,
+            "now": ANKI_REVLOG + 86_400_000, "utcOff": 0, "rollover": 4, "models": [],
             "recallDecks": [deck], "recall": {"ids": [w.card[1].text()], "r": [0.3]},
         });
         let rows = stats_rows(t, col, &req).unwrap();
@@ -705,7 +705,7 @@ fn stats_see_one_canonical_card_and_take_member_ids_in_the_request() {
         let report = stats_report(
             t,
             col,
-            &json!({"now": 1, "utcOff": 0, "rollover": 4, "decks": [deck]}),
+            &json!({"now": 1, "utcOff": 0, "rollover": 4, "models": [], "decks": [deck]}),
         );
         assert!(report.is_ok());
         assert!(t.conn().is_autocommit());

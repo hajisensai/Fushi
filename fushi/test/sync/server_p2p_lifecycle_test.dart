@@ -6,20 +6,21 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart'
-    show kInterconnectP2pEnabledPref;
+    show FushiP2pUnavailableError, kInterconnectP2pEnabledPref;
+import '../support/app_host_test_assembly.dart';
 
-/// app 端 P2P 挂载生命周期（H8）：挂载、卸载、启动回滚都必须走控制器的
-/// `_serializeP2p` 串行队列。修复前 `stop()` 直连运行时 `hostStop()`、启动回滚
-/// 根本不 `hostStop()`，`_attachP2p` 最后一道检查先求 `stillWanted()` 再 await
-/// 偏好——stop 落在这次 await 里时，`hostListen` 发生在 `hostStop` 之后，隧道对
-/// 公网开着却没有 host。
+/// app 端 P2P 挂载生命周期（H8）：挂载、卸载、启动回滚都必须走互联 host 运行时
+/// （引擎 `InterconnectHostRuntime`，与无头服务端同一份）的串行队列。修复前 `stop()` 直连
+/// 端点 `hostStop()`、启动回滚根本不 `hostStop()`，挂载的最后一道检查先判「还是这台 server」
+/// 再 await 偏好——stop 落在这次 await 里时，`hostListen` 发生在 `hostStop` 之后，隧道对
+/// 公网开着却没有 host。现在每趟对账开头读一次偏好，之后每个 await 都核对代号。
 
 /// 记录 host 侧隧道调用序列；端点「立即就绪」。
 class _FakeP2pPort implements InterconnectP2pHostPort {
@@ -28,12 +29,14 @@ class _FakeP2pPort implements InterconnectP2pHostPort {
   /// 端点启动这一次 await 上要做的事（测试在此插入 stop）。
   void Function()? onEnsure;
 
-  @override
-  bool get available => true;
+  /// 非 null：端点启动时抛它（模拟原生库 fushi_p2p 加载不了）。
+  Error? ensureError;
 
   @override
   Future<bool> ensure() async {
     onEnsure?.call();
+    final Error? error = ensureError;
+    if (error != null) throw error;
     return true;
   }
 
@@ -52,6 +55,9 @@ class _FakeP2pPort implements InterconnectP2pHostPort {
 
   @override
   Future<void> restart() async => calls.add('restart');
+
+  @override
+  Future<void> release() async {}
 }
 
 /// 广播成功（不碰平台通道）。
@@ -74,7 +80,7 @@ class _NoopBroadcast implements BonsoirBroadcast {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-/// 在「读 P2P 偏好」这次 await 上插入动作：attach 的每道偏好检查都经这里。
+/// 在「读 P2P 偏好」这次 await 上插入动作：每趟对账开头的那次读经这里。
 class _P2pPrefReadHook extends QueryInterceptor {
   /// 返回 true 表示已处理（之后不再回调）。参数是本次是第几次读（从 1 起）。
   bool Function(int read)? onRead;
@@ -143,9 +149,11 @@ _setUp({
     navigatorKey: GlobalKey<NavigatorState>(),
     database: () => db,
     syncDataDir: () => dir.path,
-    remoteLookupServiceFactory: () => _NoopLookupService(),
     p2pHostPort: () => port,
     broadcastFactory: broadcastFactory,
+    services: partialAppHostServices(
+      remoteLookupServiceFactory: () => _NoopLookupService(),
+    ),
   );
   return (controller: controller, port: port, repo: repo, hook: hook);
 }
@@ -160,9 +168,9 @@ bool _listenClosed(List<String> calls) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  // attach 里的 await 依次是：读偏好#1 → ensure → 读偏好#2 → 起信任区监听口 →
-  // 读偏好#3 → hostListen。stop 精确落在每个 await 上各跑一遍（不靠墙钟）。
-  for (final String point in <String>['pref#1', 'ensure', 'pref#2', 'pref#3']) {
+  // 一趟对账里的 await 依次是：读偏好 → ensure → 起信任区监听口 → hostListen。stop 精确落在
+  // 前两个 await 上各跑一遍（不靠墙钟）；起监听口那一个由下面逐拍扫的用例覆盖。
+  for (final String point in <String>['pref#1', 'ensure']) {
     test('stop 落在 attach 的 $point 上：hostStop 之后不再 hostListen', () async {
       final setup = await _setUp(
         p2pEnabled: false,
@@ -250,5 +258,58 @@ void main() {
     expect(controller.isRunning, isFalse);
     expect(setup.port.calls, contains('hostListen'), reason: '广播之前隧道已挂上');
     expect(setup.port.calls.last, 'hostStop', reason: '回滚必须把隧道一起卸下');
+  });
+
+  // 守卫 native_always_no_fallback_guard_test 看不见「把起端点当回调传进串行队列再统一兜底」
+  // 这条调用链，靠这里钉住：加载失败必须出现在界面读得到的地方，不能只进日志。
+  group('原生库加载失败', () {
+    FushiP2pUnavailableError broken() => FushiP2pUnavailableError(
+      'cannot load fushi_p2p',
+      const <String>['fushi_p2p.dll: not found'],
+    );
+
+    test('启动时 P2P 开着：host 照常起，p2pLastError 带库名与试过的路径', () async {
+      final setup = await _setUp(
+        p2pEnabled: true,
+        broadcastFactory: _NoopBroadcast.new,
+      );
+      final FushiSyncServerController controller = setup.controller;
+      addTearDown(controller.dispose);
+      setup.port.ensureError = broken();
+
+      final FushiServerStartOutcome outcome = await controller.start();
+
+      expect(outcome, isA<FushiServerStarted>());
+      expect(controller.p2pLastError, contains('cannot load fushi_p2p'));
+      expect(controller.p2pLastError, contains('fushi_p2p.dll: not found'));
+      expect(setup.port.calls, isNot(contains('hostListen')));
+    });
+
+    test('运行中打开开关：setP2pEnabled 返回后已能读到原因，并通知了界面；修好后清掉', () async {
+      final setup = await _setUp(
+        p2pEnabled: false,
+        broadcastFactory: _NoopBroadcast.new,
+      );
+      final FushiSyncServerController controller = setup.controller;
+      addTearDown(controller.dispose);
+      await controller.start();
+      expect(controller.p2pLastError, isNull);
+
+      setup.port.ensureError = broken();
+      final List<String?> seen = <String?>[];
+      void listener() => seen.add(controller.p2pLastError);
+      controller.addListener(listener);
+      addTearDown(() => controller.removeListener(listener));
+
+      await controller.setP2pEnabled(true);
+
+      expect(controller.p2pLastError, contains('cannot load fushi_p2p'));
+      expect(seen.whereType<String>(), isNotEmpty, reason: '设置页靠这次通知重建出报错那一行');
+
+      setup.port.ensureError = null;
+      await controller.setP2pEnabled(true);
+      expect(controller.p2pLastError, isNull);
+      expect(setup.port.calls, contains('hostListen'));
+    });
   });
 }

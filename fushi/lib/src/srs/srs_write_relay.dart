@@ -343,16 +343,11 @@ final class SelectingSrsNoteWriter implements SrsNoteWriter {
 final class SrsWriteRelayHost {
   SrsWriteRelayHost({
     required SrsRelayMinerResolver resolveMiner,
-    void Function()? onWritten,
     SrsNoteWriter writer = const LocalSrsNoteWriter(),
   }) : _resolveMiner = resolveMiner,
-       _onWritten = onWritten,
        _writer = writer;
 
   final SrsRelayMinerResolver _resolveMiner;
-
-  /// 写成功之后调（装配处递增复习刷新信号：主界面的牌组列表 / 计数重读，本机推送照常触发）。
-  final void Function()? _onWritten;
   final SrsNoteWriter _writer;
   final SerialJobQueue _queue = SerialJobQueue();
 
@@ -465,7 +460,6 @@ final class SrsWriteRelayHost {
             context: context,
           );
         });
-    if (outcome.result == MineResult.success) _onWritten?.call();
     return outcome;
   }
 
@@ -495,7 +489,6 @@ final class SrsWriteRelayHost {
     } else {
       await _writer.deleteNote(miner, noteId);
     }
-    _onWritten?.call();
     return <String, Object?>{SrsWriteRelayWire.ok: true};
   }
 }

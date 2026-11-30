@@ -1,14 +1,9 @@
-import 'dart:io';
-
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_client.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_locator.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
-
-/// 本机「Anki 同步客户端」数据目录名（`<support>/anki_sync`，跟着用户可配的数据根走）。
-const String kAnkiSyncDirName = 'anki_sync';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 bool _resolved = false;
 AnkiSyncSession? _session;
@@ -22,9 +17,7 @@ AnkiSyncSession? get sharedAnkiSyncSession {
   final String? exe = resolveFushiAnkiSyncExecutable();
   if (exe == null) return null;
   return _session = AnkiSyncSession(
-    root: () async => Directory(
-      p.join((await AppPaths.supportRootDirectory()).path, kAnkiSyncDirName),
-    ),
+    root: () => AppPaths.areaDirectory(EngineStorageArea.ankiSync),
     startClient: () => FushiAnkiSyncClient.start(exe),
   );
 }

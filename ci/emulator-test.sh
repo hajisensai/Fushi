@@ -31,7 +31,7 @@ done
 cd "$(dirname "$0")/../fushi"
 
 # --- 1. Start emulator if not running ---
-if ! $ADB devices 2>/dev/null | grep -q "$DEVICE.*device"; then
+if ! grep -q "$DEVICE.*device" < <($ADB devices 2>/dev/null); then
   echo ">>> Starting emulator hoshi_test..."
   $EMULATOR -avd hoshi_test -no-snapshot-load &
   $ADB wait-for-device

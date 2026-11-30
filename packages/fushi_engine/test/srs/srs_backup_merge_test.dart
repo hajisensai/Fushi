@@ -39,6 +39,7 @@ void main() {
       core: core,
       profileUid: uid,
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     return s.createNote(
       noteTypeId: s.lapisNoteTypeId,
@@ -131,7 +132,12 @@ void main() {
 
   test('只有内置行 / 没绑定的 profile 不导出（不造空单元）', () async {
     final String uid = uuidV7();
-    await SrsDbStore.open(core: backupSrs.core, profileUid: uid, deviceId: 'd');
+    await SrsDbStore.open(
+      core: backupSrs.core,
+      profileUid: uid,
+      deviceId: 'd',
+      engine: FfiFsrsEngine.create(),
+    );
     expect(
       await exportUnits(<SrsBackupProfile>[
         SrsBackupProfile(uid: uid, name: '只打开过'),
@@ -246,6 +252,7 @@ void main() {
         core: localSrs.core,
         profileUid: localUid,
         deviceId: 'dev',
+        engine: FfiFsrsEngine.create(),
       );
       final Directory usb = Directory(p.join(work.path, 'usb'))..createSync();
       await srsSyncFolderLocation(
@@ -263,10 +270,10 @@ void main() {
         isTrue,
         reason: '$locations',
       );
-      final Object? before = localSrs.core.sync2(<String, Object?>{
-        'op': 'collection_info',
-        'profile': localUid,
-      }).map['collection'];
+      final Object? before = localSrs.core.sync2(
+        SrsKernelOp.collectionInfo,
+        <String, Object?>{'profile': localUid},
+      ).map['collection'];
       locals.add((id: 1, name: '日语', uid: localUid));
 
       final List<SrsBackupMergeResult> r = await merge(units);
@@ -276,8 +283,7 @@ void main() {
       expect(await noteCount(localSrs.core, uid), 1);
       expect(await noteCount(localSrs.core, localUid), 0);
       expect(
-        localSrs.core.sync2(<String, Object?>{
-          'op': 'collection_info',
+        localSrs.core.sync2(SrsKernelOp.collectionInfo, <String, Object?>{
           'profile': localUid,
         }).map['collection'],
         before,

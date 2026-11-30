@@ -2189,7 +2189,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Future<File> _remoteSrtDestination(RemoteAudiobookInfo book) async {
     final String safeKey = _safeRemoteBookKey(book.title ?? book.identity);
     return _remoteTempFile(
-      dirName: 'hibiki_remote_audiobooks',
+      area: AppStorageArea.remoteAudiobookDownloadsTemp,
       identity: InterconnectDownloadManager.srtAudiobookTaskId(book.identity),
       fileName: 'srt_$safeKey.fushiaudio',
     );
@@ -2198,7 +2198,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 有声书包下载临时目标文件（`.fushiaudio`）。
   Future<File> _remoteAudiobookDestination(RemoteBookInfo book) async {
     return _remoteTempFile(
-      dirName: 'hibiki_remote_audiobooks',
+      area: AppStorageArea.remoteAudiobookDownloadsTemp,
       identity: InterconnectDownloadManager.bookTaskId(book.downloadId),
       fileName: '${_safeRemoteBookKey(book.title)}.fushiaudio',
     );
@@ -2206,15 +2206,16 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
 
   /// 本地有声书解包落盘根目录（与 [LocalLibraryHostService] 同源
   /// `<appDirectory>/audiobooks`，确保导入位置与 host 导入一致）。
-  Directory _audiobookDatabaseRoot() =>
-      Directory(p.join(appModel.appDirectory.path, 'audiobooks'));
+  Directory _audiobookDatabaseRoot() => Directory(
+    EngineStorageArea.audiobooks.pathUnder(appModel.appDirectory.path),
+  );
 
   Future<File> _remoteBookDestination(RemoteBookInfo book) async {
     final Future<File> Function(RemoteBookInfo book)? injected =
         _pageWidget.remoteBookDownloadDestination;
     if (injected != null) return injected(book);
     return _remoteTempFile(
-      dirName: 'hibiki_remote_books',
+      area: AppStorageArea.remoteBookDownloadsTemp,
       identity: InterconnectDownloadManager.bookTaskId(book.downloadId),
       fileName: '${_safeRemoteBookKey(book.title)}.epub',
     );
@@ -2223,13 +2224,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 三种远端下载临时落点的共用骨架（BUG-3337）：按**任务身份**分目录
   /// （[remoteDownloadTempFile]），书名派生的 [fileName] 只作 basename。
   Future<File> _remoteTempFile({
-    required String dirName,
+    required AppStorageArea area,
     required String identity,
     required String fileName,
   }) async {
-    final Directory temp = await getTemporaryDirectory();
     final File file = remoteDownloadTempFile(
-      root: Directory(p.join(temp.path, dirName)),
+      root: await AppPaths.areaDirectory(area),
       identity: identity,
       fileName: fileName,
     );

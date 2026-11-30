@@ -77,7 +77,7 @@ void main() {
     ]) {
       expect(plan, contains(guard));
     }
-    // full() 同时打开包测试：R8 / JVM 校验要的 Android .so 由那几步编。
+    // full() 同时打开包测试（全量 = 主应用单测 + 包测试都跑）。
     final String fullFn = plan.substring(
       plan.indexOf('full() {'),
       plan.indexOf('exit 0'),
@@ -87,8 +87,9 @@ void main() {
   });
 
   test('plan 的全量 pattern 是 R8 门 pattern 的超集', () {
-    // build job 的 R8 / JVM 步骤按 steps.r8 的 pattern 决定跑不跑，而它们要的原生库只在
-    // packages == true 时编；R8 门命中却没判全量，这两步会因缺库失败。
+    // build job 的 R8 / JVM 步骤按 steps.r8 的 pattern 决定跑不跑；R8 门命中的改动面（Android / 原生 /
+    // 插件 / pubspec）选测看不全，必须判全量。（Android 的 .so 由同一个门下的 android-native-libs 备，
+    // 不再依赖 packages 输出。）
     final List<String> plan = alternatives(job('plan'));
     final List<String> r8 = alternatives(job('build'));
     expect(r8.length, greaterThanOrEqualTo(8), reason: 'R8 pattern 解析塌了');
@@ -106,15 +107,14 @@ void main() {
     }
   });
 
-  test('包测试及其原生库步骤在 packages 没改动时跳过，改了就跑', () {
+  test('包测试及其专用准备步骤在 packages 没改动时跳过，改了就跑', () {
     final String build = job('build');
     const String gate = "if: needs.plan.outputs.packages == 'true'";
     for (final String step in <String>[
-      'Build fushi_fsrs (Linux x64, id_audit + raw_sql) for package tests',
-      'Build fushi_compute (Linux .so + Android arm64-v8a)',
-      'Build fushi_rwkv (Linux .so + Android arm64-v8a)',
-      'Build fushi_music (Linux .so + Android arm64-v8a)',
-      'Build fushi_corpus (Linux .so + Android arm64-v8a)',
+      // 包测试要的 Rust 库是 host-test-libs job 编好的 artifact（只下载，不挂门）；挂门的是只为包测试
+      // 服务的准备步骤与包测试本身。
+      'Restore RWKV weights cache',
+      'Fetch RWKV weights (pinned URL, SHA-256 checked)',
       'Run package tests',
     ]) {
       final int at = build.indexOf('- name: $step\n');

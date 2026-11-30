@@ -3,12 +3,12 @@
 /// - [OnlineCtlKind]：`--kind manga|anime|novel` 的解析；
 /// - [parseCtlIndexRanges]：`--chapters 1-10,15,20-` 的解析；
 /// - [CtlOnlineTaskRegistry]：CLI 发起、没有现成下载中心承载的长任务（LNReader 整本下载）；
-/// - [CtlDiscoveryResultCache]：`discover search` 的结果按短 id 暂存，供 `discover get` 取回；
 /// - [homeTabFromCtlName] / [kCtlNavigationNames]：`nav go <页面>` 的名字表；
 /// - [resolveCtlPlaybackTarget]：`play --target video|audiobook` 的选择。
 library;
 
-import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
+import 'package:fushi_cli/fushi_cli.dart'
+    show CtlFailure, ProcessLocalId, ProcessLocalTable;
 
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/home_tab.dart';
@@ -90,7 +90,7 @@ class CtlOnlineTask {
     required this.createdAt,
   });
 
-  final String id;
+  final ProcessLocalId id;
   final String kind;
   final String title;
   final int total;
@@ -109,7 +109,7 @@ class CtlOnlineTask {
   bool cancelRequested = false;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
+    'id': id.value,
     'kind': kind,
     'title': title,
     'status': status,
@@ -137,33 +137,32 @@ class CtlOnlineTaskRegistry {
 
   /// 保留的已结束任务条数上限（运行中的不计、不淘汰）。
   final int maxFinished;
-  final List<CtlOnlineTask> _tasks = <CtlOnlineTask>[];
-  int _next = 0;
+  late final ProcessLocalTable<CtlOnlineTask> _tasks =
+      ProcessLocalTable<CtlOnlineTask>(
+        't',
+        capacity: maxFinished,
+        evictable: (CtlOnlineTask task) => task.status != 'running',
+      );
 
-  List<CtlOnlineTask> get tasks => List<CtlOnlineTask>.unmodifiable(_tasks);
+  List<CtlOnlineTask> get tasks =>
+      List<CtlOnlineTask>.unmodifiable(_tasks.values);
 
-  CtlOnlineTask? byId(String id) {
-    for (final CtlOnlineTask task in _tasks) {
-      if (task.id == id) return task;
-    }
-    return null;
-  }
+  CtlOnlineTask? byId(String id) => _tasks[id];
 
   CtlOnlineTask start({
     required String kind,
     required String title,
     required int total,
   }) {
-    final CtlOnlineTask task = CtlOnlineTask(
-      id: 't${++_next}',
-      kind: kind,
-      title: title,
-      total: total,
-      createdAt: _clock(),
+    return _tasks.add(
+      (ProcessLocalId id) => CtlOnlineTask(
+        id: id,
+        kind: kind,
+        title: title,
+        total: total,
+        createdAt: _clock(),
+      ),
     );
-    _tasks.add(task);
-    _trim();
-    return task;
   }
 
   /// 请求取消运行中的任务；已结束的任务抛 409，没有这个任务抛 404。
@@ -188,44 +187,8 @@ class CtlOnlineTaskRegistry {
       ..error = error
       ..resultKey = resultKey
       ..finishedAt = _clock();
-    _trim();
+    _tasks.prune();
   }
-
-  void _trim() {
-    final List<CtlOnlineTask> finished = _tasks
-        .where((CtlOnlineTask t) => t.status != 'running')
-        .toList();
-    final int excess = finished.length - maxFinished;
-    if (excess <= 0) return;
-    for (final CtlOnlineTask task in finished.take(excess)) {
-      _tasks.remove(task);
-    }
-  }
-}
-
-/// `discover search` 的结果按短 id（`r1`、`r2`…）暂存，`discover get <id>` 取回原对象。
-///
-/// 发现条目没有跨进程稳定的短身份（源内 id 常是整条 URL），而下载必须拿到搜索时
-/// 的原对象（带已物化的 payload），所以由 app 进程持有、按 LRU 保留最近 [capacity] 条。
-class CtlDiscoveryResultCache<T> {
-  CtlDiscoveryResultCache({this.capacity = 500});
-
-  final int capacity;
-  final Map<String, T> _byId = <String, T>{};
-  int _next = 0;
-
-  String put(T value) {
-    final String id = 'r${++_next}';
-    _byId[id] = value;
-    while (_byId.length > capacity) {
-      _byId.remove(_byId.keys.first);
-    }
-    return id;
-  }
-
-  T? operator [](String id) => _byId[id];
-
-  int get length => _byId.length;
 }
 
 /// `nav go` 接受的页面名 → 顶层页签（含别名）。

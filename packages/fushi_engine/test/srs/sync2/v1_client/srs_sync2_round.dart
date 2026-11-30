@@ -24,7 +24,7 @@ import 'dart:typed_data';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' as live;
 import 'srs_location_crypto.dart';
 import 'srs_location_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsSync2Result;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
 /// 一轮同步要的内核接口（[SrsDbStore] 实现；测试可替身）。
 // 冻结时唯一的改动：宿主接口与当前版本逐字相同（SrsDbStore 实现的是当前那份），改成转出当前的。
@@ -122,10 +122,10 @@ Future<SrsSync2Report> srsSync2Round({
 }) async {
   final SrsSync2Report report = SrsSync2Report();
   // meta.json：协议版本与集合身份，创建后只读（§6.1）；加密握手（§9）以位置上的 kdf 为准。
-  final Map<String, Object?> id = (await host.sync2Command(<String, Object?>{
-    'op': 'identity',
-    'now': nowMs(),
-  })).map;
+  final Map<String, Object?> id = (await host.sync2Command(
+    SrsKernelOp.identity,
+    <String, Object?>{'now': nowMs()},
+  )).map;
   final SrsLocationHandshake hs = await srsLocationHandshake(
     location,
     key: key,
@@ -183,9 +183,11 @@ Future<SrsSync2Report> srsSync2Round({
   ];
 
   // 2. 定要拉的段 → 拉 → 收。
-  final Map<String, Object?> plan = (await host.sync2Command(<String, Object?>{
-    'op': 'plan',
-  }, blobs: heads)).map;
+  final Map<String, Object?> plan = (await host.sync2Command(
+    SrsKernelOp.plan,
+    const <String, Object?>{},
+    heads,
+  )).map;
   // 本机身份的段只用来比链找分叉点：内核在收段会话里跨批累积、收尾才换身份（[SrsSync2Host.sync2IngestBegin]），
   // 所以它们和别的段一样受字节预算约束。
   final List<String> wanted = <String>[
@@ -240,12 +242,12 @@ Future<SrsSync2Report> srsSync2Round({
   onUploadStart?.call();
   int upto = 0;
   while (true) {
-    final SrsSync2Result out = await host.sync2Command(<String, Object?>{
-      'op': 'outbox',
-      'location': progressId,
-      'key': keyHex,
-      if (outboxBudgetBytes != null) 'maxBytes': outboxBudgetBytes,
-    });
+    final SrsSync2Result out = await host
+        .sync2Command(SrsKernelOp.outbox, <String, Object?>{
+          'location': progressId,
+          'key': keyHex,
+          if (outboxBudgetBytes != null) 'maxBytes': outboxBudgetBytes,
+        });
     upto = (out.map['upto'] as int?) ?? 0;
     if (out.files.isEmpty) break;
     await srsRunPooled(out.files, kSrsSync2Concurrency, (
@@ -254,11 +256,13 @@ Future<SrsSync2Report> srsSync2Round({
       await location.put(f.$1, f.$2);
       report.uploaded++;
     });
-    final Map<String, Object?> ack = (await host.sync2Command(<String, Object?>{
-      'op': 'outbox_ack',
-      'location': progressId,
-      'segments': out.map['segments'],
-    })).map;
+    final Map<String, Object?> ack = (await host.sync2Command(
+      SrsKernelOp.outboxAck,
+      <String, Object?>{
+        'location': progressId,
+        'segments': out.map['segments'],
+      },
+    )).map;
     if (ack['accepted'] != true) {
       // 发件与确认之间段被改切（只会是并发的另一轮跑了合并）：没对上的段不算数，这一轮不写 head，
       // 下一轮按当前切法从水位续发。
@@ -270,27 +274,25 @@ Future<SrsSync2Report> srsSync2Round({
   }
   // 状态摘要随 head 发布（§4.5：同一版本向量下两台设备摘要不同 = 确定性 bug）。全库扫描，内核只在版本向量
   // 变了且离上次满 [kSrsSync2DigestInterval] 时才重算，读连接上算、不占写锁。
-  await host.sync2Command(<String, Object?>{
-    'op': 'digest',
+  await host.sync2Command(SrsKernelOp.digest, <String, Object?>{
     'now': nowMs(),
     'minIntervalMs': kSrsSync2DigestInterval.inMilliseconds,
   });
   final String self =
-      (await host.sync2Command(<String, Object?>{
-            'op': 'identity',
+      (await host.sync2Command(SrsKernelOp.identity, <String, Object?>{
             'now': nowMs(),
           })).map['device']!
           as String;
   // head 内容（发布的段、ack、摘要）与上次写到这个位置的相同就不写：每写一次 head 都会唤醒连着这个位置的全部设备
   // （互联 host 按 head 写入推进长轮询令牌，写的设备自己也在等），空 head 让同步一轮接一轮不停。上次那个 head
   // 此刻不在位置上（写 head 前断网 / 被清掉）就照写。
-  SrsSync2Result head = await host.sync2Command(<String, Object?>{
-    'op': 'head',
-    'location': progressId,
-    'upto': upto,
-    'now': nowMs(),
-    'skipUnchangedMs': kSrsSync2HeadHeartbeat.inMilliseconds,
-  });
+  SrsSync2Result head = await host
+      .sync2Command(SrsKernelOp.head, <String, Object?>{
+        'location': progressId,
+        'upto': upto,
+        'now': nowMs(),
+        'skipUnchangedMs': kSrsSync2HeadHeartbeat.inMilliseconds,
+      });
   if (head.map['unchanged'] == true) {
     final String last = head.map['path']! as String;
     final String lastName = last.substring(last.lastIndexOf('/') + 1);
@@ -298,8 +300,7 @@ Future<SrsSync2Report> srsSync2Round({
       'devices/$self',
     )).any((SrsLocationEntry f) => f.name == lastName);
     if (present) return report;
-    head = await host.sync2Command(<String, Object?>{
-      'op': 'head',
+    head = await host.sync2Command(SrsKernelOp.head, <String, Object?>{
       'location': progressId,
       'upto': upto,
       'now': nowMs(),

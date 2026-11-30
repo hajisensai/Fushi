@@ -45,7 +45,7 @@ typedef _CloseC = ffi.Void Function(ffi.Pointer<Fp2pEndpoint>);
 typedef _CloseDart = void Function(ffi.Pointer<Fp2pEndpoint>);
 
 /// `fp2p_*` 符号表。构造时就把全部符号解析完：缺符号 = 库不对，立刻抛
-/// [ArgumentError]，由 [FushiP2p.load] 转成「不可用」。可选符号（后加的、旧原生库
+/// [ArgumentError]，由 [FushiP2p.load] 转成带路径的 [FushiP2pUnavailableError]。可选符号（后加的、旧原生库
 /// 没有也不影响其余能力的）用 `providesSymbol` 查，缺了是 null。
 class FushiP2pBindings {
   FushiP2pBindings(ffi.DynamicLibrary lib)

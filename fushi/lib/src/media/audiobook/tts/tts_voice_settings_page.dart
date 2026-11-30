@@ -61,6 +61,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_local_page.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 const Duration _kSaveDebounce = Duration(milliseconds: 600);
 
@@ -121,7 +122,8 @@ String? ttsPromptTextFromFileName(String path) {
 }
 
 /// 「选择文件」复制进来的参考音频所在目录名（app 数据目录下）。
-const String kTtsReferenceAudioDirName = 'tts_reference_audio';
+final String kTtsReferenceAudioDirName =
+    AppStorageArea.ttsReferenceAudio.relativePath;
 
 /// 删掉 [removed] 这份声音后，它的参考音频副本能不能一起删：只认 app 复制进
 /// [referenceDir] 的文件（用户手填的任意路径绝不碰），且 [remaining] 里没有别的
@@ -174,7 +176,7 @@ Future<void> deleteOrphanedTtsReferenceAudio(
     final String? orphan = ttsOrphanedReferenceAudio(
       removed: removed,
       remaining: remaining,
-      referenceDir: p.join(support.path, kTtsReferenceAudioDirName),
+      referenceDir: AppStorageArea.ttsReferenceAudio.pathUnder(support.path),
     );
     if (orphan == null) return;
     final File file = File(orphan);
@@ -980,7 +982,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
     try {
       final Directory support = await enginePaths.supportRootDirectory();
       final Directory dir = Directory(
-        p.join(support.path, kTtsReferenceAudioDirName),
+        AppStorageArea.ttsReferenceAudio.pathUnder(support.path),
       );
       await dir.create(recursive: true);
       // 同名不同文件互不覆盖：时间戳前缀。原名保留，方便用户认。

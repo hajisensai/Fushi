@@ -13,7 +13,7 @@ enum SrsSearchErrorKind {
   /// 合法的 Anki 语法，但本子集不支持（如 `rated:`、`prop:ease`、`nc:`）。
   unsupported,
 
-  /// 求值用的原生内核（native/fushi_fsrs）不可用或拒收了数据：与查询本身无关。
+  /// 求值用的原生内核（native/fushi_fsrs）拒收了数据或求值失败：与查询本身无关。
   unavailable,
 }
 

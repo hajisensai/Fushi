@@ -3,10 +3,16 @@
 // Windows 上让同一目标的替换互斥（系统临时目录里一个锁文件上的字节区间锁，
 // BUG-4801）。各平台共有的「全部写者成功」在 atomic_text_file_concurrent_test.dart；
 // 这里钉 Windows 这一侧自己的事：互斥不往目标目录里放东西、锁文件不长大、
-// 出错的写者不把锁带走、一个目标卡住不耽误别的目标。
+// 出错的写者不把锁带走、一个目标卡住不耽误别的目标、锁文件打不开时怎么办。
+//
+// 这里的锁文件是整机共用的那一份（别的 worktree 的测试、正在跑的 app 都在用），
+// 只许开它、锁自己目标的字节，**不许删它**：要删锁文件的用例在
+// atomic_text_file_lock_contention_windows_test.dart，那里的子进程用私有的
+// 系统临时目录。
 @TestOn('windows')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -17,6 +23,68 @@ import 'package:test/test.dart';
 
 File _lockFile() =>
     File(p.join(Directory.systemTemp.path, kAtomicWriteReplaceLockFileName));
+
+/// 打开结果按剧本来的锁文件：前几次打开以 [failures] 里的系统错误码失败，之后
+/// [failForever] 为真就一直以最后一个错误码失败，否则打开磁盘上真的那一份。
+class _ScriptedLockFile implements File {
+  _ScriptedLockFile(this.path, this.failures, {required this.failForever});
+
+  @override
+  final String path;
+  final List<int> failures;
+  final bool failForever;
+  int opens = 0;
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) {
+    opens += 1;
+    if (opens <= failures.length || failForever) {
+      final int code = opens <= failures.length
+          ? failures[opens - 1]
+          : failures.last;
+      return Future<RandomAccessFile>.error(
+        FileSystemException(
+          'Cannot open file',
+          path,
+          OSError('scripted', code),
+        ),
+      );
+    }
+    return Zone.root.run(() => File(path)).open(mode: mode);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 在一个新 isolate 里（锁文件对象每个 isolate 建一次）按剧本打开锁文件，对
+/// [targetPath] 原子写一次。返回 `[打开次数, 耗时毫秒, 写入抛出的系统错误码]`，
+/// 写入成功时错误码是 0。
+Future<List<int>> _writeWithScriptedLockOpens(
+  String targetPath,
+  List<int> failures, {
+  required bool failForever,
+}) => Isolate.run<List<int>>(() async {
+  _ScriptedLockFile? lock;
+  final Stopwatch elapsed = Stopwatch()..start();
+  int errorCode = 0;
+  await IOOverrides.runZoned(
+    () async {
+      try {
+        await writeTextFileAtomically(File(targetPath), 'written');
+      } on FileSystemException catch (error) {
+        errorCode = error.osError?.errorCode ?? -1;
+      }
+    },
+    createFile: (String path) {
+      if (p.basename(path) != kAtomicWriteReplaceLockFileName) {
+        return Zone.root.run(() => File(path));
+      }
+      return lock = _ScriptedLockFile(path, failures, failForever: failForever);
+    },
+  );
+  return <int>[lock!.opens, elapsed.elapsedMilliseconds, errorCode];
+});
 
 void main() {
   late Directory temporary;
@@ -186,17 +254,55 @@ void main() {
     }
   });
 
-  test('锁文件被清理工具删掉：下一次写入照常', () async {
-    final File target = File(p.join(temporary.path, 'page.json'));
-    await writeTextFileAtomically(target, 'first');
-    // 没有写入在进行时锁文件没人打开着，删得掉；测试并行跑时别的 isolate 可能
-    // 正好拿着它，那就删不掉——两种情况下一次写入都得成功。
-    try {
-      _lockFile().deleteSync();
-    } on FileSystemException {
-      // 别的测试 isolate 正拿着：等价于「没被删」。
-    }
-    await writeTextFileAtomically(target, 'second');
-    expect(target.readAsStringSync(), 'second');
+  // BUG-5620：锁文件正被别的进程删掉的那一刻，打开以「共享冲突」（32，删除方
+  // 的句柄还开着）或「拒绝访问」（5，已打上删除标记）失败；删除方关句柄后名字
+  // 空出来，再开就成。真删的多进程用例在
+  // atomic_text_file_lock_contention_windows_test.dart，这里钉协议本身。
+  group('BUG-5620 锁文件打不开', () {
+    test('正在被删（32、再 5）：等删除过去再开，写入成功', () async {
+      final File target = File(p.join(temporary.path, 'page.json'));
+      final List<int> outcome = await _writeWithScriptedLockOpens(
+        target.path,
+        const <int>[32, 5],
+        failForever: false,
+      );
+      expect(outcome[2], 0, reason: '写入不该失败');
+      expect(outcome[0], 3, reason: '两次过渡状态之后第三次打开成功');
+      expect(target.readAsStringSync(), 'written');
+      expect(temporary.listSync(), hasLength(1), reason: '不留临时文件');
+    });
+
+    test('一直拒绝访问（%TEMP% 不可写）：等到上限后抛原错误，不留临时文件', () async {
+      final File target = File(p.join(temporary.path, 'page.json'));
+      final List<int> outcome = await _writeWithScriptedLockOpens(
+        target.path,
+        const <int>[5],
+        failForever: true,
+      );
+      expect(outcome[2], 5);
+      expect(outcome[0], greaterThan(1));
+      expect(
+        outcome[1],
+        greaterThanOrEqualTo(kAtomicWriteLockFileOpenWaitLimit.inMilliseconds),
+      );
+      expect(
+        outcome[1],
+        lessThan(kAtomicWriteLockFileOpenWaitLimit.inMilliseconds * 3),
+        reason: '有上限，不无限等',
+      );
+      expect(temporary.listSync(), isEmpty);
+    });
+
+    test('别的错误（系统临时目录不存在，errno 3）：不等，只开一次就抛', () async {
+      final File target = File(p.join(temporary.path, 'page.json'));
+      final List<int> outcome = await _writeWithScriptedLockOpens(
+        target.path,
+        const <int>[3],
+        failForever: true,
+      );
+      expect(outcome[2], 3);
+      expect(outcome[0], 1);
+      expect(temporary.listSync(), isEmpty);
+    });
   });
 }

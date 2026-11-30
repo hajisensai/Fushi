@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
+
+import '../helpers/native_registry.dart';
 
 /// 守卫（2026-09-30）：build-multiplatform.yml 的 PR 路径门。
 ///
@@ -257,10 +260,13 @@ void main() {
       '.github/actions/native-store-names/names.sh': all,
       '.github/actions/native-artifact-store/action.yml': all,
       '.github/actions/provide-baked-secrets/action.yml': apps,
-      '.github/actions/setup-fushi-compute/action.yml': apps,
-      '.github/actions/setup-fushi-rwkv/action.yml': apps,
       '.github/scripts/verify_torrent_abi.sh': <String>{'macos', 'server'},
       '.github/scripts/check_glibc_baseline.sh': <String>{'server'},
+      // 原生库登记表与它的读取实现：每个平台 job 的随包清单 / 缺库语义 / 持久库件名都从它派生。
+      'native/crates.json': all,
+      'tool/native_crates.py': all,
+      // Windows runner 的 CMake 读登记表的实现（Linux app 不在 CI 构建）。
+      'native/fushi_native_libs.cmake': <String>{'windows'},
       // strings.g.dart 不入库：三个 app job 编译前跑 gen-i18n action → fushi/tool/gen_i18n.dart，
       // 改生成器 / action 要在三个平台上真跑一次（Windows runner 的 bash / dart 路径不同）。
       // linux-server 不编 app（fushi_server 闭包不依赖 package:fushi），不跑生成。
@@ -307,17 +313,62 @@ void main() {
     );
   });
 
+  test('每个平台 job 间接读到的原生库登记表都被它的路由覆盖', () {
+    // 上一条只看得见 job 正文里写出来的路径。登记表是间接读的：`flutter build` 的 CMake / Xcode
+    // 构建阶段、names.sh（持久库件名）、bootstrap 类脚本都经 tool/native_crates.py 读
+    // native/crates.json——只改登记表（某个库 always → optional、换产物名）的 PR 会改变随包行为，
+    // 却在 job 正文里找不到一个字。所以按「读登记表的文件」的传递闭包判定每个 job 读不读它。
+    final Set<String> readers = nativeRegistryReaders(_repo);
+    final List<String> offenders = <String>[];
+    int reading = 0;
+    for (final MapEntry<String, String> g in gatedJobs.entries) {
+      final String body = (jobs[g.value] ?? '')
+          .split('\n')
+          .where((String l) => !l.trimLeft().startsWith('#'))
+          .join('\n');
+      if (!readsNativeRegistry(body, readers)) continue;
+      reading++;
+      final Set<String> builds = nativeAppBuildPlatforms(body);
+      for (final String input in <String>[
+        ...nativeRegistryFiles,
+        if (builds.contains('windows') || builds.contains('linux'))
+          nativeRegistryCmakeModule,
+      ]) {
+        if (!(routes[g.key]?.hasMatch(input) ?? false)) {
+          offenders.add('${g.value}：$input（路由 ${g.key} 不覆盖）');
+        }
+      }
+    }
+    expect(
+      reading,
+      gatedJobs.length,
+      reason: '四个平台 job 都经 native-store-names 读登记表；闭包判定失效了？',
+    );
+    expect(
+      offenders,
+      isEmpty,
+      reason: '这些 job 读原生库登记表，但只改登记表的 PR 不会开它们：\n${offenders.join('\n')}',
+    );
+  });
+
   test('每个平台 job restore 的持久库件，其输入目录（names.sh）都被它的路由覆盖', () {
     final String script = namesScript.readAsStringSync().replaceAll(
       '\r\n',
       '\n',
     );
+    // 非 crate 输入在 names.sh 里写成字面量数组；crate 的输入取自登记表
+    // （`X=($(crate_paths <crate>))` → tool/native_crates.py paths <crate>）。
     final Map<String, List<String>> arrays = <String, List<String>>{
       for (final RegExpMatch m in RegExp(
-        r'^([A-Z0-9_]+)=\(([^)]*)\)$',
+        r'^([A-Z0-9_]+)=\(([^)$]*)\)$',
         multiLine: true,
       ).allMatches(script))
         m.group(1)!: m.group(2)!.trim().split(RegExp(r'\s+')),
+      for (final RegExpMatch m in RegExp(
+        r'^([A-Z0-9_]+)=\(\$\(crate_paths ([a-z0-9_]+)\)\)$',
+        multiLine: true,
+      ).allMatches(script))
+        m.group(1)!: nativeCrates(_repo, <String>['paths', m.group(2)!]),
     };
     expect(arrays.keys, containsAll(<String>['TORRENT', 'P2P', 'ANKI_SYNC']));
     final List<String> offenders = <String>[];
@@ -383,8 +434,10 @@ void main() {
         '.github/scripts/verify_torrent_abi.sh',
         '.github/scripts/check_glibc_baseline.sh',
         '.github/workflows/build-multiplatform.yml',
+        ...nativeRegistryFiles,
+        nativeRegistryCmakeModule,
       ])
-        if (routed(p).isNotEmpty && !_githubPathFilterMatches(filter, p)) p,
+        if (routed(p).isNotEmpty && !githubPathFilterMatches(filter, p)) p,
     ];
     expect(
       blocked,
@@ -421,7 +474,6 @@ void main() {
       'working-directory: packages/fushi_torrent',
       'native/fushi_p2p/verify_abi.sh',
       'FUSHI_P2P_LIB:',
-      "grep -q 'native library not found'",
       'native/fushi_anki_sync/build.sh --debug --install-dir build/fushi_server_linux/bundle/bin',
       'dart build cli --target packages/fushi_server/bin/fushi_server.dart',
       '.github/scripts/fetch_onnxruntime_nuget.py "\$ORT_VERSION" linux-x64',
@@ -486,8 +538,8 @@ void main() {
     final String pbxproj = File(
       'macos/Runner.xcodeproj/project.pbxproj',
     ).readAsStringSync();
-    expect(pbxproj, contains('bundle_fushi_torrent.sh'));
-    expect(File('macos/bundle_fushi_torrent.sh').existsSync(), isTrue);
+    expect(pbxproj, contains('bundle_native_libs.sh'));
+    expect(File('macos/bundle_native_libs.sh').existsSync(), isTrue);
   });
 }
 
@@ -611,27 +663,6 @@ List<String> _anchorPaths(String yaml, String anchor) {
   return out;
 }
 
-/// GitHub paths 过滤语义的最小实现：按顺序求值，后出现的匹配覆盖先出现的，`!` 取反。
-/// 只支持本仓用到的 `**` / `*`。
-bool _githubPathFilterMatches(List<String> patterns, String path) {
-  bool included = false;
-  for (final String raw in patterns) {
-    final bool negate = raw.startsWith('!');
-    final String glob = negate ? raw.substring(1) : raw;
-    final StringBuffer re = StringBuffer('^');
-    for (int i = 0; i < glob.length; i++) {
-      final String c = glob[i];
-      if (c == '*' && i + 1 < glob.length && glob[i + 1] == '*') {
-        re.write('.*');
-        i++;
-      } else if (c == '*') {
-        re.write('[^/]*');
-      } else {
-        re.write(RegExp.escape(c));
-      }
-    }
-    re.write(r'$');
-    if (RegExp(re.toString()).hasMatch(path)) included = !negate;
-  }
-  return included;
-}
+/// 仓库根（测试 cwd 是 `fushi/`）。登记表里一个原生 crate 的输入路径经 `nativeCrates(_repo, ['paths', …])`
+/// 取（names.sh 用的同一个实现 tool/native_crates.py，不在 Dart 里再算一遍）。
+final String _repo = path.normalize(path.absolute('..'));

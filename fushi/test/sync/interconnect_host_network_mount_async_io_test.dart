@@ -23,8 +23,8 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/live_transcode.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 假网络盘路径标记（跨平台：只看路径里有没有这一段）。
 const String _kNetSegment = '__fushi_net_mount__';
@@ -347,11 +347,10 @@ void main() {
 
   tearDownAll(() => http.close(force: true));
 
-  LocalLibraryHostService makeService() => LocalLibraryHostService(
-    db: db,
+  LocalLibraryHostService makeService() => partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true),
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     videoSubtitleExplicitLanguage: () => 'ja',
@@ -371,7 +370,7 @@ void main() {
   /// 在网络盘 IOOverrides 里起 host（请求处理跟着 listen 时的 zone 走），返回 base URL。
   Future<(FushiSyncServer, String)> startHost({String? syncDataDir}) async {
     final FushiSyncServer server = await _withNetMount(mount, () async {
-      final FushiSyncServer s = FushiSyncServer(
+      final FushiSyncServer s = partialSyncServer(
         syncDataDir: syncDataDir ?? p.join(tmp.path, 'srv'),
         port: 0,
         token: _kToken,

@@ -56,13 +56,7 @@ void main() {
       expect(m, isNot(contains('op too large')));
     });
 
-    test('需要内核、包里的原因、其他错误照旧', () {
-      expect(
-        srsImportFailureMessage(
-          const SrsImportException(SrsImportException.needsKernel, 'zstd'),
-        ),
-        t.srs_import_needs_kernel,
-      );
+    test('包里的原因、其他错误照旧', () {
       expect(
         srsImportFailureMessage(
           const SrsImportException(SrsImportException.corrupt, 'not a zip'),

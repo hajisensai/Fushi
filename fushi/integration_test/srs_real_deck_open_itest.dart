@@ -19,7 +19,6 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/startup/test_environment.dart';
-import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -95,10 +94,7 @@ void main() {
     final ProviderContainer container = ProviderScope.containerOf(
       appModel.navigatorKey.currentContext!,
     );
-    final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
-    _log('[srs-open] canSchedule=${store.canSchedule}');
-
-    expect(store.canSchedule, isTrue, reason: '排程内核不可用时复习页不出卡面');
+    expect(await container.read(srsStoreProvider.future), isNotNull);
 
     /// 打开一次复习页，按时间线记到卡片内容进 DOM，返回毫秒（没等到返回 -1）。
     Future<int> openOnce(String label) async {

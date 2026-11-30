@@ -3,23 +3,34 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/settings/storage_usage_actions.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
 /// 反馈 jg3XoDVISk：存储页「清除全部缓存」的计划与执行原语。
 ///
-/// 红线是「不碰用户数据」：可删（[kDeletableEntryCategories]）≠ 缓存。封面里有手动
-/// 封面、浏览器数据里有登录态、备份包就是用户数据副本——这些只能逐条删。
+/// 红线是「不碰用户数据」：逐条可删（[StorageEntryDeletability.confirm]）≠ 缓存
+/// （[StorageEntryDeletability.cacheBulk]）。封面里有手动封面、浏览器数据里有登录态、
+/// 备份包就是用户数据副本——这些最多只能逐条删。
 void main() {
+  // 每个用例换自己的删路径原语；明细带的是同一个「删除 = 删路径」的所有者。
+  Future<String?> Function(List<String> paths) deleteFiles =
+      (List<String> _) async => fail('本用例不该删东西');
+  final StorageFilesOwner files = StorageFilesOwner(
+    deleteFiles: (List<String> paths) => deleteFiles(paths),
+  );
+
   StorageEntryUsage entry(
     String path,
     int bytes, {
-    StorageEntryKind kind = StorageEntryKind.derivedFile,
+    StorageEntryDeletability deletability = StorageEntryDeletability.cacheBulk,
+    StorageEntryOwner? owner,
   }) => StorageEntryUsage(
     id: path,
     label: path,
     bytes: bytes,
     paths: <String>[path],
-    kind: kind,
+    owner: owner ?? files,
+    deletability: deletability,
   );
 
   StorageCategoryUsage category(
@@ -31,68 +42,98 @@ void main() {
     entries: entries,
   );
 
-  StorageUsageActions actions(
-    Future<String?> Function(List<String> paths) deleteFiles,
-  ) => StorageUsageActions(
-    booksProvider: () async => const <StorageBookRef>[],
-    dictionaryNamesProvider: () async => const <String>[],
-    deleteBook: (String _) async => fail('清缓存不许走书籍删除'),
-    deleteSrtBook: (String _) async => fail('清缓存不许走字幕书删除'),
-    deleteDictionary: (String _) async => fail('清缓存不许走词典删除'),
-    deleteDatabaseSnapshots: () async => fail('清缓存不许删数据库快照'),
-    deleteFiles: deleteFiles,
-    anime4kBytesProvider: () async => 0,
-    anime4kDelete: () async => fail('清缓存不许删 Anime4K'),
-  );
-
-  group('kClearAllCacheCategories 契约', () {
-    test('只收纯缓存，且是可直接删类目的子集', () {
-      expect(
-        kDeletableEntryCategories.containsAll(kClearAllCacheCategories),
-        isTrue,
-        reason: '一键清缓存只能是逐条可删集合的子集，不能扩权',
-      );
-      expect(kClearAllCacheCategories, contains(StorageCategoryId.cache));
+  group('一键清缓存的区域契约（登记表）', () {
+    test('登记的区域里只有纯缓存区域可能进一键清缓存', () {
+      for (final StorageArea area in kAppStorageAreas.areas) {
+        if (area.entryDeletability == StorageEntryDeletability.cacheBulk) {
+          expect(area.lifecycle, StorageLifecycle.cache, reason: area.id);
+        }
+      }
     });
 
-    test('用户数据类目一律不在内（封面 / 浏览器 / 导出 / 备份 / 模型 / 着色器 / 书 / 词典…）', () {
-      for (final StorageCategoryId id in <StorageCategoryId>[
-        StorageCategoryId.books,
-        StorageCategoryId.dictionaries,
-        StorageCategoryId.videoDownloads,
-        StorageCategoryId.covers,
-        StorageCategoryId.subtitles,
-        // 任务缓存删了要从头重跑、产物是登记着的字幕：不算一键清的纯缓存。
-        StorageCategoryId.subtitleJobs,
-        StorageCategoryId.shaders,
-        StorageCategoryId.customFonts,
-        StorageCategoryId.web,
-        StorageCategoryId.exports,
-        StorageCategoryId.backups,
-        StorageCategoryId.database,
-        StorageCategoryId.ocrModels,
-        StorageCategoryId.other,
-      ]) {
-        expect(kClearAllCacheCategories.contains(id), isFalse, reason: '$id');
+    test('BUG-5613：封面与着色器区域连逐条删都不给（有库行指着、混着用户数据）', () {
+      for (final StorageArea area in kAppStorageAreas.areas) {
+        if (area.category != StorageCategoryId.covers &&
+            area.category != StorageCategoryId.shaders) {
+          continue;
+        }
+        expect(
+          area.entryDeletability,
+          StorageEntryDeletability.no,
+          reason: area.id,
+        );
       }
     });
   });
 
+  group('一键清缓存绕不过各域的删除链（条目构造期）', () {
+    // 审查：这条以前只是一个 assert（release 不生效），而且判的是「明细种类」。
+    // 现在是构造期真校验，判的是所有者本身：删除不是「删路径」的所有者的明细
+    // 根本造不出 cacheBulk，一键清缓存也就拿不到它。
+    test('删除 = 删路径的所有者可以带 cacheBulk', () {
+      expect(
+        entry('/tmp/a', 1).deletability,
+        StorageEntryDeletability.cacheBulk,
+      );
+    });
+
+    test('有自己删除链的所有者带 cacheBulk 直接抛', () {
+      final List<StorageEntryOwner> owners = <StorageEntryOwner>[
+        const BackupArchivesOwner(),
+        DictionaryStorageOwner(
+          names: () async => const <String>[],
+          deleteDictionary: (String _) async => null,
+        ),
+        VideoStorageOwner(
+          videos: () async => const <StorageVideoRef>[],
+          deleteVideo: (String _) async => null,
+        ),
+        InterconnectSyncDataOwner(prune: (String _) async => const <String>[]),
+      ];
+      for (final StorageEntryOwner owner in owners) {
+        expect(owner.deletesPlainFiles, isFalse);
+        expect(
+          () => entry('/x', 1, owner: owner),
+          throwsArgumentError,
+          reason: owner.runtimeType.toString(),
+        );
+      }
+    });
+
+    test('只读明细不执行删除（裸删会绕过护栏）', () {
+      expect(
+        () => deleteStorageEntry(
+          entry('/x', 1, deletability: StorageEntryDeletability.no),
+        ),
+        throwsStateError,
+      );
+    });
+  });
+
   group('buildStorageCacheClearPlan', () {
-    test('只挑缓存类目的可删明细；其它类目即便可删也不进计划', () {
+    test('只挑所有者标成纯缓存的明细；逐条可删的用户数据不进计划', () {
       final StorageCacheClearPlan plan = buildStorageCacheClearPlan(
         <StorageCategoryUsage>[
           category(StorageCategoryId.covers, <StorageEntryUsage>[
-            entry('/docs/video_covers/manual.jpg', 4096),
+            entry(
+              '/docs/video_covers/manual.jpg',
+              4096,
+              deletability: StorageEntryDeletability.no,
+            ),
           ]),
           category(StorageCategoryId.web, <StorageEntryUsage>[
-            entry('/docs/browser/Cookies', 2048),
+            entry(
+              '/docs/browser/Cookies',
+              2048,
+              deletability: StorageEntryDeletability.confirm,
+            ),
           ]),
           category(StorageCategoryId.backups, <StorageEntryUsage>[
             entry(
               '/tmp/fushi_backup.zip',
               8192,
-              kind: StorageEntryKind.backupArchives,
+              owner: const BackupArchivesOwner(),
+              deletability: StorageEntryDeletability.confirm,
             ),
           ]),
           category(StorageCategoryId.cache, <StorageEntryUsage>[
@@ -119,7 +160,7 @@ void main() {
         <StorageCategoryUsage>[
           category(StorageCategoryId.cache, <StorageEntryUsage>[
             entry('/tmp/a', 10),
-            entry('/tmp/ro', 99, kind: StorageEntryKind.readOnly),
+            entry('/tmp/ro', 99, deletability: StorageEntryDeletability.no),
           ]),
         ],
       );
@@ -156,16 +197,14 @@ void main() {
       );
       final List<List<String>> calls = <List<String>>[];
 
-      final StorageCacheClearOutcome outcome = await clearStorageCache(
-        actions((List<String> paths) async {
-          calls.add(paths);
-          if (paths.single == '/tmp/locked') {
-            throw const FileSystemException('in use', '/tmp/locked');
-          }
-          return null;
-        }),
-        plan,
-      );
+      deleteFiles = (List<String> paths) async {
+        calls.add(paths);
+        if (paths.single == '/tmp/locked') {
+          throw const FileSystemException('in use', '/tmp/locked');
+        }
+        return null;
+      };
+      final StorageCacheClearOutcome outcome = await clearStorageCache(plan);
 
       expect(calls, <List<String>>[
         <String>['/tmp/big'],
@@ -190,10 +229,8 @@ void main() {
           ]),
         ],
       );
-      final StorageCacheClearOutcome outcome = await clearStorageCache(
-        actions((List<String> paths) async => 'denied'),
-        plan,
-      );
+      deleteFiles = (List<String> paths) async => 'denied';
+      final StorageCacheClearOutcome outcome = await clearStorageCache(plan);
       expect(outcome.freedBytes, 0);
       expect(outcome.changed, isFalse);
       expect(storageCacheClearFailureReason(outcome), '/tmp/x: denied (+1)');
@@ -207,10 +244,8 @@ void main() {
           ]),
         ],
       );
-      final StorageCacheClearOutcome outcome = await clearStorageCache(
-        actions((List<String> _) async => null),
-        plan,
-      );
+      deleteFiles = (List<String> _) async => null;
+      final StorageCacheClearOutcome outcome = await clearStorageCache(plan);
       expect(outcome.freedBytes, 7);
       expect(storageCacheClearFailureReason(outcome), isNull);
     });
@@ -227,8 +262,8 @@ void main() {
       ..createSync();
     File('${dir.path}/c_a').writeAsBytesSync(<int>[1, 2, 3]);
 
+    deleteFiles = deleteStorageDerivedFiles;
     final StorageCacheClearOutcome outcome = await clearStorageCache(
-      actions(deleteStorageDerivedFiles),
       buildStorageCacheClearPlan(<StorageCategoryUsage>[
         category(StorageCategoryId.cache, <StorageEntryUsage>[
           entry(dir.path, 3),

@@ -10,15 +10,15 @@ import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart';
 import 'package:fushi_audio/fushi_audio_core.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/asr/fushi_asr_ffmpeg_backend.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
 import 'package:fushi_engine/media/audio/flac_encoder.dart';
-import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
     show probeVideoDurationMs;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
-import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/native_libs.dart';
@@ -28,22 +28,76 @@ import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_language.dart';
 
-void installServerHostBindings({
+/// 服务端这一侧的引擎装配：每个钩子都要在这里明说（接了 / 不适用），新增钩子时这里编不过。
+EngineHostBindings serverEngineHostBindings({
+  required ServerConfig config,
+  required ServerPaths paths,
+  required EngineLogSink log,
+}) {
+  // ORT：配置显式路径 > bundle/lib 随包（CI 放的 CPU 版；换 CUDA 版只需替换文件或
+  // 在配置里指到 GPU 版路径）> asr_onnx_ffi 自己的候选（ASR_ONNXRUNTIME_LIB / 同级 / 裸名）。
+  final String? ortPath = resolveOrtLibraryPath(config);
+  return EngineHostBindings(
+    log: log,
+    paths: paths,
+    videoMetadataProviderDisplayName: const HostNotApplicable(
+      '无头服务端不渲染来源 chip：用不翻译的品牌名',
+    ),
+    evictImageCacheForFile: const HostNotApplicable('无头进程没有图片缓存'),
+    releaseImageCacheBeforeDelete: const HostNotApplicable('无头进程没有图片缓存'),
+    // 删 / 覆盖词典目录前释放映射（BUG-1756），与 app 的装配一致。
+    withDictionaryMappingsReleased:
+        const HostProvided<DictionaryMappingsReleasedScope>(
+          FushiDicts.withMappingsReleased,
+        ),
+    ffmpegPlatformBackend: const HostNotApplicable('服务端没有进程内 ffmpeg：走系统 CLI'),
+    // ffmpeg / ffprobe：配置文件路径装进引擎的显式覆盖（优先于 FUSHI_FFMPEG 与 PATH，
+    // 语义同环境变量覆盖：不做捆绑回退、跑不起来如实抛）。后端选择是进程级单例，所以它
+    // 随引擎装配一起、先于首个 resolveFfmpegBackend() 装好。
+    ffmpegPathOverride: _configuredPath(config.ffmpegPath, 'ffmpeg'),
+    ffprobePathOverride: _configuredPath(config.ffprobePath, 'ffprobe'),
+    ffmpegRemoteInputRoute: const HostNotApplicable('服务端没有在线视频源的本机中继：远端输入直连'),
+    // 服务端不受商店合规门约束（iOS 上没有服务端）。
+    aacsDecryptionAvailable: true,
+    pdfTextSections: const HostNotApplicable(
+      '服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位',
+    ),
+    // 漫画 OCR 整卷任务的后台 isolate：FFI ONNX Runtime 工厂 + ORT 库路径引导。
+    ocrSessionFactory: const HostProvided<OcrSessionFactory Function()>(
+      buildServerOcrSessionFactory,
+    ),
+    ocrIsolateBootstrap: HostProvided<OcrIsolateBootstrapBinding>(
+      OcrIsolateBootstrapBinding(serverOcrIsolateBootstrap, ortPath),
+    ),
+    platformSystemProxyReader:
+        const HostNotApplicable<PlatformSystemProxyReader>(
+          '服务端只跑在桌面三平台，引擎自己有原生的系统代理读取',
+        ),
+  );
+}
+
+HostSlot<String> _configuredPath(String? configured, String tool) =>
+    configured == null
+    ? HostNotApplicable<String>('配置里没写 $tool 路径：按 FUSHI_FFMPEG 与 PATH 解析')
+    : HostProvided<String>(configured);
+
+/// 装本进程这一次运行的引擎装配与别的包的装配点；返回装进去的那份，运行收尾时交给
+/// [uninstallEngine]（与安装成对：一次 CLI 运行一份数据根 / 日志）。
+EngineHostBindings installServerHostBindings({
   required ServerConfig config,
   required ServerPaths paths,
   required ServerLog log,
 }) {
-  engineLog = log;
+  final EngineHostBindings bindings = serverEngineHostBindings(
+    config: config,
+    paths: paths,
+    log: log,
+  );
+  installEngine(bindings);
   fushiDebugPrint = (String? message, {int? wrapWidth}) => log.debug(message);
-  enginePaths = paths;
   // 有声书持久目录 `<documents>/audiobooks/<hash>/`（与库服务的 audioDatabaseRoot 同根）。
   // 不装的话代下载的有声书在对齐落盘时抛 StateError（`AudiobookStorage` 的单一解析点）。
   AudiobookStorage.documentsRootResolver = () async => paths.documents;
-  // ffmpeg / ffprobe：配置文件路径装进引擎的显式覆盖（优先于 FUSHI_FFMPEG 与 PATH，
-  // 语义同环境变量覆盖：不做捆绑回退、跑不起来如实抛）。必须在首个
-  // resolveFfmpegBackend() 之前装——后端选择是进程级单例。
-  ffmpegPathOverride = config.ffmpegPath;
-  ffprobePathOverride = config.ffprobePath;
   // 有声书音频时长探测（app 装的是 just_audio）：多个音频文件 + 一份单时间轴字幕时，
   // 导入 / 重扫靠它把 cue 分到各文件（BUG-4279）。走同一个 ffprobe；探不出返回 0，
   // 引擎据此不切、cue 留在第 0 个文件并记诊断。
@@ -51,19 +105,20 @@ void installServerHostBindings({
       await probeVideoDurationMs(path) ?? 0;
   // AIFF 有声书落盘转 FLAC（Android 播放器不认 AIFF）。
   installAudiobookFlacTranscoder();
-  // 漫画 OCR 整卷任务的后台 isolate：FFI ONNX Runtime 工厂 + ORT 库路径引导。
-  ocrSessionFactoryBuilder = buildServerOcrSessionFactory;
-  ocrIsolateBootstrap = serverOcrIsolateBootstrap;
-  // ORT：配置显式路径 > bundle/lib 随包（CI 放的 CPU 版；换 CUDA 版只需替换文件或
-  // 在配置里指到 GPU 版路径）> asr_onnx_ffi 自己的候选（ASR_ONNXRUNTIME_LIB / 同级 / 裸名）。
-  final String? ortPath = resolveOrtLibraryPath(config);
-  ocrIsolateBootstrapArg = ortPath;
-  serverOrtLibraryPath = ortPath;
+  // ASR 的 isolate 引导用同一个 ORT 库路径（OCR 那份在引擎装配里）。
+  serverOrtLibraryPath = switch (bindings.ocrIsolateBootstrap) {
+    HostProvided<OcrIsolateBootstrapBinding>(
+      :final OcrIsolateBootstrapBinding value,
+    ) =>
+      value.argument as String?,
+    _ => null,
+  };
   // ASR（asr_core）的三个装配点：数据根 / 出站 HTTP / 日志。
   asr.asrSupportRootResolver = () async => paths.support;
   asr.asrHttpClientFactory = ({Duration? connectionTimeout}) =>
       createAppHttpClient(connectionTimeout: connectionTimeout);
   asr.asrLogSink = (String line) => log.debug(line);
+  return bindings;
 }
 
 /// 服务端 ASR 的 ONNX 工厂（顶层函数，供 isolate 后端）。

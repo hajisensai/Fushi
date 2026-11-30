@@ -538,7 +538,7 @@ typedef SrsDeckChoice = ({String id, String fullName});
 /// 编辑页 / 移动卡片只要名字：`deckSummaries()` 会给每个牌组数新卡 / 学习 / 到期，
 /// RWKV 牌组还要对全部复习卡跑一遍即时可提取度推理（`_instantReviews`，缓存最多 30 秒）——
 /// 查词弹窗跳到卡片打开编辑页时那一下就慢在这里。
-Future<List<SrsDeckChoice>> srsDeckChoices(SrsDbStore store) async {
+Future<List<SrsDeckChoice>> srsDeckChoices(SrsCollection store) async {
   final SrsDeckTree tree = await store.deckTree();
   final Map<String?, List<SrsDeckView>> children =
       <String?, List<SrsDeckView>>{};

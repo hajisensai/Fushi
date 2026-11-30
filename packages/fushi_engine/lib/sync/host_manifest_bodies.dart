@@ -73,8 +73,8 @@ final class HostManifestRejected extends HostManifestMergeResult {
 }
 
 /// host 端「清单报文体在后台现算」的**可选**能力。与 [TagSyncHost] 同范式：不扩大
-/// `FushiLibraryHostService` 主接口（十余个测试 fake 全量 implements），server 用
-/// `is` 探测——实现了就走字节进字节出，没实现退回对象接口在调用方 isolate 编码。
+/// `FushiLibraryHostService` 主接口（十余个测试 fake 全量 implements），server
+/// 读 [LibraryHostModules] 的槽位——装了就走字节进字节出，没实现退回对象接口在调用方 isolate 编码。
 abstract interface class HostManifestBodyHost {
   /// [kind] 清单的当前报文体与 ETag。纯读。
   Future<HostManifestBody> getManifestBody(HostManifestKind kind);
@@ -329,6 +329,10 @@ final class HostManifestBodyCache {
 
   /// 直接作废（调用方确知数据变了时用；表写入经 [invalidations] 自动作废）。
   void invalidate() => _invalidate();
+
+  /// 收掉这份缓存：作废报文体、退订两条表写入流，在飞的重算结果不再写回（代数已变）。它订的连接不再
+  /// 是当前连接时由持有方调（库换代，`library_generation.dart`）。
+  void close() => _invalidate();
 
   void _invalidate() {
     _generation++;

@@ -261,6 +261,161 @@ void main() {
     },
   );
 
+  test('heavyRemainingWait: one limit for the lock wait and the queue', () {
+    expect(heavyRemainingWait(null, const Duration(minutes: 3)), isNull);
+    expect(
+      heavyRemainingWait(
+        const Duration(minutes: 10),
+        const Duration(minutes: 3),
+      ),
+      const Duration(minutes: 7),
+    );
+    expect(
+      heavyRemainingWait(
+        const Duration(minutes: 10),
+        const Duration(minutes: 12),
+      ),
+      Duration.zero,
+    );
+  });
+
+  test('heavyWorktreeKey: one spelling per checkout', () {
+    final String wt = '${tmp.path}/wt';
+    expect(heavyWorktreeKey('$wt/'), heavyWorktreeKey(wt));
+    expect(heavyWorktreeKey('$wt/sub/..'), heavyWorktreeKey(wt));
+    if (Platform.isWindows) {
+      expect(
+        heavyWorktreeKey(wt.replaceAll('/', r'\').toUpperCase()),
+        heavyWorktreeKey(wt),
+      );
+    }
+    expect(heavyWorktreeKey('$wt-2'), isNot(heavyWorktreeKey(wt)));
+  });
+
+  // A child skips the worktree lock only when its parent holds this very
+  // checkout's (FUSHI_HEAVY_WORKTREE_LOCK naming it); a parent's slot alone
+  // (FUSHI_HEAVY_LEASE, an analyze) or another checkout's lock does not count.
+  test(
+    'a child skips the worktree lock only for the checkout its parent holds',
+    () async {
+      final String wt = '${tmp.path}/wt';
+      final HeavyLease t = await take(4, kind: HeavyKind.test, worktree: wt);
+      expect(t.childEnvironment[kHeavyWorktreeLockEnv], wt);
+      Future<String> swap(Map<String, String> extra) => withHeavyWorktreeLock(
+        wt,
+        'native libraries',
+        () async => 'swapped',
+        waitMax: const Duration(seconds: 1),
+        environment: <String, String>{...env(4), ...extra},
+        log: (_) {},
+      );
+      // Under the test's own child environment: held by the parent.
+      Duration? waited;
+      expect(
+        await withHeavyWorktreeLock(
+          wt,
+          'native libraries',
+          () async => 'swapped',
+          environment: <String, String>{...env(4), ...t.childEnvironment},
+          waited: (Duration d) => waited = d,
+          log: (_) {},
+        ),
+        'swapped',
+      );
+      expect(waited, Duration.zero);
+      // A child of a run in another checkout: not held, waits, gives up.
+      await expectLater(
+        swap(<String, String>{kHeavyWorktreeLockEnv: '${tmp.path}/wt2'}),
+        throwsA(isA<HeavyLeaseTimeout>()),
+      );
+      // A child of an analyze lease: a slot, no worktree lock.
+      final HeavyLease a = await take(4, kind: HeavyKind.analyze, worktree: wt);
+      expect(a.childEnvironment.containsKey(kHeavyLeaseEnv), isTrue);
+      expect(a.childEnvironment.containsKey(kHeavyWorktreeLockEnv), isFalse);
+      await expectLater(
+        swap(a.childEnvironment),
+        throwsA(isA<HeavyLeaseTimeout>()),
+      );
+      // A test nested under that analyze takes no slot but still the lock.
+      Future<HeavyLease> nested() => acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.test),
+        label: 'nested-test',
+        worktreeRoot: wt,
+        waitMax: const Duration(seconds: 1),
+        environment: <String, String>{...env(4), ...a.childEnvironment},
+        readMemory: () => roomy,
+        poll: const Duration(milliseconds: 50),
+        log: (_) {},
+      );
+      await expectLater(nested(), throwsA(isA<HeavyLeaseTimeout>()));
+      t.release();
+      final HeavyLease n = await nested();
+      addTearDown(n.release);
+      expect(n.slot, isNull);
+      expect(n.holdsWorktreeLock, isTrue);
+      expect(n.childEnvironment, <String, String>{kHeavyWorktreeLockEnv: wt});
+      n.release();
+      a.release();
+    },
+  );
+
+  // Swapping the prebuilt native libraries waits for the worktree lock a test
+  // of the checkout holds (host_native_libs.dart), bounded like a lease.
+  test(
+    'withHeavyWorktreeLock waits for a test of the checkout; gives up past waitMax',
+    () async {
+      final String wt = '${tmp.path}/wt';
+      final HeavyLease t = await take(4, kind: HeavyKind.test, worktree: wt);
+      bool ran = false;
+      await expectLater(
+        withHeavyWorktreeLock(
+          wt,
+          'native libraries',
+          () async => ran = true,
+          waitMax: const Duration(seconds: 1),
+          environment: env(4),
+          log: (_) {},
+        ),
+        throwsA(
+          isA<HeavyLeaseTimeout>().having(
+            (HeavyLeaseTimeout e) => e.message,
+            'message',
+            allOf(
+              contains('native libraries gives up'),
+              contains('worktree still busy'),
+            ),
+          ),
+        ),
+      );
+      expect(ran, isFalse);
+      t.release();
+      expect(
+        await withHeavyWorktreeLock(
+          wt,
+          'native libraries',
+          () async => 'swapped',
+          waitMax: const Duration(seconds: 1),
+          environment: env(4),
+          log: (_) {},
+        ),
+        'swapped',
+      );
+      // While it holds the lock, a test of the checkout waits.
+      await withHeavyWorktreeLock(
+        wt,
+        'native libraries',
+        () async {
+          await expectLater(
+            take(4, kind: HeavyKind.test, worktree: wt),
+            throwsA(isA<HeavyLeaseTimeout>()),
+          );
+        },
+        environment: env(4),
+        log: (_) {},
+      );
+    },
+  );
+
   // Queue, never give up (2026-10-03, owner's call): without a wait limit a
   // waiter stays queued however long the machine is busy.
   test('without a wait limit a waiter queues until a slot frees', () async {
@@ -421,6 +576,169 @@ void main() {
   // waiting; once admitted its command died in the dead console
   // (0xC0000142) and the next orphan took the slot (heavy_lease.dart
   // HeavyCallerWatch).
+  group('a held slot is bound to its holder (HeavyLeaseGuard)', () {
+    // 2026-11-29: a pre_push_check whose caller had been stopped held a slot
+    // for 67 minutes; only heavy.dart watched its caller then.
+    test('the caller going while the slot is held is a loss, reported once, '
+        'for any tool that took the lease', () async {
+      bool gone = false;
+      final HeavyLease lease = await acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.other),
+        label: 'pre-push tests',
+        environment: env(1),
+        readMemory: () => roomy,
+        poll: const Duration(milliseconds: 50),
+        guardEvery: const Duration(milliseconds: 20),
+        log: (_) {},
+        callerGone: () => gone,
+      );
+      addTearDown(lease.release);
+      final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+      lease.onLost = lost.add;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(lost, isEmpty);
+      gone = true;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(lost, <HeavyLeaseLoss>[HeavyLeaseLoss.callerGone]);
+    });
+
+    // A lane without a slot has no Job Object to end the run either (off,
+    // CI), so the caller is all that tells it nobody waits any more.
+    for (final MapEntry<String, Map<String, String>> lane
+        in <String, Map<String, String>>{
+          'FUSHI_HEAVY=off': <String, String>{'FUSHI_HEAVY': 'off'},
+          'CI': <String, String>{'CI': 'true'},
+          'held by parent pid 4242': <String, String>{kHeavyLeaseEnv: '4242'},
+        }.entries) {
+      test('a lease without a slot (${lane.key}) is bound to the caller all '
+          'the same', () async {
+        bool gone = false;
+        final HeavyLease lease = await acquireHeavyLease(
+          need: heavyNeedFor(HeavyKind.test),
+          label: 'no slot',
+          environment: <String, String>{...env(1), ...lane.value},
+          readMemory: () => roomy,
+          guardEvery: const Duration(milliseconds: 20),
+          log: (_) {},
+          callerGone: () => gone,
+        );
+        addTearDown(lease.release);
+        expect(lease.slot, isNull);
+        expect(lease.skipReason, lane.key);
+        final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+        lease.onLost = lost.add;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(lost, isEmpty);
+        gone = true;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(lost, <HeavyLeaseLoss>[HeavyLeaseLoss.callerGone]);
+      });
+    }
+
+    test('a handler for a loss cannot be set on a lease that is no longer '
+        'watched: it would never be called', () async {
+      final HeavyLease lease = await acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.other),
+        label: 'released',
+        environment: <String, String>{...env(1), 'FUSHI_HEAVY': 'off'},
+        readMemory: () => roomy,
+        log: (_) {},
+        callerGone: () => false,
+      );
+      lease.release();
+      expect(() => lease.onLost = (_) {}, throwsStateError);
+    });
+
+    test('a released slot is no longer watched', () async {
+      bool gone = false;
+      final HeavyLease lease = await acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.other),
+        label: 'done',
+        environment: env(1),
+        readMemory: () => roomy,
+        guardEvery: const Duration(milliseconds: 20),
+        log: (_) {},
+        callerGone: () => gone,
+      );
+      final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+      lease.onLost = lost.add;
+      lease.release();
+      gone = true;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(lost, isEmpty);
+    });
+
+    test('a tree that uses no CPU time for the idle limit is a loss; one '
+        'that works is not, however long it runs', () async {
+      Duration cpu = Duration.zero;
+      final List<HeavyLeaseLoss> lost = <HeavyLeaseLoss>[];
+      final HeavyLeaseGuard guard = HeavyLeaseGuard(
+        label: 'flutter test',
+        cpuTime: () => cpu,
+        idleLimit: const Duration(milliseconds: 150),
+        every: const Duration(hours: 1),
+        onLost: lost.add,
+      );
+      addTearDown(guard.stop);
+      // Working: a second of CPU time between looks, past the limit.
+      for (int i = 0; i < 4; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        cpu += const Duration(seconds: 2);
+        guard.check();
+      }
+      expect(lost, isEmpty);
+      // Hung: an idle VM's timers, far below kHeavyIdleCpu.
+      for (int i = 0; i < 4; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        cpu += const Duration(milliseconds: 10);
+        guard.check();
+      }
+      expect(lost, <HeavyLeaseLoss>[HeavyLeaseLoss.idle]);
+      expect(guard.watching, isFalse);
+    });
+
+    test('no idle limit, or no CPU time to read: only the caller is '
+        'watched; neither: nothing is', () {
+      expect(
+        HeavyLeaseGuard(
+          label: 'dist local worker',
+          cpuTime: () => Duration.zero,
+          idleLimit: null,
+        ).watching,
+        isFalse,
+      );
+      final HeavyLeaseGuard caller = HeavyLeaseGuard(
+        label: 'x',
+        callerGone: () => false,
+        cpuTime: () => null,
+        every: const Duration(hours: 1),
+        onLost: (_) => fail('nothing is lost'),
+      );
+      addTearDown(caller.stop);
+      expect(caller.watching, isTrue);
+      caller.check();
+    });
+
+    test('a lost holder leaves with the code of its loss', () {
+      expect(heavyLeaseLossExit(HeavyLeaseLoss.callerGone), 78);
+      expect(heavyLeaseLossExit(HeavyLeaseLoss.idle), 76);
+    });
+
+    test('the job says how much CPU time its tree used', () {
+      final HeavyJob? job = joinHeavyJob(null);
+      if (job == null) return; // not Windows x64, or CI
+      final Duration? before = job.cpuTime();
+      expect(before, isNotNull);
+      int spin = 0;
+      final Stopwatch sw = Stopwatch()..start();
+      while (sw.elapsedMilliseconds < 300) {
+        spin++;
+      }
+      expect(spin, greaterThan(0));
+      expect(job.cpuTime()! - before!, greaterThan(Duration.zero));
+    });
+  });
+
   group('the caller is gone', () {
     Future<HeavyLease> queue({
       required bool Function() callerGone,
@@ -715,7 +1033,12 @@ void main() {
     );
     expect(nested.slot, isNull);
     expect(nested.skipReason, contains('$pid'));
-    expect(nested.childEnvironment, isEmpty);
+    // The parent holds a slot but no worktree lock, so the nested test takes
+    // the checkout's lock itself and hands that (only that) to its children.
+    expect(nested.holdsWorktreeLock, isTrue);
+    expect(nested.childEnvironment, <String, String>{
+      kHeavyWorktreeLockEnv: '${tmp.path}/wt',
+    });
     nested.release();
     a.release();
   });
