@@ -49,6 +49,7 @@ class ImportSourceMenuAction {
     required this.onTap,
     this.key,
     this.destructive = false,
+    this.disabledReason,
   });
 
   final Key? key;
@@ -60,6 +61,63 @@ class ImportSourceMenuAction {
 
   /// 破坏性动作（移除）：菜单里用 error 色；确认框由动作自己弹。
   final bool destructive;
+
+  /// 置灰时告诉用户为什么（菜单项标题下一行小字）；可用时忽略。
+  final String? disabledReason;
+
+  /// 当前置灰且有原因可说。
+  String? get visibleDisabledReason => onTap == null ? disabledReason : null;
+}
+
+/// 「⋯」菜单项的内容：图标 + 标签，置灰且有原因时标签下多一行原因。来源页列表行
+/// 与色块的两份弹出菜单共用，免得一处加了原因另一处没有。
+class ImportSourceMenuItemContent extends StatelessWidget {
+  const ImportSourceMenuItemContent({required this.action, super.key});
+
+  final ImportSourceMenuAction action;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme cs = theme.colorScheme;
+    final String? reason = action.visibleDisabledReason;
+    final Text label = Text(
+      action.label,
+      style: action.destructive ? TextStyle(color: cs.error) : null,
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiIcon(
+          action.icon,
+          size: 20,
+          color: action.destructive ? cs.error : null,
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: reason == null
+              ? label
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    label,
+                    Text(
+                      reason,
+                      key: action.key is ValueKey<String>
+                          ? ValueKey<String>(
+                              '${(action.key! as ValueKey<String>).value}'
+                              '_disabled_reason',
+                            )
+                          : null,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
 }
 
 /// 来源块底部的圆钮动作（重新扫描之外的：视频的刮削 / 刮削设置）。
@@ -200,7 +258,6 @@ class ImportSourceMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
     return FushiPopupMenuButton<ImportSourceMenuAction>(
       tooltip: t.common_more_actions,
       icon: FushiIcon(FushiIcons.more, size: 20, color: color),
@@ -212,25 +269,7 @@ class ImportSourceMenuButton extends StatelessWidget {
                 key: action.key,
                 value: action,
                 enabled: action.onTap != null,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    FushiIcon(
-                      action.icon,
-                      size: 20,
-                      color: action.destructive ? cs.error : null,
-                    ),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Text(
-                        action.label,
-                        style: action.destructive
-                            ? TextStyle(color: cs.error)
-                            : null,
-                      ),
-                    ),
-                  ],
-                ),
+                child: ImportSourceMenuItemContent(action: action),
               ),
           ],
     );

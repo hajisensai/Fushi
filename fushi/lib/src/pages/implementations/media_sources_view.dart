@@ -262,8 +262,11 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   List<String> get _networkTransports =>
       importNetworkTransports(widget.mediaKind);
 
-  /// 页面页头与所有行级 mutation 共用的忙状态。来源自动扫描（首页调度，
-  /// [sourceScanActivity]）在扫时也算忙：扫描期间不重命名 / 移除 / 改分组。
+  /// 页面级忙状态：页头「添加来源」、重新扫描 / 刮削 / 改分组这些要过扫描与刮削
+  /// 互斥门的入口共用。来源自动扫描（首页调度，[sourceScanActivity]）在扫时也算忙。
+  ///
+  /// 行菜单里只动本来源的 mutation（重命名 / 隐私 / 保留为我的来源 / 移除）**不看**
+  /// 它，只看 [_rowMutationBlockReason]：一个来源长扫描时别的来源照样能移除。
   bool get isBusy =>
       _inboxImporting ||
       _scanning.isNotEmpty ||
@@ -678,6 +681,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final bool scraping = _isScrapingSource(row.id);
     final bool exporting = _exportingDiagnostics.contains(row.id);
     final bool busy = scanning || scraping || exporting || isBusy;
+    final String? rowBlockedReason = _rowMutationBlockReason(row);
     final int total = _cumulativeCount[row.id] ?? row.mediaCount;
     final String count = switch (widget.mediaKind) {
       'book' => t.media_source_count_book(n: total),
@@ -756,7 +760,11 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
             onTap: busy ? null : () => _openVideoScrapeSettings(row),
           ),
       ],
-      menu: _menuActionsFor(row, busy: busy),
+      menu: _menuActionsFor(
+        row,
+        globalBusy: busy,
+        rowBlockedReason: rowBlockedReason,
+      ),
     );
   }
 
@@ -872,7 +880,11 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final bool busy = scanning || scraping || exporting || isBusy;
     final bool working = scanning || scraping || exporting;
     final FushiMotionScheme motion = context.fushiMotion;
-    final List<_SourceRowMenuAction> menu = _menuActionsFor(row, busy: busy);
+    final List<_SourceRowMenuAction> menu = _menuActionsFor(
+      row,
+      globalBusy: busy,
+      rowBlockedReason: _rowMutationBlockReason(row),
+    );
     return Padding(
       padding: EdgeInsetsDirectional.fromSTEB(
         tokens.spacing.rowHorizontal,
@@ -1020,25 +1032,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
                           key: action.key,
                           value: action,
                           enabled: action.onTap != null,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              FushiIcon(
-                                action.icon,
-                                size: 20,
-                                color: action.destructive ? cs.error : null,
-                              ),
-                              const SizedBox(width: 12),
-                              Flexible(
-                                child: Text(
-                                  action.label,
-                                  style: action.destructive
-                                      ? TextStyle(color: cs.error)
-                                      : null,
-                                ),
-                              ),
-                            ],
-                          ),
+                          child: ImportSourceMenuItemContent(action: action),
                         ),
                     ],
               ),
@@ -1068,20 +1062,97 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     );
   }
 
+  /// 这一行（扫描根）此刻不能重命名 / 改隐私 / 转成自己的来源 / 移除的原因；null =
+  /// 可以。
+  ///
+  /// 只看**会碰到本来源数据**的工作，不看页面级 [isBusy]：别的来源在扫 / 在刮只动它
+  /// 自己名下的行，移除本来源也只在一个事务里动本来源名下的行
+  /// （`removeSourceLibrary` / `deleteMediaSource`），两边不相交。会碰到本来源的：
+  /// - 本来源在扫（本页发起、别处发起、或刮削控制器的扫描门占着它）；
+  /// - 本来源在刮，或刮削控制器里还有本来源的手动重刮请求在排队——移除后它们会对着
+  ///   已删的来源跑；
+  /// - 本来源在导出刮削诊断；
+  /// - 本来源是视频来源自动登记的音乐来源，而 owner 视频来源在扫：扫描会对账它名下
+  ///   的自动音乐来源（新建 / 撤销 / 改挂曲目）。
+  ///
+  /// 反过来「视频来源名下的自动音乐来源在扫」要查库才知道，由 [_removalBlockReason]
+  /// 在移除时核对。
+  String? _rowMutationBlockReason(SourceLibraryRow row) {
+    final VideoSourceScrapeTaskController? scrape = widget.scrapeTaskController;
+    if (_scanning.contains(row.id) ||
+        sourceScanActivity.isScanning(row.id) ||
+        scrape?.scanningSourceId == row.id) {
+      return t.media_source_action_blocked_scanning;
+    }
+    if (_isScrapingSource(row.id) ||
+        scrape?.activeManualRequest?.source.id == row.id ||
+        scrape?.queuedManualRequests.any(
+              (VideoSourceScrapeManualRequest r) => r.source.id == row.id,
+            ) ==
+            true) {
+      return t.media_source_action_blocked_scraping;
+    }
+    if (_exportingDiagnostics.contains(row.id)) {
+      return t.media_source_action_blocked_busy;
+    }
+    final int? owner = row.autoOwnerSourceId;
+    if (owner != null && sourceScanActivity.isScanning(owner)) {
+      return t.media_source_action_blocked_owner_scanning;
+    }
+    return null;
+  }
+
+  /// 移除前的完整核对：[_rowMutationBlockReason] + 视频来源名下自动登记的音乐来源
+  /// 是否在扫（移除视频来源会把它们一并撤掉）。确认框打开前、用户确认后各查一次——
+  /// 确认框开着的期间扫描可能已经开始。
+  Future<String?> _removalBlockReason(SourceLibraryRow row) async {
+    final String? own = _rowMutationBlockReason(row);
+    if (own != null) return own;
+    if (row.mediaKind == 'video') {
+      final List<SourceLibraryRow> owned = await _db.listAutoMusicSourcesOf(
+        row.id,
+      );
+      if (owned.any(
+        (SourceLibraryRow s) => sourceScanActivity.isScanning(s.id),
+      )) {
+        return t.media_source_remove_blocked_auto_music_scanning;
+      }
+    }
+    return null;
+  }
+
+  void _showBlocked(String reason) {
+    FushiToast.show(msg: reason, severity: ToastSeverity.warning);
+  }
+
   /// 一个扫描根的「⋯」菜单清单：列表行（[_buildRow]）与色块（[_blockDataFor]）
   /// 共用这一份，菜单项与可用条件只写一次。
+  ///
+  /// 两类可用条件：
+  /// - 只动本来源的 mutation（重命名 / 隐私 / 保留为我的来源 / 移除）只看
+  ///   [rowBlockedReason]（[_rowMutationBlockReason]）；
+  /// - 要过扫描 / 刮削互斥门的动作（恢复自动归组会重扫、导出诊断、批量生成字幕）
+  ///   仍随 [globalBusy]（本行忙或页面级 [isBusy]）。
+  /// 置灰时都带上原因（菜单项下一行小字），不让用户以为按钮坏了。
   List<_SourceRowMenuAction> _menuActionsFor(
     SourceLibraryRow row, {
-    required bool busy,
+    required bool globalBusy,
+    required String? rowBlockedReason,
   }) {
     final bool isLocal = row.transport == 'local';
     final bool isVideo = widget.mediaKind == 'video';
+    final bool rowBlocked = rowBlockedReason != null;
+    final bool busy = globalBusy;
+    final String? globalBlockedReason = !busy
+        ? null
+        : rowBlockedReason ?? t.media_source_action_blocked_global;
     return <_SourceRowMenuAction>[
       _SourceRowMenuAction(
         key: ValueKey<String>('media_source_rename_${row.id}'),
         label: t.media_source_rename,
         icon: FushiIcons.rename,
-        onTap: busy ? null : () => _rename(row),
+        onTap: rowBlocked ? null : () => _rename(row),
+        disabledReason: rowBlockedReason,
       ),
       if (isVideo)
         _SourceRowMenuAction(
@@ -1089,6 +1160,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           label: t.video_source_restore_grouping_action,
           icon: FushiIcons.collections,
           onTap: busy ? null : () => _restoreAutomaticGrouping(row),
+          disabledReason: globalBlockedReason,
         ),
       if (isVideo && isLocal)
         _SourceRowMenuAction(
@@ -1096,6 +1168,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           label: t.video_scrape_diagnostic_export,
           icon: FushiIcons.backup,
           onTap: busy ? null : () => _exportVideoScrapeDiagnostics(row),
+          disabledReason: globalBlockedReason,
         ),
       // 音乐本地来源：整个来源批量生成日语字幕（已有生成字幕的曲目跳过）。
       if (widget.mediaKind == 'music' &&
@@ -1114,6 +1187,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
                     resolve: (targets) => targets.forSource(row.id, row.label),
                   ),
                 ),
+          disabledReason: globalBlockedReason,
         ),
       // 自动扫描（v157）：启动 / 回前台时按节流自动重扫，全部来源种类都有。
       _SourceRowMenuAction(
@@ -1142,7 +1216,8 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           key: ValueKey<String>('media_source_privacy_${row.id}'),
           label: t.media_source_privacy_action,
           icon: row.isPrivate ? FushiIcons.lock : FushiIcons.lockOpen,
-          onTap: busy ? null : () => _openPrivacy(row),
+          onTap: rowBlocked ? null : () => _openPrivacy(row),
+          disabledReason: rowBlockedReason,
         ),
       // 视频来源自动登记的音乐来源：转成手动来源后，删视频来源时它也留着。
       if (row.autoOwnerSourceId != null)
@@ -1150,14 +1225,16 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           key: ValueKey<String>('media_source_keep_as_own_${row.id}'),
           label: t.media_source_keep_as_own,
           icon: FushiIcons.folder,
-          onTap: busy ? null : () => _keepAsOwnSource(row),
+          onTap: rowBlocked ? null : () => _keepAsOwnSource(row),
+          disabledReason: rowBlockedReason,
         ),
       _SourceRowMenuAction(
         key: ValueKey<String>('media_source_remove_${row.id}'),
         label: t.media_source_remove,
         icon: FushiIcons.delete,
         destructive: true,
-        onTap: busy ? null : () => _remove(row),
+        onTap: rowBlocked ? null : () => _remove(row),
+        disabledReason: rowBlockedReason,
       ),
     ];
   }
@@ -2333,6 +2410,13 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }
 
   Future<void> _remove(SourceLibraryRow row) async {
+    // 只拦会碰到本来源数据的工作（[_removalBlockReason]）；别的来源在扫 / 在刮不拦。
+    final String? blocked = await _removalBlockReason(row);
+    if (!mounted) return;
+    if (blocked != null) {
+      _showBlocked(blocked);
+      return;
+    }
     // BUG-2755：视频来源可能还挂着下载订阅 / 未整理完的下载任务。FK 删来源时只会
     // 把它们的目标来源静默清空，订阅从此每轮失败、在途任务整理时报来源不存在，
     // 所以有引用时让用户在同一个确认框里选迁移目标（或不迁移、暂停订阅）。
@@ -2363,15 +2447,31 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           ),
         );
     if (!mounted || choice == null) return;
-    await removeSourceLibrary(
-      database: _db,
-      prefs: _appModel.prefsRepo,
-      sourceId: row.id,
-      migrateVideoDownloadsTo: choice.migrateVideoDownloadsTo,
-      disableVideoDownloadSubscriptions:
-          hasDownloadRefs && choice.migrateVideoDownloadsTo == null,
-      videoDownloadPipeline: _appModel.videoDownloadPipelineService,
+    final String? blockedNow = await _removalBlockReason(row);
+    if (!mounted) return;
+    if (blockedNow != null) {
+      _showBlocked(blockedNow);
+      return;
+    }
+    // 持本来源的扫描锁删（判定与占锁之间没有 await）：删到一半不会有自动扫描或别处
+    // 的重扫对着它开扫；拿不到锁说明刚好有人开始扫它，留给用户扫完再删。
+    final Future<void>? removal = sourceScanActivity.tryRun<void>(
+      row.id,
+      () => removeSourceLibrary(
+        database: _db,
+        prefs: _appModel.prefsRepo,
+        sourceId: row.id,
+        migrateVideoDownloadsTo: choice.migrateVideoDownloadsTo,
+        disableVideoDownloadSubscriptions:
+            hasDownloadRefs && choice.migrateVideoDownloadsTo == null,
+        videoDownloadPipeline: _appModel.videoDownloadPipelineService,
+      ),
     );
+    if (removal == null) {
+      _showBlocked(t.media_source_action_blocked_scanning);
+      return;
+    }
+    await removal;
     await _load();
   }
 }
