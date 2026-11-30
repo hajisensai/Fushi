@@ -204,8 +204,7 @@ Future<void> _materializeDictionaryMedia(List<ForwardedDictMedia> media) async {
     // 防御：文件名扩展名派生自对端提供的 path，理论上可含分隔符。落在缓存目录之外 /
     // 嵌套子目录是不可接受的——直接跳过该条（外字缺失即降级），绝不写出目录。
     if (fname.contains('/') || fname.contains('\\')) continue;
-    final File f = File('${dir.path}/$fname');
-    await f.writeAsBytes(bytes, flush: true);
+    await writeAnkiMediaStagingFile(fname, bytes: bytes, dir: dir);
   }
 }
 

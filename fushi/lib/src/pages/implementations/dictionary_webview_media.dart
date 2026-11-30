@@ -381,9 +381,8 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
       _logDictionaryMediaSkip('媒体条目缺 dictionary/path，无法定位字节: $raw');
       continue;
     }
-    final File file = File(
-      '${dir.path}/${ankiDictionaryMediaCacheFilename(dict, path)}',
-    );
+    final String name = ankiDictionaryMediaCacheFilename(dict, path);
+    final File file = File('${dir.path}/$name');
     if (file.existsSync()) continue; // 幂等：已缓存。
     try {
       final Uint8List? bytes = dicts.getMediaFile(dict, path);
@@ -393,7 +392,7 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
         _logDictionaryMediaSkip('词典「$dict」取不到媒体字节: $path');
         continue;
       }
-      await file.writeAsBytes(bytes, flush: true);
+      await writeAnkiMediaStagingFile(name, bytes: bytes, dir: dir);
     } catch (e, stack) {
       _logDictionaryMediaSkip('写盘失败 $dict/$path: $e', stack);
     }

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
 import '../anki_models.dart';
 import '../card_source_link.dart';
 import '../fushi_card_fields.dart';
@@ -1027,15 +1028,16 @@ class AnkiRepository extends BaseAnkiRepository {
           // （下方 _addMediaFile），不再当成不存在的本地文件丢弃。
           final data = AnkiAudioRef.decodeDataUri(url);
           if (data == null) return const AudioFetchOutcome.none();
-          final cacheDir = await _mediaCacheDir();
           final preferredName = await fushiAnkiMediaFilenameForBytesAsync(
             prefix: 'fushi_audio_',
             bytes: data.bytes,
             sourceName: 'word_audio.${data.extension}',
             fallbackExtension: data.extension,
           );
-          audioFile = File('${cacheDir.path}/$preferredName');
-          await audioFile.writeAsBytes(data.bytes);
+          audioFile = await writeAnkiMediaStagingFile(
+            preferredName,
+            bytes: data.bytes,
+          );
         case AnkiAudioRefKind.localFile:
           // file:// URI or a bare absolute path (Unix `/…` or Windows `C:\…`).
           final file = File(AnkiAudioRef.localPath(url));
@@ -1075,7 +1077,6 @@ class AnkiRepository extends BaseAnkiRepository {
               [],
               (a, b) => a..addAll(b),
             );
-            final cacheDir = await _mediaCacheDir();
             final ext = _audioExtension(response.headers.contentType, url);
             // BUG-933：远端音频 sha256 卸到后台 isolate。
             final preferredName = await fushiAnkiMediaFilenameForBytesAsync(
@@ -1084,8 +1085,10 @@ class AnkiRepository extends BaseAnkiRepository {
               sourceName: url,
               fallbackExtension: ext,
             );
-            audioFile = File('${cacheDir.path}/$preferredName');
-            await audioFile.writeAsBytes(bytes);
+            audioFile = await writeAnkiMediaStagingFile(
+              preferredName,
+              bytes: bytes,
+            );
           } finally {
             client.close();
           }
@@ -1182,10 +1185,13 @@ class AnkiRepository extends BaseAnkiRepository {
         filePath.startsWith('$tempRoot/')) {
       return filePath;
     }
-    final Directory cacheDir = await _mediaCacheDir();
-    final File dest = File('${cacheDir.path}/$preferredName');
-    await File(filePath).copy(dest.path);
-    return dest.path;
+    // 经暂存目录唯一写入口落位：同一次制卡里单词音频与句子音频常是同一个文件（同名并发
+    // 暂存），原地 copy 会互相截断，Windows 上后到的 copy 还会撞「目标已存在」失败。
+    final File staged = await writeAnkiMediaStagingFile(
+      preferredName,
+      copyFrom: File(filePath),
+    );
+    return staged.path;
   }
 
   Future<Directory> _mediaCacheDir() async {

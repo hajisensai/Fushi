@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' show Random;
 
 import 'anki_models.dart';
 import 'anki_remote_media_http.dart';
@@ -119,16 +120,62 @@ Future<File> _writeHashed(
   required String fallbackExtension,
   Directory? cacheDir,
 }) async {
-  final Directory dir =
-      cacheDir ?? Directory(ankiDictionaryMediaCacheDirPath());
-  if (!dir.existsSync()) dir.createSync(recursive: true);
   final String name = await fushiAnkiMediaFilenameForBytesAsync(
     prefix: 'fushi_audio_',
     bytes: bytes,
     sourceName: sourceName,
     fallbackExtension: fallbackExtension,
   );
-  final File file = File('${dir.path}${Platform.pathSeparator}$name');
-  await file.writeAsBytes(bytes, flush: true);
-  return file;
+  return writeAnkiMediaStagingFile(name, bytes: bytes, dir: cacheDir);
 }
+
+/// Anki 媒体暂存目录（[ankiDictionaryMediaCacheDirPath]）的**唯一写入口**：把 [bytes]
+/// 或 [copyFrom] 的内容落成 [dir]（默认就是暂存目录）里名为 [name] 的文件，返回落好的
+/// 文件。
+///
+/// 这个目录是多写者共享的：一次制卡里单词音频与句子音频可能是同一个文件，按内容哈希得到
+/// 同一个名字、并发落盘；app 与 fushi_server 两个宿主、多个进程也写同一个固定目录；读方
+/// （AnkiDroid 经 FileProvider、AnkiConnect 上传、AnkiMobile）随时可能在读。所以先写到同
+/// 目录下本次调用独有的临时名，再一次原子改名到位：读方只会看到完整文件，同名并发写互不
+/// 踩（名字由内容 / 词典条目派生，同名即同内容，后到的覆盖等价）。原地 `copy` /
+/// `writeAsBytes` 会被并发写截断；Windows 上 `copy` 撞到已存在的目标还会直接失败。
+Future<File> writeAnkiMediaStagingFile(
+  String name, {
+  List<int>? bytes,
+  File? copyFrom,
+  Directory? dir,
+}) async {
+  if ((bytes == null) == (copyFrom == null)) {
+    throw ArgumentError('exactly one of bytes / copyFrom must be given');
+  }
+  if (name.isEmpty ||
+      name.contains('/') ||
+      name.contains(r'\') ||
+      name == '.' ||
+      name == '..') {
+    throw ArgumentError.value(name, 'name', 'must be a plain file name');
+  }
+  final Directory target = dir ?? Directory(ankiDictionaryMediaCacheDirPath());
+  await target.create(recursive: true);
+  final String sep = Platform.pathSeparator;
+  final File part = File(
+    '${target.path}$sep.$name.${pid}_'
+    '${_stagingRandom.nextInt(1 << 32).toRadixString(36)}.part',
+  );
+  try {
+    if (copyFrom != null) {
+      await copyFrom.copy(part.path);
+    } else {
+      await part.writeAsBytes(bytes!, flush: true);
+    }
+    return await part.rename('${target.path}$sep$name');
+  } catch (_) {
+    // 原错误照常抛出；这里只收拾本次调用自己的临时名，收拾不掉不该盖住原错误。
+    if (await part.exists()) {
+      await part.delete().then((_) {}, onError: (Object _) {});
+    }
+    rethrow;
+  }
+}
+
+final Random _stagingRandom = Random();

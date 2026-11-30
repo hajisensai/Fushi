@@ -9,6 +9,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 
 import '../anki_media_dedup.dart';
 import '../anki_media_naming.dart';
+import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
 import '../anki_models.dart';
 import '../anki_remote_media_http.dart';
 import '../anki_note_type_definition.dart';
@@ -2407,16 +2408,16 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           // （下方 storeMediaFile），不再当成不存在的本地文件丢弃。
           final data = AnkiAudioRef.decodeDataUri(url);
           if (data == null) return const AudioFetchOutcome.none();
-          final cacheDir = Directory(ankiDictionaryMediaCacheDirPath());
-          if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
           final filename = await fushiAnkiMediaFilenameForBytesAsync(
             prefix: 'fushi_audio_',
             bytes: data.bytes,
             sourceName: 'word_audio.${data.extension}',
             fallbackExtension: data.extension,
           );
-          audioFile = File('${cacheDir.path}/$filename');
-          await audioFile.writeAsBytes(data.bytes);
+          audioFile = await writeAnkiMediaStagingFile(
+            filename,
+            bytes: data.bytes,
+          );
         case AnkiAudioRefKind.localFile:
           // file:// URI or a bare absolute path (Unix `/…` or Windows `C:\…`).
           final file = File(AnkiAudioRef.localPath(url));
@@ -2459,8 +2460,6 @@ class AnkiConnectRepository extends BaseAnkiRepository {
               [],
               (a, b) => a..addAll(b),
             );
-            final cacheDir = Directory(ankiDictionaryMediaCacheDirPath());
-            if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
             // HBK-AUDIT-062: derive the real extension from the response
             // Content-Type (falling back to the URL path, then mp3) so non-mp3
             // audio is not mislabeled as .mp3 in Anki.
@@ -2472,8 +2471,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
               sourceName: url,
               fallbackExtension: ext,
             );
-            audioFile = File('${cacheDir.path}/$filename');
-            await audioFile.writeAsBytes(bytes);
+            audioFile = await writeAnkiMediaStagingFile(filename, bytes: bytes);
           } finally {
             client.close();
           }
