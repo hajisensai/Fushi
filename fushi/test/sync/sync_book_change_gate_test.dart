@@ -430,6 +430,14 @@ void main() {
       final ra = await a.run();
       expect(ra.listings, 3);
       expect(ra.report.bookChangeMode, contains('own manifest'));
+      // 本机那份读不出同样如实记一条（该维度本轮 partial），不当自愈信号静默吞掉。
+      expect(
+        ra.report.errors.where(
+          (String e) =>
+              e.contains('own book manifest') && e.contains('books-devA.json'),
+        ),
+        isNotEmpty,
+      );
       final Object? republished = await store.getJsonAsset(
         '$kSyncBookManifestNamespace/${bookManifestNameFor('devA')}',
       );

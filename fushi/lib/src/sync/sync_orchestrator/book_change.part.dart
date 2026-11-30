@@ -82,17 +82,17 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
             peers.add(m);
           }
         } catch (err) {
-          _rethrowIfAbortsRound(err);
-          if (device == deviceId) {
-            // 本机那份坏了：收尾时强制重发即可自愈，本轮全扫。
-            ownStale = true;
-          } else {
-            _noteDimensionError(
-              report,
-              'peer book manifest "${e.name}" unreadable; full sweep this run',
-              err,
-            );
-          }
+          // 本机那份坏了也如实记一条（本轮该维度显示 partial）：收尾时强制重发自愈，
+          // 本轮全扫；别的设备那份读不出同样本轮全扫。
+          if (device == deviceId) ownStale = true;
+          _noteDimensionError(
+            report,
+            device == deviceId
+                ? 'own book manifest "${e.name}" unreadable; republishing, '
+                      'full sweep this run'
+                : 'peer book manifest "${e.name}" unreadable; full sweep this run',
+            err,
+          );
           reasons.add('unreadable manifest ${e.name}');
         }
       }
