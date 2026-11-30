@@ -15,7 +15,7 @@ import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_remote_ssh.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
-import '../../tool/test_flow/dist_workers.dart';
+import '../../tool/sched/sched_worker_config.dart';
 
 const String _a = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const String _b = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';

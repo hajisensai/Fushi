@@ -159,36 +159,6 @@ void main() {
       expect(out.single.leftToCi, isFalse);
     });
 
-    test('an offload without this machine in it hands the command back when '
-        'a suite has nowhere else to run', () {
-      final List<DistNoWorker> noWorker = distNoWorker(
-        <DistUnit>[linux, mac, any],
-        anyEligible: (DistUnit u) => u.platform == null,
-        configPlatforms: <DistPlatform>{DistPlatform.windows},
-      );
-      // --no-local: the mac suite would never run; the one left to CI is
-      // nobody's here either way.
-      expect(
-        distOffloadHandsBack(
-          noWorker,
-          localInRun: false,
-        ).map((DistNoWorker n) => n.unit),
-        <DistUnit>[mac],
-      );
-      // With this machine as the run's peer the verdict reports them itself.
-      expect(distOffloadHandsBack(noWorker, localInRun: true), isEmpty);
-      expect(
-        distOffloadHandsBack(const <DistNoWorker>[], localInRun: false),
-        isEmpty,
-      );
-      // dist_test.dart asks before it plans anything.
-      final String distTest = File('tool/dist_test.dart').readAsStringSync();
-      expect(
-        distTest.indexOf('distOffloadHandsBack('),
-        inInclusiveRange(0, distTest.indexOf('DistSuiteQueue queue')),
-      );
-    });
-
     test('every selector-gated suite of the repo is only placed where its '
         'selector admits', () {
       final RegExp selector = RegExp('$_testOn\\(\\s*[\'"]([^\'"]*)[\'"]');
@@ -781,62 +751,6 @@ void main() {
       ]) {
         expect(distBuildOf(c), isNull, reason: c.join(' '));
       }
-    });
-  });
-
-  group('distWantedWhilePreparing: who dist_test still waits for', () {
-    bool wanted({
-      bool claimLost = false,
-      bool batchesInFlight = false,
-      bool workLeftForIt = true,
-      bool localPeer = false,
-      bool othersAtIt = true,
-      bool anyResults = false,
-    }) => distWantedWhilePreparing(
-      claimLost: claimLost,
-      batchesInFlight: batchesInFlight,
-      workLeftForIt: workLeftForIt,
-      localPeer: localPeer,
-      othersAtIt: othersAtIt,
-      anyResults: anyResults,
-    );
-
-    test('any worker: wanted while something it may run is left', () {
-      expect(wanted(), isTrue);
-      expect(wanted(workLeftForIt: false), isFalse);
-      // A batch in flight may still requeue suites for it.
-      expect(wanted(workLeftForIt: false, batchesInFlight: true), isTrue);
-      // The caller's machine took the run: nobody is wanted any more.
-      expect(wanted(claimLost: true), isFalse);
-    });
-
-    test('a remote worker is waited for whatever the others do', () {
-      expect(wanted(othersAtIt: false), isTrue);
-    });
-
-    test('this machine waits for a heavy slot while another machine is at '
-        'it, and leaves the queue once none is', () {
-      // 2026-11-20: wight-win alone could run a Windows suite and hung in its
-      // push; this machine (Windows, idle) must take the suite meanwhile.
-      expect(wanted(localPeer: true, othersAtIt: true), isTrue);
-      // Every other machine busy / unreachable / done: heavy.dart queues
-      // here and keeps asking them, better than a dist_test that waits.
-      expect(wanted(localPeer: true, othersAtIt: false), isFalse);
-      expect(
-        wanted(localPeer: true, othersAtIt: true, workLeftForIt: false),
-        isFalse,
-      );
-      // Something already ran: the run will not decline, so leaving the
-      // queue would only lose this machine its place for what is left.
-      expect(
-        wanted(localPeer: true, othersAtIt: false, anyResults: true),
-        isTrue,
-      );
-    });
-
-    test('the --no-local flag is dist_test\'s own option', () {
-      expect(kDistNoLocalFlag, startsWith('--'));
-      expect(kDistNoLocalFlag, isNot(contains('=')));
     });
   });
 }

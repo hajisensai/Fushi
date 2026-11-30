@@ -3,7 +3,7 @@
 
 import 'package:test/test.dart';
 
-import '../../tool/test_flow/dist_plan.dart' show kDistNoLocalFlag;
+import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/heavy_offload.dart';
 
 const String _flutter = r'D:\flutter_sdk\flutter_3.47.6\bin\flutter.bat';
@@ -48,8 +48,6 @@ void main() {
       ]);
       expect(o?.kind, HeavyOffloadKind.test);
       expect(o!.distArgs, <String>[
-        '--offload',
-        '--busy-retries=$kHeavyOffloadBusyRetries',
         '--concurrency=4',
         'test/reader/a_test.dart',
         'test/b_test.dart',
@@ -69,12 +67,7 @@ void main() {
       ]) {
         expect(
           plan(<String>['test', ...j, 'test/b_test.dart'])!.distArgs,
-          <String>[
-            '--offload',
-            '--busy-retries=$kHeavyOffloadBusyRetries',
-            '--concurrency=1',
-            'test/b_test.dart',
-          ],
+          <String>['--concurrency=1', 'test/b_test.dart'],
           reason: j.join(' '),
         );
       }
@@ -87,10 +80,7 @@ void main() {
     });
 
     test('no paths: the whole of test/', () {
-      expect(plan(<String>['test', '--no-pub'])!.distArgs, <String>[
-        '--offload',
-        '--busy-retries=$kHeavyOffloadBusyRetries',
-      ]);
+      expect(plan(<String>['test', '--no-pub'])!.distArgs, <String>[]);
     });
 
     test('value options are sent in --name=value form', () {
@@ -105,8 +95,6 @@ void main() {
           'test/reader',
         ])!.distArgs,
         <String>[
-          '--offload',
-          '--busy-retries=$kHeavyOffloadBusyRetries',
           '--plain-name=testRestore',
           '--exclude-tags=golden',
           '--tags=slow',
@@ -139,8 +127,6 @@ void main() {
         expect(
           plan(<String>['test', '--coverage', 'test/b_test.dart'])!.distArgs,
           <String>[
-            '--offload',
-            '--busy-retries=$kHeavyOffloadBusyRetries',
             '--coverage',
             '--coverage-out=D:/r/fushi/coverage/lcov.info',
             'test/b_test.dart',
@@ -193,8 +179,6 @@ void main() {
       ]);
       expect(o?.kind, HeavyOffloadKind.test);
       expect(o!.distArgs, <String>[
-        '--offload',
-        '--busy-retries=$kHeavyOffloadBusyRetries',
         '--package=packages/fushi_engine',
         '--concurrency=2',
         'test/reader',
@@ -206,8 +190,6 @@ void main() {
           '--coverage',
         ])!.distArgs,
         <String>[
-          '--offload',
-          '--busy-retries=$kHeavyOffloadBusyRetries',
           '--package=packages/fushi_dictionary',
           '--coverage',
           '--coverage-out=D:/r/packages/fushi_dictionary/coverage/lcov.info',
@@ -255,7 +237,6 @@ void main() {
       expect(apk?.kind, HeavyOffloadKind.build);
       expect(apk!.distArgs, <String>[
         '--build',
-        '--busy-retries=$kHeavyOffloadBusyRetries',
         '--',
         'flutter',
         'build',
@@ -268,13 +249,7 @@ void main() {
           r'.\gradlew.bat',
           ':app:assembleRelease',
         ], checkOnly: true)!.distArgs,
-        <String>[
-          '--build',
-          '--busy-retries=$kHeavyOffloadBusyRetries',
-          '--',
-          'gradlew',
-          ':app:assembleRelease',
-        ],
+        <String>['--build', '--', 'gradlew', ':app:assembleRelease'],
       );
     });
 
@@ -325,7 +300,6 @@ void main() {
     test('the app or paths, fatal-* switches kept, paths before them', () {
       expect(plan(<String>['analyze', '--no-pub'])!.distArgs, <String>[
         '--analyze',
-        '--busy-retries=$kHeavyOffloadBusyRetries',
       ]);
       final HeavyOffload o = plan(<String>[
         'analyze',
@@ -336,7 +310,6 @@ void main() {
       expect(o.kind, HeavyOffloadKind.analyze);
       expect(o.distArgs, <String>[
         '--analyze',
-        '--busy-retries=$kHeavyOffloadBusyRetries',
         'lib/src/x.dart',
         'tool',
         '--no-fatal-infos',
@@ -402,40 +375,19 @@ void main() {
     expect(heavyOffloadDisabled(const <String, String>{}), isFalse);
   });
 
-  test('an attempt made while the run queues here waits in the queues '
-      'of the workers', () {
-    final HeavyOffload test = planIn('fushi', <String>[
-      _flutter,
-      'test',
-      'test/b_test.dart',
-    ])!;
-    expect(test.distArgs, contains('--busy-retries=$kHeavyOffloadBusyRetries'));
-    final List<String> queued = heavyOffloadQueuedArgs(test.distArgs);
-    expect(queued, contains('--busy-retries=$kHeavyOffloadQueuedBusyRetries'));
-    // Its own queue here is this machine's bid: no local worker in dist_test.
-    expect(queued.first, kDistNoLocalFlag);
-    expect(test.distArgs, isNot(contains(kDistNoLocalFlag)));
-    expect(queued.length, test.distArgs.length + 1);
-    expect(queued.last, 'test/b_test.dart');
-    expect(kHeavyOffloadQueuedBusyRetries, greaterThan(0));
-
-    // Nothing after `--` is dist_test's: a build's own words stay.
-    expect(
-      heavyOffloadQueuedArgs(<String>[
-        '--build',
-        '--busy-retries=0',
-        '--',
-        'gradlew',
-        '--busy-retries=0',
-      ]),
-      <String>[
-        kDistNoLocalFlag,
-        '--build',
-        '--busy-retries=$kHeavyOffloadQueuedBusyRetries',
-        '--',
-        'gradlew',
-        '--busy-retries=0',
-      ],
-    );
+  test('the scheduler work of an analyze / a compile check', () {
+    final HeavyOffloadAnalyze a =
+        plan(<String>['analyze', '--no-fatal-infos', 'tool'])!
+            as HeavyOffloadAnalyze;
+    expect(a.work.paths, <String>['tool']);
+    expect(a.work.options, <String>['--no-fatal-infos']);
+    final HeavyOffloadBuild b =
+        planIn('fushi/android', <String>[
+              'gradlew',
+              ':app:assembleRelease',
+            ], checkOnly: true)!
+            as HeavyOffloadBuild;
+    expect(b.work, isA<SchedBuildWork>());
+    expect(b.work.build.label, 'gradle :app:assembleRelease');
   });
 }

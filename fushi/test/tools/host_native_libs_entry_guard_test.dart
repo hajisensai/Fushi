@@ -178,7 +178,7 @@ void main() {
         'tool/linux/floating_lyric_itest_in_docker.sh',
         'fushi/tool/flutter_test_failures.dart',
         'fushi/tool/pre_push_check.dart',
-        'fushi/tool/test_flow/dist_workers.dart',
+        'fushi/tool/sched/sched_local_runner.dart',
       ]),
       reason: '扫描器漏认了已知的起 Flutter 的入口',
     );

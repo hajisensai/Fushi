@@ -886,6 +886,8 @@ class _LocalRun {
     final String label = h.label;
     final List<String> command = h.command;
     final String? checkout = h.checkout;
+    // This process's Job Object: the command's whole tree (CPU time, peak).
+    final HeavyJob? job = h.job;
     // The libraries were made to match before the queue, but another entry
     // point of this checkout may have swapped them while this run waited.
     // Now that the worktree lock is held nothing can any more: check once
@@ -952,7 +954,7 @@ class _LocalRun {
     final HeavyRunGuard guard = HeavyRunGuard(
       label: label,
       callerGone: h.caller.watching ? h.caller.gone : null,
-      cpuTime: slot == null ? null : h.job?.cpuTime,
+      cpuTime: slot == null ? null : job?.cpuTime,
       onLost: (HeavyRunLoss why) {
         stderr.writeln('heavy: $label: ${heavyRunLossText(why)}');
         switch (why) {
@@ -1015,7 +1017,7 @@ class _LocalRun {
                   );
                   killProcessTree(p.pid);
                 },
-                cpuTime: h.job?.cpuTime,
+                cpuTime: job?.cpuTime,
               );
         final JsonReportTail? follow = report == null
             ? null
@@ -1068,7 +1070,7 @@ class _LocalRun {
         : idleCut
         ? kHeavyIdleExit
         : exited;
-    final int? peak = peakMb = h.job?.peakMb();
+    final int? peak = peakMb = job?.peakMb();
     h._record(
       HeavyRanWhere.here,
       queued,

@@ -356,6 +356,8 @@ void main() {
       'tool/heavy.dart',
       'tool/pre_push_check.dart',
       'tool/flutter_test_failures.dart',
+      // The scheduler's batches on this machine (heavy.dart --wait-max-min=10 / dist_test jobs).
+      'tool/sched/sched_local_runner.dart',
     ]) {
       final String source = File(entry).readAsStringSync();
       expect(source, contains('SuiteLoadGuard('), reason: entry);

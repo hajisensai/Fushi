@@ -1,0 +1,361 @@
+// tool/heavy.dart as a client of the machine's scheduler, end to end: the
+// real heavy.dart in a child process against a real SchedDaemon running in
+// this process on a private FUSHI_HEAVY_DIR (never the user's
+// %LOCALAPPDATA%/fushi-heavy) with a worker config of this machine alone.
+//
+// Covers the local grant (a lease, the command run here), the offloadable
+// path (a pure-Dart `dart test` of a package submitted as a scheduler test
+// job, its batch run by this machine's executor), `--status`, the run ending
+// with 78 when its console goes (Windows), and the reconnect when the
+// scheduler goes away while the run queues.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/sched/sched_client.dart';
+import '../../tool/sched/sched_daemon.dart';
+import '../../tool/test_flow/heavy_budget.dart';
+
+void main() {
+  final String heavy = File('tool/heavy.dart').absolute.path;
+  // The test runs in flutter_tester: heavy.dart needs the SDK's dart.
+  final String dart = _dartExecutable();
+  final String repoRoot = Directory('..').absolute.path;
+  late Directory tmp;
+  late Map<String, String> env;
+  final List<SchedDaemon> daemons = <SchedDaemon>[];
+  final List<SchedClient> clients = <SchedClient>[];
+  final List<Process> children = <Process>[];
+
+  Future<SchedDaemon> startDaemon({int slots = 2}) async {
+    final SchedDaemon d = SchedDaemon(
+      stateDir: Directory('${tmp.path}/heavy/sched'),
+      environment: env,
+      remotes: (String _) => const <Never>[],
+      localSlots: slots,
+      budgetUnlimited: true,
+      compat: false,
+      scanEvery: const Duration(milliseconds: 100),
+    );
+    await d.start();
+    daemons.add(d);
+    return d;
+  }
+
+  setUp(() async {
+    tmp = Directory.systemTemp.createTempSync('heavy_entry');
+    Directory('${tmp.path}/heavy').createSync();
+    Directory('${tmp.path}/plain').createSync();
+    final File config = File('${tmp.path}/local-only.json')
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'workers': <Object?>[
+            <String, Object?>{
+              'name': 'self',
+              'kind': 'local',
+              'os': Platform.isWindows
+                  ? 'windows'
+                  : Platform.isMacOS
+                  ? 'macos'
+                  : 'linux',
+            },
+          ],
+        }),
+      );
+    env = <String, String>{
+      for (final MapEntry<String, String> e in Platform.environment.entries)
+        if (!<String>{
+          'CI',
+          'FUSHI_HEAVY',
+          'FUSHI_HEAVY_OFFLOAD',
+          'FUSHI_HEAVY_CACHE',
+          kHeavyLeaseEnv,
+        }.contains(e.key))
+          e.key: e.value,
+      'FUSHI_HEAVY_DIR': '${tmp.path}/heavy',
+      'FUSHI_DIST_CONFIG': config.path,
+    };
+  });
+
+  tearDown(() async {
+    for (final Process p in children) {
+      p.kill();
+    }
+    children.clear();
+    for (final SchedClient c in clients) {
+      await c.close();
+    }
+    clients.clear();
+    for (final SchedDaemon d in daemons) {
+      await d.stop();
+    }
+    daemons.clear();
+    // One a reconnect may have started by itself (sched_launch).
+    await schedRetireExisting(environment: env);
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A lock still closing on Windows; the OS temp cleaner gets it.
+    }
+  });
+
+  Future<ProcessResult> run(List<String> args, String cwd) => Process.run(
+    dart,
+    <String>[heavy, ...args],
+    workingDirectory: cwd,
+    environment: env,
+    includeParentEnvironment: false,
+  );
+
+  test(
+    'a command that is not offloadable runs here on a local grant',
+    () async {
+      await startDaemon();
+      final ProcessResult r = await run(<String>[
+        '--here',
+        '--',
+        'dart',
+        '--version',
+      ], '${tmp.path}/plain');
+      expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+      expect('${r.stderr}', matches(RegExp(r'-> exit 0, slot \d+, waited')));
+      final List<String> history = File(
+        '${tmp.path}/heavy/history.jsonl',
+      ).readAsLinesSync();
+      expect(jsonDecode(history.last), containsPair('exit', 0));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test('a dart test of a package goes to the scheduler as a test job; this '
+      'machine runs its batch', () async {
+    await startDaemon();
+    final String mini = _miniCheckout(tmp, repoRoot);
+    final ProcessResult r = await run(<String>[
+      '--no-cache',
+      '--',
+      'dart',
+      'test',
+      'test/a_test.dart',
+    ], mini);
+    expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+    expect(
+      '${r.stderr}',
+      contains('submitting this test run to the scheduler'),
+    );
+    final List<String> out = const LineSplitter()
+        .convert('${r.stdout}')
+        .where((String l) => l.trim().isNotEmpty)
+        .toList();
+    expect(out.last, startsWith('DIST TEST VERDICT: PASSED'));
+    expect(out, contains(contains('[local] batch 1')));
+  }, timeout: const Timeout(Duration(minutes: 4)));
+
+  test('--status shows the scheduler\'s nodes; none running: says so, starts '
+      'none', () async {
+    final ProcessResult none = await run(<String>['--status'], tmp.path);
+    expect(none.exitCode, 0);
+    expect('${none.stdout}', contains('no scheduler running'));
+    expect(File('${tmp.path}/heavy/sched/endpoint.json').existsSync(), isFalse);
+    await startDaemon();
+    final ProcessResult r = await run(<String>['--status'], tmp.path);
+    expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+    expect('${r.stdout}', contains('node local:'));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+    'the console it was started from gone: the run ends with 78 and takes '
+    'its command with it',
+    () async {
+      final SchedDaemon d = await startDaemon();
+      // A headless console of its own whose host is then killed -- what a
+      // stopped tool call does; stdout / stderr go to a file, as an agent's
+      // pipes do.
+      final Process host = await Process.start(
+        'conhost.exe',
+        <String>[
+          '--headless',
+          'cmd.exe',
+          '/c',
+          dart,
+          heavy,
+          '--',
+          'ping',
+          '-n',
+          '300',
+          '127.0.0.1',
+          '>',
+          '${tmp.path}/run.log',
+          '2>&1',
+        ],
+        workingDirectory: '${tmp.path}/plain',
+        environment: env,
+        includeParentEnvironment: false,
+      );
+      children.add(host);
+      unawaited(host.stdout.drain<void>());
+      unawaited(host.stderr.drain<void>());
+      await _until(
+        () => d.debugWorld().running.isNotEmpty,
+        timeout: const Duration(minutes: 2),
+      );
+      Process.killPid(host.pid);
+      final File history = File('${tmp.path}/heavy/history.jsonl');
+      await _until(
+        () =>
+            history.existsSync() &&
+            history.readAsLinesSync().any(
+              (String l) =>
+                  (jsonDecode(l) as Map<String, Object?>)['exit'] == 78,
+            ),
+        timeout: const Duration(minutes: 1),
+      );
+      expect(
+        File('${tmp.path}/run.log').readAsStringSync(),
+        contains('-> exit 78'),
+      );
+      // The lease went with it.
+      await _until(() => d.debugWorld().running.isEmpty);
+    },
+    skip: Platform.isWindows ? false : 'console ownership is Windows only',
+    timeout: const Timeout(Duration(minutes: 4)),
+  );
+
+  test('the scheduler going away while the run queues: it connects again, '
+      'asks once more and runs', () async {
+    final SchedDaemon d1 = await startDaemon(slots: 1);
+    final SchedClient holder = await SchedClient.connect(
+      purpose: 'holder',
+      environment: env,
+    );
+    clients.add(holder);
+    await holder.lease(
+      SchedLeaseRequest(
+        kind: HeavyKind.test,
+        label: 'holder',
+        cwd: tmp.path,
+        worktreeRoot: null,
+        bookMb: 1000,
+        capMb: 1000,
+      ),
+    );
+    final Process p = await Process.start(
+      dart,
+      <String>[heavy, '--here', '--', 'dart', '--version'],
+      workingDirectory: '${tmp.path}/plain',
+      environment: env,
+      includeParentEnvironment: false,
+    );
+    children.add(p);
+    final StringBuffer err = StringBuffer();
+    final Future<void> errDone = p.stderr
+        .transform(utf8.decoder)
+        .forEach(err.write);
+    unawaited(p.stdout.drain<void>());
+    // Queued behind the holder.
+    await _until(
+      () => d1.debugWorld().jobs.length >= 2,
+      timeout: const Duration(minutes: 2),
+    );
+    await d1.stop();
+    daemons.remove(d1);
+    try {
+      await startDaemon(slots: 1);
+    } on SchedDaemonLocked {
+      // The run's reconnect started one itself first: it serves.
+    }
+    final int code = await p.exitCode.timeout(const Duration(minutes: 2));
+    await errDone;
+    expect(code, 0, reason: '$err');
+    expect('$err', contains('connecting again and resubmitting'));
+    expect('$err', matches(RegExp(r'-> exit 0, slot \d+')));
+  }, timeout: const Timeout(Duration(minutes: 4)));
+}
+
+/// A checkout of one pure-Dart package (packages/mini, one passing test)
+/// resolved against this repo's pub cache, with native library scripts that
+/// say "fresh": the smallest thing heavy.dart offloads. Returns the
+/// package's directory.
+String _miniCheckout(Directory tmp, String repoRoot) {
+  final String root = '${tmp.path}/repo';
+  final String pkg = '$root/packages/mini';
+  Directory('$pkg/test').createSync(recursive: true);
+  Directory('$pkg/.dart_tool').createSync(recursive: true);
+  Directory('$root/tool').createSync(recursive: true);
+  File('$pkg/pubspec.yaml').writeAsStringSync(
+    'name: mini\nenvironment:\n  sdk: ^3.9.0\ndev_dependencies:\n  test: any\n',
+  );
+  File('$pkg/test/a_test.dart').writeAsStringSync(
+    "import 'package:test/test.dart';\n\n"
+    "void main() {\n  test('one', () => expect(1 + 1, 2));\n}\n",
+  );
+  File('$repoRoot/pubspec.lock').copySync('$pkg/pubspec.lock');
+  final Map<String, Object?> config =
+      jsonDecode(
+            File('$repoRoot/.dart_tool/package_config.json').readAsStringSync(),
+          )
+          as Map<String, Object?>;
+  config['packages'] = <Object?>[
+    for (final Object? p in config['packages']! as List<Object?>)
+      if ('${(p! as Map<String, Object?>)['rootUri']}'.startsWith('file:')) p,
+    <String, Object?>{
+      'name': 'mini',
+      'rootUri': '../',
+      'packageUri': 'lib/',
+      'languageVersion': '3.9',
+    },
+  ];
+  File(
+    '$pkg/.dart_tool/package_config.json',
+  ).writeAsStringSync(jsonEncode(config));
+  File(
+    '$root/tool/native_libs.ps1',
+  ).writeAsStringSync('Write-Output "status`tfresh"\n');
+  File(
+    '$root/tool/native_libs.sh',
+  ).writeAsStringSync('printf "status\\tfresh\\n"\n');
+  for (final List<String> git in <List<String>>[
+    <String>['init', '-q'],
+    <String>['add', '-A'],
+    <String>[
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      'commit',
+      '-qm',
+      'init',
+    ],
+  ]) {
+    final ProcessResult r = Process.runSync('git', git, workingDirectory: root);
+    expect(r.exitCode, 0, reason: 'git ${git.join(' ')}: ${r.stderr}');
+  }
+  return pkg;
+}
+
+Future<void> _until(
+  bool Function() cond, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  final Stopwatch sw = Stopwatch()..start();
+  while (!cond()) {
+    if (sw.elapsed > timeout) fail('condition not met within $timeout');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+}
+
+/// The dart of the SDK running these tests (FLUTTER_ROOT), else the one on
+/// PATH.
+String _dartExecutable() {
+  final String? root = Platform.environment['FLUTTER_ROOT'];
+  if (root != null && root.isNotEmpty) {
+    final File f = File(
+      '$root/bin/cache/dart-sdk/bin/${Platform.isWindows ? 'dart.exe' : 'dart'}',
+    );
+    if (f.existsSync()) return f.path;
+  }
+  return 'dart';
+}

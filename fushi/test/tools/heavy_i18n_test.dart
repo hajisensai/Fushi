@@ -255,32 +255,54 @@ void main() {
     });
   });
 
-  test(
-    'heavy.dart 本机跑 gradlew 前先 flutter build apk --config-only，失败即失败（lease 之前）',
-    () {
-      final String heavy = File('tool/heavy.dart').readAsStringSync();
-      final int gen = heavy.indexOf('heavyCommandNeedsI18n(');
-      final int config = heavy.indexOf('heavyCommandIsAppGradle(');
-      final int lease = heavy.indexOf('admitted = await acquireHeavyLease(');
-      expect(config, allOf(greaterThan(gen), lessThan(lease)));
-      expect(heavy, contains("<String>['build', 'apk', '--config-only']"));
-      expect(heavy, contains('exit(config);'));
-    },
-  );
+  /// The body of the method of tool/heavy.dart that starts with [head].
+  String body(String heavy, String head) {
+    final int at = heavy.indexOf(head);
+    expect(at, greaterThan(0), reason: head);
+    final int end = heavy.indexOf('\n  }\n', at);
+    return heavy.substring(at, end);
+  }
 
-  test('heavy.dart 在本机运行前（offload 之后、lease 之前）接了生成，失败即失败', () {
+  test('heavy.dart 本机跑前的准备（生成 / gradlew 先 --config-only）在租约之前，失败即失败', () {
     final String heavy = File('tool/heavy.dart').readAsStringSync();
-    // 外包先问一次别的机器（它们接走就直接以其退出码结束）；没接走才在本机生成、再排本机的租约。
-    final int offload = heavy.indexOf('await _askElsewhere(');
-    final int gen = heavy.indexOf('heavyCommandNeedsI18n(');
-    final int lease = heavy.indexOf('admitted = await acquireHeavyLease(');
-    expect(offload, greaterThan(0));
-    expect(
-      heavy.indexOf('case HeavyOffloadNext.done:'),
-      allOf(greaterThan(offload), lessThan(gen)),
+    final String prepare = body(heavy, 'Future<int> _prepareHere() async {');
+    final int gen = prepare.indexOf('await _i18nIfNeeded()');
+    final int config = prepare.indexOf('heavyCommandIsAppGradle(');
+    expect(gen, greaterThan(0));
+    expect(config, greaterThan(gen));
+    expect(prepare, contains('return config;'));
+    expect(prepare, contains('if (gen != 0) return gen;'));
+    expect(heavy, contains("<String>['build', 'apk', '--config-only']"));
+    final String local = body(
+      heavy,
+      'Future<int> _local(SchedEntry entry) async {',
     );
-    expect(gen, greaterThan(offload));
-    expect(lease, greaterThan(gen));
-    expect(heavy, contains('exit(gen);'));
+    expect(
+      local.indexOf('await _prepareHere()'),
+      allOf(greaterThan(0), lessThan(local.indexOf('await entry.lease('))),
+    );
+    expect(local, contains('if (prep != 0) return prep;'));
+  });
+
+  test('heavy.dart 交给调度器的任务：本机批次前先生成，本机落地时同样先准备', () {
+    final String heavy = File('tool/heavy.dart').readAsStringSync();
+    final String i18n = body(heavy, 'Future<int> _i18nIfNeeded() async {');
+    expect(i18n, contains('heavyCommandNeedsI18n('));
+    final String test = body(
+      heavy,
+      'Future<int> _offloadTest(SchedEntry entry, HeavyOffloadTest t) async {',
+    );
+    expect(
+      test.indexOf('await _i18nIfNeeded()'),
+      allOf(greaterThan(0), lessThan(test.indexOf('runSchedTestJob('))),
+    );
+    expect(test, contains('if (gen != 0) return gen;'));
+    final String single = body(
+      heavy,
+      'Future<int> _single(SchedEntry entry, HeavyOffload o) async {',
+    );
+    final int here = single.indexOf('runHere: (SchedRunLocal grant) async {');
+    expect(here, greaterThan(0));
+    expect(single.indexOf('await _prepareHere()', here), greaterThan(here));
   });
 }

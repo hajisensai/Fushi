@@ -1,14 +1,16 @@
-// Contract of the dist_test worker config and the ssh hardening every
-// connection carries (docs/specs/2026-10-24-distributed-unit-tests.md §7.1).
+// Contract of the dist worker config, the ssh hardening every connection
+// carries and the process plumbing the scheduler's nodes share
+// (docs/specs/2026-10-24-distributed-unit-tests.md §7.1).
 
 import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_proc.dart';
+import '../../tool/sched/sched_worker_config.dart';
 import '../../tool/test_flow/dist_console.dart';
-import '../../tool/test_flow/flutter_sdk_executables.dart';
 import '../../tool/test_flow/dist_plan.dart';
-import '../../tool/test_flow/dist_workers.dart';
+import '../../tool/test_flow/flutter_sdk_executables.dart';
 
 void main() {
   test('every ssh call turns off agent / X11 / port forwarding', () {
@@ -21,31 +23,6 @@ void main() {
       'BatchMode=yes',
     ]) {
       expect(joined, contains('-o $option'));
-    }
-  });
-
-  test('no child process gets a console window of its own', () {
-    // Children started in the default mode share dist_test's console; these
-    // are the ways to get a fresh (visible, focus-stealing) cmd window.
-    final List<File> sources = <File>[
-      File('tool/dist_test.dart'),
-      for (final FileSystemEntity e in Directory('tool/test_flow').listSync())
-        if (e is File && e.path.contains('dist_')) e,
-      for (final FileSystemEntity e in Directory('tool/dist_test').listSync())
-        if (e is File) e,
-    ];
-    expect(sources.length, greaterThan(5));
-    final RegExp forbidden = RegExp(
-      r'ProcessStartMode\.detached|Start-Process|cmd(\.exe)?\s+/[ck]\s+start\b'
-      r"|'start',|\bwt(\.exe)?\b|-WindowStyle",
-      caseSensitive: false,
-    );
-    for (final File f in sources) {
-      expect(
-        forbidden.hasMatch(f.readAsStringSync()),
-        isFalse,
-        reason: '${f.path} starts a process in its own window',
-      );
     }
   });
 
@@ -66,6 +43,14 @@ void main() {
       }),
       <String, String>{'PATH': 'p'},
     );
+  });
+
+  test('a concurrency cap lowers the configured one, never raises it', () {
+    expect(distEffectiveConcurrency(null, null), isNull);
+    expect(distEffectiveConcurrency(4, null), 4);
+    expect(distEffectiveConcurrency(null, 2), 2);
+    expect(distEffectiveConcurrency(4, 2), 2);
+    expect(distEffectiveConcurrency(2, 4), 2);
   });
 
   test('the checked-in example config parses', () {
@@ -125,39 +110,13 @@ void main() {
       );
     });
 
-    test('a Linux worker takes unpinned suites, never itest', () {
-      final DistWorker linux = createDistWorkers(
-        readDistWorkers(
-          '{"workers": [{"name": "pve", "kind": "ssh-trusted", '
-          '"os": "linux", "host": "u@h", "capabilities": ["ffmpeg"]}]}',
-        ).single,
-        repoRoot: '.',
+    test('a Linux worker parses, but never takes itest', () {
+      final DistWorkerConfig linux = readDistWorkers(
+        '{"workers": [{"name": "pve", "kind": "ssh-trusted", '
+        '"os": "linux", "host": "u@h", "capabilities": ["ffmpeg"]}]}',
       ).single;
-      expect(linux.config.platform, DistPlatform.linux);
-      expect(
-        linux.eligible(const DistUnit(path: 'test/a_test.dart', weightMs: 1)),
-        isTrue,
-      );
-      expect(
-        linux.eligible(
-          const DistUnit(
-            path: 'test/a_test.dart',
-            weightMs: 1,
-            capabilities: <String>{'ffmpeg'},
-          ),
-        ),
-        isTrue,
-      );
-      expect(
-        linux.eligible(
-          const DistUnit(
-            path: 'test/a_test.dart',
-            weightMs: 1,
-            platform: DistPlatform.macos,
-          ),
-        ),
-        isFalse,
-      );
+      expect(linux.platform, DistPlatform.linux);
+      expect(linux.capabilities, <String>{'ffmpeg'});
       rejects(
         '{"workers": [{"name": "pve", "kind": "ssh-trusted", '
         '"os": "linux", "host": "u@h", "capabilities": ["itest"]}]}',
@@ -166,27 +125,29 @@ void main() {
   });
 
   test('slots: one checkout per slot, seeded from and copying the primary', () {
-    final List<DistWorkerConfig> configs = readDistWorkers(
+    final DistWorkerConfig mac = readDistWorkers(
       '{"workers": [{"name": "mac", "kind": "ssh-trusted", "os": "macos", '
       '"host": "u@h", "slots": 3, "workdir": "fd/work"}]}',
-    );
-    final List<DistWorker> workers = createDistWorkers(
-      configs.single,
-      repoRoot: '.',
-    );
-    expect(workers.map((DistWorker w) => w.name), <String>[
+    ).single;
+    expect(mac.slots, 3);
+    final List<DistWorkerConfig> slots = <DistWorkerConfig>[
+      mac,
+      mac.slot(2),
+      mac.slot(3),
+    ];
+    expect(slots.map((DistWorkerConfig w) => w.name), <String>[
       'mac',
       'mac.2',
       'mac.3',
     ]);
-    expect(workers.map((DistWorker w) => w.config.workdir), <String>[
+    expect(slots.map((DistWorkerConfig w) => w.workdir), <String>[
       'fd/work',
       'fd/work-2',
       'fd/work-3',
     ]);
-    expect(workers[2].config.seedRepo, 'fd/work');
-    expect(workers[2].config.nativePeer, 'fd/work');
-    expect(workers.first.config.nativePeer, isNull);
+    expect(slots[2].seedRepo, 'fd/work');
+    expect(slots[2].nativePeer, 'fd/work');
+    expect(slots.first.nativePeer, isNull);
     expect(
       () => readDistWorkers(
         '{"workers": [{"name": "a", "kind": "local", "os": "windows", '
@@ -218,53 +179,15 @@ void main() {
     expect(code(0, 'busy: x\n'), 0);
   });
 
-  test('processCount follows how each worker splits a batch', () {
-    // A batch's coverage timeout is paid per test process (dist_test.dart).
-    final List<DistWorker> workers = <DistWorker>[
-      for (final DistWorkerConfig c in readDistWorkers(
-        '{"workers": ['
-        '{"name": "here", "kind": "local", "os": "windows"}, '
-        '{"name": "mac", "kind": "ssh-trusted", "os": "macos", "host": "u@m"}, '
-        '{"name": "win", "kind": "ssh-shim", "os": "windows", "host": "u@w", '
-        '"identity": "k"}'
-        ']}',
-      ))
-        ...createDistWorkers(c, repoRoot: '.'),
-    ];
-    final DistBatch batch = DistBatch(
-      id: 1,
-      units: <DistUnit>[
-        for (int i = 0; i < 1000; i++)
-          DistUnit(path: 'test/a/suite_${i}_test.dart', weightMs: 1),
-      ],
-    );
-    final int chars = batch.files.fold<int>(
-      0,
-      (int s, String f) => s + f.length + 1,
-    );
-    expect(chars, greaterThan(kRemoteWindowsMaxCommandChars));
-    expect(workers.map((DistWorker w) => w.processCount(batch)), <int>[
-      splitByPathChars(batch.files, kLocalMaxCommandChars).length,
-      1,
-      splitByPathChars(batch.files, kRemoteWindowsMaxCommandChars).length,
-    ]);
-    expect(workers.first.processCount(batch), greaterThan(2));
-  });
-
   group('ssh-shim workers', () {
     test('parse, and address their checkouts by slot', () {
-      final List<DistWorkerConfig> configs = readDistWorkers(
+      final DistWorkerConfig fw = readDistWorkers(
         '{"workers": [{"name": "fw", "kind": "ssh-shim", "os": "windows", '
         '"host": "fushitest@fw.ts.net", "identity": "k", "slots": 2}]}',
-      );
-      final List<DistWorker> workers = createDistWorkers(
-        configs.single,
-        repoRoot: '.',
-      );
-      expect(workers.map((DistWorker w) => w.config.slotIndex), <int>[1, 2]);
-      expect(workers.map((DistWorker w) => w.machine).toSet(), <String>{
-        'fushitest@fw.ts.net',
-      });
+      ).single;
+      expect(fw.slots, 2);
+      expect(fw.slot(2).slotIndex, 2);
+      expect(fw.host, 'fushitest@fw.ts.net');
       expect(shimCheckoutName(1), 'work');
       expect(shimCheckoutName(2), 'work-2');
     });
@@ -325,6 +248,21 @@ void main() {
         throwsA(isA<DistWorkerError>()),
       );
     });
+
+    test('build requests reach the shim as plain words', () {
+      expect(
+        shimRequest('build', <String>[
+          '1',
+          ...distBuildOf(<String>[
+            'gradlew',
+            ':app:assembleRelease',
+            '-Ptarget-platform=android-arm64,android-x64',
+          ])!.request,
+        ]),
+        'build 1 gradle :app:assembleRelease '
+        '-Ptarget-platform=android-arm64,android-x64',
+      );
+    });
   });
 
   group('integration tests', () {
@@ -361,28 +299,6 @@ void main() {
         throwsA(isA<DistConfigError>()),
       );
     });
-
-    test('only on the first slot of a machine', () {
-      final List<DistWorker> workers = createDistWorkers(
-        readDistWorkers(
-          '{"workers": [{"name": "mac", "kind": "ssh-trusted", "os": "macos", '
-          '"host": "u@h", "slots": 2, "capabilities": ["itest"]}]}',
-        ).single,
-        repoRoot: '.',
-      );
-      final DistUnit itest = distItestUnits(<String, Set<DistPlatform>>{
-        'integration_test/a_test.dart': <DistPlatform>{DistPlatform.macos},
-      }).single;
-      expect(workers.map((DistWorker w) => w.eligible(itest)), <bool>[
-        true,
-        false,
-      ]);
-      const DistUnit unit = DistUnit(path: 'test/a_test.dart', weightMs: 1);
-      expect(workers.map((DistWorker w) => w.eligible(unit)), <bool>[
-        true,
-        true,
-      ]);
-    });
   });
 
   test('FUSHI_DIST_SSH carries the snapshot push too', () {
@@ -395,321 +311,9 @@ void main() {
     );
   });
 
-  group('analyze / build go only where hello says they can', () {
-    Map<String, String> hello(String extra) =>
-        parseDistHello('os=windows\r\nflutter=3.47.6\npaused=no\n$extra');
-    const DistJob analyze = DistJob.analyze();
-    final DistJob apk = DistJob.build(
-      distBuildOf(<String>['flutter', 'build', 'apk'])!,
-    );
-    final DistJob mac = DistJob.build(
-      distBuildOf(<String>['flutter', 'build', 'macos', '--debug'])!,
-    );
-
-    test('a shim from before the verb is passed over', () {
-      expect(
-        distJobBlocker(hello(''), analyze, shim: true),
-        contains('analyze'),
-      );
-      expect(distJobBlocker(hello(''), analyze, shim: false), isNull);
-      expect(
-        distJobBlocker(hello('analyze=yes'), apk, shim: true),
-        contains('predates builds'),
-      );
-    });
-
-    test('a build needs its toolchain there and the owner\'s consent', () {
-      expect(
-        distJobBlocker(hello('build=android,windows'), apk, shim: true),
-        isNull,
-      );
-      expect(
-        distJobBlocker(hello('build=windows'), apk, shim: true),
-        'no android toolchain there (has: windows)',
-      );
-      expect(
-        distJobBlocker(hello('build='), mac, shim: false),
-        'no macos toolchain there',
-      );
-      expect(
-        distJobBlocker(hello('build=off'), apk, shim: true),
-        contains('ALLOW_BUILD=0'),
-      );
-    });
-
-    test('paused is paused for every job', () {
-      expect(
-        distJobBlocker(
-          parseDistHello('paused=yes\nanalyze=yes\nbuild=android'),
-          apk,
-          shim: true,
-        ),
-        'paused by the owner',
-      );
-    });
-  });
-
-  test('build requests reach the shim as plain words', () {
-    expect(
-      shimRequest('build', <String>[
-        '1',
-        ...distBuildOf(<String>[
-          'gradlew',
-          ':app:assembleRelease',
-          '-Ptarget-platform=android-arm64,android-x64',
-        ])!.request,
-      ]),
-      'build 1 gradle :app:assembleRelease '
-      '-Ptarget-platform=android-arm64,android-x64',
-    );
-  });
-
   test('shellQuote survives single quotes', () {
     expect(shellQuote("it's"), r"'it'\''s'");
     expect(shellQuote(r'$HOME'), r"'$HOME'");
-  });
-
-  // 2026-11-10: with all three Mac slots locked by other runs, `lock`
-  // exits 75 in prepare and every worker was dropped at once, whatever
-  // --busy-retries said (only a batch turned down at its start was asked
-  // again); analyze / --build ignored --busy-retries altogether.
-  group('turned down at prepare (lock busy)', () {
-    test('asked again up to --busy-retries, then given up', () async {
-      int calls = 0;
-      final List<String> said = <String>[];
-      await expectLater(
-        distRetryWhileBusy<bool>(
-          () async {
-            calls++;
-            throw DistWorkerBusy('lock failed on mac (exit 75): busy: x');
-          },
-          retries: 3,
-          pause: (_) async {},
-          said: said.add,
-        ),
-        throwsA(isA<DistWorkerBusy>()),
-      );
-      expect(calls, 4, reason: 'the first ask plus three retries');
-      expect(said, hasLength(3));
-    });
-
-    test('a slot that frees up is taken', () async {
-      int calls = 0;
-      final bool? ok = await distRetryWhileBusy<bool>(
-        () async {
-          if (++calls < 3) throw DistWorkerBusy('busy: locked');
-          return true;
-        },
-        retries: 5,
-        pause: (_) async {},
-      );
-      expect(ok, isTrue);
-      expect(calls, 3);
-    });
-
-    test(
-      'a real prepare failure is not retried; none at --busy-retries=0',
-      () async {
-        int calls = 0;
-        await expectLater(
-          distRetryWhileBusy<bool>(
-            () async {
-              calls++;
-              throw DistWorkerError('prepare failed: compile error');
-            },
-            retries: 5,
-            pause: (_) async {},
-          ),
-          throwsA(isNot(isA<DistWorkerBusy>())),
-        );
-        expect(calls, 1);
-        calls = 0;
-        await expectLater(
-          distRetryWhileBusy<bool>(
-            () async {
-              calls++;
-              throw DistWorkerBusy('busy: locked');
-            },
-            retries: 0,
-            pause: (_) async {},
-          ),
-          throwsA(isA<DistWorkerBusy>()),
-        );
-        expect(calls, 1, reason: 'heavy.dart passes --busy-retries=0');
-      },
-    );
-
-    test('stops waiting once the others did the work', () async {
-      int calls = 0;
-      final bool? ok = await distRetryWhileBusy<bool>(
-        () async {
-          calls++;
-          throw DistWorkerBusy('busy: locked');
-        },
-        retries: 5,
-        pause: (_) async {},
-        stillWanted: () => false,
-      );
-      expect(ok, isNull);
-      expect(calls, 1);
-    });
-
-    // 2026-11-15 (#3459 review): the pause was 3 s for every worker with a
-    // queue wait configured, also when this ask came back at once (paused,
-    // short of disk, a shim without slot.sh, an old shim without the wait
-    // argument) -- an ssh connection every 3 s per waiting run and slot.
-    test('an ask turned down at once is not asked again after 3 s', () async {
-      final List<Duration> pauses = <Duration>[];
-      await expectLater(
-        distRetryWhileBusy<bool>(
-          () async => throw DistWorkerBusy(
-            'lock failed on w (exit 75): busy: paused by the owner',
-            waited: const Duration(seconds: 1),
-          ),
-          retries: 2,
-          pause: (Duration d) async => pauses.add(d),
-        ),
-        throwsA(isA<DistWorkerBusy>()),
-      );
-      expect(pauses, <Duration>[
-        const Duration(seconds: 29),
-        const Duration(seconds: 29),
-      ]);
-      // A busy error that says nothing about its ask did not wait.
-      expect(distBusyPause(Duration.zero), kDistBusyAskAgain);
-    });
-
-    test('an ask that waited in the queue is asked again at once', () async {
-      final List<Duration> pauses = <Duration>[];
-      final List<String> said = <String>[];
-      int calls = 0;
-      final bool? ok = await distRetryWhileBusy<bool>(
-        () async {
-          if (++calls < 3) {
-            throw DistWorkerBusy(
-              'busy: in use by dist_test run 20261115-120000-aaaa',
-              waited: const Duration(seconds: 27),
-            );
-          }
-          return true;
-        },
-        retries: 5,
-        pause: (Duration d) async => pauses.add(d),
-        said: said.add,
-      );
-      expect(ok, isTrue);
-      expect(pauses, <Duration>[kDistQueueAskAgain, kDistQueueAskAgain]);
-      expect(said.first, endsWith('asking again in 3s'));
-      // Never less, however long the ask took.
-      expect(distBusyPause(const Duration(minutes: 2)), kDistQueueAskAgain);
-    });
-
-    test('the pause after a queue wait keeps the place in the queue', () {
-      // worker_slot.sh: a ticket not touched for PRESENT (20 s) is passed
-      // over. The wait there ends up to a second early (whole seconds).
-      final Duration pause = distBusyPause(
-        const Duration(seconds: kDistQueueWaitSeconds - 1),
-      );
-      expect(pause, lessThanOrEqualTo(const Duration(seconds: 6)));
-      expect(pause.inSeconds, lessThan(20 ~/ 2));
-    });
-
-    test('every busy answer is handed on, the last one too', () async {
-      final List<String> answers = <String>[];
-      await expectLater(
-        distRetryWhileBusy<bool>(
-          () async => throw DistWorkerBusy('busy: locked'),
-          retries: 1,
-          pause: (_) async {},
-          answered: (DistWorkerBusy e) => answers.add(e.message),
-        ),
-        throwsA(isA<DistWorkerBusy>()),
-      );
-      expect(answers, hasLength(2));
-    });
-
-    // resume() used to sleep a fixed 3 s after every busy answer: 72 asks of
-    // a machine paused meanwhile were over in minutes, not the half hour
-    // kDistResumeAsks stands for. It goes through distRetryWhileBusy now.
-    test('coming back after a rest asks with the same pauses', () {
-      final String source = File(
-        'tool/test_flow/dist_workers.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-      final int at = source.indexOf(
-        'Future<bool> resume(',
-        source.indexOf('class SshDistWorker'),
-      );
-      expect(at, greaterThan(0));
-      final String body = source.substring(at, source.indexOf('\n  }\n', at));
-      expect(body, contains('distRetryWhileBusy<bool>('));
-      expect(body, contains('retries: kDistResumeAsks - 1'));
-      expect(body, isNot(contains('Future<void>.delayed')));
-      expect(kDistBusyAskAgain * kDistResumeAsks, const Duration(minutes: 30));
-    });
-
-    test('analyze / build: another pass only while it was just busy', () {
-      expect(
-        distJobAskAgain(busy: true, round: 0, retries: 60, lost: false),
-        isTrue,
-      );
-      expect(
-        distJobAskAgain(busy: true, round: 60, retries: 60, lost: false),
-        isFalse,
-      );
-      expect(
-        distJobAskAgain(busy: false, round: 0, retries: 60, lost: false),
-        isFalse,
-        reason: 'no toolchain / prepare red: not worth another pass',
-      );
-      expect(
-        distJobAskAgain(busy: true, round: 0, retries: 60, lost: true),
-        isFalse,
-        reason: 'heavy.dart admitted it here meanwhile',
-      );
-      expect(
-        distJobAskAgain(busy: true, round: 0, retries: 0, lost: false),
-        isFalse,
-      );
-    });
-
-    test('lock / init exit 75 reads as busy', () {
-      expect(
-        distRemoteExitCode(
-          75,
-          printedNothing: true,
-          stderr: 'busy: in use by dist_test run 20261110-235126-3cd3\n',
-        ),
-        kDistShimBusy,
-      );
-    });
-  });
-
-  test('yield: only a clear answer gives the checkout up', () {
-    expect(distYielded('yielded\n'), isTrue);
-    expect(distYielded('lost\r\n'), isTrue);
-    expect(distYielded('kept\n'), isFalse);
-    // Unreadable: keeping it only makes the others wait; dropping a checkout
-    // the run still has would run a batch on another run's commit.
-    expect(distYielded(''), isFalse);
-    expect(distYielded('yielded to nobody\n'), isFalse);
-    expect(distYielded('some banner\nkept\n'), isFalse);
-    expect(distYielded('some banner\nyielded\n'), isTrue);
-  });
-
-  test('queueing is off until dist_test turns it on; local never rests', () {
-    final DistWorker local = createDistWorkers(
-      const DistWorkerConfig(
-        name: 'self-win',
-        kind: DistWorkerKind.local,
-        platform: DistPlatform.windows,
-      ),
-      repoRoot: '.',
-    ).single;
-    expect(local.queueWaitSeconds, 0);
-    expect(local.resting, isFalse);
-    // The wait there stays under worker_slot.sh's PRESENT window (20 s) plus
-    // the pause before the next ask, or a waiting run would look gone.
-    expect(kDistQueueAskAgain.inSeconds, lessThan(20));
   });
 
   group('prepare step stall watchdog (kDistPushStall)', () {
@@ -801,7 +405,7 @@ void main() {
       expect(shim, contains('git -c receive.autogc=false receive-pack'));
       expect(shim, isNot(contains('exec git receive-pack')));
       expect(
-        read('tool/test_flow/dist_workers.dart'),
+        read('tool/sched/sched_remote_ssh.dart'),
         contains("'git config receive.autogc false && '"),
         reason: 'the trusted worker init, before its first push',
       );

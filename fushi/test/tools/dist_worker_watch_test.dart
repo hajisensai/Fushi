@@ -13,7 +13,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/test_flow/dist_workers.dart';
+import '../../tool/sched/sched_worker_config.dart';
 
 const String _scripts = 'tool/dist_test';
 const String _runA = '20261129-120000-aaaa';
