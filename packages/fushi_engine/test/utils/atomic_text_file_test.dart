@@ -146,7 +146,11 @@ void main() {
             isA<FileSystemException>().having(
               (FileSystemException e) => e.message,
               'message',
-              'rename denied',
+              // Windows 上替换不经 File.rename（POSIX 语义的改名，BUG-5651）：
+              // 替身没落盘，打开它改名就失败；要的是那次改名的错误，不是清理的。
+              Platform.isWindows
+                  ? startsWith('Cannot rename file to')
+                  : 'rename denied',
             ),
           ),
         ),

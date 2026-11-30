@@ -18,7 +18,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
-    show readAtomicallyWrittenTextFile, writeTextFileAtomically;
+    show readAtomicallyWrittenTextFileIfExists, writeTextFileAtomically;
 
 /// 任务根目录下内容缓存的目录名（以 `_` 开头，与 `vol_` / `job_` 卷目录不重名）。
 const String kMangaOcrContentCacheDirName = '_content_cache';
@@ -77,11 +77,12 @@ class MangaOcrContentCache {
     String sha256,
   ) async {
     final File? file = _fileFor(signature, sha256);
-    if (file == null || !file.existsSync()) return null;
+    if (file == null) return null;
     try {
-      final Object? decoded = jsonDecode(
-        await readAtomicallyWrittenTextFile(file),
-      );
+      // 不存在由锁里那次打开判，不在锁外先 existsSync（BUG-5651）。
+      final String? source = await readAtomicallyWrittenTextFileIfExists(file);
+      if (source == null) return null;
+      final Object? decoded = jsonDecode(source);
       if (decoded is! Map<String, dynamic> ||
           decoded['v'] != _kEntryVersion ||
           decoded['signature'] != signature ||

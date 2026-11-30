@@ -32,8 +32,11 @@ void main() {
     final int start = source.indexOf('Future<String?> resultJson(');
     expect(start, isNonNegative);
     final String body = source.substring(start, source.indexOf('\n  }', start));
-    expect(body, contains('readAtomicallyWrittenTextFile(file)'));
+    expect(body, contains('readAtomicallyWrittenTextFileIfExists(File(path))'));
     expect(body, isNot(contains('readAsString')));
+    // 不存在由锁里那次打开判，不在锁外先探测（BUG-5651）。
+    expect(body, isNot(contains('existsSync()')));
+    expect(body, isNot(contains('.exists()')));
   });
 
   test('控制器新建的 OCR 管理器接在上一个管理器执行体停下之后', () {

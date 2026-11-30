@@ -31,7 +31,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
-    show readAtomicallyWrittenTextFile;
+    show readAtomicallyWrittenTextFile, readAtomicallyWrittenTextFileIfExists;
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart'
     show ocrIntraOpNumThreads, resolveOcrPlatform;
 
@@ -852,11 +852,12 @@ class MangaOcrJobRegistry {
     String mangaJsonPath,
     MokuroPayload result,
   ) async {
-    final File file = File(mangaJsonPath);
-    if (!await file.exists()) return result;
-    final MokuroPayload volume = await parseMangaJsonOffUi(
-      await readAtomicallyWrittenTextFile(file),
+    // 不存在由锁里那次打开判，不在锁外先 exists（BUG-5651）。
+    final String? source = await readAtomicallyWrittenTextFileIfExists(
+      File(mangaJsonPath),
     );
+    if (source == null) return result;
+    final MokuroPayload volume = await parseMangaJsonOffUi(source);
     if (volume.images.isEmpty) return result;
     final MangaOcrAlignment aligned = alignMangaOcrResult(
       volume: volume,

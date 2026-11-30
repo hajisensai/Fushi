@@ -466,10 +466,10 @@ class GoogleLensPageCache {
       return memory;
     }
     final File file = _pageFile(pageIndex);
-    if (!file.existsSync()) {
-      return null;
-    }
     try {
+      // 不在锁外先 existsSync（BUG-5651）：不存在时 length 抛
+      // PathNotFoundException，落到下面的 catch 当未命中。length 的那一下探测在
+      // NTFS 上不挡 POSIX 语义的替换（writeTextFileAtomically）。
       if (await file.length() > kGoogleLensMaximumCachedPageBytes) {
         return null;
       }

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
+import 'package:fushi_engine/platform/windows_posix_rename.dart';
 import 'package:path/path.dart' as p;
 
 /// 本 isolate 的临时文件名标签：`pid` 区分进程，随机数区分同一进程里的各个
@@ -40,9 +41,17 @@ File temporaryFileForAtomicWrite(File target) =>
 /// 「拒绝访问」失败（POSIX 的 rename 可以并发）。并发的写者因此排队替换、全部
 /// 成功，最后替换的那份留在目标上。
 ///
-/// Windows 上别人正把 [target] 打开着读（`dart:io` 打开文件不带
-/// `FILE_SHARE_DELETE`）时，rename 同样以「拒绝访问」失败。与写者并发的读者用
-/// [readAtomicallyWrittenTextFile] 读，它与这里的替换互斥。
+/// Windows 上替换用 POSIX 语义的 rename（[renameReplacingWithPosixSemantics]）：
+/// 经典替换（`File.rename` / `MoveFileEx`）在目标还有**任何**打开着的句柄时都
+/// 「拒绝访问」，连 `existsSync` / `stat` 在内核里那一下短暂打开、杀软 / 索引器
+/// 扫刚落盘的文件都算（BUG-5651）；POSIX 语义下带 `FILE_SHARE_DELETE` 的句柄不再
+/// 挡替换。文件系统不支持时（FAT / exFAT、部分网络盘）退回经典替换。
+///
+/// 别人正把 [target] 打开着读（`dart:io` 打开文件不带 `FILE_SHARE_DELETE`）时，
+/// 两种语义的 rename 都会失败。与写者并发的读者用
+/// [readAtomicallyWrittenTextFile] / [readAtomicallyWrittenTextFileIfExists] 读，
+/// 它们与这里的替换互斥；读者也不要在锁外先 `exists` 再读（退回经典替换的文件
+/// 系统上那一下探测同样会让替换失败），不存在由 `...IfExists` 在锁里判。
 ///
 /// 写入或 rename 失败时删掉本次的临时文件再把原错误抛出去（唯一名不会被下一次
 /// 写入覆盖，不删就一直留在盘上）。抛出去的始终是写入 / rename 的那个错误：
@@ -87,7 +96,8 @@ void _discardTemporary(File temporary) {
 /// 与并发写者共用同一个目标的读者都要走这里（漫画 OCR 的逐页缓存）。不走这里
 /// 直接 `readAsString` 的读者仍会让同一刻的写入失败。
 ///
-/// [target] 不存在等读取错误原样抛出，调用方自己决定怎么处理。
+/// [target] 不存在等读取错误原样抛出，调用方自己决定怎么处理；「不存在就当没有」
+/// 用 [readAtomicallyWrittenTextFileIfExists]，别在锁外先 `exists`。
 Future<String> readAtomicallyWrittenTextFile(File target) {
   if (!Platform.isWindows) {
     return target.readAsString();
@@ -99,11 +109,27 @@ Future<String> readAtomicallyWrittenTextFile(File target) {
   );
 }
 
+/// 与 [readAtomicallyWrittenTextFile] 相同，[target] 不存在时返回 null。
+///
+/// 「在不在」由锁里那次打开判定，不在锁外先 `exists` / `stat`：那一下探测在
+/// Windows 上会短暂打开目标，退回经典替换的文件系统上会让同一刻的替换「拒绝访问」
+/// （BUG-5651），而且探完到真读之间目标也可能变。
+Future<String?> readAtomicallyWrittenTextFileIfExists(File target) async {
+  try {
+    return await readAtomicallyWrittenTextFile(target);
+  } on PathNotFoundException {
+    return null;
+  }
+}
+
 /// 把写好的 [temporary] rename 到 [target] 上。
 ///
-/// POSIX 的 rename 原子、可并发，直接做。Windows 上并发替换同一个目标会有一个
-/// 「拒绝访问」（BUG-4801），所以那里同一目标的替换要互斥
-/// （[_withWindowsTargetLock] 的独占锁），锁里只有 rename。
+/// POSIX 的 rename 原子、可并发，直接做。Windows 上用 POSIX 语义的替换
+/// （[renameReplacingWithPosixSemantics]，目标上带 `FILE_SHARE_DELETE` 的句柄——
+/// 元数据探测、杀软、索引器——不再挡它，BUG-5651）；文件系统不支持时退回经典
+/// 替换。两种都挡不住不带 `FILE_SHARE_DELETE` 的读者，经典替换下并发替换同一个
+/// 目标还会有一个「拒绝访问」（BUG-4801），所以同一目标的替换在
+/// [_withWindowsTargetLock] 的独占锁里做，锁里只有 rename。
 Future<void> _replaceTarget(File temporary, File target) {
   if (!Platform.isWindows) {
     return temporary.rename(target.path);
@@ -111,7 +137,12 @@ Future<void> _replaceTarget(File temporary, File target) {
   return _withWindowsTargetLock<void>(
     target,
     FileLock.blockingExclusive,
-    () => temporary.rename(target.path),
+    () async {
+      if (renameReplacingWithPosixSemantics(temporary.path, target.path)) {
+        return;
+      }
+      await temporary.rename(target.path);
+    },
   );
 }
 
