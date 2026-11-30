@@ -26,7 +26,7 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ffi/ffi.dart';
 
-import '../test_flow/heavy_lease.dart' show heavyStateDir;
+import '../test_flow/heavy_job.dart' show heavyStateDir;
 import 'sched_protocol.dart';
 
 /// The scheduler's state directory.
@@ -112,7 +112,7 @@ String schedNewToken() {
 const int _windowsSharingViolation = 32;
 
 /// An exclusive lock on [f], or null while another holder has it. As
-/// heavy_lease.dart _tryLock: a sharing violation on Windows (the file is
+/// heavy_job.dart _tryLock: a sharing violation on Windows (the file is
 /// being deleted) reads as held; any other open failure throws.
 RandomAccessFile? schedTryLock(File f) {
   final RandomAccessFile raf;

@@ -30,7 +30,7 @@
 // TRANSITION LAYER (delete when every active worktree runs the new tools,
 // spec §5 / phase 3): checkouts not rebased yet still run the old
 // heavy.dart, which admits by OS file locks on <heavy>/slot-N.lock and the
-// bookings in slot-N.json (test_flow/heavy_lease.dart). So that both never
+// bookings in slot-N.json ([SchedSlotHolder]). So that both never
 // overbook this machine, the daemon (1) holds slot-N.lock and writes
 // slot-N.json in that format for every local grant it makes, taking the
 // lock briefly under <heavy>/admission.lock like the old tool does, and
@@ -48,11 +48,10 @@ import 'dart:io';
 import '../test_flow/dist_plan.dart'
     show DistPlatform, DistSpeed, kDistCoverageProcessCost;
 import '../test_flow/heavy_budget.dart';
-import '../test_flow/heavy_history.dart' show readHeavyHistory;
-import '../test_flow/heavy_lease.dart'
+import '../test_flow/heavy_history.dart'
+    show heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
+import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
-import '../test_flow/heavy_wait_estimate.dart'
-    show heavyTypicalRuns, kHeavyTypicalWindow;
 import 'sched_launch.dart';
 import 'sched_model.dart';
 import 'sched_policy.dart';
@@ -272,6 +271,60 @@ class _RemoteNode {
   final Map<String, int> cannotPrepareUntilUs = <String, int>{};
   final Set<int> held = <int>{};
   final Map<int, int> lastUsedUs = <int, int>{};
+}
+
+/// Transition layer: one held slot as slot-N.json records it, in the format
+/// the old heavy.dart of checkouts not rebased yet reads and writes.
+class SchedSlotHolder {
+  const SchedSlotHolder({
+    required this.slot,
+    required this.pid,
+    required this.startedAtMs,
+    required this.label,
+    required this.cwd,
+    this.capMb,
+    this.kind,
+  });
+
+  final int slot;
+  final int pid;
+  final int startedAtMs;
+  final String label;
+  final String cwd;
+
+  /// The memory the holder booked; null when it recorded none.
+  final int? capMb;
+
+  /// The [HeavyKind] name of the run; null when an older tool wrote none.
+  final String? kind;
+
+  /// What this holder counts against the budget.
+  int get bookedMb => capMb ?? kUnknownHolderCapMb;
+
+  Map<String, Object> toJson() => <String, Object>{
+    'pid': pid,
+    'startedAt': startedAtMs,
+    'label': label,
+    'cwd': cwd,
+    if (capMb != null) 'capMb': capMb!,
+    if (kind != null) 'kind': kind!,
+  };
+
+  static SchedSlotHolder? fromJson(int slot, Object? json) {
+    if (json is! Map) return null;
+    final Object? pid = json['pid'];
+    final Object? at = json['startedAt'];
+    if (pid is! int || at is! int) return null;
+    return SchedSlotHolder(
+      slot: slot,
+      pid: pid,
+      startedAtMs: at,
+      label: '${json['label'] ?? ''}',
+      cwd: '${json['cwd'] ?? ''}',
+      capMb: json['capMb'] is int ? json['capMb'] as int : null,
+      kind: json['kind'] is String ? json['kind'] as String : null,
+    );
+  }
 }
 
 class _Foreign {
@@ -1421,7 +1474,7 @@ class SchedDaemon {
         try {
           File('${heavyDir.path}/slot-$i.json').writeAsStringSync(
             jsonEncode(
-              HeavyHolder(
+              SchedSlotHolder(
                 slot: i,
                 pid: j.session.pid,
                 startedAtMs: DateTime.now().millisecondsSinceEpoch,
@@ -1494,9 +1547,9 @@ class SchedDaemon {
             continue;
           }
         }
-        HeavyHolder? h;
+        SchedSlotHolder? h;
         try {
-          h = HeavyHolder.fromJson(
+          h = SchedSlotHolder.fromJson(
             slot,
             jsonDecode(
               File('${heavyDir.path}/slot-$slot.json').readAsStringSync(),

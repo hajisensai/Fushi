@@ -26,19 +26,25 @@ const String kHeavyHistoryFile = 'history.jsonl';
 const int kHeavyHistoryMaxBytes = 4 * 1024 * 1024;
 
 /// tool/heavy.dart's exit code (and the history's) for a run cancelled
-/// because whoever started it is gone (heavy_lease.dart HeavyCallerWatch):
+/// because whoever started it is gone (heavy_job.dart HeavyCallerWatch):
 /// it left the queue, never started, or was killed while it ran. Before
 /// 2026-11-20 such runs were admitted anyway and their command died at once
 /// with -1073741502 (0xC0000142), which the history kept as a crash.
 const int kHeavyCallerGoneExit = 78;
 
 /// Exit code (and the history's) of a holder that was ended because nothing
-/// it started used any CPU time for [kHeavyIdleLimit] (heavy_lease.dart
-/// HeavyLeaseGuard): hung, holding a slot nobody else could use.
+/// it started used any CPU time for kHeavyIdleLimit (heavy_job.dart
+/// HeavyRunGuard): hung, holding a slot nobody else could use.
 const int kHeavyIdleExit = 76;
 
-/// [HeavyHistoryEntry.via] of the tools that take the lease themselves; a
-/// heavy.dart run writes none.
+/// tool/heavy.dart's exit code for a run a newer submission of the same
+/// command from the same directory replaced while it queued (the
+/// scheduler's run key, sched_dist_job.dart kSchedSupersededExit).
+const int kHeavySupersededExit = 79;
+
+/// [HeavyHistoryEntry.via] of the tools that take a local lease themselves;
+/// a heavy.dart run writes none. [kHeavyViaDistLocal] is only in lines the
+/// old dist_test local worker wrote (before 2026-11-30).
 const String kHeavyViaDistLocal = 'dist-local';
 const String kHeavyViaPrePush = 'pre-push';
 const String kHeavyViaFlutterTestFailures = 'flutter_test_failures';
@@ -434,3 +440,30 @@ String renderHeavyStats(List<HeavyHistoryEntry> all, {required int days}) {
 }
 
 int _sum(List<int> values) => values.fold<int>(0, (int s, int v) => s + v);
+
+/// How many recent runs of one kind here it takes to call their median
+/// typical.
+const int kHeavyTypicalMinRuns = 5;
+
+/// How far back the typical run times look.
+const Duration kHeavyTypicalWindow = Duration(days: 7);
+
+/// The median time a run of each kind held its slot here (kind name ->
+/// duration), from [entries]; a kind with fewer than [kHeavyTypicalMinRuns]
+/// such runs is left out. Runs cancelled because their caller was gone are
+/// not runs of their kind's length. The scheduler's estimate of a local
+/// lease (sched_daemon.dart).
+Map<String, Duration> heavyTypicalRuns(List<HeavyHistoryEntry> entries) {
+  final Map<String, List<int>> byKind = <String, List<int>>{};
+  for (final HeavyHistoryEntry e in entries) {
+    if (e.where != HeavyRanWhere.here || e.exitCode == kHeavyCallerGoneExit) {
+      continue;
+    }
+    (byKind[e.kind] ??= <int>[]).add(e.ran.inMilliseconds);
+  }
+  return <String, Duration>{
+    for (final MapEntry<String, List<int>> k in byKind.entries)
+      if (k.value.length >= kHeavyTypicalMinRuns)
+        k.key: Duration(milliseconds: heavyPercentile(k.value, 0.5)),
+  };
+}

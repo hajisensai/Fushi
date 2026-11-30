@@ -239,26 +239,6 @@ List<DistNoWorker> distNoWorker(
       ),
 ];
 
-/// The [noWorker] placements that make an offloaded run hand the whole
-/// command back to its caller (tool/heavy.dart, which then runs it here as
-/// typed): the ones nobody runs when this machine has no worker in the run
-/// ([localInRun] false: `--no-local`, the attempts heavy.dart makes while it
-/// already queues here).
-///
-/// Without this such a run went ahead on the other machines, the caller left
-/// its queue here, and the suites only this machine's platform can load were
-/// reported as never run -- red for a command that is green when run here
-/// (2026-11-29: four suites pinned to Windows, the other Windows worker
-/// out of disk). Placements left to CI are not this machine's either way.
-List<DistNoWorker> distOffloadHandsBack(
-  List<DistNoWorker> noWorker, {
-  required bool localInRun,
-}) => <DistNoWorker>[
-  if (!localInRun)
-    for (final DistNoWorker n in noWorker)
-      if (!n.leftToCi) n,
-];
-
 /// The checked-in manual pins, relative to `fushi/`: suites whose host
 /// dependence sits in lib code (a `Platform.isMacOS` branch under test), which
 /// [scanSuiteRequirement] cannot see in the test file.
@@ -597,47 +577,6 @@ const List<String> kDistAnalyzeOptions = <String>[
 /// A remote `flutter analyze` taking longer is killed (a full one takes a
 /// few minutes).
 const Duration kDistAnalyzeTimeout = Duration(minutes: 30);
-
-/// `dist_test.dart --offload` / `--analyze` / `--build`: no other machine took
-/// any of the work (none configured, reachable, free or allowed to run it).
-/// Nothing ran; tool/heavy.dart runs the command on this machine instead.
-const int kDistOffloadDeclined = 75;
-
-/// `dist_test.dart --no-local`: no worker on this machine, not even as the
-/// offloaded run's peer. tool/heavy.dart passes it to the attempts it makes
-/// while the run already queues here (heavy_offload.dart
-/// heavyOffloadQueuedArgs): that queue is this machine's bid already.
-const String kDistNoLocalFlag = '--no-local';
-
-/// Whether dist_test still waits for a worker whose prepare is under way
-/// (a remote one locking / pushing, the local one queueing for a heavy slot
-/// here). Not once the caller's machine took the run ([claimLost]), nor
-/// once nothing it may run is left and no batch in flight could requeue
-/// some. And not for this machine's worker driven as the others' peer
-/// ([localPeer]) once no other machine is preparing or working
-/// ([othersAtIt]) while nothing ran anywhere yet ([anyResults]): the run
-/// then declines, and heavy.dart queues here and keeps asking them better
-/// than a dist_test that waits. Once something ran the run cannot decline,
-/// so the peer keeps its place in the heavy queue for what is left.
-bool distWantedWhilePreparing({
-  required bool claimLost,
-  required bool batchesInFlight,
-  required bool workLeftForIt,
-  required bool localPeer,
-  required bool othersAtIt,
-  required bool anyResults,
-}) =>
-    !claimLost &&
-    (batchesInFlight || workLeftForIt) &&
-    !(localPeer && !othersAtIt && !anyResults);
-
-/// Like [kDistOffloadDeclined], but only because the other machines were
-/// busy for now: every one of them was locked by another run, paused,
-/// unreachable or short of memory (shim exit 75) before it began the work,
-/// and none failed after taking it. Only with `--offload-claim=<file>`
-/// (tool/heavy.dart while the run queues here, test_flow/
-/// heavy_offload_rival.dart): asking again later may find one free.
-const int kDistOffloadBusy = 76;
 
 /// The directory (relative to the repo root) whose test/ a run covers: the
 /// app, or a workspace package (`dist_test.dart --package=packages/<name>`).

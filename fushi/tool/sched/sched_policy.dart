@@ -35,7 +35,7 @@
 //  - Memory reservation: a job whose next unit has been blocked only by this
 //    machine's memory for longer than [kSchedReserveAfter] (blockedSinceUs)
 //    reserves its localMemMb: other jobs may then take local capacity only
-//    within budget - reserved (heavy_budget heavyMayGoAhead rule 2).
+//    within budget - reserved.
 //  - Speculation: when a job has nothing pending and a task of it is
 //    expected to need more than [kSchedSpeculateMinMs] more, and a feasible
 //    slot elsewhere would finish a copy at least [kSchedSpeculateGainMs]

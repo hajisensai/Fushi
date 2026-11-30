@@ -1,6 +1,7 @@
-// Pure decisions of the machine-wide heavy-run lease (tool/heavy.dart,
-// heavy_lease.dart): what a command is, how many may run at once, and the
-// memory ceiling of its process tree. No I/O here, so the rules are
+// Pure decisions about heavy runs on this machine: what a command is, how many
+// may run at once, what it books and the memory ceiling of its process tree.
+// The scheduler's local node takes its numbers from here
+// (tool/sched/sched_daemon.dart); the entries classify their commands with it. No I/O here, so the rules are
 // unit-tested (test/tools/heavy_budget_test.dart).
 //
 // Why (2026-09-30 / 10-01): several agents ran `flutter test` / analyze /
@@ -208,7 +209,7 @@ HeavyNeed classifyHeavyCommand(List<String> argv) {
 }
 
 /// The kinds of step pre_push_check runs under a lease; each step gets its
-/// own kind's ceiling in its own job (heavy_lease.dart HeavyStepJob).
+/// own kind's ceiling in its own job (heavy_job.dart HeavyStepJob).
 const List<HeavyKind> kPrePushStepKinds = <HeavyKind>[
   HeavyKind.test,
   HeavyKind.analyze,
@@ -310,67 +311,10 @@ int defaultHeavySlots(int totalPhysMb) =>
 int defaultHeavyBudgetMb(int totalPhysMb) =>
     ((totalPhysMb / 1024).round() * 5 ~/ 8) * 1024;
 
-/// What a holder that recorded no ceiling (an older checkout's tool) is
-/// booked at: the largest ceiling of any kind.
+/// What a slot holder that recorded no ceiling (an older checkout's tool,
+/// sched_daemon's transition layer) is booked at: the largest ceiling of any
+/// kind.
 const int kUnknownHolderCapMb = 16384;
-
-/// Why a run with a [needMb] ceiling may not start next to holders booked at
-/// [heldCapsMb] within [budgetMb], or null when it fits. A run on an idle
-/// machine always starts, even one whose ceiling alone exceeds the budget.
-String? heavyBudgetBlocker({
-  required int needMb,
-  required List<int> heldCapsMb,
-  required int budgetMb,
-}) {
-  if (heldCapsMb.isEmpty) return null;
-  final int booked = heldCapsMb.fold(0, (int a, int b) => a + b);
-  if (booked + needMb <= budgetMb) return null;
-  return 'memory budget: $booked MB booked + $needMb MB > $budgetMb MB';
-}
-
-/// A waiter ahead in the queue, as a later waiter sees it: what it books
-/// (null: an older checkout's tool recorded none) and when it queued.
-typedef HeavyEarlier = ({int? bookedMb, int enqueuedUs});
-
-/// Whether a queued run booking [needMb] may take a free slot ahead of the
-/// [earlier] waiters (oldest first, not empty) -- 2026-11-11: a 7.5 GB test
-/// at the head that did not fit the budget kept seven 2 GB `dart test` runs
-/// waiting behind it with two of three slots idle.
-///
-/// Only past waiters that cannot start right now: each one's booking is known
-/// and does not fit next to the [holders]. And only while the head keeps its
-/// place: the runs that started after the head queued (those that went ahead,
-/// and analyze runs, which never queue) plus this one must leave the head's
-/// booking free, so the head starts as soon as the runs that were there
-/// before it are done -- going ahead never delays it.
-bool heavyMayGoAhead({
-  required int needMb,
-  required List<HeavyEarlier> earlier,
-  required List<HeavyHolder> holders,
-  required int? budgetMb,
-}) {
-  // No budget: slots alone pace the runs and the head takes the free one.
-  if (budgetMb == null || earlier.isEmpty) return false;
-  final List<int> held = <int>[for (final HeavyHolder h in holders) h.bookedMb];
-  for (final HeavyEarlier e in earlier) {
-    final int? booked = e.bookedMb;
-    if (booked == null) return false;
-    if (heavyBudgetBlocker(
-          needMb: booked,
-          heldCapsMb: held,
-          budgetMb: budgetMb,
-        ) ==
-        null) {
-      return false;
-    }
-  }
-  final HeavyEarlier head = earlier.first;
-  int sinceHeadQueued = 0;
-  for (final HeavyHolder h in holders) {
-    if (h.startedAtMs * 1000 > head.enqueuedUs) sinceHeadQueued += h.bookedMb;
-  }
-  return sinceHeadQueued + needMb <= budgetMb - head.bookedMb!;
-}
 
 /// What makes two submissions the same run: the directory and the wrapped
 /// command, with the tool named as typed or by full path (`flutter`,
@@ -397,60 +341,6 @@ class MemorySnapshot {
   final int totalPhysMb;
   final int availPhysMb;
   final int? availCommitMb;
-}
-
-/// One held slot, as its holder recorded it.
-class HeavyHolder {
-  const HeavyHolder({
-    required this.slot,
-    required this.pid,
-    required this.startedAtMs,
-    required this.label,
-    required this.cwd,
-    this.capMb,
-    this.kind,
-  });
-
-  final int slot;
-  final int pid;
-  final int startedAtMs;
-  final String label;
-  final String cwd;
-
-  /// The memory the holder booked (its need's [HeavyNeed.bookedMb], which is
-  /// its ceiling except for analyze); null when it recorded none.
-  final int? capMb;
-
-  /// The [HeavyKind] name of the run; null when an older tool wrote none.
-  final String? kind;
-
-  /// What this holder counts against the budget.
-  int get bookedMb => capMb ?? kUnknownHolderCapMb;
-
-  Map<String, Object> toJson() => <String, Object>{
-    'pid': pid,
-    'startedAt': startedAtMs,
-    'label': label,
-    'cwd': cwd,
-    if (capMb != null) 'capMb': capMb!,
-    if (kind != null) 'kind': kind!,
-  };
-
-  static HeavyHolder? fromJson(int slot, Object? json) {
-    if (json is! Map) return null;
-    final Object? pid = json['pid'];
-    final Object? at = json['startedAt'];
-    if (pid is! int || at is! int) return null;
-    return HeavyHolder(
-      slot: slot,
-      pid: pid,
-      startedAtMs: at,
-      label: '${json['label'] ?? ''}',
-      cwd: '${json['cwd'] ?? ''}',
-      capMb: json['capMb'] is int ? json['capMb'] as int : null,
-      kind: json['kind'] is String ? json['kind'] as String : null,
-    );
-  }
 }
 
 /// True when [peakMb] means the run hit its [capMb] (allocations near the

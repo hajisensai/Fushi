@@ -1,0 +1,869 @@
+// Process governance of a heavy run on this machine, whoever admitted it
+// (the scheduler, tool/sched/: heavy.dart, pre_push_check,
+// flutter_test_failures and the scheduler's own local batches all run their
+// commands under these):
+//
+//   * On Windows the run joins a Job Object (joinHeavyJob): below-normal
+//     priority (the desktop wins every contended core), a memory ceiling for
+//     the whole tree, and kill-on-close (a flutter_tester can no longer
+//     outlive its run and lock sqlite3.dll for the next one). A tool that runs
+//     several commands gives each its own nested job (HeavyStepJob).
+//   * A run is bound to its caller and to its progress (HeavyRunGuard):
+//     whoever started it gone (HeavyCallerWatch: the console it was started
+//     from no longer exists), or its whole tree idle for kHeavyIdleLimit
+//     (hung), ends it.
+//   * Writers of one checkout's build/ (native assets, sqlite3.dll, result
+//     files) hold <repo>/.codex-test/heavy/worktree.lock while they write:
+//     a test run, a build, and the native library swap
+//     (host_native_libs.dart) never overlap. The scheduler keeps two
+//     worktree-exclusive tasks of one checkout apart by itself; this file
+//     lock also keeps out tools that are not scheduled (ensure_native_libs).
+//   * Where the slot / budget numbers of this machine come from
+//     (heavySlotCount, heavyBudgetMb, readMemorySnapshot): the scheduler's
+//     local node.
+//
+// Admission (who runs when, on which machine) is not here: that is the
+// scheduler's alone (tool/sched/sched_daemon.dart).
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:ffi/ffi.dart';
+
+import 'heavy_budget.dart';
+import 'heavy_history.dart';
+
+/// Where this machine's heavy state lives: one directory per machine (per
+/// user): history, result cache, the scheduler's state (sched/).
+
+Directory heavyStateDir([Map<String, String>? environment]) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final String? override = env['FUSHI_HEAVY_DIR'];
+  if (override != null && override.isNotEmpty) return Directory(override);
+  final String base = Platform.isWindows
+      ? (env['LOCALAPPDATA'] ?? env['TEMP'] ?? '.')
+      : '${env['HOME'] ?? '.'}/.cache';
+  return Directory('$base/fushi-heavy');
+}
+
+/// The checkout (main or worktree: `.git` is a file there) containing the
+/// current directory, or null outside one.
+String? locateCheckoutRoot() {
+  Directory d = Directory.current.absolute;
+  while (true) {
+    if (FileSystemEntity.typeSync('${d.path}/.git') !=
+        FileSystemEntityType.notFound) {
+      return d.path;
+    }
+    final Directory up = d.parent;
+    if (up.path == d.path) return null;
+    d = up;
+  }
+}
+
+/// The slot count: `FUSHI_HEAVY_SLOTS`, else [defaultHeavySlots] of the RAM.
+int heavySlotCount(MemorySnapshot? memory, [Map<String, String>? environment]) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final int? forced = int.tryParse(env['FUSHI_HEAVY_SLOTS'] ?? '');
+  if (forced != null && forced > 0) return forced;
+  return memory == null ? 2 : defaultHeavySlots(memory.totalPhysMb);
+}
+
+/// The ceilings budget: `FUSHI_HEAVY_BUDGET_MB`, else [defaultHeavyBudgetMb]
+/// of the RAM; null (slots alone pace the runs) where the RAM is unknown.
+int? heavyBudgetMb(MemorySnapshot? memory, [Map<String, String>? environment]) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final int? forced = int.tryParse(env['FUSHI_HEAVY_BUDGET_MB'] ?? '');
+  if (forced != null && forced > 0) return forced;
+  return memory == null ? null : defaultHeavyBudgetMb(memory.totalPhysMb);
+}
+
+/// This machine's memory, or null where it cannot be read (macOS: slots
+/// alone then pace the runs).
+MemorySnapshot? readMemorySnapshot() {
+  if (Platform.isWindows) return _windowsMemory();
+  if (Platform.isLinux) return _linuxMemory();
+  return null;
+}
+
+MemorySnapshot? _linuxMemory() {
+  try {
+    final Map<String, int> kb = <String, int>{};
+    for (final String line in File('/proc/meminfo').readAsLinesSync()) {
+      final RegExpMatch? m = RegExp(r'^(\w+):\s+(\d+)').firstMatch(line);
+      if (m != null) kb[m.group(1)!] = int.parse(m.group(2)!);
+    }
+    final int? total = kb['MemTotal'];
+    final int? avail = kb['MemAvailable'];
+    if (total == null || avail == null) return null;
+    return MemorySnapshot(
+      totalPhysMb: total ~/ 1024,
+      availPhysMb: avail ~/ 1024,
+    );
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// Why a run counts as lost.
+enum HeavyRunLoss {
+  /// Whoever started it is gone ([HeavyCallerWatch]).
+  callerGone,
+
+  /// Nothing in its Job Object used CPU time for [kHeavyIdleLimit].
+  idle,
+}
+
+/// How long a run's whole process tree may use no CPU time ([kHeavyIdleCpu]
+/// in all) before it counts as hung. A test run, an analyze or a build that
+/// still works uses a core most of the time; one that waits on a connection
+/// that went dead uses none.
+const Duration kHeavyIdleLimit = Duration(minutes: 30);
+
+/// CPU time below which a run's tree counts as having done nothing since
+/// the last look (an idle Dart VM's timers add up to a fraction of this).
+const Duration kHeavyIdleCpu = Duration(seconds: 1);
+
+/// Watches a run (this process): every [every] it asks [callerGone], and
+/// reads [cpuTime] (the CPU time the run's tree has used so far; null when
+/// it cannot be read) against [idleLimit]. The first loss ends the watch and
+/// goes to [onLost]; by default the process leaves at once
+/// ([kHeavyCallerGoneExit] / [kHeavyIdleExit]) -- its connection to the
+/// scheduler (which frees what it held) and, on Windows, everything inside
+/// its Job Object go with it.
+class HeavyRunGuard {
+  HeavyRunGuard({
+    required this.label,
+    bool Function()? callerGone,
+    Duration? Function()? cpuTime,
+    Duration? idleLimit = kHeavyIdleLimit,
+    Duration every = kHeavyCallerCheckEvery,
+    void Function(HeavyRunLoss why)? onLost,
+  }) : _callerGone = callerGone,
+       _cpuTime = idleLimit == null ? null : cpuTime,
+       _idleLimit = idleLimit,
+       onLost = onLost ?? _leave(label) {
+    if (_callerGone == null && _cpuTime == null) return;
+    _mark = _cpuTime?.call();
+    _timer = Timer.periodic(every, (_) => check());
+  }
+
+  final String label;
+  final bool Function()? _callerGone;
+  final Duration? Function()? _cpuTime;
+  final Duration? _idleLimit;
+  void Function(HeavyRunLoss why) onLost;
+  Timer? _timer;
+  Duration? _mark;
+  final Stopwatch _idle = Stopwatch()..start();
+
+  /// Whether anything is watched at all.
+  bool get watching => _timer != null;
+
+  /// One look (the timer's; tests call it). Reports a loss once.
+  void check() {
+    if (_timer == null) return;
+    final bool Function()? gone = _callerGone;
+    if (gone != null && gone()) return _lost(HeavyRunLoss.callerGone);
+    final Duration? cpu = _cpuTime?.call();
+    final Duration? mark = _mark;
+    if (cpu == null) return;
+    if (mark == null || cpu - mark >= kHeavyIdleCpu || cpu < mark) {
+      _mark = cpu;
+      _idle.reset();
+      return;
+    }
+    if (_idle.elapsed >= _idleLimit!) _lost(HeavyRunLoss.idle);
+  }
+
+  void _lost(HeavyRunLoss why) {
+    stop();
+    onLost(why);
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  static void Function(HeavyRunLoss why) _leave(String label) =>
+      (HeavyRunLoss why) {
+        stderr.writeln('heavy: $label: ${heavyRunLossText(why)}');
+        exit(heavyRunLossExit(why));
+      };
+}
+
+/// What a lost run says before it goes.
+String heavyRunLossText(HeavyRunLoss why) => switch (why) {
+  HeavyRunLoss.callerGone =>
+    'whoever started this run is gone; leaving, and everything it started '
+        'goes with it',
+  HeavyRunLoss.idle =>
+    'nothing this run started used any CPU time for '
+        '${kHeavyIdleLimit.inMinutes} min -- it is hung, holding a slot; '
+        'ending it',
+};
+
+/// The exit code of a run lost for [why].
+int heavyRunLossExit(HeavyRunLoss why) => switch (why) {
+  HeavyRunLoss.callerGone => kHeavyCallerGoneExit,
+  HeavyRunLoss.idle => kHeavyIdleExit,
+};
+
+/// What a run whose caller is gone before it started says. It does not
+/// start: nobody reads its result, and a command started into a console that
+/// no longer exists dies at once (`0xC0000142`).
+const String kHeavyCallerGoneText =
+    'heavy: the caller is gone (the console it started this run from no '
+    'longer exists)';
+
+/// Thrown by a wait that ended because the caller is gone
+/// ([HeavyCallerWatch]).
+class HeavyCallerGone implements Exception {
+  const HeavyCallerGone();
+  @override
+  String toString() => kHeavyCallerGoneText;
+}
+
+/// The environment variable a holder of a checkout's worktree lock passes to
+/// its process tree: that checkout's root. Separate from kHeavyLeaseEnv (a
+/// scheduler grant): an analyze holds a grant but no worktree lock, and a
+/// tool that holds only the worktree lock (ensure_native_libs.dart) holds no
+/// grant. A child skips the worktree lock only for the very checkout named
+/// here -- the OS lock is the parent's, and waiting for it from below would
+/// deadlock; any other checkout it locks as usual.
+const String kHeavyWorktreeLockEnv = 'FUSHI_HEAVY_WORKTREE_LOCK';
+
+/// [root] in one spelling for comparing checkouts (absolute, `/`, no trailing
+/// separator; case-folded where the file system is: Windows, macOS).
+String heavyWorktreeKey(String root) {
+  String s = Uri.file(
+    root,
+    windows: Platform.isWindows,
+  ).normalizePath().toFilePath(windows: false);
+  if (!s.startsWith('/') && !RegExp(r'^[A-Za-z]:').hasMatch(s)) {
+    s = '${Directory.current.path.replaceAll(r'\', '/')}/$s';
+  }
+  s = s.replaceAll(r'\', '/');
+  while (s.length > 1 && s.endsWith('/')) {
+    s = s.substring(0, s.length - 1);
+  }
+  return Platform.isWindows || Platform.isMacOS ? s.toLowerCase() : s;
+}
+
+/// Why no worktree lock is taken for [worktreeRoot] in [env], or null when
+/// one is: CI and FUSHI_HEAVY=off (the scheduler is off too), or a parent that holds this
+/// checkout's lock ([kHeavyWorktreeLockEnv] naming it). A parent's scheduler
+/// grant (kHeavyLeaseEnv) says nothing about the worktree lock.
+String? heavyWorktreeLockSkipReason(
+  Map<String, String> env,
+  String worktreeRoot,
+) {
+  if (env['CI'] == 'true') return 'CI';
+  if ((env['FUSHI_HEAVY'] ?? '').toLowerCase() == 'off') {
+    return 'FUSHI_HEAVY=off';
+  }
+  final String held = env[kHeavyWorktreeLockEnv] ?? '';
+  if (held.isNotEmpty &&
+      heavyWorktreeKey(held) == heavyWorktreeKey(worktreeRoot)) {
+    return 'held by the parent ($held)';
+  }
+  return null;
+}
+
+/// Thrown when a bounded wait (the worktree lock under --wait-max-min) ran
+/// out.
+class HeavyWaitTimeout implements Exception {
+  HeavyWaitTimeout(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Runs [body] holding this checkout's worktree lock (see the file comment).
+/// For work that must not overlap a run of this checkout that writes its
+/// build/: swapping the prebuilt native libraries a running test has loaded
+/// (host_native_libs.dart).
+///
+/// Under a parent that holds this checkout's worktree lock
+/// ([kHeavyWorktreeLockEnv] naming it: waiting for it from below would
+/// deadlock), on CI and with FUSHI_HEAVY=off, [body] runs without it
+/// ([heavyWorktreeLockSkipReason]). [waitMax] bounds the wait for the lock
+/// (null: no bound): past it, [HeavyWaitTimeout] (`... gives up: ...`;
+/// heavy.dart exits 75 on it). [waited] hears how long the wait took once
+/// the lock is held (zero when none was taken), so a caller that queues
+/// afterwards can bound both waits by one limit.
+Future<T> withHeavyWorktreeLock<T>(
+  String worktreeRoot,
+  String label,
+  Future<T> Function() body, {
+  Duration? waitMax,
+  Map<String, String>? environment,
+  void Function(String)? log,
+  void Function(Duration waited)? waited,
+}) async {
+  final Map<String, String> env = environment ?? Platform.environment;
+  if (heavyWorktreeLockSkipReason(env, worktreeRoot) != null) {
+    waited?.call(Duration.zero);
+    return body();
+  }
+  final Stopwatch sw = Stopwatch()..start();
+  final HeavyWorktreeLock lock = await takeHeavyWorktreeLock(
+    worktreeRoot,
+    label,
+    waitMax: waitMax,
+    log: log,
+  );
+  waited?.call(sw.elapsed);
+  try {
+    return await body();
+  } finally {
+    lock.release();
+  }
+}
+
+/// What is left of the wait limit [limit] (null: none) after [spent] went to
+/// an earlier wait for the same run (the worktree lock before the queue):
+/// never negative, so one limit bounds both waits together.
+Duration? heavyRemainingWait(Duration? limit, Duration spent) {
+  if (limit == null) return null;
+  return spent >= limit ? Duration.zero : limit - spent;
+}
+
+/// Worktree lock files this process holds (lower-cased absolute paths).
+final Set<String> _heldWorktrees = <String>{};
+
+/// A held worktree lock; [release] it when the writing is over (process
+/// death releases the OS lock anyway).
+class HeavyWorktreeLock {
+  HeavyWorktreeLock._(this._file, this._key, this.root);
+  RandomAccessFile? _file;
+  final String _key;
+
+  /// The checkout this locks (what [kHeavyWorktreeLockEnv] passes down).
+  final String root;
+
+  /// Environment for children: they skip this checkout's lock (it is ours).
+  Map<String, String> get childEnvironment => <String, String>{
+    kHeavyWorktreeLockEnv: root,
+  };
+
+  void release() {
+    final RandomAccessFile? f = _file;
+    if (f == null) return;
+    _file = null;
+    _heldWorktrees.remove(_key);
+    f.closeSync();
+  }
+}
+
+/// Waits for [root]'s worktree lock (<root>/.codex-test/heavy/worktree.lock)
+/// and takes it. [waitMax] bounds the wait ([HeavyWaitTimeout] past it);
+/// [callerGone] ends it ([HeavyCallerGone]) once it says so. The caller
+/// checks [heavyWorktreeLockSkipReason] first.
+Future<HeavyWorktreeLock> takeHeavyWorktreeLock(
+  String root,
+  String label, {
+  Duration? waitMax,
+  bool Function()? callerGone,
+  void Function(String)? log,
+}) async {
+  final void Function(String) say = log ?? (String l) => stderr.writeln(l);
+  final Stopwatch sw = Stopwatch()..start();
+  final Directory d = Directory('$root/.codex-test/heavy')
+    ..createSync(recursive: true);
+  final File info = File('${d.path}/worktree.json');
+  final File lockFile = File('${d.path}/worktree.lock');
+  final String key = lockFile.absolute.path.toLowerCase();
+  bool told = false;
+  while (true) {
+    if (callerGone != null && callerGone()) throw const HeavyCallerGone();
+    // Held by this very process (another lane): do not even open the file --
+    // POSIX would grant the lock again, and closing the probe would drop it.
+    final RandomAccessFile? f = _heldWorktrees.contains(key)
+        ? null
+        : _tryLock(lockFile);
+    if (f != null) {
+      _heldWorktrees.add(key);
+      info.writeAsStringSync(
+        jsonEncode(<String, Object>{
+          'pid': pid,
+          'label': label,
+          'startedAt': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
+      return HeavyWorktreeLock._(f, key, root);
+    }
+    if (!told) {
+      say(
+        'heavy: this worktree already has a test/build running '
+        '(${_readText(info)}); waiting for it',
+      );
+      told = true;
+    }
+    if (waitMax != null && sw.elapsed > waitMax) {
+      throw HeavyWaitTimeout(
+        'heavy: $label gives up: worktree still busy after '
+        '${sw.elapsed.inMinutes} min (${_readText(info)})',
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+}
+
+String _readText(File f) {
+  try {
+    return f.readAsStringSync();
+  } on FileSystemException {
+    return '?';
+  }
+}
+
+/// Windows `ERROR_SHARING_VIOLATION`.
+const int _windowsSharingViolation = 32;
+
+/// An exclusive lock on [f], or null while it is not this caller's to take.
+///
+/// Normally that means another process holds the lock. On Windows the open
+/// itself can also lose: deleting a file opens it with DELETE access, a Dart
+/// file handle does not share that access, so while a ticket is being deleted
+/// (its owner releasing it, or another waiter sweeping a dead one) every
+/// other open of it fails with a sharing violation. That file is on its way
+/// out, not free to lock, so it reads as held; the caller's next poll finds
+/// it gone. Any other failure to open is a real error and still throws.
+RandomAccessFile? _tryLock(File f) {
+  final RandomAccessFile raf;
+  try {
+    raf = f.openSync(mode: FileMode.append);
+  } on FileSystemException catch (e) {
+    if (Platform.isWindows &&
+        e.osError?.errorCode == _windowsSharingViolation) {
+      return null;
+    }
+    rethrow;
+  }
+  try {
+    raf.lockSync(FileLock.exclusive);
+    return raf;
+  } on FileSystemException {
+    raf.closeSync();
+    return null;
+  }
+}
+
+// ---- Windows: memory status and the Job Object ---------------------------
+
+final class _MemoryStatusEx extends Struct {
+  @Uint32()
+  external int dwLength;
+  @Uint32()
+  external int dwMemoryLoad;
+  @Uint64()
+  external int ullTotalPhys;
+  @Uint64()
+  external int ullAvailPhys;
+  @Uint64()
+  external int ullTotalPageFile;
+  @Uint64()
+  external int ullAvailPageFile;
+  @Uint64()
+  external int ullTotalVirtual;
+  @Uint64()
+  external int ullAvailVirtual;
+  @Uint64()
+  external int ullAvailExtendedVirtual;
+}
+
+DynamicLibrary? _kernel32Lib;
+DynamicLibrary get _kernel32 =>
+    _kernel32Lib ??= DynamicLibrary.open('kernel32.dll');
+
+MemorySnapshot? _windowsMemory() {
+  final int Function(Pointer<_MemoryStatusEx>) globalMemoryStatusEx = _kernel32
+      .lookupFunction<
+        Int32 Function(Pointer<_MemoryStatusEx>),
+        int Function(Pointer<_MemoryStatusEx>)
+      >('GlobalMemoryStatusEx');
+  final Pointer<_MemoryStatusEx> p = calloc<_MemoryStatusEx>();
+  try {
+    p.ref.dwLength = sizeOf<_MemoryStatusEx>();
+    if (globalMemoryStatusEx(p) == 0) return null;
+    const int mb = 1024 * 1024;
+    return MemorySnapshot(
+      totalPhysMb: p.ref.ullTotalPhys ~/ mb,
+      availPhysMb: p.ref.ullAvailPhys ~/ mb,
+      // ullTotalPageFile / ullAvailPageFile are the commit limit / what is
+      // left of it, despite the names.
+      availCommitMb: p.ref.ullAvailPageFile ~/ mb,
+    );
+  } finally {
+    calloc.free(p);
+  }
+}
+
+// The caller is gone (2026-11-20). Stopping a Claude Code Bash task kills
+// its bash and that bash's conhost.exe, but not a heavy.dart started through
+// Git Bash's `dart` shell script: msys's fork leaves an intermediate process
+// that is gone, so the Win32 parent chain breaks above `cmd /c dart.bat ->
+// dart.exe -> dartvm.exe` and a tree kill never finds it. heavy.dart lived on
+// in the queue, and once admitted started its command (inheritStdio) into a
+// console whose host was dead: 0xC0000142 within 0 s, the slot freed, the
+// next orphan admitted and dead the same way (21 of 24 such crashes in
+// history.jsonl, 11-16..11-20; reproduced three times by stopping a task).
+// What is left of the console tells: GetConsoleProcessList read 5 before the
+// stop and 0 after it, and still 5 for a task only moved to the background.
+
+/// How often a run checks its caller (queued and while it runs).
+const Duration kHeavyCallerCheckEvery = Duration(seconds: 5);
+
+/// Readings of "no console" in a row before the caller counts as gone: one
+/// odd reading cancels nothing.
+const int kHeavyCallerGoneReads = 2;
+
+/// Whether whoever started this process is still there, judged by the
+/// console it was started from (Windows): a process started with a console
+/// whose console disappears was cancelled. A process started without one (CI,
+/// a service, DETACHED_PROCESS) is never judged; elsewhere it never is
+/// either.
+class HeavyCallerWatch {
+  /// [consoleProcesses] counts the processes attached to this process's
+  /// console, 0 when it has none or it is gone. Read once now: only a
+  /// process that has a console at this point is watched.
+  HeavyCallerWatch(int Function() consoleProcesses)
+    : _read = consoleProcesses,
+      watching = consoleProcesses() > 0;
+
+  /// This process's own console (GetConsoleProcessList); not watched off
+  /// 64-bit Windows.
+  factory HeavyCallerWatch.forThisProcess() => HeavyCallerWatch(
+    Platform.isWindows && sizeOf<IntPtr>() == 8
+        ? _consoleProcessCount
+        : () => 0,
+  );
+
+  final int Function() _read;
+
+  /// The process had a console when the watch began.
+  final bool watching;
+  int _zeros = 0;
+
+  /// Takes one reading; true once [kHeavyCallerGoneReads] readings in a row
+  /// found no console (and from then on, without reading again).
+  bool gone() {
+    if (!watching) return false;
+    if (_zeros >= kHeavyCallerGoneReads) return true;
+    _zeros = _read() == 0 ? _zeros + 1 : 0;
+    return _zeros >= kHeavyCallerGoneReads;
+  }
+
+  /// The last reading found no console but too few in a row to say so yet.
+  bool get suspect => watching && _zeros > 0 && _zeros < kHeavyCallerGoneReads;
+
+  /// Takes a reading, and while [suspect] more of them [gap] apart, until it
+  /// is settled: for a moment where the next poll is not coming (just before
+  /// a command starts, just after it ended). True when the caller is gone.
+  Future<bool> settle({Duration gap = const Duration(seconds: 1)}) async {
+    bool out = gone();
+    while (suspect) {
+      await Future<void>.delayed(gap);
+      out = gone();
+    }
+    return out;
+  }
+}
+
+final int Function(Pointer<Uint32>, int) _getConsoleProcessList = _kernel32
+    .lookupFunction<
+      Uint32 Function(Pointer<Uint32>, Uint32),
+      int Function(Pointer<Uint32>, int)
+    >('GetConsoleProcessList');
+
+/// GetConsoleProcessList with room for one: the count (all of them, as the
+/// buffer is too small for more), 0 without a usable console.
+int _consoleProcessCount() {
+  final Pointer<Uint32> buf = calloc<Uint32>(1);
+  try {
+    return _getConsoleProcessList(buf, 1);
+  } finally {
+    calloc.free(buf);
+  }
+}
+
+// JOBOBJECT_EXTENDED_LIMIT_INFORMATION (x64): BasicLimitInformation is 64
+// bytes (LimitFlags at 16, PriorityClass at 56), IoInfo 48, then
+// ProcessMemoryLimit 112, JobMemoryLimit 120, PeakProcessMemoryUsed 128,
+// PeakJobMemoryUsed 136; 144 in all.
+const int _kExtendedLimitInformation = 9;
+const int _kExtendedLimitSize = 144;
+// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION: TotalUserTime at 0 and
+// TotalKernelTime at 8 (100 ns units, every process the job ever held);
+// 48 bytes in all.
+const int _kBasicAccountingInformation = 1;
+const int _kBasicAccountingSize = 48;
+const int _kLimitPriorityClass = 0x20;
+const int _kLimitJobMemory = 0x200;
+const int _kLimitKillOnJobClose = 0x2000;
+const int _kBelowNormalPriorityClass = 0x4000;
+
+/// LimitFlags of the [joinHeavyJob] job: below-normal priority and
+/// kill-on-close always, the job-wide memory ceiling only with [memoryCap].
+int heavyJobLimitFlags({required bool memoryCap}) =>
+    _kLimitPriorityClass |
+    _kLimitKillOnJobClose |
+    (memoryCap ? _kLimitJobMemory : 0);
+
+/// This process's throttling Job Object (Windows x64), joined with
+/// [joinHeavyJob]; every process started afterwards is inside it.
+class HeavyJob {
+  HeavyJob._(this._handle, this.capMb);
+
+  final int _handle;
+
+  /// The tree's memory ceiling in MB; null when the job has none.
+  final int? capMb;
+
+  /// CPU time (user + kernel) the whole tree has used so far, the processes
+  /// that already ended included; null when the OS does not say.
+  Duration? cpuTime() {
+    final Pointer<Uint8> info = calloc<Uint8>(_kBasicAccountingSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kBasicAccountingInformation,
+        info.cast(),
+        _kBasicAccountingSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      final Pointer<Int64> t = info.cast<Int64>();
+      return Duration(microseconds: (t[0] + t[1]) ~/ 10);
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  /// Peak committed memory of the whole tree so far, in MB.
+  int? peakMb() {
+    final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kExtendedLimitInformation,
+        info.cast(),
+        _kExtendedLimitSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      return info.cast<Uint64>()[136 ~/ 8] ~/ (1024 * 1024);
+    } finally {
+      calloc.free(info);
+    }
+  }
+}
+
+final int Function(Pointer<Void>, Pointer<Utf16>) _createJob = _kernel32
+    .lookupFunction<
+      IntPtr Function(Pointer<Void>, Pointer<Utf16>),
+      int Function(Pointer<Void>, Pointer<Utf16>)
+    >('CreateJobObjectW');
+final int Function(int, int, Pointer<Void>, int) _setJob = _kernel32
+    .lookupFunction<
+      Int32 Function(IntPtr, Int32, Pointer<Void>, Uint32),
+      int Function(int, int, Pointer<Void>, int)
+    >('SetInformationJobObject');
+final int Function(int, int, Pointer<Void>, int, Pointer<Uint32>) _queryJob =
+    _kernel32.lookupFunction<
+      Int32 Function(IntPtr, Int32, Pointer<Void>, Uint32, Pointer<Uint32>),
+      int Function(int, int, Pointer<Void>, int, Pointer<Uint32>)
+    >('QueryInformationJobObject');
+final int Function(int, int) _assignJob = _kernel32
+    .lookupFunction<Int32 Function(IntPtr, IntPtr), int Function(int, int)>(
+      'AssignProcessToJobObject',
+    );
+final int Function() _currentProcess = _kernel32
+    .lookupFunction<IntPtr Function(), int Function()>('GetCurrentProcess');
+
+/// Puts this process (and so everything it starts from now on) into a job
+/// with below-normal priority, a [capMb] memory ceiling for the whole tree
+/// (none when [capMb] is null), and kill-on-close. Null where unsupported
+/// (non-Windows, 32-bit, CI, or the OS refused); the run then proceeds
+/// unthrottled and [log] says so.
+HeavyJob? joinHeavyJob(int? capMb, {void Function(String line)? log}) {
+  if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
+  // CI and FUSHI_HEAVY=off mean "no throttling at all". (Nested holders do
+  // join: their own job sits inside the parent's.)
+  final String? skip = heavyLeaseSkipReason(Platform.environment);
+  if (skip == 'CI' || skip == 'FUSHI_HEAVY=off') return null;
+  final int job = _createJob(nullptr, nullptr);
+  if (job == 0) {
+    log?.call('heavy: CreateJobObject failed; running unthrottled');
+    return null;
+  }
+  final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
+  try {
+    info.cast<Uint32>()[16 ~/ 4] = heavyJobLimitFlags(memoryCap: capMb != null);
+    info.cast<Uint32>()[56 ~/ 4] = _kBelowNormalPriorityClass;
+    if (capMb != null) info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
+    if (_setJob(
+              job,
+              _kExtendedLimitInformation,
+              info.cast(),
+              _kExtendedLimitSize,
+            ) ==
+            0 ||
+        _assignJob(job, _currentProcess()) == 0) {
+      log?.call('heavy: could not join a Job Object; running unthrottled');
+      return null;
+    }
+  } finally {
+    calloc.free(info);
+  }
+  // The handle stays open for the life of this process: closing it (here, or
+  // by exiting) kills whatever the run left behind.
+  return _joinedJob = HeavyJob._(job, capMb);
+}
+
+/// The job this process joined ([joinHeavyJob]), or null: what a run's
+/// guard reads the tree's CPU time from.
+HeavyJob? get joinedHeavyJob => _joinedJob;
+HeavyJob? _joinedJob;
+
+const int _kProcessTerminate = 0x0001;
+const int _kProcessSetQuota = 0x0100;
+
+final int Function(int, int, int) _openProcess = _kernel32
+    .lookupFunction<
+      IntPtr Function(Uint32, Int32, Uint32),
+      int Function(int, int, int)
+    >('OpenProcess');
+final int Function(int) _closeHandle = _kernel32
+    .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+final int Function(int, int) _terminateJob = _kernel32
+    .lookupFunction<Int32 Function(IntPtr, Uint32), int Function(int, int)>(
+      'TerminateJobObject',
+    );
+
+/// One step's own Job Object, nested in the tool's ([joinHeavyJob]): a tool
+/// that runs several commands one after another (tool/pre_push_check.dart)
+/// gives each its kind's memory ceiling and ends whatever it left behind
+/// before the next one starts.
+///
+/// Without it every step shared the tool's one job, sized for a test batch:
+/// a full `flutter analyze` (ceiling 16 GB, peaks of 10-15 GB) ran under the
+/// test ceiling of 12 GB and died on it with 0xC0000409, and the analysis
+/// server it orphaned kept its memory while the next two analyzes ran --
+/// three analysis servers in one 12 GB job (2026-11-28/29, twice).
+class HeavyStepJob {
+  HeavyStepJob._(this._handle, this.capMb);
+
+  int _handle;
+
+  /// The step's memory ceiling in MB.
+  final int capMb;
+
+  /// A job with a [capMb] ceiling and kill-on-close, empty until [adopt].
+  /// Null wherever [joinHeavyJob] gives none (non-Windows, CI,
+  /// FUSHI_HEAVY=off) or the OS refuses: the step then runs in the tool's
+  /// job alone.
+  static HeavyStepJob? open(int capMb) {
+    if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
+    final String? skip = heavyLeaseSkipReason(Platform.environment);
+    if (skip == 'CI' || skip == 'FUSHI_HEAVY=off') return null;
+    final int job = _createJob(nullptr, nullptr);
+    if (job == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
+    try {
+      info.cast<Uint32>()[16 ~/ 4] = _kLimitKillOnJobClose | _kLimitJobMemory;
+      info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
+      if (_setJob(
+            job,
+            _kExtendedLimitInformation,
+            info.cast(),
+            _kExtendedLimitSize,
+          ) ==
+          0) {
+        _closeHandle(job);
+        return null;
+      }
+    } finally {
+      calloc.free(info);
+    }
+    return HeavyStepJob._(job, capMb);
+  }
+
+  /// Puts the process [pid] -- and everything it starts from now on -- into
+  /// this job. False when the OS refused (the process already ended, or the
+  /// job is closed): it then stays in the tool's job.
+  ///
+  /// The caller starts the process first and adopts it next, so a child the
+  /// process starts in between (cmd.exe starting the real command when the
+  /// caller runs it through a shell) is in the tool's job only: outside this
+  /// step's ceiling and not ended by [close]. The window is the few
+  /// milliseconds between the two calls (test/tools/heavy_step_job_test.dart
+  /// measures the usual case: the shell's child lands in the step's job).
+  /// What slips through is still inside the tool's job ([joinHeavyJob]): its
+  /// memory counts against the tool-wide ceiling and it dies with the tool.
+  bool adopt(int pid) {
+    if (_handle == 0) return false;
+    final int process = _openProcess(
+      _kProcessSetQuota | _kProcessTerminate,
+      0,
+      pid,
+    );
+    if (process == 0) return false;
+    try {
+      return _assignJob(_handle, process) != 0;
+    } finally {
+      _closeHandle(process);
+    }
+  }
+
+  /// CPU time (user + kernel) the step's tree has used so far, the
+  /// processes that already ended included; null when the OS does not say.
+  Duration? cpuTime() {
+    if (_handle == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kBasicAccountingSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kBasicAccountingInformation,
+        info.cast(),
+        _kBasicAccountingSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      final Pointer<Int64> t = info.cast<Int64>();
+      return Duration(microseconds: (t[0] + t[1]) ~/ 10);
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  /// Peak committed memory of the step's tree so far, in MB.
+  int? peakMb() {
+    if (_handle == 0) return null;
+    final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
+    try {
+      final int ok = _queryJob(
+        _handle,
+        _kExtendedLimitInformation,
+        info.cast(),
+        _kExtendedLimitSize,
+        nullptr,
+      );
+      if (ok == 0) return null;
+      return info.cast<Uint64>()[136 ~/ 8] ~/ (1024 * 1024);
+    } finally {
+      calloc.free(info);
+    }
+  }
+
+  /// Ends every process still in the job and closes it; safe to call twice.
+  void close() {
+    if (_handle == 0) return;
+    _terminateJob(_handle, 1);
+    _closeHandle(_handle);
+    _handle = 0;
+  }
+}

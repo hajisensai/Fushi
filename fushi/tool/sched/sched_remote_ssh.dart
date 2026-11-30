@@ -23,7 +23,7 @@
 // count from 1 (`work`, `work-2`; `<workdir>`, `<workdir>-2`).
 //
 // Reuses the configuration parsing and the pure helpers of
-// test_flow/dist_workers.dart (ssh options, exit-code decoding, shim request
+// sched_worker_config.dart (ssh options, exit-code decoding, shim request
 // checks, process collection); none of its worker classes.
 
 import 'dart:async';
@@ -42,16 +42,16 @@ import '../test_flow/dist_plan.dart'
         kDistItestCapability,
         kDistPackageOption,
         kDistToolchainMissing;
-import '../test_flow/dist_workers.dart'
+import 'sched_proc.dart' show collectDistProcess, distKillStepTree;
+import 'sched_remote.dart';
+import 'sched_worker_config.dart'
     show
         DistConfigError,
         DistWorkerConfig,
         DistWorkerError,
         DistWorkerKind,
-        collectDistProcess,
         distCollapseProgress,
         distGitSshProgram,
-        distKillStepTree,
         distLastProgressLine,
         distRemoteExitCode,
         distSshExecutable,
@@ -73,7 +73,6 @@ import '../test_flow/dist_workers.dart'
         shellQuote,
         shimCheckoutName,
         shimRequest;
-import 'sched_remote.dart';
 import 'sched_work.dart';
 
 /// Starts a process (Process.start); tests hand in a fake transport.

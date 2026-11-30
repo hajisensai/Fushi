@@ -9,7 +9,7 @@
 // while (kSchedRemoteIdleRelease) or exits.
 //
 // Implementation: SshSchedRemote in sched_remote_ssh.dart, reusing the ssh
-// plumbing of test_flow/dist_workers.dart (ssh options, shim requests,
+// plumbing of sched_worker_config.dart (ssh options, shim requests,
 // trusted script delivery, push, worker_prepare / worker_run / worker_analyze
 // / worker_build / worker_kill, exit-code decoding).
 
