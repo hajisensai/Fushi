@@ -26,12 +26,12 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
     show AutoBackupController, kRestorePointReasonReplace;
 import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart'
     show friendlySyncErrorDetail;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:path/path.dart' as p;
 
 /// 还原点动作要用的 app 能力（AppModel 实现）。
 abstract interface class RestorePointActionsHost {
@@ -85,10 +85,8 @@ class RestorePointBusyException implements Exception {
 }
 
 /// 定时备份 zip 里的主库解出来暂放的位置（活库目录下；不命中快照白名单，用完即删）。
-String _extractedMainDatabasePath(String dbDirectory) => p.join(
-  dbDirectory,
-  '${RestorePointDatabase.fushi.fileName}.restore-point-src',
-);
+String _extractedMainDatabasePath(String dbDirectory) =>
+    AppStorageArea.restorePointSourceDatabase.pathUnder(dbDirectory);
 
 /// [entry] 的主库副本路径：原始库直接用；定时备份先从 zip 里解出来。返回值与「用完要不要删」。
 Future<({String path, bool temporary})> _mainDatabaseCopy(

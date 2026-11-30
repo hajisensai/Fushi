@@ -8,7 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show kRestorePointsDirName;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:path/path.dart' as p;
 
 /// 状态文件名（默认还原点目录下）。
@@ -207,8 +207,10 @@ class AutoBackupStatus {
 }
 
 /// 状态文件路径（默认还原点目录）。
-String autoBackupStatusPath(String dbDirectory) =>
-    p.join(dbDirectory, kRestorePointsDirName, kAutoBackupStatusFileName);
+String autoBackupStatusPath(String dbDirectory) => p.join(
+  AppStorageArea.restorePoints.pathUnder(dbDirectory),
+  kAutoBackupStatusFileName,
+);
 
 /// 读状态；没有 / 坏了返回空状态。
 AutoBackupStatus readAutoBackupStatus(String dbDirectory) {

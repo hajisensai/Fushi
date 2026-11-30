@@ -2061,28 +2061,33 @@ class SyncRepository {
   static final List<PrefKeyDef> prefKeyDefs = <PrefKeyDef>[
     // 自动备份的节奏、内容与落点（定时还原点，docs/specs/2026-11-25-auto-backup-restore-points.md
     // 第二层）：描述这台设备（自定义文件夹是本机路径）；恢复备份不该替这台设备改掉它的备份设置。
-    PrefKey.untyped(
+    PrefKey<String>(
       kAutoBackupCategoriesPrefKey,
+      defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
-    PrefKey.untyped(
+    PrefKey<String>(
       kAutoBackupFolderPrefKey,
+      defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
-    PrefKey.untyped(
+    PrefKey<String>(
       kAutoBackupIntervalPrefKey,
+      defaultValue: 'daily',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
-    PrefKey.untyped(
+    PrefKey<bool>(
       kAutoBackupSrsMediaPrefKey,
+      defaultValue: false,
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
-    PrefKey.untyped(
+    PrefKey<int>(
       kAutoBackupTimePrefKey,
+      defaultValue: -1,
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),

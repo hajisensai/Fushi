@@ -24,9 +24,22 @@ import 'package:fushi/src/sync/auto_backup/auto_backup_progress.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_status.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+/// [db] 这个活库在 [dbDirectory] 下的路径：从存储区域登记表派生（主库
+/// [AppStorageArea.mainDatabase]、复习库 [EngineStorageArea.srsDatabase]），不另拼文件名。
+String restorePointDatabasePath(RestorePointDatabase db, String dbDirectory) =>
+    switch (db) {
+      RestorePointDatabase.fushi => AppStorageArea.mainDatabase.pathUnder(
+        dbDirectory,
+      ),
+      RestorePointDatabase.srs => EngineStorageArea.srsDatabase.pathUnder(
+        dbDirectory,
+      ),
+    };
 
 /// 操作前还原点的 `reason`：从还原点页 / 控制通道「替换」之前。
 const String kRestorePointReasonReplace = 'replace';
@@ -411,8 +424,8 @@ class AutoBackupController {
     final List<String> files = <String>[
       for (final RestorePointDatabase db
           in RestorePointDatabase.values) ...<String>[
-        p.join(dbDir, db.fileName),
-        p.join(dbDir, '${db.fileName}-wal'),
+        restorePointDatabasePath(db, dbDir),
+        '${restorePointDatabasePath(db, dbDir)}-wal',
       ],
     ];
     final Map<BackupCategory, String> roots = host.contentTreeRoots;
@@ -455,7 +468,10 @@ class AutoBackupController {
     return defaultStore.createPreOperationPoint(
       reason: reason,
       fushiDbPath: includeMainDatabase
-          ? p.join(host.databaseDirectory, RestorePointDatabase.fushi.fileName)
+          ? restorePointDatabasePath(
+              RestorePointDatabase.fushi,
+              host.databaseDirectory,
+            )
           : null,
       snapshotSrs: srs,
       protectIds: protectIds,
