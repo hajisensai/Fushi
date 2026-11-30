@@ -14,6 +14,8 @@ import 'package:fushi_core/scratch_root.dart'
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/sdk_dart_executable.dart';
+
 /// 记录型 fake inner backend：捕获上传到「云端」的字节（content/cover），
 /// 下载时把预置的「云端字节」写到目标文件。其余方法 noSuchMethod 兜底。
 class _RecordingBackend implements SyncBackend {
@@ -179,40 +181,6 @@ String _packageConfigPath() {
   }
 }
 
-/// 找到与当前 flutter_tester 同一 SDK 的 dart 可执行文件（用来起「别的进程」）。
-String _dartExecutable() {
-  Directory d = File(Platform.resolvedExecutable).parent;
-  for (int i = 0; i < 12; i++) {
-    if (p.basename(d.path) == 'cache') {
-      final String exe = p.join(
-        d.path,
-        'dart-sdk',
-        'bin',
-        Platform.isWindows ? 'dart.exe' : 'dart',
-      );
-      if (File(exe).existsSync()) return exe;
-    }
-    final Directory parent = d.parent;
-    if (parent.path == d.path) break;
-    d = parent;
-  }
-  final String? flutterRoot = Platform.environment['FLUTTER_ROOT'];
-  if (flutterRoot != null) {
-    final String exe = p.join(
-      flutterRoot,
-      'bin',
-      'cache',
-      'dart-sdk',
-      'bin',
-      Platform.isWindows ? 'dart.exe' : 'dart',
-    );
-    if (File(exe).existsSync()) return exe;
-  }
-  throw StateError(
-    '找不到 dart 可执行文件（resolvedExecutable=${Platform.resolvedExecutable}）',
-  );
-}
-
 /// 起一个真实的子进程锁住槽位目录 [slot]（目录锁，与生产的槽位认领同一个原语），模拟
 /// 「另一个活着的 Fushi 进程」。子进程锁好后才返回；测试收尾时让它退出。
 Future<Process> _holdLockInChildProcess(Directory slot) async {
@@ -230,7 +198,7 @@ Future<void> main(List<String> args) async {
   await stdin.drain<void>();
 }
 ''');
-  final Process child = await Process.start(_dartExecutable(), <String>[
+  final Process child = await Process.start(sdkDartExecutable(), <String>[
     '--packages=${_packageConfigPath()}',
     script.path,
     slot.path,
