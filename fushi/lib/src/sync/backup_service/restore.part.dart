@@ -3148,13 +3148,3 @@ class BackupRestoreService {
     extractZipEntryToFile(file, destPath, onBytes: onBytes);
   }
 }
-
-/// Sendable request for the background extract worker (records with a `List` and
-/// a `SendPort` cross the isolate boundary fine). Kept a top-level class rather
-/// than an anonymous record for a clearer worker signature.
-class _BackupExtractRequest {
-  const _BackupExtractRequest(this.zipPath, this.entries, this.sendPort);
-  final String zipPath;
-  final List<MapEntry<String, String>> entries;
-  final SendPort sendPort;
-}

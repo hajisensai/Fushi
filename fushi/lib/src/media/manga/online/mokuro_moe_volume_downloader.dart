@@ -11,7 +11,7 @@
 /// 下载范式照 `manga_ocr_model_downloader.dart`（Range 续传 / 416 / 非 206 处理），
 /// 但 CBZ 无预知长度：完整性校验放宽为「zip 中央目录可解析」，不做 expectedBytes
 /// 强校验。解包范式照 `backup_service.dart` 的 `_backupExtractWorker`（
-/// `Isolate.spawn` + `InputFileStream` + 4MB 分块 + SendPort 回报进度）。
+/// `runIsolateJob` + `InputFileStream` + 4MB 分块 + 进度消息回报）。
 ///
 /// 多卷排队由 UI 层顺序 await，本类只管一卷；[cancel] 置标志、循环内检查，
 /// 中止时保留 `.part` 以便续传；用户真正取消任务时由下载服务再调
@@ -20,7 +20,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;

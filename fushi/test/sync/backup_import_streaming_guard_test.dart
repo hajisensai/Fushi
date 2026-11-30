@@ -53,8 +53,9 @@ void main() {
       );
       // 流式 + 后台 isolate 基础设施必须在**恢复侧**在场。
       expect(restoreSrc.contains('_extractEntriesStreaming'), isTrue);
+      // 后台 isolate 走共享包的一次性任务（进度消息 + 失败带回原错误对象，BUG-5640）。
       expect(
-        restoreSrc.contains('Isolate.spawn('),
+        restoreSrc.contains('runIsolateJob<'),
         isTrue,
         reason: '重解压/落盘必须在后台 isolate，避免冻结 UI isolate（进度卡死）',
       );
@@ -64,7 +65,7 @@ void main() {
       // backup_restore_deflate_entry_test 按行为钉住。
       expect(
         restoreSrc.contains(
-          'extractZipEntryToFile(file, destPath, onBytes: port.send)',
+          'extractZipEntryToFile(file, destPath, onBytes: onBytes)',
         ),
         isTrue,
         reason: '恢复必须走 extractZipEntryToFile 分块流式并逐块回报进度',

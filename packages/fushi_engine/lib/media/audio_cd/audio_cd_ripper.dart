@@ -267,7 +267,7 @@ Future<int?> _ripTrack({
     errorsAreFatal: true,
   );
   IsolateReply? reply;
-  Object? death;
+  RemoteError? death;
   try {
     await for (final Object? msg in port) {
       if (msg is SendPort) {
