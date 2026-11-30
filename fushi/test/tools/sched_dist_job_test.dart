@@ -1,0 +1,1116 @@
+// Guards tool/sched/sched_dist_job.dart (the client-side job executor) with
+// an in-memory scheduler client that plays scripted events, and
+// tool/sched/sched_local_runner.dart with one real `dart test` process.
+@TestOn('vm')
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/sched/sched_client.dart';
+import '../../tool/sched/sched_dist_job.dart';
+import '../../tool/sched/sched_local_runner.dart';
+import '../../tool/sched/sched_model.dart';
+import '../../tool/sched/sched_work.dart';
+import '../../tool/test_flow/dist_plan.dart';
+
+// ------------------------------------------------------------ fake client
+
+class FakeHandle implements SchedJobHandle {
+  FakeHandle(this.request, this.id);
+
+  final SchedJobRequest request;
+  @override
+  final String id;
+  final StreamController<SchedJobEvent> _events =
+      StreamController<SchedJobEvent>();
+  final List<({String task, int? exitCode})> localDones =
+      <({String task, int? exitCode})>[];
+  final List<({List<SchedUnit> units, Map<int, String> avoid})> mores =
+      <({List<SchedUnit> units, Map<int, String> avoid})>[];
+  bool cancelled = false;
+
+  void Function(String task, int? exitCode)? onLocalDone;
+  void Function(List<SchedUnit> units, Map<int, String> avoid)? onMore;
+
+  void emit(SchedJobEvent e) {
+    if (!_events.isClosed) _events.add(e);
+  }
+
+  /// Plays one remote batch of [units] on [node] whose suites [red] fail.
+  void remoteBatch(
+    String task,
+    String node,
+    List<int> units, {
+    Set<String> red = const <String>{},
+    List<String> extraLines = const <String>[],
+  }) {
+    final List<String> files = <String>[for (final int u in units) pathOf(u)];
+    emit(SchedRemoteStarted(task: task, node: node, slot: 0, units: units));
+    for (final String l in <String>[
+      ...suiteEvents(files, red: red),
+      ...extraLines,
+    ]) {
+      emit(SchedRemoteLine(task, l));
+    }
+    emit(
+      SchedRemoteDone(
+        task: task,
+        node: node,
+        exitCode: files.any(red.contains) ? 1 : 0,
+        ran: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  String pathOf(int unit) {
+    for (final SchedUnit u in <SchedUnit>[
+      ...request.units,
+      for (final ({List<SchedUnit> units, Map<int, String> avoid}) m in mores)
+        ...m.units,
+    ]) {
+      if (u.id == unit) return u.path;
+    }
+    throw StateError('no unit $unit');
+  }
+
+  List<int> get unitIds => <int>[for (final SchedUnit u in request.units) u.id];
+
+  int idOf(String path) =>
+      request.units.firstWhere((SchedUnit u) => u.path == path).id;
+
+  @override
+  Stream<SchedJobEvent> get events => _events.stream;
+
+  @override
+  void localDone(String task, {int? exitCode, Duration? ran, int? peakMb}) {
+    localDones.add((task: task, exitCode: exitCode));
+    onLocalDone?.call(task, exitCode);
+  }
+
+  @override
+  void more(List<SchedUnit> units, {Map<int, String> avoid = const {}}) {
+    mores.add((units: units, avoid: avoid));
+    onMore?.call(units, avoid);
+  }
+
+  @override
+  void cancel() {
+    cancelled = true;
+    unawaited(_events.close());
+  }
+}
+
+class FakeClient implements SchedClient {
+  FakeClient(this.onSubmit);
+
+  final void Function(FakeHandle handle) onSubmit;
+  final List<FakeHandle> handles = <FakeHandle>[];
+
+  @override
+  String? get off => null;
+
+  @override
+  Future<SchedLease> lease(
+    SchedLeaseRequest request, {
+    void Function(SchedQueued update)? onQueue,
+  }) => throw UnimplementedError();
+
+  @override
+  SchedJobHandle submit(SchedJobRequest request) {
+    final FakeHandle h = FakeHandle(request, 'job${handles.length + 1}');
+    handles.add(h);
+    onSubmit(h);
+    return h;
+  }
+
+  @override
+  Future<SchedStatus> status() async => const SchedStatus(<String>[]);
+
+  @override
+  Future<void> close() async {}
+}
+
+// ------------------------------------------------------------ fake local
+
+class FakeLocalBatch implements SchedLocalBatch {
+  final Completer<SchedLocalRun> _done = Completer<SchedLocalRun>();
+  @override
+  Future<SchedLocalRun> get done => _done.future;
+  bool cancelledHere = false;
+
+  @override
+  Future<void> cancel() async {
+    cancelledHere = true;
+    if (!_done.isCompleted) {
+      _done.complete(
+        const SchedLocalRun(
+          exitCode: -1,
+          lines: <String>[],
+          cancelled: true,
+          infraError: 'cancelled',
+        ),
+      );
+    }
+  }
+}
+
+class FakeLocal implements SchedLocalExecutor {
+  FakeLocal({
+    this.red = const <String>{},
+    this.hang = false,
+    this.infra,
+    this.coverage,
+    this.prepareError,
+  });
+
+  final Set<String> red;
+
+  /// Batches run until cancelled.
+  final bool hang;
+
+  /// Every batch ends with this infrastructure error.
+  final String? infra;
+
+  /// lcov per batch.
+  final String? coverage;
+  final String? prepareError;
+  int prepares = 0;
+  final List<SchedLocalBatchRequest> started = <SchedLocalBatchRequest>[];
+  void Function(SchedLocalBatchRequest request)? onStart;
+
+  @override
+  Future<String?> prepare(void Function(String line) log) async {
+    prepares++;
+    return prepareError;
+  }
+
+  @override
+  SchedLocalBatch start(SchedLocalBatchRequest request) {
+    started.add(request);
+    final FakeLocalBatch b = FakeLocalBatch();
+    if (!hang) {
+      scheduleMicrotask(() {
+        if (b._done.isCompleted) return;
+        b._done.complete(
+          SchedLocalRun(
+            exitCode: infra != null || request.files.any(red.contains) ? 1 : 0,
+            lines: infra != null
+                ? const <String>[]
+                : suiteEvents(request.files, red: red),
+            infraError: infra,
+            coverage: coverage == null ? const <String>[] : <String>[coverage!],
+            peakMb: 321,
+          ),
+        );
+      });
+    }
+    onStart?.call(request);
+    return b;
+  }
+}
+
+// ------------------------------------------------------------ helpers
+
+/// `flutter test --reporter json` events of [files], one test each.
+List<String> suiteEvents(
+  List<String> files, {
+  Set<String> red = const <String>{},
+}) {
+  final List<String> out = <String>[
+    jsonEncode(<String, Object?>{'type': 'start', 'protocolVersion': '0.1.1'}),
+  ];
+  for (int i = 0; i < files.length; i++) {
+    final String f = files[i];
+    final int test = 100 + i;
+    out
+      ..add(
+        jsonEncode(<String, Object?>{
+          'type': 'suite',
+          'suite': <String, Object?>{'id': i, 'platform': 'vm', 'path': f},
+        }),
+      )
+      ..add(
+        jsonEncode(<String, Object?>{
+          'type': 'testStart',
+          'test': <String, Object?>{'id': test, 'name': 'works', 'suiteID': i},
+        }),
+      );
+    if (red.contains(f)) {
+      out.add(
+        jsonEncode(<String, Object?>{
+          'type': 'error',
+          'testID': test,
+          'error': 'boom in $f',
+          'stackTrace': '',
+          'isFailure': true,
+        }),
+      );
+    }
+    out.add(
+      jsonEncode(<String, Object?>{
+        'type': 'testDone',
+        'testID': test,
+        'result': red.contains(f) ? 'failure' : 'success',
+        'hidden': false,
+        'skipped': false,
+      }),
+    );
+  }
+  out.add(
+    jsonEncode(<String, Object?>{
+      'type': 'done',
+      'success': !files.any(red.contains),
+    }),
+  );
+  return out;
+}
+
+String coverageLine(String lcov) => jsonEncode(<String, Object?>{
+  'type': 'fushiCoverage',
+  'lcov': base64.encode(utf8.encode(lcov)),
+});
+
+late Directory tmp;
+late String repo;
+
+/// A checkout with `packages/demo` (a Flutter package: coverage allowed)
+/// holding [suites] plus a Linux-only suite when [linux].
+void makeRepo({bool linux = false}) {
+  final Directory pkg = Directory('$repo/packages/demo/test')
+    ..createSync(recursive: true);
+  File('$repo/packages/demo/pubspec.yaml').writeAsStringSync(
+    'name: demo\ndependencies:\n  flutter:\n    sdk: flutter\n',
+  );
+  for (final String n in <String>['a', 'b', 'c', 'd']) {
+    File(
+      '${pkg.path}/${n}_test.dart',
+    ).writeAsStringSync('void main() {}\n// $n\n');
+  }
+  if (linux) {
+    File(
+      '${pkg.path}/l_test.dart',
+    ).writeAsStringSync("@TestOn('linux')\nlibrary;\nvoid main() {}\n");
+  }
+}
+
+SchedTestJobSpec spec({
+  bool remote = true,
+  bool coverage = false,
+  bool noLocal = false,
+  Set<String>? nodes,
+}) => SchedTestJobSpec(
+  repoRoot: repo,
+  package: 'packages/demo',
+  remoteAllowed: remote,
+  coverage: coverage,
+  coverageOut: '$repo/out/lcov.info',
+  noLocal: noLocal,
+  nodes: nodes,
+  localBookMb: 4000,
+  localCapMb: 8000,
+  label: 'flutter test (demo)',
+  outputDir: '$repo/run',
+);
+
+Future<SchedJobSource?> fakeSource(
+  String root,
+  void Function(String line) log,
+) async {
+  log('snapshot c0ffee (fake)');
+  return SchedJobSource(
+    snapshot: SchedSnapshot(
+      repoRoot: root,
+      commit: 'c0ffee0000000000000000000000000000000000',
+      base: 'base',
+      tree: 'tree',
+    ),
+    flutterVersion: '3.50.0',
+    prepareKey: 'pubkey',
+  );
+}
+
+/// The job's printed lines (stdout and stderr together, in order).
+final List<String> printed = <String>[];
+
+Future<int> runTest(
+  FakeClient client,
+  SchedTestJobSpec s, {
+  SchedLocalExecutor? local,
+}) => runSchedTestJob(
+  client,
+  s,
+  out: printed.add,
+  err: printed.add,
+  local: local ?? FakeLocal(),
+  source: fakeSource,
+).timeout(const Duration(seconds: 20));
+
+List<Map<String, Object?>> batches() => <Map<String, Object?>>[
+  for (final String l in File('$repo/run/batches.jsonl').readAsLinesSync())
+    jsonDecode(l) as Map<String, Object?>,
+];
+
+String runLog() => File('$repo/run/run.log').readAsStringSync();
+
+void main() {
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('sched_dist_job_');
+    repo = tmp.path.replaceAll(r'\', '/');
+    printed.clear();
+  });
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A process still closing a file: the temp dir only costs disk.
+    }
+  });
+
+  group('test jobs', () {
+    test('all local: one batch here, native prep once, green', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal();
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onLocalDone = (String task, int? code) =>
+            h.emit(const SchedJobDone());
+        h.emit(const SchedQueued(ahead: 2, why: '3 slots busy'));
+        h.emit(const SchedQueued(ahead: 2, why: '3 slots busy'));
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{'FUSHI_HEAVY_LEASE': '1'},
+          ),
+        );
+      });
+      final int code = await runTest(client, spec(remote: false), local: local);
+      expect(code, 0);
+      expect(printed.last, startsWith('DIST TEST VERDICT: PASSED - 4 of 4'));
+      expect(printed.last, contains('on 1 worker(s)'));
+      expect(
+        printed.where((String l) => l.startsWith('queued: ')).length,
+        1,
+        reason: 'an unchanged queue position is said once',
+      );
+      final FakeHandle h = client.handles.single;
+      expect(h.request.snapshot, isNull, reason: 'not offloadable: no snap');
+      expect(h.request.kind, SchedJobKind.test);
+      expect(h.request.localAllowed, isTrue);
+      expect(h.request.units.map((SchedUnit u) => u.path), <String>[
+        'test/a_test.dart',
+        'test/b_test.dart',
+        'test/c_test.dart',
+        'test/d_test.dart',
+      ]);
+      expect(local.prepares, 1);
+      expect(local.started.single.environment['FUSHI_HEAVY_LEASE'], '1');
+      expect(h.localDones.single, (task: 't1', exitCode: 0));
+      expect(h.cancelled, isTrue, reason: 'the client ends the job');
+      final List<Map<String, Object?>> b = batches();
+      expect(b, hasLength(1));
+      expect(b.single['node'], kSchedLocalNode);
+      expect(b.single['units'], 4);
+      expect(b.single['outcome'], 'ok');
+      expect(b.single['exitCode'], 0);
+      expect(b.single['peakMb'], 321);
+      expect(b.single['start'], isA<String>());
+      expect(b.single['end'], isA<String>());
+      expect(runLog(), contains('DIST TEST VERDICT: PASSED'));
+      expect(runLog(), contains('queued: 2 job(s) ahead (3 slots busy)'));
+      expect(File('$repo/run/summary.md').existsSync(), isTrue);
+      expect(File('$repo/run/batch-1.local.jsonl').existsSync(), isTrue);
+    });
+
+    test('all remote: snapshot shipped, nothing runs here', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal();
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.emit(const SchedNote('pushing snapshot to self-mac'));
+        h.remoteBatch('r1', 'self-mac', h.unitIds.sublist(0, 2));
+        h.remoteBatch('r2', 'self-mac', h.unitIds.sublist(2));
+        h.emit(const SchedJobDone());
+      });
+      final int code = await runTest(client, spec(), local: local);
+      expect(code, 0);
+      expect(printed.last, contains('PASSED - 4 of 4 suites, 4 tests ran'));
+      final FakeHandle h = client.handles.single;
+      expect(h.request.snapshot!.commit, startsWith('c0ffee'));
+      expect(h.request.flutterVersion, '3.50.0');
+      expect(h.request.prepareKey, 'pubkey');
+      expect((h.request.work as SchedTestWork).package, 'packages/demo');
+      expect(local.prepares, 0);
+      expect(local.started, isEmpty);
+      expect(runLog(), contains('pushing snapshot to self-mac'));
+      expect(batches().map((Map<String, Object?> b) => b['node']), <String>[
+        'self-mac',
+        'self-mac',
+      ]);
+      expect(File('$repo/run/batch-2.self-mac.jsonl').existsSync(), isTrue);
+      expect(File('$repo/run/timings.self-mac.json').existsSync(), isTrue);
+    });
+
+    test('mixed: local and remote batches make one verdict', () async {
+      makeRepo();
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds.sublist(0, 2),
+            slot: 1,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+        h.remoteBatch('r1', 'self-linux', h.unitIds.sublist(2));
+        h.onLocalDone = (_, _) => h.emit(const SchedJobDone());
+      });
+      final int code = await runTest(client, spec());
+      expect(code, 0);
+      expect(printed.last, contains('4 of 4 suites, 4 tests ran on 2 worker'));
+      expect(
+        batches().map((Map<String, Object?> b) => b['node']).toSet(),
+        <String>{'local', 'self-linux'},
+      );
+    });
+
+    test('a local batch the scheduler takes back is cancelled', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(hang: true);
+      late FakeHandle handle;
+      local.onStart = (SchedLocalBatchRequest r) {
+        // The copy elsewhere wins: stop the local one, deliver the remote.
+        scheduleMicrotask(() {
+          handle.emit(SchedCancelLocal(r.task));
+          handle.remoteBatch('r2', 'self-mac', handle.unitIds.sublist(0, 2));
+          handle.emit(const SchedJobDone());
+        });
+      };
+      final FakeClient client = FakeClient((FakeHandle h) {
+        handle = h;
+        h.remoteBatch('r1', 'self-mac', h.unitIds.sublist(2));
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds.sublist(0, 2),
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      final int code = await runTest(client, spec(), local: local);
+      expect(code, 0, reason: printed.join('\n'));
+      expect(client.handles.single.localDones.single, (
+        task: 't1',
+        exitCode: null,
+      ));
+      expect(
+        batches().map((Map<String, Object?> b) => b['outcome']),
+        containsAll(<String>['cancelled', 'ok']),
+      );
+      expect(runLog(), contains('stopped by the scheduler'));
+    });
+
+    test('remote lines become batch results; red suites are listed', () async {
+      makeRepo();
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          h.emit(
+            SchedUnplaceable(
+              units: <int>[for (final SchedUnit u in units) u.id],
+              why: 'no other machine',
+            ),
+          );
+        };
+        h.remoteBatch(
+          'r1',
+          'self-mac',
+          h.unitIds,
+          red: <String>{'test/c_test.dart'},
+        );
+        h.emit(const SchedJobDone());
+      });
+      final int code = await runTest(client, spec());
+      expect(code, 1);
+      expect(
+        printed.last,
+        'DIST TEST VERDICT: FAILED - 1 of 1 batch(es) failed '
+        '(tests completed: 4)',
+      );
+      final String summary = File('$repo/run/summary.md').readAsStringSync();
+      expect(summary, contains('### batch 1 on self-mac'));
+      expect(summary, contains('boom in test/c_test.dart'));
+      expect(summary, contains('not re-run: no other machine may run it'));
+      expect(
+        printed.join('\n'),
+        contains('Flutter test failures:'),
+        reason: 'the failure details go to stderr as before',
+      );
+      expect(batches().single['outcome'], 'failed');
+    });
+
+    test('unplaceable: not run (red), Linux-only with no node: CI', () async {
+      makeRepo(linux: true);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        final int linux = h.idOf('test/l_test.dart');
+        final int d = h.idOf('test/d_test.dart');
+        h.emit(
+          SchedUnplaceable(
+            units: <int>[linux],
+            why: 'no linux node',
+            noNode: true,
+          ),
+        );
+        h.emit(SchedUnplaceable(units: <int>[d], why: 'every node failed it'));
+        h.remoteBatch('r1', 'self-mac', <int>[
+          for (final int id in h.unitIds)
+            if (id != linux && id != d) id,
+        ]);
+        h.emit(const SchedJobDone());
+      });
+      final int code = await runTest(client, spec());
+      expect(code, 1);
+      expect(printed.last, contains('1 of 4 suite(s) never ran'));
+      expect(printed.last, contains('test/d_test.dart'));
+      final FakeHandle h = client.handles.single;
+      expect(
+        h.request.units
+            .firstWhere((SchedUnit u) => u.path == 'test/l_test.dart')
+            .platforms,
+        <DistPlatform>{DistPlatform.linux},
+      );
+      expect(runLog(), contains('NO WORKER CAN RUN: test/d_test.dart'));
+      expect(runLog(), contains('left to CI'));
+    });
+
+    test('Linux-only suite left to CI keeps the run green', () async {
+      makeRepo(linux: true);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        final int linux = h.idOf('test/l_test.dart');
+        h.emit(
+          SchedUnplaceable(units: <int>[linux], why: 'no linux', noNode: true),
+        );
+        h.remoteBatch('r1', 'self-mac', <int>[
+          for (final int id in h.unitIds)
+            if (id != linux) id,
+        ]);
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), 0);
+      expect(printed.last, contains('PASSED - 4 of 4 suites'));
+      expect(printed.last, contains('left to CI'));
+    });
+
+    test(
+      'a red suite is re-run on another node (avoid), verdict stays',
+      () async {
+        makeRepo();
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            h.remoteBatch('r2', 'self-linux', <int>[
+              for (final SchedUnit u in units) u.id,
+            ]);
+            h.emit(const SchedJobDone());
+          };
+          h.remoteBatch(
+            'r1',
+            'self-mac',
+            h.unitIds,
+            red: <String>{'test/b_test.dart'},
+          );
+          // Crosses the re-run request on the wire: must not end the job.
+          h.emit(const SchedJobDone());
+        });
+        final int code = await runTest(client, spec());
+        expect(code, 1, reason: 'the verdict comes from the first run');
+        final FakeHandle h = client.handles.single;
+        final ({List<SchedUnit> units, Map<int, String> avoid}) more =
+            h.mores.single;
+        expect(more.units.single.path, 'test/b_test.dart');
+        expect(more.units.single.id, isNot(h.idOf('test/b_test.dart')));
+        expect(more.avoid, <int, String>{more.units.single.id: 'self-mac'});
+        final String summary = File('$repo/run/summary.md').readAsStringSync();
+        expect(
+          summary,
+          contains(
+            '| `test/b_test.dart` | self-mac | self-linux | only red on '
+            'self-mac |',
+          ),
+        );
+        expect(File('$repo/run/rerun-2.self-linux.jsonl').existsSync(), isTrue);
+        expect(
+          batches().map((Map<String, Object?> b) => b['purpose']),
+          <String>['first', 'rerun'],
+        );
+      },
+    );
+
+    test('a local batch with no fair run is retried elsewhere', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(infra: 'timed out after 10 min');
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(avoid.values.toSet(), <String>{kSchedLocalNode});
+          h.remoteBatch('r1', 'self-mac', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), 0);
+      expect(printed.last, contains('PASSED - 4 of 4'));
+      expect(runLog(), contains('requeued on another node: timed out'));
+      expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
+        'infra',
+        'ok',
+      ]);
+    });
+
+    test('coverage from every batch is merged into one lcov', () async {
+      makeRepo();
+      const String lcovA = 'SF:lib/a.dart\nDA:1,1\nDA:2,0\nend_of_record\n';
+      const String lcovB =
+          'SF:/w/checkout/packages/demo/lib/a.dart\nDA:2,3\nend_of_record\n'
+          'SF:/elsewhere/lib/x.dart\nDA:1,1\nend_of_record\n';
+      final FakeLocal local = FakeLocal(coverage: lcovA);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds.sublist(0, 2),
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+        h.remoteBatch(
+          'r1',
+          'self-mac',
+          h.unitIds.sublist(2),
+          extraLines: <String>[coverageLine(lcovB)],
+        );
+        h.onLocalDone = (_, _) => h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec(coverage: true), local: local), 0);
+      expect(
+        File('$repo/out/lcov.info').readAsStringSync(),
+        'SF:lib/a.dart\nDA:1,1\nDA:2,3\nLF:2\nLH:2\nend_of_record\n',
+      );
+      expect(runLog(), contains('DIST COVERAGE:'));
+      expect(runLog(), contains('1 records outside packages/demo/lib dropped'));
+      expect(
+        (client.handles.single.request.work as SchedTestWork).coverage,
+        isTrue,
+      );
+    });
+
+    for (final ({Exception reason, int code, String text}) c
+        in <({Exception reason, int code, String text})>[
+          (
+            reason: const SchedHopeless(Duration(minutes: 12), Duration.zero),
+            code: 75,
+            text: 'NOT RUN - gives up now: predicted to wait about 12 more min',
+          ),
+          (
+            reason: const SchedHopeless(null, Duration(seconds: 30)),
+            code: 75,
+            text: 'NOT RUN - not admitted after 30 s',
+          ),
+          (
+            reason: const SchedSuperseded(),
+            code: 79,
+            text: 'NOT RUN - superseded by a newer run of the same command',
+          ),
+          (
+            reason: const SchedJobTimedOut(Duration(minutes: 5)),
+            code: 124,
+            text: 'FAILED - over the 5 min limit',
+          ),
+        ]) {
+      test('ended: ${c.reason.runtimeType} -> ${c.code}', () async {
+        makeRepo();
+        final FakeLocal local = FakeLocal(hang: true);
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+          local.onStart = (_) =>
+              scheduleMicrotask(() => h.emit(SchedJobEnded(c.reason)));
+        });
+        expect(await runTest(client, spec(), local: local), c.code);
+        expect(printed.last, 'DIST TEST VERDICT: ${c.text}');
+        expect(client.handles.single.localDones.single.exitCode, isNull);
+        expect(batches().single['outcome'], 'cancelled');
+        expect(runLog(), contains(c.text));
+      });
+    }
+
+    test('a usage error is refused before submitting', () async {
+      makeRepo();
+      final FakeClient client = FakeClient((_) => fail('submitted'));
+      final int code = await runSchedTestJob(
+        client,
+        SchedTestJobSpec(
+          repoRoot: repo,
+          package: 'packages/demo',
+          paths: const <String>['lib'],
+          localBookMb: 1,
+          localCapMb: 1,
+          label: 'x',
+          outputDir: '$repo/run',
+        ),
+        out: printed.add,
+        err: printed.add,
+        local: FakeLocal(),
+        source: fakeSource,
+      );
+      expect(code, 64);
+      expect(printed.last, contains('only paths under test/'));
+    });
+  });
+
+  group('single jobs', () {
+    SchedSingleJobSpec single(SchedJobKind kind, SchedWork? work) =>
+        SchedSingleJobSpec(
+          kind: kind,
+          repoRoot: repo,
+          cwd: '$repo/fushi',
+          label: kind == SchedJobKind.analyze
+              ? 'flutter analyze --no-pub'
+              : 'flutter build apk --release',
+          work: work,
+          remoteAllowed: true,
+          localBookMb: 3000,
+          localCapMb: 6000,
+          outputDir: '$repo/run',
+        );
+    const SchedAnalyzeWork analyze = SchedAnalyzeWork(
+      options: <String>[],
+      paths: <String>[],
+    );
+    final SchedBuildWork build = SchedBuildWork.of(
+      distBuildOf(<String>['flutter', 'build', 'apk', '--release'])!,
+    );
+
+    test('placed here: the entry runs it, its code counts', () async {
+      final List<String> ran = <String>[];
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.emit(
+          const SchedRunLocal(
+            task: 't1',
+            units: <int>[0],
+            slot: 3,
+            childEnvironment: <String, String>{},
+          ),
+        );
+      });
+      final int code = await runSchedSingleJob(
+        client,
+        single(SchedJobKind.analyze, analyze),
+        runHere: (SchedRunLocal g) async {
+          ran.add(g.task);
+          return 3;
+        },
+        out: printed.add,
+        err: printed.add,
+        source: fakeSource,
+      );
+      expect(code, 3);
+      expect(ran, <String>['t1']);
+      expect(client.handles.single.localDones.single, (
+        task: 't1',
+        exitCode: 3,
+      ));
+      expect(client.handles.single.request.kind, SchedJobKind.analyze);
+      expect(batches().single['node'], kSchedLocalNode);
+      expect(batches().single['outcome'], 'failed');
+    });
+
+    test('placed elsewhere: its lines, then DIST ANALYZE', () async {
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h
+          ..emit(
+            const SchedRemoteStarted(
+              task: 'r1',
+              node: 'self-mac',
+              slot: 0,
+              units: <int>[0],
+            ),
+          )
+          ..emit(const SchedRemoteLine('r1', 'Analyzing fushi...'))
+          ..emit(const SchedRemoteLine('r1', 'No issues found!'))
+          ..emit(
+            const SchedRemoteDone(
+              task: 'r1',
+              node: 'self-mac',
+              exitCode: 0,
+              ran: Duration(seconds: 41),
+            ),
+          )
+          ..emit(const SchedJobDone());
+      });
+      final int code = await runSchedSingleJob(
+        client,
+        single(SchedJobKind.analyze, analyze),
+        runHere: (_) async => fail('ran here'),
+        out: printed.add,
+        err: printed.add,
+        source: fakeSource,
+      );
+      expect(code, 0);
+      expect(printed, contains('No issues found!'));
+      expect(printed.last, 'DIST ANALYZE: ran on self-mac in 41s -> exit 0');
+      expect(client.handles.single.request.snapshot, isNotNull);
+      expect(client.handles.single.request.work, isA<SchedAnalyzeWork>());
+      expect(
+        File('$repo/run/analyze.self-mac.log').readAsStringSync(),
+        'Analyzing fushi...\nNo issues found!\n',
+      );
+      expect(runLog(), contains('DIST ANALYZE: ran on self-mac'));
+      expect(batches().single['node'], 'self-mac');
+    });
+
+    test('a compile check red elsewhere is built here once more', () async {
+      final FakeClient client = FakeClient((FakeHandle h) {
+        if (h.request.snapshot != null) {
+          h
+            ..emit(
+              const SchedRemoteStarted(
+                task: 'r1',
+                node: 'self-linux',
+                slot: 0,
+                units: <int>[0],
+              ),
+            )
+            ..emit(const SchedRemoteLine('r1', 'FAILURE: Build failed'))
+            ..emit(
+              const SchedRemoteDone(
+                task: 'r1',
+                node: 'self-linux',
+                exitCode: 1,
+                ran: Duration(seconds: 9),
+              ),
+            );
+        } else {
+          h.emit(
+            const SchedRunLocal(
+              task: 't2',
+              units: <int>[0],
+              slot: 0,
+              childEnvironment: <String, String>{},
+            ),
+          );
+        }
+      });
+      int here = 0;
+      final int code = await runSchedSingleJob(
+        client,
+        single(SchedJobKind.build, build),
+        runHere: (_) async {
+          here++;
+          return 0;
+        },
+        out: printed.add,
+        err: printed.add,
+        source: fakeSource,
+      );
+      expect(code, 0, reason: 'this machine\'s build counts');
+      expect(here, 1);
+      expect(client.handles, hasLength(2));
+      expect(client.handles.first.request.work, isA<SchedBuildWork>());
+      expect(
+        client.handles.first.request.units.single.platforms,
+        isNull,
+        reason: 'an android build runs on every platform',
+      );
+      expect(client.handles.last.request.snapshot, isNull);
+      expect(
+        printed,
+        contains(
+          'DIST BUILD: ${build.build.label} ran on self-linux in 9s '
+          '-> exit 1',
+        ),
+      );
+      expect(runLog(), contains('building here once more'));
+      expect(batches().map((Map<String, Object?> b) => b['node']), <String>[
+        'self-linux',
+        'local',
+      ]);
+    });
+
+    test('hopeless single job exits 75 with the reason', () async {
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.emit(
+          const SchedJobEnded(
+            SchedHopeless(Duration(minutes: 20), Duration.zero),
+          ),
+        );
+      });
+      final int code = await runSchedSingleJob(
+        client,
+        single(SchedJobKind.analyze, analyze),
+        runHere: (_) async => fail('ran here'),
+        out: printed.add,
+        err: printed.add,
+        source: fakeSource,
+      );
+      expect(code, 75);
+      expect(
+        printed.last,
+        'DIST ANALYZE: NOT RUN - gives up now: predicted to wait about 20 '
+        'more min',
+      );
+    });
+  });
+
+  test(
+    'prepare key matches worker_prepare.sh (ls-files -s | hash-object)',
+    () async {
+      Future<ProcessResult> git(List<String> args) =>
+          Process.run('git', <String>['-C', repo, ...args]);
+      await git(<String>['init', '-q']);
+      await git(<String>['config', 'user.email', 't@example.invalid']);
+      await git(<String>['config', 'user.name', 't']);
+      await git(<String>['config', 'core.autocrlf', 'false']);
+      for (final String p in <String>[
+        'pubspec.yaml',
+        'pubspec.lock',
+        'a/pubspec.yaml',
+        'a.b/pubspec.yaml',
+        'packages/x/pubspec.lock',
+        'ci/patches/one.patch',
+        'ci/apply-patches.sh',
+        'ci/other.sh',
+        'lib/main.dart',
+      ]) {
+        File('$repo/$p')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('content of $p\n');
+      }
+      await git(<String>['add', '-A']);
+      await git(<String>['commit', '-q', '-m', 'x']);
+      final ProcessResult ls = await git(<String>[
+        'ls-files',
+        '-s',
+        '--',
+        ':(glob)**/pubspec.yaml',
+        ':(glob)**/pubspec.lock',
+        'ci/patches',
+        'ci/apply-patches.sh',
+      ]);
+      final Process hash = await Process.start('git', <String>[
+        '-C',
+        repo,
+        'hash-object',
+        '--stdin',
+      ]);
+      hash.stdin.write(ls.stdout);
+      await hash.stdin.close();
+      final String expected = (await hash.stdout.transform(utf8.decoder).join())
+          .trim();
+      final String tree =
+          '${(await git(<String>['rev-parse', 'HEAD^{tree}'])).stdout}'.trim();
+      expect(await schedPrepareKey(repo, tree), expected);
+      expect(
+        '${ls.stdout}'.split('\n').where((String l) => l.isNotEmpty),
+        hasLength(7),
+      );
+    },
+  );
+
+  group('local runner (real processes)', () {
+    final String root = Directory.current.parent.absolute.path.replaceAll(
+      r'\',
+      '/',
+    );
+    SchedLocalRunner runner() => SchedLocalRunner(
+      repoRoot: root,
+      work: const SchedTestWork(package: 'packages/fushi_core'),
+      nativeLibs: false,
+    );
+
+    test('dart test of a pure Dart package, JSON events back', () async {
+      final File suite = File('${tmp.path}/green_test.dart')
+        ..writeAsStringSync(
+          "import 'package:test/test.dart';\n"
+          "void main() { test('one', () => expect(1 + 1, 2)); }\n",
+        );
+      final SchedLocalRunner r = runner();
+      expect(await r.prepare((_) {}), isNull);
+      final IOSink err = File('${tmp.path}/err.log').openWrite();
+      final SchedLocalRun run = await r
+          .start(
+            SchedLocalBatchRequest(
+              task: 't1',
+              files: <String>[suite.path],
+              environment: const <String, String>{},
+              timeout: const Duration(minutes: 3),
+              stderrLog: err,
+            ),
+          )
+          .done;
+      await err.close();
+      expect(run.infraError, isNull);
+      expect(run.exitCode, 0, reason: run.lines.join('\n'));
+      expect(
+        run.lines.where((String l) => l.contains('"type":"done"')).single,
+        contains('"success":true'),
+      );
+      expect(
+        run.lines.where((String l) => l.contains('"type":"testDone"')),
+        isNotEmpty,
+      );
+    }, timeout: const Timeout(Duration(minutes: 4)));
+
+    test('cancel kills the batch tree', () async {
+      final File suite = File('${tmp.path}/hang_test.dart')
+        ..writeAsStringSync(
+          "import 'package:test/test.dart';\n"
+          "void main() { test('hangs', () async {\n"
+          '  await Future<void>.delayed(const Duration(minutes: 5));\n'
+          '}); }\n',
+        );
+      final IOSink err = File('${tmp.path}/err.log').openWrite();
+      late SchedLocalBatch batch;
+      final Completer<void> started = Completer<void>();
+      batch = runner().start(
+        SchedLocalBatchRequest(
+          task: 't1',
+          files: <String>[suite.path],
+          environment: const <String, String>{},
+          timeout: const Duration(minutes: 3),
+          stderrLog: err,
+          onLine: (String l) {
+            if (l.contains('"type":"testStart"') && !started.isCompleted) {
+              started.complete();
+            }
+          },
+        ),
+      );
+      await started.future.timeout(const Duration(minutes: 2));
+      final Stopwatch sw = Stopwatch()..start();
+      await batch.cancel();
+      final SchedLocalRun run = await batch.done.timeout(
+        const Duration(seconds: 60),
+      );
+      await err.close();
+      expect(run.cancelled, isTrue);
+      expect(sw.elapsed, lessThan(const Duration(seconds: 60)));
+    }, timeout: const Timeout(Duration(minutes: 4)));
+  });
+}
