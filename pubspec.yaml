@@ -225,13 +225,16 @@ melos:
       run: melos exec -- "dart analyze --fatal-infos"
       description: Run dart analyze in all packages
 
+    # Both load the prebuilt native libraries: fushi/tool/ensure_native_libs.dart makes them match the
+    # source and runs the command under the same worktree lock
+    # (fushi/test/tools/host_native_libs_entry_guard_test.dart).
     test:
-      run: melos exec -- "flutter test"
+      run: dart fushi/tool/ensure_native_libs.dart -- melos exec -- "flutter test"
       description: Run tests in all packages
 
     dev:
       run: |
-        cd fushi && flutter run
+        cd fushi && dart tool/ensure_native_libs.dart -- flutter run
       description: Run Fushi in debug mode
 
     build:android:

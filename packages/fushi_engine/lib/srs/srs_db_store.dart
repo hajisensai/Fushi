@@ -322,21 +322,45 @@ class SrsRetypePlan {
   };
 }
 
-/// 内核缓存刷新的配置（内核命令的 `caches`；[SrsDbStore] 打开时注册一次，`cache_config_set`）：[profileUid] 的默认
-/// 牌组与各内置笔记类型（代码默认值 + 读音字段，readingKey 的来源）。只由 profile 的 uid 决定；换代迁移
-/// （[SrsGen4Migration.run] 的 `caches`）给库里每个 profile 各算一份。
-Map<String, Object?> srsCacheConfigFor(String profileUid) => <String, Object?>{
-  'defaultDeck': SrsKernelIds(profileUid).defaultDeck,
-  'builtins': <String, Object?>{
+/// 内核缓存刷新的配置（内核命令的 `caches`；[SrsDbStore] 打开时注册一次，`cache_config_set`）：内置默认牌组与各内置
+/// 笔记类型（代码默认值——模板、CSS、字段 / 模板 ID——加读音字段，readingKey 的来源）。
+///
+/// **不依赖 profile**：G9-7 起根上 ID 一律是规范 ID（[SrsKernelIds] 对任何 profile 都按规范规则答），配置里没有一处
+/// 随 profile 变，整份只取决于这一版代码。所以全进程一份（每个 isolate 第一次用时算，之后共用同一个不可变 Map），
+/// 不带 profile 参数：按 profile 各算一份再拼成 `{uid: 配置}` 交给内核（换代迁移以前就这样），请求体随 profile 数
+/// 线性膨胀——1200 个 profile 的库是约 300 MB 的单个 JSON，`jsonEncode` 堆耗尽。换代迁移（[SrsGen4Migration.run]）、
+/// 旧备份读入、开库注册交的都是这同一份。
+Map<String, Object?> srsCacheConfig() => _srsCacheConfig;
+
+final Map<String, Object?> _srsCacheConfig = _buildSrsCacheConfig();
+
+Map<String, Object?> _buildSrsCacheConfig() {
+  // 规范 ID 与 profile 无关（见 [srsCacheConfig]）：不绑定 profile 地问，一次 FFI。
+  final List<String> ids = SrsKernelIds.askFor(null, <List<Object?>>[
+    const <Object?>['default_deck'],
     for (final SrsBuiltinNoteTypeSpec spec in kSrsBuiltinNoteTypes)
-      spec.key: <String, Object?>{
-        'b': srsBuiltinNoteTypeKernelValue(
-          srsBuiltinNoteType(profileUid, spec),
-        ),
-        'reading': srsBuiltinReadingFieldId(profileUid, spec.key),
-      },
-  },
-};
+      <Object?>['builtin_notetype', spec.key],
+  ]).cast<String>();
+  return Map<String, Object?>.unmodifiable(<String, Object?>{
+    'defaultDeck': ids.first,
+    'builtins': Map<String, Object?>.unmodifiable(<String, Object?>{
+      for (final (int i, SrsBuiltinNoteTypeSpec spec)
+          in kSrsBuiltinNoteTypes.indexed)
+        spec.key: _builtinCacheEntry(ids[i + 1], spec),
+    }),
+  });
+}
+
+Map<String, Object?> _builtinCacheEntry(
+  String noteTypeId,
+  SrsBuiltinNoteTypeSpec spec,
+) {
+  final SrsBuiltinNoteType b = srsBuiltinNoteTypeIn(noteTypeId, spec);
+  return <String, Object?>{
+    'b': srsBuiltinNoteTypeKernelValue(b),
+    'reading': srsBuiltinReadingFieldIdIn(noteTypeId, spec.key),
+  };
+}
 
 /// [SrsDbStore.importDrafts] 的结果。
 final class SrsImportDraftsResult {
@@ -2472,7 +2496,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       'path': path,
       'scratch': scratch,
       'backupProfile': backupProfile,
-      'caches': srsCacheConfigFor(backupProfile),
+      'caches': srsCacheConfig(),
       'confirmed': confirmed,
       'preflight': preflight,
     };
@@ -2612,11 +2636,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         core.address,
         core.libraryPath,
         op,
-        <String, Object?>{
-          ...args,
-          'profile': profileUid,
-          if (policy.caches) 'caches': _cacheConfig,
-        },
+        <String, Object?>{...args, 'profile': profileUid},
         blobs,
         lane: policy.lane,
       ),
@@ -2684,9 +2704,6 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 发出过的内核命令数（`ffsrs_store_sync2` 一次算一条）：复习路径的 FFI 次数守卫 / 基准用。
   @visibleForTesting
   int debugCoreCommands = 0;
-
-  /// 缓存刷新的配置（[srsCacheConfigFor]）。
-  late final Map<String, Object?> _cacheConfig = srsCacheConfigFor(profileUid);
 
   /// 按 SQLite 变量上限分块（IN 列表）。
   static Iterable<List<String>> _chunks(Iterable<String> ids) sync* {
@@ -3366,7 +3383,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   Future<void> _registerCacheConfig() => runExclusive(() async {
     final Map<String, Object?> r = await _sync2(
       SrsKernelOp.cacheConfigSet,
-      <String, Object?>{'now': now().$1},
+      <String, Object?>{'now': now().$1, 'caches': srsCacheConfig()},
     );
     final Object? revive = r['revive'];
     if (revive is Map) _absorbLocalWrite(revive.cast<String, Object?>());

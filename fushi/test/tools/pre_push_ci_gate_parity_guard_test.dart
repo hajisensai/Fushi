@@ -875,10 +875,14 @@ jobs:
       expect('scheduledGates('.allMatches(prePush), hasLength(1));
       expect(
         RegExp(r'\bsteps\s*\.\.?add(All)?\(').allMatches(prePush),
-        hasLength(2),
-        reason: 'steps 只进两样东西：toolchain 自检，和 runGates 的结果',
+        hasLength(3),
+        reason:
+            'steps 只进三样东西：toolchain 自检、原生库核对（跑测试的门之前，'
+            'test_flow/host_native_libs.dart），和 runGates 的结果',
       );
       expect(prePush, contains('steps.addAll(await runGates('));
+      // 原生库核对不是门，是跑测试前的前提：只看计划里有没有加载 prebuilt 的门。
+      expect(prePush, contains('scheduled.any(loadsHostNativeLibs)'));
       expect(
         RegExp(r'due\.contains\(').allMatches(prePush),
         hasLength(2),

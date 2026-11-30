@@ -182,7 +182,7 @@ impl Drop for Migrated {
 fn migrate(dir: &Path) {
     let out = global(
         "gen4_migrate_run",
-        &json!({"dir": dir.to_str().unwrap(), "caches": {P: cfg()}, "now": T0 + 2 * DAY, "batch": 3}),
+        &json!({"dir": dir.to_str().unwrap(), "caches": cfg(), "now": T0 + 2 * DAY, "batch": 3}),
     )
     .unwrap();
     assert_eq!(out["verdict"], json!("committed"), "{out}");
@@ -809,20 +809,24 @@ fn a_migration_cancelled_before_it_starts_does_nothing() {
     assert_eq!(v, json!({"cancelled": false}));
     let out = global(
         "gen4_migrate_run",
-        &json!({"dir": p, "caches": {P: cfg()}, "now": T1, "runId": "r1"}),
+        &json!({"dir": p, "caches": cfg(), "now": T1, "runId": "r1"}),
     )
     .unwrap();
     assert_eq!(out["verdict"], json!("cancelled"), "{out}");
     assert!(!dir.0.join(GEN4_FILE).exists());
     assert_eq!(gen_status(&dir.0)["state"], json!("needsMigration"));
-    // 坏的缓存配置在进迁移之前报。
-    assert!(
-        global(
-            "gen4_migrate_run",
-            &json!({"dir": p, "caches": {P: {"defaultDeck": 7}}, "now": T1}),
-        )
-        .is_err()
-    );
+    // 坏的缓存配置在进迁移之前报；旧版按 profile 交的 `{uid: 配置}` 不是一份配置，同样报（全库只交一份）。
+    for bad in [json!({"defaultDeck": 7}), json!({P: cfg()}), json!([cfg()])] {
+        assert!(
+            global(
+                "gen4_migrate_run",
+                &json!({"dir": p, "caches": bad, "now": T1}),
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+    assert!(!dir.0.join(GEN4_FILE).exists());
     migrate(&dir.0);
     assert!(dir.0.join(GEN4_FILE).exists());
     // 新代库不在了、只剩封存的旧库（保留副本）：不开，状态是「只剩封存的旧库」；不建空库、不回落到旧库。
@@ -1052,7 +1056,7 @@ fn a_panicking_migration_does_not_leave_the_directory_blocked() {
             // 登记期间：同一目录的迁移回 blocked、状态里有进度。
             let v = global(
                 "gen4_migrate_run",
-                &json!({"dir": p, "caches": {P: cfg()}, "now": T1}),
+                &json!({"dir": p, "caches": cfg(), "now": T1}),
             )
             .unwrap();
             assert_eq!(v["verdict"], json!("blocked"), "{v}");
