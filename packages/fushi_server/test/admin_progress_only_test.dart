@@ -217,7 +217,7 @@ void main() {
   test('在线源漫画章记录：一部作品一行（作品名、章数、已读数），按 manga_chapters 删整部', () async {
     const String mangaKey = 'mihon-0123456789abcdef0123456789abcdef';
     final int now = DateTime.now().millisecondsSinceEpoch;
-    final MangaChapterProgressMerge created = await svc
+    final MangaChapterProgressMerge created = await svc.manga
         .mergeMangaChapterProgressChecked(
           mangaKey,
           <String, RemoteMangaChapterState>{
