@@ -323,7 +323,9 @@ class User {
     // 复审 wave1h must-fix：包装成员的键语义沿值流推导，标记必须与之相等（种类
     // `misdeclared`）。原样转给前缀原语（含经局部变量 / 分支 / 另一层带标记包装）却标确切
     // 键 → 红；转给确切键原语却标前缀 → 红；形参变形后才进键（插值、枚举字段）→ 红；
-    // 流进键的形参不是调用处会判的键参数 → 红。语义一致的包装（含经局部函数）不报。
+    // 流进键的形参不是调用处会判的键参数 → 须 opaque；标 opaque 却原样转确切键 → 红；包装
+    // opaque 成员并转交形参 → 自己也须 opaque；opaque 成员的调用方一律按不受限算。语义
+    // 一致的包装（含经局部函数、全部命名键参数、正确的 opaque）不报。
     'wrapperKeySemantics_mustMatchValueFlow': (RawPrefAccessTest t) async {
       const String src = '''
 import 'package:fushi/src/models/module_id.dart';
@@ -369,6 +371,16 @@ class Wrap {
     Future<String?> read(String k) => db.getPref(k);
     return read(outer);
   }
+  @rawPrefAccess
+  Future<String?> goodNamed({required String na, required String nb}) async =>
+      (await db.getPref(na)) ?? await db.getPref(nb);
+  @rawPrefOpaqueAccess
+  Future<String?> goodOpaque(ModuleId m) => db.getPref(m.prefKey);
+  @rawPrefOpaqueAccess
+  Future<String?> opaqueOverExact(String argA) => db.getPref(argA);
+  @rawPrefAccess
+  Future<String?> overOpaque(ModuleId argB) => goodOpaque(argB);
+  Future<String?> callsOpaque() => goodOpaque(ModuleId.video);
 }
 ''';
       final String path = t.writePackageFile('lib/src/models/wraps.dart', src);
@@ -381,6 +393,10 @@ class Wrap {
         t.lintAt(src, 'arg6.prefKey'),
         t.lintAt(src, 'arg8', occurrence: 1),
         t.lintAt(src, 'arg9', occurrence: 1),
+        t.lintAt(src, 'argA', occurrence: 1),
+        t.lintAt(src, 'argB', occurrence: 1),
+        // opaque 原语调用处判不了键：常量实参也按不受限算。
+        t.lintAt(src, 'goodOpaque', occurrence: 2),
       ]);
     },
     // 前缀语义经包装传递：标对了 `@rawPrefPrefixAccess` 的包装，下一层不带标记的调用方传

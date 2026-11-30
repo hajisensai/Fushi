@@ -209,7 +209,9 @@ Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
 }
 
 /// 把 [adopt] 写进本机（沿用对端时刻，严格更新才写）；返回实际改动的行数。
-@rawPrefAccess
+///
+/// 键是 [adopt] 的各个键，调用处看不出读的是哪些键（[rawPrefOpaqueAccess]）。
+@rawPrefOpaqueAccess
 Future<int> applyAdoptedSettings(
   FushiDatabase db,
   Map<String, PortableSettingValue> adopt,

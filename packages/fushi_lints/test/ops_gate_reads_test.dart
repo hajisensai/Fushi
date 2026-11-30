@@ -398,14 +398,18 @@ const String _handler = 'lib/src/ops/ctl_x_routes.dart';
 
 /// 标记声明处（与 `packages/fushi_core/lib/src/prefs/raw_pref_access.dart` 同形）。
 const String marker = '''
-const RawPrefAccess rawPrefAccess = RawPrefAccess._(prefixKey: false);
+const RawPrefAccess rawPrefAccess = RawPrefAccess._(RawPrefKey.exact);
 
-const RawPrefAccess rawPrefPrefixAccess = RawPrefAccess._(prefixKey: true);
+const RawPrefAccess rawPrefPrefixAccess = RawPrefAccess._(RawPrefKey.prefix);
+
+const RawPrefAccess rawPrefOpaqueAccess = RawPrefAccess._(RawPrefKey.opaque);
+
+enum RawPrefKey { exact, prefix, opaque }
 
 final class RawPrefAccess {
-  const RawPrefAccess._({required this.prefixKey});
+  const RawPrefAccess._(this.key);
 
-  final bool prefixKey;
+  final RawPrefKey key;
 }
 ''';
 

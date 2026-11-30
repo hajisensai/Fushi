@@ -4750,8 +4750,9 @@ class PreferencesRepository extends ChangeNotifier
     await setPrefs(_moduleEntry(ModuleId.tracking, signedIn));
   }
 
-  /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。
-  @rawPrefAccess
+  /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。键由 [module] 派生，
+  /// 调用处看不出读的是哪个键（[rawPrefOpaqueAccess]）。
+  @rawPrefOpaqueAccess
   bool _moduleStored(ModuleId module) =>
       getPref(module.prefKey, defaultValue: null) != null;
 
@@ -4984,7 +4985,10 @@ class PreferencesRepository extends ChangeNotifier
           if (getPref(modeKey, defaultValue: null) ==
               VideoMiningImageMode.gif.wireName) ...<String, dynamic>{
             if (getPref(formatKey, defaultValue: null) == null)
-              formatKey: _miningClipFormat(formatKey, modeKey).wireName,
+              formatKey: _miningClipFormat(
+                formatKey: formatKey,
+                modeKey: modeKey,
+              ).wireName,
             modeKey: VideoMiningImageMode.videoClip.wireName,
           },
     };
@@ -5104,16 +5108,20 @@ class PreferencesRepository extends ChangeNotifier
   // 的老用户（多为要在 iPhone 上复习的）升级后必须仍是 MP4，否则新卡变成 AnkiMobile 放不了
   // 的 WebM（Never break userspace）。其余人（含从没设过模式、吃新默认 videoClip 的）取
   // 平台默认：iOS MP4，其余 WebM VP9。
-  MiningClipFormat get videoMiningClipFormat =>
-      _miningClipFormat('video_mining_clip_format', 'video_mining_image_mode');
+  MiningClipFormat get videoMiningClipFormat => _miningClipFormat(
+    formatKey: 'video_mining_clip_format',
+    modeKey: 'video_mining_image_mode',
+  );
 
   void setVideoMiningClipFormat(MiningClipFormat format) async {
     await setPref('video_mining_clip_format', format.wireName);
     notifyListeners();
   }
 
-  MiningClipFormat get galMiningClipFormat =>
-      _miningClipFormat('gal_mining_clip_format', 'gal_mining_image_mode');
+  MiningClipFormat get galMiningClipFormat => _miningClipFormat(
+    formatKey: 'gal_mining_clip_format',
+    modeKey: 'gal_mining_image_mode',
+  );
 
   void setGalMiningClipFormat(MiningClipFormat format) async {
     await setPref('gal_mining_clip_format', format.wireName);
@@ -5170,7 +5178,10 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   @rawPrefAccess
-  MiningClipFormat _miningClipFormat(String formatKey, String modeKey) {
+  MiningClipFormat _miningClipFormat({
+    required String formatKey,
+    required String modeKey,
+  }) {
     final String? legacyMode = getPref(modeKey, defaultValue: null) as String?;
     return MiningClipFormat.fromWireName(
       getPref(formatKey, defaultValue: null) as String?,
@@ -5193,7 +5204,10 @@ class PreferencesRepository extends ChangeNotifier
   ) {
     final Map<String, dynamic> values = <String, dynamic>{
       if (getPref(formatKey, defaultValue: null) == null)
-        formatKey: _miningClipFormat(formatKey, modeKey).wireName,
+        formatKey: _miningClipFormat(
+          formatKey: formatKey,
+          modeKey: modeKey,
+        ).wireName,
       modeKey: mode.wireName,
     };
     return setPrefs(values);

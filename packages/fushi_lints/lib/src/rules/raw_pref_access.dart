@@ -110,8 +110,8 @@ const String _markerLibrary =
     'package:fushi_core/src/prefs/raw_pref_access.dart';
 const String _markerType = 'RawPrefAccess';
 
-/// 标记上声明键参数语义的字段：true = 键族前缀，false = 确切的键。
-const String _prefixKeyField = 'prefixKey';
+/// 标记上声明键参数语义的字段（`RawPrefKey` 枚举，见 [_KeyKind]）。
+const String _keyField = 'key';
 
 /// [element] 在偏好原语读取面上：自己带标记；或覆写 / 实现了某个超类型里带标记的同名成员；
 /// 或是取值型成员、值的类型（含其超类型）带标记（drift 的整表句柄）。
@@ -121,9 +121,29 @@ bool isRawPrefAccess(Element element) =>
 /// 自己带标记，或覆写 / 实现了超类型里带标记的同名成员。
 bool _isRawPrefMember(Element element) => _memberMarker(element) != null;
 
-/// 原语成员 [element] 的键参数语义：它（或它覆写的超类型成员）上的标记声明的是键族前缀。
-bool _prefixKeyed(Element element) =>
-    _memberMarker(element)?.getField(_prefixKeyField)?.toBoolValue() ?? false;
+/// 原语成员 [element] 的键参数语义：它（或它覆写的超类型成员）上的标记声明的那种；没有
+/// 标记时按确切的键。
+_KeyKind _keyKind(Element element) {
+  final int? index = _memberMarker(element)
+      ?.getField(_keyField)
+      ?.getField('index')
+      ?.toIntValue();
+  return index == null || index < 0 || index >= _KeyKind.values.length
+      ? _KeyKind.exact
+      : _KeyKind.values[index];
+}
+
+/// 原语键参数的语义，与 `fushi_core` 的 `RawPrefKey` 按声明顺序一一对应。
+enum _KeyKind {
+  /// 一个确切的键（`@rawPrefAccess`）。
+  exact,
+
+  /// 一族键的前缀（`@rawPrefPrefixAccess`）。
+  prefix,
+
+  /// 实参变形后才成为键，调用处判不了（`@rawPrefOpaqueAccess`）：每次调用都不受限。
+  opaque,
+}
 
 /// [element] 自己的标记，或它覆写 / 实现的超类型同名成员上的标记；都没有为 null。
 DartObject? _memberMarker(Element element) {
@@ -279,8 +299,11 @@ class _Declarations extends RecursiveAstVisitor<void> {
     if (!_isRawPrefMember(element)) return;
     final _KeySemantics semantics = _KeySemantics(element, body);
     body.accept(semantics);
-    for (final (AstNode at, String message) in semantics.mismatches()) {
-      sites.add(RuleSite(at, RawPrefAccessLedger.misdeclared, message));
+    final (AstNode, String)? mismatch = semantics.mismatch();
+    if (mismatch != null) {
+      sites.add(
+        RuleSite(mismatch.$1, RawPrefAccessLedger.misdeclared, mismatch.$2),
+      );
     }
   }
 
@@ -457,54 +480,60 @@ List<Expression> _valueLeaves(Expression e) => switch (e) {
   _ => <Expression>[e],
 };
 
-/// 带标记成员的形参交给原语键时的形态。
-enum _KeyRole {
-  /// 原样作为确切键原语的整个键。
-  exact,
-
-  /// 原样作为键族前缀原语的整个键。
-  prefix,
-
-  /// 先变形（插值 / 拼接 / 取字段 / 经调用）再进键：调用处的实参不是原语看到的键。
-  transformed,
-}
-
 /// 带标记成员 [member] 的**实际键语义**：沿声明体的值流（局部变量、局部函数形参、分支）
-/// 追它的形参流进了哪些原语调用的键实参、以什么形态（[_KeyRole]）。被调的原语按它自己的
-/// 键语义（[_keyParams] + 标记的 `prefixKey`）算——包装链逐层由各自声明处的这项检查保证
-/// 标记与值流一致，所以调用图上任意深的包装都能只看签名 + 标记判对。
+/// 追它的形参流进了哪些原语调用的键实参、以什么形态。被调的原语按它自己的键语义
+/// （[_keyParams] + 标记的 [_KeyKind]）算——包装链逐层由各自声明处的这项检查保证标记与
+/// 值流一致，所以调用图上任意深的包装都能只看签名 + 标记判对。
 ///
-/// 一致 = 每个流进键的形参都原样流进（不变形）、都是调用处会判的键参数（[_keyParams]）、
-/// 且流进的原语键语义与 [member] 标记声明的一致（任一流进前缀原语 → 必须
-/// `@rawPrefPrefixAccess`；只流进确切键原语 → 必须 `@rawPrefAccess`）。不流进任何原语键
-/// 的 `String` 形参不受约束（调用处把它当键判只会更严）；最底层原语（体内直接查表）没有
-/// 可追的原语调用，键语义就是它标记声明的那一种。
+/// 推导出的语义（[required]）：
+/// - 有形参变形后才进键（插值 / 拼接 / 取字段 / 经调用），或流进 opaque 原语的任一实参，
+///   或原样流进键却不是调用处会判的键参数（[_keyParams]）→ [_KeyKind.opaque]；
+/// - 否则有形参原样流进前缀原语的键 → [_KeyKind.prefix]；
+/// - 否则有形参原样流进确切键原语的键 → [_KeyKind.exact]；
+/// - 没有形参流进任何原语键 → 不约束（最底层原语体内直接查表，语义就是它声明的那种；
+///   不当键用的 `String` 形参被调用处当键判只会更严）。
+///
+/// 标记必须等于推导结果，否则报 `misdeclared`。
 final class _KeySemantics extends RecursiveAstVisitor<void> {
   _KeySemantics(this.member, AstNode body)
     : params = <Element>{
         for (final FormalParameterElement p in member.formalParameters)
           p.baseElement,
       },
+      _checked = _keyParams(member),
       _sources = _collectSources(body);
 
   final ExecutableElement member;
   final Set<Element> params;
+  final Set<Element> _checked;
   final _Sources _sources;
 
-  /// 形参 → 它的每种形态第一次出现的键实参位置。
-  final Map<Element, Map<_KeyRole, AstNode>> roles =
-      <Element, Map<_KeyRole, AstNode>>{};
+  /// 推导出的每种语义第一次出现的位置与原因。
+  final Map<_KeyKind, (AstNode, String)> _evidence =
+      <_KeyKind, (AstNode, String)>{};
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
     super.visitMethodInvocation(node);
     final Element? element = node.methodName.element;
     if (element == null || !_isRawPrefMember(element)) return;
+    final _KeyKind kind = _keyKind(element);
+    if (kind == _KeyKind.opaque) {
+      // 调用处判不了 opaque 原语读的键：形参流进它的任何实参都让本成员同样判不了。
+      for (final Argument a in node.argumentList.arguments) {
+        _trace(
+          a.argumentExpression,
+          kind,
+          a.argumentExpression,
+          verbatim: false,
+        );
+      }
+      return;
+    }
     final List<Expression>? keys = _keyArgumentsOf(node, element);
     if (keys == null) return;
-    final bool prefix = _prefixKeyed(element);
     for (final Expression k in keys) {
-      _trace(k, prefix, k, verbatim: true, visited: <Element>{});
+      _trace(k, kind, k, verbatim: true);
     }
   }
 
@@ -513,13 +542,8 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
     super.visitIndexExpression(node);
     final Element? element = node.element;
     if (element != null && _isRawPrefMember(element)) {
-      _trace(
-        node.index,
-        _prefixKeyed(element),
-        node.index,
-        verbatim: true,
-        visited: <Element>{},
-      );
+      final _KeyKind kind = _keyKind(element);
+      _trace(node.index, kind, node.index, verbatim: kind != _KeyKind.opaque);
       return;
     }
     // 取值型原语（整份快照）紧跟 `[k]`：k 是确切键。
@@ -532,47 +556,36 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
     };
     final Element? read = name?.element;
     if (read is PropertyAccessorElement && _isRawPrefMember(read)) {
-      _trace(
-        node.index,
-        false,
-        node.index,
-        verbatim: true,
-        visited: <Element>{},
-      );
+      _trace(node.index, _KeyKind.exact, node.index, verbatim: true);
     }
   }
 
   void _trace(
     Expression key,
-    bool prefix,
+    _KeyKind kind,
     AstNode at, {
     required bool verbatim,
-    required Set<Element> visited,
+    Set<Element>? visited,
   }) {
+    final Set<Element> seen = visited ?? <Element>{};
     for (final Expression leaf in _valueLeaves(key)) {
       final Element? element = leaf is SimpleIdentifier ? leaf.element : null;
       if (element != null && params.contains(element.baseElement)) {
-        _record(
-          element.baseElement,
-          !verbatim
-              ? _KeyRole.transformed
-              : (prefix ? _KeyRole.prefix : _KeyRole.exact),
-          at,
-        );
+        _param(element.baseElement, kind, at, verbatim: verbatim);
         continue;
       }
       if (element != null && _isLocalSource(element)) {
-        _follow(element, prefix, at, verbatim: verbatim, visited: visited);
+        _follow(element, kind, at, verbatim: verbatim, visited: seen);
         continue;
       }
       // 变形后的键：里面引用到的形参（直接或经局部变量）都按变形算。
-      leaf.accept(_Referenced(this, prefix, at, visited));
+      leaf.accept(_Referenced(this, kind, at, seen));
     }
   }
 
   void _follow(
     Element local,
-    bool prefix,
+    _KeyKind kind,
     AstNode at, {
     required bool verbatim,
     required Set<Element> visited,
@@ -581,7 +594,7 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
     for (final Expression? from
         in _sources.byElement[local.baseElement] ?? const <Expression?>[]) {
       if (from != null) {
-        _trace(from, prefix, at, verbatim: verbatim, visited: visited);
+        _trace(from, kind, at, verbatim: verbatim, visited: visited);
       }
     }
   }
@@ -591,65 +604,70 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
       (element is FormalParameterElement &&
           element.enclosingElement is LocalFunctionElement);
 
-  void _record(Element param, _KeyRole role, AstNode at) {
-    (roles[param] ??= <_KeyRole, AstNode>{}).putIfAbsent(role, () => at);
+  /// 形参 [param] 以 [kind] 原语的键（[verbatim] = 原样作为整个键）流进了 [at]。
+  void _param(
+    Element param,
+    _KeyKind kind,
+    AstNode at, {
+    required bool verbatim,
+  }) {
+    final String p = '`${param.displayName}`';
+    final (_KeyKind, String) derived = !verbatim || kind == _KeyKind.opaque
+        ? (
+            _KeyKind.opaque,
+            'turns its parameter $p into a different key before reading '
+                '(callers cannot be checked against the key actually read)',
+          )
+        : !_checked.contains(param)
+        ? (
+            _KeyKind.opaque,
+            'forwards $p as a key, but callers are only checked on its first '
+                'positional String parameter (or all named String parameters '
+                'when it has no positional one)',
+          )
+        : kind == _KeyKind.prefix
+        ? (_KeyKind.prefix, 'forwards $p as a key-family prefix')
+        : (_KeyKind.exact, 'forwards $p as one exact key');
+    _evidence.putIfAbsent(derived.$1, () => (at, derived.$2));
   }
 
-  /// 与 [member] 的标记 / 签名不一致的每一处：(位置, 说明)。
-  List<(AstNode, String)> mismatches() {
-    final Set<Element> checked = _keyParams(member);
-    final bool declaredPrefix = _prefixKeyed(member);
-    final String name = member.displayName;
-    final List<(AstNode, String)> out = <(AstNode, String)>[];
-    for (final MapEntry<Element, Map<_KeyRole, AstNode>> e in roles.entries) {
-      final String param = e.key.displayName;
-      final Map<_KeyRole, AstNode> r = e.value;
-      final AstNode? transformed = r[_KeyRole.transformed];
-      if (transformed != null) {
-        out.add((
-          transformed,
-          '$name turns its parameter `$param` into a different key before '
-              'reading; callers are checked against the value they pass, not '
-              'the key actually read. Take the whole key as the parameter.',
-        ));
-        continue;
-      }
-      final AstNode at = r[_KeyRole.prefix] ?? r[_KeyRole.exact]!;
-      if (!checked.contains(e.key)) {
-        out.add((
-          at,
-          '$name forwards `$param` as a preference key, but callers are only '
-              'checked on its first positional String parameter (or all named '
-              'String parameters when it has no positional one).',
-        ));
-        continue;
-      }
-      final bool prefix = r.containsKey(_KeyRole.prefix);
-      if (prefix && !declaredPrefix) {
-        out.add((
-          at,
-          '$name forwards `$param` as a key-family prefix; annotate it with '
-              '@rawPrefPrefixAccess so callers passing \'\' or a gate-key '
-              'prefix are checked.',
-        ));
-      } else if (!prefix && declaredPrefix) {
-        out.add((
-          at,
-          '$name forwards `$param` as an exact key; annotate it with '
-              '@rawPrefAccess.',
-        ));
-      }
+  /// 推导出的键语义；没有形参流进任何原语键时为 null（不约束）。
+  _KeyKind? get required {
+    for (final _KeyKind k in <_KeyKind>[
+      _KeyKind.opaque,
+      _KeyKind.prefix,
+      _KeyKind.exact,
+    ]) {
+      if (_evidence.containsKey(k)) return k;
     }
-    return out;
+    return null;
+  }
+
+  /// 标记与推导结果不一致时的 (位置, 说明)；一致为 null。
+  (AstNode, String)? mismatch() {
+    final _KeyKind? want = required;
+    if (want == null || want == _keyKind(member)) return null;
+    final (AstNode at, String why) = _evidence[want]!;
+    final String marker = switch (want) {
+      _KeyKind.exact => '@rawPrefAccess',
+      _KeyKind.prefix => '@rawPrefPrefixAccess',
+      _KeyKind.opaque =>
+        '@rawPrefOpaqueAccess (or take the whole key as a checked parameter)',
+    };
+    return (
+      at,
+      '${member.displayName} $why, so its key semantics are '
+          '${want.name}: annotate it with $marker.',
+    );
   }
 }
 
 /// 变形键里引用到的 [_KeySemantics.member] 形参与局部来源。
 class _Referenced extends RecursiveAstVisitor<void> {
-  _Referenced(this.owner, this.prefix, this.at, this.visited);
+  _Referenced(this.owner, this.kind, this.at, this.visited);
 
   final _KeySemantics owner;
-  final bool prefix;
+  final _KeyKind kind;
   final AstNode at;
   final Set<Element> visited;
 
@@ -658,9 +676,9 @@ class _Referenced extends RecursiveAstVisitor<void> {
     final Element? element = node.element;
     if (element == null) return;
     if (owner.params.contains(element.baseElement)) {
-      owner._record(element.baseElement, _KeyRole.transformed, at);
+      owner._param(element.baseElement, kind, at, verbatim: false);
     } else if (owner._isLocalSource(element)) {
-      owner._follow(element, prefix, at, verbatim: false, visited: visited);
+      owner._follow(element, kind, at, verbatim: false, visited: visited);
     }
   }
 }
@@ -699,23 +717,23 @@ class _Reads extends RecursiveAstVisitor<void> {
     super.visitIndexExpression(node);
     final Element? element = node.element;
     if (element == null || !_isRawPrefMember(element)) return;
-    final _KeyDomain domain = _KeyDomain(
-      stateKeys,
-      prefix: _prefixKeyed(element),
-    );
-    if (_keyHandsOut(node.index, domain)) unbounded.add(node);
+    final _KeyKind kind = _keyKind(element);
+    if (kind == _KeyKind.opaque ||
+        _keyHandsOut(node.index, _KeyDomain(stateKeys, kind))) {
+      unbounded.add(node);
+    }
   }
 
   /// [node]（解析到原语 [element]）这次读是否把值交给了调用方。
   bool _handsOut(SimpleIdentifier node, Element element) {
     final AstNode? parent = node.parent;
     if (parent is MethodInvocation && identical(parent.methodName, node)) {
+      final _KeyKind kind = _keyKind(element);
+      // opaque：实参变形后才成为键，判不了实际读哪个键 → 每次调用都不受限。
+      if (kind == _KeyKind.opaque) return true;
       final List<Expression>? keys = _keyArguments(parent, element);
       if (keys != null) {
-        final _KeyDomain domain = _KeyDomain(
-          stateKeys,
-          prefix: _prefixKeyed(element),
-        );
+        final _KeyDomain domain = _KeyDomain(stateKeys, kind);
         return keys.any((Expression k) => _keyHandsOut(k, domain));
       }
       final DartType? value = parent.staticType;
@@ -734,7 +752,7 @@ class _Reads extends RecursiveAstVisitor<void> {
     }
     final AstNode? indexed = value.parent;
     if (indexed is IndexExpression && identical(indexed.target, value)) {
-      return _keyHandsOut(indexed.index, _KeyDomain(stateKeys, prefix: false));
+      return _keyHandsOut(indexed.index, _KeyDomain(stateKeys, _KeyKind.exact));
     }
     final DartType? whole = node.staticType;
     return whole == null || _escapes(whole);
@@ -834,7 +852,7 @@ class _Reads extends RecursiveAstVisitor<void> {
 /// 键的判定：受限 / 调用方直接左右 / 只经闭包形参（闭包交出去才算）。
 enum _KeyVerdict { bounded, caller, closure }
 
-/// 原语键参数的取值语义（由原语标记的 `prefixKey` 声明）连同门状态键：判一个值代表的键
+/// 原语键参数的取值语义（由原语标记的 [_KeyKind] 声明；opaque 在调用处直接判不受限）连同门状态键：判一个值代表的键
 /// 集合与门状态键是否重叠。
 ///
 /// - 确切的键：值本身就是那一个键。
@@ -843,7 +861,8 @@ enum _KeyVerdict { bounded, caller, closure }
 ///   「以那段常量开头」的子族，按那段常量判；结尾的常量对前缀不构成约束（键族里的键后面
 ///   还能接任何东西）。
 final class _KeyDomain {
-  const _KeyDomain(this.stateKeys, {required this.prefix});
+  const _KeyDomain(this.stateKeys, _KeyKind kind)
+    : prefix = kind == _KeyKind.prefix;
 
   final Map<String, String> stateKeys;
   final bool prefix;
