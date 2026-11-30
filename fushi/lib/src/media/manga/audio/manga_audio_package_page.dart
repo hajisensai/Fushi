@@ -12,7 +12,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart'
     show
         MangaAudioPackagePart,
@@ -393,8 +396,8 @@ class _MangaAudioPackageExportPageState
   /// 移动端分享用的暂存目录：每次导出一个新子目录。导出任务离开本页照跑，同一根下
   /// 别的导出可能还在写 `.part`，所以只清掉没有导出在写的旧子目录，不整根删。
   Future<Directory> _shareStagingDir() async {
-    final Directory root = Directory(
-      p.join(Directory.systemTemp.path, 'fushi_manga_audio_share'),
+    final Directory root = appScratchDirectory(
+      AppStorageArea.mangaAudioShareTemp,
     );
     final List<String> writing = <String>[
       for (final MangaAudioPackageTask task in _tasks.tasks)
