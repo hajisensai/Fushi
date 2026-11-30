@@ -1,75 +1,78 @@
-// exitWhenOwnerExits：辅助 isolate 随所有者退出；所有者还在时不退；自己没事可做时照常退出。
+// spawnOwnedIsolate：被起的 isolate 随所有者退出；所有者还在时不退；自己没事可做时照常退出；
+// Isolate.spawn 的参数（onExit / debugName / paused）原样生效。
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show exitWhenOwnerExits;
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:test/test.dart';
 
-/// 辅助 isolate：绑到所有者，开一个常驻端口（模拟常驻池），把自己交回去。
-void _residentHelper((SendPort, Isolate) init) {
-  final (SendPort report, Isolate owner) = init;
-  exitWhenOwnerExits(owner);
+/// 常驻的辅助 isolate：开一个常驻端口（模拟常驻池），把自己交回去。
+void _residentHelper(SendPort report) {
   final ReceivePort inbox = ReceivePort();
   inbox.listen((_) {});
   report.send(Isolate.current);
 }
 
-/// 辅助 isolate：绑到所有者，但不开常驻端口，入口跑完就该退出（测试本身就是它的所有者）。
-void _idleHelper((SendPort, Isolate) init) {
-  final (SendPort report, Isolate owner) = init;
-  exitWhenOwnerExits(owner);
-  report.send(Isolate.current);
-}
+/// 没有常驻端口的辅助 isolate：交回自己的 debugName，入口跑完就该退出。
+void _idleHelper(SendPort report) => report.send(Isolate.current.debugName);
 
-/// 所有者：起一个 [_residentHelper]，把辅助 isolate 交回测试，然后常驻等着被 kill。
+/// 所有者：用 spawnOwnedIsolate 起一个 [_residentHelper]，把它交回测试，然后常驻等着被 kill。
 Future<void> _owner(SendPort report) async {
   final ReceivePort fromHelper = ReceivePort();
-  await Isolate.spawn<(SendPort, Isolate)>(_residentHelper, (
-    fromHelper.sendPort,
-    Isolate.current,
-  ));
+  await spawnOwnedIsolate<SendPort>(_residentHelper, fromHelper.sendPort);
   final Isolate helper = await fromHelper.first as Isolate;
   final ReceivePort keepAlive = ReceivePort();
   report.send((helper, keepAlive.sendPort));
 }
 
-/// [isolate] 退出时完成。
-Future<void> _exitOf(Isolate isolate) {
-  final ReceivePort exited = ReceivePort();
-  isolate.addOnExitListener(exited.sendPort);
-  return exited.first.then((_) => exited.close());
-}
-
 void main() {
   test('所有者被 kill：常驻的辅助 isolate 跟着退出', () async {
     final ReceivePort report = ReceivePort();
-    final Isolate spawned = await Isolate.spawn<SendPort>(
+    final Isolate owner = await Isolate.spawn<SendPort>(
       _owner,
       report.sendPort,
     );
     final (Isolate helper, SendPort _) =
         await report.first as (Isolate, SendPort);
-    final Future<void> helperGone = _exitOf(helper);
+    final ReceivePort exited = ReceivePort();
+    helper.addOnExitListener(exited.sendPort);
+    final Future<bool> gone = exited.first.then((_) => true);
 
     // 所有者还活着：辅助 isolate 常驻（有开着的端口），不退。
-    final bool earlyExit = await helperGone
-        .then((_) => true)
-        .timeout(const Duration(milliseconds: 500), onTimeout: () => false);
-    expect(earlyExit, isFalse);
+    expect(
+      await gone.timeout(
+        const Duration(milliseconds: 500),
+        onTimeout: () => false,
+      ),
+      isFalse,
+    );
 
-    spawned.kill(priority: Isolate.immediate);
-    await helperGone.timeout(const Duration(seconds: 10));
+    owner.kill(priority: Isolate.immediate);
+    expect(await gone.timeout(const Duration(seconds: 10)), isTrue);
+    exited.close();
   });
 
-  test('辅助 isolate 自己没事可做：照常退出，不被监听端口拖住', () async {
-    final ReceivePort report = ReceivePort();
+  test('辅助 isolate 自己没事可做：照常退出；onExit / debugName / paused 原样生效', () async {
+    final List<Object?> got = <Object?>[];
+    final ReceivePort report = ReceivePort()..listen(got.add);
     final ReceivePort exited = ReceivePort();
-    await Isolate.spawn<(SendPort, Isolate)>(_idleHelper, (
+    final Isolate helper = await spawnOwnedIsolate<SendPort>(
+      _idleHelper,
       report.sendPort,
-      Isolate.current,
-    ), onExit: exited.sendPort);
-    await report.first;
+      onExit: exited.sendPort,
+      debugName: 'owned-idle',
+      paused: true,
+    );
+    // 暂停着：入口还没跑。
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(got, isEmpty);
+    helper.resume(helper.pauseCapability!);
+    // 入口跑完、没有常驻端口：自己退出（退出监听端口不拖住它）。
     await exited.first.timeout(const Duration(seconds: 10));
     exited.close();
+    // 同一发送方的消息按序到达：退出回执之前的那条已经进了 got。
+    await Future<void>.delayed(Duration.zero);
+    expect(got, <Object?>['owned-idle']);
+    report.close();
   });
 }

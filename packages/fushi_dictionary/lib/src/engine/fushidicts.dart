@@ -8,7 +8,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show exitWhenOwnerExits, fushiDebugPrint;
+    show fushiDebugPrint, spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:meta/meta.dart';
 

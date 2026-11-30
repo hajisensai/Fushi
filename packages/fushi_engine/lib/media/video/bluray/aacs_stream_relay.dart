@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_content_decoder.dart';
 import 'package:meta/meta.dart';
@@ -45,7 +46,7 @@ final class AacsStreamRelay {
       failures.close();
     });
     try {
-      await Isolate.spawn<List<Object>>(_serve, [
+      await spawnOwnedIsolate<List<Object>>(_serve, [
         ready.sendPort,
         streamPath,
         unitKeyFile,

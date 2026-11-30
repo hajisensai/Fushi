@@ -385,7 +385,7 @@ class EmbeddedTorrentWorker {
     logs.listen(_replayLog);
     final Isolate isolate;
     try {
-      isolate = await Isolate.spawn<_WorkerBoot>(
+      isolate = await spawnOwnedIsolate<_WorkerBoot>(
         _workerMain,
         _WorkerBoot(
           handshakePort: handshake.sendPort,

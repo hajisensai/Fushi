@@ -4,44 +4,35 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// 每个 `Isolate.spawn` 起的辅助 isolate 都要说得清它什么时候退出。
+/// lib 里的辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），裸 `Isolate.spawn` 只留给按任务起的。
 ///
-/// `Isolate.spawn` 出来的 isolate 不随起它的 isolate 退出。按需常驻、没人显式关闭的池（按 isolate 一份的静态
-/// 单例）在所有者寿命短于进程时就漏：`dart test` 每个测试文件一个 isolate、跑完 kill，SRS 内核 worker 每个文件
-/// 留下一整个 isolate 组，fushi_engine 全包从约 1 GB 涨到 12 GB 封顶崩溃（2026-11-30，
-/// packages/fushi_core/lib/src/utils/owned_isolate.dart）。
+/// `Isolate.spawn` 出来的 isolate 不随起它的 isolate 退出。常驻池（按 isolate 一份的静态单例）与归对象所有、
+/// 靠 close 收尾的 isolate，在所有者寿命短于进程、又没调 close 时都会漏：`dart test` 每个测试文件一个
+/// isolate、跑完 kill，SRS 内核 worker 每个文件留下一整个 isolate 组，fushi_engine 全包从约 1 GB 涨到
+/// 12 GB 封顶崩溃（2026-11-30，packages/fushi_core/lib/src/utils/owned_isolate.dart）。
 ///
-/// 规则：lib 里调 `Isolate.spawn` 的文件，要么入口调 `exitWhenOwnerExits`（随所有者退出），要么登记在下面
-/// [_lifetimes] 里写明退出时机。新起一处常驻 isolate 时先想清楚它归谁关；没人关就绑所有者。
-const Map<String, String> _lifetimes = <String, String>{
-  // 按任务起：一次任务跑完自己退出，或调用方在 finally 里 kill。
-  'packages/fushi_engine/lib/media/audio_cd/audio_cd_ripper.dart': 'job',
-  'packages/fushi_engine/lib/media/video/metadata/anidb_ed2k.dart': 'job',
-  'packages/fushi_music/lib/src/music_scanner.dart': 'job',
-  'fushi/lib/src/dictionary/dict_resource_materializer.dart': 'job',
-  'fushi/lib/src/media/manga/audio/manga_audio_package_io.dart': 'job',
-  'fushi/lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': 'job',
-  'fushi/lib/src/sync/backup_service/restore.part.dart': 'job',
-  // 归一个对象所有：对象的 close / dispose / 引用计数归零时 kill 或让它退出。
-  'packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart':
-      'closed',
-  'packages/fushi_engine/lib/media/video/bluray/aacs_stream_relay.dart':
-      'closed',
-  'packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart': 'closed',
-  'packages/fushi_engine/lib/sync/aggregate_sync_owner.dart': 'closed',
-  'packages/fushi_music/lib/src/plugin/plugin_ffi.dart': 'closed',
-  'packages/fushi_rwkv/lib/src/rwkv_sched.dart': 'closed',
-  'packages/fushi_rwkv/lib/src/rwkv_worker.dart': 'closed',
-  'fushi/lib/src/diagnostics/thread_cpu_sampler.dart': 'closed',
-  'fushi/lib/src/utils/animated_avif_image.dart': 'closed',
+/// 规则：lib 里出现裸 `Isolate.spawn` 的文件必须登记在 [_jobScoped]：按任务起，任务结束 isolate 自己退出
+/// （或调用方在 finally 里 kill），不常驻、不归任何对象。其余一律 `spawnOwnedIsolate`，close 照旧负责正常
+/// 收尾，所有者退出是兜底。
+const Set<String> _jobScoped = <String>{
+  'packages/fushi_engine/lib/media/audio_cd/audio_cd_ripper.dart',
+  'packages/fushi_engine/lib/media/video/metadata/anidb_ed2k.dart',
+  'packages/fushi_music/lib/src/music_scanner.dart',
+  'fushi/lib/src/dictionary/dict_resource_materializer.dart',
+  'fushi/lib/src/media/manga/audio/manga_audio_package_io.dart',
+  'fushi/lib/src/media/manga/online/mokuro_moe_volume_downloader.dart',
+  'fushi/lib/src/sync/backup_service/restore.part.dart',
 };
 
-/// [text] 的代码（注释不算）里是否调了 `Isolate.spawn`（不含 `spawnUri`）。
+/// `spawnOwnedIsolate` 自己的实现（它内部调 `Isolate.spawn`）。
+const String _helper = 'packages/fushi_core/lib/src/utils/owned_isolate.dart';
+
+/// [text] 的代码（注释不算）里是否调了裸 `Isolate.spawn`（不含 `spawnUri`）。
 bool _spawns(String text) =>
-    RegExp(r'Isolate\.spawn\b(?!Uri)').hasMatch(maskComments(text));
+    RegExp(r'Isolate\.spawn\b').hasMatch(maskComments(text));
 
 void main() {
-  test('lib 里每处 Isolate.spawn 都绑所有者或登记了退出时机', () {
+  test('lib 里裸 Isolate.spawn 只出现在登记的按任务起的文件里', () {
     final List<Directory> roots = <Directory>[
       Directory('lib'),
       for (final FileSystemEntity e in Directory('../packages').listSync())
@@ -49,31 +40,36 @@ void main() {
           Directory('${e.path}/lib'),
     ];
     final Set<String> seen = <String>{};
-    final List<String> unbound = <String>[];
+    int owned = 0;
     for (final Directory root in roots) {
       for (final FileSystemEntity f in root.listSync(recursive: true)) {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         final String text = f.readAsStringSync();
+        if (containsIdentifierCall(text, 'spawnOwnedIsolate')) owned++;
         if (!_spawns(text)) continue;
         String rel = f.path.replaceAll(r'\', '/');
         rel = rel.startsWith('../') ? rel.substring(3) : 'fushi/$rel';
         seen.add(rel);
-        if (containsIdentifierCall(text, 'exitWhenOwnerExits')) continue;
-        if (_lifetimes.containsKey(rel)) continue;
-        unbound.add(rel);
       }
     }
     expect(
-      unbound,
+      seen.difference(<String>{..._jobScoped, _helper}).toList()..sort(),
       isEmpty,
       reason:
-          '这些文件起了辅助 isolate，却没在入口调 exitWhenOwnerExits，也没登记退出时机。'
-          '常驻且没人关的（按 isolate 一份的池）要绑所有者；按任务起或归对象关闭的登记进 _lifetimes。',
+          '这些文件用裸 Isolate.spawn 起了辅助 isolate。常驻的、归对象 close 的改用 spawnOwnedIsolate'
+          '（随所有者退出）；确实按任务起、任务结束自己退出的登记进 _jobScoped。',
     );
     expect(
-      _lifetimes.keys.where((String k) => !seen.contains(k)).toList(),
+      _jobScoped.difference(seen).toList()..sort(),
       isEmpty,
-      reason: '登记的文件已不再调 Isolate.spawn（或改了路径）：删掉或改正登记',
+      reason: '登记的文件已不再调裸 Isolate.spawn（或改了路径）：删掉或改正登记',
     );
+    expect(
+      seen,
+      contains(_helper),
+      reason: 'spawnOwnedIsolate 的实现挪走了：改正 _helper',
+    );
+    // 扫描规模哨兵：常驻池与归对象关闭的 isolate 现有 11 个文件走 spawnOwnedIsolate，扫不到就是扫描面塌了。
+    expect(owned, greaterThanOrEqualTo(11));
   });
 }

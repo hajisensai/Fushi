@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:visibility_detector/visibility_detector.dart';
 
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -493,7 +494,7 @@ class _AvifWorker {
     // 各自在自己的 zone 里接 Future 的回调。
     Zone.root.run(() {
       _receive = RawReceivePort(_onMessage, 'fushi-avif-reply');
-      Isolate.spawn<SendPort>(
+      spawnOwnedIsolate<SendPort>(
         _avifWorkerMain,
         _receive.sendPort,
         debugName: 'fushi-avif',

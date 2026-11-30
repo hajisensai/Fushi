@@ -1,4 +1,4 @@
-/// 常驻辅助 isolate 的寿命绑到起它的那个 isolate（「所有者」）上。
+/// 辅助 isolate 的寿命绑到起它的那个 isolate（「所有者」）上。
 ///
 /// `Isolate.spawn` 起的 isolate 与起它的 isolate 互相独立：所有者退出（被 kill、`Isolate.exit`、跑完）时，
 /// 辅助 isolate 只要还开着端口就一直活着，连同它所在 isolate 组的整份程序与堆。所有者是 app 的根 isolate
@@ -8,25 +8,67 @@
 ///   isolate，跑完 kill 掉。文件里起过的常驻池（SRS 内核 worker、后台查词）一个都不跟着退出，每个文件
 ///   留下一整个 isolate 组：fushi_engine 全包从约 1 GB 涨到 12 GB 封顶崩溃（2026-11-30 实测）。
 /// * 产品里的一次性后台 isolate（`Isolate.run` 的导出任务等）里用到了这些池，同理每用一次漏一组。
+/// * 归对象所有、靠 close 收尾的 isolate（torrent 宿主、RWKV、OCR 页会话……）：对象活不过起它的 isolate，
+///   所有者没调 close 就退出时同样漏。close 照旧负责正常收尾，绑所有者是兜底。
 ///
-/// 用法：所有者把 `Isolate.current` 随启动消息交给辅助 isolate，辅助 isolate 入口第一件事调
-/// [exitWhenOwnerExits]。只对按需常驻、没有所有者显式关闭的池必需；按任务起、跑完自己退出的 isolate 不需要。
+/// 常驻的、归对象关闭的辅助 isolate 一律用 [spawnOwnedIsolate] 起（守卫
+/// fushi/test/build/helper_isolate_lifetime_guard_test.dart）；只有按任务起、任务结束自己退出的才直接
+/// `Isolate.spawn`。
+///
+/// 竞态：所有者在辅助 isolate 入口第一行（登记退出监听）之前就退出时，辅助 isolate 收不到通知。这个窗口用
+/// 公开 API 消不掉，原因：
+/// * 退出监听只能登记到一个已存在的端口上，而辅助 isolate 的端口要它自己跑起来才有；所有者这一侧能拿到的
+///   只有辅助 isolate 的控制端口，普通消息（退出回执）发到控制端口会被 VM 丢弃，把回执做成 kill 控制消息
+///   依赖 VM 内部消息格式，不可取。
+/// * `Isolate.spawn(onExit:)` / `paused` + `addOnExitListener` + `resume` 保证的是「先登记、后运行」
+///   监听**被起的** isolate，方向相反，监听不到所有者。
+/// * 事后补查也不行：对已退出的 isolate `addOnExitListener` / `ping` / 往它的端口发消息都静默无回音，没有
+///   任何消息可供辅助 isolate 判断「所有者已经没了」；唯一的办法是超时，那是拿延迟掩盖症状。
+/// 所以登记放在辅助 isolate 入口最前（[spawnOwnedIsolate] 的跳板里，先于用户入口的任何代码），窗口只剩
+/// VM 起 isolate 到跑第一行这段（毫秒级）。
 library;
 
+import 'dart:async';
 import 'dart:isolate';
 
-/// 在当前 isolate（辅助 isolate）里调：[owner] 退出时当前 isolate 立即 [Isolate.exit]。
+/// 与 [Isolate.spawn] 同参同义，另外：所有者（调用本函数的 isolate）退出时，被起的 isolate 立即
+/// [Isolate.exit]，不论它还开着多少端口。
 ///
-/// 监听端口不拖住当前 isolate（`keepIsolateAlive = false`）：辅助 isolate 自己没事可做时照常退出。
-/// 退出发生在消息之间，进行中的原生调用会先返回。
-///
-/// 局限：[owner] 在本调用之前就已退出时收不到通知（VM 不给已死的 isolate 补发退出消息）。窗口只有
-/// 所有者 spawn 到辅助 isolate 入口第一行之间。
-void exitWhenOwnerExits(Isolate owner) {
+/// 监听端口不拖住被起的 isolate：它自己没事可做时照常退出。退出发生在消息之间，进行中的同步代码 / 原生调用
+/// 会先返回。[entryPoint] 与 [message] 的可发送性要求与 [Isolate.spawn] 相同。
+Future<Isolate> spawnOwnedIsolate<T>(
+  void Function(T message) entryPoint,
+  T message, {
+  bool paused = false,
+  bool errorsAreFatal = true,
+  SendPort? onExit,
+  SendPort? onError,
+  String? debugName,
+}) => Isolate.spawn<_OwnedBoot<T>>(
+  _ownedIsolateMain<T>,
+  _OwnedBoot<T>(entryPoint, message, Isolate.current),
+  paused: paused,
+  errorsAreFatal: errorsAreFatal,
+  onExit: onExit,
+  onError: onError,
+  debugName: debugName,
+);
+
+final class _OwnedBoot<T> {
+  const _OwnedBoot(this.entryPoint, this.message, this.owner);
+
+  final void Function(T message) entryPoint;
+  final T message;
+  final Isolate owner;
+}
+
+/// 跳板：先登记所有者的退出监听，再进用户入口。
+void _ownedIsolateMain<T>(_OwnedBoot<T> boot) {
   final RawReceivePort gone = RawReceivePort(
     (Object? _) => Isolate.exit(),
     'owner-exited',
   );
   gone.keepIsolateAlive = false;
-  owner.addOnExitListener(gone.sendPort);
+  boot.owner.addOnExitListener(gone.sendPort);
+  boot.entryPoint(boot.message);
 }

@@ -16,7 +16,7 @@
 ///   `SrsDbStore`（它带着 Future 等不可发送的对象）。
 /// - worker 意外退出（原生崩溃以外的致命错误）：在途命令报错，那个 worker 丢弃，之后按需再起。起 worker 失败：
 ///   那条命令报错，排着的下一条接着去起（全都起不来时排队的命令逐条报错，不会永远挂着）。
-/// - 寿命：池子按 isolate 各一份、没有关闭入口，worker 随起池的 isolate 一起退出（[exitWhenOwnerExits]）。以前
+/// - 寿命：池子按 isolate 各一份、没有关闭入口，worker 随起池的 isolate 一起退出（[spawnOwnedIsolate]）。以前
 ///   worker 与起池的 isolate 互相独立：`dart test` 每个测试文件一个 isolate、跑完 kill，文件里起过的 worker 连同
 ///   整个 isolate 组都留在进程里，fushi_engine 全包从约 1 GB 涨到 12 GB 封顶崩溃（2026-11-30）。
 /// - 句柄关闭（[SrsStorage.close] 调 [SrsCoreWorkers.forget]）：各 worker 丢掉为它包的 [SrsCore]，换 profile /
@@ -32,7 +32,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show exitWhenOwnerExits;
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -356,9 +356,10 @@ final class _Worker {
 
   static Future<_Worker> spawn(String? libraryPath) async {
     final ReceivePort ready = ReceivePort();
-    final Isolate iso = await Isolate.spawn<(SendPort, String?, Isolate)>(
+    // 池子没有关闭入口：worker 常驻到所有者（起池的 isolate）退出为止。
+    final Isolate iso = await spawnOwnedIsolate<(SendPort, String?)>(
       _workerMain,
-      (ready.sendPort, libraryPath, Isolate.current),
+      (ready.sendPort, libraryPath),
       debugName: 'srs-core-worker',
     );
     final SendPort inbox = await ready.first as SendPort;
@@ -406,10 +407,8 @@ final Map<int, SrsCore> _workerCores = <int, SrsCore>{};
 @visibleForTesting
 int srsCoreWorkerCachedCores(SrsCore _) => _workerCores.length;
 
-void _workerMain((SendPort, String?, Isolate) init) {
-  final (SendPort ready, String? libraryPath, Isolate owner) = init;
-  // 池子没有关闭入口，worker 常驻到所有者（起池的 isolate）退出为止（owned_isolate.dart）。
-  exitWhenOwnerExits(owner);
+void _workerMain((SendPort, String?) init) {
+  final (SendPort ready, String? libraryPath) = init;
   final ReceivePort inbox = ReceivePort();
   ready.send(inbox.sendPort);
   inbox.listen((Object? m) {
