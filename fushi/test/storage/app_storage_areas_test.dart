@@ -2,7 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart'
+    show fushiDatabaseFileName, kRestorePointsDirName;
 import 'package:fushi/src/storage/export_directory.dart'
     show kLegacyExportDirectoryName;
 
@@ -384,6 +385,7 @@ void main() {
         'fushi.db.merge-src',
         'fushi.db.merge-src-srs',
         'fushi.db.merge-preview-src',
+        'fushi.db.restore-point-src',
         'fushi.db.restore-probe',
         'fushi.db.merge-src.probe',
         'srs.db.restore-new',
@@ -433,6 +435,11 @@ void main() {
         StorageEntryDeletability.no,
       ),
       fushiDatabaseFileName: (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      // 主库与复习库的还原点（回滚 / 保留策略归还原点自己的流程，存储页只读）。
+      kRestorePointsDirName: (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),

@@ -99,6 +99,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSettingsCtlRoutes(context),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
+    ..._routesOf(buildRestorePointOps(kit)),
     ...buildOnlineCtlRoutes(context),
     ...buildVideoCtlRoutes(context),
     ...buildGameCtlRoutes(context),
