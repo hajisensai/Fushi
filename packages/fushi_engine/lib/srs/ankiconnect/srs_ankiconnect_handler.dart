@@ -1289,8 +1289,8 @@ class SrsAnkiConnectHandler {
         _requireList(p, 'notes'),
       )) {
         if (r is _AcError) throw r;
-        final SrsNoteView note = r as SrsNoteView;
-        final List<String> before = next[note.id] ?? note.tags;
+        final (String id, SrsNoteState note) = r as (String, SrsNoteState);
+        final List<String> before = next[id] ?? note.tags;
         final List<String> tags = List<String>.of(before);
         for (final String t in changes) {
           final String lower = t.toLowerCase();
@@ -1299,7 +1299,7 @@ class SrsAnkiConnectHandler {
           if (!add) tags.removeWhere((String x) => x.toLowerCase() == lower);
         }
         if (!const ListEquality<String>().equals(tags, before)) {
-          next[note.id] = tags;
+          next[id] = tags;
         }
       }
     } finally {
@@ -1317,8 +1317,8 @@ class SrsAnkiConnectHandler {
     }
   }
 
-  /// [_noteByNum] 的成批版本：按序给出每项的笔记（[SrsNoteView]），或逐条查时它会抛的错误
-  /// （[_AcError]，由调用方按序抛出）。笔记按块一次预读。
+  /// [_noteByNum] 的成批版本（只为标签）：按序给出每项的 (笔记 ID, [SrsNoteState])，或逐条查时它会抛的错误
+  /// （[_AcError]，由调用方按序抛出）。只读笔记缓存行，不物化笔记（BUG-5651：客户端给多少条就整批物化多少条）。
   Future<List<Object>> _notesByNums(
     SrsDbStore store,
     List<Object?> raws,
@@ -1336,7 +1336,7 @@ class SrsAnkiConnectHandler {
       for (int i = 0; i < nums.length; i++)
         (nums[i], nums[i] == null ? null : mapped[i]),
     ];
-    final Map<String, SrsNoteView?> views = await store.notes(<String>[
+    final Map<String, SrsNoteState> states = await store.noteStates(<String>[
       for (final (int?, String?) e in ids)
         if (e.$2 != null) e.$2!,
     ]);
@@ -1345,11 +1345,11 @@ class SrsAnkiConnectHandler {
         if (n == null)
           const _AcError('note id must be an integer')
         else if (id == null ||
-            views[id] == null ||
-            views[id]!.deletedAt != null)
+            states[id] == null ||
+            states[id]!.deletedAt != null)
           _AcError('Note was not found: $n')
         else
-          views[id]!,
+          (id, states[id]!),
     ];
   }
 
@@ -1520,11 +1520,31 @@ class SrsAnkiConnectHandler {
     return (type, queue);
   }
 
-  /// cardsInfo：按 id 读卡片缓存行与所属笔记（寄存器物化），一批一次读。
+  /// cardsInfo：按 id 读卡片缓存行与所属笔记（寄存器物化）。按块（每块 [kSrsNoteViewsMax] 张卡）读：一块的笔记
+  /// 视图用完即丢，不按客户端给的整张单子一次收齐（BUG-5651）。
   Future<List<Object?>> _cardsInfo(List<int> ids) async {
     final _Ctx s = await _ctx();
     final SrsDayContext day = await s.store.dayContext();
     final int today = day.dayIndexOf(s.store.now().$1);
+    final List<Object?> out = <Object?>[];
+    for (int at = 0; at < ids.length; at += kSrsNoteViewsMax) {
+      out.addAll(
+        await _cardsInfoChunk(
+          s,
+          today,
+          ids.sublist(at, min(at + kSrsNoteViewsMax, ids.length)),
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// [_cardsInfo] 的一块（至多 [kSrsNoteViewsMax] 张卡，所以至多这么多条笔记）。
+  Future<List<Object?>> _cardsInfoChunk(
+    _Ctx s,
+    int today,
+    List<int> ids,
+  ) async {
     final Map<String, SrsCardCacheRow> rows = await _cardRowsByNums(
       s.store,
       ids,

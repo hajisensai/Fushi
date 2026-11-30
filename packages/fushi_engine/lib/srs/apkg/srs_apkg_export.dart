@@ -291,15 +291,17 @@ class _Exporter {
       for (final SrsCardCacheRow c in all)
         if (!c.hidden && (scope == null || scope.contains(c.deckId))) c.noteId,
     };
-    // 笔记、卡片历史各按块一次预读；卡按笔记先分好组（以前每条笔记各查三次、每张卡各查四五次，
-    // 每条笔记还把全部卡片行过滤一遍——平方级，BUG-3543）。
-    final List<SrsNoteView> notes = <SrsNoteView>[
-      for (final SrsNoteView? n in (await store.notes(noteIds)).values)
-        if (n != null && n.deletedAt == null) n,
+    // 卡片历史按块一次预读；卡按笔记先分好组（以前每条笔记各查三次、每张卡各查四五次，每条笔记还把全部卡片行
+    // 过滤一遍——平方级，BUG-3543）。第一趟（范围、类型、牌组、crt）只要类型 / 删除 / 创建时刻：读笔记缓存行；
+    // 字段正文到写笔记行时才按块读视图、写完即丢（BUG-5651：以前整个范围的视图连同修改记录一次收齐）。
+    final Map<String, SrsNoteState> states = await store.noteStates(noteIds);
+    final List<String> notes = <String>[
+      for (final String id in noteIds)
+        if (states[id] case final SrsNoteState n when n.deletedAt == null) id,
     ];
-    notes.sort((SrsNoteView a, SrsNoteView b) {
-      final int c = a.createdAt.compareTo(b.createdAt);
-      return c != 0 ? c : a.id.compareTo(b.id);
+    notes.sort((String a, String b) {
+      final int c = states[a]!.createdAt.compareTo(states[b]!.createdAt);
+      return c != 0 ? c : a.compareTo(b);
     });
 
     final Map<String, List<SrsCardCacheRow>> visibleCardsOf =
@@ -309,9 +311,9 @@ class _Exporter {
     }
     final Map<String, SrsCardHistory> histories = await store
         .histories(<String>[
-          for (final SrsNoteView n in notes)
+          for (final String n in notes)
             for (final SrsCardCacheRow c
-                in visibleCardsOf[n.id] ?? const <SrsCardCacheRow>[])
+                in visibleCardsOf[n] ?? const <SrsCardCacheRow>[])
               c.id,
         ]);
     final Map<String, SrsNoteTypeView> types = <String, SrsNoteTypeView>{};
@@ -321,23 +323,23 @@ class _Exporter {
     int minDueDay = today;
     // 脱敏：没有一张（模板还在的）卡有复习日志的笔记不进包。
     final Set<String> unreviewed = <String>{};
-    for (final SrsNoteView n in notes) {
-      final SrsNoteTypeView? t =
-          types[n.noteTypeId] ?? await store.noteType(n.noteTypeId);
+    for (final String n in notes) {
+      final String typeId = states[n]!.noteTypeId;
+      final SrsNoteTypeView? t = types[typeId] ?? await store.noteType(typeId);
       if (t == null) continue;
       if (redaction != null &&
-          !(visibleCardsOf[n.id] ?? const <SrsCardCacheRow>[]).any(
+          !(visibleCardsOf[n] ?? const <SrsCardCacheRow>[]).any(
             (SrsCardCacheRow c) =>
                 _hasReview(histories[c.id]!) &&
                 t.templates.any((SrsTemplateDef x) => x.id == c.templateId),
           )) {
-        unreviewed.add(n.id);
+        unreviewed.add(n);
         continue;
       }
-      types[n.noteTypeId] = t;
+      types[typeId] = t;
       final List<_ExportCard> cs = <_ExportCard>[];
       for (final SrsCardCacheRow c
-          in visibleCardsOf[n.id] ?? const <SrsCardCacheRow>[]) {
+          in visibleCardsOf[n] ?? const <SrsCardCacheRow>[]) {
         final SrsCardHistory h = histories[c.id]!;
         cs.add(_ExportCard(c, h));
         String? d = tree[c.deckId] == null ? store.defaultDeckId : c.deckId;
@@ -352,10 +354,10 @@ class _Exporter {
           minDueDay = min(minDueDay, due);
         }
       }
-      cardsOf[n.id] = cs;
+      cardsOf[n] = cs;
     }
     if (unreviewed.isNotEmpty) {
-      notes.removeWhere((SrsNoteView n) => unreviewed.contains(n.id));
+      notes.removeWhere(unreviewed.contains);
     }
     // crt 取最早到期日之前：review 卡的 due（相对 crt 的天数）恒非负。
     final int crtDay = minDueDay;
@@ -406,93 +408,101 @@ class _Exporter {
       int newPos = 0;
       try {
         db.execute('BEGIN');
-        for (final SrsNoteView n in notes) {
-          final SrsNoteTypeView? t = types[n.noteTypeId];
-          if (t == null) continue;
-          // 释义样式去重的引用行展开回内联 `<style>`：导出包自包含，AnkiDroid / AnkiMobile
-          // 不必认识 `<link>`、也不必带共享样式文件（Fushi 回导时会重新去重）。
-          final SrsApkgRedaction? red = redaction;
-          final List<String> values = red != null
-              ? red.fieldValues(n, t)
-              : <String>[
-                  for (final SrsFieldDef f in t.fields)
-                    await store.expandStyles(n.field(f.id)),
-                ];
-          for (final String v in values) {
-            mediaRefs.addAll(srsMediaRefsIn(v));
-          }
-          final String sort = values.isEmpty
-              ? ''
-              : ankiStripHtml(values.first).trim();
-          final int nid = SrsIds.ankiNumericId(n.id);
-          insNote.execute(<Object?>[
-            nid,
-            red != null ? _hashedGuid(n.guid) : n.guid,
-            t.ankiNum,
-            nowSecs,
-            -1,
-            red != null || n.tags.isEmpty ? '' : ' ${n.tags.join(' ')} ',
-            values.join('\x1f'),
-            sort,
-            _checksum(sort),
-            0,
-            '',
-          ]);
-          if (n.source != null) extNotes[n.guid] = n.source!.toJson();
-          extCreatedAt[n.guid] = n.createdAt;
-          for (final _ExportCard ec in cardsOf[n.id] ?? const <_ExportCard>[]) {
-            final SrsCardCacheRow c = ec.row;
-            final int tplPos = t.templates.indexWhere(
-              (SrsTemplateDef x) => x.id == c.templateId,
-            );
-            if (tplPos < 0) continue;
-            final int cid = SrsIds.ankiNumericId(c.id);
-            final SrsScheduleResult s = ec.history.state;
-            final String deck = tree[c.deckId] == null
-                ? store.defaultDeckId
-                : c.deckId;
-            // 不带学习进度：一律作为新卡（按出卡顺序排位）、去掉暂停，同 Anki「不含学习
-            // 进度」导出。
-            final bool asNew = !options.withScheduling;
-            final List<Object?> sched = asNew
-                ? <Object?>[0, 0, newPos, 0]
-                : _cardSchedule(s, crtDay: crtDay, newPos: newPos);
-            if (asNew || s.queue == SrsQueue.newCard) newPos++;
-            insCard.execute(<Object?>[
-              cid,
+        // 按创建时刻的顺序逐块读视图写笔记行（[SrsNoteViewChunks.forEachNoteViews]），一次只持有一块。
+        await store.forEachNoteViews(notes, (
+          Map<String, SrsNoteView?> chunk,
+        ) async {
+          for (final SrsNoteView? n in chunk.values) {
+            // 两趟之间被彻底清除的笔记（没有视图了）不写。
+            if (n == null) continue;
+            final SrsNoteTypeView? t = types[states[n.id]!.noteTypeId];
+            if (t == null) continue;
+            // 释义样式去重的引用行展开回内联 `<style>`：导出包自包含，AnkiDroid / AnkiMobile
+            // 不必认识 `<link>`、也不必带共享样式文件（Fushi 回导时会重新去重）。
+            final SrsApkgRedaction? red = redaction;
+            final List<String> values = red != null
+                ? red.fieldValues(n, t)
+                : <String>[
+                    for (final SrsFieldDef f in t.fields)
+                      await store.expandStyles(n.field(f.id)),
+                  ];
+            for (final String v in values) {
+              mediaRefs.addAll(srsMediaRefsIn(v));
+            }
+            final String sort = values.isEmpty
+                ? ''
+                : ankiStripHtml(values.first).trim();
+            final int nid = SrsIds.ankiNumericId(n.id);
+            insNote.execute(<Object?>[
               nid,
-              _ankiDeckId(deck),
-              t.isCloze ? max(0, c.clozeOrd - 1) : tplPos,
+              red != null ? _hashedGuid(n.guid) : n.guid,
+              t.ankiNum,
               nowSecs,
               -1,
-              sched[0], // type
-              c.suspended && !asNew ? -1 : sched[1], // queue
-              sched[2], // due
-              asNew ? 0 : s.scheduledDays,
-              sched[3], // factor
-              asNew ? 0 : s.reps,
-              asNew ? 0 : s.lapses,
+              red != null || n.tags.isEmpty ? '' : ' ${n.tags.join(' ')} ',
+              values.join('\x1f'),
+              sort,
+              _checksum(sort),
               0,
-              0,
-              0,
-              c.flag,
               '',
             ]);
-            if (asNew) continue;
-            for (final SrsReviewLog l in ec.history.all) {
-              ext?.addLog(l.toJson());
-              // 「更改笔记类型」继承来的前身卡日志：记下它在包里归哪张卡，回导时跟到这张卡上。
-              if (l.cardId != c.id) extLogCards[l.id] = cid;
-            }
-            for (final SrsReviewLog l in ec.history.effective) {
-              if (red != null
-                  ? l.kind == SrsLogKind.review
-                  : _revlogKinds.contains(l.kind)) {
-                revlogQueue.add((l, cid));
+            if (n.source != null) extNotes[n.guid] = n.source!.toJson();
+            extCreatedAt[n.guid] = n.createdAt;
+            for (final _ExportCard ec
+                in cardsOf[n.id] ?? const <_ExportCard>[]) {
+              final SrsCardCacheRow c = ec.row;
+              final int tplPos = t.templates.indexWhere(
+                (SrsTemplateDef x) => x.id == c.templateId,
+              );
+              if (tplPos < 0) continue;
+              final int cid = SrsIds.ankiNumericId(c.id);
+              final SrsScheduleResult s = ec.history.state;
+              final String deck = tree[c.deckId] == null
+                  ? store.defaultDeckId
+                  : c.deckId;
+              // 不带学习进度：一律作为新卡（按出卡顺序排位）、去掉暂停，同 Anki「不含学习
+              // 进度」导出。
+              final bool asNew = !options.withScheduling;
+              final List<Object?> sched = asNew
+                  ? <Object?>[0, 0, newPos, 0]
+                  : _cardSchedule(s, crtDay: crtDay, newPos: newPos);
+              if (asNew || s.queue == SrsQueue.newCard) newPos++;
+              insCard.execute(<Object?>[
+                cid,
+                nid,
+                _ankiDeckId(deck),
+                t.isCloze ? max(0, c.clozeOrd - 1) : tplPos,
+                nowSecs,
+                -1,
+                sched[0], // type
+                c.suspended && !asNew ? -1 : sched[1], // queue
+                sched[2], // due
+                asNew ? 0 : s.scheduledDays,
+                sched[3], // factor
+                asNew ? 0 : s.reps,
+                asNew ? 0 : s.lapses,
+                0,
+                0,
+                0,
+                c.flag,
+                '',
+              ]);
+              if (asNew) continue;
+              for (final SrsReviewLog l in ec.history.all) {
+                ext?.addLog(l.toJson());
+                // 「更改笔记类型」继承来的前身卡日志：记下它在包里归哪张卡，回导时跟到这张卡上。
+                if (l.cardId != c.id) extLogCards[l.id] = cid;
+              }
+              for (final SrsReviewLog l in ec.history.effective) {
+                if (red != null
+                    ? l.kind == SrsLogKind.review
+                    : _revlogKinds.contains(l.kind)) {
+                  revlogQueue.add((l, cid));
+                }
               }
             }
           }
-        }
+        });
 
         // revlog id = 原生日志 occurredAt；撞号按 (时刻, 日志 ID) 排序依次 +1 ms。
         revlogQueue.sort(((SrsReviewLog, int) a, (SrsReviewLog, int) b) {

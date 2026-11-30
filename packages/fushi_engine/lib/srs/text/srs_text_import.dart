@@ -421,11 +421,12 @@ Future<SrsImportReport> runSrsTextImport({
         if (r.guid.isNotEmpty) r.guid: store.kernelIds.note(r.guid),
     };
     if (idOfGuid.isNotEmpty) {
-      final Map<String, SrsNoteView?> found = await store.notes(
+      // 只看删除与类型：读笔记缓存行，不物化笔记（BUG-5651）。
+      final Map<String, SrsNoteState> found = await store.noteStates(
         idOfGuid.values,
       );
       for (final MapEntry<String, String> e in idOfGuid.entries) {
-        final SrsNoteView? n = found[e.value];
+        final SrsNoteState? n = found[e.value];
         if (n == null) continue;
         if (n.deletedAt == null && n.noteTypeId == type.id) {
           guidNote[e.key] = e.value;
@@ -443,9 +444,10 @@ Future<SrsImportReport> runSrsTextImport({
       ...guidNote.values,
     },
   };
-  final Map<String, SrsNoteView?> existing = toUpdate.isEmpty
-      ? const <String, SrsNoteView?>{}
-      : await store.notes(toUpdate);
+  // 只要现有标签：读笔记缓存行，不物化笔记（BUG-5651：以前整批读视图连同修改记录）。
+  final Map<String, SrsNoteState> existing = toUpdate.isEmpty
+      ? const <String, SrsNoteState>{}
+      : await store.noteStates(toUpdate);
 
   // 3. 逐行决定：新增 / 更新 / 跳过。只和导入前库里的笔记匹配（上面一次查齐），同一份文件里的行互不匹配。
   final bool matching = options.dupeMode != SrsTextDupeMode.duplicate;
@@ -541,7 +543,7 @@ Future<SrsImportReport> runSrsTextImport({
         continue;
       }
       for (final String id in hits) {
-        final SrsNoteView? n = existing[id];
+        final SrsNoteState? n = existing[id];
         if (n != null) updateExisting(id, n.tags.toSet(), r);
       }
       continue;

@@ -1,0 +1,22 @@
+## BUG-5651 · 浏览器全选一万多条笔记删除 / 改标签 / 批量改字段（及导出、导入、AnkiConnect 批量动作）整批物化笔记，内存涨到几 GB
+- **报告**：2026-11-30（BUG-5650 复核时按类盘点：同一机制在「更改笔记类型」之外的其余成批路径）
+- **真实性**：✅ 真 bug（同一根因，一个类）。根因（修前行号）：
+  - **机制**：`packages/fushi_engine/lib/srs/srs_db_store.dart:3090`（`SrsDbStore.notes`）按 500 条分块读内核 `read note_views`，却把每块 `addAll` 进同一张表交回——任何调用方拿任意大的选区都能一次收齐全部笔记视图（每条：全部字段正文 + 整段修改记录，Fushi 卡片笔记几十 KB）。接口 `SrsCollection.notes` 没有上限，远程 `notes` 操作（`srs_collection_ops.dart:121`）请求也不设上限，客户端（`fushi/lib/src/srs/srs_remote_store_client.dart:807`）一次把全部 ID 发过去、主机把全部视图编进一个 JSON。
+  - 撤销录制 `srs_db_store.dart:4749` / `:4768`（`_currentValues`）：`editFieldsUndoable` 每次都 `notes(全部笔记)` + 每个实体的**全部**修改行（只为取其中一个键）。浏览器全选删除（`srsBatchDeleteNotes`）、加 / 删标签、卡片批量（暂停 / 搁置 / 旗标 / 移牌组，卡的整段修改行）、远程主机上的 `editFieldsUndoable` 都走这里；撤销改标签又 `notes(全部)`（`:4686`）。
+  - `srs_browse_ops.dart:152`（`srsBatchEditTags`）只为读标签整批物化；AnkiConnect `addTags` / `removeTags`（`srs_ankiconnect_handler.dart:1339` `_notesByNums`）同。
+  - `srs_note_batch_edit.dart:158`（`_plan`）：浏览器设卡型 / 设字段 / 查找替换、控制通道 `notes/batch/*` 整批物化；远程库的条件写（`srs_remote_store_client.dart:1199` `_noteFieldsIfChanges`）再整批拉一遍视图。
+  - `srs_note_type_store.dart:115`（`notesWithFieldContent`）：删字段前只为数「这个字段空不空」物化这个类型的全部笔记。
+  - Anki 包导出 `srs_apkg_export.dart:297`、捐赠预览 `srs_donation_export.dart:237`：整个范围的视图（连同全部卡的历史）一次收齐。
+  - 文本导入 `srs_text_import.dart:424` / `:448`：只用删除 / 类型 / 标签，却整批物化。
+  - AnkiConnect `cardsInfo`（`srs_ankiconnect_handler.dart:1532`）：客户端给多少张卡就一次物化多少条笔记。
+  - 按词频重排新卡 `srs_db_store.dart:5520`（`newCardsInDeck`）：一个牌组的全部新卡的笔记视图，且整批视图随结果（`SrsNewCardEntry.note`）交给调用方留着。
+  - 小处同一写法：合并笔记的撤销录制（`srs_db_store.dart:4068`）、控制通道「不是重复」（`srs_ctl_routes.dart:454`）、旧合并撤销载荷（`srs_ctl_ops.dart:618`）、全景样本（`fushi/lib/src/media/panorama/panorama_library.dart:573`，样本数随作品数增长）。
+  - 浏览页撤销栈 `fushi/lib/src/pages/implementations/srs/srs_browse_page.dart:214` 不设上限：每一步的凭据带着那次改动全部键的改前 / 改后值，整页会话里做过的每次大批量都留在内存里。
+- **[x] ① 已修复** — 按类改机制：
+  - `SrsCollection.notes` 一次至多 `kSrsNoteViewsMax`（500，= 本机一块内核读命令）个不同的 ID，超了抛 `ArgumentError`（`srsCheckNoteViewsRead`，本机库 / 远程客户端 / 远程主机请求解析共用）；成批读视图只有一个入口 `SrsNoteViewChunks.forEachNoteViews`（按块交给访问者、用完即丢，本机与远程共用）；只要类型 / 标签 / 删除 / 创建时刻的走新接口 `SrsCollection.noteStates`（本机读笔记缓存行——内核由同一份物化写入，`caches.rs` `NoteInfo::of`，逐值同口径；别名成员问一次规范 ID，仍没有缓存行的才按块问视图）。整批收齐视图的写法从此写不出来：调用方传多了直接抛错。
+  - 撤销录制 `_currentValues`：卡片四个标志键读卡片缓存行，笔记标签 / 删除读 `noteStates`，其余键（笔记字段、`historyFrom/…` 等）按 (种类, 键) 分组只读**这一个键**的修改记录（`_keyValues`，`read edits` 的 `key` + `keys` 回显规范键）；值口径与修前相同（字段：寄存器值是字符串取它、否则空串，同内核 `note_view`）。撤销改标签读 `noteStates`。
+  - 改标签（浏览器 / AnkiConnect）、文本导入、控制通道存在性检查、旧合并撤销载荷读 `noteStates`；删字段前计数读那一个字段键；批量改字段 `_plan`、远程条件写比对、导出、捐赠预览、`cardsInfo`、全景样本、合并录制按块读视图；`newCardsInDeck` 改成按块读、由调用方给 `fieldsOf` 取它要的几项（`SrsNewCardEntry.fields`），不再交出整条视图。
+  - 远程：`notes` 操作请求按不同 ID 计、超过 `kSrsNoteViewsMax` 回 400；新增只增的读操作 `noteStates`（一次至多 `kSrsEntityViewsBatchMax`，客户端分批）。线格式没有改任何既有形状。
+  - 浏览页撤销栈改用 `SrsBatchUndoStack`：至多 `kSrsBatchUndoLimit` = 30 步，压满后丢最老的——与 Anki 相同（rslib/src/undo/mod.rs `UNDO_LIMIT = 30`，`end_step` 先截到 29 步再压入，用意就是限住内存里留着的步数）。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/srs/srs_bulk_materialization_scale_test.dart`：在 `kSrsNoteViewsMax + 37` 条笔记的选区上跑浏览器改标签 / 删除 / 卡片批量（含撤销）、设卡型 / 设字段 / 查找替换（含撤销）、删字段前计数、`newCardsInDeck`、Anki 包导出、捐赠预览、文本导入按 GUID 更新、AnkiConnect `addTags` / `removeTags` / `cardsInfo`，钉住 `srsDebugMaxNotesPerRead`：只要标签 / 删除 / 类型的路径为 0，要正文的路径不超过一块，结果与撤销照旧；`notes()` 超上限抛错、`noteStates` 与视图逐值相同、撤销栈 30 步。远程：`srs_collection_ops_test.dart`（`notes` 超上限 400、`noteStates` 金样与上限）、`srs_remote_store_test.dart`（主机 `notes` 超上限 400、`noteStates` 与本机同值、读操作骨架）。撤销语义与修前逐条相同由 `srs_edit_undo_test.dart` / `srs_bulk_ops_equivalence_test.dart` / `srs_bulk_ops_roundtrips_test.dart`（语句数不随规模增长）钉住。
+- **备注**：仍按设计保留、不属本类的整批量：批量改字段的计划本身（每处要改的字段的改前 / 改后值——条件写的期望值与撤销凭据都要它，大小只随真要改的字段增长）与它的那一条条件写命令（一笔、一次修订号）；Anki 包导出的全部卡片历史（revlog 要全局按时刻排序）。远程库的条件写仍是「客户端比对、再写」（非原子，修前即如此），根本做法是给主机加 `editNoteFieldsIf` 操作，属另一类问题，未在此改。

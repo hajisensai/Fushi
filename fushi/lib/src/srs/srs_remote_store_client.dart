@@ -803,11 +803,15 @@ class SrsRemoteStore implements SrsCollection {
   @override
   Future<SrsNoteView?> note(String id) async => (await notes(<String>[id]))[id];
 
+  /// 一次至多 [kSrsNoteViewsMax] 个 ID（[SrsCollection.notes]；主机的 `notes` 操作按同一上限收请求），成批读走
+  /// [SrsNoteViewChunks.forEachNoteViews]（每块一次往返）。
   @override
   Future<Map<String, SrsNoteView?>> notes(Iterable<String> ids) async {
     const SrsCollectionOp<List<String>, List<SrsKernelView>> op =
         SrsCollectionOp.notes;
     final List<String> list = ids.toSet().toList();
+    srsCheckNoteViewsRead(list.length);
+    if (list.isEmpty) return <String, SrsNoteView?>{};
     final List<SrsKernelView> wire = await _invoke(op, list);
     final Map<String, SrsNoteView> byId = <String, SrsNoteView>{
       for (final SrsNoteView v in _parse(
@@ -817,6 +821,22 @@ class SrsRemoteStore implements SrsCollection {
         v.id: v,
     };
     return <String, SrsNoteView?>{for (final String id in list) id: byId[id]};
+  }
+
+  /// 主机读笔记缓存行（`noteStates`），一次至多 [kSrsEntityViewsBatchMax] 条，多了分批。
+  @override
+  Future<Map<String, SrsNoteState>> noteStates(Iterable<String> ids) async {
+    final List<String> list = ids.toSet().toList();
+    final Map<String, SrsNoteState> out = <String, SrsNoteState>{};
+    for (int at = 0; at < list.length; at += kSrsEntityViewsBatchMax) {
+      out.addAll(
+        await _invoke(
+          SrsCollectionOp.noteStates,
+          list.sublist(at, min(at + kSrsEntityViewsBatchMax, list.length)),
+        ),
+      );
+    }
+    return out;
   }
 
   @override
@@ -1196,17 +1216,30 @@ class SrsRemoteStore implements SrsCollection {
     if (writes.isEmpty) {
       return (const <String>{}, const <SrsFieldChange>[]);
     }
-    final Map<String, SrsNoteView?> views = await notes(<String>{
-      for (final SrsNoteFieldWrite w in writes) w.noteId,
+    // 笔记按块读、每块只判它名下的写入（BUG-5651：不整批收齐视图）。
+    final Map<String, List<int>> writesOf = <String, List<int>>{};
+    for (final (int i, SrsNoteFieldWrite w) in writes.indexed) {
+      (writesOf[w.noteId] ??= <int>[]).add(i);
+    }
+    final List<bool> ok = List<bool>.filled(writes.length, false);
+    await forEachNoteViews(writesOf.keys, (Map<String, SrsNoteView?> chunk) {
+      for (final MapEntry<String, SrsNoteView?> e in chunk.entries) {
+        final SrsNoteView? n = e.value;
+        for (final int i in writesOf[e.key]!) {
+          ok[i] =
+              n != null &&
+              n.deletedAt == null &&
+              n.field(writes[i].fieldId) == writes[i].expect;
+        }
+      }
     });
     final Set<String> rejected = <String>{};
     final List<SrsNoteFieldWrite> passed = <SrsNoteFieldWrite>[];
-    for (final SrsNoteFieldWrite w in writes) {
-      final SrsNoteView? n = views[w.noteId];
-      if (n == null || n.deletedAt != null || n.field(w.fieldId) != w.expect) {
-        rejected.add(w.noteId);
-      } else {
+    for (final (int i, SrsNoteFieldWrite w) in writes.indexed) {
+      if (ok[i]) {
         passed.add(w);
+      } else {
+        rejected.add(w.noteId);
       }
     }
     final List<SrsFieldChange> changes = <SrsFieldChange>[

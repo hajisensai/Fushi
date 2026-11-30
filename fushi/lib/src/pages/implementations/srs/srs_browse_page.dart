@@ -95,11 +95,6 @@ typedef _QueryResult = ({
 });
 
 /// 本页撤销栈的一步（会话级，不同步——与复习页同一约定）。
-class _UndoEntry {
-  const _UndoEntry(this.revert);
-  final SrsBatchRevert revert;
-}
-
 /// 结果区的三种视图（表格只在宽屏）。
 enum _SrsBrowseLayout { list, table, sources }
 
@@ -211,7 +206,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   /// 手机详情页据此重读（写入 / 撤销后递增，与 [_revision] 同步）。
   final ValueNotifier<int> _detailRevision = ValueNotifier<int>(0);
   bool _busy = false;
-  final List<_UndoEntry> _undo = <_UndoEntry>[];
+  final SrsBatchUndoStack _undo = SrsBatchUndoStack();
 
   @override
   void initState() {
@@ -933,7 +928,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       );
     }
     final SrsBatchRevert? revert = applied.outcome.revert;
-    if (revert != null) _undo.add(_UndoEntry(revert));
+    _undo.push(revert);
     await _afterWrite(rerender: false);
   }
 
@@ -1076,7 +1071,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       add: add,
       remove: remove,
     );
-    if (out.revert != null) _undo.add(_UndoEntry(out.revert!));
+    _undo.push(out.revert);
     await _afterWrite(rerender: false);
   }
 
@@ -1579,7 +1574,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     try {
       final SrsBatchOutcome out = await run();
       if (!mounted) return;
-      if (out.revert != null) _undo.add(_UndoEntry(out.revert!));
+      _undo.push(out.revert);
       if (conflicts > 0) {
         FushiToast.show(
           msg: t.srs_browse_field_edit_conflicts(n: conflicts),
@@ -1657,10 +1652,10 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     srsRunLogged('SrsBrowse.undo', () async {
       final SrsCollection? store = await readSrsCollection(ref);
       if (store == null || !mounted) return;
-      final _UndoEntry entry = _undo.removeLast();
+      final SrsBatchRevert revert = _undo.pop();
       setState(() => _busy = true);
       try {
-        final SrsBatchRevertResult r = await entry.revert(store);
+        final SrsBatchRevertResult r = await revert(store);
         FushiToast.show(
           msg: r.blockedLogs > 0
               ? t.srs_browse_undo_partial(n: r.blockedLogs)

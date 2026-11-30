@@ -940,6 +940,34 @@ abstract final class SrsRemoteWire {
     return r;
   }
 
+  static Map<String, Object?> noteStates(Map<String, SrsNoteState> states) =>
+      <String, Object?>{
+        for (final MapEntry<String, SrsNoteState> e in states.entries)
+          e.key: <String, Object?>{
+            'type': e.value.noteTypeId,
+            'tags': e.value.tags,
+            'deletedAt': e.value.deletedAt,
+            'createdAt': e.value.createdAt,
+          },
+      };
+
+  static Map<String, SrsNoteState> noteStatesFrom(
+    Object? json, [
+    String at = 'result',
+  ]) => <String, SrsNoteState>{
+    for (final MapEntry<String, Object?> e in _J.map(json, at).entries)
+      e.key: () {
+        final String here = '$at.${e.key}';
+        final Map<String, Object?> m = _J.map(e.value, here);
+        return SrsNoteState(
+          noteTypeId: _J.str(m['type'], '$here.type'),
+          tags: _J.strings(m['tags'], '$here.tags'),
+          deletedAt: _J.optInt(m['deletedAt'], '$here.deletedAt'),
+          createdAt: _J.integer(m['createdAt'], '$here.createdAt'),
+        );
+      }(),
+  };
+
   static Map<String, Object?> noteTypeChange(SrsRemoteNoteTypeChange c) =>
       <String, Object?>{
         'from': typeRef(c.from),
@@ -1594,6 +1622,11 @@ class SrsRemoteStoreService {
       SrsCollectionOp.deviceNames,
       (SrsDbStore s, void _) => s.sync2DeviceNames(),
     ),
+    SrsCollectionOp.noteStates =>
+      _Handler<List<String>, Map<String, SrsNoteState>>(
+        SrsCollectionOp.noteStates,
+        (SrsDbStore s, List<String> ids) => s.noteStates(ids),
+      ),
     SrsCollectionOp.sourceTypeOf => _Handler<List<String>, SrsRemoteSourceType>(
       SrsCollectionOp.sourceTypeOf,
       (SrsDbStore s, List<String> ids) async {

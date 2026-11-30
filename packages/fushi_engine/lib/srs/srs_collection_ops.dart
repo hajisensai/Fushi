@@ -117,10 +117,12 @@ enum SrsCollectionOp<Req, Res> {
     SrsRemoteWire.preview,
     SrsRemoteWire.previewFrom,
   ),
+
+  /// 笔记的物化视图；一次至多 [kSrsNoteViewsMax] 个不同的 ID（[SrsCollection.notes] 的同一上限，客户端按块问）。
   notes<List<String>, List<SrsKernelView>>(
     'notes',
     _idsArgs,
-    _idsReq,
+    _noteViewsReq,
     _viewsRes,
     SrsRemoteWire.kernelViewsFrom,
   ),
@@ -230,6 +232,16 @@ enum SrsCollectionOp<Req, Res> {
     _idsReq,
     SrsRemoteWire.sourceType,
     SrsRemoteWire.sourceTypeFrom,
+  ),
+
+  /// 笔记的类型 / 标签 / 删除 / 创建时刻（[SrsCollection.noteStates]，不带正文）；一次至多 [kSrsEntityViewsBatchMax]
+  /// 个 ID，客户端分批。
+  noteStates<List<String>, Map<String, SrsNoteState>>(
+    'noteStates',
+    _idsArgs,
+    _canonicalReq,
+    SrsRemoteWire.noteStates,
+    SrsRemoteWire.noteStatesFrom,
   ),
 
   /// 浏览命令是查询会话（结果可能很大），不进幂等缓存；浏览里的批量改走写操作。请求里的命令只能是内核目录里
@@ -606,6 +618,12 @@ Map<String, Object?> _idsArgs(List<String> ids) => <String, Object?>{
   'ids': ids,
 };
 List<String> _idsReq(_Args a) => a.strings('ids');
+
+List<String> _noteViewsReq(_Args a) {
+  final List<String> ids = a.strings('ids');
+  if (ids.toSet().length > kSrsNoteViewsMax) _badRequest();
+  return ids;
+}
 
 List<String> _canonicalReq(_Args a) {
   final List<String> ids = a.strings('ids');
