@@ -168,13 +168,8 @@ Future<File> writeAnkiMediaStagingFile(
   final File dest = File('${target.path}${Platform.pathSeparator}$name');
   return _serializedPerTarget<File>(
     _stagingTargetKey(dest),
-    () => _landStagingFile(
-      target,
-      name,
-      dest,
-      bytes: bytes,
-      copyFrom: copyFrom,
-    ),
+    () =>
+        _landStagingFile(target, name, dest, bytes: bytes, copyFrom: copyFrom),
   );
 }
 
