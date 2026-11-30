@@ -180,6 +180,10 @@ class _Collector extends RecursiveAstVisitor<void> {
     return argument.correspondingParameter?.baseElement;
   }
 
+  /// 文档注释里的 `[Future.ignore]` 这类引用不是代码。
+  @override
+  void visitComment(Comment node) {}
+
   /// `FutureExtensions.ignore`（调用或拆下来）：没有回调体，直接吞错。
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {

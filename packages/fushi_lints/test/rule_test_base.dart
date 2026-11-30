@@ -132,6 +132,29 @@ abstract class FushiRuleTest extends AnalysisRuleTest {
     });
   }
 
+  /// 真实 SDK 的 `dart:collection` 扩展 `NullableIterableExtensions`（`nonNulls`），
+  /// 由 `dart:core` 再导出——SDK 里声明在 `dart:core` 之外的扩展成员。
+  void patchSdkForCollectionExtensions() {
+    _patchSdkUnit(
+      'collection/collection.dart',
+      (String s) =>
+          '$s\n'
+          'extension NullableIterableExtensions<T extends Object> '
+          'on Iterable<T?> {\n'
+          '  Iterable<T> get nonNulls => throw 0;\n'
+          '}\n',
+    );
+    _patchSdkUnit('core/core.dart', (String s) {
+      const String anchor = "export 'dart:async' show Future, Stream;";
+      return _replaceOnce(
+        s,
+        anchor,
+        '$anchor\n'
+        "export 'dart:collection' show NullableIterableExtensions;",
+      );
+    });
+  }
+
   static String _replaceOnce(String source, String anchor, String with_) {
     if (!source.contains(anchor)) {
       throw StateError('test SDK changed, anchor not found: $anchor');

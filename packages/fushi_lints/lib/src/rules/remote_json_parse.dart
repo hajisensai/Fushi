@@ -79,7 +79,10 @@ import '../ratchet.dart';
 ///   它的形参不含顶层类型就是在调用处定型（消费）；否则看它可能被留在哪：实例成员的
 ///   接收者（SDK 类型以外一律按能留住算）；调用结果（构造即所属类）与其余非函数实参按
 ///   静态类型能装下原始 JSON 就算流出；函数实参按「原始 JSON 交给这个函数值」接着判。
-///   `dart:core` 成员另按 [_LazyFlow._coreKeeps] 的签名判法。
+///   `dart:core` 成员另按 [_LazyFlow._coreKeeps] 的签名判法。SDK 的扩展成员（`dart:core`
+///   之外声明的也算，例如 `dart:collection` 的 `nonNulls`）与 SDK 实例成员同一判法：
+///   接收者不按「体不可见的别的库」算，惰性结果按自己的类型另判。
+/// - 文档注释不是代码：规则的遍历一律从 `_CodeVisitor` 派生，注释里的 `[json]` 不算读。
 /// - 可被覆写的实例成员按本库里静态目标与全部覆写的并集追；本库外的覆写（公开成员被
 ///   别的库的子类覆写）看不到。
 /// - 经字节下载再自行解码的读法（`getAsset` 落盘后 `jsonDecode`）不在原语判据内，
@@ -136,7 +139,14 @@ class RemoteJsonParseRule extends RatchetedRule {
   }
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+/// 只走代码的递归遍历：文档注释（含 `[json]` 这类注释引用）不是代码，规则里所有按
+/// 标识符 / 元素扫的遍历都从这里派生，注释里的名字永远不算读、写、调用或引用。
+abstract class _CodeVisitor extends RecursiveAstVisitor<void> {
+  @override
+  void visitComment(Comment node) {}
+}
+
+class _Collector extends _CodeVisitor {
   _Collector(this.library, this._units, {required this.appPackage});
 
   final LibraryElement? library;
@@ -195,9 +205,12 @@ class _Collector extends RecursiveAstVisitor<void> {
     final TypeSystem? typeSystem = library?.typeSystem;
     if (typeSystem == null) return;
     final ExecutableElement? enclosing = _enclosingExecutable(node);
+    final _LazyFlow calls = _flow(typeSystem);
     for (final Argument a in node.argumentList.arguments) {
       final Expression callback = a.argumentExpression;
       if (callback.staticType is! FunctionType) continue;
+      // 派生入口只有转发的回调形参对应的实参是解析回调；别的函数实参是普通代码。
+      if (!calls.isParseArgument(node, a)) continue;
       final List<AstNode> scopes = <AstNode>[];
       final List<Expression> opaque = <Expression>[];
       _flow(typeSystem).functionScopes(callback, <Object>{}, scopes, opaque);
@@ -230,6 +243,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     _units,
     typeSystem,
     _isFunnel,
+    _isBaseFunnel,
     (Element? e) =>
         e != null &&
         _forwarded.values.any((Set<Element> s) => s.contains(e.baseElement)),
@@ -303,11 +317,15 @@ class _Collector extends RecursiveAstVisitor<void> {
     final Map<ExecutableElement, Set<Element>> out =
         <ExecutableElement, Set<Element>>{};
     while (true) {
-      final _Forwarding v = _Forwarding(
-        _declarations,
-        (ExecutableElement e) =>
-            _isBaseFunnel(e) || out.containsKey(e.baseElement),
-      );
+      final _Forwarding v = _Forwarding(_declarations, (
+        ExecutableElement callee,
+        Argument a,
+      ) {
+        if (_isBaseFunnel(callee)) return true;
+        final Set<Element>? forwarded = out[callee.baseElement];
+        final Element? p = _LazyFlow._declaredParameter(callee, a)?.baseElement;
+        return forwarded != null && forwarded.contains(p);
+      });
       for (final CompilationUnit u in _units) {
         u.accept(v);
       }
@@ -330,8 +348,6 @@ class _Collector extends RecursiveAstVisitor<void> {
     if (parent is MethodInvocation && identical(parent.methodName, node)) {
       return;
     }
-    // 文档注释里的 `[getJsonAsset]` 引用不是使用。
-    if (node.thisOrAncestorOfType<CommentReference>() != null) return;
     final Element? element = node.element;
     if (element is ExecutableElement && _isRaw(element)) {
       _checkRawUse(node, element);
@@ -559,7 +575,7 @@ abstract final class _Declarations {
   }
 }
 
-class _DeclarationVisitor extends RecursiveAstVisitor<void> {
+class _DeclarationVisitor extends _CodeVisitor {
   final Map<Element, AstNode> scopes = <Element, AstNode>{};
 
   /// 有体（不抽象、不 `external`、体不是空体）才登记。
@@ -712,6 +728,7 @@ final class _LazyFlow {
     this._units,
     this._typeSystem,
     this._isFunnel,
+    this._isBaseFunnel,
     this._isForwarded,
   );
 
@@ -722,6 +739,7 @@ final class _LazyFlow {
   final List<CompilationUnit> _units;
   final TypeSystem _typeSystem;
   final bool Function(ExecutableElement) _isFunnel;
+  final bool Function(ExecutableElement) _isBaseFunnel;
 
   /// 派生取值入口转发的回调形参（调用它 = 交给回调，在派生入口的调用处另判）。
   final bool Function(Element?) _isForwarded;
@@ -742,6 +760,24 @@ final class _LazyFlow {
   bool isFunnelCall(MethodInvocation node) {
     final Element? callee = node.methodName.element;
     return callee is ExecutableElement && _isFunnel(callee);
+  }
+
+  /// 取值入口调用 [node] 的实参 [a] 是不是交给它的解析回调（在那次调用处另判）：
+  /// 登记的入口整张实参表都算（文档实参与回调）；派生入口只有它转发的回调形参对应
+  /// 的实参算，其余实参（`_putLive(read: () => …)` 这类）是普通代码。
+  bool isParseArgument(MethodInvocation node, Argument a) {
+    final Element? callee = node.methodName.element;
+    if (callee is! ExecutableElement || !_isFunnel(callee)) return false;
+    if (_isBaseFunnel(callee)) return true;
+    return _isForwarded(_declaredParameter(callee, a));
+  }
+
+  /// 取值入口调用 [node] 里不是解析回调的部分（接收者、派生入口的普通实参）。
+  void visitNonParseParts(MethodInvocation node, AstVisitor<void> visitor) {
+    node.target?.accept(visitor);
+    for (final Argument a in node.argumentList.arguments) {
+      if (!isParseArgument(node, a)) a.accept(visitor);
+    }
   }
 
   /// 以 [root] 为解析回调的可执行作用域：有原始 JSON / 惰性值流出时返回描述，否则
@@ -1253,8 +1289,9 @@ final class _LazyFlow {
 
   /// 作接收者取成员 / 下标（[member] 为 null 即下标）。
   ///
-  /// 扩展成员：接收者就是它的 `this`——本库的扩展追 `this` 的去向，别的库的按体不
-  /// 可见判。原始 JSON：取出来的东西按类型重算接着追；交给成员的闭包，形参接着追
+  /// 扩展成员：接收者就是它的 `this`——非 SDK 的扩展追 `this` 的去向（本库的进体，
+  /// 别的库的按体不可见判）；SDK 的扩展（`dart:collection` 的 `nonNulls` 等）与 SDK
+  /// 实例成员同一判法，接着走下面几条。原始 JSON：取出来的东西按类型重算接着追；交给成员的闭包，形参接着追
   /// （`entries` / `forEach` / `map` 的回调拿到的就是原始 JSON 的一部分）。装着惰性值
   /// 的值（字面量、被留住的 `dart:core` 结果、记录）：取出来的东西类型上装得下它（或
   /// 就是它）就接着追。惰性值本身：活视图上的 `cast` / `asMap` 仍是它的视图，接着追；
@@ -1262,8 +1299,7 @@ final class _LazyFlow {
   String? _receiver(Expression access, Element? member, _Flow f) {
     if (member is ExecutableElement &&
         member.enclosingElement is ExtensionElement &&
-        !member.library.isDartCore &&
-        !member.library.isDartAsync) {
+        !member.library.isInSdk) {
       return _intoThis(member.baseElement, access, f, <Element>{});
     }
     if (f.raw) {
@@ -1412,9 +1448,7 @@ final class _LazyFlow {
     Argument? argument,
     _Flow f,
   ) {
-    final String what = callee is ConstructorElement
-        ? 'the constructor of ${callee.enclosingElement.name}'
-        : '${callee.name}';
+    final String what = _qualifiedName(callee);
     if (!f.raw) return 'is passed to $what, whose body is not visible';
     if (parameter != null && !_carriesRaw(parameter.type)) return null;
     if (!callee.library.isInSdk) {
@@ -1471,6 +1505,19 @@ final class _LazyFlow {
       }
     }
     return _intoFunctionArguments(arguments, f);
+  }
+
+  /// [e] 带所属类型的名字（`X.fromJson`、未具名构造是 `X`）。
+  static String _qualifiedName(ExecutableElement e) {
+    final Element? owner = e.enclosingElement;
+    final String? name = e.name;
+    final String member = name == null || name.isEmpty || name == 'new'
+        ? ''
+        : name;
+    if (owner is InstanceElement && owner.name != null) {
+      return member.isEmpty ? '${owner.name}' : '${owner.name}.$member';
+    }
+    return member;
   }
 
   /// [invocation] 的实参表。
@@ -1734,6 +1781,10 @@ final class _LazyFlow {
   }
 
   /// [t] 怎样引用 [params] 里的类型形参：就是它（或 `dynamic`）、只在里层、不引用。
+  ///
+  /// 函数类型只看返回类型：类型形参出现在函数的形参里（`map(T f(E e))` 的 `E`）是
+  /// 成员把自己的元素**交给**这个函数，不是把函数存进去；返回类型里的（`T`）是函数的
+  /// 产出落进结果 / 接收者，按「里层」算。
   static _Link _linkOf(DartType t, Set<Element> params) {
     if (t is DynamicType) return _Link.itself;
     if (t is TypeParameterType) {
@@ -1745,10 +1796,7 @@ final class _LazyFlow {
         for (final RecordTypePositionalField f in t.positionalFields) f.type,
         for (final RecordTypeNamedField f in t.namedFields) f.type,
       ],
-      FunctionType() => <DartType>[
-        t.returnType,
-        for (final FormalParameterElement p in t.formalParameters) p.type,
-      ],
+      FunctionType() => <DartType>[t.returnType],
       _ => const <DartType>[],
     };
     for (final DartType i in inner) {
@@ -2028,7 +2076,7 @@ class _Producers extends GeneralizingAstVisitor<void> {
   void visitAnnotation(Annotation node) {}
 
   @override
-  void visitCommentReference(CommentReference node) {}
+  void visitComment(Comment node) {}
 
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
@@ -2043,9 +2091,9 @@ class _Producers extends GeneralizingAstVisitor<void> {
         found.add((node, what, f));
       }
     }
-    // 交给取值入口的实参（它自己的解析回调）在那次调用处另判，这里不进去。
+    // 交给取值入口的解析回调在那次调用处另判，这里不进去。
     if (node is MethodInvocation && flow.isFunnelCall(node)) {
-      node.target?.accept(this);
+      flow.visitNonParseParts(node, this);
       return;
     }
     super.visitNode(node);
@@ -2088,7 +2136,7 @@ class _Producers extends GeneralizingAstVisitor<void> {
 /// `this(...)`、重定向 factory 的目标、隐式调用的父类构造；可覆写的实例成员连同本库
 /// 里的覆写）的作用域。交给取值入口的实参（它自己的解析回调）不算这个回调可达——那次
 /// 调用处另判；标了 `@remoteJsonParser` 的声明也不算——它在声明处按解析回调查。
-class _References extends RecursiveAstVisitor<void> {
+class _References extends _CodeVisitor {
   _References(this.declarations, this.flow);
 
   final Map<Element, AstNode> declarations;
@@ -2109,7 +2157,7 @@ class _References extends RecursiveAstVisitor<void> {
   @override
   void visitMethodInvocation(MethodInvocation node) {
     if (flow.isFunnelCall(node)) {
-      node.target?.accept(this);
+      flow.visitNonParseParts(node, this);
       return;
     }
     super.visitMethodInvocation(node);
@@ -2161,11 +2209,14 @@ class _References extends RecursiveAstVisitor<void> {
 
 /// 派生取值入口（见 [RemoteJsonParseRule]）：本库可执行声明的函数形参，被直接交给
 /// 取值入口当回调，或在交给取值入口的闭包里被调用。
-class _Forwarding extends RecursiveAstVisitor<void> {
-  _Forwarding(this.declarations, this.isFunnel);
+class _Forwarding extends _CodeVisitor {
+  _Forwarding(this.declarations, this.isParseArgument);
 
   final Map<Element, AstNode> declarations;
-  final bool Function(ExecutableElement) isFunnel;
+
+  /// 交给 [callee] 的实参是不是它的解析回调（登记的入口全部实参；派生入口只有它
+  /// 转发的回调形参对应的实参）。
+  final bool Function(ExecutableElement callee, Argument a) isParseArgument;
   final Map<ExecutableElement, Set<Element>> found =
       <ExecutableElement, Set<Element>>{};
 
@@ -2181,8 +2232,9 @@ class _Forwarding extends RecursiveAstVisitor<void> {
   @override
   void visitMethodInvocation(MethodInvocation node) {
     final Element? callee = node.methodName.element;
-    if (callee is ExecutableElement && isFunnel(callee)) {
+    if (callee is ExecutableElement) {
       for (final Argument a in node.argumentList.arguments) {
+        if (!isParseArgument(callee, a)) continue;
         final Expression e = _LazyFlow._unwrapFunction(a.argumentExpression);
         if (e is FunctionExpression) {
           final _Invoked invoked = _Invoked();
@@ -2198,7 +2250,7 @@ class _Forwarding extends RecursiveAstVisitor<void> {
 }
 
 /// 被直接调用的函数值（`f(x)`）解析到的元素。
-class _Invoked extends RecursiveAstVisitor<void> {
+class _Invoked extends _CodeVisitor {
   final List<Element?> found = <Element?>[];
 
   @override
@@ -2215,7 +2267,7 @@ class _Invoked extends RecursiveAstVisitor<void> {
 }
 
 /// 模式里绑定的变量（声明的、赋值给已有变量的）。
-class _PatternVariables extends RecursiveAstVisitor<void> {
+class _PatternVariables extends _CodeVisitor {
   final List<(AstNode, Element?)> found = <(AstNode, Element?)>[];
 
   @override
@@ -2232,7 +2284,7 @@ class _PatternVariables extends RecursiveAstVisitor<void> {
 }
 
 /// 扩展成员体里 `this` 的使用：显式 `this`，与隐式 `this` 调用同一扩展的实例成员。
-class _ThisUses extends RecursiveAstVisitor<void> {
+class _ThisUses extends _CodeVisitor {
   _ThisUses(this.extension);
 
   final Element? extension;
@@ -2263,14 +2315,13 @@ class _ThisUses extends RecursiveAstVisitor<void> {
       MethodInvocation() => !identical(p.methodName, node) || p.target == null,
       PropertyAccess() => !identical(p.propertyName, node),
       PrefixedIdentifier() => !identical(p.identifier, node),
-      CommentReference() => false,
       _ => true,
     };
   }
 }
 
 /// [variable] 的读取（不含赋值左侧）。
-class _Reads extends RecursiveAstVisitor<void> {
+class _Reads extends _CodeVisitor {
   _Reads(this.variable);
 
   final Element variable;
@@ -2290,7 +2341,7 @@ class _Reads extends RecursiveAstVisitor<void> {
 
 /// 变量（局部变量、顶层 / `static` 变量）的全部来源：初始化表达式与赋值右值
 /// （顶层 / `static` 变量的赋值写的是它的合成 setter）。
-class _Sources extends RecursiveAstVisitor<void> {
+class _Sources extends _CodeVisitor {
   _Sources(this.variable);
 
   final Element variable;

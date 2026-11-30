@@ -769,7 +769,8 @@ Future<void> read(SyncAssetStore store) async {
     },
     // 转发解析回调的本库包装（派生取值入口）：它的调用处按取值入口查回调（恒等回调
     // 红），它里面把文档交给转发的回调、把回调转给取值入口都不算流出；派生入口里
-    // 直接用原语照样红。
+    // 直接用原语照样红。派生入口的别的函数实参（返回 Future 的探针）不是解析回调，
+    // 不按回调判（_putLive 的 read: 那类）。
     'forwardingWrapper_derivedFunnel': (RemoteJsonParseTest t) async {
       const String src =
           '''
@@ -798,16 +799,28 @@ Future<T?> _leaky<T extends Object>(
   return parseRemoteJson('b', raw, parse);
 }
 
+Future<T?> _withProbe<T extends Object>(
+  SyncAssetStore store,
+  Future<int> Function() probe,
+  T Function(Object? json) parse,
+) async {
+  await probe();
+  return store.readJsonAsset('p', parse);
+}
+
 Future<void> read(SyncAssetStore store) async {
   await _readMirrored(store, null, Foo.fromJson);
   await _readMirrored(store, null, (Object? j) => j!);
   await _leaky(store, Foo.fromJson);
+  await _withProbe(store, () async => 1, Foo.fromJson);
+  await _withProbe(store, () async => 1, (Object? j) => j!);
 }
 ''';
       final String path = t.writePackageFile(_consumer, src);
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
         t.lintAt(src, "store.getJsonAsset('b')"),
         t.lintAt(src, '_readMirrored(store, null, (Object? j) => j!)'),
+        t.lintAt(src, '_withProbe(store, () async => 1, (Object? j) => j!)'),
       ]);
     },
     // wave1i 复审 medium（原始 JSON 的产出者含 dart:convert 新解出的值）：探针 (a)
@@ -886,6 +899,67 @@ Future<void> read(SyncAssetStore store) async {
 ''');
       await t.assertNoDiagnosticsInFile(path);
     },
+    // 生产误报（video_metadata_wire `.map(...).nonNulls.toList()`）：SDK 里声明在
+    // `dart:core` 之外的扩展成员（`dart:collection` 的 `nonNulls`）按 SDK 成员签名
+    // 判，不当「体不可见的别的库」——惰性视图上取 `nonNulls` 再 `toList()` 是当场
+    // 消费；反向：`nonNulls` 的结果仍是惰性的，按自己的类型另判，进字段照红。
+    // 同一处的第二个误报：`map(obj)` 交出的函数值（标了的 helper 拆下来、返回原始
+    // JSON）——`map(T f(E e))` 的 `E` 只在函数形参里，是成员把元素交给函数，不是把
+    // 函数存进接收者；函数的产出（`T`）随结果追：逐元素定型不红（c），原样进字段红（d）。
+    'sdkExtension_onLazyView_judgedBySignature': (RemoteJsonParseTest t) async {
+      t.writePackageFile('lib/src/sync/obj_model.dart', '''
+import 'package:fushi_engine/sync/remote_json.dart';
+
+@remoteJsonParser
+Map<String, Object?>? obj(Object? value) =>
+    value is Map<String, Object?> ? value : null;
+''');
+      const String src =
+          '''
+import 'obj_model.dart';
+$_imports
+class Maps {
+  Maps(this.ms);
+  final List<Map<String, Object?>> ms;
+}
+
+class Ids {
+  Ids(this.ids);
+  final List<int> ids;
+}
+
+class LazyIds {
+  LazyIds(this.ids);
+  final Iterable<int> ids;
+}
+
+int? _id(Object? e) => e is int ? e : null;
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) => Ids(
+    (j! as List<Object?>).map(_id).nonNulls.toList(),
+  ));
+  await store.readJsonAsset('b', (Object? j) => LazyIds(
+    (j! as List<Object?>).map(_id).nonNulls,
+  ));
+  await store.readJsonAsset('c', (Object? j) => Ids(
+    (j! as List<Object?>)
+        .map(obj)
+        .nonNulls
+        .map((Map<String, Object?> m) => m['n']! as int)
+        .toList(),
+  ));
+  await store.readJsonAsset('d', (Object? j) => Maps(
+    (j! as List<Object?>).map(obj).nonNulls.toList(),
+  ));
+}
+''';
+      final String path = t.writePackageFile(_consumer, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintCall(src, "store.readJsonAsset('b',"),
+        t.lintCall(src, "store.readJsonAsset('d',"),
+      ]);
+    },
     // wave1i 复审 medium（别的库的解析回调体看不到）：探针 probeC——`Ids2.fromJson`
     // 在别的库、体里收窄视图进 `List<int>` 字段，拆下来当回调。按声明处判：没标
     // `@remoteJsonParser` 的别的库声明收到原始 JSON 在调用处红（拆下来、闭包里调用、
@@ -912,6 +986,7 @@ class Ids3 {
 
 class Ids4 {
   Ids4(this.ids);
+  /// 文档注释里的 [j] 不是读：注释引用不流入任何东西。
   @remoteJsonParser
   factory Ids4.fromJson(Object? j) => Ids4(List<int>.of((j! as Set).cast<int>()));
   final List<int> ids;
@@ -1256,5 +1331,6 @@ class RemoteJsonParseTest extends FushiRuleTest {
       ..addFile('lib/sync/sync_asset_store.dart', _assetStore);
     super.setUp();
     patchSdkForAsyncAndJson();
+    patchSdkForCollectionExtensions();
   }
 }

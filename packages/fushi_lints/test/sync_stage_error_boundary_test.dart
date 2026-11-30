@@ -720,6 +720,7 @@ extension Stages on SyncOrchestrator {
     work().ignore();
   }
 
+  /// 不像 [FutureExtensions.ignore]：注释里的引用不是代码，不判。
   Future<void> bounded() async {
     await work().timeout(Duration.zero, onTimeout: () {});
   }
