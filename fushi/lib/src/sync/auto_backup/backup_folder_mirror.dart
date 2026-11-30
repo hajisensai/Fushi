@@ -17,6 +17,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, immutable;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -214,7 +215,7 @@ Future<RestorePoint> copyMirroredPointToStore(
   final RestorePoint? existing = RestorePoint.tryRead(target);
   if (existing != null) return existing;
   final Directory staging = Directory(
-    p.join(store.dbDirectory, '.restore_point_download'),
+    AppStorageArea.restorePointDownloadStaging.pathUnder(store.dbDirectory),
   );
   if (staging.existsSync()) staging.deleteSync(recursive: true);
   final Directory work = Directory(p.join(staging.path, copy.id))

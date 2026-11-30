@@ -1339,6 +1339,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'syncBackup/Videos': _kAutoBackupContentRows,
   'syncBackup/Local audio databases': _kAutoBackupContentRows,
   'syncBackup/Games': _kAutoBackupContentRows,
+  // 云端副本（第三期）：写 auto_backup_cloud，生效点是每份定时还原点写好后传到同步后端。
+  'syncBackup/Copy to cloud':
+      'test/sync/auto_backup_controller_test.dart: 写好的定时还原点传到云端（设备子目录），状态单独记',
   'syncBackup/Include review media':
       'test/sync/auto_backup_controller_test.dart: 数据变了、内容设置变了都不跳过',
   // TODO-212: video destination items are behavior-heavy; schema coverage proves

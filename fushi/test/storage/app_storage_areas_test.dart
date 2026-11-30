@@ -386,6 +386,7 @@ void main() {
         'fushi.db.merge-src-srs',
         'fushi.db.merge-preview-src',
         'fushi.db.restore-point-src',
+        '.restore_point_download',
         'fushi.db.restore-probe',
         'fushi.db.merge-src.probe',
         'srs.db.restore-new',

@@ -852,6 +852,17 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 从用户文件夹 / 云端取回还原点副本时的暂存目录 `<support>/.restore_point_download`
+  /// （`backup_folder_mirror.dart`：复制完整、写好元数据后整个改名进还原点存储，用完即删）。
+  restorePointDownloadStaging(
+    id: 'restore_point_download_staging',
+    root: StorageRootId.support,
+    relativePath: '.restore_point_download',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
   /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
   restoreSchemaProbe(

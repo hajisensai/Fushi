@@ -1147,9 +1147,9 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
           subtitle: Text(_entryDetails(entry)),
           subtitleMaxLines: 7,
         ),
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
-          curve: Curves.easeOutCubic,
+          curve: FushiMotion.standard,
           alignment: AlignmentDirectional.topStart,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
