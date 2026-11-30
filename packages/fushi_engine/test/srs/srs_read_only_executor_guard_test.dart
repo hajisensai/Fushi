@@ -226,12 +226,19 @@ void main() {
           ),
           reason: script,
         );
+        // 核对的对象按语义认，不钉变量名：要么是逐份产物调用的函数形参（`$1`），要么是
+        // 随后 `mv -f` 原子落位的那份暂存文件（先核对、再落位）。
+        final RegExpMatch? verify = RegExp(
+          r'bash "\$SCRIPT_DIR/verify_raw_sql\.sh" "\$(\w+)" "\$want_raw"',
+        ).firstMatch(text);
+        expect(verify, isNotNull, reason: '$script 对每份产物核对原始通道');
+        final String checked = verify!.group(1)!;
         expect(
-          RegExp(
-            r'bash "\$SCRIPT_DIR/verify_raw_sql\.sh" "\$(1|out)" "\$want_raw"',
-          ).hasMatch(text),
+          checked == '1' || text.contains('mv -f "\$$checked" '),
           isTrue,
-          reason: '$script 对每份产物核对原始通道',
+          reason:
+              '$script 核对的 \$$checked 既不是逐份产物的函数形参，'
+              '也不是随后原子落位的暂存文件',
         );
       }
       final String ps1 = read('native/fushi_fsrs/build_windows_dll.ps1');

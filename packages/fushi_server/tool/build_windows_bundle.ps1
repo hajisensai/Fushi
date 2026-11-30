@@ -1,0 +1,59 @@
+# Windows counterpart of build_linux_bundle.sh for the steps whose contract lives in the
+# source tree. .github/workflows/release-server.yml (job `windows`) checks out an arbitrary
+# app commit (`source_sha`) and calls this script from THAT checkout, so a change to how the
+# workspace is prepared (2026-11-30: patched packages became path overrides on links that
+# must exist before pub get) ships together with the source it applies to, and the workflow
+# never runs a new recipe against old sources (or the other way round). Bump
+# SERVER_BUILD_FLOOR in tool/server_release_plan.py when the workflow starts calling a
+# subcommand older sources do not have.
+#
+# Usage: pwsh packages/fushi_server/tool/build_windows_bundle.ps1 <subcommand>
+#   prepare   ci/apply-patches.sh (patched packages + Flutter SDK patches, BEFORE pub get)
+#             + flutter pub get (workspace)
+#
+# Needs Git for Windows (tool/git_bash.ps1 picks its bash.exe, never the WSL one) and the
+# pinned Flutter on PATH (or FUSHI_FLUTTER). No Python, no native registry: preparing the
+# workspace does not depend on which native libraries the bundle carries.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true, Position = 0)]
+    [ValidateSet('prepare')]
+    [string]$Command
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+. (Join-Path $root 'tool/git_bash.ps1')
+
+function Invoke-Checked {
+    param([string]$What, [scriptblock]$Block)
+    & $Block
+    if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
+}
+
+function Invoke-Prepare {
+    $flutter = if ($env:FUSHI_FLUTTER) { $env:FUSHI_FLUTTER } else { 'flutter' }
+    $bash = Resolve-GitBash
+    Write-Host "==> patched packages + pub get (workspace) (bash: $bash)"
+    Push-Location $root
+    try {
+        # Before pub get: the root pubspec overrides the patched packages with links this
+        # creates. fushi_asr_onnx_ffi pins archive ^4 while the workspace pins ^3.6.1;
+        # without the ci/patches/ readBytes->content patch `dart build cli` does not compile.
+        Invoke-Checked 'bash ci/apply-patches.sh' { & $bash ci/apply-patches.sh }
+    }
+    finally {
+        Pop-Location
+    }
+    Push-Location (Join-Path $root 'fushi')
+    try {
+        Invoke-Checked 'flutter pub get' { & $flutter pub get }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+switch ($Command) {
+    'prepare' { Invoke-Prepare }
+}

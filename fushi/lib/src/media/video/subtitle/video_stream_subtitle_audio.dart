@@ -24,6 +24,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_reference.dart'
@@ -360,7 +361,7 @@ SubtitleFrameSource videoStreamSubtitleFrameSource({
   Future<String>? resolved;
   return (String _, int atMs) async {
     final String url = await (resolved ??= input());
-    final Directory tmp = await Directory.systemTemp.createTemp(
+    final Directory tmp = await createScratchTemp(
       'fushi_stream_subtitle_frame_',
     );
     try {

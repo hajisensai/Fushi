@@ -171,6 +171,8 @@ Get-CimInstance Win32_Process |
 | `test/storage/path_rebase_coverage_guard_test.dart` | `lib` 全树（pref 扫描） | 新增路径形 pref / DB 列必须双向登记 |
 | `test/storage/storage_area_derivation_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_audio/lib` | 受管目录只从存储区域登记表派生：「根 + 路径段」（字面量 / 平台分隔符 / 命名常量，持久根与缓存根都算）的手拼派生点零容忍，判据与 `fushi_server` 的同名守卫共用一条（`test/helpers/storage_derivation_scan.dart`）；已登记区域名不在登记表外手写；平台 support 目录只经 `AppPaths.platformSupportRootDirectory` 取 |
 | `test/storage/storage_owner_model_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_server/lib` | 存储条目的知识只在所有者里：扫描器够不着所有者布局，扫描器 / 页面 / 控制通道不写可删性、不裸删、不按种类分流 |
+| `test/storage/scratch_root_guard_test.dart` | `lib` + `packages/*/lib` | 临时文件只落专属临时根：产品代码零 `Directory.systemTemp`（唯一入口 fushi_core `scratch_root.dart`，写代码时由 analyzer 规则 `fushi_platform_dirs_via_app_paths` 报），操作系统临时目录本身（`systemTempRootDirectory`）与专属临时根的跨进程共享层（`scratchRootDirectory`）的调用点逐个登记——在途文件一律进本进程的会话目录；依赖闭包有 fushi_core 的包恰好等于 `fushi_lints` `scratch_root_reach.dart` 的名单（两条规则 `fushi_process_entry_claims_scratch_session`——每个入口必经会话认领、入口按解析出的 pragma 常量认——与 `fushi_tree_bytes_via_storage_walk` 的作用域从它派生），名单里的包都挂了 fushi_lints |
+| `test/storage/storage_usage_snapshot_guard_test.dart` | `lib` + `packages/*/lib` | 存储占用只有一份遍历、一份快照：「列目录 + 累加列出来的文件的大小」的第二份实现（不论 `recursive:`、手写递归、`+=` / `fold` / `map`、读大小放在 helper 里）在 app 与碰得到专属临时根的包里由 analyzer 规则 `fushi_tree_bytes_via_storage_walk` 按数据流报（存量豁免在它的账本里），规则作用域外的包由守卫按源码兜底（零容忍）；缓存容量整理要逐个文件的大小与时刻用 `measureTreeFiles` / `treeFilesSync`，扫描 / 快照 / 服务只在装配处构造，出口一律经 `StorageUsageService.shared` |
 | `test/focus/focus_architecture_static_test.dart` | `lib/src` 全树 | 焦点滚动必须走 `FushiFocusScroll` |
 | `test/lookup/auto_read_surface_coverage_guard_test.dart` | `lib` 全树 | 每个 `searchDictionary(` 调用点须声明接不接自动朗读 |
 | `test/pages/lookup_overlay_dialog_gate_guard_test.dart` | `lib` 全树 | 查词浮层每个子项都能走到对话框隐藏计数 |
@@ -207,6 +209,7 @@ Get-CimInstance Win32_Process |
 | `test/torrent/download_http_client_proxy_test.dart` | `lib` + 4 个 `packages/*/lib` | 下载链路的 HttpClient 必须走统一代理装配 |
 | `test/utils/net/network_image_proxy_guard_test.dart` | `lib` 全树 | 远端图片必须走 `AppHttpImage`/`AppCachedHttpImage`，裸 provider 会绕过全应用代理装配（自带 `expectScanScale` 哨兵） |
 | `test/build/ui_idle_wait_guard_test.dart` | `lib` + `../packages/*/lib`（循环动画那条只扫 `lib`） | 禁调裸 `WidgetsFlutterBinding.ensureInitialized()`（所有入口用带 `FramePacedTaskScheduler` 的 binding，裸 binding 碰上常驻动画零延迟空转饿死 Windows 输入）；每个 `.repeat(` 循环动画必须表态：常驻装饰走 ambient ticker，其余写明跟着什么停（BUG-4387 / BUG-4725 / BUG-4893，两处 `expectScanScale`） |
+| `test/build/helper_isolate_lifetime_guard_test.dart` | `lib` + `../packages/*/lib` | 辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），裸 `Isolate.spawn` 只留给登记过的按任务起、任务结束自己退出的文件：常驻池与归对象 close 的 isolate 在所有者先走时漏整个 isolate 组（2026-11-30，`dart test` 单进程下 fushi_engine 全包 12 GB 封顶崩溃） |
 
 一条命令跑完，**当前基线 362 tests**（2026-09-03 反向枚举复核后实测，51 条 ~62 秒；上一基线 256 / 37 条）——比争论「这条该不该跑」便宜得多，所以**不要挑，整批跑**：
 
@@ -244,6 +247,8 @@ cd fushi && dart run tool/flutter_test_failures.dart --no-pub \
   test/storage/path_rebase_coverage_guard_test.dart \
   test/storage/storage_area_derivation_guard_test.dart \
   test/storage/storage_owner_model_guard_test.dart \
+  test/storage/scratch_root_guard_test.dart \
+  test/storage/storage_usage_snapshot_guard_test.dart \
   test/focus/focus_architecture_static_test.dart test/lookup/auto_read_surface_coverage_guard_test.dart \
   test/pages/lookup_overlay_dialog_gate_guard_test.dart test/shortcuts/shortcut_channel_wiring_guard_test.dart \
   test/webview/webview_render_process_gone_guard_test.dart test/widgets/horizontal_drag_scroll_guard_test.dart \

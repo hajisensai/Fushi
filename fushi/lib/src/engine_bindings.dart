@@ -67,7 +67,7 @@ class AppPathsEngineBridge extends EnginePaths {
       AppPaths.rootDirectory(root);
 
   /// iOS：file_picker 把选中文件搬进 `NSTemporaryDirectory()`（容器 `tmp/`，iOS
-  /// 把 `TMPDIR` 设成它，即 [Directory.systemTemp]）。注意它**不是**
+  /// 把 `TMPDIR` 设成它，即 `systemTempRootDirectory()`）。注意它**不是**
   /// [tempRootDirectory]——path_provider 在 iOS 上给的是 `Library/Caches`。
   /// 新导入的副本已在落库前挪进 [pickedVideoCopiesDirectory]（基类默认项），
   /// `tmp/` 只为回收修复前落库的存量条目。
@@ -77,7 +77,7 @@ class AppPathsEngineBridge extends EnginePaths {
   /// 否则「删了视频还占储存」且用户在「文件」App 里也找不到它。
   @override
   Future<List<Directory>> pickerImportCopyDirectories() async => <Directory>[
-    if (Platform.isIOS) Directory.systemTemp,
+    if (Platform.isIOS) systemTempRootDirectory(),
     if (Platform.isIOS) await AppPaths.inboxImportsDirectory(),
     ...await super.pickerImportCopyDirectories(),
   ];
@@ -108,11 +108,16 @@ FfmpegBackend _platformFfmpegBackend() {
   return const CliFfmpegBackend();
 }
 
-/// 进程 / engine 入口的宿主装配：引擎包（[installEngineHostBindings]）+ ASR 包
-/// （[installAsrHostBindings]）。每个 `@pragma('vm:entry-point')` 入口在
-/// `WidgetsFlutterBinding.ensureInitialized()` 之后、`runApp` 之前调用，由
-/// `test/build/entry_point_host_bindings_guard_test.dart` 钉住（BUG-4940）。
+/// 进程 / engine 入口的宿主装配：确认本进程锁着专属临时根下自己的会话目录
+/// （fushi_core `claimScratchSession`，D5；锁属于进程、不随 isolate 退出）+ 引擎包（[installEngineHostBindings]）+
+/// ASR 包（[installAsrHostBindings]）。每个 `@pragma('vm:entry-point')` 入口与
+/// `main` 在 `runApp` 之前调用：副 engine（Android `:popup` / `:second_screen` 进程、
+/// 主进程里的无界面复习写入引擎、workmanager 的后台引擎）不跑 `main()`，各自调这一个
+/// 函数。入口必经这里由 analyzer 规则 `fushi_process_entry_claims_scratch_session`
+/// 守（BUG-4940）。
 void installEntryPointHostBindings() {
+  // 先于一切：之后的装配与入口代码落的在途文件都在有锁保护的会话里。
+  claimScratchSession();
   installEngineHostBindings();
   installAsrHostBindings();
 }
