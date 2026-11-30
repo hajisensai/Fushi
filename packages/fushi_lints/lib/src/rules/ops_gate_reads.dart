@@ -13,7 +13,7 @@ import 'raw_pref_access.dart';
 ///
 /// **不变式**：`lib/src/ops/`（`op_gates.dart` 除外）里，凡是**引用**（调用、tear-off、
 /// 取值、`[]` 运算符）解析到门状态读取面上的元素——读取面含判据的**底层原语**：偏好库的
-/// 原语读取面（声明处带 `@rawPrefAccess` 的成员及其全部覆写 / 实现、值类型带标记的整表
+/// 原语读取面（声明处带 `@rawPrefAccess` / `@rawPrefPrefixAccess` 的成员及其全部覆写 / 实现、值类型带标记的整表
 /// 句柄，见 [isRawPrefAccess]；规则里不列成员名，新增的原语在声明处打标记即纳入，漏打由
 /// `fushi_raw_pref_access` 判红），**键无论怎么来**——或常量值等于门状态键的表达式，都算
 /// 一处读取，逐文件按种类登记。
@@ -52,7 +52,7 @@ import 'raw_pref_access.dart';
 /// | `readonly` | `AppModel.storageReadonly`、`FushiDatabase.writeGate`、`OpGates.isReadonly`、`StorageWriteGate` / `StorageReadonlyAuthority` / `ManagedFileWrites` / `MigrationReadonlyPref` 的任何成员；值等于只读偏好键的常量表达式 |
 /// | `store` | `StoreRestrictedCapability.isAvailable` / `.availableOn`、`store_compliance.dart` 与 `music_plugin_gate.dart` 的顶层判据 |
 /// | `platform` | `hostPlatform` / `debugHostPlatformOverride`、`PlatformServices.isWindows` / `.isDesktop` / `.isIOS` / `.isAndroid`、Flutter 的 `defaultTargetPlatform`、`dart:io` 的 `Platform.isXxx` |
-/// | `pref` | 偏好原语读取面（[isRawPrefAccess]：`@rawPrefAccess` 派生，含覆写与整表句柄），键无论怎么来 |
+/// | `pref` | 偏好原语读取面（[isRawPrefAccess]：`@rawPrefAccess` / `@rawPrefPrefixAccess` 派生，含覆写与整表句柄），键无论怎么来 |
 class OpsGateReadsRule extends RatchetedRule {
   OpsGateReadsRule()
     : super(OpsGateReads.ledger, description: '控制通道里读横切门状态的每一处都登记；拒绝调用只能声明门');
@@ -156,7 +156,7 @@ _surface = <(String, String?, String, String)>[
 ];
 
 /// [element] 落在门状态读取面上时回它的 kind。偏好原语（`pref`）由声明处的
-/// `@rawPrefAccess` 标记派生（[isRawPrefAccess]），这里不列成员名。
+/// `@rawPrefAccess` / `@rawPrefPrefixAccess` 标记派生（[isRawPrefAccess]），这里不列成员名。
 String? opsGateSurfaceKind(Element element) {
   final String? name = element.name;
   final LibraryElement? library = element.library;
