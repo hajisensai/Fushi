@@ -1,9 +1,10 @@
-// Which heavy commands tool/heavy.dart hands to the other machines of the
-// dist_test worker config (tool/dist_test.dart --offload / --analyze /
-// --build) before it would run them here. Pure decisions, unit-tested
-// (test/tools/heavy_offload_test.dart).
+// Which heavy commands may go to the other machines of the dist worker
+// config, and as what scheduler work (tool/sched/sched_work.dart): the one
+// place that decides it for tool/heavy.dart. Pure decisions, unit-tested
+// (test/tools/heavy_offload_test.dart). Where the work then runs is the
+// scheduler's call alone (tool/sched/sched_daemon.dart).
 //
-// Offloaded:
+// May go elsewhere:
 //   - `flutter test` of the app's test/ (run from fushi/) and `flutter test` /
 //     `dart test` of a workspace package's test/ (run from packages/<name>/),
 //     `--coverage` included (the merged lcov is written here);
@@ -17,65 +18,107 @@
 // launches, `--update-goldens`, sharding / file reporters) stays here.
 import 'dart:io';
 
+import '../sched/sched_work.dart';
 import 'dist_plan.dart';
+import 'heavy_budget.dart' show kDartTestBareFlags;
 
+/// What an offloadable command is ([HeavyOffload.kind], history `kind`).
 enum HeavyOffloadKind { test, analyze, build }
 
-class HeavyOffload {
-  const HeavyOffload({required this.kind, required this.distArgs});
+/// A command that may run on another machine.
+sealed class HeavyOffload {
+  const HeavyOffload();
 
-  final HeavyOffloadKind kind;
+  HeavyOffloadKind get kind;
 
-  /// The arguments for tool/dist_test.dart (besides `--config=`).
-  final List<String> distArgs;
+  /// The tool/dist_test.dart arguments of the same job (for logs and tests).
+  List<String> get distArgs;
 }
 
-/// How often a busy remote worker is asked again within one dist_test
-/// attempt (30 s apart): none (2026-11-10, was 2). heavy.dart would rather
-/// run here than wait long, and a run that cannot start here at once keeps
-/// asking the other machines while it queues instead
-/// (test_flow/heavy_offload_rival.dart), so waiting inside the attempt only
-/// held up a run a free slot here could have started.
-const int kHeavyOffloadBusyRetries = 0;
+/// A test run of [package]'s test/: suites [paths] (empty = all of test/).
+class HeavyOffloadTest extends HeavyOffload {
+  const HeavyOffloadTest({
+    required this.package,
+    required this.paths,
+    required this.flutterArgs,
+    this.concurrency,
+    this.coverageOut,
+  });
 
-/// `--busy-retries` of an attempt made while the run already queues here
-/// (heavy_offload_rival.dart): it waits in the workers' own queues
-/// (tool/dist_test/worker_slot.sh) for about ten minutes instead of coming
-/// back at the first "in use", so a worker gives it its checkout after the
-/// batch it is on. It costs this machine nothing -- the run queues here all
-/// the while, and dist_test leaves those queues the moment a slot here took
-/// the run (the claim file).
-const int kHeavyOffloadQueuedBusyRetries = 20;
+  /// `fushi` or `packages/<name>`.
+  final String package;
+  final List<String> paths;
 
-/// [distArgs] of a [HeavyOffload] with the patience of an attempt made while
-/// the run queues here ([kHeavyOffloadQueuedBusyRetries]), and without a
-/// local worker ([kDistNoLocalFlag]): the run's own queue here is this
-/// machine's bid, a local worker in dist_test would queue a second time.
-/// Only dist_test's own options are touched: nothing after a `--` (a
-/// build's command).
-List<String> heavyOffloadQueuedArgs(List<String> distArgs) {
-  final int end = distArgs.indexOf('--');
-  return <String>[
-    kDistNoLocalFlag,
-    for (int i = 0; i < distArgs.length; i++)
-      (end < 0 || i < end) && distArgs[i].startsWith('--busy-retries=')
-          ? '--busy-retries=$kHeavyOffloadQueuedBusyRetries'
-          : distArgs[i],
+  /// Name / tag filters ..., `--name=value` form, without `--coverage`.
+  final List<String> flutterArgs;
+
+  /// An explicit `-j N`: caps every node's processes.
+  final int? concurrency;
+
+  /// Where the merged lcov goes (absolute, `/`); null: no coverage.
+  final String? coverageOut;
+
+  @override
+  HeavyOffloadKind get kind => HeavyOffloadKind.test;
+
+  @override
+  List<String> get distArgs => <String>[
+    if (package != kDistAppPackage) '--package=$package',
+    if (coverageOut != null) ...<String>[
+      '--coverage',
+      '--coverage-out=$coverageOut',
+    ],
+    if (concurrency != null) '--concurrency=$concurrency',
+    ...flutterArgs,
+    ...paths,
   ];
 }
 
-/// How long heavy.dart lets an offloaded run go past `--max-minutes` before
-/// it kills it: dist_test enforces the same limit itself (killing the remote
-/// run, releasing the worker), so this is only for one that hangs doing so.
-const Duration kHeavyOffloadStopGrace = Duration(minutes: 5);
+/// `flutter analyze` of the app.
+class HeavyOffloadAnalyze extends HeavyOffload {
+  const HeavyOffloadAnalyze({required this.options, required this.paths});
+
+  final List<String> options;
+  final List<String> paths;
+
+  SchedAnalyzeWork get work => SchedAnalyzeWork(options: options, paths: paths);
+
+  @override
+  HeavyOffloadKind get kind => HeavyOffloadKind.analyze;
+
+  @override
+  List<String> get distArgs => <String>['--analyze', ...paths, ...options];
+}
+
+/// A compile check.
+class HeavyOffloadBuild extends HeavyOffload {
+  const HeavyOffloadBuild(this.build);
+
+  final DistBuild build;
+
+  SchedBuildWork get work => SchedBuildWork.of(build);
+
+  @override
+  HeavyOffloadKind get kind => HeavyOffloadKind.build;
+
+  @override
+  List<String> get distArgs => <String>[
+    '--build',
+    '--',
+    if (build.tool == 'flutter') ...<String>['flutter', 'build'],
+    if (build.tool == 'gradle') 'gradlew',
+    ...build.args,
+  ];
+}
 
 /// `FUSHI_HEAVY_OFFLOAD=off` keeps every heavy run on this machine.
 bool heavyOffloadDisabled(Map<String, String> env) =>
     (env['FUSHI_HEAVY_OFFLOAD'] ?? '').toLowerCase() == 'off';
 
-/// The worker config to offload with: `FUSHI_DIST_CONFIG`, else
-/// tool/dist_test/workers.local.json under [appDir] (dist_test's default).
-/// Null when neither exists.
+/// The worker config the scheduler reads its remote nodes from:
+/// `FUSHI_DIST_CONFIG`, else tool/dist_test/workers.local.json under
+/// [appDir]. Null when neither exists (no remote node then). The client
+/// hands it to the daemon at hello (sched_client.dart).
 String? heavyOffloadConfig(
   Map<String, String> env,
   String appDir, {
@@ -114,7 +157,7 @@ String? heavyOffloadWhere(String cwd, String root) {
 }
 
 /// `flutter test` options that only make sense here: they write files on this
-/// machine (other than the coverage dist_test merges back), or shard / report
+/// machine (other than the merged coverage), or shard / report
 /// in their own way.
 const Set<String> _localOnlyTestOptions = <String>{
   '--update-goldens',
@@ -140,7 +183,7 @@ const Map<String, String> _testValueOptions = <String, String>{
   '--test-randomize-ordering-seed': '--test-randomize-ordering-seed',
 };
 
-/// What dist_test takes care of itself: dropped from the command.
+/// What the scheduler's batches take care of themselves: dropped.
 bool _droppedTestOption(String a) =>
     a == '--no-pub' || a.startsWith('--reporter=') || a.startsWith('-r');
 
@@ -169,10 +212,166 @@ bool _droppedTestOption(String a) =>
 
 /// A value the shim passes on unchanged (worker_shim.sh check_flutter_arg).
 final RegExp _plainValue = RegExp(r'^[A-Za-z0-9_,.:+][A-Za-z0-9_,.:+-]*$');
-final RegExp _plainFlag = RegExp(r'^--[a-z][a-z-]*$');
 
-/// [command] (resolved: the executable first) as an offload, or null when it
-/// runs here. [where]: the directory it runs in, relative to the checkout
+/// Bare `flutter test` flags a scheduler batch passes on to every node's
+/// `flutter test` (flutter_tools' commands/test.dart). Anything else that
+/// looks like a flag is not one every node's `flutter test` takes -- an
+/// unknown or removed flag (`--config`, `--offload`, ...) used to reach
+/// every batch and fail its argument parsing (2026-11-30) -- so such a run
+/// does not become a job: heavy.dart runs it here, where flutter itself says
+/// what is wrong, and dist_test.dart refuses it (64).
+const Set<String> _batchFlutterTestFlags = <String>{
+  '--experimental-faster-testing',
+  '--fail-fast',
+  '--no-fail-fast',
+  '--run-skipped',
+  '--no-run-skipped',
+  '--ignore-timeouts',
+  '--test-assets',
+  '--no-test-assets',
+  '--track-widget-creation',
+  '--no-track-widget-creation',
+  '--enable-impeller',
+  '--no-enable-impeller',
+};
+
+/// The arguments after `flutter test` / `dart test` as what a scheduler
+/// test batch takes ([DistTestArgs]), or why it cannot
+/// ([DistTestArgsRejected]).
+sealed class DistTestArgsParse {
+  const DistTestArgsParse();
+}
+
+/// What every batch of the job passes on.
+final class DistTestArgs extends DistTestArgsParse {
+  const DistTestArgs({
+    required this.options,
+    required this.paths,
+    required this.coverage,
+    required this.coveragePath,
+    required this.concurrency,
+  });
+
+  /// Name / tag filters as `--name=value`, and the bare flags a batch takes.
+  final List<String> options;
+
+  /// Every non-option argument, as given (the caller judges paths).
+  final List<String> paths;
+
+  /// `--coverage` (flutter test only).
+  final bool coverage;
+
+  /// `--coverage-path <file>` as given.
+  final String? coveragePath;
+
+  /// An explicit `-j N`.
+  final int? concurrency;
+}
+
+/// An argument no batch can take: [reason] names it.
+final class DistTestArgsRejected extends DistTestArgsParse {
+  const DistTestArgsRejected(this.reason);
+
+  final String reason;
+}
+
+/// [args] (after `flutter test`, or `dart test` when [dart]) judged as the
+/// options of a scheduler test job: the one place that decides which test
+/// options a batch passes on, for heavy.dart's offload plan
+/// ([planHeavyOffload]) and dist_test.dart alike. A batch drops `--no-pub`
+/// and the reporter (it runs its own); options that write files here or
+/// shard / report on their own, flags that are not in the batch's list and
+/// values the worker shim would refuse are rejected.
+DistTestArgsParse parseDistTestArgs(List<String> args, {required bool dart}) {
+  final Set<String> bareFlags = dart
+      ? kDartTestBareFlags
+      : _batchFlutterTestFlags;
+  final List<String> options = <String>[];
+  final List<String> paths = <String>[];
+  bool coverage = false;
+  String? coveragePath;
+  int? concurrency;
+  for (int i = 0; i < args.length; i++) {
+    final String a = args[i];
+    final ({int? value, int taken})? jobs = _concurrencyAt(args, i);
+    if (jobs != null) {
+      // An explicit `-j N` caps every node's processes at N: it is often
+      // there for a reason (a shared resource), and must not silently become
+      // the worker's own count.
+      if (jobs.value == null) {
+        return DistTestArgsRejected('$a: not a positive process count');
+      }
+      concurrency = jobs.value;
+      i += jobs.taken - 1;
+      continue;
+    }
+    if (a == '-r' || a == '--reporter') {
+      i++; // the dropped option's value
+      continue;
+    }
+    if (_droppedTestOption(a)) continue;
+    if (!a.startsWith('-')) {
+      paths.add(a);
+      continue;
+    }
+    final int eq = a.indexOf('=');
+    final String name = eq < 0 ? a : a.substring(0, eq);
+    if (_localOnlyTestOptions.contains(name)) {
+      return DistTestArgsRejected('$name only works on this machine');
+    }
+    // `dart test --coverage=<dir>` writes VM json, not lcov: stays here.
+    if (name == '--coverage' || name == '--coverage-path') {
+      if (dart) return DistTestArgsRejected('dart test $name stays here');
+      if (name == '--coverage') {
+        if (eq >= 0) return DistTestArgsRejected('$a takes no value');
+        coverage = true;
+      } else {
+        coveragePath = eq >= 0
+            ? a.substring(eq + 1)
+            : (i + 1 < args.length ? args[++i] : null);
+        if (coveragePath == null || coveragePath.isEmpty) {
+          return const DistTestArgsRejected('--coverage-path needs a file');
+        }
+      }
+      continue;
+    }
+    final String? long = _testValueOptions[name];
+    if (long != null) {
+      final String? value = eq >= 0
+          ? a.substring(eq + 1)
+          : (i + 1 < args.length ? args[++i] : null);
+      if (value == null || !_plainValue.hasMatch(value)) {
+        return DistTestArgsRejected(
+          '$name needs a plain value (letters, digits, _,.:+-), got '
+          '${value ?? 'none'}',
+        );
+      }
+      // `--name=value`: a bare value that starts with `test` would read as
+      // a path.
+      options.add('$long=$value');
+      continue;
+    }
+    if (eq < 0 && bareFlags.contains(a)) {
+      options.add(a);
+      continue;
+    }
+    return DistTestArgsRejected(
+      '${dart ? 'dart' : 'flutter'} test option $a is not one a batch passes '
+      'on (name / tag / timeout filters, -j N, '
+      '${dart ? '' : '--coverage, '}${bareFlags.join(' ')})',
+    );
+  }
+  return DistTestArgs(
+    options: options,
+    paths: paths,
+    coverage: coverage,
+    coveragePath: coveragePath,
+    concurrency: concurrency,
+  );
+}
+
+/// [command] (resolved: the executable first) as work other machines may
+/// run, or null when it runs here. [where]: the directory it runs in, relative to the checkout
 /// root ([heavyOffloadWhere]); [cwd]: the same, absolute (coverage lands
 /// under it). [checkOnly]: heavy.dart --check-only, so a build's output is
 /// not wanted here. [exists]: the path exists relative to [cwd].
@@ -191,17 +390,7 @@ HeavyOffload? planHeavyOffload(
           (where == '$kDistAppPackage/android' && exe == 'gradlew'))) {
     final DistBuild? build = distBuildOf(command);
     if (build == null) return null;
-    return HeavyOffload(
-      kind: HeavyOffloadKind.build,
-      distArgs: <String>[
-        '--build',
-        '--busy-retries=$kHeavyOffloadBusyRetries',
-        '--',
-        if (build.tool == 'flutter') ...<String>['flutter', 'build'],
-        if (build.tool == 'gradle') 'gradlew',
-        ...build.args,
-      ],
-    );
+    return HeavyOffloadBuild(build);
   }
   if (!isDistPackageDir(where)) return null;
   final List<String> rest = command.sublist(2);
@@ -240,65 +429,18 @@ HeavyOffload? _planTest(
   required String cwd,
   required bool dart,
 }) {
-  final List<String> options = <String>[];
+  final DistTestArgsParse parsed = parseDistTestArgs(args, dart: dart);
+  if (parsed is! DistTestArgs) return null;
   final List<String> paths = <String>[];
-  bool coverage = false;
-  String? coveragePath;
-  int? concurrency;
-  for (int i = 0; i < args.length; i++) {
-    final String a = args[i];
-    final ({int? value, int taken})? jobs = _concurrencyAt(args, i);
-    if (jobs != null) {
-      // An explicit `-j N` caps every worker's processes at N (dist_test
-      // `--concurrency=N`): it is often there for a reason (a shared
-      // resource), and must not silently become the worker's own count.
-      if (jobs.value == null) return null;
-      concurrency = jobs.value;
-      i += jobs.taken - 1;
-      continue;
-    }
-    if (a == '-r' || a == '--reporter') {
-      i++; // the dropped option's value
-      continue;
-    }
-    if (_droppedTestOption(a)) continue;
-    if (a.startsWith('-')) {
-      final int eq = a.indexOf('=');
-      final String name = eq < 0 ? a : a.substring(0, eq);
-      if (_localOnlyTestOptions.contains(name)) return null;
-      // `dart test --coverage=<dir>` writes VM json, not lcov: stays here.
-      if (name == '--coverage' || name == '--coverage-path') {
-        if (dart) return null;
-        if (name == '--coverage') {
-          if (eq >= 0) return null;
-          coverage = true;
-        } else {
-          coveragePath = eq >= 0
-              ? a.substring(eq + 1)
-              : (i + 1 < args.length ? args[++i] : null);
-          if (coveragePath == null || coveragePath.isEmpty) return null;
-        }
-        continue;
-      }
-      final String? long = _testValueOptions[name];
-      if (long != null) {
-        final String? value = eq >= 0
-            ? a.substring(eq + 1)
-            : (i + 1 < args.length ? args[++i] : null);
-        if (value == null || !_plainValue.hasMatch(value)) return null;
-        // `--name=value`: dist_test would take a bare value that starts with
-        // `test` for a path.
-        options.add('$long=$value');
-        continue;
-      }
-      if (eq >= 0 || !_plainFlag.hasMatch(a)) return null;
-      options.add(a);
-      continue;
-    }
-    final String? path = _testPath(a, exists);
+  for (final String raw in parsed.paths) {
+    final String? path = _testPath(raw, exists);
     if (path == null) return null;
     paths.add(path);
   }
+  final List<String> options = parsed.options;
+  final bool coverage = parsed.coverage;
+  final String? coveragePath = parsed.coveragePath;
+  final int? concurrency = parsed.concurrency;
   final String base = cwd.replaceAll(r'\', '/');
   final String? lcov = !coverage
       ? null
@@ -307,21 +449,16 @@ HeavyOffload? _planTest(
       : _absolute(coveragePath)
       ? coveragePath.replaceAll(r'\', '/')
       : '$base/${coveragePath.replaceAll(r'\', '/')}';
-  return HeavyOffload(
-    kind: HeavyOffloadKind.test,
-    distArgs: <String>[
-      '--offload',
-      '--busy-retries=$kHeavyOffloadBusyRetries',
-      if (package != kDistAppPackage) '--package=$package',
-      if (lcov != null) ...<String>['--coverage', '--coverage-out=$lcov'],
-      if (concurrency != null) '--concurrency=$concurrency',
-      ...options,
-      ...paths,
-    ],
+  return HeavyOffloadTest(
+    package: package,
+    paths: paths,
+    flutterArgs: options,
+    concurrency: concurrency,
+    coverageOut: lcov,
   );
 }
 
-/// A suite file or directory under test/ dist_test can ship, normalized.
+/// A suite file or directory under test/ a remote node can take, normalized.
 String? _testPath(String raw, bool Function(String) exists) {
   String p = raw.replaceAll(r'\', '/');
   while (p.startsWith('./')) {
@@ -352,13 +489,5 @@ HeavyOffload? _planAnalyze(List<String> args, bool Function(String) exists) {
     if (!isSafeDistAnalyzePath(p) || !exists(p)) return null;
     paths.add(p);
   }
-  return HeavyOffload(
-    kind: HeavyOffloadKind.analyze,
-    distArgs: <String>[
-      '--analyze',
-      '--busy-retries=$kHeavyOffloadBusyRetries',
-      ...paths,
-      ...options,
-    ],
-  );
+  return HeavyOffloadAnalyze(options: options, paths: paths);
 }

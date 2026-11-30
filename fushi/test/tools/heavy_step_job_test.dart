@@ -1,4 +1,4 @@
-// 步骤自己的 Job Object（tool/test_flow/heavy_lease.dart 的 HeavyStepJob）：
+// 步骤自己的 Job Object（tool/test_flow/heavy_job.dart 的 HeavyStepJob）：
 // 进了它的进程连同之后起的子进程，在步骤结束时一起被收掉。
 //
 // 背景（2026-11-28/29）：pre_push_check 的全量 flutter analyze 跑在测试的 12 GB
@@ -14,7 +14,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_budget.dart';
-import '../../tool/test_flow/heavy_lease.dart';
+import '../../tool/test_flow/heavy_job.dart';
 
 bool _alive(int pid) {
   final ProcessResult r = Process.runSync('tasklist', <String>[

@@ -30,7 +30,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 - 重活一条命令跑完并取摘要。每次运行先起一个唯一 `<标签>`：`<任务键或 worktree 目录名>-<步骤>-<HHMMSS>`（如 `wf_d14df54e-ef6-15-test-142530`），后面的命令里都写成字面量（不用变量拼路径）：`<命令> > <scratchpad>/<标签>.log 2>&1; echo "<标签> exit=$?" >> <scratchpad>/<标签>.log; tail -n 40 <scratchpad>/<标签>.log`。同一会话的 workflow 子代理共用一个 scratchpad，`test.log` 这类固定名会被别的代理同时截断 / 覆盖，等待时还会读到别人的 `exit=` 行（BUG-5086），所以日志名和 exit 行都带 `<标签>`，重跑也换新 `<标签>`。`timeout` 给 270000（子代理的缓存只保 5 分钟，前台一等超过 5 分钟，下一轮就要把整段上下文重写一遍；到点命令不会被杀，会自动转后台接着跑）；`flutter test` / `analyze` / `build` 照 CLAUDE.md 包 `dart tool/heavy.dart --`。不拆成「起跑 / 轮询 / 看日志」三轮，要跑的测试攒齐一次跑。
 - 转了后台就先做别的；确实无事可做时一片一片地等，每片不超过 4 分钟：`timeout 240 bash -c "until grep -q '^<标签> exit=' <scratchpad>/<标签>.log; do sleep 20; done"; tail -n 40 <scratchpad>/<标签>.log`，没等到就原样再发一片，不短间隔反复看。
 - 累计等了约 15 分钟还没完就不再等（25 万上下文的代理每 4 分钟一片、每片按缓存价重读一遍，等 15 分钟的花费已接近新开一个代理；2026-11-22 从 30 分钟下调）：回报 `部分完成`，写明还在跑的命令、日志路径、`<标签>` 和判绿办法（等到 `<标签> exit=` 行再看退出码），由委托方接手。除此之外不带着还在跑的后台任务结束——委托方会为它被白白唤醒一次。
-- 排队一眼就等不完的不等：子代理里的 `heavy.dart` 由 hook 自动带 `--wait-max-min=10`，队列按历史运行时长预测 10 分钟内轮不到槽位时立刻退出 75、末行 `gives up now: predicted to wait about N more min`。见到它不重试、不改成前台硬等，回报 `未跑（排队预计 N 分钟）` 并原样给出命令，由委托方攒进汇总批次跑（2026-11-22 用户拍板「已经可以预测等不完，那不弄更好」）。
+- 排队一眼就等不完的不等：子代理里的 `heavy.dart` 由 hook 自动带 `--wait-max-min=10`，调度器的 ETA（当前占用 + 历史运行时长）预测 10 分钟内轮不到时立刻退出 75、末行 `gives up now: predicted to wait about N more min`。见到它不重试、不改成前台硬等，回报 `未跑（排队预计 N 分钟）` 并原样给出命令，由委托方攒进汇总批次跑（2026-11-22 用户拍板「已经可以预测等不完，那不弄更好」）。
 
 回报（委托方只看得到这一段）：
 - 第一行写状态：`完成` / `部分完成` / `受阻` / `需改派`。
@@ -95,11 +95,11 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 ## 验证
 
 - 文档改动：`git diff --cached --check` 即可。
-- **本机重活一律走租约**：在 `fushi/` 下写成 `dart tool/heavy.dart -- <原命令>`（`flutter test` / `analyze` / `build` / `gradlew` / `run_windows_itest.ps1`）；test 与 analyze 自动外包给 dist 机器，只验能编过的构建加 `--check-only`。（[heavy-lease.md](docs/agent/heavy-lease.md)）
+- **本机重活一律经 heavy.dart**：在 `fushi/` 下写成 `dart tool/heavy.dart -- <原命令>`（`flutter test` / `analyze` / `build` / `gradlew` / `run_windows_itest.ps1`），由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
 - **开 PR 不跑全量，合并时跑一次**（2026-11-24 用户拍板）：开发分支 push / 开 PR 前本机**不跑**全量 `flutter analyze`，`dart format` + 定向测试做完就推（要早看静态错用 `dart tool/heavy.dart -- dart analyze <改动文件>`），PR 上的 analyze 由 CI 快门跑。全量 `dart tool/heavy.dart -- flutter analyze --no-pub` 只由**合并任务**在审查完、合并结果提交后、推 `develop` 前跑一次（批量合并只在集成结果上跑一次）；不经 PR 直推 `develop` 的改动推前同样跑这一次。开发会话不为 PR CI 留守（见下一条）。（[细则](docs/agent/rules-detail.md#全量-analyze-只在合并时跑)）
-- **等待不烧缓存**（2026-11-20，实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由**合并任务**在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：前台 `timeout` 不超过 270000，等待切成不超过 4 分钟一片；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，排队预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑（写在 `.claude/agents/*.md`，`tool/claude_hooks/subagent_wait_slice.mjs` 兜底）。
+- **等待不烧缓存**（2026-11-20，实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由**合并任务**在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：前台 `timeout` 不超过 270000，等待切成不超过 4 分钟一片；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑（写在 `.claude/agents/*.md`，`tool/claude_hooks/subagent_wait_slice.mjs` 兜底）。
 - **PR CI 默认只跑快门**（analyze + 守卫 + 直接受影响的测试），全量在合并后的 `develop` 上跑；改了原生 / Android / pubspec / `fushi/tool/` 等才在 PR 上自动跑全量。**不为全量空等**：快门绿就算 PR CI 过；要在分支上跑全量用 `gh workflow run main.yml --ref <分支>` 或 `full-ci` 标签。（[build.md](docs/agent/build.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）
-- Dart 改动：`dart format` 改动文件；测试只定向跑新增 / 改动的文件并合成一次 `flutter test a_test.dart b_test.dart --no-pub`，本地不跑全量（全量走 `dart tool/dist_test.dart --config=D:/fushi-dist/workers.local.json`）。**判绿只认退出码 + 实际执行数**，零执行的红不算红，也不许拿伪红跳过真红。（[细则](docs/agent/rules-detail.md#dartflutter-改动的测试纪律)）
+- Dart 改动：`dart format` 改动文件；测试只定向跑新增 / 改动的文件并合成一次 `flutter test a_test.dart b_test.dart --no-pub`，本地不跑全量（全量走 `dart tool/dist_test.dart`，节点取 `FUSHI_DIST_CONFIG`）。**判绿只认退出码 + 实际执行数**，零执行的红不算红，也不许拿伪红跳过真红。（[细则](docs/agent/rules-detail.md#dartflutter-改动的测试纪律)）
 - **绿结果不重跑**（2026-11-22）：`heavy.dart` 把 test / analyze 的绿结果按「工作树内容 + 命令」记住，任何 worktree 同内容同命令再跑直接回 `CACHED PASS`、不排队，那就是绿，不加 `--no-cache`。审查代理不重跑实现方已贴出绿结果的测试；全量 / 成片目录不在子代理里等，交委托方汇总一次跑。（[heavy-lease.md](docs/agent/heavy-lease.md#绿结果缓存)）
 - Rust 改动（`native/fushi_*`）：「编译—测试」循环用 `cargo test --profile quick --lib <过滤>`（不做 fat LTO、增量编译，fushi_fsrs 改一行重编约 8 秒；`--release` 是 7～15 分钟），一大批测试用 `bash tool/rust_test.sh <crate> [过滤]`（分进程跑，全量快一倍多），**不拿 `cargo test --release` 当循环**，`id_audit` 与默认构建本地只跑一种。`--release` 只用于出产物（`build_*` / `tool/native_libs.ps1`）和量性能，全量 release 测试交给 PR CI 的 `native-*-gate`。一个 worktree 一个 target 目录，不另设共用的 `CARGO_TARGET_DIR`。（[build.md](docs/agent/build.md#rust-本地开发循环quick-profile)）
 - PR 合入 `develop` 后加跑目录枚举型守卫整批（清单在 [fast-workflow.md](docs/agent/fast-workflow.md)「合并后必跑」）。
@@ -136,7 +136,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 | 学习统计域 | [statistics.md](docs/agent/statistics.md) |
 | Galgame Hook | [galgame-hooking.md](docs/agent/galgame-hooking.md) |
 | 远程操作社区志愿者电脑做 galgame 适配（一个会话控多台、MCP 网关、打包） | [remote-adapt.md](docs/agent/remote-adapt.md) |
-| 本机重活租约 | [heavy-lease.md](docs/agent/heavy-lease.md) |
+| 本机重活与算力调度（heavy.dart / dist_test / 常驻调度器） | [heavy-lease.md](docs/agent/heavy-lease.md) |
 | 符号索引（按名字查定义 / 引用、定时刷新、改动文件降级） | [tool/symindex/README.md](tool/symindex/README.md) |
 | 在线源 / 浏览 / 应用内反馈 | [online-sources.md](docs/agent/online-sources.md) |
 | 动画刮削 | [anime-scraping.md](docs/agent/anime-scraping.md) |

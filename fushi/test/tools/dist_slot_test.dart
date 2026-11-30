@@ -1,8 +1,9 @@
-// Contract of tool/dist_test/worker_slot.sh: who has a worker checkout, one
-// batch at a time, in the order the runs asked. The script is run for real
-// (bash) on a throwaway git checkout, alone and behind worker_shim.sh.
+// Contract of tool/dist_test/worker_slot.sh: who has a worker checkout. The
+// scheduler daemon takes a checkout's lock once and keeps it, so a take
+// either gets the lock at once or is turned down busy (no queue, no yield).
+// The script is run for real (bash) on a throwaway git checkout, alone and
+// behind worker_shim.sh.
 
-import 'dart:async';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -11,7 +12,6 @@ const String _slot = 'tool/dist_test/worker_slot.sh';
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261115-120000-aaaa';
 const String _runB = '20261115-120001-bbbb';
-const String _runC = '20261115-120002-cccc';
 
 /// Git Bash on Windows (never the WSL `bash.exe` System32 may put first),
 /// `bash` elsewhere.
@@ -46,158 +46,135 @@ void main() {
   ProcessResult slot(String verb, String run, [String? wait]) =>
       Process.runSync(bash, <String>[_slot, verb, checkout, run, ?wait]);
 
-  File ticket(String run) => File('$checkout/.git/fushi-dist/queue/$run');
+  Directory queue() => Directory('$checkout/.git/fushi-dist/queue');
+  void age(String path) =>
+      Process.runSync(bash, <String>['-c', 'touch -t 202001010000 "$path"']);
+  int heartbeat() => Directory(
+    '$checkout/.git/fushi-dist/lock',
+  ).statSync().modified.millisecondsSinceEpoch;
   String owner() =>
       File('$checkout/.git/fushi-dist/lock/owner').readAsStringSync().trim();
   bool locked() => Directory('$checkout/.git/fushi-dist/lock').existsSync();
 
-  test('a free checkout is taken at once and leaves no ticket', () {
+  test('exes: a capability counts when one of its programs is on PATH; '
+      'arguments are checked', () {
+    final ProcessResult r = Process.runSync(bash, <String>[
+      _slot,
+      'exes',
+      'shell=no-such-program-x,bash',
+      'gone=no-such-program-y',
+      'tool=git',
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect('${r.stdout}'.trim(), 'exes=shell,tool');
+    final ProcessResult none = Process.runSync(bash, <String>[
+      _slot,
+      'exes',
+      'gone=no-such-program-y',
+    ]);
+    expect('${none.stdout}'.trim(), 'exes=');
+    final ProcessResult bad = Process.runSync(bash, <String>[
+      _slot,
+      'exes',
+      r'x=$(touch y)',
+    ]);
+    expect(bad.exitCode, 2);
+  });
+
+  test('a free checkout is taken at once; no queue is kept', () {
     final ProcessResult r = slot('take', _runA, '0');
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect('${r.stdout}', contains('locked'));
     expect(owner(), _runA);
-    expect(ticket(_runA).existsSync(), isFalse);
-    // Asked again by the run that has it (a lost answer): still its lock.
-    expect(slot('take', _runA, '0').exitCode, 0);
+    expect(queue().existsSync(), isFalse);
   });
 
-  test('a second run is turned down as busy and keeps its place', () {
+  test('taken again by the run that has it: still its lock, heartbeat '
+      'refreshed', () {
     expect(slot('take', _runA, '0').exitCode, 0);
-    final ProcessResult b = slot('take', _runB, '0');
+    age('$checkout/.git/fushi-dist/lock');
+    final int before = heartbeat();
+    final ProcessResult again = slot('take', _runA, '0');
+    expect(again.exitCode, 0, reason: '${again.stderr}');
+    expect(owner(), _runA);
+    expect(heartbeat(), greaterThan(before));
+  });
+
+  test('another run is turned down busy at once, whatever wait it asks', () {
+    expect(slot('take', _runA, '0').exitCode, 0);
+    final Stopwatch sw = Stopwatch()..start();
+    final ProcessResult b = slot('take', _runB, '30');
     expect(b.exitCode, 75);
-    expect('${b.stderr}', contains('busy: in use by dist_test run $_runA'));
-    expect(ticket(_runB).existsSync(), isTrue);
+    expect(
+      '${b.stderr}'.trim(),
+      matches(
+        RegExp(
+          '^busy: in use by dist_test run $_runA '
+          r'\(between steps, last heartbeat \d+s ago\)$',
+        ),
+      ),
+    );
+    expect(sw.elapsed.inSeconds, lessThan(20), reason: 'the wait is ignored');
     expect(owner(), _runA);
+    expect(queue().existsSync(), isFalse);
   });
 
-  test('yield keeps the checkout when nobody waits', () {
+  test('a lock without a heartbeat for 15 minutes is taken over', () {
     expect(slot('take', _runA, '0').exitCode, 0);
-    final ProcessResult y = slot('yield', _runA);
-    expect(y.exitCode, 0);
-    expect('${y.stdout}'.trim(), 'kept');
-    expect(owner(), _runA);
-  });
-
-  test('yield hands the checkout to a waiting run, which then goes first', () {
-    // B has it, A asks and waits.
-    expect(slot('take', _runB, '0').exitCode, 0);
-    expect(slot('take', _runA, '0').exitCode, 75);
-
-    final ProcessResult y = slot('yield', _runB);
-    expect('${y.stdout}'.trim(), 'yielded');
-    expect(locked(), isFalse);
-
-    // B wants its next batch at once: A asked first, so B is turned down
-    // although the lock is free ...
-    final ProcessResult again = slot('take', _runB, '0');
-    expect(again.exitCode, 75, reason: '${again.stdout}${again.stderr}');
-    expect(locked(), isFalse);
-    // ... and A gets it.
-    expect(slot('take', _runA, '0').exitCode, 0);
-    expect(owner(), _runA);
-    // After A's batch the checkout goes back to B, which still waits.
-    expect('${slot('yield', _runA).stdout}'.trim(), 'yielded');
-    expect(slot('take', _runB, '0').exitCode, 0);
+    age('$checkout/.git/fushi-dist/lock');
+    final ProcessResult b = slot('take', _runB, '0');
+    expect(b.exitCode, 0, reason: '${b.stderr}');
     expect(owner(), _runB);
   });
 
-  test('the order is when a run first asked, not its name', () {
-    expect(slot('take', _runC, '0').exitCode, 0);
-    Directory('$checkout/.git/fushi-dist/queue').createSync(recursive: true);
-    // B queued long before A; both are asking right now.
-    ticket(_runB).writeAsStringSync('100\n');
-    ticket(_runA).writeAsStringSync('200\n');
-    expect(slot('drop', _runC).exitCode, 0);
-
-    expect(slot('take', _runA, '0').exitCode, 75);
-    expect(ticket(_runA).readAsStringSync().trim(), '200', reason: 'kept');
-    expect(slot('take', _runB, '0').exitCode, 0);
-    expect(owner(), _runB);
-  });
-
-  test('a run that stopped asking does not hold the others up', () {
-    expect(slot('take', _runC, '0').exitCode, 0);
-    expect(slot('take', _runB, '0').exitCode, 75);
-    // B went silent half a minute ago: not asking right now.
-    ticket(
-      _runB,
-    ).setLastModifiedSync(DateTime.now().subtract(const Duration(seconds: 40)));
-    expect('${slot('yield', _runC).stdout}'.trim(), 'kept');
-    expect(slot('drop', _runC).exitCode, 0);
+  test('drop removes the run\'s ref and only the run\'s own lock', () {
     expect(slot('take', _runA, '0').exitCode, 0);
-    expect(owner(), _runA);
-    expect(ticket(_runB).existsSync(), isTrue, reason: 'place kept for now');
-
-    // Silent for minutes: the ticket goes.
-    ticket(
-      _runB,
-    ).setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 5)));
-    expect(slot('yield', _runA).exitCode, 0);
-    expect(ticket(_runB).existsSync(), isFalse);
-  });
-
-  test('yield by a run whose lock was taken over says lost', () {
-    expect(slot('take', _runA, '0').exitCode, 0);
-    expect('${slot('yield', _runB).stdout}'.trim(), 'lost');
-    expect(owner(), _runA);
-  });
-
-  test('drop removes the ticket and only the run\'s own lock', () {
-    expect(slot('take', _runA, '0').exitCode, 0);
-    expect(slot('take', _runB, '0').exitCode, 75);
+    final ProcessResult commit = Process.runSync('git', <String>[
+      '-C',
+      checkout,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'x',
+    ]);
+    expect(commit.exitCode, 0, reason: '${commit.stderr}');
+    expect(
+      Process.runSync('git', <String>[
+        '-C',
+        checkout,
+        'update-ref',
+        'refs/dist/$_runA',
+        'HEAD',
+      ]).exitCode,
+      0,
+    );
     expect(slot('drop', _runB).exitCode, 0);
-    expect(ticket(_runB).existsSync(), isFalse);
     expect(owner(), _runA, reason: 'not B\'s lock');
     expect(slot('drop', _runA).exitCode, 0);
     expect(locked(), isFalse);
-  });
-
-  test('a waiting take gets the checkout as soon as it is given up', () async {
-    expect(slot('take', _runA, '0').exitCode, 0);
-    final Stopwatch sw = Stopwatch()..start();
-    final Future<ProcessResult> waiting = Process.run(bash, <String>[
-      _slot,
-      'take',
-      checkout,
-      _runB,
-      '30',
-    ]);
-    // Until B's ticket is there.
-    while (!ticket(_runB).existsSync() && sw.elapsed.inSeconds < 20) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    expect('${slot('yield', _runA).stdout}'.trim(), 'yielded');
-    final ProcessResult b = await waiting;
-    expect(b.exitCode, 0, reason: '${b.stderr}');
-    expect(owner(), _runB);
-    expect(sw.elapsed.inSeconds, lessThan(25), reason: 'not the whole wait');
-  });
-
-  test('a take that waits stops when its run is dropped', () async {
-    expect(slot('take', _runA, '0').exitCode, 0);
-    final Stopwatch sw = Stopwatch()..start();
-    final Future<ProcessResult> waiting = Process.run(bash, <String>[
-      _slot,
-      'take',
-      checkout,
-      _runB,
-      '30',
-    ]);
-    while (!ticket(_runB).existsSync() && sw.elapsed.inSeconds < 20) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    expect(slot('drop', _runB).exitCode, 0);
-    final ProcessResult b = await waiting;
-    expect(b.exitCode, 75);
-    expect('${b.stderr}', contains('gave the checkout up'));
-    expect(owner(), _runA);
-    expect(sw.elapsed.inSeconds, lessThan(25));
+    expect(
+      Process.runSync('git', <String>[
+        '-C',
+        checkout,
+        'rev-parse',
+        '--verify',
+        '-q',
+        'refs/dist/$_runA',
+      ]).exitCode,
+      isNot(0),
+    );
   });
 
   test('arguments are checked before anything is touched', () {
     expect(slot('take', 'not-a-run', '0').exitCode, 2);
     expect(slot('take', _runA, 'x').exitCode, 2);
     expect(slot('steal', _runA).exitCode, 2);
+    expect(slot('yield', _runA).exitCode, 2, reason: 'no yield any more');
     expect(
       Process.runSync(bash, <String>[
         _slot,
@@ -230,43 +207,45 @@ void main() {
       File('${home.path}/limits').writeAsStringSync('MIN_FREE_DISK_GB=0\n');
     });
 
-    test('with slot.sh installed: queued lock, yield, finish', () {
+    test('with slot.sh installed: lock held across asks, finish', () {
       File(_slot).copySync('${home.path}/slot.sh');
-      expect('${shim('hello').stdout}', contains('queue=yes'));
+      final String hello = '${shim('hello').stdout}';
+      expect(hello, contains('queue=yes'));
+      expect(hello, contains('min_free_disk_gb=0'));
 
       final ProcessResult a = shim('lock 1 $_runA 0');
       expect(a.exitCode, 0, reason: '${a.stderr}');
       final ProcessResult b = shim('lock 1 $_runB 0');
       expect(b.exitCode, 75);
       expect('${b.stderr}', contains('in use by dist_test run $_runA'));
+      // The scheduler asks again under its tenure: still its lock.
+      expect(shim('lock 1 $_runA 0').exitCode, 0);
+      expect(shim('lock 1 $_runA').exitCode, 0);
+      expect(owner(), _runA);
 
-      expect('${shim('yield 1 $_runA').stdout}'.trim(), 'yielded');
-      expect(shim('lock 1 $_runA').exitCode, 75, reason: 'B asked first');
+      expect(shim('finish 1 $_runB').exitCode, 0);
+      expect(owner(), _runA, reason: 'not B\'s lock');
+      expect(shim('finish 1 $_runA').exitCode, 0);
+      expect(locked(), isFalse);
       expect(shim('lock 1 $_runB 0').exitCode, 0);
       expect(owner(), _runB);
-
-      expect(shim('finish 1 $_runA').exitCode, 0);
-      expect(ticket(_runA).existsSync(), isFalse);
-      expect(owner(), _runB, reason: 'not A\'s lock');
-      expect(shim('finish 1 $_runB').exitCode, 0);
-      expect(locked(), isFalse);
     });
 
-    test('without slot.sh: the wait is accepted, yield keeps the lock', () {
+    test('without slot.sh: the wait is accepted, finish releases', () {
       expect('${shim('hello').stdout}', contains('queue=no'));
       expect(shim('lock 1 $_runA 25').exitCode, 0);
       expect(shim('lock 1 $_runB 25').exitCode, 75);
-      expect('${shim('yield 1 $_runA').stdout}'.trim(), 'kept');
       expect(owner(), _runA);
       expect(shim('finish 1 $_runA').exitCode, 0);
       expect(locked(), isFalse);
     });
 
-    test('lock and yield take plain words only', () {
+    test('lock takes plain words only; yield is no verb any more', () {
       expect(shim('lock 1 $_runA soon').exitCode, 2);
       expect(shim('lock 1 $_runA 1 2').exitCode, 2);
-      expect(shim('yield 1').exitCode, 2);
-      expect(shim('yield 9 $_runA').exitCode, 2);
+      final ProcessResult y = shim('yield 1 $_runA');
+      expect(y.exitCode, 2);
+      expect('${y.stderr}', contains('not allowed: yield'));
     });
   });
 }

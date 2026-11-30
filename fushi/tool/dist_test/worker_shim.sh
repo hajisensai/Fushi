@@ -11,13 +11,13 @@
 # SSH_ORIGINAL_COMMAND, whatever the client asked for. Only these are accepted,
 # every argument checked against a fixed pattern:
 #
-#   hello                              platform, Flutter, cores, memory, pause,
-#                                      toolchains for compile checks
-#   lock <slot> <runId> [wait]         take checkout <slot>: queued behind
-#                                      the runs already asking, waiting up to
-#                                      [wait] seconds (slot.sh `take`)
-#   yield <slot> <runId>               after a batch: let a waiting run have
-#                                      the checkout (`yielded`) or keep it
+#   hello [<cap>=<prog>,... ...]       platform, Flutter, cores, memory, pause,
+#                                      toolchains for compile checks; with
+#                                      arguments also `exes=` (slot.sh `exes`:
+#                                      the host executables this machine has)
+#   lock <slot> <runId> [wait]         take checkout <slot> now or turn the
+#                                      request down busy (slot.sh `take`;
+#                                      [wait] is accepted and ignored)
 #   git-receive-pack '<work|work-N>'   receive the run's snapshot commit
 #   prepare <slot> <sha>               check it out, pub get, native libraries
 #   run <slot> <concurrency> [args]    one batch; test files on stdin
@@ -25,8 +25,7 @@
 #   build <slot> flutter|gradle ...    compile check (worker_build.sh); only
 #                                      its log comes back, never what it built
 #   kill <slot>                        stop that slot's batch / analyze / build
-#   finish <slot> <runId>              drop the run's ref, lock and place
-#                                      in the queue
+#   finish <slot> <runId>              drop the run's ref and lock
 #
 # Anything else is refused. Nothing outside $FUSHI_WORKER_HOME is written by
 # the shim itself; the tests and builds it runs are the requester's code (that
@@ -228,6 +227,7 @@ cmd_hello() {
   echo "cores=$(cores)"
   echo "free_mem_mb=$(free_mem_mb)"
   echo "free_disk_gb=$(free_disk_gb)"
+  echo "min_free_disk_gb=$(limit MIN_FREE_DISK_GB 20)"
   echo "max_slots=$(max_slots)"
   echo "max_concurrency=$(max_concurrency)"
   echo "paused=$(paused && echo yes || echo no)"
@@ -239,6 +239,12 @@ cmd_hello() {
     for kv in ${prep_env[@]+"${prep_env[@]}"}; do export "${kv?}"; done
     build_toolchains
   )"
+  # The scheduler names the host executables it asks about (slot.sh checks
+  # each argument); an older slot.sh prints nothing, and no `exes=` line is
+  # read as none.
+  if [ $# -gt 0 ] && [ -f "$W/slot.sh" ]; then
+    bash "$W/slot.sh" exes "$@" 2>/dev/null
+  fi
 }
 
 cmd_lock() {
@@ -282,8 +288,8 @@ cmd_lock() {
     fi
   fi
   mkdir -p .git/fushi-dist
-  # The queue (worker_setup installs worker_slot.sh as slot.sh): runs take
-  # the checkout in the order they asked, one batch at a time.
+  # worker_setup installs worker_slot.sh as slot.sh: the lock, its
+  # heartbeat and the takeover of a stale one.
   if [ -f "$W/slot.sh" ]; then
     exec bash "$W/slot.sh" take "$dir" "$2" "$wait"
   fi
@@ -529,19 +535,6 @@ cmd_kill() {
   cd "$dir" && exec bash fushi/tool/dist_test/worker_kill.sh
 }
 
-cmd_yield() {
-  [ $# -eq 2 ] || die "usage: yield <slot> <runId>"
-  check_slot "$1"
-  check_run_id "$2"
-  local dir
-  dir=$(slot_dir "$1")
-  # No check_owner: a lock taken over meanwhile is slot.sh's `lost`.
-  if [ -f "$W/slot.sh" ] && [ -d "$dir/.git" ]; then
-    exec bash "$W/slot.sh" yield "$dir" "$2"
-  fi
-  echo kept
-}
-
 cmd_finish() {
   [ $# -eq 2 ] || die "usage: finish <slot> <runId>"
   check_slot "$1"
@@ -582,14 +575,13 @@ read -r -a words <<< "$request"
 verb=${words[0]:-}
 args=("${words[@]:1}")
 case "$verb" in
-  hello) cmd_hello ;;
+  hello) cmd_hello ${args[@]+"${args[@]}"} ;;
   lock) cmd_lock ${args[@]+"${args[@]}"} ;;
   prepare) cmd_prepare ${args[@]+"${args[@]}"} ;;
   run) cmd_run ${args[@]+"${args[@]}"} ;;
   analyze) cmd_analyze ${args[@]+"${args[@]}"} ;;
   build) cmd_build ${args[@]+"${args[@]}"} ;;
   kill) cmd_kill ${args[@]+"${args[@]}"} ;;
-  yield) cmd_yield ${args[@]+"${args[@]}"} ;;
   finish) cmd_finish ${args[@]+"${args[@]}"} ;;
   *) die "not allowed: $verb" ;;
 esac

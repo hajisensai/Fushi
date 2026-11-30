@@ -4,7 +4,7 @@
 //
 // Driven by .codex-test/tools/p2p-interop.ps1 — not shipped, not imported by
 // the app. Run from the fushi package dir with the Flutter SDK's dart:
-//   dart run tool/p2p_host_harness.dart [port]
+//   dart tool/p2p_host_harness.dart [port]
 //
 // Prints a single machine-readable line once the server is listening:
 //   FUSHI_P2P_READY port=<port> token=<token>

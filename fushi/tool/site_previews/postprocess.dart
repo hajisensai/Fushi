@@ -1,6 +1,6 @@
 // 官网预览素材后期：把 site_preview_capture_itest 的原始产物整理成官网要的文件。
 //
-//   dart run tool/site_previews/postprocess.dart --raw <原始产物目录> --site <官网仓>
+//   dart tool/site_previews/postprocess.dart --raw <原始产物目录> --site <官网仓>
 //
 // - overview-<页>.png（物理分辨率）→ <官网>/public/overview/<页>.jpg，1440×900
 // - <场景>.timeline.json + 无声录屏 → <官网>/public/preview/<场景>.mp4（1280×720、

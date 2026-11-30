@@ -8,8 +8,8 @@
 // 全目录字节比对硬失败——改了 tools/ 忘跑本脚本会直接红。
 //
 // 用法（在 fushi/ 下）：
-//   dart run tool/sync_browser_extension.dart          # 同步 tools/ → assets/
-//   dart run tool/sync_browser_extension.dart --check  # 只校验，漂移则退出码 1
+//   dart tool/sync_browser_extension.dart          # 同步 tools/ → assets/
+//   dart tool/sync_browser_extension.dart --check  # 只校验，漂移则退出码 1
 //
 // 镜像清单规则（与守卫测试保持一致，改这里必须同步改测试）：
 //   tools/browser-extension/ 下全部文件，排除 `*.test.js`（Node 测试）与
@@ -114,7 +114,7 @@ void main(List<String> args) {
     stdout.writeln(checkOnly ? '多余（源侧已删）: $rel' : '已删除残留: $rel');
   }
   if (checkOnly) {
-    stderr.writeln('镜像漂移：跑 `dart run tool/sync_browser_extension.dart` 同步。');
+    stderr.writeln('镜像漂移：跑 `dart tool/sync_browser_extension.dart` 同步。');
     exit(1);
   }
   stdout.writeln('同步完成：更新 ${updated.length}、删除 ${stale.length}。');

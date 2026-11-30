@@ -9,7 +9,7 @@ import 'test_flow/test_file_shards.dart';
 /// release.yml unit-test shards). Run from `fushi/`:
 ///
 ///   gh run download <run-id> --repo hajisensai/Fushi --pattern 'unit-test-events-*' --dir ../.codex-test/events
-///   dart run tool/update_suite_timings.dart ../.codex-test/events
+///   dart tool/update_suite_timings.dart ../.codex-test/events
 ///
 /// Arguments are `.jsonl` files or directories searched recursively for them.
 /// Suites measured in the logs replace their old entry; suites no longer on
@@ -17,7 +17,7 @@ import 'test_flow/test_file_shards.dart';
 Future<void> main(List<String> args) async {
   if (args.isEmpty) {
     stderr.writeln(
-      'usage: dart run tool/update_suite_timings.dart '
+      'usage: dart tool/update_suite_timings.dart '
       '<flutter_test.jsonl | dir>...',
     );
     exit(64);

@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/suite_load_stall.dart';
+import '../helpers/source_mask.dart';
 
 String _suite(int id, String path) => jsonEncode(<String, Object?>{
   'type': 'suite',
@@ -68,6 +69,11 @@ List<String> _oneFinishedOneLoading({bool firstFails = false}) => <String>[
   _start(5, 0, 'a two'),
   _done(5),
 ];
+
+/// Starting a process killer by name: taskkill, or kill.
+final RegExp _startsKiller = RegExp(
+  r"""Process\.(?:start|run|runSync)\(\s*['"](?:taskkill(?:\.exe)?|kill)['"]""",
+);
 
 void main() {
   DateTime clock = DateTime(2026, 11, 29, 12);
@@ -356,6 +362,8 @@ void main() {
       'tool/heavy.dart',
       'tool/pre_push_check.dart',
       'tool/flutter_test_failures.dart',
+      // The scheduler's batches on this machine (heavy.dart --wait-max-min=10 / dist_test jobs).
+      'tool/sched/sched_local_runner.dart',
     ]) {
       final String source = File(entry).readAsStringSync();
       expect(source, contains('SuiteLoadGuard('), reason: entry);
@@ -402,11 +410,11 @@ void main() {
               .where((File f) => f.path.endsWith('.dart'))) {
         final String path = f.path.replaceAll(r'\', '/');
         if (path.endsWith('test_flow/suite_load_stall.dart')) continue;
-        final String code = f.readAsStringSync().replaceAll(
-          RegExp(r'(^|\s)//.*$', multiLine: true),
-          '',
-        );
-        if (RegExp(r'''['"]taskkill(\.exe)?['"]''').hasMatch(code) ||
+        // Comments masked; what counts is starting a killer, not naming
+        // one (dist_plan.dart kDistBaselinePrograms lists taskkill as a
+        // program tests may start: a registry, not a kill).
+        final String code = maskComments(f.readAsStringSync());
+        if (_startsKiller.hasMatch(code) ||
             code.contains('ProcessSignal.sigkill')) {
           own.add(path);
         }

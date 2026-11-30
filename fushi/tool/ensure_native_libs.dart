@@ -23,7 +23,7 @@
 // script that starts Flutter to start it through heavy.dart or this form.
 import 'dart:io';
 
-import 'test_flow/heavy_lease.dart' show HeavyLeaseTimeout, locateCheckoutRoot;
+import 'test_flow/heavy_job.dart' show HeavyWaitTimeout, locateCheckoutRoot;
 import 'test_flow/host_native_libs.dart';
 
 Future<void> main(List<String> args) async {
@@ -66,7 +66,7 @@ Future<void> main(List<String> args) async {
         waitMax: waitMax,
       ),
     );
-  } on HeavyLeaseTimeout catch (e) {
+  } on HeavyWaitTimeout catch (e) {
     stderr.writeln(e.message);
     exit(75);
   }

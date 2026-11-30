@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_client.dart';
+import 'sched/sched_dist_job.dart' show kSchedUnavailableExit;
+import 'sched/sched_entry.dart';
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
+import 'test_flow/heavy_exit_codes.dart';
 import 'test_flow/heavy_history.dart';
-import 'test_flow/heavy_lease.dart';
+import 'test_flow/heavy_job.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/suite_timings.dart';
@@ -17,8 +21,8 @@ Future<void> main(List<String> args) async {
   final _FlutterTestFailureOptions options = _FlutterTestFailureOptions.parse(
     args,
   );
-  // The machine-wide heavy-run lease (test_flow/heavy_lease.dart; nothing on
-  // CI): a slot, and this worktree's build/ and default
+  // The machine-wide heavy-run lease (the scheduler, sched/sched_entry.dart;
+  // nothing on CI): a slot, and this worktree's build/ and default
   // output directory to itself -- two runs in one checkout used to fight over
   // sqlite3.dll and flutter_test.jsonl.
   final HeavyNeed need = heavyNeedFor(HeavyKind.test);
@@ -43,27 +47,45 @@ Future<void> main(List<String> args) async {
         '$kFlutterTestVerdictPrefix FAILED - not run: the native libraries '
         'do not match the source (tests completed: 0)',
       );
-      exit(69);
+      exit(kHeavyNativeLibsExit);
     }
     if (native.prepared) stderr.writeln(native.message);
   }
-  final HeavyLease lease;
+  final SchedEntry entry;
+  final SchedHeld lease;
   try {
-    lease = await acquireHeavyLease(
-      need: need,
-      label: label,
-      worktreeRoot: checkout,
-      waitMax: options.waitMaxMinutes > 0
-          ? Duration(minutes: options.waitMaxMinutes)
-          : null,
+    entry = await SchedEntry.open(label, log: stderr.writeln);
+    lease = await entry.holdHere(
+      SchedLeaseRequest(
+        kind: need.kind,
+        label: label,
+        cwd: Directory.current.absolute.path,
+        worktreeRoot: checkout,
+        bookMb: need.bookedMb,
+        capMb: need.capMb,
+        light: need.light,
+        worktreeExclusive: need.worktreeExclusive,
+        waitMax: options.waitMaxMinutes > 0
+            ? Duration(minutes: options.waitMaxMinutes)
+            : null,
+        via: kHeavyViaFlutterTestFailures,
+      ),
+      log: stderr.writeln,
     );
-  } on HeavyLeaseTimeout catch (e) {
-    stderr.writeln(e.message);
+  } on SchedUnavailable catch (e) {
+    stderr.writeln('$e');
+    stdout.writeln(
+      '$kFlutterTestVerdictPrefix FAILED - not run: $e (tests completed: 0)',
+    );
+    exit(kSchedUnavailableExit);
+  } on Object catch (e) {
+    if (e is! SchedHopeless && e is! HeavyWaitTimeout) rethrow;
+    stderr.writeln('$e');
     stdout.writeln(
       '$kFlutterTestVerdictPrefix FAILED - not admitted: the '
       'machine had no room (tests completed: 0)',
     );
-    exit(75);
+    exit(kHeavyHopelessExit);
   }
   final Stopwatch held = Stopwatch()..start();
   final Directory outputDir = Directory(options.outputDir)
@@ -108,8 +130,9 @@ Future<void> main(List<String> args) async {
   }
   await logSink.close();
   await stderrSink.close();
-  lease.release();
   final int? peak = job?.peakMb();
+  await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
+  await entry.close();
   // A holder of the machine-wide queue like a heavy.dart run: one history
   // line (heavy.dart --stats / --replay). None when no slot was taken
   // (nested under a lease, CI).
@@ -159,7 +182,7 @@ Future<void> main(List<String> args) async {
       'flutter exit code: $exitCode)',
     );
     await stdout.flush();
-    exit(exitCode != 0 ? exitCode : 1);
+    exit(exitCode != 0 ? exitCode : kHeavyRedExit);
   }
 
   stdout
@@ -204,7 +227,7 @@ Future<_TestRun> _runFlutterTest(
     ]);
   } on TestEntryMismatch catch (e) {
     stderr.writeln(e.message);
-    exit(64);
+    exit(kHeavyUsageExit);
   }
   final Process process = await Process.start(
     command.first,
@@ -353,7 +376,7 @@ class _FlutterTestFailureOptions {
         final int? parsed = int.tryParse(raw);
         if (parsed == null || parsed < 0) {
           stderr.writeln('Invalid --wait-max-min value: $raw');
-          exit(64);
+          exit(kHeavyUsageExit);
         }
         waitMaxMinutes = parsed;
       } else if (arg.startsWith('--output-dir=')) {
@@ -363,7 +386,7 @@ class _FlutterTestFailureOptions {
         final int? parsed = int.tryParse(raw);
         if (parsed == null || parsed < 0) {
           stderr.writeln('Invalid --min-tests value: $raw');
-          exit(64);
+          exit(kHeavyUsageExit);
         }
         minimumTests = parsed;
       } else if (arg.startsWith('--file-shard=')) {
@@ -374,14 +397,14 @@ class _FlutterTestFailureOptions {
             'Invalid --file-shard value: $raw '
             '(expected <index>/<total>, 0 <= index < total)',
           );
-          exit(64);
+          exit(kHeavyUsageExit);
         }
       } else if (arg.startsWith('--max-suites-per-run=')) {
         final String raw = arg.substring('--max-suites-per-run='.length);
         final int? parsed = int.tryParse(raw);
         if (parsed == null || parsed < 1) {
           stderr.writeln('Invalid --max-suites-per-run value: $raw');
-          exit(64);
+          exit(kHeavyUsageExit);
         }
         maxSuitesPerRun = parsed;
       } else if (arg == '--verbose-output') {
@@ -394,7 +417,7 @@ class _FlutterTestFailureOptions {
     if (maxSuitesPerRun > 0 && fileShard == null) {
       // Batching needs the explicit file list that only --file-shard builds.
       stderr.writeln('--max-suites-per-run needs --file-shard');
-      exit(64);
+      exit(kHeavyUsageExit);
     }
 
     return _FlutterTestFailureOptions(
@@ -432,7 +455,7 @@ List<String> _shardTestFiles(TestFileShard shard) {
       'File shard ${shard.index}/${shard.total} is empty '
       '(${weights.length} test files); lower --file-shard total.',
     );
-    exit(64);
+    exit(kHeavyUsageExit);
   }
   final int timed = bytes.keys.where(timings.containsKey).length;
   final int shardMs = selected.fold<int>(
