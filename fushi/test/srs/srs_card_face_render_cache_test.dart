@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 卡面渲染的 Dart 侧缓存：
@@ -47,6 +48,7 @@ void main() {
     labels: labels,
     fonts: fontList ?? fonts,
     fontRoot: fontRoot,
+    mediaUrlPrefix: SrsCardOrigin.interceptHttps.mediaPrefix,
   );
 
   group('SrsCardFaceDocumentInputs', () {
@@ -87,7 +89,7 @@ void main() {
         theme: theme,
         appearance: const SrsCardAppearance(),
         labels: labels,
-        mediaUrlPrefix: srsCardMediaUrlPrefix,
+        mediaUrlPrefix: SrsCardOrigin.interceptHttps.mediaPrefix,
         themedScrollbar: false,
         fontUrl: (String p) => p,
       );
@@ -106,15 +108,15 @@ void main() {
     srsWarmCardFace(css: '.card{}', bodies: <String>[body]);
     final ({String body, List<String> styles}) first = srsPrepareCardBody(
       body,
-      srsCardMediaUrlPrefix,
+      SrsCardOrigin.interceptHttps.mediaPrefix,
     );
     final ({String body, List<String> styles}) second = srsPrepareCardBody(
       body,
-      srsCardMediaUrlPrefix,
+      SrsCardOrigin.interceptHttps.mediaPrefix,
     );
     expect(identical(first.styles, second.styles), isTrue);
     expect(first.styles, <String>['.d{color:red}']);
-    expect(first.body, contains(srsCardMediaUrlPrefix));
+    expect(first.body, contains(SrsCardOrigin.interceptHttps.mediaPrefix));
     expect(first.body, isNot(contains('<style>')));
   });
 }

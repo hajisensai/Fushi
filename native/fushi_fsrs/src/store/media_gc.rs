@@ -8,7 +8,8 @@
 //!   时没有这个键（与以前 Dart 写下的形态相同）。持久化是为了被跳过（宽限期内）、被叫停或中途崩溃的名字下次接着
 //!   处理——笔记已清、候选只在那一轮内存里的话，文件就永远没人回收了。
 //! - 存活引用（[live_refs]）= 存活笔记与删除未满保留期的笔记的 `media_refs`（笔记缓存，与缓存行同一次刷新算出）∪
-//!   全部笔记类型（含已删除的：可能被恢复）的模板与 CSS 里的引用（含下划线开头的静态文件）。口径原在 Dart
+//!   全部笔记类型（含已删除的：可能被恢复）的模板与 CSS 里的引用（含下划线开头的静态文件）∪ 它们媒体别名表的存储名
+//!   （模板 JS 运行时拼出原名再解析过去，文本里扫不到，BUG-5618）。口径原在 Dart
 //!   `srsLiveMediaReferences`，现在只在这里；Dart 经只读命令 `media_live_refs` 取同一份。
 //! - 媒体文件先于引用它的笔记落盘（Dart `SrsMediaStore.store`，在锁外），所以只删修改时间不晚于 `freshAfter` 的
 //!   文件：刚写 / 刚复用、引用可能还没提交的留到下一轮。
@@ -31,6 +32,7 @@ use super::caches::{self, CacheConfig};
 #[cfg(test)]
 use super::sync2::transport;
 use crate::card_cache;
+use crate::store::caches::NoteTypeMedia;
 
 /// 本机状态行里的键（内核持有）。
 pub(crate) const KEY: &str = "mediaGc";
@@ -181,18 +183,19 @@ pub(crate) fn live_refs(
             add_refs(&mut out, &r.get::<_, String>(0).map_err(sql)?);
         }
     }
-    finish_live_refs(&mut out, &caches::note_type_texts(c, profile, cfg)?);
+    finish_live_refs(&mut out, &caches::note_type_media(c, profile, cfg)?);
     Ok(out)
 }
 
-/// 存活引用的后一半（协议 3 与新代共用）：笔记类型模板与 CSS 的文本 [type_texts] 里的引用（含下划线开头的静态文件）
-/// 并进 [out]，再只留裸文件名。
-pub(crate) fn finish_live_refs(out: &mut BTreeSet<String>, type_texts: &[String]) {
+/// 存活引用的后一半（协议 3 与新代共用）：笔记类型模板与 CSS 文本里的引用（含下划线开头的静态文件）与媒体别名表的
+/// 存储名（[NoteTypeMedia]）并进 [out]，再只留裸文件名。
+pub(crate) fn finish_live_refs(out: &mut BTreeSet<String>, types: &NoteTypeMedia) {
     let mut refs: Vec<String> = Vec::new();
-    for text in type_texts {
+    for text in &types.texts {
         card_cache::media_refs_with_static(text, &mut refs);
     }
     out.extend(refs);
+    out.extend(types.names.iter().cloned());
     out.retain(|n| is_bare_ref(n));
 }
 
@@ -422,6 +425,19 @@ mod tests {
             "",
         ));
         events.push(edit("notetype", NT_DEAD, "deleted", json!(T0)));
+        // 媒体别名表（BUG-5618）：存储名是存活引用（含已删除的笔记类型）；不合规的对（带路径）不算。
+        events.push(edit(
+            "notetype",
+            NT,
+            "mediaAliases",
+            json!([["_mascot_a.webp", "aaaa.webp"], ["_x.png", "sub/x.png"]]),
+        ));
+        events.push(edit(
+            "notetype",
+            NT_DEAD,
+            "mediaAliases",
+            json!([["_d.png", "dddd.png"]]),
+        ));
         events.extend(note(
             LIVE,
             "<img src=\"live.png\"><img src=\"c:colon.png\"><img src=\"sub/dir.png\">",
@@ -476,7 +492,8 @@ mod tests {
             json!({"op": "media_live_refs", "aliveAfter": T0 - 90 * DAY}),
         );
         // 存活笔记 + 删除未满保留期的；全部笔记类型（含已删除的）未删模板与 CSS，含下划线开头的静态文件；带冒号的
-        // 名字是合法引用（只有回收删文件时不碰它）；带路径的不算；已删模板（t2）与删除满保留期的笔记不算。
+        // 名字是合法引用（只有回收删文件时不碰它）；带路径的不算；已删模板（t2）与删除满保留期的笔记不算。两个笔记
+        // 类型媒体别名表的存储名都算（`aaaa.webp`、`dddd.png`），带路径的那一对不算。
         assert_eq!(
             names(&r["refs"]),
             [
@@ -484,7 +501,9 @@ mod tests {
                 "_bg",
                 "_dead.js",
                 "_font.woff",
+                "aaaa.webp",
                 "c:colon.png",
+                "dddd.png",
                 "live.png",
                 "recent.mp3",
                 "tpl.mp3",

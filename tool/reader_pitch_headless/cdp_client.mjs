@@ -78,6 +78,7 @@ class CdpSocket {
     this.nextId = 1;
     this.pending = new Map();
     this.events = [];
+    this.waiters = [];
     this.buf = Buffer.alloc(0);
   }
 
@@ -175,6 +176,7 @@ class CdpSocket {
             else resolve(msg.result);
           } else if (msg.method) {
             this.events.push(msg);
+            this._wake(msg);
           }
         } catch (_) {
           // ignore non-JSON
@@ -204,6 +206,38 @@ class CdpSocket {
     const masked = Buffer.alloc(len);
     for (let i = 0; i < len; i++) masked[i] = payload[i] ^ mask[i % 4];
     this.sock.write(Buffer.concat([header, mask, masked]));
+  }
+
+  _wake(msg) {
+    this.waiters = this.waiters.filter((w) => {
+      if (w.method !== msg.method) return true;
+      w.resolve(msg);
+      return false;
+    });
+  }
+
+  /**
+   * Resolves with the first event named `method` received since `events` was
+   * last cleared (at once if it already arrived). The event is the signal;
+   * `timeoutMs` only fires when Chrome never sends it.
+   */
+  waitForEvent(method, timeoutMs, describe = () => '') {
+    const seen = this.events.find((e) => e.method === method);
+    if (seen) return Promise.resolve(seen);
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        method,
+        resolve: (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        },
+      };
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter((w) => w !== waiter);
+        reject(new Error(`${method} did not arrive within ${timeoutMs} ms${describe()}`));
+      }, timeoutMs);
+      this.waiters.push(waiter);
+    });
   }
 
   send(method, params = {}, timeoutMs = CDP_COMMAND_HANG_GUARD_MS) {
@@ -408,9 +442,10 @@ async function startPageServer() {
  * Launch headless Chrome, open one page, return a driver with `evalOnPage(html, expr)`.
  * The driver loads `html` (served once from a private loopback server, see
  * [startPageServer]), waits for load, then evaluates `expr` (a JS expression
- * string returning a JSON value) and returns it.
+ * string returning a JSON value; `undefined` reads back as null) and returns it.
+ * `args` are extra Chrome switches (e.g. an autoplay policy).
  */
-export async function launchChromeDriver() {
+export async function launchChromeDriver({ args = [] } = {}) {
   const chromePath = resolveChrome();
   if (!chromePath) throw new Error('NO_CHROME');
   const pageServer = await startPageServer();
@@ -442,6 +477,7 @@ export async function launchChromeDriver() {
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
       '--no-proxy-server',
       '--window-size=1280,800',
+      ...args,
       'about:blank',
     ],
     // stderr is piped: it carries the readiness signal and, on failure, the
@@ -480,23 +516,38 @@ export async function launchChromeDriver() {
     throw e;
   }
 
-  // Load `html` and wait for its load event. The load event is the readiness
-  // signal; the bound is the same hang guard as a CDP command. A page that
-  // never finishes loading fails here, naming why -- it used to be evaluated
-  // anyway after 8 s, so a slow load surfaced later as an unrelated
+  // Navigate to `url` and wait for its load event. The load event is the
+  // readiness signal; the bound is the same hang guard as a CDP command. A page
+  // that never finishes loading fails here, naming why -- it used to be
+  // evaluated anyway after 8 s, so a slow load surfaced later as an unrelated
   // "X is not defined" / "reading 'length' of undefined" from the harness.
-  async function load(html) {
+  async function navigate(url, describe = () => '') {
     sock.events.length = 0;
-    const url = pageServer.urlFor(html);
     await sock.send('Page.navigate', { url });
-    const deadline = Date.now() + CDP_COMMAND_HANG_GUARD_MS;
-    while (!sock.events.some((e) => e.method === 'Page.loadEventFired')) {
-      if (Date.now() > deadline) {
-        throw new Error(`page load event did not fire within ${CDP_COMMAND_HANG_GUARD_MS} ms ` +
-          `(${url}, ${html.length} chars, ${pageServer.wasServed(url) ? 'served' : 'never requested'})`);
-      }
-      await new Promise((r) => setTimeout(r, 20));
+    await sock.waitForEvent('Page.loadEventFired', CDP_COMMAND_HANG_GUARD_MS,
+      () => ` (${url}${describe()})`);
+  }
+
+  // Load `html` from the private page server (see [startPageServer]).
+  async function load(html) {
+    const url = pageServer.urlFor(html);
+    await navigate(url, () =>
+      `, ${html.length} chars, ${pageServer.wasServed(url) ? 'served' : 'never requested'}`);
+  }
+
+  // Evaluate `expr` (a JS expression; a Promise result is awaited) on the
+  // current page and return its JSON value.
+  async function evaluate(expr) {
+    const res = await sock.send('Runtime.evaluate', {
+      expression: `Promise.resolve((function(){ return (${expr}); })())` +
+        '.then((v) => JSON.stringify(v === undefined ? null : v))',
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error('eval exception: ' + JSON.stringify(res.exceptionDetails));
     }
+    return JSON.parse(res.result.value);
   }
 
   async function evalOnPage(html, expr) {
@@ -508,15 +559,7 @@ export async function launchChromeDriver() {
     });
     // A Promise result is awaited (cases that must wait for a frame / observer);
     // a plain value resolves unchanged.
-    const res = await sock.send('Runtime.evaluate', {
-      expression: `Promise.resolve((function(){ return (${expr}); })()).then((v) => JSON.stringify(v))`,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (res.exceptionDetails) {
-      throw new Error('eval exception: ' + JSON.stringify(res.exceptionDetails));
-    }
-    return JSON.parse(res.result.value);
+    return evaluate(expr);
   }
 
   async function snap(html, preExpr, vw, vh) {
@@ -535,18 +578,8 @@ export async function launchChromeDriver() {
     return shot.data;
   }
 
-  // Evaluate on the page evalOnPage last loaded, without navigating.
-  async function evalHere(expr) {
-    const res = await sock.send('Runtime.evaluate', {
-      expression: `Promise.resolve((function(){ return (${expr}); })()).then((v) => JSON.stringify(v))`,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (res.exceptionDetails) {
-      throw new Error('eval exception: ' + JSON.stringify(res.exceptionDetails));
-    }
-    return JSON.parse(res.result.value);
-  }
+  // Evaluate on the page last loaded, without navigating.
+  const evalHere = evaluate;
 
   // PNG (base64) of a rect of the current page given in client (getBoundingClientRect)
   // coordinates, at scale 1. The CDP clip is in document coordinates, which differ from
@@ -583,5 +616,35 @@ export async function launchChromeDriver() {
   // real input rather than synthetic DOM events.
   const send = (method, params) => sock.send(method, params);
 
-  return { evalOnPage, evalHere, capture, snap, send, close };
+  // A script that runs at document start of every later navigation, before the page's own
+  // scripts (what a WebView's AT_DOCUMENT_START user script does).
+  async function addInitScript(source) {
+    await send('Page.addScriptToEvaluateOnNewDocument', { source });
+  }
+
+  // A real (trusted) left click through Chrome's input pipeline: the events are isTrusted and
+  // grant user activation, which a dispatched DOM event never does.
+  async function click(x, y) {
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+  }
+
+  // A real key press (down + up). With `text` the key down also types it (keypress / input);
+  // without, it is a raw key down, as for arrows or modifiers. `repeat` marks the key down as
+  // an auto-repeat of a held key.
+  async function pressKey({ key, code, keyCode, text, repeat = false }) {
+    const fields = { key, code, windowsVirtualKeyCode: keyCode };
+    await send('Input.dispatchKeyEvent', {
+      ...fields,
+      type: text === undefined ? 'rawKeyDown' : 'keyDown',
+      text,
+      autoRepeat: repeat,
+    });
+    await send('Input.dispatchKeyEvent', { ...fields, type: 'keyUp' });
+  }
+
+  return {
+    evalOnPage, evalHere, load, navigate, capture, snap, send, addInitScript, click, pressKey, close,
+  };
 }

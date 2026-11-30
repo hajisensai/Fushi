@@ -162,8 +162,12 @@ void main() {
       wrapper,
     );
     final String wrapperBody = js.substring(wrapper, wrapperEnd);
-    expect(wrapperBody, contains('_fushiBridge._fushiInvoke('));
+    // The closure invoker, not the page-writable _fushiInvoke property
+    // (closure-safe callHandler, see inappwebview_bridge_closure_safe_test.dart).
+    expect(wrapperBody, contains('_fushiInvokeImpl('));
+    expect(wrapperBody, isNot(contains('_fushiBridge._fushiInvoke(')));
     expect(wrapperBody, isNot(contains('._callHandler(')));
+    expect(js, contains('_fushiBridge._fushiInvoke = _fushiInvokeImpl;'));
   });
 
   test(

@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
+import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/node_runtime.dart';
@@ -275,6 +276,7 @@ assert.deepEqual(log, ['native:VIDEO'], '只包一层');
       skip: browserRuntime.skipReason,
       () async {
         final String node = browserRuntime.requireNode();
+        final WebViewBridgeCapability capability = WebViewBridgeCapability();
         final Directory temp = Directory.systemTemp.createTempSync(
           'srs-autoplay-',
         );
@@ -288,6 +290,19 @@ assert.deepEqual(log, ['native:VIDEO'], '只包一层');
                 'on': doc(autoplay: true).fullCardScript,
                 // 下一张卡（换卡停掉上一张页内所有在响的媒体，N-JACNGS-K）。
                 'next': doc(autoplay: true, body: '<b>Next</b>').fullCardScript,
+                // 能力网关（BUG-5638）：文档起始脚本，跑手把 "__DOC__" 换成它起的外壳地址。
+                'core': capability.script(
+                  documentUrl: '__DOC__',
+                  gates: kSrsCardGates,
+                  keys: const WebViewBridgeKeys(
+                    handler: 'onSrsReviewKey',
+                    keys: kSrsReviewBridgeKeys,
+                  ),
+                  gateGlobal: kSrsCardGateGlobal,
+                  keysGlobal: kSrsCardKeysGlobal,
+                  armedGlobal: kSrsCardCapabilityArmedGlobal,
+                ),
+                'secret': capability.secret,
               }),
             );
           final ProcessResult result = await Process.run(
@@ -304,7 +319,7 @@ assert.deepEqual(log, ['native:VIDEO'], '只包一层');
             0,
             reason: '${result.stdout}\n${result.stderr}',
           );
-          expect(result.stdout, contains('PASS 28 browser checks'));
+          expect(result.stdout, contains('PASS 33 browser checks'));
         } finally {
           temp.deleteSync(recursive: true);
         }

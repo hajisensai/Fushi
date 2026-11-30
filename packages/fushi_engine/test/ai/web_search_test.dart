@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/utils/net/public_net_guard.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
@@ -157,11 +158,11 @@ void main() {
     });
   });
 
-  group('isFetchableWebSearchUrl', () {
+  group('isPublicNetUrl', () {
     test('公网 http(s) 可抓', () {
-      expect(isFetchableWebSearchUrl(Uri.parse('https://example.com/a')), true);
-      expect(isFetchableWebSearchUrl(Uri.parse('http://example.com')), true);
-      expect(isFetchableWebSearchUrl(Uri.parse('https://8.8.8.8/')), true);
+      expect(isPublicNetUrl(Uri.parse('https://example.com/a')), true);
+      expect(isPublicNetUrl(Uri.parse('http://example.com')), true);
+      expect(isPublicNetUrl(Uri.parse('https://8.8.8.8/')), true);
     });
 
     test('本机 / 内网 / 非 http 一律拒', () {
@@ -187,19 +188,13 @@ void main() {
         'file:///etc/passwd',
         'ftp://example.com/',
       ]) {
-        expect(isFetchableWebSearchUrl(Uri.parse(u)), false, reason: u);
+        expect(isPublicNetUrl(Uri.parse(u)), false, reason: u);
       }
     });
 
     test('IPv4-mapped 的公网地址照常可抓', () {
-      expect(
-        isFetchableWebSearchUrl(Uri.parse('http://[::ffff:8.8.8.8]/')),
-        true,
-      );
-      expect(
-        isPublicWebSearchAddress(InternetAddress('2606:4700::1111')),
-        true,
-      );
+      expect(isPublicNetUrl(Uri.parse('http://[::ffff:8.8.8.8]/')), true);
+      expect(isPublicNetAddress(InternetAddress('2606:4700::1111')), true);
     });
   });
 
@@ -210,7 +205,7 @@ void main() {
     WebSearchClient fetcher(
       List<Uri> seen,
       http.Response Function(Uri url) respond, {
-      WebSearchHostResolver? resolveHost,
+      PublicNetHostResolver? resolveHost,
     }) => WebSearchClient(
       config: const WebSearchConfig(kind: WebSearchKind.brave, apiKey: 'k'),
       client: MockClient((http.Request r) async {
@@ -326,7 +321,7 @@ void main() {
           : <InternetAddress>[InternetAddress.loopbackIPv4];
 
       await expectLater(
-        webSearchPinnedConnectionFactory(
+        publicNetPinnedConnectionFactory(
           (String _) async => <InternetAddress>[InternetAddress.loopbackIPv4],
         )(Uri.parse('http://rebind.example:${server.port}/'), null, null),
         throwsA(isA<SocketException>()),
@@ -497,7 +492,7 @@ void main() {
       expect(proxy.requests, hasLength(1));
 
       await expectLater(
-        webSearchPinnedConnectionFactory(
+        publicNetPinnedConnectionFactory(
           (String _) async => <InternetAddress>[
             InternetAddress('93.184.216.34'),
           ],
@@ -509,7 +504,7 @@ void main() {
 
     test('装在会自己选代理的客户端上（proxyHost 非 null）：拒绝', () async {
       await expectLater(
-        webSearchPinnedConnectionFactory(
+        publicNetPinnedConnectionFactory(
           (String _) async => <InternetAddress>[
             InternetAddress('93.184.216.34'),
           ],
