@@ -170,6 +170,9 @@ Future<({MusicPlayerEngine engine, _Backend backend})> _pumpLibrary(
     await prefs.loadFromDb();
     app = _AppModel(db: db, prefs: prefs, dir: dir, backend: backend);
     await before?.call(app.musicSession.engine);
+    // 准备里开播的那首：播放事件轮换与动态封面查询是真 IO，落定后再挂页（挂页后的假时钟
+    // 推不动它们，曲库页读库会排在后面读不到）。
+    await app.musicSession.playEventWorkIdle;
   });
 
   LocaleSettings.setLocale(AppLocale.en);

@@ -399,14 +399,28 @@ class MusicSession extends ChangeNotifier {
     serverReporting?.trackStarted(item);
     // 引擎此时已把位置清零给新曲：上一首播到哪要读它清零前存下的值（同步读，免得被后续
     // 位置推送覆盖）。
+    final Duration? listened = engine.listenedBeforeStart;
     // 刮削封面排在播放事件落库之后查：只是给动态补图，不挡最近播放的那笔写。
-    unawaited(
-      _rotatePlayEvent(
-        item,
-        listened: engine.listenedBeforeStart,
-      ).then((_) => _resolvePresenceCover(item.trackUid)),
-    );
+    _playEventWork = _playEventWork.then((_) async {
+      try {
+        await _rotatePlayEvent(item, listened: listened);
+      } on DatabaseWorkCancelledException {
+        // 库正在关（退出 / 换库）：这笔播放事件不落库。
+      } on Object catch (e, st) {
+        // 一笔失败不能断掉后面的轮换：记日志，队列继续。
+        ErrorLogService.instance.log('MusicSession.playEvent', e, st);
+      }
+      await _resolvePresenceCover(item.trackUid);
+    });
   }
+
+  /// 换曲时的落库副作用（上一首结算 + 这一首开始 + 动态封面）按开播顺序串行：连切时两笔
+  /// 轮换不交错（并发时后一笔的结算读不到前一笔还没回来的事件 id，前一首永不结算）。
+  Future<void> _playEventWork = Future<void>.value();
+
+  /// 测试用：等已开播曲目的播放事件与动态封面都落定。
+  @visibleForTesting
+  Future<void> get playEventWorkIdle => _playEventWork;
 
   Future<void> _rotatePlayEvent(
     MusicPlayItem? next, {
@@ -748,6 +762,8 @@ class MusicSession extends ChangeNotifier {
   /// 停止音乐并释放媒体会话。停止时的位置经 [MusicPlayerEngine.onTrackLeft] 结算断点，
   /// 这里等它落库。
   Future<void> stop() async {
+    // 先等在途的换曲轮换：结算要拿到最后开播那一首的事件 id。
+    await _playEventWork;
     final FushiDatabase? db = _database();
     if (db != null) await _finishPlayEvent(db);
     await engine.stop();
