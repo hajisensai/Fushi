@@ -116,6 +116,7 @@ class StorageFileEntry {
     required this.path,
     required this.bytes,
     required this.modified,
+    required this.accessed,
   });
 
   final String path;
@@ -123,12 +124,15 @@ class StorageFileEntry {
 
   /// 最后修改时刻。
   final DateTime modified;
+
+  /// 最后访问时刻（按访问淘汰的缓存命中时自己 `setLastAccessed`，不依赖系统更新 atime）。
+  final DateTime accessed;
 }
 
 /// [root] 这棵树里的全部文件（不跟随符号链接，读不了的跳过；[root] 不在返回空表）。
 ///
-/// 给容量整理用：按修改时刻淘汰到预算以内的缓存要的是逐个文件的大小与时刻，总量就是
-/// 它们的 [StorageFileEntry.bytes] 之和——与存储页同一个口径，不再自己列目录量一遍。
+/// 给容量整理用：按修改 / 访问时刻淘汰到预算以内的缓存要的是逐个文件的大小与时刻，总量
+/// 就是它们的 [StorageFileEntry.bytes] 之和——与存储页同一个口径，不再自己列目录量一遍。
 List<StorageFileEntry> treeFilesSync(final String root) {
   final Directory dir = Directory(root);
   if (!dir.existsSync()) return <StorageFileEntry>[];
@@ -140,6 +144,7 @@ List<StorageFileEntry> treeFilesSync(final String root) {
         path: file.path,
         bytes: stat.size,
         modified: stat.modified,
+        accessed: stat.accessed,
       ),
     ),
   );

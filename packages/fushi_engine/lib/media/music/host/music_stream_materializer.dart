@@ -24,6 +24,9 @@ import 'package:fushi_engine/foundation/storage_area.dart'
 import 'package:fushi_engine/media/audio_cd/audio_cd_ripper.dart'
     show extractAudioCdRange;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show StorageFileEntry, measureTreeFiles;
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 /// 一次截取的输入。
@@ -113,6 +116,13 @@ class MusicStreamMaterializer {
   final MusicFfmpegRunner _ffmpeg;
   final MusicCddaExtractor _cdda;
   final Map<String, Future<File>> _running = <String, Future<File>>{};
+
+  /// 最近一次产出后台起的淘汰（产出不等它）。
+  Future<void> _eviction = Future<void>.value();
+
+  /// 最近一次淘汰跑完时完成（测试用来等淘汰，不靠睡眠猜时长）。
+  @visibleForTesting
+  Future<void> get evictionSettled => _eviction;
 
   /// [input] 的 [startMs, endMs) 截成一个文件：[bitrateKbps] 为 null → FLAC（无损），否则 AAC。
   Future<File> materialize(
@@ -219,7 +229,7 @@ class MusicStreamMaterializer {
         );
       }
       await File(part).rename(out.path);
-      unawaited(_evict(keep: out.path));
+      unawaited(_eviction = _evict(keep: out.path));
       return out;
     } on TimeoutException {
       throw const MusicMaterializeException('ffmpeg timed out');
@@ -238,33 +248,31 @@ class MusicStreamMaterializer {
   /// 超过 [capacityBytes] 时删最久没用的（刚产出的 [keep] 不删）。
   Future<void> _evict({required String keep}) async {
     try {
-      final List<File> files = <File>[
-        await for (final FileSystemEntity e in _cacheDir.list())
-          if (e is File &&
-              !e.path.endsWith('.part') &&
-              !e.path.endsWith('.wav'))
-            e,
-      ];
-      final List<({File file, int size, DateTime at})> stats =
-          <({File file, int size, DateTime at})>[
-            for (final File f in files)
-              (file: f, size: f.lengthSync(), at: f.lastModifiedSync()),
+      // 逐个文件的大小与时刻经唯一的占用遍历取（后台 isolate），不在这里另列目录量一遍；
+      // 只算缓存目录第一层的成品（`.part` / `.wav` 是在途中间文件）。
+      final List<StorageFileEntry> entries =
+          <StorageFileEntry>[
+            for (final StorageFileEntry e in await measureTreeFiles(
+              _cacheDir.path,
+            ))
+              if (p.equals(p.dirname(e.path), _cacheDir.path) &&
+                  !e.path.endsWith('.part') &&
+                  !e.path.endsWith('.wav'))
+                e,
           ]..sort(
-            (
-              ({File file, int size, DateTime at}) a,
-              ({File file, int size, DateTime at}) b,
-            ) => a.at.compareTo(b.at),
+            (StorageFileEntry a, StorageFileEntry b) =>
+                a.modified.compareTo(b.modified),
           );
-      int total = stats.fold(
-        0,
-        (int sum, ({File file, int size, DateTime at}) s) => sum + s.size,
-      );
-      for (final ({File file, int size, DateTime at}) s in stats) {
+      int total = 0;
+      for (final StorageFileEntry e in entries) {
+        total += e.bytes;
+      }
+      for (final StorageFileEntry e in entries) {
         if (total <= capacityBytes) break;
-        if (s.file.path == keep) continue;
+        if (e.path == keep) continue;
         try {
-          await s.file.delete();
-          total -= s.size;
+          await File(e.path).delete();
+          total -= e.bytes;
         } on FileSystemException {
           // 正在被流读的文件（Windows 上删不掉）：留到下次。
         }
