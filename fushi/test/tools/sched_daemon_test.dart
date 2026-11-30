@@ -149,7 +149,7 @@ void main() {
     localAllowed: localAllowed,
     worktreeExclusive: false,
     snapshot: remote
-        ? const SchedSnapshot(repoRoot: '/r', commit: 'c', base: 'b', tree: 't')
+        ? SchedSnapshot(repoRoot: tmp.path, commit: 'c', base: 'b', tree: 't')
         : null,
     flutterVersion: '3.50.0',
     prepareKey: prepareKey,
@@ -356,8 +356,8 @@ void main() {
           localBookMb: 1000,
           localCapMb: 1000,
           worktreeExclusive: false,
-          snapshot: const SchedSnapshot(
-            repoRoot: '/r',
+          snapshot: SchedSnapshot(
+            repoRoot: tmp.path,
             commit: 'pinned',
             base: 'b',
             tree: 't',
@@ -747,6 +747,15 @@ void main() {
       Directory('${tmp.path}/sched/bin').listSync().whereType<File>().where(
         (File f) => f.path.endsWith('.dill'),
       ),
+      hasLength(1),
+    );
+    // Its resources are bundled next to the kernel (it runs outside every
+    // checkout and reads none of their files).
+    expect(
+      Directory('${tmp.path}/sched/bin')
+          .listSync()
+          .whereType<Directory>()
+          .where((Directory d) => d.path.endsWith('.res')),
       hasLength(1),
     );
     final SchedClient? c = await schedConnectExisting(

@@ -214,13 +214,57 @@ String _normalize(String path) {
   return out.join('/');
 }
 
-/// The hash a daemon build is named by: its source files (path relative to
-/// [toolDir] and content) and the Dart SDK version that compiles it.
+/// Files under tool/ (relative to it) the daemon needs at run time besides
+/// its code. The daemon runs from bin/ with <state>/sched as its working
+/// directory, outside every checkout, so it must never read a checkout's
+/// file by a relative path or by where its script is: the launcher copies
+/// these next to the kernel ([schedCompileKernel], `<hash>.res/`), they
+/// count in the source and behaviour hashes like code, and the daemon loads
+/// them once at start ([SchedResources.load]) and fails right there when
+/// one is missing.
+const List<String> kSchedResourceFiles = <String>['dist_test/worker_slot.sh'];
+
+/// What the daemon reads of [kSchedResourceFiles], loaded once at start.
+class SchedResources {
+  const SchedResources({required this.slotScript});
+
+  /// worker_slot.sh (LF line ends): sent over stdin to trusted workers to
+  /// take / release a slot's lock. The daemon's copy, not a job snapshot's:
+  /// the lock protocol is the daemon's (its owner check is Dart code in
+  /// sched_remote_ssh.dart), a lock outlives jobs and snapshots, and it is
+  /// taken before any snapshot is on the slot.
+  final String slotScript;
+
+  /// Loads them from [dir] (absolute: a bundle `<hash>.res/`, or tool/ of
+  /// the checkout a from-source daemon runs from). Throws [StateError]
+  /// naming what is missing.
+  static SchedResources load(String dir) {
+    if (!Directory(dir).isAbsolute) {
+      throw StateError('sched: resources dir is not absolute: $dir');
+    }
+    String read(String rel) {
+      final File f = File('$dir/$rel');
+      if (!f.existsSync()) {
+        throw StateError('sched: missing daemon resource ${f.path}');
+      }
+      return f.readAsStringSync().replaceAll('\r\n', '\n');
+    }
+
+    return SchedResources(slotScript: read(kSchedResourceFiles.single));
+  }
+}
+
+/// The hash a daemon build is named by: its source files and resources
+/// (path relative to [toolDir] and content) and the Dart SDK version that
+/// compiles it.
 String schedSourceHash(String toolDir, {String? sdkVersion}) {
   final String root = Directory(toolDir).absolute.path.replaceAll(r'\', '/');
   final BytesBuilder b = BytesBuilder(copy: false);
   b.add(utf8.encode('sdk ${sdkVersion ?? Platform.version}\n'));
-  for (final String path in schedSourceFiles(toolDir)) {
+  for (final String path in <String>[
+    ...schedSourceFiles(toolDir),
+    for (final String rel in kSchedResourceFiles) '$root/$rel',
+  ]) {
     final String rel = path.startsWith(root)
         ? path.substring(root.length)
         : path;
@@ -235,8 +279,9 @@ String schedSourceHash(String toolDir, {String? sdkVersion}) {
 /// (relative to tool/): `{"generation": N, "behaviourHash": "..."}`.
 const String kSchedGenerationFile = 'sched/sched_generation.json';
 
-/// The daemon's behaviour as text: the code of [schedSourceFiles] with
-/// full-line comments and all whitespace taken out, so a comment, a
+/// The daemon's behaviour as text: the code of [schedSourceFiles] and of
+/// [kSchedResourceFiles] with full-line comments (`//`, `#` in the
+/// resources) and all whitespace taken out, so a comment, a
 /// reformat or a doc edit leaves it alone and any code change does not.
 ///
 /// Which daemon serves is decided by [kSchedGeneration] alone, never by the
@@ -261,6 +306,14 @@ String schedBehaviourHash(String toolDir) {
         .join('\n')
         .replaceAll(space, '');
     b.add(utf8.encode('file $rel\n$code\n'));
+  }
+  for (final String rel in kSchedResourceFiles) {
+    final String code = File('$root/$rel')
+        .readAsLinesSync()
+        .where((String l) => !l.trimLeft().startsWith('#'))
+        .join('\n')
+        .replaceAll(space, '');
+    b.add(utf8.encode('resource $rel\n$code\n'));
   }
   return sha256.convert(b.takeBytes()).toString().substring(0, 20);
 }
@@ -302,9 +355,45 @@ String schedVmExecutable(String dart) {
   return f.existsSync() ? f.path : dart;
 }
 
+/// A daemon build: the kernel and the directory of its resources.
+typedef SchedBuild = ({File dill, Directory resources});
+
+/// Copies [kSchedResourceFiles] from [toolDir] to `<bin>/<hash>.res/`
+/// unless it is complete already (temp dir + rename: a daemon never sees
+/// half of it); returns it.
+Directory schedBundleResources({
+  required String toolDir,
+  required Directory bin,
+  required String hash,
+}) {
+  final Directory res = Directory('${bin.absolute.path}/$hash.res');
+  bool complete(Directory d) => kSchedResourceFiles.every(
+    (String rel) => File('${d.path}/$rel').existsSync(),
+  );
+  if (complete(res)) return res;
+  final Directory tmp = Directory('${bin.absolute.path}/$hash.res.$pid.tmp');
+  if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+  for (final String rel in kSchedResourceFiles) {
+    final File to = File('${tmp.path}/$rel');
+    to.parent.createSync(recursive: true);
+    File('$toolDir/$rel').copySync(to.path);
+  }
+  try {
+    tmp.renameSync(res.path);
+  } on FileSystemException {
+    // Another launcher of the same hash got there first: theirs is the
+    // same content.
+    tmp.deleteSync(recursive: true);
+    if (!complete(res)) rethrow;
+  }
+  return res;
+}
+
 /// Compiles tool/sched.dart to `<stateDir>/bin/<hash>.dill` unless that file
-/// exists; returns it. Builds older than a week are deleted.
-Future<File> schedCompileKernel({
+/// exists, and bundles its resources next to it
+/// ([schedBundleResources]); returns both. Builds older than a week are
+/// deleted.
+Future<SchedBuild> schedCompileKernel({
   required String toolDir,
   required Directory stateDir,
   required String dart,
@@ -314,7 +403,14 @@ Future<File> schedCompileKernel({
   final Directory bin = Directory('${stateDir.path}/bin')
     ..createSync(recursive: true);
   final File dill = File('${bin.path}/$hash.dill');
-  if (dill.existsSync() && dill.lengthSync() > 0) return dill;
+  final Directory resources = schedBundleResources(
+    toolDir: toolDir,
+    bin: bin,
+    hash: hash,
+  );
+  if (dill.existsSync() && dill.lengthSync() > 0) {
+    return (dill: dill, resources: resources);
+  }
   log?.call('sched: compiling the scheduler ($hash) ...');
   final File tmp = File('${bin.path}/$hash.$pid.tmp');
   final ProcessResult r = await Process.run(dart, <String>[
@@ -333,14 +429,16 @@ Future<File> schedCompileKernel({
   tmp.renameSync(dill.path);
   final DateTime cutoff = DateTime.now().subtract(const Duration(days: 7));
   for (final FileSystemEntity e in bin.listSync()) {
-    if (e is! File || e.path == dill.path) continue;
+    if (e.path == dill.path || e.path == resources.path) continue;
     try {
-      if (e.lastModifiedSync().isBefore(cutoff)) e.deleteSync();
+      if (e.statSync().modified.isBefore(cutoff)) {
+        e.deleteSync(recursive: e is Directory);
+      }
     } on FileSystemException {
       // A daemon still runs from it (Windows keeps it open): next time.
     }
   }
-  return dill;
+  return (dill: dill, resources: resources);
 }
 
 /// How [schedSpawnDetached] started the daemon (reported in logs / tests).
@@ -475,18 +573,28 @@ Future<bool> schedEndpointAnswers(
 }
 
 /// Settings a launcher passes to the daemon it starts (as arguments: a WMI
-/// started daemon inherits no environment).
+/// started daemon inherits no environment). Paths go absolute: the
+/// daemon's working directory is <state>/sched, not the caller's
+/// ([kSchedPassedPathEnv]).
 List<String> schedServeArgs({
   required Directory stateDir,
   required String hash,
+  required Directory resources,
   required Map<String, String> environment,
 }) => <String>[
   'serve',
-  '--state=${stateDir.absolute.path.replaceAll(r'\', '/')}',
+  '--state=${_slashed(stateDir.absolute.path)}',
   '--hash=$hash',
+  '--resources=${_slashed(resources.absolute.path)}',
   for (final String key in kSchedPassedEnv)
-    if ((environment[key] ?? '').isNotEmpty) '--env=$key=${environment[key]}',
+    if ((environment[key] ?? '').isNotEmpty)
+      '--env=$key=${kSchedPassedPathEnv.contains(key) ? _slashed(File(environment[key]!).absolute.path) : environment[key]}',
 ];
+
+String _slashed(String path) => path.replaceAll(r'\', '/');
+
+/// The [kSchedPassedEnv] entries that are paths (made absolute on the way).
+const Set<String> kSchedPassedPathEnv = <String>{'FUSHI_DIST_CONFIG'};
 
 /// Environment variables a launcher hands to the daemon it starts.
 const List<String> kSchedPassedEnv = <String>[
@@ -528,7 +636,7 @@ Future<SchedEndpoint> schedLaunchDaemon({
     }
     final String dart = schedDartExecutable(environment);
     final String hash = schedSourceHash(toolDir);
-    final File dill = await schedCompileKernel(
+    final SchedBuild build = await schedCompileKernel(
       toolDir: toolDir,
       stateDir: stateDir,
       dart: dart,
@@ -539,10 +647,11 @@ Future<SchedEndpoint> schedLaunchDaemon({
       int child,
       SchedSpawnWay way,
     ) = await schedSpawnDetached(schedVmExecutable(dart), <String>[
-      dill.path,
+      build.dill.path,
       ...schedServeArgs(
         stateDir: stateDir,
         hash: hash,
+        resources: build.resources,
         environment: environment,
       ),
     ], workingDirectory: stateDir.absolute.path);

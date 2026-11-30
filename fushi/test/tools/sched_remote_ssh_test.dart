@@ -11,6 +11,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_launch.dart'
+    show SchedResources, kSchedResourceFiles, schedBundleResources;
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_remote_ssh.dart';
 import '../../tool/sched/sched_work.dart';
@@ -35,6 +37,11 @@ const SchedSnapshot _snapB = SchedSnapshot(
 );
 
 final RegExp _tenure = RegExp(r'^\d{8}-\d{6}-[0-9a-f]{4}$');
+
+/// worker_slot.sh of this checkout, as the daemon would load it.
+final String _slotScript = File(
+  'tool/dist_test/worker_slot.sh',
+).readAsStringSync().replaceAll('\r\n', '\n');
 
 /// One process the code under test started.
 class _Call {
@@ -176,7 +183,7 @@ void main() {
 
   SshSchedRemote make(DistWorkerConfig config) => SshSchedRemote(
     config,
-    scriptsDir: 'tool/dist_test',
+    slotScript: _slotScript,
     start: t.start,
     killTree: (Process p) async => p.kill(),
   );
@@ -623,7 +630,7 @@ void main() {
       expect(take.remote, contains('fushi-dist/work-2'));
       expect(take.remote, contains('bash -s -- take'));
       expect(take.remote, endsWith('$tenure 0'));
-      expect(take.stdin, contains('worker_slot.sh'));
+      expect(take.stdin, _slotScript);
       expect(t.pushes.single.args, contains('me@mac:fushi-dist/work-2'));
       final _Call checkout = t.calls.firstWhere(
         (_Call c) => !c.isGit && c.remote.contains('git checkout'),
@@ -692,18 +699,86 @@ void main() {
         }),
       );
     final List<SchedRemote> nodes = createSchedRemotes(
-      config.path,
-      scriptsDir: 'tool/dist_test',
+      config.absolute.path,
+      slotScript: _slotScript,
     );
     expect(nodes.map((SchedRemote n) => '${n.name}:${n.slots}'), <String>[
       'mac:3',
       'friend:1',
     ]);
     expect(
-      () => createSchedRemotes('${dir.path}/missing.json'),
+      () => createSchedRemotes(
+        '${dir.absolute.path}/missing.json',
+        slotScript: _slotScript,
+      ),
       throwsFormatException,
     );
     config.writeAsStringSync('{"workers": [{"name": "x"}]}');
-    expect(() => createSchedRemotes(config.path), throwsFormatException);
+    expect(
+      () => createSchedRemotes(config.absolute.path, slotScript: _slotScript),
+      throwsFormatException,
+    );
+  });
+
+  test('the daemon takes a trusted slot with its bundled worker_slot.sh, '
+      'from a working directory outside any checkout', () async {
+    // The daemon runs from <state>/sched/bin with <state>/sched as its cwd
+    // (sched_launch.dart): nothing of the checkout is reachable by a
+    // relative path there (2026-11-30: `take on self-linux#1:
+    // PathNotFoundException: tool/dist_test/worker_slot.sh`).
+    final Directory home = Directory.current;
+    final String toolDir = '${home.absolute.path}/tool';
+    final Directory tmp = Directory.systemTemp.createTempSync('sched_res_');
+    addTearDown(() {
+      Directory.current = home;
+      tmp.deleteSync(recursive: true);
+    });
+    final Directory bin = Directory('${tmp.path}/sched/bin')
+      ..createSync(recursive: true);
+    final Directory res = schedBundleResources(
+      toolDir: toolDir,
+      bin: bin,
+      hash: 'h',
+    );
+    for (final String rel in kSchedResourceFiles) {
+      expect(File('${res.path}/$rel').existsSync(), isTrue, reason: rel);
+    }
+    final File config = File('${tmp.path}/workers.local.json')
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'workers': <Object?>[
+            <String, Object?>{
+              'name': 'linux',
+              'kind': 'ssh-trusted',
+              'os': 'linux',
+              'host': 'me@linux',
+              'slots': 2,
+            },
+          ],
+        }),
+      );
+    Directory.current = Directory('${tmp.path}/sched');
+    final SchedResources loaded = SchedResources.load(res.path);
+    t.reply = (_Call c) => !c.isGit && c.remote.contains('bash -s -- take')
+        ? _ok('locked\n')
+        : _ok();
+    final SchedRemote linux = createSchedRemotes(
+      config.path,
+      slotScript: loaded.slotScript,
+      start: t.start,
+      killTree: (Process p) async => p.kill(),
+    ).single;
+    await linux.ready(1, _snapA, log: log);
+    final _Call take = t.calls.firstWhere(
+      (_Call c) => !c.isGit && c.remote.contains('bash -s -- take'),
+    );
+    expect(take.stdin, _slotScript);
+
+    // Relative paths are refused, not resolved against this directory.
+    expect(() => SchedResources.load('tool'), throwsStateError);
+    expect(
+      () => createSchedRemotes('workers.local.json', slotScript: _slotScript),
+      throwsFormatException,
+    );
   });
 }

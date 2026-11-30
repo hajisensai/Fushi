@@ -111,15 +111,21 @@ const String kSchedLockLostMarker = 'slot is not locked';
 /// worker (its `slots` become the node's slots). Throws FormatException with
 /// the reason when the file is missing or invalid.
 ///
-/// [scriptsDir] holds worker_slot.sh (sent over stdin to trusted machines);
-/// default: tool/dist_test of the checkout this code runs from.
+/// [slotScript] is worker_slot.sh (sent over stdin to trusted machines to
+/// take and release a slot's lock). It is the daemon's copy, loaded once at
+/// start (sched_launch.dart SchedResources), never read from a checkout:
+/// the daemon runs outside every checkout, and the lock protocol belongs to
+/// the daemon (its owner check is Dart code here), not to a job's snapshot.
 List<SchedRemote> createSchedRemotes(
   String configPath, {
-  String? scriptsDir,
+  required String slotScript,
   SchedProcessStart? start,
   SchedProcessKill? killTree,
 }) {
   final File file = File(configPath);
+  if (!file.isAbsolute) {
+    throw FormatException('workers config path is not absolute: $configPath');
+  }
   if (!file.existsSync()) {
     throw FormatException('no workers config at $configPath');
   }
@@ -131,41 +137,16 @@ List<SchedRemote> createSchedRemotes(
   } on FormatException catch (e) {
     throw FormatException('$configPath: ${e.message}');
   }
-  final String scripts = scriptsDir ?? schedDefaultScriptsDir();
   return <SchedRemote>[
     for (final DistWorkerConfig c in configs)
       if (c.kind != DistWorkerKind.local)
         SshSchedRemote(
           c,
-          scriptsDir: scripts,
+          slotScript: slotScript,
           start: start,
           killTree: killTree,
         ),
   ];
-}
-
-/// tool/dist_test next to the running script (tool/sched.dart and friends),
-/// else under the current directory (fushi/ or the repo root).
-String schedDefaultScriptsDir() {
-  final List<String> candidates = <String>[];
-  final Uri script = Platform.script;
-  if (script.scheme == 'file') {
-    Directory dir = File(script.toFilePath()).parent;
-    for (int i = 0; i < 4; i++) {
-      candidates
-        ..add('${dir.path}/dist_test')
-        ..add('${dir.path}/tool/dist_test')
-        ..add('${dir.path}/fushi/tool/dist_test');
-      dir = dir.parent;
-    }
-  }
-  candidates
-    ..add('tool/dist_test')
-    ..add('fushi/tool/dist_test');
-  for (final String c in candidates) {
-    if (File('$c/worker_slot.sh').existsSync()) return c;
-  }
-  return 'tool/dist_test';
 }
 
 /// A fresh tenure id in the shim's run id format.
@@ -215,17 +196,20 @@ class _Slot {
 class SshSchedRemote implements SchedRemote {
   SshSchedRemote(
     this.config, {
-    required this.scriptsDir,
+    required String slotScript,
     SchedProcessStart? start,
     SchedProcessKill? killTree,
     DateTime Function()? clock,
-  }) : _start = start ?? _processStart,
+  }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
+       _start = start ?? _processStart,
        _killTree = killTree ?? distKillStepTree,
        _clock = clock ?? DateTime.now,
        _slots = <_Slot>[for (int i = 0; i < config.slots; i++) _Slot(i)];
 
   final DistWorkerConfig config;
-  final String scriptsDir;
+
+  /// worker_slot.sh with LF line ends (see [createSchedRemotes]).
+  final String _slotScript;
   final SchedProcessStart _start;
   final SchedProcessKill _killTree;
   final DateTime Function() _clock;
@@ -323,10 +307,6 @@ class SshSchedRemote implements SchedRemote {
       'then echo "error: $kSchedLockLostMarker by this scheduler; '
       'call lock first" >&2; exit 2; fi; '
       'touch -c .git/fushi-dist/lock; ';
-
-  String _slotScript() => File(
-    '$scriptsDir/worker_slot.sh',
-  ).readAsStringSync().replaceAll('\r\n', '\n');
 
   String _envWords(Map<String, String> env) => <String>[
     for (final MapEntry<String, String> e in env.entries)
@@ -512,7 +492,7 @@ class SshSchedRemote implements SchedRemote {
           // runs `git gc --auto` itself.
           'git config receive.autogc false && '
           'bash -s -- take "\$HOME"/$workdir $tenure 0',
-          input: _slotScript(),
+          input: _slotScript,
           ceiling: kDistTakeGrace,
         );
       }
@@ -1047,7 +1027,7 @@ class SshSchedRemote implements SchedRemote {
           await _ssh(
             '${_pathPrefix}bash -s -- drop "\$HOME"/${shellQuote(_workdir(s))} '
             '$tenure',
-            input: _slotScript(),
+            input: _slotScript,
             ceiling: kSchedControlCeiling,
           );
         }

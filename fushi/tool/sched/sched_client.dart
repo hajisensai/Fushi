@@ -386,9 +386,11 @@ Future<SchedClient> _connect({
   if (skip != null) return _OffClient(skip);
   final Directory state = schedStateDir(env);
   final String? toolDir = schedToolDir();
-  final String? distConfig = toolDir == null
+  final String? found = toolDir == null
       ? heavyOffloadConfig(env, '.')
       : heavyOffloadConfig(env, Directory(toolDir).parent.path);
+  // Absolute: the daemon's working directory is not this one.
+  final String? distConfig = found == null ? null : File(found).absolute.path;
   Object? lastProblem;
   for (int attempt = 0; attempt < 4; attempt++) {
     final SchedEndpoint? ep = SchedEndpoint.read(state);

@@ -41,7 +41,11 @@ const int kSchedProtocol = 1;
 /// 2: prefetch only to nodes the policy may give the job, remote slot locks
 /// recorded by the node (released when idle / at exit even when only a
 /// prefetch took them).
-const int kSchedGeneration = 2;
+///
+/// 3: runs outside every checkout for real: worker_slot.sh bundled next to
+/// the kernel and loaded at start (--resources), relative paths refused
+/// (wire fields, workers config, state dir).
+const int kSchedGeneration = 3;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
@@ -231,8 +235,8 @@ class SchedLeaseWire {
     id: j['id']! as String,
     kind: HeavyKind.values.byName(j['kind']! as String),
     label: j['label']! as String,
-    cwd: j['cwd']! as String,
-    worktreeRoot: j['worktreeRoot'] as String?,
+    cwd: schedWirePath('cwd', j['cwd']! as String)!,
+    worktreeRoot: schedWirePath('worktreeRoot', j['worktreeRoot'] as String?),
     bookMb: j['bookMb']! as int,
     capMb: j['capMb']! as int,
     light: j['light'] == true,
@@ -316,8 +320,8 @@ class SchedSubmitWire {
     id: j['id']! as String,
     kind: SchedJobKind.values.byName(j['kind']! as String),
     label: j['label']! as String,
-    cwd: j['cwd']! as String,
-    worktreeRoot: j['worktreeRoot'] as String?,
+    cwd: schedWirePath('cwd', j['cwd']! as String)!,
+    worktreeRoot: schedWirePath('worktreeRoot', j['worktreeRoot'] as String?),
     units: <SchedUnit>[
       for (final Object? u in j['units']! as List<Object?>)
         schedUnitFromJson(
@@ -332,8 +336,10 @@ class SchedSubmitWire {
     localAllowed: j['localAllowed'] != false,
     snapshot: j['snapshot'] == null
         ? null
-        : SchedSnapshot.fromJson(
-            (j['snapshot']! as Map<Object?, Object?>).cast<String, Object?>(),
+        : _absoluteSnapshot(
+            SchedSnapshot.fromJson(
+              (j['snapshot']! as Map<Object?, Object?>).cast<String, Object?>(),
+            ),
           ),
     flutterVersion: j['flutterVersion'] as String?,
     prepareKey: j['prepareKey'] as String?,
@@ -352,6 +358,23 @@ class SchedSubmitWire {
 Duration? schedMs(Object? v) => _ms(v);
 
 Duration? _ms(Object? v) => v is int ? Duration(milliseconds: v) : null;
+
+/// [value] of path field [field] as the daemon takes it: absolute only. The
+/// daemon runs with <state>/sched as its working directory, so a relative
+/// path would silently name something under it; the request fails instead
+/// (FormatException). Null stays null.
+String? schedWirePath(String field, String? value) {
+  if (value == null) return null;
+  if (!File(value).isAbsolute) {
+    throw FormatException('$field is not absolute: $value');
+  }
+  return value;
+}
+
+SchedSnapshot _absoluteSnapshot(SchedSnapshot s) {
+  schedWirePath('snapshot.repoRoot', s.repoRoot);
+  return s;
+}
 
 /// String map (`env`) from a decoded message.
 Map<String, String> schedStringMap(Object? v) => v is Map

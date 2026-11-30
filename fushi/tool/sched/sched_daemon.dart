@@ -346,7 +346,8 @@ class SchedDaemon {
     this.place = schedPlace,
     this.eta = schedEta,
     this.never = schedNeverPlaceable,
-    this.remotes = createSchedRemotes,
+    SchedRemotesFn? remotes,
+    SchedResources? resources,
     int? localSlots,
     int? localBudgetMb,
     bool budgetUnlimited = false,
@@ -359,7 +360,13 @@ class SchedDaemon {
     this.busyBackoff = kSchedBusyBackoff,
     this.onLog,
   }) : heavyDir = heavyDir ?? stateDir.parent,
-       env = environment ?? Platform.environment {
+       env = environment ?? Platform.environment,
+       remotes = remotes ?? _remotesWith(resources) {
+    // Never relative: the daemon's working directory is no checkout and no
+    // caller's (sched_launch.dart kSchedResourceFiles).
+    if (!stateDir.isAbsolute) {
+      throw ArgumentError.value(stateDir.path, 'stateDir', 'not absolute');
+    }
     final MemorySnapshot? memory = readMemorySnapshot();
     slots = localSlots ?? heavySlotCount(memory, env);
     budgetMb = budgetUnlimited
@@ -374,6 +381,19 @@ class SchedDaemon {
   final SchedEtaFn eta;
   final SchedNeverFn never;
   final SchedRemotesFn remotes;
+
+  /// The real remote nodes ([createSchedRemotes]) with the daemon's loaded
+  /// resources; without them only injected [remotes] work.
+  static SchedRemotesFn _remotesWith(SchedResources? resources) {
+    if (resources == null) {
+      throw ArgumentError(
+        'SchedDaemon needs resources (SchedResources.load) unless remotes '
+        'are injected',
+      );
+    }
+    return (String path) =>
+        createSchedRemotes(path, slotScript: resources.slotScript);
+  }
 
   /// Hold slot-N.lock for local grants and count other holders (the
   /// transition layer, see the file comment).
@@ -1911,6 +1931,12 @@ class SchedDaemon {
 
   void _useConfig(String path) {
     if (path == _configPath) return;
+    if (!File(path).isAbsolute) {
+      // Relative to whose directory? Not the daemon's (<state>/sched):
+      // clients and the launcher send absolute paths.
+      _log('workers config path is not absolute, ignored: $path');
+      return;
+    }
     _log('workers config: $path');
     _configPath = path;
     _reloadPending = true;

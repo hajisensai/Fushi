@@ -1,10 +1,13 @@
 // The resident heavy-work scheduler (docs/specs/2026-11-30-compute-
 // scheduler-redesign.md).
 //
-//   dart tool/sched.dart serve --state=<dir> [--hash=<h>] [--env=K=V ...]
+//   dart tool/sched.dart serve --state=<dir> [--resources=<dir>]
+//         [--hash=<h>] [--env=K=V ...]
 //       Runs the daemon (clients start it this way, from a compiled kernel
-//       file, detached: sched/sched_launch.dart). Exits 3 when another
-//       daemon already holds <state>/daemon.lock.
+//       file, detached, with the resources bundled next to it:
+//       sched/sched_launch.dart). --resources may be left out only when run
+//       from source (then this tool/ is it). Exits 3 when another daemon
+//       already holds <state>/daemon.lock, 64 on bad arguments.
 //   dart tool/sched.dart status
 //       Prints the running daemon's view (nodes, running tasks, queue).
 //   dart tool/sched.dart stop
@@ -74,11 +77,15 @@ Future<void> main(List<String> args) async {
 
 Future<int> _serve(List<String> args) async {
   String? state;
+  String? resources;
   String hash = 'dev';
+  final List<String> bad = <String>[];
   final Map<String, String> env = Map<String, String>.of(Platform.environment);
   for (final String a in args) {
     if (a.startsWith('--state=')) {
       state = a.substring('--state='.length);
+    } else if (a.startsWith('--resources=')) {
+      resources = a.substring('--resources='.length);
     } else if (a.startsWith('--hash=')) {
       hash = a.substring('--hash='.length);
     } else if (a.startsWith('--env=')) {
@@ -86,18 +93,49 @@ Future<int> _serve(List<String> args) async {
       final int eq = kv.indexOf('=');
       if (eq > 0) env[kv.substring(0, eq)] = kv.substring(eq + 1);
     } else {
-      stderr.writeln('sched serve: unknown argument $a');
-      return 64;
+      bad.add('sched serve: unknown argument $a');
     }
   }
-  final Directory stateDir = state == null
-      ? schedStateDir(env)
-      : Directory(state);
+  final Directory stateDir =
+      (state == null ? schedStateDir(env) : Directory(state)).absolute;
+  // A daemon started detached (WMI on Windows) has no stderr anyone reads:
+  // a refusal to start goes to daemon.log too.
+  int refuse(String why) {
+    stderr.writeln(why);
+    try {
+      stateDir.createSync(recursive: true);
+      appendBoundedLog(
+        File('${stateDir.path}/daemon.log'),
+        '${DateTime.now().toIso8601String()} not started: $why\n',
+      );
+    } on FileSystemException {
+      // stderr has it.
+    }
+    return 64;
+  }
+
+  if (bad.isNotEmpty) return refuse(bad.join('; '));
+  if (resources == null) {
+    // From source (`dart tool/sched.dart serve`): this script's tool/. A
+    // kernel under bin/ is always given --resources by its launcher.
+    final String script = Platform.script.toFilePath();
+    if (!script.endsWith('.dart')) {
+      return refuse('sched serve: --resources=<dir> is required');
+    }
+    resources = File(script).absolute.parent.path;
+  }
+  final SchedResources loaded;
+  try {
+    loaded = SchedResources.load(resources);
+  } on StateError catch (e) {
+    return refuse(e.message);
+  }
   env['FUSHI_HEAVY_DIR'] = stateDir.parent.path;
   final SchedDaemon daemon = SchedDaemon(
     stateDir: stateDir,
     environment: env,
     hash: hash,
+    resources: loaded,
   );
   final Completer<int> exitCode = Completer<int>();
   runZonedGuarded(
