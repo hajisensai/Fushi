@@ -432,12 +432,19 @@ if (-not $KeepUserDirs) {
   $isolatedUserDirs["TMP"] = $Paths.temp
   $isolatedUserDirs["USERPROFILE"] = $Paths.userProfile
 }
-$DartExe = Join-Path (Split-Path -Parent $FlutterExe) "dart.bat"
-if (-not (Test-Path -LiteralPath $DartExe -PathType Leaf)) { $DartExe = "dart" }
-$launch = @($DartExe, (Join-Path $AppRoot "tool\ensure_native_libs.dart")) +
+# No cmd.exe of our own in front of the arguments (--dart-define values with %
+# or ^): dart.exe is started directly (no cmd /c, not dart.bat), so they get
+# only what Windows gives flutter.bat when Dart starts it, the same as when a
+# user types `flutter test ...` themselves.
+$DartExe = Join-Path (Split-Path -Parent $FlutterExe) "cache\dart-sdk\bin\dart.exe"
+if (-not (Test-Path -LiteralPath $DartExe -PathType Leaf)) {
+  throw "Dart SDK of $FlutterExe not found at $DartExe (run '$FlutterExe --version' once to fetch it)."
+}
+$launchArgs = @((Join-Path $AppRoot "tool\ensure_native_libs.dart")) +
   @($isolatedUserDirs.GetEnumerator() | ForEach-Object { "--env=$($_.Key)=$($_.Value)" }) +
-  @("--", $FlutterExe)
-$commandLine = (@($launch) + @($flutterArgs) | ForEach-Object { ConvertTo-CommandArgument $_ }) -join ' '
+  @("--", $FlutterExe) + @($flutterArgs)
+$launchArgLine = (@($launchArgs) | ForEach-Object { ConvertTo-CommandArgument $_ }) -join ' '
+$commandLine = "$(ConvertTo-CommandArgument $DartExe) $launchArgLine"
 $commandLog = Join-Path $EvidenceDir "command.log"
 $runnerInfoPath = Join-Path $EvidenceDir "runner-info.json"
 
@@ -523,9 +530,8 @@ if ($DryRun) {
     }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $cmdExe = if ($env:ComSpec) { $env:ComSpec } else { "cmd.exe" }
-    $psi.FileName = $cmdExe
-    $psi.Arguments = "/d /c $(ConvertTo-CommandArgument $commandLine)"
+    $psi.FileName = $DartExe
+    $psi.Arguments = $launchArgLine
     $psi.WorkingDirectory = $AppRoot
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true

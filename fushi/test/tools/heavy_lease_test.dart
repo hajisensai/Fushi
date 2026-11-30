@@ -261,6 +261,104 @@ void main() {
     },
   );
 
+  test('heavyRemainingWait: one limit for the lock wait and the queue', () {
+    expect(heavyRemainingWait(null, const Duration(minutes: 3)), isNull);
+    expect(
+      heavyRemainingWait(
+        const Duration(minutes: 10),
+        const Duration(minutes: 3),
+      ),
+      const Duration(minutes: 7),
+    );
+    expect(
+      heavyRemainingWait(
+        const Duration(minutes: 10),
+        const Duration(minutes: 12),
+      ),
+      Duration.zero,
+    );
+  });
+
+  test('heavyWorktreeKey: one spelling per checkout', () {
+    final String wt = '${tmp.path}/wt';
+    expect(heavyWorktreeKey('$wt/'), heavyWorktreeKey(wt));
+    expect(heavyWorktreeKey('$wt/sub/..'), heavyWorktreeKey(wt));
+    if (Platform.isWindows) {
+      expect(
+        heavyWorktreeKey(wt.replaceAll('/', r'\').toUpperCase()),
+        heavyWorktreeKey(wt),
+      );
+    }
+    expect(heavyWorktreeKey('$wt-2'), isNot(heavyWorktreeKey(wt)));
+  });
+
+  // A child skips the worktree lock only when its parent holds this very
+  // checkout's (FUSHI_HEAVY_WORKTREE_LOCK naming it); a parent's slot alone
+  // (FUSHI_HEAVY_LEASE, an analyze) or another checkout's lock does not count.
+  test(
+    'a child skips the worktree lock only for the checkout its parent holds',
+    () async {
+      final String wt = '${tmp.path}/wt';
+      final HeavyLease t = await take(4, kind: HeavyKind.test, worktree: wt);
+      expect(t.childEnvironment[kHeavyWorktreeLockEnv], wt);
+      Future<String> swap(Map<String, String> extra) => withHeavyWorktreeLock(
+        wt,
+        'native libraries',
+        () async => 'swapped',
+        waitMax: const Duration(seconds: 1),
+        environment: <String, String>{...env(4), ...extra},
+        log: (_) {},
+      );
+      // Under the test's own child environment: held by the parent.
+      Duration? waited;
+      expect(
+        await withHeavyWorktreeLock(
+          wt,
+          'native libraries',
+          () async => 'swapped',
+          environment: <String, String>{...env(4), ...t.childEnvironment},
+          waited: (Duration d) => waited = d,
+          log: (_) {},
+        ),
+        'swapped',
+      );
+      expect(waited, Duration.zero);
+      // A child of a run in another checkout: not held, waits, gives up.
+      await expectLater(
+        swap(<String, String>{kHeavyWorktreeLockEnv: '${tmp.path}/wt2'}),
+        throwsA(isA<HeavyLeaseTimeout>()),
+      );
+      // A child of an analyze lease: a slot, no worktree lock.
+      final HeavyLease a = await take(4, kind: HeavyKind.analyze, worktree: wt);
+      expect(a.childEnvironment.containsKey(kHeavyLeaseEnv), isTrue);
+      expect(a.childEnvironment.containsKey(kHeavyWorktreeLockEnv), isFalse);
+      await expectLater(
+        swap(a.childEnvironment),
+        throwsA(isA<HeavyLeaseTimeout>()),
+      );
+      // A test nested under that analyze takes no slot but still the lock.
+      Future<HeavyLease> nested() => acquireHeavyLease(
+        need: heavyNeedFor(HeavyKind.test),
+        label: 'nested-test',
+        worktreeRoot: wt,
+        waitMax: const Duration(seconds: 1),
+        environment: <String, String>{...env(4), ...a.childEnvironment},
+        readMemory: () => roomy,
+        poll: const Duration(milliseconds: 50),
+        log: (_) {},
+      );
+      await expectLater(nested(), throwsA(isA<HeavyLeaseTimeout>()));
+      t.release();
+      final HeavyLease n = await nested();
+      addTearDown(n.release);
+      expect(n.slot, isNull);
+      expect(n.holdsWorktreeLock, isTrue);
+      expect(n.childEnvironment, <String, String>{kHeavyWorktreeLockEnv: wt});
+      n.release();
+      a.release();
+    },
+  );
+
   // Swapping the prebuilt native libraries waits for the worktree lock a test
   // of the checkout holds (host_native_libs.dart), bounded like a lease.
   test(
@@ -935,7 +1033,12 @@ void main() {
     );
     expect(nested.slot, isNull);
     expect(nested.skipReason, contains('$pid'));
-    expect(nested.childEnvironment, isEmpty);
+    // The parent holds a slot but no worktree lock, so the nested test takes
+    // the checkout's lock itself and hands that (only that) to its children.
+    expect(nested.holdsWorktreeLock, isTrue);
+    expect(nested.childEnvironment, <String, String>{
+      kHeavyWorktreeLockEnv: '${tmp.path}/wt',
+    });
     nested.release();
     a.release();
   });

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -242,7 +243,10 @@ void main() {
         'run flutter test a_test.dart',
         'lock-',
       ]);
-      expect(r.env, containsPair('FUSHI_HEAVY_LEASE', isNotEmpty));
+      // The child sees this checkout's worktree lock as held, not a slot: a
+      // heavy.dart it starts still queues for memory.
+      expect(r.env, containsPair('FUSHI_HEAVY_WORKTREE_LOCK', repo));
+      expect(r.env!.containsKey('FUSHI_HEAVY_LEASE'), isFalse);
     });
 
     test('对不上：同一把锁里备库、再核对、再跑（不另拿锁）', () async {
@@ -266,6 +270,94 @@ void main() {
       expect(r.events.where((String e) => e.startsWith('run')), isEmpty);
       expect(r.events.last, 'log');
     });
+
+    // run_windows_itest.ps1 starts dart.exe directly, so the only cmd.exe
+    // parsing left is what Windows itself gives flutter.bat. Bare carets count
+    // the parses (each halves them); a lone % and a quoted ^ stay.
+    test('runHostNativeCommand：绝对路径不再多套 cmd，% 和 ^ 原样透传', () async {
+      // The SDK's dart.exe: under FLUTTER_ROOT, or above the test host
+      // (flutter_tester.exe lives in <sdk>\bin\cache\artifacts\...).
+      File? dartExe;
+      final List<String> roots = <String>[
+        if (Platform.environment['FLUTTER_ROOT'] != null)
+          Platform.environment['FLUTTER_ROOT']!,
+      ];
+      for (
+        Directory d = File(Platform.resolvedExecutable).parent;
+        d.parent.path != d.path;
+        d = d.parent
+      ) {
+        roots.add(d.path);
+      }
+      for (final String r in roots) {
+        final File f = File('$r\\bin\\cache\\dart-sdk\\bin\\dart.exe');
+        if (f.existsSync()) {
+          dartExe = f;
+          break;
+        }
+      }
+      final File sdkDart = dartExe ?? File(Platform.resolvedExecutable);
+      expect(sdkDart.existsSync(), isTrue);
+      final Directory tmp = Directory.systemTemp.createTempSync('hnl_bat');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } on FileSystemException {
+          // Still closing on Windows.
+        }
+      });
+      File('${tmp.path}\\dump.dart').writeAsStringSync(
+        "import 'dart:convert';\nimport 'dart:io';\n"
+        "void main(List<String> a) => File(Platform.environment['DUMP_OUT']!)"
+        '.writeAsStringSync(jsonEncode(a));\n',
+      );
+      // Shaped like flutter.bat: hands %* on to a Dart program.
+      File(
+        '${tmp.path}\\flutter.bat',
+      ).writeAsStringSync('@"${sdkDart.path}" "%~dp0dump.dart" %*\r\n');
+      final String out = '${tmp.path}\\out.json';
+      Future<List<Object?>> dump(List<String> command) async {
+        expect(
+          await runHostNativeCommand(command, <String, String>{
+            'DUMP_OUT': out,
+          }),
+          0,
+        );
+        return jsonDecode(File(out).readAsStringSync()) as List<Object?>;
+      }
+
+      // An absolute .exe gets its arguments verbatim: no cmd.exe at all.
+      expect(
+        await dump(<String>[
+          sdkDart.path,
+          '${tmp.path}\\dump.dart',
+          '--dart-define=RATE=50%',
+          '--dart-define=CARET=a^^b',
+          '--dart-define=SPACED=x y^z 9%',
+        ]),
+        <String>[
+          '--dart-define=RATE=50%',
+          '--dart-define=CARET=a^^b',
+          '--dart-define=SPACED=x y^z 9%',
+        ],
+      );
+      // flutter.bat: Windows runs it through cmd.exe, and its %* is parsed
+      // again, so a bare ^^^^ halves twice to ^ (as for anyone starting
+      // flutter.bat). One cmd.exe more on our side would leave nothing.
+      expect(
+        await dump(<String>[
+          '${tmp.path}\\flutter.bat',
+          '--dart-define=RATE=50%',
+          '--dart-define=CARET=a^^^^b',
+          '--dart-define=SPACED=x y^z 9%',
+        ]),
+        <String>[
+          '--dart-define=RATE=50%',
+          '--dart-define=CARET=a^b',
+          '--dart-define=SPACED=x y^z 9%',
+        ],
+      );
+    }, skip: Platform.isWindows ? false : 'Windows batch-file parsing');
 
     test('--env 只给命令：核对 / 备库用调用方自己的环境', () async {
       final r = await runIt(

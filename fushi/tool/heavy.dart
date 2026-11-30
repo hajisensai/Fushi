@@ -358,6 +358,9 @@ Future<void> main(List<String> args) async {
   final bool checksNative =
       checkout != null &&
       !heavyCommandSkipsHostNativeLibs(command, classified.kind);
+  // What the worktree lock took: --wait-max-min bounds this wait and the
+  // queue below together, so the queue gets what is left.
+  Duration nativeLockWaited = Duration.zero;
   if (checksNative) {
     final HostNativeLibsResult native;
     try {
@@ -375,6 +378,7 @@ Future<void> main(List<String> args) async {
       exit(69);
     }
     if (native.prepared) stderr.writeln('heavy: ${native.message}');
+    nativeLockWaited = native.lockWaited;
   }
 
   // Runs here: the analyzer checks that every pubspec asset exists, and the
@@ -476,7 +480,10 @@ Future<void> main(List<String> args) async {
         need: need,
         label: label,
         worktreeRoot: checkout,
-        waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
+        waitMax: heavyRemainingWait(
+          waitMax > 0 ? Duration(minutes: waitMax) : null,
+          nativeLockWaited,
+        ),
         rival: asking,
         runKey: runKey,
         callerGone: caller.gone,

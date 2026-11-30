@@ -142,6 +142,14 @@ class _Leases {
   /// steps are not queued for another --gate-timeout-min each (that is hours).
   bool _refused = false;
 
+  /// What the native libraries step waited for the worktree lock: the first
+  /// lease after it gets only what is left of [waitMax] (one limit for both
+  /// waits, as tool/heavy.dart does).
+  Duration _carried = Duration.zero;
+
+  /// Records [waited] (an earlier wait of this run) against the next lease.
+  void carryWait(Duration waited) => _carried += waited;
+
   /// Runs one step under the lease of its [kind] and in a job of its own
   /// (heavy_lease.dart HeavyStepJob), which [body] hands to every process it
   /// starts ([_spawn]): the step has its kind's memory ceiling -- an analyze
@@ -162,12 +170,14 @@ class _Leases {
     final HeavyNeed need = heavyNeedFor(kind);
     final String label = 'pre-push $what';
     final HeavyLease lease;
+    final Duration? limit = heavyRemainingWait(waitMax, _carried);
+    _carried = Duration.zero;
     try {
       lease = await acquireHeavyLease(
         need: need,
         label: label,
         worktreeRoot: root,
-        waitMax: waitMax,
+        waitMax: limit,
         log: (String l) => stdout.writeln('   $l'),
       );
     } on HeavyLeaseTimeout catch (e) {
@@ -630,6 +640,7 @@ Future<void> main(List<String> args) async {
             prepare: runHostNativeStreamed,
             waitMax: gate.waitMax,
           );
+          gate.carryWait(native.lockWaited);
           return (native.ok, native.message);
         } on HeavyLeaseTimeout catch (e) {
           return (false, e.message);

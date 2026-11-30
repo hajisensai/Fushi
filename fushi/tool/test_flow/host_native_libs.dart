@@ -47,8 +47,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'heavy_budget.dart' show HeavyKind, heavyLeaseSkipReason, kHeavyLeaseEnv;
-import 'heavy_lease.dart' show HeavyLease, withHeavyWorktreeLock;
+import 'heavy_budget.dart' show HeavyKind;
+import 'heavy_lease.dart'
+    show
+        HeavyLease,
+        heavyWorktreeLockSkipReason,
+        kHeavyWorktreeLockEnv,
+        withHeavyWorktreeLock;
 
 /// What `host-stale` (tool/native_crates.py) says, from its `status\t<word>`
 /// line -- the only part of its output this file reads.
@@ -133,6 +138,7 @@ class HostNativeLibsResult {
     required this.ok,
     required this.prepared,
     required this.message,
+    this.lockWaited = Duration.zero,
   });
 
   /// The libraries are what the source builds (or are being built from the
@@ -145,6 +151,18 @@ class HostNativeLibsResult {
 
   /// One paragraph for the log; for a failure, why nothing may run.
   final String message;
+
+  /// How long the worktree lock took to get (zero when it was not needed):
+  /// a caller that queues for a lease afterwards gives the queue only what
+  /// is left of its wait limit.
+  final Duration lockWaited;
+
+  HostNativeLibsResult _waited(Duration d) => HostNativeLibsResult(
+    ok: ok,
+    prepared: prepared,
+    message: message,
+    lockWaited: d,
+  );
 }
 
 /// Checks the host native libraries of [repoRoot] and prepares them when
@@ -271,13 +289,18 @@ Future<HostNativeLibsResult> ensureHostNativeLibs({
         );
   }
 
-  return (lock ??
-      (Future<HostNativeLibsResult> Function() body) => withHeavyWorktreeLock(
-        repoRoot,
-        'native libraries',
-        body,
-        waitMax: waitMax,
-      ))(locked);
+  Duration lockWaited = Duration.zero;
+  final HostNativeLibsResult r =
+      await (lock ??
+          (Future<HostNativeLibsResult> Function() body) =>
+              withHeavyWorktreeLock(
+                repoRoot,
+                'native libraries',
+                body,
+                waitMax: waitMax,
+                waited: (Duration d) => lockWaited = d,
+              ))(locked);
+  return r._waited(lockWaited);
 }
 
 /// The check every holder of a heavy lease runs once admitted (tool/heavy.dart
@@ -320,8 +343,10 @@ typedef HostNativeCommandRunner =
 /// command's exit code, or 69 when the libraries cannot be made to match
 /// (the reason on [log]); [HeavyLeaseTimeout] propagates past [waitMax].
 ///
-/// The command runs with the lease variable set ([kHeavyLeaseEnv]): a
-/// heavy.dart it starts must not wait for the lock its parent holds. Its
+/// The command runs with [kHeavyWorktreeLockEnv] naming this checkout when
+/// this process took the lock: a heavy.dart it starts must not wait for the
+/// lock its parent holds (it still queues for a machine slot: no slot is held
+/// here, so `FUSHI_HEAVY_LEASE` is not set). Its
 /// [commandEnvironment] applies to it alone: the check and the preparation
 /// run in this process's environment (an isolated USERPROFILE / TEMP meant
 /// for the app under test would hide cargo's toolchain from a build).
@@ -340,8 +365,10 @@ Future<int> runWithHostNativeLibs({
   final Map<String, String> env = environment ?? Platform.environment;
   final void Function(String) say = log ?? (String l) => stderr.writeln(l);
   // Whether this process takes the lock itself (not on CI / FUSHI_HEAVY=off /
-  // under a holder, where withHeavyWorktreeLock runs the body as is).
-  final bool holds = lock != null || heavyLeaseSkipReason(env) == null;
+  // under a parent holding it, where withHeavyWorktreeLock runs the body as
+  // is and the variable is inherited already).
+  final bool holds =
+      lock != null || heavyWorktreeLockSkipReason(env, repoRoot) == null;
   int code = 0;
   final HostNativeLibsResult r =
       await (lock ??
@@ -364,7 +391,7 @@ Future<int> runWithHostNativeLibs({
         if (native.prepared) say(native.message);
         code = await run(command, <String, String>{
           ...commandEnvironment,
-          if (holds) kHeavyLeaseEnv: '$pid',
+          if (holds) kHeavyWorktreeLockEnv: repoRoot,
         });
         return native;
       });
@@ -381,12 +408,19 @@ Future<int> runHostNativeCommand(
   List<String> command,
   Map<String, String> environment,
 ) async {
+  // A path to an existing file starts as is: an .exe then gets its arguments
+  // verbatim, and a flutter.bat gets exactly the cmd.exe parsing Windows gives
+  // a batch file started by anyone (run_windows_itest.ps1 passes
+  // --dart-define values with % / ^ through no more than that). Only a bare
+  // name (`flutter`, `melos`) needs the shell to find its .bat on PATH.
+  final bool resolved =
+      File(command.first).isAbsolute && File(command.first).existsSync();
   try {
     final Process p = await Process.start(
       command.first,
       command.sublist(1),
       environment: environment,
-      runInShell: Platform.isWindows,
+      runInShell: Platform.isWindows && !resolved,
       mode: ProcessStartMode.inheritStdio,
     );
     return await p.exitCode;
