@@ -78,7 +78,7 @@ String? _entryAt(String masked, int afterSpawn) {
       }
     }
   }
-  final RegExpMatch? m = RegExp(
+  final Match? m = RegExp(
     r'\s*\(\s*([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*(<[^()]*>)?\s*[,)]',
   ).matchAsPrefix(masked, i);
   if (m == null) return null;

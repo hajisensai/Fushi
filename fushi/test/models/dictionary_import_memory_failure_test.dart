@@ -46,7 +46,7 @@ class _FailingNativeManager extends DictionaryImportManager {
     required this.failures,
   }) : super(formats: const <String, DictionaryFormat>{});
 
-  final Map<String, Object Function()> failures;
+  final Map<String, FushiImportResult Function()> failures;
   final List<String> nativeCalls = <String>[];
 
   @override
@@ -57,9 +57,7 @@ class _FailingNativeManager extends DictionaryImportManager {
   }) async {
     final String name = p.basenameWithoutExtension(zipPath);
     nativeCalls.add(name);
-    final Object failure = failures[name]!();
-    if (failure is FushiImportResult) return failure;
-    throw failure;
+    return failures[name]!();
   }
 }
 
@@ -70,7 +68,7 @@ typedef _Run = ({
 });
 
 /// 一个批量目录：每个名字一本最小的 Yomitan zip；[failures] 按文件名决定 native 怎么失败。
-Future<_Run> _setUp(Map<String, Object Function()> failures) async {
+Future<_Run> _setUp(Map<String, FushiImportResult Function()> failures) async {
   final Directory scratch = Directory.systemTemp.createTempSync(
     'fushi-dict-oom-',
   );
@@ -131,8 +129,8 @@ void main() {
   });
 
   test('内存耗尽：这一本记成失败、提示一次内存模式，接着导下一本', () async {
-    final _Run run = await _setUp(<String, Object Function()>{
-      'a_big': OutOfMemoryError.new,
+    final _Run run = await _setUp(<String, FushiImportResult Function()>{
+      'a_big': () => throw const OutOfMemoryError(),
       'b_bad': () => _nativeRejected,
     });
     int memoryHints = 0;
@@ -147,8 +145,8 @@ void main() {
   });
 
   test('原生库加载失败（其余 Error）：原样抛出、整批中止，不当成这一本失败', () async {
-    final _Run run = await _setUp(<String, Object Function()>{
-      'a_unloadable': _LoadFailure.new,
+    final _Run run = await _setUp(<String, FushiImportResult Function()>{
+      'a_unloadable': () => throw _LoadFailure(),
       'b_never': () => _nativeRejected,
     });
     int memoryHints = 0;
