@@ -139,6 +139,28 @@ class RestorePointFile {
   };
 }
 
+/// [kind] 这类还原点的写入方会往点目录里放的文件名（[database] 是点的主库）：
+/// - 更新前：主库快照；
+/// - 回滚前：回滚第 1 步搬进来的活库与它的旁路文件；
+/// - 定时：备份归档；
+/// - 操作前：主库 / 复习库快照（给了哪个写哪个）。
+List<String> _restorePointFileNamesOf(
+  RestorePointKind kind,
+  RestorePointDatabase database,
+) => switch (kind) {
+  RestorePointKind.preUpdate => <String>[database.fileName],
+  RestorePointKind.preRollback => <String>[
+    database.fileName,
+    for (final String suffix in _kSidecarSuffixes)
+      '${database.fileName}$suffix',
+  ],
+  RestorePointKind.scheduled => const <String>[kRestorePointArchiveFileName],
+  RestorePointKind.preOperation => <String>[
+    for (final RestorePointDatabase db in RestorePointDatabase.values)
+      db.fileName,
+  ],
+};
+
 /// 还原点目录 [directory] 里写入方放进去的文件 [names] 的清单（按名字排序，不在盘上的跳过）。
 ///
 /// 清单只认写入方自己写的那几个名字、逐个取大小，不列目录：点目录里的文件是写入方定的，
@@ -825,7 +847,8 @@ class RestorePointStore {
     );
   }
 
-  /// 写 [draft] 的元数据（完整标记，最后写）。[files] 缺省 = 目录里现有的文件。
+  /// 写 [draft] 的元数据（完整标记，最后写）。文件清单是这类点的写入方会放的文件
+  /// （[_restorePointFileNamesOf]）里实际写了的那些。
   RestorePoint commit(
     RestorePointDraft draft, {
     required int fromSchema,
@@ -837,20 +860,10 @@ class RestorePointStore {
     bool? fullDatabase,
   }) {
     try {
-      final List<RestorePointFile> files =
-          <RestorePointFile>[
-            for (final FileSystemEntity f in Directory(
-              draft.directory,
-            ).listSync())
-              if (f is File && p.basename(f.path) != kRestorePointMetaFileName)
-                RestorePointFile(
-                  name: p.basename(f.path),
-                  size: f.lengthSync(),
-                ),
-          ]..sort(
-            (RestorePointFile a, RestorePointFile b) =>
-                a.name.compareTo(b.name),
-          );
+      final List<RestorePointFile> files = _restorePointManifestOf(
+        draft.directory,
+        _restorePointFileNamesOf(draft.kind, draft.database),
+      );
       final RestorePoint point = RestorePoint(
         id: draft.id,
         directory: draft.directory,
@@ -1124,13 +1137,10 @@ class RestorePointStore {
     final Directory dir = Directory(backupDir);
     if (!dir.existsSync()) return;
     if (File(p.join(backupDir, kRestorePointMetaFileName)).existsSync()) return;
-    // 第 1 步搬进来的只有活库与它的旁路文件：清单按这几个名字取，不列目录。
-    final List<RestorePointFile> files =
-        _restorePointManifestOf(backupDir, <String>[
-          entry.database.fileName,
-          for (final String suffix in _kSidecarSuffixes)
-            '${entry.database.fileName}$suffix',
-        ]);
+    final List<RestorePointFile> files = _restorePointManifestOf(
+      backupDir,
+      _restorePointFileNamesOf(RestorePointKind.preRollback, entry.database),
+    );
     if (files.isEmpty) {
       _deleteDirQuietly(backupDir);
       return;
