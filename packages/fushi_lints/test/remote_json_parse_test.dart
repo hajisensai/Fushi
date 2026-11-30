@@ -899,21 +899,21 @@ import 'package:fushi_engine/sync/remote_json.dart';
 
 class Ids2 {
   Ids2(this.ids);
-  factory Ids2.fromJson(Object? j) => Ids2((j! as List).cast<int>());
-  final List<int> ids;
+  factory Ids2.fromJson(Object? j) => Ids2((j! as Set).cast<int>());
+  final Set<int> ids;
 }
 
 class Ids3 {
   Ids3(this.ids);
   @remoteJsonParser
-  factory Ids3.fromJson(Object? j) => Ids3((j! as List).cast<int>());
-  final List<int> ids;
+  factory Ids3.fromJson(Object? j) => Ids3((j! as Set).cast<int>());
+  final Set<int> ids;
 }
 
 class Ids4 {
   Ids4(this.ids);
   @remoteJsonParser
-  factory Ids4.fromJson(Object? j) => Ids4(List<int>.of((j! as List).cast<int>()));
+  factory Ids4.fromJson(Object? j) => Ids4(List<int>.of((j! as Set).cast<int>()));
   final List<int> ids;
 }
 
@@ -934,7 +934,7 @@ class Holder {
 
 extension RawIds on Map<String, Object?> {
   @remoteJsonParser
-  List<int> ids() => List<int>.of((this['ids']! as List).cast<int>());
+  List<int> ids() => List<int>.of((this['ids']! as Set).cast<int>());
 
   @remoteJsonParser
   Raw2 keep() => Raw2(this);
@@ -1041,7 +1041,7 @@ Future<void> read(SyncAssetStore store) async {
 $_imports
 class Ids3 {
   Ids3(this.ids);
-  final List<int> ids;
+  final Set<int> ids;
 }
 
 class Bag {
@@ -1049,21 +1049,21 @@ class Bag {
   final List<Object?> parts;
 }
 
-final Ids3 Function(Object?) parseIds = (Object? j) => Ids3((j! as List).cast<int>());
+final Ids3 Function(Object?) parseIds = (Object? j) => Ids3((j! as Set).cast<int>());
 
 class Parsers {
   static final Ids3 Function(Object?) parse =
-      (Object? j) => Ids3((j! as List).cast<int>());
+      (Object? j) => Ids3((j! as Set).cast<int>());
 }
 
-Ids3 Function(Object?) mutable = (Object? j) => Ids3(<int>[]);
+Ids3 Function(Object?) mutable = (Object? j) => Ids3(<int>{});
 
 void setMutable() {
-  mutable = (Object? j) => Ids3((j! as List).cast<int>());
+  mutable = (Object? j) => Ids3((j! as Set).cast<int>());
 }
 
 final Ids3 Function(Object?) safe =
-    (Object? j) => Ids3(List<int>.of((j! as List).cast<int>()));
+    (Object? j) => Ids3(<int>{...(j! as Set).cast<int>()});
 
 final Object? Function(Object?) keepRaw = (Object? e) => e;
 
