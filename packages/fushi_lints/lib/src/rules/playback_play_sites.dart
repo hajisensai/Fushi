@@ -17,26 +17,39 @@ import '../ratchet.dart';
 /// `playFromCue`——都会多一个调用点，于是红。
 ///
 /// **不变式**：每个解析到「会出声的方法」的调用 / tear-off 都是一个登记过的调用点；
-/// 「会出声的方法」这个集合是闭合的——控制器实现文件里不计数的内部出声，只能经
-/// 带 `@startsPlayback` 的非私有方法暴露出去，带标记的方法覆写的声明也带标记。
+/// 「会出声的方法」这个集合是闭合的——从各后端真正出声的 API 出发，经控制器实现文件
+/// 里不计数的内部互调、经接口分派能到达的每一个入口都带 `@startsPlayback`。
 ///
-/// 「会出声的方法」不是名单：播放控制器在声明上标 `@startsPlayback`
-/// （`fushi/lib/src/media/playback/starts_playback.dart`），规则按解析出的方法认
-/// 这个标记（方法本身或它覆写的声明带标记都算）；第三方播放器（media_kit 的
-/// `Player.play` / `playOrPause`）在 [externalTargets] 里按类型登记。调用、tear-off、
-/// `?.`、别名导入都算；同名但别的类的 `play`（试听器）不算。kind 是
+/// 集合的底按解析出的元素认，不按方法名：
+/// - 本仓的方法：声明或它覆写的声明带 `@startsPlayback`
+///   （`fushi/lib/src/media/playback/starts_playback.dart`）。播放控制器与后端端口
+///   （`MusicOutputBackend.play`、`MangaAudioPlayerPort.play`、
+///   `PlaybackHoldTarget.resume` ……）都在声明上标；
+/// - 第三方播放器（外部库的声明加不了注解）：[externalTargets] 按「库 × 类 × 方法」
+///   登记各后端真正出声的 API——media_kit `Player.play` / `playOrPause` / `open`
+///   （`open` 显式 `play: false` 时不出声）、just_audio `AudioPlayer.play`。
+/// 调用、tear-off、`?.`、别名导入都算；同名但别的类的 `play` 不算。kind 是
 /// `声明类.方法名`。
 ///
-/// 闭合性（[PlaybackPlaySites.unmarkedStarter]，不吃豁免）：
-/// - 某个位置的出声调用不计数（控制器实现文件里的内部互调）时，包住它的非私有方法
-///   ——直接调，或经本库的私有方法 / 函数一层层调到——必须带标记，否则外面调这个
-///   包装方法（`replaceStreamSources(play: true)` 之类）就是没人数的出声入口；
-/// - 带标记的方法覆写的声明（接口 / 父类）也必须带标记，否则经那个类型调用就漏数；
-/// - 标记只能挂在方法上：非私有的 getter / setter / 构造函数 / 顶层函数出声一律报
-///   （改成带标记的方法）。
+/// 闭合性（[PlaybackPlaySites.unmarkedStarter]，不吃豁免），三条一起把底集推到每个
+/// 能被外面调到的出声入口：
+/// - **内部互调**：某个位置的出声调用不计数（控制器 / 后端实现文件里的内部互调）时，
+///   包住它的非私有方法——直接调，或经本库的私有方法 / 函数一层层调到——必须带标记，
+///   否则外面调这个包装方法就是没人数的出声入口；非私有的 getter / setter / 构造函数 /
+///   顶层函数出声一律报（标记只能挂在方法上）；
+/// - **接口分派**：一个方法调用时就会出声（方法体自己——不含交给别人稍后调的闭包——
+///   里有出声调用，计不计数都算，直接或经私有 helper），而它实现了本包里的某个抽象
+///   声明（后端端口 / 按住目标 / 遥控端口之类的接口成员），那个声明必须带标记——否则
+///   经接口类型调用（`backend.play()`、`target.resume()`）就绕过了计数。有方法体的
+///   父类方法不算端口（框架钩子的本仓基类 `initState` 之类），覆写里出声是子类自己的
+///   调用点；
+/// - **覆写一致**：带标记的方法覆写的声明（同一个包里的）也必须带标记。
 ///
 /// **边界**：出声经闭包字段 / 回调注入（`onReady: () => _player.play()` 交给别的
-/// 对象稍后调）规则看不到调用链；这类由各控制器的行为测试守。
+/// 对象稍后调）、经 WebView 里的 JS（`video.play()`、MusicKit）规则看不到调用链；
+/// 前者由各控制器的行为测试守，后者在 Dart 侧的入口上手标（网页播放页的 `_play`）。
+/// 换 / 加第三方播放后端时要在 [externalTargets] 补上它出声的 API——这是唯一一张
+/// 名单，因为外部库的声明加不了注解。
 class PlaybackPlaySitesRule extends RatchetedRule {
   PlaybackPlaySitesRule()
     : super(PlaybackPlaySites.ledger, description: '让媒体出声的调用点是登记清单');
@@ -67,11 +80,15 @@ class PlaybackPlaySitesRule extends RatchetedRule {
     severity: DiagnosticSeverity.WARNING,
   );
 
-  /// 第三方播放器里会出声的方法：(库 URI 前缀, 类名, 方法名)。
-  static const List<(String, String, String)> externalTargets =
-      <(String, String, String)>[
-        ('package:media_kit/', 'Player', 'play'),
-        ('package:media_kit/', 'Player', 'playOrPause'),
+  /// 第三方播放器里会出声的方法：(库 URI 前缀, 类名, 方法名, 静音开关)。静音开关
+  /// 非空时，调用显式传了 `开关: false`（字面量）就不出声、不算调用点
+  /// （`Player.open(media, play: false)`）。
+  static const List<(String, String, String, String?)> externalTargets =
+      <(String, String, String, String?)>[
+        ('package:media_kit/', 'Player', 'play', null),
+        ('package:media_kit/', 'Player', 'playOrPause', null),
+        ('package:media_kit/', 'Player', 'open', 'play'),
+        ('package:just_audio/', 'AudioPlayer', 'play', null),
       ];
 
   @override
@@ -87,21 +104,38 @@ class PlaybackPlaySitesRule extends RatchetedRule {
         path != null && ledger.isUncounted(path, kind);
     final _Collector collector = _Collector(uncounted);
     unit.accept(collector);
-    final Set<Element> privateStarters = _privateStarters(<CompilationUnit>[
+    final List<CompilationUnit> units = <CompilationUnit>[
       for (final RuleContextUnit u in context.allUnits) u.unit,
-    ], uncounted);
-    unit.accept(_Closure(privateStarters, uncounted, collector.sites));
+    ];
+    final Set<Element> privateStarters = _privateStarters(units, uncounted);
+    final Set<Element> anyPrivateStarters = _privateStarters(
+      units,
+      always,
+      intoClosures: false,
+    );
+    unit.accept(
+      _Closure(privateStarters, anyPrivateStarters, uncounted, collector.sites),
+    );
     return collector.sites;
   }
 
-  /// [body] 里（不进嵌套闭包以外的声明）有出声调用：解析到会出声的方法且在这里
-  /// 不计数，或调到 [privateStarters] 里的私有方法 / 函数。
+  /// 「计不计数都算」的谓词（接口分派那条闭合性用）。
+  static bool always(String kind) => true;
+
+  /// [body] 里有出声调用：解析到会出声的方法且 [uncounted]，或调到
+  /// [privateStarters] 里的私有方法 / 函数。[intoClosures] 为 false 时不看嵌套闭包
+  /// （闭包是交给别人稍后调的回调，调用这个方法本身不执行它）。
   static bool startsSound(
     AstNode body,
     Set<Element> privateStarters,
-    bool Function(String kind) uncounted,
-  ) {
-    final _StartsSound probe = _StartsSound(privateStarters, uncounted);
+    bool Function(String kind) uncounted, {
+    bool intoClosures = true,
+  }) {
+    final _StartsSound probe = _StartsSound(
+      privateStarters,
+      uncounted,
+      intoClosures: intoClosures,
+    );
     body.accept(probe);
     return probe.found;
   }
@@ -110,8 +144,9 @@ class PlaybackPlaySitesRule extends RatchetedRule {
   /// （不动点）。
   static Set<Element> _privateStarters(
     List<CompilationUnit> units,
-    bool Function(String kind) uncounted,
-  ) {
+    bool Function(String kind) uncounted, {
+    bool intoClosures = true,
+  }) {
     final Map<Element, FunctionBody> bodies = <Element, FunctionBody>{};
     for (final CompilationUnit unit in units) {
       unit.accept(_PrivateBodies(bodies));
@@ -122,7 +157,12 @@ class PlaybackPlaySitesRule extends RatchetedRule {
       changed = false;
       for (final MapEntry<Element, FunctionBody> e in bodies.entries) {
         if (starters.contains(e.key)) continue;
-        if (startsSound(e.value, starters, uncounted)) {
+        if (startsSound(
+          e.value,
+          starters,
+          uncounted,
+          intoClosures: intoClosures,
+        )) {
           starters.add(e.key);
           changed = true;
         }
@@ -193,12 +233,39 @@ class PlaybackPlaySitesRule extends RatchetedRule {
       }
     }
     final String libraryUri = method.library.uri.toString();
-    for (final (String lib, String cls, String m) in externalTargets) {
+    for (final (String lib, String cls, String m, String? _)
+        in externalTargets) {
       if (name == m && owner.name == cls && libraryUri.startsWith(lib)) {
         return '$cls.$m';
       }
     }
     return null;
+  }
+
+  /// [node] 这个引用是出声调用点时返回它的 kind：解析到会出声的方法（[kindOf]），且
+  /// 不是显式关掉出声的第三方调用（[externalTargets] 的静音开关传了字面量 false）。
+  static String? siteKind(SimpleIdentifier node) {
+    if (node.inDeclarationContext()) return null;
+    final Element? element = node.element;
+    final String? kind = kindOf(element);
+    if (kind == null || element is! MethodElement) return kind;
+    final AstNode? parent = node.parent;
+    if (parent is! MethodInvocation || !identical(parent.methodName, node)) {
+      return kind;
+    }
+    final String libraryUri = element.baseElement.library.uri.toString();
+    for (final (String lib, String cls, String m, String? flag)
+        in externalTargets) {
+      if (flag == null || '$cls.$m' != kind || !libraryUri.startsWith(lib)) {
+        continue;
+      }
+      for (final Argument a in parent.argumentList.arguments) {
+        if (a is! NamedArgument || a.name.lexeme != flag) continue;
+        final Expression value = a.argumentExpression;
+        if (value is BooleanLiteral && !value.value) return null;
+      }
+    }
+    return kind;
   }
 }
 
@@ -230,17 +297,27 @@ class _PrivateBodies extends RecursiveAstVisitor<void> {
 }
 
 class _StartsSound extends RecursiveAstVisitor<void> {
-  _StartsSound(this.privateStarters, this.uncounted);
+  _StartsSound(
+    this.privateStarters,
+    this.uncounted, {
+    required this.intoClosures,
+  });
 
   final Set<Element> privateStarters;
   final bool Function(String kind) uncounted;
+  final bool intoClosures;
   bool found = false;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    if (intoClosures) super.visitFunctionExpression(node);
+  }
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     if (found || node.inDeclarationContext()) return;
     final Element? element = node.element;
-    final String? kind = PlaybackPlaySitesRule.kindOf(element);
+    final String? kind = PlaybackPlaySitesRule.siteKind(node);
     if (kind != null && uncounted(kind)) {
       found = true;
       return;
@@ -253,9 +330,18 @@ class _StartsSound extends RecursiveAstVisitor<void> {
 
 /// 闭合性检查（见 [PlaybackPlaySitesRule] 文档）。
 class _Closure extends RecursiveAstVisitor<void> {
-  _Closure(this.privateStarters, this.uncounted, this.sites);
+  _Closure(
+    this.privateStarters,
+    this.anyPrivateStarters,
+    this.uncounted,
+    this.sites,
+  );
 
+  /// 经不计数的出声调用出声的私有方法 / 函数。
   final Set<Element> privateStarters;
+
+  /// 经任何出声调用（计不计数都算）出声的私有方法 / 函数。
+  final Set<Element> anyPrivateStarters;
   final bool Function(String kind) uncounted;
   final List<RuleSite> sites;
 
@@ -275,16 +361,41 @@ class _Closure extends RecursiveAstVisitor<void> {
           '@startsPlayback; calls through that type go uncounted.',
         );
       }
-    } else if (!name.startsWith('_') && _startsSound(node.body)) {
-      _report(
-        node,
-        element is MethodElement
-            ? '$name starts playback through an uncounted internal call but '
-                  'is not marked @startsPlayback, so callers of it go '
-                  'uncounted.'
-            : '$name is a getter / setter that starts playback; accessors '
-                  'cannot carry @startsPlayback, so make it a marked method.',
-      );
+    } else {
+      if (!name.startsWith('_') && _startsSound(node.body)) {
+        _report(
+          node,
+          element is MethodElement
+              ? '$name starts playback through an uncounted internal call but '
+                    'is not marked @startsPlayback, so callers of it go '
+                    'uncounted.'
+              : '$name is a getter / setter that starts playback; accessors '
+                    'cannot carry @startsPlayback, so make it a marked method.',
+        );
+      }
+      if (element is MethodElement &&
+          PlaybackPlaySitesRule.startsSound(
+            node.body,
+            anyPrivateStarters,
+            PlaybackPlaySitesRule.always,
+            intoClosures: false,
+          )) {
+        for (final MethodElement m in PlaybackPlaySitesRule.unmarkedOverridden(
+          element,
+        )) {
+          // 只认抽象声明（端口 / 接口成员）：它的含义由实现给出，经它分派就是经实现
+          // 出声。有方法体的父类方法（`State.initState` 这类框架钩子的本仓基类）含义
+          // 由父类自己定，子类在覆写里出声是子类自己的调用点。
+          if (!m.isAbstract) continue;
+          _report(
+            node,
+            '$name starts playback and implements '
+            '${m.enclosingElement?.name}.${m.name}, which is not marked '
+            '@startsPlayback; calls through that type start playback '
+            'uncounted. Mark the declaration.',
+          );
+        }
+      }
     }
     super.visitMethodDeclaration(node);
   }
@@ -336,9 +447,8 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
-    // 声明处（方法定义本身）不算调用点。
-    if (node.inDeclarationContext()) return;
-    final String? kind = PlaybackPlaySitesRule.kindOf(node.element);
+    // 声明处（方法定义本身）不算调用点（[PlaybackPlaySitesRule.siteKind] 排除）。
+    final String? kind = PlaybackPlaySitesRule.siteKind(node);
     if (kind == null || uncounted(kind)) return;
     sites.add(
       RuleSite(

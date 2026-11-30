@@ -18,7 +18,15 @@ import '../ratchet.dart';
 /// 当实参交给下层；下层只认手里那一程。「从当前一程派生的值」（[currentReaders]，
 /// 经 `RuleContext.allUnits` 在整个库——含各 part——里按解析出的元素求不动点，不看
 /// 名字）指：
-/// - `VideoEpisodeSlot.current` 本身；
+/// - 会话库里带 `@currentSessionDerived` 的成员：`VideoEpisodeSlot.current`，以及
+///   返回当前一程派生物的 `beginTask` / `currentTask` 发的任务票（票的 `.session`
+///   就是当前一程）、`renew` 续上的一程。这个标记集合本身是闭合的
+///   （[EpisodeSessionThreading.currentDerivedMarker]，不吃豁免）：分析会话库时按
+///   数据流求出「返回值来自可重新赋值的会话存储（`VideoEpisodeSlot._current`）」的
+///   同步成员——经局部变量、`return _current = …` 的右边、别的已派生成员一层层
+///   传——且返回类型带着一程（`VideoEpisodeSession`，或会话库里有
+///   `VideoEpisodeSession` getter 的类型，如任务票），它们必须带标记，带标记的必须是
+///   它们；
 /// - 本库里读它的 getter——视频页的 `_episode`（本集状态）、`_episodeIdentity`、
 ///   `_currentProgressKey` 之类；
 /// - 本库里返回值读它的**同步**方法 / 函数（`VideoEpisodeState _stateOf() =>
@@ -34,8 +42,9 @@ import '../ratchet.dart';
 /// `video_episode_session_test.dart` 等换集竞态行为测试驱动「await 期间换集」断言
 /// 旧一程的写不落到新一集上。
 ///
-/// - [EpisodeSessionThreading.currentAsArgument]：把 `VideoEpisodeSlot.current` 直接
-///   当实参传下去（`session: _episodeSlot.current`）；
+/// - [EpisodeSessionThreading.currentAsArgument]：把直接返回当前一程的派生成员
+///   （`VideoEpisodeSlot.current`、`renew()`）当实参传下去
+///   （`session: _episodeSlot.current`）；
 /// - [EpisodeSessionThreading.currentWithSessionInScope]：形参里已经有一程的函数又去
 ///   读当前一程（直接或经 getter）——它该用手里那一程；
 /// - [EpisodeSessionThreading.currentAfterAwait]：异步函数在 `await` 之后（或在含
@@ -91,20 +100,114 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
     ]);
     final _Collector collector = _Collector(readers);
     unit.accept(collector);
+    final LibraryElement? library = unit.declaredFragment?.element.library;
+    if (library != null && _declaredInSessionLibrary(library)) {
+      collector.sites.addAll(markerClosure(unit));
+    }
     return collector.sites;
   }
 
   static bool _declaredInSessionLibrary(Element element) =>
       element.library?.uri.path.endsWith(_libraryPath) ?? false;
 
-  /// [element] 是 `VideoEpisodeSlot.current` 这个 getter。
-  static bool isSlotCurrent(Element? element) {
-    if (element is! GetterElement) return false;
-    final Element? owner = element.enclosingElement;
-    return element.name == 'current' &&
-        owner is InterfaceElement &&
-        owner.name == 'VideoEpisodeSlot' &&
+  static bool _isMarker(ElementAnnotation annotation) {
+    final Element? element = annotation.element;
+    return element is PropertyAccessorElement &&
+        element.variable.name == 'currentSessionDerived' &&
         _declaredInSessionLibrary(element);
+  }
+
+  /// [element] 是会话库里带 `@currentSessionDerived` 的成员（返回当前一程或它的
+  /// 派生物：`VideoEpisodeSlot.current` / `beginTask` / `currentTask` / `renew`）。
+  static bool isCurrentDerived(Element? element) {
+    final Element? base = element?.baseElement;
+    return base is ExecutableElement &&
+        _declaredInSessionLibrary(base) &&
+        base.metadata.annotations.any(_isMarker);
+  }
+
+  /// [element] 是派生成员且直接返回一程（不是任务票）：它当实参传下去就是把「调用
+  /// 那一刻的当前一程」交给下层。
+  static bool returnsCurrentSession(Element? element) {
+    final Element? base = element?.baseElement;
+    return base is ExecutableElement &&
+        isCurrentDerived(base) &&
+        isSessionType(base.returnType);
+  }
+
+  /// [type] 带着一程：是 `VideoEpisodeSession`，或会话库里有返回
+  /// `VideoEpisodeSession` 的 getter 的类型（任务票）。
+  static bool carriesSession(DartType type) {
+    if (isSessionType(type)) return true;
+    if (type is! InterfaceType || !_declaredInSessionLibrary(type.element)) {
+      return false;
+    }
+    return type.element.getters.any(
+      (GetterElement g) => isSessionType(g.returnType),
+    );
+  }
+
+  /// [element] 是会话库里可重新赋值的会话存储（非 final 的 `VideoEpisodeSession`
+  /// 字段：槽位的「当前一程」）。
+  static bool isMutableSessionStorage(Element? element) {
+    final Element? key = readerKey(element);
+    return key is FieldElement &&
+        !key.isFinal &&
+        _declaredInSessionLibrary(key) &&
+        isSessionType(key.type);
+  }
+
+  /// 会话库里「带 `@currentSessionDerived`」与「按数据流派生当前一程」两个集合的差
+  /// （见类文档）。
+  static List<RuleSite> markerClosure(CompilationUnit unit) {
+    final _SessionLibraryMembers members = _SessionLibraryMembers();
+    unit.accept(members);
+    final Set<Element> derived = <Element>{};
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      for (final MapEntry<Element, List<Expression>> e
+          in members.returns.entries) {
+        if (derived.contains(e.key)) continue;
+        final bool derives = e.value.any((Expression r) {
+          final _DerivesCurrent probe = _DerivesCurrent(
+            derived,
+            members.locals,
+          );
+          r.accept(probe);
+          return probe.found;
+        });
+        if (derives) {
+          derived.add(e.key);
+          changed = true;
+        }
+      }
+    }
+    final List<RuleSite> sites = <RuleSite>[];
+    for (final MapEntry<ExecutableElement, AstNode> e
+        in members.declarations.entries) {
+      final ExecutableElement element = e.key;
+      final String name = element.name ?? '';
+      if (name.startsWith('_')) continue;
+      final bool marked = isCurrentDerived(element);
+      final bool derives =
+          derived.contains(element) && carriesSession(element.returnType);
+      if (derives == marked) continue;
+      sites.add(
+        RuleSite(
+          e.value,
+          EpisodeSessionThreading.currentDerivedMarker,
+          derives
+              ? '$name returns a value derived from the current session but '
+                    'is not marked @currentSessionDerived, so reads of it '
+                    'after an await go unchecked.'
+              : '$name is marked @currentSessionDerived but its return value '
+                    'does not come from the current session; drop the marker.',
+          allowable: false,
+        ),
+      );
+    }
+    return sites;
   }
 
   /// [type] 是 `VideoEpisodeSession`（可空也算）。
@@ -287,7 +390,7 @@ class _ReadsCurrent extends RecursiveAstVisitor<void> {
   void visitSimpleIdentifier(SimpleIdentifier node) {
     if (_isPlainWrite(node)) return;
     final Element? element = node.element?.baseElement;
-    if (EpisodeSessionThreadingRule.isSlotCurrent(element) ||
+    if (EpisodeSessionThreadingRule.isCurrentDerived(element) ||
         readers.contains(EpisodeSessionThreadingRule.readerKey(element))) {
       found = true;
     }
@@ -322,10 +425,14 @@ class _Collector extends RecursiveAstVisitor<void> {
   void visitSimpleIdentifier(SimpleIdentifier node) {
     if (node.inDeclarationContext() || _isPlainWrite(node)) return;
     final Element? element = node.element?.baseElement;
-    final bool direct = EpisodeSessionThreadingRule.isSlotCurrent(element);
-    if (direct ||
+    final bool derived = EpisodeSessionThreadingRule.isCurrentDerived(element);
+    if (derived ||
         readers.contains(EpisodeSessionThreadingRule.readerKey(element))) {
-      _read(node, direct);
+      _read(
+        node,
+        derived: derived,
+        session: EpisodeSessionThreadingRule.returnsCurrentSession(element),
+      );
       return;
     }
     _closureCall(node);
@@ -374,11 +481,16 @@ class _Collector extends RecursiveAstVisitor<void> {
         EpisodeSessionThreading.sameEpisodeReloadFunctions.contains(name);
   }
 
-  void _read(SimpleIdentifier node, bool direct) {
-    // `slot.current` / `this._episode` 整个表达式，或裸的标识符。
+  void _read(
+    SimpleIdentifier node, {
+    required bool derived,
+    required bool session,
+  }) {
+    // `slot.current` / `slot.beginTask(k)` / `this._episode` 整个表达式，或裸的标识符。
     final AstNode read = switch (node.parent) {
       final PrefixedIdentifier p when identical(p.identifier, node) => p,
       final PropertyAccess p when identical(p.propertyName, node) => p,
+      final MethodInvocation m when identical(m.methodName, node) => m,
       _ => node,
     };
     final AstNode? owner = _enclosingNamedDeclaration(read);
@@ -397,8 +509,8 @@ class _Collector extends RecursiveAstVisitor<void> {
         readers.contains(EpisodeSessionThreadingRule.readerKey(ownerElement))) {
       return;
     }
-    final String what = direct ? 'VideoEpisodeSlot.current' : node.name;
-    if (direct && _isArgument(read)) {
+    final String what = derived ? 'VideoEpisodeSlot.${node.name}' : node.name;
+    if (session && _isArgument(read)) {
       sites.add(
         RuleSite(
           read,
@@ -556,5 +668,82 @@ class _Awaits extends RecursiveAstVisitor<void> {
   void visitForStatement(ForStatement node) {
     if (node.awaitKeyword != null) found.add(node.forLoopParts);
     super.visitForStatement(node);
+  }
+}
+
+/// 会话库里的成员声明、同步成员的返回表达式、各函数里局部变量得到过的值。
+class _SessionLibraryMembers extends RecursiveAstVisitor<void> {
+  final Map<ExecutableElement, AstNode> declarations =
+      <ExecutableElement, AstNode>{};
+  final Map<Element, List<Expression>> returns = <Element, List<Expression>>{};
+  final Map<Element, List<Expression>> locals = <Element, List<Expression>>{};
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    final ExecutableElement? element = node.declaredFragment?.element;
+    if (element != null && !node.isSetter) {
+      declarations[element] = node;
+      final FunctionBody body = node.body;
+      if (!body.isAsynchronous) {
+        final List<Expression> out = returns[element] ??= <Expression>[];
+        if (body is ExpressionFunctionBody) {
+          out.add(body.expression);
+        } else if (body is BlockFunctionBody) {
+          body.block.accept(_Returns(out));
+        }
+      }
+    }
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    final Element? element = node.declaredFragment?.element;
+    final Expression? init = node.initializer;
+    if (element is LocalVariableElement && init != null) {
+      (locals[element] ??= <Expression>[]).add(init);
+    }
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Element? element = node.writeElement;
+    if (element is LocalVariableElement && node.operator.type == TokenType.EQ) {
+      (locals[element] ??= <Expression>[]).add(node.rightHandSide);
+    }
+    super.visitAssignmentExpression(node);
+  }
+}
+
+/// 表达式的值来自可重新赋值的会话存储，或来自已派生的成员：局部变量按它得到过的值
+/// 展开，`x = v` 只看右边（左边是写，不是读），不进闭包。
+class _DerivesCurrent extends RecursiveAstVisitor<void> {
+  _DerivesCurrent(this.derived, this.locals);
+
+  final Set<Element> derived;
+  final Map<Element, List<Expression>> locals;
+  final Set<Element> _seen = <Element>{};
+  bool found = false;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (found || _isPlainWrite(node)) return;
+    final Element? element = node.element?.baseElement;
+    if (element is LocalVariableElement) {
+      final List<Expression>? values = locals[element];
+      if (values == null || !_seen.add(element)) return;
+      for (final Expression v in values) {
+        v.accept(this);
+      }
+      return;
+    }
+    if (EpisodeSessionThreadingRule.isMutableSessionStorage(element) ||
+        derived.contains(element)) {
+      found = true;
+    }
   }
 }

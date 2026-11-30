@@ -1,3 +1,5 @@
+import 'package:analyzer_testing/analysis_rule/analysis_rule.dart'
+    show PackageBuilder;
 import 'package:fushi_lints/src/ledger/ledger.dart';
 import 'package:fushi_lints/src/ledger/playback_play_sites.dart';
 import 'package:fushi_lints/src/rules/episode_session_threading.dart';
@@ -12,11 +14,29 @@ import 'rule_test_base.dart';
 const String _sessionLib =
     'lib/src/media/video/session/video_episode_session.dart';
 const String _sessionSrc = '''
+final class CurrentSessionDerived { const CurrentSessionDerived._(); }
+const CurrentSessionDerived currentSessionDerived = CurrentSessionDerived._();
 class VideoEpisodeState { String? path; }
 class VideoEpisodeSession { final VideoEpisodeState state = VideoEpisodeState(); }
+class VideoEpisodeTask {
+  VideoEpisodeTask._(this._session);
+  final VideoEpisodeSession _session;
+  VideoEpisodeSession get session => _session;
+}
 class VideoEpisodeSlot {
-  VideoEpisodeSession get current => VideoEpisodeSession();
-  VideoEpisodeSession open() => VideoEpisodeSession();
+  VideoEpisodeSession? _current;
+  @currentSessionDerived
+  VideoEpisodeSession get current => _current ?? VideoEpisodeSession();
+  @currentSessionDerived
+  VideoEpisodeTask beginTask(int kind) {
+    final VideoEpisodeSession session = current;
+    final VideoEpisodeTask task = VideoEpisodeTask._(session);
+    return task;
+  }
+  @currentSessionDerived
+  VideoEpisodeTask currentTask(int kind) => beginTask(kind);
+  VideoEpisodeSession open() => _current = VideoEpisodeSession();
+  bool get opened => _current != null;
 }
 ''';
 
@@ -69,7 +89,23 @@ class _PlayTest extends FushiRuleTest {
   @override
   void setUp() {
     rule = PlaybackPlaySitesRule();
+    // 第三方播放器按「库 × 类 × 方法」认：用同名的包摆出它们出声的 API。
+    final PackageBuilder justAudio = newPackage('just_audio');
+    final PackageBuilder mediaKit = newPackage('media_kit');
     super.setUp();
+    justAudio.addFile('lib/just_audio.dart', '''
+class AudioPlayer {
+  Future<void> play() async {}
+  Future<void> pause() async {}
+}
+''');
+    mediaKit.addFile('lib/media_kit.dart', '''
+class Player {
+  Future<void> play() async {}
+  Future<void> playOrPause() async {}
+  Future<void> open(Object media, {bool play = true}) async {}
+}
+''');
     writePackageFile(_markerLib, _markerSrc);
     writePackageFile(_videoLib, _videoSrc);
   }
@@ -316,6 +352,113 @@ class Page {
 ''');
           await t.assertNoDiagnosticsInFile(path);
         },
+    // 复审变异 E1：任务票绑在当前一程上，await 之后经 beginTask / currentTask 现开
+    // 的票（及其 `.session`）读写，与读 current 同样会写到新一集上。入口处开好的票
+    // 留在局部变量里，await 之后经它读写是对的。
+    'reviewMutation_taskTicketAfterAwait_reported': (_SessionTest t) async {
+      const String src = '''
+import '../../media/video/session/video_episode_session.dart';
+
+class Page {
+  final VideoEpisodeSlot slot = VideoEpisodeSlot();
+  Future<void> load(Future<void> f) async {
+    final VideoEpisodeTask seq = slot.beginTask(1);
+    await f;
+    seq.session.state.path = 'ok';
+    slot.beginTask(1).session.state.path = 'late';
+    slot.currentTask(2).session.state.path = 'late2';
+  }
+}
+''';
+      final String path = t.writePackageFile(_page, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'slot.beginTask(1)', occurrence: 1),
+        t.lintAt(src, 'slot.currentTask(2)'),
+      ]);
+    },
+    // 自拟变体：形参里已有一程还现开任务票；经同步 helper 返回的票在 await 之后读
+    // （helper 的返回值读了派生成员，进不动点）。
+    'taskTicket_withSessionParameter_and_viaHelper_reported':
+        (_SessionTest t) async {
+          const String src = '''
+import '../../media/video/session/video_episode_session.dart';
+
+class Page {
+  final VideoEpisodeSlot slot = VideoEpisodeSlot();
+  VideoEpisodeTask _ticket() => slot.currentTask(3);
+  void apply(VideoEpisodeSession session) {
+    slot.beginTask(4);
+  }
+  Future<void> load(Future<void> f) async {
+    await f;
+    _ticket().session.state.path = 'late';
+  }
+}
+''';
+          final String path = t.writePackageFile(_page, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'slot.beginTask(4)'),
+            t.lintAt(src, '_ticket', occurrence: 1),
+          ]);
+        },
+    // 标记集合的闭合：会话库里返回值来自 `_current`（经局部变量 / 别的派生成员）、
+    // 返回类型带着一程的公开成员必须带标记；带标记的必须是这样的成员。返回 bool 的、
+    // 开新一程的（`open` 的返回值不读 `_current`）不算。
+    'markerClosure_unmarkedDerived_and_staleMarker_reported':
+        (_SessionTest t) async {
+          const String src = '''
+final class CurrentSessionDerived { const CurrentSessionDerived._(); }
+const CurrentSessionDerived currentSessionDerived = CurrentSessionDerived._();
+class VideoEpisodeState { String? path; }
+class VideoEpisodeSession { final VideoEpisodeState state = VideoEpisodeState(); }
+class VideoEpisodeTask {
+  VideoEpisodeTask._(this._session);
+  final VideoEpisodeSession _session;
+  VideoEpisodeSession get session => _session;
+}
+class VideoEpisodeSlot {
+  VideoEpisodeSession? _current;
+  @currentSessionDerived
+  VideoEpisodeSession get current => _current ?? VideoEpisodeSession();
+  VideoEpisodeTask latest() => VideoEpisodeTask._(current);
+  VideoEpisodeSession snapshot() {
+    final VideoEpisodeSession? s = _current;
+    return s!;
+  }
+  @currentSessionDerived
+  VideoEpisodeSession fresh() => VideoEpisodeSession();
+  VideoEpisodeSession open() => _current = VideoEpisodeSession();
+  bool get opened => _current != null;
+}
+''';
+          final String path = t.writePackageFile(_sessionLib, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            _wholeLine(t, src, 'VideoEpisodeTask latest()'),
+            t.lint(
+              src.indexOf('VideoEpisodeSession snapshot()'),
+              src.indexOf('return s!;\n  }') +
+                  'return s!;\n  }'.length -
+                  src.indexOf('VideoEpisodeSession snapshot()'),
+            ),
+            t.lint(
+              src.indexOf(
+                '@currentSessionDerived\n  VideoEpisodeSession fresh',
+              ),
+              src.indexOf(
+                    'VideoEpisodeSession();\n  VideoEpisodeSession open',
+                  ) +
+                  'VideoEpisodeSession();'.length -
+                  src.indexOf(
+                    '@currentSessionDerived\n  VideoEpisodeSession fresh',
+                  ),
+            ),
+          ]);
+        },
+    'markerClosure_mockSessionLibrary_clean': (_SessionTest t) async {
+      await t.assertNoDiagnosticsInFile(
+        t.writePackageFile(_sessionLib, _sessionSrc),
+      );
+    },
     'otherCurrentGetter_clean': (_SessionTest t) async {
       final String path = t.writePackageFile(_page, '''
 import '../../media/video/session/video_episode_session.dart';
@@ -492,6 +635,122 @@ class VideoPlayerController extends Base {
 ''';
           await t.assertNoDiagnosticsInFile(t.writePackageFile(_videoLib, src));
         },
+    // 复审变异：有声书控制器里经私有 helper 调 just_audio `AudioPlayer.play` 的公开
+    // 入口（setReaderVisible / 插图停留计时器 / 试听收尾）没标记——底集原先只锚在
+    // media_kit 上，它们 0 诊断。
+    'reviewMutation_justAudioViaPrivateHelper_reported': (_PlayTest t) async {
+      const String src = '''
+import 'dart:async';
+
+import 'package:just_audio/just_audio.dart';
+
+import '../playback/starts_playback.dart';
+
+class AudiobookPlayerController {
+  final AudioPlayer _player = AudioPlayer();
+  @startsPlayback
+  Future<void> play() => _activateMainPlayer();
+  Future<void> _activateMainPlayer() => _player.play();
+  void setReaderVisible(bool visible) { if (visible) _activateMainPlayer(); }
+  void triggerImagePause() { Timer(const Duration(seconds: 1), () => _activateMainPlayer()); }
+  Future<void> stopClip() async { await _player.pause(); }
+}
+''';
+      final String path = t.writePackageFile(
+        'lib/src/media/audiobook/audiobook_controller.dart',
+        src,
+      );
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        _wholeLine(t, src, 'void setReaderVisible'),
+        _wholeLine(t, src, 'void triggerImagePause'),
+      ]);
+    },
+    'thirdParty_justAudio_and_mediaKitOpen_counted_playFalse_clean':
+        (_PlayTest t) async {
+          const String src = '''
+import 'package:just_audio/just_audio.dart';
+import 'package:media_kit/media_kit.dart' as mk;
+
+void f(AudioPlayer a, mk.Player p) {
+  a.play();
+  a.pause();
+  p.open('x', play: false);
+  p.open('y');
+  p.open('z', play: true);
+}
+''';
+          final String path = t.writePackageFile(_outside, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lint(src.indexOf('a.play') + 2, 4),
+            t.lint(src.indexOf("p.open('y')") + 2, 4),
+            t.lint(src.indexOf("p.open('z'") + 2, 4),
+          ]);
+        },
+    // 接口分派：实现了本包里没标记的抽象声明（端口）、调用时就出声的方法（直接或经
+    // 私有 helper，计数的调用也算）——经端口类型调用就绕过了计数，端口必须标。有方法体
+    // 的父类方法（框架钩子的基类）与只在闭包里出声的方法不算。
+    'interfaceDispatch_unmarkedPort_reported_concreteBase_and_closure_clean':
+        (_PlayTest t) async {
+          const String src = '''
+import '../../media/video/video_player_controller.dart';
+
+abstract interface class Port { Future<void> go(); }
+abstract class BaseState { void initState() {} }
+class Direct implements Port {
+  Direct(this.c);
+  final VideoPlayerController c;
+  @override
+  Future<void> go() => c.play();
+}
+class ViaHelper implements Port {
+  ViaHelper(this.c);
+  final VideoPlayerController c;
+  @override
+  Future<void> go() => _kick();
+  Future<void> _kick() => c.togglePlayPause();
+}
+class Page extends BaseState {
+  Page(this.c);
+  final VideoPlayerController c;
+  @override
+  void initState() { c.resumePlayback(); }
+  Future<void> Function() later() => () => c.play();
+}
+''';
+          final String path = t.writePackageFile(_outside, src);
+          final int direct = src.indexOf('  @override') + 2;
+          final int viaHelper = src.indexOf('  @override', direct) + 2;
+          const String directEnd = 'Future<void> go() => c.play();';
+          const String helperEnd = 'Future<void> go() => _kick();';
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lint(direct, src.indexOf(directEnd) + directEnd.length - direct),
+            t.lint(src.indexOf('c.play()') + 2, 4),
+            t.lint(
+              viaHelper,
+              src.indexOf(helperEnd) + helperEnd.length - viaHelper,
+            ),
+            t.lintAt(src, 'togglePlayPause'),
+            t.lintAt(src, 'resumePlayback'),
+            t.lint(src.indexOf('() => c.play()') + 8, 4),
+          ]);
+        },
+    'interfaceDispatch_markedPort_clean': (_PlayTest t) async {
+      const String src = '''
+import '../playback/starts_playback.dart';
+
+abstract interface class Port {
+  @startsPlayback
+  Future<void> go();
+}
+class VideoPlayerController implements Port {
+  @startsPlayback
+  Future<void> play() async {}
+  @override
+  Future<void> go() => play();
+}
+''';
+      await t.assertNoDiagnosticsInFile(t.writePackageFile(_videoLib, src));
+    },
     'sameNameOnOtherClass_clean': (_PlayTest t) async {
       final String path = t.writePackageFile(
         'lib/src/pages/implementations/reader_fushi/y.dart',
@@ -851,6 +1110,96 @@ class Guess {
 ''';
       final String path = t.writePackageFile(_seekFile, src);
       await t.assertNoDiagnosticsInFile(path);
+    },
+    // 复审变异 S1：余量在写字段时就加上，比较在别的方法里——值来源跟着字段在本库里
+    // 的赋值走，与写在一处由同一条 toleranceWindow 判据认出（字面量与 const 两种余量）。
+    'reviewMutation_fieldMarginAcrossMethods_reported': (_SeekTest t) async {
+      const String src = '''
+const int kTol = 300;
+class Guess {
+  bool _seeking = false;
+  int _landedFrom = 0;
+  int _landedTo = 0;
+  void seek(int target) {
+    _seeking = true;
+    _landedFrom = target - 300;
+    _landedTo = target + kTol;
+  }
+  void onPos(int pos) {
+    if (_seeking && pos >= _landedFrom) _seeking = false;
+    if (pos <= _landedTo) _seeking = false;
+  }
+}
+''';
+      final String path = t.writePackageFile(_seekFile, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'pos >= _landedFrom'),
+        t.lintAt(src, 'pos <= _landedTo'),
+      ]);
+    },
+    // 复审变异 S2：以常量时长构造的计时器到点清掉记下的目标（时间寿命）；自拟变体：
+    // Future.delayed 回调、await Future.delayed 之后在同一块里改写。只改写布尔量的
+    // 显隐计时器、非常量时长不算。
+    'reviewMutation_timerLifetime_reported_boolAndVariableDelay_clean':
+        (_SeekTest t) async {
+          const String src = '''
+import 'dart:async';
+
+const Duration _kGrace = Duration(milliseconds: 500);
+class Guess {
+  int? _pendingTarget;
+  Duration? _landed;
+  bool _visible = true;
+  Timer? _grace;
+  void arm(int target) {
+    _pendingTarget = target;
+    _grace = Timer(const Duration(milliseconds: 800), () => _pendingTarget = null);
+    Future<void>.delayed(_kGrace, () { _landed = null; });
+    Timer(const Duration(seconds: 2), () => _visible = false);
+    Timer(Duration(milliseconds: target), () => _pendingTarget = null);
+  }
+  Future<void> settle() async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    _pendingTarget = null;
+  }
+}
+''';
+          final String path = t.writePackageFile(_seekFile, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(
+              src,
+              'Timer(const Duration(milliseconds: 800), () => _pendingTarget = null)',
+            ),
+            t.lint(
+              src.indexOf('Future<void>.delayed(_kGrace'),
+              src.indexOf('_landed = null; })') +
+                  '_landed = null; })'.length -
+                  src.indexOf('Future<void>.delayed(_kGrace'),
+            ),
+            t.lintAt(
+              src,
+              'await Future<void>.delayed(const Duration(milliseconds: 300))',
+            ),
+          ]);
+        },
+    // 复审变异 S3：截止时刻（时钟读数 + 常量）写进字段，别处拿时钟读数与它比。
+    'reviewMutation_deadlineAcrossMethods_reported': (_SeekTest t) async {
+      const String src = '''
+class Guess {
+  int _deadlineMs = 0;
+  int _startedMs = 0;
+  void arm() {
+    _deadlineMs = DateTime.now().millisecondsSinceEpoch + 800;
+    _startedMs = DateTime.now().millisecondsSinceEpoch;
+  }
+  bool expired() => DateTime.now().millisecondsSinceEpoch > _deadlineMs;
+  bool started(int pos) => pos > _startedMs;
+}
+''';
+      final String path = t.writePackageFile(_seekFile, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'DateTime.now().millisecondsSinceEpoch > _deadlineMs'),
+      ]);
     },
     'audiobookDirectory_inScope': (_SeekTest t) async {
       const String src = '''

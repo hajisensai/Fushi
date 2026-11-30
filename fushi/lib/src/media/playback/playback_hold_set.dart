@@ -23,6 +23,8 @@ library;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:fushi/src/media/playback/starts_playback.dart';
+
 /// 谁在按住播放。
 enum PlaybackHoldReason {
   /// 页内查词浮层（整条浮层栈算一个持有者，栈全关才放手）。
@@ -50,6 +52,12 @@ enum PlaybackHoldReason {
 
   /// 桌面歌词上点词开的查词（音乐）。
   desktopLyricsLookup,
+
+  /// 有声书插图停留：遇到插图停几秒让用户看图，到点（或阅读器变不可见）放手。
+  illustrationStay,
+
+  /// 有声书单句试听：临时片段播放器借走出声，试听收场放手。
+  clipPreview,
 }
 
 /// 能被按住的播放。各媒体各写一个薄适配。
@@ -64,6 +72,11 @@ abstract interface class PlaybackHoldTarget {
   void pause();
 
   /// 续上被按住的播放（不是用户显式的「播放」）。
+  ///
+  /// 带 `@startsPlayback`：全仓「替用户续播」只有 [PlaybackHoldSet.release] 调它这一
+  /// 处（`fushi_playback_play_sites` 账本登记）；各媒体的实现覆写它，经别处直接调实现
+  /// 也按这个 kind 计数。
+  @startsPlayback
   void resume();
 }
 

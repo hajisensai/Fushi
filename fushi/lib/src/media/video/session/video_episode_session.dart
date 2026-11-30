@@ -52,6 +52,17 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 
 import 'package:fushi/src/sync/remote_video_client.dart' show RemoteVideoClient;
 
+/// 「这个成员的返回值从当前一程派生」的标记：`fushi_episode_session_threading` 把读它
+/// 当作读当前一程（await 之后读、形参里已有一程时读都红）。标记集合由规则按数据流
+/// 闭合：返回值来自 [VideoEpisodeSlot] 里可重新赋值的会话存储、返回类型带着一程的
+/// 公开同步成员必须带它，带它的必须是这样的成员。
+final class CurrentSessionDerived {
+  const CurrentSessionDerived._();
+}
+
+/// 见 [CurrentSessionDerived]。
+const CurrentSessionDerived currentSessionDerived = CurrentSessionDerived._();
+
 /// 断点 / 字幕 / 调轴偏好的键：`(uid, 集号)`。合集连播 = `(成员 id, 0)`；host 播放列表 /
 /// 单视频 = `(bookUid, 集号)`；每集一本书的列表 = `(本书 uid, 0)`。
 final class EpisodeProgressKey {
@@ -371,6 +382,7 @@ class VideoEpisodeSlot {
 
   /// [kind] 这类任务在当前一程里新开工一次：先前那一次（若有）就此作废。页面已销毁时
   /// 发的票 [VideoEpisodeTask.isCurrent] 恒 false。
+  @currentSessionDerived
   VideoEpisodeTask beginTask(VideoEpisodeTaskKind kind) {
     final VideoEpisodeSession session = current;
     final VideoEpisodeTask task = VideoEpisodeTask._(session, kind);
@@ -380,6 +392,7 @@ class VideoEpisodeSlot {
 
   /// [kind] 这类任务在当前一程里有效的那一次（跟着已经开工的那一次往下做，不另开一次）；
   /// 还没开过工就发一张，之后的 [beginTask] / [cancelTask] / 换集同样能作废它。
+  @currentSessionDerived
   VideoEpisodeTask currentTask(VideoEpisodeTaskKind kind) =>
       _current?._tasks[kind] ?? beginTask(kind);
 
@@ -387,6 +400,7 @@ class VideoEpisodeSlot {
   void cancelTask(VideoEpisodeTaskKind kind) => _current?._tasks.remove(kind);
 
   /// 当前一程。页面销毁（[close]）后返回的会话 [VideoEpisodeSession.isCurrent] 恒 false。
+  @currentSessionDerived
   VideoEpisodeSession get current =>
       _current ??
       VideoEpisodeSession._(
@@ -417,6 +431,7 @@ class VideoEpisodeSlot {
 
   /// 同一集内换了内容（光盘换标题）：旧一程的在途任务（含各类任务票）作废，身份与
   /// 本集状态留着。
+  @currentSessionDerived
   VideoEpisodeSession renew() {
     final VideoEpisodeSession previous = current;
     return _current = VideoEpisodeSession._(

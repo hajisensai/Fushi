@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
 
 import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 
 /// 一首要播的曲目（CUE 虚拟曲目带起止）。
 @immutable
@@ -440,6 +441,8 @@ abstract interface class MusicOutputBackend {
   /// 只换「下一首」（当前曲目不中断）。
   Future<void> replaceNext(MusicPlayItem? next, {bool crossfadeNext = false});
 
+  /// 出声。引擎之外经这个接口调它就是一处出声调用点（`fushi_playback_play_sites`）。
+  @startsPlayback
   Future<void> play();
   Future<void> pause();
 

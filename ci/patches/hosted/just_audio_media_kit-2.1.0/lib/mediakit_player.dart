@@ -11,6 +11,7 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import 'package:logging/logging.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit/native_seek.dart';
+import 'src/seek_window.dart';
 import 'src/set_property.dart';
 
 /// An [AudioPlayerPlatform] which wraps `package:media_kit`'s [Player]
@@ -46,19 +47,20 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// The index that's currently playing
   int _currentIndex = 0;
 
-  /// [LoadRequest.initialPosition] or [seek] request made before the media
-  /// reported a duration (libmpv cannot seek yet). Fushi patch (seek
-  /// lifecycle): the request carries a completer that completes when libmpv
-  /// reports the seek landed (or failed / was superseded), so `seek()` and
-  /// `load()` return only once playback is at the target.
-  _DeferredSeek? _setPosition;
-
-  /// Fushi patch (seek lifecycle): the tag of the absolute seek libmpv has not
-  /// settled yet. Until it settles libmpv still reports the pre-seek time-pos;
-  /// the position stream keeps reporting the requested position instead, so
-  /// no listener sees a pre-seek value after `seek()` was called (and the
-  /// first position after `seek()` returns is a post-seek one).
-  Object? _settlingTag;
+  /// Fushi patch (seek lifecycle): every absolute seek ([seek] and
+  /// [LoadRequest.initialPosition]) goes through this window. `seek()` /
+  /// `load()` return once libmpv reports the seek settled; a seek requested
+  /// before the media is seekable waits for it (libmpv's `seekable`, not the
+  /// duration); and every seek also ends when the media is replaced, fails to
+  /// open, turns out not to be seekable, or the player is released. While a
+  /// seek is pending or settling libmpv still reports the pre-seek time-pos,
+  /// so the position stream keeps reporting the requested position.
+  late final SeekWindow _seeks = SeekWindow(
+    send: _seekUntilSettled,
+    probe: _probeSeekable,
+    failure: (String message) =>
+        PlatformException(code: 'seek_failed', message: message),
+  );
 
   Media? get _currentMedia {
     var medias = _player.state.playlist.medias;
@@ -68,14 +70,15 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   MediaKitPlayer(super.id) {
     _player = Player(
-        configuration: PlayerConfiguration(
-      pitch: JustAudioMediaKit.pitch,
-      protocolWhitelist: JustAudioMediaKit.protocolWhitelist,
-      title: JustAudioMediaKit.title,
-      bufferSize: JustAudioMediaKit.bufferSize,
-      logLevel: JustAudioMediaKit.mpvLogLevel,
-      ready: () => _readyCompleter.complete(),
-    ));
+      configuration: PlayerConfiguration(
+        pitch: JustAudioMediaKit.pitch,
+        protocolWhitelist: JustAudioMediaKit.protocolWhitelist,
+        title: JustAudioMediaKit.title,
+        bufferSize: JustAudioMediaKit.bufferSize,
+        logLevel: JustAudioMediaKit.mpvLogLevel,
+        ready: () => _readyCompleter.complete(),
+      ),
+    );
 
     if (JustAudioMediaKit.prefetchPlaylist) {
       setProperty(_player, 'prefetch-playlist', 'yes');
@@ -85,20 +88,17 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       _player.stream.duration.listen((duration) {
         if (_currentMedia?.extras?['overrideDuration'] != null) return;
 
-        final _DeferredSeek? deferred = _setPosition;
-        if (deferred != null && duration.inSeconds > 0) {
-          _setPosition = null;
-          unawaited(deferred.run(_seekUntilSettled));
-        }
         _updateDuration(duration);
         _updatePlaybackEvent();
+        // Fushi patch (seek lifecycle): the media may be seekable now.
+        unawaited(_seeks.poke());
       }),
       _player.stream.position.listen((position) {
         // Fushi patch (seek lifecycle): while a deferred seek waits for the
         // media to become seekable, libmpv still reports the start of the file;
         // while an absolute seek is settling it still reports the pre-seek
         // time-pos. Keep reporting the requested position instead of either.
-        if (_setPosition != null || _settlingTag != null) return;
+        if (_seeks.holdsPosition) return;
         _position = position;
         final start = _currentMedia?.start;
         if (start != null) _position -= start;
@@ -130,6 +130,9 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _errorCode = null;
         _errorMessage = null;
         _updatePlaybackEvent();
+        // Fushi patch (seek lifecycle): streams of unknown duration never report
+        // one; finishing buffering is the other sign the media opened.
+        if (!isBuffering) unawaited(_seeks.poke());
       }),
       _player.stream.buffer.listen((buffer) {
         _bufferedPosition = buffer;
@@ -143,6 +146,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
           if (_loadCompleter?.isCompleted != true) {
             _loadCompleter?.complete(_duration);
           }
+          unawaited(_seeks.poke());
         }
         _updatePlaybackEvent();
       }),
@@ -169,6 +173,16 @@ class MediaKitPlayer extends AudioPlayerPlatform {
           _processingState = ProcessingStateMessage.idle;
           _errorCode = kErrorCode;
           _errorMessage = error;
+          // Fushi patch (seek lifecycle): the media will never become seekable;
+          // the seek waiting for it fails, and so does the load waiting for it
+          // to open (upstream left both pending forever).
+          _seeks.mediaFailed(error);
+          final Completer<Duration?>? loading = _loadCompleter;
+          if (loading != null && !loading.isCompleted) {
+            loading.completeError(
+              PlatformException(code: '$kErrorCode', message: error),
+            );
+          }
           _updatePlaybackEvent();
         }
         _logger.severe('ERROR OCCURRED: $error');
@@ -183,7 +197,8 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       }),
       _player.stream.playlistMode.listen((playlistMode) {
         _dataController.add(
-            PlayerDataMessage(loopMode: _playlistModeToLoopMode(playlistMode)));
+          PlayerDataMessage(loopMode: _playlistModeToLoopMode(playlistMode)),
+        );
       }),
       _player.stream.pitch.listen((pitch) {
         _dataController.add(PlayerDataMessage(pitch: pitch));
@@ -232,23 +247,27 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   /// Updates the playback event
   void _updatePlaybackEvent() {
-    _eventController.add(PlaybackEventMessage(
-      processingState: _processingState,
-      updateTime: DateTime.now(),
-      updatePosition: _position,
-      bufferedPosition: _bufferedPosition,
-      duration: _duration,
-      icyMetadata: null,
-      currentIndex: _currentIndex,
-      androidAudioSessionId: null,
-      errorCode: _errorCode,
-      errorMessage: _errorMessage,
-    ));
+    _eventController.add(
+      PlaybackEventMessage(
+        processingState: _processingState,
+        updateTime: DateTime.now(),
+        updatePosition: _position,
+        bufferedPosition: _bufferedPosition,
+        duration: _duration,
+        icyMetadata: null,
+        currentIndex: _currentIndex,
+        androidAudioSessionId: null,
+        errorCode: _errorCode,
+        errorMessage: _errorMessage,
+      ),
+    );
   }
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
     _logger.finest('load(${request.toMap()})');
+    // Fushi patch (seek lifecycle): seeks of the previous media end here.
+    _seeks.mediaReplaced();
     _mediaOpened = false;
     _loadCompleter = Completer();
     _currentIndex = request.initialIndex ?? 0;
@@ -264,29 +283,39 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       final audioSource =
           request.audioSourceMessage as ConcatenatingAudioSourceMessage;
       final playable = Playlist(
-          audioSource.children.map(_convertAudioSourceIntoMediaKit).toList(),
-          index: _currentIndex);
+        audioSource.children.map(_convertAudioSourceIntoMediaKit).toList(),
+        index: _currentIndex,
+      );
 
       await _player.open(playable, play: _playing);
     } else {
-      final playable =
-          _convertAudioSourceIntoMediaKit(request.audioSourceMessage);
+      final playable = _convertAudioSourceIntoMediaKit(
+        request.audioSourceMessage,
+      );
       _logger.finest('playable is ${playable.toString()}');
       await _player.open(playable, play: _playing);
     }
     _mediaOpened = true;
 
-    _DeferredSeek? initialSeek;
+    Future<void>? initialSeek;
     if (request.initialPosition != null) {
       _position = request.initialPosition!;
-      initialSeek = _deferSeek(request.initialPosition!);
+      initialSeek = _seeks.seek(request.initialPosition!);
     }
 
     _updatePlaybackEvent();
-    final duration = await _loadCompleter?.future;
+    final Duration? duration;
+    try {
+      duration = await _loadCompleter?.future;
+    } catch (_) {
+      // The open failed: the initial seek ended with it (mediaFailed); its
+      // error is the same failure, reported once through this rethrow.
+      await initialSeek?.catchError((Object _) {});
+      rethrow;
+    }
     // Fushi patch (seek lifecycle): the load is done when playback is at the
     // initial position, not when the file merely opened at 0.
-    await initialSeek?.done;
+    await initialSeek;
     return LoadResponse(duration: duration);
   }
 
@@ -332,22 +361,38 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   @override
   Future<SetShuffleModeResponse> setShuffleMode(
-      SetShuffleModeRequest request) async {
+    SetShuffleModeRequest request,
+  ) async {
     bool shuffling = request.shuffleMode != ShuffleModeMessage.none;
     await _player.setShuffle(shuffling);
 
-    _dataController.add(PlayerDataMessage(
-        shuffleMode:
-            shuffling ? ShuffleModeMessage.all : ShuffleModeMessage.none));
+    _dataController.add(
+      PlayerDataMessage(
+        shuffleMode: shuffling
+            ? ShuffleModeMessage.all
+            : ShuffleModeMessage.none,
+      ),
+    );
     return SetShuffleModeResponse();
   }
 
-  /// Fushi patch (seek lifecycle): queue [position] until the media reports a
-  /// duration. A newer deferred request supersedes the older one, whose caller
-  /// returns right away (the newer request is the one that will land).
-  _DeferredSeek _deferSeek(Duration position) {
-    _setPosition?.supersede();
-    return _setPosition = _DeferredSeek(position);
+  /// Fushi patch (seek lifecycle): whether libmpv can seek in the current
+  /// media — `seekable`, or `partially-seekable` (a stream libmpv can seek
+  /// within its cache). `null` while nothing is opened or libmpv has no answer
+  /// yet (the file is still loading). Backends without libmpv properties (not
+  /// the NativePlayer) can seek once the media opened.
+  Future<bool?> _probeSeekable() async {
+    if (!_mediaOpened) return null;
+    final Object? platform = _player.platform;
+    if (platform is! NativePlayer) return true;
+    final String seekable = await platform.getPropertyAsync('seekable');
+    if (seekable == 'yes') return true;
+    final String partially = await platform.getPropertyAsync(
+      'partially-seekable',
+    );
+    if (partially == 'yes') return true;
+    if (seekable == 'no') return false;
+    return null;
   }
 
   /// Fushi patch (seek lifecycle): send an absolute seek and wait until libmpv
@@ -364,16 +409,12 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     final Future<NativeSeekEvent> settled = platform.seekEvents.firstWhere(
       (NativeSeekEvent e) => identical(e.tag, tag),
     );
-    _settlingTag = tag;
-    final NativeSeekEvent event;
-    try {
-      platform.tagNextSeek(tag);
-      await _player.seek(position);
-      event = await settled;
-    } finally {
-      // A newer seek owns the window now; only the latest one closes it.
-      if (identical(_settlingTag, tag)) _settlingTag = null;
-    }
+    // The window may end this seek first (new media / release); the event
+    // then arrives with nobody waiting for it.
+    settled.ignore();
+    platform.tagNextSeek(tag);
+    await _player.seek(position);
+    final NativeSeekEvent event = await settled;
     if (event.phase == NativeSeekPhase.failed) {
       throw PlatformException(
         code: 'seek_failed',
@@ -386,6 +427,9 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   Future<SeekResponse> seek(SeekRequest request) async {
     _logger.finest('seek(${request.toMap()})');
     if (request.index != null) {
+      // Fushi patch (seek lifecycle): another playlist item is another media;
+      // seeks still pending for the current one end here.
+      _seeks.mediaReplaced();
       await _player.jump(request.index!);
       if (!_playing) await _player.pause();
     }
@@ -397,14 +441,11 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       final start = _currentMedia?.start;
       var nativePosition = position;
       if (start != null) nativePosition += start;
-      // Fushi patch (seek lifecycle): return only once libmpv reports the seek
-      // settled (MPV_EVENT_PLAYBACK_RESTART for this command), also when it had
-      // to wait for the media to report a duration.
-      if (_player.state.duration.inSeconds > 0) {
-        await _seekUntilSettled(nativePosition);
-      } else {
-        await _deferSeek(nativePosition).done;
-      }
+      // Fushi patch (seek lifecycle): return only once the seek ended (libmpv
+      // reported MPV_EVENT_PLAYBACK_RESTART for this command, or the window
+      // ended it: see [SeekWindow]), also when it had to wait for the media to
+      // become seekable.
+      await _seeks.seek(nativePosition);
     } else {
       _position = Duration.zero;
     }
@@ -416,7 +457,8 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   @override
   Future<ConcatenatingInsertAllResponse> concatenatingInsertAll(
-      ConcatenatingInsertAllRequest request) async {
+    ConcatenatingInsertAllRequest request,
+  ) async {
     // _logger.fine('concatenatingInsertAll(${request.toMap()})');
     for (final source in request.children) {
       await _player.add(_convertAudioSourceIntoMediaKit(source));
@@ -435,7 +477,8 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   @override
   Future<ConcatenatingRemoveRangeResponse> concatenatingRemoveRange(
-      ConcatenatingRemoveRangeRequest request) async {
+    ConcatenatingRemoveRangeRequest request,
+  ) async {
     for (var i = request.startIndex; i < request.endIndex; i++) {
       await _player.remove(request.startIndex);
     }
@@ -445,21 +488,25 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   @override
   Future<ConcatenatingMoveResponse> concatenatingMove(
-      ConcatenatingMoveRequest request) {
+    ConcatenatingMoveRequest request,
+  ) {
     return _player
         .move(
-            request.currentIndex,
-            // not sure why, but apparently there's an underlying difference between just_audio's move implementation
-            // and media_kit, so let's fix it
-            request.currentIndex > request.newIndex
-                ? request.newIndex
-                : request.newIndex + 1)
+          request.currentIndex,
+          // not sure why, but apparently there's an underlying difference between just_audio's move implementation
+          // and media_kit, so let's fix it
+          request.currentIndex > request.newIndex
+              ? request.newIndex
+              : request.newIndex + 1,
+        )
         .then((_) => ConcatenatingMoveResponse());
   }
 
   /// Release the resources used by this player.
   Future<void> release() async {
     _logger.info('releasing player resources');
+    // Fushi patch (seek lifecycle): no seek outlives the player.
+    _seeks.close();
     _mediaOpened = false;
     await _player.dispose();
     // cancel all stream subscriptions
@@ -485,37 +532,16 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       //   );
 
       case final ClippingAudioSourceMessage clippingSource:
-        return Media(clippingSource.child.uri,
-            start: clippingSource.start, end: clippingSource.end);
+        return Media(
+          clippingSource.child.uri,
+          start: clippingSource.start,
+          end: clippingSource.end,
+        );
 
       default:
         throw UnsupportedError(
-            '${audioSource.runtimeType} is currently not supported');
-    }
-  }
-}
-
-/// Fushi patch (seek lifecycle): a seek waiting for the media to become
-/// seekable, and the completer its `seek()` / `load()` caller awaits.
-class _DeferredSeek {
-  _DeferredSeek(this.position);
-
-  final Duration position;
-  final Completer<void> _done = Completer<void>();
-
-  Future<void> get done => _done.future;
-
-  /// A newer request replaced this one before it ran.
-  void supersede() {
-    if (!_done.isCompleted) _done.complete();
-  }
-
-  Future<void> run(Future<void> Function(Duration) seek) async {
-    try {
-      await seek(position);
-      if (!_done.isCompleted) _done.complete();
-    } catch (error, stack) {
-      if (!_done.isCompleted) _done.completeError(error, stack);
+          '${audioSource.runtimeType} is currently not supported',
+        );
     }
   }
 }

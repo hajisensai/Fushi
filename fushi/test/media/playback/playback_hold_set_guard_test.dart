@@ -79,9 +79,8 @@ void main() {
             '_wasPlaying': '内核自己观察「停 → 播」跳变',
           },
           'lib/src/media/audiobook/audiobook_controller.dart': <String, String>{
-            '_resumeMainAfterClip': '控制器内两条音轨（主音频 / 片段试听）的交接',
-            'resumeMain': '同上',
-            'shouldResumeMain': '同上',
+            'resumeMain':
+                'stopClip 的参数：放开 PlaybackHoldReason.clipPreview 时要不要让 hold set 续播主音频',
           },
           'lib/src/pages/implementations/reader_fushi_page.dart':
               <String, String>{'resumeMain': '同上（调用参数）'},

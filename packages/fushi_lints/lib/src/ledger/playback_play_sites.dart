@@ -3,8 +3,10 @@ import 'ledger.dart';
 /// `fushi_playback_play_sites` 的账。规则说明见
 /// `lib/src/rules/playback_play_sites.dart`。
 ///
-/// 作用域是整个 `fushi/lib/`：任何文件里调用标了 `@startsPlayback` 的控制器方法（或
-/// media_kit `Player.play` / `playOrPause`），都按「文件 × 被调的方法」登记数量。
+/// 作用域是整个 `fushi/lib/`：任何文件里调用标了 `@startsPlayback` 的方法（控制器、
+/// 输出后端端口、hold set 的续播出口……）或第三方播放器的出声 API（media_kit
+/// `Player.play` / `playOrPause` / `open`、just_audio `AudioPlayer.play`），都按
+/// 「文件 × 被调的方法」登记数量。
 /// 替临时暂停续播的（查词、对话框、进后台、遥控查词、系统音频打断……）不许自己调，
 /// 要加一个 `PlaybackHoldReason`、入口 acquire、出口 release；只有交给 hold set 的
 /// 适配与用户 / 遥控的显式播放能出现在这里。控制器自己的实现文件（内部互调）不计数。
@@ -49,6 +51,10 @@ abstract final class PlaybackPlaySites {
   static const String webPagePlay = '_WebVideoFushiPageState._play';
   static const String mediaKitPlay = 'Player.play';
   static const String mediaKitPlayOrPause = 'Player.playOrPause';
+  static const String mediaKitOpen = 'Player.open';
+  static const String justAudioPlay = 'AudioPlayer.play';
+  static const String musicBackendPlay = 'MusicOutputBackend.play';
+  static const String holdTargetResume = 'PlaybackHoldTarget.resume';
 
   /// 标记集合没闭合：控制器实现文件里（内部互调不计数）一个非私有方法直接或经
   /// 私有 helper 让媒体出声却没标 `@startsPlayback`；或一个带标记的方法覆写的声明
@@ -85,6 +91,10 @@ abstract final class PlaybackPlaySites {
     webPagePlay,
     mediaKitPlay,
     mediaKitPlayOrPause,
+    mediaKitOpen,
+    justAudioPlay,
+    musicBackendPlay,
+    holdTargetResume,
     unmarkedStarter,
   };
 
@@ -94,6 +104,10 @@ abstract final class PlaybackPlaySites {
       'fushi/lib/src/media/audiobook/audiobook_controller.dart';
   static const String _musicImpl =
       'fushi/lib/src/media/music/music_player_engine.dart';
+  static const String _crossfadeImpl =
+      'fushi/lib/src/media/music/music_crossfade.dart';
+  static const String _routingImpl =
+      'fushi/lib/src/media/music/music_routing_backend.dart';
   static const String _mangaImpl =
       'fushi/lib/src/media/manga/audio/manga_audio_playback_driver.dart';
 
@@ -119,6 +133,10 @@ abstract final class PlaybackPlaySites {
       videoPlayFromPreviousCue: <String>[_videoImpl],
       mediaKitPlay: <String>[_videoImpl],
       mediaKitPlayOrPause: <String>[_videoImpl],
+      mediaKitOpen: <String>[_videoImpl],
+      justAudioPlay: <String>[_audiobookImpl],
+      // 音乐引擎经输出后端端口出声：引擎、交叉淡入淡出、输出路由都是引擎的实现。
+      musicBackendPlay: <String>[_musicImpl, _crossfadeImpl, _routingImpl],
       audiobookPlay: <String>[_audiobookImpl],
       audiobookToggle: <String>[_audiobookImpl],
       audiobookPlayCueOnce: <String>[_audiobookImpl],

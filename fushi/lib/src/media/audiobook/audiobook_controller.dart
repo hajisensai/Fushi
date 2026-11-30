@@ -10,6 +10,7 @@ import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
@@ -253,8 +254,18 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// / [globalPosition] 显示用。空 = 无对齐数据，回退到 just_audio。
   List<int> _fileDurationsMs = const <int>[];
 
-  /// clip 播放前主播放器是否正在播放，clip 结束后恢复。
-  bool _resumeMainAfterClip = false;
+  /// 控制器自己临时按住主播放器的记账（插图停留 [PlaybackHoldReason.illustrationStay]、
+  /// 单句试听 [PlaybackHoldReason.clipPreview]）。「停了要不要续」只在
+  /// [PlaybackHoldSet.release] 判一次：按住之前本来就停着的不续；两种同时按着时最后
+  /// 一个放手的才续；用户期间自己按播放 / 暂停（[play] / [pause]）就销账。换书 / 停止 /
+  /// 销毁（[_invalidateReaderTransition]）整份作废。
+  late final PlaybackHoldSet _mainHolds = PlaybackHoldSet(
+    _AudiobookMainHoldTarget(this),
+  );
+
+  /// [_AudiobookMainHoldTarget.pause] 发出的那次暂停：需要等主播放器真停下再往下走的
+  /// 入口（跨章插图停留、单句试听）在 acquire 返回 true 后等它。
+  Future<void> _holdPause = Future<void>.value();
 
   // ── 对外暴露的状态 ─────────────────────────────────────────────────────────
 
@@ -736,6 +747,10 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// **所有** cancel [_imagePauseTimer] 的位置都必须走本方法（或
   /// [_invalidateReaderTransition]），不得再出现裸 `_imagePauseTimer?.cancel()`；
   /// 守卫见 `test/media/audiobook/image_chapter_pause_cancel_test.dart`。
+  ///
+  /// 作废的停留同时放开 [PlaybackHoldReason.illustrationStay]，但**不续播**：取消
+  /// 停留的都是用户 / 生命周期动作（按播放 / 暂停、换书、退出），续不续由它们自己定。
+  /// 要「结束停留并接着播」的（到点、变不可见）走 [_endIllustrationStay]。
   void _invalidateImageChapterPause() {
     _imageChapterPauseEpoch++;
     _imagePauseTimer?.cancel();
@@ -745,15 +760,23 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (pending != null && !pending.isCompleted) {
       pending.complete();
     }
+    _mainHolds.release(PlaybackHoldReason.illustrationStay, resume: false);
   }
+
+  /// 插图停留正常结束（到点 / 阅读器变不可见）：放开
+  /// [PlaybackHoldReason.illustrationStay]，由 [PlaybackHoldSet] 判要不要续播（停留
+  /// 开始时本来就停着、单句试听还按着、用户期间接管过都不续）。返回这次有没有续播。
+  bool _endIllustrationStay() =>
+      _mainHolds.release(PlaybackHoldReason.illustrationStay);
 
   /// reader 级作废：换书 / 停止播放 / 销毁控制器。控制器是进程级会话对象，
   /// 可被相邻两个 reader State 复用，此处递增 reader epoch 让上一个 owner 的
-  /// 在途停留续体彻底失效。
+  /// 在途停留续体彻底失效；控制器自己的按住记账整份作废（不续播）。
   void _invalidateReaderTransition() {
     _readerTransitionEpoch++;
     _invalidateImageChapterPause();
     _readerMovedDuringImagePause = false;
+    _mainHolds.clear();
   }
 
   /// BUG-890：图片等待（自动暂停）窗口内用户是否手动翻页离开了插图那句。
@@ -808,11 +831,12 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (_readerVisible == visible) return;
     _readerVisible = visible;
     if (visible || !isImagePaused) return;
-    // 在途停留（同 DOM 插图 / 整章插图两种）成对作废：整章停留的 await 续体只收尾
-    // 返回（reader 的跨章序列照常走完 finally），恢复播放由这里统一发起。
+    // 在途停留（同 DOM 插图 / 整章插图两种）结束：先放开按住（停留暂停过的才续播），
+    // 再成对作废计时器与整章停留的 await 续体（续体只收尾返回，reader 的跨章序列照常
+    // 走完 finally）。
+    _endIllustrationStay();
     _invalidateImageChapterPause();
     _readerMovedDuringImagePause = false;
-    if (!_player.playing) unawaited(_activateMainPlayer());
     notifyListeners();
   }
 
@@ -825,14 +849,13 @@ class AudiobookPlayerController extends ChangeNotifier {
     _invalidateImageChapterPause();
     // BUG-890：新一轮图片等待开始，复位“窗口内是否手动翻页”标志。
     _readerMovedDuringImagePause = false;
-    unawaited(_player.pause());
+    _mainHolds.acquire(PlaybackHoldReason.illustrationStay);
     _imagePauseTimer = Timer(Duration(seconds: sec), () {
       _imagePauseTimer = null;
       // BUG-890：消费并复位标志（无论下面是否恢复都清，防泄漏到下一轮）。
       final bool readerMoved = _readerMovedDuringImagePause;
       _readerMovedDuringImagePause = false;
-      if (!_player.playing) {
-        unawaited(_activateMainPlayer());
+      if (_endIllustrationStay()) {
         // 暂停时视口停在插图上；恢复后把视口拉回当前 cue（插图后那句），
         // 让 reader 的 _onCueChanged 以 forceReveal 续上 audio-follow（snapReaderToAudio
         // 内部会 notifyListeners）。
@@ -888,10 +911,10 @@ class AudiobookPlayerController extends ChangeNotifier {
     final Completer<void> done = Completer<void>();
     _imageChapterPauseCompleter = done;
 
-    if (_player.playing) {
-      // `_player.pause()` 要等平台确认；本轮若在这段窗口里被作废（用户按暂停 /
-      // 退出阅读器 / 换书），done 已被完成，这里不再干等平台。
-      await Future.any<void>(<Future<void>>[_player.pause(), done.future]);
+    if (_mainHolds.acquire(PlaybackHoldReason.illustrationStay)) {
+      // 暂停要等平台确认；本轮若在这段窗口里被作废（用户按暂停 / 退出阅读器 / 换书），
+      // done 已被完成，这里不再干等平台。
+      await Future.any<void>(<Future<void>>[_holdPause, done.future]);
     }
     if (!_ownsImageChapterPause(
       readerTransitionEpoch: readerTransitionEpoch,
@@ -922,18 +945,14 @@ class AudiobookPlayerController extends ChangeNotifier {
     }
     // 停留结束恢复播放，让 cue 推进继续把文字带到下一章。reader 侧在跨章序列收尾
     // 时统一 notify / reanchor，这里只负责恢复播放时钟。
-    if (!_player.playing) {
-      // TODO-2369：不能 await。本方法的契约是「这一张整章插图停留结束」，不是
-      // 「播放已重新建立」；把二者绑在一起就把 reader 的跨章 finally 押在了播放
-      // 激活上。just_audio 的 `play()` Future 在若干寻常路径上**永远不会完成**：
-      // 音频会话激活被拒（来电/音频焦点被抢）时走 else 分支，playCompleter 从不
-      // complete 而末尾仍 `await playCompleter.future`；`_sendPlayRequest` 也会在
-      // `playing` 已翻回 false 时 defensive-return 丢掉 completer。一旦挂住，
-      // `setImageChapterPauseActive(false)` 永不执行，跨章推进永久失效。
-      // 仍然走 [_activateMainPlayer]（不得退回裸 `_player.play()`），保留
-      // `_stopRequested` 门与 `_playActivationTail` 串行化（BUG-1240）。
-      unawaited(_activateMainPlayer());
-    }
+    //
+    // TODO-2369：续播不能 await。本方法的契约是「这一张整章插图停留结束」，不是
+    // 「播放已重新建立」；把二者绑在一起就把 reader 的跨章 finally 押在了播放激活上。
+    // just_audio 的 `play()` Future 在若干寻常路径上**永远不会完成**（音频会话激活被拒、
+    // `_sendPlayRequest` defensive-return 丢掉 completer）。续播经
+    // [_AudiobookMainHoldTarget.resume] 发起、不等它，仍走 [_activateMainPlayer]
+    // （`_stopRequested` 门与 `_playActivationTail` 串行化，BUG-1240）。
+    _endIllustrationStay();
     notifyListeners();
   }
 
@@ -1708,6 +1727,8 @@ class AudiobookPlayerController extends ChangeNotifier {
       _readerMovedDuringImagePause = false;
       snapReaderToAudio();
     }
+    // 用户显式播放＝接管：控制器自己的按住（单句试听还在放之类）之后放手不再替用户续。
+    _mainHolds.surrender();
     await _activateMainPlayer();
     // BUG-3430：开书落在阅读存档，有声书位置在按播放这一刻接管（对齐 Hoshi 的
     // togglePlayback → displayCue(reveal)）。当前句往往没变（暂停在句 X、重开后按播放
@@ -1845,7 +1866,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     // 的 await 立刻返回（且续体因 epoch 不匹配不会把播放又恢复回去）。
     _invalidateImageChapterPause();
     _readerMovedDuringImagePause = false;
-    _resumeMainAfterClip = false;
+    _mainHolds.surrender();
     // 用户自己暂停：不再算「停在屏末等续播」，翻屏只挪音频位置不起播。
     _pausedAtPageEnd = false;
     _cancelPageStopTimer();
@@ -3440,7 +3461,6 @@ class AudiobookPlayerController extends ChangeNotifier {
     // TODO-2389：退出阅读器是 reader 级作废（`_stopRequested` 已同步立起，续体
     // 即便被唤醒也不得恢复播放）。
     _invalidateReaderTransition();
-    _resumeMainAfterClip = false;
     _pausedAtPageEnd = false;
     _resetTextLeadsCrossing();
     final AudioPlayer? clip = _clipPlayer;
@@ -3668,12 +3688,10 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (range.endMs <= range.startMs) {
       return null;
     }
-    final bool shouldResumeMain = _resumeMainAfterClip || _player.playing;
-    await stopClip(resumeMain: false);
-
-    _resumeMainAfterClip = shouldResumeMain;
-    if (_player.playing) {
-      await _player.pause();
+    // 上一段试听（若有）只收掉片段播放器，按住不放：这一段放完才轮到「续不续主音频」。
+    await _closeClipPlayer(RangePlaybackEnd.interrupted);
+    if (_mainHolds.acquire(PlaybackHoldReason.clipPreview)) {
+      await _holdPause;
     }
 
     final AudioPlayer clip = AudioPlayer();
@@ -3681,48 +3699,67 @@ class AudiobookPlayerController extends ChangeNotifier {
     final RangePlayback playback = RangePlayback();
     _clipPlayback = playback;
 
-    final AudiobookRemotePlayback? remote = _remotePlayback;
-    if (remote == null) {
-      await clip.setAudioSource(
-        ClippingAudioSource(
-          child: AudioSource.file(_audioFiles[range.audioFileIndex].path),
-          start: Duration(milliseconds: range.startMs),
-          end: Duration(milliseconds: range.endMs),
-        ),
-      );
-    } else {
-      // 流式源不能交给 ClippingAudioSource（它只认 UriAudioSource）：整轨装进临时播放
-      // 器，seek 到句首，再盯着位置在句尾停下。
-      await clip.setAudioSource(remote.buildTrackSource(range.audioFileIndex));
-      await clip.seek(Duration(milliseconds: range.startMs));
-    }
-    await clip.setSpeed(_player.speed);
-
-    _clipStateSub?.cancel();
-    _clipStateSub = clip.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        stopClip(reason: RangePlaybackEnd.reachedEnd);
+    try {
+      final AudiobookRemotePlayback? remote = _remotePlayback;
+      if (remote == null) {
+        await clip.setAudioSource(
+          ClippingAudioSource(
+            child: AudioSource.file(_audioFiles[range.audioFileIndex].path),
+            start: Duration(milliseconds: range.startMs),
+            end: Duration(milliseconds: range.endMs),
+          ),
+        );
+      } else {
+        // 流式源不能交给 ClippingAudioSource（它只认 UriAudioSource）：整轨装进临时播放
+        // 器，seek 到句首，再盯着位置在句尾停下。
+        await clip.setAudioSource(
+          remote.buildTrackSource(range.audioFileIndex),
+        );
+        await clip.seek(Duration(milliseconds: range.startMs));
       }
-    });
-    _clipPositionSub?.cancel();
-    _clipPositionSub = null;
-    if (remote != null) {
-      final Duration end = Duration(milliseconds: range.endMs);
-      _clipPositionSub = clip.positionStream.listen((Duration position) {
-        if (position >= end) stopClip(reason: RangePlaybackEnd.reachedEnd);
-      });
-    }
+      await clip.setSpeed(_player.speed);
 
-    await clip.play();
+      _clipStateSub?.cancel();
+      _clipStateSub = clip.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed) {
+          stopClip(reason: RangePlaybackEnd.reachedEnd);
+        }
+      });
+      _clipPositionSub?.cancel();
+      _clipPositionSub = null;
+      if (remote != null) {
+        final Duration end = Duration(milliseconds: range.endMs);
+        _clipPositionSub = clip.positionStream.listen((Duration position) {
+          if (position >= end) stopClip(reason: RangePlaybackEnd.reachedEnd);
+        });
+      }
+
+      await clip.play();
+    } catch (_) {
+      // 片段没起来：放开试听的按住（主音频原先在播就接着播），不让 clipPreview 一直按着
+      // 挡住之后插图停留等别的续播。
+      if (identical(_clipPlayer, clip)) await stopClip();
+      rethrow;
+    }
     return playback;
   }
 
   /// 停掉 [playRange] 起的片段；[reason] 是交给调用方句柄的结局（片段自己播到终点时
   /// 由监听方传 [RangePlaybackEnd.reachedEnd]，其余一律算打断）。
+  ///
+  /// 试听放开 [PlaybackHoldReason.clipPreview]：[resumeMain] 为 true 时由
+  /// [PlaybackHoldSet] 判要不要续主音频（试听暂停过正在播的主音频、插图停留没在按、
+  /// 用户期间没接管才续）；为 false 只销账、主音频保持暂停（制卡对话框里的试听）。
   Future<void> stopClip({
     bool resumeMain = true,
     RangePlaybackEnd reason = RangePlaybackEnd.interrupted,
   }) async {
+    await _closeClipPlayer(reason);
+    _mainHolds.release(PlaybackHoldReason.clipPreview, resume: resumeMain);
+  }
+
+  /// 收掉片段播放器（不碰按住记账）：[stopClip] 与换下一段试听（[playRange]）共用。
+  Future<void> _closeClipPlayer(RangePlaybackEnd reason) async {
     _finishClipPlayback(reason);
     _clipStateSub?.cancel();
     _clipStateSub = null;
@@ -3734,10 +3771,6 @@ class AudiobookPlayerController extends ChangeNotifier {
       await old.stop();
       old.dispose();
     }
-    if (resumeMain && _resumeMainAfterClip) {
-      _resumeMainAfterClip = false;
-      unawaited(_activateMainPlayer());
-    }
   }
 
   /// [playRange] 句柄的唯一收尾点。
@@ -3745,6 +3778,32 @@ class AudiobookPlayerController extends ChangeNotifier {
     final RangePlayback? playback = _clipPlayback;
     _clipPlayback = null;
     playback?.finish(reason);
+  }
+}
+
+/// [AudiobookPlayerController._mainHolds] 按住的主播放器：暂停不等平台（等的入口取
+/// [AudiobookPlayerController._holdPause]），续播走控制器唯一的激活链。
+class _AudiobookMainHoldTarget implements PlaybackHoldTarget {
+  _AudiobookMainHoldTarget(this._c);
+
+  final AudiobookPlayerController _c;
+
+  @override
+  bool get isPlaying => _c._player.playing;
+
+  @override
+  bool get isAtNaturalEnd =>
+      _c._player.processingState == ProcessingState.completed;
+
+  @override
+  void pause() {
+    _c._holdPause = _c._player.pause();
+  }
+
+  @override
+  @startsPlayback
+  void resume() {
+    unawaited(_c._activateMainPlayer());
   }
 }
 

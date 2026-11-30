@@ -8,7 +8,8 @@ import 'ledger.dart';
 abstract final class EpisodeSessionThreading {
   static const String ruleName = 'fushi_episode_session_threading';
 
-  /// `VideoEpisodeSlot.current` 直接当实参传给形参（`session: _episodeSlot.current`）。
+  /// 直接返回当前一程的派生成员（`VideoEpisodeSlot.current` / `renew()`）当实参传给
+  /// 形参（`session: _episodeSlot.current`）。
   static const String currentAsArgument = 'slotCurrentAsArgument';
 
   /// 已经拿到一程（形参里有 `VideoEpisodeSession`）的函数里又读当前一程（直接或经
@@ -18,6 +19,10 @@ abstract final class EpisodeSessionThreading {
 
   /// 异步函数在 await 之后（或含 await 的循环里）读当前一程（直接或经 getter）。
   static const String currentAfterAwait = 'currentAfterAwait';
+
+  /// 会话库里「带 `@currentSessionDerived`」与「返回值按数据流派生当前一程、返回类型
+  /// 带着一程」的公开成员不相等：漏标（读它不受检查）或标错。
+  static const String currentDerivedMarker = 'currentDerivedMarker';
 
   /// await 之后可以读当前一程的「同一集重载」函数名（它们 await 之后拿到的是自己经
   /// `VideoEpisodeSlot.reload` 续上的那一程）。现在为空：唯一的重载入口
@@ -31,6 +36,7 @@ abstract final class EpisodeSessionThreading {
       currentAsArgument,
       currentWithSessionInScope,
       currentAfterAwait,
+      currentDerivedMarker,
     },
     allowances: <Allowance>[
       // ALLOWANCES-BEGIN

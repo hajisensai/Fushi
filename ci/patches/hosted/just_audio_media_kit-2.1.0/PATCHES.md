@@ -15,11 +15,28 @@ seek-event queue (`NativePlayer.seekEvents` / `tagNextSeek`, see
   still at 0.
 - Now every absolute seek is tagged and awaited until the matching
   `NativeSeekEvent` arrives (landed / superseded return normally, failed throws a
-  `PlatformException`). A seek requested before the media is seekable waits in
-  a `_DeferredSeek` whose completer the caller awaits; a newer deferred request
-  supersedes it. `load()` with an initial position returns after that seek
-  settles, and the position stream reports the requested position instead of
-  the transient start-of-file positions while it waits.
+  `PlatformException`). `load()` with an initial position returns after that
+  seek settles, and the position stream reports the requested position instead
+  of the transient start-of-file positions while it waits.
+- The seek lifecycle lives in `lib/src/seek_window.dart` (`SeekWindow`, pure
+  `dart:async`, unit-tested by
+  `fushi/test/third_party/just_audio_media_kit_seek_window_test.dart`). Its
+  invariant: every seek ends on every path, and the position stream is held
+  only while a seek is pending or settling.
+  - Whether a seek can be sent is asked of libmpv (`seekable`, then
+    `partially-seekable`), not inferred from the duration: media shorter than
+    1 s and streams of unknown length seek as soon as libmpv says so. The window
+    re-asks on every "may be seekable now" sign (duration event, buffering
+    finished, buffer ready). `seekable == no` fails the seek.
+  - A newer seek supersedes a pending one (the older caller returns at once).
+  - `load()` (with or without an initial position) and a playlist `jump` end
+    the previous media's seeks (`mediaReplaced`); an answer to a probe that was
+    in flight across the replacement is dropped, so an old seek is never sent
+    into the new media.
+  - An open failure (`stream.error` for the current media) fails the pending /
+    settling seek and the pending `load()` (upstream left both waiting forever).
+  - `release()` / `dispose()` ends every seek (`close`); later seeks return at
+    once.
 - While an absolute seek is settling the position stream also keeps reporting
   the requested position (libmpv still reports the pre-seek `time-pos` until
   `MPV_EVENT_PLAYBACK_RESTART`), so nothing observes a pre-seek position after

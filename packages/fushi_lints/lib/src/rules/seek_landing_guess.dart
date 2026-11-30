@@ -19,11 +19,15 @@ import '../ratchet.dart';
 /// 4906 / 5630）都是同一个形状：记下目标，再按**拍数倒计时 / 时间寿命 / 位置离目标
 /// 多近**去猜。规则认这几种机制的结构（按解析出的元素与静态类型），不认名字、也不认
 /// 写法。所有判据都作用在表达式的**值来源**上（[_ValueSources]）：局部变量按它在本
-/// 函数里得到过的每一个值（初始化与每次 `=` 赋值）展开，条件表达式展开成两支，
-/// `dart:math` 的 `max` / `min` 与 `num.clamp` 展开成参与比较的那几个量。于是
-/// `final d = pos - target; d.abs()`、`final lo = target - tol; pos >= lo`、
+/// 函数里得到过的每一个值（初始化与每次 `=` 赋值）展开；本对象 / 全局的字段与顶层
+/// 变量保留读本身，再按它在**整个库**（含各 part）里得到过的每个值展开；条件表达式
+/// 展开成两支，`dart:math` 的 `max` / `min` 与 `num.clamp` 展开成参与比较的那几个量。
+/// 于是 `final d = pos - target; d.abs()`、`final lo = target - tol; pos >= lo`、
+/// 写字段时就加了余量再到别的方法里比（`_lo = target - 300;` …… `pos >= _lo`）、
 /// `_n = _n > 0 ? _n - 1 : 0`、`_n = max(0, _n - 1)` 与直接写在一处的形状由同一条
-/// 判据认出，不按写法逐个加分支。
+/// 判据认出，不按写法逐个加分支。时间按类型认：时钟读数是 `DateTime.now()`、
+/// `DateTime` 的 `*SinceEpoch`、`Stopwatch.elapsed*`、在时钟读数上 `add` /
+/// `subtract` 出的 `DateTime` 与本库里返回它们的函数；截止时刻是「时钟读数 ± 常量」。
 ///
 /// - [SeekLandingGuess.fieldCountdown]：跨帧存活的 int（字段 / 顶层变量）往下数——
 ///   `--`、`-=`、`x = x - k` 都算；
@@ -35,7 +39,10 @@ import '../ratchet.dart';
 ///   「一侧是 `x ± 余量`」的 int 比较：余量是具名的（const、带常量默认值的参数），
 ///   或是字面量且比较里读了跨帧存活的 int（记下的目标）；和集合长度比的下标边界不算；
 /// - [SeekLandingGuess.elapsedLifetime]：时间寿命——`DateTime.difference` /
-///   `Stopwatch.elapsed*` / 「现在 − 记下的时间戳」与常量比大小；
+///   `Stopwatch.elapsed*` / 「现在 − 记下的时间戳」与常量比大小；截止时刻与时钟读数
+///   比（关系运算，或 `DateTime.isAfter` / `isBefore` / `compareTo`）；以常量时长构造
+///   的 `Timer` / `Future.delayed` 在回调里、或 `await Future.delayed(常量)` 之后在同一
+///   块里改写跨帧存活的数（int / double / `Duration` / `DateTime`）；
 /// - [SeekLandingGuess.trackerTargetArithmetic]：拿 `SeekRequest.targetMs` 做算术 /
 ///   比较（目标只用来发 seek 与显示，落没落地问 tracker）；
 /// - [SeekLandingGuess.eventFabrication]：构造 `SeekBackendEvent`——只有后端能宣布
@@ -50,8 +57,10 @@ import '../ratchet.dart';
 /// **边界**（静态分析够不着、由行为测试守住的）：值经别的函数的返回值 / 参数跨函数
 /// 流动——目标以形参传进纯函数（`reached(posMs, targetMs, {tol = k})`，记下的目标在
 /// 调用方）、`bool landed(int a, int b) => near(a, b)` 里 `near` 的实现在别的库——
-/// 以及经集合元素或闭包捕获流动，规则只看到调用点；时钟由别的库的对象给出
-/// （`_clock.nowMs`，非 `DateTime` / `Stopwatch`）也认不出是时钟。共用的「到没到」判定一律收在
+/// 以及经集合元素或闭包捕获流动，规则只看到调用点；字段在**别的库**里被写（值来源只
+/// 求本库）；时钟由别的库的对象给出（`_clock.nowMs`，非 `DateTime` / `Stopwatch`）也
+/// 认不出是时钟；计时器到点只改写布尔量（`_seeking = false`）——布尔量与界面的显隐
+/// 计时器在结构上分不开，与按拍数倒计时只认 int 同理。共用的「到没到」判定一律收在
 /// `SeekTracker` 一处，有声书 / 漫画有声 / 视频的 seek 行为测试
 /// （`skip_to_cue_transient_seek_test.dart`、`seek_tracker_test.dart` 等）按平台
 /// 回报驱动，断言落地前的位置不推进任何状态。
@@ -91,10 +100,13 @@ class SeekLandingGuessRule extends RatchetedRule {
 
   @override
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
-    final _LocalValues locals = _LocalValues();
-    unit.accept(locals);
+    // 值来源按整个库（含各 part）求：字段在一个文件里写、在另一个 part 里比是常态。
+    final _LibraryValues values = _LibraryValues();
+    for (final RuleContextUnit u in context.allUnits) {
+      u.unit.accept(values);
+    }
     final _Collector collector = _Collector(
-      _ValueSources(locals.values, locals.returns),
+      _ValueSources(values.values, values.returns, values.stored),
     );
     unit.accept(collector);
     return collector.finish();
@@ -232,11 +244,16 @@ bool _isCoreType(DartType? type, String name) =>
     type.element.name == name &&
     type.element.library.isDartCore;
 
-/// 每个局部变量在它所在函数里得到过的值：声明时的初始化与每次 `=` 赋值的右边。
-class _LocalValues extends RecursiveAstVisitor<void> {
+/// 库里每个局部变量在它所在函数里得到过的值、每个跨帧存活的变量（字段 / 顶层变量）
+/// 在本库里得到过的值：声明时的初始化与每次 `=` 赋值的右边。
+class _LibraryValues extends RecursiveAstVisitor<void> {
   final Map<Element, List<Expression>> values = <Element, List<Expression>>{};
 
-  /// 本文件里声明的函数 / 方法 / getter 的返回表达式（箭头体或 `return` 语句）。
+  /// 字段 / 顶层变量 → 本库里写给它的每个值。
+  final Map<PropertyInducingElement, List<Expression>> stored =
+      <PropertyInducingElement, List<Expression>>{};
+
+  /// 本库里声明的函数 / 方法 / getter 的返回表达式（箭头体或 `return` 语句）。
   final Map<Element, List<Expression>> returns = <Element, List<Expression>>{};
 
   void _body(Element? element, FunctionBody body) {
@@ -265,8 +282,13 @@ class _LocalValues extends RecursiveAstVisitor<void> {
   void visitVariableDeclaration(VariableDeclaration node) {
     final Element? element = node.declaredFragment?.element;
     final Expression? init = node.initializer;
-    if (element is LocalVariableElement && init != null) {
-      (values[element] ??= <Expression>[]).add(init);
+    if (init != null) {
+      if (element is LocalVariableElement) {
+        (values[element] ??= <Expression>[]).add(init);
+      } else if (_storedVariable(element)
+          case final PropertyInducingElement v) {
+        (stored[v] ??= <Expression>[]).add(init);
+      }
     }
     super.visitVariableDeclaration(node);
   }
@@ -274,8 +296,13 @@ class _LocalValues extends RecursiveAstVisitor<void> {
   @override
   void visitAssignmentExpression(AssignmentExpression node) {
     final Element? element = node.writeElement;
-    if (element is LocalVariableElement && node.operator.type == TokenType.EQ) {
-      (values[element] ??= <Expression>[]).add(node.rightHandSide);
+    if (node.operator.type == TokenType.EQ) {
+      if (element is LocalVariableElement) {
+        (values[element] ??= <Expression>[]).add(node.rightHandSide);
+      } else if (_storedVariable(element)
+          case final PropertyInducingElement v) {
+        (stored[v] ??= <Expression>[]).add(node.rightHandSide);
+      }
     }
     super.visitAssignmentExpression(node);
   }
@@ -297,23 +324,63 @@ class _Returns extends RecursiveAstVisitor<void> {
   void visitFunctionExpression(FunctionExpression node) {}
 }
 
-/// 表达式的值来源：去括号；局部变量换成它得到过的每个值；条件表达式换成两支；
-/// `dart:math` 的 `max` / `min` 换成参数；`num.clamp` 换成接收者。递归展开，
-/// 每个局部变量只展开一次（自引用的赋值不会转圈）。
+/// [x] 经隐式 / `this` / 静态 / 导入前缀读的跨帧存活变量（本对象或全局的状态）；从
+/// 别的对象上取的字段返回 null（那是那个对象的状态，由 [_ValueSources.remembered]
+/// 按接收者另判）。
+PropertyInducingElement? _selfStoredRead(Expression x) {
+  final Expression? receiver = switch (x) {
+    PrefixedIdentifier() => x.prefix,
+    PropertyAccess() => x.target,
+    _ => null,
+  };
+  if (receiver != null &&
+      receiver is! ThisExpression &&
+      receiver is! SuperExpression) {
+    final Element? receiverElement = receiver is Identifier
+        ? receiver.element
+        : null;
+    if (receiverElement is! InterfaceElement &&
+        receiverElement is! PrefixElement) {
+      return null;
+    }
+  }
+  return _readStored(x);
+}
+
+/// 表达式的值来源：去括号；局部变量换成它得到过的每个值；本对象 / 全局的跨帧变量
+/// 保留读本身，再加上它在本库里得到过的每个值（字段在写的时候就加了余量、在别的方法
+/// 里比，与写在一处同样认）；条件表达式换成两支；`dart:math` 的 `max` / `min` 换成
+/// 参数；`num.clamp` 换成接收者。递归展开，每个变量只展开一次（自引用的赋值不会
+/// 转圈）。
 class _ValueSources {
-  _ValueSources(this._locals, this._returns);
+  _ValueSources(this._locals, this._returns, this._stored);
 
   final Map<Element, List<Expression>> _locals;
   final Map<Element, List<Expression>> _returns;
+  final Map<PropertyInducingElement, List<Expression>> _stored;
 
-  /// [e] 读了时钟：某个值来源是 `DateTime` 的 `*SinceEpoch`、`Stopwatch.elapsed*`，
-  /// 或调用 / 读取本文件里声明的、返回值读了时钟的函数 / 方法 / getter
+  /// [e] 读了时钟：某个值来源是 `DateTime.now()`、`DateTime` 的 `*SinceEpoch`、
+  /// `Stopwatch.elapsed*`、在时钟读数上 `add` / `subtract` 出来的 `DateTime`，或调用 /
+  /// 读取本库里声明的、返回值读了时钟的函数 / 方法 / getter
   /// （`_nowMs() => DateTime.now().millisecondsSinceEpoch`）。
   bool readsClock(Expression e) => _readsClock(e, <Element>{});
 
   bool _readsClock(Expression e, Set<Element> seen) => _of(e, seen).any((
     Expression s,
   ) {
+    if (s is InstanceCreationExpression) {
+      final ConstructorElement? ctor = s.constructorName.element;
+      final Element? owner = ctor?.enclosingElement;
+      return ctor?.name == 'now' &&
+          owner is InterfaceElement &&
+          owner.name == 'DateTime' &&
+          owner.library.isDartCore;
+    }
+    if (s is MethodInvocation &&
+        (s.methodName.name == 'add' || s.methodName.name == 'subtract') &&
+        _isCoreType(s.target?.staticType, 'DateTime')) {
+      return _readsClock(s.target!, seen);
+    }
     final Element? element = switch (s) {
       PropertyAccess() => s.propertyName.element,
       PrefixedIdentifier() => s.identifier.element,
@@ -336,6 +403,32 @@ class _ValueSources {
     final List<Expression>? body = element == null ? null : _returns[element];
     if (body == null || !seen.add(element!)) return false;
     return body.any((Expression r) => _readsClock(r, seen));
+  });
+
+  /// [e] 的某个值来源是**截止时刻**：时钟读数 ± 常量时长 / 常量毫秒（`now + 800`、
+  /// `DateTime.now().add(const Duration(...))`、`clock.subtract(_kGrace)`）。按值的来源与
+  /// 静态类型认（int / `DateTime`），不按变量名。
+  bool isDeadline(Expression e) => of(e).any((Expression s) {
+    if (s is BinaryExpression &&
+        (s.operator.type == TokenType.PLUS ||
+            s.operator.type == TokenType.MINUS)) {
+      return (readsClock(s.leftOperand) &&
+              _isConstant(s.rightOperand, nonTrivial: true)) ||
+          (s.operator.type == TokenType.PLUS &&
+              readsClock(s.rightOperand) &&
+              _isConstant(s.leftOperand, nonTrivial: true));
+    }
+    if (s is MethodInvocation &&
+        (s.methodName.name == 'add' || s.methodName.name == 'subtract') &&
+        _isCoreType(s.target?.staticType, 'DateTime') &&
+        s.argumentList.arguments.length == 1) {
+      return readsClock(s.target!) &&
+          _isConstant(
+            s.argumentList.arguments.single.argumentExpression,
+            nonTrivial: true,
+          );
+    }
+    return false;
   });
 
   List<Expression> of(Expression e) => _of(e, <Element>{});
@@ -362,6 +455,19 @@ class _ValueSources {
         }
         return;
       }
+    }
+    final PropertyInducingElement? stored = _selfStoredRead(x);
+    final List<Expression>? storedValues = stored == null
+        ? null
+        : _stored[stored];
+    if (storedValues != null) {
+      // 读本身也是来源（它是记下的状态，计数器 / 记下的目标那几条判据要看见它）。
+      out.add(x);
+      if (!seen.add(stored!)) return;
+      for (final Expression v in storedValues) {
+        _expand(v, out, seen);
+      }
+      return;
     }
     if (x is ConditionalExpression) {
       _expand(x.thenExpression, out, seen);
@@ -560,11 +666,15 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   void _relational(BinaryExpression node) {
-    // 两侧按值来源展开（`final lo = target - tol; pos >= lo`），每一对来源按同一套
-    // 判据看；一处比较最多记一次。
+    // 两侧按值来源展开（`final lo = target - tol; pos >= lo`、字段在别处写成
+    // `_lo = target - tol`），每一对来源按同一套判据看；一处比较最多记一次。
+    // 比较的某一侧本身读了记下的状态（字段在写时就加了余量）也算「记下的目标」。
+    final bool rememberedSide =
+        _sources.remembered(node.leftOperand) ||
+        _sources.remembered(node.rightOperand);
     for (final Expression left in _sources.of(node.leftOperand)) {
       for (final Expression right in _sources.of(node.rightOperand)) {
-        if (_relationalPair(node, left, right)) return;
+        if (_relationalPair(node, left, right, rememberedSide)) return;
       }
     }
   }
@@ -574,6 +684,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     BinaryExpression node,
     Expression left,
     Expression right,
+    bool rememberedSide,
   ) {
     // 往上数的计数器和常量比。
     for (final (Expression a, Expression b) in <(Expression, Expression)>[
@@ -598,6 +709,17 @@ class _Collector extends RecursiveAstVisitor<void> {
             'comparing elapsed time with a constant is a time-lifetime guess.',
           ),
         );
+        return true;
+      }
+    }
+    // 截止时刻：一侧是「时钟读数 ± 常量」形成的截止值，另一侧是时钟读数
+    // （`nowMs > _deadlineMs`，`_deadlineMs = nowMs + 800` 可以在别的方法里写）。
+    for (final (Expression a, Expression b) in <(Expression, Expression)>[
+      (left, right),
+      (right, left),
+    ]) {
+      if (_sources.isDeadline(a) && _sources.readsClock(b)) {
+        _deadline(node);
         return true;
       }
     }
@@ -642,7 +764,9 @@ class _Collector extends RecursiveAstVisitor<void> {
           !_isConstant(b) &&
           (_isNamedMargin(a.rightOperand) ||
               _isConstant(a.rightOperand, nonTrivial: true)) &&
-          (_sources.remembered(a.leftOperand) || _sources.remembered(b))) {
+          (rememberedSide ||
+              _sources.remembered(a.leftOperand) ||
+              _sources.remembered(b))) {
         sites.add(
           RuleSite(
             node,
@@ -715,16 +839,129 @@ class _Collector extends RecursiveAstVisitor<void> {
     );
   }
 
+  void _deadline(AstNode node) {
+    sites.add(
+      RuleSite(
+        node,
+        SeekLandingGuess.elapsedLifetime,
+        'comparing the clock with a deadline (clock + constant) is a '
+        'time-lifetime guess.',
+      ),
+    );
+  }
+
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.methodName.name == 'abs' && node.argumentList.arguments.isEmpty) {
+    final String name = node.methodName.name;
+    if (name == 'abs' && node.argumentList.arguments.isEmpty) {
       final Expression? target = node.target;
       if (target != null && _sources.any(target, _isDifference)) {
         _distance(node);
       }
     }
+    // `DateTime.now().isAfter(_deadline)`：DateTime 的比较方法，一边是截止时刻、另一边
+    // 是时钟读数，与关系运算同一条判据。
+    final Expression? target = node.target;
+    if ((name == 'isAfter' || name == 'isBefore' || name == 'compareTo') &&
+        target != null &&
+        _isCoreType(target.staticType, 'DateTime') &&
+        node.argumentList.arguments.length == 1) {
+      final Expression other =
+          node.argumentList.arguments.single.argumentExpression;
+      if ((_sources.isDeadline(target) && _sources.readsClock(other)) ||
+          (_sources.isDeadline(other) && _sources.readsClock(target))) {
+        _deadline(node);
+      }
+    }
     super.visitMethodInvocation(node);
   }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final Element? owner = node.constructorName.element?.enclosingElement;
+    if (SeekLandingGuessRule.isTrackerType(owner, 'SeekBackendEvent')) {
+      sites.add(
+        RuleSite(
+          node,
+          SeekLandingGuess.eventFabrication,
+          'only a playback backend announces how a seek ended.',
+        ),
+      );
+    }
+    // `Timer(const Duration(...), () => _pendingTarget = null)` /
+    // `Future.delayed(_kGrace, () { _landedMs = null; })`：以常量时长计时、到点改写
+    // 记下的数（int / double / Duration / DateTime）——按时间给记下的目标定寿命。
+    final List<Argument> args = node.argumentList.arguments;
+    if (_isAsyncType(owner, 'Timer') &&
+        node.constructorName.name == null &&
+        args.length == 2) {
+      _timedWrite(node, args[0].argumentExpression, args[1].argumentExpression);
+    } else if (_isAsyncType(owner, 'Future') &&
+        node.constructorName.name?.name == 'delayed' &&
+        args.length == 2) {
+      _timedWrite(node, args[0].argumentExpression, args[1].argumentExpression);
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitAwaitExpression(AwaitExpression node) {
+    // `await Future.delayed(const Duration(...)); _pendingTarget = null;`：同一段代码里
+    // 等常量时长之后改写记下的数，与回调写法同一条判据。
+    final Expression awaited = _unwrap(node.expression);
+    if (awaited is InstanceCreationExpression &&
+        _isAsyncType(
+          awaited.constructorName.element?.enclosingElement,
+          'Future',
+        ) &&
+        awaited.constructorName.name?.name == 'delayed' &&
+        awaited.argumentList.arguments.length == 1 &&
+        _isConstant(
+          awaited.argumentList.arguments.single.argumentExpression,
+          nonTrivial: true,
+        )) {
+      AstNode? statement = node.parent;
+      while (statement != null && statement is! Statement) {
+        statement = statement.parent;
+      }
+      final AstNode? block = statement?.parent;
+      if (statement is Statement && block is Block) {
+        final _StoredNumberWrites writes = _StoredNumberWrites();
+        bool after = false;
+        for (final Statement s in block.statements) {
+          if (after) s.accept(writes);
+          if (identical(s, statement)) after = true;
+        }
+        if (writes.found) _timedLifetime(node);
+      }
+    }
+    super.visitAwaitExpression(node);
+  }
+
+  void _timedWrite(AstNode node, Expression duration, Expression callback) {
+    if (!_isConstant(duration, nonTrivial: true)) return;
+    final Expression cb = _unwrap(callback);
+    if (cb is! FunctionExpression) return;
+    final _StoredNumberWrites writes = _StoredNumberWrites();
+    cb.body.accept(writes);
+    if (writes.found) _timedLifetime(node);
+  }
+
+  void _timedLifetime(AstNode node) {
+    sites.add(
+      RuleSite(
+        node,
+        SeekLandingGuess.elapsedLifetime,
+        'rewriting a remembered number after a constant delay is a '
+        'time-lifetime guess.',
+      ),
+    );
+  }
+
+  static bool _isAsyncType(Element? owner, String name) =>
+      owner is InterfaceElement &&
+      owner.name == name &&
+      owner.library.uri.toString() == 'dart:async';
 
   @override
   void visitConditionalExpression(ConditionalExpression node) {
@@ -798,21 +1035,6 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   @override
-  void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    final Element? owner = node.constructorName.element?.enclosingElement;
-    if (SeekLandingGuessRule.isTrackerType(owner, 'SeekBackendEvent')) {
-      sites.add(
-        RuleSite(
-          node,
-          SeekLandingGuess.eventFabrication,
-          'only a playback backend announces how a seek ended.',
-        ),
-      );
-    }
-    super.visitInstanceCreationExpression(node);
-  }
-
-  @override
   void visitClassDeclaration(ClassDeclaration node) {
     final ClassElement? element = node.declaredFragment?.element;
     if (element != null &&
@@ -829,5 +1051,42 @@ class _Collector extends RecursiveAstVisitor<void> {
       );
     }
     super.visitClassDeclaration(node);
+  }
+}
+
+/// 改写跨帧存活的数（int / double / num / `Duration` / `DateTime`，可空也算）：`=`、
+/// 复合赋值、`++` / `--`。
+class _StoredNumberWrites extends RecursiveAstVisitor<void> {
+  bool found = false;
+
+  void _write(Element? element) {
+    final PropertyInducingElement? v = _storedVariable(element);
+    if (v == null) return;
+    final DartType type = v.type;
+    if (type.isDartCoreInt ||
+        type.isDartCoreDouble ||
+        type.isDartCoreNum ||
+        _isCoreType(type, 'Duration') ||
+        _isCoreType(type, 'DateTime')) {
+      found = true;
+    }
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    _write(node.writeElement);
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    _write(node.writeElement);
+    super.visitPostfixExpression(node);
+  }
+
+  @override
+  void visitPrefixExpression(PrefixExpression node) {
+    _write(node.writeElement);
+    super.visitPrefixExpression(node);
   }
 }
