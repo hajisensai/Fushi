@@ -16,5 +16,10 @@ cd "$SCRIPT_DIR"
 echo "==> cargo rustc --release --lib --target $TARGET --crate-type cdylib"
 cargo rustc --release --lib --target "$TARGET" --crate-type cdylib
 mkdir -p "$OUT_DIR"
-cp "target/$TARGET/release/libfushi_rwkv.so" "$OUT_DIR/libfushi_rwkv.so"
+# 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名落位：测试进程可能正映射着旧库，原地覆盖会让它崩。
+out="$OUT_DIR/libfushi_rwkv.so"
+tmp="$out.$$.tmp"
+trap 'rm -f "${tmp:-}"' EXIT
+cp -f "target/$TARGET/release/libfushi_rwkv.so" "$tmp"
+mv -f "$tmp" "$out"
 echo "==> Done: $OUT_DIR/libfushi_rwkv.so ($(wc -c < "$OUT_DIR/libfushi_rwkv.so") bytes)"

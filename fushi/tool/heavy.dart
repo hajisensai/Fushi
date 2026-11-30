@@ -107,6 +107,7 @@ import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_command_check.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_i18n.dart';
+import 'test_flow/host_native_libs.dart';
 import 'test_flow/heavy_lease.dart';
 import 'test_flow/heavy_offload.dart';
 import 'test_flow/heavy_offload_rival.dart';
@@ -346,6 +347,40 @@ Future<void> main(List<String> args) async {
     }
   }
 
+  // Runs here: unless it cannot load or package the prebuilt native
+  // libraries (an analyze, a mobile / web build), they must be what this
+  // source builds first, or a test runs the old Rust code -- a false red, or
+  // a regression hidden as green (test_flow/host_native_libs.dart). Before
+  // the queue: a build must not hold a memory slot, and the swap itself waits
+  // for this checkout's worktree lock. Offloaded runs never get here: the
+  // workers build from the snapshot's source.
+  // The wait for the worktree lock is bounded as the queue is (--wait-max-min).
+  final bool checksNative =
+      checkout != null &&
+      !heavyCommandSkipsHostNativeLibs(command, classified.kind);
+  // What the worktree lock took: --wait-max-min bounds this wait and the
+  // queue below together, so the queue gets what is left.
+  Duration nativeLockWaited = Duration.zero;
+  if (checksNative) {
+    final HostNativeLibsResult native;
+    try {
+      native = await ensureHostNativeLibs(
+        repoRoot: checkout,
+        prepare: runHostNativeStreamed,
+        waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
+      );
+    } on HeavyLeaseTimeout catch (e) {
+      stderr.writeln(e.message);
+      exit(75);
+    }
+    if (!native.ok) {
+      stderr.writeln('heavy: ${native.message}');
+      exit(69);
+    }
+    if (native.prepared) stderr.writeln('heavy: ${native.message}');
+    nativeLockWaited = native.lockWaited;
+  }
+
   // Runs here: the analyzer checks that every pubspec asset exists, and the
   // Flutter GPU shader bundles are hook output that analyze never builds
   // (tool/gen_shader_bundles.dart).
@@ -445,7 +480,10 @@ Future<void> main(List<String> args) async {
         need: need,
         label: label,
         worktreeRoot: checkout,
-        waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
+        waitMax: heavyRemainingWait(
+          waitMax > 0 ? Duration(minutes: waitMax) : null,
+          nativeLockWaited,
+        ),
         rival: asking,
         runKey: runKey,
         callerGone: caller.gone,
@@ -524,6 +562,23 @@ Future<void> main(List<String> args) async {
     record(HeavyRanWhere.here, queuedHere, kHeavyCallerGoneExit);
     stderr.writeln('${const HeavyLeaseCallerGone()}. Not running it.');
     exit(kHeavyCallerGoneExit);
+  }
+
+  // The libraries were made to match before the queue, but another entry
+  // point of this checkout may have swapped them while this run waited. Now
+  // that the lease holds the worktree lock nothing can any more: check once
+  // more (read-only when they match), prepare again or refuse when not.
+  final HostNativeLibsResult? native = checksNative
+      ? await recheckHostNativeLibsAdmitted(lease: lease, repoRoot: checkout)
+      : null;
+  if (native != null) {
+    if (!native.ok) {
+      lease.release();
+      await rival?.close();
+      stderr.writeln('heavy: ${native.message}');
+      exit(69);
+    }
+    if (native.prepared) stderr.writeln('heavy: ${native.message}');
   }
 
   // An analyze here runs from its slot's fixed junction to this checkout,

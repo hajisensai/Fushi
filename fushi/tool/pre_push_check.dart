@@ -95,6 +95,7 @@ import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_lease.dart';
+import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
 import 'test_flow/pre_push_selection.dart';
@@ -141,6 +142,14 @@ class _Leases {
   /// steps are not queued for another --gate-timeout-min each (that is hours).
   bool _refused = false;
 
+  /// What the native libraries step waited for the worktree lock: the first
+  /// lease after it gets only what is left of [waitMax] (one limit for both
+  /// waits, as tool/heavy.dart does).
+  Duration _carried = Duration.zero;
+
+  /// Records [waited] (an earlier wait of this run) against the next lease.
+  void carryWait(Duration waited) => _carried += waited;
+
   /// Runs one step under the lease of its [kind] and in a job of its own
   /// (heavy_lease.dart HeavyStepJob), which [body] hands to every process it
   /// starts ([_spawn]): the step has its kind's memory ceiling -- an analyze
@@ -161,12 +170,14 @@ class _Leases {
     final HeavyNeed need = heavyNeedFor(kind);
     final String label = 'pre-push $what';
     final HeavyLease lease;
+    final Duration? limit = heavyRemainingWait(waitMax, _carried);
+    _carried = Duration.zero;
     try {
       lease = await acquireHeavyLease(
         need: need,
         label: label,
         worktreeRoot: root,
-        waitMax: waitMax,
+        waitMax: limit,
         log: (String l) => stdout.writeln('   $l'),
       );
     } on HeavyLeaseTimeout catch (e) {
@@ -193,6 +204,24 @@ class _Leases {
     // A step that throws counts as failed in the history line.
     int exitCode = 1;
     try {
+      // A test batch loads the prebuilt native libraries: made to match
+      // before the gates, but another entry point of this checkout may have
+      // swapped them while the batch queued. Its lease holds the worktree
+      // lock from here on: check again, prepare again when they do not
+      // match, fail the step when they cannot be (as heavy.dart does once
+      // admitted, the same function).
+      if (kind == HeavyKind.test) {
+        final HostNativeLibsResult? native =
+            await recheckHostNativeLibsAdmitted(
+              lease: lease,
+              repoRoot: root,
+              log: (String l) => stdout.writeln('   $l'),
+            );
+        if (native != null && !native.ok) return (false, native.message);
+        if (native != null && native.prepared) {
+          notes.add('$what: ${native.message}');
+        }
+      }
       final (bool, String) result = await body(step);
       exitCode = result.$1 ? 0 : 1;
       return result;
@@ -593,6 +622,33 @@ Future<void> main(List<String> args) async {
     }),
   );
   if (!steps.last.ok) return _report(steps);
+
+  // The tests below load the prebuilt native libraries: they must be what
+  // this source builds, or the run judges the old Rust code -- a false red
+  // (2026-11-30: an SRS kernel change against an older fushi_fsrs.dll), or a
+  // regression hidden as green. Prepared when they do not match; no tests
+  // run when they cannot be (test_flow/host_native_libs.dart).
+  if (scheduled.any(loadsHostNativeLibs)) {
+    steps.add(
+      await _timed('native libraries', () async {
+        // The wait for the worktree lock is bounded as a gate's lease is
+        // (--gate-timeout-min); past it the step fails like a lease that was
+        // not admitted.
+        try {
+          final HostNativeLibsResult native = await ensureHostNativeLibs(
+            repoRoot: root,
+            prepare: runHostNativeStreamed,
+            waitMax: gate.waitMax,
+          );
+          gate.carryWait(native.lockWaited);
+          return (native.ok, native.message);
+        } on HeavyLeaseTimeout catch (e) {
+          return (false, e.message);
+        }
+      }),
+    );
+    if (!steps.last.ok) return _report(steps);
+  }
 
   // Every step below is one gate of [scheduled], started by runGates
   // (test_flow/pre_push_gate_plan.dart) and by nothing else: the cheap gates

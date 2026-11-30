@@ -59,20 +59,24 @@ built="$build_dir/libfushi_torrent_ffi.dylib"
 out_dir="$SCRIPT_DIR/prebuilt/macos"
 mkdir -p "$out_dir"
 out="$out_dir/libfushi_torrent_ffi.dylib"
-cp -f "$built" "$out"
-install_name_tool -id "@rpath/libfushi_torrent_ffi.dylib" "$out"
-strip -x "$out"
+tmp="$out.$$.tmp"
+trap 'rm -f "${tmp:-}"' EXIT
+# 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名落位：测试进程可能正映射着旧库，原地覆盖会让它崩。
+cp -f "$built" "$tmp"
+install_name_tool -id "@rpath/libfushi_torrent_ffi.dylib" "$tmp"
+strip -x "$tmp"
 
 # 自检：静态链的意义就是「不依赖用户机上的 libtorrent/ssl/boost」。otool -L 里除了自身
 # install name 只许出现系统库（/usr/lib、/System）；冒出 Homebrew / vcpkg 路径 = triplet
 # 没生效（退回动态），当场红，别等用户机器上 dlopen 失败。
 # otool -L 首行是「path:」表头，依赖行才以空白开头。
-if grep -q . < <(otool -L "$out" | grep -E '^[[:space:]]' | awk '{ print $1 }' \
+if grep -q . < <(otool -L "$tmp" | grep -E '^[[:space:]]' | awk '{ print $1 }' \
     | grep -v -e '^@rpath/libfushi_torrent_ffi\.dylib$' -e '^/usr/lib/' -e '^/System/'); then
   echo "libfushi_torrent_ffi.dylib 仍依赖非系统库（静态链未生效）：" >&2
-  otool -L "$out" >&2
+  otool -L "$tmp" >&2
   exit 1
 fi
-lipo -info "$out"
-otool -L "$out"
+lipo -info "$tmp"
+otool -L "$tmp"
+mv -f "$tmp" "$out"
 echo "==> Done: $out ($(wc -c < "$out") bytes)"
