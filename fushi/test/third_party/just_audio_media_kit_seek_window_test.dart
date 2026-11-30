@@ -169,6 +169,38 @@ void main() {
     expect(settling.window.holdsPosition, isFalse);
   });
 
+  // 打开失败后的媒体永远问不出能不能 seek：之后的新 seek 当场失败，不等到下一次
+  // load 才收场；libmpv 仍答得上来（能 / 不能）就照它；换了媒体后恢复等待。
+  test('打开失败之后的新 seek：问不出能不能 seek 就立即失败，换媒体后恢复等待', () async {
+    final _Backend b = _Backend();
+    b.window.mediaFailed('Failed to open x.');
+    await expectLater(
+      b.window.seek(const Duration(seconds: 2)),
+      throwsA(isA<StateError>()),
+    );
+    expect(b.window.holdsPosition, isFalse);
+    expect(b.sent, isEmpty);
+
+    b.seekable = true;
+    final Future<void> answered = b.window.seek(const Duration(seconds: 3));
+    await _settle();
+    expect(b.sent, <Duration>[const Duration(seconds: 3)]);
+    b.settles.single.complete();
+    await answered;
+
+    b
+      ..seekable = null
+      ..window.mediaReplaced();
+    bool done = false;
+    unawaited(
+      b.window.seek(const Duration(seconds: 4)).then((_) => done = true),
+    );
+    await _settle();
+    expect(done, isFalse, reason: '新媒体还在加载：照常等下一次 poke');
+    expect(b.window.holdsPosition, isTrue);
+    b.window.close();
+  });
+
   test('播放器释放：等待中与在收场的 seek 都完成；之后的 seek 立即返回', () async {
     final _Backend b = _Backend()..seekable = true;
     final Future<void> inFlight = b.window.seek(const Duration(seconds: 1));

@@ -35,6 +35,9 @@ seek-event queue (`NativePlayer.seekEvents` / `tagNextSeek`, see
     into the new media.
   - An open failure (`stream.error` for the current media) fails the pending /
     settling seek and the pending `load()` (upstream left both waiting forever).
+    A seek requested after the failure, while libmpv cannot say whether the
+    failed media is seekable, fails at once with the same error instead of
+    waiting for the next `load()`.
   - `release()` / `dispose()` ends every seek (`close`); later seeks return at
     once.
 - While an absolute seek is settling the position stream also keeps reporting

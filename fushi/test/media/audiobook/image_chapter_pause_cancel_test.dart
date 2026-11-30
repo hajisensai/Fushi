@@ -150,6 +150,7 @@ void main() {
         h.controller.awaitImageChapterPause().then((_) => firstDone = true),
       );
       await Future<void>.delayed(beforeCancel);
+      h.platform.playCalls = 0;
       unawaited(
         h.controller.awaitImageChapterPause().then((_) => secondDone = true),
       );
@@ -157,8 +158,14 @@ void main() {
 
       expect(firstDone, isTrue, reason: '被重入顶掉的上一轮必须立刻返回，不得挂起');
       expect(secondDone, isFalse, reason: '新一轮仍在停留中');
+      expect(h.platform.playCalls, 0, reason: '顶掉上一轮不是结束停留，不得续播');
       await Future<void>.delayed(pauseWindow);
       expect(secondDone, isTrue, reason: '新一轮到点后正常完成');
+      expect(
+        h.platform.playCalls,
+        greaterThan(0),
+        reason: '上一轮停住播放欠下的续播随按住交给新一轮：新一轮到点照常续播，不停在插图上',
+      );
       h.controller.dispose();
     });
   });

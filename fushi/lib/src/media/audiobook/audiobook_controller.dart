@@ -751,7 +751,12 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 作废的停留同时放开 [PlaybackHoldReason.illustrationStay]，但**不续播**：取消
   /// 停留的都是用户 / 生命周期动作（按播放 / 暂停、换书、退出），续不续由它们自己定。
   /// 要「结束停留并接着播」的（到点、变不可见）走 [_endIllustrationStay]。
-  void _invalidateImageChapterPause() {
+  ///
+  /// [handOverHold] = 被新一轮停留顶掉（[triggerImagePause] / [awaitImageChapterPause]
+  /// 自身重入）：只作废上一轮的计时器与续体，按住连同欠的续播原样交给新一轮——新一轮
+  /// 进来时播放已被上一轮停住，再按一次按住不会重新记账，若在这里销账，新一轮到点后
+  /// 就不续播，播放永远停在插图上。
+  void _invalidateImageChapterPause({bool handOverHold = false}) {
     _imageChapterPauseEpoch++;
     _imagePauseTimer?.cancel();
     _imagePauseTimer = null;
@@ -760,6 +765,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (pending != null && !pending.isCompleted) {
       pending.complete();
     }
+    if (handOverHold) return;
     _mainHolds.release(PlaybackHoldReason.illustrationStay, resume: false);
   }
 
@@ -845,8 +851,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     final int sec = imagePauseSec.value;
     if (sec <= 0 || !_player.playing) return;
     if (!_readerVisible) return;
-    // TODO-2389：成对作废（cancel Timer + complete 在途 Completer）。
-    _invalidateImageChapterPause();
+    // TODO-2389：成对作废（cancel Timer + complete 在途 Completer）；按住交给这一轮。
+    _invalidateImageChapterPause(handOverHold: true);
     // BUG-890：新一轮图片等待开始，复位“窗口内是否手动翻页”标志。
     _readerMovedDuringImagePause = false;
     _mainHolds.acquire(PlaybackHoldReason.illustrationStay);
@@ -904,8 +910,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (sec <= 0) return;
     // BUG-3777 D：后台看不见插图，不停留（见 [setReaderVisible]）。
     if (!_readerVisible) return;
-    // 自身重入：上一轮停留成对作废，本轮拿新 epoch。
-    _invalidateImageChapterPause();
+    // 自身重入：上一轮停留成对作废，本轮拿新 epoch；按住与欠的续播交给本轮。
+    _invalidateImageChapterPause(handOverHold: true);
     final int readerTransitionEpoch = _readerTransitionEpoch;
     final int imageChapterPauseEpoch = _imageChapterPauseEpoch;
     final Completer<void> done = Completer<void>();

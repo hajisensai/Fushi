@@ -18,7 +18,10 @@ import 'dart:async';
 /// - a newer seek replaced it while it waited: it completes (superseded);
 /// - the media was replaced ([mediaReplaced], `load()`): it completes
 ///   (superseded), also when libmpv was still settling it;
-/// - opening the media failed ([mediaFailed]): it fails;
+/// - opening the media failed ([mediaFailed]): it fails; a seek requested
+///   after that, while libmpv still cannot say whether the failed media is
+///   seekable, fails at once with the same error instead of waiting for the
+///   next `load()` (a media that failed to open never becomes seekable);
 /// - the player was released ([close]): it completes.
 ///
 /// Whether the media can be seeked is asked from the backend ([probe]: libmpv's
@@ -51,6 +54,10 @@ class SeekWindow {
   bool _probing = false;
   bool _pokedWhileProbing = false;
   bool _closed = false;
+
+  /// Opening the current media failed ([mediaFailed]); cleared when the media
+  /// is replaced.
+  Object? _mediaError;
 
   /// A seek is pending or settling: the backend still reports positions from
   /// before it, so the player keeps reporting the requested position.
@@ -93,6 +100,13 @@ class SeekWindow {
     final DeferredSeek? request = _deferred;
     if (request == null) return;
     if (seekable == null) {
+      final Object? failed = _mediaError;
+      if (failed != null) {
+        // The media failed to open: its seekability will never become known.
+        _deferred = null;
+        request.fail(failed);
+        return;
+      }
       if (again) unawaited(poke());
       return;
     }
@@ -121,13 +135,22 @@ class SeekWindow {
   /// The media is being replaced (`load()`): the pending seek and the one
   /// libmpv may still be settling belong to the old media; both end as
   /// superseded, and seekability is unknown again.
-  void mediaReplaced() => _end(null);
+  void mediaReplaced() {
+    _mediaError = null;
+    _end(null);
+  }
 
-  /// Opening the current media failed: the pending / settling seek fails.
-  void mediaFailed(String message) => _end(_failure(message));
+  /// Opening the current media failed: the pending / settling seek fails, and
+  /// so does a later one libmpv cannot answer for (see the class
+  /// documentation), until the media is replaced.
+  void mediaFailed(String message) {
+    final Object error = _mediaError = _failure(message);
+    _end(error);
+  }
 
   /// The player is released: every seek ends, later ones return at once.
   void close() {
+    _mediaError = null;
     _end(null);
     _closed = true;
   }
