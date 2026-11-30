@@ -11,21 +11,6 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:fushi_server/src/server_language.dart';
 
-/// 成功。
-const int kExitOk = 0;
-
-/// 业务失败（查无结果、对齐被拒、ffmpeg 跑失败……）。
-const int kExitFailure = 1;
-
-/// 用法错误（EX_USAGE）。
-const int kExitUsage = 64;
-
-/// 找不到输入文件 / 缺配置（EX_NOINPUT）。
-const int kExitNoInput = 66;
-
-/// 依赖不可用：缺凭据、缺 ffmpeg、外部服务不可达（EX_UNAVAILABLE）。
-const int kExitUnavailable = 69;
-
 /// 一次命令的输出通道。生产走 stdout / stderr，测试注入 [StringBuffer]。
 class CliIo {
   CliIo({StringSink? out, StringSink? err, this.json = false})

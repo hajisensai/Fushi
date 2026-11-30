@@ -399,7 +399,8 @@ class RwkvSchedWorker {
       _Boot(responses.sendPort, library.libraryPath, config),
       debugName: 'fushi-rwkv-sched',
       errorsAreFatal: false,
-      // 未捕获错误：输出流以 [isolateDeath] 出错并结束；退出（null）= 停了。
+      // 未捕获错误：判死——杀掉 isolate，输出流以 [isolateDeath] 出错并结束（见 [_pump]）；
+      // 退出（null）= 停了。
       onError: responses.sendPort,
       onExit: responses.sendPort,
     );
@@ -446,6 +447,9 @@ class RwkvSchedWorker {
         continue;
       }
       if (message is! TransferableTypedData) {
+        // 未捕获错误：errorsAreFatal 为 false 时 isolate 其实还活着。宿主这边已经判它死了，就让它
+        // 真的死掉，不留一个没人再喂、也没人等的 isolate。
+        _isolate.kill(priority: Isolate.immediate);
         _outputs.addError(isolateDeath(message, 'fushi-rwkv-sched'));
         break;
       }

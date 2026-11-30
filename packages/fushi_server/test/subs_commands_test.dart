@@ -17,6 +17,8 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/subs_commands.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show kExitFailure, kExitNoInput, kExitOk, kExitUnavailable, kExitUsage;
 import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';

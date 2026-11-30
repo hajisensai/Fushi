@@ -14,8 +14,6 @@ import 'dart:io';
 
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/commands/command_io.dart' as io;
-import 'package:fushi_server/src/commands/leaderboard_commands.dart' as lb;
-import 'package:fushi_server/src/commands/video_cli_support.dart' as video;
 import 'package:fushi_server/src/self_update/server_self_updater.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -92,14 +90,8 @@ void main() {
         io.kExitNoInput,
         io.kExitUnavailable,
         io.kExitConflict,
-        lb.kExitDataError,
-        lb.kExitTempFail,
-        lb.kExitNoPerm,
-        video.kExitOk,
-        video.kExitFailure,
-        video.kExitUsage,
-        video.kExitNoInput,
-        video.kExitUnavailable,
+        io.kExitTempFail,
+        io.kExitNoPerm,
         // ctl 的 HTTP 状态映射（ctl_commands.dart `_exitCodeFor`）。
         64, 69, 75, 77,
       ];

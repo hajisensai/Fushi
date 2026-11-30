@@ -1,8 +1,9 @@
 /// 离线命令模块共用的输出与退出码约定（缺口盘点第 7 节）。
 ///
-/// - 退出码：0 成功、1 业务失败、64 用法错误、66 找不到输入 / 配置、69 依赖不可用
-///   （缺原生库 / 模型 / 凭据）、75 冲突（数据目录被 serve 或另一条离线命令占着，
-///   与 `ctl` 的 409 → 75 同义）。远程更新装完 / 还原后要求重启用的是另一个专用码
+/// - 退出码：0 成功、1 业务失败、64 用法错误、65 数据格式不对、66 找不到输入 / 配置、
+///   69 依赖不可用（缺原生库 / 模型 / 凭据）、75 暂时失败（冲突：数据目录被 serve 或另一条
+///   离线命令占着，与 `ctl` 的 409 → 75 同义；或外部服务暂时不可用，稍后重试）、77 鉴权失败。
+///   全部 CLI 命令模块的退出码只在这里定义一次，别的文件 import 这里的常量。远程更新装完 / 还原后要求重启用的是另一个专用码
 ///   `kExitSelfUpdated`（10，server_self_updater.dart）：服务单元据此「75 不重启、
 ///   10 重启」，冲突不会被服务管理器无限重启。
 /// - `--json` 的 stdout 隔离在 CLI 入口整体做（json_stdout_isolation.dart）：后台
@@ -26,7 +27,15 @@ const int kExitUsage = 64;
 const int kExitDataError = 65;
 const int kExitNoInput = 66;
 const int kExitUnavailable = 69;
-const int kExitConflict = 75;
+
+/// 暂时失败，稍后重试（EX_TEMPFAIL）。
+const int kExitTempFail = 75;
+
+/// 冲突（数据目录被占着）：属于「暂时失败」，与 [kExitTempFail] 同一个码。
+const int kExitConflict = kExitTempFail;
+
+/// 鉴权失败（EX_NOPERM）。
+const int kExitNoPerm = 77;
 
 /// 一个命令模块的输出端。
 class CommandIo {

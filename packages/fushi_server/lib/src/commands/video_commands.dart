@@ -41,6 +41,8 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/subs_commands.dart'
     show ffmpegUnavailableReason;
+import 'package:fushi_server/src/commands/command_io.dart'
+    show kExitFailure, kExitNoInput, kExitOk, kExitUnavailable, kExitUsage;
 import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';

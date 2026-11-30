@@ -317,8 +317,9 @@ class EmbeddedTorrentBackendProxy
     return (client, viewId);
   }
 
-  /// 在视图上执行一条命令；宿主不可用 / 已关 / 命令抛错时返回 [fallback]
-  /// （抛错会记日志，不静默）。
+  /// 在视图上执行一条命令；宿主不可用 / 已关（含工作 isolate 死亡）/ 命令以业务
+  /// 失败（`Exception`）结束时返回 [fallback]（业务失败记日志，不静默）。命令以
+  /// `Error` 结束（原生库加载失败、程序错误）原样抛给调用方，不当成「这次不可用」。
   Future<R> _onView<R>(
     String operation,
     R fallback,
@@ -331,11 +332,19 @@ class EmbeddedTorrentBackendProxy
       return await view.$1._run(build(view.$2));
     } on EmbeddedTorrentWorkerClosed {
       return fallback;
-    } on EmbeddedTorrentWorkerError catch (e, s) {
+    } on Exception catch (e, s) {
       engineLog.log('EmbeddedTorrentBackendProxy.$operation', e, s);
       return fallback;
     }
   }
+
+  /// 行为测试用：经同一个 [_onView] 分流口径跑一条任意视图命令。
+  @visibleForTesting
+  Future<R> onViewForTesting<R>(
+    String operation,
+    R fallback,
+    EmbeddedTorrentCommand<R> Function(int viewId) build,
+  ) => _onView<R>(operation, fallback, build);
 
   @override
   Future<String?> probeConnection() =>

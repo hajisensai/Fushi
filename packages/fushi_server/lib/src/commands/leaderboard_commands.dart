@@ -45,6 +45,15 @@ import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:fushi_engine/leaderboard/local_shelf.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show
+        kExitDataError,
+        kExitFailure,
+        kExitNoPerm,
+        kExitOk,
+        kExitTempFail,
+        kExitUnavailable,
+        kExitUsage;
 import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/leaderboard_store.dart';
 import 'package:fushi_server/src/server_language.dart';
@@ -60,15 +69,6 @@ const String kLeaderboardRecoveryCodeEnv = 'FUSHI_LEADERBOARD_RECOVERY_CODE';
 
 /// 邮箱验证码的环境变量。
 const String kLeaderboardEmailCodeEnv = 'FUSHI_LEADERBOARD_EMAIL_CODE';
-
-/// 账户文件损坏（EX_DATAERR）。
-const int kExitDataError = 65;
-
-/// 暂时失败，稍后重试（EX_TEMPFAIL）。
-const int kExitTempFail = 75;
-
-/// 鉴权失败（EX_NOPERM）。
-const int kExitNoPerm = 77;
 
 /// ISBN 回填重跑间隔（与 app `kLeaderboardIsbnBackfillInterval` 同值）。
 const Duration kServerLeaderboardIsbnBackfillInterval = Duration(days: 7);

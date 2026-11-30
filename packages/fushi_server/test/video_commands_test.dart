@@ -24,6 +24,8 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/library_scanner.dart';
+import 'package:fushi_server/src/commands/command_io.dart'
+    show kExitFailure, kExitNoInput, kExitOk, kExitUnavailable, kExitUsage;
 import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/commands/video_commands.dart';
 import 'package:fushi_server/src/server_runtime.dart';

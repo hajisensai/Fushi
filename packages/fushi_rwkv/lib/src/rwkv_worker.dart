@@ -45,7 +45,8 @@ class RwkvWorker {
       ),
       debugName: 'fushi-rwkv',
       errorsAreFatal: false,
-      // 未捕获错误 / 退出：在等的调用以 [isolateDeath] 结束（见 [_onResponse]）。
+      // 未捕获错误 / 退出：判死——杀掉 isolate，在等的与之后的调用以 [isolateDeath] 结束（见
+      // [_onResponse]）。
       onError: responses.sendPort,
       onExit: responses.sendPort,
     );
@@ -91,15 +92,24 @@ class RwkvWorker {
       PendingIsolateReplies<Object?>();
   bool _closed = false;
 
+  /// worker 已判死（未捕获错误 / 意外退出）时的那个错误：之后的调用直接以它结束，不再发给一个
+  /// 已经没了的 isolate、挂住不回。
+  RemoteError? _death;
+
   void _onResponse(Object? message) {
     if (message is IsolateReply) {
       _pending.deliver(message);
-    } else {
-      _pending.failAll(isolateDeath(message, 'fushi-rwkv'));
+      return;
     }
+    // 未捕获错误时 isolate 其实还活着（errorsAreFatal 为 false）：宿主判它死了，就让它真的死掉。
+    final RemoteError death = _death ??= isolateDeath(message, 'fushi-rwkv');
+    _isolate.kill(priority: Isolate.immediate);
+    _pending.failAll(death);
   }
 
   Future<T> _call<T>(_Op op, [Object? argument]) {
+    final RemoteError? death = _death;
+    if (death != null) return Future<T>.error(death);
     if (_closed) return Future<T>.error(StateError('RWKV worker closed'));
     final ({int id, Future<Object?> result}) request = _pending.open();
     _commands.send(_Command(request.id, op, argument));

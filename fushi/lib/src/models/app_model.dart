@@ -324,10 +324,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
-    show
-        EmbeddedTorrentHostOpenArgs,
-        EmbeddedTorrentWorkerClosed,
-        EmbeddedTorrentWorkerError;
+    show EmbeddedTorrentHostOpenArgs, EmbeddedTorrentWorkerClosed;
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
@@ -9390,8 +9387,9 @@ class AppModel
       status = await host.sessionStatus();
     } on EmbeddedTorrentWorkerClosed {
       return; // 宿主在这次查询途中被释放。
-    } on EmbeddedTorrentWorkerError catch (e, stack) {
-      // 定时器里 unawaited 跑的：不接住就是 zone 未处理异步错误。
+    } on Exception catch (e, stack) {
+      // 业务失败（工作 isolate 里命令抛出的原 Exception）：记日志、这一轮不判。定时器里
+      // unawaited 跑的，不接住就是 zone 未处理异步错误；Error（加载失败 / 程序错误）照常抛。
       ErrorLogService.instance.log('AppModel.torrentNetworkTick', e, stack);
       return;
     }

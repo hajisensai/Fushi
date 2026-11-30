@@ -34,6 +34,21 @@ class DictionaryImportManager {
   /// 只读未加密 zip，不往里加解密 / 7z——那会在 C++ 里再造一套解包与口令流程。
   final ArchiveUnpacker _archiveUnpacker;
 
+  /// 逐本的 native 导入（fushidicts）：把一个未加密 zip 解成词典目录。直接调用（不经函数
+  /// 字段注入），守卫才能沿调用看到导入链路到原生命令；行为测试的子类覆写它，按文件抛出
+  /// 指定失败，验证批量循环的失败口径。
+  @visibleForTesting
+  @protected
+  Future<FushiImportResult> nativeImport({
+    required String zipPath,
+    required String outputDir,
+    required String breadcrumbDir,
+  }) => importDictionaryViaFushidicts(
+    zipPath: zipPath,
+    outputDir: outputDir,
+    breadcrumbDir: breadcrumbDir,
+  );
+
   /// 必须先经 [_archiveUnpacker] 解开、不能直接交 native 的词典包扩展名（小写带点）。
   static const Set<String> kUnpackFirstDictionaryExtensions = <String>{
     '.7z',
@@ -303,7 +318,7 @@ class DictionaryImportManager {
         );
         final FushiImportResult result;
         try {
-          result = await importDictionaryViaFushidicts(
+          result = await nativeImport(
             zipPath: tempZipPath,
             outputDir: tempOutputDir.path,
             breadcrumbDir: ErrorLogService.instance.importStepBreadcrumbDir,
@@ -412,9 +427,16 @@ class DictionaryImportManager {
       final bool mem = _isMemoryError(e) && !lowMemoryMode;
       if (mem) onMemoryError?.call();
       throw DictionaryImportException(e, isMemoryError: mem);
+    } on OutOfMemoryError catch (e, stack) {
+      // 内存耗尽是「这一本太大」：照旧提示一次内存模式、记成这一本失败（BUG-082 逐本收集），
+      // 批量调用方接着导下一本。它不是原生库加载失败，不会把加载失败换成业务异常。
+      ErrorLogService.instance.log('DictImport(dir)', e, stack);
+      final bool mem = !lowMemoryMode;
+      if (mem) onMemoryError?.call();
+      throw DictionaryImportException(e, isMemoryError: mem);
     } on Error catch (e, stack) {
-      // 原生库加载失败 / 内存耗尽 / 程序错误：记日志、提示内存模式后原样抛出，不包成「这一本导入
-      // 失败」的业务异常（批量调用方按「只接业务异常」整批中止）。
+      // 原生库加载失败 / 程序错误：记日志后原样抛出，不包成「这一本导入失败」的业务异常（批量
+      // 调用方按「只接业务异常」整批中止）。
       ErrorLogService.instance.log('DictImport(dir)', e, stack);
       if (_isMemoryError(e) && !lowMemoryMode) onMemoryError?.call();
       rethrow;
@@ -718,7 +740,7 @@ class DictionaryImportManager {
       ErrorLogService.instance.markImportStart('native 词典导入未返回：${file.path}');
       final FushiImportResult result;
       try {
-        result = await importDictionaryViaFushidicts(
+        result = await nativeImport(
           zipPath: file.path,
           outputDir: tempOutputDir.path,
           breadcrumbDir: ErrorLogService.instance.importStepBreadcrumbDir,
@@ -836,8 +858,14 @@ class DictionaryImportManager {
       final bool mem = _isMemoryError(e) && !lowMemoryMode;
       if (mem) onMemoryError?.call();
       throw DictionaryImportException(e, isMemoryError: mem);
+    } on OutOfMemoryError catch (e, stack) {
+      // 同目录导入：内存耗尽记成这一本失败、提示一次内存模式，批量接着导下一本。
+      ErrorLogService.instance.log('DictImport(file)', e, stack);
+      final bool mem = !lowMemoryMode;
+      if (mem) onMemoryError?.call();
+      throw DictionaryImportException(e, isMemoryError: mem);
     } on Error catch (e, stack) {
-      // 同目录导入：Error 记日志、提示内存模式后原样抛出，不包成业务异常。
+      // 同目录导入：其余 Error 记日志后原样抛出，不包成业务异常。
       ErrorLogService.instance.log('DictImport(file)', e, stack);
       if (_isMemoryError(e) && !lowMemoryMode) onMemoryError?.call();
       rethrow;
