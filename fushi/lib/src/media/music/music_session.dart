@@ -272,7 +272,8 @@ class MusicSession extends ChangeNotifier {
   /// 就不再欠续播，之后用户再暂停，最后一个持有者放手也不替用户续播。
   late final PlaybackHoldSet holds = PlaybackHoldSet(
     CallbackPlaybackHoldTarget(
-      isPlaying: () => engine.isPlaying,
+      // 按住看播放意图：取流中的打开（停着时点开新曲）也要按住、欠续播，否则落定后照样出声。
+      isPlaying: () => engine.playIntent,
       pause: () => engine.pause().ignore(),
       resume: () => engine.play().ignore(),
     ),
@@ -331,7 +332,7 @@ class MusicSession extends ChangeNotifier {
     _subs.add(
       session.becomingNoisyEventStream.listen((_) {
         // 耳机拔出 / 蓝牙断开：立即暂停，不外放。
-        if (engine.isPlaying) unawaited(engine.pause());
+        if (engine.playIntent) unawaited(engine.pause());
       }),
     );
     _subs.add(session.interruptionEventStream.listen(_onInterruption));
@@ -363,7 +364,7 @@ class MusicSession extends ChangeNotifier {
 
   /// 媒体会话被另一方认领（[AudioController.claimSession]）：音乐暂停。
   void _onMediaSessionPreempted() {
-    if (engine.isPlaying) unawaited(engine.pause());
+    if (engine.playIntent) unawaited(engine.pause());
   }
 
   /// 有声书开始出声：把会话让回去，音乐暂停。
@@ -373,7 +374,7 @@ class MusicSession extends ChangeNotifier {
     if (_audio.sessionOwner.value != MediaSessionOwner.audiobook) {
       _audio.claimSession(MediaSessionOwner.audiobook);
     }
-    if (engine.isPlaying) unawaited(engine.pause());
+    if (engine.playIntent) unawaited(engine.pause());
   }
 
   void _onTrackStarted(MusicPlayItem item) {

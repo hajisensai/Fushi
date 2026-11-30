@@ -73,7 +73,7 @@ class MusicRangePreview {
   Future<void> stop() async {
     if (!active) return;
     _finish(RangePlaybackEnd.interrupted);
-    if (_engine.isPlaying) await _engine.pause();
+    if (_engine.playIntent) await _engine.pause();
   }
 
   void _onEngine() {
