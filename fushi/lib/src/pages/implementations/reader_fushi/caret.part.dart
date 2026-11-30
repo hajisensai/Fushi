@@ -1171,7 +1171,8 @@ extension _ReaderCaret on _ReaderFushiPageState {
 
   /// A / Enter "context click" at the cursor: follow a hyperlink, click an
   /// interactive control, or look up plain text — [ReaderCaretScripts.activate]
-  /// decides. A followed link navigates the WebView (→ shouldOverrideUrlLoading);
+  /// decides. In the reader body a link at the caret is followed in Dart
+  /// ([ReaderCaretScripts.linkHrefInvocation], BUG-5635);
   /// a lookup fires the existing onTextSelected pipeline. Fire-and-forget either
   /// way, like [_caretLookup].
   Future<void> _caretActivate() async {
@@ -1183,6 +1184,18 @@ extension _ReaderCaret on _ReaderFushiPageState {
         ? _lyricsController
         : _controller;
     if (caretWeb == null) return;
+    if (!_caretOnLyrics) {
+      // BUG-5635：正文的链接拦截只把 trusted 点击交宿主，activate() 的 link.click()
+      // 是合成点击、会被拦下不转发。这次激活本来就是宿主收到的真实按键 / 手柄输入，
+      // 所以光标停在链接上时直接在 Dart 里跟随，不经页面。
+      final Object? href = await caretWeb.evaluateJavascript(
+        source: ReaderCaretScripts.linkHrefInvocation(),
+      );
+      if (href is String && href.isNotEmpty) {
+        await _handleInternalLinkUrl(href, mayOpenExternal: true);
+        return;
+      }
+    }
     await caretWeb.evaluateJavascript(
       source: _caretOnLyrics
           ? ReaderLyricsCaretScripts.activateInvocation()

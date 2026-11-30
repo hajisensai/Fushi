@@ -412,11 +412,14 @@ void main() {
     final String source = readReaderPageSource();
 
     test('注册了 onSpreadKey 处理器，走注册表解析并 reclaim 焦点', () {
-      // `handlerName: 'onSpreadKey'` 在合并语料里出现两次——一次是 _loadSpreadPage
-      // 生成桥脚本时的入参，一次才是 handler 注册。裸 indexOf 会切到前者（那段只有
-      // 一行，任何断言都红），所以锚点必须连着 addJavaScriptHandler 一起匹配。
+      // BUG-5635：键盘桥搬进网关闭包，handler 只按秘密名字注册（书内脚本直接
+      // callHandler('onSpreadKey', …) 什么也不发生）。
+      expect(source, isNot(contains("handlerName: 'onSpreadKey'")));
       final int idx = source.indexOf(
-        RegExp(r"addJavaScriptHandler\(\s*handlerName: 'onSpreadKey'"),
+        RegExp(
+          r'addJavaScriptHandler\(\s*handlerName: '
+          r'_readerBridge\.handlerName\(kReaderSpreadKeyHandler\)',
+        ),
       );
       expect(idx, greaterThan(0), reason: 'JS 发了键桥而 Dart 不接 = 桥是死的');
       final int end = source.indexOf('addJavaScriptHandler', idx + 1);
@@ -453,6 +456,11 @@ void main() {
         contains('FocusReclaimCause.gesture'),
         reason: '不夺回 Flutter 焦点，后续按键还是只到 DOM（BUG-136 同族）',
       );
+      expect(
+        body,
+        contains('!_spreadDocumentLoaded) return;'),
+        reason: '书内脚本只跑在章节文档里：spread 不在台时一律不认（BUG-5635）',
+      );
     });
 
     test('_loadSpreadPage 真的把三样都传进 HTML', () {
@@ -473,8 +481,10 @@ void main() {
       expect(containsCodeLine(body, 'keyBridgeScript:'), isTrue);
       expect(
         body,
-        contains("handlerName: 'onSpreadKey'"),
-        reason: '键桥脚本必须在装载 spread 时生成，改键下次进页即生效',
+        contains(
+          'readerSpreadBridgeKeysScript(spreadKeyBridgeTokens(appModel.shortcutRegistry))',
+        ),
+        reason: '键桥 token 表必须在装载 spread 时生成，改键下次进页即生效',
       );
       expect(
         body,

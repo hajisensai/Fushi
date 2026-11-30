@@ -556,11 +556,29 @@ void main() {
       final NavigationActionPolicy policy = srsCardNavigationPolicy(
         link.toUri(),
         isForMainFrame: true,
+        hasGesture: true,
         onSourceLink: opened.add,
       );
       expect(policy, NavigationActionPolicy.CANCEL);
       expect(opened.single.uid, 'video-uid');
       expect(opened.single.startMs, 1000);
+    });
+
+    // BUG-5626：模板脚本自己 `location = 'fushi://source…'` 没有用户手势，只取消、不跳转。
+    test('没有用户手势的来源链接导航只取消，不交宿主', () {
+      final List<CardSourceLink> opened = <CardSourceLink>[];
+      for (final bool? gesture in <bool?>[false, null]) {
+        expect(
+          srsCardNavigationPolicy(
+            link.toUri(),
+            isForMainFrame: true,
+            hasGesture: gesture,
+            onSourceLink: opened.add,
+          ),
+          NavigationActionPolicy.CANCEL,
+        );
+      }
+      expect(opened, isEmpty);
     });
 
     test('其它链接不放行导航；外壳载入与子框架放行', () {
@@ -569,6 +587,23 @@ void main() {
       expect(of('https://example.com/'), NavigationActionPolicy.CANCEL);
       expect(of('fushi://source?bogus=1'), NavigationActionPolicy.CANCEL);
       expect(of('about:blank'), NavigationActionPolicy.ALLOW);
+      // 外壳挂在媒体前缀上（BUG-5618）：外壳自己（含 `location.href = '#x'` 的同文档跳转）
+      // 放行；指向媒体文件 / 别的地址的主框架导航不许把外壳换掉。
+      for (final String scheme in <String>['https', 'fushi-srs']) {
+        expect(of('$scheme://srs.local/media/'), NavigationActionPolicy.ALLOW);
+        expect(
+          of('$scheme://srs.local/media/#target'),
+          NavigationActionPolicy.ALLOW,
+        );
+        expect(
+          of('$scheme://srs.local/media/_x.png'),
+          NavigationActionPolicy.CANCEL,
+        );
+        expect(
+          of('$scheme://srs.local/media/?q=1'),
+          NavigationActionPolicy.CANCEL,
+        );
+      }
       expect(
         of('https://www.youtube.com/embed/x', main: false),
         NavigationActionPolicy.ALLOW,
