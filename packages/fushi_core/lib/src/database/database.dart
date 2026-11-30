@@ -728,6 +728,11 @@ Future<void> _rebuildSidecar(File dbFile) async {
 /// 布局判据），故抽成导出常量而不是各处重复字面量。
 const String fushiDatabaseFileName = 'fushi.db';
 
+/// 主库在数据库目录 [dbDirectory] 下的路径（[_openDb] 打开的就是它）。宿主要读主库文件本身
+/// （备份指纹等）时经这里取，不在各处自己拼文件名。
+String fushiDatabasePathIn(String dbDirectory) =>
+    p.join(dbDirectory, fushiDatabaseFileName);
+
 /// 旧主库文件名（Fushi 改名前的 Hibiki 时代）。本版本不再改名迁移它：[_openDb] 发现
 /// 目录里只有它时抛 [UnsupportedLegacySchemaException]（见
 /// [_rejectPreRenameDatabase]）。app 层「本机是否已有安装」的判据也要兼看它，
@@ -953,7 +958,7 @@ Future<DatabaseSnapshotDeletionResult> deleteDatabaseSnapshotFiles(
 /// 「活库已挪进回滚前还原点、快照还没复制回来」那一步时 `fushi.db` 暂时不在，紧接着的
 /// [RestorePointStore.recoverPendingRollback] 会把它换回来，不能当成「只有旧库」拒掉。
 Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
-  final File newDb = File(p.join(dbDirectory, fushiDatabaseFileName));
+  final File newDb = File(fushiDatabasePathIn(dbDirectory));
   final File oldDb = File(p.join(dbDirectory, legacyHibikiDatabaseFileName));
   if (await newDb.exists() || !await oldDb.exists()) return;
   if (RestorePointStore(dbDirectory).hasPendingRollback) return;
@@ -1015,7 +1020,7 @@ LazyDatabase _openDb(
     final RestorePointStore restorePoints = RestorePointStore(dbDirectory);
     // 上次回滚崩在中途：先按日志补完（换回来的库要在任何连接之前就位）。只有主进程动文件。
     if (isMainProcess) await restorePoints.recoverPendingRollback();
-    final file = File(p.join(dbDirectory, fushiDatabaseFileName));
+    final file = File(fushiDatabasePathIn(dbDirectory));
     final QueryExecutor executor = await _openWithRecovery(
       file,
       allowSidecarDelete: isMainProcess,

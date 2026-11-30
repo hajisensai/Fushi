@@ -21,6 +21,7 @@ import 'package:fushi_server/src/commands/command_io.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
 import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
@@ -414,9 +415,9 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
   ) async {
     final (ServerConfig? config, int code) = await _loadConfig(ctx, e);
     if (config == null) return code;
-    final Directory dir = Directory(
-      p.join(config.dataDir, kServerBackupDirName),
-    );
+    final Directory dir = ServerPaths(
+      config.dataDir,
+    ).area(ServerStorageArea.backups);
     final ServerBackupStatus status = ServerBackupStatus.load(dir);
     final List<ServerBackupEntry> items = listServerBackups(dir);
     if (command['json'] as bool) {

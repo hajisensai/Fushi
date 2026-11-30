@@ -255,15 +255,20 @@ Future<File> createServerBackup({
 List<String> serverBackupSourceFiles(
   String dataDir, {
   required bool includeDocuments,
-}) => <String>[
-  for (final String db in <String>[
-    fushiDatabaseFileName,
-    kSrsGen4DatabaseFileName,
-  ])
-    for (final String suffix in <String>['', '-wal'])
-      p.join(dataDir, 'support', '$db$suffix'),
-  ..._dataFiles(Directory(dataDir), includeDocuments: includeDocuments).values,
-];
+}) {
+  final ServerPaths paths = ServerPaths(dataDir);
+  return <String>[
+    for (final String db in <String>[
+      fushiDatabasePathIn(paths.support.path),
+      paths.area(EngineStorageArea.srsDatabase).path,
+    ])
+      for (final String suffix in <String>['', '-wal']) '$db$suffix',
+    ..._dataFiles(
+      Directory(dataDir),
+      includeDocuments: includeDocuments,
+    ).values,
+  ];
+}
 
 /// 路径段相等：Windows / macOS 的默认文件系统不分大小写，同一个目录可能以别的大小写出现。
 bool _samePart(String a, String b) => (Platform.isWindows || Platform.isMacOS)
@@ -277,11 +282,13 @@ bool _startsWith(List<String> parts, List<String> prefix) {
   return true;
 }
 
-/// 设备备份收件箱相对数据目录的路径（`interconnect/sync-data/fushi-data/__backups__`）。
-String _deviceInboxRelative(String dataDir) => p.relative(
-  p.join(ServerPaths(dataDir).interconnectSyncRoot, kDeviceBackupsNamespace),
-  from: dataDir,
-);
+/// 设备备份收件箱（`<data_dir>/interconnect/sync-data/fushi-data/__backups__`）。
+String _deviceInboxPath(String dataDir) =>
+    p.join(ServerPaths(dataDir).interconnectSyncRoot, kDeviceBackupsNamespace);
+
+/// [_deviceInboxPath] 相对数据目录的路径。
+String _deviceInboxRelative(String dataDir) =>
+    p.relative(_deviceInboxPath(dataDir), from: dataDir);
 
 /// 列出 [dir] 下的全部文件（递归、不跟链接）。遍历途中消失的子目录（serve 在跑时的临时目录、
 /// 刚被清理的缓存）跳过；还在却读不了（权限）照样抛，由调用方记失败。
@@ -499,7 +506,7 @@ Future<ServerRestoreResult> restoreServerBackup({
     // 设备备份收件箱不在包里（各设备自己修剪、可以取回），也不是这台服务端「旧数据」的一部分：先搬进
     // 暂存数据的同一相对位置，随新数据一起换进来。老包（收件箱还进包的那几版）里带的那份比现场旧，丢掉。
     final String inboxRel = _deviceInboxRelative(dataDir);
-    final String liveInbox = p.join(dataDir, inboxRel);
+    final String liveInbox = _deviceInboxPath(dataDir);
     final String stagedInbox = p.join(staging.path, inboxRel);
     bool inboxCarried = false;
     final List<String> moved = <String>[];
@@ -570,7 +577,7 @@ Future<ServerRestoreResult> restoreServerBackup({
       previousData: moved.isEmpty ? null : previous,
       previousConfig: previousConfig,
       keptDocuments:
-          keepDocuments && Directory(p.join(dataDir, 'documents')).existsSync(),
+          keepDocuments && ServerPaths(dataDir).documents.existsSync(),
       keptDeviceBackups: inboxCarried,
     );
   } finally {

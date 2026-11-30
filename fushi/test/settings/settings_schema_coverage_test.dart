@@ -53,11 +53,6 @@ const String _kFloatingBallSceneButtons =
     'test/floating_ball/app_floating_ball_host_test.dart: 只显示为当前场景勾选的按钮 / '
     '各场景的勾选互不影响 / 勾选了但页面此刻没提供的专属按钮跳过';
 
-/// 自动备份「备份内容」各文件类别勾选行的共同证据（见 [kCoveredElsewhere] 里自动备份那组）。
-const String _kAutoBackupContentRows =
-    'test/sync/auto_backup_controller_test.dart: 默认定时点是整库 / 内容设置变了都不跳过；'
-    'test/sync/backup_full_database_test.dart: 只挑字体时书文件不进包';
-
 const Map<String, String> kCoveredElsewhere = <String, String>{
   // 外壳样式（PR #3397）：生效点是外壳侧栏 / 库页 / 色块墙 / 主题层表面形状，
   // harness 设置页里没有外壳与库页。偏好 → 应用主题 [FushiShellTheme] 扩展由
@@ -1345,23 +1340,6 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'syncBackup/Sync dictionaries': 'test/sync/sync_gating_test.dart',
   'syncBackup/Upload audiobook files': 'test/sync/sync_orchestrator_test.dart',
   'syncBackup/Sync local audio': 'test/sync/sync_orchestrator_test.dart',
-  // 自动备份（定时还原点，docs/specs/2026-11-25-auto-backup-restore-points.md 第二层）：写
-  // auto_backup_* 设备本地键，生效点是 AutoBackupController 的到期判断与每份定时还原点
-  // 带哪些文件树；harness 里没有定时器在跑、也不真打包，专项测试咬住。
-  'syncBackup/Frequency':
-      'test/sync/auto_backup_schedule_test.dart: 间隔按日历日算 / 每日 / 每 3 天到期判断',
-  'syncBackup/Dictionaries': _kAutoBackupContentRows,
-  'syncBackup/Books': _kAutoBackupContentRows,
-  'syncBackup/Audiobook audio': _kAutoBackupContentRows,
-  'syncBackup/Custom fonts': _kAutoBackupContentRows,
-  'syncBackup/Videos': _kAutoBackupContentRows,
-  'syncBackup/Local audio databases': _kAutoBackupContentRows,
-  'syncBackup/Games': _kAutoBackupContentRows,
-  // 云端副本（第三期）：写 auto_backup_cloud，生效点是每份定时还原点写好后传到同步后端。
-  'syncBackup/Copy to cloud':
-      'test/sync/auto_backup_controller_test.dart: 写好的定时还原点传到云端（设备子目录），状态单独记',
-  'syncBackup/Include review media':
-      'test/sync/auto_backup_controller_test.dart: 数据变了、内容设置变了都不跳过',
   // TODO-212: video destination items are behavior-heavy; schema coverage proves
   // focus/change/persist/restore here, while these narrower probes guard their
   // runtime consumption or the desktop/device seam.
