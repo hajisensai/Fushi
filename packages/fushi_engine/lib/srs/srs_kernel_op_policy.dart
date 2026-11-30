@@ -1,4 +1,4 @@
-/// 内核命令的**宿主策略**：进不进本副本的写锁、走哪条 worker 道、带不带缓存配置、主机能不能替远程客户端发。
+/// 内核命令的**宿主策略**：进不进本副本的写锁、走哪条 worker 道、主机能不能替远程客户端发。
 ///
 /// 命令本身与它在内核里的事实（改不改投影、分派到哪个常驻会话、是不是读绑定）在 Rust 的
 /// `native/fushi_fsrs/src/store/gen4/op_catalog.rs` 登记，Dart 的 [SrsKernelOp] 由它生成（fushi_srs
@@ -7,7 +7,8 @@
 ///
 /// [SrsKernelOpPolicyOf.policy] 是对 [SrsKernelOp] 的穷举 switch：内核目录加一条命令、重新生成枚举之后，这里
 /// 不表态就编译不过。命令名与分类不再散落成字符串集合（以前是 `SrsDbStore` 里的 `kSrsSync2LockFreeOps` /
-/// `_kSync2CacheOps` / `srsCoreLaneOf` 与 `kSrsRemoteKernelOps`）。
+/// `srsCoreLaneOf` 与 `kSrsRemoteKernelOps`）。缓存配置不是逐命令策略：只有 `cache_config_set` / 迁移 / 旧备份
+/// 导入三条命令读它，由调用处显式带 `srsCacheConfig()`。
 library;
 
 import 'package:fushi_engine/srs/srs_core_workers.dart';
@@ -18,7 +19,6 @@ final class SrsKernelOpPolicy {
   const SrsKernelOpPolicy({
     this.lane = SrsCoreLane.bulk,
     this.lockFree = false,
-    this.caches = false,
     this.remote = false,
   });
 
@@ -41,10 +41,6 @@ final class SrsKernelOpPolicy {
   ///
   /// 改投影的命令不可能免锁（回包要按顺序接进副本的内存）：`srs_kernel_op_policy_test.dart` 核对。
   final bool lockFree;
-
-  /// 内核在同一次调用里刷新本机缓存行（native/fushi_fsrs/src/store/caches.rs）：请求要带上只有 Dart 知道的缓存
-  /// 配置。改投影的命令全部在内，外加直接刷新 / 重建缓存与读存活引用的几条。
-  final bool caches;
 
   /// 主机可以替远程复习客户端发（`srsRemoteKernelCommand`）：只读的实体视图 / 归一 / 修改历史，加浏览会话命令。
   /// 身份（`identity` / `collection_*` / `binding_set`）、导入导出、清除（`purge` / `profile_purge`）、同步一轮、
@@ -99,33 +95,27 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.ankiFind => const SrsKernelOpPolicy(remote: true),
     SrsKernelOp.ankiDupes => const SrsKernelOpPolicy(remote: true),
     SrsKernelOp.ankiTags => const SrsKernelOpPolicy(remote: true),
-    SrsKernelOp.apply => const SrsKernelOpPolicy(
-      lane: SrsCoreLane.interactive,
-      caches: true,
-    ),
-    SrsKernelOp.importDrafts => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.change => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.noteFieldsIf => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.mergeNotes => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.sched => const SrsKernelOpPolicy(
-      lane: SrsCoreLane.interactive,
-      caches: true,
-    ),
-    SrsKernelOp.deckDelete => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.resolve => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.purge => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.checkpoint => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.restore => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.trust => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.dedup => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.digestHeal => const SrsKernelOpPolicy(caches: true),
+    SrsKernelOp.apply => const SrsKernelOpPolicy(lane: SrsCoreLane.interactive),
+    SrsKernelOp.importDrafts => const SrsKernelOpPolicy(),
+    SrsKernelOp.change => const SrsKernelOpPolicy(),
+    SrsKernelOp.noteFieldsIf => const SrsKernelOpPolicy(),
+    SrsKernelOp.mergeNotes => const SrsKernelOpPolicy(),
+    SrsKernelOp.sched => const SrsKernelOpPolicy(lane: SrsCoreLane.interactive),
+    SrsKernelOp.deckDelete => const SrsKernelOpPolicy(),
+    SrsKernelOp.resolve => const SrsKernelOpPolicy(),
+    SrsKernelOp.purge => const SrsKernelOpPolicy(),
+    SrsKernelOp.checkpoint => const SrsKernelOpPolicy(),
+    SrsKernelOp.restore => const SrsKernelOpPolicy(),
+    SrsKernelOp.trust => const SrsKernelOpPolicy(),
+    SrsKernelOp.dedup => const SrsKernelOpPolicy(),
+    SrsKernelOp.digestHeal => const SrsKernelOpPolicy(),
     SrsKernelOp.deviceInfo => const SrsKernelOpPolicy(),
     SrsKernelOp.deviceHint => const SrsKernelOpPolicy(),
     SrsKernelOp.localStateEnsure => const SrsKernelOpPolicy(),
     SrsKernelOp.localAnchor => const SrsKernelOpPolicy(),
-    SrsKernelOp.cacheConfigSet => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.refreshCaches => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.rebuildCaches => const SrsKernelOpPolicy(caches: true),
+    SrsKernelOp.cacheConfigSet => const SrsKernelOpPolicy(),
+    SrsKernelOp.refreshCaches => const SrsKernelOpPolicy(),
+    SrsKernelOp.rebuildCaches => const SrsKernelOpPolicy(),
     SrsKernelOp.rwkvLastFill => const SrsKernelOpPolicy(),
     SrsKernelOp.seal => const SrsKernelOpPolicy(lockFree: true),
     SrsKernelOp.open => const SrsKernelOpPolicy(lockFree: true),
@@ -139,8 +129,8 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     ),
     SrsKernelOp.deriveKey => const SrsKernelOpPolicy(lockFree: true),
     SrsKernelOp.mediaGcQueue => const SrsKernelOpPolicy(),
-    SrsKernelOp.mediaGcCollect => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.mediaLiveRefs => const SrsKernelOpPolicy(caches: true),
+    SrsKernelOp.mediaGcCollect => const SrsKernelOpPolicy(),
+    SrsKernelOp.mediaLiveRefs => const SrsKernelOpPolicy(),
     SrsKernelOp.identity => const SrsKernelOpPolicy(),
     SrsKernelOp.bindingSet => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionInfo => const SrsKernelOpPolicy(),
@@ -159,13 +149,13 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.profileMergeCommit => const SrsKernelOpPolicy(),
     SrsKernelOp.locationRoot => const SrsKernelOpPolicy(),
     SrsKernelOp.plan => const SrsKernelOpPolicy(),
-    SrsKernelOp.ingest => const SrsKernelOpPolicy(caches: true),
-    SrsKernelOp.ingestFinish => const SrsKernelOpPolicy(caches: true),
+    SrsKernelOp.ingest => const SrsKernelOpPolicy(),
+    SrsKernelOp.ingestFinish => const SrsKernelOpPolicy(),
     SrsKernelOp.outbox => const SrsKernelOpPolicy(),
     SrsKernelOp.outboxAck => const SrsKernelOpPolicy(),
     SrsKernelOp.head => const SrsKernelOpPolicy(),
     SrsKernelOp.obsolete => const SrsKernelOpPolicy(),
-    SrsKernelOp.retire => const SrsKernelOpPolicy(caches: true),
+    SrsKernelOp.retire => const SrsKernelOpPolicy(),
     SrsKernelOp.rotate => const SrsKernelOpPolicy(),
     SrsKernelOp.locationSealed => const SrsKernelOpPolicy(),
     SrsKernelOp.locationSeal => const SrsKernelOpPolicy(),
@@ -194,7 +184,7 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.heritageAck => const SrsKernelOpPolicy(),
     SrsKernelOp.relayOutbox => const SrsKernelOpPolicy(lockFree: true),
     SrsKernelOp.relayAck => const SrsKernelOpPolicy(),
-    SrsKernelOp.importOp => const SrsKernelOpPolicy(caches: true),
+    SrsKernelOp.importOp => const SrsKernelOpPolicy(),
     SrsKernelOp.exportOp => const SrsKernelOpPolicy(),
     SrsKernelOp.legacyBackupImport => const SrsKernelOpPolicy(),
   };

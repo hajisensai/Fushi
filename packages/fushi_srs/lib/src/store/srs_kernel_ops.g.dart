@@ -9,7 +9,7 @@
 /// 内核命令分派到的常驻会话。
 enum SrsKernelOpSession { none, browse, stats }
 
-/// `ffsrs_store_sync2` 的一条命令与它在内核里的事实。宿主策略（写锁 / worker 道 / 缓存配置 / 远程白名单）
+/// `ffsrs_store_sync2` 的一条命令与它在内核里的事实。宿主策略（写锁 / worker 道 / 远程白名单）
 /// 不在这里，见 fushi_engine 的 srs_kernel_op_policy.dart。
 enum SrsKernelOp {
   readLib('read_lib'),
