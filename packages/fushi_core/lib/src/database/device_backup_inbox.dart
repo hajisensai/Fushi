@@ -100,13 +100,17 @@ class ReceivedDeviceBackupGroup {
 /// host 同步根下的设备备份收件箱。[syncRootDirectory] 是 WebDAV 根下的 `fushi-data/`（无头服务端：
 /// `<数据目录>/interconnect/sync-data/fushi-data`；app 当 host：它的 `sync-data/fushi-data`）。
 class DeviceBackupInbox {
-  DeviceBackupInbox(String syncRootDirectory)
+  DeviceBackupInbox(String syncRootDirectory, {required this.treeBytes})
     : root = p.normalize(
         p.absolute(p.join(syncRootDirectory, kDeviceBackupsNamespace)),
       );
 
   /// `<同步根>/__backups__` 的绝对路径。
   final String root;
+
+  /// 一个目录的整树字节数（副本占用、一台设备连同半截上传的占用）。宿主传 fushi_engine 的
+  /// `treeBytesSync`：求目录占用只有那一份遍历实现，core 不另写一份。
+  final int Function(String path) treeBytes;
 
   /// 只认真实目录（不跟链接：设备只能经 WebDAV 写普通文件 / 目录，链接只可能是别人放的）。
   static bool _isRealDirectory(String path) =>
@@ -137,27 +141,6 @@ class DeviceBackupInbox {
     return _inside(<String>[deviceKey, id]);
   }
 
-  static int _sizeOf(Directory dir) {
-    int total = 0;
-    try {
-      for (final FileSystemEntity e in dir.listSync(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (e is File) {
-          try {
-            total += e.lengthSync();
-          } on FileSystemException {
-            // 正在被删 / 改名：不计。
-          }
-        }
-      }
-    } on FileSystemException {
-      // 列到一半目录没了：照已数到的算。
-    }
-    return total;
-  }
-
   /// 读 [dir] 这一份副本；没有合格元数据（或不是定时点）返回 null。
   ReceivedDeviceBackup? _readCopy(String deviceKey, Directory dir) {
     final RestorePoint? point = RestorePoint.tryRead(dir.path);
@@ -175,7 +158,7 @@ class DeviceBackupInbox {
     return ReceivedDeviceBackup(
       deviceKey: deviceKey,
       point: point,
-      bytes: _sizeOf(dir),
+      bytes: treeBytes(dir.path),
     );
   }
 
@@ -231,7 +214,7 @@ class DeviceBackupInbox {
           deviceKey: key,
           deviceName: name,
           copies: copies,
-          totalBytes: _sizeOf(device),
+          totalBytes: treeBytes(device.path),
           incomplete: incomplete,
         ),
       );

@@ -19,6 +19,8 @@ import 'package:fushi_core/fushi_core.dart'
         kRestorePointKeepPreUpdate,
         kRestorePointScheduledRetention,
         planBackupRetention;
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show StorageChild, listChildrenSync;
 import 'package:path/path.dart' as p;
 
 /// 备份来源。[prefix] 是文件名里的那一段，[wire] 是 admin API / CLI 里的名字。
@@ -115,25 +117,20 @@ List<ServerBackupEntry> listServerBackups(
 }) {
   final List<ServerBackupEntry> out = <ServerBackupEntry>[];
   if (!dir.existsSync()) return out;
-  for (final FileSystemEntity e in dir.listSync(followLinks: false)) {
-    if (e is! File) continue;
-    final String name = p.basename(e.path);
+  // 子项与各自的字节数走共用的占用遍历（listChildrenSync），不自己列目录读大小。
+  for (final StorageChild child in listChildrenSync(dir.path)) {
+    if (!child.isFile) continue;
+    final String name = p.basename(child.path);
     if (skip.contains(name)) continue;
     final ({ServerBackupKind kind, DateTime createdAt})? parsed =
         parseServerBackupFileName(name);
     if (parsed == null) continue;
-    final int bytes;
-    try {
-      bytes = e.lengthSync();
-    } on FileSystemException {
-      continue; // 列目录与读大小之间被删了
-    }
     out.add(
       ServerBackupEntry(
         name: name,
         kind: parsed.kind,
         createdAt: parsed.createdAt,
-        bytes: bytes,
+        bytes: child.bytes,
       ),
     );
   }

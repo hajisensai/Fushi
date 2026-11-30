@@ -5,6 +5,20 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+/// 测试里的整树字节数（宿主传的是 fushi_engine 的 treeBytesSync；core 的测试碰不到引擎）。
+int _treeBytes(String path) {
+  final Directory dir = Directory(path);
+  if (!dir.existsSync()) return 0;
+  int total = 0;
+  for (final FileSystemEntity e in dir.listSync(
+    recursive: true,
+    followLinks: false,
+  )) {
+    if (e is File) total += e.lengthSync();
+  }
+  return total;
+}
+
 /// 第四期 A：互联 host 收到的设备备份（`fushi-data/__backups__/<设备键>/<id>/`）的列表、取包与删除，
 /// 以及来自网络的名字在动盘之前的校验。
 void main() {
@@ -89,6 +103,7 @@ void main() {
 
     final List<ReceivedDeviceBackupGroup> groups = DeviceBackupInbox(
       syncRoot,
+      treeBytes: _treeBytes,
     ).list();
     expect(groups.map((ReceivedDeviceBackupGroup g) => g.deviceKey), <String>[
       phone,
@@ -110,13 +125,16 @@ void main() {
   });
 
   test('missing inbox lists nothing', () {
-    expect(DeviceBackupInbox(syncRoot).list(), isEmpty);
+    expect(DeviceBackupInbox(syncRoot, treeBytes: _treeBytes).list(), isEmpty);
   });
 
   test('a copy whose meta names a missing file is not complete', () {
     final Directory dir = putCopy(phone, id1, createdAtMs: 1000);
     File(p.join(dir.path, kRestorePointArchiveFileName)).deleteSync();
-    final DeviceBackupInbox inbox = DeviceBackupInbox(syncRoot);
+    final DeviceBackupInbox inbox = DeviceBackupInbox(
+      syncRoot,
+      treeBytes: _treeBytes,
+    );
     expect(inbox.find(phone, id1), isNull);
     expect(inbox.archiveOf(phone, id1), isNull);
     expect(inbox.list().single.incomplete, 1);
@@ -124,17 +142,26 @@ void main() {
 
   test('archiveOf returns the zip of a complete copy', () {
     putCopy(phone, id1, createdAtMs: 1000, bytes: 12);
-    final File? zip = DeviceBackupInbox(syncRoot).archiveOf(phone, id1);
+    final File? zip = DeviceBackupInbox(
+      syncRoot,
+      treeBytes: _treeBytes,
+    ).archiveOf(phone, id1);
     expect(zip, isNotNull);
     expect(zip!.lengthSync(), 12);
-    expect(DeviceBackupInbox(syncRoot).archiveOf(phone, id2), isNull);
+    expect(
+      DeviceBackupInbox(syncRoot, treeBytes: _treeBytes).archiveOf(phone, id2),
+      isNull,
+    );
   });
 
   test('deletes one copy, then a whole device', () async {
     putCopy(phone, id1, createdAtMs: 1000);
     putCopy(phone, id2, createdAtMs: 2000);
     putCopy(tablet, id3, createdAtMs: 3000);
-    final DeviceBackupInbox inbox = DeviceBackupInbox(syncRoot);
+    final DeviceBackupInbox inbox = DeviceBackupInbox(
+      syncRoot,
+      treeBytes: _treeBytes,
+    );
     expect(await inbox.deleteCopy(phone, id1), isTrue);
     expect(await inbox.deleteCopy(phone, id1), isFalse);
     expect(
@@ -152,7 +179,10 @@ void main() {
   });
 
   test('rejects names that are not a device key / restore point id', () async {
-    final DeviceBackupInbox inbox = DeviceBackupInbox(syncRoot);
+    final DeviceBackupInbox inbox = DeviceBackupInbox(
+      syncRoot,
+      treeBytes: _treeBytes,
+    );
     // 根外放一个会被误删的目录。
     final Directory victim = Directory(p.join(tmp.path, 'victim'))
       ..createSync();
@@ -204,7 +234,10 @@ void main() {
       markTestSkipped('cannot create links here');
       return;
     }
-    final DeviceBackupInbox inbox = DeviceBackupInbox(syncRoot);
+    final DeviceBackupInbox inbox = DeviceBackupInbox(
+      syncRoot,
+      treeBytes: _treeBytes,
+    );
     expect(inbox.list(), isEmpty);
     expect(await inbox.deleteCopy(phone, id1), isFalse);
     expect(File(p.join(outside.path, 'keep.txt')).existsSync(), isTrue);

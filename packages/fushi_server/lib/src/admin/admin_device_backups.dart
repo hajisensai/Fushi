@@ -20,6 +20,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -57,6 +58,7 @@ class AdminDeviceBackups {
       ctx.paths,
       runningSyncDataDir: ctx.host.syncServer?.syncDataDir,
     ),
+    treeBytes: treeBytesSync,
   );
 
   /// 不是这组路由（或方法不对）返回 null，交给 admin API 的兜底 404。
