@@ -155,6 +155,7 @@ void main() {
         SubtitleJobsStorageOwner,
         EpubImageIndexStorageOwner,
         ScratchSessionsOwner,
+        RestorePointsStorageOwner,
       },
     );
     expect(owners.files.deletesPlainFiles, isTrue);
