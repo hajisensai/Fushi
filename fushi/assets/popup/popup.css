@@ -1955,27 +1955,6 @@ html[data-theme="dark"] :where(.glossary-content:not(.fushi-dict-unified, .fushi
     border-radius: var(--md-sys-shape-corner-medium) !important;
 }
 
-/* 词典里的 SVG 小图标（popup.js 给图标尺寸的 SVG 打 data-fushi-svg-icon，并把图片
-   URL 放进 --fushi-svg-image）：以图为遮罩、currentColor 着色——外层 .gloss-image-link
-   是 <a>，统一层里取 primary，落在 chip / 色块里则跟随容器的 on-color。img 透明但保留
-   占位（无尺寸外字的行内宽高由它撑开），canvas 渲染的单色小图本就跟随 currentColor。 */
-:where(.fushi-dict-unified) :where(.gloss-image-link[data-fushi-svg-icon="true"]) :where(.gloss-image-background) {
-    display: block !important;
-    background-color: currentColor !important;
-    -webkit-mask-image: var(--fushi-svg-image) !important;
-    mask-image: var(--fushi-svg-image) !important;
-    -webkit-mask-repeat: no-repeat !important;
-    mask-repeat: no-repeat !important;
-    -webkit-mask-position: center center !important;
-    mask-position: center center !important;
-    -webkit-mask-size: contain !important;
-    mask-size: contain !important;
-}
-
-:where(.fushi-dict-unified) :where(.gloss-image-link[data-fushi-svg-icon="true"]) :where(img.gloss-image) {
-    opacity: 0 !important;
-}
-
 /* 容器里的链接跟随容器的 on-color，不在色块上再叠一层 primary。 */
 :where(.fushi-dict-unified) :where([data-fushi-dt="chip"], [data-fushi-dt="block"]) :where(a) {
     color: inherit !important;

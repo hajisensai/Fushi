@@ -12,7 +12,7 @@ import '../helpers/source_guard.dart';
 /// - 展开动画砍掉（用户确认），`::details-content` 高度过渡与 interpolate-size 不再出现；
 /// - 词典名放不下换行，不再省略号截断；
 /// - 释义里的振假名不进选区 / 复制；
-/// - 统一样式下 SVG 小图标按 currentColor 着色；
+/// - 弹窗图片不经 CSS 遮罩绘制（BUG-5650：跨源 image:// 遮罩被拦，SVG 小图整类消失）；
 /// - 频率 / 音调挪进词头右侧的元数据列；无注音词头不留注音预留带；
 /// - 「N 本辞典」不用原生 title（WebView2 原生提示残留）；
 /// - A−/A+ 后按新布局宽度重算列数并重铺（缩放时词条横向溢出）。
@@ -68,17 +68,41 @@ void main() {
     );
   });
 
-  test('unified style tints SVG icons through a currentColor mask', () {
-    expect(js.contains("node.dataset.fushiSvgIcon = 'true'"), isTrue);
-    expect(js.contains("'--fushi-svg-image'"), isTrue);
-    final String body = ruleBody(
-      ':where(.fushi-dict-unified) :where(.gloss-image-link[data-fushi-svg-icon="true"]) :where(.gloss-image-background)',
+  // BUG-5650：mask-image 按 CORS 模式取图，image:// 与弹窗文档不同源、响应不带
+  // Access-Control-Allow-Origin，遮罩被拦；10-09 把「图标尺寸」SVG 的 <img> 设透明、
+  // 改用遮罩重涂，结果整类 SVG 小图（三省堂「由来」徽标等）完全不显示。弹窗里图片颜色
+  // 只听词典声明的 appearance（monochrome 走 canvas，不依赖跨源读取）。
+  test('popup never paints dictionary images through a CSS mask', () {
+    for (final String path in <String>[
+      'assets/popup/popup.css',
+      'assets/browser_extension/vendor/popup.css',
+      'assets/browser_extension/vendor/content.css',
+    ]) {
+      final String sheet = maskCssComments(File(path).readAsStringSync());
+      expect(
+        sheet.contains('mask-image'),
+        isFalse,
+        reason: '$path：跨源 image:// 的遮罩取不到，图片会整张消失',
+      );
+    }
+    const String start = 'function createDefinitionImage(';
+    final int fnAt = js.indexOf(start);
+    expect(fnAt, isNonNegative);
+    final int popupAt = js.indexOf('if (!exporting) {', fnAt);
+    final int exportAt = js.indexOf(
+      '} else {',
+      js.indexOf('img.src = imageUrl;', popupAt),
     );
-    expect(body.contains('background-color: currentColor !important'), isTrue);
-    expect(
-      body.contains('mask-image: var(--fushi-svg-image) !important'),
-      isTrue,
-    );
+    expect(popupAt, isNonNegative);
+    expect(exportAt, greaterThan(popupAt));
+    final String popupBranch = js
+        .substring(popupAt, exportAt)
+        .split('\n')
+        .where((String line) => !line.trimLeft().startsWith('//'))
+        .join('\n');
+    expect(popupBranch.contains('mask'), isFalse);
+    expect(popupBranch.contains('opacity'), isFalse);
+    expect(js.contains('fushiSvgIcon'), isFalse);
   });
 
   test('frequency / pitch rows sit in the header meta column', () {
