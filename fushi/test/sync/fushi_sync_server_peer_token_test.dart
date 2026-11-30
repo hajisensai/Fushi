@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 /// TODO-961 M1b: per-peer token 派发 / 鉴权 / 吊销的 server 行为测试。
 ///
@@ -54,27 +55,28 @@ void main() {
   Future<void> startServer({
     bool wirePeerCallbacks = true,
     FushiLibraryHostService? libraryService,
+    HostSelfUpdater? hostSelfUpdater,
   }) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_peer_token_test');
     peerTable = <String, String>{};
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'shared-token',
-            allowLan: true,
-            libraryService: libraryService,
-          )
-          ..onPairRequest = ((FushiPairRequest _) async => true)
-          ..lanRequiresPinProvider = (() async => false);
-    if (wirePeerCallbacks) {
-      server
-        ..onPeerPaired = ((FushiPairedPeerRegistration reg) async {
-          peerTable[reg.peerId] = reg.token;
-        })
-        ..pairedPeerCredentialsProvider = (() async =>
-            Map<String, String>.of(peerTable));
-    }
+    server = partialSyncServer(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'shared-token',
+      allowLan: true,
+      libraryService: libraryService,
+      hostSelfUpdater: hostSelfUpdater,
+      onPairRequest: (FushiPairRequest _) async => true,
+      lanRequiresPinProvider: () async => false,
+      onPeerPaired: wirePeerCallbacks
+          ? (FushiPairedPeerRegistration reg) async {
+              peerTable[reg.peerId] = reg.token;
+            }
+          : null,
+      pairedPeerCredentialsProvider: wirePeerCallbacks
+          ? () async => Map<String, String>.of(peerTable)
+          : null,
+    );
     await server.start();
   }
 
@@ -248,8 +250,7 @@ void main() {
   test(
     'BUG-4393: legacy token passes ordinary auth but not the peer-token gate',
     () async {
-      await startServer();
-      server.hostSelfUpdater = _FakeUpdater();
+      await startServer(hostSelfUpdater: _FakeUpdater());
       final String legacy = await confirm(await startSession('cn-legacy'));
       final String peer = await confirm(
         await startSession('cn-peer', clientDeviceId: 'device-gate'),

@@ -66,7 +66,6 @@ void main() {
     final AppModel appModel = AppModel(testPlatformServices());
     final SrsGen4MigrationController controller = SrsGen4MigrationController(
       directory: 'unused',
-      profileUids: () async => <String>[],
       onCommitted: () async {},
     );
     addTearDown(controller.dispose);

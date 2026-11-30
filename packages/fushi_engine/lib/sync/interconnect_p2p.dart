@@ -213,7 +213,7 @@ class InterconnectP2pNode {
   void hostStop() => _endpoint.hostStop();
 
   /// 作为 host：信任区监听口上对端端口 [remotePort] 对应的隧道对端 NodeId
-  /// （装配成 `FushiSyncServer.p2pPeerResolver`）。已关闭 → null。
+  /// （交给 `FushiSyncServer.startP2pListener` 的 `peerResolver`）。已关闭 → null。
   String? hostPeer(int remotePort) =>
       _closed ? null : _endpoint.hostPeer(remotePort);
 

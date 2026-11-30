@@ -761,6 +761,126 @@ void main() {
     });
   });
 
+  group('提问下场（askId → 快照 asks）', () {
+    List<String> asks(HostAssistantSession s) => <String>[
+      for (final Object? row in s.snapshot()['asks']! as List)
+        '${(row! as Map)['id']}=${(row as Map)['state']}',
+    ];
+    List<String> userTexts(HostAssistantSession s) => <String>[
+      for (final Map<String, Object?> e in _entries(s))
+        if (e['kind'] == 'user') '${e['text']}',
+    ];
+
+    test('带 id 的一句：下场进快照；重发同一个 id 不再问；版本号当场进一', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[_reply('one'), _reply('two')]);
+      llm.gates[1] = Completer<void>();
+      final HostAssistantSession session = await _host(
+        llm,
+      ).host.open(kHostAssistantFeatureAgent, locale: 'zh');
+      expect(session.snapshot()['asks'], isEmpty);
+      final int before = session.revision;
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': 'hi',
+        'askId': 'a1',
+      });
+      // 动作的回包（act 返回时取的快照）已经带着这句话，且比动作之前的任何一版新。
+      expect(session.revision, greaterThan(before));
+      expect(asks(session), <String>['a1=running']);
+      // 重发：不排队、不记 busy、不进对话。
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': 'hi',
+        'askId': 'a1',
+      });
+      expect(asks(session), <String>['a1=running']);
+      llm.gates[1]!.complete();
+      await _until(() => asks(session).single == 'a1=delivered');
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': 'hi',
+        'askId': 'a1',
+      });
+      await _until(() => session.snapshot()['running'] == false);
+      expect(userTexts(session), <String>['hi']);
+      expect(llm.requests, 1);
+      await session.close();
+    });
+
+    test('上一句没跑完时再说一句：带 id 的记成 busy（不静默吞掉）；旧客户端照旧忽略', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[_reply('one')]);
+      llm.gates[1] = Completer<void>();
+      final HostAssistantSession session = await _host(
+        llm,
+      ).host.open(kHostAssistantFeatureAgent, locale: 'zh');
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': '一',
+        'askId': 'a1',
+      });
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': '二',
+        'askId': 'a2',
+      });
+      await session.act(<String, Object?>{'type': 'text', 'text': '三'});
+      expect(asks(session), <String>['a1=running', 'a2=busy']);
+      llm.gates[1]!.complete();
+      await _until(() => asks(session).first == 'a1=delivered');
+      expect(userTexts(session), <String>['一']);
+      await session.close();
+    });
+
+    test('排队时被停止：那句话记成 cancelled，没进对话', () async {
+      final _StubLlm llm = _StubLlm(<AiChatTurn>[_reply('task seen')]);
+      llm.gates[1] = Completer<void>();
+      final AgentAssistantHostSession session =
+          await _host(llm).host.open(kHostAssistantFeatureAgent, locale: 'zh')
+              as AgentAssistantHostSession;
+      // 长任务结束后的续轮卡在模型请求上：这时说的话排在它后面。
+      unawaited(
+        session.continueAfterOpTask(
+          opId: 'jobs.start',
+          taskId: 't1',
+          status: const OpTaskStatus(terminal: true, succeeded: true),
+        ),
+      );
+      await _until(() => llm.requests == 1);
+      await session.act(<String, Object?>{
+        'type': 'text',
+        'text': '排队的话',
+        'askId': 'a1',
+      });
+      expect(asks(session), <String>['a1=queued']);
+      final int before = session.revision;
+      await session.act(<String, Object?>{'type': 'cancel'});
+      expect(asks(session), <String>['a1=cancelled']);
+      await _until(() => session.revision > before);
+      llm.gates[1]!.complete();
+      await _until(() => session.snapshot()['running'] == false);
+      expect(userTexts(session), isEmpty);
+      await session.close();
+    });
+
+    test('askId 形状不对 → ArgumentError（路由 400）', () async {
+      final HostAssistantSession session = await _host(
+        _StubLlm(<AiChatTurn>[]),
+      ).host.open(kHostAssistantFeatureAgent, locale: 'zh');
+      for (final Object? bad in <Object?>[1, '', 'x' * 65]) {
+        await expectLater(
+          session.act(<String, Object?>{
+            'type': 'text',
+            'text': 'hi',
+            'askId': bad,
+          }),
+          throwsArgumentError,
+        );
+      }
+      expect(session.snapshot()['asks'], isEmpty);
+      await session.close();
+    });
+  });
+
   group('CompositeHostAssistantProvider', () {
     test('features 取并集；开不了的按 feature 报 reasons；额外字段并入', () async {
       final CompositeHostAssistantProvider composite =

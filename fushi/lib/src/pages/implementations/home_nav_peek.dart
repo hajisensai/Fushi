@@ -977,7 +977,6 @@ Future<AdaptiveNavPeekData> _loadSrsDecks({
                   ),
                 ),
               );
-              if (context.mounted) bumpSrsRevision(ref);
             })
           : openDecks,
     );

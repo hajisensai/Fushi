@@ -118,7 +118,7 @@ void main() {
       resident,
     );
     // 原生会话整份丢掉：新 handler 的回答来自整份重建的语料与查重索引。
-    await store.browseCommand(<String, Object?>{'op': 'browse_close'});
+    await store.browseCommand(SrsKernelOp.browseClose);
     final List<(String, Map<String, Object?>, Object?)> want = await answers(
       fresh(),
     );

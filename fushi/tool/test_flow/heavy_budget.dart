@@ -207,10 +207,27 @@ HeavyNeed classifyHeavyCommand(List<String> argv) {
   return _other;
 }
 
-/// The memory ceiling pre_push_check gives its own tree: one test batch, plus
-/// an analyze when `--parallel` runs it alongside.
-int prePushCheckCapMb({required bool parallel}) =>
-    _test.capMb + (parallel ? _analyze.capMb : 0);
+/// The kinds of step pre_push_check runs under a lease; each step gets its
+/// own kind's ceiling in its own job (heavy_lease.dart HeavyStepJob).
+const List<HeavyKind> kPrePushStepKinds = <HeavyKind>[
+  HeavyKind.test,
+  HeavyKind.analyze,
+];
+
+/// The memory ceiling around pre_push_check's whole tree. It only has to
+/// contain what the steps' own ceilings already allow at one moment: the
+/// largest step when they run one after another, a test batch plus an
+/// analyze when `--parallel` overlaps the two lanes. (It used to be the test
+/// ceiling alone, so an analyze step ran under 12 GB where its own ceiling
+/// is 16 GB.)
+int prePushCheckCapMb({required bool parallel}) {
+  final List<int> caps = <int>[
+    for (final HeavyKind kind in kPrePushStepKinds) heavyNeedFor(kind).capMb,
+  ];
+  return parallel
+      ? caps.fold<int>(0, (int sum, int cap) => sum + cap)
+      : caps.reduce((int a, int b) => a > b ? a : b);
+}
 
 /// The need of a repo tool that takes the heavy lease itself
 /// (`dart [run] tool/pre_push_check.dart ...`,
@@ -486,7 +503,7 @@ const Set<String> _dartTestBareFlags = <String>{
 };
 
 /// The `dart test` argv that runs the same files as [argv] (a
-/// `flutter test` whose every target was found not to reach `dart:ui`), or
+/// `flutter test` typed in a pure Dart package, test_entry.dart), or
 /// null when [argv] uses a flag `dart test` does not share (`--dart-define`,
 /// `--update-goldens`, `--coverage`, a device, ...): then it stays a
 /// flutter test. The dart executable sits next to flutter in the SDK's bin.

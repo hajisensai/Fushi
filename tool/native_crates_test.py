@@ -20,6 +20,9 @@ What is pinned:
   * uncommitted input changes make `key --require-clean` refuse (exit 3, no output);
   * every cargo feature a host test library is built around is checked on the artifact
     (`host-test-checks`), and a crate that names a feature without a `verify_<feature>.sh` fails `check`;
+  * `host-stale` (the check every local entry point runs before loading the host libraries) tells
+    missing / stale / dirty apart, and the stamp commands keep the format native_libs.ps1 has always
+    written; tool/native_libs.sh builds, skips, and copies from a sibling by those stamps (fake build);
   * tool/native_libs.ps1 seeds a library and its stamp through a per-call temp name and one atomic
     rename (replayed with concurrent processes through the sibling-worktree copy), and works the same
     whether it is called with `&` from another script (tool/bootstrap.ps1) or run with -File (gradle,
@@ -30,13 +33,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tool" / "native_crates.py"
@@ -48,8 +52,29 @@ sys.modules["native_crates"] = native_crates
 _spec.loader.exec_module(native_crates)
 
 
-def run(args: List[str], cwd: Path, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(args, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=check)
+def clean_env(**extra: str) -> Dict[str, str]:
+    """This process's environment without what `host-test-env` exports (CI does: `host-stale` would answer
+    `external` for every fixture), plus `extra`."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not (k.startswith("FUSHI_") and k.endswith("_LIB")) and k != "FUSHI_HOST_LIBS_BUILT"
+    }
+    env.update(extra)
+    return env
+
+
+def run(
+    args: List[str], cwd: Path, check: bool = True, env: Optional[Dict[str, str]] = None
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        args,
+        cwd=str(cwd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=check,
+        env=clean_env() if env is None else env,
+    )
 
 
 class RealRegistryTest(unittest.TestCase):
@@ -106,7 +131,7 @@ class FixtureTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="native-crates-test-"))
         repo = self.tmp
         (repo / "tool").mkdir()
-        for name in ("native_crates.py", "native_libs.ps1", "python3.ps1"):
+        for name in ("native_crates.py", "native_libs.ps1", "native_atomic.ps1", "python3.ps1"):
             shutil.copy2(ROOT / "tool" / name, repo / "tool" / name)
         self.registry: Dict[str, Any] = {
             "schema": 1,
@@ -162,8 +187,8 @@ class FixtureTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
 
-    def tool(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        return run([sys.executable, str(self.tmp / "tool" / "native_crates.py"), *args], self.tmp, check=check)
+    def tool(self, *args: str, check: bool = True, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+        return run([sys.executable, str(self.tmp / "tool" / "native_crates.py"), *args], self.tmp, check=check, env=env)
 
     def key(self, crate: str, *flags: str) -> str:
         return self.tool("key", crate, *flags).stdout.decode().strip()
@@ -408,11 +433,12 @@ class RegistryRulesTest(FixtureTest):
                 f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}",
                 f"FUSHI_B_LIB={self.tmp / 'native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so'}",
                 "FUSHI_B_ID_AUDIT=1",
+                "FUSHI_HOST_LIBS_BUILT=all",
             ],
         )
         self.assertEqual(
             self.tool("host-test-env", "linux", "--server", "--root", str(self.tmp)).stdout.decode().splitlines(),
-            [f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}"],
+            [f"FUSHI_A_LIB={self.tmp / 'native/fushi_a/prebuilt/linux-x64/libfushi_a.so'}", "FUSHI_HOST_LIBS_BUILT=server"],
         )
 
     def test_host_test_checks_cover_every_feature_of_every_library(self) -> None:
@@ -531,7 +557,7 @@ class RegistryRulesTest(FixtureTest):
             line.split("=", 1)[0]
             for line in self.tool("host-test-env", "linux", "--root", str(self.tmp)).stdout.decode().splitlines()
         ]
-        self.assertEqual(names, ["FUSHI_A_LIB", "FUSHI_BEE_LIB", "FUSHI_BEE_ID_AUDIT"])
+        self.assertEqual(names, ["FUSHI_A_LIB", "FUSHI_BEE_LIB", "FUSHI_BEE_ID_AUDIT", "FUSHI_HOST_LIBS_BUILT"])
         for bad, message in (("fushi_bee", "must be an upper-case variable prefix"), ("FUSHI_B", "repeats the default")):
             self.registry["crates"][1]["env_prefix"] = bad
             self.write_registry()
@@ -646,12 +672,19 @@ $ErrorActionPreference = 'Stop'
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "parse errors: $($errors | Out-String)" }
-$wanted = 'Get-NativeStampPath', 'Test-NativeStamp', 'Write-NativeStamp', 'New-NativeTempPath',
-    'Move-NativeFileIntoPlace', 'Copy-NativeFileIntoPlace', 'Copy-NativeFromSibling'
+$wanted = 'Invoke-NativeCrates', 'Get-NativeStampPath', 'Select-NativeStamped', 'Test-NativeStamp', 'Write-NativeStamp',
+    'Copy-NativeFileIntoPlace', 'Copy-NativeFromSibling'
 $defs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false) |
         Where-Object { $wanted -contains $_.Name })
 if ($defs.Count -ne $wanted.Count) { throw "tool/native_libs.ps1 no longer defines: $($wanted -join ', ')" }
 . ([scriptblock]::Create((($defs | ForEach-Object { $_.Extent.Text }) -join "`n")))
+# The temp name + atomic rename (New-NativeTempPath / Move-NativeFileIntoPlace) are tool/native_atomic.ps1's,
+# shared with every build_windows_dll.ps1; the script dot-sources it the same way.
+. (Join-Path (Split-Path -Parent $Script) 'native_atomic.ps1')
+# The stamp rule is tool/native_crates.py's (stamp-check / stamp-json); the functions reach it as the script does.
+. (Join-Path (Split-Path -Parent $Script) 'python3.ps1')
+$NativePython = Resolve-Python3
+$NativeCratesPy = Join-Path (Split-Path -Parent $Script) 'native_crates.py'
 
 $tree = 'a-source-tree'
 $self = Join-Path $Work 'wt'
@@ -741,7 +774,10 @@ class NativeLibsSeedingTest(unittest.TestCase):
     """
 
     def test_no_fixed_temp_name_is_left(self) -> None:
-        text = (ROOT / "tool" / "native_libs.ps1").read_text(encoding="utf-8-sig")
+        # tool/native_atomic.ps1 holds the temp name + rename both native_libs.ps1 and the build scripts use.
+        text = "\n".join(
+            (ROOT / "tool" / name).read_text(encoding="utf-8-sig") for name in ("native_libs.ps1", "native_atomic.ps1")
+        )
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
         # Every temp path comes from New-NativeTempPath, every move into place from Move-NativeFileIntoPlace.
         self.assertNotIn(".seeding", code)
@@ -880,6 +916,323 @@ class NativeLibsSiblingCopyTest(FixtureTest):
 
     def test_called_from_another_script_like_bootstrap(self) -> None:
         self.prepare("call_operator")
+
+
+class HostStaleTest(FixtureTest):
+    """`host-stale`: the one check every local entry point runs before loading the host libraries.
+
+    2026-11-30: an SRS kernel change met a days-old prebuilt fushi_fsrs.dll and the package tests failed
+    by the dozen against the old kernel (a false red; the same staleness can hide a regression as green).
+    """
+
+    PLATFORM = "linux"
+
+    def setUp(self) -> None:
+        super().setUp()
+        for crate, artifact in zip(self.registry["crates"], ("libfushi_a.so", "libfushi_b.so")):
+            crate["platforms"] = {"linux": {"artifact": artifact, "required": "always", "bundled_by": "app"}}
+        self.write_registry()
+        self.write(".gitignore", "prebuilt/\n")
+        self.commit("linux artifacts")
+        self.libs = {
+            "native/fushi_a/prebuilt/linux-x64/libfushi_a.so": "fushi_a",
+            "native/fushi_b/prebuilt/linux-x64/libfushi_b.so": "fushi_b",
+            "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so": "fushi_b",
+        }
+
+    def build_all(self) -> None:
+        for rel, crate in self.libs.items():
+            lib = self.tmp / rel
+            lib.parent.mkdir(parents=True, exist_ok=True)
+            lib.write_bytes(b"built " + rel.encode())
+            self.tool("stamp-write", str(lib), self.key(crate, "--features"))
+
+    def stale(self, **env: str) -> subprocess.CompletedProcess:
+        proc = self.tool("host-stale", self.PLATFORM, check=False, env=clean_env(**env))
+        # The verdict is the status word, never the exit code (callers read only the word).
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode())
+        return proc
+
+    def status(self, proc: subprocess.CompletedProcess) -> str:
+        first = proc.stdout.decode().splitlines()[0].split("\t")
+        self.assertEqual(first[0], "status")
+        return first[1]
+
+    def states(self, proc: subprocess.CompletedProcess) -> Dict[str, str]:
+        return {line.split("\t")[2]: line.split("\t")[0] for line in proc.stdout.decode().splitlines()[1:]}
+
+    def test_host_local_libs_include_the_id_audit_variant(self) -> None:
+        out = self.tool("host-local-libs", self.PLATFORM).stdout.decode().splitlines()
+        self.assertEqual({line.split("\t")[1]: line.split("\t")[0] for line in out}, self.libs)
+        only_a = self.tool("host-local-libs", self.PLATFORM, "fushi_a").stdout.decode().split()
+        self.assertEqual(only_a, ["fushi_a", "native/fushi_a/prebuilt/linux-x64/libfushi_a.so"])
+
+    def test_missing_then_fresh(self) -> None:
+        proc = self.stale()
+        self.assertEqual(self.status(proc), "prepare")
+        self.assertEqual(set(self.states(proc).values()), {"missing"})
+        self.build_all()
+        proc = self.stale()
+        self.assertEqual(proc.stdout.decode().splitlines(), ["status\tfresh"])
+
+    def test_source_change_makes_the_stamp_stale(self) -> None:
+        self.build_all()
+        # fushi_b reads native/fushi_a/src/shared.rs (external_sources): both go stale.
+        self.write("native/fushi_a/src/shared.rs", "pub fn g() {}\n")
+        self.commit("kernel change")
+        proc = self.stale()
+        self.assertEqual(self.status(proc), "prepare")
+        self.assertEqual(self.states(proc), {rel: "stale" for rel in self.libs})
+
+    def test_rebuilt_library_no_longer_matches_its_stamp(self) -> None:
+        self.build_all()
+        lib = self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so"
+        lib.write_bytes(b"rebuilt by hand, different size")
+        proc = self.stale()
+        self.assertEqual(self.status(proc), "prepare")
+        self.assertEqual(self.states(proc), {"native/fushi_a/prebuilt/linux-x64/libfushi_a.so": "stale"})
+
+    def test_uncommitted_change_is_dirty_not_fresh(self) -> None:
+        self.build_all()
+        self.write("native/fushi_b/src/lib.rs", "// edited\n")
+        proc = self.stale()
+        self.assertEqual(self.status(proc), "dirty")
+        self.assertEqual(set(self.states(proc).values()), {"dirty"})
+        # A missing library of a dirty crate still has to be prepared.
+        (self.tmp / "native/fushi_b/prebuilt/linux-x64/libfushi_b.so").unlink()
+        self.assertEqual(self.status(self.stale()), "prepare")
+
+    def test_markdown_edit_is_not_dirty(self) -> None:
+        # tree_key leaves .md out of the key; is_dirty uses the same filter, so an uncommitted README edit
+        # neither changes the key nor makes the crate dirty (it used to force a rebuild every run).
+        self.build_all()
+        self.write("native/fushi_b/README.md", "edited, not committed\n")
+        self.write("native/fushi_b/NOTES.md", "new, untracked\n")
+        self.assertEqual(self.status(self.stale()), "fresh")
+        self.assertFalse(native_crates.is_dirty(self.tmp, ["native/fushi_b"]))
+        self.write("native/fushi_b/src/new.rs", "// untracked source\n")
+        self.assertTrue(native_crates.is_dirty(self.tmp, ["native/fushi_b"]))
+
+    def test_libraries_the_caller_built_are_external(self) -> None:
+        # CI's host-test-libs builds the host test libraries of its scope from the job's source and exports
+        # host-test-env: every `<CRATE>_LIB` of the scope and FUSHI_HOST_LIBS_BUILT=<scope>.
+        built = {"FUSHI_A_LIB": "/ci/libfushi_a.so", "FUSHI_B_LIB": "/ci/libfushi_b.so"}
+        proc = self.stale(FUSHI_HOST_LIBS_BUILT="all", **built)
+        self.assertEqual(self.status(proc), "external")
+        self.assertEqual(self.states(proc), {"/ci/libfushi_a.so": "external", "/ci/libfushi_b.so": "external"})
+        # The variables alone are no declaration: nothing is guessed from which happen to be set.
+        self.assertEqual(self.status(self.stale(**built)), "prepare")
+        # A declaration without every library of its scope is a broken caller, not a check result.
+        broken = self.tool(
+            "host-stale", self.PLATFORM, check=False, env=clean_env(FUSHI_HOST_LIBS_BUILT="all", FUSHI_A_LIB="/ci/a.so")
+        )
+        self.assertEqual(broken.returncode, 1)
+        self.assertNotIn(b"status\t", broken.stdout)
+        self.assertIn(b"FUSHI_B_LIB", broken.stderr)
+        bogus = self.tool("host-stale", self.PLATFORM, check=False, env=clean_env(FUSHI_HOST_LIBS_BUILT="yes", **built))
+        self.assertEqual(bogus.returncode, 1)
+
+    def test_server_gate_scope(self) -> None:
+        # The server gate (server-gate.yml: host-test-libs with server: 'true') builds and exports only the
+        # libraries the headless server loads -- not all of them. It is still `external`: it said so.
+        self.registry["crates"][0]["server"] = True
+        self.write_registry()
+        self.commit("fushi_a goes into the server")
+        env_lines = self.tool("host-test-env", self.PLATFORM, "--server", "--root", "/ci", check=False)
+        # (host-test-env refuses missing files; the variables it would export are these.)
+        self.assertEqual(env_lines.returncode, 1)
+        server_env = {"FUSHI_A_LIB": "/ci/native/fushi_a/prebuilt/linux-x64/libfushi_a.so", "FUSHI_HOST_LIBS_BUILT": "server"}
+        proc = self.stale(**server_env)
+        self.assertEqual(self.status(proc), "external", proc.stdout.decode())
+        self.assertEqual(self.states(proc), {server_env["FUSHI_A_LIB"]: "external"})
+        # Without the declaration the same single variable is an override of one library: the rest is checked.
+        proc = self.stale(FUSHI_A_LIB=server_env["FUSHI_A_LIB"])
+        self.assertEqual(self.status(proc), "prepare")
+
+    def test_override_is_the_callers_and_always_listed(self) -> None:
+        self.build_all()
+        other = self.tmp / "elsewhere" / "libfushi_b.so"
+        other.parent.mkdir()
+        other.write_bytes(b"a hand build, no stamp")
+        # Not checked, whatever its stamp -- and listed even though everything else is fresh.
+        proc = self.stale(FUSHI_B_LIB=str(other))
+        self.assertEqual(self.status(proc), "fresh")
+        self.assertEqual(self.states(proc), {str(other): "override"})
+        # It stands in for what the test host loads (fushi_b's id_audit variant) and nothing more: the plain
+        # library under prebuilt/ -- what `flutter build` packages -- is checked as always.
+        (self.tmp / "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so").unlink()
+        self.assertEqual(self.status(self.stale(FUSHI_B_LIB=str(other))), "fresh")
+        (self.tmp / "native/fushi_b/prebuilt/linux-x64/libfushi_b.so").unlink()
+        proc = self.stale(FUSHI_B_LIB=str(other))
+        self.assertEqual(self.status(proc), "prepare")
+        self.assertEqual(
+            self.states(proc), {str(other): "override", "native/fushi_b/prebuilt/linux-x64/libfushi_b.so": "missing"}
+        )
+        # fushi_a's test host loads the packaged library itself: overriding it still checks prebuilt/.
+        (self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so").write_bytes(b"changed after stamping")
+        proc = self.stale(FUSHI_A_LIB=str(other))
+        self.assertEqual(self.states(proc)["native/fushi_a/prebuilt/linux-x64/libfushi_a.so"], "stale")
+        self.assertEqual(self.states(proc)[str(other)], "override")
+
+    def test_stamp_written_by_powershell_is_read_back(self) -> None:
+        # The stamps native_libs.ps1 wrote before the rule moved here (and every one already on disk) carry
+        # PowerShell's LastWriteTimeUtc.Ticks; native_crates.py must read them as matching, and its own
+        # stamps must equal what PowerShell reads off the file.
+        if sys.platform != "win32":
+            self.skipTest("PowerShell's FileInfo ticks are compared on Windows hosts")
+        powershell = shutil.which("powershell")
+        assert powershell is not None
+        lib = self.tmp / "ps.dll"
+        lib.write_bytes(b"p" * 37)
+        script = (
+            "$f = Get-Item -LiteralPath $args[0]; "
+            "$s = [ordered]@{ tree = 'tree+raw_sql'; length = $f.Length; mtimeUtcTicks = $f.LastWriteTimeUtc.Ticks }; "
+            "[IO.File]::WriteAllText($args[0] + '.source', ($s | ConvertTo-Json -Compress))"
+        )
+        run([powershell, "-NoProfile", "-Command", "& { " + script + " }", str(lib)], self.tmp)
+        self.assertEqual(self.tool("stamp-check", "tree+raw_sql", str(lib)).stdout.decode().split(), [str(lib)])
+        self.tool("stamp-write", str(lib), "tree+raw_sql")
+        written = json.loads(Path(str(lib) + ".source").read_text(encoding="utf-8"))
+        ticks = run(
+            [powershell, "-NoProfile", "-Command", "& { (Get-Item -LiteralPath $args[0]).LastWriteTimeUtc.Ticks }", str(lib)],
+            self.tmp,
+        )
+        self.assertEqual(written["mtimeUtcTicks"], int(ticks.stdout.decode().strip()))
+
+    def test_stamp_format_is_the_one_native_libs_ps1_has_always_written(self) -> None:
+        lib = self.tmp / "x.dll"
+        lib.write_bytes(b"x" * 10)
+        self.tool("stamp-write", str(lib), "tree+raw_sql")
+        stamp = json.loads(Path(str(lib) + ".source").read_text(encoding="utf-8"))
+        st = lib.stat()
+        self.assertEqual(stamp, {"tree": "tree+raw_sql", "length": 10, "mtimeUtcTicks": st.st_mtime_ns // 100 + _EPOCH_TICKS})
+        self.assertEqual(self.tool("stamp-check", "tree+raw_sql", str(lib)).stdout.decode().split(), [str(lib)])
+        self.assertEqual(self.tool("stamp-check", "other", str(lib), check=False).returncode, 1)
+        printed = self.tool("stamp-json", str(lib), "tree+raw_sql").stdout.decode().splitlines()
+        self.assertEqual(printed, [str(lib) + ".source", json.dumps(stamp, separators=(",", ":"))])
+        # Android .so: the stamp lives outside gradle's jniLibs directory.
+        jni = "native/x/prebuilt/android/arm64-v8a/libx.so"
+        self.assertEqual(
+            self.tool("stamp-json", jni).stdout.decode().strip(), "native/x/prebuilt/android-stamps/arm64-v8a/libx.so.source"
+        )
+        self.tool("stamp-write", str(lib))
+        self.assertFalse(Path(str(lib) + ".source").exists())
+
+
+class NativeLibsShTest(FixtureTest):
+    """The real tool/native_libs.sh in a throwaway repo: build when the stamps do not match, skip when they
+    do, copy from a sibling worktree instead of building, and `--check` is `host-stale`. The build script
+    is a fake that only writes the files (and counts its runs): no Rust is compiled."""
+
+    BUILD_SH = """#!/usr/bin/env bash
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+crate="$(basename "$here")"
+echo x >> "$here/../../builds.log"
+mkdir -p "$here/prebuilt/linux-x64/id_audit"
+printf 'lib %s %s\\n' "$crate" "$(cat "$here/src/lib.rs")" > "$here/prebuilt/linux-x64/lib$crate.so"
+if [ "${FUSHI_B_ID_AUDIT_VARIANT:-}" = 1 ] && [ "$crate" = fushi_b ]; then
+  cp "$here/prebuilt/linux-x64/lib$crate.so" "$here/prebuilt/linux-x64/id_audit/lib$crate.so"
+fi
+"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bash = shutil.which("bash")
+        if self.bash is None:
+            self.skipTest("no bash on this host")
+        shutil.copy2(ROOT / "tool" / "native_libs.sh", self.tmp / "tool" / "native_libs.sh")
+        for crate in self.registry["crates"]:
+            # C, not Rust: the fake build needs no cargo.
+            crate["language"] = "c"
+            crate["build"] = {"windows": "b.ps1", "linux": "b.sh", "macos": "b.sh"}
+            crate["platforms"] = {
+                "linux": {"artifact": f"lib{crate['name']}.so", "required": "always", "bundled_by": "app"},
+                "macos": {"artifact": f"lib{crate['name']}.so", "required": "always", "bundled_by": "app"},
+            }
+            self.write(f"native/{crate['name']}/b.sh", self.BUILD_SH)
+            self.write(f"native/{crate['name']}/b.ps1", "throw 'unused'\n")
+        self.write_registry()
+        self.write(".gitignore", "prebuilt/\nbuilds.log\n")
+        self.commit("fake builds")
+        self.sibling = Path(tempfile.mkdtemp(prefix="native-libs-sh-sibling-")) / "wt"
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.sibling.parent, ignore_errors=True)
+        super().tearDown()
+
+    def sh(self, repo: Path, *args: str) -> subprocess.CompletedProcess:
+        assert self.bash is not None
+        return run([self.bash, "tool/native_libs.sh", *args], repo, check=False)
+
+    def check(self, repo: Path) -> str:
+        proc = self.sh(repo, "--check")
+        self.assertEqual(proc.returncode, 0, proc.stdout.decode() + proc.stderr.decode())
+        return proc.stdout.decode().splitlines()[0].split("\t")[1]
+
+    def builds(self, repo: Path) -> int:
+        log = repo / "builds.log"
+        return len(log.read_text().split()) if log.exists() else 0
+
+    def test_build_skip_rebuild_and_sibling_copy(self) -> None:
+        if sys.platform == "darwin":
+            prebuilt = "macos"
+        else:
+            prebuilt = "linux-x64"
+        if prebuilt != "linux-x64":
+            self.skipTest("the fake build writes linux-x64")
+        self.assertEqual(self.check(self.tmp), "prepare")
+        done = self.sh(self.tmp)
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        self.assertEqual(self.builds(self.tmp), 2)
+        self.assertEqual(self.check(self.tmp), "fresh")
+        # Stamps match: nothing is built.
+        self.assertEqual(self.sh(self.tmp).returncode, 0)
+        self.assertEqual(self.builds(self.tmp), 2)
+        # A sibling worktree on the same source copies instead of building.
+        self.git("worktree", "add", "-q", "--detach", str(self.sibling))
+        copied = self.sh(self.sibling)
+        self.assertEqual(copied.returncode, 0, copied.stdout.decode() + copied.stderr.decode())
+        self.assertEqual(self.builds(self.sibling), 0)
+        self.assertIn("copied from", copied.stdout.decode())
+        self.assertEqual(self.check(self.sibling), "fresh")
+        # The source moves on: the check says stale, preparing rebuilds only what changed.
+        self.write("native/fushi_b/src/lib.rs", "// kernel change\n")
+        self.commit("kernel change")
+        self.assertEqual(self.check(self.tmp), "prepare")
+        self.assertEqual(self.sh(self.tmp).returncode, 0)
+        self.assertEqual(self.builds(self.tmp), 3)
+        self.assertEqual(self.check(self.tmp), "fresh")
+        self.assertIn(b"kernel change", (self.tmp / "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so").read_bytes())
+
+    def test_build_failure_fails(self) -> None:
+        self.write("native/fushi_a/b.sh", "#!/usr/bin/env bash\nexit 7\n")
+        self.commit("broken build")
+        self.assertNotEqual(self.sh(self.tmp).returncode, 0)
+        self.assertEqual(self.check(self.tmp), "prepare")
+
+    def test_outside_a_git_work_tree_everything_is_built_unstamped(self) -> None:
+        # A source copy (the Docker volume of tool/linux/*_in_docker.sh) has no .git and so no source key:
+        # nothing can be skipped or stamped, everything is built.
+        if not (self.tmp / ".git").is_dir():
+            self.skipTest("fixture is not a plain git repo")
+        shutil.rmtree(self.tmp / ".git", onerror=lambda f, path, _: (os.chmod(path, 0o700), f(path)))
+        done = self.sh(self.tmp)
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        self.assertIn(b"not a git work tree", done.stdout)
+        self.assertEqual(self.builds(self.tmp), 2)
+        self.assertFalse((self.tmp / "native/fushi_a/prebuilt/linux-x64/libfushi_a.so.source").exists())
+
+    def test_key_failure_other_than_dirty_fails(self) -> None:
+        # `key --require-clean` exits 3 only for uncommitted changes (build from the work tree, unstamped);
+        # any other failure -- here a registry input that no longer exists -- must stop, not build unstamped.
+        self.registry["crates"][1]["external_sources"] = ["native/fushi_a/src/gone.rs"]
+        self.write_registry()
+        self.commit("dangling external source")
+        done = self.sh(self.tmp)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(b"key fushi_b failed", done.stderr)
+        self.assertNotIn(b"uncommitted", done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

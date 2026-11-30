@@ -167,7 +167,7 @@ void main() {
     });
     for (final String rel in <String>[
       'tool/native_libs.ps1',
-      'tool/bootstrap.sh',
+      'tool/native_libs.sh',
       'fushi/tool/dist_test/worker_prepare.sh',
       'fushi/tool/dist_test/worker_build.sh',
       'fushi/macos/bundle_native_libs.sh',
@@ -658,36 +658,51 @@ void main() {
       );
       expect(libs, contains("'build-env'"));
     });
-    test('tool/bootstrap.sh', () {
-      final String sh = maskHashComments(read('tool/bootstrap.sh'));
-      expect(sh, contains(r'native_crates.py list --host-local "$platform"'));
+    test('tool/bootstrap.sh → tool/native_libs.sh', () {
+      final String boot = maskHashComments(read('tool/bootstrap.sh'));
       // 出发布包只编进包的 prebuilt（--host-build），不编只当测试库用的那份（fushidicts 进包的
-      // 由 app 的 CMake / Xcode 阶段从源码编）：两份清单各在 FUSHI_RELEASE_NATIVE 的一支里。
-      final int release = sh.indexOf(
-        r'if [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then'
-        '\n'
-        r'''  native_crates="$("$py" tool/native_crates.py list --host-build "$platform"''',
+      // 由 app 的 CMake / Xcode 阶段从源码编）：bootstrap.sh 只分支，两份清单都在 native_libs.sh 里。
+      final int release = boot.indexOf(
+        r'elif [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then',
       );
-      expect(release, greaterThanOrEqualTo(0), reason: '发布模式必须取 --host-build');
-      final int devBranch = sh.indexOf('\nelse\n', release);
+      expect(release, greaterThanOrEqualTo(0), reason: '发布模式要单独一支');
+      final int devBranch = boot.indexOf('\nelse\n', release);
       expect(devBranch, greaterThan(release));
       expect(
-        sh.substring(devBranch, sh.indexOf('\nfi\n', devBranch)),
-        contains(r'native_crates.py list --host-local "$platform"'),
-        reason: '开发 / 测试主机取 --host-local（随包库 + 主机测试库）',
+        boot.substring(release, devBranch),
+        contains('bash tool/native_libs.sh --release'),
       );
-      final int cargo = sh.indexOf(
-        'if ! command -v cargo >/dev/null 2>&1; then',
+      expect(
+        boot.substring(devBranch, boot.indexOf('\nfi\n', devBranch)),
+        contains('bash tool/native_libs.sh'),
       );
+      expect(boot, isNot(contains('build-env')), reason: '编库只在 native_libs.sh');
+
+      final String sh = maskHashComments(read('tool/native_libs.sh'));
+      expect(sh, contains(r'nc() { "$py" tool/native_crates.py "$@"; }'));
+      expect(sh, contains(r'nc list --host-build "$platform"'));
+      expect(sh, contains(r'nc list --host-local "$platform"'));
+      expect(
+        sh,
+        contains(r'exec "$py" tool/native_crates.py host-stale "$platform"'),
+        reason: '--check 只调 host-stale（戳记判定的唯一实现）',
+      );
+      final int cargo = sh.indexOf('! command -v cargo >/dev/null 2>&1; then');
       expect(cargo, greaterThanOrEqualTo(0));
       expect(
         sh.substring(cargo, sh.indexOf('\n  fi', cargo)),
-        contains('exit 1'),
+        contains('return 1'),
         reason: '缺 cargo 必须失败',
       );
-      expect(sh, contains(r'native_crates.py get "$crate" "build.$platform"'));
-      expect(sh, contains(r'native_crates.py build-env "$crate"'));
+      expect(sh, contains(r'nc get "$crate" "build.$platform"'));
+      expect(sh, contains(r'nc build-env "$crate" --with-id-audit-variant'));
       expect(sh, contains(r'bash "native/$crate/$script"'));
+      expect(sh, contains(r'nc stamp-write "$rel" "$tree"'));
+      expect(
+        sh,
+        isNot(contains('mtimeUtcTicks')),
+        reason: '戳记格式只在 native_crates.py',
+      );
     });
     test('dist worker：prepare 备主机平台必需的库，Android 构建前备 Android 必需的库', () {
       final String prepare = maskHashComments(

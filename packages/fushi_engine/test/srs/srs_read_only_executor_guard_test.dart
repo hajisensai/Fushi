@@ -9,12 +9,11 @@
 //    报错文案 Dart 与内核同文。
 // 2. `ffsrs_store_exec` 只剩这条测试通道（mode 4 / 5）：srs.db 上的 Drift 执行器（mode 0–3、只读报错
 //    `READ_ONLY`）已删，读只有内核读命令 `read` / `read_lib`（store/reads.rs）。
-// 3. Dart 的改投影命令集合与内核新代分发器（`store/gen4/dispatch.rs`）的 `PROJECTING_OPS` 同一组（Dart 据此断言这些命令
-//    在独占区里发、吸收回包里的投影变化）。内核那边另有测试核对它们都接了线、且覆盖每条走 `local_write` 的命令。
+// 3. （已由生成取代）改投影命令集合不再有 Dart 抄本：`SrsKernelOp.projecting` 由内核目录 `op_catalog.rs` 生成，
+//    一致性由 Rust 测试 `dart_enum_is_current` 守。
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show kSrsRawSqlAbsent;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -227,12 +226,19 @@ void main() {
           ),
           reason: script,
         );
+        // 核对的对象按语义认，不钉变量名：要么是逐份产物调用的函数形参（`$1`），要么是
+        // 随后 `mv -f` 原子落位的那份暂存文件（先核对、再落位）。
+        final RegExpMatch? verify = RegExp(
+          r'bash "\$SCRIPT_DIR/verify_raw_sql\.sh" "\$(\w+)" "\$want_raw"',
+        ).firstMatch(text);
+        expect(verify, isNotNull, reason: '$script 对每份产物核对原始通道');
+        final String checked = verify!.group(1)!;
         expect(
-          RegExp(
-            r'bash "\$SCRIPT_DIR/verify_raw_sql\.sh" "\$(1|out)" "\$want_raw"',
-          ).hasMatch(text),
+          checked == '1' || text.contains('mv -f "\$$checked" '),
           isTrue,
-          reason: '$script 对每份产物核对原始通道',
+          reason:
+              '$script 核对的 \$$checked 既不是逐份产物的函数形参，'
+              '也不是随后原子落位的暂存文件',
         );
       }
       final String ps1 = read('native/fushi_fsrs/build_windows_dll.ps1');
@@ -264,20 +270,5 @@ void main() {
     expect(RegExp(r'\b[0-3]\s*=>').hasMatch(body), isFalse, reason: body);
     expect(body, contains('4 => c.exec_raw('));
     expect(body, contains('5 => c.exec_raw('));
-  });
-
-  test('Dart 的改投影命令集合与内核 PROJECTING_OPS 同一组', () {
-    final String src = File(
-      p.join(_kRepoRoot, 'native/fushi_fsrs/src/store/gen4/dispatch.rs'),
-    ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int from = src.indexOf('pub const PROJECTING_OPS: &[&str] = &[');
-    expect(from, greaterThanOrEqualTo(0));
-    final String body = src.substring(from, src.indexOf('];', from));
-    final Set<String> rust = <String>{
-      for (final RegExpMatch m in RegExp(r'"([a-z_0-9]+)"').allMatches(body))
-        m.group(1)!,
-    };
-    expect(rust, isNotEmpty);
-    expect(SrsDbStore.kSrsSync2ProjectingOps, rust);
   });
 }

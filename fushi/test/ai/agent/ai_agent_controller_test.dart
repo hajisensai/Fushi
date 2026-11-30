@@ -133,6 +133,24 @@ class _FailingMcp extends McpClientToolbox {
   Future<void> prepare() async => throw failure;
 }
 
+/// 没有 server 的 MCP 工具箱：`prepare` 等 [ready] 放开（连外部工具要一会儿）。
+class _GatedMcp extends McpClientToolbox {
+  _GatedMcp()
+    : super(
+        servers: () => const <McpServerConfig>[],
+        connect: (McpServerConfig _) => throw UnsupportedError('没有 server'),
+      );
+
+  final Completer<void> ready = Completer<void>();
+  bool preparing = false;
+
+  @override
+  Future<void> prepare() {
+    preparing = true;
+    return ready.future;
+  }
+}
+
 AiChatTurn _call(
   String id,
   Map<String, Object?> args, {
@@ -1033,6 +1051,174 @@ void main() {
       addTearDown(c.dispose);
       return c;
     }
+
+    group('控制通道 ask：这句话的下场随会话状态回包（asks）', () {
+      late List<AiAgentController> opened;
+      late List<CtlRoute> routes;
+      late _ScriptedLlm llm;
+      _GatedMcp? mcp;
+
+      setUp(() {
+        opened = <AiAgentController>[];
+        llm = _ScriptedLlm();
+        mcp = null;
+        routes = buildAiAgentCtlRoutesFor(
+          newController: () {
+            final AiAgentController c = scripted(llm, mcp: mcp);
+            opened.add(c);
+            return c;
+          },
+          database: () => db,
+        );
+      });
+
+      Future<Map<String, Object?>> call(
+        String method,
+        String path, {
+        Map<String, Object?> body = const <String, Object?>{},
+      }) async {
+        for (final CtlRoute route in routes) {
+          if (route.method != method) continue;
+          final Map<String, String>? params = route.match(path);
+          if (params == null) continue;
+          final Object? result = await route.handler(
+            CtlCall(method: method, path: path, params: params, body: body),
+          );
+          return result is Map
+              ? Map<String, Object?>.from(result)
+              : const <String, Object?>{};
+        }
+        throw StateError('没有路由 $method $path');
+      }
+
+      Future<String?> askState(String sessionId, String askId) async =>
+          AgentAskReport.fromWire(
+            (await call(
+              'GET',
+              '/api/admin/ai/agent/sessions/$sessionId',
+            ))[kAgentAsksKey],
+          )!.stateOf(askId)?.wire;
+
+      Future<void> until(Future<bool> Function() ready) async {
+        for (int i = 0; i < 400; i++) {
+          if (await ready()) return;
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
+        fail('condition never became true');
+      }
+
+      test('回显 askId；进了对话 → running → delivered；重发同一个 id 不再问', () async {
+        llm.gate = Completer<void>();
+        final Map<String, Object?> first = await call(
+          'POST',
+          '/api/admin/ai/agent/ask',
+          body: <String, Object?>{'text': '你好', 'askId': 'a1'},
+        );
+        final String sessionId = first['sessionId']! as String;
+        expect(first[kAgentAskIdKey], 'a1');
+        await until(() async => await askState(sessionId, 'a1') == 'running');
+        // 重发（不带 sessionId，脚本重试的样子）：回同一场，不另开会话、不再问。
+        expect(
+          await call(
+            'POST',
+            '/api/admin/ai/agent/ask',
+            body: <String, Object?>{'text': '你好', 'askId': 'a1'},
+          ),
+          first,
+        );
+        expect(opened, hasLength(1));
+        llm.gate!.complete();
+        await until(() async => await askState(sessionId, 'a1') == 'delivered');
+        expect(llm.requests, 1);
+        expect(
+          opened.single.entries.where(
+            (AgentEntry e) => e.kind == AgentEntryKind.user,
+          ),
+          hasLength(1),
+        );
+      });
+
+      test('还在准备时被停止：那句话记成 cancelled，没进对话、不发模型请求', () async {
+        mcp = _GatedMcp();
+        final Map<String, Object?> first = await call(
+          'POST',
+          '/api/admin/ai/agent/ask',
+          body: <String, Object?>{'text': '你好', 'askId': 'a1'},
+        );
+        final String sessionId = first['sessionId']! as String;
+        await until(() async => mcp!.preparing);
+        final Map<String, Object?> queued = await call(
+          'GET',
+          '/api/admin/ai/agent/sessions/$sessionId',
+        );
+        // 准备期间 running 是 false：终端不能只看它，要看这句话自己的下场。
+        expect(queued['running'], isFalse);
+        expect(await askState(sessionId, 'a1'), 'queued');
+        await call('POST', '/api/admin/ai/agent/sessions/$sessionId/cancel');
+        expect(await askState(sessionId, 'a1'), 'cancelled');
+        expect(AgentAskState.cancelled.entered, isFalse);
+        mcp!.ready.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(llm.requests, 0);
+        expect(opened.single.entries, isEmpty);
+      });
+
+      test('上一句还在执行时再问：409，不记成功', () async {
+        llm.gate = Completer<void>();
+        final String sessionId =
+            (await call(
+                  'POST',
+                  '/api/admin/ai/agent/ask',
+                  body: <String, Object?>{'text': '一', 'askId': 'a1'},
+                ))['sessionId']!
+                as String;
+        await expectLater(
+          call(
+            'POST',
+            '/api/admin/ai/agent/ask',
+            body: <String, Object?>{
+              'text': '二',
+              'askId': 'a2',
+              'sessionId': sessionId,
+            },
+          ),
+          throwsA(
+            isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 409),
+          ),
+        );
+        llm.gate!.complete();
+        await until(() async => await askState(sessionId, 'a1') == 'delivered');
+        expect(await askState(sessionId, 'a2'), isNull);
+      });
+
+      test('不带 askId 的旧调用方照旧：不回显、不记账；形状不对 400', () async {
+        final Map<String, Object?> first = await call(
+          'POST',
+          '/api/admin/ai/agent/ask',
+          body: <String, Object?>{'text': '你好'},
+        );
+        expect(first.keys, <String>['sessionId']);
+        final String sessionId = first['sessionId']! as String;
+        await until(() async => !opened.single.busy);
+        expect(
+          (await call(
+            'GET',
+            '/api/admin/ai/agent/sessions/$sessionId',
+          ))[kAgentAsksKey],
+          isEmpty,
+        );
+        await expectLater(
+          call(
+            'POST',
+            '/api/admin/ai/agent/ask',
+            body: <String, Object?>{'text': '你好', 'askId': 7},
+          ),
+          throwsA(
+            isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
+          ),
+        );
+      });
+    });
 
     test('没指派提供商：回 noProvider，不抛、不开会话', () async {
       final _ScriptedLlm llm = _ScriptedLlm();

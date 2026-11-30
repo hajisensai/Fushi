@@ -28,6 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -361,7 +362,7 @@ void main() {
   test('现版本 host 只是没接这些实现（能力位为 false）：不叫用户升级', () async {
     final Directory work = Directory.systemTemp.createTempSync('peer_gap_');
     addTearDown(() => work.deleteSync(recursive: true));
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: 'tok',

@@ -127,13 +127,25 @@ void main() {
             .trim();
     final Directory bin = Directory('${home.path}/bin')..createSync();
     final String pidFile = '${workerHome()}/hung.pid';
-    File('${bin.path}/git').writeAsStringSync(
-      '#!/usr/bin/env bash\n'
-      'if [ "\$1" = checkout ]; then echo \$\$ > "$pidFile"; '
-      'exec sleep 120; fi\n'
-      'exec "$real" "\$@"\n',
+    final File fakeGit = File('${bin.path}/git')
+      ..writeAsStringSync(
+        '#!/usr/bin/env bash\n'
+        'if [ "\$1" = checkout ]; then echo \$\$ > "$pidFile"; '
+        'exec sleep 120; fi\n'
+        'exec "$real" "\$@"\n',
+      );
+    // The stand-in itself must be executable, or a POSIX PATH lookup skips
+    // it and the real git runs the checkout (Git Bash goes by the shebang,
+    // so only Linux / macOS would notice).
+    expect(
+      Process.runSync(bash, <String>[
+        '-c',
+        'chmod +x "\$1" && [ -x "\$1" ]',
+        '-',
+        fakeGit.path,
+      ]).exitCode,
+      0,
     );
-    Process.runSync(bash, <String>['-c', 'chmod +x "\$1"', '-', bin.path]);
     final String binPath =
         '${Process.runSync(bash, <String>['-c', 'cd "\$1" && pwd', '-', bin.path]).stdout}'
             .trim();

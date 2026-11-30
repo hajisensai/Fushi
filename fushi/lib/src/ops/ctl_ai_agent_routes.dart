@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
@@ -16,11 +17,32 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 模型填不出表态参数。这些路由本身**不进操作目录**（AI 不能调 AI，见棘轮守卫的
 /// 豁免表）。
 ///
+/// `ask` 带可选 `askId`（终端给这次提问取的随机串）：这句话的下场记进会话的提问
+/// 下场表（[AgentSession.asks]），随 `GET sessions/:id` 的 `asks` 回给终端——`ask`
+/// 不等那一轮跑完就返回，话之后被停止作废 / 会话关掉了，终端只能从这里知道。同一个
+/// `askId` 再发一次（重发）不再提问，回的还是当初那场对话。不带 `askId` 的旧调用方
+/// 照旧，不记账。
+///
 /// `answer` 带可选 `entryId`（取自 `GET sessions/:id` 的 `pending.entryId`）：只答
 /// 那一张卡片，卡片已不在待答时回 409，不落到下一张卡片上（BUG-4458）。不带时
 /// 照旧答当前那张。
-List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
+List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) =>
+    buildAiAgentCtlRoutesFor(
+      newController: () => AiAgentController.headless(context),
+      database: () => context.appModel.database,
+    );
+
+/// [buildAiAgentCtlRoutes] 的本体：[newController] 开一场不挂界面的会话，
+/// [database] 是操作记录所在的库（测试注入内存库与 stub 模型的控制器）。
+List<CtlRoute> buildAiAgentCtlRoutesFor({
+  required AiAgentController Function() newController,
+  required FushiDatabase Function() database,
+}) {
   final Map<String, AiAgentController> sessions = <String, AiAgentController>{};
+
+  // 最近接过的提问 id → 它进的那场对话：重发的 `ask` 不再开一场 / 再问一遍。
+  final LinkedHashMap<String, String> askSessions =
+      LinkedHashMap<String, String>();
 
   AiAgentController session(CtlCall call) {
     final String id = call.params['id'] ?? '';
@@ -32,12 +54,22 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
   return <CtlRoute>[
     CtlRoute.post('/api/admin/ai/agent/ask', (CtlCall call) async {
       final String text = call.requireString('text');
+      final String? askId;
+      try {
+        askId = parseAgentAskId(call.body[kAgentAskIdKey]);
+      } on FormatException catch (error) {
+        throw CtlFailure.badRequest(error.message);
+      }
+      final String? askedIn = askId == null ? null : askSessions[askId];
+      if (askedIn != null) {
+        return <String, Object?>{'sessionId': askedIn, kAgentAskIdKey: askId};
+      }
       final String? resumeId = call.optString('sessionId');
       AiAgentController? controller = resumeId == null
           ? null
           : sessions[resumeId];
       if (controller == null) {
-        controller = AiAgentController.headless(context);
+        controller = newController();
         if (!controller.hasProvider) {
           controller.dispose();
           throw const CtlFailure.rejected(
@@ -57,9 +89,16 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
       }
       final AgentSession agent = controller.ensureSession(scene: 'cli');
       sessions[agent.id] = controller;
-      // 不等这一轮跑完：终端轮询 `sessions/:id` 渲染进度并回答确认卡片。
-      unawaited(controller.send(text));
-      return <String, Object?>{'sessionId': agent.id};
+      // 不等这一轮跑完：终端轮询 `sessions/:id` 渲染进度并回答确认卡片，这句话
+      // 的下场（进了对话 / 被作废）按 askId 从同一个回包的 asks 里读。
+      unawaited(controller.send(text, askId: askId));
+      if (askId != null) {
+        askSessions[askId] = agent.id;
+        while (askSessions.length > _kAskSessionsKept) {
+          askSessions.remove(askSessions.keys.first);
+        }
+      }
+      return <String, Object?>{'sessionId': agent.id, kAgentAskIdKey: ?askId};
     }),
     CtlRoute.get('/api/admin/ai/agent/sessions/:id', (CtlCall call) async {
       final AiAgentController controller = session(call);
@@ -81,6 +120,7 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
           'pending': <String, Object?>{'kind': 'confirm', 'entryId': confirm},
         if (choice != null)
           'pending': <String, Object?>{'kind': 'choice', 'entryId': choice},
+        kAgentAsksKey: agent?.asks.toWire() ?? const <Map<String, Object?>>[],
       };
     }),
     CtlRoute.post('/api/admin/ai/agent/sessions/:id/answer', (
@@ -101,7 +141,7 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
       return null;
     }),
     CtlRoute.get('/api/admin/ai/agent/actions', (CtlCall call) async {
-      final FushiDatabase db = context.appModel.database;
+      final FushiDatabase db = database();
       final List<AiAgentActionRow> rows = await db.listAiAgentActions(
         sessionId: call.optString('sessionId'),
         limit: call.optInt('limit') ?? 50,
@@ -113,7 +153,7 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
       };
     }),
     CtlRoute.post('/api/admin/ai/agent/actions/:id/undo', (CtlCall call) async {
-      final AiAgentController controller = AiAgentController.headless(context);
+      final AiAgentController controller = newController();
       try {
         final AgentUndoResult result = await controller.toolbox.undo(
           call.params['id'] ?? '',
@@ -132,6 +172,9 @@ List<CtlRoute> buildAiAgentCtlRoutes(OpContext context) {
     }),
   ];
 }
+
+/// 记多少个最近的提问 id 用来认重发。
+const int _kAskSessionsKept = 64;
 
 Map<String, Object?> _actionJson(AiAgentActionRow r) => <String, Object?>{
   'id': r.id,

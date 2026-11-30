@@ -30,10 +30,10 @@ import 'package:fushi/src/sync/remote_disc_share.dart'
     show RemoteDiscTitleAudioUnsupported;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 const String _srtOriginal =
     '1\n'
@@ -55,10 +55,9 @@ FushiDatabase _memDb() =>
 LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
-}) => LocalLibraryHostService(
-  db: db,
+}) => partialLibraryHost(
+  database: () => db,
   dictionaryResourceRoot: work,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
   videoSubtitleExplicitLanguage: () => 'ja',
@@ -183,7 +182,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
 
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/movie',
         format: '.ass',
@@ -227,7 +226,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
 
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/movie',
         format: 'srt',
@@ -259,7 +258,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
 
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/show',
         format: 'srt',
@@ -287,7 +286,7 @@ void main() {
       final File again = File(p.join(work.path, 'upload2.tmp'))
         ..writeAsStringSync(_srtUploaded);
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           again,
           id: 'video/show',
           format: 'srt',
@@ -308,7 +307,7 @@ void main() {
       for (int i = 0; i < 2; i++) {
         final File upload = File(p.join(work.path, 'upload$i.tmp'))
           ..writeAsStringSync('$_srtUploaded\n$i\n');
-        await svc.importDefaultVideoSubtitle(
+        await svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/movie',
           format: 'srt',
@@ -336,7 +335,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/nope',
           format: 'srt',
@@ -344,7 +343,7 @@ void main() {
         throwsStateError,
       );
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/movie',
           format: 'exe',
@@ -368,7 +367,7 @@ void main() {
       vidDir = Directory(p.join(work.path, 'vids'))
         ..createSync(recursive: true);
       await _seedVideo(hostDb, vidDir);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,

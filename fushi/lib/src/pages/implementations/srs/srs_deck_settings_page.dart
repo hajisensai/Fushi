@@ -96,7 +96,7 @@ class SrsDeckSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
-  SrsDbStore? _store;
+  SrsCollection? _store;
   SrsDeckView? _deck;
   SrsDeckView? _owner;
   bool _hasParent = false;
@@ -304,7 +304,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   Future<void> _load() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) throw StateError('srs store unavailable');
       final SrsDeckTree tree = await store.deckTree();
       final SrsDeckView? deck = tree[widget.deckId];
@@ -582,7 +582,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   }
 
   Future<void> _save() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null || _deck == null || _saving) return;
     final Map<String, Object?>? changes = _changes();
     if (changes == null) {
@@ -597,7 +597,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       if (!mounted) return;
       // 已落库：表单此刻的样子就是新的基准，下面的 maybePop 不再被当成「有改动」拦下。
       _baseline = _formSnapshot();
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_settings_saved,
         severity: ToastSeverity.success,
@@ -615,7 +614,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   }
 
   Future<void> _rescheduleAll() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return;
     final bool ok = await showFushiConfirmDialog(
       context: context,
@@ -628,7 +627,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     if (!ok || !mounted) return;
     final int n = await store.rescheduleDeck(widget.deckId);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(msg: t.srs_settings_rescheduled(n: n));
   }
 
@@ -636,7 +634,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   /// 记忆率 / 算法 / 学习与重学步长 / 自动优化就对整棵子树生效（Anki 导入的子牌组常各带一份预设，逐个改
   /// 太累）。后代自己的每日上限不动；后代上写过的步长留在库里但不再生效（改回「单独设置」时又用上）。
   Future<void> _childrenInherit() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final List<String> targets = _ownDescendants;
     if (store == null || targets.isEmpty) return;
     final bool ok = await showFushiConfirmDialog(
@@ -658,7 +656,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         ),
     ]);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(
       msg: t.srs_settings_children_inherit_done(n: targets.length),
       severity: ToastSeverity.success,
@@ -690,7 +687,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       } else {
         FushiToast.show(msg: t.srs_settings_optimize_kept);
       }
-      bumpSrsRevision(ref);
       await _load();
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.optimize', e, stack);
@@ -705,7 +701,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   /// 「恢复默认参数」：清掉当前算法的参数组，触发基线重置为「此刻 + 当前有效复习条数」。
   Future<void> _resetParams() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsDeckView? owner = _owner;
     if (store == null || owner == null) return;
     final bool ok = await showFushiConfirmDialog(
@@ -718,18 +714,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     );
     if (!ok || !mounted) return;
     try {
-      final SrsOptimizationInput? input = await srsPrepareOptimization(
-        store,
-        owner.id,
-      );
-      await srsResetParams(
-        store,
-        owner.id,
-        owner.localAlgorithm,
-        reviewCount: input?.reviewCount ?? 0,
-      );
+      await store.resetDeckParams(owner.id);
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_settings_reset_params_done,
         severity: ToastSeverity.success,

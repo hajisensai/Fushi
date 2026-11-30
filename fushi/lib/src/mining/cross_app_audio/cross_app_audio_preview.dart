@@ -26,6 +26,7 @@ import 'package:fushi/src/mining/galgame_line_voice_window.dart'
 import 'package:fushi/src/mining/galgame_waveform_select.dart'
     show GalWaveformRange;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 
 /// 波形最多画这么多根柱（查词卡宽几百像素，再多也画不出来，只白白加大桥上的回包）。
 const int kCrossAppAudioPreviewMaxPeaks = 480;
@@ -157,9 +158,7 @@ Uint8List? _downmixForPreview(GalAudioSlice slice) {
 Future<CrossAppAudioPreview?> loadCrossAppAudioPreview(
   CrossAppAudioSnapshot snapshot,
 ) async {
-  final Directory dir = await Directory.systemTemp.createTemp(
-    kCrossAppAudioTempPrefix,
-  );
+  final Directory dir = await createScratchTemp(kCrossAppAudioTempPrefix);
   try {
     final CrossAppAudioFileSnapshot? file = await snapshot.materialize(dir);
     if (file == null) return null;

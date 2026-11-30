@@ -25,7 +25,10 @@ import 'package:fushi/src/media/music/acoustid_secret.dart';
 import 'package:fushi/src/media/music/metadata/music_dlsite_scraper.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/music/metadata/music_auxiliary_providers.dart';
 import 'package:fushi_engine/media/music/metadata/music_metadata_models.dart';
 import 'package:fushi_engine/media/music/metadata/music_metadata_provider.dart';
@@ -101,9 +104,7 @@ MusicAcoustidFingerprinter defaultMusicAcoustidFingerprinter({
   if (isMusicRemoteSourceTrack(sourceId: track.sourceId, path: track.path)) {
     return null;
   }
-  final Directory dir = Directory(
-    p.join(Directory.systemTemp.path, 'fushi_music_acoustid'),
-  );
+  final Directory dir = appScratchDirectory(AppStorageArea.musicAcoustidTemp);
   if (!dir.existsSync()) await dir.create(recursive: true);
   final String raw = p.join(
     dir.path,

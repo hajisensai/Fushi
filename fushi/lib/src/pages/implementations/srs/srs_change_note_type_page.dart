@@ -92,7 +92,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
   Future<void> _refreshPreview() async {
     final int seq = ++_previewSeq;
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return;
       final SrsNoteTypeChangePreview p = await store.previewNoteTypeChange(
         noteIds: widget.noteIds,
@@ -225,7 +225,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
     if (!ok || !mounted) return;
     setState(() => _applying = true);
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) throw StateError('srs store unavailable');
       await store.changeNoteType(
         noteIds: widget.noteIds,
@@ -234,7 +234,6 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
         templateMap: _templateMap,
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_change_type_done,
         severity: ToastSeverity.success,

@@ -91,8 +91,7 @@ Future<void> _seedLegacy(
 /// 新库里给 [_uid] 建绑定与本机身份（`identity`，G9-4），再开副本。
 Future<(SrsStorage, SrsDbStore)> _open() async {
   final SrsStorage srs = await openTestSrsStorage();
-  srs.core.sync2(<String, Object?>{
-    'op': 'identity',
+  srs.core.sync2(SrsKernelOp.identity, <String, Object?>{
     'profile': _uid,
     'now': DateTime.now().millisecondsSinceEpoch,
   });
@@ -228,11 +227,13 @@ void main() {
     // 补盐（bindingChanged）之后：内置重读（store 收到回包里的 bindingChanged 自己重读根上 ID）、偏好重归一，
     // 已是规范 ID 的稳定不变。
     final String defaultBefore = s.defaultDeckId;
-    final Map<String, Object?> salts = (await s.sync2Command(<String, Object?>{
-      'op': 'collection_salts_add',
-      'salts': <String>[_otherUid],
-      'now': DateTime.now().millisecondsSinceEpoch,
-    })).map;
+    final Map<String, Object?> salts = (await s.sync2Command(
+      SrsKernelOp.collectionSaltsAdd,
+      <String, Object?>{
+        'salts': <String>[_otherUid],
+        'now': DateTime.now().millisecondsSinceEpoch,
+      },
+    )).map;
     expect(salts['bindingChanged'], isNotNull);
     expect(s.debugBindingChanges, greaterThanOrEqualTo(1));
     expect(s.defaultDeckId, defaultBefore);
