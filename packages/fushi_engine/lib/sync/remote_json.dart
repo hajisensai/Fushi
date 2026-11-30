@@ -14,6 +14,11 @@
 /// 按已解析元素钉住：远端 JSON 原语（`SyncAssetStore.getJsonAsset`、
 /// `SyncBackendFileTrioMixin.readJsonById` 等）的结果只能直接交给本函数（或经
 /// `SyncAssetJson.readJsonAsset`），各取值入口交出的值既不含原始 JSON 也不是惰性值。
+///
+/// 解析回调会把原始 JSON 交给**别的库**里的声明（`store.readJsonAsset('a',
+/// Settings.fromJson)`、回调里 `Settings.fromJson(json as Map<String, Object?>)`）时，
+/// 那个声明在调用处看不到体，要标 [remoteJsonParser]：规则在它自己的库里按解析回调
+/// 查它（原始 JSON 与惰性值都不许流出），调用处才放行；没标的一律算流出。
 T parseRemoteJson<T>(
   String context,
   Object? document,
@@ -30,4 +35,16 @@ T parseRemoteJson<T>(
   } on NoSuchMethodError catch (e) {
     throw FormatException('$context: unexpected JSON shape ($e)');
   }
+}
+
+/// 标记：这个声明会在别的库的解析回调里收到原始 JSON，fushi_lints
+/// `fushi_remote_json_parse` 在声明处把它当解析回调查（见 [parseRemoteJson]）。
+///
+/// 只能标在静态分派、看得到体的声明上：顶层函数、`static` 方法、构造函数（含
+/// factory）、扩展成员。
+const RemoteJsonParser remoteJsonParser = RemoteJsonParser._();
+
+/// [remoteJsonParser] 的类型。
+final class RemoteJsonParser {
+  const RemoteJsonParser._();
 }

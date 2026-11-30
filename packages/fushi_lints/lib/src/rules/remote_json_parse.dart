@@ -40,10 +40,13 @@ import '../ratchet.dart';
 ///   - 按数据流（[_LazyFlow]）：解析回调、以及从它经调用 / 构造 / 拆下来可达的本库
 ///     可执行声明（函数、方法、构造函数——含 factory、初始化列表、重定向）合起来是
 ///     「区域」。沿数据流追两种值，都只许当场消费、不许流出区域：
-///     - **原始 JSON**：从解析回调的文档形参出发、静态类型在结构上仍含顶层类型
-///       （`Object` / `dynamic`）的值——文档本身、`as Map` / 下标 / `entries` 取出来
-///       没收窄的部分。每一步按当前表达式的静态类型重算：`as int`、判型提升、隐式
-///       向下转型到不含顶层类型的形参 / 字段就是消费（取值已在边界里做完）。
+///     - **原始 JSON**：产出者是解析回调的文档形参，与区域里 `dart:convert` 新解出
+///       来的值（JSON 解码的调用结果、拆下来的解码器——`jsonDecode(jsonEncode(j))`
+///       深拷贝、远端字段里套的一层 JSON 文本）；从它们出发、静态类型在结构上仍含
+///       顶层类型（`Object` / `dynamic`）的值——本身、`as Map` / 下标 / `entries`
+///       取出来没收窄的部分。区域里与文档无关的 `<Object?>[...]` 字面量不是产出者。
+///       每一步按当前表达式的静态类型重算：`as int`、判型提升、隐式向下转型到不含
+///       顶层类型的形参 / 字段就是消费（取值已在边界里做完）。
 ///     - **惰性值**：收窄的 `dart:core` 活视图（`cast` / `castFrom`：静态类型是急切的
 ///       `List<int>`，取值时的 `as` 却在之后）、静态类型含惰性类型的表达式、返回
 ///       惰性值的本库函数的调用。
@@ -57,15 +60,26 @@ import '../ratchet.dart';
 /// `_readManifestJson(…, parse)` 这类镜像 / 缓存包装）。它的调用处按取值入口判（回调
 /// 在那里查），它里面调用 / 转发这个形参不算流出。派生入口不享有原语豁免。
 ///
+/// **别的库的解析回调**（`store.readJsonAsset('a', Settings.fromJson)`、回调里
+/// `Settings.fromJson(json as Map<String, Object?>)`，`Settings` 在别的库）：调用处
+/// 看不到它的体，于是要在**声明处**查——声明标 `@remoteJsonParser`
+/// （`packages/fushi_engine/lib/sync/remote_json.dart`），规则在它自己的库里把它当
+/// 解析回调的根（形参与扩展成员的 `this` 是文档，区域 / 原始 JSON / 惰性值判法同上），
+/// 违反就在标记处报——只有交回原始 JSON（校验形状后原样返回的 helper）例外，调用处
+/// 把它的结果当原始 JSON 接着追；调用处原始 JSON 交给标了的声明算消费，交给没标的 SDK 以外的
+/// 体不可见声明（别的库、本库抽象 / `external` 成员、形参 / 实例字段里的函数值）一律
+/// 算流出。标记只能标在静态分派、看得到体的声明上（顶层函数、`static` 方法、构造、
+/// 扩展成员），且声明所在的库要在规则作用域里（否则声明处不会查，调用处不认）。
+///
+/// 函数值的体按全部来源展开：闭包、本库声明拆下来（连同覆写）、局部变量与本库顶层 /
+/// `static` 变量里的函数值（初始化表达式加本库里的全部赋值）。
+///
 /// 边界：
-/// - 体不可见的声明（别的库里的函数 / 构造、本库的抽象 / `external` 成员、函数值）：
-///   惰性值交给它们一律按流出算；原始 JSON 交给它们时按**声明签名**判——接收它的
-///   形参不含顶层类型就是在调用处定型（消费）；否则看它可能被留在哪：实例成员的
-///   接收者（运行时可能是字段更多的子类 / 实现，SDK 类型以外一律按能留住算）；调用
-///   结果（构造即所属类）与其余非函数实参按静态类型**连同名义类的实例字段**（传递地、
-///   按类型实参代换）能装下原始 JSON 就算流出；函数实参按「原始 JSON 交给这个函数值」
-///   接着判。体不可见的代码写进全局 / 静态状态、返回静态类型的子类型时多出的字段
-///   看不到。
+/// - SDK 里体不可见的声明：惰性值交给它们按流出算；原始 JSON 按**声明签名**判——接收
+///   它的形参不含顶层类型就是在调用处定型（消费）；否则看它可能被留在哪：实例成员的
+///   接收者（SDK 类型以外一律按能留住算）；调用结果（构造即所属类）与其余非函数实参按
+///   静态类型能装下原始 JSON 就算流出；函数实参按「原始 JSON 交给这个函数值」接着判。
+///   `dart:core` 成员另按 [_LazyFlow._coreKeeps] 的签名判法。
 /// - 可被覆写的实例成员按本库里静态目标与全部覆写的并集追；本库外的覆写（公开成员被
 ///   别的库的子类覆写）看不到。
 /// - 经字节下载再自行解码的读法（`getAsset` 落盘后 `jsonDecode`）不在原语判据内，
@@ -186,7 +200,7 @@ class _Collector extends RecursiveAstVisitor<void> {
       if (callback.staticType is! FunctionType) continue;
       final List<AstNode> scopes = <AstNode>[];
       final List<Expression> opaque = <Expression>[];
-      _callbackScopes(callback, <Object>{}, scopes, opaque);
+      _flow(typeSystem).functionScopes(callback, <Object>{}, scopes, opaque);
       String? why;
       for (final AstNode root in scopes) {
         why ??= _flow(typeSystem).escapeFrom(root);
@@ -213,6 +227,7 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   _LazyFlow _flow(TypeSystem typeSystem) => _LazyFlow(
     _declarations,
+    _units,
     typeSystem,
     _isFunnel,
     (Element? e) =>
@@ -220,48 +235,59 @@ class _Collector extends RecursiveAstVisitor<void> {
         _forwarded.values.any((Set<Element> s) => s.contains(e.baseElement)),
   );
 
-  /// [callback] 的去处（见 [_Declarations]）：看得到体的可执行作用域（闭包、局部变量
-  /// 里的闭包——全部来源——、本库声明的函数 / 方法 / 构造函数拆下来，可覆写的实例
-  /// 成员连同本库里的全部覆写）进 [scopes]；看不到体的函数值（别的库的声明拆下来、
-  /// 抽象 / `external` 成员、形参 / 字段 / getter 里的函数值……）进 [opaque]。
-  void _callbackScopes(
-    Expression callback,
-    Set<Object> seen,
-    List<AstNode> scopes,
-    List<Expression> opaque,
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    super.visitFunctionDeclaration(node);
+    _checkParserDeclaration(node.metadata, node.declaredFragment?.element);
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    super.visitMethodDeclaration(node);
+    _checkParserDeclaration(node.metadata, node.declaredFragment?.element);
+  }
+
+  @override
+  void visitConstructorDeclaration(ConstructorDeclaration node) {
+    super.visitConstructorDeclaration(node);
+    _checkParserDeclaration(node.metadata, node.declaredFragment?.element);
+  }
+
+  /// 标了 `@remoteJsonParser` 的声明（别的库的解析回调会把原始 JSON 交给它）：在
+  /// 声明处按解析回调查——它的形参是文档，区域、原始 JSON、惰性值的判法与取值入口
+  /// 的回调完全相同；扩展成员的 `this` 也是文档。
+  void _checkParserDeclaration(
+    NodeList<Annotation> metadata,
+    ExecutableElement? element,
   ) {
-    final Expression e = _LazyFlow._unwrapFunction(callback);
-    if (e is FunctionExpression) {
-      scopes.add(e.body);
-      return;
+    if (element == null) return;
+    Annotation? marker;
+    for (final Annotation a in metadata) {
+      if (_isParserMarker(a.elementAnnotation)) marker = a;
     }
-    final Element? element = _LazyFlow._tornOff(e);
-    if (element != null && !seen.add(element)) return;
-    final Element? base = element?.baseElement;
-    if (base is ExecutableElement) {
-      final List<ExecutableElement>? targets = _dispatchTargets(
-        _declarations,
-        base,
-      );
-      if (targets != null) {
-        for (final ExecutableElement t in targets) {
-          scopes.add(_declarations[t]!);
-        }
-        return;
-      }
-    }
-    if (base is LocalVariableElement) {
-      final AstNode? scope = _LazyFlow._scopeOf(e);
-      if (scope != null) {
-        final _Sources sources = _Sources(base);
-        scope.accept(sources);
-        for (final Expression source in sources.found) {
-          _callbackScopes(source, seen, scopes, opaque);
-        }
-        return;
-      }
-    }
-    opaque.add(e);
+    if (marker == null) return;
+    final TypeSystem? typeSystem = library?.typeSystem;
+    final AstNode? root = _declarations[element.baseElement];
+    final String? misuse =
+        _parserMisuse(element) ??
+        (root == null ? 'has no body to check' : null);
+    final String? why = misuse != null || root == null || typeSystem == null
+        ? null
+        : _flow(typeSystem).escapeFrom(root, self: element.baseElement);
+    if (misuse == null && why == null) return;
+    sites.add(
+      RuleSite(
+        marker,
+        RemoteJsonParse.rawResult,
+        misuse != null
+            ? '@${RemoteJsonParse.parserAnnotation} on ${element.name}, which '
+                  '$misuse; mark a top-level function, static method, '
+                  'constructor or extension member instead.'
+            : '@${RemoteJsonParse.parserAnnotation} ${element.name}: $why; '
+                  'consume it inside (type each field there; copy lazy views '
+                  'eagerly with List.of / Map.of, or iterate them there).',
+      ),
+    );
   }
 
   /// [element] 是不是 [enclosing]（派生取值入口）转发的回调形参。
@@ -563,6 +589,40 @@ class _DeclarationVisitor extends RecursiveAstVisitor<void> {
   }
 }
 
+/// [a] 是不是 `@remoteJsonParser`（[RemoteJsonParse.remoteJsonLibrary] 里的常量）。
+bool _isParserMarker(ElementAnnotation? a) {
+  final Element? e = a?.element;
+  return e is GetterElement &&
+      e.name == RemoteJsonParse.parserAnnotation &&
+      e.library.uri.toString() == RemoteJsonParse.remoteJsonLibrary;
+}
+
+/// `@remoteJsonParser` 只能标在静态分派、看得到体的声明上；不能时返回原因。
+/// 可覆写的实例成员在声明处查不到别的库里的覆写，局部函数别的库引用不到。
+String? _parserMisuse(ExecutableElement e) {
+  if (e.isAbstract || e.isExternal) return 'has no body to check';
+  if (e is LocalFunctionElement) return 'is a local function';
+  if (!e.isStatic &&
+      e is! ConstructorElement &&
+      e.enclosingElement is InterfaceElement) {
+    return 'is an overridable instance member (overrides are not checked)';
+  }
+  return null;
+}
+
+/// [e] 是不是在声明处按解析回调查过的声明：标了 `@remoteJsonParser`、标得合法，且
+/// 声明它的库在规则作用域里（声明处的检查会跑）。原始 JSON 交给它算当场消费。
+bool _isRemoteJsonParser(Element? e) {
+  final Element? base = e?.baseElement;
+  if (base is! ExecutableElement || _parserMisuse(base) != null) return false;
+  if (!base.metadata.annotations.any(_isParserMarker)) return false;
+  final String path = base.library.firstFragment.source.fullName.replaceAll(
+    r'\',
+    '/',
+  );
+  return RemoteJsonParse.ledger.scope.any((String s) => path.contains('/$s'));
+}
+
 /// 本库可执行声明表 → 按名字索引的实例成员（[_dispatchTargets] 找覆写用）。
 final Expando<Map<String, List<ExecutableElement>>> _instanceMembers =
     Expando<Map<String, List<ExecutableElement>>>();
@@ -618,8 +678,9 @@ enum _Link { none, contents, itself }
 
 /// 解析回调里的逃逸分析（`raw_result` 判据二）。
 ///
-/// **原始 JSON**：解析回调的文档形参，以及沿数据流从它得到、静态类型在结构上仍含
-/// 顶层类型（`Object` / `dynamic`；类型形参按上界）的值。
+/// **原始 JSON**：解析回调（或标了 `@remoteJsonParser` 的声明）的文档形参、区域里
+/// `dart:convert` 新解出的值（见 [producedBy]），以及沿数据流从它们得到、静态类型在
+/// 结构上仍含顶层类型（`Object` / `dynamic`；类型形参按上界）的值。
 ///
 /// **惰性值**：之后再用时才去读它背后的数据的值——
 /// - `dart:core` 的活视图：`cast` / `castFrom` 的结果，只要有一个目标类型实参比 JSON
@@ -643,11 +704,12 @@ enum _Link { none, contents, itself }
 /// 本库扩展成员的 `this`、交给 `dart:core` 调用的闭包的形参（原始 JSON）、条件 / 括号 /
 /// `as` / `!` / `??`、记录 / 集合字面量、被留住的 `dart:core` 结果继续沿数据流追；本库
 /// 函数返回它，调用处接着追。其余去向（解析回调 / 嵌套闭包 / 构造的返回值、`yield`、
-/// 字段（字段形参、初始化列表、赋值）/ 顶层变量、体不可见的函数 / 构造（原始 JSON 按
-/// 签名判，见 [_invisible]）、`dart:core` 以外的调用……）都算流出。
+/// 字段（字段形参、初始化列表、赋值）/ 顶层变量、体不可见的函数 / 构造（原始 JSON 交给
+/// 标了 `@remoteJsonParser` 的是消费，SDK 的按签名判，见 [_invisible]）、`dart:core` 以外的调用……）都算流出。
 final class _LazyFlow {
   _LazyFlow(
     this._declarations,
+    this._units,
     this._typeSystem,
     this._isFunnel,
     this._isForwarded,
@@ -655,6 +717,9 @@ final class _LazyFlow {
 
   /// 见 [_Declarations]。
   final Map<Element, AstNode> _declarations;
+
+  /// 本库全部编译单元（找顶层 / `static` 变量的来源）。
+  final List<CompilationUnit> _units;
   final TypeSystem _typeSystem;
   final bool Function(ExecutableElement) _isFunnel;
 
@@ -669,6 +734,9 @@ final class _LazyFlow {
 
   /// 解析回调的可执行作用域（闭包体，或拆下来的本库声明的作用域）。
   late AstNode _root;
+
+  /// [_root] 是标了 `@remoteJsonParser` 的声明（见 [escapeFrom]）。
+  bool _rootIsParser = false;
   final Set<(Expression, bool)> _visited = <(Expression, bool)>{};
 
   bool isFunnelCall(MethodInvocation node) {
@@ -677,20 +745,23 @@ final class _LazyFlow {
   }
 
   /// 以 [root] 为解析回调的可执行作用域：有原始 JSON / 惰性值流出时返回描述，否则
-  /// null。
-  String? escapeFrom(AstNode root) {
+  /// null。[self] 是标了 `@remoteJsonParser` 的声明本身（扩展成员的 `this` 也是文档）。
+  String? escapeFrom(AstNode root, {ExecutableElement? self}) {
     _root = root;
+    _rootIsParser = self != null;
     final List<AstNode> region = _region(root);
+    final Element? extension = self?.enclosingElement;
     while (true) {
       final int before = _returnsLazy.length;
       _visited.clear();
-      for (final FormalParameterElement p in _parametersOf(root)) {
-        if (!_carriesRaw(p.type)) continue;
-        final String? why =
-            p is FieldFormalParameterElement || p is SuperFormalParameterElement
-            ? _intoParameter(p, _rawJson)
-            : _readsOf(p, root, _rawJson);
-        if (why != null) return 'raw JSON ${p.name} $why';
+      final String? fromParameters = _rawIntoParameters(root, _rawJson);
+      if (fromParameters != null) return 'raw JSON $fromParameters';
+      if (self != null &&
+          !self.isStatic &&
+          extension is ExtensionElement &&
+          _carriesRaw(extension.extendedType)) {
+        final String? why = _intoThis(self, null, _rawJson, <Element>{});
+        if (why != null) return 'raw JSON this $why';
       }
       for (final AstNode scope in region) {
         final _Producers producers = _Producers(this);
@@ -704,11 +775,133 @@ final class _LazyFlow {
     }
   }
 
+  /// 原始 JSON 交给可执行作用域 [root] 的形参（类型含顶层类型的）：追每个形参，流出
+  /// 时返回「形参名 + 去向」。
+  String? _rawIntoParameters(AstNode root, _Flow f) {
+    for (final FormalParameterElement p in _parametersOf(root)) {
+      if (!_carriesRaw(p.type)) continue;
+      final String? why = _intoRootParameter(root, p, f);
+      if (why != null) return '${p.name} $why';
+    }
+    return null;
+  }
+
+  /// 落进可执行作用域 [root] 的形参 [p]：字段形参 / `super.x` 形参按 [_intoParameter]，
+  /// 其余追它在 [root] 里的读取（闭包的形参没有声明表条目，只能这样找）。
+  String? _intoRootParameter(AstNode root, FormalParameterElement p, _Flow f) =>
+      p is FieldFormalParameterElement || p is SuperFormalParameterElement
+      ? _intoParameter(p, f)
+      : _readsOf(p, root, f);
+
+  /// 作实参 [argument] 交给被调用的函数值 [function]：它实际可能执行的体
+  /// （[functionScopes]）里对应的形参接着追；体不可见的——惰性值流出，原始 JSON 按
+  /// [_intoOpaqueFunction] 判。原始 JSON 交给标了 `@remoteJsonParser` 的声明是消费。
+  String? _intoInvokedFunction(
+    Expression function,
+    Argument argument,
+    _Flow f,
+  ) {
+    final List<AstNode> scopes = <AstNode>[];
+    final List<Expression> opaque = <Expression>[];
+    functionScopes(function, <Object>{}, scopes, opaque, parsersChecked: f.raw);
+    for (final AstNode root in scopes) {
+      final FormalParameterElement? p = _parameterIn(
+        _parametersOf(root),
+        argument,
+      );
+      if (p == null) return 'is passed to $function';
+      final String? why = _intoRootParameter(root, p, f);
+      if (why != null) return why;
+    }
+    for (final Expression o in opaque) {
+      if (_isForwarded(_tornOff(o))) continue;
+      final String? why = f.raw
+          ? _intoOpaqueFunction(o, f)
+          : 'is passed to $o, whose body is not visible';
+      if (why != null) return why;
+    }
+    return null;
+  }
+
   /// 解析回调的函数值 [callback] 体不可见（别的库的声明拆下来、抽象成员、形参 /
-  /// 字段里的函数值）：文档交给它，按签名判（见 [_intoOpaqueFunction]）。
+  /// 字段里的函数值）：文档交给它（见 [_intoOpaqueFunction]）。
   String? intoOpaqueCallback(Expression callback) {
     final String? why = _intoOpaqueFunction(callback, _rawJson);
     return why == null ? null : 'raw JSON $why';
+  }
+
+  /// 函数值 [value] 实际可能执行的体：看得到体的可执行作用域进 [scopes]——闭包；
+  /// 本库声明的函数 / 方法 / 构造函数拆下来（可覆写的实例成员连同本库里的全部覆写，
+  /// 见 [_Declarations]）；局部变量、本库顶层 / `static` 变量里的函数值按它的全部来源
+  /// （初始化表达式与本库里的全部赋值）展开。[parsersChecked] 时（交给它的只有原始
+  /// JSON），标了 `@remoteJsonParser` 的声明在它自己的库里按解析回调查过，两边都不
+  /// 进。其余体不可见的函数值（别的库的声明拆下来、抽象 / `external` 成员、形参 /
+  /// 实例字段 / getter 里的函数值……）进 [opaque]。
+  void functionScopes(
+    Expression value,
+    Set<Object> seen,
+    List<AstNode> scopes,
+    List<Expression> opaque, {
+    bool parsersChecked = true,
+  }) {
+    final Expression e = _unwrapFunction(value);
+    if (e is FunctionExpression) {
+      scopes.add(e.body);
+      return;
+    }
+    final Element? element = _tornOff(e);
+    if (element != null && !seen.add(element)) return;
+    final Element? base = element?.baseElement;
+    if (parsersChecked && _isRemoteJsonParser(base)) return;
+    if (base is ExecutableElement) {
+      final List<ExecutableElement>? targets = _dispatchTargets(
+        _declarations,
+        base,
+      );
+      if (targets != null) {
+        for (final ExecutableElement t in targets) {
+          scopes.add(_declarations[t]!);
+        }
+        return;
+      }
+    }
+    final List<Expression>? sources = _variableSources(e, base);
+    if (sources != null) {
+      for (final Expression source in sources) {
+        functionScopes(
+          source,
+          seen,
+          scopes,
+          opaque,
+          parsersChecked: parsersChecked,
+        );
+      }
+      return;
+    }
+    opaque.add(e);
+  }
+
+  /// [at] 处读到的变量 [variable] 的全部来源；不是看得到来源的变量时 null。局部变量在
+  /// 它所在的可执行作用域里找；本库的顶层 / `static` 变量（经合成 getter 读）在本库
+  /// 全部编译单元里找，一个来源都没有（别的库、只在别处赋值）按看不到算。
+  List<Expression>? _variableSources(Expression at, Element? variable) {
+    if (variable is LocalVariableElement) {
+      final AstNode? scope = _scopeOf(at);
+      if (scope == null) return null;
+      final _Sources sources = _Sources(variable);
+      scope.accept(sources);
+      return sources.found;
+    }
+    if (variable is GetterElement && variable.isOriginVariable) {
+      final Element v = variable.variable.baseElement;
+      if (v is FieldElement && !v.isStatic) return null;
+      final _Sources sources = _Sources(v);
+      for (final CompilationUnit u in _units) {
+        u.accept(sources);
+      }
+      return sources.found.isEmpty ? null : sources.found;
+    }
+    return null;
   }
 
   /// 可执行作用域 [root] 的形参（闭包 / 函数 / 方法 / 构造）。
@@ -744,7 +937,13 @@ final class _LazyFlow {
     return region;
   }
 
-  /// [node] 若是惰性值 / 本库函数返回的原始 JSON，返回它是什么与从它出发的流。
+  /// [node] 若是惰性值 / 原始 JSON 的产出者，返回它是什么与从它出发的流。原始 JSON
+  /// 的产出者（文档形参之外）：本库函数返回的原始 JSON；`dart:convert` 成员与标了
+  /// `@remoteJsonParser` 的声明的调用结果或拆下来的函数值、静态类型含顶层类型的——
+  /// JSON 解码（`jsonDecode` / `JsonCodec.decode` / `JsonDecoder.convert`，经 `Codec` /
+  /// `Converter` 的同类调用）新造出的原始 JSON（`jsonDecode(jsonEncode(j))` 深拷贝、
+  /// 远端字段里再套一层 JSON 文本），标了的 helper 校验形状后交回的原始 JSON；拆下来
+  /// 的按「调用它得到原始 JSON」的函数值追。
   List<(String, _Flow)> producedBy(Expression node) {
     final _Flow self = (lazy: node.staticType, carried: false, raw: false);
     if (node is MethodInvocation && _isNarrowingView(node)) {
@@ -762,10 +961,30 @@ final class _LazyFlow {
       PropertyAccess(:final SimpleIdentifier propertyName) =>
         propertyName.element,
       SimpleIdentifier() => node.element,
+      InstanceCreationExpression(:final ConstructorName constructorName) =>
+        constructorName.element,
       _ => null,
     };
     final bool isCall =
-        node is MethodInvocation || node is FunctionExpressionInvocation;
+        node is MethodInvocation ||
+        node is FunctionExpressionInvocation ||
+        node is InstanceCreationExpression;
+    final DartType? produced = node.staticType;
+    if (callee is ExecutableElement &&
+        produced != null &&
+        _carriesRaw(produced) &&
+        (callee.library.uri.toString() == 'dart:convert' ||
+            _isRemoteJsonParser(callee))) {
+      final String source = _isRemoteJsonParser(callee)
+          ? '@${RemoteJsonParse.parserAnnotation} ${callee.name}'
+          : 'dart:convert ${callee.name}';
+      out.add((
+        isCall
+            ? 'raw JSON returned by $source'
+            : 'a function returning raw JSON torn off ($source)',
+        _rawJson,
+      ));
+    }
     if (callee is ExecutableElement && (isCall || callee is GetterElement)) {
       for (final ExecutableElement t
           in _dispatchTargets(_declarations, callee) ??
@@ -882,8 +1101,11 @@ final class _LazyFlow {
         if (!identical(parent.prefix, e)) return null;
         return _receiver(parent, identifier.element, f);
       case IndexExpression():
-        // 下标取值当场读；从装着惰性值的集合 / 映射里取出来的元素可能就是它。
-        return identical(parent.target, e) ? _receiver(parent, null, f) : null;
+        // 作接收者：下标取值当场读；从装着惰性值的集合 / 映射里取出来的元素可能就是它。
+        // 作键：按下标运算符的声明签名判（`[]=` 的键随接收者留住）。
+        return identical(parent.index, e)
+            ? _indexKey(parent, f)
+            : _receiver(parent, null, f);
       case ForEachParts():
         return f.carried ? _iterated(parent, f) : null;
       case SpreadElement():
@@ -1112,6 +1334,12 @@ final class _LazyFlow {
     };
     // 调用派生取值入口转发的回调形参 = 交给回调（在派生入口的调用处另判）。
     if (_isForwarded(callee)) return null;
+    // 调用函数值（局部 / 顶层 / static 变量、形参、字段里的函数）：交给它实际可能
+    // 执行的体。
+    if (invocation is FunctionExpressionInvocation &&
+        invocation.element == null) {
+      return _intoInvokedFunction(invocation.function, argument, f);
+    }
     if (callee is! ExecutableElement || invocation == null) {
       return 'is passed to code the rule cannot see';
     }
@@ -1130,12 +1358,18 @@ final class _LazyFlow {
   /// 交给本库可执行声明 [callee] 的实参：追到它声明处的形参。重定向 factory
   /// （`factory X.a(v) = Y.b;`）把实参原样转给目标构造，接着追目标；可覆写的实例成员
   /// 追本库里全部覆写的形参（见 [_dispatchTargets]）；体不可见按 [_invisible] 判。
+  /// 原始 JSON 交给标了 `@remoteJsonParser` 的声明是消费（它在声明处按解析回调查）。
+  /// [argument] 为 null 时是下标运算符（`[]` / `[]=`）的键，对应第一个形参。
   String? _intoCallee(
     ExecutableElement callee,
-    Argument argument,
+    Argument? argument,
     AstNode invocation,
     _Flow f,
   ) {
+    if (f.raw && _isRemoteJsonParser(callee)) return null;
+    FormalParameterElement? parameterOf(ExecutableElement t) => argument == null
+        ? t.formalParameters.firstOrNull
+        : _declaredParameter(t, argument);
     ExecutableElement target = callee;
     final Set<Element> seen = <Element>{target};
     while (true) {
@@ -1152,16 +1386,10 @@ final class _LazyFlow {
       target,
     );
     if (targets == null) {
-      return _invisible(
-        target,
-        _declaredParameter(target, argument),
-        invocation,
-        argument,
-        f,
-      );
+      return _invisible(target, parameterOf(target), invocation, argument, f);
     }
     for (final ExecutableElement t in targets) {
-      final FormalParameterElement? parameter = _declaredParameter(t, argument);
+      final FormalParameterElement? parameter = parameterOf(t);
       if (parameter == null) return 'is passed to ${t.name}';
       final String? why = _intoParameter(parameter, f);
       if (why != null) return why;
@@ -1169,11 +1397,14 @@ final class _LazyFlow {
     return null;
   }
 
-  /// 交给体不可见的 [callee]（别的库、抽象 / `external`）：惰性值一律流出。原始 JSON
-  /// 按**声明签名**判：接收它的形参 [parameter] 不含顶层类型就是在调用处定型（消费）；
-  /// 否则看它能被留在哪——调用结果（构造即所属类）、实例成员的接收者、其余非函数
-  /// 实参——这些类型连同名义类的实例字段能装下原始 JSON（[_canHoldRaw]）就算流出；
-  /// 函数实参会拿到它，按 [_intoFunctionArguments] 接着判。
+  /// 交给体不可见的 [callee]（别的库、抽象 / `external`）：惰性值一律流出。原始 JSON：
+  /// 接收它的形参 [parameter] 不含顶层类型就是在调用处定型（消费）；否则——
+  /// - SDK 以外的声明：标了 `@remoteJsonParser`（在它自己的库里按解析回调查过，见
+  ///   [_isRemoteJsonParser]）是消费，没标的算流出——它体内拿原始 JSON 造出的惰性值
+  ///   （收窄的 `cast` 视图进 `List<int>` 字段）在这里看不到；
+  /// - SDK 声明按**声明签名**判：看它能被留在哪——调用结果（构造即所属类）、实例
+  ///   成员的接收者、其余非函数实参——这些类型连同名义类的实例字段能装下原始 JSON
+  ///   （[_canHoldRaw]）就算流出；函数实参会拿到它，按 [_intoFunctionArguments] 接着判。
   String? _invisible(
     ExecutableElement callee,
     FormalParameterElement? parameter,
@@ -1186,6 +1417,13 @@ final class _LazyFlow {
         : '${callee.name}';
     if (!f.raw) return 'is passed to $what, whose body is not visible';
     if (parameter != null && !_carriesRaw(parameter.type)) return null;
+    if (!callee.library.isInSdk) {
+      return _isRemoteJsonParser(callee)
+          ? null
+          : 'is passed to $what, whose body is not visible here (mark it '
+                '@${RemoteJsonParse.parserAnnotation} so its own library '
+                'checks it)';
+    }
     final Element? container = callee.enclosingElement;
     final DartType? self = switch (container) {
       InterfaceElement() => container.thisType,
@@ -1205,8 +1443,9 @@ final class _LazyFlow {
       _ => null,
     };
     final ArgumentList? arguments = _argumentsOf(invocation);
-    // 实例成员可能把它存进接收者（扩展成员的接收者就是它自己，不算）。接收者的运行时
-    // 类型可能是看不到的子类 / 实现、字段多于静态类型，除 SDK 类型外一律按能留住算。
+    // SDK 实例成员可能把它存进接收者（扩展成员的接收者就是它自己，不算）。接收者的
+    // 运行时类型可能是看不到的子类 / 实现、字段多于静态类型，除 SDK 类型外一律按能
+    // 留住算。
     final DartType? holder =
         container is InterfaceElement &&
             !callee.isStatic &&
@@ -1257,45 +1496,36 @@ final class _LazyFlow {
     return null;
   }
 
-  /// 原始 JSON 交给函数值 [value]：闭包追形参（类型含顶层类型的）在体里的读取；
-  /// 本库声明拆下来追声明处形参（连同覆写）；体不可见按 [_intoOpaqueFunction] 判。
+  /// 原始 JSON 交给函数值 [value]：它实际可能执行的体（[functionScopes]——闭包、本库
+  /// 声明连同覆写、局部 / 顶层 / `static` 变量里的函数值的全部来源）追形参（类型含
+  /// 顶层类型的）的去向；体不可见的按 [_intoOpaqueFunction] 判。交给取值入口、派生
+  /// 入口转发的回调形参是消费（另判）。
   String? _intoFunctionValue(Expression value, _Flow f) {
     if (value.staticType is! FunctionType) return null;
-    final Expression e = _unwrapFunction(value);
-    if (e is FunctionExpression) {
-      for (final FormalParameter p
-          in e.parameters?.parameters ?? const <FormalParameter>[]) {
-        final FormalParameterElement? element = p.declaredFragment?.element;
-        if (element == null || !_carriesRaw(element.type)) continue;
-        final String? why = _readsOf(element, e.body, f);
-        if (why != null) return why;
-      }
-      return null;
+    final Element? element = _tornOff(_unwrapFunction(value))?.baseElement;
+    if (element is ExecutableElement && _isFunnel(element)) return null;
+    final List<AstNode> scopes = <AstNode>[];
+    final List<Expression> opaque = <Expression>[];
+    functionScopes(value, <Object>{}, scopes, opaque);
+    for (final AstNode root in scopes) {
+      final String? why = _rawIntoParameters(root, f);
+      if (why != null) return why;
     }
-    final Element? element = _tornOff(e)?.baseElement;
-    if (element is ExecutableElement && !_isFunnel(element)) {
-      final List<ExecutableElement>? targets = _dispatchTargets(
-        _declarations,
-        element,
-      );
-      if (targets != null) {
-        for (final ExecutableElement t in targets) {
-          for (final FormalParameterElement p in t.formalParameters) {
-            if (!_carriesRaw(p.type)) continue;
-            final String? why = _intoParameter(p, f);
-            if (why != null) return why;
-          }
-        }
-        return null;
-      }
+    for (final Expression o in opaque) {
+      if (_isForwarded(_tornOff(o))) continue;
+      final String? why = _intoOpaqueFunction(o, f);
+      if (why != null) return why;
     }
-    if (_isForwarded(element)) return null;
-    return _intoOpaqueFunction(e, f);
+    return null;
   }
 
-  /// 原始 JSON 交给体不可见的函数值 [fn]：按它的静态函数类型判——接收它的形参都不含
-  /// 顶层类型就是在调用处定型；否则返回类型、实例方法拆下来时的接收者能装下原始
-  /// JSON（[_canHoldRaw]）就算流出。函数值捕获了什么看不到（边界）。
+  /// 原始 JSON 交给体不可见的函数值 [fn]：接收它的形参都不含顶层类型就是在调用处
+  /// 定型（按静态函数类型）；否则——
+  /// - 不是 SDK 声明拆下来的（别的库的声明、抽象成员、形参 / 实例字段 / getter 里的
+  ///   函数值）：标了 `@remoteJsonParser` 的声明是消费，其余算流出（体内造出的惰性值
+  ///   看不到，同 [_invisible]）；
+  /// - SDK 声明拆下来的：返回类型、实例方法拆下来时的接收者能装下原始 JSON
+  ///   （[_canHoldRaw]）就算流出。
   String? _intoOpaqueFunction(Expression fn, _Flow f) {
     final DartType? type = fn.staticType;
     if (type is! FunctionType) return null;
@@ -1305,6 +1535,14 @@ final class _LazyFlow {
       return null;
     }
     final Element? element = _tornOff(fn);
+    final Element? declared = element?.baseElement;
+    if (declared is! ExecutableElement || !declared.library.isInSdk) {
+      return _isRemoteJsonParser(declared)
+          ? null
+          : 'is handed to $fn, whose body is not visible here (mark the '
+                'declaration @${RemoteJsonParse.parserAnnotation} so its own '
+                'library checks it)';
+    }
     final Expression? target = switch (fn) {
       PropertyAccess() => fn.realTarget,
       PrefixedIdentifier() => fn.prefix,
@@ -1409,6 +1647,60 @@ final class _LazyFlow {
       argument,
     );
     if (parameter == null) return null;
+    return _coreKeeps(
+      invocation,
+      switch (invocation) {
+        MethodInvocation() => invocation.realTarget,
+        _ => null,
+      },
+      base,
+      parameter,
+      f,
+    );
+  }
+
+  /// 作下标运算符 [access] 的键：读（`[]`）还是写（`[]=`——赋值、复合赋值、`++` /
+  /// `--` 的左侧）按解析到的运算符声明判。`dart:core` 的按声明签名（[_coreKeeps]：
+  /// `Map.[]=(K key, V value)` 的键随接收者留住，`Map.[](Object? key)` 不留住）；
+  /// 别的运算符按 [_intoCallee]（本库的追形参，体不可见按 [_invisible]）。动态接收者
+  /// 解析不到运算符：写进去按流出算，读当场消费。
+  String? _indexKey(IndexExpression access, _Flow f) {
+    final AstNode? p = access.parent;
+    final bool write = switch (p) {
+      AssignmentExpression(:final Expression leftHandSide) => identical(
+        leftHandSide,
+        access,
+      ),
+      PrefixExpression(:final Expression operand) ||
+      PostfixExpression(:final Expression operand) =>
+        identical(operand, access) &&
+            (p as CompoundAssignmentExpression).writeElement != null,
+      _ => false,
+    };
+    final Element? op = write
+        ? (p! as CompoundAssignmentExpression).writeElement
+        : access.element;
+    if (op is! MethodElement) {
+      return write ? 'is used as a key the rule cannot resolve' : null;
+    }
+    final MethodElement base = op.baseElement;
+    if (base.library.isDartCore) {
+      final FormalParameterElement? key = base.formalParameters.firstOrNull;
+      if (key == null) return null;
+      return _coreKeeps(write ? null : access, access.realTarget, base, key, f);
+    }
+    return _intoCallee(base, null, access, f);
+  }
+
+  /// [_coreArgument] 的判法：交给 `dart:core` 成员 [base] 的形参 [parameter] 的值被不
+  /// 被调用结果 [result] / 接收者 [receiver] 留住（见 [_coreArgument]）。
+  String? _coreKeeps(
+    Expression? result,
+    Expression? receiver,
+    ExecutableElement base,
+    FormalParameterElement parameter,
+    _Flow f,
+  ) {
     final Element? container = base.enclosingElement;
     final Set<Element> own = <Element>{
       if (container is InstanceElement)
@@ -1420,16 +1712,13 @@ final class _LazyFlow {
     };
     bool keeps(_Link link) =>
         link == _Link.itself || (link == _Link.contents && f.carried);
-    if (keeps(_linkOf(parameter.type, all)) &&
+    if (result != null &&
+        keeps(_linkOf(parameter.type, all)) &&
         (base is ConstructorElement ||
             _linkOf(base.returnType, all) != _Link.none)) {
-      final String? why = _follow(invocation, _carried(f));
+      final String? why = _follow(result, _carried(f));
       if (why != null) return why;
     }
-    final Expression? receiver = switch (invocation) {
-      MethodInvocation() => invocation.realTarget,
-      _ => null,
-    };
     if (receiver != null &&
         !base.isStatic &&
         base is! ConstructorElement &&
@@ -1572,7 +1861,11 @@ final class _LazyFlow {
     if (f.raw && !_carriesRaw(_returnTypeOf(body))) return null;
     final AstNode? owner = body.parent;
     if (identical(body, _root) || identical(owner, _root)) {
-      return 'is returned from the parse callback';
+      // 标了 `@remoteJsonParser` 的声明可以交回原始 JSON（校验形状后原样返回的
+      // helper）：调用处把结果当原始 JSON 接着追（见 [producedBy]）。
+      return f.raw && _rootIsParser
+          ? null
+          : 'is returned from the parse callback';
     }
     if (owner is ConstructorDeclaration) {
       return 'is returned from the constructor of '
@@ -1615,8 +1908,13 @@ final class _LazyFlow {
   static FormalParameterElement? _declaredParameter(
     ExecutableElement callee,
     Argument argument,
+  ) => _parameterIn(callee.formalParameters, argument);
+
+  /// [params] 里与 [argument] 对应的形参（具名按名字、位置按序号）。
+  static FormalParameterElement? _parameterIn(
+    List<FormalParameterElement> params,
+    Argument argument,
   ) {
-    final List<FormalParameterElement> params = callee.formalParameters;
     if (argument is NamedArgument) {
       for (final FormalParameterElement p in params) {
         if (p.isNamed && p.name == argument.name.lexeme) return p;
@@ -1717,8 +2015,8 @@ final class _LazyFlow {
   static String? _lazyType(DartType t) => _Collector._rawOrLazy(t, raw: false);
 }
 
-/// 区域里的惰性值与本库函数返回的原始 JSON（只取「值」位置的表达式：不取被调用的
-/// 方法名、成员名、声明本身）。
+/// 区域里的惰性值与文档形参以外的原始 JSON 产出者（见 [_LazyFlow.producedBy]；只取
+/// 「值」位置的表达式：不取被调用的方法名、成员名、声明本身）。
 class _Producers extends GeneralizingAstVisitor<void> {
   _Producers(this.flow);
 
@@ -1789,7 +2087,7 @@ class _Producers extends GeneralizingAstVisitor<void> {
 /// 可执行作用域里引用到的本库可执行声明（调用、拆下来、构造、`super(...)` /
 /// `this(...)`、重定向 factory 的目标、隐式调用的父类构造；可覆写的实例成员连同本库
 /// 里的覆写）的作用域。交给取值入口的实参（它自己的解析回调）不算这个回调可达——那次
-/// 调用处另判。
+/// 调用处另判；标了 `@remoteJsonParser` 的声明也不算——它在声明处按解析回调查。
 class _References extends RecursiveAstVisitor<void> {
   _References(this.declarations, this.flow);
 
@@ -1799,7 +2097,8 @@ class _References extends RecursiveAstVisitor<void> {
 
   void _add(Element? element) {
     final Element? base = element?.baseElement;
-    if (base is! ExecutableElement) return;
+    // 标了 `@remoteJsonParser` 的声明是自己的区域根，在声明处查。
+    if (base is! ExecutableElement || _isRemoteJsonParser(base)) return;
     for (final ExecutableElement t
         in _dispatchTargets(declarations, base) ??
             const <ExecutableElement>[]) {
@@ -1989,17 +2288,19 @@ class _Reads extends RecursiveAstVisitor<void> {
   }
 }
 
-/// 局部变量的全部来源：初始化表达式与赋值右值。
+/// 变量（局部变量、顶层 / `static` 变量）的全部来源：初始化表达式与赋值右值
+/// （顶层 / `static` 变量的赋值写的是它的合成 setter）。
 class _Sources extends RecursiveAstVisitor<void> {
   _Sources(this.variable);
 
-  final LocalVariableElement variable;
+  final Element variable;
   final List<Expression> found = <Expression>[];
 
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
     final Expression? init = node.initializer;
-    if (init != null && node.declaredFragment?.element == variable) {
+    if (init != null &&
+        node.declaredFragment?.element.baseElement == variable) {
       found.add(init);
     }
     super.visitVariableDeclaration(node);
@@ -2007,8 +2308,10 @@ class _Sources extends RecursiveAstVisitor<void> {
 
   @override
   void visitAssignmentExpression(AssignmentExpression node) {
-    final Expression lhs = node.leftHandSide;
-    if (lhs is SimpleIdentifier && lhs.element?.baseElement == variable) {
+    final Element? written = node.writeElement?.baseElement;
+    if (written == variable ||
+        (written is SetterElement &&
+            written.variable.baseElement == variable)) {
       found.add(node.rightHandSide);
     }
     super.visitAssignmentExpression(node);

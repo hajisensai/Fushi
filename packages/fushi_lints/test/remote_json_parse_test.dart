@@ -6,6 +6,12 @@ import 'rule_test_base.dart';
 const String _remoteJson = '''
 T parseRemoteJson<T>(String context, Object? document, T Function(Object? json) parse) =>
     parse(document);
+
+const RemoteJsonParser remoteJsonParser = RemoteJsonParser._();
+
+final class RemoteJsonParser {
+  const RemoteJsonParser._();
+}
 ''';
 
 const String _assetStore = '''
@@ -626,16 +632,22 @@ Future<void> read(SyncAssetStore store) async {
     },
     // 反向：逐字段定型后进模型不拦——`as` 成 int / String、`dynamic` 隐式向下转型到
     // 形参类型、带类型的模式变量、非收窄 cast 后逐字段取值、本库 helper 把字段定型后
-    // 交出、`forEach` 回调里判型后累加、`jsonEncode` 成文本（按签名消费）、别的库的
-    // 模型类构造（字段都不含顶层类型）。
+    // 交出、`forEach` 回调里判型后累加、`jsonEncode` 成文本（按签名消费）、别的库标了
+    // `@remoteJsonParser` 的解析函数（在它自己的库里查过）。
     'rawJson_typedFieldByField_clean': (RemoteJsonParseTest t) async {
-      t.writePackageFile('lib/src/sync/typed_model.dart', '''
+      final String model = t.writePackageFile(
+        'lib/src/sync/typed_model.dart',
+        '''
+import 'package:fushi_engine/sync/remote_json.dart';
+
 class Typed {
   Typed(this.n);
+  @remoteJsonParser
   factory Typed.fromJson(Map<String, Object?> m) => Typed(m['n']! as int);
   final int n;
 }
-''');
+''',
+      );
       final String path = t.writePackageFile(_consumer, '''
 import 'dart:convert';
 
@@ -685,6 +697,7 @@ Future<void> read(SyncAssetStore store) async {
 }
 ''');
       await t.assertNoDiagnosticsInFile(path);
+      await t.assertNoDiagnosticsInFile(model);
     },
     // wave1h 复审 low（体不可见的被调方）：probeG——抽象方法的空体不是「当场消费」。
     // 自拟同类：`external` 函数；具体实例方法被本库子类覆写、覆写把视图存进字段
@@ -795,6 +808,282 @@ Future<void> read(SyncAssetStore store) async {
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
         t.lintAt(src, "store.getJsonAsset('b')"),
         t.lintAt(src, '_readMirrored(store, null, (Object? j) => j!)'),
+      ]);
+    },
+    // wave1i 复审 medium（原始 JSON 的产出者含 dart:convert 新解出的值）：探针 (a)
+    // `jsonDecode(jsonEncode(j))` 深拷贝、(b) 远端字段里套一层 JSON 文本，进模型的
+    // `Map<String, Object?>` 字段。自拟同类：`json.decode`、`JsonDecoder().convert`、
+    // 拆下来的解码器交给 `map` 后拷进 `List<Object?>`、存进局部变量后调用。
+    'jsonDecodedRaw_heldByModel_reported': (RemoteJsonParseTest t) async {
+      const String src =
+          '''
+import 'dart:convert';
+
+$_imports
+class Man {
+  Man(this.m);
+  final Map<String, Object?> m;
+}
+
+class Bag {
+  Bag(this.parts);
+  final List<Object?> parts;
+}
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) => Man(jsonDecode(jsonEncode(j)) as Map<String, Object?>));
+  await store.readJsonAsset('b', (Object? j) => Man(jsonDecode((j! as Map)['p'] as String) as Map<String, Object?>));
+  await store.readJsonAsset('c', (Object? j) => Man(json.decode((j! as Map)['p'] as String) as Map<String, Object?>));
+  await store.readJsonAsset('d', (Object? j) => Man(const JsonDecoder().convert((j! as Map)['p'] as String) as Map<String, Object?>));
+  await store.readJsonAsset('e', (Object? j) {
+    final List<String> texts = <String>[
+      for (final Object? e in (j! as Map)['ps']! as List<Object?>) e! as String,
+    ];
+    return Bag(List<Object?>.of(texts.map(jsonDecode)));
+  });
+  await store.readJsonAsset('f', (Object? j) {
+    final Object? Function(String) decode = jsonDecode;
+    return Man(decode((j! as Map)['p'] as String) as Map<String, Object?>);
+  });
+}
+''';
+      final String path = t.writePackageFile(_consumer, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintCall(src, "store.readJsonAsset('a',"),
+        t.lintCall(src, "store.readJsonAsset('b',"),
+        t.lintCall(src, "store.readJsonAsset('c',"),
+        t.lintCall(src, "store.readJsonAsset('d',"),
+        t.lintCall(src, "store.readJsonAsset('e',"),
+        t.lintCall(src, "store.readJsonAsset('f',"),
+      ]);
+    },
+    // 反向：解出来当场逐字段定型的不拦；解出来再编码成文本（按签名消费）；集合 for
+    // 逐元素定型。区域里与文档无关的 `<Object?>[...]` 字面量不是产出者（见
+    // heterogeneousContainers_notRetained_clean）。
+    'jsonDecodedRaw_typedInPlace_clean': (RemoteJsonParseTest t) async {
+      final String path = t.writePackageFile(_consumer, '''
+import 'dart:convert';
+
+$_imports
+class Entry {
+  Entry(this.name, this.size);
+  final String name;
+  final int size;
+}
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) {
+    final Map<String, Object?> inner =
+        jsonDecode((j! as Map)['p'] as String) as Map<String, Object?>;
+    return Entry(inner['name']! as String, inner['size']! as int);
+  });
+  await store.readJsonAsset('b', (Object? j) => Entry(jsonEncode(jsonDecode(jsonEncode(j))), 1));
+  await store.readJsonAsset('c', (Object? j) => <int>[
+    for (final Object? e in jsonDecode((j! as Map)['p'] as String) as List<Object?>)
+      e! as int,
+  ]);
+}
+''');
+      await t.assertNoDiagnosticsInFile(path);
+    },
+    // wave1i 复审 medium（别的库的解析回调体看不到）：探针 probeC——`Ids2.fromJson`
+    // 在别的库、体里收窄视图进 `List<int>` 字段，拆下来当回调。按声明处判：没标
+    // `@remoteJsonParser` 的别的库声明收到原始 JSON 在调用处红（拆下来、闭包里调用、
+    // 实例字段里的函数值）；标了的在它自己的库里按解析回调查——违反在标记处红，
+    // 干净的调用处放行（构造、扩展成员连同 `this`）；标了的 helper 校验后交回原始
+    // JSON 不在声明处红，调用处把结果当原始 JSON 接着追（进模型红、逐字段定型不红）；
+    // 标在抽象 / 可覆写实例成员上红。
+    'crossLibraryParser_checkedAtDeclaration': (RemoteJsonParseTest t) async {
+      const String model = '''
+import 'package:fushi_engine/sync/remote_json.dart';
+
+class Ids2 {
+  Ids2(this.ids);
+  factory Ids2.fromJson(Object? j) => Ids2((j! as List).cast<int>());
+  final List<int> ids;
+}
+
+class Ids3 {
+  Ids3(this.ids);
+  @remoteJsonParser
+  factory Ids3.fromJson(Object? j) => Ids3((j! as List).cast<int>());
+  final List<int> ids;
+}
+
+class Ids4 {
+  Ids4(this.ids);
+  @remoteJsonParser
+  factory Ids4.fromJson(Object? j) => Ids4(List<int>.of((j! as List).cast<int>()));
+  final List<int> ids;
+}
+
+class Raw2 {
+  Raw2(this.m);
+  final Map<String, Object?> m;
+}
+
+abstract class Codec4 {
+  @remoteJsonParser
+  Ids4 parse(Object? j);
+}
+
+class Holder {
+  @remoteJsonParser
+  Ids4 parse(Object? j) => Ids4.fromJson(j);
+}
+
+extension RawIds on Map<String, Object?> {
+  @remoteJsonParser
+  List<int> ids() => List<int>.of((this['ids']! as List).cast<int>());
+
+  @remoteJsonParser
+  Raw2 keep() => Raw2(this);
+}
+
+@remoteJsonParser
+Map<String, Object?> requireObject(Object? json) {
+  if (json is! Map<String, Object?>) throw 0;
+  return json;
+}
+''';
+      final String modelPath = t.writePackageFile(
+        'lib/src/sync/ids_model.dart',
+        model,
+      );
+      const String src =
+          '''
+import 'ids_model.dart';
+$_imports
+class Reader {
+  Reader(this.parse);
+  final Ids4 Function(Object?) parse;
+
+  Future<void> go(SyncAssetStore store) async {
+    await store.readJsonAsset('f', parse);
+  }
+}
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', Ids2.fromJson);
+  await store.readJsonAsset('b', (Object? j) => Ids2.fromJson(j));
+  await store.readJsonAsset('c', Ids3.fromJson);
+  await store.readJsonAsset('d', (Object? j) => Ids4.fromJson(j));
+  await store.readJsonAsset('e', (Object? j) => (j! as Map<String, Object?>).ids());
+  await store.readJsonAsset('g', (Object? j) => Raw2(requireObject(j)));
+  await store.readJsonAsset('h', (Object? j) => Ids4(<int>[requireObject(j)['n']! as int]));
+}
+''';
+      final String path = t.writePackageFile(_consumer, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, "store.readJsonAsset('f', parse)"),
+        t.lintAt(src, "store.readJsonAsset('a', Ids2.fromJson)"),
+        t.lintCall(src, "store.readJsonAsset('b',"),
+        t.lintCall(src, "store.readJsonAsset('g',"),
+      ]);
+      await t.assertDiagnosticsInFile(modelPath, <ExpectedDiagnostic>[
+        t.lintAt(model, '@remoteJsonParser'),
+        t.lintAt(model, '@remoteJsonParser', occurrence: 2),
+        t.lintAt(model, '@remoteJsonParser', occurrence: 3),
+        t.lintAt(model, '@remoteJsonParser', occurrence: 5),
+      ]);
+    },
+    // wave1i 复审 low（`[]=` 的键随接收者留住）：探针 probeA——原始 JSON 当键写进
+    // `Map<Object?, int>` 后进模型。自拟同类：cascade `..[k] = v`、复合赋值 `??=`。
+    'indexKey_retainedByReceiver_reported': (RemoteJsonParseTest t) async {
+      const String src =
+          '''
+$_imports
+class Seen {
+  Seen(this.m);
+  final Map<Object?, int> m;
+}
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) {
+    final Map<Object?, int> m = <Object?, int>{};
+    m[(j! as Map)['id']] = 1;
+    return Seen(m);
+  });
+  await store.readJsonAsset('b', (Object? j) => Seen(<Object?, int>{}..[(j! as Map)['id']] = 1));
+  await store.readJsonAsset('c', (Object? j) {
+    final Map<Object?, int> m = <Object?, int>{};
+    m[(j! as Map)['id']] ??= 1;
+    return Seen(m);
+  });
+}
+''';
+      final String path = t.writePackageFile(_consumer, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintCall(src, "store.readJsonAsset('a',"),
+        t.lintCall(src, "store.readJsonAsset('b',"),
+        t.lintCall(src, "store.readJsonAsset('c',"),
+      ]);
+    },
+    // 反向：原始 JSON 当键读（`Map.[](Object? key)` 不留住）不拦。
+    'indexKey_readOnly_clean': (RemoteJsonParseTest t) async {
+      final String path = t.writePackageFile(_consumer, '''
+$_imports
+const Map<Object?, int> _known = <Object?, int>{'a': 1};
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', (Object? j) => _known[(j! as Map)['id']] ?? 0);
+}
+''');
+      await t.assertNoDiagnosticsInFile(path);
+    },
+    // wave1i 复审 low（顶层 / static 变量里的闭包当回调）：探针 probeD——本库顶层
+    // final 变量里的闭包体看得见，按初始化表达式展开。自拟同类：static final 字段、
+    // 非 final 顶层变量连同本库里的赋值、被调用的顶层闭包变量把原始 JSON 原样返回；
+    // 体里拷贝的、被调用时在体里定型的不拦。
+    'closureVariables_expanded_reported': (RemoteJsonParseTest t) async {
+      const String src =
+          '''
+$_imports
+class Ids3 {
+  Ids3(this.ids);
+  final List<int> ids;
+}
+
+class Bag {
+  Bag(this.parts);
+  final List<Object?> parts;
+}
+
+final Ids3 Function(Object?) parseIds = (Object? j) => Ids3((j! as List).cast<int>());
+
+class Parsers {
+  static final Ids3 Function(Object?) parse =
+      (Object? j) => Ids3((j! as List).cast<int>());
+}
+
+Ids3 Function(Object?) mutable = (Object? j) => Ids3(<int>[]);
+
+void setMutable() {
+  mutable = (Object? j) => Ids3((j! as List).cast<int>());
+}
+
+final Ids3 Function(Object?) safe =
+    (Object? j) => Ids3(List<int>.of((j! as List).cast<int>()));
+
+final Object? Function(Object?) keepRaw = (Object? e) => e;
+
+final int Function(Object?) toInt = (Object? e) => e! as int;
+
+Future<void> read(SyncAssetStore store) async {
+  await store.readJsonAsset('a', parseIds);
+  await store.readJsonAsset('b', Parsers.parse);
+  await store.readJsonAsset('c', mutable);
+  await store.readJsonAsset('d', safe);
+  await store.readJsonAsset('e', (Object? j) => Bag(<Object?>[keepRaw((j! as Map)['p'])]));
+  await store.readJsonAsset('f', (Object? j) => toInt((j! as Map)['n']));
+}
+''';
+      final String path = t.writePackageFile(_consumer, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, "store.readJsonAsset('a', parseIds)"),
+        t.lintAt(src, "store.readJsonAsset('b', Parsers.parse)"),
+        t.lintAt(src, "store.readJsonAsset('c', mutable)"),
+        t.lintCall(src, "store.readJsonAsset('e',"),
       ]);
     },
     // 急切拷贝不拦：List.of、展开、集合 for、Map.of。
