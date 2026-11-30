@@ -8,7 +8,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart' show XFile;
 
@@ -83,9 +86,7 @@ Future<void> runAudiobookM4bExport({
 /// 移动端分享导出的输出路径：清掉上一次导出留下的暂存，再落在空的暂存目录里。
 Future<String> _shareStagingPath(String fileName) async {
   final Directory staging = await prepareTtsAudiobookShareStagingDir(
-    Directory(
-      p.join(Directory.systemTemp.path, kTtsAudiobookShareStagingDirName),
-    ),
+    appScratchDirectory(AppStorageArea.ttsAudiobookShareStaging),
   );
   return p.join(staging.path, fileName);
 }

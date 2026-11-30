@@ -1,7 +1,7 @@
 /// 引擎侧数据根目录装配点。
 ///
 /// app 的 `AppPaths`（path_provider + shared_preferences）是各根目录的唯一真相源；
-/// 引擎只需要三个根（documents / support / temp），子目录登记在 [StorageArea]
+/// 引擎只需要宿主给三个根（documents / support / temp；专属临时根 scratch 不经宿主），子目录登记在 [StorageArea]
 /// （`storage_area.dart`）上，所以派生方法放在这里、实现方只提供根：
 /// - Flutter app：`AppPathsEngineBridge`，三个根委派 `AppPaths.*RootDirectory()`。
 /// - 无头服务端：配置文件里的 `data_dir` 下 `documents/` / `support/` / `tmp/`。
@@ -12,10 +12,30 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
 export 'package:fushi_engine/foundation/engine_host_bindings.dart'
     show enginePaths;
+
+/// 名字固定的临时目录 / 文件 [purpose] 的绝对路径（D5）。[purpose] 必须是登记在专属
+/// 临时根（[StorageRootId.scratch]）下的区域：固定名字的临时落点先登记、再从这里取，
+/// 不许拿根自己拼。同步、任何 isolate 里结果一致（见 fushi_core `scratch_root.dart`）。
+///
+/// 名字运行时才定的一次性工作目录不登记，用 `createScratchTemp(prefix)`。
+String appScratchPath(StorageArea purpose) {
+  if (purpose.root != StorageRootId.scratch) {
+    throw ArgumentError(
+      'storage area ${purpose.id} lives under ${purpose.root.name}, not the '
+      'scratch root: resolve it through EnginePaths / AppPaths.areaDirectory',
+    );
+  }
+  return purpose.pathUnder(scratchRootDirectory().path);
+}
+
+/// [appScratchPath] 的目录形态（不创建）。
+Directory appScratchDirectory(StorageArea purpose) =>
+    Directory(appScratchPath(purpose));
 
 abstract class EnginePaths {
   const EnginePaths();
@@ -43,6 +63,8 @@ abstract class EnginePaths {
     StorageRootId.documents => documentsRootDirectory(),
     StorageRootId.support => supportRootDirectory(),
     StorageRootId.temp => tempRootDirectory(),
+    // 专属临时根不经宿主解析：两个宿主、任何 isolate 都是同一个落点。
+    StorageRootId.scratch => Future<Directory>.value(scratchRootDirectory()),
     StorageRootId.platformSupport ||
     StorageRootId.appCache ||
     StorageRootId.userExports ||

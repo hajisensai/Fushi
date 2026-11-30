@@ -55,7 +55,7 @@ void main() {
 
       expect(
         source,
-        contains('createTempSync('),
+        contains('createScratchTempSync('),
         reason:
             'Sentence-audio mining should not reuse a fixed temp filename that '
             'a later mining request can overwrite before Anki stores it.',

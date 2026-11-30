@@ -136,6 +136,7 @@ import 'package:fushi/src/diagnostics/fushi_binding.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/diagnostics/storage_footprint_log.dart';
+import 'package:fushi/src/storage/scratch_root_sweep.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
@@ -229,7 +230,6 @@ import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/feedback/crash_report.dart';
 import 'package:fushi/src/feedback/feedback_service.dart'
     show feedbackServiceProvider;
-import 'package:fushi/src/startup/test_environment.dart' show fushiTestRootPath;
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
 import 'package:fushi/src/feedback/feedback_entry_gate.dart';
 import 'package:fushi/src/feedback/feedback_reply_alerts.dart';
@@ -256,6 +256,7 @@ import 'package:fushi_core/fushi_core.dart'
         BookFormat,
         EpubBookRow,
         FushiDatabaseFailureKind,
+        fushiTestRootPath,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         VideoBookRow;
@@ -847,6 +848,8 @@ void main([List<String> args = const <String>[]]) {
           ErrorLogService.instance.logDiagnostic('SrsOpLedger.heavy', line);
       // 同一 bug：启动后在后台量一遍 App 数据根的目录 / 大文件分项，记进诊断日志随反馈上传。
       scheduleStorageFootprintLog();
+      // 已死进程留在专属临时根里的会话、桌面旧版本留在共享临时目录里的固定名目录清一次。
+      scheduleScratchRootSweep();
       // 闪退报告（crash_report.dart）：上次是崩溃 / 异常退出就记进待报，下次问用户要不要
       // 把日志发给开发者。debug 构建（停 `flutter run` 就是强杀）与集成测试根下不问不发——
       // 测试绝不能往线上反馈服务交东西。
