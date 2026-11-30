@@ -6,10 +6,16 @@
 /// 不变、跨设备同步可对齐。同名碰撞由 [coreUniqueVideoBookUid] 加后缀去重，而非把
 /// 完整绝对路径哈希进身份。
 ///
-/// app 层 `video_import_dialog.dart` 的 `singleVideoBookUid` / `playlistBookUid` /
-/// `uniqueVideoBookUid` 与本文件逐字节等价（守卫见 `video_book_uid_core_parity_test`）。
+/// 原盘成员例外：`00001.mpls` / `TITLE_01.dvdtitle` 这类文件名不带作品信息，身份取
+/// 「盘名 - 标题号」（[discMemberIdentityName]），否则不同作品的盘共用一个基身份、删盘后
+/// 后缀身份被别的盘复用，旧合集成员与关系串到新盘上。
+///
+/// engine 层 `video_library_import.dart` 的 `singleVideoBookUid` / `playlistBookUid` /
+/// `uniqueVideoBookUid` 与本文件对本地路径逐字节等价（守卫见
+/// `video_book_uid_core_parity_test`）。
 library;
 
+import 'disc_member_identity.dart';
 import 'ttu_sanitize.dart';
 
 /// 取路径最后一段并去扩展名，**同时把 `/` 和 `\` 都当分隔符**（与宿主平台无关）。
@@ -24,8 +30,23 @@ String _crossPlatformBasenameWithoutExtension(String path) {
   return dot > 0 ? name.substring(0, dot) : name;
 }
 
-/// 单个视频文件 → `video/<sanitize(文件名去扩展名)>`。
+/// 单个视频文件 → `video/<sanitize(文件名去扩展名)>`；原盘成员 →
+/// `video/<sanitize(盘名 - 标题号)>`（[coreDiscMemberVideoBookUid]）。
 String coreSingleVideoBookUid(String videoPath) =>
+    coreDiscMemberVideoBookUid(videoPath) ??
+    coreFileNameVideoBookUid(videoPath);
+
+/// 原盘成员 → `video/<sanitize(盘名 - 标题号)>`；不是原盘成员返回 null。
+String? coreDiscMemberVideoBookUid(String videoPath) {
+  final String? name = discMemberIdentityName(videoPath);
+  return name == null ? null : 'video/${sanitizeTtuFilename(name)}';
+}
+
+/// 只按文件名（去扩展名）派生：`video/<sanitize(文件名)>`。
+///
+/// 只给「键在一张盘 / 一个合集内部已经唯一」的场合用（原盘特典删除墓碑挂在盘合集
+/// 自然键下，存量墓碑就是这个口径）；入库 uid 一律走 [coreSingleVideoBookUid]。
+String coreFileNameVideoBookUid(String videoPath) =>
     'video/${sanitizeTtuFilename(_crossPlatformBasenameWithoutExtension(videoPath))}';
 
 /// m3u8 播放列表文件 → `video/playlist/<sanitize(文件名去扩展名)>`。

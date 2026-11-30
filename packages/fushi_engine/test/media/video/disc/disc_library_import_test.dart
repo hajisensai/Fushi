@@ -94,6 +94,55 @@ void main() {
     expect(await db.allVideoBooks(), hasLength(2));
   });
 
+  test('不同作品的盘同号播放列表身份不同：删掉旧盘后新盘不继承旧盘的合集成员', () async {
+    // 实例：辉夜姬 Disc 1 的 00001.mpls 拿到了删掉的上低音号盘留下的 `video/00001`，
+    // 出现在上低音号的用户合集里。身份必须带盘名，不能只按 `00001` 派生。
+    final String rootA = p.join(temp.path, 'Show A', 'Disc 1');
+    final String rootB = p.join(temp.path, 'Show B', 'Disc 1');
+    _writeDisc(rootA);
+    _writeDisc(rootB);
+    final DiscLibraryImporter importer = DiscLibraryImporter(db);
+
+    await importer.importBlurayDiscs(
+      <String>[rootA],
+      sourceId: null,
+      restoreDissolvedGroups: false,
+    );
+    final List<String> uidsA = <String>[
+      for (final VideoBookRow row in await db.allVideoBooks()) row.bookUid,
+    ]..sort();
+    expect(uidsA, <String>[
+      'video/Show A Disc 1 - 00001',
+      'video/Show A Disc 1 - 00002',
+    ]);
+    final int userList = await db.createMediaCollection('Show A 观看顺序');
+    for (final String uid in uidsA) {
+      await db.addToCollection(userList, MediaKind.video, uid);
+    }
+    // 只删视频行、合集成员留着（配对设备副本 / 备份恢复的单删路径就是这样）。
+    await db.deleteVideoBooks(uidsA, removeFromCollections: false);
+
+    await importer.importBlurayDiscs(
+      <String>[rootB],
+      sourceId: null,
+      restoreDissolvedGroups: false,
+    );
+    final List<String> uidsB = <String>[
+      for (final VideoBookRow row in await db.allVideoBooks()) row.bookUid,
+    ]..sort();
+    expect(uidsB, <String>[
+      'video/Show B Disc 1 - 00001',
+      'video/Show B Disc 1 - 00002',
+    ]);
+    final Set<String> userMembers = <String>{
+      for (final MediaCollectionItemRow item in await db.getCollectionItems(
+        userList,
+      ))
+        item.entryKey,
+    };
+    expect(userMembers.intersection(uidsB.toSet()), isEmpty);
+  });
+
   test('用户删过盘合集：扫描（不恢复）不复活，下载入库（恢复）重建', () async {
     final String root = p.join(temp.path, 'DISC1');
     _writeDisc(root);

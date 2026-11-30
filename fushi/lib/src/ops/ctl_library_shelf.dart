@@ -449,7 +449,31 @@ class LibraryCtlShelf {
     };
   }
 
+  /// 合集成员行的身份，**不要求条目还在库里**：移出成员只认成员行本身。
+  ///
+  /// 条目删掉后成员行可以留着（配对设备副本、备份恢复的单删都不清成员，等同一身份
+  /// 重新入库时回到合集）；这种成员已经没有条目可查，[collectionRefFor] 会报「库里
+  /// 没有」，于是用户与 AI 管家都移不掉它，只能看着它在合集里占位。书的成员行存
+  /// uid，库里还查得到时照常换成 uid，查不到时按键原值（成员行也可能存的就是它）。
+  Future<MediaRef> memberRefFor(LibraryCtlKey key) async {
+    switch (key.store) {
+      case LibraryCtlStore.book:
+        final EpubBookRow? row = await _db.getEpubBook(key.id);
+        return MediaRef(
+          kind: MediaKind.epub,
+          entryKey: row == null || row.uid.isEmpty ? key.id : row.uid,
+        );
+      case LibraryCtlStore.srt:
+        return MediaRef(kind: MediaKind.srt, entryKey: key.id);
+      case LibraryCtlStore.video:
+        return MediaRef(kind: MediaKind.video, entryKey: key.id);
+      case LibraryCtlStore.game:
+        return MediaRef(kind: MediaKind.game, entryKey: key.id);
+    }
+  }
+
   /// 移出成员（移空后合集自动删除——[FushiDatabase.removeFromCollection] 的既有语义）。
+  /// 条目已不在库里的成员同样可以移出（[memberRefFor]）。
   Future<Map<String, Object?>> removeMembers(
     int id,
     List<LibraryCtlKey> keys,
@@ -457,7 +481,7 @@ class LibraryCtlShelf {
     await _requireCollection(id);
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
     for (final LibraryCtlKey key in keys) {
-      final MediaRef ref = await collectionRefFor(key);
+      final MediaRef ref = await memberRefFor(key);
       final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
         id,
       );

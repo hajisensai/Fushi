@@ -1,4 +1,5 @@
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBookRow, discOwnNameIndex, discPathSegments;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/video/bluray/bluray_menu_info.dart';
@@ -29,44 +30,10 @@ class DiscRef {
 
   /// What the user sees for this disc: the folder name that tells it apart
   /// from the other discs of the entry (`Disc 2`, `ぼっち・ざ・ろっく！ vol.3`),
-  /// never a generic wrapper like `BD` (see [discLabelsForRoots]).
+  /// never a generic wrapper like `BD` (see [discLabelsForRoots]; the wrapper
+  /// names live in fushi_core `disc_member_identity.dart`, shared with the
+  /// disc members' library identity).
   final String label;
-}
-
-/// Folder names that only wrap a disc (`…/vol.3/BD/BDMV`) and say nothing about
-/// which disc it is. Compared case-insensitively.
-const Set<String> _genericDiscFolderNames = <String>{
-  'bd',
-  'bd-rom',
-  'bd_rom',
-  'bdrom',
-  'bdmv',
-  'bluray',
-  'blu-ray',
-  'disc',
-  'disk',
-  'dvd',
-  'dvd-rom',
-  'dvdrom',
-  'uhd',
-  'video_ts',
-};
-
-List<String> _pathSegments(String path) => path
-    .split(RegExp(r'[\\/]+'))
-    .where((String s) => s.isNotEmpty)
-    .toList(growable: false);
-
-bool _isGenericDiscFolder(String name) =>
-    _genericDiscFolderNames.contains(name.trim().toLowerCase());
-
-/// Index of the deepest folder of [segments] that is not a generic wrapper;
-/// the last one when every folder is generic.
-int _ownNameIndex(List<String> segments) {
-  for (int i = segments.length - 1; i >= 0; i--) {
-    if (!_isGenericDiscFolder(segments[i])) return i;
-  }
-  return segments.length - 1;
 }
 
 /// Display labels for the disc roots [roots] of one entry, same order.
@@ -78,10 +45,10 @@ int _ownNameIndex(List<String> segments) {
 /// becomes the path from the first folder that differs down to its own name.
 List<String> discLabelsForRoots(List<String> roots) {
   final List<List<String>> segments = <List<String>>[
-    for (final String root in roots) _pathSegments(root),
+    for (final String root in roots) discPathSegments(root),
   ];
   final List<int> own = <int>[
-    for (final List<String> s in segments) _ownNameIndex(s),
+    for (final List<String> s in segments) discOwnNameIndex(s),
   ];
   final List<String> names = <String>[
     for (int i = 0; i < roots.length; i++)
