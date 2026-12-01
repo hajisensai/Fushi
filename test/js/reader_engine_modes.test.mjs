@@ -13,6 +13,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  DART_FIXTURE,
   ENGINE_DIR,
   MODES,
   ENGINE_CONSTANTS,
@@ -254,6 +255,151 @@ test("the non-body text rule is written once in JS (selection.js)", () => {
   const unrendered = "script, style, noscript, template, title, noembed, noframes, datalist";
   assert.ok(selection.includes(`unrenderedSelector: '${unrendered}',`));
   assert.ok(selection.includes(`nonBodyTextSelector: 'rt, rp, rtc, ${unrendered}',`));
+  for (const [path, source] of readerBodyDartSources()) {
+    assert.ok(!ownRule.test(source), `${path} writes its own non-body tag list`);
+  }
+});
+
+// 注入阅读器正文文档、遍历正文的脚本不止引擎文件：Dart 里还内嵌着几段（有声书句子标注、
+// 收藏高亮桥）。fushi/lib 下每个含 createTreeWalker 的 Dart 文件都要在这里归类：注入阅读器
+// 正文文档的进 READER_BODY_DART（与引擎文件同受下面的约束；它们现在都经 fushiSelection 的
+// walker，不再自建 createTreeWalker），注入别的文档的写明是哪个文档。
+// 新文件没归类就红，免得又冒出一段绕开唯一判据的正文遍历（`__fushiAnnotate` 曾按 nodeName
+// 自判 ruby、不跳过 style，把 <style> 的文字包进 span 让整张样式表失效）。
+const FUSHI_LIB = fileURLToPath(new URL("../../fushi/lib/", import.meta.url));
+const READER_BODY_DART = [
+  "src/media/audiobook/audiobook_bridge.dart",
+  "src/media/audiobook/highlight_bridge.dart",
+];
+const OTHER_DOCUMENT_DART = {
+  "src/media/audiobook/lyrics_mode_html.dart": "歌词模式自己生成的歌词文档",
+  "src/reader/reader_lyrics_caret_scripts.dart": "歌词文档的光标",
+  "src/media/manga/manga_controller_cursor_scripts.dart": "漫画页（OCR 文字框）",
+  "src/mining/tyrano_dom/tyrano_dom_observer_script.dart": "TyranoScript 游戏页",
+  "src/srs/srs_card_translation_blur.dart": "复习卡面",
+  "src/web_browser/features/study/web_study_script.dart": "内置浏览器网页",
+  "src/web_browser/tab_view/web_browser_page_scripts.dart": "内置浏览器网页",
+};
+
+function dartFilesUnder(dir, rel = "") {
+  const out = [];
+  for (const name of readdirSync(join(dir, rel))) {
+    const relPath = rel ? `${rel}/${name}` : name;
+    if (statSync(join(dir, relPath)).isDirectory()) out.push(...dartFilesUnder(dir, relPath));
+    else if (name.endsWith(".dart")) out.push(relPath);
+  }
+  return out;
+}
+
+function readerBodyDartSources() {
+  return READER_BODY_DART.map((path) => [path, readFileSync(join(FUSHI_LIB, path), "utf8")]);
+}
+
+/** `createTreeWalker(` 每次调用的实参原文（按括号配对截取）。 */
+function treeWalkerCalls(source) {
+  const calls = [];
+  const head = "createTreeWalker(";
+  for (let at = source.indexOf(head); at >= 0; at = source.indexOf(head, at + head.length)) {
+    let depth = 0;
+    let end = at + head.length - 1;
+    for (; end < source.length; end++) {
+      if (source[end] === "(") depth++;
+      else if (source[end] === ")" && --depth === 0) break;
+    }
+    calls.push(source.slice(at + head.length, end));
+  }
+  return calls;
+}
+
+test("every Dart file that walks DOM text says which document it runs in", () => {
+  const walkers = dartFilesUnder(FUSHI_LIB)
+    .filter((path) => readFileSync(join(FUSHI_LIB, path), "utf8").includes("createTreeWalker("))
+    .sort();
+  const classified = new Set([...READER_BODY_DART, ...Object.keys(OTHER_DOCUMENT_DART)]);
+  assert.deepEqual(walkers.filter((path) => !classified.has(path)), []);
+  assert.deepEqual(Object.keys(OTHER_DOCUMENT_DART).filter((path) => !walkers.includes(path)), []);
+  for (const [path, source] of readerBodyDartSources()) {
+    assert.ok(source.includes("window.fushiSelection."), `${path} walks the reader body via fushiSelection`);
+  }
+});
+
+// 阅读器正文文档里的 TreeWalker 一律问唯一判据：过滤器里委托 isNonBodyText（正文）或
+// isUnrendered（量几何、要连振假名一起算），通常直接用 fushiSelection 的 bodyTextWalker /
+// createWalker / renderedTextWalker。不带过滤的 walker 会把 rt 与 <style> 的文字当正文（VN 的
+// 屏内搜索高亮曾这样把「東<rt>とう</rt>京」拼成「東とう京」）。唯一的例外是 caret.js 的回退：
+// ReaderCaretScripts 也注入词典弹窗文档，那里没有 fushiSelection，需在实参里写明
+// `reader-walker-exempt:` 理由。ruby 的语义同样只经 fushiSelection（rubyForNode /
+// rubyAnnotationSelector / isFurigana），selection.js 以外不按标签名自判 ruby 与注释。
+test("every reader-body text walker delegates to the single non-body rule", () => {
+  const sources = [
+    ...readdirSync(ENGINE_DIR)
+      .filter((f) => f.endsWith(".js"))
+      .map((f) => [`reader_engine/${f}`, readEngineFile(f.slice(0, -3))]),
+    ...readerBodyDartSources(),
+  ];
+  const unfiltered = [];
+  const exempt = [];
+  const ownRubyRule = [];
+  const rubyTag = /(?:nodeName|tagName|localName)\s*[!=]==?\s*['"](?:ruby|rt|rp|rtc|rb)['"]|closest\(\s*['"](?:ruby|rt|rp|rtc)\b/i;
+  for (const [path, source] of sources) {
+    for (const args of treeWalkerCalls(source)) {
+      if (/\bisNonBodyText\b|\bisUnrendered\b/.test(args)) continue;
+      if (/reader-walker-exempt:\s*\S/.test(args)) exempt.push(path);
+      else unfiltered.push(`${path}: createTreeWalker(${args})`);
+    }
+    if (path !== "reader_engine/selection.js" && rubyTag.test(source)) ownRubyRule.push(path);
+  }
+  assert.deepEqual(unfiltered, []);
+  assert.deepEqual(exempt, ["reader_engine/caret.js"]);
+  assert.deepEqual(ownRubyRule, []);
+});
+
+// 有声书本章没有 cue 时装章注入会并进 `__fushiAnnotate`（按句末标点把正文文本包进
+// data-fushi-sid span）。只包正文：<style> 的文字一被包进 span，样式表就整张失效；script /
+// title 的文字与 ruby 注释也不该编上句号。
+test("__fushiAnnotate wraps body text only and keeps the stylesheet working", async () => {
+  const annotate = `${DART_FIXTURE.audiobookAnnotate}\nwindow.__fushiAnnotate("ch1.xhtml");`;
+  const { window, errors, result } = await installEngine("paginated", {
+    body: "<style>p{color:red}</style><p>猫。犬。<ruby>東<rt>とう</rt></ruby>京</p>" +
+      "<script>var a = 1;</script><title>題</title>",
+    segments: { audiobookBridge: annotate },
+  });
+  assert.deepEqual(errors, []);
+  assert.equal(result.audiobookBridge, true, JSON.stringify(result));
+  const doc = window.document;
+  const style = doc.body.querySelector("style");
+  assert.equal(style.childNodes.length, 1);
+  assert.equal(style.firstChild.nodeType, window.Node.TEXT_NODE);
+  assert.equal(style.sheet.cssRules.length, 1);
+  assert.equal(window.getComputedStyle(doc.querySelector("p")).color, "rgb(255, 0, 0)");
+  const wrapped = [...doc.querySelectorAll("[data-fushi-sid]")].map((el) => el.textContent);
+  assert.deepEqual(wrapped, ["猫。", "犬。", "京"]);
+  assert.equal(doc.querySelector("rt").textContent, "とう");
+  assert.equal(doc.querySelector("rt").children.length, 0);
+  assert.equal(doc.body.querySelector("script").children.length, 0);
+  assert.equal(doc.body.querySelector("title").children.length, 0);
+});
+
+// VN 屏内搜索高亮按当前屏克隆的文本拼接坐标建 Range：克隆里照常保留 rt，拼接必须与
+// contentStream 同口径（跳过非正文），命中词跨在注音基字上才找得到。
+test("vn: the on-screen search highlight skips ruby annotations like the content stream", async () => {
+  const { window, errors } = await installEngine("vn", {
+    body: "<p>今日は<ruby>東<rt>とう</rt></ruby><ruby>京<rt>きょう</rt></ruby>へ行く。</p>",
+  });
+  assert.deepEqual(errors, []);
+  const registry = new Map();
+  window.CSS = window.CSS || {};
+  window.CSS.highlights = registry;
+  window.Highlight = function Highlight(range) { this.range = range; };
+  window.__fushiCssHighlightsSupported = true;
+  const r = window.fushiReader;
+  await r.ensureReady();
+  r.scrollToSearchMatch("東京");
+  const highlight = registry.get("fushi-search");
+  assert.ok(highlight, "search highlight was built");
+  const range = highlight.range;
+  assert.equal(range.startContainer.textContent, "東");
+  assert.equal(range.endContainer.textContent, "京");
 });
 
 test("every K.<name> the engine references has a constant", () => {

@@ -877,7 +877,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var root = rootNode || this.screen || document.body;
     return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) => {
-        if (this.isIgnoredElement(n) || this.isUnrevealed(n)) return NodeFilter.FILTER_REJECT;
+        if (R.textSemantics.isNonBodyText(n) || this.isUnrevealed(n)) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
     });
@@ -2732,7 +2732,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       : screenRect.bottom - (parseFloat(screenStyle.paddingBottom) || 0);
     var inkStart = Infinity;
     var inkEnd = -Infinity;
-    var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    var walker = window.fushiSelection.renderedTextWalker(content);
     var range = document.createRange();
     var node;
     while (node = walker.nextNode()) {
@@ -2804,7 +2804,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       // WebKit 不给直接挂在 <ruby> 下的基字文本画 ::highlight（macOS WKWebView 实测，与 BUG-3323
       // 同类），未显现的基字会提前露出。建屏时（首帧之前，此后不再动）把它就地包进无样式行内
       // 元素：节点身份不变，ruby 本身不移动（BUG-2806）。
-      if (webKit && node.parentNode && node.parentNode.localName === 'ruby') {
+      if (webKit && node.parentNode && window.fushiSelection.rubyForNode(node) === node.parentNode) {
         var wrapper = document.createElement('fushi-hl-text');
         node.parentNode.insertBefore(wrapper, node);
         wrapper.appendChild(node);
@@ -3723,7 +3723,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var annotation = el && this.isFurigana(el)
       ? el.closest(window.fushiSelection.rubyAnnotationSelector) : null;
     if (annotation) {
-      var ruby = annotation.closest('ruby');
+      var ruby = window.fushiSelection.rubyForNode(annotation);
       node = ruby ? this.createWalker(ruby).nextNode() : null;
       off = 0;
     }
@@ -3891,7 +3891,9 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var needle = String(query || '');
     if (!scope || !needle) return false;
     try {
-      var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
+      // 与 contentStream 同口径（[createWalker]）：屏内克隆照常保留 rt，不过滤就会把注音拼进
+      // 命中串（「東<rt>とう</rt>京」拼成「東とう京」，搜「東京」找不到）。
+      var walker = this.createWalker(scope);
       var segments = [];
       var full = '';
       var node;

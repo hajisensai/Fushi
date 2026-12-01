@@ -45,6 +45,18 @@ const fushiSelection = {
     const el = node.nodeType === 3 ? node.parentNode : node;
     return !!(el && el.nodeType === 1 && el.closest(NON_BODY_TEXT_SELECTOR));
   },
+  // selection.js 的 bodyTextWalker：文档序里 isNonBodyText 之外的文本节点（fake DOM 没有
+  // 真 TreeWalker，按同一判据过滤）。
+  bodyTextWalker(root) {
+    const texts = [];
+    const walk = (n) => {
+      if (n.nodeType === 3) { if (!this.isNonBodyText(n)) texts.push(n); return; }
+      (n.childNodes || []).forEach(walk);
+    };
+    walk(root);
+    let i = 0;
+    return { nextNode: () => texts[i++] || null };
+  },
 };
 
 // One fake <ruby>. `rtRects` / `baseRects` are what getClientRects() returns, so a

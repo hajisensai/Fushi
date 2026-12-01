@@ -1179,6 +1179,45 @@ mod tests {
         }
     }
 
+    /// 共享夹具里每例的两个总数直接由 Rust 映射表对账（Dart 映射表测试与 JS 引擎 install 对账读
+    /// 同一份）：上面那条只比纯文本与映射表两条 Rust 路径是否一致，[is_non_body_text] 少认 / 多认
+    /// 一个标签时两条路一起变、它照样绿；这里拿夹具的期望值钉住每个标签。
+    #[test]
+    fn text_map_totals_match_shared_fixture() {
+        let fixture = include_str!("../../../../test/js/fixtures/chapter_text_map_cases.json");
+        let field = |line: &str, key: &str| -> Option<String> {
+            line.trim()
+                .strip_prefix(&format!("\"{key}\": "))
+                .map(|v| v.trim_end_matches(',').to_string())
+        };
+        let mut cases: Vec<(String, u32, usize)> = Vec::new();
+        let mut body: Option<String> = None;
+        let mut study: Option<u32> = None;
+        for line in fixture.lines() {
+            if let Some(b) = field(line, "body") {
+                body = Some(b.trim_matches('"').to_string());
+            } else if let Some(v) = field(line, "studyUnits") {
+                study = Some(v.parse().unwrap());
+            } else if let Some(v) = field(line, "matchableLength") {
+                cases.push((
+                    body.take().unwrap(),
+                    study.take().unwrap(),
+                    v.parse().unwrap(),
+                ));
+            }
+        }
+        assert!(cases.len() >= 8, "fixture cases: {}", cases.len());
+        for (body, study_units, matchable_length) in &cases {
+            let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
+            let map = super::super::text_map::chapter_text_map(&html).unwrap();
+            assert_eq!(
+                (map.study_total, map.matchable.len()),
+                (*study_units, *matchable_length),
+                "{body}"
+            );
+        }
+    }
+
     /// 树里 template 的内容仍是它的子节点（`package:html` 的建树方式，不另立 content 片段），
     /// 但它从不渲染（浏览器把内容放进 `template.content`，正文遍历看不到）：不算正文
     /// （[is_unrendered]）。

@@ -294,6 +294,7 @@ function baseTextNodes(root) {
 function installSelectionSide(sandbox) {
   vm.runInContext(liveRangesInstaller, sandbox);
   vm.runInContext('window.fushiSelection = {\n' + extractMethod('noteTextNodeSplit', selectionSource) +
+    ',\n' + extractMethod('rubyForNode', selectionSource) +
     ',\n  clearSelection: function() { this.selection = null; this.dragAnchor = null; }\n};', sandbox);
 }
 

@@ -75,7 +75,7 @@ window.__fushiReaderParts.rubyGap = function(C) {
     for (var n = a.nextSibling; n; n = n.nextSibling) {
       if (n === b) return true;
       if (n.nodeType !== 1) continue;
-      if (n.tagName === 'RUBY' || (n.querySelector && n.querySelector('ruby'))) return false;
+      if (this.rubyForNode(n) === n || (n.querySelector && n.querySelector('ruby'))) return false;
       var display = getComputedStyle(n).display;
       if (display.indexOf('inline') !== 0 && display !== 'contents' && display !== 'none') return false;
     }
@@ -87,9 +87,9 @@ window.__fushiReaderParts.rubyGap = function(C) {
     var guard = window.__fushiLiveRanges;
     return guard && typeof guard.batch === 'function' ? guard.batch(fn) : fn();
   },
+  // ruby 语义只在 selection.js 写一次。
   rubyForNode: function(node) {
-    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return el && el.closest ? el.closest('ruby') : null;
+    return window.fushiSelection.rubyForNode(node);
   },
   };
 };

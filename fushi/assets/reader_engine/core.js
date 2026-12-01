@@ -255,13 +255,11 @@ R.textSemantics = (function() {
 
 /**
  * 正文文本节点的遍历器：跳过非正文子树（判据 [R.textSemantics.isNonBodyText]）。分页 / 连续
- * 的 `createWalker` 与装章时的映射表对账（[R.countDocumentText]）共用这一个，不各写过滤。
+ * 的 `createWalker` 与装章时的映射表对账（[R.countDocumentText]）共用这一个，不各写过滤；
+ * 实现只在 selection.js 的 `fushiSelection.bodyTextWalker`。
  */
 R.bodyTextWalker = function(root) {
-  var T = R.textSemantics;
-  return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: function(n) { return T.isNonBodyText(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
-  });
+  return window.fushiSelection.bodyTextWalker(root);
 };
 
 /** 一段文本在映射表两个口径上的计数（学习单位、可匹配码元），各条正文遍历共用。 */

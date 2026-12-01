@@ -629,7 +629,7 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
     var annotationInk = function(ruby, cache) {
       for (var c = 0; c < cache.length; c++) if (cache[c].ruby === ruby) return cache[c].ink;
       var ink = [];
-      var walker = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT);
+      var walker = window.fushiSelection.renderedTextWalker(ruby);
       for (var n = walker.nextNode(); n; n = walker.nextNode()) {
         var rt = n.parentElement && n.parentElement.closest('rt');
         if (!rt || !ruby.contains(rt) || !n.data.trim()) continue;
@@ -748,13 +748,13 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
         nodeRects(node, start, end, null, out);
       };
       if (root.nodeType === 3) { visit(root); return; }
-      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      var walker = window.fushiSelection.bodyTextWalker(root);
       for (var n = walker.nextNode(); n; n = walker.nextNode()) {
         if (range.intersectsNode(n)) visit(n);
       }
     };
     var elementRects = function(el, seen, out) {
-      var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      var walker = window.fushiSelection.bodyTextWalker(el);
       for (var n = walker.nextNode(); n; n = walker.nextNode()) nodeRects(n, 0, n.data.length, seen, out);
     };
     // 行片段 → 窄条（块方向范围见 blockExtent）。同一行（文字盒中线一致、字号一致）里相隔不超过 join 个字的
@@ -1462,7 +1462,7 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       if (root.nodeType === 3) {
         nodes.push(root);
       } else {
-        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        var walker = window.fushiSelection.renderedTextWalker(root);
         for (var n = walker.nextNode(); n; n = walker.nextNode()) {
           if (range.intersectsNode(n)) nodes.push(n);
         }
@@ -1903,6 +1903,30 @@ window.fushiSelection = {
     return !this.hasSentenceDelimiter(cueA.textContent) &&
       !this.hasSentenceDelimiter(cueB.textContent);
   },
+  // 阅读器文档里的文本遍历只有下面三种，各自只写这一次（守卫
+  // test/js/reader_engine_modes.test.mjs「every reader-body text walker …」钉住：阅读器正文文档里
+  // 的 TreeWalker 一律经它们或在过滤器里问 isNonBodyText / isUnrendered，不带过滤的 walker、
+  // 自写的标签判断都不许出现）。
+  // - [bodyTextWalker]：全部正文文本节点（含纯空白），即 [isNonBodyText] 之外的文本。
+  // - [createWalker]：正文里有字的文本节点（再跳过纯空白节点），选区 / 句子扫描用。
+  // - [renderedTextWalker]：会渲染的全部文本（含 ruby 注释，只跳过 [isUnrendered]），只给量几何 /
+  //   画高亮这类要连振假名一起算的地方用，不决定什么算正文。
+  bodyTextWalker: function(rootNode) {
+    var self = this;
+    return document.createTreeWalker(rootNode || document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function(n) {
+        return self.isNonBodyText(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+    });
+  },
+  renderedTextWalker: function(rootNode) {
+    var self = this;
+    return document.createTreeWalker(rootNode || document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function(n) {
+        return self.isUnrendered(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+    });
+  },
   createWalker: function(rootNode) {
     var root = rootNode || document.body;
     var self = this;
@@ -1928,12 +1952,7 @@ window.fushiSelection = {
   // 跳过的纯空白节点（振假名 / 注音不算）。中间只会是被拒的节点，guard 只防异常 DOM。
   hasSkippedWhitespaceBetween: function(a, b) {
     if (!a || !b || a === b) return false;
-    var self = this;
-    var raw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: function(n) {
-        return self.isNonBodyText(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
-      }
-    });
+    var raw = this.bodyTextWalker(document.body);
     raw.currentNode = a;
     var guard = 0;
     for (var n = raw.nextNode(); n && n !== b && guard < 256; n = raw.nextNode(), guard++) {
@@ -3227,9 +3246,7 @@ window.fushiSelection = {
         // Other reader nodes retain the cue/paragraph boundary rule above.
         if (!(container.classList && container.classList.contains('ocr-box')) ||
             this.findParagraph(scanNode) !== container) break;
-        var gapWalker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-          acceptNode: function(n) { return NodeFilter.FILTER_ACCEPT; }
-        });
+        var gapWalker = this.bodyTextWalker(container);
         gapWalker.currentNode = scannedNode;
         var gapNodes = [];
         var gapText = '';

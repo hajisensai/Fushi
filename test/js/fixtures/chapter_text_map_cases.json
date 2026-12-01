@@ -27,7 +27,7 @@
     },
     {
       "name": "elements never rendered are not text",
-      "body": "<p>猫<noscript>無</noscript><template>型</template><title>題</title>犬</p><datalist><option>選</option></datalist>",
+      "body": "<p>猫<noscript>無</noscript><template>型</template><title>題</title><noembed>埋</noembed><noframes>枠</noframes>犬</p><datalist><option>選</option></datalist>",
       "studyUnits": 2,
       "matchableLength": 2
     },
