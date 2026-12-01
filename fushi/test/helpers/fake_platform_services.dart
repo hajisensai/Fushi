@@ -1,3 +1,4 @@
+import 'package:fushi/src/media/music/apple_music/apple_music_bridge.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_platform.dart';
@@ -109,6 +110,8 @@ PlatformServices fakePlatformServices({
   bool? isAndroid,
   // 假服务不碰平台通道：默认没有系统媒体会话（不起 audio_service）。
   bool hasSystemMediaSession = false,
+  // 假服务不碰平台通道：默认本平台没有 Apple Music 桥（不建原生 / 网页桥、不订阅事件通道）。
+  AppleMusicBridge? Function()? appleMusicBridgeFactory,
 }) {
   return PlatformServices(
     directory: directory ?? FakeDirectoryService(),
@@ -131,5 +134,6 @@ PlatformServices fakePlatformServices({
     isIOS: isIOS,
     isAndroid: isAndroid,
     hasSystemMediaSession: hasSystemMediaSession,
+    appleMusicBridgeFactory: appleMusicBridgeFactory ?? () => null,
   );
 }

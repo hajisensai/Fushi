@@ -550,8 +550,6 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.
     show AppleMusicCatalogClient;
 import 'package:fushi_engine/media/music/apple_music/apple_music_personal_client.dart'
     show AppleMusicPersonalClient;
-import 'package:fushi/src/media/music/apple_music/apple_music_bridge.dart'
-    show createAppleMusicBridge;
 import 'package:fushi/src/media/music/apple_music/apple_music_output_backend.dart'
     show appleMusicBackendRoute;
 import 'package:fushi/src/media/music/music_crossfade.dart';
@@ -840,6 +838,18 @@ ColorScheme buildFushiColorScheme({
   neutralDerived: neutralDerived,
   pureBlack: pureBlack,
 );
+
+/// 三条初始化入口（见 `AppModel._recordInitFailure`）：失败落到哪种终态由入口决定。
+enum _InitOutlet {
+  /// 主进程 [AppModel.initialise]：根组件有专屏。
+  main,
+
+  /// `:popup` 查词进程 [AppModel.initialiseForDictionaryPopup]：只有「初始化失败」屏。
+  dictionaryPopup,
+
+  /// 无界面的复习写入宿主 [AppModel.initialiseForSrsWriteHost]：等待方只认 initError。
+  srsWriteHost,
+}
 
 /// 书架长按「悬浮字幕」启动后台听书的结果（供 UI 决定提示）。
 enum BackgroundListenResult {
@@ -2314,16 +2324,8 @@ class AppModel
       _adoptLoadedPrefs(prefs);
       _isInitialised = true;
       notifyListeners();
-    } on PrefsNotLoadedError {
-      // 初始化途中读了还没装载的偏好 / 词典仓库：编程错误，照常上抛，不当成初始化失败吞掉。
-      rethrow;
     } catch (e, stack) {
-      // 初始化总出口：启动链上其余任何失败（含原生库加载失败这类 Error，见原生库无回退守卫的
-      // 登记）都记进 _initError、停在「初始化失败」专屏；调用方是启动流程本身，再抛没有人接。
-      // 不收窄成 on Exception：收窄了，原生库缺失就成了未处理异常、永远停在启动画面。
-      ErrorLogService.instance.log('AppModel.srsWriteHostInit', e, stack);
-      _initError = '$e';
-      notifyListeners();
+      _recordInitFailure(_InitOutlet.srsWriteHost, e, stack);
     }
   }
 
@@ -2927,7 +2929,7 @@ class AppModel
   AppleMusicAccount get appleMusicAccount => _appleMusicAccountSlot.obtain(
     _processLifetime,
     () => AppleMusicAccount(
-      bridge: createAppleMusicBridge,
+      bridge: platformServices.appleMusicBridgeFactory,
       connected: () => prefsRepo.musicAppleMusicConnected,
       setConnected: (bool v) => prefsRepo.setMusicAppleMusicConnected(v),
     ),
@@ -7010,71 +7012,82 @@ class AppModel
         }),
       );
       notifyListeners();
-    } on DataRootUnavailableException catch (e, stack) {
-      // BUG-815: a custom data root IS configured but is currently unreachable
-      // (slow/sleeping/disconnected drive). AppPaths.resolve threw INSTEAD of
-      // silently deriving the empty default location — the DB was never opened
-      // (no session exists, so retry is a clean re-run). Surface a
-      // dedicated "data location unavailable" escape screen (Retry / explicit
-      // opt-in-to-default); do NOT set _initError so the generic error screen
-      // doesn't shadow it. The real data is untouched on e.configuredPath.
-      debugPrint('[Fushi] init PAUSED (data root unavailable): $e\n$stack');
-      ErrorLogService.instance.log(
-        'AppModel.initialise.dataRootUnavailable',
-        e,
-        stack,
-      );
-      _dataRootUnavailable = e;
-      notifyListeners();
-    } on FushiDatabaseDowngradeException catch (e, stack) {
-      // The DB is newer than this build. drift refused to open it WITHOUT
-      // touching the file (no DROP / migration ran). Surface a dedicated,
-      // non-retryable notice instead of the generic init-error screen, and
-      // STOP — never continue init, never delete or rebuild the DB.
-      debugPrint('[Fushi] init REFUSED (DB downgrade): $e\n$stack');
-      ErrorLogService.instance.log('AppModel.initialise.downgrade', e, stack);
-      _downgradeError = e;
-      _initError = '$e';
-      notifyListeners();
-    } on UnsupportedLegacySchemaException catch (e, stack) {
-      // 库比本版本能升级的下限还老（低于最低 schema 门槛，或只有改名前的
-      // hibiki.db）。开库在任何迁移语句之前被拒，文件原样保留。与降级同理：专屏、
-      // 不重试、不继续 init、绝不删库重建。
-      debugPrint('[Fushi] init REFUSED (legacy schema): $e\n$stack');
-      ErrorLogService.instance.log(
-        'AppModel.initialise.legacySchema',
-        e,
-        stack,
-      );
-      _legacySchemaError = e;
-      _initError = '$e';
-      notifyListeners();
-    } on FushiDatabaseUnrecoverableException catch (e, stack) {
-      // TODO-905: the WAL/sidecar recovery ladder already ran inside the open
-      // path and exhausted — the main fushi.db is corrupt. Surface a dedicated,
-      // actionable notice (restore backup / clear data) instead of looping the
-      // generic Retry button forever against the same un-openable file.
-      debugPrint('[Fushi] init FAILED (DB unrecoverable): $e\n$stack');
-      ErrorLogService.instance.log(
-        'AppModel.initialise.unrecoverableDb',
-        e,
-        stack,
-      );
-      _unrecoverableDbError = e;
-      _initError = '$e';
-      notifyListeners();
-    } on PrefsNotLoadedError {
-      // 初始化途中读了还没装载的偏好 / 词典仓库：编程错误，照常上抛，不当成初始化失败吞掉。
-      rethrow;
     } catch (e, stack) {
-      // 初始化总出口：启动链上其余任何失败（含原生库加载失败这类 Error，见原生库无回退守卫的
-      // 登记）都记进 _initError、停在「初始化失败」专屏；调用方是启动流程本身，再抛没有人接。
-      // 不收窄成 on Exception：收窄了，原生库缺失就成了未处理异常、永远停在启动画面。
-      debugPrint('[Fushi] init FAILED: $e\n$stack');
-      ErrorLogService.instance.log('AppModel.initialise', e, stack);
+      _recordInitFailure(_InitOutlet.main, e, stack);
+    }
+  }
+
+  /// 初始化总出口的唯一落点：三条初始化入口（[initialise] / [initialiseForDictionaryPopup] /
+  /// [initialiseForSrsWriteHost]）的 catch-all 都只调这里。启动链上任何失败——含原生库加载失败
+  /// 这类 `Error`（原生库无回退守卫的登记）、也含初始化途中读了还没装载的偏好 / 词典仓库
+  /// （`PrefsNotLoadedError`，编程错误）——都落到用户看得见的终态：专屏或「初始化失败」屏，
+  /// `_isInitialised` 保持 false，不拿默认值往下跑。调用方是启动流程本身，再抛没有人接（main 早已
+  /// runApp，zone 的 onError 只记日志），所以这里不分「该吞 / 该抛」，一律落屏。
+  ///
+  /// 专屏只有主进程的根组件画（降级 / 库太老 / 库坏了 / 数据根不可用，见 `rootShowsAppShell`）；
+  /// `:popup` 与无界面的复习写入宿主只认 [initError]，所以那两条入口的任何失败都记进 [initError]。
+  void _recordInitFailure(_InitOutlet outlet, Object e, StackTrace stack) {
+    final String tag = switch (outlet) {
+      _InitOutlet.main => 'Fushi',
+      _InitOutlet.dictionaryPopup => 'Fushi-popup',
+      _InitOutlet.srsWriteHost => 'Fushi-srsWriteHost',
+    };
+    final String label = switch (outlet) {
+      _InitOutlet.main => 'AppModel.initialise',
+      _InitOutlet.dictionaryPopup => 'AppModel.popupInit',
+      _InitOutlet.srsWriteHost => 'AppModel.srsWriteHostInit',
+    };
+    if (outlet != _InitOutlet.main) {
+      debugPrint('[$tag] init FAILED: $e\n$stack');
+      ErrorLogService.instance.log(label, e, stack);
       _initError = '$e';
       notifyListeners();
+      return;
     }
+    switch (e) {
+      case final DataRootUnavailableException unavailable:
+        // BUG-815: a custom data root IS configured but is currently unreachable
+        // (slow/sleeping/disconnected drive). AppPaths.resolve threw INSTEAD of
+        // silently deriving the empty default location — the DB was never opened
+        // (no session exists, so retry is a clean re-run). Surface a
+        // dedicated "data location unavailable" escape screen (Retry / explicit
+        // opt-in-to-default); do NOT set _initError so the generic error screen
+        // doesn't shadow it. The real data is untouched on e.configuredPath.
+        debugPrint('[$tag] init PAUSED (data root unavailable): $e\n$stack');
+        ErrorLogService.instance.log('$label.dataRootUnavailable', e, stack);
+        _dataRootUnavailable = unavailable;
+      case final FushiDatabaseDowngradeException downgrade:
+        // The DB is newer than this build. drift refused to open it WITHOUT
+        // touching the file (no DROP / migration ran). Surface a dedicated,
+        // non-retryable notice instead of the generic init-error screen, and
+        // STOP — never continue init, never delete or rebuild the DB.
+        debugPrint('[$tag] init REFUSED (DB downgrade): $e\n$stack');
+        ErrorLogService.instance.log('$label.downgrade', e, stack);
+        _downgradeError = downgrade;
+        _initError = '$e';
+      case final UnsupportedLegacySchemaException legacy:
+        // 库比本版本能升级的下限还老（低于最低 schema 门槛，或只有改名前的
+        // hibiki.db）。开库在任何迁移语句之前被拒，文件原样保留。与降级同理：专屏、
+        // 不重试、不继续 init、绝不删库重建。
+        debugPrint('[$tag] init REFUSED (legacy schema): $e\n$stack');
+        ErrorLogService.instance.log('$label.legacySchema', e, stack);
+        _legacySchemaError = legacy;
+        _initError = '$e';
+      case final FushiDatabaseUnrecoverableException unrecoverable:
+        // TODO-905: the WAL/sidecar recovery ladder already ran inside the open
+        // path and exhausted — the main fushi.db is corrupt. Surface a dedicated,
+        // actionable notice (restore backup / clear data) instead of looping the
+        // generic Retry button forever against the same un-openable file.
+        debugPrint('[$tag] init FAILED (DB unrecoverable): $e\n$stack');
+        ErrorLogService.instance.log('$label.unrecoverableDb', e, stack);
+        _unrecoverableDbError = unrecoverable;
+        _initError = '$e';
+      default:
+        debugPrint('[$tag] init FAILED: $e\n$stack');
+        ErrorLogService.instance.log(label, e, stack);
+        _initError = '$e';
+    }
+    notifyListeners();
   }
 
   Future<void> initialiseForDictionaryPopup() async {
@@ -7235,17 +7248,8 @@ class AppModel
       debugPrint('[Fushi-popup] init: DONE');
       _isInitialised = true;
       notifyListeners();
-    } on PrefsNotLoadedError {
-      // 初始化途中读了还没装载的偏好 / 词典仓库：编程错误，照常上抛，不当成初始化失败吞掉。
-      rethrow;
     } catch (e, stack) {
-      // 初始化总出口：启动链上其余任何失败（含原生库加载失败这类 Error，见原生库无回退守卫的
-      // 登记）都记进 _initError、停在「初始化失败」专屏；调用方是启动流程本身，再抛没有人接。
-      // 不收窄成 on Exception：收窄了，原生库缺失就成了未处理异常、永远停在启动画面。
-      ErrorLogService.instance.log('AppModel.popupInit', e, stack);
-      debugPrint('[Fushi-popup] init FAILED: $e\n$stack');
-      _initError = '$e';
-      notifyListeners();
+      _recordInitFailure(_InitOutlet.dictionaryPopup, e, stack);
     }
   }
 
