@@ -81,8 +81,8 @@ class SrtBookRepository {
   final FushiDatabase _db;
 
   /// 书架 / 媒体源列出用的全量读取。列出前顺手自愈被旧数据根遗弃的绝对路径
-  /// （[repairMovedPaths]）——范式同 `VideoBookRepository.listForShelf` 对封面的
-  /// 自愈（TODO-1255）。
+  /// （[repairMovedPaths]，TODO-1255）。视频侧同款的读路径自愈已搬进库连接级维护
+  /// （`VideoLibraryMaintenance`，架构重构 H5）；这里读路径仍会写库，见 BUG-5705。
   Future<List<SrtBook>> listAll() async {
     await repairMovedPaths();
     final rows = await _db.getAllSrtBooks();

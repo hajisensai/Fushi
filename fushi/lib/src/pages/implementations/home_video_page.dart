@@ -96,12 +96,11 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart'
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show blurayDiscRootForDirectory;
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
+import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi/src/media/video/scraper/cover_scraper_service.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
-import 'package:fushi/src/media/video/cover_backfill_ledger.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
-import 'package:fushi_engine/media/video/video_cover_extractor.dart'
-    show isLocalFrameExtractableVideoSource;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -134,7 +133,6 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
-import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:fushi/src/media/video/video_shader_manager.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
@@ -470,9 +468,8 @@ class HomeVideoPage extends BaseModuleTabPage {
   final VideoFrameDurationProbe frameCoverDurationProbe;
   final VideoFrameFileGrabber frameCoverGrabber;
 
-  /// 测试钩子：强制重查本地视频列表（程序化 seed 视频后让其出现在网格）。
-  /// 视频页用 initState 一次性 FutureBuilder + IndexedStack 保活，seed 晚于
-  /// 首次查询时不会自动重查；仅 debug/profile build 在 initState 注册。
+  /// 测试钩子：强制重载本地库页的分组映射（合集 / 刮削 / 来源）。书库行本身由
+  /// 读缓存跟着写入走，不需要这一下；仅 debug/profile build 在 initState 注册。
   @visibleForTesting
   static void Function()? debugRefreshVideos;
 
@@ -482,7 +479,23 @@ class HomeVideoPage extends BaseModuleTabPage {
 
 class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     with LibraryReorderHost<HomeVideoPage> {
-  Future<List<VideoBookRow>>? _future;
+  /// 书库行：订阅库连接的行读缓存（[VideoLibraryProjection]，按 uid 增量 patch）。
+  /// 任意入口的入库 / 删除 / 播放断点 / 封面 / 刮削改名都经它到达，本页不再订阅
+  /// 表级流、不整表重读。
+  StreamSubscription<VideoLibrarySnapshot>? _librarySub;
+
+  /// 已渲染的快照；null = 首份还没到（首屏画骨架）。
+  VideoLibrarySnapshot? _library;
+
+  /// 本页不在眼前（上面压着播放页 / 详情页，或停在别的 tab）时到达的快照：只留最新
+  /// 一份，露出来再落（播放时每秒一次断点写入不在后台重建整页，BUG-3610 / BUG-4895）。
+  VideoLibrarySnapshot? _pendingLibrary;
+
+  /// 首份快照加载失败（库正在关 / 读库出错）。置位后首屏按空库画、不再转骨架；之后
+  /// 任何一份快照到达（下一次库写入或下拉刷新时读缓存再试成功）就清掉。
+  bool _libraryLoadFailed = false;
+
+  List<VideoBookRow>? get _libraryRows => _library?.rows;
 
   /// 本地封面 / 海报 / 附加图的「文件在不在」异步记忆表（BUG-3756）：这些路径常落在
   /// 网络盘（rclone / SMB 挂载）上，build 里同步 stat 一次就能冻结 UI 与同 isolate
@@ -537,13 +550,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   void _onBackgroundDerivationReady() {
     if (!mounted) return;
     setState(() {});
-  }
-
-  /// 书架行重取：同时让「已知不存在」的封面路径再探一次（刮削 / 抽帧可能刚把文件
-  /// 写到原先探过的路径上），旧答案用到新答案回来，不闪占位。
-  Future<List<VideoBookRow>> _listForShelf() {
-    _coverExists.revalidateMissing();
-    return widget.repo.listForShelf();
   }
 
   /// 本地文件封面图源（回退链用）：已知存在 → [resizedFileImage]；已知不在 / 空 →
@@ -643,24 +649,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// （app 级 provider），切 tab 不再必然重打一轮网络。
   RemoteLibraryCache get _remoteCache => ref.read(remoteLibraryCacheProvider);
 
-  /// BUG-793：视频库 uid 集合监听。列表是一次性 FutureBuilder + 保活 tab，无此
-  /// 订阅时非本页发起的导入（外部「用 Fushi 打开」等直接落库不 _refresh 的路径）
-  /// 要等下拉刷新/重启才出现。订阅 videoBooks 表 → 集合一变（插入/删除）就 _refresh。
-  StreamSubscription<List<String>>? _videoUidsSub;
-
-  /// BUG-3610：视频库**观看进度**变化监听（[VideoBookRepository.watchVideoWatchProgressChanged]）。
-  /// [_videoUidsSub] 按 uid 集合去重、刻意不管进度回写，而本页列表是一次性快照：
-  /// 从合集详情页 / 首页 / 别的入口播放后，或同步回灌对端进度后，库页卡片上的
-  /// 「看到第几集 / 进度条 / 继续观看」停在旧值，只有下拉刷新或重启才更新。改由
-  /// 数据层「进度变了」信号驱动重读，不靠每个入口各自记得通知本页。
-  StreamSubscription<void>? _watchProgressSub;
-  Timer? _watchProgressReloadDebounce;
-
-  /// 本页不在前台（上面压着详情页 / 播放页，或停在别的 tab）时到达的进度变化：
-  /// 只记一笔，等重新露出来（[didChangeDependencies] 的路由边沿 / [onTabActivated]）
-  /// 再重读一次——不在播放期间隔几秒就在后台重列整个书架。
-  bool _watchProgressStale = false;
-
   /// BUG-4303：本机远端视频断点变化监听（[watchLocalRemoteVideoPositionsChanged]）。
   /// 远端卡的「看到 X」是清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]）；
   /// 清单有 TTL 缓存、页面常驻，互联 sweep 落地 host 的新断点或本机刚看完回来时，
@@ -668,13 +656,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   StreamSubscription<void>? _remotePositionsSub;
   Timer? _remotePositionsReloadDebounce;
 
-  /// 本页不在前台时到达的本机远端断点变化：露出来再重算一次（同 [_watchProgressStale]）。
+  /// 本页不在前台时到达的本机远端断点变化：露出来再重算一次（同 [_pendingLibrary]）。
   bool _remotePositionsStale = false;
-
-  /// 上一次已知的视频 uid 集合，用于对 [_videoUidsSub] 事件去重：仅集合变化才刷新，
-  /// 封面自愈 / 进度回写等纯列更新（集合不变）跳过，避免写回→重刷环。null=尚未收到
-  /// 首个事件（首事件仅登记基线，不刷——initState 已首载）。
-  Set<String>? _knownVideoUids;
 
   /// BUG-1699：合集表（MediaCollections / MediaCollectionItems）变更监听。合集
   /// 折叠映射（_collectionsById 等）是进页快照，而写入方很多（后台互联/云合集
@@ -827,13 +810,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   final CollectionDisplayCounts _collectionDisplayCounts =
       CollectionDisplayCounts();
 
-  /// 上一次成功加载的全量列表缓存：_refresh/封面补齐把 [_future] 换新期间用它
-  /// 顶住渲染，**不再整页转圈**（旧行为=每抽一张封面/每次从播放器返回都闪一次
-  /// 全页 spinner，用户报「一直在刷新」）。仅首载（缓存空）才显示加载圈。
-  List<VideoBookRow>? _videosCache;
-
   /// BUG-994：上次成功的远端视频态。自动刷新/重拉（_remoteFuture 换新→waiting、data
-  /// 暂为 null）期间沿用，避免远端占位卡整批闪一下（对称本地 [_videosCache]、书架
+  /// 暂为 null）期间沿用，避免远端占位卡整批闪一下（对称本地 [_library]、书架
   /// `_lastRemoteState`）。失败态不覆盖缓存。
   _RemoteVideoState? _lastRemoteState;
 
@@ -849,9 +827,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 条目自动刮削调度器（懒建，随页面 dispose 停）。见 [_maybeAutoScrape]。
   VideoScrapeAutoService? _autoScrape;
-
-  /// 后台封面补齐进行中标志（防并发重入）。
-  bool _backfillingCovers = false;
 
   /// 排序交互重设计层次 A：当前排序方式（偏好 `video_sort_mode` 持久化，默认
   /// 最近观看，用户拍板）。旧 `ShelfEntries.sortOrder` 手动权重已废弃不再读取；
@@ -1065,29 +1040,21 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _seriesFilter = videoSeriesFilterFromName(
       appModelNoUpdate.prefsRepo.videoAllSeriesFilterName,
     );
-    // TODO-1255：书架展示走 listForShelf（自愈数据根迁移遗弃的封面路径）。
-    _future = _listForShelf();
+    // 书库行：库连接级读缓存，任意写入方落库后按 uid 增量到达（BUG-793 / BUG-3610）。
+    // 封面路径自愈、缺封面回填、内容指纹补算是库连接级后台维护
+    // （[VideoLibraryMaintenance]），不挂在本页。
+    _librarySub = VideoLibraryProjection.of(
+      appModelNoUpdate.database,
+    ).watch().listen(_onLibrarySnapshot, onError: _onLibraryError);
     _remoteFuture = _loadRemoteVideos();
     // 首帧就预取分组/排序映射（合集折叠首绘就要 _collectionsById，不能等刷新）。
     _loadLibraryMaps();
-    // 统一合集：后台给缺封面的各集补抽封面（拆集/迁移拆出的非首集、每集独立视频应各有封面）。
-    _maybeBackfillCovers();
-    // 搬家识别：后台给还没有内容指纹的本地视频补算（进程内一次，见仓库方法注释）。
-    unawaited(widget.repo.backfillContentFingerprintsOncePerProcess());
     // 条目自动刮削：进页面补刮还没有资料的本地视频（取代旧页头「批量匹配海报」按钮）。
     unawaited(_maybeAutoScrape());
     // 在线补刮 + 待确认提醒（BUG-2199/BUG-2201）。视频 tab 访问过才挂载
     // （HomePage `_visitedKeepAliveTabs`），所以这里就是「首次进入视频页」。
     unawaited(_refreshPendingScrape());
     widget.importDropPort?.attach(_importSurfaceDrop);
-    // BUG-793：订阅 videoBooks 表，任意导入路径落库后自动刷新库页。
-    _videoUidsSub = widget.repo.watchVideoBookUids().listen(
-      _onVideoUidsChanged,
-    );
-    // BUG-3610：订阅观看进度，任意入口播放 / 同步回灌写下进度后库页跟着更新。
-    _watchProgressSub = widget.repo.watchVideoWatchProgressChanged().listen(
-      _onWatchProgressChanged,
-    );
     // BUG-4303：本机远端断点（sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 →
     // 远端卡的「看到 X」跟着重算。
     _remotePositionsSub = watchLocalRemoteVideoPositionsChanged(
@@ -1187,14 +1154,15 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     setState(() {
       _remoteFuture = _loadRemoteVideos();
     });
-    _reloadStaleWatchProgress();
+    _applyPendingLibrary();
+    _reloadStaleRemotePositions();
     _reloadStaleScrapePresentation();
     unawaited(_refreshVideoRemoteTargets());
     // 切回视频页**不再**重跑在线补刮 / 待确认清单（2026-10 切 tab 卡顿）：那一轮
     // 是「每个来源全库重列 + 逐文件 parseVideoFilename + 逐作品查规范身份」，全压在
     // UI isolate 上，恰好与切 tab 的首帧撞在一起。它要追的变化都有自己的信号，且
     // 这些监听在本页被 Offstage 隐藏时照常在跑：下载 / 导入入库走
-    // [_onVideoUidsChanged]（BUG-2199 的那条路径）、刮削结果落库走
+    // [_onLibraryUidSetChanged]（BUG-2199 的那条路径）、刮削结果落库走
     // [_onScrapePresentationChanged]、批次结束走 [_onScrapeTaskBusyChanged]。
     // 切 tab 本身不会让待确认数变化。
   }
@@ -1208,29 +1176,71 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
-  /// BUG-3610：本页被盖住（合集详情页 / 播放页）→ 又露出来的边沿，补做被盖住
-  /// 期间推迟的进度重读。
+  /// BUG-3610：本页被盖住（合集详情页 / 播放页）→ 又露出来的边沿，落下被盖住
+  /// 期间到达的书库行快照与远端断点。
   @override
   void onShownToUserAgain() {
-    _reloadStaleWatchProgress();
+    _applyPendingLibrary();
+    _reloadStaleRemotePositions();
     _reloadStaleScrapePresentation();
   }
 
-  /// BUG-3610：观看进度变了。前台 → 防抖后走播放返回同一条窄刷新（书架列表 +
-  /// 最近观看两张表；进度只改这两处，见 [_refreshAfterPlayback]）；不在前台 →
-  /// 记一笔，露出来时再刷。
-  void _onWatchProgressChanged(void _) {
+  /// 书库行快照到达。首份立即落（首屏）；之后在眼前就落，不在眼前只留最新一份。
+  void _onLibrarySnapshot(VideoLibrarySnapshot snapshot) {
     if (!mounted) return;
-    _watchProgressReloadDebounce?.cancel();
-    _watchProgressReloadDebounce = Timer(const Duration(milliseconds: 300), () {
-      if (!mounted) return;
-      if (!isShownToUser) {
-        _watchProgressStale = true;
-        return;
-      }
-      _watchProgressStale = false;
-      _refreshAfterPlayback();
+    _pendingLibrary = snapshot;
+    if (_library == null || isShownToUser) _applyPendingLibrary();
+  }
+
+  /// 读缓存加载失败（库正在关等，读缓存已记日志）：还没有任何快照时按空库画，不让
+  /// 首屏骨架一直转；已有快照就留着旧的（读缓存下次写入 / 下拉刷新时再试）。
+  void _onLibraryError(Object error, StackTrace stack) {
+    if (!mounted || _library != null || _libraryLoadFailed) return;
+    setState(() => _libraryLoadFailed = true);
+  }
+
+  /// 把待落的快照落到页面上，并按「变了什么」补做派生：
+  /// - uid 集合变了（任意入库 / 删除路径）→ 重载合集等映射、补刮；
+  /// - 断点 / 看完时刻变了（任意入口播放、同步回灌）→ 重算「最近观看」；
+  /// - 任何行变了 → 已知不存在的封面路径再探一次（抽帧 / 刮削可能刚把文件写到原先
+  ///   探过的路径上）。
+  void _applyPendingLibrary() {
+    final VideoLibrarySnapshot? next = _pendingLibrary;
+    if (next == null || !mounted) return;
+    _pendingLibrary = null;
+    final VideoLibrarySnapshot? previous = _library;
+    if (identical(previous, next)) return;
+    if (previous != null) _coverExists.revalidateMissing();
+    setState(() {
+      _library = next;
+      _libraryLoadFailed = false;
     });
+    if (previous == null) return;
+    if (next.uidSetChanged) _onLibraryUidSetChanged();
+    if (_watchStateChanged(previous, next)) unawaited(_loadWatchRecency());
+  }
+
+  /// [previous] → [next] 之间有没有行的断点 / 断点时刻 / 看完时刻变了（「最近观看」
+  /// 与它们同一次播放写下）。跨了不止一份快照（在后台攒着）时比全部变过的行。
+  static bool _watchStateChanged(
+    VideoLibrarySnapshot previous,
+    VideoLibrarySnapshot next,
+  ) {
+    final Set<String>? changed = next.revision == previous.revision + 1
+        ? next.changedUids
+        : null;
+    final Iterable<String> uids = changed ?? next.byUid.keys;
+    for (final String uid in uids) {
+      final VideoBookRow? a = previous.byUid[uid];
+      final VideoBookRow? b = next.byUid[uid];
+      if (a == null || b == null) continue;
+      if (a.lastPositionMs != b.lastPositionMs ||
+          a.lastPlayedAt != b.lastPlayedAt ||
+          a.completedAt != b.completedAt) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// BUG-4303：本机远端断点变了。前台 → 防抖后把本机断点重新叠到远端卡上
@@ -1305,13 +1315,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     ];
   }
 
-  /// 露出来时补做被推迟的进度重读（没有推迟的就什么都不做）。
-  void _reloadStaleWatchProgress() {
+  /// 露出来时补叠被推迟的本机远端断点（没有推迟的就什么都不做）。
+  void _reloadStaleRemotePositions() {
     if (!mounted) return;
     if (_remotePositionsStale) _overlayLocalRemotePositions();
-    if (!_watchProgressStale) return;
-    _watchProgressStale = false;
-    _refreshAfterPlayback();
   }
 
   @override
@@ -1360,10 +1367,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _searchController.dispose();
     _recentRowController.dispose();
     _subscriptionRowController.dispose();
-    _videoUidsSub?.cancel();
-    _videoUidsRefreshTimer?.cancel();
-    _watchProgressSub?.cancel();
-    _watchProgressReloadDebounce?.cancel();
+    _librarySub?.cancel();
+    _libraryUidSetRefreshTimer?.cancel();
     _remotePositionsSub?.cancel();
     _remotePositionsReloadDebounce?.cancel();
     _collectionTablesSub?.cancel();
@@ -1394,42 +1399,35 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     super.dispose();
   }
 
-  /// BUG-793：视频库 uid 集合变化回调。首个事件仅登记基线（initState 已首载）；
-  /// 此后仅当集合真变化（插入/删除）才 _refresh——纯列更新（封面自愈 / 进度回写）
-  /// 集合不变故跳过，避免自愈写回→重刷环。
-  void _onVideoUidsChanged(List<String> uids) {
-    final Set<String> next = uids.toSet();
-    if (_knownVideoUids == null) {
-      _knownVideoUids = next;
-      return;
-    }
-    if (setEquals(next, _knownVideoUids)) return;
-    _knownVideoUids = next;
-    // 文件夹扫描是逐条落库（每条之间还隔着一次抽帧），几百个文件就是几百次
-    // uid 事件；每次都整页重列 + 重载全部映射 + 重算待确认队列，手机上导入期间
-    // 整页持续卡顿。这里按最小间隔节流：首个事件立即刷，其后的合并到间隔末尾
-    // 再刷一次（尾沿兜底，最后落库的那几条不会漏）。
+  /// BUG-793：书库 uid 集合变了（任意入库 / 删除路径）。行本身已由读缓存带到；
+  /// 这里只重载依赖「库里有哪些视频」的映射（合集折叠等）并补刮新书。
+  void _onLibraryUidSetChanged() {
+    // 文件夹扫描是逐条落库（每条之间还隔着一次抽帧），几百个文件就是几百次集合
+    // 变化；每次都重载全部映射 + 重算待确认队列，手机上导入期间整页持续卡顿。
+    // 这里按最小间隔节流：首个变化立即刷，其后的合并到间隔末尾再刷一次（尾沿
+    // 兜底，最后落库的那几条不会漏）。
     final DateTime now = DateTime.now();
-    final DateTime? last = _lastVideoUidsRefreshAt;
-    if (last == null || now.difference(last) >= _videoUidsRefreshInterval) {
-      _lastVideoUidsRefreshAt = now;
-      _refreshAfterVideoUidsChanged();
+    final DateTime? last = _lastLibraryUidSetRefreshAt;
+    if (last == null || now.difference(last) >= _libraryUidSetRefreshInterval) {
+      _lastLibraryUidSetRefreshAt = now;
+      _refreshAfterLibraryUidSetChanged();
       return;
     }
-    if (_videoUidsRefreshTimer != null) return; // 尾沿已排队。
-    _videoUidsRefreshTimer = Timer(
-      _videoUidsRefreshInterval - now.difference(last),
+    if (_libraryUidSetRefreshTimer != null) return; // 尾沿已排队。
+    _libraryUidSetRefreshTimer = Timer(
+      _libraryUidSetRefreshInterval - now.difference(last),
       () {
-        _videoUidsRefreshTimer = null;
-        _lastVideoUidsRefreshAt = DateTime.now();
-        _refreshAfterVideoUidsChanged();
+        _libraryUidSetRefreshTimer = null;
+        _lastLibraryUidSetRefreshAt = DateTime.now();
+        _refreshAfterLibraryUidSetChanged();
       },
     );
   }
 
-  void _refreshAfterVideoUidsChanged() {
+  void _refreshAfterLibraryUidSetChanged() {
     if (!mounted) return;
-    _refreshOnChangeSignal();
+    // 不作废在途轮次（[_loadLibraryMapsKeepingInFlight]，BUG-3235 审查）。
+    _loadLibraryMapsKeepingInFlight();
     // 集合真变了 = 有新视频入库（任意导入路径）：给新书补刮条目资料。挂在这里而
     // 不是 _refresh 里，因为 _refresh 还被改标签/删除/播放返回等触发，那些不带来
     // 需要刮削的新书。
@@ -1439,22 +1437,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     unawaited(_refreshPendingScrape());
   }
 
-  /// 外部变更信号（uid 集合变化）触发的本地刷新：与 [_refresh] 默认路径相同
-  /// （书架列表 + 映射 + 封面自愈，不碰远端），但映射重载不作废在途轮次
-  /// （[_loadLibraryMapsKeepingInFlight]，BUG-3235 审查）。
-  void _refreshOnChangeSignal() {
-    setState(() {
-      // TODO-1255：书架展示走 listForShelf（自愈数据根迁移遗弃的封面路径）。
-      _future = _listForShelf();
-    });
-    _loadLibraryMapsKeepingInFlight();
-    _maybeBackfillCovers();
-  }
-
-  /// [_onVideoUidsChanged] 触发整页刷新的最小间隔。
-  static const Duration _videoUidsRefreshInterval = Duration(seconds: 1);
-  DateTime? _lastVideoUidsRefreshAt;
-  Timer? _videoUidsRefreshTimer;
+  /// [_onLibraryUidSetChanged] 重载映射的最小间隔。
+  static const Duration _libraryUidSetRefreshInterval = Duration(seconds: 1);
+  DateTime? _lastLibraryUidSetRefreshAt;
+  Timer? _libraryUidSetRefreshTimer;
 
   void _onLibraryRefreshRequested() {
     if (mounted) _refresh();
@@ -1556,10 +1542,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     }
     // 只重读变了的作品（[_patchScrapePresentation]），不再整表重读重算。
     unawaited(_patchScrapePresentation());
-    // 批次中封面回填与待确认清单（每次都要全来源重新规划 + 逐作品查身份）留给
-    // 批次结束那一次。
+    // 批次中待确认清单（每次都要全来源重新规划 + 逐作品查身份）留给批次结束那一次。
     if (widget.scrapeTaskController?.isBusy == true) return;
-    _maybeBackfillCovers();
     // 刚确认完一个作品的身份，提醒条上的数字要跟着掉下去。只读重算：这里的
     // 触发源就是刮削写入（含补刮批次自己的），不能再发起补刮（BUG-3072）。
     unawaited(_refreshPendingScrapeCount());
@@ -1582,15 +1566,16 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _refreshAfterScrapeBatch();
   }
 
-  /// 批次结束的兜底：整表重读一次（作废式）+ 封面回填 + 待确认数。批次中的增量
-  /// 已经让页面跟上了，这一轮兜的是节流窗口尾巴与封面回填。
+  /// 批次结束的兜底：映射整表重读一次（作废式）+ 待确认数。批次中的增量已经让
+  /// 页面跟上了，这一轮兜的是节流窗口尾巴。
   void _refreshAfterScrapeBatch() {
     _refresh();
     unawaited(_refreshPendingScrapeCount());
   }
 
   /// 刮削写入后的增量刷新：按 [_scrapeCursor] 以来的日志只重读变了的作品 / 视频 /
-  /// 合集，替换 [_scrapeMaps] 里这些键，书架行只换标题 / 封面变了的那几行。
+  /// 合集，替换 [_scrapeMaps] 里这些键。书架行（刮削改写的标题 / 封面）由书库行读
+  /// 缓存按 uid 带到，这里不碰。
   ///
   /// 不作废在途的整表轮次（那会丢掉它们带的合集 / 来源等其余映射），但清理不变式
   /// 照旧成立：整表轮次落地前先按日志补齐（[_catchUpScrapeMaps]），清理之前发起、
@@ -1604,7 +1589,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (since == null) {
       // 首轮整表还没落地：它落地前自己会按日志补齐。首轮失败（游标一直没有）时
       // 退回整表重读。
-      if (_libraryMapsReady) _refresh(backfillCovers: false);
+      if (_libraryMapsReady) _refresh();
       return;
     }
     _scrapePatchInFlight = true;
@@ -1630,7 +1615,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (!mounted) return;
     if (delta == null || delta.keyCount > _scrapePatchMaxKeys) {
       // 日志重装过 / 被裁掉（增量不完整），或增量比整表还大：整表重读。
-      _refresh(backfillCovers: false);
+      _refresh();
       return;
     }
     if (delta.isEmpty) {
@@ -1638,10 +1623,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       if (_scrapeCursor == since) _scrapeCursor = delta.cursor;
       return;
     }
-    final Future<List<VideoBookRow>>? shelfBase = _future;
-    final Future<List<VideoBookRow>> shelfRowsF = delta.shelfBookUids.isEmpty
-        ? Future<List<VideoBookRow>>.value(const <VideoBookRow>[])
-        : widget.repo.listForShelfByUids(delta.shelfBookUids);
     final Future<VideoScrapePresentationRows> rowsF = db
         .getVideoScrapePresentationRows(delta);
     final Future<Set<int>?> subscribedF =
@@ -1652,12 +1633,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             _collectionsById.values.toList(growable: false),
           )
         : Future<Set<int>?>.value();
-    await Future.wait<Object?>(<Future<Object?>>[
-      shelfRowsF,
-      rowsF,
-      subscribedF,
-    ]);
-    final List<VideoBookRow> shelfRows = await shelfRowsF;
+    await Future.wait<Object?>(<Future<Object?>>[rowsF, subscribedF]);
     final VideoScrapePresentationRows rows = await rowsF;
     final Set<int>? subscribed = await subscribedF;
     if (!mounted || requestGeneration != _libraryMapsRequestGeneration) return;
@@ -1668,23 +1644,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         current.seq > delta.cursor.seq) {
       return;
     }
-    if (delta.shelfBookUids.isNotEmpty) {
-      // 刮削可能刚把封面文件写到原先探过不存在的路径上。
-      _coverExists.revalidateMissing();
-    }
     setState(() {
       _scrapeMaps = _scrapeMaps.patched(delta, rows);
       _scrapeCursor = delta.cursor;
       if (subscribed != null) _subscribedCollectionIds = subscribed;
-      // 期间换过书架列表（更新的整表重读已在途）就不再叠：它读得比这批更晚。
-      if (delta.shelfBookUids.isNotEmpty &&
-          shelfBase != null &&
-          identical(_future, shelfBase)) {
-        _future = shelfBase.then(
-          (List<VideoBookRow> base) =>
-              mergeVideoShelfRows(base, shelfRows, delta.shelfBookUids),
-        );
-      }
     });
     _prefetchSeriesPlans();
   }
@@ -1747,19 +1710,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     setState(() => _backgroundTasksVisible = visible);
   }
 
-  /// 刷新库页。默认只刷**本地**（书架列表 + 分组映射 + 封面自愈）；远端互联清单
+  /// 刷新库页。默认只刷**本地**分组映射（书库行由读缓存自己跟上）；远端互联清单
   /// 不因本地播放/导入/标签变化而改变，故不重拉，避免「看完视频返回→远端卡整片闪空
   /// 重新加载」（远端那层 FutureBuilder 无缓存顶值，future 一换即清空重拉）。
   /// 只有真正改变远端来源的路径（[_openManageSources]）才传 `remote: true` 重拉清单；
   /// 用户主动刷新走下拉 [_pullToRefresh]。
-  void _refresh({bool remote = false, bool backfillCovers = true}) {
-    setState(() {
-      // TODO-1255：书架展示走 listForShelf（自愈数据根迁移遗弃的封面路径）。
-      _future = _listForShelf();
-      if (remote) _remoteFuture = _loadRemoteVideos();
-    });
+  void _refresh({bool remote = false}) {
+    if (remote) setState(() => _remoteFuture = _loadRemoteVideos());
     _loadLibraryMaps();
-    if (backfillCovers) _maybeBackfillCovers();
   }
 
   /// 下拉刷新 = **手动同步**：先跑一遍云备份 / 互联同步，再强制重拉远端视频列表 + 本地
@@ -1785,19 +1743,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final Future<_RemoteVideoState?> remote = _loadRemoteVideos(
       forceRefresh: true,
     );
-    if (mounted) {
-      setState(() {
-        _future = _listForShelf();
-        _remoteFuture = remote;
-      });
-    }
+    if (mounted) setState(() => _remoteFuture = remote);
     _loadLibraryMaps();
-    // BUG-1564：显式下拉 = 用户要「重新获取」——封面回填的失败记账在此清空，
-    // 本轮对此前失败的条目允许再试一次（自动路径仍被记账拦住，不会刷屏烧 CPU）。
-    // BUG-1564：显式下拉 = 用户要「重新获取」——封面回填的失败记账在此清空，
-    // 本轮对此前失败的条目允许再试一次（自动路径仍被记账拦住，不会刷屏烧 CPU）。
-    CoverBackfillLedger.instance.clearAll();
-    _maybeBackfillCovers();
+    // BUG-1564：显式下拉 = 用户要「重新获取」——书库维护清掉封面回填的失败记账、
+    // 整库再过一遍，对此前失败的条目允许再试一次（自动路径仍被记账拦住）。
+    VideoLibraryMaintenance.of(
+      appModelNoUpdate.database,
+    ).requestFullPass(retryFailed: true);
     final _RemoteVideoState? state = await remote;
     if (!mounted) return;
     if (state != null && state.anyFailed) {
@@ -1884,37 +1836,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     }
   }
 
-  /// 「从播放器返回」专用的窄刷新。
-  ///
-  /// 看完一个视频只可能改动两处：那本书自己的 `video_books` 行（断点 / 完成时刻 /
-  /// 字幕源 / 音轨 / 延迟，以及资源缺失时的删行）和 [StudyClock] 写的
-  /// `study_segments`。合集、来源、刮削资料、元数据作品/图片/分集/花絮、媒体图组
-  /// 这十二张表播放页一行都不写（换音轨只动 `media_collections.audio_track_id`，
-  /// 库页不渲染它，且有 `watchCollectionTablesChanged` 流兜底），因此
-  /// [_loadLibraryMaps] 的整套重算在这条路径上是纯无效功。
-  ///
-  /// 更要紧的是 [_maybeBackfillCovers]：那是「给缺封面的存量行补抽帧」的后台产线，
-  /// 全库扫描 + 逐行同步 stat + 每个候选一次同步 64KB 头部探测（判据在
-  /// `video_cover_extractor.dart`）+ 串行 ffmpeg 子进程，全部压在 UI isolate 上。播放
-  /// 一个视频**不会产生新的缺封面行**（播放页零 `video_books` 插入），所以它挂在
-  /// 这条交互路径上从头到尾都是空转——实测就是它把「每次退出卡一两秒」顶了起来。
-  /// 它的真正触发时机（新行入库）由 `watchVideoBookUids` 流 → [_onVideoUidsChanged]
-  /// → [_refresh] 覆盖，入口还有 [initState] 与下拉刷新（后者还会先清失败记账重试），
-  /// 少跑这一次不会让任何条目永久漏掉。
-  ///
-  /// 只给 [_open] 与观看进度信号（[_onWatchProgressChanged]，BUG-3610）用——后者
-  /// 就是「别的入口播放 / 同步回灌改了进度」，同样只动这两处。[_refresh] 的其余
-  /// 调用点（uid 集合变化、外部刷新信号、刮削表变化、导入、标签、删除、改名、
-  /// 设封面…）确实需要全量重算，不要把它们并过来。
-  void _refreshAfterPlayback() {
-    setState(() {
-      // TODO-1255：书架展示走 listForShelf（自愈数据根迁移遗弃的封面路径）。
-      _future = _listForShelf();
-    });
-    unawaited(_loadWatchRecency());
-  }
+  /// 「从播放器返回」专用的窄刷新：书库行（断点 / 完成时刻）由读缓存自己带到，
+  /// 这里只重读喂「最近观看」的那两张表（[StudyClock] 写的 `study_segments` 不在
+  /// 书库行里）。合集、来源、刮削资料等映射播放页一行都不写，不重算。
+  void _refreshAfterPlayback() => unawaited(_loadWatchRecency());
 
-  /// [_refreshAfterPlayback] 的映射侧：只重读喂「最近观看」的那两张表。
+  /// 只重读喂「最近观看」的那两张表（播放返回、书库行断点变化时）。
   ///
   /// 与 [_loadLibraryMapsInner] 各自记代（generation），互不取消：全量重载在途时
   /// 发起窄重载不会把前者的结果丢掉（那会让其余十几个映射永远停在旧值）。两条路径
@@ -1961,7 +1888,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 先 Future.wait 挂上监听，某个查询失败时其余错误不会成为无人接的未处理异常。
     final Future<List<MediaCollectionRow>> collectionsF = db
         .getAllMediaCollections();
-    final Future<List<VideoBookRow>> folderBooksF = db.allVideoBooks();
+    final Future<List<VideoBookRow>> folderBooksF = VideoLibraryProjection.of(
+      db,
+    ).rows();
     final Future<List<MediaSourceRow>> folderSourcesF = db
         .getMediaSourcesByKind('video');
     // 折叠归属 + 组内序：后台 isolate 里读库套策略，不把成员行搬进 UI isolate
@@ -2171,156 +2100,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     unawaited(ref.read(appProvider).prefsRepo.setVideoSortModeName(mode.name));
   }
 
-  /// 统一合集 Phase 2/6：给「缺封面的本地视频行」后台逐个抽一帧当封面。
-  ///
-  /// 播放列表拆集导入 / v38 迁移拆出的各集，只有首集在导入时承接了封面，其余各集
-  /// `cover_path` 为空——但每集本是**独立视频**，理应各自有封面（对齐 Jellyfin 每集
-  /// 缩略图）。ffmpeg 抽帧慢（最长 30s/次），绝不能挡列表加载：列表已就绪后**后台逐个
-  /// 补**，每抽好一张 [VideoBookRepository.updateCover] 回写并刷新一次（渐进出现）。
-  /// 候选过滤 + 失败记账（BUG-1564）：
-  /// - 候选只收「本地可抽帧媒体文件」（[isLocalFrameExtractableVideoSource]）——
-  ///   流 URL 行（host 元数据封面另走）与本地 m3u8/m3u 清单行（文本清单不是媒体流，
-  ///   抽帧必失败）都不进队列；
-  /// - 抽帧失败记进会话级 [CoverBackfillLedger]（跨页面 State 存活；移动端无
-  ///   ffmpeg 返 null 同样记账），同一文件（mtime/size 不变）不再重试，文件被替换
-  ///   自动放行；用户显式下拉刷新（[_pullToRefresh]）清账重试。
-  /// [_backfillingCovers] 防并发重入。
-  Future<void> _maybeBackfillCovers() async {
-    if (_backfillingCovers || !debugVideoCoverBackfillEnabled) return;
-    final VideoScrapeOperationLease? lease =
-        VideoScrapeOperationGate.tryEnterOperation();
-    // 自动抽帧是可重试增强。全局清理已入场时直接跳过，不能在其隔离窗口重建
-    // 同名 `<uid>.jpg`，否则新帧或稍后的 coverPath 会被旧快照误清。
-    if (lease == null) return;
-    _backfillingCovers = true;
-    // 每抽成一张就 `setState(listForShelf)` = 每张封面一次全库重列 + 整页重建；
-    // 几百个待补的视频就是几百次。改为节流：最多每秒刷一次，循环结束再兜底刷
-    // 一次把最后几张带上。
-    bool shelfDirty = false;
-    DateTime? lastShelfRefreshAt;
-    void refreshShelfThrottled({bool force = false}) {
-      if (!mounted) return;
-      final DateTime now = DateTime.now();
-      if (!force &&
-          lastShelfRefreshAt != null &&
-          now.difference(lastShelfRefreshAt!) < _coverBackfillRefreshInterval) {
-        shelfDirty = true;
-        return;
-      }
-      lastShelfRefreshAt = now;
-      shelfDirty = false;
-      // 必须用块体：箭头体会把赋值结果（一个 Future）当闭包返回值交给 setState，
-      // debug 断言「setState() callback argument returned a Future」当场抛出，
-      // 整个回填循环从这里被掀掉——release 因断言被编译掉而侥幸跑通，于是这条
-      // 只在 debug 生效的失效路径长期没人发现（封面回填在 debug 下根本不工作）。
-      setState(() {
-        _future = _listForShelf();
-      });
-    }
-
-    try {
-      // BUG-5387：整轮回填登记成当前库的后台工作。关库 / 换库（备份恢复等）时被取消，
-      // 取消后的 SQL 发不出去，关库等这一轮退出才真关——不会再有「旧库快照里的封面」
-      // 打在已关闭或已换掉的库上。
-      // 本方法从 initState 同步进来（首个 await 之前就走到这里），只能用不订阅的
-      // appModelNoUpdate：appModel 是 ref.watch，initState 里调用即断言。
-      await appModelNoUpdate.database.runBackgroundWork<void>(
-        'video.coverBackfill',
-        (DatabaseWorkToken work) async {
-          final List<VideoBookRow> rows = await widget.repo.listAll();
-          for (final VideoBookRow row in rows) {
-            if (!mounted) return;
-            work.throwIfCancelled();
-            final String? cover = row.coverPath;
-            // 全部 async：回填循环跑在 UI isolate，视频 / 封面常在网络盘上，同步 stat
-            // 逐条冻结界面与同 isolate 的互联 host（BUG-3756）。
-            if (cover != null &&
-                cover.isNotEmpty &&
-                await File(cover).exists()) {
-              continue; // 已有封面。
-            }
-            final String path = row.videoPath;
-            if (!isLocalFrameExtractableVideoSource(path)) {
-              continue; // 空 / 流 URL / 播放列表清单：无本地帧可抽。
-            }
-            if (!await File(path).exists()) {
-              // 文件不在磁盘上（外接盘未挂载 / 已被移走 / 库里是陈旧路径）：抽不出帧，
-              // 而这条路径**整个 ffmpeg 子进程期间都占着进程级封面写锁**
-              // （VideoCoverMutationGate），白等一个必然失败的抽帧会把同期的删除、
-              // 手选封面、刮削一起堵在后面。判据必须在进闸门之前。
-              continue;
-            }
-            if (!await CoverBackfillLedger.instance.shouldAttempt(path)) {
-              continue; // 此前失败且文件未变：不再白烧 ffmpeg。
-            }
-            // 上面几次 async 文件判据期间页面可能已经销毁：不再进闸门读写库 / 起 ffmpeg。
-            if (!mounted) return;
-            bool admitted = false;
-            final String? extracted = await VideoCoverMutationGate.runExclusive(
-              () async {
-                // listAll 快照与真正拿到封面写锁之间，路径自愈、刮削或手选封面都可能已经
-                // 提交。临界区内重读当前行，已有可用封面或视频路径已变时不再拿旧快照覆盖。
-                final VideoBookRow? current = await widget.repo.getByBookUid(
-                  row.bookUid,
-                );
-                if (current == null || current.videoPath != path) return null;
-                final String? currentCover = current.coverPath;
-                if (currentCover != null &&
-                    currentCover.isNotEmpty &&
-                    await File(currentCover).exists()) {
-                  return null;
-                }
-                final CoverMetaStore? coverMetaStore =
-                    await _prepareAutoFrameCover(row.bookUid);
-                if (coverMetaStore == null) return null;
-                admitted = true;
-                final String? result = await extractVideoCover(
-                  videoPath: path,
-                  bookUid: row.bookUid,
-                  // BUG-1867：回填是 best-effort 后台产线，「这文件给不出封面」（无视频流
-                  // 的 BDMV 音轨 m2ts、seek 落在空洞区、torrent 还没下完）是预期内的正常
-                  // 结果，不是 app 出错——书架显示占位图本身就是反馈。降级后这两段
-                  // （内嵌封面 + 抽帧）的失败**不计入错误计数、不落盘**，转入日志页的
-                  // 诊断/取证分节，证据照旧随复制/上传带走。ffmpeg 根本起不来仍是真错误。
-                  diagnosticOnly: true,
-                );
-                if (result == null) return null;
-                await widget.repo.updateCover(row.bookUid, result);
-                return await _commitAutoFrameCover(coverMetaStore, row.bookUid)
-                    ? result
-                    : null;
-              },
-            );
-            if (!admitted) continue;
-            if (extracted == null) {
-              await CoverBackfillLedger.instance.recordFailure(
-                path,
-                reason: await File(path).exists()
-                    ? 'extract-failed'
-                    : 'file-missing',
-              );
-              continue;
-            }
-            CoverBackfillLedger.instance.clear(path);
-            if (!mounted) return;
-            refreshShelfThrottled();
-          }
-        },
-      );
-    } on DatabaseWorkCancelledException {
-      // 库要关了：剩下的下次进视频页再补。
-    } finally {
-      // 兜底刷新放 finally：循环中途抛异常 / 提前 return 时，已落库落盘的封面
-      // 不能停留在「书架看不见」的状态。
-      if (shelfDirty) refreshShelfThrottled(force: true);
-      _backfillingCovers = false;
-      lease.release();
-    }
-  }
-
-  /// [_maybeBackfillCovers] 里书架重列的最小间隔。
-  static const Duration _coverBackfillRefreshInterval = Duration(seconds: 1);
-
   /// 当前可用的远端视频来源（TODO-2119 / 反馈 k5Ey2AglAf：互联、Jellyfin 媒体服务器、
   /// 云盘并存，按这个优先级）。只解析来源、不取清单；库页取数与「打开视频合集」请求
   /// 共用这一条判据。链本身在 [resolveRemoteVideoSources]（与「同一作品」卡片的远端
@@ -2484,7 +2263,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     };
     try {
       // #6: 远端与本地是同一视频时（同 bookUid）不在混排网格重复展示。
-      final List<VideoBookRow> localVideos = await widget.repo.listAll();
+      final List<VideoBookRow> localVideos = await VideoLibraryProjection.of(
+        appModelNoUpdate.database,
+      ).rows();
       final Set<String> localUids = localVideos
           .map((VideoBookRow r) => r.bookUid)
           .toSet();
@@ -3171,7 +2952,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 返回剔完后是否还有东西可做（全空则调用方直接返回）。
   Future<bool> _pruneStaleSelection() async {
     if (_selection.isEmpty) return false;
-    final List<VideoBookRow> books = await widget.repo.listAll();
+    final List<VideoBookRow> books = await VideoLibraryProjection.of(
+      appModelNoUpdate.database,
+    ).rows();
     final List<MediaCollectionRow> collections = await ref
         .read(appProvider)
         .database
@@ -3469,14 +3252,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   Future<void> _waitForVideoCardsToUnmount() async {
-    final Future<List<VideoBookRow>>? future = _future;
-    if (future != null) {
-      try {
-        await future;
-      } catch (_) {
-        // Refresh failures are surfaced by the FutureBuilder; deletion cleanup
-        // stays best-effort and should still run.
-      }
+    try {
+      // 删行已落库：取与库对齐的快照立即落，被删的卡片在下一帧卸下。
+      _pendingLibrary = await VideoLibraryProjection.of(
+        appModelNoUpdate.database,
+      ).current();
+      _applyPendingLibrary();
+    } catch (_) {
+      // 读缓存失败由订阅的错误回调呈现；删除收尾是 best-effort，照常继续。
     }
     await Future<void>.delayed(Duration.zero);
     if (!mounted) return;
@@ -4744,9 +4527,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     try {
       final bool wroteCover = await VideoCoverMutationGate.runExclusive(
         () async {
-          final CoverMetaStore? coverMetaStore = await _prepareAutoFrameCover(
-            bookUid,
-          );
+          final CoverMetaStore? coverMetaStore =
+              await prepareAutoFrameCoverWrite(bookUid);
           if (coverMetaStore == null) return false;
           final String? hostCover = await _fetchHostCoverToDisk(
             client,
@@ -4758,7 +4540,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               await extractVideoCover(videoPath: dest.path, bookUid: bookUid);
           if (coverPath == null) return false;
           await widget.repo.updateCover(bookUid, coverPath);
-          return _commitAutoFrameCover(coverMetaStore, bookUid);
+          return commitAutoFrameCoverWrite(coverMetaStore, bookUid);
         },
       );
       if (wroteCover && mounted) _refresh();
@@ -4837,15 +4619,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     try {
       final bool wroteCover = await VideoCoverMutationGate.runExclusive(
         () async {
-          final CoverMetaStore? coverMetaStore = await _prepareAutoFrameCover(
-            bookUid,
-          );
+          final CoverMetaStore? coverMetaStore =
+              await prepareAutoFrameCoverWrite(bookUid);
           if (coverMetaStore == null) return false;
           try {
             final File coverDest = await _remoteCoverDestination(bookUid);
             if (await cloud.getRemoteVideoCover(bookUid, coverDest)) {
               await widget.repo.updateCover(bookUid, coverDest.path);
-              return await _commitAutoFrameCover(coverMetaStore, bookUid);
+              return await commitAutoFrameCoverWrite(coverMetaStore, bookUid);
             }
           } catch (e) {
             debugPrint('[home-video] cloud video cover download failed: $e');
@@ -4856,7 +4637,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           );
           if (coverPath == null) return false;
           await widget.repo.updateCover(bookUid, coverPath);
-          return _commitAutoFrameCover(coverMetaStore, bookUid);
+          return commitAutoFrameCoverWrite(coverMetaStore, bookUid);
         },
       );
       if (wroteCover && mounted) _refresh();
@@ -4887,38 +4668,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       positionMs,
       playedAt: at > 0 ? at : null,
     );
-  }
-
-  Future<CoverMetaStore?> _prepareAutoFrameCover(String bookUid) async {
-    try {
-      final Directory covers = await VideoStorage.coversDir();
-      final CoverMetaStore store = CoverMetaStore(covers);
-      return await store.allowsAutoFrameWrite(bookUid) ? store : null;
-    } on Object catch (error) {
-      debugPrint('[home-video] cover provenance admission failed: $error');
-      return null;
-    }
-  }
-
-  Future<bool> _commitAutoFrameCover(
-    CoverMetaStore store,
-    String bookUid,
-  ) async {
-    try {
-      final bool committed = await store.markAutoFrameAfterWrite(bookUid);
-      if (!committed) {
-        debugPrint(
-          '[home-video] cover provenance changed during automatic write: '
-          '$bookUid',
-        );
-      }
-      return committed;
-    } on Object catch (error) {
-      // 旧 autoScraped/cleanupPending 标记保持不变，下一次全量清理仍会把这张
-      // 自动生成物当作可重建资产收走；不能把元数据提交失败伪装成受保护成功。
-      debugPrint('[home-video] cover provenance commit failed: $error');
-      return false;
-    }
   }
 
   /// 云视频封面下载落点：`<documents>/remote_videos/<safeUid>.cover.jpg`（与视频落点
@@ -5553,7 +5302,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final FushiDatabase db = ref.read(appProvider).database;
     final Set<String> looseUids = _selectedLocalUids;
     final List<int> collectionIds = _selectedCollectionIds.toList()..sort();
-    final List<VideoBookRow> library = await widget.repo.listAll();
+    final List<VideoBookRow> library = await VideoLibraryProjection.of(
+      db,
+    ).rows();
     final List<String> order = <String>[];
     for (final int id in collectionIds) {
       for (final MediaCollectionItemRow m in await db.getCollectionItems(id)) {
@@ -5770,7 +5521,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 同一远端门控：[_collectionRemoteContext] 为 null 时详情页不出远端槽）− 已被本机
   /// 同一集归并的远端行；已删视频的孤儿行、混合合集里的书 / 游戏行不数。
   CollectionMemberVisibility _videoCollectionMemberVisibility() {
-    final List<VideoBookRow> local = _videosCache ?? const <VideoBookRow>[];
+    final List<VideoBookRow> local = _libraryRows ?? const <VideoBookRow>[];
     final _RemoteVideoState? remote =
         _remoteVideoSources.isNotEmpty && _shouldLoadRemoteVideos
         ? _lastRemoteState
@@ -5984,7 +5735,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// 受兼容偏好 [AppModel.videoAutoScrape] 门控；该偏好不再在设置页暴露。
   /// 服务自身负责串行/节流/去重与「每本每进程只试一次」，本方法只管喂书单，
-  /// 重复调用是廉价的。刮完静默 [_refresh] 让新封面立即出现在网格里。
+  /// 重复调用是廉价的。刮到的新封面 / 标题经书库行读缓存自己出现在网格里。
   Future<void> _maybeAutoScrape() async {
     final VideoScrapeAutoService service = _autoScrape ??=
         VideoScrapeAutoService(
@@ -5994,17 +5745,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           isEnabled: () => ref.read(appProvider).videoAutoScrape,
         );
     if (service.isRunning) return;
-    final List<VideoBookRow> books = await widget.repo.listAll();
+    final List<VideoBookRow> books = await VideoLibraryProjection.of(
+      appModelNoUpdate.database,
+    ).rows();
     if (!mounted) return;
-    final int before = service.attemptedCount;
     await service.sweep(books);
-    // 有书真尝试过才重绘：没有新项时避免无谓的整页重查（本方法每次 _refresh
-    // 都会被调用，无条件 setState 会形成刷新环）。
-    if (mounted && service.attemptedCount != before) {
-      setState(() {
-        _future = _listForShelf();
-      });
-    }
   }
 
   /// 跑一轮库内在线补刮，并把「仍待人工确认身份」的数量刷进顶部提醒条。
@@ -6290,16 +6035,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   Widget _buildVideoLibraryBody() {
-    return FutureBuilder<List<VideoBookRow>>(
-      future: _future,
-      builder: (BuildContext context, AsyncSnapshot<List<VideoBookRow>> snap) {
-        if (snap.connectionState == ConnectionState.done && snap.hasData) {
-          _videosCache = snap.data;
-        }
+    return Builder(
+      builder: (BuildContext context) {
+        // 首份快照加载失败时按空库画（[_libraryLoadFailed]）。
         final List<VideoBookRow>? loaded =
-            snap.connectionState == ConnectionState.done
-            ? (snap.data ?? const <VideoBookRow>[])
-            : _videosCache;
+            _libraryRows ??
+            (_libraryLoadFailed ? const <VideoBookRow>[] : null);
         // 首屏要列表与映射**都**到位才画真卡（见 [_libraryMapsReady]）；任一未到
         // 都画同几何骨架。后续刷新用旧列表 / 旧映射顶住，不闪屏。
         final bool firstPaintPending = loaded == null || !_libraryMapsReady;
@@ -6408,7 +6149,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 // 离线/未配对/拉取失败（state==null 或 failed）→ 占位卡不出现（只剩本地）；
                 // 「显示远端条目」开关关闭 / 标签筛选激活时同样不混排（远端视频无本地标签）。
                 // BUG-994：自动刷新/重拉期间（future→waiting、data 暂 null）沿用上次成功态，
-                // 避免远端占位卡整批闪一下（对称本地 _videosCache）。失败态不覆盖缓存。
+                // 避免远端占位卡整批闪一下（对称本地 _library）。失败态不覆盖缓存。
                 final _RemoteVideoState? snapState = remoteSnap.data;
                 if (snapState != null && !snapState.failed) {
                   _lastRemoteState = snapState;
@@ -6729,8 +6470,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final double cardWidth = videoHomePosterCardWidth(contentWidth);
     // 两份候选只在输入换掉时重算（[_continueItemsMemo] /
     // [_subscriptionUpdatesMemo]）。片长（[_knownDurationMs]）读偏好、不进键：
-    // 它只在播放时写，播放回来的进度通知会重拉行列表（[_refreshAfterPlayback]），
-    // 行列表换代即重算。
+    // 它只在播放时写，播放写断点时读缓存会发新一代书库行，行列表换代即重算。
     final List<Object?> slotInputs = <Object?>[
       filtered,
       remoteVideos,
@@ -11194,7 +10934,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final Set<String> memberUids = memberUidOrder.toSet();
     final List<VideoBookRow> library = memberUids.isEmpty
         ? const <VideoBookRow>[]
-        : await repo.listAll();
+        : await VideoLibraryProjection.of(db).rows();
     final bool anyLocalFile = library.any(
       (VideoBookRow b) =>
           memberUids.contains(b.bookUid) && videoBookHasLocalFiles(b),

@@ -402,6 +402,8 @@ import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/scraped_work_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
+import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
@@ -2044,6 +2046,11 @@ class AppModel
             onHistoryLoaded: notifyListeners,
             isLowMemory: () => prefsRepo.lowMemoryMode,
           ),
+    );
+    // 视频库行读缓存绑这一代连接：关闭开始时撤（停表级监听、关快照流）。
+    session.onClosing(
+      () => VideoLibraryProjection.release(database),
+      label: 'videoLibraryProjection',
     );
     // 存储占用快照里书 / 词典两类的测量由这一代连接的库表更新流负责失效（D4）。
     StorageUsageService.shared.trackLibraryChanges(database);
@@ -6616,6 +6623,14 @@ class AppModel
       // 否则旧定时器会拿着旧 repository 继续同步。
       _mediaTrackingServiceSlot.replace(session, _buildMediaTrackingService);
       _startTrackingPlugins();
+      // 视频库后台维护（封面路径自愈 / 缺封面回填 / 内容指纹补算）跟着这一代连接走，
+      // 不挂在视频库页上：页面没开也补，页面重建不重来（架构重构 H5）。
+      session.own<VideoLibraryMaintenance>(
+        () => VideoLibraryMaintenance.of(session.database)..start(),
+        (VideoLibraryMaintenance _) =>
+            VideoLibraryMaintenance.release(session.database),
+        label: 'VideoLibraryMaintenance',
+      );
       // 互联「来源共享」收插件时用的本机插件体系（同步编排在别处建，经全局装配点取）。
       sourceSharePluginStores = sourceSharePluginStoresOf;
       sourceSharePrefWriter = loadedPrefs.replaceSharedSourceListPref;

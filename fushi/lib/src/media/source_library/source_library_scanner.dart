@@ -3524,10 +3524,10 @@ class SourceLibraryScanner {
   /// preserved (TODO-817 M1b TODO②).
   ///
   /// **封面不在这里抽（BUG-2569）。** 导入的契约是「把条目放进库」；封面是书架的
-  /// best-effort 增强，仓库里早有专门的增量产线做它——`HomeVideoPage`
-  /// `_maybeBackfillCovers` 扫「缺封面的本地可抽帧行」逐个补，带节流刷新、
-  /// 会话级失败账本（`CoverBackfillLedger`）与 `diagnosticOnly` 降级，并且由
-  /// `watchVideoBookUids` 流在**新行落库时**自动触发，所以本方法留空封面不会让
+  /// best-effort 增强，仓库里早有专门的增量产线做它——库连接级的
+  /// `VideoLibraryMaintenance` 补「缺封面的本地可抽帧行」，带会话级失败账本
+  /// （`CoverBackfillLedger`）与 `diagnosticOnly` 降级，并且由书库行读缓存
+  /// （`VideoLibraryProjection`）在**新行落库时**自动触发，所以本方法留空封面不会让
   /// 任何条目漏掉。
   ///
   /// 此前这里内联调 `extractVideoCover`，每个文件最坏两段 30s ffmpeg（内嵌封面 +

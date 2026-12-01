@@ -74,6 +74,7 @@ import 'package:fushi_audio/fushi_audio.dart'
     show ReaderPosition, ReaderPositionRepository, SrtBook;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
@@ -330,10 +331,9 @@ class AppCompanionLibraryData implements CompanionLibraryData {
   // ---- videos --------------------------------------------------------------
 
   Future<_VideoLibrary> _videoLibrary() async {
-    final VideoBookRepository repo = VideoBookRepository(_db);
     final MediaVisibility lockVisibility = await MediaVisibility.load(_db);
     final List<VideoBookRow> books = <VideoBookRow>[
-      for (final VideoBookRow v in await repo.listForShelf())
+      for (final VideoBookRow v in await VideoLibraryProjection.of(_db).rows())
         if (!lockVisibility.hidesVideo(v.bookUid)) v,
     ];
     final List<MediaCollectionRow> collections = await _db
@@ -1110,9 +1110,9 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final Map<String, String?> episodeTitles = <String, String?>{};
     final Map<String, VideoBookRow> rows = <String, VideoBookRow>{};
     if (video) {
-      for (final VideoBookRow v in await VideoBookRepository(
+      for (final VideoBookRow v in await VideoLibraryProjection.of(
         _db,
-      ).listForShelf()) {
+      ).rows()) {
         rows[v.bookUid] = v;
       }
       for (final CompanionLibraryRecord m in members) {

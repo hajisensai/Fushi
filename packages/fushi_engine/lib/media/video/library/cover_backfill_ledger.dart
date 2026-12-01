@@ -1,6 +1,6 @@
 /// 封面回填失败记账（BUG-1564 ②）：抽帧失败的**会话级负缓存**。
 ///
-/// 旧账本是视频页 State 里的 `_coverBackfillAttempted`（`Set<String>` per-State）：
+/// 更早的账本是视频页 State 里的 `_coverBackfillAttempted`（`Set<String>` per-State）：
 /// 页面 State 一重建（切库页视图 / 重进页面 / 重启）记账清零，对同一个抽不出帧的
 /// 文件每轮都重烧一次 ffmpeg（最长 30s/次）+ 刷一条错误日志。本账本是 **app 进程
 /// 级单例**，跨页面 State 存活；按 `videoPath` 记「失败时的 mtime/size + 原因」，
@@ -10,7 +10,7 @@
 /// 为什么不落库持久化：失败是可自愈状态（用户换文件 / 装上 ffmpeg / 修好数据根），
 /// 每次冷启动最多为每个坏条目付一次探测成本，换来零 schema 迁移与零陈旧账本；
 /// 会话内（真正的刷屏来源）已完全拦住。用户显式「下拉刷新」是现有的重新获取入口，
-/// 视频页在那里调 [clearAll] 主动清账（用户明示要最新 → 允许再试一轮）。
+/// 书库维护的 `requestFullPass(retryFailed: true)` 在那里调 [clearAll] 主动清账（用户明示要最新 → 允许再试一轮）。
 ///
 /// 只记**失败**：成功的行下轮被「已有封面」短路，无需记账；同一路径服务多行
 /// （去重导入）时失败对每行同样成立，故键是路径而非 bookUid。
@@ -20,8 +20,8 @@ import 'dart:io';
 
 import 'package:meta/meta.dart';
 
-/// 视频库页「缺封面的本地视频行」后台抽帧回填（`_HomeVideoPageState._maybeBackfillCovers`）
-/// 是否起。生产恒为 true。
+/// 书库后台维护「缺封面的本地视频行」抽帧回填（`VideoLibraryMaintenance`）是否起。
+/// 生产恒为 true。
 ///
 /// 回填登记成库上的后台工作，关库要等它退出（BUG-5387）；它逐行做真实文件 I/O 与
 /// ffmpeg，组件测试的 FakeAsync 推不动这些回调——用例体一结束回填就停在半路，tearDown
