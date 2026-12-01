@@ -140,7 +140,7 @@ void main() {
       final int unmounted = clipExportPart.indexOf('if (!mounted) {\n      //');
       expect(unmounted, greaterThan(-1), reason: '导出返回后的 !mounted 分支必须带说明性块体');
       final int nextBranch = clipExportPart.indexOf(
-        'if (generation != _clipExportGeneration',
+        'if (!generation.isCurrent',
         unmounted,
       );
       expect(nextBranch, greaterThan(unmounted));

@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "generatedBy": "fushi/tool/native_licenses.dart",
-  "regenerate": "cd fushi && dart run tool/native_licenses.dart",
+  "regenerate": "cd fushi && dart tool/native_licenses.dart",
   "inputs": {
     "native/fushi_anki_sync/Cargo.lock": "0423cf9ecbaa664832285f4f5230d9b0c691ea29c8c035b847a970ba077d398f",
     "native/fushi_anki_sync/Cargo.toml": "5e2fab544da4eb3ff0b9481130104a95c8ed094d7c54da1fe8959d3b1e22aecb",
     "native/fushi_compute/Cargo.lock": "f95bfe6870167a12ce5b24da467eb51b15b0d31aaf821fc8e1edf47d66b3e879",
-    "native/fushi_compute/Cargo.toml": "d56aea1dd8eb5762ee311c941c4dfa0eecc429e1d6971b7a8a2584ca8da46d1a",
+    "native/fushi_compute/Cargo.toml": "460d72e396c1a8f9fde20b8f25aba20c1ce1a9e9b59b91b51d72ad05532e99c7",
     "native/fushi_corpus/Cargo.lock": "4695a11421e561835f0a2dd874cef58caff88b3ddee493b8a7287c8836c309cf",
     "native/fushi_corpus/Cargo.toml": "1c892a3a2775a105af6922d82ae6528ce2974fa4dd36b493753daa2dae690cb7",
     "native/fushi_fsrs/Cargo.lock": "a41cf85bae681992d6378ef97de8684a8ed029a29a1a5aa1f397b9b7a8720dab",

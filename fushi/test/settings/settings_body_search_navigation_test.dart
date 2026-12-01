@@ -174,11 +174,13 @@ void main() {
         SettingsSearchReveal.pendingItemId = entry.hasRevealTarget
             ? entry.item.id
             : null;
-        for (final SettingsNavigationItem hop in entry.subPagePath) {
+        for (final SettingsItem hop in entry.subPagePath) {
           navigatorKey.currentState!.push<void>(
             MaterialPageRoute<void>(
-              builder: (_) =>
-                  _RendererPage(destination: hop.child!(), appModel: appModel),
+              builder: (_) => _RendererPage(
+                destination: hop.subPage!(),
+                appModel: appModel,
+              ),
             ),
           );
           await tester.pumpAndSettle();

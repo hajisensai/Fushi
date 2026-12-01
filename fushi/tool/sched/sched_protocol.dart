@@ -100,7 +100,14 @@ const int kSchedProtocol = 1;
 /// single job whose remote copy failed waited for it forever); a daemon
 /// takes its `.alive` lock under admission.lock, where the scan that
 /// deletes unheld `.alive` files runs.
-const int kSchedGeneration = 11;
+///
+/// 12: an analyze job is the analyzer as typed (`flutter analyze` or `dart
+/// analyze`) run from its package directory (fushi/ or packages/<name>/)
+/// over checkout-relative paths in any dist package (SchedAnalyzeWork
+/// tool / dir; worker_analyze.sh reads `<tool> <dir>` and then the paths on
+/// stdin); a generation-11 client's analyze still goes out in its old form
+/// (SchedAnalyzeWork.legacy).
+const int kSchedGeneration = 12;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

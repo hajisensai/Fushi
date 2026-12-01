@@ -12,6 +12,7 @@ import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/http_etag.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
@@ -513,7 +514,7 @@ void main() {
           (await loadLocalCollectionManifest(db)).canonicalJson();
 
       final HostManifestBody b1 = await svc.syncState.getManifestBody(
-        HostManifestKind.collections,
+        kCollectionsManifestKind,
       );
       expect(utf8.decode(b1.bytes), await fresh());
 
@@ -528,7 +529,7 @@ void main() {
       );
       await settle();
       final HostManifestBody b2 = await svc.syncState.getManifestBody(
-        HostManifestKind.collections,
+        kCollectionsManifestKind,
       );
       expect(identical(b2, b1), isTrue, reason: '投影没变，不重算');
       expect(utf8.decode(b2.bytes), await fresh());
@@ -536,7 +537,7 @@ void main() {
       await db.into(db.videoDownloadJobs).insert(job('j2', c2));
       await settle();
       final HostManifestBody b3 = await svc.syncState.getManifestBody(
-        HostManifestKind.collections,
+        kCollectionsManifestKind,
       );
       expect(identical(b3, b1), isFalse);
       expect(b3.etag, isNot(b1.etag));

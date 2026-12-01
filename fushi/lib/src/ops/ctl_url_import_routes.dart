@@ -1,3 +1,4 @@
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -31,9 +32,7 @@ List<FushiOp> buildUrlImportOps(OpDescribeKit kit) => buildUrlImportOpsFor(
   importer: () => StreamVideoUrlImporter(
     VideoBookRepository(kit.context.appModel.database),
   ),
-  videoEnabled: () =>
-      kit.context.appModel.moduleVisibility.isEnabled(ModuleId.video),
-  isReadonly: () => kit.context.appModel.isMigrationReadonly,
+  gates: kit.context.gates,
 );
 
 /// YouTube 探测用到的三段解析（测试注入假件，生产走引擎的同名函数）。
@@ -66,22 +65,14 @@ class UrlImportYoutubeProbe {
 List<FushiOp> buildUrlImportOpsFor({
   required OpDescribeKit kit,
   required StreamVideoUrlImporter Function() importer,
-  required bool Function() videoEnabled,
-  bool Function()? isReadonly,
+  required OpGates gates,
   UrlImportYoutubeProbe youtube = const UrlImportYoutubeProbe(),
 }) {
-  void requireVideo() {
-    if (!videoEnabled()) {
-      throw const CtlFailure.rejected('视频模块已在设置里关闭（video）');
-    }
-  }
-
-  final OpAvailability Function() video = kit.whenModule(ModuleId.video);
+  final OpGate video = gates.module(ModuleId.video, '视频模块已在设置里关闭（video）');
   return <FushiOp>[
     UrlImportOps.probe.bind(
       availability: video,
       handler: (OpArgs args) async {
-        requireVideo();
         return probeImportUrl(
           args.requiredText(UrlImportOps.probeUrl),
           youtube: youtube,
@@ -93,11 +84,8 @@ List<FushiOp> buildUrlImportOpsFor({
     ),
     UrlImportOps.importVideo.bind(
       availability: video,
+      availabilityFor: gates.writes,
       handler: (OpArgs args) async {
-        requireVideo();
-        if (isReadonly?.call() ?? false) {
-          throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-        }
         final String url = args.requiredText(UrlImportOps.importUrl);
         final StreamVideoUrlImport imported = await importer().importUrl(
           url,

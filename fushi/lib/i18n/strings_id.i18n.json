@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "Seeding ${seeders} / mengunduh ${leechers}",
   "discovery_source_action_browse": "Jelajahi",
   "discovery_source_add_hint_extensions": "Instal dari Ekstensi",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Hubungkan server",
   "discovery_source_add_title": "Tambah sumber",
   "discovery_source_capability_browsable": "Jelajahi folder atau cari",

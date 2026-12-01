@@ -183,7 +183,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
       db: _db,
       // 音乐来源不扫书，没有有声书要转录。
       transcribeAudiobook: null,
-      mediaKind: SourceLibraryKind.music.dbValue,
+      kind: SourceLibraryKind.music,
       path: rootPath,
       recursive: recursive,
       autoOwnerSourceId: ownerSourceId,
@@ -200,7 +200,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     final SourceScanSummary? summary = await importLocalFolderOnceAt(
       db: _db,
       transcribeAudiobook: null,
-      mediaKind: SourceLibraryKind.music.dbValue,
+      kind: SourceLibraryKind.music,
       path: path,
       recursive: recursive,
     );

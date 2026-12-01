@@ -23,6 +23,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'fake_second_screen_platform.dart';
+import '../helpers/memory_pref_store.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel() : super(testPlatformServices());
@@ -569,8 +570,7 @@ void main() {
       );
       final SecondScreenHost host = SecondScreenHost(platform);
       final SecondScreenController controller = SecondScreenController(
-        readPref: (String k) => prefs[k],
-        writePref: (String k, Object? v) async => prefs[k] = v,
+        prefs: () => MemoryPrefStore(prefs),
         host: host,
       );
       final CompanionContextRegistry contexts = CompanionContextRegistry();

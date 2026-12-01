@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart'
     show BuildContext, Color, ColorScheme, Theme, ThemeData;
@@ -315,8 +316,15 @@ class GalHookTextOverlayController extends ChangeNotifier {
     _attachedText =
         attachedText ??
         GalAttachedTextController(
-          preferenceReader: (String key) => _readPreference(key, ''),
-          preferenceWriter: _writeAttachedPreference,
+          profileReader: (String exePath) => _readPreference(
+            GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+            '',
+          ),
+          profileWriter: (String exePath, Object? value) =>
+              _writeAttachedPreference(
+                GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+                value,
+              ),
           onBeforeAttachedActivation: _beforeAttachedActivation,
           onLookup: _onAttachedLookupText,
         );
@@ -735,6 +743,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     }
   }
 
+  @rawPrefAccess
   Object? _readPreference(String key, Object? fallback) {
     final GalHookPreferenceReader? reader = _preferenceReader;
     if (reader != null) return reader(key, defaultValue: fallback);
@@ -766,6 +775,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
   }
 
+  @rawPrefAccess
   double _readDouble(
     String key, {
     required double fallback,
@@ -777,6 +787,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _readColor(String key, int fallback) {
     final Object? stored = _readPreference(key, fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();

@@ -64,7 +64,7 @@ Future<void> runReaderChapterInstall({
   ReaderEngineInstallOutcome outcome;
   try {
     outcome = await installEngine();
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     logFailure('installEngine', e, stack);
     outcome = ReaderEngineInstallOutcome.failed;
   }
@@ -89,7 +89,7 @@ Future<void> runReaderChapterInstall({
     if (!isCurrent()) return;
     try {
       await step.run();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       logFailure(step.name, e, stack);
     }
   }

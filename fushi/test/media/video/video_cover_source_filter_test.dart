@@ -375,26 +375,29 @@ void main() {
     });
   });
 
-  group('视频页回填接线守卫（源码扫描）', () {
+  group('书库维护回填接线守卫（源码扫描）', () {
     late String source;
+    late String page;
     setUpAll(() {
       source = File(
+        '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart',
+      ).readAsStringSync();
+      page = File(
         'lib/src/pages/implementations/home_video_page.dart',
       ).readAsStringSync();
     });
 
-    /// 截取 [source] 中方法 [name] 的正文（从声明行到下一个顶格方法/类结束前的
-    /// 粗粒度片段）：按声明起点向后取到下一次出现「\n  /// 」或「\n  Future<」等
-    /// 兄弟成员边界。粒度够断言调用存在即可。
-    String methodBody(String name) {
-      final int start = source.indexOf('Future<void> $name(');
-      expect(start, greaterThan(0), reason: '找不到方法 $name');
-      final int end = source.indexOf('\n  /// ', start);
-      return source.substring(start, end > start ? end : source.length);
+    /// 截取 [src] 中从 [signature] 起到下一个兄弟成员文档注释（「\n  /// 」）之前的
+    /// 粗粒度片段。粒度够断言调用存在即可。
+    String bodyOf(String src, String signature) {
+      final int start = src.indexOf(signature);
+      expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
+      final int end = src.indexOf('\n  /// ', start);
+      return src.substring(start, end > start ? end : src.length);
     }
 
-    test('_maybeBackfillCovers：候选、临界区重查与失败记账都在环内', () {
-      final String body = methodBody('_maybeBackfillCovers');
+    test('_backfillCovers：候选、临界区重查与失败记账都在环内', () {
+      final String body = bodyOf(source, 'Future<bool> _backfillCovers(');
       // ① m3u8 清单/流 URL/空路径 统一走来源判据，不进抽帧队列。
       expect(body, contains('isLocalFrameExtractableVideoSource(path)'));
       // ② 失败记账：先问账本再抽帧，失败落账。
@@ -403,37 +406,40 @@ void main() {
         contains('CoverBackfillLedger.instance.shouldAttempt(path)'),
       );
       expect(body, contains('CoverBackfillLedger.instance.recordFailure('));
-      // ③ 排队取得封面写锁后必须丢弃旧 listAll 快照，重读当前路径/封面；否则
-      // 刮削或手选刚提交的封面仍会被后台帧覆盖。
+      // ③ 排队取得封面写锁后必须丢弃旧快照，重读当前路径/封面；否则刮削或手选
+      // 刚提交的封面仍会被后台帧覆盖。
       final int gate = body.indexOf('VideoCoverMutationGate.runExclusive');
-      final int freshBook = body.indexOf('widget.repo.getByBookUid(', gate);
-      final int currentCover = body.indexOf(
-        'await File(currentCover).exists()',
-      );
+      final int freshBook = body.indexOf('_repo.getByBookUid(', gate);
+      final int currentCover = body.indexOf('await _hasUsableCover(current)');
       expect(gate, greaterThanOrEqualTo(0));
       expect(freshBook, greaterThan(gate));
       expect(currentCover, greaterThan(freshBook));
       // ④ BUG-3756：回填环跑在 UI isolate，视频 / 封面常在网络盘上，环内不许有
       // 同步文件调用（一次冷 stat 就能冻结界面与同 isolate 的互联 host 数秒）。
       expect(
-        body,
-        isNot(matches(RegExp(r'(existsSync|statSync|lengthSync)\('))),
+        source,
+        isNot(matches(RegExp(r'(existsSync|statSync|lengthSync|listSync)\('))),
       );
     });
 
-    test('视频页不再自己预判空洞：判据唯一真相源在抽取器层（BUG-1867）', () {
+    test('库页与维护都不自己预判空洞：判据唯一真相源在抽取器层（BUG-1867）', () {
       // 同一事实两处真相源 + 同一文件两次 64KB 读。真门在
       // video_cover_extractor.dart 的 _extractVideoCoverUnlocked，所有调用方
-      // （回填 / 导入 / 拆集 / host 服务）一并免疫，page 层不必也不该重复。
-      expect(
-        source.contains('hasHollowMediaHeader'),
-        isFalse,
-        reason: '判据被复制回 page 层了；门只留在 video_cover_extractor.dart',
-      );
+      // （回填 / 导入 / 拆集 / host 服务）一并免疫，上层不必也不该重复。
+      for (final String src in <String>[source, page]) {
+        expect(
+          src.contains('hasHollowMediaHeader'),
+          isFalse,
+          reason: '判据被复制到上层了；门只留在 video_cover_extractor.dart',
+        );
+      }
     });
 
-    test('_maybeBackfillCovers：回填抽帧失败只进诊断日志（BUG-1867）', () {
-      final String body = methodBody('_maybeBackfillCovers');
+    test('回填抽帧失败只进诊断日志（BUG-1867）', () {
+      final String body = bodyOf(
+        source,
+        'Future<String?> _extractForBackfill(',
+      );
       final int call = body.indexOf('extractVideoCover(');
       expect(call, greaterThanOrEqualTo(0));
       final int flag = body.indexOf('diagnosticOnly: true', call);
@@ -442,17 +448,23 @@ void main() {
         greaterThan(call),
         reason: 'best-effort 回填的「给不出帧」不是 app 错误，不该刷用户可见错误日志页',
       );
+      expect(source, contains('extractCover = _extractForBackfill'));
     });
 
-    test('_pullToRefresh：显式刷新是唯一清账入口', () {
-      final String body = methodBody('_pullToRefresh');
-      expect(body, contains('CoverBackfillLedger.instance.clearAll()'));
-      // 清账只许接在显式刷新：全文件仅此一处 clearAll。
+    test('显式刷新是唯一清账入口', () {
+      final String pull = bodyOf(page, 'Future<void> _pullToRefresh(');
+      expect(pull, contains('requestFullPass(retryFailed: true)'));
+      // 清账只许接在显式刷新：页面不直接碰账本，维护里仅 requestFullPass 一处。
+      expect(page.contains('CoverBackfillLedger'), isFalse);
       expect(
         RegExp(
           r'CoverBackfillLedger\.instance\.clearAll\(\)',
         ).allMatches(source).length,
         1,
+      );
+      expect(
+        bodyOf(source, 'void requestFullPass('),
+        contains('CoverBackfillLedger.instance.clearAll()'),
       );
     });
   });

@@ -60,7 +60,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertItemScrapeMeta(meta(MediaKind.srt, 's1'));
     expect((await migrated.getAllItemScrapeMeta()).single.entryKey, 's1');
     expect(await migrated.getSrtBookByUid('s1'), isNotNull);

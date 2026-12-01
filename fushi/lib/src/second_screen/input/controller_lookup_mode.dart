@@ -168,7 +168,7 @@ class ControllerLookupMode extends ChangeNotifier {
   }
 
   ControllerLookupStyle get style => ControllerLookupStyle.resolve(
-    _target?.readPref(kControllerLookupStylePrefKey),
+    _target?.prefs.getPref(kControllerLookupStylePrefKey),
   );
 
   /// A page claims the mode while it is on screen. A later claim replaces an

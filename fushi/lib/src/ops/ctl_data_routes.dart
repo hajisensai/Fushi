@@ -564,8 +564,6 @@ List<CtlRoute> _syncRoutes(OpContext context) => <CtlRoute>[
 
 // ── 下载 ─────────────────────────────────────────────────────────────
 
-void _requireDownloads(AppModel appModel) => requireCtlDownloadCenter(appModel);
-
 Future<VideoDownloadJobRow> _requireJob(AppModel appModel, String id) async {
   final VideoDownloadJobRow? job = await appModel.database.getVideoDownloadJob(
     id,
@@ -619,7 +617,6 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
   // [InterconnectDownloadClient.listJobs]）。
   CtlRoute.get('/api/admin/downloads', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
       appModel,
       call.optString('device'),
@@ -653,10 +650,9 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
         ...?_directQueue(appModel)?.tasks.map(directDownloadTaskToWire),
       ],
     };
-  }),
+  }, availability: context.gates.downloadCenter),
   CtlRoute.get('/api/admin/downloads/:id', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     final String id = call.params['id']!;
     final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
       appModel,
@@ -677,13 +673,12 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
       return directDownloadTaskToWire(_requireDirectTask(appModel, directId));
     }
     return videoDownloadJobToWire(await _requireJob(appModel, id));
-  }),
+  }, availability: context.gates.downloadCenter),
   // 磁链 / .torrent：直接入队，参数与下载页「添加任务」对话框一一对应（内容类型、
   // 目标库、字幕策略、执行设备），外加对话框没露出但管线支持的文件选择 / 作品身份 /
   // 优先级，见 [addCtlTorrentDownload]。http(s) 直链进直链队列。
   CtlRoute.post('/api/admin/downloads', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     final String target =
         call.optString('magnet') ?? call.requireString('target');
     switch (classifyDownloadTarget(target)) {
@@ -761,10 +756,9 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
           'kind': kind.name,
         };
     }
-  }),
+  }, availability: context.gates.downloadCenter),
   CtlRoute.post('/api/admin/downloads/:id/cancel', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     final String id = call.params['id']!;
     final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
       appModel,
@@ -795,10 +789,9 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
     await _requireJob(appModel, id);
     await _mapPipelineErrors(() => _requirePipeline(appModel).cancelJob(id));
     return null;
-  }),
+  }, availability: context.gates.downloadCenter),
   CtlRoute.post('/api/admin/downloads/:id/retry', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     final String id = call.params['id']!;
     final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
       appModel,
@@ -832,12 +825,11 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
     await _requireJob(appModel, id);
     await _mapPipelineErrors(() => _requirePipeline(appModel).retryJob(id));
     return null;
-  }),
+  }, availability: context.gates.downloadCenter),
   // 恢复已暂停的任务：与下载页任务卡「继续」同一入口（`cancel` 在管线里实为暂停，
   // 已下数据保留，恢复即续传）。判据复用任务卡同款 [videoDownloadJobCanResume]。
   CtlRoute.post('/api/admin/downloads/:id/resume', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     final String id = call.params['id']!;
     _rejectRemoteOnlyLocal(call);
     if (parseDirectDownloadTaskId(id) != null) {
@@ -849,12 +841,11 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
     }
     await _mapPipelineErrors(() => _requirePipeline(appModel).resumeJob(id));
     return videoDownloadJobToWire(await _requireJob(appModel, id));
-  }),
+  }, availability: context.gates.downloadCenter),
   // 排队优先级：与任务卡「优先级」菜单同一入口（high = 1 / normal = 0 / low = -1，
   // 数值越大越先取），可用判据同 [videoDownloadJobCanSetPriority]。
   CtlRoute.post('/api/admin/downloads/:id/priority', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     final String id = call.params['id']!;
     final int priority =
         call.optInt('priority') ??
@@ -871,12 +862,11 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
       () => _requirePipeline(appModel).setJobPriority(id, priority),
     );
     return videoDownloadJobToWire(await _requireJob(appModel, id));
-  }),
+  }, availability: context.gates.downloadCenter),
   // 任务详情（种子快照 + 文件清单 + 落盘位置）：与任务卡「详情」对话框 / 「打开
   // 位置」同一数据源；没有管线时退回持久化的那一半（与 browse_page 同）。
   CtlRoute.get('/api/admin/downloads/:id/details', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     final String id = call.params['id']!;
     _rejectRemoteOnlyLocal(call);
     if (parseDirectDownloadTaskId(id) != null) {
@@ -898,18 +888,16 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
       ...videoDownloadJobToWire(job),
       ...downloadJobDetailsToWire(details, location: location),
     };
-  }),
+  }, availability: context.gates.downloadCenter),
   // 任务落点：视频任务可投的目标库 + 执行设备（本机 / 在线的互联 host）。
   CtlRoute.get('/api/admin/download-targets', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     return ctlDownloadTargets(appModel);
-  }),
+  }, availability: context.gates.downloadCenter),
   // 与下载页任务面板「删除」同一路径（`browse_page.dart` onDelete）：有管线走
   // [VideoDownloadPipelineService.deleteJob]，没有就只删持久化任务。
   CtlRoute.delete('/api/admin/downloads/:id', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
     _requireConfirm(call, '删除下载任务');
     final bool deleteFiles = call.optBool('deleteFiles') ?? false;
     final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
@@ -997,16 +985,13 @@ List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
       'jobId': job.jobId,
       'deletedFiles': deleteFiles,
     };
-  }),
+  }, availability: context.gates.downloadCenter),
 ];
 
 // ── 媒体服务器 ───────────────────────────────────────────────────────
 
 Future<MediaServerBrowser> _browserFor(OpContext context, String id) async {
   final AppModel appModel = context.appModel;
-  if (!appModel.moduleVisibility.isEnabled(ModuleId.video)) {
-    throw const CtlFailure.rejected('视频模块已关闭');
-  }
   final List<MediaServerConfig> configs = await SyncRepository(
     appModel.database,
   ).getMediaServers();
@@ -1064,7 +1049,7 @@ List<CtlRoute> _mediaServerRoutes(OpContext context) => <CtlRoute>[
       'server': browser.displayName,
       ...mediaServerPageToWire(page),
     };
-  }),
+  }, availability: context.gates.module(ModuleId.video, '视频模块已关闭')),
   CtlRoute.get('/api/admin/media-servers/:id/search', (CtlCall call) async {
     final MediaServerBrowser browser = await _browserFor(
       context,
@@ -1083,7 +1068,7 @@ List<CtlRoute> _mediaServerRoutes(OpContext context) => <CtlRoute>[
       'query': query,
       ...mediaServerPageToWire(page),
     };
-  }),
+  }, availability: context.gates.module(ModuleId.video, '视频模块已关闭')),
 ];
 
 // ── 互联 ─────────────────────────────────────────────────────────────
