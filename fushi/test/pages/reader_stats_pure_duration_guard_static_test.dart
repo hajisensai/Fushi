@@ -112,7 +112,7 @@ void main() {
     test('_onRestoreComplete 不播种任何水位', () {
       final String body = _functionSource(
         masked,
-        '  void _onRestoreComplete() {',
+        '  void _onRestoreComplete({required bool revealed}) {',
         '\n  }\n',
       );
       for (final String stale in <String>[
@@ -172,8 +172,8 @@ void main() {
         '\n  /// 播放指定 cue 单句后暂停',
       );
       final int jumpIdx = skipToCue.indexOf('onExplicitCueJump?.call(cue);');
-      // BUG-3798：物理 seek 收敛到 _seekPlatformForExplicitSeek（登记平台在途窗口）。
-      final int seekIdx = skipToCue.indexOf('_seekPlatformForExplicitSeek(');
+      // 物理 seek 收敛到 _seekTo（经 SeekTracker 登记在途，架构重构 H4）。
+      final int seekIdx = skipToCue.indexOf('await _seekTo(');
       expect(
         jumpIdx,
         isNonNegative,

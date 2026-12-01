@@ -51,7 +51,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// async, pump to land); reader re-anchor via the same settings-UI notify entry
 /// ReaderFushiSource.onChromeReanchorLive?.call() (clears transient +
 /// _applyChromeInsetsAndReanchor pushes new inset to WebView); bottom tap reveal
-/// via the real JS bridge window.flutter_inappwebview.callHandler('onTapEmpty')
+/// via the real JS bridge window.fushiBridge.emit('onTapEmpty')
 /// (reader_selection_scripts.dart:652 -> webview.part.dart:1320 onTapEmpty
 /// handler -> _handleFloatingChromeReveal).
 ///

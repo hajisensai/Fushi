@@ -1,7 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -34,11 +35,13 @@ void main() {
 
     setUpAll(() {
       js = maskCommentsAndScriptLines(
-        File(
-          'lib/src/reader/reader_pagination_scripts.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n'),
+        readReaderSources(
+          dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+          engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+        ).replaceAll('\r\n', '\n'),
       );
-      continuousShell = _continuousShellJs(js);
+      // 连续 mode 的引擎文件本身（纯 JS，JS 词法配对函数体）。
+      continuousShell = maskJsComments(readerEngineFile('mode_continuous'));
     });
 
     /// 切出 `beginUiScaleReanchor: function() { ... }` 函数体，避免误命中别处。
@@ -146,35 +149,39 @@ void main() {
       );
     });
 
-    test('两阶段重锚只存在于连续模式 shell（分页 shell 无此原语）', () {
-      // 分页模式有 snap/lock 保护，无需此重锚；原语应只出现在连续 shell。
-      // 简化校验：beginUiScaleReanchor 在文件里只定义一次（连续 shell）。
+    test('两阶段重锚只在连续 mode 实现（分页 / VN 是契约的「不适用」值）', () {
+      // 分页模式有 snap/lock 保护，无需此重锚；实现只在连续 mode。分页 / VN 经 core 的
+      // R.nonScrollingSemantics 显式返回 -1 / false（宿主契约，调用方不探测）。
       expect(
-        'beginUiScaleReanchor: function()'.allMatches(js).length,
+        'beginUiScaleReanchor: function() {'.allMatches(continuousShell).length,
         1,
-        reason: '两阶段重锚原语只应定义在连续模式 shell（分页模式无需）',
+        reason: '两阶段重锚原语只应实现在连续 mode',
+      );
+      expect(
+        readerEngineFile('mode_paginated').contains('beginUiScaleReanchor'),
+        isFalse,
+      );
+      final String core = readerEngineFile('core');
+      expect(
+        core,
+        contains('beginUiScaleReanchor: function() { return -1; },'),
+      );
+      expect(
+        core,
+        contains('commitUiScaleReanchor: function() { return false; },'),
       );
     });
 
-    test('invocation builder 用 typeof 守卫使分页模式整体 no-op', () {
+    test('invocation builder 直接调宿主契约（分页 / VN 由 mode 返回 -1 / false）', () {
       expect(
-        containsCodeLine(
-          js,
-          "typeof window.fushiReader.beginUiScaleReanchor === 'function'",
-        ),
-        isTrue,
-        reason:
-            'beginUiScaleReanchorInvocation 必须 typeof 守卫——分页 shell 缺此函数，'
-            '误调时整体 no-op 返回 -1',
+        ReaderPaginationScripts.beginUiScaleReanchorInvocation(),
+        'window.fushiReader ? window.fushiReader.beginUiScaleReanchor() : -1',
       );
       expect(
-        containsCodeLine(
-          js,
-          "typeof window.fushiReader.commitUiScaleReanchor === 'function'",
-        ),
-        isTrue,
-        reason: 'commitUiScaleReanchorInvocation 必须 typeof 守卫',
+        ReaderPaginationScripts.commitUiScaleReanchorInvocation(),
+        'window.fushiReader ? window.fushiReader.commitUiScaleReanchor() : false',
       );
+      expect(js.contains('typeof window.fushiReader.'), isFalse);
     });
   });
 
@@ -417,19 +424,4 @@ void main() {
       );
     });
   });
-}
-
-/// 从**掩码后**的 `reader_pagination_scripts.dart` 里切出连续模式 shell 的 JS 语料。
-///
-/// [methodBody] 的 [SourceLexicon.js] 只能扫纯 JS：直接对 Dart 文件用 JS 词法，
-/// `'''` 会被读成「空串 + 新串」，三引号里的花括号被当成串内容抹掉、配对跑偏。
-/// 先按 Dart 侧稳定标记切出 JS blob，再在里面用 JS 词法配对函数体。
-String _continuousShellJs(String maskedSource) {
-  const String start = 'window.__fushiShells.continuous = function(C) {';
-  const String end = '</script>';
-  final int startIndex = maskedSource.indexOf(start);
-  expect(startIndex, isNonNegative, reason: '找不到连续模式 shell 起点：$start');
-  final int endIndex = maskedSource.indexOf(end, startIndex + start.length);
-  expect(endIndex, greaterThan(startIndex), reason: '找不到连续模式 shell 终点：$end');
-  return maskedSource.substring(startIndex, endIndex);
 }

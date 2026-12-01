@@ -91,8 +91,8 @@ void main() {
   test('onBoundarySwipe（跨章手势绕行路径）在调 _handlePageTurnLimit 之前也守卫', () {
     final String handler = _slice(
       source,
-      "handlerName: 'onBoundarySwipe'",
-      "handlerName: 'onImageDetected'",
+      'Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event)',
+      '\n  }\n',
     );
     final int guardIndex = handler.indexOf('if (_paginationInFlight)');
     // 匹配真实调用 _handlePageTurnLimit('forward') 而非注释里的字样提及。

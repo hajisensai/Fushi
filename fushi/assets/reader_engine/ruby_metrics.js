@@ -1,33 +1,33 @@
-/// BUG-2779：WebKit（iOS / macOS）振假名贴回本行/本列所需的字体度量，运行时量出来。
-///
-/// WebKit 把注音盒的边框盒底贴在基字的**内容区**顶（竖排是右缘），注音与基字之间
-/// 夹着两截空白：① 基字内容区超出其 em 盒的部分（字体 ascent + descent 比 1em 大多少）；
-/// ② 注音盒自己的 `line-height: normal` 半行距（WebKit 不理会 rt 上的 line-height）。
-/// 两截都只由字体度量决定，CSS 里拿不到——BUG-2724 的固定 `-0.2em` 是按 Hiragino
-/// 标定的，Hiragino 的内容区几乎就是 em 盒；换成 Klee One（ascent+descent = 1.45em）
-/// 这类字体后注音离本列 6px、贴上一列（iOS 26.5 模拟器实测，22px）。
-///
-/// 这里在页面里直接量一个真实 `<ruby>`：基字 Range 的块轴尺寸 = 内容区，`<rt>` 盒的块轴
-/// 尺寸 = 注音盒；竖排 em 盒在内容区里居中，横排 em 盒位置用 canvas 量汉字墨迹中心推出
-/// （WebKit 的 `emHeightAscent` 就是 ascent，不可用）。两截空白之和折成注音字号的倍数写进
-/// `--fushi-ruby-pull`，由 `ReaderContentStyles` 的 Apple 注音规则消费
-/// （`margin-block-end: calc(-1em * var(--fushi-ruby-pull, 0.1) - 0.1em)`，缺省即旧的
-/// `-0.2em`）。改的是注音盒的负块尾边距，注音在流中的高度早被 BUG-2472 的负
-/// `margin-block-start` 抵消到 0，所以写入变量不会让行盒 / 分页几何变化。
-///
-/// 只在 Apple 注音规则打出的 `--fushi-ruby-snap: 1` 标记存在时工作（Blink 注音本就贴
-/// 基字；没有标记时第一次量就落定，不再随 `body` 增删重排帧）。触发：安装时、字体就绪、`document.fonts` 每次加载完成、`#fushi-reader-style`
-/// 内容被实时换掉（改字体 / 字号走这条）；在为当前字体量成功之前，`body` 子树的节点
-/// 增删也会再量（BUG-2810：VN 的 `body` 只放当前屏，开书那屏常常没有注音）。
-///
-/// BUG-2810：量的必须是**排成一整段**的注音盒。分页多列里落在页顶那一行的注音会伸出
-/// 本栏顶、被切进上一栏（BUG-2761 的几何；页顶预留按行高算，度量写入前的缺省拉力下
-/// Klee One 这类字体照样伸出去），这时 `<rt>` 有两个 client rect，
-/// `getBoundingClientRect` 是两栏的并集——竖排宽 ≈ 整页。拿它当注音盒，拉力直接顶到
-/// 上限 1.5，整章注音压进基字（iOS 模拟器 Safari、俺ガイル真章节 + 生产 CSS：首颗注音
-/// 「由」在第 3 页首列，`<rt>` 2 段、并集 385.9 × 818px，写出 1.500）。所以跨栏的注音
-/// 跳过、换下一颗量；基字只量第一个非空白字符的单字 Range，同样只认一段。
-const String kReaderRubyMetricsJs = r'''
+/* global C, K */
+// BUG-2779：WebKit（iOS / macOS）振假名贴回本行/本列所需的字体度量，运行时量出来。
+//
+// WebKit 把注音盒的边框盒底贴在基字的**内容区**顶（竖排是右缘），注音与基字之间
+// 夹着两截空白：① 基字内容区超出其 em 盒的部分（字体 ascent + descent 比 1em 大多少）；
+// ② 注音盒自己的 `line-height: normal` 半行距（WebKit 不理会 rt 上的 line-height）。
+// 两截都只由字体度量决定，CSS 里拿不到——BUG-2724 的固定 `-0.2em` 是按 Hiragino
+// 标定的，Hiragino 的内容区几乎就是 em 盒；换成 Klee One（ascent+descent = 1.45em）
+// 这类字体后注音离本列 6px、贴上一列（iOS 26.5 模拟器实测，22px）。
+//
+// 这里在页面里直接量一个真实 `<ruby>`：基字 Range 的块轴尺寸 = 内容区，`<rt>` 盒的块轴
+// 尺寸 = 注音盒；竖排 em 盒在内容区里居中，横排 em 盒位置用 canvas 量汉字墨迹中心推出
+// （WebKit 的 `emHeightAscent` 就是 ascent，不可用）。两截空白之和折成注音字号的倍数写进
+// `--fushi-ruby-pull`，由 `ReaderContentStyles` 的 Apple 注音规则消费
+// （`margin-block-end: calc(-1em * var(--fushi-ruby-pull, 0.1) - 0.1em)`，缺省即旧的
+// `-0.2em`）。改的是注音盒的负块尾边距，注音在流中的高度早被 BUG-2472 的负
+// `margin-block-start` 抵消到 0，所以写入变量不会让行盒 / 分页几何变化。
+//
+// 只在 Apple 注音规则打出的 `--fushi-ruby-snap: 1` 标记存在时工作（Blink 注音本就贴
+// 基字；没有标记时第一次量就落定，不再随 `body` 增删重排帧）。触发：安装时、字体就绪、`document.fonts` 每次加载完成、`#fushi-reader-style`
+// 内容被实时换掉（改字体 / 字号走这条）；在为当前字体量成功之前，`body` 子树的节点
+// 增删也会再量（BUG-2810：VN 的 `body` 只放当前屏，开书那屏常常没有注音）。
+//
+// BUG-2810：量的必须是**排成一整段**的注音盒。分页多列里落在页顶那一行的注音会伸出
+// 本栏顶、被切进上一栏（BUG-2761 的几何；页顶预留按行高算，度量写入前的缺省拉力下
+// Klee One 这类字体照样伸出去），这时 `<rt>` 有两个 client rect，
+// `getBoundingClientRect` 是两栏的并集——竖排宽 ≈ 整页。拿它当注音盒，拉力直接顶到
+// 上限 1.5，整章注音压进基字（iOS 模拟器 Safari、俺ガイル真章节 + 生产 CSS：首颗注音
+// 「由」在第 3 页首列，`<rt>` 2 段、并集 385.9 × 818px，写出 1.500）。所以跨栏的注音
+// 跳过、换下一颗量；基字只量第一个非空白字符的单字 Range，同样只认一段。
 (function() {
   if (window.__fushiRubyMetrics) return;
   var scheduled = false;
@@ -196,4 +196,3 @@ const String kReaderRubyMetricsJs = r'''
   } catch (e) {}
   schedule();
 })();
-''';

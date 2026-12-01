@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -23,7 +24,7 @@ void main() {
     // 下标与原文逐字节对齐，切片位置不变、注释不再能满足任何断言。
     setupScript = _between(
       maskCommentsAndScriptLines(readReaderPageSource()),
-      r'var fushiContinuousMode = C.continuousMode;',
+      'function _fushiSwipeTurnsPage() {',
       'window.fushiProgressDetails = function()',
     );
   });
@@ -69,17 +70,17 @@ void main() {
       // 鼠标左键回归原生选字/划词；不再捕获正文做 JS scrollBy 平移（卡顿 + 鼠标拖动提前
       // 跨章的来源）。分页模式仍走下方 caret 命中逻辑（拖动转翻页 BUG-368 不受影响）。
       expect(
-        containsCodeLine(guard, 'if (fushiContinuousMode) return false;'),
+        containsCodeLine(guard, 'if (!_fushiSwipeTurnsPage()) return false;'),
         isTrue,
         reason: '连续模式鼠标左键回归原生选字/划词，不再捕获正文拖动平移（已砍）',
       );
       expect(
-        containsCodeLine(guard, 'if (fushiContinuousMode) return true;'),
+        containsCodeLine(guard, 'if (!_fushiSwipeTurnsPage()) return true;'),
         isFalse,
         reason: '旧的「连续模式捕获正文拖动平移」已砍，防回归',
       );
       final int continuousModeIndex = guard.indexOf(
-        'if (fushiContinuousMode) return false;',
+        'if (!_fushiSwipeTurnsPage()) return false;',
       );
       final int readerTextHitIndex = guard.indexOf(
         'window.fushiSelection.getCharacterAtPoint',
@@ -243,9 +244,12 @@ void main() {
       );
 
       final String pointerMove = _jsListener(setupScript, 'pointermove');
-      expect(containsCodeLine(pointerMove, 'if (fushiContinuousMode)'), isTrue);
       expect(
-        containsCodeLine(pointerMove, "callHandler('onSwipe'"),
+        containsCodeLine(pointerMove, 'if (_fushiViewportScrollsNatively())'),
+        isTrue,
+      );
+      expect(
+        containsCodeLine(pointerMove, "fushiBridge.emit('onSwipe'"),
         isFalse,
         reason: 'continuous pointer drag should scroll, not page-turn',
       );
@@ -305,7 +309,7 @@ void main() {
       containsCodeLine(finishFn, '_fushiReaderMouseDragSwipeSent = true'),
       isTrue,
     );
-    expect(containsCodeLine(finishFn, "callHandler('onSwipe'"), isTrue);
+    expect(containsCodeLine(finishFn, "fushiBridge.emit('onSwipe'"), isTrue);
     expect(
       containsCodeLine(finishFn, '_fushiReaderMouseDragPageDirection = null'),
       isTrue,
@@ -313,7 +317,7 @@ void main() {
 
     final String pointerMove = _jsListener(setupScript, 'pointermove');
     expect(
-      containsCodeLine(pointerMove, "callHandler('onSwipe'"),
+      containsCodeLine(pointerMove, "fushiBridge.emit('onSwipe'"),
       isFalse,
       reason:
           'paged mouse drag decides direction during move but sends once '
@@ -344,7 +348,7 @@ void main() {
         isTrue,
       );
       expect(
-        containsCodeLine(mouseDown, "callHandler('onPointerSeek'"),
+        containsCodeLine(mouseDown, "fushiBridge.emit('onPointerSeek'"),
         isTrue,
       );
     },
@@ -365,7 +369,7 @@ void main() {
     );
     expect(containsCodeLine(engages, "e.pointerType === 'touch'"), isTrue);
     expect(
-      containsCodeLine(engages, 'return fushiContinuousMode'),
+      containsCodeLine(engages, 'return _fushiTouchDrivesPointerPan()'),
       isTrue,
       reason: 'paged-mode touch must not enter the pointer drag machine',
     );
@@ -381,7 +385,7 @@ void main() {
     expect(
       containsCodeLine(
         pointerMove,
-        "e.pointerType === 'touch' && !fushiContinuousMode",
+        "e.pointerType === 'touch' && !_fushiTouchDrivesPointerPan()",
       ),
       isTrue,
       reason:
@@ -400,7 +404,7 @@ void main() {
     expect(
       containsCodeLine(
         pointerCancel,
-        "e.pointerType === 'touch' && !fushiContinuousMode",
+        "e.pointerType === 'touch' && !_fushiTouchDrivesPointerPan()",
       ),
       isTrue,
       reason:

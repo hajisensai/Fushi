@@ -874,6 +874,37 @@ void main() {
       expect(t.calls.last.remote, contains('worker_run.sh itest'));
       expect(t.calls.last.remote, contains(tenure));
 
+      // The ceiling goes to the worker; what its work took comes back and
+      // is not output of the step.
+      t.reply = (_Call c) => c.remote.contains('worker_analyze.sh')
+          ? (
+              out: 'No issues found!\n',
+              err:
+                  '::fushi-dist over-cap:: 13928 14100\n'
+                  '::fushi-dist peak-mb:: 14100\n',
+              exit: 143,
+            )
+          : trusted(c);
+      final List<String> logged = <String>[];
+      final SchedRemoteResult capped = await node.run(
+        1,
+        const SchedAnalyzeWork(
+          options: <String>[],
+          paths: <String>['fushi/lib'],
+          tool: 'flutter',
+          dir: 'fushi',
+        ),
+        const <String>['fushi/lib'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: logged.add,
+        memCapMb: 13928,
+      );
+      expect(t.calls.last.remote, contains('DIST_MEM_CAP_MB=13928 bash'));
+      expect(capped.peakMb, 14100);
+      expect(capped.overCap, (capMb: 13928, seenMb: 14100));
+      t.reply = trusted;
+
       await node.release(1);
       expect(t.calls.last.remote, contains('bash -s -- drop'));
       expect(t.calls.last.remote, endsWith(tenure));

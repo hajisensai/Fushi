@@ -15,6 +15,7 @@ import 'package:fushi/src/pages/implementations/floating_dict_page.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_loading_view.dart';
 import 'package:fushi/src/startup/startup_splash_mark.dart' show DelayedReveal;
 import 'package:fushi/src/platform/platform_services.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show withoutFushiPageBackdrop;
@@ -33,6 +34,8 @@ void floatingDictMain() {
       );
       // 不跑 main() 的 entry point 自己装宿主装配（BUG-4940）。
       installEntryPointHostBindings();
+      // 查词弹窗的 WebView 同步读阅读器 JS 引擎源码（选区 / 光标脚本），runApp 前装好。
+      await ReaderEngineAssets.preload();
 
       final platformServices = PlatformServices.forCurrentPlatform();
       final container = ProviderContainer(

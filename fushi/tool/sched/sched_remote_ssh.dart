@@ -67,8 +67,10 @@ import 'sched_worker_config.dart'
         distCollapseProgress,
         distGitSshProgram,
         distLastProgressLine,
+        distMachineFailureLine,
         distRemoteExitCode,
         distSshExecutable,
+        distWorkerMemoryLine,
         distWorkerSaidStalled,
         kDistAliveMarker,
         kDistBaseRef,
@@ -792,6 +794,13 @@ class SshSchedRemote implements SchedRemote {
         '$where: $tail',
       );
     }
+    final String? machine = distMachineFailureLine('${r.stdout}\n$err');
+    if (machine != null) {
+      throw SchedRemoteFailure(
+        SchedRemoteFailureKind.machine,
+        '$where: this machine refuses it: $machine',
+      );
+    }
     if (dependencies && code != kDistShimRefused) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.prepare,
@@ -847,6 +856,7 @@ class SshSchedRemote implements SchedRemote {
     required Duration timeout,
     required void Function(String line) onLine,
     required void Function(String line) log,
+    int? memCapMb,
   }) async {
     final _Slot s = _slot(slot);
     // On record before the first await, so a kill() from here on is kept.
@@ -854,7 +864,7 @@ class SshSchedRemote implements SchedRemote {
       ..running = true
       ..killed = false;
     try {
-      return await _run(s, work, units, timeout, onLine, log);
+      return await _run(s, work, units, timeout, onLine, log, memCapMb);
     } finally {
       s
         ..running = false
@@ -869,6 +879,7 @@ class SshSchedRemote implements SchedRemote {
     Duration timeout,
     void Function(String line) onLine,
     void Function(String line) log,
+    int? memCapMb,
   ) async {
     final int slot = s.index;
     final Stopwatch watch = Stopwatch()..start();
@@ -880,7 +891,7 @@ class SshSchedRemote implements SchedRemote {
     }
     final ({String remote, String input}) request;
     try {
-      request = _request(s, tenure, work, units);
+      request = _request(s, tenure, work, units, memCapMb);
     } on DistWorkerError catch (e) {
       return infra(e.message);
     }
@@ -911,6 +922,8 @@ class SshSchedRemote implements SchedRemote {
     bool heard = false;
     final Stopwatch quiet = Stopwatch()..start();
     final StringBuffer errors = StringBuffer();
+    int? peakMb;
+    ({int capMb, int seenMb})? overCap;
     final Future<void> out = p.stdout
         .transform(decoder)
         .transform(const LineSplitter())
@@ -931,6 +944,15 @@ class SshSchedRemote implements SchedRemote {
           // The worker's probe of this connection, not output of the step.
           if (line.trim() == kDistAliveMarker) {
             heard = true;
+            return;
+          }
+          // What its work took (worker_proc.sh), not output of the step.
+          final ({int? peakMb, ({int capMb, int seenMb})? overCap})? memory =
+              distWorkerMemoryLine(line);
+          if (memory != null) {
+            peakMb = memory.peakMb ?? peakMb;
+            overCap = memory.overCap ?? overCap;
+            log(line);
             return;
           }
           errors.writeln(line);
@@ -994,7 +1016,12 @@ class SshSchedRemote implements SchedRemote {
     if (distWorkerSaidStalled(code, stderr) && !printed) {
       return infra('stalled: $tail');
     }
-    return SchedRemoteResult(exitCode: code, ran: watch.elapsed);
+    return SchedRemoteResult(
+      exitCode: code,
+      ran: watch.elapsed,
+      peakMb: peakMb,
+      overCap: overCap,
+    );
   }
 
   /// The remote command and stdin of one batch. Throws [DistWorkerError]
@@ -1004,8 +1031,12 @@ class SshSchedRemote implements SchedRemote {
     String tenure,
     SchedWork work,
     List<String> units,
+    int? memCapMb,
   ) {
     final String slotWord = '${s.index + 1}';
+    // The worker's sampler ends the work past this (worker_proc.sh
+    // wp_mem_watch); the shim takes no environment from here.
+    final String cap = memCapMb == null ? '' : 'DIST_MEM_CAP_MB=$memCapMb ';
     switch (work) {
       case SchedTestWork():
         for (final String f in units) {
@@ -1026,7 +1057,7 @@ class SshSchedRemote implements SchedRemote {
           return (
             remote:
                 '${_prefix(s)}${_ownerCheck(tenure)}'
-                'bash fushi/tool/dist_test/worker_run.sh itest',
+                '${cap}bash fushi/tool/dist_test/worker_run.sh itest',
             input: '${units.join('\n')}\n',
           );
         }
@@ -1043,7 +1074,7 @@ class SshSchedRemote implements SchedRemote {
           remote: _shim
               ? shimRequest('run', <String>[slotWord, conc, ...args])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
-                    'bash fushi/tool/dist_test/worker_run.sh '
+                    '${cap}bash fushi/tool/dist_test/worker_run.sh '
                     '${<String>[conc, ...args.map(shellQuote)].join(' ')}',
           input: '${units.join('\n')}\n',
         );
@@ -1053,7 +1084,7 @@ class SshSchedRemote implements SchedRemote {
           remote: _shim
               ? shimRequest('analyze', <String>[slotWord, ...work.options])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
-                    'bash fushi/tool/dist_test/worker_analyze.sh '
+                    '${cap}bash fushi/tool/dist_test/worker_analyze.sh '
                     '${work.options.map(shellQuote).join(' ')}',
           input: input,
         );
@@ -1064,7 +1095,7 @@ class SshSchedRemote implements SchedRemote {
           remote: _shim
               ? shimRequest('build', <String>[slotWord, ...work.build.request])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
-                    '${env.isEmpty ? '' : 'env $env '}'
+                    '$cap${env.isEmpty ? '' : 'env $env '}'
                     'bash fushi/tool/dist_test/worker_build.sh '
                     '${work.build.request.map(shellQuote).join(' ')}',
           input: '',
