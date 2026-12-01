@@ -202,8 +202,10 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// stop / 销毁清空。
   final SeekTracker _seekTracker = SeekTracker();
 
-  /// 在途记录附带的目标（文件下标、文件内毫秒、目标句）。只在它的 [SeekRequest]
-  /// 仍是 [_seekTracker] 的在途记录时有效，读一律经 [_pendingSeek]。
+  /// 在途记录附带的目标（[AudioSeekInFlight]：文件下标、文件内毫秒、目标句），在登记
+  /// 时一次建好，状态机经 [AudiobookPlayerFacts.seekInFlight] 原样读这一份，不另投影。
+  /// 只在它的 [SeekRequest] 仍是 [_seekTracker] 的在途记录时有效，读一律经
+  /// [_pendingSeek]。
   _PendingSeek? _pendingSeekRecord;
 
   /// 在途的 seek 及其目标；没有在途 seek 为 null。
@@ -564,24 +566,32 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// [imagePauseSec] 秒。
   ///
   /// 停留的阶段、作废与恢复播放全在状态机（[ImageChapterDwell]）：本方法只把
-  /// [ReleaseImageChapterDwell] 接成一个 Future。所有作废点（按播放 / 暂停 / 换书 /
-  /// 退出 / 销毁 / 下一轮停留 / 变不可见）都会放行它（TODO-2389：不放行 reader 的
-  /// 跨章序列就永久挂起）；放行后这里只返回，恢复播放与否由状态机在同一刻决定，
-  /// 且不 await 播放激活（TODO-2369）。
-  Future<void> awaitImageChapterPause() {
+  /// [ReleaseImageChapterDwell] 接成一个 Future，并在主播放器的暂停落地后让状态机
+  /// 开始计时（停留时长从真停下算起，平台暂停的那段不算）。所有作废点（按播放 /
+  /// 暂停 / 换书 / 退出 / 销毁 / 下一轮停留 / 变不可见）都会放行它（TODO-2389：不放行
+  /// reader 的跨章序列就永久挂起）——等暂停落地的窗口里被作废也一样，这时不再干等
+  /// 平台；放行后这里只返回，恢复播放与否由状态机在同一刻决定，且不 await 播放激活
+  /// （TODO-2369）。
+  Future<void> awaitImageChapterPause() async {
     final int? token = _coord.beginImageChapterDwell(
       dwellSeconds: imagePauseSec.value,
     );
-    if (token == null) return Future<void>.value();
+    if (token == null) return;
     // 开始停留时发出的通知里监听方就可能把它作废（按暂停等）：那次放行发生在登记
     // 等待方之前，这里按阶段确认它还在途，不在途就当已放行。
     final ImageDwellPhase dwell = _coord.imageDwell;
-    if (dwell is! ImageChapterDwell || dwell.token != token) {
-      return Future<void>.value();
-    }
+    if (dwell is! ImageChapterDwell || dwell.token != token) return;
     final Completer<void> release = Completer<void>();
     _imageChapterDwellRelease = release;
-    return release.future;
+    // 按住时主播放器在播就已下发暂停（[_holdPause]）；本来停着时它是早已完成的上一次
+    // 暂停。等它落地再计时；窗口里被作废则 release 先完成，arm 按编号作废成空操作。
+    // 暂停命令报错也照样开始计时（停留不能因此悬着）；错误照常抛给调用方。
+    try {
+      await Future.any<void>(<Future<void>>[_holdPause, release.future]);
+    } finally {
+      _coord.armImageChapterDwell(token);
+    }
+    await release.future;
   }
 
   /// TODO-1037：reader 在「跨章中间存在纯图片章」的多步停留序列期间持住跨章守卫，
@@ -1283,9 +1293,14 @@ class AudiobookPlayerController extends ChangeNotifier {
     );
     _pendingSeekRecord = (
       request: request,
-      fileIndex: fileIndex,
-      positionMs: positionMs,
-      cue: cue,
+      target: AudioSeekInFlight(
+        fileIndex: fileIndex,
+        positionMs: positionMs,
+        // 跳句（[SeekKind.cue]）在途时原样报位置：当前句由落地后写入，与
+        // [SeekTracker.reconcile] 同一口径。
+        reportsTarget: kind != SeekKind.cue,
+        targetCue: cue,
+      ),
     );
     return request;
   }
@@ -2341,18 +2356,7 @@ final class _ControllerPlayerFacts implements AudiobookPlayerFacts {
   int get positionMs => _c._player.position.inMilliseconds;
 
   @override
-  AudioSeekInFlight? get seekInFlight {
-    final _PendingSeek? pending = _c._pendingSeek;
-    if (pending == null) return null;
-    return AudioSeekInFlight(
-      fileIndex: pending.fileIndex,
-      positionMs: pending.positionMs,
-      // 跳句（[SeekKind.cue]）在途时原样报位置：当前句由落地后写入，与
-      // [SeekTracker.reconcile] 同一口径。
-      reportsTarget: pending.request.kind != SeekKind.cue,
-      targetCue: pending.cue,
-    );
-  }
+  AudioSeekInFlight? get seekInFlight => _c._pendingSeek?.target;
 
   @override
   double get speed => _c._player.speed;
@@ -2428,12 +2432,7 @@ class _AudiobookMainHoldTarget implements PlaybackHoldTarget {
 }
 
 /// 在途 seek 的记录与目标（见 [AudiobookPlayerController._seekTracker]）。
-typedef _PendingSeek = ({
-  SeekRequest request,
-  int fileIndex,
-  int positionMs,
-  AudioCue? cue,
-});
+typedef _PendingSeek = ({SeekRequest request, AudioSeekInFlight target});
 
 /// [AudiobookPlayerController.displayCueChanged] 的发信器（[ChangeNotifier] 的
 /// notify 是 protected，包一层只露一个 [fire]）。

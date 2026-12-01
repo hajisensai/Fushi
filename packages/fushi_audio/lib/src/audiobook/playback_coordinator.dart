@@ -32,6 +32,8 @@
 /// 个字段，不属于胖核心规则要求搬进 Rust 的计算型子系统（逐 tick 跨 FFI 反而更贵）。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show seekTarget;
+
 import 'audiobook_cue_index.dart';
 import 'audiobook_model.dart';
 import 'cue_edge_watch.dart';
@@ -83,8 +85,11 @@ final class AudioSeekInFlight {
     this.targetCue,
   });
 
-  /// 目标文件下标与文件内毫秒。
+  /// 目标文件下标与文件内毫秒。只用来在途期间对外报位置，不和播放器的位置比
+  /// （[seekTarget]：落没落地由 `SeekTracker` 按平台回报判）。
+  @seekTarget
   final int fileIndex;
+  @seekTarget
   final int positionMs;
 
   /// 在途期间对外位置报目标（按位置的 seek、首次激活的恢复点）；为假时原样报播放器的
@@ -570,13 +575,28 @@ final class InlineImageDwell extends ImageDwellPhase {
 
 /// 跨章途经整章插图的停留（TODO-1037）：reader 等它结束再走下一张。到点或被作废都
 /// 必须发 [ReleaseImageChapterDwell]，否则 reader 的跨章序列永久挂起（TODO-2389）。
+///
+/// 停留时长从主播放器**真停下**算起：进入阶段时只按住主播放器，计时器等控制器确认
+/// 暂停落地后经 [AudiobookPlaybackCoordinator.armImageChapterDwell] 才排
+/// （[timerArmed]）；在那之前被作废同样放行等待方。
 final class ImageChapterDwell extends ImageDwellPhase {
-  const ImageChapterDwell({required this.token});
+  const ImageChapterDwell({
+    required this.token,
+    required this.dwell,
+    this.timerArmed = false,
+  });
 
   final int token;
 
+  /// 停留时长（停留设置的秒数）。
+  final Duration dwell;
+
+  /// 计时器已排（暂停已落地）。
+  final bool timerArmed;
+
   @override
-  String toString() => 'ImageChapterDwell(#$token)';
+  String toString() =>
+      'ImageChapterDwell(#$token, ${dwell.inSeconds}s, armed: $timerArmed)';
 }
 
 /// 正文章节此刻归谁。
@@ -1467,21 +1487,43 @@ class AudiobookPlaybackCoordinator {
     _notifyCueListeners();
   }
 
-  /// 跨章途经整章插图的一次停留（TODO-1037，reader 等它结束）：按住主播放器并排计时器。
-  /// 返回停留编号；不停留（停留关 / 看不见）返回 null，调用方直接继续。进来时通常
-  /// 正在跟随播放，不照搬 [onInlineImageReached] 的「没在播不停留」——那条防的是
-  /// 用户已手动暂停，这里是序列主动停（本来停着时按住不记欠账，到点也不续）。上一轮
+  /// 跨章途经整章插图的一次停留（TODO-1037，reader 等它结束）：按住主播放器、进入
+  /// 停留阶段。返回停留编号；不停留（停留关 / 看不见）返回 null，调用方直接继续。进来
+  /// 时通常正在跟随播放，不照搬 [onInlineImageReached] 的「没在播不停留」——那条防的
+  /// 是用户已手动暂停，这里是序列主动停（本来停着时按住不记欠账，到点也不续）。上一轮
   /// 在途停留被本轮作废（会先发 [ReleaseImageChapterDwell] 放行它的等待方），按住交给
   /// 本轮。
+  ///
+  /// 计时器**不在这里排**：停留从主播放器真停下算起（reader 要的是「插图静止展示
+  /// N 秒」，平台暂停的那段不算），控制器等暂停落地后调 [armImageChapterDwell]。
   int? beginImageChapterDwell({required int dwellSeconds}) {
     if (dwellSeconds <= 0 || !_readerVisible) return null;
     _endImageDwell(handOverHold: true);
     final int token = ++_dwellSeq;
-    _dwell = ImageChapterDwell(token: token);
+    _dwell = ImageChapterDwell(
+      token: token,
+      dwell: Duration(seconds: dwellSeconds),
+    );
     _holds.acquire(AudiobookHoldReason.illustrationStay);
-    _emit(ArmImageDwellTimer(Duration(seconds: dwellSeconds), token));
     _notifyCueListeners();
     return token;
+  }
+
+  /// 编号为 [token] 的整章停留：主播放器的暂停已落地，开始计时。停留已被作废 / 被
+  /// 新一轮取代、或计时器已排过时什么都不做。
+  void armImageChapterDwell(int token) {
+    final ImageDwellPhase dwell = _dwell;
+    if (dwell is! ImageChapterDwell ||
+        dwell.token != token ||
+        dwell.timerArmed) {
+      return;
+    }
+    _dwell = ImageChapterDwell(
+      token: token,
+      dwell: dwell.dwell,
+      timerArmed: true,
+    );
+    _emit(ArmImageDwellTimer(dwell.dwell, token));
   }
 
   /// [ArmImageDwellTimer] 到点：放开按住，由按住账判要不要续播（停留开始时本来就停着、

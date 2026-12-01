@@ -37,7 +37,7 @@ abstract final class SeekLandingGuess {
   /// `await Future.delayed(常量)` 之后在同一块里改写跨帧存活的数。
   static const String timedLifetime = 'timedLifetime';
 
-  /// 拿 `SeekRequest.targetMs` 做算术 / 比较。
+  /// 拿在途 seek 的目标（带 fushi_core `@seekTarget` 的字段 / getter）做算术 / 比较。
   static const String trackerTargetArithmetic = 'trackerTargetArithmetic';
 
   /// 构造 `SeekBackendEvent`：只有播放后端能宣布 seek 收场。

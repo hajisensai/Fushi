@@ -76,6 +76,20 @@ class Player {
 
 const String _trackerLib = 'lib/src/media/video/seek_tracker.dart';
 const String _trackerSrc = '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+
+class SeekRequest {
+  SeekRequest(this.targetMs);
+  @seekTarget
+  final int targetMs;
+}
+class SeekTracker {
+  SeekRequest? _inFlight;
+  SeekRequest? get inFlight => _inFlight;
+  @seekTarget
+  int? get inFlightTargetMs => _inFlight?.targetMs;
+  int reconcile(int rawMs) => _inFlight?.targetMs ?? rawMs;
+}
 class SeekBackendEvent {
   const SeekBackendEvent.landed();
 }
@@ -125,7 +139,13 @@ class _SeekTest extends FushiRuleTest {
   @override
   void setUp() {
     rule = SeekLandingGuessRule();
+    // 「在途 seek 的目标」标记按真实的库 URI 认（fushi_core）。
+    final PackageBuilder core = newPackage('fushi_core');
     super.setUp();
+    core.addFile('lib/src/utils/seek_target.dart', '''
+final class SeekTarget { const SeekTarget._(); }
+const SeekTarget seekTarget = SeekTarget._();
+''');
     writePackageFile(_trackerLib, _trackerSrc);
   }
 }
@@ -1414,6 +1434,59 @@ class Engine {
   });
 
   defineRuleTests<_SeekTest>(_SeekTest.new, <String, RuleCase<_SeekTest>>{
+    // 复审变异（PR #4733）：在途目标经端口 getter / 控制器的 getter 投影出来再和位置比，
+    // 「读的是 getter、不是记下的字段」不能让它逃掉——目标按 `@seekTarget` 认。只拿目标
+    // 去报位置（不做算术 / 比较）、和未加标记的实时位置比都不报。
+    'seekTarget_projectedThroughPort_reported_reportOnly_clean':
+        (_SeekTest t) async {
+          const String src = '''
+import 'package:fushi_core/src/utils/seek_target.dart';
+import '../video/seek_tracker.dart';
+
+final class AudioSeekInFlight {
+  const AudioSeekInFlight(this.fileIndex, this.positionMs);
+  @seekTarget
+  final int fileIndex;
+  @seekTarget
+  final int positionMs;
+}
+abstract interface class Facts {
+  AudioSeekInFlight? get seekInFlight;
+  int get positionMs;
+}
+class Coordinator {
+  Coordinator(this._facts, this._tracker);
+  final Facts _facts;
+  final SeekTracker _tracker;
+  AudioSeekInFlight? get _pending => _facts.seekInFlight;
+  int get effectiveMs => _facts.seekInFlight?.positionMs ?? _facts.positionMs;
+  void tick(int posMs) {
+    final AudioSeekInFlight? g = _facts.seekInFlight;
+    if (g != null && posMs < g.positionMs - 300) return;
+    if (posMs < _facts.seekInFlight!.positionMs - 300) return;
+    final int t = _pending?.positionMs ?? 0;
+    if (posMs == t) return;
+    final SeekRequest? r = _tracker.inFlight;
+    if (r != null && (posMs - r.targetMs).abs() < 300) return;
+    if (posMs >= (_tracker.inFlightTargetMs ?? 0)) return;
+    if (posMs < _facts.positionMs - 300) return;
+    if (_tracker.reconcile(posMs) > 0) return;
+  }
+}
+''';
+          final String path = t.writePackageFile(
+            'lib/src/media/audiobook/x.dart',
+            src,
+          );
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'g.positionMs'),
+            t.lintAt(src, '_facts.seekInFlight!.positionMs'),
+            t.lint(src.indexOf('posMs == t') + 'posMs == '.length, 1),
+            t.lintAt(src, '(posMs - r.targetMs).abs()'),
+            t.lintAt(src, 'r.targetMs'),
+            t.lintAt(src, '(_tracker.inFlightTargetMs ?? 0)'),
+          ]);
+        },
     'fieldCountdown_reported_localCursor_clean': (_SeekTest t) async {
       const String src = '''
 class Guess {

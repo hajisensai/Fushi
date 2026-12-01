@@ -25,6 +25,8 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show seekTarget;
+
 /// 这次 seek 是哪一类（决定在途期间位置怎么调和）。
 enum SeekKind {
   /// 普通跳转（±秒、章节、进度条、收藏句）：在途期间字幕按目标位置算。
@@ -61,7 +63,9 @@ class SeekRequest {
   final int id;
   final SeekKind kind;
 
-  /// 目标位置（毫秒，原始播放轴）。
+  /// 目标位置（毫秒，原始播放轴）。只用来发 seek 与在途期间报位置，不和位置比
+  /// （[seekTarget]）。
+  @seekTarget
   final int targetMs;
 
   /// 发出时播放器的位置；没有位置时为 null。
@@ -150,6 +154,7 @@ class SeekTracker {
   SeekRequest? get inFlight => _inFlight;
 
   /// 在途 seek 的目标；没有在途 seek 为 null。
+  @seekTarget
   int? get inFlightTargetMs => _inFlight?.targetMs;
 
   /// [kind] 类的 seek 正在途。

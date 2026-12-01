@@ -847,6 +847,29 @@ void main() {
         check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
       ),
       _Case(
+        '整章插图：计时从暂停落地算起——进入阶段不排计时器，arm 才排且只排一次',
+        arrange: (_H h) => h.playing = true,
+        act: (_H h) {
+          expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+          h.coord.armImageChapterDwell(1);
+          h.coord.armImageChapterDwell(1);
+          h.coord.armImageChapterDwell(2);
+        },
+        commands: const <PlaybackCommand>[
+          NotifyCueListeners(),
+          ArmImageDwellTimer(Duration(seconds: 3), 1),
+        ],
+        holdLog: const <String>['pause'],
+        check: (_H h) => expect(
+          h.coord.imageDwell,
+          isA<ImageChapterDwell>().having(
+            (ImageChapterDwell d) => d.timerArmed,
+            'timerArmed',
+            isTrue,
+          ),
+        ),
+      ),
+      _Case(
         '整章插图停留开始时本来停着：按住不记欠账，到点不续播',
         arrange: (_H h) =>
             expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1),
@@ -876,6 +899,22 @@ void main() {
           ),
           ('变不可见', (_H h) => h.coord.onReaderVisibilityChanged(false), true),
         ];
+    test('整章插图在暂停落地前被作废：放行等待方，之后的 arm 是空操作', () {
+      final _H h = _H();
+      h.playing = true;
+      expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+      h.commands.clear();
+      h.coord.onUserPause();
+      h.coord.armImageChapterDwell(1);
+      expect(h.coord.imageDwell, isA<NoImageDwell>());
+      expect(h.commands, contains(const ReleaseImageChapterDwell()));
+      expect(
+        h.commands.whereType<ArmImageDwellTimer>(),
+        isEmpty,
+        reason: '作废的停留不再计时',
+      );
+    });
+
     for (final (String name, void Function(_H h) cancel, bool resumes)
         in cancelPoints) {
       test('TODO-2389 整章停留作废点「$name」：放行等待方，旧计时器到点不续播', () {

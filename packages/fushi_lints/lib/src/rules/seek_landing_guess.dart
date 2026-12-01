@@ -48,8 +48,12 @@ import '../ratchet.dart';
 /// - [SeekLandingGuess.timedLifetime]：定时改写——以常量时长构造的 `Timer` /
 ///   `Future.delayed` 在回调里、或 `await Future.delayed(常量)` 之后在同一块里改写
 ///   跨帧存活的数（int / double / `Duration` / `DateTime`）；
-/// - [SeekLandingGuess.trackerTargetArithmetic]：拿 `SeekRequest.targetMs` 做算术 /
-///   比较（目标只用来发 seek 与显示，落没落地问 tracker）；
+/// - [SeekLandingGuess.trackerTargetArithmetic]：拿在途 seek 的目标做算术 / 比较
+///   （含 `==` / `!=`；目标只用来发 seek 与显示，落没落地问 tracker）。「目标」按
+///   类型标记认：带 fushi_core `@seekTarget` 的字段 / getter（`SeekRequest.targetMs`、
+///   `SeekTracker.inFlightTargetMs`、有声书 `AudioSeekInFlight.fileIndex` /
+///   `positionMs`），值经局部变量 / 私有形参流过来的同样认——不靠「这个读是字段还是
+///   getter」去猜它是不是记下的目标（端口 getter 投影出的目标照样是目标）；
 /// - [SeekLandingGuess.eventFabrication]：构造 `SeekBackendEvent`——只有后端能宣布
 ///   收场；
 /// - [SeekLandingGuess.eventSourceImpl]：实现 `SeekEventSource` 的类。
@@ -115,6 +119,28 @@ class SeekLandingGuessRule extends RatchetedRule {
     );
     unit.accept(collector);
     return collector.finish();
+  }
+
+  /// 标记库：`seekTarget` 声明在 fushi_core 里（app 的 `SeekTracker` 与 fushi_audio 的
+  /// 有声书协调器都看得到）。
+  static const String _seekTargetLibrary =
+      'package:fushi_core/src/utils/seek_target.dart';
+
+  /// [element] 是带 `@seekTarget` 的字段 / getter（标在字段上时，合成 getter 经
+  /// `variable` 取到同一份标记）。
+  static bool isSeekTarget(Element? element) {
+    final Element? base = element?.baseElement;
+    if (base == null) return false;
+    if (base.metadata.annotations.any(_isSeekTargetMarker)) return true;
+    return base is PropertyAccessorElement &&
+        base.variable.metadata.annotations.any(_isSeekTargetMarker);
+  }
+
+  static bool _isSeekTargetMarker(ElementAnnotation annotation) {
+    final Element? element = annotation.element;
+    return element is PropertyAccessorElement &&
+        element.variable.name == 'seekTarget' &&
+        element.library.uri.toString() == _seekTargetLibrary;
   }
 
   static bool isTrackerType(Element? element, String name) =>
@@ -474,12 +500,16 @@ class _Collector extends CodeVisitor {
   void visitBinaryExpression(BinaryExpression node) {
     final TokenType op = node.operator.type;
     if (_isRelational(op)) _relational(node);
-    if (op == TokenType.MINUS || op == TokenType.PLUS || _isRelational(op)) {
+    if (op == TokenType.MINUS ||
+        op == TokenType.PLUS ||
+        op == TokenType.EQ_EQ ||
+        op == TokenType.BANG_EQ ||
+        _isRelational(op)) {
       for (final Expression side in <Expression>[
         node.leftOperand,
         node.rightOperand,
       ]) {
-        if (_isTrackerTarget(side)) {
+        if (_sources.any(side, _isSeekTargetRead)) {
           sites.add(
             RuleSite(
               side,
@@ -652,20 +682,19 @@ class _Collector extends CodeVisitor {
     return false;
   }
 
-  static bool _isTrackerTarget(Expression e) {
-    final Expression x = unwrapValue(e);
+  /// [source]（[_ValueSources] 展开后的一个值来源）读的是带 `@seekTarget` 的声明：
+  /// 在途 seek 的目标（`SeekRequest.targetMs`、`SeekTracker.inFlightTargetMs`、
+  /// `AudioSeekInFlight.fileIndex` / `positionMs`……）。按标记认，不按类名 / 字段名，
+  /// 也不管它是经字段、端口 getter 还是记录投影出来的——目标换个载体还是目标。
+  static bool _isSeekTargetRead(Expression source) {
+    final Expression x = unwrapValue(source);
     final Element? element = switch (x) {
       PrefixedIdentifier() => x.identifier.element,
       PropertyAccess() => x.propertyName.element,
+      SimpleIdentifier() => x.element,
       _ => null,
     };
-    if (element is! PropertyAccessorElement || element.name != 'targetMs') {
-      return false;
-    }
-    return SeekLandingGuessRule.isTrackerType(
-      element.enclosingElement,
-      'SeekRequest',
-    );
+    return SeekLandingGuessRule.isSeekTarget(element);
   }
 
   void _deadline(AstNode node) {
