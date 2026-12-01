@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:fushi_cli/cli_output.dart' show CommandIo, kExitSelfUpdated;
+import 'package:fushi_cli/cli_output.dart'
+    show CommandIo, kExitOk, kExitSelfUpdated;
 import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
@@ -440,7 +441,7 @@ void main() {
         false,
         (ServerRuntime rt) async {
           opened = true;
-          return 0;
+          return kExitOk;
         },
         io: const CommandIo(),
         recoverSelfUpdate: recover,
@@ -468,7 +469,7 @@ void main() {
         false,
         (ServerRuntime rt) async {
           opened = true;
-          return 0;
+          return kExitOk;
         },
         io: const CommandIo(),
         recoverSelfUpdate: recover,

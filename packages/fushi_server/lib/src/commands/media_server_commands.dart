@@ -229,7 +229,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
   http.Client? _client() => httpClient?.call();
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final ArgResults? plex = command.command;
     final ArgResults? sub = plex?.command;
@@ -359,7 +359,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     });
   }
 
-  Future<int> _login(
+  Future<ExitCode> _login(
     ArgResults sub,
     PlexCredentialStore store,
     PlexAccountCredential cred,
@@ -456,7 +456,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
   }
 
   /// 解出要连的 PMS：`--url` + 环境变量 token，或账号 resources 里选中的服务器。
-  Future<(PlexApi?, int, String)> _resolveServer(
+  Future<(PlexApi?, ExitCode, String)> _resolveServer(
     ArgResults sub,
     PlexAccountCredential cred,
     PlexClientInfo info,
@@ -564,7 +564,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     );
   }
 
-  Future<int> _ls(
+  Future<ExitCode> _ls(
     ArgResults sub,
     PlexAccountCredential cred,
     PlexClientInfo info,
@@ -586,7 +586,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
         ),
       );
     }
-    final (PlexApi? api, int code, String why) = await _resolveServer(
+    final (PlexApi? api, ExitCode code, String why) = await _resolveServer(
       sub,
       cred,
       info,

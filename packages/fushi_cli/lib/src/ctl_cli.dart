@@ -131,7 +131,7 @@ void _usage(ArgParser parser, List<CtlCommandGroup> groups, StringSink sink) {
 }
 
 /// CLI 入口。所有外部依赖都可注入，便于测试。
-Future<int> runFushiCli(
+Future<ExitCode> runFushiCli(
   List<String> args, {
   Map<String, String>? environment,
   String? operatingSystem,
@@ -219,7 +219,7 @@ Future<String?> _readStdinLine() async => stdin.readLineSync();
 
 class _CliFailure implements Exception {
   const _CliFailure(this.exitCode, this.message);
-  final int exitCode;
+  final ExitCode exitCode;
   final String message;
 }
 
@@ -267,7 +267,7 @@ class _Cli {
 
   void close() => _client?.close();
 
-  Future<int> run(ArgResults command) async {
+  Future<ExitCode> run(ArgResults command) async {
     try {
       switch (command.name) {
         case 'status':
@@ -295,7 +295,7 @@ class _Cli {
     } on _CliFailure catch (failure) {
       return io.fail(failure.exitCode, failure.message);
     } on CtlException catch (error) {
-      final int code = switch (error.code) {
+      final ExitCode code = switch (error.code) {
         kCtlErrorUnauthorized => kExitNoPerm,
         kCtlErrorNotReady || 'conflict' => kExitTempFail,
         kCtlErrorUnreachable => kExitUnavailable,
@@ -305,7 +305,10 @@ class _Cli {
     }
   }
 
-  Future<int> _runGroup(CtlCommandGroup group, ArgResults groupArgs) async {
+  Future<ExitCode> _runGroup(
+    CtlCommandGroup group,
+    ArgResults groupArgs,
+  ) async {
     final ArgResults? sub = groupArgs.command;
     if (sub == null) {
       if (groupArgs['help'] as bool) {
@@ -342,7 +345,8 @@ class _Cli {
       query: request.query,
       body: request.body,
     );
-    final Future<int> Function(CtlFollowContext, Object?)? follow = spec.follow;
+    final Future<ExitCode> Function(CtlFollowContext, Object?)? follow =
+        spec.follow;
     if (follow != null) {
       return follow(
         CtlFollowContext(
@@ -364,7 +368,7 @@ class _Cli {
     return kExitOk;
   }
 
-  Future<int> _status() async {
+  Future<ExitCode> _status() async {
     final CtlAppStatus? status = await _probe();
     if (status == null) {
       _emit(const <String, Object?>{'running': false}, 'Fushi 没有在运行');
@@ -377,7 +381,7 @@ class _Cli {
     return kExitOk;
   }
 
-  Future<int> _open(List<String> rest) async {
+  Future<ExitCode> _open(List<String> rest) async {
     if (rest.length != 1)
       throw const _CliFailure(kExitUsage, '用法：fushi_cli open <路径|URL>');
     final String target = ctlAbsolutePath(rest.single);
@@ -391,7 +395,7 @@ class _Cli {
     return kExitOk;
   }
 
-  Future<int> _lookup(List<String> rest) async {
+  Future<ExitCode> _lookup(List<String> rest) async {
     final String word = rest.join(' ').trim();
     if (word.isEmpty)
       throw const _CliFailure(kExitUsage, '用法：fushi_cli lookup <词>');
@@ -401,7 +405,7 @@ class _Cli {
     return kExitOk;
   }
 
-  Future<int> _quit() async {
+  Future<ExitCode> _quit() async {
     final CtlAppStatus? status = await _probe();
     if (status == null) {
       _emit(const <String, Object?>{
@@ -419,7 +423,7 @@ class _Cli {
   ///
   /// 每条消息现读发现文件；app 没在运行时按全局 `--launch` 拉起（并发的消息共用
   /// 同一次拉起），`--no-launch` 时直接回「Fushi 没有在运行」。
-  Future<int> _mcp(ArgResults command) async {
+  Future<ExitCode> _mcp(ArgResults command) async {
     if (command['help'] as bool) {
       out
         ..writeln('fushi_cli mcp [--token <令牌>]')

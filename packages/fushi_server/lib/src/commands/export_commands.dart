@@ -151,7 +151,7 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final List<String> rest = command.rest;
     final ExportKind? kind = rest.isEmpty ? null : ExportKind.parse(rest.first);

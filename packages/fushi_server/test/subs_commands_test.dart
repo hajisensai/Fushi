@@ -192,7 +192,7 @@ void main() {
       ServerRuntime rt,
     ) async {
       value = await body(rt);
-      return 0;
+      return kExitOk;
     });
     return value;
   }

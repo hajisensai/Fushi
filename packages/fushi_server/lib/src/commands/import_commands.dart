@@ -575,7 +575,7 @@ class ImportCommands extends CliModule {
   String get usage => kImportUsage;
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final ArgResults? leaf = command.command;
     if (name == 'books') {
@@ -596,7 +596,7 @@ class ImportCommands extends CliModule {
     return _import(leaf, ctx);
   }
 
-  Future<int> _import(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _import(ArgResults leaf, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final String sub = leaf.name!;
     final String usageLine = switch (sub) {
@@ -680,7 +680,7 @@ class ImportCommands extends CliModule {
     });
   }
 
-  int _report(List<ImportItem> items, CommandIo io) {
+  ExitCode _report(List<ImportItem> items, CommandIo io) {
     int count(String status) =>
         items.where((ImportItem i) => i.status == status).length;
     final int imported = count('imported');
@@ -721,7 +721,7 @@ class ImportCommands extends CliModule {
     return failed == 0 ? kExitOk : kExitFailure;
   }
 
-  Future<int> _backfillIsbn(ServerRuntime rt, CommandIo io) async {
+  Future<ExitCode> _backfillIsbn(ServerRuntime rt, CommandIo io) async {
     final int written = await backfillEpubIsbns(rt.db);
     if (io.json) {
       io.writeJson(<String, Object?>{'written': written});

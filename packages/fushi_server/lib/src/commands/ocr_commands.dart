@@ -290,7 +290,7 @@ class OcrCommands extends CliModule {
   String get usage => kOcrUsage;
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final ArgResults? leaf = command.command;
     if (leaf == null) {
@@ -317,7 +317,7 @@ class OcrCommands extends CliModule {
 
   // ── ocr models ──────────────────────────────────────────────────────
 
-  Future<int> _models(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _models(ArgResults leaf, CliContext ctx) async {
     final CommandIo io = ctx.io;
     const String usageLine = 'ocr models [ls|pull|rm] [--model k] [--json]';
     final String action = leaf.rest.isEmpty ? 'ls' : leaf.rest.first;
@@ -393,7 +393,7 @@ class OcrCommands extends CliModule {
     });
   }
 
-  int _unknownModel(
+  ExitCode _unknownModel(
     String key,
     Map<String, MangaOcrServiceImpl> services,
     CommandIo io,
@@ -419,7 +419,7 @@ class OcrCommands extends CliModule {
     );
   }
 
-  Future<int> _modelsLs(
+  Future<ExitCode> _modelsLs(
     Map<String, MangaOcrServiceImpl> services,
     CommandIo io,
   ) async {
@@ -464,7 +464,7 @@ class OcrCommands extends CliModule {
   /// 截屏识字测速（Steam Deck 游戏内识字的可行性测量）：每张截图按 [mode] 跑
   /// 「整帧文字图」和 / 或「漫画整页」两条现成管线各 `--repeat` 次，报会话建立耗时、
   /// 逐次耗时与识别出的行。整页模式每次前删掉该页的逐页缓存，保证每次都真跑推理。
-  Future<int> _screen(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _screen(ArgResults leaf, CliContext ctx) async {
     final CommandIo io = ctx.io;
     const String usageLine =
         'ocr screen <image…> [--mode text|page|both] [--repeat n] [--model k] [--json]';
@@ -670,7 +670,7 @@ class OcrCommands extends CliModule {
 
   // ── ocr manga ───────────────────────────────────────────────────────
 
-  Future<int> _ocrManga(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _ocrManga(ArgResults leaf, CliContext ctx) async {
     final CommandIo io = ctx.io;
     const String usageLine =
         'ocr manga <bookKey> [--pages 1-20] [--model k] [--redo] [--ai-refine] [--json]';
@@ -995,7 +995,7 @@ class OcrCommands extends CliModule {
 
   // ── manga panels ────────────────────────────────────────────────────
 
-  Future<int> _panels(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _panels(ArgResults leaf, CliContext ctx) async {
     final CommandIo io = ctx.io;
     if (leaf.rest.isEmpty) {
       return io.usage(
@@ -1126,7 +1126,7 @@ class OcrCommands extends CliModule {
     ),
   );
 
-  Future<int> _panelModel(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _panelModel(ArgResults leaf, CliContext ctx) async {
     final CommandIo io = ctx.io;
     const String usageLine = 'manga panel-model [status|pull] [--json]';
     final String action = leaf.rest.isEmpty ? 'status' : leaf.rest.first;

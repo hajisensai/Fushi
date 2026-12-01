@@ -31,7 +31,7 @@ const String kServerBangumiUserAgent =
     'hajisensai/Fushi-Server (https://github.com/hajisensai/fushi)';
 
 /// 一轮同步结果 → 退出码：未授权 69，有失败 1，否则 0。
-int trackingSyncExitCode(MediaTrackingSyncResult r) {
+ExitCode trackingSyncExitCode(MediaTrackingSyncResult r) {
   if (r.unauthorized) return kExitUnavailable;
   return r.failed > 0 ? kExitFailure : kExitOk;
 }
@@ -71,7 +71,7 @@ tracking sync [--force] [--json] | tracking status [--json]
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null || (sub.name != 'sync' && sub.name != 'status')) {

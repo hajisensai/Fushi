@@ -6,7 +6,7 @@ library;
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
-import 'cli_output.dart' show CommandIo, formatJson;
+import 'cli_output.dart' show CommandIo, ExitCode, formatJson;
 import 'ops/fushi_op.dart' show OpParam;
 import 'ops/op_spec.dart';
 
@@ -240,7 +240,8 @@ class CtlCommandSpec {
 
   /// 交互式后续：[build] 的请求回来后接管终端（轮询、提问），返回退出码。
   /// 有它时不走 [render]。
-  final Future<int> Function(CtlFollowContext context, Object? first)? follow;
+  final Future<ExitCode> Function(CtlFollowContext context, Object? first)?
+  follow;
 }
 
 /// 一个域的命令组：`fushi_cli <name> <command>`。

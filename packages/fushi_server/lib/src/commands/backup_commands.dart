@@ -81,7 +81,7 @@ backup restore <file> --yes [--no-config] [--json]
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final List<String> rest = command.rest;
     final String verb = rest.isEmpty ? '' : rest.first;
@@ -101,7 +101,11 @@ backup restore <file> --yes [--no-config] [--json]
     }
   }
 
-  Future<int> _create(ArgResults command, CliContext ctx, CommandIo io) async {
+  Future<ExitCode> _create(
+    ArgResults command,
+    CliContext ctx,
+    CommandIo io,
+  ) async {
     final String? outPath = command['out'] as String?;
     if (command.rest.length != 1 || outPath == null || outPath.isEmpty) {
       return io.fail(
@@ -160,7 +164,11 @@ backup restore <file> --yes [--no-config] [--json]
     });
   }
 
-  Future<int> _restore(ArgResults command, CliContext ctx, CommandIo io) async {
+  Future<ExitCode> _restore(
+    ArgResults command,
+    CliContext ctx,
+    CommandIo io,
+  ) async {
     if (command.rest.length != 2) {
       return io.fail(
         kExitUsage,

@@ -624,11 +624,11 @@ CtlHostRequest? parseCtlHostAction(
 /// `jobs submit|get|result`：互联通用任务协议（host_job_routes.dart），多请求。
 ///
 /// 返回 null 表示不是本函数负责的 jobs 子动作（`jobs ls|rm` 走 admin 自己的接口）。
-Future<int>? runCtlJobsAction(
+Future<ExitCode>? runCtlJobsAction(
   AdminClient client,
   ArgResults command, {
   required CommandIo io,
-  required int Function(AdminApiException ex) exitCodeFor,
+  required ExitCode Function(AdminApiException ex) exitCodeFor,
   Duration pollInterval = const Duration(seconds: 2),
 }) {
   final List<String> rest = command.rest;
@@ -668,12 +668,12 @@ Future<int>? runCtlJobsAction(
   return null;
 }
 
-Future<int> _submitJob(
+Future<ExitCode> _submitJob(
   AdminClient client,
   ArgResults command,
   List<String> args, {
   required CommandIo io,
-  required int Function(AdminApiException ex) exitCodeFor,
+  required ExitCode Function(AdminApiException ex) exitCodeFor,
   required Duration poll,
 }) async {
   if (args.isNotEmpty && args.first == kVideoSubtitleJobKind) {
@@ -776,12 +776,12 @@ Future<int> _submitJob(
 /// 解析，这边先在本地校一遍，拼错的选项不用等上传完才 400）。给了视频文件就上传
 /// （输入名保留原文件名：管线缓存按文件名 + 字节数认，重提交才能续上）；否则按
 /// `--video-id` / `--collection-id` 处理 host 库里的视频。
-Future<int> _submitVideoSubtitleJob(
+Future<ExitCode> _submitVideoSubtitleJob(
   AdminClient client,
   ArgResults command,
   List<String> args, {
   required CommandIo io,
-  required int Function(AdminApiException ex) exitCodeFor,
+  required ExitCode Function(AdminApiException ex) exitCodeFor,
   required Duration poll,
 }) async {
   final File? video = args.isEmpty ? null : File(args.first);
@@ -882,7 +882,7 @@ Future<int> _submitVideoSubtitleJob(
 }
 
 /// 任务结果：文本原样；结构化结果是机器可读输出，走统一的 JSON 渲染（写文件时同一份文本）。
-int _writeResult(Object? result, String? outPath, CommandIo io) {
+ExitCode _writeResult(Object? result, String? outPath, CommandIo io) {
   if (outPath == null) {
     if (result is String) {
       io.out.writeln(result);
@@ -898,10 +898,10 @@ int _writeResult(Object? result, String? outPath, CommandIo io) {
   return kExitOk;
 }
 
-Future<int> _guard(
+Future<ExitCode> _guard(
   CommandIo io,
-  int Function(AdminApiException ex) exitCodeFor,
-  Future<int> Function() body,
+  ExitCode Function(AdminApiException ex) exitCodeFor,
+  Future<ExitCode> Function() body,
 ) async {
   try {
     return await body();

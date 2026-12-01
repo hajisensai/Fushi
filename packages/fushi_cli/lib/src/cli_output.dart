@@ -9,8 +9,8 @@
 ///   或另一条离线命令占着、app 还在初始化、外部服务暂时不可用，稍后重试）、76 对端回的东西
 ///   不合约定（app 的回复缺字段 / 形状不对）、77 鉴权失败、78 配置错误（解析不出控制通道
 ///   目录之类）。fushi_server 远程更新装完要求重启用的是另一个专用码
-///   [kExitSelfUpdated]（10）：服务单元据此「75 不重启、10 重启」。**退出码只取本表的常量**，
-///   不写数字字面量（0 / 1 也写 [kExitOk] / [kExitFailure]）。
+///   [kExitSelfUpdated]（10）：服务单元据此「75 不重启、10 重启」。**退出码只取本表的常量**：
+///   类型 [ExitCode] 的构造函数私有，表外的数字编译不过。
 /// - 输出端：一次调用一个 [CommandIo]，只由 CLI 的分发处按 [CommandIo.forCommand] 从解析
 ///   结果建一次（`--json` 位随之定死），再传给各命令；命令自己不建、不换 json 位。
 /// - `--json`：只由 [addJsonFlag] 挂、只由 [wantsJson] / [commandChainWantsJson] 读。
@@ -31,35 +31,46 @@ import 'package:args/args.dart';
 
 // ── 退出码 ──────────────────────────────────────────────────────────────
 
-const int kExitOk = 0;
-const int kExitFailure = 1;
+/// 进程退出码：值只能是下面这张表里的常量。
+///
+/// 构造函数私有，本文件以外拿不到「把任意 int 变成退出码」的口子：命令函数、[CommandIo.fail] /
+/// [CommandIo.usage]、`fushi_cli` 的 `_CliFailure`、`fushi_server` 的 `CliModule.run`（以及一路
+/// 往上到两个 `bin/` 入口的 `runFushiCli` / `runFushiServerCli`）都以 [ExitCode] 为类型，表外的
+/// 数字（`return 70;`、switch 分支 `=> 71`、`throw _CliFailure(70, …)`、局部变量）编译不过。
+/// `implements int`：进程入口 `exitCode = …`、`--json` 失败文档里的 `exitCode` 字段、测试里
+/// `expect(code, 64)` 都直接当 int 用；反方向（int → [ExitCode]）只有本文件能做。守卫
+/// （`cli_output_convention_guard_test.dart`）钉住本文件以外不出现 `ExitCode._` / `as ExitCode`。
+extension type const ExitCode._(int value) implements int {}
+
+const ExitCode kExitOk = ExitCode._(0);
+const ExitCode kExitFailure = ExitCode._(1);
 
 /// 用法错误（EX_USAGE）。
-const int kExitUsage = 64;
+const ExitCode kExitUsage = ExitCode._(64);
 
 /// 输入数据格式不对（EX_DATAERR）。
-const int kExitDataError = 65;
+const ExitCode kExitDataError = ExitCode._(65);
 
 /// 找不到输入（EX_NOINPUT）。
-const int kExitNoInput = 66;
+const ExitCode kExitNoInput = ExitCode._(66);
 
 /// 依赖不可用（EX_UNAVAILABLE）。
-const int kExitUnavailable = 69;
+const ExitCode kExitUnavailable = ExitCode._(69);
 
 /// 暂时失败，稍后重试（EX_TEMPFAIL）。
-const int kExitTempFail = 75;
+const ExitCode kExitTempFail = ExitCode._(75);
 
 /// 冲突（数据目录被占着）：属于「暂时失败」，与 [kExitTempFail] 同一个码。
-const int kExitConflict = kExitTempFail;
+const ExitCode kExitConflict = kExitTempFail;
 
 /// 对端（app / 服务端）回的东西不合约定：缺该有的字段、形状不对（EX_PROTOCOL）。
-const int kExitProtocol = 76;
+const ExitCode kExitProtocol = ExitCode._(76);
 
 /// 鉴权失败（EX_NOPERM）。
-const int kExitNoPerm = 77;
+const ExitCode kExitNoPerm = ExitCode._(77);
 
 /// 配置错误（EX_CONFIG）。
-const int kExitConfig = 78;
+const ExitCode kExitConfig = ExitCode._(78);
 
 /// 服务端退出码：装好了新版（或启动收尾把中断的换包还原了），等服务管理器重启。
 ///
@@ -69,7 +80,7 @@ const int kExitConfig = 78;
 /// 无限重启。选 10：非零（systemd `Restart=on-failure`、NSSM 默认都会拉起），不在
 /// LSB（1–7）、sysexits（64–78）、shell（≥126）与 systemd 自用（200+）的有含义区间里。
 /// 契约钉在 fushi_server 的 `cli_exit_code_test.dart`。
-const int kExitSelfUpdated = 10;
+const ExitCode kExitSelfUpdated = ExitCode._(10);
 
 // ── 人读文案语言 ────────────────────────────────────────────────────────
 
@@ -164,7 +175,7 @@ class CommandIo {
   }
 
   /// 用法错误：消息 + 用法行，经 [fail] 以 64 结束。
-  int usage(String message, String usageLine) => fail(
+  ExitCode usage(String message, String usageLine) => fail(
     kExitUsage,
     '$message\n${tr('用法: $usageLine', 'Usage: $usageLine')}',
   );
@@ -172,8 +183,8 @@ class CommandIo {
   /// 统一的错误出口：原因打到 stderr；`--json` 时同时在 stdout 给一个
   /// `{"ok":false,...}`，脚本不用解析 stderr 也能拿到原因；返回 [code] 便于
   /// `return io.fail(...)`。
-  int fail(
-    int code,
+  ExitCode fail(
+    ExitCode code,
     String message, {
     Map<String, Object?> extra = const <String, Object?>{},
   }) {

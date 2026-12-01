@@ -128,7 +128,7 @@ discover search <query> [--category movie|tv|anime] [--year Y] [--page N] [--siz
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null ||

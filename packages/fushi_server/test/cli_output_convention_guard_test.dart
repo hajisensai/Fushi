@@ -7,6 +7,7 @@
 /// [buildFushiServerCliParser]，所以服务端参数表的行为层判据在这里——递归走遍每一层命令，
 /// 凡登记了 `json` 的，必须与 [addJsonFlag] 挂出来的那一个完全一致（flag、不可取反、
 /// help 同一份），任何命令绕过 [addJsonFlag] 自己挂 `--json`，文案或形态一不同就红。
+/// 另外钉服务端入口的退出码类型是 [ExitCode]（编译期断言，同 fushi_cli 那份）。
 library;
 
 import 'package:fushi_cli/cli_output.dart';
@@ -14,6 +15,12 @@ import 'package:fushi_server/src/cli.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('进程入口的退出码类型是 ExitCode（编译期断言：表外的值传不上来）', () {
+    final Future<ExitCode> Function(List<String> args) entry =
+        runFushiServerCli;
+    expect(entry, isNotNull);
+  });
+
   test('全部命令的 --json 都由 addJsonFlag 挂出（形态与文案同一份）', () {
     final List<String> registered = <String>[];
     final List<String> drift = jsonFlagDrift(

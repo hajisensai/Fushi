@@ -365,7 +365,7 @@ Dictionaries (offline; changes reach the engine after serve restarts):
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final List<String> rest = command.rest;
     final String verb = rest.isEmpty ? '' : rest.first;
@@ -394,9 +394,9 @@ Dictionaries (offline; changes reach the engine after serve restarts):
     }
   }
 
-  int _usageError(CommandIo io) => io.fail(kExitUsage, usage);
+  ExitCode _usageError(CommandIo io) => io.fail(kExitUsage, usage);
 
-  Future<int> _list(ServerRuntime rt, CommandIo io) async {
+  Future<ExitCode> _list(ServerRuntime rt, CommandIo io) async {
     final List<DictionaryMetaRow> rows = await rt.db.getAllDictionaryMetadata()
       ..sort(
         (DictionaryMetaRow a, DictionaryMetaRow b) =>
@@ -427,7 +427,7 @@ Dictionaries (offline; changes reach the engine after serve restarts):
     return kExitOk;
   }
 
-  Future<int> _add(ServerRuntime rt, File archive, CommandIo io) async {
+  Future<ExitCode> _add(ServerRuntime rt, File archive, CommandIo io) async {
     // 导入器就是词典引擎的原生库：先确认能加载，缺库在导入之前抛
     // ServerDictionaryEngineLoadError（与服务端启动同一条），由 CLI 总出口报错并退出 69。
     await ensureServerDictionaryEngine(resolveFushiDictsLibraryPath());
@@ -467,7 +467,7 @@ Dictionaries (offline; changes reach the engine after serve restarts):
     return kExitOk;
   }
 
-  Future<int> _remove(ServerRuntime rt, String name, CommandIo io) async {
+  Future<ExitCode> _remove(ServerRuntime rt, String name, CommandIo io) async {
     final List<DictionaryMetaRow> rows = await rt.db.getAllDictionaryMetadata();
     if (!rows.any((DictionaryMetaRow r) => r.name == name)) {
       return io.fail(

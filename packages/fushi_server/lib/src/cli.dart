@@ -208,7 +208,7 @@ String _usageText(ArgParser parser) {
   return '$b';
 }
 
-Future<int> runFushiServerCli(List<String> args) async {
+Future<ExitCode> runFushiServerCli(List<String> args) async {
   // 帮助文案建 parser 时就按语言出，所以先定语言（只读配置里的 language 一行）。
   outputLanguage = resolveServerLanguage(
     args,
@@ -264,7 +264,7 @@ Future<int> runFushiServerCli(List<String> args) async {
   }
 }
 
-Future<int> _dispatch(
+Future<ExitCode> _dispatch(
   ArgParser parser,
   ArgResults command,
   CliContext ctx,
@@ -318,7 +318,11 @@ Future<int> _dispatch(
   return io.fail(kExitUsage, _usageText(parser).trimRight());
 }
 
-Future<int> _init(File configFile, ArgResults command, CommandIo io) async {
+Future<ExitCode> _init(
+  File configFile,
+  ArgResults command,
+  CommandIo io,
+) async {
   if (await configFile.exists()) {
     return io.fail(
       kExitFailure,
@@ -356,7 +360,7 @@ Future<int> _init(File configFile, ArgResults command, CommandIo io) async {
   return kExitOk;
 }
 
-Future<int> _serve(
+Future<ExitCode> _serve(
   ServerRuntime rt,
   CommandIo io, {
   required bool scan,
@@ -493,7 +497,7 @@ Future<void> _scanInBackground(AdminContext ctx, CommandIo io) async {
   }
 }
 
-Future<int> _scan(
+Future<ExitCode> _scan(
   ServerRuntime rt,
   CommandIo io, {
   bool? prune,
@@ -573,7 +577,7 @@ Future<int> _scan(
   return summary.errors.isEmpty ? kExitOk : kExitFailure;
 }
 
-Future<int> _status(ServerRuntime rt, CommandIo io) async {
+Future<ExitCode> _status(ServerRuntime rt, CommandIo io) async {
   final List<FushiPairedPeerRow> peers = await rt.db.getPairedPeers();
   final int videos = (await rt.db.allVideoBooks()).length;
   io.out.writeln('config:      ${rt.configFile.path}');
@@ -590,7 +594,11 @@ Future<int> _status(ServerRuntime rt, CommandIo io) async {
   return kExitOk;
 }
 
-Future<int> _pair(ServerRuntime rt, List<String> rest, CommandIo io) async {
+Future<ExitCode> _pair(
+  ServerRuntime rt,
+  List<String> rest,
+  CommandIo io,
+) async {
   final String sub = rest.isEmpty ? 'ls' : rest.first;
   switch (sub) {
     case 'ls':
@@ -642,7 +650,11 @@ Future<int> _pair(ServerRuntime rt, List<String> rest, CommandIo io) async {
   }
 }
 
-Future<int> _admin(ServerRuntime rt, List<String> rest, CommandIo io) async {
+Future<ExitCode> _admin(
+  ServerRuntime rt,
+  List<String> rest,
+  CommandIo io,
+) async {
   final String sub = rest.isEmpty ? '' : rest.first;
   switch (sub) {
     case 'reset-token':
@@ -731,7 +743,11 @@ String? _applyModelArg(ArgResults command, CommandIo io) {
   );
 }
 
-Future<int> _models(ServerRuntime rt, ArgResults command, CommandIo io) async {
+Future<ExitCode> _models(
+  ServerRuntime rt,
+  ArgResults command,
+  CommandIo io,
+) async {
   final String sub = command.rest.isEmpty ? 'status' : command.rest.first;
   final String? badModel = _applyModelArg(command, io);
   if (badModel != null) return io.fail(kExitUsage, badModel);
@@ -819,7 +835,7 @@ String _mossStatusLine(MossProvisionStatus status) {
 }
 
 /// `models pull moss`：运行库 + 权重（以 Stream 结束为准，见 ensureMossProvisioned）。
-Future<int> _pullMoss(MossBackendPreference backend, CommandIo io) async {
+Future<ExitCode> _pullMoss(MossBackendPreference backend, CommandIo io) async {
   final MossProvisionStatus before = await mossProvisionStatus(
     backend: backend,
   );
@@ -862,7 +878,7 @@ Future<int> _pullMoss(MossBackendPreference backend, CommandIo io) async {
 }
 
 /// 离线直转：不经 HTTP，方便脚本与排障（与 `/api/jobs` 的 asr runner 同一条链路）。
-Future<int> _transcribe(
+Future<ExitCode> _transcribe(
   ServerRuntime rt,
   ArgResults command,
   CommandIo io,

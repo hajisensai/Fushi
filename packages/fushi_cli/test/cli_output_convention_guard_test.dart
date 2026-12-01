@@ -12,15 +12,21 @@
 ///    （本包不能反向依赖服务端）。
 /// 2. 源码层（补判据）：扫 `packages/` 下**每一个带 `bin/` 的包**（即每个 CLI 包）的
 ///    `lib/` 与 `bin/`：除 cli_output.dart 外不许另立退出码常量（含取表里值的别名）/ 输出
-///    通道类 / `--json` 登记或读取函数，不许内联 `addFlag('json'` / `['json']`，退出码不许写
-///    0 / 1 以外的数字字面量（三元任一分支也不行；`? 0 : 1` 的 0 / 1 也写常量），失败不许
-///    写成「`…err.writeln(…)` 再 `return` 退出码」——写 stderr 后第一条 return 只能是
+///    通道类 / `--json` 登记或读取函数，不许内联 `addFlag('json'` / `['json']`，不许伪造退出码
+///    （`ExitCode._(` / `ExitCode(` / `as ExitCode`）或绕过表直接给进程设数字退出码
+///    （`exit(3)` / `exitCode = 3`），失败不许
+///    写成「`…err.writeln(…)` 再 `return` 退出码」（含级联 `io.err..writeln(…)`）——写 stderr 后第一条 return 只能是
 ///    `io.fail(…)` / `io.usage(…)` / `kExitOk` / `0` / `null`（`--json` 时 stdout 才有
 ///    `{"ok":false,…}`；已写出整份 JSON 结果文档再按成败返回码的，点名进
 ///    [_kResultDocReturnLedger]），不许把原始编码器的结果直接写到输出流；命令层文件（import 了
 ///    `package:args` 的）里的 `jsonEncode` / `JsonEncoder` 只允许 [_kEncoderLedger] 登记的
-///    落盘 / 线上格式用途，计数必须与现状相等（新增一处或删掉一处都要改账本）。退出码与失败
+///    落盘 / 线上格式用途，计数必须与现状相等（新增一处或删掉一处都要改账本）。伪造退出码与失败
 ///    出口两条是结构判据：在去掉注释与字符串内容的代码上判，括号配平，字符串里的 `;` 不截断。
+///
+/// 「退出码只取表里的值」不靠正则追写法，靠类型：表里的常量是 [ExitCode]（构造函数私有的
+/// extension type），[CommandIo.fail] / `usage`、各命令函数、`CliModule.run` 一路到两个 `bin/`
+/// 入口都以它为类型，`return 70;`、switch 分支 `=> 71`、`throw _CliFailure(70, …)` 直接编译不过。
+/// 本文件只钉两件事：入口的类型确实是 [ExitCode]（下面的编译期断言），以及本包以外没人伪造它。
 /// 3. 输出端构造点（[_kIoLedger]）：`CommandIo(` / `CommandIo.forCommand(` /
 ///    `CommandIo.forUnparsedArgs(` 只出现在 CLI 的
 ///    分发处，计数与账本相等。命令模块拿分发处传进来的那一个（BUG-5646：json 位要每个模块
@@ -47,8 +53,9 @@ final Map<String, RegExp> _kSourceRules = <String, RegExp>{
   '另立 --json 登记函数': RegExp(r'\bArgParser\s+\w*[Jj]son\w*\s*\(\s*ArgParser\b'),
   '另立 --json 读取函数': RegExp(r'\bbool\s+\w*[Jj]son\w*\s*\(\s*ArgResults\b'),
   '另立输出通道类': RegExp(r'\bclass\s+\w*Io\b'),
-  // 表外任何退出码名都算另立，值取自表里的别名也不行（`const int kFooExit = kExitTempFail;`）。
-  '另立退出码常量': RegExp(r'\bconst\s+int\s+\w*[Ee]xit\w*\s*='),
+  // 表外任何退出码名都算另立，值取自表里的别名也不行（`const ExitCode kFoo = kExitTempFail;`、
+  // `const int kFooExit = kExitTempFail;`）。
+  '另立退出码常量': RegExp(r'\bconst\s+(?:int\s+\w*[Ee]xit\w*|ExitCode\s+\w+)\s*='),
   '原始编码器直接写输出流': RegExp(
     r'\b(?:stdout|stderr|out|err|o|e|sink|io\.out|io\.err)\s*\.\s*write(?:ln)?\(\s*'
     r'(?:jsonEncode\b|(?:const\s+)?JsonEncoder\b)',
@@ -106,7 +113,7 @@ const Map<String, int> _kResultDocReturnLedger = <String, int>{
   'fushi_server/lib/src/commands/video_commands.dart': 1,
 };
 
-const String _kNumericRule = '退出码数字字面量';
+const String _kForgeRule = '伪造退出码';
 const String _kBypassRule = '失败绕过 CommandIo.fail';
 
 /// 一段源码命中了哪些源码层判据。正则判据看原文；退出码字面量与失败出口两条是结构判据，
@@ -116,30 +123,17 @@ List<String> _sourceViolations(String source) {
   return <String>[
     for (final MapEntry<String, RegExp> rule in _kSourceRules.entries)
       if (rule.value.hasMatch(source)) rule.key,
-    if (_hasNumericExit(code)) _kNumericRule,
+    if (_kForgeExit.hasMatch(code)) _kForgeRule,
     if (_failureBypassCount(code) > 0) _kBypassRule,
   ];
 }
 
-/// 退出码数字字面量：`return 64;`、`fail(66, …)` / `usage(64, …)`，以及 return 里的三元
-/// 表达式任一分支是 0 / 1 以外的数字、或两支都是数字（`? 1 : 0` 的 0 / 1 也写常量）。
-/// 负数分支（比较器的 `-1`）不是退出码，不算。
-final RegExp _kNumericExit = RegExp(
-  r'\breturn\s+(?:[2-9]|\d{2,})\s*;|\b(?:fail|usage)\(\s*\d',
+/// 伪造退出码：在 cli_output.dart 以外把 int 变成 [ExitCode]（私有构造、`as` 强转——extension
+/// type 的 `as` 运行期不查值），或绕过表直接给进程设数字退出码。
+final RegExp _kForgeExit = RegExp(
+  r'\bExitCode\s*(?:\.\s*_|\()|\bas\s+[\w<>?, ]*\bExitCode\b'
+  r'|\bexit\s*\(\s*\d|\bexitCode\s*=\s*\d',
 );
-final RegExp _kReturnStatement = RegExp(r'\breturn\b([^;]*);');
-final RegExp _kTernaryNumericBranch = RegExp(
-  r'[?:]\s*(?:[2-9]|\d{2,})\s*(?=:|$)|\?\s*\d+\s*:\s*\d+\s*$',
-);
-
-bool _hasNumericExit(String code) =>
-    _kNumericExit.hasMatch(code) ||
-    _kReturnStatement
-        .allMatches(code)
-        .map((RegExpMatch m) => _topLevel(m.group(1)!.trim()))
-        .any(
-          (String e) => e.contains('?') && _kTernaryNumericBranch.hasMatch(e),
-        );
 
 final RegExp _kInnermostGroup = RegExp(
   r'\([^()\[\]{}]+\)|\[[^()\[\]{}]+\]|\{[^()\[\]{}]+\}',
@@ -159,9 +153,10 @@ String _topLevel(String expression) {
   }
 }
 
-/// 写 stderr 的调用：`io.err.writeln(`、`c.err.write(`、`stderr.writeln(`、`stderrSink.writeln(`…
+/// 写 stderr 的调用：`io.err.writeln(`、`c.err.write(`、`stderr.writeln(`、`stderrSink.writeln(`，
+/// 以及级联的第一段（`io.err\n  ..writeln(…)\n  ..writeln(…);`，从第一段的括号配平往下找 return）。
 final RegExp _kErrWrite = RegExp(
-  r'\b\w*[eE]rr\w*\s*\)?\s*\.\s*write(?:ln|All)?\s*\(',
+  r'\b\w*[eE]rr\w*\s*\)?\s*\.\.?\s*write(?:ln|All)?\s*\(',
 );
 
 /// 写完 stderr 之后可以直接 return 的东西：经 fail / usage 的出口、成功、空 / null / 布尔
@@ -321,6 +316,15 @@ Future<Directory> _packagesDir() async {
 }
 
 void main() {
+  test('进程入口的退出码类型是 ExitCode（编译期断言：表外的值传不上来）', () {
+    // 入口若退回 Future<int>，这一行编译不过；只要入口是 ExitCode，往下每一层命令函数的返回
+    // 都必须是 ExitCode，表外数字（含 switch 分支、异常构造、局部变量）在编译期就被拦住。
+    final Future<ExitCode> Function(List<String> args) entry = runFushiCli;
+    expect(entry, isNotNull);
+    expect(kExitUsage, 64);
+    expect(kExitSelfUpdated, 10);
+  });
+
   test('fushi_cli 的 --json 由 addJsonFlag 挂出（形态与文案同一份）', () {
     final List<String> registered = <String>[];
     expect(
@@ -423,7 +427,8 @@ void main() {
     expect(text, contains('class CommandIo'));
     expect(text, contains('ArgParser addJsonFlag(ArgParser parser)'));
     expect(text, contains('bool wantsJson(ArgResults results)'));
-    expect(text, contains('const int kExitUsage = 64;'));
+    expect(text, contains('extension type const ExitCode._(int value)'));
+    expect(text, contains('const ExitCode kExitUsage = ExitCode._(64);'));
     expect(text, contains('String formatJson(Object? value)'));
   });
 
@@ -500,15 +505,18 @@ void main() {
       'const int _exitUsage = 64;': '另立退出码常量',
       'const int kCliExitUnavailable = 69;': '另立退出码常量',
       'const int kExitSelfUpdated = 10;': '另立退出码常量',
-      'return 64;': '退出码数字字面量',
-      '  return 75 ;': '退出码数字字面量',
-      'return 70;': '退出码数字字面量',
-      'if (state is! Map) return 76;': '退出码数字字面量',
-      'return 2;': '退出码数字字面量',
-      'return failed ? 1 : 0;': '退出码数字字面量',
-      'return revoked ? 0 : 1;': '退出码数字字面量',
-      'return io.fail(66, msg);': '退出码数字字面量',
-      'return io.usage(64, msg);': '退出码数字字面量',
+      'const ExitCode kAiAskNotDelivered = kExitTempFail;': '另立退出码常量',
+      // 表外的数字只能靠伪造才变得成 ExitCode（直接写数字编译不过）。
+      'return ExitCode._(70);': '伪造退出码',
+      'throw _CliFailure(ExitCode (70), m);': '伪造退出码',
+      'kCtlErrorUnreachable => 69 as ExitCode,': '伪造退出码',
+      'final f = code as Future<ExitCode>;': '伪造退出码',
+      'exitCode = 70;': '伪造退出码',
+      'exit(3);': '伪造退出码',
+      // 第十二轮复审实测漏网的级联写法。
+      "io.err\n  ..writeln('a')\n  ..writeln('b');\nreturn kExitUsage;":
+          '失败绕过 CommandIo.fail',
+      "c.err..writeln('bad');\nreturn kExitUsage;": '失败绕过 CommandIo.fail',
       "c.err.writeln('app 没返回会话 id');\n    return kExitProtocol;":
           '失败绕过 CommandIo.fail',
       "_io.err.writeln(\n  tr('找不到: \$p', 'Not found: \$p'),\n);\nreturn kExitNoInput;":
@@ -526,9 +534,6 @@ void main() {
       "io.err.writeln('x');\nawait c.close();\nreturn kExitUnavailable;":
           '失败绕过 CommandIo.fail',
       "io.err.writeln('! \$provider');\n}\nreturn code;": '失败绕过 CommandIo.fail',
-      'return failed ? kExitFailure : 3;': '退出码数字字面量',
-      'return ok ? 75 : kExitOk;': '退出码数字字面量',
-      'return code ?? 69;': '退出码数字字面量',
       'const int kAiAskExitNotDelivered = kExitTempFail;': '另立退出码常量',
       'out.writeln(jsonEncode(value));': '原始编码器直接写输出流',
       'stdout.writeln(\n  const JsonEncoder.withIndent("  ").convert(v),\n);':
@@ -562,7 +567,10 @@ void main() {
           "io.out.writeln('return 3;');\n"
           'io.out.writeln(jsonLine(event));\n'
           'request.write(jsonEncode(body));\n'
-          'final int exitCode = kExitTempFail;',
+          'final int exitCode = kExitTempFail;\n'
+          'final ExitCode code = failed ? kExitFailure : kExitOk;\n'
+          'exitCode = await runFushiCli(args);\n'
+          "io.err\n  ..writeln('progress')\n  ..writeln('more');\nreturn kExitOk;",
         ),
         isEmpty,
       );

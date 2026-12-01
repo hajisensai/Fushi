@@ -352,7 +352,7 @@ stats show [--window today|7d|30d|all] [--kind read|watch|play] [--json]
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null || sub.name != 'show') {

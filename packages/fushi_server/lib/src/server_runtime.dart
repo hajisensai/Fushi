@@ -70,10 +70,10 @@ class ServerRuntime {
 /// 拿到锁后、碰数据库之前先做远程更新的启动收尾（[recoverSelfUpdate]，见
 /// `server_update_recovery.dart`）：换包中断、正在跑的是没换完的新版时以
 /// [kExitSelfUpdated] 退出，不让它把库迁移到旧版打不开的 schema。
-Future<int> withServerRuntime(
+Future<ExitCode> withServerRuntime(
   File configFile,
   bool verbose,
-  Future<int> Function(ServerRuntime rt) body, {
+  Future<ExitCode> Function(ServerRuntime rt) body, {
   required CommandIo io,
   bool serve = false,
   String? command,
@@ -169,13 +169,13 @@ Future<int> withServerRuntime(
 Future<ServerUpdateRecovery> _recoverRunningBundle(EngineLogSink log) =>
     recoverServerSelfUpdate(log: log);
 
-Future<int> _withLockedRuntime(
+Future<ExitCode> _withLockedRuntime(
   File configFile,
   ServerConfig config,
   ServerDataLock dataLock,
   ServerPaths paths,
   ServerLog log,
-  Future<int> Function(ServerRuntime rt) body,
+  Future<ExitCode> Function(ServerRuntime rt) body,
 ) async {
   if (config.adminToken == null) {
     config = config.copyWith(adminToken: FushiSyncServer.generateToken());
@@ -202,13 +202,13 @@ Future<int> _withLockedRuntime(
   }
 }
 
-Future<int> _withInstalledRuntime(
+Future<ExitCode> _withInstalledRuntime(
   File configFile,
   ServerConfig config,
   ServerDataLock dataLock,
   ServerPaths paths,
   ServerLog log,
-  Future<int> Function(ServerRuntime rt) body,
+  Future<ExitCode> Function(ServerRuntime rt) body,
 ) async {
   // 与 app 侧 `AppModel.initialise()` 对偶：`createAppHttpClient()` 的 auto 模式
   // 要读这份缓存，不 prime 的话服务端只认 HTTP(S)_PROXY 环境变量，系统代理设置

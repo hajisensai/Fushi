@@ -12,7 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../cli_output.dart' show kExitOk;
+import '../cli_output.dart' show ExitCode, kExitOk;
 import '../ctl_endpoint.dart';
 import 'mcp_http.dart';
 import 'mcp_server.dart';
@@ -58,7 +58,7 @@ class McpStdioBridge {
   ///
   /// 每行独立转发、并发处理：等用户在 app 里确认的工具调用不会挡住 `ping` 等其它
   /// 消息。客户端要等 `initialize` 应答后才发后续消息，会话 id 因此总在之前到手。
-  Future<int> run(Stream<List<int>> input) async {
+  Future<ExitCode> run(Stream<List<int>> input) async {
     await for (final String line
         in input.transform(utf8.decoder).transform(const LineSplitter())) {
       if (line.trim().isEmpty) continue;

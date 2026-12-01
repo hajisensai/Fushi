@@ -432,7 +432,7 @@ class SubgenModule extends CliModule {
       buildSubgenParser(parser.addCommand('subgen'));
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final SubgenOptions options;
     try {
@@ -447,7 +447,7 @@ class SubgenModule extends CliModule {
 }
 
 /// 跑 `subgen`（[SubgenModule.run] 去掉参数解析之后的部分）。
-Future<int> runSubgen(
+Future<ExitCode> runSubgen(
   SubgenOptions options, {
   required ServerRuntime rt,
   required CommandIo io,

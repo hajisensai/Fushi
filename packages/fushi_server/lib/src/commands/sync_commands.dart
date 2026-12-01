@@ -187,7 +187,7 @@ class SyncPeerCredentialStore {
 class SyncRemoteException implements Exception {
   const SyncRemoteException(this.exitCode, this.message);
 
-  final int exitCode;
+  final ExitCode exitCode;
   final String message;
 
   @override
@@ -397,7 +397,7 @@ Future<Map<String, Object?>> runAggregatePull(
 typedef SyncTarget = ({Uri url, String token, String? fingerprint});
 
 /// 由命令行 + 环境变量 + 已配对记录解出目标；失败返回 (null, 退出码, 原因)。
-Future<(SyncTarget?, int, String)> resolveSyncTarget({
+Future<(SyncTarget?, ExitCode, String)> resolveSyncTarget({
   required String rawUrl,
   required String? fingerprintArg,
   required bool allowHttp,
@@ -489,7 +489,7 @@ Future<(SyncTarget?, int, String)> resolveSyncTarget({
 }
 
 /// 配对失败原因 → (退出码, 说明)。
-(int, String) describePairFailure(String reason) => switch (reason) {
+(ExitCode, String) describePairFailure(String reason) => switch (reason) {
   'pin' => (kExitFailure, tr('PIN 不对', 'Wrong PIN')),
   'declined' => (
     kExitFailure,
@@ -617,7 +617,7 @@ sync peers [--json] | sync forget <url>''',
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     switch (sub?.name) {
@@ -697,7 +697,7 @@ sync peers [--json] | sync forget <url>''',
     );
   }
 
-  Future<int> _pull(ArgResults sub, CliContext ctx, CommandIo io) async {
+  Future<ExitCode> _pull(ArgResults sub, CliContext ctx, CommandIo io) async {
     if (sub.rest.length != 1) {
       return io.fail(
         kExitUsage,
@@ -722,7 +722,7 @@ sync peers [--json] | sync forget <url>''',
     return ctx.withRuntime((ServerRuntime rt) async {
       final (
         SyncTarget? target,
-        int code,
+        ExitCode code,
         String why,
       ) = await resolveSyncTarget(
         rawUrl: sub.rest.single,
@@ -785,7 +785,7 @@ sync peers [--json] | sync forget <url>''',
     });
   }
 
-  Future<int> _pair(ArgResults sub, CliContext ctx, CommandIo io) async {
+  Future<ExitCode> _pair(ArgResults sub, CliContext ctx, CommandIo io) async {
     if (sub.rest.length != 1) {
       return io.fail(
         kExitUsage,
@@ -843,7 +843,7 @@ sync peers [--json] | sync forget <url>''',
           );
       switch (outcome) {
         case FushiPairV2Failure(:final String reason):
-          final (int code, String why) = describePairFailure(reason);
+          final (ExitCode code, String why) = describePairFailure(reason);
           return io.fail(code, why);
         case FushiPairV2Success(
           :final String token,

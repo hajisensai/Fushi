@@ -76,11 +76,11 @@ typedef CtlTorrentFetcher = Future<Uint8List> Function(Uri url);
 
 /// `ctl downloads add`。退出码：0 成功；64 用法错误；65 .torrent 解析失败；
 /// 66 本地文件不存在；69 下载 .torrent 失败；其余按 [exitCodeFor]。
-Future<int> runCtlDownloadAdd(
+Future<ExitCode> runCtlDownloadAdd(
   AdminClient client,
   ArgResults command, {
   required CommandIo io,
-  required int Function(AdminApiException ex) exitCodeFor,
+  required ExitCode Function(AdminApiException ex) exitCodeFor,
   CtlTorrentFetcher? fetch,
 }) async {
   final String usage = tr(

@@ -2,7 +2,13 @@ import 'package:args/args.dart';
 
 import '../agent_ask.dart';
 import '../cli_output.dart'
-    show kExitFailure, kExitOk, kExitProtocol, kExitTempFail, jsonLine;
+    show
+        ExitCode,
+        kExitFailure,
+        kExitOk,
+        kExitProtocol,
+        kExitTempFail,
+        jsonLine;
 import '../ctl_commands.dart';
 
 /// 终端版 AI 助手（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §8 P2），
@@ -59,7 +65,7 @@ CtlRequestSpec _buildAsk(CtlCommandContext c) => CtlRequestSpec.post(
 );
 
 /// 轮询会话，逐条打印进度；遇到确认 / 候选卡片向终端提问。
-Future<int> _followAsk(CtlFollowContext c, Object? first) async {
+Future<ExitCode> _followAsk(CtlFollowContext c, Object? first) async {
   final String? sessionId = first is Map ? first['sessionId'] as String? : null;
   if (sessionId == null) {
     return c.io.fail(kExitProtocol, 'app 没返回会话 id');

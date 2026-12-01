@@ -46,8 +46,8 @@ class CliContext {
   final String? commandLabel;
 
   /// 离线命令的标准前置（打开配置 / 数据库 / 宿主装配；数据目录被占 → 75），见 [withServerRuntime]。
-  Future<int> withRuntime(
-    Future<int> Function(ServerRuntime rt) body, {
+  Future<ExitCode> withRuntime(
+    Future<ExitCode> Function(ServerRuntime rt) body, {
     bool serve = false,
   }) => withServerRuntime(
     configFile,
@@ -73,7 +73,7 @@ abstract class CliModule {
   String get usage;
 
   /// 执行 [name] 命令。返回进程退出码。
-  Future<int> run(String name, ArgResults command, CliContext ctx);
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx);
 }
 
 /// 命令链摘要（`audiobook align`），写进数据目录锁文件。

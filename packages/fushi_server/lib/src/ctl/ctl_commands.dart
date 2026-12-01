@@ -316,7 +316,7 @@ $kCtlHostUsage
 /// 读配置、建客户端、执行一条 `ctl` 动作。退出码见 [runCtlAction]。
 ///
 /// [io] 是这次调用的输出端（`cli.dart` 分发处按命令链建的那一个）。
-Future<int> runCtl(
+Future<ExitCode> runCtl(
   File configFile,
   ArgResults command, {
   required CommandIo io,
@@ -421,7 +421,7 @@ String? _flagOrEnv(String? flag, String? env) {
 ///
 /// [readSecret] 读机密（Anki 密码），缺省先看环境变量再读 stdin 一行；
 /// 机密绝不经 argv（会进 shell 历史与 `ps`）。
-Future<int> runCtlAction(
+Future<ExitCode> runCtlAction(
   AdminClient client,
   ArgResults command, {
   required StringSink out,
@@ -441,7 +441,7 @@ Future<int> runCtlAction(
     return _upload(client, command, io: io, chunkBytes: uploadChunkBytes);
   }
   if (rest.first == 'jobs') {
-    final Future<int>? jobs = runCtlJobsAction(
+    final Future<ExitCode>? jobs = runCtlJobsAction(
       client,
       command,
       io: io,
@@ -559,7 +559,7 @@ _CtlRequest? _fromSrs(CtlSrsRequest? r) => r == null
         render: r.render,
       );
 
-int _exitCodeFor(AdminApiException ex) => switch (ex.status) {
+ExitCode _exitCodeFor(AdminApiException ex) => switch (ex.status) {
   kCtlUsageErrorStatus => kExitUsage,
   0 => kExitUnavailable,
   401 => kExitNoPerm,
@@ -571,7 +571,7 @@ int _exitCodeFor(AdminApiException ex) => switch (ex.status) {
 const int kCtlUploadChunkBytes = 8 * 1024 * 1024;
 
 /// `ctl upload`：按 README「上传协议」分块 PUT，先 GET 已收字节数实现断点续传。
-Future<int> _upload(
+Future<ExitCode> _upload(
   AdminClient client,
   ArgResults command, {
   required CommandIo io,
@@ -689,7 +689,7 @@ Future<int> _upload(
 }
 
 /// `ctl logs -f`：轮询 `/logs`，只打印新出现的行。
-Future<int> _followLogs(
+Future<ExitCode> _followLogs(
   AdminClient client, {
   required CommandIo io,
   required Duration interval,
