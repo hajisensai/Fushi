@@ -3808,7 +3808,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_episodes] 的每一集都是一本独立的流媒体书（合集里的流媒体书 / 从 YouTube 播放列表
   /// 打开，拍板台 zGXhhMAglH）：换集 = 换到那一本的播放页（与本地合集同一条换页路径，
   /// 见 [_VideoEpisode._switchEpisode]），不是在本页向同一个远端换流。本页只播它自己那本书，
-  /// [_currentEpisode] 只是它在列表里的位置，远端键不随它变（[_remotePositionKeyForIndex]）。
+  /// [_currentEpisode] 只是它在列表里的位置，远端键不随它变（[_remoteEpisodeIdentity]）。
   bool _streamBookEpisodes = false;
 
   /// 正在播的这一集在**它所属的书 / 流**里的集下标：单视频 / 本地合集 / 远端合集 / host
@@ -7712,7 +7712,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 观看统计的身份 `(uid, episodeIndex)` = 本页此刻播的那个视频：书架书（本地视频 /
   /// 流媒体书）是 `_activeBookUid`（本地每集独立页面，集下标恒 0）；远端与断点键
-  /// [_remotePositionKeyForIndex] 同口径——合集连播 = (当前成员 id, 0)，换成员即换身份；
+  /// [_remoteEpisodeIdentity] 同口径——合集连播 = (当前成员 id, 0)，换成员即换身份；
   /// host-playlist（同 id 多集）= (_activeBookUid, 集下标)，id 不变、按集覆盖并集分开。
   (String uid, int episodeIndex) get _watchStatsIdentity {
     if (!_isRemote) return (_activeBookUid, 0);
@@ -12983,7 +12983,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // TODO-559/653 同款范式，跨重启保留）+ best-effort 上报 host（host 侧「严格较新
     // 时间戳者胜」+ 写穿行值，使 host 本机与其它设备跟随；失败/旧 host 无端点只记
     // 日志——本地 prefs 已写，不阻塞播放）。合集连播键 = 当前成员 id（与断点键
-    // [_remotePositionKeyForIndex] 同构，成员天然隔离）。
+    // [_remoteEpisodeIdentity] 同构，成员天然隔离）。
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）：key 在切换当时捕获。
     final bool remote = _isRemote;
     final EpisodeProgressKey(uid: String uid) = _currentProgressKey;

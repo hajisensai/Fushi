@@ -219,7 +219,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     // → [VideoEpisodeSlot.open]）时旧一程按它自己的身份收尾（同步释放流 → 精确位置落
     // 按集 prefs → 上报停止，不等落库），再按 host 集序号重新建流，取代慢路径旧集。
     // 每集一本流媒体书的列表（[_streamBookEpisodes]）不在这里：它和本地合集一样换页
-    // （远端键见 [_remotePositionKeyForIndex]）。
+    // （远端键见 [_remoteEpisodeIdentity]）。
     if (_isRemote && !_streamBookEpisodes) {
       // BUG-2119：与本地分支同律，远端换集也不等落库——旧一程的收尾 future 由
       // [_episodeSlot] 交给 [_remoteTeardown] 托管、错误只记日志，落库抛错 / 挂死都

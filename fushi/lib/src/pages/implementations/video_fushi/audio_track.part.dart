@@ -65,7 +65,7 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     //
     // BUG-1636 → 播放偏好同步泛化批：远端播放在 client 无 VideoBooks 行（旧路径
     // `updateAudioTrackId(远端uid)` 是静默 0 行 UPDATE，选轨退出即丢）——按稳定
-    // 远端 uid（合集连播 = 当前成员 id，与断点键 [_remotePositionKeyForIndex]
+    // 远端 uid（合集连播 = 当前成员 id，与断点键 [_remoteEpisodeIdentity]
     // 同构）落带戳键对 + 上报 host（逐字段 LWW，host 本机与其它设备跟随）。
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）：key 在切换当时捕获。
     final bool remote = _isRemote;
