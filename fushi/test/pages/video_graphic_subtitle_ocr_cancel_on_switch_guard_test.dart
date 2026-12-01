@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：图形字幕整轨转文字（`_runGraphicTrackOcr`）在**换视频源**时
@@ -31,15 +32,47 @@ void main() {
   });
 
   test('远端换集与光盘换标题同样取消', () {
-    // 两处都在开新一程起播（_episodeSlot.open / renew）的地方紧跟取消。
+    // 光盘换标题：开新一程（_episodeSlot.renew）处紧跟取消。
     final RegExp bumpThenCancel = RegExp(
       r'_episodeSlot\.renew\(\);\s*\n(?:\s*//[^\n]*\n)*\s*_cancelGraphicSubtitleOcr\(\);',
     );
-    final RegExp remote = RegExp(
-      r'final VideoEpisodeSession seq = _episodeSlot\.open\(\);\s*\n\s*_cancelGraphicSubtitleOcr\(\);',
-    );
-    expect(remote.hasMatch(src), isTrue, reason: '远端换集');
     expect(bumpThenCancel.hasMatch(src), isTrue, reason: '光盘换标题');
+
+    // 远端换集（H2 起）：每集在 _openRemoteEpisode 里开一程，把它交给 _loadRemoteStream
+    // 取流起播；同一集重载（换线路 / 换档）经 _reloadRemoteEpisode 换一程后也进同一个
+    // _loadRemoteStream。取消钉在这个唯一的取流入口里、第一个 await 之前——旧流的抽轨
+    // 在新流开始取之前就被强杀，两条开程路径都覆盖到。
+    final String load = methodBody(src, 'Future<void> _loadRemoteStream(');
+    final String loadCode = maskCommentsAndStrings(load);
+    final int cancelAt =
+        identifierCall(
+          '_cancelGraphicSubtitleOcr',
+          allowNamedConstructor: false,
+        ).firstMatch(loadCode)?.start ??
+        -1;
+    final int firstAwait =
+        RegExp(
+          r'(?<![A-Za-z0-9_$])await(?![A-Za-z0-9_$])',
+        ).firstMatch(loadCode)?.start ??
+        loadCode.length;
+    expect(cancelAt, isNonNegative, reason: '远端换集：取流入口必须取消在途的整轨转文字');
+    expect(cancelAt, lessThan(firstAwait), reason: '远端换集：取消必须在取流的第一个 await 之前');
+    expect(
+      enclosingIfConditions(load, cancelAt),
+      isEmpty,
+      reason: '远端换集：取消是无条件的，不挂在任何分支里',
+    );
+    // 远端开新一程的入口都把那一程交给 _loadRemoteStream（没有绕开它直接起播的远端开程）。
+    for (final String opener in <String>[
+      'Future<void> _openRemoteEpisode(',
+      'Future<bool> _reloadRemoteEpisode(',
+    ]) {
+      expect(
+        containsIdentifierCall(methodBody(src, opener), '_loadRemoteStream'),
+        isTrue,
+        reason: '$opener 开的新一程必须经 _loadRemoteStream 起播（取消钉在那里）',
+      );
+    }
   });
 
   test('取消信号就是抽轨与逐条识别共用的那一个', () {

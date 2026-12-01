@@ -149,28 +149,30 @@ void main() {
       isTrue,
       reason: '关闭时不得读 DB 缓存 cue（读了就会把关掉的字幕重新显示出来）',
     );
-    final List<String> lines = maskComments(body).split('\n');
-    final List<int> loadCuesLines = <int>[
-      for (int i = 0; i < lines.length; i++)
-        if (lines[i].contains('widget.repo.loadCues(')) i,
+    // 每处 loadCues 的门按花括号结构取（外层 `if (...) {` 块的条件，由内向外），
+    // 不是「往上最近一行 if」：H2 起每个 await 之后都插一句
+    // `if (!session.isCurrent) return;`，单行早退不是门；调用点挪出门外时，上方
+    // 恰好有一行无关的 if 也喂不绿。
+    final List<int> loadCuesAt = <int>[
+      for (final Match m in identifierCall(
+        'widget.repo.loadCues',
+        allowNamedConstructor: false,
+      ).allMatches(maskCommentsAndStrings(body)))
+        m.start,
     ];
-    expect(loadCuesLines, isNotEmpty, reason: 'DB cue 安全网必须还在');
-    for (final int at in loadCuesLines) {
-      String? gate;
-      for (int i = at; i >= 0; i--) {
-        if (lines[i].trimLeft().startsWith('if (')) {
-          gate = lines[i];
-          break;
-        }
-      }
+    expect(loadCuesAt, isNotEmpty, reason: 'DB cue 安全网必须还在');
+    for (final int at in loadCuesAt) {
+      final List<String> gates = enclosingIfConditions(body, at);
       expect(
-        gate != null &&
-            (gate.contains('!subtitleExplicitlyOff') ||
-                gate.contains('rehydratePath != null')),
+        gates.any((String gate) {
+          final String code = compactCode(gate);
+          return code.contains('!subtitleExplicitlyOff') ||
+              code.contains('rehydratePath!=null');
+        }),
         isTrue,
         reason:
             '每处 loadCues 都必须落在「未显式关闭」的门内'
-            '（rehydratePath 非空蕴含未关闭）；第 ${at + 1} 行的门是：$gate',
+            '（rehydratePath 非空蕴含未关闭）；下标 $at 外层的门是：$gates',
       );
     }
     expect(

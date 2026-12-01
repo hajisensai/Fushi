@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../pages/video_fushi_page_source_corpus.dart';
 import '../../helpers/source_guard.dart' show compactCode;
+import '../../helpers/source_guard.dart' as sg;
 
 /// TODO-451 guard: video volume is remembered per title / per series.
 ///
@@ -134,27 +135,47 @@ void main() {
     });
 
     test('local and remote init read volume before loading media', () {
-      final String localInit = region(
-        page,
-        'Future<void> _init() async {',
-        'Future<void> _initRemote() async {',
-      );
-      // 统一合集 Phase 3：单视频与播放列表某一集都照 _loadSingle 加载（每集是独立
-      // VideoBooks 行），故只需保证持久化音量在 _loadSingle 前读到。
-      expect(
-        localInit.indexOf('_playbackVolume = _readPersistedVolume()'),
-        lessThan(localInit.indexOf('_loadSingle(row)')),
-        reason: 'single-video / playlist-episode load must see volume first',
-      );
+      // 窗口按花括号配对取（[sg.methodBody]）：H2 起 _init 只开一程再交给
+      // _initVideo(session)，固定的「_init 到 _initRemote」字符窗口里已经没有加载调用了。
+      int firstCall(String body, String name) =>
+          sg
+              .identifierCall(name, allowNamedConstructor: false)
+              .firstMatch(sg.maskCommentsAndStrings(body))
+              ?.start ??
+          -1;
+      const String volumeRead = '_playbackVolume = _readPersistedVolume()';
 
-      final String remoteInit = region(
-        page,
-        'Future<void> _initRemote() async {',
-        'String get _speedPrefKey',
+      // 统一合集 Phase 3：单视频与播放列表某一集都照 _loadSingle 加载（每集是独立
+      // VideoBooks 行）；网页档直接 _applyLoad。两条都必须先读到持久化音量。
+      final String localInit = sg.maskComments(
+        sg.methodBody(page, 'Future<void> _initVideo('),
+      );
+      final int localRead = localInit.indexOf(volumeRead);
+      expect(localRead, isNonNegative);
+      for (final String load in <String>['_loadSingle', '_applyLoad']) {
+        final int at = firstCall(localInit, load);
+        expect(at, isNonNegative, reason: '_initVideo 应经 $load 起播');
+        expect(
+          localRead,
+          lessThan(at),
+          reason: 'single-video / playlist-episode load must see volume first',
+        );
+      }
+
+      final String remoteInit = sg.maskComments(
+        sg.methodBody(page, 'Future<void> _initRemote()'),
+      );
+      final int remoteRead = remoteInit.indexOf(volumeRead);
+      final int remoteLoad = firstCall(remoteInit, '_openRemoteEpisode');
+      expect(remoteRead, isNonNegative);
+      expect(
+        remoteLoad,
+        isNonNegative,
+        reason: '_initRemote 应经 _openRemoteEpisode 起播',
       );
       expect(
-        remoteInit.indexOf('_playbackVolume = _readPersistedVolume()'),
-        lessThan(remoteInit.indexOf('_applyLoad(')),
+        remoteRead,
+        lessThan(remoteLoad),
         reason: 'remote load must also apply the saved bookUid volume',
       );
     });

@@ -652,3 +652,61 @@ int bodyEngineWheelListenerStart(String source) {
   }
   return -1;
 }
+
+/// [src] 中下标 [index] 所在的**所有外层 `if` 块的条件**，由内向外排列。
+///
+/// 用于「这个调用必须落在某个门内」的守卫。旧写法是「往上找最近一行以 `if (` 开头的
+/// 行」——两个方向都错：中间插一句 `if (!session.isCurrent) return;` 这种单行早退，
+/// 守卫就把它当成门（假红）；反过来调用点挪出门外、上方恰好有一行无关的 `if (` 也能
+/// 喂绿。这里按花括号配对往外走，只认「`if (cond) {` / `} else if (cond) {`」开出的块，
+/// 单行早退、闭包体、`else` 块都不算门（`else` 块的门是它那条 `if` 的否定，调用方
+/// 要的是正向门，取不到就该红）。
+///
+/// 配对跑在掩码串上（注释与字符串里的括号不参与），返回的条件原文取自 [src]。
+List<String> enclosingIfConditions(String src, int index) {
+  final String structural = maskCommentsAndStrings(src);
+  final List<String> conditions = <String>[];
+  int depth = 0;
+  for (int i = index - 1; i >= 0; i--) {
+    final String c = structural[i];
+    if (c == '}') {
+      depth++;
+      continue;
+    }
+    if (c != '{') continue;
+    if (depth > 0) {
+      depth--;
+      continue;
+    }
+    // 未配对的 `{`：一个外层块的起点。看它的头是不是 `if (...)`。
+    int close = i - 1;
+    while (close >= 0 && structural[close].trim().isEmpty) {
+      close--;
+    }
+    if (close < 0 || structural[close] != ')') continue;
+    int parens = 0;
+    int open = -1;
+    for (int j = close; j >= 0; j--) {
+      if (structural[j] == ')') parens++;
+      if (structural[j] == '(') {
+        parens--;
+        if (parens == 0) {
+          open = j;
+          break;
+        }
+      }
+    }
+    if (open < 0) continue;
+    int keywordEnd = open;
+    while (keywordEnd > 0 && structural[keywordEnd - 1].trim().isEmpty) {
+      keywordEnd--;
+    }
+    final bool isIf =
+        keywordEnd >= 2 &&
+        structural.substring(keywordEnd - 2, keywordEnd) == 'if' &&
+        (keywordEnd == 2 ||
+            !sourceIdentifierChar.hasMatch(structural[keywordEnd - 3]));
+    if (isIf) conditions.add(src.substring(open + 1, close));
+  }
+  return conditions;
+}
