@@ -17,8 +17,8 @@
 /// 结果幂等：第 2、3 步写回的区间再跑一遍会在第 1 步核对通过。
 ///
 /// 章节文本口径与 [validateReaderSourceLocator] / 阅读器 `nodeStartOffsets` 相同（DOM
-/// 文本节点逐个计、去掉 `<rt>` / `<rp>`），即本章的 [ChapterTextMap]（与阅读器下发的 DOM
-/// 同一条清洗链建）。
+/// 文本节点逐个计、去掉 ruby 注释 `<rt>` / `<rp>` / `<rtc>`），即本章的 [ChapterTextMap]
+/// （与阅读器下发的 DOM 同一条清洗链建）。
 library;
 
 import 'package:fushi_audio/fushi_audio.dart' show AudioTextNormalizer;

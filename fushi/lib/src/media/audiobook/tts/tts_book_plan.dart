@@ -43,8 +43,12 @@ class TtsPlanSentence {
   final String spokenText;
   final int matchStart;
   final int matchEnd;
-  final int studyStart;
-  final int studyEnd;
+
+  /// 本句在章内的学习单位区间 `[studyStart, studyEnd)`（经本章 `ChapterTextMap` 从
+  /// 可匹配区间换算）。章节没有映射表、或这句的可匹配区间换算不出时两者都是 null：
+  /// 不拿 0 顶替（那等于把这句钉在章首），「从阅读位置读」的定位直接跳过它。
+  final int? studyStart;
+  final int? studyEnd;
 
   /// 本句是所在块级元素（段落 / 标题 / 列表项…）的最后一句。制作有声书按它加段落
   /// 停顿；朗读不看。
@@ -62,12 +66,14 @@ class TtsBookPlan {
   bool get isEmpty => sentences.isEmpty;
   int get length => sentences.length;
 
-  /// 阅读位置（章 + 进度单位偏移）所在或之后的第一句；越过全书末尾返回 -1。
+  /// 阅读位置（章 + 进度单位偏移）所在或之后的第一句；越过全书末尾返回 -1。没有学习
+  /// 单位区间的句子（[TtsPlanSentence.studyEnd] 为 null）在同章里定不了位，不当候选。
   int indexAtStudyOffset(int section, int studyOffset) {
     for (int i = 0; i < sentences.length; i++) {
       final TtsPlanSentence s = sentences[i];
-      if (s.section > section ||
-          (s.section == section && s.studyEnd > studyOffset)) {
+      if (s.section > section) return i;
+      final int? studyEnd = s.studyEnd;
+      if (s.section == section && studyEnd != null && studyEnd > studyOffset) {
         return i;
       }
     }
@@ -161,8 +167,8 @@ TtsBookPlan buildTtsBookPlanSync(
           spokenText: fitted.spoken[i],
           matchStart: matchStart,
           matchEnd: matchEnd,
-          studyStart: study?.offset.value ?? 0,
-          studyEnd: (study?.offset.value ?? 0) + (study?.length ?? 0),
+          studyStart: study?.offset.value,
+          studyEnd: study == null ? null : study.offset.value + study.length,
         ),
       );
       raw.add((start: seg.start, end: seg.end));
@@ -347,8 +353,9 @@ TtsBookPlan mergeShortTtsSentences(
       spokenText: last.spokenText + s.spokenText,
       matchStart: last.matchStart,
       matchEnd: s.matchEnd,
-      studyStart: last.studyStart,
-      studyEnd: s.studyEnd,
+      // 两句并成一句：学习区间取两端已知的那部分（一边换算不出时只剩另一边）。
+      studyStart: last.studyStart ?? s.studyStart,
+      studyEnd: s.studyEnd ?? last.studyEnd,
       endsParagraph: s.endsParagraph,
       sceneBreakAfter: s.sceneBreakAfter,
     );

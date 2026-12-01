@@ -1,0 +1,53 @@
+{
+  "generatedBy": "fushi/test/reader/chapter_text_map_test.dart (FUSHI_JS_FIXTURE_WRITE=1 regenerates studyUnits / matchableLength from the Rust map; bodies are hand-written, no double quotes or backslashes)",
+  "cases": [
+    {
+      "name": "rt and rp are not text",
+      "body": "<p><ruby>漢<rt>かん</rt><rp>(</rp></ruby>字だ。</p><p>abc def</p>",
+      "studyUnits": 5,
+      "matchableLength": 9
+    },
+    {
+      "name": "rtc and its text are not text",
+      "body": "<p><ruby>漢<rt>かん</rt><rtc>注<rt>ちゅう</rt></rtc></ruby>字<ruby>東<rtc>とう</rtc></ruby></p>",
+      "studyUnits": 3,
+      "matchableLength": 3
+    },
+    {
+      "name": "rb with rp fallback brackets",
+      "body": "<p><ruby><rb>東</rb><rp>（</rp><rt>とう</rt><rp>）</rp></ruby>京へ</p>",
+      "studyUnits": 3,
+      "matchableLength": 3
+    },
+    {
+      "name": "adjacent text nodes break words",
+      "body": "<p>hel<b>lo</b> world!</p><p><span>ab</span><span>cd</span></p>",
+      "studyUnits": 5,
+      "matchableLength": 14
+    },
+    {
+      "name": "punctuation counts in neither caliber",
+      "body": "<p>「猫だ。」……――※　犬？！</p>",
+      "studyUnits": 3,
+      "matchableLength": 3
+    },
+    {
+      "name": "surrogate pairs",
+      "body": "<p>𠮷野家𠀋で</p>",
+      "studyUnits": 5,
+      "matchableLength": 7
+    },
+    {
+      "name": "space-delimited scripts count words",
+      "body": "<p>The cat's hat, isn't it? 안녕 하세요 café</p>",
+      "studyUnits": 11,
+      "matchableLength": 19
+    },
+    {
+      "name": "fullwidth and halfwidth forms",
+      "body": "<p>１２３ＡＢＣ ｶﾀｶﾅ ヽヾゝ々</p>",
+      "studyUnits": 9,
+      "matchableLength": 14
+    }
+  ]
+}

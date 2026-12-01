@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioTextNormalizer;
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:test/test.dart';
 
 /// 还没下发过的章节的映射表（与下发路径同一条清洗链，见
@@ -31,16 +33,68 @@ void main() {
     },
   );
 
-  test('totals match what the JS engine recounts at install', () {
-    // 与 test/js/reader_engine_modes.test.mjs 的 TEXT_MAP_BODY 同一份样本：引擎 install
-    // 时按 core 的文本节点序列重数出 5 / 9，这里的映射表必须给出同样的总数，否则对账
-    // （onTextMapMismatch）会在每一章误报。
-    final ChapterTextMap map = _map(
-      '<html><head></head><body><p><ruby>漢<rt>かん</rt><rp>(</rp></ruby>字だ。'
-      '</p><p>abc def</p></body></html>',
-    );
-    expect(map.studyUnitCount, 5);
-    expect(map.matchableLength, 9);
+  group('shared cross-language fixture (test/js/fixtures/'
+      'chapter_text_map_cases.json)', () {
+    // JS 引擎 install 时按 selection.js isFurigana 的文本节点序列重数总数并对账
+    // （test/js/reader_engine_modes.test.mjs 三种 mode 读同一份夹具）；这里钉住夹具的
+    // 期望值就是 Rust 映射表给出的值。任一侧改了「哪些文本算正文」或计数规则，两边之一就红。
+    const String fixturePath =
+        '../test/js/fixtures/chapter_text_map_cases.json';
+    final Map<String, Object?> fixture =
+        jsonDecode(File(fixturePath).readAsStringSync())
+            as Map<String, Object?>;
+    final List<Map<String, Object?>> cases = <Map<String, Object?>>[
+      for (final Object? c in fixture['cases']! as List<Object?>)
+        c! as Map<String, Object?>,
+    ];
+    String documentOf(String body) =>
+        '<!DOCTYPE html><html><head></head><body>$body</body></html>';
+
+    test('expected totals are what the Rust map yields', () {
+      expect(cases.length, greaterThanOrEqualTo(8));
+      final List<Map<String, Object?>> actual = <Map<String, Object?>>[
+        for (final Map<String, Object?> c in cases)
+          () {
+            final ChapterTextMap map = _map(documentOf(c['body']! as String));
+            return <String, Object?>{
+              'name': c['name'],
+              'body': c['body'],
+              'studyUnits': map.studyUnitCount,
+              'matchableLength': map.matchableLength,
+            };
+          }(),
+      ];
+      if (Platform.environment['FUSHI_JS_FIXTURE_WRITE'] == '1') {
+        File(fixturePath).writeAsStringSync(
+          '${const JsonEncoder.withIndent('  ').convert(<String, Object?>{'generatedBy': fixture['generatedBy'], 'cases': actual})}\n',
+        );
+      }
+      expect(cases, actual);
+    });
+
+    test('the audiobook matcher text is the map matchable text', () {
+      // fragment 的 normCharStart/End 是在 EpubSection.text（= chapterPlainText）上归一化出来
+      // 的，studySpanOfMatchable 直接拿它当映射表下标：两份可匹配文本必须逐码元相同。
+      for (final Map<String, Object?> c in cases) {
+        final String html = documentOf(c['body']! as String);
+        final EpubBook book = EpubBook(
+          title: 't',
+          chapters: <EpubChapter>[
+            EpubChapter(
+              id: 'c',
+              href: 'c.xhtml',
+              mediaType: 'application/xhtml+xml',
+              html: html,
+            ),
+          ],
+        );
+        expect(
+          AudioTextNormalizer.normalize(book.chapterPlainText(0)),
+          _map(html).matchableText,
+          reason: c['name']! as String,
+        );
+      }
+    });
   });
 
   test('absent, empty and repeated cue text cannot select a chapter start', () {

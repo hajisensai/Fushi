@@ -185,8 +185,8 @@ class EpubBook {
     return _scanChapter(index, EpubScanRequest.text).text!;
   }
 
-  /// 全书搜索的坐标系文本：body 内文本节点按文档序直接拼接，只跳过 `rt` / `rp`
-  /// 子树、**不折叠空白**——与阅读器 JS `scrollToSearchMatch()` 的 TreeWalker 同一
+  /// 全书搜索的坐标系文本：body 内文本节点按文档序直接拼接，跳过 ruby 注释
+  /// `rt` / `rp` / `rtc` 子树（与 [chapterPlainText] 同一判据）、**不折叠空白**——与阅读器 JS `scrollToSearchMatch()` 的 TreeWalker 同一
   /// 坐标，命中偏移才能直接交给 WebView 定位。与 [chapterPlainText] 不是同一份文本。
   String chapterSearchText(int index) {
     if (index < 0 || index >= chapters.length) return '';

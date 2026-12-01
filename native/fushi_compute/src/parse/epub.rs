@@ -231,7 +231,12 @@ fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-fn is_ruby_annotation(tag: &str) -> bool {
+/// ruby 注释（振假名 `rt`、括号 `rp`、注释容器 `rtc`）**不算正文**——「哪些文本算正文」的
+/// 唯一判据。章节纯文本（[plain_text]：有声书匹配器的 `EpubSection.text`、学习字数、TTS）、
+/// 目录锚点偏移、插图位置、全书搜索文本与章节坐标映射表的文本节点序列（[reader_text_nodes]）
+/// 都只问它；JS 侧逐字对应 `fushi/assets/reader_engine/selection.js` 的 `isFurigana`
+/// （`closest('rt, rp, rtc')`）。两边差一个标签，映射表就与 DOM、匹配器口径失步。
+pub(super) fn is_ruby_annotation(tag: &str) -> bool {
     tag == "rt" || tag == "rp" || tag == "rtc"
 }
 
@@ -758,13 +763,13 @@ pub mod flags {
     pub const IMAGES: u32 = 8;
     /// 整份文档的图片引用（纯图片章判定用）。
     pub const IMAGE_REFS: u32 = 16;
-    /// 全书搜索用的原始文本：body 内文本节点按文档序直接拼接，只跳过 `rt` / `rp`
-    /// 子树（`rtc` 本身的文字保留），不折叠空白——与 JS TreeWalker 同一坐标系。
+    /// 全书搜索用的原始文本：[reader_text_nodes] 序列直接拼接（跳过 ruby 注释子树，见
+    /// [is_ruby_annotation]），不折叠空白——与 JS TreeWalker 同一坐标系。
     pub const SEARCH_TEXT: u32 = 32;
 }
 
-/// 阅读器 DOM 的文本节点序列：`document.body` 下的文本节点按文档序，跳过 `rt` / `rp` 子树
-/// （`rtc` 本身的文字保留）。这是 JS 引擎 `createWalker`（`isFurigana` = `closest('rt, rp')`）
+/// 阅读器 DOM 的文本节点序列：`document.body` 下的文本节点按文档序，跳过 ruby 注释子树
+/// （[is_ruby_annotation]：`rt` / `rp` / `rtc`）。这是 JS 引擎 `createWalker`（`isFurigana`）
 /// 走的同一个序列，全书搜索文本（[flags::SEARCH_TEXT]）与章节坐标映射表
 /// （[super::text_map]）都只从这里取，不各写一份遍历规则。
 ///
@@ -779,7 +784,7 @@ fn reader_text_nodes(tree: &Tree, body: Option<usize>) -> Vec<&[u16]> {
         match &tree.nodes[i].kind {
             Kind::Text(t) => out.push(t.as_slice()),
             Kind::Element { name, .. } => {
-                if name == "rt" || name == "rp" {
+                if is_ruby_annotation(name) {
                     continue;
                 }
                 stack.extend(tree.nodes[i].children.iter().rev().copied());
@@ -1104,6 +1109,47 @@ mod tests {
         let out = scan_chapter(&html, all, &[utf16("a")]).unwrap();
         // 学习字数 1、纯文本 "x"。
         assert_eq!(&out[..5], &[1, 0, 1, 0, u16::from(b'x')]);
+    }
+
+    /// 有声书匹配器在章节纯文本（[plain_text]，即 `EpubSection.text`）上归一化出 fragment 的
+    /// `normCharStart/End`，章节坐标映射表在 [reader_text_nodes] 序列上归一化：两边的可匹配
+    /// 文本必须逐码元相同，否则 `studySpanOfMatchable` 换出来的学习单位区间整体错位。用例取
+    /// 跨语言共享夹具（JS 引擎对账、Dart 映射表测试读同一份；夹具里的 body 不含 `"` / `\`，
+    /// 按行取值即可），外加几种只影响纯文本排版的写法。
+    #[test]
+    fn plain_text_and_text_map_agree_on_matchable_text() {
+        let fixture = include_str!("../../../../test/js/fixtures/chapter_text_map_cases.json");
+        let mut bodies: Vec<String> = fixture
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix(r#""body": ""#))
+            .map(|b| b.trim_end_matches(',').trim_end_matches('"').to_string())
+            .collect();
+        assert!(bodies.len() >= 8, "fixture bodies: {}", bodies.len());
+        for b in &bodies {
+            assert!(!b.contains('\\') && !b.contains('"'), "{b}");
+        }
+        bodies.extend(
+            [
+                "<p>a</p>\n<hr/>\n<p>b</p>",
+                "<div><p>  前  </p><ruby>東<rp>（</rp><rt>とう</rt><rp>）</rp></ruby></div>",
+                "<p><ruby>漢<rtc>注<rt>ちゅう</rt></rtc><rt>かん</rt></ruby>字</p>",
+            ]
+            .map(String::from),
+        );
+        for body in &bodies {
+            let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
+            let tree = Tree::parse(&html).unwrap();
+            let pt = plain_text(&tree, tree.body());
+            let mut folded = vec![0u16; pt.text.len()];
+            let n = super::super::fold::fold_utf16(&pt.text, &mut folded, None);
+            folded.truncate(n);
+            let map = super::super::text_map::chapter_text_map(&html).unwrap();
+            assert_eq!(
+                String::from_utf16_lossy(&map.matchable),
+                String::from_utf16_lossy(&folded),
+                "{body}"
+            );
+        }
     }
 
     #[test]

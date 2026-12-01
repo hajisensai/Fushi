@@ -164,36 +164,51 @@ test("text semantics are core's single copy: ヽ ヾ ゟ ヿ match in every mode
 });
 
 // 章节坐标映射表对账（G4）：install 在任何 mode 改动 DOM 之前按 core 的文本节点序列
-// （跳过 rt / rp）重数学习单位与可匹配码元，与 Dart 下发的 C.textMap 不一致才发
-// onTextMapMismatch。样本：漢 字 だ 各一个学习单位、abc / def 各一个，振假名不计。
-const TEXT_MAP_BODY = "<p><ruby>漢<rt>かん</rt><rp>(</rp></ruby>字だ。</p><p>abc def</p>";
+// （跳过 ruby 注释，判据 selection.js isFurigana）重数学习单位与可匹配码元，与 Dart 下发的
+// C.textMap 不一致才发 onTextMapMismatch。期望总数来自跨语言共享夹具
+// fixtures/chapter_text_map_cases.json：由 Rust 映射表算出（Dart 的 chapter_text_map_test
+// 钉住夹具与映射表逐字一致，Rust 测试钉住映射表与有声书匹配器的章节纯文本同口径），这里
+// 三种 mode 各装一遍——JS 与 Rust 任一侧改了「哪些文本算正文」或计数规则，这里就红。
+const TEXT_MAP_CASES = JSON.parse(
+  readFileSync(new URL("fixtures/chapter_text_map_cases.json", import.meta.url), "utf8"),
+).cases;
 for (const mode of MODES) {
-  test(`${mode}: install reconciles the chapter text map against the DOM`, async () => {
-    const ok = await installEngine(mode, {
-      body: TEXT_MAP_BODY,
-      config: { textMap: { studyUnits: 5, matchableLength: 9 } },
-    });
-    assert.deepEqual(ok.errors, []);
-    assert.deepEqual(ok.calls.filter((c) => c[0] === "onTextMapMismatch"), []);
+  test(`${mode}: install reconciles the shared chapter text map fixture against the DOM`, async () => {
+    assert.ok(TEXT_MAP_CASES.length >= 8);
+    for (const c of TEXT_MAP_CASES) {
+      const ok = await installEngine(mode, {
+        body: c.body,
+        config: { textMap: { studyUnits: c.studyUnits, matchableLength: c.matchableLength } },
+      });
+      assert.deepEqual(ok.errors, [], c.name);
+      assert.deepEqual(ok.calls.filter((call) => call[0] === "onTextMapMismatch"), [], c.name);
+    }
 
+    const sample = TEXT_MAP_CASES[0];
     const off = await installEngine(mode, {
-      body: TEXT_MAP_BODY,
-      config: { textMap: { studyUnits: 6, matchableLength: 8 } },
+      body: sample.body,
+      config: { textMap: { studyUnits: sample.studyUnits + 1, matchableLength: sample.matchableLength - 1 } },
     });
     const mismatch = off.calls.filter((c) => c[0] === "onTextMapMismatch");
     assert.equal(mismatch.length, 1, JSON.stringify(off.calls));
-    assert.deepEqual(mismatch[0].slice(1, 5), [6, 5, 8, 9]);
+    assert.deepEqual(mismatch[0].slice(1, 5), [
+      sample.studyUnits + 1, sample.studyUnits, sample.matchableLength - 1, sample.matchableLength,
+    ]);
 
-    const none = await installEngine(mode, { body: TEXT_MAP_BODY, config: { textMap: null } });
+    const none = await installEngine(mode, { body: sample.body, config: { textMap: null } });
     assert.deepEqual(none.calls.filter((c) => c[0] === "onTextMapMismatch"), []);
   });
 }
 
-test("the rt / rp text-node rule is written once in JS (selection.js)", () => {
-  const rule = "return !!(el && el.closest('rt, rp'));";
-  const owners = ["selection", "core", "mode_vn", "mode_paginated", "mode_continuous"]
-    .filter((name) => readEngineFile(name).includes(rule));
-  assert.deepEqual(owners, ["selection"]);
+// 辅助守卫（对齐的保证是上面的共享夹具）：ruby 注释选择器只在 selection.js 写一次，其余
+// 引擎文件一律经 fushiSelection.isFurigana / rubyAnnotationSelector，不另写 rt / rp 列表。
+test("the ruby annotation rule is written once in JS (selection.js)", () => {
+  const ownRule = /['"]rt\s*,\s*rp\b|['"]rt['"]\s*,\s*['"]rp['"]|===\s*['"]rp['"]/;
+  const files = readdirSync(ENGINE_DIR).filter((f) => f.endsWith(".js")).map((f) => f.slice(0, -3));
+  const writers = files.filter((name) => ownRule.test(readEngineFile(name)));
+  assert.ok(readManifest().modules.includes("selection"));
+  assert.deepEqual(writers, ["selection"]);
+  assert.ok(readEngineFile("selection").includes("rubyAnnotationSelector: 'rt, rp, rtc',"));
 });
 
 test("every K.<name> the engine references has a constant", () => {

@@ -47,18 +47,23 @@ void main() {
     // （20107 行），只有 427 行的 `refs=` 栏变化，且全是删掉同一文件的重复引用
     // （`<img>` + SVG `<image>` 指同一张图、KCC Panel View 的隐藏放大区），其余
     // 字段逐字未变。搜索转储不含 `refs=`，摘要不动。
+    //
+    // 搜索转储的摘要在「ruby 注释判据收成一个」（G4 复审，Rust `is_ruby_annotation` /
+    // JS `isFurigana`）时有意重算过一次：搜索文本原先只跳 `rt` / `rp`、留着 `rtc` 直接带的
+    // 文字，与章节纯文本（有声书匹配器、学习字数）口径不一；现在 `rtc` 子树同样跳过。手写
+    // 边界用例只有 ch59（带 `<rtc>` 文字）一行变化（5 → 4 码元）；扫描转储摘要逐字未变。
     const Map<int, (String, String)> fuzzDigests = <int, (String, String)>{
       1: (
         '2d0086c227e05b7933ee06d9b32d5667db56c7ea3acc82c344f065c6300a2379',
-        '29daa45314471b2cbd8674f44b3b899710c6c3428b47fa79e4f703edb075c420',
+        '965037bec9872dd884e8f78f1fe177880be776c403c55781855c7656ed0d2a35',
       ),
       2: (
         '54641c2af92e762acf5289366c638f5fbff3dc48b2be96569cb301c526607cea',
-        '97f539eb874c51603e4bd286cfa0a625d99c4071c696c35be9234e4913a0d0fc',
+        'e7521be9e0b3253f55b9079eaf73a1a6fc1a435e0bcf0183fcfb8bd1ac0a4812',
       ),
       3: (
         '8409d009bd652da156126c404c899559b91f77cbe6c4e19d15f31d336dc21319',
-        'cb072e9c441da5c65b623a28a7cba6ca0848fec956e4fec0422ff20f76fd773a',
+        '6e888e4397adbc6038e95c479617972159539d3ede455fb673f8a22c0091e166',
       ),
     };
     for (final MapEntry<int, (String, String)> e in fuzzDigests.entries) {

@@ -34,7 +34,8 @@ var P = window.__fushiReaderParts;
   var TEXT_NODE = 3;
   var ELEMENT_NODE = 1;
   var DOCUMENT_FRAGMENT_NODE = 11;
-  var ignoredTags = new Set(['rt', 'rp', 'script', 'style']);
+  // 不进 VN 文本的元素：脚本 / 样式，以及 ruby 注释（判据只在 selection.js 的 isFurigana）。
+  var ignoredTags = new Set(['script', 'style']);
   var mediaTags = new Set(['img', 'svg', 'image', 'video', 'canvas', 'audio', 'picture', 'figure', 'table', 'iframe', 'object', 'embed']);
 
   function tagName(node) {
@@ -238,6 +239,7 @@ var P = window.__fushiReaderParts;
   }
 
   function isIgnoredNode(node, root) {
+    if (node && global.fushiSelection.isFurigana(node)) return true;
     var current = node && node.nodeType === TEXT_NODE ? node.parentNode : node;
     while (current && current !== root) {
       if (current.nodeType === ELEMENT_NODE && ignoredTags.has(tagName(current))) return true;
@@ -849,8 +851,9 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     return R.textSemantics.isFurigana(node);
   },
   isIgnoredElement: function(node) {
+    if (node && this.isFurigana(node)) return true;
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('rt, rp, script, style'));
+    return !!(el && el.closest('script, style'));
   },
   isDiscardedCloneElement: function(node) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
@@ -3716,7 +3719,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (sidEl) return JSON.stringify({ type: 'sid', id: sidEl.getAttribute('data-cue-id') });
     var cues = this.sentenceAudioCues;
     if (!cues || !cues.length) return null;
-    var annotation = el && el.closest ? el.closest('rt, rp') : null;
+    var annotation = el && this.isFurigana(el)
+      ? el.closest(window.fushiSelection.rubyAnnotationSelector) : null;
     if (annotation) {
       var ruby = annotation.closest('ruby');
       node = ruby ? this.createWalker(ruby).nextNode() : null;

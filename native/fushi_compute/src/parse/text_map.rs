@@ -7,7 +7,9 @@
 //! 「实际 DOM」两份文本。
 //!
 //! 文本节点序列取 [super::epub::reader_text_nodes]（JS 引擎 `createWalker` 走的同一个
-//! 序列：body 下的文本节点，跳过 `rt` / `rp` 子树）。各节点之间插 U+0000 后整段交给
+//! 序列：body 下的文本节点，跳过 ruby 注释 `rt` / `rp` / `rtc` 子树——判据只有
+//! [super::epub::is_ruby_annotation] 一处，章节纯文本（有声书匹配器的 `EpubSection.text`）
+//! 也用它，所以这里的可匹配文本与匹配器归一化出来的文本同源）。各节点之间插 U+0000 后整段交给
 //! [super::fold::fold_study_utf16]：U+0000 是断词码点、不在归一化白名单里，所以整段一次扫描
 //! 等于逐节点各扫一次（与 JS `countChars(node.textContent)` 逐节点计数同口径）。
 //!
@@ -105,10 +107,12 @@ mod tests {
     }
 
     #[test]
-    fn rtc_text_follows_the_dom_walker() {
-        // JS createWalker 只跳过 rt / rp：rtc 直接带的文字在 DOM 序列里。
-        let m = map("<body><ruby>漢<rtc>注</rtc></ruby></body>");
-        assert_eq!(text(&m), "漢注");
+    fn rtc_is_a_ruby_annotation_too() {
+        // rtc（连同它直接带的文字与其中的 rt）与章节纯文本同口径排除：有声书 fragment 的
+        // normCharStart/End 是在章节纯文本上归一化出来的，映射表多算一个字，其后全部错位。
+        let m = map("<body><ruby>漢<rt>かん</rt><rtc>注<rt>ちゅう</rt></rtc></ruby>字</body>");
+        assert_eq!(text(&m), "漢字");
+        assert_eq!(m.study_total, 2);
     }
 
     #[test]

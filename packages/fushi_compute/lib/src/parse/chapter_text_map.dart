@@ -11,8 +11,9 @@ import 'dart:typed_data';
 ///
 /// | 口径 | 数什么 | 谁在用 | Dart 类型 |
 /// |---|---|---|---|
-/// | 学习单位 | `countStudyChars`：无空格文字每码点一个、空格分词文字一个词一个，标点不计 | DB `char_offset`、书签字符锚、书 / 有声书收藏的 `normCharOffset`（导航提示；视频收藏同名字段存的是毫秒）、统计字数、JS `nodeStartOffsets` | [StudyOffset] |
-/// | 可匹配字符 | `AudioTextNormalizer` 白名单 + 值折叠后的 UTF-16 码元 | 有声书 fragment `normCharStart/End`、JS `getMatchableOffset`、查词 cue 反查 | [MatchableOffset] |
+/// | 学习单位 | `countStudyChars`：无空格文字每码点一个、空格分词文字一个词一个，标点不计；逐文本节点断词 | DB `char_offset`、书签字符锚、书 / 有声书收藏的 `normCharOffset`（导航提示；视频收藏同名字段存的是毫秒）、JS `nodeStartOffsets` | [StudyOffset] |
+/// | 章节纯文本学习字数 | 同一套 `countStudyChars`，但数在章节纯文本上（`chapterPlainText`：空白折叠、相邻文本节点直接拼接、**跨节点不断词**），不经映射表 | 导入时写进 `chaptersJson` 的章字数（统计字数、进度分母 `_chapterCharCounts`）、目录锚点 `charOffsetInChapter`、插图位置 | `int`（与学习单位只在空格分词文字的一个词被拆进相邻节点时不同，BUG-5736，随第 3 批迁移收口） |
+/// | 可匹配字符 | `AudioTextNormalizer` 白名单 + 值折叠后的 UTF-16 码元；章节纯文本与映射表的可匹配文本逐码元相同 | 有声书 fragment `normCharStart/End`（匹配器在 `chapterPlainText` 上归一化）、JS `getMatchableOffset`、查词 cue 反查 | [MatchableOffset] |
 /// | DOM 码元 | 单个文本节点内的 UTF-16 下标 | 只在 JS 引擎内部（Range / 选区），不过桥 | — |
 /// | 搜索文本 | reader 文本节点直接拼接（不折叠空白）的 UTF-16 下标 | 全书搜索 `chapterSearchText` → JS `scrollToSearchMatch` | — |
 /// | 收藏锚文本 | 去掉排版空白后的 UTF-16 码元 | 只在 `HighlightBridge` 的 JS 内部按文本找回收藏 | — |
@@ -21,6 +22,12 @@ import 'dart:typed_data';
 /// 「—」的口径只在单一实现内部使用、不跨模块传递，不设类型；哪天要跨模块传，先在这里
 /// 加类型与映射列。持久化里的 `char_offset`、收藏 / 高亮坐标是冻结口径：这些类型只包住
 /// 现有语义，不改变它。
+///
+/// 「哪些文本算正文」所有口径共用一个判据：ruby 注释（`rt` / `rp` / `rtc`，连同其中的文字）
+/// 不算。Rust 只在 `native/fushi_compute/src/parse/epub.rs` 的 `is_ruby_annotation` 写一次
+/// （章节纯文本、映射表的文本节点序列、目录锚点、全书搜索都问它），JS 只在
+/// `selection.js` 的 `isFurigana` 写一次；两边对齐由共享夹具
+/// `test/js/fixtures/chapter_text_map_cases.json` 钉住（Rust / Dart / JS 三侧读同一份）。
 extension type const StudyOffset(int value) {
   bool operator <(StudyOffset other) => value < other.value;
   bool operator <=(StudyOffset other) => value <= other.value;
@@ -53,8 +60,8 @@ typedef StudySpan = ({StudyOffset offset, int length});
 
 /// 一章的坐标映射表：由 Rust 清洗链在产出章节 HTML 的同一次调用里生成
 /// （`ReaderSanitizeNative.chapterHtml(..., withTextMap: true)`），与下发给 WebView 的 DOM
-/// 同源。文本节点序列 = JS 引擎 `createWalker` 走的序列（body 下文本节点，跳过 `rt` / `rp`
-/// 子树），学习单位逐节点断词——与 JS `countChars(node.textContent)` 同口径。
+/// 同源。文本节点序列 = JS 引擎 `createWalker` 走的序列（body 下文本节点，跳过 ruby 注释
+/// `rt` / `rp` / `rtc` 子树），学习单位逐节点断词——与 JS `countChars(node.textContent)` 同口径。
 ///
 /// JS 引擎启动时拿 [studyUnitCount] / [matchableLength] 与自己数出来的对账，不一致就上报
 /// （`onTextMapMismatch`）：映射表与运行时 DOM 失步会让所有消费方一起错，必须看得见。

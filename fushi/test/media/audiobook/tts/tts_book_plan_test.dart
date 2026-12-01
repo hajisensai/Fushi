@@ -157,6 +157,39 @@ void main() {
       final TtsPlanSentence second = plan.sentences[1];
       expect(plan.indexAtMatchStart(second.section, second.matchStart), 1);
     });
+
+    test('a sentence without a learning-unit span is not pinned to the '
+        'chapter start', () {
+      TtsPlanSentence at(int section, int? start, int? end) => TtsPlanSentence(
+        section: section,
+        href: 'c$section.xhtml',
+        text: 'x',
+        spokenText: 'x',
+        matchStart: 0,
+        matchEnd: 1,
+        studyStart: start,
+        studyEnd: end,
+      );
+      final TtsBookPlan plan = TtsBookPlan(<TtsPlanSentence>[
+        at(0, null, null),
+        at(0, 3, 5),
+        at(1, null, null),
+      ]);
+      // 换算不出的第 0 句不当章首候选；阅读位置 0 落到第一句有坐标的句子。
+      expect(plan.indexAtStudyOffset(0, 0), 1);
+      expect(plan.indexAtStudyOffset(0, 5), 2);
+      final TtsBookPlan built = buildTtsBookPlanSync(
+        EpubBook(
+          title: 'b',
+          chapters: <EpubChapter>[_chapter('c0', '<p>一。</p>')],
+        ),
+        maxLength: 120,
+      );
+      expect(
+        (built.sentences.single.studyStart, built.sentences.single.studyEnd),
+        (0, 1),
+      );
+    });
   });
 
   group('mergeShortTtsSentences', () {

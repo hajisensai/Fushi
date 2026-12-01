@@ -284,9 +284,13 @@ void main() {
         reason: 'getCaretRange must adopt the nearest-char candidate on miss',
       );
 
-      // ② walker 仍 REJECT furigana（rt/rp），振假名永不被兜底命中；TODO-956 起
+      // ② walker 仍 REJECT ruby 注释（rt / rp / rtc），振假名永不被兜底命中；TODO-956 起
       // 同样 REJECT 纯空白 / 纯换行文本节点，避免句子游走把块间空白当内容。
-      expect(js, contains("el.closest('rt, rp')"));
+      expect(js, contains("rubyAnnotationSelector: 'rt, rp, rtc',"));
+      expect(
+        js,
+        contains('el.closest(window.fushiSelection.rubyAnnotationSelector)'),
+      );
       expect(
         js,
         contains('if (self.isFurigana(n)) return NodeFilter.FILTER_REJECT;'),

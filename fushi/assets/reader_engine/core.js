@@ -237,11 +237,11 @@ R.textSemantics = (function() {
     countRawChars: function(text) {
       return Array.from(text || '').length;
     },
-    // 正文文本节点序列的判据：`rt` / `rp` 里的文字（振假名、括号）不是正文（`rtc` 直接带
-    // 的文字保留）。JS 侧只在 selection.js 写一次（选区 / 可匹配偏移 `documentMatchableOffset`
-    // 也用它，且 selection 先于 core 装、歌词等表面只装 selection），这里转交；Rust 侧对应
-    // `reader_text_nodes`（章节坐标映射表、全书搜索文本）。两边差一个标签，映射表就与 DOM
-    // 失步——R.reconcileTextMap 会报出来。
+    // 正文文本节点序列的判据：ruby 注释（`rt` / `rp` / `rtc`）里的文字不是正文。JS 侧只在
+    // selection.js 写一次（选区 / 可匹配偏移 `documentMatchableOffset` 也用它，且 selection
+    // 先于 core 装、歌词等表面只装 selection），这里转交；Rust 侧对应 `is_ruby_annotation`
+    // （章节纯文本、章节坐标映射表、全书搜索文本共用）。两边差一个标签，映射表就与 DOM
+    // 失步——R.reconcileTextMap 会报出来，共享夹具测试在 CI 里就红。
     isFurigana: function(node) {
       return window.fushiSelection.isFurigana(node);
     },

@@ -414,7 +414,7 @@ if (typeof window.__fushiEnsureHighlightPaintable !== 'function') {
 // ::highlight()（查词 / 收藏 / 搜索）只能设 background-color，铺满整个文字盒；元素背景（有声书当前句
 // wrapper、ruby 分流 class、旧 WebView 的包裹 span）同样按文字盒铺。盒厚 = 字体 ascent + descent，随字体变
 // （Hiragino 1.14em、Noto Sans JP 约 1.45em），收不窄。现在所有高亮的底色都由这里统一画：
-// - 来源：CSS.highlights 里登记的 Range，加上带高亮 class 的元素（见 GROUPS），逐文本节点（跳过 rt / rp
+// - 来源：CSS.highlights 里登记的 Range，加上带高亮 class 的元素（见 GROUPS），逐文本节点（跳过 ruby 注释 rt / rp / rtc
 //   注音与 VN 未显现的字）取行片段。各路径自己的底色一律透明（reader_content_styles.dart），字色、收藏
 //   下划线、墨水屏线式标记仍由原来的 ::highlight / class 规则负责。
 // - 形状：CJK 沿块方向居中、厚 1em；西文按字体真实度量盖住上伸 / 下延（BUG-3435）；有注音时收到振假名
@@ -706,7 +706,8 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       var parent = node.parentElement;
       if (!parent || end <= start) return;
       // VN 逐字显现时未显现的字（data-fushi-visual-novel-unrevealed）是 visibility:hidden 的，窄条不能先露出来。
-      if (parent.closest('rt, rp, [data-fushi-visual-novel-unrevealed], ' + HOST)) return;
+      if (window.fushiSelection.isFurigana(parent) ||
+          parent.closest('[data-fushi-visual-novel-unrevealed], ' + HOST)) return;
       // Range 版逐字显现（BUG-3778）：未显现的部分同样不画，只留已显现的那截。
       var unrevealed = window.__fushiRevealRange;
       if (unrevealed && typeof window.__fushiTextUnrevealed === 'function') {
@@ -1706,11 +1707,17 @@ window.fushiSelection = {
     }
     return this.isIntraWordApostrophe(before + content[index] + after, 1);
   },
-  // 正文文本节点序列的唯一 JS 判据（引擎 core 的 textSemantics.isFurigana 转交到这里）；
-  // Rust 侧对应 native/fushi_compute/src/parse/epub.rs `reader_text_nodes`。
+  // ruby 注释（rt 振假名 / rp 括号 / rtc 注释容器，连同其中的文字）不是正文——「哪些文本算
+  // 正文」的唯一 JS 判据（引擎 core 的 textSemantics.isFurigana、VN 的忽略判定、注音度量、
+  // 窄条、收藏锚点都转交到这里）。Rust 侧逐字对应 native/fushi_compute/src/parse/epub.rs 的
+  // `is_ruby_annotation`：章节纯文本（有声书匹配器的 normCharStart/End、学习字数、目录锚点）
+  // 与章节坐标映射表都按它数，这里多认 / 少认一个标签，所有经映射表换算的坐标一起错位。
+  // 两边对齐由共享夹具 test/js/fixtures/chapter_text_map_cases.json 钉住。
+  rubyAnnotationSelector: 'rt, rp, rtc',
   isFurigana: function(node) {
     var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('rt, rp'));
+    return !!(el && el.nodeType === Node.ELEMENT_NODE &&
+      el.closest(window.fushiSelection.rubyAnnotationSelector));
   },
   rubyForNode: function(node) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
