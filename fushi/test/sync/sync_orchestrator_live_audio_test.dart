@@ -25,6 +25,7 @@ import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart'
     show LocalAudioSourcePref;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart' show HostKeyedScope;
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
@@ -955,12 +956,11 @@ void main() {
       // 这台设备以前从 host 下载过这本（记过 host 当时的内容版本），之后 host 那份
       // 没了、本机把自己的推回去：推完 host 的版本就是本机这份，旧记录必须作废，
       // 否则书架会把本机自己的推送报成「对端有更新」。
-      await RemoteAudiobookRevisionStore(localDb).put(
-        remoteAudiobookRevisionKeyForBook('LocalAudioBook'),
-        const RemoteAudiobookRevisionRecord(
-          sourceId: 'interconnect|stale-host',
-          revision: 'r1-stale',
-        ),
+      await RemoteAudiobookRevisionStore(localDb).recordHostedRevision(
+        HostKeyedScope.forTesting(localDb, 'stale-host'),
+        key: remoteAudiobookRevisionKeyForBook('LocalAudioBook'),
+        librarySourceId: 'interconnect',
+        revision: 'r1-stale',
       );
 
       final Directory tmp = Directory(p.join(work.path, 'tmp_ab_push'))

@@ -22,6 +22,11 @@ import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show SyncAssetPackageService;
 
 /// 设备本地偏好 [kInterconnectAudiobookRevisionsPrefKey] 的读写。
+///
+/// 记录的来源（[RemoteAudiobookRevisionRecord.sourceId]）由本类按「来源种类 | host 键」
+/// 拼出，调用方不传裸 host：互联来源的 host 键只能来自 [HostKeyedScope]（经
+/// `SyncRepository.updateHostKeyedState` 在库事务里按现读的配对账本规范化过），会话里
+/// 可能已被配对写口并走的旧键写不进来（BUG-5747）。删除按本机身份键，不涉及 host。
 class RemoteAudiobookRevisionStore {
   const RemoteAudiobookRevisionStore(this._db);
 
@@ -32,25 +37,62 @@ class RemoteAudiobookRevisionStore {
         await _db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '',
       );
 
-  /// 记下（[record] 非空）或删掉（null）本机身份键 [key] 的下载版本。
-  ///
+  /// 记下本机身份键 [key] 从互联 host（[scope] 规范化过的键）下载到的版本 [revision]。
+  /// 写在 [scope] 的库事务里。
+  Future<void> recordHostedRevision(
+    HostKeyedScope scope, {
+    required String key,
+    required String librarySourceId,
+    required String revision,
+  }) => _rewrite(
+    scope.db,
+    (Map<String, RemoteAudiobookRevisionRecord> next) =>
+        next[key] = RemoteAudiobookRevisionRecord(
+          sourceId: remoteAudiobookRevisionSourceId(librarySourceId, scope.key),
+          revision: revision,
+        ),
+  );
+
+  /// 记下本机身份键 [key] 从**不分 host** 的来源（云盘；或会话还没解析出 host 身份的
+  /// 互联来源）下载到的版本 [revision]：来源的 host 段为空，不会写进任何 host 键。
+  Future<void> recordUnhostedRevision({
+    required String key,
+    required String librarySourceId,
+    required String revision,
+  }) => _rewrite(
+    _db,
+    (Map<String, RemoteAudiobookRevisionRecord> next) =>
+        next[key] = RemoteAudiobookRevisionRecord(
+          sourceId: remoteAudiobookRevisionSourceId(librarySourceId, null),
+          revision: revision,
+        ),
+  );
+
+  /// 删掉本机身份键 [key] 的下载版本记录。
+  Future<void> forgetRevision(String key) => _rewrite(
+    _db,
+    (Map<String, RemoteAudiobookRevisionRecord> next) => next.remove(key),
+  );
+
   /// 整张表是一个偏好值，书架下载与同步 sweep 可能同时记不同的书：读改写放进一个
   /// 数据库事务（drift 在唯一写连接上串行化事务，内层 `setPref` 并入这个事务），
   /// 两次写不会互相覆盖。
-  Future<void> put(String key, RemoteAudiobookRevisionRecord? record) =>
-      _db.transaction(() async {
-        final Map<String, RemoteAudiobookRevisionRecord> next =
-            Map<String, RemoteAudiobookRevisionRecord>.of(await load());
-        if (record == null) {
-          next.remove(key);
-        } else {
-          next[key] = record;
-        }
-        await _db.setPref(
-          kInterconnectAudiobookRevisionsPrefKey,
-          encodeRemoteAudiobookRevisions(next),
+  Future<void> _rewrite(
+    FushiDatabase db,
+    void Function(Map<String, RemoteAudiobookRevisionRecord> next) edit,
+  ) => db.transaction(() async {
+    final Map<String, RemoteAudiobookRevisionRecord> next =
+        Map<String, RemoteAudiobookRevisionRecord>.of(
+          decodeRemoteAudiobookRevisions(
+            await db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '',
+          ),
         );
-      });
+    edit(next);
+    await db.setPref(
+      kInterconnectAudiobookRevisionsPrefKey,
+      encodeRemoteAudiobookRevisions(next),
+    );
+  });
 }
 
 /// 下载记录里的「来源」：来源种类 + 互联对端身份（[remoteBookSourceHost]）。互联的
@@ -59,10 +101,14 @@ class RemoteAudiobookRevisionStore {
 Future<String> remoteAudiobookRevisionSource(
   FushiDatabase db,
   RemoteBookClient client,
-) async => _revisionSource(client, await remoteBookSourceHost(db, client));
+) async => remoteAudiobookRevisionSourceId(
+  client.remoteLibrarySourceId,
+  await remoteBookSourceHost(db, client),
+);
 
-String _revisionSource(RemoteBookClient client, String? host) =>
-    '${client.remoteLibrarySourceId}|${host ?? ''}';
+/// 记录来源的编码：`来源种类|host 键`（不分 host 的来源 host 段为空）。
+String remoteAudiobookRevisionSourceId(String librarySourceId, String? host) =>
+    '$librarySourceId|${host ?? ''}';
 
 /// 一次**整包**有声书下载导入成功后，记下本机拿到的是 host 哪一版内容。
 ///
@@ -83,23 +129,26 @@ Future<void> recordRemoteAudiobookPackageDownload({
         await SyncAssetPackageService.readAudioPackageContentRevision(package);
     if (revision == null) return;
     final RemoteAudiobookRevisionStore store = RemoteAudiobookRevisionStore(db);
-    Future<void> put(String? host) => store.put(
-      key,
-      RemoteAudiobookRevisionRecord(
-        sourceId: _revisionSource(client, host),
-        revision: revision,
-      ),
-    );
+    final String librarySourceId = client.remoteLibrarySourceId;
     final String? host = await remoteBookSourceHost(db, client);
     if (host == null) {
-      await put(null);
+      await store.recordUnhostedRevision(
+        key: key,
+        librarySourceId: librarySourceId,
+        revision: revision,
+      );
       return;
     }
     // 互联来源按 host 记账：在库事务里按现读的配对账本规范化 host 键再记（下载整包
     // 期间配对写口可能已把会话的键并走）；这台 host 已被忘记就不记。
     await SyncRepository(db).updateHostKeyedState<void>(
       host,
-      (HostKeyedScope scope) => put(scope.key),
+      (HostKeyedScope scope) => store.recordHostedRevision(
+        scope,
+        key: key,
+        librarySourceId: librarySourceId,
+        revision: revision,
+      ),
     );
   } catch (e, stack) {
     ErrorLogService.instance.log(
@@ -123,7 +172,7 @@ Future<void> forgetRemoteAudiobookRevisionAfterPush({
   required String key,
 }) async {
   try {
-    await RemoteAudiobookRevisionStore(db).put(key, null);
+    await RemoteAudiobookRevisionStore(db).forgetRevision(key);
   } catch (e, stack) {
     ErrorLogService.instance.log(
       'forgetRemoteAudiobookRevisionAfterPush',

@@ -16,6 +16,8 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/profile/profile_document.dart'
     show kProfileSettingCategoryRemoteDictionaryMeta;
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show RemoteBookInfo;
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart' show remoteScopedKey;
 
@@ -354,19 +356,43 @@ void main() {
       reason: '不需要谁再按行重读：归并的写和偏好仓库读的是同一份缓存',
     );
 
-    await prefs.updateHiddenRemoteBooks(
-      (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
-        ...current,
-        const HiddenRemoteBook(
-          sourceId: kInterconnectRemoteLibrarySourceId,
-          remoteId: 'book-2',
-          title: 'T2',
-          sourceHost: hostId,
-        ),
-      ],
+    // 写入方拿着会话里的旧键（已被并走）新增：入口按配对账本规范化后才记。
+    final HiddenRemoteBook? added = await prefs.hideRemoteBook(
+      sourceId: kInterconnectRemoteLibrarySourceId,
+      book: const RemoteBookInfo(title: 'book-2', hasContent: true),
+      hostKey: 'http://ddns:8765',
     );
+    expect(added?.sourceHost, hostId);
     expect(await hiddenHosts(), <String?>{hostId});
     expect(prefs.hiddenRemoteBooks, hasLength(2));
+
+    // 删除方拿着归并前的条目（来源 host 还是旧键）：同样规范化后比对，删得到。
+    await prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[
+      const HiddenRemoteBook(
+        sourceId: kInterconnectRemoteLibrarySourceId,
+        remoteId: 'book-http://ddns:8765',
+        title: 'T',
+        sourceHost: 'http://ddns:8765',
+      ),
+    ]);
+    expect(
+      prefs.hiddenRemoteBooks.map((HiddenRemoteBook b) => b.remoteId),
+      <String>['book-2'],
+    );
+
+    // 已被忘记的 host：不记。
+    expect(
+      await prefs.hideRemoteBook(
+        sourceId: kInterconnectRemoteLibrarySourceId,
+        book: const RemoteBookInfo(title: 'book-3', hasContent: true),
+        hostKey: 'https://gone:8765',
+      ),
+      isNull,
+    );
+    expect(prefs.hiddenRemoteBooks, hasLength(1));
+
+    await prefs.clearHiddenRemoteBooks();
+    expect(prefs.hiddenRemoteBooks, isEmpty);
   });
 
   test('登记表：合并型都有搬键实现，transient / pending 都写明理由', () {

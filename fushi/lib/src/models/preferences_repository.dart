@@ -79,7 +79,14 @@ import 'package:fushi/src/utils/misc/toast_severity.dart'
 import 'package:fushi/src/sync/sync_repository.dart'
     show FushiClientUrl, SyncRepository;
 import 'package:fushi/src/sync/hidden_remote_book.dart'
-    show HiddenRemoteBook, decodeHiddenRemoteBooks, encodeHiddenRemoteBooks;
+    show
+        HiddenRemoteBook,
+        decodeHiddenRemoteBooks,
+        encodeHiddenRemoteBooks,
+        hiddenRemoteBookKey;
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show RemoteBookInfo;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/host_keyed_scope.dart' show HostKeyedScope;
 import 'package:fushi/src/sync/host_keyed_state.dart'
     show kHiddenRemoteBooksPrefKey;
@@ -1007,54 +1014,110 @@ class PreferencesRepository extends ChangeNotifier
   ///
   /// 互联来源按 host 键（`HostIdentity.key`）记，属按 host 记账的状态
   /// （`host_keyed_state.dart`）：配对列表加载 / 写入时的键归并在配对的库事务里改这一
-  /// 行，提交报告把它推进同一份偏好缓存（`PrefsCore`），这里读到的就是规范键。读改写
-  /// 经 [updateHiddenRemoteBooks] 在库事务里做，不与归并交错。
+  /// 行，提交报告把它推进同一份偏好缓存（`PrefsCore`），这里读到的就是规范键。写口只有
+  /// [hideRemoteBook]（新增，host 键经 [HostKeyedScope]）与
+  /// [removeHiddenRemoteBooks] / [clearHiddenRemoteBooks]（只删），都在库事务里读改写，
+  /// 不与归并交错。
   List<HiddenRemoteBook> get hiddenRemoteBooks => decodeHiddenRemoteBooks(
     getPref(kHiddenRemoteBooksPrefKey, defaultValue: null) as String?,
   );
 
-  /// 隐藏清单的读改写：[transform] 拿到的是库里的当前清单，读与写在同一个库事务里
-  /// （与配对列表的键归并互斥）；提交后新值经提交报告进偏好缓存。
-  Future<void> updateHiddenRemoteBooks(
-    List<HiddenRemoteBook> Function(List<HiddenRemoteBook> current) transform,
-  ) async {
-    _ensureWritable('updateHiddenRemoteBooks');
-    await _db.transaction(() => _rewriteHiddenRemoteBooks(transform));
-    notifyListeners();
-  }
-
-  /// 把一本远端书记进隐藏清单（同一本已在清单里就换成新条目）。[build] 拿到条目该记的
-  /// 来源 host 键造条目；返回记下的那一条。
+  /// 把来源 [sourceId] 上的远端书 [book] 记进隐藏清单（同一本已在清单里就换成新条目），
+  /// 返回记下的那一条。条目的来源 host 由这里定，调用方不传裸 host。
   ///
   /// 互联来源（[hostKey] 非空）属按 host 记账的状态：经
   /// [SyncRepository.updateHostKeyedState] 在库事务里按现读的配对账本把 [hostKey] 规范化
-  /// 后再记，不把会话里可能已被配对写口并走的旧键写进清单；这台 host 已不在配对列表里
-  /// → 不记，返回 null。
-  Future<HiddenRemoteBook?> hideRemoteBook(
-    HiddenRemoteBook Function(String? sourceHost) build, {
+  /// 后再记（[_putHiddenRemoteBook]），不把会话里可能已被配对写口并走的旧键写进清单；
+  /// 这台 host 已不在配对列表里 → 不记，返回 null。[hostKey] 为 null（云盘来源、会话
+  /// 还没解析出 host 身份）→ 条目不分 host。
+  Future<HiddenRemoteBook?> hideRemoteBook({
+    required String sourceId,
+    required RemoteBookInfo book,
+    String? sourceLabel,
     String? hostKey,
   }) async {
     _ensureWritable('hideRemoteBook');
-    Future<HiddenRemoteBook> record(String? sourceHost) async {
-      final HiddenRemoteBook hidden = build(sourceHost);
+    Future<HiddenRemoteBook> put(HostKeyedScope? scope) => _putHiddenRemoteBook(
+      scope,
+      sourceId: sourceId,
+      book: book,
+      sourceLabel: sourceLabel,
+    );
+    final HiddenRemoteBook? hidden = hostKey == null
+        ? await _db.transaction(() => put(null))
+        : await SyncRepository(_db).updateHostKeyedState(hostKey, put);
+    notifyListeners();
+    return hidden;
+  }
+
+  /// 隐藏清单唯一的新增口：条目的来源 host 只取 [scope] 规范化过的键（null = 不分
+  /// host）。调用方负责开库事务。
+  Future<HiddenRemoteBook> _putHiddenRemoteBook(
+    HostKeyedScope? scope, {
+    required String sourceId,
+    required RemoteBookInfo book,
+    String? sourceLabel,
+  }) async {
+    final HiddenRemoteBook hidden = HiddenRemoteBook.of(
+      sourceId: sourceId,
+      book: book,
+      sourceHost: scope?.key,
+      sourceLabel: sourceLabel,
+    );
+    await _rewriteHiddenRemoteBooks(
+      (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+        for (final HiddenRemoteBook h in current)
+          if (h.key != hidden.key) h,
+        hidden,
+      ],
+    );
+    return hidden;
+  }
+
+  /// 从隐藏清单删掉 [books]（找回列表「恢复 / 清除记录」、隐藏后的「撤销」）。
+  ///
+  /// [books] 是调用方早先拿到的条目，它的来源 host 可能已被配对写口并走（例如学到了
+  /// hostId）：在同一个库事务里按现读的配对账本把每条的 host 规范化
+  /// （[HostIdentityBook.canonicalKeyOf]，与 [hideRemoteBook] 同一口径）后再比对，
+  /// 不拿调用方手里的键直接比字符串。只删不增。
+  Future<void> removeHiddenRemoteBooks(Iterable<HiddenRemoteBook> books) async {
+    _ensureWritable('removeHiddenRemoteBooks');
+    await _db.transaction(() async {
+      final HostIdentityBook<FushiClientUrl> pairing = await SyncRepository(
+        _db,
+      ).getHostIdentityBook();
+      final Set<String> drop = <String>{};
+      for (final HiddenRemoteBook b in books) {
+        drop.add(b.key);
+        final String? host = b.sourceHost;
+        if (host == null) continue;
+        final String? canonical = pairing.canonicalKeyOf(host);
+        if (canonical == null || canonical == host) continue;
+        drop.add(
+          hiddenRemoteBookKey(
+            sourceId: b.sourceId,
+            sourceHost: canonical,
+            remoteId: b.remoteId,
+          ),
+        );
+      }
       await _rewriteHiddenRemoteBooks(
         (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
           for (final HiddenRemoteBook h in current)
-            if (h.key != hidden.key) h,
-          hidden,
+            if (!drop.contains(h.key)) h,
         ],
       );
-      return hidden;
-    }
-
-    final HiddenRemoteBook? hidden = hostKey == null
-        ? await _db.transaction(() => record(null))
-        : await SyncRepository(_db).updateHostKeyedState(
-            hostKey,
-            (HostKeyedScope scope) => record(scope.key),
-          );
+    });
     notifyListeners();
-    return hidden;
+  }
+
+  /// 清空隐藏清单（找回列表「全部恢复」）。
+  Future<void> clearHiddenRemoteBooks() async {
+    _ensureWritable('clearHiddenRemoteBooks');
+    await _db.transaction(
+      () => _rewriteHiddenRemoteBooks((_) => const <HiddenRemoteBook>[]),
+    );
+    notifyListeners();
   }
 
   /// 隐藏清单的读改写本体：调用方负责开库事务。

@@ -11,11 +11,13 @@
   - 存储按 host 新建条目的 API 只收 `HostKeyedScope`：
     - 来源共享账本 `SourceShareLedger.entriesOf` / `updateHost` 只读改这台 host 一项，只落本轮改过的条目；整本写回只留给键归并 `mergeKeys`。
     - `RemoteDictionaryCatalogService.reconcileHost`、`DictionaryRepository.adoptCatalogPlacement` 都改为收 `HostKeyedScope`。
-    - 远端书隐藏改走 `PreferencesRepository.hideRemoteBook`，有声书版本记录 `recordRemoteAudiobookPackageDownload` 也经入口规范化。
+    - 远端书隐藏清单：新增只有 `PreferencesRepository.hideRemoteBook`（收书与来源种类，条目由 `_putHiddenRemoteBook(HostKeyedScope? scope, …)` 按 scope 的键造，调用方不传裸 host）；原「任意改写」口 `updateHiddenRemoteBooks` 删掉，换成只删的 `removeHiddenRemoteBooks`（同一事务里按配对账本 `canonicalKeyOf` 规范化条目的 host 再比对，撤销 / 恢复拿着并走前的条目也删得到）与 `clearHiddenRemoteBooks`。
+    - 有声书版本记录：原 `RemoteAudiobookRevisionStore.put(key, record)`（收带裸 host 的 sourceId）删掉，换成 `recordHostedRevision(HostKeyedScope scope, …)`（sourceId 由 scope 的键拼）、`recordUnhostedRevision`（host 段为空）、`forgetRevision`（按本机身份键删）。
   - 配置快照的服务器词典键在写入事务里按目录行重读。
-  - 守卫 `host_keyed_state_registry_guard_test.dart`：按 host 记账存储的原始写口只许在存储文件里出现，存储文件必须经 `HostKeyedScope`，`runInHostKeyedScope` 只由 `SyncRepository` 调。
+  - 守卫 `host_keyed_state_registry_guard_test.dart`：按 host 记账存储的原始写口与条目构造（`HiddenRemoteBook(`、`RemoteAudiobookRevisionRecord(`、`recordUnhostedRevision(`）只许在存储文件里出现，`updateHiddenRemoteBooks` 不许再出现；`_scopedWrites` 逐个查按 host 新建条目的写方法签名第一项是 `HostKeyedScope`（不再只查文件里出现过这个字串）；`runInHostKeyedScope` 只由 `SyncRepository` 调。
 - **[x] ② 已加自动化测试**：
   - `fushi/test/sync/interconnect_source_share_test.dart`「读写账本之间配对写口补上 hostId」：K_new 名下的 declined 还在、K_old 不回来、下一轮不装回；「这一轮期间 host 被忘记」：不写账本。
   - `packages/fushi_engine/test/sync/host_identity_test.dart` `canonicalKeyOf` 组。
+  - `fushi/test/sync/host_keyed_state_test.dart`「归并改的偏好行……」：拿已被并走的旧键 `hideRemoteBook` 记到规范键、拿并走前的条目 `removeHiddenRemoteBooks` 删得到、已忘记的 host 不记。
   - 守卫同上。
 - **备注**：同步基线不走这个入口：会话 pin（`checkHostPin`）作废换了作用域的在途写，前任基线槽每次归并都列出。复习库目录键仍是 BUG-5720（pending）。

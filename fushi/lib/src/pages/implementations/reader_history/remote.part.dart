@@ -618,12 +618,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     // [PreferencesRepository.hideRemoteBook] 在库事务里规范化 host 键再记；这台 host
     // 刚被忘记就不记（书也不会再出现在书架上）。
     final HiddenRemoteBook? hidden = await prefs.hideRemoteBook(
-      (String? sourceHost) => HiddenRemoteBook.of(
-        sourceId: client.remoteLibrarySourceId,
-        book: book,
-        sourceHost: sourceHost,
-        sourceLabel: host?.label,
-      ),
+      sourceId: client.remoteLibrarySourceId,
+      book: book,
+      sourceLabel: host?.label,
       hostKey: host?.identity,
     );
     if (hidden == null || !mounted) return;
@@ -632,14 +629,10 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         content: Text(t.remote_book_hidden_message),
         action: SnackBarAction(
           label: t.undo,
-          onPressed: () async {
-            await prefs.updateHiddenRemoteBooks(
-              (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
-                for (final HiddenRemoteBook h in current)
-                  if (h.key != hidden.key) h,
-              ],
-            );
-          },
+          // 按条目删（removeHiddenRemoteBooks 在库事务里规范化 host 键再比对）：提示
+          // 显示期间配对写口可能已把这台 host 的键并走。
+          onPressed: () =>
+              prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[hidden]),
         ),
       ),
     );
