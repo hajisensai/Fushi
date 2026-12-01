@@ -336,6 +336,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
         EmbeddedTorrentHostOpenArgs,
         EmbeddedTorrentWorkerClosed,
         EmbeddedTorrentWorkerError;
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
@@ -11761,11 +11762,13 @@ class AppModel
       _torrentBackends.availability.embeddedReady;
 
   /// 下载对话框、任务面板、种子详情、下载设置用的后端（[TorrentBackendFactory.routed]）：
-  /// 投递新任务 / 探测 / 能力位问落点那一台（[TorrentBackendFactory.forEnqueue] 同一条
-  /// 规则），列表合并配置容得下的全部后端、对单个种子的操作分派到它所在的那台
-  /// （`auto` 落点翻转后旧任务仍在原来那台，面板照样看得到、动得了）。调用方用完须
-  /// `close()`（内置引擎的视图 close 不连累常驻 session）。
-  TorrentBackend createTorrentBackend(QbConnectionConfig config) =>
+  /// 投递新任务 / 探测 / 顶层能力位问落点那一台（[TorrentBackendFactory.forEnqueue] 同一
+  /// 条规则），列表合并配置容得下的全部后端、对单个种子的操作分派到它所在的那台
+  /// （`auto` 落点翻转后旧任务仍在原来那台，面板照样看得到、动得了）。针对某一颗种子
+  /// 的能力判定与会话读数走 [RoutedTorrentBackend.capabilitiesOf] /
+  /// [RoutedTorrentBackend.backendFor]，所以静态类型就是 [RoutedTorrentBackend]。调用方
+  /// 用完须 `close()`（内置引擎的视图 close 不连累常驻 session）。
+  RoutedTorrentBackend createTorrentBackend(QbConnectionConfig config) =>
       _torrentBackends.routed(config);
 
   /// 本平台是否具备内置 libtorrent 引擎。UI（后端选择器 / 配置引导）与运行时

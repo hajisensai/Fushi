@@ -145,9 +145,10 @@ void main() {
         ),
       );
       expect(probe.contains('EmbeddedTorrentHost.probeCapabilities('), isTrue);
-      // 带不带参数、中间有没有空白都算直接问静态宿主。
+      // 带不带参数、中间有没有空白、调用还是 tear-off（`final f = ...; f()`）都算
+      // 直接问静态宿主：只要成员体里出现这个静态成员名就判红。
       final RegExp staticProbe = RegExp(
-        r'EmbeddedTorrentHost\s*\.\s*probeCapabilities\s*\(',
+        r'EmbeddedTorrentHost\s*\.\s*probeCapabilities\b',
       );
       for (final MapEntry<String, String> body in <String, String>{
         '_embeddedTorrentHostCapabilities': capabilities,

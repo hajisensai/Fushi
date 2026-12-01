@@ -10,10 +10,21 @@ import 'package:test/test.dart';
 final class _Recording
     with TorrentBackendWithoutOptionalOps
     implements TorrentBackend {
-  _Recording(this.name, this.hashes);
+  _Recording(
+    this.name,
+    this.hashes, {
+    this.capabilities = TorrentBackendCapabilities.none,
+    this.session,
+  });
 
   final String name;
   final Set<String> hashes;
+
+  @override
+  final TorrentBackendCapabilities capabilities;
+
+  /// 本台会话的读数（区分「问到的是哪一台」）。
+  final TorrentSessionStatusInfo? session;
   final List<String> calls = <String>[];
   int closed = 0;
 
@@ -94,6 +105,12 @@ final class _Recording
   Future<bool> pauseTorrent(String torrentId) async {
     calls.add('pause:$torrentId');
     return hashes.contains(torrentId);
+  }
+
+  @override
+  Future<TorrentSessionStatusInfo?> sessionStatus() async {
+    calls.add('session');
+    return session;
   }
 
   @override
@@ -182,6 +199,84 @@ void main() {
     expect(primaryOpens, 0);
     expect(embedded.calls, contains('prepare'));
     backend.close();
+  });
+
+  group('某一颗种子的能力位与会话读数问它所在的那一台', () {
+    // 落点是内置引擎（会话诊断 + 旧 DLL 缺暂停原语），qB 能力全齐。
+    setUp(() {
+      embedded = _Recording(
+        'embedded',
+        <String>{'aaa'},
+        capabilities: TorrentBackendCapabilities.probed(
+          pauseControl: false,
+          detail: true,
+        ).including(TorrentEngineFeature.localSessionDiagnostics),
+        session: const TorrentSessionStatusInfo(listenPort: 1111),
+      );
+      qb = _Recording(
+        'qbittorrent',
+        <String>{'bbb'},
+        capabilities: TorrentBackendCapabilities.all,
+        session: const TorrentSessionStatusInfo(listenPort: 2222),
+      );
+    });
+
+    test('qB 上的种子拿 qB 的能力与会话，不带本机会话诊断', () async {
+      final RoutedTorrentBackend backend = routed();
+      final TorrentBackendCapabilities caps = await backend.capabilitiesOf(
+        'BBB',
+      );
+      expect(caps.has(TorrentEngineFeature.pause), isTrue);
+      expect(caps.has(TorrentEngineFeature.localSessionDiagnostics), isFalse);
+      final TorrentBackend owner = await backend.backendFor('bbb');
+      expect(identical(owner, qb), isTrue);
+      expect((await owner.sessionStatus())?.listenPort, 2222);
+      expect(embedded.calls, isNot(contains('session')));
+      // 顶层仍只答落点那一台（投递 / 会话级设置）。
+      expect(
+        backend.capabilities.has(TorrentEngineFeature.localSessionDiagnostics),
+        isTrue,
+      );
+      backend.close();
+    });
+
+    test('内置引擎上的种子拿内置引擎的能力：缺暂停原语就不放行暂停', () async {
+      final RoutedTorrentBackend backend = RoutedTorrentBackend(
+        primary: RoutedTorrentBackendMember('qbittorrent', () => qb),
+        holders: <RoutedTorrentBackendMember>[
+          RoutedTorrentBackendMember('qbittorrent', () => qb),
+          RoutedTorrentBackendMember('embedded', () => embedded),
+        ],
+        unreachable: const <String>[],
+      );
+      expect(backend.capabilities.has(TorrentEngineFeature.pause), isTrue);
+      final TorrentBackendCapabilities caps = await backend.capabilitiesOf(
+        'aaa',
+      );
+      expect(caps.has(TorrentEngineFeature.pause), isFalse);
+      expect(caps.has(TorrentEngineFeature.localSessionDiagnostics), isTrue);
+      expect(
+        (await (await backend.backendFor('aaa')).sessionStatus())?.listenPort,
+        1111,
+      );
+      backend.close();
+    });
+
+    test('种子在别的持有者上时不为读能力去建落点那一台', () async {
+      final RoutedTorrentBackend backend = routed(embeddedHolds: false);
+      expect(
+        (await backend.capabilitiesOf('bbb')).has(TorrentEngineFeature.pause),
+        isTrue,
+      );
+      expect(primaryOpens, 0);
+      backend.close();
+    });
+
+    test('哪台都不认识的种子退回落点那一台（新任务就投在那里）', () async {
+      final RoutedTorrentBackend backend = routed();
+      expect(identical(await backend.backendFor('zzz'), embedded), isTrue);
+      backend.close();
+    });
   });
 
   test('逐台探测持有者', () async {

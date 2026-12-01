@@ -8,8 +8,12 @@
 /// （做种当场断）。现在这些入口一律拿 [RoutedTorrentBackend]
 /// （[TorrentBackendFactory.routed]）：
 ///
-/// - 投递新任务、探测连接、分类、能力位、会话状态问**落点**那一台（[primary]，与
-///   [TorrentBackendFactory.forEnqueue] 同一条规则），只在第一次用到时才建；
+/// - 投递新任务、探测连接、分类、顶层的能力位与会话状态问**落点**那一台（[primary]，
+///   与 [TorrentBackendFactory.forEnqueue] 同一条规则），只在第一次用到时才建——顶层
+///   的 [capabilities] / [sessionStatus] 只回答「投递 / 会话级设置」；
+/// - 针对**某一颗**种子的能力判定（暂停 / 详情 / 摘种子）与会话读数（详情里的 DHT、
+///   本机会话诊断）问它所在的那一台（[backendFor] / [capabilitiesOf]）：落点是内置
+///   引擎、种子在 qB 上时，qB 任务不能套内置引擎的能力位与会话诊断，反之亦然；
 /// - 列种子合并全部持有者（[holders]）的结果，落点那一台一旦建过也算在内；
 /// - 对单个种子的操作（文件列表、改名、移动、暂停、删除、详情……）分派到它所在的
 ///   那一台（[backendOf]），哪台都不认识时交给落点那一台按它自己的契约答。
@@ -137,6 +141,18 @@ final class RoutedTorrentBackend implements TorrentBackend {
   Future<TorrentBackend> _routeTo(String torrentId) async =>
       (await _ownerOf(torrentId))?._connection ?? _enqueue;
 
+  /// [torrentId] 所在那台后端的连接；哪台都不认识时落点那一台（新任务就投在那里）。
+  ///
+  /// 针对某一颗种子要读能力位或会话状态（种子详情的详情能力 / DHT / 本机会话诊断
+  /// 横幅）一律从这里取，不读本视图顶层的 [capabilities] / [sessionStatus]（那两个
+  /// 只答落点那一台）。种子在别的持有者上时不会为此去建落点那一台。返回的连接归本
+  /// 视图所有：调用方不 close，本视图 close 之后不再用它。
+  Future<TorrentBackend> backendFor(String torrentId) => _routeTo(torrentId);
+
+  /// [torrentId] 所在那台后端的能力位（暂停 / 恢复、详情、摘种子的闸门按它判）。
+  Future<TorrentBackendCapabilities> capabilitiesOf(String torrentId) async =>
+      (await _routeTo(torrentId)).capabilities;
+
   /// 列全部持有者的种子并带上所在后端；同一颗种子只记第一台（落点那一台在前）。
   Future<List<RoutedTorrentSnapshot>> listTorrentsByBackend({
     String? category,
@@ -167,7 +183,8 @@ final class RoutedTorrentBackend implements TorrentBackend {
 
   // ── 投递 / 会话级：问落点那一台 ──
 
-  /// 落点那一台的能力（投递新任务、会话级操作按它答）。
+  /// 落点那一台的能力，只回答投递新任务与会话级设置；某一颗种子的能力用
+  /// [capabilitiesOf]。
   @override
   TorrentBackendCapabilities get capabilities => _enqueue.capabilities;
 
@@ -219,6 +236,7 @@ final class RoutedTorrentBackend implements TorrentBackend {
     savePath: savePath,
   );
 
+  /// 落点那一台的会话状态（会话级设置用）；某一颗种子所在会话的读数经 [backendFor]。
   @override
   Future<TorrentSessionStatusInfo?> sessionStatus() => _enqueue.sessionStatus();
 
