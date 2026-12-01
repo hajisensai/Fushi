@@ -35,7 +35,15 @@ void main() {
   }
 
   test('页面里没有手写的种类单选 / 种类表', () {
-    expect(adminWebUiHtml, isNot(contains('name="lib-kind" value="')));
+    // 单选只能由 LIB_KINDS 渲染（`value="${esc(k.kind)}"`），不得写死任何种类串。
+    final String kinds = <String>[
+      for (final SourceLibraryKind k in SourceLibraryKind.values) k.dbValue,
+    ].join('|');
+    expect(
+      RegExp('name="lib-kind" value="($kinds)"').hasMatch(adminWebUiHtml),
+      isFalse,
+    );
+    expect(adminWebUiHtml, contains(r'name="lib-kind" value="${esc(k.kind)}"'));
     expect(
       RegExp(r'KIND_(HINT|LABEL|ICON) = \{').hasMatch(adminWebUiHtml),
       isFalse,

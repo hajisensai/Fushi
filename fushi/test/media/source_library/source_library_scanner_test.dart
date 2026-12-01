@@ -224,21 +224,36 @@ void main() {
       expect(plan.videos.single.subtitlePath, '/lib/movie.srt');
     });
 
-    test('video sidecar keeps the exact-name rule (no audiobook language '
-        'splitting): Movie.Eng.mkv picks Movie.Eng.srt, x.ja.srt is not '
-        'attached', () {
-      final ScanPlan plan = planScanFromFileList(<SourceFileEntry>[
+    test('video sidecar uses the player rule (pickSidecar) ranked by the '
+        'host subtitle language: Movie.Eng.mkv owns Movie.Eng.srt, '
+        'clip.ja.srt attaches unless another language is preferred', () {
+      final List<SourceFileEntry> files = <SourceFileEntry>[
         _file('/lib/Movie.Eng.mkv'),
         _file('/lib/Movie.Eng.srt'),
         _file('/lib/Movie.srt'),
         _file('/lib/clip.mkv'),
         _file('/lib/clip.ja.srt'),
-      ]);
-      final Map<String, String?> byVideo = <String, String?>{
-        for (final ScanVideoItem v in plan.videos) v.videoPath: v.subtitlePath,
+      ];
+      Map<String, String?> byVideo(String language) => <String, String?>{
+        for (final ScanVideoItem v in planScanFromFileList(
+          files,
+          subtitleLanguage: language,
+        ).videos)
+          v.videoPath: v.subtitlePath,
       };
-      expect(byVideo['/lib/Movie.Eng.mkv'], '/lib/Movie.Eng.srt');
-      expect(byVideo['/lib/clip.mkv'], isNull);
+      for (final String language in <String>['', 'ja']) {
+        expect(
+          byVideo(language)['/lib/Movie.Eng.mkv'],
+          '/lib/Movie.Eng.srt',
+          reason: language,
+        );
+        expect(
+          byVideo(language)['/lib/clip.mkv'],
+          '/lib/clip.ja.srt',
+          reason: language,
+        );
+      }
+      expect(byVideo('en')['/lib/clip.mkv'], isNull);
     });
 
     test('video source: pure audio is collected for the music library, '
