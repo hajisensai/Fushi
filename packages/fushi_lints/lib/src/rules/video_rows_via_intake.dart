@@ -101,7 +101,9 @@ class _Collector extends RecursiveAstVisitor<void> {
   void visitMethodInvocation(MethodInvocation node) {
     if (node.methodName.name == 'into' &&
         node.argumentList.arguments.length == 1 &&
-        _isVideoBooksTable(node.argumentList.arguments.single.staticType)) {
+        _isVideoBooksTable(
+          node.argumentList.arguments.single.argumentExpression.staticType,
+        )) {
       _add(
         node,
         VideoRowsViaIntake.tableInsertKind,

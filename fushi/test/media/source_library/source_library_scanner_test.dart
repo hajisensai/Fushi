@@ -1756,22 +1756,25 @@ sub_b/ep2.mp4
       isTrue,
       reason: '_importBooks must catch+skip the duplicate-cancel signal',
     );
-    // TODO-1237 ②: _importVideos keeps the physical-path re-scan dedup
-    // (existingPaths.add short-circuit) so a future edit can't silently
-    // reintroduce X (2) single-video folder-scan duplicates.
-    // BUG-2979 把 `normalizeVideoPath(item.videoPath)` 提成局部 `normalizedPath`
-    // （搬家重链也要用同一个键），锚点随之拆成「键的来源 + 短路跳过」两段。
+    // TODO-1237 ②: the physical-path re-scan dedup (no X (2) single-video
+    // folder-scan duplicates) now lives in the single video intake's path
+    // identity (behaviour pinned by packages/fushi_engine/test/media/video/
+    // video_library_intake_test.dart). Guard the wiring: the scan admits through
+    // the intake with the default path identity, never a Fresh identity.
     expect(
-      src.contains(
-        'final String normalizedPath = normalizeVideoPath(item.videoPath)',
-      ),
+      src.contains('intake.admitLocalFiles('),
       isTrue,
-      reason: 'single-video scan must key dedup on the normalized path',
+      reason: 'single-video scan must admit local files through the intake',
     );
     expect(
-      src.contains('if (!existingPaths.add(normalizedPath))'),
+      src.contains('intake.admitRemoteReferences('),
       isTrue,
-      reason: 'single-video scan must skip already-imported physical paths',
+      reason: 'network sources admit stream-in-place references via the intake',
+    );
+    expect(
+      src.contains('FreshVideoIdentity'),
+      isFalse,
+      reason: 'a re-scan must reuse already-imported paths, not add new rows',
     );
     // TODO-1237 ② / 统一合集 Phase 2 / BUG-830: _importPlaylists keys on the
     // STABLE playlist COLLECTION name (m3u8 basename). First import splits into

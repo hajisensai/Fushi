@@ -97,13 +97,43 @@ void main() {
     expect(await VideoBookRepository(db).listAll(), hasLength(1));
   });
 
-  test('整库改名 / 搬家：本轮新入库的行不稀释护栏，旧行（进度与刮削身份）保留', () async {
+  test('整目录改名：入库单一入口认出搬家，旧行改指新路径而不是另建（BUG-5653）', () async {
     final Directory a = Directory(p.join(libraryRoot.path, 'A'))..createSync();
     for (int i = 0; i < 20; i++) {
-      File(p.join(a.path, 'ep$i.mkv')).writeAsStringSync('x');
+      File(p.join(a.path, 'ep$i.mkv')).writeAsStringSync('content $i');
     }
     await scan();
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final String uid0 = (await repo.findByVideoPath(
+      p.join(a.path, 'ep0.mkv'),
+    ))!.bookUid;
     a.renameSync(p.join(libraryRoot.path, 'B'));
+
+    final ScanSummary second = await scan();
+
+    expect(second.videosAdded, 0);
+    expect(second.videosSkipped, 20);
+    expect(second.videosPruned, 0);
+    expect(await repo.listAll(), hasLength(20));
+    expect(
+      (await repo.findByVideoPath(
+        p.join(libraryRoot.path, 'B', 'ep0.mkv'),
+      ))?.bookUid,
+      uid0,
+    );
+  });
+
+  test('旧文件整批失效、同轮又进来一批新文件：新行不稀释护栏，旧行保留', () async {
+    final Directory a = Directory(p.join(libraryRoot.path, 'A'))..createSync();
+    for (int i = 0; i < 20; i++) {
+      File(p.join(a.path, 'old$i.mkv')).writeAsStringSync('old $i');
+    }
+    await scan();
+    a.deleteSync(recursive: true);
+    final Directory b = Directory(p.join(libraryRoot.path, 'B'))..createSync();
+    for (int i = 0; i < 20; i++) {
+      File(p.join(b.path, 'new$i.mkv')).writeAsStringSync('new $i');
+    }
 
     final ScanSummary second = await scan();
 
