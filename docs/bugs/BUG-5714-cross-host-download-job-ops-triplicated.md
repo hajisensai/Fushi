@@ -19,4 +19,5 @@
   - 文件下标收数字字符串（`"2"`），以前只收 JSON 整数。
   - app 控制通道 HTTP 直连先按声明校验参数再判模块门（OpSpec 路由统一入口的顺序）：新建缺 `target`、改优先级缺 `priority` 回 400，以前先回模块关闭；参数带齐时模块门照旧（`route_gate_replies_test.dart` 登记为 `paramsBeforeModule`）。
   - 服务端没有下载能力：HTTP 400 与 `error` 文案不变、错误体多 `reason: unsupported`；进程内（AI 调用）错误短码 `bad_request` → `unsupported`。
+  - 服务端 admin 下载路由先校验请求体和参数，再判断有没有下载能力；状态码不变（400），`error` 文案改为具体校验原因。
 - **备注**：互联面的下载 / 任务回包是已配对设备在用的 wire，迁移时只增不减（互联错误体沿用纯文本 / 冲突 JSON 的旧形状，对端多带的字段忽略；`metadataProvider` 不在声明层设大小写敏感的枚举，老对端发的 `TMDB` 照收）。

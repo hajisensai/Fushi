@@ -277,6 +277,12 @@ void validateOpSpec(OpSpec spec) {
     if (!names.add(p.name)) {
       throw ArgumentError('${spec.id}：参数 ${p.name} 重复声明');
     }
+    // 旧名与别的参数的正式名 / 旧名撞了，[OpArgs.parse] 建映射时会静默覆盖。
+    for (final String legacy in p.legacyNames) {
+      if (!names.add(legacy)) {
+        throw ArgumentError('${spec.id}：参数 ${p.name} 的旧名 $legacy 与别的参数名重复');
+      }
+    }
     if (p.userGate && p.type != OpParamType.boolean) {
       throw ArgumentError('${spec.id}：表态参数 ${p.name} 必须是布尔');
     }
