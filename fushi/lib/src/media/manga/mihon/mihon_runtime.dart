@@ -150,8 +150,8 @@ abstract interface class MihonRuntime implements MihonHostRuntime {
 /// 偏好、代理、Cloudflare、图片取图（[MihonHostRuntime.fetchSourceImage]）全部
 /// 复用同一个运行时实例。独立成接口而不是往 [MihonRuntime] 上加方法，是让
 /// 既有的十来个测试 fake 不必跟着实现；生产的两个实现（桌面 sidecar / Android
-/// 原生）都经 [MihonBridgeRuntime] 天然具备，调用方用 `runtime is
-/// AnimeMihonRuntime` 判能力。
+/// 原生）都经 [MihonBridgeRuntime] 天然具备。判能力经 `MihonManager.animeRuntime`
+/// （窄类型）；完整类型只在 Session 内经 `_animeCatalogueRuntime` 取。
 abstract interface class AnimeMihonHostRuntime {
   Future<List<MihonSource>> listAnimeSources(
     MihonExtensionRef extension, {

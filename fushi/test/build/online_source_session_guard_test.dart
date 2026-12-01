@@ -16,13 +16,20 @@ import '../helpers/source_guard.dart';
 /// （`MihonHostRuntime` / `AnimeMihonHostRuntime` / `LnReaderHostRuntime`），完整
 /// 类型经库私有字段只给同库（part）的 Session。这条守卫钉住剩下的两个口子：
 /// 1. 完整类型名只许出现在实现、装配与 Session 所在的文件里——别处既拿不到完整
-///    类型的值，也不许 `as` / `is` 把窄类型转回去；
+///    类型的值，也不许 `as` / `is` 把窄类型转回去。「完整类型」不手写名单：扫
+///    `lib/src` 里所有经 `extends` / `implements` / `with`（含间接）够到这三个
+///    接口的类与 typedef（如 `MihonBridgeRuntime`、`DesktopMihonRuntime`、
+///    `WebViewLnReaderRuntime`），以后新加的实现自动纳入，转成具体实现类同样被抓；
 /// 2. 两个 Session 必须是 manager 的 part（不是独立库），否则库私有字段就够不着、
 ///    有人会把完整运行时重新公开出来。
 void main() {
-  /// 完整运行时类型（带取目录方法）。
+  /// 完整运行时类型（带取目录方法）：三个接口及 `lib/src` 里一切（间接）实现它们的类型。
+  final Set<String> fullRuntimeTypes = fullRuntimeTypeClosure(
+    Directory('lib/src'),
+    const <String>{'MihonRuntime', 'AnimeMihonRuntime', 'LnReaderRuntime'},
+  );
   final RegExp fullRuntimeType = RegExp(
-    r'\b(MihonRuntime|AnimeMihonRuntime|LnReaderRuntime)\b',
+    '\\b(${(fullRuntimeTypes.toList()..sort()).join('|')})\\b',
   );
 
   /// 允许出现完整运行时类型的文件（相对 `lib/src/`）及理由。
@@ -39,6 +46,30 @@ void main() {
     'media/novel/online/lnreader_source_session.dart': 'manager 的 part，唯一取目录处',
     'models/app_model.dart': '装配：造共享运行时交给 manager（_sharedMihonRuntime）',
   };
+
+  test('完整类型集合自动含（间接）实现类', () {
+    // 守卫自检：若类声明解析失效，集合会退回三个接口名，转成具体类的写法就漏了。
+    expect(
+      fullRuntimeTypes,
+      containsAll(<String>[
+        'MihonBridgeRuntime',
+        'DesktopMihonRuntime',
+        'AndroidMihonRuntime',
+        'WebViewLnReaderRuntime',
+      ]),
+    );
+    final Set<String> probe = fullRuntimeTypeClosureOf(
+      <String>[
+        'abstract class A implements Foo, Bar {}',
+        'class B extends A with M {}',
+        'final class C<T extends Foo> extends B {}',
+        'typedef D = C<int>;',
+        'class E<T extends Foo> implements Other {}',
+      ].join('\n'),
+      const <String>{'Foo'},
+    );
+    expect(probe, <String>{'Foo', 'A', 'B', 'C', 'D'});
+  });
 
   test('完整运行时类型（带列表 / 搜索 / 筛选）只在实现、装配与 Session 里出现', () {
     final List<String> offenders = <String>[];
@@ -127,4 +158,65 @@ void main() {
       expect(File('lib/src/$rel').existsSync(), isTrue, reason: rel);
     }
   });
+}
+
+/// 类声明头：`[修饰符] class|mixin Name[<...>] <超类型子句> {`，以及
+/// `typedef Name[<...>] = Target...;`。只取名字与子句里的标识符，够判「够不够到根接口」。
+final RegExp _classDecl = RegExp(
+  r'\b(?:class|mixin)\s+([A-Za-z_]\w*)\b([^{;]*)\{',
+);
+final RegExp _typedefDecl = RegExp(
+  r'\btypedef\s+([A-Za-z_]\w*)\b[^=;]*=\s*([A-Za-z_]\w*)',
+);
+final RegExp _identifier = RegExp(r'\b[A-Za-z_]\w*\b');
+
+/// 从 [roots] 出发，求 [source] 里经 `extends` / `implements` / `with` / typedef
+/// 别名（含间接）够到它们的全部类型名（含 [roots] 自身）。
+Set<String> fullRuntimeTypeClosureOf(String source, Set<String> roots) {
+  final Map<String, Set<String>> supers = <String, Set<String>>{};
+  for (final RegExpMatch m in _classDecl.allMatches(source)) {
+    final String header = m.group(2)!;
+    // 名字后的泛型参数表（`<T extends X>`）不是超类型，跳过首个尖括号段。
+    final String clause = header.trimLeft().startsWith('<')
+        ? header.substring(_angleEnd(header))
+        : header;
+    supers
+        .putIfAbsent(m.group(1)!, () => <String>{})
+        .addAll(_identifier.allMatches(clause).map((RegExpMatch i) => i[0]!));
+  }
+  for (final RegExpMatch m in _typedefDecl.allMatches(source)) {
+    supers.putIfAbsent(m.group(1)!, () => <String>{}).add(m.group(2)!);
+  }
+  final Set<String> closure = <String>{...roots};
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    supers.forEach((String name, Set<String> ups) {
+      if (!closure.contains(name) && ups.any(closure.contains)) {
+        closure.add(name);
+        grew = true;
+      }
+    });
+  }
+  return closure;
+}
+
+int _angleEnd(String header) {
+  int depth = 0;
+  for (int i = 0; i < header.length; i++) {
+    if (header[i] == '<') depth++;
+    if (header[i] == '>' && --depth == 0) return i + 1;
+  }
+  return header.length;
+}
+
+/// [fullRuntimeTypeClosureOf] 作用于 [dir] 下全部 `.dart`（去注释后拼起来）。
+Set<String> fullRuntimeTypeClosure(Directory dir, Set<String> roots) {
+  final StringBuffer all = StringBuffer();
+  for (final File file in dir.listSync(recursive: true).whereType<File>()) {
+    if (file.path.endsWith('.dart')) {
+      all.writeln(maskComments(file.readAsStringSync()));
+    }
+  }
+  return fullRuntimeTypeClosureOf(all.toString(), roots);
 }
