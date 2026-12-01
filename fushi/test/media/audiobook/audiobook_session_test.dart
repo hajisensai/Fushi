@@ -1093,6 +1093,31 @@ void main() {
         expect(c.isPlaying, isTrue, reason: '片段试听结束，主播放器按意图恢复');
       });
 
+      // 停播只 stop 不释放片段播放器（`_clipPlayer` 仍指向它，释放留给 dispose），这条
+      // 打断路径上只有「片段试听阶段编号」能告诉装源中的调用：这一段已不归它。
+      test('装源途中被 stopPlayback：不抛错、不起播，句柄以 interrupted 结束，主播放器不恢复', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        final Completer<void> gate = Completer<void>();
+        platform.loadGate = gate;
+        final Future<RangePlayback?> pendingA = c.playRange(rangeA);
+        await platform.gateReached.future;
+        platform.loadGate = null;
+        final _FakePlayer clipA = platform.players.last;
+
+        await c.stopPlayback();
+        gate.complete();
+        final RangePlayback? a = await pendingA;
+        await pumpEventQueue();
+
+        expect(a, isNotNull, reason: '已起头的这一段交回被收掉的句柄');
+        expect(a!.isEnded, isTrue);
+        expect(await a.ended, RangePlaybackEnd.interrupted);
+        expect(clipA.playCalls, 0, reason: '停播后的会话里不再起播片段');
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isFalse, reason: '停播不按片段意图恢复主播放器');
+      });
+
       test('装源途中被下一段顶掉且旧装源失败：旧调用不抛错，新片段的阶段与播放器不受牵连', () async {
         final (AudiobookPlayerController c, _FakePlatform platform) =
             await mainPlaying();
