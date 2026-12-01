@@ -855,7 +855,11 @@ mixin _FushiDbLibrary {
   $FushiDatabaseManager get managers => $FushiDatabaseManager();
 }
 
-class FushiDatabase extends DatabaseConnectionUser with _FushiDbLibrary {}
+class FushiDatabase extends DatabaseConnectionUser with _FushiDbLibrary {
+  @override
+  Future<T> transaction<T>(Future<T> Function() action) =>
+      super.transaction<T>(action);
+}
 ''');
     newPackage('fushi_audio').addFile('lib/fushi_audio.dart', '''
 import 'package:fushi_core/fushi_core.dart';

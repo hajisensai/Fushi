@@ -458,20 +458,18 @@ Expression? _callTaking(Expression e, AstNode? p) {
       : null;
 }
 
-/// [call] 调的是 SDK / drift 里的函数（[_consumerPackages]；本库、本包、函数值形参
-/// 能把拿到的函数存起来，一律不算），且它的 `Future` 结果在同一写口里被 await /
-/// return，或接着交给 / 链到下一次这样的调用（`Future.wait(ws.map(…))`）。
+/// [call] 调的是契约由 SDK / drift 定下的函数（[_isConsumerContract]；本库、本包自己
+/// 声明的函数、函数值形参能把拿到的函数存起来，一律不算），且它的 `Future` 结果在同一
+/// 写口里被 await / return，或接着交给 / 链到下一次这样的调用
+/// （`Future.wait(ws.map(…))`）。
 bool _handedToCall(Expression call) {
   final Element? callee = switch (call) {
     final MethodInvocation c => c.methodName.element,
     final InstanceCreationExpression c => c.constructorName.element,
     _ => null,
   };
-  if (callee is! ExecutableElement) return false;
-  final Uri uri = callee.library.uri;
-  if (!uri.isScheme('dart') &&
-      !(uri.isScheme('package') &&
-          _consumerPackages.contains(uri.pathSegments.first))) {
+  if (callee is! ExecutableElement ||
+      !_isConsumerContract(callee.baseElement)) {
     return false;
   }
   final (Expression e, AstNode? p) = _unparen(call);
@@ -483,6 +481,28 @@ bool _handedToCall(Expression call) {
   if (p is MethodInvocation && p.target == e) return _handedToCall(p);
   final Expression? next = _callTaking(e, p);
   return next != null && _handedToCall(next);
+}
+
+/// [callee] 在 SDK / drift 里声明，或覆写的是那里声明的同名方法（`FushiDatabase`
+/// 覆写 drift 的 `transaction`：契约仍是「在这次调用里跑完 action」）。
+bool _isConsumerContract(ExecutableElement callee) {
+  if (_inConsumerLibrary(callee)) return true;
+  final String? name = callee.name;
+  final Element? owner = callee.enclosingElement;
+  if (callee is! MethodElement || name == null || owner is! InterfaceElement) {
+    return false;
+  }
+  return owner.thisType.allSupertypes.any((InterfaceType t) {
+    final MethodElement? declared = t.element.getMethod(name);
+    return declared != null && _inConsumerLibrary(declared);
+  });
+}
+
+bool _inConsumerLibrary(Element element) {
+  final Uri uri = element.library?.uri ?? Uri();
+  return uri.isScheme('dart') ||
+      (uri.isScheme('package') &&
+          _consumerPackages.contains(uri.pathSegments.first));
 }
 
 /// 落库路径的函数值可以交给的包（执行完就丢，不把函数存起来）：drift 的事务。SDK
