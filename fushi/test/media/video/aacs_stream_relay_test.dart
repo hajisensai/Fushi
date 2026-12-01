@@ -144,6 +144,42 @@ void main() {
   );
 
   test(
+    'close while the disc configuration is loading voids the resolve with the closed exception',
+    () async {
+      final streams = await Directory(
+        '${directory.path}/BDMV/STREAM',
+      ).create(recursive: true);
+      final aacs = await Directory('${directory.path}/AACS').create();
+      final keyBytes = _keyFile(key, vuk);
+      await File('${aacs.path}/Unit_Key_RO.inf').writeAsBytes(keyBytes);
+      final first = await file.copy('${streams.path}/00001.m2ts');
+      final config = File('${directory.path}/keys.cfg');
+      final hexKey = vuk
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
+      await config.writeAsString(
+        '${sha1.convert(keyBytes)} = Test | V | $hexKey',
+      );
+      final oldOverride = aacsKeyDbPathOverride;
+      aacsKeyDbPathOverride = config.path;
+      final session = AacsMediaSession();
+      addTearDown(() async {
+        aacsKeyDbPathOverride = oldOverride;
+        await session.close();
+      });
+      // 解析先过了关闭检查、进入开流（读盘判加密、读光盘配置），收尾在这期间发生：
+      // 与「关闭后才解析」是同一种结局，只能是同一个域异常。
+      final Future<String> pending = session.resolve(first.path);
+      final Future<void> closing = session.close();
+      await expectLater(
+        pending,
+        throwsA(isA<AacsMediaSessionClosedException>()),
+      );
+      await closing;
+    },
+  );
+
+  test(
     'store gate off: encrypted stream reports encrypted, never reads or fetches configuration',
     () async {
       // iOS 商店合规门（StoreRestrictedCapability.aacsDecryption）：关掉时行为与

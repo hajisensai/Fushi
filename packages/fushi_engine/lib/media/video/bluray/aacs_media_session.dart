@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/foundation/engine_host_bindings.dart'
     show aacsDecryptionAvailable;
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
@@ -56,8 +55,13 @@ class AacsMediaSession {
   bool _hasProtectedStreams = false;
   bool get hasProtectedStreams => _hasProtectedStreams;
 
-  Future<String> resolve(String path) async {
+  /// 关闭检查的唯一表达：会话关了（含解析途中被关），这次解析作废。
+  void _ensureOpen() {
     if (_closed) throw const AacsMediaSessionClosedException();
+  }
+
+  Future<String> resolve(String path) async {
+    _ensureOpen();
     if (!isBdavStreamPath(path)) return path;
     final Future<AacsStreamRelay?> pending = _streams.putIfAbsent(
       path,
@@ -68,10 +72,8 @@ class AacsMediaSession {
       _hasProtectedStreams = true;
       _resolvedUrls[relay.url] = path;
     }
-    if (_closed) {
-      await relay?.close();
-      throw const AacsMediaSessionClosedException();
-    }
+    if (_closed) await relay?.close();
+    _ensureOpen();
     return relay?.url ?? path;
   }
 
@@ -88,7 +90,7 @@ class AacsMediaSession {
       root,
       () => loadAacsConfiguration(root),
     );
-    if (_closed) throw InvariantError('Media session is closed');
+    _ensureOpen();
     return AacsStreamRelay.open(
       streamPath: path,
       unitKeyFile: configuration.unitKeyFile,
