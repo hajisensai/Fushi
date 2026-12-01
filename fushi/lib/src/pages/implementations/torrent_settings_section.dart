@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -592,7 +593,7 @@ class _TorrentSettingsSectionState
           unawaited(
             _commit(
               (QbConnectionConfig c) => c.copyWith(
-                remoteHostId: host.hostId ?? '',
+                remoteHostId: HostIdentity.ownHostIdOf(host) ?? '',
                 remoteHostUrl: host.url,
               ),
             ),

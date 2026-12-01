@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart'
@@ -1035,7 +1036,7 @@ List<FushiClientUrl> applyIssuedInterconnectToken(
   FushiClientUrl row = rows[index];
   if (hostId != null &&
       hostId.isNotEmpty &&
-      (row.hostId == null || row.hostId!.isEmpty) &&
+      HostIdentity.ownHostIdOf(row) == null &&
       _anchorMayClaimHostId(rows, index, hostId)) {
     row = row.copyWith(hostId: hostId);
   }
@@ -1110,7 +1111,7 @@ List<FushiClientUrl> mergeLearnedHostAddresses(
     if (u.hostId == hostId && u.learned && !published.contains(u.url)) {
       continue; // host 不再公布的学到地址：删。
     }
-    if (u.hostId == null &&
+    if (HostIdentity.ownHostIdOf(u) == null &&
         !u.learned &&
         published.contains(u.url) &&
         _sameCertificate(u, anchor)) {
@@ -1231,7 +1232,7 @@ class InterconnectAddressLearner {
     if (!viaTunnel && !anchor.url.toLowerCase().startsWith('https://')) {
       return false;
     }
-    if (viaTunnel && (anchor.hostId == null || anchor.hostId!.isEmpty)) {
+    if (viaTunnel && HostIdentity.ownHostIdOf(anchor) == null) {
       return false;
     }
     final String? token = interconnectTokenFor(

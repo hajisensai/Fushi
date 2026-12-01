@@ -14,8 +14,9 @@
 /// 老地址的地址伪 id，[HostIdentity.baselineTag] 就是凭据哈希标签；等这台 host 第一次
 /// 报出真实 hostId，由 app 的领养事务把这些键一次搬到 hostId 名下。
 ///
-/// 守卫（`fushi/test/sync/host_identity_guard_test.dart`）：`hostId ??` 与
-/// `.hostId == null` 只许出现在本文件，别处一律经 [HostIdentity.of]。
+/// 守卫（`fushi/test/sync/host_identity_guard_test.dart`）：`hostId ??`（`copyWith` 的
+/// `hostId ?? this.hostId` 除外）与 `.hostId == null` 只许出现在本文件，别处判身份一律经
+/// [HostIdentity.of]，判「这行带没带 hostId」经 [HostIdentity.ownHostIdOf]。
 library;
 
 import 'package:fushi_engine/sync/sync_channel_scope.dart' show syncRemoteTag;
@@ -109,6 +110,10 @@ sealed class HostIdentity {
       addressKey: addressKeyOf(first.url),
     );
   }
+
+  /// 行上自己记着的 hostId（去首尾空白；空串当没有）。只看这一行，不认领：判「这条
+  /// 地址带没带 hostId」的唯一写法（守卫禁止别处写 `.hostId == null`）。
+  static String? ownHostIdOf(HostAddressFacts row) => _ownHostIdOf(row);
 
   /// 凭据作用域的基线标签（凭据的截断哈希，[syncRemoteTag]）。
   static String credentialTagOf(String credential) =>

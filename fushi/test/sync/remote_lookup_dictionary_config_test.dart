@@ -12,6 +12,8 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
         RemoteLookupDictionaryConfig,
         kRemoteLookupDictionariesField,
         kRemoteLookupDictionaryConfigAppliedField;
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdentity, HostIdentityBook;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -117,14 +119,13 @@ void main() {
     expect(FushiClientUrl.fromJson(off.toJson()).lookupEnabled, isFalse);
     expect(off.copyWith(deviceName: 'PC').lookupEnabled, isFalse);
     expect(off.isDictionaryLookupCandidate, isFalse);
+    expect(HostIdentity.addressKeyOf(' http://old:1/ '), 'http://old:1');
     expect(
-      remoteDictionaryHostIdOf(const FushiClientUrl(url: ' http://old:1/ ')),
-      'http://old:1',
-    );
-    expect(
-      remoteDictionaryHostIdOf(
+      HostIdentity.of(
         const FushiClientUrl(url: 'http://x:1', hostId: 'h'),
-      ),
+        const <FushiClientUrl>[],
+        fallbackToken: null,
+      )?.key,
       'h',
     );
   });
@@ -141,7 +142,9 @@ void main() {
           body: const <String, dynamic>{},
           timeout: const Duration(seconds: 1),
           authErrorMessage: 'x',
-          candidateFilter: (FushiClientUrl c) => c.hostId == 'hb',
+          candidateFilter:
+              (FushiClientUrl c, HostIdentityBook<FushiClientUrl> book) =>
+                  c.hostId == 'hb',
         );
     expect(sent.map((s) => s.host), <String>['b']);
     expect(outcome.candidate?.hostId, 'hb');
@@ -154,7 +157,9 @@ void main() {
           body: const <String, dynamic>{},
           timeout: const Duration(seconds: 1),
           authErrorMessage: 'x',
-          candidateFilter: (FushiClientUrl c) => false,
+          candidateFilter:
+              (FushiClientUrl c, HostIdentityBook<FushiClientUrl> book) =>
+                  false,
         );
     expect(sent, isEmpty);
     expect(none.allUnreachable, isFalse);
@@ -206,9 +211,9 @@ void main() {
       term: '猫',
       wildcards: false,
       maximumTerms: 5,
-      dictionaryConfigFor: (FushiClientUrl candidate) {
-        asked.add(candidate.hostId!);
-        return candidate.hostId == 'ha'
+      dictionaryConfigFor: (String hostKey) {
+        asked.add(hostKey);
+        return hostKey == 'ha'
             ? const RemoteLookupDictionaryConfig(
                 excluded: <String>{'Meikyo'},
                 order: <String>['Daijirin', 'JMdict'],

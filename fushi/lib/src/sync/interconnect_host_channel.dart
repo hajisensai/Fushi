@@ -5,7 +5,7 @@
 /// 体读取不受约束）、自建的 `http.Client` 没有关闭路径、候选按存储顺序试而不选路。
 /// 这里把这些收成一份：
 ///
-/// - **成员**：按 [InterconnectHostRef]（hostId；老条目按持久 URL）筛已启用地址，
+/// - **成员**：按 [InterconnectHostRef] 解出的 host 身份（[HostIdentity]）筛已启用地址，
 ///   可再叠一层会话绑定 [InterconnectHostBinding]（凭据 / 指纹必须与会话开始时一致）。
 /// - **选路**：[rankInterconnectCandidatesDetailed]（可达者优先、未核对的明文地址扣下）。
 /// - **凭据**：per-peer token（[interconnectTokenFor]）。

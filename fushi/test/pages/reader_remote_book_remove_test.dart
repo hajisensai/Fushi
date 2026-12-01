@@ -702,6 +702,10 @@ class _FakeInterconnectClient extends InterconnectSyncBackend {
   @override
   String? get resolvedHostBaseUrl => baseUrl;
 
+  /// 老条目（没有 hostId）的会话身份是它的地址伪 id（`HostIdentity.addressKeyOf`）。
+  @override
+  String? get resolvedHostIdentity => baseUrl;
+
   @override
   Future<List<RemoteBookInfo>> listRemoteBooks() async => <RemoteBookInfo>[
     if (!deleted.contains('Remote Book'))

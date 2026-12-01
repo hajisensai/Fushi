@@ -65,6 +65,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionaryEntry, DictionarySearchResult, DictionaryType;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
@@ -747,12 +748,13 @@ Future<String> _pair(WidgetTester tester, AppModel appModel) async {
 }
 
 Future<void> _unpair(AppModel appModel, String hostId) async {
-  await SyncRepository(appModel.database).updateFushiClientUrls((
-    List<FushiClientUrl> current,
-  ) {
+  final SyncRepository repo = SyncRepository(appModel.database);
+  final HostIdentityBook<FushiClientUrl> book = await repo
+      .getHostIdentityBook();
+  await repo.updateFushiClientUrls((List<FushiClientUrl> current) {
     List<FushiClientUrl> next = current;
     for (final FushiClientUrl u in current) {
-      if (remoteDictionaryHostIdOf(u) == hostId) {
+      if (book.identityOf(u)?.key == hostId) {
         next = withoutInterconnectHost(next, url: u.url, hostId: u.hostId);
       }
     }
@@ -761,10 +763,11 @@ Future<void> _unpair(AppModel appModel, String hostId) async {
 }
 
 Future<FushiClientUrl?> _pairedUrl(AppModel appModel, String hostId) async {
-  for (final FushiClientUrl u in await SyncRepository(
+  final HostIdentityBook<FushiClientUrl> book = await SyncRepository(
     appModel.database,
-  ).getFushiClientUrls()) {
-    if (remoteDictionaryHostIdOf(u) == hostId) return u;
+  ).getHostIdentityBook();
+  for (final FushiClientUrl u in book.rows) {
+    if (book.identityOf(u)?.key == hostId) return u;
   }
   return null;
 }
@@ -1824,11 +1827,10 @@ void main() {
 
           // ═══ 5. 离线 ═════════════════════════════════════════════════════
           await _scenario('5 offline', () async {
-            final List<FushiClientUrl> paired = await SyncRepository(
-              appModel.database,
-            ).getFushiClientUrls();
+            final HostIdentityBook<FushiClientUrl> paired =
+                await SyncRepository(appModel.database).getHostIdentityBook();
             _log(
-              '5 paired addresses for the host: ${paired.where((FushiClientUrl u) => remoteDictionaryHostIdOf(u) == hostId).map((FushiClientUrl u) => '${u.url}(enabled=${u.enabled},lookup=${u.lookupEnabled},learned=${u.learned})').toList()}',
+              '5 paired addresses for the host: ${paired.rows.where((FushiClientUrl u) => paired.identityOf(u)?.key == hostId).map((FushiClientUrl u) => '${u.url}(enabled=${u.enabled},lookup=${u.lookupEnabled},learned=${u.learned})').toList()}',
             );
             bool? reachable() =>
                 appModel.remoteDictionaryHostReachability[hostId]?.reachable;

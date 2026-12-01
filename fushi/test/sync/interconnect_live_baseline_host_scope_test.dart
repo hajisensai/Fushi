@@ -21,6 +21,8 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdIdentity, HostIdentity;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:path/path.dart' as p;
@@ -38,7 +40,17 @@ String _scoped(String logical, String hostId) =>
 
 /// 老条目（认不出 hostId）按配对凭据分槽的存储维度（BUG-4434 残留①）。
 String _credScoped(String logical, String token) =>
-    remoteScopedKey(logical, InterconnectScopeIdentity.credential(token).tag);
+    remoteScopedKey(logical, HostIdentity.credentialTagOf(token));
+
+/// [HostIdentity.of] 认领到的 hostId；认不出（凭据作用域 / 无身份）= null。
+String? _claimedHostIdOf(
+  FushiClientUrl candidate,
+  List<FushiClientUrl> all, {
+  required String? fallbackToken,
+}) => switch (HostIdentity.of(candidate, all, fallbackToken: fallbackToken)) {
+  HostIdIdentity(:final String hostId) => hostId,
+  _ => null,
+};
 
 Future<void> _seedBook(FushiDatabase db, String title) => db.insertEpubBook(
   EpubBooksCompanion.insert(
@@ -812,7 +824,7 @@ void main() {
     });
   });
 
-  group('interconnectScopeIdentityOf', () {
+  group('HostIdentity.of', () {
     test('认得出 hostId → host；认不出 → 所用凭据；没有凭据 → null', () {
       final FushiClientUrl a = FushiClientUrl(
         url: 'http://lan',
@@ -826,36 +838,34 @@ void main() {
       );
       final List<FushiClientUrl> all = <FushiClientUrl>[a, linked, other];
       expect(
-        interconnectScopeIdentityOf(linked, all, fallbackToken: 't'),
-        const InterconnectScopeIdentity.host('a'),
+        HostIdentity.of(linked, all, fallbackToken: 't'),
+        const HostIdentity.hostId('a'),
       );
       expect(
-        interconnectScopeIdentityOf(other, all, fallbackToken: 't'),
-        InterconnectScopeIdentity.credential('u'),
+        HostIdentity.of(other, all, fallbackToken: 't'),
+        HostIdentity.credentialScope(
+          credential: 'u',
+          addressKey: 'http://other',
+        ),
       );
       expect(
-        interconnectScopeIdentityOf(linked, <FushiClientUrl>[
-          linked,
-        ], fallbackToken: null),
+        HostIdentity.of(linked, <FushiClientUrl>[linked], fallbackToken: null),
         isNull,
       );
       expect(
-        InterconnectScopeIdentity.credential('u').tag,
-        isNot(InterconnectScopeIdentity.credential('t').tag),
+        HostIdentity.credentialTagOf('u'),
+        isNot(HostIdentity.credentialTagOf('t')),
       );
     });
   });
 
-  group('interconnectScopeHostIdOf', () {
+  group('HostIdentity.of 认领 hostId', () {
     const String fpA = 'aa:bb:cc';
     const String fpB = 'dd:ee:ff';
 
     test('自带 hostId 的候选就用它', () {
       final FushiClientUrl c = FushiClientUrl(url: 'http://x', hostId: 'h');
-      expect(
-        interconnectScopeHostIdOf(c, <FushiClientUrl>[c], fallbackToken: 't'),
-        'h',
-      );
+      expect(_claimedHostIdOf(c, <FushiClientUrl>[c], fallbackToken: 't'), 'h');
     });
 
     test('老条目回落全局凭据、与带 hostId 的地址同一份 → 认领那台', () {
@@ -866,7 +876,7 @@ void main() {
       );
       final FushiClientUrl legacy = FushiClientUrl(url: 'http://ddns');
       expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
+        _claimedHostIdOf(legacy, <FushiClientUrl>[
           a,
           legacy,
         ], fallbackToken: 't'),
@@ -885,7 +895,7 @@ void main() {
         token: 'u',
       );
       expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
+        _claimedHostIdOf(legacy, <FushiClientUrl>[
           a,
           legacy,
         ], fallbackToken: 't'),
@@ -910,8 +920,8 @@ void main() {
         fingerprintSha256: fpA.toUpperCase(),
       );
       final List<FushiClientUrl> all = <FushiClientUrl>[a, other, same];
-      expect(interconnectScopeHostIdOf(other, all, fallbackToken: 't'), isNull);
-      expect(interconnectScopeHostIdOf(same, all, fallbackToken: 't'), 'a');
+      expect(_claimedHostIdOf(other, all, fallbackToken: 't'), isNull);
+      expect(_claimedHostIdOf(same, all, fallbackToken: 't'), 'a');
     });
 
     test('与两台 host 都对得上 → 来源不可考，认不出', () {
@@ -919,7 +929,7 @@ void main() {
       final FushiClientUrl b = FushiClientUrl(url: 'http://b', hostId: 'b');
       final FushiClientUrl legacy = FushiClientUrl(url: 'http://c');
       expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
+        _claimedHostIdOf(legacy, <FushiClientUrl>[
           a,
           b,
           legacy,

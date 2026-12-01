@@ -1,0 +1,13 @@
+## BUG-5718 · 老 host 学到 hostId 后「仅从本机移除」的远端书重新出现
+- **报告**：2026-12-01（批 3 B5 HostIdentity 收口时盘点出的残留，不是用户报的）
+- **真实性**：✅ 真 bug。从代码路径推出，没有在真机上复现。「仅从本机移除」清单按来源身份记账：
+  - 清单存在 `fushi/lib/src/models/preferences_repository.dart:982` 的 `hidden_remote_books`。
+  - 来源身份取自 `fushi/lib/src/sync/remote_book_source_host.dart:54`，也就是 `HostIdentity.key`。
+  - 学不到 hostId 的老 host 记的是地址伪 id；这台 host 第一次报出 hostId 后，身份变成 hostId。
+  - 领养事务（`fushi/lib/src/sync/host_identity_adoption.dart` 的 `_adopters`）不搬这条偏好。原因是它走 `PreferencesRepository` 的内存缓存，在库事务里改了库，也会被缓存整表写回盖掉。
+  - 结果：隐藏的书重新出现在书架上。
+- **[ ] ① 未修复**：根本方案有两种，二选一后把这条偏好加进 `_adopters`：
+  - 把这条偏好的写口收进 `SyncRepository` 一侧；
+  - 或者让领养在事务提交后经偏好缓存再同步写一次，并以事务结果为准。
+- **[ ] ② 未加自动化测试**：修的时候在 `fushi/test/sync/host_identity_adoption_test.dart` 加一类用例。
+- **备注**：与 BUG-5719、BUG-5720 是同一个机制：状态按 host 记账，但领养清单没覆盖到。
