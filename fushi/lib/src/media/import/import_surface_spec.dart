@@ -314,10 +314,6 @@ class ImportSurfaceSpec {
   int get sourceEntranceIndex => methods.length + 2;
 }
 
-/// 本域网络来源可选的传输：取自种类登记 [SourceLibraryKind.networkTransports]（唯一
-/// 真相源；`_NetworkSourceFormDialog` 的协议分段、「网络共享」说明与扫描器的传输校验
-/// 都从它派生，IM10）。
-
 /// 传输 id 的显示名（协议名不翻译）。
 String importNetworkTransportLabel(String transport) => switch (transport) {
   'sftp' => 'SFTP',
@@ -327,6 +323,8 @@ String importNetworkTransportLabel(String transport) => switch (transport) {
 };
 
 /// 「网络共享」块 / 「添加来源 › 网络」的说明：按本域真实传输派生，
-/// 如 `SFTP · WebDAV · AList`。
+/// 如 `SFTP · WebDAV · AList`。本域网络来源可选的传输取自种类登记
+/// [SourceLibraryKind.networkTransports]（唯一真相源；`_NetworkSourceFormDialog` 的协议
+/// 分段、「网络共享」说明与扫描器的传输校验都从它派生，IM10）。
 String importNetworkTransportsSummary(SourceLibraryKind kind) =>
     kind.networkTransports.map(importNetworkTransportLabel).join(' · ');
