@@ -843,13 +843,12 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   Future<void> _deleteUrl(int index) async {
     final String url = _urls[index].url;
     final HostIdentity? identity = _book.identityOf(_urls[index]);
-    final String? fallbackToken = _storedToken;
     final String hostName =
         (_urls[index].deviceName?.trim().isNotEmpty ?? false)
         ? _urls[index].deviceName!.trim()
         : url;
     final int removed =
-        _urls.length - withoutInterconnectHost(_book, url: url).length;
+        _urls.length - withoutInterconnectHost(_urls, url: url).length;
     if (removed > 1) {
       final bool confirmed = await showFushiConfirmDialog(
         context: context,
@@ -863,10 +862,8 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       if (!confirmed) return;
     }
     await _mutateUrls(
-      (List<FushiClientUrl> current) => withoutInterconnectHost(
-        HostIdentityBook<FushiClientUrl>(current, fallbackToken: fallbackToken),
-        url: url,
-      ),
+      (List<FushiClientUrl> current) =>
+          withoutInterconnectHost(current, url: url),
     );
     // 这台 host 的地址删光了（真解除配对）才问服务器词典设置要不要一起忘掉。
     // 按身份（[HostIdentity] 的相等：hostId，或同一份配对凭据）判这台 host 还有没有地址。

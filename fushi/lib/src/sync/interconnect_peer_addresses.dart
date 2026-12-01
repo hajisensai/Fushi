@@ -140,23 +140,28 @@ InterconnectPeerAddressSlot? interconnectPeerAddressSlotOf(
   );
 }
 
-/// 「忘记这台 host」：去掉 [url] 那一行；它属于一台带 hostId 的 host（[HostIdentity.of]，
-/// 含被认领到它的老地址）时删的是**那台 host** 的全部地址——同组其余地址都带着它的
-/// token，只删一行等于没解绑（剩下的照常同步，被删的 learned 地址 10 分钟内还会被
-/// 学回来）。认不出 hostId 的老条目只删那一行。设置页地址行的删除与控制通道
-/// `peer forget` 共用。
+/// 「忘记这台 host」：去掉 [url] 那一行；那一行**自己记着** hostId（
+/// [HostIdentity.ownHostIdOf]）时删的是行上记着同一 hostId 的全部地址——同组其余地址
+/// 都带着它的 token，只删一行等于没解绑（剩下的照常同步，被删的 learned 地址 10 分钟
+/// 内还会被学回来）。行上没记 hostId 的老条目只删那一行。设置页地址行的删除与控制
+/// 通道 `peer forget` 共用。
+///
+/// 删除粒度刻意按「行上记的 hostId」而不按 [HostIdentity.of] 的认领结果（批 3 B5
+/// 复审）：被认领到某台 host 的手输老地址（如一条已失效的 DDNS 别名）删它只删那一行，
+/// 删那台 host 的任一行也不连带删它——否则用户再没有办法只删一条失效别名。是否改成
+/// 按认领整台删属用户可见行为变化，已登记拍板台，拍板前保持这个语义。
 List<FushiClientUrl> withoutInterconnectHost(
-  HostIdentityBook<FushiClientUrl> book, {
+  Iterable<FushiClientUrl> rows, {
   required String url,
 }) {
-  HostIdentity? identity;
-  for (final FushiClientUrl u in book.rows) {
-    if (u.url == url) identity = book.identityOf(u);
+  String? hostId;
+  for (final FushiClientUrl u in rows) {
+    if (u.url == url) hostId = HostIdentity.ownHostIdOf(u);
   }
   return <FushiClientUrl>[
-    for (final FushiClientUrl u in book.rows)
+    for (final FushiClientUrl u in rows)
       if (u.url != url &&
-          (identity is! HostIdIdentity || book.identityOf(u) != identity))
+          (hostId == null || HostIdentity.ownHostIdOf(u) != hostId))
         u,
   ];
 }

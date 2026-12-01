@@ -23,7 +23,6 @@ import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/sync_backend_type.dart';
-import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -1265,21 +1264,20 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   // 忘记本机作为 client 记住的一台 host：与设置页地址行「删除」同一变换
   // [withoutInterconnectHost]，经 [SyncRepository.updateFushiClientUrls] 串行写库
-  // （与后台地址学习、链接配对互斥）。按 hostId 认：同一台 host 的全部地址一起删。
+  // （与后台地址学习、链接配对互斥）。按行上记的 hostId 认：同一 hostId 的全部地址一起删。
   CtlRoute.delete('/api/admin/peers/hosts/:host', (CtlCall call) async {
     _requireConfirm(call, '忘记 host');
     final SyncRepository repo = SyncRepository(context.appModel.database);
     final ({String url, String? hostId}) target = resolveForgetHost(
-      await repo.getHostIdentityBook(),
+      await repo.getFushiClientUrls(),
       call.params['host']!,
     );
-    final String? fallbackToken = await repo.getFushiClientToken();
     int removed = 0;
     final List<FushiClientUrl> after = await repo.updateFushiClientUrls((
       List<FushiClientUrl> current,
     ) {
       final List<FushiClientUrl> next = withoutInterconnectHost(
-        HostIdentityBook<FushiClientUrl>(current, fallbackToken: fallbackToken),
+        current,
         url: target.url,
       );
       removed = current.length - next.length;

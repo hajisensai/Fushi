@@ -423,22 +423,20 @@ void main() {
     ];
 
     test('resolveForgetHost：hostId 优先，其次地址、设备名', () {
-      final HostIdentityBook<FushiClientUrl> book =
-          HostIdentityBook<FushiClientUrl>(urls, fallbackToken: null);
-      expect(resolveForgetHost(book, 'h1'), (
+      expect(resolveForgetHost(urls, 'h1'), (
         url: 'https://10.0.0.2:7000',
         hostId: 'h1',
       ));
-      expect(resolveForgetHost(book, 'https://[fd00::2]:7000'), (
+      expect(resolveForgetHost(urls, 'https://[fd00::2]:7000'), (
         url: 'https://[fd00::2]:7000',
         hostId: 'h1',
       ));
-      expect(resolveForgetHost(book, 'Old'), (
+      expect(resolveForgetHost(urls, 'Old'), (
         url: 'http://legacy:7000',
         hostId: null,
       ));
       expect(
-        () => resolveForgetHost(book, 'nope'),
+        () => resolveForgetHost(urls, 'nope'),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 404),
         ),
@@ -446,22 +444,69 @@ void main() {
     });
 
     test('withoutInterconnectHost：有 hostId 删整台 host，老条目只删一行', () {
-      final HostIdentityBook<FushiClientUrl> book =
-          HostIdentityBook<FushiClientUrl>(urls, fallbackToken: null);
       expect(
         withoutInterconnectHost(
-          book,
+          urls,
           url: 'https://[fd00::2]:7000',
         ).map((FushiClientUrl u) => u.url),
         <String>['http://legacy:7000'],
       );
       expect(
         withoutInterconnectHost(
-          book,
+          urls,
           url: 'http://legacy:7000',
         ).map((FushiClientUrl u) => u.url),
         <String>['https://10.0.0.2:7000', 'https://[fd00::2]:7000'],
       );
+    });
+
+    // 批 3 B5 复审：删除粒度是「行上记的 hostId」，不是 [HostIdentity.of] 的认领结果。
+    // 凭同一份凭据被认领到 h1 的手输老地址（失效的 DDNS 别名）只删它自己；删 h1 的
+    // 任一行也不连带删它。
+    group('被认领的手输老地址', () {
+      const List<FushiClientUrl> claimed = <FushiClientUrl>[
+        FushiClientUrl(
+          url: 'http://10.0.0.2:7000',
+          hostId: 'h1',
+          token: 'T',
+          deviceName: 'PC',
+        ),
+        FushiClientUrl(url: 'http://dead-ddns:7000', token: 'T'),
+      ];
+
+      test('前提：老地址确实被认领到 h1', () {
+        final HostIdentityBook<FushiClientUrl> book =
+            HostIdentityBook<FushiClientUrl>(claimed, fallbackToken: null);
+        expect(book.identityOf(claimed[1]), const HostIdentity.hostId('h1'));
+      });
+
+      test('删被认领的老地址只删那一行', () {
+        expect(
+          withoutInterconnectHost(
+            claimed,
+            url: 'http://dead-ddns:7000',
+          ).map((FushiClientUrl u) => u.url),
+          <String>['http://10.0.0.2:7000'],
+        );
+        expect(resolveForgetHost(claimed, 'http://dead-ddns:7000'), (
+          url: 'http://dead-ddns:7000',
+          hostId: null,
+        ));
+      });
+
+      test('删 h1 的行不连带删被认领的老地址', () {
+        expect(
+          withoutInterconnectHost(
+            claimed,
+            url: 'http://10.0.0.2:7000',
+          ).map((FushiClientUrl u) => u.url),
+          <String>['http://dead-ddns:7000'],
+        );
+        expect(resolveForgetHost(claimed, 'h1'), (
+          url: 'http://10.0.0.2:7000',
+          hostId: 'h1',
+        ));
+      });
     });
   });
 

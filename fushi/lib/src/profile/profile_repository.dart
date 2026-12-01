@@ -668,8 +668,9 @@ class ProfileRepository {
       // 真 hostId 不透明，照常导出。
       if (row.category == ProfileKeys.categoryRemoteDictionaryMeta) {
         final String? hostId = remoteDictionaryHostIdOfProfileKey(row.key);
-        if (hostId == null || HostIdentity.isAddressDerivedKey(hostId))
+        if (hostId == null || HostIdentity.isAddressDerivedKey(hostId)) {
           continue;
+        }
       }
       settings.add(
         ProfileSettingEntry(

@@ -29,7 +29,7 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart'
     show HostDownloadJob, HostDownloadTarget;
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
-    show interconnectPeerRepresentatives;
+    show groupInterconnectPeers;
 import 'package:fushi/src/sync/sync_activity.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart'
     show SyncAssetChannelScope, SyncChannel, syncAssetChannelScopeOf;
@@ -530,29 +530,33 @@ int parseDownloadPriority(String raw) => switch (raw.trim()) {
 
 // ── 互联（第二轮）───────────────────────────────────────────────────
 
-/// `peer forget <hostId|url|设备名>` → 要删的那一行 URL 与它所属 host 的 hostId
-/// （[HostIdentity.of]；是 hostId 时整台 host 的地址一起删，见
-/// [withoutInterconnectHost]）。按 hostId 认优先：同一台 host 的地址会随它换 IP 被自动
-/// 增删，URL 不是稳定身份。
+/// `peer forget <hostId|url|设备名>` → 要删的那一行 URL 与它**行上记着**的 hostId
+/// （[HostIdentity.ownHostIdOf]；有 hostId 时行上记着同一 hostId 的地址一起删，见
+/// [withoutInterconnectHost] 的删除粒度）。按 hostId 认优先：同一台 host 的地址会随它
+/// 换 IP 被自动增删，URL 不是稳定身份。设备名按「行上记的 hostId」分组找代表（与删除
+/// 粒度同一口径：被认领的手输老地址自成一组，叫它的名字只删它自己）。
 ({String url, String? hostId}) resolveForgetHost(
-  HostIdentityBook<FushiClientUrl> book,
+  List<FushiClientUrl> rows,
   String selector,
 ) {
-  String? hostIdOf(FushiClientUrl u) => switch (book.identityOf(u)) {
-    HostIdIdentity(:final String hostId) => hostId,
-    _ => null,
-  };
-  final List<FushiClientUrl> members = book.membersOf(
-    HostIdentity.hostId(selector),
-  );
-  if (members.isNotEmpty) return (url: members.first.url, hostId: selector);
-  for (final FushiClientUrl u in book.rows) {
-    if (u.url == selector) return (url: u.url, hostId: hostIdOf(u));
+  for (final FushiClientUrl u in rows) {
+    if (HostIdentity.ownHostIdOf(u) == selector) {
+      return (url: u.url, hostId: selector);
+    }
   }
-  final List<FushiClientUrl> byName = <FushiClientUrl>[
-    for (final FushiClientUrl u in interconnectPeerRepresentatives(book))
-      if (u.deviceName == selector) u,
-  ];
+  for (final FushiClientUrl u in rows) {
+    if (u.url == selector) {
+      return (url: u.url, hostId: HostIdentity.ownHostIdOf(u));
+    }
+  }
+  final List<FushiClientUrl> byName = <FushiClientUrl>[];
+  for (final List<FushiClientUrl> g in groupInterconnectPeers(rows)) {
+    final FushiClientUrl rep = g.firstWhere(
+      (FushiClientUrl u) => !u.learned,
+      orElse: () => g.first,
+    );
+    if (rep.deviceName == selector) byName.add(rep);
+  }
   if (byName.length > 1) {
     throw CtlFailure.conflict('有多台 host 叫「$selector」，请改用 hostId（peer ls 查看）');
   }

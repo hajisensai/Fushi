@@ -278,14 +278,55 @@ class InterconnectSyncBackend extends SyncBackend
         SourceShareRemote {
   InterconnectSyncBackend._({FushiProbe? probe})
     : _probe = probe ?? _defaultFushiProbe,
-      _candidateFilter = null;
+      _candidateFilter = null {
+    _followPairingWrites();
+  }
   static final InterconnectSyncBackend instance = InterconnectSyncBackend._();
 
-  /// Test seam: inject a fake reachability probe.
+  /// Test seam: inject a fake reachability probe. [followPairingWrites] 同单例：
+  /// 跟随配对列表写入（[_followPairingWrites]）；测试实例默认不挂，免得静态广播上
+  /// 留下指向已关库的监听者。
   @visibleForTesting
-  InterconnectSyncBackend.withProbe(FushiProbe probe)
-    : _probe = probe,
-      _candidateFilter = null;
+  InterconnectSyncBackend.withProbe(
+    FushiProbe probe, {
+    bool followPairingWrites = false,
+  }) : _probe = probe,
+       _candidateFilter = null {
+    if (followPairingWrites) _followPairingWrites();
+  }
+
+  /// 配对列表每次落盘（[SyncRepository.fushiClientUrlsRevision]，含后台地址学习补上
+  /// hostId）都按最近一次 [_loadConfig] 的仓库重读配置：会话身份（[_activeHostIdentity]
+  /// / [_scopeIdentity]）由 [_loadConfig] 按新账本重算，不停在选路那一刻。单例与进程
+  /// 同寿，从不摘掉；一次性实例（[InterconnectSyncBackend.scopedToHost]）不挂。
+  void _followPairingWrites() {
+    final VoidCallback listener = () {
+      final SyncRepository? repo = _learnRepo;
+      if (repo == null) return;
+      unawaited(
+        _loadConfig(repo).then<void>(
+          (_) {},
+          onError: (Object e, StackTrace st) => debugPrint(
+            '[fushi-client] reload after pairing write failed: $e',
+          ),
+        ),
+      );
+    };
+    _pairingWriteListener = listener;
+    SyncRepository.fushiClientUrlsRevision.addListener(listener);
+  }
+
+  /// [_followPairingWrites] 挂上的监听者（没挂 = null）。
+  VoidCallback? _pairingWriteListener;
+
+  /// 测试收尾：摘掉 `withProbe(followPairingWrites: true)` 挂上的监听者。
+  @visibleForTesting
+  void stopFollowingPairingWrites() {
+    final VoidCallback? listener = _pairingWriteListener;
+    if (listener == null) return;
+    SyncRepository.fushiClientUrlsRevision.removeListener(listener);
+    _pairingWriteListener = null;
+  }
 
   /// 只连**一台** host 的会话（[hostId] 是 [HostIdentity.key]：配对记下 / 认领到的
   /// hostId，学不到 hostId 的老条目是它的地址伪 id）。
@@ -789,9 +830,17 @@ class InterconnectSyncBackend extends SyncBackend
   @override
   Future<String?> get currentEmail async => 'hibiki';
 
+  /// [_loadConfig] 的发起序号与已落地序号：并发的两次读取（restoreAuth 与写入广播）
+  /// 只让后发起的那次生效，先发起的晚到时不拿旧账本盖新账本。
+  int _loadSerial = 0;
+  int _appliedLoadSerial = 0;
+
   Future<void> _loadConfig(SyncRepository repo) async {
+    final int serial = ++_loadSerial;
     final HostIdentityBook<FushiClientUrl> book = await repo
         .getHostIdentityBook();
+    if (serial < _appliedLoadSerial) return;
+    _appliedLoadSerial = serial;
     final bool Function(FushiClientUrl, HostIdentityBook<FushiClientUrl>)?
     filter = _candidateFilter;
     final List<FushiClientUrl> candidates = book.rows
@@ -826,6 +875,35 @@ class InterconnectSyncBackend extends SyncBackend
     _token = token;
     _book = book;
     _learnRepo = repo;
+    // 会话没作废（启用地址 / 指纹 / 凭据都没变）时，已选候选的**身份**仍可能变了：
+    // 后台地址学习给它补上了 hostId、另一行的 hostId 让它被认领、凭据作用域的规范键随
+    // 老地址增删而变。配对写口已在同一事务里把旧键名下的状态并进新键（批 3 B5），会话
+    // 身份必须跟着换到新键，否则此后按 host 记账的写入（词典目录、来源账本、复习目录）
+    // 继续落在旧键上，成为孤儿。
+    final FushiClientUrl? active = _activeCandidate;
+    if (_sessionResolved && active != null) {
+      for (final FushiClientUrl c in candidates) {
+        if (c.url == active.url) {
+          _adoptActiveCandidate(c);
+          break;
+        }
+      }
+    }
+  }
+
+  /// 会话落在 [chosen] 上：按当前账本定它的身份（[HostIdentity.of]，唯一口径——会话
+  /// 身份、词典目录 / 查词过滤、基线作用域同出一处），身份变了（含首次）自增
+  /// [_hostScopeSerial]，在途的钉住调用经 [checkHostPin] 放弃（BUG-4434）。同一台 host
+  /// 的地址之间切换（同 hostId，或同一份配对凭据的老条目）不算变。[chosen] 必有凭据，
+  /// 身份必非 null。
+  void _adoptActiveCandidate(FushiClientUrl chosen) {
+    final HostIdentity scopeId = _book.identityOf(chosen)!;
+    _activeHostIdentity = scopeId.key;
+    _activeCandidate = chosen;
+    if (_hostScopeSerial == 0 || scopeId != _scopeIdentity) {
+      _scopeIdentity = scopeId;
+      _hostScopeSerial++;
+    }
   }
 
   /// 选路成功后用来学习 host 地址集的仓库（最近一次 [_loadConfig] 的那个）。
@@ -990,18 +1068,7 @@ class InterconnectSyncBackend extends SyncBackend
       clearCache();
     }
     _registerPinnedNativeOrigin(normalized, chosen.fingerprintSha256);
-    // 唯一的身份口径（[HostIdentity.of]）：会话身份、词典目录 / 查词过滤、基线作用域
-    // 同出一处，同步编排的词典阶段拿到的身份才能与目录行对上。选中的候选必有凭据，
-    // 身份必非 null。
-    final HostIdentity scopeId = _book.identityOf(chosen)!;
-    _activeHostIdentity = scopeId.key;
-    _activeCandidate = chosen;
-    // 基线作用域（BUG-4434）：选中候选的身份变了（含首次）才算换 host。同一台
-    // host 的地址之间切换（同 hostId，或同一份配对凭据的老条目）不算。
-    if (_hostScopeSerial == 0 || scopeId != _scopeIdentity) {
-      _scopeIdentity = scopeId;
-      _hostScopeSerial++;
-    }
+    _adoptActiveCandidate(chosen);
     _sessionResolved = true;
     final SyncRepository? repo = _learnRepo;
     if (repo != null) {

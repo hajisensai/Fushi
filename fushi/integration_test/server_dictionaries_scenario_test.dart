@@ -755,13 +755,7 @@ Future<void> _unpair(AppModel appModel, String hostId) async {
     List<FushiClientUrl> next = current;
     for (final FushiClientUrl u in current) {
       if (book.identityOf(u)?.key == hostId) {
-        next = withoutInterconnectHost(
-          HostIdentityBook<FushiClientUrl>(
-            next,
-            fallbackToken: book.fallbackToken,
-          ),
-          url: u.url,
-        );
+        next = withoutInterconnectHost(next, url: u.url);
       }
     }
     return next;
