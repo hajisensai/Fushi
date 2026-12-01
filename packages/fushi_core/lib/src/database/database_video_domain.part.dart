@@ -1631,32 +1631,6 @@ mixin _FushiDbVideoDomain
             ..where(($VideoSourceScrapeRunsTable t) => t.id.equals(runId)))
           .write(patch.copyWith(id: const Value<int>.absent()));
 
-  /// 上一个进程留下的 `running` 刮削 run 一律收成 `interrupted`，返回收了几条。
-  ///
-  /// 硬退出跑不到 HomePage.dispose，`running` 行否则永远挂着「进行中」；真在跑的任务
-  /// 活不过进程边界，终态行不动。由**宿主进程**在发起本进程任何刮削批次之前调一次：
-  /// app 主进程开好主库会话后（`AppModel.initialise`）、服务端开库后
-  /// （`runWithServerRuntime`）。F8 之前它挂在开库的 beforeOpen 里按 `isMainProcess`
-  /// 跑——开库层替业务表做事，且任何一次主进程侧开库（备份恢复 / 路径改写 / 数据根迁移
-  /// 临时开的库）都会把同进程里正在跑的 run 误收成中断。
-  Future<int> interruptStaleVideoScrapeRuns() {
-    final int interruptedAt = DateTime.now().millisecondsSinceEpoch;
-    return (update(
-          videoSourceScrapeRuns,
-        )..where(($VideoSourceScrapeRunsTable t) => t.status.equals('running')))
-        .write(
-          VideoSourceScrapeRunsCompanion(
-            status: const Value<String>('interrupted'),
-            phase: const Value<String?>('interrupted'),
-            lastError: const Value<String?>(
-              'Application ended before the scrape completed',
-            ),
-            updatedAt: Value<int>(interruptedAt),
-            finishedAt: Value<int?>(interruptedAt),
-          ),
-        );
-  }
-
   Future<VideoSourceScrapeRunRow?> getVideoSourceScrapeRun(int runId) =>
       (select(videoSourceScrapeRuns)
             ..where(($VideoSourceScrapeRunsTable t) => t.id.equals(runId)))
@@ -1719,8 +1693,14 @@ mixin _FushiDbVideoDomain
           .getSingleOrNull() !=
       null;
 
-  /// 进程异常退出不会经过 Flutter dispose；下次启动把遗留 running 任务诚实标成
-  /// interrupted，避免任务面板永久显示正在运行。
+  /// 上一个进程留下的 `running` 刮削 run 一律收成 `interrupted`，返回收了几条。
+  ///
+  /// 硬退出跑不到 HomePage.dispose，`running` 行否则永远挂着「进行中」；真在跑的任务
+  /// 活不过进程边界，终态行不动。由**宿主进程**在发起本进程任何刮削批次之前调一次：
+  /// app 主进程开好主库会话后（`AppModel.initialise`）、服务端开库后
+  /// （`runWithServerRuntime`）。F8 之前它挂在开库的 beforeOpen 里按 `isMainProcess`
+  /// 跑——开库层替业务表做事，且任何一次主进程侧开库（备份恢复 / 路径改写 / 数据根迁移
+  /// 临时开的库）都会把同进程里正在跑的 run 误收成中断。
   Future<int> interruptStaleVideoSourceScrapeRuns({int? finishedAt}) {
     final int now = finishedAt ?? DateTime.now().millisecondsSinceEpoch;
     return (update(
@@ -1729,8 +1709,10 @@ mixin _FushiDbVideoDomain
         .write(
           VideoSourceScrapeRunsCompanion(
             status: const Value<String>('interrupted'),
-            phase: const Value<String>('interrupted'),
-            lastError: const Value<String>('应用在任务完成前退出'),
+            phase: const Value<String?>('interrupted'),
+            lastError: const Value<String?>(
+              'Application ended before the scrape completed',
+            ),
             updatedAt: Value<int>(now),
             finishedAt: Value<int?>(now),
           ),

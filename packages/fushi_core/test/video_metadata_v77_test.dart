@@ -452,7 +452,7 @@ void main() {
   });
 
   // F8：开库层不再替业务表收尾（beforeOpen 只管 schema）。硬退出留下的 `running` run
-  // 由宿主进程在发起刮削之前调 interruptStaleVideoScrapeRuns 收掉；开库本身（含主进程侧
+  // 由宿主进程在发起刮削之前调 interruptStaleVideoSourceScrapeRuns 收掉；开库本身（含主进程侧
   // 临时开的库）一行都不动。
   test(
     'opening the database leaves runs alone; the host interrupts stale ones',
@@ -494,7 +494,7 @@ void main() {
         reason: 'opening the database must not touch business rows',
       );
 
-      expect(await reopened.interruptStaleVideoScrapeRuns(), 1);
+      expect(await reopened.interruptStaleVideoSourceScrapeRuns(), 1);
       final VideoSourceScrapeRunRow recovered = (await reopened
           .getVideoSourceScrapeRun(runId))!;
       expect(recovered.status, 'interrupted');
