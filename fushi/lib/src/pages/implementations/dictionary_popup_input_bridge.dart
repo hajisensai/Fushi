@@ -61,10 +61,6 @@ class DictionaryPopupInputSpec {
 /// 靠 spec 相等性决定要不要重新注入，顺序抖动会造成无谓的重复注入）。同一 token
 /// 在多个 action 上重复绑定时只保留一次。
 ///
-/// 注册表尚未装载（[FushiShortcutRegistry.isLoaded] 为 false）时返回空 spec：那时
-/// `bindingsFor` 对每个动作都返回空集，与「用户主动清空了绑定」在数据上不可区分，
-/// 按空表下发即可（弹窗侧不拦任何键），等装载完成宿主会再注入一次真表。
-///
 /// **恒减去 [ShortcutScope.dictionaryPopup] 已占用的绑定**：切词条 / 制卡是**弹窗内**
 /// 的动作，必须在弹窗里生效，宿主不能把它们抢走。这条是不变式而不是各宿主的选项——
 /// 视频页尤其需要：它的 dismiss 语义是「浮层可见时**任一**已映射的视频快捷键先关浮层」
@@ -74,8 +70,6 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecFor({
   required FushiShortcutRegistry registry,
   required Iterable<ShortcutAction> actions,
 }) {
-  if (!registry.isLoaded) return const DictionaryPopupInputSpec();
-
   final Set<String> reservedKeys = <String>{};
   final Set<int> reservedButtons = <int>{};
   for (final ShortcutAction action in ShortcutAction.actionsForScope(
@@ -121,7 +115,6 @@ DictionaryPopupInputSpec withPopupArrowPageTurnKeys(
   required ShortcutScope scope,
   required Set<ShortcutAction> pageTurnActions,
 }) {
-  if (!registry.isLoaded) return base;
   final Set<String> reserved = <String>{
     for (final ShortcutAction action in ShortcutAction.actionsForScope(
       ShortcutScope.dictionaryPopup,

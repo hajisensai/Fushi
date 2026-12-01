@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-939 / BUG-452: on Android the Material focus ring lit by a gamepad /
 /// D-pad key event would NOT clear on a touch swipe (and never on a controller
@@ -128,6 +129,7 @@ void main() {
       'a nav key arms the ring, then a swipe (PointerMove) drops it to touch',
       (WidgetTester tester) async {
         final GamepadService service = GamepadService(
+          registry: defaultShortcutRegistry(),
           navigatorKey: GlobalKey<NavigatorState>(),
         );
         // start() installs the same platform-independent highlight tracking that

@@ -3,6 +3,7 @@ import 'rules/host_assembly_shape.dart';
 import 'rules/no_legacy_design_import.dart';
 import 'rules/no_raw_design_controls.dart';
 import 'rules/platform_dirs_via_app_paths.dart';
+import 'rules/preferences_via_prefs_core.dart';
 import 'rules/process_entry_claims_scratch_session.dart';
 import 'rules/pure_dart_package_imports.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
@@ -13,6 +14,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   NoLegacyDesignImport(),
   NoRawDesignControls(),
   PlatformDirsViaAppPaths(),
+  PreferencesViaPrefsCoreRule(),
   ProcessEntryClaimsScratchSession(),
   PureDartPackageImports(),
   TreeBytesViaStorageWalk(),

@@ -60,8 +60,7 @@ List<CtlRoute> buildMusicImportCtlRoutes(
     plugins: () => isMusicPluginSourcesAvailable
         ? context.appModel.musicPluginManager
         : null,
-    prefs: () =>
-        context.appModel.isPreferencesReady ? context.appModel.prefsRepo : null,
+    prefs: () => context.appModel.prefsRepo,
     exportLyrics: (MusicLyricsTrackRef track, String format, bool overwrite) =>
         _exportLyrics(context.appModel.musicLyrics, track, format, overwrite),
     audioCd: const MusicCtlAudioCd(

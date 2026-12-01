@@ -285,7 +285,10 @@ void main() {
       }
       expect(seen, hasLength(2));
 
-      await expectLater(db.profileUidOf(987654), throwsStateError);
+      await expectLater(
+        db.profileUidOf(987654),
+        throwsA(isA<ProfileNotFoundException>()),
+      );
     },
   );
 }

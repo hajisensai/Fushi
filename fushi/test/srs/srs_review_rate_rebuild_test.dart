@@ -28,6 +28,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 卡面 build 记录：（卡 id, 是否答案面）。
 final List<(String, bool)> _faceBuilds = <(String, bool)>[];
@@ -77,6 +78,7 @@ void main() {
     // 复习页按快捷键注册表解析按键：装出厂默认（真 app 在 initialise 里装）。
     final AppModel app = AppModel(testPlatformServices())
       ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+    await ensureMemoryPrefs(app, tester: tester);
     final ProviderContainer container = ProviderContainer(
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => app),

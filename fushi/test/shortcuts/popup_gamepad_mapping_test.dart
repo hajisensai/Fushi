@@ -159,14 +159,6 @@ void main() {
       expect(homeCalls, isEmpty);
       expect(videoCalls, <String>['entry:next']);
     });
-
-    test('registry 为 null（测试宿主）时安全返回 false', () {
-      DictionaryPopupGamepadRegistry.push(recordingHooks(<String>[]));
-      expect(
-        tryDictionaryPopupGamepadButton(null, GamepadButton.dpadDown),
-        isFalse,
-      );
-    });
   });
 
   group('右摇杆滚动采集', () {
