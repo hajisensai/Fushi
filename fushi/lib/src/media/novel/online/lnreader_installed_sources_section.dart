@@ -303,7 +303,7 @@ class _LnReaderInstalledSourcesSectionState
           ),
           if (all.isEmpty && !_ready)
             const SliverToBoxAdapter(child: InstalledSourcesSkeleton())
-          else if (widget.manager.stateError != null)
+          else if (widget.manager.loadError != null)
             // 没读出来：列表是空占位，不是「还没有小说源」（见 [LnReaderStateErrorNotice]）。
             SliverToBoxAdapter(
               child: LnReaderStateErrorNotice(manager: widget.manager),
@@ -456,7 +456,7 @@ class _LnReaderInstalledSourcesSectionState
       title: plugin.name,
       enabled: plugin.enabled,
       onEnabledChanged: (bool value) =>
-          unawaited(manager.setEnabled(plugin, value)),
+          unawaited(manager.setExtensionEnabled(plugin, value)),
       language: plugin.lang,
       detail: mangaSourceHostLabel(plugin.site),
       pinned: plugin.pinned,

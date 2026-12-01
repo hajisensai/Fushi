@@ -393,7 +393,7 @@ void main() {
     expect(runtime.forgotten, contains('yomou.syosetu'));
 
     await m.persistStorage('yomou.syosetu', <String, Object?>{'k': 1});
-    await m.uninstall(m.installed.single);
+    await m.uninstallExtension(m.installed.single);
     expect(m.installed, isEmpty);
     expect(m.pluginFile(plugin.id).existsSync(), isFalse);
     expect(
@@ -411,7 +411,7 @@ void main() {
     );
     await m.install(plugin);
     await m.persistStorage(plugin.id, <String, Object?>{'token': 'x'});
-    await m.uninstall(m.installed.single);
+    await m.uninstallExtension(m.installed.single);
     final File storage = File('${root.path}/storage/yomou.syosetu.json');
     expect(storage.existsSync(), isTrue);
 
@@ -422,7 +422,7 @@ void main() {
       'token': 'x',
     }, reason: '重装后装载时把卸载前的登录态接回运行时');
 
-    await m.uninstall(m.installed.single, clearData: true);
+    await m.uninstallExtension(m.installed.single, clearData: true);
     expect(m.installed, isEmpty);
     expect(storage.existsSync(), isFalse);
   });
@@ -487,7 +487,7 @@ void main() {
       await _withUnreadable('state.json', () => unreadable, () async {
         final LnReaderManager m = manager(FakeLnReaderRuntime());
         await m.initialise();
-        expect(m.stateError, isA<FileSystemException>());
+        expect(m.loadError, isA<FileSystemException>());
         expect(m.installed, isEmpty, reason: '没读到真相，列表只是空占位。');
         expect(
           ErrorLogService.instance.entries.map((ErrorLogEntry e) => e.source),
@@ -505,7 +505,7 @@ void main() {
         // 失败不缓存：一次瞬时 IO 错误之后，下一次调用重读。
         unreadable = false;
         await m.initialise();
-        expect(m.stateError, isNull);
+        expect(m.loadError, isNull);
         expect(m.installed.single.id, 'yomou.syosetu');
         expect(
           m.stores.single.indexUrl,
@@ -535,7 +535,7 @@ void main() {
           final LnReaderManager m = manager(FakeLnReaderRuntime());
           await m.initialise();
           expect(m.installed.single.id, 'yomou.syosetu');
-          expect(m.stateError, isNull, reason: '读到了：stateError 只表示没读到。');
+          expect(m.loadError, isNull, reason: '读到了：stateError 只表示没读到。');
           expect(await state.readAsString(), legacyState);
           expect(
             ErrorLogService.instance.entries.map((ErrorLogEntry e) => e.source),
@@ -575,7 +575,7 @@ void main() {
         await state.writeAsString(broken);
         final LnReaderManager m = manager(FakeLnReaderRuntime());
         await m.initialise();
-        expect(m.stateError, isNull);
+        expect(m.loadError, isNull);
         expect(m.installed, isEmpty);
         final File backup = File('${root.path}/state.json.corrupt-42');
         expect(await backup.readAsString(), broken, reason: '原文件留底，不被覆盖。');

@@ -1,0 +1,280 @@
+/// 在线源宿主的扩展生态契约：仓库 / 目录 / 已装扩展 / 安装 / 更新（M1，
+/// online-host-twin-stacks）。
+///
+/// 漫画 / 视频（Mihon，`MihonManager(kind)`）与小说（LNReader，`LnReaderManager`）
+/// 以前各有一套 Manager API、扩展页、已装源段和更新探针，UI 直接依赖具体
+/// Manager，于是 URL 归一化、镜像回退、错误态、乐观排序、更新提醒这些修复总是
+/// 只落在一边。这里把「扩展生态管理」收成一个跨宿主的契约，分三层能力：
+///
+/// - **通用**（[OnlineSourceHost]）：仓库增改删刷新、目录、已装扩展、启停、
+///   卸载、更新判据、批量安装、读失败态。共享 UI（扩展目录 / 仓库页 / 已装源段）、
+///   更新探针、ops 只认这一层。
+/// - **Mihon 专属**（[VerifiedInstallSourceHost]）：单条安装必须先拿签名信任提案、
+///   用户看过指纹再 commit——契约上**没有**直接安装的入口，任何通用代码都绕不过
+///   这道确认。
+/// - **LNReader 专属**（[DirectInstallSourceHost]）：插件是纯 JS、没有签名，单条
+///   安装就是下载落盘。
+///
+/// 新增一个宿主只需实现其中一个子类型，并在 `AppModel.onlineSourceHosts` 登记。
+library;
+
+import 'package:flutter/foundation.dart';
+
+import 'package:fushi_engine/updates/update_feed_kind.dart';
+
+/// 一个扩展仓库（宿主无关的只读视图）。
+@immutable
+class ExtensionStoreEntry {
+  const ExtensionStoreEntry({
+    required this.indexUrl,
+    required this.name,
+    this.lastError,
+    this.enabled = true,
+  });
+
+  /// 仓库索引地址，也是仓库身份。
+  final String indexUrl;
+
+  /// 显示名（可能为空，显示时退回地址的 host）。
+  final String name;
+
+  /// 最近一次刷新的错误；null = 没出错。
+  final String? lastError;
+
+  /// 仓库是否启用（LNReader 仓库没有停用态，恒为 true）。
+  final bool enabled;
+}
+
+/// 仓库目录里的一个可装扩展。[raw] 是宿主自己的条目对象，宿主专属的 UI
+/// （Mihon 的源列表 / 预览）从它取。
+@immutable
+class ExtensionCatalogEntry<C> {
+  const ExtensionCatalogEntry({
+    required this.raw,
+    required this.id,
+    required this.name,
+    required this.language,
+    required this.version,
+    required this.versionKey,
+    required this.storeUrl,
+    required this.searchTerms,
+    this.iconUrl = '',
+    this.site = '',
+    this.nsfw = false,
+    this.downloadCount,
+    this.versionCode,
+  });
+
+  final C raw;
+
+  /// 扩展身份（Mihon = 包名，LNReader = 插件 id）。
+  final String id;
+  final String name;
+
+  /// 语言码，统一折成小写：仓库里大小写不统一时筛选项不分裂。
+  final String language;
+
+  /// 给人看的版本号。
+  final String version;
+
+  /// 更新提醒用的稳定版本令牌（Mihon = versionCode，LNReader = 版本号串）：
+  /// 进更新中心条目 id，跨版本不可改形。
+  final String versionKey;
+
+  /// Mihon 的整数 versionCode；LNReader 没有，为 null。
+  final int? versionCode;
+
+  /// 来源仓库的索引地址。
+  final String storeUrl;
+
+  /// 搜索可匹配的条目自身字段（名字、id、源名 / 站点…）。**不放**仓库级共享
+  /// 字段：同仓库每条都一样，搜一个词整仓命中（BUG-1441）。
+  final List<String> searchTerms;
+  final String iconUrl;
+
+  /// 主站地址（有就显示 host）。
+  final String site;
+  final bool nsfw;
+
+  /// 公开下载量；null = 仓库没有公开计数。
+  final int? downloadCount;
+}
+
+/// 一个已装扩展（宿主无关的只读视图）。
+@immutable
+class InstalledExtensionEntry<I> {
+  const InstalledExtensionEntry({
+    required this.raw,
+    required this.id,
+    required this.name,
+    required this.language,
+    required this.version,
+    required this.enabled,
+    required this.searchTerms,
+    this.iconUrl = '',
+    this.site = '',
+    this.storeUrl,
+  });
+
+  final I raw;
+  final String id;
+  final String name;
+
+  /// 小写语言码，与 [ExtensionCatalogEntry.language] 同一值域。
+  final String language;
+  final String version;
+  final bool enabled;
+  final List<String> searchTerms;
+  final String iconUrl;
+  final String site;
+
+  /// 来源仓库；本地导入的扩展为 null。
+  final String? storeUrl;
+}
+
+/// 一次批量安装 / 更新的结果。三档互斥，加起来等于试过的条数（被取消时会少——
+/// 取消点之后的一条都没试，不算进任何一档）。键都是扩展 id。
+@immutable
+class ExtensionBulkReport {
+  const ExtensionBulkReport({
+    required this.installed,
+    required this.skipped,
+    required this.failed,
+    this.failureCodes = const <String, String>{},
+  });
+
+  /// 这一轮真正装上（或升级）的扩展 id。
+  final List<String> installed;
+
+  /// 跳过的 id：已经装过、不需要更新，或正被另一条流程装着。
+  final List<String> skipped;
+
+  /// id → 失败原因。逐条独立，不影响同批其它扩展。
+  final Map<String, String> failed;
+
+  /// id → 机读错误码（只有宿主运行时异常有码）。后台自动更新据此判「换了签名」
+  /// 这类必须用户亲自处理的失败，不解析人读文本。
+  final Map<String, String> failureCodes;
+
+  int get attempted => installed.length + skipped.length + failed.length;
+}
+
+/// 批量安装的逐条进度回调。
+typedef ExtensionBulkProgress<C> =
+    void Function(int done, int total, C current);
+
+/// 在线源宿主的扩展生态契约（通用层）。见库注释。
+sealed class OnlineSourceHost<C, I> implements Listenable {
+  /// 这个宿主的扩展新版投递到哪个更新中心域。
+  UpdateFeedKind get updateFeedKind;
+
+  /// 读本地状态（幂等）。失败不抛给 UI，落进 [loadError]。
+  Future<void> initialise();
+
+  /// 本地状态没读出来（LNReader 的 state.json 读失败等）；null = 正常。非 null
+  /// 时仓库 / 已装列表是空占位，UI 必须显示错误态而不是「还没有…」空态。
+  Object? get loadError;
+
+  /// 仓库刷新 / 仓库改动进行中。
+  bool get loading;
+
+  List<ExtensionStoreEntry> get extensionStores;
+
+  /// 当前目录（所有仓库合并；不落盘，进程重启后要等刷新）。
+  List<ExtensionCatalogEntry<C>> get extensionCatalog;
+
+  List<InstalledExtensionEntry<I>> get installedExtensions;
+
+  /// 已装且来源仓库里版本更高的目录条目（每个扩展至多一条）。角标、「一键更新」、
+  /// 更新提醒、ops 共用这一判据。
+  List<ExtensionCatalogEntry<C>> get extensionUpdates;
+
+  /// 这个扩展正被某条安装 / 卸载流程占着。
+  bool isExtensionBusy(String id);
+
+  /// 加一个仓库。地址经 `checkExtensionStoreUrl` 归一化与校验；明文 http 必须由
+  /// 调用方拿到用户同意后传 [allowInsecure]。
+  Future<void> addStore(String url, {bool allowInsecure = false});
+
+  /// 改仓库地址（位置与启用态不变）。
+  Future<void> editStore(
+    String fromIndexUrl,
+    String url, {
+    bool allowInsecure = false,
+  });
+
+  Future<void> removeStore(String indexUrl);
+
+  Future<void> refreshStores();
+
+  Future<void> setExtensionEnabled(I extension, bool enabled);
+
+  /// 卸载。[clearData] 为 true 时连同源的登录态 / 偏好 / 插件存储一起删
+  /// （两种宿主同一语义，默认保留）。
+  Future<void> uninstallExtension(I extension, {bool clearData = false});
+
+  /// 逐条装 [targets]（用户已在批量确认框里点过头）。[upgrade] 为 true 时只升级
+  /// 已装的；为 false 时只装未装的。每条之前读 [isCancelled]。单条失败只进
+  /// [ExtensionBulkReport.failed]。
+  Future<ExtensionBulkReport> installMany(
+    List<C> targets, {
+    required bool upgrade,
+    ExtensionBulkProgress<C>? onProgress,
+    bool Function()? isCancelled,
+  });
+
+  /// 把 [extensionUpdates] 里 id 落在 [only]（null = 全部）中的升级装上：
+  /// `installMany(upgrade: true)`。给只拿得到契约视图、拿不到具体条目类型的
+  /// 调用方（更新探针、ops）用——它们手里的 `List<C>` 类型参数已经擦成
+  /// `Object?`，直接调 [installMany] 会在运行时撞协变检查。
+  Future<ExtensionBulkReport> installUpdates({
+    Set<String>? only,
+    bool Function()? isCancelled,
+  });
+}
+
+/// [OnlineSourceHost.installUpdates] 的选取（宿主实现共用）。
+List<C> extensionUpdateTargets<C, I>(
+  OnlineSourceHost<C, I> host,
+  Set<String>? only,
+) => <C>[
+  for (final ExtensionCatalogEntry<C> entry in host.extensionUpdates)
+    if (only == null || only.contains(entry.id)) entry.raw,
+];
+
+/// 单条安装无需额外确认的宿主（LNReader：纯 JS 插件、没有签名）。
+abstract class DirectInstallSourceHost<C, I> extends OnlineSourceHost<C, I> {
+  /// 装 / 升级一条。
+  Future<void> install(C entry);
+}
+
+/// 单条安装必须先经签名信任提案的宿主（Mihon）。
+///
+/// 安装分两步，中间必须有用户看过指纹的确认：[prepareStoreInstall] 下载并校验，
+/// 产出提案 [P]；确认后 [commitInstall]，放弃则 [discardProposal]。契约上没有
+/// 一步到位的 `install`，通用代码只能走批量（[installMany]，升级从不顺手信任
+/// 新签名）。
+abstract class VerifiedInstallSourceHost<C, I, P>
+    extends OnlineSourceHost<C, I> {
+  Future<P> prepareStoreInstall(C entry);
+
+  Future<void> commitInstall(P proposal, {required bool trustSigner});
+
+  Future<void> discardProposal(P proposal);
+}
+
+/// 把宿主自己的列表映射成契约视图并按源列表身份缓存：源列表不变（同一个
+/// List 实例）时不重建，UI 每帧取也不分配。
+class HostViewCache<S, V> {
+  HostViewCache(this._map);
+
+  final List<V> Function(List<S> source) _map;
+  List<S>? _source;
+  List<V> _view = const <Never>[];
+
+  List<V> of(List<S> source) {
+    if (identical(source, _source)) return _view;
+    _source = source;
+    return _view = List<V>.unmodifiable(_map(source));
+  }
+}

@@ -290,6 +290,8 @@ import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
@@ -2422,7 +2424,9 @@ class AppModel
   static String _openActionLabel(UpdateFeedKind kind) => switch (kind) {
     UpdateFeedKind.videoEpisode => t.updates_notification_open_video_episode,
     UpdateFeedKind.mangaChapter => t.updates_notification_open_manga_chapter,
-    UpdateFeedKind.mangaExtension || UpdateFeedKind.animeExtension =>
+    UpdateFeedKind.mangaExtension ||
+    UpdateFeedKind.animeExtension ||
+    UpdateFeedKind.novelExtension =>
       t.updates_notification_open_manga_extension,
     UpdateFeedKind.appRelease => t.updates_notification_open_app_release,
   };
@@ -2530,24 +2534,20 @@ class AppModel
             serviceFor: onlineMangaLibraryService,
           );
         },
-        UpdateFeedKind.mangaExtension: () => _runMihonExtensionProbe(
-          feed,
-          UpdateFeedKind.mangaExtension,
-          MihonMediaKind.manga,
-        ),
-        UpdateFeedKind.animeExtension: () => _runMihonExtensionProbe(
-          feed,
-          UpdateFeedKind.animeExtension,
-          MihonMediaKind.anime,
-        ),
+        // 扩展域按宿主登记表派生（[_extensionHostsForUpdateCheck]）：新宿主
+        // 登记一行就有更新提醒与后台自动更新。
+        for (final MapEntry<
+              UpdateFeedKind,
+              Future<OnlineSourceHost<Object?, Object?>?> Function()
+            >
+            host
+            in _extensionHostsForUpdateCheck.entries)
+          host.key: () => _runExtensionProbe(feed, host.value),
       }),
-      // 自动更新开着时：扩展两个域在启动这一轮无视 24 小时间隔照查——自动安装
+      // 自动更新开着时：各扩展域在启动这一轮无视 24 小时间隔照查——自动安装
       // 只在「刚启动、还没碰过在线源」时做，被推迟的更新要在下次启动兑现。
       dueOnStart: mihonExtensionAutoUpdate
-          ? const <UpdateFeedKind>{
-              UpdateFeedKind.mangaExtension,
-              UpdateFeedKind.animeExtension,
-            }
+          ? _extensionHostsForUpdateCheck.keys.toSet()
           : const <UpdateFeedKind>{},
     );
     _updateCheckScheduler = scheduler;
@@ -8933,42 +8933,56 @@ class AppModel
     return manager;
   }
 
-  /// 一个扩展域的后台检查（漫画 / 视频同构）。
-  Future<void> _runMihonExtensionProbe(
+  /// 扩展宿主登记表：更新域 → 后台检查要用的宿主（null = 这一轮跳过）。
+  /// 新增一个在线源宿主只在这里登记一行。
+  Map<UpdateFeedKind, Future<OnlineSourceHost<Object?, Object?>?> Function()>
+  get _extensionHostsForUpdateCheck =>
+      <UpdateFeedKind, Future<OnlineSourceHost<Object?, Object?>?> Function()>{
+        UpdateFeedKind.mangaExtension: () =>
+            _mihonManagerForAutoUpdate(MihonMediaKind.manga),
+        UpdateFeedKind.animeExtension: () =>
+            _mihonManagerForAutoUpdate(MihonMediaKind.anime),
+        UpdateFeedKind.novelExtension: _lnReaderManagerForUpdateCheck,
+      };
+
+  /// 小说插件后台检查要用的宿主：已建就用；没建时只有自动更新开着、平台与合规
+  /// 门都过、且确有已装插件才用（与 [_mihonManagerForAutoUpdate] 同一口径；建
+  /// manager 不起插件运行时）。
+  Future<LnReaderManager?> _lnReaderManagerForUpdateCheck() async {
+    final LnReaderManager? existing = _lnReaderManagerSlot.valueOrNull;
+    if (existing != null) return existing;
+    if (!mihonExtensionAutoUpdate || !isNovelOnlineSourcesAvailable) {
+      return null;
+    }
+    final LnReaderManager manager = lnReaderManager;
+    await manager.initialise();
+    return manager.installed.isEmpty ? null : manager;
+  }
+
+  /// 一个扩展域的后台检查（三个扩展域同构，走宿主契约）。
+  Future<void> _runExtensionProbe(
     UpdateFeedService feed,
-    UpdateFeedKind kind,
-    MihonMediaKind mediaKind,
+    Future<OnlineSourceHost<Object?, Object?>?> Function() hostFor,
   ) async {
-    final MihonManager? manager = await _mihonManagerForAutoUpdate(mediaKind);
-    if (manager == null) return;
-    await runMihonExtensionUpdateProbe(
+    final OnlineSourceHost<Object?, Object?>? host = await hostFor();
+    if (host == null) return;
+    await runExtensionUpdateProbe(
       feed: feed,
-      kind: kind,
-      refreshStores: manager.refreshStores,
-      available: () => manager.available,
-      installed: () => manager.installed,
+      host: host,
       autoUpdate: mihonExtensionAutoUpdate
-          ? MihonExtensionAutoUpdater(
+          ? ExtensionAutoUpdater(
               isIdle: () => !_onlineSourcesTouched,
-              install:
-                  (
-                    List<MihonAvailableExtension> targets,
-                    bool Function() isCancelled,
-                  ) {
-                    // 探针登记成库的后台工作（[_probesAsDatabaseWork]）：换库 / 关库时
-                    // 和「用户开始用在线源」一样在下一条之前停下，不让关库等整批
-                    // APK 下载安装跑完（BUG-5449）。
-                    final DatabaseWorkToken? work = DatabaseWorkToken.current;
-                    return manager.installMany(
-                      targets,
-                      upgrade: true,
-                      // 签名变了的在 SIGNATURE_CHANGED 门就进 failed；这里再保证
-                      // 后台绝不替用户信任任何新签名。
-                      trustSigner: false,
-                      isCancelled: () =>
-                          isCancelled() || (work?.isCancelled ?? false),
-                    );
-                  },
+              install: (Set<String> ids, bool Function() isCancelled) {
+                // 探针登记成库的后台工作（[_probesAsDatabaseWork]）：换库 / 关库时
+                // 和「用户开始用在线源」一样在下一条之前停下，不让关库等整批
+                // 下载安装跑完（BUG-5449）。Mihon 升级从不替用户信任新签名。
+                final DatabaseWorkToken? work = DatabaseWorkToken.current;
+                return host.installUpdates(
+                  only: ids,
+                  isCancelled: () =>
+                      isCancelled() || (work?.isCancelled ?? false),
+                );
+              },
             )
           : null,
     );

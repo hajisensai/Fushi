@@ -18,7 +18,10 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
+import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
 import 'package:fushi/src/media/video/online/video_online_sources_gate.dart';
+import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
+    show OnlineSourcesDomain, openOnlineSourceExtensions;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/debug_pulse_panel.dart';
 import 'package:fushi/src/pages/implementations/updates_center_page.dart';
@@ -165,6 +168,10 @@ Future<void> openUpdateFeedEntry(
               MihonExtensionsPage(manager: animeAppModel.animeMihonManager),
         ),
       );
+    case UpdateFeedKind.novelExtension:
+      // 小说插件扩展目录（与「浏览 › 扩展 › 小说」同一页）。合规 / 平台门外不开。
+      if (!isNovelOnlineSourcesAvailable || !context.mounted) return;
+      openOnlineSourceExtensions(context, OnlineSourcesDomain.novel);
     case UpdateFeedKind.appRelease:
       // app 新版本走应用内更新：检查 → 「发现新版本」对话框 → 下载 + 安装。
       // detailJson 里的 releaseUrl 只是投递时的元数据，**不是**落点——把用户丢

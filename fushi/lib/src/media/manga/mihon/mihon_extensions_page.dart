@@ -193,7 +193,7 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
       if (!allowInsecure) return;
     }
     try {
-      await _manager!.editStoreUrl(
+      await _manager!.editStore(
         store.indexUrl,
         url,
         allowInsecure: allowInsecure,
@@ -941,9 +941,7 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
           final MihonAvailableExtension extension =
               (entry as MihonExtensionEntryRow).extension;
           final MangaExtensionRow? row = installed[extension.packageName];
-          final bool busy = manager.isExtensionActionBusy(
-            extension.packageName,
-          );
+          final bool busy = manager.isExtensionBusy(extension.packageName);
           return _AvailableExtensionTile(
             // 身份键，**必需**：这个 tile 是 StatefulWidget，自己持有
             // `_showAllSources`（「展开全部源 / 收起源列表」）。
@@ -1164,9 +1162,9 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
         ? t.mihon_extension_update_all
         : t.mihon_extension_bulk_install;
     setState(() => _bulkInstalling = true);
-    final MihonBulkInstallReport? report;
+    final ExtensionBulkReport? report;
     try {
-      report = await runExtensionBulkWithProgress<MihonBulkInstallReport>(
+      report = await runExtensionBulkWithProgress<ExtensionBulkReport>(
         context,
         title: title,
         total: targets.length,

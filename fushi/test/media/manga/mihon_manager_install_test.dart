@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -639,7 +640,7 @@ void main() {
           .where((String url) => url.endsWith('/index.json'))
           .length;
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           _bulkSnapshot(0),
           _bulkSnapshot(1),
@@ -679,7 +680,7 @@ void main() {
       ], trustSigner: true);
       runtime.invalidatedBatches.clear();
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[_bulkSnapshot(0), _bulkSnapshot(1)],
         trustSigner: true,
       );
@@ -720,7 +721,7 @@ void main() {
       await manager.reload();
       runtime.invalidatedBatches.clear();
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           _bulkSnapshot(0),
           _bulkSnapshot(1),
@@ -784,7 +785,7 @@ void main() {
         await manager.reload();
         runtime.invalidatedBatches.clear();
 
-        final MihonBulkInstallReport report = await manager.installMany(
+        final ExtensionBulkReport report = await manager.installMany(
           <MihonAvailableExtension>[_bulkSnapshot(0), _bulkSnapshot(1)],
           trustSigner: false,
           upgrade: true,
@@ -816,7 +817,7 @@ void main() {
     test('单条失败不中断整批，失败原因逐条留在报告里', () async {
       await useBulkRepository(count: 3, brokenApks: <String>{'/apk/bulk1.apk'});
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           _bulkSnapshot(0),
           _bulkSnapshot(1),
@@ -849,7 +850,7 @@ void main() {
       await useBulkRepository(count: 3);
       int seen = 0;
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           _bulkSnapshot(0),
           _bulkSnapshot(1),
@@ -875,7 +876,7 @@ void main() {
       );
       for (int index = 0; index < 3; index++) {
         expect(
-          manager.isExtensionActionBusy('org.example.bulk$index'),
+          manager.isExtensionBusy('org.example.bulk$index'),
           isFalse,
           reason: 'bulk$index 的互斥必须在 installMany 返回前放掉',
         );
@@ -899,7 +900,7 @@ void main() {
       );
       final List<String> progressOrder = <String>[];
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           for (int index = 0; index < 7; index++) _bulkSnapshot(index),
         ],
@@ -921,10 +922,7 @@ void main() {
       );
       expect(runtime.invalidatedBatches, <List<String>>[expected]);
       for (int index = 0; index < 7; index++) {
-        expect(
-          manager.isExtensionActionBusy('org.example.bulk$index'),
-          isFalse,
-        );
+        expect(manager.isExtensionBusy('org.example.bulk$index'), isFalse);
       }
     });
   });

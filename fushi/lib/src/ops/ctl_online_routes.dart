@@ -45,6 +45,7 @@ import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
 import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider, srtBooksProvider;
 import 'package:fushi/src/media/video/online/anime_source_library.dart';
@@ -258,33 +259,43 @@ class _OnlineCtl {
 
   // ── 扩展仓库 ────────────────────────────────────────────────────────────
 
+  /// [kind] 的扩展宿主（宿主契约，Mihon / LNReader 同一套仓库 / 更新 / 卸载）。
+  Future<OnlineSourceHost<Object?, Object?>> _host(OnlineCtlKind kind) async =>
+      switch (kind) {
+        OnlineCtlKind.novel => await _lnReader(),
+        OnlineCtlKind.manga || OnlineCtlKind.anime => await _mihon(kind),
+      };
+
+  /// 宿主的稳定错误（Mihon 运行时错误码、仓库地址不可用）转成 422 / 400。
+  Future<T> _hostErrors<T>(Future<T> Function() action) async {
+    try {
+      return await _mihonErrors(action);
+    } on ExtensionStoreUrlException catch (error) {
+      throw CtlFailure.badRequest('$error');
+    }
+  }
+
   Future<Object?> listRepos(CtlCall call) async {
     final OnlineCtlKind kind = _kind(call);
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      return <String, Object?>{
-        'kind': kind.name,
-        'repos': <Map<String, Object?>>[
-          for (final LnReaderStore store in manager.stores)
-            <String, Object?>{
-              'url': store.indexUrl,
-              'name': store.name,
-              'lastError': store.lastError,
-            },
-        ],
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final MihonManager? mihon = host is MihonManager ? host : null;
+    final Map<String, MangaExtensionStoreRow> mihonRows =
+        <String, MangaExtensionStoreRow>{
+          for (final MangaExtensionStoreRow row
+              in mihon?.stores ?? const <MangaExtensionStoreRow>[])
+            row.indexUrl: row,
+        };
     return <String, Object?>{
       'kind': kind.name,
-      'error': manager.error,
+      if (mihon != null) 'error': mihon.error,
       'repos': <Map<String, Object?>>[
-        for (final MangaExtensionStoreRow store in manager.stores)
+        for (final ExtensionStoreEntry store in host.extensionStores)
           <String, Object?>{
             'url': store.indexUrl,
             'name': store.name,
             'enabled': store.enabled,
-            'lastSyncAt': store.lastSyncAt,
+            if (mihonRows[store.indexUrl] case final MangaExtensionStoreRow row)
+              'lastSyncAt': row.lastSyncAt,
             'lastError': store.lastError,
           },
       ],
@@ -297,20 +308,15 @@ class _OnlineCtl {
     // 地址判据与扩展页同一处（[checkExtensionStoreUrl]，Mihon / LNReader 共用）。
     // 明文仓库：扩展页要用户在确认框里显式同意，这里对应 `allowInsecure: true`；
     // 没给就拒，不替用户放行。
-    final bool insecure = isInsecureExtensionStoreUrl(url);
     if (checkExtensionStoreUrl(url, allowInsecure: true).uri == null) {
       throw CtlFailure.badRequest('仓库地址必须是 http(s)：$url');
     }
+    final bool insecure = isInsecureExtensionStoreUrl(url);
     if (insecure && call.optBool('allowInsecure') != true) {
       throw CtlFailure.rejected('仓库是明文 http：确认信任后加 --insecure 重试（$url）');
     }
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      await manager.addStore(url, allowInsecure: insecure);
-      return <String, Object?>{'kind': kind.name, 'url': url};
-    }
-    final MihonManager manager = await _mihon(kind);
-    await _mihonErrors(() => manager.addStore(url, allowInsecure: insecure));
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    await _hostErrors(() => host.addStore(url, allowInsecure: insecure));
     return <String, Object?>{'kind': kind.name, 'url': url};
   }
 
@@ -318,44 +324,26 @@ class _OnlineCtl {
     final OnlineCtlKind kind = _kind(call);
     final String url = call.requireString('url');
     _requireConfirm(call, '删除仓库');
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      if (!manager.stores.any((LnReaderStore s) => s.indexUrl == url)) {
-        throw CtlFailure.notFound('没有这个仓库：$url');
-      }
-      await manager.removeStore(url);
-      return null;
-    }
-    final MihonManager manager = await _mihon(kind);
-    if (!manager.stores.any((MangaExtensionStoreRow s) => s.indexUrl == url)) {
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    if (!host.extensionStores.any(
+      (ExtensionStoreEntry s) => s.indexUrl == url,
+    )) {
       throw CtlFailure.notFound('没有这个仓库：$url');
     }
-    await _mihonErrors(() => manager.removeStore(url));
+    await _hostErrors(() => host.removeStore(url));
     return null;
   }
 
   Future<Object?> syncRepos(CtlCall call) async {
     final OnlineCtlKind kind = _kind(call);
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      await manager.refreshStores();
-      return <String, Object?>{
-        'kind': kind.name,
-        'available': manager.available.length,
-        'errors': <String, String>{
-          for (final LnReaderStore s in manager.stores)
-            if (s.lastError != null) s.indexUrl: s.lastError!,
-        },
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
-    await _mihonErrors(manager.refreshStores);
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    await _hostErrors(host.refreshStores);
     return <String, Object?>{
       'kind': kind.name,
-      'available': manager.available.length,
+      'available': host.extensionCatalog.length,
       'errors': <String, String>{
-        for (final MangaExtensionStoreRow s in manager.stores)
-          if (s.lastError != null) s.indexUrl: s.lastError!,
+        for (final ExtensionStoreEntry s in host.extensionStores)
+          if (s.lastError case final String error) s.indexUrl: error,
       },
     };
   }
@@ -465,7 +453,7 @@ class _OnlineCtl {
     if (kind == OnlineCtlKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final LnReaderRepoPlugin plugin = _lnReaderAvailable(manager, id);
-      if (manager.isBusy(id)) throw CtlFailure.conflict('$id 正在安装');
+      if (manager.isExtensionBusy(id)) throw CtlFailure.conflict('$id 正在安装');
       await manager.install(plugin);
       return <String, Object?>{
         'kind': kind.name,
@@ -514,48 +502,22 @@ class _OnlineCtl {
   Future<Object?> updateExtensions(CtlCall call) async {
     final OnlineCtlKind kind = _kind(call);
     final String? id = call.optString('id');
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final List<LnReaderRepoPlugin> targets = <LnReaderRepoPlugin>[
-        for (final LnReaderRepoPlugin p in manager.available)
-          if (manager.hasUpdate(p) && (id == null || p.id == id)) p,
-      ];
-      final List<String> updated = <String>[];
-      final Map<String, String> failed = <String, String>{};
-      for (final LnReaderRepoPlugin plugin in targets) {
-        try {
-          await manager.install(plugin);
-          updated.add(plugin.id);
-        } on Object catch (error) {
-          failed[plugin.id] = '$error';
-        }
-      }
-      return <String, Object?>{
-        'kind': kind.name,
-        'installed': updated,
-        'skipped': const <String>[],
-        'failed': failed,
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
-    final List<MihonAvailableExtension> targets = <MihonAvailableExtension>[
-      for (final MihonExtensionUpdate u in mihonExtensionUpdates(
-        available: manager.available,
-        installed: manager.installed,
-      ))
-        if (id == null || u.packageName == id) u.available,
-    ];
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    // 判据与扩展页「一键更新」、更新提醒同一处（[OnlineSourceHost.extensionUpdates]）。
     if (id != null &&
-        targets.isEmpty &&
-        !manager.installed.any((MangaExtensionRow r) => r.packageName == id)) {
+        !host.extensionUpdates.any(
+          (ExtensionCatalogEntry<Object?> u) => u.id == id,
+        ) &&
+        !host.installedExtensions.any(
+          (InstalledExtensionEntry<Object?> e) => e.id == id,
+        )) {
       throw CtlFailure.notFound('没有安装这个扩展：$id');
     }
-    // 与扩展页「一键更新」同一调用：签名换了的那条落进 failed（SIGNER_NOT_TRUSTED），
-    // 不顺手信任新签名——要升级它得走单条 `ext install --trust-signer`。
-    final MihonBulkInstallReport report = await manager.installMany(
-      targets,
-      trustSigner: false,
-      upgrade: true,
+    // 与扩展页「一键更新」同一调用：Mihon 签名换了的那条落进 failed
+    // （SIGNER_NOT_TRUSTED），不顺手信任新签名——要升级它得走单条
+    // `ext install --trust-signer`。
+    final ExtensionBulkReport report = await _hostErrors(
+      () => host.installUpdates(only: id == null ? null : <String>{id}),
     );
     return <String, Object?>{
       'kind': kind.name,
@@ -569,35 +531,32 @@ class _OnlineCtl {
     final OnlineCtlKind kind = _kind(call);
     final String id = call.params['id']!;
     _requireConfirm(call, '卸载扩展');
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin? plugin = manager.installedById(id);
-      if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
-      // 与 Mihon 同口径：默认保留插件存储（登录态），clearData=true 才删。
-      await manager.uninstall(
-        plugin,
-        clearData: call.optBool('clearData') ?? false,
-      );
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final InstalledExtensionEntry<Object?>? extension = host.installedExtensions
+        .where((InstalledExtensionEntry<Object?> e) => e.id == id)
+        .firstOrNull;
+    if (extension == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
+    // 两种宿主同一语义：默认保留登录态 / 偏好 / 插件存储，clearData=true 才删。
+    final bool clearData = call.optBool('clearData') ?? false;
+    if (host case final MihonManager mihon) {
+      if (!mihon.tryBeginExtensionAction(id)) {
+        throw CtlFailure.conflict('$id 正在安装或卸载');
+      }
+      try {
+        await _hostErrors(
+          () => host.uninstallExtension(extension.raw, clearData: clearData),
+        );
+      } finally {
+        mihon.endExtensionAction(id);
+      }
       return null;
     }
-    final MihonManager manager = await _mihon(kind);
-    final MangaExtensionRow? row = manager.installed
-        .where((MangaExtensionRow r) => r.packageName == id)
-        .firstOrNull;
-    if (row == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
-    if (!manager.tryBeginExtensionAction(id)) {
+    if (host.isExtensionBusy(id)) {
       throw CtlFailure.conflict('$id 正在安装或卸载');
     }
-    try {
-      await _mihonErrors(
-        () => manager.uninstallExtension(
-          row,
-          clearData: call.optBool('clearData') ?? false,
-        ),
-      );
-    } finally {
-      manager.endExtensionAction(id);
-    }
+    await _hostErrors(
+      () => host.uninstallExtension(extension.raw, clearData: clearData),
+    );
     return null;
   }
 
@@ -1483,7 +1442,7 @@ class _OnlineCtl {
       final LnReaderManager manager = await _lnReader();
       final LnReaderInstalledPlugin? plugin = manager.installedById(id);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
-      await manager.setEnabled(plugin, enabled);
+      await manager.setExtensionEnabled(plugin, enabled);
       return <String, Object?>{'kind': kind.name, 'id': id, 'enabled': enabled};
     }
     final MihonManager manager = await _mihon(kind);
@@ -1509,7 +1468,7 @@ class _OnlineCtl {
       final LnReaderManager manager = await _lnReader();
       final LnReaderInstalledPlugin? plugin = manager.installedById(sourceId);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$sourceId');
-      if (enabled != null) await manager.setEnabled(plugin, enabled);
+      if (enabled != null) await manager.setExtensionEnabled(plugin, enabled);
       if (pinned != null) {
         await manager.setPinned(
           manager.installedById(sourceId) ?? plugin,

@@ -965,6 +965,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'updates_notify_app_release',
   'updates_notify_manga_chapter',
   'updates_notify_manga_extension',
+  'updates_notify_novel_extension',
   'updates_notify_video_episode',
   'updates_system_notifications',
   // String（`VideoSeriesFilter.name`，默认 `standalone`）：「全部视频」系列归属

@@ -323,63 +323,32 @@ SettingsDestination buildSystemDestination() {
         id: 'system.section.update_notifications',
         title: t.updates_notify_section,
         items: <SettingsItem>[
-          for (final (
-                UpdateFeedKind kind,
-                String title,
-                String hint,
-                IconData icon,
-              )
-              in <(UpdateFeedKind, String, String, IconData)>[
-                (
-                  UpdateFeedKind.videoEpisode,
-                  t.updates_notify_video_episode,
-                  t.updates_notify_video_episode_hint,
-                  FushiIcons.video,
-                ),
-                (
-                  UpdateFeedKind.mangaChapter,
-                  t.updates_notify_manga_chapter,
-                  t.updates_notify_manga_chapter_hint,
-                  FushiIcons.manga,
-                ),
-                (
-                  UpdateFeedKind.mangaExtension,
-                  t.updates_notify_manga_extension,
-                  t.updates_notify_manga_extension_hint,
-                  FushiIcons.browserExtension,
-                ),
-                (
-                  UpdateFeedKind.animeExtension,
-                  t.updates_notify_anime_extension,
-                  t.updates_notify_anime_extension_hint,
-                  FushiIcons.browserExtension,
-                ),
-                (
-                  UpdateFeedKind.appRelease,
-                  t.updates_notify_app_release,
-                  t.updates_notify_app_release_hint,
-                  Icons.system_update_outlined,
-                ),
-              ])
-            SettingsSwitchItem(
-              id: 'system.updates.${kind.dbValue}',
-              title: title,
-              subtitle: hint,
-              icon: icon,
-              value: (SettingsContext settingsContext) =>
-                  settingsContext.appModel.prefsRepo.getPref(
-                        kind.enabledPrefKey,
-                        defaultValue: true,
-                      )
-                      as bool,
-              onChanged: (SettingsContext settingsContext, bool value) async {
-                await settingsContext.appModel.prefsRepo.setPref(
-                  kind.enabledPrefKey,
-                  value,
-                );
-                settingsContext.refresh();
-              },
-            ),
+          // 按枚举穷举派生：新增更新域漏了开关会编译失败，不会静默少一行。
+          for (final UpdateFeedKind kind in UpdateFeedKind.values)
+            if (_updateNotifyToggle(kind) case (
+              final String title,
+              final String hint,
+              final IconData icon,
+            ))
+              SettingsSwitchItem(
+                id: 'system.updates.${kind.dbValue}',
+                title: title,
+                subtitle: hint,
+                icon: icon,
+                value: (SettingsContext settingsContext) =>
+                    settingsContext.appModel.prefsRepo.getPref(
+                          kind.enabledPrefKey,
+                          defaultValue: true,
+                        )
+                        as bool,
+                onChanged: (SettingsContext settingsContext, bool value) async {
+                  await settingsContext.appModel.prefsRepo.setPref(
+                    kind.enabledPrefKey,
+                    value,
+                  );
+                  settingsContext.refresh();
+                },
+              ),
           // 显示值 = 偏好开 && 系统已授权；打开 = 唯一会弹系统权限框的地方
           // （BUG-2498：启动期不再申请，申请只跟着用户这一下）。
           SettingsSwitchItem(
@@ -1327,3 +1296,38 @@ String _normalizedVersion(String version) =>
 /// 平台上，版本资源里落地的就是这个值。
 String _withoutPrerelease(String normalizedVersion) =>
     normalizedVersion.split('-').first;
+
+/// 更新提醒开关一行的文案与图标（[UpdateFeedKind] 穷举）。
+(String, String, IconData) _updateNotifyToggle(UpdateFeedKind kind) =>
+    switch (kind) {
+      UpdateFeedKind.videoEpisode => (
+        t.updates_notify_video_episode,
+        t.updates_notify_video_episode_hint,
+        FushiIcons.video,
+      ),
+      UpdateFeedKind.mangaChapter => (
+        t.updates_notify_manga_chapter,
+        t.updates_notify_manga_chapter_hint,
+        FushiIcons.manga,
+      ),
+      UpdateFeedKind.mangaExtension => (
+        t.updates_notify_manga_extension,
+        t.updates_notify_manga_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.animeExtension => (
+        t.updates_notify_anime_extension,
+        t.updates_notify_anime_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.novelExtension => (
+        t.updates_notify_novel_extension,
+        t.updates_notify_novel_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.appRelease => (
+        t.updates_notify_app_release,
+        t.updates_notify_app_release_hint,
+        Icons.system_update_outlined,
+      ),
+    };

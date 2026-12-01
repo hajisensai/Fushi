@@ -9,6 +9,8 @@ import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_download_counts.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
+import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/github_mirrors.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
@@ -58,7 +60,9 @@ List<LnReaderStore> migrateLegacyBuiltinLnReaderStore({
 /// 管线。状态不进 Drift：仓库与已装插件落 `state.json`，插件源码落
 /// `plugins/<id>.js`，插件的 `@libs/storage` 落 `storage/<id>.json`——删掉整个
 /// [rootDirectory] 就是彻底卸载，不留孤儿行，也不需要 schema 迁移。
-class LnReaderManager extends ChangeNotifier {
+class LnReaderManager extends ChangeNotifier
+    implements
+        DirectInstallSourceHost<LnReaderRepoPlugin, LnReaderInstalledPlugin> {
   LnReaderManager({
     required this.rootDirectory,
     required this.runtime,
@@ -127,7 +131,87 @@ class LnReaderManager extends ChangeNotifier {
   /// 最近一次读 `state.json` 的失败（null = 已读到，或还没读过）。此时
   /// [installed] / [stores] 是空的占位而不是真相，所有改动都会被 [ensureReady]
   /// 拒绝；下一次 [initialise] 重读。
-  Object? get stateError => _stateError;
+  @override
+  Object? get loadError => _stateError;
+
+  // ── 宿主契约视图（OnlineSourceHost）────────────────────────────────────
+
+  @override
+  UpdateFeedKind get updateFeedKind => UpdateFeedKind.novelExtension;
+
+  late final HostViewCache<LnReaderStore, ExtensionStoreEntry> _storeView =
+      HostViewCache<LnReaderStore, ExtensionStoreEntry>(
+        (List<LnReaderStore> stores) => <ExtensionStoreEntry>[
+          for (final LnReaderStore store in stores)
+            ExtensionStoreEntry(
+              indexUrl: store.indexUrl,
+              name: store.name,
+              lastError: store.lastError,
+            ),
+        ],
+      );
+
+  late final HostViewCache<
+    LnReaderRepoPlugin,
+    ExtensionCatalogEntry<LnReaderRepoPlugin>
+  >
+  _catalogView =
+      HostViewCache<
+        LnReaderRepoPlugin,
+        ExtensionCatalogEntry<LnReaderRepoPlugin>
+      >(
+        (List<LnReaderRepoPlugin> plugins) =>
+            <ExtensionCatalogEntry<LnReaderRepoPlugin>>[
+              for (final LnReaderRepoPlugin plugin in plugins)
+                lnReaderCatalogEntry(plugin),
+            ],
+      );
+
+  late final HostViewCache<
+    LnReaderInstalledPlugin,
+    InstalledExtensionEntry<LnReaderInstalledPlugin>
+  >
+  _installedView =
+      HostViewCache<
+        LnReaderInstalledPlugin,
+        InstalledExtensionEntry<LnReaderInstalledPlugin>
+      >(
+        (List<LnReaderInstalledPlugin> plugins) =>
+            <InstalledExtensionEntry<LnReaderInstalledPlugin>>[
+              for (final LnReaderInstalledPlugin plugin in plugins)
+                InstalledExtensionEntry<LnReaderInstalledPlugin>(
+                  raw: plugin,
+                  id: plugin.id,
+                  name: plugin.name,
+                  language: plugin.lang.toLowerCase(),
+                  version: plugin.version,
+                  enabled: plugin.enabled,
+                  iconUrl: plugin.iconUrl,
+                  site: plugin.site,
+                  storeUrl: plugin.storeUrl,
+                  searchTerms: <String>[plugin.name, plugin.id],
+                ),
+            ],
+      );
+
+  @override
+  List<ExtensionStoreEntry> get extensionStores => _storeView.of(_stores);
+
+  @override
+  List<ExtensionCatalogEntry<LnReaderRepoPlugin>> get extensionCatalog =>
+      _catalogView.of(_available);
+
+  @override
+  List<InstalledExtensionEntry<LnReaderInstalledPlugin>>
+  get installedExtensions => _installedView.of(_installed);
+
+  @override
+  List<ExtensionCatalogEntry<LnReaderRepoPlugin>> get extensionUpdates =>
+      <ExtensionCatalogEntry<LnReaderRepoPlugin>>[
+        for (final ExtensionCatalogEntry<LnReaderRepoPlugin> entry
+            in extensionCatalog)
+          if (hasUpdate(entry.raw)) entry,
+      ];
 
   /// 已登记的仓库。
   List<LnReaderStore> get stores => _stores;
@@ -139,6 +223,7 @@ class LnReaderManager extends ChangeNotifier {
   /// 已装插件 = 在线源，按「置顶在前，其余按 sortOrder」排好。
   List<LnReaderInstalledPlugin> get installed => _installed;
 
+  @override
   bool get loading => _loading;
 
   /// 测试直接给目录（widget 测试里 HttpClient 是恒 400 的模拟实现，刷不了仓库）。
@@ -148,7 +233,8 @@ class LnReaderManager extends ChangeNotifier {
     _notify();
   }
 
-  bool isBusy(String pluginId) => _busy.contains(pluginId);
+  @override
+  bool isExtensionBusy(String id) => _busy.contains(id);
 
   File get _stateFile => File(p.join(rootDirectory.path, 'state.json'));
 
@@ -165,13 +251,14 @@ class LnReaderManager extends ChangeNotifier {
 
   /// 读盘；幂等，页面进来就调。随后后台刷新用户添加的仓库目录。
   ///
-  /// **不抛**：页面是 fire-and-forget 调的。读盘失败记在 [stateError] 并写错误
+  /// **不抛**：页面是 fire-and-forget 调的。读盘失败记在 [loadError] 并写错误
   /// 日志，状态保持「未加载」，且不缓存这次失败——下一次调用重读（一次瞬时 IO
   /// 错误不该让本次进程再也进不去）。要「读不到就失败」的调用方用 [ensureReady]。
   ///
   /// 重试只补没做完的那一步：盘上状态**只读一次**。读到之后内存就是真相（用户
   /// 的改动都落在内存上），再读一遍会拿盘上的旧文件把它盖掉；所以读到之后的
   /// 失败（迁移标记写盘）下一次只补写标记。
+  @override
   Future<void> initialise() => _initialising ??= _initialiseOnce();
 
   Future<void> _initialiseOnce() async {
@@ -182,7 +269,7 @@ class LnReaderManager extends ChangeNotifier {
       if (_migrationMarkerPending) await _writeState();
     } on Object catch (error, stack) {
       _initialising = null;
-      // [stateError] 只表示「没读到」；读到之后的写盘失败只进错误日志。
+      // [loadError] 只表示「没读到」；读到之后的写盘失败只进错误日志。
       if (!_stateLoaded) {
         _stateError = error;
         _stateErrorStack = stack;
@@ -389,6 +476,7 @@ class LnReaderManager extends ChangeNotifier {
   /// 仓库地址校验与归一化走全仓唯一判据 [requireExtensionStoreUrl]（与 Mihon
   /// 仓库共用：全角句点 / 表意句号归一化，明文 http 要调用方拿到用户同意后传
   /// [allowInsecure]）。
+  @override
   Future<void> addStore(String rawUrl, {bool allowInsecure = false}) async {
     final String url = requireExtensionStoreUrl(
       rawUrl,
@@ -406,6 +494,7 @@ class LnReaderManager extends ChangeNotifier {
   }
 
   /// 把 [fromIndexUrl] 那个仓库的地址改成 [rawUrl]（位置不变）。
+  @override
   Future<void> editStore(
     String fromIndexUrl,
     String rawUrl, {
@@ -428,6 +517,7 @@ class LnReaderManager extends ChangeNotifier {
     await refreshStores();
   }
 
+  @override
   Future<void> removeStore(String indexUrl) async {
     await ensureReady();
     _stores = <LnReaderStore>[
@@ -443,8 +533,16 @@ class LnReaderManager extends ChangeNotifier {
   }
 
   /// 重新拉取所有仓库索引。单个仓库失败只记在该仓库上，不影响其它仓库。
-  Future<void> refreshStores() async {
-    if (_loading) return;
+  ///
+  /// 并发调用共用在途那一轮：以前第二个调用方直接返回，「刷新完再比版本」的
+  /// 调用方（更新探针、ops `repo sync`）会拿到刷新前的空目录。
+  @override
+  Future<void> refreshStores() =>
+      _refreshing ??= _refreshStores().whenComplete(() => _refreshing = null);
+
+  Future<void>? _refreshing;
+
+  Future<void> _refreshStores() async {
     _loading = true;
     _notify();
     try {
@@ -567,6 +665,7 @@ class LnReaderManager extends ChangeNotifier {
   }
 
   /// 安装或更新：下载 JS → 原子落盘 → 登记（保留已有的启停 / 排序 / 置顶）。
+  @override
   Future<void> install(LnReaderRepoPlugin plugin) async {
     await ensureReady();
     if (!_busy.add(plugin.id)) return;
@@ -608,7 +707,8 @@ class LnReaderManager extends ChangeNotifier {
   /// 重装同一插件即接回——与 Mihon / Aniyomi 卸载默认保留源偏好同一口径（spec
   /// 2026-10-26 §5.2「卸载扩展：保留扩展数据，撤销即重装并接回」）。[clearData]
   /// 为 true 时一并删存储（清数据也有独立入口 [clearData]）。
-  Future<void> uninstall(
+  @override
+  Future<void> uninstallExtension(
     LnReaderInstalledPlugin plugin, {
     bool clearData = false,
   }) async {
@@ -625,11 +725,62 @@ class LnReaderManager extends ChangeNotifier {
     if (clearData) await _deleteStorage(plugin.id);
   }
 
-  Future<void> setEnabled(LnReaderInstalledPlugin plugin, bool enabled) =>
-      _update(
-        plugin.id,
-        (LnReaderInstalledPlugin p) => p.copyWith(enabled: enabled),
-      );
+  @override
+  Future<ExtensionBulkReport> installUpdates({
+    Set<String>? only,
+    bool Function()? isCancelled,
+  }) => installMany(
+    extensionUpdateTargets(this, only),
+    upgrade: true,
+    isCancelled: isCancelled,
+  );
+
+  /// 逐条装 [targets]：每条之前读 [isCancelled]（正在下载的那条跑完才停）；
+  /// 正被单条流程装着的、[upgrade] 下没有更新的、非 [upgrade] 下已装的都跳过；
+  /// 单条失败只进 [ExtensionBulkReport.failed]，不打断同批其它插件。
+  @override
+  Future<ExtensionBulkReport> installMany(
+    List<LnReaderRepoPlugin> targets, {
+    bool upgrade = false,
+    ExtensionBulkProgress<LnReaderRepoPlugin>? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final List<String> installed = <String>[];
+    final List<String> skipped = <String>[];
+    final Map<String, String> failed = <String, String>{};
+    for (int i = 0; i < targets.length; i++) {
+      if (isCancelled?.call() ?? false) break;
+      final LnReaderRepoPlugin plugin = targets[i];
+      onProgress?.call(i, targets.length, plugin);
+      final bool skip =
+          isExtensionBusy(plugin.id) ||
+          (upgrade ? !hasUpdate(plugin) : installedById(plugin.id) != null);
+      if (skip) {
+        skipped.add(plugin.id);
+        continue;
+      }
+      try {
+        await install(plugin);
+        installed.add(plugin.id);
+      } on Object catch (error) {
+        failed[plugin.id] = '$error';
+      }
+    }
+    return ExtensionBulkReport(
+      installed: List<String>.unmodifiable(installed),
+      skipped: List<String>.unmodifiable(skipped),
+      failed: Map<String, String>.unmodifiable(failed),
+    );
+  }
+
+  @override
+  Future<void> setExtensionEnabled(
+    LnReaderInstalledPlugin plugin,
+    bool enabled,
+  ) => _update(
+    plugin.id,
+    (LnReaderInstalledPlugin p) => p.copyWith(enabled: enabled),
+  );
 
   Future<void> setPinned(LnReaderInstalledPlugin plugin, bool pinned) =>
       _update(
@@ -789,3 +940,21 @@ int compareLnReaderVersions(String a, String b) {
   }
   return 0;
 }
+
+/// LNReader 目录条目的宿主契约视图。LNReader 没有整数 versionCode：版本号串
+/// 本身就是稳定的版本令牌。
+ExtensionCatalogEntry<LnReaderRepoPlugin> lnReaderCatalogEntry(
+  LnReaderRepoPlugin plugin,
+) => ExtensionCatalogEntry<LnReaderRepoPlugin>(
+  raw: plugin,
+  id: plugin.id,
+  name: plugin.name,
+  language: plugin.lang.toLowerCase(),
+  version: plugin.version,
+  versionKey: plugin.version,
+  storeUrl: plugin.storeUrl,
+  iconUrl: plugin.iconUrl,
+  site: plugin.site,
+  downloadCount: plugin.downloadCount,
+  searchTerms: <String>[plugin.name, plugin.id, plugin.site],
+);

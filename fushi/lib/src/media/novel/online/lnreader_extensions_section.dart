@@ -188,7 +188,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
       return;
     }
     try {
-      await widget.manager.uninstall(plugin);
+      await widget.manager.uninstallExtension(plugin);
     } on Object catch (error) {
       _showError(error);
     }
@@ -417,9 +417,9 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
           if (stores) _buildStores(),
           // 状态没读出来：目录里每一行的「已装 / 可更新」都对着空占位算，装 / 卸
           // 也必然被拒——整段换成错误态（同时显示仓库段时那里已经有一条）。
-          if (catalog && widget.manager.stateError != null && !stores)
+          if (catalog && widget.manager.loadError != null && !stores)
             _buildStateError()
-          else if (catalog && widget.manager.stateError == null)
+          else if (catalog && widget.manager.loadError == null)
             ..._buildCatalog(),
         ],
       ),
@@ -477,7 +477,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
   Widget _buildStores() {
     final LnReaderManager manager = widget.manager;
     // 没读出来时 stores 是空占位：画「还没有仓库」会引用户去重新添加，而添加必然被拒。
-    if (manager.stateError != null) return _buildStateError();
+    if (manager.loadError != null) return _buildStateError();
     if (manager.stores.isEmpty) {
       return SliverToBoxAdapter(
         child: FushiPlaceholderMessage(
@@ -561,7 +561,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
     final LnReaderManager manager = widget.manager;
     final LnReaderInstalledPlugin? installed = manager.installedById(plugin.id);
     final bool update = manager.hasUpdate(plugin);
-    final bool busy = manager.isBusy(plugin.id);
+    final bool busy = manager.isExtensionBusy(plugin.id);
     return MangaExtensionManagementTile(
       key: ValueKey<String>('novel_extension_${plugin.id}'),
       title: plugin.name,
@@ -580,7 +580,8 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
       enabled: installed?.enabled,
       onEnabledChanged: installed == null
           ? null
-          : (bool value) => unawaited(manager.setEnabled(installed, value)),
+          : (bool value) =>
+                unawaited(manager.setExtensionEnabled(installed, value)),
       secondaryLabel: installed != null && update
           ? t.mihon_extension_uninstall
           : null,
@@ -745,7 +746,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
             ],
             enabled: plugin.enabled,
             onEnabledChanged: (bool value) =>
-                unawaited(manager.setEnabled(plugin, value)),
+                unawaited(manager.setExtensionEnabled(plugin, value)),
             primaryLabel: t.mihon_extension_uninstall,
             primaryStyle: ExtensionTileActionStyle.text,
             onPrimary: () => unawaited(_uninstall(plugin)),
@@ -890,7 +891,7 @@ Future<LnReaderBulkReport> installLnReaderPlugins(
     if (isCancelled()) break;
     final LnReaderRepoPlugin plugin = targets[i];
     onProgress(i, targets.length, plugin.name);
-    if (manager.isBusy(plugin.id)) {
+    if (manager.isExtensionBusy(plugin.id)) {
       skipped++;
       continue;
     }

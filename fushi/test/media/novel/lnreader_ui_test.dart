@@ -195,7 +195,7 @@ void main() {
     ))!;
     addTearDown(broken.dispose);
     await tester.runAsync(broken.initialise);
-    expect(broken.stateError, isNotNull);
+    expect(broken.loadError, isNotNull);
 
     await pumpSlivers(tester, <Widget>[
       LnReaderInstalledSourcesSection(
@@ -212,7 +212,7 @@ void main() {
     // 盘恢复后点「重试」：重读成功，错误态让位给真实（这里是全新）状态。
     await tester.runAsync(blocker.delete);
     await tester.tap(find.text(t.retry));
-    await pumpUntil(tester, () => broken.stateError == null);
+    await pumpUntil(tester, () => broken.loadError == null);
     await tester.pump();
     expect(stateFailed(), findsNothing);
     expect(find.text(t.novel_online_sources_empty), findsOneWidget);
@@ -500,7 +500,7 @@ void main() {
     expect(opened, <String>['syosetu']);
 
     await tester.runAsync(() async {
-      await manager.setEnabled(manager.installed.single, false);
+      await manager.setExtensionEnabled(manager.installed.single, false);
     });
     await tester.pump();
     expect(

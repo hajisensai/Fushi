@@ -9,7 +9,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-/// `state.json` 读不出来（[LnReaderManager.stateError] 非 null）时代替空列表的错误态。
+/// `state.json` 读不出来（[LnReaderManager.loadError] 非 null）时代替空列表的错误态。
 ///
 /// 读盘失败时 [LnReaderManager.installed] / [LnReaderManager.stores] 是空占位而不是
 /// 真相，所有改动都会被 [LnReaderManager.ensureReady] 拒绝；照常画「还没有小说源 /
@@ -32,7 +32,7 @@ class _LnReaderStateErrorNoticeState extends State<LnReaderStateErrorNotice> {
   Future<void> _retry() async {
     setState(() => _retrying = true);
     try {
-      // 不抛：失败照旧记在 stateError 并通知监听者，本组件随宿主重建。
+      // 不抛：失败照旧记在 loadError 并通知监听者，本组件随宿主重建。
       await widget.manager.initialise();
     } finally {
       if (mounted) setState(() => _retrying = false);

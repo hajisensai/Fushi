@@ -8,14 +8,11 @@ library;
 import 'dart:convert' show jsonDecode, jsonEncode;
 
 import 'package:fushi_core/fushi_core.dart'
-    show EpubBookRow, FushiDatabase, MangaExtensionRow, UpdateFeedEntryRow;
+    show EpubBookRow, FushiDatabase, UpdateFeedEntryRow;
 
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart'
-    show MihonBulkInstallReport;
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 
@@ -69,27 +66,26 @@ Future<int> runOnlineMangaUpdateProbe({
   return refreshed;
 }
 
-/// 「后台自动更新扩展」开关（bool，默认 false；漫画与视频扩展共用）。
+/// 「后台自动更新扩展」开关（bool，默认 false；漫画 / 视频 / 小说扩展共用，
+/// 持久化名冻结）。
 const String kMihonExtensionAutoUpdatePref = 'mihon_extension_auto_update';
 
 /// 后台自动更新扩展需要的两样东西（自动更新开关关着时整个对象为 null）。
 ///
 /// 全是注入：装不装、什么时候算空闲，都是 `AppModel` 才知道的事；探针只负责
 /// 「查到可更新 → 该装的装 → 结果投递成更新中心条目」这条流水线。
-class MihonExtensionAutoUpdater {
-  const MihonExtensionAutoUpdater({
-    required this.isIdle,
-    required this.install,
-  });
+class ExtensionAutoUpdater {
+  const ExtensionAutoUpdater({required this.isIdle, required this.install});
 
-  /// 此刻能不能装。装完要让运行时失效（桌面 = 重启 sidecar），正在用在线源
-  /// 读 / 播 / 下载时装会把用户手上的会话打断，所以不空闲就整批推迟。
+  /// 此刻能不能装。装完要让运行时失效（桌面 Mihon = 重启 sidecar，LNReader =
+  /// 卸掉已载入的插件），正在用在线源读 / 播 / 下载时装会打断会话，所以不空闲
+  /// 就整批推迟。
   final bool Function() isIdle;
 
-  /// 升级安装这一批（生产 = `MihonManager.installMany(upgrade: true,
-  /// trustSigner: false)`）。[isCancelled] 在装的过程中变真时停止后续条目。
-  final Future<MihonBulkInstallReport> Function(
-    List<MihonAvailableExtension> targets,
+  /// 升级安装这一批扩展 id（生产 = `OnlineSourceHost.installUpdates`，Mihon
+  /// 升级从不顺手信任新签名）。[isCancelled] 在装的过程中变真时停止后续条目。
+  final Future<ExtensionBulkReport> Function(
+    Set<String> extensionIds,
     bool Function() isCancelled,
   )
   install;
@@ -110,11 +106,11 @@ const Set<String> kExtensionAutoUpdateManualCodes = <String>{
   'WRONG_MEDIA_KIND',
 };
 
-/// 扩展检查（漫画 / 视频两个生态共用，[kind] 选域）：拉一次仓库索引，把「已装
-/// 且仓库里更高版本」的投递出去。
+/// 扩展检查（漫画 / 视频 / 小说三个扩展域共用，按宿主契约走）：刷新一次仓库，
+/// 把「已装且仓库里更高版本」（[OnlineSourceHost.extensionUpdates]）投递到
+/// [OnlineSourceHost.updateFeedKind] 域。
 ///
-/// [refreshStores] 由调用方给（`MihonManager.refreshStores`），因为拉索引这件事
-/// 的 etag/304、错误分类、并发保护全在 manager 里，这里再实现一遍只会有两套。
+/// 刷新由宿主自己做（etag/304、错误分类、并发保护都在宿主里），这里不再实现一遍。
 ///
 /// [autoUpdate] 非空（用户开了「后台自动更新扩展」）且此刻空闲时，先把可更新的
 /// 装上，再按结局投递：
@@ -124,46 +120,33 @@ const Set<String> kExtensionAutoUpdateManualCodes = <String>{
 /// - 推迟 / 被并发流程占着 / 此前已因需人工处理的原因失败过 → 照旧投递「有新版」。
 ///
 /// 返回可更新的扩展数。
-Future<int> runMihonExtensionUpdateProbe({
+Future<int> runExtensionUpdateProbe<C, I>({
   required UpdateFeedService feed,
-  required UpdateFeedKind kind,
-  required Future<void> Function() refreshStores,
-  required List<MihonAvailableExtension> Function() available,
-  required List<MangaExtensionRow> Function() installed,
-  MihonExtensionAutoUpdater? autoUpdate,
+  required OnlineSourceHost<C, I> host,
+  ExtensionAutoUpdater? autoUpdate,
 }) async {
-  assert(
-    kind == UpdateFeedKind.mangaExtension ||
-        kind == UpdateFeedKind.animeExtension,
-    'runMihonExtensionUpdateProbe 只投扩展域',
-  );
-  await refreshStores();
-  final List<MihonExtensionUpdate> updates = mihonExtensionUpdates(
-    available: available(),
-    installed: installed(),
-  );
+  final UpdateFeedKind kind = host.updateFeedKind;
+  await host.refreshStores();
+  final List<ExtensionCatalogEntry<C>> updates = host.extensionUpdates;
   if (updates.isEmpty) return 0;
 
-  String availableEntryId(MihonExtensionUpdate update) => updateFeedEntryId(
+  String availableEntryId(ExtensionCatalogEntry<C> update) => updateFeedEntryId(
     kind,
-    mangaExtensionTargetKey(
-      packageName: update.packageName,
-      versionCode: update.versionCode,
-    ),
+    extensionTargetKey(extensionId: update.id, versionKey: update.versionKey),
   );
   String outcomeTargetKey(
-    MihonExtensionUpdate update,
+    ExtensionCatalogEntry<C> update,
     ExtensionAutoUpdateOutcome outcome,
   ) => extensionAutoUpdateTargetKey(
-    packageName: update.packageName,
-    versionCode: update.versionCode,
+    extensionId: update.id,
+    versionKey: update.versionKey,
     outcome: outcome,
   );
 
-  MihonBulkInstallReport? report;
+  ExtensionBulkReport? report;
   if (autoUpdate != null && autoUpdate.isIdle()) {
-    final List<MihonAvailableExtension> targets = <MihonAvailableExtension>[];
-    for (final MihonExtensionUpdate update in updates) {
+    final Set<String> targets = <String>{};
+    for (final ExtensionCatalogEntry<C> update in updates) {
       if (await _needsManualHandling(
         feed,
         updateFeedEntryId(
@@ -173,7 +156,7 @@ Future<int> runMihonExtensionUpdateProbe({
       )) {
         continue;
       }
-      targets.add(update.available);
+      targets.add(update.id);
     }
     if (targets.isNotEmpty) {
       report = await autoUpdate.install(targets, () => !autoUpdate.isIdle());
@@ -182,14 +165,17 @@ Future<int> runMihonExtensionUpdateProbe({
 
   final List<UpdateFeedDraft> drafts = <UpdateFeedDraft>[];
   final List<String> superseded = <String>[];
-  for (final MihonExtensionUpdate update in updates) {
+  for (final ExtensionCatalogEntry<C> update in updates) {
+    // detail 的键只增不改：v101 起的 `packageName` / `versionCode` 原样保留
+    // （值 = 扩展 id / Mihon 的整数版本号），`version` 是新增的人读版本。
     final Map<String, Object?> detail = <String, Object?>{
-      'packageName': update.packageName,
-      'versionCode': update.versionCode,
-      'storeUrl': update.available.storeUrl,
+      'packageName': update.id,
+      'versionCode': ?update.versionCode,
+      'version': update.version,
+      'storeUrl': update.storeUrl,
     };
     final String targetKey;
-    if (report != null && report.installed.contains(update.packageName)) {
+    if (report != null && report.installed.contains(update.id)) {
       targetKey = outcomeTargetKey(
         update,
         ExtensionAutoUpdateOutcome.installed,
@@ -203,8 +189,8 @@ Future<int> runMihonExtensionUpdateProbe({
             outcomeTargetKey(update, ExtensionAutoUpdateOutcome.failed),
           ),
         );
-    } else if (report?.failed[update.packageName] case final String reason) {
-      final String? code = report!.failureCodes[update.packageName];
+    } else if (report?.failed[update.id] case final String reason) {
+      final String? code = report!.failureCodes[update.id];
       targetKey = outcomeTargetKey(update, ExtensionAutoUpdateOutcome.failed);
       detail['autoUpdate'] = ExtensionAutoUpdateOutcome.failed.name;
       detail['reason'] = reason;
@@ -213,17 +199,17 @@ Future<int> runMihonExtensionUpdateProbe({
           code != null && kExtensionAutoUpdateManualCodes.contains(code);
       superseded.add(availableEntryId(update));
     } else {
-      targetKey = mangaExtensionTargetKey(
-        packageName: update.packageName,
-        versionCode: update.versionCode,
+      targetKey = extensionTargetKey(
+        extensionId: update.id,
+        versionKey: update.versionKey,
       );
     }
     drafts.add(
       UpdateFeedDraft(
         kind: kind,
         targetKey: targetKey,
-        title: update.available.name,
-        subtitle: update.available.versionName,
+        title: update.name,
+        subtitle: update.version,
         detailJson: jsonEncode(detail),
       ),
     );
