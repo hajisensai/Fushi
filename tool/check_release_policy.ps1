@@ -304,7 +304,12 @@ Require-Text $serverWorkflow $serverContent 'RELEASE_SEQUENCE=$(bash tool/releas
 # SERVER_BUILD_FLOOR in tool/server_release_plan.py.
 Require-Text $serverWorkflow $serverContent 'run: bash packages/fushi_server/tool/build_linux_bundle.sh prepare' 'the linux server job prepares the workspace (patched packages before pub get) through the source tree''s bundle script'
 Require-Text $serverWorkflow $serverContent 'run: ./packages/fushi_server/tool/build_windows_bundle.ps1 prepare' 'the windows server job prepares the workspace (patched packages before pub get) through the source tree''s bundle script'
-Forbid-Pattern $serverWorkflow $serverContent 'ci/apply-patches\.sh' 'release-server.yml builds source_sha: the patch / pub get recipe must come from that checkout (build_*_bundle prepare), not from this workflow'
+# The bundle's required-file list (which libraries back the capabilities the server
+# advertises, e.g. PDFium for PDF import) changes with the source, so it lives in the
+# same scripts (verify subcommand).
+Require-Text $serverWorkflow $serverContent 'run: bash packages/fushi_server/tool/build_linux_bundle.sh verify' 'the linux server job checks the bundle against the source tree''s required-file list'
+Require-Text $serverWorkflow $serverContent 'run: ./packages/fushi_server/tool/build_windows_bundle.ps1 verify' 'the windows server job checks the bundle against the source tree''s required-file list'
+Forbid-Pattern $serverWorkflow $serverContent 'ci/apply-patches\.sh''release-server.yml builds source_sha: the patch / pub get recipe must come from that checkout (build_*_bundle prepare), not from this workflow'
 
 Require-Text $serverWorkflow $serverContent 'workflow_call:' 'the server publisher is a reusable workflow invoked from hajisensai/fushi-server'
 Require-Text $serverWorkflow $serverContent 'if [ "${CALLER_REPO,,}" = "${SOURCE_REPO,,}" ]; then' 'the channel job must refuse to publish a server release into the app repo (its releases/latest drives the app updater)'

@@ -10,6 +10,8 @@
 # Usage: pwsh packages/fushi_server/tool/build_windows_bundle.ps1 <subcommand>
 #   prepare   ci/apply-patches.sh (patched packages + Flutter SDK patches, BEFORE pub get)
 #             + flutter pub get (workspace)
+#   verify    every required file of build/fushi_server_win/bundle is there (the list is
+#             the source tree's: e.g. lib/pdfium.dll since the server advertises PDF import)
 #
 # Needs Git for Windows (tool/git_bash.ps1 picks its bash.exe, never the WSL one) and the
 # pinned Flutter on PATH (or FUSHI_FLUTTER). No Python, no native registry: preparing the
@@ -17,7 +19,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('prepare')]
+    [ValidateSet('prepare', 'verify')]
     [string]$Command
 )
 
@@ -54,6 +56,39 @@ function Invoke-Prepare {
     }
 }
 
+# Same contract as build_linux_bundle.sh's cmd_verify, Windows file names. lib/pdfium.dll is
+# the pdfium_dart native asset `dart build cli` puts there: the server always advertises PDF
+# import (headless_host's pdfBookImporter), so a bundle without it would only fail at runtime
+# with unsupportedOnThisHost.
+function Invoke-Verify {
+    $bundle = Join-Path $root 'build/fushi_server_win/bundle'
+    $required = @(
+        'bin/fushi_server.exe',
+        'bin/fushi-anki-sync.exe',
+        'lib/fushi_torrent_ffi.dll',
+        'lib/fushi_p2p.dll',
+        'lib/fushi_fsrs.dll',
+        'lib/fushi_compute.dll',
+        'lib/fushi_rwkv.dll',
+        'lib/fushidicts_ffi.dll',
+        'lib/onnxruntime.dll',
+        'lib/pdfium.dll',
+        'share/fushi/transforms/manifest.json'
+    )
+    $missing = $false
+    foreach ($f in $required) {
+        if (Test-Path (Join-Path $bundle $f)) {
+            Write-Host "ok   $f"
+        }
+        else {
+            Write-Host "MISS $f"
+            $missing = $true
+        }
+    }
+    if ($missing) { throw 'bundle is missing required pieces' }
+}
+
 switch ($Command) {
     'prepare' { Invoke-Prepare }
+    'verify' { Invoke-Verify }
 }

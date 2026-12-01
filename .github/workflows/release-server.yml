@@ -690,6 +690,11 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File native/fushi_anki_sync/build.ps1 -InstallDirectory "$PWD\build\fushi_server_win\bundle\bin"
           if ($LASTEXITCODE -ne 0) { throw "fushi_anki_sync build.ps1 failed ($LASTEXITCODE)" }
+      # 必备文件清单随源码走（同 linux job 的 build_linux_bundle.sh verify）：服务端宣告了什么能力、
+      # bundle 里就得有对应的库（如 PDF 导入要 lib/pdfium.dll），缺了在这里红，不留到运行时。
+      - name: Verify bundle
+        shell: pwsh
+        run: ./packages/fushi_server/tool/build_windows_bundle.ps1 verify
       - name: Smoke (serve + embedded engine)
         shell: pwsh
         run: |
