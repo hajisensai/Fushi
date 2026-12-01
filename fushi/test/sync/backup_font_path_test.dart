@@ -136,7 +136,9 @@ void main() {
       await File(bodyFontPath).writeAsString('FAKE-BODY-FONT');
       await File(uiFontPath).writeAsString('FAKE-UI-FONT');
 
-      final FushiDatabase srcDb = FushiDatabase(srcDir.path);
+      final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(
+        srcDir.path,
+      );
       await srcDb.setPref(
         'src:reader_fushi:custom_fonts',
         jsonEncode(<Map<String, dynamic>>[
@@ -258,7 +260,9 @@ void main() {
         'FAKE-BODY-FONT',
       );
 
-      final FushiDatabase dstDb = FushiDatabase(dstDir.path);
+      final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(
+        dstDir.path,
+      );
       addTearDown(dstDb.close);
       final Map<String, String> prefs = await dstDb.getAllPrefs();
 
@@ -357,7 +361,9 @@ void main() {
       addTearDown(() async {
         if (srcDir.existsSync()) await cleanupTempDir(srcDir);
       });
-      final FushiDatabase onDisk = FushiDatabase(srcDir.path);
+      final FushiDatabase onDisk = FushiDatabase.forTestingDirectory(
+        srcDir.path,
+      );
       final BackupService realLegacy = BackupService(
         db: onDisk,
         dbDirectory: srcDir.path,

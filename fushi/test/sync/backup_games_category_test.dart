@@ -53,7 +53,7 @@ void main() {
     File(
       p.join(dir.path, 'fushi.db'),
     ).writeAsBytesSync(dbFile.content as List<int>);
-    return FushiDatabase(dir.path);
+    return FushiDatabase.forTestingDirectory(dir.path);
   }
 
   /// Seeds one game (`G1`, scrape identity bgm:100, cover on disk) with a
@@ -70,7 +70,7 @@ void main() {
     File(p.join(covers, '$gameId.png'))
       ..createSync(recursive: true)
       ..writeAsStringSync('PNG');
-    final FushiDatabase db = FushiDatabase(dbDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
     await db.upsertGalgame(
       GalgamesCompanion.insert(
         id: gameId,
@@ -464,7 +464,7 @@ void main() {
       zipPath: zip,
       gameCoversRootDirectory: curCovers,
     );
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games, hasLength(1));
@@ -491,7 +491,7 @@ void main() {
       categories: allExcept(BackupCategory.games),
       gameCoversRootDirectory: curCovers,
     );
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {
       expect(await countRows(cur, 'galgames'), 0);
       expect(await countRows(cur, 'galgame_sessions'), 0);
@@ -531,7 +531,7 @@ void main() {
         zipPath: legacyZip,
         gameCoversRootDirectory: p.join(dst.path, 'documents', 'game_covers'),
       );
-      final FushiDatabase cur = FushiDatabase(curDbDir);
+      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
       try {
         expect(
           await countRows(cur, 'galgames'),
@@ -570,7 +570,7 @@ void main() {
     File(p.join(curCovers, 'T1.jpg'))
       ..createSync(recursive: true)
       ..writeAsStringSync('JPG');
-    final FushiDatabase seed = FushiDatabase(curDbDir);
+    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
     await seed.upsertGalgame(
       GalgamesCompanion.insert(
         id: 'T1',
@@ -607,7 +607,7 @@ void main() {
       gameCoversRootDirectory: curCovers,
     );
 
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {
       final List<GalgameRow> games = await cur.getAllGalgames();
       expect(games.map((GalgameRow g) => g.id).toSet(), <String>{
@@ -717,7 +717,7 @@ void main() {
       zipPath: zip,
       gameCoversRootDirectory: curCovers,
     );
-    final FushiDatabase again = FushiDatabase(curDbDir);
+    final FushiDatabase again = FushiDatabase.forTestingDirectory(curDbDir);
     try {
       expect(await countRows(again, 'galgames'), 2);
       expect(await countRows(again, 'galgame_sessions'), 2);
@@ -748,7 +748,7 @@ void main() {
       categories: allExcept(BackupCategory.games),
       gameCoversRootDirectory: p.join(dst.path, 'documents', 'game_covers'),
     );
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {
       expect(await countRows(cur, 'galgames'), 0);
       expect(await countRows(cur, 'galgame_sessions'), 0);

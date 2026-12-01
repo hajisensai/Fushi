@@ -37,7 +37,7 @@ void main() {
 
   /// 建一个真实的 v87 形状库：当前 schema 建满，再摘掉 v88 的三列并把版本写回 87。
   Future<void> seedV87() async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
+    final FushiDatabase fresh = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );
@@ -84,7 +84,7 @@ void main() {
   test('v87 -> v88：三列补齐且存量行无损', () async {
     await seedV87();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );
@@ -121,7 +121,7 @@ void main() {
   test('升级后写入口照常：设置内容语言能真写穿（缺列时这里撞 no such column）', () async {
     await seedV87();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );
@@ -138,12 +138,12 @@ void main() {
   test('重复打开幂等：第二次开库不因列已存在而报错', () async {
     await seedV87();
 
-    final FushiDatabase first = FushiDatabase.atFile(
+    final FushiDatabase first = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );
     await first.close();
-    final FushiDatabase second = FushiDatabase.atFile(
+    final FushiDatabase second = FushiDatabase.forTestingFile(
       dbPath,
       isMainProcess: false,
     );

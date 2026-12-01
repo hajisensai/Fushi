@@ -10,7 +10,7 @@ import 'package:test/test.dart';
 void main() {
   Future<String> createDbAt(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
+    final FushiDatabase original = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -54,7 +54,7 @@ void main() {
       );
       raw.dispose();
 
-      final FushiDatabase migrated = FushiDatabase.atFile(
+      final FushiDatabase migrated = FushiDatabase.forTestingFile(
         path,
         isMainProcess: false,
       );
@@ -119,7 +119,7 @@ void main() {
     raw.execute('PRAGMA user_version = 151');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );

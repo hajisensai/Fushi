@@ -1735,6 +1735,18 @@ class $AudiobooksTable extends Audiobooks
       'CHECK ("follow_audio" IN (0, 1))',
     ),
   );
+  static const VerificationMeta _audiobookIdMeta = const VerificationMeta(
+    'audiobookId',
+  );
+  @override
+  late final GeneratedColumn<String> audiobookId = GeneratedColumn<String>(
+    'audiobook_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1748,6 +1760,7 @@ class $AudiobooksTable extends Audiobooks
     healthMeasuredAt,
     healthReason,
     followAudio,
+    audiobookId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1854,6 +1867,15 @@ class $AudiobooksTable extends Audiobooks
         ),
       );
     }
+    if (data.containsKey('audiobook_id')) {
+      context.handle(
+        _audiobookIdMeta,
+        audiobookId.isAcceptableOrUnknown(
+          data['audiobook_id']!,
+          _audiobookIdMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1907,6 +1929,10 @@ class $AudiobooksTable extends Audiobooks
         DriftSqlType.bool,
         data['${effectivePrefix}follow_audio'],
       ),
+      audiobookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audiobook_id'],
+      )!,
     );
   }
 
@@ -1928,6 +1954,10 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
   final DateTime? healthMeasuredAt;
   final String? healthReason;
   final bool? followAudio;
+
+  /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
+  /// 部分唯一索引 `idx_audiobooks_audiobook_id`（`WHERE audiobook_id != ''`）。
+  final String audiobookId;
   const AudiobookRow({
     required this.id,
     required this.bookKey,
@@ -1940,6 +1970,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     this.healthMeasuredAt,
     this.healthReason,
     this.followAudio,
+    required this.audiobookId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1969,6 +2000,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     if (!nullToAbsent || followAudio != null) {
       map['follow_audio'] = Variable<bool>(followAudio);
     }
+    map['audiobook_id'] = Variable<String>(audiobookId);
     return map;
   }
 
@@ -1999,6 +2031,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       followAudio: followAudio == null && nullToAbsent
           ? const Value.absent()
           : Value(followAudio),
+      audiobookId: Value(audiobookId),
     );
   }
 
@@ -2021,6 +2054,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       ),
       healthReason: serializer.fromJson<String?>(json['healthReason']),
       followAudio: serializer.fromJson<bool?>(json['followAudio']),
+      audiobookId: serializer.fromJson<String>(json['audiobookId']),
     );
   }
   @override
@@ -2038,6 +2072,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       'healthMeasuredAt': serializer.toJson<DateTime?>(healthMeasuredAt),
       'healthReason': serializer.toJson<String?>(healthReason),
       'followAudio': serializer.toJson<bool?>(followAudio),
+      'audiobookId': serializer.toJson<String>(audiobookId),
     };
   }
 
@@ -2053,6 +2088,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     Value<DateTime?> healthMeasuredAt = const Value.absent(),
     Value<String?> healthReason = const Value.absent(),
     Value<bool?> followAudio = const Value.absent(),
+    String? audiobookId,
   }) => AudiobookRow(
     id: id ?? this.id,
     bookKey: bookKey ?? this.bookKey,
@@ -2071,6 +2107,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
         : this.healthMeasuredAt,
     healthReason: healthReason.present ? healthReason.value : this.healthReason,
     followAudio: followAudio.present ? followAudio.value : this.followAudio,
+    audiobookId: audiobookId ?? this.audiobookId,
   );
   AudiobookRow copyWithCompanion(AudiobooksCompanion data) {
     return AudiobookRow(
@@ -2101,6 +2138,9 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       followAudio: data.followAudio.present
           ? data.followAudio.value
           : this.followAudio,
+      audiobookId: data.audiobookId.present
+          ? data.audiobookId.value
+          : this.audiobookId,
     );
   }
 
@@ -2117,7 +2157,8 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
           ..write('matchRatePct: $matchRatePct, ')
           ..write('healthMeasuredAt: $healthMeasuredAt, ')
           ..write('healthReason: $healthReason, ')
-          ..write('followAudio: $followAudio')
+          ..write('followAudio: $followAudio, ')
+          ..write('audiobookId: $audiobookId')
           ..write(')'))
         .toString();
   }
@@ -2135,6 +2176,7 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     healthMeasuredAt,
     healthReason,
     followAudio,
+    audiobookId,
   );
   @override
   bool operator ==(Object other) =>
@@ -2150,7 +2192,8 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
           other.matchRatePct == this.matchRatePct &&
           other.healthMeasuredAt == this.healthMeasuredAt &&
           other.healthReason == this.healthReason &&
-          other.followAudio == this.followAudio);
+          other.followAudio == this.followAudio &&
+          other.audiobookId == this.audiobookId);
 }
 
 class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
@@ -2165,6 +2208,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
   final Value<DateTime?> healthMeasuredAt;
   final Value<String?> healthReason;
   final Value<bool?> followAudio;
+  final Value<String> audiobookId;
   const AudiobooksCompanion({
     this.id = const Value.absent(),
     this.bookKey = const Value.absent(),
@@ -2177,6 +2221,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     this.healthMeasuredAt = const Value.absent(),
     this.healthReason = const Value.absent(),
     this.followAudio = const Value.absent(),
+    this.audiobookId = const Value.absent(),
   });
   AudiobooksCompanion.insert({
     this.id = const Value.absent(),
@@ -2190,6 +2235,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     this.healthMeasuredAt = const Value.absent(),
     this.healthReason = const Value.absent(),
     this.followAudio = const Value.absent(),
+    this.audiobookId = const Value.absent(),
   }) : bookKey = Value(bookKey),
        alignmentFormat = Value(alignmentFormat),
        alignmentPath = Value(alignmentPath);
@@ -2205,6 +2251,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     Expression<DateTime>? healthMeasuredAt,
     Expression<String>? healthReason,
     Expression<bool>? followAudio,
+    Expression<String>? audiobookId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -2218,6 +2265,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
       if (healthMeasuredAt != null) 'health_measured_at': healthMeasuredAt,
       if (healthReason != null) 'health_reason': healthReason,
       if (followAudio != null) 'follow_audio': followAudio,
+      if (audiobookId != null) 'audiobook_id': audiobookId,
     });
   }
 
@@ -2233,6 +2281,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     Value<DateTime?>? healthMeasuredAt,
     Value<String?>? healthReason,
     Value<bool?>? followAudio,
+    Value<String>? audiobookId,
   }) {
     return AudiobooksCompanion(
       id: id ?? this.id,
@@ -2246,6 +2295,7 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
       healthMeasuredAt: healthMeasuredAt ?? this.healthMeasuredAt,
       healthReason: healthReason ?? this.healthReason,
       followAudio: followAudio ?? this.followAudio,
+      audiobookId: audiobookId ?? this.audiobookId,
     );
   }
 
@@ -2285,6 +2335,9 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     if (followAudio.present) {
       map['follow_audio'] = Variable<bool>(followAudio.value);
     }
+    if (audiobookId.present) {
+      map['audiobook_id'] = Variable<String>(audiobookId.value);
+    }
     return map;
   }
 
@@ -2301,7 +2354,8 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
           ..write('matchRatePct: $matchRatePct, ')
           ..write('healthMeasuredAt: $healthMeasuredAt, ')
           ..write('healthReason: $healthReason, ')
-          ..write('followAudio: $followAudio')
+          ..write('followAudio: $followAudio, ')
+          ..write('audiobookId: $audiobookId')
           ..write(')'))
         .toString();
   }
@@ -3071,6 +3125,40 @@ class $SrtBooksTable extends SrtBooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _audiobookIdMeta = const VerificationMeta(
+    'audiobookId',
+  );
+  @override
+  late final GeneratedColumn<String> audiobookId = GeneratedColumn<String>(
+    'audiobook_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _audioMissingDismissedPathsJsonMeta =
+      const VerificationMeta('audioMissingDismissedPathsJson');
+  @override
+  late final GeneratedColumn<String> audioMissingDismissedPathsJson =
+      GeneratedColumn<String>(
+        'audio_missing_dismissed_paths_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _detachedAudioPathsJsonMeta =
+      const VerificationMeta('detachedAudioPathsJson');
+  @override
+  late final GeneratedColumn<String> detachedAudioPathsJson =
+      GeneratedColumn<String>(
+        'detached_audio_paths_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -3085,6 +3173,9 @@ class $SrtBooksTable extends SrtBooks
     localAddedAt,
     bookKey,
     language,
+    audiobookId,
+    audioMissingDismissedPathsJson,
+    detachedAudioPathsJson,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3181,6 +3272,33 @@ class $SrtBooksTable extends SrtBooks
         language.isAcceptableOrUnknown(data['language']!, _languageMeta),
       );
     }
+    if (data.containsKey('audiobook_id')) {
+      context.handle(
+        _audiobookIdMeta,
+        audiobookId.isAcceptableOrUnknown(
+          data['audiobook_id']!,
+          _audiobookIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('audio_missing_dismissed_paths_json')) {
+      context.handle(
+        _audioMissingDismissedPathsJsonMeta,
+        audioMissingDismissedPathsJson.isAcceptableOrUnknown(
+          data['audio_missing_dismissed_paths_json']!,
+          _audioMissingDismissedPathsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('detached_audio_paths_json')) {
+      context.handle(
+        _detachedAudioPathsJsonMeta,
+        detachedAudioPathsJson.isAcceptableOrUnknown(
+          data['detached_audio_paths_json']!,
+          _detachedAudioPathsJsonMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -3238,6 +3356,18 @@ class $SrtBooksTable extends SrtBooks
         DriftSqlType.string,
         data['${effectivePrefix}language'],
       ),
+      audiobookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audiobook_id'],
+      )!,
+      audioMissingDismissedPathsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audio_missing_dismissed_paths_json'],
+      ),
+      detachedAudioPathsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}detached_audio_paths_json'],
+      ),
     );
   }
 
@@ -3269,6 +3399,19 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
   /// v88：字幕书/有声书的内容语言（BCP-47）。SRT 文件本身不声明语言，所以这一列
   /// 只能由用户指定；null = 未知，正文不写 font-family（不猜）。
   final String? language;
+
+  /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
+  final String audiobookId;
+
+  /// v183（I1，吸收 `srt_book_audio_missing_dismissed_` 键族）：用户关掉「音频缺失」
+  /// 提示时的那组音频路径（`StoredPath` 文本形态的 JSON 数组）；NULL = 没关过。提示只对
+  /// **这一组**路径关闭，路径换了重新提示（`SrtBookMissingAudio.isDismissed` 的语义），
+  /// 所以存路径集而不是时刻（设计稿 §3.7 写的 `audio_missing_dismissed_at` 表达不了它）。
+  final String? audioMissingDismissedPathsJson;
+
+  /// v183（I1，吸收 `srt_book_detached_audio_paths_` 键族）：已解绑的音频路径列表
+  /// （`StoredPath` 文本形态的 JSON 数组）。
+  final String? detachedAudioPathsJson;
   const SrtBookRow({
     required this.id,
     required this.uid,
@@ -3282,6 +3425,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     this.localAddedAt,
     required this.bookKey,
     this.language,
+    required this.audiobookId,
+    this.audioMissingDismissedPathsJson,
+    this.detachedAudioPathsJson,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3309,6 +3455,17 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     map['book_key'] = Variable<String>(bookKey);
     if (!nullToAbsent || language != null) {
       map['language'] = Variable<String>(language);
+    }
+    map['audiobook_id'] = Variable<String>(audiobookId);
+    if (!nullToAbsent || audioMissingDismissedPathsJson != null) {
+      map['audio_missing_dismissed_paths_json'] = Variable<String>(
+        audioMissingDismissedPathsJson,
+      );
+    }
+    if (!nullToAbsent || detachedAudioPathsJson != null) {
+      map['detached_audio_paths_json'] = Variable<String>(
+        detachedAudioPathsJson,
+      );
     }
     return map;
   }
@@ -3339,6 +3496,14 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       language: language == null && nullToAbsent
           ? const Value.absent()
           : Value(language),
+      audiobookId: Value(audiobookId),
+      audioMissingDismissedPathsJson:
+          audioMissingDismissedPathsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(audioMissingDismissedPathsJson),
+      detachedAudioPathsJson: detachedAudioPathsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(detachedAudioPathsJson),
     );
   }
 
@@ -3360,6 +3525,13 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       localAddedAt: serializer.fromJson<int?>(json['localAddedAt']),
       bookKey: serializer.fromJson<String>(json['bookKey']),
       language: serializer.fromJson<String?>(json['language']),
+      audiobookId: serializer.fromJson<String>(json['audiobookId']),
+      audioMissingDismissedPathsJson: serializer.fromJson<String?>(
+        json['audioMissingDismissedPathsJson'],
+      ),
+      detachedAudioPathsJson: serializer.fromJson<String?>(
+        json['detachedAudioPathsJson'],
+      ),
     );
   }
   @override
@@ -3378,6 +3550,13 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       'localAddedAt': serializer.toJson<int?>(localAddedAt),
       'bookKey': serializer.toJson<String>(bookKey),
       'language': serializer.toJson<String?>(language),
+      'audiobookId': serializer.toJson<String>(audiobookId),
+      'audioMissingDismissedPathsJson': serializer.toJson<String?>(
+        audioMissingDismissedPathsJson,
+      ),
+      'detachedAudioPathsJson': serializer.toJson<String?>(
+        detachedAudioPathsJson,
+      ),
     };
   }
 
@@ -3394,6 +3573,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     Value<int?> localAddedAt = const Value.absent(),
     String? bookKey,
     Value<String?> language = const Value.absent(),
+    String? audiobookId,
+    Value<String?> audioMissingDismissedPathsJson = const Value.absent(),
+    Value<String?> detachedAudioPathsJson = const Value.absent(),
   }) => SrtBookRow(
     id: id ?? this.id,
     uid: uid ?? this.uid,
@@ -3409,6 +3591,13 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     localAddedAt: localAddedAt.present ? localAddedAt.value : this.localAddedAt,
     bookKey: bookKey ?? this.bookKey,
     language: language.present ? language.value : this.language,
+    audiobookId: audiobookId ?? this.audiobookId,
+    audioMissingDismissedPathsJson: audioMissingDismissedPathsJson.present
+        ? audioMissingDismissedPathsJson.value
+        : this.audioMissingDismissedPathsJson,
+    detachedAudioPathsJson: detachedAudioPathsJson.present
+        ? detachedAudioPathsJson.value
+        : this.detachedAudioPathsJson,
   );
   SrtBookRow copyWithCompanion(SrtBooksCompanion data) {
     return SrtBookRow(
@@ -3430,6 +3619,16 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
           : this.localAddedAt,
       bookKey: data.bookKey.present ? data.bookKey.value : this.bookKey,
       language: data.language.present ? data.language.value : this.language,
+      audiobookId: data.audiobookId.present
+          ? data.audiobookId.value
+          : this.audiobookId,
+      audioMissingDismissedPathsJson:
+          data.audioMissingDismissedPathsJson.present
+          ? data.audioMissingDismissedPathsJson.value
+          : this.audioMissingDismissedPathsJson,
+      detachedAudioPathsJson: data.detachedAudioPathsJson.present
+          ? data.detachedAudioPathsJson.value
+          : this.detachedAudioPathsJson,
     );
   }
 
@@ -3447,7 +3646,12 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
           ..write('importedAt: $importedAt, ')
           ..write('localAddedAt: $localAddedAt, ')
           ..write('bookKey: $bookKey, ')
-          ..write('language: $language')
+          ..write('language: $language, ')
+          ..write('audiobookId: $audiobookId, ')
+          ..write(
+            'audioMissingDismissedPathsJson: $audioMissingDismissedPathsJson, ',
+          )
+          ..write('detachedAudioPathsJson: $detachedAudioPathsJson')
           ..write(')'))
         .toString();
   }
@@ -3466,6 +3670,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     localAddedAt,
     bookKey,
     language,
+    audiobookId,
+    audioMissingDismissedPathsJson,
+    detachedAudioPathsJson,
   );
   @override
   bool operator ==(Object other) =>
@@ -3482,7 +3689,11 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
           other.importedAt == this.importedAt &&
           other.localAddedAt == this.localAddedAt &&
           other.bookKey == this.bookKey &&
-          other.language == this.language);
+          other.language == this.language &&
+          other.audiobookId == this.audiobookId &&
+          other.audioMissingDismissedPathsJson ==
+              this.audioMissingDismissedPathsJson &&
+          other.detachedAudioPathsJson == this.detachedAudioPathsJson);
 }
 
 class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
@@ -3498,6 +3709,9 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
   final Value<int?> localAddedAt;
   final Value<String> bookKey;
   final Value<String?> language;
+  final Value<String> audiobookId;
+  final Value<String?> audioMissingDismissedPathsJson;
+  final Value<String?> detachedAudioPathsJson;
   const SrtBooksCompanion({
     this.id = const Value.absent(),
     this.uid = const Value.absent(),
@@ -3511,6 +3725,9 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     this.localAddedAt = const Value.absent(),
     this.bookKey = const Value.absent(),
     this.language = const Value.absent(),
+    this.audiobookId = const Value.absent(),
+    this.audioMissingDismissedPathsJson = const Value.absent(),
+    this.detachedAudioPathsJson = const Value.absent(),
   });
   SrtBooksCompanion.insert({
     this.id = const Value.absent(),
@@ -3525,6 +3742,9 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     this.localAddedAt = const Value.absent(),
     this.bookKey = const Value.absent(),
     this.language = const Value.absent(),
+    this.audiobookId = const Value.absent(),
+    this.audioMissingDismissedPathsJson = const Value.absent(),
+    this.detachedAudioPathsJson = const Value.absent(),
   }) : uid = Value(uid),
        title = Value(title),
        srtPath = Value(srtPath),
@@ -3542,6 +3762,9 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Expression<int>? localAddedAt,
     Expression<String>? bookKey,
     Expression<String>? language,
+    Expression<String>? audiobookId,
+    Expression<String>? audioMissingDismissedPathsJson,
+    Expression<String>? detachedAudioPathsJson,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -3556,6 +3779,11 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
       if (localAddedAt != null) 'local_added_at': localAddedAt,
       if (bookKey != null) 'book_key': bookKey,
       if (language != null) 'language': language,
+      if (audiobookId != null) 'audiobook_id': audiobookId,
+      if (audioMissingDismissedPathsJson != null)
+        'audio_missing_dismissed_paths_json': audioMissingDismissedPathsJson,
+      if (detachedAudioPathsJson != null)
+        'detached_audio_paths_json': detachedAudioPathsJson,
     });
   }
 
@@ -3572,6 +3800,9 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Value<int?>? localAddedAt,
     Value<String>? bookKey,
     Value<String?>? language,
+    Value<String>? audiobookId,
+    Value<String?>? audioMissingDismissedPathsJson,
+    Value<String?>? detachedAudioPathsJson,
   }) {
     return SrtBooksCompanion(
       id: id ?? this.id,
@@ -3586,6 +3817,11 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
       localAddedAt: localAddedAt ?? this.localAddedAt,
       bookKey: bookKey ?? this.bookKey,
       language: language ?? this.language,
+      audiobookId: audiobookId ?? this.audiobookId,
+      audioMissingDismissedPathsJson:
+          audioMissingDismissedPathsJson ?? this.audioMissingDismissedPathsJson,
+      detachedAudioPathsJson:
+          detachedAudioPathsJson ?? this.detachedAudioPathsJson,
     );
   }
 
@@ -3628,6 +3864,19 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     if (language.present) {
       map['language'] = Variable<String>(language.value);
     }
+    if (audiobookId.present) {
+      map['audiobook_id'] = Variable<String>(audiobookId.value);
+    }
+    if (audioMissingDismissedPathsJson.present) {
+      map['audio_missing_dismissed_paths_json'] = Variable<String>(
+        audioMissingDismissedPathsJson.value,
+      );
+    }
+    if (detachedAudioPathsJson.present) {
+      map['detached_audio_paths_json'] = Variable<String>(
+        detachedAudioPathsJson.value,
+      );
+    }
     return map;
   }
 
@@ -3645,7 +3894,12 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
           ..write('importedAt: $importedAt, ')
           ..write('localAddedAt: $localAddedAt, ')
           ..write('bookKey: $bookKey, ')
-          ..write('language: $language')
+          ..write('language: $language, ')
+          ..write('audiobookId: $audiobookId, ')
+          ..write(
+            'audioMissingDismissedPathsJson: $audioMissingDismissedPathsJson, ',
+          )
+          ..write('detachedAudioPathsJson: $detachedAudioPathsJson')
           ..write(')'))
         .toString();
   }
@@ -7797,6 +8051,18 @@ class $MediaSourcesTable extends MediaSources
       'REFERENCES media_sources (id) ON DELETE SET NULL',
     ),
   );
+  static const VerificationMeta _lastScanIdMeta = const VerificationMeta(
+    'lastScanId',
+  );
+  @override
+  late final GeneratedColumn<int> lastScanId = GeneratedColumn<int>(
+    'last_scan_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -7815,6 +8081,7 @@ class $MediaSourcesTable extends MediaSources
     sortOrder,
     createdAt,
     autoOwnerSourceId,
+    lastScanId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -7941,6 +8208,15 @@ class $MediaSourcesTable extends MediaSources
         ),
       );
     }
+    if (data.containsKey('last_scan_id')) {
+      context.handle(
+        _lastScanIdMeta,
+        lastScanId.isAcceptableOrUnknown(
+          data['last_scan_id']!,
+          _lastScanIdMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -8014,6 +8290,10 @@ class $MediaSourcesTable extends MediaSources
         DriftSqlType.int,
         data['${effectivePrefix}auto_owner_source_id'],
       ),
+      lastScanId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_scan_id'],
+      )!,
     );
   }
 
@@ -8087,6 +8367,10 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
   /// 删除 owner 时由 `removeSourceLibrary` 先连带移除它自动添加的音乐来源；外键
   /// setNull 只是兜底（owner 行被别的路径删掉时，自动来源退化成手动来源，不连坐删曲目）。
   final int? autoOwnerSourceId;
+
+  /// 扫描轮次（v183，E3）：每轮扫描 +1，`source_entries.last_seen_scan_id` 小于它的行在
+  /// 一轮结束后置 `missing`。
+  final int lastScanId;
   const MediaSourceRow({
     required this.id,
     required this.label,
@@ -8104,6 +8388,7 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
     required this.sortOrder,
     required this.createdAt,
     this.autoOwnerSourceId,
+    required this.lastScanId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -8132,6 +8417,7 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
     if (!nullToAbsent || autoOwnerSourceId != null) {
       map['auto_owner_source_id'] = Variable<int>(autoOwnerSourceId);
     }
+    map['last_scan_id'] = Variable<int>(lastScanId);
     return map;
   }
 
@@ -8161,6 +8447,7 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
       autoOwnerSourceId: autoOwnerSourceId == null && nullToAbsent
           ? const Value.absent()
           : Value(autoOwnerSourceId),
+      lastScanId: Value(lastScanId),
     );
   }
 
@@ -8186,6 +8473,7 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
       autoOwnerSourceId: serializer.fromJson<int?>(json['autoOwnerSourceId']),
+      lastScanId: serializer.fromJson<int>(json['lastScanId']),
     );
   }
   @override
@@ -8208,6 +8496,7 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
       'sortOrder': serializer.toJson<int>(sortOrder),
       'createdAt': serializer.toJson<int>(createdAt),
       'autoOwnerSourceId': serializer.toJson<int?>(autoOwnerSourceId),
+      'lastScanId': serializer.toJson<int>(lastScanId),
     };
   }
 
@@ -8228,6 +8517,7 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
     int? sortOrder,
     int? createdAt,
     Value<int?> autoOwnerSourceId = const Value.absent(),
+    int? lastScanId,
   }) => MediaSourceRow(
     id: id ?? this.id,
     label: label ?? this.label,
@@ -8251,6 +8541,7 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
     autoOwnerSourceId: autoOwnerSourceId.present
         ? autoOwnerSourceId.value
         : this.autoOwnerSourceId,
+    lastScanId: lastScanId ?? this.lastScanId,
   );
   MediaSourceRow copyWithCompanion(MediaSourcesCompanion data) {
     return MediaSourceRow(
@@ -8282,6 +8573,9 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
       autoOwnerSourceId: data.autoOwnerSourceId.present
           ? data.autoOwnerSourceId.value
           : this.autoOwnerSourceId,
+      lastScanId: data.lastScanId.present
+          ? data.lastScanId.value
+          : this.lastScanId,
     );
   }
 
@@ -8303,7 +8597,8 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
           ..write('autoScan: $autoScan, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('createdAt: $createdAt, ')
-          ..write('autoOwnerSourceId: $autoOwnerSourceId')
+          ..write('autoOwnerSourceId: $autoOwnerSourceId, ')
+          ..write('lastScanId: $lastScanId')
           ..write(')'))
         .toString();
   }
@@ -8326,6 +8621,7 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
     sortOrder,
     createdAt,
     autoOwnerSourceId,
+    lastScanId,
   );
   @override
   bool operator ==(Object other) =>
@@ -8346,7 +8642,8 @@ class MediaSourceRow extends DataClass implements Insertable<MediaSourceRow> {
           other.autoScan == this.autoScan &&
           other.sortOrder == this.sortOrder &&
           other.createdAt == this.createdAt &&
-          other.autoOwnerSourceId == this.autoOwnerSourceId);
+          other.autoOwnerSourceId == this.autoOwnerSourceId &&
+          other.lastScanId == this.lastScanId);
 }
 
 class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
@@ -8366,6 +8663,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
   final Value<int> sortOrder;
   final Value<int> createdAt;
   final Value<int?> autoOwnerSourceId;
+  final Value<int> lastScanId;
   const MediaSourcesCompanion({
     this.id = const Value.absent(),
     this.label = const Value.absent(),
@@ -8383,6 +8681,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
     this.sortOrder = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.autoOwnerSourceId = const Value.absent(),
+    this.lastScanId = const Value.absent(),
   });
   MediaSourcesCompanion.insert({
     this.id = const Value.absent(),
@@ -8401,6 +8700,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
     this.sortOrder = const Value.absent(),
     required int createdAt,
     this.autoOwnerSourceId = const Value.absent(),
+    this.lastScanId = const Value.absent(),
   }) : label = Value(label),
        mediaKind = Value(mediaKind),
        rootPath = Value(rootPath),
@@ -8422,6 +8722,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
     Expression<int>? sortOrder,
     Expression<int>? createdAt,
     Expression<int>? autoOwnerSourceId,
+    Expression<int>? lastScanId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -8440,6 +8741,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
       if (sortOrder != null) 'sort_order': sortOrder,
       if (createdAt != null) 'created_at': createdAt,
       if (autoOwnerSourceId != null) 'auto_owner_source_id': autoOwnerSourceId,
+      if (lastScanId != null) 'last_scan_id': lastScanId,
     });
   }
 
@@ -8460,6 +8762,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
     Value<int>? sortOrder,
     Value<int>? createdAt,
     Value<int?>? autoOwnerSourceId,
+    Value<int>? lastScanId,
   }) {
     return MediaSourcesCompanion(
       id: id ?? this.id,
@@ -8478,6 +8781,7 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
       sortOrder: sortOrder ?? this.sortOrder,
       createdAt: createdAt ?? this.createdAt,
       autoOwnerSourceId: autoOwnerSourceId ?? this.autoOwnerSourceId,
+      lastScanId: lastScanId ?? this.lastScanId,
     );
   }
 
@@ -8532,6 +8836,9 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
     if (autoOwnerSourceId.present) {
       map['auto_owner_source_id'] = Variable<int>(autoOwnerSourceId.value);
     }
+    if (lastScanId.present) {
+      map['last_scan_id'] = Variable<int>(lastScanId.value);
+    }
     return map;
   }
 
@@ -8553,7 +8860,8 @@ class MediaSourcesCompanion extends UpdateCompanion<MediaSourceRow> {
           ..write('autoScan: $autoScan, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('createdAt: $createdAt, ')
-          ..write('autoOwnerSourceId: $autoOwnerSourceId')
+          ..write('autoOwnerSourceId: $autoOwnerSourceId, ')
+          ..write('lastScanId: $lastScanId')
           ..write(')'))
         .toString();
   }
@@ -89173,6 +89481,9488 @@ class RemoteAudioBindingsCompanion
   }
 }
 
+class $SchemaMigrationSegmentsTable extends SchemaMigrationSegments
+    with TableInfo<$SchemaMigrationSegmentsTable, SchemaMigrationSegmentRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SchemaMigrationSegmentsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _segmentIdMeta = const VerificationMeta(
+    'segmentId',
+  );
+  @override
+  late final GeneratedColumn<String> segmentId = GeneratedColumn<String>(
+    'segment_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _schemaVersionMeta = const VerificationMeta(
+    'schemaVersion',
+  );
+  @override
+  late final GeneratedColumn<int> schemaVersion = GeneratedColumn<int>(
+    'schema_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _completedAtMeta = const VerificationMeta(
+    'completedAt',
+  );
+  @override
+  late final GeneratedColumn<int> completedAt = GeneratedColumn<int>(
+    'completed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _detailJsonMeta = const VerificationMeta(
+    'detailJson',
+  );
+  @override
+  late final GeneratedColumn<String> detailJson = GeneratedColumn<String>(
+    'detail_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    segmentId,
+    schemaVersion,
+    kind,
+    completedAt,
+    detailJson,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'schema_migration_segments';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SchemaMigrationSegmentRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('segment_id')) {
+      context.handle(
+        _segmentIdMeta,
+        segmentId.isAcceptableOrUnknown(data['segment_id']!, _segmentIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_segmentIdMeta);
+    }
+    if (data.containsKey('schema_version')) {
+      context.handle(
+        _schemaVersionMeta,
+        schemaVersion.isAcceptableOrUnknown(
+          data['schema_version']!,
+          _schemaVersionMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_schemaVersionMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('completed_at')) {
+      context.handle(
+        _completedAtMeta,
+        completedAt.isAcceptableOrUnknown(
+          data['completed_at']!,
+          _completedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_completedAtMeta);
+    }
+    if (data.containsKey('detail_json')) {
+      context.handle(
+        _detailJsonMeta,
+        detailJson.isAcceptableOrUnknown(data['detail_json']!, _detailJsonMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {segmentId};
+  @override
+  SchemaMigrationSegmentRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SchemaMigrationSegmentRow(
+      segmentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}segment_id'],
+      )!,
+      schemaVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}schema_version'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      completedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}completed_at'],
+      )!,
+      detailJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}detail_json'],
+      ),
+    );
+  }
+
+  @override
+  $SchemaMigrationSegmentsTable createAlias(String alias) {
+    return $SchemaMigrationSegmentsTable(attachedDatabase, alias);
+  }
+}
+
+class SchemaMigrationSegmentRow extends DataClass
+    implements Insertable<SchemaMigrationSegmentRow> {
+  /// 段 / 步骤 id。
+  final String segmentId;
+
+  /// 段所属的 schema 台阶（本批恒 183）。
+  final int schemaVersion;
+
+  /// `db`（台阶内的库段）/ `host`（开库后的宿主文件步骤）。
+  final String kind;
+
+  /// 完成时刻（毫秒）。
+  final int completedAt;
+
+  /// 诊断计数 JSON（改写了多少行、多少值落到 `fushi-ext:`、搬迁的源与目标），只写不读。
+  final String? detailJson;
+  const SchemaMigrationSegmentRow({
+    required this.segmentId,
+    required this.schemaVersion,
+    required this.kind,
+    required this.completedAt,
+    this.detailJson,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['segment_id'] = Variable<String>(segmentId);
+    map['schema_version'] = Variable<int>(schemaVersion);
+    map['kind'] = Variable<String>(kind);
+    map['completed_at'] = Variable<int>(completedAt);
+    if (!nullToAbsent || detailJson != null) {
+      map['detail_json'] = Variable<String>(detailJson);
+    }
+    return map;
+  }
+
+  SchemaMigrationSegmentsCompanion toCompanion(bool nullToAbsent) {
+    return SchemaMigrationSegmentsCompanion(
+      segmentId: Value(segmentId),
+      schemaVersion: Value(schemaVersion),
+      kind: Value(kind),
+      completedAt: Value(completedAt),
+      detailJson: detailJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(detailJson),
+    );
+  }
+
+  factory SchemaMigrationSegmentRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SchemaMigrationSegmentRow(
+      segmentId: serializer.fromJson<String>(json['segmentId']),
+      schemaVersion: serializer.fromJson<int>(json['schemaVersion']),
+      kind: serializer.fromJson<String>(json['kind']),
+      completedAt: serializer.fromJson<int>(json['completedAt']),
+      detailJson: serializer.fromJson<String?>(json['detailJson']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'segmentId': serializer.toJson<String>(segmentId),
+      'schemaVersion': serializer.toJson<int>(schemaVersion),
+      'kind': serializer.toJson<String>(kind),
+      'completedAt': serializer.toJson<int>(completedAt),
+      'detailJson': serializer.toJson<String?>(detailJson),
+    };
+  }
+
+  SchemaMigrationSegmentRow copyWith({
+    String? segmentId,
+    int? schemaVersion,
+    String? kind,
+    int? completedAt,
+    Value<String?> detailJson = const Value.absent(),
+  }) => SchemaMigrationSegmentRow(
+    segmentId: segmentId ?? this.segmentId,
+    schemaVersion: schemaVersion ?? this.schemaVersion,
+    kind: kind ?? this.kind,
+    completedAt: completedAt ?? this.completedAt,
+    detailJson: detailJson.present ? detailJson.value : this.detailJson,
+  );
+  SchemaMigrationSegmentRow copyWithCompanion(
+    SchemaMigrationSegmentsCompanion data,
+  ) {
+    return SchemaMigrationSegmentRow(
+      segmentId: data.segmentId.present ? data.segmentId.value : this.segmentId,
+      schemaVersion: data.schemaVersion.present
+          ? data.schemaVersion.value
+          : this.schemaVersion,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      completedAt: data.completedAt.present
+          ? data.completedAt.value
+          : this.completedAt,
+      detailJson: data.detailJson.present
+          ? data.detailJson.value
+          : this.detailJson,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SchemaMigrationSegmentRow(')
+          ..write('segmentId: $segmentId, ')
+          ..write('schemaVersion: $schemaVersion, ')
+          ..write('kind: $kind, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('detailJson: $detailJson')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(segmentId, schemaVersion, kind, completedAt, detailJson);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SchemaMigrationSegmentRow &&
+          other.segmentId == this.segmentId &&
+          other.schemaVersion == this.schemaVersion &&
+          other.kind == this.kind &&
+          other.completedAt == this.completedAt &&
+          other.detailJson == this.detailJson);
+}
+
+class SchemaMigrationSegmentsCompanion
+    extends UpdateCompanion<SchemaMigrationSegmentRow> {
+  final Value<String> segmentId;
+  final Value<int> schemaVersion;
+  final Value<String> kind;
+  final Value<int> completedAt;
+  final Value<String?> detailJson;
+  final Value<int> rowid;
+  const SchemaMigrationSegmentsCompanion({
+    this.segmentId = const Value.absent(),
+    this.schemaVersion = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.completedAt = const Value.absent(),
+    this.detailJson = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SchemaMigrationSegmentsCompanion.insert({
+    required String segmentId,
+    required int schemaVersion,
+    required String kind,
+    required int completedAt,
+    this.detailJson = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : segmentId = Value(segmentId),
+       schemaVersion = Value(schemaVersion),
+       kind = Value(kind),
+       completedAt = Value(completedAt);
+  static Insertable<SchemaMigrationSegmentRow> custom({
+    Expression<String>? segmentId,
+    Expression<int>? schemaVersion,
+    Expression<String>? kind,
+    Expression<int>? completedAt,
+    Expression<String>? detailJson,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (segmentId != null) 'segment_id': segmentId,
+      if (schemaVersion != null) 'schema_version': schemaVersion,
+      if (kind != null) 'kind': kind,
+      if (completedAt != null) 'completed_at': completedAt,
+      if (detailJson != null) 'detail_json': detailJson,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SchemaMigrationSegmentsCompanion copyWith({
+    Value<String>? segmentId,
+    Value<int>? schemaVersion,
+    Value<String>? kind,
+    Value<int>? completedAt,
+    Value<String?>? detailJson,
+    Value<int>? rowid,
+  }) {
+    return SchemaMigrationSegmentsCompanion(
+      segmentId: segmentId ?? this.segmentId,
+      schemaVersion: schemaVersion ?? this.schemaVersion,
+      kind: kind ?? this.kind,
+      completedAt: completedAt ?? this.completedAt,
+      detailJson: detailJson ?? this.detailJson,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (segmentId.present) {
+      map['segment_id'] = Variable<String>(segmentId.value);
+    }
+    if (schemaVersion.present) {
+      map['schema_version'] = Variable<int>(schemaVersion.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (completedAt.present) {
+      map['completed_at'] = Variable<int>(completedAt.value);
+    }
+    if (detailJson.present) {
+      map['detail_json'] = Variable<String>(detailJson.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SchemaMigrationSegmentsCompanion(')
+          ..write('segmentId: $segmentId, ')
+          ..write('schemaVersion: $schemaVersion, ')
+          ..write('kind: $kind, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('detailJson: $detailJson, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ManagedFilesTable extends ManagedFiles
+    with TableInfo<$ManagedFilesTable, ManagedFileRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ManagedFilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _rootIdMeta = const VerificationMeta('rootId');
+  @override
+  late final GeneratedColumn<String> rootId = GeneratedColumn<String>(
+    'root_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _relPathMeta = const VerificationMeta(
+    'relPath',
+  );
+  @override
+  late final GeneratedColumn<String> relPath = GeneratedColumn<String>(
+    'rel_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _areaIdMeta = const VerificationMeta('areaId');
+  @override
+  late final GeneratedColumn<String> areaId = GeneratedColumn<String>(
+    'area_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _isDirMeta = const VerificationMeta('isDir');
+  @override
+  late final GeneratedColumn<bool> isDir = GeneratedColumn<bool>(
+    'is_dir',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_dir" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _bytesMeta = const VerificationMeta('bytes');
+  @override
+  late final GeneratedColumn<int> bytes = GeneratedColumn<int>(
+    'bytes',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _stateMeta = const VerificationMeta('state');
+  @override
+  late final GeneratedColumn<String> state = GeneratedColumn<String>(
+    'state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('live'),
+  );
+  static const VerificationMeta _stateSinceMeta = const VerificationMeta(
+    'stateSince',
+  );
+  @override
+  late final GeneratedColumn<int> stateSince = GeneratedColumn<int>(
+    'state_since',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _attemptsMeta = const VerificationMeta(
+    'attempts',
+  );
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+    'attempts',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastErrorMeta = const VerificationMeta(
+    'lastError',
+  );
+  @override
+  late final GeneratedColumn<String> lastError = GeneratedColumn<String>(
+    'last_error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastVerifiedAtMeta = const VerificationMeta(
+    'lastVerifiedAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastVerifiedAt = GeneratedColumn<int>(
+    'last_verified_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    rootId,
+    relPath,
+    areaId,
+    isDir,
+    bytes,
+    state,
+    stateSince,
+    attempts,
+    lastError,
+    createdAt,
+    lastVerifiedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'managed_files';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ManagedFileRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('root_id')) {
+      context.handle(
+        _rootIdMeta,
+        rootId.isAcceptableOrUnknown(data['root_id']!, _rootIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_rootIdMeta);
+    }
+    if (data.containsKey('rel_path')) {
+      context.handle(
+        _relPathMeta,
+        relPath.isAcceptableOrUnknown(data['rel_path']!, _relPathMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_relPathMeta);
+    }
+    if (data.containsKey('area_id')) {
+      context.handle(
+        _areaIdMeta,
+        areaId.isAcceptableOrUnknown(data['area_id']!, _areaIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_areaIdMeta);
+    }
+    if (data.containsKey('is_dir')) {
+      context.handle(
+        _isDirMeta,
+        isDir.isAcceptableOrUnknown(data['is_dir']!, _isDirMeta),
+      );
+    }
+    if (data.containsKey('bytes')) {
+      context.handle(
+        _bytesMeta,
+        bytes.isAcceptableOrUnknown(data['bytes']!, _bytesMeta),
+      );
+    }
+    if (data.containsKey('state')) {
+      context.handle(
+        _stateMeta,
+        state.isAcceptableOrUnknown(data['state']!, _stateMeta),
+      );
+    }
+    if (data.containsKey('state_since')) {
+      context.handle(
+        _stateSinceMeta,
+        stateSince.isAcceptableOrUnknown(data['state_since']!, _stateSinceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_stateSinceMeta);
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(
+        _attemptsMeta,
+        attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta),
+      );
+    }
+    if (data.containsKey('last_error')) {
+      context.handle(
+        _lastErrorMeta,
+        lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('last_verified_at')) {
+      context.handle(
+        _lastVerifiedAtMeta,
+        lastVerifiedAt.isAcceptableOrUnknown(
+          data['last_verified_at']!,
+          _lastVerifiedAtMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {rootId, relPath};
+  @override
+  ManagedFileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ManagedFileRow(
+      rootId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}root_id'],
+      )!,
+      relPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}rel_path'],
+      )!,
+      areaId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}area_id'],
+      )!,
+      isDir: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_dir'],
+      )!,
+      bytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bytes'],
+      ),
+      state: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}state'],
+      )!,
+      stateSince: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}state_since'],
+      )!,
+      attempts: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}attempts'],
+      )!,
+      lastError: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_error'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      lastVerifiedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_verified_at'],
+      ),
+    );
+  }
+
+  @override
+  $ManagedFilesTable createAlias(String alias) {
+    return $ManagedFilesTable(attachedDatabase, alias);
+  }
+}
+
+class ManagedFileRow extends DataClass implements Insertable<ManagedFileRow> {
+  /// `StorageRootId.name`。
+  final String rootId;
+
+  /// 根下相对路径，与 `StoredPath` 的 rel 同口径。
+  final String relPath;
+
+  /// `StorageArea.id`（最长 `relativePath` 前缀命中）。
+  final String areaId;
+
+  /// 书的解压目录、有声书音频目录按目录记一条。
+  final bool isDir;
+
+  /// 字节数；NULL = 未测（由对账补，迁移不 stat）。
+  final int? bytes;
+
+  /// `live` / `pending_delete` / `missing`。
+  final String state;
+
+  /// 进入当前 [state] 的时刻（毫秒）。
+  final int stateSince;
+
+  /// 回收失败次数（只记账，不原地重试）。
+  final int attempts;
+
+  /// 最近一次回收失败原因。
+  final String? lastError;
+
+  /// 登记时刻（毫秒）。
+  final int createdAt;
+
+  /// 最近一次对账确认存在的时刻（毫秒）。
+  final int? lastVerifiedAt;
+  const ManagedFileRow({
+    required this.rootId,
+    required this.relPath,
+    required this.areaId,
+    required this.isDir,
+    this.bytes,
+    required this.state,
+    required this.stateSince,
+    required this.attempts,
+    this.lastError,
+    required this.createdAt,
+    this.lastVerifiedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['root_id'] = Variable<String>(rootId);
+    map['rel_path'] = Variable<String>(relPath);
+    map['area_id'] = Variable<String>(areaId);
+    map['is_dir'] = Variable<bool>(isDir);
+    if (!nullToAbsent || bytes != null) {
+      map['bytes'] = Variable<int>(bytes);
+    }
+    map['state'] = Variable<String>(state);
+    map['state_since'] = Variable<int>(stateSince);
+    map['attempts'] = Variable<int>(attempts);
+    if (!nullToAbsent || lastError != null) {
+      map['last_error'] = Variable<String>(lastError);
+    }
+    map['created_at'] = Variable<int>(createdAt);
+    if (!nullToAbsent || lastVerifiedAt != null) {
+      map['last_verified_at'] = Variable<int>(lastVerifiedAt);
+    }
+    return map;
+  }
+
+  ManagedFilesCompanion toCompanion(bool nullToAbsent) {
+    return ManagedFilesCompanion(
+      rootId: Value(rootId),
+      relPath: Value(relPath),
+      areaId: Value(areaId),
+      isDir: Value(isDir),
+      bytes: bytes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bytes),
+      state: Value(state),
+      stateSince: Value(stateSince),
+      attempts: Value(attempts),
+      lastError: lastError == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastError),
+      createdAt: Value(createdAt),
+      lastVerifiedAt: lastVerifiedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastVerifiedAt),
+    );
+  }
+
+  factory ManagedFileRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ManagedFileRow(
+      rootId: serializer.fromJson<String>(json['rootId']),
+      relPath: serializer.fromJson<String>(json['relPath']),
+      areaId: serializer.fromJson<String>(json['areaId']),
+      isDir: serializer.fromJson<bool>(json['isDir']),
+      bytes: serializer.fromJson<int?>(json['bytes']),
+      state: serializer.fromJson<String>(json['state']),
+      stateSince: serializer.fromJson<int>(json['stateSince']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      lastError: serializer.fromJson<String?>(json['lastError']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      lastVerifiedAt: serializer.fromJson<int?>(json['lastVerifiedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'rootId': serializer.toJson<String>(rootId),
+      'relPath': serializer.toJson<String>(relPath),
+      'areaId': serializer.toJson<String>(areaId),
+      'isDir': serializer.toJson<bool>(isDir),
+      'bytes': serializer.toJson<int?>(bytes),
+      'state': serializer.toJson<String>(state),
+      'stateSince': serializer.toJson<int>(stateSince),
+      'attempts': serializer.toJson<int>(attempts),
+      'lastError': serializer.toJson<String?>(lastError),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'lastVerifiedAt': serializer.toJson<int?>(lastVerifiedAt),
+    };
+  }
+
+  ManagedFileRow copyWith({
+    String? rootId,
+    String? relPath,
+    String? areaId,
+    bool? isDir,
+    Value<int?> bytes = const Value.absent(),
+    String? state,
+    int? stateSince,
+    int? attempts,
+    Value<String?> lastError = const Value.absent(),
+    int? createdAt,
+    Value<int?> lastVerifiedAt = const Value.absent(),
+  }) => ManagedFileRow(
+    rootId: rootId ?? this.rootId,
+    relPath: relPath ?? this.relPath,
+    areaId: areaId ?? this.areaId,
+    isDir: isDir ?? this.isDir,
+    bytes: bytes.present ? bytes.value : this.bytes,
+    state: state ?? this.state,
+    stateSince: stateSince ?? this.stateSince,
+    attempts: attempts ?? this.attempts,
+    lastError: lastError.present ? lastError.value : this.lastError,
+    createdAt: createdAt ?? this.createdAt,
+    lastVerifiedAt: lastVerifiedAt.present
+        ? lastVerifiedAt.value
+        : this.lastVerifiedAt,
+  );
+  ManagedFileRow copyWithCompanion(ManagedFilesCompanion data) {
+    return ManagedFileRow(
+      rootId: data.rootId.present ? data.rootId.value : this.rootId,
+      relPath: data.relPath.present ? data.relPath.value : this.relPath,
+      areaId: data.areaId.present ? data.areaId.value : this.areaId,
+      isDir: data.isDir.present ? data.isDir.value : this.isDir,
+      bytes: data.bytes.present ? data.bytes.value : this.bytes,
+      state: data.state.present ? data.state.value : this.state,
+      stateSince: data.stateSince.present
+          ? data.stateSince.value
+          : this.stateSince,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      lastError: data.lastError.present ? data.lastError.value : this.lastError,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      lastVerifiedAt: data.lastVerifiedAt.present
+          ? data.lastVerifiedAt.value
+          : this.lastVerifiedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ManagedFileRow(')
+          ..write('rootId: $rootId, ')
+          ..write('relPath: $relPath, ')
+          ..write('areaId: $areaId, ')
+          ..write('isDir: $isDir, ')
+          ..write('bytes: $bytes, ')
+          ..write('state: $state, ')
+          ..write('stateSince: $stateSince, ')
+          ..write('attempts: $attempts, ')
+          ..write('lastError: $lastError, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('lastVerifiedAt: $lastVerifiedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    rootId,
+    relPath,
+    areaId,
+    isDir,
+    bytes,
+    state,
+    stateSince,
+    attempts,
+    lastError,
+    createdAt,
+    lastVerifiedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ManagedFileRow &&
+          other.rootId == this.rootId &&
+          other.relPath == this.relPath &&
+          other.areaId == this.areaId &&
+          other.isDir == this.isDir &&
+          other.bytes == this.bytes &&
+          other.state == this.state &&
+          other.stateSince == this.stateSince &&
+          other.attempts == this.attempts &&
+          other.lastError == this.lastError &&
+          other.createdAt == this.createdAt &&
+          other.lastVerifiedAt == this.lastVerifiedAt);
+}
+
+class ManagedFilesCompanion extends UpdateCompanion<ManagedFileRow> {
+  final Value<String> rootId;
+  final Value<String> relPath;
+  final Value<String> areaId;
+  final Value<bool> isDir;
+  final Value<int?> bytes;
+  final Value<String> state;
+  final Value<int> stateSince;
+  final Value<int> attempts;
+  final Value<String?> lastError;
+  final Value<int> createdAt;
+  final Value<int?> lastVerifiedAt;
+  final Value<int> rowid;
+  const ManagedFilesCompanion({
+    this.rootId = const Value.absent(),
+    this.relPath = const Value.absent(),
+    this.areaId = const Value.absent(),
+    this.isDir = const Value.absent(),
+    this.bytes = const Value.absent(),
+    this.state = const Value.absent(),
+    this.stateSince = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.lastVerifiedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ManagedFilesCompanion.insert({
+    required String rootId,
+    required String relPath,
+    required String areaId,
+    this.isDir = const Value.absent(),
+    this.bytes = const Value.absent(),
+    this.state = const Value.absent(),
+    required int stateSince,
+    this.attempts = const Value.absent(),
+    this.lastError = const Value.absent(),
+    required int createdAt,
+    this.lastVerifiedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : rootId = Value(rootId),
+       relPath = Value(relPath),
+       areaId = Value(areaId),
+       stateSince = Value(stateSince),
+       createdAt = Value(createdAt);
+  static Insertable<ManagedFileRow> custom({
+    Expression<String>? rootId,
+    Expression<String>? relPath,
+    Expression<String>? areaId,
+    Expression<bool>? isDir,
+    Expression<int>? bytes,
+    Expression<String>? state,
+    Expression<int>? stateSince,
+    Expression<int>? attempts,
+    Expression<String>? lastError,
+    Expression<int>? createdAt,
+    Expression<int>? lastVerifiedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (rootId != null) 'root_id': rootId,
+      if (relPath != null) 'rel_path': relPath,
+      if (areaId != null) 'area_id': areaId,
+      if (isDir != null) 'is_dir': isDir,
+      if (bytes != null) 'bytes': bytes,
+      if (state != null) 'state': state,
+      if (stateSince != null) 'state_since': stateSince,
+      if (attempts != null) 'attempts': attempts,
+      if (lastError != null) 'last_error': lastError,
+      if (createdAt != null) 'created_at': createdAt,
+      if (lastVerifiedAt != null) 'last_verified_at': lastVerifiedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ManagedFilesCompanion copyWith({
+    Value<String>? rootId,
+    Value<String>? relPath,
+    Value<String>? areaId,
+    Value<bool>? isDir,
+    Value<int?>? bytes,
+    Value<String>? state,
+    Value<int>? stateSince,
+    Value<int>? attempts,
+    Value<String?>? lastError,
+    Value<int>? createdAt,
+    Value<int?>? lastVerifiedAt,
+    Value<int>? rowid,
+  }) {
+    return ManagedFilesCompanion(
+      rootId: rootId ?? this.rootId,
+      relPath: relPath ?? this.relPath,
+      areaId: areaId ?? this.areaId,
+      isDir: isDir ?? this.isDir,
+      bytes: bytes ?? this.bytes,
+      state: state ?? this.state,
+      stateSince: stateSince ?? this.stateSince,
+      attempts: attempts ?? this.attempts,
+      lastError: lastError ?? this.lastError,
+      createdAt: createdAt ?? this.createdAt,
+      lastVerifiedAt: lastVerifiedAt ?? this.lastVerifiedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (rootId.present) {
+      map['root_id'] = Variable<String>(rootId.value);
+    }
+    if (relPath.present) {
+      map['rel_path'] = Variable<String>(relPath.value);
+    }
+    if (areaId.present) {
+      map['area_id'] = Variable<String>(areaId.value);
+    }
+    if (isDir.present) {
+      map['is_dir'] = Variable<bool>(isDir.value);
+    }
+    if (bytes.present) {
+      map['bytes'] = Variable<int>(bytes.value);
+    }
+    if (state.present) {
+      map['state'] = Variable<String>(state.value);
+    }
+    if (stateSince.present) {
+      map['state_since'] = Variable<int>(stateSince.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (lastError.present) {
+      map['last_error'] = Variable<String>(lastError.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (lastVerifiedAt.present) {
+      map['last_verified_at'] = Variable<int>(lastVerifiedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ManagedFilesCompanion(')
+          ..write('rootId: $rootId, ')
+          ..write('relPath: $relPath, ')
+          ..write('areaId: $areaId, ')
+          ..write('isDir: $isDir, ')
+          ..write('bytes: $bytes, ')
+          ..write('state: $state, ')
+          ..write('stateSince: $stateSince, ')
+          ..write('attempts: $attempts, ')
+          ..write('lastError: $lastError, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('lastVerifiedAt: $lastVerifiedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ManagedFileRefsTable extends ManagedFileRefs
+    with TableInfo<$ManagedFileRefsTable, ManagedFileRefRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ManagedFileRefsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _rootIdMeta = const VerificationMeta('rootId');
+  @override
+  late final GeneratedColumn<String> rootId = GeneratedColumn<String>(
+    'root_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _relPathMeta = const VerificationMeta(
+    'relPath',
+  );
+  @override
+  late final GeneratedColumn<String> relPath = GeneratedColumn<String>(
+    'rel_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerKindMeta = const VerificationMeta(
+    'ownerKind',
+  );
+  @override
+  late final GeneratedColumn<String> ownerKind = GeneratedColumn<String>(
+    'owner_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    rootId,
+    relPath,
+    ownerKind,
+    ownerId,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'managed_file_refs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ManagedFileRefRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('root_id')) {
+      context.handle(
+        _rootIdMeta,
+        rootId.isAcceptableOrUnknown(data['root_id']!, _rootIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_rootIdMeta);
+    }
+    if (data.containsKey('rel_path')) {
+      context.handle(
+        _relPathMeta,
+        relPath.isAcceptableOrUnknown(data['rel_path']!, _relPathMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_relPathMeta);
+    }
+    if (data.containsKey('owner_kind')) {
+      context.handle(
+        _ownerKindMeta,
+        ownerKind.isAcceptableOrUnknown(data['owner_kind']!, _ownerKindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerKindMeta);
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerIdMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {rootId, relPath, ownerKind, ownerId};
+  @override
+  ManagedFileRefRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ManagedFileRefRow(
+      rootId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}root_id'],
+      )!,
+      relPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}rel_path'],
+      )!,
+      ownerKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_kind'],
+      )!,
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ManagedFileRefsTable createAlias(String alias) {
+    return $ManagedFileRefsTable(attachedDatabase, alias);
+  }
+}
+
+class ManagedFileRefRow extends DataClass
+    implements Insertable<ManagedFileRefRow> {
+  /// → `managed_files.root_id`。
+  final String rootId;
+
+  /// → `managed_files.rel_path`。
+  final String relPath;
+
+  /// 属主种类（封闭集合 `ManagedFileOwnerKind.sqlValue`）。
+  final String ownerKind;
+
+  /// 属主主键的文本形态（复合主键为 `json_array(...)`）。
+  final String ownerId;
+
+  /// 登记时刻（毫秒）。
+  final int createdAt;
+  const ManagedFileRefRow({
+    required this.rootId,
+    required this.relPath,
+    required this.ownerKind,
+    required this.ownerId,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['root_id'] = Variable<String>(rootId);
+    map['rel_path'] = Variable<String>(relPath);
+    map['owner_kind'] = Variable<String>(ownerKind);
+    map['owner_id'] = Variable<String>(ownerId);
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  ManagedFileRefsCompanion toCompanion(bool nullToAbsent) {
+    return ManagedFileRefsCompanion(
+      rootId: Value(rootId),
+      relPath: Value(relPath),
+      ownerKind: Value(ownerKind),
+      ownerId: Value(ownerId),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ManagedFileRefRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ManagedFileRefRow(
+      rootId: serializer.fromJson<String>(json['rootId']),
+      relPath: serializer.fromJson<String>(json['relPath']),
+      ownerKind: serializer.fromJson<String>(json['ownerKind']),
+      ownerId: serializer.fromJson<String>(json['ownerId']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'rootId': serializer.toJson<String>(rootId),
+      'relPath': serializer.toJson<String>(relPath),
+      'ownerKind': serializer.toJson<String>(ownerKind),
+      'ownerId': serializer.toJson<String>(ownerId),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  ManagedFileRefRow copyWith({
+    String? rootId,
+    String? relPath,
+    String? ownerKind,
+    String? ownerId,
+    int? createdAt,
+  }) => ManagedFileRefRow(
+    rootId: rootId ?? this.rootId,
+    relPath: relPath ?? this.relPath,
+    ownerKind: ownerKind ?? this.ownerKind,
+    ownerId: ownerId ?? this.ownerId,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ManagedFileRefRow copyWithCompanion(ManagedFileRefsCompanion data) {
+    return ManagedFileRefRow(
+      rootId: data.rootId.present ? data.rootId.value : this.rootId,
+      relPath: data.relPath.present ? data.relPath.value : this.relPath,
+      ownerKind: data.ownerKind.present ? data.ownerKind.value : this.ownerKind,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ManagedFileRefRow(')
+          ..write('rootId: $rootId, ')
+          ..write('relPath: $relPath, ')
+          ..write('ownerKind: $ownerKind, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(rootId, relPath, ownerKind, ownerId, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ManagedFileRefRow &&
+          other.rootId == this.rootId &&
+          other.relPath == this.relPath &&
+          other.ownerKind == this.ownerKind &&
+          other.ownerId == this.ownerId &&
+          other.createdAt == this.createdAt);
+}
+
+class ManagedFileRefsCompanion extends UpdateCompanion<ManagedFileRefRow> {
+  final Value<String> rootId;
+  final Value<String> relPath;
+  final Value<String> ownerKind;
+  final Value<String> ownerId;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const ManagedFileRefsCompanion({
+    this.rootId = const Value.absent(),
+    this.relPath = const Value.absent(),
+    this.ownerKind = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ManagedFileRefsCompanion.insert({
+    required String rootId,
+    required String relPath,
+    required String ownerKind,
+    required String ownerId,
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : rootId = Value(rootId),
+       relPath = Value(relPath),
+       ownerKind = Value(ownerKind),
+       ownerId = Value(ownerId),
+       createdAt = Value(createdAt);
+  static Insertable<ManagedFileRefRow> custom({
+    Expression<String>? rootId,
+    Expression<String>? relPath,
+    Expression<String>? ownerKind,
+    Expression<String>? ownerId,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (rootId != null) 'root_id': rootId,
+      if (relPath != null) 'rel_path': relPath,
+      if (ownerKind != null) 'owner_kind': ownerKind,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ManagedFileRefsCompanion copyWith({
+    Value<String>? rootId,
+    Value<String>? relPath,
+    Value<String>? ownerKind,
+    Value<String>? ownerId,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return ManagedFileRefsCompanion(
+      rootId: rootId ?? this.rootId,
+      relPath: relPath ?? this.relPath,
+      ownerKind: ownerKind ?? this.ownerKind,
+      ownerId: ownerId ?? this.ownerId,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (rootId.present) {
+      map['root_id'] = Variable<String>(rootId.value);
+    }
+    if (relPath.present) {
+      map['rel_path'] = Variable<String>(relPath.value);
+    }
+    if (ownerKind.present) {
+      map['owner_kind'] = Variable<String>(ownerKind.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ManagedFileRefsCompanion(')
+          ..write('rootId: $rootId, ')
+          ..write('relPath: $relPath, ')
+          ..write('ownerKind: $ownerKind, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SourceEntriesTable extends SourceEntries
+    with TableInfo<$SourceEntriesTable, SourceEntryRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SourceEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _sourceIdMeta = const VerificationMeta(
+    'sourceId',
+  );
+  @override
+  late final GeneratedColumn<int> sourceId = GeneratedColumn<int>(
+    'source_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES media_sources (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _relPathMeta = const VerificationMeta(
+    'relPath',
+  );
+  @override
+  late final GeneratedColumn<String> relPath = GeneratedColumn<String>(
+    'rel_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _entryRoleMeta = const VerificationMeta(
+    'entryRole',
+  );
+  @override
+  late final GeneratedColumn<String> entryRole = GeneratedColumn<String>(
+    'entry_role',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mediaTypeMeta = const VerificationMeta(
+    'mediaType',
+  );
+  @override
+  late final GeneratedColumn<String> mediaType = GeneratedColumn<String>(
+    'media_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mediaUidMeta = const VerificationMeta(
+    'mediaUid',
+  );
+  @override
+  late final GeneratedColumn<String> mediaUid = GeneratedColumn<String>(
+    'media_uid',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _unitSignatureMeta = const VerificationMeta(
+    'unitSignature',
+  );
+  @override
+  late final GeneratedColumn<String> unitSignature = GeneratedColumn<String>(
+    'unit_signature',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sizeBytesMeta = const VerificationMeta(
+    'sizeBytes',
+  );
+  @override
+  late final GeneratedColumn<int> sizeBytes = GeneratedColumn<int>(
+    'size_bytes',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _mtimeMsMeta = const VerificationMeta(
+    'mtimeMs',
+  );
+  @override
+  late final GeneratedColumn<int> mtimeMs = GeneratedColumn<int>(
+    'mtime_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _contentFpMeta = const VerificationMeta(
+    'contentFp',
+  );
+  @override
+  late final GeneratedColumn<String> contentFp = GeneratedColumn<String>(
+    'content_fp',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _stateMeta = const VerificationMeta('state');
+  @override
+  late final GeneratedColumn<String> state = GeneratedColumn<String>(
+    'state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('present'),
+  );
+  static const VerificationMeta _firstMissingAtMeta = const VerificationMeta(
+    'firstMissingAt',
+  );
+  @override
+  late final GeneratedColumn<int> firstMissingAt = GeneratedColumn<int>(
+    'first_missing_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastSeenScanIdMeta = const VerificationMeta(
+    'lastSeenScanId',
+  );
+  @override
+  late final GeneratedColumn<int> lastSeenScanId = GeneratedColumn<int>(
+    'last_seen_scan_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    sourceId,
+    relPath,
+    entryRole,
+    mediaType,
+    mediaUid,
+    unitSignature,
+    sizeBytes,
+    mtimeMs,
+    contentFp,
+    state,
+    firstMissingAt,
+    lastSeenScanId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'source_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SourceEntryRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('source_id')) {
+      context.handle(
+        _sourceIdMeta,
+        sourceId.isAcceptableOrUnknown(data['source_id']!, _sourceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceIdMeta);
+    }
+    if (data.containsKey('rel_path')) {
+      context.handle(
+        _relPathMeta,
+        relPath.isAcceptableOrUnknown(data['rel_path']!, _relPathMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_relPathMeta);
+    }
+    if (data.containsKey('entry_role')) {
+      context.handle(
+        _entryRoleMeta,
+        entryRole.isAcceptableOrUnknown(data['entry_role']!, _entryRoleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entryRoleMeta);
+    }
+    if (data.containsKey('media_type')) {
+      context.handle(
+        _mediaTypeMeta,
+        mediaType.isAcceptableOrUnknown(data['media_type']!, _mediaTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mediaTypeMeta);
+    }
+    if (data.containsKey('media_uid')) {
+      context.handle(
+        _mediaUidMeta,
+        mediaUid.isAcceptableOrUnknown(data['media_uid']!, _mediaUidMeta),
+      );
+    }
+    if (data.containsKey('unit_signature')) {
+      context.handle(
+        _unitSignatureMeta,
+        unitSignature.isAcceptableOrUnknown(
+          data['unit_signature']!,
+          _unitSignatureMeta,
+        ),
+      );
+    }
+    if (data.containsKey('size_bytes')) {
+      context.handle(
+        _sizeBytesMeta,
+        sizeBytes.isAcceptableOrUnknown(data['size_bytes']!, _sizeBytesMeta),
+      );
+    }
+    if (data.containsKey('mtime_ms')) {
+      context.handle(
+        _mtimeMsMeta,
+        mtimeMs.isAcceptableOrUnknown(data['mtime_ms']!, _mtimeMsMeta),
+      );
+    }
+    if (data.containsKey('content_fp')) {
+      context.handle(
+        _contentFpMeta,
+        contentFp.isAcceptableOrUnknown(data['content_fp']!, _contentFpMeta),
+      );
+    }
+    if (data.containsKey('state')) {
+      context.handle(
+        _stateMeta,
+        state.isAcceptableOrUnknown(data['state']!, _stateMeta),
+      );
+    }
+    if (data.containsKey('first_missing_at')) {
+      context.handle(
+        _firstMissingAtMeta,
+        firstMissingAt.isAcceptableOrUnknown(
+          data['first_missing_at']!,
+          _firstMissingAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_seen_scan_id')) {
+      context.handle(
+        _lastSeenScanIdMeta,
+        lastSeenScanId.isAcceptableOrUnknown(
+          data['last_seen_scan_id']!,
+          _lastSeenScanIdMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {sourceId, relPath};
+  @override
+  SourceEntryRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SourceEntryRow(
+      sourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}source_id'],
+      )!,
+      relPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}rel_path'],
+      )!,
+      entryRole: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entry_role'],
+      )!,
+      mediaType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_type'],
+      )!,
+      mediaUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_uid'],
+      ),
+      unitSignature: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}unit_signature'],
+      ),
+      sizeBytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}size_bytes'],
+      ),
+      mtimeMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}mtime_ms'],
+      ),
+      contentFp: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_fp'],
+      ),
+      state: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}state'],
+      )!,
+      firstMissingAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}first_missing_at'],
+      ),
+      lastSeenScanId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_seen_scan_id'],
+      ),
+    );
+  }
+
+  @override
+  $SourceEntriesTable createAlias(String alias) {
+    return $SourceEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class SourceEntryRow extends DataClass implements Insertable<SourceEntryRow> {
+  /// → `media_sources.id`（来源删除级联）。
+  final int sourceId;
+
+  /// 相对来源根，`/` 分隔；整根是一卷时为 `.`。
+  final String relPath;
+
+  /// `primary` / `sidecar` / `rejected`。
+  final String entryRole;
+
+  /// `book` / `manga` / `audiobook` / `video` / `music` / `game`。
+  final String mediaType;
+
+  /// `primary` / `sidecar` 必填：条目的库身份（文本形态）。
+  final String? mediaUid;
+
+  /// 只在 `primary` 上：归组单元全部成员 `(rel, size, mtime)` 的签名。
+  final String? unitSignature;
+
+  /// 文件大小（字节）。
+  final int? sizeBytes;
+
+  /// 文件修改时刻（毫秒）。
+  final int? mtimeMs;
+
+  /// `rejected` 的判定指纹；传输声明 mtime 不可靠时 `primary` 也写。
+  final String? contentFp;
+
+  /// `present` / `missing`。
+  final String state;
+
+  /// 首次发现缺失的时刻（毫秒）。
+  final int? firstMissingAt;
+
+  /// 最后一次见到它的扫描轮次（对应 `media_sources.last_scan_id`）。
+  final int? lastSeenScanId;
+  const SourceEntryRow({
+    required this.sourceId,
+    required this.relPath,
+    required this.entryRole,
+    required this.mediaType,
+    this.mediaUid,
+    this.unitSignature,
+    this.sizeBytes,
+    this.mtimeMs,
+    this.contentFp,
+    required this.state,
+    this.firstMissingAt,
+    this.lastSeenScanId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['source_id'] = Variable<int>(sourceId);
+    map['rel_path'] = Variable<String>(relPath);
+    map['entry_role'] = Variable<String>(entryRole);
+    map['media_type'] = Variable<String>(mediaType);
+    if (!nullToAbsent || mediaUid != null) {
+      map['media_uid'] = Variable<String>(mediaUid);
+    }
+    if (!nullToAbsent || unitSignature != null) {
+      map['unit_signature'] = Variable<String>(unitSignature);
+    }
+    if (!nullToAbsent || sizeBytes != null) {
+      map['size_bytes'] = Variable<int>(sizeBytes);
+    }
+    if (!nullToAbsent || mtimeMs != null) {
+      map['mtime_ms'] = Variable<int>(mtimeMs);
+    }
+    if (!nullToAbsent || contentFp != null) {
+      map['content_fp'] = Variable<String>(contentFp);
+    }
+    map['state'] = Variable<String>(state);
+    if (!nullToAbsent || firstMissingAt != null) {
+      map['first_missing_at'] = Variable<int>(firstMissingAt);
+    }
+    if (!nullToAbsent || lastSeenScanId != null) {
+      map['last_seen_scan_id'] = Variable<int>(lastSeenScanId);
+    }
+    return map;
+  }
+
+  SourceEntriesCompanion toCompanion(bool nullToAbsent) {
+    return SourceEntriesCompanion(
+      sourceId: Value(sourceId),
+      relPath: Value(relPath),
+      entryRole: Value(entryRole),
+      mediaType: Value(mediaType),
+      mediaUid: mediaUid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mediaUid),
+      unitSignature: unitSignature == null && nullToAbsent
+          ? const Value.absent()
+          : Value(unitSignature),
+      sizeBytes: sizeBytes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sizeBytes),
+      mtimeMs: mtimeMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mtimeMs),
+      contentFp: contentFp == null && nullToAbsent
+          ? const Value.absent()
+          : Value(contentFp),
+      state: Value(state),
+      firstMissingAt: firstMissingAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(firstMissingAt),
+      lastSeenScanId: lastSeenScanId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastSeenScanId),
+    );
+  }
+
+  factory SourceEntryRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SourceEntryRow(
+      sourceId: serializer.fromJson<int>(json['sourceId']),
+      relPath: serializer.fromJson<String>(json['relPath']),
+      entryRole: serializer.fromJson<String>(json['entryRole']),
+      mediaType: serializer.fromJson<String>(json['mediaType']),
+      mediaUid: serializer.fromJson<String?>(json['mediaUid']),
+      unitSignature: serializer.fromJson<String?>(json['unitSignature']),
+      sizeBytes: serializer.fromJson<int?>(json['sizeBytes']),
+      mtimeMs: serializer.fromJson<int?>(json['mtimeMs']),
+      contentFp: serializer.fromJson<String?>(json['contentFp']),
+      state: serializer.fromJson<String>(json['state']),
+      firstMissingAt: serializer.fromJson<int?>(json['firstMissingAt']),
+      lastSeenScanId: serializer.fromJson<int?>(json['lastSeenScanId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'sourceId': serializer.toJson<int>(sourceId),
+      'relPath': serializer.toJson<String>(relPath),
+      'entryRole': serializer.toJson<String>(entryRole),
+      'mediaType': serializer.toJson<String>(mediaType),
+      'mediaUid': serializer.toJson<String?>(mediaUid),
+      'unitSignature': serializer.toJson<String?>(unitSignature),
+      'sizeBytes': serializer.toJson<int?>(sizeBytes),
+      'mtimeMs': serializer.toJson<int?>(mtimeMs),
+      'contentFp': serializer.toJson<String?>(contentFp),
+      'state': serializer.toJson<String>(state),
+      'firstMissingAt': serializer.toJson<int?>(firstMissingAt),
+      'lastSeenScanId': serializer.toJson<int?>(lastSeenScanId),
+    };
+  }
+
+  SourceEntryRow copyWith({
+    int? sourceId,
+    String? relPath,
+    String? entryRole,
+    String? mediaType,
+    Value<String?> mediaUid = const Value.absent(),
+    Value<String?> unitSignature = const Value.absent(),
+    Value<int?> sizeBytes = const Value.absent(),
+    Value<int?> mtimeMs = const Value.absent(),
+    Value<String?> contentFp = const Value.absent(),
+    String? state,
+    Value<int?> firstMissingAt = const Value.absent(),
+    Value<int?> lastSeenScanId = const Value.absent(),
+  }) => SourceEntryRow(
+    sourceId: sourceId ?? this.sourceId,
+    relPath: relPath ?? this.relPath,
+    entryRole: entryRole ?? this.entryRole,
+    mediaType: mediaType ?? this.mediaType,
+    mediaUid: mediaUid.present ? mediaUid.value : this.mediaUid,
+    unitSignature: unitSignature.present
+        ? unitSignature.value
+        : this.unitSignature,
+    sizeBytes: sizeBytes.present ? sizeBytes.value : this.sizeBytes,
+    mtimeMs: mtimeMs.present ? mtimeMs.value : this.mtimeMs,
+    contentFp: contentFp.present ? contentFp.value : this.contentFp,
+    state: state ?? this.state,
+    firstMissingAt: firstMissingAt.present
+        ? firstMissingAt.value
+        : this.firstMissingAt,
+    lastSeenScanId: lastSeenScanId.present
+        ? lastSeenScanId.value
+        : this.lastSeenScanId,
+  );
+  SourceEntryRow copyWithCompanion(SourceEntriesCompanion data) {
+    return SourceEntryRow(
+      sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
+      relPath: data.relPath.present ? data.relPath.value : this.relPath,
+      entryRole: data.entryRole.present ? data.entryRole.value : this.entryRole,
+      mediaType: data.mediaType.present ? data.mediaType.value : this.mediaType,
+      mediaUid: data.mediaUid.present ? data.mediaUid.value : this.mediaUid,
+      unitSignature: data.unitSignature.present
+          ? data.unitSignature.value
+          : this.unitSignature,
+      sizeBytes: data.sizeBytes.present ? data.sizeBytes.value : this.sizeBytes,
+      mtimeMs: data.mtimeMs.present ? data.mtimeMs.value : this.mtimeMs,
+      contentFp: data.contentFp.present ? data.contentFp.value : this.contentFp,
+      state: data.state.present ? data.state.value : this.state,
+      firstMissingAt: data.firstMissingAt.present
+          ? data.firstMissingAt.value
+          : this.firstMissingAt,
+      lastSeenScanId: data.lastSeenScanId.present
+          ? data.lastSeenScanId.value
+          : this.lastSeenScanId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SourceEntryRow(')
+          ..write('sourceId: $sourceId, ')
+          ..write('relPath: $relPath, ')
+          ..write('entryRole: $entryRole, ')
+          ..write('mediaType: $mediaType, ')
+          ..write('mediaUid: $mediaUid, ')
+          ..write('unitSignature: $unitSignature, ')
+          ..write('sizeBytes: $sizeBytes, ')
+          ..write('mtimeMs: $mtimeMs, ')
+          ..write('contentFp: $contentFp, ')
+          ..write('state: $state, ')
+          ..write('firstMissingAt: $firstMissingAt, ')
+          ..write('lastSeenScanId: $lastSeenScanId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    sourceId,
+    relPath,
+    entryRole,
+    mediaType,
+    mediaUid,
+    unitSignature,
+    sizeBytes,
+    mtimeMs,
+    contentFp,
+    state,
+    firstMissingAt,
+    lastSeenScanId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SourceEntryRow &&
+          other.sourceId == this.sourceId &&
+          other.relPath == this.relPath &&
+          other.entryRole == this.entryRole &&
+          other.mediaType == this.mediaType &&
+          other.mediaUid == this.mediaUid &&
+          other.unitSignature == this.unitSignature &&
+          other.sizeBytes == this.sizeBytes &&
+          other.mtimeMs == this.mtimeMs &&
+          other.contentFp == this.contentFp &&
+          other.state == this.state &&
+          other.firstMissingAt == this.firstMissingAt &&
+          other.lastSeenScanId == this.lastSeenScanId);
+}
+
+class SourceEntriesCompanion extends UpdateCompanion<SourceEntryRow> {
+  final Value<int> sourceId;
+  final Value<String> relPath;
+  final Value<String> entryRole;
+  final Value<String> mediaType;
+  final Value<String?> mediaUid;
+  final Value<String?> unitSignature;
+  final Value<int?> sizeBytes;
+  final Value<int?> mtimeMs;
+  final Value<String?> contentFp;
+  final Value<String> state;
+  final Value<int?> firstMissingAt;
+  final Value<int?> lastSeenScanId;
+  final Value<int> rowid;
+  const SourceEntriesCompanion({
+    this.sourceId = const Value.absent(),
+    this.relPath = const Value.absent(),
+    this.entryRole = const Value.absent(),
+    this.mediaType = const Value.absent(),
+    this.mediaUid = const Value.absent(),
+    this.unitSignature = const Value.absent(),
+    this.sizeBytes = const Value.absent(),
+    this.mtimeMs = const Value.absent(),
+    this.contentFp = const Value.absent(),
+    this.state = const Value.absent(),
+    this.firstMissingAt = const Value.absent(),
+    this.lastSeenScanId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SourceEntriesCompanion.insert({
+    required int sourceId,
+    required String relPath,
+    required String entryRole,
+    required String mediaType,
+    this.mediaUid = const Value.absent(),
+    this.unitSignature = const Value.absent(),
+    this.sizeBytes = const Value.absent(),
+    this.mtimeMs = const Value.absent(),
+    this.contentFp = const Value.absent(),
+    this.state = const Value.absent(),
+    this.firstMissingAt = const Value.absent(),
+    this.lastSeenScanId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : sourceId = Value(sourceId),
+       relPath = Value(relPath),
+       entryRole = Value(entryRole),
+       mediaType = Value(mediaType);
+  static Insertable<SourceEntryRow> custom({
+    Expression<int>? sourceId,
+    Expression<String>? relPath,
+    Expression<String>? entryRole,
+    Expression<String>? mediaType,
+    Expression<String>? mediaUid,
+    Expression<String>? unitSignature,
+    Expression<int>? sizeBytes,
+    Expression<int>? mtimeMs,
+    Expression<String>? contentFp,
+    Expression<String>? state,
+    Expression<int>? firstMissingAt,
+    Expression<int>? lastSeenScanId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (sourceId != null) 'source_id': sourceId,
+      if (relPath != null) 'rel_path': relPath,
+      if (entryRole != null) 'entry_role': entryRole,
+      if (mediaType != null) 'media_type': mediaType,
+      if (mediaUid != null) 'media_uid': mediaUid,
+      if (unitSignature != null) 'unit_signature': unitSignature,
+      if (sizeBytes != null) 'size_bytes': sizeBytes,
+      if (mtimeMs != null) 'mtime_ms': mtimeMs,
+      if (contentFp != null) 'content_fp': contentFp,
+      if (state != null) 'state': state,
+      if (firstMissingAt != null) 'first_missing_at': firstMissingAt,
+      if (lastSeenScanId != null) 'last_seen_scan_id': lastSeenScanId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SourceEntriesCompanion copyWith({
+    Value<int>? sourceId,
+    Value<String>? relPath,
+    Value<String>? entryRole,
+    Value<String>? mediaType,
+    Value<String?>? mediaUid,
+    Value<String?>? unitSignature,
+    Value<int?>? sizeBytes,
+    Value<int?>? mtimeMs,
+    Value<String?>? contentFp,
+    Value<String>? state,
+    Value<int?>? firstMissingAt,
+    Value<int?>? lastSeenScanId,
+    Value<int>? rowid,
+  }) {
+    return SourceEntriesCompanion(
+      sourceId: sourceId ?? this.sourceId,
+      relPath: relPath ?? this.relPath,
+      entryRole: entryRole ?? this.entryRole,
+      mediaType: mediaType ?? this.mediaType,
+      mediaUid: mediaUid ?? this.mediaUid,
+      unitSignature: unitSignature ?? this.unitSignature,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+      mtimeMs: mtimeMs ?? this.mtimeMs,
+      contentFp: contentFp ?? this.contentFp,
+      state: state ?? this.state,
+      firstMissingAt: firstMissingAt ?? this.firstMissingAt,
+      lastSeenScanId: lastSeenScanId ?? this.lastSeenScanId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (sourceId.present) {
+      map['source_id'] = Variable<int>(sourceId.value);
+    }
+    if (relPath.present) {
+      map['rel_path'] = Variable<String>(relPath.value);
+    }
+    if (entryRole.present) {
+      map['entry_role'] = Variable<String>(entryRole.value);
+    }
+    if (mediaType.present) {
+      map['media_type'] = Variable<String>(mediaType.value);
+    }
+    if (mediaUid.present) {
+      map['media_uid'] = Variable<String>(mediaUid.value);
+    }
+    if (unitSignature.present) {
+      map['unit_signature'] = Variable<String>(unitSignature.value);
+    }
+    if (sizeBytes.present) {
+      map['size_bytes'] = Variable<int>(sizeBytes.value);
+    }
+    if (mtimeMs.present) {
+      map['mtime_ms'] = Variable<int>(mtimeMs.value);
+    }
+    if (contentFp.present) {
+      map['content_fp'] = Variable<String>(contentFp.value);
+    }
+    if (state.present) {
+      map['state'] = Variable<String>(state.value);
+    }
+    if (firstMissingAt.present) {
+      map['first_missing_at'] = Variable<int>(firstMissingAt.value);
+    }
+    if (lastSeenScanId.present) {
+      map['last_seen_scan_id'] = Variable<int>(lastSeenScanId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SourceEntriesCompanion(')
+          ..write('sourceId: $sourceId, ')
+          ..write('relPath: $relPath, ')
+          ..write('entryRole: $entryRole, ')
+          ..write('mediaType: $mediaType, ')
+          ..write('mediaUid: $mediaUid, ')
+          ..write('unitSignature: $unitSignature, ')
+          ..write('sizeBytes: $sizeBytes, ')
+          ..write('mtimeMs: $mtimeMs, ')
+          ..write('contentFp: $contentFp, ')
+          ..write('state: $state, ')
+          ..write('firstMissingAt: $firstMissingAt, ')
+          ..write('lastSeenScanId: $lastSeenScanId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LibraryEnrichmentJobsTable extends LibraryEnrichmentJobs
+    with TableInfo<$LibraryEnrichmentJobsTable, LibraryEnrichmentJobRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LibraryEnrichmentJobsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _jobIdMeta = const VerificationMeta('jobId');
+  @override
+  late final GeneratedColumn<int> jobId = GeneratedColumn<int>(
+    'job_id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _unitTypeMeta = const VerificationMeta(
+    'unitType',
+  );
+  @override
+  late final GeneratedColumn<String> unitType = GeneratedColumn<String>(
+    'unit_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _unitUidMeta = const VerificationMeta(
+    'unitUid',
+  );
+  @override
+  late final GeneratedColumn<String> unitUid = GeneratedColumn<String>(
+    'unit_uid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _jobKindMeta = const VerificationMeta(
+    'jobKind',
+  );
+  @override
+  late final GeneratedColumn<String> jobKind = GeneratedColumn<String>(
+    'job_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _stateMeta = const VerificationMeta('state');
+  @override
+  late final GeneratedColumn<String> state = GeneratedColumn<String>(
+    'state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _inputSignatureMeta = const VerificationMeta(
+    'inputSignature',
+  );
+  @override
+  late final GeneratedColumn<String> inputSignature = GeneratedColumn<String>(
+    'input_signature',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _attemptsMeta = const VerificationMeta(
+    'attempts',
+  );
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+    'attempts',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastErrorMeta = const VerificationMeta(
+    'lastError',
+  );
+  @override
+  late final GeneratedColumn<String> lastError = GeneratedColumn<String>(
+    'last_error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _claimedByMeta = const VerificationMeta(
+    'claimedBy',
+  );
+  @override
+  late final GeneratedColumn<String> claimedBy = GeneratedColumn<String>(
+    'claimed_by',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    jobId,
+    unitType,
+    unitUid,
+    jobKind,
+    state,
+    inputSignature,
+    attempts,
+    lastError,
+    claimedBy,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'library_enrichment_jobs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LibraryEnrichmentJobRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('job_id')) {
+      context.handle(
+        _jobIdMeta,
+        jobId.isAcceptableOrUnknown(data['job_id']!, _jobIdMeta),
+      );
+    }
+    if (data.containsKey('unit_type')) {
+      context.handle(
+        _unitTypeMeta,
+        unitType.isAcceptableOrUnknown(data['unit_type']!, _unitTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_unitTypeMeta);
+    }
+    if (data.containsKey('unit_uid')) {
+      context.handle(
+        _unitUidMeta,
+        unitUid.isAcceptableOrUnknown(data['unit_uid']!, _unitUidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_unitUidMeta);
+    }
+    if (data.containsKey('job_kind')) {
+      context.handle(
+        _jobKindMeta,
+        jobKind.isAcceptableOrUnknown(data['job_kind']!, _jobKindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_jobKindMeta);
+    }
+    if (data.containsKey('state')) {
+      context.handle(
+        _stateMeta,
+        state.isAcceptableOrUnknown(data['state']!, _stateMeta),
+      );
+    }
+    if (data.containsKey('input_signature')) {
+      context.handle(
+        _inputSignatureMeta,
+        inputSignature.isAcceptableOrUnknown(
+          data['input_signature']!,
+          _inputSignatureMeta,
+        ),
+      );
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(
+        _attemptsMeta,
+        attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta),
+      );
+    }
+    if (data.containsKey('last_error')) {
+      context.handle(
+        _lastErrorMeta,
+        lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta),
+      );
+    }
+    if (data.containsKey('claimed_by')) {
+      context.handle(
+        _claimedByMeta,
+        claimedBy.isAcceptableOrUnknown(data['claimed_by']!, _claimedByMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {jobId};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {unitType, unitUid, jobKind},
+  ];
+  @override
+  LibraryEnrichmentJobRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LibraryEnrichmentJobRow(
+      jobId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}job_id'],
+      )!,
+      unitType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}unit_type'],
+      )!,
+      unitUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}unit_uid'],
+      )!,
+      jobKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}job_kind'],
+      )!,
+      state: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}state'],
+      )!,
+      inputSignature: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}input_signature'],
+      ),
+      attempts: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}attempts'],
+      )!,
+      lastError: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_error'],
+      ),
+      claimedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}claimed_by'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $LibraryEnrichmentJobsTable createAlias(String alias) {
+    return $LibraryEnrichmentJobsTable(attachedDatabase, alias);
+  }
+}
+
+class LibraryEnrichmentJobRow extends DataClass
+    implements Insertable<LibraryEnrichmentJobRow> {
+  /// 自增作业 id。
+  final int jobId;
+
+  /// `video` / `audiobook` / `music` / `book`。
+  final String unitType;
+
+  /// 归组单元的库身份。
+  final String unitUid;
+
+  /// `cover` / `specs` / `fingerprint` / `cue`。
+  final String jobKind;
+
+  /// `pending` / `running` / `failed`。
+  final String state;
+
+  /// 入列时归组单元的签名。
+  final String? inputSignature;
+
+  /// 失败次数。
+  final int attempts;
+
+  /// 最近一次失败原因。
+  final String? lastError;
+
+  /// worker 标识；开库时把 `running` 复位为 `pending`。
+  final String? claimedBy;
+
+  /// 入列时刻（毫秒）。
+  final int createdAt;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const LibraryEnrichmentJobRow({
+    required this.jobId,
+    required this.unitType,
+    required this.unitUid,
+    required this.jobKind,
+    required this.state,
+    this.inputSignature,
+    required this.attempts,
+    this.lastError,
+    this.claimedBy,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['job_id'] = Variable<int>(jobId);
+    map['unit_type'] = Variable<String>(unitType);
+    map['unit_uid'] = Variable<String>(unitUid);
+    map['job_kind'] = Variable<String>(jobKind);
+    map['state'] = Variable<String>(state);
+    if (!nullToAbsent || inputSignature != null) {
+      map['input_signature'] = Variable<String>(inputSignature);
+    }
+    map['attempts'] = Variable<int>(attempts);
+    if (!nullToAbsent || lastError != null) {
+      map['last_error'] = Variable<String>(lastError);
+    }
+    if (!nullToAbsent || claimedBy != null) {
+      map['claimed_by'] = Variable<String>(claimedBy);
+    }
+    map['created_at'] = Variable<int>(createdAt);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  LibraryEnrichmentJobsCompanion toCompanion(bool nullToAbsent) {
+    return LibraryEnrichmentJobsCompanion(
+      jobId: Value(jobId),
+      unitType: Value(unitType),
+      unitUid: Value(unitUid),
+      jobKind: Value(jobKind),
+      state: Value(state),
+      inputSignature: inputSignature == null && nullToAbsent
+          ? const Value.absent()
+          : Value(inputSignature),
+      attempts: Value(attempts),
+      lastError: lastError == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastError),
+      claimedBy: claimedBy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(claimedBy),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory LibraryEnrichmentJobRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LibraryEnrichmentJobRow(
+      jobId: serializer.fromJson<int>(json['jobId']),
+      unitType: serializer.fromJson<String>(json['unitType']),
+      unitUid: serializer.fromJson<String>(json['unitUid']),
+      jobKind: serializer.fromJson<String>(json['jobKind']),
+      state: serializer.fromJson<String>(json['state']),
+      inputSignature: serializer.fromJson<String?>(json['inputSignature']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      lastError: serializer.fromJson<String?>(json['lastError']),
+      claimedBy: serializer.fromJson<String?>(json['claimedBy']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'jobId': serializer.toJson<int>(jobId),
+      'unitType': serializer.toJson<String>(unitType),
+      'unitUid': serializer.toJson<String>(unitUid),
+      'jobKind': serializer.toJson<String>(jobKind),
+      'state': serializer.toJson<String>(state),
+      'inputSignature': serializer.toJson<String?>(inputSignature),
+      'attempts': serializer.toJson<int>(attempts),
+      'lastError': serializer.toJson<String?>(lastError),
+      'claimedBy': serializer.toJson<String?>(claimedBy),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  LibraryEnrichmentJobRow copyWith({
+    int? jobId,
+    String? unitType,
+    String? unitUid,
+    String? jobKind,
+    String? state,
+    Value<String?> inputSignature = const Value.absent(),
+    int? attempts,
+    Value<String?> lastError = const Value.absent(),
+    Value<String?> claimedBy = const Value.absent(),
+    int? createdAt,
+    int? updatedAt,
+  }) => LibraryEnrichmentJobRow(
+    jobId: jobId ?? this.jobId,
+    unitType: unitType ?? this.unitType,
+    unitUid: unitUid ?? this.unitUid,
+    jobKind: jobKind ?? this.jobKind,
+    state: state ?? this.state,
+    inputSignature: inputSignature.present
+        ? inputSignature.value
+        : this.inputSignature,
+    attempts: attempts ?? this.attempts,
+    lastError: lastError.present ? lastError.value : this.lastError,
+    claimedBy: claimedBy.present ? claimedBy.value : this.claimedBy,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  LibraryEnrichmentJobRow copyWithCompanion(
+    LibraryEnrichmentJobsCompanion data,
+  ) {
+    return LibraryEnrichmentJobRow(
+      jobId: data.jobId.present ? data.jobId.value : this.jobId,
+      unitType: data.unitType.present ? data.unitType.value : this.unitType,
+      unitUid: data.unitUid.present ? data.unitUid.value : this.unitUid,
+      jobKind: data.jobKind.present ? data.jobKind.value : this.jobKind,
+      state: data.state.present ? data.state.value : this.state,
+      inputSignature: data.inputSignature.present
+          ? data.inputSignature.value
+          : this.inputSignature,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      lastError: data.lastError.present ? data.lastError.value : this.lastError,
+      claimedBy: data.claimedBy.present ? data.claimedBy.value : this.claimedBy,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LibraryEnrichmentJobRow(')
+          ..write('jobId: $jobId, ')
+          ..write('unitType: $unitType, ')
+          ..write('unitUid: $unitUid, ')
+          ..write('jobKind: $jobKind, ')
+          ..write('state: $state, ')
+          ..write('inputSignature: $inputSignature, ')
+          ..write('attempts: $attempts, ')
+          ..write('lastError: $lastError, ')
+          ..write('claimedBy: $claimedBy, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    jobId,
+    unitType,
+    unitUid,
+    jobKind,
+    state,
+    inputSignature,
+    attempts,
+    lastError,
+    claimedBy,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LibraryEnrichmentJobRow &&
+          other.jobId == this.jobId &&
+          other.unitType == this.unitType &&
+          other.unitUid == this.unitUid &&
+          other.jobKind == this.jobKind &&
+          other.state == this.state &&
+          other.inputSignature == this.inputSignature &&
+          other.attempts == this.attempts &&
+          other.lastError == this.lastError &&
+          other.claimedBy == this.claimedBy &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class LibraryEnrichmentJobsCompanion
+    extends UpdateCompanion<LibraryEnrichmentJobRow> {
+  final Value<int> jobId;
+  final Value<String> unitType;
+  final Value<String> unitUid;
+  final Value<String> jobKind;
+  final Value<String> state;
+  final Value<String?> inputSignature;
+  final Value<int> attempts;
+  final Value<String?> lastError;
+  final Value<String?> claimedBy;
+  final Value<int> createdAt;
+  final Value<int> updatedAt;
+  const LibraryEnrichmentJobsCompanion({
+    this.jobId = const Value.absent(),
+    this.unitType = const Value.absent(),
+    this.unitUid = const Value.absent(),
+    this.jobKind = const Value.absent(),
+    this.state = const Value.absent(),
+    this.inputSignature = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.claimedBy = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  });
+  LibraryEnrichmentJobsCompanion.insert({
+    this.jobId = const Value.absent(),
+    required String unitType,
+    required String unitUid,
+    required String jobKind,
+    this.state = const Value.absent(),
+    this.inputSignature = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.claimedBy = const Value.absent(),
+    required int createdAt,
+    required int updatedAt,
+  }) : unitType = Value(unitType),
+       unitUid = Value(unitUid),
+       jobKind = Value(jobKind),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<LibraryEnrichmentJobRow> custom({
+    Expression<int>? jobId,
+    Expression<String>? unitType,
+    Expression<String>? unitUid,
+    Expression<String>? jobKind,
+    Expression<String>? state,
+    Expression<String>? inputSignature,
+    Expression<int>? attempts,
+    Expression<String>? lastError,
+    Expression<String>? claimedBy,
+    Expression<int>? createdAt,
+    Expression<int>? updatedAt,
+  }) {
+    return RawValuesInsertable({
+      if (jobId != null) 'job_id': jobId,
+      if (unitType != null) 'unit_type': unitType,
+      if (unitUid != null) 'unit_uid': unitUid,
+      if (jobKind != null) 'job_kind': jobKind,
+      if (state != null) 'state': state,
+      if (inputSignature != null) 'input_signature': inputSignature,
+      if (attempts != null) 'attempts': attempts,
+      if (lastError != null) 'last_error': lastError,
+      if (claimedBy != null) 'claimed_by': claimedBy,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+    });
+  }
+
+  LibraryEnrichmentJobsCompanion copyWith({
+    Value<int>? jobId,
+    Value<String>? unitType,
+    Value<String>? unitUid,
+    Value<String>? jobKind,
+    Value<String>? state,
+    Value<String?>? inputSignature,
+    Value<int>? attempts,
+    Value<String?>? lastError,
+    Value<String?>? claimedBy,
+    Value<int>? createdAt,
+    Value<int>? updatedAt,
+  }) {
+    return LibraryEnrichmentJobsCompanion(
+      jobId: jobId ?? this.jobId,
+      unitType: unitType ?? this.unitType,
+      unitUid: unitUid ?? this.unitUid,
+      jobKind: jobKind ?? this.jobKind,
+      state: state ?? this.state,
+      inputSignature: inputSignature ?? this.inputSignature,
+      attempts: attempts ?? this.attempts,
+      lastError: lastError ?? this.lastError,
+      claimedBy: claimedBy ?? this.claimedBy,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (jobId.present) {
+      map['job_id'] = Variable<int>(jobId.value);
+    }
+    if (unitType.present) {
+      map['unit_type'] = Variable<String>(unitType.value);
+    }
+    if (unitUid.present) {
+      map['unit_uid'] = Variable<String>(unitUid.value);
+    }
+    if (jobKind.present) {
+      map['job_kind'] = Variable<String>(jobKind.value);
+    }
+    if (state.present) {
+      map['state'] = Variable<String>(state.value);
+    }
+    if (inputSignature.present) {
+      map['input_signature'] = Variable<String>(inputSignature.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (lastError.present) {
+      map['last_error'] = Variable<String>(lastError.value);
+    }
+    if (claimedBy.present) {
+      map['claimed_by'] = Variable<String>(claimedBy.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LibraryEnrichmentJobsCompanion(')
+          ..write('jobId: $jobId, ')
+          ..write('unitType: $unitType, ')
+          ..write('unitUid: $unitUid, ')
+          ..write('jobKind: $jobKind, ')
+          ..write('state: $state, ')
+          ..write('inputSignature: $inputSignature, ')
+          ..write('attempts: $attempts, ')
+          ..write('lastError: $lastError, ')
+          ..write('claimedBy: $claimedBy, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $VideoProgressRecordsTable extends VideoProgressRecords
+    with TableInfo<$VideoProgressRecordsTable, VideoProgressRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VideoProgressRecordsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _videoUidMeta = const VerificationMeta(
+    'videoUid',
+  );
+  @override
+  late final GeneratedColumn<String> videoUid = GeneratedColumn<String>(
+    'video_uid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _episodeIndexMeta = const VerificationMeta(
+    'episodeIndex',
+  );
+  @override
+  late final GeneratedColumn<int> episodeIndex = GeneratedColumn<int>(
+    'episode_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _positionMsMeta = const VerificationMeta(
+    'positionMs',
+  );
+  @override
+  late final GeneratedColumn<int> positionMs = GeneratedColumn<int>(
+    'position_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _positionAtMeta = const VerificationMeta(
+    'positionAt',
+  );
+  @override
+  late final GeneratedColumn<int> positionAt = GeneratedColumn<int>(
+    'position_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _durationMsMeta = const VerificationMeta(
+    'durationMs',
+  );
+  @override
+  late final GeneratedColumn<int> durationMs = GeneratedColumn<int>(
+    'duration_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _completedAtMeta = const VerificationMeta(
+    'completedAt',
+  );
+  @override
+  late final GeneratedColumn<int> completedAt = GeneratedColumn<int>(
+    'completed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _completedStampAtMeta = const VerificationMeta(
+    'completedStampAt',
+  );
+  @override
+  late final GeneratedColumn<int> completedStampAt = GeneratedColumn<int>(
+    'completed_stamp_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    videoUid,
+    episodeIndex,
+    positionMs,
+    positionAt,
+    durationMs,
+    completedAt,
+    completedStampAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'video_progress';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VideoProgressRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('video_uid')) {
+      context.handle(
+        _videoUidMeta,
+        videoUid.isAcceptableOrUnknown(data['video_uid']!, _videoUidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_videoUidMeta);
+    }
+    if (data.containsKey('episode_index')) {
+      context.handle(
+        _episodeIndexMeta,
+        episodeIndex.isAcceptableOrUnknown(
+          data['episode_index']!,
+          _episodeIndexMeta,
+        ),
+      );
+    }
+    if (data.containsKey('position_ms')) {
+      context.handle(
+        _positionMsMeta,
+        positionMs.isAcceptableOrUnknown(data['position_ms']!, _positionMsMeta),
+      );
+    }
+    if (data.containsKey('position_at')) {
+      context.handle(
+        _positionAtMeta,
+        positionAt.isAcceptableOrUnknown(data['position_at']!, _positionAtMeta),
+      );
+    }
+    if (data.containsKey('duration_ms')) {
+      context.handle(
+        _durationMsMeta,
+        durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
+      );
+    }
+    if (data.containsKey('completed_at')) {
+      context.handle(
+        _completedAtMeta,
+        completedAt.isAcceptableOrUnknown(
+          data['completed_at']!,
+          _completedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('completed_stamp_at')) {
+      context.handle(
+        _completedStampAtMeta,
+        completedStampAt.isAcceptableOrUnknown(
+          data['completed_stamp_at']!,
+          _completedStampAtMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {videoUid, episodeIndex};
+  @override
+  VideoProgressRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VideoProgressRow(
+      videoUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}video_uid'],
+      )!,
+      episodeIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}episode_index'],
+      )!,
+      positionMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position_ms'],
+      )!,
+      positionAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position_at'],
+      )!,
+      durationMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}duration_ms'],
+      ),
+      completedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}completed_at'],
+      ),
+      completedStampAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}completed_stamp_at'],
+      )!,
+    );
+  }
+
+  @override
+  $VideoProgressRecordsTable createAlias(String alias) {
+    return $VideoProgressRecordsTable(attachedDatabase, alias);
+  }
+}
+
+class VideoProgressRow extends DataClass
+    implements Insertable<VideoProgressRow> {
+  /// 本地 = `video_books.book_uid`；远端 = `RemoteVideoInfo.id`。
+  final String videoUid;
+
+  /// 远端播放列表按集；本地合集成员各自是独立 uid，恒 0。
+  final int episodeIndex;
+
+  /// 断点（毫秒）。
+  final int positionMs;
+
+  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知。
+  final int positionAt;
+
+  /// 片长（毫秒）；未知为 NULL。
+  final int? durationMs;
+
+  /// 看完时刻（毫秒）；NULL = 未看完。
+  final int? completedAt;
+
+  /// 看完标记（含显式取消）的 LWW 戳（毫秒）。
+  final int completedStampAt;
+  const VideoProgressRow({
+    required this.videoUid,
+    required this.episodeIndex,
+    required this.positionMs,
+    required this.positionAt,
+    this.durationMs,
+    this.completedAt,
+    required this.completedStampAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['video_uid'] = Variable<String>(videoUid);
+    map['episode_index'] = Variable<int>(episodeIndex);
+    map['position_ms'] = Variable<int>(positionMs);
+    map['position_at'] = Variable<int>(positionAt);
+    if (!nullToAbsent || durationMs != null) {
+      map['duration_ms'] = Variable<int>(durationMs);
+    }
+    if (!nullToAbsent || completedAt != null) {
+      map['completed_at'] = Variable<int>(completedAt);
+    }
+    map['completed_stamp_at'] = Variable<int>(completedStampAt);
+    return map;
+  }
+
+  VideoProgressRecordsCompanion toCompanion(bool nullToAbsent) {
+    return VideoProgressRecordsCompanion(
+      videoUid: Value(videoUid),
+      episodeIndex: Value(episodeIndex),
+      positionMs: Value(positionMs),
+      positionAt: Value(positionAt),
+      durationMs: durationMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(durationMs),
+      completedAt: completedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(completedAt),
+      completedStampAt: Value(completedStampAt),
+    );
+  }
+
+  factory VideoProgressRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VideoProgressRow(
+      videoUid: serializer.fromJson<String>(json['videoUid']),
+      episodeIndex: serializer.fromJson<int>(json['episodeIndex']),
+      positionMs: serializer.fromJson<int>(json['positionMs']),
+      positionAt: serializer.fromJson<int>(json['positionAt']),
+      durationMs: serializer.fromJson<int?>(json['durationMs']),
+      completedAt: serializer.fromJson<int?>(json['completedAt']),
+      completedStampAt: serializer.fromJson<int>(json['completedStampAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'videoUid': serializer.toJson<String>(videoUid),
+      'episodeIndex': serializer.toJson<int>(episodeIndex),
+      'positionMs': serializer.toJson<int>(positionMs),
+      'positionAt': serializer.toJson<int>(positionAt),
+      'durationMs': serializer.toJson<int?>(durationMs),
+      'completedAt': serializer.toJson<int?>(completedAt),
+      'completedStampAt': serializer.toJson<int>(completedStampAt),
+    };
+  }
+
+  VideoProgressRow copyWith({
+    String? videoUid,
+    int? episodeIndex,
+    int? positionMs,
+    int? positionAt,
+    Value<int?> durationMs = const Value.absent(),
+    Value<int?> completedAt = const Value.absent(),
+    int? completedStampAt,
+  }) => VideoProgressRow(
+    videoUid: videoUid ?? this.videoUid,
+    episodeIndex: episodeIndex ?? this.episodeIndex,
+    positionMs: positionMs ?? this.positionMs,
+    positionAt: positionAt ?? this.positionAt,
+    durationMs: durationMs.present ? durationMs.value : this.durationMs,
+    completedAt: completedAt.present ? completedAt.value : this.completedAt,
+    completedStampAt: completedStampAt ?? this.completedStampAt,
+  );
+  VideoProgressRow copyWithCompanion(VideoProgressRecordsCompanion data) {
+    return VideoProgressRow(
+      videoUid: data.videoUid.present ? data.videoUid.value : this.videoUid,
+      episodeIndex: data.episodeIndex.present
+          ? data.episodeIndex.value
+          : this.episodeIndex,
+      positionMs: data.positionMs.present
+          ? data.positionMs.value
+          : this.positionMs,
+      positionAt: data.positionAt.present
+          ? data.positionAt.value
+          : this.positionAt,
+      durationMs: data.durationMs.present
+          ? data.durationMs.value
+          : this.durationMs,
+      completedAt: data.completedAt.present
+          ? data.completedAt.value
+          : this.completedAt,
+      completedStampAt: data.completedStampAt.present
+          ? data.completedStampAt.value
+          : this.completedStampAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoProgressRow(')
+          ..write('videoUid: $videoUid, ')
+          ..write('episodeIndex: $episodeIndex, ')
+          ..write('positionMs: $positionMs, ')
+          ..write('positionAt: $positionAt, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('completedStampAt: $completedStampAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    videoUid,
+    episodeIndex,
+    positionMs,
+    positionAt,
+    durationMs,
+    completedAt,
+    completedStampAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VideoProgressRow &&
+          other.videoUid == this.videoUid &&
+          other.episodeIndex == this.episodeIndex &&
+          other.positionMs == this.positionMs &&
+          other.positionAt == this.positionAt &&
+          other.durationMs == this.durationMs &&
+          other.completedAt == this.completedAt &&
+          other.completedStampAt == this.completedStampAt);
+}
+
+class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
+  final Value<String> videoUid;
+  final Value<int> episodeIndex;
+  final Value<int> positionMs;
+  final Value<int> positionAt;
+  final Value<int?> durationMs;
+  final Value<int?> completedAt;
+  final Value<int> completedStampAt;
+  final Value<int> rowid;
+  const VideoProgressRecordsCompanion({
+    this.videoUid = const Value.absent(),
+    this.episodeIndex = const Value.absent(),
+    this.positionMs = const Value.absent(),
+    this.positionAt = const Value.absent(),
+    this.durationMs = const Value.absent(),
+    this.completedAt = const Value.absent(),
+    this.completedStampAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VideoProgressRecordsCompanion.insert({
+    required String videoUid,
+    this.episodeIndex = const Value.absent(),
+    this.positionMs = const Value.absent(),
+    this.positionAt = const Value.absent(),
+    this.durationMs = const Value.absent(),
+    this.completedAt = const Value.absent(),
+    this.completedStampAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : videoUid = Value(videoUid);
+  static Insertable<VideoProgressRow> custom({
+    Expression<String>? videoUid,
+    Expression<int>? episodeIndex,
+    Expression<int>? positionMs,
+    Expression<int>? positionAt,
+    Expression<int>? durationMs,
+    Expression<int>? completedAt,
+    Expression<int>? completedStampAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (videoUid != null) 'video_uid': videoUid,
+      if (episodeIndex != null) 'episode_index': episodeIndex,
+      if (positionMs != null) 'position_ms': positionMs,
+      if (positionAt != null) 'position_at': positionAt,
+      if (durationMs != null) 'duration_ms': durationMs,
+      if (completedAt != null) 'completed_at': completedAt,
+      if (completedStampAt != null) 'completed_stamp_at': completedStampAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VideoProgressRecordsCompanion copyWith({
+    Value<String>? videoUid,
+    Value<int>? episodeIndex,
+    Value<int>? positionMs,
+    Value<int>? positionAt,
+    Value<int?>? durationMs,
+    Value<int?>? completedAt,
+    Value<int>? completedStampAt,
+    Value<int>? rowid,
+  }) {
+    return VideoProgressRecordsCompanion(
+      videoUid: videoUid ?? this.videoUid,
+      episodeIndex: episodeIndex ?? this.episodeIndex,
+      positionMs: positionMs ?? this.positionMs,
+      positionAt: positionAt ?? this.positionAt,
+      durationMs: durationMs ?? this.durationMs,
+      completedAt: completedAt ?? this.completedAt,
+      completedStampAt: completedStampAt ?? this.completedStampAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (videoUid.present) {
+      map['video_uid'] = Variable<String>(videoUid.value);
+    }
+    if (episodeIndex.present) {
+      map['episode_index'] = Variable<int>(episodeIndex.value);
+    }
+    if (positionMs.present) {
+      map['position_ms'] = Variable<int>(positionMs.value);
+    }
+    if (positionAt.present) {
+      map['position_at'] = Variable<int>(positionAt.value);
+    }
+    if (durationMs.present) {
+      map['duration_ms'] = Variable<int>(durationMs.value);
+    }
+    if (completedAt.present) {
+      map['completed_at'] = Variable<int>(completedAt.value);
+    }
+    if (completedStampAt.present) {
+      map['completed_stamp_at'] = Variable<int>(completedStampAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoProgressRecordsCompanion(')
+          ..write('videoUid: $videoUid, ')
+          ..write('episodeIndex: $episodeIndex, ')
+          ..write('positionMs: $positionMs, ')
+          ..write('positionAt: $positionAt, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('completedStampAt: $completedStampAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AudiobookIdentitiesTable extends AudiobookIdentities
+    with TableInfo<$AudiobookIdentitiesTable, AudiobookIdentityRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AudiobookIdentitiesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _audiobookIdMeta = const VerificationMeta(
+    'audiobookId',
+  );
+  @override
+  late final GeneratedColumn<String> audiobookId = GeneratedColumn<String>(
+    'audiobook_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _textBindingMeta = const VerificationMeta(
+    'textBinding',
+  );
+  @override
+  late final GeneratedColumn<String> textBinding = GeneratedColumn<String>(
+    'text_binding',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookKeyMeta = const VerificationMeta(
+    'bookKey',
+  );
+  @override
+  late final GeneratedColumn<String> bookKey = GeneratedColumn<String>(
+    'book_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _srtUidMeta = const VerificationMeta('srtUid');
+  @override
+  late final GeneratedColumn<String> srtUid = GeneratedColumn<String>(
+    'srt_uid',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _progressKeyMeta = const VerificationMeta(
+    'progressKey',
+  );
+  @override
+  late final GeneratedColumn<String> progressKey = GeneratedColumn<String>(
+    'progress_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    audiobookId,
+    textBinding,
+    bookKey,
+    srtUid,
+    progressKey,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'audiobook_identities';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AudiobookIdentityRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('audiobook_id')) {
+      context.handle(
+        _audiobookIdMeta,
+        audiobookId.isAcceptableOrUnknown(
+          data['audiobook_id']!,
+          _audiobookIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_audiobookIdMeta);
+    }
+    if (data.containsKey('text_binding')) {
+      context.handle(
+        _textBindingMeta,
+        textBinding.isAcceptableOrUnknown(
+          data['text_binding']!,
+          _textBindingMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_textBindingMeta);
+    }
+    if (data.containsKey('book_key')) {
+      context.handle(
+        _bookKeyMeta,
+        bookKey.isAcceptableOrUnknown(data['book_key']!, _bookKeyMeta),
+      );
+    }
+    if (data.containsKey('srt_uid')) {
+      context.handle(
+        _srtUidMeta,
+        srtUid.isAcceptableOrUnknown(data['srt_uid']!, _srtUidMeta),
+      );
+    }
+    if (data.containsKey('progress_key')) {
+      context.handle(
+        _progressKeyMeta,
+        progressKey.isAcceptableOrUnknown(
+          data['progress_key']!,
+          _progressKeyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_progressKeyMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {audiobookId};
+  @override
+  AudiobookIdentityRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AudiobookIdentityRow(
+      audiobookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audiobook_id'],
+      )!,
+      textBinding: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}text_binding'],
+      )!,
+      bookKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_key'],
+      ),
+      srtUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}srt_uid'],
+      ),
+      progressKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}progress_key'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $AudiobookIdentitiesTable createAlias(String alias) {
+    return $AudiobookIdentitiesTable(attachedDatabase, alias);
+  }
+}
+
+class AudiobookIdentityRow extends DataClass
+    implements Insertable<AudiobookIdentityRow> {
+  /// 稳定 id（派生规则见设计 §3.7）。
+  final String audiobookId;
+
+  /// `epub` / `standalone_srt` / `manga`。
+  final String textBinding;
+
+  /// `epub` / `manga` 绑定的正文书。
+  final String? bookKey;
+
+  /// `standalone_srt` 的 `srt_books.uid`。
+  final String? srtUid;
+
+  /// 互联 / 云同步用的身份：`book_key` 非空取它，否则 `srt_uid`。
+  final String progressKey;
+
+  /// 建行时刻（毫秒）。
+  final int createdAt;
+  const AudiobookIdentityRow({
+    required this.audiobookId,
+    required this.textBinding,
+    this.bookKey,
+    this.srtUid,
+    required this.progressKey,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['audiobook_id'] = Variable<String>(audiobookId);
+    map['text_binding'] = Variable<String>(textBinding);
+    if (!nullToAbsent || bookKey != null) {
+      map['book_key'] = Variable<String>(bookKey);
+    }
+    if (!nullToAbsent || srtUid != null) {
+      map['srt_uid'] = Variable<String>(srtUid);
+    }
+    map['progress_key'] = Variable<String>(progressKey);
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  AudiobookIdentitiesCompanion toCompanion(bool nullToAbsent) {
+    return AudiobookIdentitiesCompanion(
+      audiobookId: Value(audiobookId),
+      textBinding: Value(textBinding),
+      bookKey: bookKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bookKey),
+      srtUid: srtUid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(srtUid),
+      progressKey: Value(progressKey),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory AudiobookIdentityRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AudiobookIdentityRow(
+      audiobookId: serializer.fromJson<String>(json['audiobookId']),
+      textBinding: serializer.fromJson<String>(json['textBinding']),
+      bookKey: serializer.fromJson<String?>(json['bookKey']),
+      srtUid: serializer.fromJson<String?>(json['srtUid']),
+      progressKey: serializer.fromJson<String>(json['progressKey']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'audiobookId': serializer.toJson<String>(audiobookId),
+      'textBinding': serializer.toJson<String>(textBinding),
+      'bookKey': serializer.toJson<String?>(bookKey),
+      'srtUid': serializer.toJson<String?>(srtUid),
+      'progressKey': serializer.toJson<String>(progressKey),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  AudiobookIdentityRow copyWith({
+    String? audiobookId,
+    String? textBinding,
+    Value<String?> bookKey = const Value.absent(),
+    Value<String?> srtUid = const Value.absent(),
+    String? progressKey,
+    int? createdAt,
+  }) => AudiobookIdentityRow(
+    audiobookId: audiobookId ?? this.audiobookId,
+    textBinding: textBinding ?? this.textBinding,
+    bookKey: bookKey.present ? bookKey.value : this.bookKey,
+    srtUid: srtUid.present ? srtUid.value : this.srtUid,
+    progressKey: progressKey ?? this.progressKey,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  AudiobookIdentityRow copyWithCompanion(AudiobookIdentitiesCompanion data) {
+    return AudiobookIdentityRow(
+      audiobookId: data.audiobookId.present
+          ? data.audiobookId.value
+          : this.audiobookId,
+      textBinding: data.textBinding.present
+          ? data.textBinding.value
+          : this.textBinding,
+      bookKey: data.bookKey.present ? data.bookKey.value : this.bookKey,
+      srtUid: data.srtUid.present ? data.srtUid.value : this.srtUid,
+      progressKey: data.progressKey.present
+          ? data.progressKey.value
+          : this.progressKey,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AudiobookIdentityRow(')
+          ..write('audiobookId: $audiobookId, ')
+          ..write('textBinding: $textBinding, ')
+          ..write('bookKey: $bookKey, ')
+          ..write('srtUid: $srtUid, ')
+          ..write('progressKey: $progressKey, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    audiobookId,
+    textBinding,
+    bookKey,
+    srtUid,
+    progressKey,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AudiobookIdentityRow &&
+          other.audiobookId == this.audiobookId &&
+          other.textBinding == this.textBinding &&
+          other.bookKey == this.bookKey &&
+          other.srtUid == this.srtUid &&
+          other.progressKey == this.progressKey &&
+          other.createdAt == this.createdAt);
+}
+
+class AudiobookIdentitiesCompanion
+    extends UpdateCompanion<AudiobookIdentityRow> {
+  final Value<String> audiobookId;
+  final Value<String> textBinding;
+  final Value<String?> bookKey;
+  final Value<String?> srtUid;
+  final Value<String> progressKey;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const AudiobookIdentitiesCompanion({
+    this.audiobookId = const Value.absent(),
+    this.textBinding = const Value.absent(),
+    this.bookKey = const Value.absent(),
+    this.srtUid = const Value.absent(),
+    this.progressKey = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AudiobookIdentitiesCompanion.insert({
+    required String audiobookId,
+    required String textBinding,
+    this.bookKey = const Value.absent(),
+    this.srtUid = const Value.absent(),
+    required String progressKey,
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : audiobookId = Value(audiobookId),
+       textBinding = Value(textBinding),
+       progressKey = Value(progressKey),
+       createdAt = Value(createdAt);
+  static Insertable<AudiobookIdentityRow> custom({
+    Expression<String>? audiobookId,
+    Expression<String>? textBinding,
+    Expression<String>? bookKey,
+    Expression<String>? srtUid,
+    Expression<String>? progressKey,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (audiobookId != null) 'audiobook_id': audiobookId,
+      if (textBinding != null) 'text_binding': textBinding,
+      if (bookKey != null) 'book_key': bookKey,
+      if (srtUid != null) 'srt_uid': srtUid,
+      if (progressKey != null) 'progress_key': progressKey,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AudiobookIdentitiesCompanion copyWith({
+    Value<String>? audiobookId,
+    Value<String>? textBinding,
+    Value<String?>? bookKey,
+    Value<String?>? srtUid,
+    Value<String>? progressKey,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return AudiobookIdentitiesCompanion(
+      audiobookId: audiobookId ?? this.audiobookId,
+      textBinding: textBinding ?? this.textBinding,
+      bookKey: bookKey ?? this.bookKey,
+      srtUid: srtUid ?? this.srtUid,
+      progressKey: progressKey ?? this.progressKey,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (audiobookId.present) {
+      map['audiobook_id'] = Variable<String>(audiobookId.value);
+    }
+    if (textBinding.present) {
+      map['text_binding'] = Variable<String>(textBinding.value);
+    }
+    if (bookKey.present) {
+      map['book_key'] = Variable<String>(bookKey.value);
+    }
+    if (srtUid.present) {
+      map['srt_uid'] = Variable<String>(srtUid.value);
+    }
+    if (progressKey.present) {
+      map['progress_key'] = Variable<String>(progressKey.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AudiobookIdentitiesCompanion(')
+          ..write('audiobookId: $audiobookId, ')
+          ..write('textBinding: $textBinding, ')
+          ..write('bookKey: $bookKey, ')
+          ..write('srtUid: $srtUid, ')
+          ..write('progressKey: $progressKey, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AudiobookProgressRecordsTable extends AudiobookProgressRecords
+    with TableInfo<$AudiobookProgressRecordsTable, AudiobookProgressRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AudiobookProgressRecordsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _progressKeyMeta = const VerificationMeta(
+    'progressKey',
+  );
+  @override
+  late final GeneratedColumn<String> progressKey = GeneratedColumn<String>(
+    'progress_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _positionMsMeta = const VerificationMeta(
+    'positionMs',
+  );
+  @override
+  late final GeneratedColumn<int> positionMs = GeneratedColumn<int>(
+    'position_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _positionAtMeta = const VerificationMeta(
+    'positionAt',
+  );
+  @override
+  late final GeneratedColumn<int> positionAt = GeneratedColumn<int>(
+    'position_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [progressKey, positionMs, positionAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'audiobook_progress';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AudiobookProgressRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('progress_key')) {
+      context.handle(
+        _progressKeyMeta,
+        progressKey.isAcceptableOrUnknown(
+          data['progress_key']!,
+          _progressKeyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_progressKeyMeta);
+    }
+    if (data.containsKey('position_ms')) {
+      context.handle(
+        _positionMsMeta,
+        positionMs.isAcceptableOrUnknown(data['position_ms']!, _positionMsMeta),
+      );
+    }
+    if (data.containsKey('position_at')) {
+      context.handle(
+        _positionAtMeta,
+        positionAt.isAcceptableOrUnknown(data['position_at']!, _positionAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {progressKey};
+  @override
+  AudiobookProgressRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AudiobookProgressRow(
+      progressKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}progress_key'],
+      )!,
+      positionMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position_ms'],
+      )!,
+      positionAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position_at'],
+      )!,
+    );
+  }
+
+  @override
+  $AudiobookProgressRecordsTable createAlias(String alias) {
+    return $AudiobookProgressRecordsTable(attachedDatabase, alias);
+  }
+}
+
+class AudiobookProgressRow extends DataClass
+    implements Insertable<AudiobookProgressRow> {
+  /// 与 `audiobook_identities.progress_key` 同口径。
+  final String progressKey;
+
+  /// 全书毫秒。
+  final int positionMs;
+
+  /// LWW 戳（毫秒）。
+  final int positionAt;
+  const AudiobookProgressRow({
+    required this.progressKey,
+    required this.positionMs,
+    required this.positionAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['progress_key'] = Variable<String>(progressKey);
+    map['position_ms'] = Variable<int>(positionMs);
+    map['position_at'] = Variable<int>(positionAt);
+    return map;
+  }
+
+  AudiobookProgressRecordsCompanion toCompanion(bool nullToAbsent) {
+    return AudiobookProgressRecordsCompanion(
+      progressKey: Value(progressKey),
+      positionMs: Value(positionMs),
+      positionAt: Value(positionAt),
+    );
+  }
+
+  factory AudiobookProgressRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AudiobookProgressRow(
+      progressKey: serializer.fromJson<String>(json['progressKey']),
+      positionMs: serializer.fromJson<int>(json['positionMs']),
+      positionAt: serializer.fromJson<int>(json['positionAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'progressKey': serializer.toJson<String>(progressKey),
+      'positionMs': serializer.toJson<int>(positionMs),
+      'positionAt': serializer.toJson<int>(positionAt),
+    };
+  }
+
+  AudiobookProgressRow copyWith({
+    String? progressKey,
+    int? positionMs,
+    int? positionAt,
+  }) => AudiobookProgressRow(
+    progressKey: progressKey ?? this.progressKey,
+    positionMs: positionMs ?? this.positionMs,
+    positionAt: positionAt ?? this.positionAt,
+  );
+  AudiobookProgressRow copyWithCompanion(
+    AudiobookProgressRecordsCompanion data,
+  ) {
+    return AudiobookProgressRow(
+      progressKey: data.progressKey.present
+          ? data.progressKey.value
+          : this.progressKey,
+      positionMs: data.positionMs.present
+          ? data.positionMs.value
+          : this.positionMs,
+      positionAt: data.positionAt.present
+          ? data.positionAt.value
+          : this.positionAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AudiobookProgressRow(')
+          ..write('progressKey: $progressKey, ')
+          ..write('positionMs: $positionMs, ')
+          ..write('positionAt: $positionAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(progressKey, positionMs, positionAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AudiobookProgressRow &&
+          other.progressKey == this.progressKey &&
+          other.positionMs == this.positionMs &&
+          other.positionAt == this.positionAt);
+}
+
+class AudiobookProgressRecordsCompanion
+    extends UpdateCompanion<AudiobookProgressRow> {
+  final Value<String> progressKey;
+  final Value<int> positionMs;
+  final Value<int> positionAt;
+  final Value<int> rowid;
+  const AudiobookProgressRecordsCompanion({
+    this.progressKey = const Value.absent(),
+    this.positionMs = const Value.absent(),
+    this.positionAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AudiobookProgressRecordsCompanion.insert({
+    required String progressKey,
+    this.positionMs = const Value.absent(),
+    this.positionAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : progressKey = Value(progressKey);
+  static Insertable<AudiobookProgressRow> custom({
+    Expression<String>? progressKey,
+    Expression<int>? positionMs,
+    Expression<int>? positionAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (progressKey != null) 'progress_key': progressKey,
+      if (positionMs != null) 'position_ms': positionMs,
+      if (positionAt != null) 'position_at': positionAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AudiobookProgressRecordsCompanion copyWith({
+    Value<String>? progressKey,
+    Value<int>? positionMs,
+    Value<int>? positionAt,
+    Value<int>? rowid,
+  }) {
+    return AudiobookProgressRecordsCompanion(
+      progressKey: progressKey ?? this.progressKey,
+      positionMs: positionMs ?? this.positionMs,
+      positionAt: positionAt ?? this.positionAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (progressKey.present) {
+      map['progress_key'] = Variable<String>(progressKey.value);
+    }
+    if (positionMs.present) {
+      map['position_ms'] = Variable<int>(positionMs.value);
+    }
+    if (positionAt.present) {
+      map['position_at'] = Variable<int>(positionAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AudiobookProgressRecordsCompanion(')
+          ..write('progressKey: $progressKey, ')
+          ..write('positionMs: $positionMs, ')
+          ..write('positionAt: $positionAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AudiobookPlaybackSettingsTable extends AudiobookPlaybackSettings
+    with
+        TableInfo<
+          $AudiobookPlaybackSettingsTable,
+          AudiobookPlaybackSettingsRow
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AudiobookPlaybackSettingsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _progressKeyMeta = const VerificationMeta(
+    'progressKey',
+  );
+  @override
+  late final GeneratedColumn<String> progressKey = GeneratedColumn<String>(
+    'progress_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _delayMsMeta = const VerificationMeta(
+    'delayMs',
+  );
+  @override
+  late final GeneratedColumn<int> delayMs = GeneratedColumn<int>(
+    'delay_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _delayAtMeta = const VerificationMeta(
+    'delayAt',
+  );
+  @override
+  late final GeneratedColumn<int> delayAt = GeneratedColumn<int>(
+    'delay_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _speedMeta = const VerificationMeta('speed');
+  @override
+  late final GeneratedColumn<double> speed = GeneratedColumn<double>(
+    'speed',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _volumeMeta = const VerificationMeta('volume');
+  @override
+  late final GeneratedColumn<double> volume = GeneratedColumn<double>(
+    'volume',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _followAudioMeta = const VerificationMeta(
+    'followAudio',
+  );
+  @override
+  late final GeneratedColumn<bool> followAudio = GeneratedColumn<bool>(
+    'follow_audio',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("follow_audio" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _imagePauseSecMeta = const VerificationMeta(
+    'imagePauseSec',
+  );
+  @override
+  late final GeneratedColumn<int> imagePauseSec = GeneratedColumn<int>(
+    'image_pause_sec',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _healthOverlayHiddenMeta =
+      const VerificationMeta('healthOverlayHidden');
+  @override
+  late final GeneratedColumn<bool> healthOverlayHidden = GeneratedColumn<bool>(
+    'health_overlay_hidden',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("health_overlay_hidden" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    progressKey,
+    delayMs,
+    delayAt,
+    speed,
+    volume,
+    followAudio,
+    imagePauseSec,
+    healthOverlayHidden,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'audiobook_playback_settings';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AudiobookPlaybackSettingsRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('progress_key')) {
+      context.handle(
+        _progressKeyMeta,
+        progressKey.isAcceptableOrUnknown(
+          data['progress_key']!,
+          _progressKeyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_progressKeyMeta);
+    }
+    if (data.containsKey('delay_ms')) {
+      context.handle(
+        _delayMsMeta,
+        delayMs.isAcceptableOrUnknown(data['delay_ms']!, _delayMsMeta),
+      );
+    }
+    if (data.containsKey('delay_at')) {
+      context.handle(
+        _delayAtMeta,
+        delayAt.isAcceptableOrUnknown(data['delay_at']!, _delayAtMeta),
+      );
+    }
+    if (data.containsKey('speed')) {
+      context.handle(
+        _speedMeta,
+        speed.isAcceptableOrUnknown(data['speed']!, _speedMeta),
+      );
+    }
+    if (data.containsKey('volume')) {
+      context.handle(
+        _volumeMeta,
+        volume.isAcceptableOrUnknown(data['volume']!, _volumeMeta),
+      );
+    }
+    if (data.containsKey('follow_audio')) {
+      context.handle(
+        _followAudioMeta,
+        followAudio.isAcceptableOrUnknown(
+          data['follow_audio']!,
+          _followAudioMeta,
+        ),
+      );
+    }
+    if (data.containsKey('image_pause_sec')) {
+      context.handle(
+        _imagePauseSecMeta,
+        imagePauseSec.isAcceptableOrUnknown(
+          data['image_pause_sec']!,
+          _imagePauseSecMeta,
+        ),
+      );
+    }
+    if (data.containsKey('health_overlay_hidden')) {
+      context.handle(
+        _healthOverlayHiddenMeta,
+        healthOverlayHidden.isAcceptableOrUnknown(
+          data['health_overlay_hidden']!,
+          _healthOverlayHiddenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {progressKey};
+  @override
+  AudiobookPlaybackSettingsRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AudiobookPlaybackSettingsRow(
+      progressKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}progress_key'],
+      )!,
+      delayMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}delay_ms'],
+      ),
+      delayAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}delay_at'],
+      )!,
+      speed: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}speed'],
+      ),
+      volume: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}volume'],
+      ),
+      followAudio: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}follow_audio'],
+      ),
+      imagePauseSec: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}image_pause_sec'],
+      ),
+      healthOverlayHidden: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}health_overlay_hidden'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $AudiobookPlaybackSettingsTable createAlias(String alias) {
+    return $AudiobookPlaybackSettingsTable(attachedDatabase, alias);
+  }
+}
+
+class AudiobookPlaybackSettingsRow extends DataClass
+    implements Insertable<AudiobookPlaybackSettingsRow> {
+  /// 与 `audiobook_identities.progress_key` 同口径。
+  final String progressKey;
+
+  /// 字幕调轴（毫秒，可负）。
+  final int? delayMs;
+
+  /// 调轴的 LWW 戳（毫秒）。
+  final int delayAt;
+
+  /// 倍速。
+  final double? speed;
+
+  /// 音量。
+  final double? volume;
+
+  /// 正文跟随音频。
+  final bool? followAudio;
+
+  /// 插图暂停秒数。
+  final int? imagePauseSec;
+
+  /// 对齐健康度浮层已隐藏。
+  final bool? healthOverlayHidden;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const AudiobookPlaybackSettingsRow({
+    required this.progressKey,
+    this.delayMs,
+    required this.delayAt,
+    this.speed,
+    this.volume,
+    this.followAudio,
+    this.imagePauseSec,
+    this.healthOverlayHidden,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['progress_key'] = Variable<String>(progressKey);
+    if (!nullToAbsent || delayMs != null) {
+      map['delay_ms'] = Variable<int>(delayMs);
+    }
+    map['delay_at'] = Variable<int>(delayAt);
+    if (!nullToAbsent || speed != null) {
+      map['speed'] = Variable<double>(speed);
+    }
+    if (!nullToAbsent || volume != null) {
+      map['volume'] = Variable<double>(volume);
+    }
+    if (!nullToAbsent || followAudio != null) {
+      map['follow_audio'] = Variable<bool>(followAudio);
+    }
+    if (!nullToAbsent || imagePauseSec != null) {
+      map['image_pause_sec'] = Variable<int>(imagePauseSec);
+    }
+    if (!nullToAbsent || healthOverlayHidden != null) {
+      map['health_overlay_hidden'] = Variable<bool>(healthOverlayHidden);
+    }
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  AudiobookPlaybackSettingsCompanion toCompanion(bool nullToAbsent) {
+    return AudiobookPlaybackSettingsCompanion(
+      progressKey: Value(progressKey),
+      delayMs: delayMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(delayMs),
+      delayAt: Value(delayAt),
+      speed: speed == null && nullToAbsent
+          ? const Value.absent()
+          : Value(speed),
+      volume: volume == null && nullToAbsent
+          ? const Value.absent()
+          : Value(volume),
+      followAudio: followAudio == null && nullToAbsent
+          ? const Value.absent()
+          : Value(followAudio),
+      imagePauseSec: imagePauseSec == null && nullToAbsent
+          ? const Value.absent()
+          : Value(imagePauseSec),
+      healthOverlayHidden: healthOverlayHidden == null && nullToAbsent
+          ? const Value.absent()
+          : Value(healthOverlayHidden),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory AudiobookPlaybackSettingsRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AudiobookPlaybackSettingsRow(
+      progressKey: serializer.fromJson<String>(json['progressKey']),
+      delayMs: serializer.fromJson<int?>(json['delayMs']),
+      delayAt: serializer.fromJson<int>(json['delayAt']),
+      speed: serializer.fromJson<double?>(json['speed']),
+      volume: serializer.fromJson<double?>(json['volume']),
+      followAudio: serializer.fromJson<bool?>(json['followAudio']),
+      imagePauseSec: serializer.fromJson<int?>(json['imagePauseSec']),
+      healthOverlayHidden: serializer.fromJson<bool?>(
+        json['healthOverlayHidden'],
+      ),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'progressKey': serializer.toJson<String>(progressKey),
+      'delayMs': serializer.toJson<int?>(delayMs),
+      'delayAt': serializer.toJson<int>(delayAt),
+      'speed': serializer.toJson<double?>(speed),
+      'volume': serializer.toJson<double?>(volume),
+      'followAudio': serializer.toJson<bool?>(followAudio),
+      'imagePauseSec': serializer.toJson<int?>(imagePauseSec),
+      'healthOverlayHidden': serializer.toJson<bool?>(healthOverlayHidden),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  AudiobookPlaybackSettingsRow copyWith({
+    String? progressKey,
+    Value<int?> delayMs = const Value.absent(),
+    int? delayAt,
+    Value<double?> speed = const Value.absent(),
+    Value<double?> volume = const Value.absent(),
+    Value<bool?> followAudio = const Value.absent(),
+    Value<int?> imagePauseSec = const Value.absent(),
+    Value<bool?> healthOverlayHidden = const Value.absent(),
+    int? updatedAt,
+  }) => AudiobookPlaybackSettingsRow(
+    progressKey: progressKey ?? this.progressKey,
+    delayMs: delayMs.present ? delayMs.value : this.delayMs,
+    delayAt: delayAt ?? this.delayAt,
+    speed: speed.present ? speed.value : this.speed,
+    volume: volume.present ? volume.value : this.volume,
+    followAudio: followAudio.present ? followAudio.value : this.followAudio,
+    imagePauseSec: imagePauseSec.present
+        ? imagePauseSec.value
+        : this.imagePauseSec,
+    healthOverlayHidden: healthOverlayHidden.present
+        ? healthOverlayHidden.value
+        : this.healthOverlayHidden,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  AudiobookPlaybackSettingsRow copyWithCompanion(
+    AudiobookPlaybackSettingsCompanion data,
+  ) {
+    return AudiobookPlaybackSettingsRow(
+      progressKey: data.progressKey.present
+          ? data.progressKey.value
+          : this.progressKey,
+      delayMs: data.delayMs.present ? data.delayMs.value : this.delayMs,
+      delayAt: data.delayAt.present ? data.delayAt.value : this.delayAt,
+      speed: data.speed.present ? data.speed.value : this.speed,
+      volume: data.volume.present ? data.volume.value : this.volume,
+      followAudio: data.followAudio.present
+          ? data.followAudio.value
+          : this.followAudio,
+      imagePauseSec: data.imagePauseSec.present
+          ? data.imagePauseSec.value
+          : this.imagePauseSec,
+      healthOverlayHidden: data.healthOverlayHidden.present
+          ? data.healthOverlayHidden.value
+          : this.healthOverlayHidden,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AudiobookPlaybackSettingsRow(')
+          ..write('progressKey: $progressKey, ')
+          ..write('delayMs: $delayMs, ')
+          ..write('delayAt: $delayAt, ')
+          ..write('speed: $speed, ')
+          ..write('volume: $volume, ')
+          ..write('followAudio: $followAudio, ')
+          ..write('imagePauseSec: $imagePauseSec, ')
+          ..write('healthOverlayHidden: $healthOverlayHidden, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    progressKey,
+    delayMs,
+    delayAt,
+    speed,
+    volume,
+    followAudio,
+    imagePauseSec,
+    healthOverlayHidden,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AudiobookPlaybackSettingsRow &&
+          other.progressKey == this.progressKey &&
+          other.delayMs == this.delayMs &&
+          other.delayAt == this.delayAt &&
+          other.speed == this.speed &&
+          other.volume == this.volume &&
+          other.followAudio == this.followAudio &&
+          other.imagePauseSec == this.imagePauseSec &&
+          other.healthOverlayHidden == this.healthOverlayHidden &&
+          other.updatedAt == this.updatedAt);
+}
+
+class AudiobookPlaybackSettingsCompanion
+    extends UpdateCompanion<AudiobookPlaybackSettingsRow> {
+  final Value<String> progressKey;
+  final Value<int?> delayMs;
+  final Value<int> delayAt;
+  final Value<double?> speed;
+  final Value<double?> volume;
+  final Value<bool?> followAudio;
+  final Value<int?> imagePauseSec;
+  final Value<bool?> healthOverlayHidden;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const AudiobookPlaybackSettingsCompanion({
+    this.progressKey = const Value.absent(),
+    this.delayMs = const Value.absent(),
+    this.delayAt = const Value.absent(),
+    this.speed = const Value.absent(),
+    this.volume = const Value.absent(),
+    this.followAudio = const Value.absent(),
+    this.imagePauseSec = const Value.absent(),
+    this.healthOverlayHidden = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AudiobookPlaybackSettingsCompanion.insert({
+    required String progressKey,
+    this.delayMs = const Value.absent(),
+    this.delayAt = const Value.absent(),
+    this.speed = const Value.absent(),
+    this.volume = const Value.absent(),
+    this.followAudio = const Value.absent(),
+    this.imagePauseSec = const Value.absent(),
+    this.healthOverlayHidden = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : progressKey = Value(progressKey),
+       updatedAt = Value(updatedAt);
+  static Insertable<AudiobookPlaybackSettingsRow> custom({
+    Expression<String>? progressKey,
+    Expression<int>? delayMs,
+    Expression<int>? delayAt,
+    Expression<double>? speed,
+    Expression<double>? volume,
+    Expression<bool>? followAudio,
+    Expression<int>? imagePauseSec,
+    Expression<bool>? healthOverlayHidden,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (progressKey != null) 'progress_key': progressKey,
+      if (delayMs != null) 'delay_ms': delayMs,
+      if (delayAt != null) 'delay_at': delayAt,
+      if (speed != null) 'speed': speed,
+      if (volume != null) 'volume': volume,
+      if (followAudio != null) 'follow_audio': followAudio,
+      if (imagePauseSec != null) 'image_pause_sec': imagePauseSec,
+      if (healthOverlayHidden != null)
+        'health_overlay_hidden': healthOverlayHidden,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AudiobookPlaybackSettingsCompanion copyWith({
+    Value<String>? progressKey,
+    Value<int?>? delayMs,
+    Value<int>? delayAt,
+    Value<double?>? speed,
+    Value<double?>? volume,
+    Value<bool?>? followAudio,
+    Value<int?>? imagePauseSec,
+    Value<bool?>? healthOverlayHidden,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return AudiobookPlaybackSettingsCompanion(
+      progressKey: progressKey ?? this.progressKey,
+      delayMs: delayMs ?? this.delayMs,
+      delayAt: delayAt ?? this.delayAt,
+      speed: speed ?? this.speed,
+      volume: volume ?? this.volume,
+      followAudio: followAudio ?? this.followAudio,
+      imagePauseSec: imagePauseSec ?? this.imagePauseSec,
+      healthOverlayHidden: healthOverlayHidden ?? this.healthOverlayHidden,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (progressKey.present) {
+      map['progress_key'] = Variable<String>(progressKey.value);
+    }
+    if (delayMs.present) {
+      map['delay_ms'] = Variable<int>(delayMs.value);
+    }
+    if (delayAt.present) {
+      map['delay_at'] = Variable<int>(delayAt.value);
+    }
+    if (speed.present) {
+      map['speed'] = Variable<double>(speed.value);
+    }
+    if (volume.present) {
+      map['volume'] = Variable<double>(volume.value);
+    }
+    if (followAudio.present) {
+      map['follow_audio'] = Variable<bool>(followAudio.value);
+    }
+    if (imagePauseSec.present) {
+      map['image_pause_sec'] = Variable<int>(imagePauseSec.value);
+    }
+    if (healthOverlayHidden.present) {
+      map['health_overlay_hidden'] = Variable<bool>(healthOverlayHidden.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AudiobookPlaybackSettingsCompanion(')
+          ..write('progressKey: $progressKey, ')
+          ..write('delayMs: $delayMs, ')
+          ..write('delayAt: $delayAt, ')
+          ..write('speed: $speed, ')
+          ..write('volume: $volume, ')
+          ..write('followAudio: $followAudio, ')
+          ..write('imagePauseSec: $imagePauseSec, ')
+          ..write('healthOverlayHidden: $healthOverlayHidden, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LnreaderStoresTable extends LnreaderStores
+    with TableInfo<$LnreaderStoresTable, LnreaderStoreRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LnreaderStoresTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _indexUrlMeta = const VerificationMeta(
+    'indexUrl',
+  );
+  @override
+  late final GeneratedColumn<String> indexUrl = GeneratedColumn<String>(
+    'index_url',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _addedAtMeta = const VerificationMeta(
+    'addedAt',
+  );
+  @override
+  late final GeneratedColumn<int> addedAt = GeneratedColumn<int>(
+    'added_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [indexUrl, name, sortOrder, addedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'lnreader_stores';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LnreaderStoreRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('index_url')) {
+      context.handle(
+        _indexUrlMeta,
+        indexUrl.isAcceptableOrUnknown(data['index_url']!, _indexUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_indexUrlMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sortOrderMeta);
+    }
+    if (data.containsKey('added_at')) {
+      context.handle(
+        _addedAtMeta,
+        addedAt.isAcceptableOrUnknown(data['added_at']!, _addedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_addedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {indexUrl};
+  @override
+  LnreaderStoreRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LnreaderStoreRow(
+      indexUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}index_url'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      addedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}added_at'],
+      )!,
+    );
+  }
+
+  @override
+  $LnreaderStoresTable createAlias(String alias) {
+    return $LnreaderStoresTable(attachedDatabase, alias);
+  }
+}
+
+class LnreaderStoreRow extends DataClass
+    implements Insertable<LnreaderStoreRow> {
+  /// 仓库索引 URL。
+  final String indexUrl;
+
+  /// 显示名。
+  final String name;
+
+  /// 排序位。
+  final int sortOrder;
+
+  /// 添加时刻（毫秒）。
+  final int addedAt;
+  const LnreaderStoreRow({
+    required this.indexUrl,
+    required this.name,
+    required this.sortOrder,
+    required this.addedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['index_url'] = Variable<String>(indexUrl);
+    map['name'] = Variable<String>(name);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['added_at'] = Variable<int>(addedAt);
+    return map;
+  }
+
+  LnreaderStoresCompanion toCompanion(bool nullToAbsent) {
+    return LnreaderStoresCompanion(
+      indexUrl: Value(indexUrl),
+      name: Value(name),
+      sortOrder: Value(sortOrder),
+      addedAt: Value(addedAt),
+    );
+  }
+
+  factory LnreaderStoreRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LnreaderStoreRow(
+      indexUrl: serializer.fromJson<String>(json['indexUrl']),
+      name: serializer.fromJson<String>(json['name']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      addedAt: serializer.fromJson<int>(json['addedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'indexUrl': serializer.toJson<String>(indexUrl),
+      'name': serializer.toJson<String>(name),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'addedAt': serializer.toJson<int>(addedAt),
+    };
+  }
+
+  LnreaderStoreRow copyWith({
+    String? indexUrl,
+    String? name,
+    int? sortOrder,
+    int? addedAt,
+  }) => LnreaderStoreRow(
+    indexUrl: indexUrl ?? this.indexUrl,
+    name: name ?? this.name,
+    sortOrder: sortOrder ?? this.sortOrder,
+    addedAt: addedAt ?? this.addedAt,
+  );
+  LnreaderStoreRow copyWithCompanion(LnreaderStoresCompanion data) {
+    return LnreaderStoreRow(
+      indexUrl: data.indexUrl.present ? data.indexUrl.value : this.indexUrl,
+      name: data.name.present ? data.name.value : this.name,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      addedAt: data.addedAt.present ? data.addedAt.value : this.addedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LnreaderStoreRow(')
+          ..write('indexUrl: $indexUrl, ')
+          ..write('name: $name, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('addedAt: $addedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(indexUrl, name, sortOrder, addedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LnreaderStoreRow &&
+          other.indexUrl == this.indexUrl &&
+          other.name == this.name &&
+          other.sortOrder == this.sortOrder &&
+          other.addedAt == this.addedAt);
+}
+
+class LnreaderStoresCompanion extends UpdateCompanion<LnreaderStoreRow> {
+  final Value<String> indexUrl;
+  final Value<String> name;
+  final Value<int> sortOrder;
+  final Value<int> addedAt;
+  final Value<int> rowid;
+  const LnreaderStoresCompanion({
+    this.indexUrl = const Value.absent(),
+    this.name = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.addedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LnreaderStoresCompanion.insert({
+    required String indexUrl,
+    required String name,
+    required int sortOrder,
+    required int addedAt,
+    this.rowid = const Value.absent(),
+  }) : indexUrl = Value(indexUrl),
+       name = Value(name),
+       sortOrder = Value(sortOrder),
+       addedAt = Value(addedAt);
+  static Insertable<LnreaderStoreRow> custom({
+    Expression<String>? indexUrl,
+    Expression<String>? name,
+    Expression<int>? sortOrder,
+    Expression<int>? addedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (indexUrl != null) 'index_url': indexUrl,
+      if (name != null) 'name': name,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (addedAt != null) 'added_at': addedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LnreaderStoresCompanion copyWith({
+    Value<String>? indexUrl,
+    Value<String>? name,
+    Value<int>? sortOrder,
+    Value<int>? addedAt,
+    Value<int>? rowid,
+  }) {
+    return LnreaderStoresCompanion(
+      indexUrl: indexUrl ?? this.indexUrl,
+      name: name ?? this.name,
+      sortOrder: sortOrder ?? this.sortOrder,
+      addedAt: addedAt ?? this.addedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (indexUrl.present) {
+      map['index_url'] = Variable<String>(indexUrl.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (addedAt.present) {
+      map['added_at'] = Variable<int>(addedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LnreaderStoresCompanion(')
+          ..write('indexUrl: $indexUrl, ')
+          ..write('name: $name, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('addedAt: $addedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LnreaderPluginsTable extends LnreaderPlugins
+    with TableInfo<$LnreaderPluginsTable, LnreaderPluginRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LnreaderPluginsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _pluginIdMeta = const VerificationMeta(
+    'pluginId',
+  );
+  @override
+  late final GeneratedColumn<String> pluginId = GeneratedColumn<String>(
+    'plugin_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _siteMeta = const VerificationMeta('site');
+  @override
+  late final GeneratedColumn<String> site = GeneratedColumn<String>(
+    'site',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _langMeta = const VerificationMeta('lang');
+  @override
+  late final GeneratedColumn<String> lang = GeneratedColumn<String>(
+    'lang',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<String> version = GeneratedColumn<String>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _urlMeta = const VerificationMeta('url');
+  @override
+  late final GeneratedColumn<String> url = GeneratedColumn<String>(
+    'url',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _iconUrlMeta = const VerificationMeta(
+    'iconUrl',
+  );
+  @override
+  late final GeneratedColumn<String> iconUrl = GeneratedColumn<String>(
+    'icon_url',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _storeUrlMeta = const VerificationMeta(
+    'storeUrl',
+  );
+  @override
+  late final GeneratedColumn<String> storeUrl = GeneratedColumn<String>(
+    'store_url',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _enabledMeta = const VerificationMeta(
+    'enabled',
+  );
+  @override
+  late final GeneratedColumn<bool> enabled = GeneratedColumn<bool>(
+    'enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("enabled" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
+  @override
+  late final GeneratedColumn<bool> pinned = GeneratedColumn<bool>(
+    'pinned',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("pinned" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _installedAtMeta = const VerificationMeta(
+    'installedAt',
+  );
+  @override
+  late final GeneratedColumn<int> installedAt = GeneratedColumn<int>(
+    'installed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    pluginId,
+    name,
+    site,
+    lang,
+    version,
+    url,
+    iconUrl,
+    storeUrl,
+    enabled,
+    pinned,
+    sortOrder,
+    installedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'lnreader_plugins';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LnreaderPluginRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('plugin_id')) {
+      context.handle(
+        _pluginIdMeta,
+        pluginId.isAcceptableOrUnknown(data['plugin_id']!, _pluginIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pluginIdMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('site')) {
+      context.handle(
+        _siteMeta,
+        site.isAcceptableOrUnknown(data['site']!, _siteMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteMeta);
+    }
+    if (data.containsKey('lang')) {
+      context.handle(
+        _langMeta,
+        lang.isAcceptableOrUnknown(data['lang']!, _langMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_langMeta);
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_versionMeta);
+    }
+    if (data.containsKey('url')) {
+      context.handle(
+        _urlMeta,
+        url.isAcceptableOrUnknown(data['url']!, _urlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_urlMeta);
+    }
+    if (data.containsKey('icon_url')) {
+      context.handle(
+        _iconUrlMeta,
+        iconUrl.isAcceptableOrUnknown(data['icon_url']!, _iconUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_iconUrlMeta);
+    }
+    if (data.containsKey('store_url')) {
+      context.handle(
+        _storeUrlMeta,
+        storeUrl.isAcceptableOrUnknown(data['store_url']!, _storeUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_storeUrlMeta);
+    }
+    if (data.containsKey('enabled')) {
+      context.handle(
+        _enabledMeta,
+        enabled.isAcceptableOrUnknown(data['enabled']!, _enabledMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_enabledMeta);
+    }
+    if (data.containsKey('pinned')) {
+      context.handle(
+        _pinnedMeta,
+        pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pinnedMeta);
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sortOrderMeta);
+    }
+    if (data.containsKey('installed_at')) {
+      context.handle(
+        _installedAtMeta,
+        installedAt.isAcceptableOrUnknown(
+          data['installed_at']!,
+          _installedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_installedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {pluginId};
+  @override
+  LnreaderPluginRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LnreaderPluginRow(
+      pluginId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}plugin_id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      site: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site'],
+      )!,
+      lang: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}lang'],
+      )!,
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}version'],
+      )!,
+      url: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}url'],
+      )!,
+      iconUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}icon_url'],
+      )!,
+      storeUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}store_url'],
+      )!,
+      enabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}enabled'],
+      )!,
+      pinned: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}pinned'],
+      )!,
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      installedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}installed_at'],
+      )!,
+    );
+  }
+
+  @override
+  $LnreaderPluginsTable createAlias(String alias) {
+    return $LnreaderPluginsTable(attachedDatabase, alias);
+  }
+}
+
+class LnreaderPluginRow extends DataClass
+    implements Insertable<LnreaderPluginRow> {
+  /// 插件 id。
+  final String pluginId;
+
+  /// 名称。
+  final String name;
+
+  /// 站点。
+  final String site;
+
+  /// 语言。
+  final String lang;
+
+  /// 版本。
+  final String version;
+
+  /// 插件脚本 URL。
+  final String url;
+
+  /// 图标 URL。
+  final String iconUrl;
+
+  /// 来自哪个仓库。
+  final String storeUrl;
+
+  /// 启用。
+  final bool enabled;
+
+  /// 置顶。
+  final bool pinned;
+
+  /// 排序位。
+  final int sortOrder;
+
+  /// 安装时刻（毫秒）。
+  final int installedAt;
+  const LnreaderPluginRow({
+    required this.pluginId,
+    required this.name,
+    required this.site,
+    required this.lang,
+    required this.version,
+    required this.url,
+    required this.iconUrl,
+    required this.storeUrl,
+    required this.enabled,
+    required this.pinned,
+    required this.sortOrder,
+    required this.installedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['plugin_id'] = Variable<String>(pluginId);
+    map['name'] = Variable<String>(name);
+    map['site'] = Variable<String>(site);
+    map['lang'] = Variable<String>(lang);
+    map['version'] = Variable<String>(version);
+    map['url'] = Variable<String>(url);
+    map['icon_url'] = Variable<String>(iconUrl);
+    map['store_url'] = Variable<String>(storeUrl);
+    map['enabled'] = Variable<bool>(enabled);
+    map['pinned'] = Variable<bool>(pinned);
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['installed_at'] = Variable<int>(installedAt);
+    return map;
+  }
+
+  LnreaderPluginsCompanion toCompanion(bool nullToAbsent) {
+    return LnreaderPluginsCompanion(
+      pluginId: Value(pluginId),
+      name: Value(name),
+      site: Value(site),
+      lang: Value(lang),
+      version: Value(version),
+      url: Value(url),
+      iconUrl: Value(iconUrl),
+      storeUrl: Value(storeUrl),
+      enabled: Value(enabled),
+      pinned: Value(pinned),
+      sortOrder: Value(sortOrder),
+      installedAt: Value(installedAt),
+    );
+  }
+
+  factory LnreaderPluginRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LnreaderPluginRow(
+      pluginId: serializer.fromJson<String>(json['pluginId']),
+      name: serializer.fromJson<String>(json['name']),
+      site: serializer.fromJson<String>(json['site']),
+      lang: serializer.fromJson<String>(json['lang']),
+      version: serializer.fromJson<String>(json['version']),
+      url: serializer.fromJson<String>(json['url']),
+      iconUrl: serializer.fromJson<String>(json['iconUrl']),
+      storeUrl: serializer.fromJson<String>(json['storeUrl']),
+      enabled: serializer.fromJson<bool>(json['enabled']),
+      pinned: serializer.fromJson<bool>(json['pinned']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      installedAt: serializer.fromJson<int>(json['installedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'pluginId': serializer.toJson<String>(pluginId),
+      'name': serializer.toJson<String>(name),
+      'site': serializer.toJson<String>(site),
+      'lang': serializer.toJson<String>(lang),
+      'version': serializer.toJson<String>(version),
+      'url': serializer.toJson<String>(url),
+      'iconUrl': serializer.toJson<String>(iconUrl),
+      'storeUrl': serializer.toJson<String>(storeUrl),
+      'enabled': serializer.toJson<bool>(enabled),
+      'pinned': serializer.toJson<bool>(pinned),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'installedAt': serializer.toJson<int>(installedAt),
+    };
+  }
+
+  LnreaderPluginRow copyWith({
+    String? pluginId,
+    String? name,
+    String? site,
+    String? lang,
+    String? version,
+    String? url,
+    String? iconUrl,
+    String? storeUrl,
+    bool? enabled,
+    bool? pinned,
+    int? sortOrder,
+    int? installedAt,
+  }) => LnreaderPluginRow(
+    pluginId: pluginId ?? this.pluginId,
+    name: name ?? this.name,
+    site: site ?? this.site,
+    lang: lang ?? this.lang,
+    version: version ?? this.version,
+    url: url ?? this.url,
+    iconUrl: iconUrl ?? this.iconUrl,
+    storeUrl: storeUrl ?? this.storeUrl,
+    enabled: enabled ?? this.enabled,
+    pinned: pinned ?? this.pinned,
+    sortOrder: sortOrder ?? this.sortOrder,
+    installedAt: installedAt ?? this.installedAt,
+  );
+  LnreaderPluginRow copyWithCompanion(LnreaderPluginsCompanion data) {
+    return LnreaderPluginRow(
+      pluginId: data.pluginId.present ? data.pluginId.value : this.pluginId,
+      name: data.name.present ? data.name.value : this.name,
+      site: data.site.present ? data.site.value : this.site,
+      lang: data.lang.present ? data.lang.value : this.lang,
+      version: data.version.present ? data.version.value : this.version,
+      url: data.url.present ? data.url.value : this.url,
+      iconUrl: data.iconUrl.present ? data.iconUrl.value : this.iconUrl,
+      storeUrl: data.storeUrl.present ? data.storeUrl.value : this.storeUrl,
+      enabled: data.enabled.present ? data.enabled.value : this.enabled,
+      pinned: data.pinned.present ? data.pinned.value : this.pinned,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      installedAt: data.installedAt.present
+          ? data.installedAt.value
+          : this.installedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LnreaderPluginRow(')
+          ..write('pluginId: $pluginId, ')
+          ..write('name: $name, ')
+          ..write('site: $site, ')
+          ..write('lang: $lang, ')
+          ..write('version: $version, ')
+          ..write('url: $url, ')
+          ..write('iconUrl: $iconUrl, ')
+          ..write('storeUrl: $storeUrl, ')
+          ..write('enabled: $enabled, ')
+          ..write('pinned: $pinned, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('installedAt: $installedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    pluginId,
+    name,
+    site,
+    lang,
+    version,
+    url,
+    iconUrl,
+    storeUrl,
+    enabled,
+    pinned,
+    sortOrder,
+    installedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LnreaderPluginRow &&
+          other.pluginId == this.pluginId &&
+          other.name == this.name &&
+          other.site == this.site &&
+          other.lang == this.lang &&
+          other.version == this.version &&
+          other.url == this.url &&
+          other.iconUrl == this.iconUrl &&
+          other.storeUrl == this.storeUrl &&
+          other.enabled == this.enabled &&
+          other.pinned == this.pinned &&
+          other.sortOrder == this.sortOrder &&
+          other.installedAt == this.installedAt);
+}
+
+class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
+  final Value<String> pluginId;
+  final Value<String> name;
+  final Value<String> site;
+  final Value<String> lang;
+  final Value<String> version;
+  final Value<String> url;
+  final Value<String> iconUrl;
+  final Value<String> storeUrl;
+  final Value<bool> enabled;
+  final Value<bool> pinned;
+  final Value<int> sortOrder;
+  final Value<int> installedAt;
+  final Value<int> rowid;
+  const LnreaderPluginsCompanion({
+    this.pluginId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.site = const Value.absent(),
+    this.lang = const Value.absent(),
+    this.version = const Value.absent(),
+    this.url = const Value.absent(),
+    this.iconUrl = const Value.absent(),
+    this.storeUrl = const Value.absent(),
+    this.enabled = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.installedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LnreaderPluginsCompanion.insert({
+    required String pluginId,
+    required String name,
+    required String site,
+    required String lang,
+    required String version,
+    required String url,
+    required String iconUrl,
+    required String storeUrl,
+    required bool enabled,
+    required bool pinned,
+    required int sortOrder,
+    required int installedAt,
+    this.rowid = const Value.absent(),
+  }) : pluginId = Value(pluginId),
+       name = Value(name),
+       site = Value(site),
+       lang = Value(lang),
+       version = Value(version),
+       url = Value(url),
+       iconUrl = Value(iconUrl),
+       storeUrl = Value(storeUrl),
+       enabled = Value(enabled),
+       pinned = Value(pinned),
+       sortOrder = Value(sortOrder),
+       installedAt = Value(installedAt);
+  static Insertable<LnreaderPluginRow> custom({
+    Expression<String>? pluginId,
+    Expression<String>? name,
+    Expression<String>? site,
+    Expression<String>? lang,
+    Expression<String>? version,
+    Expression<String>? url,
+    Expression<String>? iconUrl,
+    Expression<String>? storeUrl,
+    Expression<bool>? enabled,
+    Expression<bool>? pinned,
+    Expression<int>? sortOrder,
+    Expression<int>? installedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (pluginId != null) 'plugin_id': pluginId,
+      if (name != null) 'name': name,
+      if (site != null) 'site': site,
+      if (lang != null) 'lang': lang,
+      if (version != null) 'version': version,
+      if (url != null) 'url': url,
+      if (iconUrl != null) 'icon_url': iconUrl,
+      if (storeUrl != null) 'store_url': storeUrl,
+      if (enabled != null) 'enabled': enabled,
+      if (pinned != null) 'pinned': pinned,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (installedAt != null) 'installed_at': installedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LnreaderPluginsCompanion copyWith({
+    Value<String>? pluginId,
+    Value<String>? name,
+    Value<String>? site,
+    Value<String>? lang,
+    Value<String>? version,
+    Value<String>? url,
+    Value<String>? iconUrl,
+    Value<String>? storeUrl,
+    Value<bool>? enabled,
+    Value<bool>? pinned,
+    Value<int>? sortOrder,
+    Value<int>? installedAt,
+    Value<int>? rowid,
+  }) {
+    return LnreaderPluginsCompanion(
+      pluginId: pluginId ?? this.pluginId,
+      name: name ?? this.name,
+      site: site ?? this.site,
+      lang: lang ?? this.lang,
+      version: version ?? this.version,
+      url: url ?? this.url,
+      iconUrl: iconUrl ?? this.iconUrl,
+      storeUrl: storeUrl ?? this.storeUrl,
+      enabled: enabled ?? this.enabled,
+      pinned: pinned ?? this.pinned,
+      sortOrder: sortOrder ?? this.sortOrder,
+      installedAt: installedAt ?? this.installedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (pluginId.present) {
+      map['plugin_id'] = Variable<String>(pluginId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (site.present) {
+      map['site'] = Variable<String>(site.value);
+    }
+    if (lang.present) {
+      map['lang'] = Variable<String>(lang.value);
+    }
+    if (version.present) {
+      map['version'] = Variable<String>(version.value);
+    }
+    if (url.present) {
+      map['url'] = Variable<String>(url.value);
+    }
+    if (iconUrl.present) {
+      map['icon_url'] = Variable<String>(iconUrl.value);
+    }
+    if (storeUrl.present) {
+      map['store_url'] = Variable<String>(storeUrl.value);
+    }
+    if (enabled.present) {
+      map['enabled'] = Variable<bool>(enabled.value);
+    }
+    if (pinned.present) {
+      map['pinned'] = Variable<bool>(pinned.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (installedAt.present) {
+      map['installed_at'] = Variable<int>(installedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LnreaderPluginsCompanion(')
+          ..write('pluginId: $pluginId, ')
+          ..write('name: $name, ')
+          ..write('site: $site, ')
+          ..write('lang: $lang, ')
+          ..write('version: $version, ')
+          ..write('url: $url, ')
+          ..write('iconUrl: $iconUrl, ')
+          ..write('storeUrl: $storeUrl, ')
+          ..write('enabled: $enabled, ')
+          ..write('pinned: $pinned, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('installedAt: $installedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LnreaderPluginStorageTable extends LnreaderPluginStorage
+    with TableInfo<$LnreaderPluginStorageTable, LnreaderPluginStorageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LnreaderPluginStorageTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _pluginIdMeta = const VerificationMeta(
+    'pluginId',
+  );
+  @override
+  late final GeneratedColumn<String> pluginId = GeneratedColumn<String>(
+    'plugin_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES lnreader_plugins (plugin_id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _storageKeyMeta = const VerificationMeta(
+    'storageKey',
+  );
+  @override
+  late final GeneratedColumn<String> storageKey = GeneratedColumn<String>(
+    'storage_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _valueJsonMeta = const VerificationMeta(
+    'valueJson',
+  );
+  @override
+  late final GeneratedColumn<String> valueJson = GeneratedColumn<String>(
+    'value_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    pluginId,
+    storageKey,
+    valueJson,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'lnreader_plugin_storage';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LnreaderPluginStorageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('plugin_id')) {
+      context.handle(
+        _pluginIdMeta,
+        pluginId.isAcceptableOrUnknown(data['plugin_id']!, _pluginIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pluginIdMeta);
+    }
+    if (data.containsKey('storage_key')) {
+      context.handle(
+        _storageKeyMeta,
+        storageKey.isAcceptableOrUnknown(data['storage_key']!, _storageKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_storageKeyMeta);
+    }
+    if (data.containsKey('value_json')) {
+      context.handle(
+        _valueJsonMeta,
+        valueJson.isAcceptableOrUnknown(data['value_json']!, _valueJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_valueJsonMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {pluginId, storageKey};
+  @override
+  LnreaderPluginStorageRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LnreaderPluginStorageRow(
+      pluginId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}plugin_id'],
+      )!,
+      storageKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}storage_key'],
+      )!,
+      valueJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}value_json'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $LnreaderPluginStorageTable createAlias(String alias) {
+    return $LnreaderPluginStorageTable(attachedDatabase, alias);
+  }
+}
+
+class LnreaderPluginStorageRow extends DataClass
+    implements Insertable<LnreaderPluginStorageRow> {
+  /// → `lnreader_plugins.plugin_id`。
+  final String pluginId;
+
+  /// 存储键。
+  final String storageKey;
+
+  /// 值（JSON）。
+  final String valueJson;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const LnreaderPluginStorageRow({
+    required this.pluginId,
+    required this.storageKey,
+    required this.valueJson,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['plugin_id'] = Variable<String>(pluginId);
+    map['storage_key'] = Variable<String>(storageKey);
+    map['value_json'] = Variable<String>(valueJson);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  LnreaderPluginStorageCompanion toCompanion(bool nullToAbsent) {
+    return LnreaderPluginStorageCompanion(
+      pluginId: Value(pluginId),
+      storageKey: Value(storageKey),
+      valueJson: Value(valueJson),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory LnreaderPluginStorageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LnreaderPluginStorageRow(
+      pluginId: serializer.fromJson<String>(json['pluginId']),
+      storageKey: serializer.fromJson<String>(json['storageKey']),
+      valueJson: serializer.fromJson<String>(json['valueJson']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'pluginId': serializer.toJson<String>(pluginId),
+      'storageKey': serializer.toJson<String>(storageKey),
+      'valueJson': serializer.toJson<String>(valueJson),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  LnreaderPluginStorageRow copyWith({
+    String? pluginId,
+    String? storageKey,
+    String? valueJson,
+    int? updatedAt,
+  }) => LnreaderPluginStorageRow(
+    pluginId: pluginId ?? this.pluginId,
+    storageKey: storageKey ?? this.storageKey,
+    valueJson: valueJson ?? this.valueJson,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  LnreaderPluginStorageRow copyWithCompanion(
+    LnreaderPluginStorageCompanion data,
+  ) {
+    return LnreaderPluginStorageRow(
+      pluginId: data.pluginId.present ? data.pluginId.value : this.pluginId,
+      storageKey: data.storageKey.present
+          ? data.storageKey.value
+          : this.storageKey,
+      valueJson: data.valueJson.present ? data.valueJson.value : this.valueJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LnreaderPluginStorageRow(')
+          ..write('pluginId: $pluginId, ')
+          ..write('storageKey: $storageKey, ')
+          ..write('valueJson: $valueJson, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(pluginId, storageKey, valueJson, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LnreaderPluginStorageRow &&
+          other.pluginId == this.pluginId &&
+          other.storageKey == this.storageKey &&
+          other.valueJson == this.valueJson &&
+          other.updatedAt == this.updatedAt);
+}
+
+class LnreaderPluginStorageCompanion
+    extends UpdateCompanion<LnreaderPluginStorageRow> {
+  final Value<String> pluginId;
+  final Value<String> storageKey;
+  final Value<String> valueJson;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const LnreaderPluginStorageCompanion({
+    this.pluginId = const Value.absent(),
+    this.storageKey = const Value.absent(),
+    this.valueJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LnreaderPluginStorageCompanion.insert({
+    required String pluginId,
+    required String storageKey,
+    required String valueJson,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : pluginId = Value(pluginId),
+       storageKey = Value(storageKey),
+       valueJson = Value(valueJson),
+       updatedAt = Value(updatedAt);
+  static Insertable<LnreaderPluginStorageRow> custom({
+    Expression<String>? pluginId,
+    Expression<String>? storageKey,
+    Expression<String>? valueJson,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (pluginId != null) 'plugin_id': pluginId,
+      if (storageKey != null) 'storage_key': storageKey,
+      if (valueJson != null) 'value_json': valueJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LnreaderPluginStorageCompanion copyWith({
+    Value<String>? pluginId,
+    Value<String>? storageKey,
+    Value<String>? valueJson,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return LnreaderPluginStorageCompanion(
+      pluginId: pluginId ?? this.pluginId,
+      storageKey: storageKey ?? this.storageKey,
+      valueJson: valueJson ?? this.valueJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (pluginId.present) {
+      map['plugin_id'] = Variable<String>(pluginId.value);
+    }
+    if (storageKey.present) {
+      map['storage_key'] = Variable<String>(storageKey.value);
+    }
+    if (valueJson.present) {
+      map['value_json'] = Variable<String>(valueJson.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LnreaderPluginStorageCompanion(')
+          ..write('pluginId: $pluginId, ')
+          ..write('storageKey: $storageKey, ')
+          ..write('valueJson: $valueJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $VideoPlaybackSettingsTable extends VideoPlaybackSettings
+    with TableInfo<$VideoPlaybackSettingsTable, VideoPlaybackSettingsRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VideoPlaybackSettingsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _videoUidMeta = const VerificationMeta(
+    'videoUid',
+  );
+  @override
+  late final GeneratedColumn<String> videoUid = GeneratedColumn<String>(
+    'video_uid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _delayMsMeta = const VerificationMeta(
+    'delayMs',
+  );
+  @override
+  late final GeneratedColumn<int> delayMs = GeneratedColumn<int>(
+    'delay_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _delayAtMeta = const VerificationMeta(
+    'delayAt',
+  );
+  @override
+  late final GeneratedColumn<int> delayAt = GeneratedColumn<int>(
+    'delay_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _audioTrackIdMeta = const VerificationMeta(
+    'audioTrackId',
+  );
+  @override
+  late final GeneratedColumn<String> audioTrackId = GeneratedColumn<String>(
+    'audio_track_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _audioTrackAtMeta = const VerificationMeta(
+    'audioTrackAt',
+  );
+  @override
+  late final GeneratedColumn<int> audioTrackAt = GeneratedColumn<int>(
+    'audio_track_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _secondarySubtitleMeta = const VerificationMeta(
+    'secondarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> secondarySubtitle =
+      GeneratedColumn<String>(
+        'secondary_subtitle',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _secondarySubtitleAtMeta =
+      const VerificationMeta('secondarySubtitleAt');
+  @override
+  late final GeneratedColumn<int> secondarySubtitleAt = GeneratedColumn<int>(
+    'secondary_subtitle_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _secondaryDelayMsMeta = const VerificationMeta(
+    'secondaryDelayMs',
+  );
+  @override
+  late final GeneratedColumn<int> secondaryDelayMs = GeneratedColumn<int>(
+    'secondary_delay_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _secondaryDelayAtMeta = const VerificationMeta(
+    'secondaryDelayAt',
+  );
+  @override
+  late final GeneratedColumn<int> secondaryDelayAt = GeneratedColumn<int>(
+    'secondary_delay_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _volumeMeta = const VerificationMeta('volume');
+  @override
+  late final GeneratedColumn<double> volume = GeneratedColumn<double>(
+    'volume',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _speedMeta = const VerificationMeta('speed');
+  @override
+  late final GeneratedColumn<double> speed = GeneratedColumn<double>(
+    'speed',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _orientationMeta = const VerificationMeta(
+    'orientation',
+  );
+  @override
+  late final GeneratedColumn<String> orientation = GeneratedColumn<String>(
+    'orientation',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _danmakuEpisodeIdMeta = const VerificationMeta(
+    'danmakuEpisodeId',
+  );
+  @override
+  late final GeneratedColumn<int> danmakuEpisodeId = GeneratedColumn<int>(
+    'danmaku_episode_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    videoUid,
+    delayMs,
+    delayAt,
+    audioTrackId,
+    audioTrackAt,
+    secondarySubtitle,
+    secondarySubtitleAt,
+    secondaryDelayMs,
+    secondaryDelayAt,
+    volume,
+    speed,
+    orientation,
+    danmakuEpisodeId,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'video_playback_settings';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VideoPlaybackSettingsRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('video_uid')) {
+      context.handle(
+        _videoUidMeta,
+        videoUid.isAcceptableOrUnknown(data['video_uid']!, _videoUidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_videoUidMeta);
+    }
+    if (data.containsKey('delay_ms')) {
+      context.handle(
+        _delayMsMeta,
+        delayMs.isAcceptableOrUnknown(data['delay_ms']!, _delayMsMeta),
+      );
+    }
+    if (data.containsKey('delay_at')) {
+      context.handle(
+        _delayAtMeta,
+        delayAt.isAcceptableOrUnknown(data['delay_at']!, _delayAtMeta),
+      );
+    }
+    if (data.containsKey('audio_track_id')) {
+      context.handle(
+        _audioTrackIdMeta,
+        audioTrackId.isAcceptableOrUnknown(
+          data['audio_track_id']!,
+          _audioTrackIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('audio_track_at')) {
+      context.handle(
+        _audioTrackAtMeta,
+        audioTrackAt.isAcceptableOrUnknown(
+          data['audio_track_at']!,
+          _audioTrackAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_subtitle')) {
+      context.handle(
+        _secondarySubtitleMeta,
+        secondarySubtitle.isAcceptableOrUnknown(
+          data['secondary_subtitle']!,
+          _secondarySubtitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_subtitle_at')) {
+      context.handle(
+        _secondarySubtitleAtMeta,
+        secondarySubtitleAt.isAcceptableOrUnknown(
+          data['secondary_subtitle_at']!,
+          _secondarySubtitleAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_delay_ms')) {
+      context.handle(
+        _secondaryDelayMsMeta,
+        secondaryDelayMs.isAcceptableOrUnknown(
+          data['secondary_delay_ms']!,
+          _secondaryDelayMsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_delay_at')) {
+      context.handle(
+        _secondaryDelayAtMeta,
+        secondaryDelayAt.isAcceptableOrUnknown(
+          data['secondary_delay_at']!,
+          _secondaryDelayAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('volume')) {
+      context.handle(
+        _volumeMeta,
+        volume.isAcceptableOrUnknown(data['volume']!, _volumeMeta),
+      );
+    }
+    if (data.containsKey('speed')) {
+      context.handle(
+        _speedMeta,
+        speed.isAcceptableOrUnknown(data['speed']!, _speedMeta),
+      );
+    }
+    if (data.containsKey('orientation')) {
+      context.handle(
+        _orientationMeta,
+        orientation.isAcceptableOrUnknown(
+          data['orientation']!,
+          _orientationMeta,
+        ),
+      );
+    }
+    if (data.containsKey('danmaku_episode_id')) {
+      context.handle(
+        _danmakuEpisodeIdMeta,
+        danmakuEpisodeId.isAcceptableOrUnknown(
+          data['danmaku_episode_id']!,
+          _danmakuEpisodeIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {videoUid};
+  @override
+  VideoPlaybackSettingsRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VideoPlaybackSettingsRow(
+      videoUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}video_uid'],
+      )!,
+      delayMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}delay_ms'],
+      ),
+      delayAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}delay_at'],
+      )!,
+      audioTrackId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audio_track_id'],
+      ),
+      audioTrackAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}audio_track_at'],
+      )!,
+      secondarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}secondary_subtitle'],
+      ),
+      secondarySubtitleAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}secondary_subtitle_at'],
+      )!,
+      secondaryDelayMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}secondary_delay_ms'],
+      ),
+      secondaryDelayAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}secondary_delay_at'],
+      )!,
+      volume: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}volume'],
+      ),
+      speed: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}speed'],
+      ),
+      orientation: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}orientation'],
+      ),
+      danmakuEpisodeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}danmaku_episode_id'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $VideoPlaybackSettingsTable createAlias(String alias) {
+    return $VideoPlaybackSettingsTable(attachedDatabase, alias);
+  }
+}
+
+class VideoPlaybackSettingsRow extends DataClass
+    implements Insertable<VideoPlaybackSettingsRow> {
+  /// 视频身份（与 `video_progress.video_uid` 同一命名空间）。
+  final String videoUid;
+
+  /// 主字幕调轴（毫秒，可负）。
+  final int? delayMs;
+
+  /// [delayMs] 的 LWW 戳（毫秒）。
+  final int delayAt;
+
+  /// 音轨 id（同一文件的轨 id 跨设备同义）。
+  final String? audioTrackId;
+
+  /// [audioTrackId] 的 LWW 戳（毫秒）。
+  final int audioTrackAt;
+
+  /// 副字幕来源（四态编码：本地字幕文件 / `embedded:<n>` / `off:`；本地文件那一态的
+  /// 路径形态由 D2 清单管）。
+  final String? secondarySubtitle;
+
+  /// [secondarySubtitle] 的 LWW 戳（毫秒）。
+  final int secondarySubtitleAt;
+
+  /// 副字幕独立调轴（毫秒，可负）；NULL = 跟随主字幕。
+  final int? secondaryDelayMs;
+
+  /// [secondaryDelayMs] 的 LWW 戳（毫秒）。
+  final int secondaryDelayAt;
+
+  /// 逐条记住的音量；NULL = 跟随系列 / 全局。
+  final double? volume;
+
+  /// 逐条记住的倍速；NULL = 跟随系列 / 全局。
+  final double? speed;
+
+  /// 「记住每部作品的方向」：`landscape` / `portrait`。
+  final String? orientation;
+
+  /// 弹幕绑定的剧集 id。
+  final int? danmakuEpisodeId;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const VideoPlaybackSettingsRow({
+    required this.videoUid,
+    this.delayMs,
+    required this.delayAt,
+    this.audioTrackId,
+    required this.audioTrackAt,
+    this.secondarySubtitle,
+    required this.secondarySubtitleAt,
+    this.secondaryDelayMs,
+    required this.secondaryDelayAt,
+    this.volume,
+    this.speed,
+    this.orientation,
+    this.danmakuEpisodeId,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['video_uid'] = Variable<String>(videoUid);
+    if (!nullToAbsent || delayMs != null) {
+      map['delay_ms'] = Variable<int>(delayMs);
+    }
+    map['delay_at'] = Variable<int>(delayAt);
+    if (!nullToAbsent || audioTrackId != null) {
+      map['audio_track_id'] = Variable<String>(audioTrackId);
+    }
+    map['audio_track_at'] = Variable<int>(audioTrackAt);
+    if (!nullToAbsent || secondarySubtitle != null) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle);
+    }
+    map['secondary_subtitle_at'] = Variable<int>(secondarySubtitleAt);
+    if (!nullToAbsent || secondaryDelayMs != null) {
+      map['secondary_delay_ms'] = Variable<int>(secondaryDelayMs);
+    }
+    map['secondary_delay_at'] = Variable<int>(secondaryDelayAt);
+    if (!nullToAbsent || volume != null) {
+      map['volume'] = Variable<double>(volume);
+    }
+    if (!nullToAbsent || speed != null) {
+      map['speed'] = Variable<double>(speed);
+    }
+    if (!nullToAbsent || orientation != null) {
+      map['orientation'] = Variable<String>(orientation);
+    }
+    if (!nullToAbsent || danmakuEpisodeId != null) {
+      map['danmaku_episode_id'] = Variable<int>(danmakuEpisodeId);
+    }
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  VideoPlaybackSettingsCompanion toCompanion(bool nullToAbsent) {
+    return VideoPlaybackSettingsCompanion(
+      videoUid: Value(videoUid),
+      delayMs: delayMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(delayMs),
+      delayAt: Value(delayAt),
+      audioTrackId: audioTrackId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(audioTrackId),
+      audioTrackAt: Value(audioTrackAt),
+      secondarySubtitle: secondarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(secondarySubtitle),
+      secondarySubtitleAt: Value(secondarySubtitleAt),
+      secondaryDelayMs: secondaryDelayMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(secondaryDelayMs),
+      secondaryDelayAt: Value(secondaryDelayAt),
+      volume: volume == null && nullToAbsent
+          ? const Value.absent()
+          : Value(volume),
+      speed: speed == null && nullToAbsent
+          ? const Value.absent()
+          : Value(speed),
+      orientation: orientation == null && nullToAbsent
+          ? const Value.absent()
+          : Value(orientation),
+      danmakuEpisodeId: danmakuEpisodeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(danmakuEpisodeId),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory VideoPlaybackSettingsRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VideoPlaybackSettingsRow(
+      videoUid: serializer.fromJson<String>(json['videoUid']),
+      delayMs: serializer.fromJson<int?>(json['delayMs']),
+      delayAt: serializer.fromJson<int>(json['delayAt']),
+      audioTrackId: serializer.fromJson<String?>(json['audioTrackId']),
+      audioTrackAt: serializer.fromJson<int>(json['audioTrackAt']),
+      secondarySubtitle: serializer.fromJson<String?>(
+        json['secondarySubtitle'],
+      ),
+      secondarySubtitleAt: serializer.fromJson<int>(
+        json['secondarySubtitleAt'],
+      ),
+      secondaryDelayMs: serializer.fromJson<int?>(json['secondaryDelayMs']),
+      secondaryDelayAt: serializer.fromJson<int>(json['secondaryDelayAt']),
+      volume: serializer.fromJson<double?>(json['volume']),
+      speed: serializer.fromJson<double?>(json['speed']),
+      orientation: serializer.fromJson<String?>(json['orientation']),
+      danmakuEpisodeId: serializer.fromJson<int?>(json['danmakuEpisodeId']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'videoUid': serializer.toJson<String>(videoUid),
+      'delayMs': serializer.toJson<int?>(delayMs),
+      'delayAt': serializer.toJson<int>(delayAt),
+      'audioTrackId': serializer.toJson<String?>(audioTrackId),
+      'audioTrackAt': serializer.toJson<int>(audioTrackAt),
+      'secondarySubtitle': serializer.toJson<String?>(secondarySubtitle),
+      'secondarySubtitleAt': serializer.toJson<int>(secondarySubtitleAt),
+      'secondaryDelayMs': serializer.toJson<int?>(secondaryDelayMs),
+      'secondaryDelayAt': serializer.toJson<int>(secondaryDelayAt),
+      'volume': serializer.toJson<double?>(volume),
+      'speed': serializer.toJson<double?>(speed),
+      'orientation': serializer.toJson<String?>(orientation),
+      'danmakuEpisodeId': serializer.toJson<int?>(danmakuEpisodeId),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  VideoPlaybackSettingsRow copyWith({
+    String? videoUid,
+    Value<int?> delayMs = const Value.absent(),
+    int? delayAt,
+    Value<String?> audioTrackId = const Value.absent(),
+    int? audioTrackAt,
+    Value<String?> secondarySubtitle = const Value.absent(),
+    int? secondarySubtitleAt,
+    Value<int?> secondaryDelayMs = const Value.absent(),
+    int? secondaryDelayAt,
+    Value<double?> volume = const Value.absent(),
+    Value<double?> speed = const Value.absent(),
+    Value<String?> orientation = const Value.absent(),
+    Value<int?> danmakuEpisodeId = const Value.absent(),
+    int? updatedAt,
+  }) => VideoPlaybackSettingsRow(
+    videoUid: videoUid ?? this.videoUid,
+    delayMs: delayMs.present ? delayMs.value : this.delayMs,
+    delayAt: delayAt ?? this.delayAt,
+    audioTrackId: audioTrackId.present ? audioTrackId.value : this.audioTrackId,
+    audioTrackAt: audioTrackAt ?? this.audioTrackAt,
+    secondarySubtitle: secondarySubtitle.present
+        ? secondarySubtitle.value
+        : this.secondarySubtitle,
+    secondarySubtitleAt: secondarySubtitleAt ?? this.secondarySubtitleAt,
+    secondaryDelayMs: secondaryDelayMs.present
+        ? secondaryDelayMs.value
+        : this.secondaryDelayMs,
+    secondaryDelayAt: secondaryDelayAt ?? this.secondaryDelayAt,
+    volume: volume.present ? volume.value : this.volume,
+    speed: speed.present ? speed.value : this.speed,
+    orientation: orientation.present ? orientation.value : this.orientation,
+    danmakuEpisodeId: danmakuEpisodeId.present
+        ? danmakuEpisodeId.value
+        : this.danmakuEpisodeId,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  VideoPlaybackSettingsRow copyWithCompanion(
+    VideoPlaybackSettingsCompanion data,
+  ) {
+    return VideoPlaybackSettingsRow(
+      videoUid: data.videoUid.present ? data.videoUid.value : this.videoUid,
+      delayMs: data.delayMs.present ? data.delayMs.value : this.delayMs,
+      delayAt: data.delayAt.present ? data.delayAt.value : this.delayAt,
+      audioTrackId: data.audioTrackId.present
+          ? data.audioTrackId.value
+          : this.audioTrackId,
+      audioTrackAt: data.audioTrackAt.present
+          ? data.audioTrackAt.value
+          : this.audioTrackAt,
+      secondarySubtitle: data.secondarySubtitle.present
+          ? data.secondarySubtitle.value
+          : this.secondarySubtitle,
+      secondarySubtitleAt: data.secondarySubtitleAt.present
+          ? data.secondarySubtitleAt.value
+          : this.secondarySubtitleAt,
+      secondaryDelayMs: data.secondaryDelayMs.present
+          ? data.secondaryDelayMs.value
+          : this.secondaryDelayMs,
+      secondaryDelayAt: data.secondaryDelayAt.present
+          ? data.secondaryDelayAt.value
+          : this.secondaryDelayAt,
+      volume: data.volume.present ? data.volume.value : this.volume,
+      speed: data.speed.present ? data.speed.value : this.speed,
+      orientation: data.orientation.present
+          ? data.orientation.value
+          : this.orientation,
+      danmakuEpisodeId: data.danmakuEpisodeId.present
+          ? data.danmakuEpisodeId.value
+          : this.danmakuEpisodeId,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoPlaybackSettingsRow(')
+          ..write('videoUid: $videoUid, ')
+          ..write('delayMs: $delayMs, ')
+          ..write('delayAt: $delayAt, ')
+          ..write('audioTrackId: $audioTrackId, ')
+          ..write('audioTrackAt: $audioTrackAt, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
+          ..write('secondarySubtitleAt: $secondarySubtitleAt, ')
+          ..write('secondaryDelayMs: $secondaryDelayMs, ')
+          ..write('secondaryDelayAt: $secondaryDelayAt, ')
+          ..write('volume: $volume, ')
+          ..write('speed: $speed, ')
+          ..write('orientation: $orientation, ')
+          ..write('danmakuEpisodeId: $danmakuEpisodeId, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    videoUid,
+    delayMs,
+    delayAt,
+    audioTrackId,
+    audioTrackAt,
+    secondarySubtitle,
+    secondarySubtitleAt,
+    secondaryDelayMs,
+    secondaryDelayAt,
+    volume,
+    speed,
+    orientation,
+    danmakuEpisodeId,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VideoPlaybackSettingsRow &&
+          other.videoUid == this.videoUid &&
+          other.delayMs == this.delayMs &&
+          other.delayAt == this.delayAt &&
+          other.audioTrackId == this.audioTrackId &&
+          other.audioTrackAt == this.audioTrackAt &&
+          other.secondarySubtitle == this.secondarySubtitle &&
+          other.secondarySubtitleAt == this.secondarySubtitleAt &&
+          other.secondaryDelayMs == this.secondaryDelayMs &&
+          other.secondaryDelayAt == this.secondaryDelayAt &&
+          other.volume == this.volume &&
+          other.speed == this.speed &&
+          other.orientation == this.orientation &&
+          other.danmakuEpisodeId == this.danmakuEpisodeId &&
+          other.updatedAt == this.updatedAt);
+}
+
+class VideoPlaybackSettingsCompanion
+    extends UpdateCompanion<VideoPlaybackSettingsRow> {
+  final Value<String> videoUid;
+  final Value<int?> delayMs;
+  final Value<int> delayAt;
+  final Value<String?> audioTrackId;
+  final Value<int> audioTrackAt;
+  final Value<String?> secondarySubtitle;
+  final Value<int> secondarySubtitleAt;
+  final Value<int?> secondaryDelayMs;
+  final Value<int> secondaryDelayAt;
+  final Value<double?> volume;
+  final Value<double?> speed;
+  final Value<String?> orientation;
+  final Value<int?> danmakuEpisodeId;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const VideoPlaybackSettingsCompanion({
+    this.videoUid = const Value.absent(),
+    this.delayMs = const Value.absent(),
+    this.delayAt = const Value.absent(),
+    this.audioTrackId = const Value.absent(),
+    this.audioTrackAt = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
+    this.secondarySubtitleAt = const Value.absent(),
+    this.secondaryDelayMs = const Value.absent(),
+    this.secondaryDelayAt = const Value.absent(),
+    this.volume = const Value.absent(),
+    this.speed = const Value.absent(),
+    this.orientation = const Value.absent(),
+    this.danmakuEpisodeId = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VideoPlaybackSettingsCompanion.insert({
+    required String videoUid,
+    this.delayMs = const Value.absent(),
+    this.delayAt = const Value.absent(),
+    this.audioTrackId = const Value.absent(),
+    this.audioTrackAt = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
+    this.secondarySubtitleAt = const Value.absent(),
+    this.secondaryDelayMs = const Value.absent(),
+    this.secondaryDelayAt = const Value.absent(),
+    this.volume = const Value.absent(),
+    this.speed = const Value.absent(),
+    this.orientation = const Value.absent(),
+    this.danmakuEpisodeId = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : videoUid = Value(videoUid),
+       updatedAt = Value(updatedAt);
+  static Insertable<VideoPlaybackSettingsRow> custom({
+    Expression<String>? videoUid,
+    Expression<int>? delayMs,
+    Expression<int>? delayAt,
+    Expression<String>? audioTrackId,
+    Expression<int>? audioTrackAt,
+    Expression<String>? secondarySubtitle,
+    Expression<int>? secondarySubtitleAt,
+    Expression<int>? secondaryDelayMs,
+    Expression<int>? secondaryDelayAt,
+    Expression<double>? volume,
+    Expression<double>? speed,
+    Expression<String>? orientation,
+    Expression<int>? danmakuEpisodeId,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (videoUid != null) 'video_uid': videoUid,
+      if (delayMs != null) 'delay_ms': delayMs,
+      if (delayAt != null) 'delay_at': delayAt,
+      if (audioTrackId != null) 'audio_track_id': audioTrackId,
+      if (audioTrackAt != null) 'audio_track_at': audioTrackAt,
+      if (secondarySubtitle != null) 'secondary_subtitle': secondarySubtitle,
+      if (secondarySubtitleAt != null)
+        'secondary_subtitle_at': secondarySubtitleAt,
+      if (secondaryDelayMs != null) 'secondary_delay_ms': secondaryDelayMs,
+      if (secondaryDelayAt != null) 'secondary_delay_at': secondaryDelayAt,
+      if (volume != null) 'volume': volume,
+      if (speed != null) 'speed': speed,
+      if (orientation != null) 'orientation': orientation,
+      if (danmakuEpisodeId != null) 'danmaku_episode_id': danmakuEpisodeId,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VideoPlaybackSettingsCompanion copyWith({
+    Value<String>? videoUid,
+    Value<int?>? delayMs,
+    Value<int>? delayAt,
+    Value<String?>? audioTrackId,
+    Value<int>? audioTrackAt,
+    Value<String?>? secondarySubtitle,
+    Value<int>? secondarySubtitleAt,
+    Value<int?>? secondaryDelayMs,
+    Value<int>? secondaryDelayAt,
+    Value<double?>? volume,
+    Value<double?>? speed,
+    Value<String?>? orientation,
+    Value<int?>? danmakuEpisodeId,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return VideoPlaybackSettingsCompanion(
+      videoUid: videoUid ?? this.videoUid,
+      delayMs: delayMs ?? this.delayMs,
+      delayAt: delayAt ?? this.delayAt,
+      audioTrackId: audioTrackId ?? this.audioTrackId,
+      audioTrackAt: audioTrackAt ?? this.audioTrackAt,
+      secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
+      secondarySubtitleAt: secondarySubtitleAt ?? this.secondarySubtitleAt,
+      secondaryDelayMs: secondaryDelayMs ?? this.secondaryDelayMs,
+      secondaryDelayAt: secondaryDelayAt ?? this.secondaryDelayAt,
+      volume: volume ?? this.volume,
+      speed: speed ?? this.speed,
+      orientation: orientation ?? this.orientation,
+      danmakuEpisodeId: danmakuEpisodeId ?? this.danmakuEpisodeId,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (videoUid.present) {
+      map['video_uid'] = Variable<String>(videoUid.value);
+    }
+    if (delayMs.present) {
+      map['delay_ms'] = Variable<int>(delayMs.value);
+    }
+    if (delayAt.present) {
+      map['delay_at'] = Variable<int>(delayAt.value);
+    }
+    if (audioTrackId.present) {
+      map['audio_track_id'] = Variable<String>(audioTrackId.value);
+    }
+    if (audioTrackAt.present) {
+      map['audio_track_at'] = Variable<int>(audioTrackAt.value);
+    }
+    if (secondarySubtitle.present) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle.value);
+    }
+    if (secondarySubtitleAt.present) {
+      map['secondary_subtitle_at'] = Variable<int>(secondarySubtitleAt.value);
+    }
+    if (secondaryDelayMs.present) {
+      map['secondary_delay_ms'] = Variable<int>(secondaryDelayMs.value);
+    }
+    if (secondaryDelayAt.present) {
+      map['secondary_delay_at'] = Variable<int>(secondaryDelayAt.value);
+    }
+    if (volume.present) {
+      map['volume'] = Variable<double>(volume.value);
+    }
+    if (speed.present) {
+      map['speed'] = Variable<double>(speed.value);
+    }
+    if (orientation.present) {
+      map['orientation'] = Variable<String>(orientation.value);
+    }
+    if (danmakuEpisodeId.present) {
+      map['danmaku_episode_id'] = Variable<int>(danmakuEpisodeId.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoPlaybackSettingsCompanion(')
+          ..write('videoUid: $videoUid, ')
+          ..write('delayMs: $delayMs, ')
+          ..write('delayAt: $delayAt, ')
+          ..write('audioTrackId: $audioTrackId, ')
+          ..write('audioTrackAt: $audioTrackAt, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
+          ..write('secondarySubtitleAt: $secondarySubtitleAt, ')
+          ..write('secondaryDelayMs: $secondaryDelayMs, ')
+          ..write('secondaryDelayAt: $secondaryDelayAt, ')
+          ..write('volume: $volume, ')
+          ..write('speed: $speed, ')
+          ..write('orientation: $orientation, ')
+          ..write('danmakuEpisodeId: $danmakuEpisodeId, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $VideoCollectionPlaybackSettingsTable
+    extends VideoCollectionPlaybackSettings
+    with
+        TableInfo<
+          $VideoCollectionPlaybackSettingsTable,
+          VideoCollectionPlaybackSettingsRow
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VideoCollectionPlaybackSettingsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _collectionIdMeta = const VerificationMeta(
+    'collectionId',
+  );
+  @override
+  late final GeneratedColumn<int> collectionId = GeneratedColumn<int>(
+    'collection_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES media_collections (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _volumeMeta = const VerificationMeta('volume');
+  @override
+  late final GeneratedColumn<double> volume = GeneratedColumn<double>(
+    'volume',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _speedMeta = const VerificationMeta('speed');
+  @override
+  late final GeneratedColumn<double> speed = GeneratedColumn<double>(
+    'speed',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    collectionId,
+    volume,
+    speed,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'video_collection_playback_settings';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VideoCollectionPlaybackSettingsRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('collection_id')) {
+      context.handle(
+        _collectionIdMeta,
+        collectionId.isAcceptableOrUnknown(
+          data['collection_id']!,
+          _collectionIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('volume')) {
+      context.handle(
+        _volumeMeta,
+        volume.isAcceptableOrUnknown(data['volume']!, _volumeMeta),
+      );
+    }
+    if (data.containsKey('speed')) {
+      context.handle(
+        _speedMeta,
+        speed.isAcceptableOrUnknown(data['speed']!, _speedMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {collectionId};
+  @override
+  VideoCollectionPlaybackSettingsRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VideoCollectionPlaybackSettingsRow(
+      collectionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}collection_id'],
+      )!,
+      volume: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}volume'],
+      ),
+      speed: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}speed'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $VideoCollectionPlaybackSettingsTable createAlias(String alias) {
+    return $VideoCollectionPlaybackSettingsTable(attachedDatabase, alias);
+  }
+}
+
+class VideoCollectionPlaybackSettingsRow extends DataClass
+    implements Insertable<VideoCollectionPlaybackSettingsRow> {
+  /// → `media_collections.id`。
+  final int collectionId;
+
+  /// 系列音量；NULL = 跟随全局。
+  final double? volume;
+
+  /// 系列倍速；NULL = 跟随全局。
+  final double? speed;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const VideoCollectionPlaybackSettingsRow({
+    required this.collectionId,
+    this.volume,
+    this.speed,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['collection_id'] = Variable<int>(collectionId);
+    if (!nullToAbsent || volume != null) {
+      map['volume'] = Variable<double>(volume);
+    }
+    if (!nullToAbsent || speed != null) {
+      map['speed'] = Variable<double>(speed);
+    }
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  VideoCollectionPlaybackSettingsCompanion toCompanion(bool nullToAbsent) {
+    return VideoCollectionPlaybackSettingsCompanion(
+      collectionId: Value(collectionId),
+      volume: volume == null && nullToAbsent
+          ? const Value.absent()
+          : Value(volume),
+      speed: speed == null && nullToAbsent
+          ? const Value.absent()
+          : Value(speed),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory VideoCollectionPlaybackSettingsRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VideoCollectionPlaybackSettingsRow(
+      collectionId: serializer.fromJson<int>(json['collectionId']),
+      volume: serializer.fromJson<double?>(json['volume']),
+      speed: serializer.fromJson<double?>(json['speed']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'collectionId': serializer.toJson<int>(collectionId),
+      'volume': serializer.toJson<double?>(volume),
+      'speed': serializer.toJson<double?>(speed),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  VideoCollectionPlaybackSettingsRow copyWith({
+    int? collectionId,
+    Value<double?> volume = const Value.absent(),
+    Value<double?> speed = const Value.absent(),
+    int? updatedAt,
+  }) => VideoCollectionPlaybackSettingsRow(
+    collectionId: collectionId ?? this.collectionId,
+    volume: volume.present ? volume.value : this.volume,
+    speed: speed.present ? speed.value : this.speed,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  VideoCollectionPlaybackSettingsRow copyWithCompanion(
+    VideoCollectionPlaybackSettingsCompanion data,
+  ) {
+    return VideoCollectionPlaybackSettingsRow(
+      collectionId: data.collectionId.present
+          ? data.collectionId.value
+          : this.collectionId,
+      volume: data.volume.present ? data.volume.value : this.volume,
+      speed: data.speed.present ? data.speed.value : this.speed,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoCollectionPlaybackSettingsRow(')
+          ..write('collectionId: $collectionId, ')
+          ..write('volume: $volume, ')
+          ..write('speed: $speed, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(collectionId, volume, speed, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VideoCollectionPlaybackSettingsRow &&
+          other.collectionId == this.collectionId &&
+          other.volume == this.volume &&
+          other.speed == this.speed &&
+          other.updatedAt == this.updatedAt);
+}
+
+class VideoCollectionPlaybackSettingsCompanion
+    extends UpdateCompanion<VideoCollectionPlaybackSettingsRow> {
+  final Value<int> collectionId;
+  final Value<double?> volume;
+  final Value<double?> speed;
+  final Value<int> updatedAt;
+  const VideoCollectionPlaybackSettingsCompanion({
+    this.collectionId = const Value.absent(),
+    this.volume = const Value.absent(),
+    this.speed = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+  });
+  VideoCollectionPlaybackSettingsCompanion.insert({
+    this.collectionId = const Value.absent(),
+    this.volume = const Value.absent(),
+    this.speed = const Value.absent(),
+    required int updatedAt,
+  }) : updatedAt = Value(updatedAt);
+  static Insertable<VideoCollectionPlaybackSettingsRow> custom({
+    Expression<int>? collectionId,
+    Expression<double>? volume,
+    Expression<double>? speed,
+    Expression<int>? updatedAt,
+  }) {
+    return RawValuesInsertable({
+      if (collectionId != null) 'collection_id': collectionId,
+      if (volume != null) 'volume': volume,
+      if (speed != null) 'speed': speed,
+      if (updatedAt != null) 'updated_at': updatedAt,
+    });
+  }
+
+  VideoCollectionPlaybackSettingsCompanion copyWith({
+    Value<int>? collectionId,
+    Value<double?>? volume,
+    Value<double?>? speed,
+    Value<int>? updatedAt,
+  }) {
+    return VideoCollectionPlaybackSettingsCompanion(
+      collectionId: collectionId ?? this.collectionId,
+      volume: volume ?? this.volume,
+      speed: speed ?? this.speed,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (collectionId.present) {
+      map['collection_id'] = Variable<int>(collectionId.value);
+    }
+    if (volume.present) {
+      map['volume'] = Variable<double>(volume.value);
+    }
+    if (speed.present) {
+      map['speed'] = Variable<double>(speed.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoCollectionPlaybackSettingsCompanion(')
+          ..write('collectionId: $collectionId, ')
+          ..write('volume: $volume, ')
+          ..write('speed: $speed, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MediaPlayCoverageTable extends MediaPlayCoverage
+    with TableInfo<$MediaPlayCoverageTable, MediaPlayCoverageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MediaPlayCoverageTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _mediaTypeMeta = const VerificationMeta(
+    'mediaType',
+  );
+  @override
+  late final GeneratedColumn<String> mediaType = GeneratedColumn<String>(
+    'media_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mediaUidMeta = const VerificationMeta(
+    'mediaUid',
+  );
+  @override
+  late final GeneratedColumn<String> mediaUid = GeneratedColumn<String>(
+    'media_uid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _coverageJsonMeta = const VerificationMeta(
+    'coverageJson',
+  );
+  @override
+  late final GeneratedColumn<String> coverageJson = GeneratedColumn<String>(
+    'coverage_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    mediaType,
+    mediaUid,
+    coverageJson,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'media_play_coverage';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MediaPlayCoverageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('media_type')) {
+      context.handle(
+        _mediaTypeMeta,
+        mediaType.isAcceptableOrUnknown(data['media_type']!, _mediaTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mediaTypeMeta);
+    }
+    if (data.containsKey('media_uid')) {
+      context.handle(
+        _mediaUidMeta,
+        mediaUid.isAcceptableOrUnknown(data['media_uid']!, _mediaUidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mediaUidMeta);
+    }
+    if (data.containsKey('coverage_json')) {
+      context.handle(
+        _coverageJsonMeta,
+        coverageJson.isAcceptableOrUnknown(
+          data['coverage_json']!,
+          _coverageJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_coverageJsonMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {mediaType, mediaUid};
+  @override
+  MediaPlayCoverageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MediaPlayCoverageRow(
+      mediaType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_type'],
+      )!,
+      mediaUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_uid'],
+      )!,
+      coverageJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}coverage_json'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $MediaPlayCoverageTable createAlias(String alias) {
+    return $MediaPlayCoverageTable(attachedDatabase, alias);
+  }
+}
+
+class MediaPlayCoverageRow extends DataClass
+    implements Insertable<MediaPlayCoverageRow> {
+  /// `video` / `music`。
+  final String mediaType;
+
+  /// 视频 `book_uid` / 曲目 uid。
+  final String mediaUid;
+
+  /// 时间窗并集（IntervalCoverage 的 JSON）。
+  final String coverageJson;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const MediaPlayCoverageRow({
+    required this.mediaType,
+    required this.mediaUid,
+    required this.coverageJson,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['media_type'] = Variable<String>(mediaType);
+    map['media_uid'] = Variable<String>(mediaUid);
+    map['coverage_json'] = Variable<String>(coverageJson);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  MediaPlayCoverageCompanion toCompanion(bool nullToAbsent) {
+    return MediaPlayCoverageCompanion(
+      mediaType: Value(mediaType),
+      mediaUid: Value(mediaUid),
+      coverageJson: Value(coverageJson),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory MediaPlayCoverageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MediaPlayCoverageRow(
+      mediaType: serializer.fromJson<String>(json['mediaType']),
+      mediaUid: serializer.fromJson<String>(json['mediaUid']),
+      coverageJson: serializer.fromJson<String>(json['coverageJson']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'mediaType': serializer.toJson<String>(mediaType),
+      'mediaUid': serializer.toJson<String>(mediaUid),
+      'coverageJson': serializer.toJson<String>(coverageJson),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  MediaPlayCoverageRow copyWith({
+    String? mediaType,
+    String? mediaUid,
+    String? coverageJson,
+    int? updatedAt,
+  }) => MediaPlayCoverageRow(
+    mediaType: mediaType ?? this.mediaType,
+    mediaUid: mediaUid ?? this.mediaUid,
+    coverageJson: coverageJson ?? this.coverageJson,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  MediaPlayCoverageRow copyWithCompanion(MediaPlayCoverageCompanion data) {
+    return MediaPlayCoverageRow(
+      mediaType: data.mediaType.present ? data.mediaType.value : this.mediaType,
+      mediaUid: data.mediaUid.present ? data.mediaUid.value : this.mediaUid,
+      coverageJson: data.coverageJson.present
+          ? data.coverageJson.value
+          : this.coverageJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MediaPlayCoverageRow(')
+          ..write('mediaType: $mediaType, ')
+          ..write('mediaUid: $mediaUid, ')
+          ..write('coverageJson: $coverageJson, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(mediaType, mediaUid, coverageJson, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MediaPlayCoverageRow &&
+          other.mediaType == this.mediaType &&
+          other.mediaUid == this.mediaUid &&
+          other.coverageJson == this.coverageJson &&
+          other.updatedAt == this.updatedAt);
+}
+
+class MediaPlayCoverageCompanion extends UpdateCompanion<MediaPlayCoverageRow> {
+  final Value<String> mediaType;
+  final Value<String> mediaUid;
+  final Value<String> coverageJson;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const MediaPlayCoverageCompanion({
+    this.mediaType = const Value.absent(),
+    this.mediaUid = const Value.absent(),
+    this.coverageJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MediaPlayCoverageCompanion.insert({
+    required String mediaType,
+    required String mediaUid,
+    required String coverageJson,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : mediaType = Value(mediaType),
+       mediaUid = Value(mediaUid),
+       coverageJson = Value(coverageJson),
+       updatedAt = Value(updatedAt);
+  static Insertable<MediaPlayCoverageRow> custom({
+    Expression<String>? mediaType,
+    Expression<String>? mediaUid,
+    Expression<String>? coverageJson,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (mediaType != null) 'media_type': mediaType,
+      if (mediaUid != null) 'media_uid': mediaUid,
+      if (coverageJson != null) 'coverage_json': coverageJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MediaPlayCoverageCompanion copyWith({
+    Value<String>? mediaType,
+    Value<String>? mediaUid,
+    Value<String>? coverageJson,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return MediaPlayCoverageCompanion(
+      mediaType: mediaType ?? this.mediaType,
+      mediaUid: mediaUid ?? this.mediaUid,
+      coverageJson: coverageJson ?? this.coverageJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (mediaType.present) {
+      map['media_type'] = Variable<String>(mediaType.value);
+    }
+    if (mediaUid.present) {
+      map['media_uid'] = Variable<String>(mediaUid.value);
+    }
+    if (coverageJson.present) {
+      map['coverage_json'] = Variable<String>(coverageJson.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MediaPlayCoverageCompanion(')
+          ..write('mediaType: $mediaType, ')
+          ..write('mediaUid: $mediaUid, ')
+          ..write('coverageJson: $coverageJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TtsResumePointsTable extends TtsResumePoints
+    with TableInfo<$TtsResumePointsTable, TtsResumePointRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TtsResumePointsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookKeyMeta = const VerificationMeta(
+    'bookKey',
+  );
+  @override
+  late final GeneratedColumn<String> bookKey = GeneratedColumn<String>(
+    'book_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sectionMeta = const VerificationMeta(
+    'section',
+  );
+  @override
+  late final GeneratedColumn<int> section = GeneratedColumn<int>(
+    'section',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _matchStartMeta = const VerificationMeta(
+    'matchStart',
+  );
+  @override
+  late final GeneratedColumn<int> matchStart = GeneratedColumn<int>(
+    'match_start',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _offsetMsMeta = const VerificationMeta(
+    'offsetMs',
+  );
+  @override
+  late final GeneratedColumn<int> offsetMs = GeneratedColumn<int>(
+    'offset_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _audioKeyMeta = const VerificationMeta(
+    'audioKey',
+  );
+  @override
+  late final GeneratedColumn<String> audioKey = GeneratedColumn<String>(
+    'audio_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    bookKey,
+    section,
+    matchStart,
+    offsetMs,
+    audioKey,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'tts_resume_points';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TtsResumePointRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('book_key')) {
+      context.handle(
+        _bookKeyMeta,
+        bookKey.isAcceptableOrUnknown(data['book_key']!, _bookKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookKeyMeta);
+    }
+    if (data.containsKey('section')) {
+      context.handle(
+        _sectionMeta,
+        section.isAcceptableOrUnknown(data['section']!, _sectionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sectionMeta);
+    }
+    if (data.containsKey('match_start')) {
+      context.handle(
+        _matchStartMeta,
+        matchStart.isAcceptableOrUnknown(data['match_start']!, _matchStartMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_matchStartMeta);
+    }
+    if (data.containsKey('offset_ms')) {
+      context.handle(
+        _offsetMsMeta,
+        offsetMs.isAcceptableOrUnknown(data['offset_ms']!, _offsetMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_offsetMsMeta);
+    }
+    if (data.containsKey('audio_key')) {
+      context.handle(
+        _audioKeyMeta,
+        audioKey.isAcceptableOrUnknown(data['audio_key']!, _audioKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_audioKeyMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {bookKey};
+  @override
+  TtsResumePointRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TtsResumePointRow(
+      bookKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_key'],
+      )!,
+      section: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}section'],
+      )!,
+      matchStart: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}match_start'],
+      )!,
+      offsetMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}offset_ms'],
+      )!,
+      audioKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}audio_key'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $TtsResumePointsTable createAlias(String alias) {
+    return $TtsResumePointsTable(attachedDatabase, alias);
+  }
+}
+
+class TtsResumePointRow extends DataClass
+    implements Insertable<TtsResumePointRow> {
+  /// 书身份（与旧键后缀同口径）。
+  final String bookKey;
+
+  /// 章（section）。
+  final int section;
+
+  /// 句首匹配偏移。
+  final int matchStart;
+
+  /// 句内毫秒。
+  final int offsetMs;
+
+  /// 音频缓存键。
+  final String audioKey;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const TtsResumePointRow({
+    required this.bookKey,
+    required this.section,
+    required this.matchStart,
+    required this.offsetMs,
+    required this.audioKey,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['book_key'] = Variable<String>(bookKey);
+    map['section'] = Variable<int>(section);
+    map['match_start'] = Variable<int>(matchStart);
+    map['offset_ms'] = Variable<int>(offsetMs);
+    map['audio_key'] = Variable<String>(audioKey);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  TtsResumePointsCompanion toCompanion(bool nullToAbsent) {
+    return TtsResumePointsCompanion(
+      bookKey: Value(bookKey),
+      section: Value(section),
+      matchStart: Value(matchStart),
+      offsetMs: Value(offsetMs),
+      audioKey: Value(audioKey),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory TtsResumePointRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TtsResumePointRow(
+      bookKey: serializer.fromJson<String>(json['bookKey']),
+      section: serializer.fromJson<int>(json['section']),
+      matchStart: serializer.fromJson<int>(json['matchStart']),
+      offsetMs: serializer.fromJson<int>(json['offsetMs']),
+      audioKey: serializer.fromJson<String>(json['audioKey']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'bookKey': serializer.toJson<String>(bookKey),
+      'section': serializer.toJson<int>(section),
+      'matchStart': serializer.toJson<int>(matchStart),
+      'offsetMs': serializer.toJson<int>(offsetMs),
+      'audioKey': serializer.toJson<String>(audioKey),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  TtsResumePointRow copyWith({
+    String? bookKey,
+    int? section,
+    int? matchStart,
+    int? offsetMs,
+    String? audioKey,
+    int? updatedAt,
+  }) => TtsResumePointRow(
+    bookKey: bookKey ?? this.bookKey,
+    section: section ?? this.section,
+    matchStart: matchStart ?? this.matchStart,
+    offsetMs: offsetMs ?? this.offsetMs,
+    audioKey: audioKey ?? this.audioKey,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  TtsResumePointRow copyWithCompanion(TtsResumePointsCompanion data) {
+    return TtsResumePointRow(
+      bookKey: data.bookKey.present ? data.bookKey.value : this.bookKey,
+      section: data.section.present ? data.section.value : this.section,
+      matchStart: data.matchStart.present
+          ? data.matchStart.value
+          : this.matchStart,
+      offsetMs: data.offsetMs.present ? data.offsetMs.value : this.offsetMs,
+      audioKey: data.audioKey.present ? data.audioKey.value : this.audioKey,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TtsResumePointRow(')
+          ..write('bookKey: $bookKey, ')
+          ..write('section: $section, ')
+          ..write('matchStart: $matchStart, ')
+          ..write('offsetMs: $offsetMs, ')
+          ..write('audioKey: $audioKey, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(bookKey, section, matchStart, offsetMs, audioKey, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TtsResumePointRow &&
+          other.bookKey == this.bookKey &&
+          other.section == this.section &&
+          other.matchStart == this.matchStart &&
+          other.offsetMs == this.offsetMs &&
+          other.audioKey == this.audioKey &&
+          other.updatedAt == this.updatedAt);
+}
+
+class TtsResumePointsCompanion extends UpdateCompanion<TtsResumePointRow> {
+  final Value<String> bookKey;
+  final Value<int> section;
+  final Value<int> matchStart;
+  final Value<int> offsetMs;
+  final Value<String> audioKey;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const TtsResumePointsCompanion({
+    this.bookKey = const Value.absent(),
+    this.section = const Value.absent(),
+    this.matchStart = const Value.absent(),
+    this.offsetMs = const Value.absent(),
+    this.audioKey = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TtsResumePointsCompanion.insert({
+    required String bookKey,
+    required int section,
+    required int matchStart,
+    required int offsetMs,
+    required String audioKey,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : bookKey = Value(bookKey),
+       section = Value(section),
+       matchStart = Value(matchStart),
+       offsetMs = Value(offsetMs),
+       audioKey = Value(audioKey),
+       updatedAt = Value(updatedAt);
+  static Insertable<TtsResumePointRow> custom({
+    Expression<String>? bookKey,
+    Expression<int>? section,
+    Expression<int>? matchStart,
+    Expression<int>? offsetMs,
+    Expression<String>? audioKey,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (bookKey != null) 'book_key': bookKey,
+      if (section != null) 'section': section,
+      if (matchStart != null) 'match_start': matchStart,
+      if (offsetMs != null) 'offset_ms': offsetMs,
+      if (audioKey != null) 'audio_key': audioKey,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TtsResumePointsCompanion copyWith({
+    Value<String>? bookKey,
+    Value<int>? section,
+    Value<int>? matchStart,
+    Value<int>? offsetMs,
+    Value<String>? audioKey,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return TtsResumePointsCompanion(
+      bookKey: bookKey ?? this.bookKey,
+      section: section ?? this.section,
+      matchStart: matchStart ?? this.matchStart,
+      offsetMs: offsetMs ?? this.offsetMs,
+      audioKey: audioKey ?? this.audioKey,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookKey.present) {
+      map['book_key'] = Variable<String>(bookKey.value);
+    }
+    if (section.present) {
+      map['section'] = Variable<int>(section.value);
+    }
+    if (matchStart.present) {
+      map['match_start'] = Variable<int>(matchStart.value);
+    }
+    if (offsetMs.present) {
+      map['offset_ms'] = Variable<int>(offsetMs.value);
+    }
+    if (audioKey.present) {
+      map['audio_key'] = Variable<String>(audioKey.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TtsResumePointsCompanion(')
+          ..write('bookKey: $bookKey, ')
+          ..write('section: $section, ')
+          ..write('matchStart: $matchStart, ')
+          ..write('offsetMs: $offsetMs, ')
+          ..write('audioKey: $audioKey, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiringCalendarCacheTable extends AiringCalendarCache
+    with TableInfo<$AiringCalendarCacheTable, AiringCalendarCacheRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiringCalendarCacheTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _signatureMeta = const VerificationMeta(
+    'signature',
+  );
+  @override
+  late final GeneratedColumn<String> signature = GeneratedColumn<String>(
+    'signature',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fetchedAtMeta = const VerificationMeta(
+    'fetchedAt',
+  );
+  @override
+  late final GeneratedColumn<int> fetchedAt = GeneratedColumn<int>(
+    'fetched_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _episodesJsonMeta = const VerificationMeta(
+    'episodesJson',
+  );
+  @override
+  late final GeneratedColumn<String> episodesJson = GeneratedColumn<String>(
+    'episodes_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [signature, fetchedAt, episodesJson];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'airing_calendar_cache';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiringCalendarCacheRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('signature')) {
+      context.handle(
+        _signatureMeta,
+        signature.isAcceptableOrUnknown(data['signature']!, _signatureMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_signatureMeta);
+    }
+    if (data.containsKey('fetched_at')) {
+      context.handle(
+        _fetchedAtMeta,
+        fetchedAt.isAcceptableOrUnknown(data['fetched_at']!, _fetchedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fetchedAtMeta);
+    }
+    if (data.containsKey('episodes_json')) {
+      context.handle(
+        _episodesJsonMeta,
+        episodesJson.isAcceptableOrUnknown(
+          data['episodes_json']!,
+          _episodesJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_episodesJsonMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {signature};
+  @override
+  AiringCalendarCacheRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiringCalendarCacheRow(
+      signature: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}signature'],
+      )!,
+      fetchedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fetched_at'],
+      )!,
+      episodesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}episodes_json'],
+      )!,
+    );
+  }
+
+  @override
+  $AiringCalendarCacheTable createAlias(String alias) {
+    return $AiringCalendarCacheTable(attachedDatabase, alias);
+  }
+}
+
+class AiringCalendarCacheRow extends DataClass
+    implements Insertable<AiringCalendarCacheRow> {
+  /// 缓存身份（`airingCacheSignature`）。
+  final String signature;
+
+  /// 拉取完成时刻（毫秒）。
+  final int fetchedAt;
+
+  /// 周窗口的剧集列表 JSON。
+  final String episodesJson;
+  const AiringCalendarCacheRow({
+    required this.signature,
+    required this.fetchedAt,
+    required this.episodesJson,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['signature'] = Variable<String>(signature);
+    map['fetched_at'] = Variable<int>(fetchedAt);
+    map['episodes_json'] = Variable<String>(episodesJson);
+    return map;
+  }
+
+  AiringCalendarCacheCompanion toCompanion(bool nullToAbsent) {
+    return AiringCalendarCacheCompanion(
+      signature: Value(signature),
+      fetchedAt: Value(fetchedAt),
+      episodesJson: Value(episodesJson),
+    );
+  }
+
+  factory AiringCalendarCacheRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiringCalendarCacheRow(
+      signature: serializer.fromJson<String>(json['signature']),
+      fetchedAt: serializer.fromJson<int>(json['fetchedAt']),
+      episodesJson: serializer.fromJson<String>(json['episodesJson']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'signature': serializer.toJson<String>(signature),
+      'fetchedAt': serializer.toJson<int>(fetchedAt),
+      'episodesJson': serializer.toJson<String>(episodesJson),
+    };
+  }
+
+  AiringCalendarCacheRow copyWith({
+    String? signature,
+    int? fetchedAt,
+    String? episodesJson,
+  }) => AiringCalendarCacheRow(
+    signature: signature ?? this.signature,
+    fetchedAt: fetchedAt ?? this.fetchedAt,
+    episodesJson: episodesJson ?? this.episodesJson,
+  );
+  AiringCalendarCacheRow copyWithCompanion(AiringCalendarCacheCompanion data) {
+    return AiringCalendarCacheRow(
+      signature: data.signature.present ? data.signature.value : this.signature,
+      fetchedAt: data.fetchedAt.present ? data.fetchedAt.value : this.fetchedAt,
+      episodesJson: data.episodesJson.present
+          ? data.episodesJson.value
+          : this.episodesJson,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiringCalendarCacheRow(')
+          ..write('signature: $signature, ')
+          ..write('fetchedAt: $fetchedAt, ')
+          ..write('episodesJson: $episodesJson')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(signature, fetchedAt, episodesJson);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiringCalendarCacheRow &&
+          other.signature == this.signature &&
+          other.fetchedAt == this.fetchedAt &&
+          other.episodesJson == this.episodesJson);
+}
+
+class AiringCalendarCacheCompanion
+    extends UpdateCompanion<AiringCalendarCacheRow> {
+  final Value<String> signature;
+  final Value<int> fetchedAt;
+  final Value<String> episodesJson;
+  final Value<int> rowid;
+  const AiringCalendarCacheCompanion({
+    this.signature = const Value.absent(),
+    this.fetchedAt = const Value.absent(),
+    this.episodesJson = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiringCalendarCacheCompanion.insert({
+    required String signature,
+    required int fetchedAt,
+    required String episodesJson,
+    this.rowid = const Value.absent(),
+  }) : signature = Value(signature),
+       fetchedAt = Value(fetchedAt),
+       episodesJson = Value(episodesJson);
+  static Insertable<AiringCalendarCacheRow> custom({
+    Expression<String>? signature,
+    Expression<int>? fetchedAt,
+    Expression<String>? episodesJson,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (signature != null) 'signature': signature,
+      if (fetchedAt != null) 'fetched_at': fetchedAt,
+      if (episodesJson != null) 'episodes_json': episodesJson,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiringCalendarCacheCompanion copyWith({
+    Value<String>? signature,
+    Value<int>? fetchedAt,
+    Value<String>? episodesJson,
+    Value<int>? rowid,
+  }) {
+    return AiringCalendarCacheCompanion(
+      signature: signature ?? this.signature,
+      fetchedAt: fetchedAt ?? this.fetchedAt,
+      episodesJson: episodesJson ?? this.episodesJson,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (signature.present) {
+      map['signature'] = Variable<String>(signature.value);
+    }
+    if (fetchedAt.present) {
+      map['fetched_at'] = Variable<int>(fetchedAt.value);
+    }
+    if (episodesJson.present) {
+      map['episodes_json'] = Variable<String>(episodesJson.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiringCalendarCacheCompanion(')
+          ..write('signature: $signature, ')
+          ..write('fetchedAt: $fetchedAt, ')
+          ..write('episodesJson: $episodesJson, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $UpdateFeedChecksTable extends UpdateFeedChecks
+    with TableInfo<$UpdateFeedChecksTable, UpdateFeedCheckRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UpdateFeedChecksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _feedKindMeta = const VerificationMeta(
+    'feedKind',
+  );
+  @override
+  late final GeneratedColumn<String> feedKind = GeneratedColumn<String>(
+    'feed_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastCheckedAtMeta = const VerificationMeta(
+    'lastCheckedAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastCheckedAt = GeneratedColumn<int>(
+    'last_checked_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [feedKind, lastCheckedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'update_feed_checks';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UpdateFeedCheckRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('feed_kind')) {
+      context.handle(
+        _feedKindMeta,
+        feedKind.isAcceptableOrUnknown(data['feed_kind']!, _feedKindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_feedKindMeta);
+    }
+    if (data.containsKey('last_checked_at')) {
+      context.handle(
+        _lastCheckedAtMeta,
+        lastCheckedAt.isAcceptableOrUnknown(
+          data['last_checked_at']!,
+          _lastCheckedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_lastCheckedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {feedKind};
+  @override
+  UpdateFeedCheckRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UpdateFeedCheckRow(
+      feedKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}feed_kind'],
+      )!,
+      lastCheckedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_checked_at'],
+      )!,
+    );
+  }
+
+  @override
+  $UpdateFeedChecksTable createAlias(String alias) {
+    return $UpdateFeedChecksTable(attachedDatabase, alias);
+  }
+}
+
+class UpdateFeedCheckRow extends DataClass
+    implements Insertable<UpdateFeedCheckRow> {
+  /// `UpdateFeedKind.dbValue`。
+  final String feedKind;
+
+  /// 上次检查完成时刻（毫秒；失败也照记）。
+  final int lastCheckedAt;
+  const UpdateFeedCheckRow({
+    required this.feedKind,
+    required this.lastCheckedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['feed_kind'] = Variable<String>(feedKind);
+    map['last_checked_at'] = Variable<int>(lastCheckedAt);
+    return map;
+  }
+
+  UpdateFeedChecksCompanion toCompanion(bool nullToAbsent) {
+    return UpdateFeedChecksCompanion(
+      feedKind: Value(feedKind),
+      lastCheckedAt: Value(lastCheckedAt),
+    );
+  }
+
+  factory UpdateFeedCheckRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UpdateFeedCheckRow(
+      feedKind: serializer.fromJson<String>(json['feedKind']),
+      lastCheckedAt: serializer.fromJson<int>(json['lastCheckedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'feedKind': serializer.toJson<String>(feedKind),
+      'lastCheckedAt': serializer.toJson<int>(lastCheckedAt),
+    };
+  }
+
+  UpdateFeedCheckRow copyWith({String? feedKind, int? lastCheckedAt}) =>
+      UpdateFeedCheckRow(
+        feedKind: feedKind ?? this.feedKind,
+        lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
+      );
+  UpdateFeedCheckRow copyWithCompanion(UpdateFeedChecksCompanion data) {
+    return UpdateFeedCheckRow(
+      feedKind: data.feedKind.present ? data.feedKind.value : this.feedKind,
+      lastCheckedAt: data.lastCheckedAt.present
+          ? data.lastCheckedAt.value
+          : this.lastCheckedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UpdateFeedCheckRow(')
+          ..write('feedKind: $feedKind, ')
+          ..write('lastCheckedAt: $lastCheckedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(feedKind, lastCheckedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UpdateFeedCheckRow &&
+          other.feedKind == this.feedKind &&
+          other.lastCheckedAt == this.lastCheckedAt);
+}
+
+class UpdateFeedChecksCompanion extends UpdateCompanion<UpdateFeedCheckRow> {
+  final Value<String> feedKind;
+  final Value<int> lastCheckedAt;
+  final Value<int> rowid;
+  const UpdateFeedChecksCompanion({
+    this.feedKind = const Value.absent(),
+    this.lastCheckedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UpdateFeedChecksCompanion.insert({
+    required String feedKind,
+    required int lastCheckedAt,
+    this.rowid = const Value.absent(),
+  }) : feedKind = Value(feedKind),
+       lastCheckedAt = Value(lastCheckedAt);
+  static Insertable<UpdateFeedCheckRow> custom({
+    Expression<String>? feedKind,
+    Expression<int>? lastCheckedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (feedKind != null) 'feed_kind': feedKind,
+      if (lastCheckedAt != null) 'last_checked_at': lastCheckedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UpdateFeedChecksCompanion copyWith({
+    Value<String>? feedKind,
+    Value<int>? lastCheckedAt,
+    Value<int>? rowid,
+  }) {
+    return UpdateFeedChecksCompanion(
+      feedKind: feedKind ?? this.feedKind,
+      lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (feedKind.present) {
+      map['feed_kind'] = Variable<String>(feedKind.value);
+    }
+    if (lastCheckedAt.present) {
+      map['last_checked_at'] = Variable<int>(lastCheckedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UpdateFeedChecksCompanion(')
+          ..write('feedKind: $feedKind, ')
+          ..write('lastCheckedAt: $lastCheckedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $EpubSpreadCacheTable extends EpubSpreadCache
+    with TableInfo<$EpubSpreadCacheTable, EpubSpreadCacheRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $EpubSpreadCacheTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookIdMeta = const VerificationMeta('bookId');
+  @override
+  late final GeneratedColumn<String> bookId = GeneratedColumn<String>(
+    'book_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _matchesJsonMeta = const VerificationMeta(
+    'matchesJson',
+  );
+  @override
+  late final GeneratedColumn<String> matchesJson = GeneratedColumn<String>(
+    'matches_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _analyzedAtMeta = const VerificationMeta(
+    'analyzedAt',
+  );
+  @override
+  late final GeneratedColumn<int> analyzedAt = GeneratedColumn<int>(
+    'analyzed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [bookId, matchesJson, analyzedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'epub_spread_cache';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<EpubSpreadCacheRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('book_id')) {
+      context.handle(
+        _bookIdMeta,
+        bookId.isAcceptableOrUnknown(data['book_id']!, _bookIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookIdMeta);
+    }
+    if (data.containsKey('matches_json')) {
+      context.handle(
+        _matchesJsonMeta,
+        matchesJson.isAcceptableOrUnknown(
+          data['matches_json']!,
+          _matchesJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_matchesJsonMeta);
+    }
+    if (data.containsKey('analyzed_at')) {
+      context.handle(
+        _analyzedAtMeta,
+        analyzedAt.isAcceptableOrUnknown(data['analyzed_at']!, _analyzedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_analyzedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {bookId};
+  @override
+  EpubSpreadCacheRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return EpubSpreadCacheRow(
+      bookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_id'],
+      )!,
+      matchesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}matches_json'],
+      )!,
+      analyzedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}analyzed_at'],
+      )!,
+    );
+  }
+
+  @override
+  $EpubSpreadCacheTable createAlias(String alias) {
+    return $EpubSpreadCacheTable(attachedDatabase, alias);
+  }
+}
+
+class EpubSpreadCacheRow extends DataClass
+    implements Insertable<EpubSpreadCacheRow> {
+  /// 书身份（与旧键后缀同口径）。
+  final String bookId;
+
+  /// `{章序号: 与下一章成对}` 的 JSON。
+  final String matchesJson;
+
+  /// 分析完成时刻（毫秒）。
+  final int analyzedAt;
+  const EpubSpreadCacheRow({
+    required this.bookId,
+    required this.matchesJson,
+    required this.analyzedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['book_id'] = Variable<String>(bookId);
+    map['matches_json'] = Variable<String>(matchesJson);
+    map['analyzed_at'] = Variable<int>(analyzedAt);
+    return map;
+  }
+
+  EpubSpreadCacheCompanion toCompanion(bool nullToAbsent) {
+    return EpubSpreadCacheCompanion(
+      bookId: Value(bookId),
+      matchesJson: Value(matchesJson),
+      analyzedAt: Value(analyzedAt),
+    );
+  }
+
+  factory EpubSpreadCacheRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return EpubSpreadCacheRow(
+      bookId: serializer.fromJson<String>(json['bookId']),
+      matchesJson: serializer.fromJson<String>(json['matchesJson']),
+      analyzedAt: serializer.fromJson<int>(json['analyzedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'bookId': serializer.toJson<String>(bookId),
+      'matchesJson': serializer.toJson<String>(matchesJson),
+      'analyzedAt': serializer.toJson<int>(analyzedAt),
+    };
+  }
+
+  EpubSpreadCacheRow copyWith({
+    String? bookId,
+    String? matchesJson,
+    int? analyzedAt,
+  }) => EpubSpreadCacheRow(
+    bookId: bookId ?? this.bookId,
+    matchesJson: matchesJson ?? this.matchesJson,
+    analyzedAt: analyzedAt ?? this.analyzedAt,
+  );
+  EpubSpreadCacheRow copyWithCompanion(EpubSpreadCacheCompanion data) {
+    return EpubSpreadCacheRow(
+      bookId: data.bookId.present ? data.bookId.value : this.bookId,
+      matchesJson: data.matchesJson.present
+          ? data.matchesJson.value
+          : this.matchesJson,
+      analyzedAt: data.analyzedAt.present
+          ? data.analyzedAt.value
+          : this.analyzedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('EpubSpreadCacheRow(')
+          ..write('bookId: $bookId, ')
+          ..write('matchesJson: $matchesJson, ')
+          ..write('analyzedAt: $analyzedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(bookId, matchesJson, analyzedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is EpubSpreadCacheRow &&
+          other.bookId == this.bookId &&
+          other.matchesJson == this.matchesJson &&
+          other.analyzedAt == this.analyzedAt);
+}
+
+class EpubSpreadCacheCompanion extends UpdateCompanion<EpubSpreadCacheRow> {
+  final Value<String> bookId;
+  final Value<String> matchesJson;
+  final Value<int> analyzedAt;
+  final Value<int> rowid;
+  const EpubSpreadCacheCompanion({
+    this.bookId = const Value.absent(),
+    this.matchesJson = const Value.absent(),
+    this.analyzedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  EpubSpreadCacheCompanion.insert({
+    required String bookId,
+    required String matchesJson,
+    required int analyzedAt,
+    this.rowid = const Value.absent(),
+  }) : bookId = Value(bookId),
+       matchesJson = Value(matchesJson),
+       analyzedAt = Value(analyzedAt);
+  static Insertable<EpubSpreadCacheRow> custom({
+    Expression<String>? bookId,
+    Expression<String>? matchesJson,
+    Expression<int>? analyzedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (bookId != null) 'book_id': bookId,
+      if (matchesJson != null) 'matches_json': matchesJson,
+      if (analyzedAt != null) 'analyzed_at': analyzedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  EpubSpreadCacheCompanion copyWith({
+    Value<String>? bookId,
+    Value<String>? matchesJson,
+    Value<int>? analyzedAt,
+    Value<int>? rowid,
+  }) {
+    return EpubSpreadCacheCompanion(
+      bookId: bookId ?? this.bookId,
+      matchesJson: matchesJson ?? this.matchesJson,
+      analyzedAt: analyzedAt ?? this.analyzedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookId.present) {
+      map['book_id'] = Variable<String>(bookId.value);
+    }
+    if (matchesJson.present) {
+      map['matches_json'] = Variable<String>(matchesJson.value);
+    }
+    if (analyzedAt.present) {
+      map['analyzed_at'] = Variable<int>(analyzedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('EpubSpreadCacheCompanion(')
+          ..write('bookId: $bookId, ')
+          ..write('matchesJson: $matchesJson, ')
+          ..write('analyzedAt: $analyzedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $GalgameCaptureMemoriesTable extends GalgameCaptureMemories
+    with TableInfo<$GalgameCaptureMemoriesTable, GalgameCaptureMemoryRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $GalgameCaptureMemoriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _exeKeyMeta = const VerificationMeta('exeKey');
+  @override
+  late final GeneratedColumn<String> exeKey = GeneratedColumn<String>(
+    'exe_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _memoryJsonMeta = const VerificationMeta(
+    'memoryJson',
+  );
+  @override
+  late final GeneratedColumn<String> memoryJson = GeneratedColumn<String>(
+    'memory_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [exeKey, memoryJson, updatedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'galgame_capture_memories';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<GalgameCaptureMemoryRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('exe_key')) {
+      context.handle(
+        _exeKeyMeta,
+        exeKey.isAcceptableOrUnknown(data['exe_key']!, _exeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_exeKeyMeta);
+    }
+    if (data.containsKey('memory_json')) {
+      context.handle(
+        _memoryJsonMeta,
+        memoryJson.isAcceptableOrUnknown(data['memory_json']!, _memoryJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_memoryJsonMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {exeKey};
+  @override
+  GalgameCaptureMemoryRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return GalgameCaptureMemoryRow(
+      exeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}exe_key'],
+      )!,
+      memoryJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}memory_json'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $GalgameCaptureMemoriesTable createAlias(String alias) {
+    return $GalgameCaptureMemoriesTable(attachedDatabase, alias);
+  }
+}
+
+class GalgameCaptureMemoryRow extends DataClass
+    implements Insertable<GalgameCaptureMemoryRow> {
+  /// exe 路径（`_captureMemoryKeyForGame` 的口径）。
+  final String exeKey;
+
+  /// `GalCaptureMemory.toJson()`。
+  final String memoryJson;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const GalgameCaptureMemoryRow({
+    required this.exeKey,
+    required this.memoryJson,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['exe_key'] = Variable<String>(exeKey);
+    map['memory_json'] = Variable<String>(memoryJson);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  GalgameCaptureMemoriesCompanion toCompanion(bool nullToAbsent) {
+    return GalgameCaptureMemoriesCompanion(
+      exeKey: Value(exeKey),
+      memoryJson: Value(memoryJson),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory GalgameCaptureMemoryRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return GalgameCaptureMemoryRow(
+      exeKey: serializer.fromJson<String>(json['exeKey']),
+      memoryJson: serializer.fromJson<String>(json['memoryJson']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'exeKey': serializer.toJson<String>(exeKey),
+      'memoryJson': serializer.toJson<String>(memoryJson),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  GalgameCaptureMemoryRow copyWith({
+    String? exeKey,
+    String? memoryJson,
+    int? updatedAt,
+  }) => GalgameCaptureMemoryRow(
+    exeKey: exeKey ?? this.exeKey,
+    memoryJson: memoryJson ?? this.memoryJson,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  GalgameCaptureMemoryRow copyWithCompanion(
+    GalgameCaptureMemoriesCompanion data,
+  ) {
+    return GalgameCaptureMemoryRow(
+      exeKey: data.exeKey.present ? data.exeKey.value : this.exeKey,
+      memoryJson: data.memoryJson.present
+          ? data.memoryJson.value
+          : this.memoryJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GalgameCaptureMemoryRow(')
+          ..write('exeKey: $exeKey, ')
+          ..write('memoryJson: $memoryJson, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(exeKey, memoryJson, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is GalgameCaptureMemoryRow &&
+          other.exeKey == this.exeKey &&
+          other.memoryJson == this.memoryJson &&
+          other.updatedAt == this.updatedAt);
+}
+
+class GalgameCaptureMemoriesCompanion
+    extends UpdateCompanion<GalgameCaptureMemoryRow> {
+  final Value<String> exeKey;
+  final Value<String> memoryJson;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const GalgameCaptureMemoriesCompanion({
+    this.exeKey = const Value.absent(),
+    this.memoryJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  GalgameCaptureMemoriesCompanion.insert({
+    required String exeKey,
+    required String memoryJson,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : exeKey = Value(exeKey),
+       memoryJson = Value(memoryJson),
+       updatedAt = Value(updatedAt);
+  static Insertable<GalgameCaptureMemoryRow> custom({
+    Expression<String>? exeKey,
+    Expression<String>? memoryJson,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (exeKey != null) 'exe_key': exeKey,
+      if (memoryJson != null) 'memory_json': memoryJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  GalgameCaptureMemoriesCompanion copyWith({
+    Value<String>? exeKey,
+    Value<String>? memoryJson,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return GalgameCaptureMemoriesCompanion(
+      exeKey: exeKey ?? this.exeKey,
+      memoryJson: memoryJson ?? this.memoryJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (exeKey.present) {
+      map['exe_key'] = Variable<String>(exeKey.value);
+    }
+    if (memoryJson.present) {
+      map['memory_json'] = Variable<String>(memoryJson.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GalgameCaptureMemoriesCompanion(')
+          ..write('exeKey: $exeKey, ')
+          ..write('memoryJson: $memoryJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $GalgameLookupSurfacesTable extends GalgameLookupSurfaces
+    with TableInfo<$GalgameLookupSurfacesTable, GalgameLookupSurfaceRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $GalgameLookupSurfacesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _exeKeyMeta = const VerificationMeta('exeKey');
+  @override
+  late final GeneratedColumn<String> exeKey = GeneratedColumn<String>(
+    'exe_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _profileJsonMeta = const VerificationMeta(
+    'profileJson',
+  );
+  @override
+  late final GeneratedColumn<String> profileJson = GeneratedColumn<String>(
+    'profile_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [exeKey, profileJson, updatedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'galgame_lookup_surfaces';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<GalgameLookupSurfaceRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('exe_key')) {
+      context.handle(
+        _exeKeyMeta,
+        exeKey.isAcceptableOrUnknown(data['exe_key']!, _exeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_exeKeyMeta);
+    }
+    if (data.containsKey('profile_json')) {
+      context.handle(
+        _profileJsonMeta,
+        profileJson.isAcceptableOrUnknown(
+          data['profile_json']!,
+          _profileJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_profileJsonMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {exeKey};
+  @override
+  GalgameLookupSurfaceRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return GalgameLookupSurfaceRow(
+      exeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}exe_key'],
+      )!,
+      profileJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}profile_json'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $GalgameLookupSurfacesTable createAlias(String alias) {
+    return $GalgameLookupSurfacesTable(attachedDatabase, alias);
+  }
+}
+
+class GalgameLookupSurfaceRow extends DataClass
+    implements Insertable<GalgameLookupSurfaceRow> {
+  /// exe 路径（`GalLookupSurfaceProfileV1.normalizeExePath` 的口径）。
+  final String exeKey;
+
+  /// 方案 JSON。
+  final String profileJson;
+
+  /// 最近更新时刻（毫秒）。
+  final int updatedAt;
+  const GalgameLookupSurfaceRow({
+    required this.exeKey,
+    required this.profileJson,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['exe_key'] = Variable<String>(exeKey);
+    map['profile_json'] = Variable<String>(profileJson);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  GalgameLookupSurfacesCompanion toCompanion(bool nullToAbsent) {
+    return GalgameLookupSurfacesCompanion(
+      exeKey: Value(exeKey),
+      profileJson: Value(profileJson),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory GalgameLookupSurfaceRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return GalgameLookupSurfaceRow(
+      exeKey: serializer.fromJson<String>(json['exeKey']),
+      profileJson: serializer.fromJson<String>(json['profileJson']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'exeKey': serializer.toJson<String>(exeKey),
+      'profileJson': serializer.toJson<String>(profileJson),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  GalgameLookupSurfaceRow copyWith({
+    String? exeKey,
+    String? profileJson,
+    int? updatedAt,
+  }) => GalgameLookupSurfaceRow(
+    exeKey: exeKey ?? this.exeKey,
+    profileJson: profileJson ?? this.profileJson,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  GalgameLookupSurfaceRow copyWithCompanion(
+    GalgameLookupSurfacesCompanion data,
+  ) {
+    return GalgameLookupSurfaceRow(
+      exeKey: data.exeKey.present ? data.exeKey.value : this.exeKey,
+      profileJson: data.profileJson.present
+          ? data.profileJson.value
+          : this.profileJson,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GalgameLookupSurfaceRow(')
+          ..write('exeKey: $exeKey, ')
+          ..write('profileJson: $profileJson, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(exeKey, profileJson, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is GalgameLookupSurfaceRow &&
+          other.exeKey == this.exeKey &&
+          other.profileJson == this.profileJson &&
+          other.updatedAt == this.updatedAt);
+}
+
+class GalgameLookupSurfacesCompanion
+    extends UpdateCompanion<GalgameLookupSurfaceRow> {
+  final Value<String> exeKey;
+  final Value<String> profileJson;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const GalgameLookupSurfacesCompanion({
+    this.exeKey = const Value.absent(),
+    this.profileJson = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  GalgameLookupSurfacesCompanion.insert({
+    required String exeKey,
+    required String profileJson,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : exeKey = Value(exeKey),
+       profileJson = Value(profileJson),
+       updatedAt = Value(updatedAt);
+  static Insertable<GalgameLookupSurfaceRow> custom({
+    Expression<String>? exeKey,
+    Expression<String>? profileJson,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (exeKey != null) 'exe_key': exeKey,
+      if (profileJson != null) 'profile_json': profileJson,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  GalgameLookupSurfacesCompanion copyWith({
+    Value<String>? exeKey,
+    Value<String>? profileJson,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return GalgameLookupSurfacesCompanion(
+      exeKey: exeKey ?? this.exeKey,
+      profileJson: profileJson ?? this.profileJson,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (exeKey.present) {
+      map['exe_key'] = Variable<String>(exeKey.value);
+    }
+    if (profileJson.present) {
+      map['profile_json'] = Variable<String>(profileJson.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GalgameLookupSurfacesCompanion(')
+          ..write('exeKey: $exeKey, ')
+          ..write('profileJson: $profileJson, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$FushiDatabase extends GeneratedDatabase {
   _$FushiDatabase(QueryExecutor e) : super(e);
   $FushiDatabaseManager get managers => $FushiDatabaseManager(this);
@@ -89443,6 +99233,78 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
   late final $AiAgentActionsTable aiAgentActions = $AiAgentActionsTable(this);
   late final $RemoteAudioBindingsTable remoteAudioBindings =
       $RemoteAudioBindingsTable(this);
+  late final $SchemaMigrationSegmentsTable schemaMigrationSegments =
+      $SchemaMigrationSegmentsTable(this);
+  late final $ManagedFilesTable managedFiles = $ManagedFilesTable(this);
+  late final $ManagedFileRefsTable managedFileRefs = $ManagedFileRefsTable(
+    this,
+  );
+  late final $SourceEntriesTable sourceEntries = $SourceEntriesTable(this);
+  late final $LibraryEnrichmentJobsTable libraryEnrichmentJobs =
+      $LibraryEnrichmentJobsTable(this);
+  late final $VideoProgressRecordsTable videoProgressRecords =
+      $VideoProgressRecordsTable(this);
+  late final $AudiobookIdentitiesTable audiobookIdentities =
+      $AudiobookIdentitiesTable(this);
+  late final $AudiobookProgressRecordsTable audiobookProgressRecords =
+      $AudiobookProgressRecordsTable(this);
+  late final $AudiobookPlaybackSettingsTable audiobookPlaybackSettings =
+      $AudiobookPlaybackSettingsTable(this);
+  late final $LnreaderStoresTable lnreaderStores = $LnreaderStoresTable(this);
+  late final $LnreaderPluginsTable lnreaderPlugins = $LnreaderPluginsTable(
+    this,
+  );
+  late final $LnreaderPluginStorageTable lnreaderPluginStorage =
+      $LnreaderPluginStorageTable(this);
+  late final $VideoPlaybackSettingsTable videoPlaybackSettings =
+      $VideoPlaybackSettingsTable(this);
+  late final $VideoCollectionPlaybackSettingsTable
+  videoCollectionPlaybackSettings = $VideoCollectionPlaybackSettingsTable(this);
+  late final $MediaPlayCoverageTable mediaPlayCoverage =
+      $MediaPlayCoverageTable(this);
+  late final $TtsResumePointsTable ttsResumePoints = $TtsResumePointsTable(
+    this,
+  );
+  late final $AiringCalendarCacheTable airingCalendarCache =
+      $AiringCalendarCacheTable(this);
+  late final $UpdateFeedChecksTable updateFeedChecks = $UpdateFeedChecksTable(
+    this,
+  );
+  late final $EpubSpreadCacheTable epubSpreadCache = $EpubSpreadCacheTable(
+    this,
+  );
+  late final $GalgameCaptureMemoriesTable galgameCaptureMemories =
+      $GalgameCaptureMemoriesTable(this);
+  late final $GalgameLookupSurfacesTable galgameLookupSurfaces =
+      $GalgameLookupSurfacesTable(this);
+  late final Index idxAudiobooksAudiobookId = Index(
+    'idx_audiobooks_audiobook_id',
+    'CREATE UNIQUE INDEX idx_audiobooks_audiobook_id ON audiobooks (audiobook_id) WHERE audiobook_id != \'\'',
+  );
+  late final Index idxSrtBooksAudiobookId = Index(
+    'idx_srt_books_audiobook_id',
+    'CREATE INDEX idx_srt_books_audiobook_id ON srt_books (audiobook_id)',
+  );
+  late final Index idxManagedFilesState = Index(
+    'idx_managed_files_state',
+    'CREATE INDEX idx_managed_files_state ON managed_files (state)',
+  );
+  late final Index idxManagedFilesArea = Index(
+    'idx_managed_files_area',
+    'CREATE INDEX idx_managed_files_area ON managed_files (area_id)',
+  );
+  late final Index idxManagedFileRefsOwner = Index(
+    'idx_managed_file_refs_owner',
+    'CREATE INDEX idx_managed_file_refs_owner ON managed_file_refs (owner_kind, owner_id)',
+  );
+  late final Index idxSourceEntriesMedia = Index(
+    'idx_source_entries_media',
+    'CREATE INDEX idx_source_entries_media ON source_entries (media_type, media_uid)',
+  );
+  late final Index idxSourceEntriesSourceState = Index(
+    'idx_source_entries_source_state',
+    'CREATE INDEX idx_source_entries_source_state ON source_entries (source_id, state)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -89592,6 +99454,34 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     aiAgentSessions,
     aiAgentActions,
     remoteAudioBindings,
+    schemaMigrationSegments,
+    managedFiles,
+    managedFileRefs,
+    sourceEntries,
+    libraryEnrichmentJobs,
+    videoProgressRecords,
+    audiobookIdentities,
+    audiobookProgressRecords,
+    audiobookPlaybackSettings,
+    lnreaderStores,
+    lnreaderPlugins,
+    lnreaderPluginStorage,
+    videoPlaybackSettings,
+    videoCollectionPlaybackSettings,
+    mediaPlayCoverage,
+    ttsResumePoints,
+    airingCalendarCache,
+    updateFeedChecks,
+    epubSpreadCache,
+    galgameCaptureMemories,
+    galgameLookupSurfaces,
+    idxAudiobooksAudiobookId,
+    idxSrtBooksAudiobookId,
+    idxManagedFilesState,
+    idxManagedFilesArea,
+    idxManagedFileRefsOwner,
+    idxSourceEntriesMedia,
+    idxSourceEntriesSourceState,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -90122,6 +100012,32 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('music_playlist_entries', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'media_sources',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('source_entries', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'lnreader_plugins',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('lnreader_plugin_storage', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'media_collections',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [
+        TableUpdate(
+          'video_collection_playback_settings',
+          kind: UpdateKind.delete,
+        ),
+      ],
     ),
   ]);
 }
@@ -90946,6 +100862,7 @@ typedef $$AudiobooksTableCreateCompanionBuilder =
       Value<DateTime?> healthMeasuredAt,
       Value<String?> healthReason,
       Value<bool?> followAudio,
+      Value<String> audiobookId,
     });
 typedef $$AudiobooksTableUpdateCompanionBuilder =
     AudiobooksCompanion Function({
@@ -90960,6 +100877,7 @@ typedef $$AudiobooksTableUpdateCompanionBuilder =
       Value<DateTime?> healthMeasuredAt,
       Value<String?> healthReason,
       Value<bool?> followAudio,
+      Value<String> audiobookId,
     });
 
 class $$AudiobooksTableFilterComposer
@@ -91023,6 +100941,11 @@ class $$AudiobooksTableFilterComposer
 
   ColumnFilters<bool> get followAudio => $composableBuilder(
     column: $table.followAudio,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -91090,6 +101013,11 @@ class $$AudiobooksTableOrderingComposer
     column: $table.followAudio,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$AudiobooksTableAnnotationComposer
@@ -91149,6 +101077,11 @@ class $$AudiobooksTableAnnotationComposer
     column: $table.followAudio,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
+    builder: (column) => column,
+  );
 }
 
 class $$AudiobooksTableTableManager
@@ -91193,6 +101126,7 @@ class $$AudiobooksTableTableManager
                 Value<DateTime?> healthMeasuredAt = const Value.absent(),
                 Value<String?> healthReason = const Value.absent(),
                 Value<bool?> followAudio = const Value.absent(),
+                Value<String> audiobookId = const Value.absent(),
               }) => AudiobooksCompanion(
                 id: id,
                 bookKey: bookKey,
@@ -91205,6 +101139,7 @@ class $$AudiobooksTableTableManager
                 healthMeasuredAt: healthMeasuredAt,
                 healthReason: healthReason,
                 followAudio: followAudio,
+                audiobookId: audiobookId,
               ),
           createCompanionCallback:
               ({
@@ -91219,6 +101154,7 @@ class $$AudiobooksTableTableManager
                 Value<DateTime?> healthMeasuredAt = const Value.absent(),
                 Value<String?> healthReason = const Value.absent(),
                 Value<bool?> followAudio = const Value.absent(),
+                Value<String> audiobookId = const Value.absent(),
               }) => AudiobooksCompanion.insert(
                 id: id,
                 bookKey: bookKey,
@@ -91231,6 +101167,7 @@ class $$AudiobooksTableTableManager
                 healthMeasuredAt: healthMeasuredAt,
                 healthReason: healthReason,
                 followAudio: followAudio,
+                audiobookId: audiobookId,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
@@ -91570,6 +101507,9 @@ typedef $$SrtBooksTableCreateCompanionBuilder =
       Value<int?> localAddedAt,
       Value<String> bookKey,
       Value<String?> language,
+      Value<String> audiobookId,
+      Value<String?> audioMissingDismissedPathsJson,
+      Value<String?> detachedAudioPathsJson,
     });
 typedef $$SrtBooksTableUpdateCompanionBuilder =
     SrtBooksCompanion Function({
@@ -91585,6 +101525,9 @@ typedef $$SrtBooksTableUpdateCompanionBuilder =
       Value<int?> localAddedAt,
       Value<String> bookKey,
       Value<String?> language,
+      Value<String> audiobookId,
+      Value<String?> audioMissingDismissedPathsJson,
+      Value<String?> detachedAudioPathsJson,
     });
 
 class $$SrtBooksTableFilterComposer
@@ -91653,6 +101596,22 @@ class $$SrtBooksTableFilterComposer
 
   ColumnFilters<String> get language => $composableBuilder(
     column: $table.language,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get audioMissingDismissedPathsJson =>
+      $composableBuilder(
+        column: $table.audioMissingDismissedPathsJson,
+        builder: (column) => ColumnFilters(column),
+      );
+
+  ColumnFilters<String> get detachedAudioPathsJson => $composableBuilder(
+    column: $table.detachedAudioPathsJson,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -91725,6 +101684,22 @@ class $$SrtBooksTableOrderingComposer
     column: $table.language,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get audioMissingDismissedPathsJson =>
+      $composableBuilder(
+        column: $table.audioMissingDismissedPathsJson,
+        builder: (column) => ColumnOrderings(column),
+      );
+
+  ColumnOrderings<String> get detachedAudioPathsJson => $composableBuilder(
+    column: $table.detachedAudioPathsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SrtBooksTableAnnotationComposer
@@ -91777,6 +101752,22 @@ class $$SrtBooksTableAnnotationComposer
 
   GeneratedColumn<String> get language =>
       $composableBuilder(column: $table.language, builder: (column) => column);
+
+  GeneratedColumn<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get audioMissingDismissedPathsJson =>
+      $composableBuilder(
+        column: $table.audioMissingDismissedPathsJson,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get detachedAudioPathsJson => $composableBuilder(
+    column: $table.detachedAudioPathsJson,
+    builder: (column) => column,
+  );
 }
 
 class $$SrtBooksTableTableManager
@@ -91822,6 +101813,10 @@ class $$SrtBooksTableTableManager
                 Value<int?> localAddedAt = const Value.absent(),
                 Value<String> bookKey = const Value.absent(),
                 Value<String?> language = const Value.absent(),
+                Value<String> audiobookId = const Value.absent(),
+                Value<String?> audioMissingDismissedPathsJson =
+                    const Value.absent(),
+                Value<String?> detachedAudioPathsJson = const Value.absent(),
               }) => SrtBooksCompanion(
                 id: id,
                 uid: uid,
@@ -91835,6 +101830,9 @@ class $$SrtBooksTableTableManager
                 localAddedAt: localAddedAt,
                 bookKey: bookKey,
                 language: language,
+                audiobookId: audiobookId,
+                audioMissingDismissedPathsJson: audioMissingDismissedPathsJson,
+                detachedAudioPathsJson: detachedAudioPathsJson,
               ),
           createCompanionCallback:
               ({
@@ -91850,6 +101848,10 @@ class $$SrtBooksTableTableManager
                 Value<int?> localAddedAt = const Value.absent(),
                 Value<String> bookKey = const Value.absent(),
                 Value<String?> language = const Value.absent(),
+                Value<String> audiobookId = const Value.absent(),
+                Value<String?> audioMissingDismissedPathsJson =
+                    const Value.absent(),
+                Value<String?> detachedAudioPathsJson = const Value.absent(),
               }) => SrtBooksCompanion.insert(
                 id: id,
                 uid: uid,
@@ -91863,6 +101865,9 @@ class $$SrtBooksTableTableManager
                 localAddedAt: localAddedAt,
                 bookKey: bookKey,
                 language: language,
+                audiobookId: audiobookId,
+                audioMissingDismissedPathsJson: audioMissingDismissedPathsJson,
+                detachedAudioPathsJson: detachedAudioPathsJson,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
@@ -93928,6 +103933,7 @@ typedef $$MediaSourcesTableCreateCompanionBuilder =
       Value<int> sortOrder,
       required int createdAt,
       Value<int?> autoOwnerSourceId,
+      Value<int> lastScanId,
     });
 typedef $$MediaSourcesTableUpdateCompanionBuilder =
     MediaSourcesCompanion Function({
@@ -93947,6 +103953,7 @@ typedef $$MediaSourcesTableUpdateCompanionBuilder =
       Value<int> sortOrder,
       Value<int> createdAt,
       Value<int?> autoOwnerSourceId,
+      Value<int> lastScanId,
     });
 
 final class $$MediaSourcesTableReferences
@@ -94155,6 +104162,24 @@ final class $$MediaSourcesTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<$SourceEntriesTable, List<SourceEntryRow>>
+  _sourceEntriesRefsTable(_$FushiDatabase db) => MultiTypedResultKey.fromTable(
+    db.sourceEntries,
+    aliasName: 'media_sources__id__source_entries__source_id',
+  );
+
+  $$SourceEntriesTableProcessedTableManager get sourceEntriesRefs {
+    final manager = $$SourceEntriesTableTableManager(
+      $_db,
+      $_db.sourceEntries,
+    ).filter((f) => f.sourceId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_sourceEntriesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$MediaSourcesTableFilterComposer
@@ -94238,6 +104263,11 @@ class $$MediaSourcesTableFilterComposer
 
   ColumnFilters<int> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastScanId => $composableBuilder(
+    column: $table.lastScanId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -94471,6 +104501,31 @@ class $$MediaSourcesTableFilterComposer
         );
     return f(composer);
   }
+
+  Expression<bool> sourceEntriesRefs(
+    Expression<bool> Function($$SourceEntriesTableFilterComposer f) f,
+  ) {
+    final $$SourceEntriesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.sourceEntries,
+      getReferencedColumn: (t) => t.sourceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SourceEntriesTableFilterComposer(
+            $db: $db,
+            $table: $db.sourceEntries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$MediaSourcesTableOrderingComposer
@@ -94554,6 +104609,11 @@ class $$MediaSourcesTableOrderingComposer
 
   ColumnOrderings<int> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastScanId => $composableBuilder(
+    column: $table.lastScanId,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -94644,6 +104704,11 @@ class $$MediaSourcesTableAnnotationComposer
 
   GeneratedColumn<int> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get lastScanId => $composableBuilder(
+    column: $table.lastScanId,
+    builder: (column) => column,
+  );
 
   $$MediaSourcesTableAnnotationComposer get autoOwnerSourceId {
     final $$MediaSourcesTableAnnotationComposer composer = $composerBuilder(
@@ -94878,6 +104943,31 @@ class $$MediaSourcesTableAnnotationComposer
         );
     return f(composer);
   }
+
+  Expression<T> sourceEntriesRefs<T extends Object>(
+    Expression<T> Function($$SourceEntriesTableAnnotationComposer a) f,
+  ) {
+    final $$SourceEntriesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.sourceEntries,
+      getReferencedColumn: (t) => t.sourceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$SourceEntriesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.sourceEntries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$MediaSourcesTableTableManager
@@ -94903,6 +104993,7 @@ class $$MediaSourcesTableTableManager
             bool videoSidecarArtifactsRefs,
             bool videoDownloadJobsRefs,
             bool videoDownloadSubscriptionsRefs,
+            bool sourceEntriesRefs,
           })
         > {
   $$MediaSourcesTableTableManager(_$FushiDatabase db, $MediaSourcesTable table)
@@ -94934,6 +105025,7 @@ class $$MediaSourcesTableTableManager
                 Value<int> sortOrder = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
                 Value<int?> autoOwnerSourceId = const Value.absent(),
+                Value<int> lastScanId = const Value.absent(),
               }) => MediaSourcesCompanion(
                 id: id,
                 label: label,
@@ -94951,6 +105043,7 @@ class $$MediaSourcesTableTableManager
                 sortOrder: sortOrder,
                 createdAt: createdAt,
                 autoOwnerSourceId: autoOwnerSourceId,
+                lastScanId: lastScanId,
               ),
           createCompanionCallback:
               ({
@@ -94970,6 +105063,7 @@ class $$MediaSourcesTableTableManager
                 Value<int> sortOrder = const Value.absent(),
                 required int createdAt,
                 Value<int?> autoOwnerSourceId = const Value.absent(),
+                Value<int> lastScanId = const Value.absent(),
               }) => MediaSourcesCompanion.insert(
                 id: id,
                 label: label,
@@ -94987,6 +105081,7 @@ class $$MediaSourcesTableTableManager
                 sortOrder: sortOrder,
                 createdAt: createdAt,
                 autoOwnerSourceId: autoOwnerSourceId,
+                lastScanId: lastScanId,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -95007,6 +105102,7 @@ class $$MediaSourcesTableTableManager
                 videoSidecarArtifactsRefs = false,
                 videoDownloadJobsRefs = false,
                 videoDownloadSubscriptionsRefs = false,
+                sourceEntriesRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -95022,6 +105118,7 @@ class $$MediaSourcesTableTableManager
                     if (videoDownloadJobsRefs) db.videoDownloadJobs,
                     if (videoDownloadSubscriptionsRefs)
                       db.videoDownloadSubscriptions,
+                    if (sourceEntriesRefs) db.sourceEntries,
                   ],
                   addJoins:
                       <
@@ -95227,6 +105324,27 @@ class $$MediaSourcesTableTableManager
                               ),
                           typedResults: items,
                         ),
+                      if (sourceEntriesRefs)
+                        await $_getPrefetchedData<
+                          MediaSourceRow,
+                          $MediaSourcesTable,
+                          SourceEntryRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$MediaSourcesTableReferences
+                              ._sourceEntriesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$MediaSourcesTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).sourceEntriesRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.sourceId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -95257,6 +105375,7 @@ typedef $$MediaSourcesTableProcessedTableManager =
         bool videoSidecarArtifactsRefs,
         bool videoDownloadJobsRefs,
         bool videoDownloadSubscriptionsRefs,
+        bool sourceEntriesRefs,
       })
     >;
 typedef $$EpubBooksTableCreateCompanionBuilder =
@@ -102783,6 +112902,33 @@ final class $$MediaCollectionsTableReferences
       manager.$state.copyWith(prefetchedData: cache),
     );
   }
+
+  static MultiTypedResultKey<
+    $VideoCollectionPlaybackSettingsTable,
+    List<VideoCollectionPlaybackSettingsRow>
+  >
+  _videoCollectionPlaybackSettingsRefsTable(
+    _$FushiDatabase db,
+  ) => MultiTypedResultKey.fromTable(
+    db.videoCollectionPlaybackSettings,
+    aliasName:
+        'media_collections__id__video_collection_playback_settings__collection_id',
+  );
+
+  $$VideoCollectionPlaybackSettingsTableProcessedTableManager
+  get videoCollectionPlaybackSettingsRefs {
+    final manager = $$VideoCollectionPlaybackSettingsTableTableManager(
+      $_db,
+      $_db.videoCollectionPlaybackSettings,
+    ).filter((f) => f.collectionId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _videoCollectionPlaybackSettingsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 }
 
 class $$MediaCollectionsTableFilterComposer
@@ -103027,6 +113173,35 @@ class $$MediaCollectionsTableFilterComposer
               }) => $$VideoDownloadSubscriptionsTableFilterComposer(
                 $db: $db,
                 $table: $db.videoDownloadSubscriptions,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
+  Expression<bool> videoCollectionPlaybackSettingsRefs(
+    Expression<bool> Function(
+      $$VideoCollectionPlaybackSettingsTableFilterComposer f,
+    )
+    f,
+  ) {
+    final $$VideoCollectionPlaybackSettingsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.videoCollectionPlaybackSettings,
+          getReferencedColumn: (t) => t.collectionId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$VideoCollectionPlaybackSettingsTableFilterComposer(
+                $db: $db,
+                $table: $db.videoCollectionPlaybackSettings,
                 $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
                 joinBuilder: joinBuilder,
                 $removeJoinBuilderFromRootComposer:
@@ -103379,6 +113554,35 @@ class $$MediaCollectionsTableAnnotationComposer
         );
     return f(composer);
   }
+
+  Expression<T> videoCollectionPlaybackSettingsRefs<T extends Object>(
+    Expression<T> Function(
+      $$VideoCollectionPlaybackSettingsTableAnnotationComposer a,
+    )
+    f,
+  ) {
+    final $$VideoCollectionPlaybackSettingsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.videoCollectionPlaybackSettings,
+          getReferencedColumn: (t) => t.collectionId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$VideoCollectionPlaybackSettingsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.videoCollectionPlaybackSettings,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$MediaCollectionsTableTableManager
@@ -103401,6 +113605,7 @@ class $$MediaCollectionsTableTableManager
             bool videoMetadataWorksRefs,
             bool videoDownloadJobsRefs,
             bool videoDownloadSubscriptionsRefs,
+            bool videoCollectionPlaybackSettingsRefs,
           })
         > {
   $$MediaCollectionsTableTableManager(
@@ -103512,6 +113717,7 @@ class $$MediaCollectionsTableTableManager
                 videoMetadataWorksRefs = false,
                 videoDownloadJobsRefs = false,
                 videoDownloadSubscriptionsRefs = false,
+                videoCollectionPlaybackSettingsRefs = false,
               }) {
                 return PrefetchHooks(
                   db: db,
@@ -103523,6 +113729,8 @@ class $$MediaCollectionsTableTableManager
                     if (videoDownloadJobsRefs) db.videoDownloadJobs,
                     if (videoDownloadSubscriptionsRefs)
                       db.videoDownloadSubscriptions,
+                    if (videoCollectionPlaybackSettingsRefs)
+                      db.videoCollectionPlaybackSettings,
                   ],
                   addJoins: null,
                   getPrefetchedDataCallback: (items) async {
@@ -103653,6 +113861,27 @@ class $$MediaCollectionsTableTableManager
                               ),
                           typedResults: items,
                         ),
+                      if (videoCollectionPlaybackSettingsRefs)
+                        await $_getPrefetchedData<
+                          MediaCollectionRow,
+                          $MediaCollectionsTable,
+                          VideoCollectionPlaybackSettingsRow
+                        >(
+                          currentTable: table,
+                          referencedTable: $$MediaCollectionsTableReferences
+                              ._videoCollectionPlaybackSettingsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$MediaCollectionsTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).videoCollectionPlaybackSettingsRefs,
+                          referencedItemsForCurrentItem:
+                              (item, referencedItems) => referencedItems.where(
+                                (e) => e.collectionId == item.id,
+                              ),
+                          typedResults: items,
+                        ),
                     ];
                   },
                 );
@@ -103680,6 +113909,7 @@ typedef $$MediaCollectionsTableProcessedTableManager =
         bool videoMetadataWorksRefs,
         bool videoDownloadJobsRefs,
         bool videoDownloadSubscriptionsRefs,
+        bool videoCollectionPlaybackSettingsRefs,
       })
     >;
 typedef $$MediaCollectionItemsTableCreateCompanionBuilder =
@@ -147791,6 +158021,5562 @@ typedef $$RemoteAudioBindingsTableProcessedTableManager =
       RemoteAudioBindingRow,
       PrefetchHooks Function()
     >;
+typedef $$SchemaMigrationSegmentsTableCreateCompanionBuilder =
+    SchemaMigrationSegmentsCompanion Function({
+      required String segmentId,
+      required int schemaVersion,
+      required String kind,
+      required int completedAt,
+      Value<String?> detailJson,
+      Value<int> rowid,
+    });
+typedef $$SchemaMigrationSegmentsTableUpdateCompanionBuilder =
+    SchemaMigrationSegmentsCompanion Function({
+      Value<String> segmentId,
+      Value<int> schemaVersion,
+      Value<String> kind,
+      Value<int> completedAt,
+      Value<String?> detailJson,
+      Value<int> rowid,
+    });
+
+class $$SchemaMigrationSegmentsTableFilterComposer
+    extends Composer<_$FushiDatabase, $SchemaMigrationSegmentsTable> {
+  $$SchemaMigrationSegmentsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get segmentId => $composableBuilder(
+    column: $table.segmentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get schemaVersion => $composableBuilder(
+    column: $table.schemaVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get detailJson => $composableBuilder(
+    column: $table.detailJson,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SchemaMigrationSegmentsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $SchemaMigrationSegmentsTable> {
+  $$SchemaMigrationSegmentsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get segmentId => $composableBuilder(
+    column: $table.segmentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get schemaVersion => $composableBuilder(
+    column: $table.schemaVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get detailJson => $composableBuilder(
+    column: $table.detailJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SchemaMigrationSegmentsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $SchemaMigrationSegmentsTable> {
+  $$SchemaMigrationSegmentsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get segmentId =>
+      $composableBuilder(column: $table.segmentId, builder: (column) => column);
+
+  GeneratedColumn<int> get schemaVersion => $composableBuilder(
+    column: $table.schemaVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get detailJson => $composableBuilder(
+    column: $table.detailJson,
+    builder: (column) => column,
+  );
+}
+
+class $$SchemaMigrationSegmentsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $SchemaMigrationSegmentsTable,
+          SchemaMigrationSegmentRow,
+          $$SchemaMigrationSegmentsTableFilterComposer,
+          $$SchemaMigrationSegmentsTableOrderingComposer,
+          $$SchemaMigrationSegmentsTableAnnotationComposer,
+          $$SchemaMigrationSegmentsTableCreateCompanionBuilder,
+          $$SchemaMigrationSegmentsTableUpdateCompanionBuilder,
+          (
+            SchemaMigrationSegmentRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $SchemaMigrationSegmentsTable,
+              SchemaMigrationSegmentRow
+            >,
+          ),
+          SchemaMigrationSegmentRow,
+          PrefetchHooks Function()
+        > {
+  $$SchemaMigrationSegmentsTableTableManager(
+    _$FushiDatabase db,
+    $SchemaMigrationSegmentsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SchemaMigrationSegmentsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$SchemaMigrationSegmentsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SchemaMigrationSegmentsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> segmentId = const Value.absent(),
+                Value<int> schemaVersion = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<int> completedAt = const Value.absent(),
+                Value<String?> detailJson = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SchemaMigrationSegmentsCompanion(
+                segmentId: segmentId,
+                schemaVersion: schemaVersion,
+                kind: kind,
+                completedAt: completedAt,
+                detailJson: detailJson,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String segmentId,
+                required int schemaVersion,
+                required String kind,
+                required int completedAt,
+                Value<String?> detailJson = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SchemaMigrationSegmentsCompanion.insert(
+                segmentId: segmentId,
+                schemaVersion: schemaVersion,
+                kind: kind,
+                completedAt: completedAt,
+                detailJson: detailJson,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SchemaMigrationSegmentsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $SchemaMigrationSegmentsTable,
+      SchemaMigrationSegmentRow,
+      $$SchemaMigrationSegmentsTableFilterComposer,
+      $$SchemaMigrationSegmentsTableOrderingComposer,
+      $$SchemaMigrationSegmentsTableAnnotationComposer,
+      $$SchemaMigrationSegmentsTableCreateCompanionBuilder,
+      $$SchemaMigrationSegmentsTableUpdateCompanionBuilder,
+      (
+        SchemaMigrationSegmentRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $SchemaMigrationSegmentsTable,
+          SchemaMigrationSegmentRow
+        >,
+      ),
+      SchemaMigrationSegmentRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ManagedFilesTableCreateCompanionBuilder =
+    ManagedFilesCompanion Function({
+      required String rootId,
+      required String relPath,
+      required String areaId,
+      Value<bool> isDir,
+      Value<int?> bytes,
+      Value<String> state,
+      required int stateSince,
+      Value<int> attempts,
+      Value<String?> lastError,
+      required int createdAt,
+      Value<int?> lastVerifiedAt,
+      Value<int> rowid,
+    });
+typedef $$ManagedFilesTableUpdateCompanionBuilder =
+    ManagedFilesCompanion Function({
+      Value<String> rootId,
+      Value<String> relPath,
+      Value<String> areaId,
+      Value<bool> isDir,
+      Value<int?> bytes,
+      Value<String> state,
+      Value<int> stateSince,
+      Value<int> attempts,
+      Value<String?> lastError,
+      Value<int> createdAt,
+      Value<int?> lastVerifiedAt,
+      Value<int> rowid,
+    });
+
+class $$ManagedFilesTableFilterComposer
+    extends Composer<_$FushiDatabase, $ManagedFilesTable> {
+  $$ManagedFilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get rootId => $composableBuilder(
+    column: $table.rootId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get relPath => $composableBuilder(
+    column: $table.relPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get areaId => $composableBuilder(
+    column: $table.areaId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isDir => $composableBuilder(
+    column: $table.isDir,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get bytes => $composableBuilder(
+    column: $table.bytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get stateSince => $composableBuilder(
+    column: $table.stateSince,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastVerifiedAt => $composableBuilder(
+    column: $table.lastVerifiedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ManagedFilesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $ManagedFilesTable> {
+  $$ManagedFilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get rootId => $composableBuilder(
+    column: $table.rootId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get relPath => $composableBuilder(
+    column: $table.relPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get areaId => $composableBuilder(
+    column: $table.areaId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isDir => $composableBuilder(
+    column: $table.isDir,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get bytes => $composableBuilder(
+    column: $table.bytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get stateSince => $composableBuilder(
+    column: $table.stateSince,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastVerifiedAt => $composableBuilder(
+    column: $table.lastVerifiedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ManagedFilesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $ManagedFilesTable> {
+  $$ManagedFilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get rootId =>
+      $composableBuilder(column: $table.rootId, builder: (column) => column);
+
+  GeneratedColumn<String> get relPath =>
+      $composableBuilder(column: $table.relPath, builder: (column) => column);
+
+  GeneratedColumn<String> get areaId =>
+      $composableBuilder(column: $table.areaId, builder: (column) => column);
+
+  GeneratedColumn<bool> get isDir =>
+      $composableBuilder(column: $table.isDir, builder: (column) => column);
+
+  GeneratedColumn<int> get bytes =>
+      $composableBuilder(column: $table.bytes, builder: (column) => column);
+
+  GeneratedColumn<String> get state =>
+      $composableBuilder(column: $table.state, builder: (column) => column);
+
+  GeneratedColumn<int> get stateSince => $composableBuilder(
+    column: $table.stateSince,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<String> get lastError =>
+      $composableBuilder(column: $table.lastError, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get lastVerifiedAt => $composableBuilder(
+    column: $table.lastVerifiedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$ManagedFilesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $ManagedFilesTable,
+          ManagedFileRow,
+          $$ManagedFilesTableFilterComposer,
+          $$ManagedFilesTableOrderingComposer,
+          $$ManagedFilesTableAnnotationComposer,
+          $$ManagedFilesTableCreateCompanionBuilder,
+          $$ManagedFilesTableUpdateCompanionBuilder,
+          (
+            ManagedFileRow,
+            BaseReferences<_$FushiDatabase, $ManagedFilesTable, ManagedFileRow>,
+          ),
+          ManagedFileRow,
+          PrefetchHooks Function()
+        > {
+  $$ManagedFilesTableTableManager(_$FushiDatabase db, $ManagedFilesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ManagedFilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ManagedFilesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ManagedFilesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> rootId = const Value.absent(),
+                Value<String> relPath = const Value.absent(),
+                Value<String> areaId = const Value.absent(),
+                Value<bool> isDir = const Value.absent(),
+                Value<int?> bytes = const Value.absent(),
+                Value<String> state = const Value.absent(),
+                Value<int> stateSince = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int?> lastVerifiedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ManagedFilesCompanion(
+                rootId: rootId,
+                relPath: relPath,
+                areaId: areaId,
+                isDir: isDir,
+                bytes: bytes,
+                state: state,
+                stateSince: stateSince,
+                attempts: attempts,
+                lastError: lastError,
+                createdAt: createdAt,
+                lastVerifiedAt: lastVerifiedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String rootId,
+                required String relPath,
+                required String areaId,
+                Value<bool> isDir = const Value.absent(),
+                Value<int?> bytes = const Value.absent(),
+                Value<String> state = const Value.absent(),
+                required int stateSince,
+                Value<int> attempts = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                required int createdAt,
+                Value<int?> lastVerifiedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ManagedFilesCompanion.insert(
+                rootId: rootId,
+                relPath: relPath,
+                areaId: areaId,
+                isDir: isDir,
+                bytes: bytes,
+                state: state,
+                stateSince: stateSince,
+                attempts: attempts,
+                lastError: lastError,
+                createdAt: createdAt,
+                lastVerifiedAt: lastVerifiedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ManagedFilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $ManagedFilesTable,
+      ManagedFileRow,
+      $$ManagedFilesTableFilterComposer,
+      $$ManagedFilesTableOrderingComposer,
+      $$ManagedFilesTableAnnotationComposer,
+      $$ManagedFilesTableCreateCompanionBuilder,
+      $$ManagedFilesTableUpdateCompanionBuilder,
+      (
+        ManagedFileRow,
+        BaseReferences<_$FushiDatabase, $ManagedFilesTable, ManagedFileRow>,
+      ),
+      ManagedFileRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ManagedFileRefsTableCreateCompanionBuilder =
+    ManagedFileRefsCompanion Function({
+      required String rootId,
+      required String relPath,
+      required String ownerKind,
+      required String ownerId,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$ManagedFileRefsTableUpdateCompanionBuilder =
+    ManagedFileRefsCompanion Function({
+      Value<String> rootId,
+      Value<String> relPath,
+      Value<String> ownerKind,
+      Value<String> ownerId,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$ManagedFileRefsTableFilterComposer
+    extends Composer<_$FushiDatabase, $ManagedFileRefsTable> {
+  $$ManagedFileRefsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get rootId => $composableBuilder(
+    column: $table.rootId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get relPath => $composableBuilder(
+    column: $table.relPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerKind => $composableBuilder(
+    column: $table.ownerKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ManagedFileRefsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $ManagedFileRefsTable> {
+  $$ManagedFileRefsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get rootId => $composableBuilder(
+    column: $table.rootId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get relPath => $composableBuilder(
+    column: $table.relPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerKind => $composableBuilder(
+    column: $table.ownerKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ManagedFileRefsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $ManagedFileRefsTable> {
+  $$ManagedFileRefsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get rootId =>
+      $composableBuilder(column: $table.rootId, builder: (column) => column);
+
+  GeneratedColumn<String> get relPath =>
+      $composableBuilder(column: $table.relPath, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerKind =>
+      $composableBuilder(column: $table.ownerKind, builder: (column) => column);
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$ManagedFileRefsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $ManagedFileRefsTable,
+          ManagedFileRefRow,
+          $$ManagedFileRefsTableFilterComposer,
+          $$ManagedFileRefsTableOrderingComposer,
+          $$ManagedFileRefsTableAnnotationComposer,
+          $$ManagedFileRefsTableCreateCompanionBuilder,
+          $$ManagedFileRefsTableUpdateCompanionBuilder,
+          (
+            ManagedFileRefRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $ManagedFileRefsTable,
+              ManagedFileRefRow
+            >,
+          ),
+          ManagedFileRefRow,
+          PrefetchHooks Function()
+        > {
+  $$ManagedFileRefsTableTableManager(
+    _$FushiDatabase db,
+    $ManagedFileRefsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ManagedFileRefsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ManagedFileRefsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ManagedFileRefsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> rootId = const Value.absent(),
+                Value<String> relPath = const Value.absent(),
+                Value<String> ownerKind = const Value.absent(),
+                Value<String> ownerId = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ManagedFileRefsCompanion(
+                rootId: rootId,
+                relPath: relPath,
+                ownerKind: ownerKind,
+                ownerId: ownerId,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String rootId,
+                required String relPath,
+                required String ownerKind,
+                required String ownerId,
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ManagedFileRefsCompanion.insert(
+                rootId: rootId,
+                relPath: relPath,
+                ownerKind: ownerKind,
+                ownerId: ownerId,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ManagedFileRefsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $ManagedFileRefsTable,
+      ManagedFileRefRow,
+      $$ManagedFileRefsTableFilterComposer,
+      $$ManagedFileRefsTableOrderingComposer,
+      $$ManagedFileRefsTableAnnotationComposer,
+      $$ManagedFileRefsTableCreateCompanionBuilder,
+      $$ManagedFileRefsTableUpdateCompanionBuilder,
+      (
+        ManagedFileRefRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $ManagedFileRefsTable,
+          ManagedFileRefRow
+        >,
+      ),
+      ManagedFileRefRow,
+      PrefetchHooks Function()
+    >;
+typedef $$SourceEntriesTableCreateCompanionBuilder =
+    SourceEntriesCompanion Function({
+      required int sourceId,
+      required String relPath,
+      required String entryRole,
+      required String mediaType,
+      Value<String?> mediaUid,
+      Value<String?> unitSignature,
+      Value<int?> sizeBytes,
+      Value<int?> mtimeMs,
+      Value<String?> contentFp,
+      Value<String> state,
+      Value<int?> firstMissingAt,
+      Value<int?> lastSeenScanId,
+      Value<int> rowid,
+    });
+typedef $$SourceEntriesTableUpdateCompanionBuilder =
+    SourceEntriesCompanion Function({
+      Value<int> sourceId,
+      Value<String> relPath,
+      Value<String> entryRole,
+      Value<String> mediaType,
+      Value<String?> mediaUid,
+      Value<String?> unitSignature,
+      Value<int?> sizeBytes,
+      Value<int?> mtimeMs,
+      Value<String?> contentFp,
+      Value<String> state,
+      Value<int?> firstMissingAt,
+      Value<int?> lastSeenScanId,
+      Value<int> rowid,
+    });
+
+final class $$SourceEntriesTableReferences
+    extends
+        BaseReferences<_$FushiDatabase, $SourceEntriesTable, SourceEntryRow> {
+  $$SourceEntriesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $MediaSourcesTable _sourceIdTable(_$FushiDatabase db) => db
+      .mediaSources
+      .createAlias('source_entries__source_id__media_sources__id');
+
+  $$MediaSourcesTableProcessedTableManager get sourceId {
+    final $_column = $_itemColumn<int>('source_id')!;
+
+    final manager = $$MediaSourcesTableTableManager(
+      $_db,
+      $_db.mediaSources,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_sourceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$SourceEntriesTableFilterComposer
+    extends Composer<_$FushiDatabase, $SourceEntriesTable> {
+  $$SourceEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get relPath => $composableBuilder(
+    column: $table.relPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get entryRole => $composableBuilder(
+    column: $table.entryRole,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaType => $composableBuilder(
+    column: $table.mediaType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaUid => $composableBuilder(
+    column: $table.mediaUid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get unitSignature => $composableBuilder(
+    column: $table.unitSignature,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sizeBytes => $composableBuilder(
+    column: $table.sizeBytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get mtimeMs => $composableBuilder(
+    column: $table.mtimeMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentFp => $composableBuilder(
+    column: $table.contentFp,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get firstMissingAt => $composableBuilder(
+    column: $table.firstMissingAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastSeenScanId => $composableBuilder(
+    column: $table.lastSeenScanId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$MediaSourcesTableFilterComposer get sourceId {
+    final $$MediaSourcesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceId,
+      referencedTable: $db.mediaSources,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MediaSourcesTableFilterComposer(
+            $db: $db,
+            $table: $db.mediaSources,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SourceEntriesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $SourceEntriesTable> {
+  $$SourceEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get relPath => $composableBuilder(
+    column: $table.relPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get entryRole => $composableBuilder(
+    column: $table.entryRole,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mediaType => $composableBuilder(
+    column: $table.mediaType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mediaUid => $composableBuilder(
+    column: $table.mediaUid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get unitSignature => $composableBuilder(
+    column: $table.unitSignature,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sizeBytes => $composableBuilder(
+    column: $table.sizeBytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get mtimeMs => $composableBuilder(
+    column: $table.mtimeMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentFp => $composableBuilder(
+    column: $table.contentFp,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get firstMissingAt => $composableBuilder(
+    column: $table.firstMissingAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastSeenScanId => $composableBuilder(
+    column: $table.lastSeenScanId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$MediaSourcesTableOrderingComposer get sourceId {
+    final $$MediaSourcesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceId,
+      referencedTable: $db.mediaSources,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MediaSourcesTableOrderingComposer(
+            $db: $db,
+            $table: $db.mediaSources,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SourceEntriesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $SourceEntriesTable> {
+  $$SourceEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get relPath =>
+      $composableBuilder(column: $table.relPath, builder: (column) => column);
+
+  GeneratedColumn<String> get entryRole =>
+      $composableBuilder(column: $table.entryRole, builder: (column) => column);
+
+  GeneratedColumn<String> get mediaType =>
+      $composableBuilder(column: $table.mediaType, builder: (column) => column);
+
+  GeneratedColumn<String> get mediaUid =>
+      $composableBuilder(column: $table.mediaUid, builder: (column) => column);
+
+  GeneratedColumn<String> get unitSignature => $composableBuilder(
+    column: $table.unitSignature,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sizeBytes =>
+      $composableBuilder(column: $table.sizeBytes, builder: (column) => column);
+
+  GeneratedColumn<int> get mtimeMs =>
+      $composableBuilder(column: $table.mtimeMs, builder: (column) => column);
+
+  GeneratedColumn<String> get contentFp =>
+      $composableBuilder(column: $table.contentFp, builder: (column) => column);
+
+  GeneratedColumn<String> get state =>
+      $composableBuilder(column: $table.state, builder: (column) => column);
+
+  GeneratedColumn<int> get firstMissingAt => $composableBuilder(
+    column: $table.firstMissingAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastSeenScanId => $composableBuilder(
+    column: $table.lastSeenScanId,
+    builder: (column) => column,
+  );
+
+  $$MediaSourcesTableAnnotationComposer get sourceId {
+    final $$MediaSourcesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.sourceId,
+      referencedTable: $db.mediaSources,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MediaSourcesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.mediaSources,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$SourceEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $SourceEntriesTable,
+          SourceEntryRow,
+          $$SourceEntriesTableFilterComposer,
+          $$SourceEntriesTableOrderingComposer,
+          $$SourceEntriesTableAnnotationComposer,
+          $$SourceEntriesTableCreateCompanionBuilder,
+          $$SourceEntriesTableUpdateCompanionBuilder,
+          (SourceEntryRow, $$SourceEntriesTableReferences),
+          SourceEntryRow,
+          PrefetchHooks Function({bool sourceId})
+        > {
+  $$SourceEntriesTableTableManager(
+    _$FushiDatabase db,
+    $SourceEntriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SourceEntriesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SourceEntriesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SourceEntriesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> sourceId = const Value.absent(),
+                Value<String> relPath = const Value.absent(),
+                Value<String> entryRole = const Value.absent(),
+                Value<String> mediaType = const Value.absent(),
+                Value<String?> mediaUid = const Value.absent(),
+                Value<String?> unitSignature = const Value.absent(),
+                Value<int?> sizeBytes = const Value.absent(),
+                Value<int?> mtimeMs = const Value.absent(),
+                Value<String?> contentFp = const Value.absent(),
+                Value<String> state = const Value.absent(),
+                Value<int?> firstMissingAt = const Value.absent(),
+                Value<int?> lastSeenScanId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SourceEntriesCompanion(
+                sourceId: sourceId,
+                relPath: relPath,
+                entryRole: entryRole,
+                mediaType: mediaType,
+                mediaUid: mediaUid,
+                unitSignature: unitSignature,
+                sizeBytes: sizeBytes,
+                mtimeMs: mtimeMs,
+                contentFp: contentFp,
+                state: state,
+                firstMissingAt: firstMissingAt,
+                lastSeenScanId: lastSeenScanId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int sourceId,
+                required String relPath,
+                required String entryRole,
+                required String mediaType,
+                Value<String?> mediaUid = const Value.absent(),
+                Value<String?> unitSignature = const Value.absent(),
+                Value<int?> sizeBytes = const Value.absent(),
+                Value<int?> mtimeMs = const Value.absent(),
+                Value<String?> contentFp = const Value.absent(),
+                Value<String> state = const Value.absent(),
+                Value<int?> firstMissingAt = const Value.absent(),
+                Value<int?> lastSeenScanId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SourceEntriesCompanion.insert(
+                sourceId: sourceId,
+                relPath: relPath,
+                entryRole: entryRole,
+                mediaType: mediaType,
+                mediaUid: mediaUid,
+                unitSignature: unitSignature,
+                sizeBytes: sizeBytes,
+                mtimeMs: mtimeMs,
+                contentFp: contentFp,
+                state: state,
+                firstMissingAt: firstMissingAt,
+                lastSeenScanId: lastSeenScanId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$SourceEntriesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({sourceId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (sourceId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.sourceId,
+                                referencedTable: $$SourceEntriesTableReferences
+                                    ._sourceIdTable(db),
+                                referencedColumn: $$SourceEntriesTableReferences
+                                    ._sourceIdTable(db)
+                                    .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$SourceEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $SourceEntriesTable,
+      SourceEntryRow,
+      $$SourceEntriesTableFilterComposer,
+      $$SourceEntriesTableOrderingComposer,
+      $$SourceEntriesTableAnnotationComposer,
+      $$SourceEntriesTableCreateCompanionBuilder,
+      $$SourceEntriesTableUpdateCompanionBuilder,
+      (SourceEntryRow, $$SourceEntriesTableReferences),
+      SourceEntryRow,
+      PrefetchHooks Function({bool sourceId})
+    >;
+typedef $$LibraryEnrichmentJobsTableCreateCompanionBuilder =
+    LibraryEnrichmentJobsCompanion Function({
+      Value<int> jobId,
+      required String unitType,
+      required String unitUid,
+      required String jobKind,
+      Value<String> state,
+      Value<String?> inputSignature,
+      Value<int> attempts,
+      Value<String?> lastError,
+      Value<String?> claimedBy,
+      required int createdAt,
+      required int updatedAt,
+    });
+typedef $$LibraryEnrichmentJobsTableUpdateCompanionBuilder =
+    LibraryEnrichmentJobsCompanion Function({
+      Value<int> jobId,
+      Value<String> unitType,
+      Value<String> unitUid,
+      Value<String> jobKind,
+      Value<String> state,
+      Value<String?> inputSignature,
+      Value<int> attempts,
+      Value<String?> lastError,
+      Value<String?> claimedBy,
+      Value<int> createdAt,
+      Value<int> updatedAt,
+    });
+
+class $$LibraryEnrichmentJobsTableFilterComposer
+    extends Composer<_$FushiDatabase, $LibraryEnrichmentJobsTable> {
+  $$LibraryEnrichmentJobsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get jobId => $composableBuilder(
+    column: $table.jobId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get unitType => $composableBuilder(
+    column: $table.unitType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get unitUid => $composableBuilder(
+    column: $table.unitUid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get jobKind => $composableBuilder(
+    column: $table.jobKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get inputSignature => $composableBuilder(
+    column: $table.inputSignature,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get claimedBy => $composableBuilder(
+    column: $table.claimedBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$LibraryEnrichmentJobsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $LibraryEnrichmentJobsTable> {
+  $$LibraryEnrichmentJobsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get jobId => $composableBuilder(
+    column: $table.jobId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get unitType => $composableBuilder(
+    column: $table.unitType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get unitUid => $composableBuilder(
+    column: $table.unitUid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get jobKind => $composableBuilder(
+    column: $table.jobKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get inputSignature => $composableBuilder(
+    column: $table.inputSignature,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastError => $composableBuilder(
+    column: $table.lastError,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get claimedBy => $composableBuilder(
+    column: $table.claimedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$LibraryEnrichmentJobsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $LibraryEnrichmentJobsTable> {
+  $$LibraryEnrichmentJobsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get jobId =>
+      $composableBuilder(column: $table.jobId, builder: (column) => column);
+
+  GeneratedColumn<String> get unitType =>
+      $composableBuilder(column: $table.unitType, builder: (column) => column);
+
+  GeneratedColumn<String> get unitUid =>
+      $composableBuilder(column: $table.unitUid, builder: (column) => column);
+
+  GeneratedColumn<String> get jobKind =>
+      $composableBuilder(column: $table.jobKind, builder: (column) => column);
+
+  GeneratedColumn<String> get state =>
+      $composableBuilder(column: $table.state, builder: (column) => column);
+
+  GeneratedColumn<String> get inputSignature => $composableBuilder(
+    column: $table.inputSignature,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<String> get lastError =>
+      $composableBuilder(column: $table.lastError, builder: (column) => column);
+
+  GeneratedColumn<String> get claimedBy =>
+      $composableBuilder(column: $table.claimedBy, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$LibraryEnrichmentJobsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $LibraryEnrichmentJobsTable,
+          LibraryEnrichmentJobRow,
+          $$LibraryEnrichmentJobsTableFilterComposer,
+          $$LibraryEnrichmentJobsTableOrderingComposer,
+          $$LibraryEnrichmentJobsTableAnnotationComposer,
+          $$LibraryEnrichmentJobsTableCreateCompanionBuilder,
+          $$LibraryEnrichmentJobsTableUpdateCompanionBuilder,
+          (
+            LibraryEnrichmentJobRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $LibraryEnrichmentJobsTable,
+              LibraryEnrichmentJobRow
+            >,
+          ),
+          LibraryEnrichmentJobRow,
+          PrefetchHooks Function()
+        > {
+  $$LibraryEnrichmentJobsTableTableManager(
+    _$FushiDatabase db,
+    $LibraryEnrichmentJobsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LibraryEnrichmentJobsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$LibraryEnrichmentJobsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$LibraryEnrichmentJobsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> jobId = const Value.absent(),
+                Value<String> unitType = const Value.absent(),
+                Value<String> unitUid = const Value.absent(),
+                Value<String> jobKind = const Value.absent(),
+                Value<String> state = const Value.absent(),
+                Value<String?> inputSignature = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<String?> claimedBy = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+              }) => LibraryEnrichmentJobsCompanion(
+                jobId: jobId,
+                unitType: unitType,
+                unitUid: unitUid,
+                jobKind: jobKind,
+                state: state,
+                inputSignature: inputSignature,
+                attempts: attempts,
+                lastError: lastError,
+                claimedBy: claimedBy,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> jobId = const Value.absent(),
+                required String unitType,
+                required String unitUid,
+                required String jobKind,
+                Value<String> state = const Value.absent(),
+                Value<String?> inputSignature = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<String?> lastError = const Value.absent(),
+                Value<String?> claimedBy = const Value.absent(),
+                required int createdAt,
+                required int updatedAt,
+              }) => LibraryEnrichmentJobsCompanion.insert(
+                jobId: jobId,
+                unitType: unitType,
+                unitUid: unitUid,
+                jobKind: jobKind,
+                state: state,
+                inputSignature: inputSignature,
+                attempts: attempts,
+                lastError: lastError,
+                claimedBy: claimedBy,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$LibraryEnrichmentJobsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $LibraryEnrichmentJobsTable,
+      LibraryEnrichmentJobRow,
+      $$LibraryEnrichmentJobsTableFilterComposer,
+      $$LibraryEnrichmentJobsTableOrderingComposer,
+      $$LibraryEnrichmentJobsTableAnnotationComposer,
+      $$LibraryEnrichmentJobsTableCreateCompanionBuilder,
+      $$LibraryEnrichmentJobsTableUpdateCompanionBuilder,
+      (
+        LibraryEnrichmentJobRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $LibraryEnrichmentJobsTable,
+          LibraryEnrichmentJobRow
+        >,
+      ),
+      LibraryEnrichmentJobRow,
+      PrefetchHooks Function()
+    >;
+typedef $$VideoProgressRecordsTableCreateCompanionBuilder =
+    VideoProgressRecordsCompanion Function({
+      required String videoUid,
+      Value<int> episodeIndex,
+      Value<int> positionMs,
+      Value<int> positionAt,
+      Value<int?> durationMs,
+      Value<int?> completedAt,
+      Value<int> completedStampAt,
+      Value<int> rowid,
+    });
+typedef $$VideoProgressRecordsTableUpdateCompanionBuilder =
+    VideoProgressRecordsCompanion Function({
+      Value<String> videoUid,
+      Value<int> episodeIndex,
+      Value<int> positionMs,
+      Value<int> positionAt,
+      Value<int?> durationMs,
+      Value<int?> completedAt,
+      Value<int> completedStampAt,
+      Value<int> rowid,
+    });
+
+class $$VideoProgressRecordsTableFilterComposer
+    extends Composer<_$FushiDatabase, $VideoProgressRecordsTable> {
+  $$VideoProgressRecordsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get videoUid => $composableBuilder(
+    column: $table.videoUid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get episodeIndex => $composableBuilder(
+    column: $table.episodeIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get positionAt => $composableBuilder(
+    column: $table.positionAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get completedStampAt => $composableBuilder(
+    column: $table.completedStampAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$VideoProgressRecordsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $VideoProgressRecordsTable> {
+  $$VideoProgressRecordsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get videoUid => $composableBuilder(
+    column: $table.videoUid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get episodeIndex => $composableBuilder(
+    column: $table.episodeIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get positionAt => $composableBuilder(
+    column: $table.positionAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get completedStampAt => $composableBuilder(
+    column: $table.completedStampAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$VideoProgressRecordsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $VideoProgressRecordsTable> {
+  $$VideoProgressRecordsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get videoUid =>
+      $composableBuilder(column: $table.videoUid, builder: (column) => column);
+
+  GeneratedColumn<int> get episodeIndex => $composableBuilder(
+    column: $table.episodeIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get positionAt => $composableBuilder(
+    column: $table.positionAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get completedStampAt => $composableBuilder(
+    column: $table.completedStampAt,
+    builder: (column) => column,
+  );
+}
+
+class $$VideoProgressRecordsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $VideoProgressRecordsTable,
+          VideoProgressRow,
+          $$VideoProgressRecordsTableFilterComposer,
+          $$VideoProgressRecordsTableOrderingComposer,
+          $$VideoProgressRecordsTableAnnotationComposer,
+          $$VideoProgressRecordsTableCreateCompanionBuilder,
+          $$VideoProgressRecordsTableUpdateCompanionBuilder,
+          (
+            VideoProgressRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $VideoProgressRecordsTable,
+              VideoProgressRow
+            >,
+          ),
+          VideoProgressRow,
+          PrefetchHooks Function()
+        > {
+  $$VideoProgressRecordsTableTableManager(
+    _$FushiDatabase db,
+    $VideoProgressRecordsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VideoProgressRecordsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$VideoProgressRecordsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$VideoProgressRecordsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> videoUid = const Value.absent(),
+                Value<int> episodeIndex = const Value.absent(),
+                Value<int> positionMs = const Value.absent(),
+                Value<int> positionAt = const Value.absent(),
+                Value<int?> durationMs = const Value.absent(),
+                Value<int?> completedAt = const Value.absent(),
+                Value<int> completedStampAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VideoProgressRecordsCompanion(
+                videoUid: videoUid,
+                episodeIndex: episodeIndex,
+                positionMs: positionMs,
+                positionAt: positionAt,
+                durationMs: durationMs,
+                completedAt: completedAt,
+                completedStampAt: completedStampAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String videoUid,
+                Value<int> episodeIndex = const Value.absent(),
+                Value<int> positionMs = const Value.absent(),
+                Value<int> positionAt = const Value.absent(),
+                Value<int?> durationMs = const Value.absent(),
+                Value<int?> completedAt = const Value.absent(),
+                Value<int> completedStampAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VideoProgressRecordsCompanion.insert(
+                videoUid: videoUid,
+                episodeIndex: episodeIndex,
+                positionMs: positionMs,
+                positionAt: positionAt,
+                durationMs: durationMs,
+                completedAt: completedAt,
+                completedStampAt: completedStampAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$VideoProgressRecordsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $VideoProgressRecordsTable,
+      VideoProgressRow,
+      $$VideoProgressRecordsTableFilterComposer,
+      $$VideoProgressRecordsTableOrderingComposer,
+      $$VideoProgressRecordsTableAnnotationComposer,
+      $$VideoProgressRecordsTableCreateCompanionBuilder,
+      $$VideoProgressRecordsTableUpdateCompanionBuilder,
+      (
+        VideoProgressRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $VideoProgressRecordsTable,
+          VideoProgressRow
+        >,
+      ),
+      VideoProgressRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AudiobookIdentitiesTableCreateCompanionBuilder =
+    AudiobookIdentitiesCompanion Function({
+      required String audiobookId,
+      required String textBinding,
+      Value<String?> bookKey,
+      Value<String?> srtUid,
+      required String progressKey,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$AudiobookIdentitiesTableUpdateCompanionBuilder =
+    AudiobookIdentitiesCompanion Function({
+      Value<String> audiobookId,
+      Value<String> textBinding,
+      Value<String?> bookKey,
+      Value<String?> srtUid,
+      Value<String> progressKey,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$AudiobookIdentitiesTableFilterComposer
+    extends Composer<_$FushiDatabase, $AudiobookIdentitiesTable> {
+  $$AudiobookIdentitiesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get textBinding => $composableBuilder(
+    column: $table.textBinding,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get srtUid => $composableBuilder(
+    column: $table.srtUid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AudiobookIdentitiesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $AudiobookIdentitiesTable> {
+  $$AudiobookIdentitiesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get textBinding => $composableBuilder(
+    column: $table.textBinding,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get srtUid => $composableBuilder(
+    column: $table.srtUid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AudiobookIdentitiesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $AudiobookIdentitiesTable> {
+  $$AudiobookIdentitiesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get audiobookId => $composableBuilder(
+    column: $table.audiobookId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get textBinding => $composableBuilder(
+    column: $table.textBinding,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get bookKey =>
+      $composableBuilder(column: $table.bookKey, builder: (column) => column);
+
+  GeneratedColumn<String> get srtUid =>
+      $composableBuilder(column: $table.srtUid, builder: (column) => column);
+
+  GeneratedColumn<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$AudiobookIdentitiesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $AudiobookIdentitiesTable,
+          AudiobookIdentityRow,
+          $$AudiobookIdentitiesTableFilterComposer,
+          $$AudiobookIdentitiesTableOrderingComposer,
+          $$AudiobookIdentitiesTableAnnotationComposer,
+          $$AudiobookIdentitiesTableCreateCompanionBuilder,
+          $$AudiobookIdentitiesTableUpdateCompanionBuilder,
+          (
+            AudiobookIdentityRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $AudiobookIdentitiesTable,
+              AudiobookIdentityRow
+            >,
+          ),
+          AudiobookIdentityRow,
+          PrefetchHooks Function()
+        > {
+  $$AudiobookIdentitiesTableTableManager(
+    _$FushiDatabase db,
+    $AudiobookIdentitiesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AudiobookIdentitiesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AudiobookIdentitiesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$AudiobookIdentitiesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> audiobookId = const Value.absent(),
+                Value<String> textBinding = const Value.absent(),
+                Value<String?> bookKey = const Value.absent(),
+                Value<String?> srtUid = const Value.absent(),
+                Value<String> progressKey = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AudiobookIdentitiesCompanion(
+                audiobookId: audiobookId,
+                textBinding: textBinding,
+                bookKey: bookKey,
+                srtUid: srtUid,
+                progressKey: progressKey,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String audiobookId,
+                required String textBinding,
+                Value<String?> bookKey = const Value.absent(),
+                Value<String?> srtUid = const Value.absent(),
+                required String progressKey,
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => AudiobookIdentitiesCompanion.insert(
+                audiobookId: audiobookId,
+                textBinding: textBinding,
+                bookKey: bookKey,
+                srtUid: srtUid,
+                progressKey: progressKey,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AudiobookIdentitiesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $AudiobookIdentitiesTable,
+      AudiobookIdentityRow,
+      $$AudiobookIdentitiesTableFilterComposer,
+      $$AudiobookIdentitiesTableOrderingComposer,
+      $$AudiobookIdentitiesTableAnnotationComposer,
+      $$AudiobookIdentitiesTableCreateCompanionBuilder,
+      $$AudiobookIdentitiesTableUpdateCompanionBuilder,
+      (
+        AudiobookIdentityRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $AudiobookIdentitiesTable,
+          AudiobookIdentityRow
+        >,
+      ),
+      AudiobookIdentityRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AudiobookProgressRecordsTableCreateCompanionBuilder =
+    AudiobookProgressRecordsCompanion Function({
+      required String progressKey,
+      Value<int> positionMs,
+      Value<int> positionAt,
+      Value<int> rowid,
+    });
+typedef $$AudiobookProgressRecordsTableUpdateCompanionBuilder =
+    AudiobookProgressRecordsCompanion Function({
+      Value<String> progressKey,
+      Value<int> positionMs,
+      Value<int> positionAt,
+      Value<int> rowid,
+    });
+
+class $$AudiobookProgressRecordsTableFilterComposer
+    extends Composer<_$FushiDatabase, $AudiobookProgressRecordsTable> {
+  $$AudiobookProgressRecordsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get positionAt => $composableBuilder(
+    column: $table.positionAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AudiobookProgressRecordsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $AudiobookProgressRecordsTable> {
+  $$AudiobookProgressRecordsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get positionAt => $composableBuilder(
+    column: $table.positionAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AudiobookProgressRecordsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $AudiobookProgressRecordsTable> {
+  $$AudiobookProgressRecordsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get positionAt => $composableBuilder(
+    column: $table.positionAt,
+    builder: (column) => column,
+  );
+}
+
+class $$AudiobookProgressRecordsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $AudiobookProgressRecordsTable,
+          AudiobookProgressRow,
+          $$AudiobookProgressRecordsTableFilterComposer,
+          $$AudiobookProgressRecordsTableOrderingComposer,
+          $$AudiobookProgressRecordsTableAnnotationComposer,
+          $$AudiobookProgressRecordsTableCreateCompanionBuilder,
+          $$AudiobookProgressRecordsTableUpdateCompanionBuilder,
+          (
+            AudiobookProgressRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $AudiobookProgressRecordsTable,
+              AudiobookProgressRow
+            >,
+          ),
+          AudiobookProgressRow,
+          PrefetchHooks Function()
+        > {
+  $$AudiobookProgressRecordsTableTableManager(
+    _$FushiDatabase db,
+    $AudiobookProgressRecordsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AudiobookProgressRecordsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$AudiobookProgressRecordsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$AudiobookProgressRecordsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> progressKey = const Value.absent(),
+                Value<int> positionMs = const Value.absent(),
+                Value<int> positionAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AudiobookProgressRecordsCompanion(
+                progressKey: progressKey,
+                positionMs: positionMs,
+                positionAt: positionAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String progressKey,
+                Value<int> positionMs = const Value.absent(),
+                Value<int> positionAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AudiobookProgressRecordsCompanion.insert(
+                progressKey: progressKey,
+                positionMs: positionMs,
+                positionAt: positionAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AudiobookProgressRecordsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $AudiobookProgressRecordsTable,
+      AudiobookProgressRow,
+      $$AudiobookProgressRecordsTableFilterComposer,
+      $$AudiobookProgressRecordsTableOrderingComposer,
+      $$AudiobookProgressRecordsTableAnnotationComposer,
+      $$AudiobookProgressRecordsTableCreateCompanionBuilder,
+      $$AudiobookProgressRecordsTableUpdateCompanionBuilder,
+      (
+        AudiobookProgressRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $AudiobookProgressRecordsTable,
+          AudiobookProgressRow
+        >,
+      ),
+      AudiobookProgressRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AudiobookPlaybackSettingsTableCreateCompanionBuilder =
+    AudiobookPlaybackSettingsCompanion Function({
+      required String progressKey,
+      Value<int?> delayMs,
+      Value<int> delayAt,
+      Value<double?> speed,
+      Value<double?> volume,
+      Value<bool?> followAudio,
+      Value<int?> imagePauseSec,
+      Value<bool?> healthOverlayHidden,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$AudiobookPlaybackSettingsTableUpdateCompanionBuilder =
+    AudiobookPlaybackSettingsCompanion Function({
+      Value<String> progressKey,
+      Value<int?> delayMs,
+      Value<int> delayAt,
+      Value<double?> speed,
+      Value<double?> volume,
+      Value<bool?> followAudio,
+      Value<int?> imagePauseSec,
+      Value<bool?> healthOverlayHidden,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$AudiobookPlaybackSettingsTableFilterComposer
+    extends Composer<_$FushiDatabase, $AudiobookPlaybackSettingsTable> {
+  $$AudiobookPlaybackSettingsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get delayMs => $composableBuilder(
+    column: $table.delayMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get delayAt => $composableBuilder(
+    column: $table.delayAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get speed => $composableBuilder(
+    column: $table.speed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get volume => $composableBuilder(
+    column: $table.volume,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get followAudio => $composableBuilder(
+    column: $table.followAudio,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get imagePauseSec => $composableBuilder(
+    column: $table.imagePauseSec,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get healthOverlayHidden => $composableBuilder(
+    column: $table.healthOverlayHidden,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AudiobookPlaybackSettingsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $AudiobookPlaybackSettingsTable> {
+  $$AudiobookPlaybackSettingsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get delayMs => $composableBuilder(
+    column: $table.delayMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get delayAt => $composableBuilder(
+    column: $table.delayAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get speed => $composableBuilder(
+    column: $table.speed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get volume => $composableBuilder(
+    column: $table.volume,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get followAudio => $composableBuilder(
+    column: $table.followAudio,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get imagePauseSec => $composableBuilder(
+    column: $table.imagePauseSec,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get healthOverlayHidden => $composableBuilder(
+    column: $table.healthOverlayHidden,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AudiobookPlaybackSettingsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $AudiobookPlaybackSettingsTable> {
+  $$AudiobookPlaybackSettingsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get progressKey => $composableBuilder(
+    column: $table.progressKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get delayMs =>
+      $composableBuilder(column: $table.delayMs, builder: (column) => column);
+
+  GeneratedColumn<int> get delayAt =>
+      $composableBuilder(column: $table.delayAt, builder: (column) => column);
+
+  GeneratedColumn<double> get speed =>
+      $composableBuilder(column: $table.speed, builder: (column) => column);
+
+  GeneratedColumn<double> get volume =>
+      $composableBuilder(column: $table.volume, builder: (column) => column);
+
+  GeneratedColumn<bool> get followAudio => $composableBuilder(
+    column: $table.followAudio,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get imagePauseSec => $composableBuilder(
+    column: $table.imagePauseSec,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get healthOverlayHidden => $composableBuilder(
+    column: $table.healthOverlayHidden,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$AudiobookPlaybackSettingsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $AudiobookPlaybackSettingsTable,
+          AudiobookPlaybackSettingsRow,
+          $$AudiobookPlaybackSettingsTableFilterComposer,
+          $$AudiobookPlaybackSettingsTableOrderingComposer,
+          $$AudiobookPlaybackSettingsTableAnnotationComposer,
+          $$AudiobookPlaybackSettingsTableCreateCompanionBuilder,
+          $$AudiobookPlaybackSettingsTableUpdateCompanionBuilder,
+          (
+            AudiobookPlaybackSettingsRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $AudiobookPlaybackSettingsTable,
+              AudiobookPlaybackSettingsRow
+            >,
+          ),
+          AudiobookPlaybackSettingsRow,
+          PrefetchHooks Function()
+        > {
+  $$AudiobookPlaybackSettingsTableTableManager(
+    _$FushiDatabase db,
+    $AudiobookPlaybackSettingsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AudiobookPlaybackSettingsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$AudiobookPlaybackSettingsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$AudiobookPlaybackSettingsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> progressKey = const Value.absent(),
+                Value<int?> delayMs = const Value.absent(),
+                Value<int> delayAt = const Value.absent(),
+                Value<double?> speed = const Value.absent(),
+                Value<double?> volume = const Value.absent(),
+                Value<bool?> followAudio = const Value.absent(),
+                Value<int?> imagePauseSec = const Value.absent(),
+                Value<bool?> healthOverlayHidden = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AudiobookPlaybackSettingsCompanion(
+                progressKey: progressKey,
+                delayMs: delayMs,
+                delayAt: delayAt,
+                speed: speed,
+                volume: volume,
+                followAudio: followAudio,
+                imagePauseSec: imagePauseSec,
+                healthOverlayHidden: healthOverlayHidden,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String progressKey,
+                Value<int?> delayMs = const Value.absent(),
+                Value<int> delayAt = const Value.absent(),
+                Value<double?> speed = const Value.absent(),
+                Value<double?> volume = const Value.absent(),
+                Value<bool?> followAudio = const Value.absent(),
+                Value<int?> imagePauseSec = const Value.absent(),
+                Value<bool?> healthOverlayHidden = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => AudiobookPlaybackSettingsCompanion.insert(
+                progressKey: progressKey,
+                delayMs: delayMs,
+                delayAt: delayAt,
+                speed: speed,
+                volume: volume,
+                followAudio: followAudio,
+                imagePauseSec: imagePauseSec,
+                healthOverlayHidden: healthOverlayHidden,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AudiobookPlaybackSettingsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $AudiobookPlaybackSettingsTable,
+      AudiobookPlaybackSettingsRow,
+      $$AudiobookPlaybackSettingsTableFilterComposer,
+      $$AudiobookPlaybackSettingsTableOrderingComposer,
+      $$AudiobookPlaybackSettingsTableAnnotationComposer,
+      $$AudiobookPlaybackSettingsTableCreateCompanionBuilder,
+      $$AudiobookPlaybackSettingsTableUpdateCompanionBuilder,
+      (
+        AudiobookPlaybackSettingsRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $AudiobookPlaybackSettingsTable,
+          AudiobookPlaybackSettingsRow
+        >,
+      ),
+      AudiobookPlaybackSettingsRow,
+      PrefetchHooks Function()
+    >;
+typedef $$LnreaderStoresTableCreateCompanionBuilder =
+    LnreaderStoresCompanion Function({
+      required String indexUrl,
+      required String name,
+      required int sortOrder,
+      required int addedAt,
+      Value<int> rowid,
+    });
+typedef $$LnreaderStoresTableUpdateCompanionBuilder =
+    LnreaderStoresCompanion Function({
+      Value<String> indexUrl,
+      Value<String> name,
+      Value<int> sortOrder,
+      Value<int> addedAt,
+      Value<int> rowid,
+    });
+
+class $$LnreaderStoresTableFilterComposer
+    extends Composer<_$FushiDatabase, $LnreaderStoresTable> {
+  $$LnreaderStoresTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get indexUrl => $composableBuilder(
+    column: $table.indexUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$LnreaderStoresTableOrderingComposer
+    extends Composer<_$FushiDatabase, $LnreaderStoresTable> {
+  $$LnreaderStoresTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get indexUrl => $composableBuilder(
+    column: $table.indexUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$LnreaderStoresTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $LnreaderStoresTable> {
+  $$LnreaderStoresTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get indexUrl =>
+      $composableBuilder(column: $table.indexUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get addedAt =>
+      $composableBuilder(column: $table.addedAt, builder: (column) => column);
+}
+
+class $$LnreaderStoresTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $LnreaderStoresTable,
+          LnreaderStoreRow,
+          $$LnreaderStoresTableFilterComposer,
+          $$LnreaderStoresTableOrderingComposer,
+          $$LnreaderStoresTableAnnotationComposer,
+          $$LnreaderStoresTableCreateCompanionBuilder,
+          $$LnreaderStoresTableUpdateCompanionBuilder,
+          (
+            LnreaderStoreRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $LnreaderStoresTable,
+              LnreaderStoreRow
+            >,
+          ),
+          LnreaderStoreRow,
+          PrefetchHooks Function()
+        > {
+  $$LnreaderStoresTableTableManager(
+    _$FushiDatabase db,
+    $LnreaderStoresTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LnreaderStoresTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LnreaderStoresTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LnreaderStoresTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> indexUrl = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<int> addedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LnreaderStoresCompanion(
+                indexUrl: indexUrl,
+                name: name,
+                sortOrder: sortOrder,
+                addedAt: addedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String indexUrl,
+                required String name,
+                required int sortOrder,
+                required int addedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => LnreaderStoresCompanion.insert(
+                indexUrl: indexUrl,
+                name: name,
+                sortOrder: sortOrder,
+                addedAt: addedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$LnreaderStoresTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $LnreaderStoresTable,
+      LnreaderStoreRow,
+      $$LnreaderStoresTableFilterComposer,
+      $$LnreaderStoresTableOrderingComposer,
+      $$LnreaderStoresTableAnnotationComposer,
+      $$LnreaderStoresTableCreateCompanionBuilder,
+      $$LnreaderStoresTableUpdateCompanionBuilder,
+      (
+        LnreaderStoreRow,
+        BaseReferences<_$FushiDatabase, $LnreaderStoresTable, LnreaderStoreRow>,
+      ),
+      LnreaderStoreRow,
+      PrefetchHooks Function()
+    >;
+typedef $$LnreaderPluginsTableCreateCompanionBuilder =
+    LnreaderPluginsCompanion Function({
+      required String pluginId,
+      required String name,
+      required String site,
+      required String lang,
+      required String version,
+      required String url,
+      required String iconUrl,
+      required String storeUrl,
+      required bool enabled,
+      required bool pinned,
+      required int sortOrder,
+      required int installedAt,
+      Value<int> rowid,
+    });
+typedef $$LnreaderPluginsTableUpdateCompanionBuilder =
+    LnreaderPluginsCompanion Function({
+      Value<String> pluginId,
+      Value<String> name,
+      Value<String> site,
+      Value<String> lang,
+      Value<String> version,
+      Value<String> url,
+      Value<String> iconUrl,
+      Value<String> storeUrl,
+      Value<bool> enabled,
+      Value<bool> pinned,
+      Value<int> sortOrder,
+      Value<int> installedAt,
+      Value<int> rowid,
+    });
+
+final class $$LnreaderPluginsTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $LnreaderPluginsTable,
+          LnreaderPluginRow
+        > {
+  $$LnreaderPluginsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<
+    $LnreaderPluginStorageTable,
+    List<LnreaderPluginStorageRow>
+  >
+  _lnreaderPluginStorageRefsTable(_$FushiDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.lnreaderPluginStorage,
+        aliasName:
+            'lnreader_plugins__plugin_id__lnreader_plugin_storage__plugin_id',
+      );
+
+  $$LnreaderPluginStorageTableProcessedTableManager
+  get lnreaderPluginStorageRefs {
+    final manager =
+        $$LnreaderPluginStorageTableTableManager(
+          $_db,
+          $_db.lnreaderPluginStorage,
+        ).filter(
+          (f) =>
+              f.pluginId.pluginId.sqlEquals($_itemColumn<String>('plugin_id')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _lnreaderPluginStorageRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$LnreaderPluginsTableFilterComposer
+    extends Composer<_$FushiDatabase, $LnreaderPluginsTable> {
+  $$LnreaderPluginsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get pluginId => $composableBuilder(
+    column: $table.pluginId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get site => $composableBuilder(
+    column: $table.site,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lang => $composableBuilder(
+    column: $table.lang,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get url => $composableBuilder(
+    column: $table.url,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get iconUrl => $composableBuilder(
+    column: $table.iconUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get storeUrl => $composableBuilder(
+    column: $table.storeUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get installedAt => $composableBuilder(
+    column: $table.installedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> lnreaderPluginStorageRefs(
+    Expression<bool> Function($$LnreaderPluginStorageTableFilterComposer f) f,
+  ) {
+    final $$LnreaderPluginStorageTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.pluginId,
+          referencedTable: $db.lnreaderPluginStorage,
+          getReferencedColumn: (t) => t.pluginId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$LnreaderPluginStorageTableFilterComposer(
+                $db: $db,
+                $table: $db.lnreaderPluginStorage,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$LnreaderPluginsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $LnreaderPluginsTable> {
+  $$LnreaderPluginsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get pluginId => $composableBuilder(
+    column: $table.pluginId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get site => $composableBuilder(
+    column: $table.site,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lang => $composableBuilder(
+    column: $table.lang,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get url => $composableBuilder(
+    column: $table.url,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get iconUrl => $composableBuilder(
+    column: $table.iconUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get storeUrl => $composableBuilder(
+    column: $table.storeUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get enabled => $composableBuilder(
+    column: $table.enabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get installedAt => $composableBuilder(
+    column: $table.installedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$LnreaderPluginsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $LnreaderPluginsTable> {
+  $$LnreaderPluginsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get pluginId =>
+      $composableBuilder(column: $table.pluginId, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get site =>
+      $composableBuilder(column: $table.site, builder: (column) => column);
+
+  GeneratedColumn<String> get lang =>
+      $composableBuilder(column: $table.lang, builder: (column) => column);
+
+  GeneratedColumn<String> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<String> get url =>
+      $composableBuilder(column: $table.url, builder: (column) => column);
+
+  GeneratedColumn<String> get iconUrl =>
+      $composableBuilder(column: $table.iconUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get storeUrl =>
+      $composableBuilder(column: $table.storeUrl, builder: (column) => column);
+
+  GeneratedColumn<bool> get enabled =>
+      $composableBuilder(column: $table.enabled, builder: (column) => column);
+
+  GeneratedColumn<bool> get pinned =>
+      $composableBuilder(column: $table.pinned, builder: (column) => column);
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<int> get installedAt => $composableBuilder(
+    column: $table.installedAt,
+    builder: (column) => column,
+  );
+
+  Expression<T> lnreaderPluginStorageRefs<T extends Object>(
+    Expression<T> Function($$LnreaderPluginStorageTableAnnotationComposer a) f,
+  ) {
+    final $$LnreaderPluginStorageTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.pluginId,
+          referencedTable: $db.lnreaderPluginStorage,
+          getReferencedColumn: (t) => t.pluginId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$LnreaderPluginStorageTableAnnotationComposer(
+                $db: $db,
+                $table: $db.lnreaderPluginStorage,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$LnreaderPluginsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $LnreaderPluginsTable,
+          LnreaderPluginRow,
+          $$LnreaderPluginsTableFilterComposer,
+          $$LnreaderPluginsTableOrderingComposer,
+          $$LnreaderPluginsTableAnnotationComposer,
+          $$LnreaderPluginsTableCreateCompanionBuilder,
+          $$LnreaderPluginsTableUpdateCompanionBuilder,
+          (LnreaderPluginRow, $$LnreaderPluginsTableReferences),
+          LnreaderPluginRow,
+          PrefetchHooks Function({bool lnreaderPluginStorageRefs})
+        > {
+  $$LnreaderPluginsTableTableManager(
+    _$FushiDatabase db,
+    $LnreaderPluginsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LnreaderPluginsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LnreaderPluginsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LnreaderPluginsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> pluginId = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> site = const Value.absent(),
+                Value<String> lang = const Value.absent(),
+                Value<String> version = const Value.absent(),
+                Value<String> url = const Value.absent(),
+                Value<String> iconUrl = const Value.absent(),
+                Value<String> storeUrl = const Value.absent(),
+                Value<bool> enabled = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<int> installedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LnreaderPluginsCompanion(
+                pluginId: pluginId,
+                name: name,
+                site: site,
+                lang: lang,
+                version: version,
+                url: url,
+                iconUrl: iconUrl,
+                storeUrl: storeUrl,
+                enabled: enabled,
+                pinned: pinned,
+                sortOrder: sortOrder,
+                installedAt: installedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String pluginId,
+                required String name,
+                required String site,
+                required String lang,
+                required String version,
+                required String url,
+                required String iconUrl,
+                required String storeUrl,
+                required bool enabled,
+                required bool pinned,
+                required int sortOrder,
+                required int installedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => LnreaderPluginsCompanion.insert(
+                pluginId: pluginId,
+                name: name,
+                site: site,
+                lang: lang,
+                version: version,
+                url: url,
+                iconUrl: iconUrl,
+                storeUrl: storeUrl,
+                enabled: enabled,
+                pinned: pinned,
+                sortOrder: sortOrder,
+                installedAt: installedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$LnreaderPluginsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({lnreaderPluginStorageRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (lnreaderPluginStorageRefs) db.lnreaderPluginStorage,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (lnreaderPluginStorageRefs)
+                    await $_getPrefetchedData<
+                      LnreaderPluginRow,
+                      $LnreaderPluginsTable,
+                      LnreaderPluginStorageRow
+                    >(
+                      currentTable: table,
+                      referencedTable: $$LnreaderPluginsTableReferences
+                          ._lnreaderPluginStorageRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$LnreaderPluginsTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).lnreaderPluginStorageRefs,
+                      referencedItemsForCurrentItem: (item, referencedItems) =>
+                          referencedItems.where(
+                            (e) => e.pluginId == item.pluginId,
+                          ),
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$LnreaderPluginsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $LnreaderPluginsTable,
+      LnreaderPluginRow,
+      $$LnreaderPluginsTableFilterComposer,
+      $$LnreaderPluginsTableOrderingComposer,
+      $$LnreaderPluginsTableAnnotationComposer,
+      $$LnreaderPluginsTableCreateCompanionBuilder,
+      $$LnreaderPluginsTableUpdateCompanionBuilder,
+      (LnreaderPluginRow, $$LnreaderPluginsTableReferences),
+      LnreaderPluginRow,
+      PrefetchHooks Function({bool lnreaderPluginStorageRefs})
+    >;
+typedef $$LnreaderPluginStorageTableCreateCompanionBuilder =
+    LnreaderPluginStorageCompanion Function({
+      required String pluginId,
+      required String storageKey,
+      required String valueJson,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$LnreaderPluginStorageTableUpdateCompanionBuilder =
+    LnreaderPluginStorageCompanion Function({
+      Value<String> pluginId,
+      Value<String> storageKey,
+      Value<String> valueJson,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$LnreaderPluginStorageTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $LnreaderPluginStorageTable,
+          LnreaderPluginStorageRow
+        > {
+  $$LnreaderPluginStorageTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $LnreaderPluginsTable _pluginIdTable(_$FushiDatabase db) =>
+      db.lnreaderPlugins.createAlias(
+        'lnreader_plugin_storage__plugin_id__lnreader_plugins__plugin_id',
+      );
+
+  $$LnreaderPluginsTableProcessedTableManager get pluginId {
+    final $_column = $_itemColumn<String>('plugin_id')!;
+
+    final manager = $$LnreaderPluginsTableTableManager(
+      $_db,
+      $_db.lnreaderPlugins,
+    ).filter((f) => f.pluginId.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_pluginIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$LnreaderPluginStorageTableFilterComposer
+    extends Composer<_$FushiDatabase, $LnreaderPluginStorageTable> {
+  $$LnreaderPluginStorageTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get storageKey => $composableBuilder(
+    column: $table.storageKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get valueJson => $composableBuilder(
+    column: $table.valueJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$LnreaderPluginsTableFilterComposer get pluginId {
+    final $$LnreaderPluginsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.pluginId,
+      referencedTable: $db.lnreaderPlugins,
+      getReferencedColumn: (t) => t.pluginId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LnreaderPluginsTableFilterComposer(
+            $db: $db,
+            $table: $db.lnreaderPlugins,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$LnreaderPluginStorageTableOrderingComposer
+    extends Composer<_$FushiDatabase, $LnreaderPluginStorageTable> {
+  $$LnreaderPluginStorageTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get storageKey => $composableBuilder(
+    column: $table.storageKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get valueJson => $composableBuilder(
+    column: $table.valueJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$LnreaderPluginsTableOrderingComposer get pluginId {
+    final $$LnreaderPluginsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.pluginId,
+      referencedTable: $db.lnreaderPlugins,
+      getReferencedColumn: (t) => t.pluginId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LnreaderPluginsTableOrderingComposer(
+            $db: $db,
+            $table: $db.lnreaderPlugins,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$LnreaderPluginStorageTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $LnreaderPluginStorageTable> {
+  $$LnreaderPluginStorageTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get storageKey => $composableBuilder(
+    column: $table.storageKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get valueJson =>
+      $composableBuilder(column: $table.valueJson, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$LnreaderPluginsTableAnnotationComposer get pluginId {
+    final $$LnreaderPluginsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.pluginId,
+      referencedTable: $db.lnreaderPlugins,
+      getReferencedColumn: (t) => t.pluginId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LnreaderPluginsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.lnreaderPlugins,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$LnreaderPluginStorageTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $LnreaderPluginStorageTable,
+          LnreaderPluginStorageRow,
+          $$LnreaderPluginStorageTableFilterComposer,
+          $$LnreaderPluginStorageTableOrderingComposer,
+          $$LnreaderPluginStorageTableAnnotationComposer,
+          $$LnreaderPluginStorageTableCreateCompanionBuilder,
+          $$LnreaderPluginStorageTableUpdateCompanionBuilder,
+          (LnreaderPluginStorageRow, $$LnreaderPluginStorageTableReferences),
+          LnreaderPluginStorageRow,
+          PrefetchHooks Function({bool pluginId})
+        > {
+  $$LnreaderPluginStorageTableTableManager(
+    _$FushiDatabase db,
+    $LnreaderPluginStorageTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LnreaderPluginStorageTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$LnreaderPluginStorageTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$LnreaderPluginStorageTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> pluginId = const Value.absent(),
+                Value<String> storageKey = const Value.absent(),
+                Value<String> valueJson = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LnreaderPluginStorageCompanion(
+                pluginId: pluginId,
+                storageKey: storageKey,
+                valueJson: valueJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String pluginId,
+                required String storageKey,
+                required String valueJson,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => LnreaderPluginStorageCompanion.insert(
+                pluginId: pluginId,
+                storageKey: storageKey,
+                valueJson: valueJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$LnreaderPluginStorageTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({pluginId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (pluginId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.pluginId,
+                                referencedTable:
+                                    $$LnreaderPluginStorageTableReferences
+                                        ._pluginIdTable(db),
+                                referencedColumn:
+                                    $$LnreaderPluginStorageTableReferences
+                                        ._pluginIdTable(db)
+                                        .pluginId,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$LnreaderPluginStorageTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $LnreaderPluginStorageTable,
+      LnreaderPluginStorageRow,
+      $$LnreaderPluginStorageTableFilterComposer,
+      $$LnreaderPluginStorageTableOrderingComposer,
+      $$LnreaderPluginStorageTableAnnotationComposer,
+      $$LnreaderPluginStorageTableCreateCompanionBuilder,
+      $$LnreaderPluginStorageTableUpdateCompanionBuilder,
+      (LnreaderPluginStorageRow, $$LnreaderPluginStorageTableReferences),
+      LnreaderPluginStorageRow,
+      PrefetchHooks Function({bool pluginId})
+    >;
+typedef $$VideoPlaybackSettingsTableCreateCompanionBuilder =
+    VideoPlaybackSettingsCompanion Function({
+      required String videoUid,
+      Value<int?> delayMs,
+      Value<int> delayAt,
+      Value<String?> audioTrackId,
+      Value<int> audioTrackAt,
+      Value<String?> secondarySubtitle,
+      Value<int> secondarySubtitleAt,
+      Value<int?> secondaryDelayMs,
+      Value<int> secondaryDelayAt,
+      Value<double?> volume,
+      Value<double?> speed,
+      Value<String?> orientation,
+      Value<int?> danmakuEpisodeId,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$VideoPlaybackSettingsTableUpdateCompanionBuilder =
+    VideoPlaybackSettingsCompanion Function({
+      Value<String> videoUid,
+      Value<int?> delayMs,
+      Value<int> delayAt,
+      Value<String?> audioTrackId,
+      Value<int> audioTrackAt,
+      Value<String?> secondarySubtitle,
+      Value<int> secondarySubtitleAt,
+      Value<int?> secondaryDelayMs,
+      Value<int> secondaryDelayAt,
+      Value<double?> volume,
+      Value<double?> speed,
+      Value<String?> orientation,
+      Value<int?> danmakuEpisodeId,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$VideoPlaybackSettingsTableFilterComposer
+    extends Composer<_$FushiDatabase, $VideoPlaybackSettingsTable> {
+  $$VideoPlaybackSettingsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get videoUid => $composableBuilder(
+    column: $table.videoUid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get delayMs => $composableBuilder(
+    column: $table.delayMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get delayAt => $composableBuilder(
+    column: $table.delayAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get audioTrackId => $composableBuilder(
+    column: $table.audioTrackId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get audioTrackAt => $composableBuilder(
+    column: $table.audioTrackAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get secondarySubtitleAt => $composableBuilder(
+    column: $table.secondarySubtitleAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get secondaryDelayMs => $composableBuilder(
+    column: $table.secondaryDelayMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get secondaryDelayAt => $composableBuilder(
+    column: $table.secondaryDelayAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get volume => $composableBuilder(
+    column: $table.volume,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get speed => $composableBuilder(
+    column: $table.speed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get orientation => $composableBuilder(
+    column: $table.orientation,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get danmakuEpisodeId => $composableBuilder(
+    column: $table.danmakuEpisodeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$VideoPlaybackSettingsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $VideoPlaybackSettingsTable> {
+  $$VideoPlaybackSettingsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get videoUid => $composableBuilder(
+    column: $table.videoUid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get delayMs => $composableBuilder(
+    column: $table.delayMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get delayAt => $composableBuilder(
+    column: $table.delayAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get audioTrackId => $composableBuilder(
+    column: $table.audioTrackId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get audioTrackAt => $composableBuilder(
+    column: $table.audioTrackAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get secondarySubtitleAt => $composableBuilder(
+    column: $table.secondarySubtitleAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get secondaryDelayMs => $composableBuilder(
+    column: $table.secondaryDelayMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get secondaryDelayAt => $composableBuilder(
+    column: $table.secondaryDelayAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get volume => $composableBuilder(
+    column: $table.volume,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get speed => $composableBuilder(
+    column: $table.speed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get orientation => $composableBuilder(
+    column: $table.orientation,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get danmakuEpisodeId => $composableBuilder(
+    column: $table.danmakuEpisodeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$VideoPlaybackSettingsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $VideoPlaybackSettingsTable> {
+  $$VideoPlaybackSettingsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get videoUid =>
+      $composableBuilder(column: $table.videoUid, builder: (column) => column);
+
+  GeneratedColumn<int> get delayMs =>
+      $composableBuilder(column: $table.delayMs, builder: (column) => column);
+
+  GeneratedColumn<int> get delayAt =>
+      $composableBuilder(column: $table.delayAt, builder: (column) => column);
+
+  GeneratedColumn<String> get audioTrackId => $composableBuilder(
+    column: $table.audioTrackId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get audioTrackAt => $composableBuilder(
+    column: $table.audioTrackAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get secondarySubtitleAt => $composableBuilder(
+    column: $table.secondarySubtitleAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get secondaryDelayMs => $composableBuilder(
+    column: $table.secondaryDelayMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get secondaryDelayAt => $composableBuilder(
+    column: $table.secondaryDelayAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get volume =>
+      $composableBuilder(column: $table.volume, builder: (column) => column);
+
+  GeneratedColumn<double> get speed =>
+      $composableBuilder(column: $table.speed, builder: (column) => column);
+
+  GeneratedColumn<String> get orientation => $composableBuilder(
+    column: $table.orientation,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get danmakuEpisodeId => $composableBuilder(
+    column: $table.danmakuEpisodeId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$VideoPlaybackSettingsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $VideoPlaybackSettingsTable,
+          VideoPlaybackSettingsRow,
+          $$VideoPlaybackSettingsTableFilterComposer,
+          $$VideoPlaybackSettingsTableOrderingComposer,
+          $$VideoPlaybackSettingsTableAnnotationComposer,
+          $$VideoPlaybackSettingsTableCreateCompanionBuilder,
+          $$VideoPlaybackSettingsTableUpdateCompanionBuilder,
+          (
+            VideoPlaybackSettingsRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $VideoPlaybackSettingsTable,
+              VideoPlaybackSettingsRow
+            >,
+          ),
+          VideoPlaybackSettingsRow,
+          PrefetchHooks Function()
+        > {
+  $$VideoPlaybackSettingsTableTableManager(
+    _$FushiDatabase db,
+    $VideoPlaybackSettingsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VideoPlaybackSettingsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$VideoPlaybackSettingsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$VideoPlaybackSettingsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> videoUid = const Value.absent(),
+                Value<int?> delayMs = const Value.absent(),
+                Value<int> delayAt = const Value.absent(),
+                Value<String?> audioTrackId = const Value.absent(),
+                Value<int> audioTrackAt = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
+                Value<int> secondarySubtitleAt = const Value.absent(),
+                Value<int?> secondaryDelayMs = const Value.absent(),
+                Value<int> secondaryDelayAt = const Value.absent(),
+                Value<double?> volume = const Value.absent(),
+                Value<double?> speed = const Value.absent(),
+                Value<String?> orientation = const Value.absent(),
+                Value<int?> danmakuEpisodeId = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VideoPlaybackSettingsCompanion(
+                videoUid: videoUid,
+                delayMs: delayMs,
+                delayAt: delayAt,
+                audioTrackId: audioTrackId,
+                audioTrackAt: audioTrackAt,
+                secondarySubtitle: secondarySubtitle,
+                secondarySubtitleAt: secondarySubtitleAt,
+                secondaryDelayMs: secondaryDelayMs,
+                secondaryDelayAt: secondaryDelayAt,
+                volume: volume,
+                speed: speed,
+                orientation: orientation,
+                danmakuEpisodeId: danmakuEpisodeId,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String videoUid,
+                Value<int?> delayMs = const Value.absent(),
+                Value<int> delayAt = const Value.absent(),
+                Value<String?> audioTrackId = const Value.absent(),
+                Value<int> audioTrackAt = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
+                Value<int> secondarySubtitleAt = const Value.absent(),
+                Value<int?> secondaryDelayMs = const Value.absent(),
+                Value<int> secondaryDelayAt = const Value.absent(),
+                Value<double?> volume = const Value.absent(),
+                Value<double?> speed = const Value.absent(),
+                Value<String?> orientation = const Value.absent(),
+                Value<int?> danmakuEpisodeId = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => VideoPlaybackSettingsCompanion.insert(
+                videoUid: videoUid,
+                delayMs: delayMs,
+                delayAt: delayAt,
+                audioTrackId: audioTrackId,
+                audioTrackAt: audioTrackAt,
+                secondarySubtitle: secondarySubtitle,
+                secondarySubtitleAt: secondarySubtitleAt,
+                secondaryDelayMs: secondaryDelayMs,
+                secondaryDelayAt: secondaryDelayAt,
+                volume: volume,
+                speed: speed,
+                orientation: orientation,
+                danmakuEpisodeId: danmakuEpisodeId,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$VideoPlaybackSettingsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $VideoPlaybackSettingsTable,
+      VideoPlaybackSettingsRow,
+      $$VideoPlaybackSettingsTableFilterComposer,
+      $$VideoPlaybackSettingsTableOrderingComposer,
+      $$VideoPlaybackSettingsTableAnnotationComposer,
+      $$VideoPlaybackSettingsTableCreateCompanionBuilder,
+      $$VideoPlaybackSettingsTableUpdateCompanionBuilder,
+      (
+        VideoPlaybackSettingsRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $VideoPlaybackSettingsTable,
+          VideoPlaybackSettingsRow
+        >,
+      ),
+      VideoPlaybackSettingsRow,
+      PrefetchHooks Function()
+    >;
+typedef $$VideoCollectionPlaybackSettingsTableCreateCompanionBuilder =
+    VideoCollectionPlaybackSettingsCompanion Function({
+      Value<int> collectionId,
+      Value<double?> volume,
+      Value<double?> speed,
+      required int updatedAt,
+    });
+typedef $$VideoCollectionPlaybackSettingsTableUpdateCompanionBuilder =
+    VideoCollectionPlaybackSettingsCompanion Function({
+      Value<int> collectionId,
+      Value<double?> volume,
+      Value<double?> speed,
+      Value<int> updatedAt,
+    });
+
+final class $$VideoCollectionPlaybackSettingsTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $VideoCollectionPlaybackSettingsTable,
+          VideoCollectionPlaybackSettingsRow
+        > {
+  $$VideoCollectionPlaybackSettingsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $MediaCollectionsTable _collectionIdTable(
+    _$FushiDatabase db,
+  ) => db.mediaCollections.createAlias(
+    'video_collection_playback_settings__collection_id__media_collections__id',
+  );
+
+  $$MediaCollectionsTableProcessedTableManager get collectionId {
+    final $_column = $_itemColumn<int>('collection_id')!;
+
+    final manager = $$MediaCollectionsTableTableManager(
+      $_db,
+      $_db.mediaCollections,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_collectionIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$VideoCollectionPlaybackSettingsTableFilterComposer
+    extends Composer<_$FushiDatabase, $VideoCollectionPlaybackSettingsTable> {
+  $$VideoCollectionPlaybackSettingsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<double> get volume => $composableBuilder(
+    column: $table.volume,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get speed => $composableBuilder(
+    column: $table.speed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$MediaCollectionsTableFilterComposer get collectionId {
+    final $$MediaCollectionsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.collectionId,
+      referencedTable: $db.mediaCollections,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MediaCollectionsTableFilterComposer(
+            $db: $db,
+            $table: $db.mediaCollections,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$VideoCollectionPlaybackSettingsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $VideoCollectionPlaybackSettingsTable> {
+  $$VideoCollectionPlaybackSettingsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<double> get volume => $composableBuilder(
+    column: $table.volume,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get speed => $composableBuilder(
+    column: $table.speed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$MediaCollectionsTableOrderingComposer get collectionId {
+    final $$MediaCollectionsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.collectionId,
+      referencedTable: $db.mediaCollections,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MediaCollectionsTableOrderingComposer(
+            $db: $db,
+            $table: $db.mediaCollections,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$VideoCollectionPlaybackSettingsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $VideoCollectionPlaybackSettingsTable> {
+  $$VideoCollectionPlaybackSettingsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<double> get volume =>
+      $composableBuilder(column: $table.volume, builder: (column) => column);
+
+  GeneratedColumn<double> get speed =>
+      $composableBuilder(column: $table.speed, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$MediaCollectionsTableAnnotationComposer get collectionId {
+    final $$MediaCollectionsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.collectionId,
+      referencedTable: $db.mediaCollections,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MediaCollectionsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.mediaCollections,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$VideoCollectionPlaybackSettingsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $VideoCollectionPlaybackSettingsTable,
+          VideoCollectionPlaybackSettingsRow,
+          $$VideoCollectionPlaybackSettingsTableFilterComposer,
+          $$VideoCollectionPlaybackSettingsTableOrderingComposer,
+          $$VideoCollectionPlaybackSettingsTableAnnotationComposer,
+          $$VideoCollectionPlaybackSettingsTableCreateCompanionBuilder,
+          $$VideoCollectionPlaybackSettingsTableUpdateCompanionBuilder,
+          (
+            VideoCollectionPlaybackSettingsRow,
+            $$VideoCollectionPlaybackSettingsTableReferences,
+          ),
+          VideoCollectionPlaybackSettingsRow,
+          PrefetchHooks Function({bool collectionId})
+        > {
+  $$VideoCollectionPlaybackSettingsTableTableManager(
+    _$FushiDatabase db,
+    $VideoCollectionPlaybackSettingsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VideoCollectionPlaybackSettingsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$VideoCollectionPlaybackSettingsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$VideoCollectionPlaybackSettingsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> collectionId = const Value.absent(),
+                Value<double?> volume = const Value.absent(),
+                Value<double?> speed = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+              }) => VideoCollectionPlaybackSettingsCompanion(
+                collectionId: collectionId,
+                volume: volume,
+                speed: speed,
+                updatedAt: updatedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> collectionId = const Value.absent(),
+                Value<double?> volume = const Value.absent(),
+                Value<double?> speed = const Value.absent(),
+                required int updatedAt,
+              }) => VideoCollectionPlaybackSettingsCompanion.insert(
+                collectionId: collectionId,
+                volume: volume,
+                speed: speed,
+                updatedAt: updatedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$VideoCollectionPlaybackSettingsTableReferences(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({collectionId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (collectionId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.collectionId,
+                                referencedTable:
+                                    $$VideoCollectionPlaybackSettingsTableReferences
+                                        ._collectionIdTable(db),
+                                referencedColumn:
+                                    $$VideoCollectionPlaybackSettingsTableReferences
+                                        ._collectionIdTable(db)
+                                        .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$VideoCollectionPlaybackSettingsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $VideoCollectionPlaybackSettingsTable,
+      VideoCollectionPlaybackSettingsRow,
+      $$VideoCollectionPlaybackSettingsTableFilterComposer,
+      $$VideoCollectionPlaybackSettingsTableOrderingComposer,
+      $$VideoCollectionPlaybackSettingsTableAnnotationComposer,
+      $$VideoCollectionPlaybackSettingsTableCreateCompanionBuilder,
+      $$VideoCollectionPlaybackSettingsTableUpdateCompanionBuilder,
+      (
+        VideoCollectionPlaybackSettingsRow,
+        $$VideoCollectionPlaybackSettingsTableReferences,
+      ),
+      VideoCollectionPlaybackSettingsRow,
+      PrefetchHooks Function({bool collectionId})
+    >;
+typedef $$MediaPlayCoverageTableCreateCompanionBuilder =
+    MediaPlayCoverageCompanion Function({
+      required String mediaType,
+      required String mediaUid,
+      required String coverageJson,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$MediaPlayCoverageTableUpdateCompanionBuilder =
+    MediaPlayCoverageCompanion Function({
+      Value<String> mediaType,
+      Value<String> mediaUid,
+      Value<String> coverageJson,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$MediaPlayCoverageTableFilterComposer
+    extends Composer<_$FushiDatabase, $MediaPlayCoverageTable> {
+  $$MediaPlayCoverageTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get mediaType => $composableBuilder(
+    column: $table.mediaType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaUid => $composableBuilder(
+    column: $table.mediaUid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get coverageJson => $composableBuilder(
+    column: $table.coverageJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MediaPlayCoverageTableOrderingComposer
+    extends Composer<_$FushiDatabase, $MediaPlayCoverageTable> {
+  $$MediaPlayCoverageTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get mediaType => $composableBuilder(
+    column: $table.mediaType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mediaUid => $composableBuilder(
+    column: $table.mediaUid,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get coverageJson => $composableBuilder(
+    column: $table.coverageJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MediaPlayCoverageTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $MediaPlayCoverageTable> {
+  $$MediaPlayCoverageTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get mediaType =>
+      $composableBuilder(column: $table.mediaType, builder: (column) => column);
+
+  GeneratedColumn<String> get mediaUid =>
+      $composableBuilder(column: $table.mediaUid, builder: (column) => column);
+
+  GeneratedColumn<String> get coverageJson => $composableBuilder(
+    column: $table.coverageJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$MediaPlayCoverageTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $MediaPlayCoverageTable,
+          MediaPlayCoverageRow,
+          $$MediaPlayCoverageTableFilterComposer,
+          $$MediaPlayCoverageTableOrderingComposer,
+          $$MediaPlayCoverageTableAnnotationComposer,
+          $$MediaPlayCoverageTableCreateCompanionBuilder,
+          $$MediaPlayCoverageTableUpdateCompanionBuilder,
+          (
+            MediaPlayCoverageRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $MediaPlayCoverageTable,
+              MediaPlayCoverageRow
+            >,
+          ),
+          MediaPlayCoverageRow,
+          PrefetchHooks Function()
+        > {
+  $$MediaPlayCoverageTableTableManager(
+    _$FushiDatabase db,
+    $MediaPlayCoverageTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MediaPlayCoverageTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MediaPlayCoverageTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MediaPlayCoverageTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> mediaType = const Value.absent(),
+                Value<String> mediaUid = const Value.absent(),
+                Value<String> coverageJson = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MediaPlayCoverageCompanion(
+                mediaType: mediaType,
+                mediaUid: mediaUid,
+                coverageJson: coverageJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String mediaType,
+                required String mediaUid,
+                required String coverageJson,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => MediaPlayCoverageCompanion.insert(
+                mediaType: mediaType,
+                mediaUid: mediaUid,
+                coverageJson: coverageJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MediaPlayCoverageTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $MediaPlayCoverageTable,
+      MediaPlayCoverageRow,
+      $$MediaPlayCoverageTableFilterComposer,
+      $$MediaPlayCoverageTableOrderingComposer,
+      $$MediaPlayCoverageTableAnnotationComposer,
+      $$MediaPlayCoverageTableCreateCompanionBuilder,
+      $$MediaPlayCoverageTableUpdateCompanionBuilder,
+      (
+        MediaPlayCoverageRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $MediaPlayCoverageTable,
+          MediaPlayCoverageRow
+        >,
+      ),
+      MediaPlayCoverageRow,
+      PrefetchHooks Function()
+    >;
+typedef $$TtsResumePointsTableCreateCompanionBuilder =
+    TtsResumePointsCompanion Function({
+      required String bookKey,
+      required int section,
+      required int matchStart,
+      required int offsetMs,
+      required String audioKey,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$TtsResumePointsTableUpdateCompanionBuilder =
+    TtsResumePointsCompanion Function({
+      Value<String> bookKey,
+      Value<int> section,
+      Value<int> matchStart,
+      Value<int> offsetMs,
+      Value<String> audioKey,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$TtsResumePointsTableFilterComposer
+    extends Composer<_$FushiDatabase, $TtsResumePointsTable> {
+  $$TtsResumePointsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get section => $composableBuilder(
+    column: $table.section,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get matchStart => $composableBuilder(
+    column: $table.matchStart,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get offsetMs => $composableBuilder(
+    column: $table.offsetMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get audioKey => $composableBuilder(
+    column: $table.audioKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$TtsResumePointsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $TtsResumePointsTable> {
+  $$TtsResumePointsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get section => $composableBuilder(
+    column: $table.section,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get matchStart => $composableBuilder(
+    column: $table.matchStart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get offsetMs => $composableBuilder(
+    column: $table.offsetMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get audioKey => $composableBuilder(
+    column: $table.audioKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$TtsResumePointsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $TtsResumePointsTable> {
+  $$TtsResumePointsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookKey =>
+      $composableBuilder(column: $table.bookKey, builder: (column) => column);
+
+  GeneratedColumn<int> get section =>
+      $composableBuilder(column: $table.section, builder: (column) => column);
+
+  GeneratedColumn<int> get matchStart => $composableBuilder(
+    column: $table.matchStart,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get offsetMs =>
+      $composableBuilder(column: $table.offsetMs, builder: (column) => column);
+
+  GeneratedColumn<String> get audioKey =>
+      $composableBuilder(column: $table.audioKey, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$TtsResumePointsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $TtsResumePointsTable,
+          TtsResumePointRow,
+          $$TtsResumePointsTableFilterComposer,
+          $$TtsResumePointsTableOrderingComposer,
+          $$TtsResumePointsTableAnnotationComposer,
+          $$TtsResumePointsTableCreateCompanionBuilder,
+          $$TtsResumePointsTableUpdateCompanionBuilder,
+          (
+            TtsResumePointRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $TtsResumePointsTable,
+              TtsResumePointRow
+            >,
+          ),
+          TtsResumePointRow,
+          PrefetchHooks Function()
+        > {
+  $$TtsResumePointsTableTableManager(
+    _$FushiDatabase db,
+    $TtsResumePointsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TtsResumePointsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TtsResumePointsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TtsResumePointsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> bookKey = const Value.absent(),
+                Value<int> section = const Value.absent(),
+                Value<int> matchStart = const Value.absent(),
+                Value<int> offsetMs = const Value.absent(),
+                Value<String> audioKey = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TtsResumePointsCompanion(
+                bookKey: bookKey,
+                section: section,
+                matchStart: matchStart,
+                offsetMs: offsetMs,
+                audioKey: audioKey,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookKey,
+                required int section,
+                required int matchStart,
+                required int offsetMs,
+                required String audioKey,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => TtsResumePointsCompanion.insert(
+                bookKey: bookKey,
+                section: section,
+                matchStart: matchStart,
+                offsetMs: offsetMs,
+                audioKey: audioKey,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$TtsResumePointsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $TtsResumePointsTable,
+      TtsResumePointRow,
+      $$TtsResumePointsTableFilterComposer,
+      $$TtsResumePointsTableOrderingComposer,
+      $$TtsResumePointsTableAnnotationComposer,
+      $$TtsResumePointsTableCreateCompanionBuilder,
+      $$TtsResumePointsTableUpdateCompanionBuilder,
+      (
+        TtsResumePointRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $TtsResumePointsTable,
+          TtsResumePointRow
+        >,
+      ),
+      TtsResumePointRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AiringCalendarCacheTableCreateCompanionBuilder =
+    AiringCalendarCacheCompanion Function({
+      required String signature,
+      required int fetchedAt,
+      required String episodesJson,
+      Value<int> rowid,
+    });
+typedef $$AiringCalendarCacheTableUpdateCompanionBuilder =
+    AiringCalendarCacheCompanion Function({
+      Value<String> signature,
+      Value<int> fetchedAt,
+      Value<String> episodesJson,
+      Value<int> rowid,
+    });
+
+class $$AiringCalendarCacheTableFilterComposer
+    extends Composer<_$FushiDatabase, $AiringCalendarCacheTable> {
+  $$AiringCalendarCacheTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get signature => $composableBuilder(
+    column: $table.signature,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fetchedAt => $composableBuilder(
+    column: $table.fetchedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get episodesJson => $composableBuilder(
+    column: $table.episodesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AiringCalendarCacheTableOrderingComposer
+    extends Composer<_$FushiDatabase, $AiringCalendarCacheTable> {
+  $$AiringCalendarCacheTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get signature => $composableBuilder(
+    column: $table.signature,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fetchedAt => $composableBuilder(
+    column: $table.fetchedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get episodesJson => $composableBuilder(
+    column: $table.episodesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiringCalendarCacheTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $AiringCalendarCacheTable> {
+  $$AiringCalendarCacheTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get signature =>
+      $composableBuilder(column: $table.signature, builder: (column) => column);
+
+  GeneratedColumn<int> get fetchedAt =>
+      $composableBuilder(column: $table.fetchedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get episodesJson => $composableBuilder(
+    column: $table.episodesJson,
+    builder: (column) => column,
+  );
+}
+
+class $$AiringCalendarCacheTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $AiringCalendarCacheTable,
+          AiringCalendarCacheRow,
+          $$AiringCalendarCacheTableFilterComposer,
+          $$AiringCalendarCacheTableOrderingComposer,
+          $$AiringCalendarCacheTableAnnotationComposer,
+          $$AiringCalendarCacheTableCreateCompanionBuilder,
+          $$AiringCalendarCacheTableUpdateCompanionBuilder,
+          (
+            AiringCalendarCacheRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $AiringCalendarCacheTable,
+              AiringCalendarCacheRow
+            >,
+          ),
+          AiringCalendarCacheRow,
+          PrefetchHooks Function()
+        > {
+  $$AiringCalendarCacheTableTableManager(
+    _$FushiDatabase db,
+    $AiringCalendarCacheTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiringCalendarCacheTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiringCalendarCacheTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$AiringCalendarCacheTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> signature = const Value.absent(),
+                Value<int> fetchedAt = const Value.absent(),
+                Value<String> episodesJson = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiringCalendarCacheCompanion(
+                signature: signature,
+                fetchedAt: fetchedAt,
+                episodesJson: episodesJson,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String signature,
+                required int fetchedAt,
+                required String episodesJson,
+                Value<int> rowid = const Value.absent(),
+              }) => AiringCalendarCacheCompanion.insert(
+                signature: signature,
+                fetchedAt: fetchedAt,
+                episodesJson: episodesJson,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AiringCalendarCacheTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $AiringCalendarCacheTable,
+      AiringCalendarCacheRow,
+      $$AiringCalendarCacheTableFilterComposer,
+      $$AiringCalendarCacheTableOrderingComposer,
+      $$AiringCalendarCacheTableAnnotationComposer,
+      $$AiringCalendarCacheTableCreateCompanionBuilder,
+      $$AiringCalendarCacheTableUpdateCompanionBuilder,
+      (
+        AiringCalendarCacheRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $AiringCalendarCacheTable,
+          AiringCalendarCacheRow
+        >,
+      ),
+      AiringCalendarCacheRow,
+      PrefetchHooks Function()
+    >;
+typedef $$UpdateFeedChecksTableCreateCompanionBuilder =
+    UpdateFeedChecksCompanion Function({
+      required String feedKind,
+      required int lastCheckedAt,
+      Value<int> rowid,
+    });
+typedef $$UpdateFeedChecksTableUpdateCompanionBuilder =
+    UpdateFeedChecksCompanion Function({
+      Value<String> feedKind,
+      Value<int> lastCheckedAt,
+      Value<int> rowid,
+    });
+
+class $$UpdateFeedChecksTableFilterComposer
+    extends Composer<_$FushiDatabase, $UpdateFeedChecksTable> {
+  $$UpdateFeedChecksTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get feedKind => $composableBuilder(
+    column: $table.feedKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastCheckedAt => $composableBuilder(
+    column: $table.lastCheckedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UpdateFeedChecksTableOrderingComposer
+    extends Composer<_$FushiDatabase, $UpdateFeedChecksTable> {
+  $$UpdateFeedChecksTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get feedKind => $composableBuilder(
+    column: $table.feedKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastCheckedAt => $composableBuilder(
+    column: $table.lastCheckedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UpdateFeedChecksTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $UpdateFeedChecksTable> {
+  $$UpdateFeedChecksTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get feedKind =>
+      $composableBuilder(column: $table.feedKind, builder: (column) => column);
+
+  GeneratedColumn<int> get lastCheckedAt => $composableBuilder(
+    column: $table.lastCheckedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$UpdateFeedChecksTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $UpdateFeedChecksTable,
+          UpdateFeedCheckRow,
+          $$UpdateFeedChecksTableFilterComposer,
+          $$UpdateFeedChecksTableOrderingComposer,
+          $$UpdateFeedChecksTableAnnotationComposer,
+          $$UpdateFeedChecksTableCreateCompanionBuilder,
+          $$UpdateFeedChecksTableUpdateCompanionBuilder,
+          (
+            UpdateFeedCheckRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $UpdateFeedChecksTable,
+              UpdateFeedCheckRow
+            >,
+          ),
+          UpdateFeedCheckRow,
+          PrefetchHooks Function()
+        > {
+  $$UpdateFeedChecksTableTableManager(
+    _$FushiDatabase db,
+    $UpdateFeedChecksTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UpdateFeedChecksTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UpdateFeedChecksTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UpdateFeedChecksTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> feedKind = const Value.absent(),
+                Value<int> lastCheckedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UpdateFeedChecksCompanion(
+                feedKind: feedKind,
+                lastCheckedAt: lastCheckedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String feedKind,
+                required int lastCheckedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => UpdateFeedChecksCompanion.insert(
+                feedKind: feedKind,
+                lastCheckedAt: lastCheckedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UpdateFeedChecksTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $UpdateFeedChecksTable,
+      UpdateFeedCheckRow,
+      $$UpdateFeedChecksTableFilterComposer,
+      $$UpdateFeedChecksTableOrderingComposer,
+      $$UpdateFeedChecksTableAnnotationComposer,
+      $$UpdateFeedChecksTableCreateCompanionBuilder,
+      $$UpdateFeedChecksTableUpdateCompanionBuilder,
+      (
+        UpdateFeedCheckRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $UpdateFeedChecksTable,
+          UpdateFeedCheckRow
+        >,
+      ),
+      UpdateFeedCheckRow,
+      PrefetchHooks Function()
+    >;
+typedef $$EpubSpreadCacheTableCreateCompanionBuilder =
+    EpubSpreadCacheCompanion Function({
+      required String bookId,
+      required String matchesJson,
+      required int analyzedAt,
+      Value<int> rowid,
+    });
+typedef $$EpubSpreadCacheTableUpdateCompanionBuilder =
+    EpubSpreadCacheCompanion Function({
+      Value<String> bookId,
+      Value<String> matchesJson,
+      Value<int> analyzedAt,
+      Value<int> rowid,
+    });
+
+class $$EpubSpreadCacheTableFilterComposer
+    extends Composer<_$FushiDatabase, $EpubSpreadCacheTable> {
+  $$EpubSpreadCacheTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookId => $composableBuilder(
+    column: $table.bookId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get matchesJson => $composableBuilder(
+    column: $table.matchesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get analyzedAt => $composableBuilder(
+    column: $table.analyzedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$EpubSpreadCacheTableOrderingComposer
+    extends Composer<_$FushiDatabase, $EpubSpreadCacheTable> {
+  $$EpubSpreadCacheTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookId => $composableBuilder(
+    column: $table.bookId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get matchesJson => $composableBuilder(
+    column: $table.matchesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get analyzedAt => $composableBuilder(
+    column: $table.analyzedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$EpubSpreadCacheTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $EpubSpreadCacheTable> {
+  $$EpubSpreadCacheTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookId =>
+      $composableBuilder(column: $table.bookId, builder: (column) => column);
+
+  GeneratedColumn<String> get matchesJson => $composableBuilder(
+    column: $table.matchesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get analyzedAt => $composableBuilder(
+    column: $table.analyzedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$EpubSpreadCacheTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $EpubSpreadCacheTable,
+          EpubSpreadCacheRow,
+          $$EpubSpreadCacheTableFilterComposer,
+          $$EpubSpreadCacheTableOrderingComposer,
+          $$EpubSpreadCacheTableAnnotationComposer,
+          $$EpubSpreadCacheTableCreateCompanionBuilder,
+          $$EpubSpreadCacheTableUpdateCompanionBuilder,
+          (
+            EpubSpreadCacheRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $EpubSpreadCacheTable,
+              EpubSpreadCacheRow
+            >,
+          ),
+          EpubSpreadCacheRow,
+          PrefetchHooks Function()
+        > {
+  $$EpubSpreadCacheTableTableManager(
+    _$FushiDatabase db,
+    $EpubSpreadCacheTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$EpubSpreadCacheTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$EpubSpreadCacheTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$EpubSpreadCacheTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> bookId = const Value.absent(),
+                Value<String> matchesJson = const Value.absent(),
+                Value<int> analyzedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => EpubSpreadCacheCompanion(
+                bookId: bookId,
+                matchesJson: matchesJson,
+                analyzedAt: analyzedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookId,
+                required String matchesJson,
+                required int analyzedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => EpubSpreadCacheCompanion.insert(
+                bookId: bookId,
+                matchesJson: matchesJson,
+                analyzedAt: analyzedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$EpubSpreadCacheTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $EpubSpreadCacheTable,
+      EpubSpreadCacheRow,
+      $$EpubSpreadCacheTableFilterComposer,
+      $$EpubSpreadCacheTableOrderingComposer,
+      $$EpubSpreadCacheTableAnnotationComposer,
+      $$EpubSpreadCacheTableCreateCompanionBuilder,
+      $$EpubSpreadCacheTableUpdateCompanionBuilder,
+      (
+        EpubSpreadCacheRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $EpubSpreadCacheTable,
+          EpubSpreadCacheRow
+        >,
+      ),
+      EpubSpreadCacheRow,
+      PrefetchHooks Function()
+    >;
+typedef $$GalgameCaptureMemoriesTableCreateCompanionBuilder =
+    GalgameCaptureMemoriesCompanion Function({
+      required String exeKey,
+      required String memoryJson,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$GalgameCaptureMemoriesTableUpdateCompanionBuilder =
+    GalgameCaptureMemoriesCompanion Function({
+      Value<String> exeKey,
+      Value<String> memoryJson,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$GalgameCaptureMemoriesTableFilterComposer
+    extends Composer<_$FushiDatabase, $GalgameCaptureMemoriesTable> {
+  $$GalgameCaptureMemoriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get exeKey => $composableBuilder(
+    column: $table.exeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get memoryJson => $composableBuilder(
+    column: $table.memoryJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$GalgameCaptureMemoriesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $GalgameCaptureMemoriesTable> {
+  $$GalgameCaptureMemoriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get exeKey => $composableBuilder(
+    column: $table.exeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get memoryJson => $composableBuilder(
+    column: $table.memoryJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$GalgameCaptureMemoriesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $GalgameCaptureMemoriesTable> {
+  $$GalgameCaptureMemoriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get exeKey =>
+      $composableBuilder(column: $table.exeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get memoryJson => $composableBuilder(
+    column: $table.memoryJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$GalgameCaptureMemoriesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $GalgameCaptureMemoriesTable,
+          GalgameCaptureMemoryRow,
+          $$GalgameCaptureMemoriesTableFilterComposer,
+          $$GalgameCaptureMemoriesTableOrderingComposer,
+          $$GalgameCaptureMemoriesTableAnnotationComposer,
+          $$GalgameCaptureMemoriesTableCreateCompanionBuilder,
+          $$GalgameCaptureMemoriesTableUpdateCompanionBuilder,
+          (
+            GalgameCaptureMemoryRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $GalgameCaptureMemoriesTable,
+              GalgameCaptureMemoryRow
+            >,
+          ),
+          GalgameCaptureMemoryRow,
+          PrefetchHooks Function()
+        > {
+  $$GalgameCaptureMemoriesTableTableManager(
+    _$FushiDatabase db,
+    $GalgameCaptureMemoriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$GalgameCaptureMemoriesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$GalgameCaptureMemoriesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$GalgameCaptureMemoriesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> exeKey = const Value.absent(),
+                Value<String> memoryJson = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => GalgameCaptureMemoriesCompanion(
+                exeKey: exeKey,
+                memoryJson: memoryJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String exeKey,
+                required String memoryJson,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => GalgameCaptureMemoriesCompanion.insert(
+                exeKey: exeKey,
+                memoryJson: memoryJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$GalgameCaptureMemoriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $GalgameCaptureMemoriesTable,
+      GalgameCaptureMemoryRow,
+      $$GalgameCaptureMemoriesTableFilterComposer,
+      $$GalgameCaptureMemoriesTableOrderingComposer,
+      $$GalgameCaptureMemoriesTableAnnotationComposer,
+      $$GalgameCaptureMemoriesTableCreateCompanionBuilder,
+      $$GalgameCaptureMemoriesTableUpdateCompanionBuilder,
+      (
+        GalgameCaptureMemoryRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $GalgameCaptureMemoriesTable,
+          GalgameCaptureMemoryRow
+        >,
+      ),
+      GalgameCaptureMemoryRow,
+      PrefetchHooks Function()
+    >;
+typedef $$GalgameLookupSurfacesTableCreateCompanionBuilder =
+    GalgameLookupSurfacesCompanion Function({
+      required String exeKey,
+      required String profileJson,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$GalgameLookupSurfacesTableUpdateCompanionBuilder =
+    GalgameLookupSurfacesCompanion Function({
+      Value<String> exeKey,
+      Value<String> profileJson,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$GalgameLookupSurfacesTableFilterComposer
+    extends Composer<_$FushiDatabase, $GalgameLookupSurfacesTable> {
+  $$GalgameLookupSurfacesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get exeKey => $composableBuilder(
+    column: $table.exeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$GalgameLookupSurfacesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $GalgameLookupSurfacesTable> {
+  $$GalgameLookupSurfacesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get exeKey => $composableBuilder(
+    column: $table.exeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$GalgameLookupSurfacesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $GalgameLookupSurfacesTable> {
+  $$GalgameLookupSurfacesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get exeKey =>
+      $composableBuilder(column: $table.exeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$GalgameLookupSurfacesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $GalgameLookupSurfacesTable,
+          GalgameLookupSurfaceRow,
+          $$GalgameLookupSurfacesTableFilterComposer,
+          $$GalgameLookupSurfacesTableOrderingComposer,
+          $$GalgameLookupSurfacesTableAnnotationComposer,
+          $$GalgameLookupSurfacesTableCreateCompanionBuilder,
+          $$GalgameLookupSurfacesTableUpdateCompanionBuilder,
+          (
+            GalgameLookupSurfaceRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $GalgameLookupSurfacesTable,
+              GalgameLookupSurfaceRow
+            >,
+          ),
+          GalgameLookupSurfaceRow,
+          PrefetchHooks Function()
+        > {
+  $$GalgameLookupSurfacesTableTableManager(
+    _$FushiDatabase db,
+    $GalgameLookupSurfacesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$GalgameLookupSurfacesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$GalgameLookupSurfacesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$GalgameLookupSurfacesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> exeKey = const Value.absent(),
+                Value<String> profileJson = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => GalgameLookupSurfacesCompanion(
+                exeKey: exeKey,
+                profileJson: profileJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String exeKey,
+                required String profileJson,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => GalgameLookupSurfacesCompanion.insert(
+                exeKey: exeKey,
+                profileJson: profileJson,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$GalgameLookupSurfacesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $GalgameLookupSurfacesTable,
+      GalgameLookupSurfaceRow,
+      $$GalgameLookupSurfacesTableFilterComposer,
+      $$GalgameLookupSurfacesTableOrderingComposer,
+      $$GalgameLookupSurfacesTableAnnotationComposer,
+      $$GalgameLookupSurfacesTableCreateCompanionBuilder,
+      $$GalgameLookupSurfacesTableUpdateCompanionBuilder,
+      (
+        GalgameLookupSurfaceRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $GalgameLookupSurfacesTable,
+          GalgameLookupSurfaceRow
+        >,
+      ),
+      GalgameLookupSurfaceRow,
+      PrefetchHooks Function()
+    >;
 
 class $FushiDatabaseManager {
   final _$FushiDatabase _db;
@@ -148173,4 +163959,62 @@ class $FushiDatabaseManager {
       $$AiAgentActionsTableTableManager(_db, _db.aiAgentActions);
   $$RemoteAudioBindingsTableTableManager get remoteAudioBindings =>
       $$RemoteAudioBindingsTableTableManager(_db, _db.remoteAudioBindings);
+  $$SchemaMigrationSegmentsTableTableManager get schemaMigrationSegments =>
+      $$SchemaMigrationSegmentsTableTableManager(
+        _db,
+        _db.schemaMigrationSegments,
+      );
+  $$ManagedFilesTableTableManager get managedFiles =>
+      $$ManagedFilesTableTableManager(_db, _db.managedFiles);
+  $$ManagedFileRefsTableTableManager get managedFileRefs =>
+      $$ManagedFileRefsTableTableManager(_db, _db.managedFileRefs);
+  $$SourceEntriesTableTableManager get sourceEntries =>
+      $$SourceEntriesTableTableManager(_db, _db.sourceEntries);
+  $$LibraryEnrichmentJobsTableTableManager get libraryEnrichmentJobs =>
+      $$LibraryEnrichmentJobsTableTableManager(_db, _db.libraryEnrichmentJobs);
+  $$VideoProgressRecordsTableTableManager get videoProgressRecords =>
+      $$VideoProgressRecordsTableTableManager(_db, _db.videoProgressRecords);
+  $$AudiobookIdentitiesTableTableManager get audiobookIdentities =>
+      $$AudiobookIdentitiesTableTableManager(_db, _db.audiobookIdentities);
+  $$AudiobookProgressRecordsTableTableManager get audiobookProgressRecords =>
+      $$AudiobookProgressRecordsTableTableManager(
+        _db,
+        _db.audiobookProgressRecords,
+      );
+  $$AudiobookPlaybackSettingsTableTableManager get audiobookPlaybackSettings =>
+      $$AudiobookPlaybackSettingsTableTableManager(
+        _db,
+        _db.audiobookPlaybackSettings,
+      );
+  $$LnreaderStoresTableTableManager get lnreaderStores =>
+      $$LnreaderStoresTableTableManager(_db, _db.lnreaderStores);
+  $$LnreaderPluginsTableTableManager get lnreaderPlugins =>
+      $$LnreaderPluginsTableTableManager(_db, _db.lnreaderPlugins);
+  $$LnreaderPluginStorageTableTableManager get lnreaderPluginStorage =>
+      $$LnreaderPluginStorageTableTableManager(_db, _db.lnreaderPluginStorage);
+  $$VideoPlaybackSettingsTableTableManager get videoPlaybackSettings =>
+      $$VideoPlaybackSettingsTableTableManager(_db, _db.videoPlaybackSettings);
+  $$VideoCollectionPlaybackSettingsTableTableManager
+  get videoCollectionPlaybackSettings =>
+      $$VideoCollectionPlaybackSettingsTableTableManager(
+        _db,
+        _db.videoCollectionPlaybackSettings,
+      );
+  $$MediaPlayCoverageTableTableManager get mediaPlayCoverage =>
+      $$MediaPlayCoverageTableTableManager(_db, _db.mediaPlayCoverage);
+  $$TtsResumePointsTableTableManager get ttsResumePoints =>
+      $$TtsResumePointsTableTableManager(_db, _db.ttsResumePoints);
+  $$AiringCalendarCacheTableTableManager get airingCalendarCache =>
+      $$AiringCalendarCacheTableTableManager(_db, _db.airingCalendarCache);
+  $$UpdateFeedChecksTableTableManager get updateFeedChecks =>
+      $$UpdateFeedChecksTableTableManager(_db, _db.updateFeedChecks);
+  $$EpubSpreadCacheTableTableManager get epubSpreadCache =>
+      $$EpubSpreadCacheTableTableManager(_db, _db.epubSpreadCache);
+  $$GalgameCaptureMemoriesTableTableManager get galgameCaptureMemories =>
+      $$GalgameCaptureMemoriesTableTableManager(
+        _db,
+        _db.galgameCaptureMemories,
+      );
+  $$GalgameLookupSurfacesTableTableManager get galgameLookupSurfaces =>
+      $$GalgameLookupSurfacesTableTableManager(_db, _db.galgameLookupSurfaces);
 }

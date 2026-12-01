@@ -49,7 +49,7 @@ void main() {
       await writeFile(p.join(srcAudio, 'h', 'a.mp3'), 'MP3');
       await writeFile(p.join(srcAudio, 'h', 'align.srt'), 'SRT');
 
-      final srcDb = FushiDatabase(srcDbDir);
+      final srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
       await srcDb.insertEpubBook(
         EpubBooksCompanion.insert(
           bookKey: 'Bk',
@@ -120,7 +120,7 @@ void main() {
       expect(File(p.join(dstAudio, 'h', 'align.srt')).existsSync(), isTrue);
 
       // DB paths were rebased to the destination roots AND resolve on disk.
-      final dstDb = FushiDatabase(dstDbDir);
+      final dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
       try {
         final book = await dstDb.getEpubBook('Bk');
         expect(book!.epubPath, p.join(dstBooks, 'Bk', 'original.epub'));
@@ -149,7 +149,7 @@ void main() {
     // A db-only backup (no roots) must NOT wipe the destination's books tree.
     final String srcDbDir = p.join(src.path, 'db');
     Directory(srcDbDir).createSync(recursive: true);
-    final srcDb = FushiDatabase(srcDbDir);
+    final srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
     final zipPath = p.join(src.path, 'dbonly.zip');
     await BackupService(
       db: srcDb,
@@ -183,7 +183,7 @@ void main() {
     final String srcBooks = p.join(src.path, 'fushi_books');
     Directory(srcDbDir).createSync(recursive: true);
     await writeFile(p.join(srcBooks, 'Bk', 'original.epub'), 'EPUB');
-    final srcDb = FushiDatabase(srcDbDir);
+    final srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
     await srcDb.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'Bk',

@@ -98,7 +98,9 @@ void main() {
       'pending': 0,
       'unauthorized': false,
     });
-    final FushiDatabase db = FushiDatabase(paths.support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      paths.support.path,
+    );
     expect(
       PrefCodec.decodeUntyped((await db.getPref(kBangumiAccessTokenPref))!),
       'good',
@@ -126,7 +128,9 @@ void main() {
       ),
       69,
     );
-    final FushiDatabase db = FushiDatabase(paths.support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      paths.support.path,
+    );
     expect(await db.getPref(kBangumiAccessTokenPref), isNull);
     await db.close();
   });

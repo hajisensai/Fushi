@@ -31,7 +31,7 @@ void main() {
     Directory(dbDirectory).createSync();
     livePath = p.join(dbDirectory, fushiDatabaseFileName);
     // 当前设备的活库：真实的当前 schema 库 + 一行可辨认的数据。
-    final FushiDatabase live = FushiDatabase(dbDirectory);
+    final FushiDatabase live = FushiDatabase.forTestingDirectory(dbDirectory);
     await live.setPref('live_sentinel', 'untouched');
     await live.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
     await live.close();

@@ -84,7 +84,7 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('x');
     }
-    final FushiDatabase db = FushiDatabase(dbDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
     try {
       await db.upsertGalgame(
         GalgamesCompanion.insert(
@@ -242,7 +242,7 @@ void main() {
 
   /// 读回一份「路径快照」：所有被改写的字段的当前值，用来做等值断言与幂等断言。
   Future<Map<String, String?>> snapshot(String dbDir) async {
-    final FushiDatabase db = FushiDatabase(dbDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
     try {
       final Map<String, String?> out = <String, String?>{};
       final GalgameRow g = (await db.getAllGalgames()).single;
@@ -436,7 +436,9 @@ void main() {
   test('② 迁移后「切 Profile」不会把路径退回旧值', () async {
     await seed(oldSupport.path);
     // 先造一个 Profile 并快照当前（旧根）prefs —— 这正是用户迁移前的真实状态。
-    final FushiDatabase pre = FushiDatabase(oldSupport.path);
+    final FushiDatabase pre = FushiDatabase.forTestingDirectory(
+      oldSupport.path,
+    );
     late int profileId;
     try {
       final ProfileRepository repo = ProfileRepository(
@@ -492,7 +494,9 @@ void main() {
     );
 
     // 真正走一次 applyProfile（= 用户切 Profile），再看 live prefs 有没有被写回旧根。
-    final FushiDatabase post = FushiDatabase(newSupport.path);
+    final FushiDatabase post = FushiDatabase.forTestingDirectory(
+      newSupport.path,
+    );
     try {
       final ProfileRepository repo = ProfileRepository(
         post,
@@ -564,7 +568,7 @@ void main() {
   });
 
   test('v145：数据根内的曲目改写路径时路径键跟着改；音乐来源的 owner 与「不再登记」不受影响', () async {
-    final FushiDatabase db = FushiDatabase(oldSupport.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(oldSupport.path);
     final int video = await db.insertMediaSource(
       MediaSourcesCompanion.insert(
         label: 'V',
@@ -612,7 +616,9 @@ void main() {
       documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
     );
 
-    final FushiDatabase post = FushiDatabase(oldSupport.path);
+    final FushiDatabase post = FushiDatabase.forTestingDirectory(
+      oldSupport.path,
+    );
     try {
       final MusicTrackRow t =
           (await post.select(post.musicTracks).get()).single;

@@ -36,7 +36,7 @@ void main() {
       final String dstDbDir = p.join(dst.path, 'db');
       Directory(dstDbDir).createSync(recursive: true);
 
-      final FushiDatabase curDb = FushiDatabase(dstDbDir);
+      final FushiDatabase curDb = FushiDatabase.forTestingDirectory(dstDbDir);
       await curDb.setPref(
         'test_pure_setting',
         'device-value',
@@ -60,7 +60,7 @@ void main() {
       final String laPath = p.join(srcDbDir, 'local_audio_777.db');
       await File(laPath).writeAsString('FORVO-DB-BYTES');
 
-      final FushiDatabase srcDb = FushiDatabase(srcDbDir);
+      final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
       await srcDb.setPref('test_pure_setting', 'backup-value'); // must NOT win
       await srcDb.setPref(
         'local_audio_dbs',
@@ -107,7 +107,7 @@ void main() {
         importSettings: false,
       );
 
-      final FushiDatabase after = FushiDatabase(dstDbDir);
+      final FushiDatabase after = FushiDatabase.forTestingDirectory(dstDbDir);
       addTearDown(after.close);
       final Map<String, String> prefs = await after.getAllPrefs();
 

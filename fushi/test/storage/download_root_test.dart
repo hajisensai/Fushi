@@ -551,7 +551,7 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsStringSync('{"pages":[]}');
     File(p.join(srcManga, 'manga.json')).writeAsStringSync('{"pages":[]}');
-    final FushiDatabase srcDb = FushiDatabase(srcDbDir);
+    final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(srcDbDir);
     await srcDb.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'mihon-k',
@@ -598,7 +598,7 @@ void main() {
       File(p.join(expected, 'chapters', 'c', 'manga.json')).existsSync(),
       isTrue,
     );
-    final FushiDatabase dstDb = FushiDatabase(dstDbDir);
+    final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
       expect((await dstDb.getEpubBook('mihon-k'))!.extractDir, expected);
     } finally {

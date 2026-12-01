@@ -98,7 +98,7 @@ void main() {
       final Directory dir = await Directory.systemTemp.createTemp(
         'fushi_p2p_forward_guard',
       );
-      final FushiDatabase db = FushiDatabase(dir.path);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
       addTearDown(() async {
         await db.close();
         await cleanupTempDir(dir);
@@ -132,7 +132,7 @@ void main() {
     final Directory dir = await Directory.systemTemp.createTemp(
       'fushi_p2p_host_client',
     );
-    final FushiDatabase db = FushiDatabase(dir.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
     addTearDown(() async {
       debugInterconnectAddressProbeOverride = null;
       await db.close();
@@ -186,7 +186,7 @@ void main() {
 
     setUp(() async {
       dir = await Directory.systemTemp.createTemp('fushi_p2p_forward_learn');
-      db = FushiDatabase(dir.path);
+      db = FushiDatabase.forTestingDirectory(dir.path);
       repo = SyncRepository(db);
     });
 
