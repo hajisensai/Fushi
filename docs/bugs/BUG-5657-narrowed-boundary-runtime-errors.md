@@ -24,23 +24,31 @@
   - **显式 Error**：从收窄边界的 try 体可达、表达运行期状态（库不可用、对端没回、数据被并发改了）却
     `throw StateError / ArgumentError` 的地方改抛领域 `Exception`；编程错误（参数违约、生命周期误用、装载状态）
     照旧是 `Error`。
-  - **守卫**：fushi_lints 新规则（暂名 `fushi_untrusted_decode_typed`）：① 解码结果（`jsonDecode` / `json.decode` /
-    `JsonDecoder.convert` / `MethodChannel.invoke*` 返回值 / `MethodCall.arguments`，按 `local_value_flow` 的局部
-    数据流派生）上的 `as` / `!` / `[]` / `.first` 报出，只认解析层文件不计；② 收窄边界 try 体按调用图（复用
-    `not_loaded_throws` 的跨库派生）可达的 `throw` 静态类型是 `Error` 且不在编程错误白名单（装载状态、
-    `*UnavailableError` 原生库加载、`UnimplementedError`、`AssertionError`）里的报出。存量按「文件 × kind」
-    进棘轮只减不增，逐批清零。
-  - **规模（2026-12-01 盘点）**：生产代码 `jsonDecode(` 946 处 / 596 个文件，`fromJson(` 1233 处 / 403 个文件，
-    `invokeMethod` 539 处 / 112 个文件；显式 `throw StateError/ArgumentError/RangeError/…` 1256 处；收窄边界
-    278 处 / 135 个文件。跨 app / fushi_core / fushi_engine / fushi_server / fushi_anki，按根规则上拍板台分批
-    （拍板台 `design-bug5657-typed-decode`）。
+  - **守卫**：fushi_lints 新规则 `fushi_boundary_failures_are_exceptions`。不变式：`on Exception` 错误边界的 `try`
+    体里没有一次访问会以运行期 `Error` 失败、穿过边界。按调用图跨库派生（复用 `not_loaded_throws` 的派生，
+    新增失败种类 `DerivedFailure.runtime`，只在 `package:fushi` / `package:fushi_*` 里派生）。来源：显式 `throw`
+    一个不在编程错误白名单里的 `Error`（白名单：装载状态、`*UnavailableError` 原生库加载、`UnimplementedError`、
+    `AssertionError`），以及 `dynamic` / `Object` 上的 `as`、`dynamic` 上的 `!`。报在边界 `try` 体里的那次访问上；
+    嵌套边界只计最内层；边界内外的 `try` 接住了的不计。存量按「文件 × kind」进棘轮，只减不增，逐批清零。
+    实现与 6 条规则单测在 `wip/bug5657-boundary-guard`（b4dd64e679，单测 6/6 绿）。还没进 PR #4738，原因是
+    账本存量还没盘：143 个边界文件的 analyze 在 dist self-linux 上被 SIGKILL（exit 247），本机排队预计
+    193 分钟。没盘存量就登记规则，会把 analyze 打红。
+  - **隐式下转型**（`final String s = json['k'];`，`dynamic` 赋给具体类型，没写 `as`）：已解析 AST 里没有对应节点，
+    lint 认不出来。根本机制是在 analysis_options 打开 `strict-casts`，让每处隐式下转型都必须写成显式 `as`，
+    写成 `as` 之后上面的守卫就能看见。这件事会动到全部挂了插件的包，要单独一批做。
+  - **规模口径**：按「从收窄边界可达」算，不按全仓总数算。可达集合的起点是挂了插件的 app 与 8 个工作区包里的
+    `on Exception` 边界，`grep` 计 291 处、143 个文件（含注释里的提及；`fushi_srs` 没挂插件，那里有 1 处
+    不在守卫范围内）。从这些边界按调用图可达的来源数，由上面的守卫在全量 analyze 里给出，作为账本存量的
+    初始值。以前写的「jsonDecode 946 处、显式 throw Error 1256 处」是全仓总数，不能当可达规模用，已删除。
   - **已做（PR #4738）**：复审点名的复习写入转交跨进程回包与请求（`srs_write_relay_channel.dart`，
     `as Map` / 空回包 `StateError` → `decodeSrsWriteRelayMessage` 抛 `SrsWriteRelayException` / `FormatException`）、
     `srs_mining.dart` `_requireMiner` 与 `srs_app_runtime.dart` AnkiConnect 端点的「复习不可用」
     （`StateError` → `SrsUnavailableException`）。
-- **[ ] ② 未加自动化测试** — 上面那条 lint 规则本身（含变异实测）即守卫；类型化解析层各入口补「畸形输入抛
-  `Exception`」的单测。
-- **备注**：第 9 轮在三处初始化总出口留的「先 `on PrefsNotLoadedError { rethrow; }`、再 catch-all」已在 PR #4738
-  删掉：重抛的 `PrefsNotLoadedError` 没有人接（main 早已 runApp），只会停在启动画面。三条入口改成共用
-  `AppModel._recordInitFailure`，任何失败（含原生库加载失败、装载状态编程错误）都落专屏 / 「初始化失败」屏，
-  三处 catch-all 按生命周期门进 ready-check 账。
+- **[ ] ② 未加自动化测试**：上面那条规则就是守卫，规则单测已在 WIP 分支上；要等存量盘完、规则登记进 PR 之后
+  才能勾。类型化解析层的每个入口，还要补「畸形输入抛 `Exception`」的单测。
+- **备注**：第 9 轮在三处初始化总出口留下了「先 `on PrefsNotLoadedError { rethrow; }`、再 catch-all」的写法，
+  PR #4738 已删掉。原因是重抛的 `PrefsNotLoadedError` 没有人接（main 早已 runApp），只会停在启动画面。三条入口
+  改成共用 `AppModel._recordInitFailure`（`@failureOutlet`），任何失败（含原生库加载失败、装载状态编程错误）
+  都落到专屏或「初始化失败」屏。ready-check 的计数规则：交给出口的 `try` 必须是终态（返回 `void` /
+  `Future<void>` 的具名函数体的最后一条语句），这样的 `try` 按调用方各计一处，出口声明本身不计；不是终态的照常
+  按访问计。app_model 的账本按三个调用方登记（24 → 26）。
