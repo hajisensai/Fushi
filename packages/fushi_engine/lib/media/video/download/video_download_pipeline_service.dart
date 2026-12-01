@@ -189,7 +189,7 @@ bool videoDownloadJobTargetSourceRebindable(VideoDownloadJobRow job) =>
 /// 校验同一判据，只是不抛异常。
 bool isUsableManagedVideoSource(MediaSourceRow? source) =>
     source != null &&
-    source.mediaKind == 'video' &&
+    source.mediaKind == SourceLibraryKind.video.dbValue &&
     source.transport == 'local' &&
     Directory(source.rootPath).existsSync();
 
@@ -5453,7 +5453,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       final MediaSourceRow? source = await database.getMediaSourceById(
         sourceId,
       );
-      if (source == null || source.mediaKind != 'video') continue;
+      if (source == null ||
+          source.mediaKind != SourceLibraryKind.video.dbValue) {
+        continue;
+      }
       final List<VideoDownloadJobFileRow> rows = await database
           .getVideoDownloadJobFiles(job.jobId);
       if (!rows.any(
@@ -5883,7 +5886,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
 
   static void _validateManagedSource(MediaSourceRow? source) {
     if (source == null ||
-        source.mediaKind != 'video' ||
+        source.mediaKind != SourceLibraryKind.video.dbValue ||
         source.transport != 'local') {
       throw const VideoDownloadPipelineActionRequired(
         'A local managed video source is required',

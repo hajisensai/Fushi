@@ -777,7 +777,7 @@ class _LibraryManageHandlers {
     final AddLocalFolderResult result = await addLocalFolderAsSource(
       db: _db,
       transcribeAudiobook: _app.folderImportTranscribePort,
-      mediaKind: kind.dbValue,
+      kind: kind,
       path: path,
     );
     return _addedSourceJson(result, kind);
@@ -810,6 +810,10 @@ class _LibraryManageHandlers {
       // 同上：ctl 没有游戏库命令，游戏来源只在 app 的游戏「导入」页添加。
       SourceLibraryKind.game => throw CtlFailure.badRequest(
         '命令行暂不支持游戏来源，请在 app 的游戏库「导入」页添加',
+      ),
+      // 种类登记里 app 侧没接：app 的有声书放进书籍来源，随书挂载。
+      SourceLibraryKind.audiobook => throw CtlFailure.badRequest(
+        'app 不收独立的有声书来源：把有声书放进书籍来源，随书挂载',
       ),
     };
     return (kind: kind, ctl: ctlKind);
