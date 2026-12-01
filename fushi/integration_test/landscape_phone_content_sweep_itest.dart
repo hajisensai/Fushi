@@ -275,7 +275,7 @@ Future<List<String>> _seedVideos(WidgetTester tester, AppModel appModel) async {
     final File file = File('${dir.path}/$title.mp4');
     await file.writeAsBytes(h264TestClipBytes(), flush: true);
     final String uid = singleVideoBookUid(file.path);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(title),
