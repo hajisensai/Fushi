@@ -237,11 +237,16 @@ R.textSemantics = (function() {
     countRawChars: function(text) {
       return Array.from(text || '').length;
     },
-    // 正文文本节点序列的判据：ruby 注释（`rt` / `rp` / `rtc`）里的文字不是正文。JS 侧只在
-    // selection.js 写一次（选区 / 可匹配偏移 `documentMatchableOffset` 也用它，且 selection
-    // 先于 core 装、歌词等表面只装 selection），这里转交；Rust 侧对应 `is_ruby_annotation`
-    // （章节纯文本、章节坐标映射表、全书搜索文本共用）。两边差一个标签，映射表就与 DOM
-    // 失步——R.reconcileTextMap 会报出来，共享夹具测试在 CI 里就红。
+    // 正文文本节点序列的判据：ruby 注释（`rt` / `rp` / `rtc`）与不渲染的 `script` / `style`
+    // 里的文字不是正文。JS 侧只在 selection.js 写一次（选区 / 可匹配偏移
+    // `documentMatchableOffset` 也用它，且 selection 先于 core 装、歌词等表面只装 selection），
+    // 这里转交；Rust 侧对应 `is_non_body_text`（章节纯文本、章节坐标映射表、全书搜索文本
+    // 共用）。两边差一个标签，映射表就与 DOM 失步——R.reconcileTextMap 会报出来，共享夹具
+    // 测试在 CI 里就红。
+    isNonBodyText: function(node) {
+      return window.fushiSelection.isNonBodyText(node);
+    },
+    // 只回答「是不是 ruby 注释」（ruby 语义用），不是正文判据。
     isFurigana: function(node) {
       return window.fushiSelection.isFurigana(node);
     },
@@ -249,13 +254,13 @@ R.textSemantics = (function() {
 })();
 
 /**
- * 正文文本节点的遍历器：跳过 ruby 注释（判据 [R.textSemantics.isFurigana]）。分页 / 连续
+ * 正文文本节点的遍历器：跳过非正文子树（判据 [R.textSemantics.isNonBodyText]）。分页 / 连续
  * 的 `createWalker` 与装章时的映射表对账（[R.countDocumentText]）共用这一个，不各写过滤。
  */
 R.bodyTextWalker = function(root) {
   var T = R.textSemantics;
   return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: function(n) { return T.isFurigana(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
+    acceptNode: function(n) { return T.isNonBodyText(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
   });
 };
 

@@ -231,13 +231,39 @@ fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-/// ruby 注释（振假名 `rt`、括号 `rp`、注释容器 `rtc`）**不算正文**——「哪些文本算正文」的
-/// 唯一判据。章节纯文本（[plain_text]：有声书匹配器的 `EpubSection.text`、学习字数、TTS）、
-/// 目录锚点偏移、插图位置、全书搜索文本与章节坐标映射表的文本节点序列（[reader_text_nodes]）
-/// 都只问它；JS 侧逐字对应 `fushi/assets/reader_engine/selection.js` 的 `isFurigana`
-/// （`closest('rt, rp, rtc')`）。两边差一个标签，映射表就与 DOM、匹配器口径失步。
+/// ruby 注释：振假名 `rt`、括号 `rp`、注释容器 `rtc`。[is_non_body_text] 的一类；ruby 读音轨
+/// 另要分辨它（[plain_text] 从 `rt` 收读音）。
 pub(super) fn is_ruby_annotation(tag: &str) -> bool {
     tag == "rt" || tag == "rp" || tag == "rtc"
+}
+
+/// 从不渲染的元素：HTML 规范 UA 样式表里 `display: none` 的带文字元素（`script` / `style` /
+/// `template` / `title` / `noembed` / `noframes` / `datalist`），加上脚本开着时的 `noscript`
+/// （WebView 一律开脚本，[super::html5lib] 也按开脚本把它解析成原始文本）。清洗链不按标签
+/// 白名单删元素，body 里的这些元素会原样进 DOM。JS 侧对应 `selection.js` 的
+/// `unrenderedSelector`。
+pub(super) fn is_unrendered(tag: &str) -> bool {
+    matches!(
+        tag,
+        "script"
+            | "style"
+            | "noscript"
+            | "template"
+            | "title"
+            | "noembed"
+            | "noframes"
+            | "datalist"
+    )
+}
+
+/// 这个元素的子树**不算正文**——「哪些文本算正文」的唯一判据：ruby 注释
+/// （[is_ruby_annotation]）与从不渲染的元素（[is_unrendered]，它们的文字不显示）。章节纯文本（[plain_text]：有声书匹配器的 `EpubSection.text`、
+/// 学习字数、TTS）、目录锚点偏移、插图位置、全书搜索文本与章节坐标映射表的文本节点序列
+/// （[reader_text_nodes]）都只问它；JS 侧逐字对应 `fushi/assets/reader_engine/selection.js`
+/// 的 `isNonBodyText`（`nonBodyTextSelector`）。两边差一个标签，映射表就与 DOM、匹配器口径
+/// 失步。
+pub(super) fn is_non_body_text(tag: &str) -> bool {
+    is_ruby_annotation(tag) || is_unrendered(tag)
 }
 
 /// `EpubBook.backgroundImageUrlPattern`：
@@ -378,8 +404,8 @@ impl<'a> Walker<'a> {
             }
         }
         let tag = tree.name(i).unwrap_or("");
-        if is_ruby_annotation(tag) {
-            if tag == "rp" {
+        if is_non_body_text(tag) {
+            if !is_ruby_annotation(tag) || tag == "rp" {
                 return;
             }
             if let Some(reading) = self.reading.as_mut() {
@@ -510,7 +536,7 @@ fn anchor_offsets(tree: &Tree, body: Option<usize>, wanted: &[Vec<u16>]) -> Vec<
                 return;
             }
             Kind::Element { name, .. } => {
-                if is_ruby_annotation(name) {
+                if is_non_body_text(name) {
                     return;
                 }
                 let id = utf16(tree.id(i));
@@ -632,7 +658,7 @@ fn shares_block_with_text(tree: &Tree, element: usize) -> bool {
             Kind::Text(t) => return !trim(t).is_empty(),
             Kind::Element { name, .. } if i != block => {
                 let tag = lower(name);
-                if is_ruby_annotation(&tag) || IMAGE_BLOCK_TAGS.contains(&tag.as_str()) {
+                if is_non_body_text(&tag) || IMAGE_BLOCK_TAGS.contains(&tag.as_str()) {
                     return false;
                 }
             }
@@ -670,7 +696,7 @@ fn scan_images(tree: &Tree, body: Option<usize>) -> ImageScan {
             }
             Kind::Element { name, .. } => {
                 let tag = lower(name);
-                if is_ruby_annotation(&tag) {
+                if is_non_body_text(&tag) {
                     return;
                 }
                 let id = tree.id(i);
@@ -763,13 +789,14 @@ pub mod flags {
     pub const IMAGES: u32 = 8;
     /// 整份文档的图片引用（纯图片章判定用）。
     pub const IMAGE_REFS: u32 = 16;
-    /// 全书搜索用的原始文本：[reader_text_nodes] 序列直接拼接（跳过 ruby 注释子树，见
-    /// [is_ruby_annotation]），不折叠空白——与 JS TreeWalker 同一坐标系。
+    /// 全书搜索用的原始文本：[reader_text_nodes] 序列直接拼接（跳过非正文子树，见
+    /// [is_non_body_text]），不折叠空白——与 JS TreeWalker 同一坐标系。
     pub const SEARCH_TEXT: u32 = 32;
 }
 
-/// 阅读器 DOM 的文本节点序列：`document.body` 下的文本节点按文档序，跳过 ruby 注释子树
-/// （[is_ruby_annotation]：`rt` / `rp` / `rtc`）。这是 JS 引擎 `createWalker`（`isFurigana`）
+/// 阅读器 DOM 的文本节点序列：`document.body` 下的文本节点按文档序，跳过非正文子树
+/// （[is_non_body_text]：ruby 注释与 `script` / `style` 等从不渲染的元素）。这是 JS 引擎 `createWalker`
+/// （`isNonBodyText`）
 /// 走的同一个序列，全书搜索文本（[flags::SEARCH_TEXT]）与章节坐标映射表
 /// （[super::text_map]）都只从这里取，不各写一份遍历规则。
 ///
@@ -784,7 +811,7 @@ fn reader_text_nodes(tree: &Tree, body: Option<usize>) -> Vec<&[u16]> {
         match &tree.nodes[i].kind {
             Kind::Text(t) => out.push(t.as_slice()),
             Kind::Element { name, .. } => {
-                if is_ruby_annotation(name) {
+                if is_non_body_text(name) {
                     continue;
                 }
                 stack.extend(tree.nodes[i].children.iter().rev().copied());
@@ -1152,11 +1179,17 @@ mod tests {
         }
     }
 
+    /// 树里 template 的内容仍是它的子节点（`package:html` 的建树方式，不另立 content 片段），
+    /// 但它从不渲染（浏览器把内容放进 `template.content`，正文遍历看不到）：不算正文
+    /// （[is_unrendered]）。
     #[test]
-    fn template_contents_are_children() {
-        assert_eq!(
-            text("<body><template><p>内</p></template><p>外</p></body>"),
-            "内外"
-        );
+    fn template_contents_are_children_but_not_text() {
+        let html = "<body><template><p>内</p></template><p>外</p></body>";
+        let tree = Tree::parse(html).unwrap();
+        let body = tree.body().unwrap();
+        let template = tree.nodes[body].children[0];
+        assert_eq!(tree.name(template), Some("template"));
+        assert!(!tree.nodes[template].children.is_empty());
+        assert_eq!(text(html), "外");
     }
 }

@@ -145,11 +145,12 @@ class HighlightBridge {
     }
   }
 
-  // 正文文本节点：ruby 注释（rt / rp / rtc）不算，判据只在 selection.js 的 isFurigana。
+  // 正文文本节点：ruby 注释（rt / rp / rtc）与 script / style 不算，判据只在 selection.js 的
+  // isNonBodyText。
   function _walker(root) {
     return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: function(n) {
-        return window.fushiSelection.isFurigana(n)
+        return window.fushiSelection.isNonBodyText(n)
           ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
       }
     });

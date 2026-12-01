@@ -35,7 +35,7 @@ void main() {
 
   group('shared cross-language fixture (test/js/fixtures/'
       'chapter_text_map_cases.json)', () {
-    // JS 引擎 install 时按 selection.js isFurigana 的文本节点序列重数总数并对账
+    // JS 引擎 install 时按 selection.js isNonBodyText 的文本节点序列重数总数并对账
     // （test/js/reader_engine_modes.test.mjs 三种 mode 读同一份夹具）；这里钉住夹具的
     // 期望值就是 Rust 映射表给出的值。任一侧改了「哪些文本算正文」或计数规则，两边之一就红。
     const String fixturePath =

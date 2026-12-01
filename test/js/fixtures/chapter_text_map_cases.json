@@ -14,6 +14,24 @@
       "matchableLength": 3
     },
     {
+      "name": "style in body is not text",
+      "body": "<style>p{color:red}</style><p>猫犬</p>",
+      "studyUnits": 2,
+      "matchableLength": 2
+    },
+    {
+      "name": "inline script is not text",
+      "body": "<p>猫<script>var a=1</script>犬</p>",
+      "studyUnits": 2,
+      "matchableLength": 2
+    },
+    {
+      "name": "elements never rendered are not text",
+      "body": "<p>猫<noscript>無</noscript><template>型</template><title>題</title>犬</p><datalist><option>選</option></datalist>",
+      "studyUnits": 2,
+      "matchableLength": 2
+    },
+    {
       "name": "rb with rp fallback brackets",
       "body": "<p><ruby><rb>東</rb><rp>（</rp><rt>とう</rt><rp>）</rp></ruby>京へ</p>",
       "studyUnits": 3,

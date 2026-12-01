@@ -7,8 +7,9 @@
 //! 「实际 DOM」两份文本。
 //!
 //! 文本节点序列取 [super::epub::reader_text_nodes]（JS 引擎 `createWalker` 走的同一个
-//! 序列：body 下的文本节点，跳过 ruby 注释 `rt` / `rp` / `rtc` 子树——判据只有
-//! [super::epub::is_ruby_annotation] 一处，章节纯文本（有声书匹配器的 `EpubSection.text`）
+//! 序列：body 下的文本节点，跳过 ruby 注释 `rt` / `rp` / `rtc` 与 `script` / `style` 等从不渲染的
+//! 元素子树——
+//! 判据只有 [super::epub::is_non_body_text] 一处，章节纯文本（有声书匹配器的 `EpubSection.text`）
 //! 也用它，所以这里的可匹配文本与匹配器归一化出来的文本同源）。各节点之间插 U+0000 后整段交给
 //! [super::fold::fold_study_utf16]：U+0000 是断词码点、不在归一化白名单里，所以整段一次扫描
 //! 等于逐节点各扫一次（与 JS `countChars(node.textContent)` 逐节点计数同口径）。

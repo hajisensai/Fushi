@@ -52,18 +52,26 @@ void main() {
     // JS `isFurigana`）时有意重算过一次：搜索文本原先只跳 `rt` / `rp`、留着 `rtc` 直接带的
     // 文字，与章节纯文本（有声书匹配器、学习字数）口径不一；现在 `rtc` 子树同样跳过。手写
     // 边界用例只有 ch59（带 `<rtc>` 文字）一行变化（5 → 4 码元）；扫描转储摘要逐字未变。
+    //
+    // 两份转储（连同手写边界用例的两份期望文件）在「从不渲染的元素不算正文」（G4 第 3 轮
+    // 复审，Rust `is_non_body_text` / JS `isNonBodyText`，BUG-5742）时有意重算过一次：
+    // `script` / `style` / `noscript` / `template` / `title` / `noembed` / `noframes` /
+    // `datalist` 的文字原先算进纯文本、字数、锚点、插图位置与搜索文本，现在与 VN、浏览器
+    // 渲染一致地跳过。手写边界用例扫描转储 18 行、搜索转储 16 行变化，全是含这类元素的章：
+    // 纯文本 / 字数变少、其后的锚点与插图位置前移、只剩样式 + 插图的章变成纯图片章；不含
+    // 这类元素的章逐字未变。
     const Map<int, (String, String)> fuzzDigests = <int, (String, String)>{
       1: (
-        '2d0086c227e05b7933ee06d9b32d5667db56c7ea3acc82c344f065c6300a2379',
-        '965037bec9872dd884e8f78f1fe177880be776c403c55781855c7656ed0d2a35',
+        '1b13f6fc3a10f116754a79e20daca68306534326580ac85802d57c40a70d9618',
+        'f4c85acf0c00f3ac2c4f029e19e2ac79ee10c133c06dde6e4cd6bc294c501801',
       ),
       2: (
-        '54641c2af92e762acf5289366c638f5fbff3dc48b2be96569cb301c526607cea',
-        'e7521be9e0b3253f55b9079eaf73a1a6fc1a435e0bcf0183fcfb8bd1ac0a4812',
+        '2ebdc509128533e2e8a2d3f08d4c7ad74e4bd1987e8da8955643687471c4e69c',
+        'b21308fb29801767d6e76528430ebd0a7975e22475822137b1a81f8e0fcf7002',
       ),
       3: (
-        '8409d009bd652da156126c404c899559b91f77cbe6c4e19d15f31d336dc21319',
-        '6e888e4397adbc6038e95c479617972159539d3ede455fb673f8a22c0091e166',
+        'ee16c30edc66c50f5488cde11c4fdaf100874a84329b4543abedc64f36694720',
+        'f27d651ea37e2e0800a7bf156c11e20186b3bdb327d03b83d5b07782493f669e',
       ),
     };
     for (final MapEntry<int, (String, String)> e in fuzzDigests.entries) {

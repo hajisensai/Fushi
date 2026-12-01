@@ -706,7 +706,7 @@ if (typeof window.__fushiLanes !== 'object' || !window.__fushiLanes) {
       var parent = node.parentElement;
       if (!parent || end <= start) return;
       // VN 逐字显现时未显现的字（data-fushi-visual-novel-unrevealed）是 visibility:hidden 的，窄条不能先露出来。
-      if (window.fushiSelection.isFurigana(parent) ||
+      if (window.fushiSelection.isNonBodyText(parent) ||
           parent.closest('[data-fushi-visual-novel-unrevealed], ' + HOST)) return;
       // Range 版逐字显现（BUG-3778）：未显现的部分同样不画，只留已显现的那截。
       var unrevealed = window.__fushiRevealRange;
@@ -1707,17 +1707,37 @@ window.fushiSelection = {
     }
     return this.isIntraWordApostrophe(before + content[index] + after, 1);
   },
-  // ruby 注释（rt 振假名 / rp 括号 / rtc 注释容器，连同其中的文字）不是正文——「哪些文本算
-  // 正文」的唯一 JS 判据（引擎 core 的 textSemantics.isFurigana、VN 的忽略判定、注音度量、
-  // 窄条、收藏锚点都转交到这里）。Rust 侧逐字对应 native/fushi_compute/src/parse/epub.rs 的
-  // `is_ruby_annotation`：章节纯文本（有声书匹配器的 normCharStart/End、学习字数、目录锚点）
-  // 与章节坐标映射表都按它数，这里多认 / 少认一个标签，所有经映射表换算的坐标一起错位。
-  // 两边对齐由共享夹具 test/js/fixtures/chapter_text_map_cases.json 钉住。
+  // 「哪些文本算正文」的唯一 JS 判据是 [isNonBodyText]：落在下面两类子树里的文字都不是正文。
+  // - ruby 注释（rt 振假名 / rp 括号 / rtc 注释容器）：[rubyAnnotationSelector]。
+  // - 从不渲染的元素：[unrenderedSelector]。HTML 规范 UA 样式表里 display:none 的带文字元素
+  //   （script / style / template / title / noembed / noframes / datalist），加上脚本开着时
+  //   的 noscript（WebView 一律开脚本）。清洗链不按标签白名单删元素，body 里的这些元素会
+  //   原样进 DOM，它们的文字不显示，也不能进正文坐标。
+  // 引擎 core 的 textSemantics.isNonBodyText（分页 / 连续的正文遍历与装章对账）、VN 的
+  // contentStream、选区 / 命中、注音度量、窄条、有声书高亮与收藏锚点都转交到这里。Rust 侧
+  // 逐字对应 native/fushi_compute/src/parse/epub.rs 的 `is_non_body_text`：章节纯文本（有声书
+  // 匹配器的 normCharStart/End、学习字数、目录锚点）、全书搜索文本与章节坐标映射表都按它
+  // 数，这里多认 / 少认一个标签，所有经映射表换算的坐标一起错位。两边对齐由共享夹具
+  // test/js/fixtures/chapter_text_map_cases.json 钉住。
+  // [isFurigana] 只回答「是不是 ruby 注释」，给需要 ruby 语义的地方（基字段配对、点在注音上
+  // 时回到基字），不再当正文判据用。
   rubyAnnotationSelector: 'rt, rp, rtc',
+  unrenderedSelector: 'script, style, noscript, template, title, noembed, noframes, datalist',
+  nonBodyTextSelector: 'rt, rp, rtc, script, style, noscript, template, title, noembed, noframes, datalist',
   isFurigana: function(node) {
     var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return !!(el && el.nodeType === Node.ELEMENT_NODE &&
       el.closest(window.fushiSelection.rubyAnnotationSelector));
+  },
+  isNonBodyText: function(node) {
+    var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return !!(el && el.nodeType === Node.ELEMENT_NODE &&
+      el.closest(window.fushiSelection.nonBodyTextSelector));
+  },
+  isUnrendered: function(node) {
+    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return !!(el && el.nodeType === Node.ELEMENT_NODE &&
+      el.closest(window.fushiSelection.unrenderedSelector));
   },
   rubyForNode: function(node) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
@@ -1888,7 +1908,7 @@ window.fushiSelection = {
     var self = this;
     return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: function(n) {
-        if (self.isFurigana(n)) return NodeFilter.FILTER_REJECT;
+        if (self.isNonBodyText(n)) return NodeFilter.FILTER_REJECT;
         // TODO-956：跳过纯空白 / 纯换行文本节点（块间缩进、HTML 排版换行）。它们的
         // nodeValue 全是空白，被当作句子内容会让 rawSentence.trim() 退化成空字符串。
         var v = n.nodeValue;
@@ -1911,7 +1931,7 @@ window.fushiSelection = {
     var self = this;
     var raw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode: function(n) {
-        return self.isFurigana(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+        return self.isNonBodyText(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
       }
     });
     raw.currentNode = a;
@@ -2172,7 +2192,7 @@ window.fushiSelection = {
     var range = this.getCaretRange(x, y, box);
     if (!range) return null;
     var node = range.startContainer;
-    if (node.nodeType !== Node.TEXT_NODE || this.isFurigana(node)) return null;
+    if (node.nodeType !== Node.TEXT_NODE || this.isNonBodyText(node)) return null;
     var text = node.textContent;
     var caret = range.startOffset;
     var offsets = [caret, caret - 1, caret + 1];
@@ -2276,7 +2296,7 @@ window.fushiSelection = {
   normalizeEndpoint: function(node, offset, forward) {
     if (!node || node.nodeType !== Node.TEXT_NODE) return null;
     var text = node.textContent || '';
-    var walkable = text.length > 0 && !this.isFurigana(node) && !/^[\s　]*$/.test(text);
+    var walkable = text.length > 0 && !this.isNonBodyText(node) && !/^[\s　]*$/.test(text);
     if (walkable) return { node: node, offset: Math.max(0, Math.min(offset, text.length - 1)) };
     for (var attempt = 0; attempt < 2; attempt++) {
       var searchForward = attempt === 0 ? forward : !forward;
@@ -2319,7 +2339,7 @@ window.fushiSelection = {
         // A WebView may expose an unsupported native entry point. Try the other.
         continue;
       }
-      if (!node || node.nodeType !== Node.TEXT_NODE || this.isFurigana(node)) continue;
+      if (!node || node.nodeType !== Node.TEXT_NODE || this.isNonBodyText(node)) continue;
       if (!this.caretHasVisibleNeighbour(node, offset, box)) continue;
       return { node: node, offset: offset };
     }

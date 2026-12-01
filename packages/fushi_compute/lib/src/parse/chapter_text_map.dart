@@ -23,14 +23,17 @@ import 'dart:typed_data';
 /// 加类型与映射列。持久化里的 `char_offset`、收藏 / 高亮坐标是冻结口径：这些类型只包住
 /// 现有语义，不改变它。
 ///
-/// 「哪些文本算正文」所有口径共用一个判据：ruby 注释（`rt` / `rp` / `rtc`，连同其中的文字）
-/// 不算。Rust 只在 `native/fushi_compute/src/parse/epub.rs` 的 `is_ruby_annotation` 写一次
-/// （章节纯文本、映射表的文本节点序列、目录锚点、全书搜索都问它），JS 只在
-/// `selection.js` 的 `isFurigana` 写一次；两边对齐由共享夹具
+/// 「哪些文本算正文」所有口径共用一个判据：ruby 注释（`rt` / `rp` / `rtc`）与 `script` /
+/// `style` / `template` / `noscript` 等从不渲染的元素（连同其中的文字）不算。Rust 只在
+/// `native/fushi_compute/src/parse/epub.rs` 的 `is_non_body_text` 写一次（章节纯文本、映射表的文本节点序列、目录锚点、插图位置、
+/// 全书搜索都问它），JS 只在 `selection.js` 的 `isNonBodyText` 写一次（分页 / 连续的正文
+/// 遍历、VN 的 contentStream、选区都委托它）；两边对齐由共享夹具
 /// `test/js/fixtures/chapter_text_map_cases.json` 钉住（Rust / Dart / JS 三侧读同一份）。
 /// 这个判据在 G4 之前的 JS 侧只排除 `rt` / `rp`：`rtc` 直接带的文字（不在 `rt` 里的部分）
 /// 当时算正文，按那个口径写进库的学习单位 / 可匹配坐标在含这类文字的章节里会一次性偏移
-/// ——是一次性口径变更，随第 3 批迁移重算或校验（BUG-5739）。
+/// ——是一次性口径变更，随第 3 批迁移重算或校验（BUG-5739）。从不渲染的元素同理：此前
+/// Rust 与 JS 分页 / 连续把它们的文字算正文（VN 只排除 `script` / `style`），按旧口径
+/// 存的坐标在 body 带这类文字的章节里同样一次性偏移（BUG-5742）。
 extension type const StudyOffset(int value) {
   bool operator <(StudyOffset other) => value < other.value;
   bool operator <=(StudyOffset other) => value <= other.value;

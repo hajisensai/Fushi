@@ -86,7 +86,7 @@ void main() {
     expect(body, contains('Node.TEXT_NODE'));
     // BUG-1797：分页页边距带里被 clip 掉的相邻页字符不得成为端点。
     expect(body, contains('caretHasVisibleNeighbour'));
-    expect(body, contains('isFurigana'), reason: '振假名不能被 caret 快路命中');
+    expect(body, contains('isNonBodyText'), reason: '振假名 / 样式源码不能被 caret 快路命中');
   });
 
   test('几何兜底按「交叉轴 -> 行内轴」定行/定 caret（与布局引擎同判据）', () {
@@ -141,7 +141,7 @@ void main() {
     // Filtered endpoints do not obey the range walker's contract. Directional
     // failure alone is not proof that no body text exists (e.g. a leading indent).
     expect(body, contains('createWalker'));
-    expect(body, contains('isFurigana'));
+    expect(body, contains('isNonBodyText'));
     expect(
       body,
       contains(r'/^[\s　]*$/'),

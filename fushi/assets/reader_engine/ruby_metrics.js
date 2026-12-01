@@ -70,11 +70,11 @@
       var ruby = list[i];
       var rt = ruby.querySelector('rt');
       // 基字文本可能包在 <rb> 或有声书跟随高亮的 wrapper 里（BUG-2806：wrapper 落在 ruby
-      // 内部），所以按文档序找第一个不在 ruby 注释（isFurigana）里的非空文本节点。
+      // 内部），所以按文档序找第一个正文（不在 isNonBodyText 子树里）的非空文本节点。
       var base = null;
       var walker = document.createTreeWalker(ruby, NodeFilter.SHOW_TEXT);
       for (var t = walker.nextNode(); t; t = walker.nextNode()) {
-        if (window.fushiSelection.isFurigana(t)) continue;
+        if (window.fushiSelection.isNonBodyText(t)) continue;
         if (t.nodeValue.trim()) { base = t; break; }
       }
       if (!rt || !base) continue;

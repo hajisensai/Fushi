@@ -34,8 +34,6 @@ var P = window.__fushiReaderParts;
   var TEXT_NODE = 3;
   var ELEMENT_NODE = 1;
   var DOCUMENT_FRAGMENT_NODE = 11;
-  // 不进 VN 文本的元素：脚本 / 样式，以及 ruby 注释（判据只在 selection.js 的 isFurigana）。
-  var ignoredTags = new Set(['script', 'style']);
   var mediaTags = new Set(['img', 'svg', 'image', 'video', 'canvas', 'audio', 'picture', 'figure', 'table', 'iframe', 'object', 'embed']);
 
   function tagName(node) {
@@ -238,14 +236,10 @@ var P = window.__fushiReaderParts;
     return mediaTags.has(tag);
   }
 
-  function isIgnoredNode(node, root) {
-    if (node && global.fushiSelection.isFurigana(node)) return true;
-    var current = node && node.nodeType === TEXT_NODE ? node.parentNode : node;
-    while (current && current !== root) {
-      if (current.nodeType === ELEMENT_NODE && ignoredTags.has(tagName(current))) return true;
-      current = current.parentNode;
-    }
-    return !!(current && current.nodeType === ELEMENT_NODE && ignoredTags.has(tagName(current)));
+  // 不进 VN 文本的节点：「哪些文本算正文」的唯一判据 selection.js 的 isNonBodyText（ruby 注释与
+  // script / style），VN 不另列标签——另列一份就是与映射表、分页 / 连续不同的第二套口径。
+  function isIgnoredNode(node) {
+    return !!node && global.fushiSelection.isNonBodyText(node);
   }
 
   function isContainerNode(node) {
@@ -416,7 +410,7 @@ var P = window.__fushiReaderParts;
     },
 
     walkTextNodes: function(root, visit) {
-      if (!root || isIgnoredNode(root, this.root)) return;
+      if (!root || isIgnoredNode(root)) return;
       if (root.nodeType === TEXT_NODE) {
         visit(root);
         return;
@@ -523,7 +517,7 @@ var P = window.__fushiReaderParts;
     },
 
     containsStandaloneMediaInContext: function(root, contextRoot) {
-      if (!root || isIgnoredNode(root, this.root)) return false;
+      if (!root || isIgnoredNode(root)) return false;
       if (root.nodeType === ELEMENT_NODE && isStandaloneMediaNode(root, contextRoot || root)) return true;
       return childrenOf(root).some((function(child) {
         return this.containsStandaloneMediaInContext(child, contextRoot || root);
@@ -542,7 +536,7 @@ var P = window.__fushiReaderParts;
     collectMediaNodeEntries: function() {
       var result = [];
       var visit = (function(node) {
-        if (!node || isIgnoredNode(node, this.root)) return;
+        if (!node || isIgnoredNode(node)) return;
         if (node.nodeType === ELEMENT_NODE && mediaTags.has(tagName(node))) {
           result.push({
             node: node,
@@ -577,7 +571,7 @@ var P = window.__fushiReaderParts;
     mediaUnits: function() {
       var result = [];
       var visit = (function(node) {
-        if (!node || isIgnoredNode(node, this.root)) return;
+        if (!node || isIgnoredNode(node)) return;
         if (node.nodeType === ELEMENT_NODE && isStandaloneMediaNode(node, this.root)) {
           var renderRoot = this.renderRootForMediaNode(node);
           var position = this.sourcePositionForNode(renderRoot);
@@ -852,14 +846,13 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   isFurigana: function(node) {
     return R.textSemantics.isFurigana(node);
   },
+  // 非正文（ruby 注释与 script / style）：判据只在 selection.js 的 isNonBodyText。
   isIgnoredElement: function(node) {
-    if (node && this.isFurigana(node)) return true;
-    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('script, style'));
+    return !!node && R.textSemantics.isNonBodyText(node);
   },
+  // 不搬进显示副本的元素：不渲染的 script / style（ruby 注释要照常显示，不在此列）。
   isDiscardedCloneElement: function(node) {
-    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('script, style'));
+    return !!node && window.fushiSelection.isUnrendered(node);
   },
   isUnrevealed: function(node) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;

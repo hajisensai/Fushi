@@ -165,9 +165,9 @@ test("text semantics are core's single copy: ヽ ヾ ゟ ヿ match in every mode
 
 // 章节坐标映射表对账（G4）：引擎里每条自建的正文遍历建好时都把自己的总数报进
 // R.reconcileTextMap——install 在任何 mode 改动 DOM 之前按 core 的文本节点序列
-// （R.bodyTextWalker，跳过 ruby 注释，判据 selection.js isFurigana；分页 / 连续的坐标都出自
+// （R.bodyTextWalker，跳过 ruby 注释与 script / style，判据 selection.js isNonBodyText；分页 / 连续的坐标都出自
 // 它）数一遍（traversal 'document'），VN 的 contentStream 建好时按它自己的
-// walkTextNodes / isIgnoredNode 再数一遍（'vn-source'）；与 Dart 下发的 C.textMap 不一致就发
+// walkTextNodes / isIgnoredNode（同样委托 isNonBodyText）再数一遍（'vn-source'）；与 Dart 下发的 C.textMap 不一致就发
 // onTextMapMismatch。期望总数来自跨语言共享夹具 fixtures/chapter_text_map_cases.json：由
 // Rust 映射表算出（Dart 的 chapter_text_map_test 钉住夹具与映射表逐字一致，Rust 测试钉住
 // 映射表与有声书匹配器的章节纯文本同口径）。这里三种 mode 各装一遍，除了「不发失步」，
@@ -230,15 +230,30 @@ for (const mode of MODES) {
   });
 }
 
-// 辅助守卫（对齐的保证是上面的共享夹具）：ruby 注释选择器只在 selection.js 写一次，其余
-// 引擎文件一律经 fushiSelection.isFurigana / rubyAnnotationSelector，不另写 rt / rp 列表。
-test("the ruby annotation rule is written once in JS (selection.js)", () => {
-  const ownRule = /['"]rt\s*,\s*rp\b|['"]rt['"]\s*,\s*['"]rp['"]|===\s*['"]rp['"]/;
+// 辅助守卫（对齐的保证是上面的共享夹具）：「哪些文本算正文」的选择器（ruby 注释
+// rt / rp / rtc 与不渲染的 script / style）只在 selection.js 写一次，其余引擎文件一律经
+// fushiSelection.isNonBodyText / isFurigana / isUnrendered，不另写 rt / rp 列表，也不另立
+// script / style 的忽略选择器或标签集合（VN 曾自带 ignoredTags = ['script', 'style']，与
+// 映射表、分页 / 连续成了两套判据，见 BUG-5742）。
+test("the non-body text rule is written once in JS (selection.js)", () => {
+  const ownRule = new RegExp([
+    /['"]rt\s*,\s*rp\b/.source,
+    /['"]rt['"]\s*,\s*['"]rp['"]/.source,
+    /===\s*['"]rp['"]/.source,
+    /['"]script\s*,\s*style\b/.source,
+    /['"]style\s*,\s*script\b/.source,
+    /['"]script['"]\s*,\s*['"]style['"]/.source,
+    /['"]style['"]\s*,\s*['"]script['"]/.source,
+  ].join("|"));
   const files = readdirSync(ENGINE_DIR).filter((f) => f.endsWith(".js")).map((f) => f.slice(0, -3));
   const writers = files.filter((name) => ownRule.test(readEngineFile(name)));
   assert.ok(readManifest().modules.includes("selection"));
   assert.deepEqual(writers, ["selection"]);
-  assert.ok(readEngineFile("selection").includes("rubyAnnotationSelector: 'rt, rp, rtc',"));
+  const selection = readEngineFile("selection");
+  assert.ok(selection.includes("rubyAnnotationSelector: 'rt, rp, rtc',"));
+  const unrendered = "script, style, noscript, template, title, noembed, noframes, datalist";
+  assert.ok(selection.includes(`unrenderedSelector: '${unrendered}',`));
+  assert.ok(selection.includes(`nonBodyTextSelector: 'rt, rp, rtc, ${unrendered}',`));
 });
 
 test("every K.<name> the engine references has a constant", () => {
