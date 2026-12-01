@@ -226,8 +226,7 @@ Future<int> _withInstalledRuntime(
   );
   // v183 宿主文件步骤：开库（升级）之后、任何服务读写文件之前（设计 §2.5）。
   await runServerHostSteps(db);
-  final ServerPrefs prefs = ServerPrefs(db);
-  await prefs.warmUp();
+  final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
   final ServerRuntime rt = ServerRuntime(

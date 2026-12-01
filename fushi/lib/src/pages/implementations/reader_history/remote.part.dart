@@ -206,7 +206,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           ),
         ),
       );
-    } catch (e) {
+    } on Exception catch (e) {
       // spec §2.4 离线语义：拉取失败 → 占位卡不出现（failed 门控），只剩本地库。
       debugPrint('[reader-shelf] remote book list failed: $e');
       return _RemoteBookState(books: const <RemoteBookInfo>[], failed: true);
@@ -971,7 +971,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           chapters: refreshed.chapters,
         ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.adoptRemoteChapteredManga',
         e,
@@ -1248,7 +1248,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         title: remoteTitle,
         updatedAt: book.displayTitleAt,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.adoptRemoteBookDisplayTitle',
         e,

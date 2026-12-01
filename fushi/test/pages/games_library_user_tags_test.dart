@@ -20,6 +20,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-1113「游戏没有标签」的 UI 侧守卫：游戏库页必须接上书架 / 视频页那套**共享**
 /// 用户标签体系——同一个标签池、同一套 AND 筛选（筛选面板「我的标签」分组）、
@@ -86,9 +87,11 @@ void main() {
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((_) => appModel)],
         child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: navKey,
-            home: const FushiFocusRoot(child: GamesLibraryPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              navigatorKey: navKey,
+              home: const FushiFocusRoot(child: GamesLibraryPage()),
+            ),
           ),
         ),
       ),

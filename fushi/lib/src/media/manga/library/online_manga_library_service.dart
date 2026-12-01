@@ -67,6 +67,17 @@ Future<String> onlineMangaBookDirectory(
   return row.extractDir;
 }
 
+/// 要选的章已不在条目的章节表里（源站下架 / 换了章节身份）：源站数据的运行期状态，不是编程错误，
+/// 所以是 [Exception]——阅读器打开流程的 `on Exception` 错误边界接住它进「加载失败」态。
+final class OnlineMangaChapterNotListed implements Exception {
+  const OnlineMangaChapterNotListed(this.chapterKey);
+
+  final String chapterKey;
+
+  @override
+  String toString() => 'The chapter is no longer listed: $chapterKey';
+}
+
 /// 在线漫画书架条目的读写口，**与运行时无关**。
 ///
 /// v88 前这些逻辑住在 `MihonLibraryService` 里且签名上焊着 `MihonManager`，
@@ -416,7 +427,7 @@ class OnlineMangaLibraryService {
   }) => _rewriteEntry(bookKey, entry, (OnlineMangaLibraryEntry current) {
     final int index = current.indexOfChapterKey(chapterKey);
     if (index < 0) {
-      throw StateError('The chapter is no longer listed: $chapterKey');
+      throw OnlineMangaChapterNotListed(chapterKey);
     }
     return current.copyWith(currentChapterIndex: index);
   });

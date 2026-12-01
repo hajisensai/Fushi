@@ -137,8 +137,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   Future<void> _load() async {
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final List<SrsNoteTypeView> types = await store.noteTypes();
       // 只取牌组名：deckSummaries 会对 RWKV 牌组全量推理，编辑页打开会很慢。
       final List<SrsDeckChoice> decks = await srsDeckChoices(store);
@@ -147,7 +146,9 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
       String deckId = widget.initialDeckId ?? store.defaultDeckId;
       if (widget.noteId != null) {
         note = await store.note(widget.noteId!);
-        if (note == null) throw StateError('note ${widget.noteId} not found');
+        if (note == null) {
+          throw SrsUnavailableException.missing('note ${widget.noteId}');
+        }
         type = await store.noteType(note.noteTypeId);
         deckId = note.deckId ?? store.defaultDeckId;
       } else {
@@ -174,7 +175,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         _applyType(type, from: note);
         if (note != null) _tags.text = note.tags.join(' ');
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteEditorPage.load', e, stack);
       if (mounted) {
         setState(() {

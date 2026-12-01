@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 健康卡 Anki 行接真实配置状态（BUG-1007）后，页面 watch AnkiViewModel →
 /// ankiRepositoryProvider → platformServicesProvider，测试需注入 fake 平台服务。
@@ -39,22 +40,24 @@ import '../helpers/test_platform_services.dart';
 Widget _wrapPage(Widget home) {
   return ProviderScope(
     overrides: <Override>[
+      memoryHostAppOverride(_testHost),
       platformServicesProvider.overrideWithValue(
         testPlatformServices(isWindows: true),
       ),
     ],
-    child: MaterialApp(home: home),
+    child: TranslationProvider(child: MaterialApp(home: home)),
   );
 }
 
 Widget _wrapPageOn(Widget home, {required bool isWindows}) {
   return ProviderScope(
     overrides: <Override>[
+      memoryHostAppOverride(_testHost),
       platformServicesProvider.overrideWithValue(
         testPlatformServices(isWindows: isWindows, isDesktop: true),
       ),
     ],
-    child: MaterialApp(home: home),
+    child: TranslationProvider(child: MaterialApp(home: home)),
   );
 }
 
@@ -142,7 +145,12 @@ class _AutoLookupAppModel extends AppModel {
   String get globalDictCSS => '';
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   test(
     'quote-only Hook display uses only the matching active game profile',
     () {
@@ -1158,6 +1166,7 @@ void main() {
       WidgetTester tester,
     ) async {
       app = _AutoLookupAppModel();
+      await ensureMemoryPrefs(app, tester: tester);
       final SharedLookupPopupHost shared = SharedLookupPopupHost();
       addTearDown(shared.dispose);
       await tester.pumpWidget(

@@ -230,7 +230,6 @@ const List<String> _mutableFieldBaseline = <String>[
   'videoScrapeRuntime',
   'themeNotifier',
   'mediaHistoryRepo',
-  'dictRepo',
   'currentLookupLanguage',
   'languages',
   'locales',

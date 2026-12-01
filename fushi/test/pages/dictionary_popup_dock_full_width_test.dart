@@ -7,6 +7,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-2439：「底部停靠查词弹窗」= 屏幕底部一条**整宽**面板，必须从屏幕最左铺到最右。
 ///
@@ -45,6 +46,8 @@ BorderRadius? _surfaceRadius(WidgetTester tester) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });
