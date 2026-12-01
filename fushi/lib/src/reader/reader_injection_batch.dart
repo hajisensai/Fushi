@@ -1,0 +1,132 @@
+import 'dart:convert';
+
+/// 装章 / 无缝换章时并进**同一次** `evaluateJavascript` 的各段脚本。
+///
+/// 段的顺序就是执行顺序；每段是一个独立的失败域（见 [ReaderInjectionBatch]）。
+enum ReaderInjectionSegment {
+  /// 正文引擎源码（按 view mode memoized 的那份，定义 `window.__fushiEngine`）。
+  engine,
+
+  /// 本次导航的 config + `window.__fushiEngine.install(...)`。
+  boot,
+
+  /// 无缝换章：本章的有声书 cue 下发给已装好的引擎。
+  sentenceAudioCues,
+
+  /// 有声书桥（样式 + 桥函数，本章无 cue 时再加 annotate）。Dart 侧的 cue 装载
+  /// （`commit`）只在这一段确认执行成功后才做。
+  audiobookBridge,
+
+  /// 收藏高亮桥的安装。
+  highlightBridge,
+
+  /// 本章收藏画上去。
+  chapterHighlights,
+
+  /// 无缝换章：重置有声书 cue 推进锚点。
+  resetImagePauseAnchor,
+
+  /// 正文光标重新落位。
+  caretReanchor;
+
+  /// 段在 JS 里的标识（回报给 Dart 的 `onInjectionSegmentFailed` 与结果表的键）。
+  String get wireName => name;
+
+  static ReaderInjectionSegment? fromWireName(Object? raw) {
+    for (final ReaderInjectionSegment segment in values) {
+      if (segment.wireName == raw) return segment;
+    }
+    return null;
+  }
+}
+
+/// JS 侧报告某段执行失败的 handler 名：`(segmentWireName, errorText)`。
+const String kReaderInjectionSegmentFailedHandler = 'onInjectionSegmentFailed';
+
+/// 把几段脚本拼成一次 `evaluateJavascript`，**每段各自一个失败域**。
+///
+/// 以前这几块是各自独立的 evaluate：引擎 install 同步抛错（`R.assertInterface`、
+/// BUG-1017 那类）不会连带有声书桥、高亮桥。合成一次往返后若仍是一整段脚本，第一段
+/// 抛错后面就全不执行，而 `evaluateJavascript` 不把 JS 异常抛回 Dart——Dart 照样认定
+/// 桥已就位、提交 cue。这里把每段包成独立的执行单元：
+///
+/// ```js
+/// (function() {
+///   var ok = {};
+///   try { (function() { <段源码> })(); ok.engine = true; }
+///   catch (e) { ok.engine = false; <经 onInjectionSegmentFailed 回报 Dart>; }
+///   …
+///   return JSON.stringify(ok);
+/// })()
+/// ```
+///
+/// 段源码包在函数里执行：各段只写 `window.x`（引擎、有声书桥、高亮桥都是这样写的），
+/// 不依赖顶层声明跨段可见。失败不吞：每段的异常都经 [kReaderInjectionSegmentFailedHandler]
+/// 回报，evaluate 的返回值是各段成败表，由 [ReaderInjectionResult.parse] 读回。
+class ReaderInjectionBatch {
+  ReaderInjectionBatch(Map<ReaderInjectionSegment, String> segments)
+    : segments = Map<ReaderInjectionSegment, String>.unmodifiable(segments);
+
+  /// 按执行顺序（插入顺序）排列的段。
+  final Map<ReaderInjectionSegment, String> segments;
+
+  /// 拼好的整段脚本。
+  String get script {
+    final StringBuffer out = StringBuffer()
+      ..writeln('(function() {')
+      ..writeln('var ok = {};')
+      ..writeln('function fail(id, e) {')
+      ..writeln('  ok[id] = false;')
+      ..writeln('  try {')
+      ..writeln(
+        '    window.flutter_inappwebview.callHandler('
+        "'$kReaderInjectionSegmentFailedHandler', id, "
+        'String((e && e.stack) || e));',
+      )
+      ..writeln('  } catch (_ignored) {}')
+      ..writeln('}');
+    segments.forEach((ReaderInjectionSegment segment, String source) {
+      final String id = jsonEncode(segment.wireName);
+      out
+        ..writeln('try { (function() {')
+        ..writeln(source)
+        ..writeln('})(); ok[$id] = true; } catch (e) { fail($id, e); }');
+    });
+    out
+      ..writeln('return JSON.stringify(ok);')
+      ..write('})()');
+    return out.toString();
+  }
+}
+
+/// [ReaderInjectionBatch] 的 evaluate 返回值：各段是否执行成功。
+class ReaderInjectionResult {
+  const ReaderInjectionResult._(this._succeeded);
+
+  /// 读 evaluate 的返回值（JSON 文本；个别平台已解码成 Map）。读不出来时一律当失败：
+  /// 宁可不提交，也不在 JS 没装好的情况下认定桥已就位。
+  factory ReaderInjectionResult.parse(Object? raw) {
+    Object? decoded = raw;
+    if (raw is String) {
+      try {
+        decoded = jsonDecode(raw);
+      } on FormatException {
+        decoded = null;
+      }
+    }
+    final Set<ReaderInjectionSegment> ok = <ReaderInjectionSegment>{};
+    if (decoded is Map) {
+      decoded.forEach((Object? key, Object? value) {
+        final ReaderInjectionSegment? segment =
+            ReaderInjectionSegment.fromWireName(key);
+        if (segment != null && value == true) ok.add(segment);
+      });
+    }
+    return ReaderInjectionResult._(ok);
+  }
+
+  final Set<ReaderInjectionSegment> _succeeded;
+
+  bool succeeded(ReaderInjectionSegment segment) =>
+      _succeeded.contains(segment);
+}

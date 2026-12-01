@@ -1343,6 +1343,27 @@ extension _ReaderWebView on _ReaderFushiPageState {
           },
         );
 
+        // 装章 / 无缝换章那一次注入里某段脚本抛错（[ReaderInjectionBatch]）：
+        // args[0] = 段名，args[1] = 错误文本。其余段照常执行，这里只负责不吞。
+        controller.addJavaScriptHandler(
+          handlerName: kReaderInjectionSegmentFailedHandler,
+          callback: (List<dynamic> args) {
+            final ReaderInjectionSegment? segment =
+                ReaderInjectionSegment.fromWireName(
+                  args.isEmpty ? null : args.first,
+                );
+            final String error = args.length > 1 ? '${args[1]}' : '';
+            ErrorLogService.instance.log(
+              'ReaderFushi.injection.${segment?.wireName ?? 'unknown'}',
+              error,
+            );
+            debugPrint(
+              '[ReaderFushi] injection segment ${segment?.wireName} failed: '
+              '$error',
+            );
+          },
+        );
+
         controller.addJavaScriptHandler(
           handlerName: 'onRestoreComplete',
           // args[0] = JS 侧 perfSnapshot()；args[1] = 文档安装引擎时捕获的
@@ -2259,7 +2280,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // 装章要注入的其余几块所需的数据（有声书按章 cue、本章收藏）先查齐，再把全部脚本
       // 拼成**一次** evaluateJavascript：引擎（按 view-mode memoized）+ boot config +
       // 光标重锚 + 有声书桥 + 收藏高亮。实测那条通道的固定往返约 7.5ms、与载荷大小几乎
-      // 无关；以前这里是串行的五次往返。
+      // 无关；以前这里是串行的五次往返。每段仍是独立的失败域（[ReaderInjectionBatch]）：
+      // 引擎 install 抛错不连带有声书桥 / 高亮桥，失败经 onInjectionSegmentFailed 回报。
       final ({String script, void Function() commit})? audiobookBridge =
           _audiobookController != null ? await _prepareAudiobookBridge() : null;
       final List<FavoriteSentence> chapterFavs =
@@ -2274,26 +2296,40 @@ extension _ReaderWebView on _ReaderFushiPageState {
         navigationGeneration: gen,
         sentenceAudioCuesJson: sentenceAudioCuesJson,
       );
-      final String setupScript = <String>[
-        ReaderEngineBundle.source(engineConfig.viewMode),
-        ReaderEngineBundle.boot(engineConfig),
-        // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在新章
-        // 重新落位——排到初次恢复落定之后，读的是恢复后的版面。（光标在弹窗上时正文
-        // 光标环已隐藏，不动。）
-        if (_caretOnReader)
-          'window.fushiReader.whenInitialRestoreSettled(function() { '
-              '${readerCaretReanchorScript('forward')} });',
-        if (audiobookBridge != null) audiobookBridge.script,
-        HighlightBridge.installScript,
-        _chapterHighlightsScript(chapterFavs),
-      ].join('\n');
+      final String setupScript = ReaderInjectionBatch(
+        <ReaderInjectionSegment, String>{
+          ReaderInjectionSegment.engine: ReaderEngineBundle.source(
+            engineConfig.viewMode,
+          ),
+          ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
+          // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在新章
+          // 重新落位——排到初次恢复落定之后，读的是恢复后的版面。（光标在弹窗上时正文
+          // 光标环已隐藏，不动。）
+          if (_caretOnReader)
+            ReaderInjectionSegment.caretReanchor:
+                'window.fushiReader.whenInitialRestoreSettled(function() { '
+                '${readerCaretReanchorScript('forward')} });',
+          if (audiobookBridge != null)
+            ReaderInjectionSegment.audiobookBridge: audiobookBridge.script,
+          ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript,
+          ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
+            chapterFavs,
+          ),
+        },
+      ).script;
       ReaderChapterPerfTrace.mark('buildSetupScript');
       ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
-      await controller.evaluateJavascript(source: setupScript);
+      final ReaderInjectionResult injected = ReaderInjectionResult.parse(
+        await controller.evaluateJavascript(source: setupScript),
+      );
       ReaderChapterPerfTrace.mark('evalSetupScript');
       if (!mounted || _navigateGeneration != gen) return;
       _initialFragment = null;
-      audiobookBridge?.commit();
+      // Dart 侧的 cue 装载只在桥那段真的执行成功后才做：桥没装上时认定「桥已就位」
+      // 会让跟读对着不存在的 JS 函数发高亮（失败本身已经 onInjectionSegmentFailed 记过）。
+      if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
+        audiobookBridge?.commit();
+      }
       // BUG-111: 基线取「JS 实际分页用的尺寸」(_paginatedWidth/Height)，不是当前
       // MediaQuery——这样后续 resize 才与真正生效的版面宽度比对。
       _lastSyncedWidth = _paginatedWidth;

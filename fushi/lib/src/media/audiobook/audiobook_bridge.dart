@@ -559,8 +559,7 @@ void 0;
     InAppWebViewController controller,
   ) async {
     await controller.evaluateJavascript(
-      source:
-          'if(window.fushiReader)window.fushiReader.dropAudioCueTail();',
+      source: 'if(window.fushiReader)window.fushiReader.dropAudioCueTail();',
     );
   }
 

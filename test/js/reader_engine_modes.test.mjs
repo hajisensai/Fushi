@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import {
   ENGINE_DIR,
   MODES,
-  TEST_CONSTANTS,
+  ENGINE_CONSTANTS,
   installEngine,
   readEngineFile,
   readManifest,
@@ -48,9 +48,14 @@ test("a mode that misses a contract method fails loudly before boot", async () =
       };
       R.bootInitializeOnLoad(C);
     };`;
-  const { window, calls, errors } = await installEngine("paginated", { modeFiles: [broken] });
-  assert.equal(errors.length, 1);
-  assert.match(String(errors[0]), /mode "paginated" is missing: .*updatePageSize/);
+  const { window, calls, errors, result } = await installEngine("paginated", { modeFiles: [broken] });
+  // 注入批接住了 boot 段的异常：求值本身不抛，boot 段记失败并经统一 handler 回报 Dart。
+  assert.deepEqual(errors, []);
+  assert.deepEqual(result, { engine: true, boot: false });
+  const reported = calls.find((c) => c[0] === "onInjectionSegmentFailed");
+  assert.ok(reported, JSON.stringify(calls));
+  assert.equal(reported[1], "boot");
+  assert.match(reported[2], /mode "paginated" is missing: .*updatePageSize/);
   const failed = calls.find((c) => c[0] === "onRestoreFailed");
   assert.ok(failed, JSON.stringify(calls));
   assert.match(failed[1], /is missing/);
@@ -159,7 +164,7 @@ test("text semantics are core's single copy: ヽ ヾ ゟ ヿ match in every mode
 });
 
 test("every K.<name> the engine references has a constant", () => {
-  const missing = [...referencedEngineConstants()].filter((k) => !(k in TEST_CONSTANTS));
+  const missing = [...referencedEngineConstants()].filter((k) => !(k in ENGINE_CONSTANTS));
   assert.deepEqual(missing, []);
 });
 

@@ -1,15 +1,20 @@
 // 阅读器引擎（fushi/assets/reader_engine）的 jsdom 装配与安装工具。
 //
-// 按与 Dart `ReaderEngineBundle.assemble` 相同的清单（manifest.json）与相同的结构装配
-// 引擎，再像 Dart 的 `_onChapterLoadComplete` 那样一次求值「引擎 + boot」。Dart 侧的
-// 跨宿主片段（host）在这里换成空函数，K 用下面的固定值——K 的键集合由
-// `referencedEngineConstants` 从源码里收，测试断言这里覆盖了全部被引用的键。
+// 不重写 Dart 的装配逻辑：装配结构、K 常量、Dart 提供的跨宿主片段、config 的全部键、
+// boot 与装章注入批（ReaderInjectionBatch）的外壳都取自 Dart 产出的夹具
+// fixtures/reader_engine_dart.json（fushi/test/reader/reader_engine_js_fixture_test.dart
+// 核对它与 Dart 现状逐字一致）。这里只把夹具里的占位符换成引擎源码文件，再像 Dart 的
+// `_onChapterLoadComplete` 那样一次求值整批注入。
 import { readFileSync, readdirSync } from "node:fs";
 import { JSDOM } from "jsdom";
 
 export const ENGINE_DIR = new URL("../../fushi/assets/reader_engine/", import.meta.url);
 
-export const MODES = ["paginated", "continuous", "vn"];
+export const DART_FIXTURE = JSON.parse(
+  readFileSync(new URL("fixtures/reader_engine_dart.json", import.meta.url), "utf8"),
+);
+
+export const MODES = Object.keys(DART_FIXTURE.assembly);
 
 export function readManifest() {
   return JSON.parse(readFileSync(new URL("manifest.json", ENGINE_DIR), "utf8"));
@@ -25,29 +30,8 @@ export function engineFileNames() {
     .map((f) => f.slice(0, -3));
 }
 
-// Dart `ReaderEngineConstants.values` 的测试替身（值只需合理，键必须齐）。
-export const TEST_CONSTANTS = {
-  viewportContent: "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no",
-  imageWidthRatio: 0.95,
-  bottomOverlapPx: 22,
-  trailingSpacerHeightCss: "calc(0vh + 22px)",
-  trailingSpacerWidthCss: "0",
-  continuousOffAxisTan: 2.1445,
-  continuousPanAssistMinMainPx: 8,
-  continuousPanAssistSettleMs: 48,
-  continuousPanAssistFlingDecayPerMs: 0.998,
-  continuousPanAssistFlingMinVelocity: 0.05,
-  continuousPanAssistFlingMaxVelocity: 8,
-  continuousTurnPullPx: 72,
-  tapSlopPx: 10,
-  longPressDelayMs: 400,
-  seamlessPromoteHysteresisPx: 24,
-  seamlessTapSlopPx: 12,
-  seamlessChapterHostTag: "fushi-seamless-chapter",
-  pageTurnMaxAnimatedDistance: 1,
-  pageTurnFollowCommitFraction: 0.25,
-  pageTurnFollowFlingVelocity: 0.6,
-};
+/** Dart `ReaderEngineConstants.values`（夹具原样）。 */
+export const ENGINE_CONSTANTS = DART_FIXTURE.constants;
 
 /** 源码里引用到的全部 `K.<名>`。 */
 export function referencedEngineConstants() {
@@ -60,92 +44,61 @@ export function referencedEngineConstants() {
   return names;
 }
 
-/** 与 Dart `ReaderEngineBundle.assemble` 同构的装配。 */
+const FILE_PLACEHOLDER = /\/\*@reader-engine-file:([a-z_]+)\*\//g;
+
+/**
+ * Dart `ReaderEngineBundle.assemble(mode)` 的产物：夹具里的装配结构 + 引擎源码文件。
+ * [modeFiles] 给出时替换该 mode 的模块表（测试构造坏 mode 用）。
+ */
 export function assembleEngine(mode, { modeFiles } = {}) {
-  const manifest = readManifest();
-  const lines = [];
-  lines.push(`window.__fushiEngineK = ${JSON.stringify(TEST_CONSTANTS)};`);
-  lines.push("window.__fushiEngineHost = {");
-  for (const name of manifest.host) lines.push(`${JSON.stringify(name)}: function() {},`);
-  lines.push("};");
-  lines.push("window.__fushiEngineModules = {");
-  for (const name of manifest.modules) {
-    lines.push(`${JSON.stringify(name)}: function(C, K) {`, readEngineFile(name), "},");
+  let skeleton = DART_FIXTURE.assembly[mode];
+  if (!skeleton) throw new Error(`fixture has no assembly for mode "${mode}"`);
+  if (modeFiles) {
+    const head = "window.__fushiEngineModeModules = [\n";
+    const start = skeleton.indexOf(head);
+    const end = skeleton.indexOf("\n];\n", start);
+    skeleton = skeleton.slice(0, start + head.length) +
+      modeFiles.map((body) => `function(C, K) {\n${body}\n},`).join("\n") +
+      skeleton.slice(end);
   }
-  lines.push("};");
-  lines.push("window.__fushiEngineModeModules = [");
-  for (const body of modeFiles ?? manifest.modes[mode].map(readEngineFile)) {
-    lines.push("function(C, K) {", body, "},");
-  }
-  lines.push("];");
-  lines.push(readEngineFile(manifest.entry));
-  return lines.join("\n");
+  return skeleton.replace(FILE_PLACEHOLDER, (_, name) => readEngineFile(name));
 }
 
-/** 一份完整的引擎 config（Dart `ReaderEngineConfig.toJson` 的全部键）。 */
+/** Dart `ReaderEngineConfig.toJson()`（夹具里该 mode 的那份）+ 覆盖项。 */
 export function engineConfig(mode, overrides = {}) {
-  return {
-    navigationGeneration: 1,
-    documentId: "doc-1",
-    viewMode: mode,
-    vnClickAdvance: true,
-    scanNonJapaneseText: false,
-    hoverAutoLookup: false,
-    hoverKey: "shiftKey",
-    hostHoverLookup: false,
-    highlightOnTap: true,
-    showChrome: true,
-    debugLogging: false,
-    swipeDistThreshold: 50,
-    swipeFastDistThreshold: 20,
-    swipeFastVelocity: 300,
-    wheelGestureQuietMs: 120,
-    continuousTurnPullPx: 72,
-    continuousTurnPinMidGesture: false,
-    pageTurnAnimation: "none",
-    pageTurnDurationMs: 0,
-    pageTurnFollowDrag: false,
-    furiganaMode: "show",
-    caretColor: "rgba(255,138,0,0.98)",
-    caretInsetTop: 0,
-    caretInsetBottom: 0,
-    initialProgress: 0,
-    initialCharOffset: -1,
-    initialCharOffsetEnd: -1,
-    initialFragment: null,
-    chromeTopInset: 0,
-    chromeBottomInset: 0,
-    dartPageWidth: 400,
-    dartPageHeight: 700,
-    marginTop: 0,
-    marginBottom: 0,
-    marginLeft: 0,
-    marginRight: 0,
-    blurImages: false,
-    revealedKeys: [],
-    perfTraceEnabled: false,
-    vnRevealSpeed: 0,
-    vnScreenMode: "fill",
-    vnSentencesPerScreen: 1,
-    vnPreserveDialogue: true,
-    vnMergeCrossScreenSentenceAudioCues: false,
-    audiobookLineAlignFollow: false,
-    seamlessChapters: false,
-    seamlessChapterIndex: 0,
-    seamlessChapterOrder: [],
-    sentenceAudioCues: null,
-    ...overrides,
-  };
+  return { ...DART_FIXTURE.config[mode], ...overrides };
+}
+
+/** Dart `ReaderEngineBundle.boot(config)`：toJsLiteral 在 toJson 之后补 sentenceAudioCues。 */
+export function engineBoot(config) {
+  const literal = JSON.stringify({ sentenceAudioCues: null, ...config });
+  return DART_FIXTURE.boot.replace("/*@config*/", () => literal);
+}
+
+/** Dart `ReaderInjectionBatch(segments).script`：只保留给出的段，顺序按 Dart 的段表。 */
+export function injectionBatch(segments) {
+  let script = DART_FIXTURE.batch;
+  for (const m of [...DART_FIXTURE.batch.matchAll(/try \{ \(function\(\) \{\n\/\*@segment:(\w+)\*\/\n\}\)\(\); ok\["\w+"\] = true; \} catch \(e\) \{ fail\("\w+", e\); \}\n/g)]) {
+    const id = m[1];
+    script = id in segments
+      ? script.replace(`/*@segment:${id}*/`, () => segments[id])
+      : script.replace(m[0], "");
+  }
+  return script;
 }
 
 const CHAPTER_BODY = "<p>吾輩は猫である。名前はまだ無い。</p><p>どこで生れたかとんと見当がつかぬ。</p>";
 
 /**
- * 建一个已加载完的章节文档，装上引擎并执行 boot（同一次 eval）。
- * 返回 `{ dom, window, calls, errors }`：calls 是经 `callHandler` 发给 Dart 的全部消息
- * （`[name, ...args]`），errors 是 eval 抛出的异常。
+ * 建一个已加载完的章节文档，像装章那样一次求值注入批（引擎 + boot + [segments] 里的
+ * 其余段）。返回 `{ dom, window, calls, errors, result }`：calls 是经 `callHandler` 发给
+ * Dart 的全部消息（`[name, ...args]`），errors 是求值本身抛出的异常（注入批把每段的异常
+ * 都接住并回报，正常应为空），result 是 evaluate 的返回值（各段成败表）。
  */
-export async function installEngine(mode, { config = {}, body = CHAPTER_BODY, modeFiles } = {}) {
+export async function installEngine(
+  mode,
+  { config = {}, body = CHAPTER_BODY, modeFiles, segments = {} } = {},
+) {
   const dom = new JSDOM(`<!DOCTYPE html><html><head></head><body>${body}</body></html>`, {
     runScripts: "outside-only",
     pretendToBeVisual: true,
@@ -178,13 +131,14 @@ export async function installEngine(mode, { config = {}, body = CHAPTER_BODY, mo
   window.console.warn = () => {};
   window.console.error = () => {};
   const errors = [];
+  let result = null;
   const C = engineConfig(mode, config);
   try {
-    window.eval(
-      assembleEngine(mode, { modeFiles }) +
-        `\nwindow.__fushiReaderConfig = ${JSON.stringify(C)};` +
-        "window.__fushiEngine.install(window.__fushiReaderConfig);",
-    );
+    result = JSON.parse(window.eval(injectionBatch({
+      engine: assembleEngine(mode, { modeFiles }),
+      boot: engineBoot(C),
+      ...segments,
+    })));
   } catch (e) {
     errors.push(e);
   }
@@ -193,5 +147,5 @@ export async function installEngine(mode, { config = {}, body = CHAPTER_BODY, mo
   for (let waited = 0; !settled() && waited < 2000; waited += 20) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  return { dom, window, calls, errors };
+  return { dom, window, calls, errors, result };
 }

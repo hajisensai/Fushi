@@ -7,7 +7,6 @@ import 'package:fushi/src/reader/page_turn_animation.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_script_compactor.dart';
 import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -209,14 +208,22 @@ abstract final class ReaderEngineBundle {
     ),
   };
 
-  /// 注入用的引擎源码（剥整行注释与空行，见 [ReaderScriptCompactor]）。
-  static String source(ReaderViewMode mode) => _cache.putIfAbsent(
-    mode,
-    () => ReaderScriptCompactor.compact(assemble(mode)),
-  );
+  /// 注入用的引擎源码（按 mode memoized）。
+  ///
+  /// 不再剥注释：以前的 ReaderScriptCompactor 是在「每次跨章现拼一遍数百 KB 脚本」的年代
+  /// 为省传输加的。现在产物按 mode 只装配一次，而实测（node / V8，三种 mode 各 15 次取
+  /// 中位数）剥注释前后的编译耗时差在噪声内（5.17→4.80 / 5.23→5.45 / 6.24→5.82 ms），
+  /// 同一条 evaluate 通道的固定往返又与载荷大小几乎无关（见 `_onChapterLoadComplete`），
+  /// 留一个自写的 JS 词法扫描器没有实测收益，删了。
+  static String source(ReaderViewMode mode) =>
+      _cache.putIfAbsent(mode, () => assemble(mode));
 
-  /// 压缩前的装配产物。
-  static String assemble(ReaderViewMode mode) {
+  /// 装配产物。[file] 给出 `<name>.js` 的内容（默认读已装好的 [ReaderEngineAssets]；
+  /// test/js 的对拍夹具传占位符，见 `test/reader/reader_engine_js_fixture_test.dart`）。
+  static String assemble(
+    ReaderViewMode mode, {
+    String Function(String name) file = ReaderEngineAssets.file,
+  }) {
     final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
     final Map<String, String> host = hostSnippets;
     final Set<String> declared = manifest.hostSnippets.toSet();
@@ -243,7 +250,7 @@ abstract final class ReaderEngineBundle {
     for (final String name in manifest.modules) {
       out
         ..writeln('${jsonEncode(name)}: function(C, K) {')
-        ..writeln(ReaderEngineAssets.file(name))
+        ..writeln(file(name))
         ..writeln('},');
     }
     out
@@ -252,12 +259,12 @@ abstract final class ReaderEngineBundle {
     for (final String name in manifest.modes[mode]!) {
       out
         ..writeln('function(C, K) {')
-        ..writeln(ReaderEngineAssets.file(name))
+        ..writeln(file(name))
         ..writeln('},');
     }
     out
       ..writeln('];')
-      ..write(ReaderEngineAssets.file(manifest.entry));
+      ..write(file(manifest.entry));
     return out.toString();
   }
 

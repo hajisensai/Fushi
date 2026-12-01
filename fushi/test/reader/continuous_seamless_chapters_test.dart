@@ -9,7 +9,6 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
-import 'package:fushi/src/reader/reader_script_compactor.dart';
 import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
@@ -228,15 +227,12 @@ void main() {
       expect(boot, greaterThan(module));
     });
 
-    test('压缩器能完整扫过含模块的真实注入引擎', () {
-      final String source = ReaderEngineBundle.assemble(
+    test('注入的引擎产物就是装配产物，带着无缝换章模块', () {
+      final String source = ReaderEngineBundle.source(
         ReaderViewMode.continuous,
       );
-      expect(ReaderScriptCompactor.scansCleanly(source), isTrue);
-      expect(
-        ReaderScriptCompactor.compact(source),
-        contains('onSeamlessChapterActivated'),
-      );
+      expect(source, ReaderEngineBundle.assemble(ReaderViewMode.continuous));
+      expect(source, contains('onSeamlessChapterActivated'));
     });
 
     test('晋升只认用户驱动的滚动、带迟滞带；进度在 ack 前返回 null', () {

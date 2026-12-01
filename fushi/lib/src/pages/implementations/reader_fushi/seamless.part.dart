@@ -126,7 +126,7 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
 
       // ── 按章重新下发章内数据（与 [_onChapterLoadComplete] 的章内部分同一套）──
       // ack 是代次握手（JS 侧从此用新代次上报），单独先发；其余章内数据先查齐，再拼成
-      // 一次 evaluateJavascript。
+      // 一次 evaluateJavascript（每段独立失败域，见 [ReaderInjectionBatch]）。
       final String? cuesJson = _audiobookController != null
           ? await _prepareSentenceAudioCuesJson()
           : null;
@@ -135,19 +135,31 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
       final List<FavoriteSentence> chapterFavs =
           await _favoriteSentencesForSection(to);
       if (stale()) return;
-      await controller.evaluateJavascript(
-        source: <String>[
-          if (cuesJson != null)
-            'window.fushiReader && window.fushiReader.applySentenceAudioCues($cuesJson);',
-          if (audiobookBridge != null) audiobookBridge.script,
-          _chapterHighlightsScript(chapterFavs),
-          AudiobookBridge.resetImagePauseAnchorInvocation,
-          if (_caretOnReader)
-            readerCaretReanchorScript(to > from ? 'forward' : 'backward'),
-        ].join('\n'),
+      final ReaderInjectionResult injected = ReaderInjectionResult.parse(
+        await controller.evaluateJavascript(
+          source: ReaderInjectionBatch(<ReaderInjectionSegment, String>{
+            if (cuesJson != null)
+              ReaderInjectionSegment.sentenceAudioCues:
+                  'window.fushiReader && '
+                  'window.fushiReader.applySentenceAudioCues($cuesJson);',
+            if (audiobookBridge != null)
+              ReaderInjectionSegment.audiobookBridge: audiobookBridge.script,
+            ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
+              chapterFavs,
+            ),
+            ReaderInjectionSegment.resetImagePauseAnchor:
+                AudiobookBridge.resetImagePauseAnchorInvocation,
+            if (_caretOnReader)
+              ReaderInjectionSegment.caretReanchor: readerCaretReanchorScript(
+                to > from ? 'forward' : 'backward',
+              ),
+          }).script,
+        ),
       );
       if (stale()) return;
-      audiobookBridge?.commit();
+      if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
+        audiobookBridge?.commit();
+      }
       await _applyJumpTargetMark();
       if (stale()) return;
     } catch (e, stack) {
