@@ -99,7 +99,9 @@ void main() {
           bookUid: bookUid,
           sectionIndex: section,
           normCharOffset: args.normCharOffset,
-          charAnchor: ReaderCharAnchor.exact(args.charOffset),
+          charAnchor: args.charOffset == null
+              ? ReaderCharAnchor.unmeasured
+              : ReaderCharAnchor.exact(args.charOffset!),
         ),
       );
     }

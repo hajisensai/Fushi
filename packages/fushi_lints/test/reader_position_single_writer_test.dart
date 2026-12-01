@@ -119,8 +119,8 @@ Future<void> f(FushiDatabase db) async {
 ''';
       final String path = t.writePackageFile(_otherPage, src);
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'commit', occurrence: 1),
         t.lintAt(src, 'commit', occurrence: 2),
-        t.lintAt(src, 'commit', occurrence: 3),
       ]);
     },
     'driftTable_reported': (ReaderPositionWriterTest t) async {
@@ -375,9 +375,8 @@ class ReaderProgressStore {
   );
 }
 ''');
-    newPackage('fushi_engine').addFile(
-      'lib/epub/reading_position_machine.dart',
-      '''
+    newPackage('fushi_engine')
+        .addFile('lib/epub/reading_position_machine.dart', '''
 class ReadingAnchor {
   const ReadingAnchor();
 }
@@ -391,8 +390,7 @@ class ReadingPositionState {}
 typedef PositionSampleToken = ({int generation, int section});
 
 class ReadingPositionMachine {}
-''',
-    );
+''');
     super.setUp();
   }
 }

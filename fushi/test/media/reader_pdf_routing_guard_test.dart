@@ -169,9 +169,9 @@ void main() {
     );
     // charOffset 传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」启发式。
     expect(
-      src.contains('charOffset: 0'),
+      src.contains('charAnchor: const ReaderCharAnchor.exact(0)'),
       isTrue,
-      reason: 'PDF 必须显式传 charOffset，不能传 null',
+      reason: 'PDF 必须显式传精确锚，不能传 unmeasured',
     );
     expect(src.contains('onPageChanged'), isTrue, reason: '翻页触发保存');
     expect(src.contains('goToPage('), isTrue, reason: '打开时恢复到已保存页');

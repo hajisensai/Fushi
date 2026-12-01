@@ -19,6 +19,8 @@ import 'package:fushi_audio/fushi_audio.dart'
     show
         AudioCue,
         AudiobookRepository,
+        LocalProgressWrite,
+        ReaderCharAnchor,
         ReaderPosition,
         ReaderProgressStore,
         SubtitleRematchCodec;

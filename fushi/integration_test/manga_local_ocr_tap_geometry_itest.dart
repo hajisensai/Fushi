@@ -26,7 +26,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderProgressStore;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show kMangaOcrPipelineRevision;

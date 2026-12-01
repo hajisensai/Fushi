@@ -13,7 +13,8 @@ import 'package:fushi/src/media/video/video_import_dialog.dart'
     show singleVideoBookUid;
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderProgressStore;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';

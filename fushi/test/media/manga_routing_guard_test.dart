@@ -112,9 +112,9 @@ void main() {
     // charOffset 传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」启发式；
     // spread 传 0，webtoon 存页内滚动千分比。
     expect(
-      src.contains('charOffset: isWebtoon'),
+      src.contains('charAnchor: ReaderCharAnchor.exact(isWebtoon'),
       isTrue,
-      reason: '必须显式传 charOffset（spread 0 / webtoon 千分比），不能传 null',
+      reason: '必须显式传精确锚（spread 0 / webtoon 千分比），不能传 unmeasured',
     );
     expect(src.contains('webtoonFractionToCharOffset'), isTrue);
     expect(

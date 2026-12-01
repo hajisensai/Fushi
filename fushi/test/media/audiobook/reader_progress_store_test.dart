@@ -165,19 +165,6 @@ void main() {
     expect(await repo.findByBookUid('book-999'), isNull);
   });
 
-  test('delete removes position', () async {
-    await repo.commit(
-      LocalProgressWrite(
-        bookUid: 'book-10',
-        sectionIndex: 1,
-        normCharOffset: 500,
-        charAnchor: ReaderCharAnchor.unmeasured,
-      ),
-    );
-    await repo.delete('book-10');
-    expect(await repo.findByBookUid('book-10'), isNull);
-  });
-
   test('save→restore round-trip preserves all model fields', () async {
     await repo.commit(
       LocalProgressWrite(

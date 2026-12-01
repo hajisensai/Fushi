@@ -33,7 +33,8 @@ import 'package:fushi/src/onnx/onnx_inference_ort.dart'
     show OrtRuntimeSelection, selectOrtRuntime;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderProgressStore;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';

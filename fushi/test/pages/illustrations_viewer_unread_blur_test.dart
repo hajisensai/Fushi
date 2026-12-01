@@ -7,7 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/illustrations_viewer_page.dart';
 import '../helpers/shortcut_scope.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderProgressStore;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubImageRef;
 import 'package:image/image.dart' as img;

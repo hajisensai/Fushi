@@ -32,8 +32,8 @@ void main() {
     );
     expect(
       persist,
-      contains('charOffset: saveArgs.charOffset'),
-      reason: 'repo.save 的精确锚必须来自纯函数结果（-1 已映射 null）。',
+      contains('final int? exact = saveArgs.charOffset;'),
+      reason: '会话提交的精确锚必须来自纯函数结果（-1 已映射 null → unmeasured）。',
     );
     expect(
       persist,
