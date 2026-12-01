@@ -168,8 +168,12 @@ sealed class OnlineSourceHost<C, I> implements Listenable {
   /// 这个宿主的扩展新版投递到哪个更新中心域。
   UpdateFeedKind get updateFeedKind;
 
-  /// 读本地状态（幂等）。失败不抛给 UI，落进 [loadError]。
+  /// 完整就绪（幂等）：本地状态 + 第一轮仓库刷新。
   Future<void> initialise();
+
+  /// 只等本地状态（仓库 / 已装列表读出来），不发网络请求。已装源列表据此从
+  /// 骨架切到真实内容。失败时可能抛（Mihon 读库）或落进 [loadError]（LNReader）。
+  Future<void> ensureLocalReady();
 
   /// 本地状态没读出来（LNReader 的 state.json 读失败等）；null = 正常。非 null
   /// 时仓库 / 已装列表是空占位，UI 必须显示错误态而不是「还没有…」空态。

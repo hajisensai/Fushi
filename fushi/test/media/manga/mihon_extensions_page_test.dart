@@ -376,7 +376,7 @@ void main() {
     );
     await tester.pump();
 
-    // 300 个扩展超过 kMihonStoreAutoCollapseThreshold，仓库分组默认收起，
+    // 300 个扩展超过 kExtensionStoreAutoCollapseThreshold，仓库分组默认收起，
     // 先展开才能验证「展开后仍然是懒建的」——这才是本守卫真正要咬的东西。
     await tester.tap(
       find.byKey(

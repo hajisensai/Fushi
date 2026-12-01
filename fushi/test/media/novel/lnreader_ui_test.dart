@@ -14,6 +14,8 @@ import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
+import 'package:fushi/src/media/online/host/online_extensions_section.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 
@@ -185,7 +187,7 @@ void main() {
   }
 
   Finder stateFailed() =>
-      find.byKey(const ValueKey<String>('lnreader-state-load-failed'));
+      find.byKey(const ValueKey<String>('online-host-load-failed'));
 
   testWidgets('state.json 读不出来：已装源段说「读取失败」而不是「还没有小说源」，重试能恢复', (
     WidgetTester tester,
@@ -440,7 +442,7 @@ void main() {
     expect(runtime.calls, isEmpty);
   });
 
-  test('buildLnReaderGroupedRows：按仓库表顺序分组，孤儿仓库兜底，收起只留表头', () {
+  test('buildExtensionCatalogRows（小说插件目录）：按仓库表顺序分组，孤儿仓库兜底，收起只留表头', () {
     const String other = 'https://other.example/plugins.min.json';
     const String orphan = 'https://gone.example/plugins.min.json';
     LnReaderRepoPlugin at(String id, String store) => LnReaderRepoPlugin(
@@ -453,26 +455,30 @@ void main() {
       iconUrl: '',
       storeUrl: store,
     );
-    final List<LnReaderCatalogRow> rows = buildLnReaderGroupedRows(
-      stores: const <LnReaderStore>[
-        LnReaderStore(indexUrl: other, name: 'Other'),
-        LnReaderStore(indexUrl: builtin, name: 'Builtin'),
-      ],
-      plugins: <LnReaderRepoPlugin>[
-        at('a', builtin),
-        at('b', orphan),
-        at('c', other),
-        at('d', builtin),
-      ],
-      expanded: (String indexUrl, int count) => indexUrl != other,
-    );
+    final List<ExtensionCatalogRow<LnReaderRepoPlugin>> rows =
+        buildExtensionCatalogRows<LnReaderRepoPlugin>(
+          stores: const <ExtensionStoreEntry>[
+            ExtensionStoreEntry(indexUrl: other, name: 'Other'),
+            ExtensionStoreEntry(indexUrl: builtin, name: 'Builtin'),
+          ],
+          entries: <ExtensionCatalogEntry<LnReaderRepoPlugin>>[
+            for (final LnReaderRepoPlugin plugin in <LnReaderRepoPlugin>[
+              at('a', builtin),
+              at('b', orphan),
+              at('c', other),
+              at('d', builtin),
+            ])
+              lnReaderCatalogEntry(plugin),
+          ],
+          expanded: (String indexUrl, int count) => indexUrl != other,
+        );
     expect(
       rows
           .map(
-            (LnReaderCatalogRow row) => switch (row) {
-              LnReaderStoreHeaderRow() =>
+            (ExtensionCatalogRow<LnReaderRepoPlugin> row) => switch (row) {
+              ExtensionCatalogHeaderRow<LnReaderRepoPlugin>() =>
                 'H:${row.label}:${row.count}:${row.expanded}',
-              LnReaderPluginRow() => row.plugin.id,
+              ExtensionCatalogEntryRow<LnReaderRepoPlugin>() => row.entry.id,
             },
           )
           .toList(),

@@ -261,6 +261,10 @@ class LnReaderManager extends ChangeNotifier
   @override
   Future<void> initialise() => _initialising ??= _initialiseOnce();
 
+  /// 读 state.json 就是全部本地状态；不抛（读失败落 [loadError]）。
+  @override
+  Future<void> ensureLocalReady() => initialise();
+
   Future<void> _initialiseOnce() async {
     try {
       if (!_stateLoaded) await _loadState();
@@ -794,27 +798,6 @@ class LnReaderManager extends ChangeNotifier
         plugin.id,
         (LnReaderInstalledPlugin p) => p.copyWith(mergeLineBreaks: merge),
       );
-
-  /// 与相邻源交换位置（[delta] = -1 上移 / +1 下移）。
-  Future<void> move(LnReaderInstalledPlugin plugin, int delta) async {
-    await ensureReady();
-    final int index = _installed.indexWhere(
-      (LnReaderInstalledPlugin e) => e.id == plugin.id,
-    );
-    final int target = index + delta;
-    if (index < 0 || target < 0 || target >= _installed.length) return;
-    final List<LnReaderInstalledPlugin> reordered =
-        List<LnReaderInstalledPlugin>.of(_installed);
-    final LnReaderInstalledPlugin moved = reordered.removeAt(index);
-    reordered.insert(target, moved);
-    // 置顶组与普通组各自连续编号，交换跨组时仍按置顶优先排。
-    _installed = _sorted(<LnReaderInstalledPlugin>[
-      for (int i = 0; i < reordered.length; i++)
-        reordered[i].copyWith(sortOrder: i),
-    ]);
-    await _writeState();
-    _notify();
-  }
 
   /// 拖拽重排：按 [orderedIds] 的先后重新连续编号 `sortOrder`（置顶组与普通组
   /// 仍按置顶优先排，组内即给出的顺序）；列表里没有的插件按原相对顺序排在后面。

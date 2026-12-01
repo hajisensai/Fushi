@@ -244,6 +244,7 @@ class MihonManager extends ChangeNotifier
   /// 本地就绪段：建目录、读库（[stores] / [installed] / [sources]）；整个进程的
   /// 第一次尝试还会回收上次进程没走完的预览与暂存 APK。不发任何网络请求。
   /// 失败同样不缓存，但重跑只重做建目录 + 读库（见 [_prepareLocal]）。
+  @override
   Future<void> ensureLocalReady() {
     final Future<void>? current = _localReady;
     if (current != null) return current;

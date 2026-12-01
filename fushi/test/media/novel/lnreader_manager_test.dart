@@ -438,7 +438,7 @@ void main() {
     expect(m.pluginFile('../../evil').path, isNot(contains('..')));
   });
 
-  test('排序：上下移动持久化，置顶的永远在前', () async {
+  test('排序：重排持久化，置顶的永远在前', () async {
     final LnReaderManager m = await ready();
     index.add(<String, Object?>{
       'id': 'kakuyomu',
@@ -458,7 +458,7 @@ void main() {
       'yomou.syosetu',
       'kakuyomu',
     ]);
-    await m.move(m.installed.last, -1);
+    await m.reorder(<String>['kakuyomu', 'yomou.syosetu']);
     expect(m.installed.first.id, 'kakuyomu');
     await m.setPinned(m.installed.last, true);
     expect(m.installed.first.id, 'yomou.syosetu');
