@@ -49,8 +49,8 @@ class Wrap {
         t.lintAt(src, 'prefsSnapshot', occurrence: 1),
       ]);
     },
-    // 派生成别的类型交出（不是原样整份）、闭包经实参交给别的对象（边界，规则文档写明）：
-    // 不要求标记。
+    // 派生成别的类型交出（不是原样整份）、原语 tear-off 经实参交给别的对象（边界，规则文档
+    // 写明；闭包字面量的同形见 `unknownClosureSources_unbounded`）：不要求标记。
     'derivedAndHandedToOtherObject_clean': (RawPrefAccessTest t) async {
       final String path = t.writePackageFile('lib/src/models/derived.dart', '''
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -68,7 +68,7 @@ class Derived {
   List<int> lengths() => <int>[
     for (final String v in repo.prefsSnapshot.values) v.length,
   ];
-  Holder holder() => Holder((String k) => repo.getPref(k));
+  Holder holder() => Holder(repo.getPref);
 }
 ''');
       await t.assertNoDiagnosticsInFile(path);
@@ -388,7 +388,8 @@ class Wrap {
         t.lintAt(src, 'arg1', occurrence: 1),
         t.lintAt(src, 'arg2', occurrence: 1),
         t.lintAt(src, 'loc3', occurrence: 1),
-        t.lintAt(src, "all ? '' : arg4"),
+        // `all` 为真时读整表、与键实参无关（wave1j must-fix 2）：推成 opaque，报在那处读上。
+        t.lintAt(src, 'getPrefsByPrefix', occurrence: 2),
         t.lintAt(src, "'module_\${arg5}_enabled'"),
         t.lintAt(src, 'arg6.prefKey'),
         t.lintAt(src, 'arg8', occurrence: 1),
@@ -508,6 +509,8 @@ class Opt {
         t.lintAt(src, "String pa = ''"),
         t.lintAt(src, "String pc = 'module_video_enabled'"),
         t.lintAt(src, 'String? pn'),
+        // `pn ?? ''` 的 `''` 分支读整表、不由键实参决定（wave1j must-fix 2）→ 推成 opaque。
+        t.lintAt(src, 'getPrefsByPrefix', occurrence: 1),
       ]);
     },
     // 复审 wave1i must-fix 2 + nit：值流里来源认不出的局部（复合赋值 `k += …`、模式声明的
@@ -579,6 +582,99 @@ class Unk {
         t.lintAt(src, 'readKey', occurrence: 0),
         t.lintAt(src, 'readKey', occurrence: 1),
         t.lintAt(src, 'goodCompound', occurrence: 1),
+      ]);
+    },
+    // 复审 wave1j must-fix 1：闭包形参的实参看不到（交给 `.map(...)`、存进局部再调用、交给
+    // 别的对象）时，两遍分析走同一张来源表、同一个「认不出 = 不安全」判据：未标注成员按
+    // 不受限报（复审变异 zBulk / zVar 原样写进来），带标记成员推成 opaque。常量列表上的
+    // `.map` 同样报——已知误报，闭包实参看不到，宁严勿漏（改读固定键或打标记）。
+    'unknownClosureSources_unbounded': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+class Holder {
+  Holder(this.read);
+  final Future<String?> Function(String) read;
+}
+
+class Clo {
+  Clo(this.db);
+  final FushiDatabase db;
+  static const List<String> kConstList = <String>['safe_a', 'safe_b'];
+
+  Future<List<Map<String, String>>> zBulk(List<String> qs) =>
+      Future.wait(qs.map((String k1) => db.getPrefsByPrefix(k1)));
+  Future<String?> zVar(String q2) {
+    final Future<String?> Function(String) g = (String k2) => db.readKey(k2);
+    return g(q2);
+  }
+  Holder zHolder() => Holder((String k3) => db.readKey(k3));
+  Iterable<Future<String?>> zConst() =>
+      kConstList.map((String k4) => db.readKey(k4));
+  @rawPrefAccess
+  Future<String?> zVarMarked(String q5) {
+    final Future<String?> Function(String) h = (String k5) => db.readKey(k5);
+    return h(q5);
+  }
+}
+''';
+      final String path = t.writePackageFile('lib/src/models/clo.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'getPrefsByPrefix'),
+        t.lintAt(src, 'readKey', occurrence: 0),
+        t.lintAt(src, 'readKey', occurrence: 1),
+        t.lintAt(src, 'readKey', occurrence: 2),
+        t.lintAt(src, 'k5', occurrence: 1),
+      ]);
+    },
+    // 复审 wave1j must-fix 2：带标记成员有键参数时调用处只按键实参判它，体内键不由形参决定
+    // 的读（整表前缀 `''`、门状态键、实例成员）调用处看不到 → 推成 opaque，标确切 / 前缀 →
+    // misdeclared（复审变异 zIgnore 原样写进来）。标 opaque 的同形成员（`exportAll`）不报，
+    // 它的常量调用方按不受限报。体内另读受限常量键、整份快照只在内部按形参取一项的不报。
+    'markedNonParameterReads_derivedOpaque': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+
+class Ign {
+  Ign(this.db, this.repo);
+  final FushiDatabase db;
+  final PreferencesRepository repo;
+  String current = 'x';
+
+  @rawPrefAccess
+  Future<Map<String, String>> zIgnore(String p3) => db.getPrefsByPrefix('');
+  Future<Map<String, String>> zIgnoreCaller() => zIgnore('safe_x');
+  @rawPrefPrefixAccess
+  Future<String?> zGateKey(String p4) => db.readKey('module_video_enabled');
+  @rawPrefAccess
+  Future<String?> zField(String p5) async =>
+      (await db.readKey(p5)) ?? await db.readKey(current);
+  @rawPrefOpaqueAccess
+  Future<Map<String, String>> exportAll(String format) =>
+      db.getPrefsByPrefix('');
+  Future<Map<String, String>> exportCaller() => exportAll('json');
+  @rawPrefAccess
+  Future<String?> goodSafeConst(String p6) async =>
+      (await db.readKey(p6)) ?? await db.readKey('safe_default');
+  @rawPrefAccess
+  String? goodSnapshot(String p7) {
+    final Map<String, String> all = repo.prefsSnapshot;
+    return all[p7];
+  }
+  // 最底层原语：体内直接查表，按什么键查写在 SQL 构造式里，静态判不了（规则文档的边界，
+  // 由数据库层的行为用例守），语义就是它的标记。
+  @rawPrefPrefixAccess
+  Future<List<PreferenceRow>> bottomPrimitive(String p8) =>
+      db.select(db.preferences).get();
+}
+''';
+      final String path = t.writePackageFile('lib/src/models/ign.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'getPrefsByPrefix', occurrence: 0),
+        t.lintAt(src, 'readKey', occurrence: 0),
+        t.lintAt(src, 'readKey', occurrence: 2),
+        t.lintAt(src, 'exportAll', occurrence: 1),
       ]);
     },
     'outsideScope_notChecked': (RawPrefAccessTest t) async {

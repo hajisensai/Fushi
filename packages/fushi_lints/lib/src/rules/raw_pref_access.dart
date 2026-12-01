@@ -52,15 +52,23 @@ import 'ops_gate_reads.dart';
 ///   函数定义的键族）；或只引用局部变量 / 局部函数形参 / 同库 getter，它们的每个来源也都
 ///   受限——就不算交出（局部函数 / 闭包的可选形参，省略时的来源是默认值）。键来自成员
 ///   自己的形参、`this` 的实例成员、门状态读取面 → 交出，必须带标记。键来自闭包形参：
-///   直接调用的闭包按那次调用的实参追；交给别处调用的闭包只在被成员原样交出（声明类型
-///   能接住函数）时才算。
+///   直接调用的闭包按那次调用的实参追；交给别处调用（`.map(...)`、存进变量再调用、交给
+///   别的对象）的闭包实参看不到，与别的认不出的来源一样按不受限算。局部来源的判定
+///   （[_Sources]）两遍分析共用一份，「未知 = 不安全」只有一个口径。
+/// - **带标记成员体内不由形参决定的读同样要受限**：它有键参数时调用处只按键实参判，体内
+///   经别的原语、键是常量门状态键 / 整表 / 实例成员 / 认不出来源的局部的读调用处看不到，
+///   按未标注成员的同一判据（形参交给上一条的推导）判出不受限就推成 opaque
+///   （`misdeclared`）。体内直接查表（整表句柄交给 `select`）的是最底层原语，不在此列。
 /// - 不带键的读（整份快照 / 整表 / 命名参数传键）、tear-off、整表句柄交给结果为 drift
 ///   `Selectable` 的调用：读到的值的静态类型能被成员的声明类型接住（去掉
 ///   `Future` / `FutureOr` / `Stream` 后可赋值，或类型实参里含它）才算交出原样整份；
 ///   派生成别的类型（`ReaderSettings`、`List<RemoteVideoInfo>`）不算。
 /// - 声明类型是 `void` / `Future<void>` / `FutureOr<void>` / `Stream<void>` 的成员不交出值。
 ///
-/// **边界**（超出静态分析，按行为守）：函数值经实参存进别的对象再经那个对象调用、读到的值
+/// **边界**（超出静态分析，按行为守）：原语的 tear-off 经实参存进别的对象再经那个对象调用
+/// （闭包字面量会按上面判不受限，tear-off 只按声明类型判交出）、最底层原语直接查表时按
+/// 什么键查（SQL 构造式，`FushiDatabase` 的前缀查询由 `fushi/test/database/
+/// epub_book_metas_test.dart` 按行为守）、读到的值
 /// 先拷进字段再由普通 getter 交出、派生成别的类型后仍按键可查、键函数把参数原样返回、
 /// `dynamic` 接收者、`customSelect` 的原始 SQL——引用处都判不出。门的拒绝行为由
 /// `fushi/test/ops/route_gate_replies_test.dart` 对 develop 基线逐路由守住。生成文件
@@ -319,8 +327,28 @@ class _Declarations extends RecursiveAstVisitor<void> {
         RuleSite(signature.$1, RawPrefAccessLedger.misdeclared, signature.$2),
       );
     }
-    final _KeySemantics semantics = _KeySemantics(element, body);
+    final _Sources sources = _collectSources(body);
+    final _KeySemantics semantics = _KeySemantics(element, sources);
     body.accept(semantics);
+    // 调用处只按键实参判它（有键参数）时，体内经别的原语、键不由形参决定的读（常量门状态
+    // 键、整表、实例成员、认不出来源的局部）调用处永远看不到：按未标注成员的同一判据
+    // （[_Reads]，形参留给上面的值流推导）找出来，有就推成 opaque。没有键参数的成员调用处
+    // 本来就按整份交出判，不受这条约束；体内直接查表的是最底层原语，语义就是它的标记
+    // （[_Reads.tableQueries]）。
+    final LibraryElement? library = element.library;
+    if (semantics._checked.isNotEmpty && library != null) {
+      final _Reads reads = _Reads(
+        stateKeys,
+        values,
+        sources,
+        element.returnType,
+        library.typeSystem,
+        declared: semantics.params,
+        tableQueries: false,
+      );
+      body.accept(reads);
+      reads.unbounded.forEach(semantics._unbounded);
+    }
     final (AstNode, String)? mismatch = semantics.mismatch();
     if (mismatch != null) {
       sites.add(
@@ -412,7 +440,7 @@ class _Declarations extends RecursiveAstVisitor<void> {
     final _Reads reads = _Reads(
       stateKeys,
       values,
-      body,
+      _collectSources(body),
       type,
       library.typeSystem,
     );
@@ -521,13 +549,12 @@ List<Expression> _valueLeaves(Expression e) => switch (e) {
 ///
 /// 标记必须等于推导结果，否则报 `misdeclared`。
 final class _KeySemantics extends RecursiveAstVisitor<void> {
-  _KeySemantics(this.member, AstNode body)
+  _KeySemantics(this.member, this._sources)
     : params = <Element>{
         for (final FormalParameterElement p in member.formalParameters)
           p.baseElement,
       },
-      _checked = _keyParams(member),
-      _sources = _collectSources(body);
+      _checked = _keyParams(member);
 
   final ExecutableElement member;
   final Set<Element> params;
@@ -637,7 +664,7 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
         _param(element.baseElement, kind, at, verbatim: verbatim);
         continue;
       }
-      if (element != null && _isLocalSource(element)) {
+      if (element != null && _sources.isLocal(element)) {
         _follow(element, kind, at, verbatim: verbatim, visited: seen);
         continue;
       }
@@ -658,28 +685,15 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
     required Set<(Element, bool)> visited,
   }) {
     if (!visited.add((local.baseElement, verbatim))) return;
-    final List<Expression?>? sources = _sources.byElement[local.baseElement];
+    final List<Expression>? sources = _sources.of(local);
     if (sources == null) {
       _unknown(local, at);
       return;
     }
-    for (final Expression? from in sources) {
-      if (from == null) {
-        _unknown(local, at);
-      } else {
-        _trace(from, kind, at, verbatim: verbatim, visited: visited);
-      }
+    for (final Expression from in sources) {
+      _trace(from, kind, at, verbatim: verbatim, visited: visited);
     }
   }
-
-  /// 局部变量、局部函数形参、体内闭包的形参：值来自声明体里看得到的来源（[_Sources]）。
-  bool _isLocalSource(Element element) =>
-      element is LocalVariableElement ||
-      (element is FormalParameterElement &&
-          (element.enclosingElement is LocalFunctionElement ||
-              _sources.closures.contains(
-                element.enclosingElement?.baseElement,
-              )));
 
   /// 流进键的局部 [local] 来源认不出：它可能来自本成员的任一形参，也可能经过了变形，
   /// 调用处判不了 → [_KeyKind.opaque]。成员没有形参时调用方左右不了它，不约束。
@@ -694,6 +708,20 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
             'whose arguments are not visible), so it may be a transformed '
             'parameter (callers cannot be checked against the key actually '
             'read)',
+      ),
+    );
+  }
+
+  /// 体内一处读 [read] 的键不由形参决定、却不受限（[_Reads] 判出）：调用处按键实参判不到
+  /// 它 → [_KeyKind.opaque]。
+  void _unbounded(AstNode read) {
+    _evidence.putIfAbsent(
+      _KeyKind.opaque,
+      () => (
+        read,
+        'also reads through a key its parameters do not decide (a gate state '
+            'key, the whole table, an instance member, or an untraceable '
+            'local), so every call is unbounded whatever key the caller passes',
       ),
     );
   }
@@ -771,7 +799,7 @@ class _Referenced extends RecursiveAstVisitor<void> {
     if (element == null) return;
     if (owner.params.contains(element.baseElement)) {
       owner._param(element.baseElement, kind, at, verbatim: false);
-    } else if (owner._isLocalSource(element)) {
+    } else if (owner._sources.isLocal(element)) {
       owner._follow(element, kind, at, verbatim: false, visited: visited);
     }
   }
@@ -779,20 +807,35 @@ class _Referenced extends RecursiveAstVisitor<void> {
 
 /// 一个声明体里交还调用方的原语读。
 class _Reads extends RecursiveAstVisitor<void> {
-  _Reads(this.stateKeys, this.values, this.body, this.memberType, this.types);
+  _Reads(
+    this.stateKeys,
+    this.values,
+    this._sources,
+    this.memberType,
+    this.types, {
+    this.declared = const <Element>{},
+    this.tableQueries = true,
+  });
 
   final Map<String, String> stateKeys;
   final Map<Element, Expression> values;
-  final AstNode body;
+
+  /// 带标记成员自己的形参：它们流进键的语义由 [_KeySemantics] 推导、与标记比对，这里不当
+  /// 不受限。未标注成员为空。
+  final Set<Element> declared;
+
+  /// 直接查偏好表（整表句柄交给 `select`）算不算一处读。带标记成员里不算：体内直接查表的
+  /// 是最底层原语，它按什么键查写在 SQL 构造式里（`t.key.like(…)`），静态判不了，语义
+  /// 就是它的标记（规则文档的边界，行为由数据库层的用例守）。未标注成员里照算。
+  final bool tableQueries;
 
   /// 成员的声明类型（交出值的类型）。
   final DartType memberType;
   final TypeSystem types;
   final List<AstNode> unbounded = <AstNode>[];
 
-  /// 局部变量 / 局部函数形参 → 它的全部来源；null 来源 = 认不出（模式解构、tear-off），
-  /// 按不受限算。
-  late final _Sources _sources = _collectSources(body);
+  /// 声明体里局部来源的来源表；认不出的来源按不受限算（[_Sources.of]）。
+  final _Sources _sources;
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
@@ -800,7 +843,7 @@ class _Reads extends RecursiveAstVisitor<void> {
     if (element == null) return;
     if (_isRawPrefMember(element)) {
       if (_handsOut(node, element)) unbounded.add(node);
-    } else if (_isRawPrefHandle(element)) {
+    } else if (tableQueries && _isRawPrefHandle(element)) {
       final DartType? row = _selectedRow(node);
       if (row != null && _escapes(row)) unbounded.add(node);
     }
@@ -855,67 +898,43 @@ class _Reads extends RecursiveAstVisitor<void> {
   List<Expression>? _keyArguments(MethodInvocation call, Element element) =>
       _keyArgumentsOf(call, element);
 
-  bool _keyHandsOut(Expression key, _KeyDomain domain) {
-    final _KeyVerdict verdict = _keyVerdict(key, domain, <Element>{});
-    return switch (verdict) {
-      _KeyVerdict.bounded => false,
-      _KeyVerdict.caller => true,
-      _KeyVerdict.closure => _acceptsFunction(memberType),
-    };
-  }
+  bool _keyHandsOut(Expression key, _KeyDomain domain) =>
+      _unboundedKey(key, domain, <Element>{});
 
-  _KeyVerdict _keyVerdict(
-    Expression key,
-    _KeyDomain domain,
-    Set<Element> visited,
-  ) {
+  /// 键 [key] 不受限：调用方能左右、读得到门状态键或整表、或来源认不出。
+  bool _unboundedKey(Expression key, _KeyDomain domain, Set<Element> visited) {
     final String? constant = key.computeConstantValue()?.value?.toStringValue();
-    if (constant != null) {
-      return domain.overlaps(constant)
-          ? _KeyVerdict.caller
-          : _KeyVerdict.bounded;
-    }
+    if (constant != null) return domain.overlaps(constant);
     // 整体不是常量、但值是几个分支之一（条件 / `??` / switch 表达式）：键的取值集合就是
     // 各分支的并集，逐个分支判（分支里的常量同样过 [_KeyDomain.overlaps]）；选哪个分支的
     // 条件不进键值，不看。
     final List<Expression> leaves = _valueLeaves(key);
     if (leaves.length != 1 || !identical(leaves.single, key)) {
-      _KeyVerdict verdict = _KeyVerdict.bounded;
-      for (final Expression leaf in leaves) {
-        final _KeyVerdict inner = _keyVerdict(leaf, domain, visited);
-        if (inner == _KeyVerdict.caller) return _KeyVerdict.caller;
-        if (inner == _KeyVerdict.closure) verdict = _KeyVerdict.closure;
-      }
-      return verdict;
+      return leaves.any(
+        (Expression leaf) => _unboundedKey(leaf, domain, visited),
+      );
     }
     final bool? partial = domain.partialOverlaps(
       _constantPrefix(key),
       _constantSuffix(key),
     );
-    if (partial != null) {
-      return partial ? _KeyVerdict.caller : _KeyVerdict.bounded;
-    }
-    final _KeySources sources = _KeySources(domain, values, _sources);
+    if (partial != null) return partial;
+    final _KeySources sources = _KeySources(domain, values, _sources, declared);
     key.accept(sources);
-    if (sources.caller) return _KeyVerdict.caller;
-    _KeyVerdict verdict = sources.viaClosure
-        ? _KeyVerdict.closure
-        : _KeyVerdict.bounded;
+    if (sources.caller) return true;
     for (final Element local in sources.deferred) {
       if (!visited.add(local.baseElement)) continue;
       final Expression? value = values[local.baseElement];
-      final List<Expression?>? from = value != null
-          ? <Expression?>[value]
-          : _sources.byElement[local.baseElement];
-      if (from == null) return _KeyVerdict.caller;
-      for (final Expression? e in from) {
-        if (e == null) return _KeyVerdict.caller;
-        final _KeyVerdict inner = _keyVerdict(e, domain, visited);
-        if (inner == _KeyVerdict.caller) return _KeyVerdict.caller;
-        if (inner == _KeyVerdict.closure) verdict = _KeyVerdict.closure;
+      // 局部来源与 [_KeySemantics] 走同一张来源表、同一个「认不出」判据（[_Sources.of]）。
+      final List<Expression>? from = value != null
+          ? <Expression>[value]
+          : _sources.of(local);
+      if (from == null) return true;
+      if (from.any((Expression e) => _unboundedKey(e, domain, visited))) {
+        return true;
       }
     }
-    return verdict;
+    return false;
   }
 
   /// 读到的值（静态类型 [value]）能被成员的声明类型原样接住。
@@ -942,9 +961,6 @@ class _Reads extends RecursiveAstVisitor<void> {
     return false;
   }
 }
-
-/// 键的判定：受限 / 调用方直接左右 / 只经闭包形参（闭包交出去才算）。
-enum _KeyVerdict { bounded, caller, closure }
 
 /// 原语键参数的取值语义（由原语标记的 [_KeyKind] 声明；opaque 在调用处直接判不受限）连同门状态键：判一个值代表的键
 /// 集合与门状态键是否重叠。
@@ -989,14 +1005,6 @@ DartType _unwrapAsync(DartType type) {
     return type.typeArguments.single;
   }
   return type;
-}
-
-bool _acceptsFunction(DartType memberType) {
-  final DartType out = _unwrapAsync(memberType);
-  return out is FunctionType ||
-      out is DynamicType ||
-      out.isDartCoreObject ||
-      out.isDartCoreFunction;
 }
 
 /// 整表句柄 [node] 交给结果为 drift `Selectable` 的调用时，选出的行类型；否则 null。
@@ -1137,18 +1145,18 @@ String _constantPrefix(Expression key) {
   return '';
 }
 
-/// 键表达式引用到的来源：形参、`this` 的实例成员、门状态读取面 → 调用方能左右
-/// （[caller]）；闭包形参 → [viaClosure]；局部变量、局部函数的形参、同库里取值式看得到的
-/// getter 留给调用方追来源（[deferred]）；枚举值上的字段按各枚举常量的取值判；经函数调用
-/// 算出的键视为那个函数定义的键族。
+/// 键表达式引用到的来源：成员形参（[declared] 里的除外）、`this` 的实例成员、门状态读取面
+/// → 调用方能左右（[caller]）；局部来源（[_Sources.isLocal]：局部变量、局部函数 / 闭包的
+/// 形参）与同库里取值式看得到的 getter 留给调用方追来源（[deferred]，认不出的来源按不受限
+/// 算）；枚举值上的字段按各枚举常量的取值判；经函数调用算出的键视为那个函数定义的键族。
 class _KeySources extends RecursiveAstVisitor<void> {
-  _KeySources(this.domain, this.values, this.sources);
+  _KeySources(this.domain, this.values, this.sources, this.declared);
 
   final _KeyDomain domain;
   final Map<Element, Expression> values;
   final _Sources sources;
+  final Set<Element> declared;
   bool caller = false;
-  bool viaClosure = false;
   final Set<Element> deferred = <Element>{};
 
   @override
@@ -1192,27 +1200,13 @@ class _KeySources extends RecursiveAstVisitor<void> {
   void visitSimpleIdentifier(SimpleIdentifier node) {
     final Element? element = node.element;
     if (element == null) return;
-    if (element is FormalParameterElement) {
-      final Element? owner = element.enclosingElement;
-      if (owner != null && sources.closures.contains(owner.baseElement)) {
-        // 直接调用的闭包：形参来源 = 那次调用的实参，接着追；交给别处调用的闭包
-        // 实参看不到，只在闭包被原样交出时算（[viaClosure]）。
-        final List<Expression?>? from = sources.byElement[element.baseElement];
-        if (from != null && !from.contains(null)) {
-          deferred.add(element);
-        } else {
-          viaClosure = true;
-        }
-      } else if (owner is LocalFunctionElement) {
-        // 局部函数的形参：来源 = 它在声明体里各调用处的实参（tear-off 出去则不受限）。
-        deferred.add(element);
-      } else {
-        caller = true;
-      }
+    if (sources.isLocal(element)) {
+      deferred.add(element);
+    } else if (element is FormalParameterElement) {
+      if (!declared.contains(element.baseElement)) caller = true;
     } else if (opsGateSurfaceKind(element) != null) {
       caller = true;
-    } else if (element is LocalVariableElement ||
-        values.containsKey(element.baseElement)) {
+    } else if (values.containsKey(element.baseElement)) {
       deferred.add(element);
     } else if (_implicitThisMember(node, element)) {
       caller = true;
@@ -1267,12 +1261,33 @@ bool _implicitThisMember(SimpleIdentifier node, Element element) {
   return !hasTarget;
 }
 
-/// 声明体里的来源表：局部变量 / 局部函数形参 → 来源；以及体内全部闭包（匿名函数）。
+/// 声明体里的来源表：局部变量 / 局部函数形参 / 闭包形参 → 来源；以及体内全部闭包（匿名
+/// 函数）。两遍分析（[_KeySemantics] 推导键语义、[_Reads] 判不受限）的局部来源判定**只走
+/// 这里**（[isLocal] + [of]），「来源认不出 = 不安全」的口径因此只有一份。
 final class _Sources {
   _Sources(this.byElement, this.closures);
 
+  /// null 来源 = 认不出（没被直接调用的闭包 / tear-off 出去的局部函数的形参、复合赋值、
+  /// 模式声明）。
   final Map<Element, List<Expression?>> byElement;
   final Set<Element> closures;
+
+  /// [element] 是局部来源：局部变量、局部函数形参、体内闭包的形参——值来自声明体里看得到
+  /// 的来源。
+  bool isLocal(Element element) =>
+      element is LocalVariableElement ||
+      (element is FormalParameterElement &&
+          (element.enclosingElement is LocalFunctionElement ||
+              closures.contains(element.enclosingElement?.baseElement)));
+
+  /// 局部来源 [local] 的全部来源表达式；有任一来源认不出、或根本没有来源记录时为 null
+  /// （按不安全处理：键语义推成 opaque、读判不受限）。闭包交给别处调用（`.map(...)`、存进
+  /// 变量再调用）时形参的实参看不到，就落在这里。
+  List<Expression>? of(Element local) {
+    final List<Expression?>? from = byElement[local.baseElement];
+    if (from == null || from.contains(null)) return null;
+    return <Expression>[for (final Expression? e in from) e!];
+  }
 }
 
 _Sources _collectSources(AstNode body) {
