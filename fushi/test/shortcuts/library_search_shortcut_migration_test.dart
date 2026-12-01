@@ -6,6 +6,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 2026-10-14 用户拍板：库页搜索归入快捷键体系（[ShortcutAction.librarySearch]，
 /// 默认 Ctrl+F / ⌘F + `/`），首页「跳到查词搜索」（homeFocusSearch）让出 Ctrl+F
@@ -240,10 +241,12 @@ void main() {
         ),
       );
     expect(
-      registry.resolveKeyboard(
-        LogicalKeyboardKey.keyF,
-        modifiers: <ModifierKey>{ModifierKey.ctrl},
-        scope: ShortcutScope.home,
+      registry.resolve(
+        ShortcutSurface.home,
+        KeyboardShortcutInput(
+          LogicalKeyboardKey.keyF,
+          modifiers: <ModifierKey>{ModifierKey.ctrl},
+        ),
       ),
       ShortcutAction.homeFocusSearch,
       reason: '库页之外 Ctrl+F 仍跳查词；库页内由库页外壳先拦下',
@@ -253,18 +256,22 @@ void main() {
     final FushiShortcutRegistry defaults = FushiShortcutRegistry()
       ..loadDefaults(TargetPlatform.windows);
     expect(
-      defaults.resolveKeyboard(
-        LogicalKeyboardKey.keyF,
-        modifiers: <ModifierKey>{ModifierKey.ctrl},
-        scope: ShortcutScope.home,
+      defaults.resolve(
+        ShortcutSurface.home,
+        KeyboardShortcutInput(
+          LogicalKeyboardKey.keyF,
+          modifiers: <ModifierKey>{ModifierKey.ctrl},
+        ),
       ),
       ShortcutAction.librarySearch,
     );
     expect(
-      defaults.resolveKeyboard(
-        LogicalKeyboardKey.keyK,
-        modifiers: <ModifierKey>{ModifierKey.ctrl},
-        scope: ShortcutScope.home,
+      defaults.resolve(
+        ShortcutSurface.home,
+        KeyboardShortcutInput(
+          LogicalKeyboardKey.keyK,
+          modifiers: <ModifierKey>{ModifierKey.ctrl},
+        ),
       ),
       ShortcutAction.homeFocusSearch,
     );

@@ -129,7 +129,7 @@ void main() {
   // homeFocusSearch 所在的 home scope 已不再开放 mouse 通道（无任何 Flutter 侧
   // 鼠标派发管线），捕获入口不再渲染。
   //
-  // 按键选右键(2)/后退键(3)：reader 与 audiobook 同属一个 co-active 组，而
+  // 按键选右键(2)/后退键(3)：reader 与 audiobook 同属一个 界面，而
   // audiobookSeekToClickedSentence 默认占着中键(1)，中键会走冲突改绑流程而非直接
   // 落 chip。
   testWidgets(

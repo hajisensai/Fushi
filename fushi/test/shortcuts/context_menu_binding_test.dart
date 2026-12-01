@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
@@ -31,12 +32,6 @@ void main() {
     registry.loadDefaults(TargetPlatform.windows);
     MouseBindingDispatch.resetForTest();
   });
-
-  const List<ShortcutScope> videoLadder = <ShortcutScope>[
-    ShortcutScope.video,
-    ShortcutScope.universal,
-    ShortcutScope.global,
-  ];
 
   group('默认绑定', () {
     test('三平台默认表都把右键给了 globalContextMenu（含移动端：安卓可接鼠标）', () {
@@ -76,7 +71,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isTrue,
       );
@@ -84,7 +79,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kMiddleMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
@@ -93,7 +88,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kPrimaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
@@ -104,7 +99,7 @@ void main() {
         contextMenuButtonMatches(
           registry: null,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isTrue,
       );
@@ -112,7 +107,7 @@ void main() {
         contextMenuButtonMatches(
           registry: null,
           buttons: kMiddleMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
@@ -131,7 +126,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: videoLadder,
+          surface: ShortcutSurface.video,
         ),
         isFalse,
         reason: '这正是报修症状：右键既截图又弹菜单',
@@ -142,7 +137,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isTrue,
       );
@@ -163,7 +158,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kMiddleMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isTrue,
       );
@@ -171,23 +166,18 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
     });
 
     test('按钮号版本（WebView 那一路）与位掩码版本判据一致', () {
-      const List<ShortcutScope> mangaLadder = <ShortcutScope>[
-        ShortcutScope.manga,
-        ShortcutScope.universal,
-        ShortcutScope.global,
-      ];
       expect(
         contextMenuButtonNumberMatches(
           registry: registry,
           button: 2,
-          ladder: mangaLadder,
+          surface: ShortcutSurface.manga,
         ),
         isTrue,
       );
@@ -202,7 +192,7 @@ void main() {
         contextMenuButtonNumberMatches(
           registry: registry,
           button: 2,
-          ladder: mangaLadder,
+          surface: ShortcutSurface.manga,
         ),
         isFalse,
       );
@@ -211,7 +201,7 @@ void main() {
         contextMenuButtonNumberMatches(
           registry: registry,
           button: 0,
-          ladder: mangaLadder,
+          surface: ShortcutSurface.manga,
         ),
         isFalse,
       );
@@ -226,7 +216,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
@@ -444,9 +434,9 @@ void main() {
         reason: '漫画页右键被别的动作占用时菜单必须让位，否则一次右键做两件事',
       );
       expect(
-        body.contains('_kMangaMouseLadder'),
+        body.contains('ShortcutSurface.manga'),
         isTrue,
-        reason: '必须用漫画页那条阶梯，页面动作才排在菜单之前',
+        reason: '必须用漫画页的分派计划，页面动作才排在菜单之前',
       );
     });
 

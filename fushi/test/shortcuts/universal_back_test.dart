@@ -7,6 +7,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import '../helpers/source_guard.dart';
 
@@ -93,8 +94,9 @@ void main() {
   });
 
   group('跨 scope 无遮蔽（universal 是兜底解析，被页面 scope 绑同键就永不触发）', () {
-    // universal 自成 co-active 组，故注册表的冲突检测**看不见**这类跨组遮蔽；
-    // 这条守卫是它唯一的防线。
+    // 注册表冲突检测按界面分派计划（ShortcutSurface）已能报出这类遮蔽（设置页改键
+    // 时拦下）；这条守卫另外钉住**出厂默认表**零遮蔽。有意例外与
+    // ScopeLayer.intentionalShadows 的登记一一对应（TODO-700 的 B）。
     const Set<GamepadButton> knownShadowedGamepad = <GamepadButton>{
       // 有意例外（TODO-700 约束2/4）：书内手柄 B = 有声书「上一句」，全程可用、
       // 不被返回夺舍。用户要在书里用手柄退出，走返回手势 / 底栏 / 改键。
@@ -215,10 +217,12 @@ void main() {
         containsAll(<InputBinding>[esc, altLeft]),
       );
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.escape,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.universal,
+        registry.resolve(
+          ShortcutSurface.appRoot,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.escape,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.globalBack,
       );
@@ -234,10 +238,12 @@ void main() {
       }
       // 页面 scope 里 Esc 已无归属 ⇒ 兜底解析必然轮到 universal。
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.escape,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.reader,
+        registry.resolve(
+          ShortcutSurface.reader,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.escape,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         isNull,
       );
@@ -306,10 +312,12 @@ void main() {
         reason: '用户特意把退书改到 F4，统一之后必须仍能用 F4 退出',
       );
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.f4,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.universal,
+        registry.resolve(
+          ShortcutSurface.appRoot,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.f4,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.globalBack,
       );

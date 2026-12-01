@@ -13,8 +13,8 @@ const String kLyricsKeyBridgeSpaceToken = ' ';
 /// `_focusNode` 仍是唯一键盘入口，但 WebView 抢走 OS 焦点后按键只到歌词 DOM：这些动作
 /// 的键必须经桥回 Dart，否则 Space 播放 / 暂停、Esc 关查词弹窗 / 退出歌词全部失灵。
 ///
-/// 顺序决定反解析的 scope 次序（[spreadKeyBridgeScopes] 从本表导出）：reader →
-/// audiobook → universal，与 `_handleKeyEvent` 的「页面专属键优先、返回上一级兜底」同构。
+/// 回传的 token 按阅读器分派计划（[ShortcutSurface.reader]：reader → audiobook →
+/// universal）解析，与 `_handleKeyEvent` 同一张表。
 const List<ShortcutAction> kLyricsBridgedActions = <ShortcutAction>[
   ShortcutAction.readerDismissDict,
   ShortcutAction.audiobookPlayPause,
@@ -1860,7 +1860,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
             final ShortcutAction? action = resolveMouseBindingActionForButton(
               registry: registry,
               button: button,
-              ladder: kReaderMouseLadder,
+              surface: ShortcutSurface.reader,
             );
             if (action == null) return;
             _executeShortcutAction(action);
@@ -1892,7 +1892,6 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 : resolveSpreadKeyBridgeAction(
                     appModel.shortcutRegistry,
                     parsed.binding!,
-                    actions: kLyricsBridgedActions,
                   );
             if (action != null) _executeShortcutAction(action);
             _focusOwnership.reclaim(FocusReclaimCause.gesture);
@@ -2103,7 +2102,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (!isWindowsPlatform) return keyed;
     return ContextMenuTrigger(
       onInvoke: (Offset position) => _showReaderTextContextMenu(position),
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
       child: keyed,
     );
   }

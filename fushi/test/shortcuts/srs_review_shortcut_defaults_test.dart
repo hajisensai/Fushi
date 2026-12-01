@@ -7,6 +7,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 反馈 itlb0djDq6：SRS 复习页的按键接入快捷键注册表（[ShortcutScope.srsReview]）。
 ///
@@ -20,7 +21,10 @@ void main() {
     FushiShortcutRegistry r,
     LogicalKeyboardKey key, [
     Set<ModifierKey> mods = const <ModifierKey>{},
-  ]) => r.resolveKeyboard(key, modifiers: mods, scope: ShortcutScope.srsReview);
+  ]) => r.resolve(
+    ShortcutSurface.srsReview,
+    KeyboardShortcutInput(key, modifiers: mods),
+  );
 
   /// 改造前写死的键 → 现在应解析到的动作（Ctrl 组合在桌面默认里是 Ctrl）。
   final Map<(LogicalKeyboardKey, Set<ModifierKey>), ShortcutAction>
@@ -75,7 +79,10 @@ void main() {
         expect(kb(r, k.$1, k.$2), expected, reason: '${k.$1.keyLabel} ${k.$2}');
       });
       expect(
-        r.resolveGamepad(GamepadButton.a, scope: ShortcutScope.srsReview),
+        r.resolve(
+          ShortcutSurface.srsReview,
+          GamepadShortcutInput(GamepadButton.a),
+        ),
         ShortcutAction.srsReviewPrimary,
       );
       // Esc / Alt+← 不归本页：冒泡给 universal 的「返回上一级」。
@@ -85,7 +92,10 @@ void main() {
         isNull,
       );
       expect(
-        r.resolveGamepad(GamepadButton.b, scope: ShortcutScope.srsReview),
+        r.resolve(
+          ShortcutSurface.srsReview,
+          GamepadShortcutInput(GamepadButton.b),
+        ),
         isNull,
       );
       // 改造前带 Shift / Alt 的裸键一律放行，现在精确匹配同样不中。
@@ -208,8 +218,9 @@ void main() {
       ShortcutChannel.keyboard,
       ShortcutChannel.gamepad,
     });
-    expect(ShortcutScope.srsReview.coactiveScopes, <ShortcutScope>[
+    expect(ShortcutSurface.srsReview.resolvedScopes, <ShortcutScope>[
       ShortcutScope.srsReview,
+      ShortcutScope.universal,
     ]);
   });
 }

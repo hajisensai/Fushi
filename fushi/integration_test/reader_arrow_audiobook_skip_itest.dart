@@ -12,6 +12,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
     show InputBinding, ModifierKey, ShortcutBindingSet;
 import 'package:fushi/src/shortcuts/shortcut_action.dart'
     show ShortcutAction, ShortcutScope;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart' show readyAppModel, seedAudiobook;
@@ -77,7 +78,7 @@ Future<AudiobookPlayerController?> _waitForActiveAudiobook(
   return appModel.audiobookSession.controller;
 }
 
-/// 把裸 [key] 改绑成 [action]，并从同一 co-active 组（reader+audiobook）其它 action
+/// 把裸 [key] 改绑成 [action]，并从同一 界面（reader+audiobook）其它 action
 /// 上摘掉该键（模拟用户改键时的冲突清理，走产品同一 API）。
 void _remapBareKey(
   AppModel appModel,
@@ -242,15 +243,19 @@ void main() {
 
         // 健全性：注册表现在把裸 →/← 解析成有声书上/下句（reader+audiobook 组）。
         expect(
-          appModel.shortcutRegistry.resolveKeyboard(
-                LogicalKeyboardKey.arrowRight,
-                modifiers: const <ModifierKey>{},
-                scope: ShortcutScope.reader,
+          appModel.shortcutRegistry.resolve(
+                ShortcutSurface.reader,
+                KeyboardShortcutInput(
+                  LogicalKeyboardKey.arrowRight,
+                  modifiers: const <ModifierKey>{},
+                ),
               ) ??
-              appModel.shortcutRegistry.resolveKeyboard(
-                LogicalKeyboardKey.arrowRight,
-                modifiers: const <ModifierKey>{},
-                scope: ShortcutScope.audiobook,
+              appModel.shortcutRegistry.resolve(
+                ShortcutSurface.reader,
+                KeyboardShortcutInput(
+                  LogicalKeyboardKey.arrowRight,
+                  modifiers: const <ModifierKey>{},
+                ),
               ),
           ShortcutAction.audiobookNextSentence,
           reason: 'after remap, bare ArrowRight must resolve to next-sentence',

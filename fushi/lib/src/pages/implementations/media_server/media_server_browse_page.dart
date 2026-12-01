@@ -13,6 +13,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
     show GamepadButton, activeModifierKeys;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart'
     show ModuleRootAwayReporter;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -201,14 +202,14 @@ class _MediaServerBrowsePageState extends State<MediaServerBrowsePage> {
       // 与 `_handleGlobalBack` 同款判据（含 IME 激活时的物理键回退，TODO-847）。
       final PhysicalKeyboardKey? imeFallbackPhysicalKey =
           focusedEditableText() == null ? event.physicalKey : null;
-      isBack =
-          registry.resolveKeyboard(
-            event.logicalKey,
-            modifiers: activeModifierKeys(),
-            scope: ShortcutScope.universal,
-            physicalKey: imeFallbackPhysicalKey,
-          ) ==
-          ShortcutAction.globalBack;
+      isBack = registry.triggers(
+        ShortcutAction.globalBack,
+        KeyboardShortcutInput(
+          event.logicalKey,
+          modifiers: activeModifierKeys(),
+          physicalKey: imeFallbackPhysicalKey,
+        ),
+      );
     }
     if (!isBack) return KeyEventResult.ignored;
     // 搜索框里按 Escape 是「清焦点 / 收起」的既有语义，不抢来退层。
@@ -222,11 +223,10 @@ class _MediaServerBrowsePageState extends State<MediaServerBrowsePage> {
     );
     final bool isBack = registry == null
         ? intent.button == GamepadButton.b
-        : registry.resolveGamepad(
-                intent.button,
-                scope: ShortcutScope.universal,
-              ) ==
-              ShortcutAction.globalBack;
+        : registry.triggers(
+            ShortcutAction.globalBack,
+            GamepadShortcutInput(intent.button),
+          );
     if (!isBack) return false;
     return _popNested();
   }

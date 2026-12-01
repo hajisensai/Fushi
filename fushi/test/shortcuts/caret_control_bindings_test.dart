@@ -4,6 +4,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/reader_caret_router.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// The char-level reading cursor keeps Enter as a configurable reader-scope
 /// default via [ShortcutAction.readerLookupAtCursor]. The reader page still
@@ -30,13 +31,16 @@ void main() {
           '$platform', () {
         final registry = registryFor(platform);
         expect(
-          registry.resolveGamepad(GamepadButton.a, scope: ShortcutScope.reader),
+          registry.resolve(
+            ShortcutSurface.reader,
+            GamepadShortcutInput(GamepadButton.a),
+          ),
           isNull,
         );
         expect(
-          registry.resolveGamepad(
-            GamepadButton.a,
-            scope: ShortcutScope.audiobook,
+          registry.resolve(
+            ShortcutSurface.reader,
+            GamepadShortcutInput(GamepadButton.a),
           ),
           isNull,
         );
@@ -45,9 +49,9 @@ void main() {
       test('audiobook play/pause is on L3, not A, on $platform', () {
         final registry = registryFor(platform);
         expect(
-          registry.resolveGamepad(
-            GamepadButton.thumbLeft,
-            scope: ShortcutScope.audiobook,
+          registry.resolve(
+            ShortcutSurface.reader,
+            GamepadShortcutInput(GamepadButton.thumbLeft),
           ),
           ShortcutAction.audiobookPlayPause,
         );
@@ -58,21 +62,24 @@ void main() {
       test('controller X = next sentence, B = prev sentence on $platform', () {
         final registry = registryFor(platform);
         expect(
-          registry.resolveGamepad(
-            GamepadButton.x,
-            scope: ShortcutScope.audiobook,
+          registry.resolve(
+            ShortcutSurface.reader,
+            GamepadShortcutInput(GamepadButton.x),
           ),
           ShortcutAction.audiobookNextSentence,
         );
         expect(
-          registry.resolveGamepad(
-            GamepadButton.b,
-            scope: ShortcutScope.audiobook,
+          registry.resolve(
+            ShortcutSurface.reader,
+            GamepadShortcutInput(GamepadButton.b),
           ),
           ShortcutAction.audiobookPrevSentence,
         );
         expect(
-          registry.resolveGamepad(GamepadButton.x, scope: ShortcutScope.reader),
+          registry.resolve(
+            ShortcutSurface.reader,
+            GamepadShortcutInput(GamepadButton.x),
+          ),
           isNull,
           reason: '书签手柄 X 已让位',
         );
@@ -82,10 +89,9 @@ void main() {
     test('Enter resolves to readerLookupAtCursor in the reader scope', () {
       final registry = registryFor(TargetPlatform.windows);
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.enter,
-          modifiers: const {},
-          scope: ShortcutScope.reader,
+        registry.resolve(
+          ShortcutSurface.reader,
+          KeyboardShortcutInput(LogicalKeyboardKey.enter, modifiers: const {}),
         ),
         ShortcutAction.readerLookupAtCursor,
       );

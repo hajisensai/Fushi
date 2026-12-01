@@ -3056,7 +3056,7 @@ class _GameCard extends StatelessWidget {
     // Actions.maybeInvoke 的上溯停止条件是「本层注册了这个 Intent 类型没有」，
     // 与 enabled 无关，详见 [GamepadButtonForwardingAction] 的类文档。
     //
-    // 用 X 不用 Y：游戏库是 home tab，与 home scope 同 co-active 组，而 Y 在那里
+    // 用 X 不用 Y：游戏库是 home tab，与 home scope 同一界面，而 Y 在那里
     // 已经绑给了注册表动作 homeFocusSearch（shortcut_defaults）。卡片聚焦时抢 Y
     // 就是把一个**可配置、设置页里看得见**的动作静默吞掉——而游戏库里焦点几乎总
     // 在某张卡上，等于该 tab 里 Y=搜索永久失效。home 组的手柄默认只占 LT/RT/Y，

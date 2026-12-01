@@ -11,6 +11,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
@@ -159,10 +160,7 @@ void main() {
       final ShortcutAction? action = resolveMouseBindingAction(
         registry: registry,
         buttons: event.buttons,
-        ladder: const <ShortcutScope>[
-          ShortcutScope.universal,
-          ShortcutScope.global,
-        ],
+        surface: ShortcutSurface.appRoot,
       );
       if (action == null) return;
       dispatchClaimedMouseAction(event, () {
@@ -207,10 +205,7 @@ void main() {
       final ShortcutAction? action = resolveMouseBindingAction(
         registry: registry,
         buttons: event.buttons,
-        ladder: const <ShortcutScope>[
-          ShortcutScope.universal,
-          ShortcutScope.global,
-        ],
+        surface: ShortcutSurface.appRoot,
       );
       if (action == null) return;
       dispatchClaimedMouseAction(event, () {
@@ -242,10 +237,7 @@ void main() {
       final ShortcutAction? action = resolveMouseBindingAction(
         registry: registry,
         buttons: event.buttons,
-        ladder: const <ShortcutScope>[
-          ShortcutScope.video,
-          ShortcutScope.universal,
-        ],
+        surface: ShortcutSurface.video,
       );
       if (action == null) return;
       dispatchClaimedMouseAction(event, () {

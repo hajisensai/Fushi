@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' hide ModifierKey;
 import 'package:fushi/src/shortcuts/input_binding.dart'
@@ -163,11 +164,11 @@ void main() {
         '(no shadowed gamepad default on the reader page)', () {
       final defaults = ShortcutDefaults.forPlatform(TargetPlatform.windows);
       final seen = <GamepadButton, ShortcutAction>{};
-      for (final scope in ShortcutScope.reader.coactiveScopes) {
+      for (final scope in ShortcutSurface.reader.resolvedScopes) {
         for (final action in ShortcutAction.actionsForScope(scope)) {
           // TODO-700 T7: readerEnterCaret intentionally PARALLELS
           // readerLookupAtCursor on Enter (one = "enter the cursor", the other
-          // = "look up once inside"). It is never resolved via resolveGamepad —
+          // = "look up once inside"). It is never resolved via resolve —
           // the enter-trigger predicate queries bindingsFor(readerEnterCaret)
           // directly — so there is no enum-order ambiguity to guard against here.
           // (Both lost their gamepad channel in the 2026-11-22 gamepad lookup
@@ -195,11 +196,11 @@ void main() {
       // InputBinding (key+modifiers) so Space vs Shift+Space stay distinct.
       final defaults = ShortcutDefaults.forPlatform(TargetPlatform.windows);
       final seen = <String, ShortcutAction>{};
-      for (final scope in ShortcutScope.reader.coactiveScopes) {
+      for (final scope in ShortcutSurface.reader.resolvedScopes) {
         for (final action in ShortcutAction.actionsForScope(scope)) {
           // TODO-700 T7: see the gamepad guard above — readerEnterCaret is a
           // deliberate Enter parallel of readerLookupAtCursor, queried as a
-          // predicate (not via resolveKeyboard), so it is excluded here.
+          // predicate (not via resolve), so it is excluded here.
           if (action == ShortcutAction.readerEnterCaret) continue;
           for (final kb in defaults[action]!.keyboardBindings) {
             final key = kb.serialize();
@@ -280,8 +281,8 @@ void main() {
       );
       // No default gamepad binding (reader-group buttons are all taken).
       expect(win[ShortcutAction.readerOpenMenu]!.gamepadBindings, isEmpty);
-      // T is not owned by any other reader co-active action (no shadow).
-      for (final scope in ShortcutScope.reader.coactiveScopes) {
+      // T is not owned by any other reader surface action (no shadow).
+      for (final scope in ShortcutSurface.reader.resolvedScopes) {
         for (final action in ShortcutAction.actionsForScope(scope)) {
           if (action == ShortcutAction.readerOpenMenu) continue;
           expect(
@@ -318,7 +319,7 @@ void main() {
       // RB/LB owned ONLY by reader page-turn (no global action leaked in).
       final defaults = ShortcutDefaults.forPlatform(TargetPlatform.windows);
       final seen = <GamepadButton, ShortcutAction>{};
-      for (final scope in ShortcutScope.reader.coactiveScopes) {
+      for (final scope in ShortcutSurface.reader.resolvedScopes) {
         for (final action in ShortcutAction.actionsForScope(scope)) {
           for (final gp in defaults[action]!.gamepadBindings) {
             seen[gp.button] = action;

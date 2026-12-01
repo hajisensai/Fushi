@@ -186,6 +186,7 @@ import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
 import 'package:fushi/src/shortcuts/manga_arrow_override.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/media/audiobook/pointer_seek.dart'
     show isSeekToClickedSentenceButton;
 import 'package:fushi/src/focus/webview_key_bridge.dart';
@@ -409,23 +410,6 @@ const List<String> _kPanBridgeKeys = <String>[
   'Ctrl+ArrowDown',
   'Ctrl+ArrowLeft',
   'Ctrl+ArrowRight',
-];
-
-/// 漫画页 **Flutter 侧**鼠标通道的解析阶梯：只有 manga 自己的 scope。
-///
-/// `universal`（返回上一级）/ `global`（全屏、整页滚动）由 app 根的
-/// `_handleGlobalPointerDown` 统一兜底并执行——与键盘「页面没接就冒泡到最外层」同构。
-/// 页面再解析一遍就会与根兜底对同一次按下各派发一次（一键退两级）。
-/// BUG-2031 修正：Flutter 腿与 JS 腿**共用这一条**，且与键盘那条
-/// `_resolveMangaKeyAction` 逐段一致。第一版 Flutter 侧只放 `manga`，于是
-/// `globalBack` 在页内解析不到 —— 而 [MangaFushiPage.inputActionForShortcut] 早就
-/// 把它映成逐级的 [MangaReaderInputAction.backOrExit]（弹窗可见先关弹窗，没弹窗才
-/// 退出漫画）。够不着它的结果是侧键退出直接落到 app 根的平 `maybePop()`，比键盘
-/// Esc 少了一级。防双派发靠 [MouseBindingDispatch] 认领，不靠把阶梯修窄。
-const List<ShortcutScope> _kMangaMouseLadder = <ShortcutScope>[
-  ShortcutScope.manga,
-  ShortcutScope.universal,
-  ShortcutScope.global,
 ];
 
 /// Serializes burst page-turn input across asynchronous WebView window loads.
@@ -1003,8 +987,8 @@ class MangaFushiPage extends BaseSourcePage {
         stopPropagation: true,
       );
 
-  /// [button] 这次按下归不归「跳到点击句」：绑定解析到它，且漫画页自己的鼠标阶梯
-  /// （[_kMangaMouseLadder]）没把这个键派给别的动作。
+  /// [button] 这次按下归不归「跳到点击句」：绑定解析到它，且漫画页自己的分派计划
+  /// （[ShortcutSurface.manga]）没把这个键派给别的动作。
   @visibleForTesting
   static bool seekToClickedLineClaimsButton(
     FushiShortcutRegistry registry,
@@ -1014,12 +998,12 @@ class MangaFushiPage extends BaseSourcePage {
       resolveMouseBindingActionForButton(
             registry: registry,
             button: button,
-            ladder: _kMangaMouseLadder,
+            surface: ShortcutSurface.manga,
           ) ==
           null;
 
-  /// 本页鼠标桥要拦截的按钮号：manga / universal / global 三段阶梯上**所有**已绑
-  /// 按钮的并集（与 [_kMangaMouseLadder] 同源）。
+  /// 本页鼠标桥要拦截的按钮号：漫画页分派计划（[ShortcutSurface.manga]）自解析各层
+  /// 上**所有**已绑按钮的并集。
   ///
   /// 取并集而不是只取 manga：桥不做解析，它只决定「哪些按钮值得回传」，解析仍由
   /// Dart 侧的 [_handleNativeNavigationKey] 按完整阶梯做。漏一个按钮号，那个绑定在
@@ -1027,9 +1011,9 @@ class MangaFushiPage extends BaseSourcePage {
   @visibleForTesting
   static List<int> mouseBridgeButtons(FushiShortcutRegistry registry) {
     final List<int> buttons = <int>[];
-    for (final ShortcutScope scope in _kMangaMouseLadder) {
-      for (final ShortcutAction action in ShortcutAction.actionsForScope(
-        scope,
+    for (final ScopeLayer layer in ShortcutSurface.manga.resolvedLayers) {
+      for (final ShortcutAction action in layer.actionsOn(
+        ShortcutChannel.mouse,
       )) {
         for (final MouseBinding binding
             in registry.bindingsFor(action).mouseBindings) {
@@ -4936,7 +4920,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   @override
-  ShortcutScope? get dictionaryPopupInputScope => ShortcutScope.manga;
+  ShortcutSurface? get dictionaryPopupInputSurface => ShortcutSurface.manga;
 
   /// 漫画在弹窗可见时**仍要**处理翻页与关词典：左右键关弹窗并翻页、关词典键只关
   /// 弹窗。旧桥把这三个键硬编码成 `ArrowLeft/ArrowRight/Escape`，用户改键后弹窗
@@ -4967,7 +4951,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   DictionaryPopupInputSpec get dictionaryPopupInputSpec =>
       dictionaryPopupInputSpecArrowPageTurn(
         registry: appModel.shortcutRegistry,
-        scope: ShortcutScope.manga,
+        surface: ShortcutSurface.manga,
         forwardedActions: dictionaryPopupForwardedActions,
         pageTurnActions: _kPopupPageTurnActions,
       );
@@ -5046,27 +5030,17 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     PhysicalKeyboardKey? physicalKey,
   }) {
     final FushiShortcutRegistry registry = appModel.shortcutRegistry;
-    final ShortcutAction? bound =
-        registry.resolveKeyboard(
-          key,
-          modifiers: modifiers,
-          scope: ShortcutScope.manga,
-          physicalKey: physicalKey,
-        ) ??
-        // 兜底「返回上一级」（universal，默认 Esc）。排在 manga scope 之后：本页专属
-        // 键永远优先。跨页方向校正只作用于翻页动作，globalBack 原样穿过。
-        registry.resolveKeyboard(
-          key,
-          modifiers: modifiers,
-          scope: ShortcutScope.universal,
-          physicalKey: physicalKey,
-        ) ??
-        registry.resolveKeyboard(
-          key,
-          modifiers: modifiers,
-          scope: ShortcutScope.global,
-          physicalKey: physicalKey,
-        );
+    // 分派计划 [ShortcutSurface.manga]：manga → 「返回上一级」（universal，默认
+    // Esc）→ global。本页专属键永远优先；跨页方向校正只作用于翻页动作，globalBack
+    // 原样穿过。
+    final ShortcutAction? bound = registry.resolve(
+      ShortcutSurface.manga,
+      KeyboardShortcutInput(
+        key,
+        modifiers: modifiers,
+        physicalKey: physicalKey,
+      ),
+    );
     final ShortcutAction? corrected =
         resolveMangaArrowPageTurn(
           key: key,
@@ -5106,10 +5080,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// webtoon 模式下也该用锚点跳页；弹窗可见时关弹窗并翻页。
   MangaReaderInputAction? _resolveMangaGamepadAction(GamepadButton button) {
     final FushiShortcutRegistry registry = appModel.shortcutRegistry;
-    final ShortcutAction? bound =
-        registry.resolveGamepad(button, scope: ShortcutScope.manga) ??
-        registry.resolveGamepad(button, scope: ShortcutScope.universal) ??
-        registry.resolveGamepad(button, scope: ShortcutScope.global);
+    final ShortcutAction? bound = registry.resolve(
+      ShortcutSurface.manga,
+      GamepadShortcutInput(button),
+    );
     final ShortcutAction? corrected =
         resolveMangaDpadPageTurn(
           button: button,
@@ -5139,14 +5113,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   ///
   /// `crossPageStep: false`：跨页步进语义是**方向键专属**（左右方向键要按 rtl 校正
   /// 朝向），鼠标按钮没有方向可言，与空格/PageDown 这类前进键同类。
-  MangaReaderInputAction? _resolveMangaMouseAction(
-    int button,
-    List<ShortcutScope> ladder,
-  ) {
+  MangaReaderInputAction? _resolveMangaMouseAction(int button) {
     final ShortcutAction? bound = resolveMouseBindingActionForButton(
       registry: appModel.shortcutRegistry,
       button: button,
-      ladder: ladder,
+      surface: ShortcutSurface.manga,
     );
     return MangaFushiPage.inputActionForShortcut(
       action: bound,
@@ -5173,10 +5144,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (!hostOwnsWebViewPointerInput) return;
     final int? button = domMouseButtonFromPointerButtons(event.buttons);
     if (button == null) return;
-    final MangaReaderInputAction? action = _resolveMangaMouseAction(
-      button,
-      _kMangaMouseLadder,
-    );
+    final MangaReaderInputAction? action = _resolveMangaMouseAction(button);
     if (action == null) return;
     dispatchClaimedMouseAction(
       event,
@@ -5225,7 +5193,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (mouse != null) {
       final MangaReaderInputAction? mouseAction = _resolveMangaMouseAction(
         mouse.button,
-        _kMangaMouseLadder,
       );
       if (mouseAction == null) return false;
       // 鼠标桥的按住连发（`webViewMouseHoldRepeatScript`）：返回 false 让页内停掉连发。
@@ -9937,7 +9904,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             if (!contextMenuButtonNumberMatches(
               registry: appModel.shortcutRegistry,
               button: 2,
-              ladder: _kMangaMouseLadder,
+              surface: ShortcutSurface.manga,
             )) {
               return;
             }

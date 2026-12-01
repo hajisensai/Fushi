@@ -9,6 +9,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 全 app 键盘滚动（用户：「我一般用键盘滚动，fushi 里全部页面都不行」）。
 ///
@@ -153,28 +154,25 @@ void main() {
         LogicalKeyboardKey.end,
       ]) {
         expect(
-          registry.resolveKeyboard(
-            key,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.home,
+          registry.resolve(
+            ShortcutSurface.home,
+            KeyboardShortcutInput(key, modifiers: const <ModifierKey>{}),
           ),
           isNull,
           reason: 'home scope 不得占用 ${key.keyLabel}',
         );
         expect(
-          registry.resolveKeyboard(
-            key,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.universal,
+          registry.resolve(
+            ShortcutSurface.appRoot,
+            KeyboardShortcutInput(key, modifiers: const <ModifierKey>{}),
           ),
           isNull,
           reason: 'universal scope 不得占用 ${key.keyLabel}',
         );
         expect(
-          registry.resolveKeyboard(
-            key,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.global,
+          registry.resolve(
+            ShortcutSurface.appRoot,
+            KeyboardShortcutInput(key, modifiers: const <ModifierKey>{}),
           ),
           isNotNull,
           reason: 'global scope 应把 ${key.keyLabel} 解析到滚动动作',

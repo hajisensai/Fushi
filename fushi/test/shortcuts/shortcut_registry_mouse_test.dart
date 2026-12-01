@@ -3,24 +3,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 void main() {
   test('resolveMouse maps default middle button to seek action', () {
     final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
     expect(
-      reg.resolveMouse(1, scope: ShortcutScope.audiobook),
+      reg.resolve(ShortcutSurface.reader, MouseShortcutInput(1)),
       ShortcutAction.audiobookSeekToClickedSentence,
     );
   });
 
   test('resolveMouse returns null for unbound button', () {
     final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
-    expect(reg.resolveMouse(2, scope: ShortcutScope.audiobook), isNull);
+    expect(reg.resolve(ShortcutSurface.reader, MouseShortcutInput(2)), isNull);
   });
 
   test('resolveMouse respects scope', () {
     final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
-    expect(reg.resolveMouse(1, scope: ShortcutScope.reader), isNull);
+    expect(reg.resolve(ShortcutSurface.reader, MouseShortcutInput(1)), isNull);
   });
 
   // BUG-1995：用户报「关闭词典快捷键，小说鼠标侧键可以，视频不行」。根因不是绑定
@@ -43,11 +44,11 @@ void main() {
     );
 
     expect(
-      reg.resolveMouse(3, scope: ShortcutScope.video),
+      reg.resolve(ShortcutSurface.video, MouseShortcutInput(3)),
       ShortcutAction.videoDismissDict,
     );
     // 未绑的按钮仍然无归属——开通道不等于「什么都接」。
-    expect(reg.resolveMouse(4, scope: ShortcutScope.video), isNull);
+    expect(reg.resolve(ShortcutSurface.video, MouseShortcutInput(4)), isNull);
   });
 
   test('BUG-1995: videoDismissDict 默认无绑定（不抢用户已有的键）', () {
@@ -88,7 +89,7 @@ void main() {
     );
     // 仍然可解析——这是「它是活的」最直接的证据。
     expect(
-      reg.resolveMouse(3, scope: ShortcutScope.video),
+      reg.resolve(ShortcutSurface.video, MouseShortcutInput(3)),
       ShortcutAction.videoTogglePlayPause,
     );
   });
@@ -119,7 +120,7 @@ void main() {
     );
 
     expect(
-      reg.resolveMouse(4, scope: ShortcutScope.gamepad),
+      reg.resolve(ShortcutSurface.appRoot, MouseShortcutInput(4)),
       ShortcutAction.dpadUp,
       reason: 'resolveMouse 不查 channels —— 通道开关管不着已存在的绑定能否派发',
     );

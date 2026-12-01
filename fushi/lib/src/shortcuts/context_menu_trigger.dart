@@ -15,8 +15,13 @@
 ///     **自动让位**，用户不必先去解绑菜单（"快捷键可以共用，不强制取消另一个"）；
 ///   · 用户把菜单改绑到中键 / 侧键 → 那个键解析到 globalContextMenu → 菜单跟着走。
 ///
-/// 让位由**解析阶梯的先后**决定，不是新引入的第二套优先级规则：阶梯就是键盘那条
-/// 「页面专属优先、页面没接才轮到全局」在指针侧的既有同构（见 mouse_binding_dispatch）。
+/// 让位由**分派计划的层序**决定（`ShortcutSurface`），不是新引入的第二套优先级规则：
+/// 与键盘同一张表「页面专属优先、页面没接才轮到全局」。
+///
+/// 非媒体表面（书架 / 媒体库 / 设置 / 统计页…）默认按 [ShortcutSurface.home] 解析：
+/// 那些页面不派发 home 动作，带上 home 属于**保守让位**——用户把右键绑给某个 home
+/// 动作后，这些页面会跟着不弹菜单。两类错误不对称：少弹一次菜单只是不便，而漏判让位
+/// 就是一次按下做两件事。home scope 默认没有任何鼠标绑定。媒体页传自己的界面。
 library;
 
 import 'package:flutter/widgets.dart';
@@ -26,6 +31,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 拿不到绑定表时的回退按钮 = 右键（DOM `MouseEvent.button` 2）。
 ///
@@ -33,51 +39,6 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 /// 或某个还没接线的宿主。此时行为退回改造前的硬绑右键——**默认行为免费**，不需要每个
 /// 测试都去搭一份注册表，也不会出现「忘了挂 scope 就整片右键菜单失灵」。
 const int kContextMenuFallbackButton = 2;
-
-/// 非媒体表面（首页 / 书架 / 媒体库 / 设置 / 统计页…）的默认解析阶梯。
-///
-/// 与 `home_page` 的鼠标阶梯同源：页面 scope 在前、[ShortcutScope.global] 兜底
-/// （[ShortcutAction.globalContextMenu] 就住在 global）。媒体页请显式传自己那条
-/// （`kVideoMouseLadder` / `kReaderMouseLadder` / manga 的那条），否则「页面动作
-/// 优先」这一半就丢了。
-///
-/// 为什么独立路由页（统计 / 标签 / 合集…）也带 [ShortcutScope.home]：那些页面确实
-/// 不派发 home 动作，带上它属于**保守让位**——用户把右键绑给某个 home 动作后，这些
-/// 页面会跟着不弹菜单。选这一侧是因为两类错误不对称：少弹一次菜单只是不便，而漏判
-/// 让位就是本 bug 的原样复发（一次按下做两件事）。home scope 默认没有任何鼠标绑定，
-/// 所以这条保守分支只在用户主动绑过之后才可能生效。
-const List<ShortcutScope> kDefaultContextMenuLadder = <ShortcutScope>[
-  ShortcutScope.home,
-  ShortcutScope.global,
-];
-
-/// 阅读器鼠标通道的解析阶梯：reader → audiobook → universal → global。
-///
-/// 阅读器页与它推出的路由（歌词模式插图大图浏览等）共用，故住在这里而不是阅读器
-/// 页的 part 文件里（BUG-5424：插图大图在 media 层，够不着 part 里的私有常量）。
-///
-/// **Flutter 腿与 WebView(JS) 腿共用同一条**，且与 `_handleKeyEvent` 的键盘阶梯
-/// 同序（页面专属优先）。
-///
-/// BUG-2031 修正：第一版给两条腿各写了一条阶梯——Flutter 侧刻意砍掉 universal /
-/// global，理由是「那两段留给 app 根兜底，页面再解析一遍就会双派发」。两处都错：
-///
-/// 1. 防双派发的机制是 [MouseBindingDispatch] 的认领，不是「把阶梯修窄」。修窄
-///    换来的是**动作降级**：`globalBack` 在页内解析不到，只能落到 app 根那份平铺的
-///    `Navigator.maybePop()`，而键盘 / 手柄的 `globalBack` 走的是本页**逐级退出**
-///    （先关光标 / 关弹窗，最后才退书）。同一动作两条通道两种行为。
-/// 2. 两条腿阶梯不等，等于同一个绑定在「指针归宿主」与「指针归 WebView」的平台上
-///    行为不同（见 [hostOwnsWebViewPointerInput]）。合成一条后，两条腿只剩「谁拿到
-///    事件」的区别，覆盖面逐字相同。
-///
-/// 页面解析到但执行体没接（返回 ignored）时**不认领**，app 根照常兜底——这正是
-/// 键盘「返回 ignored 就冒泡」的等价物。
-const List<ShortcutScope> kReaderMouseLadder = <ShortcutScope>[
-  ShortcutScope.reader,
-  ShortcutScope.audiobook,
-  ShortcutScope.universal,
-  ShortcutScope.global,
-];
 
 /// 把当前的快捷键注册表递给子树里的 [ContextMenuTrigger]。
 ///
@@ -111,14 +72,14 @@ class ShortcutBindingScope extends InheritedWidget {
 bool contextMenuButtonMatches({
   required FushiShortcutRegistry? registry,
   required int buttons,
-  required List<ShortcutScope> ladder,
+  required ShortcutSurface surface,
 }) {
   final int? button = domMouseButtonFromPointerButtons(buttons);
   if (button == null) return false;
   return contextMenuButtonNumberMatches(
     registry: registry,
     button: button,
-    ladder: ladder,
+    surface: surface,
   );
 }
 
@@ -131,14 +92,14 @@ bool contextMenuButtonMatches({
 bool contextMenuButtonNumberMatches({
   required FushiShortcutRegistry? registry,
   required int button,
-  required List<ShortcutScope> ladder,
+  required ShortcutSurface surface,
 }) {
   if (button <= 0) return false;
   if (registry == null) return button == kContextMenuFallbackButton;
   return resolveMouseBindingActionForButton(
         registry: registry,
         button: button,
-        ladder: ladder,
+        surface: surface,
       ) ==
       ShortcutAction.globalContextMenu;
 }
@@ -194,7 +155,7 @@ class ContextMenuTrigger extends StatelessWidget {
     super.key,
     required this.onInvoke,
     required this.child,
-    this.ladder = kDefaultContextMenuLadder,
+    this.surface = ShortcutSurface.home,
     this.behavior = HitTestBehavior.translucent,
   });
 
@@ -202,8 +163,8 @@ class ContextMenuTrigger extends StatelessWidget {
   /// 调用方忽略它即可。null = 此刻不提供菜单。
   final void Function(Offset globalPosition)? onInvoke;
 
-  /// 本表面的鼠标解析阶梯。页面 scope 在前、global 兜底。
-  final List<ShortcutScope> ladder;
+  /// 本表面的分派计划（页面 scope 在前、global 兜底）。
+  final ShortcutSurface surface;
 
   final HitTestBehavior behavior;
 
@@ -219,7 +180,7 @@ class ContextMenuTrigger extends StatelessWidget {
         if (!contextMenuButtonMatches(
           registry: ShortcutBindingScope.maybeOf(context),
           buttons: event.buttons,
-          ladder: ladder,
+          surface: surface,
         )) {
           return;
         }

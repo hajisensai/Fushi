@@ -11,6 +11,7 @@ import 'package:fushi/src/shortcuts/directional_page_turn.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/manga_arrow_override.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
@@ -284,7 +285,7 @@ void main() {
       final DictionaryPopupInputSpec spec = withPopupArrowPageTurnKeys(
         const DictionaryPopupInputSpec(keyTokens: <String>['Escape']),
         registry: registry(),
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
         pageTurnActions: const <ShortcutAction>{
           ShortcutAction.readerPageForward,
           ShortcutAction.readerPageBackward,
@@ -328,7 +329,7 @@ void main() {
       final DictionaryPopupInputSpec spec =
           dictionaryPopupInputSpecArrowPageTurn(
             registry: r,
-            scope: ShortcutScope.manga,
+            surface: ShortcutSurface.manga,
             forwardedActions: forwarded,
             pageTurnActions: turn,
           );
@@ -367,7 +368,7 @@ void main() {
       final DictionaryPopupInputSpec spec = withPopupArrowPageTurnKeys(
         const DictionaryPopupInputSpec(),
         registry: r,
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
         pageTurnActions: const <ShortcutAction>{
           ShortcutAction.readerPageForward,
           ShortcutAction.readerPageBackward,
@@ -384,7 +385,7 @@ void main() {
         withPopupArrowPageTurnKeys(
           base,
           registry: FushiShortcutRegistry(),
-          scope: ShortcutScope.reader,
+          surface: ShortcutSurface.reader,
           pageTurnActions: const <ShortcutAction>{
             ShortcutAction.readerPageForward,
           },

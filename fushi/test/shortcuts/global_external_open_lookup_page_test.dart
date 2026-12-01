@@ -7,6 +7,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 用户请求：一个键把 Fushi 主窗置顶并直接显示查词页
 /// （[ShortcutAction.globalExternalOpenLookupPage]）。
@@ -110,10 +111,9 @@ void main() {
             .keyboardBindings
             .first;
         expect(
-          registry.hasKeyboardConflict(
-            ShortcutScope.globalExternal,
+          registry.findConflict(
+            ShortcutAction.globalExternalOpenLookupPage,
             binding,
-            exclude: ShortcutAction.globalExternalOpenLookupPage,
           ),
           isNull,
           reason: '$platform 上默认键与 globalExternal 组内其它动作撞键了',
@@ -136,11 +136,7 @@ void main() {
           .first;
 
       expect(
-        registry.hasKeyboardConflict(
-          ShortcutScope.reader,
-          osHotKey,
-          exclude: ShortcutAction.readerPageForward,
-        ),
+        registry.findConflict(ShortcutAction.readerPageForward, osHotKey),
         ShortcutAction.globalExternalOpenLookupPage,
         reason: 'reader 的键撞上全系统级 OS 热键时必须能被检测到',
       );
@@ -155,10 +151,9 @@ void main() {
           .first;
 
       expect(
-        registry.hasKeyboardConflict(
-          ShortcutScope.globalExternal,
+        registry.findConflict(
+          ShortcutAction.globalExternalOpenLookupPage,
           readerKey,
-          exclude: ShortcutAction.globalExternalOpenLookupPage,
         ),
         isNull,
         reason:

@@ -147,11 +147,7 @@ void main() {
       expect(esc?.space, isFalse);
       expect(esc?.binding?.key, LogicalKeyboardKey.escape);
       expect(
-        resolveSpreadKeyBridgeAction(
-          registry(),
-          esc!.binding!,
-          actions: kLyricsBridgedActions,
-        ),
+        resolveSpreadKeyBridgeAction(registry(), esc!.binding!),
         ShortcutAction.globalBack,
       );
     });
@@ -240,10 +236,10 @@ void main() {
       );
     });
 
-    test('onLyricsKey：Space 走正文同款解析，其余走动作集反解析，执行后收回焦点', () {
+    test('onLyricsKey：Space 走正文同款解析，其余走阅读器分派计划，执行后收回焦点', () {
       final String body = handler('onLyricsKey');
       expect(body, contains('_resolveWebViewSpaceAction()'));
-      expect(body, contains('actions: kLyricsBridgedActions'));
+      expect(body, contains('resolveSpreadKeyBridgeAction('));
       expect(body, contains('_executeShortcutAction(action)'));
       expect(
         body,

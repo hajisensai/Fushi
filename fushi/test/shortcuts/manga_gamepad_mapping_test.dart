@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 手柄全功能重设计 P1（漫画页接手柄）的映射与迁移测试，与
 /// `video_gamepad_mapping_test.dart` 的 v4→v5 组同构。
@@ -22,24 +23,30 @@ void main() {
 
     test('RB/dpad右 → 前进，LB/dpad左 → 后退（页序语义，方向校正在页面侧）', () {
       expect(
-        registry.resolveGamepad(GamepadButton.rb, scope: ShortcutScope.manga),
-        ShortcutAction.mangaPageForward,
-      );
-      expect(
-        registry.resolveGamepad(
-          GamepadButton.dpadRight,
-          scope: ShortcutScope.manga,
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.rb),
         ),
         ShortcutAction.mangaPageForward,
       );
       expect(
-        registry.resolveGamepad(GamepadButton.lb, scope: ShortcutScope.manga),
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.dpadRight),
+        ),
+        ShortcutAction.mangaPageForward,
+      );
+      expect(
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.lb),
+        ),
         ShortcutAction.mangaPageBackward,
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.dpadLeft,
-          scope: ShortcutScope.manga,
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.dpadLeft),
         ),
         ShortcutAction.mangaPageBackward,
       );
@@ -49,13 +56,16 @@ void main() {
       // 这正是「弹窗开着按手柄 B 直接退页」bug 的根因修复形态：manga scope 不占
       // B，页面解析兜底 universal 拿到 globalBack，再走与 Esc 相同的两级阶梯。
       expect(
-        registry.resolveGamepad(GamepadButton.b, scope: ShortcutScope.manga),
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.b),
+        ),
         isNull,
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.b,
-          scope: ShortcutScope.universal,
+        registry.resolve(
+          ShortcutSurface.appRoot,
+          GamepadShortcutInput(GamepadButton.b),
         ),
         ShortcutAction.globalBack,
       );
@@ -141,11 +151,17 @@ void main() {
         TargetPlatform.windows,
       );
       expect(
-        registry.resolveGamepad(GamepadButton.rb, scope: ShortcutScope.manga),
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.rb),
+        ),
         ShortcutAction.mangaPageForward,
       );
       expect(
-        registry.resolveGamepad(GamepadButton.lb, scope: ShortcutScope.manga),
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.lb),
+        ),
         ShortcutAction.mangaPageBackward,
       );
     });
@@ -167,13 +183,19 @@ void main() {
         TargetPlatform.windows,
       );
       expect(
-        registry.resolveGamepad(GamepadButton.rb, scope: ShortcutScope.manga),
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.rb),
+        ),
         isNull,
         reason: '改过键盘的 mangaPageForward 不得被迁移覆写',
       );
       // 没动过的兄弟动作照常补发。
       expect(
-        registry.resolveGamepad(GamepadButton.lb, scope: ShortcutScope.manga),
+        registry.resolve(
+          ShortcutSurface.manga,
+          GamepadShortcutInput(GamepadButton.lb),
+        ),
         ShortcutAction.mangaPageBackward,
       );
     });

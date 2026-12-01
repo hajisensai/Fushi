@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart'
     show readDesktopWindowFullscreen, setDesktopWindowFullscreen;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedReaderBook;
@@ -218,11 +219,13 @@ Future<void> _drive(WidgetTester tester, AppModel appModel) async {
   );
   expect(spaceAt, isNonNegative, reason: 'Option+Space 必须到达 Flutter');
   final KeyEvent space = downs[spaceAt];
-  final ShortcutAction? resolved = appModel.shortcutRegistry.resolveKeyboard(
-    space.logicalKey,
-    modifiers: downMods[spaceAt],
-    scope: ShortcutScope.audiobook,
-    physicalKey: space.physicalKey,
+  final ShortcutAction? resolved = appModel.shortcutRegistry.resolve(
+    ShortcutSurface.reader,
+    KeyboardShortcutInput(
+      space.logicalKey,
+      modifiers: downMods[spaceAt],
+      physicalKey: space.physicalKey,
+    ),
   );
   debugPrint(
     '[mac-shortcuts] ③ Option+Space logical=${space.logicalKey.debugName} '

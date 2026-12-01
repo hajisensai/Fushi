@@ -282,6 +282,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         focusedEditableText,
         tryDictionaryPopupGamepadButton;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
@@ -1136,60 +1137,32 @@ List<String> spreadKeyBridgeTokens(
 
 /// [spreadKeyBridgeTokens] 导出的动作集（顺序即 token 表顺序，稳定可比较）。
 ///
-/// **允许混入非 reader scope 的动作**：桥的解析侧（[spreadKeyBridgeScopes] /
-/// [resolveSpreadKeyBridgeAction]）从本表自身导出要试的 scope，所以往这里加一个
-/// 兜底动作（如把「返回上一级」统一成一个跨表面动作后的那个动作）不需要再改任何
-/// 解析代码。排在前面的动作所属的 scope 先解析 → **页面专属键永远优先于兜底**。
+/// **允许混入非 reader scope 的动作**：桥的解析侧（[resolveSpreadKeyBridgeAction]）
+/// 走阅读器分派计划，凡是该计划里有的层（reader / audiobook / universal）都解析得到，
+/// 往这里加一个兜底动作不需要改任何解析代码；优先级由分派计划定（页面专属优先）。
 const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
   ShortcutAction.readerPageForward,
   ShortcutAction.readerPageBackward,
   ShortcutAction.readerToggleChrome,
-  // 「返回上一级」统一成 universal scope 的一个动作后，退书走的就是它；桥的解析
-  // scope 由本表自身导出（[spreadKeyBridgeScopes]），所以这里换成跨 scope 的兜底
-  // 动作不需要改解析代码，reader 仍排在 universal 之前 → 页面专属键优先。
+  // 「返回上一级」统一成 universal scope 的一个动作后，退书走的就是它；解析走阅读器
+  // 分派计划，reader 排在 universal 之前 → 页面专属键优先。
   ShortcutAction.globalBack,
 ];
 
-/// `onSpreadKey` 反解析 token 时要依次尝试的 scope，**从 [actions] 自身按出现序
-/// 去重导出**，不是另立一份清单。
+/// 把 `onSpreadKey` / `onLyricsKey` 回传的 [binding] 解析成动作：与 Flutter 焦点路径
+/// **同一张**阅读器分派计划（[ShortcutSurface.reader]：reader → audiobook →
+/// universal），改键对两条路一起生效、页面专属键永远优先于兜底。
 ///
-/// BUG-1442：桥此前把「导出哪些动作」（数据）和「解析哪个 scope」（硬编码
-/// `ShortcutScope.reader`）分成两处真值，于是往动作集里加任何非 reader scope 的
-/// 动作都会**静默失效**——token 进了 JS 表、按下也回传了 Dart，但 `resolveKeyboard`
-/// 在 reader scope 里找不到它，`onSpreadKey` 直接早退。两处合成一处后，动作集是
-/// 唯一真值，二者不可能漂开。
-List<ShortcutScope> spreadKeyBridgeScopes({
-  List<ShortcutAction> actions = kSpreadBridgedActions,
-}) {
-  final List<ShortcutScope> scopes = <ShortcutScope>[];
-  for (final ShortcutAction action in actions) {
-    if (!scopes.contains(action.scope)) scopes.add(action.scope);
-  }
-  return scopes;
-}
-
-/// 把 `onSpreadKey` 回传的 [binding] 解析成动作：按 [spreadKeyBridgeScopes] 的顺序
-/// 逐个 scope 试 [FushiShortcutRegistry.resolveKeyboard]，首个命中即用。
-///
-/// 顺序即 [actions] 里各 scope 首次出现的顺序，所以页面专属 scope（reader）排在
-/// 兜底 scope 之前 → 同一个键被两边都绑时页面专属胜出，与 Flutter 焦点路径的
-/// 「reader → audiobook 逐级回退」同构。解析走的仍是与焦点路径**同一个**
-/// `resolveKeyboard`，改键对两条路一起生效。
+/// BUG-1442 的教训（「导出哪些动作」与「解析哪个 scope」两处真值漂开，进了 JS 表的
+/// 非 reader 动作回到 Dart 静默失效）在这里按构造不复存在：桥只决定**哪些键值得回传**
+/// （[spreadKeyBridgeTokens]），解析一律走界面的分派计划，没有第二份 scope 清单。
 ShortcutAction? resolveSpreadKeyBridgeAction(
   FushiShortcutRegistry registry,
-  InputBinding binding, {
-  List<ShortcutAction> actions = kSpreadBridgedActions,
-}) {
-  for (final ShortcutScope scope in spreadKeyBridgeScopes(actions: actions)) {
-    final ShortcutAction? action = registry.resolveKeyboard(
-      binding.key,
-      modifiers: binding.modifiers,
-      scope: scope,
-    );
-    if (action != null) return action;
-  }
-  return null;
-}
+  InputBinding binding,
+) => registry.resolve(
+  ShortcutSurface.reader,
+  KeyboardShortcutInput.binding(binding),
+);
 
 /// BUG-213：章内原生滚动回传（`onReaderScroll`）到来时，是否应刷新章内进度。
 ///
@@ -6024,7 +5997,7 @@ $liveConfigJs
   /// 故让弹窗自己把这些输入交回来：键盘与鼠标同一条通道，token 表由注册表当前绑定
   /// 实时导出（改键立即生效）。
   @override
-  ShortcutScope? get dictionaryPopupInputScope => ShortcutScope.reader;
+  ShortcutSurface? get dictionaryPopupInputSurface => ShortcutSurface.reader;
 
   // 阅读器的弹窗制卡键走 reader scope 自己的动作（caret.part.dart）。
   @override
@@ -6051,7 +6024,7 @@ $liveConfigJs
       withPopupArrowPageTurnKeys(
         super.dictionaryPopupInputSpec,
         registry: appModel.shortcutRegistry,
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
         pageTurnActions: const <ShortcutAction>{
           ShortcutAction.readerPageForward,
           ShortcutAction.readerPageBackward,
@@ -6070,10 +6043,9 @@ $liveConfigJs
       final ShortcutAction? action = _resolveReaderArrowKey(
         binding.key,
         modifiers: binding.modifiers,
-        boundAction: appModel.shortcutRegistry.resolveKeyboard(
-          binding.key,
-          modifiers: binding.modifiers,
-          scope: ShortcutScope.reader,
+        boundAction: _readerScopeHit(
+          KeyboardShortcutInput.binding(binding),
+          const <ShortcutScope>{ShortcutScope.reader},
         ),
       );
       if (action == ShortcutAction.readerPageForward ||

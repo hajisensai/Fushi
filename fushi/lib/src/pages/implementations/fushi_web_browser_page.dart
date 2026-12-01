@@ -28,6 +28,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -1573,11 +1574,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveKeyboard(
-      event.logicalKey,
-      modifiers: _pressedModifiers(),
-      scope: ShortcutScope.webBrowser,
-      physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+      ShortcutSurface.webBrowser,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: _pressedModifiers(),
+        physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+      ),
     );
     if (action == null) return KeyEventResult.ignored;
     return runShortcut(action)
@@ -1593,9 +1596,9 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   @visibleForTesting
   bool handleGamepadButton(GamepadButton button) {
     if (_lookup.isOpen) return false;
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveGamepad(
-      button,
-      scope: ShortcutScope.webBrowser,
+    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+      ShortcutSurface.webBrowser,
+      GamepadShortcutInput(button),
     );
     if (action == null) return false;
     return runShortcut(action);
@@ -1606,10 +1609,9 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (!mounted || !isActive(tab)) return;
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
     if (binding == null) return;
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveKeyboard(
-      binding.key,
-      modifiers: binding.modifiers,
-      scope: ShortcutScope.webBrowser,
+    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+      ShortcutSurface.webBrowser,
+      KeyboardShortcutInput.binding(binding),
     );
     if (action != null) runShortcut(action);
   }

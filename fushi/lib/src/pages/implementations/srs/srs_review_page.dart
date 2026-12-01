@@ -8,7 +8,7 @@
 ///   `_neutralizeBareSpace`）挂在根上，本页的 [Focus.onKeyEvent] 更近、先消费，所以空格
 ///   只在复习页有「翻面 / 良好」的含义。
 /// - WebView 卡面持有键盘焦点时，按键经键盘桥交回本页（键表按注册表当前绑定导出，
-///   [srsReviewBridgeTokens]），与 Flutter 焦点路径同一个 `resolveKeyboard`；焦点回收走
+///   [srsReviewBridgeTokens]），与 Flutter 焦点路径同一个 `resolve`；焦点回收走
 ///   [PageFocusOwnership]（不裸调 requestFocus）。
 /// - 卡面音频：当前卡所在牌组（取参数继承的 own 祖先，[SrsDeckTree.paramsOwner]）开着
 ///   「自动播放音频」时，出题 / 翻面自动按顺序播卡上的音频；「重播音频」随时手动再播（规则见
@@ -78,6 +78,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
 import 'package:fushi/src/srs/srs_fushi_card_media.dart';
 import 'package:fushi/src/srs/srs_card_face_route.dart';
@@ -1804,13 +1805,14 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     );
     if (lookup != null) return lookup;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final ShortcutAction? action = _shortcuts.resolveKeyboard(
-      event.logicalKey,
-      modifiers: modifiers,
-      scope: ShortcutScope.srsReview,
-      physicalKey: event.physicalKey,
+    final ShortcutAction? action = _resolvePageAction(
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: modifiers,
+        physicalKey: event.physicalKey,
+      ),
     );
-    // 没命中的键（Esc / Alt+← 等）原样冒泡：根上的 universal「返回上一级」兜底。
+    // 没命中本页动作的键（Esc / Alt+← 等）原样冒泡：根上的 universal「返回上一级」兜底。
     // 手柄 gameButton* 键事件同样冒泡，由全局 wrapper 转成 GamepadButtonIntent 交回
     // [_handleGamepadButton]（键盘绑定里没有它们）。
     return action != null && _executeShortcut(action)
@@ -1822,9 +1824,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// wrapper 汇合到同一 Intent）。返回 false 交回 GamepadService 的兜底（弹窗词条导航、
   /// B = 返回上一级…）。
   bool _handleGamepadButton(GamepadButton button) {
-    final ShortcutAction? action = _shortcuts.resolveGamepad(
-      button,
-      scope: ShortcutScope.srsReview,
+    final ShortcutAction? action = _resolvePageAction(
+      GamepadShortcutInput(button),
     );
     if (action == null) return false;
     if (action == ShortcutAction.srsReviewDismissDict) {
@@ -1844,21 +1845,24 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     LogicalKeyboardKey key,
     Set<ModifierKey> modifiers, {
     PhysicalKeyboardKey? physicalKey,
-  }) =>
-      _shortcuts.resolveKeyboard(
-            key,
-            modifiers: modifiers,
-            scope: ShortcutScope.srsReview,
-            physicalKey: physicalKey,
-          ) ==
-          ShortcutAction.srsReviewDismissDict ||
-      _shortcuts.resolveKeyboard(
-            key,
-            modifiers: modifiers,
-            scope: ShortcutScope.universal,
-            physicalKey: physicalKey,
-          ) ==
-          ShortcutAction.globalBack;
+  }) => switch (_shortcuts.resolve(
+    ShortcutSurface.srsReview,
+    KeyboardShortcutInput(key, modifiers: modifiers, physicalKey: physicalKey),
+  )) {
+    ShortcutAction.srsReviewDismissDict || ShortcutAction.globalBack => true,
+    _ => false,
+  };
+
+  /// 复习页分派计划（[ShortcutSurface.srsReview]：srsReview → universal）上的命中，
+  /// 只取本页动作；「返回上一级」不在页内执行，冒泡给根上的兜底（键桥那一路除外，
+  /// 见 [_onBridgeKey]）。
+  ShortcutAction? _resolvePageAction(ShortcutInput input) {
+    final ShortcutAction? hit = _shortcuts.resolve(
+      ShortcutSurface.srsReview,
+      input,
+    );
+    return hit?.scope == ShortcutScope.srsReview ? hit : null;
+  }
 
   /// 页面级返回（[PopScope]）：查词弹窗开着时先关一层、不退出复习页。根上「返回上一级」的
   /// 键盘 / 手柄 / 鼠标兜底与 Android 系统返回都经 [Navigator.maybePop] 到这里，与其他模块的
@@ -1955,7 +1959,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   }
 
   /// WebView 持焦时经键盘桥回传的 token：反解析成绑定后走与 Flutter 焦点路径同一个
-  /// `resolveKeyboard`；本页没中的再按 universal 解析「返回上一级」（桥已
+  /// `resolve`；本页没中的再按 universal 解析「返回上一级」（桥已
   /// preventDefault 掐掉了这次按键，不自己兜底它就被吞了）。
   void _onBridgeKey(String token) {
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
@@ -1969,20 +1973,17 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       return;
     }
     if (binding == null) return;
-    final ShortcutAction? action = _shortcuts.resolveKeyboard(
-      binding.key,
-      modifiers: binding.modifiers,
-      scope: ShortcutScope.srsReview,
+    final ShortcutAction? action = _shortcuts.resolve(
+      ShortcutSurface.srsReview,
+      KeyboardShortcutInput.binding(binding),
     );
-    if (action != null && _executeShortcut(action)) return;
-    if (_shortcuts.resolveKeyboard(
-          binding.key,
-          modifiers: binding.modifiers,
-          scope: ShortcutScope.universal,
-        ) ==
-        ShortcutAction.globalBack) {
+    if (action == null) return;
+    // 桥已 preventDefault 掐掉了这次按键，「返回上一级」不自己兜底就被吞了。
+    if (action == ShortcutAction.globalBack) {
       unawaited(Navigator.of(context).maybePop());
+      return;
     }
+    _executeShortcut(action);
   }
 
   /// 当前卡笔记里的出处链接（制卡时写进来源字段的 `fushi://source`）。顶栏「回到

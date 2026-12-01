@@ -116,6 +116,7 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_mv_backdrop.d
 import 'package:fushi/src/pages/implementations/music/music_lyrics_companion.dart';
 import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_shortcuts.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart';
@@ -2052,7 +2053,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       child: page,
     );
     // 播放控制键（空格 / K / N / P / Shift+←→ / 媒体键）与曲库页同一份执行体，另加播放页
-    // 独有的裸 ←/→ ±5 秒（MusicShortcutSurface.player）；autofocus 让打开歌词页即能收键
+    // 独有的裸 ←/→ ±5 秒（ShortcutSurface.musicPlayer）；autofocus 让打开歌词页即能收键
     // （页内没有别的控件持焦时主焦点落在这里）。
     page = Focus(
       autofocus: true,
@@ -2060,7 +2061,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         event,
         registry: appModel.shortcutRegistry,
         engine: _engine,
-        surface: MusicShortcutSurface.player,
+        surface: ShortcutSurface.musicPlayer,
       ),
       child: page,
     );

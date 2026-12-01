@@ -20,6 +20,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
 import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show resolveReaderArrowPageTurn;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 
@@ -325,27 +326,31 @@ void _focusReaderSurface(WidgetTester tester) {
 
 void _assertPageShortcutBindings(AppModel appModel) {
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.pageDown,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.pageDown,
+        modifiers: const <ModifierKey>{},
+      ),
     ),
     ShortcutAction.readerPageForward,
     reason: 'PageDown must resolve through readerPageForward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveGamepad(
-      GamepadButton.rb,
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      GamepadShortcutInput(GamepadButton.rb),
     ),
     ShortcutAction.readerPageForward,
     reason: 'Gamepad RB must resolve through readerPageForward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.arrowRight,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.arrowRight,
+        modifiers: const <ModifierKey>{},
+      ),
     ),
     ShortcutAction.readerPageForward,
     reason: 'ArrowRight must resolve through readerPageForward before stress',
@@ -361,36 +366,42 @@ void _assertPageShortcutBindings(AppModel appModel) {
     reason: 'vertical-rl fixture must map ArrowLeft to readerPageForward',
   );
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.pageUp,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.pageUp,
+        modifiers: const <ModifierKey>{},
+      ),
     ),
     ShortcutAction.readerPageBackward,
     reason: 'PageUp must resolve through readerPageBackward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.arrowLeft,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.arrowLeft,
+        modifiers: const <ModifierKey>{},
+      ),
     ),
     ShortcutAction.readerPageBackward,
     reason: 'ArrowLeft must resolve through readerPageBackward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.space,
-      modifiers: const <ModifierKey>{ModifierKey.shift},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.space,
+        modifiers: const <ModifierKey>{ModifierKey.shift},
+      ),
     ),
     ShortcutAction.readerPageBackward,
     reason: 'Shift+Space must resolve through readerPageBackward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveGamepad(
-      GamepadButton.lb,
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      GamepadShortcutInput(GamepadButton.lb),
     ),
     ShortcutAction.readerPageBackward,
     reason: 'Gamepad LB must resolve through readerPageBackward before stress',

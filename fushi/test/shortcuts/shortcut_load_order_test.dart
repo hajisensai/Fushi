@@ -10,6 +10,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// BUG-207 regression: [loadShortcutRegistry] must run only AFTER the media
@@ -97,10 +98,12 @@ void main() {
 
     // Custom key KeyG is NOT recognised — the registry only has defaults.
     expect(
-      registry.resolveKeyboard(
-        LogicalKeyboardKey.keyG,
-        modifiers: const <ModifierKey>{},
-        scope: ShortcutScope.video,
+      registry.resolve(
+        ShortcutSurface.video,
+        KeyboardShortcutInput(
+          LogicalKeyboardKey.keyG,
+          modifiers: const <ModifierKey>{},
+        ),
       ),
       isNull,
       reason:
@@ -109,10 +112,12 @@ void main() {
     );
     // The default Space binding for the action is present instead.
     expect(
-      registry.resolveKeyboard(
-        LogicalKeyboardKey.space,
-        modifiers: const <ModifierKey>{},
-        scope: ShortcutScope.video,
+      registry.resolve(
+        ShortcutSurface.video,
+        KeyboardShortcutInput(
+          LogicalKeyboardKey.space,
+          modifiers: const <ModifierKey>{},
+        ),
       ),
       ShortcutAction.videoTogglePlayPause,
     );
@@ -132,10 +137,12 @@ void main() {
 
       // The custom KeyG binding for toggle-play-pause is now active.
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyG,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyG,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.videoTogglePlayPause,
         reason:

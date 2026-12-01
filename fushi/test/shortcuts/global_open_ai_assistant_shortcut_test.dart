@@ -5,6 +5,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 全局快捷键「呼出 AI 助手」（spec `2026-10-26-ai-operations-agent-design.md`
@@ -101,18 +102,22 @@ void main() {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows);
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyJ,
-          modifiers: <ModifierKey>{ModifierKey.ctrl},
-          scope: ShortcutScope.global,
+        registry.resolve(
+          ShortcutSurface.appRoot,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyJ,
+            modifiers: <ModifierKey>{ModifierKey.ctrl},
+          ),
         ),
         ShortcutAction.globalOpenAiAssistant,
       );
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyJ,
-          modifiers: <ModifierKey>{ModifierKey.ctrl},
-          scope: ShortcutScope.home,
+        registry.resolve(
+          ShortcutSurface.home,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyJ,
+            modifiers: <ModifierKey>{ModifierKey.ctrl},
+          ),
         ),
         isNull,
         reason: 'home 页先解析 home scope，Ctrl+J 不能被首页动作截走',

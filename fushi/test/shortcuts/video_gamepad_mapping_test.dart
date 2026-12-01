@@ -6,6 +6,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// TODO-1342：视频播放器手柄映射守卫。
 ///
@@ -139,7 +140,7 @@ void main() {
         ..loadDefaults(TargetPlatform.windows);
       expected.forEach((GamepadButton button, ShortcutAction action) {
         expect(
-          registry.resolveGamepad(button, scope: ShortcutScope.video),
+          registry.resolve(ShortcutSurface.video, GamepadShortcutInput(button)),
           action,
           reason: '${button.label} should resolve to ${action.key}',
         );
@@ -151,9 +152,9 @@ void main() {
         ..loadDefaults(TargetPlatform.windows);
       // L3 / R3 / Select / Mode are intentionally left free for user rebind.
       expect(
-        registry.resolveGamepad(
-          GamepadButton.thumbLeft,
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          GamepadShortcutInput(GamepadButton.thumbLeft),
         ),
         isNull,
       );
@@ -161,9 +162,9 @@ void main() {
       // gamepad lookup unification removed that gamepad entry (the controller
       // lookup mode is the only gamepad lookup), so Select is free again.
       expect(
-        registry.resolveGamepad(
-          GamepadButton.select,
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          GamepadShortcutInput(GamepadButton.select),
         ),
         isNull,
       );
@@ -209,7 +210,7 @@ void main() {
       );
       expected.forEach((GamepadButton button, ShortcutAction action) {
         expect(
-          registry.resolveGamepad(button, scope: ShortcutScope.video),
+          registry.resolve(ShortcutSurface.video, GamepadShortcutInput(button)),
           action,
           reason: '${button.label} → ${action.key} not restored after upgrade',
         );
@@ -236,16 +237,19 @@ void main() {
         TargetPlatform.windows,
       );
       expect(
-        registry.resolveGamepad(GamepadButton.a, scope: ShortcutScope.video),
+        registry.resolve(
+          ShortcutSurface.video,
+          GamepadShortcutInput(GamepadButton.a),
+        ),
         isNull,
         reason: 'user-edited play/pause must not be force-restored to A',
       );
       // Untouched siblings still get their gamepad defaults. B 现在属于
       // universal 的「返回上一级」（v8 统一），故在 universal scope 里断言。
       expect(
-        registry.resolveGamepad(
-          GamepadButton.b,
-          scope: ShortcutScope.universal,
+        registry.resolve(
+          ShortcutSurface.appRoot,
+          GamepadShortcutInput(GamepadButton.b),
         ),
         ShortcutAction.globalBack,
       );

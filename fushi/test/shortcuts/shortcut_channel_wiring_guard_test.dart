@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import '../helpers/scan_scale.dart';
 
 /// 「某个 scope 开放了某个输入通道，就必须真的存在该通道的解析入口」。
@@ -13,46 +14,49 @@ import '../helpers/scan_scale.dart';
 /// 只扫「`ShortcutAction.<名>` 这个符号在某个执行体文件里出现过没有」。漫画页把
 /// `ShortcutAction.mangaPageForward` 用在**键盘**路径上，符号出现了，于是那条守卫
 /// 全绿——而同一个 action 的**手柄**默认绑定（RB / LB / dpad / B）压根没有消费者：
-/// 漫画页既没有 `resolveGamepad`，也没有 `GamepadButtonIntent` 的 Action，Android
+/// 漫画页既没有 `resolve`，也没有 `GamepadButtonIntent` 的 Action，Android
 /// 的 `gameButton*` 键事件同样匹配不到纯键盘绑定。结果是用户在设置里能配手柄、按下
 /// 去毫无反应——**比压根没有这个选项更糟**，用户会以为是自己手柄坏了。
 ///
 /// 判据因此不是「符号出现过」，而是「**这个通道有没有解析入口**」：
 /// 消费一个通道只有两种真实写法，缺一不可地都算证据——
-///   ① 按 scope 解析：`registry.resolveKeyboard/resolveGamepad/resolveMouse(
-///      …, scope: ShortcutScope.X)`；
-///   ② 按 action 取绑定表：`registry.bindingsFor(<该 scope 的某个 action>)
-///      .keyboardBindings / .gamepadBindings / .mouseBindings / .wheelBindings`
+///   ① 按界面解析：`registry.resolve(ShortcutSurface.X, <通道>ShortcutInput(...))`
+///      （或经 `resolveMouseBindingAction` / `resolveDictionaryPopupInputToken`
+///      这类以界面为参数的共享入口）——此时界面 X 的分派计划里、由该界面自己派发
+///      且开放该通道的每一层 scope 都算被消费；
+///   ② 按 action 判定 / 取绑定表：`registry.triggers(ShortcutAction.<名>, ...)`，或
+///      `registry.bindingsFor(<该 scope 的某个 action>).keyboardBindings / …`
 ///      （video 的键盘、globalExternal 的 OS 级热键、查词弹窗的滚轮都走这条）。
-/// 一个文件只有同时出现「该 scope 的身份」（`ShortcutScope.X` 或它名下某个
-/// `ShortcutAction.<名>`）和「该通道的取用」，才算这个 (scope, channel) 的消费者。
 void main() {
   /// 通道 → 该通道在源码里的取用写法（命中任一即算取用）。
-  const Map<ShortcutChannel, List<String>>
-  channelTokens = <ShortcutChannel, List<String>>{
-    ShortcutChannel.keyboard: <String>['resolveKeyboard(', '.keyboardBindings'],
-    ShortcutChannel.gamepad: <String>['resolveGamepad(', '.gamepadBindings'],
-    // 第三种写法是本轮新增的**共享解析阶梯**：页面不再各自写
-    // `registry.resolveMouse(...)`，而是把「折按钮号 + 按 scope 阶梯解析」收进
-    // `mouse_binding_dispatch.dart` 的两个函数里（判据与设置页的按键录制共用同一个
-    // 折叠函数，杜绝「录到侧键、运行时按另一个号解析」）。
-    //
-    // ⚠️ `'resolveMouse('` 匹配不到它们：`resolveMouseBindingAction(` 里紧跟在
-    // `resolveMouse` 后面的是 `B` 而不是 `(`。不把这两个 token 列进来，所有改用共享
-    // 函数的表面都会被判成「开了通道却没有消费者」——那正是本守卫最该避免的假红。
-    ShortcutChannel.mouse: <String>[
-      'resolveMouse(',
-      '.mouseBindings',
-      'resolveMouseBindingAction(',
-      'resolveMouseBindingActionForButton(',
-    ],
-    // wheel 只有 `.wheelBindings` 一种写法：registry 上没有、也从未有过
-    // `resolveWheel` —— 滚轮不按「事件 → 查表 → action」解析，而是查词弹窗
-    // （唯一开放本通道的 scope）在 popup_settings_injection.dart 里把绑定表
-    // 序列化成 JSON 注入 WebView，由 JS 侧自己比对。列一个指向不存在方法的
-    // token 只会让后来人以为该方法存在，故删除。
-    ShortcutChannel.wheel: <String>['.wheelBindings'],
-  };
+  const Map<ShortcutChannel, List<String>> channelTokens =
+      <ShortcutChannel, List<String>>{
+        ShortcutChannel.keyboard: <String>[
+          'KeyboardShortcutInput(',
+          'KeyboardShortcutInput.binding(',
+          'resolveDictionaryPopupInputToken(',
+          '.keyboardBindings',
+        ],
+        ShortcutChannel.gamepad: <String>[
+          'GamepadShortcutInput(',
+          '.gamepadBindings',
+        ],
+        // 鼠标多两种写法：页面不各自折按钮号，而是走 `mouse_binding_dispatch.dart` 的
+        // 两个共享函数（判据与设置页的按键录制共用同一个折叠函数，杜绝「录到侧键、
+        // 运行时按另一个号解析」）；查词弹窗回传的 `Mouse<n>` token 经
+        // `resolveDictionaryPopupInputToken` 落地。
+        ShortcutChannel.mouse: <String>[
+          'MouseShortcutInput(',
+          '.mouseBindings',
+          'resolveMouseBindingAction(',
+          'resolveMouseBindingActionForButton(',
+          'resolveDictionaryPopupInputToken(',
+        ],
+        // wheel 只有 `.wheelBindings` 一种写法：滚轮不按「事件 → 查表 → action」解析，
+        // 而是查词弹窗（唯一开放本通道的 scope）在 popup_settings_injection.dart 里把
+        // 绑定表序列化成 JSON 注入 WebView，由 JS 侧自己比对。
+        ShortcutChannel.wheel: <String>['.wheelBindings'],
+      };
 
   /// 定义/展示层：这些文件按定义列举所有 scope 与通道，不构成任何「消费」证据。
   /// 不排掉它们，每个 scope 的每个通道都会因为设置页而假绿。
@@ -60,6 +64,7 @@ void main() {
     'lib/src/shortcuts/shortcut_action.dart',
     'lib/src/shortcuts/shortcut_defaults.dart',
     'lib/src/shortcuts/shortcut_registry.dart',
+    'lib/src/shortcuts/shortcut_surface.dart',
     'lib/src/shortcuts/input_binding.dart',
     'lib/src/shortcuts/shortcut_labels.dart',
     'lib/src/pages/implementations/shortcut_settings_page.dart',
@@ -75,10 +80,10 @@ void main() {
   ///     PointerDownEvent → MouseBinding → 派发的管线；
   ///     （`video.mouse` 曾与它们同列，BUG-1995 已按「接上解析入口」那一侧销账：
   ///     `video_fushi_page.dart` 的页面根 Listener 现在真的收 onPointerDown 并
-  ///     `resolveMouse(scope: video)` 派发，所以它不再出现在本清单里。）
+  ///     按视频页分派计划解析鼠标，所以它不再出现在本清单里。）
   ///   · `gamepad.mouse`（`gamepad.keyboard` 曾与它同列；2026-11 焦点导航进快捷键
-  ///     体系后 `global_navigation.dart` 的 `_handleGlobalFocusNavigation` 真的
-  ///     `resolveKeyboard(scope: gamepad)` 了，按「接上解析入口」销账）：没有
+  ///     体系后 `global_navigation.dart` 按 app 根分派计划真的解析 gamepad scope
+  ///     的键盘绑定了，按「接上解析入口」销账）：没有
   ///     「用鼠标键移焦」的派发点；
   ///   （`globalExternal.gamepad/mouse` 曾在此列，理由是「OS 级热键走 win32
   ///     `RegisterHotKey`，`HotKey.key` 类型就是 `KeyboardKey`，手柄/鼠标压根无法
@@ -130,19 +135,32 @@ void main() {
     final Set<String> consumed = <String>{};
     for (final File file in consumerFiles()) {
       final String source = file.readAsStringSync();
+      final Set<ShortcutChannel> used = <ShortcutChannel>{
+        for (final MapEntry<ShortcutChannel, List<String>> ch
+            in channelTokens.entries)
+          if (ch.value.any((String token) => source.contains(token))) ch.key,
+      };
+      if (used.isEmpty) continue;
+      // ① 按界面解析：界面自己派发的各层里开放该通道的 scope。
+      for (final ShortcutSurface surface in ShortcutSurface.values) {
+        if (!source.contains('ShortcutSurface.${surface.name}')) continue;
+        for (final ScopeLayer layer in surface.resolvedLayers) {
+          for (final ShortcutChannel channel in used) {
+            if (layer.actionsOn(channel).isNotEmpty) {
+              consumed.add('${layer.scope.name}.${channel.name}');
+            }
+          }
+        }
+      }
+      // ② 按 action 判定 / 取绑定表。
       for (final MapEntry<ShortcutScope, List<ShortcutAction>> entry
           in byScope.entries) {
-        final bool identifiesScope =
-            source.contains('ShortcutScope.${entry.key.name}') ||
-            entry.value.any(
-              (ShortcutAction a) => source.contains('ShortcutAction.${a.name}'),
-            );
+        final bool identifiesScope = entry.value.any(
+          (ShortcutAction a) => source.contains('ShortcutAction.${a.name}'),
+        );
         if (!identifiesScope) continue;
-        for (final MapEntry<ShortcutChannel, List<String>> ch
-            in channelTokens.entries) {
-          if (ch.value.any((String token) => source.contains(token))) {
-            consumed.add('${entry.key.name}.${ch.key.name}');
-          }
+        for (final ShortcutChannel channel in used) {
+          consumed.add('${entry.key.name}.${channel.name}');
         }
       }
     }
@@ -238,8 +256,8 @@ void main() {
   test('漫画 scope 开放键盘+手柄+鼠标，翻页动作双通道默认齐全', () {
     // 历史教训（原「只开放键盘」回归钉的反转）：这批 action 曾带着 RB/LB/dpad/B
     // 默认绑定发出去而页面没有任何手柄解析入口——「设置里能配、按了没反应」。
-    // 现在漫画页有真实入口（`_handleGamepadButton` → resolveGamepad manga →
-    // universal，见 manga_fushi_page.dart），通道随之打开；本测试钉住新不变式：
+    // 现在漫画页有真实入口（`_handleGamepadButton` → 漫画页分派计划
+    // manga → universal，见 manga_fushi_page.dart），通道随之打开；本测试钉住新不变式：
     //   · 通道恰为 keyboard+gamepad+mouse；
     //   · 翻页动作必须键盘+手柄默认双全（RB/dpad右=前进、LB/dpad左=后退）；
     //   · **不得**有任何 manga 动作默认绑手柄 B——退出/关弹窗归 universal
@@ -300,51 +318,46 @@ void main() {
     }
   });
 
-  /// BUG-2031：**每个表面的鼠标解析阶梯都必须含 `universal`**。
+  /// BUG-2031：**每个解析鼠标的界面都必须在页内解析 `universal` 的鼠标绑定**。
   ///
   /// 「返回上一级」（[ShortcutAction.globalBack]）住在 universal scope，而每个页面都
   /// 有自己的**逐级退出**执行体（视频先关面板 / 退全屏，漫画先关弹窗，阅读器先退光标
-  /// ……最后才退页）。页面的键盘阶梯本来就带 universal，所以键盘 Esc 走的是那条逐级。
+  /// ……最后才退页）。鼠标侧若只解析本页 scope，`globalBack` 在页内解析不到，只能落到
+  /// app 根那份平铺的 `Navigator.maybePop()`——同一个「返回上一级」用键盘按是逐级退出、
+  /// 用鼠标侧键按是一步退整页。防双派发的机制是 [dispatchClaimedMouseAction] 的认领，
+  /// 跟计划宽窄无关。
   ///
-  /// 本轮第一版把鼠标阶梯**修窄**成「只有本页 scope」，理由写的是「universal / global
-  /// 留给 app 根兜底，页面再解析一遍会双派发」。两处都错：
-  ///
-  /// 1. 防双派发的机制是 [dispatchClaimedMouseAction] 的认领，跟阶梯宽窄无关；
-  /// 2. 修窄的实际后果是**动作降级**——`globalBack` 在页内解析不到，只能落到 app 根
-  ///    那份平铺的 `Navigator.maybePop()`，于是同一个「返回上一级」用键盘按是逐级退出、
-  ///    用鼠标侧键按是一步退整页。同一动作两条通道两种行为。
-  ///
-  /// 用**枚举**而不是固定四条清单：新表面加自己的阶梯时会自动落进扫描面。钉住单页的
-  /// 守卫对「第五个表面又修窄了一次」结构上挑不到。
-  test('GUARD: 所有鼠标解析阶梯都含 universal（否则「返回上一级」降级成平 pop）', () {
-    final RegExp decl = RegExp(
-      r'MouseLadder\s*=\s*<ShortcutScope>\[(.*?)\]',
-      dotAll: true,
-    );
-    final List<String> found = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String src = e.readAsStringSync();
-      for (final RegExpMatch m in decl.allMatches(src)) {
-        final String body = m.group(1)!;
-        found.add(e.path);
-        expect(
-          body.contains('ShortcutScope.universal'),
-          isTrue,
-          reason:
-              '${e.path} 的鼠标阶梯不含 universal：'
-              '该表面的「返回上一级」会绕过页面自己的逐级退出，'
-              '直接落到 app 根的平 Navigator.maybePop()，与键盘 Esc 行为分叉',
-        );
-      }
+  /// 现在每个界面的鼠标计划都是 [ShortcutSurface] 里的数据，直接枚举界面检查。
+  test('GUARD: 解析鼠标的界面都在页内解析 universal（否则「返回上一级」降级成平 pop）', () {
+    final List<ShortcutSurface> mouseSurfaces = <ShortcutSurface>[];
+    for (final ShortcutSurface surface in ShortcutSurface.values) {
+      // app 外查词的 RawInput 侧键监听不在任何页面里，不存在「逐级退出」。
+      if (surface == ShortcutSurface.globalExternal) continue;
+      final bool resolvesMouse = surface.resolvedLayers.any(
+        (ScopeLayer l) => l.actionsOn(ShortcutChannel.mouse).isNotEmpty,
+      );
+      if (!resolvesMouse) continue;
+      mouseSurfaces.add(surface);
+      expect(
+        surface.resolvedLayers.any(
+          (ScopeLayer l) =>
+              l.covers(ShortcutAction.globalBack, ShortcutChannel.mouse),
+        ),
+        isTrue,
+        reason:
+            '$surface 的鼠标计划不含 universal：该界面的「返回上一级」会绕过页面'
+            '自己的逐级退出，直接落到 app 根的平 Navigator.maybePop()，与键盘 Esc 行为分叉',
+      );
     }
-    expectScanScale(
-      found.length,
-      what: 'lib/ 下的鼠标解析阶梯声明',
-      atLeast: 3,
-      measured: 4,
+    expect(
+      mouseSurfaces,
+      containsAll(<ShortcutSurface>[
+        ShortcutSurface.appRoot,
+        ShortcutSurface.home,
+        ShortcutSurface.reader,
+        ShortcutSurface.manga,
+        ShortcutSurface.video,
+      ]),
     );
   });
 

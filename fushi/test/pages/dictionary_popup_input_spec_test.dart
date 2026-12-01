@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 /// BUG-1269：宿主要交回弹窗的 token 表怎么算出来的。
@@ -108,7 +109,7 @@ void main() {
       resolveDictionaryPopupInputToken(
         registry: registry,
         token: 'Escape',
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
       ),
       ShortcutAction.readerDismissDict,
     );
@@ -116,7 +117,7 @@ void main() {
       resolveDictionaryPopupInputToken(
         registry: registry,
         token: 'Mouse3',
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
       ),
       ShortcutAction.readerDismissDict,
       reason: '弹窗回传的鼠标 token 形如 Mouse<n>，须能被 MouseBinding 吃下',
@@ -125,7 +126,7 @@ void main() {
       resolveDictionaryPopupInputToken(
         registry: registry,
         token: 'Mouse1',
-        scope: ShortcutScope.reader,
+        surface: ShortcutSurface.reader,
       ),
       isNull,
       reason: '未绑定的按钮不得解析出动作',

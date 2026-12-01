@@ -454,6 +454,7 @@ import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost, WindowFullscreenHostPageRoute;
 import 'package:fushi/src/shortcuts/shortcut_action.dart'
     show ShortcutAction, ShortcutScope;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart'
     show ShortcutActionLabel;
 import 'package:fushi/src/media/video/video_foreground_layers.dart'
@@ -10100,7 +10101,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 这三条通道一条都收不到。于是「视频里关不掉词典」在浮层持焦时原样复发（BUG-924
   /// 只修好了 Flutter 持焦的那一半）。让浮层自己把这些输入交回来。
   @override
-  ShortcutScope? get dictionaryPopupInputScope => ShortcutScope.video;
+  ShortcutSurface? get dictionaryPopupInputSurface => ShortcutSurface.video;
 
   // 视频页读 popupMineEntry 的键盘绑定派发制卡（video_player_shortcuts.dart）。
   @override
@@ -10143,11 +10144,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 故不走基类默认的 `clearDictionaryResult()`，改用与守卫完全同一个执行体。
   @override
   bool onDictionaryPopupInputToken(String token) {
-    // scope 未命中时函数内部回落 universal（「返回上一级」），与页面派发同口径。
+    // 按视频页分派计划解析（含「返回上一级」），与页面派发同一张表。
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return false;
     // videoEnterCaret：选词光标激活期不再「任一键先关浮层」（那会把正在手柄导航
@@ -10456,7 +10457,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// TODO-1342：把一次手柄按键解析成视频动作并执行。桌面（GameInput/GameController
   /// 轮询）经外层 [Actions] 的 [GamepadButtonIntent] 派发到这里；Android/原生按键经
   /// [_handleVideoGamepadNativeKey] 走同一入口。仅解析 [ShortcutScope.video]
-  /// 一个作用域——video 是独立 co-active 组，绝不与阅读器/主页的手柄导航冲突。命中
+  /// 一个作用域——video 是独立界面，绝不与阅读器/主页的手柄导航冲突。命中
   /// 返回 true（消费该键、抑制 [GamepadService] 的 A=激活 / B=全局返回 / dpad=移焦
   /// 兜底）；未绑定返回 false，交回 [GamepadService] 的通用兜底（焦点移动等）。
   /// 执行体与键盘快捷键共用 [_buildVideoShortcutActions]，行为完全一致。
@@ -10481,17 +10482,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (_videoNavigablePanelOpen && isVideoPanelFocusNavButton(button)) {
       return false;
     }
-    final ShortcutAction? action =
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.video,
-        ) ??
-        // 兜底「返回上一级」（universal，默认手柄 B）。video 专属键先解析，未命中才
-        // 落到它——B 的逐级退出（原 videoEscape）现在就走这条。
-        appModel.shortcutRegistry.resolveGamepad(
-          button,
-          scope: ShortcutScope.universal,
-        );
+    // 视频页分派计划：video 专属键先解析，未命中才落到「返回上一级」（universal，
+    // 默认手柄 B）——B 的逐级退出（原 videoEscape）现在就走这条。
+    final ShortcutAction? action = appModel.shortcutRegistry.resolve(
+      ShortcutSurface.video,
+      GamepadShortcutInput(button),
+    );
     if (action == null) return false;
     // 手柄重设计 P2：浮层可见时先给浮层自己的 dictionaryPopup 绑定一次消费机会，再落到
     // 下面的「已绑键 = 关浮层」。少了这一步，dpad 上下 / X / Y 在 video scope 全都
@@ -10626,28 +10622,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  /// 视频页鼠标通道的解析阶梯：**只有本页自己的 scope**。
-  ///
-  /// 与键盘的分层逐字一致：键盘在页内只解析 video（+ universal 兜底），没接就返回
-  /// ignored 冒泡到 [wrapWithGlobalNavigation]，由那一层解析 universal / global 并
-  /// 执行。鼠标没有冒泡，所以那一层改由 app 根的 `onPointerDown` 兜底
-  /// （[MouseBindingDispatch] 负责两层互斥），**执行体仍然只有最外层那一份**——
-  /// 每页各自复刻一遍 global 的执行体才是真正的重复。
-  /// BUG-2031：阶梯必须与本页**键盘阶梯逐字相同**。第一版只放了本页 scope，于是
-  /// `globalBack`（universal）在页内解析不到，只能落到 app 根那份平铺的
-  /// `Navigator.maybePop()`——而键盘 / 手柄的 `globalBack` 走的是本页的**逐级退出**
-  /// （先关面板 / 退全屏，最后才退页）。同一个动作两条通道两种行为，正是要禁的形态。
-  static const List<ShortcutScope> kVideoMouseLadder = <ShortcutScope>[
-    ShortcutScope.video,
-    ShortcutScope.universal,
-    // global 是 reader / manga / home 三条阶梯早就有的尾段，video 此前是唯一缺口。
-    // 补上它才能让 [ShortcutAction.globalContextMenu]（住在 global）在视频页解析得到
-    // ——否则视频画面上的右键菜单会整个消失。对既有动作零影响：视频页的执行体表
-    // （videoActionCallbacks）里没有任何 global 动作，解析到也返回 false 不认领，
-    // app 根的兜底照常有机会派发同一次按下。
-    ShortcutScope.global,
-  ];
-
   /// 视频页的**鼠标绑定通道**（BUG-1995）：页面根 [Listener] 的 `onPointerDown` 入口。
   ///
   /// 与键盘 / 手柄两条通道同构：按下当场问注册表要动作（press-time 解析，不冻结表），
@@ -10673,7 +10647,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final ShortcutAction? action = resolveMouseBindingAction(
       registry: appModel.shortcutRegistry,
       buttons: event.buttons,
-      ladder: kVideoMouseLadder,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
     dispatchClaimedMouseAction(

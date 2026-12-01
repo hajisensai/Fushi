@@ -2773,7 +2773,7 @@ updateLive: function(patch) {
         // BUG-1426：spread 独立文档的键桥落地点。JS 侧的表由
         // [spreadKeyBridgeTokens] 按注册表当前绑定导出（裸 Space 除外，那条归上面
         // 的 onSpaceKey 桥），所以这里只做「token → 动作」的反解析，解析走的是与
-        // Flutter 焦点路径**同一个** resolveKeyboard——改键对两条路一起生效。
+        // Flutter 焦点路径**同一个** resolve——改键对两条路一起生效。
         // 收尾 reclaim：这一次按键说明 OS 焦点在 WebView2 手里，不夺回来后续按键
         // 还是只到 DOM（与 onSpaceKey / onSwipe 的 BUG-136 修复同款）。
         //
@@ -3233,7 +3233,7 @@ updateLive: function(patch) {
             final ShortcutAction? action = resolveMouseBindingActionForButton(
               registry: registry,
               button: button,
-              ladder: kReaderMouseLadder,
+              surface: ShortcutSurface.reader,
             );
             if (action == null) return;
             _executeShortcutAction(action);
@@ -3371,7 +3371,7 @@ updateLive: function(patch) {
     return ContextMenuTrigger(
       // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
       onInvoke: (Offset position) => _showReaderTextContextMenu(position),
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
       child: keyed,
     );
   }

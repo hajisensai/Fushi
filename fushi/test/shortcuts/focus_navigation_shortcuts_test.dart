@@ -9,6 +9,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/components/fushi_focus_ring.dart';
 
 /// 反馈 bjPjRHsaUy：焦点导航（上 / 下 / 左 / 右 / 确认）进快捷键体系。
@@ -107,10 +108,12 @@ void main() {
                   skipTraversal: true,
                   onKeyEvent: (FocusNode node, KeyEvent event) {
                     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                    final ShortcutAction? action = registry.resolveKeyboard(
-                      event.logicalKey,
-                      modifiers: pressedModifiers(),
-                      scope: ShortcutScope.audiobook,
+                    final ShortcutAction? action = registry.resolve(
+                      ShortcutSurface.reader,
+                      KeyboardShortcutInput(
+                        event.logicalKey,
+                        modifiers: pressedModifiers(),
+                      ),
                     );
                     if (action == ShortcutAction.audiobookNextSentence) {
                       sentenceLog.add('next');
@@ -416,10 +419,12 @@ void main() {
         const <InputBinding>[InputBinding(key: LogicalKeyboardKey.enter)],
       );
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyD,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.gamepad,
+        registry.resolve(
+          ShortcutSurface.appRoot,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyD,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.dpadRight,
       );
