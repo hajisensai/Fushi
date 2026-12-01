@@ -49,8 +49,7 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles, sidecarSubtitleLanguageTag;
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
+import 'package:fushi_cli/subtitle_track_ref.dart';
 
 // ---------------------------------------------------------------------------
 // 判缺
@@ -123,31 +122,29 @@ SubtitleCoverage judgeSubtitleCoverage({
   required List<String> coveringFiles,
   required List<SubtitleFillTrack> tracks,
 }) {
-  final String source = subtitleSource?.trim() ?? '';
-  if (SubtitleSource.isOff(source)) {
-    return const SubtitleCoverage(SubtitleCoverageKind.userDisabled);
-  }
-  if (source.isNotEmpty && SubtitleSource.isEmbeddedPersisted(source)) {
-    final int? index = int.tryParse(
-      source.substring(SubtitleSource.embeddedPrefix.length),
-    );
-    for (final SubtitleFillTrack track in tracks) {
-      if (track.subtitleIndex == index &&
-          normalizeSubtitleLanguageCode(track.language) == wanted) {
+  switch (SubtitleTrackRef.parse(subtitleSource)) {
+    case SubtitleTrackOff():
+      return const SubtitleCoverage(SubtitleCoverageKind.userDisabled);
+    case SubtitleTrackEmbedded(streamIndex: final int index):
+      for (final SubtitleFillTrack track in tracks) {
+        if (track.subtitleIndex == index &&
+            normalizeSubtitleLanguageCode(track.language) == wanted) {
+          return SubtitleCoverage(
+            SubtitleCoverageKind.covered,
+            trackIndex: index,
+            detail: 'selected embedded track $index',
+          );
+        }
+      }
+    case SubtitleTrackFile(:final String path):
+      if (registeredFileExists && registeredFileLanguage == wanted) {
         return SubtitleCoverage(
           SubtitleCoverageKind.covered,
-          trackIndex: index,
-          detail: 'selected embedded track $index',
+          detail: p.basename(path),
         );
       }
-    }
-  } else if (source.isNotEmpty &&
-      registeredFileExists &&
-      registeredFileLanguage == wanted) {
-    return SubtitleCoverage(
-      SubtitleCoverageKind.covered,
-      detail: p.basename(source),
-    );
+    case SubtitleTrackHostSidecar() || SubtitleTrackUnrecognized() || null:
+      break;
   }
   if (coveringFiles.isNotEmpty) {
     return SubtitleCoverage(
@@ -187,11 +184,13 @@ bool subtitleFillMayTakeSelection({
   required String? subtitleSource,
   required bool registeredFileExists,
 }) {
-  final String source = subtitleSource?.trim() ?? '';
-  if (source.isEmpty) return true;
-  if (SubtitleSource.isOff(source)) return false;
-  if (SubtitleSource.isEmbeddedPersisted(source)) return true;
-  return !registeredFileExists;
+  return switch (SubtitleTrackRef.parse(subtitleSource)) {
+    null || SubtitleTrackEmbedded() => true,
+    SubtitleTrackOff() => false,
+    SubtitleTrackFile() ||
+    SubtitleTrackHostSidecar() ||
+    SubtitleTrackUnrecognized() => !registeredFileExists,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -565,20 +564,26 @@ class LibrarySubtitleFill {
           language: facts.subtitleTracks[i].language,
         ),
     ];
-    final String? source = book.subtitleSource?.trim();
-    final bool sourceIsFile =
-        source != null &&
-        source.isNotEmpty &&
-        !SubtitleSource.isOff(source) &&
-        !SubtitleSource.isEmbeddedPersisted(source) &&
-        !SubtitleSource.isHostSidecarPersisted(source);
-    final bool registeredExists = sourceIsFile && await File(source).exists();
+    final String? source = book.subtitleSource;
+    final String? registeredPath = switch (SubtitleTrackRef.parse(source)) {
+      SubtitleTrackFile(:final String path) => path,
+      SubtitleTrackOff() ||
+      SubtitleTrackEmbedded() ||
+      SubtitleTrackHostSidecar() ||
+      SubtitleTrackUnrecognized() ||
+      null => null,
+    };
+    final bool registeredExists =
+        registeredPath != null && await File(registeredPath).exists();
     final SubtitleCoverage coverage = judgeSubtitleCoverage(
       wanted: wanted,
       subtitleSource: source,
       registeredFileExists: registeredExists,
       registeredFileLanguage: registeredExists
-          ? await subtitleFileLanguage(source, videoPath: item.videoPath)
+          ? await subtitleFileLanguage(
+              registeredPath,
+              videoPath: item.videoPath,
+            )
           : null,
       coveringFiles: await _coveringFiles(item, wanted),
       tracks: tracks,
@@ -611,8 +616,9 @@ class LibrarySubtitleFill {
     );
 
     if (coverage.kind == SubtitleCoverageKind.embeddedText) {
-      final String selection =
-          '${SubtitleSource.embeddedPrefix}${coverage.trackIndex}';
+      final String selection = SubtitleTrackEmbedded(
+        coverage.trackIndex!,
+      ).persisted;
       return _finish(
         item,
         book,

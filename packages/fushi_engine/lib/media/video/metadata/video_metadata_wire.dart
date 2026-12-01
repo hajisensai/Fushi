@@ -14,6 +14,7 @@ library;
 import 'package:fushi_engine/media/video/metadata/video_metadata_json.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 
 // ─── 作品 ────────────────────────────────────────────────────────────
 
@@ -53,6 +54,7 @@ Map<String, Object?> encodeVideoMetadataWork(VideoMetadataWork work) =>
     };
 
 /// 解码作品。`provider` / `kind` 缺失或不是合法枚举名时抛 [FormatException]。
+@remoteJsonParser
 VideoMetadataWork decodeVideoMetadataWork(Map<String, Object?> json) {
   final VideoMetadataProviderKind? provider = _providerKind(
     metadataString(json['provider']),
@@ -116,6 +118,7 @@ Map<String, Object?> encodeVideoMetadataLookup(VideoMetadataLookup lookup) =>
     };
 
 /// 不是对象、或 provider / externalId / mediaKind 任一缺失非法时返回 null。
+@remoteJsonParser
 VideoMetadataLookup? decodeVideoMetadataLookup(Object? json) {
   final Map<String, Object?>? map = metadataObject(json);
   if (map == null) return null;

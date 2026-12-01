@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi_server/src/commands/command_io.dart' show kExitConflict;
@@ -25,6 +26,12 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
+
+/// 无头服务端的库不归存储只读门（`fushi_storage_write_access` 账本登记）：「数据已迁移到
+/// 新版、旧版只读」只存在于老包的 app 里，服务端没有这种状态。
+const StorageWriteAccess _serverAccess = StorageWriteAccess.exempt(
+  '无头服务端没有迁移只读态',
+);
 
 class ServerRuntime {
   ServerRuntime({
@@ -51,6 +58,8 @@ class ServerRuntime {
 
   Future<void> dispose() async {
     try {
+      // 书库行读缓存（互联 host 清单在用）随库连接撤掉：停表级监听、关流。
+      VideoLibraryProjection.release(db);
       await db.close();
       await log.close();
     } finally {
@@ -218,9 +227,14 @@ Future<int> _withInstalledRuntime(
   await primeAppProxy();
   final String? ffmpegProblem = await validateFfmpeg(config);
   if (ffmpegProblem != null) log.info(ffmpegProblem);
-  final FushiDatabase db = FushiDatabase(paths.support.path);
-  final ServerPrefs prefs = ServerPrefs(db);
-  await prefs.warmUp();
+  final FushiDatabase db = FushiDatabase.open(
+    paths.support.path,
+    access: _serverAccess,
+  );
+  // 上一个进程硬退出留下的 `running` 刮削 run 收成中断，先于本进程任何刮削批次
+  // （与 app 主进程 initialise 对偶；F8：不再挂在开库的 beforeOpen 里）。
+  await db.interruptStaleVideoSourceScrapeRuns();
+  final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
   final ServerRuntime rt = ServerRuntime(

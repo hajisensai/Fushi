@@ -1,6 +1,7 @@
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// 互联标签同步（小说 / 漫画 / 字幕书 / 视频 / 合集 / 游戏六类宿主一条通道）。
@@ -63,6 +64,7 @@ class TagManifest implements CanonicalJsonManifest {
   /// 解锁口令摘要记录；null = 本端没有口令知识（从没设过 / 旧版对端）。
   final MediaLockCredential? lockCredential;
 
+  @remoteJsonParser
   factory TagManifest.fromJson(Object? json) {
     final Map<String, dynamic> map = requireManifestObject(json, _label);
     final int version = requireManifestVersion(

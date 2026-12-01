@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-058: the SECOND (nested) dictionary popup must not flash white. The
 /// first lookup reuses the pre-warmed WebView (warm slot) so it shows instantly
@@ -164,10 +165,13 @@ DictionaryEntry _entry() => DictionaryEntry(
 void main() {
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
+  // 弹窗层读来源偏好（滑关、查词自动朗读）：接一份内存库。
+  declareMemoryMediaSourceDb();
 
   testWidgets('nested cold popup stays hidden until its WebView renders, '
       'parent stays visible (no white flash)', (WidgetTester tester) async {
     final appModel = NestedFlashAppModel(results: <DictionaryEntry>[_entry()]);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<NestedFlashHostPageState>();
 
     await tester.pumpWidget(
@@ -219,6 +223,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = NestedFlashAppModel(results: const <DictionaryEntry>[]);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<NestedFlashHostPageState>();
 
     await tester.pumpWidget(
@@ -247,6 +252,7 @@ void main() {
       final appModel = NestedFlashAppModel(
         results: <DictionaryEntry>[_entry()],
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<NestedFlashHostPageState>();
 
       await tester.pumpWidget(
@@ -297,6 +303,7 @@ void main() {
       final appModel = NestedFlashAppModel(
         results: <DictionaryEntry>[_entry()],
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<NestedFlashHostPageState>();
 
       await tester.pumpWidget(
@@ -338,6 +345,7 @@ void main() {
   testWidgets('P1-D: reader content metrics resize the shell locally '
       '(no whole-page setState)', (WidgetTester tester) async {
     final appModel = NestedFlashAppModel(results: <DictionaryEntry>[_entry()]);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<NestedFlashHostPageState>();
 
     await tester.pumpWidget(
@@ -383,6 +391,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = NestedFlashAppModel(results: const <DictionaryEntry>[]);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<NestedFlashHostPageState>();
 
     await tester.pumpWidget(
@@ -420,6 +429,7 @@ void main() {
       final appModel = NestedFlashAppModel(
         results: <DictionaryEntry>[_entry()],
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<NestedFlashHostPageState>();
 
       await tester.pumpWidget(
@@ -463,6 +473,7 @@ void main() {
       final appModel = NestedFlashAppModel(
         results: <DictionaryEntry>[_entry()],
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<NestedFlashHostPageState>();
 
       await tester.pumpWidget(

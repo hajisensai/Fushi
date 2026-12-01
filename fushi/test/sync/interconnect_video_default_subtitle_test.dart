@@ -23,6 +23,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -484,7 +485,7 @@ void main() {
           'video/show',
           sub,
           suffix: '.ja.srt',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
         ),
         RemoteSubtitleDefaultUpload.applied,
       );
@@ -677,7 +678,11 @@ void main() {
 
         expect(subtitlePuts, 0, reason: '老 host 会按 .ja.srt 覆盖旧字幕，一个 PUT 都不能发');
         expect(hostJa.readAsBytesSync(), before);
-        expect(capabilityProbes, 1, reason: '同一 host 基址的能力位只探一次（缓存）');
+        expect(
+          capabilityProbes,
+          2,
+          reason: '能力表不设有效期：每次都问 host（host 带 ETag 时走 304 重验）',
+        );
       });
     }
 
@@ -697,7 +702,7 @@ void main() {
           'video/movie',
           sub,
           suffix: '.ja.srt',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
         ),
         RemoteSubtitleDefaultUpload.hostUnsupported,
       );

@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -27,8 +28,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
-import 'package:fushi/src/profile/profile_view_model.dart'
-    show invalidateAnkiStateAfterPrefsChange;
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/misc/popup_channel.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
@@ -38,6 +37,10 @@ void popupMain() {
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
+      installTopLevelErrorHooks(
+        onFlutterError: FlutterError.presentError,
+        onPlatformError: (Object error, StackTrace stack) => false,
+      );
       // 本 engine 不跑 main()：引擎数据根 / 日志等装配点自己装，否则在线 TTS
       // 兜底取缓存目录即抛，app 外查词没有兜底发音（BUG-4940）。
       installEntryPointHostBindings();
@@ -64,14 +67,14 @@ void popupMain() {
 
       await FushiDicts.preloadTransforms();
       final appModel = container.read(appProvider);
-      // 弹窗进程的制卡结果 toast 同样听「制卡提示」开关（偏好在 initialise 后才有值，
-      // 闭包每次现读）。
-      FushiToast.mineNoticeFilter = appModel.mineNoticeShown;
+      // 弹窗进程的制卡结果 toast 同样听「制卡提示」开关（闭包每次现读；偏好装载前
+      // 的判法在 AppModel.mineNoticeFilter 里）。
+      FushiToast.mineNoticeFilter = appModel.mineNoticeFilter;
       unawaited(appModel.initialiseForDictionaryPopup());
     },
-    (exception, stack) {
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       debugPrint('[Fushi-popup] uncaught: $exception\n$stack');
-    },
+    }),
   );
 }
 
@@ -149,13 +152,11 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
               // 紧随其后投递新词的 setState——否则常驻热页收不到新词、didUpdateWidget 不触发，
               // 弹窗卡在旧词甚至配合 _isClosing 残留一并关不掉。记日志后带旧偏好缓存继续。
               try {
-                // 偏好真变过（主 app 改了牌组 / Anki 后端 / 切了 Profile）：再丢掉
-                // 本进程里由 Anki 设置派生的 Riverpod 状态，下一个词才用新配置
+                // 偏好真变过（主 app 改了牌组 / Anki 后端 / 切了 Profile）时，本进程里由
+                // Anki 设置派生的 Riverpod 状态订阅着「偏好快照替换」，自己失效
                 // （fiwDIpFep7）。
-                if (await appModel.refreshForWarmDictionaryPopup() && mounted) {
-                  invalidateAnkiStateAfterPrefsChange(ref);
-                }
-              } on Object catch (e, stack) {
+                await appModel.refreshForWarmDictionaryPopup();
+              } on Exception catch (e, stack) {
                 ErrorLogService.instance.log(
                   'popupMain.refreshForWarmDictionaryPopup',
                   e,
@@ -223,7 +224,8 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: fallbackTheme,
-          builder: _buildWithSpacing,
+          builder: (BuildContext context, Widget? child) =>
+              _buildWithSpacing(context, child, FushiAppUiScale.defaultScale),
           home: Scaffold(
             backgroundColor: Colors.transparent,
             body: PopupDictionaryErrorView(
@@ -247,7 +249,9 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: fallbackTheme,
-          builder: _buildWithSpacing,
+          // 加载态还没有偏好：界面大小取出厂缩放（这一屏只有加载胶囊）。
+          builder: (BuildContext context, Widget? child) =>
+              _buildWithSpacing(context, child, FushiAppUiScale.defaultScale),
           home: Scaffold(
             backgroundColor: Colors.transparent,
             // 冷启动占位：不再在别的 app 画面正中裸转圈；慢了才在词卡将出现的位置淡入
@@ -267,7 +271,8 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
       child: MaterialApp(
         navigatorKey: _toastNavigatorKey,
         debugShowCheckedModeBanner: false,
-        builder: _buildWithSpacing,
+        builder: (BuildContext context, Widget? child) =>
+            _buildWithSpacing(context, child, appModel.appUiScale),
         // 透明浮窗不垫页面背景层（底色 + 形状），见 [withoutFushiPageBackdrop]。
         theme: withoutFushiPageBackdrop(
           appModel.overrideDictionaryTheme ?? appModel.theme,
@@ -307,12 +312,9 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
     );
   }
 
-  Widget _buildWithSpacing(BuildContext context, Widget? child) {
-    final AppModel appModel = ref.watch(appProvider);
+  Widget _buildWithSpacing(BuildContext context, Widget? child, double scale) {
     return FushiAppUiScale(
-      scale: appModel.isInitialised
-          ? appModel.appUiScale
-          : FushiAppUiScale.defaultScale,
+      scale: scale,
       // 查词窗是独立 entry point，不经主 app 的根作用域：玻璃设计系统的组件
       // 配色 / 渲染档位（GlassTheme）要在这里自己挂一层，否则弹窗里的玻璃
       // 按钮 / 浮层吃库默认参数，与主 app 不一致。结构恒定（MD3 下也挂，见

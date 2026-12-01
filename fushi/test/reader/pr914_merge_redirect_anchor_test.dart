@@ -3,27 +3,23 @@ import 'dart:io';
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
 
-/// PR#914 阻塞③：冷启动恢复重定向到「宿主正文章」时，必须把三个恢复锚一起归零。
+/// PR#914 阻塞③：冷启动恢复重定向到「宿主正文章」时，必须把恢复目标（progress /
+/// charOffset / charOffsetEnd）一起归零。
 ///
-/// `_loadChapterDirectly` 拿 `_initialProgress` / `_initialCharOffset` /
-/// `_initialCharOffsetEnd` 三个字段建恢复脚本。`onLoadStop` 里的
-/// TODO-1128 重定向原来只改 `_currentChapter`，锚原封不动 —— 于是宿主章会被按**旧章**
-/// 的位置恢复。
+/// `_loadChapterDirectly` 拿阅读位置机的恢复目标建恢复脚本。`onLoadStop` 里的
+/// TODO-1128 重定向原来只改章号，锚原封不动 —— 于是宿主章会被按**旧章**的位置恢复。
 ///
 /// 真实可达路径：合并关闭时用户往回翻到独立插图章 → `_handlePageTurnLimit` 走
 /// `progress:0.99`；纯图片章 `totalChars==0` 让真实滚动值永远覆盖不掉它，退出落库
 /// `normCharOffset=9900`。合并默认翻成 ON 后冷开该书 → 重定向到宿主正文章却保留
-/// 0.99 → 整章正文被跳过。另两个重定向点（`navigation.part.dart` 的
-/// `_navigateToChapter`、`chrome.part.dart` 的 `reloadWithCurrentSettings`）本来就归零，
-/// 这条是唯一的漏网点。
+/// 0.99 → 整章正文被跳过。
 ///
-/// 断言用到的生产代码字面量（改名要同步改这里）：
-///   '_resolveNavChapter(_currentChapter)' —— 重定向判据
-///   '_initialProgress = 0.0'
-///   '_initialCharOffset = -1'
-///   '_initialCharOffsetEnd = -1'
+/// 现在章号与恢复目标 / 可信位置都归位置机，重定向是一条事件（`SectionRedirected`），
+/// 「三项一起归章首」是位置机的行为测（fushi_engine
+/// `test/epub/reading_position_machine_test.dart`「TODO-1128」）。本守卫钉的是三个
+/// 重定向点都走这条事件（或在导航前自己归零），不再各写各的。
 void main() {
-  test('onLoadStop 的宿主章重定向归零三个恢复锚（PR#914 ③）', () {
+  test('onLoadStop 的宿主章重定向交给位置机（PR#914 ③）', () {
     final String source = _readSource(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
       engine: const <String>['install', 'wheel_paged'],
@@ -33,26 +29,10 @@ void main() {
       'final int hostChapter = _resolveNavChapter(_currentChapter);',
       '_loadChapterDirectly(_currentChapter);',
     );
-
     expect(
       block,
-      contains('_currentChapter = hostChapter;'),
-      reason: '前提：这就是那个重定向点',
-    );
-    expect(
-      block,
-      contains('_initialProgress = 0.0;'),
+      contains('_dispatchPosition(SectionRedirected(section: hostChapter));'),
       reason: '保留旧章 progress（可能是 0.99）= 冷开被甩到宿主章章末（PR#914 ③）',
-    );
-    expect(
-      block,
-      contains('_initialCharOffset = -1;'),
-      reason: '旧章的绝对字符锚对宿主章没有意义，必须归零',
-    );
-    expect(
-      block,
-      contains('_initialCharOffsetEnd = -1;'),
-      reason: '句尾锚同理，否则泄漏进宿主章的恢复脚本',
     );
   });
 
@@ -75,10 +55,12 @@ void main() {
     final String chromeBlock = _slice(
       chrome,
       'final int hostChapter = _resolveNavChapter(_currentChapter);',
-      'if (_lyricsMode) {',
+      'if (_lyricsMode)',
     );
-    expect(chromeBlock, contains('_lastProgressValue = 0.0;'));
-    expect(chromeBlock, contains('_lastProgressCharOffset = -1;'));
+    expect(
+      chromeBlock,
+      contains('_dispatchPosition(SectionRedirected(section: hostChapter));'),
+    );
   });
 }
 

@@ -20,19 +20,6 @@ ReaderSearchJumpAction decideReaderSearchJump({
   return ReaderSearchJumpAction.evaluateNow;
 }
 
-/// Whether a restore-complete event belongs to the active navigation.
-///
-/// [reportedGeneration] is captured in the document's immutable per-navigation
-/// config. Comparing only the two Dart fields is insufficient: both fields
-/// have already advanced when an old document reports completion late.
-bool isCurrentReaderRestoreCompletion({
-  required int reportedGeneration,
-  required int currentGeneration,
-  required int expectedGeneration,
-}) =>
-    reportedGeneration == currentGeneration &&
-    reportedGeneration == expectedGeneration;
-
 /// Last-write-wins queue for a precise locate bound to a navigation generation.
 ///
 /// Search results can be selected again after the logical current chapter has

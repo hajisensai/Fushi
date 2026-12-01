@@ -7,6 +7,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// BUG-3430（取代 BUG-2390 的「开书时音频位置为主」，对齐 Hoshi）：普通开书时阅读
 /// 存档是恢复主位置；音频 cue 只在没有阅读存档时定起点，有声书位置改由首次按播放
@@ -14,6 +15,8 @@ import '../../pages/reader_fushi_page_source_corpus.dart';
 /// 读字账本。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // 来源偏好（覆盖书名等）只读写接了库的 PrefsCore：整份文件接一份装载好的内存库。
+  declareMemoryMediaSourceDb();
 
   group('AudiobookSessionLauncher source selection', () {
     late FushiDatabase db;
@@ -206,17 +209,19 @@ void main() {
       final int start = source.indexOf('void _setOpenResumePoint({');
       expect(start, isNonNegative);
       final String body = source.substring(start, start + 900);
+      // 章号 / 恢复目标 / 可信位置由阅读位置机一次写齐（ResumePointChosen；行为测在
+      // fushi_engine reading_position_machine_test.dart「起点一次写齐」），这里钉
+      // 写入口把四项都交过去。
+      expect(body, contains('ResumePointChosen('));
       for (final String field in <String>[
-        '_currentChapter = chapter;',
-        '_initialProgress = progress;',
-        '_initialCharOffset = charOffset;',
-        '_initialCharOffsetEnd = charOffsetEnd;',
-        '_lastProgressSection = chapter;',
-        '_lastProgressValue = progress;',
-        '_lastProgressCharOffset = charOffset;',
+        'section: chapter,',
+        'progress: progress,',
+        'charOffset: charOffset,',
+        'charOffsetEnd: charOffsetEnd,',
       ]) {
         expect(body, contains(field));
       }
+      expect('ResumePointChosen('.allMatches(source).length, 1);
       // 起点字段只允许从这一处写：书签 / 存档 / 三条 cue 反查路径都走它。
       final int restoreStart = source.indexOf(
         'final Bookmark? bm = widget.initialBookmarkJump;',
@@ -228,8 +233,9 @@ void main() {
       final String restoreBlock = source.substring(restoreStart, restoreEnd);
       expect(
         restoreBlock,
-        isNot(contains('_initialCharOffset =')),
-        reason: 'restore branches must not assign anchor fields directly',
+        isNot(contains('_dispatchPosition(')),
+        reason:
+            'restore branches must not hand anchors to the machine directly',
       );
       expect(
         '_setOpenResumePoint('.allMatches(source).length,

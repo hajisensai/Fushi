@@ -1,10 +1,10 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/process_entry_claims_scratch_session.dart';
 import '../ratchet.dart';
 
@@ -154,7 +154,7 @@ class ProcessEntryClaimsScratchSession extends RatchetedRule {
 }
 
 /// 函数体里第一处认领调用与第一处 `runApp(` 的偏移。
-class _Calls extends RecursiveAstVisitor<void> {
+class _Calls extends CodeVisitor {
   _Calls(this.library, this.function);
 
   final String library;

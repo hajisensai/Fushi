@@ -53,7 +53,8 @@ Future<void> removeSourceLibrary({
     await database.addMusicAutoSourceDismissal(owner, row.rootPath);
   }
   await database.releaseMusicTracksOfSource(sourceId);
-  if (row?.mediaKind == SourceLibraryKind.game.dbValue) {
+  if (SourceLibraryKind.tryParse(row?.mediaKind)?.entryStore ==
+      SourceEntryStore.galgameIndex) {
     await clearGameSourceIndex(database, sourceId);
   }
   await database.deleteMediaSource(

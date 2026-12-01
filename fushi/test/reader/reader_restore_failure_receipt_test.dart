@@ -56,41 +56,38 @@ void main() {
     test('handler is registered and routed through the generation check', () {
       expect(src, contains('case ReaderRestoreFailed():'));
       final String accept = methodBody(src, 'void _acceptRestoreFailed(');
+      // 代际判据在阅读位置机（RestoreAbandoned 带 reportedGeneration，旧代回执被忽略；
+      // 机测「JS 回报失败只认这一代」）。
       expect(
-        containsCodeLine(accept, 'isCurrentReaderRestoreCompletion('),
-        isTrue,
-        reason: '晚到的旧文档失败回执不能中止当前导航',
-      );
-      expect(containsCodeLine(accept, '_clearContentReadyTimeout();'), isTrue);
-      // 明确的失败回执不说「加载超时」：用专门的「恢复失败」文案。
-      expect(
-        containsCodeLine(
-          accept,
-          '_abortStalledRestore(message: t.reader_content_restore_failed);',
+        compactCode(accept),
+        contains(
+          compactCode(
+            'RestoreAbandoned( cause: RestoreAbandonCause.jsReportedFailure, '
+            'reportedGeneration: reportedGeneration, )',
+          ),
         ),
-        isTrue,
+        reason: '晚到的旧文档失败回执不能中止当前导航',
       );
     });
 
     test('failure receipt and 8 s fallback share one abort path', () {
-      final String abort = methodBody(src, 'void _abortStalledRestore(');
-      expect(containsCodeLine(abort, '_failNavigation();'), isTrue);
-      expect(containsCodeLine(abort, '_readerContentReady = true;'), isTrue);
-      final String timeout = methodBody(src, 'void _startContentReadyTimeout(');
-      expect(
-        containsCodeLine(
-          timeout,
-          '_abortStalledRestore(message: t.reader_content_timeout);',
-        ),
-        isTrue,
+      // 两条来由在位置机里都收成 RestoreFailed（看门狗到点由位置驱动器叫醒，驱动器
+      // 行为测），页面一份处理。
+      final String failed = methodBody(
+        src,
+        'void _onRestoreFailed(RestoreFailed failure)',
       );
+      expect(containsCodeLine(failed, '_unwindNavigation();'), isTrue);
+      // 明确的失败回执不说「加载超时」：只有看门狗到点用超时文案，其余用「恢复失败」。
       expect(
-        containsCodeLine(
-          abort,
-          'FushiToast.show(msg: message, severity: ToastSeverity.warning);',
+        compactCode(failed),
+        contains(
+          compactCode(
+            'msg: failure.cause == RestoreAbandonCause.watchdogExpired '
+            '? t.reader_content_timeout : t.reader_content_restore_failed,',
+          ),
         ),
-        isTrue,
-        reason: '提示文案由调用方按来由给，收尾本身不写死哪一句',
+        reason: '提示文案按来由给',
       );
     });
   });

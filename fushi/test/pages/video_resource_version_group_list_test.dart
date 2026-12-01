@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentAddPayload;
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 class _FakeResource extends VideoResourceCandidate {
   _FakeResource({
@@ -145,34 +146,37 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: VideoDiscoveryResourceSearchDialog(
-              item: _item(),
-              registry: VideoResourceRegistry(<VideoResourceProvider>[
-                _SeededProvider(items ?? _items()),
-              ]),
-              sources: const <MediaSourceRow>[
-                MediaSourceRow(
-                  videoGroupingMode: 'series',
-                  isPrivate: false,
-                  autoScan: false,
-                  id: 1,
-                  label: 'videos',
-                  mediaKind: 'video',
-                  transport: 'local',
-                  rootPath: r'D:\media',
-                  mediaCount: 0,
-                  recursive: true,
-                  sortOrder: 0,
-                  createdAt: 1,
-                ),
-              ],
-              defaultSourceId: 1,
-              onSubmit:
-                  onSubmit ??
-                  (VideoDiscoveryDownloadSelection selection) async {},
+      await downloadNoticeDismissedScope(
+        tester,
+        TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: VideoDiscoveryResourceSearchDialog(
+                item: _item(),
+                registry: VideoResourceRegistry(<VideoResourceProvider>[
+                  _SeededProvider(items ?? _items()),
+                ]),
+                sources: const <MediaSourceRow>[
+                  MediaSourceRow(
+                    videoGroupingMode: 'series',
+                    isPrivate: false,
+                    autoScan: false,
+                    id: 1,
+                    label: 'videos',
+                    mediaKind: 'video',
+                    transport: 'local',
+                    rootPath: r'D:\media',
+                    mediaCount: 0,
+                    recursive: true,
+                    sortOrder: 0,
+                    createdAt: 1,
+                  ),
+                ],
+                defaultSourceId: 1,
+                onSubmit:
+                    onSubmit ??
+                    (VideoDiscoveryDownloadSelection selection) async {},
+              ),
             ),
           ),
         ),
@@ -423,31 +427,34 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: VideoDiscoverySubscriptionPage(
-              item: _item(),
-              registry: VideoResourceRegistry(<VideoResourceProvider>[
-                _SeededProvider(_items()),
-              ]),
-              sources: const <MediaSourceRow>[
-                MediaSourceRow(
-                  videoGroupingMode: 'series',
-                  isPrivate: false,
-                  autoScan: false,
-                  id: 1,
-                  label: 'videos',
-                  mediaKind: 'video',
-                  transport: 'local',
-                  rootPath: r'D:\media',
-                  mediaCount: 0,
-                  recursive: true,
-                  sortOrder: 0,
-                  createdAt: 1,
-                ),
-              ],
-              onSubmit: (_) async {},
+      await downloadNoticeDismissedScope(
+        tester,
+        TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: VideoDiscoverySubscriptionPage(
+                item: _item(),
+                registry: VideoResourceRegistry(<VideoResourceProvider>[
+                  _SeededProvider(_items()),
+                ]),
+                sources: const <MediaSourceRow>[
+                  MediaSourceRow(
+                    videoGroupingMode: 'series',
+                    isPrivate: false,
+                    autoScan: false,
+                    id: 1,
+                    label: 'videos',
+                    mediaKind: 'video',
+                    transport: 'local',
+                    rootPath: r'D:\media',
+                    mediaCount: 0,
+                    recursive: true,
+                    sortOrder: 0,
+                    createdAt: 1,
+                  ),
+                ],
+                onSubmit: (_) async {},
+              ),
             ),
           ),
         ),

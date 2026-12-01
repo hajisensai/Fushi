@@ -1207,7 +1207,7 @@ void main() {
       // 通道后置步骤与互联快速通道走 autoSyncWithBackend，本机写入后的推送走 autoPush。
       expect(
         RegExp(
-          r'_postRun\(SyncBackend backend\) async \{\s*(final SrsSync2Report\? r =\s*)?await sync\.autoSyncWithBackend\(backend\);',
+          r'_postRun\(SyncRemote backend\) async \{\s*(final SrsSync2Report\? r =\s*)?await sync\.autoSyncWithBackend\(backend\);',
         ).hasMatch(src),
         isTrue,
       );
@@ -2500,18 +2500,14 @@ void main() {
         authenticated: false,
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          offline,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(offline, type: SyncBackendType.fushiServer),
       ];
       final SrsSyncScheduler s = scheduler(
         channels: (Future<void> Function(SyncAssetStore) body) =>
             runOnAuthenticatedSyncChannels(
               db: db,
-              body: (SyncBackend b) => body(b),
+              body: (SyncRemote b) => body(b),
             ),
       );
       expect((await s.syncNow()).ran, 1);
@@ -2526,22 +2522,18 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
-      final List<SyncBackend> ran = <SyncBackend>[];
+      final List<SyncRemote> ran = <SyncRemote>[];
       final ({int ran, List<Object> errors}) n =
           await runOnAuthenticatedSyncChannels(
             db: db,
             where: (SyncChannel c) => !c.isInterconnect,
-            body: (SyncBackend b) async => ran.add(b),
+            body: (SyncRemote b) async => ran.add(b),
           );
       expect(n.ran, 1);
-      expect(ran, <SyncBackend>[cloud]);
+      expect(ran, <SyncRemote>[cloud]);
       expect(cloud.restoreCalls, 1);
       expect(interconnect.restoreCalls, 0, reason: '用不到的通道不刷新认证');
     });
@@ -2551,17 +2543,13 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       final StateError unreachable = StateError('host unreachable');
       final ({int ran, List<Object> errors}) n =
           await runOnAuthenticatedSyncChannels(
             db: db,
-            body: (SyncBackend _) async => throw unreachable,
+            body: (SyncRemote _) async => throw unreachable,
           );
       expect(n.ran, 0);
       expect(n.errors, <Object>[unreachable]);
@@ -2575,11 +2563,7 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       bool peerOnline = false;
       // 生产的通道运行器（srs_app_runtime.dart 的互联那条推送）。
@@ -2587,7 +2571,7 @@ void main() {
         Future<void> Function(SyncAssetStore) body,
       ) => runOnAuthenticatedSyncChannels(
         db: db,
-        body: (SyncBackend b) => body(b),
+        body: (SyncRemote b) => body(b),
       );
       final SrsSyncScheduler s = SrsSyncScheduler(
         readStore: () async => store,
@@ -2652,17 +2636,13 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       await ErrorLogService.instance.clear();
       final ({int ran, List<Object> errors}) n =
           await runOnAuthenticatedSyncChannels(
             db: db,
-            body: (SyncBackend _) async => throw StateError('boom'),
+            body: (SyncRemote _) async => throw StateError('boom'),
           );
       expect(n.errors, hasLength(1));
       expect(ErrorLogService.instance.entries, hasLength(1));
@@ -2676,7 +2656,7 @@ void main() {
             db: FushiDatabase.forTesting(
               DatabaseConnection(NativeDatabase.memory()),
             ),
-            body: (SyncBackend _) async => called++,
+            body: (SyncRemote _) async => called++,
           );
       expect(n.ran, 0);
       expect(n.errors, isEmpty);

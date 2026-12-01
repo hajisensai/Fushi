@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -25,6 +26,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/fake_image_bytes.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-820：互联下载对端视频后必须建 VideoBooks 行，否则下载好的文件躺磁盘但视频
 /// 列表（唯一数据源是 VideoBooks 行）根本看不到。这里在真实下载路径上断言「下载完
@@ -99,17 +101,19 @@ void main() {
   Widget buildApp({required RemoteVideoClient client}) => ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: repo,
-            // #792 分区化：home 分区只渲染 dashboard 概览，远端占位卡所在的
-            // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
-            section: VideoLibrarySection.allVideos,
-            remoteVideoClientLoader: () async => client,
-            remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: repo,
+              // #792 分区化：home 分区只渲染 dashboard 概览，远端占位卡所在的
+              // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
+              section: VideoLibrarySection.allVideos,
+              remoteVideoClientLoader: () async => client,
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
+                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+            ),
           ),
         ),
       ),
@@ -127,7 +131,7 @@ void main() {
   /// 等待循环**交替**推进两个 zone：`runAsync` 一小片让真实 IO 与登记链（点击发生在
   /// runAsync 里，登记链跑在真实 zone）往前走，随后 `pump` 推进 fake zone 的假时钟与
   /// 微任务。后者不可省——页面自己的后台封面任务（视频 uid 流触发的
-  /// `_maybeBackfillCovers`、进页的 `runMemberCoverCleanup`）挂在 fake zone，会抢到进程级
+  /// 书库维护的缺封面回填、进页的 `runMemberCoverCleanup`）挂在 fake zone，会抢到进程级
   /// [VideoCoverMutationGate] 后停在下一个假微任务 / 假定时器上；只在 runAsync 里空转
   /// 时它永远不放锁，登记链的封面步骤排在后面直到墙钟上限（Linux CI 上 31～32 秒、
   /// coverPath 为 null 的间歇红就是这个；由「fake 区后台任务持封面锁时」那条用例钉住）。
@@ -344,7 +348,7 @@ void main() {
   });
 
   // 上一条在 Linux CI 上的间歇红（coverPath 为 null、用例卡满 30 秒）：页面自己的后台
-  // 封面任务（视频 uid 流触发的 `_maybeBackfillCovers`、进页的 `runMemberCoverCleanup`）
+  // 封面任务（视频 uid 流触发的 书库维护的缺封面回填、进页的 `runMemberCoverCleanup`）
   // 跑在 testWidgets 的 fake-async zone，而下载登记链跑在 runAsync 的真实 zone。两者争
   // 进程级 [VideoCoverMutationGate]：fake 区持锁者的续体只在 pump（推进假时钟 / 抽干假
   // 微任务）时才走，等待循环若只在 runAsync 里空转，登记链就排在锁后面直到墙钟上限。
@@ -424,7 +428,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -433,7 +437,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await dest.create(recursive: true);
     await dest.writeAsString(subtitleContent ?? '');
@@ -455,7 +459,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -463,6 +467,6 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

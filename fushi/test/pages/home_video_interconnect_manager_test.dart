@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,7 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -76,16 +78,18 @@ void main() {
       interconnectDownloadManagerProvider.overrideWith((ref) => manager),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: VideoBookRepository(db),
-            // #792 分区化：home 分区只渲染 dashboard 概览，远端占位卡所在的
-            // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
-            section: VideoLibrarySection.allVideos,
-            remoteVideoClientLoader: () async => client,
-            remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: VideoBookRepository(db),
+              // #792 分区化：home 分区只渲染 dashboard 概览，远端占位卡所在的
+              // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
+              section: VideoLibrarySection.allVideos,
+              remoteVideoClientLoader: () async => client,
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
+                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+            ),
           ),
         ),
       ),
@@ -167,7 +171,7 @@ class _GatedClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -176,7 +180,7 @@ class _GatedClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -195,7 +199,7 @@ class _GatedClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -203,6 +207,6 @@ class _GatedClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

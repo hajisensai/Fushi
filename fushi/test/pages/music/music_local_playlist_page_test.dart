@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 class _Backend implements MusicOutputBackend {
   final StreamController<MusicBackendEvent> controller =
@@ -153,13 +154,15 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
-            theme: ThemeData(useMaterial3: true),
-            builder: (BuildContext context, Widget? child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: child!,
+          child: withShortcutScope(
+            MaterialApp(
+              theme: ThemeData(useMaterial3: true),
+              builder: (BuildContext context, Widget? child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                child: child!,
+              ),
+              home: MusicLocalPlaylistPage(playlist: playlist),
             ),
-            home: MusicLocalPlaylistPage(playlist: playlist),
           ),
         ),
       ),

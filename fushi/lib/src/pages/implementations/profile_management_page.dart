@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -48,9 +49,9 @@ class ProfileManagementPage extends BasePage {
 class _ProfileManagementPageState extends BasePageState<ProfileManagementPage> {
   @override
   Widget build(BuildContext context) {
-    return AdaptiveSettingsScaffold(
-      title: Text(t.profile_management),
-      children: const [ProfileManagementBody()],
+    return SettingsKitScaffold.list(
+      title: t.profile_management,
+      children: const <Widget>[ProfileManagementBody()],
     );
   }
 }

@@ -19,13 +19,9 @@ import 'package:fushi/src/media/online/installed_online_source_row.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 
-/// 偏好未就绪时的兜底站点（与 `PreferencesRepository` 的默认值一致）。
-const String kMokuroMoeDefaultBaseUrl = 'https://mokuro.moe';
-
-/// mokuro.moe 是否参与漫画浏览。偏好未就绪时按默认值 true 处理——这条路径只在
-/// widget 测试里出现，真实运行时 `AppModel` 早已初始化完毕。
+/// mokuro.moe 是否参与漫画浏览（偏好已装载：漫画浏览只在初始化完成后的界面里出现）。
 bool isMokuroMoeSourceEnabled(AppModel appModel) =>
-    !appModel.isPreferencesReady || appModel.mangaOnlineCatalogEnabled;
+    appModel.mangaOnlineCatalogEnabled;
 
 /// 见文件头：与扩展源行同一形态（[InstalledOnlineSourceRow]，M3E 分段列表行），
 /// 放在「漫画源」一节最前，自成一组（内置源，没有排序 / 置顶 / 清数据）。
@@ -39,7 +35,6 @@ class MokuroMoeSourceRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel appModel = ref.watch(appProvider);
-    final bool ready = appModel.isPreferencesReady;
     final bool enabled = isMokuroMoeSourceEnabled(appModel);
     // mokuro.moe 只有日文漫画：语言 tag 固定 JA，与扩展源行同一副标题形态。
     return FushiStaggeredEntrance(
@@ -50,14 +45,10 @@ class MokuroMoeSourceRow extends ConsumerWidget {
         rowKey: const ValueKey<String>('mokuro_moe_source_row'),
         title: 'Mokuro.moe',
         enabled: enabled,
-        onEnabledChanged: ready
-            ? (bool value) =>
-                  unawaited(appModel.setMangaOnlineCatalogEnabled(value))
-            : null,
+        onEnabledChanged: (bool value) =>
+            unawaited(appModel.setMangaOnlineCatalogEnabled(value)),
         language: 'ja',
-        detail: _siteLabel(
-          ready ? appModel.mangaOnlineCatalogBaseUrl : kMokuroMoeDefaultBaseUrl,
-        ),
+        detail: _siteLabel(appModel.mangaOnlineCatalogBaseUrl),
         onOpen: onOpen,
       ),
     );

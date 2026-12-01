@@ -105,12 +105,15 @@ void main() {
             '_navigateToChapterAndWait 必须带 charOffset/charOffsetEnd 参数'
             '（书内收藏跳转的绝对锚运输通道）',
       );
+      // 每次导航都把句尾锚交给位置机（不带就是 -1），防冷启动收藏跳转的句尾锚泄漏进
+      // 后续无关导航；「句尾锚只属于显式带它的那次导航」是位置机的行为测（TODO-1308 ②）。
       expect(
-        n.contains('_initialCharOffsetEnd = charOffsetEnd;'),
+        n.contains(
+          'charOffsetEnd: charOffsetEnd, fragment: fragment, ), '
+          'now: DateTime.now(),',
+        ),
         isTrue,
-        reason:
-            '_beginNavigation 必须拥有并每次导航复位句尾锚，防冷启动收藏跳转的'
-            '_initialCharOffsetEnd 泄漏进后续无关导航',
+        reason: '_beginNavigation 必须把本次导航的句尾锚交给位置机',
       );
     },
   );

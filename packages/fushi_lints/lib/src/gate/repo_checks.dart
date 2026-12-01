@@ -271,8 +271,15 @@ List<String> tableProblems(
     }
     if (ledger.scope.isEmpty) problems.add('${ledger.name}: 作用域为空');
     for (final String prefix in ledger.scope) {
-      if (!prefix.endsWith('/')) {
-        problems.add('${ledger.name}: 作用域前缀必须以 / 结尾：$prefix');
+      if (prefix.endsWith('.dart')) {
+        if (!File(p.join(repoRoot.path, prefix)).existsSync()) {
+          problems.add('${ledger.name}: 作用域里的文件已不存在：$prefix');
+        }
+      } else if (!prefix.endsWith('/')) {
+        problems.add(
+          '${ledger.name}: 作用域必须是以 / 结尾的目录，或一个 .dart 文件的完整路径：'
+          '$prefix',
+        );
       }
       // 包改名 / 挪走之后账本还写着旧名字的话，规则在新位置上整条静默失效
       // （只减不增对「目录已不存在」的作用域放行）。逼着在账本里显式改。

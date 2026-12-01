@@ -231,7 +231,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
         );
         if (materialized != null) return materialized;
       }
-    } catch (_) {
+    } on Exception catch (_) {
       // best-effort：解析/下载失败不阻断，落到 TTS 兜底。
     }
 

@@ -50,13 +50,11 @@ final userMediaServersAvailableProvider =
     Provider.family<bool, UserMediaServersDomain>(
       (Ref ref, UserMediaServersDomain domain) => ref.watch(
         appProvider.select(
-          (AppModel app) =>
-              app.isPreferencesReady &&
-              hasUserMediaServers(
-                domain,
-                kavita: app.prefsRepo.kavitaServers,
-                audiobookshelf: app.prefsRepo.discoveryAudiobookshelfServers,
-              ),
+          (AppModel app) => hasUserMediaServers(
+            domain,
+            kavita: app.prefsRepo.kavitaServers,
+            audiobookshelf: app.prefsRepo.discoveryAudiobookshelfServers,
+          ),
         ),
       ),
     );

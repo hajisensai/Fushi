@@ -60,7 +60,7 @@ bool isOneShotImportSource(SourceLibraryRow source) =>
 
 /// [source] 是不是一个可刮削的范围：本机视频来源（非临时行），或无来源范围。
 bool isVideoScrapeScope(SourceLibraryRow source) =>
-    source.mediaKind == 'video' &&
+    source.mediaKind == SourceLibraryKind.video.dbValue &&
     source.transport == 'local' &&
     !isOneShotImportSource(source);
 

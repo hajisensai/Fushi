@@ -274,7 +274,7 @@ void main() {
         nav,
         contains('_einkTurnPendingOnContentReady = _navigationFromPageTurn;'),
       );
-      final int restore = nav.indexOf('void _onRestoreComplete()');
+      final int restore = nav.indexOf('void _onRestoreComplete({required bool revealed})');
       final String restoreBody = nav.substring(restore, restore + 1200);
       expect(restoreBody, contains('_noteEinkPageTurn();'));
       expect(nav, contains('appModel.einkFullRefresh.notePageTurn();'));

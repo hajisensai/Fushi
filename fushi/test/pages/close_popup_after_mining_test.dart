@@ -6,12 +6,15 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 拍板台 8ldy3d8XFA（取代用户建议 q16Apecgbg 的全局开关）：「制卡后行为」按模块
 /// 单选——留弹窗 / 关弹窗不续播 / 关弹窗并续播，视频默认关弹窗并续播。
 /// [closePopupAfterAcceptedMine] 是两条弹窗车道（阅读器 base_source_page / 视频等
 /// DictionaryPageMixin）唯一的关窗判据。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('closePopupAfterAcceptedMine', () {
     /// 返回宿主收到的调用序列（'drop' = 撤查词暂停标记，'close' = 关栈；没动 = 空表）。
     Future<List<String>> run(
@@ -278,13 +281,13 @@ void main() {
 
     test('会因查词暂停播放的查词宿主都覆写 dropLookupPauseMark（目录枚举）', () {
       // 宿主 = 混入 DictionaryPageMixin / 继承 BaseSourcePageState 的文件（连同它的
-      // part 文件）；「会因查词暂停播放」= 持有查词暂停标记（pausedForLookup）或发出
+      // part 文件）；「会因查词暂停播放」= 持有暂停持有方集合（PlaybackHoldSet）或发出
       // 悬浮歌词查词的关卡续播信号（notifyLookupClosed）。漏覆写 = 「关闭、不续播」
       // 照样续播（审查发现的悬浮歌词漏洞即此类）。
       final RegExp hostDecl = RegExp(
         r'with DictionaryPageMixin|extends BaseSourcePageState<',
       );
-      final RegExp pauses = RegExp(r'pausedForLookup|notifyLookupClosed\(\)');
+      final RegExp pauses = RegExp(r'PlaybackHoldSet\(|notifyLookupClosed\(\)');
       final RegExp override = RegExp(
         r'@override\s+void dropLookupPauseMark\(\)',
       );
@@ -326,7 +329,7 @@ void main() {
       ).readAsStringSync();
       expect(
         RegExp(
-          r'lookupPause\.lookupStarted\(\);\s*'
+          r'lookupStarted\(\);\s*'
           r'FloatingLyricLookupNotifier\.instance\.requestLookup\([\s\S]{0,300}?'
           r'hostModule: ModuleId\.music,',
         ).hasMatch(model),
@@ -334,7 +337,7 @@ void main() {
       );
       expect(
         RegExp(
-          r'lookupPauseDropped\.addListener\(\s*lookupPause\.dropPauseMark,',
+          r'lookupPauseDropped\.addListener\(\s*lookupHolds\.surrender,',
         ).hasMatch(model),
         isTrue,
         reason: '音乐查词暂停方要订阅「撤暂停标记」信号',

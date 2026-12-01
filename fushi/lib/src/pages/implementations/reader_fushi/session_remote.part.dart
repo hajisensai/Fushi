@@ -26,9 +26,7 @@ class _ReaderPageSessionRemote implements ReaderSessionRemote {
       title: book.title,
       chapterIndex: chapter,
       chapterCount: book.chapters.length,
-      chapterProgress: _state._lastProgressSection == chapter
-          ? _state._lastProgressValue
-          : 0,
+      chapterProgress: _state._position.state.committedIn(chapter).progress,
       currentChars: _state._progressCurrentChars,
       totalChars: _state._progressTotalChars,
       contentReady: _state._readerContentReady,

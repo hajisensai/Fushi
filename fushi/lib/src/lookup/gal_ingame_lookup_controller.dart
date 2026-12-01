@@ -847,7 +847,7 @@ class GalIngameLookupController {
     try {
       await _forwardInput(input, generation, route);
       if (!done.isCompleted) done.complete();
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       glog(
         'gal-ingame: input kind=${input.kind} EXCEPTION $error\n$stackTrace',
       );
@@ -1022,7 +1022,7 @@ class GalIngameLookupController {
           '-> ${result.error ?? (result.explicitOk ? "ok" : "malformed_reply")}',
         );
       }
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // release 位于 capture 的 finally；它绝不能用恢复异常覆盖“已成功采到的像素”，
       // 更不能让 acquire 失败被 GIF 的普通 fail-open 路径吞掉。记录后尽力发普通
       // dismiss 清掉 native suppress；下一次查询仍可按正常 full present 重建卡片。
@@ -1068,13 +1068,9 @@ class GalIngameLookupController {
     }
     final AppModel? model = _appModel;
     if (model == null) return false;
-    // best-effort：App 尚未初始化完时 prefsRepo 是 late 字段，读它会抛
-    // 读不到就按默认「关」处理——绝不因为读偏好失败把 galgame 会话本身带崩。
-    try {
-      return model.galIngameLookupEnabled;
-    } catch (_) {
-      return PreferencesRepository.galIngameLookupEnabledDefault;
-    }
+    // galgame 会话只在 AppModel 初始化完成后由界面发起，偏好已装载：直接读用户设置，
+    // 不靠异常问「装载了没有」再给默认（BUG-207 一类）。
+    return model.galIngameLookupEnabled;
   }
 
   Future<void> _syncEnabled() async {

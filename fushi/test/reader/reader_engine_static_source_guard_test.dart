@@ -8,6 +8,7 @@ import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_mask.dart' show compactCode;
 
 /// 守卫：阅读器引擎 JS 的 per-nav 参数走 [ReaderEngineConfig] 运行时读取，引擎源码本身
 /// 只依赖 view-mode 与编译期常量。
@@ -37,7 +38,7 @@ void main() {
   group('1. 引擎源码与导航状态无关', () {
     test('引擎源码只由 view-mode 决定（memoize 的地基）', () {
       // ReaderEngineBundle 是 static、只收一个 ReaderViewMode：编译器保证引擎源码不可能
-      // 掺进 _settings / _initialProgress / MediaQuery 这类每次导航才知道的值。
+      // 掺进 _settings / 恢复目标 / MediaQuery 这类每次导航才知道的值。
       final String bundle = File(
         'lib/src/reader/reader_engine_bundle.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
@@ -278,16 +279,21 @@ void main() {
       final String navigation = File(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
+      // 代际判据在阅读位置机里（RestoreCompleted 的 reportedGeneration 不是当前一代
+      // 就忽略，机测「旧代的回执被忽略」）；这里钉 shell 回报的代次原样交给它。
       final int gate = navigation.indexOf('void _acceptRestoreComplete({');
-      final int effects = navigation.indexOf(
-        "ReaderChapterPerfTrace.mark('jsInitRestore')",
-        gate,
-      );
       expect(gate, isNonNegative);
-      expect(effects, greaterThan(gate));
-      final String guarded = navigation.substring(gate, effects);
-      expect(guarded, contains('isCurrentReaderRestoreCompletion('));
+      final String guarded = navigation.substring(
+        gate,
+        navigation.indexOf('\n  }\n', gate),
+      );
+      expect(guarded, contains('RestoreCompleted('));
       expect(guarded, contains('reportedGeneration: reportedGeneration,'));
+      expect(
+        guarded.contains("ReaderChapterPerfTrace.mark('jsInitRestore')"),
+        isFalse,
+        reason: '收尾只在位置机确认是当前一代之后（RestoreSucceeded）才做',
+      );
       expect(webview, contains('navigationGeneration: gen,'));
       // BUG-3798 / G3：代次取自事件信封（ReaderJsEnvelope.split 统一校验，spreadReady 共用）。
       expect(webview, contains('reportedGeneration: event.generation,'));
@@ -329,7 +335,7 @@ void main() {
       );
       expect(start, isNonNegative);
       expect(end, greaterThan(start));
-      final String region = webview.substring(start, end);
+      final String region = compactCode(webview.substring(start, end));
       expect('evaluateJavascript('.allMatches(region).length, 1);
       // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
       // onInjectionSegmentFailed 报回 Dart）。
@@ -345,7 +351,7 @@ void main() {
         'ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript',
         'ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(',
       ]) {
-        expect(region, contains(part));
+        expect(region, contains(compactCode(part)));
       }
       // 注入之后不再有逐块的补发往返。
       final String tail = webview.substring(

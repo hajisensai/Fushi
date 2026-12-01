@@ -25,6 +25,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 在线插件的「更多」动作（与 Apple Music 共用 music_track_actions.dart 的菜单与选歌单流程）：
 /// 真页面 + 真 [MusicSession] / 引擎，插件源换成记录调用的内存替身。
@@ -148,6 +149,7 @@ class _Source extends MusicPluginSource {
 class _Manager extends MusicPluginManager {
   _Manager(Directory root)
     : super(
+        ensureWritable: (String _) {},
         rootDir: root,
         httpClientFactory: HttpClient.new,
         log: (String _, String __, String ___) {},
@@ -292,13 +294,15 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: TranslationProvider(
-          child: MaterialApp(
-            theme: ThemeData(useMaterial3: true),
-            builder: (BuildContext context, Widget? child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: FushiAppUiScale(scale: uiScale, child: child!),
+          child: withShortcutScope(
+            MaterialApp(
+              theme: ThemeData(useMaterial3: true),
+              builder: (BuildContext context, Widget? child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                child: FushiAppUiScale(scale: uiScale, child: child!),
+              ),
+              home: home,
             ),
-            home: home,
           ),
         ),
       ),

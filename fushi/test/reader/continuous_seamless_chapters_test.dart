@@ -284,8 +284,10 @@ void main() {
       final String syncPart = body.substring(0, firstAwaitAfterValid);
       for (final String needle in <String>[
         '_readLedger.leave();',
-        'final int generation = _advanceNavigationGeneration();',
-        '_currentChapter = to;',
+        // 代际 +1、换章号、恢复目标 / 可信位置落新章章首：位置机一次写齐（机测
+        // 「无缝衔接换章」）。
+        '_dispatchPosition(SeamlessSectionEntered(section: to));',
+        'final int generation = _navigateGeneration;',
         '_audiobookController?.noteManualReaderNavigation();',
       ]) {
         expect(syncPart, contains(needle), reason: needle);

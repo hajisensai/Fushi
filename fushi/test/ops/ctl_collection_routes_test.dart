@@ -21,6 +21,7 @@ import 'package:fushi/src/ops/ctl_library_manage_routes.dart'
 import 'package:fushi/src/ops/ctl_library_shelf.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
+import '../helpers/memory_prefs.dart';
 
 class _NoAi implements AiSettingsSource {
   @override
@@ -56,6 +57,8 @@ Matcher _status(int status) => throwsA(
 );
 
 void main() {
+  // 来源偏好（覆盖书名等）只读写接了库的 PrefsCore：整份文件接一份装载好的内存库。
+  declareMemoryMediaSourceDb();
   late FushiDatabase db;
   late LibraryCtlShelf shelf;
   late List<CtlRoute> routes;
@@ -72,7 +75,13 @@ void main() {
 
   setUp(() async {
     readonly = false;
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：库向只读判据登记（生产是 AppModel 的那一个）。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(
+        StorageReadonlyAuthority(() => readonly),
+      ),
+    );
     shelf = LibraryCtlShelf(
       db: db,
       galgameRepo: GalgameRepository(db),
@@ -82,7 +91,7 @@ void main() {
       database: () => db,
       shelf: () => shelf,
       aiSettings: _NoAi.new,
-      isReadonly: () => readonly,
+      gates: OpGates.fake(readonly: () => readonly),
     );
     collectionId = await db.createMediaCollection(
       'Show',
@@ -109,7 +118,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(method: method, path: path, params: params, body: body),
       );
     }
@@ -238,7 +247,11 @@ void main() {
           'keys': <String>['video:v1'],
         },
       ),
-      _status(422),
+      throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 422)
+            .having((CtlFailure f) => f.code, 'code', 'rejected'),
+      ),
     );
     await expectLater(
       call(
@@ -246,7 +259,11 @@ void main() {
         '$kCollectionCtlRoot/$collectionId/sort',
         body: <String, Object?>{'by': 'title'},
       ),
-      _status(422),
+      throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 422)
+            .having((CtlFailure f) => f.code, 'code', 'rejected'),
+      ),
     );
     final Map<String, Object?> dry =
         await call(

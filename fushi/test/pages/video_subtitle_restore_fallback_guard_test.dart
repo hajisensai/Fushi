@@ -67,7 +67,7 @@ void main() {
     expect(
       containsCodeLine(
         body,
-        'if (cues.isEmpty && !SubtitleSource.isEmbeddedPersisted(externalSub)) {',
+        'SubtitleTrackRef.parse(externalSub) is! SubtitleTrackEmbedded) {',
       ),
       isTrue,
       reason: '只在「确实没恢复出 cue」且源不是内嵌轨时才放掉；内嵌轨要保留给下游解析',
@@ -106,20 +106,23 @@ void main() {
     expect(
       code.contains(
         'if(inheritedSubtitleisInheritSubtitleOff){'
-        'externalSub=SubtitleSource.offSentinel;',
+        'externalSub=constSubtitleTrackOff().persisted;',
       ),
       isTrue,
     );
     expect(
       code.contains(
-        'if(!subtitleExplicitlyOff&&!SubtitleSource.isOff(externalSub)&&'
+        'if(!subtitleExplicitlyOff&&'
+        'SubtitleTrackRef.parse(externalSub)is!SubtitleTrackOff&&'
         'cues.isEmpty&&graphicStreamIndex==null){',
       ),
       isTrue,
       reason: '自动探测的门必须同时认本行关闭与沿用来的关闭',
     );
     expect(
-      masked.indexOf('!SubtitleSource.isOff(externalSub)'),
+      masked.indexOf(
+        'SubtitleTrackRef.parse(externalSub) is! SubtitleTrackOff',
+      ),
       lessThan(sidecar),
     );
     // 沿用只管本次加载：不写回本行（用户在本集真正选了才写）。

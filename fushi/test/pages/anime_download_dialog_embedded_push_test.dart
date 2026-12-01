@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1006：番剧下载推送成功后的收尾在 embedded（下载页内联）模式下不得
 /// `Navigator.pop`——内联模式没有对话框可关，pop 会把宿主路由（下载 tab 页）
@@ -81,11 +82,14 @@ class _MemPlanStore extends AnimeDownloadPlanStore {
 }
 
 /// 恒成功的假种子后端。
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   int addCalls = 0;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<bool> prepareCategory(String category) async => true;
@@ -103,8 +107,10 @@ class _FakeBackend implements TorrentBackend {
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -191,6 +197,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _FakeAppModel appModel = _FakeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       ProviderScope(
@@ -370,7 +377,7 @@ void main() {
         uploadedBytes: 0,
         numPeers: 0,
         // TODO-2481：state 未知词 → 状态段不渲染，本用例仍只看速度段。
-        state: '',
+        phase: TorrentPhase.unknown,
         amountLeft: -1,
       ),
     };

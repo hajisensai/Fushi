@@ -142,7 +142,7 @@ void main() {
     });
   });
 
-  group('SrtBookRepository.repairMovedPaths', () {
+  group('SrtBookRepository.healPaths', () {
     test(
       'repairs all four columns of a row stranded on the old data root',
       () async {
@@ -163,7 +163,10 @@ void main() {
         );
 
         final SrtBookRepository repo = SrtBookRepository(db);
-        expect(await repo.repairMovedPaths(audiobooksRoot: root.path), 1);
+        expect(
+          (await repo.healPaths(audiobooksRoot: root.path)).rowsChanged,
+          1,
+        );
 
         final SrtBookRow? row = await db.getSrtBookByUid('srtbook_1');
         expect(row!.audioRoot, p.join(root.path, 'u1'));
@@ -189,11 +192,11 @@ void main() {
         srtPath: '$old/sub.srt',
       );
       final SrtBookRepository repo = SrtBookRepository(db);
-      expect(await repo.repairMovedPaths(audiobooksRoot: root.path), 1);
+      expect((await repo.healPaths(audiobooksRoot: root.path)).rowsChanged, 1);
       final SrtBookRow? first = await db.getSrtBookByUid('srtbook_1');
 
       expect(
-        await repo.repairMovedPaths(audiobooksRoot: root.path),
+        (await repo.healPaths(audiobooksRoot: root.path)).rowsChanged,
         0,
         reason: '第二遍必须一行都不改',
       );
@@ -220,7 +223,7 @@ void main() {
         );
         final SrtBookRepository repo = SrtBookRepository(db);
         expect(
-          await repo.repairMovedPaths(audiobooksRoot: root.path),
+          (await repo.healPaths(audiobooksRoot: root.path)).rowsChanged,
           0,
           reason: '两个同名候选 → 不猜，一行都不改',
         );
@@ -255,11 +258,11 @@ void main() {
         };
         final SrtBookRepository repo = SrtBookRepository(db);
         expect(
-          await repo.repairMovedPaths(
+          (await repo.healPaths(
             // 刻意不传 audiobooksRoot：健康库必须在**解析数据根之前**就短路返回，
-            // 否则每次列书都要走 path_provider / 扫一遍 audiobooks 全树。
+            // 否则每次体检都要走 path_provider / 扫一遍 audiobooks 全树。
             listEntries: (String _) => throw StateError('健康库不得触发目录扫描'),
-          ),
+          )).rowsChanged,
           0,
         );
         expect(rootResolved, isFalse, reason: '健康库不得解析 documents 根');
@@ -284,7 +287,7 @@ void main() {
       await insertBook(db, uid: 'srtbook_healthy', srtPath: healthySrt);
 
       final SrtBookRepository repo = SrtBookRepository(db);
-      expect(await repo.repairMovedPaths(audiobooksRoot: root.path), 1);
+      expect((await repo.healPaths(audiobooksRoot: root.path)).rowsChanged, 1);
 
       expect(
         (await db.getSrtBookByUid('srtbook_broken'))!.srtPath,
@@ -297,38 +300,78 @@ void main() {
       );
     });
 
-    test(
-      'listAll alone self-heals (production wiring: documents root hook)',
-      () async {
-        writeFile(p.join(root.path, 'u1', 'sub.srt'), 'S');
-        writeFile(p.join(root.path, 'u1', '01.mp3'), 'A');
-        const String old = '/data/user/0/app.hibiki.reader/files/audiobooks/u1';
-        final FushiDatabase db = await openDb();
-        await insertBook(
-          db,
-          uid: 'srtbook_1',
-          srtPath: '$old/sub.srt',
-          audioPaths: <String>['$old/01.mp3'],
-        );
+    test('listAll only reads the table; healPaths (production wiring: '
+        'documents root hook) repairs, and the next listAll sees it', () async {
+      writeFile(p.join(root.path, 'u1', 'sub.srt'), 'S');
+      writeFile(p.join(root.path, 'u1', '01.mp3'), 'A');
+      const String old = '/data/user/0/app.hibiki.reader/files/audiobooks/u1';
+      final FushiDatabase db = await openDb();
+      await insertBook(
+        db,
+        uid: 'srtbook_1',
+        srtPath: '$old/sub.srt',
+        audioPaths: <String>['$old/01.mp3'],
+      );
 
-        final SrtBookRepository repo = SrtBookRepository(db);
-        final List<SrtBook> books = await repo.listAll();
-        expect(
-          books.single.srtPath,
-          p.join(root.path, 'u1', 'sub.srt'),
-          reason: '返回的模型必须已经是修好的路径',
-        );
-        expect(books.single.audioPaths, <String>[
-          p.join(root.path, 'u1', '01.mp3'),
-        ]);
+      final SrtBookRepository repo = SrtBookRepository(db);
+      expect(
+        (await repo.listAll()).single.srtPath,
+        '$old/sub.srt',
+        reason: '列书只读库，不碰文件系统（审计 srt-listall-sync-stat-every-path）',
+      );
 
-        final SrtBookRow? row = await db.getSrtBookByUid('srtbook_1');
-        expect(
-          row!.srtPath,
-          p.join(root.path, 'u1', 'sub.srt'),
-          reason: '修复必须落库，否则每次列出都要重扫',
-        );
-      },
-    );
+      final AudiobookPathHealth health = await repo.healPaths();
+      expect(health.rowsChanged, 1);
+      expect(health.missingAudioUids, isEmpty, reason: '修好的音频不算断链');
+
+      final List<SrtBook> books = await repo.listAll();
+      expect(books.single.srtPath, p.join(root.path, 'u1', 'sub.srt'));
+      expect(books.single.audioPaths, <String>[
+        p.join(root.path, 'u1', '01.mp3'),
+      ]);
+    });
+
+    test('missingAudioUids: only files-mode audio still broken after the '
+        'repair counts', () async {
+      writeFile(p.join(root.path, 'u1', '01.mp3'), 'A');
+      final String fine = p.join(root.path, 'u1', '01.mp3');
+      // 每行一份字幕（srt_path 唯一）。
+      String srt(String uid) {
+        final String path = p.join(root.path, 'u1', '$uid.srt');
+        writeFile(path, 'S');
+        return path;
+      }
+
+      final FushiDatabase db = await openDb();
+      await insertBook(
+        db,
+        uid: 'srtbook_broken',
+        srtPath: srt('srtbook_broken'),
+        audioPaths: <String>[fine, '/elsewhere/gone.mp3'],
+      );
+      await insertBook(
+        db,
+        uid: 'srtbook_fine',
+        srtPath: srt('srtbook_fine'),
+        audioPaths: <String>[fine],
+      );
+      await insertBook(
+        db,
+        uid: 'srtbook_relocated',
+        srtPath: srt('srtbook_relocated'),
+        audioPaths: <String>['/old/hibiki/audiobooks/u1/01.mp3'],
+      );
+      await insertBook(
+        db,
+        uid: 'srtbook_subtitle_only',
+        srtPath: srt('srtbook_subtitle_only'),
+      );
+
+      final AudiobookPathHealth health = await SrtBookRepository(
+        db,
+      ).healPaths(audiobooksRoot: root.path);
+      expect(health.rowsChanged, 1);
+      expect(health.missingAudioUids, <String>{'srtbook_broken'});
+    });
   });
 }

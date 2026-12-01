@@ -57,7 +57,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         ? appModel.currentMediaSource?.currentCueSentence.text ?? ''
         : sentence;
     final int? snapshotSentenceOffset = _cachedSentenceOffset;
-    // 同一条快照纪律：制卡位置读的是 _cachedSentenceRange / _lastProgressCharOffset，
+    // 同一条快照纪律：制卡位置读的是 _cachedSentenceRange / 位置机的可信位置，
     // 两个都会被 await 悬挂期间的第二次查词（或一次翻页）改写，必须在这里定格。
     final int? snapshotCharPosition = _miningCharPosition();
     // 来源回看锚点走学习单位口径（与回看的 charAnchor / 落点句标记 / 校验同一把尺子），
@@ -71,7 +71,8 @@ extension _ReaderMining on _ReaderFushiPageState {
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
     final String? sourceUid = _bookUid;
-    final int sourceOffset = sourceRange?.offset ?? _lastProgressCharOffset;
+    final int sourceOffset =
+        sourceRange?.offset ?? _position.state.committed?.charOffset ?? -1;
     final CardSourceLink? sourceLink = sourceUid == null || sourceOffset < 0
         ? null
         : CardSourceLink(
@@ -311,7 +312,7 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// 同一个句内偏移），所以卡片上的数字和「制卡历史」里那条能跳到同一处：
   /// ① 句锚（[_cachedSentenceRange]，无句级 span 时退到 [_cachedSelectionRange]）——
   ///    制卡的那句话在本章的偏移，精确到句；
-  /// ② 视口锚（[_lastProgressCharOffset]，当前页首字符）——纯图片页 / caret 探测失败
+  /// ② 视口锚（位置机的可信位置 [ReadingPositionState.committed]，当前页首字符）——纯图片页 / caret 探测失败
   ///    时句锚为空，退到「读到这一页」的粒度。
   ///
   /// 两级都不可用（JS 拿不到 caret、章字数还没算完、章号越界）→ [absoluteCharOffsetOf]
@@ -324,7 +325,8 @@ extension _ReaderMining on _ReaderFushiPageState {
       chapterCumulativeChars: _chapterCumulativeChars,
       chapterCharCounts: _chapterCharCounts,
       chapter: _favoriteSectionIndex,
-      charOffset: sentenceRange?.offset ?? _lastProgressCharOffset,
+      charOffset:
+          sentenceRange?.offset ?? _position.state.committed?.charOffset ?? -1,
     );
     return absolute < 0 ? null : absolute;
   }

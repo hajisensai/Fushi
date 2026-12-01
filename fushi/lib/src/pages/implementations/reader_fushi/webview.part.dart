@@ -55,13 +55,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
         _spreadDocumentLoaded = false;
       });
     }
-    _isNavigatingToChapter = true;
+    _dispatchPosition(const DocumentRequested());
     // 新文档从这一刻起才是事件的合法来源：被它替换的文档晚到的事件由 router 丢弃。
     _bodyJsRouter.beginDocument();
     try {
       await _controller!.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
     } catch (e) {
-      _isNavigatingToChapter = false;
+      _dispatchPosition(const DocumentLoadEnded());
       rethrow;
     }
   }
@@ -435,7 +435,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     _ReaderResourceResponse response;
     try {
       response = await _readerResourcePayload(url);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.interceptResource', e, stack);
       response = _notFound('resource intercept failed: $url');
     }
@@ -457,7 +457,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       response = _isReaderResourceUrl(request.url)
           ? await _readerResourcePayload(request.url)
           : _notFound('unknown custom scheme URL: ${request.url}');
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushi.customSchemeResource',
         e,
@@ -699,7 +699,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           );
           if (!mounted || _styleEpoch != styleEpochAtStart) return;
           _putChapterHtml(filePath, built);
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushi._prefetchAdjacentChapter',
             e,
@@ -871,11 +871,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
       caretInsetTop: _readerTopOffset,
       // TODO-975：与 chromeBottomInset 同源 _readerBottomReserve（悬浮 0 / 挤压含底栏）。
       caretInsetBottom: _readerBottomReserve,
-      initialProgress: _initialProgress,
-      initialCharOffset: _initialCharOffset,
+      initialProgress: _position.state.target.progress,
+      initialCharOffset: _position.state.target.charOffset,
       // BUG-461: 收藏句跳转的句尾锚（连续模式横排整句对齐进可见区）；非跳转/无句长 = -1。
-      initialCharOffsetEnd: _initialCharOffsetEnd,
-      initialFragment: _initialFragment,
+      initialCharOffsetEnd: _position.state.target.charOffsetEnd,
+      initialFragment: _position.state.target.fragment,
       chromeTopInset: _readerTopOffset,
       // TODO-975：单一真相源 _readerBottomReserve（悬浮态 0 / 挤压态含底栏高 + 系统
       // inset），取代旧 `_showChrome ? height+inset : inset` 三元式。
@@ -961,7 +961,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     if (!mounted || controller == null || _settings == null) return;
     try {
       await controller.evaluateJavascript(source: _liveEngineConfigJs());
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushi.pushPageTurnMotionLive',
         e,
@@ -1222,32 +1222,20 @@ extension _ReaderWebView on _ReaderFushiPageState {
               );
           return true;
         }());
-        _startContentReadyTimeout();
+        // 引擎挂上：进入恢复态（武装看门狗），首个文档的恢复回执由位置机判代际。
+        _dispatchPosition(EngineAttached(now: DateTime.now()));
         // 覆盖层架构：歌词模式有自己的 WebView（[_buildLyricsWebView]），正文
         // WebView 无论何时创建都装载正文章。
         {
-          _restoreInFlight = true;
           // TODO-1128：开书恢复落到被吸收单图片章（如封面 ch0 被吸收进 ch1，或旧存档
           // 停在某图片章后再开启合并）时，重定向到宿主文本章——只加载宿主（图片内联在
           // 顶部）那一份，绝不加载独立单图页（否则往后翻同图又在宿主顶部出现=重复）。
+          // 恢复目标与可信位置一起归到宿主章首（[SectionRedirected]）：真实存档里旧章的
+          // 锚不是假想值——合并关闭时往回翻到独立插图章会走 _handlePageTurnLimit 的
+          // progress:0.99，开启合并后冷开该书就会被甩到宿主正文章的 ~99% 处。
           final int hostChapter = _resolveNavChapter(_currentChapter);
           if (hostChapter != _currentChapter) {
-            _currentChapter = hostChapter;
-            _lastProgressSection = _currentChapter;
-            // 重定向换了章，旧章的恢复锚必须一起归零——否则 _loadChapterDirectly
-            // 会拿这三个字段给**宿主章**建恢复脚本（见下方 initialProgress /
-            // initialCharOffset / initialCharOffsetEnd 三个参数）。真实存档里这不是
-            // 假想值：合并关闭时往回翻到独立插图章会走 _handlePageTurnLimit 的
-            // progress:0.99，而纯图片章 totalChars==0 让真实滚动值永远覆盖不掉它，
-            // 退出落库 normCharOffset=9900；开启合并后冷开该书就会被甩到宿主正文章
-            // 的 ~99% 处，整章正文被跳过。归零口径与另两个重定向点一致
-            // （navigation.part.dart 的 _navigateToChapter、chrome.part.dart 的
-            // reloadWithCurrentSettings）：宿主顶部就是那张被吸收的图。
-            _initialProgress = 0.0;
-            _initialCharOffset = -1;
-            _initialCharOffsetEnd = -1;
-            _lastProgressValue = 0.0;
-            _lastProgressCharOffset = -1;
+            _dispatchPosition(SectionRedirected(section: hostChapter));
           }
           _loadChapterDirectly(_currentChapter);
         }
@@ -1262,7 +1250,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       },
       shouldOverrideUrlLoading: (controller, action) async {
         final String url = action.request.url?.toString() ?? '';
-        if (_isNavigatingToChapter) {
+        if (_position.state.awaitingDocument) {
           return NavigationActionPolicy.ALLOW;
         }
         // BUG-117: shouldOverrideUrlLoading is NOT invoked for <a> clicks on the
@@ -1277,12 +1265,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
         return NavigationActionPolicy.CANCEL;
       },
       onLoadStop: (controller, url) async {
-        _isNavigatingToChapter = false;
+        _dispatchPosition(const DocumentLoadEnded());
         ReaderChapterPerfTrace.mark('docLoad');
         final int chapterSnapshot = _currentChapter;
         debugPrint(
           '[ReaderFushi] onLoadStop: url=$url '
-          'chapter=$chapterSnapshot progress=$_initialProgress',
+          'chapter=$chapterSnapshot target=${_position.state.target}',
         );
         final String expectedUrl = _chapterUrl(chapterSnapshot);
         if (url != null &&
@@ -1326,15 +1314,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
           // Windows 拦截域 (fushi.local) 的 NavigationCompleted 假失败已在 fork
           // 引擎层根治（packages/flutter_inappwebview_windows：主框架已注入 2xx
           // 时按成功走 onLoadStop），此处不再做事后补偿；下面是真实加载失败处理。
-          if (_restoreExpectedGeneration != _navigateGeneration) return;
           // BUG-3798：只认**当前导航那份文档**的失败（与 onLoadStop 的陈旧判据同口径：
           // 比路径）。被新导航顶掉的旧加载报的 abort 不是当前导航的结局，拿它收尾会把
           // 正在飞的那次导航（及它持有的有声书跨章守卫）一起错杀。
           if (!_isCurrentChapterDocumentUrl(request.url.toString())) return;
-          // 主框架加载失败 = 这次导航的 restore 回执永远不会来。走统一中止收尾
-          // [_failNavigation]（含跨章守卫解除）；旧的手写四行只解开导航态，守卫要白等
-          // 8s content-ready 兜底计时器才放（BUG-3798）。
-          _failNavigation();
+          // 主框架加载失败 = 这次导航的 restore 回执永远不会来。走统一失败收尾
+          // （含跨章守卫解除），立刻撤遮罩提示，不等看门狗（BUG-3798）。
+          _abandonNavigation(RestoreAbandonCause.documentLoadFailed);
         }
       },
       onConsoleMessage: (controller, msg) {
@@ -1497,36 +1483,51 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
     final int gen = _navigateGeneration;
     final int chapterSnapshot = _currentChapter;
-    try {
-      String? sentenceAudioCuesJson;
-      if (_audiobookController != null) {
-        sentenceAudioCuesJson = await _prepareSentenceAudioCuesJson();
-      }
-      ReaderChapterPerfTrace.mark('sentenceAudioCues');
-      // 装章要注入的其余几块所需的数据（有声书按章 cue、本章收藏）先查齐，再把全部脚本
-      // 拼成**一次** evaluateJavascript：引擎（按 view-mode memoized）+ boot config +
-      // 光标重锚 + 有声书桥 + 收藏高亮。实测那条通道的固定往返约 7.5ms、与载荷大小几乎
-      // 无关；以前这里是串行的五次往返。每段仍是独立的失败域（[ReaderInjectionBatch]）：
-      // 引擎 install 抛错不连带有声书桥 / 高亮桥，失败经 onInjectionSegmentFailed 回报。
-      final ({String script, void Function() commit})? audiobookBridge =
-          _audiobookController != null ? await _prepareAudiobookBridge() : null;
-      final List<FavoriteSentence> chapterFavs =
-          await _favoriteSentencesForSection(chapterSnapshot);
-      ReaderChapterPerfTrace.mark('chapterData');
-      if (!mounted ||
-          _currentChapter != chapterSnapshot ||
-          _navigateGeneration != gen) {
-        return;
-      }
-      final ReaderEngineConfig engineConfig = _buildReaderEngineConfig(
-        navigationGeneration: gen,
-        sentenceAudioCuesJson: sentenceAudioCuesJson,
-      );
-      // 这份文档的事件发送口（带信封 {doc, gen}），先于一切会发事件的段装好。
-      final int documentId =
-          _bodyJsRouter.currentDocument ?? _bodyJsRouter.beginDocument();
-      final String setupScript = ReaderInjectionBatch(
-        <ReaderInjectionSegment, String>{
+    // 失败归因只在 [runReaderChapterInstall] 里写一次：只有恢复链（发送口 / 引擎 /
+    // boot）没装上算这一代的恢复失败；其余段与 Dart 侧旁路各自兜住、只记日志，恢复由
+    // 引擎的异步回执落定。
+    await runReaderChapterInstall(
+      position: _position,
+      generation: gen,
+      isCurrent: () => mounted && _navigateGeneration == gen,
+      installEngine: () async {
+        String? sentenceAudioCuesJson;
+        if (_audiobookController != null) {
+          sentenceAudioCuesJson = await _prepareSentenceAudioCuesJson();
+        }
+        ReaderChapterPerfTrace.mark('sentenceAudioCues');
+        // 装章要注入的其余几块所需的数据（有声书按章 cue、本章收藏）先查齐，再把全部
+        // 脚本拼成**一次** evaluateJavascript：发送口 + 引擎（按 view-mode memoized）+
+        // boot config + 光标重锚 + 有声书桥 + 收藏高亮。实测那条通道的固定往返约
+        // 7.5ms、与载荷大小几乎无关；以前这里是串行的五次往返。每段是独立的失败域
+        // （[ReaderInjectionBatch]）：旁路段抛错不连带引擎，失败经
+        // onInjectionSegmentFailed 回报；恢复链上的段失败由成败表交给流水线归因。
+        // 旁路段的数据查不出来只少装那一段，不拦引擎。
+        final ({String script, void Function() commit})? audiobookBridge =
+            await _prepareInjectionSideData(
+              'audiobookBridge',
+              () async => _audiobookController != null
+                  ? await _prepareAudiobookBridge()
+                  : null,
+            );
+        final List<FavoriteSentence>? chapterFavs =
+            await _prepareInjectionSideData(
+              'chapterHighlights',
+              () => _favoriteSentencesForSection(chapterSnapshot),
+            );
+        ReaderChapterPerfTrace.mark('chapterData');
+        if (_currentChapter != chapterSnapshot || _navigateGeneration != gen) {
+          return ReaderEngineInstallOutcome.superseded;
+        }
+        final ReaderEngineConfig engineConfig = _buildReaderEngineConfig(
+          navigationGeneration: gen,
+          sentenceAudioCuesJson: sentenceAudioCuesJson,
+        );
+        // 这份文档的事件发送口（带信封 {doc, gen}），先于一切会发事件的段装好。
+        final int documentId =
+            _bodyJsRouter.currentDocument ?? _bodyJsRouter.beginDocument();
+        final Map<ReaderInjectionSegment, String>
+        segments = <ReaderInjectionSegment, String>{
           ReaderInjectionSegment.bridge: _bodyJsRouter.bridgeScript(
             doc: documentId,
             gen: gen,
@@ -1535,9 +1536,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
             engineConfig.viewMode,
           ),
           ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
-          // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在新章
-          // 重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经 deferred
-          // 记在本段名下回报。（光标在弹窗上时正文光标环已隐藏，不动。）
+          // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在
+          // 新章重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经
+          // deferred 记在本段名下回报。（光标在弹窗上时正文光标环已隐藏，不动。）
           if (_caretOnReader)
             ReaderInjectionSegment.caretReanchor:
                 'window.fushiReader.whenInitialRestoreSettled('
@@ -1546,60 +1547,80 @@ extension _ReaderWebView on _ReaderFushiPageState {
           if (audiobookBridge != null)
             ReaderInjectionSegment.audiobookBridge: audiobookBridge.script,
           ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript,
-          ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
-            chapterFavs,
-          ),
-        },
-      ).script;
-      ReaderChapterPerfTrace.mark('buildSetupScript');
-      ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
-      final ReaderInjectionResult injected = ReaderInjectionResult.parse(
-        await controller.evaluateJavascript(source: setupScript),
-      );
-      ReaderChapterPerfTrace.mark('evalSetupScript');
-      if (!mounted || _navigateGeneration != gen) return;
-      // 发送口没装上时整份文档的事件都到不了 Dart（连失败回报都发不出来），只能从
-      // evaluate 的成败表上看到。
-      if (!injected.succeeded(ReaderInjectionSegment.bridge)) {
-        ErrorLogService.instance.log(
-          'ReaderFushi.injection.bridge',
-          StateError('fushiBridge install failed'),
+          if (chapterFavs != null)
+            ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
+              chapterFavs,
+            ),
+        };
+        final String setupScript = ReaderInjectionBatch(segments).script;
+        ReaderChapterPerfTrace.mark('buildSetupScript');
+        ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
+        final ReaderInjectionResult injected = ReaderInjectionResult.parse(
+          await controller.evaluateJavascript(source: setupScript),
         );
-      }
-      _initialFragment = null;
-      // Dart 侧的 cue 装载只在桥那段真的执行成功后才做：桥没装上时认定「桥已就位」
-      // 会让跟读对着不存在的 JS 函数发高亮（失败本身已经 onInjectionSegmentFailed 记过）。
-      if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
-        audiobookBridge?.commit();
-      }
-      // BUG-111: 基线取「JS 实际分页用的尺寸」(_paginatedWidth/Height)，不是当前
-      // MediaQuery——这样后续 resize 才与真正生效的版面宽度比对。
-      _lastSyncedWidth = _paginatedWidth;
-      _lastSyncedHeight = _paginatedHeight;
-      // BUG-270 (TODO-296 B): warm the chapter the next boundary page-turn in
-      // the reading direction lands on, so it hits the LRU cache instead of disk
-      // read + decode + sanitize + inject. Background, single chapter, dropped
-      // if disposed/style-changed. novel-17f: direction + absorbed-image
-      // redirect come from [_htmlPrefetchTarget], not a fixed `+1`.
-      final int? prefetchTarget = _htmlPrefetchTarget(chapterSnapshot);
-      if (prefetchTarget != null) _prefetchAdjacentChapter(prefetchTarget);
-      // BUG-785: EPUB 正文首次就绪 + 有声书已挂载 → 恢复「上次退出时在歌词模式」。
-      // 此刻正文已加载，切歌词等价用户手动切（已知安全），规避 fresh open 直接整页
-      // 加载歌词 HTML 跳过 EPUB 的 iOS 白屏。一次性（下面立即清零）防每章重触发；
-      // 无有声书（controller==null）则不恢复（歌词模式依赖音频），意图也一并清掉。
-      if (_pendingLyricsRestore) {
-        _pendingLyricsRestore = false;
-        if (_audiobookController != null && !_lyricsMode) {
-          unawaited(_toggleLyricsMode());
+        ReaderChapterPerfTrace.mark('evalSetupScript');
+        // Dart 侧的 cue 装载只在桥那段真的执行成功后才做：桥没装上时认定「桥已就位」
+        // 会让跟读对着不存在的 JS 函数发高亮（失败本身已经 onInjectionSegmentFailed 记过）。
+        if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
+          audiobookBridge?.commit();
         }
-      }
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'ReaderFushi._onChapterLoadComplete',
-        e,
-        stack,
-      );
-      debugPrint('[ReaderFushi] _onChapterLoadComplete failed: $e');
+        return readerEngineInstallOutcomeOf(injected);
+      },
+      sideSteps: <ReaderChapterSideStep>[
+        ReaderChapterSideStep(
+          'restoreFragmentConsumed',
+          () => _dispatchPosition(const RestoreFragmentConsumed()),
+        ),
+        ReaderChapterSideStep('prefetch', () {
+          // BUG-111: 基线取「JS 实际分页用的尺寸」(_paginatedWidth/Height)，不是当前
+          // MediaQuery——这样后续 resize 才与真正生效的版面宽度比对。
+          _lastSyncedWidth = _paginatedWidth;
+          _lastSyncedHeight = _paginatedHeight;
+          // BUG-270 (TODO-296 B): warm the chapter the next boundary page-turn in
+          // the reading direction lands on, so it hits the LRU cache instead of disk
+          // read + decode + sanitize + inject. Background, single chapter, dropped
+          // if disposed/style-changed. novel-17f: direction + absorbed-image
+          // redirect come from [_htmlPrefetchTarget], not a fixed `+1`.
+          final int? prefetchTarget = _htmlPrefetchTarget(chapterSnapshot);
+          if (prefetchTarget != null) _prefetchAdjacentChapter(prefetchTarget);
+        }),
+        // BUG-785: EPUB 正文首次就绪 + 有声书已挂载 → 恢复「上次退出时在歌词模式」。
+        // 此刻正文已加载，切歌词等价用户手动切（已知安全），规避 fresh open 直接整页
+        // 加载歌词 HTML 跳过 EPUB 的 iOS 白屏。一次性（下面立即清零）防每章重触发；
+        // 无有声书（controller==null）则不恢复（歌词模式依赖音频），意图也一并清掉。
+        ReaderChapterSideStep('lyricsRestore', () {
+          if (!_pendingLyricsRestore) return;
+          _pendingLyricsRestore = false;
+          if (_audiobookController != null && !_lyricsMode) {
+            unawaited(_toggleLyricsMode());
+          }
+        }),
+      ],
+      logFailure: _logChapterInstallFailure,
+    );
+  }
+
+  /// 装章流水线里某一步失败的日志口（[runReaderChapterInstall] 的 `logFailure`）。
+  void _logChapterInstallFailure(String step, Object e, StackTrace stack) {
+    ErrorLogService.instance.log(
+      'ReaderFushi._onChapterLoadComplete.$step',
+      e,
+      stack,
+    );
+    debugPrint('[ReaderFushi] _onChapterLoadComplete $step failed: $e');
+  }
+
+  /// 装章注入里旁路段（有声书桥、本章收藏高亮）要的数据。查不出来只记日志、返回
+  /// null（那一段不装），不拦恢复链上的引擎——与旁路段在 JS 里抛错同一个失败域。
+  Future<T?> _prepareInjectionSideData<T>(
+    String step,
+    Future<T?> Function() prepare,
+  ) async {
+    try {
+      return await prepare();
+    } on Exception catch (e, stack) {
+      _logChapterInstallFailure(step, e, stack);
+      return null;
     }
   }
 
@@ -1684,9 +1705,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
         return null;
 
       // BUG-213: 章内原生滚动（连续模式 window 滚动 / 分页模式触摸·trackpad·键盘箭头落
-      // body 的原生滚动）经 scroll reporter 回传，刷新章内进度条。门控由
-      // readerScrollProgressRefreshAllowed 纯函数统一判定，恢复期/歌词/未就绪一律不触发
-      // （JS 侧已抑制 _reanchorPending 重锚瞬态）。
+      // body 的原生滚动）经 scroll reporter 回传，刷新章内进度条。采不采样由位置机判
+      // （[ScrollReported]），恢复期/歌词/未就绪/settle 窗一律不采（JS 侧已抑制
+      // _reanchorPending 重锚瞬态）。
       case ReaderScrolled():
         _handleReaderScroll();
         return null;
@@ -1878,8 +1899,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
       case ReaderImageLongPress():
         return _showReaderImageActions(event.url);
 
+      // spread 文档的就绪就是它这次导航的落地回执（spread 路径从不发
+      // onRestoreComplete）。代际取自信封；是不是当前导航由位置机判（BUG-3798：被新
+      // 导航顶掉的 spread 文档晚到的就绪消息不能把当前在飞导航判成完成）。
       case ReaderSpreadReady():
-        _onSpreadReady(event.generation);
+        _acceptSpreadReady(reportedGeneration: event.generation);
         return null;
 
       // 页内鼠标按住连发（[webViewMouseHoldRepeatScript]）的每一跳。返回 false 让页内
@@ -2089,55 +2113,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // 本行）；仍为 true 就说明这次跨章被 _handlePageTurnLimit 内部守卫吃掉，快照没有
     // 消费者，必须就地丢弃。
     _discardIdleChapterTransitionSnapshot();
-  }
-
-  /// spread 文档就绪（[generation] 取自信封）。
-  void _onSpreadReady(int generation) {
-    // BUG-3798：与 onRestoreComplete 同一判据——不是当前导航的一律丢弃。被新导航顶掉的
-    // spread 文档晚到的就绪消息会把**当前**在飞导航判成完成（清兜底计时、摘遮罩、
-    // complete(true)），真正的回执反而失去兜底。
-    if (!mounted ||
-        !isCurrentReaderRestoreCompletion(
-          reportedGeneration: generation,
-          currentGeneration: _navigateGeneration,
-          expectedGeneration: _restoreExpectedGeneration,
-        )) {
-      debugPrint(
-        '[ReaderFushi] stale spreadReady: reported=$generation '
-        'current=$_navigateGeneration',
-      );
-      return;
-    }
-    _isNavigatingToChapter = false;
-    _restoreInFlight = false;
-    if (_restoreCompleter != null && !_restoreCompleter!.isCompleted) {
-      _restoreCompleter!.complete(true);
-    }
-    _restoreCompleter = null;
-    // BUG-438 / TODO-889：spread 内容就绪，清兜底 deadline，下次导航拿新窗口。
-    _clearContentReadyTimeout();
-    _rebuild(() {
-      _readerContentReady = true;
-      // spread(漫画双页)路径只发 'spreadReady'，从不发 'onRestoreComplete'，故不走
-      // _onRestoreComplete 的 _hasEverLoaded 置位。这里补齐，与另外三个 content-ready
-      // 完成点对齐 —— 否则 spread 书冷开时底栏要等 8s _startContentReadyTimeout 兜底才
-      // 出现。set-once，不复位。
-      _hasEverLoaded = true;
-    });
-    // BUG-2424：spread 内容就绪同样是一个 content-ready 完成点，积压的翻页意图在这里
-    // 重放（与 _onRestoreComplete 对齐）。
-    unawaited(_replayPendingPageTurn());
-    // BUG-467：spread 内容就绪同样补下 chrome insets（_hasEverLoaded 刚翻 true，初始
-    // HTML 漏了底栏预留）。
-    _reapplyChromeInsetsAfterFirstLoad();
-    // TODO-700 T3：spread 内容就绪确定性落焦到正文（门控见 helper）。
-    _focusOwnership.reclaim(FocusReclaimCause.contentReady);
-    // BUG-3798：spread 就绪就是这次导航的落地回执，与 _onRestoreComplete 同样通知有声书
-    // 控制器（解除跨章守卫、按当前位置重算 cue）。
-    _audiobookController?.notifySectionRestoreCompleted(
-      currentReaderSection: _currentChapter,
-      success: true,
-    );
   }
 
   Future<void> _onBodyPointerSeek(ReaderPointerSeek event) async {

@@ -1,6 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show readerUiScaleReanchorAllowed, readerRestoreReanchorAllowed;
 
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 
@@ -22,114 +20,15 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// 采样首个可见字符偏移并置 `_reanchorPending`（挡住 reflow 归零 scroll 污染落库）→
 /// postFrame settle 后阶段 2 把锚滚回视口首边并清旗。
 ///
-/// reader_fushi_page.dart 太重（真 InAppWebView + DB + provider）不便整页 mount，门控逻辑
-/// 抽成 [readerUiScaleReanchorAllowed] 纯函数在此锁定真值表；JS 两阶段重锚原语 + Dart
-/// 接线由源码扫描守卫锁定，防回归。
+/// 门控真值表（缩放 / 恢复完成 / 样式三种重锚）在阅读位置机
+/// `ReadingPositionState.mayReanchor`，行为测在 fushi_engine
+/// `test/epub/reading_position_machine_test.dart`「重锚门控」组；JS 两阶段重锚原语 +
+/// Dart 接线由本文件源码扫描守卫锁定，防回归。
 ///
 /// TODO-697 item①：两阶段编排（门控→begin→intResult→postFrame→commit）的**运行时序列**
 /// 由 `ui_scale_reanchor_continuous_runtime_test.dart` 真执行 [runUiScaleReanchorOrchestration]
-/// 锁定（源码扫描对「调用仍在、顺序仍对」假绿）；本文件保留真值表 + JS/Dart 源码扫描守卫。
+/// 锁定（源码扫描对「调用仍在、顺序仍对」假绿）；本文件保留 JS/Dart 源码扫描守卫。
 void main() {
-  group('readerUiScaleReanchorAllowed（appUiScale 连续重锚门控真值表）', () {
-    test('连续模式 + 全部就绪：触发重锚', () {
-      expect(
-        readerUiScaleReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: true,
-          lyricsMode: false,
-          restoreInFlight: false,
-          continuousMode: true,
-        ),
-        isTrue,
-      );
-    });
-
-    test('分页模式（continuousMode==false）一律抑制——分页有 snap/lock 保护', () {
-      expect(
-        readerUiScaleReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: true,
-          lyricsMode: false,
-          restoreInFlight: false,
-          continuousMode: false,
-        ),
-        isFalse,
-        reason:
-            '分页模式 registerSnapScroll/lockRootViewport 已挡住 reflow 归零，'
-            '不需要也不应触发本重锚',
-      );
-    });
-
-    test('歌词模式（lyricsMode）抑制——非正文阅读无章内 scrollY 语义', () {
-      expect(
-        readerUiScaleReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: true,
-          lyricsMode: true,
-          restoreInFlight: false,
-          continuousMode: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('恢复期（restoreInFlight）抑制——程序化恢复滚动期不重锚，避免竞态', () {
-      expect(
-        readerUiScaleReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: true,
-          lyricsMode: false,
-          restoreInFlight: true,
-          continuousMode: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('内容未就绪（!readerContentReady）抑制——锚还算不出', () {
-      expect(
-        readerUiScaleReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: false,
-          lyricsMode: false,
-          restoreInFlight: false,
-          continuousMode: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('控制器已释放（!controllerAvailable）抑制——dispose 竞态', () {
-      expect(
-        readerUiScaleReanchorAllowed(
-          controllerAvailable: false,
-          readerContentReady: true,
-          lyricsMode: false,
-          restoreInFlight: false,
-          continuousMode: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('多守卫同时不满足仍抑制', () {
-      expect(
-        readerUiScaleReanchorAllowed(
-          controllerAvailable: false,
-          readerContentReady: false,
-          lyricsMode: true,
-          restoreInFlight: true,
-          continuousMode: false,
-        ),
-        isFalse,
-      );
-    });
-  });
-
-  // TODO-2527：JS 侧两个窗口原来用 `indexOf('\n  },')` / `indexOf('\n  }')` 当右边界
-  // ——那是「首个缩进两格的右花括号」，函数体里嵌一层同缩进的块就当场截断；而且窗口从
-  // 未掩码的源码切，`getFirstVisibleCharOffset()` / `finally` 这类串在生产注释里到处
-  // 都是，实现删光只留注释照样绿。现在窗口由 JS 花括号配对给出，语料先掩码。
   group('JS 守卫：连续模式两阶段重锚原语 + _reanchorPending 串行契约', () {
     late String js;
     late String continuousShell;
@@ -327,14 +226,16 @@ void main() {
             '方法必须委托给 top-level runUiScaleReanchorOrchestration（编排核心，'
             '运行时序列由 runtime 测试锁定）',
       );
-      // TODO-718：编排核心改由调用方注入门控结果（gateAllowed）。693 缩放重锚路径必须绑
-      // readerUiScaleReanchorAllowed（含 !restoreInFlight 早返回）。
+      // 门控只由位置机判（缩放重锚：恢复在飞时不重锚）。
       expect(
-        containsCodeLine(body, 'gateAllowed: readerUiScaleReanchorAllowed('),
-        isTrue,
-        reason: '缩放重锚必须把 readerUiScaleReanchorAllowed 结果绑进 gateAllowed',
+        compactCode(body),
+        contains(
+          compactCode(
+            'gateAllowed: _position.state.mayReanchor( ReanchorKind.uiScale,',
+          ),
+        ),
+        reason: '缩放重锚必须把位置机的 uiScale 门控结果绑进 gateAllowed',
       );
-      // 门控的五个实例字段必须绑进 readerUiScaleReanchorAllowed（撤任一 → 对应抑制不再受控）。
       expect(
         containsCodeLine(body, 'controllerAvailable: _controller != null'),
         isTrue,
@@ -347,16 +248,6 @@ void main() {
         ),
         isTrue,
         reason: '必须把连续模式绑进门控（分页模式抑制的来源）',
-      );
-      expect(
-        containsCodeLine(body, 'readerContentReady: _readerContentReady'),
-        isTrue,
-      );
-      // 2026-10-04 歌词覆盖层：正文文档永不被歌词替换，缩放重锚不再看歌词态。
-      expect(containsCodeLine(body, 'lyricsMode: false'), isTrue);
-      expect(
-        containsCodeLine(body, 'restoreInFlight: _restoreInFlight'),
-        isTrue,
       );
       // begin / commit 回调必须绑各自的 invocation；postFrame 必须经 addPostFrameCallback。
       final int idxBegin = body.indexOf(
@@ -437,86 +328,6 @@ void main() {
     );
   });
 
-  group('TODO-718 readerRestoreReanchorAllowed（恢复完成重锚门控真值表）', () {
-    test('连续模式 + 全部就绪：触发重锚（恢复完成路径）', () {
-      expect(
-        readerRestoreReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: true,
-          lyricsMode: false,
-          continuousMode: true,
-        ),
-        isTrue,
-      );
-    });
-
-    test('分页模式（continuousMode==false）抑制——分页有 snap/lock 保护', () {
-      expect(
-        readerRestoreReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: true,
-          lyricsMode: false,
-          continuousMode: false,
-        ),
-        isFalse,
-        reason: '分页 registerSnapScroll/lockRootViewport 已挡归零，恢复路径同样无需重锚',
-      );
-    });
-
-    test('歌词模式（lyricsMode）抑制——非正文阅读无章内 scrollY 语义', () {
-      expect(
-        readerRestoreReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: true,
-          lyricsMode: true,
-          continuousMode: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('内容未就绪（!readerContentReady）抑制——锚还算不出', () {
-      expect(
-        readerRestoreReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: false,
-          lyricsMode: false,
-          continuousMode: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('控制器已释放（!controllerAvailable）抑制——dispose 竞态', () {
-      expect(
-        readerRestoreReanchorAllowed(
-          controllerAvailable: false,
-          readerContentReady: true,
-          lyricsMode: false,
-          continuousMode: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('门控不含 restoreInFlight 参数——恢复完成路径下 _restoreInFlight 必为 false，'
-        '复用含早返回的 readerUiScaleReanchorAllowed 会误抑制（要求②）', () {
-      // 反向锁定：本门控签名故意没有 restoreInFlight。若有人把它合并回
-      // readerUiScaleReanchorAllowed（带 !restoreInFlight），_onRestoreComplete 调用点的
-      // 时序就会脆弱化。纯函数全就绪即放行，不依赖任何恢复期标志。
-      expect(
-        readerRestoreReanchorAllowed(
-          controllerAvailable: true,
-          readerContentReady: true,
-          lyricsMode: false,
-          continuousMode: true,
-        ),
-        isTrue,
-        reason: '恢复完成门控不应被任何 restoreInFlight 语义牵制',
-      );
-    });
-  });
-
   group('TODO-718 Dart 守卫：_onRestoreComplete 归零前采锚 + 恢复重锚接线', () {
     late String src;
 
@@ -524,45 +335,28 @@ void main() {
       src = maskCommentsAndScriptLines(readReaderPageSource());
     });
 
-    test(
-      '_onRestoreComplete 在 _restoreInFlight=false 之后、_refreshProgress() 之前采锚',
-      () {
-        // 要求①③：采锚必须在 reflow 归零前。归零发生在恢复完成后的 settle 帧，
-        // _refreshProgress() 会把（被归零冲掉的）progress 落库——故采锚+置旗必须在它之前，
-        // 置旗后 webview 守卫挡住归零 scroll 不回传，_refreshProgress 读到恢复后正确位置。
-        final int idxRestoreFalse = src.indexOf('_restoreInFlight = false;');
-        final int idxReanchor = src.indexOf(
-          '_reanchorContinuousAfterRestore();',
-        );
-        // _onRestoreComplete 里最后一处 _refreshProgress(); 调用（恢复完成收尾）。
-        final int idxStartPoll = src.indexOf('_startProgressPoll();');
-        expect(
-          idxRestoreFalse,
-          greaterThan(0),
-          reason: '_onRestoreComplete 必须先把 _restoreInFlight 置 false',
-        );
-        expect(
-          idxReanchor,
-          greaterThan(idxRestoreFalse),
-          reason: '恢复重锚必须在 _restoreInFlight=false 之后（_onRestoreComplete 内）',
-        );
-        // 采锚必须在 _startProgressPoll 之前的那段收尾（紧邻 _refreshProgress 之前）。
-        expect(
-          idxReanchor,
-          lessThan(idxStartPoll),
-          reason:
-              '采锚必须在恢复完成收尾的 _refreshProgress()/_startProgressPoll() 之前，'
-              '否则归零会先污染落库（要求①③：采锚在归零前）',
-        );
-        // 同段内 _refreshProgress() 必须出现在采锚之后。
-        final String afterReanchor = src.substring(idxReanchor, idxStartPoll);
-        expect(
-          containsCodeLine(afterReanchor, '_refreshProgress();'),
-          isTrue,
-          reason: '采锚之后才轮到 _refreshProgress()（置旗已挡住归零，读到正确位置）',
-        );
-      },
-    );
+    test('_onRestoreComplete 在首发 _refreshProgress() 之前采锚', () {
+      // 要求①③：采锚必须在 reflow 归零前。归零发生在恢复完成后的 settle 帧，
+      // _refreshProgress() 会把（被归零冲掉的）progress 落库——故采锚+置旗必须在它之前，
+      // 置旗后 webview 守卫挡住归零 scroll 不回传，_refreshProgress 读到恢复后正确位置。
+      // 「恢复态已离开」由位置机保证：RestoreSucceeded 只在恢复落定后发出（机测）。
+      final String body = methodBody(
+        src,
+        'void _onRestoreComplete({required bool revealed})',
+      );
+      final int idxReanchor = body.indexOf(
+        '_reanchorContinuousAfterRestore();',
+      );
+      final int idxRefresh = body.indexOf('_refreshProgress();');
+      final int idxStartPoll = body.indexOf('_startProgressPoll();');
+      expect(idxReanchor, isNonNegative);
+      expect(
+        idxRefresh,
+        greaterThan(idxReanchor),
+        reason: '采锚之后才轮到 _refreshProgress()（置旗已挡住归零，读到正确位置）',
+      );
+      expect(idxStartPoll, greaterThan(idxReanchor));
+    });
 
     test('_reanchorContinuousAfterRestore 委托编排核心并绑恢复完成门控', () {
       final String body = methodBody(
@@ -574,23 +368,21 @@ void main() {
         isTrue,
         reason: '恢复重锚必须复用 top-level 编排核心（同 693 两阶段序列）',
       );
-      // 要求②：必须绑恢复完成专用门控 readerRestoreReanchorAllowed（不含 restoreInFlight 早返回），
-      // 绝不复用 readerUiScaleReanchorAllowed。
+      // 要求②：恢复完成路径用位置机的 restore 门控（不看恢复在飞——本路径恰在恢复
+      // 刚落定那一刻），绝不复用 uiScale 门控。
       expect(
-        containsCodeLine(body, 'gateAllowed: readerRestoreReanchorAllowed('),
-        isTrue,
-        reason: '恢复重锚必须绑 readerRestoreReanchorAllowed（避开会早返回的门控，要求②）',
+        compactCode(body),
+        contains(
+          compactCode(
+            'gateAllowed: _position.state.mayReanchor( ReanchorKind.restore,',
+          ),
+        ),
+        reason: '恢复重锚必须绑位置机的 restore 门控（要求②）',
       );
       expect(
-        containsCodeLine(body, 'readerUiScaleReanchorAllowed('),
+        body.contains('ReanchorKind.uiScale'),
         isFalse,
-        reason: '恢复重锚不得复用含 !restoreInFlight 早返回的 readerUiScaleReanchorAllowed',
-      );
-      // 门控不绑 restoreInFlight（恢复完成路径下必为 false）。
-      expect(
-        containsCodeLine(body, 'restoreInFlight:'),
-        isFalse,
-        reason: '恢复重锚门控不应再绑 restoreInFlight',
+        reason: '恢复重锚不得复用含恢复在飞早返回的 uiScale 门控',
       );
       // BUG-2652：begin 取恢复自己的精确字符锚（beginRestoreReanchorInvocation），不再现场
       // 采样——iOS 原地换章后视口头几帧瞬时读 0，采到的是章首。commit 仍与缩放重锚共用。

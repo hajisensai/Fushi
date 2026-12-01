@@ -16,6 +16,8 @@ import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
+import 'support/shelf_admin_invoke.dart';
+
 /// 无头服务端的 `GET /api/admin/storage/usage` 用的装配：与 app 同一个扫描器，根与登记表
 /// 换成服务端的。
 void main() {
@@ -102,13 +104,13 @@ void main() {
     final List<String> requests = <String>[];
     final OpInvoker invoker = OpInvoker(
       buildServerAdminOpCatalog(
-        () => (shelf.Request request) async {
+        () => shelfAdminInvoke((shelf.Request request) async {
           requests.add('${request.method} /${request.url.path}');
           return shelf.Response.ok(
             jsonEncode((await s.report(owners: kServerStorageOwners)).toWire()),
             headers: const <String, String>{'Content-Type': 'application/json'},
           );
-        },
+        }),
       ),
     );
     final FushiOp op = invoker.catalog['server.storage.usage']!;

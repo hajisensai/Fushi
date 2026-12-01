@@ -36,6 +36,11 @@ enum ReaderInjectionSegment {
   /// 记在本段名下经 `onInjectionSegmentFailed` 回报。
   caretReanchor;
 
+  /// 这一段在不在恢复链上：发送口、引擎源码、boot 任一段没执行成功，这份文档的初次
+  /// 恢复就不会开始、回执也到不了 Dart（发送口没装上时连失败回报都发不出来）。其余段
+  /// 是旁路，失败只少那一块功能。
+  bool get onRestoreChain => this == bridge || this == engine || this == boot;
+
   /// 段在 JS 里的标识（回报给 Dart 的 `onInjectionSegmentFailed` 与结果表的键）。
   String get wireName => name;
 
@@ -124,7 +129,7 @@ class ReaderInjectionBatch {
 
 /// [ReaderInjectionBatch] 的 evaluate 返回值：各段是否执行成功。
 class ReaderInjectionResult {
-  const ReaderInjectionResult._(this._succeeded);
+  const ReaderInjectionResult._(this._succeeded, this._failed);
 
   /// 读 evaluate 的返回值（JSON 文本；个别平台已解码成 Map）。读不出来时一律当失败：
   /// 宁可不提交，也不在 JS 没装好的情况下认定桥已就位。
@@ -138,17 +143,26 @@ class ReaderInjectionResult {
       }
     }
     final Set<ReaderInjectionSegment> ok = <ReaderInjectionSegment>{};
+    final Set<ReaderInjectionSegment> failed = <ReaderInjectionSegment>{};
     if (decoded is Map) {
       decoded.forEach((Object? key, Object? value) {
         final ReaderInjectionSegment? segment =
             ReaderInjectionSegment.fromWireName(key);
-        if (segment != null && value == true) ok.add(segment);
+        if (segment == null) return;
+        (value == true ? ok : failed).add(segment);
       });
     }
-    return ReaderInjectionResult._(ok);
+    return ReaderInjectionResult._(ok, failed);
   }
 
   final Set<ReaderInjectionSegment> _succeeded;
+
+  final Set<ReaderInjectionSegment> _failed;
+
+  /// 成败表上明确报了失败、且在恢复链上（[ReaderInjectionSegment.onRestoreChain]）的
+  /// 段。没提交的段不在表里，不算失败；读不出成败表时为空（说不出是哪一段）。
+  Iterable<ReaderInjectionSegment> get failedRestoreChain =>
+      _failed.where((ReaderInjectionSegment segment) => segment.onRestoreChain);
 
   bool succeeded(ReaderInjectionSegment segment) =>
       _succeeded.contains(segment);

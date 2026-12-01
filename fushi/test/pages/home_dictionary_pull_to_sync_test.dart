@@ -10,6 +10,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 /// 词典页「下拉 = 手动同步」的手势可达性测试。
 ///
@@ -20,7 +22,9 @@ import '../helpers/test_platform_services.dart';
 /// RefreshIndicator，下拉却毫无反应）。所以这里不只断言「有 RefreshIndicator」，还断言
 /// 它下面挂着能响应下拉的 Scrollable。
 class _PullSyncAppModel extends AppModel {
-  _PullSyncAppModel({required this.history}) : super(testPlatformServices());
+  _PullSyncAppModel({required this.history}) : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final List<DictionarySearchResult> history;
 
@@ -53,7 +57,10 @@ class _PullSyncAppModel extends AppModel {
 
 Widget _wrap(_PullSyncAppModel appModel) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -87,7 +94,12 @@ ScrollPhysics? _refreshablePhysics(WidgetTester tester) {
   return tester.widget<Scrollable>(scrollable.first).physics;
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);

@@ -98,9 +98,11 @@ void main() {
         reason: '恢复必须读 saved.charOffset 作精确锚',
       );
       expect(
-        pageSrc.contains('initialCharOffset: _initialCharOffset,'),
+        pageSrc.contains(
+          'initialCharOffset: _position.state.target.charOffset,',
+        ),
         isTrue,
-        reason: 'ReaderEngineConfig 必须把 _initialCharOffset 传给 JS',
+        reason: 'ReaderEngineConfig 必须把恢复目标的精确偏移传给 JS',
       );
     },
   );

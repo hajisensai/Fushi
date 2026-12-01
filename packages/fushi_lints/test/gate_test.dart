@@ -413,6 +413,24 @@ void main() {
       );
     });
 
+    test('作用域：目录管下面全部、.dart 文件只管自己，裸前缀与不存在的文件 -> 红', () {
+      final RuleLedger file = ledger(
+        scope: <String>['fushi/lib/src/wrap.dart'],
+      );
+      expect(check(file), isEmpty);
+      expect(file.appliesTo('fushi/lib/src/wrap.dart'), isTrue);
+      expect(file.appliesTo('fushi/lib/src/wrap.dart_x/a.dart'), isFalse);
+      expect(file.appliesTo('fushi/lib/src/kit/a.dart'), isFalse);
+      expect(check(ledger(scope: <String>['fushi/lib/src/p'])), <String>[
+        'fushi_r: 作用域必须是以 / 结尾的目录，或一个 .dart 文件的完整路径：'
+            'fushi/lib/src/p',
+      ]);
+      expect(
+        check(ledger(scope: <String>['fushi/lib/src/gone.dart'])),
+        <String>['fushi_r: 作用域里的文件已不存在：fushi/lib/src/gone.dart'],
+      );
+    });
+
     test('作用域前缀不属于任何现存的包（包改名后账本没跟）-> 红', () {
       expect(
         check(
@@ -699,10 +717,20 @@ plugins:
         'plugins:\n  fushi_lints:\n    path: ../packages/fushi_lints\n',
       );
       write('fushi/lib/a.dart', '');
+      // 只管同步目录的规则（fushi_sync_stage_error_boundary）要有一个文件可管。
+      write('fushi/lib/src/sync/s.dart', '');
+      // 作用域最窄的规则（控制通道目录）也要有文件可管。
+      write('fushi/lib/src/ops/c.dart', '');
       write('packages/fushi_core/pubspec.yaml', 'name: fushi_core\n');
       write('packages/fushi_core/analysis_options.yaml', mounted);
       write('packages/fushi_core/lib/b.dart', '');
       final List<RatchetedRule> rules = fushiRules();
+      // 作用域只盖一个子目录 / 一个文件的规则：在它的作用域里放一个文件。
+      for (final RatchetedRule rule in rules) {
+        if (!rule.ledger.scope.first.startsWith('fushi/')) continue;
+        final String place = rule.ledger.scope.first;
+        write(place.endsWith('.dart') ? place : '${place}a.dart', '');
+      }
       final MountSurvey survey = check(rules);
       expect(survey.problems, isEmpty);
       for (final RatchetedRule rule in rules) {

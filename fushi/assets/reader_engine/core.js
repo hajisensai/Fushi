@@ -325,7 +325,7 @@ R.restoreProtocol = function(C) {
   // gap-readerjs1-2：初始化 / 初次恢复链同步抛出时的失败出口。原先异常只让
   // `Promise.all(imagePromises).then(...)` 变成无人处理的 rejected promise，
   // onRestoreComplete 永远不来，Dart 只能干等 8 秒内容就绪兜底。现在发一条带代际的
-  // onRestoreFailed，Dart 立刻走与兜底同一条收尾（_failNavigation）。已发过回执的
+  // onRestoreFailed，Dart 立刻走与看门狗同一条失败收尾（位置机 RestoreAbandoned）。已发过回执的
   // 文档不再补发：失败只代表「还没落地的那次初次恢复」。
   notifyRestoreFailed: function(error) {
     try { if (window.console && console.error) console.error('[FushiReader] initial restore failed', error); } catch (_ignored) {}

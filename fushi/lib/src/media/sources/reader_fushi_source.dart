@@ -7,7 +7,6 @@ import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi/src/media/audiobook/srt_book_missing_audio.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/sources/book_cover_file_resolver.dart';
@@ -129,13 +128,27 @@ final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
   return SrtBookRepository(db).listAll();
 });
 
-/// 书架字幕书卡「音频文件丢失」的断链 uid 集合：随 [srtBooksProvider] 每出一份
-/// 新列表异步探一次，卡片 build 只查集合，不再逐卡同步探盘（gap-novelmisc-2）。
+/// 有声书路径体检（[SrtBookRepository.healPaths]）：随 [srtBooksProvider] 每出一份
+/// 新列表在后台 isolate 探一次盘，同一次结论既自愈被旧数据根遗弃的路径，也给出书架
+/// 卡的断链集合。书架 `buildBody` 与书单并列 watch 它，体检只由书单触发、与哪张字幕书卡
+/// 被 build 无关。真改写了行就让书单重读（模型要换成修好的路径）；重读后的这次体检
+/// 已无可修的行，不会再触发。
+final srtBookPathHealthProvider = FutureProvider<AudiobookPathHealth>((
+  ref,
+) async {
+  final FushiDatabase db = ref.watch(appProvider).database;
+  await ref.watch(srtBooksProvider.future);
+  final AudiobookPathHealth health = await SrtBookRepository(db).healPaths();
+  if (health.rowsChanged > 0) ref.invalidate(srtBooksProvider);
+  return health;
+});
+
+/// 书架字幕书卡「音频文件丢失」的断链 uid 集合：来自 [srtBookPathHealthProvider] 那一次
+/// 探盘，卡片 build 只查集合，不逐卡同步探盘（gap-novelmisc-2）。
 final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   ref,
 ) async {
-  final List<SrtBook> books = await ref.watch(srtBooksProvider.future);
-  return SrtBookMissingAudio.probeMissingUids(books);
+  return (await ref.watch(srtBookPathHealthProvider.future)).missingAudioUids;
 });
 
 /// 每本书的「最后阅读时间」（`reader_positions.updatedAt` 毫秒，key=书稳定身份：
@@ -1132,6 +1145,9 @@ class ReaderFushiSource extends ReaderMediaSource {
                 layout: await DownloadRoot.current(),
               );
           await writeOnlineMangaShelfSidecar(relocated);
+        } on StorageReadonlyException {
+          // 只读不是「删除失败」：原样交给调用面按只读提示 / 回包。
+          rethrow;
         } on Object catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushiSource.deleteBook.keepDownloads',
@@ -1277,6 +1293,8 @@ class ReaderFushiSource extends ReaderMediaSource {
       );
       debugPrint('[ReaderFushiSource] deleteBook: $reason');
       return DeleteBookResult.failure(reason);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushiSource.deleteBook', e, stack);
       debugPrint('[ReaderFushiSource] deleteBook failed: $e');
@@ -1440,6 +1458,8 @@ class ReaderFushiSource extends ReaderMediaSource {
         return DeleteBookResult.failure(reason);
       }
       return DeleteBookResult.success(localFiles: removed.localFiles);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiSource.deleteSrtShelfBook',
@@ -1480,21 +1500,12 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// （`popup_main.dart` / `floating_dict_main.dart`）里它**恒为 null**：任何直接
   /// 读它的判据在 app 外查词时都会静默退化成「用户什么都没配」。
   ///
-  /// 没有活着的阅读器时退到 DB 背书的实例。注意必须**同时**灌 prefs 快照
-  /// （[ReaderSettings.applyPrefsSnapshot]）：`ReaderSettings(db)` 的内存缓存是空
-  /// 的，且所有读取器都是同步 getter、不会自己回源，只 new 一个出来等于返回一份
-  /// 「所有设置都是默认值」的假设置。快照取自 [AppModel.prefsRepo]（已在初始化里
-  /// 一次性读全表），因此这条路是纯内存的，热路径可调用。
-  ///
-  /// DB / prefs 仓库任一未就绪时返回 null（两者都是 late 字段，早期与测试 seam 会
-  /// 撞进未赋值窗口），调用方按「无设置」降级。
-  static ReaderSettings? resolveEffectiveReaderSettings(AppModel appModel) {
-    final ReaderSettings? live = readerSettings;
-    if (live != null) return live;
-    if (!appModel.isDatabaseReady || !appModel.isPreferencesReady) return null;
-    return ReaderSettings(appModel.database)
-      ..applyPrefsSnapshot(appModel.prefsRepo.prefsSnapshot);
-  }
+  /// 没有活着的阅读器时退到偏好缓存背书的实例：[ReaderSettings] 不存偏好副本，是
+  /// [AppModel.prefsRepo] 那份 [PrefsCore] 的视图，new 出来就读得到当前生效值，纯内存，
+  /// 热路径可调用。查词界面只在偏好装载后出现：没装载就抛（不返回「无设置」让调用方降级
+  /// 成出厂值）；换库窗口里读到的是上一代已装载的值（见 [AppModel.prefsRepo]）。
+  static ReaderSettings resolveEffectiveReaderSettings(AppModel appModel) =>
+      readerSettings ?? ReaderSettings.onCore(appModel.prefsRepo.core);
 
   /// Fired on CSS-only setting changes (font size / line height / margins /
   /// indentation / justify / kerning / vpal / furigana / vert-orient). The
@@ -1659,14 +1670,10 @@ class ReaderFushiSource extends ReaderMediaSource {
         ));
   }
 
-  // TODO-080B: read through THIS source's profile-aware preference cache
-  // ([_preferences], reloaded by AppModel.refreshPrefCache on every profile
-  // switch) instead of the reader-page-owned static [readerSettings] snapshot.
-  // The video page (and any DictionaryPageMixin surface) never refreshes
-  // [readerSettings], so going through it leaked a stale "last reader profile"
-  // value — subtitle lookups auto-read even after the user turned the setting
-  // off. The DB row (`src:reader_fushi:auto_read_on_lookup`) is identical for
-  // both code paths, so there is a single source of truth and no migration.
+  // TODO-080B: read through this source's preference view (the connection's
+  // PrefsCore, the same cache every surface reads) rather than a page-owned
+  // snapshot — subtitle lookups used to auto-read even after the user turned
+  // the setting off. The DB row is `src:reader_fushi:auto_read_on_lookup`.
   bool get autoReadOnLookup => getPreference<bool>(
     key: 'auto_read_on_lookup',
     defaultValue: _kAutoReadOnLookupDefault,

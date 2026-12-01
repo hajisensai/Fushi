@@ -36,8 +36,8 @@ void openSettingsSearchEntry(
       ),
     );
   }
-  for (final SettingsNavigationItem hop in entry.subPagePath) {
-    final SettingsDestination Function() child = hop.child!;
+  for (final SettingsItem hop in entry.subPagePath) {
+    final SettingsDestination Function() child = hop.subPage!;
     navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => SettingsDetailPage.subPage(child),

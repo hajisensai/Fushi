@@ -1217,12 +1217,8 @@ MusicTrackCoverSource musicLocalTrackCoverOf(
 );
 
 /// 当前的断点续播模式（设置 `music_resume_mode`）；设置里切档时调用方跟着重建。
-MusicResumeMode watchMusicResumeMode(WidgetRef ref) => ref.watch(
-  appProvider.select(
-    (AppModel a) =>
-        a.isPreferencesReady ? a.musicResumeMode : MusicResumeMode.longTracks,
-  ),
-);
+MusicResumeMode watchMusicResumeMode(WidgetRef ref) =>
+    ref.watch(appProvider.select((AppModel a) => a.musicResumeMode));
 
 /// [track] 点开会从哪接着放（与打开时同一判据）；null = 从头（不显示进度）。
 Duration? musicTrackResumeOf(

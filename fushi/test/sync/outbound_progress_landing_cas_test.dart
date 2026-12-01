@@ -15,6 +15,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 
@@ -334,7 +335,7 @@ void main() {
     tearDown(() => db.close());
 
     Future<void> seedBaseline(_CloudBackend backend) async {
-      dim = progressBaselineDimensionOf(backend);
+      dim = kFileBoxProgressDimension;
       await db.setSyncBaseline(_key, dim, 1000);
     }
 
@@ -425,17 +426,17 @@ void main() {
       localHost = _appWiredHost(db);
       // 本机与远端 host 在第 30 页达成一致；之后远端 host 被推到第 80 页。
       await _setLocal(db, book, 30, 1000);
-      await sync.recordBaseline(book, _page(30, 1000));
+      await sync.recordBaseline(book, BookProgressBaseline.of(_page(30, 1000)));
       remoteHost.books[_key] = _page(80, 2000);
     });
     tearDown(() => db.close());
 
     test('判定为 applyRemote 后本地被对端 PUT 改写：不落地、不记基线', () async {
-      final RemoteBookProgress local = await sync.localProgress(book);
-      final RemoteBookProgress remote = await sync.remoteProgress(book);
+      final RemoteBookProgress local = await sync.localValue(book);
+      final RemoteBookProgress remote = await sync.remoteValue(book);
       expect(
         await sync.decide(book, local: local, remote: remote),
-        BookProgressSyncAction.applyRemote,
+        RegisterSyncAction.applyRemote,
       );
 
       // 判定之后、落地之前：手机经本机 host PUT 第 120 页。
@@ -453,8 +454,8 @@ void main() {
     });
 
     test('对照：无插队时 applyRemote 照常落地并记基线', () async {
-      final RemoteBookProgress local = await sync.localProgress(book);
-      final RemoteBookProgress remote = await sync.remoteProgress(book);
+      final RemoteBookProgress local = await sync.localValue(book);
+      final RemoteBookProgress remote = await sync.remoteValue(book);
       expect(await sync.applyRemote(book, remote, local: local), isTrue);
       expect((await db.getReaderPosition(book.uid))!.sectionIndex, 80);
       expect((await sync.baseline(book))!.matches(remote), isTrue);
@@ -463,10 +464,10 @@ void main() {
     test('pushLocal 抬戳写回期间本地被改写：不用抬戳旧位置盖掉', () async {
       // 本机读到第 40 页 @1500（早于 host 的 2000 → 推送时要抬戳写回本地）。
       await _setLocal(db, book, 40, 1500);
-      await sync.recordBaseline(book, _page(30, 1000));
+      await sync.recordBaseline(book, BookProgressBaseline.of(_page(30, 1000)));
       remoteHost.books[_key] = _page(30, 2000);
-      final RemoteBookProgress local = await sync.localProgress(book);
-      final RemoteBookProgress remote = await sync.remoteProgress(book);
+      final RemoteBookProgress local = await sync.localValue(book);
+      final RemoteBookProgress remote = await sync.remoteValue(book);
       remoteHost.onPut = () =>
           localHost.putBookProgress(_key, _page(120, phoneAt));
 
@@ -502,17 +503,17 @@ void main() {
     tearDown(() => db.close());
 
     test('判定为 applyRemote 后本端断点被对端 PUT 改写：不落地、不记基线', () async {
-      final PlaybackPosition local = await sync.localPosition(_key);
-      final PlaybackPosition remote = await sync.remotePosition(_key);
+      final PlaybackPosition local = await sync.localValue(_key);
+      final PlaybackPosition remote = await sync.remoteValue(_key);
       expect(
         await sync.decide(_key, local: local, remote: remote),
-        BookProgressSyncAction.applyRemote,
+        RegisterSyncAction.applyRemote,
       );
 
       await localHost.putAudiobookPosition(_key, 64000, phoneAt);
 
       expect(await sync.applyRemote(_key, remote, local: local), isFalse);
-      expect(await sync.localPosition(_key), (
+      expect(await sync.localValue(_key), (
         positionMs: 64000,
         updatedAtMs: phoneAt,
       ));
@@ -520,10 +521,10 @@ void main() {
     });
 
     test('对照：无插队时 applyRemote 照常落地', () async {
-      final PlaybackPosition local = await sync.localPosition(_key);
-      final PlaybackPosition remote = await sync.remotePosition(_key);
+      final PlaybackPosition local = await sync.localValue(_key);
+      final PlaybackPosition remote = await sync.remoteValue(_key);
       expect(await sync.applyRemote(_key, remote, local: local), isTrue);
-      expect(await sync.localPosition(_key), remote);
+      expect(await sync.localValue(_key), remote);
       expect(await sync.baseline(_key), 5000);
     });
   });

@@ -136,6 +136,18 @@ enum MusicPlaylistImportOutcome {
   noMatches,
 }
 
+/// 这份列表文件要不要**自动**导入（扫描时）：自动导入按路径派生歌单 uid
+/// （[importedMusicPlaylistUid]），这个 uid 占过（歌单还在或被用户删了）就不再导入。
+/// 「自动导入」的唯一判据：[importMusicPlaylistFile] 的自动导入分支与扫描时在取字节 /
+/// 读曲库前的预筛都调它，改判据（如源文件变了就重导）只改这一处。
+Future<bool> musicPlaylistFileNeedsAutoImport(
+  FushiDatabase db,
+  String path, {
+  p.Context? context,
+}) async => !await db.musicPlaylistUidTaken(
+  importedMusicPlaylistUid(path, context: context),
+);
+
 /// 导入一份解析好的列表文件。[libraryTracks] 是在库曲目（一次扫描导入多份列表时由调用方
 /// 查一次传进来）；不传则现查。[forceNewCopy] 用于用户手动导入：文件导入过、但那份歌单
 /// 已被删掉时，按普通歌单再建一份（新 uid；自动导入不这么做）。
@@ -150,16 +162,20 @@ importMusicPlaylistFile(
   p.Context? context,
 }) async {
   final String uid = importedMusicPlaylistUid(path, context: context);
+  final ({MusicPlaylistImportOutcome outcome, String playlistUid, int matched})
+  alreadyImported = (
+    outcome: MusicPlaylistImportOutcome.alreadyImported,
+    playlistUid: uid,
+    matched: 0,
+  );
   bool asNewCopy = false;
-  if (await db.musicPlaylistUidTaken(uid)) {
-    // 歌单还在（getMusicPlaylist 不回软删的），或自动导入：都不再导入。
-    if (!forceNewCopy || await db.getMusicPlaylist(uid) != null) {
-      return (
-        outcome: MusicPlaylistImportOutcome.alreadyImported,
-        playlistUid: uid,
-        matched: 0,
-      );
+  if (!forceNewCopy) {
+    if (!await musicPlaylistFileNeedsAutoImport(db, path, context: context)) {
+      return alreadyImported;
     }
+  } else if (await db.musicPlaylistUidTaken(uid)) {
+    // 手动导入：歌单还在（getMusicPlaylist 不回软删的）就不再导入，删掉了就另建一份。
+    if (await db.getMusicPlaylist(uid) != null) return alreadyImported;
     asNewCopy = true;
   }
   final List<String> trackUids = matchMusicPlaylistEntries(
