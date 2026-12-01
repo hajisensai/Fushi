@@ -11,6 +11,10 @@
 // `FfcCryptoStatus` / …），或在比较 / 模式里的负整数字面量（裸写的域码）——或者调用过一个
 // 「状态码映射函数」（体里有状态码判据、返回非 void 的函数：先映射成失败枚举、稍后再抛的
 // 写法），就报。交给 `throwFfcStatus` 的参数（域的回调）不算。
+//
+// 「抛」按被调函数的体派生，不只看当前函数体里的 `throw`：调用一个本库里返回 `Never`、
+// 或体里（`throwFfcStatus` 的实参之外）有 `throw`、或再调这样的函数的 helper，与就地 `throw`
+// 同等对待——否则判过码后包一层 `Never _raise(...)` 就绕过了单一映射。
 @TestOn('vm')
 library;
 
@@ -97,6 +101,9 @@ final class _Collect extends RecursiveAstVisitor<void> {
   /// 体里有状态码判据、返回非 void / Never 的函数名（状态码映射函数）。
   final Set<String> mappers = <String>{};
 
+  /// 函数名 → 返回 `Never`、体里直接（`throwFfcStatus` 实参之外）有 `throw`、体里调用的函数名。
+  final Map<String, _Fn> functions = <String, _Fn>{};
+
   @override
   void visitPrefixedIdentifier(PrefixedIdentifier node) {
     if (_isStatusTest(node)) tests.add(node);
@@ -121,7 +128,22 @@ final class _Collect extends RecursiveAstVisitor<void> {
     super.visitMethodInvocation(node);
   }
 
+  void _noteFunction(String name, TypeAnnotation? returns, FunctionBody body) {
+    if (name == 'throwFfcStatus') return;
+    final _Collect inner = _Collect();
+    body.accept(inner);
+    functions[name] = _Fn(
+      returnsNever: returns?.toSource() == 'Never',
+      throws: inner.throws.any((ThrowExpression t) => !_inMappingCall(t)),
+      calls: <String>{
+        for (final MethodInvocation m in inner.calls)
+          if (m.target == null && !_inMappingCall(m)) m.methodName.name,
+      },
+    );
+  }
+
   void _noteMapper(String name, TypeAnnotation? returns, FunctionBody body) {
+    _noteFunction(name, returns, body);
     final String r = returns?.toSource() ?? '';
     if (r == 'void' || r == 'Never' || name == 'throwFfcStatus') return;
     final _Collect inner = _Collect();
@@ -146,11 +168,43 @@ final class _Collect extends RecursiveAstVisitor<void> {
   }
 }
 
+final class _Fn {
+  const _Fn({
+    required this.returnsNever,
+    required this.throws,
+    required this.calls,
+  });
+
+  final bool returnsNever;
+  final bool throws;
+  final Set<String> calls;
+}
+
+/// 会抛的本库函数名：返回 `Never`、体里有 `throw`，或（闭包到不动点）调用了会抛的函数。
+Set<String> _throwers(Map<String, _Fn> functions) {
+  final Set<String> out = <String>{
+    for (final MapEntry<String, _Fn> e in functions.entries)
+      if (e.value.returnsNever || e.value.throws) e.key,
+  };
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (final MapEntry<String, _Fn> e in functions.entries) {
+      if (!out.contains(e.key) && e.value.calls.any(out.contains)) {
+        out.add(e.key);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
 /// 一组源文件（路径 → 内容）里的违规：`路径:行  throw 片段`。
 List<String> statusBranchThrows(Map<String, String> sources) {
   final Map<String, (_Collect, CompilationUnit)> parsed =
       <String, (_Collect, CompilationUnit)>{};
   final Set<String> mappers = <String>{};
+  final Map<String, _Fn> functions = <String, _Fn>{};
   for (final MapEntry<String, String> e in sources.entries) {
     final CompilationUnit unit = parseString(
       content: e.value,
@@ -160,13 +214,20 @@ List<String> statusBranchThrows(Map<String, String> sources) {
     final _Collect c = _Collect();
     unit.accept(c);
     mappers.addAll(c.mappers);
+    functions.addAll(c.functions);
     parsed[e.key] = (c, unit);
   }
+  final Set<String> throwers = _throwers(functions);
   final List<String> out = <String>[];
   for (final MapEntry<String, (_Collect, CompilationUnit)> e
       in parsed.entries) {
     final (_Collect c, CompilationUnit unit) = e.value;
-    for (final ThrowExpression t in c.throws) {
+    final List<AstNode> raises = <AstNode>[
+      ...c.throws,
+      for (final MethodInvocation m in c.calls)
+        if (m.target == null && throwers.contains(m.methodName.name)) m,
+    ];
+    for (final AstNode t in raises) {
       if (_inMappingCall(t)) continue;
       final FunctionBody? body = _bodyOf(t);
       if (body == null) continue;
@@ -177,6 +238,7 @@ List<String> statusBranchThrows(Map<String, String> sources) {
       final bool mapped = c.calls.any(
         (MethodInvocation m) =>
             mappers.contains(m.methodName.name) &&
+            !identical(m, t) &&
             !_inMappingCall(m) &&
             before(m),
       );
@@ -226,8 +288,21 @@ int g(int status) {
 void h(int status) {
   if (status != FfcStatus.ok) throw StateError('not ok');
 }
+Never _raise(int code, String path) => throw StateError('code \$code');
+void i(int status, String path) {
+  if (status == FfcStatus.ioError) _raise(status, path);
+}
+void _fail(String path) {
+  _raise(-1, path);
+}
+void j(int status, String path) {
+  if (status != FfcStatus.ok) _fail(path);
+}
 ''';
-    expect(statusBranchThrows(<String, String>{'bad.dart': bad}), hasLength(8));
+    expect(
+      statusBranchThrows(<String, String>{'bad.dart': bad}),
+      hasLength(10),
+    );
     const String good = '''
 void b(int status) {
   if (status == FfcStatus.badInput) return null;
