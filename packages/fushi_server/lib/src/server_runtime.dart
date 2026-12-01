@@ -228,6 +228,9 @@ Future<int> _withInstalledRuntime(
     paths.support.path,
     access: _serverAccess,
   );
+  // 上一个进程硬退出留下的 `running` 刮削 run 收成中断，先于本进程任何刮削批次
+  // （与 app 主进程 initialise 对偶；F8：不再挂在开库的 beforeOpen 里）。
+  await db.interruptStaleVideoSourceScrapeRuns();
   final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);

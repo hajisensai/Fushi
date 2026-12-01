@@ -62,6 +62,7 @@ class AnkiMappings extends Table {
 
 // ── search_history_items ────────────────────────────────────────────
 @DataClassName('SearchHistoryItemRow')
+@TableIndex(name: 'idx_search_history_key', columns: {#historyKey})
 class SearchHistoryItems extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get historyKey => text()();
@@ -71,6 +72,7 @@ class SearchHistoryItems extends Table {
 
 // ── audiobooks ──────────────────────────────────────────────────────
 @DataClassName('AudiobookRow')
+@TableIndex(name: 'idx_audiobooks_book_key', columns: {#bookKey})
 class Audiobooks extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get bookKey => text().unique()();
@@ -87,6 +89,11 @@ class Audiobooks extends Table {
 
 // ── audio_cues ──────────────────────────────────────────────────────
 @DataClassName('AudioCueRow')
+@TableIndex(
+  name: 'idx_audio_cues_book_chapter_sentence',
+  columns: {#bookKey, #chapterHref, #sentenceIndex},
+)
+@TableIndex(name: 'idx_audio_cues_book_key', columns: {#bookKey})
 class AudioCues extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get bookKey => text()();
@@ -106,6 +113,7 @@ class AudioCues extends Table {
 
 // ── srt_books ───────────────────────────────────────────────────────
 @DataClassName('SrtBookRow')
+@TableIndex(name: 'idx_srt_books_book_key', columns: {#bookKey})
 class SrtBooks extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get uid => text().unique()();
@@ -151,6 +159,9 @@ class ReaderPositions extends Table {
 
 // ── bookmarks ─────────────────────────────────────────────────────
 @DataClassName('BookmarkRow')
+@TableIndex.sql(
+  'CREATE INDEX idx_bookmarks_book_uid_created ON bookmarks (book_uid, created_at DESC)',
+)
 class Bookmarks extends Table {
   IntColumn get id => integer().autoIncrement()();
 
@@ -223,6 +234,7 @@ class ReadingHourlyLogs extends Table {
 
 // ── video_watch_statistics ──────────────────────────────────────────
 @DataClassName('VideoWatchStatisticRow')
+@TableIndex(name: 'idx_video_watch_statistics_title', columns: {#title})
 class VideoWatchStatistics extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get title => text()();
@@ -264,6 +276,9 @@ class VideoHourlyLogs extends Table {
 /// [ReadingStatistics] / [VideoWatchStatistics] 互补——那些是「每天总量」，这张是
 /// 「每次 session 一行」，保留精确时刻用于相对时间与按类别筛选。追加式，只增不改。
 @DataClassName('ActivityEventRow')
+@TableIndex.sql(
+  'CREATE INDEX idx_activity_events_timestamp ON activity_events (timestamp_ms DESC)',
+)
 class ActivityEvents extends Table {
   IntColumn get id => integer().autoIncrement()();
 
@@ -658,6 +673,10 @@ class MediaTrackingRemoteEpisodes extends Table {
 
 // ── epub_books ─────────────────────────────────────────────────────
 @DataClassName('EpubBookRow')
+@TableIndex(name: 'idx_epub_books_title', columns: {#title})
+@TableIndex.sql(
+  "CREATE UNIQUE INDEX idx_epub_books_uid ON epub_books (uid) WHERE uid != ''",
+)
 class EpubBooks extends Table {
   // bookKey = sanitizeTtuFilename(title): the cross-device book identity.
   TextColumn get bookKey => text()();
@@ -780,6 +799,7 @@ class BookTags extends Table {
 ///  - 墓碑不变：[BookTagMembershipTombstones] 本就是 (itemKey, mediaType,
 ///    tagName) 通用形，天然覆盖全部 kind。
 @DataClassName('TagAssignmentRow')
+@TableIndex(name: 'idx_tag_assignments_tag_id', columns: {#tagId})
 class TagAssignments extends Table {
   /// 宿主种类：'epub' | 'srt' | 'video' | 'collection' | 'game'。
   TextColumn get mediaKind => text()();
@@ -800,6 +820,9 @@ class TagAssignments extends Table {
 
 // ── profiles ────────────────────────────────────────────────────────
 @DataClassName('ProfileRow')
+@TableIndex.sql(
+  "CREATE UNIQUE INDEX idx_profiles_uid ON profiles (uid) WHERE uid IS NOT NULL AND uid != ''",
+)
 class Profiles extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get name => text().unique()();
@@ -814,6 +837,7 @@ class Profiles extends Table {
 
 // ── profile_settings ────────────────────────────────────────────────
 @DataClassName('ProfileSettingRow')
+@TableIndex(name: 'idx_profile_settings_profile', columns: {#profileId})
 class ProfileSettings extends Table {
   IntColumn get id => integer().autoIncrement()();
   IntColumn get profileId =>
@@ -830,6 +854,7 @@ class ProfileSettings extends Table {
 
 // ── media_type_profiles ─────────────────────────────────────────────
 @DataClassName('MediaTypeProfileRow')
+@TableIndex(name: 'idx_media_type_profiles_profile', columns: {#profileId})
 class MediaTypeProfiles extends Table {
   TextColumn get mediaType => text()();
   IntColumn get profileId =>
@@ -841,6 +866,7 @@ class MediaTypeProfiles extends Table {
 
 // ── book_profiles ───────────────────────────────────────────────────
 @DataClassName('BookProfileRow')
+@TableIndex(name: 'idx_book_profiles_profile', columns: {#profileId})
 class BookProfiles extends Table {
   TextColumn get bookKey => text()();
   IntColumn get profileId =>
@@ -859,6 +885,7 @@ class BookProfiles extends Table {
 // 写入与查询两侧都必须过那个函数，否则用户绑了 `ja` 而书里写 `ja-JP` 会静默
 // 不生效。
 @DataClassName('LanguageProfileRow')
+@TableIndex(name: 'idx_language_profiles_profile', columns: {#profileId})
 class LanguageProfiles extends Table {
   TextColumn get languageTag => text()();
   IntColumn get profileId =>
@@ -993,6 +1020,7 @@ class VideoBooks extends Table {
 /// 存完整词条（expression/reading/glossary）以支持「再次打开显示已收藏 ✓」的
 /// 去重判定与「取消收藏」删除；同时按 dateKey + sourceType 计入各自统计。
 @DataClassName('FavoriteWordRow')
+@TableIndex(name: 'idx_favorite_words_source_type', columns: {#sourceType})
 class FavoriteWords extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get expression => text()();
@@ -1118,6 +1146,10 @@ class MiningStatistics extends Table {
 /// 遗留行按 title 互不合并。迁移按 epub_books/video_books 的 title 唯一匹配回填
 /// （v39 同判据），歧义保持 ''（读取端按 title 回退归并，见 stat_shared）。
 @DataClassName('LookupMiningCounterRow')
+@TableIndex(
+  name: 'idx_lookup_mining_counters_book_title',
+  columns: {#bookKey, #title},
+)
 class LookupMiningCounters extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get bookKey => text().withDefault(const Constant(''))();
@@ -2259,6 +2291,7 @@ class VideoMetadataSeasons extends Table {
 
 // ── video_metadata_episodes ─────────────────────────────────────────
 @DataClassName('VideoMetadataEpisodeRow')
+@TableIndex(name: 'idx_video_metadata_episodes_book', columns: {#bookUid})
 class VideoMetadataEpisodes extends Table {
   IntColumn get id => integer().autoIncrement()();
   IntColumn get seasonId => integer().references(
@@ -2384,6 +2417,10 @@ class VideoMetadataCharacters extends Table {
 
 // ── video_metadata_provider_identities / raw_snapshots ───────────────
 @DataClassName('VideoMetadataProviderIdentityRow')
+@TableIndex(
+  name: 'idx_video_metadata_identity_external',
+  columns: {#provider, #externalId},
+)
 class VideoMetadataProviderIdentities extends Table {
   /// 抓取层稳定键：`<owner-kind>:<owner-key>:<provider>`。
   TextColumn get identityKey => text()();
@@ -2691,6 +2728,9 @@ class VideoSourceScrapeSettings extends Table {
 }
 
 @DataClassName('VideoSourceScrapeRunRow')
+@TableIndex.sql(
+  'CREATE INDEX idx_video_scrape_runs_source_started ON video_source_scrape_runs (source_id, started_at DESC)',
+)
 class VideoSourceScrapeRuns extends Table {
   IntColumn get id => integer().autoIncrement()();
 
@@ -2720,6 +2760,10 @@ class VideoSourceScrapeRuns extends Table {
 
 // ── video_sidecar_artifacts ─────────────────────────────────────────
 @DataClassName('VideoSidecarArtifactRow')
+@TableIndex(
+  name: 'idx_video_sidecar_artifacts_source_run',
+  columns: {#sourceId, #runId},
+)
 class VideoSidecarArtifacts extends Table {
   IntColumn get id => integer().autoIncrement()();
 
@@ -2965,6 +3009,16 @@ class RemoteAudioBindings extends Table {
 }
 
 @DataClassName('VideoDownloadJobRow')
+@TableIndex(
+  name: 'idx_video_download_jobs_backend_task',
+  columns: {#backendKind, #backendTaskId},
+)
+@TableIndex.sql(
+  'CREATE INDEX idx_video_download_jobs_claim ON video_download_jobs (lifecycle, next_attempt_at, priority DESC, created_at)',
+)
+@TableIndex.sql(
+  'CREATE UNIQUE INDEX idx_video_download_jobs_fingerprint_torrent ON video_download_jobs (fingerprint, torrent_hash) WHERE torrent_hash IS NOT NULL',
+)
 class VideoDownloadJobs extends Table {
   /// 调用方生成的稳定任务 id；不能用自增 id 充当跨崩溃幂等键。
   TextColumn get jobId => text()();
@@ -3077,6 +3131,10 @@ abstract final class VideoDownloadJobFileStatus {
 }
 
 @DataClassName('VideoDownloadJobFileRow')
+@TableIndex(
+  name: 'idx_video_download_job_files_job_status',
+  columns: {#jobId, #status},
+)
 class VideoDownloadJobFiles extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get jobId => text().references(
@@ -3130,6 +3188,10 @@ abstract final class VideoDownloadJobSubtitleStatus {
 }
 
 @DataClassName('VideoDownloadJobSubtitleRow')
+@TableIndex(
+  name: 'idx_video_download_job_subtitles_job_status',
+  columns: {#jobId, #status},
+)
 class VideoDownloadJobSubtitles extends Table {
   TextColumn get subtitleId => text()();
   TextColumn get jobId => text().references(
@@ -3171,6 +3233,10 @@ class VideoDownloadJobSubtitles extends Table {
 }
 
 @DataClassName('VideoDownloadSubscriptionRow')
+@TableIndex(
+  name: 'idx_video_download_subscriptions_claim',
+  columns: {#enabled, #nextCheckAt, #claimExpiresAt},
+)
 class VideoDownloadSubscriptions extends Table {
   TextColumn get subscriptionId => text()();
   TextColumn get resourceProvider => text()();
@@ -3252,6 +3318,14 @@ abstract final class VideoDownloadSubscriptionItemStatus {
 }
 
 @DataClassName('VideoDownloadSubscriptionItemRow')
+@TableIndex(
+  name: 'idx_video_download_subscription_items_job',
+  columns: {#jobId},
+)
+@TableIndex(
+  name: 'idx_video_download_subscription_items_state',
+  columns: {#subscriptionId, #status, #season, #episode},
+)
 class VideoDownloadSubscriptionItems extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get subscriptionId => text().references(
@@ -3443,6 +3517,10 @@ class GalgameSources extends Table {
 /// 「投影与事实表不一致」的一整类 bug（它为此写了增量更新 + 校验失败全量重算的兜底）。
 /// 单机游戏库规模是几百游戏 × 几千会话，直接 GROUP BY 聚合即可，一次消掉整类问题。
 @DataClassName('GalgameSessionRow')
+@TableIndex(
+  name: 'idx_galgame_sessions_profile_date',
+  columns: {#profileId, #dateKey},
+)
 class GalgameSessions extends Table {
   IntColumn get id => integer().autoIncrement()();
 
@@ -3499,6 +3577,17 @@ class GalgameSessions extends Table {
 /// 把 legacy 行（v92 前日期）与本表并集（时间上不相交，零合成零双计）。不迁移旧数据：
 /// 日汇总行没 hour、小时行没 title，任何合成都得丢一维或双计。
 @DataClassName('StudySegmentRow')
+@TableIndex(
+  name: 'idx_study_segments_profile_date',
+  columns: {#profileId, #dateKey},
+)
+@TableIndex.sql(
+  'CREATE INDEX idx_study_segments_profile_lookups ON study_segments (profile_id, media_key) WHERE lookups > 0',
+)
+@TableIndex(
+  name: 'idx_study_segments_profile_media',
+  columns: {#profileId, #mediaKind, #mediaKey, #title},
+)
 class StudySegments extends Table {
   /// 写入方生成的幂等键（32 位 hex，见 [FushiDatabase.newStudySegmentUid]）。
   TextColumn get uid => text()();
@@ -3856,6 +3945,9 @@ class VideoFileSpecs extends Table {
 /// 设备本地表（同列于 backup 的 device-local 清单）：提醒是「这台设备还没告诉过
 /// 用户」的本机状态，跨设备各自提醒一次是正确行为，不进备份也不进同步。
 @DataClassName('UpdateFeedEntryRow')
+// v102 起升级路径一直有这两条，新装库此前漏建（F8 声明化时由新装 / 升级等价守卫查出）。
+@TableIndex(name: 'idx_update_feed_kind_seen', columns: {#kind, #seenAt})
+@TableIndex(name: 'idx_update_feed_discovered', columns: {#discoveredAt})
 class UpdateFeedEntries extends Table {
   /// `'<kind>|<targetKey>'`。
   TextColumn get entryId => text()();
@@ -3928,6 +4020,15 @@ abstract final class MangaDownloadJobStatus {
 /// 无路径列：章目录由消费方按 `(bookKey, chapterKey)` 在当前数据根下解析，
 /// 见 `kPathRebaseColumns` 的登记。
 @DataClassName('MangaDownloadJobRow')
+@TableIndex(
+  name: 'idx_manga_download_jobs_identity',
+  columns: {#kind, #bookKey, #chapterKey},
+  unique: true,
+)
+@TableIndex(
+  name: 'idx_manga_download_jobs_status_created',
+  columns: {#status, #createdAt},
+)
 class MangaDownloadJobs extends Table {
   /// 调用方生成的稳定任务 id：`sha256(kind NUL bookKey NUL chapterKey)[:32]`，
   /// 同章重复入队幂等；不能用自增 id 充当跨崩溃幂等键。
@@ -4007,6 +4108,11 @@ class CollectionBookAliases extends Table {
 /// 后按哈希反查仍能命中。作品/分集的 AniDB 原生标题随行保存：没有 MAL/TMDB
 /// 映射时它们是标题搜索的候选，且不必再发一次 FILE 才拿得到。
 @DataClassName('AnidbFileIdentityRow')
+@TableIndex(name: 'idx_anidb_file_identities_anime', columns: {#anidbAnimeId})
+@TableIndex(
+  name: 'idx_anidb_file_identities_path',
+  columns: {#filePath, #fileSize},
+)
 class AnidbFileIdentities extends Table {
   TextColumn get ed2k => text()();
   IntColumn get fileSize => integer()();
@@ -4324,6 +4430,15 @@ class LibraryOrganizeChanges extends Table {
 /// AI 助手的一场对话（整场序列化成 [payloadJson]）。一行 = 一场会话，消息（条目 +
 /// 模型历史）属于这场会话、随它整体存取；会话列表只投影元数据列，不读 [payloadJson]。
 @DataClassName('AiAgentSessionRow')
+@TableIndex(
+  name: 'idx_ai_agent_sessions_origin_updated',
+  columns: {#originPeerId, #updatedAt},
+)
+@TableIndex(
+  name: 'idx_ai_agent_sessions_profile_updated',
+  columns: {#profileUid, #updatedAt},
+)
+@TableIndex(name: 'idx_ai_agent_sessions_updated', columns: {#updatedAt})
 class AiAgentSessions extends Table {
   /// 会话 id（调用方生成）。
   TextColumn get id => text()();
@@ -4362,6 +4477,11 @@ class AiAgentSessions extends Table {
 
 /// AI 助手执行过的一次操作（§5.3）。
 @DataClassName('AiAgentActionRow')
+@TableIndex(name: 'idx_ai_agent_actions_created', columns: {#createdAt})
+@TableIndex(
+  name: 'idx_ai_agent_actions_session',
+  columns: {#sessionId, #createdAt},
+)
 class AiAgentActions extends Table {
   IntColumn get id => integer().autoIncrement()();
 

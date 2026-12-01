@@ -805,19 +805,8 @@ class _HomePageState extends BasePageState<HomePage>
         _triggerFullAutoSync();
       }
       if (startupModules.isEnabled(ModuleId.video)) {
-        unawaited(
-          appModel.database.interruptStaleVideoSourceScrapeRuns().catchError((
-            Object error,
-            StackTrace stackTrace,
-          ) {
-            ErrorLogService.instance.log(
-              'HomePage.interruptStaleVideoScrapeRuns',
-              error,
-              stackTrace,
-            );
-            return 0;
-          }),
-        );
+        // 上一进程遗留的 running 刮削 run 已在 AppModel.initialise 里收成中断（与模块
+        // 开关无关：那是数据对账，不是后台任务），这里不再重复。
         // v77 之前已经存在于库中的来源不会自动重触发扫描。启动时做一次纯本地、
         // 幂等的作品索引，把旧合集/独立电影补成规范 VideoMetadataWork；否则系列页
         // 能看到临时卡片，点进详情却永远只能落到无资料的旧合集视图。

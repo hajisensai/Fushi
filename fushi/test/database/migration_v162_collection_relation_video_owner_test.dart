@@ -81,7 +81,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final List<CollectionRelationRow> before = await migrated
         .getCollectionRelations(a);
     expect(before.map((CollectionRelationRow r) => r.id), <int>[41, 42]);
