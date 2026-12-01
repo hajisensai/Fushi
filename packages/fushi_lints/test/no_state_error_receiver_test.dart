@@ -1,0 +1,157 @@
+import 'package:fushi_lints/src/rules/no_state_error_receiver.dart';
+
+import 'rule_test_base.dart';
+
+/// 账里登记了一处 `on StateError` 的文件（额度 2）。
+const String _allowed = 'lib/sync/game_stream/game_stream_service.dart';
+
+void main() {
+  defineRuleTests<NoStateErrorReceiverTest>(
+    NoStateErrorReceiverTest.new,
+    <String, RuleCase<NoStateErrorReceiverTest>>{
+      'onStateError_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+void f(void Function() body) {
+  try {
+    body();
+  } on StateError {
+    return;
+  }
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+        ]);
+      },
+      'onStateErrorCatch_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+String f(void Function() body) {
+  try {
+    body();
+  } on StateError catch (e) {
+    return e.message;
+  }
+  return '';
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+        ]);
+      },
+      'isAndIsNot_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+bool a(Object e) => e is StateError;
+bool b(Object e) => e is! StateError;
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+          t.lintAt(src, 'StateError', occurrence: 1),
+        ]);
+      },
+      'typedException_subclass_and_throw_clean':
+          (NoStateErrorReceiverTest t) async {
+            // 接具体异常、接 StateError 的具名子类（带名字的契约）、抛 StateError、同名的别的类都不算。
+            await t.assertNoDiagnostics('''
+final class StoreClosed implements Exception {}
+
+class PrefsNotLoadedError extends StateError {
+  PrefsNotLoadedError(super.message);
+}
+
+void f(void Function() body) {
+  try {
+    body();
+  } on StoreClosed {
+    return;
+  } on PrefsNotLoadedError {
+    return;
+  }
+  throw StateError('x');
+}
+
+bool g(Object e) => e is PrefsNotLoadedError;
+''');
+          },
+      'sameNameElsewhere_clean': (NoStateErrorReceiverTest t) async {
+        final String path = t.writePackageFile('lib/src/own.dart', '''
+import 'dart:core' hide StateError;
+
+class StateError implements Exception {}
+
+bool f(Object e) => e is StateError;
+''');
+        await t.assertNoDiagnosticsInFile(path);
+      },
+      'testDirectory_notInScope': (NoStateErrorReceiverTest t) async {
+        final String path = t.writePackageFile('test/a_test.dart', '''
+bool f(Object e) => e is StateError;
+''');
+        await t.assertNoDiagnosticsInFile(path);
+      },
+      'allowance_exactCount_clean': (NoStateErrorReceiverTest t) async {
+        final String path = t.writePackageFile(_allowed, '''
+void f(void Function() body, void Function() other) {
+  try {
+    body();
+  } on StateError {
+    return;
+  }
+  try {
+    other();
+  } on StateError catch (e) {
+    throw ArgumentError(e.message);
+  }
+}
+''');
+        await t.assertNoDiagnosticsInFile(path);
+      },
+      'allowance_exceeded_reportsAll': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+void f(void Function() body) {
+  try {
+    body();
+  } on StateError {
+    return;
+  }
+  try {
+    body();
+  } on StateError {
+    return;
+  }
+  try {
+    body();
+  } on StateError {
+    return;
+  }
+}
+''';
+        final String path = t.writePackageFile(_allowed, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+          t.lintAt(src, 'StateError', occurrence: 1),
+          t.lintAt(src, 'StateError', occurrence: 2),
+        ]);
+      },
+      'allowance_unused_isStale': (NoStateErrorReceiverTest t) async {
+        final String path = t.writePackageFile(_allowed, '''
+void f() {}
+''');
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.staleAllowance(),
+        ]);
+      },
+    },
+  );
+}
+
+class NoStateErrorReceiverTest extends FushiRuleTest {
+  @override
+  String get packageDir => 'packages/fushi_engine';
+
+  @override
+  void setUp() {
+    rule = NoStateErrorReceiver();
+    super.setUp();
+    patchSdkForStateError();
+  }
+}

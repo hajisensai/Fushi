@@ -2,6 +2,7 @@ import 'host_assembly_shape.dart';
 import 'ledger.dart';
 import 'no_legacy_design_import.dart';
 import 'no_raw_design_controls.dart';
+import 'no_state_error_receiver.dart';
 import 'platform_dirs_via_app_paths.dart';
 import 'preferences_via_prefs_core.dart';
 import 'process_entry_claims_scratch_session.dart';
@@ -15,6 +16,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   HostAssemblyShapes.ledger,
   LegacyDesignImports.ledger,
   DesignControls.ledger,
+  StateErrorReceivers.ledger,
   PlatformDirs.ledger,
   PreferencesViaPrefsCore.ledger,
   ProcessEntries.ledger,
