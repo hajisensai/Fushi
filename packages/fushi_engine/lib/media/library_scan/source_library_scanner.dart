@@ -42,6 +42,7 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/video_member_file.dart';
+import 'package:fushi_engine/media/video/video_sidecar.dart' show pickSidecar;
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart'
     show isSourceIncomingPath;
@@ -119,9 +120,6 @@ export 'package:fushi_engine/media/library_scan/library_scan_host.dart'
 /// 「导入文件夹」把目录里每一份 PDF 静默跳过——不报错、不计数，看起来像扫描漏掉了
 /// 文件（用户实报）。导入分流见 [SourceLibraryScanner._importBooks]。
 const Set<String> kScanBookExtensions = <String>{'epub', 'pdf'};
-
-/// Subtitle whitelist shared with the video import dialog (no lrc).
-const Set<String> kScanVideoSubtitleExts = <String>{'srt', 'vtt', 'ass', 'ssa'};
 
 /// 漫画 manifest 扩展名白名单（小写、不带点）。页图目录不靠扩展名代表整卷，
 /// 由 [planScanFromFileList] 按目录结构另行归组。
@@ -1135,6 +1133,7 @@ ScanPlan planScanFromFileList(
   bool collectPureAudio = false,
   p.Context? bookPathContext,
   bool includePdf = true,
+  String subtitleLanguage = '',
 }) {
   // 宿主没有 PDF 栅格化能力（[LibraryScanHost.pdf] 为 null）时 `.pdf` 既不是书也不是
   // 漫画卷：从源头摘掉，后面的书 / 漫画分支都看不到它。
@@ -1257,19 +1256,19 @@ ScanPlan planScanFromFileList(
     if (kVideoExtensions.contains('.$ext') || ext == kStrmExtension) {
       final String dir = p.dirname(e.path);
       final List<String> siblings = namesByDir[dir] ?? const <String>[];
-      final ({String? subtitle, List<String> audio}) sel = selectSidecarNames(
-        mainFileName: e.name,
-        siblingNames: siblings,
-        wantAudio: false,
-        subtitleExts: kScanVideoSubtitleExts,
-        subtitleRule: SidecarSubtitleRule.exactName,
+      // 同名外挂字幕与播放器同一条规则（[pickSidecar]：最长主干认领 + 按首选字幕语言
+      // [subtitleLanguage] 排语言档），不另立一套；不读正文判繁简（规划是纯函数）。
+      final String? subtitle = pickSidecar(
+        p.basenameWithoutExtension(e.name),
+        siblings,
+        langCode: subtitleLanguage,
       );
       final Map<String, String> dirPaths =
           pathByDir[dir] ?? const <String, String>{};
       videos.add(
         ScanVideoItem(
           videoPath: e.path,
-          subtitlePath: sel.subtitle == null ? null : dirPaths[sel.subtitle!],
+          subtitlePath: subtitle == null ? null : dirPaths[subtitle],
         ),
       );
     }
@@ -1358,6 +1357,7 @@ classifySourceListingInBackground(
   bool detectDvdDiscs = false,
   bool collectPureAudio = false,
   bool includePdf = true,
+  String subtitleLanguage = '',
 }) => Isolate.run(() {
   final List<SourceFileEntry> entries = excludeSourceJunkEntries(
     excludeSourceIncomingEntries(
@@ -1378,6 +1378,7 @@ classifySourceListingInBackground(
       detectDvdDiscs: detectDvdDiscs,
       collectPureAudio: collectPureAudio,
       includePdf: includePdf,
+      subtitleLanguage: subtitleLanguage,
     ),
   );
 }, debugName: 'source-scan-classify');
@@ -1915,14 +1916,14 @@ class SourceLibraryScanner {
     DelegatedSourceScan delegated,
     SourceFileSystem? fs,
   ) async {
-    final ({int imported, List<String> discovered, String? error}) result =
-        await delegated(source, fs);
+    final DelegatedScanOutcome result = await delegated(source, fs);
     await _db.updateMediaSourceScanResult(
       id: source.id,
       mediaCount: result.imported,
       lastScannedAt: DateTime.now(),
       lastScanError: result.error,
     );
+    result.afterCommit?.call();
     return SourceScanSummary(
       sourceId: source.id,
       mediaKind: source.mediaKind,
@@ -2057,6 +2058,7 @@ class SourceLibraryScanner {
             collectPureAudio:
                 kind == SourceLibraryKind.video && _host.pureAudio != null,
             includePdf: _host.pdf != null,
+            subtitleLanguage: _host.preferredSubtitleLanguage,
           );
       final List<SourceFileEntry> entries = classified.entries;
       final ScanPlan plan = classified.plan;
@@ -2073,17 +2075,6 @@ class SourceLibraryScanner {
           item.discRootPath,
         for (final ScanDvdDiscItem item in plan.dvdDiscs) item.discRootPath,
       ];
-      // 导入阶段的进度总数 = 下面逐条走一遍的条目（书 / 视频 / 清单 / 漫画三类）；
-      // 蓝光 / DVD 光盘整批交给光盘导入器，数量少，不计。
-      _host.activity.beginImport(
-        source.id,
-        plan.books.length +
-            plan.videos.length +
-            plan.playlists.length +
-            plan.mangas.length +
-            plan.mangaArchives.length +
-            plan.mangaFolders.length,
-      );
       final _EngineKindScanner? engineScan = _kEngineKindScanners[kind];
       if (engineScan == null) {
         // 本宿主登记成已接、却既没有引擎扫描器也没给委托扫描器：宿主装配缺口。
@@ -2157,6 +2148,7 @@ class SourceLibraryScanner {
   }
 
   Future<void> _scanBookKind(_KindScanRun run, _KindScanOutcome out) async {
+    _host.activity.beginImport(run.source.id, run.plan.books.length);
     final _BookImportTally books = await _importBooks(
       run.plan,
       run.source,
@@ -2203,6 +2195,12 @@ class SourceLibraryScanner {
   }
 
   Future<void> _scanVideoKind(_KindScanRun run, _KindScanOutcome out) async {
+    // 导入阶段的进度总数 = 逐条走一遍的视频与清单；蓝光 / DVD 光盘整批交给光盘导入器，
+    // 数量少，不计。
+    _host.activity.beginImport(
+      run.source.id,
+      run.plan.videos.length + run.plan.playlists.length,
+    );
     // 导入前就在库里的行：对账只在它们上面判失效（本轮新导入的行文件必然在，
     // 算进分母会让整库搬家刚好卡在比例阈值上放行）。
     final Set<String>? baselineVideoUids = run.prune
@@ -2351,6 +2349,12 @@ class SourceLibraryScanner {
   }
 
   Future<void> _scanMangaKind(_KindScanRun run, _KindScanOutcome out) async {
+    _host.activity.beginImport(
+      run.source.id,
+      run.plan.mangas.length +
+          run.plan.mangaArchives.length +
+          run.plan.mangaFolders.length,
+    );
     final _MangaVolumeTally manga = await _importManga(
       run.plan,
       run.source,
@@ -2421,6 +2425,13 @@ class SourceLibraryScanner {
     }
   }
 
+  /// 有声书挑字幕的语言：宿主的首选字幕语言；未知时退到学习语言（有声书行在扫描时还
+  /// 没有自己的语言可跟，与本机导入 `kLearningLanguageCode` 同一个默认）。
+  String get _audiobookSubtitleLanguage {
+    final String preferred = _host.preferredSubtitleLanguage.trim();
+    return preferred.isEmpty ? kLearningLanguageCode : preferred;
+  }
+
   /// 有声书来源：按本轮列目录划书、入库 / 就地更新（[importAudiobookSource]）。
   Future<AudiobookSourceTally> _importAudiobooks(
     SourceLibraryRow source,
@@ -2432,7 +2443,9 @@ class SourceLibraryScanner {
       for (final SourceFileEntry e in entries)
         if (!e.isDirectory) e.path,
     ],
-    subtitleLanguage: _host.audiobookSubtitleLanguage,
+    subtitleLanguage: _audiobookSubtitleLanguage,
+    // 有声书的进度总数是划出的书数，不是计划里的条目数。
+    onBegin: (int total) => _host.activity.beginImport(source.id, total),
     onItem: (String path) => _host.activity.reportImportItem(source.id, path),
   );
 

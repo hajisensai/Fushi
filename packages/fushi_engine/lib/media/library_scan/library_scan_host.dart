@@ -189,11 +189,29 @@ abstract interface class PureAudioHandoffPort {
   });
 }
 
+/// 宿主代扫一个来源的结果：本轮新增数、发现的路径与错误；来源行的扫描结果由引擎统一
+/// 回写。
+class DelegatedScanOutcome {
+  const DelegatedScanOutcome({
+    required this.imported,
+    this.discovered = const <String>[],
+    this.error,
+    this.afterCommit,
+  });
+
+  final int imported;
+  final List<String> discovered;
+  final String? error;
+
+  /// 引擎把扫描结果写回来源行**之后**调一次（宿主的收尾：游戏库缓存重载等要看到写回后
+  /// 的来源行）；null = 没有收尾。
+  final void Function()? afterCommit;
+}
+
 /// 由宿主自己实现扫描的种类（音乐走 Rust 胖核心、游戏走游戏库仓储，都在 app）。
 /// [fs] 是调用方注入的文件系统（测试 / 一次性导入），null = 按来源行自己打开。
-/// 返回本轮新增数、发现的路径与错误；来源行的扫描结果由引擎统一回写。
 typedef DelegatedSourceScan =
-    Future<({int imported, List<String> discovered, String? error})> Function(
+    Future<DelegatedScanOutcome> Function(
       SourceLibraryRow source,
       SourceFileSystem? fs,
     );
@@ -252,8 +270,11 @@ abstract interface class LibraryScanHost {
   /// （AI 排序、AI 整理）。
   void onVideoGrouped(List<int> collectionIds);
 
-  /// 有声书挑字幕的语言（配置留空时宿主给学习语言）。
-  String get audiobookSubtitleLanguage;
+  /// 首选字幕语言（语言标签 `ja` / `zh-Hant` …；空串 = 未知 / 自动）。扫描给视频挑同名
+  /// 外挂字幕（与播放器同一条规则 `pickSidecar`：标记对上的先、无标记的次、别的语言不挂）、
+  /// 给有声书挑字幕都按它排序；有声书在它为空时退到学习语言（`kLearningLanguageCode`）。
+  /// app 给偏好（字幕工作台默认语言 > 默认内容语言），服务端给配置 `subtitle_language`。
+  String get preferredSubtitleLanguage;
 
   /// 缺失对账的护栏。
   SourceMissingPrune get prune;

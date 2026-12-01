@@ -254,4 +254,47 @@ void main() {
     expect(second.pruneNotes.single, contains('no book files'));
     expect(await titles(), <String>['Alpha']);
   });
+
+  test('整批换成另一批书（旧的全删、新的同等数量）：本轮新入库的不稀释护栏，旧书全部保留', () async {
+    // 对账只在「本轮导入前就被认领的书」上算比例（扫描器把导入前基线传给对账）。没有
+    // 基线时旧书 12 / 全部 24 = 0.5，刚好不越过阈值，会被整批回收。
+    final Directory a = Directory(p.join(libraryRoot.path, 'A'))..createSync();
+    for (int i = 0; i < 12; i++) {
+      _writeEpub(p.join(a.path, 'old$i.epub'), 'Old $i');
+    }
+    expect((await scan('book')).booksAdded, 12);
+    a.deleteSync(recursive: true);
+    for (int i = 0; i < 12; i++) {
+      _writeEpub(p.join(libraryRoot.path, 'B', 'new$i.epub'), 'New $i');
+    }
+
+    final ScanSummary second = await scan('book');
+
+    expect(second.booksAdded, 12);
+    expect(second.booksPruned, 0);
+    expect(second.pruneSkipped, 1);
+    expect(second.pruneNotes.single, contains('exceeds threshold'));
+    expect(await titles(), hasLength(24));
+    expect(await titles(), containsAll(<String>['Old 0', 'Old 11']));
+  });
+
+  test('漫画根同样形态：旧卷全删、新卷同等数量 → 护栏拦下，旧卷保留', () async {
+    final Directory a = Directory(p.join(libraryRoot.path, 'A'))..createSync();
+    for (int i = 0; i < 12; i++) {
+      _writeMokuro(p.join(a.path, 'old$i'), 'Old $i');
+    }
+    expect((await scan('manga')).mangaAdded, 12);
+    a.deleteSync(recursive: true);
+    for (int i = 0; i < 12; i++) {
+      _writeMokuro(p.join(libraryRoot.path, 'B', 'new$i'), 'New $i');
+    }
+
+    final ScanSummary second = await scan('manga');
+
+    expect(second.mangaAdded, 12);
+    expect(second.mangaPruned, 0);
+    expect(second.pruneSkipped, 1);
+    expect(second.pruneNotes.single, contains('exceeds threshold'));
+    expect(await titles(), hasLength(24));
+  });
 }

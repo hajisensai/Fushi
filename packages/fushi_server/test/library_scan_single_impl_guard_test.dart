@@ -23,7 +23,7 @@ void main() {
 
   test('服务端已接的种类都由引擎扫描器扫（服务端宿主不代扫）', () {
     final ServerLibraryScanHost host = ServerLibraryScanHost(
-      audiobookSubtitleLanguage: 'ja',
+      preferredSubtitleLanguage: 'ja',
       prune: const SourceMissingPrune(),
     );
     for (final SourceLibraryKind kind in SourceLibraryKind.hostedOn(

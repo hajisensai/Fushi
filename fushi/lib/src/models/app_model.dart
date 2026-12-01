@@ -17,7 +17,9 @@ import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
-    show SourceLibraryScanner;
+    show SourceLibraryScanner, appScanSubtitleLanguagePreference;
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
+    show resolveSubtitleLanguageTarget;
 import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
@@ -6256,6 +6258,8 @@ class AppModel
       // 游戏来源扫完 → 游戏库缓存重载 + 新游戏后台补封面（反馈 9Rm_8JEkGM）。
       onGameSourceScanned = (List<String> created) =>
           unawaited(adoptSourceScannedGames(galgameRepo, created));
+      // 来源扫描给视频 / 有声书挑外挂字幕按 app 的首选字幕语言排序。
+      appScanSubtitleLanguagePreference = () => preferredSubtitleLanguageTag;
 
       // Sync-pref maintenance, before any repository loads them or sync runs:
       // 1) recover device-local sync config if a previous backup import crashed
@@ -8565,6 +8569,16 @@ class AppModel
   /// 走 `_prefsRepo?`：几处消费者在 `initState` 里读，偏好仓库尚未就绪（启动早期）
   /// 时应回退「不限」，而不是崩在一个纯锦上添花的默认值上。
   String get jimakuDefaultLanguage => _prefsRepo?.jimakuDefaultLanguage ?? '';
+
+  /// 首选字幕语言标签（`ja` / `zh-Hant` …；`''` = 未知，不猜）：字幕工作台默认语言 >
+  /// 默认内容语言（[resolveSubtitleLanguageTarget]，与播放器挑字幕同一条链，只是没有单个
+  /// 视频的证据）。来源扫描与「导入视频」对话框自动挂同名字幕都按它排序。
+  String get preferredSubtitleLanguageTag =>
+      resolveSubtitleLanguageTarget(
+        explicitSubtitlePreference: jimakuDefaultLanguage,
+        globalDefaultContentLanguage: defaultContentLanguage,
+      )?.tag ??
+      '';
 
   /// 默认内容语言（`''` = 未设置）。见 [PreferencesRepository.defaultContentLanguage]；
   /// 与 [jimakuDefaultLanguage] 同理走 `_prefsRepo?`，偏好未就绪时不表态。

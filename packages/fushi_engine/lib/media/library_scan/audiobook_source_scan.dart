@@ -76,12 +76,14 @@ class AudiobookSourceTally {
 /// 跳过、不认领——那本书不是这个来源导入的，来源不替用户改它。单本失败只记进
 /// [AudiobookSourceTally.failedPaths]，不中断整批。
 ///
-/// [files] 是本轮列目录（已滤掉系统 / 垃圾条目）得到的文件路径；[onItem] 在每本开始前调。
+/// [files] 是本轮列目录（已滤掉系统 / 垃圾条目）得到的文件路径；[onBegin] 在划完书、
+/// 导入开始前调一次（总数 = 划出的书数），[onItem] 在每本开始前调。
 Future<AudiobookSourceTally> importAudiobookSource({
   required FushiDatabase db,
   required SourceLibraryRow source,
   required List<String> files,
   required String subtitleLanguage,
+  void Function(int total)? onBegin,
   void Function(String path)? onItem,
 }) async {
   final BookSourceIndex index = await BookSourceIndex.load(db, source.id);
@@ -96,11 +98,13 @@ Future<AudiobookSourceTally> importAudiobookSource({
   ));
   final String rootPath = source.rootPath;
   int untracked = 0;
+  final List<AudiobookFolder> folders = planAudiobookFolders(
+    rootPath: rootPath,
+    files: files,
+  );
+  onBegin?.call(folders.length);
   try {
-    for (final AudiobookFolder folder in planAudiobookFolders(
-      rootPath: rootPath,
-      files: files,
-    )) {
+    for (final AudiobookFolder folder in folders) {
       onItem?.call(folder.path);
       final String rel = bookSourceRelPath(rootPath, folder.path);
       tally.claims.found.add(rel);

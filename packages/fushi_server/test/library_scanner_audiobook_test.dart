@@ -629,4 +629,27 @@ void main() {
     expect((await scan()).audiobooksUpdated, 0);
     expect(await revision(), r3);
   });
+
+  test('整批换成另一批有声书目录：本轮新入库的不稀释护栏，旧书全部保留', () async {
+    // 对账只在「本轮导入前就被认领的书」上算比例（扫描器把导入前基线传给对账）。没有
+    // 基线时旧书 12 / 全部 24 = 0.5，刚好不越过阈值，会被整批回收。
+    for (int i = 0; i < 12; i++) {
+      _write(p.join(root.path, 'A', 'Old$i', '01.mp3'));
+      _writeText(p.join(root.path, 'A', 'Old$i', 'old$i.srt'), _kSrt);
+    }
+    expect((await scan()).audiobooksAdded, 12);
+    Directory(p.join(root.path, 'A')).deleteSync(recursive: true);
+    for (int i = 0; i < 12; i++) {
+      _write(p.join(root.path, 'B', 'New$i', '01.mp3'));
+      _writeText(p.join(root.path, 'B', 'New$i', 'new$i.srt'), _kSrt);
+    }
+
+    final ScanSummary second = await scan();
+
+    expect(second.audiobooksAdded, 12);
+    expect(second.audiobooksPruned, 0);
+    expect(second.pruneSkipped, 1);
+    expect(second.pruneNotes.single, contains('exceeds threshold'));
+    expect(await db.getAllEpubBooks(), hasLength(24));
+  });
 }

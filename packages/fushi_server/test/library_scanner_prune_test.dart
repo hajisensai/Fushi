@@ -143,4 +143,38 @@ void main() {
     expect(second.videosSkipped, 1);
     expect(await VideoBookRepository(db).listAll(), hasLength(1));
   });
+
+  test('整批换成内容不同的新文件（认不出搬家）：本轮新入库的行不稀释护栏，旧行全部保留', () async {
+    // 对账只在「本轮导入前就在库里的行」上算比例（扫描器把导入前基线传给对账）。没有
+    // 基线时旧行 20 / 全部 40 = 0.5，刚好不越过阈值，会被整批删掉。
+    final Directory a = Directory(p.join(libraryRoot.path, 'A'))..createSync();
+    for (int i = 0; i < 20; i++) {
+      File(p.join(a.path, 'old$i.mkv')).writeAsStringSync('old episode $i');
+    }
+    expect((await scan()).videosAdded, 20);
+    final List<String> oldPaths = <String>[
+      for (final VideoBookRow row in await VideoBookRepository(db).listAll())
+        row.videoPath,
+    ];
+    a.deleteSync(recursive: true);
+    final Directory b = Directory(p.join(libraryRoot.path, 'B'))..createSync();
+    for (int i = 0; i < 20; i++) {
+      File(
+        p.join(b.path, 'new$i.mkv'),
+      ).writeAsStringSync('a re-encoded release, a different file, number $i');
+    }
+
+    final ScanSummary second = await scan();
+
+    expect(second.videosAdded, 20);
+    expect(second.videosPruned, 0);
+    expect(second.pruneSkipped, 1);
+    expect(second.pruneNotes.single, contains('exceeds threshold'));
+    final Set<String> kept = <String>{
+      for (final VideoBookRow row in await VideoBookRepository(db).listAll())
+        row.videoPath,
+    };
+    expect(kept, containsAll(oldPaths));
+    expect(kept, hasLength(40));
+  });
 }

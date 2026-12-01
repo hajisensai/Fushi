@@ -21,8 +21,6 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_dictionary/fushi_dictionary_core.dart'
-    show kLearningLanguageCode;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_facts.dart'
     show organizeEntryKeysAddedSince;
@@ -106,15 +104,17 @@ class ScanSummary {
 /// 跟随服务端语言的提示文案。
 class ServerLibraryScanHost implements LibraryScanHost {
   ServerLibraryScanHost({
-    required this.audiobookSubtitleLanguage,
+    required this.preferredSubtitleLanguage,
     required this.prune,
   });
 
   /// 进程内所有服务端扫描共用一把每来源锁（扫描任务与「移除并清理」不交错）。
   static final SourceScanLocks _locks = SourceScanLocks();
 
+  /// 配置 `subtitle_language`（空串 = 自动）：视频按它挑同名外挂字幕，有声书在它为空时由
+  /// 引擎退到学习语言。
   @override
-  final String audiobookSubtitleLanguage;
+  final String preferredSubtitleLanguage;
 
   /// 旧版服务端扫描进来的书没记来源：重扫按「标题 + 源文件名」认领回来。
   @override
@@ -184,11 +184,6 @@ class LibraryScanner {
   /// 配置 `subtitle_language`；空串 = 自动。
   final String subtitleLanguage;
 
-  /// 有声书挑字幕用的语言：配置留空（自动）时退到学习语言——有声书行在扫描时还没有
-  /// 自己的语言可跟，与 app 本机导入（`kLearningLanguageCode`）同一个默认。
-  String get _audiobookSubtitleLanguage => subtitleLanguage.trim().isEmpty
-      ? kLearningLanguageCode
-      : subtitleLanguage;
   final bool extractCovers;
 
   /// 扫描后是否对账回收「文件已消失」的条目（默认开）。
@@ -209,7 +204,7 @@ class LibraryScanner {
   late final SourceLibraryScanner _engine = SourceLibraryScanner(
     db,
     host: ServerLibraryScanHost(
-      audiobookSubtitleLanguage: _audiobookSubtitleLanguage,
+      preferredSubtitleLanguage: subtitleLanguage,
       prune: SourceMissingPrune(
         enabled: pruneMissing,
         threshold: pruneThreshold,

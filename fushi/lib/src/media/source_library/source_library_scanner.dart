@@ -15,8 +15,6 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
     show BookAudiobookTranscribePort;
-import 'package:fushi_dictionary/fushi_dictionary.dart'
-    show kLearningLanguageCode;
 import 'package:fushi_engine/epub/book_title_conflict.dart'
     show DuplicatePolicy;
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -53,6 +51,11 @@ export 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
     hide SourceLibraryScanner;
 export 'package:fushi/src/media/source_library/source_library_transports.dart'
     show kStreamableVideoSourceTransports;
+
+/// app 的首选字幕语言（语言标签；空串 = 未知）：来源扫描给视频 / 有声书挑外挂字幕按它
+/// 排序（[LibraryScanHost.preferredSubtitleLanguage]）。AppModel 启动时接上偏好（字幕工作台
+/// 默认语言 > 默认内容语言），与 `onMusicSourceScanned` 同一形态。
+String Function()? appScanSubtitleLanguagePreference;
 
 /// 绑了 app 宿主的扫描器。[folderAccess] / [musicAudioIntake] 供测试注入替身。
 class SourceLibraryScanner extends engine.SourceLibraryScanner {
@@ -165,22 +168,28 @@ class AppLibraryScanHost implements LibraryScanHost {
     scheduleAutomaticLibraryOrganize(CollectionShelfDomain.video);
   }
 
+  /// app 偏好的首选字幕语言（[appScanSubtitleLanguagePreference]，AppModel 启动时接上）；
+  /// 没接上（测试 / 启动早期）= 未知。
   @override
-  String get audiobookSubtitleLanguage => kLearningLanguageCode;
+  String get preferredSubtitleLanguage =>
+      appScanSubtitleLanguagePreference?.call() ?? '';
 
   /// app 的来源扫描从一开始就写 `sourceId`：无来源的同名行是手动导入的书。
   @override
   bool get claimsUnsourcedRows => false;
 
-  /// app 上书 / 视频 / 漫画的缺失策略是 keep（种类登记），用不到对账；显式关着。
+  /// 对不对账只由种类登记的缺失策略（[SourceLibraryKind.missingPolicyOn]）决定；app 没有
+  /// `--no-prune` 这类运行时开关，护栏取默认。
   @override
-  SourceMissingPrune get prune => const SourceMissingPrune(enabled: false);
+  SourceMissingPrune get prune => const SourceMissingPrune();
 
   /// 音乐来源（Rust 胖核心 `fushi_music`）：本地走 `scanSource`，网络来源走与视频同一个
   /// 可流播命名空间（SFTP 换进 `sftp://` 稳定地址，播放期经回环中继起播）。FTP 读不了
   /// 区间，如实报错。原生库缺失是部署缺陷，照常抛出不吞。
-  Future<({int imported, List<String> discovered, String? error})>
-  _scanMusicSource(SourceLibraryRow source, SourceFileSystem? fs) async {
+  Future<DelegatedScanOutcome> _scanMusicSource(
+    SourceLibraryRow source,
+    SourceFileSystem? fs,
+  ) async {
     if (source.transport == 'local') {
       try {
         final MusicScanSummary summary = await MusicLibraryScanner(_db)
@@ -191,19 +200,17 @@ class AppLibraryScanHost implements LibraryScanHost {
             );
         // 缺 ReplayGain 标签的新曲目交给后台响度扫描（不阻塞来源扫描收尾）。
         onMusicSourceScanned?.call();
-        return (
+        return DelegatedScanOutcome(
           imported: summary.trackCount,
-          discovered: const <String>[],
           error: summary.errorSummary,
         );
       } on MusicScanRootError catch (e) {
-        return (imported: 0, discovered: const <String>[], error: e.toString());
+        return DelegatedScanOutcome(imported: 0, error: e.toString());
       }
     }
     if (!SourceLibraryKind.music.allowsTransport(source.transport)) {
-      return (
+      return DelegatedScanOutcome(
         imported: 0,
-        discovered: const <String>[],
         error: 'Network music sources support SFTP/WebDAV/AList only',
       );
     }
@@ -232,9 +239,8 @@ class AppLibraryScanHost implements LibraryScanHost {
             ),
             bytes: files as SourceByteReader,
           );
-      return (
+      return DelegatedScanOutcome(
         imported: summary.trackCount,
-        discovered: const <String>[],
         error: summary.errorSummary,
       );
     } on FushiMusicUnavailableError {
@@ -248,7 +254,7 @@ class AppLibraryScanHost implements LibraryScanHost {
         'remote music scan failed for source ${source.id} '
             '(${source.rootPath}): $e\n$stack',
       );
-      return (imported: 0, discovered: const <String>[], error: e.toString());
+      return DelegatedScanOutcome(imported: 0, error: e.toString());
     } finally {
       await opened.close();
     }
@@ -258,16 +264,23 @@ class AppLibraryScanHost implements LibraryScanHost {
   /// （第一层直接含 exe 的目录一条），遍历在找到游戏目录处就停；识别与增量规则见
   /// `game_source_scanner.dart`。只收本地来源（exe 要在本机拉起），网络来源如实报错。
   /// 返回的新增数与其它来源同义：本轮**新增**的条目数（累计数由来源页另查）。
-  Future<({int imported, List<String> discovered, String? error})>
-  _scanGameSource(SourceLibraryRow source, SourceFileSystem? _) async {
+  ///
+  /// 游戏库仓储重载缓存 + 新游戏后台补封面（[onGameSourceScanned]）在引擎把扫描结果写回
+  /// 来源行**之后**触发（[DelegatedScanOutcome.afterCommit]），网络来源 / 列目录失败也触发
+  /// （没有新增也要重载：认领只改索引，但扫描期间别处可能改过库）。
+  Future<DelegatedScanOutcome> _scanGameSource(
+    SourceLibraryRow source,
+    SourceFileSystem? _,
+  ) async {
+    List<String> created = const <String>[];
+    void adopt() => onGameSourceScanned?.call(created);
     if (!SourceLibraryKind.game.allowsTransport(source.transport)) {
-      return (
+      return DelegatedScanOutcome(
         imported: 0,
-        discovered: const <String>[],
         error: 'Game sources support local folders only',
+        afterCommit: adopt,
       );
     }
-    List<String> created = const <String>[];
     try {
       final GameSourceScanResult result = await scanGameSource(
         db: _db,
@@ -276,10 +289,10 @@ class AppLibraryScanHost implements LibraryScanHost {
         recursive: source.recursive,
       );
       created = result.createdGameIds;
-      return (
+      return DelegatedScanOutcome(
         imported: created.length,
         discovered: result.discoveredDirectories,
-        error: null,
+        afterCommit: adopt,
       );
     } on FileSystemException catch (e, stack) {
       // 根不存在 / 列不出：整次扫描没跑，记进来源行（与其它来源同口径）。
@@ -288,11 +301,11 @@ class AppLibraryScanHost implements LibraryScanHost {
         'game scan failed for source ${source.id} (${source.rootPath}): '
             '$e\n$stack',
       );
-      return (imported: 0, discovered: const <String>[], error: e.toString());
-    } finally {
-      // 游戏库仓储重载缓存 + 新游戏后台补封面（没有新增也要重载：认领只改索引，
-      // 但扫描期间别处可能改过库）。
-      onGameSourceScanned?.call(created);
+      return DelegatedScanOutcome(
+        imported: 0,
+        error: e.toString(),
+        afterCommit: adopt,
+      );
     }
   }
 }
