@@ -9910,10 +9910,12 @@ class AppModel
       session,
       () => EmbeddedTorrentMaintenanceTicker(
         slot: _embeddedTorrentHostSlot,
-        saveResume: (_) async => session.postResourceCallback(
-          'torrent.resumeTick',
-          _saveEmbeddedTorrentResume,
-        ),
+        saveResume: (_) async {
+          session.postResourceCallback(
+            'torrent.resumeTick',
+            _saveEmbeddedTorrentResume,
+          );
+        },
         onError: (Object error, StackTrace stack) => ErrorLogService.instance
             .log('AppModel.embeddedTorrentMaintenance', error, stack),
       )..start(),

@@ -1548,7 +1548,7 @@ void main() {
 
         final (_PipelineEnvironment discovery, _, _) = await setUpCompleted(
           organizationPolicy: manualDiscoveryOrganizationPolicy(
-            DiscoveryMediaKind.book,
+            DiscoveryMediaKind.novel,
           ),
         );
         final VideoDownloadJobRow job = (await discovery.database

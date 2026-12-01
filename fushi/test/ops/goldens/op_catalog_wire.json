@@ -206,6 +206,7 @@
     "GET /api/admin/storage/migrate",
     "GET /api/admin/storage/root",
     "GET /api/admin/storage/usage",
+    "POST /api/admin/downloads/:id/relocate",
     "GET /api/admin/extensions/repos",
     "POST /api/admin/extensions/repos",
     "DELETE /api/admin/extensions/repos",
@@ -2370,6 +2371,64 @@
         "required": []
       },
       "needsConfirmation": false
+    },
+    "download.job.relocate": {
+      "describe": {
+        "id": "download.job.relocate",
+        "summary": "Rename or move what a completed download job downloaded, through the download engine so seeding keeps working; library entries follow the new paths. Either moveTo (folder), or fileIndex + name (one file). Only completed video jobs whose torrent is still in its client.",
+        "method": "POST",
+        "path": "/api/admin/downloads/:id/relocate",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Download job id (see `dl ls`).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "moveTo",
+            "type": "string",
+            "description": "Move the whole task to this folder on this device (absolute path). Give either moveTo, or fileIndex + name."
+          },
+          {
+            "name": "fileIndex",
+            "type": "integer",
+            "description": "Rename: index of the file inside the torrent (`dl detail`)."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Rename: new path of that file inside the torrent (`/`-separated, may add sub-folders; cannot leave the torrent)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Download job id (see `dl ls`)."
+          },
+          "moveTo": {
+            "type": "string",
+            "description": "Move the whole task to this folder on this device (absolute path). Give either moveTo, or fileIndex + name."
+          },
+          "fileIndex": {
+            "type": "integer",
+            "description": "Rename: index of the file inside the torrent (`dl detail`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Rename: new path of that file inside the torrent (`/`-separated, may add sub-folders; cannot leave the torrent)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": true
     },
     "downloads.ai-session.cancel": {
       "describe": {
