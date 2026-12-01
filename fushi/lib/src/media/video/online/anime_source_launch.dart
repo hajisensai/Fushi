@@ -11,7 +11,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_source_session.dart';
 import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 

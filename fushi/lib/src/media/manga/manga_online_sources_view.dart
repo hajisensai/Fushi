@@ -124,11 +124,15 @@ class _MangaOnlineSourcesViewState
     final MihonManager? manager = _manager;
     final bool onlineSourcesAvailable =
         StoreRestrictedCapability.onlineMangaSource.isAvailable;
+    // 域说明讲的是 Mihon 扩展：只在宿主真可用时出（组合门）。合规允许但本平台没有
+    // 宿主时这一域照样出现（内置 mokuro.moe），扩展相关的节换成 [_unavailableNote]，
+    // 顶部不再介绍一个用不了的扩展生态。
+    final bool hostAvailable = OnlineSourceKind.manga.isAvailable;
     final OnlineSourcesSection section = widget.section;
     final List<Widget> slivers = <Widget>[
       // 与视频（Aniyomi）/ 小说（LNReader）同一行域说明：讲清扩展是哪个生态的。
       // 仓库页顶部自带信任提示，不再叠这段。
-      if (onlineSourcesAvailable && section != OnlineSourcesSection.stores)
+      if (hostAvailable && section != OnlineSourcesSection.stores)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(bottom: 16),

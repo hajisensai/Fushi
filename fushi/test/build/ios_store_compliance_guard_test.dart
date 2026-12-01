@@ -687,13 +687,41 @@ void main() {
           read('lib/src/pages/implementations/browse_online_sources_view.dart'),
         ),
         contains(
-          'OnlineSourceKind.manga=>'
-          'StoreRestrictedCapability.onlineMangaSource.isAvailable,',
+          'if(visibility.isEnabled(domain.module)&&domain.isDomainAvailable)',
         ),
-        // 漫画域只问合规门、不再叠 Mihon 宿主门：内置 mokuro.moe 不需要扩展宿主，
-        // Linux 上它的开关要有入口（PR #1707 审查）；没有宿主时扩展相关的节由
-        // MangaOnlineSourcesView 自己换成「不可用」说明（上面几条断言钉的就是它）。
-        reason: '浏览页签是否出现漫画域也问同一道合规门。',
+        reason: '浏览页签是否出现某一域只问 OnlineSourceKind 的组合门。',
+      );
+      // 漫画域只问合规门、不再叠 Mihon 宿主门：内置 mokuro.moe 不需要扩展宿主，
+      // Linux 上它的开关要有入口（PR #1707 审查）；没有宿主时扩展相关的节由
+      // MangaOnlineSourcesView 自己换成「不可用」说明（上面几条断言钉的就是它）。
+      // 2026-12 起这条语义收进 OnlineSourceKind：manga 带 hasHostlessSources，
+      // noHost 时 isDomainAvailable 取它，storeRestricted 一律不出现。
+      final String kind = compactCode(
+        read('lib/src/media/online/host/online_source_kind.dart'),
+      );
+      expect(
+        kind,
+        contains(
+          'capability:StoreRestrictedCapability.onlineMangaSource,'
+          'module:ModuleId.manga,',
+        ),
+      );
+      expect(
+        RegExp(
+          r'manga\(capability:StoreRestrictedCapability\.onlineMangaSource,'
+          r'[^)]*hasHostlessSources:true,\)',
+        ).hasMatch(kind),
+        isTrue,
+        reason: '漫画域没有宿主时靠内置 mokuro.moe 出现。',
+      );
+      expect(
+        kind,
+        contains('OnlineSourceAvailability.noHost=>hasHostlessSources,'),
+      );
+      expect(
+        kind,
+        contains('OnlineSourceAvailability.storeRestricted=>false,'),
+        reason: '合规不允许时漫画域整个不出现。',
       );
     });
 

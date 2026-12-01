@@ -14,6 +14,7 @@ import 'package:fushi/src/media/novel/online/lnreader_extensions_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
@@ -214,7 +215,7 @@ void main() {
     );
     final List<LnReaderNovelItem> popular = await settle(
       tester,
-      manager.runtime.popular(installed.id, page: 1, latest: false),
+      _popularPage(manager, installed),
     );
     debugPrint(
       '[lnreader-itest] popular=${popular.length} first=${popular.first.name} filters=${info.filters.length}',
@@ -411,4 +412,21 @@ void main() {
     );
     await popAll(tester, appModel);
   });
+}
+
+/// 热门第一页，经取数会话取（`LnReaderManager.runtime` 对外不带取目录）。
+Future<List<LnReaderNovelItem>> _popularPage(
+  LnReaderManager manager,
+  LnReaderInstalledPlugin plugin,
+) async {
+  final LnReaderSourceSession session = LnReaderSourceSession(
+    manager: manager,
+    plugin: plugin,
+  );
+  await session.prepare();
+  final OnlineBrowsePageResult<LnReaderNovelItem> page = await session.fetch(
+    const OnlineBrowseQuery.listing(LnReaderSourceSession.popularListing),
+    1,
+  );
+  return page.items;
 }

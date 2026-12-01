@@ -15,7 +15,6 @@ import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart'
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_source_session.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:fushi/src/media/online/online_source_browse_page.dart';
 import 'package:fushi/src/media/video/online/anime_source_detail_page.dart';
@@ -294,7 +293,7 @@ class MihonSourceImage extends StatefulWidget {
     this.loadQueue,
   });
 
-  final MihonRuntime runtime;
+  final MihonHostRuntime runtime;
   final MihonCoverCache cache;
   final MihonSourceContext context;
   final String? url;

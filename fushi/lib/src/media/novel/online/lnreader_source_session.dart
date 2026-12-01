@@ -1,14 +1,13 @@
-/// LNReader 插件（小说源）的取数会话（架构重构 M3，审计 ops-reimplements-catalog）。
-///
-/// 浏览页（`LnReaderSourceBrowsePage`）与 AI 操作目录（`online.source.search`）从这里
-/// 取数：先装载插件（拿筛选定义 / 图片请求头），再按列表 / 搜索取页。筛选作用在
-/// `popularNovels` 上（搜索只收关键词）；插件不报「还有下一页」。
-library;
-
-import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/online/host/online_source_session.dart';
+// LNReader 插件（小说源）的取数会话（架构重构 M3，审计 ops-reimplements-catalog）。
+//
+// 浏览页（`LnReaderSourceBrowsePage`）与 AI 操作目录（`online.source.search`）从这里
+// 取数：先装载插件（拿筛选定义 / 图片请求头），再按列表 / 搜索取页。筛选作用在
+// `popularNovels` 上（搜索只收关键词）；插件不报「还有下一页」。
+//
+// 是 `lnreader_manager.dart` 的 part：取目录只在完整的 [LnReaderRuntime] 上，
+// `LnReaderManager.runtime` 对外只给 [LnReaderHostRuntime]，完整类型经库私有的
+// `_runtime` 只给本会话。
+part of 'lnreader_manager.dart';
 
 final class LnReaderSourceSession
     implements OnlineSourceSession<LnReaderNovelItem> {
@@ -57,8 +56,12 @@ final class LnReaderSourceSession
     int page,
   ) async {
     final List<LnReaderNovelItem> response = query.isSearch
-        ? await manager.runtime.search(plugin.id, query: query.text, page: page)
-        : await manager.runtime.popular(
+        ? await manager._runtime.search(
+            plugin.id,
+            query: query.text,
+            page: page,
+          )
+        : await manager._runtime.popular(
             plugin.id,
             page: page,
             latest: query.listingId == latestListing,

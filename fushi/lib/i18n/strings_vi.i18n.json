@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "Seed ${seeders} / đang tải ${leechers}",
   "discovery_source_action_browse": "Duyệt",
   "discovery_source_add_hint_extensions": "Cài từ Tiện ích mở rộng",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Kết nối máy chủ",
   "discovery_source_add_title": "Thêm nguồn",
   "discovery_source_capability_browsable": "Duyệt thư mục hoặc tìm kiếm",

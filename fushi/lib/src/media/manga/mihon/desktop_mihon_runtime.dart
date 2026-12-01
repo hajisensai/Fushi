@@ -495,7 +495,14 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
           ),
         _ => null,
       };
-      if (session != null) await session.shutdown(_http, graceful: true);
+      if (session != null) {
+        await session.shutdown(_http, graceful: true);
+      } else if (state is _SidecarStarting) {
+        // 启动途中失败 / 放弃（DISPOSED、托管失败、端口没报出）：会话没建成，但进程
+        // 可能已经起过、临时目录正等它退出后删。也要等它，「dispose 返回 = 临时目录
+        // 已释放」才在所有路径上成立（BUG-5046）。
+        await state.awaitTempDirRelease();
+      }
     } finally {
       _processContainment.close();
     }
@@ -519,9 +526,10 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
       case _SidecarIdle():
         break;
     }
-    final Future<_SidecarSession> start = _start(_nextGeneration++);
-    final _SidecarStarting starting = _SidecarStarting(start);
+    final _SidecarStarting starting = _SidecarStarting();
     _state = starting;
+    final Future<_SidecarSession> start = _start(_nextGeneration++, starting);
+    starting.session = start;
     final _SidecarSession session;
     try {
       session = await start;
@@ -552,7 +560,12 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     }
   }
 
-  Future<_SidecarSession> _start(int generation) async {
+  /// [starting] 是这次启动在状态机里的占位：进程一起来就把它的临时目录释放登记上去，
+  /// 会话没建成就被 dispose 时由 [dispose] 等它。
+  Future<_SidecarSession> _start(
+    int generation,
+    _SidecarStarting starting,
+  ) async {
     final File java = File(_javaExecutablePath());
     final File server = File(
       p.join(resourceDirectory.path, 'm-extension-server.jar'),
@@ -620,6 +633,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     final Future<void> tempDirRelease = process.exitCode.then(
       (int _) => tempDir.release(),
     );
+    starting.tempDirRelease = tempDirRelease;
     // 起进程之前没有会话可收：启动失败的各条路径只需杀掉这个进程、关掉这两样。
     Future<void> abandon() async {
       process.kill();
@@ -1075,10 +1089,29 @@ final class _SidecarIdle extends _SidecarState {
 }
 
 /// 正在起；并发调用共用这一次启动。
+///
+/// 除了启动的结果，还带着「半成品」的临时目录释放：进程起来之后、会话建成之前
+/// 失败或被放弃时，会话对象不存在，临时目录的释放只挂在这里。
 final class _SidecarStarting extends _SidecarState {
-  const _SidecarStarting(this.session);
+  _SidecarStarting();
 
-  final Future<_SidecarSession> session;
+  /// 这次启动的结果（[DesktopMihonRuntime._start] 一调用就赋值）。
+  late final Future<_SidecarSession> session;
+
+  /// 进程起来后才有：进程退出后删它的 JVM 临时目录（BUG-5046）。
+  Future<void>? tempDirRelease;
+
+  /// 等临时目录释放（上限同 [_SidecarSession.shutdown]：退出屏障不能被删不动的
+  /// 文件拖住，那种目录留给下次启动清扫）。
+  Future<void> awaitTempDirRelease() async {
+    final Future<void>? release = tempDirRelease;
+    if (release == null) return;
+    try {
+      await release.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      // 见上。
+    }
+  }
 }
 
 /// 进程在跑且已就绪。

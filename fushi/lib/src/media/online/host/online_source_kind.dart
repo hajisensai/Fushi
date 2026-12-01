@@ -8,8 +8,8 @@
 /// 2026-12（架构重构 M3，审计 online-gate-two-axes）之前这两道门由每个消费端自己拼：
 /// 视频、小说各有一个组合函数，漫画没有，各入口有的只问合规、有的只问平台——新入口
 /// 只问其一照样能编过，失败是静默的。现在组合只写在 [OnlineSourceKind.availability]，
-/// 消费端只问它（或 [OnlineSourceKind.isAvailable]）；`media/`、`pages/`、`ops/`、
-/// `settings/` 里直接引用平台门由守卫
+/// 消费端只问它（或 [OnlineSourceKind.isAvailable]）；`lib/src` 里在宿主内部与
+/// 装配处之外直接引用平台门（含 `MihonRuntimeFactory.usesDesktopSidecar`）由守卫
 /// `test/build/online_source_gate_guard_test.dart` 拦下。
 ///
 /// 同一个枚举也是 AI 操作目录 `--kind manga|anime|novel` 与「浏览」模块的域：原先

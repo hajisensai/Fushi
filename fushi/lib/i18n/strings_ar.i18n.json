@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "يبذر ${seeders} / يُنزّل ${leechers}",
   "discovery_source_action_browse": "تصفح",
   "discovery_source_add_hint_extensions": "التثبيت من الإضافات",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "ربط خادم",
   "discovery_source_add_title": "إضافة مصدر",
   "discovery_source_capability_browsable": "تصفح المجلدات أو البحث",

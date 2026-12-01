@@ -1,18 +1,14 @@
-/// Mihon / Aniyomi 源的取数会话（架构重构 M3，审计 ops-reimplements-catalog）。
-///
-/// 浏览页（`MihonSourceBrowsePage`）、AI 操作目录（`online.source.search`）、找片渠道
-/// （`MihonVideoAcquisitionBackend`）都从这里取数：同一个「解析上下文 → 取源的默认
-/// 筛选 → 按列表 / 搜索取页」顺序，漫画 / 视频两个调用面的分派也只写这一次。
-library;
-
-import 'package:fushi_core/fushi_core.dart';
-
-import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
-import 'package:fushi/src/media/online/host/online_source_session.dart';
+// Mihon / Aniyomi 源的取数会话（架构重构 M3，审计 ops-reimplements-catalog）。
+//
+// 浏览页（`MihonSourceBrowsePage`）、AI 操作目录（`online.source.search`）、找片渠道
+// （`MihonVideoAcquisitionBackend`）都从这里取数：同一个「解析上下文 → 取源的默认
+// 筛选 → 按列表 / 搜索取页」顺序，漫画 / 视频两个调用面的分派也只写这一次。
+//
+// 是 `mihon_manager.dart` 的 part：取目录的那几个方法只在完整运行时类型
+// （[MihonRuntime] / [AnimeMihonRuntime]）上，`MihonManager` 对外只给窄类型
+// （[MihonHostRuntime] / [AnimeMihonHostRuntime]），完整类型经库私有的
+// `_catalogueRuntime` / `_animeCatalogueRuntime` 只给本会话。
+part of 'mihon_manager.dart';
 
 /// 按扩展包名 + sourceId 找**已启用**的来源行（口径同 [enabledMangaOnlineSources]：
 /// 来源与提供它的扩展都启用）。没有 = 卸载 / 停用。
@@ -68,16 +64,17 @@ final class MihonSourceSession
   Future<void> prepare() async {
     final MihonSourceContext context = await _resolveContext();
     filters = switch (manager.kind) {
-      MihonMediaKind.manga => await manager.runtime.getFilters(
+      MihonMediaKind.manga => await manager._catalogueRuntime.getFilters(
         context.extension,
         context.source,
         preferences: context.preferences,
       ),
-      MihonMediaKind.anime => await manager.animeRuntime.getAnimeFilters(
-        context.extension,
-        context.source,
-        preferences: context.preferences,
-      ),
+      MihonMediaKind.anime =>
+        await manager._animeCatalogueRuntime.getAnimeFilters(
+          context.extension,
+          context.source,
+          preferences: context.preferences,
+        ),
     };
     _context = context;
   }
@@ -107,7 +104,7 @@ final class MihonSourceSession
     final List<MihonFilter> filters = List<MihonFilter>.of(this.filters);
     switch (manager.kind) {
       case MihonMediaKind.manga:
-        final MihonRuntime runtime = manager.runtime;
+        final MihonRuntime runtime = manager._catalogueRuntime;
         final MihonMangaPage response = switch (query.listingId) {
           null => await runtime.search(
             context.extension,
@@ -132,7 +129,7 @@ final class MihonSourceSession
         };
         return (items: response.items, hasNextPage: response.hasNextPage);
       case MihonMediaKind.anime:
-        final AnimeMihonRuntime runtime = manager.animeRuntime;
+        final AnimeMihonRuntime runtime = manager._animeCatalogueRuntime;
         final MihonAnimePage response = switch (query.listingId) {
           null => await runtime.searchAnime(
             context.extension,

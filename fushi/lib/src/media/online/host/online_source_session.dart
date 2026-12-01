@@ -65,7 +65,8 @@ enum OnlineBrowseFilterTarget {
 /// 筛选值的类型随宿主不同（Mihon 是 `MihonFilter` 列表，LNReader 是插件筛选表），
 /// 由具体实现以类型化字段持有；UI 的筛选弹框改的就是那份字段，[fetch] 用它。
 abstract class OnlineSourceSession<T> {
-  /// 进页 / 首次取数前的准备。失败直接抛（宿主原生异常，调用方各自归一化）。
+  /// 进页 / 首次取数前的准备。失败直接抛宿主原生异常；归一成宿主无关的
+  /// `OnlineSourceError` 还没做（BUG-5679），不是设计上留给调用方。
   Future<void> prepare();
 
   /// 浏览列表，[prepare] 之后有效。空 = 只能搜索。

@@ -303,7 +303,7 @@ void main() {
     test('开关缺省值 = 描述表 toggles；没搬的项都登记了原因', () {
       // 缺省值来自 settings-manifest.js 生成的 const 表（与扩展 options.js 同一份，生成表与
       // 描述表一致由 web_browser_extension_settings_manifest_test 守）。
-      final Map<String, bool> defaults = kWebBrowserExtensionToggleDefaults;
+      const Map<String, bool> defaults = kWebBrowserExtensionToggleDefaults;
       expect(defaults, isNotEmpty);
       final Map<String, bool?> ours = <String, bool?>{};
       final Set<String> covered = <String>{};
