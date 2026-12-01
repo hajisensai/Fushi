@@ -2,7 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart'
-    show BatchedStatements, QueryExecutor, QueryInterceptor, Value;
+    show
+        ApplyInterceptor,
+        BatchedStatements,
+        QueryExecutor,
+        QueryInterceptor,
+        Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
