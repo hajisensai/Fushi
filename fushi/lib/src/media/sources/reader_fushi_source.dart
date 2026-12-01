@@ -7,7 +7,6 @@ import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi/src/media/audiobook/srt_book_missing_audio.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/sources/book_cover_file_resolver.dart';
@@ -128,13 +127,28 @@ final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
   return SrtBookRepository(db).listAll();
 });
 
-/// 书架字幕书卡「音频文件丢失」的断链 uid 集合：随 [srtBooksProvider] 每出一份
-/// 新列表异步探一次，卡片 build 只查集合，不再逐卡同步探盘（gap-novelmisc-2）。
+/// 有声书路径体检（[SrtBookRepository.healPaths]）：随 [srtBooksProvider] 每出一份
+/// 新列表在后台 isolate 探一次盘，同一次结论既自愈被旧数据根遗弃的路径，也给出书架
+/// 卡的断链集合。书架 `buildBody` 与书单并列 watch 它，体检只由书单触发、与哪张字幕书卡
+/// 被 build 无关。真改写了行就让书单重读（模型要换成修好的路径）；重读后的这次体检
+/// 已无可修的行，不会再触发。
+final srtBookPathHealthProvider = FutureProvider<AudiobookPathHealth>((
+  ref,
+) async {
+  // 只要库句柄：重算由书单（[srtBooksProvider]）触发，不订阅整个 AppModel。
+  final FushiDatabase db = ref.read(appProvider).database;
+  await ref.watch(srtBooksProvider.future);
+  final AudiobookPathHealth health = await SrtBookRepository(db).healPaths();
+  if (health.rowsChanged > 0) ref.invalidate(srtBooksProvider);
+  return health;
+});
+
+/// 书架字幕书卡「音频文件丢失」的断链 uid 集合：来自 [srtBookPathHealthProvider] 那一次
+/// 探盘，卡片 build 只查集合，不逐卡同步探盘（gap-novelmisc-2）。
 final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   ref,
 ) async {
-  final List<SrtBook> books = await ref.watch(srtBooksProvider.future);
-  return SrtBookMissingAudio.probeMissingUids(books);
+  return (await ref.watch(srtBookPathHealthProvider.future)).missingAudioUids;
 });
 
 /// 每本书的「最后阅读时间」（`reader_positions.updatedAt` 毫秒，key=书稳定身份：
@@ -1132,6 +1146,9 @@ class ReaderFushiSource extends ReaderMediaSource {
                 layout: await DownloadRoot.current(),
               );
           await writeOnlineMangaShelfSidecar(relocated);
+        } on StorageReadonlyException {
+          // 只读不是「删除失败」：原样交给调用面按只读提示 / 回包。
+          rethrow;
         } on Object catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushiSource.deleteBook.keepDownloads',
@@ -1277,6 +1294,8 @@ class ReaderFushiSource extends ReaderMediaSource {
       );
       debugPrint('[ReaderFushiSource] deleteBook: $reason');
       return DeleteBookResult.failure(reason);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushiSource.deleteBook', e, stack);
       debugPrint('[ReaderFushiSource] deleteBook failed: $e');
@@ -1440,6 +1459,8 @@ class ReaderFushiSource extends ReaderMediaSource {
         return DeleteBookResult.failure(reason);
       }
       return DeleteBookResult.success(localFiles: removed.localFiles);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiSource.deleteSrtShelfBook',

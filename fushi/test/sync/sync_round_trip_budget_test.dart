@@ -273,6 +273,9 @@ class _CountingAssetBackend extends FakeSyncBackend {
   }
 }
 
+/// 只跑合集这一个清单类种类（显式选集）。
+const Set<SyncKindId> _collectionsOnly = <SyncKindId>{SyncKindId.collections};
+
 void main() {
   late Directory work;
 
@@ -614,13 +617,13 @@ void main() {
       final int fav = await dbA.createMediaCollection('Fav');
       await dbA.addToCollection(fav, MediaKind.epub, 'x');
       await tick();
-      await orchFor(dbA, a, 'devA').syncCollections(SyncRunReport());
+      await orchFor(dbA, a, 'devA').runKinds(SyncRunReport(), _collectionsOnly);
       await tick();
 
       Future<int> syncB() async {
         b.jsonDownloads = 0;
         final SyncRunReport r = SyncRunReport();
-        await orchFor(dbB, b, 'devB').syncCollections(r);
+        await orchFor(dbB, b, 'devB').runKinds(r, _collectionsOnly);
         expect(r.errors, isEmpty, reason: r.errors.join(' | '));
         await tick();
         return b.jsonDownloads;
@@ -641,7 +644,7 @@ void main() {
       // A 改了合集：版本变了，B 必须重下并看到新成员。
       await dbA.addToCollection(fav, MediaKind.epub, 'y');
       await tick();
-      await orchFor(dbA, a, 'devA').syncCollections(SyncRunReport());
+      await orchFor(dbA, a, 'devA').runKinds(SyncRunReport(), _collectionsOnly);
       await tick();
       expect(await syncB(), 1);
       expect(

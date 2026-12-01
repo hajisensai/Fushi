@@ -89,7 +89,10 @@ void main() {
       addTearDown(backend.close);
 
       // probe = libtorrent 版本串。
-      expect(await backend.probeConnection(), startsWith('libtorrent 2.'));
+      expect(
+        (await backend.probeConnection()).version,
+        startsWith('libtorrent 2.'),
+      );
 
       // 分类目录语义。
       expect(await backend.prepareCategory('hibiki-anime'), isTrue);

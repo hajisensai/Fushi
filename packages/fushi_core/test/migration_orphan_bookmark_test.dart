@@ -139,6 +139,10 @@ void main() {
   test(
     'orphan legacy bookmark prefs are skipped, not aborting the upgrade',
     () async {
+      // 夹具刻意是「当前版本号 + pre-v16 形状」的漂移库（被测的排干逻辑只认这种
+      // 形状），开库对账照生产的补齐处置走，不按测试态的漂移即抛。
+      debugSchemaDriftPolicyOverride = SchemaDriftPolicy.repairAndLog;
+      addTearDown(() => debugSchemaDriftPolicyOverride = null);
       final FushiDatabase db = _openPreV16WithLegacyBookmarkPrefs();
       addTearDown(db.close);
 

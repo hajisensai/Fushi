@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,7 +72,7 @@ class _FakePositionBackend extends InterconnectSyncBackend
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => video[id] ?? _pos(0, 0);
 
   @override
@@ -79,7 +80,7 @@ class _FakePositionBackend extends InterconnectSyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     puts.add('video:$id@$positionMs/$updatedAtMs');
     _put(video, id, positionMs, updatedAtMs);

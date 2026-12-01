@@ -49,7 +49,7 @@ Future<Object?> _call(
     if (route.method != method) continue;
     final Map<String, String>? params = route.match(path);
     if (params == null) continue;
-    return route.handler(
+    return route.invoke(
       method == 'GET'
           ? CtlCall(
               method: method,

@@ -974,8 +974,14 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   /// 订阅所用的观察者（dispose 时退订；那时不再经 ref 读 AppModel）。
   late final RouteObserver<PageRoute<Object?>> _routeObserver =
       _appModel.routeObserver;
-  bool _bookmarked = false;
+
+  /// 前台页是否已收藏：只有地址栏里的星标用它，异步查回来时只重建地址栏。
+  final ValueNotifier<bool> _bookmarked = ValueNotifier<bool>(false);
   Uri? _bookmarkCheckedFor;
+
+  /// 查词弹窗开着（外壳只关心开合：滚动收起判据、返回键）。查词控制器每次弹窗内容
+  /// 变化都会通知，外壳只在开合翻转时重建，弹窗本身由 [SrsCardLookupHost] 自己订阅。
+  bool _lookupOpen = false;
   bool _systemUiHidden = false;
 
   /// 网页全屏期间设的方向集（null = 没动过，见 [_applyFullscreenDisplay]）。
@@ -1036,7 +1042,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       onlineEnabled: () => !(_tabs.activeTab?.incognito ?? false),
     );
     _addressFocus.addListener(_rebuild);
-    _lookup.addListener(_rebuild);
+    _lookup.addListener(_onLookupChanged);
     unawaited(_restore());
   }
 
@@ -1128,7 +1134,10 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     }
     _tabs.dispose();
     _suggestions.dispose();
-    _lookup.dispose();
+    _lookup
+      ..removeListener(_onLookupChanged)
+      ..dispose();
+    _bookmarked.dispose();
     _addressFocus.dispose();
     super.dispose();
   }
@@ -1146,6 +1155,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
 
   void _rebuild() {
     if (mounted) setState(() {});
+  }
+
+  void _onLookupChanged() {
+    final bool open = _lookup.isOpen;
+    if (open == _lookupOpen) return;
+    _lookupOpen = open;
+    _rebuild();
   }
 
   /// 前台标签页换了：改挂监听、重置滚动收起、按新页同步系统栏与书签星标。
@@ -1179,13 +1195,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     final Uri? url = _tabs.activeTab?.url;
     _bookmarkCheckedFor = url;
     if (url == null) {
-      if (_bookmarked && mounted) setState(() => _bookmarked = false);
+      _bookmarked.value = false;
       return;
     }
     unawaited(
       _store.bookmarkForUrl(url).then((WebBrowserBookmark? b) {
         if (!mounted || _tabs.activeTab?.url != url) return;
-        if ((b != null) != _bookmarked) setState(() => _bookmarked = b != null);
+        _bookmarked.value = b != null;
       }, onError: (Object _) {}),
     );
   }
@@ -1524,7 +1540,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   }
 
   WebBrowserBackStep get _backStep => webBrowserBackStep(
-    lookupOpen: _lookup.isOpen,
+    lookupOpen: _lookupOpen,
     canGoBack: _tabs.activeTab?.canGoBack ?? false,
     overlayOpen: _overlayOpen,
     openedByOtherTab: _openedByOtherTab,
@@ -2047,21 +2063,25 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     required WebBrowserSuggestionsDirection direction,
   }) {
     final WebBrowserTab? tab = _tabs.activeTab;
-    return WebBrowserAddressBar(
-      key: _addressBar,
-      url: tab?.url,
-      focusNode: _addressFocus,
-      suggestions: _suggestions,
-      onSubmitted: _submitAddress,
-      onOpenSuggestion: _openSuggestion,
-      bookmarked: _bookmarked,
-      onToggleBookmark: tab?.url != null && !(tab?.incognito ?? true)
-          ? () => unawaited(_toggleBookmark())
-          : null,
-      onReload: reloadInside && tab?.url != null ? _reload : null,
-      incognito: tab?.incognito ?? false,
-      insecure: tab?.error?.kind == WebBrowserLoadErrorKind.certificate,
-      direction: direction,
+    return ValueListenableBuilder<bool>(
+      valueListenable: _bookmarked,
+      builder: (BuildContext context, bool bookmarked, Widget? _) =>
+          WebBrowserAddressBar(
+            key: _addressBar,
+            url: tab?.url,
+            focusNode: _addressFocus,
+            suggestions: _suggestions,
+            onSubmitted: _submitAddress,
+            onOpenSuggestion: _openSuggestion,
+            bookmarked: bookmarked,
+            onToggleBookmark: tab?.url != null && !(tab?.incognito ?? true)
+                ? () => unawaited(_toggleBookmark())
+                : null,
+            onReload: reloadInside && tab?.url != null ? _reload : null,
+            incognito: tab?.incognito ?? false,
+            insecure: tab?.error?.kind == WebBrowserLoadErrorKind.certificate,
+            direction: direction,
+          ),
     );
   }
 
@@ -2336,20 +2356,29 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     );
   }
 
+  /// 加载进度线：只有它订阅前台页的 [WebBrowserTab.progressListenable]，进度每变一个
+  /// 百分点只重建这一条线，外壳不跟着重建。
   Widget _progressLine(BuildContext context) {
     final WebBrowserTab? tab = _tabs.activeTab;
     final bool loading = tab?.loading ?? false;
+    Widget line(double value) => FushiLinearProgressIndicator(
+      key: const ValueKey<String>('web-browser-progress'),
+      value: value,
+      minHeight: 2,
+      backgroundColor: Colors.transparent,
+    );
     return SizedBox(
       height: 2,
       child: AnimatedOpacity(
         opacity: loading ? 1 : 0,
         duration: fushiMotionDuration(context, FushiMotion.short),
-        child: FushiLinearProgressIndicator(
-          key: const ValueKey<String>('web-browser-progress'),
-          value: loading ? tab!.progress : 1,
-          minHeight: 2,
-          backgroundColor: Colors.transparent,
-        ),
+        child: tab == null || !loading
+            ? line(1)
+            : ValueListenableBuilder<double>(
+                valueListenable: tab.progressListenable,
+                builder: (BuildContext context, double value, Widget? _) =>
+                    line(value),
+              ),
       ),
     );
   }
@@ -2864,7 +2893,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       webBrowserToolbarCollapsible(layout: layout, size: size) &&
       webBrowserCollapseOnScroll(_prefs) &&
       !_addressFocus.hasFocus &&
-      !_lookup.isOpen;
+      !_lookupOpen;
 
   /// 软键盘避让（本页不经 Scaffold，得自己做 Scaffold 的 resizeToAvoidBottomInset）：
   /// 整个壳底边让到键盘上方——竖屏底栏（地址栏）随键盘上移不被盖住，网页区域跟着

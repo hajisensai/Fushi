@@ -2218,8 +2218,8 @@ class _RecommendedFontsPageState extends State<RecommendedFontsPage> {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final List<RecommendedFont> selectable = _selectable;
-    return AdaptiveSettingsScaffold(
-      title: Text(t.custom_fonts_recommended),
+    return SettingsKitScaffold.list(
+      title: t.custom_fonts_recommended,
       bottom: _selected.isEmpty
           ? null
           : BatchActionBar(

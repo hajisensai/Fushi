@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -80,30 +81,33 @@ class SrtBookRepository {
 
   final FushiDatabase _db;
 
-  /// 书架 / 媒体源列出用的全量读取。列出前顺手自愈被旧数据根遗弃的绝对路径
-  /// （[repairMovedPaths]）——范式同 `VideoBookRepository.listForShelf` 对封面的
-  /// 自愈（TODO-1255）。
+  /// 书架 / 媒体源列出用的全量读取：只读库，不碰文件系统。
+  ///
+  /// 断链自愈与「音频文件丢失」判定是 [healPaths]，由书架在后台跑（审计
+  /// srt-listall-sync-stat-every-path：以前每次列书都先在调用方 isolate 上对两张表
+  /// 每个路径同步 stat，书单越大、盘越慢，列书越卡）。
   Future<List<SrtBook>> listAll() async {
-    await repairMovedPaths();
     final rows = await _db.getAllSrtBooks();
     return rows.map(_rowToModel).toList();
   }
 
-  /// BUG-1575 第二步：自愈已经落在用户库里的坏路径。
+  /// BUG-1575 第二步：自愈已经落在用户库里的坏路径，并给出书架要的断链结论。
   ///
   /// 合并导入曾把 `srt_books` 四列**逐列原样**插进本机库而不做路径 rebase，于是
   /// 跨包名迁移（hibiki -> fushi）后行里指着**旧**数据根。修好导入代码救不了已经
   /// 坏掉的库，只能在读取侧自愈。
   ///
-  /// 为什么挂在列出路径上，而不是「迁移导入完成后跑一次」或「启动时一次性修复」：
+  /// 为什么随书架读取跑，而不是「迁移导入完成后跑一次」或「启动时一次性修复」：
   /// 前者追不上已经迁移完（中转文件已删、完成标志已写）的设备；后者要多扛一个
   /// 「跑过了没」的 pref 状态，而且那个标志一旦为真，未来任何一次数据根变动都
-  /// 不再自愈。挂在列出路径上零额外状态、天然幂等，且用户看见症状的那一屏正好
-  /// 就是修复发生的那一屏。
+  /// 不再自愈。随书架跑零额外状态、天然幂等，且用户看见症状的那一屏正好就是修复
+  /// 发生的那一屏。
   ///
-  /// 代价：健康库里每行几次 stat，且**不构造 relocator、不扫目录**（书架本来就
-  /// 要为「重新定位」按钮对同一批路径跑 `AudiobookStorage.hasMissingPaths`）。
-  /// 判据与保守策略见 [AudiobookPathRelocator]。
+  /// **一次探盘、两处复用、不在调用方 isolate 上**：两张表的全部路径交给后台 isolate
+  /// （[Isolate.run]）去重后各探一次，同一份结论既决定要不要修，也直接给出书架卡
+  /// 「音频文件丢失」的 uid 集合（[AudiobookPathHealth.missingAudioUids]）——以前书架
+  /// 为后者对同一批路径再探一遍。健康库**不构造 relocator、不扫目录、不解析数据根**；
+  /// 有断链才解析数据根，再到后台 isolate 里跑 [AudiobookPathRelocator]。
   ///
   /// **两张表一起修**（反馈 XDtB1kYT0C）：EPUB 有声书的音频路径同时落在
   /// `audiobooks` 行与它配对的 `srtbook_epub_<bookKey>` 行里（同一批文件）。以前
@@ -115,24 +119,52 @@ class SrtBookRepository {
   /// 两行才不会分叉。
   ///
   /// [audiobooksRoot] 默认惰性取 [AudiobookStorage.audiobooksRootDir]（只在真有
-  /// 断链行时才解析）；解析失败（纯 Dart 单测、无 path_provider）降级为不修，
-  /// **绝不让列书本身失败**。返回真改写了的行数（两表合计）。
-  Future<int> repairMovedPaths({
+  /// 断链行时才解析）；解析失败（纯 Dart 单测、无 path_provider）降级为不修、仍给出
+  /// 断链结论，**绝不让书架失败**。[exists] / [listEntries] 只给测试替身用，会被拷进
+  /// 后台 isolate（不能捕获不可发送的对象）。
+  Future<AudiobookPathHealth> healPaths({
     String? audiobooksRoot,
     bool Function(String path)? exists,
     List<String> Function(String root)? listEntries,
   }) async {
     final List<SrtBookRow> rows = await _db.getAllSrtBooks();
     final List<AudiobookRow> audiobookRows = await _db.getAllAudiobooks();
-    final bool Function(String) probe =
-        exists ?? AudiobookPathRelocator.defaultExists;
-    if (!rows.any((SrtBookRow r) => _hasMissingPath(r, probe)) &&
-        !audiobookRows.any(
-          (AudiobookRow r) => _audiobookHasMissingPath(r, probe),
-        )) {
-      return 0;
-    }
+    final List<_PathRecord> records = <_PathRecord>[
+      for (final SrtBookRow r in rows)
+        _PathRecord(
+          isSrtBook: true,
+          key: r.uid,
+          audioRoot: r.audioRoot,
+          primaryPath: r.srtPath,
+          coverPath: r.coverPath,
+          audioPathsJson: r.audioPathsJson,
+        ),
+      for (final AudiobookRow r in audiobookRows)
+        _PathRecord(
+          isSrtBook: false,
+          key: r.bookKey,
+          audioRoot: r.audioRoot,
+          primaryPath: r.alignmentPath,
+          coverPath: null,
+          audioPathsJson: r.audioPathsJson,
+        ),
+    ];
+    if (records.isEmpty) return const AudiobookPathHealth.healthy();
 
+    final Set<String> missing = await Isolate.run(
+      () => _probeMissing(
+        records,
+        exists ?? AudiobookPathRelocator.defaultExists,
+      ),
+      debugName: 'audiobook-path-probe',
+    );
+    if (missing.isEmpty) return const AudiobookPathHealth.healthy();
+
+    final List<_PathRecord> broken = <_PathRecord>[
+      for (final _PathRecord r in records)
+        if (r.allPaths().any(missing.contains)) r,
+    ];
+    List<_PathRepair> repairs = const <_PathRepair>[];
     String? root = audiobooksRoot;
     if (root == null) {
       try {
@@ -141,138 +173,63 @@ class SrtBookRepository {
         fushiDebugPrint(
           '[fushi-audio] srt path repair skipped (no documents root): $e',
         );
-        return 0;
+      }
+    }
+    if (root != null) {
+      final String audiobooksRootPath = root;
+      final ({List<_PathRepair> repairs, String stats}) planned =
+          await Isolate.run(
+            () => _planRepairs(
+              broken,
+              audiobooksRoot: audiobooksRootPath,
+              exists: exists,
+              listEntries: listEntries,
+            ),
+            debugName: 'audiobook-path-repair',
+          );
+      repairs = planned.repairs;
+      if (planned.stats.isNotEmpty) {
+        fushiDebugPrint(
+          '[fushi-audio] srt path repair: rows=${repairs.length} '
+          '${planned.stats} root=$root',
+        );
       }
     }
 
-    final AudiobookPathRelocator relocator = AudiobookPathRelocator(
-      audiobooksRoot: root,
-      exists: exists,
-      listEntries: listEntries,
+    final Map<String, _PathRepair> repairedSrt = <String, _PathRepair>{};
+    for (final _PathRepair fix in repairs) {
+      final _PathRecord r = fix.record;
+      if (r.isSrtBook) {
+        repairedSrt[r.key] = fix;
+        await _db.updateSrtBookPaths(
+          r.key,
+          audioRoot: fix.audioRoot,
+          audioPathsJson: fix.audioPathsJson,
+          srtPath: fix.primaryPath,
+          coverPath: fix.coverPath,
+        );
+      } else {
+        await _db.updateAudiobookPaths(
+          r.key,
+          audioRoot: fix.audioRoot,
+          audioPathsJson: fix.audioPathsJson,
+          alignmentPath: fix.primaryPath,
+        );
+      }
+    }
+
+    // 书架「音频文件丢失」：只看 files 模式（`audioPaths`），修完仍断的才算。修好的路径
+    // 是 relocator 确认过存在的候选，所以按修后的列表查断链集合即可，不再探盘。
+    final Set<String> missingAudioUids = <String>{
+      for (final _PathRecord r in broken)
+        if (r.isSrtBook &&
+            r.audioPathsAfter(repairedSrt[r.key]).any(missing.contains))
+          r.key,
+    };
+    return AudiobookPathHealth(
+      rowsChanged: repairs.length,
+      missingAudioUids: missingAudioUids,
     );
-    int rowsChanged = 0;
-    for (final SrtBookRow row in rows) {
-      final String? newAudioRoot = row.audioRoot == null
-          ? null
-          : relocator.relocate(row.audioRoot!);
-      final String? newSrtPath = relocator.relocate(row.srtPath);
-      final String? newCover = row.coverPath == null
-          ? null
-          : relocator.relocate(row.coverPath!);
-      final String? newPathsJson = _relocateAudioPathsJson(
-        row.audioPathsJson,
-        relocator,
-        row.uid,
-      );
-      if (newAudioRoot == null &&
-          newSrtPath == null &&
-          newCover == null &&
-          newPathsJson == null) {
-        continue;
-      }
-      await _db.updateSrtBookPaths(
-        row.uid,
-        audioRoot: newAudioRoot,
-        audioPathsJson: newPathsJson,
-        srtPath: newSrtPath,
-        coverPath: newCover,
-      );
-      rowsChanged++;
-    }
-    for (final AudiobookRow row in audiobookRows) {
-      final String? newAudioRoot = row.audioRoot == null
-          ? null
-          : relocator.relocate(row.audioRoot!);
-      final String? newAlignment = relocator.relocate(row.alignmentPath);
-      final String? newPathsJson = _relocateAudioPathsJson(
-        row.audioPathsJson,
-        relocator,
-        row.bookKey,
-      );
-      if (newAudioRoot == null &&
-          newAlignment == null &&
-          newPathsJson == null) {
-        continue;
-      }
-      await _db.updateAudiobookPaths(
-        row.bookKey,
-        audioRoot: newAudioRoot,
-        audioPathsJson: newPathsJson,
-        alignmentPath: newAlignment,
-      );
-      rowsChanged++;
-    }
-    if (!relocator.stats.isEmpty) {
-      fushiDebugPrint(
-        '[fushi-audio] srt path repair: rows=$rowsChanged '
-        '${relocator.stats} root=$root',
-      );
-    }
-    return rowsChanged;
-  }
-
-  /// 返回改写后的 JSON；**null = 保持原值**（无一条需要改，或值本身不是 JSON
-  /// 字符串列表）。坏值不得中断整批自愈。
-  static String? _relocateAudioPathsJson(
-    String? json,
-    AudiobookPathRelocator relocator,
-    String uid,
-  ) {
-    if (json == null) return null;
-    late final List<String> paths;
-    try {
-      final dynamic decoded = jsonDecode(json);
-      if (decoded is! List) return null;
-      paths = decoded.whereType<String>().toList();
-    } catch (e) {
-      fushiDebugPrint(
-        '[fushi-audio] srt path repair: bad audioPathsJson for '
-        '$uid: $e',
-      );
-      return null;
-    }
-    bool changed = false;
-    final List<String> out = paths.map((String path) {
-      final String? fixed = relocator.relocate(path);
-      if (fixed == null) return path;
-      changed = true;
-      return fixed;
-    }).toList();
-    return changed ? jsonEncode(out) : null;
-  }
-
-  static bool _hasMissingPath(SrtBookRow row, bool Function(String) probe) =>
-      _anyMissing(
-        <String?>[row.audioRoot, row.srtPath, row.coverPath],
-        row.audioPathsJson,
-        probe,
-      );
-
-  static bool _audiobookHasMissingPath(
-    AudiobookRow row,
-    bool Function(String) probe,
-  ) => _anyMissing(
-    <String?>[row.audioRoot, row.alignmentPath],
-    row.audioPathsJson,
-    probe,
-  );
-
-  static bool _anyMissing(
-    List<String?> paths,
-    String? audioPathsJson,
-    bool Function(String) probe,
-  ) {
-    bool broken(String? path) =>
-        path != null && path.isNotEmpty && !probe(path);
-    if (paths.any(broken)) return true;
-    if (audioPathsJson == null) return false;
-    try {
-      final dynamic decoded = jsonDecode(audioPathsJson);
-      if (decoded is! List) return false;
-      return decoded.whereType<String>().any(broken);
-    } catch (_) {
-      return false;
-    }
   }
 
   Future<SrtBook?> findByUid(String uid) async {
@@ -795,4 +752,151 @@ class SrtBookRepository {
     book.language = r.language;
     return book;
   }
+}
+
+/// [SrtBookRepository.healPaths] 的结论。
+class AudiobookPathHealth {
+  const AudiobookPathHealth({
+    required this.rowsChanged,
+    required this.missingAudioUids,
+  });
+
+  const AudiobookPathHealth.healthy()
+    : rowsChanged = 0,
+      missingAudioUids = const <String>{};
+
+  /// 真改写了的行数（`srt_books` 与 `audiobooks` 合计）。
+  final int rowsChanged;
+
+  /// 自愈之后 files 模式音频（`audioPaths`）仍有断链的字幕书 uid——书架卡的
+  /// 「音频文件丢失」错误态读它，build 里不探盘。
+  final Set<String> missingAudioUids;
+}
+
+/// 一行（`srt_books` 或 `audiobooks`）里登记的路径，纯数据：要拷进后台 isolate。
+final class _PathRecord {
+  const _PathRecord({
+    required this.isSrtBook,
+    required this.key,
+    required this.audioRoot,
+    required this.primaryPath,
+    required this.coverPath,
+    required this.audioPathsJson,
+  });
+
+  /// true = `srt_books` 行（[key] 是 uid），false = `audiobooks` 行（[key] 是 bookKey）。
+  final bool isSrtBook;
+  final String key;
+  final String? audioRoot;
+
+  /// `srt_books.srt_path` / `audiobooks.alignment_path`。
+  final String? primaryPath;
+
+  /// 只有 `srt_books` 有封面列。
+  final String? coverPath;
+  final String? audioPathsJson;
+
+  /// `audio_paths_json` 解出的文件列表；空值 / 坏值为空表（坏值不中断整批）。
+  List<String> audioPaths() => SrtBookRepository._decodePaths(audioPathsJson);
+
+  /// [repair] 落库之后这一行的文件列表（没改写音频列时就是原列表）。
+  List<String> audioPathsAfter(_PathRepair? repair) {
+    final String? fixed = repair?.audioPathsJson;
+    return fixed == null ? audioPaths() : SrtBookRepository._decodePaths(fixed);
+  }
+
+  /// 这一行要探的全部非空路径。
+  Iterable<String> allPaths() sync* {
+    for (final String? path in <String?>[audioRoot, primaryPath, coverPath]) {
+      if (path != null && path.isNotEmpty) yield path;
+    }
+    for (final String path in audioPaths()) {
+      if (path.isNotEmpty) yield path;
+    }
+  }
+}
+
+/// 一行的改写：字段为 null = 保持原值。
+final class _PathRepair {
+  const _PathRepair(
+    this.record, {
+    required this.audioRoot,
+    required this.primaryPath,
+    required this.coverPath,
+    required this.audioPathsJson,
+  });
+
+  final _PathRecord record;
+  final String? audioRoot;
+  final String? primaryPath;
+  final String? coverPath;
+  final String? audioPathsJson;
+}
+
+/// 后台 isolate：两张表的路径去重后各探一次，返回不存在的那些。
+Set<String> _probeMissing(
+  List<_PathRecord> records,
+  bool Function(String path) exists,
+) {
+  final Set<String> seen = <String>{};
+  final Set<String> missing = <String>{};
+  for (final _PathRecord r in records) {
+    for (final String path in r.allPaths()) {
+      if (seen.add(path) && !exists(path)) missing.add(path);
+    }
+  }
+  return missing;
+}
+
+/// 后台 isolate：对有断链的行跑 [AudiobookPathRelocator]，返回要改写的行与统计。
+({List<_PathRepair> repairs, String stats}) _planRepairs(
+  List<_PathRecord> broken, {
+  required String audiobooksRoot,
+  required bool Function(String path)? exists,
+  required List<String> Function(String root)? listEntries,
+}) {
+  final AudiobookPathRelocator relocator = AudiobookPathRelocator(
+    audiobooksRoot: audiobooksRoot,
+    exists: exists,
+    listEntries: listEntries,
+  );
+  String? relocate(String? path) =>
+      path == null ? null : relocator.relocate(path);
+  final List<_PathRepair> repairs = <_PathRepair>[];
+  for (final _PathRecord r in broken) {
+    final String? audioRoot = relocate(r.audioRoot);
+    final String? primary = relocate(r.primaryPath);
+    final String? cover = relocate(r.coverPath);
+    String? audioPathsJson;
+    final List<String> paths = r.audioPaths();
+    if (paths.isNotEmpty) {
+      bool changed = false;
+      final List<String> out = <String>[
+        for (final String path in paths) relocator.relocate(path) ?? path,
+      ];
+      for (int i = 0; i < out.length; i++) {
+        if (out[i] != paths[i]) changed = true;
+      }
+      if (changed) audioPathsJson = jsonEncode(out);
+    }
+    if (audioRoot == null &&
+        primary == null &&
+        cover == null &&
+        audioPathsJson == null) {
+      continue;
+    }
+    repairs.add(
+      _PathRepair(
+        r,
+        audioRoot: audioRoot,
+        primaryPath: primary,
+        coverPath: cover,
+        audioPathsJson: audioPathsJson,
+      ),
+    );
+  }
+  return (
+    repairs: repairs,
+    stats: relocator.stats.isEmpty ? '' : '${relocator.stats}',
+  );
 }

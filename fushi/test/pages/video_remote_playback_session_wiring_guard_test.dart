@@ -35,9 +35,9 @@ void main() {
     expect(src.contains('InterconnectRemotePlaybackSession('), isTrue);
   });
 
-  test('每一集载入（_loadRemoteEpisode）的开播位置经 startPositionFor 三方判定', () {
+  test('每一集载入（_loadRemoteStream）的开播位置经 startPositionFor 三方判定', () {
     final String load = _flat(
-      region('Future<void> _loadRemoteEpisode(', '\n  }\n'),
+      region('Future<void> _loadRemoteStream(', '\n  }\n'),
     );
     // 互联 host 只经 interconnectHostOf 认（sync_remote_channel_guard_test 钉住全仓
     // 只此一处类型判定）。显式起点（换画质 / 换线路回到当前位置、卡片回看）不经三方
@@ -47,7 +47,7 @@ void main() {
       load,
       contains(
         'InterconnectSyncBackend?startHost=remoteEpisodeStartUsesThreeWay('
-        'episodeIndex:startEp,intent:startIntent,'
+        'episodeIndex:startKey.episodeIndex,intent:startIntent,'
         'sourceReviewActive:_sourceReviewActive)?interconnectHostOf(client):null;',
       ),
     );
@@ -61,10 +61,7 @@ void main() {
 
   test('互联分支的实时上报经同一个远端播放会话', () {
     final String persist = _flat(
-      region(
-        'Future<void> _persistRemotePosition(String uid, int posMs) async {',
-        'Future<void> _persistRemotePositionAndReportPlaybackStopped',
-      ),
+      region('Future<void> _persistRemotePosition(', '\n  }\n'),
     );
     expect(persist, contains('?interconnectHostOf(client):null;'));
     expect(persist, contains('_remoteSessionFor(reportHost).report('));

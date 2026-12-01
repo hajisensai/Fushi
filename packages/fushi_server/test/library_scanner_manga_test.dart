@@ -128,7 +128,11 @@ void main() {
   });
 
   Future<ScanSummary> scan() => scanner.scanAll(<LibraryRootConfig>[
-    LibraryRootConfig(id: 'm', path: libraryRoot.path, kind: 'manga'),
+    LibraryRootConfig(
+      id: 'm',
+      path: libraryRoot.path,
+      kind: SourceLibraryKind.manga,
+    ),
   ]);
 
   Future<void> expectMangaArtifacts(EpubBookRow book) async {

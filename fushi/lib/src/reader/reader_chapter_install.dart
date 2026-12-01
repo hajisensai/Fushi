@@ -40,7 +40,7 @@ Future<void> runReaderChapterInstall({
   final bool installed;
   try {
     installed = await installEngine();
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     logFailure('installEngine', e, stack);
     if (position.hostActive) {
       position.dispatch(
@@ -58,7 +58,7 @@ Future<void> runReaderChapterInstall({
     if (!isCurrent()) return;
     try {
       await step.run();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       logFailure(step.name, e, stack);
     }
   }

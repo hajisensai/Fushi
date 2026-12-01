@@ -150,6 +150,7 @@ void main() {
         h.controller.awaitImageChapterPause().then((_) => firstDone = true),
       );
       await Future<void>.delayed(beforeCancel);
+      h.platform.playCalls = 0;
       unawaited(
         h.controller.awaitImageChapterPause().then((_) => secondDone = true),
       );
@@ -157,8 +158,14 @@ void main() {
 
       expect(firstDone, isTrue, reason: '被重入顶掉的上一轮必须立刻返回，不得挂起');
       expect(secondDone, isFalse, reason: '新一轮仍在停留中');
+      expect(h.platform.playCalls, 0, reason: '顶掉上一轮不是结束停留，不得续播');
       await Future<void>.delayed(pauseWindow);
       expect(secondDone, isTrue, reason: '新一轮到点后正常完成');
+      expect(
+        h.platform.playCalls,
+        greaterThan(0),
+        reason: '上一轮停住播放欠下的续播随按住交给新一轮：新一轮到点照常续播，不停在插图上',
+      );
       h.controller.dispose();
     });
   });
@@ -224,9 +231,7 @@ void main() {
     );
 
     test('全文只允许 _invalidateImageChapterPause 里那一处 cancel', () {
-      final int helperIdx = src.indexOf(
-        'void _invalidateImageChapterPause() {',
-      );
+      final int helperIdx = src.indexOf('void _invalidateImageChapterPause({');
       expect(helperIdx, isNonNegative, reason: '成对作废的唯一入口必须存在');
       final int helperEnd = src.indexOf('\n  }', helperIdx);
       expect(helperEnd, greaterThan(helperIdx));
@@ -250,9 +255,7 @@ void main() {
     });
 
     test('作废顺序必须是「先递增 epoch，再 complete」', () {
-      final int helperIdx = src.indexOf(
-        'void _invalidateImageChapterPause() {',
-      );
+      final int helperIdx = src.indexOf('void _invalidateImageChapterPause({');
       final int helperEnd = src.indexOf('\n  }', helperIdx);
       final String body = src.substring(helperIdx, helperEnd);
       final int epochBump = body.indexOf('_imageChapterPauseEpoch++;');
@@ -278,10 +281,18 @@ void main() {
       expect(end, greaterThan(start));
       final String body = src.substring(start, end);
 
+      // 续播经 hold set（[_endIllustrationStay]）→ 按住目标的 resume 发起，不等它。
       expect(
-        body.contains('unawaited(_activateMainPlayer());'),
+        body.contains('\n    _endIllustrationStay();'),
         isTrue,
         reason: 'await 会把 reader 跨章 finally 押在播放激活上（TODO-2369）',
+      );
+      final int target = src.indexOf('class _AudiobookMainHoldTarget');
+      expect(target, isNonNegative);
+      expect(
+        src.substring(target).contains('unawaited(_c._activateMainPlayer());'),
+        isTrue,
+        reason: '按住目标的续播必须 unawaited 且走 _activateMainPlayer',
       );
       expect(
         body.contains('await _activateMainPlayer()'),

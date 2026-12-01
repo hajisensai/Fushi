@@ -21,7 +21,8 @@
 #   git-receive-pack '<work|work-N>'   receive the run's snapshot commit
 #   prepare <slot> <sha>               check it out, pub get, native libraries
 #   run <slot> <concurrency> [args]    one batch; test files on stdin
-#   analyze <slot> [--[no-]fatal-*]    flutter analyze; paths on stdin
+#   analyze <slot> [--[no-]fatal-*]    flutter / dart analyze; `<tool> <dir>`
+#                                      then paths on stdin (worker_analyze.sh)
 #   build <slot> flutter|gradle ...    compile check (worker_build.sh); only
 #                                      its log comes back, never what it built
 #   kill <slot>                        stop that slot's batch / analyze / build
@@ -496,8 +497,10 @@ cmd_analyze() {
   need=$(limit MIN_FREE_MEM_MB 4096)
   [ "$mem" -ge "$need" ] || busy "low memory: ${mem} MB free (MIN_FREE_MEM_MB=$need)"
   cd "$dir" || die "no checkout"
-  # worker_analyze.sh reads the paths from stdin and accepts only existing
-  # lib/ test/ tool/ ... paths of this checkout.
+  # worker_analyze.sh reads `<flutter|dart> <fushi|packages/<name>>` and then
+  # the paths from stdin, and accepts only existing paths inside fushi/ or
+  # packages/<name>/ of this checkout (dist_plan.dart
+  # kDistAnalyzeRepoPathPattern); the snapshot's own copy of it runs.
   exec bash fushi/tool/dist_test/worker_analyze.sh "$@"
 }
 

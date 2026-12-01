@@ -13,10 +13,10 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// CLI 侧是 `fushi_cli anime plans / anime import-now <planId>`。
 List<FushiOp> buildAnimeDownloadOps(OpDescribeKit kit) =>
     buildAnimeDownloadOpsFor(
-      () => StoreRestrictedCapability.downloads.isAvailable
-          ? kit.context.appModel.animeDownloadService
-          : null,
-      availability: kit.whenStoreAllows(StoreRestrictedCapability.downloads),
+      () => kit.context.appModel.animeDownloadService,
+      availability: kit.context.gates.storeAllows(
+        StoreRestrictedCapability.downloads,
+      ),
     );
 
 /// 操作本体：服务按回调注入；null = 不可用（合规门 / 还没初始化）。
