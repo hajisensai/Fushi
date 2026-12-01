@@ -103,12 +103,12 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
       case 'probe':
         if (method != 'GET' || seg.length != 1) return shelf.Response(405);
         final Object? version = await engine.withBackend<String?>(
-          (TorrentBackend b) => b.probeConnection(),
+          (TorrentBackend b) async => (await b.probeConnection()).version,
         );
         return _json(<String, Object?>{'version': version});
       case 'session':
         if (method != 'GET' || seg.length != 1) return shelf.Response(405);
-        return await _withDetail(engine, (TorrentDetailBackend b) async {
+        return await _withDetail(engine, (TorrentBackend b) async {
           final TorrentSessionStatusInfo? s = await b.sessionStatus();
           return <String, Object?>{
             'session': s == null ? null : torrentSessionStatusToWire(s),
@@ -154,13 +154,11 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
 
 Future<shelf.Response> _withDetail(
   HostTorrentEngine engine,
-  Future<Map<String, Object?>> Function(TorrentDetailBackend backend) action,
+  Future<Map<String, Object?>> Function(TorrentBackend backend) action,
 ) async {
+  // 详情能力缺席时各查询按契约回 null，原样上 wire（对端显示「不支持」）。
   final Map<String, Object?>? body = await engine
-      .withBackend<Map<String, Object?>>((TorrentBackend b) async {
-        if (b is! TorrentDetailBackend) return const <String, Object?>{};
-        return action(b);
-      });
+      .withBackend<Map<String, Object?>>(action);
   if (body == null) return _unavailable();
   return _json(body);
 }
@@ -171,13 +169,23 @@ Future<shelf.Response> _list(
   required String owner,
 }) async {
   final String? category = request.url.queryParameters['category'];
+  final String? rawHashes = request.url.queryParameters['hashes'];
   final Set<String> leased = await (await _leasesOf(
     engine,
   )).hashesOwnedBy(owner);
+  // 只向后端要这台设备租着的（再与对端点名的 `hashes` 取交）：后端在自己那一侧
+  // 过滤，不把 host 的全量种子搬过来再挑。
+  final Set<String> wanted = rawHashes == null || rawHashes.isEmpty
+      ? leased
+      : <String>{
+          for (final String h in rawHashes.split('|'))
+            if (leased.contains(h.trim().toLowerCase())) h.trim().toLowerCase(),
+        };
   final List<TorrentSnapshot>? all = await engine
       .withBackend<List<TorrentSnapshot>>(
         (TorrentBackend b) => b.listTorrents(
           category: category == null || category.isEmpty ? null : category,
+          hashes: wanted,
         ),
       );
   if (all == null) return _unavailable();
@@ -248,21 +256,19 @@ Future<shelf.Response> _add(
     );
     add = (TorrentBackend b) async {
       if (paused) {
-        return b is TorrentPausedMetainfoBackend &&
-            await b.addTorrentMetainfoPaused(
-              payload,
-              category: category,
-              savePath: savePath,
-            );
+        return b.addTorrentMetainfoPaused(
+          payload,
+          category: category,
+          savePath: savePath,
+        );
       }
-      return b is TorrentMetainfoBackend &&
-          await b.addTorrentMetainfo(
-            payload,
-            category: category,
-            savePath: savePath,
-            sequential: sequential,
-            firstLastPiecePrio: firstLast,
-          );
+      return b.addTorrentMetainfo(
+        payload,
+        category: category,
+        savePath: savePath,
+        sequential: sequential,
+        firstLastPiecePrio: firstLast,
+      );
     };
   }
 
@@ -278,10 +284,7 @@ Future<shelf.Response> _add(
   final bool? ok = await engine.withBackend<bool>((TorrentBackend b) async {
     if (!alreadyLeased) {
       // host 自己已有同一颗种子：不让远程接管（同管线「不接管已有同 hash 任务」）。
-      final List<TorrentSnapshot> present = await b.listTorrents();
-      if (present.any((TorrentSnapshot s) => s.hash.toLowerCase() == hash)) {
-        return false;
-      }
+      if (await findTorrentByHash(b, hash) != null) return false;
     }
     return add(b);
   });
@@ -302,9 +305,7 @@ Future<shelf.Response> _onTorrent(
     final String? raw = request.url.queryParameters['deleteFiles'];
     final bool deleteFiles = raw == 'true' || raw == '1';
     final bool? ok = await engine.withBackend<bool>(
-      (TorrentBackend b) async =>
-          b is TorrentRemovalBackend &&
-          await b.removeTorrent(hash, deleteFiles: deleteFiles),
+      (TorrentBackend b) => b.removeTorrent(hash, deleteFiles: deleteFiles),
     );
     if (ok == null) return _unavailable();
     if (ok) await (await _leasesOf(engine)).remove(hash);
@@ -324,14 +325,14 @@ Future<shelf.Response> _onTorrent(
           'files': files.map(torrentFileEntryToWire).toList(growable: false),
         });
       case 'peers':
-        return _withDetail(engine, (TorrentDetailBackend b) async {
+        return _withDetail(engine, (TorrentBackend b) async {
           final List<TorrentPeerDetail>? rows = await b.listPeers(hash);
           return <String, Object?>{
             'peers': rows?.map(torrentPeerDetailToWire).toList(growable: false),
           };
         });
       case 'trackers':
-        return _withDetail(engine, (TorrentDetailBackend b) async {
+        return _withDetail(engine, (TorrentBackend b) async {
           final List<TorrentTrackerDetail>? rows = await b.listTrackers(hash);
           return <String, Object?>{
             'trackers': rows
@@ -340,7 +341,7 @@ Future<shelf.Response> _onTorrent(
           };
         });
       case 'priorities':
-        return _withDetail(engine, (TorrentDetailBackend b) async {
+        return _withDetail(engine, (TorrentBackend b) async {
           final List<TorrentFilePriority>? rows = await b.filePriorities(hash);
           return <String, Object?>{
             'priorities': rows
@@ -349,7 +350,7 @@ Future<shelf.Response> _onTorrent(
           };
         });
       case 'pieces':
-        return _withDetail(engine, (TorrentDetailBackend b) async {
+        return _withDetail(engine, (TorrentBackend b) async {
           final TorrentPieceStates? pieces = await b.pieceStates(hash);
           return <String, Object?>{'pieces': pieces?.states};
         });
@@ -360,10 +361,10 @@ Future<shelf.Response> _onTorrent(
   switch (action) {
     case 'pause':
     case 'resume':
-      final bool? ok = await engine.withBackend<bool>((TorrentBackend b) async {
-        if (b is! TorrentPauseBackend) return false;
-        return action == 'pause' ? b.pauseTorrent(hash) : b.resumeTorrent(hash);
-      });
+      final bool? ok = await engine.withBackend<bool>(
+        (TorrentBackend b) =>
+            action == 'pause' ? b.pauseTorrent(hash) : b.resumeTorrent(hash),
+      );
       if (ok == null) return _unavailable();
       return _json(<String, Object?>{'ok': ok});
     case 'rename':
@@ -402,9 +403,7 @@ Future<shelf.Response> _onTorrent(
           if ('$u'.trim().isNotEmpty) '$u'.trim(),
       ];
       final bool? ok = await engine.withBackend<bool>(
-        (TorrentBackend b) async =>
-            b is TorrentTrackerMutationBackend &&
-            await b.addTrackers(hash, list),
+        (TorrentBackend b) => b.addTrackers(hash, list),
       );
       if (ok == null) return _unavailable();
       return _json(<String, Object?>{'ok': ok});
@@ -424,10 +423,9 @@ Future<shelf.Response> _onTorrent(
         idx.add(i);
       }
       final bool? ok = await engine.withBackend<bool>((TorrentBackend b) async {
-        if (b is TorrentBulkFilePriorityBackend) {
+        if (b.capabilities.has(TorrentEngineFeature.bulkPriority)) {
           return b.setFilePriorities(hash, idx, priority);
         }
-        if (b is! TorrentDetailBackend) return false;
         for (final int i in idx) {
           if (!await b.setFilePriority(hash, i, priority)) {
             return false;

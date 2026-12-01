@@ -639,7 +639,9 @@ class _RecordingProvider implements VideoSubtitleProvider {
   void close() {}
 }
 
-class _IdleTorrentBackend implements TorrentBackend {
+class _IdleTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   @override
   Future<bool> addTorrent(
     String magnetOrUrl, {
@@ -650,8 +652,10 @@ class _IdleTorrentBackend implements TorrentBackend {
   }) async => true;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -661,7 +665,8 @@ class _IdleTorrentBackend implements TorrentBackend {
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<TorrentStorageResult> renameFile(

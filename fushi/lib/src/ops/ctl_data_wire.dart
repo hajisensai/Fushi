@@ -12,7 +12,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
-    show TorrentFileEntry, TorrentSnapshot;
+    show TorrentFileEntry, TorrentSnapshot, torrentLegacyStateWord;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadJobDetails;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
@@ -493,7 +493,8 @@ Map<String, Object?> downloadJobDetailsToWire(
     'torrent': <String, Object?>{
       'hash': s.hash,
       'name': s.name,
-      'state': s.state,
+      'state': torrentLegacyStateWord(s),
+      'phase': s.phase.name,
       'progress': s.progress,
       if (s.totalSizeBytes >= 0) 'totalBytes': s.totalSizeBytes,
       if (s.amountLeft >= 0) 'leftBytes': s.amountLeft,
