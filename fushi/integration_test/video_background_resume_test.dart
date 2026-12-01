@@ -139,7 +139,7 @@ void main() {
       Future<void> sendLifecycle(List<String> states) async {
         for (final String state in states) {
           tester.binding.channelBuffers.push(
-            'flutter/lifecycle',
+            SystemChannels.lifecycle.name,
             const StringCodec().encodeMessage('AppLifecycleState.$state'),
             (ByteData? _) {},
           );
