@@ -7,12 +7,12 @@
     "bold": "C:/Windows/Fonts/msyhbd.ttc"
   },
   "segments": [
-    {"type": "clip", "file": "uv-en-youtube.mp4", "from": 0.7, "tag": "浏览器扩展", "caption": "YouTube 英文字幕：按住 Shift 指哪查哪，点 + 加入制卡队列"},
-    {"type": "clip", "file": "uv-en-yt-generate.mp4", "tag": "一键生成", "caption": "扩展面板里点「开始生成」，截图和原声一起制成卡"},
-    {"type": "card", "title": "用 Fushi 学英语", "subtitle": "看番 · YouTube · 美剧，查词制卡一条龙", "seconds": 3, "logo": true},
     {"type": "clip", "file": "uv-video.mp4", "tag": "看番学英语", "caption": "英配 + 英文字幕：点一下 used，认出词组 used to，一键制卡", "captionPos": "top"},
     {"type": "clip", "file": "uv-video2.mp4", "tag": "认出原形", "caption": "cooler 认得出是 cool 的比较级，制卡制的就是 cool", "captionPos": "top"},
+    {"type": "clip", "file": "uv-en-youtube.mp4", "from": 0.7, "tag": "浏览器扩展", "caption": "YouTube 英文字幕：按住 Shift 指哪查哪，点 + 加入制卡队列"},
+    {"type": "clip", "file": "uv-en-yt-generate.mp4", "tag": "一键生成", "caption": "扩展面板里点「开始生成」，截图和原声一起制成卡"},
     {"type": "clip", "file": "uv-srs-card.mp4", "tag": "复习", "caption": "网页和看番制的卡都进 Fushi 复习：正面回想，翻面看截图、例句和释义"},
+    {"type": "card", "title": "用 Fushi 学英语", "subtitle": "看番 · YouTube · 美剧，查词制卡一条龙", "seconds": 3, "logo": true},
     {"type": "clip", "file": "uv-srs.mp4", "tag": "背词统计", "caption": "每天背了多少、记住多少，统计一目了然"},
     {"type": "flash", "secondsEach": 2.6, "items": [
       ["也能进 Anki", "整句、截图、原声片段一起制卡"],
