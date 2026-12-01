@@ -9,20 +9,23 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:test/test.dart';
 
-/// F8 守卫：从最老能升级的真实库（v75，[kMinSupportedSchemaVersion]）按生产开库路径
-/// 升到当前版本后，库的形状必须与新装库**完全等价**——表、列（类型 / NOT NULL /
-/// 默认值 / 主键位）、外键、索引（含唯一约束生成的自动索引）逐项相等。
+import 'support/real_schema_seed.dart';
+
+/// F8 守卫：每一份「老库起点」按生产开库路径升到当前版本后，库的形状必须与新装库
+/// **完全等价**——表、列（类型 / NOT NULL / 默认值 / 主键位 / CHECK / COLLATE）、表选项
+/// （WITHOUT ROWID / STRICT）、外键、索引（含唯一约束生成的自动索引）逐项相等，且开库
+/// 形状对账（`_reconcileSchemaShape`）**一项都没补**——漂移必须由阶梯本身修对，不靠兜底。
 ///
-/// 迁移阶梯只认 `user_version`，此前没有任何机制断言「升上来的库」和「新装库」同形：
-/// 新装漏建索引（video-36i、更新提醒两条索引）、升级漏补列都不报错，只能等用户撞上
-/// `no such column` 或变慢才发现，逐版本迁移测试各自只看自己那一档。这里把「等价」
-/// 收成一条结构性断言，任何一侧漏建都当场红。
+/// 起点有两类：
+/// - `fixtures/fushi_db_v75_schema.sql`：v75（[kMinSupportedSchemaVersion]，最老能升的
+///   库）那一版代码新装出来的真实 schema（来源写在文件头），不是手搭的局部表；
+/// - `drift_schemas/drift_schema_vN.json`（N 小于当前版本）：每发一版追加一份的
+///   drift_dev 快照，按快照里 `fixed_sql` 的原始 DDL 建库。v76 之后新建的表在 v75
+///   起点上由 createTable 按当前形状建出，它们后续的加列 / 加索引台阶只有从更新的快照
+///   起升才走得到——每追加一份快照，之后的台阶就自动进覆盖面。
 ///
-/// 开库形状对账（`_reconcileSchemaShape`）在生产里会补齐缺表 / 缺列 / 缺索引并记日志；
-/// 本守卫同时断言升级路径上它**一项都没补**——漂移必须由阶梯本身修对，不靠兜底。
-///
-/// 夹具 `fixtures/fushi_db_v75_schema.sql` 是 v75 那一版代码新装出来的真实 schema
-/// （来源写在文件头），不是手搭的局部表。
+/// 当前版本自己的快照也按同一个加载器建库、开库（零台阶），验证快照加载器本身与新装
+/// 等价，免得「快照循环暂时为空」时机制坏了也没人知道。
 void main() {
   late Directory tmp;
 
@@ -39,59 +42,57 @@ void main() {
   });
 
   test('v75 真实库升到当前版本后与新装库等价，且开库对账无需补任何东西', () async {
-    final Directory upgradedDir = Directory(p.join(tmp.path, 'upgraded'))
-      ..createSync();
-    final Directory freshDir = Directory(p.join(tmp.path, 'fresh'))
-      ..createSync();
-
-    final String fixture = File(
-      'test/fixtures/fushi_db_v75_schema.sql',
-    ).readAsStringSync();
-    final sqlite3.Database seed = sqlite3.sqlite3.open(
-      p.join(upgradedDir.path, fushiDatabaseFileName),
+    await _expectUpgradeEquivalent(
+      tmp,
+      seed: seedRealV75Schema,
+      fromVersion: kMinSupportedSchemaVersion,
     );
-    try {
-      seed.execute(fixture);
-      seed.execute('PRAGMA user_version = $kMinSupportedSchemaVersion');
-    } finally {
-      seed.close();
+  });
+
+  final List<({int version, File file})> snapshots = _schemaSnapshots();
+  for (final ({int version, File file}) snapshot in snapshots) {
+    if (snapshot.version < kMinSupportedSchemaVersion ||
+        snapshot.version > kFushiDbSchemaVersion) {
+      continue;
     }
+    final String what = snapshot.version == kFushiDbSchemaVersion
+        ? '当前版本快照按 fixed_sql 建库后与新装库等价（快照加载器自检）'
+        : 'v${snapshot.version} 快照升到当前版本后与新装库等价，且开库对账无需补任何东西';
+    test(what, () async {
+      final List<String> ddl = _fixedSqlOf(snapshot.file);
+      await _expectUpgradeEquivalent(
+        tmp,
+        seed: (sqlite3.Database db) {
+          for (final String statement in ddl) {
+            db.execute(statement);
+          }
+        },
+        fromVersion: snapshot.version,
+      );
+    });
+  }
 
-    final FushiDatabase upgraded = FushiDatabase(upgradedDir.path);
-    addTearDown(upgraded.close);
-    final FushiDatabase fresh = FushiDatabase(freshDir.path);
-    addTearDown(fresh.close);
-
-    final List<String> upgradedShape = await _shapeOf(upgraded);
-    final List<String> freshShape = await _shapeOf(fresh);
-
+  test('表定义片段解析：CHECK / COLLATE / 表选项都进形状', () {
     expect(
-      upgraded.schemaShapeRepairs,
-      isEmpty,
-      reason: '迁移阶梯从 v75 升上来就该与新装同形；开库对账补的每一项都是阶梯缺陷',
+      _tableDefinitionShape(
+        't',
+        'CREATE TABLE "t" ("a" INTEGER NOT NULL CHECK ("a" IN (0, 1)), '
+            '"b" TEXT COLLATE NOCASE, "c" TEXT DEFAULT \'x,(y\', '
+            'CHECK (a > 0), UNIQUE ("b")) WITHOUT ROWID, STRICT',
+      ),
+      unorderedEquals(<String>[
+        'check t.a (a in (0,1))',
+        'collate t.b nocase',
+        'check t (a > 0)',
+        'table-option t without rowid,strict',
+      ]),
     );
-    expect(fresh.schemaShapeRepairs, isEmpty);
-    final List<String> onlyUpgraded = upgradedShape
-        .where((String l) => !freshShape.contains(l))
-        .toList();
-    final List<String> onlyFresh = freshShape
-        .where((String l) => !upgradedShape.contains(l))
-        .toList();
-    expect(
-      onlyUpgraded,
-      isEmpty,
-      reason: '升级库多出来（或与新装不同）的形状：\n${onlyUpgraded.join('\n')}',
-    );
-    expect(
-      onlyFresh,
-      isEmpty,
-      reason: '新装库有、升级库缺（或不同）的形状：\n${onlyFresh.join('\n')}',
-    );
+    expect(_tableDefinitionShape('t', 'CREATE TABLE t (a INTEGER)'), isEmpty);
   });
 
   // 当前版本的 schema 快照（drift_dev 2.34.5 `schema dump` 生成）必须在库、且与生成的
   // schema 同形：改了表 / 列 / 索引却没重新 dump，或升了 kFushiDbSchemaVersion 却没追加
-  // 新版本的快照，这里就红。以后每发一版追加一份，SchemaVerifier 只覆盖快照齐全的版本。
+  // 新版本的快照，这里就红。以后每发一版追加一份，上面的升级等价循环就逐份从它起升。
   test('drift_schemas 有当前版本的快照，且与生成的 schema 同形', () async {
     final File snapshot = File(
       'drift_schemas/drift_schema_v$kFushiDbSchemaVersion.json',
@@ -184,6 +185,13 @@ Future<List<String>> _shapeOf(FushiDatabase db) async {
   ]..removeWhere(_legacySrsTables.contains);
   for (final String t in tables) {
     out.add('table $t');
+    final QueryRow createSql = await db
+        .customSelect(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+          variables: <Variable<Object>>[Variable<String>(t)],
+        )
+        .getSingle();
+    out.addAll(_tableDefinitionShape(t, createSql.read<String>('sql')));
     for (final QueryRow c
         in await db
             .customSelect(
@@ -261,3 +269,204 @@ Future<List<String>> _shapeOf(FushiDatabase db) async {
   out.sort();
   return out;
 }
+
+/// 在 [tmp] 下建两份库：一份由 [seed] 铺出老库形状并置 `user_version = fromVersion`，
+/// 按生产开库路径（`FushiDatabase(目录)`）升级；另一份新装。断言两边形状逐项相等、
+/// 开库对账两边都一项没补。
+Future<void> _expectUpgradeEquivalent(
+  Directory tmp, {
+  required void Function(sqlite3.Database db) seed,
+  required int fromVersion,
+}) async {
+  final Directory upgradedDir = Directory(p.join(tmp.path, 'upgraded'))
+    ..createSync();
+  final Directory freshDir = Directory(p.join(tmp.path, 'fresh'))..createSync();
+
+  final sqlite3.Database raw = sqlite3.sqlite3.open(
+    p.join(upgradedDir.path, fushiDatabaseFileName),
+  );
+  try {
+    seed(raw);
+    raw.execute('PRAGMA user_version = $fromVersion');
+  } finally {
+    raw.close();
+  }
+
+  final FushiDatabase upgraded = FushiDatabase(upgradedDir.path);
+  addTearDown(upgraded.close);
+  final FushiDatabase fresh = FushiDatabase(freshDir.path);
+  addTearDown(fresh.close);
+
+  final List<String> upgradedShape = await _shapeOf(upgraded);
+  final List<String> freshShape = await _shapeOf(fresh);
+
+  expect(
+    upgraded.schemaShapeRepairs,
+    isEmpty,
+    reason: '迁移阶梯从 v$fromVersion 升上来就该与新装同形；开库对账补的每一项都是阶梯缺陷',
+  );
+  expect(fresh.schemaShapeRepairs, isEmpty);
+  final List<String> onlyUpgraded = upgradedShape
+      .where((String l) => !freshShape.contains(l))
+      .toList();
+  final List<String> onlyFresh = freshShape
+      .where((String l) => !upgradedShape.contains(l))
+      .toList();
+  expect(
+    onlyUpgraded,
+    isEmpty,
+    reason: '升级库多出来（或与新装不同）的形状：\n${onlyUpgraded.join('\n')}',
+  );
+  expect(
+    onlyFresh,
+    isEmpty,
+    reason: '新装库有、升级库缺（或不同）的形状：\n${onlyFresh.join('\n')}',
+  );
+}
+
+final RegExp _snapshotNameRe = RegExp(r'^drift_schema_v(\d+)\.json$');
+
+/// `drift_schemas/` 下全部版本快照，按版本升序。
+List<({int version, File file})> _schemaSnapshots() {
+  final Directory dir = Directory('drift_schemas');
+  if (!dir.existsSync()) return const <({int version, File file})>[];
+  final List<({int version, File file})> out = <({int version, File file})>[
+    for (final FileSystemEntity e in dir.listSync())
+      if (e is File)
+        if (_snapshotNameRe.firstMatch(p.basename(e.path))
+            case final RegExpMatch m)
+          (version: int.parse(m.group(1)!), file: e),
+  ];
+  out.sort(
+    (({int version, File file}) a, ({int version, File file}) b) =>
+        a.version.compareTo(b.version),
+  );
+  return out;
+}
+
+/// 快照里 `fixed_sql` 记下的原始 sqlite DDL（建表在前、索引在后，与 drift 新装顺序一致）。
+List<String> _fixedSqlOf(File snapshot) {
+  final Map<String, Object?> json =
+      jsonDecode(snapshot.readAsStringSync()) as Map<String, Object?>;
+  final List<String> tables = <String>[];
+  final List<String> others = <String>[];
+  for (final Object? entry in json['fixed_sql']! as List<Object?>) {
+    for (final Object? s
+        in (entry! as Map<String, Object?>)['sql']! as List<Object?>) {
+      final Map<String, Object?> statement = s! as Map<String, Object?>;
+      if (statement['dialect'] != 'sqlite') continue;
+      final String sql = statement['sql']! as String;
+      (sql.startsWith('CREATE TABLE') ? tables : others).add(sql);
+    }
+  }
+  expect(tables, isNotEmpty, reason: '${snapshot.path} 没有 fixed_sql 建表语句');
+  return <String>[...tables, ...others];
+}
+
+final RegExp _tableConstraintStartRe = RegExp(
+  r'^(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)\b',
+  caseSensitive: false,
+);
+final RegExp _checkRe = RegExp(r'\bCHECK\s*\(', caseSensitive: false);
+final RegExp _collateRe = RegExp(
+  r'\bCOLLATE\s+"?(\w+)"?',
+  caseSensitive: false,
+);
+
+/// 建表 SQL 里 `pragma_table_info` 看不到的那部分定义：列上的 CHECK / COLLATE、表级
+/// CHECK、表选项（WITHOUT ROWID / STRICT）。ALTER TABLE ADD COLUMN 会把新列定义原样
+/// 接进 sqlite_master.sql，所以手写加列漏掉 bool 列的 CHECK 这里能看出来。
+List<String> _tableDefinitionShape(String table, String createSql) {
+  final int open = createSql.indexOf('(');
+  final int close = open < 0 ? -1 : _matchingParen(createSql, open);
+  if (close < 0) return <String>['unparsed $table'];
+  final List<String> out = <String>[];
+  final String options = _normalizeSqlFragment(createSql.substring(close + 1));
+  if (options.isNotEmpty) out.add('table-option $table $options');
+  for (final String part in _splitTopLevel(
+    createSql.substring(open + 1, close),
+  )) {
+    final String def = part.trim();
+    final bool tableConstraint = _tableConstraintStartRe.hasMatch(def);
+    final String owner = tableConstraint
+        ? table
+        : '$table.${RegExp(r'^["`\[]?(\w+)').firstMatch(def)?.group(1)}';
+    for (final RegExpMatch m in _checkRe.allMatches(def)) {
+      final int paren = m.end - 1;
+      final int end = _matchingParen(def, paren);
+      if (end < 0) continue;
+      out.add(
+        'check $owner ${_normalizeSqlFragment(def.substring(paren, end + 1))}',
+      );
+    }
+    if (!tableConstraint) {
+      for (final RegExpMatch m in _collateRe.allMatches(def)) {
+        out.add('collate $owner ${m.group(1)!.toLowerCase()}');
+      }
+    }
+  }
+  return out;
+}
+
+/// [open] 处左括号对应的右括号位置（跳过字符串字面量与带引号的标识符）；不配对时 -1。
+int _matchingParen(String sql, int open) {
+  int depth = 0;
+  String? quote;
+  for (int i = open; i < sql.length; i++) {
+    final String ch = sql[i];
+    if (quote != null) {
+      if (ch == quote) quote = null;
+      continue;
+    }
+    if (ch == "'" || ch == '"' || ch == '`') {
+      quote = ch;
+    } else if (ch == '(') {
+      depth++;
+    } else if (ch == ')') {
+      depth--;
+      if (depth == 0) return i;
+    }
+  }
+  return -1;
+}
+
+/// 按顶层逗号切（括号内与字符串里的逗号不算）。
+List<String> _splitTopLevel(String body) {
+  final List<String> parts = <String>[];
+  final StringBuffer current = StringBuffer();
+  int depth = 0;
+  String? quote;
+  for (int i = 0; i < body.length; i++) {
+    final String ch = body[i];
+    if (quote != null) {
+      if (ch == quote) quote = null;
+      current.write(ch);
+      continue;
+    }
+    if (ch == "'" || ch == '"' || ch == '`') {
+      quote = ch;
+    } else if (ch == '(') {
+      depth++;
+    } else if (ch == ')') {
+      depth--;
+    } else if (ch == ',' && depth == 0) {
+      parts.add(current.toString());
+      current.clear();
+      continue;
+    }
+    current.write(ch);
+  }
+  if (current.toString().trim().isNotEmpty) parts.add(current.toString());
+  return parts;
+}
+
+/// 去标识符引号、折叠空白、括号内侧与逗号后不留空白、小写——只比语义，不比排版。
+String _normalizeSqlFragment(String sql) => sql
+    .replaceAll(RegExp('["`]'), '')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .replaceAll(RegExp(r'\(\s+'), '(')
+    .replaceAll(RegExp(r'\s+\)'), ')')
+    .replaceAll(RegExp(r'\s*,\s*'), ',')
+    .replaceAll(RegExp(r';\s*$'), '')
+    .trim()
+    .toLowerCase();

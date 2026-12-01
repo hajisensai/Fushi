@@ -162,13 +162,14 @@ mixin _FushiDbInfra on _$FushiDatabase {
   /// 已声明（`@TableIndex`，F8）的索引：所在表与它用到的列都已存在时建上。
   ///
   /// 索引的唯一来源是表类上的注解——新装库由 `createAll` 建全；迁移台阶在建表 / 加列
-  /// 之后调它（取代原先各台阶手写的 `_ensure*Index` 清单），每次开库的
-  /// [_reconcileSchemaShape] 再以 [replaceDiffering] 调一次兜住其余情况。列存在性按
-  /// 实时 schema 判：早期台阶上列还没加的索引留给之后的台阶 / 开库对账。
+  /// 之后调它（取代原先各台阶手写的 `_ensure*Index` 清单），阶梯收尾以
+  /// [replaceDiffering] 再调一次把索引与声明对齐；每次开库的 [_reconcileSchemaShape]
+  /// 同样调一次，只给版本号与形状对不上的漂移库兜底。列存在性按实时 schema 判：早期
+  /// 台阶上列还没加的索引留给之后的台阶 / 阶梯收尾。
   ///
   /// [replaceDiffering]：同名索引定义与声明不一致（存量库上的旧定义）时先删再按声明
-  /// 重建；台阶内不做（台阶只补缺）。返回动过的索引描述。
-  Future<List<String>> _createDeclaredIndexes({
+  /// 重建；中间台阶不做（只补缺）。返回动过的索引（连同所在表）。
+  Future<List<_SchemaRepair>> _createDeclaredIndexes({
     bool replaceDiffering = false,
   }) async {
     final Map<String, Set<String>> live = await _liveColumnsByTable();
@@ -185,7 +186,7 @@ mixin _FushiDbInfra on _$FushiDatabase {
           for (final GeneratedColumn<Object> c in table.$columns) c.name,
         },
     };
-    final List<String> touched = <String>[];
+    final List<_SchemaRepair> touched = <_SchemaRepair>[];
     for (final Index index in allSchemaEntities.whereType<Index>()) {
       final String sql = index.createStatementsByDialect[SqlDialect.sqlite]!;
       final _DeclaredIndexTarget target = _declaredIndexTargetOf(
@@ -201,9 +202,12 @@ mixin _FushiDbInfra on _$FushiDatabase {
           continue;
         }
         await customStatement('DROP INDEX "${index.entityName}"');
-        touched.add('index ${index.entityName} (redefined)');
+        touched.add((
+          table: target.table,
+          what: 'index ${index.entityName} (redefined)',
+        ));
       } else {
-        touched.add('index ${index.entityName}');
+        touched.add((table: target.table, what: 'index ${index.entityName}'));
       }
       await customStatement(sql);
     }
@@ -219,43 +223,104 @@ mixin _FushiDbInfra on _$FushiDatabase {
   /// 这一类。只做 additive 修补：多出来的表 / 列不动（删列有丢数据风险），改名 / 改
   /// 类型 / 按值修数据仍归迁移台阶。`NOT NULL` 且无默认值的缺列加不上，只记下来。
   ///
-  /// 补过的东西记进 [schemaShapeRepairs] 并打日志——它掩盖的是迁移台阶本身的缺陷，
-  /// 守卫测试（`schema_upgrade_equivalence_test.dart`）断言从最老真实库升上来的库
-  /// 这里一项都不补：台阶出错在测试里当场红，不靠这里兜。
+  /// 补过的东西记进 [schemaShapeRepairs] 并打日志——它掩盖的是迁移台阶本身的缺陷。
+  /// 测试态（[schemaDriftPolicy] 为 [SchemaDriftPolicy.failOnExistingTableDrift]）下
+  /// **已存在的表**缺列、缺索引或索引走样一律抛 [SchemaShapeDriftError] 列出全部补项：
+  /// 逐版本迁移测试从此测得出台阶缺失（v76 之后新建的表在老库路径上由 createTable
+  /// 按当前形状建出，它们后续的加列台阶只有这些逐版本测试走得到）。整表缺失暂不算——
+  /// 迁移测试手搭局部表的夹具（BUG-5688）还在，第 3 批单次迁移收掉后再一并收紧。
   Future<void> _reconcileSchemaShape(Migrator m) async {
-    final List<String> repairs = <String>[];
+    final List<_SchemaRepair> repairs = <_SchemaRepair>[];
+    final Set<String> createdTables = <String>{};
     final Map<String, Set<String>> live = await _liveColumnsByTable();
     for (final TableInfo<Table, Object?> table in allTables) {
       final String name = table.actualTableName;
       final Set<String>? present = live[name];
       if (present == null) {
         await m.createTable(table);
-        repairs.add('table $name');
+        createdTables.add(name);
+        repairs.add((table: name, what: 'table $name'));
         continue;
       }
       for (final GeneratedColumn<Object> column in table.$columns) {
         if (present.contains(column.name)) continue;
         if (!column.$nullable && column.defaultValue == null) {
-          repairs.add(
-            'column $name.${column.name} (NOT NULL without default, not added)',
-          );
+          repairs.add((
+            table: name,
+            what:
+                'column $name.${column.name} '
+                '(NOT NULL without default, not added)',
+          ));
           continue;
         }
         await m.addColumn(table, column);
-        repairs.add('column $name.${column.name}');
+        repairs.add((table: name, what: 'column $name.${column.name}'));
       }
     }
     repairs.addAll(await _createDeclaredIndexes(replaceDiffering: true));
+    final List<String> described = <String>[
+      for (final _SchemaRepair r in repairs) r.what,
+    ];
     _schemaShapeRepairs
       ..clear()
-      ..addAll(repairs);
-    if (repairs.isNotEmpty) {
-      fushiDebugPrint(
-        '[fushi-db] schema shape reconciled (${repairs.length}): '
-        '${repairs.join(', ')}',
-      );
+      ..addAll(described);
+    if (described.isEmpty) return;
+    fushiDebugPrint(
+      '[fushi-db] schema shape reconciled (${described.length}): '
+      '${described.join(', ')}',
+    );
+    if (schemaDriftPolicy == SchemaDriftPolicy.failOnExistingTableDrift) {
+      final List<String> drift = <String>[
+        for (final _SchemaRepair r in repairs)
+          if (!createdTables.contains(r.table)) r.what,
+      ];
+      if (drift.isNotEmpty) throw SchemaShapeDriftError(drift);
     }
   }
+}
+
+/// 开库形状对账补过的一项：落在哪张表、补了什么（[_FushiDbInfra._reconcileSchemaShape]
+/// 据表名区分「整表新建」与「已存在的表漂移」）。
+typedef _SchemaRepair = ({String table, String what});
+
+/// 开库形状对账遇到已存在表的漂移（缺列 / 缺索引 / 索引走样）时怎么处置（F8）。
+enum SchemaDriftPolicy {
+  /// 生产：补齐并记日志（版本号与真实形状对不上的用户库照常能开）。
+  repairAndLog,
+
+  /// 测试：补完后抛 [SchemaShapeDriftError] 列出全部补项——漂移只可能来自迁移台阶
+  /// 本身的缺陷，在测试里必须当场红，不能被兜底悄悄补上。
+  failOnExistingTableDrift,
+}
+
+/// 测试显式指定的漂移处置；null 时按 [schemaDriftPolicy] 的测试态判据。只给专测
+/// 对账补齐行为本身的测试（同版本漂移库，BUG-2335 / BUG-2162 一类）切到
+/// [SchemaDriftPolicy.repairAndLog]，并在 tearDown 还原成 null。生产代码从不设置它。
+SchemaDriftPolicy? debugSchemaDriftPolicyOverride;
+
+/// 本次开库的漂移处置：测试态严格，其余（app、服务端）补齐。测试态的判据不靠各测试
+/// 入口自己记得打开——`flutter test` 设 `FLUTTER_TEST`；`dart test`（heavy / dist 跑
+/// 纯 Dart 包时用它）没有这个变量，但测试体都跑在 test_api 的 `#test.invoker` zone 里
+/// （flutter_test 同样建在 test_api 上）。对账在发起开库的 isolate 里执行（drift 的
+/// 迁移回调跑在客户端，开库 isolate 只持有连接），所以读到的就是调用方的 zone 与覆盖值。
+SchemaDriftPolicy get schemaDriftPolicy =>
+    debugSchemaDriftPolicyOverride ??
+    (Platform.environment.containsKey('FLUTTER_TEST') ||
+            Zone.current[#test.invoker] != null
+        ? SchemaDriftPolicy.failOnExistingTableDrift
+        : SchemaDriftPolicy.repairAndLog);
+
+/// 测试态开库对账发现已存在的表漂移（见 [SchemaDriftPolicy.failOnExistingTableDrift]）。
+class SchemaShapeDriftError extends Error {
+  SchemaShapeDriftError(this.repairs);
+
+  /// 已存在的表上被补的每一项（`column t.c` / `index i` / `index i (redefined)`）。
+  final List<String> repairs;
+
+  @override
+  String toString() =>
+      'SchemaShapeDriftError: 迁移台阶没把已存在的表升到生成的 schema，开库对账补了 '
+      '${repairs.length} 项（去修对应台阶，不要放宽对账）：${repairs.join(', ')}';
 }
 
 /// 一条已声明索引落在哪张表、用到哪些列（[_FushiDbInfra._createDeclaredIndexes] 据此

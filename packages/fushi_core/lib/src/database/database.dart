@@ -396,7 +396,7 @@ Future<DatabaseConnection> _openFushiDatabase(
     final Object? reply = await port.first;
     switch (reply) {
       case _FushiDbOpened(:final SendPort connectPort):
-        return DriftIsolate.fromConnectPort(
+        return await DriftIsolate.fromConnectPort(
           connectPort,
           serialize: false,
         ).connect(singleClientMode: true);
@@ -3606,7 +3606,7 @@ class FushiDatabase extends _$FushiDatabase
       // v168：表结构不变，只加单媒体统计读路径的四条索引（HBK-AUDIT-042：统计侧栏
       // 只看一本书时，段 / 计数 / 视频 legacy 行 / 书表的等值条件没有可用索引，
       // 扫本 Profile 全部段与整张计数表）。索引以 `@TableIndex` 声明在表类上，
-      // 存量库由每次开库的 [_reconcileSchemaShape] 补上（F8；原先靠阶梯末尾的
+      // 存量库由阶梯收尾的 [_createDeclaredIndexes] 补上（F8；原先靠阶梯末尾的
       // `_ensureStatIndexes`，升这一档是为了让已在 v167 的存量库走一次 onUpgrade）。
       if (from < 169) {
         // v169：video_collection_section_overrides——用户 / AI 钉死的「文件 → 合集
@@ -3784,6 +3784,11 @@ class FushiDatabase extends _$FushiDatabase
           await purgeDanglingVideoBookRefs();
         }
       }
+      // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
+      // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的
+      // 库都在这一步与新装同一组索引，开库对账（[_reconcileSchemaShape]）只剩同版本
+      // 漂移库会动到索引。
+      await _createDeclaredIndexes(replaceDiffering: true);
     },
     // 新装库只靠 createAll：索引一律以 `@TableIndex` 声明在表类上（F8），createAll
     // 连同索引一起建全，不再手串任何 CREATE INDEX。
