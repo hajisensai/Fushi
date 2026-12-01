@@ -319,7 +319,7 @@ void main() {
 
   group('streamVideoBookUid YouTube canonicalization (TODO-1304 去重)', () {
     // 同一支视频 dQw4w9WgXcQ 的各种 URL 写法（不同 host / 短链 / 追踪参数）都必须收敛
-    // 到同一 book_uid `video/stream/yt:<videoId>`，让 _uniqueBookUid 自然去重。
+    // 到同一 book_uid `video/stream/yt:<videoId>`（入库单一入口按它派生新条目 uid）。
     const String canonical = 'video/stream/yt:dQw4w9WgXcQ';
 
     test('watch / youtu.be / shorts / m. / music. all converge to yt:<id>', () {

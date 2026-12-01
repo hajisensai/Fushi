@@ -78,7 +78,9 @@ abstract final class UrlImportOps {
     summary:
         'Import a video URL into the video library like the import dialog '
         '(streamed on open; YouTube re-resolved each time; nothing is '
-        'downloaded). Returns the new item key. Undo removes the item. '
+        'downloaded). Returns the item key; a URL already in the library '
+        'reuses its item (`created` is false) instead of adding a duplicate. '
+        'Undo removes the item only if this call created it. '
         'Importing a direct / HLS link fetches that address to grab a cover '
         'frame, so the user confirms the address first.',
     risk: OpRisk.write,

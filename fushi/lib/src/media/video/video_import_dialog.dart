@@ -24,6 +24,7 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
+import 'package:fushi/src/media/video/video_subtitle_attach.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart'
     show shouldOpenInWebVideoPlayer;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
@@ -146,8 +147,9 @@ Future<String> setVideoCoverFromPickedFile({
   return dest;
 }
 
-/// 「从 URL 导入」一次的结果。
-typedef StreamVideoUrlImport = ({String bookUid, String title});
+/// 「从 URL 导入」一次的结果：[created] 为 false 表示同一地址已在库、复用了已有条目（[title] 是
+/// 那一行现有的标题）。
+typedef StreamVideoUrlImport = ({String bookUid, String title, bool created});
 
 /// 「从 URL 导入视频」的门面（导入对话框粘贴 URL 与控制通道 / AI 的
 /// `POST /api/admin/url-import` 调同一个方法，不依赖 BuildContext）。
@@ -155,15 +157,17 @@ typedef StreamVideoUrlImport = ({String bookUid, String title});
 /// TODO-1157：把粘贴的流媒体 URL 当作一种视频源**导入**（像本地视频一样落 VideoBooks、
 /// 进书架、可重复打开），而不再「即播不入库」。videoPath 存原始 URL（YouTube=watch URL、
 /// 直链/HLS=直链），外挂字幕 URL + 防盗链 header 存进 [VideoBooks.streamSpecJson]；
-/// 重开时由 [buildStreamVideoLaunch] 据此重建流客户端（YouTube 重解析）。身份
-/// [streamVideoBookUid]，同名碰撞经 [uniqueVideoBookUid] 加后缀。不下载任何视频字节
-/// （不是下载中心的能力）。
+/// 重开时由 [buildStreamVideoLaunch] 据此重建流客户端（YouTube 重解析）。身份按地址认
+/// （入库单一入口的 [VideoPathIdentity]）：同一地址再导入复用已有条目、不再建重复行，
+/// 已有条目的标题 / 字幕 / 请求头不被覆盖；新条目 uid 由 [streamVideoBookUid] 派生，撞了
+/// 加后缀。不下载任何视频字节（不是下载中心的能力）。
 class StreamVideoUrlImporter {
   StreamVideoUrlImporter(this.repo);
 
   final VideoBookRepository repo;
 
-  /// 导入 [url]（须是 [isPlayableStreamUrl]），返回新条目的 bookUid 与标题。
+  /// 导入 [url]（须是 [isPlayableStreamUrl]），返回条目的 bookUid 与标题（同一地址已在库
+  /// 时是已有条目，`created == false`）。
   /// [subtitleUrl] 不是 http(s) 时忽略；[referer] / [userAgent] 空串视为未填。
   Future<StreamVideoUrlImport> importUrl(
     String url, {
@@ -176,6 +180,7 @@ class StreamVideoUrlImporter {
     }
     late String bookUid;
     late String title;
+    late bool created;
     await _runVideoImportCoverMutation((bool allowAutoCover) async {
       final String subtitleUrlRaw = (subtitleUrl ?? '').trim();
       final String? subtitle = isPlayableStreamUrl(subtitleUrlRaw)
@@ -199,61 +204,70 @@ class StreamVideoUrlImporter {
       title = _streamTitleForUrl(url);
       CoverMetaStore? coverMetaStore;
       String? coverPath;
-      // 用户明示导入一份：每次都是新条目（身份与落库交给入库单一入口）。
-      bookUid = (await VideoLibraryIntake(repo.database).admitRemoteReferences(
-        <RemoteVideoReferenceAdmission>[
-          RemoteVideoReferenceAdmission(
-            path: url,
-            identity: FreshVideoIdentity(uidBase: streamVideoBookUid(url)),
-            prepare: (String uid, VideoBookRow? existing) async {
-              coverMetaStore = await _admitAutoFrameCoverWrite(
-                allowAutoCover: allowAutoCover,
-                bookUid: uid,
-              );
-              switch (streamImportCoverStrategy(url)) {
-                case StreamImportCoverStrategy.youtubeThumbnail:
-                  coverPath = await _resolveYoutubeImportCover(
-                    url,
-                    uid,
-                    (String resolved) => title = resolved,
-                    downloadCover: coverMetaStore != null,
+      // 按地址认身份：同一地址已在库就复用那一行（身份与落库交给入库单一入口）。
+      final VideoAdmitted admitted =
+          (await VideoLibraryIntake(repo.database).admitRemoteReferences(
+            <RemoteVideoReferenceAdmission>[
+              RemoteVideoReferenceAdmission(
+                path: url,
+                identity: VideoPathIdentity(uidBase: streamVideoBookUid(url)),
+                prepare: (String uid, VideoBookRow? existing) async {
+                  coverMetaStore = await _admitAutoFrameCoverWrite(
+                    allowAutoCover: allowAutoCover,
+                    bookUid: uid,
                   );
-                case StreamImportCoverStrategy.noAutomaticCover:
-                  // BUG-1975：已知网页视频站的 URL 是 HTML 播放页，不是 ffmpeg 可解复用
-                  // 的媒体输入。网页播放器仍照常导入/打开，封面用占位图。
-                  coverPath = null;
-                case StreamImportCoverStrategy.ffmpegFrame:
-                  // TODO-1304：直链/HLS 也出封面。videoPath 是可 seek 的流 URL → ffmpeg
-                  // 抽一帧（桌面 CLI / 移动端 ffmpeg-kit，均支持 http 输入）。抽不到
-                  // （无 ffmpeg / 流不可 seek）→ null，书架占位（不中止）。
-                  if (coverMetaStore != null) {
-                    coverPath = await extractVideoCover(
-                      videoPath: url,
-                      bookUid: uid,
-                    );
+                  switch (streamImportCoverStrategy(url)) {
+                    case StreamImportCoverStrategy.youtubeThumbnail:
+                      coverPath = await _resolveYoutubeImportCover(
+                        url,
+                        uid,
+                        (String resolved) => title = resolved,
+                        downloadCover: coverMetaStore != null,
+                      );
+                    case StreamImportCoverStrategy.noAutomaticCover:
+                      // BUG-1975：已知网页视频站的 URL 是 HTML 播放页，不是 ffmpeg 可解复用
+                      // 的媒体输入。网页播放器仍照常导入/打开，封面用占位图。
+                      coverPath = null;
+                    case StreamImportCoverStrategy.ffmpegFrame:
+                      // TODO-1304：直链/HLS 也出封面。videoPath 是可 seek 的流 URL → ffmpeg
+                      // 抽一帧（桌面 CLI / 移动端 ffmpeg-kit，均支持 http 输入）。抽不到
+                      // （无 ffmpeg / 流不可 seek）→ null，书架占位（不中止）。
+                      if (coverMetaStore != null) {
+                        coverPath = await extractVideoCover(
+                          videoPath: url,
+                          bookUid: uid,
+                        );
+                      }
                   }
-              }
-              return VideoRowDraft(
-                title: title,
-                fields: VideoBooksCompanion(
-                  streamSpecJson: Value<String?>(spec.toStorageJson()),
-                  coverPath: Value<String?>(coverPath),
-                ),
-              );
-            },
-          ),
-        ],
-        atomicity: VideoAdmissionAtomicity.allOrNothing,
-      )).single.admittedOrThrow.bookUid;
+                  return VideoRowDraft(
+                    title: title,
+                    fields: VideoBooksCompanion(
+                      streamSpecJson: Value<String?>(spec.toStorageJson()),
+                      coverPath: Value<String?>(coverPath),
+                    ),
+                  );
+                },
+              ),
+            ],
+            atomicity: VideoAdmissionAtomicity.allOrNothing,
+          )).single.admittedOrThrow;
+      bookUid = admitted.bookUid;
+      created = admitted.isNew;
+      if (!created) {
+        title = (await repo.getByBookUid(bookUid))?.title ?? title;
+      }
       await _commitAutoFrameCoverWrite(
         store: coverMetaStore,
         bookUid: bookUid,
         coverPath: coverPath,
       );
     });
-    // v49：用户明示导入流媒体成功 → 记一条 added 活动事件（title=解析出的流标题）。
-    await repo.recordVideoImportActivity(bookUid: bookUid, title: title);
-    return (bookUid: bookUid, title: title);
+    // v49：用户明示导入流媒体成功 → 记一条 added 活动事件（title=解析出的流标题）。复用
+    // 已有条目不是新入库，不记。
+    if (created) {
+      await repo.recordVideoImportActivity(bookUid: bookUid, title: title);
+    }
+    return (bookUid: bookUid, title: title, created: created);
   }
 
   /// TODO-1304：YouTube 导入封面 + 真实标题（best-effort，绝不阻断导入）。
@@ -608,17 +622,18 @@ class _VideoImportDialogState extends State<VideoImportDialog>
       debugMessage: (Object e) =>
           '[fushi-drop] [video-import] import failed: $e',
       action: () async {
-        late String bookUid;
+        late VideoAdmitted admitted;
         await _runVideoImportCoverMutation((bool allowAutoCover) async {
           CoverMetaStore? coverMetaStore;
           String? coverPath;
-          // 用户明示导入一份：每次都是新条目（身份与落库交给入库单一入口）。
-          final VideoAdmitted admitted =
+          // 按路径认身份：同一文件已在库（含搬家认回的旧行）就复用那一行，不再建重复
+          // 行（TODO-079 同类）；身份与落库交给入库单一入口。
+          admitted =
               (await VideoLibraryIntake(widget.repo.database).admitLocalFiles(
                 <LocalVideoFileAdmission>[
                   LocalVideoFileAdmission(
                     path: pickedVideoPath,
-                    identity: const FreshVideoIdentity(),
+                    identity: const VideoPathIdentity(),
                     prepare: (String uid, VideoBookRow? existing) async {
                       // 临时副本先挪进 app 自有持久目录，落库的是新路径（反馈
                       // HfXM-ECaE8）。
@@ -687,20 +702,26 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                 ],
                 atomicity: VideoAdmissionAtomicity.allOrNothing,
               )).single.admittedOrThrow;
-          bookUid = admitted.bookUid;
           await _commitAutoFrameCoverWrite(
             store: coverMetaStore,
-            bookUid: bookUid,
+            bookUid: admitted.bookUid,
             coverPath: coverPath,
           );
         });
+        final String bookUid = admitted.bookUid;
 
-        // v49：用户明示导入单个视频成功 → 记一条 added 活动事件（喂首页 Activity
-        // 时间轴）。best-effort（方法内吞异常只 log），不影响视频已导入。
-        await widget.repo.recordVideoImportActivity(
-          bookUid: bookUid,
-          title: p.basenameWithoutExtension(pickedVideoPath),
-        );
+        if (admitted.isNew) {
+          // v49：用户明示导入单个视频成功 → 记一条 added 活动事件（喂首页 Activity
+          // 时间轴）。best-effort（方法内吞异常只 log），不影响视频已导入。
+          await widget.repo.recordVideoImportActivity(
+            bookUid: bookUid,
+            title: p.basenameWithoutExtension(pickedVideoPath),
+          );
+        } else if (subtitlePath != null) {
+          // 复用已有行时选了外挂字幕：挂到那一行（与主页拖字幕到视频卡同一条原子链路），
+          // 不另建条目。
+          await _attachSubtitleToReused(bookUid, subtitlePath);
+        }
 
         if (!mounted) return;
         debugPrint(
@@ -710,6 +731,29 @@ class _VideoImportDialogState extends State<VideoImportDialog>
         closeOwnRoute(context, bookUid);
       },
     );
+  }
+
+  /// 把对话框里选的外挂字幕挂到复用的已有行。挂不上（格式 / 解析 / 落盘失败、多集
+  /// 播放列表）抛出，交给 [runImport] 落日志 + 提示，不静默丢掉用户的选择。
+  Future<void> _attachSubtitleToReused(
+    String bookUid,
+    String subtitlePath,
+  ) async {
+    final VideoBookRow? book = await widget.repo.getByBookUid(bookUid);
+    if (book == null) {
+      throw StateError('reused video row vanished: $bookUid');
+    }
+    final SubtitleAttachResult result = await attachSubtitleToVideoBook(
+      repo: widget.repo,
+      book: book,
+      subtitlePath: subtitlePath,
+    );
+    if (result.outcome != SubtitleAttachOutcome.attached) {
+      throw StateError(
+        'subtitle attach to reused video failed: ${result.outcome.name}'
+        '${result.cueFailure == null ? '' : ' (${result.cueFailure!.name})'}',
+      );
+    }
   }
 
   /// 当前粘贴的视频 URL 是否可播（http/https 直链）。空串/非法 scheme → false。

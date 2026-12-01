@@ -111,11 +111,16 @@ List<FushiOp> buildUrlImportOpsFor({
           'title': imported.title,
           'url': url,
           'kind': importUrlKind(url),
+          // 同一地址已在库时复用已有条目：false，撤销不删它。
+          'created': imported.created,
         };
       },
       undo: kit.inverseRouteUndo(
+        // 只撤销本次真新建的条目；复用的已有条目不是这次操作建的，撤销不动它。
         payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-          'key': result is Map ? result['key'] : null,
+          'key': result is Map && result['created'] == true
+              ? result['key']
+              : null,
         },
         describe: (Map<String, Object?> p) => '${p['key']}',
         inverse: (Map<String, Object?> payload) async {

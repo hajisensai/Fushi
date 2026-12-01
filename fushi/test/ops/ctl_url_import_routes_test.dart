@@ -166,7 +166,7 @@ void main() {
     expect(captionLangs, isEmpty);
   });
 
-  test('导入直链：与对话框同一门面落库（字幕 / header 进 streamSpecJson），重复导入加后缀', () async {
+  test('导入直链：与对话框同一门面落库（字幕 / header 进 streamSpecJson），同一地址再导入复用', () async {
     const String url = 'https://cdn.example.com/a/movie.mp4';
     final Map<String, Object?> imported = asMap(
       await call(
@@ -183,6 +183,7 @@ void main() {
     expect(imported['key'], 'video:$uid');
     expect(imported['title'], 'movie');
     expect(imported['kind'], 'stream');
+    expect(imported['created'], isTrue);
     final VideoBookRow row = (await VideoBookRepository(db).getByBookUid(uid))!;
     expect(row.videoPath, url);
     final Map<String, Object?> spec =
@@ -197,8 +198,13 @@ void main() {
         body: <String, Object?>{'url': url},
       ),
     );
-    expect(again['bookUid'], isNot(uid));
-    expect(await VideoBookRepository(db).listAll(), hasLength(2));
+    // 按地址认身份：复用已有条目，不建 `(2)`，已有的字幕 / header 不被这次空参数覆盖。
+    expect(again['bookUid'], uid);
+    expect(again['created'], isFalse);
+    expect(again['title'], 'movie');
+    final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
+    expect(rows, hasLength(1));
+    expect(rows.single.streamSpecJson, row.streamSpecJson);
   });
 
   test('参数与门：非 http(s) 400、坏字幕地址 400、模块关闭 / 只读 422', () async {

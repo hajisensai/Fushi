@@ -16,7 +16,8 @@ import 'package:fushi/src/ops/op_routes.dart';
 import '../helpers/test_platform_services.dart';
 
 /// URL 导入的撤销往返（spec §11）：导入 → 撤销 = 删掉刚建的视频条目（走 library 域的
-/// 条目删除路由）；条目已被用户删掉 → superseded。全程经整张 app 操作目录，与 AI 页同口径。
+/// 条目删除路由）；同一地址再导入复用已有条目（`created: false`），撤销它不删那一条；
+/// 条目已被用户删掉 → superseded。全程经整张 app 操作目录，与 AI 页同口径。
 
 class _TestAppModel extends AppModel {
   _TestAppModel(this._db, this._prefs) : super(testPlatformServices());
@@ -100,21 +101,47 @@ void main() {
   });
 
   test('导入 → 撤销删掉刚建的条目；之前已有的条目不受影响', () async {
+    final OpInvocation earlier = await run('url.import', <String, Object?>{
+      'url': 'https://cdn.example.com/show/ep00.mp4',
+    });
+    final OpInvocation imported = await run('url.import', <String, Object?>{
+      'url': 'https://cdn.example.com/show/ep01.mp4',
+    });
+    final VideoBookRepository repo = VideoBookRepository(db);
+    expect(await repo.listAll(), hasLength(2));
+    expect((imported.result! as Map)['created'], isTrue);
+    final String uid = (imported.result! as Map)['bookUid'] as String;
+    final String earlierUid = (earlier.result! as Map)['bookUid'] as String;
+
+    expect(await undo(imported), OpUndoStatus.done);
+    expect(await repo.getByBookUid(uid), isNull);
+    expect(await repo.getByBookUid(earlierUid), isNotNull);
+  });
+
+  test('同一地址再导入复用已有条目；撤销这次复用不删那一条', () async {
     const String url = 'https://cdn.example.com/show/ep01.mp4';
     final OpInvocation first = await run('url.import', <String, Object?>{
       'url': url,
     });
-    final OpInvocation second = await run('url.import', <String, Object?>{
+    final OpInvocation again = await run('url.import', <String, Object?>{
       'url': url,
     });
     final VideoBookRepository repo = VideoBookRepository(db);
-    expect(await repo.listAll(), hasLength(2));
-    final String secondUid = (second.result! as Map)['bookUid'] as String;
-    final String firstUid = (first.result! as Map)['bookUid'] as String;
+    expect(await repo.listAll(), hasLength(1));
+    final Map<Object?, Object?> firstResult = first.result! as Map;
+    final Map<Object?, Object?> againResult = again.result! as Map;
+    expect(againResult['bookUid'], firstResult['bookUid']);
+    expect(againResult['title'], firstResult['title']);
+    expect(firstResult['created'], isTrue);
+    expect(againResult['created'], isFalse);
 
-    expect(await undo(second), OpUndoStatus.done);
-    expect(await repo.getByBookUid(secondUid), isNull);
-    expect(await repo.getByBookUid(firstUid), isNotNull);
+    expect(await undo(again), OpUndoStatus.done);
+    expect(
+      await repo.getByBookUid(firstResult['bookUid']! as String),
+      isNotNull,
+    );
+    expect(await undo(first), OpUndoStatus.done);
+    expect(await repo.listAll(), isEmpty);
   });
 
   test('导入后用户已经删了这条 → superseded', () async {

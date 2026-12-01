@@ -102,7 +102,8 @@ void main() {
     _expectOrdered(local, <String>[
       '_runVideoImportCoverMutation(',
       'admitLocalFiles(',
-      'FreshVideoIdentity(',
+      // 单文件按路径认身份：同一路径再导入复用已有行，不建重复行。
+      'identity: const VideoPathIdentity()',
       '_admitAutoFrameCoverWrite(',
       'extractVideoCover(',
       '_commitAutoFrameCoverWrite(',
@@ -118,7 +119,8 @@ void main() {
     _expectOrdered(stream, <String>[
       '_runVideoImportCoverMutation(',
       'admitRemoteReferences(',
-      'FreshVideoIdentity(uidBase: streamVideoBookUid(url))',
+      // URL 按地址认身份：同一地址再导入复用已有条目。
+      'VideoPathIdentity(uidBase: streamVideoBookUid(url))',
       '_admitAutoFrameCoverWrite(',
       '_resolveYoutubeImportCover(',
       '_commitAutoFrameCoverWrite(',
