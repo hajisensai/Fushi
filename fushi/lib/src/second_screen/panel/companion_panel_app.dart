@@ -10,8 +10,6 @@ import 'package:fushi/src/models/theme_notifier.dart'
     show buildFushiFallbackTheme;
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
-import 'package:fushi/src/profile/profile_view_model.dart'
-    show invalidateAnkiStateAfterPrefsChange;
 import 'package:fushi/src/second_screen/panel/companion/companion_context_panels.dart';
 import 'package:fushi/src/second_screen/panel/companion/companion_panel_session.dart';
 import 'package:fushi/src/second_screen/panel/companion/companion_shell.dart';
@@ -134,13 +132,12 @@ class _CompanionPanelAppState extends ConsumerState<CompanionPanelApp> {
         try {
           final bool changed = await appModel.refreshForWarmDictionaryPopup();
           if (!changed || !mounted) continue;
-          invalidateAnkiStateAfterPrefsChange(ref);
           final String tag = appModel.appLocale.toLanguageTag();
           if (tag != LocaleSettings.currentLocale.languageTag) {
             LocaleSettings.setLocaleRaw(tag);
           }
           setState(() {});
-        } catch (error, stack) {
+        } on Exception catch (error, stack) {
           ErrorLogService.instance.log(
             'CompanionPanelApp.reloadPrefs',
             error,
@@ -156,18 +153,43 @@ class _CompanionPanelAppState extends ConsumerState<CompanionPanelApp> {
   @override
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
-    final bool ready = appModel.isAppearanceReady;
     final ThemeData fallback = buildFushiFallbackTheme(
       WidgetsBinding.instance.platformDispatcher.platformBrightness,
     );
-    if (!ready && appModel.initError == null) {
-      // Preferences are still loading (a fraction of a second): a plain
-      // surface for the system brightness, which matches the starting
-      // window. An empty frame would show the Flutter view's black between
-      // the (light) starting window and the app theme.
-      return ColoredBox(color: fallback.colorScheme.surface);
+    if (!appModel.isAppearanceReady) {
+      if (appModel.initError == null) {
+        // Preferences are still loading (a fraction of a second): a plain
+        // surface for the system brightness, which matches the starting
+        // window. An empty frame would show the Flutter view's black between
+        // the (light) starting window and the app theme.
+        return ColoredBox(color: fallback.colorScheme.surface);
+      }
+      // The initialisation failed: there are no preferences to read, the
+      // shell shows the error on the fallback appearance.
+      return _app(
+        locale: null,
+        theme: fallback,
+        darkTheme: null,
+        themeMode: ThemeMode.light,
+        supportedLocales: const <Locale>[Locale('en')],
+      );
     }
-    final Locale? locale = ready ? appModel.appLocale : null;
+    return _app(
+      locale: appModel.appLocale,
+      theme: appModel.theme,
+      darkTheme: appModel.darkTheme,
+      themeMode: appModel.themeMode,
+      supportedLocales: appModel.locales.values,
+    );
+  }
+
+  Widget _app({
+    required Locale? locale,
+    required ThemeData theme,
+    required ThemeData? darkTheme,
+    required ThemeMode themeMode,
+    required Iterable<Locale> supportedLocales,
+  }) {
     // Most strings read the global `t`, which does not rebuild on a language
     // change: remount the app on one (like the main app's root).
     return KeyedSubtree(
@@ -177,14 +199,12 @@ class _CompanionPanelAppState extends ConsumerState<CompanionPanelApp> {
       child: TranslationProvider(
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: ready ? appModel.theme : fallback,
-          darkTheme: ready ? appModel.darkTheme : null,
-          themeMode: ready ? appModel.themeMode : ThemeMode.light,
+          theme: theme,
+          darkTheme: darkTheme,
+          themeMode: themeMode,
           locale: locale,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          supportedLocales: ready
-              ? appModel.locales.values
-              : const <Locale>[Locale('en')],
+          supportedLocales: supportedLocales,
           // The panel is drivable by controller (R1 held on the top
           // screen's controller, S6): the same directional focus engine and
           // focus ring as the main app's focus navigation.

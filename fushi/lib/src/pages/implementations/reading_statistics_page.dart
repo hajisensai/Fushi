@@ -352,7 +352,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
             key: item,
       };
       _computeRangeAggregates();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReadingStatisticsPage.load', e, stack);
       _error = e.toString();
     }

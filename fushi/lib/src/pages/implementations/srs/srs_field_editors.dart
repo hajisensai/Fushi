@@ -478,7 +478,9 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
 
   Future<SrsMediaStore> _mediaStore() async {
     final SrsMediaStore? store = await ref.read(srsMediaStoreProvider.future);
-    if (store == null) throw StateError('srs media store unavailable');
+    if (store == null) {
+      throw const SrsUnavailableException('srs media store unavailable');
+    }
     return store;
   }
 
@@ -502,7 +504,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
         media.bytes,
       );
       _model.edit(apply(_model.value, name));
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldEditor.$what', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -524,7 +526,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
         return;
       }
       await ref.read(srsSoundPlayerProvider)(file.path);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldEditor.play', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

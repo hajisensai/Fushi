@@ -87,6 +87,19 @@ const Map<String, String> kLegacySrsTableDdl = <String, String>{
       'PRIMARY KEY ("id"))',
 };
 
+/// [FushiDatabase.profileUidOf] 要的 profile 行不在（读的那一刻已被删掉，例如作品会话还指着一份刚删的
+/// 配置）：库里数据的运行期状态，不是编程错误，所以是 [Exception]，调用方的 `on Exception` 错误边界
+/// 接住它。
+final class ProfileNotFoundException implements Exception {
+  const ProfileNotFoundException(this.profileId);
+
+  final int profileId;
+
+  @override
+  String toString() =>
+      'ProfileNotFoundException: profile $profileId does not exist';
+}
+
 /// v117 SRS：profile 全局身份与（老库）srs_* 表的索引。SRS 的读写逻辑在
 /// packages/fushi_engine/lib/srs/（直接用生成的表），本 mixin 只放迁移与身份辅助。
 mixin _FushiDbSrs on _$FushiDatabase {
@@ -197,7 +210,7 @@ mixin _FushiDbSrs on _$FushiDatabase {
       variables: <Variable<Object>>[Variable<int>(profileId)],
     ).getSingleOrNull();
     if (row == null) {
-      throw StateError('profile $profileId does not exist');
+      throw ProfileNotFoundException(profileId);
     }
     final String? uid = row.read<String?>('uid');
     if (uid != null && uid.isNotEmpty) return uid;

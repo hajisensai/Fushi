@@ -8,6 +8,7 @@ import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/memory_prefs.dart';
 
 /// TODO-1032 PR2 regression: pins down "re-imported audio is wrong" at the
 /// read path. AudiobookSessionLauncher.resolve queries Audiobooks first, then
@@ -18,6 +19,8 @@ import 'package:path/path.dart' as p;
 /// now lands on the SrtBook's freshly imported audio.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // 来源偏好（覆盖书名等）只读写接了库的 PrefsCore：整份文件接一份装载好的内存库。
+  declareMemoryMediaSourceDb();
 
   late Directory docsDir;
   late FushiDatabase db;

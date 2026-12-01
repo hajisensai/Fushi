@@ -40,6 +40,8 @@ import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
+import '../prefs/pref_key.dart';
+import '../prefs/prefs_core.dart';
 import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
@@ -1442,6 +1444,14 @@ class FushiDatabase extends _$FushiDatabase
   /// 开库宿主给的上下文（见 [DatabaseHostContext]）。
   final DatabaseHostContext hostContext;
 
+  /// 偏好键登记表：偏好写库入口按键类别（[PrefKeyRegistry.signalsOtherProcesses]）决定
+  /// 这次写要不要抬跨进程水位 [prefsVersionKey]（架构重构 F5 第一步）。唯一来源是开库
+  /// 上下文（设计 §3.5「类别从 `DatabaseHostContext.prefRegistry` 读」），不另设构造参数：
+  /// 没有登记表的开库方（无头服务端、测试、包内库）给的是空登记表，每个键都按未登记的设置
+  /// 抬——保守，别的进程最多多重载一次。
+  @override
+  PrefKeyRegistry get prefRegistry => hostContext.prefRegistry;
+
   /// 库文件路径（v183 升级前快照用）；内存库 / 共享连接为 null。
   final String? _dbFilePath;
 
@@ -1474,6 +1484,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
+    _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
     await super.close();

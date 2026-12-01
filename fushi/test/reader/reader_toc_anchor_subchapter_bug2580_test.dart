@@ -18,6 +18,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/stats/study_char_count.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-2580：「一个 xhtml 装多话、目录靠 `#anchor` 分节」的书，顶栏章名永远显示
 /// 该 xhtml 的**最后一话**、导航面板把同章的每一条都打上「当前」勾。

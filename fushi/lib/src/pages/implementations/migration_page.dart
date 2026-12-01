@@ -154,7 +154,7 @@ class _MigrationPageState extends State<MigrationPage> {
       setState(() => _allDone = true);
       // 前台拉起 Fushi 开始导入（用户点按钮触发的流程末端，属前台启动）。
       await _channel.launchFushi();
-    } catch (e) {
+    } on Exception catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());
     } finally {

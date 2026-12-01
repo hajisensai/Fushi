@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-1891 止血闸门的**合集详情**入口守卫。
 ///
@@ -143,12 +144,14 @@ void main() {
       appProvider.overrideWith((ref) => appModel),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: VideoBookRepository(db),
-            section: VideoLibrarySection.series,
-            remoteVideoClientLoader: () async => client,
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: VideoBookRepository(db),
+              section: VideoLibrarySection.series,
+              remoteVideoClientLoader: () async => client,
+            ),
           ),
         ),
       ),
