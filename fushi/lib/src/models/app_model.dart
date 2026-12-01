@@ -6507,6 +6507,14 @@ class AppModel
         mediaHistoryRepo.loadFromDb(),
       ]);
       StartupTimeline.mark('repositories-load');
+      // 按 host 记账的状态：升级前按旧口径（每条老地址各自的伪 id）落下的键并进规范键
+      // （host_keyed_state.dart）。先于下面的配对改写与词典目录服务。失败时整个事务回滚、
+      // 状态原样留在旧键下，记进错误日志，下次启动重来——不挡启动。
+      try {
+        await SyncRepository(_database).settleHostKeys();
+      } catch (e, stack) {
+        ErrorLogService.instance.log('AppModel.settleHostKeys', e, stack);
+      }
       // 全局「远程查词」开关并入每台 host 的「用这台服务器查词典」：原先关着的，把
       // 已配对 host 的开关一次性关掉，更新后不会突然开始向服务器查词 / 拉目录。必须
       // 先于目录服务启动（它一启动就给查词 host 拉目录）；改了配对列表就让词典仓库

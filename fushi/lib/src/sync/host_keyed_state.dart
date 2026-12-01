@@ -2,8 +2,8 @@
 ///
 /// 本机凡是以 host 身份（`HostIdentity.key` / `HostIdentity.baselineTag`，即
 /// `InterconnectSyncBackend.connectedHostIdentity` 那个值）作键落库的状态，都在
-/// [kHostKeyedStates] 里登记一项。配对列表每次加载 / 写入时，
-/// `SyncRepository` 按 [hostKeyMerges] 算出的归并（别名 → 规范键、前任键 → 现键、
+/// [kHostKeyedStates] 里登记一项。app 启动时（`SyncRepository.settleHostKeys`）与
+/// 配对列表每次写入时，`SyncRepository` 按 [hostKeyMerges] 算出的归并（别名 → 规范键、前任键 → 现键、
 /// 凭据作用域基线槽 → hostId 槽）在**同一个库事务**里逐项执行 [mergeHostKeyedState]：
 /// 升级前就按旧口径（每条地址各自的伪 id）落库的键、学到 / 认领到真实 hostId 时换掉的
 /// 键都并进规范键，读侧只认规范键，不留读时归一的第二套口径。不自造 id。
@@ -109,7 +109,7 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
 ];
 
 /// 把 [merges] 逐项、逐个登记状态执行完。必须在调用方的库事务里调用（见库注释）；
-/// 任何一步抛错整个事务回滚，下次加载 / 写入重来。幂等：旧键名下没有行时是空操作。
+/// 任何一步抛错整个事务回滚，下次启动 / 写入重来。幂等：旧键名下没有行时是空操作。
 Future<void> mergeHostKeyedState(
   FushiDatabase db,
   List<HostKeyMerge> merges,

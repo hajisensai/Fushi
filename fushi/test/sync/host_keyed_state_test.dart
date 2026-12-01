@@ -23,7 +23,7 @@ import '../helpers/fake_anki_repository.dart';
 /// 批 3 B5：按 host 记账的状态（`kHostKeyedStates`）跟着配对列表的键归并走。
 ///
 /// - 升级当下：被认领到 hostId 的老地址（DDNS）、同一份凭据下的第 2 条以后的老地址，
-///   它们按旧口径（各自的地址伪 id / 原样地址）落库的状态在第一次读身份时并进规范键；
+///   它们按旧口径（各自的地址伪 id / 原样地址）落库的状态在启动时（`settleHostKeys`）并进规范键；
 /// - 写入时：学到 hostId、删掉规范键那条老地址，都在写配对列表的同一个事务里并；
 /// - 幂等；任何一步失败整个事务回滚；偏好缓存里的行（隐藏清单）随后按行重读。
 void main() {
@@ -161,7 +161,7 @@ void main() {
 
   tearDown(() => db.close());
 
-  group('升级当下（加载时归并）', () {
+  group('升级当下（启动时归并 settleHostKeys）', () {
     test('(a) 被认领到 hostId 的 DDNS 老地址：旧键并进 hostId', () async {
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
@@ -170,6 +170,7 @@ void main() {
       await seedAll('http://ddns:8765', raw: 'http://ddns:8765/');
       await db.setSyncBaseline('book-1', credSlot, 5);
 
+      await sync.settleHostKeys();
       final HostIdentityBook<FushiClientUrl> book = await sync
           .getHostIdentityBook();
       expect(book.hosts, <HostIdentity>[const HostIdentity.hostId(hostId)]);
@@ -187,6 +188,7 @@ void main() {
       ]);
       await seedAll('http://wan:8765');
 
+      await sync.settleHostKeys();
       final HostIdentityBook<FushiClientUrl> book = await sync
           .getHostIdentityBook();
       expect(book.hosts.single.key, 'http://lan:8765');
@@ -198,6 +200,7 @@ void main() {
         FushiClientUrl(url: 'http://only:8765/', token: 'tk'),
       ]);
       await seedAll('http://only:8765');
+      await sync.settleHostKeys();
       final HostIdentityBook<FushiClientUrl> book = await sync
           .getHostIdentityBook();
       expect(book.hosts.single.key, 'http://only:8765');
@@ -279,7 +282,7 @@ void main() {
 
       await learn();
       await sync.setFushiClientUrls(await sync.getFushiClientUrls());
-      await sync.getHostIdentityBook();
+      await sync.settleHostKeys();
 
       expect(await catalogRows(), catalogOnce);
       expect(await profileKeys(), keysOnce);
@@ -341,7 +344,7 @@ void main() {
       <String?>['http://ddns:8765'],
     );
 
-    await sync.getHostIdentityBook();
+    await sync.settleHostKeys();
     expect(
       prefs.hiddenRemoteBooks.map((HiddenRemoteBook b) => b.sourceHost),
       <String?>[hostId],

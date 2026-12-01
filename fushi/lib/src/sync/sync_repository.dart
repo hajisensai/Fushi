@@ -1801,43 +1801,30 @@ class SyncRepository {
     return after;
   }
 
-  /// 每个库在本进程里只做一次的「加载时归并」（[_settleHostKeys]）。
-  static final Expando<Future<void>> _hostKeysSettled = Expando<Future<void>>(
-    'hostKeysSettled',
-  );
-
-  /// 加载时归并：升级前就已存在的认领关系 / 同一份凭据下的多条老地址，它们按旧口径
-  /// （每条地址各自的伪 id）落库的状态不会经历任何一次「写入」，所以第一次读配对
-  /// 身份前把别名并进规范键（[hostKeyMerges]，不带 before）。之后的变化都由
-  /// [_updatePairing] 在写入事务里并掉，本进程不再重复。失败则下次读时重来。
+  /// 启动时归并：升级前就已存在的认领关系 / 同一份凭据下的多条老地址，它们按旧口径
+  /// （每条地址各自的伪 id）落库的状态不会经历任何一次「写入」，所以启动时把别名并进
+  /// 规范键（[hostKeyMerges]，不带 before）。之后的变化都由写口 [_updatePairing] 在
+  /// 写入事务里并掉。与写口一样在一个库事务里读列表并归并，两者互斥；幂等，失败下次
+  /// 启动重来。
   ///
-  /// 与写口 [_updatePairing] 一样在一个库事务里读列表并归并，两者互斥。
-  Future<void> _settleHostKeys() {
-    final Future<void>? done = _hostKeysSettled[_db];
-    if (done != null) return done;
-    final Future<void> run = _db.transaction<void>(() async {
-      await mergeHostKeyedState(
-        _db,
-        hostKeyMerges(
-          HostIdentityBook<FushiClientUrl>(
-            await getFushiClientUrls(),
-            fallbackToken: await getFushiClientToken(),
-          ),
+  /// 由 `AppModel` 在仓库装载后、按 host 记账的服务（词典目录等）启动前调用一次；读身份
+  /// 的地方（[getHostIdentityBook]）不触发写——读不该顺带开写事务。
+  Future<void> settleHostKeys() => _db.transaction<void>(() async {
+    await mergeHostKeyedState(
+      _db,
+      hostKeyMerges(
+        HostIdentityBook<FushiClientUrl>(
+          await getFushiClientUrls(),
+          fallbackToken: await getFushiClientToken(),
         ),
-      );
-    });
-    _hostKeysSettled[_db] = run;
-    return run.catchError((Object e, StackTrace st) {
-      _hostKeysSettled[_db] = null;
-      Error.throwWithStackTrace(e, st);
-    });
-  }
+      ),
+    );
+  });
 
   /// 配对地址行 + 全局凭据的身份账本（[HostIdentityBook]）：需要「这条地址是哪台
-  /// host」的地方都从它判。第一次读前先做加载时归并（[_settleHostKeys]），读侧
-  /// 拿到的按 host 记账的状态只在规范键名下。
+  /// host」的地方都从它判。按 host 记账的状态只在规范键名下（启动时 [settleHostKeys]、
+  /// 写口 [_updatePairing] 负责归并）。
   Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook() async {
-    await _settleHostKeys();
     return HostIdentityBook<FushiClientUrl>(
       await getFushiClientUrls(),
       fallbackToken: await getFushiClientToken(),

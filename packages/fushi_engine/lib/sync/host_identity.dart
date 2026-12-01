@@ -12,7 +12,7 @@
 /// 不自造 id。按 host 记账的状态只有一个规范键 [HostIdentity.key]：hostId，或凭据作用域
 /// 里**字典序最小**的那条老地址的地址伪 id（与列表顺序无关；只有一条老地址的 host 升级
 /// 前后键不变）。旧口径按「每条地址各自的伪 id」落库的键是这台 host 的**别名**
-/// （[HostIdentityBook.legacyKeysOf]）；配对列表每次加载 / 写入时由 app 在同一个库事务
+/// （[HostIdentityBook.legacyKeysOf]）；app 启动时与配对列表每次写入时在同一个库事务
 /// 里把别名、前任键并进规范键（[hostKeyMerges]），读侧只认规范键。
 ///
 /// 守卫（`fushi/test/sync/host_identity_guard_test.dart`）：配对地址行上记的 hostId
@@ -303,7 +303,7 @@ final class HostKeyMerge {
   String toString() => 'HostKeyMerge($into <- $keys, $baselineTags)';
 }
 
-/// 配对列表此刻（[after]）要做的全部键归并。[before] 是这次写入之前的那本账（加载时
+/// 配对列表此刻（[after]）要做的全部键归并。[before] 是这次写入之前的那本账（启动时
 /// 没有写入，传 null）。幂等：旧键名下没有行时，各存储的归并是空操作。
 ///
 /// - **别名**：每台 host 的老地址（没有 hostId 的行）各自的旧口径键

@@ -170,6 +170,8 @@ void main() {
   testWidgets('互联来源、对端在线：「同时从远端删除」二次确认点名 host 与书名，确认才删对端', (
     WidgetTester tester,
   ) async {
+    // 配对总带凭据：身份（HostIdentity.of）按凭据认这台老 host，没有凭据的行没有身份。
+    await SyncRepository(db).setFushiClientToken('tk');
     await SyncRepository(db).addFushiClientUrl(
       _FakeInterconnectClient.baseUrl,
       deviceName: 'Study-PC',
