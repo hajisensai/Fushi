@@ -2536,9 +2536,7 @@ class AppModel
           await runOnlineMangaUpdateProbe(
             database: database,
             serviceFor: (OnlineMangaRuntimeKind runtime) =>
-                runtime == OnlineMangaRuntimeKind.mihon
-                ? _mihonLibraryService(manager)
-                : onlineMangaLibraryService(runtime),
+                _onlineMangaLibraryServiceOn(runtime, mihon: () => manager),
           );
         },
         // 扩展域按宿主登记表派生（[_extensionHostsForUpdateCheck]）：新宿主
@@ -9109,10 +9107,18 @@ class AppModel
   /// 把「打开这本书」变成崩溃。
   OnlineMangaLibraryService onlineMangaLibraryService(
     OnlineMangaRuntimeKind runtime,
-  ) {
+  ) => _onlineMangaLibraryServiceOn(runtime, mihon: () => mihonManager);
+
+  /// [onlineMangaLibraryService] 的分派本体，Mihon 宿主由调用方给：用户侧给
+  /// [mihonManager]（取即标在用），后台追更探针给已建的那份（不标在用）。
+  /// [mihon] 只在 Mihon 分支里调，其余运行时不碰它。
+  OnlineMangaLibraryService _onlineMangaLibraryServiceOn(
+    OnlineMangaRuntimeKind runtime, {
+    required MihonManager Function() mihon,
+  }) {
     switch (runtime) {
       case OnlineMangaRuntimeKind.mihon:
-        return _mihonLibraryService(mihonManager);
+        return _mihonLibraryService(mihon());
       case OnlineMangaRuntimeKind.aidoku:
         return OnlineMangaLibraryService(
           database: database,

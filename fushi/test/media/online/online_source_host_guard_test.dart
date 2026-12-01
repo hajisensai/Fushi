@@ -228,6 +228,19 @@ void main() {
     '.obtainForUpdateCheck(': <String>{'_runExtensionProbe'},
   };
 
+  /// 后台检查的根成员：扩展宿主登记表与装整张探针表的 startUpdateChecks（追更、
+  /// 新集、扩展三类探针都在里面）。从它们出发的引用闭包里不许有用户侧取宿主。
+  const Set<String> backgroundRoots = <String>{
+    '_extensionHostsForUpdateCheck',
+    'startUpdateChecks',
+  };
+
+  /// 闭包到此为止的成员：它们自己的工作就是真实地在运行时上跑会话，取宿主时
+  /// 标在用是对的，不是「检查把自己判成在用」。
+  /// - mangaDownloadService：探针为订阅作品发现新章时入队自动下载，下载队列跑
+  ///   起来就是在用扩展取页，此时自动更新重启运行时会打断下载。
+  const Set<String> realUseBoundaries = <String>{'mangaDownloadService'};
+
   /// 违规项。[source] 是去掉注释的 AppModel，[hosts] 是宿主类名。
   List<String> hostAccessOffenders(String source, Set<String> hosts) {
     final List<String> offenders = <String>[
@@ -276,45 +289,74 @@ void main() {
       }
     }
 
-    // 登记表与它引用的成员不得经用户侧入口取宿主（会把后台检查判成在用）。
+    // 后台检查（登记表与整张探针表）不得直接或间接经用户侧入口取宿主：那会把
+    // 后台检查自己判成「在用」，扩展自动更新被它自己推迟。按 AppModel 成员算
+    // 引用的传递闭包（第 4 轮复审：只看一层时，套一层私有辅助函数就绕过去了；
+    // 探针表里的闭包经用户侧入口取宿主也没人查）。
     final Set<String> slots = <String>{
       for (final Match m in RegExp(
         r'OnlineHostSlot<\w+>\s+(\w+)\s*=',
       ).allMatches(source))
         m.group(1)!,
     };
-    final Set<String> userFacing = <String>{
-      for (final (String name, int start, int end) in all)
-        if (slots.any(
-          (String slot) =>
-              source.substring(start, end).contains('$slot.obtain()'),
-        ))
-          name,
-    };
-    final (String, int, int)? registry = all
-        .where(
-          ((String, int, int) m) => m.$1 == '_extensionHostsForUpdateCheck',
-        )
-        .firstOrNull;
-    if (registry == null) {
-      offenders.add('宿主登记表不见了');
-      return offenders;
-    }
-    final String registryBody = source.substring(registry.$2, registry.$3);
-    final Set<String> referenced = <String>{
-      registry.$1,
-      for (final Match m in RegExp(r'\b(_\w+)\b').allMatches(registryBody))
-        m.group(1)!,
-    };
+    // 字符串字面量只留插值表达式：槽位的 `label: 'mihonManager'` 不是引用。
+    String codeOnly(String body) => body.replaceAllMapped(
+      RegExp(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*["]"""),
+      (Match literal) => <String>[
+        for (final Match m in RegExp(
+          r'\$\{([^}]*)\}|\$(\w+)',
+        ).allMatches(literal.group(0)!))
+          m.group(1) ?? m.group(2)!,
+      ].join(' '),
+    );
+    final Map<String, List<String>> bodies = <String, List<String>>{};
     for (final (String name, int start, int end) in all) {
-      if (!referenced.contains(name) || slots.contains(name)) continue;
-      final String body = source.substring(start, end);
-      if (body.contains('.obtain()')) {
-        offenders.add('登记表相关成员 $name 用用户侧 obtain() 取宿主');
+      (bodies[name] ??= <String>[]).add(codeOnly(source.substring(start, end)));
+    }
+    for (final String root in backgroundRoots) {
+      if (!bodies.containsKey(root)) offenders.add('后台检查的根成员 $root 不见了');
+    }
+    // 成员体里引用到的 AppModel 成员。`x.foo` 的 foo 属于别的对象，不算；
+    // `this.foo` 算。
+    final RegExp identifier = RegExp(r'(?<![\w$])(this\.)?([A-Za-z_$][\w$]*)');
+    Set<String> referencedBy(String name) => <String>{
+      for (final String body in bodies[name]!)
+        for (final Match m in identifier.allMatches(body))
+          if (m.group(2) != name &&
+              bodies.containsKey(m.group(2)) &&
+              (m.group(1) != null || m.start == 0 || body[m.start - 1] != '.'))
+            m.group(2)!,
+    };
+    // 广度优先，记下从哪个成员走到的，判红时给出整条路径。
+    final Map<String, String?> via = <String, String?>{
+      for (final String root in backgroundRoots)
+        if (bodies.containsKey(root)) root: null,
+    };
+    final List<String> queue = via.keys.toList();
+    while (queue.isNotEmpty) {
+      final String name = queue.removeAt(0);
+      if (realUseBoundaries.contains(name)) continue;
+      for (final String next in referencedBy(name)) {
+        if (via.containsKey(next)) continue;
+        via[next] = name;
+        queue.add(next);
       }
-      for (final String entry in userFacing) {
-        if (RegExp('\\b$entry\\b').hasMatch(body)) {
-          offenders.add('登记表相关成员 $name 经用户侧入口 $entry 取宿主');
+    }
+    String pathTo(String name) {
+      final List<String> path = <String>[name];
+      for (String? at = via[name]; at != null; at = via[at]) {
+        path.insert(0, at);
+      }
+      return path.join(' → ');
+    }
+
+    for (final String name in via.keys) {
+      if (realUseBoundaries.contains(name)) continue;
+      for (final String body in bodies[name]!) {
+        for (final String slot in slots) {
+          if (body.contains('$slot.obtain()')) {
+            offenders.add('后台检查经用户侧入口取宿主：${pathTo(name)} 调 $slot.obtain()');
+          }
         }
       }
     }
@@ -324,7 +366,7 @@ void main() {
   test('守卫自测：不标在用地拿到宿主的写法都判红', () {
     const String good = '''
   late final OnlineHostSlot<LnReaderManager> _lnSlot =
-      OnlineHostSlot<LnReaderManager>(create: _create);
+      OnlineHostSlot<LnReaderManager>(label: 'lnReaderManager', create: _create);
   LnReaderManager get lnReaderManager => _lnSlot.obtain();
   LnReaderManager _create() => LnReaderManager(root: root);
   Map<UpdateFeedKind, OnlineHostRegistration>
@@ -339,8 +381,25 @@ void main() {
     final OnlineSourceHost<Object?, Object?>? host =
         await r.obtainForUpdateCheck();
   }
+  Service service(Kind kind) => _serviceOn(kind, host: () => lnReaderManager);
+  Service _serviceOn(Kind kind, {required LnReaderManager Function() host}) =>
+      Service(host(), autoDownload: _enqueue);
+  Future<void> _enqueue(Entry entry) => mangaDownloadService.enqueue(entry);
+  DownloadService get mangaDownloadService =>
+      DownloadService(serviceFor: service);
   void startUpdateChecks() {
     final LnReaderManager? built = _lnSlot.peekUnmarked;
+    schedule(<Kind, Probe>{
+      Kind.chapter: () async {
+        if (built == null) return;
+        await runChapterProbe(
+          serviceFor: (Kind k) => _serviceOn(k, host: () => built),
+        );
+      },
+      for (final MapEntry<UpdateFeedKind, OnlineHostRegistration> e
+          in _extensionHostsForUpdateCheck.entries)
+        e.key: () => _runExtensionProbe(e.value),
+    });
   }
 ''';
     const Set<String> hosts = <String>{'LnReaderManager'};
@@ -366,19 +425,48 @@ void main() {
         reason: mutant,
       );
     }
-    // 登记表的条件经用户侧入口取宿主（会把后台检查判成在用）。
-    for (final String call in <String>[
-      'lnReaderManager.installed.isNotEmpty',
-      '_lnSlot.obtain().installed.isNotEmpty',
-    ]) {
-      expect(
-        hostAccessOffenders(
-          good.replaceFirst('async => autoUpdate;', 'async => $call;'),
-          hosts,
-        ),
-        isNotEmpty,
-        reason: call,
-      );
+    // 后台检查直接或间接经用户侧入口取宿主（会把后台检查判成在用）。
+    for (final (String from, String to, String extra)
+        in <(String, String, String)>[
+          // 登记表的条件直接取。
+          (
+            'async => autoUpdate;',
+            'async => lnReaderManager.installed.isNotEmpty;',
+            '',
+          ),
+          ('async => autoUpdate;', 'async => _lnSlot.obtain().isBuilt;', ''),
+          // 藏在字符串插值里（字符串字面量只剥掉字面部分）。
+          (
+            'async => autoUpdate;',
+            r"async => '${lnReaderManager.isBuilt}'.isEmpty;",
+            '',
+          ),
+          // 第 4 轮复审的变异：经一层私有辅助函数取。
+          (
+            'async => autoUpdate;',
+            'async => autoUpdate && _hasInstalled();',
+            '  bool _hasInstalled() => lnReaderManager.installed.isNotEmpty;\n',
+          ),
+          // 经两层辅助函数、直接调槽位的 obtain()。
+          (
+            'async => autoUpdate;',
+            'async => _outer();',
+            '  bool _outer() => _inner();\n'
+                '  bool _inner() => _lnSlot.obtain().installed.isNotEmpty;\n',
+          ),
+          // 第 4 轮复审的变异：追更探针改回用户侧的服务入口。
+          ('_serviceOn(k, host: () => built)', 'service(k)', ''),
+          ('host: () => built', 'host: () => lnReaderManager', ''),
+          // 探针直接拿用户侧 getter（视频新集探针换回 animeMihonManager 那类）。
+          (
+            'final LnReaderManager? built = _lnSlot.peekUnmarked;',
+            'final LnReaderManager? built = lnReaderManager;',
+            '',
+          ),
+        ]) {
+      final String mutant = good.replaceFirst(from, to) + extra;
+      expect(mutant, isNot(good), reason: '变异没替换上：$from');
+      expect(hostAccessOffenders(mutant, hosts), isNotEmpty, reason: to);
     }
   });
 
