@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/shortcut_scope.dart';
 
 ThemeData _theme({required bool glass}) => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
@@ -51,22 +52,24 @@ Future<void> _pumpApple(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     TranslationProvider(
-      child: MaterialApp(
-        theme: _theme(glass: true),
-        home: FushiGlassScope(
-          child: Scaffold(
-            body: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (int i = 0; i < terms.length; i++)
-                  AppleLookupHistoryRow(
-                    key: ValueKey<String>('row_$i'),
-                    data: _data(terms[i], log),
-                    index: i,
-                    count: terms.length,
-                    margin: const EdgeInsets.symmetric(horizontal: 16),
-                  ),
-              ],
+      child: withShortcutScope(
+        MaterialApp(
+          theme: _theme(glass: true),
+          home: FushiGlassScope(
+            child: Scaffold(
+              body: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (int i = 0; i < terms.length; i++)
+                    AppleLookupHistoryRow(
+                      key: ValueKey<String>('row_$i'),
+                      data: _data(terms[i], log),
+                      index: i,
+                      count: terms.length,
+                      margin: const EdgeInsets.symmetric(horizontal: 16),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -256,19 +259,21 @@ void main() {
   testWidgets('M3E 色条行不变：满高色条 + 计数胶囊', (WidgetTester tester) async {
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: _theme(glass: false),
-          home: Scaffold(
-            body: SizedBox(
-              width: 320,
-              child: LookupHistoryCollageRow(
-                term: '比賽',
-                subtitle: '比・ひ',
-                dictionaryCount: 29,
-                selected: false,
-                onOpen: () {},
-                onFavorite: () {},
-                onRemove: () {},
+        child: withShortcutScope(
+          MaterialApp(
+            theme: _theme(glass: false),
+            home: Scaffold(
+              body: SizedBox(
+                width: 320,
+                child: LookupHistoryCollageRow(
+                  term: '比賽',
+                  subtitle: '比・ひ',
+                  dictionaryCount: 29,
+                  selected: false,
+                  onOpen: () {},
+                  onFavorite: () {},
+                  onRemove: () {},
+                ),
               ),
             ),
           ),

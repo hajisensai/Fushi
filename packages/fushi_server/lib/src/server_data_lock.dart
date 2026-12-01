@@ -6,7 +6,7 @@
 ///
 /// 为什么离线命令一律拒绝、连 `status` / `pair ls` 这类看着只读的也不放行：
 /// SQLite WAL 本身允许跨进程「一写多读」，但 `withServerRuntime` 打开运行时这一步
-/// 就不是只读的——Drift 打开即跑 schema 迁移、`ServerPrefs.warmUp` /
+/// 就不是只读的——Drift 打开即跑 schema 迁移、`ServerPrefs.open` /
 /// `ServerIdentity.loadOrCreate` 会补写偏好行、缺 admin_token 时还会改写配置文件；
 /// 迁移与 serve 的写事务并发是真实的损坏 / `SQLITE_BUSY` 风险。只读查询请走
 /// `fushi_server ctl …`（经运行中 serve 的 admin API，读的是同一个连接）。

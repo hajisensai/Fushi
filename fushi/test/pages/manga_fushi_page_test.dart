@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi/src/media/media_source.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -48,20 +49,18 @@ import '../helpers/test_platform_services.dart';
 /// 暴露内存库的测试 [AppModel]：漫画页 post-frame 的 `_loadBook` 无需真实后端即可
 /// 查询。弹窗布局 getter 照 base_source_page 系测试惯例覆写（热槽 seed 会读）。
 class _MangaTestAppModel extends AppModel {
-  _MangaTestAppModel(this._db) : super(testPlatformServices());
+  _MangaTestAppModel(this._db) : super(testPlatformServices()) {
+    // 偏好与来源偏好（覆盖标题、阅读器设置）落在同一份内存库上；调用方先装载
+    // `db.prefsCore`。生产里两者由初始化接好（偏好装载 + 库会话接来源）。
+    wirePreferencesForTesting(PreferencesRepository(_db));
+    MediaSource.setDatabase(_db);
+    addTearDown(() => MediaSource.clearDatabase(_db));
+  }
 
   final FushiDatabase _db;
 
   @override
   FushiDatabase get database => _db;
-
-  /// 跳转记录顶栏图标订阅的是 [PreferencesRepository] 本身
-  /// （`JumpHistoryPrefsListenable.fromRepository`），不经可覆写的 AppModel getter：
-  /// 给一份建在同一内存库上的真实偏好仓库（未加载 = 全部出厂默认）。
-  late final PreferencesRepository _prefs = PreferencesRepository(_db);
-
-  @override
-  PreferencesRepository get prefsRepo => _prefs;
 
   @override
   bool get lowMemoryMode => false;
@@ -344,6 +343,7 @@ void main() {
 
   testWidgets('无 DB 行时页面安全降级（挂载 + 词典宿主在树里）', (WidgetTester tester) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -394,6 +394,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -485,6 +486,7 @@ void main() {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
+      await db.prefsCore.load();
       addTearDown(db.close);
       final _MangaTestAppModel appModel = _MangaTestAppModel(db);
       final Directory directory = Directory.systemTemp.createTempSync(
@@ -589,6 +591,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
     final _FakeMangaOcrService ocrService = _FakeMangaOcrService(ready: true);
@@ -737,6 +740,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _FakeMangaOcrService ocrService = _FakeMangaOcrService(ready: true);
 
@@ -829,6 +833,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _AutoOcrAppModel appModel = _AutoOcrAppModel(
       db,
@@ -928,6 +933,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _AutoOcrAppModel appModel = _AutoOcrAppModel(
       db,
@@ -1017,6 +1023,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _FakeVolumeRunner runner = _FakeVolumeRunner();
     addTearDown(runner.events.close);
@@ -1118,6 +1125,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
 
     final Directory bookDir = Directory.systemTemp.createTempSync(
@@ -1196,6 +1204,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -1240,6 +1249,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -1349,6 +1359,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -1458,6 +1469,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final _MangaTestAppModel appModel = _MangaTestAppModel(db);
 
@@ -1678,6 +1690,7 @@ void main() {
 
   test('webtoon 进度经 ReaderPositions 写穿：charOffset 千分比往返', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     const String bookKey = 'webtoon_book';
     final ReaderPositionRepository repo = ReaderPositionRepository(db);

@@ -20,6 +20,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _RecordingAppModel extends AppModel {
   _RecordingAppModel() : super(testPlatformServices());
@@ -99,7 +100,12 @@ http.Response _openAiReply(String content) => http.Response(
   headers: <String, String>{'content-type': 'application/json'},
 );
 
-Widget _host(_RecordingAppModel appModel, Widget home) {
+Future<Widget> _host(
+  WidgetTester tester,
+  _RecordingAppModel appModel,
+  Widget home,
+) async {
+  await ensureMemoryPrefs(appModel, tester: tester);
   return ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
@@ -128,7 +134,8 @@ Future<void> _pumpAndRunAi(
   required AiChatClient Function() aiClientFactory,
 }) async {
   await tester.pumpWidget(
-    _host(
+    await _host(
+      tester,
       appModel,
       CustomThemePage(
         resolveAiProvider: () => provider,

@@ -301,9 +301,9 @@ void _playSongs(
   int start,
 ) {
   final AppModel app = ref.read(appProvider);
-  // 服务器曲目按设置的码率上限请转码（偏好没装好时原样直出）。
+  // 服务器曲目按设置的码率上限请转码。
   final int? serverBitrate = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   final MusicTrackPathOf trackPathOf = musicTrackPathsOf(<MusicTrackRow>[
     for (final _Song s in songs)

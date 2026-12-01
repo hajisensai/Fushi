@@ -61,7 +61,6 @@ String? settingsSectionModifiedSummary(
   SettingsSection section,
   SettingsContext settingsContext,
 ) {
-  if (!settingsContext.appModel.isPreferencesReady) return null;
   final int count = section.items
       .where(
         (SettingsItem item) =>

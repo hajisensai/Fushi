@@ -230,7 +230,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     final SrsDbStore? store;
     try {
       store = await readSrsStore(ref);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsHistoryPage.openStore', e, stack);
       if (mounted) {
         setState(() {

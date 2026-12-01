@@ -129,6 +129,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     await _pumpDialog(tester, db, 'video');
     expect(find.text('Fushi Interconnect'), findsOneWidget);
@@ -139,6 +140,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     await _seedSource(
       db,
@@ -171,6 +173,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     // TODO-1036：统计显示的是来源**累计拥有**的条目数（直接 COUNT video_books），
     // 不是 mediaCount（上次扫描新增数）。这里给 Anime 实插 2 条视频，mediaCount
@@ -216,6 +219,7 @@ void main() {
 
   testWidgets('scan error row shows scan-failed text', (tester) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     await _seedSource(
       db,
@@ -232,6 +236,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     final int sid = await _seedSource(
       db,
@@ -276,6 +281,7 @@ void main() {
   testWidgets('book mediaKind uses book count phrase (cumulative, not '
       'mediaCount)', (tester) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     // TODO-1036：mediaCount=12（上次扫描新增）但实际只有 3 本归属本来源，UI 必须
     // 显示累计 3，不是 12（重扫已全导入的来源 mediaCount 会回落 0）。
@@ -306,6 +312,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     await _seedSource(
       db,

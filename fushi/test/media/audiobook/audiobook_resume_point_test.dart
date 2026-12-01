@@ -7,6 +7,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// BUG-3430（取代 BUG-2390 的「开书时音频位置为主」，对齐 Hoshi）：普通开书时阅读
 /// 存档是恢复主位置；音频 cue 只在没有阅读存档时定起点，有声书位置改由首次按播放
@@ -14,6 +15,8 @@ import '../../pages/reader_fushi_page_source_corpus.dart';
 /// 读字账本。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // 来源偏好（覆盖书名等）只读写接了库的 PrefsCore：整份文件接一份装载好的内存库。
+  declareMemoryMediaSourceDb();
 
   group('AudiobookSessionLauncher source selection', () {
     late FushiDatabase db;

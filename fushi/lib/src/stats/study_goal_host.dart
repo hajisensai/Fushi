@@ -16,6 +16,7 @@ abstract interface class StudyGoalHost {
   FushiDatabase get database;
 
   /// 偏好仓库（目标分子的语言范围 / 单位）。
+  @throwsUntilLoaded
   PreferencesRepository get prefsRepo;
 
   /// 目标记录（按用户排的顺序）。

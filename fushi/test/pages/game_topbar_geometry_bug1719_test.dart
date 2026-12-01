@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1719：游戏模块切到「捕获工作台」页签时，顶栏分段条几何突变（下沉/跳动）。
 ///
@@ -161,13 +162,16 @@ void main() {
         ProviderScope(
           overrides: <Override>[
             platformServicesProvider.overrideWithValue(testPlatformServices()),
+            memoryHostAppOverride(await openMemoryHost(tester: tester)),
           ],
-          child: MaterialApp(
-            home: HomeGamePage(
-              dashboardBuilder: _stubDashboard,
-              libraryBuilder: _stubLibrary,
-              sourcesBuilder: _stubSources,
-              discoverBuilder: _stubDiscover,
+          child: TranslationProvider(
+            child: MaterialApp(
+              home: HomeGamePage(
+                dashboardBuilder: _stubDashboard,
+                libraryBuilder: _stubLibrary,
+                sourcesBuilder: _stubSources,
+                discoverBuilder: _stubDiscover,
+              ),
             ),
           ),
         ),
