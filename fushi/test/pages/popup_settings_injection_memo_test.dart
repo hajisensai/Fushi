@@ -102,8 +102,10 @@ void main() {
     // 实现怎么改都恒真。改成断言可观察行为：整帧路径里三段负载的**顺序**
     // （用注入串里的独立标记定位）、词条真的进了整帧、同输入整帧稳定、改输入
     // 整帧必变（host 以 settingsJs 变更为重渲判据，memo 不得把变更吞掉）。
-    test('整帧 buildPopupSettingsJs：词条负载夹在静态 head/tail 之间且随输入变化', () {
+    test('整帧 buildPopupSettingsJs：词条负载夹在静态 head/tail 之间且随输入变化', () async {
       final MemoAppModel appModel = MemoAppModel();
+      // 整帧带查词选择（[AppModel.lookupSelection]）：生产只在初始化完成、词典仓库装载后构建。
+      await ensureMemoryDictionaries(appModel);
       final DictionarySearchResult result = DictionarySearchResult(
         searchTerm: '語',
         entries: <DictionaryEntry>[
@@ -173,7 +175,7 @@ void main() {
       'global host cold payload carries static; hot payload is dynamic-only',
       (WidgetTester tester) async {
         final MemoAppModel appModel = MemoAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         final DictionarySearchResult result = DictionarySearchResult(
           searchTerm: '語',
           entries: <DictionaryEntry>[
@@ -270,7 +272,7 @@ void main() {
       'global host without entries interception renders large results inline',
       (WidgetTester tester) async {
         final MemoAppModel appModel = MemoAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         final String gloss = 'g' * (kPopupEntriesFetchMinChars + 1024);
         DictionarySearchResult bigResult() => DictionarySearchResult(
           searchTerm: '語',
