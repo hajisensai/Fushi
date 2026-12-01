@@ -31,7 +31,6 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/srs_note_card_gate.dart';
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 
 /// 兼容的 AnkiConnect API 版本。
 const int kSrsAnkiConnectVersion = 6;

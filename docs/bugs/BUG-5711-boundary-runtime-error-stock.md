@@ -1,4 +1,4 @@
-## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → app 153 + 包 7）
+## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → app 43 + 包 7）
 - **报告**：2026-12-01（架构重构 prefs-core 跟进 PR #4738，BUG-5657 守卫纳入时盘出的存量）
 - **真实性**：✅ 真问题（存量）。`fushi_boundary_failures_are_exceptions` 纳入时，按「从 `on Exception` 错误边界按
   调用图可达」盘出 457 处、105 个文件（账本 `packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`）：
@@ -50,24 +50,41 @@
   - **存量清理没有开始**：本机与 dist 的 analyze 队列预计 77～108 分钟（`flutter analyze --no-pub` 外包到 self-linux 一次
     被 SIGKILL，exit 247），拿不到逐处证据链与清理后的计数；账本必须与现状逐文件相等，不能盲改。清理要在能跑 app 全量
     analyze 的会话里按下面的类做，每类做完重盘一次。
-- **剩余（按类，2026-12-02 盘点，app 153 处）**：
-  - SRS 内核应答 `_sync2` / `_sync2Raw`（首见证 `srs_db_store.dart:677` 52 处、`:5280` 1 处、`srs_core.dart:1438`
-    `SrsSync2Result.map` 4 处、`search_parser.dart:140` 1 处）：给 34 处 `_sync2` 调用一层内核应答类型（形状不符 →
-    `InvariantError`）。
-  - 显式 `StateError` / `ArgumentError`：`process_directory_lock.dart:72`（13）、`video_download_backend_identity.dart:116`
-    qBittorrent 地址空（3）、`video_download_pipeline_service.dart:1378`、`aacs_media_session.dart:50`，以及 develop
-    合入的同步阶段 `throw StateError`（约 15 处，待分类）。
-  - 外部 JSON 改走 `parseUntrusted` / `parseRemoteJson`：`sync_repository.dart:1733`（8）、`audiobook_repository.dart:552`
-    （6）、`library_organize_apply.dart:1718`（6）、`remote_library_cache.dart:404/107`（6）、`reader_settings.dart`
-    （5）、`dictionary_font_css.dart:189`（3）、`manga_audio_render.dart:434`（3）、`theme_notifier.dart:2694`（3）、
-    `srs_html_card_css.dart:1160` `parts[1]`（4）及约 25 个 1～2 处的解码点（见 analyze 证据链）。
-  - Galgame Hook 域 `gal_ingame_lookup_controller.dart:1598` 与 `setSessionActive` 链（先按
-    `docs/agent/galgame-hooking.md` 走）。
-  - 约 40 处 `on StateError` 接法（如 `manga.part.dart:635` `_requireMangaRow`、`leaderboard_account_page.dart:192`）：
-    抛方改领域 Exception、接方接那个类型。**接收方一侧只有一套机制**：develop 的 `fushi_no_state_error_receiver`
-    （BUG-5724，账本 `packages/fushi_lints/lib/src/ledger/no_state_error_receiver.dart`）。本条清抛出方时，凡把
-    `throw StateError` 改成领域 `Exception` 的，同一提交里把那份账本里接它的接收方改接具体类型、账减一行；改成
-    `InvariantError`（继承 `StateError`）的接收方照旧接得住、不动账。本条不另设接收方守卫。
+- **进展（PR #4738 第三次返工，2026-12-02）**：app 153 → 43 处（26 文件）。这次是 app 全量 analyze 从真实路径跑的
+  （`FUSHI_HEAVY_ANALYZE_VIA=off`，见 BUG-5751），结果是全 app 没有额度外的新来源。包内 7 处（3 文件）还是沿用旧数。
+  本轮按类做的机制：
+  - 交给 SDK 同步回调成员的闭包体并入调用点所在的体（BUG-5748 的前一半）。集合字面量里的 `if` 也算支配性校验。
+  - 新增 fushi_failures 的 `parseContract`：契约数据（内核 FFI 回包）取值失败 → `InvariantError`。SRS 内核回包统一经
+    它解码，包括 `_sync2` 的 identity / collection_info / study / read view、register_kernel 的物化 / 批量 / land，
+    以及 sync2 冲突回包。SRS 里表达「内核与 Dart 对不上」的 22 处 `StateError` 改为 `InvariantError`。
+  - 外部 / 持久化数据经 `parseUntrusted`：阅读器 WebView 选区消息、库里存的 EPUB 章节 / 目录 JSON、偏好里的候选
+    地址列表、有声书 / SRT 音频路径列。其余可选字段一律按类型取。
+  - 显式抛出定性：目录锁、qBittorrent 地址、下载后端拒收（新 `VideoDownloadBackendRejected`）、AACS 关闭赛跑
+    （`AacsMediaSessionClosedException`）。
+- **剩余（按类，2026-12-02 app 全量盘点，app 43 处 / 包 7 处，来源按文件计）**：
+  - 外部 JSON 解码收进 `parseUntrusted` 或按类型取：
+    - `fushi_web_core` `web_novel_session.dart`（7 处取值，另有 3 处显式 `StateError`，见下）；
+    - `mokuro_payload.dart`（10）；
+    - `plex_tv_auth.dart`（8）；
+    - `fushidicts_models.dart`（8）、`dictionary_entry.dart`（5）；
+    - `video_acquisition_view.dart`（5）；
+    - `comico_magazine_comic_quirk.dart`（2）、`tts_audio_cache.dart`、`manga_audio_render.dart:434`、
+      `remote_library_cache.dart:107`（`slot.value as T`）。
+  - 服务端 CLI 参数（`media_server_commands.dart` 的 `sub['x'] as String/bool`，9 处）：改用 args 包的类型化取值
+    （`ArgResults.flag` / `option`）。
+  - 本进程 SQL 结果（`backup_service.dart` 的 `row.data['c'] as int` 3 处、`migration_manifest.dart` 4 处）：改用
+    drift 的 `row.read<T>` 取值，或经 `parseContract`。
+  - 显式抛出待定性：
+    - `backup_service.dart` `prefSelectionSql` 3 处（声明错误 → `InvariantError`）；
+    - `web_novel_session.dart` 3 处（会话已关 / 原生返回失败 → 领域 Exception）；
+    - `source_library_scanner.dart:2168`；
+    - `ffc_hash.dart:739`（`ArgumentError.value` → `ContractError`）。
+  - Galgame Hook 域 `gal_ingame_lookup_controller.dart:1598`（先按 `docs/agent/galgame-hooking.md` 走）。
+  - 接收方一侧只有一套机制：develop 的 `fushi_no_state_error_receiver`（BUG-5724，账本
+    `packages/fushi_lints/lib/src/ledger/no_state_error_receiver.dart`）。
+    - 抛出方把 `throw StateError` 改成领域 `Exception` 时，同一提交里把那份账本里接它的接收方改接具体类型，账减一行。
+    - 改成 `InvariantError`（继承 `StateError`）的，接收方照旧接得住，账不动。
+    - 本条不另设接收方守卫。
 - **剩余（按类，第二批时的记录）**：
   - SRS 内核应答（`srs_db_store.dart` `_sync2` 返回的 JSON 形状映射上的 `!` / `as`，首见证 50 处）：要给内核应答一层
     类型化解码（独立的应答类型，形状不符是内核契约破坏 → `InvariantError`），不能给 `Map` 加通用扩展——那会把外部

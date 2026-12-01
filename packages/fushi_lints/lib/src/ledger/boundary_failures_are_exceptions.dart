@@ -184,12 +184,6 @@ abstract final class BoundaryFailures {
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
-      'packages/fushi_server/lib/src/admin/admin_api.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
       'packages/fushi_server/lib/src/commands/media_server_commands.dart',
       runtimeError,
       5,

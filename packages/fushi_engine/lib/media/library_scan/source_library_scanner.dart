@@ -1159,9 +1159,7 @@ bool isSourceScanJunkPath(
       .toList(growable: false);
   if (segments.isEmpty) return false;
   final int dirCount = isDirectory ? segments.length : segments.length - 1;
-  for (int i = 0; i < dirCount; i++) {
-    if (isSystemJunkDirectoryName(segments[i])) return true;
-  }
+  if (segments.take(dirCount).any(isSystemJunkDirectoryName)) return true;
   return !isDirectory && isAppleDoubleFileName(segments.last);
 }
 
@@ -2165,7 +2163,7 @@ class SourceLibraryScanner {
       final _EngineKindScanner? engineScan = _kEngineKindScanners[kind];
       if (engineScan == null) {
         // 本宿主登记成已接、却既没有引擎扫描器也没给委托扫描器：宿主装配缺口。
-        throw StateError(
+        throw InvariantError(
           '${kind.dbValue} sources are hosted on ${_host.host.name} but no '
           'scanner was provided',
         );

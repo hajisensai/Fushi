@@ -3167,8 +3167,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
               min(at + kSrsEntityViewsBatchMax, wanted.length),
             ),
           })).tables['t'];
-      if (t == null)
+      if (t == null) {
         throw InvariantError('entity_views: reply has no view table');
+      }
       final SrsStringColumn id = t.strings('id');
       final SrsStringColumn tag = t.strings('tag');
       final SrsStringColumn json = t.strings('v');
