@@ -73,24 +73,27 @@ void main() {
     });
 
     test('后端工厂在真要用时才懒建（且仅内置后端路径）', () {
-      // BUG-3577：工厂同步交出代理，代理里再等懒建出的工作 isolate。
-      final String body = methodBody(
+      // BUG-3577：工厂同步交出代理，代理里再等懒建出的工作 isolate。N4 起「造哪个
+      // 后端」收进引擎 TorrentBackendFactory（torrent_backend_selection.dart），app
+      // 只交来源：内置来源的 ensure 必须是懒建入口，不能是已开好的 session。
+      final String factory = _expressionBodyMember(
         appModel,
-        'TorrentBackend _torrentBackendFor(',
+        'TorrentBackendFactory get _torrentBackends',
       );
       expect(
-        body.contains('_embeddedTorrentBackendProxy(config)'),
+        maskCommentsAndStrings(
+          factory,
+        ).contains('ensure: _ensureEmbeddedTorrentHost,'),
         isTrue,
         reason: 'BUG-1053：内置后端路径必须走懒建入口',
       );
-      final String proxy = methodBody(
-        appModel,
-        'TorrentBackend? _embeddedTorrentBackendProxy(',
+      final String selection = _read(
+        '../packages/fushi_engine/lib/media/torrent/torrent_backend_selection.dart',
       );
       expect(
-        proxy.contains('_ensureEmbeddedTorrentHost()'),
+        maskCommentsAndStrings(selection).contains('host: embedded.ensure(),'),
         isTrue,
-        reason: 'BUG-1053：内置后端路径必须走懒建入口',
+        reason: 'BUG-1053：工厂只在真造内置后端时才调懒建入口',
       );
       expect(
         appModel.contains(

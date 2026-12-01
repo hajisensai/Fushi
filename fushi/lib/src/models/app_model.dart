@@ -9338,7 +9338,8 @@ class AppModel
   /// 下载后端的唯一构造工厂（选择规则与构造都在引擎
   /// `torrent_backend_selection.dart`，与无头服务端同一份）：内置引擎走懒建的
   /// 共享会话，互联设备借已配对 host 的引擎，三种后端挂同一份 tracker 订阅。
-  late final TorrentBackendFactory _torrentBackends = TorrentBackendFactory(
+  /// 每次现建（无状态）：互联来源现读当前一代的库，不在字段里绑住某一代。
+  TorrentBackendFactory get _torrentBackends => TorrentBackendFactory(
     embedded: AppEmbeddedTorrentBackendSource(
       supported: _supportsEmbeddedTorrent,
       capabilities: _embeddedTorrentHostCapabilities,
