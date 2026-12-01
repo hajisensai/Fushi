@@ -121,6 +121,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_review_freshness.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/srs/srs_answer_timer.dart';
+import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
@@ -311,7 +313,13 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   SrsAnswerPreview? _preview;
   SrsDayContext? _day;
   bool _showingAnswer = false;
-  final Stopwatch _answerClock = Stopwatch();
+
+  /// 这张卡的作答计时（总用时 + 翻面前用时）。切后台 / 窗口失焦 / 被别的页面或对话框盖住时停表（[_answerClockGate]），
+  /// 与漫画 / PDF 学习计时同一份判据。
+  final SrsAnswerTimer _answerClock = SrsAnswerTimer();
+  late final StudyClockRunGate _answerClockGate = StudyClockRunGate(
+    apply: _answerClock.setMayRun,
+  );
 
   int _newCount = 0;
   int _learnCount = 0;
@@ -464,6 +472,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     super.initState();
     _audio = SrsCardAudioSequencer(ref.read(srsCardAudioOutputProvider));
     WidgetsBinding.instance.addObserver(this);
+    _answerClockGate.setLifecycleStopped(
+      _lifecycleStopsAnswerClock(WidgetsBinding.instance.lifecycleState),
+    );
     _focusNode.addListener(_onPageFocusChanged);
     // 正在复习：自动优化让路（在跑的那一轮立即取消，见 srs_optimization_scheduler.dart）。
     _activeSessions = ref.read(srsActiveReviewSessionsProvider);
@@ -484,8 +495,20 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _companionRoute = ModalRoute.of(context);
+    _answerClockGate.attach(_companionRoute);
     _claimCompanion(force: true);
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // 切到别的 app / 浏览器标签页、最小化、窗口失焦：作答计时停表，回来接着走（切走的时间不算作答用时）。
+    _answerClockGate.setLifecycleStopped(_lifecycleStopsAnswerClock(state));
+  }
+
+  /// 哪些生命周期状态下作答计时不走：只有 resumed（前台且有焦点）计时；null（还没报过）按前台算。
+  static bool _lifecycleStopsAnswerClock(AppLifecycleState? state) =>
+      state != null && state != AppLifecycleState.resumed;
 
   @override
   void dispose() {
@@ -498,6 +521,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     scheduleMicrotask(() => feed.settle(resurfaced: true));
     _activeSessions.value--;
     WidgetsBinding.instance.removeObserver(this);
+    _answerClockGate.dispose();
     _focusNode.removeListener(_onPageFocusChanged);
     _lookup.dispose();
     srsRunLogged('SrsReviewPage.stopAudio', _audio.cancel);
@@ -847,9 +871,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       }
     });
     unawaited(_probeMedia(_shownGeneration));
-    _answerClock
-      ..reset()
-      ..start();
+    if (detail == null) {
+      _answerClock.finish();
+    } else {
+      _answerClock.startCard();
+    }
     _autoplayAudio();
     _reclaimAfterFrame(FocusReclaimCause.contentReady);
     if (detail != null) {
@@ -911,6 +937,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       _showingAnswer = true;
       _lastRated = null;
     });
+    _answerClock.flip();
     _autoplayAudio();
   }
 
@@ -1141,7 +1168,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         : '';
     unawaited(
       _guarded('answer', () async {
-        _answerClock.stop();
+        _answerClock.finish();
         SrsReviewPage.debugPhase?.call('answer:begin');
         // 不把显示问题面时算的预览传进去：预览的时刻是出题那一刻，日志的发生时刻
         // 必须是现在（学习步长按分钟算，差几十秒就差一档）。
@@ -1151,8 +1178,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           out = await store.answerAndStudy(
             detail.card.id,
             rating,
-            // 记真实用时；单次封顶 60 秒只在统计聚合处做（kSrsMaxAnswerDurationMs）。
-            durationMs: _answerClock.elapsedMilliseconds,
+            // 记真实用时（切走的时间不算）；单次封顶 60 秒只在统计聚合处做（kSrsMaxAnswerDurationMs）。
+            // 另记翻面前用时：总用时与它都进日志，训练可按任一种取。
+            durationMs: _answerClock.totalMs,
+            questionMs: _answerClock.questionMs,
             studyDeckId: widget.deckId,
             custom: widget.custom,
           );

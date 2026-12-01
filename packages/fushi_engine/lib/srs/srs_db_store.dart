@@ -4954,8 +4954,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     String cardId,
     int rating, {
     int durationMs = 0,
-  }) async =>
-      (await answerAndStudy(cardId, rating, durationMs: durationMs)).log;
+    int? questionMs,
+  }) async => (await answerAndStudy(
+    cardId,
+    rating,
+    durationMs: durationMs,
+    questionMs: questionMs,
+  )).log;
 
   /// 评分并排出下一张（复习页的一次作答）：预览（一次命令）→ 写日志、刷新缓存、按 [studyDeckId] 排队（同一次
   /// `apply` 命令，见 native/fushi_fsrs/src/store/study.rs）。[studyDeckId] 为 null 只评分。
@@ -4966,11 +4971,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// [expectBase]（远程作答）：调用方出题时看到的这张卡最后一条生效日志（null = 还没有日志）。核对与落库是内核的
   /// 同一条 `apply`（`expectLast`）：卡已经不在、或它的最后一条日志不是这一条（出题之后又被作答 / 撤销过）就什么都
   /// 不落，抛 [SrsStaleCardError]。
+  ///
+  /// [durationMs] 是出题到评分的总用时，[questionMs] 是其中翻面前的部分（[SrsReviewLog.questionMs]；null = 没记）。
+  /// 两者都只去掉负数、不封顶；[questionMs] 不会超过总用时。
   @override
   Future<SrsAnswerOutcome> answerAndStudy(
     String cardId,
     int rating, {
     int durationMs = 0,
+    int? questionMs,
     String? studyDeckId,
     SrsCustomStudy? custom,
     ({String? lastLogId})? expectBase,
@@ -5009,6 +5018,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         origin: SrsLogOrigin.fushi,
         reviewType: SrsReviewType.ofQueue(before.queue),
         durationMs: durationMs,
+        questionMs: srsQuestionMsWithin(questionMs, durationMs),
         paramsHash: srsParamsHash(p.algorithm, p.params),
         algorithm: p.algorithm.wire,
         utcOffsetMin: raw.day.utcOffsetMin,
@@ -6734,6 +6744,14 @@ class SrsStudyState {
 /// 内核里（`history::counted_answer_ms`），Dart 侧显示单条日志用 [srsCountedAnswerMs]，普通 Anki 导出写 revlog
 /// `time` 时同样封顶；只有复习历史捐赠包写原值。
 const int kSrsMaxAnswerDurationMs = 60000;
+
+/// 翻面前用时落进日志前的规整：null 照旧（没记）；负数按 0；不超过总用时 [durationMs]（负数按 0）。
+int? srsQuestionMsWithin(int? questionMs, int durationMs) {
+  if (questionMs == null) return null;
+  final int total = durationMs < 0 ? 0 : durationMs;
+  if (questionMs < 0) return 0;
+  return questionMs > total ? total : questionMs;
+}
 
 /// [log] 计入学习用时的作答用时（与内核 `history::counted_answer_ms` 同一条规则）：负数按 0；Fushi 记的封到
 /// [kSrsMaxAnswerDurationMs]；Anki 导入的照 Anki 记的值（它已按那份集合的 `maxTaken` 封过）。
