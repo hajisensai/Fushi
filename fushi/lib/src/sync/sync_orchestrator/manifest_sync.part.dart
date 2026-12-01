@@ -158,7 +158,11 @@ extension _SyncOrchestratorManifests on SyncOrchestrator {
       }
       try {
         final M m =
-            await _readManifestJson(family, e, kind.decode) ??
+            await _readManifestJson(
+              family,
+              e,
+              (Object? json) => kind.decode(json),
+            ) ??
             (throw const FormatException('unreadable (null decode)'));
         if (isOwn) {
           own = m;

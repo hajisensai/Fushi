@@ -276,10 +276,10 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
             needsConvergence: () =>
                 owner.run(collectionsNeedConvergenceCommand()),
           );
-        case LwwManifestKind<CanonicalJsonManifest>():
+        case final LwwManifestKind<CanonicalJsonManifest> lww:
           late TransferableTypedData bytes;
           await _runSyncStateExclusive(() async {
-            bytes = await owner.run(applyIncomingLwwManifestCommand(kind));
+            bytes = await owner.run(applyIncomingLwwManifestCommand(lww));
           });
           merged = bytes;
       }

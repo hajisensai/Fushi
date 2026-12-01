@@ -10,8 +10,8 @@
 ///   用同一个描述编解码、读本机清单、并入 LWW 清单。
 ///
 /// 每个清单类种类挂在同步种类登记表（[SyncKind.manifest]）上；新增一个清单类种类 = 在这里
-/// 写一个子类并登记进表，两端自动接上（`manifest_kind_contract_test.dart` 对表里每一项跑
-/// 同一组契约用例）。
+/// 写一个子类并登记进表，两端自动接上（`fushi/test/sync/manifest_sync_kernel_test.dart` 对表里
+/// 每一项跑同一组契约用例）。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
