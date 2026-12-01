@@ -1190,16 +1190,23 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         p.join(destDir.path, _uploadedVideoFileName(originalFileName, id)),
       );
       await _moveFileInto(videoFile, dest);
-      await _db.upsertVideoBook(
-        VideoBooksCompanion(
-          bookUid: Value(id),
-          title: Value(title),
-          videoPath: Value(dest.path),
-          // 无外挂字幕上传：回退内嵌默认轨（与 client 下载无字幕分支一致）。
-          embeddedSubtitleTrack: const Value<int?>(0),
-          importedAt: Value(DateTime.now().millisecondsSinceEpoch),
+      // client 的视频 id 就是身份：同 id 重传覆盖同一行（入库单一入口的本地落点语义）。
+      (await VideoLibraryIntake(_db).admitLocalFiles(<LocalVideoFileAdmission>[
+        LocalVideoFileAdmission(
+          path: dest.path,
+          identity: VideoUidIdentity(id),
+          prepare: videoRowDraft(
+            VideoRowDraft(
+              title: title,
+              fields: VideoBooksCompanion(
+                // 无外挂字幕上传：回退内嵌默认轨（与 client 下载无字幕分支一致）。
+                embeddedSubtitleTrack: const Value<int?>(0),
+                importedAt: Value(DateTime.now().millisecondsSinceEpoch),
+              ),
+            ),
+          ),
         ),
-      );
+      ])).single.admittedOrThrow;
     });
     // 封面 best-effort，与建行解耦：抽帧走 ffmpeg 慢，失败留空占位（移动端无 ffmpeg
     // 返 null），绝不让封面失败使整个上传报错。
@@ -1255,18 +1262,20 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     }
     bool created = false;
     await _runExclusive(() async {
-      if (await _db.getVideoBookByBookUid(id) != null) return;
-      await _db.upsertVideoBook(
-        streamVideoRowCompanion(
-          bookUid: id,
-          title: entry.title,
-          url: entry.url,
-          streamSpecJson: entry.streamSpecJson,
-          importedAt: entry.importedAt,
-          nowMs: DateTime.now().millisecondsSinceEpoch,
-        ),
-      );
-      created = true;
+      final VideoAdmitted admitted =
+          (await VideoLibraryIntake(_db).admitRemoteReferences(
+            <RemoteVideoReferenceAdmission>[
+              streamVideoAdmission(
+                bookUid: id,
+                title: entry.title,
+                url: entry.url,
+                streamSpecJson: entry.streamSpecJson,
+                importedAt: entry.importedAt,
+                nowMs: DateTime.now().millisecondsSinceEpoch,
+              ),
+            ],
+          )).single.admittedOrThrow;
+      created = admitted.isNew;
     });
     if (created) {
       try {
@@ -1438,14 +1447,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       try {
         await _db.transaction(() async {
           if (which.clearsPrimary) {
-            await _db.upsertVideoBook(
-              VideoBooksCompanion(
-                bookUid: Value(id),
-                title: Value(row.title),
-                videoPath: Value(row.videoPath),
-                subtitleSource: const Value<String?>(null),
-                subtitleFormat: const Value<String?>(null),
-              ),
+            await _db.updateVideoBookPrimarySubtitle(
+              id,
+              subtitleSource: null,
+              subtitleFormat: null,
             );
             // 主字幕解析出的 cue 与它同生同灭：留着会让查词 / 句子列表继续显示旧字幕。
             await _db.replaceCuesForBook(id, const <AudioCuesCompanion>[]);
@@ -1632,15 +1637,11 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     } catch (_) {
       // best-effort：解析失败不挡字幕文件落位。
     }
-    await _db.upsertVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value(id),
-        title: Value(row.title),
-        videoPath: Value(row.videoPath),
-        subtitleSource: Value<String?>(preferred),
-        subtitleFormat: Value<String?>(ext),
-        embeddedSubtitleTrack: const Value<int?>(null),
-      ),
+    await _db.updateVideoBookPrimarySubtitle(
+      id,
+      subtitleSource: preferred,
+      subtitleFormat: ext,
+      embeddedSubtitleTrack: const Value<int?>(null),
     );
     if (cues.isNotEmpty) {
       await _db.replaceCuesForBook(id, cues.map(AudioCue.toCompanion).toList());

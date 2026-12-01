@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -319,7 +320,7 @@ void main() {
 
   group('streamVideoBookUid YouTube canonicalization (TODO-1304 去重)', () {
     // 同一支视频 dQw4w9WgXcQ 的各种 URL 写法（不同 host / 短链 / 追踪参数）都必须收敛
-    // 到同一 book_uid `video/stream/yt:<videoId>`，让 _uniqueBookUid 自然去重。
+    // 到同一 book_uid `video/stream/yt:<videoId>`（入库单一入口按它派生新条目 uid）。
     const String canonical = 'video/stream/yt:dQw4w9WgXcQ';
 
     test('watch / youtu.be / shorts / m. / music. all converge to yt:<id>', () {
@@ -500,6 +501,64 @@ void main() {
       );
       expect(spec.isEmpty, isFalse);
       expect(spec.httpHeaderFields, isEmpty);
+    });
+  });
+
+  group('mergeStreamSpecStorageJson（同一视频再导入并进这次填的字段）', () {
+    test('没填任何字段：原样返回，不写库', () {
+      const String raw = '{"referer":"https://old/"}';
+      expect(mergeStreamSpecStorageJson(raw, const StreamVideoSpec()), raw);
+      expect(mergeStreamSpecStorageJson(null, const StreamVideoSpec()), isNull);
+    });
+
+    test('填了的覆盖、没填的保留，不认识的键原样保留', () {
+      const String raw =
+          '{"subtitleUrl":"https://old/a.srt","subtitleFileName":"a.srt",'
+          '"userAgent":"Old/1","extra":7}';
+      final String? merged = mergeStreamSpecStorageJson(
+        raw,
+        const StreamVideoSpec(referer: 'https://example.com/'),
+      );
+      expect(jsonDecode(merged!), <String, Object?>{
+        'subtitleUrl': 'https://old/a.srt',
+        'subtitleFileName': 'a.srt',
+        'userAgent': 'Old/1',
+        'extra': 7,
+        'referer': 'https://example.com/',
+      });
+    });
+
+    test('字幕地址与文件名成对换', () {
+      final String? merged = mergeStreamSpecStorageJson(
+        '{"subtitleUrl":"https://old/a.srt","subtitleFileName":"a.srt"}',
+        const StreamVideoSpec(
+          subtitleUrl: 'https://new/b.vtt',
+          subtitleFileName: 'b.vtt',
+        ),
+      );
+      expect(jsonDecode(merged!), <String, Object?>{
+        'subtitleUrl': 'https://new/b.vtt',
+        'subtitleFileName': 'b.vtt',
+      });
+    });
+
+    test('原规格为空时等于这次的规格；与原值相同时原样返回', () {
+      const StreamVideoSpec given = StreamVideoSpec(userAgent: 'UA/2');
+      expect(mergeStreamSpecStorageJson(null, given), given.toStorageJson());
+      const String same = '{"userAgent":"UA/2"}';
+      expect(identical(mergeStreamSpecStorageJson(same, given), same), isTrue);
+    });
+
+    test('原规格不是 JSON 对象：抛 FormatException，不悄悄抹掉', () {
+      const StreamVideoSpec given = StreamVideoSpec(referer: 'https://r/');
+      expect(
+        () => mergeStreamSpecStorageJson('[1,2]', given),
+        throwsFormatException,
+      );
+      expect(
+        () => mergeStreamSpecStorageJson('not json', given),
+        throwsFormatException,
+      );
     });
   });
 
