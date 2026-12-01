@@ -1,0 +1,491 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/collection_sync_engine.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart'
+    show CanonicalJsonManifest;
+import 'package:fushi_engine/sync/tag_sync.dart';
+import 'package:path/path.dart' as p;
+
+import 'temp_dir_cleanup.dart';
+
+/// 架构重构 B7：合集 / 标签 / 作品图谱的备份合并走同步内核。
+///
+/// 期望投影是删掉旧手写 SQL 之前两条路径逐项对拍一致的结果（见提交 883adb984a 的
+/// 对拍测试），删旧 SQL 后固定成期望值。
+void main() {
+  Future<String> buildSrc() async {
+    final Directory dir = await Directory.systemTemp.createTemp('par_src_');
+    addTearDown(() => cleanupTempDir(dir));
+    final FushiDatabase s = FushiDatabase(dir.path);
+    await s.insertEpubBook(_book('shared', 'src-uid'));
+    await s.insertEpubBook(_book('only-src', 'src-only-uid'));
+    await s.upsertVideoBook(_video('v-src'));
+    await s.upsertVideoBook(_video('v-removed'));
+    await s.upsertGalgame(_game('G1', r'D:\g1\g1.exe'));
+    await s.upsertGalgameSource(_gameSource('G1', '100'));
+    await s.upsertGalgame(_game('G2', r'D:\g2\g2.exe'));
+
+    final int shared = await s.createMediaCollection('Shared');
+    await s.addToCollection(shared, MediaKind.epub, 'src-uid');
+    await s.addToCollection(shared, MediaKind.video, 'v-removed');
+    await s.addToCollection(shared, MediaKind.video, 'v-src');
+    await s.addToCollection(shared, MediaKind.game, 'G1');
+    final int fresh = await s.createMediaCollection('New');
+    await s.addToCollection(fresh, MediaKind.epub, 'src-only-uid');
+    await s.addToCollection(fresh, MediaKind.game, 'G2');
+    await s.updateMediaCollectionCover(fresh, 'epub|src-only-uid');
+    final int gone = await s.createMediaCollection('Gone');
+    await s.addToCollection(gone, MediaKind.video, 'v-src');
+    final int empty = await s.createMediaCollection('Empty');
+
+    final int ja = await s.createTag('日語', 1);
+    await s.addTagToBook('shared', ja);
+    final int n2 = await s.createTag('N2', 2);
+    await s.addTagToGame('G1', n2);
+    final int n3 = await s.createTag('N3', 3);
+    await s.addTagToVideoBook('v-src', n3);
+    final int n4 = await s.createTag('N4', 4);
+    await s.addTagToCollection(fresh, n4);
+    final int n1 = await s.createTag('N1', 5);
+    await s.addTagToCollection(empty, n1);
+
+    await s.upsertManualMediaLink(
+      relation: MediaLinkRelation.adaptation,
+      from: (kind: MediaLinkKind.book, key: 'shared'),
+      to: (kind: MediaLinkKind.videoCollection, key: '$shared'),
+      at: 100,
+    );
+    await s.upsertManualMediaLink(
+      relation: MediaLinkRelation.sameWork,
+      from: (kind: MediaLinkKind.game, key: 'G1'),
+      to: (kind: MediaLinkKind.videoCollection, key: '$fresh'),
+      at: 100,
+    );
+    await s.close();
+    return p.join(dir.path, 'fushi.db');
+  }
+
+  Future<FushiDatabase> buildTarget() async {
+    final Directory dir = await Directory.systemTemp.createTemp('par_tgt_');
+    final FushiDatabase t = FushiDatabase(dir.path);
+    addTearDown(() async {
+      await t.close();
+      await cleanupTempDir(dir);
+    });
+    await t.insertEpubBook(_book('shared', 'tgt-uid'));
+    await t.upsertVideoBook(_video('v-local'));
+    await t.upsertGalgame(_game('T1', r'E:\t1\t1.exe'));
+    await t.upsertGalgameSource(_gameSource('T1', '100'));
+    final int shared = await t.createMediaCollection('Shared');
+    await t.addToCollection(shared, MediaKind.epub, 'tgt-uid');
+    await t.addToCollection(shared, MediaKind.video, 'v-local');
+    await t.addToCollection(shared, MediaKind.video, 'v-removed');
+    await t.removeFromCollection(shared, MediaKind.video, 'v-removed');
+    final int gone = await t.createMediaCollection('Gone');
+    await t.deleteMediaCollection(gone);
+    final int ja = await t.createTag('日語', 1);
+    await t.addTagToBook('shared', ja);
+    return t;
+  }
+
+  Future<void> mergeInto(
+    FushiDatabase t,
+    String src, {
+    bool fillMissingOnly = false,
+  }) async {
+    await t.customStatement(
+      "ATTACH DATABASE '${src.replaceAll(r'\', '/')}' AS mergesrc",
+    );
+    await BackupMergeEngine(t, fillMissingOnly: fillMissingOnly).merge();
+    await t.customStatement('DETACH DATABASE mergesrc');
+  }
+
+  test('合集 / 标签 / 作品图谱经同步内核落地（与删除前的旧 SQL 对拍一致）', () async {
+    final String src = await buildSrc();
+    final FushiDatabase t = await buildTarget();
+    await mergeInto(t, src);
+    final Map<String, Object?> got = await _project(t);
+    expect(got['collections'], <Object?>[
+      _collection('Empty', cover: null, members: <String>[]),
+      _collection(
+        'New',
+        cover: 'epub|src-only-uid',
+        members: <String>['epub|src-only-uid|pinned', 'game|G2|pinned'],
+      ),
+      _collection(
+        'Shared',
+        cover: null,
+        members: <String>[
+          'epub|tgt-uid|pinned',
+          'video|v-local|pinned',
+          'video|v-src|pinned',
+          'game|T1|pinned',
+        ],
+      ),
+    ]);
+    expect(got['collectionTombstones'], <Object?>[
+      <String, Object?>{
+        'collection_name': 'Gone',
+        'collection_type': 'collection',
+        'media_type': '',
+        'entry_key': '',
+      },
+      <String, Object?>{
+        'collection_name': 'Shared',
+        'collection_type': 'collection',
+        'media_type': 'video',
+        'entry_key': 'v-removed',
+      },
+    ]);
+    expect(got['tags'], <String>[
+      'collection|collection:Empty|N1',
+      'collection|collection:New|N4',
+      'epub|shared|日語',
+      'game|T1|N2',
+      'video|v-src|N3',
+    ]);
+    expect(got['mediaLinks'], <String>[
+      'book|shared adaptation video_collection|collection:Shared manual',
+      'game|T1 same_work video_collection|collection:New manual',
+    ]);
+  });
+
+  test('同一份备份并两次与并一次落出同一个结果（幂等）', () async {
+    final String src = await buildSrc();
+    final FushiDatabase t = await buildTarget();
+    await mergeInto(t, src);
+    final Map<String, Object?> once = await _project(t);
+    await mergeInto(t, src);
+    expect(await _project(t), once);
+  });
+
+  test('只补缺：本机已有的合集成员与标签不被备份改写，缺的照补', () async {
+    final String src = await buildSrc();
+    final FushiDatabase t = await buildTarget();
+    await mergeInto(t, src, fillMissingOnly: true);
+    final Map<String, Object?> got = await _project(t);
+    final List<Object?> collections = got['collections']! as List<Object?>;
+    expect(
+      collections.map((Object? c) => (c! as Map<String, Object?>)['name']),
+      <String>['Empty', 'New', 'Shared'],
+    );
+    expect(got['tags'], contains('epub|shared|日語'));
+    expect(got['tags'], contains('game|T1|N2'));
+  });
+
+  group('备份合并覆盖表', () {
+    test('有清单的同步种类只能走内核或明确排除，不许自写一套 SQL', () {
+      for (final SyncKind kind in kSyncKinds) {
+        if (kind.manifest == null) continue;
+        expect(
+          backupMergeCoverageOf(kind.id),
+          isNot(isA<BackupMergeOwnStep>()),
+          reason: '${kind.id.name} has a manifest kind',
+        );
+      }
+    });
+
+    test('走内核的种类都有可在备份库上物化的宿主清单', () {
+      for (final SyncKind kind in kSyncKinds) {
+        if (backupMergeCoverageOf(kind.id) is! BackupMergeViaKernel) continue;
+        expect(
+          kind.manifest,
+          isA<HostedManifestKind<CanonicalJsonManifest>>(),
+          reason: kind.id.name,
+        );
+      }
+    });
+
+    test('备份合并引擎不再手写内核表的写入', () {
+      final String engine = File(
+        'lib/src/sync/backup_merge_engine.dart',
+      ).readAsStringSync();
+      for (final String table in <String>[
+        'media_collection_items',
+        'collection_member_tombstones',
+        'tag_assignments',
+        'book_tags',
+        'media_links',
+      ]) {
+        expect(
+          RegExp(
+            '(INSERT[A-Z ]* INTO|DELETE FROM|UPDATE) +$table\\b',
+          ).hasMatch(engine),
+          isFalse,
+          reason: table,
+        );
+      }
+    });
+  });
+
+  group('只并集 / 只补缺的纯函数', () {
+    CollectionManifestMember m(String key, int i) => CollectionManifestMember(
+      mediaType: 'video',
+      entryKey: key,
+      sortIndex: i,
+    );
+
+    test('mergeUnionOnly：对侧墓碑与删除不删本机内容，变更集里没有删除', () {
+      const CollectionManifest local = CollectionManifest(
+        collections: <CollectionManifestEntry>[
+          CollectionManifestEntry(
+            name: 'A',
+            collectionType: 'collection',
+            members: <CollectionManifestMember>[
+              CollectionManifestMember(
+                mediaType: 'video',
+                entryKey: 'keep',
+                sortIndex: 0,
+              ),
+            ],
+          ),
+          CollectionManifestEntry(
+            name: 'B',
+            collectionType: 'collection',
+            members: <CollectionManifestMember>[
+              CollectionManifestMember(
+                mediaType: 'video',
+                entryKey: 'b',
+                sortIndex: 0,
+              ),
+            ],
+          ),
+        ],
+      );
+      final CollectionManifest remote = CollectionManifest(
+        collections: <CollectionManifestEntry>[
+          CollectionManifestEntry(
+            name: 'A',
+            collectionType: 'collection',
+            members: <CollectionManifestMember>[m('added', 0)],
+            memberTombstones: const <CollectionMemberTombstone>[
+              CollectionMemberTombstone(
+                mediaType: 'video',
+                entryKey: 'keep',
+                removedAt: 9999999999999,
+              ),
+            ],
+          ),
+          const CollectionManifestEntry(
+            name: 'B',
+            collectionType: 'collection',
+            deletedAt: 9999999999999,
+          ),
+        ],
+      );
+      final CollectionSyncOutcome out = CollectionSyncEngine.mergeUnionOnly(
+        local: local,
+        remote: remote,
+      );
+      expect(
+        out.changes.entries.where(
+          (CollectionManifestEntry e) => e.deletedAt != null,
+        ),
+        isEmpty,
+      );
+      final CollectionManifestEntry a = out.changes.entries.singleWhere(
+        (CollectionManifestEntry e) => e.name == 'A',
+      );
+      expect(
+        a.members.map((CollectionManifestMember x) => x.entryKey).toSet(),
+        <String>{'keep', 'added'},
+      );
+      expect(
+        out.changes.entries.any((CollectionManifestEntry e) => e.name == 'B'),
+        isFalse,
+      );
+    });
+
+    test('tagManifestMissingFrom：本机知道的名字（加过或删过）不再带，未知的补上', () {
+      const TagManifest local = TagManifest(
+        entries: <TagManifestEntry>[
+          TagManifestEntry(
+            kind: 'epub',
+            key: 'k',
+            addedAt: <String, int>{'kept': 1},
+            tombstones: <String, int>{'removed': 2},
+            privacy: (privateAt: 1, clearedAt: null),
+          ),
+        ],
+      );
+      const TagManifest remote = TagManifest(
+        entries: <TagManifestEntry>[
+          TagManifestEntry(
+            kind: 'epub',
+            key: 'k',
+            addedAt: <String, int>{'removed': 9, 'fresh': 9},
+            tombstones: <String, int>{'kept': 9},
+            privacy: (privateAt: null, clearedAt: 9),
+            nsfw: (nsfwAt: 9, clearedAt: null),
+          ),
+          TagManifestEntry(
+            kind: 'video',
+            key: 'new',
+            addedAt: <String, int>{'x': 1},
+          ),
+        ],
+      );
+      final TagManifest missing = tagManifestMissingFrom(remote, local);
+      final TagManifestEntry k = missing.entries.singleWhere(
+        (TagManifestEntry e) => e.key == 'k',
+      );
+      expect(k.addedAt, <String, int>{'fresh': 9});
+      expect(k.tombstones, isEmpty);
+      expect(k.privacy, isNull);
+      expect(k.nsfw, (nsfwAt: 9, clearedAt: null));
+      expect(
+        missing.entries
+            .singleWhere((TagManifestEntry e) => e.key == 'new')
+            .addedAt,
+        <String, int>{'x': 1},
+      );
+    });
+
+    test('mediaLinkManifestMissingFrom：本机已有的连接（无向关系两端互换也算）不带', () {
+      MediaLinkManifestEntry link(String from, String to, String relation) =>
+          MediaLinkManifestEntry(
+            from: MediaLinkWireEndpoint(kind: 'book', key: from),
+            relation: relation,
+            to: MediaLinkWireEndpoint(kind: 'book', key: to),
+            source: 'manual',
+            createdAt: 1,
+            updatedAt: 1,
+          );
+      final String undirected = MediaLinkRelation.values
+          .firstWhere((MediaLinkRelation r) => !r.directed)
+          .dbValue;
+      final MediaLinkManifest local = MediaLinkManifest(
+        links: <MediaLinkManifestEntry>[link('a', 'b', undirected)],
+      );
+      final MediaLinkManifest remote = MediaLinkManifest(
+        links: <MediaLinkManifestEntry>[
+          link('b', 'a', undirected),
+          link('a', 'c', undirected),
+        ],
+      );
+      expect(
+        mediaLinkManifestMissingFrom(
+          remote,
+          local,
+        ).links.map((MediaLinkManifestEntry e) => e.to.key),
+        <String>['c'],
+      );
+    });
+  });
+}
+
+Map<String, Object?> _collection(
+  String name, {
+  required String? cover,
+  required List<String> members,
+}) => <String, Object?>{
+  'name': name,
+  'type': 'collection',
+  'cover': cover,
+  'origin': 'user',
+  'organizeKey': null,
+  'members': members,
+};
+
+EpubBooksCompanion _book(String key, String uid) => EpubBooksCompanion.insert(
+  bookKey: key,
+  uid: Value(uid),
+  title: key,
+  epubPath: '/fake/$key.epub',
+  extractDir: '/fake/$key-$uid',
+  chapterCount: 1,
+  chaptersJson: '[]',
+  importedAt: 1000,
+);
+
+VideoBooksCompanion _video(String uid) => VideoBooksCompanion.insert(
+  bookUid: uid,
+  title: uid,
+  videoPath: 'https://media.example/$uid.mp4',
+);
+
+GalgamesCompanion _game(String id, String exe) => GalgamesCompanion.insert(
+  id: id,
+  name: 'Game $id',
+  exePath: exe,
+  workdir: p.dirname(exe),
+  addedAt: 1,
+);
+
+GalgameSourcesCompanion _gameSource(String id, String external) =>
+    GalgameSourcesCompanion.insert(
+      gameId: id,
+      source: 'bgm',
+      externalId: Value<String?>(external),
+      dataJson: '{}',
+      fetchedAt: 1,
+    );
+
+Future<Map<String, Object?>> _project(FushiDatabase db) async {
+  Future<List<Map<String, Object?>>> rows(String sql) async =>
+      <Map<String, Object?>>[
+        for (final QueryRow r in await db.customSelect(sql).get()) r.data,
+      ];
+  final Map<int, String> collectionName = <int, String>{
+    for (final MediaCollectionRow c in await db.getAllMediaCollections())
+      c.id: '${c.collectionType}:${c.name}',
+  };
+  String host(String kind, String key) =>
+      (kind == 'collection' || kind == 'video_collection')
+      ? collectionName[int.tryParse(key)] ?? 'collection#$key'
+      : key;
+  return <String, Object?>{
+    'collections': <Object?>[
+      for (final MediaCollectionRow c
+          in (await db.getAllMediaCollections()).toList()..sort(
+            (MediaCollectionRow a, MediaCollectionRow b) =>
+                a.name.compareTo(b.name),
+          ))
+        <String, Object?>{
+          'name': c.name,
+          'type': c.collectionType,
+          'cover': c.coverSource,
+          'origin': c.origin,
+          'organizeKey': c.organizeKey,
+          'members': <String>[
+            for (final MediaCollectionItemRow m
+                in (await db.getCollectionItems(c.id)).toList()..sort(
+                  (MediaCollectionItemRow a, MediaCollectionItemRow b) =>
+                      a.sortIndex.compareTo(b.sortIndex),
+                ))
+              '${m.mediaType}|${m.entryKey}${m.pinnedByUser ? '|pinned' : ''}',
+          ],
+        },
+    ],
+    'collectionTombstones': (await rows(
+      'SELECT collection_name, collection_type, media_type, entry_key '
+      'FROM collection_member_tombstones '
+      'ORDER BY collection_name, media_type, entry_key',
+    )),
+    'tags': <String>[
+      for (final Map<String, Object?> r in await rows(
+        'SELECT a.media_kind AS k, a.entry_key AS e, t.name AS n '
+        'FROM tag_assignments AS a JOIN book_tags AS t ON t.id = a.tag_id',
+      ))
+        '${r['k']}|${host(r['k']! as String, r['e']! as String)}|${r['n']}',
+    ]..sort(),
+    'mediaLinks': <String>[
+      for (final Map<String, Object?> r in await rows(
+        'SELECT from_kind, from_key, relation, to_kind, to_key, source, '
+        'deleted_at FROM media_links',
+      ))
+        '${r['from_kind']}|${host(r['from_kind']! as String, r['from_key']! as String)}'
+            ' ${r['relation']} '
+            '${r['to_kind']}|${host(r['to_kind']! as String, r['to_key']! as String)}'
+            ' ${r['source']}${r['deleted_at'] == null ? '' : ' deleted'}',
+    ]..sort(),
+  };
+}

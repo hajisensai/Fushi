@@ -35,7 +35,6 @@ import 'package:fushi_engine/srs/srs_backup_merge.dart'
         mergeSrsFromBackup,
         srsLocalProfilesOf;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
-import 'package:meta/meta.dart' show visibleForTesting;
 
 /// ATTACH-then-upsert merge engine for backup "merge" import (TODO-888).
 ///
@@ -65,8 +64,14 @@ import 'package:meta/meta.dart' show visibleForTesting;
 /// - favorite SENTENCES (the `favorite_sentences` table since v166; a
 ///   preference JSON blob before) -> content dedupe-UNION, delegated to
 ///   [AggregateMergeService] (identity is the content key, not the local id).
-/// - tags / profiles -> UNION by name with cross-DB id REMAPPING for every child
-///   row referencing the autoincrement id.
+/// - profiles -> UNION by name with cross-DB id REMAPPING for every child row
+///   referencing the autoincrement id.
+/// - manifest sync kinds (collections / tags / media links, see
+///   [backupMergeCoverageOf]) -> NOT hand-written SQL: the backup's manifest is
+///   materialised with the online-sync loader and landed through the same
+///   kernel and applier as online sync, in union-only mode (a backup shares no
+///   baseline with this device, so it adds and its tombstones never delete
+///   local content) — [_applyKernelKinds].
 ///
 /// The aggregate MAX-union / dedupe-union families are the relational
 /// projection of the pure folds defined in [AggregateMergeService]; that class
@@ -95,9 +100,7 @@ class BackupMergeEngine {
     bool mergePortableSettings = false,
     bool fillMissingOnly = false,
     Set<String> excludedBookKeys = const <String>{},
-    @visibleForTesting bool legacyRelationalKinds = false,
-  }) : _legacyRelationalKinds = legacyRelationalKinds,
-       _srcAlias = srcAlias,
+  }) : _srcAlias = srcAlias,
        _mergePortableSettings = mergePortableSettings,
        _fillMissingOnly = fillMissingOnly,
        _excludedBookKeys = excludedBookKeys,
@@ -107,10 +110,6 @@ class BackupMergeEngine {
 
   final FushiDatabase _db;
   final String _srcAlias;
-
-  /// 对拍用（架构重构 B7）：走旧的手写 SQL 合并合集 / 标签 / 作品图谱，与内核路径逐项
-  /// 对照。对照一致后连同旧 SQL 一起删掉。
-  final bool _legacyRelationalKinds;
 
   /// 是否把源库的 `preferences` 整体接管过来（**只有同机换包名的迁移**该开）。
   ///
@@ -251,13 +250,10 @@ class BackupMergeEngine {
   /// 复习数据不在这里并：它落进另一个文件（新代库 `srs4.db`，内核的连接），两个文件不能一起原子提交。调用方在主库
   /// 事务**提交之后**另走 [mergeSrsIntoLocal]（主库回滚时复习一行都没写；复习落库本身幂等，中途失败重跑即收敛）。
   Future<void> merge() async {
-    final _SourceManifests? source = _legacyRelationalKinds
-        ? null
-        : await _materializeSourceManifests();
-    await _mergeMainDatabase(source);
+    await _mergeMainDatabase(await _materializeSourceManifests());
   }
 
-  Future<void> _mergeMainDatabase(_SourceManifests? source) async {
+  Future<void> _mergeMainDatabase(_SourceManifests source) async {
     await _db.transaction(() async {
       await _createExcludedBookKeysTable();
       // 书 / 视频行的 source_id 是两库各自的 media_sources 自增 id，先建好
@@ -301,10 +297,6 @@ class BackupMergeEngine {
       if (_wants('games')) {
         await _insertMissingGalgames();
       }
-      // Media collections (unified-collections Phase 5) have no dialog toggle:
-      // always merge the grouping itself; orphan members are kept and folded in
-      // the UI. Self-guards against missing src tables (pre-migration backups).
-      if (_legacyRelationalKinds) await _mergeMediaCollections();
       if (_wants('progress')) await _mergeReaderPositions();
       // v105：Profile 先于统计并入——段 / 游玩会话按 Profile **名字**落到本机
       // 同名 Profile，src 独有的 Profile 得先按名建出来，统计才有归属可落。
@@ -336,15 +328,9 @@ class BackupMergeEngine {
         await _mergeGalgameSessions();
       }
       await _mergeFavoriteSentences();
-      if (_legacyRelationalKinds) {
-        await _mergeTagsAndMappings();
-        await _mergeCollectionTags();
-        await _mergeMediaLinks();
-      } else {
-        // 清单类同步种类（合集 / 标签 / 作品图谱）与在线同步同一个内核落地：内容行、
-        // 游戏映射都已就位，宿主解析得到（[_applyKernelKinds]）。
-        await _applyKernelKinds(source!);
-      }
+      // 清单类同步种类（合集 / 标签 / 作品图谱）没有对话框开关、总是合并，与在线同步
+      // 同一个内核落地：内容行、游戏映射都已就位，宿主解析得到（[_applyKernelKinds]）。
+      await _applyKernelKinds(source);
       // v80：media_items → media_open_history，PK 是 (media_source, media_id)
       // 双列，_insertMissing 的单键形装不下，展开写。
       await _db.customStatement(
@@ -1215,260 +1201,6 @@ class BackupMergeEngine {
     );
   }
 
-  /// media_collections + media_collection_items 合并（统一合集 Phase 5）。合集主键是
-  /// 自增 `id`，跨库必冲突，故不能像其它表那样 INSERT...SELECT 直搬——按自然键
-  /// (name, collection_type) 幂等对齐：src 合集若目标已有同名同类型则复用其 id，否则
-  /// 新插得新 id；再把 src 成员的 collection_id 经 src→target id 映射改写后
-  /// INSERT OR IGNORE（成员复合主键 {collection_id, media_type, entry_key} 天然去重）。
-  ///
-  /// 尊重本地成员/合集墓碑（多端库联合视图 §2.3 任务7，同书墓碑 [_insertMissing]
-  /// `skipBookTombstones` 一律「旧备份不复活已删」）：本地 `collection_member_tombstones`
-  /// 是「用户在本设备移出某成员 / 删除某合集」的证据。备份是（通常更旧的）快照且
-  /// **不带成员的时间证据**（成员行无 addedAt），故本地墓碑直接生效——
-  /// - 命中成员移出墓碑（同自然键 + media_type + entry_key）的 src 成员：跳过不插入
-  ///   （否则并入会复活用户已移出的成员，与在线合集同步的移出墓碑防复活同一律）；
-  /// - 命中合集级删除墓碑（空哨兵行，同自然键）的整个 src 合集：跳过——不新建目标
-  ///   合集、不映射其 id、不插入其任何成员（否则复活用户已删的合集）。
-  /// 用户日后可手动重加成员 / 重建合集（[FushiDatabase.addToCollection] /
-  /// [FushiDatabase.createMediaCollection] 会清对应墓碑），撤销「不复活」。
-  ///
-  /// 说明：备份 DB 已在 ATTACH 前迁到当前 schema，故其 series/playlist 已经过 v38
-  /// 迁移落进 media_collections，这里搬的就是「合集分组」本身。孤儿成员引用（其条目文件
-  /// 未随备份到达、未插入 target）保留不删——UI 折叠时按实际条目跳过孤儿，日后条目补回
-  /// 即自动归位（保留用户分组意图）。
-  Future<void> _mergeMediaCollections() async {
-    if (!await _srcTableExists('media_collections') ||
-        !await _srcTableExists('media_collection_items')) {
-      return; // 迁移前的旧备份无合集表：无可合并。
-    }
-    // v124：来源 / 分组键 / 别名随合集走。正常导入时备份库已迁到当前 schema；
-    // 手搓的旧 schema 源库缺这几列就按默认（user / 无键）落库。
-    final bool srcHasOrganize = await _srcColumnExists(
-      'media_collections',
-      'organize_aliases',
-    );
-    final List<QueryRow> srcCols = await _db
-        .customSelect(
-          'SELECT id, name, collection_type, cover_source, sort_order, '
-          'created_at'
-          '${srcHasOrganize ? ', origin, organize_key, organize_aliases' : ''} '
-          'FROM $_srcAlias.media_collections',
-        )
-        .get();
-    if (srcCols.isEmpty) return;
-
-    // v83：成员表 epub 域 entry_key = 各库自己的 epub_books.uid（本地书）或对端
-    // bookKey（透传行）。uid 是每库随机生成的本机局域串，跨库直搬必错——照
-    // Stage 1b 的 [_srcBookUidRekey] 双侧换键，但本函数是 Dart 逐行循环，改用两
-    // 张查表 map。本 map 在 [_insertMissingEpubBooks] **之后**构建（merge() 顺序
-    // 保证）：src 书刚插进本库（含 uid 撞库重生成 `_m` 后缀的）也在映射里，成员
-    // 自动 remap 到重生成后的 uid。仅 mediaType=='epub' 门控——srt/video/game
-    // 键天然稳定，误换算即数据损坏。
-    final Map<String, String> srcBookKeyByUid = <String, String>{};
-    if (await _srcTableExists('epub_books')) {
-      for (final QueryRow r
-          in await _db
-              .customSelect('SELECT uid, book_key FROM $_srcAlias.epub_books')
-              .get()) {
-        final String uid = r.read<String>('uid');
-        if (uid.isNotEmpty) srcBookKeyByUid[uid] = r.read<String>('book_key');
-      }
-    }
-    final Map<String, String> localUidByBookKey = <String, String>{};
-    for (final QueryRow r
-        in await _db
-            .customSelect(
-              "SELECT uid, book_key FROM epub_books WHERE uid != ''",
-            )
-            .get()) {
-      localUidByBookKey[r.read<String>('book_key')] = r.read<String>('uid');
-    }
-    // epub 键归一到 bookKey 域（墓碑匹配用——本地成员墓碑冻结在 bookKey 域）：
-    // src uid → src bookKey；查不上 = entry_key 本就在 bookKey 域（src 的透传行）
-    // 或 src 书已删的游离 uid，照抄。uid 值域 `book_<rowid>_<epoch>[_m]` 与
-    // bookKey 值域 sanitize(title) 仅在病态标题恰为 `book_<n>_<n>` 形时碰撞
-    // （§7.4 已记：概率忽略）。
-    String normalizeEpubToBookKey(String entryKey) =>
-        srcBookKeyByUid[entryKey] ?? entryKey;
-    // epub 三级回落换键（落库用）：本库有书 → 本库 uid；本库无书 → 回落
-    // bookKey 域（保持 wire 可续接，日后 sync/下载落地自动收敛）；src 也无书行
-    // → 照抄原值。无需 uid 撞库防线追加：成员表无 uid 唯一索引（复合 PK
-    // INSERT OR IGNORE 天然去重），epub_books 的 uid 重生成防线 Stage 1b 已做。
-    String rekeyEpubEntryKey(String entryKey) {
-      final String bookKey = normalizeEpubToBookKey(entryKey);
-      return localUidByBookKey[bookKey] ?? bookKey;
-    }
-
-    // 本地墓碑（防复活，任务7）：合集级删除哨兵按自然键 (name, type)、成员移出墓碑按
-    // (name, type, mediaType, entryKey)。用 record 集合（结构相等），避免拼接分隔符歧义。
-    // 备份 DB 早于该表 schema 时无此表（防 SELECT 崩溃）——空集即无墓碑约束。
-    final Set<(String, String)> deletedCollectionKeys = <(String, String)>{};
-    final Set<(String, String, String, String)> removedMemberKeys =
-        <(String, String, String, String)>{};
-    if (await _tableExists('collection_member_tombstones')) {
-      final List<QueryRow> tombs = await _db
-          .customSelect(
-            'SELECT collection_name, collection_type, media_type, entry_key '
-            'FROM collection_member_tombstones',
-          )
-          .get();
-      for (final QueryRow t in tombs) {
-        final String name = t.read<String>('collection_name');
-        final String type = t.read<String>('collection_type');
-        final String mediaType = t.read<String>('media_type');
-        final String entryKey = t.read<String>('entry_key');
-        // 空哨兵 (media_type=='' && entry_key=='') = 合集级删除墓碑。
-        if (mediaType.isEmpty && entryKey.isEmpty) {
-          deletedCollectionKeys.add((name, type));
-        } else {
-          removedMemberKeys.add((name, type, mediaType, entryKey));
-        }
-      }
-    }
-
-    // 目标现有 (name, collection_type) → id，用于幂等对齐。
-    final List<QueryRow> tgtCols = await _db
-        .customSelect('SELECT id, name, collection_type FROM media_collections')
-        .get();
-    final Map<String, int> targetIdByKey = <String, int>{
-      for (final QueryRow r in tgtCols)
-        _collectionKey(
-          r.read<String>('name'),
-          r.read<String>('collection_type'),
-        ): r.read<int>(
-          'id',
-        ),
-    };
-    int nextSort = await _nextTargetCollectionSortOrder();
-
-    // src.id → target.id 映射（复用或新插）。命中合集级删除墓碑的 src 合集直接跳过：
-    // 不建目标合集、不映射 id（下面成员循环因 srcToTargetId 缺键连带跳过其全部成员）。
-    final Map<int, int> srcToTargetId = <int, int>{};
-    // src.id → 合集自然键 (name, type)，成员循环查成员墓碑用（record，避免拼接歧义）。
-    final Map<int, (String, String)> srcIdToNatural = <int, (String, String)>{};
-    for (final QueryRow c in srcCols) {
-      final int srcId = c.read<int>('id');
-      final String name = c.read<String>('name');
-      final String type = c.read<String>('collection_type');
-      srcIdToNatural[srcId] = (name, type);
-      if (deletedCollectionKeys.contains((name, type))) {
-        continue; // 合集级删除墓碑命中：整个合集跳过（防复活已删合集）。
-      }
-      final String key = _collectionKey(name, type);
-      final int? existing = targetIdByKey[key];
-      if (existing != null) {
-        srcToTargetId[srcId] = existing;
-        // v124：同名合集复用时整理身份也合并——来源按秩取大（用户接手过就是用户的）、
-        // 分组键取规范键、别名并集，与合集同步同一套规则。
-        if (srcHasOrganize) {
-          await _mergeOrganizeIdentityInto(existing, c);
-        }
-        continue;
-      }
-      // v83：cover_source='<mediaType>|<entryKey>' 是隐藏 entryKey 载体（合集借
-      // 成员封面，tables.dart:841）。epub 借用键与成员行同律换键，否则借用断链、
-      // 封面静默回退占位（§7 风险5）。非 epub 前缀（video|/srt|/game|、NULL）
-      // 原样直搬。目标已有同名合集时不走此分支，保留目标自己的 cover_source。
-      final String? srcCover = c.read<String?>('cover_source');
-      final String epubCoverPrefix = '${MediaKind.epub.dbValue}|';
-      final String? coverForInsert =
-          (srcCover != null && srcCover.startsWith(epubCoverPrefix))
-          ? epubCoverPrefix +
-                rekeyEpubEntryKey(srcCover.substring(epubCoverPrefix.length))
-          : srcCover;
-      final int newId = await _db.customInsert(
-        'INSERT INTO media_collections '
-        '(name, collection_type, cover_source, sort_order, created_at, '
-        'origin, organize_key, organize_aliases) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        variables: <Variable<Object>>[
-          Variable<String>(name),
-          Variable<String>(type),
-          // cover_source 可空：Variable<String> 接受 null 值 → 落 SQL NULL。
-          Variable<String>(coverForInsert),
-          Variable<int>(nextSort++),
-          Variable<int>(c.read<int>('created_at')),
-          Variable<String>(
-            srcHasOrganize
-                ? c.read<String>('origin')
-                : CollectionOrigin.user.dbValue,
-          ),
-          Variable<String>(
-            srcHasOrganize ? c.read<String?>('organize_key') : null,
-          ),
-          Variable<String>(
-            srcHasOrganize ? c.read<String>('organize_aliases') : '',
-          ),
-        ],
-      );
-      srcToTargetId[srcId] = newId;
-      targetIdByKey[key] = newId;
-    }
-
-    // 成员：collection_id 经映射改写后 INSERT OR IGNORE（复合主键去重）。命中本地成员
-    // 移出墓碑（同自然键 + 成员键）的成员跳过——防旧备份复活用户已移出的成员（任务7）。
-    final bool srcHasPinned = await _srcColumnExists(
-      'media_collection_items',
-      'pinned_by_user',
-    );
-    final List<QueryRow> srcItems = await _db
-        .customSelect(
-          'SELECT collection_id, media_type, entry_key, sort_index'
-          '${srcHasPinned ? ', pinned_by_user' : ''} '
-          'FROM $_srcAlias.media_collection_items',
-        )
-        .get();
-    // game 成员的 entry_key 是 src 的 galgames.id：与标签 / 会话 / 学习段同律，经
-    // [_gameMapTable] 落到本机游戏 id；无宿主的成员跳过（否则落成永久孤儿）。
-    final Map<String, String> gameIdMap = await _readGameIdMap();
-    for (final QueryRow it in srcItems) {
-      final int srcCollectionId = it.read<int>('collection_id');
-      final int? tgt = srcToTargetId[srcCollectionId];
-      if (tgt == null) continue; // 合集被删除墓碑跳过或未映射：连带跳过成员。
-      final String mediaType = it.read<String>('media_type');
-      String entryKey = it.read<String>('entry_key');
-      if (mediaType == MediaKind.game.dbValue) {
-        final String? mapped = gameIdMap[entryKey];
-        if (mapped == null) continue;
-        entryKey = mapped;
-      }
-      final bool isEpub = mediaType == MediaKind.epub.dbValue;
-      // 墓碑匹配在 bookKey 域：本地成员墓碑 entry_key 冻结在 bookKey 域（§4），
-      // src epub 成员先归一再比；非 epub 键值自身即稳定键，直比。
-      final String tombstoneKey = isEpub
-          ? normalizeEpubToBookKey(entryKey)
-          : entryKey;
-      final (String, String)? natural = srcIdToNatural[srcCollectionId];
-      if (natural != null &&
-          removedMemberKeys.contains((
-            natural.$1,
-            natural.$2,
-            mediaType,
-            tombstoneKey,
-          ))) {
-        continue; // 成员移出墓碑命中：跳过（防复活已移出成员）。
-      }
-      // 落库键：epub 三级回落换到本库键域；同书的 uid 行与透传 bookKey 行换键后
-      // 可能收敛为同一键——复合 PK 上的 INSERT OR IGNORE 顺带去重。
-      // v159 pinned_by_user 取或：备份里是 1 就升到 1，本机已是 1 的不降（旧备份
-      // 没有这一列按 0）。
-      await _db.customStatement(
-        'INSERT INTO media_collection_items '
-        '(collection_id, media_type, entry_key, sort_index, pinned_by_user) '
-        'VALUES (?, ?, ?, ?, ?) '
-        'ON CONFLICT (collection_id, media_type, entry_key) DO UPDATE SET '
-        'pinned_by_user = MAX(pinned_by_user, excluded.pinned_by_user)',
-        <Object?>[
-          tgt,
-          mediaType,
-          isEpub ? rekeyEpubEntryKey(entryKey) : entryKey,
-          it.read<int>('sort_index'),
-          srcHasPinned && (it.read<int>('pinned_by_user') != 0) ? 1 : 0,
-        ],
-      );
-    }
-  }
-
   /// [_gameMapTable] 读成 Dart 映射（src game id → 本机 game id），给逐行 Dart
   /// 侧合并（合集成员）用；SQL 侧合并直接 JOIN 该表。
   Future<Map<String, String>> _readGameIdMap() async {
@@ -1479,67 +1211,6 @@ class BackupMergeEngine {
       for (final QueryRow r in rows)
         r.read<String>('src_id'): r.read<String>('dst_id'),
     };
-  }
-
-  /// 目标（当前设备）DB 是否有名为 [table] 的表。与 [_srcTableExists] 对称，但查
-  /// 目标库 `sqlite_master`（合集墓碑表 collection_member_tombstones 是本地防复活证据；
-  /// merge 前两库都已迁到当前 schema，正常必有此表——防御性判存，与 src 侧同纪律）。
-  Future<bool> _tableExists(String table) async {
-    final QueryRow? row = await _db
-        .customSelect(
-          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-          variables: <Variable<Object>>[Variable<String>(table)],
-        )
-        .getSingleOrNull();
-    return row != null;
-  }
-
-  /// 自然键：name 与 collection_type 以 NUL 分隔（两者都不含 NUL），避免拼接歧义。
-  static String _collectionKey(String name, String type) => '$name\u0000$type';
-
-  /// 目标 media_collections 的下一个 sort_order（现有最大 +1，空表 0）。
-  Future<int> _nextTargetCollectionSortOrder() async {
-    final QueryRow row = await _db
-        .customSelect(
-          'SELECT COALESCE(MAX(sort_order), -1) AS m FROM media_collections',
-        )
-        .getSingle();
-    return row.read<int>('m') + 1;
-  }
-
-  /// 把备份里同名合集行 [src] 的整理身份并进本库合集 [targetId]。
-  Future<void> _mergeOrganizeIdentityInto(int targetId, QueryRow src) async {
-    // 只补缺：不改本机既有合集的身份。
-    if (_fillMissingOnly) return;
-    final QueryRow? t = await _db
-        .customSelect(
-          'SELECT origin, organize_key, organize_aliases FROM media_collections '
-          'WHERE id = ?',
-          variables: <Variable<Object>>[Variable<int>(targetId)],
-        )
-        .getSingleOrNull();
-    if (t == null) return;
-    final ({String? key, Set<String> aliases}) identity = mergeOrganizeIdentity(
-      keyA: t.read<String?>('organize_key'),
-      aliasesA: decodeOrganizeAliases(t.read<String>('organize_aliases')),
-      keyB: src.read<String?>('organize_key'),
-      aliasesB: decodeOrganizeAliases(src.read<String>('organize_aliases')),
-    );
-    await _db.customUpdate(
-      'UPDATE media_collections SET origin = ?, organize_key = ?, '
-      'organize_aliases = ? WHERE id = ?',
-      variables: <Variable<Object>>[
-        Variable<String>(
-          CollectionOrigin.merge(
-            CollectionOrigin.parse(t.read<String>('origin')),
-            CollectionOrigin.parse(src.read<String>('origin')),
-          ).dbValue,
-        ),
-        Variable<String>(identity.key),
-        Variable<String>(encodeOrganizeAliases(identity.aliases)),
-        Variable<int>(targetId),
-      ],
-    );
   }
 
   /// src(备份)库的 [table] 是否有 [column] 列。
@@ -2120,177 +1791,6 @@ class BackupMergeEngine {
     await repo.replaceAll(
       AggregateMergeService.mergeFavoriteSentences(await repo.getAll(), remote),
     );
-  }
-
-  /// BookTags UNION by name (device keeps its own tag row + id on a name clash),
-  /// then the unified tag_assignments with the src tagId REMAPPED to the target
-  /// id resolved by tag name. Owner rows must already be merged.
-  ///
-  /// v79（五表合一 + 用户令全 kind 合并）：src 在 ATTACH 前已迁到当前 schema，
-  /// 五张旧映射表已并成 tag_assignments——这里按 kind 分三路：
-  ///  - epub/srt/video 直键：entry_key 本身跨库可比（bookKey / srt uid /
-  ///    bookUid），宿主存在性逐 kind 校验后直插；
-  ///  - game：entry_key 是 src 的 galgames.id，经 [_gameMapTable]（同 id /
-  ///    刮削身份 / exe 路径三级匹配 + games 勾选时新插入的游戏）落到本机游戏。
-  ///    旧版这里有「直键 + 刮削身份二跳」两条路，现在与游戏行合并共用一张映射
-  ///    表；无宿主的游戏标签行仍丢（按名猜会打到别的游戏头上，宁缺毋错）；
-  ///  - collection：src 本地 id 无跨库意义，经 media_collections
-  ///    (name, collection_type) 自然键映射到 target id（JOIN 不命中——被删除
-  ///    墓碑跳过、target 无同名合集——天然不插入）。
-  /// added_at 随行携带（缺失桶落 src 时钟；已存在桶保 target 时钟，additive
-  /// union 语义同旧版）。
-  Future<void> _mergeTagsAndMappings() async {
-    await _db.customStatement(
-      'INSERT INTO book_tags (name, color_value, sort_order, created_at) '
-      'SELECT name, color_value, sort_order, created_at '
-      'FROM $_srcAlias.book_tags AS s '
-      'WHERE NOT EXISTS (SELECT 1 FROM book_tags AS t WHERE t.name = s.name)',
-    );
-    await _db.customStatement(
-      'INSERT INTO tag_assignments (media_kind, entry_key, tag_id, added_at) '
-      'SELECT sm.media_kind, sm.entry_key, tt.id, sm.added_at '
-      'FROM $_srcAlias.tag_assignments AS sm '
-      'JOIN $_srcAlias.book_tags AS st ON st.id = sm.tag_id '
-      'JOIN book_tags AS tt ON tt.name = st.name '
-      'WHERE ('
-      "(sm.media_kind = 'epub' AND EXISTS "
-      '(SELECT 1 FROM epub_books AS b WHERE b.book_key = sm.entry_key)) '
-      "OR (sm.media_kind = 'srt' AND EXISTS "
-      '(SELECT 1 FROM srt_books AS sb WHERE sb.uid = sm.entry_key)) '
-      "OR (sm.media_kind = 'video' AND EXISTS "
-      '(SELECT 1 FROM video_books AS v WHERE v.book_uid = sm.entry_key))'
-      ') '
-      'AND NOT EXISTS (SELECT 1 FROM tag_assignments AS m '
-      'WHERE m.media_kind = sm.media_kind AND m.entry_key = sm.entry_key '
-      'AND m.tag_id = tt.id)',
-    );
-    // game：经映射表落到本机游戏。几个 src 游戏可能映射到同一本机游戏 → 同
-    // (game, tag) 多行，INSERT OR IGNORE 吃掉重复（PK = kind+entry+tag）。
-    await _db.customStatement(
-      'INSERT OR IGNORE INTO tag_assignments '
-      '(media_kind, entry_key, tag_id, added_at) '
-      "SELECT '${TagHostKind.game.dbValue}', gm.dst_id, tt.id, "
-      'MIN(sm.added_at) '
-      'FROM $_srcAlias.tag_assignments AS sm '
-      'JOIN $_gameMapTable AS gm ON gm.src_id = sm.entry_key '
-      'JOIN $_srcAlias.book_tags AS st ON st.id = sm.tag_id '
-      'JOIN book_tags AS tt ON tt.name = st.name '
-      "WHERE sm.media_kind = '${TagHostKind.game.dbValue}' "
-      'GROUP BY gm.dst_id, tt.id',
-    );
-  }
-
-  /// 合集标签映射 UNION by (合集自然键 + 标签名)——v77 起读统一表的
-  /// collection kind（详见 [_mergeTagsAndMappings] doc）。owner 合集与
-  /// book_tags 须已合并（本方法在 [_mergeMediaCollections] 与
-  /// [_mergeTagsAndMappings] 之后调用）。
-  Future<void> _mergeCollectionTags() async {
-    await _db.customStatement(
-      'INSERT INTO tag_assignments (media_kind, entry_key, tag_id, added_at) '
-      "SELECT 'collection', CAST(tc.id AS TEXT), tt.id, sm.added_at "
-      'FROM $_srcAlias.tag_assignments AS sm '
-      'JOIN $_srcAlias.media_collections AS sc '
-      'ON CAST(sc.id AS TEXT) = sm.entry_key '
-      'JOIN media_collections AS tc '
-      'ON tc.name = sc.name AND tc.collection_type = sc.collection_type '
-      'JOIN $_srcAlias.book_tags AS st ON st.id = sm.tag_id '
-      'JOIN book_tags AS tt ON tt.name = st.name '
-      "WHERE sm.media_kind = 'collection' "
-      'AND NOT EXISTS (SELECT 1 FROM tag_assignments AS m '
-      "WHERE m.media_kind = 'collection' "
-      'AND m.entry_key = CAST(tc.id AS TEXT) AND m.tag_id = tt.id)',
-    );
-  }
-
-  /// v129 作品图谱连接：整行 LWW 并入（与互联同步同一内核
-  /// [FushiDatabase.mergeRemoteMediaLink]，含否决墓碑）。端点按种类重映射到本机
-  /// 身份：合集 id 经合集自然键、游戏 id 经 [_gameMapTable]；书 / 视频 / 音乐 /
-  /// 有声书键本就跨端稳定，原样保留。本机落不了地的合集 / 游戏端点跳过。
-  Future<void> _mergeMediaLinks() async {
-    if (!await _srcTableExists('media_links')) return;
-    final Map<String, String> collectionIdMap = <String, String>{};
-    if (await _srcTableExists('media_collections')) {
-      final List<QueryRow> pairs = await _db
-          .customSelect(
-            'SELECT CAST(sc.id AS TEXT) AS src_id, MIN(tc.id) AS dst_id '
-            'FROM $_srcAlias.media_collections AS sc '
-            'JOIN media_collections AS tc '
-            'ON tc.name = sc.name AND tc.collection_type = sc.collection_type '
-            'GROUP BY sc.id',
-          )
-          .get();
-      for (final QueryRow r in pairs) {
-        collectionIdMap[r.read<String>('src_id')] = r
-            .read<int>('dst_id')
-            .toString();
-      }
-    }
-    final Map<String, String> gameIdMap = await _readGameIdMap();
-    String? mapKey(String kind, String key) =>
-        switch (MediaLinkKind.tryParse(kind)) {
-          MediaLinkKind.videoCollection => collectionIdMap[key],
-          MediaLinkKind.game => gameIdMap[key],
-          null => null,
-          _ => key,
-        };
-    // v159：旧备份没有 confirmed_by——只认 is_user_confirmed，未确认的当「未知」
-    // 并入（不冲掉本机的 AI 生效，见 [FushiDatabase.mergeRemoteMediaLink]）。
-    final bool srcHasConfirmedBy = await _srcColumnExists(
-      'media_links',
-      'confirmed_by',
-    );
-    final List<QueryRow> rows = await _db
-        .customSelect('SELECT * FROM $_srcAlias.media_links')
-        .get();
-    for (final QueryRow r in rows) {
-      final MediaLinkRelation? relation = MediaLinkRelation.tryParse(
-        r.read<String>('relation'),
-      );
-      final MediaLinkKind? fromKind = MediaLinkKind.tryParse(
-        r.read<String>('from_kind'),
-      );
-      final MediaLinkKind? toKind = MediaLinkKind.tryParse(
-        r.read<String>('to_kind'),
-      );
-      if (relation == null || fromKind == null || toKind == null) continue;
-      final String? fromKey = mapKey(
-        fromKind.dbValue,
-        r.read<String>('from_key'),
-      );
-      final String? toKey = mapKey(toKind.dbValue, r.read<String>('to_key'));
-      if (fromKey == null || toKey == null) continue;
-      if (fromKind == toKind && fromKey == toKey) continue;
-      final MediaLinkId id = mediaLinkIdFor(
-        relation,
-        (kind: fromKind, key: fromKey),
-        (kind: toKind, key: toKey),
-      );
-      await _db.mergeRemoteMediaLink(
-        MediaLinkRow(
-          fromKind: id.fromKind,
-          fromKey: id.fromKey,
-          relation: id.relation,
-          toKind: id.toKind,
-          toKey: id.toKey,
-          role: r.readNullable<String>('role'),
-          episodeRange: r.readNullable<String>('episode_range'),
-          source: r.read<String>('source'),
-          confidence: r.readNullable<double>('confidence'),
-          isUserConfirmed: r.read<int>('is_user_confirmed') != 0,
-          confirmedBy: srcHasConfirmedBy
-              ? r.readNullable<String>('confirmed_by')
-              : null,
-          reason: r.readNullable<String>('reason'),
-          createdAt: r.read<int>('created_at'),
-          updatedAt: r.read<int>('updated_at'),
-          deletedAt: r.readNullable<int>('deleted_at'),
-        ),
-        confirmerKnown: srcHasConfirmedBy,
-      );
-    }
-    // 否决管一整对（不分关系与方向）：逐 id 合并完再按不变量收掉落在被否决一对上的
-    // AI 生效（[FushiDatabase.enforceMediaLinkVetoes]）。
-    await _db.enforceMediaLinkVetoes();
   }
 
   /// Profiles UNION by name (device keeps its own profile + id on a name clash),
