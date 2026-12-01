@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 void main() {
   test('bundled registration supplies only the application identity', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     addTearDown(db.close);
     final PreferencesRepository prefs = PreferencesRepository(db);
     addTearDown(prefs.dispose);
@@ -117,6 +118,7 @@ void main() {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
+      await db.prefsCore.load();
       addTearDown(db.close);
       final PreferencesRepository prefs = PreferencesRepository(db);
       addTearDown(prefs.dispose);

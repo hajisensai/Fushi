@@ -80,7 +80,8 @@ import 'srs_test_support.dart'
         SrsTestAppModel,
         openSrsTestStorage,
         srsSettle,
-        srsTestDonationOverrides;
+        srsTestDonationOverrides,
+        srsTestRatingGuideSeenOverrides;
 import 'support/srs_write_settle.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
@@ -90,6 +91,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 确定性假引擎（同 packages/fushi_engine/test/srs/srs_db_store_test.dart）。
 class _FakeEngine implements FsrsEngine {
@@ -325,6 +328,7 @@ Future<void> _pumpPage(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel appModel = app ?? SrsTestAppModel();
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -341,19 +345,24 @@ Future<void> _pumpPage(
         // 这里的用例按固定页头断言顶栏按钮；悬浮顶栏（默认）见
         // srs_review_floating_chrome_test.dart。
         srsReviewChromeFloatingProvider.overrideWithValue(false),
+        ...srsTestRatingGuideSeenOverrides,
         ...overrides,
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: apple,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: apple,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: page,
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: page,
+          // 生产根部挂的就是 AppModel 的注册表：用例改的键在页面上生效。
+          registry: appModel.shortcutRegistry,
         ),
       ),
     ),
@@ -2072,6 +2081,8 @@ void main() {
 
     testWidgets('把「良好」改绑到 G：答案面按 G 评分，原来的 3 不再评分', (WidgetTester tester) async {
       final SrsTestAppModel app = SrsTestAppModel();
+      // 先接偏好（生产先装载偏好、注册表随之从偏好装好），再改键：接偏好会按偏好重装注册表。
+      await ensureMemoryPrefs(app, tester: tester);
       app.shortcutRegistry.updateBinding(
         ShortcutAction.srsReviewGood,
         const ShortcutBindingSet(
@@ -2118,6 +2129,7 @@ void main() {
 
     testWidgets('卡面键盘桥回传改过的键与小键盘 token 也按注册表执行', (WidgetTester tester) async {
       final SrsTestAppModel app = SrsTestAppModel();
+      await ensureMemoryPrefs(app, tester: tester);
       app.shortcutRegistry.updateBinding(
         ShortcutAction.srsReviewPrimary,
         const ShortcutBindingSet(
@@ -4177,18 +4189,20 @@ void main() {
     expect(items, hasLength(4));
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: Column(
-                children: <Widget>[
-                  for (int i = 0; i < items.length; i++)
-                    OnboardingTutorialStep(
-                      number: i + 1,
-                      item: items[i],
-                      isLast: i == items.length - 1,
-                    ),
-                ],
+        child: withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: Column(
+                  children: <Widget>[
+                    for (int i = 0; i < items.length; i++)
+                      OnboardingTutorialStep(
+                        number: i + 1,
+                        item: items[i],
+                        isLast: i == items.length - 1,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -4719,27 +4733,29 @@ void _appleHomeTests() {
       addTearDown(tester.view.reset);
       const int today = 20000;
       await tester.pumpWidget(
-        MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: true,
-          ),
-          home: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 200,
-              child: AppleSrsHeatmap(
-                countsByDay: const <int, int>{today: 5},
-                today: today,
-                weeks: 4,
-                dateOf: srsDayToDate,
-                dayLabel: (int day) => 'D$day',
-                monthLabel: (int day) => 'M',
-                countLabel: (int n) => '$n reviews',
-                lessLabel: 'Less',
-                moreLabel: 'More',
+        withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: true,
+            ),
+            home: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 200,
+                child: AppleSrsHeatmap(
+                  countsByDay: const <int, int>{today: 5},
+                  today: today,
+                  weeks: 4,
+                  dateOf: srsDayToDate,
+                  dayLabel: (int day) => 'D$day',
+                  monthLabel: (int day) => 'M',
+                  countLabel: (int n) => '$n reviews',
+                  lessLabel: 'Less',
+                  moreLabel: 'More',
+                ),
               ),
             ),
           ),

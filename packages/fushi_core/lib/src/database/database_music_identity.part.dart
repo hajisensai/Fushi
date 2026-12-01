@@ -575,9 +575,13 @@ mixin _FushiDbMusicIdentity on _$FushiDatabase {
       changed = true;
     }
     if (!changed) return;
-    await customStatement(
-      'UPDATE preferences SET value = ? WHERE key = ?',
-      <Object?>[jsonEncode(decoded), kFavoriteSentencesPrefKey],
+    final String rewritten = jsonEncode(decoded);
+    await (this as FushiDatabase).writePrefRowsDirect(
+      <String, String?>{kFavoriteSentencesPrefKey: rewritten},
+      () => customStatement(
+        'UPDATE preferences SET value = ? WHERE key = ?',
+        <Object?>[rewritten, kFavoriteSentencesPrefKey],
+      ),
     );
   }
 

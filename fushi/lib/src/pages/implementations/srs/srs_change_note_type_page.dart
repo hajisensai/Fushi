@@ -101,7 +101,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
         templateMap: _templateMap,
       );
       if (mounted && seq == _previewSeq) setState(() => _preview = p);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsChangeNoteType.preview', e, stack);
     }
   }
@@ -225,8 +225,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
     if (!ok || !mounted) return;
     setState(() => _applying = true);
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       await store.changeNoteType(
         noteIds: widget.noteIds,
         targetTypeId: _to.id,
@@ -239,7 +238,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
         severity: ToastSeverity.success,
       );
       Navigator.of(context).pop(true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsChangeNoteType.apply', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

@@ -34,6 +34,10 @@ import 'package:window_manager/window_manager.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart';
+import 'package:fushi/src/startup/root_app_view.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kDesktopCloseToTrayPref;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'
     show registerMangaAudioWorkbenchEntry;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
@@ -295,6 +299,16 @@ final List<String> _pendingCardSourceUrls = <String>[];
 /// 完成前到达的先暂存，首帧后逐条弹确认框再配对
 /// （docs/specs/2026-09-28-interconnect-remote-reach.md §4）。
 final List<String> _pendingPairLinks = <String>[];
+
+/// AnkiMobile 加完卡回跳（`fushi://ankiSuccess?expression=`）里要读制卡仓库的那一半
+/// （待发队列确认送达）。与别的入站链接同一机制：app 初始化完成前到达的只入队，
+/// 根组件进入正常界面（[_FushiReaderAppState._syncShellIntegrations]）时再排空——装载前
+/// 根本走不到制卡仓库与偏好。
+final List<String> _pendingAnkiMobileDeliveries = <String>[];
+
+/// AnkiMobile `infoForAdding` 往返的终点（`fushi://ankiFetch` 回调 / iOS 回前台兜底）
+/// 在初始化完成前到达时记下的那一次触发，就绪后再消费；同上。
+AnkiMobileInfoReturnTrigger? _pendingAnkiMobileInfoReturn;
 
 /// 桌面冷启动 argv 里的排行榜深链（`fushi://leaderboard/user|work/<id>`，分享页
 /// 「在 Fushi 中打开」）。根 build 就绪后交给 `_leaderboardLinks` 队列。
@@ -1091,7 +1105,7 @@ void main([List<String> args = const <String>[]]) {
               // 闩（`_started`）、生产路径没有 stop，所以关掉 games 模块要到下次
               // 启动才真的不装 galgame 钩子；这正是用户选的「不切断进行中的任务」。
               await startDesktopLookupSurfaces(appModel);
-            } catch (e, st) {
+            } on Exception catch (e, st) {
               // 🔴 这里以前只有 debugPrint —— release 构建下它**无处可去**。于是这一整段
               // 桌面查词启动链（全局查词覆盖窗 / galgame 台词浮窗）里任何一步抛异常，
               // 都会静默地把后面全部跳过：用户看到的是"某个功能
@@ -1385,6 +1399,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void initState() {
     super.initState();
 
+    // 壳层副作用不在 build 里跑：订阅一次，输入（根组件进入 / 回到正常界面、界面语言、
+    // 新手引导、模块开关）变了才触发；「关闭到托盘」按键订阅。订阅随本 State 一起撤。
+    ref.listenManual<Object?>(rootShellInputsProvider, (
+      Object? _,
+      Object? next,
+    ) {
+      if (next != null) _syncShellIntegrations();
+    }, fireImmediately: true);
+
     WidgetsBinding.instance.addObserver(this);
     crashReportStartupPrompt.addListener(_onCrashReportStartupPrompt);
     _pendingMineArrivals = PendingMineRelay.arrivals.listen(
@@ -1469,7 +1492,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    FushiToast.mineNoticeFilter = ref.read(appProvider).mineNoticeShown;
+    FushiToast.mineNoticeFilter = ref.read(appProvider).mineNoticeFilter;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
       prefs: () => ref.read(appProvider).prefsRepo,
@@ -1678,9 +1701,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     }
     if (state == AppLifecycleState.resumed) {
       ref.read(appProvider).refreshSystemPalette();
-      _reloadPopupWrittenPrefs();
       _flushPendingMines();
+      // 还没初始化完：偏好还没装载、反馈仓库还没建，初始化本身就读最新的，这一次不补。
       if (ref.read(appProvider).isInitialised) {
+        _reloadPopupWrittenPrefs();
         unawaited(_checkFeedbackReplies());
       }
       if (Platform.isIOS) {
@@ -2020,7 +2044,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       case OAuthRedirectIncomingLink(:final String url):
         await _handleOAuthRedirect(url);
       case AnkiFetchIncomingLink():
-        await _handleAnkiMobileInfoCallback();
+        await _consumeAnkiMobileInfoReturn(
+          AnkiMobileInfoReturnTrigger.urlCallback,
+        );
       case AnkiSuccessIncomingLink(:final String url):
         await _recordAnkiMobileMinedNote(url);
     }
@@ -2126,9 +2152,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queueAppShortcut(AppShortcut shortcut) {
     final bool ready = mounted && ref.read(appProvider).isInitialised;
+    // 未初始化：只入队；根组件进入正常界面时 [initState] 里对 [rootShellInputsProvider]
+    // 的订阅会调 [AppShortcutQueue.schedule]。
     _appShortcuts.enqueue(shortcut, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [AppShortcutQueue.schedule]。
-    if (mounted && !ready) setState(() {});
   }
 
   Future<void> _runAppShortcut(AppShortcut shortcut) {
@@ -2146,9 +2172,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queueLeaderboardLink(LeaderboardDeepLink link) {
     final bool ready = mounted && ref.read(appProvider).isInitialised;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
     _leaderboardLinks.enqueue(link, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [LeaderboardDeepLinkQueue.schedule]。
-    if (mounted && !ready) setState(() {});
   }
 
   Future<void> _runLeaderboardLink(LeaderboardDeepLink link) {
@@ -2165,9 +2190,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queueWidgetLink(WidgetLink link) {
     final bool ready = mounted && ref.read(appProvider).isInitialised;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
     _widgetLinks.enqueue(link, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [WidgetLinkQueue.schedule]。
-    if (mounted && !ready) setState(() {});
   }
 
   Future<void> _runWidgetLink(WidgetLink link) {
@@ -2203,11 +2227,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queuePairLink(String url) {
     if (!_pendingPairLinks.contains(url)) _pendingPairLinks.add(url);
-    if (!mounted) return;
-    if (!ref.read(appProvider).isInitialised) {
-      setState(() {});
-      return;
-    }
+    // 未初始化：只入队，同 [_queueAppShortcut]（[_syncShellIntegrations] 就绪后排期）。
+    if (!mounted || !ref.read(appProvider).isInitialised) return;
     _schedulePairLinks();
   }
 
@@ -2239,7 +2260,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         }
         try {
           await runInterconnectLinkPairingFlow(navContext, appModel, link);
-        } catch (error, stackTrace) {
+        } on Exception catch (error, stackTrace) {
           ErrorLogService.instance.log('PairLink.open', error, stackTrace);
           FushiToast.show(msg: t.sync_pair_failed);
         }
@@ -2252,11 +2273,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void _queueCardSourceUrl(String url) {
     if (_openingCardSourceUrl == url) return;
     if (!_pendingCardSourceUrls.contains(url)) _pendingCardSourceUrls.add(url);
-    if (!mounted) return;
-    if (!ref.read(appProvider).isInitialised) {
-      setState(() {});
-      return;
-    }
+    // 未初始化：只入队，同 [_queueAppShortcut]（[_syncShellIntegrations] 就绪后排期）。
+    if (!mounted || !ref.read(appProvider).isInitialised) return;
     _scheduleCardSourceNavigation();
   }
 
@@ -2309,6 +2327,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   ///
   /// 不判后端类型：这个 scheme 只可能由我们发给 AnkiMobile 的 `x-success` 触发。
   /// 落账失败只吞掉记日志，绝不打断回跳（用户此刻正在看着 app 从 AnkiMobile 切回来）。
+  ///
+  /// 落账（[AnkiMobileMinedLedger]，SharedPreferences）不依赖偏好，收到就记；待发队列的
+  /// 确认送达要读制卡仓库（由偏好派生），与别的入站链接同一机制：初始化完成前只入队，
+  /// [_syncShellIntegrations] 就绪后排空（iOS 冷启动由这条回跳拉起时就走这条路）。
   Future<void> _recordAnkiMobileMinedNote(String data) async {
     final Uri? uri = Uri.tryParse(data);
     final String? expression = uri?.queryParameters['expression'];
@@ -2318,27 +2340,50 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     } catch (e, stack) {
       debugPrint('AnkiMobile mined ledger record failed: $e\n$stack');
     }
-    // 待发队列的「全部发送」：回跳是这张卡真正进了 Anki 的唯一证据，据此出队并发下一张。
-    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    if (repo is! PendingMiningAnkiRepository) return;
-    try {
-      await repo.confirmAnkiMobileDelivery(expression);
-    } catch (e, stack) {
-      debugPrint('Pending mine AnkiMobile confirm failed: $e\n$stack');
+    _pendingAnkiMobileDeliveries.add(expression);
+    if (mounted && ref.read(appProvider).isInitialised) {
+      await _drainAnkiMobileDeliveries();
     }
   }
 
-  Future<void> _handleAnkiMobileInfoCallback() =>
-      _consumeAnkiMobileInfoReturn(AnkiMobileInfoReturnTrigger.urlCallback);
+  bool _ankiMobileDeliveriesRunning = false;
+
+  /// 待发队列的「全部发送」：回跳是这张卡真正进了 Anki 的唯一证据，据此出队并发下一张。
+  /// 只在初始化完成后跑（[_recordAnkiMobileMinedNote] / [_syncShellIntegrations]）。
+  Future<void> _drainAnkiMobileDeliveries() async {
+    if (_ankiMobileDeliveriesRunning) return;
+    _ankiMobileDeliveriesRunning = true;
+    try {
+      while (mounted && _pendingAnkiMobileDeliveries.isNotEmpty) {
+        final String expression = _pendingAnkiMobileDeliveries.removeAt(0);
+        final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+        if (repo is! PendingMiningAnkiRepository) continue;
+        try {
+          await repo.confirmAnkiMobileDelivery(expression);
+        } catch (e, stack) {
+          debugPrint('Pending mine AnkiMobile confirm failed: $e\n$stack');
+        }
+      }
+    } finally {
+      _ankiMobileDeliveriesRunning = false;
+    }
+  }
 
   /// AnkiMobile `infoForAdding` 往返的终点（BUG-2493）。两条路都进这里：
   /// `fushi://ankiFetch` 回调，以及 iOS 上 app 回到前台的兜底——回调没送达、
   /// 用户手动切回、或 AnkiMobile 那侧没同意时，用户此前只会看到设置页永远挂着
   /// 「已打开 AnkiMobile，请去同意」。同一次往返只读一次剪贴板，由
   /// [AnkiMobileInfoReturnCoordinator] 去重。
+  ///
+  /// 要读制卡仓库（由偏好派生），与别的入站链接同一机制：初始化完成前到达的只记下这次
+  /// 触发（同一次往返只消费一次，记最先到的那个），[_syncShellIntegrations] 就绪后再消费。
   Future<void> _consumeAnkiMobileInfoReturn(
     AnkiMobileInfoReturnTrigger trigger,
   ) async {
+    if (!mounted || !ref.read(appProvider).isInitialised) {
+      _pendingAnkiMobileInfoReturn ??= trigger;
+      return;
+    }
     final AnkiMobileRepository? repo = resolveAnkiMobileRepository(
       ref.read(ankiRepositoryProvider),
     );
@@ -2966,6 +3011,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   @override
   Widget build(BuildContext context) {
+    // 根组件只在它真正画出来的状态变了时重建（主题 / 语言 / 字体 / 界面缩放……），
+    // 不跟 AppModel 的每一次通知走。
+    ref.watch(rootAppViewProvider);
     final CrashReportStartupRequest? crashPrompt =
         crashReportStartupPrompt.value;
     if (appModel.isInitialised ||
@@ -3427,45 +3475,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       );
     }
 
-    _scheduleCardSourceNavigation();
-    _schedulePairLinks();
-    _appShortcuts.schedule();
-    _widgetLinks.schedule();
-    final LeaderboardDeepLink? argvLeaderboardLink =
-        _pendingArgvLeaderboardLink;
-    if (argvLeaderboardLink != null) {
-      _pendingArgvLeaderboardLink = null;
-      _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
-    }
-    _leaderboardLinks.schedule();
-    // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次，不在 build 里订阅）；
-    // 之后界面语言 / 模块开关变化由 [onContextChanged] 去重后触发。
-    if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {
-      _widgetSnapshotsStartScheduled = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _widgetSnapshots.start();
-      });
-    }
-    _widgetSnapshots.onContextChanged(appModel);
-    // 长按图标菜单跟着模块开关与界面语言走：两者一变根 build 就重跑（模块开关
-    // notifyListeners / 语言切换重建整树），发布器按签名去重，平时不过通道。
-    AppShortcutsPublisher.instance.sync(
-      AppShortcut.available(appModel.moduleVisibility),
-      labelOf: (AppShortcut shortcut) => homeNavItemFor(shortcut.homeTab).label,
-      disabledMessage: t.module_disabled_hint,
-    );
-    // 托盘菜单同口径：跟着模块开关与界面语言走，按签名去重。
-    DesktopTray.instance.sync(
-      items: buildDesktopTrayMenu(
-        isModuleEnabled: appModel.moduleVisibility.isEnabled,
-        labelOf: _trayEntryLabel,
-        screenOcrAvailable: isDesktopSystemBallPlatform,
-        clipboardLookupAvailable: true,
-      ),
-      tooltip: 'Fushi',
-      closeToTray: appModel.prefsRepo.desktopCloseToTray,
-    );
-
     if (!_startupFeedbackChecked) {
       _startupFeedbackChecked = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3859,8 +3868,77 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
-  /// Responsible for managing global app-wide state.
-  AppModel get appModel => ref.watch(appProvider);
+  /// 根组件的壳层副作用：排队的链接落地、小组件快照、长按图标菜单、托盘菜单。由
+  /// [initState] 里对 [rootShellInputsProvider] 的订阅触发（根组件进入正常界面那一刻、
+  /// 以及此后输入每变一次），各自幂等 / 按签名去重。
+  void _syncShellIntegrations() {
+    final AppModel appModel = ref.read(appProvider);
+    // 「关闭到托盘」按键订阅：偏好装载后才订（根组件进入正常界面这一刻起），装载前
+    // 没有偏好可订。订阅随本 State 一起撤。
+    _closeToTraySubscription ??= ref.listenManual<bool>(
+      prefProvider(kDesktopCloseToTrayPref),
+      (bool? _, bool _) {
+        if (ref.read(rootShellInputsProvider) != null) _syncDesktopTray();
+      },
+    );
+    if (_pendingAnkiMobileDeliveries.isNotEmpty) {
+      unawaited(_drainAnkiMobileDeliveries());
+    }
+    final AnkiMobileInfoReturnTrigger? infoReturn =
+        _pendingAnkiMobileInfoReturn;
+    if (infoReturn != null) {
+      _pendingAnkiMobileInfoReturn = null;
+      unawaited(_consumeAnkiMobileInfoReturn(infoReturn));
+    }
+    _scheduleCardSourceNavigation();
+    _schedulePairLinks();
+    _appShortcuts.schedule();
+    _widgetLinks.schedule();
+    final LeaderboardDeepLink? argvLeaderboardLink =
+        _pendingArgvLeaderboardLink;
+    if (argvLeaderboardLink != null) {
+      _pendingArgvLeaderboardLink = null;
+      _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
+    }
+    _leaderboardLinks.schedule();
+    // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次）；之后界面语言 / 模块开关
+    // 变化由 [onContextChanged] 去重后触发。
+    if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {
+      _widgetSnapshotsStartScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _widgetSnapshots.start();
+      });
+    }
+    _widgetSnapshots.onContextChanged(appModel);
+    // 长按图标菜单跟着模块开关与界面语言走，发布器按签名去重，平时不过通道。
+    AppShortcutsPublisher.instance.sync(
+      AppShortcut.available(appModel.moduleVisibility),
+      labelOf: (AppShortcut shortcut) => homeNavItemFor(shortcut.homeTab).label,
+      disabledMessage: t.module_disabled_hint,
+    );
+    _syncDesktopTray();
+  }
+
+  ProviderSubscription<bool>? _closeToTraySubscription;
+
+  /// 托盘菜单：跟着模块开关、界面语言与「关闭到托盘」走，按签名去重。
+  void _syncDesktopTray() {
+    final AppModel appModel = ref.read(appProvider);
+    DesktopTray.instance.sync(
+      items: buildDesktopTrayMenu(
+        isModuleEnabled: appModel.moduleVisibility.isEnabled,
+        labelOf: _trayEntryLabel,
+        screenOcrAvailable: isDesktopSystemBallPlatform,
+        clipboardLookupAvailable: true,
+      ),
+      tooltip: 'Fushi',
+      closeToTray: appModel.prefsRepo.desktopCloseToTray,
+    );
+  }
+
+  /// Responsible for managing global app-wide state. 只取句柄、不订阅：根组件订阅的是
+  /// [rootAppViewProvider]（[build] 第一行），副作用走 [initState] 里的 `ref.listenManual`。
+  AppModel get appModel => ref.read(appProvider);
 
   /// The application will open to this page upon startup.
   Widget get home => _isMainIntent ? const HomePage() : const Scaffold();

@@ -36,6 +36,8 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 可手动推进的假导入：每次调用登记一个待完成的导入。
 class _FakeRunner {
@@ -70,6 +72,13 @@ Future<void> _settle(WidgetTester tester, {int rounds = 12}) async {
   await srsSettle(tester, minRounds: rounds);
 }
 
+/// 牌组页的宿主 AppModel：偏好接好（生产里页面只在初始化完成后可达；牌组页读迁移提醒等偏好）。
+Future<Override> _srsAppOverride(WidgetTester tester) async {
+  final SrsTestAppModel app = SrsTestAppModel();
+  await ensureMemoryPrefs(app, tester: tester);
+  return appProvider.overrideWith((Ref ref) => app);
+}
+
 Widget _app({
   required bool apple,
   required Widget home,
@@ -77,16 +86,18 @@ Widget _app({
 }) => ProviderScope(
   overrides: <Override>[...srsTestDonationOverrides, ...overrides],
   child: TranslationProvider(
-    child: MaterialApp(
-      theme: buildFushiThemeData(
-        scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        textTheme: Typography.material2021().black,
-        glass: FushiGlassMaterial.off,
-        glassDesign: apple,
+    child: withShortcutScope(
+      MaterialApp(
+        theme: buildFushiThemeData(
+          scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+          textTheme: Typography.material2021().black,
+          glass: FushiGlassMaterial.off,
+          glassDesign: apple,
+        ),
+        builder: (BuildContext context, Widget? child) =>
+            FushiGlassScope(child: child!),
+        home: home,
       ),
-      builder: (BuildContext context, Widget? child) =>
-          FushiGlassScope(child: child!),
-      home: home,
     ),
   ),
 );
@@ -511,7 +522,7 @@ void main() {
         _app(
           apple: apple,
           overrides: <Override>[
-            appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+            await _srsAppOverride(tester),
             srsStoreProvider.overrideWith((Ref ref) async => store),
             srsConflictCountProvider.overrideWith((Ref ref) async => 0),
             srsImportControllerProvider.overrideWithValue(c),
@@ -615,7 +626,7 @@ void main() {
         _app(
           apple: apple,
           overrides: <Override>[
-            appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+            await _srsAppOverride(tester),
             srsStoreProvider.overrideWith((Ref ref) async => store),
             srsConflictCountProvider.overrideWith(
               (Ref ref) => conflicts.future,
@@ -806,7 +817,7 @@ void main() {
       // 容器比页面活得久（app 根容器）：页面换下去，删牌组控制器还在。
       final ProviderContainer container = ProviderContainer(
         overrides: <Override>[
-          appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+          await _srsAppOverride(tester),
           ...srsTestDonationOverrides,
           srsStoreProvider.overrideWith((Ref ref) async => store),
           srsConflictCountProvider.overrideWith((Ref ref) async => 0),
@@ -824,20 +835,22 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: apple,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: ValueListenableBuilder<bool>(
-                valueListenable: showPage,
-                builder: (BuildContext context, bool show, Widget? _) => show
-                    ? const SrsDeckListPage()
-                    : const Scaffold(body: Text('elsewhere')),
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: apple,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: ValueListenableBuilder<bool>(
+                  valueListenable: showPage,
+                  builder: (BuildContext context, bool show, Widget? _) => show
+                      ? const SrsDeckListPage()
+                      : const Scaffold(body: Text('elsewhere')),
+                ),
               ),
             ),
           ),

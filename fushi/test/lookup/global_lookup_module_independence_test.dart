@@ -14,6 +14,9 @@ import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:material_ui/material_ui.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-4846：全局查词覆盖窗（查词卡 surface）不跟「查词」模块走。
 ///
@@ -56,9 +59,14 @@ void main() {
     });
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
+    // 初始化完成的宿主形态：主题（载入偏好后的）与书库根目录也接上——覆盖窗预热读界面缩放，
+    // 查词渲染读字体白名单目录。
     final AppModel appModel = AppModel(testPlatformServices())
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir)
-      ..wireDatabaseForTesting(db);
+      ..wireDatabaseForTesting(db)
+      ..themeNotifier = (ThemeNotifier(db, () => const TextTheme())
+        ..onPreferencesLoaded());
+    wireTempAppDirectory(appModel);
     await prefs.setModuleEnabled(ModuleId.lookup, false);
     await prefs.setModuleEnabled(ModuleId.games, true);
     expect(appModel.moduleVisibility.isEnabled(ModuleId.lookup), isFalse);

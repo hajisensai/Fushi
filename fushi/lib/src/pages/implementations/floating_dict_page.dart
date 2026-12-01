@@ -12,8 +12,6 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_native.dart';
-import 'package:fushi/src/profile/profile_view_model.dart'
-    show invalidateAnkiStateAfterPrefsChange;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -88,10 +86,8 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
   /// 后带旧缓存继续（同 TODO-1336）。
   Future<void> _syncPrefsChangedElsewhere() async {
     try {
-      if (await appModel.refreshForWarmDictionaryPopup() && mounted) {
-        invalidateAnkiStateAfterPrefsChange(ref);
-      }
-    } on Object catch (e, stack) {
+      await appModel.refreshForWarmDictionaryPopup();
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'FloatingDict.refreshForWarmDictionaryPopup',
         e,
@@ -120,7 +116,7 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
           _isSearching = false;
         });
       }
-    } catch (e) {
+    } on Exception catch (e) {
       debugPrint('[FloatingDict] search error: $e');
       if (mounted) {
         setState(() => _isSearching = false);
@@ -292,12 +288,9 @@ class _FloatingDictPageState extends ConsumerState<FloatingDictPage> {
     return DictionaryPopupNative(
       result: _result!,
       onMineEntry: _exportToAnki,
-      // 词典改名（v95）：真名 -> 显示名，只含改过名的。悬浮窗走的是精简初始化
-      // 路径，词典仓库可能还没建好（dictRepo 是 late 字段，直接读会抛），未就绪
-      // 时给空表 = 全部显示真名。
-      dictionaryDisplayNames: appModel.isDictionaryRepoReady
-          ? appModel.dictionaryDisplayNameOverrides
-          : const <String, String>{},
+      // 词典改名（v95）：真名 -> 显示名，只含改过名的。有查词结果就说明词典仓库已
+      // 装载（查词本身读它）；没装载就抛（BUG-5637），不给空表冒充「没改过名」。
+      dictionaryDisplayNames: appModel.dictionaryDisplayNameOverrides,
     );
   }
 

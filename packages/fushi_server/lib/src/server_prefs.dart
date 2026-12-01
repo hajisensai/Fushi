@@ -1,50 +1,59 @@
 /// 服务端偏好存储：直接落 `preferences` 表（与 app 的 `PreferencesRepository`
 /// 同一张表、同一编码 `PrefCodec`），实现引擎的 [PrefStore]。
 ///
-/// 也是服务端进程里统计日界镜像 [FushiDatabase.statDayResetHour] 的唯一写入方：
-/// [warmUp] 后与写 [kStatDayResetHourPrefKey] 时同步过去。app 由
-/// `AppModel._applyStatDayResetHour` 做同一件事。dateKey 由 DB 层按这份镜像派生
-/// （`addActivityEvent` / `insertGalgameSession` / `recordReadingSession`），所以
-/// serve / import / 库扫描 / `stats show` 任何一个服务端进程只要经
-/// `withServerRuntime` 开库（它紧接着 [warmUp]），写进的日键与读侧切的统计日就是
-/// 同一个日界——不靠各命令自己记得镜像。
+/// 不存偏好副本：它是连接上那份 [PrefsCore] 的视图（与 app 的偏好仓库是同一个类的两个
+/// 实例，各进程各一份，跨进程一致性靠 `prefs_version`）。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 
 class ServerPrefs implements PrefStore {
-  ServerPrefs(this._db);
+  ServerPrefs._(this._db) : _core = _db.prefsCore;
+
+  /// 唯一的构造口：装载偏好并登记本进程的镜像之后才交出实例。没装载就读会抛
+  /// （[PrefsCore]），所以不留「先 new、记得再装载」的两步——拿得到实例就读得了。
+  /// 同一条连接上开几次都是同一份缓存的视图。
+  static Future<ServerPrefs> open(FushiDatabase db) async {
+    final ServerPrefs prefs = ServerPrefs._(db);
+    await prefs._warmUp();
+    return prefs;
+  }
 
   final FushiDatabase _db;
-  final Map<String, Object?> _cache = <String, Object?>{};
+  final PrefsCore _core;
 
-  Future<void> warmUp() async {
-    for (final PreferenceRow row in await _db.getAllPrefRows()) {
-      _cache[row.key] = PrefCodec.decodeUntyped(row.value);
+  /// 本连接的偏好缓存（按键订阅、[PrefMirror] 登记在它上面）。
+  PrefsCore get core => _core;
+
+  Future<void> _warmUp() async {
+    await _core.load();
+    if (!_core.mirrorNames.contains(_statDayBoundaryMirror)) {
+      // 统计日界：dateKey 派生的唯一输入是进程级静态。登记成镜像，装载、写入、别的进程
+      // 改过之后都自动跟上，不靠某一条命令记得先推一次。
+      _core.registerMirror(
+        PrefMirror(
+          name: _statDayBoundaryMirror,
+          keys: const <String>{kStatDayResetHourPrefKey},
+          causes: PrefsSnapshotCause.all,
+          apply: (_) {
+            final Object? raw = _core.getUntyped(kStatDayResetHourPrefKey);
+            FushiDatabase.statDayResetHour = raw is int ? raw : 0;
+          },
+        ),
+      );
     }
-    _mirrorStatDayResetHour();
   }
+
+  static const String _statDayBoundaryMirror = 'stats.dayBoundary';
 
   @override
-  dynamic getPref(String key, {dynamic defaultValue}) {
-    if (!_cache.containsKey(key)) return defaultValue;
-    return _cache[key] ?? defaultValue;
-  }
+  dynamic getPref(String key, {dynamic defaultValue}) =>
+      _core.getUntyped(key) ?? defaultValue;
 
   @override
-  Future<void> setPref(String key, dynamic value) async {
-    _cache[key] = value;
-    await _db.setPref(key, PrefCodec.encode(value));
-    if (key == kStatDayResetHourPrefKey) _mirrorStatDayResetHour();
-  }
-
-  /// 偏好 → [FushiDatabase.statDayResetHour]；缺省 / 类型不对按 0（本地午夜），
-  /// 越界由 setter 夹到 0..23。
-  void _mirrorStatDayResetHour() {
-    final Object? raw = getPref(kStatDayResetHourPrefKey, defaultValue: 0);
-    FushiDatabase.statDayResetHour = raw is int ? raw : 0;
-  }
+  Future<void> setPref(String key, dynamic value) =>
+      _core.setRaw(key, PrefCodec.encode(value));
 
   /// 读原始字符串（不经 PrefCodec；给 token / id 这类裸字符串键）。
   Future<String?> getRaw(String key) => _db.getPref(key);

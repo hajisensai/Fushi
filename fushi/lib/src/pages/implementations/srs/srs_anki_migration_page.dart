@@ -321,7 +321,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     final SrsDbStore? store;
     try {
       store = await readSrsStore(ref);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsAnkiMigration.openStore', e, stack);
       await cleanup?.call();
       if (mounted) {
@@ -335,7 +335,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     SrsMediaStore? media;
     try {
       media = await ref.read(srsMediaStoreProvider.future);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsAnkiMigration.media', e, stack);
     }
     if (store == null || media == null || !mounted) {

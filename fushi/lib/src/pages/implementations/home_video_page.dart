@@ -185,6 +185,7 @@ import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/sync/deletion_prompt.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
@@ -2551,7 +2552,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         videos: videos,
         deletedKeys: deletedVideoKeys,
       );
-    } catch (e) {
+    } on Exception catch (e) {
       // spec §2.4 离线语义：拉取失败 → 这个来源的占位卡不出现（其它来源照旧）。
       // 云盘侧清单结构非法（FormatException）也落这里 → 本轮云视频不可用。
       // 原始异常只落 debugPrint 供排查；显式下拉刷新时的用户可见反馈用本地化友好
@@ -10452,9 +10453,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     bool selectable = false,
   }) {
     final RemoteVideoClient? client = _liveClientOf(video.id);
-    final InterconnectSyncBackend? deleter = client is InterconnectSyncBackend
-        ? client
-        : null;
+    final InterconnectSyncBackend? deleter = interconnectHostOf(client);
     // 这一集的互联下载任务（反馈 _sZllpFQWm / BUG-3698）：在跑 / 暂停 / 失败时，
     // 「下载」换成暂停 / 继续 / 取消——就在发起下载的同一张卡上，任何平台都可达，
     // 不依赖「浏览 → 下载」。
@@ -11843,7 +11842,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                     deletedKeys: deleted,
                   ),
                 );
-              } on Object catch (e, stack) {
+              } on Exception catch (e, stack) {
                 debugPrint(
                   '[home-video] collection members from '
                   '${source.remoteLibrarySourceId} failed: $e',
@@ -11870,8 +11869,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final RemoteDiscShareSource discs = source as RemoteDiscShareSource;
     final SyncRepository repository = SyncRepository(appModelNoUpdate.database);
     Future<VideoRemoteClient?> hostClient() async {
-      if (source is! InterconnectSyncBackend) return null;
-      final String identity = await source.connectedHostIdentity();
+      final InterconnectSyncBackend? host = interconnectHostOf(source);
+      if (host == null) return null;
+      final String identity = await host.connectedHostIdentity();
       final FushiClientUrl? peer = await interconnectHostPeerForHost(
         repository,
         identity,
@@ -11881,8 +11881,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           : VideoRemoteClient(repository: repository, peer: peer);
     }
 
-    final InterconnectSyncBackend? interconnect =
-        source is InterconnectSyncBackend ? source : null;
+    final InterconnectSyncBackend? interconnect = interconnectHostOf(source);
     return RemoteDiscActions(
       openShare: discs.openRemoteDiscShare,
       readFile: discs.readRemoteDiscFile,
@@ -12030,7 +12029,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         msg: t.remote_collection_scrape_unavailable,
         severity: ToastSeverity.warning,
       );
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('video.chooseTmdbOrderingOnHost', e, stack);
       if (!mounted) return;
       FushiToast.show(
@@ -12104,7 +12103,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         msg: t.remote_collection_scrape_unavailable,
         severity: ToastSeverity.warning,
       );
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('video.scrapeCollectionOnHost', e, stack);
       if (!mounted) return;
       FushiToast.show(
@@ -12238,7 +12237,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         for (final RemoteVideoInfo v in await _readRemoteVideoListNow(source)) {
           titles[v.id] = v.title;
         }
-      } catch (_) {
+      } on Exception catch (_) {
         // 取不到标题就显示 bookUid，不阻断选择。
       }
     }
