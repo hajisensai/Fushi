@@ -1196,18 +1196,19 @@ pub unsafe extern "C" fn ffc_text_legacy_decode(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    *out_ptr = std::ptr::null_mut();
-    *out_len = 0;
-    if count == 0 {
-        return status::OK;
-    }
-    if offsets.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        if count == 0 {
+            return status::OK;
+        }
+        if offsets.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let off = std::slice::from_raw_parts(offsets, count + 1);
         let total = off[count] as usize;
         let all: &[u8] = if total == 0 {
@@ -1266,18 +1267,19 @@ pub unsafe extern "C" fn ffc_text_decode_document(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    *out_ptr = std::ptr::null_mut();
-    *out_len = 0;
-    if len == 0 {
-        return status::OK;
-    }
-    if bytes.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        if len == 0 {
+            return status::OK;
+        }
+        if bytes.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let input = std::slice::from_raw_parts(bytes, len);
         let Some((enc, text)) = crate::document_charset::decode_document(input) else {
             return status::OK;

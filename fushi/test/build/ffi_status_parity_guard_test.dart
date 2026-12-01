@@ -5,27 +5,59 @@ import 'package:path/path.dart' as p;
 
 /// 守卫：原生返回码全库只有一套。
 ///
-/// - Rust 侧公共段只在 `native/fushi_ffi_core/src/lib.rs` 的 `status` 模块定义；各 crate 的 `status`
-///   模块要么整个 `pub use fushi_ffi_core::status`，要么 `pub use fushi_ffi_core::status::*` 之后只加
-///   落在自己号段（`ranges`）里的专属码，不再「同一个 -4 在两个库里是两回事」（审计 rust-ffi-core-crate）。
+/// - Rust 侧公共段只在 `native/fushi_ffi_core/src/lib.rs` 的 `status` 模块定义；各 crate 要么整个
+///   `pub use fushi_ffi_core::status`，要么在 `pub mod status` 里用 `fushi_ffi_core::crate_status!` 声明
+///   落在自己号段（`ranges`）里的专属码：码与它的 kind（`<p>_last_error` 的 `kind`）写在一起，同一个码永远
+///   是同一个 kind，调用点不手写 kind；不再「同一个 -4 在两个库里是两回事」（审计 rust-ffi-core-crate）。
 /// - Dart 侧只有 `packages/fushi_ffi_view/lib/src/native_call.dart` 的 `FfiStatus` 一份，逐项与 Rust 对齐：
 ///   公共码同名（`NULL_ARGUMENT` ↔ `nullArgument`），专属码带 crate 前缀（fushi_music 的 `NOT_FOUND` ↔
 ///   `musicNotFound`）。
-/// - 状态码不靠「模块名叫 status」才被看见：Rust 侧 `native/*/src` 里任何 `const X: i32 = -N` 都必须定义在
-///   `pub mod status` 里（落在本 crate 号段内），Dart 侧 `packages/*/lib`、`fushi/lib` 里任何
-///   `static const int x = -N` 都必须是 `FfiStatus` 的项；不是返回码的负数哨兵与还没并进来的旧码只许出现在
-///   下面两份白名单里，白名单只减不增（审计 rust-ffi-core-crate 复审：compute 的 `-20` 一码四义）。
+/// - 状态码不靠「模块名叫 status」才被看见：Rust 侧 `native/*/src` 里任何 `const X: i32 = -N`（含 `= -(N)`）
+///   都必须定义在 `pub mod status` 里（落在本 crate 号段内）；Dart 侧 `packages/*/lib`、`fushi/lib` 里任何
+///   `static const int x = -N`，以及 FFI 绑定包（pubspec 依赖 fushi_ffi_view 的包）里任何负数 `const`（顶层、
+///   局部都算）都必须是 `FfiStatus` 的项；不是返回码的负数哨兵与还没并进来的旧码只许出现在下面两份白名单里，
+///   白名单只减不增（审计 rust-ffi-core-crate 复审：compute 的 `-20` 一码四义）。
+/// - 处理返回码的 Dart 文件（引用了 `FfiStatus` / `NativeCalls` 的）里不许拿负数字面量比较或做模式匹配
+///   （`== -401`、`-401 =>`、`case -401`）：返回码只经 `FfiStatus` 的名字出现。
 void main() {
   final String repo = p.normalize(p.absolute('..'));
   String read(String rel) => File(p.join(repo, rel)).readAsStringSync();
 
   final RegExp rustConst = RegExp(r'pub const ([A-Z_0-9]+): i32 = (-?\d+);');
   final RegExp anyRustNegative = RegExp(
-    r'\bconst ([A-Z_0-9]+)\s*:\s*i32\s*=\s*-\s*(?:\d|0x)',
+    r'\bconst ([A-Z_0-9]+)\s*:\s*i32\s*=\s*-\s*\(?\s*(?:\d|0x)',
+  );
+  final RegExp staticDartNegative = RegExp(
+    r'static\s+const\s+int\s+(\w+)\s*=\s*-\s*\(?\s*(?:\d|0x)',
   );
   final RegExp anyDartNegative = RegExp(
-    r'static\s+const\s+int\s+(\w+)\s*=\s*-\s*(?:\d|0x)',
+    r'\bconst\s+(?:int\s+)?(\w+)\s*=\s*-\s*\(?\s*(?:\d|0x)',
   );
+
+  /// 拿负数字面量比较（`== -4`、`!= -4`、`< -4`）或做模式（`-4 =>`、`-4 ||`、`case -4`）。
+  final RegExp negativeLiteralUse = RegExp(
+    r'(?:[=!]=|<=?|[^=]>=?)\s*-\s*\(?\s*(?:\d|0x)'
+    r'|^\s*-\s*\(?\s*(?:\d|0x)\w*\s*\)?\s*(?:=>|\|\||&&|:)'
+    r'|\bcase\s+-\s*(?:\d|0x)',
+  );
+
+  /// `crate_status!` 里的一项：`NAME = -N => "kind";`。
+  final RegExp crateStatusEntry = RegExp(
+    r'^\s*([A-Z_0-9]+)\s*=\s*(-?\d+)\s*=>\s*"([^"]*)"\s*;',
+    multiLine: true,
+  );
+
+  /// FFI 绑定包：pubspec 依赖 fushi_ffi_view 的包（能看见 FfiStatus 的包）。
+  final Set<String> bindingPackages = <String>{
+    for (final Directory pkg in Directory(
+      p.join(repo, 'packages'),
+    ).listSync().whereType<Directory>())
+      if (File(p.join(pkg.path, 'pubspec.yaml')).existsSync() &&
+          File(
+            p.join(pkg.path, 'pubspec.yaml'),
+          ).readAsStringSync().contains('fushi_ffi_view'))
+        'packages/${p.basename(pkg.path)}/',
+  };
 
   /// 不是返回码的负数常量（哨兵 / 输入取值），与还没并进号段的旧返回码（各带 BUG 号）。只减不增。
   const Map<String, String> rustAllowlist = <String, String>{
@@ -55,6 +87,25 @@ void main() {
     'packages/fushi_srs/lib/src/store/srs_core.dart:statusCode':
         'BUG-5680（STORE_*）',
     'packages/fushi_srs/lib/src/store/srs_core.dart:_noneI64': 'i64 的「无」哨兵',
+    'packages/fushi_srs/lib/src/valid_logs.dart:_noneI64': 'i64 的「无」哨兵',
+    'packages/fushi_srs/lib/src/history_kernel.dart:_none': 'i64 的「无」哨兵',
+    'packages/fushi_srs/lib/src/register_kernel.dart:_none': 'i64 的「无」哨兵',
+    'packages/fushi_engine/lib/srs/srs_browse.dart:none': 'i64 的「无」哨兵',
+    'packages/fushi_engine/lib/srs/srs_projections.dart:_none': 'i64 的「无」哨兵',
+    'packages/fushi_engine/lib/srs/srs_remote_store.dart:kSrsRemoteDeviceOffsetMinMin':
+        '时区偏移下限（分钟）',
+    'packages/fushi_engine/lib/epub/epub_book.dart:kEpubCoverChapterIndex':
+        '封面章节下标哨兵',
+    'packages/fushi_engine/lib/media/audio_cd/windows_audio_cd_drive.dart:_invalidHandle':
+        'Win32 INVALID_HANDLE_VALUE',
+    'packages/fushi_engine/lib/media/tracking/media_tracking_repository.dart:kTrackingSentProgressLegacy':
+        '进度取值哨兵',
+    'packages/fushi_engine/lib/media/video/ffmpeg_backend.dart:_windowsStatusInvalidImageFormatSigned':
+        'Windows 进程退出码 STATUS_INVALID_IMAGE_FORMAT',
+    'packages/fushi_rwkv/lib/src/rwkv_native.dart:kRwkvFloorEmpty':
+        'i64 的「无」哨兵',
+    'packages/fushi_server/lib/src/ctl/admin_client.dart:kCtlUsageErrorStatus':
+        'ctl HTTP 用法错误的退出状态，不是原生返回码',
     'fushi/lib/src/media/manga/reader/manga_read_aloud_controller.dart:_kLastOfPage':
         '页内位置哨兵',
     'fushi/lib/src/media/video/video_asbplayer_config.dart:kDoubleTapSubtitle':
@@ -130,16 +181,34 @@ void main() {
         final String? status = module(f.readAsStringSync(), 'status');
         if (status == null) continue;
         final String rel = p.relative(f.path, from: repo);
+        final String short = crate.replaceFirst('fushi_', '');
         expect(
           status,
-          contains('pub use fushi_ffi_core::status::*;'),
+          contains('fushi_ffi_core::crate_status!'),
           reason:
-              '$rel：status 模块先 `pub use fushi_ffi_core::status::*;`，或整个换成 '
+              '$rel：专属码用 `fushi_ffi_core::crate_status! { range: ${short.toUpperCase()}; '
+              'NAME = -N => "kind"; }` 声明（码与 kind 写在一起），没有专属码的整个换成 '
               '`pub use fushi_ffi_core::status;`',
         );
-        final String short = crate.replaceFirst('fushi_', '');
-        for (final RegExpMatch m in rustConst.allMatches(status)) {
+        expect(
+          rustConst.allMatches(status).map((RegExpMatch m) => m[1]),
+          isEmpty,
+          reason:
+              '$rel：status 模块里不手写 `pub const X: i32`，一律进 crate_status!（kind 跟着码走）',
+        );
+        final Set<String> kinds = <String>{};
+        for (final RegExpMatch m in crateStatusEntry.allMatches(status)) {
           final int code = int.parse(m[2]!);
+          expect(
+            RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(m[3]!),
+            isTrue,
+            reason: '$rel：${m[1]} 的 kind「${m[3]}」要是 snake_case',
+          );
+          expect(
+            kinds.add(m[3]!),
+            isTrue,
+            reason: '$rel：kind「${m[3]}」重复，一个 kind 只对应一个码',
+          );
           final (int, int)? range = ranges[short];
           expect(
             range,
@@ -208,7 +277,7 @@ void main() {
     );
   });
 
-  test('Dart：负数 static const int 只在 FfiStatus 里（白名单除外，只减不增）', () {
+  test('Dart：负数常量只在 FfiStatus 里（白名单除外，只减不增）', () {
     final List<String> stray = <String>[];
     final Set<String> seen = <String>{};
     final List<Directory> roots = <Directory>[
@@ -224,9 +293,10 @@ void main() {
         if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
         final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        for (final RegExpMatch m in anyDartNegative.allMatches(
-          f.readAsStringSync(),
-        )) {
+        final RegExp pattern = bindingPackages.any(rel.startsWith)
+            ? anyDartNegative
+            : staticDartNegative;
+        for (final RegExpMatch m in pattern.allMatches(f.readAsStringSync())) {
           final String key = '$rel:${m[1]}';
           if (dartAllowlist.containsKey(key)) {
             seen.add(key);
@@ -246,6 +316,44 @@ void main() {
       dartAllowlist.keys.toSet().difference(seen),
       isEmpty,
       reason: '白名单里的项已经不存在了，删掉（只减不增）',
+    );
+  });
+
+  test('Dart：处理返回码的文件里不拿负数字面量比较 / 做模式', () {
+    final List<String> stray = <String>[];
+    final List<Directory> roots = <Directory>[
+      Directory(p.join(repo, 'fushi', 'lib')),
+      for (final Directory pkg in Directory(
+        p.join(repo, 'packages'),
+      ).listSync().whereType<Directory>())
+        Directory(p.join(pkg.path, 'lib')),
+    ];
+    for (final Directory root in roots) {
+      if (!root.existsSync()) continue;
+      for (final File f in root.listSync(recursive: true).whereType<File>()) {
+        if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
+        final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
+        if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
+        final String text = f.readAsStringSync();
+        final List<String> lines = text.split('\n');
+        final bool handlesStatus = lines.any(
+          (String l) =>
+              !l.trimLeft().startsWith('//') &&
+              RegExp(r'\b(?:FfiStatus|NativeCalls)\b').hasMatch(l),
+        );
+        if (!handlesStatus) continue;
+        for (int i = 0; i < lines.length; i++) {
+          final String line = lines[i];
+          if (line.trimLeft().startsWith('//')) continue;
+          if (negativeLiteralUse.hasMatch(line)) stray.add('$rel:${i + 1}');
+        }
+      }
+    }
+    expect(
+      stray,
+      isEmpty,
+      reason:
+          '返回码只经 FfiStatus 的名字比较 / 匹配（`FfiStatus.computeArchiveWrongPassword =>`），不写裸负数',
     );
   });
 

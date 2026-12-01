@@ -170,10 +170,10 @@ final class FushiCorpusIndex {
     return using((Arena arena) {
       final Pointer<Uint8> dirPtr = _copy(arena, dir);
       final Pointer<Pointer<Void>> out = arena<Pointer<Void>>();
-      final int status = native._open(dirPtr, dir.length, out);
-      if (status != FfiStatus.ok) {
-        throw NativeCallException('fcorp_open($directory)', status);
-      }
+      native._lib.calls.check(
+        'fcorp_open($directory)',
+        native._open(dirPtr, dir.length, out),
+      );
       return FushiCorpusIndex._(native, out.value);
     });
   }
@@ -191,19 +191,16 @@ final class FushiCorpusIndex {
   void put(CorpusDocument document, Uint8List terms) {
     final Uint8List doc = encodeCorpusDocument(document);
     using((Arena arena) {
-      final int status = _native._put(
-        _handle,
-        _copy(arena, doc),
-        doc.length,
-        _copy(arena, terms),
-        terms.length,
+      _native._lib.calls.check(
+        'fcorp_put(${document.kind.name}:${document.key}#${document.part})',
+        _native._put(
+          _handle,
+          _copy(arena, doc),
+          doc.length,
+          _copy(arena, terms),
+          terms.length,
+        ),
       );
-      if (status != FfiStatus.ok) {
-        throw NativeCallException(
-          'fcorp_put(${document.kind.name}:${document.key}#${document.part})',
-          status,
-        );
-      }
     });
   }
 
@@ -211,27 +208,26 @@ final class FushiCorpusIndex {
   int remove(CorpusSourceKind kind, String key, {int? part}) {
     final Uint8List k = utf8.encode(key);
     return using((Arena arena) {
-      final int status = _native._remove(
-        _handle,
-        kind.code,
-        _copy(arena, k),
-        k.length,
-        part ?? -1,
-        part == null ? 1 : 0,
+      return _native._lib.calls.check(
+        'fcorp_remove',
+        _native._remove(
+          _handle,
+          kind.code,
+          _copy(arena, k),
+          k.length,
+          part ?? -1,
+          part == null ? 1 : 0,
+        ),
       );
-      if (status < 0) throw NativeCallException('fcorp_remove', status);
-      return status;
     });
   }
 
   /// 删除这些 kind 的全部文档（「重建索引」）。返回删掉的文档数。
   int removeKinds(Iterable<CorpusSourceKind> kinds) {
-    final int status = _native._removeKinds(
-      _handle,
-      CorpusSourceKind.maskOf(kinds),
+    return _native._lib.calls.check(
+      'fcorp_remove_kinds',
+      _native._removeKinds(_handle, CorpusSourceKind.maskOf(kinds)),
     );
-    if (status < 0) throw NativeCallException('fcorp_remove_kinds', status);
-    return status;
   }
 
   /// 文档清单（[kind] / [key] 过滤）。

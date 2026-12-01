@@ -217,10 +217,10 @@ pub fn probe(path: &Path) -> Result<ArchiveInfo, FfiError> {
                 }
             }
             Err(sevenz_rust2::Error::PasswordRequired) => info.encryption = encryption::HEADERS,
-            Err(sevenz_rust2::Error::MaxMemLimited { .. }) => {
-                return Err(status::ARCHIVE_TOO_LARGE.into());
+            Err(e @ sevenz_rust2::Error::MaxMemLimited { .. }) => {
+                return Err(sevenz_status(e, false));
             }
-            Err(_) => return Err(status::BAD_INPUT.into()),
+            Err(e) => return Err(FfiError::bad_input(format!("7z: {e}"))),
         },
         _ => {}
     }
@@ -261,7 +261,7 @@ struct Sink<'a> {
 /// 写一个条目失败的原因：读端（解码 / 解密）出错要由调用方按「是否加密」定性。
 enum WriteError {
     Status(FfiError),
-    Read,
+    Read(io::Error),
 }
 
 impl<'a> Sink<'a> {
@@ -316,7 +316,7 @@ impl<'a> Sink<'a> {
                 Ok(0) => break,
                 Ok(n) => n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => return Err(WriteError::Read),
+                Err(e) => return Err(WriteError::Read(e)),
             };
             self.stats.bytes += n as u64;
             if self.max_total_bytes > 0 && self.stats.bytes > self.max_total_bytes {
@@ -448,8 +448,14 @@ fn extract_zip(
             Ok(()) => {}
             Err(WriteError::Status(s)) => return Err(s),
             // AES 的 HMAC / ZipCrypto 漏过校验字节后的 CRC 都在读到条目末尾时才判出。
-            Err(WriteError::Read) if encrypted => return Err(status::ARCHIVE_WRONG_PASSWORD.into()),
-            Err(WriteError::Read) => return Err(status::BAD_INPUT.into()),
+            Err(WriteError::Read(e)) => {
+                let code = if encrypted {
+                    status::ARCHIVE_WRONG_PASSWORD
+                } else {
+                    status::BAD_INPUT
+                };
+                return Err(FfiError::new(code, format!("zip entry {name}: {e}")));
+            }
         }
     }
     Ok(())
@@ -458,9 +464,11 @@ fn extract_zip(
 fn zip_open_status(e: zip::result::ZipError) -> FfiError {
     use zip::result::ZipError;
     match e {
-        ZipError::InvalidPassword => status::ARCHIVE_WRONG_PASSWORD.into(),
-        ZipError::UnsupportedArchive(_) | ZipError::CompressionMethodNotSupported(_) => {
-            status::ARCHIVE_UNSUPPORTED.into()
+        e @ ZipError::InvalidPassword => {
+            FfiError::new(status::ARCHIVE_WRONG_PASSWORD, format!("zip: {e}"))
+        }
+        e @ (ZipError::UnsupportedArchive(_) | ZipError::CompressionMethodNotSupported(_)) => {
+            FfiError::new(status::ARCHIVE_UNSUPPORTED, format!("zip: {e}"))
         }
         ZipError::Io(e) => FfiError::io("read zip", e),
         e => FfiError::bad_input(format!("zip: {e}")),
@@ -489,19 +497,16 @@ fn extract_7z(path: &Path, password: Option<&str>, sink: &mut Sink<'_>) -> Resul
     let file = open_source(path)?.reader;
     let mut reader = match ArchiveReader::new_with_memory_limit(file, pw, SEVEN_Z_MEMORY_LIMIT_KB) {
         Ok(r) => r,
-        Err(Error::PasswordRequired) => return Err(status::ARCHIVE_PASSWORD_REQUIRED.into()),
-        Err(Error::MaxMemLimited { .. }) => return Err(status::ARCHIVE_TOO_LARGE.into()),
-        Err(Error::UnsupportedCompressionMethod(_)) | Err(Error::Unsupported(_)) => {
-            return Err(status::ARCHIVE_UNSUPPORTED.into());
+        Err(e @ (Error::Io(..) | Error::FileOpen(..))) if !path.is_file() => {
+            return Err(FfiError::io("open 7z", e));
         }
-        Err(Error::Io(..)) | Err(Error::FileOpen(..)) if !path.is_file() => {
-            return Err(status::IO_ERROR.into());
+        // 条目表加密的包：错口令解出来的条目表是乱码，报什么错都有可能。
+        Err(e) => {
+            return Err(sevenz_status(
+                e,
+                password.is_some() && sevenz_headers_encrypted(path),
+            ));
         }
-        Err(_) if password.is_some() && sevenz_headers_encrypted(path) => {
-            // 条目表加密的包：错口令解出来的条目表是乱码，报什么错都有可能。
-            return Err(status::ARCHIVE_WRONG_PASSWORD.into());
-        }
-        Err(_) => return Err(status::BAD_INPUT.into()),
     };
     let archive = reader.archive();
     let any_encrypted = (0..archive.files.len()).any(|i| archive.is_file_encrypted(i));
@@ -531,12 +536,13 @@ fn extract_7z(path: &Path, password: Option<&str>, sink: &mut Sink<'_>) -> Resul
                 abort = Some(s);
                 Err(Error::Other("aborted".into()))
             }
-            Err(WriteError::Read) => {
-                abort = Some(FfiError::from(if any_encrypted {
+            Err(WriteError::Read(e)) => {
+                let code = if any_encrypted {
                     status::ARCHIVE_WRONG_PASSWORD
                 } else {
                     status::BAD_INPUT
-                }));
+                };
+                abort = Some(FfiError::new(code, format!("7z entry {}: {e}", entry.name)));
                 Err(Error::Other("aborted".into()))
             }
         }
@@ -544,16 +550,23 @@ fn extract_7z(path: &Path, password: Option<&str>, sink: &mut Sink<'_>) -> Resul
     if let Some(s) = abort {
         return Err(s);
     }
-    match result {
-        Ok(()) => Ok(()),
-        Err(Error::PasswordRequired) => Err(status::ARCHIVE_PASSWORD_REQUIRED.into()),
-        Err(Error::UnsupportedCompressionMethod(_)) | Err(Error::Unsupported(_)) => {
-            Err(status::ARCHIVE_UNSUPPORTED.into())
+    result.map_err(|e| sevenz_status(e, any_encrypted))
+}
+
+/// 7z 读端的错误 → 状态码 + 带上 sevenz_rust2 原文的原因。[encrypted]：这个包有加密（条目表或内容），
+/// 其余读坏按口令错误算（错口令解出来的数据是乱码，报什么错都有可能）。
+fn sevenz_status(e: sevenz_rust2::Error, encrypted: bool) -> FfiError {
+    use sevenz_rust2::Error;
+    let code = match &e {
+        Error::PasswordRequired => status::ARCHIVE_PASSWORD_REQUIRED,
+        Error::MaxMemLimited { .. } => status::ARCHIVE_TOO_LARGE,
+        Error::UnsupportedCompressionMethod(_) | Error::Unsupported(_) => {
+            status::ARCHIVE_UNSUPPORTED
         }
-        Err(Error::MaxMemLimited { .. }) => Err(status::ARCHIVE_TOO_LARGE.into()),
-        Err(_) if any_encrypted => Err(status::ARCHIVE_WRONG_PASSWORD.into()),
-        Err(_) => Err(status::BAD_INPUT.into()),
-    }
+        _ if encrypted => status::ARCHIVE_WRONG_PASSWORD,
+        _ => status::BAD_INPUT,
+    };
+    FfiError::new(code, format!("7z: {e}"))
 }
 
 /// 不给口令读 7z 条目表（带 [SEVEN_Z_MEMORY_LIMIT_KB] 上限）。外层 `Err` 是打不开源文件 /
@@ -643,7 +656,9 @@ impl Source {
                 self.reader
                     .seek(SeekFrom::Start(0))
                     .and_then(|_| self.reader.read_exact(&mut head))
-                    .map_err(|_| FfiError::from(status::ARCHIVE_MISSING_VOLUME))?;
+                    .map_err(|e| {
+                        FfiError::new(status::ARCHIVE_MISSING_VOLUME, format!("7z volumes: {e}"))
+                    })?;
                 let offset = u64::from_le_bytes(head[12..20].try_into().unwrap());
                 let size = u64::from_le_bytes(head[20..28].try_into().unwrap());
                 let needed = 32u64.saturating_add(offset).saturating_add(size);
@@ -658,7 +673,9 @@ impl Source {
                     .map_err(|e| FfiError::io("read archive", e))?;
                 zip::ZipArchive::new(&mut self.reader)
                     .map(|_| ())
-                    .map_err(|_| FfiError::from(status::ARCHIVE_MISSING_VOLUME))
+                    .map_err(|e| {
+                        FfiError::new(status::ARCHIVE_MISSING_VOLUME, format!("zip volumes: {e}"))
+                    })
             }
             // 首卷认不出格式：不是分卷归档，交给调用方按「不认识」处理。
             _ => Ok(()),
@@ -748,7 +765,8 @@ impl Seek for VolumeReader {
 
 unsafe fn utf8_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a str, FfiError> {
     let bytes = input(ptr, len).ok_or_else(|| FfiError::from(status::NULL_ARGUMENT))?;
-    std::str::from_utf8(bytes).map_err(|_| FfiError::from(status::INVALID_ARGUMENT))
+    std::str::from_utf8(bytes)
+        .map_err(|e| FfiError::invalid_argument(format!("path is not UTF-8: {e}")))
 }
 
 /// 探测归档：格式（[format]）、加密（[encryption]）、文件条目数、声明的解出总字节数、32 字节
@@ -877,6 +895,11 @@ mod tests {
 
     const PASSWORD: &str = "fushi-pw";
 
+    /// 只比状态码（原因文字随底层库变）。
+    fn code<T>(r: Result<T, FfiError>) -> Result<T, i32> {
+        r.map_err(|e| e.status)
+    }
+
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../packages/fushi_compute/test/fixtures/archive")
@@ -993,24 +1016,24 @@ mod tests {
             let volumes = split_fixture(name, &src, 3);
             let dir = temp_dir("split_missing_out");
             assert_eq!(
-                probe(&volumes[1]).map(|_| ()),
-                Err(FfiError::from(status::ARCHIVE_MISSING_VOLUME)),
+                code(probe(&volumes[1]).map(|_| ())),
+                Err(status::ARCHIVE_MISSING_VOLUME),
                 "{name} 给了第二卷"
             );
             assert_eq!(
-                extract(&volumes[1], &dir, &opts(None)).map(|_| ()),
-                Err(FfiError::from(status::ARCHIVE_MISSING_VOLUME)),
+                code(extract(&volumes[1], &dir, &opts(None)).map(|_| ())),
+                Err(status::ARCHIVE_MISSING_VOLUME),
                 "{name} 给了第二卷"
             );
             fs::remove_file(&volumes[2]).unwrap();
             assert_eq!(
-                probe(&volumes[0]).map(|_| ()),
-                Err(FfiError::from(status::ARCHIVE_MISSING_VOLUME)),
+                code(probe(&volumes[0]).map(|_| ())),
+                Err(status::ARCHIVE_MISSING_VOLUME),
                 "{name} 缺最后一卷"
             );
             assert_eq!(
-                extract(&volumes[0], &dir, &opts(Some(PASSWORD))).map(|_| ()),
-                Err(FfiError::from(status::ARCHIVE_MISSING_VOLUME)),
+                code(extract(&volumes[0], &dir, &opts(Some(PASSWORD))).map(|_| ())),
+                Err(status::ARCHIVE_MISSING_VOLUME),
                 "{name} 缺最后一卷"
             );
             fs::remove_dir_all(dir).ok();
@@ -1061,14 +1084,14 @@ mod tests {
         ] {
             let dir = temp_dir("enc");
             assert_eq!(
-                extract(&fixture(name), &dir, &opts(None)),
-                Err(FfiError::from(status::ARCHIVE_PASSWORD_REQUIRED)),
+                code(extract(&fixture(name), &dir, &opts(None))),
+                Err(status::ARCHIVE_PASSWORD_REQUIRED),
                 "{name} 无口令"
             );
             let wrong = temp_dir("wrong");
             assert_eq!(
-                extract(&fixture(name), &wrong, &opts(Some("not-it"))),
-                Err(FfiError::from(status::ARCHIVE_WRONG_PASSWORD)),
+                code(extract(&fixture(name), &wrong, &opts(Some("not-it")))),
+                Err(status::ARCHIVE_WRONG_PASSWORD),
                 "{name} 错口令"
             );
             let stats = extract(&fixture(name), &dir, &opts(Some(PASSWORD))).unwrap();
@@ -1093,14 +1116,14 @@ mod tests {
         let mut o = opts(Some(PASSWORD));
         o.max_entries = 2;
         assert_eq!(
-            extract(&fixture("aes256.zip"), &dir, &o),
-            Err(FfiError::from(status::ARCHIVE_TOO_LARGE))
+            code(extract(&fixture("aes256.zip"), &dir, &o)),
+            Err(status::ARCHIVE_TOO_LARGE)
         );
         let mut o = opts(None);
         o.max_total_bytes = 10;
         assert_eq!(
-            extract(&fixture("plain.7z"), &dir, &o),
-            Err(FfiError::from(status::ARCHIVE_TOO_LARGE))
+            code(extract(&fixture("plain.7z"), &dir, &o)),
+            Err(status::ARCHIVE_TOO_LARGE)
         );
         fs::remove_dir_all(dir).ok();
     }
@@ -1112,8 +1135,8 @@ mod tests {
         let mut o = opts(None);
         o.cancel = Some(&flag);
         assert_eq!(
-            extract(&fixture("plain.zip"), &dir, &o),
-            Err(FfiError::from(status::CANCELLED))
+            code(extract(&fixture("plain.zip"), &dir, &o)),
+            Err(status::CANCELLED)
         );
         fs::remove_dir_all(dir).ok();
     }
@@ -1134,8 +1157,8 @@ mod tests {
         }
         let out = dir.join("out");
         assert_eq!(
-            extract(&archive, &out, &opts(None)),
-            Err(FfiError::from(status::ARCHIVE_UNSAFE_ENTRY))
+            code(extract(&archive, &out, &opts(None))),
+            Err(status::ARCHIVE_UNSAFE_ENTRY)
         );
         assert!(!out.join("ok.txt").exists());
         assert!(!dir.join("evil.txt").exists());
@@ -1168,8 +1191,8 @@ mod tests {
         fs::write(&path, b"hello, not an archive").unwrap();
         assert_eq!(probe(&path).unwrap().format, format::UNKNOWN);
         assert_eq!(
-            extract(&path, &dir.join("out"), &opts(None)),
-            Err(FfiError::from(status::ARCHIVE_UNSUPPORTED))
+            code(extract(&path, &dir.join("out"), &opts(None))),
+            Err(status::ARCHIVE_UNSUPPORTED)
         );
         let rar = dir.join("x.rar");
         fs::write(&rar, b"Rar!\x1A\x07\x01\x00rest").unwrap();

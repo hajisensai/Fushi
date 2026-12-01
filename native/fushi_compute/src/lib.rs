@@ -59,43 +59,44 @@ pub const ABI_VERSION: i32 = 5;
 /// 各导出函数的返回码：公共段全库同一套（fushi_ffi_core），本库专属码只落在
 /// `fushi_ffi_core::ranges::COMPUTE`（`-400..=-499`）里，按域分小段。Dart 侧对应 `FfiStatus.compute*`。
 pub mod status {
-    pub use fushi_ffi_core::status::*;
+    fushi_ffi_core::crate_status! {
+        range: COMPUTE;
+        /// 归档：包加密了、调用方没给口令。
+        ARCHIVE_PASSWORD_REQUIRED = -400 => "archive_password_required";
+        /// 归档：给的口令不对（或加密数据损坏——两者在密码学上分不开，7-Zip 也报「口令错误？」）。
+        ARCHIVE_WRONG_PASSWORD = -401 => "archive_wrong_password";
+        /// 归档：条目路径不安全（zip-slip 等），整包拒绝。
+        ARCHIVE_UNSAFE_ENTRY = -402 => "archive_unsafe_entry";
+        /// 归档：解出的总字节数或文件数超过调用方给的上限。
+        ARCHIVE_TOO_LARGE = -403 => "archive_too_large";
+        /// 归档：格式或压缩方法本库不支持（含 RAR、未编进的压缩算法）。
+        ARCHIVE_UNSUPPORTED = -404 => "archive_unsupported";
+        /// 归档：分卷包拼不全：给的不是第一卷（`.001`），或后面缺卷。
+        ARCHIVE_MISSING_VOLUME = -405 => "archive_missing_volume";
 
-    /// 归档：包加密了、调用方没给口令。
-    pub const ARCHIVE_PASSWORD_REQUIRED: i32 = -400;
-    /// 归档：给的口令不对（或加密数据损坏——两者在密码学上分不开，7-Zip 也报「口令错误？」）。
-    pub const ARCHIVE_WRONG_PASSWORD: i32 = -401;
-    /// 归档：条目路径不安全（zip-slip 等），整包拒绝。
-    pub const ARCHIVE_UNSAFE_ENTRY: i32 = -402;
-    /// 归档：解出的总字节数或文件数超过调用方给的上限。
-    pub const ARCHIVE_TOO_LARGE: i32 = -403;
-    /// 归档：格式或压缩方法本库不支持（含 RAR、未编进的压缩算法）。
-    pub const ARCHIVE_UNSUPPORTED: i32 = -404;
-    /// 归档：分卷包拼不全：给的不是第一卷（`.001`），或后面缺卷。
-    pub const ARCHIVE_MISSING_VOLUME: i32 = -405;
+        /// AACS：未加密单元的 TS 同步字节不对（数据损坏或不是 M2TS），与密钥无关。
+        AACS_CLEAR_UNIT_INVALID = -410 => "aacs_clear_unit_invalid";
+        /// AACS：所有 unit key 都解不出合法 TS，且还没有证据表明 key 是对的。
+        AACS_NO_MATCHING_KEY = -411 => "aacs_no_matching_key";
+        /// AACS：所有 unit key 都解不出合法 TS，但此前已用这批 key 解开过加密单元（数据损坏，不是密钥问题）。
+        AACS_UNIT_CORRUPT = -412 => "aacs_unit_corrupt";
+        /// ECDSA P-256 验签不通过（签名格式合法但不对，或 r / s 不在 [1, n-1]）。
+        P256_SIGNATURE_INVALID = -413 => "p256_signature_invalid";
 
-    /// AACS：未加密单元的 TS 同步字节不对（数据损坏或不是 M2TS），与密钥无关。
-    pub const AACS_CLEAR_UNIT_INVALID: i32 = -410;
-    /// AACS：所有 unit key 都解不出合法 TS，且还没有证据表明 key 是对的。
-    pub const AACS_NO_MATCHING_KEY: i32 = -411;
-    /// AACS：所有 unit key 都解不出合法 TS，但此前已用这批 key 解开过加密单元（数据损坏，不是密钥问题）。
-    pub const AACS_UNIT_CORRUPT: i32 = -412;
-    /// ECDSA P-256 验签不通过（签名格式合法但不对，或 r / s 不在 [1, n-1]）。
-    pub const P256_SIGNATURE_INVALID: i32 = -413;
+        /// 音乐分析：ORT 接不上（模型被禁用，只剩 DSP）。
+        MANA_RUNTIME_UNAVAILABLE = -420 => "mana_runtime_unavailable";
+        /// 音乐分析：引擎没启动。
+        MANA_NOT_STARTED = -421 => "mana_not_started";
 
-    /// 音乐分析：ORT 接不上（模型被禁用，只剩 DSP）。
-    pub const MANA_RUNTIME_UNAVAILABLE: i32 = -420;
-    /// 音乐分析：引擎没启动。
-    pub const MANA_NOT_STARTED: i32 = -421;
-
-    /// 超分：ORT 运行时接不上（库不在 / 版本太旧）。
-    pub const UPSCALE_RUNTIME_UNAVAILABLE: i32 = -430;
-    /// 超分：引擎还没 `ffc_upscale_start` / 没配置档位。
-    pub const UPSCALE_NOT_READY: i32 = -431;
-    /// 超分：缓存里没有。
-    pub const UPSCALE_NOT_CACHED: i32 = -432;
-    /// 超分：这个后端跑不了这一档。
-    pub const UPSCALE_UNSUPPORTED: i32 = -433;
+        /// 超分：ORT 运行时接不上（库不在 / 版本太旧）。
+        UPSCALE_RUNTIME_UNAVAILABLE = -430 => "upscale_runtime_unavailable";
+        /// 超分：引擎还没 `ffc_upscale_start` / 没配置档位。
+        UPSCALE_NOT_READY = -431 => "upscale_not_ready";
+        /// 超分：缓存里没有。
+        UPSCALE_NOT_CACHED = -432 => "upscale_not_cached";
+        /// 超分：这个后端跑不了这一档。
+        UPSCALE_UNSUPPORTED = -433 => "upscale_unsupported";
+    }
 }
 
 /// 跑 [body]，把 panic 转成 [status::PANIC]（并记进本线程最近错误，见 [ffc_last_error]）。
@@ -111,6 +112,7 @@ fushi_ffi_core::ffi_exports! {
     free_bytes: ffc_free_bytes;
     free_string: ffc_free_string;
     last_error: ffc_last_error;
+    kinds: status::kind_of;
 }
 
 /// libmpv 等只认 `void (*)(void*)` 的 C 库的唤醒回调（见 [dart_port::port_wakeup]）。

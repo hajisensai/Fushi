@@ -332,8 +332,9 @@ pub unsafe extern "C" fn ffc_crypto_aes_cbc_encrypt(
     data: *mut u8,
     len: usize,
 ) -> i32 {
-    use aes::cipher::BlockEncryptMut;
     guard(|| {
+        use aes::cipher::BlockEncryptMut;
+
         if key.is_null() || iv.is_null() || (data.is_null() && len != 0) {
             return status::NULL_ARGUMENT;
         }

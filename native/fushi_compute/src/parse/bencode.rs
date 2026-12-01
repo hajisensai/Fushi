@@ -631,13 +631,14 @@ pub unsafe extern "C" fn ffc_parse_bencode_inspect_torrent(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if data.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    if len == 0 {
-        return status::INVALID_ARGUMENT;
-    }
     guard(|| {
+        if data.is_null() || out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        if len == 0 {
+            return status::INVALID_ARGUMENT;
+        }
+
         let bytes = std::slice::from_raw_parts(data, len);
         let encoded = encode_result(&inspect_metainfo(bytes));
         hand_over_bytes(encoded, out_ptr, out_len);

@@ -7,10 +7,13 @@
 //! - **panic 隔离**（[guard] / [guard_result] / [guard_ptr]）：一律 `catch_unwind`，panic 转成 [status::PANIC] /
 //!   空指针，并把原因写进本线程的最近错误。
 //! - **报错通道**（[FfiError] / [take_last_error_json]）：每次导出调用进门先清掉本线程的最近错误，失败时
-//!   由 guard 统一写一条新的——[guard_result] 写业务体给的 [FfiError]（带 kind 与具体原因），[guard] 遇到
-//!   裸返回的负数状态码写由码派生的 kind（[status::kind_of]）。Dart 经 `<p>_last_error` 取回结构化 JSON
-//!   `{"kind": ..., "message": ...}`，读一次就取走：最近错误只可能是这一次调用的，不会把上一次（例如一次
-//!   早先的 panic）的原因当成这一次的。JSON 命令型接口
+//!   由 guard 统一写一条新的——[guard_result] 写业务体给的 [FfiError]（状态码 + 具体原因），[guard] 遇到
+//!   裸返回的负数状态码只记码。最近错误里只存「码 + 原因」，kind 一律在 `<p>_last_error` 取走时由码派生
+//!   （公共码查 [status::kind_of]，crate 专属码查该 crate 用 [crate_status!] 声明的表），码与 kind 一一
+//!   对应、调用点写不出别的 kind。Dart 经 `<p>_last_error` 取回结构化 JSON `{"kind": ..., "message": ...}`，
+//!   读一次就取走：最近错误只可能是这一次调用的，不会把上一次（例如一次早先的 panic）的原因当成这一次的。
+//!   这条只在「导出函数体第一句就是 guard」时成立：接了 [ffi_exports!] 的 crate 里，返回状态码的导出一律
+//!   整段包在 guard 里（参数校验也在里面），守卫 `ffi_guard_first_guard_test.dart` 逐个核对。JSON 命令型接口
 //!   （`ffsrs_call`、`fp2p_*`）的错误信封用 [error_envelope]，形如 `{"error": "<message>", "kind": "<kind>"}`：
 //!   `error` 仍是字符串（服务端 / ctl 原样透传给外部客户端的形状不变），`kind` 是新增字段。
 //! - **缓冲区所有权**（[hand_over_bytes] / [free_bytes] / [into_c_string] / [free_c_string]）：Rust 分配、交给
@@ -50,8 +53,9 @@ pub mod status {
     /// Rust 侧 panic（已接住）。
     pub const PANIC: i32 = -100;
 
-    /// 公共码的稳定 kind（`snake_case`，进 `<p>_last_error` 的 `kind`）；crate 专属码与未知码是
-    /// `"crate_status"`（具体是哪个码由调用方手里的状态码对照 Dart `FfiStatus` 得知）。
+    /// 公共码的稳定 kind（`snake_case`，进 `<p>_last_error` 的 `kind`）。crate 专属码的 kind 由该 crate
+    /// 用 [crate_status!](crate::crate_status) 和码一起声明，它生成的 `status::kind_of` 先查自己的表、再落到
+    /// 这里；不在任何表里的码是 `"unknown_status"`。
     pub const fn kind_of(code: i32) -> &'static str {
         match code {
             OK => "ok",
@@ -62,7 +66,7 @@ pub mod status {
             IO_ERROR => "io",
             CANCELLED => "cancelled",
             PANIC => "panic",
-            _ => "crate_status",
+            _ => "unknown_status",
         }
     }
 }
@@ -85,69 +89,121 @@ pub mod ranges {
     }
 }
 
-thread_local! {
-    static LAST_ERROR: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+/// 在一个 crate 的 `pub mod status { ... }` 里声明本 crate 的专属返回码：码与它的 kind 写在一起，生成
+///
+/// - `pub use fushi_ffi_core::status::*;`（公共段）；
+/// - 每个码一个 `pub const NAME: i32`（编译期断言落在 [ranges] 里本 crate 的号段内）；
+/// - `pub const KINDS: &[(i32, &str)]` 与 `pub const fn kind_of(code) -> &str`：先查本表，再落到公共的
+///   [status::kind_of]。[ffi_exports!] 生成的 `<p>_last_error` 用它派生 kind。
+///
+/// ```ignore
+/// pub mod status {
+///     fushi_ffi_core::crate_status! {
+///         range: MUSIC;
+///         /// 扫描根不存在或不是目录。
+///         NOT_FOUND = -200 => "not_found";
+///     }
+/// }
+/// ```
+#[macro_export]
+macro_rules! crate_status {
+    (
+        range: $range:ident;
+        $( $(#[$meta:meta])* $name:ident = $code:literal => $kind:literal; )*
+    ) => {
+        pub use $crate::status::*;
+        $(
+            $(#[$meta])*
+            pub const $name: i32 = $code;
+        )*
+        const _: () = {
+            $(
+                assert!(
+                    $crate::ranges::contains($crate::ranges::$range, $code),
+                    concat!(stringify!($name), " is outside this crate's status range"),
+                );
+            )*
+        };
+
+        /// 本 crate 专属码与它的 kind（`<p>_last_error` 的 `kind`）。
+        pub const KINDS: &[(i32, &str)] = &[$(($code, $kind)),*];
+
+        /// 码 → kind：本 crate 专属码查 [KINDS]，其余落到公共的 `fushi_ffi_core::status::kind_of`。
+        pub const fn kind_of(code: i32) -> &'static str {
+            let mut i = 0;
+            while i < KINDS.len() {
+                if KINDS[i].0 == code {
+                    return KINDS[i].1;
+                }
+                i += 1;
+            }
+            $crate::status::kind_of(code)
+        }
+    };
 }
 
-/// 一次失败：状态码 + 稳定的机器可读类别 + 给人看的原因。返回状态码的导出函数的业务体返回
-/// `Result<i32, FfiError>`，交给 [guard_result] 统一写最近错误、转成状态码。
+/// 本线程最近一次失败：状态码 + 原因（None = 只有码，取走时由 kind 与码拼一条）。
+type LastError = (i32, Option<String>);
+
+thread_local! {
+    static LAST_ERROR: RefCell<Option<LastError>> = const { RefCell::new(None) };
+}
+
+/// 一次失败：状态码 + 给人看的原因。kind 不由调用点给，取走最近错误时由码派生（见 [crate_status!]），
+/// 同一个码永远是同一个 kind。返回状态码的导出函数的业务体返回 `Result<i32, FfiError>`，交给
+/// [guard_result] 统一写最近错误、转成状态码。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FfiError {
     /// 返回给调用方的状态码（负数；公共段或本 crate 号段里的码）。
     pub status: i32,
-    /// 稳定的机器可读类别（`snake_case`）。调用方按它分支，不匹配 [FfiError::message]。
-    pub kind: &'static str,
-    /// 给人看的原因。
-    pub message: String,
+    /// 给人看的原因；None 时由 kind 与码拼一条。
+    pub message: Option<String>,
 }
 
 impl FfiError {
-    /// 显式给出状态码、kind 与原因。
-    pub fn new(status: i32, kind: &'static str, message: impl Into<String>) -> Self {
+    /// 状态码 + 原因（公共码或本 crate 专属码都行，kind 由码派生）。
+    pub fn new(status: i32, message: impl Into<String>) -> Self {
         Self {
             status,
-            kind,
-            message: message.into(),
+            message: Some(message.into()),
         }
     }
 
-    /// 只有状态码：kind 由码派生（[status::kind_of]），原因就是 kind 加码。
+    /// 只有状态码，没有更具体的原因。
     pub fn from_status(code: i32) -> Self {
-        let kind = status::kind_of(code);
-        Self::new(code, kind, format!("{kind} ({code})"))
+        Self {
+            status: code,
+            message: None,
+        }
     }
 
-    /// 读写文件 / 设备失败（[status::IO_ERROR]，kind `io`），原因带上底层错误。
+    /// 读写文件 / 设备失败（[status::IO_ERROR]），原因带上底层错误。
     pub fn io(context: &str, err: impl std::fmt::Display) -> Self {
-        Self::new(status::IO_ERROR, "io", format!("{context}: {err}"))
+        Self::new(status::IO_ERROR, format!("{context}: {err}"))
     }
 
-    /// 输入数据无法解析（[status::BAD_INPUT]，kind `bad_input`）。
+    /// 输入数据无法解析（[status::BAD_INPUT]）。
     pub fn bad_input(message: impl Into<String>) -> Self {
-        Self::new(status::BAD_INPUT, "bad_input", message)
+        Self::new(status::BAD_INPUT, message)
     }
 
-    /// 参数取值非法（[status::INVALID_ARGUMENT]，kind `invalid_argument`）。
+    /// 参数取值非法（[status::INVALID_ARGUMENT]）。
     pub fn invalid_argument(message: impl Into<String>) -> Self {
-        Self::new(status::INVALID_ARGUMENT, "invalid_argument", message)
+        Self::new(status::INVALID_ARGUMENT, message)
     }
 
-    /// 必需的指针为空（[status::NULL_ARGUMENT]，kind `null_argument`）。
+    /// 必需的指针为空（[status::NULL_ARGUMENT]）。
     pub fn null_argument(what: &str) -> Self {
-        Self::new(
-            status::NULL_ARGUMENT,
-            "null_argument",
-            format!("{what} is null"),
-        )
+        Self::new(status::NULL_ARGUMENT, format!("{what} is null"))
     }
 
     /// 写进本线程的最近错误。
     fn record(&self) {
-        set_last_error(self.kind, self.message.clone());
+        LAST_ERROR.with(|slot| *slot.borrow_mut() = Some((self.status, self.message.clone())));
     }
 
-    /// 在 [guard] 业务体里就地失败：写进本线程的最近错误，返回状态码（guard 不会再拿由码派生的
-    /// kind 覆盖它）。整段业务体本来就是 `Result` 的用 [guard_result]。
+    /// 在 [guard] 业务体里就地失败：写进本线程的最近错误，返回状态码（guard 不会再拿只有码的一条
+    /// 覆盖它）。整段业务体本来就是 `Result` 的用 [guard_result]。
     pub fn report(self) -> i32 {
         self.record();
         self.status
@@ -162,13 +218,11 @@ impl From<i32> for FfiError {
 
 impl std::fmt::Display for FfiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {} ({})", self.kind, self.message, self.status)
+        match &self.message {
+            Some(message) => write!(f, "{message} ({})", self.status),
+            None => write!(f, "status {}", self.status),
+        }
     }
-}
-
-/// 记下本线程最近一次失败：[kind] 是稳定的机器可读类别（`snake_case`），[message] 是给人看的原因。
-pub fn set_last_error(kind: &str, message: impl Into<String>) {
-    LAST_ERROR.with(|slot| *slot.borrow_mut() = Some((kind.to_string(), message.into())));
 }
 
 /// 清掉本线程的最近错误。每个 guard 进门都调，免得把上一次调用的原因当成这一次的。
@@ -176,18 +230,22 @@ pub fn clear_last_error() {
     LAST_ERROR.with(|slot| *slot.borrow_mut() = None);
 }
 
-/// 本线程最近一次失败的 `(kind, message)`（不取走；测试与 crate 内部诊断用）。
-pub fn last_error() -> Option<(String, String)> {
+/// 本线程最近一次失败的 `(状态码, 原因)`（不取走；测试与 crate 内部诊断用）。只有码时原因为 None。
+pub fn last_error() -> Option<(i32, Option<String>)> {
     LAST_ERROR.with(|slot| slot.borrow().clone())
 }
 
 /// 取走本线程最近一次失败，序列化成 `{"kind": ..., "message": ...}`；没有返回 None。取走后再读为 None。
-pub fn take_last_error_json() -> Option<String> {
+/// kind 由 [kind_of] 从码派生（[ffi_exports!] 传入本 crate 的 `status::kind_of`）；没有原因时 message 是
+/// `"<kind> (<码>)"`。
+pub fn take_last_error_json(kind_of: fn(i32) -> &'static str) -> Option<String> {
     LAST_ERROR
         .with(|slot| slot.borrow_mut().take())
-        .map(|(kind, message)| {
+        .map(|(code, message)| {
+            let kind = kind_of(code);
+            let message = message.unwrap_or_else(|| format!("{kind} ({code})"));
             let mut out = String::from("{\"kind\":");
-            push_json_string(&mut out, &kind);
+            push_json_string(&mut out, kind);
             out.push_str(",\"message\":");
             push_json_string(&mut out, &message);
             out.push('}');
@@ -238,9 +296,14 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-/// 跑返回状态码的 [body]：进门清掉本线程最近错误；返回负数状态码而业务体没写更具体的原因时，写一条由码
-/// 派生的（[FfiError::from_status]）；panic 转成 [status::PANIC] 并记进最近错误（kind `panic`）。
-/// 失败有具体原因可给的业务体用 [guard_result]。
+/// 记下一次 panic（[status::PANIC] + 载荷文字）。
+fn record_panic(payload: &(dyn std::any::Any + Send)) {
+    FfiError::new(status::PANIC, panic_message(payload)).record();
+}
+
+/// 跑返回状态码的 [body]：进门清掉本线程最近错误；返回负数状态码而业务体没写更具体的原因时，只记下
+/// 这个码（kind 取走时派生）；panic 转成 [status::PANIC] 并记进最近错误。失败有具体原因可给的业务体用
+/// [guard_result]。导出函数体的第一句必须就是它（或 [guard_result]），参数校验也写在 [body] 里。
 pub fn guard(body: impl FnOnce() -> i32) -> i32 {
     clear_last_error();
     match catch_unwind(AssertUnwindSafe(body)) {
@@ -251,7 +314,7 @@ pub fn guard(body: impl FnOnce() -> i32) -> i32 {
             code
         }
         Err(payload) => {
-            set_last_error("panic", panic_message(payload.as_ref()));
+            record_panic(payload.as_ref());
             status::PANIC
         }
     }
@@ -262,20 +325,17 @@ pub fn guard(body: impl FnOnce() -> i32) -> i32 {
 pub fn guard_result(body: impl FnOnce() -> Result<i32, FfiError>) -> i32 {
     guard(|| match body() {
         Ok(code) => code,
-        Err(err) => {
-            err.record();
-            err.status
-        }
+        Err(err) => err.report(),
     })
 }
 
-/// 跑返回指针的 [body]：进门清掉本线程最近错误；panic 转成空指针并记进最近错误（kind `panic`）。
+/// 跑返回指针的 [body]：进门清掉本线程最近错误；panic 转成空指针并记进最近错误。
 pub fn guard_ptr<T>(body: impl FnOnce() -> *mut T) -> *mut T {
     clear_last_error();
     match catch_unwind(AssertUnwindSafe(body)) {
         Ok(ptr) => ptr,
         Err(payload) => {
-            set_last_error("panic", panic_message(payload.as_ref()));
+            record_panic(payload.as_ref());
             std::ptr::null_mut()
         }
     }
@@ -340,7 +400,8 @@ pub unsafe fn slice_arg<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 }
 
 /// 生成一个库的四个公共导出：ABI 版本、释放字节、释放字符串、本线程最近错误（JSON，调用方用释放字符串
-/// 那个导出释放；没有则空指针）。名字由调用方给全，带 crate 前缀：
+/// 那个导出释放；没有则空指针）。名字由调用方给全，带 crate 前缀；`kinds` 是本 crate 的码 → kind
+/// （有专属码的 crate 用 [crate_status!] 生成的 `status::kind_of`，没有的用公共的）：
 ///
 /// ```ignore
 /// fushi_ffi_core::ffi_exports! {
@@ -348,6 +409,7 @@ pub unsafe fn slice_arg<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 ///     free_bytes: ffc_free_bytes;
 ///     free_string: ffc_free_string;
 ///     last_error: ffc_last_error;
+///     kinds: status::kind_of;
 /// }
 /// ```
 #[macro_export]
@@ -357,6 +419,7 @@ macro_rules! ffi_exports {
         free_bytes: $free_bytes:ident;
         free_string: $free_string:ident;
         last_error: $last_error:ident;
+        kinds: $kinds:path;
     ) => {
         /// C ABI 版本。Dart 侧加载时比对，不一致视为库不可用。
         #[no_mangle]
@@ -390,7 +453,7 @@ macro_rules! ffi_exports {
         /// 导出释放）；没有则空指针。读一次就取走，再读为空指针。
         #[no_mangle]
         pub extern "C" fn $last_error() -> *mut ::std::ffi::c_char {
-            ::std::panic::catch_unwind($crate::take_last_error_json)
+            ::std::panic::catch_unwind(|| $crate::take_last_error_json($kinds))
                 .ok()
                 .flatten()
                 .map($crate::into_c_string)
@@ -403,13 +466,6 @@ macro_rules! ffi_exports {
 mod tests {
     use super::*;
     use std::ffi::CStr;
-
-    ffi_exports! {
-        abi_version: ftest_abi_version = 7;
-        free_bytes: ftest_free_bytes;
-        free_string: ftest_free_string;
-        last_error: ftest_last_error;
-    }
 
     #[test]
     fn common_codes_are_stable() {
@@ -434,6 +490,37 @@ mod tests {
         }
     }
 
+    /// 一个有专属码的假 crate（号段借 MUSIC 的）。测试里用不到它转出的公共段。
+    #[allow(unused_imports)]
+    mod fake_status {
+        crate::crate_status! {
+            range: MUSIC;
+            /// 写失败。
+            WRITE_FAILED = -201 => "write_failed";
+            /// 不支持。
+            UNSUPPORTED = -202 => "unsupported";
+        }
+    }
+
+    ffi_exports! {
+        abi_version: ftest_abi_version = 7;
+        free_bytes: ftest_free_bytes;
+        free_string: ftest_free_string;
+        last_error: ftest_last_error;
+        kinds: fake_status::kind_of;
+    }
+
+    /// 经导出取走最近错误（JSON）。
+    fn take_export() -> Option<String> {
+        let raw = ftest_last_error();
+        if raw.is_null() {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_string();
+        unsafe { ftest_free_string(raw) };
+        Some(text)
+    }
+
     #[test]
     fn guard_turns_a_panic_into_status_and_last_error() {
         clear_last_error();
@@ -441,9 +528,16 @@ mod tests {
         assert_eq!(last_error(), None);
         let code = guard(|| panic!("boom"));
         assert_eq!(code, status::PANIC);
-        assert_eq!(last_error(), Some(("panic".into(), "panic: boom".into())));
+        assert_eq!(
+            take_export().as_deref(),
+            Some(r#"{"kind":"panic","message":"panic: boom"}"#)
+        );
         let p: *mut u8 = guard_ptr(|| panic!("again"));
         assert!(p.is_null());
+        assert_eq!(
+            last_error(),
+            Some((status::PANIC, Some("panic: again".into())))
+        );
     }
 
     #[test]
@@ -452,17 +546,26 @@ mod tests {
         assert_eq!(guard(|| panic!("old")), status::PANIC);
         // 不读 last_error 就接着调：进门清掉，非 panic 失败写自己的原因。
         assert_eq!(guard(|| status::IO_ERROR), status::IO_ERROR);
-        assert_eq!(last_error(), Some(("io".into(), "io (-5)".into())));
+        assert_eq!(
+            take_export().as_deref(),
+            Some(r#"{"kind":"io","message":"io (-5)"}"#)
+        );
         assert_eq!(guard(|| panic!("old")), status::PANIC);
         let code = guard_result(|| Err(FfiError::io("open x", "denied")));
         assert_eq!(code, status::IO_ERROR);
-        assert_eq!(last_error(), Some(("io".into(), "open x: denied".into())));
+        assert_eq!(
+            last_error(),
+            Some((status::IO_ERROR, Some("open x: denied".into())))
+        );
         assert_eq!(guard(|| panic!("old")), status::PANIC);
         assert_eq!(
             guard(|| FfiError::bad_input("short").report()),
             status::BAD_INPUT
         );
-        assert_eq!(last_error(), Some(("bad_input".into(), "short".into())));
+        assert_eq!(
+            last_error(),
+            Some((status::BAD_INPUT, Some("short".into())))
+        );
         // 成功的调用不留任何原因。
         assert_eq!(guard(|| panic!("old")), status::PANIC);
         assert_eq!(guard_result(|| Ok(status::OK)), status::OK);
@@ -477,32 +580,56 @@ mod tests {
     fn last_error_export_takes_the_error() {
         clear_last_error();
         assert_eq!(guard(|| status::BAD_INPUT), status::BAD_INPUT);
-        let raw = ftest_last_error();
-        assert!(!raw.is_null());
-        unsafe { ftest_free_string(raw) };
-        assert!(ftest_last_error().is_null());
+        assert!(take_export().is_some());
+        assert!(take_export().is_none());
     }
 
     #[test]
-    fn crate_codes_get_a_generic_kind() {
+    fn a_code_has_one_kind_whether_returned_bare_or_with_a_reason() {
         clear_last_error();
-        assert_eq!(guard(|| -201), -201);
+        assert_eq!(guard(|| fake_status::WRITE_FAILED), -201);
         assert_eq!(
-            last_error(),
-            Some(("crate_status".into(), "crate_status (-201)".into()))
+            take_export().as_deref(),
+            Some(r#"{"kind":"write_failed","message":"write_failed (-201)"}"#)
         );
-        assert_eq!(status::kind_of(status::CANCELLED), "cancelled");
+        assert_eq!(
+            guard(|| FfiError::new(fake_status::WRITE_FAILED, "disk full").report()),
+            -201
+        );
+        assert_eq!(
+            take_export().as_deref(),
+            Some(r#"{"kind":"write_failed","message":"disk full"}"#)
+        );
+        assert_eq!(
+            guard_result(|| Err(fake_status::UNSUPPORTED.into())),
+            fake_status::UNSUPPORTED
+        );
+        assert_eq!(
+            take_export().as_deref(),
+            Some(r#"{"kind":"unsupported","message":"unsupported (-202)"}"#)
+        );
+        // 不在任何表里的码。
+        assert_eq!(guard(|| -299), -299);
+        assert_eq!(
+            take_export().as_deref(),
+            Some(r#"{"kind":"unknown_status","message":"unknown_status (-299)"}"#)
+        );
+        assert_eq!(fake_status::kind_of(status::CANCELLED), "cancelled");
+        assert_eq!(fake_status::KINDS.len(), 2);
     }
 
     #[test]
     fn last_error_export_is_structured_json() {
         clear_last_error();
         assert!(ftest_last_error().is_null());
-        set_last_error("io", "can't open \"x\"\n");
-        let raw = ftest_last_error();
-        let text = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_string();
-        unsafe { ftest_free_string(raw) };
-        assert_eq!(text, r#"{"kind":"io","message":"can't open \"x\"\n"}"#);
+        assert_eq!(
+            guard(|| FfiError::io("open", "can't open \"x\"\n").report()),
+            status::IO_ERROR
+        );
+        assert_eq!(
+            take_export().as_deref(),
+            Some(r#"{"kind":"io","message":"open: can't open \"x\"\n"}"#)
+        );
         assert_eq!(ftest_abi_version(), 7);
     }
 

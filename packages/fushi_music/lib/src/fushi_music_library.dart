@@ -1,5 +1,6 @@
 import 'dart:ffi';
 
+import 'package:fushi_ffi_view/native_call.dart' show NativeCalls;
 import 'package:fushi_ffi_view/native_library.dart';
 
 export 'package:fushi_ffi_view/native_library.dart'
@@ -7,7 +8,7 @@ export 'package:fushi_ffi_view/native_library.dart'
 
 /// 全库同一套返回码与报错约定（packages/fushi_ffi_view）。
 export 'package:fushi_ffi_view/native_call.dart'
-    show FfiStatus, NativeCallException, NativeError;
+    show FfiStatus, NativeCallException, NativeCalls, NativeError;
 
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
 const String kFushiMusicLibEnv = 'FUSHI_MUSIC_LIB';
@@ -26,18 +27,15 @@ const NativeLibrarySpec kFushiMusicSpec = NativeLibrarySpec.rust(
   commonSymbols: <String>['ffm_free_bytes'],
 );
 
-typedef _FreeBytesC = Void Function(Pointer<Uint8>, Size);
-typedef _FreeBytesDart = void Function(Pointer<Uint8>, int);
-
 /// 已加载的 fushi_music 原生库（加载经 [NativeLibraryLoader]，失败抛 [NativeLibraryUnavailableError]）。
 class FushiMusic {
-  FushiMusic._(this._loaded)
-    : _freeBytes = _loaded.library.lookupFunction<_FreeBytesC, _FreeBytesDart>(
-        'ffm_free_bytes',
-      );
+  FushiMusic._(this._loaded) : calls = NativeCalls(_loaded.library, 'ffm');
 
   final LoadedNativeLibrary _loaded;
-  final _FreeBytesDart _freeBytes;
+
+  /// 公共导出（`ffm_free_bytes` / `ffm_last_error`）：只返回状态码的调用经 [NativeCalls.check] 抛带原因的
+  /// 异常，「交出字节」调用经 [NativeCalls.callBytes]。
+  final NativeCalls calls;
 
   /// 底层动态库（绑定用它 lookup 自己的符号）。
   DynamicLibrary get library => _loaded.library;
@@ -47,7 +45,7 @@ class FushiMusic {
   String? get libraryPath => _loaded.path;
 
   /// 释放原生库分配并交给调用方的缓冲区（`ffm_free_bytes`）。
-  void freeBytes(Pointer<Uint8> ptr, int len) => _freeBytes(ptr, len);
+  void freeBytes(Pointer<Uint8> ptr, int len) => calls.freeBytes(ptr, len);
 
   /// 某组绑定 lookup 失败时抛的统一错误。
   NativeLibraryUnavailableError missingSymbols(String domain, Object error) =>

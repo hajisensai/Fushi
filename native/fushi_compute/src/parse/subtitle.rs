@@ -506,8 +506,19 @@ fn encode_ass(result: Result<AssResult, DartError>) -> Vec<u8> {
     }
 }
 
-/// 公共入口骨架：校验指针、借出输入切片、在 [guard] 里跑 [body] 并交出结果。
+/// 公共入口骨架：在 [guard] 里跑 [run_body]。
 unsafe fn run(
+    units: *const u16,
+    len: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+    body: impl FnOnce(&[u16]) -> Vec<u8>,
+) -> i32 {
+    guard(|| run_body(units, len, out_ptr, out_len, body))
+}
+
+/// [run] 的业务体（调用方负责包 [guard]）：校验指针、借出输入切片、跑 [body] 并交出结果。
+unsafe fn run_body(
     units: *const u16,
     len: usize,
     out_ptr: *mut *mut u8,
@@ -517,16 +528,14 @@ unsafe fn run(
     if out_ptr.is_null() || out_len.is_null() || (len > 0 && units.is_null()) {
         return status::NULL_ARGUMENT;
     }
-    guard(|| {
-        let input: &[u16] = if len == 0 {
-            &[]
-        } else {
-            std::slice::from_raw_parts(units, len)
-        };
-        let bytes = body(input);
-        hand_over_bytes(bytes, out_ptr, out_len);
-        status::OK
-    })
+    let input: &[u16] = if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(units, len)
+    };
+    let bytes = body(input);
+    hand_over_bytes(bytes, out_ptr, out_len);
+    status::OK
 }
 
 /// SRT 全文 → cue 列表。
@@ -645,34 +654,36 @@ pub unsafe extern "C" fn ffc_parse_subtitle_strip_html_tags_batch(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if count > 0 && ends.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let ends: &[u32] = if count == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(ends, count)
-    };
-    let mut prev = 0usize;
-    for &end in ends {
-        let end = end as usize;
-        if end < prev || end > len {
-            return status::INVALID_ARGUMENT;
+    guard(|| {
+        if count > 0 && ends.is_null() {
+            return status::NULL_ARGUMENT;
         }
-        prev = end;
-    }
-    if prev != len {
-        return status::INVALID_ARGUMENT;
-    }
-    run(units, len, out_ptr, out_len, |s| {
-        let mut out = Out::new();
-        let mut start = 0usize;
+        let ends: &[u32] = if count == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(ends, count)
+        };
+        let mut prev = 0usize;
         for &end in ends {
             let end = end as usize;
-            out.str(&markup::strip_html_tags(&s[start..end]));
-            start = end;
+            if end < prev || end > len {
+                return status::INVALID_ARGUMENT;
+            }
+            prev = end;
         }
-        out.finish(0)
+        if prev != len {
+            return status::INVALID_ARGUMENT;
+        }
+        run_body(units, len, out_ptr, out_len, |s| {
+            let mut out = Out::new();
+            let mut start = 0usize;
+            for &end in ends {
+                let end = end as usize;
+                out.str(&markup::strip_html_tags(&s[start..end]));
+                start = end;
+            }
+            out.finish(0)
+        })
     })
 }
 

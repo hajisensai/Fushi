@@ -1106,13 +1106,15 @@ fn query_is_valid(input: &ReviewInput, last_day: Option<i64>) -> bool {
 /// 返回码：公共段全库同一套（fushi_ffi_core），本库专属码在 `-300..=-399` 号段
 /// （`fushi_ffi_core::ranges::RWKV`）。下面的 `FRWKV_*` 是 C 头文件里的名字，取值一律来自这里。
 pub mod status {
-    pub use fushi_ffi_core::status::*;
-    /// 快照 / 权重字节损坏或不匹配。
-    pub const DATA: i32 = -300;
-    /// runtime 在之前的 panic 后不可用：调 reset 或 restore。
-    pub const POISONED: i32 = -301;
-    /// 这个模型不支持该操作（撤销日志只有小模型有）。
-    pub const UNSUPPORTED: i32 = -302;
+    fushi_ffi_core::crate_status! {
+        range: RWKV;
+        /// 快照 / 权重字节损坏或不匹配。
+        DATA = -300 => "data";
+        /// runtime 在之前的 panic 后不可用：调 reset 或 restore。
+        POISONED = -301 => "poisoned";
+        /// 这个模型不支持该操作（撤销日志只有小模型有）。
+        UNSUPPORTED = -302 => "unsupported";
+    }
 }
 
 /// 成功。

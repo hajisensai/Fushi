@@ -229,6 +229,19 @@ final class NativeCalls {
     }
   }
 
+  /// 只返回状态码的调用：[status] 为负（失败）时读本次调用的 [lastError]，抛带原因的
+  /// [NativeCallException]；否则原样返回（非负返回值可能是计数等）。绑定里状态码失败一律经它抛，不自己
+  /// 构造 [NativeCallException]（守卫 `ffi_guard_first_guard_test.dart`）。
+  int check(String operation, int status) {
+    if (status >= FfiStatus.ok) return status;
+    throw NativeCallException(operation, status, lastError());
+  }
+
+  /// 本次调用失败的原因，给要抛领域异常的调用点用（例如归档的口令错误）：[status] 为负时读
+  /// [lastError]，否则 null。
+  NativeError? errorOf(int status) =>
+      status < FfiStatus.ok ? lastError() : null;
+
   /// 跑一次「交出字节」调用：[call] 收到两个出参指针并返回状态码。成功返回拷贝到 Dart 堆的字节
   /// （原生缓冲区已释放）；失败抛 [NativeCallException]（带状态码与 [lastError]）。
   Uint8List callBytes(

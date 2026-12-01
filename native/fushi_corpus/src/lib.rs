@@ -58,6 +58,7 @@ fushi_ffi_core::ffi_exports! {
     free_bytes: fcorp_free_bytes;
     free_string: fcorp_free_string;
     last_error: fcorp_last_error;
+    kinds: status::kind_of;
 }
 
 /// 打开（不存在则建）语料目录并载入全部文档；成功时 `*out` = 句柄。

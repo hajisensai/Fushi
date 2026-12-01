@@ -51,13 +51,15 @@ pub const ABI_VERSION: i32 = 4;
 /// 各导出函数共用的返回码：公共段全库同一套（fushi_ffi_core），本库专属码在 `-200..=-299` 号段
 /// （`fushi_ffi_core::ranges::MUSIC`）。设备读失败（光驱打不开 / 没有盘 / 不是音频 CD）= 公共的 `IO_ERROR`。
 pub mod status {
-    pub use fushi_ffi_core::status::*;
-    /// 扫描根不存在或不是目录。
-    pub const NOT_FOUND: i32 = -200;
-    /// 写文件失败（只读 / 被占用 / 格式不支持写标签）。
-    pub const WRITE_FAILED: i32 = -201;
-    /// 本平台不支持（移动端读物理光驱）。
-    pub const UNSUPPORTED: i32 = -202;
+    fushi_ffi_core::crate_status! {
+        range: MUSIC;
+        /// 扫描根不存在或不是目录。
+        NOT_FOUND = -200 => "not_found";
+        /// 写文件失败（只读 / 被占用 / 格式不支持写标签）。
+        WRITE_FAILED = -201 => "write_failed";
+        /// 本平台不支持（移动端读物理光驱）。
+        UNSUPPORTED = -202 => "unsupported";
+    }
 }
 
 #[allow(unused_imports)]
@@ -68,6 +70,7 @@ fushi_ffi_core::ffi_exports! {
     free_bytes: ffm_free_bytes;
     free_string: ffm_free_string;
     last_error: ffm_last_error;
+    kinds: status::kind_of;
 }
 
 /// 扫描解析修订号（[scan::PARSER_REVISION]）。调用方按来源记下上次全量解析时的值，变了就
@@ -429,12 +432,9 @@ pub unsafe extern "C" fn ffm_tags_write_fields(
             Err(tag_write::TagWriteError::Unreadable(m)) => {
                 FfiError::bad_input(format!("read tags of {path}: {m}")).report()
             }
-            Err(tag_write::TagWriteError::WriteFailed(m)) => FfiError::new(
-                status::WRITE_FAILED,
-                "write_failed",
-                format!("write tags of {path}: {m}"),
-            )
-            .report(),
+            Err(tag_write::TagWriteError::WriteFailed(m)) => {
+                FfiError::new(status::WRITE_FAILED, format!("write tags of {path}: {m}")).report()
+            }
         }
     })
 }

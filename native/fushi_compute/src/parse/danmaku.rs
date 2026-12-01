@@ -462,11 +462,12 @@ pub unsafe extern "C" fn ffc_parse_danmaku_bilibili_xml(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    let input = match ffi_input(units, len, out_ptr, out_len) {
-        Ok(input) => input,
-        Err(code) => return code,
-    };
     guard(|| {
+        let input = match ffi_input(units, len, out_ptr, out_len) {
+            Ok(input) => input,
+            Err(code) => return code,
+        };
+
         hand_over_bytes(encode(&parse_bilibili_xml(input)), out_ptr, out_len);
         status::OK
     })
@@ -488,16 +489,17 @@ pub unsafe extern "C" fn ffc_parse_danmaku_dandanplay_json(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    let input = match ffi_input(units, len, out_ptr, out_len) {
-        Ok(input) => input,
-        Err(code) => return code,
-    };
-    let shift = if shift_non_finite != 0 {
-        Shift::NonFinite
-    } else {
-        Shift::Ms(shift_ms)
-    };
     guard(|| {
+        let input = match ffi_input(units, len, out_ptr, out_len) {
+            Ok(input) => input,
+            Err(code) => return code,
+        };
+        let shift = if shift_non_finite != 0 {
+            Shift::NonFinite
+        } else {
+            Shift::Ms(shift_ms)
+        };
+
         hand_over_bytes(
             encode(&parse_dandanplay_json(input, shift)),
             out_ptr,

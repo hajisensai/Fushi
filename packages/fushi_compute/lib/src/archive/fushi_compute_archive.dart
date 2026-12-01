@@ -166,7 +166,7 @@ enum FfcArchiveFailure {
 
 /// [ffcArchiveExtractSync] / [ffcArchiveProbeSync] 的业务失败。
 final class FfcArchiveException implements Exception {
-  const FfcArchiveException(this.failure, this.path, this.status);
+  const FfcArchiveException(this.failure, this.path, this.status, [this.error]);
 
   final FfcArchiveFailure failure;
   final String path;
@@ -174,8 +174,14 @@ final class FfcArchiveException implements Exception {
   /// 原生返回码（排查用）。
   final int status;
 
+  /// 原生库记下的原因（`ffc_last_error`：zip / 7z 给的错误原文、IO 错误）；没有时为 null。
+  final NativeError? error;
+
   @override
-  String toString() => 'FfcArchiveException: ${failure.name} ($status) $path';
+  String toString() {
+    final String reason = error == null ? '' : ': $error';
+    return 'FfcArchiveException: ${failure.name} ($status) $path$reason';
+  }
 }
 
 /// [ffcArchiveExtractSync] 的统计。
@@ -214,9 +220,8 @@ Pointer<Uint8> _utf8(Arena arena, String value, void Function(int) len) {
 /// RAR / 不认识的格式不抛，[FfcArchiveInfo.format] 说明；读不了 / 条目表坏抛
 /// [FfcArchiveException]；库不可用抛 [NativeLibraryUnavailableError]。
 FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
-  final _ArchiveBindings b = _ArchiveBindings.of(
-    library ?? FushiCompute.require(),
-  );
+  final FushiCompute compute = library ?? FushiCompute.require();
+  final _ArchiveBindings b = _ArchiveBindings.of(compute);
   return using((Arena arena) {
     int pathLen = 0;
     final Pointer<Uint8> p = _utf8(arena, path, (int n) => pathLen = n);
@@ -227,7 +232,14 @@ FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
     final Pointer<Uint8> fp = arena<Uint8>(32);
     final int status = b.probe(p, pathLen, format, encryption, count, size, fp);
     final FfcArchiveFailure? failure = _failureOf(status);
-    if (failure != null) throw FfcArchiveException(failure, path, status);
+    if (failure != null) {
+      throw FfcArchiveException(
+        failure,
+        path,
+        status,
+        compute.calls.errorOf(status),
+      );
+    }
     final Uint8List digest = fp.asTypedListOutOfLine(32);
     return FfcArchiveInfo(
       format: FfcArchiveFormat.values[format.value],
@@ -257,9 +269,8 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
   FfcCancelFlag? cancel,
   FushiCompute? library,
 }) {
-  final _ArchiveBindings b = _ArchiveBindings.of(
-    library ?? FushiCompute.require(),
-  );
+  final FushiCompute compute = library ?? FushiCompute.require();
+  final _ArchiveBindings b = _ArchiveBindings.of(compute);
   return using((Arena arena) {
     int pathLen = 0, destLen = 0, pwLen = 0, includeLen = 0;
     final Pointer<Uint8> p = _utf8(arena, archivePath, (int n) => pathLen = n);
@@ -292,8 +303,14 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
       bytes,
     );
     final FfcArchiveFailure? failure = _failureOf(status);
-    if (failure != null)
-      throw FfcArchiveException(failure, archivePath, status);
+    if (failure != null) {
+      throw FfcArchiveException(
+        failure,
+        archivePath,
+        status,
+        compute.calls.errorOf(status),
+      );
+    }
     return FfcArchiveExtractStats(files: files.value, bytes: bytes.value);
   });
 }

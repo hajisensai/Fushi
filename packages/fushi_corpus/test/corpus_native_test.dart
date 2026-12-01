@@ -169,7 +169,13 @@ void main() {
         ]),
         terms(<List<(int, int, String)>>[<(int, int, String)>[]]),
       ),
-      throwsA(isA<NativeCallException>()),
+      throwsA(
+        isA<NativeCallException>().having(
+          (NativeCallException e) => e.error?.kind,
+          'error.kind',
+          'bad_input',
+        ),
+      ),
     );
     index.close();
   });

@@ -468,8 +468,9 @@ pub unsafe extern "C" fn ffc_upscale_start(
     post: Option<PostCObjectFn>,
     port: i64,
 ) -> i32 {
-    let callback = DartPort::new(post, port);
     guard(|| {
+        let callback = DartPort::new(post, port);
+
         let Ok(ort_path) = opt_str(ort_path) else {
             return status::INVALID_ARGUMENT;
         };
