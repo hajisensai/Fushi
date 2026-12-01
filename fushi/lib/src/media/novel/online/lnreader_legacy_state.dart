@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// v182 及以前版本留在 `<数据根>/lnreader/` 的 JSON 状态：一次性读出来，交给宿主
 /// 步骤 `m2/lnreader_import` 一个事务写进 `lnreader_*` 三张表（第 3 批设计
@@ -215,5 +217,47 @@ Future<void> retireLnReaderLegacyFiles(Directory root) async {
   final Directory storageDir = _storageDirectory(root);
   if (await storageDir.exists()) {
     await storageDir.rename('${storageDir.path}$kLnReaderImportedSuffix');
+  }
+}
+
+/// 宿主步骤 `m2/lnreader_import` 的三段（第 3 批设计 §2.5 文件步骤的崩溃纪律）：
+///
+/// 1. [read]：库事务之外读旧文件（IO 失败抛，步骤不完成）；
+/// 2. [write]：在执行器开的、带账本行的**同一个库事务**里写三张表；
+/// 3. [retire]：事务提交之后把旧文件改名留底。
+///
+/// 中途崩溃：1、2 之间或 2 回滚——账本没写、旧文件原样，下次启动整步重做；2 提交
+/// 之后、3 之前——账本已完成，旧文件原名留在盘上，此后没有代码再读它们。
+final class LnReaderLegacyImportStep {
+  LnReaderLegacyImportStep({
+    required this.root,
+    required this.store,
+    int Function()? clock,
+  }) : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch);
+
+  /// 段账本里的步骤 id。
+  static const String stepId = 'm2/lnreader_import';
+
+  /// `<support>/lnreader`。
+  final Directory root;
+  final LnReaderStateStore store;
+  final int Function() _clock;
+
+  Future<LnReaderLegacySnapshot> read() => readLnReaderLegacyState(root);
+
+  Future<void> write(LnReaderLegacySnapshot snapshot) =>
+      store.importLegacy(snapshot, importedAt: _clock());
+
+  /// 改名失败只记日志：数据已在库里，账本已完成。
+  Future<void> retire() async {
+    try {
+      await retireLnReaderLegacyFiles(root);
+    } on FileSystemException catch (error, stack) {
+      ErrorLogService.instance.log(
+        'LnReaderLegacyImportStep.retire',
+        error,
+        stack,
+      );
+    }
   }
 }

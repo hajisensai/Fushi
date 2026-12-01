@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 
 import 'fake_lnreader_runtime.dart';
+import 'lnreader_test_store.dart';
 
 /// 1×1 PNG。
 final Uint8List _png = base64Decode(
@@ -130,6 +131,8 @@ void main() {
         rootDirectory: root,
         runtime: runtime,
         httpClientFactory: HttpClient.new,
+        store: newLnReaderTestStore().store,
+        ensureImported: lnReaderAlreadyImported,
         cloudflare: cloudflare,
       );
       await manager.initialise();

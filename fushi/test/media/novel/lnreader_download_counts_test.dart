@@ -7,6 +7,7 @@ import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 
 import 'fake_lnreader_runtime.dart';
+import 'lnreader_test_store.dart';
 
 /// 小说插件下载量（jsDelivr 文件统计）：地址映射、解析、翻页与「缺席算 0 /
 /// 拉不全记无数据」的口径，以及 manager 刷新后回填目录。
@@ -234,6 +235,8 @@ void main() {
       rootDirectory: root,
       runtime: FakeLnReaderRuntime(),
       httpClientFactory: HttpClient.new,
+      store: newLnReaderTestStore().store,
+      ensureImported: lnReaderAlreadyImported,
       fetchDownloadCounts: fetch,
       downloadCountsClient: LnReaderDownloadCountsClient(
         httpClientFactory: HttpClient.new,

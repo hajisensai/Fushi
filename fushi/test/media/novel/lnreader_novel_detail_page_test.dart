@@ -13,6 +13,7 @@ import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
@@ -29,6 +30,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import 'fake_lnreader_runtime.dart';
+import 'lnreader_test_store.dart';
 
 /// 小说作品页的主操作区（2026-09-27「浏览」阶段 2）：「加入书架」只建在线书、
 /// 不开阅读器，建好后同一位置变成「移出书架」；「下载」与加入书架分开，弹章节
@@ -70,17 +72,23 @@ void main() {
     );
     final Directory pluginRoot = Directory(p.join(root.path, 'lnreader'));
     await pluginRoot.create(recursive: true);
-    await File(p.join(pluginRoot.path, 'state.json')).writeAsString(
-      '{"stores":[],"installed":[{"id":"syosetu","name":"Syosetu",'
-      '"site":"https://syosetu.example/","lang":"日本語","version":"1.0.0",'
-      '"url":"","iconUrl":"","storeUrl":"$builtin","enabled":true,'
-      '"pinned":false,"sortOrder":0,"installedAt":0}]}',
+    await seedLnReaderState(
+      LnReaderStateStore(db),
+      plugins: <LnReaderInstalledPlugin>[
+        testInstalledLnReaderPlugin(
+          'syosetu',
+          name: 'Syosetu',
+          site: 'https://syosetu.example/',
+          storeUrl: builtin,
+        ),
+      ],
     );
     manager = LnReaderManager(
       rootDirectory: pluginRoot,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
-      legacyBuiltinStoreUrl: builtin,
+      store: LnReaderStateStore(db),
+      ensureImported: lnReaderAlreadyImported,
     );
     await manager.initialise();
     await manager.pluginFile('syosetu').create(recursive: true);
@@ -155,7 +163,8 @@ void main() {
           rootDirectory: Directory(p.join(root.path, 'lnreader')),
           runtime: runtime,
           httpClientFactory: HttpClient.new,
-          legacyBuiltinStoreUrl: builtin,
+          store: LnReaderStateStore(db),
+          ensureImported: lnReaderAlreadyImported,
           cloudflare: LnReaderCloudflare(
             MangaCookieJar(File(p.join(root.path, 'novel-cookies.json'))),
           ),
@@ -350,7 +359,8 @@ void main() {
         rootDirectory: Directory(p.join(root.path, 'lnreader')),
         runtime: gated,
         httpClientFactory: HttpClient.new,
-        legacyBuiltinStoreUrl: builtin,
+        store: LnReaderStateStore(db),
+        ensureImported: lnReaderAlreadyImported,
       );
       addTearDown(gatedManager.dispose);
       await gatedManager.initialise();
@@ -543,7 +553,8 @@ void main() {
           rootDirectory: Directory(p.join(root.path, 'lnreader')),
           runtime: gated,
           httpClientFactory: HttpClient.new,
-          legacyBuiltinStoreUrl: builtin,
+          store: LnReaderStateStore(db),
+          ensureImported: lnReaderAlreadyImported,
         );
         await gatedManager.initialise();
         await pumpDetail(tester, withManager: gatedManager);

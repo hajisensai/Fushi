@@ -1,94 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 import 'fake_lnreader_runtime.dart';
-
-/// 存在、但读不出来的文件（占用 / 权限 / 磁盘错误）。锁文件、改权限在各平台
-/// 表现不一，所以经 [IOOverrides] 换掉这一个路径的 [File]。
-class _UnreadableFile implements File {
-  _UnreadableFile(this._real);
-
-  final File _real;
-
-  @override
-  String get path => _real.path;
-
-  @override
-  Directory get parent => _real.parent;
-
-  @override
-  Future<bool> exists() => _real.exists();
-
-  @override
-  Future<Uint8List> readAsBytes() async =>
-      throw FileSystemException('Access is denied', path);
-
-  @override
-  Future<String> readAsString({Encoding encoding = utf8}) async =>
-      throw FileSystemException('Access is denied', path);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
-    'unreadable file: ${invocation.memberName} must not be called',
-  );
-}
-
-/// 写不进去的文件（磁盘满 / 占用）：只有写入失败，其余照常。
-class _UnwritableFile implements File {
-  _UnwritableFile(this._real);
-
-  final File _real;
-
-  @override
-  String get path => _real.path;
-
-  @override
-  Directory get parent => _real.parent;
-
-  @override
-  Future<bool> exists() => _real.exists();
-
-  @override
-  Future<File> writeAsString(
-    String contents, {
-    FileMode mode = FileMode.write,
-    Encoding encoding = utf8,
-    bool flush = false,
-  }) async => throw FileSystemException('No space left on device', path);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
-    'unwritable file: ${invocation.memberName} must not be called',
-  );
-}
-
-/// 在 [body] 里，名字以 [suffix] 结尾的文件在 [unreadable] 返回 true 时读不出来。
-Future<T> _withUnreadable<T>(
-  String suffix,
-  bool Function() unreadable,
-  Future<T> Function() body,
-) => IOOverrides.runZoned<Future<T>>(
-  body,
-  createFile: (String path) {
-    final File real = Zone.root.run<File>(() => File(path));
-    return path.endsWith(suffix) && unreadable() ? _UnreadableFile(real) : real;
-  },
-);
-
-const String _installedState =
-    '{"stores":[{"indexUrl":"https://repo.example/plugins.min.json",'
-    '"name":"repo"}],"installed":[{"id":"yomou.syosetu","name":"Syosetu",'
-    '"site":"https://yomou.syosetu.com/","lang":"日本語","version":"1.0.0",'
-    '"url":"","iconUrl":"","storeUrl":"https://repo.example/plugins.min.json",'
-    '"enabled":true,"pinned":false,"sortOrder":0,"installedAt":0}],'
-    '"legacyBuiltinStoreMigrated":true}';
+import 'lnreader_test_store.dart';
 
 void main() {
   late Directory root;
@@ -97,8 +20,12 @@ void main() {
   late List<Map<String, Object?>> index;
   final Map<String, String> scripts = <String, String>{};
 
+  late FushiDatabase db;
+  late LnReaderStateStore store;
+
   setUp(() async {
     root = await Directory.systemTemp.createTemp('lnreader_manager_test');
+    (:db, :store) = newLnReaderTestStore();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     base = 'http://127.0.0.1:${server.port}';
     index = <Map<String, Object?>>[
@@ -147,15 +74,20 @@ void main() {
   });
 
   tearDown(() async {
+    await db.close();
     await server.close(force: true);
     await root.delete(recursive: true);
   });
 
-  LnReaderManager manager(FakeLnReaderRuntime runtime) => LnReaderManager(
+  LnReaderManager manager(
+    FakeLnReaderRuntime runtime, {
+    Future<void> Function() ensureImported = lnReaderAlreadyImported,
+  }) => LnReaderManager(
     rootDirectory: root,
+    store: store,
     runtime: runtime,
     httpClientFactory: HttpClient.new,
-    legacyBuiltinStoreUrl: '$base/builtin.json',
+    ensureImported: ensureImported,
     clock: () => 42,
   );
 
@@ -166,181 +98,13 @@ void main() {
     return m;
   }
 
-  test('生产不内置任何仓库；旧内置地址只留作迁移判据', () async {
-    final LnReaderManager m = LnReaderManager(
-      rootDirectory: root,
-      runtime: FakeLnReaderRuntime(),
-      httpClientFactory: HttpClient.new,
-    );
-    expect(m.legacyBuiltinStoreUrl, kLnReaderLegacyOfficialStoreUrl);
+  test('全新安装：没有仓库、没有已装插件，单测默认不碰外网', () async {
+    final LnReaderManager m = manager(FakeLnReaderRuntime());
     expect(m.refreshOnInitialise, isFalse, reason: '单测默认不碰外网。');
     await m.initialise();
+    expect(m.loadError, isNull);
     expect(m.stores, isEmpty, reason: '全新安装仓库列表为空');
-    expect(
-      File('${root.path}/state.json').existsSync(),
-      isFalse,
-      reason: '全新安装不为迁移标记单独写盘',
-    );
-  });
-
-  String installedJson(String id, String storeUrl) =>
-      jsonEncode(<String, Object?>{
-        'id': id,
-        'name': id,
-        'site': 'https://$id.example/',
-        'lang': '日本語',
-        'version': '1.0.0',
-        'url': '$storeUrl/$id.js',
-        'iconUrl': '',
-        'storeUrl': storeUrl,
-        'enabled': true,
-        'pinned': false,
-        'sortOrder': 0,
-        'installedAt': 0,
-      });
-
-  test('迁移：装过旧内置仓库插件的存量用户得到一条普通、可删的仓库记录，删后不回来', () async {
-    final String legacy = '$base/builtin.json';
-    // 旧版本的 state.json：内置仓库不落盘，只有已装插件记着来源。
-    await File('${root.path}/state.json').writeAsString(
-      '{"stores":[{"indexUrl":"$base/plugins.min.json","name":"x"}],'
-      '"installed":[${installedJson('syosetu', legacy)}]}',
-    );
-    final LnReaderManager m = manager(FakeLnReaderRuntime());
-    await m.initialise();
-    expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
-      legacy,
-      '$base/plugins.min.json',
-    ]);
-    final Map<String, Object?> state =
-        jsonDecode(await File('${root.path}/state.json').readAsString())
-            as Map<String, Object?>;
-    expect(state[kLnReaderLegacyStoreMigratedKey], isTrue);
-    expect(
-      (state['stores'] as List<Object?>).map(
-        (Object? e) => (e as Map<String, Object?>)['indexUrl'],
-      ),
-      contains(legacy),
-      reason: '迁移后它是落盘的普通仓库，不再是运行时合成项',
-    );
-
-    // 可以像普通仓库一样改地址 / 删除。
-    await m.removeStore(m.stores.first);
-    expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
-      '$base/plugins.min.json',
-    ]);
-
-    // 插件仍装着，但迁移只做一次：重启不会把删掉的仓库塞回来。
-    final LnReaderManager reopened = manager(FakeLnReaderRuntime());
-    await reopened.initialise();
-    expect(reopened.installed.single.storeUrl, legacy);
-    expect(reopened.stores.map((LnReaderStore s) => s.indexUrl), <String>[
-      '$base/plugins.min.json',
-    ]);
-  });
-
-  test('迁移：迁移后的旧内置仓库照常刷新，已装插件能检查更新', () async {
-    final String legacy = '$base/plugins.min.json';
-    await File('${root.path}/state.json').writeAsString(
-      '{"stores":[],"installed":[${installedJson('yomou.syosetu', legacy)}]}',
-    );
-    // 用 plugins.min.json 充当旧内置地址，目录里有同 id 的 1.1.4。
-    final LnReaderManager migrating = LnReaderManager(
-      rootDirectory: root,
-      runtime: FakeLnReaderRuntime(),
-      httpClientFactory: HttpClient.new,
-      legacyBuiltinStoreUrl: legacy,
-    );
-    await migrating.initialise();
-    await migrating.refreshStores();
-    final LnReaderRepoPlugin entry = migrating.available.firstWhere(
-      (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
-    );
-    expect(migrating.hasUpdate(entry), isTrue);
-  });
-
-  test('迁移：从没用过旧内置仓库的用户不会凭空多出它', () async {
-    await File('${root.path}/state.json').writeAsString(
-      '{"stores":[{"indexUrl":"$base/plugins.min.json","name":"x"}],'
-      '"installed":[${installedJson('kakuyomu', '$base/plugins.min.json')}]}',
-    );
-    final LnReaderManager m = manager(FakeLnReaderRuntime());
-    await m.initialise();
-    expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
-      '$base/plugins.min.json',
-    ]);
-    final Map<String, Object?> state =
-        jsonDecode(await File('${root.path}/state.json').readAsString())
-            as Map<String, Object?>;
-    expect(state[kLnReaderLegacyStoreMigratedKey], isTrue);
-  });
-
-  test('迁移判据（纯函数）', () {
-    const String legacy = 'https://legacy.example/plugins.min.json';
-    const LnReaderStore other = LnReaderStore(
-      indexUrl: 'https://other.example/i.json',
-      name: 'other',
-    );
-    final LnReaderInstalledPlugin fromLegacy =
-        LnReaderInstalledPlugin.tryFromJson(
-          jsonDecode(installedJson('a', legacy)),
-        )!;
-    final LnReaderInstalledPlugin fromOther =
-        LnReaderInstalledPlugin.tryFromJson(
-          jsonDecode(installedJson('b', other.indexUrl)),
-        )!;
-    List<String> urls(List<LnReaderStore> stores) =>
-        stores.map((LnReaderStore s) => s.indexUrl).toList();
-
-    expect(
-      urls(
-        migrateLegacyBuiltinLnReaderStore(
-          stores: const <LnReaderStore>[other],
-          installed: <LnReaderInstalledPlugin>[fromOther, fromLegacy],
-          legacyUrl: legacy,
-          migrated: false,
-        ),
-      ),
-      <String>[legacy, other.indexUrl],
-    );
-    expect(
-      urls(
-        migrateLegacyBuiltinLnReaderStore(
-          stores: const <LnReaderStore>[other],
-          installed: <LnReaderInstalledPlugin>[fromOther],
-          legacyUrl: legacy,
-          migrated: false,
-        ),
-      ),
-      <String>[other.indexUrl],
-    );
-    expect(
-      urls(
-        migrateLegacyBuiltinLnReaderStore(
-          stores: const <LnReaderStore>[other],
-          installed: <LnReaderInstalledPlugin>[fromLegacy],
-          legacyUrl: legacy,
-          migrated: true,
-        ),
-      ),
-      <String>[other.indexUrl],
-      reason: '已迁移过：用户删掉后不再补回',
-    );
-    expect(
-      urls(
-        migrateLegacyBuiltinLnReaderStore(
-          stores: const <LnReaderStore>[
-            other,
-            LnReaderStore(indexUrl: legacy, name: 'LNReader'),
-          ],
-          installed: <LnReaderInstalledPlugin>[fromLegacy],
-          legacyUrl: legacy,
-          migrated: false,
-        ),
-      ),
-      <String>[other.indexUrl, legacy],
-      reason: '用户已自己加过同地址：不重复、不改顺序',
-    );
+    expect(m.installed, isEmpty);
   });
 
   test('刷新仓库：坏条目跳过，失败仓库只记在自己身上', () async {
@@ -358,9 +122,38 @@ void main() {
       (LnReaderStore s) => s.indexUrl.endsWith('/not-a-repo'),
     );
     expect(bad.lastError, isNotNull);
+    expect(
+      m.stores
+          .firstWhere((LnReaderStore s) => s.indexUrl.endsWith('.json'))
+          .lastError,
+      isNull,
+    );
   });
 
-  test('安装 → 落盘 → 更新保留启停 / 置顶 → 卸载清干净', () async {
+  test('仓库：登记顺序入库，改地址不挪位置，删除即删行，重复地址不重复登记', () async {
+    final LnReaderManager m = await ready();
+    await m.addStore('$base/not-a-repo');
+    await m.addStore('$base/plugins.min.json');
+    expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
+      '$base/plugins.min.json',
+      '$base/not-a-repo',
+    ]);
+    await m.editStore(m.stores.first, '$base/evil.json');
+    expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
+      '$base/evil.json',
+      '$base/not-a-repo',
+    ]);
+    // 改成另一条已有的地址：同地址只留一条。
+    await m.editStore(m.stores.first, '$base/not-a-repo');
+    expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
+      '$base/not-a-repo',
+    ]);
+    await m.removeStore(m.stores.single);
+    expect(m.stores, isEmpty);
+    expect(await store.readStores(), isEmpty);
+  });
+
+  test('安装 → 入库 → 更新保留启停 / 置顶 / 换行开关 → 卸载', () async {
     final FakeLnReaderRuntime runtime = FakeLnReaderRuntime();
     final LnReaderManager m = await ready(runtime: runtime);
     final LnReaderRepoPlugin plugin = m.available.firstWhere(
@@ -368,6 +161,7 @@ void main() {
     );
     await m.install(plugin);
     expect(m.installed.single.version, '1.1.4');
+    expect(m.installed.single.installedAt, 42);
     expect(m.pluginFile(plugin.id).existsSync(), isTrue);
     expect(m.hasUpdate(plugin), isFalse);
 
@@ -391,15 +185,19 @@ void main() {
     expect(m.pluginFile(plugin.id).readAsStringSync(), contains('v: 2'));
     expect(runtime.forgotten, contains('yomou.syosetu'));
 
+    // 表就是真相：另起一个 manager 读到同样的状态。
+    final LnReaderManager reopened = manager(FakeLnReaderRuntime());
+    await reopened.initialise();
+    expect(reopened.installed.single.toJson(), m.installed.single.toJson());
+
     await m.persistStorage('yomou.syosetu', <String, Object?>{'k': 1});
     await m.uninstall(m.installed.single);
     expect(m.installed, isEmpty);
+    expect(await store.plugin('yomou.syosetu'), isNull);
     expect(m.pluginFile(plugin.id).existsSync(), isFalse);
-    expect(
-      File('${root.path}/storage/yomou.syosetu.json').existsSync(),
-      isTrue,
-      reason: '卸载默认保留插件的 @libs/storage（登录态），重装即接回（spec §5.2）。',
-    );
+    expect(await store.readStorage('yomou.syosetu'), <String, Object?>{
+      'k': 1,
+    }, reason: '卸载默认保留插件的 @libs/storage（登录态），重装即接回（spec §5.2）。');
   });
 
   test('卸载保留存储 → 重装接回；clearData=true 才连存储一起删', () async {
@@ -409,21 +207,38 @@ void main() {
       (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
     );
     await m.install(plugin);
-    await m.persistStorage(plugin.id, <String, Object?>{'token': 'x'});
+    await m.persistStorage(plugin.id, <String, Object?>{
+      'token': 'x',
+      'nested': <String, Object?>{
+        'a': <int>[1, 2],
+      },
+    });
     await m.uninstall(m.installed.single);
-    final File storage = File('${root.path}/storage/yomou.syosetu.json');
-    expect(storage.existsSync(), isTrue);
 
     await m.install(plugin);
     await m.load(m.installed.single);
     expect(runtime.loaded, <String>['yomou.syosetu']);
     expect(runtime.loadedStorage['yomou.syosetu'], <String, Object?>{
       'token': 'x',
+      'nested': <String, Object?>{
+        'a': <int>[1, 2],
+      },
     }, reason: '重装后装载时把卸载前的登录态接回运行时');
 
     await m.uninstall(m.installed.single, clearData: true);
     expect(m.installed, isEmpty);
-    expect(storage.existsSync(), isFalse);
+    expect(await store.readStorage(plugin.id), isEmpty);
+  });
+
+  test('清除数据：删存储行并让运行时重新装载', () async {
+    final FakeLnReaderRuntime runtime = FakeLnReaderRuntime();
+    final LnReaderManager m = await ready(runtime: runtime);
+    await m.install(m.available.first);
+    await m.persistStorage('yomou.syosetu', <String, Object?>{'token': 'x'});
+    runtime.forgotten.clear();
+    await m.clearData(m.installed.single);
+    expect(await store.readStorage('yomou.syosetu'), isEmpty);
+    expect(runtime.forgotten, <String>['yomou.syosetu']);
   });
 
   test('插件存储随装载送进运行时；插件 id 不能逃出根目录', () async {
@@ -432,12 +247,14 @@ void main() {
     await m.install(m.available.first);
     await m.persistStorage('yomou.syosetu', <String, Object?>{'token': 'x'});
     await m.load(m.installed.single);
-    expect(runtime.loaded, <String>['yomou.syosetu']);
+    expect(runtime.loadedStorage['yomou.syosetu'], <String, Object?>{
+      'token': 'x',
+    });
     expect(m.pluginFile('../../evil').path, startsWith(root.path));
     expect(m.pluginFile('../../evil').path, isNot(contains('..')));
   });
 
-  test('排序：上下移动持久化，置顶的永远在前', () async {
+  test('排序：上下移动 / 拖拽入库，置顶的永远在前', () async {
     final LnReaderManager m = await ready();
     index.add(<String, Object?>{
       'id': 'kakuyomu',
@@ -461,6 +278,11 @@ void main() {
     expect(m.installed.first.id, 'kakuyomu');
     await m.setPinned(m.installed.last, true);
     expect(m.installed.first.id, 'yomou.syosetu');
+    await m.reorder(<String>['kakuyomu', 'nope', 'kakuyomu']);
+    expect(m.installed.map((LnReaderInstalledPlugin p) => p.id), <String>[
+      'yomou.syosetu',
+      'kakuyomu',
+    ], reason: '置顶组仍在前；未知 / 重复 id 忽略');
 
     final LnReaderManager reopened = manager(FakeLnReaderRuntime());
     await reopened.initialise();
@@ -470,173 +292,120 @@ void main() {
     );
   });
 
-  test('坏 state.json 不拖垮功能：按空状态起', () async {
-    await File('${root.path}/state.json').writeAsString('{not json');
-    final LnReaderManager m = manager(FakeLnReaderRuntime());
-    await m.initialise();
-    expect(m.installed, isEmpty);
-    expect(m.stores, isEmpty);
+  group('旧状态导入没完成（m2/lnreader_import 失败）', () {
+    test('不当空：loadError 非空、写入口与查已装都抛导入错误；重试成功后恢复', () async {
+      bool failing = true;
+      int attempts = 0;
+      Future<void> ensureImported() async {
+        attempts++;
+        if (failing) {
+          throw const FileSystemException('Access is denied', 'state.json');
+        }
+      }
+
+      final LnReaderManager m = manager(
+        FakeLnReaderRuntime(),
+        ensureImported: ensureImported,
+      );
+      await m.initialise();
+      expect(m.loadError, isA<FileSystemException>());
+      expect(m.installed, isEmpty, reason: '没导入，列表只是空占位。');
+      expect(
+        ErrorLogService.instance.entries.map((ErrorLogEntry e) => e.source),
+        contains('LnReaderManager.initialise'),
+      );
+
+      await expectLater(
+        m.addStore('$base/plugins.min.json'),
+        throwsA(isA<FileSystemException>()),
+      );
+      await expectLater(
+        m.findInstalled('yomou.syosetu'),
+        throwsA(isA<FileSystemException>()),
+        reason: '不能把「没导入」报成「插件没装」',
+      );
+      await expectLater(
+        m.persistStorage('yomou.syosetu', <String, Object?>{'k': 1}),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await store.readStores(), isEmpty, reason: '被拒的写没进库');
+      expect(await store.readStorage('yomou.syosetu'), isEmpty);
+
+      // 失败不缓存：页面上的「重试」再调 initialise 就重跑导入。
+      failing = false;
+      await m.initialise();
+      expect(m.loadError, isNull);
+      await m.addStore('$base/plugins.min.json');
+      expect(m.stores, hasLength(1));
+      expect(attempts, greaterThanOrEqualTo(2));
+    });
   });
 
-  group('BUG-4830 读失败不当空', () {
-    test('state.json 读不出来：不进「已加载」、改动被拒、盘上原样；能读了就恢复', () async {
-      final File state = File('${root.path}/state.json');
-      await state.writeAsString(_installedState);
-      bool unreadable = true;
-      await _withUnreadable('state.json', () => unreadable, () async {
-        final LnReaderManager m = manager(FakeLnReaderRuntime());
-        await m.initialise();
-        expect(m.stateError, isA<FileSystemException>());
-        expect(m.installed, isEmpty, reason: '没读到真相，列表只是空占位。');
-        expect(
-          ErrorLogService.instance.entries.map((ErrorLogEntry e) => e.source),
-          contains('LnReaderManager.initialise'),
-        );
+  test('导入步骤：v182 文件 → 三张表 → manager 读到；旧文件改名留底', () async {
+    final String repo = '$base/plugins.min.json';
+    await File('${root.path}/state.json').writeAsString(
+      jsonEncode(<String, Object?>{
+        'stores': <Object?>[
+          <String, Object?>{'indexUrl': repo, 'name': 'repo'},
+        ],
+        'installed': <Object?>[
+          <String, Object?>{
+            'id': 'yomou.syosetu',
+            'name': 'Syosetu',
+            'site': 'https://yomou.syosetu.com/',
+            'lang': '日本語',
+            'version': '1.0.0',
+            'url': '$base/Syosetu.js',
+            'iconUrl': '',
+            'storeUrl': repo,
+            'enabled': false,
+            'pinned': true,
+            'sortOrder': 5,
+            'installedAt': 7,
+            'mergeLineBreaks': true,
+          },
+        ],
+        kLnReaderLegacyStoreMigratedKey: true,
+      }),
+    );
+    await Directory('${root.path}/storage').create();
+    await File(
+      '${root.path}/storage/yomou.syosetu.json',
+    ).writeAsString(jsonEncode(<String, Object?>{'token': 'x'}));
+    await Directory('${root.path}/plugins').create();
+    await File(
+      '${root.path}/plugins/yomou.syosetu.js',
+    ).writeAsString('exports.default = {};');
 
-        // 修复前：内存里的空状态在这一步整份写回，已装插件与仓库全丢。
-        await expectLater(
-          m.addStore('$base/plugins.min.json'),
-          throwsA(isA<FileSystemException>()),
-        );
-        await expectLater(m.ensureReady(), throwsA(isA<FileSystemException>()));
-        expect(await state.readAsString(), _installedState);
+    final LnReaderLegacyImportStep step = LnReaderLegacyImportStep(
+      root: root,
+      store: store,
+      clock: () => 99,
+    );
+    final LnReaderLegacySnapshot snapshot = await step.read();
+    await db.transaction(() => step.write(snapshot));
+    await step.retire();
 
-        // 失败不缓存：一次瞬时 IO 错误之后，下一次调用重读。
-        unreadable = false;
-        await m.initialise();
-        expect(m.stateError, isNull);
-        expect(m.installed.single.id, 'yomou.syosetu');
-        expect(
-          m.stores.single.indexUrl,
-          'https://repo.example/plugins.min.json',
-        );
-        await m.setPinned(m.installed.single, true);
-        expect(
-          (jsonDecode(await state.readAsString())
-              as Map<String, Object?>)['installed'],
-          hasLength(1),
-        );
-      });
+    final FakeLnReaderRuntime runtime = FakeLnReaderRuntime();
+    final LnReaderManager m = manager(runtime);
+    await m.initialise();
+    expect(m.stores.single.indexUrl, repo);
+    final LnReaderInstalledPlugin plugin = m.installed.single;
+    expect(plugin.enabled, isFalse);
+    expect(plugin.pinned, isTrue);
+    expect(plugin.sortOrder, 5);
+    expect(plugin.installedAt, 7);
+    expect(plugin.mergeLineBreaks, isTrue);
+    await m.load(plugin);
+    expect(runtime.loadedStorage['yomou.syosetu'], <String, Object?>{
+      'token': 'x',
     });
-
-    test('读到之后迁移标记写盘失败：重试只补写标记，不重读盘把内存盖回去', () async {
-      // 旧版本的 state.json：没有迁移标记，initialise 读完要补写一次。
-      final String legacyState = _installedState.replaceFirst(
-        ',"legacyBuiltinStoreMigrated":true',
-        '',
-      );
-      expect(legacyState, isNot(contains('legacyBuiltinStoreMigrated')));
-      final File state = File('${root.path}/state.json');
-      await state.writeAsString(legacyState);
-      bool diskFull = true;
-      await IOOverrides.runZoned<Future<void>>(
-        () async {
-          final LnReaderManager m = manager(FakeLnReaderRuntime());
-          await m.initialise();
-          expect(m.installed.single.id, 'yomou.syosetu');
-          expect(m.stateError, isNull, reason: '读到了：stateError 只表示没读到。');
-          expect(await state.readAsString(), legacyState);
-          expect(
-            ErrorLogService.instance.entries.map((ErrorLogEntry e) => e.source),
-            contains('LnReaderManager.initialise'),
-            reason: '写盘失败不无痕。',
-          );
-          // 读到之后内存就是真相，改动不被拒。
-          await expectLater(m.ensureReady(), completes);
-
-          // 盘上的文件此后与内存不同（等价于「用户改动的写盘还在路上」）。修复
-          // 前：失败后的下一次 initialise 整份重读，把内存换回盘上的内容。
-          diskFull = false;
-          await state.writeAsString('{"stores":[],"installed":[]}');
-          await m.initialise();
-          expect(
-            m.installed.single.id,
-            'yomou.syosetu',
-            reason: '重试不重读：内存里的状态不被盘上的旧文件盖掉。',
-          );
-          final Map<String, Object?> written =
-              jsonDecode(await state.readAsString()) as Map<String, Object?>;
-          expect(written[kLnReaderLegacyStoreMigratedKey], isTrue);
-          expect(written['installed'], hasLength(1));
-        },
-        createFile: (String path) {
-          final File real = Zone.root.run<File>(() => File(path));
-          return path.endsWith('.part') && diskFull
-              ? _UnwritableFile(real)
-              : real;
-        },
-      );
-    });
-
-    test('state.json 是坏 JSON：按空起，但原文件先改名留底', () async {
-      final File state = File('${root.path}/state.json');
-      for (final String broken in <String>['{"installed":[{"id":"x"', '[]']) {
-        await state.writeAsString(broken);
-        final LnReaderManager m = manager(FakeLnReaderRuntime());
-        await m.initialise();
-        expect(m.stateError, isNull);
-        expect(m.installed, isEmpty);
-        final File backup = File('${root.path}/state.json.corrupt-42');
-        expect(await backup.readAsString(), broken, reason: '原文件留底，不被覆盖。');
-        expect(state.existsSync(), isFalse);
-
-        await m.addStore('$base/plugins.min.json');
-        expect(state.existsSync(), isTrue);
-        expect(await backup.readAsString(), broken);
-        await state.delete();
-        await backup.delete();
-      }
-    });
-
-    test('插件存储读不出来：这次装载失败，插件不会带着空存储起来', () async {
-      final FakeLnReaderRuntime runtime = FakeLnReaderRuntime();
-      final LnReaderManager m = await ready(runtime: runtime);
-      await m.install(m.available.first);
-      await m.persistStorage('yomou.syosetu', <String, Object?>{'token': 'x'});
-      final File storage = File('${root.path}/storage/yomou.syosetu.json');
-
-      await _withUnreadable('yomou.syosetu.json', () => true, () async {
-        await expectLater(
-          m.load(m.installed.single),
-          throwsA(isA<FileSystemException>()),
-        );
-      });
-      expect(runtime.loaded, isEmpty);
-      expect(await storage.readAsString(), '{"token":"x"}');
-
-      await m.load(m.installed.single);
-      expect(runtime.loadedStorage['yomou.syosetu'], <String, Object?>{
-        'token': 'x',
-      });
-    });
-
-    test('插件存储是坏 JSON：留底后按空装载；清除数据连留底一起删', () async {
-      final FakeLnReaderRuntime runtime = FakeLnReaderRuntime();
-      final LnReaderManager m = await ready(runtime: runtime);
-      await m.install(m.available.first);
-      final File storage = File('${root.path}/storage/yomou.syosetu.json');
-      await storage.create(recursive: true);
-      await storage.writeAsString('{"token":"x"');
-      final File backup = File('${storage.path}.corrupt-42');
-
-      await m.load(m.installed.single);
-      expect(runtime.loadedStorage['yomou.syosetu'], isEmpty);
-      expect(await backup.readAsString(), '{"token":"x"');
-
-      // 另一个插件（id `yomou.syosetu.json.corrupt-x`）的存储文件：文件名以本插件
-      // 的留底前缀开头，但不是留底。
-      final File neighbour = File('${storage.path}.corrupt-x.json');
-      await neighbour.writeAsString('{"token":"other"}');
-
-      await m.clearData(m.installed.single);
-      expect(backup.existsSync(), isFalse, reason: '留底里是同一份登录态。');
-      expect(
-        await neighbour.readAsString(),
-        '{"token":"other"}',
-        reason: '只比前缀会把别的插件的登录态一起删掉。',
-      );
-      expect(storage.existsSync(), isFalse);
-    });
+    expect(File('${root.path}/state.json').existsSync(), isFalse);
+    expect(
+      File('${root.path}/state.json$kLnReaderImportedSuffix').existsSync(),
+      isTrue,
+    );
+    expect(Directory('${root.path}/storage').existsSync(), isFalse);
   });
 
   test('索引解析：不是数组直接报错（填成仓库主页地址的常见错误）', () {
@@ -696,23 +465,18 @@ void main() {
     );
   });
 
-  // 审查 B3：插件连续 storage.set、用户快速连点都会并发触发整份快照写盘。共用一个
-  // `.part` 时几路写互相覆盖 / rename，落下坏 JSON，读取时被当空状态——整份丢失。
-  test('并发写同一文件：最终 JSON 完好且是最后一次写入', () async {
+  // 审查 B3：插件连续 storage.set 会并发触发整份快照持久化。v182 落盘时几路写
+  // 互相覆盖落下坏 JSON；入库后每次是一个替换事务，事务按调用顺序串行。
+  test('并发持久化插件存储：最终是最后一次的快照，没有残行', () async {
     final LnReaderManager m = manager(FakeLnReaderRuntime());
     await m.initialise();
     await Future.wait(<Future<void>>[
       for (int i = 0; i < 20; i++)
-        m.persistStorage('p', <String, Object?>{'n': i, 'pad': 'x' * 4096}),
+        m.persistStorage('p', <String, Object?>{
+          'n': i,
+          if (i.isEven) 'even$i': true,
+        }),
     ]);
-    final File file = File('${root.path}/storage/p.json');
-    final Object? decoded = jsonDecode(await file.readAsString());
-    expect((decoded! as Map)['n'], 19);
-    expect(
-      Directory(
-        '${root.path}/storage',
-      ).listSync().where((FileSystemEntity e) => e.path.endsWith('.part')),
-      isEmpty,
-    );
+    expect(await store.readStorage('p'), <String, Object?>{'n': 19});
   });
 }

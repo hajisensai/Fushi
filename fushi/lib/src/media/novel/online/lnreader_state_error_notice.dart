@@ -9,13 +9,13 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-/// `state.json` 读不出来（[LnReaderManager.stateError] 非 null）时代替空列表的错误态。
+/// v182 旧状态导入（宿主步骤 `m2/lnreader_import`）没完成（[LnReaderManager.loadError]
+/// 非 null）时代替空列表的错误态。
 ///
-/// 读盘失败时 [LnReaderManager.installed] / [LnReaderManager.stores] 是空占位而不是
-/// 真相，所有改动都会被 [LnReaderManager.ensureReady] 拒绝；照常画「还没有小说源 /
-/// 还没有仓库」的空态，用户会以为东西丢了、去重新添加，然后每一步都失败。这里如实说
-/// 「没读出来」，并给一个「重试」——[LnReaderManager.initialise] 不缓存失败，再调一次
-/// 就是重读。
+/// 这时 [LnReaderManager.installed] / [LnReaderManager.stores] 是空占位而不是真相，
+/// 所有改动都会被拒；照常画「还没有小说源 / 还没有仓库」的空态，用户会以为东西丢了、
+/// 去重新添加，然后每一步都失败。这里如实说「没读出来」，并给一个「重试」——
+/// [LnReaderManager.initialise] 不缓存失败，再调一次就是重跑导入。
 class LnReaderStateErrorNotice extends StatefulWidget {
   const LnReaderStateErrorNotice({required this.manager, super.key});
 
@@ -32,7 +32,7 @@ class _LnReaderStateErrorNoticeState extends State<LnReaderStateErrorNotice> {
   Future<void> _retry() async {
     setState(() => _retrying = true);
     try {
-      // 不抛：失败照旧记在 stateError 并通知监听者，本组件随宿主重建。
+      // 不抛：失败照旧记在 loadError 并通知监听者，本组件随宿主重建。
       await widget.manager.initialise();
     } finally {
       if (mounted) setState(() => _retrying = false);
