@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -19,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 视频首页「继续观看」行的 Next-Up 语义（用户实报）：一集从头看到尾再退出，
@@ -32,6 +34,8 @@ import '../helpers/test_platform_services.dart';
 /// 的第一项提成首屏主卡（key 沿用继续观看卡）。本文件每条都只有一部在看，被测合集
 /// 就是主卡；横排版主卡把副标题与「已看 N 集」拼成一行，故文案用包含匹配。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 

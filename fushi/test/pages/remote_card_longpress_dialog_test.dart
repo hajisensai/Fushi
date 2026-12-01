@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -24,6 +25,7 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout;
@@ -37,6 +39,8 @@ import '../helpers/shortcut_scope.dart';
 // options dialog (like local cards) instead of downloading (book card) or doing
 // nothing (video card). Short-press behaviour is unchanged.
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
