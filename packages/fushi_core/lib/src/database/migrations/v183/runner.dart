@@ -41,7 +41,8 @@ const int _kSqliteBusy = 5;
 /// SQLite 主结果码 `SQLITE_FULL`。
 const int _kSqliteFull = 13;
 
-/// 升级前置门：还有 [PendingSegment] 时拒绝升级真实旧库（测试上下文可放行）。
+/// 升级前置门：还有未实现的库段（[PendingSegment]）或宿主文件步骤
+/// （[V183HostStepId.implemented] 为 false）时拒绝升级真实旧库（测试上下文可放行）。
 ///
 /// 必须在 `onUpgrade` 里**任何**迁移语句之前调用（含 182 以前的旧阶梯），库原样不动。
 void checkV183Implemented(DatabaseHostContext host) {
@@ -114,11 +115,22 @@ Future<void> runV183Upgrade({
             body: segment.run,
           );
         }
+        // 组内各段都提交后记组 id 本身：账本口径与新装库一致（登记项 id 都在账本里，
+        // 见 segments.dart 库文档）。崩在这一步之前，下次开库重新展开、组内各段按账本
+        // 跳过，再补记组 id。
+        await _runSegment(
+          db: db,
+          migrator: migrator,
+          host: host,
+          segmentId: step.id,
+          body: null,
+        );
     }
   }
 }
 
-/// 新装库（`onCreate`）：建受管文件触发器，并把全部 v183 段记为完成（新库没有存量可搬）。
+/// 新装库（`onCreate`）：建受管文件触发器，并把全部 v183 登记项记为完成（新库没有存量
+/// 可搬，段组也展开不出段；口径见 segments.dart 库文档）。
 Future<void> completeV183OnCreate(FushiDatabase db, Migrator migrator) async {
   await createManagedFileTriggers(db, migrator);
   final int now = DateTime.now().millisecondsSinceEpoch;

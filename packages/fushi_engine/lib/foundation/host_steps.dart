@@ -20,45 +20,6 @@ import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart';
 
-/// 步骤跑在哪个宿主上。
-enum HostStepSide {
-  /// app 主进程。
-  app,
-
-  /// 无头服务端。
-  server,
-}
-
-/// 第 3 批的宿主文件步骤 id（顺序即执行顺序，设计 §2.5 H1–H4）。账本 id = [id]。
-enum V183HostStepId {
-  /// `<support>/local_audio_<时间戳>.db` → `<support>/local_audio/`；`window_icon_*.png`
-  /// → 固定目录；同事务改对应 `StoredPath` 值（D2-app）。
-  d2LayoutApp('d2/layout_app', HostStepSide.app),
-
-  /// `<data_dir>/support/dictionaries` → 与 app 同布局（D2-server，§10 Q9）。
-  d2LayoutServer('d2/layout_server', HostStepSide.server),
-
-  /// `<数据根>/lnreader/state.json` 与 `storage/*.json` → 三张 `lnreader_*` 表（M2b）。
-  m2LnreaderImport('m2/lnreader_import', HostStepSide.app),
-
-  /// 旧版留下的 JSON 下载计划最后导入一次（N1）。
-  n1LegacyPlansFinal('n1/legacy_plans_final', HostStepSide.app);
-
-  const V183HostStepId(this.id, this.side);
-
-  /// 账本 id。
-  final String id;
-
-  /// 跑在哪个宿主上。
-  final HostStepSide side;
-
-  /// [side] 上的全部步骤（按执行顺序）。
-  static List<V183HostStepId> on(HostStepSide side) => <V183HostStepId>[
-    for (final V183HostStepId step in values)
-      if (step.side == side) step,
-  ];
-}
-
 /// 一个宿主文件步骤的实现位。
 sealed class HostStep {
   const HostStep(this.id);
@@ -67,14 +28,15 @@ sealed class HostStep {
   final V183HostStepId id;
 }
 
-/// 还没实现的步骤：执行器跳过、不记账本，实现 PR 换成 [FileHostStep]。收口时必须
-/// 一个不剩（[HostStepRunner.pendingSteps]）。
+/// 还没实现的步骤：执行器跳过、不记账本，实现 PR 换成 [FileHostStep]，并把
+/// [V183HostStepId.implemented] 改成 true。
+///
+/// 半套迁移靠升级门拦：[V183HostStepId.implemented] 为 false 的步骤一个不剩之前，生产
+/// 上下文拒绝把 182 库升上来（`pendingV183Segments`，与 `PendingSegment` 同一判据），所以
+/// 生产里执行器只会在**新装库**上遇到它——新库没有旧文件可搬，跳过无损。
 final class PendingHostStep extends HostStep {
   /// 见字段。
-  const PendingHostStep(super.id, {required this.owner});
-
-  /// 负责实现的 PR（设计 §8 的 PR 名）。
-  final String owner;
+  const PendingHostStep(super.id);
 }
 
 /// 已实现的步骤（崩溃纪律见库文档）。
@@ -116,6 +78,12 @@ final class HostStepReport {
 final class HostStepRunner {
   /// [steps] 必须恰好覆盖 [side] 上的全部步骤、按 [V183HostStepId] 的顺序给出——
   /// 漏一个、多一个、顺序不对都在构造期抛 [ArgumentError]。
+  ///
+  /// 生产上下文（`db.hostContext.allowPendingV183Segments` 为 false）里还要求每一步的
+  /// 实现位与登记一致：[PendingHostStep] ⇔ [V183HostStepId.implemented] 为 false，否则
+  /// 构造期抛 [StateError]。漏改登记（换成了 [FileHostStep] 却没把 `implemented` 改成
+  /// true）会让升级门一直拒绝；反过来（登记已实现、清单里还是 [PendingHostStep]）会让
+  /// 升级门放行半套迁移——两者都在第一次启动时暴露，不会悄悄进用户库。
   HostStepRunner({
     required this.db,
     required this.side,
@@ -137,6 +105,17 @@ final class HostStepRunner {
             'for ${side.name}',
       );
     }
+    if (!db.hostContext.allowPendingV183Segments) {
+      for (final HostStep step in steps) {
+        if ((step is PendingHostStep) == step.id.implemented) {
+          final String problem = step is PendingHostStep
+              ? 'is still a PendingHostStep but V183HostStepId.implemented '
+                    'is true'
+              : 'is implemented but V183HostStepId.implemented is false';
+          throw StateError('host step ${step.id.id} $problem');
+        }
+      }
+    }
   }
 
   /// 开好的库（v183 已升级完）。
@@ -150,12 +129,6 @@ final class HostStepRunner {
 
   /// 仅测试：故障注入。
   final MigrationFaultInjector? faults;
-
-  /// 还没实现的步骤（`<id> (<负责 PR>)`）；收口时必须为空。
-  List<String> get pendingSteps => <String>[
-    for (final HostStep step in steps)
-      if (step is PendingHostStep) '${step.id.id} (${step.owner})',
-  ];
 
   /// 按序执行全部步骤（见库文档的崩溃纪律）。
   Future<HostStepReport> run() async {

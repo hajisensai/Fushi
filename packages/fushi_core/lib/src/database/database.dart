@@ -80,13 +80,22 @@ part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
 
+/// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
+/// 标记。app 层按具体类型分派各自的专屏 / 提示，所以这类异常必须以原类型到达调用方：
+/// 生产开库走 drift 后台连接，迁移钩子里抛的异常回到调用方时被包成（可能多层）
+/// `DriftRemoteException`，[_TypedOpenErrorInterceptor] 按本标记统一剥回原类型。
+///
+/// 新增开库拒绝类型时实现本接口即可自动还原，不在拦截器里逐个补名单。
+abstract interface class FushiDatabaseOpenRefusal {}
+
 /// Thrown when the on-disk database was created by a NEWER build of Fushi than
 /// the one currently running (`db user_version > code schemaVersion`).
 ///
 /// 降级保护：当用户用旧版应用打开由新版创建的库时，绝不 DROP/迁移/重建，而是抛出此
 /// 异常让打开失败、事务回滚、库文件原样保留，并由 UI 提示用户更新应用。这是修复
 /// 「旧 app 启动把用户数据库降级破坏」整类事故的根因拦截。
-class FushiDatabaseDowngradeException implements Exception {
+class FushiDatabaseDowngradeException
+    implements Exception, FushiDatabaseOpenRefusal {
   /// The schema version stored in the on-disk DB file (created by a newer app).
   final int dbVersion;
 
@@ -131,7 +140,8 @@ const String kLegacySchemaBridgeReleaseUrl =
 /// 抛出，迁移事务不提交、`user_version` 不前移、库文件原样保留；绝不建空库顶替。
 /// app 层识别这个类型，提示用户先装 [kLegacySchemaBridgeAppVersion] 打开一次再更新。
 /// 备份恢复 / 合并导入在覆盖或合并前用 [checkSupportedSchemaVersion] 做同样的判定。
-class UnsupportedLegacySchemaException implements Exception {
+class UnsupportedLegacySchemaException
+    implements Exception, FushiDatabaseOpenRefusal {
   /// 库里的 schema（`PRAGMA user_version`）；只发现旧文件名 `hibiki.db` 而未读
   /// 版本时为 null。
   final int? dbVersion;
@@ -245,7 +255,8 @@ FushiDatabaseUnrecoverableException _terminalOpenFailure(
   kind: classifyFushiDatabaseOpenFailure(cause, dbPath: dbPath),
 );
 
-class FushiDatabaseUnrecoverableException implements Exception {
+class FushiDatabaseUnrecoverableException
+    implements Exception, FushiDatabaseOpenRefusal {
   /// Absolute path of the database file that could not be recovered.
   final String dbPath;
 
@@ -961,9 +972,9 @@ Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
   throw UnsupportedLegacySchemaException(dbVersion: null, dbPath: oldDb.path);
 }
 
-/// 开库拒绝类异常（[FushiDatabaseDowngradeException] /
-/// [UnsupportedLegacySchemaException]）是 app 层**按类型分派**的契约：各自对应一块
-/// 专屏 / 一句提示。但生产开库走后台 isolate 的 drift 连接，迁移钩子在调用方 isolate
+/// 开库拒绝类异常（[FushiDatabaseOpenRefusal]：[FushiDatabaseDowngradeException] /
+/// [UnsupportedLegacySchemaException] / v183 的 `V183UpgradeRefusal` 等）是 app 层
+/// **按类型分派**的契约：各自对应一块专屏 / 一句提示。但生产开库走后台 isolate 的 drift 连接，迁移钩子在调用方 isolate
 /// 里抛出的异常要经 drift 的请求通道绕一圈回来，到调用方手里已被包成（可能多层）
 /// [DriftRemoteException]——`on FushiDatabaseDowngradeException` 永远接不住，用户
 /// 只看到通用错误屏和一个无效的「重试」。这里在开库这一步把它们原样还原。
@@ -990,9 +1001,7 @@ class _TypedOpenErrorInterceptor extends QueryInterceptor {
         e,
         stack,
       );
-      if (cause is FushiDatabaseDowngradeException ||
-          cause is UnsupportedLegacySchemaException ||
-          cause is FushiDatabaseUnrecoverableException) {
+      if (cause is FushiDatabaseOpenRefusal) {
         Error.throwWithStackTrace(cause, causeStack);
       }
       if (_isTerminalOpenError(cause)) {
