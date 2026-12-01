@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
@@ -132,10 +133,11 @@ void main() {
       expect(tokens.toSet(), hasLength(tokens.length), reason: '无重复 token');
     });
 
-    test('注册表未装载：只剩 Space（下一次装载文档拿到真表）', () {
-      expect(lyricsKeyBridgeTokens(FushiShortcutRegistry()), <String>[
-        kLyricsKeyBridgeSpaceToken,
-      ]);
+    test('注册表未装载：抛 PrefsNotLoadedError（不拿空表冒充用户绑定）', () {
+      expect(
+        () => lyricsKeyBridgeTokens(FushiShortcutRegistry()),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
     });
 
     test('token 反解析：Space 走 Space 解析，Esc 解析成返回上一级', () {

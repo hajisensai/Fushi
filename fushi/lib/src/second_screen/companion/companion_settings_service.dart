@@ -290,10 +290,9 @@ class CompanionSettingsService {
                 (placement.group == ReaderGroup.audiobook) == audiobook) {
               quick.add(item);
             }
-            if (item is SettingsNavigationItem &&
-                item.child != null &&
-                depth < 3) {
-              collect(item.child!(), depth + 1);
+            final SettingsDestination Function()? child = item.subPage;
+            if (child != null && depth < 3) {
+              collect(child(), depth + 1);
             }
           }
         }

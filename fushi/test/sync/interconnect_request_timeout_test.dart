@@ -200,42 +200,50 @@ void main() {
   });
 
   group('BUG-1567 源码枚举守卫', () {
-    test('裸 await req.close() 只允许出现在流式传输白名单', () {
-      final File f = File('lib/src/sync/interconnect_sync_backend.dart');
+    test('不设期限的发送只允许出现在流式上传白名单', () {
+      final File main = File('lib/src/sync/interconnect_sync_backend.dart');
       expect(
-        f.existsSync(),
+        main.existsSync(),
         isTrue,
         reason: 'run from the fushi/ package root',
       );
-      final String src = f.readAsStringSync();
-      // 白名单（6 处，全部有自己的超时/长传输语义）：
-      // - （downloadContentFile 的 open 回调已搬到 interconnect_package_download.dart
-      //   的 openInterconnectPackageGet——Sn4fYseBt4 后台 isolate 下载与主 isolate 共用，
-      //   由 ResumableDownloader 的 firstByteTimeout/bodyTimeout 负责停顿封顶）；
-      // - 流式上传 6 处：putRemoteDictionary / putRemoteBook /
-      //   putRemoteLocalAudio / putRemoteAudiobook / putRemoteVideo /
-      //   _sendVideoSubtitle（putRemoteVideoSubtitle / AsDefault 共用；body 发送时长与文件大小成正比、host 侧收尾
-      //   可能分钟级，固定值封顶会砍断合法慢传输）。
-      // 新增小型端点必须走 _sendBounded / _readBodyBounded；若合法新增流式端点，
-      // 更新本计数并在上面白名单里记名。
-      final int bareCloses = 'await req.close()'.allMatches(src).length;
+      final List<File> files = <File>[
+        main,
+        for (final FileSystemEntity e in Directory(
+          'lib/src/sync/interconnect_sync_backend',
+        ).listSync())
+          if (e is File && e.path.endsWith('.dart')) e,
+      ];
+      expect(files.length, greaterThan(5));
+      final String src = files.map((File f) => f.readAsStringSync()).join('\n');
+      // 架构重构 B4：后端不再自己建请求 / 关请求，一律经请求漏斗 `_send`（整段期限
+      // = requestTimeout，由 InterconnectHostChannel 执行）。不设期限的 `_sendUnbounded`
+      // 只给流式上传（body 发送时长与文件大小成正比、host 侧收尾可能分钟级，固定值
+      // 封顶会砍断合法慢传输），白名单 7 处：
+      // uploadContentFile / putRemoteDictionary / putRemoteBook / putRemoteLocalAudio /
+      // putRemoteAudiobook / putRemoteVideo / _sendVideoSubtitle（putRemoteVideoSubtitle /
+      // AsDefault 共用）。新增小型端点必须走 `_send`；若合法新增流式端点，更新本计数并在
+      // 上面白名单里记名。
       expect(
-        bareCloses,
-        6,
+        'await req.close()'.allMatches(src).length,
+        0,
+        reason: '后端不直接操作 HttpClientRequest，经 _send 交给通道（BUG-1567）',
+      );
+      final int unbounded = RegExp(
+        r'(?:await|return) _sendUnbounded\(',
+      ).allMatches(src).length;
+      expect(
+        unbounded,
+        7,
         reason:
-            '发现未封顶的 req.close() 裸调用（或白名单计数过期）——'
-            '小型端点必须用 _sendBounded 包裹（BUG-1567）',
+            '发现未封顶的 _sendUnbounded 调用（或白名单计数过期）——'
+            '小型端点必须用 _send（BUG-1567）',
       );
-      // 正向：bounded 助手确实被广泛使用（防止有人整体删掉助手绕过守卫）。
+      // 正向：有期限的漏斗确实被广泛使用（防止有人整体绕过）。
       expect(
-        '_sendBounded(req)'.allMatches(src).length,
-        greaterThan(15),
-        reason: '小型端点应统一经 _sendBounded 发送',
-      );
-      expect(
-        '_readBodyBounded(res)'.allMatches(src).length,
-        greaterThan(8),
-        reason: 'JSON 响应体读取应统一经 _readBodyBounded',
+        '_send(req'.allMatches(src).length,
+        greaterThan(30),
+        reason: '小型端点应统一经 _send 发送',
       );
     });
   });

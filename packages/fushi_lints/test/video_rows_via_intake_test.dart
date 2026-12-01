@@ -253,6 +253,26 @@ Future<void> f(FushiDatabase db) => db.upsertVideoBook(1);
               t.lintAt(src, 'upsertVideoBook'),
             ]);
           },
+      // 来源扫描（app 与服务端共用的引擎扫描器，E1）的视频落库同样只经入库入口：
+      // 扫描器里直接写视频行照报，不因扫描器搬进引擎而漏出规则范围。
+      'libraryScanner_directWrites_reported': (VideoRowsInEngineTest t) async {
+        const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) async {
+  await db.upsertVideoBook(1);
+  await db.into(db.videoBooks).insert(1);
+}
+''';
+        final String scanner = t.writePackageFile(
+          'lib/media/library_scan/source_library_scanner.dart',
+          src,
+        );
+        await t.assertDiagnosticsInFile(scanner, <ExpectedDiagnostic>[
+          t.lintAt(src, 'upsertVideoBook'),
+          t.lintAt(src, 'db.into(db.videoBooks)'),
+        ]);
+      },
       'intakeFile_tableInsert_stillReported': (VideoRowsInEngineTest t) async {
         const String src = '''
 import 'package:fushi_core/fushi_core.dart';

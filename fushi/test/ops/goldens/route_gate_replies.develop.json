@@ -1,0 +1,1031 @@
+{
+  "DELETE /api/admin/book/collections/:id/scrape-art": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "DELETE /api/admin/book/items/:key/scraped-art": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "DELETE /api/admin/downloads/:id": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "DELETE /api/admin/game/games/:id": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "DELETE /api/admin/game/games/:id/sessions/:sessionId": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "DELETE /api/admin/game/games/:id/sources/:source": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "DELETE /api/admin/library/bookmarks/:id": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "DELETE /api/admin/library/collections/:id/members": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "DELETE /api/admin/library/collections/:id/tags": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "DELETE /api/admin/library/favorites/:id": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "DELETE /api/admin/library/items/:key/scrape-meta": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "DELETE /api/admin/library/items/:key/tags": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "DELETE /api/admin/web/bookmarks/:id": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/book/scrape": {
+    "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",
+    "both": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削"
+  },
+  "GET /api/admin/book/scrape/:source/:id": {
+    "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",
+    "both": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削"
+  },
+  "GET /api/admin/book/scrape/:source/:id/volumes": {
+    "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",
+    "both": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削"
+  },
+  "GET /api/admin/disc/discs": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/disc/session": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/download-targets": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/downloads": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/downloads/:id": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/downloads/:id/details": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/games": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/games/:id/scrape": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/games/:id/sessions": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/games/:id/sources": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/hook-codes": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/lines/:id/tracks": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/lookup-mode": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/lookup-profile": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/status": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/text": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/textproc": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/threads": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/tracks": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/game/windows": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/library/history": {
+    "modulesOff": "OK",
+    "both": "OK"
+  },
+  "GET /api/admin/library/items": {
+    "modulesOff": {
+      "": "OK",
+      "book": "OK",
+      "pdf": "OK",
+      "manga": "OK",
+      "audiobook": "OK",
+      "video": "OK",
+      "game": "OK"
+    },
+    "both": {
+      "": "OK",
+      "book": "OK",
+      "pdf": "OK",
+      "manga": "OK",
+      "audiobook": "OK",
+      "video": "OK",
+      "game": "OK"
+    }
+  },
+  "GET /api/admin/library/items/:key": {
+    "modulesOff": {
+      "audiobook": "422 rejected 「audiobook」所属模块已在设置里关闭（books）",
+      "video": "422 rejected 「video」所属模块已在设置里关闭（video）",
+      "game": "422 rejected 「game」所属模块已在设置里关闭（games）"
+    },
+    "both": {
+      "audiobook": "422 rejected 「audiobook」所属模块已在设置里关闭（books）",
+      "video": "422 rejected 「video」所属模块已在设置里关闭（video）",
+      "game": "422 rejected 「game」所属模块已在设置里关闭（games）"
+    }
+  },
+  "GET /api/admin/link-candidates": {
+    "modulesOff": {
+      "book": "422 rejected book 所在模块已在设置里关闭",
+      "audiobook": "422 rejected audiobook 所在模块已在设置里关闭",
+      "game": "422 rejected game 所在模块已在设置里关闭"
+    },
+    "both": {
+      "book": "422 rejected book 所在模块已在设置里关闭",
+      "audiobook": "422 rejected audiobook 所在模块已在设置里关闭",
+      "game": "422 rejected game 所在模块已在设置里关闭"
+    }
+  },
+  "GET /api/admin/media-servers/:id/items": {
+    "modulesOff": "422 rejected 视频模块已关闭",
+    "both": "422 rejected 视频模块已关闭"
+  },
+  "GET /api/admin/media-servers/:id/search": {
+    "modulesOff": "422 rejected 视频模块已关闭",
+    "both": "422 rejected 视频模块已关闭"
+  },
+  "GET /api/admin/music/albums": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/albums/:uid": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/artists": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/audio-cd": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/discs": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/discs/:uid/titles": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/player": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/playlists": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/plugins": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/scrape": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/sources": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/tracks": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/music/tracks/:uid": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "GET /api/admin/srs/conflicts": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "GET /api/admin/srs/decks": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "GET /api/admin/srs/notes": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "GET /api/admin/srs/notes/:id": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "GET /api/admin/srs/retained": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "GET /api/admin/srs/stats": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "GET /api/admin/subscriptions": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/subscriptions/:id": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/subscriptions/:id/items": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/tts/manga/:key": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "GET /api/admin/tts/manga/:key/pages/:page": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "GET /api/admin/tts/manga/:key/status": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "GET /api/admin/tts/voices": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "GET /api/admin/video/audit": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/discovery/search": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/discovery/works/:id/resources": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/files": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/organize": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/player": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/player/audio-tracks": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/player/subtitles": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/scrape": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/scrape/confirmation": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/subtitle-fill": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/subtitle-glossary": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/works": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/works/:id/candidates": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/works/:id/detail": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/video/works/:id/sections": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/web/bookmarks": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/web/history": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/book/collections/:id/scrape-art": {
+    "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削"
+  },
+  "POST /api/admin/book/items/:key/scrape": {
+    "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削"
+  },
+  "POST /api/admin/disc/open": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态，不能打开媒体",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/disc/session/exit": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/downloads": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/downloads/:id/cancel": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/downloads/:id/priority": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/downloads/:id/resume": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/downloads/:id/retry": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/attach": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/audio/stop": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/bind": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/events/clear": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/games/:id/cover": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/games/:id/scrape": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/hook-codes/export": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/hook-codes/import": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/launch": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/lines/:id/favorite": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/lines/:id/preview": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/lines/:id/recapture": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/lines/:id/track": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/lookup-calibrate": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/lookup-profile/clear": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/mine": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/ocr/start": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/screenshot": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/stop": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/threads/select": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/tracks/exclude": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/tracks/preview": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/game/tracks/select": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/library/agent/changes": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/audiobook/jobs": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/collections": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/collections/:id/members": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/collections/:id/tags": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/curate": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/curate/links/infer": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/curate/links/music": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/curate/runs/:id/undo": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/curate/scrape/retry": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/import": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/items/:key/audiobook": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/items/:key/audiobook/rematch": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/items/:key/bookmarks": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/items/:key/tags": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/ocr": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/library/organize/proposals/:id/accept": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/organize/proposals/:id/defer": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/organize/proposals/:id/reject": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/organize/proposals/:id/undo": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/organize/runs/:id/undo": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/scan": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/sources": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/tags": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/links/:endpoint/accept": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/links/:endpoint/add": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/links/:endpoint/infer": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/links/:endpoint/reject": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/links/:endpoint/remove": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/music/albums/:uid/dlsite": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/audio-cd": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/audio-cd/cancel": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/discs": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/discs/:uid/chapters": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/import": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/player/jump": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/player/next": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/player/pause": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/player/play": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/player/previous": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/plugins/inspect": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/plugins/install": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/scan": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/scrape": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/scrape/cancel": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/sources": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/tracks/:uid/lyrics/export": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/music/tracks/:uid/scrape": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "POST /api/admin/people/:node/same": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/srs/conflicts/fields/resolve": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/conflicts/held/:id/delete": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/conflicts/held/:id/keep": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/duplicates/dismiss": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/duplicates/merge": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/import-mined": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/notes/batch/card-type": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/notes/batch/find-replace": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/notes/batch/set-field": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/retained/delete": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/subscriptions/:id/check": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/subscriptions/check": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/tts/manga-packages/export": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga-packages/import": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga/:key/annotate": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga/:key/annotate/cancel": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga/:key/characters/:name/regenerate": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga/:key/import": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga/:key/lines/:line/regenerate": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga/:key/lines/replace": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga/:key/render": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/tts/manga/:key/render/cancel": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "POST /api/admin/video/discovery/acquire": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/files/:uid/episode": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/files/:uid/move": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/organize": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/audio-track": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/clip": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/mine": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/subtitle": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/subtitle/align": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/subtitle/import": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/subtitle/ocr": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/subtitle/transcribe": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/player/volume": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/regroup": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/relations/refresh": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/scrape": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/scrape/cancel": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/scrape/confirmation": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/sections": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/subtitle-fetch": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/subtitle-fill": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/subtitle-fill-undo": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/subtitle-gen": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/subtitle-get": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/subtitle-search": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/video/works/:id/identify": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/web/bookmarks": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/web/history/clear": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/web/open": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/audio-policy": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/games/:id/config": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/games/:id/details": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/games/:id/name": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/games/:id/play-status": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/lookup-mode": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/ocr/region": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/textproc": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/game/window-mode": {
+    "modulesOff": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「游戏」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/library/collections/:id": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "PUT /api/admin/library/collections/:id/cover": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "PUT /api/admin/library/items/:key/completed": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "PUT /api/admin/library/items/:key/cover": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "PUT /api/admin/library/items/:key/scrape-meta": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "PUT /api/admin/library/items/:key/title": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "PUT /api/admin/library/sources/:id": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "PUT /api/admin/library/tags/:id": {
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "PUT /api/admin/music/plugins/:id/enabled": {
+    "modulesOff": "422 rejected 音乐模块已在设置里关闭（music）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 音乐模块已在设置里关闭（music）"
+  },
+  "PUT /api/admin/subscriptions/:id": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/tts/manga/:key/characters/:name": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "PUT /api/admin/tts/manga/:key/lines/:line": {
+    "modulesOff": "422 rejected 漫画模块已在设置里关闭",
+    "both": "422 rejected 漫画模块已在设置里关闭"
+  },
+  "PUT /api/admin/video/subtitle-glossary": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
+  "PUT /api/admin/web/bookmarks/:id": {
+    "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  }
+}

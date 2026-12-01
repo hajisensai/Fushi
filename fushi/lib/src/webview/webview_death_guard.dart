@@ -62,7 +62,7 @@ import 'package:flutter/foundation.dart';
 ///
 /// 反过来，要让一个站点具备重建能力，前置就是**把恢复锚的所有权修对**：恢复在飞时
 /// 归导航发起方，恢复落定后由实时进度采样接管，锚因此始终等于当前位置。EPUB 阅读器
-/// 走的就是这条路（TODO-2603，见 `lib/src/reader/reader_restore_anchor.dart`）；不要
+/// 走的就是这条路（TODO-2603，见 `packages/fushi_engine/lib/epub/reading_position_machine.dart`）；不要
 /// 在崩溃回调里临时把「当前位置」拷进「恢复锚」当补丁，那只是把同一个所有权错误挪
 /// 了个地方。
 class WebViewDeathGuard {

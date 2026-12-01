@@ -7,13 +7,14 @@ import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/memory_prefs.dart';
 
 /// BUG-3811（反馈 XDtB1kYT0C）：Windows 备份合并导入到 Android 后，EPUB 配对的
 /// 有声书「能出声但字幕不跟、进度归零」。
 ///
 /// 真实链路：合并导入的路径 rebase 保留了源设备的 `\`，`audiobooks` 行与配对的
 /// `srtbook_epub_<bookKey>` 行都指着 Android 上不存在的文件。书架列出时
-/// [SrtBookRepository.repairMovedPaths] 只自愈了 `srt_books`，`audiobooks` 行仍坏；
+/// [SrtBookRepository.healPaths]（原 repairMovedPaths） 只自愈了 `srt_books`，`audiobooks` 行仍坏；
 /// [AudiobookSessionLauncher] 于是退到配对 srt 行、按 uid 身份起播——cue 与进度
 /// 都挂在 bookKey 上，uid 下恒为空。
 ///
@@ -22,6 +23,8 @@ import 'package:path/path.dart' as p;
 /// 一起被修」：修完后 launcher 落在 `audiobooks` 行、拿到 bookKey 下的 cue 与进度。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // 起播读书名覆盖（来源偏好）：生产里初始化时接好，测试接一份内存库。
+  declareMemoryMediaSourceDb();
 
   late Directory docs;
   late Directory root;
@@ -104,8 +107,8 @@ void main() {
       ]);
       await abRepo.updatePositionMs(bookKey: bookKey, positionMs: 1500);
 
-      // 书架列出 = 生产上触发自愈的那一屏。
-      await SrtBookRepository(db).listAll();
+      // 书架体检 = 生产上触发自愈的那一屏（srtBookPathHealthProvider）。
+      await SrtBookRepository(db).healPaths();
 
       final AudiobookRow? abRow = await db.getAudiobookByBookKey(bookKey);
       expect(jsonDecode(abRow!.audioPathsJson!), <String>[
@@ -141,9 +144,9 @@ void main() {
     );
 
     expect(
-      await SrtBookRepository(db).repairMovedPaths(
+      (await SrtBookRepository(db).healPaths(
         listEntries: (String _) => throw StateError('健康库不得触发目录扫描'),
-      ),
+      )).rowsChanged,
       0,
     );
     final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);

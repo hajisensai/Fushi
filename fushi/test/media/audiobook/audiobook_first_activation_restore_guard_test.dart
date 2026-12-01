@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart' show SeekKind;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 
@@ -119,9 +120,18 @@ void main() {
     });
     addTearDown(sampler.cancel);
 
-    await c.play().timeout(const Duration(seconds: 10));
+    final Future<void> playing = c.play();
+    for (int i = 0; i < 200 && platform.player == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
     final _MediaKitLikePlayer player = platform.player!;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    // 载入窗口里：恢复点是一条在途的 restore 记录（落地只认 load 的返回），平台
+    // 还没收到 play。
+    expect(player.landed.isCompleted, isFalse);
+    expect(c.pendingSeekKindForTesting, SeekKind.restore);
     await player.landed.future.timeout(const Duration(seconds: 10));
+    await playing.timeout(const Duration(seconds: 10));
     // 落定后再走几个 125ms tick。
     await Future<void>.delayed(const Duration(milliseconds: 600));
     sampler.cancel();
@@ -133,21 +143,48 @@ void main() {
     expect(sampledBookCues, isNot(contains(0)));
 
     expect(
-      player.ticksNearZeroWhilePlaying,
+      player.ticksNearZeroDuringLoad,
       greaterThan(0),
       reason: 'the fake must actually reproduce the media_kit load window',
     );
+    expect(
+      player.playRequestsBeforeLanded,
+      0,
+      reason: 'play is sent only after the restore point landed (one request)',
+    );
+    expect(player.playRequests, 1);
     expect(crossChapterRequests, isEmpty);
     expect(seenSentences, isNot(contains(0)));
     expect(c.currentCue, same(restored));
-    // 落点刚到、还没从它往后播满一秒：回退挡板仍在。
-    expect(c.activationRestorePendingForTesting, isTrue);
+    // load 返回 = 恢复点落地：记录收场。
+    expect(c.pendingSeekKindForTesting, isNull);
 
-    // 落定后真实推进照常：平台走到下一句，当前句跟上。
+    // 落地后真实推进照常：平台走到下一句，当前句跟上。
     player.jumpTo(restoreMs + 5000);
     await Future<void>.delayed(const Duration(milliseconds: 400));
     expect(c.currentCue, same(next));
-    expect(c.activationRestorePendingForTesting, isFalse);
+  });
+
+  test('pause during the restore load withdraws that activation; '
+      'a later play still starts', () async {
+    final AudiobookPlayerController c = await loadAtRestorePoint(<AudioCue>[
+      cue(0, 0, 8896, 'fushi-cue://s=1&ns=0&ne=9'),
+      cue(1, restoreMs - 1000, restoreMs + 4000, 'fushi-cue://s=31&ns=0&ne=9'),
+    ]);
+    final Future<void> first = c.play();
+    for (int i = 0; i < 200 && platform.player == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    final _MediaKitLikePlayer player = platform.player!;
+    await c.pause();
+    await player.landed.future.timeout(const Duration(seconds: 10));
+    await first.timeout(const Duration(seconds: 10));
+    expect(player.playRequests, 0, reason: 'the pause must win over the load');
+    expect(c.isPlaying, isFalse);
+
+    await c.play().timeout(const Duration(seconds: 10));
+    expect(player.playRequests, 1);
+    expect(c.isPlaying, isTrue);
   });
 
   test(
@@ -176,66 +213,6 @@ void main() {
       );
     },
   );
-
-  group('pure decision: classifyActivationTickForTesting', () {
-    ActivationRestoreTick classify({
-      bool loading = false,
-      int? durationMs = 20000000,
-      int fileIndex = 0,
-      required int posMs,
-      int targetFileIndex = 0,
-      int targetMs = restoreMs,
-    }) => AudiobookPlayerController.classifyActivationTickForTesting(
-      platformLoading: loading,
-      durationMs: durationMs,
-      currentFileIndex: fileIndex,
-      posMs: posMs,
-      targetFileIndex: targetFileIndex,
-      targetMs: targetMs,
-    );
-
-    test('the loading-state echo of initialPosition is not a landing', () {
-      expect(
-        classify(loading: true, durationMs: null, posMs: restoreMs),
-        ActivationRestoreTick.transient,
-      );
-      expect(
-        classify(loading: true, posMs: restoreMs),
-        ActivationRestoreTick.transient,
-      );
-    });
-
-    test('no decoded duration yet means the seek has not been issued', () {
-      expect(
-        classify(durationMs: null, posMs: restoreMs),
-        ActivationRestoreTick.transient,
-      );
-    });
-
-    test('positions below the target are transient, at the target land', () {
-      expect(classify(posMs: 0), ActivationRestoreTick.transient);
-      expect(classify(posMs: restoreMs - 100), ActivationRestoreTick.landed);
-      expect(classify(posMs: restoreMs + 40), ActivationRestoreTick.landed);
-    });
-
-    test('a later audio file counts as landed, an earlier one does not', () {
-      expect(
-        classify(fileIndex: 3, posMs: 0, targetFileIndex: 2),
-        ActivationRestoreTick.landed,
-      );
-      expect(
-        classify(fileIndex: 1, posMs: restoreMs, targetFileIndex: 2),
-        ActivationRestoreTick.transient,
-      );
-    });
-
-    test('a target beyond the decoded duration is unreachable', () {
-      expect(
-        classify(durationMs: restoreMs - 1, posMs: 0),
-        ActivationRestoreTick.unreachable,
-      );
-    });
-  });
 }
 
 class _MediaKitLikePlatform extends JustAudioPlatform {
@@ -269,7 +246,8 @@ class _MediaKitLikePlatform extends JustAudioPlatform {
 /// 1. 位置清零、`loading` 立即上报；
 /// 2. `open()` 返回后、mpv 真 seek 之前回显一帧「恰为 initialPosition」（仍 loading、
 ///    时长未知）——审查指出的那一步；
-/// 3. 挂起的播放请求让 mpv 从 0 起播：若干 tick 报 0 附近（先 loading，后 ready）；
+/// 3. mpv 从 0 报起（有挂起的播放请求时还会从 0 起播）：若干 tick 报 0 附近（先
+///    loading，后 ready）；
 /// 4. 「时长到了」：此刻才下发 seek，而这一帧事件里的位置还是第 2 步留下的回显值；
 /// 5. seek 还没生效时 mpv 再报一帧旧的 0 附近位置；
 /// 6. seek 生效，位置从恢复点往后走。
@@ -282,13 +260,16 @@ class _MediaKitLikePlayer extends AudioPlayerPlatform {
       StreamController<PlaybackEventMessage>.broadcast();
   final Completer<void> landed = Completer<void>();
   bool _disposed = false;
-  bool _playing = false;
   bool _durationKnown = false;
   ProcessingStateMessage _state = ProcessingStateMessage.idle;
   int _positionMs = 0;
 
-  /// 载入窗口里、已在播放时报出的 0 附近位置次数（证明假平台确实复现了窗口）。
-  int ticksNearZeroWhilePlaying = 0;
+  /// 载入窗口里报出的 0 附近位置次数（证明假平台确实复现了窗口）。
+  int ticksNearZeroDuringLoad = 0;
+
+  /// 收到的 play 请求数，以及其中在恢复点落地之前到达的。
+  int playRequests = 0;
+  int playRequestsBeforeLanded = 0;
 
   void _emit() {
     if (_disposed) return;
@@ -332,7 +313,7 @@ class _MediaKitLikePlayer extends AudioPlayerPlatform {
     for (int i = 0; i < 6; i++) {
       await _step();
       if (_disposed) return LoadResponse(duration: _duration);
-      if (_playing) ticksNearZeroWhilePlaying++;
+      ticksNearZeroDuringLoad++;
       if (i == 3) _state = ProcessingStateMessage.ready;
       _positionMs = 40 * i;
       _emit();
@@ -363,15 +344,13 @@ class _MediaKitLikePlayer extends AudioPlayerPlatform {
 
   @override
   Future<PlayResponse> play(PlayRequest request) async {
-    _playing = true;
+    playRequests++;
+    if (!landed.isCompleted) playRequestsBeforeLanded++;
     return PlayResponse();
   }
 
   @override
-  Future<PauseResponse> pause(PauseRequest request) async {
-    _playing = false;
-    return PauseResponse();
-  }
+  Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
 
   @override
   Future<SetAndroidAudioAttributesResponse> setAndroidAudioAttributes(

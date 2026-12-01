@@ -103,6 +103,45 @@ class _FixtureRemoteFs implements SourceFileSystem, SourceByteReader {
       throw UnimplementedError();
 }
 
+/// 记同时在途的读取数峰值。
+class _CountingReader implements SourceByteReader {
+  int inFlight = 0;
+  int peak = 0;
+
+  @override
+  Future<Uint8List> readBytes(String filePath) async {
+    inFlight++;
+    if (inFlight > peak) peak = inFlight;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    inFlight--;
+    return Uint8List.fromList(<int>[int.parse(filePath.substring(1))]);
+  }
+
+  @override
+  Future<Uint8List> readRange(String filePath, int offset, int length) =>
+      throw UnimplementedError();
+}
+
+/// 读到 [failAt] 时抛错的读取器：记下每次领到的路径，验证失败后不再发新往返。
+class _FailingReader implements SourceByteReader {
+  _FailingReader(this.failAt);
+
+  final String failAt;
+  final List<String> started = <String>[];
+
+  @override
+  Future<Uint8List> readBytes(String filePath) async {
+    started.add(filePath);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    if (filePath == failAt) throw const SocketException('offline');
+    return Uint8List(0);
+  }
+
+  @override
+  Future<Uint8List> readRange(String filePath, int offset, int length) =>
+      throw UnimplementedError();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late FushiDatabase db;
@@ -203,6 +242,55 @@ void main() {
     final MusicScanSummary third = await scan();
     expect(third.removedTrackCount, 1);
     expect(await db.listMusicTracks(), hasLength(_goldenTrackCount() - 1));
+  });
+
+  test(
+    'an imported playlist file is not fetched again; CUE sheets are',
+    () async {
+      final File m3u = File(p.join(covers.path, 'mix.m3u8'))
+        ..writeAsStringSync('#EXTM3U\nAlbum A/01 First Song.flac\n');
+      fs.files['$_root/mix.m3u8'] = m3u.path;
+      final MusicScanSummary first = await scan();
+      expect(first.importedPlaylistCount, 1);
+      expect(fs.bytesReads, contains('$_root/mix.m3u8'));
+
+      fs.bytesReads.clear();
+      final MusicScanSummary again = await scan();
+      expect(again.importedPlaylistCount, 0);
+      // 导入过的列表（按路径派生的歌单 uid 已占）不再取字节；CUE 仍要读（库里没记 CUE
+      // 自身的修改时刻与覆盖关系，跳过会把分轨当成消失）。
+      expect(fs.bytesReads, isNot(contains('$_root/mix.m3u8')));
+      expect(fs.bytesReads, contains('$_root/Cue Album/full.cue'));
+      expect(again.trackCount, _goldenTrackCount());
+    },
+  );
+
+  test('readMusicRemoteFiles keeps at most N reads in flight and returns '
+      'every file', () async {
+    final _CountingReader reader = _CountingReader();
+    final Map<String, Uint8List> out = await readMusicRemoteFiles(
+      <String>[for (int i = 0; i < 10; i++) 'f$i'],
+      reader,
+      concurrency: 3,
+    );
+    expect(out.keys, hasLength(10));
+    expect(out['f7'], Uint8List.fromList(<int>[7]));
+    expect(reader.peak, 3);
+  });
+
+  test('readMusicRemoteFiles stops taking new paths after a read fails and '
+      'rethrows once in-flight reads finish', () async {
+    final _FailingReader reader = _FailingReader('f0');
+    await expectLater(
+      readMusicRemoteFiles(
+        <String>[for (int i = 0; i < 10; i++) 'f$i'],
+        reader,
+        concurrency: 2,
+      ),
+      throwsA(isA<SocketException>()),
+    );
+    // f0 与 f1 同时在途；f0 失败后 f1 那个 worker 读完 f1 就停，不再领 f2..f9。
+    expect(reader.started, <String>['f0', 'f1']);
   });
 
   test(

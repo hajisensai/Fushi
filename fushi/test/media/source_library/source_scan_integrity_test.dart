@@ -1333,7 +1333,7 @@ void main() {
       final SourceScanSummary? summary = await importLocalFolderOnceAt(
         db: db,
         transcribeAudiobook: null,
-        mediaKind: 'video',
+        kind: SourceLibraryKind.video,
         path: p.join(tmp.path, 'once'),
         // 查询在扫描开始前就排进了库的执行队列，读到的是扫描期间的那一行。
         onScanning: (int id) {

@@ -71,73 +71,63 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
     }
   }
 
-  /// 合集清单跨设备 live 端点（多端库联合视图 §2.3 任务5.2）。
-  ///
-  /// GET /api/library/collections — 返回 host 当前合集全量快照清单
-  /// （[FushiLibraryHostService.getCollectionManifest] 的 canonicalJson），供 client
-  /// 拉取 host 合集真相源做读-合并-写。
-  /// POST /api/library/collections — client 上报本端合集清单，host 经
-  /// [FushiLibraryHostService.mergeCollectionManifest] 并入自己 DB（成员并集 + 移出/
-  /// 删除墓碑防复活 + 手动序整合集 LWW，语义在 CollectionSyncEngine），返回合并后清单。
-  ///
-  /// 鉴权：不在中间件豁免名单，故自动走 Basic token 全量校验（已配对 peer 才可访问，
-  /// 与 aggregate 端点同纪律）。容错：坏 JSON / 非法/高版本清单 → 400（不静默按旧
-  /// 语义误读新字段污染 host 数据，与 [CollectionManifest.fromJson] 的版本闸门一致）。
-  /// 清单体的引擎侧整包编码模块（[HostManifestBodyHost]）；没装回 null，走逐条 JSON 的旧路径。
+  /// 清单体的引擎侧整包编码模块（[HostManifestBodyHost]）；没装回 null，走对象接口。
   HostManifestBodyHost? get _manifestBodies =>
       _libraryModules?.manifestBodies.valueOrNull;
 
-  Future<shelf.Response> _handleLibraryCollections(
+  /// 并集形状的清单类种类（[HostedManifestKind]：合集 / 标签 / 作品图谱）的 live 端点。
+  ///
+  /// GET 回 host 当前清单；POST 收 client 上报的本端清单，host 并入自己 DB（合集：成员
+  /// 并集 + 移出 / 删除墓碑防复活 + 手动序 LWW；标签 / 作品图谱：LWW），回并入后的清单。
+  /// 编解码只按 [kind] 一份描述（`kinds/manifest_kind.dart`）。
+  ///
+  /// 鉴权：不在中间件豁免名单，自动走 Basic token 全量校验（已配对 peer 才可访问）。
+  /// 容错：坏 JSON / 非法或高版本清单 → 400，绝不按旧语义误读新字段污染 host 数据。
+  ///
+  /// 装了 [HostManifestBodyHost] 走字节进字节出（[_handleManifestBody]）；没装走对象接口
+  /// [read] / [merge]，在本 isolate 编解码。
+  Future<shelf.Response>
+  _handleLibraryManifest<M extends CanonicalJsonManifest>(
     shelf.Request request,
     String method,
-    String reqPath,
-    FushiLibraryHostService svc,
-  ) async {
+    HostedManifestKind<M> kind, {
+    required Future<M> Function() read,
+    required Future<M> Function(M incoming) merge,
+  }) async {
     final HostManifestBodyHost? bodies = _manifestBodies;
     if (bodies != null) {
-      return _handleManifestBody(
-        request,
-        method,
-        bodies,
-        HostManifestKind.collections,
-      );
+      return _handleManifestBody(request, method, bodies, kind);
     }
-
+    // charset=utf-8 必带：清单含 CJK，client 用 package:http `.body` 默认按 latin1 解码
+    // 会乱码（同 aggregate / _jsonResponse）。
+    const Map<String, String> jsonHeaders = <String, String>{
+      'Content-Type': 'application/json; charset=utf-8',
+    };
     switch (method) {
       case 'GET':
-        final CollectionManifest manifest = await svc.getCollectionManifest();
         return shelf.Response.ok(
-          manifest.canonicalJson(),
-          // charset=utf-8 必带：合集名含 CJK，client 用 package:http `.body` 默认按
-          // latin1 解码会乱码（同 aggregate / _jsonResponse）。
-          headers: <String, String>{
-            'Content-Type': 'application/json; charset=utf-8',
-          },
+          (await read()).canonicalJson(),
+          headers: jsonHeaders,
         );
       case 'POST':
         final Map<String, dynamic>? json = await readJsonObjectBody(request);
         if (json == null) return shelf.Response(400, body: 'Invalid JSON');
-        CollectionManifest incoming;
+        final M incoming;
         try {
-          incoming = CollectionManifest.fromJson(json);
+          incoming = kind.decode(json);
         } on FormatException catch (e) {
           return shelf.Response(400, body: 'Invalid manifest: $e');
         }
-        final CollectionManifest merged = await svc.mergeCollectionManifest(
-          incoming,
-        );
         return shelf.Response.ok(
-          merged.canonicalJson(),
-          headers: <String, String>{
-            'Content-Type': 'application/json; charset=utf-8',
-          },
+          (await merge(incoming)).canonicalJson(),
+          headers: jsonHeaders,
         );
       default:
         return shelf.Response(405);
     }
   }
 
-  /// 清单端点（合集 / 标签 / 作品图谱）的字节进字节出路径：读库、合并、JSON
+  /// 并集清单端点的字节进字节出路径：读库、合并、JSON
   /// 编解码都在 host 服务的后台所有者里做（`host_manifest_bodies.dart`），这里只搬
   /// 字节——app 当 host 时本 isolate 就是 UI isolate。
   ///
@@ -148,7 +138,7 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
     shelf.Request request,
     String method,
     HostManifestBodyHost host,
-    HostManifestKind kind,
+    HostedManifestKind<CanonicalJsonManifest> kind,
   ) async {
     switch (method) {
       case 'GET':
@@ -194,101 +184,6 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
     }
   }
 
-  /// 标签清单跨设备 live 端点（互联标签同步，`tag_sync.dart`）。
-  ///
-  /// GET /api/library/tags — host 全部宿主的标签时钟清单；
-  /// POST /api/library/tags — client 上报本端清单，host 按 LWW 并入自己 DB，返回
-  /// 并入后的 host 清单。host 不实现 [TagSyncHost] → 404（老 host 同形）。
-  /// 鉴权与容错同 [_handleLibraryCollections]：走 Basic token 全量校验；坏 JSON /
-  /// 非法或高版本清单 → 400，绝不按旧语义误读新字段污染 host 数据。
-  Future<shelf.Response> _handleLibraryTags(
-    shelf.Request request,
-    String method,
-    TagSyncHost host,
-  ) async {
-    final HostManifestBodyHost? bodies = _manifestBodies;
-    if (bodies != null) {
-      return _handleManifestBody(
-        request,
-        method,
-        bodies,
-        HostManifestKind.tags,
-      );
-    }
-    const Map<String, String> jsonHeaders = <String, String>{
-      'Content-Type': 'application/json; charset=utf-8',
-    };
-    switch (method) {
-      case 'GET':
-        final TagManifest manifest = await host.getTagManifest();
-        return shelf.Response.ok(
-          manifest.canonicalJson(),
-          headers: jsonHeaders,
-        );
-      case 'POST':
-        final Map<String, dynamic>? json = await readJsonObjectBody(request);
-        if (json == null) return shelf.Response(400, body: 'Invalid JSON');
-        TagManifest incoming;
-        try {
-          incoming = TagManifest.fromJson(json);
-        } on FormatException catch (e) {
-          return shelf.Response(400, body: 'Invalid manifest: $e');
-        }
-        final TagManifest merged = await host.mergeTagManifest(incoming);
-        return shelf.Response.ok(merged.canonicalJson(), headers: jsonHeaders);
-      default:
-        return shelf.Response(405);
-    }
-  }
-
-  /// 作品图谱清单跨设备 live 端点（互联作品图谱同步，`media_link_sync.dart`）。
-  ///
-  /// GET /api/library/media-links — host 全部作品连接（含建议与墓碑）；
-  /// POST /api/library/media-links — client 上报本端清单，host 按整行 LWW 并入，
-  /// 返回并入后的 host 清单。host 不实现 [MediaLinkSyncHost] → 404。鉴权与容错同
-  /// [_handleLibraryTags]。
-  Future<shelf.Response> _handleLibraryMediaLinks(
-    shelf.Request request,
-    String method,
-    MediaLinkSyncHost host,
-  ) async {
-    final HostManifestBodyHost? bodies = _manifestBodies;
-    if (bodies != null) {
-      return _handleManifestBody(
-        request,
-        method,
-        bodies,
-        HostManifestKind.mediaLinks,
-      );
-    }
-    const Map<String, String> jsonHeaders = <String, String>{
-      'Content-Type': 'application/json; charset=utf-8',
-    };
-    switch (method) {
-      case 'GET':
-        final MediaLinkManifest manifest = await host.getMediaLinkManifest();
-        return shelf.Response.ok(
-          manifest.canonicalJson(),
-          headers: jsonHeaders,
-        );
-      case 'POST':
-        final Map<String, dynamic>? json = await readJsonObjectBody(request);
-        if (json == null) return shelf.Response(400, body: 'Invalid JSON');
-        MediaLinkManifest incoming;
-        try {
-          incoming = MediaLinkManifest.fromJson(json);
-        } on FormatException catch (e) {
-          return shelf.Response(400, body: 'Invalid manifest: $e');
-        }
-        final MediaLinkManifest merged = await host.mergeMediaLinkManifest(
-          incoming,
-        );
-        return shelf.Response.ok(merged.canonicalJson(), headers: jsonHeaders);
-      default:
-        return shelf.Response(405);
-    }
-  }
-
   /// 在线源条目清单跨设备端点（`online_library_sync.dart`）。
   ///
   /// GET — `{"manifests": [...]}`：host 自己的清单（app 当 host）+ 信箱里各设备的；
@@ -304,11 +199,7 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
         final List<OnlineLibraryManifest> manifests = await host
             .getOnlineLibraryManifests();
         return shelf.Response.ok(
-          jsonEncode(<String, Object?>{
-            'manifests': <Map<String, dynamic>>[
-              for (final OnlineLibraryManifest m in manifests) m.toJson(),
-            ],
-          }),
+          jsonEncode(kOnlineLibraryManifestKind.perDeviceLiveBody(manifests)),
           headers: const <String, String>{
             'Content-Type': 'application/json; charset=utf-8',
           },
@@ -319,7 +210,7 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
         if (json == null) return shelf.Response(400, body: 'Invalid JSON');
         final OnlineLibraryManifest incoming;
         try {
-          incoming = OnlineLibraryManifest.fromJson(json);
+          incoming = kOnlineLibraryManifestKind.decode(json);
         } on FormatException catch (e) {
           return shelf.Response(400, body: 'Invalid manifest: $e');
         }

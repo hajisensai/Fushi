@@ -981,8 +981,7 @@
     "fushi/lib/src/ops/op_descriptions_video.dart": 39,
     "fushi/lib/src/ops/op_descriptions_video_organize.dart": 10,
     "fushi/lib/src/ops/op_descriptions_web.dart": 14,
-    "packages/fushi_engine/lib/srs/srs_ctl_ops.dart": 15,
-    "packages/fushi_server/lib/src/admin/admin_ops.dart": 16
+    "packages/fushi_engine/lib/srs/srs_ctl_ops.dart": 15
   },
   "stringRouteRefs": {
     "fushi/lib/src/ops/ctl_url_import_routes.dart": 1,

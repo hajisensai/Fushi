@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,8 +16,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_stamp.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import 'fake_asset_store.dart';
+import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 
 /// BUG-3367：互联视频 / 有声书播放位置此前是纯「取较新时间戳」LWW——两台设备在
 /// 两次同步之间各自看过同一条目，后同步的一端被静默盖掉，用户毫无察觉。现在按
@@ -68,7 +73,7 @@ class _FakePositionBackend extends InterconnectSyncBackend
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => video[id] ?? _pos(0, 0);
 
   @override
@@ -76,7 +81,7 @@ class _FakePositionBackend extends InterconnectSyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     puts.add('video:$id@$positionMs/$updatedAtMs');
     _put(video, id, positionMs, updatedAtMs);
@@ -118,47 +123,39 @@ Future<void> _seedLocalVideoRow(
 }
 
 void main() {
-  group('resolvePlaybackPositionThreeWay', () {
-    BookProgressSyncAction resolve(
+  group('decideRegisterThreeWay（播放位置）', () {
+    RegisterSyncAction resolve(
       PlaybackPosition local,
       PlaybackPosition remote, {
       int? base,
-    }) => resolvePlaybackPositionThreeWay(
+    }) => decideRegisterThreeWay(
+      kPlaybackPositionRegister,
       local: local,
       remote: remote,
-      basePositionMs: base,
+      base: base,
     );
 
     test('一端无记录 → 另一端胜（不算分叉）', () {
-      expect(
-        resolve(_pos(500, 10), _pos(0, 0)),
-        BookProgressSyncAction.pushLocal,
-      );
+      expect(resolve(_pos(500, 10), _pos(0, 0)), RegisterSyncAction.pushLocal);
       expect(
         resolve(_pos(0, 0), _pos(500, 10)),
-        BookProgressSyncAction.applyRemote,
+        RegisterSyncAction.applyRemote,
       );
     });
 
     test('两端都没时间戳（旧数据）→ 取较远位置，相同则已同步', () {
-      expect(
-        resolve(_pos(900, 0), _pos(100, 0)),
-        BookProgressSyncAction.pushLocal,
-      );
+      expect(resolve(_pos(900, 0), _pos(100, 0)), RegisterSyncAction.pushLocal);
       expect(
         resolve(_pos(100, 0), _pos(900, 0)),
-        BookProgressSyncAction.applyRemote,
+        RegisterSyncAction.applyRemote,
       );
-      expect(
-        resolve(_pos(100, 0), _pos(100, 0)),
-        BookProgressSyncAction.synced,
-      );
+      expect(resolve(_pos(100, 0), _pos(100, 0)), RegisterSyncAction.synced);
     });
 
     test('位置相同、时间戳不同 → 已同步（只对齐时间戳）', () {
       expect(
         resolve(_pos(700, 10), _pos(700, 99), base: 100),
-        BookProgressSyncAction.synced,
+        RegisterSyncAction.synced,
       );
     });
 
@@ -166,50 +163,47 @@ void main() {
       // 本端动了、host 停在基线——哪怕 host 时间戳更新（例如只是打开过）也是本端胜。
       expect(
         resolve(_pos(800, 10), _pos(100, 999), base: 100),
-        BookProgressSyncAction.pushLocal,
+        RegisterSyncAction.pushLocal,
       );
       expect(
         resolve(_pos(100, 999), _pos(800, 10), base: 100),
-        BookProgressSyncAction.applyRemote,
+        RegisterSyncAction.applyRemote,
       );
     });
 
     test('有基线：两端都偏离且不同 → 冲突（此前 LWW 会静默盖掉一端）', () {
       expect(
         resolve(_pos(800, 10), _pos(300, 20), base: 100),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
     });
 
     // BUG-4435：无基线时不再比较两台设备各自的墙钟——时钟偏快的一端会静默盖掉
-    // 另一端；与书籍进度 resolveBookProgressThreeWay 同口径判冲突。
+    // 另一端；与书籍进度同一份 decideRegisterThreeWay 判冲突。
     test('无基线、两端有戳且位置不同 → 冲突，不比较跨设备墙钟', () {
       // host 戳更新（修复前 LWW 判 applyRemote）。
       expect(
         resolve(_pos(800, 10), _pos(300, 20)),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
       // 本端戳更新（修复前 LWW 判 pushLocal）。
       expect(
         resolve(_pos(800, 30), _pos(300, 20)),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
       // 戳相等（修复前取较远位置）。
       expect(
         resolve(_pos(800, 20), _pos(300, 20)),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
       expect(
         resolve(_pos(300, 20), _pos(800, 20)),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
     });
 
     test('无基线但位置相同 → 已同步（不判冲突）', () {
-      expect(
-        resolve(_pos(800, 10), _pos(800, 20)),
-        BookProgressSyncAction.synced,
-      );
+      expect(resolve(_pos(800, 10), _pos(800, 20)), RegisterSyncAction.synced);
     });
   });
 
@@ -355,7 +349,7 @@ void main() {
             kind: PlaybackPositionKind.video,
           );
 
-      final PlaybackPosition local = await sync.localPosition('v1');
+      final PlaybackPosition local = await sync.localValue('v1');
       expect(local, _pos(800000, 1000));
       // nowMs 落后于 host 戳（本机时钟慢）：抬戳只能取 host + 1。
       await sync.pushLocal(
@@ -399,7 +393,7 @@ void main() {
 
       final PlaybackPosition agreed = (await sync.pushLocal(
         'vp',
-        local: await sync.localPosition('vp'),
+        local: await sync.localValue('vp'),
         remote: _pos(100000, poison),
         nowMs: now,
       )).agreed;
@@ -420,15 +414,16 @@ void main() {
         updatedAtMs: capFutureSyncStamp(agreed.updatedAtMs, nowMs: now),
       );
       backend.puts.clear();
-      final PlaybackPosition local = await sync.localPosition('vp');
-      final PlaybackPosition remote = await sync.remotePosition('vp');
+      final PlaybackPosition local = await sync.localValue('vp');
+      final PlaybackPosition remote = await sync.remoteValue('vp');
       expect(
-        resolvePlaybackPositionThreeWay(
+        decideRegisterThreeWay(
+          kPlaybackPositionRegister,
           local: local,
           remote: remote,
-          basePositionMs: await sync.baseline('vp'),
+          base: await sync.baseline('vp'),
         ),
-        BookProgressSyncAction.synced,
+        RegisterSyncAction.synced,
       );
       await sync.alignSynced('vp', local: local, remote: remote);
       expect(backend.puts, isEmpty, reason: '对齐后每轮都 PUT 就是这个 bug');
@@ -462,14 +457,15 @@ void main() {
       await host.putRemoteVideoPosition('relay', 900, 3000);
 
       // A 下轮 sweep。
-      final PlaybackPosition local = await syncA.localPosition('relay');
-      final PlaybackPosition remote = await syncA.remotePosition('relay');
-      final BookProgressSyncAction action = resolvePlaybackPositionThreeWay(
+      final PlaybackPosition local = await syncA.localValue('relay');
+      final PlaybackPosition remote = await syncA.remoteValue('relay');
+      final RegisterSyncAction action = decideRegisterThreeWay(
+        kPlaybackPositionRegister,
         local: local,
         remote: remote,
-        basePositionMs: await syncA.baseline('relay'),
+        base: await syncA.baseline('relay'),
       );
-      expect(action, BookProgressSyncAction.applyRemote, reason: '顺序接力不是分叉');
+      expect(action, RegisterSyncAction.applyRemote, reason: '顺序接力不是分叉');
       await syncA.applyRemote('relay', remote, local: local);
       expect(
         await dbA.getPrefTyped<int>(videoRemotePositionPrefKey('relay'), 0),
@@ -493,7 +489,7 @@ void main() {
       await sync.applyRemote(
         'v2',
         _pos(250000, 7000),
-        local: await sync.localPosition('v2'),
+        local: await sync.localValue('v2'),
       );
       final VideoBookRow row = (await db.getVideoBookByBookUid('v2'))!;
       expect(row.lastPositionMs, 250000);
@@ -503,7 +499,7 @@ void main() {
       await sync.applyRemote(
         'stream',
         _pos(90000, 8000),
-        local: await sync.localPosition('stream'),
+        local: await sync.localValue('stream'),
       );
       expect(await db.getVideoBookByBookUid('stream'), isNull);
       expect(
@@ -589,7 +585,7 @@ void main() {
       expect(
         await loadPlaybackPositionConflicts(
           db: db,
-          backend: Object(),
+          backend: FakeSyncBackend(FakeAssetStore()),
           conflicts: <SyncConflict>[
             SyncConflict(
               assetKey: 'x',

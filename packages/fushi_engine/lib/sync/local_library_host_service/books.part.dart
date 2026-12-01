@@ -190,7 +190,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
           (probe.hasMangaChapterDirs ||
               _servesOnlineMangaChapters(_onlineMangaReader, r)),
       mangaReadingMode: r.mangaReadingMode,
-      mangaReaderOverrides: _readerOverrideMap(readerOverridesByUid[r.uid]),
+      mangaReaderOverridesJson: _readerOverridesJson(
+        readerOverridesByUid[r.uid],
+      ),
       mangaReaderOverrideUpdatedAt: readerOverridesByUid[r.uid]?.updatedAt ?? 0,
       mangaReaderOverrideDeleted: readerOverridesByUid[r.uid]?.deleted ?? false,
       hasEmbeddedCover: coverPath != null,
@@ -229,19 +231,13 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     );
   }
 
-  Map<String, Object?> _readerOverrideMap(MangaReaderOverrideRow? row) {
-    if (row == null || row.deleted || row.overridesJson.isEmpty) {
-      return const <String, Object?>{};
-    }
+  /// 库行覆写文本 → 书目下发的规范化 JSON 对象文本（墓碑 / 空 / 坏文本 = `'{}'`）。
+  String _readerOverridesJson(MangaReaderOverrideRow? row) {
+    if (row == null || row.deleted || row.overridesJson.isEmpty) return '{}';
     try {
-      final Object? decoded = jsonDecode(row.overridesJson);
-      if (decoded is! Map) return const <String, Object?>{};
-      return <String, Object?>{
-        for (final MapEntry<Object?, Object?> e in decoded.entries)
-          e.key.toString(): e.value,
-      };
-    } catch (_) {
-      return const <String, Object?>{};
+      return canonicalMangaReaderOverridesJson(jsonDecode(row.overridesJson));
+    } on FormatException {
+      return '{}';
     }
   }
 
@@ -516,7 +512,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   }
 
   /// 带回执与可选前置条件的书进度写入（BUG-4431，[LivePositionWriteHost]）。判定口径
-  /// 只在 [resolveLiveBookProgressWrite] 一处。
+  /// 只在 [resolveRegisterWrite] 一处。
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {
@@ -552,7 +548,8 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         // 未来时间戳防护在判定函数里：上报戳截到 host 当前时刻 + 余量，已存的
         // 超限毒戳按 0 比较。
         final ({LiveWriteResult result, RemoteBookProgress next}) decision =
-            resolveLiveBookProgressWrite(
+            resolveRegisterWrite(
+              kBookProgressRegister,
               current: current,
               incoming: progress,
               expected: expected,

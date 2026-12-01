@@ -73,6 +73,11 @@ class _Host implements InterconnectMusicTransport {
   }
 
   @override
+  Future<Map<String, Object?>?> capabilities({
+    required Duration timeout,
+  }) async => (await send('GET', '/api/capabilities', timeout: timeout)).json;
+
+  @override
   void close() {}
 }
 

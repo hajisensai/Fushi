@@ -1,13 +1,11 @@
 import 'dart:io';
 
-import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -18,6 +16,11 @@ import 'package:fushi/src/settings/settings_schema_widgets.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// UI/UX 重构 PR-5 守卫：
 /// 1. 宽屏设置默认选中分类取 schema 首个可见分类（不再硬编码某个 id）。
@@ -25,6 +28,7 @@ import '../helpers/test_platform_services.dart';
 /// 3. 值控件行（Switch/Slider/Stepper/Segmented/内联 Picker）转发 showIcon，
 ///    schema 层 showIcons 真正生效（同卡片左栏图标对齐）。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   group('默认选中分类 = schema 首项（源码守卫）', () {
     test('settings_home_page 不再硬编码 appearance 默认值', () {
       final String home = File(
@@ -58,12 +62,8 @@ void main() {
     }) async {
       // 制卡页的「卡片去向」分区挂着交给互联服务端的两项，它们的 visible 读互联
       // 开关（SyncRepository → AppModel.database）；真实运行时数据库恒已打开，
-      // 替身同样要接一个内存库，展平搜索索引时才能求值这些门控。
-      final FushiDatabase db = FushiDatabase.forTesting(
-        NativeDatabase.memory(),
-      );
-      addTearDown(db.close);
-      final AppModel appModel = _TestAppModel()..wireDatabaseForTesting(db);
+      // 替身构造时接上宿主那份内存库（[wireMemoryHost]），展平搜索索引时才能求值。
+      final AppModel appModel = _TestAppModel();
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -300,7 +300,9 @@ void main() {
 /// 轻量 AppModel：schema 构建/搜索展平只求值 visibility 谓词与本测试自带的
 /// item 闭包，不触碰真实子系统。
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 }
 
 class _SearchAnkiRepository implements BaseAnkiRepository {

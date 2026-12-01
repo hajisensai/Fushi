@@ -17,16 +17,14 @@ import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
 
-/// The "原盘默认进入菜单" setting as seen from [context]. Detail pages are plain
-/// StatefulWidgets whose widget tests run without a ProviderScope; there the
-/// default (on) applies. Reads once, registers no rebuild dependency.
-bool discOpenMenuByDefaultOf(BuildContext context) {
-  final InheritedElement? element = context
-      .getElementForInheritedWidgetOfExactType<UncontrolledProviderScope>();
-  final Widget? scope = element?.widget;
-  if (scope is! UncontrolledProviderScope) return true;
-  return scope.container.read(appProvider).videoDiscOpenMenuByDefault;
-}
+/// The "原盘默认进入菜单" setting as seen from [context]. Reads once, registers
+/// no rebuild dependency. Detail pages live under the root ProviderScope (tests
+/// mount one and inject preferences); without one this throws instead of
+/// passing the default off as the user's setting.
+bool discOpenMenuByDefaultOf(BuildContext context) => ProviderScope.containerOf(
+  context,
+  listen: false,
+).read(appProvider).videoDiscOpenMenuByDefault;
 
 /// The platform the disc-menu capability rule is evaluated for.
 DiscMenuPlatform currentDiscMenuPlatform() {

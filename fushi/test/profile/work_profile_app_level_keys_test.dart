@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -81,9 +82,9 @@ void main() {
   Future<FushiShortcutRegistry> restartAndLoadRegistry() async {
     vm.leaveWorkSession(player);
     expect(scope.active, isNull);
-    await source.refreshPreferencesFromDb();
+    await MediaSource.reloadSharedPreferences();
     final FushiShortcutRegistry registry = FushiShortcutRegistry();
-    await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+    loadShortcutRegistry(registry, appPrefsCore(db), TargetPlatform.windows);
     return registry;
   }
 
@@ -108,7 +109,7 @@ void main() {
         value: PrefCodec.encode(28.0),
       ),
     );
-    await source.refreshPreferencesFromDb();
+    await MediaSource.reloadSharedPreferences();
   });
 
   tearDown(() async {
@@ -125,7 +126,7 @@ void main() {
       mediaType: ProfileMediaKind.epub,
     );
     expect(scope.active?.profileId, boundId, reason: '作品会话已装上');
-    await source.refreshPreferencesFromDb();
+    await MediaSource.reloadSharedPreferences();
   }
 
   test('应用级键不是作品级键；阅读器其它键仍随作品走', () {
@@ -143,8 +144,9 @@ void main() {
 
   test('作品会话期间改快捷键落全局 preferences，重启后 loadShortcutRegistry 读到', () async {
     await openBoundWork();
-    expect(scope.overrides(readerFontDbKey), isTrue);
-    expect(scope.overrides(shortcutDbKey), isFalse);
+    expect(scope.isActive, isTrue);
+    expect(scope.covers(readerFontDbKey), isTrue);
+    expect(scope.covers(shortcutDbKey), isFalse);
 
     final FushiShortcutRegistry live = FushiShortcutRegistry();
     live.loadFromJsonString(customJson, TargetPlatform.windows);
@@ -201,7 +203,7 @@ void main() {
     await openBoundWork();
     expect(scope.active?.prefs.containsKey(shortcutDbKey), isFalse);
     final FushiShortcutRegistry registry = FushiShortcutRegistry();
-    await loadShortcutRegistry(registry, source, TargetPlatform.windows);
+    loadShortcutRegistry(registry, appPrefsCore(db), TargetPlatform.windows);
     expect(
       resolveG(registry),
       ShortcutAction.videoTogglePlayPause,

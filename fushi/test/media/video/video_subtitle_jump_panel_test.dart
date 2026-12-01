@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import '../../helpers/glass_unwrap.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import '../../helpers/shortcut_scope.dart';
 
 AudioCue _cue(int i, int s, int e, String text) => AudioCue()
   ..bookKey = 'video/1'
@@ -25,8 +26,10 @@ AudioCue _cue(int i, int s, int e, String text) => AudioCue()
   ..endMs = e
   ..audioFileIndex = 0;
 
-Widget _wrap(Widget child) => MaterialApp(
-  home: Scaffold(body: Stack(children: <Widget>[child])),
+Widget _wrap(Widget child) => withShortcutScope(
+  MaterialApp(
+    home: Scaffold(body: Stack(children: <Widget>[child])),
+  ),
 );
 
 String _sourceBetween(String source, String start, String end) {

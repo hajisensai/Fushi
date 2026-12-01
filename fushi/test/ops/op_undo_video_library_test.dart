@@ -30,20 +30,16 @@ import '../helpers/test_platform_services.dart';
 /// JSON（与持久化进 `ai_agent_actions` 后再撤销同一形态）。
 
 class _TestAppModel extends AppModel {
-  _TestAppModel(this._db, this._prefs) : super(testPlatformServices());
+  _TestAppModel(this._db, PreferencesRepository prefs)
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(prefs);
+  }
 
   final FushiDatabase _db;
-  final PreferencesRepository _prefs;
   VideoSubtitleBackfillService? backfill;
 
   @override
   FushiDatabase get database => _db;
-
-  @override
-  PreferencesRepository get prefsRepo => _prefs;
-
-  @override
-  bool get isMigrationReadonly => false;
 
   @override
   VideoSubtitleBackfillService? get videoSubtitleBackfillService => backfill;
@@ -301,7 +297,7 @@ void main() {
     );
     String path = pattern;
     params.forEach((String k, String v) => path = path.replaceAll(':$k', v));
-    return op.route.handler(
+    return op.route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }

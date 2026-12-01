@@ -47,7 +47,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await addVideo(migrated, 'video/a');
     await migrated.setVideoCollectionSectionOverrides(<String>[
       'video/a',

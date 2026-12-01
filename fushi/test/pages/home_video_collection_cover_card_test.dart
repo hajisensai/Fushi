@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 合集封面卡渲染守卫（用户拍板 2026-07-22：视频页合集从全宽横排行改回封面卡，
 /// 「一进去就是封面，跟小说那种一样，一眼认出是哪部」）：
@@ -176,11 +177,13 @@ void main() {
       appProvider.overrideWith((ref) => appModel),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: VideoBookRepository(db),
-            section: VideoLibrarySection.series,
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: VideoBookRepository(db),
+              section: VideoLibrarySection.series,
+            ),
           ),
         ),
       ),

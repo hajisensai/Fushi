@@ -58,6 +58,17 @@ final Map<String, Future<void> Function(AppModel model)> _closeBoundaries =
       'retryInitialise': (AppModel model) => model.retryInitialise(),
     };
 
+/// 本代会话有没有词典仓库（`AppModel.dictRepo` 没有开着的会话就抛 [PrefsNotLoadedError]，
+/// BUG-5637 删掉了 `isDictionaryRepoReady`）。
+bool _hasDictRepo(AppModel model) {
+  try {
+    model.dictRepo;
+    return true;
+  } on PrefsNotLoadedError {
+    return false;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -77,14 +88,14 @@ void main() {
       model.databaseCloseNotifier.addListener(() => closeSignals++);
       final VideoSpecsService specs = model.videoSpecsService;
       expect(model.isDatabaseReady, isTrue);
-      expect(model.isDictionaryRepoReady, isTrue);
+      expect(_hasDictRepo(model), isTrue);
 
       await _closeBoundaries[boundary]!(model);
 
       expect(db.closeCalls, 1);
       expect(closeSignals, 1);
       expect(model.isDatabaseReady, isFalse);
-      expect(model.isDictionaryRepoReady, isFalse);
+      expect(_hasDictRepo(model), isFalse);
       expect(
         ExitFlushRegistry.instance.callbackCount,
         0,
@@ -236,7 +247,7 @@ void main() {
     expect(identical(model.dictRepo, oldRepo), isFalse);
     expect(identical(model.galgameRepo, oldGalgame), isFalse);
     expect(identical(model.onlineMangaReshelf, oldReshelf), isFalse);
-    expect(model.isDictionaryRepoReady, isTrue);
+    expect(_hasDictRepo(model), isTrue);
     expect(model.isDatabaseReady, isTrue);
     expect(next.closeCalls, 0);
 
@@ -329,7 +340,7 @@ void main() {
     model.dispose();
     await pumpEventQueue();
 
-    expect(model.isDictionaryRepoReady, isFalse);
+    expect(_hasDictRepo(model), isFalse);
     expect(ExitFlushRegistry.instance.callbackCount, 0);
     expect(collectionsSyncWatcherInstalledForTest, isFalse);
     expect(

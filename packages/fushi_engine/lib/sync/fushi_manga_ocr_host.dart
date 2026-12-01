@@ -24,6 +24,7 @@
 /// 构造参数 + 路由分发 + capabilities 字段三处最小接线（见该文件）。
 library;
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -467,7 +468,7 @@ class MangaOcrHostJobManager {
         final String digest = (await _contentHasher(
           staging.path,
         )).toLowerCase();
-        if (isMangaOcrContentSha256(digest)) sha256 = digest;
+        if (isSha256Hex(digest)) sha256 = digest;
       } on Object catch (error, stack) {
         engineLog.log('MangaOcrHostJobManager.uploadPage hash', error, stack);
       }
@@ -528,7 +529,7 @@ class MangaOcrHostJobManager {
       }
       names.add(name);
       final Object? rawSha = entry['sha256'];
-      if (rawSha is String && isMangaOcrContentSha256(rawSha.toLowerCase())) {
+      if (rawSha is String && isSha256Hex(rawSha.toLowerCase())) {
         hashes[name] = rawSha.toLowerCase();
       }
     }

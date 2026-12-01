@@ -306,8 +306,8 @@ void main() {
         handler: (OpArgs args) async => ++ran,
         gates: <OpParam, OpGateRule>{_gateParam: OpGateRule(refusal: refusal)},
       );
-      await expectLater(op.route.handler(call()), refused);
-      await expectLater(op.route.handler(call(confirm: false)), refused);
+      await expectLater(op.route.invoke(call()), refused);
+      await expectLater(op.route.invoke(call(confirm: false)), refused);
       final OpInvoker invoker = OpInvoker(
         OpCatalog.build(<CtlRoute>[op.route], const <OpDescription>[]),
       );
@@ -316,7 +316,7 @@ void main() {
         refused,
       );
       expect(ran, 0);
-      expect(await op.route.handler(call(confirm: true)), 1);
+      expect(await op.route.invoke(call(confirm: true)), 1);
       final OpInvocation invoked = await invoker.invoke(
         'thing.wipe',
         const <String, Object?>{},
@@ -344,12 +344,12 @@ void main() {
           ),
         },
       );
-      await expectLater(op.route.handler(call()), refused);
+      await expectLater(op.route.invoke(call()), refused);
       expect(order, isEmpty);
-      expect(await op.route.handler(call(confirm: true)), 'done');
+      expect(await op.route.invoke(call(confirm: true)), 'done');
       expect(order, <String>['granted', 'run']);
       // 同意已记下：之后不带表态参数也放行，不再记一次。
-      expect(await op.route.handler(call()), 'done');
+      expect(await op.route.invoke(call()), 'done');
       expect(order, <String>['granted', 'run', 'run']);
     });
 
@@ -359,7 +359,7 @@ void main() {
         gates: <OpParam, OpGateRule>{_gateParam: OpGateRule(refusal: refusal)},
       );
       await expectLater(
-        op.route.handler(
+        op.route.invoke(
           const CtlCall(
             method: 'POST',
             path: '/api/admin/things/wipe',
@@ -1099,7 +1099,7 @@ void main() {
       expect(op.route.op, same(op));
       expect(op.route.method, 'GET');
       expect(op.route.pattern, '/api/admin/things/:key');
-      final Object? result = await op.route.handler(
+      final Object? result = await op.route.invoke(
         const CtlCall(
           method: 'GET',
           path: '/api/admin/things/k',
@@ -1110,7 +1110,7 @@ void main() {
       expect(result, <String, Object?>{'limit': 3});
       // HTTP 直连与进程内同一口径：未声明的参数 400。
       await expectLater(
-        op.route.handler(
+        op.route.invoke(
           const CtlCall(
             method: 'GET',
             path: '/api/admin/things/k',

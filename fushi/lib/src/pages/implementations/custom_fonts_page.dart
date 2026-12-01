@@ -494,7 +494,7 @@ Future<void> persistCustomFontState({
       jsonEncode(entry.value),
     );
   }
-  await settings.refreshFromDb();
+  await settings.initialise();
   await appModel.refreshAppFont();
   // 平台门在**取单例之前**：GalHookTextOverlayController.instance 会把整套 galgame
   // 单例图（含 GalIngameLookupController 与它挂上去、永不释放的监听器）建起来。
@@ -538,7 +538,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         // completed. The base state populated this read-only cache in
         // super.initState(), specifically for lifecycle-safe initialization.
         settings = ReaderSettings(appModelNoUpdate.database);
-        await settings.refreshFromDb();
+        await settings.initialise();
         ReaderFushiSource.readerSettings = settings;
       }
       _settings = settings;
@@ -551,7 +551,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         _fonts = customFontCatalogRowsFromState(state);
         _fontsLoading = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('CustomFontsPage.initializeFonts', e, stack);
       if (!mounted) return;
       setState(() => _fontsLoading = false);
@@ -2218,8 +2218,8 @@ class _RecommendedFontsPageState extends State<RecommendedFontsPage> {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final List<RecommendedFont> selectable = _selectable;
-    return AdaptiveSettingsScaffold(
-      title: Text(t.custom_fonts_recommended),
+    return SettingsKitScaffold.list(
+      title: t.custom_fonts_recommended,
       bottom: _selected.isEmpty
           ? null
           : BatchActionBar(

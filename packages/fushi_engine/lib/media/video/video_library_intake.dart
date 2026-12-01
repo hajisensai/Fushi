@@ -143,16 +143,21 @@ sealed class VideoAdmission {
   final VideoRowPreparer prepare;
 }
 
-/// 本机文件。[subtitlePath] 是新位置上的 sidecar 字幕：认出搬家、旧字幕已失效时跟着换。
+/// 新位置上的 sidecar 字幕（没有为 null）。惰性：只在认出搬家、旧字幕已失效时才问——
+/// 来源扫描挑字幕可能要读候选正文判繁简（`pickSidecarWithScriptSniff`），已在库的复用行
+/// 不该为它读盘。
+typedef VideoSidecarSubtitleResolver = Future<String?> Function();
+
+/// 本机文件。[movedSubtitle] 给出新位置上的 sidecar 字幕：认出搬家、旧字幕已失效时跟着换。
 final class LocalVideoFileAdmission extends VideoAdmission {
   const LocalVideoFileAdmission({
     required super.path,
     required super.prepare,
     super.identity,
-    this.subtitlePath,
+    this.movedSubtitle,
   });
 
-  final String? subtitlePath;
+  final VideoSidecarSubtitleResolver? movedSubtitle;
 }
 
 /// 原盘标题（蓝光 `.mpls` / DVD title）。
@@ -663,13 +668,14 @@ class VideoLibraryIntake {
     }
     // 首次扫到搬家后的文件：原行改指新路径，进度 / 字幕 cue / 标签 / 合集归属 / 统计全在
     // 原 bookUid 上，原样保住。字幕 sidecar 只在旧字幕已失效、新位置有字幕时才跟着换。
-    final String? newSubtitle = item is LocalVideoFileAdmission
-        ? item.subtitlePath
-        : null;
     s.moves[candidate.videoPath] = item.path;
-    if (newSubtitle != null &&
+    final VideoSidecarSubtitleResolver? movedSubtitle =
+        item is LocalVideoFileAdmission ? item.movedSubtitle : null;
+    if (movedSubtitle != null &&
         await isDeadLocalVideoCompanion(candidate.subtitleSource)) {
-      s.moves[candidate.subtitleSource!] = newSubtitle;
+      if (await movedSubtitle() case final String newSubtitle) {
+        s.moves[candidate.subtitleSource!] = newSubtitle;
+      }
     }
     s.moves.addAll(
       await movedVideoCompanionFiles(

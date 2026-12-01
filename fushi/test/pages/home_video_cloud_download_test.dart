@@ -35,6 +35,7 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../sync/fake_asset_store.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 多端库联合视图 §2.2/§2.6：云后端「上传视频文件」推上去的 `__videos__` 资产，经
 /// [CloudRemoteVideoClient] 适配成主网格云视频占位卡（云角标 ☁）+ 点击下载整文件入库。
@@ -105,18 +106,20 @@ void main() {
       appProvider.overrideWith((ref) => appModel),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: repo,
-            // #792 分区化：home 分区只渲染 dashboard 概览，云占位卡所在的
-            // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
-            section: VideoLibrarySection.allVideos,
-            // 互联 client 缺省 → _resolveRemoteVideoClient 返 null，走云后端分支。
-            cloudRemoteVideoClientLoader: () async => cloud,
-            remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: repo,
+              // #792 分区化：home 分区只渲染 dashboard 概览，云占位卡所在的
+              // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
+              section: VideoLibrarySection.allVideos,
+              // 互联 client 缺省 → _resolveRemoteVideoClient 返 null，走云后端分支。
+              cloudRemoteVideoClientLoader: () async => cloud,
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
+                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+            ),
           ),
         ),
       ),

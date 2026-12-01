@@ -183,7 +183,7 @@ void main() {
         paths: paths,
         log: ServerLog(file: File(p.join(tmp.path, 'server.log'))),
       );
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
       final HeadlessHost host = HeadlessHost(
         srsRwkvHttpClient: noNetworkHttpClient,

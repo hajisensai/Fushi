@@ -22,6 +22,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 游戏卡封面入口守卫：视频/合集早就能自定义封面，游戏库过去只有「重命名 / 移除」，
 /// `GalgameEntry.coverPath` 字段无人写 → 每张卡永远是默认手柄图标。
@@ -67,9 +68,11 @@ void main() {
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((_) => appModel)],
         child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: navKey,
-            home: const FushiFocusRoot(child: GamesLibraryPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              navigatorKey: navKey,
+              home: const FushiFocusRoot(child: GamesLibraryPage()),
+            ),
           ),
         ),
       ),

@@ -1,11 +1,11 @@
 // 反馈修复进度（契约第 6 节）：按用户当前更新通道 + 本机平台 + 本机版本，算出该给反馈人
 // 看哪句话。版本比较复用更新器判据；本机构建属于哪个通道由版本串判定，跨通道不比较。
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/feedback/feedback_fix_progress.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
 
 const int _now = 1760000000000;

@@ -13,8 +13,11 @@ import 'package:fushi/src/media/torrent/anime_download_service.dart';
 import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend.dart'
+    show TorrentPhase;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _AppModel extends AppModel {
   _AppModel(this.store) : super(testPlatformServices());
@@ -55,9 +58,11 @@ void main() {
     AnimeDownloadPlanStore store,
     ValueChanged<List<DownloadTaskEntry>> onTasks,
   ) async {
+    final _AppModel app = _AppModel(store);
+    await ensureMemoryPrefs(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [appProvider.overrideWith((ref) => _AppModel(store))],
+        overrides: [appProvider.overrideWith((ref) => app)],
         child: TranslationProvider(
           child: MaterialApp(
             home: Scaffold(
@@ -197,7 +202,7 @@ void main() {
       downloadedBytes: 12,
       uploadedBytes: 0,
       numPeers: 0,
-      state: 'pausedDL',
+      phase: TorrentPhase.paused,
       amountLeft: 12,
     );
     expect(entry(game, stats: paused).status, DownloadTaskStatus.paused);
@@ -219,7 +224,7 @@ void main() {
     downloadedBytes: 100,
     uploadedBytes: 10,
     numPeers: 4,
-    state: 'downloading',
+    phase: TorrentPhase.downloading,
     amountLeft: 900,
   );
 
@@ -236,7 +241,7 @@ void main() {
       downloadedBytes: 1000,
       uploadedBytes: 50,
       numPeers: 2,
-      state: 'stalledUP',
+      phase: TorrentPhase.seeding,
       amountLeft: 0,
     );
     final DownloadTaskEntry seeded = entry(game, stats: seeding);

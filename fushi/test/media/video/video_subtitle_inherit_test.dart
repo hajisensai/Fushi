@@ -96,11 +96,11 @@ void main() {
           _row('ep1', subtitleSource: 'embedded:1', lastPlayedAt: 100),
           _row(
             'ep3',
-            subtitleSource: SubtitleSource.offSentinel,
+            subtitleSource: const SubtitleTrackOff().persisted,
             lastPlayedAt: 200,
           ),
         ], currentBookUid: 'ep2')?.subtitleSource,
-        SubtitleSource.offSentinel,
+        const SubtitleTrackOff().persisted,
       );
     });
 
@@ -137,7 +137,7 @@ void main() {
       expect(
         inheritedSubtitleIntent((
           videoPath: '/media/Show/ep1.mkv',
-          subtitleSource: SubtitleSource.offSentinel,
+          subtitleSource: const SubtitleTrackOff().persisted,
         )),
         isA<InheritSubtitleOff>(),
       );

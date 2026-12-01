@@ -19,9 +19,12 @@ import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/models/module_id.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _TargetAppModel extends AppModel {
-  _TargetAppModel({this.srsModuleOn = true}) : super(testPlatformServices());
+  _TargetAppModel({this.srsModuleOn = true}) : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final bool srsModuleOn;
   SrsMiningTarget _target = SrsMiningTarget.anki;
@@ -88,7 +91,12 @@ const List<String> _srsEntries = <String>[
   'card_creation.srs.background_mining',
 ];
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late SettingsDestination dest;

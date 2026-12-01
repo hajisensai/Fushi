@@ -224,9 +224,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'delete_prompt_remembered_choices',
   'design_system',
-  // bool（默认 false）：Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出
-  // （desktop_tray.dart）。
-  'desktop_close_to_tray',
   'dictionary_entry_font_size',
   'dictionary_update_interval',
   // 发现页「全部源」聚合排除的内置源 id（逗号分隔，默认空）。String，读写见

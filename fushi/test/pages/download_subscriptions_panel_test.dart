@@ -54,7 +54,9 @@ class _MemoryPlanStore extends AnimeDownloadPlanStore {
       const <AnimeDownloadPlan>[];
 }
 
-class _NoopBackend implements TorrentBackend {
+class _NoopBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   @override
   Future<bool> addTorrent(
     String magnetOrUrl, {
@@ -87,19 +89,26 @@ class _NoopBackend implements TorrentBackend {
       const <TorrentFileEntry>[];
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'noop';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('noop');
 }
 
 class _FakeAppModel extends AppModel {
   _FakeAppModel(this.store, this.planStore, this.service)
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    // M3E 任务中心（468ceed6a93）起浏览页 initState 读「下载执行设备」偏好给
+    // 汇总卡的设备 chip：接一个落在同一内存库上的真偏好仓库（空库 = 本机）。
+    wirePreferencesForTesting(PreferencesRepository(database));
+  }
 
   final _MemorySubscriptionStore store;
   final _MemoryPlanStore planStore;
@@ -133,15 +142,9 @@ class _FakeAppModel extends AppModel {
 
   @override
   FushiDatabase get database =>
-      testDatabase ??= FushiDatabase.forTesting(NativeDatabase.memory());
-
-  /// M3E 任务中心（468ceed6a93）起浏览页 initState 读「下载执行设备」偏好给
-  /// 汇总卡的设备 chip；给一个落在同一内存库上的真偏好仓库（空库 = 本机）。
-  PreferencesRepository? testPrefsRepo;
-
-  @override
-  PreferencesRepository get prefsRepo =>
-      testPrefsRepo ??= PreferencesRepository(database);
+      testDatabase ??= FushiDatabase.forTesting(NativeDatabase.memory())
+        // 刚建的空内存库：偏好表是空的，直接当作已装载（这里是同步 getter，没法 await load）。
+        ..prefsCore.seedRows(const <String, String>{});
 
   /// 发现排第一后，「下载」左邻在有小说在线源的平台上是「扩展」页签，它会建
   /// LNReader 管理器（根目录在数据库目录下）；给一个临时目录让它建得起来。

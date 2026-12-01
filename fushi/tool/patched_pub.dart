@@ -296,40 +296,43 @@ List<PatchTarget> readTargets(String repoRoot) {
       );
     } else {
       final String sha = _baseName(git.single).substring(link.length + 1);
-      targets.add(
-        GitTarget(link, git.single, sha, gitUrlFor(repoRoot, link, sha)),
-      );
+      targets.add(GitTarget(link, git.single, sha, gitUrlFor(repoRoot, link)));
     }
   }
   return targets;
 }
 
-/// The git URL of [repo] at [sha], taken from the workspace pubspecs' `git:` blocks.
-String gitUrlFor(String repoRoot, String repo, String sha) {
-  final List<File> pubspecs = <File>[
-    File('$repoRoot/pubspec.yaml'),
-    File('$repoRoot/fushi/pubspec.yaml'),
-    ...?_listDirs(
-      '$repoRoot/packages',
-    )?.map((Directory d) => File('${d.path}/pubspec.yaml')),
-  ];
-  final RegExp url = RegExp(
-    r'''^\s+url:\s*["']?(\S+?)["']?\s*$''',
-    multiLine: true,
-  );
-  for (final File f in pubspecs) {
-    if (!f.existsSync()) continue;
-    final String text = f.readAsStringSync();
-    if (!text.contains(sha)) continue;
-    for (final RegExpMatch m in url.allMatches(text)) {
-      final String u = m.group(1)!;
-      final String base = u.split('/').last.replaceAll(RegExp(r'\.git$'), '');
-      if (base == repo) return u;
+/// `<repo>` -> upstream git URL, from ci/patches/git.urls.
+///
+/// The Dart side writes a git dependency's sha in exactly one place (the
+/// `ci/patches/git/<repo>-<sha>/` dir name) and its URL in exactly one place
+/// (this file): workspace members depend on the overridden packages with
+/// `any`, so no pubspec carries a `git:` block for them.
+Map<String, String> readGitUrls(String repoRoot) {
+  final File f = File('$repoRoot/ci/patches/git.urls');
+  if (!f.existsSync()) return <String, String>{};
+  final Map<String, String> urls = <String, String>{};
+  for (final String raw in f.readAsLinesSync()) {
+    final String line = raw.trim();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    final List<String> parts = line.split(RegExp(r'\s+'));
+    if (parts.length != 2 || !parts[0].contains('://')) {
+      throw PatchedPubException('ci/patches/git.urls: bad line "$line"');
     }
+    urls[parts[1]] = parts[0];
   }
-  throw PatchedPubException(
-    'ci/patches/git/$repo-$sha/ has no matching `git: url: .../$repo.git` + `ref: $sha` in the workspace pubspecs',
-  );
+  return urls;
+}
+
+/// The git URL of [repo], from ci/patches/git.urls.
+String gitUrlFor(String repoRoot, String repo) {
+  final String? url = readGitUrls(repoRoot)[repo];
+  if (url == null) {
+    throw PatchedPubException(
+      'ci/patches/git/$repo-<sha>/ has no `<url> $repo` line in ci/patches/git.urls',
+    );
+  }
+  return url;
 }
 
 List<Directory> _dirsWithPrefix(String parent, String prefix) {
