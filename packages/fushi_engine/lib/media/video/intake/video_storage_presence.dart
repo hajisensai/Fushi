@@ -58,18 +58,24 @@ Future<bool> videoStorageVolumeOnline(String volumeRoot) async {
 ///   「文件不在、存储在线」改指走。容器下层数不够（如 `/media/<卷名>/x.mkv` 这种老布局，
 ///   取到的是卷里的一层目录）只会偏向「不在线」，即宁可漏认搬家，不误改指。
 ///   不在这些容器下的路径卷根就是 `/`。
+///
+/// 卷根一定是 [path] 的真祖先（`/mnt/x.mkv`、`/media/<卷标>/x.mkv` 这种文件直接放在
+/// 容器那一层的，退到文件所在的目录 `/mnt`、`/media/<卷标>`）：卷根若取到文件自身，
+/// 「卷在不在线」就成了「文件是不是目录」，永远判不在线，指纹回填与整文件哈希升级会
+/// 永久跳过这些行，熔断也会按单个文件分卷。
 String? videoStorageVolumeRoot(String path) {
   if (_windowsAbsolute.hasMatch(path)) {
     final String root = p.windows.rootPrefix(path);
     return root.isEmpty ? null : root;
   }
   if (!path.startsWith('/')) return null;
-  final List<String> parts = p.posix.split(p.posix.normalize(path));
-  // parts[0] == '/'。
+  final String normalized = p.posix.normalize(path);
+  final List<String> parts = p.posix.split(normalized);
+  // parts[0] == '/'，其后 segments 段。
+  final int segments = parts.length - 1;
   for (final List<String> container in _posixMountContainers) {
-    final int depth = container.length + 1;
-    // 卷根之下至少还要有一段（文件本身），否则路径就是卷根或容器自身。
-    if (parts.length <= depth) continue;
+    // 路径就是容器自身（或更短）：不在这个容器下。
+    if (segments <= container.length) continue;
     bool under = true;
     for (int i = 0; i < container.length; i++) {
       if (container[i] != _anySegment && parts[i + 1] != container[i]) {
@@ -77,7 +83,10 @@ String? videoStorageVolumeRoot(String path) {
         break;
       }
     }
-    if (under) return p.posix.joinAll(parts.sublist(0, depth + 1));
+    if (!under) continue;
+    // 容器下那一层就是路径的最后一段：卷根退到它所在的目录。
+    if (segments == container.length + 1) return p.posix.dirname(normalized);
+    return p.posix.joinAll(parts.sublist(0, container.length + 2));
   }
   return '/';
 }

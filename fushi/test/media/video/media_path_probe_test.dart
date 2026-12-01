@@ -149,6 +149,14 @@ void main() {
       );
       expect(mediaVolumeKeyOf('/home/me/videos/a.mkv'), '/home/me');
       expect(mediaVolumeKeyOf('/run/user/1000/gvfs/a.mkv'), '/run/user');
+      // 文件直接放在容器那一层（老布局 `/media/<卷标>/x.mkv`、`/mnt/x.mkv`）：同一块盘
+      // 上的文件同一个卷键，不按单个文件分卷。
+      expect(
+        mediaVolumeKeyOf('/media/data/a.mkv'),
+        mediaVolumeKeyOf('/media/data/b.mkv'),
+      );
+      expect(mediaVolumeKeyOf('/media/data/a.mkv'), '/media/data');
+      expect(mediaVolumeKeyOf('/mnt/a.mkv'), mediaVolumeKeyOf('/mnt/b.mkv'));
     });
 
     test('卷键：盘符 / UNC 大小写不敏感，POSIX 取根下两级', () {

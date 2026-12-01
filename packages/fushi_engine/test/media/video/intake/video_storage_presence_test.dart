@@ -50,6 +50,52 @@ void main() {
       expect(videoStorageVolumeRoot('/mnt/nas/ep01.mkv'), '/mnt/nas');
     });
 
+    test('文件直接放在容器那一层：卷根退到文件所在目录，不取到文件自身', () {
+      expect(videoStorageVolumeRoot('/media/data/ep01.mkv'), '/media/data');
+      expect(videoStorageVolumeRoot('/media/alice/ep01.mkv'), '/media/alice');
+      expect(
+        videoStorageVolumeRoot('/run/media/alice/ep01.mkv'),
+        '/run/media/alice',
+      );
+      expect(videoStorageVolumeRoot('/mnt/ep01.mkv'), '/mnt');
+      expect(videoStorageVolumeRoot('/Volumes/ep01.mkv'), '/Volumes');
+      expect(videoStorageVolumeRoot('/storage/ep01.mkv'), '/storage');
+      expect(
+        videoStorageVolumeRoot('/storage/emulated/ep01.mkv'),
+        '/storage/emulated',
+      );
+      expect(videoStorageVolumeRoot('/storage/ABCD/ep01.mkv'), '/storage/ABCD');
+    });
+
+    test('卷根一定是路径的真祖先（每个挂载容器下各深度）', () {
+      const List<String> containers = <String>[
+        '/storage/emulated',
+        '/storage',
+        '/mnt/media_rw',
+        '/mnt',
+        '/Volumes',
+        '/run/media/alice',
+        '/media/alice',
+        '/home/alice',
+      ];
+      for (final String container in containers) {
+        for (int depth = 1; depth <= 3; depth++) {
+          final String path = p.posix.joinAll(<String>[
+            container,
+            for (int i = 1; i < depth; i++) 'd$i',
+            'ep01.mkv',
+          ]);
+          final String? root = videoStorageVolumeRoot(path);
+          expect(root, isNotNull, reason: path);
+          expect(
+            p.posix.isWithin(root!, path),
+            isTrue,
+            reason: '$path -> $root',
+          );
+        }
+      }
+    });
+
     test('不在挂载容器下取 /，相对路径判不出', () {
       expect(videoStorageVolumeRoot('/home/alice/ep01.mkv'), '/');
       expect(videoStorageVolumeRoot('/data/user/0/app/ep01.mkv'), '/');
