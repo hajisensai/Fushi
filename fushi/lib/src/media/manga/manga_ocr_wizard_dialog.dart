@@ -29,6 +29,7 @@ import 'package:fushi/src/media/manga/ocr/google_lens_protocol.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_local_model_labels.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
+import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
@@ -458,55 +459,13 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     }
   }
 
-  /// 任务失败 → 本地化文案：外部 mokuro 与已配对主机的错误带机器可读 code，按类型
-  /// 映射；其余原样。
-  String _runErrorMessage(Object error) => switch (error) {
-    MokuroRunnerException() => _mokuroErrorMessage(error),
-    MangaOcrRemoteException() => _remoteErrorMessage(error),
-    _ => '$error',
-  };
-
-  /// 外部 mokuro 失败 → 本地化文案；原始异常（含启动失败的底层原因）进日志。
-  ///
-  /// 2026-10 体验优化：runner 原先抛写死的中文句子。
-  String _mokuroErrorMessage(Object e) {
-    ErrorLogService.instance.log('MangaOcrWizard.externalMokuro', e);
-    if (e is! MokuroRunnerException) return '$e';
-    return switch (e.code) {
-      MokuroRunnerErrorCode.notFound => t.manga_ocr_mokuro_not_found,
-      MokuroRunnerErrorCode.timeout => t.manga_ocr_mokuro_timeout,
-      MokuroRunnerErrorCode.launchFailed => t.manga_ocr_mokuro_launch_failed,
-      MokuroRunnerErrorCode.nonZeroExit => t.manga_ocr_mokuro_exit_code(
-        code: e.exitCode ?? '?',
-      ),
-      MokuroRunnerErrorCode.noOutput => t.manga_ocr_mokuro_no_output,
-    };
-  }
-
-  /// 远程失败 → 本地化可读文案（机器可读 code 映射；未知归入通用失败 + 详情）。
-  String _remoteErrorMessage(Object e) {
-    if (e is MangaOcrRemoteException) {
-      switch (e.code) {
-        case 'models_not_ready':
-          return t.manga_remote_ocr_not_ready;
-        case 'not_supported':
-          return t.manga_remote_ocr_unsupported;
-        case 'no_host':
-        case 'auth':
-          return t.manga_remote_ocr_no_host;
-        case 'cancelled':
-          return t.manga_remote_ocr_cancelled;
-        case 'no_pages':
-          return t.manga_ocr_wizard_no_images;
-        default:
-          // _onOcrError 已统一加 manga_ocr_wizard_failed 前缀，这里只给原因。
-          final String? detail = e.detail;
-          return detail == null || detail.isEmpty
-              ? t.manga_remote_ocr_failed
-              : detail;
-      }
+  /// 任务失败 → 本地化文案（共用映射 [mangaOcrRunErrorMessage]）；外部 mokuro 的原始
+  /// 异常（含启动失败的底层原因）进日志。
+  String _runErrorMessage(Object error) {
+    if (error is MokuroRunnerException) {
+      ErrorLogService.instance.log('MangaOcrWizard.externalMokuro', error);
     }
-    return '$e';
+    return mangaOcrRunErrorMessage(error);
   }
 
   Future<void> _onOcrFinished(String path, {required bool external}) async {

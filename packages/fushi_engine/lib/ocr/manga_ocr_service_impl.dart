@@ -44,6 +44,8 @@ import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_downloader.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_fingerprint.dart' as model_fp;
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart'
+    show mangaOcrPageCacheDirectory;
 import 'package:fushi_engine/ocr/manga_ocr_pipeline.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
@@ -1889,12 +1891,7 @@ class MangaOcrServiceImpl
   }
 
   static String _pageCacheDirPath(String imageDirPath, String signature) =>
-      p.join(
-        imageDirPath,
-        kMangaOcrOutDirName,
-        kMangaOcrPagesCacheDirName,
-        signature,
-      );
+      mangaOcrPageCacheDirectory(imageDirPath, signature).path;
 
   @override
   Future<String> resolveEngineSignature() =>

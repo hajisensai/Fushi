@@ -24,3 +24,34 @@
 - **[ ] ② 未加自动化测试** — 迁移时加「app 不再 import flutter_onnxruntime（桌面）」的守卫，
   以及 FFI 后端的 provider 回退等价测试。
 - **备注**：涉及上游 fushi-subtitles 的改动（如 FFI 层要补的回退语义）按规则去上游改再升 sha。
+- **2026-12-01 第 1 轮返修复核（为什么不在 arch/ocr-pipeline 里顺手切）**：真机验证取消后，
+  阻塞点仍不在「验证」，而在 FFI 层本身缺 app 桌面端正在用的能力，切过去会静默退化，
+  且缺口都在上游 fushi-subtitles 的 `packages/asr_onnx_ffi`（规则：去上游改再升 sha，
+  不在本仓 `ci/patches` 用整文件覆盖顶替上游功能）。逐条（上游路径相对
+  `.dart_tool/fushi_patched/fushi-subtitles/packages/asr_onnx_ffi/lib/src/`）：
+  1. 显卡探测：`ffi_onnx_session_factory.dart:476` `deviceMemoryBudgetBytes()` 恒回 null
+     （DXGI 未接）；app 的 `fushi/lib/src/asr_host/gpu_acceleration.dart:189-191`
+     `detectGpu` 正是用插件的 `getDeviceMemoryInfo()` 判「有硬件适配器」来自动选
+     DirectML——直接切 FFI，所有非 N 卡 Windows 用户自动档会落回 CPU。
+  2. CUDA 驱动探测：插件 `probeCuda`（只加载 `nvcuda.dll`）在 FFI 层没有等价物；
+     `gpu_acceleration.dart:180` 靠它判 CUDA 13 资格。
+  3. CUDA 环境：app 的 CUDA 是运行时注册官方 plugin EP（`registerCudaRuntime`，
+     `gpu_acceleration.dart:428`，ORT `RegisterExecutionProviderLibrary` +
+     `GetEpDevices` + `SessionOptionsAppendExecutionProvider_V2`）；FFI 的
+     `_appendCuda`（`ffi_onnx_session_factory.dart:400-410`）走旧的
+     `SessionOptionsAppendExecutionProvider_CUDA_V2`，没有注册入口（绑定表里有这三个
+     函数指针，Dart 侧没接）。
+  4. core 选择：插件的 `selectRuntime` / `getRuntimeInfo`（进程级，含 `loaded` /
+     `selectedPath`）对应 FFI 的 `OrtRuntime.instance(libraryPathOverride:)`，但后者是
+     **每 isolate 一份静态**，整卷 OCR / 转录的后台 isolate 要显式带同一路径；
+     `manga_upscale_controller.dart:143-147` 也按插件回报的 `selectedPath` 找 core。
+  5. 打包：Windows 随包的 `onnxruntime.dll` 由
+     `third_party/flutter_onnxruntime/windows/CMakeLists.txt:37-80` 从 NuGet 拉取并装进
+     bundle；摘掉插件的 Windows 平台后要由 app 的 `windows/CMakeLists.txt` 接手（或改为
+     FFI 的 `ensureOrtRuntime` 按需下载），Linux 同理；要 `flutter build windows` 验。
+  6. 显存回收：`fushi/test/onnx/cuda_idle_release_guard_test.dart` 守的是插件里的空闲
+     释放逻辑，FFI 会话没有对应实现。
+  建议拆成独立流 `arch/onnx-ffi-backend`：先在 fushi-subtitles 补 1–4、6（DXGI / nvcuda /
+  plugin EP 注册 / 进程级 core 选择 / 空闲释放，与插件逐条等价测试），升 sha 后本仓
+  一次切桌面三端、删 Windows / Linux / macOS 插件树与对应 delta、守卫换成「桌面端不得
+  import flutter_onnxruntime」，打包脚本同批改。范围变更待委托方 / 用户拍板。

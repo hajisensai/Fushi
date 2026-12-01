@@ -1,6 +1,7 @@
 import 'package:fushi_cli/fushi_cli.dart' show kOcrEngineKeys;
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:test/test.dart';
 
 /// 引擎身份的单一登记源（[MangaOcrEngineId]）：wire 名是冻结持久化名（偏好值、
@@ -49,6 +50,24 @@ void main() {
       kLocalMangaOcrEngineSignature,
       startsWith(MangaOcrEngineId.localOnnx.signaturePrefix!),
     );
+  });
+
+  test('每个内置本地模型（含上一代）的缓存签名都落在本地 ONNX 的签名前缀下', () {
+    final String prefix = MangaOcrEngineId.localOnnx.signaturePrefix!;
+    for (final MangaOcrLocalModel model in MangaOcrLocalModel.values) {
+      for (final MangaOcrModelGeneration? generation
+          in <MangaOcrModelGeneration?>[
+            model.generation,
+            model.supersededGeneration,
+          ]) {
+        if (generation == null) continue;
+        expect(
+          generation.cacheSignature,
+          startsWith(prefix),
+          reason: '${model.name}: ${generation.cacheSignature}',
+        );
+      }
+    }
   });
 
   test('走逐页流水线的引擎都登记了缓存格式与签名口径，前缀互不包含', () {

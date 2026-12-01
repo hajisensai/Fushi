@@ -116,6 +116,30 @@ class MangaOcrVolume {
     }
   }
 
+  /// 只重新识别 [pageIndices]（下标对 [pages]）：删掉这些页在本签名与
+  /// [relatedSignatures] 下的逐页缓存文件，别的页与别的引擎 / 模型版本的缓存不动。
+  /// 与 [discardPageCaches] 同一套「哪些签名算本次重跑」的判据，只是粒度到页。
+  Future<void> discardCachedPages(Iterable<int> pageIndices) async {
+    final List<int> indices = pageIndices.toList(growable: false);
+    if (indices.isEmpty) return;
+    for (final String signature in <String>[
+      engineSignature,
+      ...relatedSignatures,
+    ]) {
+      final MangaOcrPageCacheStore<Object> cache = signature == engineSignature
+          ? store
+          : MangaOcrPageCacheStore.open(
+              engine,
+              directory: mangaOcrPageCacheDirectory(imageDirPath, signature),
+              pages: pages,
+            );
+      for (final int pageIndex in indices) {
+        final File file = cache.pageFile(pageIndex);
+        if (await file.exists()) await file.delete();
+      }
+    }
+  }
+
   /// 整卷每一页都在本签名的逐页缓存里：直接组装并写整卷产物、返回各页，不跑识别
   /// （探测与真实任务用同一个签名，换模型不会拿旧结果冒充，BUG-1173）。有缺页返回 null。
   Future<MangaOcrCachedVolume?> completeFromCache() async {

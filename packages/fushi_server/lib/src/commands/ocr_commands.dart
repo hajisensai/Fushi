@@ -38,11 +38,13 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
+import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
 import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
@@ -621,13 +623,13 @@ class OcrCommands extends CliModule {
       final String cacheDir = await service.resolvePageCacheDirPath(
         imageDirPath: dir,
       );
+      final List<MangaOcrPageFile> page = <MangaOcrPageFile>[
+        MangaOcrPageFile(file: image, relativeUrl: name),
+      ];
       final MangaOcrFilePageCache pageCache = MangaOcrFilePageCache(
         cacheDir: Directory(cacheDir),
-        pages: <MangaOcrPageFile>[
-          MangaOcrPageFile(file: image, relativeUrl: name),
-        ],
+        pages: page,
       );
-      final File cached = pageCache.pageFile(0);
       final Stopwatch open = Stopwatch()..start();
       final MangaOcrPageSession session = await service.openPageSession(
         imageDirPath: dir,
@@ -636,7 +638,13 @@ class OcrCommands extends CliModule {
       final List<int> runsMs = <int>[];
       try {
         for (int i = 0; i < repeat; i++) {
-          if (await cached.exists()) await cached.delete();
+          // 每轮计时前作废这一页的缓存，走与 `--redo` 同一入口（含同源旧签名）。
+          await discardMangaOcrRedoCaches(
+            imageDirPath: dir,
+            cacheDirPath: cacheDir,
+            pages: page,
+            wholeVolume: false,
+          );
           final Stopwatch run = Stopwatch()..start();
           await session.ocrPage(name);
           runsMs.add(run.elapsedMilliseconds);
@@ -772,19 +780,12 @@ class OcrCommands extends CliModule {
           ? pages
           : <MangaOcrPageFile>[for (final int i in selection) pages[i]];
       if (redo) {
-        if (selection == null) {
-          final Directory cache = Directory(cacheDir);
-          if (await cache.exists()) await cache.delete(recursive: true);
-        } else {
-          final MangaOcrFilePageCache pageCache = MangaOcrFilePageCache(
-            cacheDir: Directory(cacheDir),
-            pages: targets,
-          );
-          for (int i = 0; i < targets.length; i++) {
-            final File cached = pageCache.pageFile(i);
-            if (await cached.exists()) await cached.delete();
-          }
-        }
+        await discardMangaOcrRedoCaches(
+          imageDirPath: dir,
+          cacheDirPath: cacheDir,
+          pages: targets,
+          wholeVolume: selection == null,
+        );
         await aiCache?.clear();
       }
 
@@ -1219,4 +1220,32 @@ class _PanelModelFile implements DownloadableModelFile {
 
   @override
   int get expectedBytes => kMangaPanelModelManifest.bytes ?? 0;
+}
+
+/// `ocr manga --redo`（及 `ocr screen` 的逐轮计时）重新识别前作废本地 ONNX 的逐页
+/// 缓存：与 app 的重新识别同一入口（[MangaOcrVolume.discardPageCaches] /
+/// [MangaOcrVolume.discardCachedPages]），本签名加「只缺行几何」的同源旧签名一起作废
+/// ——只删本签名的话，整卷任务会拿旧目录只补几何、文字一个不重认（BUG-2813 同类）。
+///
+/// [cacheDirPath] 是 `resolvePageCacheDirPath` 的结果（末段即引擎签名）；
+/// [wholeVolume] 为真时删整个签名目录，否则只删 [pages] 各页的缓存文件。
+Future<void> discardMangaOcrRedoCaches({
+  required String imageDirPath,
+  required String cacheDirPath,
+  required List<MangaOcrPageFile> pages,
+  required bool wholeVolume,
+}) async {
+  final MangaOcrVolume volume = MangaOcrVolume.open(
+    engine: MangaOcrEngineId.localOnnx,
+    imageDirPath: imageDirPath,
+    engineSignature: p.basename(cacheDirPath),
+    pages: pages,
+  );
+  if (wholeVolume) {
+    await volume.discardPageCaches();
+  } else {
+    await volume.discardCachedPages(
+      List<int>.generate(pages.length, (int i) => i),
+    );
+  }
 }

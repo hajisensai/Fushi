@@ -82,6 +82,7 @@ import 'package:fushi/src/pdf/pdf_importer.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_cache_recovery.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
+import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
@@ -5749,7 +5750,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _streamOcrFailureNotified = true;
     if (_showSystemOcrSetupFor(engine, error)) return;
     FushiToast.show(
-      msg: '${t.manga_ocr_wizard_failed}: $error',
+      msg: '${t.manga_ocr_wizard_failed}: ${mangaOcrRunErrorMessage(error)}',
       severity: ToastSeverity.error,
     );
   }
@@ -5811,7 +5812,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
             setState(() => _wholeVolumeOcrRunning = false);
             if (_showSystemOcrSetupFor(running.job.engine, error)) return;
             FushiToast.show(
-              msg: '${t.manga_ocr_wizard_failed}: $error',
+              msg:
+                  '${t.manga_ocr_wizard_failed}: '
+                  '${mangaOcrRunErrorMessage(error)}',
               severity: ToastSeverity.error,
             );
           },
