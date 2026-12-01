@@ -94,10 +94,9 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   /// 与预览互不等待。
   Future<void> _load() async {
     setState(() => _storeFailed = false);
-    final SrsDbStore? store;
+    final SrsDbStore store;
     try {
-      store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      store = await requireSrsStore(ref);
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDonationPage.load', e, stack);
       if (!mounted) return;

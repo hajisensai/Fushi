@@ -781,7 +781,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       if (detail == null) {
         // 排程选中的卡读不到（例如刚被同步删掉）：报错，不把 null 当「还在读」——
         // 加载指示只认 detail == null，静默转圈且「显示答案」永远禁用。
-        throw StateError('SrsReviewPage: scheduled card $id has no detail');
+        throw SrsUnavailableException.missing('scheduled card $id');
       }
       final _CardContext ctx = await _cardContextOf(store, detail, mark);
       if (!mounted) return;

@@ -167,7 +167,7 @@ void main() {
     testWidgets('enqueue failure keeps enqueue stage and original error', (
       WidgetTester tester,
     ) async {
-      final StateError original = StateError('backend exploded');
+      const _BackendFailure original = _BackendFailure('backend exploded');
       final _StageTestAppModel appModel = _StageTestAppModel(
         source: _ResolveThrowingSource(
           const FormatException('must not resolve'),
@@ -233,7 +233,7 @@ void main() {
       ),
       actions.indexOf('String genericPushMessage'),
     );
-    expect(enqueue, contains('on Object catch (error, stack)'));
+    expect(enqueue, contains('on Exception catch (error, stack)'));
     expect(
       enqueue,
       contains(
@@ -293,13 +293,25 @@ class _StageTestAppModel extends AppModel {
   }
 
   final MediaDiscoveryService _service;
-  final Error? enqueueError;
+  final Exception? enqueueError;
 
   @override
   MediaDiscoveryService get mediaDiscoveryService => _service;
 
   @override
-  FushiDatabase get database =>
-      throw enqueueError ??
-          StateError('database must not be reached before resolve succeeds');
+  FushiDatabase get database {
+    final Exception? failure = enqueueError;
+    if (failure != null) throw failure;
+    throw StateError('database must not be reached before resolve succeeds');
+  }
+}
+
+/// 交接下载后端时的运行期失败（入队错误边界是 `on Exception`，编程错误 [Error] 照常上抛）。
+class _BackendFailure implements Exception {
+  const _BackendFailure(this.message);
+
+  final String message;
+
+  @override
+  String toString() => '_BackendFailure: $message';
 }

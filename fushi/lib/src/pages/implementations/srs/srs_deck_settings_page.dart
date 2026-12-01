@@ -304,11 +304,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   Future<void> _load() async {
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final SrsDeckTree tree = await store.deckTree();
       final SrsDeckView? deck = tree[widget.deckId];
-      if (deck == null) throw StateError('deck ${widget.deckId} not found');
+      if (deck == null) {
+        throw SrsUnavailableException.missing('deck ${widget.deckId}');
+      }
       final Set<String> conflictKeys = <String>{
         for (final (SrsEntityKind kind, String id, SrsRegister reg)
             in await store.syncConflicts(

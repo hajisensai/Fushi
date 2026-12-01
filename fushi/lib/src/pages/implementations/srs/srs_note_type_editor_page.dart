@@ -112,10 +112,11 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
 
   Future<void> _reload() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsDbStore store = await requireSrsStore(ref);
       final SrsNoteTypeView? type = await store.noteType(widget.noteTypeId);
-      if (type == null) throw StateError('note type not found');
+      if (type == null) {
+        throw SrsUnavailableException.missing('note type ${widget.noteTypeId}');
+      }
       final List<SrsNoteTypeView> all = await store.noteTypes();
       if (!mounted) return;
       setState(() {

@@ -24,6 +24,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// BUG-2479：锁定章（源站要登录并购买）点了不能默默入队然后必败——先弹引导。
 ///
@@ -139,8 +140,10 @@ Widget _harness(AppModel appModel, String bookKey) => ProviderScope(
     appProvider.overrideWith((ref) => appModel),
   ],
   child: TranslationProvider(
-    child: MaterialApp(
-      home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+    child: withShortcutScope(
+      MaterialApp(
+        home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+      ),
     ),
   ),
 );

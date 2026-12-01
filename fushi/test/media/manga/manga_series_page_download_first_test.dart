@@ -24,6 +24,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 作品页点章（设计稿 2026-09-12 §5 + 2026-09-26 补记：撤回「先下载再读」）：
 /// 点未下载的章 → 直接开读（阅读器在线直读）、不入队；点已下载的章 → 开读、不入队；
@@ -133,8 +134,10 @@ Widget _harness(AppModel appModel, String bookKey) => ProviderScope(
     appProvider.overrideWith((ref) => appModel),
   ],
   child: TranslationProvider(
-    child: MaterialApp(
-      home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+    child: withShortcutScope(
+      MaterialApp(
+        home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+      ),
     ),
   ),
 );

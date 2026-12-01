@@ -225,8 +225,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
     if (!ok || !mounted) return;
     setState(() => _applying = true);
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       await store.changeNoteType(
         noteIds: widget.noteIds,
         targetTypeId: _to.id,

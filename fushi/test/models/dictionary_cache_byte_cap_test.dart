@@ -192,10 +192,11 @@ void main() {
 
   group('app_model wiring guard (source scan)', () {
     // AppModel 的初始化链路挂着真实 FFI 引擎 + 文件系统，flutter_test 无法
-    // 整链构造；最强可落地守卫是源码扫描：两个 DictionaryRepository 构造点
-    // （主进程 initialise + :popup 进程 initialiseForDictionaryPopup）都必须
-    // 接 isLowMemory，否则低内存模式永远拿不到 8MB 上限。
-    test('both DictionaryRepository construction sites pass isLowMemory', () {
+    // 整链构造；最强可落地守卫是源码扫描：DictionaryRepository 只在开库会话时
+    // （`_beginDatabaseSession`，主进程 initialise 与 :popup 进程
+    // initialiseForDictionaryPopup 共用，BUG-5637）建一处，必须接 isLowMemory，
+    // 否则低内存模式永远拿不到 8MB 上限。
+    test('the DictionaryRepository construction site passes isLowMemory', () {
       final File f = File('lib/src/models/app_model.dart');
       expect(
         f.existsSync(),
@@ -204,8 +205,8 @@ void main() {
       );
       final String src = f.readAsStringSync();
 
-      // 构造点写成交给 `_ownDictionaryRepository` 的工厂：`() => DictionaryRepository(`。
-      const String marker = '() => DictionaryRepository(';
+      // 构造点写在交给 `_ownDictionaryRepository` 的工厂里（测试 seam 注入替身时不建）。
+      const String marker = 'DictionaryRepository(';
       int found = 0;
       int from = 0;
       while (true) {
@@ -232,10 +233,10 @@ void main() {
       }
       expect(
         found,
-        2,
+        1,
         reason:
-            'app_model.dart 应有主进程 + popup 进程两个构造点；数量变化'
-            '时请同步更新本守卫',
+            'app_model.dart 应只有开库会话处一个构造点（两条初始化路径共用）；'
+            '数量变化时请同步更新本守卫',
       );
     });
   });

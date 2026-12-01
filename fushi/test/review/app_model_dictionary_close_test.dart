@@ -51,7 +51,7 @@ class _CloseRecordingDatabase extends FushiDatabase {
     required List<DictionaryHistoryCompanion> inserted,
   }) {
     if (failHistoryWrite) {
-      throw StateError('injected history flush failure');
+      throw const FileSystemException('injected history flush failure');
     }
     return super.syncDictionaryHistory(retained: retained, inserted: inserted);
   }

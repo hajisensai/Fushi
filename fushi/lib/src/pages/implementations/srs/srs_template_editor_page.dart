@@ -246,13 +246,14 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
 
   Future<void> _load() async {
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final SrsNoteTypeView? type = await store.noteType(widget.noteTypeId);
       final SrsTemplateDef? tpl = type?.templates
           .where((SrsTemplateDef x) => x.id == widget.templateId)
           .firstOrNull;
-      if (type == null || tpl == null) throw StateError('template not found');
+      if (type == null || tpl == null) {
+        throw SrsUnavailableException.missing('template ${widget.templateId}');
+      }
       // 只要一条样本：走索引取第一条 id，不把整个类型的笔记都列出来。
       final List<String> notes = await store.noteIdsOfType(type.id, limit: 1);
       final SrsNoteView? sample = notes.isEmpty

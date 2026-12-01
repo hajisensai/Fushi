@@ -322,13 +322,21 @@ void main() {
       );
     });
 
-    testWidgets('没有 ShortcutBindingScope 时回退硬绑右键（旧行为免费）', (
+    testWidgets('没有 ShortcutBindingScope 时按下即报宿主缺席，不回落硬绑右键（BUG-5644）', (
       WidgetTester tester,
     ) async {
       final List<Offset> hits = <Offset>[];
       await pumpTrigger(tester, hits: hits);
       await pressButton(tester, kSecondaryMouseButton);
-      expect(hits, hasLength(1));
+      expect(
+        tester.takeException(),
+        isA<FlutterError>().having(
+          (FlutterError e) => e.toString(),
+          'message',
+          contains('no ShortcutBindingScope ancestor'),
+        ),
+      );
+      expect(hits, isEmpty);
     });
 
     testWidgets('同一次按下只被认领一次：菜单弹了，外层鼠标绑定就不再派发', (WidgetTester tester) async {
@@ -369,9 +377,8 @@ void main() {
 
   group('注册表真的送到了子树', () {
     // 全 app 唯一安装点是 `wrapWithGlobalNavigation`（global_navigation.dart）。
-    // 把那一层删掉 / 挪到 Navigator 之外，16 处 ContextMenuTrigger 会全部落进
-    // `registry == null` 回退分支 = 逐字退回硬绑右键 = BUG-2111 原样复发，而此前
-    // **没有任何测试会红**：新测试全都是自己 pumpWidget 手搭一棵带 scope 的树。
+    // 把那一层删掉 / 挪到 Navigator 之外，ContextMenuTrigger 一按右键就报宿主缺席
+    // （BUG-5644：不再回落硬绑右键）；组件测试都自己挂 scope，所以这里钉住安装点本身。
     testWidgets('wrapWithGlobalNavigation 把 registry 装进 ShortcutBindingScope', (
       WidgetTester tester,
     ) async {
@@ -398,7 +405,7 @@ void main() {
         isTrue,
         reason:
             'wrapWithGlobalNavigation 没把注册表装进 ShortcutBindingScope：'
-            '全部 ContextMenuTrigger 会退回硬绑右键（BUG-2111 复发）',
+            '全部 ContextMenuTrigger 一按右键就报宿主缺席（BUG-5644）',
       );
     });
   });

@@ -163,6 +163,26 @@ Future<void> ensureMemoryPrefs(AppModel app, {WidgetTester? tester}) async {
   }
 }
 
+/// 在 [ensureMemoryPrefs] 之上再接「初始化完成后」的词典仓库：[app] 还没有库会话就在同一份内存库
+/// 上开一代（会话一开就建词典仓库，[AppModel.wireDatabaseForTesting]），然后装载它——生产在初始化
+/// 完成前装载，装载前读词典派生数据抛（BUG-5637）。渲染查词卡 / 释义面的页面测试用。
+Future<void> ensureMemoryDictionaries(
+  AppModel app, {
+  WidgetTester? tester,
+}) async {
+  if (app.databaseSessionForTesting == null) {
+    final FushiDatabase db = await openLoadedMemoryDb(tester: tester);
+    app.wireDatabaseForTesting(db);
+    if (!_prefsWired(app)) await wireMemoryPrefs(app, tester: tester, db: db);
+  }
+  await ensureMemoryPrefs(app, tester: tester);
+  if (tester != null) {
+    await tester.runAsync(app.dictRepo.loadFromDb);
+  } else {
+    await app.dictRepo.loadFromDb();
+  }
+}
+
 /// [app] 已经接了偏好没有。生产没有这个问法（偏好只在初始化完成后读、没装载就读抛），
 /// 测试夹具在这里按「读一下抛不抛」判，不在 AppModel 上留测试用的判据。
 bool _prefsWired(AppModel app) {

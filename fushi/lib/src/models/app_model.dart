@@ -2167,29 +2167,21 @@ class AppModel
     DatabaseSession session,
     DictionaryRepository Function() create,
   ) {
-    session.own<DictionaryRepository>(
-      () {
-        final DictionaryRepository repository = create();
-        _dictRepo = repository;
-        return repository;
-      },
-      (DictionaryRepository repo) async {
+    _dictRepoSlot.obtain(session, create);
+  }
+
+  /// 本代的词典仓库槽位：写入即登记到这一代，这一代收尾它时槽位同步清空（[OwnedSlot]）。
+  late final OwnedSlot<DictionaryRepository> _dictRepoSlot =
+      OwnedSlot<DictionaryRepository>('dictRepo', (
+        DictionaryRepository repo,
+      ) async {
         try {
           await repo.flushPendingWritesNow();
         } catch (e, stack) {
-          ErrorLogService.instance.log(
-            '${session.label}.dictionaryFlush',
-            e,
-            stack,
-          );
+          ErrorLogService.instance.log('dictRepo.flush', e, stack);
         }
-        // 一次只有一代会话（[_beginDatabaseSession] 断言上一代已关完），这里清的就是本代的。
-        _dictRepo = null;
         repo.dispose();
-      },
-      label: 'dictRepo',
-    );
-  }
+      });
 
   /// 进程级 SRS 存储（`<数据库目录>/srs.db`，Rust 独占）。每条开主库的初始化路径各建一份；
   /// 第一次需要 SRS 时才真正打开（复习模块关着时从不打开）。关主库前先关它。
@@ -2836,7 +2828,7 @@ class AppModel
   /// 会话一打开就建（三条初始化路径都在开会话之后第一件事建它，见
   /// [_ownDictionaryRepository]），关会话时丢弃。null = 没有开着的会话。
   @loadState
-  DictionaryRepository? _dictRepo;
+  DictionaryRepository? get _dictRepo => _dictRepoSlot.valueOrNull;
 
   /// 本代的词典仓库。没有开着的库会话就抛（BUG-5637：以前是 late 字段 + 一个没标记的
   /// 「就绪了没有」布尔，约 20 处读成值给空表 / 默认值）；仓库自己装载前读也抛

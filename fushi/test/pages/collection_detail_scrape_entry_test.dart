@@ -10,6 +10,7 @@ import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -73,28 +74,30 @@ void main() {
     Future<void> Function(MediaCollectionRow collection)? onRescrapeCollection,
     Future<File?> Function(String workTitle)? onPickOnlineCover,
   }) => TranslationProvider(
-    child: MaterialApp(
-      home: MediaCollectionDetailPage(
-        database: db,
-        collection: MediaCollectionRow(
-          origin: 'user',
-          organizeAliases: '',
-          id: collectionId,
-          name: 'Show',
-          collectionType: 'playlist',
-          coverSource: null,
-          sortOrder: 0,
-          createdAt: 0,
-          orderUpdatedAt: 0,
+    child: withShortcutScope(
+      MaterialApp(
+        home: MediaCollectionDetailPage(
+          database: db,
+          collection: MediaCollectionRow(
+            origin: 'user',
+            organizeAliases: '',
+            id: collectionId,
+            name: 'Show',
+            collectionType: 'playlist',
+            coverSource: null,
+            sortOrder: 0,
+            createdAt: 0,
+            orderUpdatedAt: 0,
+          ),
+          loadEpisodes: () async => <CollectionEpisodeSlot>[
+            for (final VideoBookRow row in await loadMembers())
+              CollectionEpisodeSlot.local(row),
+          ],
+          onOpenEpisode: (VideoBookRow _) {},
+          onChanged: () {},
+          onRescrapeCollection: onRescrapeCollection,
+          onPickOnlineCover: onPickOnlineCover,
         ),
-        loadEpisodes: () async => <CollectionEpisodeSlot>[
-          for (final VideoBookRow row in await loadMembers())
-            CollectionEpisodeSlot.local(row),
-        ],
-        onOpenEpisode: (VideoBookRow _) {},
-        onChanged: () {},
-        onRescrapeCollection: onRescrapeCollection,
-        onPickOnlineCover: onPickOnlineCover,
       ),
     ),
   );

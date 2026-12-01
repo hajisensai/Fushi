@@ -85,8 +85,7 @@ class _SrsEditHistoryPageState extends ConsumerState<SrsEditHistoryPage> {
   }
 
   Future<void> _loadRows() async {
-    final SrsCollection? store = await readSrsCollection(ref);
-    if (store == null) throw StateError('srs store unavailable');
+    final SrsCollection store = await requireSrsCollection(ref);
     final SrsNoteView? note = await store.note(widget.noteId);
     final SrsNoteTypeView? type = note == null
         ? null

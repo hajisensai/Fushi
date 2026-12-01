@@ -40,6 +40,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 作品页阶段 C（设计稿 2026-09-12 §1.3 / §2.3 / §5）：「下载全部」、「完成后自动
 /// 识别」chip、「识别本章」、「识别全部已下载」、订阅 / 新章自动下载。
@@ -215,14 +216,16 @@ Widget _harness(
     mangaOcrJobRegistryProvider.overrideWithValue(registry),
   ],
   child: TranslationProvider(
-    child: MaterialApp(
-      home: MangaSeriesPage(
-        target: ShelfMangaSeriesTarget(bookKey),
-        ocrEnginesOverride: MangaOcrWizardEngines(
-          service: _FakeOcrService(),
-          initialEnginePreference: 'local_onnx',
-          initialLensLanguage: 'ja',
-          lensLanguageSetter: (_) async {},
+    child: withShortcutScope(
+      MaterialApp(
+        home: MangaSeriesPage(
+          target: ShelfMangaSeriesTarget(bookKey),
+          ocrEnginesOverride: MangaOcrWizardEngines(
+            service: _FakeOcrService(),
+            initialEnginePreference: 'local_onnx',
+            initialLensLanguage: 'ja',
+            lensLanguageSetter: (_) async {},
+          ),
         ),
       ),
     ),

@@ -92,6 +92,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 确定性假引擎（同 packages/fushi_engine/test/srs/srs_db_store_test.dart）。
 class _FakeEngine implements FsrsEngine {
@@ -348,16 +349,18 @@ Future<void> _pumpPage(
         ...overrides,
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: apple,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: apple,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: page,
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: page,
         ),
       ),
     ),
@@ -4181,18 +4184,20 @@ void main() {
     expect(items, hasLength(4));
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: Column(
-                children: <Widget>[
-                  for (int i = 0; i < items.length; i++)
-                    OnboardingTutorialStep(
-                      number: i + 1,
-                      item: items[i],
-                      isLast: i == items.length - 1,
-                    ),
-                ],
+        child: withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: Column(
+                  children: <Widget>[
+                    for (int i = 0; i < items.length; i++)
+                      OnboardingTutorialStep(
+                        number: i + 1,
+                        item: items[i],
+                        isLast: i == items.length - 1,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -4723,27 +4728,29 @@ void _appleHomeTests() {
       addTearDown(tester.view.reset);
       const int today = 20000;
       await tester.pumpWidget(
-        MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: true,
-          ),
-          home: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 200,
-              child: AppleSrsHeatmap(
-                countsByDay: const <int, int>{today: 5},
-                today: today,
-                weeks: 4,
-                dateOf: srsDayToDate,
-                dayLabel: (int day) => 'D$day',
-                monthLabel: (int day) => 'M',
-                countLabel: (int n) => '$n reviews',
-                lessLabel: 'Less',
-                moreLabel: 'More',
+        withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: true,
+            ),
+            home: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 200,
+                child: AppleSrsHeatmap(
+                  countsByDay: const <int, int>{today: 5},
+                  today: today,
+                  weeks: 4,
+                  dateOf: srsDayToDate,
+                  dayLabel: (int day) => 'D$day',
+                  monthLabel: (int day) => 'M',
+                  countLabel: (int n) => '$n reviews',
+                  lessLabel: 'Less',
+                  moreLabel: 'More',
+                ),
               ),
             ),
           ),

@@ -12,6 +12,7 @@ import 'package:fushi_music/fushi_music.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 统一搜索接入服务器来源（Jellyfin / OpenSubsonic / Apple Music catalog）：来源 chip 有
 /// 服务器、结果在插件之后按服务器分段并带服务器名、某台出错只在它那段显示错误行。
@@ -118,13 +119,15 @@ Future<void> _pump(WidgetTester tester, Widget body) async {
         appProvider.overrideWith((Ref ref) => AppModel(testPlatformServices())),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            builder: (BuildContext context, Widget? child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(body: body),
           ),
-          home: Scaffold(body: body),
         ),
       ),
     ),

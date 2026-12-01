@@ -338,7 +338,15 @@ void main() {
       final String body = src.substring(at, src.indexOf('}', at));
       expect(body, contains('_videoFullscreenActive'));
       expect(body, contains('_videoFullscreenRoute'));
-      expect(body, contains('ModalRoute.of(context)'));
+      // 本页路由在 didChangeDependencies 缓存（失活帧里不往上找祖先），getter 只读缓存。
+      expect(body, contains('_ownerRoute'));
+      expect(body, isNot(contains('ModalRoute.of(context)')));
+      final int deps = src.indexOf('void didChangeDependencies()');
+      expect(deps, greaterThan(0));
+      expect(
+        src.substring(deps, src.indexOf('\n  }\n', deps)),
+        contains('_ownerRoute = ModalRoute.of(context);'),
+      );
     });
 
     test('窗口与全屏两条路由里都挂了栈顶探针', () {

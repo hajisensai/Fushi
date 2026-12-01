@@ -428,6 +428,19 @@ const List<ShortcutScope> _kMangaMouseLadder = <ShortcutScope>[
   ShortcutScope.global,
 ];
 
+/// 漫画打开流程里的预期失败：卡片来源没带章节身份、条目没有章节、章节解析出零页。
+///
+/// 是源站 / 条目数据的运行期状态，不是编程错误：打开流程的 `on Exception` 错误边界接住它，记日志后进
+/// 「加载失败」态 / 失败 toast。
+final class MangaOpenException implements Exception {
+  const MangaOpenException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'MangaOpenException: $message';
+}
+
 /// Serializes burst page-turn input across asynchronous WebView window loads.
 ///
 /// While one step is awaiting `loadData`, later inputs are reduced to a net
@@ -2901,7 +2914,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       if (!_sourceLocatorApplied &&
           widget.sourceReview != null &&
           widget.sourceReview!.chapterId == null) {
-        throw StateError('The card source has no chapter identity');
+        throw const MangaOpenException(
+          'The card source has no chapter identity',
+        );
       }
       if (!_sourceLocatorApplied && widget.sourceReview?.chapterId != null) {
         chapterIndex = entry.chapters.indexWhere(
@@ -2910,7 +2925,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         );
       }
       if (chapterIndex < 0) {
-        throw StateError('The manga has no chapters');
+        throw const MangaOpenException('The manga has no chapters');
       }
       // 一次性目录迁移：旧条目从 `<runtimeRoot>/library` / `fushi_books` 搬进
       // 下载根 `<下载根>/manga/<bookKey>`，章目录才有地方落。
@@ -3089,7 +3104,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         entry: entry,
         chapter: chapter,
       );
-      if (pages.isEmpty) throw StateError('The chapter has no pages');
+      if (pages.isEmpty) {
+        throw const MangaOpenException('The chapter has no pages');
+      }
       if (!mounted) return true;
       final OnlineMangaPageCancellable? cancellable =
           adapter is OnlineMangaPageCancellable

@@ -36,6 +36,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 可手动推进的假导入：每次调用登记一个待完成的导入。
 class _FakeRunner {
@@ -77,16 +78,18 @@ Widget _app({
 }) => ProviderScope(
   overrides: <Override>[...srsTestDonationOverrides, ...overrides],
   child: TranslationProvider(
-    child: MaterialApp(
-      theme: buildFushiThemeData(
-        scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        textTheme: Typography.material2021().black,
-        glass: FushiGlassMaterial.off,
-        glassDesign: apple,
+    child: withShortcutScope(
+      MaterialApp(
+        theme: buildFushiThemeData(
+          scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+          textTheme: Typography.material2021().black,
+          glass: FushiGlassMaterial.off,
+          glassDesign: apple,
+        ),
+        builder: (BuildContext context, Widget? child) =>
+            FushiGlassScope(child: child!),
+        home: home,
       ),
-      builder: (BuildContext context, Widget? child) =>
-          FushiGlassScope(child: child!),
-      home: home,
     ),
   ),
 );
@@ -824,20 +827,22 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: apple,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: ValueListenableBuilder<bool>(
-                valueListenable: showPage,
-                builder: (BuildContext context, bool show, Widget? _) => show
-                    ? const SrsDeckListPage()
-                    : const Scaffold(body: Text('elsewhere')),
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: apple,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: ValueListenableBuilder<bool>(
+                  valueListenable: showPage,
+                  builder: (BuildContext context, bool show, Widget? _) => show
+                      ? const SrsDeckListPage()
+                      : const Scaffold(body: Text('elsewhere')),
+                ),
               ),
             ),
           ),

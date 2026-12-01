@@ -68,7 +68,7 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
     required OnlineMangaChapter chapter,
   }) async {
     resolveCalls++;
-    if (!serve) throw StateError('source unavailable');
+    if (!serve) throw const SocketException('source unavailable');
     return <OnlineMangaPageRef>[
       for (int index = 0; index < 3; index++)
         HttpMangaPageRef(
@@ -81,7 +81,7 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
 
   @override
   Future<Uint8List> fetchChapterPage(OnlineMangaPageRef page) async {
-    if (!serve) throw StateError('source unavailable');
+    if (!serve) throw const SocketException('source unavailable');
     fetchedPages.add(page.index);
     return png;
   }

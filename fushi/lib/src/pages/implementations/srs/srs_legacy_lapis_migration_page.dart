@@ -136,8 +136,7 @@ class _SrsLegacyLapisMigrationPageState
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsDbStore store = await requireSrsStore(ref);
       final String done = await body(store);
       if (!mounted) return;
       FushiToast.show(msg: done, severity: ToastSeverity.success);

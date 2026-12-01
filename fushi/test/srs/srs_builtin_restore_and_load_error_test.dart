@@ -57,7 +57,7 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final _App app = _App();
-  await ensureMemoryPrefs(app, tester: tester);
+  await ensureMemoryDictionaries(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -102,7 +102,7 @@ void main() {
     testWidgets('库打不开：出错占位 + 重试，不停在加载态', (WidgetTester tester) async {
       await _pump(
         tester,
-        store: () async => throw StateError('srs.db locked'),
+        store: () async => throw const SrsCoreException(-1, 'srs.db locked'),
         page: const SrsBrowsePage(),
       );
       expect(

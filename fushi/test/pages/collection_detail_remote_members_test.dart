@@ -16,6 +16,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -90,25 +91,27 @@ void main() {
     InterconnectDownloadManager? downloads,
     Future<bool> Function(VideoBookRow row)? deleteLocalCopy,
   }) => TranslationProvider(
-    child: MaterialApp(
-      home: MediaCollectionDetailPage(
-        database: db,
-        collection: collectionRow(),
-        loadEpisodes: () => loadCollectionEpisodeSlots(
-          repository: repo,
-          collectionId: collectionId,
-          loadRemoteMembers: (List<String> ids) async => remoteVideos,
+    child: withShortcutScope(
+      MaterialApp(
+        home: MediaCollectionDetailPage(
+          database: db,
+          collection: collectionRow(),
+          loadEpisodes: () => loadCollectionEpisodeSlots(
+            repository: repo,
+            collectionId: collectionId,
+            loadRemoteMembers: (List<String> ids) async => remoteVideos,
+          ),
+          onOpenEpisode: (VideoBookRow _) {},
+          remote: CollectionRemoteContext(
+            loadRemoteMembers: (List<String> ids) async => remoteVideos,
+            openEpisode:
+                onOpenRemote ??
+                (RemoteVideoInfo _, List<RemoteVideoInfo> __, int ___) {},
+            downloads: downloads,
+            deleteLocalCopy: deleteLocalCopy,
+          ),
+          onChanged: () {},
         ),
-        onOpenEpisode: (VideoBookRow _) {},
-        remote: CollectionRemoteContext(
-          loadRemoteMembers: (List<String> ids) async => remoteVideos,
-          openEpisode:
-              onOpenRemote ??
-              (RemoteVideoInfo _, List<RemoteVideoInfo> __, int ___) {},
-          downloads: downloads,
-          deleteLocalCopy: deleteLocalCopy,
-        ),
-        onChanged: () {},
       ),
     ),
   );
