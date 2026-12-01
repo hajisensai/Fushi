@@ -1,9 +1,9 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/stat_fact_reads_via_service.dart';
 import '../ratchet.dart';
 
@@ -28,8 +28,12 @@ import '../ratchet.dart';
 ///   `db.allTables.whereType<$GalgameSessionsTable>()` 这类按类型取表），或
 ///   字符串里出现统计表名（`customSelect('... FROM study_segments')`；相邻拼接、
 ///   插值与 `+` 拼接按最外层整串算一处，一串里的每张表各算一处）；kind = SQL
-///   表名。import / part 的 URI 与注释不算。经变量分几条语句拼出来的 SQL
-///   （`sql += ...`）要数据流分析，不在判据内。
+///   表名。import / part 的 URI 与注释不算。
+///
+/// 判据只看单个表达式里的字面文本，不做数据流 / 常量求值：表名经运行时计算才拼成
+/// 的 SQL——经变量分几条语句拼（`sql += ...`）、集合拼（`[..].join()`）、字符码
+/// 构造（`String.fromCharCodes`）、`replaceAll` 等字符串变换——都不在判据内。这些
+/// 写法都是为了绕开规则，代码审查里按绕规则处理，不靠本规则兜。
 ///
 /// 数据库目录是这些读取与表的定义处，两类都不计数（目录里碰表的公开成员都得登记，
 /// 由 `test/stat_fact_reads_alignment_test.dart` 按表枚举钉住）；统计模块
@@ -101,7 +105,7 @@ bool _insideOuterString(AstNode node) {
   return false;
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector(this.path);
 
   /// 正在看的文件（仓库相对路径）。
@@ -112,9 +116,6 @@ class _Collector extends RecursiveAstVisitor<void> {
     if (StatFactReads.ledger.isUncounted(path, kind)) return;
     sites.add(RuleSite(node, kind, detail));
   }
-
-  @override
-  void visitComment(Comment node) {}
 
   // import / export / part 的 URI 是文件名，不是 SQL。
   @override
@@ -223,7 +224,7 @@ class _Collector extends RecursiveAstVisitor<void> {
 /// 运行时的样子首尾相接（`'FROM study_' 'segments'`、`'FROM study_' + 'segments'`
 /// 拼出来就是表名）；值不可知的表达式（插值表达式、`+` 的非字面量操作数）处断开，
 /// 表达式里再出现的字符串字面量也收进来。
-class _StringText extends RecursiveAstVisitor<void> {
+class _StringText extends CodeVisitor {
   final StringBuffer buffer = StringBuffer();
 
   @override
