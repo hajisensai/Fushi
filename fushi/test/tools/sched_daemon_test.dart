@@ -13,7 +13,8 @@ import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_work.dart';
-import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
+import '../../tool/sched/sched_worker_config.dart'
+    show DistMemShort, DistWorkerError;
 import '../../tool/test_flow/dist_plan.dart'
     show DistPlatform, kDistHostExecutables;
 import '../../tool/test_flow/heavy_budget.dart';
@@ -72,6 +73,7 @@ void main() {
     List<String> localCaps = const <String>['golden'],
     Set<String> localExes = const <String>{},
     Duration scanEvery = const Duration(milliseconds: 100),
+    Future<bool> Function(SchedSnapshot snapshot)? snapshotAdmitsMemory,
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -103,6 +105,9 @@ void main() {
       busyBackoff: busyBackoff,
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
+      // The test snapshots are no commits (repoRoot tmp, commit 'c').
+      snapshotAdmitsMemory:
+          snapshotAdmitsMemory ?? (SchedSnapshot _) async => false,
     );
     await d.start();
     daemons.add(d);
@@ -973,6 +978,34 @@ void main() {
       );
       h.localDone(local.task);
       await _until(() => d.debugWorld().running.isEmpty);
+    });
+
+    test('whether a job\'s snapshot carries worker scripts that admit by '
+        'memory reaches the policy; unknown counts as no', () async {
+      final _FakeRemote r1 = _FakeRemote('r1')..probeGate = Completer<void>();
+      final List<String> asked = <String>[];
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        snapshotAdmitsMemory: (SchedSnapshot s) async {
+          asked.add(s.commit);
+          if (asked.length > 1) throw DistWorkerError('no such commit');
+          return true;
+        },
+      );
+      final SchedClient c = await connect();
+      collect(c.submit(jobReq(1, localAllowed: false)));
+      await _until(
+        () => d.debugWorld().jobs.any((SchedJob j) => j.workerAdmitsMemory),
+      );
+      collect(c.submit(jobReq(1, localAllowed: false)));
+      await _until(() => asked.length == 2);
+      await _until(() => d.debugWorld().jobs.length == 2);
+      expect(
+        d.debugWorld().jobs.map((SchedJob j) => j.workerAdmitsMemory),
+        unorderedEquals(<bool>[true, false]),
+      );
+      expect(asked, <String>['c', 'c']);
+      r1.probeGate!.complete();
     });
 
     test('a slow probe does not hold up placement', () async {

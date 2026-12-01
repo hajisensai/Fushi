@@ -126,12 +126,13 @@ class SchedNode {
   /// of them is not in the map (it books its ceiling, [schedBookMbOn]).
   final Map<SchedJobKind, int> measuredMb;
 
-  /// Remote nodes whose worker admits each batch by the machine's available
-  /// memory (SchedRemote.checksMemory, RAM known). Memory nobody here booked
-  /// (a [busySlots] slot, another coordinator's run) is the worker's to
-  /// judge there, so it does not end idleness: with nothing of this
-  /// scheduler's running, the node takes one batch whatever its booking,
-  /// and the worker admits it or not.
+  /// Remote nodes whose worker can admit each batch by the machine's
+  /// available memory (SchedRemote.checksMemory, RAM known). Memory nobody
+  /// here booked (a [busySlots] slot, another coordinator's run) is the
+  /// worker's to judge there for a job whose snapshot's scripts do judge it
+  /// ([SchedJob.workerAdmitsMemory]), so it does not end idleness for that
+  /// job: with nothing of this scheduler's running, the node takes one of
+  /// its batches whatever its booking, and the worker admits it or not.
   final bool checksMemory;
 
   /// Set while the node's worker recently found the machine short of memory
@@ -244,6 +245,7 @@ class SchedJob {
     this.prepareKey,
     this.blockedSinceUs,
     this.runningUnits = const <SchedUnit>[],
+    this.workerAdmitsMemory = false,
   });
 
   final String id;
@@ -315,6 +317,13 @@ class SchedJob {
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
+
+  /// Whether the worker scripts of the job's snapshot admit each batch by
+  /// the machine's available memory (sched_worker_config.dart
+  /// distSnapshotAdmitsMemory): a batch runs its snapshot's scripts, so only
+  /// then may a node whose worker could check ([SchedNode.checksMemory])
+  /// take it beside memory nobody here booked. False until known.
+  final bool workerAdmitsMemory;
 }
 
 /// A batch running now.

@@ -105,6 +105,7 @@ SchedJob _job(
   String? prepareKey,
   int? blockedSinceUs,
   List<SchedUnit> runningUnits = const <SchedUnit>[],
+  bool workerAdmitsMemory = false,
 }) => SchedJob(
   id: id,
   session: 's-$id',
@@ -127,6 +128,7 @@ SchedJob _job(
   prepareKey: prepareKey,
   blockedSinceUs: blockedSinceUs,
   runningUnits: runningUnits,
+  workerAdmitsMemory: workerAdmitsMemory,
 );
 
 SchedRunning _run(
@@ -568,11 +570,33 @@ void main() {
         remoteAllowed: true,
         memMb: 5632,
         capMb: 12288,
+        workerAdmitsMemory: true,
       );
       final SchedPlacement p = schedPlace(
         _world(<SchedNode>[_local(), linux()], <SchedJob>[unmeasured]),
       ).single;
       expect((p.node, p.slot, p.memMb), ('L', 1, 12288));
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(), linux()],
+            <SchedJob>[
+              _job(
+                'T',
+                pending: <SchedUnit>[_u(1, 1000)],
+                localAllowed: false,
+                remoteAllowed: true,
+                memMb: 5632,
+                capMb: 12288,
+              ),
+            ],
+          ),
+        ),
+        isEmpty,
+        reason:
+            'a snapshot whose worker scripts predate the admission runs '
+            'whatever it is sent: the unknown stays unknown for it',
+      );
       expect(
         schedPlace(
           _world(
