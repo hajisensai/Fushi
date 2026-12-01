@@ -66,10 +66,7 @@ void main() {
     );
     expect(source, contains('Future<void> _copyReaderImageToClipboard('));
     // 长按图片：全局图片动作面板（保存 / 分享），阅读器只解析文件再委派。
-    expect(
-      source,
-      contains('return _showReaderImageActions(event.url);'),
-    );
+    expect(source, contains('return _showReaderImageActions(event.url);'));
     expect(
       source,
       contains('await showImageActionsSheet(context, file: file);'),

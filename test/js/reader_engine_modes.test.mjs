@@ -227,19 +227,80 @@ async function readerMethodNames() {
   return names;
 }
 
-// 指向阅读器对象的写法：`this.`（mode / core 方法体）、`r.` / `reader.` / `self.`（引擎与
-// Dart 注入脚本里的局部别名）、`window.fushiReader.` / `fushiReader.`。
-const READER = String.raw`(?:\bthis|\br|\breader|\bself|(?:window\.)?\bfushiReader)`;
+// 指向阅读器对象的写法，探测扫描与宿主调用扫描共用这一套（isReaderRef）：
+// - `window.fushiReader` / `fushiReader`；
+// - 由它赋值得到的别名（`var r = window.fushiReader;`）与返回它的取值函数
+//   （`function reader() { return window.fushiReader; }` → `reader()`），作用域是声明处到
+//   所在块结束——宿主注入的 JS 主要这样写，只认字面 `fushiReader.x(` 就看不到 `r.x(`；
+//   同一文件里别处的同名变量（core.js 里的 `r` 多是 Range）不受牵连；
+// - 探测扫描另加 `this` / `r` / `reader` / `self`：mode / core 方法体与诊断脚本里不经
+//   赋值拿到阅读器的惯用名。宿主调用扫描不加：引擎里 core / part_* 对自己内部对象的
+//   `this.x()` / `r.x()` 不是宿主调用。
+const GLOBAL_READER = String.raw`(?:window\.)?\bfushiReader\b`;
+const PROBE_ONLY_READERS = new Set(["this", "r", "reader", "self"]);
+const IDENT = String.raw`[A-Za-z_$][\w$]*`;
+// 候选的阅读器写法：全局名，或任意标识符 / 无参调用（是不是阅读器由 isReaderRef 按位置判）。
+const REF = String.raw`(?<ref>${GLOBAL_READER}|(?<![\w$.])${IDENT}(?:\s*\(\s*\))?)`;
+// 成员：`.x` / `?.x` / `['x']` / `?.['x']`（Dart 字符串里引号可能带反斜杠转义）。
+const MEMBER =
+  String.raw`(?:(?:\?\.|\.)\s*(?<dot>\w+)|(?:\?\.)?\[\s*\\?['"](?<key>\w+)\\?['"]\s*\])`;
+const memberName = (m) => m.groups.dot ?? m.groups.key;
+
+// 别名只认「整个右值就是阅读器」（`var r = window.fushiReader;`），
+// `var d = window.fushiReader && …` 之类不是别名。
+const ALIAS_VAR = new RegExp(
+  String.raw`(?<![\w$.])(?:(?:var|let|const)\s+)?(${IDENT})\s*=\s*${GLOBAL_READER}` +
+    String.raw`(?=\s*(?:[;,)\n'"]|\|\||$))`,
+  "g",
+);
+const ALIAS_FN = new RegExp(
+  String.raw`function\s+(${IDENT})\s*\(\s*\)\s*\{\s*return\s+${GLOBAL_READER}\s*;?\s*\}`,
+  "g",
+);
+
+/** 从 `from` 起到所在块的右花括号（不含），找不到就到文本末尾。 */
+function enclosingBlockEnd(text, from) {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}" && depth-- === 0) return i;
+  }
+  return text.length;
+}
+
+/** `text` 里的阅读器别名：`{name, start, end}`，取值函数的 name 带 `()`。 */
+export function readerAliases(text) {
+  const aliases = [];
+  for (const [re, suffix] of [[ALIAS_VAR, ""], [ALIAS_FN, "()"]]) {
+    for (const m of text.matchAll(re)) {
+      aliases.push({ name: m[1] + suffix, start: m.index, end: enclosingBlockEnd(text, m.index) });
+    }
+  }
+  return aliases;
+}
+
+function isReaderRef(m, aliases, probe) {
+  const ref = m.groups.ref.replace(/\s+/g, "");
+  if (/(?:^|\.)fushiReader$/.test(ref)) return true;
+  if (probe && PROBE_ONLY_READERS.has(ref)) return true;
+  const at = m.indices.groups.ref[0];
+  return aliases.some((a) => a.name === ref && at >= a.start && at <= a.end);
+}
+
 const PROBES = [
-  // typeof r.x === 'function' / !== "function"（Dart 字符串里引号可能带反斜杠转义）
-  new RegExp(String.raw`typeof\s+${READER}\.(\w+)\s*[!=]==?\s*\\?['"]function`, "g"),
+  // typeof r.x === 'function' / !== "function"
+  new RegExp(String.raw`typeof\s+${REF}\s*${MEMBER}\s*[!=]==?\s*\\?['"]function`, "gd"),
   // r.x && … / r.x ? … : …（真值探测；排除可选链 ?. 与调用结果）
-  new RegExp(String.raw`${READER}\.(\w+)\s*(?:&&|\?(?![.?]))`, "g"),
+  new RegExp(String.raw`${REF}\s*${MEMBER}\s*(?:&&|\?(?![.?]))`, "gd"),
   // if (r && r.x) r.x(); / if (r.x) { … }（条件里最后一项是方法本身）
-  new RegExp(String.raw`${READER}\.(\w+)\s*\)\s*(?=[{\w$])`, "g"),
+  new RegExp(String.raw`${REF}\s*${MEMBER}\s*\)\s*(?=[{\w$])`, "gd"),
+  // r.x?.() / r['x']?.()：可选调用是换了写法的 typeof 兜底，缺方法时静默成 no-op
+  new RegExp(String.raw`${REF}\s*${MEMBER}\s*\?\.\s*\(`, "gd"),
   // 'x' in fushiReader
-  new RegExp(String.raw`'(\w+)'\s+in\s+(?:window\.)?fushiReader\b`, "g"),
+  new RegExp(String.raw`\\?['"](?<key>\w+)\\?['"]\s+in\s+${REF}`, "gd"),
 ];
+// 宿主调用：r.x( / r.x?.( / r['x'](（可选调用另由 PROBES 判红）。
+const HOST_CALL = new RegExp(String.raw`${REF}\s*${MEMBER}\s*(?:\?\.)?\s*\(`, "gd");
 
 /**
  * Dart 源码里一段注入 JS 常被拆成相邻的字符串字面量（`'…fushiReader' '.x…'`，中间
@@ -260,10 +321,11 @@ function scannableSource(file) {
 }
 
 export function findReaderProbes(text, methodNames) {
+  const aliases = readerAliases(text);
   const hits = [];
   for (const re of PROBES) {
     for (const m of text.matchAll(re)) {
-      if (methodNames.has(m[1])) hits.push(m[0]);
+      if (methodNames.has(memberName(m)) && isReaderRef(m, aliases, true)) hits.push(m[0]);
     }
   }
   return hits;
@@ -304,6 +366,12 @@ test("the probe scanner catches the mutations it exists for", async () => {
     "if (r && r.noteUserScroll) r.noteUserScroll();",
     "var d = window.fushiReader.followDragEnd ? window.fushiReader.followDragEnd(1, 2) : null;",
     "return !!(window.fushiReader && ('paginationMetrics' in window.fushiReader) && 'pageInfo' in fushiReader);",
+    // 可选调用 / 方括号访问 / 赋值得到的别名，同样是探测。
+    "window.fushiReader.renderScreen?.(true, false);",
+    "window.fushiReader['renderScreen']?.(2);",
+    "if (typeof r[\"curlPreview\"] === 'function') {}",
+    "var rd = window.fushiReader; if (rd.noteUserScroll) rd.noteUserScroll();",
+    "function rdr() { return window.fushiReader; } rdr().followDragEnd?.(1, 2);",
   ]) {
     assert.notDeepEqual(findReaderProbes(mutation, methods), [], mutation);
   }
@@ -317,6 +385,7 @@ test("the probe scanner catches the mutations it exists for", async () => {
     "if (r) r.noteUserScroll();",
     "window.fushiReader ? window.fushiReader.pageInfo() : null",
     "var m = r.paginationMetrics;",
+    "var rd = window.fushiReader; rd.noteUserScroll();",
   ]) {
     assert.deepEqual(findReaderProbes(fine, methods), [], fine);
   }
@@ -324,11 +393,14 @@ test("the probe scanner catches the mutations it exists for", async () => {
 
 // 宿主（Dart 注入的 JS、引擎里 mode 以外的模块）对 `fushiReader` 的调用一律是契约方法：
 // 只在某个 mode 上存在的方法，换到别的 mode 就是 TypeError，或者被人补一个 typeof 兜底
-// 变成静默 no-op。mode 文件自己调自己（this.x）不算宿主调用。
-const HOST_CALL = /\bfushiReader\??\.(\w+)\s*\(/g;
-
+// 变成静默 no-op。mode 文件自己调自己（this.x）不算宿主调用。指向阅读器的写法与探测
+// 扫描同一套（isReaderRef：字面量 + 块内赋值别名 + 取值函数）；可选调用 `x?.()` 在探测
+// 扫描里判红，这里照样按方法名核对契约。
 export function findNonContractCalls(text, contract) {
-  return [...text.matchAll(HOST_CALL)].filter((m) => !contract.has(m[1])).map((m) => m[0]);
+  const aliases = readerAliases(text);
+  return [...text.matchAll(HOST_CALL)]
+    .filter((m) => !contract.has(memberName(m)) && isReaderRef(m, aliases, false))
+    .map((m) => m[0]);
 }
 
 test("hosts call only contract methods on fushiReader", async () => {
@@ -348,9 +420,20 @@ test("hosts call only contract methods on fushiReader", async () => {
   // 扫描器本身：拆在字面量边界上的非契约调用照样抓到，契约方法放行。
   assert.deepEqual(
     findNonContractCalls(joinAdjacentDartLiterals("'window.fushiReader'\n  '.vnOnlyThing(1);'"), contract),
-    ["fushiReader.vnOnlyThing("],
+    ["window.fushiReader.vnOnlyThing("],
   );
+  // 别名、取值函数、方括号、可选调用写法下的非契约调用同样抓到。
+  for (const [mutation, hit] of [
+    ["var r=window.fushiReader;r.renderScreen(1);", "r.renderScreen("],
+    ["var reader = window.fushiReader;\n  reader['renderScreen'](2);", "reader['renderScreen']("],
+    ["window.fushiReader[\\\"renderScreen\\\"](2);", "window.fushiReader[\\\"renderScreen\\\"]("],
+    ["window.fushiReader.renderScreen?.(true);", "window.fushiReader.renderScreen?.("],
+    ["function reader() { return window.fushiReader; }\nreader().renderScreen(3);", "reader().renderScreen("],
+  ]) {
+    assert.deepEqual(findNonContractCalls(mutation, contract), [hit], mutation);
+  }
   assert.deepEqual(findNonContractCalls("window.fushiReader.reportTextLeadsScreenCues(true,false);", contract), []);
+  assert.deepEqual(findNonContractCalls("var r = window.fushiReader; r.reportTextLeadsScreenCues(true);", contract), []);
 });
 
 test("only core maps C.viewMode to a mode; nothing else in the engine reads it", () => {
