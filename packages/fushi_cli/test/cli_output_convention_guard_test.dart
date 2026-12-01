@@ -461,6 +461,15 @@ void main() {
     expect(CommandIo.forCommand(parser.parse(<String>['plain'])).json, isFalse);
   });
 
+  test('CommandIo.forUnparsedArgs：json 位看原始参数（`--` 之后的不算）', () {
+    expect(CommandIo.forUnparsedArgs(<String>['x', '--json']).json, isTrue);
+    expect(CommandIo.forUnparsedArgs(<String>['x']).json, isFalse);
+    expect(
+      CommandIo.forUnparsedArgs(<String>['x', '--', '--json']).json,
+      isFalse,
+    );
+  });
+
   test('wantsJson / commandChainWantsJson 只认登记过的 --json', () {
     final ArgParser parser = addJsonFlag(ArgParser())..addFlag('other');
     addJsonFlag(parser.addCommand('leaf'));

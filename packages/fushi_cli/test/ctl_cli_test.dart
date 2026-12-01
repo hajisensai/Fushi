@@ -274,6 +274,17 @@ void main() {
     expect(out.toString(), contains('rm <key>'));
   });
 
+  test('参数解析失败带 --json：stdout 也有 {ok:false,exitCode:64}', () async {
+    expect(await run(<String>['--json', '--no-such-flag']), kExitUsage);
+    expect(jsonDecode(out.toString()), containsPair('exitCode', kExitUsage));
+    expect(err.toString(), contains('no-such-flag'));
+  });
+
+  test('参数解析失败不带 --json：stdout 为空', () async {
+    expect(await run(<String>['--no-such-flag']), kExitUsage);
+    expect(out.toString(), isEmpty);
+  });
+
   test('没有命令 → 用法错误', () async {
     expect(await run(const <String>[]), kExitUsage);
   });
