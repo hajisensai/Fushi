@@ -2139,8 +2139,14 @@ class SchedDaemon {
     if (taken >= n.remote.slots) return null;
     if (mine.isEmpty && n.busyUntilUs.isEmpty) return null;
     final int booked = mine.fold<int>(0, (int s, _Task t) => s + t.memMb);
-    if (booked + j.memMb <= budget) return null;
-    return '${n.name} $booked/$budget MB booked, needs ${j.memMb} MB';
+    final int need = schedBookMbOn(
+      j.kind,
+      j.memMb,
+      local: false,
+      platform: n.remote.platform,
+    );
+    if (booked + need <= budget) return null;
+    return '${n.name} $booked/$budget MB booked, needs $need MB';
   }
 
   // ------------------------------------------------------------ remote runs

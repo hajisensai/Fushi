@@ -330,6 +330,33 @@ echo done
       expect(sw.elapsed, lessThan(const Duration(seconds: 30)));
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test(
+      'the work\'s child leads a process group of its own, and what it '
+      'leaves running is ended once it exits (2026-12-02: a flutter_tester '
+      'outlived its flutter tool on self-linux for a day and a half)',
+      () async {
+        File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+state=\$1
+wp_spawn bash -c 'sleep 300 > /dev/null 2>&1 & echo \$! > "\$0/grandchild"; exit 0' "\$state" < /dev/null
+pid=\$wp_child
+wp_holder "\$state" run "\$pid"
+wait "\$pid"
+echo "rc=\$?"
+wp_reap "\$pid"
+''');
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ]);
+        expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
+        expect('${r.stderr}', contains('ending what the work left running'));
+        final String grandchild = read('grandchild');
+        await until(() => !alive(grandchild), seconds: 20);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
     test('the probe line is the one the coordinator drops', () {
       expect(
         File('$_scripts/worker_proc.sh').readAsStringSync(),
@@ -348,6 +375,24 @@ echo done
         expect(text, contains('wp_work_end "\$state"'), reason: f);
         // No heartbeat of its own that could outlive it or the session.
         expect(text, isNot(contains('while sleep')), reason: f);
+      }
+      // The work's child is started by wp_spawn only (a process group of its
+      // own, reaped by wp_reap): a bare `cmd &` + `$!` leaves it in the
+      // script's group, where no group kill reaches what it leaves behind.
+      for (final String f in <String>[
+        'worker_run.sh',
+        'worker_analyze.sh',
+        'worker_build.sh',
+        'worker_watch.sh',
+      ]) {
+        final String text = File('$_scripts/$f').readAsStringSync();
+        expect(text, contains('wp_spawn '), reason: f);
+        expect(text, contains('wp_reap "'), reason: f);
+        expect(
+          text,
+          isNot(contains(RegExp(r'^\s*(pid|child)=\$!', multiLine: true))),
+          reason: '$f starts its child without wp_spawn',
+        );
       }
       final String prepare = File(
         '$_scripts/worker_prepare.sh',
@@ -402,6 +447,35 @@ echo done
       },
       timeout: const Timeout(Duration(minutes: 2)),
     );
+
+    test('a work child that is gone with its group still alive: the group is '
+        'ended (the script was killed outright, the tool exited, a tester '
+        'stayed)', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+state=\$1
+wp_spawn bash -c 'sleep 300 > /dev/null 2>&1 & echo \$! > "\$0/grandchild"; exit 0' "\$state" < /dev/null
+pid=\$wp_child
+wp_holder "\$state" run "\$pid"
+wait "\$pid"
+''');
+      // The runner ends without wp_reap / wp_work_end, as if it had been
+      // killed: its holder record names a child that is gone.
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final String grandchild = read('grandchild');
+      expect(alive(grandchild), isTrue);
+      expect(File('$state/holder').existsSync(), isTrue);
+      final ProcessResult k = Process.runSync(bash, <String>[
+        '$tool/worker_kill.sh',
+      ]);
+      expect(k.exitCode, 0, reason: '${k.stderr}');
+      await until(() => !alive(grandchild), seconds: 20);
+      expect(File('$state/holder').existsSync(), isFalse);
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('a holder whose start time is another process\'s is not touched '
         '(a reused pid)', () async {

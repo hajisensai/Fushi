@@ -499,7 +499,8 @@ _Slot? _slotFor(
         node.foreignBookedMb == 0 &&
         node.busySlots.isEmpty;
     final bool fits =
-        booked + node.foreignBookedMb + job.memMb <= budget - reservedMb;
+        booked + node.foreignBookedMb + job.memMbOn(node) <=
+        budget - reservedMb;
     if (!fits && !(idle && reservedMb == 0)) return null;
   }
   if (job.light && node.local) {
@@ -792,7 +793,7 @@ class _Round {
   }
 
   SchedPlacement start(_JobState s, _Choice c, String? duplicateOf) {
-    final int mem = s.job.memMb;
+    final int mem = s.job.memMbOn(c.node);
     runs.add(
       _Run(
         job: s.job.id,

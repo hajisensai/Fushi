@@ -391,6 +391,66 @@ void main() {
       );
     });
 
+    test('an analyze books by the OS of the node it goes to, not the '
+        'client machine\'s number (2026-12-02: self-linux OOM-killed 36 of 64 '
+        'full analyzes booked at the Windows 8 GB)', () {
+      final SchedNode linux = _remote(
+        'L',
+        memBudgetMb: defaultHeavyBudgetMb(15917),
+      );
+      SchedJob analyze({bool localAllowed = false}) => _job(
+        'A',
+        kind: SchedJobKind.analyze,
+        pending: <SchedUnit>[_u(1, 1000)],
+        localAllowed: localAllowed,
+        remoteAllowed: true,
+        memMb: 4096,
+      );
+      expect(
+        analyze().memMbOn(linux),
+        schedAnalyzeBookMbOn(DistPlatform.linux),
+      );
+      expect(
+        analyze().memMbOn(_local()),
+        4096,
+        reason: 'this machine: as sent',
+      );
+      expect(
+        _job('T', memMb: 4096).memMbOn(linux),
+        4096,
+        reason: 'a test batch books what its closure says on any OS',
+      );
+      final List<SchedRunning> small = <SchedRunning>[
+        _run('t', 'T', 'L', 0, memMb: 2048, estMs: 600000),
+      ];
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(), linux],
+            <SchedJob>[analyze()],
+            running: small,
+          ),
+        ),
+        isEmpty,
+        reason: 'the 4096 MB the client sent would fit; the Linux booking not',
+      );
+      final SchedPlacement alone = schedPlace(
+        _world(<SchedNode>[_local(), linux], <SchedJob>[analyze()]),
+      ).single;
+      expect(
+        (alone.node, alone.memMb),
+        ('L', schedAnalyzeBookMbOn(DistPlatform.linux)),
+      );
+      final SchedPlacement here = schedPlace(
+        _world(
+          <SchedNode>[_local(speed: 5), linux],
+          <SchedJob>[analyze(localAllowed: true)],
+          running: small,
+        ),
+      ).single;
+      expect((here.node, here.memMb), (kSchedLocalNode, 4096));
+    });
+
     test('a remote node books against its own budget (2026-12-02: '
         'self-linux, 16 GB without swap, ran a full analyze next to a test '
         'batch and the OOM killer took the analysis server)', () {
