@@ -153,4 +153,35 @@ void main() {
       );
     });
   }
+
+  test('Rust crate 的 ABI_VERSION 与 Dart spec 的 abiVersion 相等', () {
+    final RegExp abi = RegExp(r'pub const ABI_VERSION: i32 = (\d+);');
+    for (final NativeLibrarySpec spec in specs) {
+      final Directory src = Directory(p.join(repo, 'native', spec.name, 'src'));
+      if (!File(p.join(repo, 'native', spec.name, 'Cargo.toml')).existsSync()) {
+        continue;
+      }
+      final List<int> versions = <int>[
+        for (final File f in src.listSync(recursive: true).whereType<File>())
+          if (f.path.endsWith('.rs'))
+            for (final RegExpMatch m in abi.allMatches(f.readAsStringSync()))
+              int.parse(m[1]!),
+      ];
+      if (spec.abiVersion == null) {
+        expect(
+          versions,
+          isEmpty,
+          reason: '${spec.name}：Rust 有 ABI_VERSION，spec 却不握手',
+        );
+        continue;
+      }
+      expect(
+        versions,
+        <int>[spec.abiVersion!],
+        reason:
+            '${spec.name}：Rust 的 ABI_VERSION 与 Dart spec 的 abiVersion 不一致'
+            '（升 ABI 要两边一起改）',
+      );
+    }
+  });
 }
