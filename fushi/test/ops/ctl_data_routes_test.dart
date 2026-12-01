@@ -479,21 +479,13 @@ void main() {
     test('syncChannelToWire 出通道名与后端名，不出后端实例', () {
       expect(
         syncChannelToWire(
-          SyncChannel(
-            _NoBackend(),
-            type: SyncBackendType.webDav,
-            isInterconnect: false,
-          ),
+          SyncChannel(_NoBackend(), type: SyncBackendType.webDav),
         ),
         <String, Object?>{'id': 'cloud', 'backend': 'webDav'},
       );
       expect(
         syncChannelToWire(
-          SyncChannel(
-            _NoBackend(),
-            type: SyncBackendType.fushiServer,
-            isInterconnect: true,
-          ),
+          SyncChannel(_NoBackend(), type: SyncBackendType.fushiServer),
         )['id'],
         'interconnect',
       );

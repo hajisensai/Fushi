@@ -81,10 +81,12 @@ void main() {
     Future<Map<String, Object?>?> runRound({required bool history}) async {
       Map<String, Object?>? pushed;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => encodeAggregateWireJson(
-          const AggregateSnapshot(
-            webHistory: <WebHistoryRecord>[_remoteVisit],
-          ).toJson(),
+        fetchRemote: () async => AggregateRemoteSnapshot(
+          encodeAggregateWireJson(
+            const AggregateSnapshot(
+              webHistory: <WebHistoryRecord>[_remoteVisit],
+            ).toJson(),
+          ),
         ),
         pushMerged: (Uint8List body) async =>
             pushed = (decodeAggregateWireJson(body)! as Map<Object?, Object?>)
@@ -122,7 +124,9 @@ void main() {
     test('统计 / 收藏都关、只开历史：仍只同步历史族', () async {
       Map<String, Object?>? pushed;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => null,
+        fetchRemote: () async => AggregateRemoteSnapshot(
+          encodeAggregateWireJson(const AggregateSnapshot().toJson()),
+        ),
         pushMerged: (Uint8List body) async =>
             pushed = (decodeAggregateWireJson(body)! as Map<Object?, Object?>)
                 .cast<String, Object?>(),

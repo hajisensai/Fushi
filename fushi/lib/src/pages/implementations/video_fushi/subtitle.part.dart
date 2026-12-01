@@ -1011,7 +1011,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 后端默认外挂字幕的来源（行文案按它给，Xt3RCTPKhX）。
   RemoteDefaultSubtitleOrigin get _remoteDefaultSubtitleOrigin {
     final Object? client = _effectiveRemoteClient;
-    if (client is InterconnectSyncBackend) {
+    if (interconnectHostOf(client) != null) {
       return RemoteDefaultSubtitleOrigin.interconnect;
     }
     if (client is MediaServerBrowser) {
@@ -2032,9 +2032,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   (InterconnectSyncBackend, String, int)? _remoteHostVideoTarget() {
     final RemoteVideoClient? client = _effectiveRemoteClient;
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
-    if (client is! InterconnectSyncBackend || info == null) return null;
+    final InterconnectSyncBackend? host = interconnectHostOf(client);
+    if (host == null || info == null) return null;
     return (
-      client,
+      host,
       info.id,
       _isRemoteCollection || _streamBookEpisodes ? 0 : _currentEpisode,
     );

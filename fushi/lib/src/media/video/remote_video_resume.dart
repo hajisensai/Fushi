@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -65,9 +66,12 @@ Future<int> resolveRemoteVideoResumeMs({
     episodeIndex: episodeIndex,
   );
   PlaybackPosition host = listed;
-  if (askHost && client is InterconnectSyncBackend) {
+  final InterconnectSyncBackend? liveHost = askHost
+      ? interconnectHostOf(client)
+      : null;
+  if (liveHost != null) {
     try {
-      final PlaybackPosition live = await client.remoteVideoPosition(
+      final PlaybackPosition live = await liveHost.remoteVideoPosition(
         uid,
         episodeIndex: episodeIndex,
       );
@@ -121,11 +125,12 @@ Future<PlaybackBaselineSnapshot?> remoteVideoCardBaselines(
   FushiDatabase db,
   Object? source,
 ) async {
-  if (source is! InterconnectSyncBackend) return null;
+  final InterconnectSyncBackend? host = interconnectHostOf(source);
+  if (host == null) return null;
   try {
     return await InterconnectPlaybackPositionSync(
       db: db,
-      backend: source,
+      backend: host,
       kind: PlaybackPositionKind.video,
     ).loadBaselineSnapshotIfResolved();
   } catch (e) {

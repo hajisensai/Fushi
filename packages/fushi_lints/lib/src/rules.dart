@@ -7,6 +7,8 @@ import 'rules/platform_dirs_via_app_paths.dart';
 import 'rules/preferences_via_prefs_core.dart';
 import 'rules/process_entry_claims_scratch_session.dart';
 import 'rules/pure_dart_package_imports.dart';
+import 'rules/remote_json_parse.dart';
+import 'rules/sync_stage_error_boundary.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
 
 /// 插件注册的全部规则。新增一条代码不变式 = 在这里加一个规则类 + 它的单测。
@@ -19,5 +21,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   PreferencesViaPrefsCoreRule(),
   ProcessEntryClaimsScratchSession(),
   PureDartPackageImports(),
+  RemoteJsonParseRule(),
+  SyncStageErrorBoundaryRule(),
   TreeBytesViaStorageWalk(),
 ];

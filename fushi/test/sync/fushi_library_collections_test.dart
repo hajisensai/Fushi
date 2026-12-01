@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
@@ -467,12 +468,7 @@ void main() {
       dictionaryResourceRoot: Directory.systemTemp,
       audioDatabaseRoot: Directory.systemTemp,
       tempDir: Directory.systemTemp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
 
     Future<void> tick() =>
@@ -559,7 +555,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.collections});
 
       expect(report.collectionsUpdated, greaterThan(0));
       expect(await orderOf(clientDb, 'S'), <String>['v1', 'v2', 'v9']);
@@ -586,7 +582,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       expect(await orderOf(clientDb, 'S'), <String>['v1', 'v2', 'v3']);
       await tick();
 
@@ -600,7 +596,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       expect(await orderOf(hostDb, 'S'), <String>[
         'v1',
         'v3',
@@ -611,7 +607,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       expect(await orderOf(clientDb, 'S'), <String>['v1', 'v3']);
       expect(await orderOf(hostDb, 'S'), <String>['v1', 'v3']);
     });
@@ -631,7 +627,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       await tick();
 
       final int cc = (await clientDb.getMediaCollectionByNaturalKey(
@@ -648,7 +644,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
 
       expect(await orderOf(hostDb, 'S'), <String>[
         'v3',
@@ -661,7 +657,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(again, backend);
+      ).runKinds(again, const <SyncKindId>{SyncKindId.collections});
       expect(again.collectionsUpdated, 0);
       expect(await orderOf(hostDb, 'S'), <String>['v3', 'v1', 'v2']);
     });
@@ -698,7 +694,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       expect(await orderOf(hostDb, '川端康成', 'collection'), <String>[
         '雪国',
         '伊豆の踊子',
@@ -736,7 +732,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(steady, backend);
+      ).runKinds(steady, const <SyncKindId>{SyncKindId.collections});
       expect(steady.errors, isEmpty);
       expect(steady.collectionsUpdated, 0);
       expect(await orderOf(hostDb, '川端康成', 'collection'), <String>[
@@ -772,7 +768,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
 
       expect(await orderOf(hostDb, '夏目漱石', 'collection'), <String>[hostUid]);
     });
@@ -865,17 +861,12 @@ void main() {
         dictionaryResourceRoot: Directory.systemTemp,
         audioDatabaseRoot: Directory.systemTemp,
         tempDir: Directory.systemTemp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       // 第一轮：client 独有的删除 / 墓碑要发布 → 回写一次。
       final SyncRunReport first = SyncRunReport();
-      await orch.syncCollectionsLiveForTest(first, backend);
+      await orch.runKinds(first, const <SyncKindId>{SyncKindId.collections});
       expect(first.errors, isEmpty);
       expect(hostSvc.mergePosts, 1, reason: '首轮有 client 独有知识，应回写一次');
       expect(
@@ -909,14 +900,16 @@ void main() {
       );
 
       final SyncRunReport second = SyncRunReport();
-      await orch.syncCollectionsLiveForTest(second, backend);
+      await orch.runKinds(second, const <SyncKindId>{SyncKindId.collections});
       expect(second.errors, isEmpty);
       expect(second.collectionsUpdated, 0);
       expect(hostSvc.mergePosts, 1, reason: '稳态第二轮不得 POST');
 
       // 第三轮依旧零 POST。
       await tick();
-      await orch.syncCollectionsLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.collections,
+      });
       expect(hostSvc.mergePosts, 1);
     });
   });
@@ -967,16 +960,11 @@ void main() {
         dictionaryResourceRoot: Directory.systemTemp,
         audioDatabaseRoot: Directory.systemTemp,
         tempDir: Directory.systemTemp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
       return () async {
         final SyncRunReport report = SyncRunReport();
-        await orch.syncCollectionsLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{SyncKindId.collections});
         expect(report.errors, isEmpty);
       };
     }

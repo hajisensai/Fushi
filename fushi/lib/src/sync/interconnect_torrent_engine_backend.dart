@@ -55,7 +55,9 @@ class RemoteFushiTorrentBackend
            InterconnectHostChannel(
              repo: repo,
              host: host,
-             plainClient: plainClient,
+             plainClientFactory: interconnectTestPlainClientFactory(
+               plainClient,
+             ),
            ),
        _trackerSubscriptionService = trackerSubscriptionService,
        _autoAddTrackerSubscription = autoAddTrackerSubscription,

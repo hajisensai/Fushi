@@ -14,24 +14,20 @@ extension _SyncOrchestratorTags on SyncOrchestrator {
     SyncRunReport report,
     InterconnectSyncBackend backend,
   ) async {
-    try {
-      final TagManifest? remote = await backend.getRemoteTagManifest();
-      if (remote == null) {
-        await _notePeerGapLive(report, backend, SyncPeerGapDimension.tags);
-        return;
-      }
-      late final TagManifest local;
-      // 与本机作为 host 处理对端 POST 的 mergeTagManifest 持同一把窄锁（只包本地
-      // 读-改-写，网络在锁外）。
-      await runExclusiveWithSyncStateApply(() async {
-        report.tagsUpdated += await applyTagManifest(_db, remote);
-        local = await loadLocalTagManifest(_db);
-      });
-      if (!tagManifestCovers(remote, local)) {
-        await backend.putRemoteTagManifest(local);
-      }
-    } catch (e) {
-      _noteDimensionError(report, 'tags live sync', e);
+    final TagManifest? remote = await backend.getRemoteTagManifest();
+    if (remote == null) {
+      await _notePeerGapLive(report, backend, SyncPeerGapDimension.tags);
+      return;
+    }
+    late final TagManifest local;
+    // 与本机作为 host 处理对端 POST 的 mergeTagManifest 持同一把窄锁（只包本地
+    // 读-改-写，网络在锁外）。
+    await runExclusiveWithSyncStateApply(() async {
+      report.tagsUpdated += await applyTagManifest(_db, remote);
+      local = await loadLocalTagManifest(_db);
+    });
+    if (!tagManifestCovers(remote, local)) {
+      await backend.putRemoteTagManifest(local);
     }
   }
 }

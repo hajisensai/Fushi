@@ -71,8 +71,6 @@ const List<String> _disposeBaseline = <String>[
   '_remoteDictionaryReachability.dispose();',
   '_remoteDictionaryCatalogLifecycle?.dispose();',
   '_remoteDictionaryCatalogLifecycle = null;',
-  '_remoteLookupHttpClient?.close();',
-  '_remoteLookupHttpClient = null;',
   '_stopTorrentNetworkMonitor();',
   '_unregisterEmbeddedTorrentExitFlush();',
   'final Set<String>? keepIds = _animeDownloadPlanIds;',
@@ -129,7 +127,6 @@ const Map<String, int> _lazyCacheBaseline = <String, int>{
   '_remoteDictionaryCatalogLifecycle': 1,
   'segmentedText': 1,
   'all[noteTypeId]': 1,
-  '_remoteLookupHttpClient': 1,
   '_extensionApiCore': 1,
 };
 
@@ -214,11 +211,9 @@ const List<String> _mutableFieldBaseline = <String>[
   '_audiobookMaterialService',
   '_remoteDictionaryLookupClient',
   '_remoteDictionaryLookupDatabase',
-  '_remoteDictionaryLookupHttpClient',
   '_remoteDictionaryCatalogLifecycle',
   '_publishedWorkSession',
   '_mirroredWorkSession',
-  '_remoteLookupHttpClient',
   '_yomitanServerManager',
   '_browserVideoStudyBridge',
   '_srsAnkiConnectEndpoint',
