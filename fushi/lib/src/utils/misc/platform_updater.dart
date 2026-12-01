@@ -14,8 +14,6 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
-
 import 'package:fushi/src/utils/misc/flatpak_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart'
     show UpdateDownloadCancellation;
@@ -25,10 +23,11 @@ import 'package:fushi/src/utils/misc/updaters/ios_updater.dart';
 import 'package:fushi/src/utils/misc/updaters/mac_updater.dart';
 import 'package:fushi/src/utils/misc/updaters/windows_updater.dart';
 import 'package:fushi_engine/updates/release_model.dart';
-import 'package:fushi_engine/utils/misc/sha256_digest.dart';
 
 export 'package:fushi_engine/updates/release_model.dart'
     show UpdateAsset, UpdateChannel;
+export 'package:fushi/src/utils/misc/update_transfer.dart'
+    show UpdateDownloadTrust;
 export 'package:fushi/src/utils/misc/updaters/android_updater.dart';
 export 'package:fushi/src/utils/misc/updaters/ios_updater.dart';
 export 'package:fushi/src/utils/misc/updaters/mac_updater.dart';
@@ -40,32 +39,6 @@ export 'update_handoff.dart'
         WindowsInstallerDiagnostics,
         WindowsProcessInfo,
         parseWindowsInnoDeleteFileFailures;
-
-/// 本进程**亲手**按发布方公布的 SHA-256 校验通过的更新包（BUG-3567）。
-///
-/// 安装包落在用户可写的 updates 目录，旁边的 `.meta.json` 同样可写，都不能当「这个文件
-/// 已校验」的凭据；只有下载引擎在本进程里刚核过的结论可信。下载完成（或复用已完成的
-/// 下载）且资产带有公布的哈希时由下载层登记；安装层据此决定能否把安装器经 UAC 提权，
-/// 并把这个哈希交给 launcher 在锁住文件后复核。进程内状态：重启后清空，届时重新下载 /
-/// 复用会再走一遍校验并重新登记。
-abstract final class UpdateDownloadTrust {
-  static final Map<String, String> _verified = <String, String>{};
-
-  static String _key(String path) => File(path).absolute.path.toLowerCase();
-
-  /// 下载层：[file] 已按 [sha256Digest]（发布方公布的值）校验通过。
-  static void recordVerified(File file, String sha256Digest) {
-    final String? digest = normalizeSha256Digest(sha256Digest);
-    if (digest == null) return;
-    _verified[_key(file.path)] = digest;
-  }
-
-  /// 安装层：[file] 在本进程里按公布哈希校验过的话返回那个哈希，否则 null。
-  static String? verifiedSha256For(File file) => _verified[_key(file.path)];
-
-  @visibleForTesting
-  static void debugReset() => _verified.clear();
-}
 
 /// 每平台的更新策略：选包（[selectAsset]）+ 安装（[apply]）。
 /// 共享的 GitHub 拉取/版本比较/下载浮层仍在 UpdateChecker。

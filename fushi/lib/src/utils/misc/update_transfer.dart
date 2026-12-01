@@ -30,7 +30,6 @@ import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/misc/segmented_downloader.dart';
 import 'package:fushi_engine/utils/misc/sha256_digest.dart';
-import 'package:fushi_engine/utils/net/app_proxy.dart';
 
 part 'update_checker_net.dart';
 part 'update_checker_download.dart';

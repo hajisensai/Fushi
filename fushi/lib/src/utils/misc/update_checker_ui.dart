@@ -20,18 +20,6 @@ String updateLandingActionLabel(UpdateLandingKind kind) => switch (kind) {
 };
 
 @visibleForTesting
-double? updateDownloadBytesPerSecond({
-  required int startedBytes,
-  required int receivedBytes,
-  required Duration elapsed,
-}) {
-  if (elapsed <= Duration.zero) return null;
-  final int delta = receivedBytes - startedBytes;
-  if (delta <= 0) return 0;
-  return delta * Duration.microsecondsPerSecond / elapsed.inMicroseconds;
-}
-
-@visibleForTesting
 class UpdateAvailableDialog extends StatelessWidget {
   const UpdateAvailableDialog({
     required this.version,

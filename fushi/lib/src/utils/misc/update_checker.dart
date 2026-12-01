@@ -31,6 +31,8 @@ import 'package:fushi/src/utils/misc/flatpak_updater.dart'
     show describeManagedInstallFailure;
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi_engine/updates/release_model.dart';
+import 'package:fushi_engine/utils/misc/resumable_downloader.dart'
+    show DownloadResumeOutcome;
 import 'package:fushi/src/utils/misc/update_handoff.dart';
 import 'package:fushi/src/utils/misc/update_landing.dart';
 import 'package:fushi/src/utils/misc/update_transfer.dart';

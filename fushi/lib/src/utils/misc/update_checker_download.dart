@@ -1492,3 +1492,43 @@ int? _jsonInt(Object? value) {
   if (value is String) return _parsePositiveInt(value);
   return null;
 }
+
+/// 下载速率（字节/秒）：只算本次运行新收到的字节，续传起点不计入。
+double? updateDownloadBytesPerSecond({
+  required int startedBytes,
+  required int receivedBytes,
+  required Duration elapsed,
+}) {
+  if (elapsed <= Duration.zero) return null;
+  final int delta = receivedBytes - startedBytes;
+  if (delta <= 0) return 0;
+  return delta * Duration.microsecondsPerSecond / elapsed.inMicroseconds;
+}
+
+/// 本进程**亲手**按发布方公布的 SHA-256 校验通过的更新包（BUG-3567）。
+///
+/// 安装包落在用户可写的 updates 目录，旁边的 `.meta.json` 同样可写，都不能当「这个文件
+/// 已校验」的凭据；只有下载引擎在本进程里刚核过的结论可信。下载完成（或复用已完成的
+/// 下载）且资产带有公布的哈希时由下载层登记；安装层据此决定能否把安装器经 UAC 提权，
+/// 并把这个哈希交给 launcher 在锁住文件后复核。进程内状态：重启后清空，届时重新下载 /
+/// 复用会再走一遍校验并重新登记。
+abstract final class UpdateDownloadTrust {
+  static final Map<String, String> _verified = <String, String>{};
+
+  static String _key(String path) => File(path).absolute.path.toLowerCase();
+
+  /// 下载层：[file] 已按 [sha256Digest]（发布方公布的值）校验通过。
+  static void recordVerified(File file, String sha256Digest) {
+    // 只收已规范化的裸 hex（下载层传的是 UpdateAsset.sha256Digest）：带 `sha256:`
+    // 前缀或格式不对的值说明调用方没走规范化，宁可不登记也不放宽提权凭据。
+    final String digest = sha256Digest.trim().toLowerCase();
+    if (!isSha256Hex(digest)) return;
+    _verified[_key(file.path)] = digest;
+  }
+
+  /// 安装层：[file] 在本进程里按公布哈希校验过的话返回那个哈希，否则 null。
+  static String? verifiedSha256For(File file) => _verified[_key(file.path)];
+
+  @visibleForTesting
+  static void debugReset() => _verified.clear();
+}
