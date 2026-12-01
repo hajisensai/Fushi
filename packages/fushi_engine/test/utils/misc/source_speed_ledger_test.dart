@@ -1,6 +1,6 @@
-import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/download_plan.dart';
-import 'package:fushi/src/utils/misc/source_speed_ledger.dart';
+import 'package:test/test.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
+import 'package:fushi_engine/utils/misc/source_speed_ledger.dart';
 
 /// 三家来源，url 按字典序递增——定序的兜底规则会先挑 a，所以「摊开」「择快」这类
 /// 断言只要看到 b/c 被选中，就一定是策略起了作用，而不是兜底顺序碰巧对了。
@@ -151,7 +151,11 @@ void main() {
       for (int i = 0; i < 3; i++) {
         runOnce(ledger, bytesPerSecond: speeds, now: t0);
       }
-      ledger.recordFailure(c.url, now: t0);
+      ledger.recordFailure(
+        c.url,
+        kind: DownloadSourceFailure.interrupted,
+        now: t0,
+      );
       expect(ledger.isCoolingDown(c.url, now: t0), isTrue);
 
       // 最快的那家挂了，别的片不该继续撞上去。
@@ -173,14 +177,22 @@ void main() {
         maxCooldown: const Duration(seconds: 4),
       );
       final DateTime t0 = DateTime(2026, 8, 30, 12);
-      ledger.recordFailure(a.url, now: t0);
+      ledger.recordFailure(
+        a.url,
+        kind: DownloadSourceFailure.interrupted,
+        now: t0,
+      );
       expect(
         ledger.isCoolingDown(a.url, now: t0.add(const Duration(seconds: 2))),
         isFalse,
         reason: '第一次失败退避 1s',
       );
       for (int i = 0; i < 5; i++) {
-        ledger.recordFailure(a.url, now: t0);
+        ledger.recordFailure(
+          a.url,
+          kind: DownloadSourceFailure.interrupted,
+          now: t0,
+        );
       }
       expect(
         ledger.isCoolingDown(a.url, now: t0.add(const Duration(seconds: 3))),
@@ -197,7 +209,11 @@ void main() {
       final SourceSpeedLedger ledger = SourceSpeedLedger();
       final DateTime t0 = DateTime(2026, 8, 30, 12);
       for (final DownloadSource s in all) {
-        ledger.recordFailure(s.url, now: t0);
+        ledger.recordFailure(
+          s.url,
+          kind: DownloadSourceFailure.interrupted,
+          now: t0,
+        );
       }
       // `returnsNormally` 挡不住「恒返回同一家」这种退化——那也是「不抛」。
       // 连取三次**不 release**，让在飞计数累积起来：全员冷却时判据一路平手，
@@ -300,6 +316,138 @@ void main() {
         SourceSpeedLedger.perSourceLimitFor(concurrency: 1, sourceCount: 3),
         1,
       );
+    });
+  });
+
+  group('偏好档（钉住的来源 / 中转镜像只兜底）', () {
+    const DownloadSource pinned = DownloadSource(
+      url: 'https://z-pinned.example/part',
+    );
+    const DownloadSource preferred = DownloadSource(
+      url: 'https://a-direct.example/part',
+      preference: 1,
+    );
+    const DownloadSource mirror = DownloadSource(
+      url: 'https://0-mirror.example/part',
+      preference: 2,
+    );
+    const List<DownloadSource> tiered = <DownloadSource>[
+      mirror,
+      preferred,
+      pinned,
+    ];
+
+    test('最优档健康时只派给它，哪怕别档没测过、在飞数已到顶', () {
+      final SourceSpeedLedger ledger = SourceSpeedLedger();
+      for (int i = 0; i < 4; i++) {
+        expect(ledger.pick(tiered, perSourceLimit: 1).url, pinned.url);
+      }
+    });
+
+    test('最优档冷却 / 本片失败才落到下一档，再不行才用中转镜像', () {
+      final SourceSpeedLedger ledger = SourceSpeedLedger();
+      final DateTime now = DateTime(2026, 12, 1);
+      ledger.recordFailure(
+        pinned.url,
+        kind: DownloadSourceFailure.interrupted,
+        now: now,
+      );
+      expect(
+        ledger.pick(tiered, perSourceLimit: 4, now: now).url,
+        preferred.url,
+      );
+      expect(
+        ledger
+            .pick(
+              tiered,
+              perSourceLimit: 4,
+              exclude: <String>{preferred.url},
+              now: now,
+            )
+            .url,
+        mirror.url,
+      );
+    });
+
+    test('不可达不是短冷却：首选档连不上就一直派给下一档，直到它有片成功', () {
+      final SourceSpeedLedger ledger = SourceSpeedLedger();
+      final DateTime now = DateTime(2026, 12, 1);
+      ledger
+        ..recordFailure(
+          pinned.url,
+          kind: DownloadSourceFailure.unreachable,
+          now: now,
+        )
+        ..recordFailure(
+          preferred.url,
+          kind: DownloadSourceFailure.unreachable,
+          now: now,
+        );
+      expect(ledger.isUnreachable(pinned.url), isTrue);
+      // 远超任何冷却上限之后，被黑洞的首选来源也不能回来再吃一片、再白等一次超时。
+      final DateTime muchLater = now.add(const Duration(hours: 1));
+      for (int i = 0; i < 4; i++) {
+        final DownloadSource got = ledger.pick(
+          tiered,
+          perSourceLimit: 1,
+          now: muchLater,
+        );
+        expect(got.url, mirror.url);
+        ledger.release(got.url);
+      }
+      // 只有实打实成功一片才恢复它的档位。
+      ledger.recordSuccess(
+        pinned.url,
+        bytes: 1,
+        elapsed: const Duration(seconds: 1),
+      );
+      expect(ledger.isUnreachable(pinned.url), isFalse);
+      expect(ledger.pick(tiered, perSourceLimit: 4).url, pinned.url);
+    });
+
+    test('全部不可达时照样派片，不会无源可下', () {
+      final SourceSpeedLedger ledger = SourceSpeedLedger();
+      for (final DownloadSource s in tiered) {
+        ledger.recordFailure(s.url, kind: DownloadSourceFailure.unreachable);
+      }
+      expect(ledger.pick(tiered, perSourceLimit: 4).url, pinned.url);
+    });
+
+    test('冷却过了回到最优档', () {
+      final SourceSpeedLedger ledger = SourceSpeedLedger();
+      final DateTime now = DateTime(2026, 12, 1);
+      ledger.recordFailure(
+        pinned.url,
+        kind: DownloadSourceFailure.interrupted,
+        now: now,
+      );
+      expect(
+        ledger
+            .pick(
+              tiered,
+              perSourceLimit: 4,
+              now: now.add(const Duration(minutes: 1)),
+            )
+            .url,
+        pinned.url,
+      );
+    });
+
+    test('DownloadPlan 把偏好档带到每片的来源上', () {
+      final DownloadPlan plan = DownloadPlan.forConnections(
+        urls: <String>[pinned.url, preferred.url, mirror.url],
+        totalBytes: 64 << 20,
+        connectionCount: 4,
+        sourcePreference: <String, int>{preferred.url: 1, mirror.url: 2},
+      );
+      for (final DownloadPart part in plan.parts) {
+        expect(
+          <String, int>{
+            for (final DownloadSource s in part.sources) s.url: s.preference,
+          },
+          <String, int>{pinned.url: 0, preferred.url: 1, mirror.url: 2},
+        );
+      }
     });
   });
 }

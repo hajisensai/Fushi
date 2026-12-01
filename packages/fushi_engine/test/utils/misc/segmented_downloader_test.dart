@@ -5,10 +5,10 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/download_plan.dart';
+import 'package:test/test.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
-import 'package:fushi/src/utils/misc/segmented_downloader.dart';
+import 'package:fushi_engine/utils/misc/segmented_downloader.dart';
 
 /// 虚拟网络时间：让「一家快一家慢」不再靠真睡出来。
 ///
@@ -97,6 +97,12 @@ class _FakeHost {
       <MapEntry<String, String?>>[];
 
   String etag = '"v1"';
+
+  /// 按 URL 覆盖 [etag]：不同镜像各有各的 ETag（CF 与 GitHub 的对象存储就是这样）。
+  final Map<String, String> etagByUrl = <String, String>{};
+
+  String etagOf(String url) => etagByUrl[url] ?? etag;
+
   int chunkSize = 7;
 
   /// 已开始但被调用方主动取消的响应数——用来证明「整包 body 没有被读完」。
@@ -128,11 +134,14 @@ class _FakeHost {
       );
     }
 
-    if (range == null || ignoresRange.contains(url)) {
+    // If-Range 与当前 ETag 对不上 = 服务端换包了：按 RFC 9110 回整包 200。
+    final String? ifRange = headers['if-range'] ?? headers['If-Range'];
+    final bool ifRangeMismatch = ifRange != null && ifRange != etagOf(url);
+    if (range == null || ignoresRange.contains(url) || ifRangeMismatch) {
       return ResumableDownloadResponse(
         statusCode: 200,
         headers: <String, String>{
-          'etag': etag,
+          'etag': etagOf(url),
           'content-length': '${body.length}',
         },
         stream: _chunked(body, 0, body.length, delay: slowUrls[url]),
@@ -148,7 +157,7 @@ class _FakeHost {
     return ResumableDownloadResponse(
       statusCode: 206,
       headers: <String, String>{
-        'etag': etag,
+        'etag': etagOf(url),
         if (!omitsContentRange.contains(url))
           'content-range': 'bytes $start-$end/${body.length}',
       },
@@ -476,6 +485,142 @@ void main() {
         isTrue,
         reason: '首选来源应被试过',
       );
+    });
+
+    group('黑洞来源（连接永不返回）只付一次首字节超时（BUG-5673 复审）', () {
+      const String blackhole = 'https://blackhole/pack.zip';
+      const String relay = 'https://relay/pack.zip';
+      const Duration firstByte = Duration(milliseconds: 40);
+
+      ResumableDownloadOpen withBlackhole(_FakeHost host) =>
+          (Uri uri, Map<String, String> headers) {
+            if (uri.toString() == blackhole) {
+              host.requests.add(
+                MapEntry<String, String?>(
+                  blackhole,
+                  headers['range'] ?? headers['Range'],
+                ),
+              );
+              return Completer<ResumableDownloadResponse>().future;
+            }
+            return host.open(uri, headers);
+          };
+
+      int hits(_FakeHost host, String url) => host.requests
+          .where((MapEntry<String, String?> e) => e.key == url)
+          .length;
+
+      test('探针逐档并发：首选档黑洞时一起付一次超时，再探中转档', () async {
+        final Uint8List body = _payload(400);
+        final _FakeHost host = _FakeHost()..resources[relay] = body;
+        final Stopwatch watch = Stopwatch()..start();
+
+        final DownloadSourceProbeReport report = await probeDownloadSources(
+          open: withBlackhole(host),
+          urls: const <String>[blackhole, 'https://dead/pack.zip', relay],
+          sourcePreference: const <String, int>{
+            blackhole: 1,
+            'https://dead/pack.zip': 1,
+            relay: 2,
+          },
+          firstByteTimeout: firstByte,
+        );
+
+        expect(report.unreachable, <String>{
+          blackhole,
+          'https://dead/pack.zip',
+        });
+        expect(report.ranged.keys, <String>[relay]);
+        expect(report.ranged[relay]!.totalBytes, 400);
+        expect(report.firstRangedIn(<String>[blackhole, relay]), relay);
+        expect(report.reachableFirst(<String>[blackhole, relay]), <String>[
+          relay,
+          blackhole,
+        ]);
+        expect(
+          watch.elapsed,
+          lessThan(firstByte * 4),
+          reason: '同档并发探，不是逐个串行等超时',
+        );
+      });
+
+      test('首选档有可分片来源时不惊动更差的档', () async {
+        final Uint8List body = _payload(400);
+        final _FakeHost host = _FakeHost()
+          ..resources['https://a/pack.zip'] = body
+          ..resources[relay] = body;
+
+        final DownloadSourceProbeReport report = await probeDownloadSources(
+          open: host.open,
+          urls: const <String>['https://a/pack.zip', relay],
+          sourcePreference: const <String, int>{relay: 2},
+        );
+
+        expect(report.ranged.keys, <String>['https://a/pack.zip']);
+        expect(hits(host, relay), 0);
+      });
+
+      test('探针判死的来源分片阶段一片都不派', () async {
+        final Uint8List body = _payload(400);
+        final _FakeHost host = _FakeHost()..resources[relay] = body;
+        final ResumableDownloadOpen open = withBlackhole(host);
+        const Map<String, int> preference = <String, int>{
+          blackhole: 1,
+          relay: 2,
+        };
+        final DownloadSourceProbeReport report = await probeDownloadSources(
+          open: open,
+          urls: const <String>[blackhole, relay],
+          sourcePreference: preference,
+          firstByteTimeout: firstByte,
+        );
+        final DownloadPlan plan = DownloadPlan.ranged(
+          urls: const <String>[blackhole, relay],
+          totalBytes: body.length,
+          partSize: 50,
+          sourcePreference: preference,
+        );
+
+        final File out = await SegmentedDownloader(
+          plan: plan,
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          open: open,
+          sourceProbe: report,
+          firstByteTimeout: firstByte,
+          retryBackoff: (int _) => Duration.zero,
+        ).download();
+
+        expect(out.readAsBytesSync(), body);
+        expect(hits(host, blackhole), 1, reason: '只有探针那一次');
+      });
+
+      test('分片阶段才发现的黑洞也只等一次：之后的片全派给中转', () async {
+        final Uint8List body = _payload(400);
+        final _FakeHost host = _FakeHost()..resources[relay] = body;
+        final DownloadPlan plan = DownloadPlan.ranged(
+          urls: const <String>[blackhole, relay],
+          totalBytes: body.length,
+          partSize: 50,
+          sourcePreference: const <String, int>{blackhole: 1, relay: 2},
+        );
+
+        final File out = await SegmentedDownloader(
+          plan: plan,
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          open: withBlackhole(host),
+          concurrency: 1,
+          firstByteTimeout: firstByte,
+          retryBackoff: (int _) => Duration.zero,
+        ).download();
+
+        expect(out.readAsBytesSync(), body);
+        expect(hits(host, blackhole), 1, reason: '连不上是本次下载降档，不是短冷却到期再撞一轮');
+        expect(hits(host, relay), plan.parts.length);
+      });
     });
 
     test('多源时首轮就摊到所有来源，而不是全压首选源', () async {
@@ -951,6 +1096,234 @@ void main() {
 
       expect(out.path, dest().path);
       expect(host.requests, isEmpty);
+    });
+  });
+
+  group('校验子按来源分开、换包整份作废', () {
+    DownloadPlan onePlan(int partSize) => DownloadPlan.ranged(
+      urls: const <String>['https://a/pack.zip'],
+      totalBytes: 200,
+      partSize: partSize,
+      version: 'v1',
+    );
+
+    test('两个镜像 ETag 不同：各认各的校验子，不被当成换包', () async {
+      final Uint8List body = _payload(400);
+      final _FakeHost host = _FakeHost()
+        ..resources['https://a/pack.zip'] = body
+        ..resources['https://b/pack.zip'] = body
+        ..etagByUrl['https://a/pack.zip'] = '"cf-1"'
+        ..etagByUrl['https://b/pack.zip'] = '"gh-1"';
+      final DownloadPlan plan = DownloadPlan.ranged(
+        urls: const <String>['https://a/pack.zip', 'https://b/pack.zip'],
+        totalBytes: 400,
+        partSize: 50,
+        version: 'v1',
+      );
+
+      final File out = await build(plan, host).download();
+
+      expect(out.readAsBytesSync(), body);
+      final Set<String> used = host.requests
+          .map((MapEntry<String, String?> e) => e.key)
+          .toSet();
+      expect(
+        used,
+        containsAll(<String>['https://a/pack.zip', 'https://b/pack.zip']),
+      );
+    });
+
+    test('If-Range 对不上（服务端换包）→ 抛换包异常，半截与进度都删掉', () async {
+      final _FakeHost host = _FakeHost()
+        ..resources['https://a/pack.zip'] = _payload(200);
+
+      await expectLater(
+        SegmentedDownloader(
+          plan: onePlan(50),
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          open: host.open,
+          sourceProbe: const DownloadSourceProbeReport(
+            ranged: <String, RangedDownloadProbe>{
+              'https://a/pack.zip': RangedDownloadProbe(
+                totalBytes: 200,
+                validator: '"old"',
+              ),
+            },
+          ),
+          retryBackoff: (int _) => Duration.zero,
+        ).download(),
+        throwsA(isA<SegmentedDownloadResourceChangedException>()),
+      );
+      expect(part().existsSync(), isFalse);
+      expect(progress().existsSync(), isFalse);
+      expect(dest().existsSync(), isFalse);
+    });
+
+    test('上次记下的校验子与这次探到的不同 → 旧进度作废、整包重下', () async {
+      final Uint8List body = _payload(200);
+      final DownloadPlan plan = onePlan(50);
+      part().writeAsBytesSync(Uint8List(200));
+      progress().writeAsStringSync(
+        json.encode(<String, Object?>{
+          'version': 1,
+          'totalBytes': 200,
+          'planVersion': 'v1',
+          'sha256': null,
+          'layout': plan.layoutSignature,
+          'validators': <String, String>{'https://a/pack.zip': '"old"'},
+          'parts': <String, int>{'0': 50, '1': 50},
+        }),
+      );
+      final _FakeHost host = _FakeHost()
+        ..resources['https://a/pack.zip'] = body;
+
+      final File out = await SegmentedDownloader(
+        plan: plan,
+        destination: dest(),
+        partFile: part(),
+        progressFile: progress(),
+        open: host.open,
+        sourceProbe: const DownloadSourceProbeReport(
+          ranged: <String, RangedDownloadProbe>{
+            'https://a/pack.zip': RangedDownloadProbe(
+              totalBytes: 200,
+              validator: '"v1"',
+            ),
+          },
+        ),
+        retryBackoff: (int _) => Duration.zero,
+      ).download();
+
+      expect(out.readAsBytesSync(), body, reason: '旧包的字节不能拼进新包');
+      expect(
+        host.requests.map((MapEntry<String, String?> e) => e.value),
+        contains('bytes=0-49'),
+      );
+    });
+
+    test('旧版进度的单个 validator 迁成首个来源的条目：续传首轮照样带 If-Range', () async {
+      final DownloadPlan plan = onePlan(50);
+      part().writeAsBytesSync(Uint8List(200));
+      progress().writeAsStringSync(
+        json.encode(<String, Object?>{
+          'version': 1,
+          'totalBytes': 200,
+          'planVersion': 'v1',
+          'sha256': null,
+          'layout': plan.layoutSignature,
+          'validator': '"old"',
+          'parts': <String, int>{'0': 50, '1': 50},
+        }),
+      );
+      final _FakeHost host = _FakeHost()
+        ..resources['https://a/pack.zip'] = _payload(200);
+
+      await expectLater(
+        SegmentedDownloader(
+          plan: plan,
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          open: host.open,
+          retryBackoff: (int _) => Duration.zero,
+        ).download(),
+        throwsA(isA<SegmentedDownloadResourceChangedException>()),
+        reason: '迁过来的旧校验子与服务端当前版本不符 = 换包，旧半截不能拼进新包',
+      );
+    });
+
+    test('切法变了（片表签名不同）→ 按片序号记的进度作废', () async {
+      final Uint8List body = _payload(200);
+      final DownloadPlan oldPlan = onePlan(100);
+      final DownloadPlan newPlan = onePlan(50);
+      expect(oldPlan.layoutSignature, isNot(newPlan.layoutSignature));
+      part().writeAsBytesSync(Uint8List(200));
+      progress().writeAsStringSync(
+        json.encode(<String, Object?>{
+          'version': 1,
+          'totalBytes': 200,
+          'planVersion': 'v1',
+          'sha256': null,
+          'layout': oldPlan.layoutSignature,
+          'parts': <String, int>{'0': 100},
+        }),
+      );
+      final _FakeHost host = _FakeHost()
+        ..resources['https://a/pack.zip'] = body;
+
+      final File out = await build(newPlan, host).download();
+
+      expect(out.readAsBytesSync(), body);
+    });
+
+    test('正文中途断流：已写前缀记成已收，重试从断点续，进度不超过总长', () async {
+      final Uint8List body = _payload(200);
+      final _FakeHost host = _FakeHost()
+        ..resources['https://a/pack.zip'] = body;
+      bool failedOnce = false;
+      final List<int> received = <int>[];
+
+      final File out = await SegmentedDownloader(
+        plan: onePlan(100),
+        destination: dest(),
+        partFile: part(),
+        progressFile: progress(),
+        concurrency: 1,
+        retryBackoff: (int _) => Duration.zero,
+        onProgress: (int got, int _) => received.add(got),
+        open: (Uri uri, Map<String, String> headers) async {
+          final ResumableDownloadResponse r = await host.open(uri, headers);
+          final String? range = headers['range'] ?? headers['Range'];
+          if (!failedOnce && range == 'bytes=100-199') {
+            failedOnce = true;
+            final StreamController<List<int>> c = StreamController<List<int>>();
+            scheduleMicrotask(() {
+              c.add(body.sublist(100, 130));
+              c.addError(const SocketException('mid-stream reset'));
+              c.close();
+            });
+            unawaited(r.stream.drain<void>());
+            return ResumableDownloadResponse(
+              statusCode: r.statusCode,
+              headers: r.headers,
+              stream: c.stream,
+            );
+          }
+          return r;
+        },
+      ).download();
+
+      expect(out.readAsBytesSync(), body);
+      expect(received.every((int v) => v <= 200), isTrue);
+      expect(
+        host.requests.map((MapEntry<String, String?> e) => e.value),
+        contains('bytes=130-199'),
+        reason: '断流前已写的 30 字节不重下',
+      );
+    });
+  });
+
+  group('DownloadPlan.forConnections', () {
+    test('切成连接数片、恰好铺满、单片判定', () {
+      final DownloadPlan plan = DownloadPlan.forConnections(
+        urls: const <String>['https://a/pack.zip'],
+        totalBytes: 10,
+        connectionCount: 4,
+        minPartBytes: 2,
+      );
+      expect(plan.parts, hasLength(4));
+      expect(plan.parts.last.end, 10);
+      expect(
+        DownloadPlan.forConnections(
+          urls: const <String>['https://a/pack.zip'],
+          totalBytes: 3,
+          connectionCount: 4,
+          minPartBytes: 2,
+        ).isSinglePart,
+        isTrue,
+      );
     });
   });
 }

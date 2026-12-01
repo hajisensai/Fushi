@@ -762,7 +762,7 @@ mixin _VideoEndpoints on _InterconnectSession
           ? body['fingerprint'] as String
           : null,
     );
-    if (value != null && RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+    if (value != null && isSha256Hex(value)) {
       return value;
     }
     throw RemoteVideoFingerprintUnavailable(id, 'malformed');

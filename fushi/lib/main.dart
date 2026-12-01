@@ -2804,16 +2804,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         return;
       }
       _windowsUpdateHandoffChecked = true;
-      // Windows 与 macOS 运行时互斥；两个 reconcile 各自按平台自守（非本平台即早退），
-      // 故并列调用只会有一个真正执行。共用同一 checked 旗标做一次性去重。
+      // 按本平台安装器分派（Windows launcher / macOS 换包脚本；其余平台无交接）。
       unawaited(
-        UpdateChecker.reconcilePendingWindowsInstallerHandoff(
-          navigatorContext,
-          currentVersion,
-        ),
-      );
-      unawaited(
-        UpdateChecker.reconcilePendingMacInstallerHandoff(
+        UpdateChecker.reconcilePendingInstallerHandoff(
           navigatorContext,
           currentVersion,
         ),

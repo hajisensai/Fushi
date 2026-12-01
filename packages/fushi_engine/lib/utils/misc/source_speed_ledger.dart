@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:fushi/src/utils/misc/download_plan.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
 
 /// 多来源分片下载的**选源账本**：记录每个来源的实测吞吐与失败，回答「下一片派给谁」。
 ///
@@ -12,7 +12,9 @@ import 'package:fushi/src/utils/misc/download_plan.dart';
 /// 所以选源不能是**片的属性**，只能是**取片那一刻的运行时决策**：谁现在快，谁多拿片。
 /// 本类就是那个决策的唯一依据，纯内存、不碰 IO，因此可以单测。
 ///
-/// 三条规则，按序：
+/// 先按偏好档收窄（[DownloadSource.preference]）：只在当前可用的最优档里挑，这一档
+/// 全在冷却 / 本片已失败时才落到下一档——「钉住的来源先用」「中转镜像只在首选来源
+/// 都连不上时才启用」是策略约束，测速不越档。档内三条规则，按序：
 /// 1. **没测过的先测**。没有样本就没法比较；每个来源至少要拿到一次实测。样本过期
 ///    （[probeAfter]）也算没测过——开局慢的来源后来可能变快，不能被永久打入冷宫。
 /// 2. **谁快派给谁**。有样本就取吞吐 EWMA 最高的。
@@ -20,8 +22,12 @@ import 'package:fushi/src/utils/misc/download_plan.dart';
 ///    退给次快的。这既是摊开带宽（多源并拉的总吞吐是各源之和），也是保住规则 1 的
 ///    采样机会——全部 worker 挤在一个来源上，别的来源就再也拿不到新样本了。
 ///
-/// 失败的来源进冷却（指数退避），冷却期内不再派片。这一层是**跨片**的：下载器自身的
+/// 失败分两类（[DownloadSourceFailure]），处置不同。这一层是**跨片**的：下载器自身的
 /// 重试退避只影响当前那一片，而一个来源挂了，别的片也不该再撞上去。
+/// - **连不上**（含首字节超时）：本次下载里该来源降到所有可达来源之后，直到它有一片
+///   成功为止。短冷却在这里是错的——被黑洞的首选来源每次冷却到期都会再吃一片、
+///   再白等一个首字节超时，真正靠中转的用户反复撞超时（BUG-5673 复审）。
+/// - **传输中断**：进短冷却（指数退避，封顶 [maxCooldown]），冷却期内不再派片。
 class SourceSpeedLedger {
   SourceSpeedLedger({
     this.smoothing = 0.3,
@@ -52,6 +58,9 @@ class SourceSpeedLedger {
   /// 该来源的吞吐 EWMA（字节/秒）；还没有有效样本时为 null。
   double? speedOf(String url) => _stats[url]?.bytesPerSecond;
 
+  /// 该来源是否已被判为本次下载不可达（见 [DownloadSourceFailure.unreachable]）。
+  bool isUnreachable(String url) => _stats[url]?.unreachable ?? false;
+
   /// 该来源当前是否在失败冷却中。
   bool isCoolingDown(String url, {DateTime? now}) {
     final DateTime? until = _stats[url]?.cooldownUntil;
@@ -79,10 +88,19 @@ class SourceSpeedLedger {
         .toList(growable: false);
     if (pool.isEmpty) pool = candidates;
 
+    // 不可达的先排除（全不可达时宁可重试也不能无源可下），再排除冷却中的。两步
+    // 都在偏好档收窄之前：首选档全连不上时才轮到中转档，这正是偏好档的语义。
+    pool = _preferring(pool, (DownloadSource s) => !isUnreachable(s.url));
     pool = _preferring(
       pool,
       (DownloadSource s) => !isCoolingDown(s.url, now: at),
     );
+    final int bestPreference = pool
+        .map((DownloadSource s) => s.preference)
+        .reduce(math.min);
+    pool = pool
+        .where((DownloadSource s) => s.preference == bestPreference)
+        .toList(growable: false);
     pool = _preferring(
       pool,
       (DownloadSource s) => inFlightOf(s.url) < perSourceLimit,
@@ -113,6 +131,7 @@ class SourceSpeedLedger {
     stat.probes += 1;
     stat.consecutiveFailures = 0;
     stat.cooldownUntil = null;
+    stat.unreachable = false;
     // 样本太小或计时器没走满一格，算不出可信吞吐——只清失败状态，不动速度。
     if (bytes < minSampleBytes || elapsed <= Duration.zero) return;
     final double sample = bytes / (elapsed.inMicroseconds / 1e6);
@@ -123,10 +142,19 @@ class SourceSpeedLedger {
     stat.sampledAt = now ?? DateTime.now();
   }
 
-  /// 记一次失败：进指数退避冷却，冷却期内不再派片给它。
-  void recordFailure(String url, {DateTime? now}) {
+  /// 记一次失败。[kind] 决定处置：不可达 → 本次下载降档到它有片成功为止；传输中断 →
+  /// 指数退避短冷却。调用方必须分类，不给默认值：两类混成一类正是 BUG-5673 复审的根因。
+  void recordFailure(
+    String url, {
+    required DownloadSourceFailure kind,
+    DateTime? now,
+  }) {
     final _SourceStat stat = _statOf(url);
     stat.probes += 1;
+    if (kind == DownloadSourceFailure.unreachable) {
+      stat.unreachable = true;
+      return;
+    }
     stat.consecutiveFailures += 1;
     final int shift = math.min(stat.consecutiveFailures - 1, 4);
     final Duration backoff = Duration(seconds: 1 << shift);
@@ -227,6 +255,16 @@ class SourceSpeedLedger {
   }
 }
 
+/// 一个来源失败的种类（见 [SourceSpeedLedger.recordFailure]）。
+enum DownloadSourceFailure {
+  /// 连不上 / 首字节超时 / 响应本身不可用（状态码、Content-Range 不对、分不了片）：
+  /// 再派片多半还是白等，本次下载里降档。
+  unreachable,
+
+  /// 已经在收 body，传到一半断了 / 超时：传输抖动，短冷却后照常派片。
+  interrupted,
+}
+
 class _SourceStat {
   /// 这个来源被真正试过几次（成功或失败）。冷启动摊开用它排序。
   int probes = 0;
@@ -235,5 +273,6 @@ class _SourceStat {
   DateTime? sampledAt;
   int consecutiveFailures = 0;
   DateTime? cooldownUntil;
+  bool unreachable = false;
   int inFlight = 0;
 }

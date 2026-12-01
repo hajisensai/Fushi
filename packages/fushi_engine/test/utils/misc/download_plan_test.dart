@@ -1,5 +1,5 @@
-import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/download_plan.dart';
+import 'package:test/test.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
 
 void main() {
   group('DownloadPlan.ranged', () {
