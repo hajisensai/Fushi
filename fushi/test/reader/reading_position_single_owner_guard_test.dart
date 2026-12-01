@@ -132,12 +132,16 @@ void main() {
       compactCode(install),
       contains(
         compactCode(
-          'await controller.evaluateJavascript(source: setupScript); '
-          "ReaderChapterPerfTrace.mark('evalSetupScript'); return true; }, "
+          'return readerEngineInstallOutcomeOf(injected); }, '
           'sideSteps: <ReaderChapterSideStep>[',
         ),
       ),
-      reason: '引擎注入（setup 脚本）是 installEngine 的最后一步，之后的都是旁路',
+      reason: '引擎注入（整批注入）的成败表决定恢复是否开始，之后的都是旁路',
+    );
+    expect(
+      'await controller.evaluateJavascript('.allMatches(install),
+      hasLength(1),
+      reason: '装章只有一次 evaluate（ReaderInjectionBatch），旁路不再单独往返',
     );
   });
 

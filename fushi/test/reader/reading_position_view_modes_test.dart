@@ -252,7 +252,7 @@ class _Reader {
       isCurrent: () => state.generation == generation,
       installEngine: () async {
         engineConfig = state.target;
-        return true;
+        return ReaderEngineInstallOutcome.installed;
       },
       sideSteps: <ReaderChapterSideStep>[
         ReaderChapterSideStep(

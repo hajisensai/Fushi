@@ -1518,33 +1518,31 @@ extension _ReaderWebView on _ReaderFushiPageState {
         // 这份文档的事件发送口（带信封 {doc, gen}），先于一切会发事件的段装好。
         final int documentId =
             _bodyJsRouter.currentDocument ?? _bodyJsRouter.beginDocument();
-        final String setupScript = ReaderInjectionBatch(
-          <ReaderInjectionSegment, String>{
-            ReaderInjectionSegment.bridge: _bodyJsRouter.bridgeScript(
-              doc: documentId,
-              gen: gen,
-            ),
-            ReaderInjectionSegment.engine: ReaderEngineBundle.source(
-              engineConfig.viewMode,
-            ),
-            ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
-            // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在
-            // 新章重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经
-            // deferred 记在本段名下回报。（光标在弹窗上时正文光标环已隐藏，不动。）
-            if (_caretOnReader)
-              ReaderInjectionSegment.caretReanchor:
-                  'window.fushiReader.whenInitialRestoreSettled('
-                  'deferred(function() { '
-                  '${readerCaretReanchorScript('forward')} }));',
-            if (audiobookBridge != null)
-              ReaderInjectionSegment.audiobookBridge: audiobookBridge.script,
-            ReaderInjectionSegment.highlightBridge:
-                HighlightBridge.installScript,
-            ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
-              chapterFavs,
-            ),
-          },
-        ).script;
+        final String
+        setupScript = ReaderInjectionBatch(<ReaderInjectionSegment, String>{
+          ReaderInjectionSegment.bridge: _bodyJsRouter.bridgeScript(
+            doc: documentId,
+            gen: gen,
+          ),
+          ReaderInjectionSegment.engine: ReaderEngineBundle.source(
+            engineConfig.viewMode,
+          ),
+          ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
+          // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在
+          // 新章重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经
+          // deferred 记在本段名下回报。（光标在弹窗上时正文光标环已隐藏，不动。）
+          if (_caretOnReader)
+            ReaderInjectionSegment.caretReanchor:
+                'window.fushiReader.whenInitialRestoreSettled('
+                'deferred(function() { '
+                '${readerCaretReanchorScript('forward')} }));',
+          if (audiobookBridge != null)
+            ReaderInjectionSegment.audiobookBridge: audiobookBridge.script,
+          ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript,
+          ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
+            chapterFavs,
+          ),
+        }).script;
         ReaderChapterPerfTrace.mark('buildSetupScript');
         ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
         final ReaderInjectionResult injected = ReaderInjectionResult.parse(

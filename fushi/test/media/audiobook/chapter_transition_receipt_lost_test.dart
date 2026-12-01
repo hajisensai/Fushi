@@ -206,7 +206,9 @@ void main() {
 
     test('spreadReady 事件把信封代际交给位置机，落地通知有声书控制器', () {
       final String source = compactCode(maskComments(corpus));
-      final int start = source.indexOf(compactCode('case ReaderSpreadReady():'));
+      final int start = source.indexOf(
+        compactCode('case ReaderSpreadReady():'),
+      );
       expect(start, isNonNegative);
       final String handler = source.substring(
         start,

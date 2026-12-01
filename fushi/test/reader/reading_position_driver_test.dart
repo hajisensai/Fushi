@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chapter_install.dart';
+import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi_engine/epub/reading_position_machine.dart';
 
@@ -240,7 +243,7 @@ void main() {
     Future<void> install(
       ReadingPositionDriver driver, {
       required int generation,
-      Future<bool> Function()? engine,
+      Future<ReaderEngineInstallOutcome> Function()? engine,
       List<ReaderChapterSideStep> steps = const <ReaderChapterSideStep>[],
       bool Function()? isCurrent,
       List<String>? logged,
@@ -248,7 +251,7 @@ void main() {
       position: driver,
       generation: generation,
       isCurrent: isCurrent ?? () => driver.state.generation == generation,
-      installEngine: engine ?? () async => true,
+      installEngine: engine ?? () async => ReaderEngineInstallOutcome.installed,
       sideSteps: steps,
       logFailure: (String step, Object e, StackTrace s) => logged?.add(step),
     );
@@ -320,6 +323,61 @@ void main() {
       });
     });
 
+    test('成败表上引擎 / boot 段失败：与抛错同一条收尾（engineInstallFailed）', () {
+      fakeAsync((FakeAsync async) {
+        final (:driver, :host) = build(async);
+        openBook(driver, async);
+        bool sideRan = false;
+        final List<String> logged = <String>[];
+        install(
+          driver,
+          generation: driver.state.generation,
+          logged: logged,
+          engine: () async => ReaderEngineInstallOutcome.failed,
+          steps: <ReaderChapterSideStep>[
+            ReaderChapterSideStep('highlights', () => sideRan = true),
+          ],
+        );
+        async.flushMicrotasks();
+        expect(logged, isEmpty, reason: '段失败已经 onInjectionSegmentFailed 记过');
+        expect(
+          host.failed.single.cause,
+          RestoreAbandonCause.engineInstallFailed,
+        );
+        expect(sideRan, isFalse);
+        expect(driver.state.restoreInFlight, isFalse);
+      });
+    });
+
+    test('成败表 → 结果：只有引擎与 boot 两段都成功才算装上', () {
+      ReaderEngineInstallOutcome of(Map<String, bool> table) =>
+          readerEngineInstallOutcomeOf(
+            ReaderInjectionResult.parse(jsonEncode(table)),
+          );
+      expect(
+        of(<String, bool>{
+          'engine': true,
+          'boot': true,
+          'highlightBridge': false,
+        }),
+        ReaderEngineInstallOutcome.installed,
+        reason: '旁路段失败不在恢复链上',
+      );
+      expect(
+        of(<String, bool>{'engine': false, 'boot': true}),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        of(<String, bool>{'engine': true, 'boot': false}),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(ReaderInjectionResult.parse('not json')),
+        ReaderEngineInstallOutcome.failed,
+        reason: '读不出成败表一律当没装上',
+      );
+    });
+
     test('旧一代的引擎注入失败不中止新导航', () {
       fakeAsync((FakeAsync async) {
         final (:driver, :host) = build(async);
@@ -368,7 +426,7 @@ void main() {
         install(
           driver,
           generation: driver.state.generation,
-          engine: () async => false,
+          engine: () async => ReaderEngineInstallOutcome.superseded,
           steps: <ReaderChapterSideStep>[
             ReaderChapterSideStep('caretReanchor', () => ran.add('caret')),
           ],
