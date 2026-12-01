@@ -51,13 +51,15 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '  _reanchorPending: false,' +
   '  isVertical: function() { return false; },' +
   '  notifyRestoreComplete: function() {},' +
+  '  clearSearchHighlight: function() {},' +
   '  claimBoundaryTurn: function() { return false; },' +
   '  chapterTurnEpoch: function() { return 0; },' +
   '  clearImageLateAnchor: function() {},' +
   '  _setRestoreCharAnchor: function() {},' +
   '  buildNodeOffsets: function() {}' +
   '};' +
-  'window.__install = function(C) {' + scripts.seamless + '};' +
+  'window.__fushiReaderParts = {};' + scripts.seamless +
+  'window.__install = function(C) { window.__fushiReaderParts.seamlessChapters(C); };' +
   '</script></head><body class="ch2"><h1>Chapter 2</h1>' + paras(2) + '</body></html>';
 
 const driver = await launchChromeDriver();

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 
@@ -63,9 +64,11 @@ void main() {
       ReaderPaginationScripts.readerViewportContent,
       contains('width=device-width'),
     );
+    // 引擎的视口 meta 重写读同一个常量（K.viewportContent ← readerViewportContent）。
+    expect(readerEngineFile('core'), contains('= K.viewportContent;'));
     expect(
-      readerEngineFile('core'),
-      contains("'${ReaderPaginationScripts.readerViewportContent}'"),
+      ReaderEngineConstants.values['viewportContent'],
+      ReaderPaginationScripts.readerViewportContent,
     );
   });
 

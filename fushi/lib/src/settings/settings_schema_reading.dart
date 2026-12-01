@@ -71,7 +71,7 @@ SettingsDestination buildReadingDestination() {
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.reading_section_mode,
         items: <SettingsItem>[
-          SettingsSegmentedItem<String>(
+          SettingsSegmentedItem<ReaderViewMode>(
             id: 'reading_display.view_mode',
             title: t.reader_view_mode_label,
             icon: FushiIcons.readerMode,

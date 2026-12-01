@@ -1,7 +1,6 @@
 // 墨水屏「每 N 页全刷」（拍板台 oF0jVdOTIE）：计数 / 方式选择 / 黑屏闪刷画布的行为，
 // 以及小说三种 view mode、漫画、根 Stack、Android 通道的接线。
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/profile/profile_keys.dart';

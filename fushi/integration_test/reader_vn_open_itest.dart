@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -258,13 +259,13 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
           await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final String baseWritingMode = source.readerWritingMode;
           final List<String> failures = <String>[];
           try {
             // ── A. 竖排 + VN 冷开书，键盘翻 5 屏 ─────────────────────────
             await source.setReaderWritingMode('vertical-rl');
-            await source.setReaderViewMode('vn');
+            await source.setReaderViewMode(ReaderViewMode.vn);
             await _pumpForPref(tester);
             debugPrint(
               '[vn-open] prefs view_mode=${source.readerViewMode} '
@@ -314,7 +315,7 @@ void main() {
 
             // ── C. 分页模式开着书 → 切到 VN（设置页同一条链）────────────
             await _closeReader(tester);
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await _pumpForPref(tester);
             final bool cReady0 = await _openAndWait(
               tester,
@@ -324,7 +325,7 @@ void main() {
             final Map<String, dynamic>? c0 = await _probeAndLog('C probe#0');
             if (!cReady0) failures.add('C: paginated open never ready');
             final int nav0 = (c0?['nav'] as num?)?.toInt() ?? -1;
-            await source.setReaderViewMode('vn');
+            await source.setReaderViewMode(ReaderViewMode.vn);
             ReaderFushiSource.onLayoutReloadLive?.call();
             await _pumpForPref(tester);
             bool switched = false;
@@ -381,7 +382,7 @@ void main() {
               failures.add('E: VN settings section absent while view_mode=vn');
             }
             await _closeSettingsPage(tester);
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await _pumpForPref(tester);
             await _openReadingSettingsPage(tester);
             final int shownPaged = _countVisibleTexts(vnLabels);

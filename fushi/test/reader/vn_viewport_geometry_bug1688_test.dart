@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -111,7 +110,7 @@ void main() {
     test('setChromeInsets is a real implementation, not the old no-op stub', () {
       expect(
         shell.contains(
-          'vn.setChromeInsets = function(topPx, bottomPx) { return null; };',
+          'setChromeInsets: function(topPx, bottomPx) { return null; }',
         ),
         isFalse,
         reason:
@@ -144,7 +143,7 @@ void main() {
 
     test('updatePageSize consumes its arguments', () {
       expect(
-        shell.contains('vn.updatePageSize = function(width, height)'),
+        shell.contains('updatePageSize: function(width, height)'),
         isTrue,
         reason: 'VN must keep the host-compat updatePageSize shim',
       );

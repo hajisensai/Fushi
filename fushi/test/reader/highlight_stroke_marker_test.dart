@@ -7,7 +7,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -47,7 +46,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode(writingMode);
-    await settings.setViewMode(viewMode);
+    await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
     for (final (HighlightKind kind, HighlightStrokeStyle style)
         in <(HighlightKind, HighlightStrokeStyle)>[
           (HighlightKind.favorite, HighlightStrokeStyle.marker),
@@ -61,7 +60,6 @@ void main() {
       );
     }
     final String css = ReaderContentStyles.css(settings: settings);
-    final bool vn = viewMode == 'vn';
     final String engine = readerEngineShellScript(
       ReaderViewMode.fromStored(viewMode),
     );

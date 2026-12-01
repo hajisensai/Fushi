@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -409,7 +410,7 @@ void main() {
           final ReaderFushiSource source = ReaderFushiSource.instance;
           final String originalMode = source.readerFuriganaMode;
           final String originalWritingMode = source.readerWritingMode;
-          final String originalViewMode = source.readerViewMode;
+          final ReaderViewMode originalViewMode = source.readerViewMode;
           debugPrint(
             '[furigana3] original prefs: furigana_mode=$originalMode '
             'writing_mode=$originalWritingMode view_mode=$originalViewMode',
@@ -418,7 +419,7 @@ void main() {
           try {
             // 前置：横排分页 + toggle 态，都在开书前写好。
             await source.setReaderWritingMode('horizontal-tb');
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await source.setReaderFuriganaMode('toggle');
             await _pumpForPref(tester);
             expect(source.readerFuriganaMode, 'toggle');

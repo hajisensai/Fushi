@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
@@ -108,9 +107,10 @@ win.fushiReader = {
   totalChapterChars: 999,
   calculateProgress: () => 0.9,
   getFirstVisibleCharOffset: () => 7,
+  getLastVisibleCharOffset: () => 19,
   isAtEnd: () => false
 };
-assert(win.fushiProgressDetails() === '90,100,7',
+assert(win.fushiProgressDetails() === '90,100,7,19',
   'paginationMetrics must keep precedence: got ' + win.fushiProgressDetails());
 
 // 真没有章级计数的 shell（纯图片章）：仍走 walker → 空串 / 合成终态。

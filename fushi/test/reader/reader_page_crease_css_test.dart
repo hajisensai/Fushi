@@ -8,6 +8,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 Future<ReaderSettings> _settings({
@@ -23,7 +24,7 @@ Future<ReaderSettings> _settings({
   final ReaderSettings settings = ReaderSettings(db);
   await settings.refreshFromDb();
   await settings.setWritingMode(writingMode);
-  await settings.setViewMode(viewMode);
+  await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
   await settings.setPageSpread(spread);
   await settings.setPageCrease(crease);
   return settings;

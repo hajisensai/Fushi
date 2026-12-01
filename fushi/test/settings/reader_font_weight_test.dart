@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -103,7 +104,7 @@ void main() {
       final ReaderSettings settings = await freshSettings();
       expect(settings.fontWeight, 400);
 
-      for (final String mode in <String>['paginated', 'continuous', 'vn']) {
+      for (final ReaderViewMode mode in ReaderViewMode.values) {
         await settings.setViewMode(mode);
         final String css = ReaderContentStyles.css(settings: settings);
         // 断言收窄到「本设置注入的那条声明」，不要用裸 'font-weight' 扫整份 CSS：
@@ -122,7 +123,7 @@ void main() {
       await settings.setFontWeight(700);
       expect(settings.fontWeight, 700);
 
-      for (final String mode in <String>['paginated', 'continuous', 'vn']) {
+      for (final ReaderViewMode mode in ReaderViewMode.values) {
         await settings.setViewMode(mode);
         final String css = ReaderContentStyles.css(settings: settings);
         expect(

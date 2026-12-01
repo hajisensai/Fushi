@@ -24,7 +24,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode('vertical-rl');
-    await settings.setViewMode('vn');
+    await settings.setViewMode(ReaderViewMode.vn);
     final String css = ReaderContentStyles.css(settings: settings);
     expect(css, contains('hanging-punctuation: allow-end !important;'));
     final RegExp vnRule = RegExp(
@@ -46,7 +46,7 @@ void main() {
     await settings.refreshFromDb();
     await settings.setWritingMode('vertical-rl');
     for (final String mode in <String>['paginated', 'continuous', 'vn']) {
-      await settings.setViewMode(mode);
+      await settings.setViewMode(ReaderViewMode.fromStored(mode));
       final String css = ReaderContentStyles.css(settings: settings);
       // strict 会把「たった」的っ、「コート」的ー当行首禁则字，落在列尾时前一个字被
       // 一起推到下一列、本列留空，看起来像错误换行。

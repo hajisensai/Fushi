@@ -1,7 +1,4 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -39,7 +36,8 @@ void main() {
     final String webview = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
     );
-    expect(webview, contains("typeof r.isAtEnd === 'function' && r.isAtEnd()"));
+    // isAtEnd 是宿主契约（core 的 R.INTERFACE，boot 前核对），直接调。
+    expect(webview, contains('var atEnd = r.isAtEnd();'));
     expect(
       webview,
       contains('var read = atEnd ? total : Math.round(p * total);'),

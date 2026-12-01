@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -189,7 +190,7 @@ Future<void> _runViewMode(
     if (!ok) failures.add('$viewMode: $what');
   }
 
-  await source.setReaderViewMode(viewMode);
+  await source.setReaderViewMode(ReaderViewMode.fromStored(viewMode));
   await _pumpFor(tester, const Duration(milliseconds: 800));
   final bool ready = await _open(tester, bookKey);
   check(ready, 'content never ready on open');
@@ -376,7 +377,7 @@ void main() {
           await _pumpFor(tester, const Duration(seconds: 2));
           await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final List<String> failures = <String>[];
           final Map<String, Object?> evidence = <String, Object?>{};
           try {

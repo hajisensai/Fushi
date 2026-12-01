@@ -2,9 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -186,13 +184,14 @@ const progressReader = {
   calculateProgress: () => 0.9,
   paginationMetrics: {totalChars: 100},
   getFirstVisibleCharOffset: () => 7,
+  getLastVisibleCharOffset: () => 19,
   isAtEnd: () => false
 };
 progressWindow.fushiReader = progressReader;
-assert(progressWindow.fushiProgressDetails() === '90,100,7',
+assert(progressWindow.fushiProgressDetails() === '90,100,7,19',
   'non-terminal progress must remain fractional');
 progressReader.isAtEnd = () => true;
-assert(progressWindow.fushiProgressDetails() === '100,100,7',
+assert(progressWindow.fushiProgressDetails() === '100,100,7,100',
   'physical terminal must clamp to total');
 progressReader.paginationMetrics = {totalChars: 0};
 progressReader.isAtEnd = () => false;

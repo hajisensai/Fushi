@@ -40,7 +40,7 @@ void main() {
       addTearDown(db.close);
       final ReaderSettings settings = ReaderSettings(db);
       await settings.refreshFromDb();
-      await settings.setViewMode('vn');
+      await settings.setViewMode(ReaderViewMode.vn);
       await settings.setWritingMode('vertical-rl');
       final String css = ReaderContentStyles.css(settings: settings);
 

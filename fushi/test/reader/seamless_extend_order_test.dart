@@ -36,7 +36,7 @@ void main() {
       process.stdin.add(
         utf8.encode(
           jsonEncode(<String, String>{
-            'seamless': readerEngineFile('part_seamless_chapters'),
+            'seamless': readerEngineModuleScript('part_seamless_chapters'),
             'extend': readerSeamlessExtendOrderInvocation(
               const <ReaderSeamlessChapterEntry>[
                 ReaderSeamlessChapterEntry(

@@ -4,10 +4,8 @@
 // test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
 // 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -31,9 +29,6 @@ import '../helpers/reader_source_corpus.dart';
 /// restoreProgress(0.99) 落到章末，并覆盖懒加载延迟到位场景；CI 跑不到真 WebView 故本机
 /// 跑）。本守卫（CI 可跑）锁住修复接线不被静默回退。
 void main() {
-  final File paginationFile = File(
-    'lib/src/reader/reader_pagination_scripts.dart',
-  );
   String src() =>
       readReaderSourceCorpus('lib/src/reader/reader_pagination_scripts.dart');
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');

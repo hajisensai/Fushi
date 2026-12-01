@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -480,7 +481,7 @@ Future<void> _paginatedRun(
   String wm,
 ) async {
   await source.setReaderWritingMode(wm);
-  await source.setReaderViewMode('paginated');
+  await source.setReaderViewMode(ReaderViewMode.paginated);
   await source.setPageTurnAnimation(PageTurnAnimation.slide);
   await source.setPageTurnAnimationSpeed(PageTurnAnimationSpeed.slow);
   await source.setPageTurnFollowDrag(true);
@@ -533,7 +534,7 @@ Future<void> _otherModeRun(
   String viewMode,
 ) async {
   await source.setReaderWritingMode('vertical-rl');
-  await source.setReaderViewMode(viewMode);
+  await source.setReaderViewMode(ReaderViewMode.fromStored(viewMode));
   await source.setPageTurnAnimation(PageTurnAnimation.slide);
   await _pumpFor(tester, const Duration(milliseconds: 800));
   final bool ready = await _open(tester, bookKey);
@@ -599,7 +600,7 @@ void main() {
           await _pumpFor(tester, const Duration(seconds: 2));
           await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final String baseWritingMode = source.readerWritingMode;
           final PageTurnAnimation baseEffect = source.pageTurnAnimation;
           final PageTurnAnimationSpeed baseSpeed =

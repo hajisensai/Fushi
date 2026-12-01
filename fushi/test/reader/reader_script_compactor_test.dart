@@ -2,10 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_script_compactor.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -174,16 +172,15 @@ tail`;
   group('真实注入脚本（全部载荷）', () {
     final Map<String, String> payloads = _realPayloads();
 
-    test('覆盖到全部真实载荷（含体量最大的 pagination 与三种 shell）', () {
+    test('覆盖到全部真实载荷（含三种 mode 的最终拼装脚本）', () {
       expect(payloads.keys.toSet(), <String>{
         'selection',
         'longPressDrag',
         'caret',
         'keyBridge.space',
-        'pagination.paginated',
-        'pagination.continuous',
-        'pagination.vn',
-        'engine',
+        'engine.paginated',
+        'engine.continuous',
+        'engine.vn',
       }, reason: '新增参与拼装的 JS 载荷必须同时纳入本守卫，否则压缩器对它零覆盖');
     });
 
@@ -227,9 +224,9 @@ tail`;
       for (final String name in <String>[
         'caret',
         'selection',
-        'pagination.paginated',
-        'pagination.continuous',
-        'engine',
+        'engine.paginated',
+        'engine.continuous',
+        'engine.vn',
       ]) {
         final String src = payloads[name]!;
         final String out = ReaderScriptCompactor.compact(src);
@@ -277,20 +274,25 @@ tail`;
               '它没被拼进引擎，注入后整块功能是死的',
         );
       }
-      // 每种 view-mode 的引擎必须整段带上**自己那一份** shell。
-      final Map<String, String> shells = <String, String>{
-        'paged': _stripScriptTags(readerEngineModeJs(ReaderViewMode.paginated)),
-        'continuous': _stripScriptTags(
-          readerEngineModeJs(ReaderViewMode.continuous),
-        ),
-        'vn': _stripScriptTags(readerEngineModeJs(ReaderViewMode.vn)),
+      // 每种 view-mode 的引擎必须整段带上全部共用模块与**自己那几个** mode 文件。
+      final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
+      final Map<String, ReaderViewMode> modes = <String, ReaderViewMode>{
+        'paged': ReaderViewMode.paginated,
+        'continuous': ReaderViewMode.continuous,
+        'vn': ReaderViewMode.vn,
       };
-      shells.forEach((String mode, String shell) {
-        expect(
-          assembledByMode[mode]!,
-          contains(shell),
-          reason: '$mode 引擎没有整段带上自己那一份 shell',
-        );
+      modes.forEach((String key, ReaderViewMode mode) {
+        for (final String name in <String>[
+          ...manifest.modules,
+          ...manifest.modes[mode]!,
+          manifest.entry,
+        ]) {
+          expect(
+            assembledByMode[key]!,
+            contains(readerEngineFile(name)),
+            reason: '$key 引擎没有整段带上 $name.js',
+          );
+        }
       });
     });
 
@@ -385,20 +387,11 @@ Map<String, String> _realPayloads() {
       handlerName: 'onSpaceKey',
       keys: const <String>[' '],
     ),
-    'pagination.paginated': _stripScriptTags(
-      readerEngineModeJs(ReaderViewMode.paginated),
-    ),
-    'pagination.continuous': _stripScriptTags(
-      readerEngineModeJs(ReaderViewMode.continuous),
-    ),
-    'pagination.vn': _stripScriptTags(readerEngineModeJs(ReaderViewMode.vn)),
-    'engine': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
+    // 每个 mode 的最终拼装脚本（core / 各 mode 文件都在里面整段出现，见上一组）。
+    for (final ReaderViewMode mode in ReaderViewMode.values)
+      'engine.${mode.storedName}': ReaderEngineBundle.assemble(mode),
   };
 }
-
-String _stripScriptTags(String js) => js
-    .replaceFirst(RegExp(r'^<script[^>]*>\n?'), '')
-    .replaceFirst(RegExp(r'\n?</script>$'), '');
 
 /// [out] 相对 [src] 被删掉的行。顺带证明 [out] 是 [src] 的行子序列（行内容零改写）。
 List<String> _removedLines(String src, String out) {

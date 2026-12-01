@@ -6,20 +6,14 @@
 // - this._styleReanchorOffset = charOffset;                 （begin 暂存锚）
 // - this.refitScreensToCurrentViewport(off);                （commit 按锚重切屏）
 // - var index = this.screenIndexForCharOffset(anchorCharOffset === undefined ? -1 : anchorCharOffset);
-const { readPayload, compileScript } = require('./reader_harness_support.js');
+const { readPayload, compileScript, vnHostContractScript } = require('./reader_harness_support.js');
 const data = readPayload();
 function assert(value, message) {
   if (!value) throw new Error(message);
 }
 
-const shell = data.shell;
-const startMarker = '\n(function() {\n  var vn = window.fushiReader;';
-const endMarker = '\n})();';
-const start = shell.indexOf(startMarker);
-assert(start >= 0, 'host-compat shim IIFE not found in the generated VN shell');
-const end = shell.indexOf(endMarker, start);
-assert(end > start, 'host-compat shim IIFE has no terminator');
-const shim = shell.slice(start + 1, end + endMarker.length);
+// VN 组合的最后一段（宿主契约实现）原样合进替身对象。
+const shim = vnHostContractScript(data.shell);
 
 const document = {
   documentElement: {style: {setProperty() {}}},

@@ -36,7 +36,7 @@ void main() {
       addTearDown(db.close);
       final ReaderSettings settings = ReaderSettings(db);
       await settings.refreshFromDb();
-      await settings.setViewMode('vn');
+      await settings.setViewMode(ReaderViewMode.vn);
       await settings.setWritingMode('vertical-rl');
       final String cssVertical = ReaderContentStyles.css(settings: settings);
       // 用户原始设置之一：右边距 9%（插图曾按 border-box 定宽，往左溢出被裁）。

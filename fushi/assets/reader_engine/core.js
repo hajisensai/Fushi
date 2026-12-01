@@ -153,7 +153,6 @@ R.assertInterface = function(C) {
   throw error;
 };
 
-/** 分页 / 连续 mode 共用的状态与方法（原 `_sharedJs`）。每次安装各得一份新状态。 */
 /**
  * 初次恢复回执协议 + 分段计时：三种 mode 都经它拿到同一份实现（分页 / 连续经
  * [R.sharedMethods]，VN 直接合入），不各写一份。
@@ -272,6 +271,7 @@ R.restoreProtocol = function(C) {
   };
 };
 
+/** 分页 / 连续 mode 共用的状态与方法（原 `_sharedJs`）。每次安装各得一份新状态。 */
 R.sharedMethods = function(C) {
   return Object.assign({
   cueWrappers: new Map(),

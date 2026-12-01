@@ -27,7 +27,7 @@ void main() {
         nodeExe,
         'test/reader/seamless_start_failure_harness.mjs',
         <String, String>{
-          'seamless': readerEngineFile('part_seamless_chapters'),
+          'seamless': readerEngineModuleScript('part_seamless_chapters'),
         },
       );
       if (result.exitCode == 77) {

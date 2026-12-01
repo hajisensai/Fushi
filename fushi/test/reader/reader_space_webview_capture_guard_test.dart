@@ -38,13 +38,25 @@ void main() {
     // ① 内容层 keydown 捕获经共享生成器注入（JS 本身的不变式——只拦裸键、放行
     // 修饰键组合 / IME / 输入框、preventDefault、回传 key——由
     // test/focus/webview_key_bridge_test.dart 守，避免同一份行为在两处重复断言）。
+    // 引擎的跨宿主片段由 ReaderEngineBundle.hostSnippets 提供（install.js 按名调用）。
+    final String bundle = squash(
+      File('lib/src/reader/reader_engine_bundle.dart').readAsStringSync(),
+    );
     expect(
-      flat,
-      contains('webViewKeyBridgeScript('),
+      bundle,
+      contains("'spaceKeyBridge': webViewKeyBridgeScript("),
       reason: '必须经共享的 webViewKeyBridgeScript 注入内容层 keydown 捕获',
     );
-    final int start = flat.indexOf('webViewKeyBridgeScript(');
-    final String call = flat.substring(start, start + 160);
+    expect(
+      flat,
+      contains('var H = window.__fushiEngineHost;'),
+      reason: '引擎安装时取宿主片段表',
+    );
+    expect(flat, contains('H.spaceKeyBridge();'), reason: '引擎安装时必须调用空格键桥片段');
+    final int start = bundle.indexOf(
+      "'spaceKeyBridge': webViewKeyBridgeScript(",
+    );
+    final String call = bundle.substring(start, start + 200);
     expect(
       call,
       contains("handlerName: 'onSpaceKey'"),

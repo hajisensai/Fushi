@@ -9,9 +9,13 @@ String readerEngineFile(String name) => ReaderEngineAssets.file(name);
 
 /// 组成 [mode] 下 `window.fushiReader` 的全部 JS：core（共用方法与契约表）、各 mode 共用的
 /// 片段，再加该 mode 自己的模块（清单顺序）。即改动前「这个 mode 的 shell」的内容。
+///
+/// 生产里这些文件都跑在 `function(C, K){...}` 里；开头的 `var K = ...` 给直接求值
+/// 这段源码的跑手提供同一份常量（mode 方法体里引用 `K.<名>`）。
 String readerEngineModeJs(ReaderViewMode mode) {
   final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
   return <String>[
+    'var K = ${jsonEncode(ReaderEngineConstants.values)};',
     ReaderEngineAssets.file('core'),
     ReaderEngineAssets.file('part_ruby_gap'),
     for (final String name in manifest.modes[mode]!)
@@ -64,4 +68,17 @@ String readerEngineModuleScript(
   };
   return '(function(C, K) {\n${ReaderEngineAssets.file(name)}\n})'
       '({}, ${jsonEncode(k)});';
+}
+
+/// 引擎文件 [name] 里 `// BEGIN <marker>` 到 `// END <marker>` 之间（含两行标记）的
+/// 一段：内联在 install 函数体里、但要单独拿出来真跑的辅助片段（如连续模式滚轮缓动）。
+String readerEngineMarkedSection(String name, String marker) {
+  final String source = ReaderEngineAssets.file(name);
+  final String begin = '// BEGIN $marker';
+  final String end = '// END $marker';
+  final int start = source.indexOf(begin);
+  if (start < 0) throw StateError('$name.js has no "$begin"');
+  final int stop = source.indexOf(end, start);
+  if (stop < 0) throw StateError('$name.js has no "$end" after "$begin"');
+  return source.substring(start, stop + end.length);
 }

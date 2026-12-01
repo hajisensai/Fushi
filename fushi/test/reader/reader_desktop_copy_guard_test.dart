@@ -38,7 +38,6 @@ void main() {
   final File caret = File(
     'lib/src/pages/implementations/reader_fushi/caret.part.dart',
   );
-  final File scripts = File('lib/src/reader/reader_selection_scripts.dart');
 
   test('caret.part.dart：复制键 → 谓词门控 Windows/macOS + 取原生选区 + 写剪贴板', () {
     expect(caret.existsSync(), isTrue, reason: 'caret.part.dart 不存在，路径变了须更新守卫');

@@ -27,7 +27,7 @@ function mustFind(source, needle, from, what) {
 /// [shellSource] 是 Dart 侧 `readerEngineModeJs(mode)`：core + 共用片段 + 该 mode 的文件。
 /// mode 文件里 `window.fushiReader = Object.assign({...}, R.sharedMethods(C), ..., {...});`
 /// 这一句就是 reader 的全部方法；返回的表达式先执行 mode 工厂之前的定义（core / 片段，
-/// 只登记函数），再求同一个 `Object.assign(...)`。表达式用到的全局（`window` / `C` 等）
+/// 只登记函数）与 mode 工厂体里组合之前的那段（辅助类定义），再求同一个 `Object.assign(...)`。表达式用到的全局（`window` / `C` 等）
 /// 由跑手的形参提供。
 function shellObjectLiteral(shellSource) {
   const opening = 'window.fushiReader = Object.assign(';
@@ -36,9 +36,22 @@ function shellObjectLiteral(shellSource) {
   const args = shellSource.slice(open, close + 2);
   const factory = shellSource.lastIndexOf('\nwindow.__fushiShells.', open);
   const definitions = shellSource.slice(0, factory >= 0 ? factory : 0);
-  return '(function() {\n' + definitions
-    + '\nvar R = window.__fushiReaderCore;\nvar P = window.__fushiReaderParts;\n'
-    + 'return Object.assign(' + args + ');\n})()';
+  // mode 工厂体里组合之前的那段（`var R/P`、VN 的 ReaderVn* 辅助类等，只定义不监听）。
+  const prelude = factory >= 0
+    ? shellSource.slice(shellSource.indexOf('{\n', factory) + 2, open - opening.length)
+    : 'var R = window.__fushiReaderCore;\nvar P = window.__fushiReaderParts;\n';
+  return '(function() {\n' + definitions + '\n' + prelude
+    + '\nreturn Object.assign(' + args + ');\n})()';
+}
+
+/// VN mode 组合的最后一段（宿主契约 R.INTERFACE 的 VN 实现），包成一条
+/// `Object.assign(window.fushiReader, {...});`：把这一段原样合进跑手的 VN 替身对象，
+/// 与生产 Object.assign 同一个对象字面量。
+function vnHostContractScript(shellSource) {
+  const start = mustFind(shellSource, '{\n  // ── VN 对宿主契约（R.INTERFACE）的实现', 0,
+    'VN host-contract section');
+  const end = mustFind(shellSource, '\n});', start, 'VN host-contract section terminator');
+  return 'Object.assign(window.fushiReader, ' + shellSource.slice(start, end + 2) + ');';
 }
 
 /// 把生产脚本正文编译成以 [parameters] 为形参的函数：脚本碰到的每个全局都是跑手显式传入的
@@ -95,7 +108,7 @@ function vnShellPage(scripts, body, boot) {
   return '<!doctype html><html><head><meta charset="utf-8">' +
     // 与生产（reader_fushi_page.dart）一样带 id：VN 量书本块级小图时按这个 id 排除阅读器样式。
     '<style id="fushi-reader-style">' + scripts.css + '</style>' +
-    '<script>' + bridge + scripts.units + '</script>' + scripts.shell +
+    '<script>' + bridge + scripts.units + '</script><script>' + scripts.shell + '</script>' +
     '<script>' + scripts.selection + (boot ? ';' + boot : '') + '</script>' +
     '</head><body>' + body + '</body></html>';
 }
@@ -103,6 +116,7 @@ function vnShellPage(scripts, body, boot) {
 module.exports = {
   readPayload,
   shellObjectLiteral,
+  vnHostContractScript,
   compileScript,
   scrolledRect,
   scrolledRange,

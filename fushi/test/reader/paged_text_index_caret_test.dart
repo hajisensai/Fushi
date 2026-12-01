@@ -9,7 +9,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -43,7 +42,7 @@ void main() {
       addTearDown(db.close);
       final ReaderSettings settings = ReaderSettings(db);
       await settings.refreshFromDb();
-      await settings.setViewMode('paginated');
+      await settings.setViewMode(ReaderViewMode.paginated);
       final Map<String, String> css = <String, String>{};
       for (final String mode in <String>['horizontal-tb', 'vertical-rl']) {
         await settings.setWritingMode(mode);

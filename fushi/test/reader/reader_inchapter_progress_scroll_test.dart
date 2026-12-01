@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show parseReaderStableProgressDetails, readerScrollProgressRefreshAllowed;
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -168,7 +169,7 @@ void main() {
 
     setUpAll(() {
       src = maskCommentsAndScriptLines(readReaderPageSource());
-      engineJs = _engineJs(src);
+      engineJs = maskJsComments(readerEngineFile('install'));
     });
 
     test('setup 脚本注册 window+document scroll 监听并回传 onReaderScroll', () {
@@ -337,20 +338,4 @@ void main() {
       );
     });
   });
-}
-
-/// 从**掩码后**的合并语料里切出注入 WebView 的引擎脚本（三引号 JS 语料）。
-///
-/// 需要单独切一刀是因为 [methodBody] 的 [SourceLexicon.js] 只能扫纯 JS：直接对整份
-/// Dart 语料用 JS 词法，会把 `'''` 读成「空串 + 新串」，三引号里的花括号被当成串内容
-/// 抹掉，配对当场跑偏。先按 Dart 侧的稳定标记把 JS blob 切出来，再在里面用 JS 词法
-/// 配对函数体。两个标记都是代码本体，掩码后仍在。
-String _engineJs(String maskedSource) {
-  const String start = 'window.__fushiEngine = {';
-  const String end = r'$longPressDragJs';
-  final int startIndex = maskedSource.indexOf(start);
-  expect(startIndex, isNonNegative, reason: '找不到注入引擎脚本起点：$start');
-  final int endIndex = maskedSource.indexOf(end, startIndex + start.length);
-  expect(endIndex, greaterThan(startIndex), reason: '找不到注入引擎脚本终点：$end');
-  return maskedSource.substring(startIndex, endIndex);
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -306,7 +307,7 @@ Future<void> _runCombo(
   _ComboResult r,
 ) async {
   await source.setReaderWritingMode(r.writingMode);
-  await source.setReaderViewMode(r.viewMode);
+  await source.setReaderViewMode(ReaderViewMode.fromStored(r.viewMode));
   await _pumpFor(tester, const Duration(milliseconds: 800));
 
   // 1 + 2. 冷开书 / 视口 / 书写方向。
@@ -599,7 +600,7 @@ void main() {
           await enableFocusNavigation(tester);
           expect(await seedDictionary(tester), isTrue);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final String baseWritingMode = source.readerWritingMode;
           final List<_ComboResult> results = <_ComboResult>[];
           try {

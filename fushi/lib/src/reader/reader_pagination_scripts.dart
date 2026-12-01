@@ -733,10 +733,6 @@ class ReaderPaginationScripts {
     continuousGestureMaxOffAxisDegrees * math.pi / 180,
   );
 
-  /// JS 侧逐字常量（四位小数足够：角度误差 < 0.01°）。
-  static String get _kContinuousOffAxisTanJs =>
-      continuousGestureMaxOffAxisTan.toStringAsFixed(4);
-
   /// 斜滑补位接管前，手指至少要沿主轴走的距离（CSS px）。
   static const int continuousPanAssistMinMainPx = 8;
 

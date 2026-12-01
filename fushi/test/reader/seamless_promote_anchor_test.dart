@@ -23,7 +23,9 @@ void main() {
     final NodeHarnessResult result = await runNodeHarness(
       nodeExe,
       'test/reader/seamless_promote_anchor_harness.mjs',
-      <String, String>{'seamless': readerEngineFile('part_seamless_chapters')},
+      <String, String>{
+        'seamless': readerEngineModuleScript('part_seamless_chapters'),
+      },
     );
     if (result.exitCode == 77) {
       markTestSkipped('Chrome unavailable: ${result.stdout}');

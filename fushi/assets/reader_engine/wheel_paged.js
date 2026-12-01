@@ -1,6 +1,6 @@
 // BUG-1745：分页滚轮手势桥的 JS 片段，**两个注入点的唯一真值源**。
 //
-// 正文引擎（[_ReaderWebView._buildReaderEngineSource] 的 setup 段）与 spread 双页
+// 正文引擎（[ReaderEngineBundle] 装配的 install.js 手势层）与 spread 双页
 // 独立文档（[buildSpreadPageHtml]）是两份互不共享运行时的 document，却必须对
 // 「一次滚轮输入 = 翻几页」给出**逐字相同**的判定：落到 Dart 侧的是同一个
 // `onWheelPaginate` handler 和同一个 [ReaderWheelGestureGate]。

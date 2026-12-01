@@ -2,7 +2,6 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
@@ -25,7 +24,7 @@ void main() {
       return;
     }
     final Map<String, String> payload = <String, String>{
-      'helper': readerEngineFile('install'),
+      'helper': readerEngineMarkedSection('install', 'CONTINUOUS_WHEEL_SCROLL'),
     };
     final NodeHarnessResult result = await runNodeHarness(
       nodeExe,

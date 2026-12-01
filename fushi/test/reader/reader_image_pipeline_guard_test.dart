@@ -11,9 +11,6 @@ import '../helpers/reader_source_corpus.dart';
 ///      `buildChapterHtmlBytes` 必须**无条件**带上这一步——不得按章节类型挑着跳过。
 ///   2. 预热下一章插图（承担不懒加载后的首开读图开销）有配额、跟随阅读方向。
 void main() {
-  final File webviewFile = File(
-    'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-  );
   String webviewSrc() => readReaderSourceCorpus(
     'lib/src/pages/implementations/reader_fushi/webview.part.dart',
   );

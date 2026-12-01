@@ -7,7 +7,6 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
@@ -48,7 +47,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode(writingMode);
-    await settings.setViewMode(viewMode);
+    await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
     // 正文用随测试入库的 CJK 子集字体（Noto Sans JP，只含本页用字，带 vmtx / vert），竖排标点子集
     // 换成 data URI：Linux CI 没有 CJK 字体，回退字形的宽度会让句子不换行、取样带错位；宿主字体
     // 不同也会让线与字形盒的相对位置逐机不同。harness 断言这两款字体都已加载。
@@ -67,7 +66,6 @@ void main() {
           ),
           dataUri(ReaderVerticalPunctuationFont.assetKey),
         );
-    final bool vn = viewMode == 'vn';
     final String engine = readerEngineShellScript(
       ReaderViewMode.fromStored(viewMode),
     );

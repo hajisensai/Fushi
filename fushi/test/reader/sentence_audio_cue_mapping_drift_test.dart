@@ -4,7 +4,6 @@
 // test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
 // 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
@@ -29,7 +28,7 @@ List<int> _resolve(
 
 /// 三种 view mode 共用的重定位算法函数体（`readerEngineFile('sentence_audio_relocation')` 的 resolveSpans）。
 String _relocationBody() {
-  const String src = readerEngineFile('sentence_audio_relocation');
+  final String src = readerEngineFile('sentence_audio_relocation');
   final int fnStart = src.indexOf('var WINDOW = ');
   expect(fnStart, greaterThanOrEqualTo(0));
   final int fnEnd = src.indexOf('return {', fnStart);

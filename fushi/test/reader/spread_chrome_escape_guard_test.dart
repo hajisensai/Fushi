@@ -177,7 +177,7 @@ void main() {
       );
 
       final int guardIdx = body.indexOf('if (_spreadDocumentLoaded)');
-      final int injectIdx = body.indexOf('readerEngineSource(');
+      final int injectIdx = body.indexOf('ReaderEngineBundle.source(');
       expect(guardIdx, greaterThan(0), reason: '守卫必须是真分支，不是提一嘴的注释');
       expect(injectIdx, greaterThan(0), reason: '正文引擎注入点没了，本守卫需要跟着重写');
       expect(guardIdx, lessThan(injectIdx), reason: '守卫必须在注入之前，放在后面等于没有');

@@ -17,7 +17,8 @@
 //      document's navigation generation;
 //   C. a restore that already reported success and then throws does not send a
 //      second (failure) receipt;
-//   D. the boot wrapper reports a throwing initialize() as onRestoreFailed;
+//   D. the boot wrapper (core's R.bootInitializeOnLoad, which every mode calls)
+//      reports a throwing initialize() as onRestoreFailed;
 //   E. the VN shell follows the same receipt contract (boot failure -> failure
 //      receipt, success first -> no failure receipt).
 //
@@ -55,6 +56,7 @@ function makeEnv(extraC) {
     CSS: {},
     Highlight: function() {},
     flutter_inappwebview: { callHandler: (...args) => calls.push(args) },
+    addEventListener: () => {},
   };
   const console = { error: (...args) => errors.push(args.map(String).join(' ')), log: () => {} };
   window.console = console;
@@ -102,14 +104,14 @@ function handlerNames(env) {
 }
 
 async function runChain(shellSource, env) {
-  const chain = cut(shellSource, 'Promise.all(imagePromises).then(function() {', '\n  });', 'restore chain');
+  const chain = cut(shellSource, 'Promise.all(imagePromises).then(function() {', '\n    });', 'restore chain');
   const run = compileScript(
-    ['window', 'C', 'imagePromises', 'console'],
+    ['window', 'C', 'imagePromises', 'console', 'R'],
     'return ' + chain,
     'restore-chain.js',
   );
   try {
-    await run(env.window, env.C, [], env.console);
+    await run(env.window, env.C, [], env.console, env.window.__fushiReaderCore);
   } catch (e) {
     // An uncaught chain rejection is exactly the pre-fix bug; the receipt
     // assertions below report it.
@@ -242,16 +244,22 @@ async function continuousSettleCases() {
   }
 }
 
-function bootCase(name, shellSource) {
-  const env = makeEnv();
+// The mode's own boot statement (production text, cut from the mode file) run
+// against [env]: core's R.bootInitializeOnLoad, same for every mode.
+function runBoot(shellSource, env) {
+  const withRestore = shellSource.lastIndexOf('R.bootInitializeOnLoad(C, function() {') >= 0;
+  const boot = withRestore
+    ? cut(shellSource, 'R.bootInitializeOnLoad(C, function() {', '\n});', 'mode boot', true)
+    : cut(shellSource, 'R.bootInitializeOnLoad(C);', ';', 'mode boot', true);
+  compileScript(['window', 'document', 'C', 'console', 'R'], boot, 'boot.js')(
+    env.window, env.document, env.C, env.console, env.window.__fushiReaderCore);
+}
+
+function bootCase(name, shellSource, viewMode) {
+  const env = makeEnv({ viewMode });
   const reader = instantiate(shellSource, env);
   reader.initialize = () => { throw new Error('init boom'); };
-  const boot = cut(shellSource, 'function _fushiBootInitialize() {', '\n}\n', 'boot wrapper');
-  compileScript(
-    ['window', 'console'],
-    boot + '\n_fushiBootInitialize();',
-    'boot.js',
-  )(env.window, env.console);
+  runBoot(shellSource, env);
   assert.deepStrictEqual(handlerNames(env), ['onRestoreFailed'], name + ' D: boot failure must send a failure receipt');
   assert.strictEqual(env.calls[0][2], GENERATION, name + ' D: generation forwarded');
   assert.ok(env.errors.some((e) => e.includes('boot initialize failed')), name + ' D: boot failure still logged');
@@ -259,15 +267,10 @@ function bootCase(name, shellSource) {
 
 function vnCases(vnSource) {
   {
-    const env = makeEnv();
+    const env = makeEnv({ viewMode: 'vn' });
     const reader = instantiate(vnSource, env);
     reader.initialize = () => { throw new Error('vn init boom'); };
-    const boot = cut(vnSource, "if (document.readyState === 'complete') {", '\n}\n', 'VN boot block', true);
-    compileScript(
-      ['window', 'document', 'C', 'console'],
-      boot,
-      'vn-boot.js',
-    )(env.window, env.document, env.C, env.console);
+    runBoot(vnSource, env);
     assert.deepStrictEqual(handlerNames(env), ['onRestoreFailed'], 'VN E: boot failure must send a failure receipt');
     assert.strictEqual(env.calls[0][2], GENERATION, 'VN E: generation forwarded');
   }
@@ -291,7 +294,7 @@ function vnCases(vnSource) {
 async function vnAsyncCase(vnSource) {
   for (const receiptFirst of [true, false]) {
     const label = receiptFirst ? 'VN F1' : 'VN F2';
-    const env = makeEnv();
+    const env = makeEnv({ viewMode: 'vn' });
     const reader = instantiate(vnSource, env);
     reader.initialize = () => {
       if (receiptFirst) reader.notifyRestoreComplete();
@@ -304,12 +307,7 @@ async function vnAsyncCase(vnSource) {
     const onUnhandled = (reason) => unhandled.push(reason);
     process.on('unhandledRejection', onUnhandled);
     try {
-      const boot = cut(vnSource, "if (document.readyState === 'complete') {", '\n}\n', 'VN boot block', true);
-      compileScript(
-        ['window', 'document', 'C', 'console'],
-        boot,
-        'vn-boot.js',
-      )(env.window, env.document, env.C, env.console);
+      runBoot(vnSource, env);
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
     } finally {
@@ -333,8 +331,8 @@ async function vnAsyncCase(vnSource) {
 async function main() {
   await shellCases('paged', scripts.paged);
   await shellCases('continuous', scripts.continuous);
-  bootCase('paged', scripts.paged);
-  bootCase('continuous', scripts.continuous);
+  bootCase('paged', scripts.paged, 'paginated');
+  bootCase('continuous', scripts.continuous, 'continuous');
   vnCases(scripts.vn);
   pagedSettleCases();
   await continuousSettleCases();

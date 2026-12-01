@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show readerUiScaleReanchorAllowed, readerRestoreReanchorAllowed;
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_source_corpus.dart';
@@ -140,7 +139,8 @@ void main() {
           'lib/src/reader/reader_pagination_scripts.dart',
         ).replaceAll('\r\n', '\n'),
       );
-      continuousShell = _continuousShellJs(js);
+      // 连续 mode 的引擎文件本身（纯 JS，JS 词法配对函数体）。
+      continuousShell = maskJsComments(readerEngineFile('mode_continuous'));
     });
 
     /// 切出 `beginUiScaleReanchor: function() { ... }` 函数体，避免误命中别处。
@@ -626,19 +626,4 @@ void main() {
       );
     });
   });
-}
-
-/// 从**掩码后**的 `reader_pagination_scripts.dart` 里切出连续模式 shell 的 JS 语料。
-///
-/// [methodBody] 的 [SourceLexicon.js] 只能扫纯 JS：直接对 Dart 文件用 JS 词法，
-/// `'''` 会被读成「空串 + 新串」，三引号里的花括号被当成串内容抹掉、配对跑偏。
-/// 先按 Dart 侧稳定标记切出 JS blob，再在里面用 JS 词法配对函数体。
-String _continuousShellJs(String maskedSource) {
-  const String start = 'window.__fushiShells.continuous = function(C) {';
-  const String end = '</script>';
-  final int startIndex = maskedSource.indexOf(start);
-  expect(startIndex, isNonNegative, reason: '找不到连续模式 shell 起点：$start');
-  final int endIndex = maskedSource.indexOf(end, startIndex + start.length);
-  expect(endIndex, greaterThan(startIndex), reason: '找不到连续模式 shell 终点：$end');
-  return maskedSource.substring(startIndex, endIndex);
 }

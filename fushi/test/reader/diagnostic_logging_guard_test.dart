@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
 
 import '../pages/reader_fushi_page_source_corpus.dart';

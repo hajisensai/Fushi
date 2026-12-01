@@ -71,7 +71,7 @@ void main() {
   // 不会让这把锁失效，副本被删也会当场红。
   group('reader JS 半角片假名查表副本 parity（跨语言锁）', () {
     test('JS 查表与共享 Dart 表逐项一致、基址 0xFF66、foldCodePoint 经它折叠', () {
-      const String src = readerEngineFile('sentence_audio_relocation');
+      final String src = readerEngineFile('sentence_audio_relocation');
       expect(
         RegExp(r'var HW_KATA_BASE = 0xFF66;').hasMatch(src),
         isTrue,

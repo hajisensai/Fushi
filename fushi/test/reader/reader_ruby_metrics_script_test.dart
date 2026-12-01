@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/reader_engine_sources.dart';
 import '../helpers/reader_source_corpus.dart';
 
 /// BUG-2779：iOS 换 Klee One 这类 ascent/descent 大的字体后，振假名离本列远、贴上一列。

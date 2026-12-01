@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
 import '../helpers/reader_source_corpus.dart';
 

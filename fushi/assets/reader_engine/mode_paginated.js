@@ -1228,85 +1228,86 @@ window.fushiReader = Object.assign({
     }
     return true;
   }
+}, {
+  initialize: function() {
+    if (window.fushiReader.didInitialize) return;
+    window.fushiReader.didInitialize = true;
+    this.perfMark('initStart');
+    document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
+    document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
+    R.initViewport();
+
+    // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
+    this._imageWidthRatio = K.imageWidthRatio;
+    var dartW = C.dartPageWidth;
+    var dartH = C.dartPageHeight;
+    var pageWidth = dartW || window.innerWidth;
+    // TODO-734：viewportHeight = 纯视口高 V（不加 bottomOverlap）。pageHeight = V + O
+    // 仍供图片虚高/scrollHeight 用。竖排列高几何（CSS column-width + JS contentBox）
+    // 成对只用 V，杜绝列底边漏出 (O−F) 进底栏。
+    var viewportHeight = dartH || window.innerHeight;
+    var pageHeight = viewportHeight + K.bottomOverlapPx;
+    window.__fushiApplyReaderMargins(pageWidth, viewportHeight);
+    console.log('[FushiInit] dartW=' + dartW + ' dartH=' + dartH
+      + ' innerW=' + window.innerWidth + ' innerH=' + window.innerHeight
+      + ' usedW=' + pageWidth + ' usedH=' + pageHeight + ' viewportH=' + viewportHeight);
+    document.documentElement.style.setProperty('--page-height', pageHeight + 'px');
+    document.documentElement.style.setProperty('--reader-viewport-height', viewportHeight + 'px');
+    document.documentElement.style.setProperty('--page-width', pageWidth + 'px');
+    this._resetImageMaxVars();
+    window.fushiReader.pageHeight = pageHeight;
+    window.fushiReader.viewportHeight = viewportHeight;
+    window.fushiReader.pageWidth = pageWidth;
+    var imagePromises = R.initImages(C);
+
+    var spacer = document.createElement('div');
+    spacer.style.height = K.trailingSpacerHeightCss;
+    spacer.style.width = K.trailingSpacerWidthCss;
+    spacer.style.display = 'block';
+    spacer.style.breakInside = 'avoid';
+    document.body.appendChild(spacer);
+    this.perfMark('initSyncDone');
+    Promise.all(imagePromises).then(function() {
+      window.fushiReader.perfMark('imagesReady');
+      window.fushiReader.buildNodeOffsets();
+      window.fushiReader.perfMark('offsetsBuilt');
+      // TODO-627：图片可能在初次分页 metrics 建好之后才 decode 完。此前
+      // buildPaginationMetrics 枚举到的 <img> 还是 0x0（getBoundingClientRect 全 0），
+      // metrics.maxScroll 漏掉图片所占的列 → 偏小 → paginate 在图片页前就误判到末页
+      // → _handlePageTurnLimit 跳过插画页跨章。图片 decode 完成后必须失效缓存的
+      // paginationMetrics，强制下次 paginate 用纳入图片真实尺寸的几何重建（与
+      // updatePageSize / reanchorAfterStyleChange 的 metrics 失效一致）。
+      if (window.fushiReader.paginationMetrics !== undefined) {
+        window.fushiReader.paginationMetrics = null;
+      }
+      R.applyInitialSentenceAudioCues(C);
+      return R.restoreInitialPosition(C, false);
+    }).catch(function(restoreError) {
+      window.fushiReader.notifyRestoreFailed(restoreError);
+    });
+  },
+  updatePageSize: function(cssWidth, cssHeight) {
+    // TODO-734：newViewportHeight = 纯 V（Math.round(cssHeight)），newHeight = V + O。
+    var newViewportHeight = Math.round(cssHeight);
+    var newHeight = newViewportHeight + K.bottomOverlapPx;
+    var newWidth = Math.round(cssWidth);
+    if (newHeight === this.pageHeight && newWidth === this.pageWidth) return;
+    // 与 inset 变化共用精确语义锚，不能退回节点粒度 progress（高度往返会再量化）。
+    var inFlight = this._reanchorPending === true;
+    var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
+    document.documentElement.style.setProperty('--page-height', newHeight + 'px');
+    document.documentElement.style.setProperty('--reader-viewport-height', newViewportHeight + 'px');
+    document.documentElement.style.setProperty('--page-width', newWidth + 'px');
+    window.__fushiApplyReaderMargins(newWidth, newViewportHeight);
+    this._resetImageMaxVars();
+    this.pageHeight = newHeight;
+    this.viewportHeight = newViewportHeight;
+    this.pageWidth = newWidth;
+    this.paginationMetrics = null;
+    if (inFlight) return;
+    this._queueGeometryReanchor(anchor);
+  }
 });
-window.fushiReader.initialize = function() {
-  if (window.fushiReader.didInitialize) return;
-  window.fushiReader.didInitialize = true;
-  this.perfMark('initStart');
-  document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
-  document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
-  R.initViewport();
-
-  // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
-  this._imageWidthRatio = K.imageWidthRatio;
-  var dartW = C.dartPageWidth;
-  var dartH = C.dartPageHeight;
-  var pageWidth = dartW || window.innerWidth;
-  // TODO-734：viewportHeight = 纯视口高 V（不加 bottomOverlap）。pageHeight = V + O
-  // 仍供图片虚高/scrollHeight 用。竖排列高几何（CSS column-width + JS contentBox）
-  // 成对只用 V，杜绝列底边漏出 (O−F) 进底栏。
-  var viewportHeight = dartH || window.innerHeight;
-  var pageHeight = viewportHeight + K.bottomOverlapPx;
-  window.__fushiApplyReaderMargins(pageWidth, viewportHeight);
-  console.log('[FushiInit] dartW=' + dartW + ' dartH=' + dartH
-    + ' innerW=' + window.innerWidth + ' innerH=' + window.innerHeight
-    + ' usedW=' + pageWidth + ' usedH=' + pageHeight + ' viewportH=' + viewportHeight);
-  document.documentElement.style.setProperty('--page-height', pageHeight + 'px');
-  document.documentElement.style.setProperty('--reader-viewport-height', viewportHeight + 'px');
-  document.documentElement.style.setProperty('--page-width', pageWidth + 'px');
-  this._resetImageMaxVars();
-  window.fushiReader.pageHeight = pageHeight;
-  window.fushiReader.viewportHeight = viewportHeight;
-  window.fushiReader.pageWidth = pageWidth;
-  var imagePromises = R.initImages(C);
-
-  var spacer = document.createElement('div');
-  spacer.style.height = K.trailingSpacerHeightCss;
-  spacer.style.width = K.trailingSpacerWidthCss;
-  spacer.style.display = 'block';
-  spacer.style.breakInside = 'avoid';
-  document.body.appendChild(spacer);
-  this.perfMark('initSyncDone');
-  Promise.all(imagePromises).then(function() {
-    window.fushiReader.perfMark('imagesReady');
-    window.fushiReader.buildNodeOffsets();
-    window.fushiReader.perfMark('offsetsBuilt');
-    // TODO-627：图片可能在初次分页 metrics 建好之后才 decode 完。此前
-    // buildPaginationMetrics 枚举到的 <img> 还是 0x0（getBoundingClientRect 全 0），
-    // metrics.maxScroll 漏掉图片所占的列 → 偏小 → paginate 在图片页前就误判到末页
-    // → _handlePageTurnLimit 跳过插画页跨章。图片 decode 完成后必须失效缓存的
-    // paginationMetrics，强制下次 paginate 用纳入图片真实尺寸的几何重建（与
-    // updatePageSize / reanchorAfterStyleChange 的 metrics 失效一致）。
-    if (window.fushiReader.paginationMetrics !== undefined) {
-      window.fushiReader.paginationMetrics = null;
-    }
-    R.applyInitialSentenceAudioCues(C);
-    return R.restoreInitialPosition(C, false);
-  }).catch(function(restoreError) {
-    window.fushiReader.notifyRestoreFailed(restoreError);
-  });
-};
-window.fushiReader.updatePageSize = function(cssWidth, cssHeight) {
-  // TODO-734：newViewportHeight = 纯 V（Math.round(cssHeight)），newHeight = V + O。
-  var newViewportHeight = Math.round(cssHeight);
-  var newHeight = newViewportHeight + K.bottomOverlapPx;
-  var newWidth = Math.round(cssWidth);
-  if (newHeight === this.pageHeight && newWidth === this.pageWidth) return;
-  // 与 inset 变化共用精确语义锚，不能退回节点粒度 progress（高度往返会再量化）。
-  var inFlight = this._reanchorPending === true;
-  var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
-  document.documentElement.style.setProperty('--page-height', newHeight + 'px');
-  document.documentElement.style.setProperty('--reader-viewport-height', newViewportHeight + 'px');
-  document.documentElement.style.setProperty('--page-width', newWidth + 'px');
-  window.__fushiApplyReaderMargins(newWidth, newViewportHeight);
-  this._resetImageMaxVars();
-  this.pageHeight = newHeight;
-  this.viewportHeight = newViewportHeight;
-  this.pageWidth = newWidth;
-  this.paginationMetrics = null;
-  if (inFlight) return;
-  this._queueGeometryReanchor(anchor);
-};
 R.bootInitializeOnLoad(C);
 
 };

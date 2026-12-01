@@ -2,9 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -66,15 +64,7 @@ void main() {
 /// The harness receives an installer function, never a path or executable text
 /// from command-line arguments. The complete shell remains under test.
 String _productionFixtureSource(File jsTest) {
-  final String shell = readerEngineModeJs(ReaderViewMode.paginated).trim();
-  const String openingTag = '<script>';
-  const String closingTag = '</script>';
-  expect(shell, startsWith(openingTag));
-  expect(shell, endsWith(closingTag));
-  final String paginatedSource = shell.substring(
-    openingTag.length,
-    shell.length - closingTag.length,
-  );
+  final String paginatedSource = readerEngineModeJs(ReaderViewMode.paginated);
   // 生产注入的进度组装（落库的 char_offset 就从这里来），原样执行。
   final String engine = ReaderEngineBundle.assemble(ReaderViewMode.paginated);
   final int progressStart = engine.indexOf(

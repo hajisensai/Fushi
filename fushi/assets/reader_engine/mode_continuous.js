@@ -832,74 +832,75 @@ window.fushiReader = Object.assign({
     }
     return true;
   }
+}, {
+  initialize: function() {
+    if (window.fushiReader.didInitialize) return;
+    window.fushiReader.didInitialize = true;
+    this.perfMark('initStart');
+    document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
+    document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
+    R.initViewport();
+
+    // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
+    this._imageWidthRatio = K.imageWidthRatio;
+    var dartH = C.dartPageHeight;
+    var contHeight = dartH || window.innerHeight;
+    window.__fushiApplyReaderMargins(C.dartPageWidth || window.innerWidth, contHeight);
+    // BUG-2013：写进 CSS 的必须是扣掉水平滚动条的可视高度，不是视口外框高度。
+    this._applyContinuousHeight(contHeight);
+    var __imgBox = this._imageMaxBox();
+    document.documentElement.style.setProperty('--fushi-image-max-width', __imgBox.w + 'px');
+    document.documentElement.style.setProperty('--fushi-image-max-height', __imgBox.h + 'px');
+    var imagePromises = R.initImages(C);
+
+    this.perfMark('initSyncDone');
+    Promise.all(imagePromises).then(function() {
+      window.fushiReader.perfMark('imagesReady');
+      window.fushiReader.buildNodeOffsets();
+      window.fushiReader.perfMark('offsetsBuilt');
+      // TODO-627：图片可能在初次分页 metrics 建好之后才 decode 完。此前
+      // buildPaginationMetrics 枚举到的 <img> 还是 0x0（getBoundingClientRect 全 0），
+      // metrics.maxScroll 漏掉图片所占的列 → 偏小 → paginate 在图片页前就误判到末页
+      // → _handlePageTurnLimit 跳过插画页跨章。图片 decode 完成后必须失效缓存的
+      // paginationMetrics，强制下次 paginate 用纳入图片真实尺寸的几何重建（与
+      // updatePageSize / reanchorAfterStyleChange 的 metrics 失效一致）。
+      if (window.fushiReader.paginationMetrics !== undefined) {
+        window.fushiReader.paginationMetrics = null;
+      }
+      R.applyInitialSentenceAudioCues(C);
+      return R.restoreInitialPosition(C, true);
+    }).catch(function(restoreError) {
+      window.fushiReader.notifyRestoreFailed(restoreError);
+    });
+  },
+  updatePageSize: function(cssWidth, cssHeight) {
+    var newHeight = Math.round(cssHeight);
+    var newWidth = Math.round(cssWidth);
+    var changed = (newHeight !== this._contH || newWidth !== this._contW);
+    this._contH = newHeight;
+    this._contW = newWidth;
+    // Shares _reanchorPending with setChromeInsets (see there): while a re-anchor
+    // rAF is in flight, only update the layout and let it restore position.
+    var inFlight = this._reanchorPending === true;
+    var progress = (changed && !inFlight) ? this.calculateProgress() : 0;
+    // BUG-2013：同 initialize——CSS 变量要可视高度，_contH / applyReaderMargins 要外框高度。
+    this._applyContinuousHeight(newHeight);
+    window.__fushiApplyReaderMargins(newWidth, newHeight);
+    var __imgBox = this._imageMaxBox();
+    document.documentElement.style.setProperty('--fushi-image-max-width', __imgBox.w + 'px');
+    document.documentElement.style.setProperty('--fushi-image-max-height', __imgBox.h + 'px');
+    if (inFlight || progress <= 0) return;
+    this._setReanchorPending(true);
+    var self = this;
+    this._reanchorFrame(function() {
+      try {
+        self.scrollToProgressContinuous(progress);
+      } finally {
+        self._setReanchorPending(false);
+      }
+    });
+  }
 });
-window.fushiReader.initialize = function() {
-  if (window.fushiReader.didInitialize) return;
-  window.fushiReader.didInitialize = true;
-  this.perfMark('initStart');
-  document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
-  document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
-  R.initViewport();
-
-  // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
-  this._imageWidthRatio = K.imageWidthRatio;
-  var dartH = C.dartPageHeight;
-  var contHeight = dartH || window.innerHeight;
-  window.__fushiApplyReaderMargins(C.dartPageWidth || window.innerWidth, contHeight);
-  // BUG-2013：写进 CSS 的必须是扣掉水平滚动条的可视高度，不是视口外框高度。
-  this._applyContinuousHeight(contHeight);
-  var __imgBox = this._imageMaxBox();
-  document.documentElement.style.setProperty('--fushi-image-max-width', __imgBox.w + 'px');
-  document.documentElement.style.setProperty('--fushi-image-max-height', __imgBox.h + 'px');
-  var imagePromises = R.initImages(C);
-
-  this.perfMark('initSyncDone');
-  Promise.all(imagePromises).then(function() {
-    window.fushiReader.perfMark('imagesReady');
-    window.fushiReader.buildNodeOffsets();
-    window.fushiReader.perfMark('offsetsBuilt');
-    // TODO-627：图片可能在初次分页 metrics 建好之后才 decode 完。此前
-    // buildPaginationMetrics 枚举到的 <img> 还是 0x0（getBoundingClientRect 全 0），
-    // metrics.maxScroll 漏掉图片所占的列 → 偏小 → paginate 在图片页前就误判到末页
-    // → _handlePageTurnLimit 跳过插画页跨章。图片 decode 完成后必须失效缓存的
-    // paginationMetrics，强制下次 paginate 用纳入图片真实尺寸的几何重建（与
-    // updatePageSize / reanchorAfterStyleChange 的 metrics 失效一致）。
-    if (window.fushiReader.paginationMetrics !== undefined) {
-      window.fushiReader.paginationMetrics = null;
-    }
-    R.applyInitialSentenceAudioCues(C);
-    return R.restoreInitialPosition(C, true);
-  }).catch(function(restoreError) {
-    window.fushiReader.notifyRestoreFailed(restoreError);
-  });
-};
-window.fushiReader.updatePageSize = function(cssWidth, cssHeight) {
-  var newHeight = Math.round(cssHeight);
-  var newWidth = Math.round(cssWidth);
-  var changed = (newHeight !== this._contH || newWidth !== this._contW);
-  this._contH = newHeight;
-  this._contW = newWidth;
-  // Shares _reanchorPending with setChromeInsets (see there): while a re-anchor
-  // rAF is in flight, only update the layout and let it restore position.
-  var inFlight = this._reanchorPending === true;
-  var progress = (changed && !inFlight) ? this.calculateProgress() : 0;
-  // BUG-2013：同 initialize——CSS 变量要可视高度，_contH / applyReaderMargins 要外框高度。
-  this._applyContinuousHeight(newHeight);
-  window.__fushiApplyReaderMargins(newWidth, newHeight);
-  var __imgBox = this._imageMaxBox();
-  document.documentElement.style.setProperty('--fushi-image-max-width', __imgBox.w + 'px');
-  document.documentElement.style.setProperty('--fushi-image-max-height', __imgBox.h + 'px');
-  if (inFlight || progress <= 0) return;
-  this._setReanchorPending(true);
-  var self = this;
-  this._reanchorFrame(function() {
-    try {
-      self.scrollToProgressContinuous(progress);
-    } finally {
-      self._setReanchorPending(false);
-    }
-  });
-};
 // 反馈 R7k887yaJI：连续模式触摸手势控制器（边界拉动跨章 + 斜滑补位）。一个文档只装一次
 // （同一文档可能先后装分页 / 连续 shell，重复注册会让补位滚动翻倍），事件时刻现读
 // window.__fushiReaderConfig（updateLive 热更新的同一个对象）与当前 shell。

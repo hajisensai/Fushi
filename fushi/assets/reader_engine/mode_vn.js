@@ -3469,16 +3469,12 @@ window.fushiReader = Object.assign({
     parents.forEach(function(parent) { guard.normalize(parent); });
     this.buildNodeOffsets();
   }
-});
-
-
-
-// ── VN 对宿主契约（R.INTERFACE）的实现 ───────────────────────────────────────
-// hoshi a 的 VN 对象（上面的字面量）没有这些方法；Fushi 的宿主会调它们，所以 VN 在这里
-// 直接实现。以前是 21 处 `if (typeof vn.X !== 'function')` 事后补接口，缺一个就静默；
-// 现在一律直接定义，齐不齐由 core 在 boot 前对 R.INTERFACE 逐项核对。
-(function() {
-  var vn = window.fushiReader;
+}, {
+  // ── VN 对宿主契约（R.INTERFACE）的实现 ───────────────────────────────────────
+  // hoshi a 的 VN 对象（上面的字面量）没有这些方法；Fushi 的宿主会调它们，所以 VN 在这里
+  // 直接实现。以前是 21 处 `if (typeof vn.X !== 'function')` 事后补接口，缺一个就静默；
+  // 现在一律直接定义（组合的最后一段，同名覆盖前面的实现），齐不齐由 core 在 boot 前对
+  // R.INTERFACE 逐项核对。
   // BUG-1688：可用盒变了（视口尺寸 or chrome 预留带）就得按新盒重切屏并停在原处。
   // updatePageSize / setChromeInsets 只在「写哪几个 CSS 变量」上不同，重切动作同一份。
   // 可选 anchorCharOffset（BUG-2261 样式重锚用）：给了就落到覆盖该字符偏移的屏，
@@ -3490,7 +3486,7 @@ window.fushiReader = Object.assign({
   // 首屏、关掉查词选区。只有当前屏的内容真的变了才重渲。样式重锚（给了偏移）照旧重渲。
   // rebuildBaseScreens = true（迟到的图片改了归类）：连 baseScreens 一起按现状重建，
   // 查不到同一片内容时按重切前当前屏的首字符偏移落回。
-  vn.screenSliceKey = function(screen) {
+  screenSliceKey: function(screen) {
     if (!screen) return '';
     return [
       this.screenStartRawCount(screen),
@@ -3503,10 +3499,10 @@ window.fushiReader = Object.assign({
       screen.order === undefined ? '' : screen.order,
       screen.preorder === undefined ? '' : screen.preorder
     ].join('|');
-  };
+  },
   // 新屏表里与 before 同一片内容的屏；查无或有歧义（多屏同 key，例如没有顺序号的零宽屏）
   // 返回 -1，调用方照旧重渲。
-  vn.screenIndexOfSameSlice = function(before) {
+  screenIndexOfSameSlice: function(before) {
     if (!before || !this.screens) return -1;
     var key = this.screenSliceKey(before);
     var found = -1;
@@ -3516,15 +3512,15 @@ window.fushiReader = Object.assign({
       found = i;
     }
     return found;
-  };
+  },
   // 屏上内容不动，只认领新下标并补做随可用盒变化的几何（墨迹居中、窄条层）。
-  vn.keepCurrentScreenAt = function(index) {
+  keepCurrentScreenAt: function(index) {
     this.currentScreenIndex = index;
     this.centerScreenInk(this.screen ? this.screen.firstElementChild : null);
     if (window.__fushiLanes) window.__fushiLanes.repaint();
     if (typeof this.reportTextLeadsScreenCues === 'function') this.reportTextLeadsScreenCues(false);
-  };
-  vn.refitScreensToCurrentViewport = function(anchorCharOffset, rebuildBaseScreens) {
+  },
+  refitScreensToCurrentViewport: function(anchorCharOffset, rebuildBaseScreens) {
     if (!this.screens || !this.screens.length) return;
     var before = this.screens[this.currentScreenIndex];
     var progress = this.calculateProgress();
@@ -3551,28 +3547,28 @@ window.fushiReader = Object.assign({
     var index = this.screenIndexForCharOffset(anchor === undefined ? -1 : anchor);
     if (index < 0) index = this.screenIndexForProgress(progress);
     this.renderScreen(index, true);
-  };
+  },
   // BUG-2261：样式实时下发的两阶段重锚入口（与分页/连续 shell 同名同契约：begin 同步
   // 换 CSS + 采锚、返回字符偏移或 -1；commit 在 Dart postFrame settle 后落位）。VN 曾整体
   // 缺席这对方法 → Dart 侧 gate 开时把换 CSS 全托付给它，结果 CSS 一次都没换，字号/
   // 边距/主题等纯 CSS 设置在 VN 下退出重进才生效。VN 没有滚动轴，「落位」= 按新 CSS
   // 重切屏后翻到原来那一屏的字符偏移；没有 _reanchorPending 旗要置（VN 不回传 scroll）。
-  vn.beginStyleReanchor = function(styleEl, css) {
+  beginStyleReanchor: function(styleEl, css) {
     var charOffset = this.getFirstVisibleCharOffset();
     if (styleEl) styleEl.textContent = css;
     if (this.paginationMetrics !== undefined) this.paginationMetrics = null;
     if (!(charOffset >= 0)) return -1;
     this._styleReanchorOffset = charOffset;
     return charOffset;
-  };
-  vn.commitStyleReanchor = function() {
+  },
+  commitStyleReanchor: function() {
     var off = this._styleReanchorOffset;
     this._styleReanchorOffset = undefined;
     if (!(off >= 0)) return false;
     this.refitScreensToCurrentViewport(off);
     return true;
-  };
-  vn.updatePageSize = function(width, height) {
+  },
+  updatePageSize: function(width, height) {
     // BUG-1688：原实现整个忽略入参，`--page-width/--page-height` 于是永远是 VN
     // 从没写过的空值，量尺只能退回 100vw/100vh。这里与分页 shell 的 updatePageSize
     // 写同一组变量（含 `--reader-viewport-height`），再按新盒重切屏。
@@ -3590,18 +3586,18 @@ window.fushiReader = Object.assign({
       window.__fushiApplyReaderMargins(w, h);
     }
     this.refitScreensToCurrentViewport();
-  };
-  vn.getFirstVisibleCharOffset = function() {
+  },
+  getFirstVisibleCharOffset: function() {
     var screen = this.screens && this.screens[this.currentScreenIndex];
     return screen ? this.screenStartCharCount(screen) : -1;
-  };
+  },
   // 当前屏可见字符区间终点（半开 end）。VN 的 progress 口径本就是屏尾，start / end 都
   // 直接取屏表（screenStartCharCount / screenEndCharCount），不做几何探测。
-  vn.getLastVisibleCharOffset = function() {
+  getLastVisibleCharOffset: function() {
     var screen = this.screens && this.screens[this.currentScreenIndex];
     return screen ? this.screenEndCharCount(screen) : -1;
-  };
-  vn.setChromeInsets = function(topPx, bottomPx) {
+  },
+  setChromeInsets: function(topPx, bottomPx) {
     // BUG-1688：这里原来是 `return null` 的空壳，于是 Dart 侧
     // `_applyChromeInsets`（chrome.part.dart）每次下发的顶栏/底栏预留在 VN 下全部
     // 丢掉，`.fushi-vn-stage` 的 `var(--chrome-*-inset, 0px)` 恒取兜底 0px。
@@ -3623,14 +3619,14 @@ window.fushiReader = Object.assign({
     }
     this.refitScreensToCurrentViewport();
     return null;
-  };
+  },
   // BUG-1742：VN 在 detachChapterSource 里把整章正文搬进一个**游离**的 div
   // (this.sourceRoot)，document.body 里从此只剩当前一屏的克隆。任何靠
   // document.querySelector 找正文元素的宿主路径在 VN 下都必然落空——这正是
   // 「非 sasayaki 书的有声书自动跟随失效」的根。正文根必须从这里取。
-  vn.contentRoot = function() {
+  contentRoot: function() {
     return this.sourceRoot || document.body;
-  };
+  },
   // 文字领读（Dart text_leads_page_stop.dart）：每次换屏把当前屏的有声书句子首尾报给
   // 宿主，宿主据此在本屏末句句末停播、翻屏后从新屏首句续播。句子按「句首落在本屏」
   // 归属（跨屏长句归它开头那一屏）；本屏一个句首都没有（整屏都在一句长句中间）时
@@ -3639,7 +3635,7 @@ window.fushiReader = Object.assign({
   // `{type:'sid'}`（id = sentenceIndex）；插图屏 / 无句子报 `{type:'none'}`。
   // 同一屏同一范围不重复报（force 除外：宿主刚打开文字领读 / 恢复落定时要一份当前
   // 值）。adopt = 宿主只登记范围、不当成用户翻屏（文字领读刚生效的那次补报）。
-  vn.textLeadsScreenCues = function() {
+  textLeadsScreenCues: function() {
     var index = this.currentScreenIndex;
     var screen = this.screens && this.screens[index];
     if (!screen) return { type: 'none' };
@@ -3693,8 +3689,8 @@ window.fushiReader = Object.assign({
     }
     var picked = starting.length ? starting : ids;
     return { type: 'sid', first: picked[0], last: picked[picked.length - 1] };
-  };
-  vn.reportTextLeadsScreenCues = function(force, adopt) {
+  },
+  reportTextLeadsScreenCues: function(force, adopt) {
     if (!window.flutter_inappwebview || !window.flutter_inappwebview.callHandler) return;
     var payload;
     try {
@@ -3706,7 +3702,7 @@ window.fushiReader = Object.assign({
     if (!force && key === this.lastTextLeadsReportKey) return;
     this.lastTextLeadsReportKey = key;
     window.flutter_inappwebview.callHandler('onTextLeadsScreenCues', payload, adopt ? 'adopt' : 'change');
-  };
+  },
   // 中键「跳到点击句」反查（Dart `_seekToClickedSentence` 调 cueIdAtPoint，查词载荷的
   // audioCuePayload 调 cueIdAtDomPoint）。分页 / 连续 shell 按 cue↔DOM 映射表反查，VN 屏上
   // 是克隆、映射表只在播放到某句时才对那一句建——此前 VN 整个缺这对方法，中键恒拿到 null、
@@ -3714,7 +3710,7 @@ window.fushiReader = Object.assign({
   // 点击处换算到同一坐标（getMatchableOffset，克隆 / 源节点都认）再按区间找所属句，
   // 回 `{type:'frag', id}`（id 即 textFragmentId，见 AudiobookBridge）。点在注音上按所属
   // ruby 的基字起点算。
-  vn.cueIdAtPoint = function(x, y) {
+  cueIdAtPoint: function(x, y) {
     // 合成书（SRT / VTT / LRC）的句子不进 sentenceAudioCues，身份在屏上克隆保留的
     // [data-cue-id] 上（与共享段 cueIdAtPoint 同一顺序：先认它，再按章内坐标找）。
     var hit = document.elementFromPoint(x, y);
@@ -3727,8 +3723,8 @@ window.fushiReader = Object.assign({
     var caret = window.fushiSelection.getCaretRange(x, y);
     if (!caret) return null;
     return this.cueIdAtDomPoint(caret.startContainer, caret.startOffset);
-  };
-  vn.cueIdAtDomPoint = function(node, off) {
+  },
+  cueIdAtDomPoint: function(node, off) {
     if (!node) return null;
     var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     var sidEl = el && el.closest ? el.closest('[data-cue-id]') : null;
@@ -3752,7 +3748,7 @@ window.fushiReader = Object.assign({
       }
     }
     return null;
-  };
+  },
   // 章内字符偏移 → 屏索引：**唯一**一份两段式查找（先找覆盖该偏移的屏，再取第一个
   // 末尾越过它的屏，覆盖偏移落在屏间空白 / 媒体单元的情况）。跟随
   // （highlightSelectorCue）、搜索（scrollToSearchMatch）、恢复（restoreToCharOffset）
@@ -3761,7 +3757,7 @@ window.fushiReader = Object.assign({
   //
   // 查无返回 -1。「查无之后该怎么办」按调用方分：恢复要兜底到进度比例最近的一屏，
   // 跟随 / 搜索则必须什么都不做（乱翻屏比不翻更糟），所以兜底不在本 helper 里。
-  vn.screenIndexForCharOffset = function(charOffset) {
+  screenIndexForCharOffset: function(charOffset) {
     var target = Number(charOffset);
     if (!Number.isFinite(target) || target < 0) return -1;
     if (!this.screens || !this.screens.length) return -1;
@@ -3772,7 +3768,7 @@ window.fushiReader = Object.assign({
       if (this.screenEndCharCount(this.screens[j]) >= target) return j;
     }
     return -1;
-  };
+  },
   // BUG-1742：非 sasayaki 书（SRT/VTT/LRC 合成书）的 cue 是纯 CSS 选择器
   // `[data-cue-id="N"]`，宿主原本用 __fushiHighlight → document.querySelector
   // 找它。在 VN 下目标多半根本不在 document 里，querySelector 返回 null 后那条
@@ -3786,7 +3782,7 @@ window.fushiReader = Object.assign({
   // screenIndexForCharOffset 判成 -1、静默丢弃——正是 BUG-1742 本身的形状。
   // 宿主（audiobook_bridge.dart）是 fire-and-forget 的 evaluateJavascript，不消费
   // 返回值，改成 Promise 对调用方零影响。
-  vn.highlightSelectorCue = async function(selector, reveal, pauseEnabled, fromChapterStart) {
+  highlightSelectorCue: async function(selector, reveal, pauseEnabled, fromChapterStart) {
     if (!selector) return null;
     await this.ensureReady();
     var root = this.contentRoot();
@@ -3824,7 +3820,7 @@ window.fushiReader = Object.assign({
     if (reveal && !this.revealComplete) this.completeCurrentReveal();
     markActive();
     return null;
-  };
+  },
   // BUG-1743：VN 此前完全没有 scrollToSearchMatch，而宿主是裸调
   // `window.fushiReader.scrollToSearchMatch(...)`——VN 下必抛 TypeError，表现为
   // 「搜索结果点了没反应」/「跨章只跳到目标章第一屏」。
@@ -3832,7 +3828,7 @@ window.fushiReader = Object.assign({
   // 不能沿用分页版实现：那一版用 createWalker() 只走当前屏，且靠 scrollToRange
   // 滚动，两个前提在 VN 下都不成立。VN 版在整章的 contentStream 上匹配，再走
   // 与 restoreToCharOffset 同款的「字符偏移 → 屏」链路翻屏。
-  vn.scrollToSearchMatch = function(query, hintOffset) {
+  scrollToSearchMatch: function(query, hintOffset) {
     if (!query) return null;
     var stream = this.contentStream;
     if (!stream || !stream.textEntries || !stream.textEntries.length) return null;
@@ -3889,7 +3885,7 @@ window.fushiReader = Object.assign({
     }
     this.highlightSearchMatchOnScreen(query);
     return this.calculateProgress();
-  };
+  },
   // BUG-1743 ②：翻到屏之后还得给出**视觉命中标记**。分页版一直有
   // （`CSS.highlights.set('fushi-search', …)`，reader_pagination_scripts.dart），
   // VN 版此前只有下面 clearSearchHighlight 的「删」、没有「建」——那把删除是死代码，
@@ -3899,7 +3895,7 @@ window.fushiReader = Object.assign({
   // ::highlight 只对 document 内的 Range 生效。所以在**当前屏的克隆**上重新定位一次
   // ——命中就在这一屏（否则不会翻到这里），按屏内文本节点的拼接坐标建 Range。
   // 命中横跨屏边界时屏内找不到完整串，如实返回 false 不建高亮（翻屏本身仍然生效）。
-  vn.highlightSearchMatchOnScreen = function(query) {
+  highlightSearchMatchOnScreen: function(query) {
     if (!window.__fushiCssHighlightsSupported) return false;
     var scope = this.screen;
     var needle = String(query || '');
@@ -3951,13 +3947,13 @@ window.fushiReader = Object.assign({
     } catch (_ignored) {
       return false;
     }
-  };
-  vn.clearSearchHighlight = function() {
+  },
+  clearSearchHighlight: function() {
     if (window.__fushiCssHighlightsSupported) {
       try { CSS.highlights.delete('fushi-search'); } catch (_ignored) {}
     }
-  };
-  vn.restoreToCharOffset = async function(charOffset) {
+  },
+  restoreToCharOffset: async function(charOffset) {
     await this.ensureReady();
     var target = Number(charOffset);
     // 两段式查找只有 screenIndexForCharOffset 一份（此处曾是逐字重复的第二份，
@@ -3971,8 +3967,8 @@ window.fushiReader = Object.assign({
     }
     this.renderScreen(index, true);
     this.notifyRestoreComplete();
-  };
-})();
+  }
+});
 
 // boot：initialize 之后跑初次恢复（三选一同分页 mode，R.restoreInitialPosition）。
 // 必须在上面的契约实现之后：charOffset 恢复要用 restoreToCharOffset。

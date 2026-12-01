@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -109,10 +110,10 @@ void main() {
           final AppModel appModel = await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
           final String originalWritingMode = source.readerWritingMode;
-          final String originalViewMode = source.readerViewMode;
+          final ReaderViewMode originalViewMode = source.readerViewMode;
           final bool originalFloating = source.tapEmptyToHideChrome;
           try {
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await source.setReaderWritingMode('vertical-rl');
             // 起点：挤压态（悬浮控制栏关）。
             if (originalFloating) source.toggleTapEmptyToHideChrome();

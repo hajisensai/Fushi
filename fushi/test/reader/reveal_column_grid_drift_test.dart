@@ -26,7 +26,6 @@
 //
 // 本文件是那条决策的纯 Dart 影子（headless WebView 不可用，按项目测试范式：纯函数单测 +
 // 源码守卫）。相位本身（BUG-875 / BUG-1764）由 reveal_viewport_visible_no_flip_test.dart 守。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';

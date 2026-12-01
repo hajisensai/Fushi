@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
 import '../helpers/reader_source_corpus.dart';
 
@@ -11,7 +9,7 @@ void main() {
     final int start = source.indexOf(
       '  setChromeInsets: function(topPx, bottomPx) {',
     );
-    final int end = source.indexOf('\n  }\n};', start);
+    final int end = source.indexOf('\n  },\n', start);
     expect(start, greaterThanOrEqualTo(0));
     expect(end, greaterThan(start));
     final String function = source.substring(start, end);

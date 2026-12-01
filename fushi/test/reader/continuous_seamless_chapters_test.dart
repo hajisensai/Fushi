@@ -7,10 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_script_compactor.dart';
 import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -169,7 +167,24 @@ void main() {
       ]) {
         expect(other, isNot(contains('__fushiSeamless')));
         expect(other, isNot(contains('onSeamlessChapterActivated')));
-        expect(other, isNot(contains(kSeamlessChapterHostTag)));
+        // 宿主标签名是引擎常量（K.seamlessChapterHostTag，K 表本身各 mode 同一份），
+        // 只有无缝跨章模块读它。
+        expect(other, isNot(contains('K.seamlessChapterHostTag')));
+      }
+      final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
+      for (final String name in <String>[
+        ...manifest.modules,
+        ...manifest.modes[ReaderViewMode.paginated]!,
+        ...manifest.modes[ReaderViewMode.vn]!,
+        ...manifest.modes[ReaderViewMode.continuous]!,
+        manifest.entry,
+      ]) {
+        if (name == 'part_seamless_chapters') continue;
+        expect(
+          readerEngineFile(name),
+          isNot(contains(kSeamlessChapterHostTag)),
+          reason: '$name.js 不得引用无缝跨章宿主标签',
+        );
       }
       expect(
         ReaderEngineBundle.source(ReaderViewMode.continuous),
@@ -181,26 +196,34 @@ void main() {
       final List<String> lines = readerEngineFile('part_seamless_chapters')
           .split('\n')
           .map((String l) => l.trim())
-          .where((String l) => l.isNotEmpty)
+          .where(
+            (String l) =>
+                l.isNotEmpty && !l.startsWith('//') && !l.startsWith('/*'),
+          )
           .toList();
-      expect(lines[0], '(function() {');
-      expect(lines[1], 'if (C.seamlessChapters !== true) return;');
+      expect(
+        lines[0],
+        'window.__fushiReaderParts.seamlessChapters = function(C) {',
+      );
+      expect(lines[1], '(function() {');
+      expect(lines[2], 'if (C.seamlessChapters !== true) return;');
     });
 
     test('模块之外，连续 shell 没有任何一处引用 __fushiSeamless（关闭时零接入点）', () {
-      final String withoutModule = continuous.replaceFirst(
-        readerEngineFile('part_seamless_chapters'),
-        '',
-      );
+      final String withoutModule = <String>[
+        'core',
+        'part_ruby_gap',
+        'mode_continuous',
+      ].map(readerEngineFile).join('\n');
       expect(withoutModule, isNot(contains('__fushiSeamless')));
       expect(withoutModule, isNot(contains(kSeamlessChapterHostTag)));
+      expect(withoutModule, isNot(contains('K.seamlessChapterHostTag')));
     });
 
     test('模块在 boot 之前安装（装饰的 notifyRestoreComplete 要先于初次恢复就位）', () {
-      final int module = continuous.indexOf(
-        readerEngineFile('part_seamless_chapters'),
-      );
-      final int boot = continuous.lastIndexOf('function _fushiBootInitialize');
+      final String mode = readerEngineFile('mode_continuous');
+      final int module = mode.indexOf('P.seamlessChapters(C);');
+      final int boot = mode.indexOf('R.bootInitializeOnLoad(C);');
       expect(module, greaterThan(0));
       expect(boot, greaterThan(module));
     });
@@ -225,7 +248,11 @@ void main() {
         ),
         isTrue,
       );
-      expect(code, contains('var HYSTERESIS = $kSeamlessPromoteHysteresisPx;'));
+      expect(code, contains('var HYSTERESIS = K.seamlessPromoteHysteresisPx;'));
+      expect(
+        ReaderEngineConstants.values['seamlessPromoteHysteresisPx'],
+        kSeamlessPromoteHysteresisPx,
+      );
       expect(
         containsCodeLine(code, 'if (S.awaitingAck()) return null;'),
         isTrue,
@@ -498,11 +525,14 @@ void main() {
         ),
       );
       final SettingsSwitchItem sw = item as SettingsSwitchItem;
-      for (final String mode in <String>['paginated', 'vn']) {
+      for (final ReaderViewMode mode in <ReaderViewMode>[
+        ReaderViewMode.paginated,
+        ReaderViewMode.vn,
+      ]) {
         await readerSettings.setViewMode(mode);
-        expect(sw.isVisible(settingsContext), isFalse, reason: mode);
+        expect(sw.isVisible(settingsContext), isFalse, reason: mode.storedName);
       }
-      await readerSettings.setViewMode('continuous');
+      await readerSettings.setViewMode(ReaderViewMode.continuous);
       expect(sw.isVisible(settingsContext), isTrue);
       expect(sw.value(settingsContext), isFalse);
       expect(

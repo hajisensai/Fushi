@@ -55,7 +55,7 @@ function vnPage() {
       // 包裹兜底路径下查词选区不丢，强制关掉 Range。
       '<script>window.__fushiShells={};window.__fushiSentenceAudioRangeMode=false;' +
       'window.flutter_inappwebview={callHandler:()=>{}};' + scripts.units + '</script>' +
-      scripts.vn + '<script>' + scripts.selection +
+      '<script>' + scripts.vn + '</script><script>' + scripts.selection +
       ';window.__fushiShells.vn(' + JSON.stringify(config) + ');</script>' +
       '</head><body>' + PARAGRAPH + '</body></html>',
     setup: `(0, eval)(${JSON.stringify(scripts.bridge)});`,
