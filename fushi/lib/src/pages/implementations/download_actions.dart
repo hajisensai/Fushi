@@ -173,7 +173,7 @@ Future<GenericPushOutcome> pushGenericMagnet({
     return GenericPushOutcome.ok;
   } on VideoDownloadAlreadyQueued {
     return GenericPushOutcome.alreadyQueued;
-  } on Object catch (error, stack) {
+  } on Exception catch (error, stack) {
     ErrorLogService.instance.log('GenericMagnet.enqueue', error, stack);
     return GenericPushOutcome.pushFailed;
   }

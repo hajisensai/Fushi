@@ -1129,7 +1129,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     final VideoDownloadBackendTarget target;
     try {
       target = await appModel.currentVideoDownloadBackendTarget();
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('AnimeDownloadDialog.enqueue', error, stack);
       if (mounted) {
         setState(() => _pushing = false);
@@ -1154,7 +1154,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         }
         return;
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('AnimeDownloadDialog.enqueue', error, stack);
       if (mounted) {
         setState(() => _pushing = false);
@@ -1182,7 +1182,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
               : _nyaaQueryCtrl.text.trim(),
           checkNow: subscriptionService.checkNow,
         );
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
         // 任务已经入队，只是订阅没建成：说清楚，并留在对话框里让用户再点一次补订阅
         // （再点时入队报「已在队列」，上面放行到这里）。
         ErrorLogService.instance.log(

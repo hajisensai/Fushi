@@ -409,7 +409,8 @@ QbConnectionConfig? decodeQbConnectionConfig(String raw) {
   }
 }
 
-/// 序列化 [QbConnectionConfig] 为 JSON 字符串（与 [decodeQbConnectionConfig]
+/// 下载后端连接配置（[encodeQbConnectionConfig] 的 JSON）的偏好键。键名冻结。
+const String kQbConnectionConfigPrefKey = 'qb_connection_config';
 
 /// Returns the configuration that is actually used by both download UI and
 /// background services.
@@ -417,12 +418,10 @@ QbConnectionConfig? decodeQbConnectionConfig(String raw) {
 /// A missing preference means "use built-in defaults", not "downloads are
 /// disabled". Centralising this keeps fresh installs from pushing through the
 /// default embedded backend while the completion watcher stays idle.
-/// 下载后端连接配置（[encodeQbConnectionConfig] 的 JSON）的偏好键。键名冻结。
-const String kQbConnectionConfigPrefKey = 'qb_connection_config';
-
 QbConnectionConfig effectiveTorrentConfig(QbConnectionConfig? stored) =>
     stored ?? const QbConnectionConfig();
 
+/// 序列化 [QbConnectionConfig] 为 JSON 字符串（与 [decodeQbConnectionConfig]
 /// 互逆）。纯函数。
 String encodeQbConnectionConfig(QbConnectionConfig config) {
   return jsonEncode(<String, dynamic>{
