@@ -113,7 +113,10 @@ const int kSchedProtocol = 1;
 /// memory against it, as a local one does; before, remote tasks booked 0 MB
 /// and self-linux (16 GB, no swap, 2 slots) OOM-killed the analysis server
 /// of a full analyze that ran next to a test batch (exit 247).
-const int kSchedGeneration = 13;
+///
+/// 14: an analyze on another machine books by that machine's OS
+/// (schedAnalyzeBookMbOn), not the number its client measured here.
+const int kSchedGeneration = 14;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

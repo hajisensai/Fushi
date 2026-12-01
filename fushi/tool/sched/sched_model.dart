@@ -147,6 +147,44 @@ class SchedUnit {
   bool get pinned => platforms != null || capabilities.isNotEmpty;
 }
 
+/// What one analyze books on another machine running [platform]. The
+/// client's booking ([SchedJob.memMb]) is this machine's: heavy_budget's
+/// analyze booking (measured on the Windows desktop, p90 8 GB) or its
+/// measured book of the runs here, neither of which says what the analysis
+/// server takes under another OS. Per OS, from the scheduler's
+/// journal (tasks.jsonl) of 2026-11-30..12-02, full `flutter analyze` of the
+/// app:
+///   * Windows (this desktop, peaks measured): p50 11.6 GB, p90 15.9 GB,
+///     max 16.4 GB -- the 8 GB constant is long outgrown.
+///   * Linux (self-linux, 16 GB, no swap): 36 of 64 runs were OOM-killed
+///     (exit 247); the analysis server was seen at 9.7 GB RSS and still
+///     growing when it was killed.
+///   * macOS (self-mac, 16 GB with swap): no peak recorded; the app's
+///     analyzer heap is the same Dart VM's as on Linux.
+/// Remote nodes report no peaks yet and have no ceiling that stops a run
+/// (this machine's Job object does), so each OS books the analyze ceiling
+/// until its own peaks are measured: on a 16 GB node a full analyze runs
+/// only when nothing else does.
+int schedAnalyzeBookMbOn(DistPlatform platform) => switch (platform) {
+  DistPlatform.windows => 16384,
+  DistPlatform.linux => 16384,
+  DistPlatform.macos => 16384,
+};
+
+/// What one batch of a [kind] job whose client booked [memMb] (for this
+/// machine) books on a node: [memMb] on this machine and for every kind but
+/// analyze (a test batch's booking follows its import closure and testers,
+/// not the OS); an analyze on another machine books
+/// [schedAnalyzeBookMbOn] of that machine's platform.
+int schedBookMbOn(
+  SchedJobKind kind,
+  int memMb, {
+  required bool local,
+  required DistPlatform platform,
+}) => local || kind != SchedJobKind.analyze
+    ? memMb
+    : schedAnalyzeBookMbOn(platform);
+
 /// A job as the policy sees it.
 class SchedJob {
   const SchedJob({
@@ -196,10 +234,15 @@ class SchedJob {
   /// infrastructure failure there).
   final Map<String, Set<int>> avoid;
 
-  /// What one batch of this job books on whichever node runs it (heavy_budget
-  /// testBookMb / measured book / heavyNeedFor().bookedMb), counted against
-  /// that node's [SchedNode.memBudgetMb].
+  /// What one batch of this job books on this machine (heavy_budget
+  /// testBookMb / measured book / heavyNeedFor().bookedMb); on any node it
+  /// books [memMbOn] of it, counted against that node's
+  /// [SchedNode.memBudgetMb].
   final int memMb;
+
+  /// What one batch of this job books on [node] ([schedBookMbOn]).
+  int memMbOn(SchedNode node) =>
+      schedBookMbOn(kind, memMb, local: node.local, platform: node.platform);
 
   /// Analyze: may use a light lane.
   final bool light;
