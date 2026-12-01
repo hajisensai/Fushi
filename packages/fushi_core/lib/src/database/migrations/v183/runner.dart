@@ -9,16 +9,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
-// drift/remote.dart 标了 experimental；后台 isolate 连接上迁移语句的错误只以
-// DriftRemoteException 送回，还原 SQLITE_BUSY 要靠它（同 database.dart）。
-// ignore: experimental_member_use
-import 'package:drift/remote.dart' show DriftRemoteException;
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show SqliteException;
 
 import '../../database.dart';
 import '../../database_host_context.dart';
+import '../../drift_remote_cause.dart';
 import 'ledger.dart';
 import 'managed_file_triggers.dart';
 import 'segment.dart';
@@ -197,9 +194,7 @@ Future<void> _runSegment({
 }
 
 bool _isSqliteBusy(Object error) {
-  final Object cause = error is DriftRemoteException
-      ? error.remoteCause
-      : error;
+  final Object cause = driftRemoteRootCause(error);
   return cause is SqliteException && (cause.resultCode & 0xff) == _kSqliteBusy;
 }
 
@@ -273,11 +268,9 @@ void _deleteQuietly(File file) {
 /// `VACUUM INTO` 的写失败是不是「卷写满」：SQLite 的 VFS 把写入时的 `ENOSPC`（unix
 /// `unixWrite`）与 `ERROR_DISK_FULL` / `ERROR_HANDLE_DISK_FULL`（`winWrite`）都报成主结果码
 /// `SQLITE_FULL`，别的 I/O 失败才是 `SQLITE_IOERR_*`。后台 isolate 连接上的错误包在
-/// [DriftRemoteException] 里。
+/// `DriftRemoteException` 里，根因按 [driftRemoteRootCause] 剥。
 bool _isSqliteFull(Object error) {
-  final Object cause = error is DriftRemoteException
-      ? error.remoteCause
-      : error;
+  final Object cause = driftRemoteRootCause(error);
   return cause is SqliteException && cause.resultCode == _kSqliteFull;
 }
 

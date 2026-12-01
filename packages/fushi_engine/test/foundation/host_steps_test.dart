@@ -133,6 +133,35 @@ void main() {
     });
   });
 
+  group('checkHostStepsMatchRegistry（静态守卫与生产构造共用的唯一核对）', () {
+    HostStep mismatched() => V183HostStepId.d2LayoutServer.implemented
+        ? const PendingHostStep(V183HostStepId.d2LayoutServer)
+        : _RecordingStep(V183HostStepId.d2LayoutServer);
+
+    test('登记已实现而清单还是 PendingHostStep，或反过来：抛 StateError', () {
+      expect(
+        () => checkHostStepsMatchRegistry(HostStepSide.server, <HostStep>[
+          mismatched(),
+        ]),
+        throwsStateError,
+      );
+    });
+
+    test('覆盖不全先按 ArgumentError 报', () {
+      expect(
+        () => checkHostStepsMatchRegistry(
+          HostStepSide.server,
+          const <HostStep>[],
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('测试上下文（放行未实现段）构造时只核覆盖、不核实现位', () {
+      expect(() => serverRunner(mismatched()), returnsNormally);
+    });
+  });
+
   test('步骤清单漏项 / 错宿主 / 顺序不对在构造期抛', () {
     expect(
       () => HostStepRunner(

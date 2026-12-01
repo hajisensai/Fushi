@@ -3,7 +3,9 @@
 /// 主进程开主库（升级）之后、任何媒体服务启动前执行，不受任何功能模块开关控制；
 /// `:popup` 与复习写入宿主不跑（它们不拥有文件布局）。各步骤由负责的 PR 把
 /// [PendingHostStep] 换成 `FileHostStep` 实现，并把 [V183HostStepId.implemented] 改成
-/// true（升级门按它判，见 `pendingV183Segments`）。
+/// true（升级门按它判，见 `pendingV183Segments`）。两者一致由静态守卫
+/// `test/storage/app_host_steps_registry_guard_test.dart` 在 CI 里查（清单要运行期参数，
+/// 守卫用占位参数调 [appHostSteps] 构造同一份清单）。
 library;
 
 import 'dart:io';
