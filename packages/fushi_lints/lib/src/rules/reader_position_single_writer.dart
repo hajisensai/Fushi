@@ -353,7 +353,10 @@ bool _isStoreCommit(Element? element) {
 bool _inProgressWriter(AstNode node) {
   for (AstNode? n = node.parent; n != null; n = n.parent) {
     if (n is MethodDeclaration) return _isMarked(n.declaredFragment?.element);
-    if (n is FunctionDeclaration && n.parent is CompilationUnit) {
+    if (n is FunctionDeclaration) {
+      // 局部函数的 AST 也是 FunctionDeclaration（包在 FunctionDeclarationStatement
+      // 里）：它算在外层成员里，接着往上找。
+      if (n.parent is! CompilationUnit) continue;
       return _isMarked(n.declaredFragment?.element);
     }
     if (n is ClassMember || n is CompilationUnitMember) return false;
