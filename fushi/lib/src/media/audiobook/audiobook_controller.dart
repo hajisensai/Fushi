@@ -283,9 +283,6 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// / [globalPosition] 显示用。空 = 无对齐数据，回退到 just_audio。
   List<int> _fileDurationsMs = const <int>[];
 
-  /// clip 播放前主播放器是否正在播放，clip 结束后恢复。
-  bool _resumeMainAfterClip = false;
-
   // ── 对外暴露的状态 ─────────────────────────────────────────────────────────
 
   /// 当前正在朗读的 cue（正文跟随句），null = 未定位到句子。句间静音里保持上一句。
@@ -1180,9 +1177,9 @@ class AudiobookPlayerController extends ChangeNotifier {
       _coord.effectivePosition;
 
   Future<void> pause() async {
-    _resumeMainAfterClip = false;
     // 用户自己暂停：不再算「停在屏末等续播」，翻屏只挪音频位置不起播；插图停留作废
-    // 且不再自恢复（awaitImageChapterPause 的等待方被放行，TODO-2389）。
+    // 且不再自恢复（awaitImageChapterPause 的等待方被放行，TODO-2389）；片段在播时
+    // 片段结束也不再恢复主播放器。
     _coord.onUserPause();
     await _player.pause();
     _maybeSavePosition(force: true);
@@ -1810,10 +1807,9 @@ class AudiobookPlayerController extends ChangeNotifier {
   }
 
   Future<void> _stopPlaybackOnce() async {
-    _resumeMainAfterClip = false;
     // stop 之后平台不会再回在途的显式 seek（Android 只在 READY / 下一次 seek 回执），
     // 窗口在这里关，不留给 dispose；屏末停播与插图停留一并作废（在途的整章插图停留
-    // 被放行、不恢复播放，TODO-2389）。
+    // 被放行、不恢复播放，TODO-2389）；片段试听阶段一并结束，片段收尾不再恢复主播放器。
     _coord.onStopped();
     final AudioPlayer? clip = _clipPlayer;
     _finishClipPlayback(RangePlaybackEnd.interrupted);
@@ -2036,13 +2032,11 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (range.endMs <= range.startMs) {
       return null;
     }
-    final bool shouldResumeMain = _resumeMainAfterClip || _player.playing;
-    await stopClip(resumeMain: false);
-
-    _resumeMainAfterClip = shouldResumeMain;
-    if (_player.playing) {
-      await _player.pause();
-    }
+    // 片段是主播放器之外的第二个占有者：进入片段试听阶段（主播放器在播就由状态机暂停、
+    // 片段结束后恢复；在途插图停留按用户暂停作废），再收掉上一段片段——上一段的收尾
+    // 不结束阶段，恢复意图沿用到这一段。
+    _coord.beginClipPreview();
+    await _teardownClipPlayer(RangePlaybackEnd.interrupted);
 
     final AudioPlayer clip = AudioPlayer();
     _clipPlayer = clip;
@@ -2050,21 +2044,30 @@ class AudiobookPlayerController extends ChangeNotifier {
     _clipPlayback = playback;
 
     final AudiobookRemotePlayback? remote = _remotePlayback;
-    if (remote == null) {
-      await clip.setAudioSource(
-        ClippingAudioSource(
-          child: AudioSource.file(_audioFiles[range.audioFileIndex].path),
-          start: Duration(milliseconds: range.startMs),
-          end: Duration(milliseconds: range.endMs),
-        ),
-      );
-    } else {
-      // 流式源不能交给 ClippingAudioSource（它只认 UriAudioSource）：整轨装进临时播放
-      // 器，seek 到句首，再盯着位置在句尾停下。
-      await clip.setAudioSource(remote.buildTrackSource(range.audioFileIndex));
-      await clip.seek(Duration(milliseconds: range.startMs));
+    try {
+      if (remote == null) {
+        await clip.setAudioSource(
+          ClippingAudioSource(
+            child: AudioSource.file(_audioFiles[range.audioFileIndex].path),
+            start: Duration(milliseconds: range.startMs),
+            end: Duration(milliseconds: range.endMs),
+          ),
+        );
+      } else {
+        // 流式源不能交给 ClippingAudioSource（它只认 UriAudioSource）：整轨装进临时
+        // 播放器，seek 到句首，再盯着位置在句尾停下。
+        await clip.setAudioSource(
+          remote.buildTrackSource(range.audioFileIndex),
+        );
+        await clip.seek(Duration(milliseconds: range.startMs));
+      }
+      await clip.setSpeed(_player.speed);
+    } on Object {
+      // 片段没起来：照常收尾（句柄以 interrupted 结束、片段试听阶段结束并按意图恢复
+      // 主播放器），不让阶段卡在「片段在播」把之后的恢复全部挂起；错误照抛给调用方。
+      if (identical(_clipPlayer, clip)) await stopClip();
+      rethrow;
     }
-    await clip.setSpeed(_player.speed);
 
     _clipStateSub?.cancel();
     _clipStateSub = clip.playerStateStream.listen((state) {
@@ -2087,10 +2090,23 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 停掉 [playRange] 起的片段；[reason] 是交给调用方句柄的结局（片段自己播到终点时
   /// 由监听方传 [RangePlaybackEnd.reachedEnd]，其余一律算打断）。
+  ///
+  /// [resumeMain] 为假时只结束片段试听、不恢复主播放器；为真时按状态机记下的意图
+  /// （片段开始时主播放器在播，或片段期间有停留到点）决定。阶段编号在收尾前取好：
+  /// 收尾途中又起了新片段时，这次收尾不结束新片段的阶段。
   Future<void> stopClip({
     bool resumeMain = true,
     RangePlaybackEnd reason = RangePlaybackEnd.interrupted,
   }) async {
+    final ClipPreviewPhase phase = _coord.clipPreview;
+    await _teardownClipPlayer(reason);
+    if (phase is ClipPreview) {
+      _coord.endClipPreview(phase.token, resumeMain: resumeMain);
+    }
+  }
+
+  /// 收掉片段播放器与它的监听、完成句柄；不动片段试听阶段（[playRange] 换片段时用）。
+  Future<void> _teardownClipPlayer(RangePlaybackEnd reason) async {
     _finishClipPlayback(reason);
     _clipStateSub?.cancel();
     _clipStateSub = null;
@@ -2101,10 +2117,6 @@ class AudiobookPlayerController extends ChangeNotifier {
       _clipPlayer = null;
       await old.stop();
       old.dispose();
-    }
-    if (resumeMain && _resumeMainAfterClip) {
-      _resumeMainAfterClip = false;
-      unawaited(_activateMainPlayer());
     }
   }
 

@@ -923,6 +923,163 @@ void main() {
     }
   });
 
+  group('片段试听 × 主播放器恢复', () {
+    for (final _Case c in <_Case>[
+      _Case(
+        '主播放器在播时起片段：暂停主播放器，记成片段后恢复',
+        arrange: (_H h) => h.playing = true,
+        act: (_H h) => expect(h.coord.beginClipPreview(), 1),
+        commands: const <PlaybackCommand>[PauseMainPlayer()],
+        check: (_H h) => expect(h.coord.clipPreview, _clip(resumeAfter: true)),
+      ),
+      _Case(
+        '片段结束：按 resumeMainAfter 恢复主播放器',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.beginClipPreview();
+          h.playing = false;
+        },
+        act: (_H h) => h.coord.endClipPreview(1, resumeMain: true),
+        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+        check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
+      ),
+      _Case(
+        '主播放器停着时起的片段结束：不恢复',
+        arrange: (_H h) => h.coord.beginClipPreview(),
+        act: (_H h) => h.coord.endClipPreview(1, resumeMain: true),
+        commands: const <PlaybackCommand>[],
+        check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
+      ),
+      _Case(
+        '制卡对话框里停试听（resumeMain: false）：只结束不恢复',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.beginClipPreview();
+          h.playing = false;
+        },
+        act: (_H h) => h.coord.endClipPreview(1, resumeMain: false),
+        commands: const <PlaybackCommand>[],
+        check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
+      ),
+      _Case(
+        '片段换片段：恢复意图沿用；旧编号收尾不结束新片段',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.beginClipPreview();
+          h.playing = false;
+        },
+        act: (_H h) {
+          expect(h.coord.beginClipPreview(), 2);
+          h.coord.endClipPreview(1, resumeMain: true);
+          expect(h.coord.clipPreview, _clip(resumeAfter: true));
+          h.coord.endClipPreview(2, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+      ),
+      _Case(
+        '片段期间用户暂停：片段结束不再恢复',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.beginClipPreview();
+          h.playing = false;
+        },
+        act: (_H h) {
+          h.coord.onUserPause();
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[],
+      ),
+      _Case(
+        '片段期间停播：片段收尾什么都不做',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.beginClipPreview();
+          h.playing = false;
+        },
+        act: (_H h) {
+          h.coord.onStopped();
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[],
+        check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
+      ),
+      _Case(
+        '同 DOM 插图停留 × 片段试听 × 计时器到点：不恢复主播放器',
+        arrange: (_H h) => h.inlineDwellPausedOnCue1(),
+        act: (_H h) {
+          h.coord.beginClipPreview();
+          h.coord.onImageDwellTimerFired(1);
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[CancelImageDwellTimer()],
+        check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
+      ),
+      _Case(
+        '同 DOM 插图停留 × 片段试听 × 变不可见：不恢复主播放器',
+        arrange: (_H h) => h.inlineDwellPausedOnCue1(),
+        act: (_H h) {
+          h.coord.beginClipPreview();
+          h.coord.onReaderVisibilityChanged(false);
+        },
+        commands: const <PlaybackCommand>[CancelImageDwellTimer()],
+        check: (_H h) => expect(h.coord.clipPreview, _clip(resumeAfter: false)),
+      ),
+      _Case(
+        '整章插图停留 × 片段试听：放行等待方，旧计时器到点不恢复',
+        arrange: (_H h) {
+          h.playing = true;
+          expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+          h.playing = false;
+        },
+        act: (_H h) {
+          h.coord.beginClipPreview();
+          h.coord.onImageDwellTimerFired(1);
+        },
+        commands: const <PlaybackCommand>[
+          CancelImageDwellTimer(),
+          ReleaseImageChapterDwell(),
+        ],
+        check: (_H h) => expect(h.coord.clipPreview, _clip(resumeAfter: false)),
+      ),
+      _Case(
+        '片段期间整章插图停留到点：不压着片段起播，片段结束再恢复',
+        arrange: (_H h) {
+          h.coord.beginClipPreview();
+          expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+        },
+        act: (_H h) {
+          h.coord.onImageDwellTimerFired(1);
+          expect(h.coord.clipPreview, _clip(resumeAfter: true));
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[
+          ReleaseImageChapterDwell(),
+          NotifyCueListeners(),
+          ResumeMainPlayer(),
+        ],
+      ),
+      _Case(
+        '片段期间整章插图停留中变不可见：片段结束再恢复',
+        arrange: (_H h) {
+          h.coord.beginClipPreview();
+          expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+        },
+        act: (_H h) {
+          h.coord.onReaderVisibilityChanged(false);
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[
+          CancelImageDwellTimer(),
+          ReleaseImageChapterDwell(),
+          NotifyCueListeners(),
+          ResumeMainPlayer(),
+        ],
+      ),
+    ]) {
+      test(c.name, () => c.run());
+    }
+  });
+
   group('纯判据', () {
     test('reachedExplicitSeekTarget：文件对得上且到达目标−容差', () {
       final List<(int, int, int, int, bool)> rows =
@@ -1132,6 +1289,12 @@ class _H {
     return ms;
   }
 }
+
+Matcher _clip({required bool resumeAfter}) => isA<ClipPreview>().having(
+  (ClipPreview p) => p.resumeMainAfter,
+  'resumeMainAfter',
+  resumeAfter,
+);
 
 Matcher _imageSequence(Matcher matcher) => isA<CrossChapterPending>().having(
   (CrossChapterPending p) => p.imageSequence,

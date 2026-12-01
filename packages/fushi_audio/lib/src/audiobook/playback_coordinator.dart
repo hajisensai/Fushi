@@ -651,6 +651,36 @@ final class CueOncePreview {
   final ({int fileIndex, int positionMs})? returnTo;
 }
 
+/// 片段试听（`playRange`：制卡 / 查词里点句子音频）这一主播放器之外的第二个占有者
+/// 的阶段（审计 ClipPreview(returnTo)）。片段在播期间状态机不直接恢复主播放器：
+/// 凡是要恢复主播放器的转移（插图停留到点、变不可见、整章插图停留到点）都只记成
+/// 「片段结束后恢复」，片段结束时按 [ClipPreview.resumeMainAfter] 一次决定。
+sealed class ClipPreviewPhase {
+  const ClipPreviewPhase();
+}
+
+/// 没有片段在播，主播放器归正文朗读。
+final class NoClipPreview extends ClipPreviewPhase {
+  const NoClipPreview();
+
+  @override
+  String toString() => 'NoClipPreview()';
+}
+
+/// 片段在播。[token] 标识这一段（片段换片段沿用上一段的恢复意图、换新编号），控制器
+/// 收尾时带回，编号对不上（收尾途中又起了新片段 / 已停播）就不结束；
+/// [resumeMainAfter]：片段结束后要不要恢复主播放器。
+final class ClipPreview extends ClipPreviewPhase {
+  const ClipPreview({required this.token, required this.resumeMainAfter});
+
+  final int token;
+  final bool resumeMainAfter;
+
+  @override
+  String toString() =>
+      'ClipPreview(#$token, resumeMainAfter: $resumeMainAfter)';
+}
+
 /// [classifyActivationTick] 的结论。
 enum ActivationRestoreTick { transient, unreachable, landed }
 
@@ -801,6 +831,13 @@ class AudiobookPlaybackCoordinator {
   ImageDwellPhase get imageDwell => _dwell;
   bool get readerVisible => _readerVisible;
 
+  // ── 片段试听 ────────────────────────────────────────────────────────────────
+
+  ClipPreviewPhase _clip = const NoClipPreview();
+  int _clipSeq = 0;
+
+  ClipPreviewPhase get clipPreview => _clip;
+
   // ── 文字领读 ────────────────────────────────────────────────────────────────
 
   TextLeadsPhase _textLeads = const TextLeadsNotRequested();
@@ -894,6 +931,7 @@ class AudiobookPlaybackCoordinator {
 
   /// 停播（退出阅读器）：平台不会再回在途的 seek；屏末停播与插图停留作废。
   void onStopped() {
+    _clip = const NoClipPreview();
     _endImageDwell();
     _textLeadsBackToFollowing();
     abandonUnansweredSeek();
@@ -902,6 +940,7 @@ class AudiobookPlaybackCoordinator {
   /// 销毁：撤掉句内观察、计时器与在途停留（幂等）。
   void onDisposed() {
     _cueEdgeWatch = null;
+    _clip = const NoClipPreview();
     _endImageDwell();
     _disarmPageEnd();
     abandonUnansweredSeek();
@@ -929,9 +968,14 @@ class AudiobookPlaybackCoordinator {
   }
 
   /// 用户暂停：不再算「停在屏末等续播」，撤掉精确停播计时器；插图停留作废且不再
-  /// 自恢复（用户刚暂停的不能被到点的停留又播起来）。
+  /// 自恢复（用户刚暂停的不能被到点的停留又播起来）；片段在播时片段结束也不再恢复
+  /// 主播放器。
   void onUserPause() {
     _endImageDwell();
+    final ClipPreviewPhase clip = _clip;
+    if (clip is ClipPreview) {
+      _clip = ClipPreview(token: clip.token, resumeMainAfter: false);
+    }
     switch (_textLeads) {
       case TextLeadsPausedAtPageEnd(:final TextLeadsPageBounds bounds):
         _setTextLeads(TextLeadsFollowing(bounds));
@@ -1644,7 +1688,7 @@ class AudiobookPlaybackCoordinator {
     _readerVisible = visible;
     if (visible || _dwell is NoImageDwell) return;
     _endImageDwell();
-    if (!_facts.playing) _emit(const ResumeMainPlayer());
+    _resumeMainPlayer();
     _notifyCueListeners();
   }
 
@@ -1685,14 +1729,14 @@ class AudiobookPlaybackCoordinator {
           when t == token:
         _dwell = const NoImageDwell();
         if (_facts.playing) return;
-        _emit(const ResumeMainPlayer());
+        _resumeMainPlayer();
         // 暂停时视口停在插图上；恢复后把正文拉回当前句（插图后那句）。用户在窗口内
         // 已手动翻走（BUG-890）就不拽——手动导航护栏让跟随在音频换句时自然接管。
         if (!readerMovedAway) snapReaderToAudio();
       case ImageChapterDwell(token: final int t) when t == token:
         _dwell = const NoImageDwell();
         _emit(const ReleaseImageChapterDwell());
-        if (!_facts.playing) _emit(const ResumeMainPlayer());
+        _resumeMainPlayer();
         _notifyCueListeners();
       case NoImageDwell():
       case InlineImageDwell():
@@ -1716,6 +1760,44 @@ class AudiobookPlaybackCoordinator {
         _emit(const CancelImageDwellTimer());
         _emit(const ReleaseImageChapterDwell());
     }
+  }
+
+  /// 状态机恢复主播放器的唯一出口：片段在播时不压着片段起播，只记成「片段结束后
+  /// 恢复」；否则主播放器没在播就发 [ResumeMainPlayer]。
+  void _resumeMainPlayer() {
+    switch (_clip) {
+      case ClipPreview(:final int token):
+        _clip = ClipPreview(token: token, resumeMainAfter: true);
+      case NoClipPreview():
+        if (!_facts.playing) _emit(const ResumeMainPlayer());
+    }
+  }
+
+  // ── 片段试听 ────────────────────────────────────────────────────────────────
+
+  /// 起一段片段试听（含片段换片段）：主播放器在播就暂停、片段结束后恢复（上一段已记
+  /// 的恢复意图沿用）。在途插图停留按「用户暂停」作废——主播放器此刻本就停着，片段
+  /// 结束不恢复，到点的旧计时器编号对不上什么都不做。返回这一段的编号，收尾时交给
+  /// [endClipPreview]。
+  int beginClipPreview() {
+    final ClipPreviewPhase previous = _clip;
+    final bool resumeAfter =
+        _facts.playing || (previous is ClipPreview && previous.resumeMainAfter);
+    _endImageDwell();
+    final int token = ++_clipSeq;
+    _clip = ClipPreview(token: token, resumeMainAfter: resumeAfter);
+    if (_facts.playing) _emit(const PauseMainPlayer());
+    return token;
+  }
+
+  /// 编号为 [token] 的片段结束（播到终点 / 被停）。编号对不上（已被新片段取代 / 已
+  /// 停播）什么都不做。[resumeMain] 为假（制卡对话框里停试听）时只结束、不恢复主
+  /// 播放器。
+  void endClipPreview(int token, {required bool resumeMain}) {
+    final ClipPreviewPhase clip = _clip;
+    if (clip is! ClipPreview || clip.token != token) return;
+    _clip = const NoClipPreview();
+    if (resumeMain && clip.resumeMainAfter) _resumeMainPlayer();
   }
 
   // ── 文字领读 ────────────────────────────────────────────────────────────────
@@ -1748,10 +1830,12 @@ class AudiobookPlaybackCoordinator {
   }
 
   /// 文字领读阶段的唯一写口：离开「已排计时器」的阶段时撤掉计时器。
-  void _setTextLeads(TextLeadsPhase next) {
+  /// [timerFired]：计时器自己刚到点（[onPageStopTimerFired]），已不在排，不再撤。
+  void _setTextLeads(TextLeadsPhase next, {bool timerFired = false}) {
     final TextLeadsPhase previous = _textLeads;
     _textLeads = next;
-    if (previous is TextLeadsArmedForPageEnd &&
+    if (!timerFired &&
+        previous is TextLeadsArmedForPageEnd &&
         previous.timerArmed &&
         !(next is TextLeadsArmedForPageEnd && next.timerArmed)) {
       _emit(const CancelPageStopTimer());
@@ -1904,8 +1988,8 @@ class AudiobookPlaybackCoordinator {
         !identical(phase.bounds, bounds)) {
       return;
     }
-    // 计时器已自己到点，不再撤它：直接落成「未排计时器」。
-    _textLeads = TextLeadsArmedForPageEnd(bounds);
+    // 计时器已自己到点，不再撤它：落成「未排计时器」。
+    _setTextLeads(TextLeadsArmedForPageEnd(bounds), timerFired: true);
     if (!_facts.playing) return;
     _stopAtPageEnd(bounds);
   }
