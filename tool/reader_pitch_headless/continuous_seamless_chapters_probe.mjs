@@ -65,7 +65,7 @@ ${paras}
 
 function config(vertical, seamless, pinMid = false) {
   return {
-    navigationGeneration: 1, continuousMode: true, vnMode: false, vnClickAdvance: false,
+    navigationGeneration: 1, viewMode: 'continuous', vnClickAdvance: false,
     scanNonJapaneseText: false, hoverAutoLookup: false, hoverKey: 'shiftKey', hostHoverLookup: false,
     highlightOnTap: false, showChrome: false, debugLogging: false,
     swipeDistThreshold: 24, swipeFastDistThreshold: 12, swipeFastVelocity: 300, wheelGestureQuietMs: 300,

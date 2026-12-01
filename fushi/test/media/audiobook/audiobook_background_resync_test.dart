@@ -10,6 +10,7 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/reader_js_event_source.dart';
 
 /// BUG-2961：后台挂有声书——切回来高亮 / 视口与音频不同步；挂久了音频断掉且点不起来。
 ///
@@ -234,7 +235,7 @@ void main() {
       expect(c.lyricsCueAllBookIdx, 4);
       expect(c.currentCue?.startMs, 2000, reason: '前提：正文跟随句冻结');
 
-      // reader 装完第 13 章：_injectAudiobookBridge 重灌章 cue + 整书 cue（新列表、同元素）。
+      // reader 装完第 13 章：_prepareAudiobookBridge 重灌章 cue + 整书 cue（新列表、同元素）。
       c.setChapterCues(cues);
       c.setAllBookCues(cues);
       expect(c.lyricsCueAllBookIdx, 4, reason: '旧码：-1 → 退回跟随句 2');
@@ -403,10 +404,8 @@ void main() {
       final String lyrics = read(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
       ).replaceAll('\r\n', '\n');
-      final int handler = lyrics.indexOf("handlerName: 'onLyricsVisible'");
-      expect(handler, greaterThan(-1));
       expect(
-        lyrics.substring(handler, lyrics.indexOf('\n        );', handler)),
+        readerJsEventCaseBody(lyrics, 'LyricsVisible'),
         contains('_resyncLyricsOverlayToAudio()'),
       );
       final int sync = lyrics.indexOf('void _syncLyricsOverlayCue(');

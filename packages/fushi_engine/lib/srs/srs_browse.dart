@@ -637,8 +637,8 @@ class SrsBrowseSession {
       await store.browseCommand(SrsKernelOp.browseClose, <String, Object?>{
         'owner': _owner,
       });
-    } on SrsCoreException catch (e) {
-      if (!e.message.contains('store is closed')) rethrow;
+    } on SrsCoreClosedException {
+      // 检查之后、命令到达之前关的库：同上，会话已随内核释放。
     }
   }
 

@@ -23,7 +23,9 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
 /// 只实现改名 / 移动 / 列文件三条路径的后端：恒成功。
-class _OkBackend implements TorrentBackend {
+class _OkBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _OkBackend(this.files);
 
   final List<TorrentFileEntry> files;

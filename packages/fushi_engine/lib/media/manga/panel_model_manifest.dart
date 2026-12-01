@@ -3,6 +3,7 @@
 /// ONNX 二进制不入仓库；当前清单绑定不可变 prerelease asset 的 SHA-256 与字节数。
 library;
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:io';
 
 import 'package:fushi_compute/fushi_compute.dart';
@@ -64,10 +65,7 @@ class MangaPanelModelManifest {
   final String trainingDataNotice;
 
   bool get isVerified =>
-      bytes != null &&
-      bytes! > 0 &&
-      sha256 != null &&
-      RegExp(r'^[0-9a-f]{64}$').hasMatch(sha256!);
+      bytes != null && bytes! > 0 && sha256 != null && isSha256Hex(sha256!);
 }
 
 const MangaPanelModelManifest kMangaPanelModelManifest =

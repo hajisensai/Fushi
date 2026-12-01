@@ -200,7 +200,7 @@ void main() {
       () {
         sample(0, 600, 1000);
         ledger.leave(); // _beginNavigation
-        ledger.discard(); // _failNavigation
+        ledger.discard(); // _unwindNavigation
         expect(credited, 400, reason: '旧实现在此 discard 掉的正是用户真读过的这页');
         sample(1, 0, 400);
         sample(1, 400, 800);
@@ -316,7 +316,7 @@ void main() {
     /// + `fushi/lib/src/pages/implementations/reader_fushi/*.part.dart`）：
     ///
     ///  1. 拖进度条 → `AudiobookPlayerController.seekMs`（audiobook_controller.dart:1060）
-    ///     → `_clearExplicitSeekSuppression()` → `_player.seek(...)` → `notifyListeners()`。
+    ///     → `_seekTo(...)`（SeekTracker 登记 + `_player.seek(...)`）→ `notifyListeners()`。
     ///     **seekMs 全程不调 `onExplicitCueJump`**——那是 `skipToCue` 漏斗独有的
     ///     （audiobook_controller.dart:1134），所以拖进度条**不会**触发
     ///     `_handleExplicitCueJump`（reader_fushi/audiobook.part.dart:858）的
@@ -328,12 +328,12 @@ void main() {
     ///  3. `_onCueChanged` 的分叉点是 `controller.shouldRevealCurrentCue`
     ///     （audiobook_controller.dart:1430 = `followAudio && _hasPlayedOnce &&
     ///     _player.playing && _stopAtPositionMs == null`）：
-    ///     * **reveal=true**（播放中 + 跟随音频开）：先打点 `_reanchorClearedAt`
-    ///       （:680）武装 B-3 窗，再 `AudiobookBridge.highlight(reveal: true)`（:682）
-    ///       把视口滚到目标 cue，最后 `_scheduleReanchorSettleProgressRefresh()`（:689）排一个
-    ///       `kReaderReanchorSettleMs`=250ms 的 Timer 补刷 `_refreshProgress`。
-    ///       这 250ms 内跟随滚动的 scroll 回传被 `readerScrollWithinReanchorSettle`
-    ///       （reader_fushi_page.dart:884）在 `_handleReaderScroll` 里直接丢掉，
+    ///     * **reveal=true**（播放中 + 跟随音频开）：先告诉阅读位置机「程序化滚动发起」
+    ///       （`ProgrammaticScrollIssued`）开 B-3 窗，再 `AudiobookBridge.highlight(reveal: true)`
+    ///       把视口滚到目标 cue，最后 `_scheduleReanchorSettleProgressRefresh()` 排一个
+    ///       `ReadingPositionMachine.settleWindow`=250ms 的 Timer 补刷 `_refreshProgress`。
+    ///       这 250ms 内跟随滚动的 scroll 回传被位置机（`ScrollReported` →
+    ///       `ScrollSampleDeferredPastSettle`）在 `_handleReaderScroll` 里直接丢掉，
     ///       **不会 arrive**。
     ///     * **reveal=false**（暂停态 / 跟随音频关 / 还没按过播放）：只加高亮 class、
     ///       不动视口、不打点、不排补刷 → 可见区间没变，本来就不该 arrive。

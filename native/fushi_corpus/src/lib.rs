@@ -13,7 +13,7 @@
 //! - Rust 分配的输出缓冲区用 [fcorp_free_bytes] 释放。
 //! - 返回 `i32` 状态码：0 = 成功，负数 = 失败（见 [status]）；panic 一律接住转成
 //!   [status::PANIC]，不越过 FFI 边界。
-//! - **硬依赖、无 Dart 回退**：Dart 侧加载失败抛带原因的 `FushiCorpusUnavailableError`。
+//! - **硬依赖、无 Dart 回退**：Dart 侧加载失败抛带原因的 `NativeLibraryUnavailableError`。
 
 // 让 cargo 的新鲜度指纹带上「这是哪个 worktree」：多个 worktree 共用一个 CARGO_TARGET_DIR 时，没有它会把别的
 // worktree 编出的产物当成本 worktree 的直接用（假绿 / 假红）。值来自仓库根 .cargo/config.toml 的 [env]，不进产物。
@@ -31,46 +31,14 @@ use corpus::{Corpus, PutError};
 
 /// C ABI 版本。Dart 侧加载时比对，不一致抛带原因的加载异常。线格式（[wire]）或磁盘格式
 /// （[corpus::FILE_VERSION]）变化也必须升这里。
-pub const ABI_VERSION: i32 = 1;
+///
+/// 2：状态码并进全库同一套（fushi_ffi_core），读写失败从 -4 改成 `IO_ERROR`（-5）。
+pub const ABI_VERSION: i32 = 2;
 
-/// 各导出函数共用的返回码（与 fushi_music 同一套）。
-pub mod status {
-    pub const OK: i32 = 0;
-    /// 必需的指针为空。
-    pub const NULL_ARGUMENT: i32 = -1;
-    /// 参数取值非法（路径不是 UTF-8）。
-    pub const INVALID_ARGUMENT: i32 = -2;
-    /// 输入数据无法解析（线格式截断 / 词元与句数对不上）。
-    pub const BAD_INPUT: i32 = -3;
-    /// 读写语料目录失败。
-    pub const IO: i32 = -4;
-    /// Rust 侧 panic（已接住）。
-    pub const PANIC: i32 = -100;
-}
+/// 各导出函数共用的返回码：全库同一套（fushi_ffi_core），本库没有专属码。读写语料目录失败 = `IO_ERROR`。
+pub use fushi_ffi_core::status;
 
-fn guard(body: impl FnOnce() -> i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(body)).unwrap_or(status::PANIC)
-}
-
-/// # Safety
-/// `out_ptr` / `out_len` 必须非空且可写。
-unsafe fn hand_over_bytes(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usize) {
-    let boxed = bytes.into_boxed_slice();
-    *out_len = boxed.len();
-    *out_ptr = Box::into_raw(boxed) as *mut u8;
-}
-
-/// # Safety
-/// `ptr` 为空或指向至少 `len` 字节的可读内存。
-unsafe fn slice_arg<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
-    if ptr.is_null() {
-        if len == 0 {
-            return Some(&[]);
-        }
-        return None;
-    }
-    Some(std::slice::from_raw_parts(ptr, len))
-}
+use fushi_ffi_core::{FfiError, guard, hand_over_bytes, slice_arg};
 
 /// # Safety
 /// 同 [slice_arg]。
@@ -85,17 +53,12 @@ unsafe fn corpus_arg<'a>(handle: *const Corpus) -> Option<&'a Corpus> {
     handle.as_ref()
 }
 
-#[no_mangle]
-pub extern "C" fn fcorp_abi_version() -> i32 {
-    ABI_VERSION
-}
-
-/// 释放本库分配并交给调用方的缓冲区（长度必须与交出时一致）。
-#[no_mangle]
-pub extern "C" fn fcorp_free_bytes(ptr: *mut u8, len: usize) {
-    if !ptr.is_null() {
-        unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len))) };
-    }
+fushi_ffi_core::ffi_exports! {
+    abi_version: fcorp_abi_version = ABI_VERSION;
+    free_bytes: fcorp_free_bytes;
+    free_string: fcorp_free_string;
+    last_error: fcorp_last_error;
+    kinds: status::kind_of;
 }
 
 /// 打开（不存在则建）语料目录并载入全部文档；成功时 `*out` = 句柄。
@@ -118,7 +81,7 @@ pub unsafe extern "C" fn fcorp_open(dir: *const u8, dir_len: usize, out: *mut *m
                 *out = Box::into_raw(Box::new(corpus));
                 status::OK
             }
-            Err(_) => status::IO,
+            Err(e) => FfiError::io(&format!("open corpus {dir}"), e).report(),
         }
     })
 }
@@ -156,8 +119,8 @@ pub unsafe extern "C" fn fcorp_put(
         };
         match corpus.put(doc, terms) {
             Ok(()) => status::OK,
-            Err(PutError::BadInput(_)) => status::BAD_INPUT,
-            Err(PutError::Io(_)) => status::IO,
+            Err(PutError::BadInput(e)) => FfiError::bad_input(format!("put: {}", e.0)).report(),
+            Err(PutError::Io(e)) => FfiError::io("put", e).report(),
         }
     })
 }
@@ -268,7 +231,7 @@ pub unsafe extern "C" fn fcorp_export(
                 hand_over_bytes(bytes.unwrap_or_default(), out, out_len);
                 status::OK
             }
-            Err(_) => status::IO,
+            Err(e) => FfiError::io(&format!("export {key}"), e).report(),
         }
     })
 }
@@ -322,7 +285,7 @@ pub unsafe extern "C" fn fcorp_query(
                 hand_over_bytes(json.into_bytes(), out, out_len);
                 status::OK
             }
-            Err(_) => status::BAD_INPUT,
+            Err(e) => FfiError::bad_input(format!("query: {}", e.0)).report(),
         }
     })
 }

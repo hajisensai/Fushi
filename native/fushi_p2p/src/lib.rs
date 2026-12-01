@@ -635,6 +635,16 @@ unsafe fn handle<'a>(h: *mut P2p) -> Result<&'a P2p> {
     h.as_ref().ok_or_else(|| anyhow!("null endpoint handle"))
 }
 
+/// C ABI 版本（握手）：Dart 侧加载时比对 `NativeLibrarySpec.abiVersion`，不一致视为库不可用。
+/// 改了任何导出函数的签名 / 语义就加一，并同步 Dart 侧常量与 `native/crates.json` 的 `abi_symbol`。
+pub const ABI_VERSION: i32 = 1;
+
+/// 见 [ABI_VERSION]。
+#[no_mangle]
+pub extern "C" fn fp2p_abi_version() -> i32 {
+    ABI_VERSION
+}
+
 /// 库版本（静态字符串，不要 free）。
 #[no_mangle]
 pub extern "C" fn fp2p_version() -> *const c_char {

@@ -330,6 +330,241 @@ echo done
       expect(sw.elapsed, lessThan(const Duration(seconds: 30)));
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test(
+      'the work\'s child leads a process group of its own, and what it '
+      'leaves running is ended once it exits (2026-12-02: a flutter_tester '
+      'outlived its flutter tool on self-linux for a day and a half)',
+      () async {
+        File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+state=\$1
+wp_spawn bash -c 'sleep 300 > /dev/null 2>&1 & echo \$! > "\$0/grandchild"; exit 0' "\$state" < /dev/null
+pid=\$wp_child
+wp_holder "\$state" run "\$pid"
+wait "\$pid"
+echo "rc=\$?"
+wp_reap "\$pid"
+''');
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ]);
+        expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
+        expect('${r.stderr}', contains('ending what the work left running'));
+        final String grandchild = read('grandchild');
+        await until(() => !alive(grandchild), seconds: 20);
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('the work ends by saying what it took: its peak, and that it was '
+        'ended past its ceiling', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+echo 4321 > "\$wp_peak_file"
+echo "4000 4321" > "\$wp_peak_file.over"
+wp_work_end "\$1"
+ls "\$1" | grep -c '^peak' || true
+''');
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final List<String> err = '${r.stderr}'.trim().split('\n');
+      expect(err, contains('$kDistOverCapMarker 4000 4321'));
+      expect(err, contains('$kDistPeakMarker 4321'));
+      expect('${r.stdout}'.trim(), '0', reason: 'its files are gone');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'the sampler keeps the peak of the work\'s process group and ends it '
+      'past DIST_MEM_CAP_MB (2026-12-02: self-linux OOM-killed full analyzes '
+      'instead)',
+      () async {
+        File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+state=\$1
+wp_work_begin "\$state" run
+wp_spawn bash -c 'x=\$(head -c 300000000 /dev/zero | tr "\\0" a); sleep 60' < /dev/null
+pid=\$wp_child
+wait "\$pid"
+echo "rc=\$?"
+wp_reap "\$pid"
+wp_work_end "\$state"
+''');
+        final Stopwatch sw = Stopwatch()..start();
+        final ProcessResult r = await Process.run(
+          bash,
+          <String>['$checkout/runner.sh', state],
+          environment: <String, String>{
+            'DIST_ALIVE_EVERY': '60',
+            'DIST_MEM_EVERY': '1',
+            'DIST_MEM_CAP_MB': '100',
+          },
+        );
+        expect('${r.stdout}', isNot(contains('rc=0')), reason: '${r.stderr}');
+        expect(sw.elapsed, lessThan(const Duration(seconds: 40)));
+        final String over = '${r.stderr}'
+            .split('\n')
+            .firstWhere((String l) => l.startsWith(kDistOverCapMarker));
+        final List<String> w = over
+            .substring(kDistOverCapMarker.length)
+            .trim()
+            .split(' ');
+        expect(w.first, '100');
+        expect(int.parse(w.last), greaterThan(100));
+        expect('${r.stderr}', contains(kDistPeakMarker));
+      },
+      // Git Bash cannot see the resident memory of the Windows programs it
+      // starts (worker_proc.sh wp_group_rss_mb).
+      skip: Platform.isWindows ? 'no process group memory in Git Bash' : null,
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    group('memory admission (worker_proc.sh wp_mem_admit; 2026-12-02: '
+        'self-mac / self-linux took nothing for 40 min beside another '
+        'coordinator\'s slot)', () {
+      // The machine's available memory, as the test says it is: the rule is
+      // the same on every OS, only the reading differs (wp_mem_avail_mb).
+      String runner(String body) =>
+          '''
+. "$tool/worker_proc.sh"
+wp_mem_avail_mb() { echo "\$FAKE_AVAIL"; }
+$body
+''';
+      Map<String, String> env(int availMb, int needMb) => <String, String>{
+        'DIST_ALIVE_EVERY': '60',
+        'DIST_MEM_DIR': '$checkout/.mem',
+        'FAKE_AVAIL': '$availMb',
+        'DIST_MEM_NEED_MB': '$needMb',
+        'DIST_MEM_FLOOR_MB': '1000',
+      };
+
+      test('an admitted work holds back what it has not taken yet, so a '
+          'second admission cannot count that memory as free', () async {
+        File(
+          '$checkout/second.sh',
+        ).writeAsStringSync(runner('wp_mem_admit; echo "second=\$?"'));
+        File('$checkout/runner.sh').writeAsStringSync(
+          runner('''
+wp_work_begin "\$1" run
+echo admitted
+DIST_MEM_NEED_MB=5000 bash "$checkout/second.sh"
+DIST_MEM_NEED_MB=4000 bash "$checkout/second.sh"
+wp_work_end "\$1"
+ls "\$DIST_MEM_DIR" | grep -c '^res' || true
+'''),
+        );
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ], environment: env(8000, 3000));
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        final List<String> out = '${r.stdout}'.trim().split('\n');
+        // 8000 available, 3000 held by the first, 1000 kept free.
+        expect(out, <String>['admitted', 'second=1', 'second=0', '1']);
+        expect(
+          '${r.stderr}',
+          contains('$kDistMemShortMarker 5000 8000 3000 1000'),
+        );
+      }, timeout: const Timeout(Duration(minutes: 2)));
+
+      test('a work the machine cannot give its estimate exits before it '
+          'starts anything, and says why', () async {
+        File('$checkout/runner.sh').writeAsStringSync(
+          runner('''
+wp_work_begin "\$1" run
+echo started
+'''),
+        );
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ], environment: env(8000, 7500));
+        expect(r.exitCode, kDistMemShortExit);
+        expect('${r.stdout}', isNot(contains('started')));
+        expect('${r.stderr}'.trim(), '$kDistMemShortMarker 7500 8000 0 1000');
+        expect(File('$state/holder').existsSync(), isFalse);
+      }, timeout: const Timeout(Duration(minutes: 2)));
+
+      test('a reservation whose owner is gone, or that nobody renewed, '
+          'holds nothing back', () async {
+        Directory('$checkout/.mem').createSync(recursive: true);
+        final ProcessResult gone = await Process.run(bash, <String>[
+          '-c',
+          'echo \$\$',
+        ]);
+        final String dead = '${gone.stdout}'.trim();
+        File(
+          '$checkout/.mem/res.$dead',
+        ).writeAsStringSync('$dead 1 6000 0 9999999999\n');
+        File('$checkout/runner.sh').writeAsStringSync(
+          runner('''
+start=\$(wp_start \$\$)
+echo "\$\$ \$start 6000 0 1" > "\$DIST_MEM_DIR/res.stale"
+wp_mem_admit; echo "rc=\$?"
+ls "\$DIST_MEM_DIR" | grep '^res' || true
+'''),
+        );
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ], environment: env(8000, 6000));
+        final List<String> out = '${r.stdout}'.trim().split('\n');
+        expect(out.first, 'rc=0', reason: '${r.stderr}');
+        expect(out.skip(1), hasLength(1), reason: 'only its own: $out');
+      }, timeout: const Timeout(Duration(minutes: 2)));
+    });
+
+    test('a work child a signal ended leaves no shell report on the work\'s '
+        'stderr, only its exit status (2026-12-02: bash 3.2 on self-mac '
+        'wrote "Terminated: 15" lines into it)', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+wp_spawn sleep 60 < /dev/null
+pid=\$wp_child
+( sleep 1; kill -TERM -- -\$pid 2>/dev/null || kill -TERM \$pid ) &
+killer=\$!
+wp_wait "\$pid"
+echo "rc=\$?"
+wp_wait "\$killer"
+wp_reap "\$pid"
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+      ]);
+      expect('${r.stdout}'.trim(), isNot('rc=0'));
+      expect('${r.stderr}'.trim(), isEmpty);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('every script waits for its children through wp_wait (or the same '
+        'redirect where it does not source worker_proc.sh)', () {
+      final RegExp bare = RegExp(r'^\s*(\{\s*)?(kill [^;]*;\s*)?wait\s');
+      final List<String> found = <String>[];
+      for (final FileSystemEntity e in Directory(_scripts).listSync()) {
+        if (!e.path.endsWith('.sh')) continue;
+        final List<String> lines = File(e.path).readAsLinesSync();
+        for (int i = 0; i < lines.length; i++) {
+          final String l = lines[i];
+          if (!l.contains(RegExp(r'\bwait\b')) ||
+              l.trimLeft().startsWith('#')) {
+            continue;
+          }
+          if (!bare.hasMatch(l)) continue;
+          if (l.contains('wait "\$1" 2>/dev/null') ||
+              l.contains('2>/dev/null') ||
+              l.contains('> /dev/null 2>&1')) {
+            continue;
+          }
+          found.add('${e.uri.pathSegments.last}:${i + 1}: ${l.trim()}');
+        }
+      }
+      expect(found, isEmpty);
+    });
+
     test('the probe line is the one the coordinator drops', () {
       expect(
         File('$_scripts/worker_proc.sh').readAsStringSync(),
@@ -348,6 +583,24 @@ echo done
         expect(text, contains('wp_work_end "\$state"'), reason: f);
         // No heartbeat of its own that could outlive it or the session.
         expect(text, isNot(contains('while sleep')), reason: f);
+      }
+      // The work's child is started by wp_spawn only (a process group of its
+      // own, reaped by wp_reap): a bare `cmd &` + `$!` leaves it in the
+      // script's group, where no group kill reaches what it leaves behind.
+      for (final String f in <String>[
+        'worker_run.sh',
+        'worker_analyze.sh',
+        'worker_build.sh',
+        'worker_watch.sh',
+      ]) {
+        final String text = File('$_scripts/$f').readAsStringSync();
+        expect(text, contains('wp_spawn '), reason: f);
+        expect(text, contains('wp_reap "'), reason: f);
+        expect(
+          text,
+          isNot(contains(RegExp(r'^\s*(pid|child)=\$!', multiLine: true))),
+          reason: '$f starts its child without wp_spawn',
+        );
       }
       final String prepare = File(
         '$_scripts/worker_prepare.sh',
@@ -402,6 +655,35 @@ echo done
       },
       timeout: const Timeout(Duration(minutes: 2)),
     );
+
+    test('a work child that is gone with its group still alive: the group is '
+        'ended (the script was killed outright, the tool exited, a tester '
+        'stayed)', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+state=\$1
+wp_spawn bash -c 'sleep 300 > /dev/null 2>&1 & echo \$! > "\$0/grandchild"; exit 0' "\$state" < /dev/null
+pid=\$wp_child
+wp_holder "\$state" run "\$pid"
+wait "\$pid"
+''');
+      // The runner ends without wp_reap / wp_work_end, as if it had been
+      // killed: its holder record names a child that is gone.
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final String grandchild = read('grandchild');
+      expect(alive(grandchild), isTrue);
+      expect(File('$state/holder').existsSync(), isTrue);
+      final ProcessResult k = Process.runSync(bash, <String>[
+        '$tool/worker_kill.sh',
+      ]);
+      expect(k.exitCode, 0, reason: '${k.stderr}');
+      await until(() => !alive(grandchild), seconds: 20);
+      expect(File('$state/holder').existsSync(), isFalse);
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('a holder whose start time is another process\'s is not touched '
         '(a reused pid)', () async {

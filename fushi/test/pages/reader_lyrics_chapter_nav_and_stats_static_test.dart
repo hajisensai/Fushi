@@ -424,7 +424,7 @@ void main() {
       final String note = methodBody(src, '  void _noteLyricsUserActivity()');
       expect(containsCodeLine(note, '_studyClock?.touch();'), isTrue);
       expect(
-        'if (browsing) _noteLyricsUserActivity();'.allMatches(src),
+        'if (event.browsing) _noteLyricsUserActivity();'.allMatches(src),
         hasLength(1),
       );
     });
@@ -456,13 +456,7 @@ void main() {
         isFalse,
         reason: '正文 WebView 的挂载与视口不随进出歌词变化（卸载重建会漏显存）',
       );
-      final String webCreated = src.substring(
-        src.indexOf('  Widget _buildWebView() {'),
-        src.indexOf(
-          "handlerName: 'onTextSelected'",
-          src.indexOf('  Widget _buildWebView() {'),
-        ),
-      );
+      final String webCreated = methodBody(src, '  Widget _buildWebView()');
       expect(
         containsIdentifierCall(webCreated, '_loadLyricsPage'),
         isFalse,

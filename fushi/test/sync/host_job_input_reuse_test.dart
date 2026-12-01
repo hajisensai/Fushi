@@ -1,6 +1,6 @@
 // 有声书转录交给互联 host 时「host 已有内容相同的文件就不上传」（反馈 j-LhVnQ6hL）。
 //
-// 端到端：真 InterconnectJobClient ←MockClient.streaming→ 真 handleHostJobRequest +
+// 端到端：真 InterconnectJobClient ←MockClient.streaming→ 真 HostJobsInterconnectModule.dispatch +
 // HostJobManager + HostInputMatcher + FileContentHashCache（原生 SHA-256）。判定只认
 // 内容哈希：host 上的文件名、目录都与本机不同；同名同大小但内容不同的文件不得命中。
 import 'dart:async';
@@ -192,17 +192,15 @@ class _HostWire {
         return chunk;
       });
     }
-    final shelf.Response response = await handleHostJobRequest(
-      jobs,
-      shelf.Request(
-        request.method,
-        request.url,
-        body: counted,
-        headers: request.headers,
-      ),
-      request.method,
-      path,
-    );
+    final shelf.Response response = await HostJobsInterconnectModule(jobs)
+        .dispatch(
+          shelf.Request(
+            request.method,
+            request.url,
+            body: counted,
+            headers: request.headers,
+          ),
+        );
     if (path.endsWith('/inputs/match')) {
       final String text = await response.readAsString();
       final Object? decoded = jsonDecode(text);

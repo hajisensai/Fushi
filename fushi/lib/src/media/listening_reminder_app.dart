@@ -41,7 +41,7 @@ class ListeningReminderPlayers {
         video ?? companionVideoPlayback;
     return ListeningReminderPlayers(<ListeningReminderPlayer>[
       ListeningReminderPlayer(
-        isPlaying: () => app.musicSession.engine.isPlaying,
+        isPlaying: () => app.musicSession.engine.playIntent,
         pause: () => app.musicSession.engine.pause(),
       ),
       ListeningReminderPlayer(

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/source_auto_scan.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show SourceScanSummary;
 import 'package:fushi/src/models/module_id.dart';
@@ -275,9 +276,11 @@ void main() {
   });
 
   test(
-    'every source library kind maps to a module (all media support auto scan)',
+    'every source library kind hosted in the app maps to a module (all media support auto scan)',
     () {
-      for (final SourceLibraryKind kind in SourceLibraryKind.values) {
+      for (final SourceLibraryKind kind in SourceLibraryKind.hostedOn(
+        LibraryHost.app,
+      )) {
         expect(
           sourceLibraryKindModule(kind.dbValue),
           isA<ModuleId>(),

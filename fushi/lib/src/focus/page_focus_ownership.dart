@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/focus/native_surface_focus_arbiter.dart';
 import 'package:fushi/src/sync/desktop_foreground_guard.dart';
 
 /// 触发「把键盘焦点收回本页正文」的原因。
@@ -82,7 +83,11 @@ class PageFocusOwnership {
 
   final bool Function(FocusReclaimCause cause) _canOwn;
 
-  /// 按 [cause] 判据把焦点收回 [node]。
+  /// 按 [cause] 判据把焦点收回 [node]，并把 OS 键盘焦点一并交回 Flutter 视图。
+  ///
+  /// 两层一起恢复（[NativeSurfaceFocusArbiter.reclaimViewFocus]）：原生表面
+  /// （WebView2 / 视频画面）抢走的是 **OS** 焦点，只在 Flutter 焦点树里挪节点时
+  /// 引擎不会 `SetFocus(FlutterView)`，按键照旧发给原生控件（BUG-3704）。
   ///
   /// 返回是否真的发起了请求——供测试断言，也让调用点能在被判据否决时走别的
   /// 路径（正常业务代码通常忽略返回值）。
@@ -99,6 +104,7 @@ class PageFocusOwnership {
     }
     if (!_canOwn(cause)) return false;
     node.requestFocus();
+    NativeSurfaceFocusArbiter.reclaimViewFocus(node.context);
     return true;
   }
 

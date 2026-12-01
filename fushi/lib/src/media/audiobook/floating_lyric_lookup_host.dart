@@ -103,7 +103,7 @@ class FloatingLyricLookupNotifier extends ChangeNotifier {
   final _LookupClosedSignal _pauseDropped = _LookupClosedSignal();
 
   /// 制卡后按「关闭弹窗、不续播」关栈**之前**发出（拍板台 8ldy3d8XFA）：查词暂停方
-  /// （音乐桌面歌词的 `MusicLookupPause`）据此撤掉暂停标记，紧随其后的
+  /// （音乐桌面歌词的 `PlaybackHoldSet`）据此撤掉暂停标记，紧随其后的
   /// [lookupClosed] 就不续播。
   Listenable get lookupPauseDropped => _pauseDropped;
 

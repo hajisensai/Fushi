@@ -6,7 +6,7 @@
 /// * **位置**（书 / 漫画 / PDF）：不删 `reader_positions` 行，而是写一条「回到开头」
 ///   的新位置（section 0、分数 0、精确锚 -1）并把 `updatedAt` 抬到严格新于旧行。
 ///   删行在两条同步通道上都会被对端原样灌回：互联三方判定把「本端无记录」判成
-///   `applyRemote`（`resolveBookProgressThreeWay`），云通道把本端 null 时间戳判成
+///   `applyRemote`（`decideRegisterThreeWay`），云通道把本端 null 时间戳判成
 ///   从云导入；写一条新位置则是「本端动过」，两边都按推送处理，对端随之归零。
 ///   页式阅读器（漫画 / PDF）落位置恒传 `charOffset >= 0`，所以「section 0 + 精确锚
 ///   缺席」这一形状只会来自本函数，书架据此把它判成未读（见

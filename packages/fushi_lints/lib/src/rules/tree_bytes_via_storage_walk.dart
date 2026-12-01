@@ -1,11 +1,11 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../flow/local_value_flow.dart';
 import '../ledger/tree_bytes_via_storage_walk.dart';
 import '../ratchet.dart';
@@ -96,7 +96,7 @@ class TreeBytesViaStorageWalk extends RatchetedRule {
 }
 
 /// 逐个声明找归约：一个声明里有归约的算一处。
-class _Declarations extends RecursiveAstVisitor<void> {
+class _Declarations extends CodeVisitor {
   _Declarations(this.flow);
 
   final _StorageFlow flow;
@@ -115,9 +115,6 @@ class _Declarations extends RecursiveAstVisitor<void> {
       ),
     );
   }
-
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitFunctionDeclaration(FunctionDeclaration node) {
@@ -298,7 +295,7 @@ bool _isIoType(DartType? type, Set<String> names) {
 }
 
 /// 一个声明里的数值归约（见规则类注释）；顺带记下目录枚举出现的位置。
-class _Reductions extends RecursiveAstVisitor<void> {
+class _Reductions extends CodeVisitor {
   _Reductions(this.flow, this.declaration, {bool countEscapes = true})
     : _escapes = countEscapes && _visibleOutsideLibrary(declaration);
 
@@ -362,9 +359,6 @@ class _Reductions extends RecursiveAstVisitor<void> {
     );
     if (carries && flow.calleeReduces(function, bindings)) _reduced(at);
   }
-
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitMethodInvocation(MethodInvocation node) {

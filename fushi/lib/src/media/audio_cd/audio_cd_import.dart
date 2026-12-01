@@ -90,7 +90,7 @@ Future<SourceScanSummary?> importRippedAudioCd({
   db: db,
   // 音乐来源不扫书，没有有声书要转录。
   transcribeAudiobook: null,
-  mediaKind: SourceLibraryKind.music.dbValue,
+  kind: SourceLibraryKind.music,
   path: directory,
   recursive: false,
   onScanning: onScanning,

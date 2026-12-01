@@ -136,16 +136,16 @@ void main() {
         'VideoFushiPage.shouldKeepAudioInBackground(',
       );
       final int suspend = body.indexOf('suspendVideoForBackground()');
-      final int mark = body.indexOf('_pausedForBackground = true');
-      final int pause = body.indexOf('controller.pause()');
+      final int mark = body.indexOf(
+        '_playbackHolds.acquire(PlaybackHoldReason.background)',
+      );
       expect(takeover, greaterThanOrEqualTo(0));
       // 只有「正在播」才谈得上后台继续放；用户自己暂停后切走的仍是暂停。
       expect(keep, greaterThan(takeover), reason: '先判是否接管，再判后台放声音');
       expect(suspend, greaterThan(keep));
       expect(body.contains('appModel.videoBackgroundPlay'), isTrue);
-      // 挂起分支必须在置标记 / 暂停之前 return，否则回前台会被当成「我们停的」再 play。
+      // 挂起分支必须在按住播放之前 return，否则回前台会被当成「我们停的」再 play。
       expect(mark, greaterThan(suspend));
-      expect(pause, greaterThan(suspend));
       final String keepBranch = body.substring(suspend, mark);
       expect(keepBranch.contains('return;'), isTrue);
     });
@@ -182,7 +182,9 @@ void main() {
       );
       final int suspend = pauseBody.indexOf('suspendVideoForBackground()');
       final int enter = pauseBody.indexOf('_enterBackgroundAudio(controller)');
-      final int mark = pauseBody.indexOf('_pausedForBackground = true');
+      final int mark = pauseBody.indexOf(
+        '_playbackHolds.acquire(PlaybackHoldReason.background)',
+      );
       expect(enter, greaterThan(suspend));
       expect(mark, greaterThan(enter), reason: '只在后台放声音分支里认领会话');
       final String resumed = region(

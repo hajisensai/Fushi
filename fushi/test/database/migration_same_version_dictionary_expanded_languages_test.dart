@@ -12,6 +12,10 @@ void main() {
   late String dbPath;
 
   setUp(() {
+    // 本文件专测同版本漂移库的开库对账补齐（版本号已是当前、形状缺列，阶梯走不到），
+    // 按生产的补齐处置走，不按测试态的漂移即抛。
+    debugSchemaDriftPolicyOverride = SchemaDriftPolicy.repairAndLog;
+    addTearDown(() => debugSchemaDriftPolicyOverride = null);
     tempDir = Directory.systemTemp.createTempSync('fushi_same_version_dict_');
     dbPath = '${tempDir.path}${Platform.pathSeparator}fixture.db';
   });

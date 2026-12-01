@@ -205,12 +205,7 @@ void main() {
     });
 
     shelf.Handler jobsHandler(HostJobManager jobs) => bodyLimitMiddleware()(
-      (shelf.Request r) => handleHostJobRequest(
-        jobs,
-        r,
-        r.method,
-        Uri.decodeFull('/${r.url.path}'),
-      ),
+      (shelf.Request r) => HostJobsInterconnectModule(jobs).dispatch(r),
     );
 
     test('POST /api/jobs 超 64 KiB → 413，不建任务', () async {

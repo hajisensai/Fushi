@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
@@ -75,7 +76,7 @@ class InspectedTorrentFile {
 ///
 /// bencode 校验、info hash（SHA-1 / SHA-256）与文件清单解析只有一份实现：原生
 /// `ffc_parse_bencode_inspect_torrent`（native/fushi_compute/src/parse/bencode.rs，错误消息与
-/// 判定顺序见该模块注释），没有 Dart 回退；原生库不可用抛 `FushiComputeUnavailableError`。
+/// 判定顺序见该模块注释），没有 Dart 回退；原生库不可用抛 `NativeLibraryUnavailableError`。
 /// 这里只做与 bencode 无关的入口检查、`expectedInfoHash` 比对与展示名 trim。
 InspectedTorrentMetainfo inspectTorrentMetainfo(
   Uint8List bytes, {
@@ -163,14 +164,20 @@ String? _hex(Uint8List? digest) {
   return out.toString();
 }
 
+/// 小写 hex 形态的种子 info hash：v1 = 40 位（SHA-1），v2 = 64 位（SHA-256，判据走
+/// [isSha256Hex]）。各处「这是不是一个 info hash」只问这里。
+bool isTorrentInfoHashHex(String value) =>
+    _infoHashV1Hex.hasMatch(value) || isSha256Hex(value);
+
+final RegExp _infoHashV1Hex = RegExp(r'^[0-9a-f]{40}$');
+
 String? _normalizeExpectedHash(String? raw) {
   if (raw == null) return null;
   String value = raw.trim().toLowerCase();
   for (final String prefix in <String>['urn:btih:', 'urn:btmh:1220']) {
     if (value.startsWith(prefix)) value = value.substring(prefix.length);
   }
-  if (RegExp(r'^[0-9a-f]{40}$').hasMatch(value) ||
-      RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+  if (isTorrentInfoHashHex(value)) {
     return value;
   }
   throw TorrentMetainfoException(

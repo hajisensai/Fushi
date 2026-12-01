@@ -23,7 +23,7 @@ typedef _TableChecksumDart =
 /// `ffc_font_*`：字体容器解码（native/fushi_compute/src/font.rs）。
 ///
 /// 原生库是硬依赖：库不可用或缺字体域符号时 [instance] / [FushiFont.of] 抛
-/// [FushiComputeUnavailableError]，不退回任何 Dart 实现——WOFF2 解码只有 Rust 这一份。
+/// [NativeLibraryUnavailableError]，不退回任何 Dart 实现——WOFF2 解码只有 Rust 这一份。
 final class FushiFont {
   FushiFont._(this._compute, this._woff2ToSfnt, this._tableChecksum);
 
@@ -36,7 +36,7 @@ final class FushiFont {
   /// 默认库（[FushiCompute.require]）上的绑定；每个 isolate 各自加载一次。
   static FushiFont get instance => FushiFont.of(FushiCompute.require());
 
-  /// 绑定到指定的已加载库。缺字体域符号（库比绑定旧）抛 [FushiComputeUnavailableError]。
+  /// 绑定到指定的已加载库。缺字体域符号（库比绑定旧）抛 [NativeLibraryUnavailableError]。
   ///
   /// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
   factory FushiFont.of(FushiCompute compute) {
@@ -70,10 +70,8 @@ final class FushiFont {
     try {
       input.asTypedListOutOfLine(len).setAll(0, woff2);
       final int status = _woff2ToSfnt(input, len, outPtr, outLen);
-      if (status == FfcStatus.badInput) return null;
-      if (status != FfcStatus.ok) {
-        throw StateError('ffc_font_woff2_to_sfnt failed with status $status');
-      }
+      if (status == FfiStatus.badInput) return null;
+      FushiCompute.require().calls.check('ffc_font_woff2_to_sfnt', status);
       final int n = outLen.value;
       final Pointer<Uint8> out = outPtr.value;
       try {
@@ -106,9 +104,7 @@ final class FushiFont {
     try {
       buf.asTypedListOutOfLine(len).setRange(0, len, data, offset);
       final int status = _tableChecksum(buf, len, headTable ? 1 : 0, out);
-      if (status != FfcStatus.ok) {
-        throw StateError('ffc_font_table_checksum failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_font_table_checksum', status);
       return out.value;
     } finally {
       malloc.free(buf);

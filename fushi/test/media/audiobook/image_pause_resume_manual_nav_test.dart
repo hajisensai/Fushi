@@ -17,8 +17,8 @@ void main() {
     test('窗口内未手动翻页 → 恢复时仍把正文拉回音频句', () {
       final _Rig rig = _Rig();
       rig.coord.onImageDwellTimerFired(1);
+      expect(rig.holds.resumes, 1);
       expect(rig.commands, const <PlaybackCommand>[
-        ResumeMainPlayer(),
         NotifyCueListeners(ForceReveal()),
       ]);
     });
@@ -27,7 +27,8 @@ void main() {
       final _Rig rig = _Rig();
       rig.coord.noteManualReaderNavigation();
       rig.coord.onImageDwellTimerFired(1);
-      expect(rig.commands, const <PlaybackCommand>[ResumeMainPlayer()]);
+      expect(rig.holds.resumes, 1);
+      expect(rig.commands, isEmpty);
       expect(rig.coord.ownership, isA<UserHoldsReaderOnCue>());
     });
 
@@ -61,10 +62,14 @@ void main() {
   });
 }
 
-/// 播到第 2 句时遇到同 DOM 插图（5 秒），平台已暂停。
+/// 播到第 2 句时遇到同 DOM 插图（5 秒），按住账已暂停主播放器。
 class _Rig {
   _Rig() {
-    coord = AudiobookPlaybackCoordinator(facts: facts, execute: commands.add);
+    coord = AudiobookPlaybackCoordinator(
+      facts: facts,
+      holds: holds,
+      execute: commands.add,
+    );
     final List<AudioCue> cues = <AudioCue>[_cue(0), _cue(1000), _cue(2000)];
     coord.setAllBookCues(cues);
     coord.setChapterCues(cues);
@@ -72,11 +77,11 @@ class _Rig {
     facts.positionMs = 1000;
     coord.tick(1000);
     coord.onInlineImageReached(dwellSeconds: 5);
-    facts.playing = false;
     commands.clear();
   }
 
   final _Facts facts = _Facts();
+  late final _Holds holds = _Holds(facts);
   final List<PlaybackCommand> commands = <PlaybackCommand>[];
   late final AudiobookPlaybackCoordinator coord;
 }
@@ -89,9 +94,7 @@ class _Facts implements AudiobookPlayerFacts {
   @override
   int positionMs = 0;
   @override
-  bool platformLoading = false;
-  @override
-  int? durationMs;
+  AudioSeekInFlight? seekInFlight;
   @override
   double speed = 1.0;
   @override
@@ -100,6 +103,53 @@ class _Facts implements AudiobookPlayerFacts {
   bool followAudio = true;
   @override
   int readerSection = 5;
+}
+
+/// 只有插图停留一个来源的按住账替身（结账规则同 app 的 `PlaybackHoldSet`）。
+class _Holds implements AudiobookMainPlayerHolds {
+  _Holds(this._facts);
+
+  final _Facts _facts;
+  final Set<AudiobookHoldReason> _held = <AudiobookHoldReason>{};
+  bool _owed = false;
+  int resumes = 0;
+
+  @override
+  bool acquire(AudiobookHoldReason reason) {
+    _held.add(reason);
+    if (!_facts.playing) return false;
+    _owed = true;
+    _facts.playing = false;
+    return true;
+  }
+
+  @override
+  bool release(AudiobookHoldReason reason, {bool resume = true}) {
+    _held.remove(reason);
+    if (_held.isNotEmpty) return false;
+    final bool owed = _owed;
+    _owed = false;
+    if (!owed || !resume) return false;
+    _facts.playing = true;
+    resumes++;
+    return true;
+  }
+
+  @override
+  bool deferResumeWhileHeld() {
+    if (_held.isEmpty) return false;
+    _owed = true;
+    return true;
+  }
+
+  @override
+  void surrender() => _owed = false;
+
+  @override
+  void clear() {
+    _held.clear();
+    _owed = false;
+  }
 }
 
 AudioCue _cue(int startMs) {

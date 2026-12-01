@@ -150,6 +150,7 @@ void main() {
         h.controller.awaitImageChapterPause().then((_) => firstDone = true),
       );
       await Future<void>.delayed(beforeCancel);
+      h.platform.playCalls = 0;
       unawaited(
         h.controller.awaitImageChapterPause().then((_) => secondDone = true),
       );
@@ -157,8 +158,14 @@ void main() {
 
       expect(firstDone, isTrue, reason: '被重入顶掉的上一轮必须立刻返回，不得挂起');
       expect(secondDone, isFalse, reason: '新一轮仍在停留中');
+      expect(h.platform.playCalls, 0, reason: '顶掉上一轮不是结束停留，不得续播');
       await Future<void>.delayed(pauseWindow);
       expect(secondDone, isTrue, reason: '新一轮到点后正常完成');
+      expect(
+        h.platform.playCalls,
+        greaterThan(0),
+        reason: '上一轮停住播放欠下的续播随按住交给新一轮：新一轮到点照常续播，不停在插图上',
+      );
       h.controller.dispose();
     });
   });
@@ -228,7 +235,10 @@ void main() {
     );
 
     test('作废先把阶段置空，再撤计时器、放行等待方（旧计时器到点编号对不上）', () {
-      final String body = methodBody(coordinator, 'void _endImageDwell() {');
+      final String body = methodBody(
+        coordinator,
+        'void _endImageDwell({bool handOverHold = false}) {',
+      );
       final int phaseReset = body.indexOf('_dwell = const NoImageDwell();');
       final int release = body.indexOf('ReleaseImageChapterDwell()');
       expect(phaseReset, isNonNegative);
@@ -237,7 +247,13 @@ void main() {
         greaterThan(phaseReset),
         reason: '放行前阶段必须已作废：被唤醒的等待方与到点的旧计时器都不得恢复播放',
       );
-      expect(body, isNot(contains('ResumeMainPlayer')));
+      expect(
+        body,
+        contains(
+          '_holds.release(AudiobookHoldReason.illustrationStay, resume: false);',
+        ),
+        reason: '作废停留只放开按住、不续播：续不续归取消它的用户 / 生命周期动作',
+      );
     });
 
     test('控制器的等待方只收尾返回：不自己起播、不 await 激活', () {
@@ -250,24 +266,20 @@ void main() {
       expect(body, isNot(contains('await ')));
     });
 
-    test('恢复播放命令 unawaited 走 _activateMainPlayer', () {
-      final String execute = methodBody(
-        controller,
-        'void _execute(PlaybackCommand command) {',
-      );
-      final int resume = execute.indexOf('case ResumeMainPlayer():');
-      expect(resume, isNonNegative);
-      final String arm = execute.substring(
-        resume,
-        execute.indexOf('case ', resume + 5),
+    test('按住账的续播出口 unawaited 走 _activateMainPlayer', () {
+      final int target = controller.indexOf('class _AudiobookMainHoldTarget');
+      expect(target, isNonNegative);
+      final String resume = methodBody(
+        controller.substring(target),
+        'void resume() {',
       );
       expect(
-        arm,
-        contains('unawaited(_activateMainPlayer());'),
+        resume,
+        contains('unawaited(_c._activateMainPlayer());'),
         reason: 'await 会把 reader 跨章 finally 押在播放激活上（TODO-2369）',
       );
       expect(
-        arm,
+        resume,
         isNot(contains('_player.play(')),
         reason:
             '退回裸 _player.play() 会倒退掉 _stopRequested 门与 _playActivationTail 串行化',

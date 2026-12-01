@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/fake_task_snapshot_source.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -546,27 +548,29 @@ void main() {
       size: const Size(1400, 800),
       panel: VideoDownloadJobsPanel(
         store: store,
-        metricsLoader: (Iterable<VideoDownloadJobRow> jobs) async =>
-            <String, TorrentSnapshot>{
-              'metrics': const TorrentSnapshot(
-                hash: 'hash',
-                name: 'Metrics release',
-                progress: 0.5,
-                state: 'downloading',
-                savePath: r'D:\Downloads',
-                contentPath: r'D:\Downloads\Metrics release',
-                amountLeft: 10485760,
-                totalSizeBytes: 2147483648,
-                downRateBps: 1048576,
-                upRateBps: 524288,
-                downloadedBytes: 1073741824,
-                uploadedBytes: 536870912,
-                numSeeds: 3,
-                swarmSeeds: 20,
-                numLeechs: 7,
-                swarmLeechs: 42,
-              ),
-            },
+        snapshotSource: FakeTaskSnapshotSource(
+          (Iterable<VideoDownloadJobRow> jobs) async =>
+              <String, TorrentSnapshot>{
+                'metrics': const TorrentSnapshot(
+                  hash: 'hash',
+                  name: 'Metrics release',
+                  progress: 0.5,
+                  phase: TorrentPhase.downloading,
+                  savePath: r'D:\Downloads',
+                  contentPath: r'D:\Downloads\Metrics release',
+                  amountLeft: 10485760,
+                  totalSizeBytes: 2147483648,
+                  downRateBps: 1048576,
+                  upRateBps: 524288,
+                  downloadedBytes: 1073741824,
+                  uploadedBytes: 536870912,
+                  numSeeds: 3,
+                  swarmSeeds: 20,
+                  numLeechs: 7,
+                  swarmLeechs: 42,
+                ),
+              },
+        ),
       ),
     );
     store.emit(<VideoDownloadJobRow>[

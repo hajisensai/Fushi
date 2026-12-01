@@ -31,16 +31,28 @@ void main() {
       'void onImageDwellTimerFired(int token)',
       '\n  }\n',
     );
-    // 恢复与拉回一起交给状态机恢复主播放器的唯一出口（片段试听在播时两步一起推迟，
-    // BUG-5686）；出口里当场恢复时发 ResumeMainPlayer 并拉回当前 cue。
-    expect(fired, contains('_resumeMainPlayer(snapReader: !readerMovedAway)'));
-    final String exit = bodyOf(
+    // 续播只经按住账放手（片段试听还按着时不续，BUG-5686）；真续上了才拉回当前 cue，
+    // 没续上（片段还在出声）时把拉回记到片段上、跟着片段放手后的续播做。
+    final String flat = fired.replaceAll(RegExp(r'\s+'), ' ');
+    expect(
+      flat,
+      contains('_holds.release( AudiobookHoldReason.illustrationStay, );'),
+    );
+    expect(fired, contains('if (readerMovedAway) return;'));
+    expect(
+      flat,
+      contains('if (resumed) { snapReaderToAudio(); }'),
+      reason: '恢复播放后须把视口拉回当前 cue',
+    );
+    final String endClip = bodyOf(
       coordinator,
-      'void _resumeMainPlayer(',
+      'void endClipPreview(int token',
       '\n  }\n',
     );
-    expect(exit, contains('ResumeMainPlayer()'));
-    expect(exit, contains('snapReaderToAudio()'), reason: '恢复播放后须把视口拉回当前 cue');
+    expect(
+      endClip,
+      contains('if (resumed && clip.snapReaderAfter) snapReaderToAudio();'),
+    );
   });
 
   test('停留中手动按播放：作废停留并拉回当前句', () {

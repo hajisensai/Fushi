@@ -7,116 +7,93 @@ import 'package:test/test.dart';
 /// 局面与事件来自控制器原先散在旗标上的判定和它们各自的回归用例（BUG 号写在行名里），
 /// 现在都收敛成阶段转移；漏掉的转移会在这里红，而不是在真机上「三段跳 / 回弹 / 卡死」。
 void main() {
-  group('位置阶段 × 位置 tick', () {
+  group('seek 在途 × 位置 tick', () {
     for (final _Case c in <_Case>[
       _Case(
-        'BUG-061 显式 seek 在途：播放器仍在旧文件 → 抑制，不推进不落库',
+        'BUG-061 seek 在途：播放器仍在旧文件 → 不推进不落库',
         arrange: (_H h) {
           h.playing = true;
-          h.coord.beginExplicitSeek(1, 1000, targetCue: h.cues[3]);
+          h.facts.seekInFlight = AudioSeekInFlight(
+            fileIndex: 1,
+            positionMs: 1000,
+            reportsTarget: false,
+            targetCue: h.cues[3],
+          );
           h.facts.fileIndex = 0;
         },
         act: (_H h) => h.coord.tick(2500),
         commands: const <PlaybackCommand>[],
-        position: isA<ExplicitSeekPending>(),
+        currentCue: 0,
       ),
       _Case(
-        'BUG-061 显式 seek 落定：切到目标文件且位置到达 → 平稳，按新位置推进',
+        'BUG-112 暂停中 seek 在途：位置已在目标附近也不当落定（不比距离）',
+        arrange: (_H h) {
+          h.facts.seekInFlight = const AudioSeekInFlight(
+            fileIndex: 0,
+            positionMs: 1000,
+            reportsTarget: true,
+          );
+          h.facts.positionMs = 1000;
+        },
+        act: (_H h) => h.coord.tick(1000),
+        commands: const <PlaybackCommand>[],
+        currentCue: 0,
+      ),
+      _Case(
+        'BUG-061 平台报落地（在途清空）后的 tick：按新位置推进',
         arrange: (_H h) {
           h.playing = true;
-          h.coord.beginExplicitSeek(1, 1000);
-          h.facts.fileIndex = 1;
+          h.facts.seekInFlight = const AudioSeekInFlight(
+            fileIndex: 1,
+            positionMs: 1000,
+            reportsTarget: true,
+          );
+          h.facts
+            ..seekInFlight = null
+            ..fileIndex = 1;
         },
         act: (_H h) => h.coord.tick(1000),
         commands: const <PlaybackCommand>[
           SavePlaybackPosition(),
           NotifyCueListeners(),
         ],
-        position: isA<PositionSettled>(),
         currentCue: 4,
       ),
       _Case(
-        'BUG-112 暂停中显式 seek：位置已在目标附近也不落定（瞬态旧位置）',
+        'BUG-3496 首次激活的恢复点在途：平台从 0 起播的瞬态不落库，对外位置报恢复点',
         arrange: (_H h) {
-          h.playing = false;
-          h.coord.beginExplicitSeek(0, 1000);
-        },
-        act: (_H h) => h.coord.tick(1900),
-        commands: const <PlaybackCommand>[],
-        position: isA<ExplicitSeekPending>(),
-      ),
-      _Case(
-        'BUG-3798 平台 seek 未返回：位置已到目标也不算落定',
-        arrange: (_H h) {
-          h.playing = true;
-          h.coord.beginExplicitSeek(0, 1000);
-          h.coord.platformSeekIssued();
-        },
-        act: (_H h) => h.coord.tick(1000),
-        commands: const <PlaybackCommand>[],
-        position: isA<ExplicitSeekPending>(),
-      ),
-      _Case(
-        'BUG-3496 激活落点：平台仍在 loading → 瞬态，对外位置报落点',
-        arrange: (_H h) {
-          h.facts.positionMs = 5000;
-          h.coord.armActivationRestore(platformIdleWithSource: true);
           h.facts
-            ..positionMs = 0
-            ..platformLoading = true;
+            ..seekInFlight = const AudioSeekInFlight(
+              fileIndex: 0,
+              positionMs: 5000,
+              reportsTarget: true,
+            )
+            ..positionMs = 0;
         },
         act: (_H h) => h.coord.tick(0),
         commands: const <PlaybackCommand>[],
-        position: isA<ActivationRestorePending>(),
-        check: (_H h) => expect(h.coord.effectivePosition.positionMs, 5000),
+        check: (_H h) =>
+            expect(h.coord.effectivePosition, (fileIndex: 0, positionMs: 5000)),
       ),
       _Case(
-        'BUG-3496 激活落点到达但还没真播出去 → 照常处理、挡板保留',
+        '跳句在途：对外位置原样报播放器的值（当前句由落地后写入）',
         arrange: (_H h) {
-          h.facts.positionMs = 1000;
-          h.coord.armActivationRestore(platformIdleWithSource: true);
-          h.facts.durationMs = 60000;
+          h.facts
+            ..seekInFlight = AudioSeekInFlight(
+              fileIndex: 1,
+              positionMs: 0,
+              reportsTarget: false,
+              targetCue: h.cues[3],
+            )
+            ..positionMs = 700;
         },
-        act: (_H h) => h.coord.tick(1200),
-        commands: const <PlaybackCommand>[
-          SavePlaybackPosition(),
-          NotifyCueListeners(),
-        ],
-        position: isA<ActivationRestorePending>(),
-        currentCue: 1,
+        act: (_H h) {},
+        commands: const <PlaybackCommand>[],
+        check: (_H h) =>
+            expect(h.coord.effectivePosition, (fileIndex: 0, positionMs: 700)),
       ),
       _Case(
-        'BUG-3496 激活落点后真播出 1 秒 → 解除挡板',
-        arrange: (_H h) {
-          h.facts.positionMs = 1000;
-          h.coord.armActivationRestore(platformIdleWithSource: true);
-          h.facts.durationMs = 60000;
-        },
-        act: (_H h) => h.coord.tick(2100),
-        commands: const <PlaybackCommand>[
-          SavePlaybackPosition(),
-          NotifyCueListeners(),
-        ],
-        position: isA<PositionSettled>(),
-        currentCue: 2,
-      ),
-      _Case(
-        'HBK-AUDIT-036 激活落点超出文件真实时长 → 不可达，解除',
-        arrange: (_H h) {
-          h.facts.positionMs = 90000;
-          h.coord.armActivationRestore(platformIdleWithSource: true);
-          h.facts.durationMs = 60000;
-        },
-        act: (_H h) => h.coord.tick(60000),
-        // 越过末句：正文高亮保持，显示句换到末句。
-        commands: const <PlaybackCommand>[
-          SavePlaybackPosition(),
-          FireDisplayCueChanged(),
-        ],
-        position: isA<PositionSettled>(),
-      ),
-      _Case(
-        '单句试听：播到停止点 → 暂停、回原位、通知',
+        '单句试听：播到停止点 → 暂停、回原位、通知（回原位的跳转由控制器下发时登记）',
         arrange: (_H h) {
           h.playing = true;
           h.coord.beginCueOnce(
@@ -131,10 +108,9 @@ void main() {
           SeekMainPlayer(fileIndex: 0, positionMs: 700),
           NotifyCueListeners(),
         ],
-        position: isA<PositionSettled>(),
         check: (_H h) {
           expect(h.coord.cueOncePreview, isNull);
-          expect(h.coord.playbackJumpSerial, 1);
+          expect(h.coord.playbackJumpSerial, 0);
         },
       ),
     ]) {
@@ -142,80 +118,58 @@ void main() {
     }
   });
 
-  group('平台 seek 窗口', () {
+  group('seek 在途 × 其它事件', () {
     for (final _Case c in <_Case>[
       _Case(
-        '旧操作的回执不关新操作的窗口',
-        arrange: (_H h) {
-          h.coord.beginExplicitSeek(0, 1000);
-          h.stash = h.coord.platformSeekIssued();
-          h.coord.beginExplicitSeek(0, 2000);
-          h.coord.platformSeekIssued();
-        },
-        act: (_H h) => h.coord.platformSeekReturned(h.stash),
-        commands: const <PlaybackCommand>[],
-        position: isA<ExplicitSeekPending>(),
-        check: (_H h) => expect(h.coord.platformSeekPending, isTrue),
-      ),
-      _Case(
-        'BUG-903 手动导航取代显式 seek：tick 放行，但平台窗口保留到回执',
-        arrange: (_H h) {
-          h.playing = true;
-          h.coord.beginExplicitSeek(1, 1000);
-          h.stash = h.coord.platformSeekIssued();
-        },
-        act: (_H h) => h.coord.noteManualReaderNavigation(),
-        commands: const <PlaybackCommand>[],
-        position: isA<SupersededSeekAwaitingPlatform>(),
-        check: (_H h) {
-          h.coord.platformSeekReturned(h.stash);
-          expect(h.coord.positionPhase, isA<PositionSettled>());
-        },
-      ),
-      _Case(
-        'BUG-903 手动拖进度：显式 seek 连平台窗口一起作废，登记跳转',
-        arrange: (_H h) {
-          h.coord.beginExplicitSeek(1, 1000);
-          h.coord.platformSeekIssued();
-        },
+        'BUG-903 手动拖进度：登记跳转，屏末停播作废',
+        arrange: (_H h) {},
         act: (_H h) => h.coord.onManualSeek(),
         commands: const <PlaybackCommand>[],
-        position: isA<PositionSettled>(),
-        check: (_H h) => expect(h.coord.playbackJumpSerial, 2),
+        check: (_H h) => expect(h.coord.playbackJumpSerial, 1),
       ),
       _Case(
-        '播完 / 出错 / 停止：放弃无回执的 seek，激活落点不受影响',
-        arrange: (_H h) {
-          h.facts.positionMs = 4000;
-          h.coord.armActivationRestore(platformIdleWithSource: true);
-        },
-        act: (_H h) => h.coord.abandonUnansweredSeek(),
+        '控制器下发 seek（onSeekIssued）：登记跳转',
+        arrange: (_H h) {},
+        act: (_H h) => h.coord.onSeekIssued(),
         commands: const <PlaybackCommand>[],
-        position: isA<ActivationRestorePending>(),
+        check: (_H h) => expect(h.coord.playbackJumpSerial, 1),
       ),
       _Case(
-        '空闲播放器上的显式 seek 在首次激活时由激活落点接管同一落点',
+        'BUG-3798 seek 在途时换 cue 列表：保住当前句，不按 seek 前的位置重算',
         arrange: (_H h) {
-          h.coord.beginExplicitSeek(1, 1500);
-          h.facts.fileIndex = 0;
-        },
-        act: (_H h) =>
-            h.coord.armActivationRestore(platformIdleWithSource: true),
-        commands: const <PlaybackCommand>[],
-        position: isA<ActivationRestorePending>(),
-        check: (_H h) =>
-            expect(h.coord.effectivePosition, (fileIndex: 1, positionMs: 1500)),
-      ),
-      _Case(
-        'BUG-3798 平台 seek 在途时换 cue 列表：保住当前句、只重映射下标',
-        arrange: (_H h) {
-          h.coord.beginExplicitSeek(1, 0, targetCue: h.cues[3]);
-          h.coord.platformSeekIssued();
-          h.stash = h.coord.currentCueIndex;
+          h.facts
+            ..seekInFlight = AudioSeekInFlight(
+              fileIndex: 1,
+              positionMs: 0,
+              reportsTarget: false,
+              targetCue: h.cues[3],
+            )
+            ..positionMs = 2000;
         },
         act: (_H h) => h.coord.setChapterCues(h.cues.reversed.toList()),
         commands: const <PlaybackCommand>[],
-        position: isA<ExplicitSeekPending>(),
+        currentCue: 0,
+      ),
+      _Case(
+        'BUG-3798 seek 在途时跨章回执：只按 seek 的目标句判跨章，不按旧位置重算',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.onPlayRequested();
+          h.coord.holdChapterTransition();
+          h.facts
+            ..seekInFlight = AudioSeekInFlight(
+              fileIndex: 1,
+              positionMs: 0,
+              reportsTarget: false,
+              targetCue: h.cues[3],
+            )
+            ..positionMs = 2000;
+        },
+        act: (_H h) => h.coord.notifySectionRestoreCompleted(success: true),
+        commands: const <PlaybackCommand>[
+          RequestCrossChapter(9),
+          NotifyCueListeners(PassiveReveal()),
+        ],
         currentCue: 0,
       ),
     ]) {
@@ -338,9 +292,6 @@ void main() {
           h.readerSection = 9;
           h.coord.holdChapterTransition();
           h.coord.beginSkipToCue(h.cues[1], callerPositionsReader: false);
-          h.coord.beginExplicitSeek(0, 1000, targetCue: h.cues[1]);
-          h.stash = h.coord.platformSeekIssued();
-          h.coord.platformSeekReturned(h.stash);
           h.coord.landSkipToCue(
             h.cues[1],
             revealReader: false,
@@ -502,8 +453,6 @@ void main() {
         'yk2XDOGh-H 暂停中显式跳句：只放行这一句、只放行一次',
         arrange: (_H h) {
           h.coord.beginSkipToCue(h.cues[1], callerPositionsReader: false);
-          h.coord.beginExplicitSeek(0, 1000, targetCue: h.cues[1]);
-          h.coord.platformSeekReturned(h.coord.platformSeekIssued());
         },
         act: (_H h) => h.coord.landSkipToCue(
           h.cues[1],
@@ -545,8 +494,6 @@ void main() {
         arrange: (_H h) {
           h.coord.setReaderDetached(true);
           h.coord.beginSkipToCue(h.cues[1], callerPositionsReader: false);
-          h.coord.beginExplicitSeek(0, 1000, targetCue: h.cues[1]);
-          h.coord.platformSeekReturned(h.coord.platformSeekIssued());
         },
         act: (_H h) => h.coord.landSkipToCue(
           h.cues[1],
@@ -613,7 +560,7 @@ void main() {
             TextLeadsPageBounds(first: h.cues[0], last: h.cues[0]),
             adoptOnly: true,
           );
-          h.coord.beginExplicitSeek(0, 2000);
+          h.coord.onSeekIssued();
           h.commands.clear();
         },
         act: (_H h) => h.coord.tick(2000),
@@ -621,7 +568,6 @@ void main() {
           SavePlaybackPosition(),
           NotifyCueListeners(),
         ],
-        position: isA<PositionSettled>(),
         currentCue: 2,
       ),
     ]) {
@@ -692,9 +638,9 @@ void main() {
         ),
       ),
       _Case(
-        '待停（已排计时器）× 显式 seek：撤计时器，回到跟随',
+        '待停（已排计时器）× 下发 seek：撤计时器，回到跟随',
         arrange: (_H h) => h.armPageStopTimer(),
-        act: (_H h) => h.coord.beginExplicitSeek(0, 0),
+        act: (_H h) => h.coord.onSeekIssued(),
         commands: const <PlaybackCommand>[CancelPageStopTimer()],
         check: (_H h) =>
             expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>()),
@@ -798,17 +744,17 @@ void main() {
   group('插图停留', () {
     for (final _Case c in <_Case>[
       _Case(
-        '同 DOM 插图：暂停、排计时器、通知',
+        '同 DOM 插图：按住主播放器（暂停）、排计时器、通知',
         arrange: (_H h) {
           h.playing = true;
           h.coord.tick(h.globalMs(file: 0, ms: 1000));
         },
         act: (_H h) => h.coord.onInlineImageReached(dwellSeconds: 5),
         commands: const <PlaybackCommand>[
-          PauseMainPlayer(),
           ArmImageDwellTimer(Duration(seconds: 5), 1),
           NotifyCueListeners(),
         ],
+        holdLog: const <String>['pause'],
         check: (_H h) => expect(h.coord.imageDwell, isA<InlineImageDwell>()),
       ),
       _Case(
@@ -826,67 +772,96 @@ void main() {
         check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
       ),
       _Case(
-        '同 DOM 插图到点：恢复播放并把正文拉回当前句',
+        '同 DOM 插图到点：放手续播并把正文拉回当前句',
         arrange: (_H h) => h.inlineDwellPausedOnCue1(),
         act: (_H h) => h.coord.onImageDwellTimerFired(1),
-        commands: const <PlaybackCommand>[
-          ResumeMainPlayer(),
-          NotifyCueListeners(ForceReveal()),
-        ],
+        commands: const <PlaybackCommand>[NotifyCueListeners(ForceReveal())],
+        holdLog: const <String>['resume'],
         check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
       ),
       _Case(
-        'BUG-890 窗口内手动翻走：到点只恢复播放，不拽回正文',
+        'BUG-890 窗口内手动翻走：到点只续播，不拽回正文',
         arrange: (_H h) {
           h.inlineDwellPausedOnCue1();
           h.coord.noteManualReaderNavigation();
         },
         act: (_H h) => h.coord.onImageDwellTimerFired(1),
-        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+        commands: const <PlaybackCommand>[],
+        holdLog: const <String>['resume'],
         ownership: isA<UserHoldsReaderOnCue>(),
       ),
       _Case(
-        'BUG-3777 D 停留中变不可见：立即结束并恢复播放',
+        'BUG-3777 D 停留中变不可见：立即结束并续播',
         arrange: (_H h) => h.inlineDwellPausedOnCue1(),
         act: (_H h) => h.coord.onReaderVisibilityChanged(false),
         commands: const <PlaybackCommand>[
           CancelImageDwellTimer(),
-          ResumeMainPlayer(),
           NotifyCueListeners(),
         ],
+        holdLog: const <String>['resume'],
         check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
       ),
       _Case(
-        '停留中按播放：停留作废，正文拉回当前句',
+        '停留中按播放：停留作废（不另行续播），正文拉回当前句',
         arrange: (_H h) => h.inlineDwellPausedOnCue1(),
         act: (_H h) => h.coord.onPlayRequested(),
         commands: const <PlaybackCommand>[
           CancelImageDwellTimer(),
           NotifyCueListeners(ForceReveal()),
         ],
-        check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
+        check: (_H h) {
+          expect(h.coord.imageDwell, isA<NoImageDwell>());
+          expect(h.holds.held, isEmpty);
+        },
       ),
       _Case(
-        'TODO-1037 整章插图：暂停、排计时器；到点放行等待方并恢复播放',
+        '停留被下一轮顶掉：按住与欠的续播交给新一轮，新一轮到点才续',
+        arrange: (_H h) => h.inlineDwellPausedOnCue1(),
+        act: (_H h) {
+          h.playing = true;
+          h.coord.onInlineImageReached(dwellSeconds: 5);
+          h.coord.onImageDwellTimerFired(1);
+          expect(h.holds.log, <String>['pause'], reason: '旧一轮的计时器到点不续播');
+          h.coord.onImageDwellTimerFired(2);
+        },
+        commands: const <PlaybackCommand>[
+          CancelImageDwellTimer(),
+          ArmImageDwellTimer(Duration(seconds: 5), 2),
+          NotifyCueListeners(),
+          NotifyCueListeners(ForceReveal()),
+        ],
+        holdLog: const <String>['pause', 'resume'],
+      ),
+      _Case(
+        'TODO-1037 整章插图：按住、排计时器；到点放行等待方并续播',
         arrange: (_H h) {
           h.playing = true;
           expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
-          h.playing = false;
         },
         act: (_H h) => h.coord.onImageDwellTimerFired(1),
         commands: const <PlaybackCommand>[
           ReleaseImageChapterDwell(),
-          ResumeMainPlayer(),
           NotifyCueListeners(),
         ],
+        holdLog: const <String>['resume'],
         check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
+      ),
+      _Case(
+        '整章插图停留开始时本来停着：按住不记欠账，到点不续播',
+        arrange: (_H h) =>
+            expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1),
+        act: (_H h) => h.coord.onImageDwellTimerFired(1),
+        commands: const <PlaybackCommand>[
+          ReleaseImageChapterDwell(),
+          NotifyCueListeners(),
+        ],
       ),
     ]) {
       test(c.name, () => c.run());
     }
 
     // TODO-2389：整章停留的每个作废点都必须放行等待方（否则 reader 的跨章序列永久
-    // 挂起），且作废后的旧计时器到点绝不恢复播放。
+    // 挂起），且作废后的旧计时器到点绝不续播。
     final List<(String, void Function(_H h), bool)> cancelPoints =
         <(String, void Function(_H h), bool)>[
           ('用户暂停', (_H h) => h.coord.onUserPause(), false),
@@ -903,85 +878,93 @@ void main() {
         ];
     for (final (String name, void Function(_H h) cancel, bool resumes)
         in cancelPoints) {
-      test('TODO-2389 整章停留作废点「$name」：放行等待方，旧计时器到点不恢复', () {
+      test('TODO-2389 整章停留作废点「$name」：放行等待方，旧计时器到点不续播', () {
         final _H h = _H();
         h.playing = true;
         expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
-        h.playing = false;
         h.commands.clear();
+        h.holds.log.clear();
         cancel(h);
         expect(h.commands, contains(const ReleaseImageChapterDwell()));
         expect(
-          h.commands.contains(const ResumeMainPlayer()),
+          h.holds.log.contains('resume'),
           resumes,
-          reason: '只有「变不可见」提前结束停留时恢复播放',
+          reason: '只有「变不可见」提前结束停留时续播',
         );
         h.commands.clear();
+        h.holds.log.clear();
         h.coord.onImageDwellTimerFired(1);
-        expect(h.commands, isEmpty, reason: '作废的停留绝不恢复播放');
+        expect(h.commands, isEmpty, reason: '作废的停留绝不续播');
+        expect(h.holds.log, isEmpty, reason: '作废的停留绝不续播');
       });
     }
   });
 
-  group('片段试听 × 主播放器恢复', () {
+  group('片段试听 × 主播放器按住', () {
     for (final _Case c in <_Case>[
       _Case(
-        '主播放器在播时起片段：暂停主播放器，记成片段后恢复',
+        '主播放器在播时起片段：按住（暂停）主播放器',
         arrange: (_H h) => h.playing = true,
-        act: (_H h) => expect(h.coord.beginClipPreview(), 1),
-        commands: const <PlaybackCommand>[PauseMainPlayer()],
-        check: (_H h) => expect(h.coord.clipPreview, _clip(resumeAfter: true)),
+        act: (_H h) =>
+            expect(h.coord.beginClipPreview(), (token: 1, pausedMain: true)),
+        commands: const <PlaybackCommand>[],
+        holdLog: const <String>['pause'],
+        check: (_H h) => expect(h.coord.clipPreview, _clip(token: 1)),
       ),
       _Case(
-        '片段结束：按 resumeMainAfter 恢复主播放器',
+        '片段结束：放手续播',
         arrange: (_H h) {
           h.playing = true;
           h.coord.beginClipPreview();
-          h.playing = false;
         },
         act: (_H h) => h.coord.endClipPreview(1, resumeMain: true),
-        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+        commands: const <PlaybackCommand>[],
+        holdLog: const <String>['resume'],
         check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
       ),
       _Case(
-        '主播放器停着时起的片段结束：不恢复',
-        arrange: (_H h) => h.coord.beginClipPreview(),
+        '主播放器停着时起的片段结束：不续播',
+        arrange: (_H h) =>
+            expect(h.coord.beginClipPreview(), (token: 1, pausedMain: false)),
         act: (_H h) => h.coord.endClipPreview(1, resumeMain: true),
         commands: const <PlaybackCommand>[],
         check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
       ),
       _Case(
-        '制卡对话框里停试听（resumeMain: false）：只结束不恢复',
+        '制卡对话框里停试听（resumeMain: false）：只放手不续播',
         arrange: (_H h) {
           h.playing = true;
           h.coord.beginClipPreview();
-          h.playing = false;
         },
         act: (_H h) => h.coord.endClipPreview(1, resumeMain: false),
         commands: const <PlaybackCommand>[],
-        check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
+        check: (_H h) {
+          expect(h.coord.clipPreview, isA<NoClipPreview>());
+          expect(h.holds.held, isEmpty);
+          expect(h.holds.owed, isFalse);
+        },
       ),
       _Case(
-        '片段换片段：恢复意图沿用；旧编号收尾不结束新片段',
+        '片段换片段：欠的续播沿用；旧编号收尾不结束新片段',
         arrange: (_H h) {
           h.playing = true;
           h.coord.beginClipPreview();
-          h.playing = false;
         },
         act: (_H h) {
-          expect(h.coord.beginClipPreview(), 2);
+          expect(h.coord.beginClipPreview(), (token: 2, pausedMain: false));
           h.coord.endClipPreview(1, resumeMain: true);
-          expect(h.coord.clipPreview, _clip(resumeAfter: true));
+          expect(h.coord.clipPreview, _clip(token: 2));
+          expect(h.holds.log, isEmpty);
           h.coord.endClipPreview(2, resumeMain: true);
         },
-        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+        commands: const <PlaybackCommand>[],
+        holdLog: const <String>['resume'],
       ),
       _Case(
-        '片段期间用户暂停：片段结束不再恢复',
+        '片段期间用户暂停：片段结束不再续播',
         arrange: (_H h) {
           h.playing = true;
           h.coord.beginClipPreview();
-          h.playing = false;
         },
         act: (_H h) {
           h.coord.onUserPause();
@@ -990,93 +973,108 @@ void main() {
         commands: const <PlaybackCommand>[],
       ),
       _Case(
-        '片段期间停播：片段收尾什么都不做',
+        '片段期间停播：按住账作废，片段收尾什么都不做',
         arrange: (_H h) {
           h.playing = true;
           h.coord.beginClipPreview();
-          h.playing = false;
         },
         act: (_H h) {
           h.coord.onStopped();
           h.coord.endClipPreview(1, resumeMain: true);
         },
         commands: const <PlaybackCommand>[],
-        check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
+        check: (_H h) {
+          expect(h.coord.clipPreview, isA<NoClipPreview>());
+          expect(h.holds.held, isEmpty);
+        },
       ),
       _Case(
-        '同 DOM 插图停留 × 片段试听 × 计时器到点：不恢复主播放器',
+        '同 DOM 插图停留中起片段 × 计时器到点：片段还按着不续播，片段结束才续并拉回正文',
         arrange: (_H h) => h.inlineDwellPausedOnCue1(),
         act: (_H h) {
-          h.coord.beginClipPreview();
+          expect(h.coord.beginClipPreview(), (token: 1, pausedMain: false));
           h.coord.onImageDwellTimerFired(1);
+          expect(h.holds.log, isEmpty, reason: '片段还在出声，主播放器不能续上');
+          expect(h.coord.clipPreview, _clip(token: 1, snapAfter: true));
           h.coord.endClipPreview(1, resumeMain: true);
         },
-        commands: const <PlaybackCommand>[CancelImageDwellTimer()],
+        commands: const <PlaybackCommand>[NotifyCueListeners(ForceReveal())],
+        holdLog: const <String>['resume'],
         check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
       ),
       _Case(
-        '同 DOM 插图停留 × 片段试听 × 变不可见：不恢复主播放器',
+        '同 DOM 插图停留中起片段 × 变不可见：停留结束不续播，片段结束再续',
         arrange: (_H h) => h.inlineDwellPausedOnCue1(),
         act: (_H h) {
           h.coord.beginClipPreview();
           h.coord.onReaderVisibilityChanged(false);
-        },
-        commands: const <PlaybackCommand>[CancelImageDwellTimer()],
-        check: (_H h) => expect(h.coord.clipPreview, _clip(resumeAfter: false)),
-      ),
-      _Case(
-        '整章插图停留 × 片段试听：放行等待方，旧计时器到点不恢复',
-        arrange: (_H h) {
-          h.playing = true;
-          expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
-          h.playing = false;
-        },
-        act: (_H h) {
-          h.coord.beginClipPreview();
-          h.coord.onImageDwellTimerFired(1);
+          expect(h.holds.log, isEmpty);
+          expect(h.coord.clipPreview, _clip(token: 1));
+          h.coord.endClipPreview(1, resumeMain: true);
         },
         commands: const <PlaybackCommand>[
           CancelImageDwellTimer(),
-          ReleaseImageChapterDwell(),
+          NotifyCueListeners(),
         ],
-        check: (_H h) => expect(h.coord.clipPreview, _clip(resumeAfter: false)),
+        holdLog: const <String>['resume'],
       ),
       _Case(
-        '片段期间整章插图停留到点：不压着片段起播，片段结束再恢复',
+        '整章插图停留中起片段 × 到点：放行等待方，片段还按着不续播',
         arrange: (_H h) {
-          h.coord.beginClipPreview();
+          h.playing = true;
           expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
         },
         act: (_H h) {
+          h.coord.beginClipPreview();
           h.coord.onImageDwellTimerFired(1);
-          expect(h.coord.clipPreview, _clip(resumeAfter: true));
+          expect(h.holds.log, isEmpty);
           h.coord.endClipPreview(1, resumeMain: true);
         },
         commands: const <PlaybackCommand>[
           ReleaseImageChapterDwell(),
           NotifyCueListeners(),
-          ResumeMainPlayer(),
         ],
+        holdLog: const <String>['resume'],
       ),
       _Case(
-        '片段期间整章插图停留中变不可见：片段结束再恢复',
+        '片段期间整章插图停留到点：不压着片段起播，片段结束再续',
         arrange: (_H h) {
+          h.playing = true;
+          h.coord.beginClipPreview();
+          expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+        },
+        act: (_H h) {
+          h.coord.onImageDwellTimerFired(1);
+          expect(h.holds.log, isEmpty);
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[
+          ReleaseImageChapterDwell(),
+          NotifyCueListeners(),
+        ],
+        holdLog: const <String>['resume'],
+      ),
+      _Case(
+        '片段期间整章插图停留中变不可见：片段结束再续',
+        arrange: (_H h) {
+          h.playing = true;
           h.coord.beginClipPreview();
           expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
         },
         act: (_H h) {
           h.coord.onReaderVisibilityChanged(false);
+          expect(h.holds.log, isEmpty);
           h.coord.endClipPreview(1, resumeMain: true);
         },
         commands: const <PlaybackCommand>[
           CancelImageDwellTimer(),
           ReleaseImageChapterDwell(),
           NotifyCueListeners(),
-          ResumeMainPlayer(),
         ],
+        holdLog: const <String>['resume'],
       ),
       _Case(
-        '片段期间同 DOM 插图停留到点：恢复与拉回正文一起推迟到片段结束',
+        '片段期间同 DOM 插图停留到点：续播与拉回正文一起推迟到片段结束',
         arrange: (_H h) {
           h.coord.beginClipPreview();
           h.inlineDwellPausedOnCue1();
@@ -1085,19 +1083,17 @@ void main() {
           h.coord.onImageDwellTimerFired(1);
           expect(
             h.coord.clipPreview,
-            _clip(resumeAfter: true, snapAfter: true),
+            _clip(token: 1, snapAfter: true),
             reason: '主播放器没续播，正文不能先被拉回当前句',
           );
           h.coord.endClipPreview(1, resumeMain: true);
         },
-        commands: const <PlaybackCommand>[
-          ResumeMainPlayer(),
-          NotifyCueListeners(ForceReveal()),
-        ],
+        commands: const <PlaybackCommand>[NotifyCueListeners(ForceReveal())],
+        holdLog: const <String>['resume'],
         check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
       ),
       _Case(
-        '片段期间推迟的拉回让位给用户手翻：片段结束只恢复、不拉回（BUG-890 同语义）',
+        '片段期间推迟的拉回让位给用户手翻：片段结束只续播、不拉回（BUG-890 同语义）',
         arrange: (_H h) {
           h.coord.beginClipPreview();
           h.inlineDwellPausedOnCue1();
@@ -1105,13 +1101,11 @@ void main() {
         },
         act: (_H h) {
           h.coord.noteManualReaderNavigation();
-          expect(
-            h.coord.clipPreview,
-            _clip(resumeAfter: true, snapAfter: false),
-          );
+          expect(h.coord.clipPreview, _clip(token: 1));
           h.coord.endClipPreview(1, resumeMain: true);
         },
-        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+        commands: const <PlaybackCommand>[],
+        holdLog: const <String>['resume'],
       ),
       _Case(
         '片段换片段：推迟的拉回沿用到新片段',
@@ -1120,15 +1114,14 @@ void main() {
           h.inlineDwellPausedOnCue1();
           h.coord.onImageDwellTimerFired(1);
         },
-        act: (_H h) => expect(h.coord.beginClipPreview(), 2),
+        act: (_H h) =>
+            expect(h.coord.beginClipPreview(), (token: 2, pausedMain: false)),
         commands: const <PlaybackCommand>[],
-        check: (_H h) => expect(
-          h.coord.clipPreview,
-          _clip(resumeAfter: true, snapAfter: true),
-        ),
+        check: (_H h) =>
+            expect(h.coord.clipPreview, _clip(token: 2, snapAfter: true)),
       ),
       _Case(
-        '片段期间用户暂停：推迟的恢复与拉回一起作废',
+        '片段期间用户暂停：推迟的续播与拉回一起作废',
         arrange: (_H h) {
           h.coord.beginClipPreview();
           h.inlineDwellPausedOnCue1();
@@ -1141,7 +1134,7 @@ void main() {
         commands: const <PlaybackCommand>[],
       ),
       _Case(
-        '停在屏末 × 片段在播 × 翻到音频所在的下一屏：不压着片段续播，片段结束再恢复',
+        '停在屏末 × 片段在播 × 翻到音频所在的下一屏：不压着片段续播，片段结束再续',
         arrange: (_H h) {
           h.armPageStopTimer();
           h.coord.onPageStopTimerFired(h.page01);
@@ -1157,15 +1150,16 @@ void main() {
             isNull,
             reason: '控制器不得当场起播',
           );
-          expect(h.coord.clipPreview, _clip(resumeAfter: true));
+          expect(h.holds.owed, isTrue);
           h.coord.endClipPreview(1, resumeMain: true);
         },
-        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+        commands: const <PlaybackCommand>[],
+        holdLog: const <String>['resume'],
         check: (_H h) =>
             expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>()),
       ),
       _Case(
-        '停在屏末 × 片段在播 × 翻到音频不在的屏：照挪到屏首，起播记成片段后恢复',
+        '停在屏末 × 片段在播 × 翻到音频不在的屏：照挪到屏首，起播记成放手后续播',
         arrange: (_H h) {
           h.armPageStopTimer();
           h.coord.onPageStopTimerFired(h.page01);
@@ -1179,9 +1173,33 @@ void main() {
             ),
             const TextLeadsPageDecision(TextLeadsPageAction.seekToPageStart),
           );
-          expect(h.coord.clipPreview, _clip(resumeAfter: true));
+          expect(h.holds.owed, isTrue);
         },
         commands: const <PlaybackCommand>[],
+      ),
+      _Case(
+        '停在屏末 × 插图停留按着 × 翻到音频所在的下一屏：同样记成欠的续播，停留到点再续',
+        arrange: (_H h) {
+          h.armPageStopTimer();
+          h.coord.onPageStopTimerFired(h.page01);
+          h.facts.positionMs = 2000;
+          h.playing = false;
+          expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+        },
+        act: (_H h) {
+          expect(
+            h.coord.onReaderPageBounds(
+              TextLeadsPageBounds(first: h.cues[2], last: h.cues[2]),
+            ),
+            isNull,
+          );
+          h.coord.onImageDwellTimerFired(1);
+        },
+        commands: const <PlaybackCommand>[
+          ReleaseImageChapterDwell(),
+          NotifyCueListeners(PassiveReveal()),
+        ],
+        holdLog: const <String>['resume'],
       ),
     ]) {
       test(c.name, () => c.run());
@@ -1189,71 +1207,6 @@ void main() {
   });
 
   group('纯判据', () {
-    test('reachedExplicitSeekTarget：文件对得上且到达目标−容差', () {
-      final List<(int, int, int, int, bool)> rows =
-          <(int, int, int, int, bool)>[
-            (0, 999999, 1, 5000, false),
-            (1, 0, 1, 5000, false),
-            (1, 4700, 1, 5000, true),
-            (1, 5200, 1, 5000, true),
-          ];
-      for (final (int file, int pos, int tFile, int tMs, bool want) in rows) {
-        expect(
-          reachedExplicitSeekTarget(
-            currentFileIndex: file,
-            posMs: pos,
-            targetFileIndex: tFile,
-            targetMs: tMs,
-          ),
-          want,
-          reason: '($file, $pos) → ($tFile, $tMs)',
-        );
-      }
-    });
-
-    test('classifyActivationTick', () {
-      final List<(bool, int?, int, int, int, int, ActivationRestoreTick)> rows =
-          <(bool, int?, int, int, int, int, ActivationRestoreTick)>[
-            (true, 60000, 0, 5000, 0, 5000, ActivationRestoreTick.transient),
-            (false, null, 0, 5000, 0, 5000, ActivationRestoreTick.transient),
-            (false, 60000, 0, 0, 0, 5000, ActivationRestoreTick.transient),
-            (false, 60000, 0, 4800, 0, 5000, ActivationRestoreTick.landed),
-            (false, 60000, 1, 0, 0, 5000, ActivationRestoreTick.landed),
-            (false, 60000, 0, 9999, 1, 5000, ActivationRestoreTick.transient),
-            (
-              false,
-              60000,
-              0,
-              60000,
-              0,
-              90000,
-              ActivationRestoreTick.unreachable,
-            ),
-          ];
-      for (final (
-            bool loading,
-            int? dur,
-            int file,
-            int pos,
-            int tFile,
-            int tMs,
-            ActivationRestoreTick want,
-          )
-          in rows) {
-        expect(
-          classifyActivationTick(
-            platformLoading: loading,
-            durationMs: dur,
-            currentFileIndex: file,
-            posMs: pos,
-            targetFileIndex: tFile,
-            targetMs: tMs,
-          ),
-          want,
-        );
-      }
-    });
-
     test('shouldFollowAudioAcrossChapter', () {
       final List<(int, int, bool, bool, bool, bool)> rows =
           <(int, int, bool, bool, bool, bool)>[
@@ -1296,7 +1249,7 @@ class _Case {
     required this.act,
     required this.commands,
     this.commandsOf,
-    this.position,
+    this.holdLog = const <String>[],
     this.section,
     this.ownership,
     this.currentCue,
@@ -1310,7 +1263,9 @@ class _Case {
 
   /// 期望命令里要引用夹具对象（按身份比较的 cue / 屏范围）时用它代替 [commands]。
   final List<PlaybackCommand> Function(_H h)? commandsOf;
-  final Matcher? position;
+
+  /// 本事件里主播放器按住账的副作用（`pause` / `resume`），默认一个都没有。
+  final List<String> holdLog;
   final Matcher? section;
   final Matcher? ownership;
 
@@ -1322,9 +1277,10 @@ class _Case {
     final _H h = _H();
     arrange(h);
     h.commands.clear();
+    h.holds.log.clear();
     act(h);
     expect(h.commands, commandsOf?.call(h) ?? commands, reason: '命令序列');
-    if (position != null) expect(h.coord.positionPhase, position);
+    expect(h.holds.log, holdLog, reason: '按住账的暂停 / 续播');
     if (section != null) expect(h.coord.sectionPhase, section);
     if (ownership != null) expect(h.coord.ownership, ownership);
     final int? want = currentCue;
@@ -1339,7 +1295,11 @@ class _Case {
 /// 第 9 章两句（0/1000 ms 起），每句 1 秒。
 class _H {
   _H() {
-    coord = AudiobookPlaybackCoordinator(facts: facts, execute: commands.add);
+    coord = AudiobookPlaybackCoordinator(
+      facts: facts,
+      holds: holds,
+      execute: commands.add,
+    );
     coord.setAllBookCues(cues);
     coord.setChapterCues(cues);
     readerSection = 5;
@@ -1347,9 +1307,9 @@ class _H {
   }
 
   final _FakeFacts facts = _FakeFacts();
+  late final _FakeHolds holds = _FakeHolds(facts);
   final List<PlaybackCommand> commands = <PlaybackCommand>[];
   late final AudiobookPlaybackCoordinator coord;
-  int stash = 0;
 
   final List<AudioCue> cues = <AudioCue>[
     _cue(file: 0, startMs: 0, section: 5),
@@ -1379,12 +1339,11 @@ class _H {
     coord.tick(globalMs(file: 0, ms: 1800));
   }
 
-  /// 播到第 2 句时遇到同 DOM 插图（5 秒），平台已暂停。
+  /// 播到第 2 句时遇到同 DOM 插图（5 秒），按住账已暂停主播放器。
   void inlineDwellPausedOnCue1() {
     playing = true;
     coord.tick(globalMs(file: 0, ms: 1000));
     coord.onInlineImageReached(dwellSeconds: 5);
-    playing = false;
   }
 
   set playing(bool value) => facts.playing = value;
@@ -1398,13 +1357,9 @@ class _H {
   }
 }
 
-Matcher _clip({required bool resumeAfter, bool snapAfter = false}) =>
+Matcher _clip({required int token, bool snapAfter = false}) =>
     isA<ClipPreview>()
-        .having(
-          (ClipPreview p) => p.resumeMainAfter,
-          'resumeMainAfter',
-          resumeAfter,
-        )
+        .having((ClipPreview p) => p.token, 'token', token)
         .having(
           (ClipPreview p) => p.snapReaderAfter,
           'snapReaderAfter',
@@ -1425,9 +1380,7 @@ class _FakeFacts implements AudiobookPlayerFacts {
   @override
   int positionMs = 0;
   @override
-  bool platformLoading = false;
-  @override
-  int? durationMs;
+  AudioSeekInFlight? seekInFlight;
   @override
   double speed = 1.0;
   @override
@@ -1436,6 +1389,56 @@ class _FakeFacts implements AudiobookPlayerFacts {
   bool followAudio = true;
   @override
   int readerSection = -1;
+}
+
+/// 主播放器按住账的替身：与 app 的 `PlaybackHoldSet` 同一结账规则（按住前在播才欠
+/// 续播、最后一个放手才续、用户接管销账），暂停 / 续播直接改 [_FakeFacts.playing]
+/// 并记进 [log]。
+class _FakeHolds implements AudiobookMainPlayerHolds {
+  _FakeHolds(this._facts);
+
+  final _FakeFacts _facts;
+  final Set<AudiobookHoldReason> held = <AudiobookHoldReason>{};
+  final List<String> log = <String>[];
+  bool owed = false;
+
+  @override
+  bool acquire(AudiobookHoldReason reason) {
+    held.add(reason);
+    if (!_facts.playing) return false;
+    owed = true;
+    _facts.playing = false;
+    log.add('pause');
+    return true;
+  }
+
+  @override
+  bool release(AudiobookHoldReason reason, {bool resume = true}) {
+    held.remove(reason);
+    if (held.isNotEmpty) return false;
+    final bool wasOwed = owed;
+    owed = false;
+    if (!wasOwed || !resume) return false;
+    _facts.playing = true;
+    log.add('resume');
+    return true;
+  }
+
+  @override
+  bool deferResumeWhileHeld() {
+    if (held.isEmpty) return false;
+    owed = true;
+    return true;
+  }
+
+  @override
+  void surrender() => owed = false;
+
+  @override
+  void clear() {
+    held.clear();
+    owed = false;
+  }
 }
 
 AudioCue _cue({required int file, required int startMs, required int section}) {

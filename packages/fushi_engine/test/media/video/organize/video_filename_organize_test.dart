@@ -22,7 +22,9 @@ import 'package:test/test.dart';
 
 /// 内置引擎替身：一个种子，save_path 就是本机目录；改名真的改磁盘（与
 /// libtorrent `rename_file` 一样由引擎动文件）。
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _FakeBackend({
     required this.savePath,
     required this.files,
@@ -37,14 +39,18 @@ class _FakeBackend implements TorrentBackend {
   final List<String> renameCalls = <String>[];
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
     if (failListing) throw const SocketException('backend offline');
     return <TorrentSnapshot>[
       TorrentSnapshot(
         hash: 'abc123',
         name: 'Bocchi',
         progress: 1,
-        state: 'uploading',
+        phase: TorrentPhase.seeding,
+        rawState: 'uploading',
         savePath: savePath,
         contentPath: savePath,
         amountLeft: 0,

@@ -166,7 +166,7 @@ void main() {
       // Invoke the reader's onTextSelected handler directly with a word the
       // dictionary resolves (bypasses EPUB glyph hit-testing).
       await eval!(
-        "window.flutter_inappwebview.callHandler('onTextSelected',"
+        "window.fushiBridge.emit('onTextSelected',"
         "JSON.stringify({text:'$knownWord',sentence:'$knownWord これはテストです。',"
         'rect:null,normalizedOffset:null,normalizedLength:null,sentenceOffset:0,'
         'sentenceNormalizedOffset:null,sentenceNormalizedLength:null}))',

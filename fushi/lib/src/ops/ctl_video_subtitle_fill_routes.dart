@@ -8,7 +8,6 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_controller.dart';
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 整库补字幕的控制通道路由（CLI：`fushi_cli video sub-fill`）。
@@ -22,13 +21,24 @@ List<CtlRoute> buildVideoSubtitleFillCtlRoutes(OpContext context) {
   final CtlVideoSubtitleFillHandlers handlers = CtlVideoSubtitleFillHandlers(
     controller: () => librarySubtitleFillController(appModel()),
     database: () => appModel().database,
-    videoModuleEnabled: () =>
-        appModel().moduleVisibility.isEnabled(ModuleId.video),
   );
+  final OpGate video = context.gates.video;
   return <CtlRoute>[
-    CtlRoute.post(kCtlVideoSubtitleFillPath, handlers.start),
-    CtlRoute.get(kCtlVideoSubtitleFillPath, handlers.status),
-    CtlRoute.post(kCtlVideoSubtitleFillUndoPath, handlers.undo),
+    CtlRoute.post(
+      kCtlVideoSubtitleFillPath,
+      handlers.start,
+      availability: video,
+    ),
+    CtlRoute.get(
+      kCtlVideoSubtitleFillPath,
+      handlers.status,
+      availability: video,
+    ),
+    CtlRoute.post(
+      kCtlVideoSubtitleFillUndoPath,
+      handlers.undo,
+      availability: video,
+    ),
   ];
 }
 
@@ -57,21 +67,12 @@ class CtlVideoSubtitleFillHandlers {
   CtlVideoSubtitleFillHandlers({
     required this.controller,
     required this.database,
-    required this.videoModuleEnabled,
   });
 
   final LibrarySubtitleFillController Function() controller;
   final FushiDatabase Function() database;
-  final bool Function() videoModuleEnabled;
-
-  void _requireVideoModule() {
-    if (!videoModuleEnabled()) {
-      throw const CtlFailure.rejected('「视频」模块已关闭（设置 › 功能模块）');
-    }
-  }
 
   Future<Object?> start(CtlCall call) async {
-    _requireVideoModule();
     final String? language = normalizeSubtitleLanguageCode(
       call.requireString('language'),
     );
@@ -130,14 +131,12 @@ class CtlVideoSubtitleFillHandlers {
   }
 
   Future<Object?> status(CtlCall call) async {
-    _requireVideoModule();
     final LibrarySubtitleFillJob? job = controller().latest;
     if (job == null) throw const CtlFailure.notFound('这次运行里还没有补字幕任务');
     return <String, Object?>{...job.reportJson(), 'running': job.isRunning};
   }
 
   Future<Object?> undo(CtlCall call) async {
-    _requireVideoModule();
     final String jobId = call.requireString('jobId');
     if (!isLibrarySubtitleFillJobId(jobId)) {
       throw CtlFailure.badRequest(

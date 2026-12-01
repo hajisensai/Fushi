@@ -956,7 +956,7 @@ void main() {
     });
 
     // BUG-5686 片段试听阶段的控制器接线：片段是主播放器之外的第二个占有者，主播放器
-    // 的暂停 / 恢复只跟着状态机的 ClipPreview 阶段走，阶段在任何收尾路径上都不能卡住。
+    // 的暂停 / 恢复只经按住账的 clipPreview 来源，阶段在任何收尾路径上都不能卡住。
     group('片段试听阶段 × 主播放器', () {
       const AudioPlaybackRange rangeA = AudioPlaybackRange(
         audioFileIndex: 1,
@@ -968,11 +968,9 @@ void main() {
         startMs: 100,
         endMs: 400,
       );
-      final Matcher inClipResumingMain = isA<ClipPreview>().having(
-        (ClipPreview p) => p.resumeMainAfter,
-        'resumeMainAfter',
-        isTrue,
-      );
+      // 主播放器暂停 / 续不续记在控制器的按住账（PlaybackHoldSet），阶段只管片段归属；
+      // 续播由各用例对 isPlaying 的断言钉住。
+      final Matcher inClip = isA<ClipPreview>();
 
       /// 开远端书并让主播放器播起来。
       Future<(AudiobookPlayerController, _FakePlatform)> mainPlaying() async {
@@ -995,7 +993,7 @@ void main() {
         unawaited(c.playRange(rangeA));
         await pumpEventQueue();
         expect(c.isPlaying, isFalse, reason: '片段在播时主播放器让出');
-        expect(c.coordinator.clipPreview, inClipResumingMain);
+        expect(c.coordinator.clipPreview, inClip);
 
         await c.stopClip();
         await pumpEventQueue();
@@ -1144,7 +1142,7 @@ void main() {
         expect(await a!.ended, RangePlaybackEnd.interrupted);
         expect(clipA.playCalls, 0);
         expect(b!.isEnded, isFalse, reason: 'A 的收尾不误杀 B');
-        expect(c.coordinator.clipPreview, inClipResumingMain);
+        expect(c.coordinator.clipPreview, inClip);
         expect(c.isPlaying, isFalse, reason: 'B 还在播，主播放器仍让出');
 
         // B 的终点监听仍在：播到终点以 reachedEnd 结束，阶段随之结束、主播放器恢复。

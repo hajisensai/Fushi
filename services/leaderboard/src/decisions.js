@@ -15,6 +15,7 @@
 //   / delegate 你定（代理按自己的判断做）
 
 import { HttpError, b64urlEncode } from './util.js';
+import { DEVELOPER_ROLES_SQL } from './roles.js';
 import { esc } from './pages.js';
 import { lightboxImage } from './lightbox.js';
 
@@ -235,14 +236,14 @@ const INSERT_SHARE_SQL = `INSERT OR IGNORE INTO decision_file_shares (token, dec
 const ACTIVE_SHARE_SQL = `SELECT token FROM decision_file_shares WHERE decision_id = ?1 AND file_key = ?2 AND revoked_at IS NULL`;
 /** 「有效」分享 = 未撤销且签发人仍是开发者（与公开路由同一口径）；处理台据此显示按钮。 */
 const LIVE_SHARES_SQL = `SELECT s.decision_id, s.file_key, s.token FROM decision_file_shares s
-  JOIN accounts a ON a.id = s.created_by AND a.role = 'dev' WHERE s.revoked_at IS NULL`;
+  JOIN accounts a ON a.id = s.created_by AND a.role IN ${DEVELOPER_ROLES_SQL} WHERE s.revoked_at IS NULL`;
 /**
  * 签发前先撤掉该附件上签发人已不是开发者的那条：它对外已经 404，但还占着部分唯一索引，
  * 不撤的话「分享」会把这条死链接原样回给新的签发人。
  */
 const REVOKE_ORPHAN_SHARE_SQL = `UPDATE decision_file_shares SET revoked_at = ?3
   WHERE decision_id = ?1 AND file_key = ?2 AND revoked_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = decision_file_shares.created_by AND a.role = 'dev')`;
+    AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = decision_file_shares.created_by AND a.role IN ${DEVELOPER_ROLES_SQL})`;
 const REVOKE_SHARE_SQL = `UPDATE decision_file_shares SET revoked_at = ?3 WHERE decision_id = ?1 AND file_key = ?2 AND revoked_at IS NULL`;
 /** 分享 / 撤销也刷新 updated_at：卡片版本变了，别的开着的处理台页面会同步到按钮状态。 */
 const TOUCH_DECISION_SQL = 'UPDATE decisions SET updated_at = ?2 WHERE id = ?1';
@@ -306,7 +307,7 @@ export async function sharedFileResponse(env, token) {
   if (!DECISION_SHARE_TOKEN_RE.test(token)) throw new HttpError(404, 'not_found');
   const s = await env.DB.prepare(`SELECT s.decision_id, s.file_key, d.files FROM decision_file_shares s
       JOIN decisions d ON d.id = s.decision_id
-      JOIN accounts a ON a.id = s.created_by AND a.role = 'dev'
+      JOIN accounts a ON a.id = s.created_by AND a.role IN ${DEVELOPER_ROLES_SQL}
     WHERE s.token = ?1 AND s.revoked_at IS NULL`).bind(token).first();
   const f = s && parseDecisionFiles(s.files, s.decision_id).find((x) => x.key === s.file_key);
   if (!f) throw new HttpError(404, 'not_found');

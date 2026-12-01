@@ -351,4 +351,33 @@ void main() {
       );
     });
   });
+
+  test('a node books a kind by the p90 of its measured peaks, rounded up to '
+      '256 MB, once it has enough of them', () {
+    expect(
+      schedMeasuredBookMb(<int>[
+        for (int i = 1; i < kSchedMeasuredMinSamples; i++) 1000,
+      ]),
+      isNull,
+    );
+    expect(schedMeasuredBookMb(<int>[3000, 3100, 3200, 3300, 3400]), 3584);
+    // Only the most recent kSchedMeasuredMaxSamples count.
+    expect(
+      schedMeasuredBookMb(<int>[
+        for (int i = 0; i < kSchedMeasuredMaxSamples; i++) 20000,
+        for (int i = 0; i < kSchedMeasuredMaxSamples; i++) 5000,
+      ]),
+      5120,
+    );
+    final SchedTaskRecord? r = SchedTaskRecord.fromJson(<String, Object?>{
+      'node': 'self-linux',
+      'kind': 'analyze',
+      'queuedUs': 1,
+      'startedUs': 2,
+      'endedUs': 3,
+      'outcome': 'ok',
+      'peakMb': 9876,
+    });
+    expect(r!.peakMb, 9876);
+  });
 }

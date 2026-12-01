@@ -118,7 +118,7 @@ extension _VideoChapter on _VideoFushiPageState {
               child: AnimatedOpacity(
                 opacity: controlsVisible ? 1.0 : 0.0,
                 // eink 下归零（墨水屏残影，UI 巡检 PR-4）。
-                duration: einkSafeDuration(
+                duration: fushiMotionDuration(
                   context,
                   _VideoFushiPageState._videoChromeFadeDuration,
                 ),

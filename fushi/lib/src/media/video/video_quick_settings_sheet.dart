@@ -525,15 +525,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
                   (SettingsItem item) =>
                       item.id.contains('subtitle_style_preview'),
                 ))
-              SettingsSection(
-                id: s.id,
-                title: s.title,
-                footer: s.footer,
-                visible: s.visible,
-                presentation: s.presentation,
-                summaryBuilder: s.summaryBuilder,
-                items: <SettingsItem>[_subtitlePreviewItem, ...s.items],
-              )
+              s.withItems(<SettingsItem>[_subtitlePreviewItem, ...s.items])
             else
               s,
         ];
@@ -562,19 +554,10 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
         sections = <SettingsSection>[
           for (final SettingsSection s in base.sections)
             if (s.items.any((SettingsItem i) => i.id != _shaderManagerItemId))
-              SettingsSection(
-                id: s.id,
-                title: s.title,
-                footer: s.footer,
-                visible: s.visible,
-                presentation: s.presentation,
-                summaryBuilder: s.summaryBuilder,
-                liveListenable: s.liveListenable,
-                items: <SettingsItem>[
-                  for (final SettingsItem i in s.items)
-                    if (i.id != _shaderManagerItemId) i,
-                ],
-              ),
+              s.withItems(<SettingsItem>[
+                for (final SettingsItem i in s.items)
+                  if (i.id != _shaderManagerItemId) i,
+              ]),
         ];
       case VideoGroup.danmaku:
       case VideoGroup.controls:

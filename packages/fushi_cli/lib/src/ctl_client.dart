@@ -26,7 +26,7 @@ const String kCtlErrorUnreachable = 'unreachable';
 
 /// 控制通道客户端（CLI 侧）。
 class CtlClient {
-  CtlClient(this.endpoint, {HttpClient? httpClient})
+  CtlClient(this.endpoint, {HttpClient? httpClient, this.onIgnoredParams})
     : _http =
           httpClient ??
           (HttpClient()
@@ -38,6 +38,12 @@ class CtlClient {
       _ownsHttp = httpClient == null;
 
   final CtlEndpoint endpoint;
+
+  /// 宿主回包头 [kCtlIgnoredParamsHeader] 报了被忽略的未声明参数（HTTP 未知参数告警
+  /// 不拒绝）：交给调用方告警。null = 不关心。
+  final void Function(String method, String path, List<String> names)?
+  onIgnoredParams;
+
   final HttpClient _http;
   final bool _ownsHttp;
 
@@ -111,6 +117,10 @@ class CtlClient {
       throw CtlException(kCtlErrorUnreachable, message: error.message);
     } on HttpException catch (error) {
       throw CtlException(kCtlErrorUnreachable, message: error.message);
+    }
+    final String? ignored = response.headers.value(kCtlIgnoredParamsHeader);
+    if (ignored != null && ignored.isNotEmpty) {
+      onIgnoredParams?.call(method, path, ignored.split(','));
     }
     final String text = await utf8.decodeStream(response);
     Object? json;

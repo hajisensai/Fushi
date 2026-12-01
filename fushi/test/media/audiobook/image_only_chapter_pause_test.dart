@@ -214,20 +214,21 @@ void main() {
         isTrue,
         reason: '阶段、作废与恢复播放都在状态机（ImageChapterDwell）',
       );
-      // 恢复播放只经 ResumeMainPlayer 命令 → _activateMainPlayer 这条**唯一激活通道**
-      // （内部串行 _playActivationTail + 检查 _stopRequested），这里不得自己起播。
+      // 恢复播放只经按住账（PlaybackHoldSet）放手 → 有声书的按住目标 resume() →
+      // _activateMainPlayer 这条**唯一激活通道**（内部串行 _playActivationTail + 检查
+      // _stopRequested），这里不得自己起播。
       expect(containsCodeLine(body, '_activateMainPlayer()'), isFalse);
       expect(containsCodeLine(body, '_player.play()'), isFalse);
-      final String execute = methodBody(
-        src,
-        'void _execute(PlaybackCommand command) {',
+      final int target = src.indexOf('class _AudiobookMainHoldTarget');
+      expect(target, isNonNegative);
+      final String resume = methodBody(
+        src.substring(target),
+        'void resume() {',
       );
-      final int resume = execute.indexOf('case ResumeMainPlayer():');
-      expect(resume, isNonNegative);
       expect(
-        execute.substring(resume, execute.indexOf('case ', resume + 5)),
-        contains('unawaited(_activateMainPlayer());'),
-        reason: '停留结束的恢复播放必须走 _activateMainPlayer 激活通道、且不阻塞',
+        containsCodeLine(resume, 'unawaited(_c._activateMainPlayer());'),
+        isTrue,
+        reason: '停留结束的续播必须走 _activateMainPlayer 激活通道、且不阻塞',
       );
     });
 

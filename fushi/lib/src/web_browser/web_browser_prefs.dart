@@ -1,5 +1,5 @@
 import 'package:fushi_core/fushi_core.dart'
-    show PrefKey, PrefKeyDef, PrefKind, PrefPolicy;
+    show PrefKey, PrefKeyDef, PrefKind, PrefPolicy, rawPrefAccess;
 import 'package:fushi_engine/foundation/pref_store.dart';
 
 /// 浏览器的设备本地偏好（不进备份 / 同步 / Profile）。读写一律走这里的函数，
@@ -55,6 +55,7 @@ const bool kWebBrowserFullscreenTakeoverDefault = true;
 /// 默认开：全屏横视频时自动转横屏；关掉后竖着拿手机就是「上视频、下字幕列表」分屏。
 const bool kWebBrowserFullscreenAutoRotateDefault = true;
 
+@rawPrefAccess
 bool _readBool(PrefStore prefs, String key, bool fallback) {
   final Object? raw = prefs.getPref(key, defaultValue: fallback);
   return raw is bool ? raw : fallback;

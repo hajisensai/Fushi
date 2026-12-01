@@ -403,7 +403,9 @@ class _SubtitleProvider implements VideoSubtitleProvider {
   void close() {}
 }
 
-class _MovingTorrentBackend implements TorrentBackend {
+class _MovingTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _MovingTorrentBackend({
     required this.incomingRoot,
     required this.libraryRoot,
@@ -424,7 +426,8 @@ class _MovingTorrentBackend implements TorrentBackend {
   int moveCalls = 0;
 
   @override
-  Future<String?> probeConnection() async => 'integration';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('integration');
 
   @override
   Future<bool> prepareCategory(String category) async => true;
@@ -442,18 +445,21 @@ class _MovingTorrentBackend implements TorrentBackend {
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[
-        TorrentSnapshot(
-          hash: _torrentHash,
-          name: 'Show',
-          progress: 1,
-          state: 'uploading',
-          savePath: '/downloads',
-          contentPath: '/downloads/Show.S01E01.mkv',
-          amountLeft: 0,
-        ),
-      ];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[
+    TorrentSnapshot(
+      hash: _torrentHash,
+      name: 'Show',
+      progress: 1,
+      phase: TorrentPhase.seeding,
+      rawState: 'uploading',
+      savePath: '/downloads',
+      contentPath: '/downloads/Show.S01E01.mkv',
+      amountLeft: 0,
+    ),
+  ];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>

@@ -62,7 +62,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 最近一次 game scrape 的候选：键是 `<资料源>:<源内 id>`，对端给的。
   'lib/src/ops/ctl_game_routes.dart#_GameCtl._scrapeCandidates':
       'metadata source key + external id',
-  'lib/src/ops/ctl_settings_body_custom_themes.dart#_colorRoles':
+  'lib/src/ops/settings_flow_ops_custom_themes.dart#_colorRoles':
       'static catalog of colour role names',
   'lib/src/ops/ctl_settings_credential_endpoints.dart#CtlCredentialEndpoints.listFields':
       'settings list id from the settings catalog',
@@ -114,13 +114,13 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent track uid (database)',
   'lib/src/media/novel/online/lnreader_online_book.dart#LnReaderOnlineChapterLoader._unacknowledged':
       'chapter index of the open book',
-  'lib/src/media/source_library/source_library_scanner.dart#_MangaSourceIdentity._entryByPath':
+  '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_MangaSourceIdentity._entryByPath':
       'file path',
-  'lib/src/media/source_library/source_library_scanner.dart#_BookSourceIdentity._rowByUid':
+  '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._rowByUid':
       'persistent book uid (database)',
-  'lib/src/media/source_library/source_library_scanner.dart#_BookSourceIdentity._rowByTitleKey':
+  '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._rowByTitleKey':
       'normalized title',
-  'lib/src/media/source_library/source_library_scanner.dart#_BookSourceIdentity._entryByPath':
+  '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._entryByPath':
       'file path',
   'lib/src/media/tags/tag_picker_sheet.dart#TagPickerPanelState._intents':
       'tag primary key (database)',

@@ -29,35 +29,6 @@ typedef _MusicGroupingRow = ({
 });
 
 mixin _FushiDbMusic on _$FushiDatabase {
-  Future<void> _ensureMusicIndexes() async {
-    const List<String> stmts = <String>[
-      'CREATE INDEX IF NOT EXISTS idx_music_tracks_album '
-          'ON music_tracks (album_uid, disc_no, track_no)',
-      'CREATE INDEX IF NOT EXISTS idx_music_tracks_source '
-          'ON music_tracks (source_id)',
-      'CREATE INDEX IF NOT EXISTS idx_music_tracks_path '
-          'ON music_tracks (path)',
-      'CREATE INDEX IF NOT EXISTS idx_music_track_credits_artist '
-          'ON music_track_credits (artist_uid, role)',
-      'CREATE INDEX IF NOT EXISTS idx_music_playlist_entries_playlist '
-          'ON music_playlist_entries (playlist_uid, position)',
-      'CREATE INDEX IF NOT EXISTS idx_music_play_events_track '
-          'ON music_play_events (track_uid, started_at)',
-      'CREATE INDEX IF NOT EXISTS idx_music_play_events_started '
-          'ON music_play_events (started_at)',
-    ];
-    for (final String stmt in stmts) {
-      await customStatement(stmt);
-    }
-  }
-
-  /// v145 的 path_key 索引。不进 [_ensureMusicIndexes]：早期迁移步（v130 / `from < 132`
-  /// 补跑）会在列还不存在时调用它（同 v81 uid 索引的做法）。
-  Future<void> _ensureMusicPathKeyIndex() => customStatement(
-    'CREATE INDEX IF NOT EXISTS idx_music_tracks_path_key '
-    'ON music_tracks (path_key)',
-  );
-
   /// 一个扫描批次整批 upsert（一个事务）。曲目重新出现时清掉软删标记——用户「从音乐库
   /// 移除」的行（[MusicTracks.hiddenAt]）除外：那是墓碑，这一行整行不动、不复活；
   /// [MusicTracks.addedAt] 只在首次插入时写（冲突更新不覆盖入库时刻）。
