@@ -153,6 +153,9 @@ void main() {
   });
 
   testWidgets('互联来源：「仅从本机移除」不发删除请求', (WidgetTester tester) async {
+    // 互联来源按 host 记账（批 3 B5）：只对配对列表里的 host 记隐藏条目。
+    await SyncRepository(db).setFushiClientToken('tk');
+    await SyncRepository(db).addFushiClientUrl(_FakeInterconnectClient.baseUrl);
     final _FakeInterconnectClient client = _FakeInterconnectClient();
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();

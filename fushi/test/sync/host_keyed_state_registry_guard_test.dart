@@ -273,7 +273,7 @@ void main() {
         if (rel != home && code.any(ctor.hasMatch)) {
           problems.add('$rel 构造 HostKeyedScope：只有入口能构造');
         }
-        if (code.any(forTesting.hasMatch)) {
+        if (rel != home && code.any(forTesting.hasMatch)) {
           problems.add('$rel 在产品代码里用 HostKeyedScope.forTesting（绕过配对账本核对）');
         }
         if (_scopedStorages.contains(rel) &&

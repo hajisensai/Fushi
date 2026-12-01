@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/sync/hidden_remote_book.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/host_keyed_state.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
 import 'package:fushi/src/sync/remote_library_source.dart'
@@ -62,13 +63,15 @@ void main() {
     ),
   );
 
-  Future<void> ledger(Map<String, String> hostToDigest) =>
-      SourceShareLedger(<String, Map<String, SourceShareLedgerEntry>>{
-        for (final MapEntry<String, String> e in hostToDigest.entries)
-          e.key: <String, SourceShareLedgerEntry>{
-            'kind/${e.value}': SourceShareLedgerEntry(e.value),
-          },
-      }).save(db);
+  Future<void> ledger(Map<String, String> hostToDigest) async {
+    for (final MapEntry<String, String> e in hostToDigest.entries) {
+      await SourceShareLedger.updateHost(
+        HostKeyedScope.forTesting(db, e.key),
+        (Map<String, SourceShareLedgerEntry> entries) =>
+            entries['kind/${e.value}'] = SourceShareLedgerEntry(e.value),
+      );
+    }
+  }
 
   Future<void> hidden(List<String> hosts) => db.setPrefTyped<String>(
     kHiddenRemoteBooksPrefKey,

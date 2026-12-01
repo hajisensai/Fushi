@@ -111,13 +111,15 @@ Future<void> _seedHostBookWithContent({
   );
 }
 
-/// 构造并认证一个 [InterconnectSyncBackend]，fake probe 总返回 true。
+/// 构造并认证一个 [InterconnectSyncBackend]，fake probe 总返回 true。配对写进 [db]
+/// （省略时另开一个库）：要按 host 记账（有声书版本记录等）的用例传本机库——产品里
+/// 会话与同步编排读写的是同一个库，host 键在那里按配对账本规范化（批 3 B5）。
 Future<InterconnectSyncBackend> _buildClientBackend({
   required String base,
   required String token,
+  FushiDatabase? db,
 }) async {
-  final FushiDatabase db = _memDb();
-  final SyncRepository repo = SyncRepository(db);
+  final SyncRepository repo = SyncRepository(db ?? _memDb());
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
@@ -715,6 +717,7 @@ void main() {
       final InterconnectSyncBackend backend = await _buildClientBackend(
         base: serverBase,
         token: token,
+        db: localDb,
       );
 
       final SyncOrchestrator orch = _audioOrchestrator(
