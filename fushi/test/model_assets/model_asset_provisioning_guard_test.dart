@@ -545,7 +545,7 @@ Future<void> fetchModel(http.Client client, File dest) async {
       );
       expect(
         _downloadsToDisk(
-          _code("/* a /* nested */ client.getUrl(u); */ f.openWrite();"),
+          _code('/* a /* nested */ client.getUrl(u); */ f.openWrite();'),
         ),
         isFalse,
       );
