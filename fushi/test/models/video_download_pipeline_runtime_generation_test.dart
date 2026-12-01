@@ -24,6 +24,8 @@ import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
+    show EmbeddedTorrentHostCapabilities;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
@@ -157,7 +159,7 @@ class _PipelineAppModel extends AppModel {
 
   /// 测试机上没有内置引擎的原生库。
   @override
-  bool probeEmbeddedTorrentRuntime() => false;
+  EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities() => null;
 
   @override
   Future<void> initialise() async {
@@ -433,7 +435,9 @@ void main() {
       bool checkpointLanded = false;
       final Future<void> checkpoint = model
           .videoDownloadPipelineService!
-          .onBackendTaskAdded!(job)
+          .hooks
+          .embeddedCheckpoint
+          .valueOrNull!(job)
           .whenComplete(() => checkpointLanded = true);
       final Future<void> closing = model.closeDatabase();
       expect(session.isOpen, isFalse, reason: '关库一被调用，这一代就已经在关');
@@ -476,9 +480,11 @@ void main() {
       final _PipelineAppModel model = await opened();
       await model.launchVideoDownloadPipelineForTesting();
 
-      await model.videoDownloadPipelineService!.onBackendTaskAdded!(
-        embeddedJob(),
-      );
+      await model
+          .videoDownloadPipelineService!
+          .hooks
+          .embeddedCheckpoint
+          .valueOrNull!(embeddedJob());
 
       expect(model.torrentRetentionForTesting.keep, isNull);
       await model.closeDatabase();

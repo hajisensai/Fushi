@@ -412,7 +412,10 @@ quiet_step() { # <what> <command...>
     done
   ) < /dev/null &
   dog=$!
-  wait "$pid"
+  # bash 3.2 (macOS) reports a child a signal ended from inside `wait`, on
+  # the step's stderr; the builtin writes nothing else (worker_proc.sh
+  # wp_wait, which this standalone script does not source).
+  wait "$pid" 2>/dev/null
   rc=$?
   why=$(cat "$state/step.ended" 2>/dev/null)
   if [ -z "$why" ]; then

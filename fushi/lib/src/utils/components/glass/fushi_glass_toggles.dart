@@ -158,7 +158,7 @@ Widget _glassCheckIndicator(
           isError: isError,
         )
       : AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
+          duration: fushiMotionDuration(context, Durations.short3),
           curve: Curves.easeOut,
           width: size,
           height: size,
@@ -267,7 +267,7 @@ Widget _macosCheckGlyph(
         )
       : FushiIcon(CupertinoIcons.checkmark, size: 12 * scale, color: mark);
   return AnimatedContainer(
-    duration: const Duration(milliseconds: 120),
+    duration: fushiMotionDuration(context, FushiMotion.micro),
     curve: Curves.easeOut,
     width: size,
     height: size,
@@ -336,7 +336,9 @@ class _AppleToggleHitState extends State<_AppleToggleHit> {
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
     Widget body = AnimatedOpacity(
-      duration: _pressed ? Duration.zero : const Duration(milliseconds: 160),
+      duration: _pressed
+          ? Duration.zero
+          : fushiMotionDuration(context, _kTogglePressRelease),
       opacity: !widget.enabled ? 0.38 : (_pressed ? 0.6 : 1),
       child: widget.child,
     );
@@ -599,9 +601,9 @@ bool _appleLensAllowed(BuildContext context) =>
 
 /// 透镜放大 / 回弹的时长（减少动态效果时瞬变）。
 Duration _appleLensDuration(BuildContext context) =>
-    (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
-    ? Duration.zero
-    : const Duration(milliseconds: 260);
+    fushiMotionDuration(context, _kAppleLensDuration);
+
+const Duration _kAppleLensDuration = Duration(milliseconds: 260);
 
 /// 透镜的弹簧感节拍：略冲过头再落定（GlassSwitch / GlassSlider 同感）。
 const Curve _kAppleLensCurve = Cubic(0.3, 1.35, 0.55, 1);
@@ -2286,7 +2288,9 @@ class _GlassToggleTileState extends State<_GlassToggleTile> {
     };
 
     final Widget decorated = AnimatedContainer(
-      duration: _pressed ? Duration.zero : const Duration(milliseconds: 150),
+      duration: _pressed
+          ? Duration.zero
+          : fushiMotionDuration(context, Durations.short3),
       curve: Curves.easeOutCubic,
       decoration: ShapeDecoration(color: fill, shape: shape),
       child: body,
@@ -3758,7 +3762,7 @@ class _FushiAppleSegmentedControlState
     Widget content = AnimatedOpacity(
       duration: pressed
           ? Duration.zero
-          : einkSafeDuration(context, const Duration(milliseconds: 160)),
+          : fushiMotionDuration(context, FushiMotion.short),
       opacity: !data.enabled ? 0.38 : (pressed ? 0.5 : 1),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: _cellPadding),
@@ -4029,7 +4033,7 @@ class _AppleSegmentThumbMotion extends StatelessWidget {
     final Duration lensDuration = _appleLensDuration(context);
     return TweenAnimationBuilder<Offset>(
       tween: Tween<Offset>(end: Offset(left, width)),
-      duration: slideDuration,
+      duration: fushiMotionDuration(context, slideDuration),
       curve: slideCurve,
       builder: (BuildContext context, Offset frame, Widget? _) {
         final bool sliding =
@@ -4282,3 +4286,6 @@ class _RenderAppleSegmentedIntrinsics extends RenderProxyBox {
     return constraints.constrain(Size(width, _height));
   }
 }
+
+/// 玻璃开关松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
+const Duration _kTogglePressRelease = Duration(milliseconds: 160);

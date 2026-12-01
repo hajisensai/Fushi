@@ -8,26 +8,6 @@ import 'package:fushi_compute/src/fushi_compute_library.dart';
 import 'package:fushi_compute/src/native_scratch.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
-/// `ffc_crypto_*` 的本域状态码（native/fushi_compute/src/crypto.rs）。
-abstract final class FfcCryptoStatus {
-  /// 未加密单元的 TS 同步字节不对：数据损坏（全零单元落在这里）或不是 M2TS，与密钥无关。
-  static const int aacsClearUnitInvalid = -20;
-
-  /// 所有 unit key 都解不出合法 TS，且还没有证据表明 key 是对的：密钥不符、不支持的保护，
-  /// 或首个加密单元就坏了。
-  static const int aacsNoMatchingKey = -21;
-
-  /// 所有 unit key 都解不出合法 TS，但这个解码器此前已用这批 key 解开过加密单元，或单元里
-  /// 有整扇区（2048 字节）全零：数据损坏，不是密钥问题。
-  static const int aacsUnitCorrupt = -23;
-
-  /// ECDSA 验签不通过。
-  static const int p256SignatureInvalid = -22;
-
-  /// 云同步文件混淆 / 还原时读写文件失败。
-  static const int syncIoError = -30;
-}
-
 typedef _CbcEncryptC =
     Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Pointer<Uint8>, Size);
 typedef _CbcEncryptDart =
@@ -73,7 +53,7 @@ typedef _CbcPkcs7Dart =
 
 /// fushi_compute 的加密域（AES / AACS / 云同步混淆 / P-256 ECDSA）。
 ///
-/// 原生库是硬依赖：库或本域符号缺失时 [instance] 抛 [FushiComputeUnavailableError]，
+/// 原生库是硬依赖：库或本域符号缺失时 [instance] 抛 [NativeLibraryUnavailableError]，
 /// 没有 Dart 回退。
 /// 数据经本 isolate 一块复用的原生暂存区进出（拷入 → 原地解 → 拷出，一次 memcpy 往返，
 /// 实测相对 AES 可忽略）：`TypedData.address` 零拷贝只对 `@Native` 静态绑定可用，而本包
@@ -83,7 +63,8 @@ typedef _CbcPkcs7Dart =
 /// finalizer 释放，不留下外部分配（HBK-AUDIT-004）。
 final class FushiComputeCrypto implements Finalizable {
   FushiComputeCrypto._(FushiCompute lib)
-    : _aacsOpen = lib.library.lookupFunction<_AacsOpenC, _AacsOpenDart>(
+    : _calls = lib.calls,
+      _aacsOpen = lib.library.lookupFunction<_AacsOpenC, _AacsOpenDart>(
         'ffc_crypto_aacs_open',
       ),
       _aacsClose = NativeFinalizer(
@@ -133,6 +114,9 @@ final class FushiComputeCrypto implements Finalizable {
         'ffc_crypto_p256_verify_sha256',
         isLeaf: true,
       );
+
+  /// `ffc_last_error` 与状态码检查（失败抛带原因的 [NativeCallException]）。
+  final NativeCalls _calls;
 
   final _AacsOpenDart _aacsOpen;
   final NativeFinalizer _aacsClose;
@@ -204,9 +188,7 @@ final class FushiComputeCrypto implements Finalizable {
       ..setAll(0, data);
     final int code = op(_keyBuf, buf, data.length);
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code != FfcStatus.ok) {
-      throw StateError('$symbol: $code');
-    }
+    _calls.check(symbol, code);
     data.setAll(0, view);
   }
 
@@ -244,11 +226,16 @@ final class FushiComputeCrypto implements Finalizable {
       _outLen,
     );
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfcStatus.badInput) {
-      throw ArgumentError('Invalid or corrupted pad block');
-    }
-    if (code != FfcStatus.ok) {
-      throw StateError('ffc_crypto_aes_cbc_pkcs7_decrypt: $code');
+    final NativeCallException? failed = _calls.failure(
+      'ffc_crypto_aes_cbc_pkcs7_decrypt',
+      code,
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.badInput) {
+        // 与 pointycastle 逐字一致（crypto_vectors.json 钉住），不拼原生原因。
+        throw ArgumentError('Invalid or corrupted pad block');
+      }
+      throw failed;
     }
     return Uint8List.fromList(Uint8List.sublistView(view, 0, _outLen.value));
   }
@@ -274,9 +261,7 @@ final class FushiComputeCrypto implements Finalizable {
       ..setAll(0, data);
     final int code = _cbcEncrypt(_keyBuf, key.length, _ivBuf, buf, data.length);
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code != FfcStatus.ok) {
-      throw StateError('ffc_crypto_aes_cbc_encrypt: $code');
-    }
+    _calls.check('ffc_crypto_aes_cbc_encrypt', code);
     return Uint8List.fromList(view);
   }
 
@@ -309,13 +294,21 @@ final class FushiComputeCrypto implements Finalizable {
       buf.asTypedListOutOfLine(src.length + dst.length)
         ..setAll(0, src)
         ..setAll(src.length, dst);
-      final int code = fn(buf, src.length, buf + src.length, dst.length);
-      if (code == FfcCryptoStatus.syncIoError) {
-        throw FileSystemException('sync $op failed', '$source -> $destination');
+      final NativeCallException? failed = _calls.failure(
+        'ffc_crypto_sync_${op}_file',
+        fn(buf, src.length, buf + src.length, dst.length),
+      );
+      if (failed == null) return;
+      if (failed.status == FfiStatus.ioError) {
+        final NativeError? error = failed.error;
+        throw FileSystemException(
+          error == null
+              ? 'sync $op failed'
+              : 'sync $op failed: ${error.message}',
+          '$source -> $destination',
+        );
       }
-      if (code != FfcStatus.ok) {
-        throw StateError('ffc_crypto_sync_${op}_file: $code');
-      }
+      throw failed;
     } finally {
       malloc.free(buf);
     }
@@ -327,15 +320,19 @@ final class FushiComputeCrypto implements Finalizable {
     _loadScalar(privateKey);
     final int code = _p256PublicKey(_scalarBuf, _pointBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfcStatus.invalidArgument) {
-      throw ArgumentError.value(
-        privateKey,
-        'privateKey',
-        'scalar out of range',
-      );
-    }
-    if (code != FfcStatus.ok) {
-      throw StateError('ffc_crypto_p256_public_key: $code');
+    final NativeCallException? failed = _calls.failure(
+      'ffc_crypto_p256_public_key',
+      code,
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.invalidArgument) {
+        throw ArgumentError.value(
+          privateKey,
+          'privateKey',
+          failed.explain('scalar out of range'),
+        );
+      }
+      throw failed;
     }
     return Uint8List.fromList(_pointBuf.asTypedListOutOfLine(65));
   }
@@ -349,15 +346,19 @@ final class FushiComputeCrypto implements Finalizable {
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
     final int code = _p256Sign(_scalarBuf, msg, message.length, _sigBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfcStatus.invalidArgument) {
-      throw ArgumentError.value(
-        privateKey,
-        'privateKey',
-        'scalar out of range',
-      );
-    }
-    if (code != FfcStatus.ok) {
-      throw StateError('ffc_crypto_p256_sign_sha256: $code');
+    final NativeCallException? failed = _calls.failure(
+      'ffc_crypto_p256_sign_sha256',
+      code,
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.invalidArgument) {
+        throw ArgumentError.value(
+          privateKey,
+          'privateKey',
+          failed.explain('scalar out of range'),
+        );
+      }
+      throw failed;
     }
     return Uint8List.fromList(_sigBuf.asTypedListOutOfLine(64));
   }
@@ -376,12 +377,12 @@ final class FushiComputeCrypto implements Finalizable {
     if (message.isNotEmpty)
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
     final int code = _p256Verify(_pointBuf, msg, message.length, _sigBuf);
-    if (code == FfcStatus.ok) return true;
-    if (code == FfcCryptoStatus.p256SignatureInvalid ||
-        code == FfcStatus.badInput) {
+    if (code == FfiStatus.computeP256SignatureInvalid ||
+        code == FfiStatus.badInput) {
       return false;
     }
-    throw StateError('ffc_crypto_p256_verify_sha256: $code');
+    _calls.check('ffc_crypto_p256_verify_sha256', code);
+    return true;
   }
 
   void _loadScalar(Uint8List privateKey) {
@@ -412,7 +413,7 @@ final class FushiComputeCrypto implements Finalizable {
     try {
       keys.asTypedListOutOfLine(packed.length).setAll(0, packed);
       final int code = _aacsOpen(keys, unitKeys.length, handle);
-      if (code != FfcStatus.ok) throw StateError('ffc_crypto_aacs_open: $code');
+      _calls.check('ffc_crypto_aacs_open', code);
       return AacsNativeDecoder._(this, handle.value);
     } finally {
       keys.asTypedListOutOfLine(packed.length).fillRange(0, packed.length, 0);
@@ -425,15 +426,18 @@ final class FushiComputeCrypto implements Finalizable {
 
 /// [AacsNativeDecoder.decryptUnits] 的结果。
 final class AacsUnitsResult {
-  const AacsUnitsResult(this.status, this.unitsDone);
-
-  /// [FfcStatus.ok] 或 [FfcCryptoStatus] 的错误码。
-  final int status;
+  const AacsUnitsResult(this.unitsDone, [this.failure]);
 
   /// 成功解完的单元数；失败时等于失败单元的下标（该单元及其后保持原样）。
   final int unitsDone;
 
-  bool get ok => status == FfcStatus.ok;
+  /// 某个单元没解开（`FfiStatus.computeAacs*`，带 `ffc_last_error` 的原因）；全部解完时为 null。
+  final NativeCallException? failure;
+
+  /// [FfiStatus.ok] 或 `FfiStatus.computeAacs*` 的错误码。
+  int get status => failure?.status ?? FfiStatus.ok;
+
+  bool get ok => failure == null;
 }
 
 /// 原生侧持有 unit key 与「上次命中的 key」的 AACS 解码器。随 Dart 对象回收释放。
@@ -451,6 +455,13 @@ final class AacsNativeDecoder implements Finalizable {
   /// 单元长度。
   static const int unitLength = 6144;
 
+  /// 「这个单元没解开」的业务失败码（经 [AacsUnitsResult] 交回）；其余失败码直接抛。
+  static const Set<int> _unitFailures = <int>{
+    FfiStatus.computeAacsClearUnitInvalid,
+    FfiStatus.computeAacsNoMatchingKey,
+    FfiStatus.computeAacsUnitCorrupt,
+  };
+
   /// 原地解 [units]（长度须为 6144 的正整数倍），一次 FFI 调用处理全部单元。
   AacsUnitsResult decryptUnits(Uint8List units) {
     if (units.isEmpty || units.length % unitLength != 0) {
@@ -460,16 +471,14 @@ final class AacsNativeDecoder implements Finalizable {
     final Uint8List view = buf.asTypedListOutOfLine(units.length)
       ..setAll(0, units);
     final Pointer<Size> doneOut = _done.pointer.cast<Size>();
-    final int code = _crypto._aacsDecrypt(_handle, buf, units.length, doneOut);
-    if (code != FfcStatus.ok &&
-        code != FfcCryptoStatus.aacsClearUnitInvalid &&
-        code != FfcCryptoStatus.aacsNoMatchingKey &&
-        code != FfcCryptoStatus.aacsUnitCorrupt) {
-      throw StateError('ffc_crypto_aacs_decrypt_units: $code');
-    }
+    final NativeCallException? failed = _crypto._calls.failure(
+      'ffc_crypto_aacs_decrypt_units',
+      _crypto._aacsDecrypt(_handle, buf, units.length, doneOut),
+    );
+    if (failed != null && !_unitFailures.contains(failed.status)) throw failed;
     final int done = doneOut.value;
     // 只拷回成功的单元：失败单元及其后保持调用方原样。
     if (done > 0) units.setRange(0, done * unitLength, view);
-    return AacsUnitsResult(code, done);
+    return AacsUnitsResult(done, failed);
   }
 }

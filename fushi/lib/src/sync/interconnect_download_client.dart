@@ -307,6 +307,24 @@ class InterconnectDownloadClient {
         .toList(growable: false);
   }
 
+  /// 任务的字幕清单（`GET /api/downloads/<id>/subtitles`，与 host 任务详情同一份）。
+  Future<List<Map<String, Object?>>> subtitles(
+    HostDownloadTarget target,
+    String jobId,
+  ) async {
+    final Map<String, dynamic> body = await _call(
+      target,
+      'GET',
+      '/api/downloads/${Uri.encodeComponent(jobId)}/subtitles',
+    );
+    final List<dynamic> rows =
+        body['subtitles'] as List<dynamic>? ?? const <dynamic>[];
+    return <Map<String, Object?>>[
+      for (final Object? row in rows)
+        if (row is Map) Map<String, Object?>.from(row),
+    ];
+  }
+
   Future<void> cancel(HostDownloadTarget target, String jobId) => _call(
     target,
     'POST',

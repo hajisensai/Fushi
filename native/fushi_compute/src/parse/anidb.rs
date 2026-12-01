@@ -13,7 +13,7 @@
 use std::ffi::c_void;
 
 use crate::parse::title_score::{encode_string_list, units_arg};
-use crate::{guard, hand_over_bytes, status};
+use crate::{guard, guard_ptr, hand_over_bytes, into_handle, status};
 
 mod catalog;
 mod dart_sort;
@@ -39,13 +39,16 @@ unsafe fn catalog<'a>(handle: *const c_void) -> Option<&'a Catalog> {
     (handle as *const Catalog).as_ref()
 }
 
+/// 新建流式目录构建器；失败（panic）返回 NULL，原因见 `ffc_last_error`。
 #[no_mangle]
 pub extern "C" fn ffc_parse_anidb_catalog_builder_new() -> *mut c_void {
-    let handle = Box::new(BuilderHandle {
-        parser: Some(StreamParser::new()),
-        error: None,
-    });
-    Box::into_raw(handle) as *mut c_void
+    guard_ptr(|| {
+        Ok(into_handle(BuilderHandle {
+            parser: Some(StreamParser::new()),
+            error: None,
+        })
+        .cast::<c_void>())
+    })
 }
 
 fn record_result(handle: &mut BuilderHandle, result: Result<(), CatalogError>) -> i32 {
@@ -69,13 +72,14 @@ pub unsafe extern "C" fn ffc_parse_anidb_catalog_builder_feed(
     bytes: *const u8,
     len: usize,
 ) -> i32 {
-    let Some(h) = builder(handle) else {
-        return status::NULL_ARGUMENT;
-    };
-    if len > 0 && bytes.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        let Some(h) = builder(handle) else {
+            return status::NULL_ARGUMENT;
+        };
+        if len > 0 && bytes.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let Some(parser) = h.parser.as_mut() else {
             return status::INVALID_ARGUMENT;
         };
@@ -95,10 +99,11 @@ pub unsafe extern "C" fn ffc_parse_anidb_catalog_builder_feed(
 /// `handle` 有效。
 #[no_mangle]
 pub unsafe extern "C" fn ffc_parse_anidb_catalog_builder_close(handle: *mut c_void) -> i32 {
-    let Some(h) = builder(handle) else {
-        return status::NULL_ARGUMENT;
-    };
     guard(|| {
+        let Some(h) = builder(handle) else {
+            return status::NULL_ARGUMENT;
+        };
+
         let Some(parser) = h.parser.as_mut() else {
             return status::INVALID_ARGUMENT;
         };
@@ -117,13 +122,14 @@ pub unsafe extern "C" fn ffc_parse_anidb_catalog_builder_finish(
     handle: *mut c_void,
     out_catalog: *mut *mut c_void,
 ) -> i32 {
-    let Some(h) = builder(handle) else {
-        return status::NULL_ARGUMENT;
-    };
-    if out_catalog.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        let Some(h) = builder(handle) else {
+            return status::NULL_ARGUMENT;
+        };
+        if out_catalog.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let Some(parser) = h.parser.take() else {
             return status::INVALID_ARGUMENT;
         };
@@ -153,13 +159,14 @@ pub unsafe extern "C" fn ffc_parse_anidb_catalog_builder_error(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    let Some(h) = builder(handle) else {
-        return status::NULL_ARGUMENT;
-    };
-    if out_kind.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        let Some(h) = builder(handle) else {
+            return status::NULL_ARGUMENT;
+        };
+        if out_kind.is_null() || out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let (kind, detail) = match &h.error {
             Some(error) => (
                 error.kind(),
@@ -208,13 +215,14 @@ pub unsafe extern "C" fn ffc_parse_anidb_catalog_anime_ids(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    let Some(c) = catalog(handle) else {
-        return status::NULL_ARGUMENT;
-    };
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        let Some(c) = catalog(handle) else {
+            return status::NULL_ARGUMENT;
+        };
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let bytes: Vec<u8> = c
             .table()
             .ids
@@ -247,13 +255,14 @@ pub unsafe extern "C" fn ffc_parse_anidb_catalog_record_table(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    let Some(c) = catalog(handle) else {
-        return status::NULL_ARGUMENT;
-    };
-    if out_words.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        let Some(c) = catalog(handle) else {
+            return status::NULL_ARGUMENT;
+        };
+        if out_words.is_null() || out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let t = c.table();
         let words = [
             t.ids.as_ptr() as usize,
@@ -284,16 +293,17 @@ pub unsafe extern "C" fn ffc_parse_anidb_catalog_search(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    let Some(c) = catalog(handle) else {
-        return status::NULL_ARGUMENT;
-    };
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let Some(query) = units_arg(query, len) else {
-        return status::NULL_ARGUMENT;
-    };
     guard(|| {
+        let Some(c) = catalog(handle) else {
+            return status::NULL_ARGUMENT;
+        };
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        let Some(query) = units_arg(query, len) else {
+            return status::NULL_ARGUMENT;
+        };
+
         let results = c.search(query, limit as usize);
         let mut out: Vec<u8> = Vec::with_capacity(8 + results.len() * 24);
         out.extend_from_slice(&(results.len() as u32).to_le_bytes());
@@ -323,45 +333,48 @@ pub unsafe extern "C" fn ffc_parse_anidb_anime_xml(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let Some(input) = units_arg(units, len) else {
-        return status::NULL_ARGUMENT;
-    };
-    guard(|| match dom::parse_dom(input) {
-        Ok(tree) => {
-            hand_over_bytes(tree, out_ptr, out_len);
-            status::OK
+    guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
         }
-        Err(error) => {
-            let (position, items): (usize, Vec<Vec<u16>>) = match &error {
-                dom::DomError::Forbidden => (0, vec![Vec::new(), Vec::new(), Vec::new()]),
-                dom::DomError::Parser { message, position } => (
-                    *position,
-                    vec![message.encode_utf16().collect(), Vec::new(), Vec::new()],
-                ),
-                dom::DomError::TagMismatch {
-                    expected,
-                    actual,
-                    position,
-                } => (
-                    *position,
-                    vec![Vec::new(), expected.clone(), actual.clone()],
-                ),
-                dom::DomError::TagUnexpected { actual, position } => {
-                    (*position, vec![Vec::new(), Vec::new(), actual.clone()])
-                }
-                dom::DomError::TagMissing { expected, position } => {
-                    (*position, vec![Vec::new(), expected.clone(), Vec::new()])
-                }
-            };
-            let mut out = Vec::new();
-            out.extend_from_slice(&error.kind().to_le_bytes());
-            out.extend_from_slice(&(position as u32).to_le_bytes());
-            out.extend_from_slice(&encode_string_list(&items));
-            hand_over_bytes(out, out_ptr, out_len);
-            status::BAD_INPUT
+        let Some(input) = units_arg(units, len) else {
+            return status::NULL_ARGUMENT;
+        };
+
+        match dom::parse_dom(input) {
+            Ok(tree) => {
+                hand_over_bytes(tree, out_ptr, out_len);
+                status::OK
+            }
+            Err(error) => {
+                let (position, items): (usize, Vec<Vec<u16>>) = match &error {
+                    dom::DomError::Forbidden => (0, vec![Vec::new(), Vec::new(), Vec::new()]),
+                    dom::DomError::Parser { message, position } => (
+                        *position,
+                        vec![message.encode_utf16().collect(), Vec::new(), Vec::new()],
+                    ),
+                    dom::DomError::TagMismatch {
+                        expected,
+                        actual,
+                        position,
+                    } => (
+                        *position,
+                        vec![Vec::new(), expected.clone(), actual.clone()],
+                    ),
+                    dom::DomError::TagUnexpected { actual, position } => {
+                        (*position, vec![Vec::new(), Vec::new(), actual.clone()])
+                    }
+                    dom::DomError::TagMissing { expected, position } => {
+                        (*position, vec![Vec::new(), expected.clone(), Vec::new()])
+                    }
+                };
+                let mut out = Vec::new();
+                out.extend_from_slice(&error.kind().to_le_bytes());
+                out.extend_from_slice(&(position as u32).to_le_bytes());
+                out.extend_from_slice(&encode_string_list(&items));
+                hand_over_bytes(out, out_ptr, out_len);
+                status::BAD_INPUT
+            }
         }
     })
 }

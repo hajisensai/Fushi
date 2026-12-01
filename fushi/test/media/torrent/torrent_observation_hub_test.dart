@@ -10,6 +10,8 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_observation_hub.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/source_guard.dart';
+
 TorrentSnapshot _snap(String hash) => TorrentSnapshot(
   hash: hash,
   name: hash,
@@ -374,13 +376,13 @@ void a(TorrentBackend b) {
 }
 ''';
       expect(
-        _listTorrentsReferences.allMatches(_stripComments(source)).length,
+        _listTorrentsReferences.allMatches(maskComments(source)).length,
         3,
       );
     });
 
     test('总线里拉全量的函数库私有，且只有总线拉取这一处在用', () {
-      final String hub = _stripComments(
+      final String hub = maskComments(
         File(
           p.join(
             Directory.current.parent.path,
@@ -412,7 +414,7 @@ void a(TorrentBackend b) {
         for (final FileSystemEntity e in dir.listSync(recursive: true)) {
           if (e is! File || !e.path.endsWith('.dart')) continue;
           final int count = _listTorrentsReferences
-              .allMatches(_stripComments(e.readAsStringSync()))
+              .allMatches(maskComments(e.readAsStringSync()))
               .length;
           if (count == 0) continue;
           actual[p.relative(e.path, from: repo.path).replaceAll(r'\', '/')] =
@@ -433,11 +435,6 @@ void a(TorrentBackend b) {
 
 /// 代码里对 `listTorrents` 的成员引用（调用或 tear-off）。
 final RegExp _listTorrentsReferences = RegExp(r'\.\s*listTorrents\b');
-
-/// 去掉 `/* */` 块注释与 `//` 行注释：守卫只数代码。
-String _stripComments(String source) => source
-    .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-    .replaceAll(RegExp(r'//[^\n]*'), '');
 
 /// 总线的后端解析：每次解析出一个 listTorrents 走 [list] 的后端。
 TorrentBindingResolver _via(Future<List<TorrentSnapshot>> Function() list) =>

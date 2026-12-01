@@ -943,8 +943,9 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
   late final AnimationController _progress;
   late final Animation<double> _opacity;
 
-  /// 最近一次 build 是否墨水屏（淡入归零 = 一可见即满不透明）。
-  bool _eink = false;
+  /// 最近一次 build 是否不播动效（墨水屏 / 系统「减弱动态效果」，判据
+  /// [fushiMotionEnabled]）：淡入归零 = 一可见即满不透明。
+  bool _instant = false;
 
   /// 已回报给 [_PopupEntranceFade.onSettledChanged] 的值；null = 还没回报过。
   bool? _reportedSettled;
@@ -964,7 +965,7 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
   }
 
   /// 本层此刻是否满不透明地画在屏上。
-  bool get _settled => widget.visible && (_eink || _progress.isCompleted);
+  bool get _settled => widget.visible && (_instant || _progress.isCompleted);
 
   /// 把 [_settled] 的翻转回报给宿主。状态可能在 build 期间变（didUpdateWidget 里复位
   /// 进度、首帧即满进度），那时宿主不能 setState，所以统一挪到本帧帧末发出。
@@ -1008,17 +1009,17 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
 
   @override
   Widget build(BuildContext context) {
-    final bool eink = isEinkTheme(context);
-    if (eink != _eink) {
-      _eink = eink;
+    final bool instant = !fushiMotionEnabled(context);
+    if (instant != _instant) {
+      _instant = instant;
       _scheduleSettledReport();
     }
     return FadeTransition(
-      // 墨水屏模式：淡入归零为瞬时显示——慢刷新屏上 0→1 补间是一段灰阶残影，
-      // 且弹窗「先出壳后出内容」的观感在 e-ink 上尤其糟。
+      // 不播动效（墨水屏 / 系统「减弱动态效果」）：淡入归零为瞬时显示——慢刷新屏上
+      // 0→1 补间是一段灰阶残影，且弹窗「先出壳后出内容」的观感在 e-ink 上尤其糟。
       opacity: !widget.visible
           ? kAlwaysDismissedAnimation
-          : (eink ? kAlwaysCompleteAnimation : _opacity),
+          : (instant ? kAlwaysCompleteAnimation : _opacity),
       child: widget.child,
     );
   }
@@ -1230,10 +1231,7 @@ class _PopupScrolledUnderBar extends StatelessWidget {
     final Color? tone = dictionaryPopupToolGroupColor(context);
     if (!enabled || tone == null) return child;
     final Color under = Theme.of(context).colorScheme.surfaceContainer;
-    final Duration duration = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 200),
-    );
+    final Duration duration = fushiMotionDuration(context, Durations.short4);
     return ValueListenableBuilder<bool>(
       valueListenable: scrolledUnder,
       child: child,

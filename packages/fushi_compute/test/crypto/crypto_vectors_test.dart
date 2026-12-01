@@ -54,9 +54,10 @@ void main() {
       statuses.add(result.status);
       // 向量冻结的是旧实现的两类文案；新增的「数据损坏」码在旧实现里属于 key 不符那一类。
       outcomes.add(switch (result.status) {
-        FfcCryptoStatus.aacsNoMatchingKey || FfcCryptoStatus.aacsUnitCorrupt =>
+        FfiStatus.computeAacsNoMatchingKey ||
+        FfiStatus.computeAacsUnitCorrupt =>
           'FormatException: AACS content decryption failed: disc key mismatch or unsupported protection',
-        FfcCryptoStatus.aacsClearUnitInvalid =>
+        FfiStatus.computeAacsClearUnitInvalid =>
           'FormatException: Invalid unencrypted Blu-ray transport unit',
         _ => 'status ${result.status}',
       });
@@ -69,8 +70,8 @@ void main() {
     expect(statuses, <int>[
       for (final String outcome in units.where((String u) => u != 'ok'))
         outcome.contains('unencrypted')
-            ? FfcCryptoStatus.aacsClearUnitInvalid
-            : FfcCryptoStatus.aacsUnitCorrupt,
+            ? FfiStatus.computeAacsClearUnitInvalid
+            : FfiStatus.computeAacsUnitCorrupt,
     ]);
   });
 
@@ -79,7 +80,7 @@ void main() {
       final AacsUnitsResult result = FushiComputeCrypto.instance
           .openAacs(aacsKeys().sublist(0, 1))
           .decryptUnits(Uint8List(2 * kAacsUnit));
-      expect(result.status, FfcCryptoStatus.aacsClearUnitInvalid);
+      expect(result.status, FfiStatus.computeAacsClearUnitInvalid);
       expect(result.unitsDone, 0);
     });
 
@@ -94,7 +95,7 @@ void main() {
       final AacsUnitsResult result = FushiComputeCrypto.instance
           .openAacs(<Uint8List>[keys[0]])
           .decryptUnits(batch);
-      expect(result.status, FfcCryptoStatus.aacsUnitCorrupt);
+      expect(result.status, FfiStatus.computeAacsUnitCorrupt);
       expect(result.unitsDone, 1);
     });
 
@@ -110,7 +111,7 @@ void main() {
       final AacsUnitsResult later = decoder.decryptUnits(
         encryptAacsUnit(keys[3], plainAacsUnit(2)),
       );
-      expect(later.status, FfcCryptoStatus.aacsUnitCorrupt);
+      expect(later.status, FfiStatus.computeAacsUnitCorrupt);
     });
 
     test('first encrypted unit with the wrong key stays a key mismatch', () {
@@ -126,7 +127,7 @@ void main() {
       final AacsUnitsResult result = decoder.decryptUnits(
         encryptAacsUnit(keys[3], plainAacsUnit(4)),
       );
-      expect(result.status, FfcCryptoStatus.aacsNoMatchingKey);
+      expect(result.status, FfiStatus.computeAacsNoMatchingKey);
     });
 
     test('encrypted unit with a zero-filled sector is corrupt from the '
@@ -137,7 +138,7 @@ void main() {
       final AacsUnitsResult result = FushiComputeCrypto.instance
           .openAacs(<Uint8List>[keys[0]])
           .decryptUnits(unit);
-      expect(result.status, FfcCryptoStatus.aacsUnitCorrupt);
+      expect(result.status, FfiStatus.computeAacsUnitCorrupt);
     });
   });
 
@@ -152,7 +153,7 @@ void main() {
         .openAacs(<Uint8List>[keys[0]])
         .decryptUnits(batch);
     // 第 0 单元已用这把 key 解开：第 1 单元解不开判数据损坏。
-    expect(result.status, FfcCryptoStatus.aacsUnitCorrupt);
+    expect(result.status, FfiStatus.computeAacsUnitCorrupt);
     expect(result.unitsDone, 1);
     final Uint8List plain = plainAacsUnit(1);
     for (int offset = 0; offset < kAacsUnit; offset += 192) {

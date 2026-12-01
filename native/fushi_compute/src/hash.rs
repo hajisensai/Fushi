@@ -17,7 +17,7 @@ use md4::{Digest, Md4};
 use sha1::Sha1;
 use sha2::Sha256;
 
-use crate::{guard, status};
+use crate::{guard, guard_ptr, into_handle, status};
 
 /// AniDB ED2K 块大小（9500 KiB）。
 pub const ED2K_CHUNK_SIZE: usize = 9_728_000;
@@ -117,11 +117,10 @@ pub(crate) unsafe fn input<'a>(data: *const u8, len: usize) -> Option<&'a [u8]> 
     }
 }
 
-/// 新建 ED2K 上下文；失败（panic）返回 NULL。用 [ffc_hash_ed2k_free] 释放。
+/// 新建 ED2K 上下文；失败（panic）返回 NULL，原因见 `ffc_last_error`。用 [ffc_hash_ed2k_free] 释放。
 #[no_mangle]
 pub extern "C" fn ffc_hash_ed2k_new() -> *mut Ed2kState {
-    std::panic::catch_unwind(|| Box::into_raw(Box::new(Ed2kState::new())))
-        .unwrap_or(std::ptr::null_mut())
+    guard_ptr(|| Ok(into_handle(Ed2kState::new())))
 }
 
 /// 追加 `len` 字节。
@@ -199,16 +198,15 @@ pub unsafe extern "C" fn ffc_hash_ed2k_free(state: *mut Ed2kState) {
     }
 }
 
-/// 新建 SHA-256 上下文；失败（panic）返回 NULL。用 [ffc_hash_sha256_free] 释放。
+/// 新建 SHA-256 上下文；失败（panic）返回 NULL，原因见 `ffc_last_error`。用 [ffc_hash_sha256_free] 释放。
 #[no_mangle]
 pub extern "C" fn ffc_hash_sha256_new() -> *mut Sha256State {
-    std::panic::catch_unwind(|| {
-        Box::into_raw(Box::new(Sha256State {
+    guard_ptr(|| {
+        Ok(into_handle(Sha256State {
             inner: Sha256::new(),
             finished: false,
         }))
     })
-    .unwrap_or(std::ptr::null_mut())
 }
 
 /// 追加 `len` 字节。
@@ -308,7 +306,7 @@ unsafe fn hash_file(
             status::OK
         }
         Ok(None) => status::CANCELLED,
-        Err(_) => status::IO_ERROR,
+        Err(e) => fushi_ffi_core::FfiError::io(&format!("hash {path}"), e).report(),
     }
 }
 

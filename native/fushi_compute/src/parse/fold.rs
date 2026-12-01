@@ -153,13 +153,14 @@ pub unsafe extern "C" fn ffc_parse_fold_audio_utf16(
     cap: usize,
     out_len: *mut usize,
 ) -> i32 {
-    if out_len.is_null() || (len > 0 && (units.is_null() || out.is_null())) {
-        return status::NULL_ARGUMENT;
-    }
-    if cap < len {
-        return status::BUFFER_TOO_SMALL;
-    }
     guard(|| {
+        if out_len.is_null() || (len > 0 && (units.is_null() || out.is_null())) {
+            return status::NULL_ARGUMENT;
+        }
+        if cap < len {
+            return status::BUFFER_TOO_SMALL;
+        }
+
         if len == 0 {
             *out_len = 0;
             return status::OK;

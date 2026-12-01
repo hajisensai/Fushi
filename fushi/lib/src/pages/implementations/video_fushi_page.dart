@@ -407,6 +407,8 @@ import 'package:fushi/src/media/video/video_danmaku_overlay.dart';
 import 'package:fushi/src/media/video/video_backing_render_size.dart';
 import 'package:fushi/src/media/video/video_danmaku_source.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_playlist_order.dart';
@@ -600,7 +602,7 @@ import 'package:fushi/src/mining/sentence_audio_source_text.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show einkSafeDuration, isEinkTheme;
+    show isEinkTheme;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -1680,6 +1682,13 @@ class _VideoControlPopoverPlacement {
   /// 的 offset，使浮层始终朝画面内侧离开按钮（旧实现只会 (0,-gap) 恒向上）。
   final Offset gapDirection;
 }
+
+/// 视频控制条显隐淡入淡出（[_VideoFushiPageState._videoControlsTransitionDuration]）
+/// 的桌面档：与 media_kit `controlsTransitionDuration` 的桌面默认 150ms 对齐。
+const Duration _kDesktopVideoControlsFade = Duration(milliseconds: 150);
+
+/// 同上的移动档：media_kit 移动端默认 300ms。
+const Duration _kMobileVideoControlsFade = Duration(milliseconds: 300);
 
 class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     with DictionaryPageMixin, WidgetsBindingObserver
@@ -8723,13 +8732,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 与 media_kit 的 `controlsTransitionDuration` 默认对齐：桌面 150ms、移动 300ms。
   /// [_desktopControlsTheme] / [_mobileControlsTheme] / [_buildLockToggleButton] /
   /// [_buildVideoSideActionRail] 都读它，将来调一处全部跟随，不再各写各的 200ms。
-  /// eink 主题下经 [einkSafeDuration] 归零（墨水屏连续重绘=残影），控制条与全部
+  /// 墨水屏 / 系统「减弱动态效果」下经 [fushiMotionDuration] 归零，控制条与全部
   /// 跟随者一次改单点全部生效（UI 巡检 PR-4）。
-  Duration get _videoControlsTransitionDuration => einkSafeDuration(
+  Duration get _videoControlsTransitionDuration => fushiMotionDuration(
     context,
     _isDesktopVideoControls
-        ? const Duration(milliseconds: 150)
-        : const Duration(milliseconds: 300),
+        ? _kDesktopVideoControlsFade
+        : _kMobileVideoControlsFade,
   );
 
   /// 当前是否有承载光标操作的 overlay 打开（设置 / 音轨等浮层 [_videoSidePanel]，或

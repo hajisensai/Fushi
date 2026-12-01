@@ -65,7 +65,7 @@ Future<shelf.Response> _call(
         ? null
         : const <String, String>{'Content-Type': 'application/json'},
   );
-  return handleHostJobRequest(jobs, request, method, path);
+  return HostJobsInterconnectModule(jobs).dispatch(request);
 }
 
 Future<Map<String, dynamic>> _json(shelf.Response r) async =>

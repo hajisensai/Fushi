@@ -5065,9 +5065,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   Widget _buildChapterTransitionOverlay(Color backgroundColor) {
     final MemoryImage? snapshot = _chapterTransitionSnapshot;
     if (snapshot == null) return ColoredBox(color: backgroundColor);
-    final Duration fadeDuration = appModel.einkMode
-        ? Duration.zero
-        : const Duration(milliseconds: 140);
+    final Duration fadeDuration = fushiMotionDuration(
+      context,
+      _kChapterTransitionFade,
+    );
     return IgnorePointer(
       child: ColoredBox(
         color: backgroundColor,
@@ -6420,3 +6421,7 @@ class ReaderLyricsModeHintDialog extends StatelessWidget {
     );
   }
 }
+
+/// 换章快照淡出时长（经 [fushiMotionDuration] 门控：墨水屏与系统「减弱动态效果」
+/// 下瞬时撤掉，原先只看墨水屏）。
+const Duration _kChapterTransitionFade = Duration(milliseconds: 140);

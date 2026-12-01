@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/remote_torrent_wire.dart';
@@ -20,6 +21,18 @@ import 'package:test/test.dart';
 
 /// `/api/pairing` 的 `torrentEngine` 能力位是任何已配对设备（手机也算）都会探的：
 /// 回答它不得在本机拉起内置 BT 引擎。引擎没起时运行期能力位如实报「未知」。
+/// 钉住「内置引擎可用」的能力位（本机有没有 fushi_torrent_ffi 都走同一条路径）。
+const EmbeddedTorrentHostCapabilities _kEmbeddedCaps =
+    EmbeddedTorrentHostCapabilities(
+      libtorrentVersion: 'test',
+      supportsLocalPeerRateLimit: true,
+      supportsPauseControl: true,
+      supportsDetailInfo: true,
+      supportsProxy: true,
+      supportsProxyMode: true,
+      supportsAddDhtNodes: true,
+    );
+
 void main() {
   late Directory tmp;
   late FushiDatabase db;
@@ -54,7 +67,7 @@ void main() {
         ),
       ),
       // 钉住「内置引擎可用」：本机有没有 fushi_torrent_ffi 都走同一条路径。
-      embeddedEngineProbe: () => true,
+      embeddedEngineProbe: () => _kEmbeddedCaps,
     );
     await host.start();
   });

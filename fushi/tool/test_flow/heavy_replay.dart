@@ -132,6 +132,7 @@ HeavyReplay replayHeavyHistory(
                       SchedUnit(id: 0, path: j.kind, weightMs: j.ranMs),
                     ],
                     memMb: j.bookMb,
+                    capMb: j.bookMb,
                     light: j.light,
                     worktreeExclusive: j.worktree,
                   ),

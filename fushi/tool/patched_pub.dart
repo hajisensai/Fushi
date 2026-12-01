@@ -638,11 +638,12 @@ Future<void> _linkAllLocked(
   );
 }
 
-/// [path] -> [target]; replaces a link to anything else.
+/// [path] -> [target]; replaces a link to anything else, and one this
+/// process may not go through ([_traversable]).
 void ensureLink(String path, String target, void Function(String) log) {
   final Link link = Link(path);
   if (FileSystemEntity.isLinkSync(path)) {
-    if (_samePath(link.targetSync(), target)) return;
+    if (_samePath(link.targetSync(), target) && _traversable(path)) return;
     _removeLinkOrDir(path);
   } else if (FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.notFound) {
@@ -651,6 +652,36 @@ void ensureLink(String path, String target, void Function(String) log) {
   // On Windows a directory link is created as a junction: no privilege needed.
   link.createSync(Platform.isWindows ? target.replaceAll('/', r'\') : target);
   log('patched_pub: $kLinkDir/${_baseName(link)} -> $target');
+  if (!_traversable(path)) {
+    throw FileSystemException(
+      'Windows refuses to traverse the junction this process just made '
+      '(ERROR_UNTRUSTED_MOUNT_POINT, errno = 448: the path contains an '
+      'untrusted mount point): patched packages cannot be linked in this '
+      'session. See docs/bugs/BUG-5745-windows-ssh-untrusted-junction.md',
+      path,
+    );
+  }
+}
+
+/// Windows' ERROR_UNTRUSTED_MOUNT_POINT.
+const int _kUntrustedMountPoint = 448;
+
+/// Whether this process may go through the link at [path]. Windows
+/// (RedirectionGuard) refuses a junction to a process that opted in or runs
+/// under a restricted token when the junction was made by a less trusted
+/// one; a junction made in another session (the owner's shell) can be one
+/// an ssh session refuses, and one made again here may pass. 2026-12-02,
+/// wight-win: `pub get` failed on this in every prepare (BUG-5745).
+bool _traversable(String path) {
+  if (!Platform.isWindows) return true;
+  try {
+    Directory(path).listSync();
+    return true;
+  } on FileSystemException catch (e) {
+    // Anything else (a store entry being built, gone) is for the store
+    // checks to find, as before.
+    return e.osError?.errorCode != _kUntrustedMountPoint;
+  }
 }
 
 void _removeLinkOrDir(String path) {

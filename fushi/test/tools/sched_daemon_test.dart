@@ -13,6 +13,8 @@ import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_work.dart';
+import '../../tool/sched/sched_worker_config.dart'
+    show DistMemShort, DistWorkerError;
 import '../../tool/test_flow/dist_plan.dart'
     show DistPlatform, kDistHostExecutables;
 import '../../tool/test_flow/heavy_budget.dart';
@@ -71,6 +73,7 @@ void main() {
     List<String> localCaps = const <String>['golden'],
     Set<String> localExes = const <String>{},
     Duration scanEvery = const Duration(milliseconds: 100),
+    Future<bool> Function(SchedSnapshot snapshot)? snapshotAdmitsMemory,
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -102,6 +105,9 @@ void main() {
       busyBackoff: busyBackoff,
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
+      // The test snapshots are no commits (repoRoot tmp, commit 'c').
+      snapshotAdmitsMemory:
+          snapshotAdmitsMemory ?? (SchedSnapshot _) async => false,
     );
     await d.start();
     daemons.add(d);
@@ -809,6 +815,33 @@ void main() {
         r1.finish(0, exitCode: 0);
         await _until(() => ev2.whereType<SchedJobDone>().isNotEmpty);
 
+        // machine: the node itself refuses every prepare -- unhealthy for
+        // hours, whatever a probe says, instead of tried with each new
+        // prepare key (2026-12-02: wight-win, errno 448 in pub get).
+        r1.readyScript.add(
+          const SchedRemoteFailure(
+            SchedRemoteFailureKind.machine,
+            'prepare: this machine refuses it: errno = 448',
+          ),
+        );
+        final SchedJobHandle hm = c.submit(jobReq(1, localAllowed: false));
+        collect(hm);
+        await _until(() => !r1Node().healthy);
+        expect(r1Node().unhealthyWhy, contains('errno = 448'));
+        final int probes = r1.probes;
+        d.debugProbeAll();
+        await _until(() => r1.probes > probes);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(
+          r1Node().healthy,
+          isFalse,
+          reason: 'a probe that answers does not lift a machine failure',
+        );
+        expect(r1Node().unhealthyWhy, contains('errno = 448'));
+        d.debugLiftMachineFailure('r1');
+        await _until(() => r1Node().healthy);
+        if (r1.running.containsKey(0)) r1.finish(0, exitCode: 0);
+
         // prepare: the prepare key is avoided on that node.
         r1.readyScript.add(
           const SchedRemoteFailure(SchedRemoteFailureKind.prepare, 'pub get'),
@@ -820,6 +853,110 @@ void main() {
         await _until(() => r1Node().cannotPrepare.contains('pk1'));
       },
     );
+
+    test('remote peaks book their node and kind; past its ceiling a batch '
+        'is reported and goes elsewhere (2026-12-02)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      SchedNode r1Node() =>
+          d.debugWorld().nodes.firstWhere((SchedNode n) => n.name == 'r1');
+      expect(r1Node().measuredMb, isEmpty);
+      final List<int> peaks = <int>[3000, 3100, 3200, 3300, 3400];
+      for (final int peak in peaks) {
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => r1.running.containsKey(0));
+        r1.finish(0, exitCode: 0, peakMb: peak);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      }
+      expect(
+        r1.memoryAsked.first?.capMb,
+        schedRemoteCapMb(1000, 16384),
+        reason: 'the ceiling a worker holds the batch to',
+      );
+      expect(r1Node().measuredMb[SchedJobKind.test], 3584);
+      final List<Map<String, Object?>> journal = <Map<String, Object?>>[
+        for (final String l in File(
+          '${tmp.path}/sched/tasks.jsonl',
+        ).readAsLinesSync())
+          jsonDecode(l) as Map<String, Object?>,
+      ];
+      expect(journal.last['peakMb'], 3400);
+
+      // A daemon that starts later books by the journal.
+      await d.stop();
+      final SchedDaemon d2 = await startDaemon(remotes: <SchedRemote>[r1]);
+      // Its remotes come from the config a client's hello names.
+      final SchedClient c2 = await connect();
+      await _until(() => d2.debugWorld().nodes.last.healthy);
+      expect(d2.debugWorld().nodes.last.measuredMb[SchedJobKind.test], 3584);
+
+      // Over its ceiling: not a verdict, and not there again.
+      final List<SchedJobEvent> ev = collect(
+        c2.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.running.containsKey(0));
+      r1.finish(0, exitCode: 143, overCap: (capMb: 1000, seenMb: 1200));
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
+      final Map<String, Object?> last =
+          jsonDecode(
+                File('${tmp.path}/sched/tasks.jsonl').readAsLinesSync().last,
+              )
+              as Map<String, Object?>;
+      expect('${last['infra']}', contains('memory ceiling'));
+      expect(last['peakMb'], 1200);
+    });
+
+    test('a batch the machine has no memory for is no failure of its units: '
+        'the node rests for a backoff, then takes it (2026-12-02)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
+        ..memTotalMb = 16384
+        ..checksMemory = true
+        ..shortOnce = (needMb: 1000, availMb: 2500, heldMb: 0, floorMb: 2048);
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 600),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      expect(d.debugWorld().nodes.last.checksMemory, isTrue);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.runCount == 1);
+      final SchedRemoteMemory asked = r1.memoryAsked.single!;
+      expect(
+        (asked.capMb, asked.needMb, asked.floorMb),
+        (
+          schedRemoteCapMb(1000, 16384),
+          schedRemoteNeedMb(measuredMb: null, memMb: 1000, capMb: 1000),
+          schedRemoteReserveMb(16384),
+        ),
+      );
+      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      expect(r1.running, isEmpty, reason: 'nothing ran');
+      expect(ev.whereType<SchedJobDone>(), isEmpty);
+      // The backoff over, the same node takes the unit: no avoid.
+      await _until(
+        () => r1.running.containsKey(0) || r1.running.containsKey(1),
+      );
+      expect(r1.runCount, 2);
+      expect(d.debugWorld().nodes.last.memShortWhy, isNull);
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedRemoteDone>(), hasLength(1));
+      final List<Map<String, Object?>> journal = <Map<String, Object?>>[
+        for (final String l in File(
+          '${tmp.path}/sched/tasks.jsonl',
+        ).readAsLinesSync())
+          jsonDecode(l) as Map<String, Object?>,
+      ];
+      expect(journal.first['outcome'], 'busy', reason: 'not an infra failure');
+    });
 
     test('maxRun ends the job: remote killed, local told to stop', () async {
       final _FakeRemote r1 = _FakeRemote('r1');
@@ -841,6 +978,34 @@ void main() {
       );
       h.localDone(local.task);
       await _until(() => d.debugWorld().running.isEmpty);
+    });
+
+    test('whether a job\'s snapshot carries worker scripts that admit by '
+        'memory reaches the policy; unknown counts as no', () async {
+      final _FakeRemote r1 = _FakeRemote('r1')..probeGate = Completer<void>();
+      final List<String> asked = <String>[];
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        snapshotAdmitsMemory: (SchedSnapshot s) async {
+          asked.add(s.commit);
+          if (asked.length > 1) throw DistWorkerError('no such commit');
+          return true;
+        },
+      );
+      final SchedClient c = await connect();
+      collect(c.submit(jobReq(1, localAllowed: false)));
+      await _until(
+        () => d.debugWorld().jobs.any((SchedJob j) => j.workerAdmitsMemory),
+      );
+      collect(c.submit(jobReq(1, localAllowed: false)));
+      await _until(() => asked.length == 2);
+      await _until(() => d.debugWorld().jobs.length == 2);
+      expect(
+        d.debugWorld().jobs.map((SchedJob j) => j.workerAdmitsMemory),
+        unorderedEquals(<bool>[true, false]),
+      );
+      expect(asked, <String>['c', 'c']);
+      r1.probeGate!.complete();
     });
 
     test('a slow probe does not hold up placement', () async {
@@ -1544,6 +1709,8 @@ class _GreedyPolicy {
             continue;
           }
           if (!n.local && n.flutterVersion == null) continue;
+          // Its worker just found the machine short (sched_policy _nodeBar).
+          if (n.memShortWhy != null) continue;
           final Set<int> used = busy[n.name] ??= <int>{};
           final int taken =
               used.where((int s) => s < kLightSlotBase).length +
@@ -1628,6 +1795,16 @@ class _FakeRemote implements SchedRemote {
   final List<int> kills = <int>[];
   final List<int> releases = <int>[];
 
+  /// The memory argument of every run().
+  final List<SchedRemoteMemory?> memoryAsked = <SchedRemoteMemory?>[];
+
+  @override
+  bool checksMemory = false;
+
+  /// Set: the next run() comes back at once as the worker refusing it for
+  /// the machine's memory (then cleared).
+  DistMemShort? shortOnce;
+
   /// What probe() reports.
   String flutterVersion = '3.50.0';
   int? memTotalMb;
@@ -1644,13 +1821,20 @@ class _FakeRemote implements SchedRemote {
   final Map<int, Completer<SchedRemoteResult>> running =
       <int, Completer<SchedRemoteResult>>{};
 
-  void finish(int slot, {required int exitCode}) {
+  void finish(
+    int slot, {
+    required int exitCode,
+    int? peakMb,
+    ({int capMb, int seenMb})? overCap,
+  }) {
     running
         .remove(slot)!
         .complete(
           SchedRemoteResult(
             exitCode: exitCode,
             ran: const Duration(milliseconds: 50),
+            peakMb: peakMb,
+            overCap: overCap,
           ),
         );
   }
@@ -1705,8 +1889,22 @@ class _FakeRemote implements SchedRemote {
     required Duration timeout,
     required void Function(String line) onLine,
     required void Function(String line) log,
+    SchedRemoteMemory? memory,
   }) {
     runCount++;
+    memoryAsked.add(memory);
+    final DistMemShort? short = shortOnce;
+    if (short != null) {
+      shortOnce = null;
+      return Future<SchedRemoteResult>.value(
+        SchedRemoteResult(
+          exitCode: 1,
+          ran: Duration.zero,
+          infra: 'short of memory',
+          memShort: short,
+        ),
+      );
+    }
     final String? infra = autoInfra ?? runFault?.call();
     if (infra != null) {
       return Future<SchedRemoteResult>.value(

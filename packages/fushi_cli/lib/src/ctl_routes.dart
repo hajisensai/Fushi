@@ -93,10 +93,20 @@ class CtlCall {
     this.query = const <String, String>{},
     this.body = const <String, Object?>{},
     this.fromModel = false,
+    this.ignoredParams,
   });
 
   final String method;
   final String path;
+
+  /// HTTP 入口（[CtlShelfDispatcher]）给的收集表：调用方多给的、操作没声明的顶层键
+  /// 记在这里、**不拒绝**（总方案 C1「HTTP 未知参数先告警不拒绝」）——分发器把它们
+  /// 写进回包头 `kCtlIgnoredParamsHeader` 告诉调用方，不同版本的 CLI / 脚本 / 互联对端
+  /// 多带一个字段不会整条被拒。null = 进程内调用（AI 调用器、撤销 / 组合、admin 的
+  /// 进程内 invoke）：调用方是本仓代码或已按目录校验过的参数，未声明的键当场 400
+  /// `未知参数：x`（[OpArgs.parse]）。宽松是「经 HTTP 进来」这件事本身的属性，由唯一
+  /// 的 HTTP 分发器设置，不是参数、不按挂载面或操作声明逐个开。
+  final List<String>? ignoredParams;
 
   /// 这次调用是模型发起的（AI 助手经 [OpInvoker] 以 `OpCaller.model` 调用）。HTTP /
   /// CLI / 设置页 / 撤销都是 false。由调用器设置，**不是参数**——模型填不出来，路由

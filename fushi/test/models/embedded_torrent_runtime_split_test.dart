@@ -19,8 +19,21 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
+    show EmbeddedTorrentHostCapabilities;
 
 import '../helpers/test_platform_services.dart';
+
+const EmbeddedTorrentHostCapabilities _kEmbeddedCaps =
+    EmbeddedTorrentHostCapabilities(
+      libtorrentVersion: 'test',
+      supportsLocalPeerRateLimit: true,
+      supportsPauseControl: true,
+      supportsDetailInfo: true,
+      supportsProxy: true,
+      supportsProxyMode: true,
+      supportsAddDhtNodes: true,
+    );
 
 class _RuntimeAppModel extends AppModel {
   _RuntimeAppModel({this.dllLoads = true}) : super(testPlatformServices());
@@ -41,7 +54,8 @@ class _RuntimeAppModel extends AppModel {
   bool get supportsEmbeddedTorrent => true;
 
   @override
-  bool probeEmbeddedTorrentRuntime() => dllLoads;
+  EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities() =>
+      dllLoads ? _kEmbeddedCaps : null;
 
   /// 启动已成功落地（镜像真实实现的 `_animeDownloadService != null` 幂等短路）。
   bool _started = false;

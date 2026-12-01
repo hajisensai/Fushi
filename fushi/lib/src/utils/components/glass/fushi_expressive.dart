@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -24,7 +25,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 // 形变用 spatial default（刚度 380、阻尼比 0.8）。2026-10-05 前这里写的是
 // 0.9 / 1400 与 0.9 / 700——那是 M3 **standard** motion scheme 的数值，不是
 // Expressive。墨水屏与系统「减少动画」下不做任何形变（保持原有胶囊），见
-// [fushiExpressiveMotionEnabled]。
+// [fushiMotionEnabled]。
 
 /// M3 Expressive「fast spatial」弹簧：按压形变 / 宽度挤压（官方 token）。
 const SpringDescription fushiExpressiveFastSpatial =
@@ -33,13 +34,6 @@ const SpringDescription fushiExpressiveFastSpatial =
 /// M3 Expressive「default spatial」弹簧：选中态形变（比按压慢半拍，官方 token）。
 const SpringDescription fushiExpressiveDefaultSpatial =
     Springs.expressiveDefaultSpatial;
-
-/// 是否做 Expressive 形变动效：墨水屏（残影 + 刷新慢）与系统「减少动画」下
-/// 一律不做——两者都要求界面静止，形变只是装饰，不承载信息。
-bool fushiExpressiveMotionEnabled(BuildContext context) {
-  if (isEinkTheme(context)) return false;
-  return !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-}
 
 /// 一个由弹簧驱动的标量（0 = 静止，1 = 目标态）。重定向时带着当前速度续上，
 /// 快速连点不会「跳帧回零」——这是弹簧比定时曲线更顺的原因。
@@ -195,7 +189,7 @@ class _FushiIconButtonSpringState extends State<FushiIconButtonSpring>
     if (!mounted) return;
     _press.animateTo(
       _states.value.contains(WidgetState.pressed) ? 1 : 0,
-      animate: fushiExpressiveMotionEnabled(context),
+      animate: fushiMotionEnabled(context),
     );
   }
 
@@ -205,7 +199,7 @@ class _FushiIconButtonSpringState extends State<FushiIconButtonSpring>
     if (oldWidget.selected != widget.selected) {
       _select.animateTo(
         widget.selected ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
   }
@@ -222,7 +216,7 @@ class _FushiIconButtonSpringState extends State<FushiIconButtonSpring>
 
   @override
   Widget build(BuildContext context) {
-    if (!fushiExpressiveMotionEnabled(context)) {
+    if (!fushiMotionEnabled(context)) {
       return widget.builder(context, _states, null);
     }
     final ({double square, double pressed}) radii =
@@ -485,7 +479,7 @@ class _FushiPressMorphState extends State<FushiPressMorph>
     if (oldWidget.selected != widget.selected) {
       _select.animateTo(
         widget.selected ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
     if (!widget.enabled) _setPressed(false);
@@ -518,10 +512,7 @@ class _FushiPressMorphState extends State<FushiPressMorph>
   void _setPressed(bool value) {
     if (_pressed == value || !mounted) return;
     _pressed = value;
-    _press.animateTo(
-      value ? 1 : 0,
-      animate: fushiExpressiveMotionEnabled(context),
-    );
+    _press.animateTo(value ? 1 : 0, animate: fushiMotionEnabled(context));
   }
 
   @override
@@ -536,7 +527,7 @@ class _FushiPressMorphState extends State<FushiPressMorph>
   @override
   Widget build(BuildContext context) {
     final bool morph =
-        fushiExpressiveMotionEnabled(context) && widget.style?.shape == null;
+        fushiMotionEnabled(context) && widget.style?.shape == null;
     if (!morph) {
       return widget.builder(context, widget.style, widget.statesController);
     }
@@ -950,7 +941,7 @@ class _FushiConnectedButtonGroupState<T>
   void didUpdateWidget(FushiConnectedButtonGroup<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     _syncSegments();
-    final bool motion = fushiExpressiveMotionEnabled(context);
+    final bool motion = fushiMotionEnabled(context);
     for (int i = 0; i < widget.segments.length; i++) {
       final bool selected = widget.selected.contains(widget.segments[i].value);
       _select[i].animateTo(selected ? 1 : 0, animate: motion);
@@ -1639,7 +1630,7 @@ class _FushiButtonGroupState extends State<FushiButtonGroup>
 
   void _setPressed(int index, bool pressed) {
     if (index >= _press.length) return;
-    if (!fushiExpressiveMotionEnabled(context)) return;
+    if (!fushiMotionEnabled(context)) return;
     _press[index].animateTo(pressed ? 1 : 0, animate: true);
   }
 
