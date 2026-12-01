@@ -60,7 +60,7 @@
 
 > POST /api/admin/libraries {"path":"<TMP>/lib_video","kind":"music"}
 < 400 content-type: application/json; charset=utf-8
-{"error":"kind \"music\" is not supported by fushi_server yet (music libraries are deferred; see docs/agent/server-parity-gaps.md); supported: video / book / manga / audiobook"}
+{"error":"kind \"music\" is not supported by fushi_server yet (music libraries are deferred (owner decision 2026-10-28); see docs/agent/server-parity-gaps.md); supported: book / video / manga / audiobook"}
 
 > POST /api/admin/libraries {"path":"<TMP>/lib_video","kind":"video","id":"v1","extra":1}
 < 200 content-type: application/json; charset=utf-8
@@ -111,8 +111,8 @@
 {"jobs":[]}
 
 > DELETE /api/admin/jobs/j1
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > GET /api/admin/downloads
 < 200 content-type: application/json; charset=utf-8
@@ -120,47 +120,47 @@
 
 > POST /api/admin/downloads {"magnet":"magnet:?xt=urn:btih:abc","title":"t"}
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > POST /api/admin/downloads/j%201/cancel
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > POST /api/admin/downloads/j1/retry
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > GET /api/admin/downloads/j1/subtitles
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/j1
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > GET /api/admin/subscriptions
 < 200 content-type: application/json; charset=utf-8
-{"supported":false,"subscriptions":[]}
+{"supported":false,"providerOptions":[],"subscriptions":[]}
 
 > POST /api/admin/subscriptions {"title":"t"}
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"searchQuery 缺失","reason":"bad_request"}
 
 > POST /api/admin/subscriptions/check
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > POST /api/admin/subscriptions/s1/enable {"enabled":true}
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > POST /api/admin/subscriptions/s1/check
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/s1
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > GET /api/admin/resource-indexers
 < 200 content-type: application/json; charset=utf-8

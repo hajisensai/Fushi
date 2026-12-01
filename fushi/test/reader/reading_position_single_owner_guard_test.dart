@@ -136,12 +136,19 @@ void main() {
           'sideSteps: <ReaderChapterSideStep>[',
         ),
       ),
-      reason: '引擎注入（整批注入）的成败表决定恢复是否开始，之后的都是旁路',
+      reason:
+          '整批注入（setup 脚本）是 installEngine 的最后一步，恢复链成败由成败表交给'
+          '流水线归因；之后的都是旁路',
     );
     expect(
-      'await controller.evaluateJavascript('.allMatches(install),
-      hasLength(1),
-      reason: '装章只有一次 evaluate（ReaderInjectionBatch），旁路不再单独往返',
+      compactCode(install),
+      contains(
+        compactCode(
+          'final ReaderInjectionResult injected = ReaderInjectionResult.parse( '
+          'await controller.evaluateJavascript(source: setupScript), );',
+        ),
+      ),
+      reason: '装章只有这一次 evaluate，成败表即归因依据',
     );
   });
 

@@ -1259,7 +1259,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         r'chunk.webm': 1,
       },
   'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    r"'fushi_remote_graphic_${safeId}_e${episodeIndex}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
+    r"'fushi_remote_graphic_${safeId}_e${episodeIndex.value}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
         1,
   },
   'lib/src/sync/font_sync.dart': <String, int>{

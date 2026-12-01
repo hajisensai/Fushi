@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chapter_install.dart';
@@ -323,23 +321,111 @@ void main() {
       });
     });
 
-    test('成败表上引擎 / boot 段失败：与抛错同一条收尾（engineInstallFailed）', () {
+    test('整批注入里恢复链的段（发送口 / 引擎 / boot）报失败：按 engineInstallFailed 收尾', () {
+      for (final ReaderInjectionSegment segment in <ReaderInjectionSegment>[
+        ReaderInjectionSegment.bridge,
+        ReaderInjectionSegment.engine,
+        ReaderInjectionSegment.boot,
+      ]) {
+        fakeAsync((FakeAsync async) {
+          final (:driver, :host) = build(async);
+          openBook(driver, async);
+          bool sideRan = false;
+          final Map<String, bool> table = <String, bool>{
+            for (final ReaderInjectionSegment s
+                in ReaderInjectionSegment.values)
+              s.wireName: s != segment,
+          };
+          install(
+            driver,
+            generation: driver.state.generation,
+            engine: () async => readerEngineInstallOutcomeOf(
+              ReaderInjectionResult.parse(table),
+            ),
+            steps: <ReaderChapterSideStep>[
+              ReaderChapterSideStep('prefetch', () => sideRan = true),
+            ],
+          );
+          async.flushMicrotasks();
+          expect(
+            host.failed.single.cause,
+            RestoreAbandonCause.engineInstallFailed,
+            reason: '${segment.wireName} 不在 = 回执不会来',
+          );
+          expect(sideRan, isFalse);
+          expect(driver.state.restoreInFlight, isFalse);
+        });
+      }
+    });
+
+    test('整批注入里只有旁路段报失败：不归恢复失败，恢复仍在飞', () {
+      fakeAsync((FakeAsync async) {
+        final (:driver, :host) = build(async);
+        openBook(driver, async);
+        final List<String> ran = <String>[];
+        install(
+          driver,
+          generation: driver.state.generation,
+          engine: () async => readerEngineInstallOutcomeOf(
+            ReaderInjectionResult.parse(
+              '{"bridge":true,"engine":true,"boot":true,'
+              '"caretReanchor":false,"audiobookBridge":false,'
+              '"highlightBridge":false,"chapterHighlights":false}',
+            ),
+          ),
+          steps: <ReaderChapterSideStep>[
+            ReaderChapterSideStep('prefetch', () => ran.add('prefetch')),
+          ],
+        );
+        async.flushMicrotasks();
+        expect(host.failed, isEmpty);
+        expect(ran, <String>['prefetch']);
+        expect(driver.state.restoreInFlight, isTrue);
+      });
+    });
+
+    test('成败表读不出来 / 恢复链段缺席：整批没执行 = 引擎没装上', () {
+      // 段只隔离运行时异常：任一段（含旁路段）语法错误时整份脚本不执行，
+      // evaluateJavascript 返回 null 而不抛。
+      expect(
+        readerEngineInstallOutcomeOf(ReaderInjectionResult.parse(null)),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(ReaderInjectionResult.parse('not json')),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(
+          ReaderInjectionResult.parse('{"bridge":true,"engine":true}'),
+        ),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(
+          ReaderInjectionResult.parse(
+            '{"bridge":true,"engine":true,"boot":true}',
+          ),
+        ),
+        ReaderEngineInstallOutcome.installed,
+      );
+    });
+
+    test('整批没执行（evaluate 返回 null）：立刻按引擎没装上收尾，不等看门狗', () {
       fakeAsync((FakeAsync async) {
         final (:driver, :host) = build(async);
         openBook(driver, async);
         bool sideRan = false;
-        final List<String> logged = <String>[];
         install(
           driver,
           generation: driver.state.generation,
-          logged: logged,
-          engine: () async => ReaderEngineInstallOutcome.failed,
+          engine: () async =>
+              readerEngineInstallOutcomeOf(ReaderInjectionResult.parse(null)),
           steps: <ReaderChapterSideStep>[
-            ReaderChapterSideStep('highlights', () => sideRan = true),
+            ReaderChapterSideStep('prefetch', () => sideRan = true),
           ],
         );
         async.flushMicrotasks();
-        expect(logged, isEmpty, reason: '段失败已经 onInjectionSegmentFailed 记过');
         expect(
           host.failed.single.cause,
           RestoreAbandonCause.engineInstallFailed,
@@ -347,35 +433,6 @@ void main() {
         expect(sideRan, isFalse);
         expect(driver.state.restoreInFlight, isFalse);
       });
-    });
-
-    test('成败表 → 结果：只有引擎与 boot 两段都成功才算装上', () {
-      ReaderEngineInstallOutcome of(Map<String, bool> table) =>
-          readerEngineInstallOutcomeOf(
-            ReaderInjectionResult.parse(jsonEncode(table)),
-          );
-      expect(
-        of(<String, bool>{
-          'engine': true,
-          'boot': true,
-          'highlightBridge': false,
-        }),
-        ReaderEngineInstallOutcome.installed,
-        reason: '旁路段失败不在恢复链上',
-      );
-      expect(
-        of(<String, bool>{'engine': false, 'boot': true}),
-        ReaderEngineInstallOutcome.failed,
-      );
-      expect(
-        of(<String, bool>{'engine': true, 'boot': false}),
-        ReaderEngineInstallOutcome.failed,
-      );
-      expect(
-        readerEngineInstallOutcomeOf(ReaderInjectionResult.parse('not json')),
-        ReaderEngineInstallOutcome.failed,
-        reason: '读不出成败表一律当没装上',
-      );
     });
 
     test('旧一代的引擎注入失败不中止新导航', () {

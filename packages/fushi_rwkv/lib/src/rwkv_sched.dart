@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart' show FfiStatus;
 
 import 'fushi_rwkv_library.dart';
 import 'rwkv_native.dart';
@@ -384,7 +385,7 @@ class RwkvSchedWorker {
   RwkvSchedWorker._(this._isolate, this._inputs, this._bindings);
 
   /// 启动 worker 并建内核。[config] 来自 [rwkvSchedConfig]；[libraryPath] 为 null 走默认定位规则。
-  /// 库加载失败抛 [FushiRwkvUnavailableError]，内核建不起来抛 [RwkvNativeException]。
+  /// 库加载失败抛 [NativeLibraryUnavailableError]，内核建不起来抛 [RwkvNativeException]。
   static Future<RwkvSchedWorker> spawn({
     required Uint8List config,
     String? libraryPath,
@@ -459,7 +460,7 @@ class RwkvSchedWorker {
     final Pointer<Uint8> memory = _bindings.alloc(length);
     if (memory == nullptr) {
       throw RwkvNativeException(
-        -4,
+        FfiStatus.panic,
         _bindings.error('frwkv_sched_alloc($length) failed'),
       );
     }
@@ -495,7 +496,7 @@ class _Failure {
   const _Failure(this.unavailable, this.message);
 
   factory _Failure.of(Object error) => _Failure(
-    error is FushiRwkvUnavailableError,
+    error is NativeLibraryUnavailableError,
     error is RwkvNativeException ? error.message : error.toString(),
   );
 
@@ -503,8 +504,8 @@ class _Failure {
   final String message;
 
   Object rebuild() => unavailable
-      ? FushiRwkvUnavailableError(message)
-      : RwkvNativeException(-4, message);
+      ? NativeLibraryUnavailableError(kFushiRwkvSpec.name, message)
+      : RwkvNativeException(FfiStatus.panic, message);
 }
 
 Future<void> _main(_Boot boot) async {

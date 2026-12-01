@@ -221,7 +221,7 @@ class VideoM3eBottomScrim extends StatelessWidget {
         builder: (BuildContext context, bool shown, Widget? child) {
           return AnimatedOpacity(
             opacity: shown ? 1.0 : 0.0,
-            duration: einkSafeDuration(context, duration),
+            duration: fushiMotionDuration(context, duration),
             curve: FushiMotion.standard,
             child: child,
           );
@@ -526,7 +526,7 @@ class _VideoM3ePlayPauseButtonState extends State<VideoM3ePlayPauseButton>
     if (oldWidget.playing != widget.playing) {
       _shape.animateTo(
         widget.playing ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
   }
@@ -539,10 +539,7 @@ class _VideoM3ePlayPauseButtonState extends State<VideoM3ePlayPauseButton>
   }
 
   void _setPressed(bool value) {
-    _press.animateTo(
-      value ? 1 : 0,
-      animate: fushiExpressiveMotionEnabled(context),
-    );
+    _press.animateTo(value ? 1 : 0, animate: fushiMotionEnabled(context));
   }
 
   @override
@@ -760,7 +757,7 @@ class _VideoM3eSeekButtonState extends State<VideoM3eSeekButton>
   }
 
   void _onPressed() {
-    final bool motion = fushiExpressiveMotionEnabled(context);
+    final bool motion = fushiMotionEnabled(context);
     if (motion) {
       // 先拧到 1 再弹回 0：两段弹簧，回位那段带着上一段的速度。
       _turn.animateTo(1, animate: true);
@@ -1070,7 +1067,7 @@ class _VideoM3eSeekTrackState extends State<VideoM3eSeekTrack>
   /// 波形相位：一轮流过一个波长。
   late final AnimationController _phase = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
+    duration: _kSeekWavePhasePeriod,
   );
 
   /// 振幅：1 = 波浪，0 = 直线。
@@ -1628,7 +1625,7 @@ class _VideoM3eDoubleTapRippleState extends State<VideoM3eDoubleTapRipple>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 650),
+    duration: _kDoubleTapRippleDuration,
   );
   VideoM3eRippleEvent? _event;
 
@@ -1850,3 +1847,11 @@ class _RippleLabel extends StatelessWidget {
     );
   }
 }
+
+/// 进度条波形相位一轮的周期（波形流过一个波长）。repeat 只在
+/// [fushiMotionEnabled] 时启动，这里只是周期，不是可归零的补间时长。
+const Duration _kSeekWavePhasePeriod = Duration(milliseconds: 1400);
+
+/// 双击快进 / 快退涟漪扩散一次的时长；[fushiMotionEnabled] 为 false 时不播，
+/// 直接停在扩散完成的一帧。
+const Duration _kDoubleTapRippleDuration = Duration(milliseconds: 650);

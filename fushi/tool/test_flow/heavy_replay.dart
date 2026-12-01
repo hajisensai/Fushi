@@ -131,7 +131,8 @@ HeavyReplay replayHeavyHistory(
                     pending: <SchedUnit>[
                       SchedUnit(id: 0, path: j.kind, weightMs: j.ranMs),
                     ],
-                    localMemMb: j.bookMb,
+                    memMb: j.bookMb,
+                    capMb: j.bookMb,
                     light: j.light,
                     worktreeExclusive: j.worktree,
                   ),

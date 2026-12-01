@@ -56,7 +56,7 @@ typedef _CssDart =
 /// `ffc_parse_sanitize_css`）。
 ///
 /// 这是该清洗链**唯一**的运行时实现：没有 Dart 回退。原生库或符号缺失时 [instance]
-/// 抛 [FushiComputeUnavailableError]。
+/// 抛 [NativeLibraryUnavailableError]。
 ///
 /// 输入是磁盘上的原始字节（宽松 UTF-8 解码在原生侧做，规则同 Dart
 /// `utf8.decode(allowMalformed: true)`），输出是最终下发给 WebView 的 UTF-8 字节；整条链只跨
@@ -79,10 +79,6 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 输入是 Dart `String` 编出来的 UTF-8（已解码文本）而不是磁盘字节：开头的 U+FEFF 是
   /// 正文的一部分、不当 BOM 去掉（磁盘字节按 `utf8.decode` 的规则去掉开头一个 BOM）。
   static const int inputIsText = 0x100;
-
-  /// 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。旧 Dart 实现在这里的
-  /// `substring` 抛 [RangeError]，保持同一失败形态。
-  static const int _statusHeadOrder = FfcStatus.badInput;
 
   final _ChapterDart _chapter;
   final _CssDart _css;
@@ -161,10 +157,22 @@ final class ReaderSanitizeNative implements Finalizable {
       _outPtr,
       _outLen,
     );
-    if (status == _statusHeadOrder) {
-      throw RangeError('</head> precedes the end of the <head> open tag');
+    const String op = 'ffc_parse_sanitize_chapter';
+    final NativeCallException? failed = FushiCompute.require().calls.failure(
+      op,
+      status,
+    );
+    if (failed != null) {
+      // 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。旧 Dart 实现在这里的
+      // `substring` 抛 [RangeError]，保持同一失败形态（带上原生给的原因）。
+      if (failed.status == FfiStatus.badInput) {
+        throw RangeError(
+          failed.explain('</head> precedes the end of the <head> open tag'),
+        );
+      }
+      throw failed;
     }
-    return _takeOutput(status, 'ffc_parse_sanitize_chapter');
+    return _takeOutput(status, op);
   }
 
   /// 书内 CSS 链：宽松解码后改写 `-epub-*` 前缀属性。[flags] 只认 [inputIsText]。
@@ -176,9 +184,7 @@ final class ReaderSanitizeNative implements Finalizable {
   }
 
   Uint8List _takeOutput(int status, String symbol) {
-    if (status != FfcStatus.ok) {
-      throw StateError('$symbol failed with status $status');
-    }
+    FushiCompute.require().calls.check(symbol, status);
     final Pointer<Uint8> ptr = _outPtr.value;
     final int len = _outLen.value;
     try {

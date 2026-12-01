@@ -10,8 +10,9 @@
 /// 参数解析只有一处：[OpArgs.parse]。HTTP 直连（[CtlServer]）与进程内调用
 /// （[OpInvoker]：AI 助手、`/api/admin/ops/call`、MCP）都经它得到 [OpArgs]，handler
 /// 只用 [OpArgs] 的带类型取值，不再自己 `optString` / 判空 / 判枚举；转换与校验只有
-/// [coerceOpParam] 一份。所有调用面同一个口径：**进实现之前全部校验完**（未知参数、
-/// 必填、类型、枚举、下限、http(s) 地址），参数错误的 400 先于实现里的模块门 / 只读门。
+/// [coerceOpParam] 一份。所有调用面同一个口径：**进实现之前全部校验完**（必填、类型、
+/// 枚举、下限、http(s) 地址），参数错误的 400 先于实现里的模块门 / 只读门。未声明的
+/// 参数：进程内调用 400；经 HTTP 进来的告警不拒绝（[CtlCall.ignoredParams]，总方案 C1）。
 ///
 /// 表态参数（用户同意门）不由实现读：[OpSpec.bind] 时给每个表态参数一条 [OpGateRule]
 /// （何时需要、没表态回什么、表态后做什么），[FushiOp.run] 在调实现之前执行。
@@ -276,6 +277,12 @@ void validateOpSpec(OpSpec spec) {
     if (!names.add(p.name)) {
       throw ArgumentError('${spec.id}：参数 ${p.name} 重复声明');
     }
+    // 旧名与别的参数的正式名 / 旧名撞了，[OpArgs.parse] 建映射时会静默覆盖。
+    for (final String legacy in p.legacyNames) {
+      if (!names.add(legacy)) {
+        throw ArgumentError('${spec.id}：参数 ${p.name} 的旧名 $legacy 与别的参数名重复');
+      }
+    }
     if (p.userGate && p.type != OpParamType.boolean) {
       throw ArgumentError('${spec.id}：表态参数 ${p.name} 必须是布尔');
     }
@@ -350,6 +357,7 @@ class OpArgs extends CtlCall {
     super.query,
     super.body,
     super.fromModel,
+    super.ignoredParams,
   }) : _spread = spread;
 
   /// 这次调用的操作声明。
@@ -362,7 +370,8 @@ class OpArgs extends CtlCall {
   final Map<String, Object> _coerced = <String, Object>{};
 
   /// 唯一的参数解析入口：按 [spec] 的参数表读 [call] 的路径参数、body（优先）、query，
-  /// **当场**校验全部参数——未声明的参数（400 `未知参数：x`）、必填、类型、枚举、下限、
+  /// **当场**校验全部参数——未声明的参数（进程内调用 400 `未知参数：x`；经 HTTP 进来的
+  /// 调用记进 [CtlCall.ignoredParams]、告警不拒绝）、必填、类型、枚举、下限、
   /// http(s) 地址。HTTP 直连与进程内调用同一个口径。错误一律 [CtlFailure.badRequest]。
   ///
   /// [typedHandler]：实现用 [OpArgs] 的带类型取值读参数（[OpSpec.bind] 来路）。这时
@@ -374,15 +383,32 @@ class OpArgs extends CtlCall {
   static OpArgs parse(OpSpec spec, CtlCall call, {required bool typedHandler}) {
     final Map<String, OpParam> declared = <String, OpParam>{
       for (final OpParam p in spec.params)
-        if (!p.inPath) p.name: p,
+        if (!p.inPath) ...<String, OpParam>{
+          p.name: p,
+          for (final String legacy in p.legacyNames) legacy: p,
+        },
     };
+    for (final OpParam p in spec.params) {
+      for (final String legacy in p.legacyNames) {
+        if (_given(call, p.name) && _given(call, legacy)) {
+          throw CtlFailure.badRequest(
+            'give either ${p.name} or $legacy (legacy alias), not both',
+          );
+        }
+      }
+    }
     final OpParam? spread = spec.params
         .where((OpParam p) => p.spread)
         .firstOrNull;
     final Map<String, Object?> spreadValues = <String, Object?>{};
     for (final String key in <String>{...call.body.keys, ...call.query.keys}) {
       if (declared.containsKey(key)) continue;
-      if (spread == null) throw CtlFailure.badRequest('未知参数：$key');
+      if (spread == null) {
+        final List<String>? ignored = call.ignoredParams;
+        if (ignored == null) throw CtlFailure.badRequest('未知参数：$key');
+        ignored.add(key);
+        continue;
+      }
       spreadValues[key] = call.body[key] ?? call.query[key];
     }
     final OpArgs args = OpArgs._(
@@ -394,6 +420,7 @@ class OpArgs extends CtlCall {
       query: call.query,
       body: call.body,
       fromModel: call.fromModel,
+      ignoredParams: call.ignoredParams,
     );
     for (final OpParam param in spec.params) {
       final Object? raw = args._raw(param);
@@ -449,12 +476,21 @@ class OpArgs extends CtlCall {
     typedHandler: true,
   );
 
-  /// [param] 的原始值：路径段、`spread` 收到的键值、body（优先）或 query。
-  Object? _raw(OpParam param) => param.inPath
-      ? params[param.name]
-      : param.spread
-      ? (_spread.isEmpty ? null : _spread)
-      : body[param.name] ?? query[param.name];
+  /// [param] 的原始值：路径段、`spread` 收到的键值、body（优先）或 query；没给
+  /// [OpParam.name] 时按旧名（[OpParam.legacyNames]）找。
+  Object? _raw(OpParam param) {
+    if (param.inPath) return params[param.name];
+    if (param.spread) return _spread.isEmpty ? null : _spread;
+    for (final String name in <String>[param.name, ...param.legacyNames]) {
+      final Object? value = body[name] ?? query[name];
+      if (value != null) return value;
+    }
+    return null;
+  }
+
+  /// [call] 的 body 或 query 里给了 [name]（值不为 null）。
+  static bool _given(CtlCall call, String name) =>
+      call.body[name] != null || call.query[name] != null;
 
   Object? _value(OpParam param, Set<OpParamType> types) {
     if (!spec.params.any((OpParam p) => identical(p, param))) {

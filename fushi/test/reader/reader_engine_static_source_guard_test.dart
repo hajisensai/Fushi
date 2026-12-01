@@ -8,6 +8,7 @@ import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_mask.dart' show compactCode;
 
 /// 守卫：阅读器引擎 JS 的 per-nav 参数走 [ReaderEngineConfig] 运行时读取，引擎源码本身
 /// 只依赖 view-mode 与编译期常量。
@@ -37,7 +38,7 @@ void main() {
   group('1. 引擎源码与导航状态无关', () {
     test('引擎源码只由 view-mode 决定（memoize 的地基）', () {
       // ReaderEngineBundle 是 static、只收一个 ReaderViewMode：编译器保证引擎源码不可能
-      // 掺进 _settings / _initialProgress / MediaQuery 这类每次导航才知道的值。
+      // 掺进 _settings / 恢复目标 / MediaQuery 这类每次导航才知道的值。
       final String bundle = File(
         'lib/src/reader/reader_engine_bundle.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
@@ -323,45 +324,48 @@ void main() {
       );
     });
 
-    test('装章注入是一次往返：引擎 + boot + 光标 + 有声书桥 + 收藏高亮（各段独立失败域）', () {
-      // 实测那条通道的固定往返约 7.5ms、与载荷大小几乎无关；以前这里是串行五次往返。
-      final int start = webview.indexOf(
-        'final ReaderEngineConfig engineConfig =',
-      );
-      final int end = webview.indexOf(
-        'if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {',
-        start,
-      );
-      expect(start, isNonNegative);
-      expect(end, greaterThan(start));
-      final String region = webview.substring(start, end);
-      expect('evaluateJavascript('.allMatches(region).length, 1);
-      // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
-      // onInjectionSegmentFailed 报回 Dart）。
-      expect(region, contains('ReaderInjectionBatch('));
-      for (final String part in <String>[
-        'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
-        'ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig)',
-        // 晚到的光标重锚经 deferred 记在本段名下回报（ReaderInjectionBatch）。
-        'whenInitialRestoreSettled(',
-        'deferred(function() {',
-        'readerCaretReanchorScript(',
-        'ReaderInjectionSegment.audiobookBridge: audiobookBridge.script',
-        'ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript',
-        'ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(',
-      ]) {
-        expect(region, contains(part));
-      }
-      // 注入之后不再有逐块的补发往返。
-      final String tail = webview.substring(
-        end,
-        webview.indexOf('_lastSyncedWidth = _paginatedWidth;', end),
-      );
-      expect(tail.contains('evaluateJavascript'), isFalse);
-      expect(tail.contains('HighlightBridge.inject'), isFalse);
-      expect(tail.contains('_caretReanchor('), isFalse);
-      expect(tail.contains('_applyChapterHighlights('), isFalse);
-    });
+    test(
+      '装章注入是一次往返：引擎 + boot + 光标 + 有声书桥 + 收藏高亮（各段只隔离运行时异常，语法错误整批不执行、由成败表缺失归因）',
+      () {
+        // 实测那条通道的固定往返约 7.5ms、与载荷大小几乎无关；以前这里是串行五次往返。
+        final int start = webview.indexOf(
+          'final ReaderEngineConfig engineConfig =',
+        );
+        final int end = webview.indexOf(
+          'if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {',
+          start,
+        );
+        expect(start, isNonNegative);
+        expect(end, greaterThan(start));
+        final String region = compactCode(webview.substring(start, end));
+        expect('evaluateJavascript('.allMatches(region).length, 1);
+        // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
+        // onInjectionSegmentFailed 报回 Dart）。
+        expect(region, contains('ReaderInjectionBatch('));
+        for (final String part in <String>[
+          'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
+          'ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig)',
+          // 晚到的光标重锚经 deferred 记在本段名下回报（ReaderInjectionBatch）。
+          'whenInitialRestoreSettled(',
+          'deferred(function() {',
+          'readerCaretReanchorScript(',
+          'ReaderInjectionSegment.audiobookBridge: audiobookBridge.script',
+          'ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript',
+          'ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(',
+        ]) {
+          expect(region, contains(compactCode(part)));
+        }
+        // 注入之后不再有逐块的补发往返。
+        final String tail = webview.substring(
+          end,
+          webview.indexOf('_lastSyncedWidth = _paginatedWidth;', end),
+        );
+        expect(tail.contains('evaluateJavascript'), isFalse);
+        expect(tail.contains('HighlightBridge.inject'), isFalse);
+        expect(tail.contains('_caretReanchor('), isFalse);
+        expect(tail.contains('_applyChapterHighlights('), isFalse);
+      },
+    );
   });
 
   group('5. 生成的 JS 真能解析（node --check）', () {

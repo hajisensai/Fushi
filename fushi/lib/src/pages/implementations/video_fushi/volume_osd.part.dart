@@ -344,10 +344,7 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
           builder: (BuildContext _, _VideoLevelHudState? hud, __) {
             return AnimatedSwitcher(
               // eink 下归零（墨水屏残影，UI 巡检 PR-4）。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 160),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               child: hud == null
                   ? const SizedBox.shrink()
                   : switch (hud.kind) {
@@ -386,9 +383,9 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
                       return IgnorePointer(
                         child: AnimatedSwitcher(
                           // eink 下归零（墨水屏残影，UI 巡检 PR-4）。
-                          duration: einkSafeDuration(
+                          duration: fushiMotionDuration(
                             context,
-                            const Duration(milliseconds: 180),
+                            FushiMotion.short,
                           ),
                           // M3E 进场（与底部 FushiToast 同一手感）：淡入 + 从左上角
                           // 锚点由 0.86 弹到 1（spatialFast 带一点过冲）；退场反向。

@@ -88,7 +88,7 @@ Future<String> _seedVideo(VideoBookRepository repo, Directory dir) async {
     '${videoPath.substring(0, videoPath.lastIndexOf('.'))}.srt',
   ).writeAsString(cuesToSrt(cues));
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('covered-home'),

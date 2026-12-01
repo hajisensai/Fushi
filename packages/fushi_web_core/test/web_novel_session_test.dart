@@ -9,8 +9,6 @@ import 'package:fushi_web_core/testing.dart';
 import 'package:test/test.dart';
 
 void main() {
-  setUpAll(useDevFushiWebCoreLibrary);
-
   final Directory? vectors = locateWebCoreVectors();
   Uint8List input(String file) =>
       File('${vectors!.path}/article/inputs/$file').readAsBytesSync();

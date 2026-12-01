@@ -28,6 +28,7 @@ import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:path/path.dart' as p;
@@ -899,7 +900,7 @@ void main() {
       final String oldFile = p.join(tmp.path, 'manual', 'Inbox', '01.mkv');
       _video(oldFile, fill: 5);
       final VideoBookRepository repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value<String>('video/01'),
           title: const Value<String>('01'),

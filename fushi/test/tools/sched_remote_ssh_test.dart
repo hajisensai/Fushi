@@ -679,7 +679,8 @@ void main() {
   test('probe reads the shim\'s hello', () async {
     t.reply = (_Call c) => _ok(
       'os=linux\nflutter=3.50.0\ncores=16\nfree_mem_mb=9000\n'
-      'free_disk_gb=12\nmax_slots=2\npaused=no\nanalyze=yes\n',
+      'free_disk_gb=12\nmax_slots=2\npaused=no\nanalyze=yes\n'
+      'mem_total_mb=15917\n',
     );
     final SchedProbe p = await node.probe();
     expect(t.calls.single.remote, 'hello');
@@ -687,6 +688,7 @@ void main() {
     expect(p.flutterVersion, '3.50.0');
     expect(p.paused, isFalse);
     expect(p.freeDiskGb, 12);
+    expect(p.memTotalMb, 15917);
     expect(p.minFreeDiskGb, 20, reason: 'the default when hello does not say');
     expect(p.unhealthyWhy, contains('only 12 GB free disk'));
 
@@ -695,6 +697,11 @@ void main() {
     );
     final SchedProbe paused = await node.probe();
     expect(paused.minFreeDiskGb, 40);
+    expect(
+      paused.memTotalMb,
+      isNull,
+      reason: 'a shim older than mem_total_mb: RAM unknown',
+    );
     expect(paused.unhealthyWhy, 'paused by its owner');
 
     t.reply = (_Call c) => _fail(255, 'ssh: Could not resolve hostname\n');
@@ -867,14 +874,94 @@ void main() {
       expect(t.calls.last.remote, contains('worker_run.sh itest'));
       expect(t.calls.last.remote, contains(tenure));
 
+      // The ceiling goes to the worker; what its work took comes back and
+      // is not output of the step.
+      t.reply = (_Call c) => c.remote.contains('worker_analyze.sh')
+          ? (
+              out: 'No issues found!\n',
+              err:
+                  '::fushi-dist over-cap:: 13928 14100\n'
+                  '::fushi-dist peak-mb:: 14100\n',
+              exit: 143,
+            )
+          : trusted(c);
+      final List<String> logged = <String>[];
+      final SchedRemoteResult capped = await node.run(
+        1,
+        const SchedAnalyzeWork(
+          options: <String>[],
+          paths: <String>['fushi/lib'],
+          tool: 'flutter',
+          dir: 'fushi',
+        ),
+        const <String>['fushi/lib'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: logged.add,
+        memory: const SchedRemoteMemory(
+          capMb: 13928,
+          needMb: 9984,
+          floorMb: 2048,
+        ),
+      );
+      expect(
+        t.calls.last.remote,
+        contains(
+          'DIST_MEM_CAP_MB=13928 DIST_MEM_NEED_MB=9984 '
+          'DIST_MEM_FLOOR_MB=2048 bash',
+        ),
+      );
+      expect(capped.peakMb, 14100);
+      expect(capped.overCap, (capMb: 13928, seenMb: 14100));
+      expect(capped.memShort, isNull);
+      expect(node.checksMemory, isTrue);
+
+      // The machine had no room for it: nothing ran, and it says why.
+      t.reply = (_Call c) => c.remote.contains('worker_analyze.sh')
+          ? (
+              out: '',
+              err: '::fushi-dist mem-short:: 9984 9908 1000 2048\n',
+              exit: 77,
+            )
+          : trusted(c);
+      final SchedRemoteResult refused = await node.run(
+        1,
+        const SchedAnalyzeWork(
+          options: <String>[],
+          paths: <String>['fushi/lib'],
+          tool: 'flutter',
+          dir: 'fushi',
+        ),
+        const <String>['fushi/lib'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: logged.add,
+        memory: const SchedRemoteMemory(
+          capMb: 13928,
+          needMb: 9984,
+          floorMb: 2048,
+        ),
+      );
+      expect(refused.memShort, (
+        needMb: 9984,
+        availMb: 9908,
+        heldMb: 1000,
+        floorMb: 2048,
+      ));
+      expect(refused.infra, contains('9908 MB available'));
+      t.reply = trusted;
+
       await node.release(1);
       expect(t.calls.last.remote, contains('bash -s -- drop'));
       expect(t.calls.last.remote, endsWith(tenure));
     });
 
     test('probe asks flutter and df under the configured PATH', () async {
-      t.reply = (_Call c) => _ok('flutter=3.50.0\nfree_disk_gb=300\n');
+      t.reply = (_Call c) =>
+          _ok('flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n');
       final SchedProbe p = await node.probe();
+      expect(t.calls.single.remote, contains('mem_total_mb='));
+      expect(p.memTotalMb, 16384);
       expect(
         t.calls.single.remote,
         startsWith('export PATH="\$HOME/flutter/bin'),

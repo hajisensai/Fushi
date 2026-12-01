@@ -71,7 +71,7 @@ void main() {
         final String json = jsonEncode(
           episodes.map((PlaylistEntry e) => e.toJson()).toList(),
         );
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: const Value(_kBookUid),
             title: const Value('itest pos restore'),

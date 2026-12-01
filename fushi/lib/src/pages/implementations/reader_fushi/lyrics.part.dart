@@ -281,13 +281,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 照常能退出歌词模式，下一次触发会重装。
   Future<void> _loadLyricsPage() async {
     try {
-      await _loadLyricsPageUnguarded();
+      await _loadLyricsPageBody();
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.loadLyricsPage', e, stack);
     }
   }
 
-  Future<void> _loadLyricsPageUnguarded() async {
+  Future<void> _loadLyricsPageBody() async {
     final InAppWebViewController? lyricsController = _lyricsController;
     if (lyricsController == null || _audiobookController == null) return;
     final int loadGeneration = ++_lyricsLoadGeneration;
@@ -1664,9 +1664,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       _pendingLyricsHintOnReady = false;
       _showLyricsModeHintIfNeeded();
     }
-    // 动画开关（系统「减少动态效果」/ 墨水屏）：弹簧滚动改为直接落位。
-    final bool reduceMotion =
-        MediaQuery.disableAnimationsOf(context) || appModel.einkMode;
+    // 动画开关（系统「减弱动态效果」/ 墨水屏，判据唯一来源 fushiMotionEnabled）：
+    // 弹簧滚动改为直接落位。
+    final bool reduceMotion = !fushiMotionEnabled(context);
     final LyricsHtmlTheme? theme = _lyricsHtmlTheme;
     await controller.evaluateJavascript(
       source:
@@ -1802,7 +1802,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     // transparentBackground），就绪后淡入。
     final Widget faded = AnimatedOpacity(
       opacity: _lyricsPageReady ? 1 : 0,
-      duration: const Duration(milliseconds: 180),
+      duration: fushiMotionDuration(context, FushiMotion.short),
       // renderer 死亡后换代重建（[_lyricsWebViewDeathGuard.rebuildKey]），挂在
       // WebView 之上，不动 `fushi_lyrics_webview` 这个 finder 锚点。
       child: KeyedSubtree(

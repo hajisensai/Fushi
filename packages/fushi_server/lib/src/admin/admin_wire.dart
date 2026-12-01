@@ -83,6 +83,14 @@ CtlReply _asReply(Object? result) => result is CtlReply
     ? result
     : CtlReply(200, result ?? const <String, Object?>{'ok': true});
 
+/// engine 共用操作的拒绝（[CtlFailure]）编码成 admin 的错误体：`{error, reason}`（`error`
+/// 是给人看的消息，`reason` 是各宿主一致的短码；与复习库端点同形）。
+CtlReply adminFailureReply(CtlFailure failure) =>
+    CtlReply(failure.status, <String, Object?>{
+      'error': failure.message ?? failure.code,
+      'reason': failure.code,
+    });
+
 /// admin 的路由表：登记端点、HTTP 分发、进程内调用。
 class AdminRouteTable {
   AdminRouteTable({required AdminErrorMapper onError}) : _onError = onError;
@@ -174,6 +182,21 @@ class AdminRouteTable {
     );
     _add(null, wrapped, body);
     _engineRoutes.add(wrapped);
+  }
+
+  /// 登记一组跨宿主共用的 engine 操作（架构重构 C3：订阅、宿主任务……同一份声明与实现
+  /// 也挂在 app 控制通道 / 互联 host 上）：路由由操作派生，拒绝编码成 admin 的错误体
+  /// （[adminFailureReply]）。GET / DELETE 不读 body。
+  void engineOps(Iterable<FushiOp> ops) {
+    for (final FushiOp op in ops) {
+      engine(
+        op.route,
+        op.decl.method == 'GET' || op.decl.method == 'DELETE'
+            ? AdminBody.none
+            : AdminBody.object,
+        onFailure: adminFailureReply,
+      );
+    }
   }
 
   Future<shelf.Response> handle(shelf.Request request) =>

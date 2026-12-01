@@ -871,6 +871,51 @@ void main() {
       expect(bind(_fetch).spec.needsConfirmation, isTrue);
     });
 
+    test('旧名与别的参数的正式名 / 旧名撞名：bind 抛错', () {
+      OpSpec withParams(List<OpParam> params) => OpSpec(
+        id: 'thing.peek',
+        method: 'GET',
+        pattern: '/api/admin/peek',
+        summary: 'Peek.',
+        params: params,
+      );
+      expect(
+        () => bind(
+          withParams(<OpParam>[
+            OpParam.string('a', description: 'x', legacyNames: <String>['b']),
+            OpParam.string('b', description: 'x'),
+          ]),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => bind(
+          withParams(<OpParam>[
+            OpParam.string('a', description: 'x', legacyNames: <String>['old']),
+            OpParam.string('b', description: 'x', legacyNames: <String>['old']),
+          ]),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => bind(
+          withParams(<OpParam>[
+            OpParam.string('a', description: 'x', legacyNames: <String>['a']),
+          ]),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        bind(
+          withParams(<OpParam>[
+            OpParam.string('a', description: 'x', legacyNames: <String>['old']),
+            OpParam.string('b', description: 'x'),
+          ]),
+        ).spec.params.length,
+        2,
+      );
+    });
+
     test('名字是地址类的参数必须显式选语义角色（默认拒绝）', () {
       for (final String name in <String>[
         'url',

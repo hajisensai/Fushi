@@ -87,7 +87,7 @@ void main() {
       );
       expect(
         src.contains(
-          '_chapterAdvanceDirection = chapter > _currentChapter ? 1 : -1;',
+          '_chapterAdvanceDirection = chapter > previousChapter ? 1 : -1;',
         ),
         isTrue,
         reason: '方向必须在唯一的导航采样点 _beginNavigation 更新',

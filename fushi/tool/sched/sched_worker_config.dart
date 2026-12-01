@@ -462,6 +462,138 @@ const Duration kDistTakeGrace = Duration(seconds: 90);
 /// output.
 const String kDistAliveMarker = '::fushi-dist alive::';
 
+/// The line a worker script writes to stderr as its work ends
+/// (worker_proc.sh `WP_PEAK`): `<marker> <MB>`, the most memory its work's
+/// process groups took together, sampled every 2 s (resident set of every
+/// process in the group: the remote counterpart of this machine's Job
+/// peak). Not part of the step's output.
+const String kDistPeakMarker = '::fushi-dist peak-mb::';
+
+/// The line a worker script writes to stderr when its sampler ended the
+/// work for passing its ceiling DIST_MEM_CAP_MB (worker_proc.sh
+/// `WP_OVER_CAP`): `<marker> <cap MB> <seen MB>`.
+const String kDistOverCapMarker = '::fushi-dist over-cap::';
+
+/// The line a worker script writes to stderr when the machine cannot give
+/// its work the memory the scheduler estimated (worker_proc.sh
+/// `WP_MEM_SHORT`, wp_mem_admit): `<marker> <need> <available> <held>
+/// <floor>` in MB -- what the machine had available, what other admitted
+/// works still hold back, and what is to stay free. The script then exits
+/// [kDistMemShortExit] without starting anything.
+const String kDistMemShortMarker = '::fushi-dist mem-short::';
+const int kDistMemShortExit = 77;
+
+/// The worker script, checkout-relative, that admits a work by the
+/// machine's memory (wp_mem_admit). A batch runs the copy in its own
+/// snapshot, not this tool's.
+const String kDistWorkerProcPath = 'fushi/tool/dist_test/worker_proc.sh';
+
+/// Whether a worker_proc.sh ([script], a snapshot's copy) admits each work
+/// by the machine's available memory: it declares the refusal marker
+/// ([kDistMemShortMarker], `WP_MEM_SHORT`) that wp_mem_admit writes. Older
+/// copies ignore DIST_MEM_NEED_MB and start whatever they are sent.
+bool distWorkerProcAdmitsMemory(String script) =>
+    script.contains("WP_MEM_SHORT='$kDistMemShortMarker'");
+
+/// Whether the worker scripts of the commit [commit] in the repository
+/// [repoRoot] (a job's snapshot) admit each work by the machine's memory
+/// ([distWorkerProcAdmitsMemory] of its [kDistWorkerProcPath]). Throws
+/// [DistWorkerError] when git cannot read it.
+Future<bool> distSnapshotAdmitsMemory({
+  required String repoRoot,
+  required String commit,
+}) async {
+  final ProcessResult r = await Process.run('git', <String>[
+    '-C',
+    repoRoot,
+    'cat-file',
+    'blob',
+    '$commit:$kDistWorkerProcPath',
+  ], stdoutEncoding: utf8);
+  if (r.exitCode != 0) {
+    throw DistWorkerError(
+      'git cat-file $commit:$kDistWorkerProcPath in $repoRoot: '
+      '${'${r.stderr}'.trim()}',
+    );
+  }
+  return distWorkerProcAdmitsMemory('${r.stdout}');
+}
+
+/// What a worker said about the machine's memory when it refused a work
+/// ([kDistMemShortMarker]), in MB.
+typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});
+
+/// What a worker's memory lines say ([distWorkerMemoryLine]).
+typedef DistWorkerMemory = ({
+  int? peakMb,
+  ({int capMb, int seenMb})? overCap,
+  DistMemShort? memShort,
+});
+
+/// What a worker's memory lines in [line] say: its peak, that it passed
+/// its ceiling, or that the machine could not admit it; null for any other
+/// line.
+DistWorkerMemory? distWorkerMemoryLine(String line) {
+  final String l = line.trim();
+  List<int>? numbers(String marker, int count) {
+    if (!l.startsWith('$marker ')) return null;
+    final List<int?> w = <int?>[
+      for (final String s
+          in l.substring(marker.length).trim().split(RegExp(r'\s+')))
+        int.tryParse(s),
+    ];
+    if (w.length != count || w.contains(null)) return null;
+    return <int>[for (final int? n in w) n!];
+  }
+
+  final List<int>? peak = numbers(kDistPeakMarker, 1);
+  if (peak != null) return (peakMb: peak[0], overCap: null, memShort: null);
+  final List<int>? over = numbers(kDistOverCapMarker, 2);
+  if (over != null) {
+    return (
+      peakMb: null,
+      overCap: (capMb: over[0], seenMb: over[1]),
+      memShort: null,
+    );
+  }
+  final List<int>? short = numbers(kDistMemShortMarker, 4);
+  if (short != null) {
+    return (
+      peakMb: null,
+      overCap: null,
+      memShort: (
+        needMb: short[0],
+        availMb: short[1],
+        heldMb: short[2],
+        floorMb: short[3],
+      ),
+    );
+  }
+  return null;
+}
+
+/// Output of a prepare that says the machine itself refuses what every
+/// prepare needs, whatever the snapshot: the line that says so, or null.
+/// Such a node is unhealthy for [kSchedMachineFailureFor] instead of being
+/// tried again with every new dependency set (2026-12-02: wight-win failed
+/// 139 of 140 batches in `pub get`, "untrusted mount point", errno 448 --
+/// Windows refusing to traverse the junctions under .dart_tool in that
+/// session, BUG-5745).
+String? distMachineFailureLine(String output) {
+  for (final String line in output.split('\n')) {
+    final String l = line.toLowerCase();
+    if (l.contains('untrusted mount point') ||
+        l.contains('errno = 448') ||
+        line.contains('不受信任的装入点')) {
+      return line.trim();
+    }
+  }
+  return null;
+}
+
+/// How long a node whose prepare hit [distMachineFailureLine] takes no work.
+const Duration kSchedMachineFailureFor = Duration(hours: 6);
+
 /// [stderr] of a `--progress` git command with each `\r`-redrawn line
 /// reduced to its last state (the log keeps what was finally shown).
 String distCollapseProgress(String stderr) => stderr

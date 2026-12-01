@@ -172,12 +172,12 @@ import 'package:fushi/src/reader/reader_audio_position.dart';
 import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
-import 'package:fushi/src/reader/reader_chapter_install.dart';
-import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/reader/reader_js_router.dart';
+import 'package:fushi/src/reader/reader_chapter_install.dart';
+import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/page_curl/page_curl.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
@@ -1917,7 +1917,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // 树。只随 _book 失效，故这两个字段总是成对写。
   List<TtuTocEntry>? _ttuTocCache;
   EpubBook? _ttuTocCacheBook;
-  // 目录锚点的章内字符偏移（[computeTocAnchorCharOffsets]），开书后后台算，落定
+  // 目录锚点的章内字符偏移（[OpenedEpubBook.tocAnchorCharOffsets]），开书后后台算，落定
   // 即作废 _ttuTocCache 让目录项带上偏移；只对 _tocAnchorOffsetsBook 那本有效。
   Map<String, int>? _tocAnchorCharOffsets;
   EpubBook? _tocAnchorOffsetsBook;
@@ -4692,9 +4692,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   Widget _buildChapterTransitionOverlay(Color backgroundColor) {
     final MemoryImage? snapshot = _chapterTransitionSnapshot;
     if (snapshot == null) return ColoredBox(color: backgroundColor);
-    final Duration fadeDuration = appModel.einkMode
-        ? Duration.zero
-        : const Duration(milliseconds: 140);
+    final Duration fadeDuration = fushiMotionDuration(
+      context,
+      _kChapterTransitionFade,
+    );
     return IgnorePointer(
       child: ColoredBox(
         color: backgroundColor,
@@ -6045,3 +6046,7 @@ class ReaderLyricsModeHintDialog extends StatelessWidget {
     );
   }
 }
+
+/// 换章快照淡出时长（经 [fushiMotionDuration] 门控：墨水屏与系统「减弱动态效果」
+/// 下瞬时撤掉，原先只看墨水屏）。
+const Duration _kChapterTransitionFade = Duration(milliseconds: 140);

@@ -301,7 +301,7 @@ enum _AppleRefreshMode { idle, drag, refresh, done }
 /// 菊花在 [edgeOffset] 下 16 处随距离逐格显现，拉过
 /// [_AppleRefreshIndicator.triggerDistance] 触发（中等触感），刷新期间内容停在
 /// [_AppleRefreshIndicator.holdExtent] 高处；完成后菊花缩小、内容以 Apple
-/// spatial 弹簧收回（[FushiMotionScheme.apple]，不过冲形变）。
+/// spatial 弹簧收回（Apple 设计系统的 [FushiMotionScheme]，不过冲形变）。
 class _AppleRefreshIndicator extends StatefulWidget {
   const _AppleRefreshIndicator({
     required this.onRefresh,

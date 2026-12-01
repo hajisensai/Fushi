@@ -108,13 +108,13 @@ void main() {
     () {
       final String spread = _functionSource(
         src,
-        'void _onSpreadReady(int generation) {',
+        'void _acceptSpreadReady({required int reportedGeneration}) {',
         '\n  }\n',
       );
       expect(
         spread.replaceAll(RegExp(r'\s+'), ''),
         contains(
-          'RestoreCompleted(reportedGeneration:generation,'
+          'RestoreCompleted(reportedGeneration:reportedGeneration,'
           'surface:RestoreSurface.spread,',
         ),
         reason:

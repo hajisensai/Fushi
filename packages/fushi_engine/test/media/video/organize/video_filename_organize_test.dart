@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize.dart';
@@ -30,9 +31,14 @@ class _FakeBackend
     required this.files,
     this.failListing = false,
     this.refuseIndex,
-  });
+    String? diskRoot,
+  }) : diskRoot = diskRoot ?? savePath;
 
+  /// 后端坐标的保存目录（报给调用方的 save_path）。
   final String savePath;
+
+  /// 引擎动文件时实际落在本机的目录（远端 qB 经路径映射才是本机路径）。
+  final String diskRoot;
   final List<TorrentFileEntry> files;
   final bool failListing;
   final int? refuseIndex;
@@ -76,12 +82,12 @@ class _FakeBackend
     );
     // 与 libtorrent `rename_file` 一样：新相对路径可以带目录，引擎自己建。
     final String target = p.joinAll(<String>[
-      savePath,
+      diskRoot,
       ...p.posix.split(newPath),
     ]);
     Directory(p.dirname(target)).createSync(recursive: true);
     File(
-      p.joinAll(<String>[savePath, ...p.posix.split(file.name)]),
+      p.joinAll(<String>[diskRoot, ...p.posix.split(file.name)]),
     ).renameSync(target);
     files[files.indexOf(file)] = TorrentFileEntry(
       name: newPath,
@@ -93,11 +99,74 @@ class _FakeBackend
   }
 
   @override
+  Future<TorrentProbeOutcome> probeConnection() async => failListing
+      ? const TorrentProbeOutcome.failed('backend offline')
+      : const TorrentProbeOutcome.ok('fake');
+
+  @override
   void close() {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+/// 一颗种子都没有的后端（落点那一台、或连不上时按容错契约回空列表的那台）。
+class _EmptyBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
+  _EmptyBackend({this.probe = const TorrentProbeOutcome.ok('empty')});
+
+  final TorrentProbeOutcome probe;
+  final List<String> renameCalls = <String>[];
+
+  @override
+  Future<TorrentProbeOutcome> probeConnection() async => probe;
+
+  @override
+  Future<bool> prepareCategory(String category) async => true;
+
+  @override
+  Future<bool> addTorrent(
+    String magnetOrUrl, {
+    required String category,
+    String? savePath,
+    bool sequential = false,
+    bool firstLastPiecePrio = false,
+  }) async => false;
+
+  @override
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
+
+  @override
+  Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
+      const <TorrentFileEntry>[];
+
+  @override
+  Future<TorrentStorageResult> renameFile(
+    String torrentId,
+    int fileIndex,
+    String newPath,
+  ) async {
+    renameCalls.add('$torrentId#$fileIndex->$newPath');
+    return const TorrentStorageResult.failure('no such torrent');
+  }
+
+  @override
+  Future<TorrentStorageResult> moveStorage(
+    String torrentId,
+    String newSavePath,
+  ) async => const TorrentStorageResult.failure('no such torrent');
+
+  @override
+  void close() {}
+}
+
+/// 只有一台外接 qB 的后端视图。
+RoutedTorrentBackend _single(TorrentBackend backend) =>
+    RoutedTorrentBackend.single('qbittorrent', backend);
 
 void main() {
   group('规范名与 sidecar 认领（纯函数）', () {
@@ -279,28 +348,6 @@ void main() {
     });
   });
 
-  test('何时去问下载后端：确定不可能有种子时不问（不为改名去建 session）', () {
-    bool consult({
-      bool downloads = true,
-      bool embedded = true,
-      bool alive = false,
-      bool resume = false,
-      String qb = '',
-    }) => videoFilenameOrganizeShouldConsultBackend(
-      downloadsAvailable: downloads,
-      embeddedSelected: embedded,
-      embeddedSessionAlive: alive,
-      embeddedHasResumeFiles: resume,
-      qbBaseUrl: qb,
-    );
-    expect(consult(), isFalse, reason: '内置引擎没 session 也没 resume = 没有种子');
-    expect(consult(alive: true), isTrue);
-    expect(consult(resume: true), isTrue, reason: '有待恢复的种子，改名必须进引擎');
-    expect(consult(downloads: false, alive: true), isFalse);
-    expect(consult(embedded: false), isFalse, reason: '外接 qb 没配地址');
-    expect(consult(embedded: false, qb: 'http://127.0.0.1:8080'), isTrue);
-  });
-
   group('VideoFilenameOrganizeService', () {
     late Directory tmp;
     late FushiDatabase db;
@@ -441,8 +488,8 @@ void main() {
       );
       final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
         database: db,
-        backendFactory: () => backend,
-        pathMappings: () async => const <VideoDownloadPathMapping>[],
+        backendFactory: () => _single(backend),
+        pathMappings: (String _) async => const <VideoDownloadPathMapping>[],
       );
       final VideoFilenameOrganizePlan plan = await service.plan(<String>[
         'video/re',
@@ -474,10 +521,12 @@ void main() {
     test('后端连不上：标 unverified，未确认就执行直接拒绝；确认后照常改', () async {
       final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
         database: db,
-        backendFactory: () => _FakeBackend(
-          savePath: dir,
-          files: <TorrentFileEntry>[],
-          failListing: true,
+        backendFactory: () => _single(
+          _FakeBackend(
+            savePath: dir,
+            files: <TorrentFileEntry>[],
+            failListing: true,
+          ),
         ),
       );
       final VideoFilenameOrganizePlan plan = await service.plan(<String>[
@@ -499,6 +548,118 @@ void main() {
       expect(File(newVideo()).existsSync(), isTrue);
     });
 
+    test('种子落在另一台后端（auto 落点翻转后的 qB）：合并核对、按那台的映射换坐标、改名分派到那台', () async {
+      // 当前落点是内置引擎（里面没有这颗），文件在 qB 上做种。以前只问落点那一台：
+      // 列不到 → 判 verified 且没有种子 → 直接改磁盘，qB 的做种当场断。
+      final _EmptyBackend embedded = _EmptyBackend();
+      final _FakeBackend qb = _FakeBackend(
+        savePath: '/qb/downloads',
+        diskRoot: p.join(tmp.path, 'dl'),
+        files: <TorrentFileEntry>[
+          TorrentFileEntry(
+            name: 'Bocchi/${p.basename(video)}',
+            size: 4,
+            progress: 1,
+            index: 0,
+          ),
+        ],
+      );
+      final List<String> mappingsAskedFor = <String>[];
+      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+        database: db,
+        backendFactory: () => RoutedTorrentBackend(
+          primary: RoutedTorrentBackendMember('embedded', () => embedded),
+          holders: <RoutedTorrentBackendMember>[
+            RoutedTorrentBackendMember('embedded', () => embedded),
+            RoutedTorrentBackendMember('qbittorrent', () => qb),
+          ],
+          unreachable: const <String>[],
+        ),
+        pathMappings: (String backend) async {
+          mappingsAskedFor.add(backend);
+          // 只有 qB 那台的配置档把它的坐标映射到本机。
+          return backend == 'qbittorrent'
+              ? <VideoDownloadPathMapping>[
+                  VideoDownloadPathMapping(
+                    remoteRoot: '/qb/downloads',
+                    localRoot: p.join(tmp.path, 'dl'),
+                  ),
+                ]
+              : const <VideoDownloadPathMapping>[];
+        },
+      );
+      final VideoFilenameOrganizePlan plan = await service.plan(<String>[
+        'video/re',
+      ]);
+      expect(plan.torrentCheck, VideoFilenameTorrentCheck.verified);
+      expect(plan.items.single.isSeeding, isTrue);
+      expect(mappingsAskedFor, <String>['qbittorrent']);
+
+      final VideoFilenameOrganizeResult result = await service.apply(plan);
+      expect(
+        result.renamedCount,
+        1,
+        reason: '${result.failures.map((o) => o.error)}',
+      );
+      expect(embedded.renameCalls, isEmpty, reason: '改名不得落到落点那一台');
+      expect(qb.renameCalls, <String>[
+        'abc123#0->Bocchi/${p.basename(newVideo())}',
+      ]);
+    });
+
+    test('可能有内容的后端此刻不可用：说不清，不当成没有种子', () async {
+      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+        database: db,
+        backendFactory: () => RoutedTorrentBackend(
+          primary: RoutedTorrentBackendMember(
+            'qbittorrent',
+            () => _EmptyBackend(),
+          ),
+          holders: <RoutedTorrentBackendMember>[
+            RoutedTorrentBackendMember('qbittorrent', () => _EmptyBackend()),
+          ],
+          unreachable: const <String>['embedded'],
+        ),
+      );
+      final VideoFilenameOrganizePlan plan = await service.plan(<String>[
+        'video/re',
+      ]);
+      expect(plan.torrentCheck, VideoFilenameTorrentCheck.unverified);
+      expect(plan.torrentCheckError, contains('embedded'));
+    });
+
+    test('持有者连得上却列不全（容错契约下的空列表）：探测失败即说不清', () async {
+      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+        database: db,
+        backendFactory: () => RoutedTorrentBackend.single(
+          'qbittorrent',
+          _EmptyBackend(probe: const TorrentProbeOutcome.failed('refused')),
+        ),
+      );
+      final VideoFilenameOrganizePlan plan = await service.plan(<String>[
+        'video/re',
+      ]);
+      expect(plan.torrentCheck, VideoFilenameTorrentCheck.unverified);
+      expect(plan.torrentCheckError, contains('qbittorrent (refused)'));
+    });
+
+    test('配置容得下的后端里没有一台可能有种子：不问后端', () async {
+      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+        database: db,
+        backendFactory: () => RoutedTorrentBackend(
+          primary: RoutedTorrentBackendMember('embedded', () {
+            throw StateError('must not open the enqueue backend');
+          }),
+          holders: const <RoutedTorrentBackendMember>[],
+          unreachable: const <String>[],
+        ),
+      );
+      final VideoFilenameOrganizePlan plan = await service.plan(<String>[
+        'video/re',
+      ]);
+      expect(plan.torrentCheck, VideoFilenameTorrentCheck.noBackend);
+    });
+
     test('中途失败：已改的逆序撤回，库一个字节不动', () async {
       // 视频不在种子里（直接改磁盘先成功），字幕在种子里但引擎拒绝。
       final _FakeBackend backend = _FakeBackend(
@@ -515,7 +676,7 @@ void main() {
       );
       final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
         database: db,
-        backendFactory: () => backend,
+        backendFactory: () => _single(backend),
       );
       final VideoFilenameOrganizeResult result = await service.apply(
         await service.plan(<String>['video/re']),
@@ -1056,8 +1217,8 @@ void main() {
       final _FakeBackend inside = backendAt(root, relative);
       final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
         database: db,
-        backendFactory: () => inside,
-        pathMappings: () async => const <VideoDownloadPathMapping>[],
+        backendFactory: () => _single(inside),
+        pathMappings: (String _) async => const <VideoDownloadPathMapping>[],
       );
       final VideoFilenameOrganizePlan plan = await service.plan(<String>[
         'video/re',
@@ -1079,8 +1240,8 @@ void main() {
 
       final VideoFilenameOrganizeService narrow = VideoFilenameOrganizeService(
         database: db,
-        backendFactory: () => backendAt(oldDir, p.basename(video)),
-        pathMappings: () async => const <VideoDownloadPathMapping>[],
+        backendFactory: () => _single(backendAt(oldDir, p.basename(video))),
+        pathMappings: (String _) async => const <VideoDownloadPathMapping>[],
       );
       final VideoFilenameOrganizePlan blocked = await narrow.plan(<String>[
         'video/re',

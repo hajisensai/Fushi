@@ -20,7 +20,6 @@ ReaderSearchJumpAction decideReaderSearchJump({
   return ReaderSearchJumpAction.evaluateNow;
 }
 
-
 /// Last-write-wins queue for a precise locate bound to a navigation generation.
 ///
 /// Search results can be selected again after the logical current chapter has

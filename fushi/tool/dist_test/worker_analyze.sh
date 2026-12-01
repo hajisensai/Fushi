@@ -85,11 +85,12 @@ if [ "$app" = yes ]; then
   # (build/shaderbundles/, untracked hook output) as assets and analyze runs
   # no build hook: build them with the app's own hook first, its output on
   # stderr so stdout stays the analyzer's (tool/gen_shader_bundles.dart).
-  "$dart_bin" tool/gen_shader_bundles.dart >&2 < /dev/null &
-  pid=$!
+  wp_spawn "$dart_bin" tool/gen_shader_bundles.dart >&2 < /dev/null
+  pid=$wp_child
   wp_holder "$state" analyze "$pid"
-  wait "$pid"
+  wp_wait "$pid"
   gen=$?
+  wp_reap "$pid"
   if [ "$gen" -ne 0 ]; then
     echo "error: tool/gen_shader_bundles.dart failed (exit $gen)" >&2
     wp_work_end "$state"
@@ -99,13 +100,14 @@ fi
 
 cd "$root/$dir" || { wp_work_end "$state"; exit 2; }
 if [ "$tool" = flutter ]; then
-  flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null &
+  wp_spawn flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null
 else
-  "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null &
+  wp_spawn "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null
 fi
-pid=$!
+pid=$wp_child
 wp_holder "$state" analyze "$pid"
-wait "$pid"
+wp_wait "$pid"
 rc=$?
+wp_reap "$pid"
 wp_work_end "$state"
 exit "$rc"

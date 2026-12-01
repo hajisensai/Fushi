@@ -1,3 +1,6 @@
+export 'package:fushi_engine/sync/downloads/host_download_host.dart'
+    show videoDownloadJobCanResume, videoDownloadJobCanSetPriority;
+
 import 'package:fushi/src/media/downloads/download_batch.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
@@ -17,6 +20,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoDownloadJobStage;
 
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
+import 'package:fushi_engine/sync/downloads/host_download_host.dart'
+    show videoDownloadJobCanResume, videoDownloadJobCanSetPriority;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/media/media_search_text.dart';
@@ -64,12 +69,6 @@ bool videoDownloadJobCanRetry(VideoDownloadJobRow job) =>
     job.resourceProvider != 'legacy-import-report' &&
     (job.lifecycle == VideoDownloadJobLifecycle.needsAttention ||
         job.lifecycle == VideoDownloadJobLifecycle.failed);
-
-/// 能否恢复：`cancelled` 是**用户暂停**这一生命周期的冻结 DB 值（见
-/// `VideoDownloadPipelineService.cancelJob`：它不删已下载数据、底层调
-/// pauseTorrent），所以「已暂停」才是它的真实语义。
-bool videoDownloadJobCanResume(VideoDownloadJobRow job) =>
-    job.lifecycle == VideoDownloadJobLifecycle.cancelled;
 
 /// 能否暂停：只有正在跑的任务。对应 `cancelJob`（名为 cancel 实为 pause）。
 bool videoDownloadJobCanPause(VideoDownloadJobRow job) =>
@@ -135,12 +134,6 @@ VideoDownloadJobToggleTarget? videoDownloadJobResumeTarget(
   }
   return null;
 }
-
-/// 优先级只对「还会被取走」的任务有意义。已完成 / 已暂停的任务调了也不会重新
-/// 排队，露出来只会让人以为能插队。
-bool videoDownloadJobCanSetPriority(VideoDownloadJobRow job) =>
-    job.lifecycle == VideoDownloadJobLifecycle.active ||
-    job.lifecycle == VideoDownloadJobLifecycle.needsAttention;
 
 typedef VideoDownloadJobLocationLoader =
     Future<String?> Function(VideoDownloadJobRow job);

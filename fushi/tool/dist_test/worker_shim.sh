@@ -101,6 +101,16 @@ free_mem_mb() {
   esac
 }
 
+# The machine's RAM, from which the scheduler derives this worker's memory
+# budget (sched_model.dart SchedNode.memBudgetMb); 0 when unknown.
+total_mem_mb() {
+  case "$(os_kind)" in
+    macos) echo $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 )) ;;
+    linux|windows) awk '/^MemTotal:/ { printf "%d\n", $2 / 1024 }' /proc/meminfo ;;
+    *) echo 0 ;;
+  esac
+}
+
 free_disk_gb() {
   mkdir -p "$W"
   df -Pk "$W" | awk 'NR == 2 { printf "%d\n", $4 / 1048576 }'
@@ -227,6 +237,7 @@ cmd_hello() {
   echo "flutter=$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | head -1)"
   echo "cores=$(cores)"
   echo "free_mem_mb=$(free_mem_mb)"
+  echo "mem_total_mb=$(total_mem_mb)"
   echo "free_disk_gb=$(free_disk_gb)"
   echo "min_free_disk_gb=$(limit MIN_FREE_DISK_GB 20)"
   echo "max_slots=$(max_slots)"
@@ -401,7 +412,10 @@ quiet_step() { # <what> <command...>
     done
   ) < /dev/null &
   dog=$!
-  wait "$pid"
+  # bash 3.2 (macOS) reports a child a signal ended from inside `wait`, on
+  # the step's stderr; the builtin writes nothing else (worker_proc.sh
+  # wp_wait, which this standalone script does not source).
+  wait "$pid" 2>/dev/null
   rc=$?
   why=$(cat "$state/step.ended" 2>/dev/null)
   if [ -z "$why" ]; then

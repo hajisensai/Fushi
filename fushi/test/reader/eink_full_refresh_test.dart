@@ -8,6 +8,7 @@ import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:material_ui/material_ui.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 class _FakeDevice implements EinkDeviceRefresher {
   _FakeDevice({required this.supported});
@@ -255,15 +256,20 @@ void main() {
     String read(String path, {List<String> engine = const <String>[]}) =>
         readReaderSources(dart: <String>[path], engine: engine);
 
+    // 按名字取声明的实现体（花括号 / 箭头两种都认），窗口由源码结构定，不随方法体
+    // 长短或签名写法（命名参数、改成转发到 guard 包装）漂移。
+    String bodyOf(String src, String name) {
+      final String? body = topLevelFunctionBody(src, name);
+      expect(body, isNotNull, reason: '找不到 $name 的声明');
+      return body!;
+    }
+
     test('小说：分页 / VN 章内翻页、翻页跨章落定、连续滚过一屏各计一页', () {
       final String chrome = read(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       );
-      final int step = chrome.indexOf('Future<void> _paginateStep(');
-      expect(step, greaterThan(0));
-      final String stepBody = chrome.substring(step, step + 900);
       expect(
-        stepBody,
+        bodyOf(chrome, '_paginateStep'),
         contains('if (_didScroll(result)) _noteEinkPageTurn();'),
       );
 
@@ -274,9 +280,10 @@ void main() {
         nav,
         contains('_einkTurnPendingOnContentReady = _navigationFromPageTurn;'),
       );
-      final int restore = nav.indexOf('void _onRestoreComplete()');
-      final String restoreBody = nav.substring(restore, restore + 1200);
-      expect(restoreBody, contains('_noteEinkPageTurn();'));
+      expect(
+        bodyOf(nav, '_onRestoreComplete'),
+        contains('_noteEinkPageTurn();'),
+      );
       expect(nav, contains('appModel.einkFullRefresh.notePageTurn();'));
 
       final String webview = read(
@@ -297,17 +304,10 @@ void main() {
       final String manga = read(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       );
-      String body(String signature) {
-        final int i = manga.indexOf(signature);
-        expect(i, greaterThan(0), reason: signature);
-        return manga.substring(i, manga.indexOf('\n  }\n', i));
-      }
+      String body(String name) => bodyOf(manga, name);
 
       // _pageNotifier 的监听不计数：开章 / 切单双页 / 切布局都会给它赋值。
-      expect(
-        body('void _onReaderPageChanged() {'),
-        isNot(contains('notePageTurn')),
-      );
+      expect(body('_onReaderPageChanged'), isNot(contains('notePageTurn')));
       expect(
         RegExp(
           r'appModel\.einkFullRefresh\.notePageTurn\(\)',
@@ -316,15 +316,24 @@ void main() {
         reason: '唯一计数入口是 _noteEinkPageTurn',
       );
       for (final String turn in <String>[
-        'Future<void> _commitMangaSpread(int target) async {',
-        'Future<void> _jumpToPageAnchor(String dir) async {',
-        'Future<void> _onMangaScroll(String payloadJson) async {',
+        '_commitMangaSpread',
+        '_jumpToPageAnchor',
+        '_onMangaScroll',
       ]) {
         expect(body(turn), contains('_noteEinkPageTurn();'), reason: turn);
       }
-      // 换章：翻页撞边界置挂起，新窗口 ready 之后才计。
+      // 换章：翻页撞边界置挂起，新窗口 ready 之后才计。入口是 guard 包装
+      // （BUG-5729：错误边界），挂起要落在它转发到的真实现里。
       expect(
-        body('Future<void> _onReachedChapterEdge(int delta) async {'),
+        containsIdentifierCall(
+          body('_onReachedChapterEdge'),
+          '_onReachedChapterEdgeUnguarded',
+        ),
+        isTrue,
+        reason: '_onReachedChapterEdge 必须转发到 _onReachedChapterEdgeUnguarded',
+      );
+      expect(
+        body('_onReachedChapterEdgeUnguarded'),
         contains('_einkTurnPendingOnWindowReady = true;'),
       );
       final int ready = manga.indexOf(
