@@ -282,10 +282,12 @@ mixin DictionaryPageMixin {
       .afterMiningPopupAction(afterMiningPopupModuleFor(lookupHostModule));
 
   /// 制卡后按「关闭弹窗、不续播」关栈之前调用：撤掉「因查词暂停」的标记、保持暂停，
-  /// 随后的关栈汇聚点（`onPop(0)`）就不会续播。默认无事可做；会因查词暂停播放的
-  /// 宿主（视频页 / 网页视频页 / 悬浮歌词查词宿主）覆写。
+  /// 随后的关栈汇聚点（`onPop(0)`）就不会续播。
+  ///
+  /// 故意不给默认实现（同 `BaseSourcePageState.dropLookupPauseMark`）：每个宿主都要
+  /// 显式声明查词时有没有按住播放，漏写编译不过，而不是静默续播。
   @protected
-  void dropLookupPauseMark() {}
+  void dropLookupPauseMark();
 
   /// 「制卡前调整·选择句子上下文」里**手改某一句文本**（视频/首页查词车道）：把 [slot]
   /// （上文/当前/下文）第 index 句的文本改成给定文本，写回本表面会话级制卡草稿。

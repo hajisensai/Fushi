@@ -1210,12 +1210,26 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _lookupCueId = null;
     _lookupSessionId = null;
     _lookupSubtitleVersion = null;
+    _lookupKeepPaused = false;
   }
 
-  Future<void> _sendLookupEnd(String contextId) async {
+  /// 本次查词结束时电脑别续播（[dropLookupPauseMark]：制卡后「关闭弹窗、不续播」）。
+  /// 随上下文一起清（[_clearLookupContext]），只作用于眼前这次查词。
+  bool _lookupKeepPaused = false;
+
+  /// 手机查词会按住电脑上的视频（`lookupBegin` 让电脑以 remoteLookup 暂停）：制卡后
+  /// 「关闭弹窗、不续播」先记下，随后关栈发的 `lookupEnd` 带 `resume: false`，电脑放手
+  /// 但不续播。没有开着的上下文时无事可做。
+  @override
+  void dropLookupPauseMark() {
+    if (_lookupContextId != null) _lookupKeepPaused = true;
+  }
+
+  Future<void> _sendLookupEnd(String contextId, {bool resume = true}) async {
     await _client.call('lookupEnd', <String, dynamic>{
       'contextId': contextId,
       'requestId': _client.requestId(),
+      if (!resume) 'resume': false,
     });
   }
 
@@ -1236,9 +1250,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     if (!mounted || _popup.hasVisiblePopup || _popup.isSearchingUi) return;
     final String? contextId = _lookupContextId;
     if (contextId == null) return;
+    final bool resume = !_lookupKeepPaused;
     _lookupSerial++;
     _clearLookupContext();
-    unawaited(_guard(() => _sendLookupEnd(contextId)));
+    unawaited(_guard(() => _sendLookupEnd(contextId, resume: resume)));
   }
 
   /// 后台：收起弹框栈并交出要结束的上下文（由断开流程用一次性 client 发

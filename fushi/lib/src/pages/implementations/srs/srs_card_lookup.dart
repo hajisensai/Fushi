@@ -347,6 +347,10 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   @override
   AppModel get mixinAppModel => _appModel;
 
+  /// 卡片查词不按住卡片音频（只是叠在复习页上的弹窗），没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   @override
   ThemeData get mixinTheme => Theme.of(context);
 

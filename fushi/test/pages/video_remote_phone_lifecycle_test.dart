@@ -552,8 +552,37 @@ void main() {
     );
     state.closeLookup();
     await _wait(tester, () => host.ended.isNotEmpty);
+    // 普通关栈不带 resume：电脑照常续播它造成的暂停。
+    expect(host.endResume, <Object?>[null]);
     await close(tester);
   });
+
+  testWidgets(
+    'after mining with "close, keep paused" the lookup ends with resume: false',
+    (WidgetTester tester) async {
+      // 制卡后「关闭弹窗、不续播」：closePopupAfterAcceptedMine 先调宿主的
+      // dropLookupPauseMark 再关栈（onPop(0) = _popAt(0)）。手机这边的「暂停标记」
+      // 在电脑上，所以关栈发的 lookupEnd 要告诉电脑别续播。
+      await open(tester);
+      final VideoRemotePageState state = page(tester);
+      unawaited(state.openLookup(state.rows.first, 0));
+      await _wait(tester, () => state.lookupOpen);
+      // ignore: invalid_use_of_protected_member
+      state.dropLookupPauseMark();
+      state.closeLookup();
+      await _wait(tester, () => host.ended.isNotEmpty);
+      expect(host.ended, <String>['lookup-1']);
+      expect(host.endResume, <Object?>[false]);
+
+      // 标记只作用于那一次查词：下一次查词照常续播。
+      unawaited(state.openLookup(state.rows.first, 0));
+      await _wait(tester, () => state.lookupOpen);
+      state.closeLookup();
+      await _wait(tester, () => host.ended.length == 2);
+      expect(host.endResume, <Object?>[false, null]);
+      await close(tester);
+    },
+  );
 
   testWidgets(
     'adjust-context dialog hooks drive the computer draft of the lookup',
@@ -751,6 +780,9 @@ final class _PhoneHost {
   final List<Map<String, dynamic>> commands = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> mines = <Map<String, dynamic>>[];
   final List<String> ended = <String>[];
+
+  /// `lookupEnd` 请求体里的 `resume`（没带 = null）。
+  final List<Object?> endResume = <Object?>[];
   final List<Map<String, dynamic>> contexts = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> libraryQueries = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> openedVideos = <Map<String, dynamic>>[];
@@ -915,6 +947,7 @@ final class _PhoneHost {
         });
       case 'lookupEnd':
         ended.add(body['contextId'].toString());
+        endResume.add(body['resume']);
         return _response(<String, dynamic>{'ok': true});
       case 'lookupContext':
         if (contextError != null) {

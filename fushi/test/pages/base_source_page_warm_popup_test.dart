@@ -76,6 +76,10 @@ class WarmPopupHostPage extends BaseSourcePage {
 }
 
 class WarmPopupHostPageState extends BaseSourcePageState<WarmPopupHostPage> {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> search(String term) {
     return searchDictionaryResult(
       searchTerm: term,

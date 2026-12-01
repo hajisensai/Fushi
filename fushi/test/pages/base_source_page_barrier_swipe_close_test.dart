@@ -91,6 +91,10 @@ class BarrierSwipeHostPage extends BaseSourcePage {
 
 class BarrierSwipeHostPageState
     extends BaseSourcePageState<BarrierSwipeHostPage> {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   int barrierHoverCalls = 0;
   int barrierPointerSignalCalls = 0;
 

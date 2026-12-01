@@ -67,6 +67,10 @@ class _RecordingHostPage extends BaseSourcePage {
 }
 
 class _RecordingHostPageState extends BaseSourcePageState<_RecordingHostPage> {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   final List<Offset> barrierTaps = <Offset>[];
 
   @override
@@ -103,6 +107,10 @@ class _DefaultHostPage extends BaseSourcePage {
 }
 
 class _DefaultHostPageState extends BaseSourcePageState<_DefaultHostPage> {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> topSearch(String term) {
     prunePopupStack(0);
     return searchDictionaryResult(

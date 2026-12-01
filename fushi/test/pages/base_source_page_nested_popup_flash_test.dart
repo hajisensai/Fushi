@@ -90,6 +90,10 @@ class NestedFlashHostPage extends BaseSourcePage {
 
 class NestedFlashHostPageState
     extends BaseSourcePageState<NestedFlashHostPage> {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   Future<void> topSearch(String term) {
     // Top-level lookup mirrors the reader: prune to the warm slot first.
     prunePopupStack(0);

@@ -68,6 +68,10 @@ class HotPopupHostPage extends BaseSourcePage {
 }
 
 class HotPopupHostPageState extends BaseSourcePageState<HotPopupHostPage> {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   int backgroundTapCount = 0;
 
   Future<void> search(String term) {

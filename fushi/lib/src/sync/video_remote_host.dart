@@ -842,7 +842,9 @@ final class VideoRemoteHost implements VideoRemoteService {
           lookup.peerId == peerId &&
           body['contextId'] == lookup.id) {
         _lookup = null;
-        await _resume(lookup);
+        // `resume: false`: the phone closed the dialog after mining with "close,
+        // keep paused" (its dropLookupPauseMark), so the hold ends unresumed.
+        await _resume(lookup, allowResume: body['resume'] != false);
       }
       return <String, Object?>{'ok': true};
     }
@@ -1603,14 +1605,18 @@ final class VideoRemoteHost implements VideoRemoteService {
   /// resumes is the hold set's call (it paused a playing player, and no other
   /// source still holds it); here only the lookup's own veto applies: someone
   /// at the desktop took over since ([_reclaimPause]), or playback is running
-  /// again for a reason that is not the lookup's audition.
-  Future<void> _resume(_RemoteLookup lookup) async {
+  /// again for a reason that is not the lookup's audition. [allowResume] false
+  /// is the phone's own veto (mined, "close, keep paused"): the hold is let go
+  /// either way, playback just stays paused.
+  Future<void> _resume(_RemoteLookup lookup, {bool allowResume = true}) async {
     final bool owned = await _reclaimPause(lookup);
     final VideoRemotePlaybackBinding binding = lookup.binding;
     // An audition was stopped and rewound by [_reclaimPause]; otherwise the
     // desktop must still be paused exactly as the lookup left it.
     final bool resume =
-        owned && (lookup.previewed || binding.state()['playing'] == false);
+        allowResume &&
+        owned &&
+        (lookup.previewed || binding.state()['playing'] == false);
     if (binding.lookupHolds.release(
       PlaybackHoldReason.remoteLookup,
       resume: resume,

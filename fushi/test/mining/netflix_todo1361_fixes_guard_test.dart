@@ -42,9 +42,13 @@ void main() {
       );
       // 缺省=隐藏（仅显式 false 才显示）。缺省值只写在 settings-manifest.js 一处
       // （复审 PR #4724），content.js 读开关一律经 FUSHI_CS_SETTINGS.toggle /
-      // toggleDefault，不再自带 `=== false` 字面回落：这里分别守住
+      // toggleDefault，不再自带 `=== false` 字面回落。这里只守两件事：
       // ① 描述表里这一项的缺省值是 true（按 JSON 解析，不是找字符串）；
-      // ② content.js 对该键的每一处读取（初读、读失败回落、onChanged）都经描述表。
+      // ② content.js 里两种经描述表的读法（toggle 读存储值 / 变更值，toggleDefault
+      //    读不到存储时回落）都在，且没有 `===` / `!==` 比较的字面回落。
+      // 「每一处取值都经描述表」（含 `!!r.x`、`r.x ?? true` 之类写法）不在这里判，由
+      // tools/browser-extension/settings-manifest-runtime-reads.test.js 逐开关守，
+      // 那一步每个 PR 都跑。
       final Map<String, Object?> toggles = _manifestToggles(root);
       expect(
         toggles['netflixHideNextEpisode'],

@@ -92,6 +92,10 @@ class _HostPage extends ConsumerStatefulWidget {
 }
 
 class _HostPageState extends ConsumerState<_HostPage> with DictionaryPageMixin {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   final DictionaryPopupController controller = DictionaryPopupController(
     lowMemory: false,
   );

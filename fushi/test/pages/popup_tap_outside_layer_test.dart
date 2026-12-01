@@ -71,6 +71,10 @@ class TapOutsideHostPage extends BaseSourcePage {
 }
 
 class TapOutsideHostPageState extends BaseSourcePageState<TapOutsideHostPage> {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   int allDismissedCalls = 0;
   int stackChangedCalls = 0;
 

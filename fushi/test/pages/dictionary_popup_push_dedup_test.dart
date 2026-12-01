@@ -1147,6 +1147,10 @@ class DedupHostPage extends BaseSourcePage {
 }
 
 class DedupHostPageState extends BaseSourcePageState<DedupHostPage> {
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   /// 阅读器查词路径：先查词填充（隐藏），高亮完成后再 showDeferredPopup reveal。
   Future<void> deferredSearch(String term) => searchDictionaryResult(
     searchTerm: term,
