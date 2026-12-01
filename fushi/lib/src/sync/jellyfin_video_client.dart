@@ -63,6 +63,8 @@ import 'package:fushi_engine/media/video/media_server/media_server_route_failove
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 /// 1 毫秒 = 10000 个 Jellyfin tick（100ns）。
 const int kTicksPerMs = 10000;
@@ -697,8 +699,7 @@ class JellyfinItem {
       return name;
     }
     final String code = (seasonNumber != null && episodeNumber != null)
-        ? ' S${seasonNumber.toString().padLeft(2, '0')}'
-              'E${episodeNumber.toString().padLeft(2, '0')}'
+        ? ' ${videoEpisodeToken(seasonNumber!, episodeNumber!)}'
         : '';
     return '$seriesName$code $name';
   }

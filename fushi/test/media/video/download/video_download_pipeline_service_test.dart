@@ -50,6 +50,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../bluray_fixture.dart';
+import '../../../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 const String _torrentHash = '0123456789abcdef0123456789abcdef01234567';
 
@@ -4035,6 +4036,7 @@ void main() {
           await _PipelineEnvironment.create(backend: _FakeTorrentBackend());
       addTearDown(environment.close);
       final VideoDownloadPipelineService service = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: environment.database,
         resourceRegistry: environment.resourceRegistry,
         backendResolver: (_) async => VideoDownloadBackendBinding(
@@ -4107,6 +4109,7 @@ void main() {
       );
 
       final VideoDownloadPipelineService service = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: environment.database,
         resourceRegistry: environment.resourceRegistry,
         backendResolver: (_) async => VideoDownloadBackendBinding(
@@ -4168,6 +4171,7 @@ void main() {
           await _PipelineEnvironment.create(backend: backend);
       addTearDown(environment.close);
       final VideoDownloadPipelineService service = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: environment.database,
         resourceRegistry: environment.resourceRegistry,
         backendResolver: (_) async => VideoDownloadBackendBinding(
@@ -4404,6 +4408,7 @@ void main() {
       addTearDown(environment.close);
       final FushiDatabase database = environment.database;
       final VideoDownloadPipelineService service = VideoDownloadPipelineService(
+        hooks: testPipelineHooks(),
         database: database,
         resourceRegistry: environment.resourceRegistry,
         backendResolver: (_) async => VideoDownloadBackendBinding(
@@ -6145,11 +6150,13 @@ class _PipelineEnvironment {
             identity: _expectedIdentity,
           ),
       scrapeCoordinator: scrapeCoordinator,
-      onBackendTaskAdded: onBackendTaskAdded,
+      hooks: testPipelineHooks(
+        embeddedCheckpoint: onBackendTaskAdded,
+        updateFeed: updateFeed,
+      ),
       workerId: 'pipeline-test-worker',
       pollInterval: pollInterval,
       leaseDuration: leaseDuration,
-      updateFeed: updateFeed,
       coverExtractor: coverExtractor,
       videoCoversDirectory: Directory(p.join(root.path, 'covers')),
       skipDownloadExtras: skipDownloadExtras,

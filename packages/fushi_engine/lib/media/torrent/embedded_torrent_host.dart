@@ -8,6 +8,8 @@ import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_memory.dart';
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
+    show kEmbeddedTorrentFastResumeExtension;
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_upload_policy.dart';
@@ -73,6 +75,9 @@ class EmbeddedTorrentHost {
   /// 「进度显著推进」后才有新信息，而崩溃丢失最多一分钟进度会由 libtorrent
   /// 启动时的文件校验补回来（校验只读盘，不重下）。
   static const Duration resumeSaveInterval = Duration(minutes: 1);
+
+  /// 维护时钟的周期（反吸血 + 上传 / 做种策略扫描 + resume 周期落盘）。
+  static const Duration maintenanceInterval = Duration(seconds: 20);
 
   /// 周期保存时给 native 的等待预算（毫秒）。
   ///
@@ -917,6 +922,20 @@ class EmbeddedTorrentHost {
     _saveRoots = _saveRoots.withActive(newActiveRoot);
   }
 
+  /// 维护时钟的一拍（工作 isolate 按 [maintenanceInterval] 自己打拍，见
+  /// `embedded_torrent_worker.dart`）：反吸血封禁、上传 / 做种策略各扫一轮（做种时长 /
+  /// 分享率上限只能靠周期扫描兑现），再按保留集合周期落一次 resume（自身按
+  /// [resumeSaveInterval] 节流，进程被强杀也不丢续传进度）。
+  ///
+  /// 时钟由宿主自己持有，不挂在 app 或服务端的任何服务上：以前 app 由旧下载服务的
+  /// tick 驱动、服务端另起一个定时器（BUG-5160 之前服务端根本没有），两份时钟各自
+  /// 漏一样就是一类分叉 bug。三步各自兜错，一步失败不连累另两步。
+  void runMaintenance() {
+    sweepAntiLeech();
+    sweepUploadPolicy();
+    saveResumeSnapshot();
+  }
+
   /// 反吸血扫描：遍历所有种子的 peer，喂进 [AntiLeechEngine] 判定，
   /// 若封段集较上次有变化则全量重建 libtorrent ip_filter。返回本轮新增
   /// 封禁的 peer 数（诊断用）。异常静默吞（不打断下载轮询）。
@@ -1402,4 +1421,24 @@ class EmbeddedTorrentHostCapabilities {
   final bool supportsProxy;
   final bool supportsProxyMode;
   final bool supportsAddDhtNodes;
+}
+
+/// 内置引擎的 fast-resume 目录 [resumeDir] 里可能有种子（同步、只看文件名，不建
+/// session、不加载引擎）：目录不存在 → false；有 `.resume` 文件 → true；读不了（权限 /
+/// IO 错误）→ true，说不清就当可能有（宿主的
+/// `EmbeddedTorrentBackendSource.holdsTorrents` 用它判「要不要把内置引擎算进已有内容」，
+/// 漏算会让整理文件名把在做种的文件当普通文件改名）。
+bool embeddedTorrentResumeDirMayHoldTorrents(String resumeDir) {
+  final Directory dir = Directory(resumeDir);
+  if (!dir.existsSync()) return false;
+  try {
+    return dir
+        .listSync(followLinks: false)
+        .any(
+          (FileSystemEntity e) =>
+              e is File && e.path.endsWith(kEmbeddedTorrentFastResumeExtension),
+        );
+  } on FileSystemException {
+    return true;
+  }
 }
