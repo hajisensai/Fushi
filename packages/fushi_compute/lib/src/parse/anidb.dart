@@ -1042,8 +1042,13 @@ FfcXmlElement parseAniDbAnimeXml(String xml) {
   final _AniDbNative n = _AniDbNative.instance;
   final Pointer<Uint16> input = n.units(xml.length);
   _AniDbNative.write(input, 0, xml);
-  final int status = n.animeXml(input, xml.length, n.bytesOut, n.sizeOut);
-  if (status == FfiStatus.badInput) {
+  final NativeCallException? failed = n.compute.calls.failure(
+    'ffc_parse_anidb_anime_xml',
+    n.animeXml(input, xml.length, n.bytesOut, n.sizeOut),
+  );
+  if (failed != null) {
+    // badInput 时出参里是结构化的解析错误（种类、位置、期望 / 实际元素名），比 ffc_last_error 的文字更细。
+    if (failed.status != FfiStatus.badInput) throw failed;
     final Uint8List bytes = n.takeBytes();
     final ByteData data = ByteData.sublistView(bytes);
     final List<String> items = _decodeStringList(bytes, 8);
@@ -1055,7 +1060,6 @@ FfcXmlElement parseAniDbAnimeXml(String xml) {
       actualName: items[2],
     );
   }
-  _check(status, 'ffc_parse_anidb_anime_xml');
   final _FfcXmlDocument doc = _FfcXmlDocument(n.takeBytes());
   for (int i = 0; i < doc.parents.length; i++) {
     if (doc.parents[i] < 0) return doc.elements[i];

@@ -514,19 +514,16 @@ List<_RustFn> _functions(String src, String file) {
   return out;
 }
 
+/// 去掉 Rust 函数体开头的注释（行注释、块注释）与首尾空白：用本文件的 Rust 词法 [_skipLiteralOrComment]
+/// （test/helpers 的 maskComments 按 Dart 词法认 `'`，Rust 的生命周期会被当成串）。
 String _stripLeadingComments(String body) {
   String s = body.trimLeft();
-  while (true) {
-    if (s.startsWith('//')) {
-      final int nl = s.indexOf('\n');
-      s = nl < 0 ? '' : s.substring(nl + 1).trimLeft();
-    } else if (s.startsWith('/*')) {
-      final int end = s.indexOf('*/');
-      s = end < 0 ? '' : s.substring(end + 2).trimLeft();
-    } else {
-      return s.trimRight();
-    }
+  while (s.isNotEmpty && s[0] == '/') {
+    final int end = _skipLiteralOrComment(s, 0);
+    if (end == 0) break;
+    s = s.substring(end).trimLeft();
   }
+  return s.trimRight();
 }
 
 /// [body] 顶层（不在括号 / 字符串里）有没有分号。

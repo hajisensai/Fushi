@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_mask.dart';
+
 /// 守卫：原生线程回调 Dart 只有一条通道——`Dart_PostCObject` 往 Dart 端口发消息。
 ///
 /// - Rust 侧：`Dart_CObject` / `Dart_PostCObject` 的 C 表示只在 `native/fushi_ffi_core/src/dart_port.rs`
@@ -19,14 +21,10 @@ void main() {
   const String dartChannel =
       'packages/fushi_ffi_view/lib/src/native_event_port.dart';
 
-  String strip(String text) => text
-      .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-      .split('\n')
-      .map((String l) {
-        final int i = l.indexOf('//');
-        return i < 0 ? l : l.substring(0, i);
-      })
-      .join('\n');
+  // Rust 与 Dart 的注释语法相同（`//`、可嵌套的 `/* */`），共用 maskComments。它按 Dart 词法认字符串：
+  // Rust 的生命周期 `'a` 会被当成单引号串直到行尾——串内容不掩，只会让那一行的行尾注释留下，
+  // 判定只会更严，不会把真定义掩掉。
+  String strip(String text) => maskComments(text);
 
   Map<String, String> collect(List<String> roots, String ext) {
     final Map<String, String> out = <String, String>{};
