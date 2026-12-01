@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -10,7 +11,7 @@ final class _FakeStep extends FileHostStep {
   _FakeStep(super.id, this.log);
 
   final List<String> log;
-  Object? failPrepare;
+  Exception? failPrepare;
   Completer<void>? holdPrepare;
   int prepares = 0;
   int finishes = 0;
@@ -21,7 +22,7 @@ final class _FakeStep extends FileHostStep {
     log.add('${id.id}:prepare');
     final Completer<void>? hold = holdPrepare;
     if (hold != null) await hold.future;
-    final Object? error = failPrepare;
+    final Exception? error = failPrepare;
     if (error != null) throw error;
   }
 
@@ -62,7 +63,7 @@ void main() {
   tearDown(() => db.close());
 
   test('一步失败不中断其它步骤：失败进 report.failed，账本不写', () async {
-    final StateError boom = StateError('io');
+    final FileSystemException boom = FileSystemException('io');
     m2.failPrepare = boom;
     final HostStepReport report = await runner.run();
     expect(report.applied, <V183HostStepId>[
@@ -83,7 +84,7 @@ void main() {
   });
 
   test('runStep：失败原样抛；修好后单步重跑完成，再跑只补收尾', () async {
-    final StateError boom = StateError('io');
+    final FileSystemException boom = FileSystemException('io');
     m2.failPrepare = boom;
     await runner.run();
     await expectLater(
