@@ -17,6 +17,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
 
@@ -897,19 +898,23 @@ class MihonManager extends ChangeNotifier
     required bool trustSigner,
     bool invalidateRuntime = true,
   }) async {
-    bool committed = false;
+    // 「装上了没有」以落库事实为准：扩展行与源列表的事务一提交就算装上，之后的
+    // 运行时失效 / reload 抛了（换库 / 关库，BUG-5449）也不能按放弃预览去卸私有
+    // 目录里那份——那会留下一条库里有、文件却没了的扩展。与启动时
+    // [_recoverAbandonedPreview] 按「库里有没有这一行」判是同一个判据。
+    bool persisted = false;
     try {
       await _commitInstall(
         proposal,
         trustSigner: trustSigner,
         invalidateRuntime: invalidateRuntime,
+        onPersisted: () => persisted = true,
       );
-      committed = true;
     } catch (_) {
       await _deleteStagedApk(proposal);
       rethrow;
     } finally {
-      await _settleKeptPreview(proposal, installed: committed);
+      await _settleKeptPreview(proposal, installed: persisted);
       _releaseProposal(proposal);
     }
   }
@@ -925,10 +930,13 @@ class MihonManager extends ChangeNotifier
     }
   }
 
+  /// [onPersisted] 在扩展行与源列表的事务提交后立刻调用：从这一刻起扩展算装上，
+  /// 之后的失效 / reload 失败不改变这个事实（见 [commitInstall]）。
   Future<void> _commitInstall(
     MihonInstallProposal proposal, {
     required bool trustSigner,
     required bool invalidateRuntime,
+    required void Function() onPersisted,
   }) async {
     final String signer = _normalizeFingerprint(
       proposal.inspection.signerSha256,
@@ -1026,16 +1034,19 @@ class MihonManager extends ChangeNotifier
             ),
           );
         });
-        if (await backup.exists()) await backup.delete();
-        if (await File(proposal.tempPath).exists()) {
-          await File(proposal.tempPath).delete();
-        }
       } catch (_) {
         if (desktop) {
           if (await target.exists()) await target.delete();
           if (await backup.exists()) await backup.rename(target.path);
         }
         rethrow;
+      }
+      // 事务已提交，扩展算装上了。之后的收尾（删旧版备份、暂存包）失败不能再走
+      // 上面的文件回滚——那会把库里已是新版的扩展的 APK 换回旧版。
+      onPersisted();
+      if (await backup.exists()) await backup.delete();
+      if (await File(proposal.tempPath).exists()) {
+        await File(proposal.tempPath).delete();
       }
       // 批量安装把整批的失效攒到最后一次（[installMany]）：桌面端每次失效都要
       // 重启 Java sidecar，逐个装等于重启 N 次。
@@ -1329,8 +1340,13 @@ class MihonManager extends ChangeNotifier
       } else {
         await _discardPreview(packageName, tempPath: proposal.tempPath);
       }
-    } on Object {
-      // 见上。
+    } on Object catch (error, stack) {
+      // 见上；收不干净（卸载 / 删暂存包失败）线上要看得到。
+      ErrorLogService.instance.log(
+        'MihonManager.settleKeptPreview($packageName, installed: $installed)',
+        error,
+        stack,
+      );
     } finally {
       if (_activePreviewPackage == packageName) _activePreviewPackage = null;
     }

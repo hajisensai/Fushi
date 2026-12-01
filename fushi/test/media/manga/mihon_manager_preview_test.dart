@@ -248,6 +248,31 @@ void main() {
     expect(manager.installed, hasLength(1));
   });
 
+  // 复审：keep 之后的收尾曾按「_commitInstall 整个调用有没有正常返回」判装没装
+  // 上。事务提交后的运行时失效 / reload 一抛，就按放弃预览去卸私有目录里那份，
+  // 留下库里有行、文件却没了的扩展。现在以落库事实为准。
+  test('预览 → 决定装 → 落库后运行时失效抛错：按已装上收尾，不按放弃预览', () async {
+    final MihonInstallProposal proposal = await prepare(<int>[1, 2, 3]);
+    final MihonPreviewSession session = await manager.beginPreview(proposal);
+    await manager.endPreview(session, keep: true);
+    runtime.invalidatedPackages.clear();
+    runtime.invalidateError = const MihonRuntimeException('BOOM', 'invalidate');
+
+    await expectLater(
+      manager.commitInstall(proposal, trustSigner: true),
+      throwsA(isA<MihonRuntimeException>()),
+    );
+
+    expect(await database.getMangaExtension('org.example.fixture'), isNotNull);
+    expect(await database.getMangaOnlineSources(), hasLength(1));
+    // 只有 commit 自己那一次失效；放弃预览的收尾（会再失效一次、Android 上卸
+    // 私有目录）没有走。
+    expect(runtime.invalidatedPackages, <String>['org.example.fixture']);
+    expect(await _previewMarker(root).exists(), isFalse);
+    expect(await _stagedApks(root), isEmpty);
+    expect(manager.isExtensionBusy('org.example.fixture'), isFalse);
+  });
+
   test('上次进程在预览中途被杀，下次启动清掉标记和半成品', () async {
     // 直接伪造崩溃现场：标记还在、staged APK 还在、库里没有对应记录。
     manager.dispose();
@@ -336,9 +361,14 @@ class _PreviewRuntime extends Fake implements MihonRuntime {
   final List<String> invalidatedPackages = <String>[];
   final List<List<String>> invalidatedBatches = <List<String>>[];
 
+  /// 非空时 [invalidateExtension] 记下调用后抛它（模拟平台调用失败）。
+  Object? invalidateError;
+
   @override
   Future<void> invalidateExtension(String packageName) async {
     invalidatedPackages.add(packageName);
+    final Object? error = invalidateError;
+    if (error != null) throw error;
   }
 
   @override

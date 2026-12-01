@@ -350,12 +350,27 @@ void main() {
       return path.join(' → ');
     }
 
+    // 闭包里对槽位的引用按白名单反着判：只许读不标在用的那几个成员。调用
+    // obtain()、撕取 `_slot.obtain`（如 `mihon: _mihonManagerSlot.obtain`）、
+    // 换行断开的链式调用、把整个槽位传出去，都会经用户侧入口取宿主（第 5 轮复审：
+    // 只认带括号的 `$slot.obtain()` 时撕取绕得过去）。
+    final RegExp backgroundSlotMember = RegExp(
+      r'^\s*\??\.\s*(?:peekUnmarked|isBuilt|updateCheckRegistration|runtime)\b',
+    );
     for (final String name in via.keys) {
-      if (realUseBoundaries.contains(name)) continue;
+      // 槽位自己的声明（`_slot = OnlineHostSlot(...)`）不是取宿主。
+      if (realUseBoundaries.contains(name) || slots.contains(name)) continue;
       for (final String body in bodies[name]!) {
         for (final String slot in slots) {
-          if (body.contains('$slot.obtain()')) {
-            offenders.add('后台检查经用户侧入口取宿主：${pathTo(name)} 调 $slot.obtain()');
+          for (final Match m in RegExp(
+            '(?<![\\w\$])${RegExp.escape(slot)}(?![\\w\$])',
+          ).allMatches(body)) {
+            final String rest = body.substring(m.end);
+            if (backgroundSlotMember.hasMatch(rest)) continue;
+            final String use = rest
+                .substring(0, rest.length < 24 ? rest.length : 24)
+                .replaceAll(RegExp(r'\s+'), ' ');
+            offenders.add('后台检查经用户侧入口取宿主：${pathTo(name)} 引用 $slot$use');
           }
         }
       }
@@ -426,44 +441,53 @@ void main() {
       );
     }
     // 后台检查直接或间接经用户侧入口取宿主（会把后台检查判成在用）。
-    for (final (String from, String to, String extra)
-        in <(String, String, String)>[
-          // 登记表的条件直接取。
-          (
-            'async => autoUpdate;',
-            'async => lnReaderManager.installed.isNotEmpty;',
-            '',
-          ),
-          ('async => autoUpdate;', 'async => _lnSlot.obtain().isBuilt;', ''),
-          // 藏在字符串插值里（字符串字面量只剥掉字面部分）。
-          (
-            'async => autoUpdate;',
-            r"async => '${lnReaderManager.isBuilt}'.isEmpty;",
-            '',
-          ),
-          // 第 4 轮复审的变异：经一层私有辅助函数取。
-          (
-            'async => autoUpdate;',
-            'async => autoUpdate && _hasInstalled();',
-            '  bool _hasInstalled() => lnReaderManager.installed.isNotEmpty;\n',
-          ),
-          // 经两层辅助函数、直接调槽位的 obtain()。
-          (
-            'async => autoUpdate;',
-            'async => _outer();',
-            '  bool _outer() => _inner();\n'
-                '  bool _inner() => _lnSlot.obtain().installed.isNotEmpty;\n',
-          ),
-          // 第 4 轮复审的变异：追更探针改回用户侧的服务入口。
-          ('_serviceOn(k, host: () => built)', 'service(k)', ''),
-          ('host: () => built', 'host: () => lnReaderManager', ''),
-          // 探针直接拿用户侧 getter（视频新集探针换回 animeMihonManager 那类）。
-          (
-            'final LnReaderManager? built = _lnSlot.peekUnmarked;',
-            'final LnReaderManager? built = lnReaderManager;',
-            '',
-          ),
-        ]) {
+    for (final (String from, String to, String extra) in <(String, String, String)>[
+      // 登记表的条件直接取。
+      (
+        'async => autoUpdate;',
+        'async => lnReaderManager.installed.isNotEmpty;',
+        '',
+      ),
+      ('async => autoUpdate;', 'async => _lnSlot.obtain().isBuilt;', ''),
+      // 藏在字符串插值里（字符串字面量只剥掉字面部分）。
+      (
+        'async => autoUpdate;',
+        r"async => '${lnReaderManager.isBuilt}'.isEmpty;",
+        '',
+      ),
+      // 第 4 轮复审的变异：经一层私有辅助函数取。
+      (
+        'async => autoUpdate;',
+        'async => autoUpdate && _hasInstalled();',
+        '  bool _hasInstalled() => lnReaderManager.installed.isNotEmpty;\n',
+      ),
+      // 经两层辅助函数、直接调槽位的 obtain()。
+      (
+        'async => autoUpdate;',
+        'async => _outer();',
+        '  bool _outer() => _inner();\n'
+            '  bool _inner() => _lnSlot.obtain().installed.isNotEmpty;\n',
+      ),
+      // 第 5 轮复审的变异：撕取槽位的 obtain（不带括号，同样经用户侧取宿主）。
+      ('host: () => built', 'host: _lnSlot.obtain', ''),
+      // 槽位与 .obtain() 换行断开。
+      (
+        'async => autoUpdate;',
+        'async => _lnSlot\n          .obtain()\n          .installed\n          .isNotEmpty;',
+        '',
+      ),
+      // 把整个槽位传出去。
+      ('host: () => built', 'host: () => _pick(_lnSlot)', ''),
+      // 第 4 轮复审的变异：追更探针改回用户侧的服务入口。
+      ('_serviceOn(k, host: () => built)', 'service(k)', ''),
+      ('host: () => built', 'host: () => lnReaderManager', ''),
+      // 探针直接拿用户侧 getter（视频新集探针换回 animeMihonManager 那类）。
+      (
+        'final LnReaderManager? built = _lnSlot.peekUnmarked;',
+        'final LnReaderManager? built = lnReaderManager;',
+        '',
+      ),
+    ]) {
       final String mutant = good.replaceFirst(from, to) + extra;
       expect(mutant, isNot(good), reason: '变异没替换上：$from');
       expect(hostAccessOffenders(mutant, hosts), isNotEmpty, reason: to);
