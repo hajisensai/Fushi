@@ -135,7 +135,8 @@ final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
 final srtBookPathHealthProvider = FutureProvider<AudiobookPathHealth>((
   ref,
 ) async {
-  final FushiDatabase db = ref.watch(appProvider).database;
+  // 只要库句柄：重算由书单（[srtBooksProvider]）触发，不订阅整个 AppModel。
+  final FushiDatabase db = ref.read(appProvider).database;
   await ref.watch(srtBooksProvider.future);
   final AudiobookPathHealth health = await SrtBookRepository(db).healPaths();
   if (health.rowsChanged > 0) ref.invalidate(srtBooksProvider);
