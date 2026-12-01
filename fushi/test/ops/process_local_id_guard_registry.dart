@@ -317,8 +317,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'persisted book uid is book_<microseconds>_<seq>: time-based',
   '../packages/fushi_core/lib/src/database/db_disk_space.dart#_probeSerial':
       'temporary probe file name',
-  '../packages/fushi_dictionary/lib/src/engine/engine_isolate.dart#_nextId':
-      'request id pairing isolate requests with replies, in process',
   '../packages/fushi_engine/lib/media/audiobook/audiobook_transcribe_import_queue.dart#_idSeq':
       'persisted queue id is <milliseconds>-<seq>: time-based',
   '../packages/fushi_engine/lib/media/cover_file_writer.dart#_temporarySerial':
@@ -329,8 +327,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'temporary export file name',
   '../packages/fushi_engine/lib/tts/render/tts_render_queue.dart#_idSeq':
       'persisted render job id is <milliseconds>-<seq>: time-based',
-  '../packages/fushi_music/lib/src/plugin/plugin_ffi.dart#_next':
-      'request id pairing isolate requests with replies, in process',
   '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#_storageWrites':
       'temporary file name suffix',
   '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#_stateWrites':
