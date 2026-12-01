@@ -40,7 +40,7 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5686](bugs/BUG-5686-audiobook-image-dwell-into-coordinator.md) | 🚧 | 🚧 | audiobook-image-dwell-into-coordinator |
+| [BUG-5686](bugs/BUG-5686-audiobook-image-dwell-into-coordinator.md) | ✅ | ✅ | audiobook-image-dwell-into-coordinator |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |

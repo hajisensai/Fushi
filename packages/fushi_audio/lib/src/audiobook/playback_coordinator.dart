@@ -12,7 +12,11 @@
 /// * [ReaderOwnership]：正文章节归谁——音频领、用户手动导航停在某句（音频换句才交还）、
 ///   调用方声明「马上由我定位音频与正文」（面板「章节」tab，BUG-3798）。
 /// * [CueOncePreview]：单句试听（播到句末停、回原位）。
-/// * 文字领读（屏范围、播到屏末停）与一次性 reveal 登记。
+/// * [TextLeadsPhase]：文字领读（未请求 / 暂不生效 / 跟随 / 屏内待停 / 停在屏末）。
+/// * [ImageDwellPhase]：插图停留（同 DOM 插图 / 整章插图），连同 reader 可见性。
+///
+/// 每次当前句通知都带一个 [RevealDecision]（不动 / 被动跟读 / 显式跳句一次 / 强制
+/// 对齐），reader 只对它穷尽 `switch`，不再自己拼「强制 || 显式 || 被动」。
 ///
 /// 以前这些是控制器里约二十个互相牵制的布尔 / 可空旗标，每个 tick 依次过六道
 /// early-return，顺序本身承载语义，旗标组合与清理时机没人保证。现在新增场景就是加一个
@@ -126,17 +130,90 @@ final class RequestCrossChapter extends PlaybackCommand {
 }
 
 /// 当前句 / 跟随状态变了：通知正文高亮、歌词、播放条等监听者。
+///
+/// [reveal] 是这一次通知「要不要把当前句滚进视口」的唯一答案（[RevealDecision]），
+/// 在发出通知的同一刻由状态机算好：一次性的显式跳句 / 强制对齐只随它发出的那一次
+/// 通知生效，不留到之后某次通知迟到生效。
 final class NotifyCueListeners extends PlaybackCommand {
-  const NotifyCueListeners();
+  const NotifyCueListeners([this.reveal = const NoReveal()]);
+
+  final RevealDecision reveal;
 
   @override
-  bool operator ==(Object other) => other is NotifyCueListeners;
+  bool operator ==(Object other) =>
+      other is NotifyCueListeners && other.reveal == reveal;
 
   @override
-  int get hashCode => (NotifyCueListeners).hashCode;
+  int get hashCode => Object.hash(NotifyCueListeners, reveal);
 
   @override
-  String toString() => 'NotifyCueListeners()';
+  String toString() => 'NotifyCueListeners($reveal)';
+}
+
+/// 恢复主播放器（插图停留结束 / 变不可见提前结束）。控制器走统一的激活入口，不阻塞
+/// 调用方。
+final class ResumeMainPlayer extends PlaybackCommand {
+  const ResumeMainPlayer();
+
+  @override
+  bool operator ==(Object other) => other is ResumeMainPlayer;
+
+  @override
+  int get hashCode => (ResumeMainPlayer).hashCode;
+
+  @override
+  String toString() => 'ResumeMainPlayer()';
+}
+
+/// 插图停留：排一只 [delay] 后到点的计时器，到点回
+/// [AudiobookPlaybackCoordinator.onImageDwellTimerFired] 并带回 [token]。
+final class ArmImageDwellTimer extends PlaybackCommand {
+  const ArmImageDwellTimer(this.delay, this.token);
+
+  final Duration delay;
+  final int token;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ArmImageDwellTimer &&
+      other.delay == delay &&
+      other.token == token;
+
+  @override
+  int get hashCode => Object.hash(delay, token);
+
+  @override
+  String toString() => 'ArmImageDwellTimer(${delay.inSeconds}s, #$token)';
+}
+
+/// 撤掉 [ArmImageDwellTimer] 排的计时器。
+final class CancelImageDwellTimer extends PlaybackCommand {
+  const CancelImageDwellTimer();
+
+  @override
+  bool operator ==(Object other) => other is CancelImageDwellTimer;
+
+  @override
+  int get hashCode => (CancelImageDwellTimer).hashCode;
+
+  @override
+  String toString() => 'CancelImageDwellTimer()';
+}
+
+/// 整章插图停留结束（到点或被作废）：放行 reader 正在等的那次停留
+/// （控制器 `awaitImageChapterPause` 的 Future）。等待方被放行后只收尾返回——恢复
+/// 播放与否只由状态机在发这条命令的同一刻决定（[ResumeMainPlayer]）。
+final class ReleaseImageChapterDwell extends PlaybackCommand {
+  const ReleaseImageChapterDwell();
+
+  @override
+  bool operator ==(Object other) => other is ReleaseImageChapterDwell;
+
+  @override
+  int get hashCode => (ReleaseImageChapterDwell).hashCode;
+
+  @override
+  String toString() => 'ReleaseImageChapterDwell()';
 }
 
 /// 只有「显示句」（悬浮字幕 / 媒体通知副标题 / 迷你条）换了，正文高亮不动（novel-15）。
@@ -339,13 +416,198 @@ final class ReaderSectionSettled extends ReaderSectionPhase {
 ///
 /// [recheckOnReceipt]：期间发生过显式跳句，它的跨章判定被挡下，由这次导航的落地回执
 /// 补判一次（BUG-3798）。导航被取消 / 中止时随阶段一起作废。
+///
+/// [imageSequence]：reader 正在走「跨章途经纯图片章」的多步停留序列（TODO-1037），
+/// 守卫归序列所有：中间章的落地回执不是序列终点（不放守卫、不重算），单章导航的
+/// 取消 / 中止、歌词模式脱开、手动导航都不放它，只有序列收尾
+/// （[AudiobookPlaybackCoordinator.endImageChapterSequence]）把它交还普通跨章守卫。
 final class CrossChapterPending extends ReaderSectionPhase {
-  const CrossChapterPending({this.recheckOnReceipt = false});
+  const CrossChapterPending({
+    this.recheckOnReceipt = false,
+    this.imageSequence = false,
+  });
 
   final bool recheckOnReceipt;
+  final bool imageSequence;
+
+  CrossChapterPending copyWith({bool? recheckOnReceipt, bool? imageSequence}) =>
+      CrossChapterPending(
+        recheckOnReceipt: recheckOnReceipt ?? this.recheckOnReceipt,
+        imageSequence: imageSequence ?? this.imageSequence,
+      );
 
   @override
-  String toString() => 'CrossChapterPending(recheck: $recheckOnReceipt)';
+  String toString() =>
+      'CrossChapterPending(recheck: $recheckOnReceipt, '
+      'imageSequence: $imageSequence)';
+}
+
+/// 一次通知「要不要把当前句滚进视口」，随 [NotifyCueListeners] 发出。reader 只对它
+/// 做穷尽 `switch`，不再自己拼旗标。
+sealed class RevealDecision {
+  const RevealDecision();
+}
+
+/// 不动视口（暂停态被动高亮、跟随关、正文脱开、单句试听……）。
+final class NoReveal extends RevealDecision {
+  const NoReveal();
+
+  @override
+  bool operator ==(Object other) => other is NoReveal;
+
+  @override
+  int get hashCode => (NoReveal).hashCode;
+
+  @override
+  String toString() => 'NoReveal()';
+}
+
+/// 被动跟读：跟随开、按过播放、正在播、非单句试听（文字领读时只在音频离开本屏时）。
+/// reader 可以按自己的渲染差分决定只在句子变了时滚。
+final class PassiveReveal extends RevealDecision {
+  const PassiveReveal();
+
+  @override
+  bool operator ==(Object other) => other is PassiveReveal;
+
+  @override
+  int get hashCode => (PassiveReveal).hashCode;
+
+  @override
+  String toString() => 'PassiveReveal()';
+}
+
+/// 只随一次通知生效的 reveal。
+sealed class OneShotReveal extends RevealDecision {
+  const OneShotReveal();
+}
+
+/// 显式跳句落定的那一次：暂停中也让视口跟到 [cue]（反馈 yk2XDOGh-H）。只在正文跟随
+/// 开着、且当前句就是 [cue] 时发出。
+final class NavigationReveal extends OneShotReveal {
+  const NavigationReveal(this.cue);
+
+  final AudioCue cue;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NavigationReveal && identical(other.cue, cue);
+
+  @override
+  int get hashCode => identityHashCode(cue);
+
+  @override
+  String toString() => 'NavigationReveal()';
+}
+
+/// 强制把正文对齐到音频所在句（打开跟随 / 插图停留结束 / 停留中按播放），越过「按过
+/// 播放」与暂停。歌词模式里它让歌词层把当前行滚回居中（BUG-757）。
+final class ForceReveal extends OneShotReveal {
+  const ForceReveal();
+
+  @override
+  bool operator ==(Object other) => other is ForceReveal;
+
+  @override
+  int get hashCode => (ForceReveal).hashCode;
+
+  @override
+  String toString() => 'ForceReveal()';
+}
+
+/// 文字领读（音频播到当前屏末句句末就停、翻屏续播）的阶段。
+sealed class TextLeadsPhase {
+  const TextLeadsPhase();
+
+  /// 当前登记的屏范围（不生效 / 还没报上来为 null）。
+  TextLeadsPageBounds? get bounds => null;
+}
+
+/// reader 没选文字领读（或不在 VN 模式）。
+final class TextLeadsNotRequested extends TextLeadsPhase {
+  const TextLeadsNotRequested();
+
+  @override
+  String toString() => 'TextLeadsNotRequested()';
+}
+
+/// reader 选了，但跟随音频关着或在歌词模式：暂不生效，屏范围不保留。
+final class TextLeadsSuspended extends TextLeadsPhase {
+  const TextLeadsSuspended();
+
+  @override
+  String toString() => 'TextLeadsSuspended()';
+}
+
+/// 生效、照常跟随；上一 tick 不在本屏内（或还没报屏范围），越过屏末不停。
+final class TextLeadsFollowing extends TextLeadsPhase {
+  const TextLeadsFollowing([this.bounds]);
+
+  @override
+  final TextLeadsPageBounds? bounds;
+
+  @override
+  String toString() => 'TextLeadsFollowing(bounds: ${bounds != null})';
+}
+
+/// 上一 tick 音频在本屏内：从屏内播到屏末这一次越过就停（显式 seek / 新范围 / 停止
+/// 都回到 [TextLeadsFollowing]）。[timerArmed]：临近屏末已排精确停播计时器。
+final class TextLeadsArmedForPageEnd extends TextLeadsPhase {
+  const TextLeadsArmedForPageEnd(this.bounds, {this.timerArmed = false});
+
+  @override
+  final TextLeadsPageBounds bounds;
+  final bool timerArmed;
+
+  @override
+  String toString() => 'TextLeadsArmedForPageEnd(timer: $timerArmed)';
+}
+
+/// 播到屏末已停，等用户翻屏（原地续播）或按播放。
+final class TextLeadsPausedAtPageEnd extends TextLeadsPhase {
+  const TextLeadsPausedAtPageEnd(this.bounds);
+
+  @override
+  final TextLeadsPageBounds bounds;
+
+  @override
+  String toString() => 'TextLeadsPausedAtPageEnd()';
+}
+
+/// 插图停留（遇到插图暂停几秒让用户看，到点自恢复）的阶段。
+sealed class ImageDwellPhase {
+  const ImageDwellPhase();
+}
+
+/// 没有在途的停留。
+final class NoImageDwell extends ImageDwellPhase {
+  const NoImageDwell();
+
+  @override
+  String toString() => 'NoImageDwell()';
+}
+
+/// 同一章 DOM 里两句之间跨过插图的停留（reader 调用方不等待）。
+/// [readerMovedAway]：窗口内用户手动翻走了，到点恢复时不把正文拽回音频（BUG-890）。
+final class InlineImageDwell extends ImageDwellPhase {
+  const InlineImageDwell({required this.token, this.readerMovedAway = false});
+
+  final int token;
+  final bool readerMovedAway;
+
+  @override
+  String toString() => 'InlineImageDwell(#$token, moved: $readerMovedAway)';
+}
+
+/// 跨章途经整章插图的停留（TODO-1037）：reader 等它结束再走下一张。到点或被作废都
+/// 必须发 [ReleaseImageChapterDwell]，否则 reader 的跨章序列永久挂起（TODO-2389）。
+final class ImageChapterDwell extends ImageDwellPhase {
+  const ImageChapterDwell({required this.token});
+
+  final int token;
+
+  @override
+  String toString() => 'ImageChapterDwell(#$token)';
 }
 
 /// 正文章节此刻归谁。
@@ -502,9 +764,11 @@ class AudiobookPlaybackCoordinator {
 
   int _platformOpSeq = 0;
 
-  /// reader 正在走「跨章途经纯图片章」的多步停留序列（TODO-1037）：中间章的落地回执
-  /// 不是序列终点，不放守卫、不重算；序列在途时单章导航中止也不放序列的守卫。
-  bool _imageChapterSequenceActive = false;
+  /// 跨章途经纯图片章的停留序列是否在途（见 [CrossChapterPending.imageSequence]）。
+  bool get imageChapterSequenceActive => switch (_section) {
+    CrossChapterPending(:final bool imageSequence) => imageSequence,
+    ReaderSectionSettled() => false,
+  };
 
   /// 正文面脱开（歌词模式）：正文不跟随音频，不发跨章、不拽正文视口。
   bool _readerDetached = false;
@@ -512,18 +776,35 @@ class AudiobookPlaybackCoordinator {
 
   bool get _effectiveFollowAudio => _facts.followAudio && !_readerDetached;
 
-  // ── reveal 登记 ─────────────────────────────────────────────────────────────
+  // ── reveal ──────────────────────────────────────────────────────────────────
 
   /// 对齐 Sasayaki `hasPlayedOnce`：首次播放之前不允许跨章自动翻页（打开书 / 恢复
   /// 位置时 cue 与 reader 当前章不一致是常态）。换书复位。
   bool _hasPlayedOnce = false;
   bool get hasPlayedOnce => _hasPlayedOnce;
 
-  /// [snapReaderToAudio] 的一次性强制 reveal（越过「按过播放」与暂停）。
-  bool _forceReveal = false;
+  /// 本次事件处理里登记、要随下一次 [NotifyCueListeners] 发出的一次性 reveal。只在
+  /// 一次同步事件处理内存活：登记它的事件要么接着发通知（随通知发出并清掉），要么
+  /// 发了跨章请求（跨章落地本身就把正文定到这一句，就地作废）。
+  OneShotReveal? _oneShotReveal;
 
-  /// 显式跳句落定的目标句：暂停中也让视口跟过去一次（反馈 yk2XDOGh-H）。尊重跟随开关。
-  AudioCue? _navigationRevealCue;
+  // ── 插图停留 ────────────────────────────────────────────────────────────────
+
+  ImageDwellPhase _dwell = const NoImageDwell();
+  int _dwellSeq = 0;
+
+  /// 阅读器此刻是否对用户可见（BUG-3777 D）：看不见时没有插图可看，停留只剩副作用
+  /// （iOS 后台挂起后恢复计时器不触发、Android 前台服务降级），所以不发起停留，变不
+  /// 可见那一刻在途的停留立即结束并恢复播放。
+  bool _readerVisible = true;
+
+  ImageDwellPhase get imageDwell => _dwell;
+  bool get readerVisible => _readerVisible;
+
+  // ── 文字领读 ────────────────────────────────────────────────────────────────
+
+  TextLeadsPhase _textLeads = const TextLeadsNotRequested();
+  TextLeadsPhase get textLeadsPhase => _textLeads;
 
   // ── 跳转序号 ────────────────────────────────────────────────────────────────
 
@@ -565,27 +846,16 @@ class AudiobookPlaybackCoordinator {
   CueEdgeWatch? _cueEdgeWatch;
   CueEdgeWatch? get cueEdgeWatch => _cueEdgeWatch;
 
-  // ── 文字领读 ────────────────────────────────────────────────────────────────
-
-  bool _textLeadsRequested = false;
-  bool _textLeadsWasActive = false;
-  TextLeadsPageBounds? _pageBounds;
-  bool _pausedAtPageEnd = false;
-
-  /// 屏末停播只认「从屏内播到屏末」这一次越过：上一 tick 还在屏内才置真，显式 seek /
-  /// 新范围上报都复位。
-  bool _pageEndCrossArmed = false;
-  bool _pageStopTimerArmed = false;
-
-  TextLeadsPageBounds? get pageBounds => _pageBounds;
-  bool get pausedAtPageEnd => _pausedAtPageEnd;
+  TextLeadsPageBounds? get pageBounds => _textLeads.bounds;
+  bool get pausedAtPageEnd => _textLeads is TextLeadsPausedAtPageEnd;
 
   /// 文字领读此刻是否生效：reader 条件 + 跟随开着 + 不在歌词模式。
-  bool get textLeads => textLeadsActive(
-    requested: _textLeadsRequested,
-    followAudio: _facts.followAudio,
-    lyricsOverlay: _readerDetached,
-  );
+  bool get textLeads => switch (_textLeads) {
+    TextLeadsNotRequested() || TextLeadsSuspended() => false,
+    TextLeadsFollowing() ||
+    TextLeadsArmedForPageEnd() ||
+    TextLeadsPausedAtPageEnd() => true,
+  };
 
   // ── 位置 ────────────────────────────────────────────────────────────────────
 
@@ -610,43 +880,47 @@ class AudiobookPlaybackCoordinator {
 
   /// 换书（`load`）：上一本书的协调状态全部作废。调用方先把新书的跟随开关写好。
   void resetForLoad() {
-    _pageBounds = null;
-    _pausedAtPageEnd = false;
-    _resetTextLeadsCrossing();
-    _onTextLeadsInputsChanged();
+    _endImageDwell();
+    if (textLeads) _setTextLeads(const TextLeadsFollowing());
+    _applyTextLeadsInputs(requested: _textLeads is! TextLeadsNotRequested);
     _hasPlayedOnce = false;
-    _forceReveal = false;
-    _navigationRevealCue = null;
+    _oneShotReveal = null;
     _section = const ReaderSectionSettled();
     if (_ownership is CallerPositionsReader) {
       _ownership = const AudioLeadsReader();
     }
     _position = const PositionSettled();
-    _imageChapterSequenceActive = false;
   }
 
-  /// 停播 / 销毁：平台不会再回在途的 seek，屏末停播状态作废。
+  /// 停播（退出阅读器）：平台不会再回在途的 seek；屏末停播与插图停留作废。
   void onStopped() {
-    _pausedAtPageEnd = false;
-    _resetTextLeadsCrossing();
+    _endImageDwell();
+    _textLeadsBackToFollowing();
     abandonUnansweredSeek();
   }
 
-  /// 销毁：撤掉句内观察与计时器。
+  /// 销毁：撤掉句内观察、计时器与在途停留（幂等）。
   void onDisposed() {
     _cueEdgeWatch = null;
-    _resetTextLeadsCrossing();
+    _endImageDwell();
+    _disarmPageEnd();
     abandonUnansweredSeek();
   }
 
   // ── 播放意图 ────────────────────────────────────────────────────────────────
 
   /// 用户按播放（播放条 / 锁屏 / 耳机）。首次播放之后才允许跨章自动翻页；手动导航
-  /// 护栏交还音频；文字领读停在屏末时按播放 = 接着往下播。
+  /// 护栏交还音频；文字领读停在屏末时按播放 = 接着往下播。插图停留中按播放是显式
+  /// 「继续听书」：停留作废，正文从插图拉回当前句（否则计时器到点见已在播放而不再
+  /// 对齐，视口卡在插图上直到下一句）。
   void onPlayRequested() {
     _hasPlayedOnce = true;
     _releaseUserHold();
-    _pausedAtPageEnd = false;
+    _leavePausedAtPageEnd();
+    if (_dwell is! NoImageDwell) {
+      _endImageDwell();
+      snapReaderToAudio();
+    }
   }
 
   /// 不经 [onPlayRequested] 的起播（从本句连续播放、文字领读翻屏续播）。
@@ -654,10 +928,21 @@ class AudiobookPlaybackCoordinator {
     _hasPlayedOnce = true;
   }
 
-  /// 用户暂停：不再算「停在屏末等续播」，撤掉精确停播计时器。
+  /// 用户暂停：不再算「停在屏末等续播」，撤掉精确停播计时器；插图停留作废且不再
+  /// 自恢复（用户刚暂停的不能被到点的停留又播起来）。
   void onUserPause() {
-    _pausedAtPageEnd = false;
-    _cancelPageStopTimer();
+    _endImageDwell();
+    switch (_textLeads) {
+      case TextLeadsPausedAtPageEnd(:final TextLeadsPageBounds bounds):
+        _setTextLeads(TextLeadsFollowing(bounds));
+      case TextLeadsArmedForPageEnd(:final TextLeadsPageBounds bounds):
+        // 越界判定保留（续播后从屏内播到屏末照样停），只撤计时器。
+        _setTextLeads(TextLeadsArmedForPageEnd(bounds));
+      case TextLeadsNotRequested():
+      case TextLeadsSuspended():
+      case TextLeadsFollowing():
+        break;
+    }
   }
 
   /// 首次激活平台前调用（见 [ActivationRestorePending]）：只在播放器仍空闲、挂着非零
@@ -697,8 +982,7 @@ class AudiobookPlaybackCoordinator {
   /// 回执可能永远不来），按意图登记跳转。在 duration 守卫之前调用：物理 seek 下不下发
   /// 不影响「离开旧目标」的意图（BUG-903）。
   void onManualSeek() {
-    _pausedAtPageEnd = false;
-    _resetTextLeadsCrossing();
+    _textLeadsBackToFollowing();
     if (_position is! ActivationRestorePending) {
       _position = const PositionSettled();
     }
@@ -718,7 +1002,7 @@ class AudiobookPlaybackCoordinator {
 
   /// 立起显式 seek 的落定窗口（取代首次激活落点）。
   void beginExplicitSeek(int fileIndex, int positionMs, {AudioCue? targetCue}) {
-    _resetTextLeadsCrossing();
+    _disarmPageEnd();
     _position = ExplicitSeekPending(
       fileIndex: fileIndex,
       positionMs: positionMs,
@@ -787,12 +1071,11 @@ class AudiobookPlaybackCoordinator {
   /// 跳句（[skipToCue] 漏斗）一进门：解除面板组合操作的持有；[callerPositionsReader]
   /// 时目标句登记为手动导航护栏（音频播到下一句才恢复跟随）。
   void beginSkipToCue(AudioCue cue, {required bool callerPositionsReader}) {
-    _navigationRevealCue = null;
     _ownership = callerPositionsReader
         ? UserHoldsReaderOnCue(cue)
         : const AudioLeadsReader();
     _cueOnce = null;
-    _pausedAtPageEnd = false;
+    _leavePausedAtPageEnd();
   }
 
   /// 跳句的平台 seek 已返回：把目标句写成当前句（不依赖瞬态位置，落定窗口保持到
@@ -812,23 +1095,24 @@ class AudiobookPlaybackCoordinator {
     if (idx >= 0) {
       _currentCueIndex = idx;
       _currentCue = cue;
-      if (navigationReveal) _navigationRevealCue = cue;
-      if (_section is CrossChapterPending) {
-        _section = const CrossChapterPending(recheckOnReceipt: true);
+      if (navigationReveal) _oneShotReveal = NavigationReveal(cue);
+      final ReaderSectionPhase section = _section;
+      if (section is CrossChapterPending) {
+        _section = section.copyWith(recheckOnReceipt: true);
       }
       // 显式导航跨章不看「按过播放」：暂停中跳到别章的句子，正文同样跟过去。
       _maybeRequestCrossChapter(cue, bypassPlayGuard: navigationReveal);
-      _emit(const NotifyCueListeners());
+      _notifyCueListeners();
       return;
     }
     final AudioPositionPhase phase = _position;
     if (phase is ExplicitSeekPending && phase.platformOp == null) {
       _position = const PositionSettled();
     }
-    if (navigationReveal) _navigationRevealCue = cue;
+    if (navigationReveal) _oneShotReveal = NavigationReveal(cue);
     tick(_facts.positionMs);
-    // 目标句与当前句相同时 tick 不通知；补一次，让登记当场被消费。
-    if (navigationReveal) _emit(const NotifyCueListeners());
+    // 目标句与当前句相同时 tick 不通知；登记还没随通知发出就补一次。
+    if (_oneShotReveal != null) _notifyCueListeners();
   }
 
   /// 单句试听开始：播到 [stopAtMs] 停，回到 [returnTo]。
@@ -845,7 +1129,7 @@ class AudiobookPlaybackCoordinator {
     if (idx < 0) return;
     _currentCueIndex = idx;
     _currentCue = cue;
-    _emit(const NotifyCueListeners());
+    _notifyCueListeners();
   }
 
   /// 取消单句试听（播放 / 暂停切换、连续播放）。
@@ -903,7 +1187,7 @@ class AudiobookPlaybackCoordinator {
       }
     }
     tick(_facts.positionMs);
-    _emit(const NotifyCueListeners());
+    _notifyCueListeners();
   }
 
   /// 换整书 cue 表。播放所在句按身份映射进新列表（BUG-4202）：跨章过渡期间装章重灌
@@ -1003,7 +1287,7 @@ class AudiobookPlaybackCoordinator {
           ),
         );
       }
-      _emit(const NotifyCueListeners());
+      _notifyCueListeners();
       return;
     }
     // 文字领读：播到本屏末句句末就停，这一 tick 不推进到下一句。
@@ -1011,7 +1295,7 @@ class AudiobookPlaybackCoordinator {
     // BUG-3777 R1：播放所在句照常推进（歌词层用它），跨章期间换句也要通知。
     final bool playbackCueChanged = _trackPlaybackCue(posMs);
     if (_section is CrossChapterPending) {
-      if (playbackCueChanged) _emit(const NotifyCueListeners());
+      if (playbackCueChanged) _notifyCueListeners();
       return;
     }
     if (_chapterCues.isEmpty) return;
@@ -1059,7 +1343,7 @@ class AudiobookPlaybackCoordinator {
         _maybeRequestCrossChapter(cue);
       }
       if (forceNotify) {
-        _emit(const NotifyCueListeners());
+        _notifyCueListeners();
       } else if (displayChanged) {
         _emit(const FireDisplayCueChanged());
       }
@@ -1069,7 +1353,7 @@ class AudiobookPlaybackCoordinator {
     _currentCueIndex = chapterIdx;
     _currentCue = cue;
     _maybeRequestCrossChapter(cue);
-    _emit(const NotifyCueListeners());
+    _notifyCueListeners();
   }
 
   bool _trackPlaybackCue(int posMs) {
@@ -1163,8 +1447,9 @@ class AudiobookPlaybackCoordinator {
     _section = const CrossChapterPending();
     // 跨章期间歌词层只认这之后的真实 tick。
     _playbackAllBookIdx = -1;
-    // 跨章落地本身就把正文定到这一句，显式导航的一次性 reveal 到此为止。
-    _navigationRevealCue = null;
+    // 跨章落地本身就把正文定到这一句（reader 按这一句的锚点落章），本次事件登记的
+    // 一次性 reveal（显式跳句 / 强制对齐）到此为止，不留到落地后的某次通知。
+    _oneShotReveal = null;
     _emit(RequestCrossChapter(cueSec));
   }
 
@@ -1176,9 +1461,28 @@ class AudiobookPlaybackCoordinator {
     _playbackAllBookIdx = -1;
   }
 
-  /// reader 的图片章停留序列开始 / 结束（见 [_imageChapterSequenceActive]）。
-  void setImageChapterSequenceActive(bool active) {
-    _imageChapterSequenceActive = active;
+  /// reader 的图片章停留序列开始：跨章守卫归序列所有（[CrossChapterPending.imageSequence]）。
+  void beginImageChapterSequence() {
+    final ReaderSectionPhase section = _section;
+    _section = section is CrossChapterPending
+        ? section.copyWith(imageSequence: true)
+        : const CrossChapterPending(imageSequence: true);
+  }
+
+  /// 序列收尾：守卫交还普通跨章守卫，由落到目标章的那次落地回执放掉。
+  void endImageChapterSequence() {
+    final ReaderSectionPhase section = _section;
+    if (section is CrossChapterPending && section.imageSequence) {
+      _section = section.copyWith(imageSequence: false);
+    }
+  }
+
+  /// 「放掉跨章守卫」类事件（单章导航取消 / 中止、手动导航、歌词脱开）：图片章停留
+  /// 序列持有的守卫不放——序列自己的每一步导航都会走取消（非手动的 `_navigateToChapter`），
+  /// 放了它中间章的落地回执就会重算并一步跳过剩余插图章（TODO-1037）。
+  void _releaseSectionGuard() {
+    if (imageChapterSequenceActive) return;
+    _section = const ReaderSectionSettled();
   }
 
   /// 面板「章节」tab 组合操作的第一步（BUG-3798）：调用方接着手动跳章、再跳句
@@ -1190,7 +1494,7 @@ class AudiobookPlaybackCoordinator {
   /// reader 跨章导航落地（成功或失败都必须调）：放守卫，用当前位置重算并通知。
   void notifySectionRestoreCompleted({required bool success}) {
     // TODO-1037：图片章停留序列的中间章载入不是序列终点，保持守卫不放、不重算。
-    if (_imageChapterSequenceActive) return;
+    if (imageChapterSequenceActive) return;
     final ReaderSectionPhase section = _section;
     final bool recheck =
         section is CrossChapterPending && section.recheckOnReceipt;
@@ -1203,7 +1507,7 @@ class AudiobookPlaybackCoordinator {
           ? phase.targetCue
           : null;
       if (target != null) _maybeRequestCrossChapter(target);
-      if (success) _emit(const NotifyCueListeners());
+      if (success) _notifyCueListeners();
       return;
     }
     // 平台已返回：章节落地是上下文边界，复位显式 seek 抑制窗（W-2）。
@@ -1213,29 +1517,29 @@ class AudiobookPlaybackCoordinator {
     if (recheck) _maybeRequestCrossChapter(_currentCue);
   }
 
-  /// 用户手动翻章：放掉跨章守卫（连同它登记的补判）。
-  void cancelChapterTransition() {
-    _section = const ReaderSectionSettled();
-  }
+  /// reader 放弃这次跨章（非手动换章 / 目标无效 / 离开 reader）：放掉跨章守卫（连同
+  /// 它登记的补判）。图片章停留序列在途时不放序列的守卫。
+  void cancelChapterTransition() => _releaseSectionGuard();
 
   /// reader 的跨章导航中止（装载抛错 / 等待超时，BUG-2529）：那条落地回执永远不会来，
   /// 不放守卫的话当前句永久冻结。图片章停留序列在途时不放序列的守卫。
-  void abortChapterTransition() {
-    if (_imageChapterSequenceActive) return;
-    _section = const ReaderSectionSettled();
-  }
+  void abortChapterTransition() => _releaseSectionGuard();
 
   /// reader 的目录 / 链接 / 搜索 / 书签 / 翻页跳转：用户手动选的章保持可见，直到音频
   /// 换到别的句或用户要求重新跟随；同时取代在途显式 seek 的 tick 抑制（BUG-903）。
+  /// 插图停留窗口内的手动翻页记下来：到点恢复时不把正文拽回音频（BUG-890）。
   void noteManualReaderNavigation() {
-    _section = const ReaderSectionSettled();
+    _releaseSectionGuard();
     if (_ownership is! CallerPositionsReader) {
       final AudioCue? cue = _currentCue;
       _ownership = cue == null
           ? const AudioLeadsReader()
           : UserHoldsReaderOnCue(cue);
     }
-    _navigationRevealCue = null;
+    final ImageDwellPhase dwell = _dwell;
+    if (dwell is InlineImageDwell) {
+      _dwell = InlineImageDwell(token: dwell.token, readerMovedAway: true);
+    }
     _clearExplicitSeekSuppression();
   }
 
@@ -1251,19 +1555,16 @@ class AudiobookPlaybackCoordinator {
   void setReaderDetached(bool value) {
     if (_readerDetached == value) return;
     _readerDetached = value;
-    _onTextLeadsInputsChanged();
-    if (!value) return;
-    _navigationRevealCue = null;
-    if (!_imageChapterSequenceActive) {
-      _section = const ReaderSectionSettled();
-    }
+    _applyTextLeadsInputs(requested: _textLeads is! TextLeadsNotRequested);
+    if (value) _releaseSectionGuard();
   }
 
   // ── 视口 reveal ─────────────────────────────────────────────────────────────
 
   /// 被动跟随时高亮要不要把当前句滚进视口：跟随开（且正文面在场）、按过播放、正在
   /// 播、非单句试听。文字领读时只在「音频不在显示的这一屏」时为真。暂停态不拽视口
-  /// （BUG-2961 / BUG-2781）；显式跳句的那一次走 [consumeExplicitNavigationReveal]。
+  /// （BUG-2961 / BUG-2781）。一次性的显式跳句 / 强制对齐不在这里，随通知发出
+  /// （[NotifyCueListeners.reveal]）。
   bool get shouldRevealCurrentCue =>
       _effectiveFollowAudio &&
       (!textLeads || _textLeadsAudioLeftPage(_currentCue)) &&
@@ -1271,33 +1572,48 @@ class AudiobookPlaybackCoordinator {
       _facts.playing &&
       _cueOnce == null;
 
-  /// 读并清掉 [snapReaderToAudio] 的强制 reveal。
-  bool consumeForceReveal() {
-    if (!_forceReveal) return false;
-    _forceReveal = false;
-    return true;
+  /// 不带一次性登记时的 reveal（被动跟读或不动）：协调器之外的通知（播放态翻转等）
+  /// 也按它回答。
+  RevealDecision get passiveRevealDecision =>
+      shouldRevealCurrentCue ? const PassiveReveal() : const NoReveal();
+
+  /// 发一次当前句通知，带上这一次的 [RevealDecision] 并清掉一次性登记。
+  void _notifyCueListeners() {
+    final OneShotReveal? once = _oneShotReveal;
+    _oneShotReveal = null;
+    _emit(NotifyCueListeners(_revealDecisionFor(once)));
   }
 
-  /// 读并清掉显式跳句的 reveal 登记：当前句就是那一句、且正文跟随开着才为真。
-  bool consumeExplicitNavigationReveal() {
-    final AudioCue? target = _navigationRevealCue;
-    _navigationRevealCue = null;
-    if (target == null || !_effectiveFollowAudio) return false;
-    final AudioCue? current = _currentCue;
-    return current != null && AudiobookCueIndex.isSameCue(target, current);
+  RevealDecision _revealDecisionFor(OneShotReveal? once) {
+    switch (once) {
+      case ForceReveal():
+        return once;
+      case NavigationReveal(:final AudioCue cue):
+        // 显式跳句的那一次：当前句就是那一句、且正文跟随开着才放行。
+        final AudioCue? current = _currentCue;
+        if (_effectiveFollowAudio &&
+            current != null &&
+            AudiobookCueIndex.isSameCue(cue, current)) {
+          return once;
+        }
+        return passiveRevealDecision;
+      case null:
+        return passiveRevealDecision;
+    }
   }
 
   /// 把正文强制对齐到音频所在句（打开跟随 / 用户手翻后要回去 / 插图停留结束）：跨章
-  /// 请跳章，同章通知并带一次强制 reveal。跨章在飞时幂等返回。
+  /// 请跳章（落地本身定到这一句），同章通知并带一次 [ForceReveal]。跨章在飞时幂等
+  /// 返回。
   void snapReaderToAudio() {
     if (_section is CrossChapterPending) return;
     final AudioCue? cue = _currentCue;
     if (cue == null) return;
     _releaseUserHold();
-    _forceReveal = true;
+    _oneShotReveal = const ForceReveal();
     _maybeRequestCrossChapter(cue, bypassPlayGuard: true);
     if (_section is CrossChapterPending) return;
-    _emit(const NotifyCueListeners());
+    _notifyCueListeners();
   }
 
   /// 按「跟随音频」意图重新投影视口（回前台 / 跨章重锚落定后），不改播放状态、不带
@@ -1310,43 +1626,171 @@ class AudiobookPlaybackCoordinator {
     if (cue == null) return;
     _maybeRequestCrossChapter(cue, bypassPlayGuard: true);
     if (_section is CrossChapterPending) return;
-    _emit(const NotifyCueListeners());
+    _notifyCueListeners();
   }
 
   /// 跟随开关翻转（调用方已改好 [AudiobookPlayerFacts.followAudio]）：重算文字领读，
   /// 打开时把正文拉回音频。
   void onFollowAudioChanged(bool value) {
-    _onTextLeadsInputsChanged();
+    _applyTextLeadsInputs(requested: _textLeads is! TextLeadsNotRequested);
     if (value) snapReaderToAudio();
+  }
+
+  // ── 插图停留 ────────────────────────────────────────────────────────────────
+
+  /// reader 可见性变化（App 生命周期）。变不可见时在途停留立即结束并恢复播放。
+  void onReaderVisibilityChanged(bool visible) {
+    if (_readerVisible == visible) return;
+    _readerVisible = visible;
+    if (visible || _dwell is NoImageDwell) return;
+    _endImageDwell();
+    if (!_facts.playing) _emit(const ResumeMainPlayer());
+    _notifyCueListeners();
+  }
+
+  /// 同一章 DOM 里音频跨过插图（reader 调用，不等待）：暂停 [dwellSeconds] 秒后自
+  /// 恢复。停留关（0）、没在播（用户自己暂停的不再二次接管）、看不见时不停留。
+  void onInlineImageReached({required int dwellSeconds}) {
+    if (dwellSeconds <= 0 || !_facts.playing || !_readerVisible) return;
+    _endImageDwell();
+    final int token = ++_dwellSeq;
+    _dwell = InlineImageDwell(token: token);
+    _emit(const PauseMainPlayer());
+    _emit(ArmImageDwellTimer(Duration(seconds: dwellSeconds), token));
+    _notifyCueListeners();
+  }
+
+  /// 跨章途经整章插图的一次停留（TODO-1037，reader 等它结束）：暂停并排计时器。
+  /// 返回停留编号；不停留（停留关 / 看不见）返回 null，调用方直接继续。进来时通常
+  /// 正在跟随播放，不照搬 [onInlineImageReached] 的「没在播不停留」——那条防的是
+  /// 用户已手动暂停，这里是序列主动停。上一轮在途停留被本轮作废（会先发
+  /// [ReleaseImageChapterDwell] 放行它的等待方）。
+  int? beginImageChapterDwell({required int dwellSeconds}) {
+    if (dwellSeconds <= 0 || !_readerVisible) return null;
+    _endImageDwell();
+    final int token = ++_dwellSeq;
+    _dwell = ImageChapterDwell(token: token);
+    if (_facts.playing) _emit(const PauseMainPlayer());
+    _emit(ArmImageDwellTimer(Duration(seconds: dwellSeconds), token));
+    _notifyCueListeners();
+    return token;
+  }
+
+  /// [ArmImageDwellTimer] 到点。编号对不上（停留已被作废 / 被新一轮取代）时什么都
+  /// 不做——作废的停留绝不恢复播放。
+  void onImageDwellTimerFired(int token) {
+    final ImageDwellPhase dwell = _dwell;
+    switch (dwell) {
+      case InlineImageDwell(token: final int t, :final bool readerMovedAway)
+          when t == token:
+        _dwell = const NoImageDwell();
+        if (_facts.playing) return;
+        _emit(const ResumeMainPlayer());
+        // 暂停时视口停在插图上；恢复后把正文拉回当前句（插图后那句）。用户在窗口内
+        // 已手动翻走（BUG-890）就不拽——手动导航护栏让跟随在音频换句时自然接管。
+        if (!readerMovedAway) snapReaderToAudio();
+      case ImageChapterDwell(token: final int t) when t == token:
+        _dwell = const NoImageDwell();
+        _emit(const ReleaseImageChapterDwell());
+        if (!_facts.playing) _emit(const ResumeMainPlayer());
+        _notifyCueListeners();
+      case NoImageDwell():
+      case InlineImageDwell():
+      case ImageChapterDwell():
+        break;
+    }
+  }
+
+  /// 作废在途停留（新一轮 / 播放 / 暂停 / 换书 / 停止 / 销毁 / 变不可见）：先把阶段
+  /// 置空（之后到点的旧计时器编号对不上），再撤计时器、放行整章停留的等待方。放行后
+  /// 等待方只收尾返回，不恢复播放（TODO-2389）。
+  void _endImageDwell() {
+    final ImageDwellPhase dwell = _dwell;
+    _dwell = const NoImageDwell();
+    switch (dwell) {
+      case NoImageDwell():
+        return;
+      case InlineImageDwell():
+        _emit(const CancelImageDwellTimer());
+      case ImageChapterDwell():
+        _emit(const CancelImageDwellTimer());
+        _emit(const ReleaseImageChapterDwell());
+    }
   }
 
   // ── 文字领读 ────────────────────────────────────────────────────────────────
 
   /// reader 写入「选了文字领读 && VN 模式」。
   void setTextLeadsRequested(bool value) {
-    if (_textLeadsRequested == value) return;
-    _textLeadsRequested = value;
-    _onTextLeadsInputsChanged();
+    if (value == (_textLeads is! TextLeadsNotRequested)) return;
+    _applyTextLeadsInputs(requested: value);
   }
 
-  void _onTextLeadsInputsChanged() {
-    final bool active = textLeads;
-    if (active == _textLeadsWasActive) return;
-    _textLeadsWasActive = active;
-    if (!active) {
-      _pageBounds = null;
-      _pausedAtPageEnd = false;
-      _resetTextLeadsCrossing();
-    } else {
-      _emit(const AnnounceTextLeadsActivated());
+  /// 文字领读的输入（reader 请求 / 跟随开关 / 歌词脱开）变了：按「是否生效」转移。
+  /// 生效状态翻转时通知；刚生效时请 reader 补报一次屏范围。
+  void _applyTextLeadsInputs({required bool requested}) {
+    final bool wasActive = textLeads;
+    final bool active = textLeadsActive(
+      requested: requested,
+      followAudio: _facts.followAudio,
+      lyricsOverlay: _readerDetached,
+    );
+    if (!requested) {
+      _setTextLeads(const TextLeadsNotRequested());
+    } else if (!active) {
+      _setTextLeads(const TextLeadsSuspended());
+    } else if (!wasActive) {
+      _setTextLeads(const TextLeadsFollowing());
     }
-    _emit(const NotifyCueListeners());
+    if (active == wasActive) return;
+    if (active) _emit(const AnnounceTextLeadsActivated());
+    _notifyCueListeners();
+  }
+
+  /// 文字领读阶段的唯一写口：离开「已排计时器」的阶段时撤掉计时器。
+  void _setTextLeads(TextLeadsPhase next) {
+    final TextLeadsPhase previous = _textLeads;
+    _textLeads = next;
+    if (previous is TextLeadsArmedForPageEnd &&
+        previous.timerArmed &&
+        !(next is TextLeadsArmedForPageEnd && next.timerArmed)) {
+      _emit(const CancelPageStopTimer());
+    }
+  }
+
+  /// 显式 seek / 销毁：越界判定从下一 tick 重新开始（停在屏末的状态保留）。
+  void _disarmPageEnd() {
+    final TextLeadsPhase phase = _textLeads;
+    if (phase is TextLeadsArmedForPageEnd) {
+      _setTextLeads(TextLeadsFollowing(phase.bounds));
+    }
+  }
+
+  /// 按播放 / 跳句：不再算「停在屏末等续播」。
+  void _leavePausedAtPageEnd() {
+    final TextLeadsPhase phase = _textLeads;
+    if (phase is TextLeadsPausedAtPageEnd) {
+      _setTextLeads(TextLeadsFollowing(phase.bounds));
+    }
+  }
+
+  /// 拖进度 / 停止：越界判定与屏末停播都作废，屏范围保留。
+  void _textLeadsBackToFollowing() {
+    switch (_textLeads) {
+      case TextLeadsArmedForPageEnd(:final TextLeadsPageBounds bounds):
+      case TextLeadsPausedAtPageEnd(:final TextLeadsPageBounds bounds):
+        _setTextLeads(TextLeadsFollowing(bounds));
+      case TextLeadsNotRequested():
+      case TextLeadsSuspended():
+      case TextLeadsFollowing():
+        break;
+    }
   }
 
   /// 文字领读下「音频已不在显示的这一屏」：还没收到屏范围 → 真（照音频领读跟随）；
   /// 显式 seek 在途 → 假（翻屏驱动的跳句已先登记新屏，当前句还是旧屏那句）。
   bool _textLeadsAudioLeftPage(AudioCue? cue) {
-    final TextLeadsPageBounds? bounds = _pageBounds;
+    final TextLeadsPageBounds? bounds = _textLeads.bounds;
     if (bounds == null) return true;
     if (_position is ExplicitSeekPending || cue == null) return false;
     return !textLeadsCueOnPage(cue: cue, bounds: bounds);
@@ -1360,11 +1804,17 @@ class AudiobookPlaybackCoordinator {
   }) {
     if (!textLeads) return null;
     if (bounds == null) return null;
-    if (bounds.sameRangeAs(_pageBounds)) return null;
-    _pageBounds = bounds;
-    _resetTextLeadsCrossing();
+    final TextLeadsPhase phase = _textLeads;
+    if (bounds.sameRangeAs(phase.bounds)) return null;
+    final bool pausedAtPageEnd = phase is TextLeadsPausedAtPageEnd;
+    // 新范围：越界判定从下一 tick 重新开始；停在屏末等续播的状态跟到新屏。
+    _setTextLeads(
+      pausedAtPageEnd
+          ? TextLeadsPausedAtPageEnd(bounds)
+          : TextLeadsFollowing(bounds),
+    );
     if (adoptOnly) {
-      _emit(const NotifyCueListeners());
+      _notifyCueListeners();
       return null;
     }
     final ({int fileIndex, int positionMs}) at = effectivePosition;
@@ -1374,17 +1824,17 @@ class AudiobookPlaybackCoordinator {
         effectiveMs: _effectiveMs(at.positionMs),
         bounds: bounds,
       ),
-      pausedAtPageEnd: _pausedAtPageEnd,
+      pausedAtPageEnd: pausedAtPageEnd,
       playing: _facts.playing,
     );
     switch (decision.action) {
       case TextLeadsPageAction.none:
         return null;
       case TextLeadsPageAction.resumeHere:
-        _pausedAtPageEnd = false;
+        _setTextLeads(TextLeadsFollowing(bounds));
         _hasPlayedOnce = true;
       case TextLeadsPageAction.seekToPageStart:
-        _pausedAtPageEnd = false;
+        _setTextLeads(TextLeadsFollowing(bounds));
     }
     return decision;
   }
@@ -1393,7 +1843,8 @@ class AudiobookPlaybackCoordinator {
   bool textLeadsPageStopTick(int posMs) => _textLeadsPageStopTick(posMs);
 
   bool _textLeadsPageStopTick(int posMs) {
-    final TextLeadsPageBounds? bounds = _pageBounds;
+    final TextLeadsPhase phase = _textLeads;
+    final TextLeadsPageBounds? bounds = phase.bounds;
     if (!textLeads || bounds == null || !_facts.playing || _cueOnce != null) {
       return false;
     }
@@ -1405,65 +1856,65 @@ class AudiobookPlaybackCoordinator {
       last: bounds.last,
     );
     if (!past) {
-      _pageEndCrossArmed = textLeadsAudioOnPage(
+      if (!textLeadsAudioOnPage(
         fileIndex: fileIndex,
         effectiveMs: effectiveMs,
         bounds: bounds,
-      );
-      if (_pageEndCrossArmed) _armPageStopTimer(fileIndex, effectiveMs, bounds);
+      )) {
+        _setTextLeads(TextLeadsFollowing(bounds));
+        return false;
+      }
+      // 正在播且在屏内：不再是「停在屏末」（哪条起播路径都一样）。
+      final bool timerArmed =
+          phase is TextLeadsArmedForPageEnd && phase.timerArmed;
+      _setTextLeads(TextLeadsArmedForPageEnd(bounds, timerArmed: timerArmed));
+      _armPageStopTimer(fileIndex, effectiveMs, bounds);
       return false;
     }
-    if (!_pageEndCrossArmed) return false;
-    _stopAtPageEnd();
+    // 屏末停播只认「从屏内播到屏末」这一次越过（上一 tick 还在屏内）。
+    if (phase is! TextLeadsArmedForPageEnd) return false;
+    _stopAtPageEnd(bounds);
     return true;
   }
 
-  /// 剩余不到两个轮询周期时按剩余时长（换算播放速度）排一次精确停播。
+  /// 剩余不到两个轮询周期时按剩余时长（换算播放速度）排一次精确停播：位置轮询每
+  /// 125 ms 一次，单靠轮询会漏出最多一个周期的下一句开头。
   void _armPageStopTimer(
     int fileIndex,
     int effectiveMs,
     TextLeadsPageBounds bounds,
   ) {
-    if (_pageStopTimerArmed) return;
+    final TextLeadsPhase phase = _textLeads;
+    if (phase is! TextLeadsArmedForPageEnd || phase.timerArmed) return;
     if (fileIndex != bounds.last.audioFileIndex) return;
     final int remainingMediaMs = bounds.last.endMs - effectiveMs;
     if (remainingMediaMs > _positionPollPeriod.inMilliseconds * 2) return;
     final double speed = _facts.speed <= 0 ? 1.0 : _facts.speed;
     final int wallMs = (remainingMediaMs / speed).ceil().clamp(0, 1 << 20);
-    _pageStopTimerArmed = true;
+    _setTextLeads(TextLeadsArmedForPageEnd(bounds, timerArmed: true));
     _emit(ArmPageStopTimer(Duration(milliseconds: wallMs), bounds));
   }
 
-  /// [ArmPageStopTimer] 到点。计时期间范围换了 / 被 seek / 被暂停：以当前状态为准。
+  /// [ArmPageStopTimer] 到点。计时期间范围换了 / 被 seek / 被暂停（计时器已撤、阶段
+  /// 已离开）：以当前阶段为准。
   void onPageStopTimerFired(TextLeadsPageBounds bounds) {
-    _pageStopTimerArmed = false;
-    if (!identical(_pageBounds, bounds) ||
-        !_pageEndCrossArmed ||
-        !_facts.playing) {
+    final TextLeadsPhase phase = _textLeads;
+    if (phase is! TextLeadsArmedForPageEnd ||
+        !phase.timerArmed ||
+        !identical(phase.bounds, bounds)) {
       return;
     }
-    _stopAtPageEnd();
+    // 计时器已自己到点，不再撤它：直接落成「未排计时器」。
+    _textLeads = TextLeadsArmedForPageEnd(bounds);
+    if (!_facts.playing) return;
+    _stopAtPageEnd(bounds);
   }
 
-  void _stopAtPageEnd() {
-    _cancelPageStopTimer();
-    _pageEndCrossArmed = false;
-    _pausedAtPageEnd = true;
+  void _stopAtPageEnd(TextLeadsPageBounds bounds) {
+    _setTextLeads(TextLeadsPausedAtPageEnd(bounds));
     _emit(const PauseMainPlayer());
     _emit(const SavePlaybackPosition(force: true));
-    _emit(const NotifyCueListeners());
-  }
-
-  void _cancelPageStopTimer() {
-    if (!_pageStopTimerArmed) return;
-    _pageStopTimerArmed = false;
-    _emit(const CancelPageStopTimer());
-  }
-
-  /// 显式 seek / 新屏范围 / 停止：越界判定从下一 tick 重新开始。
-  void _resetTextLeadsCrossing() {
-    _pageEndCrossArmed = false;
-    _cancelPageStopTimer();
+    _notifyCueListeners();
   }
 
   // ── 只读投影 ────────────────────────────────────────────────────────────────

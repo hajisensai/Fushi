@@ -55,7 +55,7 @@ void main() {
       );
       expect(
         update.substring(forceNotifyIndex, returnIndex),
-        contains('NotifyCueListeners()'),
+        contains('_notifyCueListeners()'),
       );
     },
   );
@@ -67,7 +67,7 @@ void main() {
       'Future<void> _handleCueCrossChapter',
     );
 
-    expect(onCueChanged, contains('controller.shouldRevealCurrentCue'));
+    expect(onCueChanged, contains('controller.revealDecision'));
     // TODO-724：highlight 调用从单行扩成多行并新增 pauseEnabled(imagePauseSec>0) 形参，
     // 但「follow audio 只控制 reveal、不门控 highlight 调用本身」的契约不变——
     // highlight 仍以 `cue: cue` + `reveal: reveal` 无条件调用。守卫改断言这两个具名实参
@@ -88,7 +88,7 @@ void main() {
     expect(
       hlCall,
       contains('reveal: reveal'),
-      reason: 'reveal 由 forceReveal||shouldRevealCurrentCue 决定，仍透传给 highlight',
+      reason: 'reveal 由这次通知的 RevealDecision 决定，仍透传给 highlight',
     );
     expect(
       onCueChanged,

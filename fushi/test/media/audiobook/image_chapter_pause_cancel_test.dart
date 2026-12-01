@@ -213,87 +213,77 @@ void main() {
     });
   });
 
-  group('结构守卫：Timer 与 Completer 必须成对处理', () {
-    // 必须扫「去掉注释后的代码」：本文件断言的字面量（裸 cancel、_player.play）
-    // 恰好也出现在被测文件的说明性注释里，直接扫原文会把注释当成违规/合规证据，
-    // 两个方向的假绿假红都可能。
-    final String src = _stripDartComments(
+  group('结构守卫：停留的作废与恢复只在状态机里决定', () {
+    // 必须扫「去掉注释后的代码」：本文件断言的字面量（_player.play 等）恰好也出现
+    // 在被测文件的说明性注释里，直接扫原文会把注释当成违规 / 合规证据。
+    final String controller = _stripDartComments(
       File(
         'lib/src/media/audiobook/audiobook_controller.dart',
       ).readAsStringSync(),
     );
+    final String coordinator = _stripDartComments(
+      File(
+        '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
+      ).readAsStringSync(),
+    );
 
-    test('全文只允许 _invalidateImageChapterPause 里那一处 cancel', () {
-      final int helperIdx = src.indexOf(
-        'void _invalidateImageChapterPause() {',
+    test('作废先把阶段置空，再撤计时器、放行等待方（旧计时器到点编号对不上）', () {
+      final String body = methodBody(coordinator, 'void _endImageDwell() {');
+      final int phaseReset = body.indexOf('_dwell = const NoImageDwell();');
+      final int release = body.indexOf('ReleaseImageChapterDwell()');
+      expect(phaseReset, isNonNegative);
+      expect(
+        release,
+        greaterThan(phaseReset),
+        reason: '放行前阶段必须已作废：被唤醒的等待方与到点的旧计时器都不得恢复播放',
       );
-      expect(helperIdx, isNonNegative, reason: '成对作废的唯一入口必须存在');
-      final int helperEnd = src.indexOf('\n  }', helperIdx);
-      expect(helperEnd, greaterThan(helperIdx));
-
-      final RegExp cancelSite = RegExp(r'_imagePauseTimer[?!]?\.cancel\(\)');
-      final List<int> offsets = cancelSite
-          .allMatches(src)
-          .map((RegExpMatch m) => m.start)
-          .toList(growable: false);
-      expect(offsets, isNotEmpty);
-      for (final int offset in offsets) {
-        expect(
-          offset > helperIdx && offset < helperEnd,
-          isTrue,
-          reason:
-              '裸 cancel（不 complete Completer）会让 awaitImageChapterPause '
-              '永久挂起；所有取消点必须走 _invalidateImageChapterPause / '
-              '_invalidateReaderTransition。越界位置 offset=$offset',
-        );
-      }
+      expect(body, isNot(contains('ResumeMainPlayer')));
     });
 
-    test('作废顺序必须是「先递增 epoch，再 complete」', () {
-      final int helperIdx = src.indexOf(
-        'void _invalidateImageChapterPause() {',
+    test('控制器的等待方只收尾返回：不自己起播、不 await 激活', () {
+      final String body = methodBody(
+        controller,
+        'Future<void> awaitImageChapterPause() {',
       );
-      final int helperEnd = src.indexOf('\n  }', helperIdx);
-      final String body = src.substring(helperIdx, helperEnd);
-      final int epochBump = body.indexOf('_imageChapterPauseEpoch++;');
-      final int complete = body.indexOf('pending.complete();');
-      expect(epochBump, isNonNegative);
-      // 形态不变量（非当前行为差异）：`Completer.complete()` 走微任务，续体总在
-      // 本同步块之后才跑，所以今天两种顺序行为相同。锁住它是为了防未来把
-      // Completer 换成 `Completer.sync()` / 在两句之间插入 await——那时顺序立刻
-      // 变成 load-bearing：旧续体会通过 epoch 校验并把用户刚暂停的播放恢复回去。
-      expect(
-        complete,
-        greaterThan(epochBump),
-        reason: '作废必须先递增 epoch 再 complete，否则同步唤醒的旧续体会通过 epoch 校验',
-      );
+      expect(body, isNot(contains('_activateMainPlayer')));
+      expect(body, isNot(contains('_player.play(')));
+      expect(body, isNot(contains('await ')));
     });
 
-    test('awaitImageChapterPause 的恢复播放必须 unawaited 且走 _activateMainPlayer', () {
-      final int start = src.indexOf(
-        'Future<void> awaitImageChapterPause() async {',
+    test('恢复播放命令 unawaited 走 _activateMainPlayer', () {
+      final String execute = methodBody(
+        controller,
+        'void _execute(PlaybackCommand command) {',
       );
-      expect(start, isNonNegative);
-      final int end = src.indexOf('\n  void holdChapterTransition()', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
-
+      final int resume = execute.indexOf('case ResumeMainPlayer():');
+      expect(resume, isNonNegative);
+      final String arm = execute.substring(
+        resume,
+        execute.indexOf('case ', resume + 5),
+      );
       expect(
-        body.contains('unawaited(_activateMainPlayer());'),
-        isTrue,
+        arm,
+        contains('unawaited(_activateMainPlayer());'),
         reason: 'await 会把 reader 跨章 finally 押在播放激活上（TODO-2369）',
       );
       expect(
-        body.contains('await _activateMainPlayer()'),
-        isFalse,
-        reason: '不得再出现阻塞形态',
-      );
-      expect(
-        body.contains('_player.play('),
-        isFalse,
+        arm,
+        isNot(contains('_player.play(')),
         reason:
             '退回裸 _player.play() 会倒退掉 _stopRequested 门与 _playActivationTail 串行化',
       );
+    });
+
+    test('控制器不再持有停留旗标 / epoch（阶段只在状态机）', () {
+      for (final String stale in <String>[
+        '_imagePauseTimer',
+        '_imageChapterPauseEpoch',
+        '_readerTransitionEpoch',
+        '_readerMovedDuringImagePause',
+        'bool _readerVisible',
+      ]) {
+        expect(controller, isNot(contains(stale)), reason: stale);
+      }
     });
   });
 }

@@ -771,22 +771,30 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // cue 会再来叫醒这里。
     _noteAudiobookPlayingForStudyClock(controller.isPlaying);
 
+    // 这一次通知要不要把当前句滚进视口：状态机随通知给出唯一答案。显式跳句落定的
+    // 那一次（反馈 yk2XDOGh-H，暂停中也 reveal）与强制对齐只随它发出的那一次通知生效，
+    // 不留到之后某次通知迟到生效；被动更新不受影响（BUG-2961）。
+    final RevealDecision revealDecision = controller.revealDecision;
+
     // 歌词模式是独立模式（2026-11-10 所有者拍板，取代 10-04 的「覆盖层 + 正文在
     // 下面跟随」）：正文面脱开、停在进歌词那一刻的位置；这里只同步歌词层，并把当前
     // 句落定成歌词模式自己的阅读位置 / 阅读单元（[_settleLyricsCue]），随即返回——
-    // 下面整段是正文跟随（翻页 / 高亮 / 跨章），歌词模式不走。两枚一次性 reveal 旗
-    // 照常消费掉，不留到退出歌词之后迟到生效。
+    // 下面整段是正文跟随（翻页 / 高亮 / 跨章），歌词模式不走。强制对齐让歌词层把当前
+    // 行滚回居中（BUG-757）；正文脱开时状态机不发显式跳句 / 被动跟读的 reveal。
     if (_lyricsMode) {
-      final bool lyricsForceReveal = controller.consumeForceReveal();
-      controller.consumeExplicitNavigationReveal();
+      final bool lyricsForceReveal = switch (revealDecision) {
+        ForceReveal() => true,
+        NoReveal() || PassiveReveal() || NavigationReveal() => false,
+      };
       _syncLyricsOverlayCue(controller, forceReveal: lyricsForceReveal);
       _settleLyricsCue(controller);
       return;
     }
 
-    // 反馈 yk2XDOGh-H：显式跳句（上一句 / 下一句 / 快捷键 / 音量键）落定的那一次通知，
-    // 暂停中也 reveal。一次性：每次通知都读并清掉，被动更新不受影响（BUG-2961）。
-    final bool navigationReveal = controller.consumeExplicitNavigationReveal();
+    final bool reveal = switch (revealDecision) {
+      NoReveal() => false,
+      PassiveReveal() || NavigationReveal() || ForceReveal() => true,
+    };
     final AudioCue? cue = controller.currentCue;
     if (cue != null) {
       final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
@@ -816,8 +824,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           resolvedIsNav: _book?.isChapterNav(realChapter) ?? false,
         );
         if (cueChapter != null && navTarget >= 0) {
-          if ((controller.shouldRevealCurrentCue || navigationReveal) &&
-              !_restoreInFlight) {
+          if (reveal && !_restoreInFlight) {
             // TODO-746: land on the cue's real in-chapter position instead of
             // the default progress=0.0 → restoreProgress(0) → scrollToChapterStart
             // six-fold clear (the "slides to chapter 1" symptom). cueChapter is a
@@ -853,9 +860,6 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         // highlight 收尾（保位只高亮、不归零）。
       }
     }
-    final bool forceReveal = controller.consumeForceReveal();
-    final bool reveal =
-        forceReveal || navigationReveal || controller.shouldRevealCurrentCue;
     // TODO-724：仅当图片暂停开启（imagePauseSec>0）时，cue 推进跨过插图才把视口
     // 滚到插图（配合 Dart 的 triggerImagePause 暂停让用户看见）。imagePauseSec=0
     // 时图片暂停关闭，绝不滚图，否则视口会无预兆跳到不知哪张图（用户报告症状）。

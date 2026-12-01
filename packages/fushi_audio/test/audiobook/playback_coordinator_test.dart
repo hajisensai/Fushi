@@ -235,7 +235,7 @@ void main() {
         commands: const <PlaybackCommand>[
           SavePlaybackPosition(),
           RequestCrossChapter(9),
-          NotifyCueListeners(),
+          NotifyCueListeners(PassiveReveal()),
         ],
         section: isA<CrossChapterPending>(),
         currentCue: 3,
@@ -263,7 +263,7 @@ void main() {
         act: (_H h) => h.coord.tick(1000),
         commands: const <PlaybackCommand>[
           SavePlaybackPosition(),
-          NotifyCueListeners(),
+          NotifyCueListeners(PassiveReveal()),
         ],
         section: isA<CrossChapterPending>(),
         currentCue: 3,
@@ -281,22 +281,49 @@ void main() {
         act: (_H h) => h.coord.notifySectionRestoreCompleted(success: true),
         commands: const <PlaybackCommand>[
           SavePlaybackPosition(),
-          NotifyCueListeners(),
+          NotifyCueListeners(PassiveReveal()),
         ],
         section: isA<ReaderSectionSettled>(),
       ),
       _Case(
-        'TODO-1037 图片章停留序列在途：中间章回执不放守卫、不重算',
+        'TODO-1037 图片章停留序列在途：中间章回执 / 单章中止 / 取消 / 手动导航都不放守卫',
         arrange: (_H h) {
-          h.coord.setImageChapterSequenceActive(true);
           h.coord.holdChapterTransition();
+          h.coord.beginImageChapterSequence();
         },
         act: (_H h) {
           h.coord.notifySectionRestoreCompleted(success: true);
           h.coord.abortChapterTransition();
+          h.coord.cancelChapterTransition();
+          h.coord.noteManualReaderNavigation();
         },
         commands: const <PlaybackCommand>[],
-        section: isA<CrossChapterPending>(),
+        section: _imageSequence(isTrue),
+      ),
+      _Case(
+        '歌词脱开 × 图片章停留序列在途：不放序列的守卫',
+        arrange: (_H h) {
+          h.coord.holdChapterTransition();
+          h.coord.beginImageChapterSequence();
+        },
+        act: (_H h) => h.coord.setReaderDetached(true),
+        commands: const <PlaybackCommand>[],
+        section: _imageSequence(isTrue),
+      ),
+      _Case(
+        'TODO-1037 序列收尾：守卫交还普通跨章守卫，目标章落地回执放掉',
+        arrange: (_H h) {
+          h.coord.holdChapterTransition();
+          h.coord.beginImageChapterSequence();
+          h.coord.endImageChapterSequence();
+          h.coord.holdChapterTransition();
+        },
+        act: (_H h) => h.coord.notifySectionRestoreCompleted(success: true),
+        commands: const <PlaybackCommand>[
+          SavePlaybackPosition(),
+          NotifyCueListeners(),
+        ],
+        section: isA<ReaderSectionSettled>(),
       ),
       _Case(
         'BUG-2529 导航中止：守卫解除，tick 恢复推进',
@@ -340,7 +367,7 @@ void main() {
         act: (_H h) => h.coord.tick(h.globalMs(file: 1, ms: 0)),
         commands: const <PlaybackCommand>[
           SavePlaybackPosition(),
-          NotifyCueListeners(),
+          NotifyCueListeners(PassiveReveal()),
         ],
         section: isA<ReaderSectionSettled>(),
         ownership: isA<CallerPositionsReader>(),
@@ -365,7 +392,7 @@ void main() {
           expect(h.commands, const <PlaybackCommand>[
             SavePlaybackPosition(),
             RequestCrossChapter(5),
-            NotifyCueListeners(),
+            NotifyCueListeners(PassiveReveal()),
           ]);
           expect(h.coord.ownership, isA<AudioLeadsReader>());
         },
@@ -388,7 +415,7 @@ void main() {
         section: isA<ReaderSectionSettled>(),
       ),
       _Case(
-        '打开跟随（snap）：没按过播放也跨章，并登记一次强制 reveal',
+        '打开跟随（snap）跨章：没按过播放也跨章；落地后的通知不残留强制 reveal',
         arrange: (_H h) {
           h.facts.fileIndex = 1;
           h.coord.tick(0);
@@ -398,9 +425,71 @@ void main() {
         commands: const <PlaybackCommand>[RequestCrossChapter(9)],
         section: isA<CrossChapterPending>(),
         check: (_H h) {
-          expect(h.coord.consumeForceReveal(), isTrue);
-          expect(h.coord.consumeForceReveal(), isFalse);
+          h.commands.clear();
+          h.readerSection = 9;
+          h.coord.notifySectionRestoreCompleted(success: true);
+          expect(h.commands, const <PlaybackCommand>[
+            SavePlaybackPosition(),
+            NotifyCueListeners(),
+          ]);
         },
+      ),
+      _Case(
+        'BUG-2781 换 cue 表保住当前句身份：不当成换句，不清手动导航护栏、不跨章',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.onPlayRequested();
+          h.coord.tick(h.globalMs(file: 0, ms: 1000));
+          h.readerSection = 9;
+          h.coord.noteManualReaderNavigation();
+        },
+        act: (_H h) => h.coord.setChapterCues(List<AudioCue>.of(h.cues)),
+        commands: const <PlaybackCommand>[
+          SavePlaybackPosition(),
+          NotifyCueListeners(PassiveReveal()),
+        ],
+        ownership: isA<UserHoldsReaderOnCue>(),
+        section: isA<ReaderSectionSettled>(),
+        currentCue: 1,
+      ),
+      _Case(
+        'BUG-4202 跨章过渡中重灌整书表：播放所在句按身份映射进新表，不退回正文句',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.tick(h.globalMs(file: 0, ms: 500));
+          h.coord.holdChapterTransition();
+          h.coord.tick(h.globalMs(file: 0, ms: 1500));
+          expect(h.coord.lyricsCueAllBookIdx, 1, reason: '前提：歌词跟着播放句');
+        },
+        act: (_H h) => h.coord.setAllBookCues(<AudioCue>[
+          _cue(file: 0, startMs: 0, section: 4),
+          ...h.cues,
+        ]),
+        commands: const <PlaybackCommand>[],
+        currentCue: 0,
+        check: (_H h) => expect(h.coord.lyricsCueAllBookIdx, 2),
+      ),
+      _Case(
+        '文字领读：音频还在显示的这一屏时，被动播放不替用户翻章',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.onPlayRequested();
+          h.coord.setTextLeadsRequested(true);
+          h.coord.onReaderPageBounds(
+            TextLeadsPageBounds(first: h.cues[2], last: h.cues[3]),
+            adoptOnly: true,
+          );
+          h.coord.tick(h.globalMs(file: 0, ms: 2500));
+        },
+        act: (_H h) => h.coord.tick(h.globalMs(file: 1, ms: 0)),
+        commands: const <PlaybackCommand>[
+          SavePlaybackPosition(),
+          NotifyCueListeners(),
+        ],
+        section: isA<ReaderSectionSettled>(),
+        currentCue: 3,
+        check: (_H h) =>
+            expect(h.coord.textLeadsPhase, isA<TextLeadsArmedForPageEnd>()),
       ),
     ]) {
       test(c.name, () => c.run());
@@ -421,13 +510,60 @@ void main() {
           revealReader: true,
           callerPositionsReader: false,
         ),
-        commands: const <PlaybackCommand>[NotifyCueListeners()],
+        commands: const <PlaybackCommand>[],
+        commandsOf: (_H h) => <PlaybackCommand>[
+          NotifyCueListeners(NavigationReveal(h.cues[1])),
+        ],
         currentCue: 1,
         check: (_H h) {
           expect(h.coord.shouldRevealCurrentCue, isFalse);
-          expect(h.coord.consumeExplicitNavigationReveal(), isTrue);
-          expect(h.coord.consumeExplicitNavigationReveal(), isFalse);
+          // 只随落定的那一次通知生效：下一次通知回到被动判据（暂停 → 不动）。
+          h.commands.clear();
+          h.coord.notifySectionRestoreCompleted(success: true);
+          expect(h.commands.whereType<NotifyCueListeners>(), <PlaybackCommand>[
+            const NotifyCueListeners(),
+          ]);
         },
+      ),
+      _Case(
+        '强制对齐同章：通知带 ForceReveal，下一次通知不残留',
+        arrange: (_H h) => h.coord.tick(h.globalMs(file: 0, ms: 1000)),
+        act: (_H h) => h.coord.snapReaderToAudio(),
+        commands: const <PlaybackCommand>[NotifyCueListeners(ForceReveal())],
+        currentCue: 1,
+        check: (_H h) {
+          h.commands.clear();
+          h.coord.tick(h.globalMs(file: 0, ms: 2000));
+          expect(h.commands, const <PlaybackCommand>[
+            SavePlaybackPosition(),
+            NotifyCueListeners(),
+          ]);
+        },
+      ),
+      _Case(
+        '歌词模式吞掉显式跳句的一次性 reveal（正文脱开不跟随）',
+        arrange: (_H h) {
+          h.coord.setReaderDetached(true);
+          h.coord.beginSkipToCue(h.cues[1], callerPositionsReader: false);
+          h.coord.beginExplicitSeek(0, 1000, targetCue: h.cues[1]);
+          h.coord.platformSeekReturned(h.coord.platformSeekIssued());
+        },
+        act: (_H h) => h.coord.landSkipToCue(
+          h.cues[1],
+          revealReader: true,
+          callerPositionsReader: false,
+        ),
+        commands: const <PlaybackCommand>[NotifyCueListeners()],
+        currentCue: 1,
+      ),
+      _Case(
+        'BUG-757 歌词模式下强制对齐仍发 ForceReveal（歌词层把当前行滚回居中）',
+        arrange: (_H h) {
+          h.coord.tick(h.globalMs(file: 0, ms: 1000));
+          h.coord.setReaderDetached(true);
+        },
+        act: (_H h) => h.coord.snapReaderToAudio(),
+        commands: const <PlaybackCommand>[NotifyCueListeners(ForceReveal())],
       ),
       _Case(
         '单句试听期间被动跟随不拽视口',
@@ -490,6 +626,300 @@ void main() {
       ),
     ]) {
       test(c.name, () => c.run());
+    }
+  });
+
+  group('文字领读阶段 × 事件', () {
+    for (final _Case c in <_Case>[
+      _Case(
+        '未请求 → 请求（跟随开）：生效，请 reader 补报屏范围',
+        arrange: (_H h) {},
+        act: (_H h) => h.coord.setTextLeadsRequested(true),
+        commands: const <PlaybackCommand>[
+          AnnounceTextLeadsActivated(),
+          NotifyCueListeners(),
+        ],
+        check: (_H h) =>
+            expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>()),
+      ),
+      _Case(
+        '生效 → 关跟随：暂不生效，屏范围不保留',
+        arrange: (_H h) {
+          h.coord.setTextLeadsRequested(true);
+          h.coord.onReaderPageBounds(h.page01, adoptOnly: true);
+        },
+        act: (_H h) {
+          h.facts.followAudio = false;
+          h.coord.onFollowAudioChanged(false);
+        },
+        commands: const <PlaybackCommand>[NotifyCueListeners()],
+        check: (_H h) {
+          expect(h.coord.textLeadsPhase, isA<TextLeadsSuspended>());
+          expect(h.coord.pageBounds, isNull);
+        },
+      ),
+      _Case(
+        '屏内临近屏末：进入待停并排精确停播计时器',
+        arrange: (_H h) => h.textLeadsOnPage01(),
+        act: (_H h) => h.coord.tick(h.globalMs(file: 0, ms: 1800)),
+        commands: <PlaybackCommand>[],
+        commandsOf: (_H h) => <PlaybackCommand>[
+          const SavePlaybackPosition(),
+          ArmPageStopTimer(const Duration(milliseconds: 200), h.page01),
+          const NotifyCueListeners(),
+        ],
+        check: (_H h) => expect(
+          h.coord.textLeadsPhase,
+          isA<TextLeadsArmedForPageEnd>().having(
+            (TextLeadsArmedForPageEnd p) => p.timerArmed,
+            'timerArmed',
+            isTrue,
+          ),
+        ),
+      ),
+      _Case(
+        '待停（已排计时器）× 用户暂停：撤计时器，越界判定保留',
+        arrange: (_H h) => h.armPageStopTimer(),
+        act: (_H h) => h.coord.onUserPause(),
+        commands: const <PlaybackCommand>[CancelPageStopTimer()],
+        check: (_H h) => expect(
+          h.coord.textLeadsPhase,
+          isA<TextLeadsArmedForPageEnd>().having(
+            (TextLeadsArmedForPageEnd p) => p.timerArmed,
+            'timerArmed',
+            isFalse,
+          ),
+        ),
+      ),
+      _Case(
+        '待停（已排计时器）× 显式 seek：撤计时器，回到跟随',
+        arrange: (_H h) => h.armPageStopTimer(),
+        act: (_H h) => h.coord.beginExplicitSeek(0, 0),
+        commands: const <PlaybackCommand>[CancelPageStopTimer()],
+        check: (_H h) =>
+            expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>()),
+      ),
+      _Case(
+        '待停（已排计时器）× 新屏范围：撤计时器，回到跟随（新屏）',
+        arrange: (_H h) => h.armPageStopTimer(),
+        act: (_H h) => h.coord.onReaderPageBounds(
+          TextLeadsPageBounds(first: h.cues[2], last: h.cues[2]),
+          adoptOnly: true,
+        ),
+        commands: const <PlaybackCommand>[
+          CancelPageStopTimer(),
+          NotifyCueListeners(),
+        ],
+        check: (_H h) {
+          expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>());
+          expect(h.coord.pageBounds?.first, same(h.cues[2]));
+        },
+      ),
+      _Case(
+        '计时器到点且仍在播：停在屏末',
+        arrange: (_H h) => h.armPageStopTimer(),
+        act: (_H h) => h.coord.onPageStopTimerFired(h.page01),
+        commands: const <PlaybackCommand>[
+          PauseMainPlayer(),
+          SavePlaybackPosition(force: true),
+          NotifyCueListeners(),
+        ],
+        check: (_H h) => expect(h.coord.pausedAtPageEnd, isTrue),
+      ),
+      _Case(
+        '过期计时器（屏范围已换）到点：什么都不做',
+        arrange: (_H h) {
+          h.armPageStopTimer();
+          h.coord.onReaderPageBounds(
+            TextLeadsPageBounds(first: h.cues[2], last: h.cues[2]),
+            adoptOnly: true,
+          );
+        },
+        act: (_H h) => h.coord.onPageStopTimerFired(h.page01),
+        commands: const <PlaybackCommand>[],
+        check: (_H h) => expect(h.coord.pausedAtPageEnd, isFalse),
+      ),
+      _Case(
+        '停在屏末 × 翻到音频所在的下一屏：原地续播',
+        arrange: (_H h) {
+          h.armPageStopTimer();
+          h.coord.onPageStopTimerFired(h.page01);
+          h.facts.positionMs = 2000;
+          h.playing = false;
+        },
+        act: (_H h) => expect(
+          h.coord.onReaderPageBounds(
+            TextLeadsPageBounds(first: h.cues[2], last: h.cues[2]),
+          ),
+          const TextLeadsPageDecision(
+            TextLeadsPageAction.resumeHere,
+            play: true,
+          ),
+        ),
+        commands: const <PlaybackCommand>[],
+        check: (_H h) =>
+            expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>()),
+      ),
+      _Case(
+        '停在屏末 × 拖进度：不再算停在屏末',
+        arrange: (_H h) {
+          h.armPageStopTimer();
+          h.coord.onPageStopTimerFired(h.page01);
+        },
+        act: (_H h) => h.coord.onManualSeek(),
+        commands: const <PlaybackCommand>[],
+        check: (_H h) =>
+            expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>()),
+      ),
+      _Case(
+        '待停中拖进度出屏：撤计时器；音频已离开本屏，正文跟过去',
+        arrange: (_H h) {
+          h.armPageStopTimer();
+          h.coord.onPlayRequested();
+        },
+        act: (_H h) {
+          h.coord.onManualSeek();
+          h.coord.tick(h.globalMs(file: 1, ms: 0));
+        },
+        commands: const <PlaybackCommand>[
+          CancelPageStopTimer(),
+          SavePlaybackPosition(),
+          RequestCrossChapter(9),
+          NotifyCueListeners(PassiveReveal()),
+        ],
+        check: (_H h) =>
+            expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>()),
+      ),
+    ]) {
+      test(c.name, () => c.run());
+    }
+  });
+
+  group('插图停留', () {
+    for (final _Case c in <_Case>[
+      _Case(
+        '同 DOM 插图：暂停、排计时器、通知',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.tick(h.globalMs(file: 0, ms: 1000));
+        },
+        act: (_H h) => h.coord.onInlineImageReached(dwellSeconds: 5),
+        commands: const <PlaybackCommand>[
+          PauseMainPlayer(),
+          ArmImageDwellTimer(Duration(seconds: 5), 1),
+          NotifyCueListeners(),
+        ],
+        check: (_H h) => expect(h.coord.imageDwell, isA<InlineImageDwell>()),
+      ),
+      _Case(
+        '停留关 / 没在播 / 看不见：不停留',
+        arrange: (_H h) {},
+        act: (_H h) {
+          h.coord.onInlineImageReached(dwellSeconds: 5);
+          h.playing = true;
+          h.coord.onInlineImageReached(dwellSeconds: 0);
+          h.coord.onReaderVisibilityChanged(false);
+          h.coord.onInlineImageReached(dwellSeconds: 5);
+          expect(h.coord.beginImageChapterDwell(dwellSeconds: 5), isNull);
+        },
+        commands: const <PlaybackCommand>[],
+        check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
+      ),
+      _Case(
+        '同 DOM 插图到点：恢复播放并把正文拉回当前句',
+        arrange: (_H h) => h.inlineDwellPausedOnCue1(),
+        act: (_H h) => h.coord.onImageDwellTimerFired(1),
+        commands: const <PlaybackCommand>[
+          ResumeMainPlayer(),
+          NotifyCueListeners(ForceReveal()),
+        ],
+        check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
+      ),
+      _Case(
+        'BUG-890 窗口内手动翻走：到点只恢复播放，不拽回正文',
+        arrange: (_H h) {
+          h.inlineDwellPausedOnCue1();
+          h.coord.noteManualReaderNavigation();
+        },
+        act: (_H h) => h.coord.onImageDwellTimerFired(1),
+        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+        ownership: isA<UserHoldsReaderOnCue>(),
+      ),
+      _Case(
+        'BUG-3777 D 停留中变不可见：立即结束并恢复播放',
+        arrange: (_H h) => h.inlineDwellPausedOnCue1(),
+        act: (_H h) => h.coord.onReaderVisibilityChanged(false),
+        commands: const <PlaybackCommand>[
+          CancelImageDwellTimer(),
+          ResumeMainPlayer(),
+          NotifyCueListeners(),
+        ],
+        check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
+      ),
+      _Case(
+        '停留中按播放：停留作废，正文拉回当前句',
+        arrange: (_H h) => h.inlineDwellPausedOnCue1(),
+        act: (_H h) => h.coord.onPlayRequested(),
+        commands: const <PlaybackCommand>[
+          CancelImageDwellTimer(),
+          NotifyCueListeners(ForceReveal()),
+        ],
+        check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
+      ),
+      _Case(
+        'TODO-1037 整章插图：暂停、排计时器；到点放行等待方并恢复播放',
+        arrange: (_H h) {
+          h.playing = true;
+          expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+          h.playing = false;
+        },
+        act: (_H h) => h.coord.onImageDwellTimerFired(1),
+        commands: const <PlaybackCommand>[
+          ReleaseImageChapterDwell(),
+          ResumeMainPlayer(),
+          NotifyCueListeners(),
+        ],
+        check: (_H h) => expect(h.coord.imageDwell, isA<NoImageDwell>()),
+      ),
+    ]) {
+      test(c.name, () => c.run());
+    }
+
+    // TODO-2389：整章停留的每个作废点都必须放行等待方（否则 reader 的跨章序列永久
+    // 挂起），且作废后的旧计时器到点绝不恢复播放。
+    final List<(String, void Function(_H h), bool)> cancelPoints =
+        <(String, void Function(_H h), bool)>[
+          ('用户暂停', (_H h) => h.coord.onUserPause(), false),
+          ('按播放', (_H h) => h.coord.onPlayRequested(), false),
+          ('换书', (_H h) => h.coord.resetForLoad(), false),
+          ('退出阅读器', (_H h) => h.coord.onStopped(), false),
+          ('销毁', (_H h) => h.coord.onDisposed(), false),
+          (
+            '下一轮整章停留',
+            (_H h) => h.coord.beginImageChapterDwell(dwellSeconds: 3),
+            false,
+          ),
+          ('变不可见', (_H h) => h.coord.onReaderVisibilityChanged(false), true),
+        ];
+    for (final (String name, void Function(_H h) cancel, bool resumes)
+        in cancelPoints) {
+      test('TODO-2389 整章停留作废点「$name」：放行等待方，旧计时器到点不恢复', () {
+        final _H h = _H();
+        h.playing = true;
+        expect(h.coord.beginImageChapterDwell(dwellSeconds: 3), 1);
+        h.playing = false;
+        h.commands.clear();
+        cancel(h);
+        expect(h.commands, contains(const ReleaseImageChapterDwell()));
+        expect(
+          h.commands.contains(const ResumeMainPlayer()),
+          resumes,
+          reason: '只有「变不可见」提前结束停留时恢复播放',
+        );
+        h.commands.clear();
+        h.coord.onImageDwellTimerFired(1);
+        expect(h.commands, isEmpty, reason: '作废的停留绝不恢复播放');
+      });
     }
   });
 
@@ -600,6 +1030,7 @@ class _Case {
     required this.arrange,
     required this.act,
     required this.commands,
+    this.commandsOf,
     this.position,
     this.section,
     this.ownership,
@@ -611,6 +1042,9 @@ class _Case {
   final void Function(_H h) arrange;
   final void Function(_H h) act;
   final List<PlaybackCommand> commands;
+
+  /// 期望命令里要引用夹具对象（按身份比较的 cue / 屏范围）时用它代替 [commands]。
+  final List<PlaybackCommand> Function(_H h)? commandsOf;
   final Matcher? position;
   final Matcher? section;
   final Matcher? ownership;
@@ -624,7 +1058,7 @@ class _Case {
     arrange(h);
     h.commands.clear();
     act(h);
-    expect(h.commands, commands, reason: '命令序列');
+    expect(h.commands, commandsOf?.call(h) ?? commands, reason: '命令序列');
     if (position != null) expect(h.coord.positionPhase, position);
     if (section != null) expect(h.coord.sectionPhase, section);
     if (ownership != null) expect(h.coord.ownership, ownership);
@@ -660,6 +1094,34 @@ class _H {
     _cue(file: 1, startMs: 1000, section: 9),
   ];
 
+  /// 第 5 章前两句组成的一屏（文字领读）。
+  late final TextLeadsPageBounds page01 = TextLeadsPageBounds(
+    first: cues[0],
+    last: cues[1],
+  );
+
+  /// 文字领读生效、登记 [page01]、音频在屏内播着（待停，未排计时器）。
+  void textLeadsOnPage01() {
+    playing = true;
+    coord.setTextLeadsRequested(true);
+    coord.onReaderPageBounds(page01, adoptOnly: true);
+    coord.tick(globalMs(file: 0, ms: 500));
+  }
+
+  /// 在 [textLeadsOnPage01] 之上播到屏末前 200 ms：已排精确停播计时器。
+  void armPageStopTimer() {
+    textLeadsOnPage01();
+    coord.tick(globalMs(file: 0, ms: 1800));
+  }
+
+  /// 播到第 2 句时遇到同 DOM 插图（5 秒），平台已暂停。
+  void inlineDwellPausedOnCue1() {
+    playing = true;
+    coord.tick(globalMs(file: 0, ms: 1000));
+    coord.onInlineImageReached(dwellSeconds: 5);
+    playing = false;
+  }
+
   set playing(bool value) => facts.playing = value;
   set readerSection(int value) => facts.readerSection = value;
 
@@ -670,6 +1132,12 @@ class _H {
     return ms;
   }
 }
+
+Matcher _imageSequence(Matcher matcher) => isA<CrossChapterPending>().having(
+  (CrossChapterPending p) => p.imageSequence,
+  'imageSequence',
+  matcher,
+);
 
 class _FakeFacts implements AudiobookPlayerFacts {
   @override

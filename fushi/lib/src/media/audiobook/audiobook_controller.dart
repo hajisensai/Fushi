@@ -175,18 +175,60 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 音频。
   VoidCallback? onTextLeadsActivated;
 
+  /// 插图停留计时器（[ArmImageDwellTimer] 排、[CancelImageDwellTimer] 撤），到点回
+  /// 状态机；停留阶段与作废编号都在状态机里。
+  Timer? _imageDwellTimer;
+
+  /// reader 正在等的那次整章插图停留（[awaitImageChapterPause]），由
+  /// [ReleaseImageChapterDwell] 放行。
+  Completer<void>? _imageChapterDwellRelease;
+
+  /// 正在派发的那次当前句通知带的 reveal（[NotifyCueListeners.reveal]）；不在派发
+  /// 期间为 null。
+  RevealDecision? _dispatchingReveal;
+
+  /// 这一次通知要不要把当前句滚进视口，reader 在通知回调里读一次并穷尽 `switch`。
+  /// 状态机发的当前句通知带着它算好的答案（含一次性的显式跳句 / 强制对齐）；其余
+  /// 通知（播放态翻转、音量等）按被动跟读回答。
+  RevealDecision get revealDecision =>
+      _dispatchingReveal ?? _coord.passiveRevealDecision;
+
   void _execute(PlaybackCommand command) {
     switch (command) {
       case PauseMainPlayer():
         unawaited(_player.pause());
+      case ResumeMainPlayer():
+        // 不 await（TODO-2369）：just_audio 的 play() 在音频会话激活被拒等寻常路径上
+        // 永不完成，停留结束不能押在播放激活上。走统一激活入口保留停止 fence 与激活
+        // 串行化（BUG-1240），不退回裸 `_player.play()`。
+        unawaited(_activateMainPlayer());
       case SeekMainPlayer(:final int fileIndex, :final int positionMs):
         unawaited(
           _player.seek(Duration(milliseconds: positionMs), index: fileIndex),
         );
       case RequestCrossChapter(:final int sectionIndex):
         onCrossChapter?.call(sectionIndex);
-      case NotifyCueListeners():
-        notifyListeners();
+      case NotifyCueListeners(:final RevealDecision reveal):
+        final RevealDecision? outer = _dispatchingReveal;
+        _dispatchingReveal = reveal;
+        try {
+          notifyListeners();
+        } finally {
+          _dispatchingReveal = outer;
+        }
+      case ArmImageDwellTimer(:final Duration delay, :final int token):
+        _imageDwellTimer?.cancel();
+        _imageDwellTimer = Timer(delay, () {
+          _imageDwellTimer = null;
+          _coord.onImageDwellTimerFired(token);
+        });
+      case CancelImageDwellTimer():
+        _imageDwellTimer?.cancel();
+        _imageDwellTimer = null;
+      case ReleaseImageChapterDwell():
+        final Completer<void>? release = _imageChapterDwellRelease;
+        _imageChapterDwellRelease = null;
+        if (release != null && !release.isCompleted) release.complete();
       case FireDisplayCueChanged():
         _displayCueSignal.fire();
       case SavePlaybackPosition(:final bool force):
@@ -377,15 +419,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     return base;
   }
 
-  /// [snapReaderToAudio] 的一次性强制 reveal：reader 的 `_onCueChanged` 读一次。
-  bool consumeForceReveal() => _coord.consumeForceReveal();
-
   /// 播放位置被非连续移动的次数（只增不减），歌词「弹出停留」的连续播放判据。
   int get playbackJumpSerial => _coord.playbackJumpSerial;
-
-  /// 显式跳句的一次性 reveal：当前句就是刚显式跳到的那句、且正文跟随开着时为真。
-  bool consumeExplicitNavigationReveal() =>
-      _coord.consumeExplicitNavigationReveal();
 
   /// Follow audio 开关变化时的持久化回调。Reader 页面 attach audiobook 时
   /// 装入这个字段（一般是 `(v) => repo.updateFollowAudio(bookKey, v)`），
@@ -435,83 +470,9 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   Future<void> Function(int sec)? onImagePausePersist;
 
-  Timer? _imagePauseTimer;
-
-  /// TODO-2389：[awaitImageChapterPause] 的在途 Completer。它必须是控制器字段而
-  /// 不是局部变量——否则唯一能完成它的只有 [_imagePauseTimer] 回调，而该定时器在
-  /// 全文 7 处被 cancel（[triggerImagePause] / [awaitImageChapterPause] 自身重入 /
-  /// [load] / [play] / [pause] / [stopPlayback] / [_teardownForDispose]），每一处
-  /// 都会让 `await done.future` 永久挂起 → reader 的
-  /// `_pauseThroughImageOnlyChapters` 的 finally 永不执行 →
-  /// `setImageChapterPauseActive(false)` 不执行 → 进程级 `_imageChapterPauseActive`
-  /// 卡 true → [notifySectionRestoreCompleted] 永久早退 → cue 驱动的跨章推进直到
-  /// 下次 [load] 新有声书前彻底失效。
-  Completer<void>? _imageChapterPauseCompleter;
-
-  /// TODO-2389：双 epoch。reader 级（换书/停止/销毁）与单次图片章停留级各一个。
-  /// 作废一轮停留时**先递增 epoch 再 complete**，被唤醒的旧续体只能收尾返回，
-  /// 不得恢复播放或改状态（否则「取消」变成「立刻恢复播放」）。
-  int _readerTransitionEpoch = 0;
-  int _imageChapterPauseEpoch = 0;
-
-  /// 当前是否处于图片暂停等待中。
-  ///
-  /// 跨章停留（[awaitImageChapterPause]）在「已 pause、定时器尚未武装」的窗口里
-  /// 没有 Timer，只有 Completer，也必须算作等待中。
-  bool get isImagePaused =>
-      (_imagePauseTimer?.isActive ?? false) ||
-      _imageChapterPauseCompleter != null;
-
-  bool _ownsImageChapterPause({
-    required int readerTransitionEpoch,
-    required int imageChapterPauseEpoch,
-  }) {
-    return readerTransitionEpoch == _readerTransitionEpoch &&
-        imageChapterPauseEpoch == _imageChapterPauseEpoch;
-  }
-
-  /// 结束当前 await-based 图片章停留，但绝不由失效 continuation 恢复播放。
-  ///
-  /// Timer 与 Completer 必须成对处理：只 cancel Timer 会让
-  /// [awaitImageChapterPause] 永久挂起；只 complete Completer 又会让旧 await 续体
-  /// 继续跑到恢复播放。先递增 epoch，再 complete，使续体只能收尾返回。
-  ///
-  /// **所有** cancel [_imagePauseTimer] 的位置都必须走本方法（或
-  /// [_invalidateReaderTransition]），不得再出现裸 `_imagePauseTimer?.cancel()`；
-  /// 守卫见 `test/media/audiobook/image_chapter_pause_cancel_test.dart`。
-  void _invalidateImageChapterPause() {
-    _imageChapterPauseEpoch++;
-    _imagePauseTimer?.cancel();
-    _imagePauseTimer = null;
-    final Completer<void>? pending = _imageChapterPauseCompleter;
-    _imageChapterPauseCompleter = null;
-    if (pending != null && !pending.isCompleted) {
-      pending.complete();
-    }
-  }
-
-  /// reader 级作废：换书 / 停止播放 / 销毁控制器。控制器是进程级会话对象，
-  /// 可被相邻两个 reader State 复用，此处递增 reader epoch 让上一个 owner 的
-  /// 在途停留续体彻底失效。
-  void _invalidateReaderTransition() {
-    _readerTransitionEpoch++;
-    _invalidateImageChapterPause();
-    _readerMovedDuringImagePause = false;
-  }
-
-  /// BUG-890：图片等待（自动暂停）窗口内用户是否手动翻页离开了插图那句。
-  /// 图片等待到点自动恢复播放时，若为真则**不**强制把 reader 拽回音频位
-  /// （否则把用户手动翻到的位置吃掉）——让跟随只在播放推进到下一句时经
-  /// 手动导航护栏（[UserHoldsReaderOnCue]）自然接管。由 [noteManualReaderNavigation]
-  /// 在 [isImagePaused] 期间置真，定时器回调消费后复位，生命周期各点复位防泄漏。
-  bool _readerMovedDuringImagePause = false;
-
-  /// 纯决策：图片等待自动恢复播放时是否应把 reader 强制 snap 回音频位。
-  /// 用户在暂停窗口内手动翻页离开（[readerMovedDuringPause] 为真）→ 不 snap。
-  @visibleForTesting
-  static bool shouldSnapAfterImagePauseResume({
-    required bool readerMovedDuringPause,
-  }) => !readerMovedDuringPause;
+  /// 当前是否处于插图停留中（同 DOM 插图 / 整章插图两种，阶段见
+  /// [AudiobookPlaybackCoordinator.imageDwell]）。
+  bool get isImagePaused => _coord.imageDwell is! NoImageDwell;
 
   /// 插图停留秒数上限（BUG-3891：设置项改成可自定义秒数的步进器，原先只有
   /// 0/5/10/15 四档）。
@@ -535,159 +496,57 @@ class AudiobookPlayerController extends ChangeNotifier {
     }
   }
 
-  /// BUG-3777 D：阅读器此刻是否对用户可见（reader 按 App 生命周期喂进来）。
-  ///
-  /// 图片停留的语义是「暂停几秒让用户看插图」——看不见时没有插图可看，停留只剩副
-  /// 作用：iOS 后台暂停后 App 立刻被挂起，负责恢复播放的 Dart [Timer] 永不触发；
-  /// Android 暂停让媒体会话离开 playing、前台服务降级，进程同样会被冻结。两平台都
-  /// 表现为「后台听着听着就停了、再也不自己接上」。所以不可见时不发起停留，变不可见
-  /// 那一刻在途的停留立即结束并恢复播放。
-  bool _readerVisible = true;
+  /// BUG-3777 D：阅读器此刻是否对用户可见（reader 按 App 生命周期喂进来）。看不见时
+  /// 不发起插图停留，变不可见那一刻在途的停留立即结束并恢复播放（见
+  /// [AudiobookPlaybackCoordinator.onReaderVisibilityChanged]）。
+  bool get readerVisible => _coord.readerVisible;
 
-  /// 测试 / 诊断用。
-  bool get readerVisible => _readerVisible;
+  void setReaderVisible(bool visible) =>
+      _coord.onReaderVisibilityChanged(visible);
 
-  void setReaderVisible(bool visible) {
-    if (_readerVisible == visible) return;
-    _readerVisible = visible;
-    if (visible || !isImagePaused) return;
-    // 在途停留（同 DOM 插图 / 整章插图两种）成对作废：整章停留的 await 续体只收尾
-    // 返回（reader 的跨章序列照常走完 finally），恢复播放由这里统一发起。
-    _invalidateImageChapterPause();
-    _readerMovedDuringImagePause = false;
-    if (!_player.playing) unawaited(_activateMainPlayer());
-    notifyListeners();
-  }
-
-  /// 由 reader 页面在检测到图片后调用。暂停播放并在 [imagePauseSec] 秒后恢复。
-  void triggerImagePause() {
-    final int sec = imagePauseSec.value;
-    if (sec <= 0 || !_player.playing) return;
-    if (!_readerVisible) return;
-    // TODO-2389：成对作废（cancel Timer + complete 在途 Completer）。
-    _invalidateImageChapterPause();
-    // BUG-890：新一轮图片等待开始，复位“窗口内是否手动翻页”标志。
-    _readerMovedDuringImagePause = false;
-    unawaited(_player.pause());
-    _imagePauseTimer = Timer(Duration(seconds: sec), () {
-      _imagePauseTimer = null;
-      // BUG-890：消费并复位标志（无论下面是否恢复都清，防泄漏到下一轮）。
-      final bool readerMoved = _readerMovedDuringImagePause;
-      _readerMovedDuringImagePause = false;
-      if (!_player.playing) {
-        unawaited(_activateMainPlayer());
-        // 暂停时视口停在插图上；恢复后把视口拉回当前 cue（插图后那句），
-        // 让 reader 的 _onCueChanged 以 forceReveal 续上 audio-follow（snapReaderToAudio
-        // 内部会 notifyListeners）。
-        // BUG-890：但若用户在这几秒暂停窗口内已手动翻页离开插图那句，则不强制
-        // snap——否则把用户手动翻到的位置吃掉。既有 _manualReaderOverrideCue 护栏
-        // 会让恢复后“同一句”期间保位不跳，跟随只在播放推进到下一句时自然接管。
-        if (shouldSnapAfterImagePauseResume(
-          readerMovedDuringPause: readerMoved,
-        )) {
-          snapReaderToAudio();
-        }
-      }
-    });
-    notifyListeners();
-  }
+  /// 由 reader 页面在同一章 DOM 里检测到音频跨过插图时调用：暂停播放，
+  /// [imagePauseSec] 秒后自恢复（调用方不等待）。
+  void triggerImagePause() =>
+      _coord.onInlineImageReached(dwellSeconds: imagePauseSec.value);
 
   /// TODO-1037：跨章推进经过「独立成章的纯图片页」时的停留。
   ///
   /// 与 [triggerImagePause] 的区别：后者是 reader 在**已渲染章同一 DOM 内**两条
-  /// 相邻 cue 锚点间跨过 `<img>` 时调用（`window.__fushiImageBetween`），用一次性
-  /// Timer 暂停 + 到点自恢复，调用方不等待。但纯图片章没有 cue → cue 驱动的跨章会
-  /// 一步从文本章 N 跳到下一个有文本的章 N+k，中间整章是图片的章从不挂载、从不被
-  /// 那条 DOM 内判定看见（两锚点在不同章 DOM，`document.contains(prev)` 直接返回
-  /// null），所以图片等待对独立成章的图片页彻底失效（BUG）。
+  /// 相邻 cue 锚点间跨过 `<img>` 时调用，调用方不等待。纯图片章没有 cue → cue 驱动
+  /// 的跨章会一步从文本章 N 跳到下一个有文本的章 N+k，中间整章是图片的章从不挂载，
+  /// 所以 reader 在跨章落定前枚举中间纯图片章，逐章导航过去并 await 本方法停留
+  /// [imagePauseSec] 秒。
   ///
-  /// 修复方向 A：reader 在跨章落定前枚举中间纯图片章，对每一章导航过去并调用本
-  /// 方法停留 [imagePauseSec] 秒。本方法是 **await-based**（reader 要顺序停留多张图
-  /// 再继续到目标章），复用 [triggerImagePause] 同一套「暂停播放→等 imagePauseSec
-  /// 秒→恢复播放」原语，不新造定时器语义；用同一 [_imagePauseTimer] 字段记录在途
-  /// 停留，让 [isImagePaused] 在跨章停留期间也为真。
-  ///
-  /// 坑1（[triggerImagePause] 的 `!_player.playing` 早返回）规避：跨章停留是「正
-  /// 在跟随播放时跨过整章图片」，进来时 player 必为 playing（cue 推进才驱动跨章），
-  /// 本方法主动 `pause()`→等待→`play()`，不照搬那条「非播放即早退」守卫（它防的是
-  /// 用户已手动暂停时不该再被图片暂停二次接管，与本路径语义不同）。仍受
-  /// `imagePauseSec > 0` 门控：等于 0（图片等待关）时直接返回，调用方按原跨章直跳。
-  ///
-  /// TODO-2389（挂起根因）：本方法必须在**任何**取消点都能返回，否则 reader 的
-  /// `_pauseThroughImageOnlyChapters` 的 finally 永不执行，跨章推进永久失效。
-  /// 在途状态记在 [_imageChapterPauseCompleter] + 双 epoch 上，取消点统一走
-  /// [_invalidateImageChapterPause] / [_invalidateReaderTransition]。
-  ///
-  /// TODO-2369（不得阻塞到播放停止）：末尾恢复播放用 `unawaited`，见那里的注释。
-  Future<void> awaitImageChapterPause() async {
-    final int sec = imagePauseSec.value;
-    if (sec <= 0) return;
-    // BUG-3777 D：后台看不见插图，不停留（见 [setReaderVisible]）。
-    if (!_readerVisible) return;
-    // 自身重入：上一轮停留成对作废，本轮拿新 epoch。
-    _invalidateImageChapterPause();
-    final int readerTransitionEpoch = _readerTransitionEpoch;
-    final int imageChapterPauseEpoch = _imageChapterPauseEpoch;
-    final Completer<void> done = Completer<void>();
-    _imageChapterPauseCompleter = done;
-
-    if (_player.playing) {
-      // `_player.pause()` 要等平台确认；本轮若在这段窗口里被作废（用户按暂停 /
-      // 退出阅读器 / 换书），done 已被完成，这里不再干等平台。
-      await Future.any<void>(<Future<void>>[_player.pause(), done.future]);
+  /// 停留的阶段、作废与恢复播放全在状态机（[ImageChapterDwell]）：本方法只把
+  /// [ReleaseImageChapterDwell] 接成一个 Future。所有作废点（按播放 / 暂停 / 换书 /
+  /// 退出 / 销毁 / 下一轮停留 / 变不可见）都会放行它（TODO-2389：不放行 reader 的
+  /// 跨章序列就永久挂起）；放行后这里只返回，恢复播放与否由状态机在同一刻决定，
+  /// 且不 await 播放激活（TODO-2369）。
+  Future<void> awaitImageChapterPause() {
+    final int? token = _coord.beginImageChapterDwell(
+      dwellSeconds: imagePauseSec.value,
+    );
+    if (token == null) return Future<void>.value();
+    // 开始停留时发出的通知里监听方就可能把它作废（按暂停等）：那次放行发生在登记
+    // 等待方之前，这里按阶段确认它还在途，不在途就当已放行。
+    final ImageDwellPhase dwell = _coord.imageDwell;
+    if (dwell is! ImageChapterDwell || dwell.token != token) {
+      return Future<void>.value();
     }
-    if (!_ownsImageChapterPause(
-      readerTransitionEpoch: readerTransitionEpoch,
-      imageChapterPauseEpoch: imageChapterPauseEpoch,
-    )) {
-      return;
-    }
-    notifyListeners();
-    _imagePauseTimer = Timer(Duration(seconds: sec), () {
-      if (!_ownsImageChapterPause(
-        readerTransitionEpoch: readerTransitionEpoch,
-        imageChapterPauseEpoch: imageChapterPauseEpoch,
-      )) {
-        return;
-      }
-      _imagePauseTimer = null;
-      if (identical(_imageChapterPauseCompleter, done)) {
-        _imageChapterPauseCompleter = null;
-      }
-      if (!done.isCompleted) done.complete();
-    });
-    await done.future;
-    if (!_ownsImageChapterPause(
-      readerTransitionEpoch: readerTransitionEpoch,
-      imageChapterPauseEpoch: imageChapterPauseEpoch,
-    )) {
-      return;
-    }
-    // 停留结束恢复播放，让 cue 推进继续把文字带到下一章。reader 侧在跨章序列收尾
-    // 时统一 notify / reanchor，这里只负责恢复播放时钟。
-    if (!_player.playing) {
-      // TODO-2369：不能 await。本方法的契约是「这一张整章插图停留结束」，不是
-      // 「播放已重新建立」；把二者绑在一起就把 reader 的跨章 finally 押在了播放
-      // 激活上。just_audio 的 `play()` Future 在若干寻常路径上**永远不会完成**：
-      // 音频会话激活被拒（来电/音频焦点被抢）时走 else 分支，playCompleter 从不
-      // complete 而末尾仍 `await playCompleter.future`；`_sendPlayRequest` 也会在
-      // `playing` 已翻回 false 时 defensive-return 丢掉 completer。一旦挂住，
-      // `setImageChapterPauseActive(false)` 永不执行，跨章推进永久失效。
-      // 仍然走 [_activateMainPlayer]（不得退回裸 `_player.play()`），保留
-      // `_stopRequested` 门与 `_playActivationTail` 串行化（BUG-1240）。
-      unawaited(_activateMainPlayer());
-    }
-    notifyListeners();
+    final Completer<void> release = Completer<void>();
+    _imageChapterDwellRelease = release;
+    return release.future;
   }
 
   /// TODO-1037：reader 在「跨章中间存在纯图片章」的多步停留序列期间持住跨章守卫，
   /// 序列结束由最终目标章的 [notifySectionRestoreCompleted] 放掉。
   void holdChapterTransition() => _coord.holdChapterTransition();
 
-  /// TODO-1037（重入竞态根因）：reader 在整段图片章停留序列期间置真——中间章载入的
-  /// 落地回执同步到达时，不放守卫、不重算（否则一步跳过剩余图片章）。
-  void setImageChapterPauseActive(bool active) =>
-      _coord.setImageChapterSequenceActive(active);
+  /// TODO-1037（重入竞态根因）：reader 在整段图片章停留序列期间置真——跨章守卫归
+  /// 序列所有，中间章载入的落地回执不放守卫、不重算（否则一步跳过剩余图片章）。
+  void setImageChapterPauseActive(bool active) => active
+      ? _coord.beginImageChapterSequence()
+      : _coord.endImageChapterSequence();
 
   /// 是否正在播放。
   bool get isPlaying => _player.playing;
@@ -1007,11 +866,9 @@ class AudiobookPlayerController extends ChangeNotifier {
       followAudio.value = initialFollowAudio;
       delayMs.value = initialDelayMs;
       imagePauseSec.value = initialImagePauseSec;
-      // TODO-2389：换书是 reader 级作废——成对处理 Timer/Completer 并让上一本书的
-      // 在途停留续体彻底失效（顺带复位 _readerMovedDuringImagePause）。
-      _invalidateReaderTransition();
-      // 上一本书的协调状态（屏范围、跨章守卫、显式 seek / 激活落点、reveal）全部作废；
-      // 跟随开关已换成新书的值，文字领读据此重算。
+      // 上一本书的协调状态（屏范围、跨章守卫、显式 seek / 激活落点、插图停留）全部
+      // 作废（在途的整章插图停留被放行、不恢复播放，TODO-2389）；跟随开关已换成新书的
+      // 值，文字领读据此重算。
       _coord.resetForLoad();
 
       await _player.stop();
@@ -1266,17 +1123,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     // 对齐 Sasayaki：首次 play 之后才允许跨章自动翻页。打开书 / 恢复
     // 位置阶段 cue 与 reader 当前章不一致是常态，不应在用户没按播放时
     // 就把 reader 拉到音频章。
+    // 插图停留中按播放：停留作废并把视口从插图拉回当前句（状态机里一并处理）。
     _coord.onPlayRequested();
-    // 用户在图片自动暂停窗口内手动播放：取消待恢复计时器并把视口从插图拉回当前
-    // cue（否则计时器到点见已在播放而跳过 snap，视口卡在插图上直到下次 cue 推进）。
-    // 手动按播放是显式“继续听书”手势，仍 snap；只复位 BUG-890 的窗口内翻页标志。
-    // TODO-2389：跨章停留在「已 pause、定时器未武装」的窗口里只有 Completer 没有
-    // Timer，用 isImagePaused 覆盖两种在途形态，并成对作废。
-    if (isImagePaused) {
-      _invalidateImageChapterPause();
-      _readerMovedDuringImagePause = false;
-      snapReaderToAudio();
-    }
     await _activateMainPlayer();
     // BUG-3430：开书落在阅读存档，有声书位置在按播放这一刻接管（对齐 Hoshi 的
     // togglePlayback → displayCue(reveal)）。当前句往往没变（暂停在句 X、重开后按播放
@@ -1332,12 +1180,9 @@ class AudiobookPlayerController extends ChangeNotifier {
       _coord.effectivePosition;
 
   Future<void> pause() async {
-    // TODO-2389：用户在插图停留期按暂停——成对作废，让 awaitImageChapterPause
-    // 的 await 立刻返回（且续体因 epoch 不匹配不会把播放又恢复回去）。
-    _invalidateImageChapterPause();
-    _readerMovedDuringImagePause = false;
     _resumeMainAfterClip = false;
-    // 用户自己暂停：不再算「停在屏末等续播」，翻屏只挪音频位置不起播。
+    // 用户自己暂停：不再算「停在屏末等续播」，翻屏只挪音频位置不起播；插图停留作废
+    // 且不再自恢复（awaitImageChapterPause 的等待方被放行，TODO-2389）。
     _coord.onUserPause();
     await _player.pause();
     _maybeSavePosition(force: true);
@@ -1519,7 +1364,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   ///
   /// [revealReader]：这是用户的**显式句子导航**（上一句 / 下一句 / 跨章跳句），暂停中
   /// 也要让 reader 视口跟到目标句（必要时翻页 / 跨章），见
-  /// [consumeExplicitNavigationReveal]。按位置 / 收藏 / 书签 / 跳章定位音频的调用方
+  /// [NavigationReveal]（随那一次通知发出）。按位置 / 收藏 / 书签 / 跳章定位音频的调用方
   /// 不传：它们要么自己定位 reader，要么本就不该在暂停时拽视口。
   ///
   /// [jumpSource]：构成大跨度跳转时报给 [onBeforeAudioJump] 的来源（默认点句；
@@ -1772,8 +1617,8 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 被动跟随时高亮是否把 cue 滚进视口（对齐 Sasayaki `displayCue(cue, reveal:
   /// autoScroll && hasPlayedOnce)`）：跟随开、按过播放、正在播、非单句试听；文字领读
-  /// 时只在「音频不在显示的这一屏」时为真。显式跳句的那一次 reveal 另走
-  /// [consumeExplicitNavigationReveal]。reader 的 `_onCueChanged` 读一次。
+  /// 时只在「音频不在显示的这一屏」时为真。一次性的显式跳句 / 强制对齐随通知走
+  /// [revealDecision]。分页「读到页边就翻」等被动跟读判据读它。
   bool get shouldRevealCurrentCue => _coord.shouldRevealCurrentCue;
 
   /// 诊断用：暴露「按过播放」供 reader 日志打印，不参与业务判断。
@@ -1817,14 +1662,8 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// reader 的目录 / 链接 / 搜索 / 书签 / 翻页跳转：手动选的章保持可见，直到音频换到
   /// 别的句或用户要求重新跟随。
-  void noteManualReaderNavigation() {
-    // BUG-890：图片等待自动暂停窗口内的手动翻页 → 用户已离开插图那句，到点恢复时不
-    // 强制 snap 回音频位（见 [triggerImagePause]）。
-    if (isImagePaused) {
-      _readerMovedDuringImagePause = true;
-    }
-    _coord.noteManualReaderNavigation();
-  }
+  /// 插图停留窗口内的手动翻页记在停留阶段里，到点恢复时不把正文拽回（BUG-890）。
+  void noteManualReaderNavigation() => _coord.noteManualReaderNavigation();
 
   /// 正文面脱开（歌词模式在场）：正文停在进歌词那一刻，不跟随音频翻页 / 换章；
   /// 「跟随音频」开关此时只管歌词列表。不持久化、不改 [followAudio]。
@@ -1971,12 +1810,10 @@ class AudiobookPlayerController extends ChangeNotifier {
   }
 
   Future<void> _stopPlaybackOnce() async {
-    // TODO-2389：退出阅读器是 reader 级作废（`_stopRequested` 已同步立起，续体
-    // 即便被唤醒也不得恢复播放）。
-    _invalidateReaderTransition();
     _resumeMainAfterClip = false;
     // stop 之后平台不会再回在途的显式 seek（Android 只在 READY / 下一次 seek 回执），
-    // 窗口在这里关，不留给 dispose；屏末停播状态一并作废。
+    // 窗口在这里关，不留给 dispose；屏末停播与插图停留一并作废（在途的整章插图停留
+    // 被放行、不恢复播放，TODO-2389）。
     _coord.onStopped();
     final AudioPlayer? clip = _clipPlayer;
     _finishClipPlayback(RangePlaybackEnd.interrupted);
@@ -2099,10 +1936,11 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _coord.onDisposed();
+    _teardownForDispose();
     _pageStopTimer?.cancel();
     _pageStopTimer = null;
-    _teardownForDispose();
+    _imageDwellTimer?.cancel();
+    _imageDwellTimer = null;
     // 同步 dispose 无法 await stop（会与 just_audio 异步平台切换竞争），止声职责
     // 交给停止路径（[AudiobookSession.stop] → [stopPlayback]）在 dispose 前完成；
     // 这里只做 just_audio 自身的资源释放。fire-and-forget（同步签名无法 await）——
@@ -2166,10 +2004,9 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (!_stopRequested) {
       _maybeSavePosition(force: true);
     }
-    // TODO-2389：销毁是 reader 级作废；只 cancel Timer 会让在途
-    // awaitImageChapterPause 永久挂起（且它的续体绝不能在 dispose 后 notify）。
-    _invalidateReaderTransition();
-    _coord.abandonUnansweredSeek();
+    // 销毁：在途插图停留被放行（不放行 awaitImageChapterPause 永久挂起，TODO-2389）、
+    // 计时器撤掉，平台不会再回的 seek 窗口关掉。
+    _coord.onDisposed();
     _positionSub?.cancel();
     _playingSub?.cancel();
     _playbackErrorSub?.cancel();

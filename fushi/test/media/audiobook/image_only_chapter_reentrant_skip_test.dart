@@ -103,7 +103,7 @@ void main() {
         );
         final String head = src.substring(notifyIdx, clearIdx);
         expect(
-          head.contains('if (_imageChapterSequenceActive) return;'),
+          head.contains('if (imageChapterSequenceActive) return;'),
           isTrue,
           reason: 'guard must early-return before clearing _chapterTransition',
         );

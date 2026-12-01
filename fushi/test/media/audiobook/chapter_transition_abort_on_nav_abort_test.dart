@@ -159,21 +159,27 @@ void main() {
       );
     });
 
-    test('解除用 abortChapterTransition 而非裸 cancelChapterTransition', () {
+    test('解除守卫一律经 _releaseSectionGuard，尊重图片章停留序列', () {
       final String coordinatorSrc = File(
         '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
       ).readAsStringSync();
       final String body = methodBody(
         coordinatorSrc,
-        'void abortChapterTransition() {',
+        'void _releaseSectionGuard() {',
       );
       expect(
-        containsCodeLine(body, 'if (_imageChapterSequenceActive) return;'),
+        containsCodeLine(body, 'if (imageChapterSequenceActive) return;'),
         isTrue,
         reason:
-            'abort 与 cancel 的唯一差别就是尊重图片章停留序列，'
-            '这条早退丢了就会复现 TODO-1037 的一步跳过剩余图片章',
+            '序列自己的每一步导航都走取消，这条早退丢了就会复现 TODO-1037 '
+            '的一步跳过剩余图片章',
       );
+      for (final String release in <String>[
+        'void abortChapterTransition() => _releaseSectionGuard();',
+        'void cancelChapterTransition() => _releaseSectionGuard();',
+      ]) {
+        expect(coordinatorSrc, contains(release));
+      }
     });
   });
 }

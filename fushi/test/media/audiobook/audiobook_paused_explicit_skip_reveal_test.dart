@@ -11,15 +11,15 @@ import '../../helpers/source_guard.dart';
 /// 快捷键、音量键句子导航），阅读器视口要跟到目标句（必要时翻页 / 跨章）；被动的
 /// 进度更新仍不拽视口（BUG-2961 / BUG-2781）。
 ///
-/// 判据只有一处：控制器把「这一句是显式跳过来的」登记一次，reader 的 `_onCueChanged`
-/// 读 [AudiobookPlayerController.consumeExplicitNavigationReveal] 决定 reveal。reveal
+/// 判据只有一处：状态机在跳句落定的那一次通知里带上 [NavigationReveal]，reader 的
+/// `_onCueChanged` 读 [AudiobookPlayerController.revealDecision] 决定 reveal。reveal
 /// 交给 `AudiobookBridge.highlight(reveal:)`，翻页（paginated）/ 滚动（continuous）/
 /// 视觉小说（vn）三种 view mode 的 JS 都只按这个参数决定是否把目标句带进视口、
 /// 自身不看播放态——所以判据与 view mode 无关，下面的「三种 view mode」守卫钉住这一点。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  /// reader `_onCueChanged` 的替身：每次通知读一次一次性 reveal 登记，记下
+  /// reader `_onCueChanged` 的替身：每次通知读一次这次通知的 reveal，记下
   /// （当前句起点, 是否 reveal）。
   List<({int? cueStartMs, bool reveal})> attachReaderProbe(
     AudiobookPlayerController c,
@@ -29,7 +29,7 @@ void main() {
     c.addListener(() {
       seen.add((
         cueStartMs: c.currentCue?.startMs,
-        reveal: c.consumeExplicitNavigationReveal() || c.shouldRevealCurrentCue,
+        reveal: c.revealDecision is! NoReveal,
       ));
     });
     return seen;
@@ -51,8 +51,8 @@ void main() {
         reason: '目标句 reveal 恰好一次（翻页 / 滚动 / VN 翻屏由 JS 按 reveal 落实）',
       );
       expect(
-        c.consumeExplicitNavigationReveal(),
-        isFalse,
+        c.revealDecision,
+        isA<NoReveal>(),
         reason: '一次性：之后的通知（暂停 / 播放切换等）不再拽视口',
       );
       expect(c.shouldRevealCurrentCue, isFalse, reason: '被动跟随判据不变');
@@ -120,13 +120,18 @@ void main() {
       );
     });
 
-    test('跳句后用户手动翻页：登记作废，不会迟到地拽回', () async {
+    test('跳句后用户手动翻页：之后的通知不会迟到地拽回', () async {
       final AudiobookPlayerController c = await _pausedController();
       addTearDown(c.dispose);
-      // 不挂 reader 替身：模拟登记还没被消费时用户先手动翻页。
       await c.skipToNextCue();
       c.noteManualReaderNavigation();
-      expect(c.consumeExplicitNavigationReveal(), isFalse);
+      final List<({int? cueStartMs, bool reveal})> seen = attachReaderProbe(c);
+      c.notifySectionRestoreCompleted(currentReaderSection: 12, success: true);
+      expect(
+        seen.any((({int? cueStartMs, bool reveal}) e) => e.reveal),
+        isFalse,
+        reason: '显式跳句的 reveal 只随落定的那一次通知生效',
+      );
     });
 
     test('目标句在别的章：暂停中、本会话没按过播放也跨章跟过去', () async {
@@ -138,13 +143,16 @@ void main() {
       expect(c.hasPlayedOnce, isFalse, reason: '前提：本会话没按过播放');
       final List<int> crossed = <int>[];
       c.onCrossChapter = crossed.add;
+      final List<RevealDecision> reveals = <RevealDecision>[];
+      c.addListener(() => reveals.add(c.revealDecision));
 
       await c.skipToNextCue();
 
       expect(crossed, <int>[13], reason: '正文跨章到目标句所在章（落地即定位到该句）');
+      c.notifySectionRestoreCompleted(currentReaderSection: 13, success: true);
       expect(
-        c.consumeExplicitNavigationReveal(),
-        isFalse,
+        reveals.whereType<OneShotReveal>(),
+        isEmpty,
         reason: '跨章落地负责定位，一次性 reveal 不留给落地之后的通知',
       );
     });
@@ -174,17 +182,15 @@ void main() {
       final String body = methodBody(src, 'void _onCueChanged()');
       expect(
         body,
-        contains('controller.consumeExplicitNavigationReveal()'),
-        reason: '每次通知读一次（一次性登记）',
+        contains('controller.revealDecision'),
+        reason: '每次通知读一次状态机随通知给出的 reveal',
       );
       expect(
         compactCode(body),
-        contains(
-          compactCode(
-            'forceReveal || navigationReveal || controller.shouldRevealCurrentCue',
-          ),
-        ),
+        contains(compactCode('switch (revealDecision) {')),
+        reason: '对 RevealDecision 穷尽 switch，不再自己拼旗标',
       );
+      expect(body, isNot(contains('shouldRevealCurrentCue')));
       expect(compactCode(body), contains(compactCode('reveal: reveal,')));
     });
 
@@ -257,8 +263,6 @@ Future<AudiobookPlayerController> _pausedController({
   expect(c.currentCue?.startMs, 1000, reason: '前提：当前句就位');
   expect(c.isPlaying, isFalse, reason: '前提：暂停中');
   expect(c.followAudio.value, isTrue, reason: '前提：跟随音频开');
-  c.consumeForceReveal();
-  c.consumeExplicitNavigationReveal();
   return c;
 }
 

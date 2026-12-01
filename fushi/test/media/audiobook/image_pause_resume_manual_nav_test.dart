@@ -1,81 +1,120 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 
 /// BUG-890：开着「跟随音频」+「图片等待」阅读有声书，朗读跨过插图时图片等待自动
-/// 暂停几秒。用户在这几秒窗口内手动向前翻页（想预读/跨过 あとがき 的插图章），
-/// 图片等待到点自动恢复播放时，旧逻辑无条件 `snapReaderToAudio()` —— 它清掉
-/// `_manualReaderOverrideCue` 护栏并 `_maybeEmitCrossChapter(bypassPlayGuard:true)`，
-/// 把 reader 强行拽回音频所在章，吃掉用户手动翻到的位置。
+/// 暂停几秒。用户在这几秒窗口内手动向前翻页（想预读 / 跨过あとがき的插图章），
+/// 图片等待到点自动恢复播放时，旧逻辑无条件 `snapReaderToAudio()`——清掉手动导航
+/// 护栏并带 bypass 跨章，把 reader 强行拽回音频所在章，吃掉用户手动翻到的位置。
 ///
-/// 根因：跨章跟随/强制 reveal 未像章内滚动（`shouldRevealCurrentCue` 有 playing 门控）
-/// 那样受控，只靠会被 `snapReaderToAudio` 清空的一次性护栏；图片等待的自动恢复正好
-/// 清掉它。
-///
-/// 修复：图片等待自动恢复尊重手动导航——窗口内手动翻页离开则不强制 snap，让跟随只
-/// 在播放推进到下一句时经既有护栏自然接管（正是用户诉求）。
+/// 修复：「窗口内用户是否手动翻走」是插图停留阶段的一部分
+/// （[InlineImageDwell.readerMovedAway]），到点恢复时据此决定拽不拽回；跟随只在播放
+/// 推进到下一句时经手动导航护栏自然接管。阶段转移的完整表在
+/// `packages/fushi_audio/test/audiobook/playback_coordinator_test.dart`「插图停留」组。
 void main() {
-  group('BUG-890 图片等待自动恢复的 snap 决策（纯谓词）', () {
-    test('窗口内未手动翻页 → 恢复时仍 snap 回音频位（老行为不变）', () {
-      expect(
-        AudiobookPlayerController.shouldSnapAfterImagePauseResume(
-          readerMovedDuringPause: false,
-        ),
-        isTrue,
-      );
+  group('BUG-890 图片等待自动恢复的对齐决策（状态机）', () {
+    test('窗口内未手动翻页 → 恢复时仍把正文拉回音频句', () {
+      final _Rig rig = _Rig();
+      rig.coord.onImageDwellTimerFired(1);
+      expect(rig.commands, const <PlaybackCommand>[
+        ResumeMainPlayer(),
+        NotifyCueListeners(ForceReveal()),
+      ]);
     });
 
-    test('窗口内手动翻页离开插图那句 → 恢复时不 snap（保住用户手动位置）', () {
+    test('窗口内手动翻页离开插图那句 → 恢复时只恢复播放，不拽回', () {
+      final _Rig rig = _Rig();
+      rig.coord.noteManualReaderNavigation();
+      rig.coord.onImageDwellTimerFired(1);
+      expect(rig.commands, const <PlaybackCommand>[ResumeMainPlayer()]);
+      expect(rig.coord.ownership, isA<UserHoldsReaderOnCue>());
+    });
+
+    test('新一轮停留不继承上一轮「手动翻走」', () {
+      final _Rig rig = _Rig();
+      rig.coord.noteManualReaderNavigation();
+      rig.facts.playing = true;
+      rig.coord.onInlineImageReached(dwellSeconds: 5);
       expect(
-        AudiobookPlayerController.shouldSnapAfterImagePauseResume(
-          readerMovedDuringPause: true,
+        rig.coord.imageDwell,
+        isA<InlineImageDwell>().having(
+          (InlineImageDwell d) => d.readerMovedAway,
+          'readerMovedAway',
+          isFalse,
         ),
-        isFalse,
       );
     });
   });
 
-  group('BUG-890 源码守卫：接线不能被回退', () {
+  test('控制器把手动导航原样交给状态机（窗口内翻页只记在停留阶段里）', () {
     final String source = File(
       'lib/src/media/audiobook/audiobook_controller.dart',
     ).readAsStringSync();
-
-    test('图片等待窗口内手动翻页会置标志', () {
-      expect(
-        source,
-        contains(
-          'if (isImagePaused) {\n      _readerMovedDuringImagePause = true;',
-        ),
-        reason: 'noteManualReaderNavigation 必须在图片等待在途时记录用户已手动离开。',
-      );
-    });
-
-    test('图片等待自动恢复经 shouldSnapAfterImagePauseResume 门控 snap', () {
-      expect(
-        source,
-        contains('if (shouldSnapAfterImagePauseResume('),
-        reason:
-            'triggerImagePause 定时器恢复播放后必须用该谓词门控 snapReaderToAudio，'
-            '不能无条件 snap。',
-      );
-    });
-
-    test('标志在生命周期各点复位，杜绝泄漏', () {
-      // arm 定时器时复位
-      expect(
-        source,
-        contains(
-          '_readerMovedDuringImagePause = false;\n    unawaited(_player.pause());',
-        ),
-        reason: 'triggerImagePause arm 时必须复位标志。',
-      );
-      // arm / load / pause 至少三处复位标志（String 实现 Pattern，allMatches 为原生）
-      expect(
-        '_readerMovedDuringImagePause = false;'.allMatches(source).length >= 3,
-        isTrue,
-        reason: 'arm / load / pause 至少三处复位标志，防止跨轮泄漏。',
-      );
-    });
+    expect(
+      source,
+      contains(
+        'void noteManualReaderNavigation() => _coord.noteManualReaderNavigation();',
+      ),
+    );
+    expect(source, isNot(contains('_readerMovedDuringImagePause')));
   });
+}
+
+/// 播到第 2 句时遇到同 DOM 插图（5 秒），平台已暂停。
+class _Rig {
+  _Rig() {
+    coord = AudiobookPlaybackCoordinator(facts: facts, execute: commands.add);
+    final List<AudioCue> cues = <AudioCue>[_cue(0), _cue(1000), _cue(2000)];
+    coord.setAllBookCues(cues);
+    coord.setChapterCues(cues);
+    facts.playing = true;
+    facts.positionMs = 1000;
+    coord.tick(1000);
+    coord.onInlineImageReached(dwellSeconds: 5);
+    facts.playing = false;
+    commands.clear();
+  }
+
+  final _Facts facts = _Facts();
+  final List<PlaybackCommand> commands = <PlaybackCommand>[];
+  late final AudiobookPlaybackCoordinator coord;
+}
+
+class _Facts implements AudiobookPlayerFacts {
+  @override
+  bool playing = false;
+  @override
+  int fileIndex = 0;
+  @override
+  int positionMs = 0;
+  @override
+  bool platformLoading = false;
+  @override
+  int? durationMs;
+  @override
+  double speed = 1.0;
+  @override
+  int delayMs = 0;
+  @override
+  bool followAudio = true;
+  @override
+  int readerSection = 5;
+}
+
+AudioCue _cue(int startMs) {
+  return AudioCue()
+    ..id = null
+    ..bookKey = 'book'
+    ..chapterHref = 'chapter-5'
+    ..sentenceIndex = startMs ~/ 1000
+    ..textFragmentId = SubtitleRematchCodec.encodeHit(
+      sectionIndex: 5,
+      normCharStart: startMs ~/ 100,
+      normCharEnd: startMs ~/ 100 + 5,
+    )
+    ..text = 'cue $startMs'
+    ..startMs = startMs
+    ..endMs = startMs + 1000
+    ..audioFileIndex = 0;
 }

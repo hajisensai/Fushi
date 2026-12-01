@@ -3,54 +3,53 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 /// BUG-007 gap2 续播守卫：图片暂停结束恢复播放后，必须把视口从插图拉回当前 cue
-/// （插图后那句），否则 reveal 停在插图上、audio-follow 对不上当前句。
+/// （插图后那句）；停留中用户手动按播放同样作废停留并拉回。两条都由播放协调状态机
+/// 决定（行为表见 `packages/fushi_audio/test/audiobook/playback_coordinator_test.dart`
+/// 「插图停留」组），这里钉住控制器的接线：入口只把事件交给状态机，不自己留旗标。
 void main() {
-  final String src = File(
+  final String controller = File(
     'lib/src/media/audiobook/audiobook_controller.dart',
   ).readAsStringSync();
+  final String coordinator = File(
+    '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
+  ).readAsStringSync();
 
-  test(
-    'triggerImagePause resume re-reveals current cue via snapReaderToAudio',
-    () {
-      final int idx = src.indexOf('void triggerImagePause()');
-      expect(idx, greaterThan(-1), reason: 'triggerImagePause 必须存在');
-      final int end = src.indexOf('\n  /// ', idx);
-      final String body = src.substring(idx, end > idx ? end : idx + 800);
-      expect(
-        body,
-        contains('snapReaderToAudio'),
-        reason: '恢复播放后须 snapReaderToAudio() 把视口拉回当前 cue',
-      );
-    },
-  );
+  String bodyOf(String src, String signature, String terminator) {
+    final int idx = src.indexOf(signature);
+    expect(idx, greaterThan(-1), reason: '$signature 必须存在');
+    final int end = src.indexOf(terminator, idx + signature.length);
+    return src.substring(idx, end > idx ? end : idx + 1200);
+  }
 
-  test(
-    'manual play during image-pause cancels the pause timer and snaps back',
-    () {
-      final int idx = src.indexOf('Future<void> play()');
-      expect(idx, greaterThan(-1), reason: 'play() 必须存在');
-      final int end = src.indexOf('Future<void> pause()', idx);
-      final String body = src.substring(idx, end > idx ? end : idx + 600);
-      // TODO-2389：判据从「碰过 _imagePauseTimer」升级为「成对作废」。只 cancel
-      // Timer 不 complete Completer 会让 awaitImageChapterPause 永久挂起，所以取消
-      // 动作统一收敛到 _invalidateImageChapterPause()。
-      expect(
-        body,
-        contains('_invalidateImageChapterPause()'),
-        reason:
-            '手动 play 须成对作废待恢复的图片暂停（Timer + Completer），'
-            '否则计时器到点不 snap，且跨章停留的 await 永久挂起',
-      );
-      expect(
-        body,
-        contains('isImagePaused'),
-        reason: '在途判据须覆盖「已 pause、定时器尚未武装」的 Completer-only 窗口',
-      );
-      expect(
-        body,
-        contains('snapReaderToAudio'),
-        reason: '手动 play 须把视口从插图拉回当前 cue',
-      );
-    },
-  );
+  test('同 DOM 插图停留交给状态机，到点恢复后 snapReaderToAudio 拉回当前句', () {
+    expect(
+      bodyOf(controller, 'void triggerImagePause()', ';'),
+      contains('_coord.onInlineImageReached('),
+    );
+    final String fired = bodyOf(
+      coordinator,
+      'void onImageDwellTimerFired(int token)',
+      '\n  }\n',
+    );
+    expect(fired, contains('ResumeMainPlayer()'));
+    expect(fired, contains('snapReaderToAudio()'), reason: '恢复播放后须把视口拉回当前 cue');
+  });
+
+  test('停留中手动按播放：作废停留并拉回当前句', () {
+    expect(
+      bodyOf(
+        controller,
+        'Future<void> play()',
+        'Future<void> _activateMainPlayer()',
+      ),
+      contains('_coord.onPlayRequested()'),
+    );
+    final String onPlay = bodyOf(
+      coordinator,
+      'void onPlayRequested()',
+      '\n  }\n',
+    );
+    expect(onPlay, contains('_endImageDwell()'));
+    expect(onPlay, contains('snapReaderToAudio()'));
+  });
 }
