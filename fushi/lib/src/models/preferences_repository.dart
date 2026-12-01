@@ -656,6 +656,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 按行从库里重读 [popupWrittenKeys]（每键一次索引读），有变化才通知监听者。返回是否变过。
   /// 主进程回到前台时调用（弹窗关掉后主 Activity 会 resume）。
+  @rawPrefOpaqueAccess
   Future<bool> reloadPopupWrittenPrefs() async {
     final bool changed = (await _core.reloadKeys(popupWrittenKeys)).isNotEmpty;
     if (changed) notifyListeners();
@@ -663,7 +664,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// [key] 在库里的当前原始值（同时刷新本进程缓存）；给 [popupWrittenKeys] 的读改写用。
-  @rawPrefAccess
+  @rawPrefOpaqueAccess
   Future<String?> _freshRaw(String key) async {
     await _core.reloadKeys(<String>[key]);
     return _core.baseRawOf(key);

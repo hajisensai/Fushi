@@ -38,6 +38,9 @@ final class _Backing implements PrefsBacking {
     return seen;
   }
 
+  @override
+  Future<String?> readVersionRow() => readPref('prefs_version');
+
   /// 非 null 时写入停在这里等放行（模拟落库还在路上）。
   Completer<void>? holdWrites;
 

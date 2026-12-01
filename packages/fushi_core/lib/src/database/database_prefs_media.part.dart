@@ -1011,6 +1011,10 @@ final class _DatabasePrefsBacking implements PrefsBacking {
   Future<String?> readPref(String key) => _db.getPref(key);
 
   @override
+  Future<String?> readVersionRow() =>
+      _db.getPref(FushiDatabase.prefsVersionKey);
+
+  @override
   Future<void> writePrefs(
     Map<String, String> entries,
     PrefWriteTicket ticket,
