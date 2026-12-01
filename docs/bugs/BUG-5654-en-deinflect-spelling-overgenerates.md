@@ -1,0 +1,15 @@
+## BUG-5654 · 英语还原在无词性词典上造出违反拼写规则的假原形（used→us、bigger→bigg/bigge）
+- **报告**：2026-12-01（用户：ECDICT 英汉 Yomitan 版上 `used` 多出 `us`、`bigger` 多出 `bigg`、`bigge`；正确原形排在前面，但错误候选也作为词条显示）
+- **真实性**：✅ 真 bug，clang 编的引擎 + 真 ECDICT（77 万词条，`rules` 全空）复现。
+  - 规则来自 Yomitan english-transforms.js 的移植 `fushi/assets/transforms/en.json`：`past` 的 `ed → ''`、`comparative` 的 `er → ''` / `er → e` 等只按后缀剥，Yomitan 本身也没有词形条件，全靠词典词条自带的词性兜底（past 要求 `v`、comparative 要求 `adj`）。
+  - 整本无词性的词典按 BUG-2543 的设计当词性通配（`native/fushidicts/fushidicts_src/query.cpp:728` `rules_wildcard`，`lookup.cpp:629` `filter_by_pos` 恒放行），这层兜底不存在；于是 `native/fushidicts/fushidicts_src/deinflector.cpp:406`（修前）的剥离结果只要恰好是词条就成立：`used → us`（ed → ''）、`bigger → bigg`（er → ''）、`bigger → bigge`（er → e）。ECDICT 收了大量罕见词 / 人名（bigg「一种大麦」、bigge「[人名]」），所以特别显眼。
+  - 这些候选不是「词性不对」而是**拼写上不可能**：单音节「(辅音)+单元音+单辅音」加 -ed / -er 必须双写末辅音（us → ussed、big → bigger），所以 used 不可能来自 us；bigger 的 gg 已由双写规则 gger → g 解释；短元音的双写辅音后不会再跟表长元音的不发音 e（bigge）。
+- **[x] ① 已修复** — 本 PR：
+  - 引擎：transforms JSON 的 suffix 规则新增 `stemExclude`（ECMAScript 正则，整串匹配还原出的词形即规则不成立），`Deinflector::stem_admitted`（`deinflector.cpp`）在主循环与短语动词动词头两处执行；同一模式只编译一次，非法模式记日志按不约束处理。与词性无关，对带词性的词典同样成立。
+  - 数据：en.json 的 past / ing / -able / comparative / superlative / -y 六组的剥离规则（`→ ''`）挂「单音节 CVC 或单音节+双写非 f/l/s/z 辅音」，还原 e 的规则（`→ e`）挂「单音节+双写辅音+e」；辅音集与各组 Yomitan 双写规则一致（被挡的拼写总有双写规则给出正确原形）。自带双写辅音的真词作为 wholeWord 例外：add / birr / burr / butt / chirr / churr / ebb / egg / err / purr / putt 的 -ed / -ing，odd 的 -er / -est（清单由 ECDICT exchange 字段穷举得到）。
+  - 量化（ECDICT exchange 字段 58294 个屈折形逐个模拟）：词条恰好存在的错误候选 9483 → 7934；真原形丢失 0 个真词（只丢 aked→ak、hering→her 这类 ECDICT 自身的垃圾 exchange 条目）。
+  - 真词典复测（probe + 真 ECDICT，词典语言 en）：used: use, us → use；bigger: big, bigge, bigg → big；using: use, us → use；hoped: hope, hop → hope；sunny: sun, sunne, sunn → sun；added: add, ad, adde → add, ad；came / cooler / children / knew / looked / odder 不变。
+- **[x] ② 已加自动化测试** —
+  - `native/fushidicts/tests/en_inflection_lookup_test.cpp` E 组（词性通配词典，34 条：用户两例、同类 hop / sunn / cap、不受约束的 cool / visit / spill / programme、例外 add / egg / putt / odd、不规则形、短语动词头 used up）与 F 组（带词性词典同样不出 us / bigg、added 仍到 add）。变异：换回修前 en.json 跑出 13 条 FAIL。
+  - `fushi/test/dictionary/en_stem_exclude_guard_test.dart`：字段只在 suffix 规则上且可编译、共 12 条、模式对典型词的判定、例外表每项确实被约束挡住。
+- **备注**：`added → ad`（dded → d）仍在：ad 也是单音节 CVC，ad + ed 正拼 added，这是真正的词汇歧义，只有词条词性能区分（ad 是名词），无词性词典上无解。其它语言规则表的跨语言误配由词典语言把关（Lookup 的语言 gate）处理，词典未标语言时仍会出现（came → cam / camo），不在本次范围。

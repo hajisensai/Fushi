@@ -27,6 +27,11 @@
 //      Deinflector::deinflect_phrasal（动词头变形、宾语插入）。D 组覆盖；删掉
 //      deinflect_phrasal 的调用 → D 组红；C5/C6 钉住 v_phr 经 filter_by_pos 的语义。
 //
+//   4) 正字法约束（BUG-5654）：词性通配词典上 used → us、bigger → bigg / bigge 这类拼写
+//      上不可能的假原形。修法是 en.json 规则的 stemExclude（Deinflector::stem_admitted
+//      执行）+ 自带双写辅音的真词（add / egg / odd …）进 wholeWord 例外。E / F 组覆盖；
+//      删掉 stem_admitted 的两处调用 → E2/E5/E6/F2/F3 等红；删掉例外 → E25~E31 红。
+//
 // Usage: en_inflection_lookup_test <en.json> <en_irregular.json>
 #include <cstdio>
 #include <filesystem>
@@ -295,6 +300,84 @@ int main(int argc, char** argv) {
     expect_no_lemma(lk, "gave up", "give", "D12 phrasal deinflection keeps the particle");
     // 宾语里夹着短语动词用词就不是宾语插入（"walked up the hill" 的 "up" 是小品词本身）。
     expect_no_lemma(lk, "walked up the cat", "walk cat", "D13 object containing a phrasal word is not interposed");
+  }
+
+  // ---- E) 正字法约束 stemExclude（BUG-5654）----------------------------------
+  // 词性通配的词典（ECDICT 这类整本无词性的词典与 MDX 同形态）没有 Yomitan 的词性兜底，
+  // 剥后缀造出的假原形只要恰好是词条就会冒出来。这些假原形拼写上不可能：
+  // us + ed 应拼 ussed、bigg / bigge 的双写 g 已由 gger → g 解释。
+  {
+    std::vector<SimpleEntry> entries;
+    for (const char* w : {"us", "use", "u", "big", "bigg", "bigge", "hop", "hope", "stop", "sun", "sunn",
+                          "sunne", "cap", "cape", "add", "ad", "odd", "egg", "putt", "put", "spill", "cool",
+                          "look", "walk", "come", "visit", "program", "programme", "fur", "use up", "us up"}) {
+      entries.push_back({w, std::string("definition of ") + w});
+    }
+    ImportResult r = dictionary_importer::write_simple_dict("EnSpellingSimple", entries, out_dir);
+    if (!r.success) {
+      fail(r.errors.empty() ? "write_simple_dict failed" : r.errors.front());
+      return 1;
+    }
+    DictionaryQuery q;
+    q.add_term_dict(out_dir + "/" + r.title);
+    Lookup lk(q, d);
+
+    // 用户报的两例
+    expect_lemma(lk, "used", "use", "E1 used -> use");
+    expect_no_lemma(lk, "used", "us", "E2 used must not strip to 'us' (us + ed would be 'ussed')");
+    expect_no_lemma(lk, "used", "u", "E3 used must not chain to 'u'");
+    expect_lemma(lk, "bigger", "big", "E4 bigger -> big via doubled consonant");
+    expect_no_lemma(lk, "bigger", "bigg", "E5 bigger must not strip to 'bigg'");
+    expect_no_lemma(lk, "bigger", "bigge", "E6 bigger must not restore to 'bigge'");
+    expect_no_lemma(lk, "biggest", "bigg", "E7 biggest must not strip to 'bigg'");
+    // 同一条拼写规则覆盖的整类
+    expect_lemma(lk, "hoped", "hope", "E8 hoped -> hope");
+    expect_no_lemma(lk, "hoped", "hop", "E9 hoped must not strip to 'hop'");
+    expect_no_lemma(lk, "using", "us", "E10 using must not strip to 'us'");
+    expect_lemma(lk, "using", "use", "E11 using -> use");
+    expect_lemma(lk, "stopped", "stop", "E12 stopped -> stop");
+    expect_lemma(lk, "sunny", "sun", "E13 sunny -> sun");
+    expect_no_lemma(lk, "sunny", "sunn", "E14 sunny must not strip to 'sunn'");
+    expect_no_lemma(lk, "sunny", "sunne", "E15 sunny must not restore to 'sunne'");
+    expect_lemma(lk, "capable", "cape", "E16 -able e-restore unaffected");
+    expect_no_lemma(lk, "capable", "cap", "E17 capable must not strip to 'cap'");
+    expect_lemma(lk, "furry", "fur", "E18 furry -> fur via doubled consonant");
+    // 不受约束的：多音节、双元音、f/l/s/z 双写
+    expect_lemma(lk, "cooler", "cool", "E19 two-vowel stem keeps plain -er");
+    expect_lemma(lk, "looked", "look", "E20 looked -> look");
+    expect_lemma(lk, "walked", "walk", "E21 walked -> walk");
+    expect_lemma(lk, "visited", "visit", "E22 polysyllabic stem keeps plain -ed");
+    expect_lemma(lk, "spilled", "spill", "E23 floss doubling (ll) keeps plain -ed");
+    expect_lemma(lk, "programmed", "programme", "E24 polysyllabic doubled+e stem kept");
+    // 自带双写非 f/l/s/z 辅音的真词：例外表（wholeWord）接住
+    expect_lemma(lk, "added", "add", "E25 exception: added -> add");
+    expect_lemma(lk, "adding", "add", "E26 exception: adding -> add");
+    expect_lemma(lk, "egged", "egg", "E27 exception: egged -> egg");
+    expect_lemma(lk, "putting", "putt", "E28 exception: putting -> putt");
+    expect_lemma(lk, "putting", "put", "E29 putting -> put via tting -> t");
+    expect_lemma(lk, "odder", "odd", "E30 exception: odder -> odd");
+    expect_lemma(lk, "oddest", "odd", "E31 exception: oddest -> odd");
+    // 不规则形不受影响
+    expect_lemma(lk, "came", "come", "E32 irregular past unaffected");
+    // 短语动词的动词头走同一套约束
+    expect_lemma(lk, "used up", "use up", "E33 phrasal head used -> use");
+    expect_no_lemma(lk, "used up", "us up", "E34 phrasal head must not strip to 'us'");
+  }
+
+  // ---- F) 带词性词典：约束是拼写事实，对带词性的词典同样成立，且不误伤真原形 --------
+  {
+    const std::string dict_dir = import_yomitan("en_pos_spelling", "EnPosSpelling",
+                                                {term_row("us", "v"), term_row("use", "v"), term_row("big", "adj"),
+                                                 term_row("bigg", "adj"), term_row("add", "v")},
+                                                out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "used", "use", "F1 POS dict: used -> use");
+    expect_no_lemma(lk, "used", "us", "F2 POS dict: spelling constraint applies regardless of POS");
+    expect_no_lemma(lk, "bigger", "bigg", "F3 POS dict: bigger -/-> bigg even if tagged adj");
+    expect_lemma(lk, "added", "add", "F4 POS dict: added -> add via exception");
   }
 
   if (g_fail) {

@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,9 @@ struct Rule {
   std::vector<std::string> conditionsOut;
   // 经这条规则得到的还原形只对自带词性的词条成立（见 util/pos_required.hpp）。
   bool requiresPartOfSpeech = false;
+  // 正字法约束（只对 suffix 规则生效）：还原出的词形**整串**匹配这个 ECMAScript 正则时
+  // 这条规则不成立。见 Deinflector::stem_admitted。
+  std::string stemExclude;
 };
 
 struct Transform {
@@ -78,7 +82,8 @@ struct glz::meta<fushidicts_json::Rule> {
     "to", &T::to,
     "conditionsIn", &T::conditionsIn,
     "conditionsOut", &T::conditionsOut,
-    "requiresPartOfSpeech", &T::requiresPartOfSpeech
+    "requiresPartOfSpeech", &T::requiresPartOfSpeech,
+    "stemExclude", &T::stemExclude
   );
 };
 
@@ -298,7 +303,9 @@ void Deinflector::load_transforms_json(const std::string& json) {
         vec.push_back({.from = rule.fromSuffix, .to = rule.toSuffix,
                        .conditions_in = cond_in, .conditions_out = cond_out,
                        .group_id = group_id, .is_whole_word = false,
-                       .language = language, .phrasal_lang = phrasal_lang});
+                       .language = language, .phrasal_lang = phrasal_lang,
+                       .stem_exclude = rule.stemExclude.empty() ? nullptr
+                                                                : compile_stem_pattern(rule.stemExclude, lang)});
         size_t len = utf8::distance(rule.fromSuffix.begin(), rule.fromSuffix.end());
         max_suffix_length_ = std::max(max_suffix_length_, len);
       } else if (rule.type == "prefix") {
@@ -323,6 +330,36 @@ void Deinflector::load_transforms_json(const std::string& json) {
       }
     }
   }
+}
+
+std::shared_ptr<const std::regex> Deinflector::compile_stem_pattern(const std::string& pattern,
+                                                                     const std::string& lang) {
+  auto it = stem_patterns_.find(pattern);
+  if (it != stem_patterns_.end()) return it->second;
+  std::shared_ptr<const std::regex> compiled;
+  try {
+    compiled = std::make_shared<const std::regex>(pattern, std::regex::ECMAScript | std::regex::optimize);
+  } catch (const std::regex_error& e) {
+    LOGE("language '%s': invalid stemExclude pattern '%s': %s", lang.c_str(), pattern.c_str(), e.what());
+  }
+  stem_patterns_.emplace(pattern, compiled);
+  return compiled;
+}
+
+// 规则的正字法约束（BUG-5654）。Yomitan 的英语规则只按后缀剥，词形对不对全靠词典词条
+// 自带的词性兜底（past 要求 v、comparative 要求 adj）。整本无词性的词典（ECDICT、MDX /
+// StarDict 等）被当成词性通配，这层兜底不存在，于是任何恰好是词条的剥离结果都会冒出来：
+// used → us（ed → ''）、bigger → bigg（er → ''）/ bigge（er → e）。
+//
+// 这几个结果不是「词性不对」，而是**拼写上不可能**：单音节「辅音 + 单元音 + 单辅音」的
+// 词加 -ed / -er 时末辅音必须双写（us → ussed、big → bigger），所以 used 不可能来自 us；
+// bigger 里的 gg 已由双写规则（gger → g）解释，单音节原形不会自带一个双写的非 f/l/s/z
+// 辅音（少数真词 add / egg / err / odd … 在 en.json 里作 wholeWord 例外）；
+// 短元音的双写辅音后也不会再跟表长元音的不发音 e。这些约束写在规则数据的 stemExclude
+// 里（en.json），这里只负责执行：还原出的词形整串匹配即拒绝。与词性无关，所以对带词性
+// 的词典同样成立。
+bool Deinflector::stem_admitted(const SuffixRule& rule, const std::string& stem) {
+  return rule.stem_exclude == nullptr || !std::regex_match(stem, *rule.stem_exclude);
 }
 
 uint64_t Deinflector::pos_to_conditions(const std::vector<std::string>& part_of_speech) const {
@@ -404,6 +441,7 @@ void Deinflector::deinflect_recursive(const std::string& text, uint64_t conditio
         if (!language_admits(language, rule.language, allowed_languages)) continue;
         if (!admits(conditions, rule.conditions_in)) continue;
         std::string transformed = prefix + rule.to;
+        if (!stem_admitted(rule, transformed)) continue;
         trace.push_back(groups_[rule.group_id]);
         deinflect_recursive(transformed, chain(conditions, rule.conditions_out), trace, results, depth + 1,
                             rule.language, allowed_languages);
@@ -491,6 +529,7 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
             if (rule.phrasal_lang != static_cast<int>(li)) continue;
             if (rule.is_whole_word && !prefix.empty()) continue;
             if (!admits(conditions, rule.conditions_in)) continue;
+            if (!stem_admitted(rule, prefix + rule.to)) continue;
             std::string transformed = prefix + rule.to + " " + tail;
             trace.push_back(groups_[rule.group_id]);
             deinflect_recursive(transformed, chain(conditions, pl.conditions_out | (rule.conditions_out & fushi::kRequiresPartOfSpeechBit)),
