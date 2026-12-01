@@ -152,7 +152,10 @@ void main() {
     await borrowed.close();
     expect(core.debugQuery('SELECT 1 AS one').single['one'], 1);
     await core.close();
-    expect(() => core.debugQuery('SELECT 1'), throwsStateError);
+    expect(
+      () => core.debugQuery('SELECT 1'),
+      throwsA(isA<SrsCoreClosedException>()),
+    );
   });
 
   // 3.1.0 安卓白屏：app 开库必须在后台 isolate，句柄回到调用方并归它拥有。
@@ -161,7 +164,10 @@ void main() {
     expect(core.owned, isTrue);
     expect(core.debugQuery('SELECT 1 AS one').single['one'], 1);
     await core.close();
-    expect(() => core.debugQuery('SELECT 1'), throwsStateError);
+    expect(
+      () => core.debugQuery('SELECT 1'),
+      throwsA(isA<SrsCoreClosedException>()),
+    );
     // 关闭返回时库文件已没有打开的句柄（后台 isolate 没留下第二个拥有者）。
     File(gen4File()).deleteSync();
   });

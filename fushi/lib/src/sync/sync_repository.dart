@@ -3063,9 +3063,10 @@ class SyncRepository {
     // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelSyncStateBases]）：只把类别登记
     // 成状态（写入不抬 `prefs_version`，同步一轮不让弹窗进程整表重载），策略照登记前的
     // 生效策略（未登记起算 + `sync_` 形状兜底 = profileUnsynced），各通道判定不变。
+    // 三者都经 [_setString] / [_getStringOrNull] 按裸字符串读写，登记成 [PrefKey.raw]。
     for (final String base in _perChannelSyncStateBases)
       for (final SyncChannelScope scope in SyncChannelScope.all)
-        PrefKey.untyped(
+        PrefKey.raw(
           scope.key(base),
           policy: PrefPolicy.profileUnsynced,
           kind: PrefKind.state,
