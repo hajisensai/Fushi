@@ -29,12 +29,26 @@ class _Asset extends ModelAsset {
   bool finalized = false;
   StreamController<ModelAssetItemProgress>? source;
 
-  @override
-  Future<List<ModelAsset>> companions() async => companionList;
+  /// 置上时下一次 [companions] / [readiness] 卡在它上面（用一次就摘掉）：模拟
+  /// 查显卡、算 sha 这类不在任何安装步骤里的 await。
+  Completer<void>? companionsGate;
+  Completer<void>? readinessGate;
 
   @override
-  Future<ModelAssetReadiness> readiness() async =>
-      ModelAssetReadiness(ready: ready, totalBytes: total);
+  Future<List<ModelAsset>> companions() async {
+    final Completer<void>? gate = companionsGate;
+    companionsGate = null;
+    if (gate != null) await gate.future;
+    return companionList;
+  }
+
+  @override
+  Future<ModelAssetReadiness> readiness() async {
+    final Completer<void>? gate = readinessGate;
+    readinessGate = null;
+    if (gate != null) await gate.future;
+    return ModelAssetReadiness(ready: ready, totalBytes: total);
+  }
 
   @override
   Stream<ModelAssetItemProgress> install() {
@@ -339,6 +353,118 @@ void main() {
       expect(await watched, isA<ModelAssetCancelled>());
       expect(m.isInstalling('gpu'), isFalse);
       expect(gpu.finalized, isTrue);
+    });
+
+    test('取消发生在规划随行资产的 await 里：之后不再起安装，cancel 及时返回', () async {
+      final ModelAssetManager m = ModelAssetManager();
+      final _Asset model = _Asset('asr:p')..companionsGate = Completer<void>();
+      final Completer<void> gate = model.companionsGate!;
+      final Future<Object?> watched = _outcome(m.ensure(model));
+      await pumpEventQueue();
+      bool cancelReturned = false;
+      final Future<void> cancelled = m
+          .cancel('asr:p')
+          .then((_) => cancelReturned = true);
+      await pumpEventQueue();
+      gate.complete();
+      await cancelled.timeout(const Duration(seconds: 5));
+      expect(cancelReturned, isTrue);
+      expect(model.installs, 0, reason: '取消之后不该再开始安装');
+      expect(m.isInstalling('asr:p'), isFalse);
+      expect(await watched, isA<ModelAssetCancelled>());
+    });
+
+    test('取消发生在装前就绪判据的 await 里：之后不再起安装', () async {
+      final ModelAssetManager m = ModelAssetManager();
+      final _Asset model = _Asset('asr:p')..readinessGate = Completer<void>();
+      final Completer<void> gate = model.readinessGate!;
+      final Future<Object?> watched = _outcome(m.ensure(model));
+      await pumpEventQueue();
+      final Future<void> cancelled = m.cancel('asr:p');
+      await pumpEventQueue();
+      gate.complete();
+      await cancelled.timeout(const Duration(seconds: 5));
+      expect(model.installs, 0);
+      expect(await watched, isA<ModelAssetCancelled>());
+    });
+
+    test('取消发生在起随行安装的 await 里：新起的随行那份同步停掉，不下载', () async {
+      final ModelAssetManager m = ModelAssetManager();
+      final _Asset gpu = _Asset('gpu');
+      final _Asset model = _Asset('asr:p', companionList: <ModelAsset>[gpu]);
+      final Future<Object?> watched = _outcome(m.ensure(model));
+      await pumpEventQueue();
+      // 随行规划已查过一次 gpu 的就绪；下一次（起随行那份前）卡住。
+      gpu.readinessGate = Completer<void>();
+      final Completer<void> gate = gpu.readinessGate!;
+      await model.finish();
+      await pumpEventQueue();
+      final Future<void> cancelled = m.cancel('asr:p');
+      await pumpEventQueue();
+      gate.complete();
+      await cancelled.timeout(const Duration(seconds: 5));
+      expect(await watched, isA<ModelAssetCancelled>());
+      expect(gpu.installs, 0);
+      expect(m.isInstalling('gpu'), isFalse);
+    });
+  });
+
+  group('同键不同资产对象', () {
+    test('挂到别的变体那一飞上：它装完后按挂入方自己的判据复核，不就绪就以本方另起', () async {
+      final ModelAssetManager m = ModelAssetManager();
+      final _Asset v1 = _Asset('asr:p');
+      final _Asset v2 = _Asset('asr:p');
+      final Future<Object?> first = _outcome(m.ensure(v1));
+      await pumpEventQueue();
+      bool secondDone = false;
+      final Future<Object?> second = _outcome(m.ensure(v2)).then((Object? e) {
+        secondDone = true;
+        return e;
+      });
+      await pumpEventQueue();
+      expect(v2.installs, 0, reason: '同一目录不能有第二个写者');
+      await v1.finish();
+      expect(await first, isNull);
+      await pumpEventQueue();
+      expect(secondDone, isFalse, reason: 'v2 自己还没就绪');
+      expect(v2.installs, 1);
+      await v2.finish();
+      expect(await second, isNull);
+      expect(v2.ready, isTrue);
+    });
+
+    test('挂入方在那一飞装完后已就绪：不再另起', () async {
+      final ModelAssetManager m = ModelAssetManager();
+      final _Asset v1 = _Asset('asr:p');
+      final _Asset v2 = _Asset('asr:p');
+      unawaited(_outcome(m.ensure(v1)));
+      await pumpEventQueue();
+      final Future<Object?> second = _outcome(m.ensure(v2));
+      await pumpEventQueue();
+      v2.ready = true;
+      await v1.finish();
+      expect(await second, isNull);
+      expect(v2.installs, 0);
+    });
+
+    test('硬依赖挂到同键另一个对象的那一飞上：装完按依赖自己的判据复核', () async {
+      final ModelAssetManager m = ModelAssetManager();
+      final _Asset mixedOther = _Asset('asr:mix');
+      final _Asset mixed = _Asset('asr:mix');
+      final _Asset song = _Asset('asr:song', requires: <ModelAsset>[mixed]);
+      unawaited(_outcome(m.ensure(mixedOther)));
+      await pumpEventQueue();
+      final Future<Object?> watched = _outcome(m.ensure(song));
+      await pumpEventQueue();
+      await mixedOther.finish();
+      await pumpEventQueue();
+      expect(mixed.installs, 1, reason: '依赖自己的变体还缺');
+      expect(song.installs, 0);
+      await mixed.finish();
+      await pumpEventQueue();
+      expect(song.installs, 1);
+      await song.finish();
+      expect(await watched, isNull);
     });
   });
 }

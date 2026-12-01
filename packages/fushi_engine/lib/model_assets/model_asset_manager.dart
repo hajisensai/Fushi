@@ -180,9 +180,15 @@ class ModelAssetManager extends EngineChangeNotifier {
 
   /// 确保 [asset] 就绪：没在装时起一次安装（依赖先装、装完复核），已在装时挂上去。
   ///
-  /// 返回的流先补一条当前快照，之后每条进度一条快照；就绪即正常结束（本来就
-  /// 就绪的立刻结束），失败以原错误结束，被取消以 [ModelAssetCancelled] 结束。
-  /// **监听方取消订阅（关弹层）不停安装**——只有 [cancel] 才停。
+  /// 返回的流先补一条当前快照，之后每条进度一条快照；**[asset] 自己的**就绪判据
+  /// 通过即正常结束（本来就绪的立刻结束），失败以原错误结束，被取消以
+  /// [ModelAssetCancelled] 结束。**监听方取消订阅（关弹层）不停安装**——只有
+  /// [cancel] 才停。
+  ///
+  /// 同键已在装、但在装的是另一个资产对象（同一份目录的另一个变体 / 另一份加速
+  /// 偏好）时：先挂上去等它写完（同目录不能有第二个写者），它成功后再按 [asset]
+  /// 自己的 [ModelAsset.readiness] 复核，不就绪就以 [asset] 另起一飞——「装完复核」
+  /// 对每个调用方都成立，不只对发起方。
   ///
   /// [onCompanionError]：随行资产失败时回调（本次调用方关心时传，例：转录弹层
   /// 弹提示）。挂到已在跑的安装上也会收到。
@@ -190,11 +196,68 @@ class ModelAssetManager extends EngineChangeNotifier {
     ModelAsset asset, {
     void Function(Object error)? onCompanionError,
   }) {
-    final _Flight flight = _flights[asset.id] ?? _launch(asset);
+    final _Flight? running = _flights[asset.id];
+    if (running != null && !identical(running.asset, asset)) {
+      return _ensureAfter(running, asset, onCompanionError);
+    }
+    final _Flight flight = running ?? _launch(asset);
     if (onCompanionError != null) {
       flight.companionErrorHandlers.add(onCompanionError);
     }
     return flight.watchProgress();
+  }
+
+  /// [ensure] 挂到别的资产对象的飞行上：转发它的进度，它成功结束后按 [asset] 自己
+  /// 的就绪判据复核，不就绪再 [ensure] 一次（那时键已放出，以 [asset] 起飞）。
+  Stream<ModelAssetProgress> _ensureAfter(
+    _Flight running,
+    ModelAsset asset,
+    void Function(Object error)? onCompanionError,
+  ) {
+    if (onCompanionError != null) {
+      running.companionErrorHandlers.add(onCompanionError);
+    }
+    late final StreamController<ModelAssetProgress> out;
+    StreamSubscription<ModelAssetProgress>? inner;
+    void forward(
+      Stream<ModelAssetProgress> source, {
+      required Future<void> Function() onDone,
+    }) {
+      inner = source.listen(
+        out.add,
+        onError: (Object e, StackTrace stack) {
+          out.addError(e, stack);
+          unawaited(out.close());
+        },
+        onDone: () => unawaited(onDone()),
+        cancelOnError: true,
+      );
+    }
+
+    out = StreamController<ModelAssetProgress>(
+      onListen: () => forward(
+        running.watchProgress(),
+        onDone: () async {
+          try {
+            if ((await asset.readiness()).ready) {
+              await out.close();
+              return;
+            }
+          } on Object catch (e, stack) {
+            out.addError(e, stack);
+            await out.close();
+            return;
+          }
+          if (out.isClosed) return;
+          forward(
+            ensure(asset, onCompanionError: onCompanionError),
+            onDone: () => out.close(),
+          );
+        },
+      ),
+      onCancel: () => inner?.cancel(),
+    );
+    return out.stream;
   }
 
   /// 接回 [id] 进行中的安装；没在装时为 null（页面初始化时用，不发起安装）。
@@ -232,12 +295,17 @@ class ModelAssetManager extends EngineChangeNotifier {
   }
 
   /// 等 [asset] 就绪，供另一份安装把它当依赖 / 随行资产用：已在装就挂上去，没在装
-  /// 且未就绪就以它自己的单飞键另起一份（别人也能挂上来）。返回 null = 本来就绪。
-  Future<_Flight?> _flightFor(ModelAsset asset) async {
+  /// 且未就绪就以它自己的单飞键另起一份（别人也能挂上来）。`flight` 为 null = 本来
+  /// 就绪；`launched` = 这份是这次调用起的（不是挂到别人起的那份上）。
+  Future<({_Flight? flight, bool launched})> _flightFor(
+    ModelAsset asset,
+  ) async {
     final _Flight? running = _flights[asset.id];
-    if (running != null) return running;
-    if ((await asset.readiness()).ready) return null;
-    return _flights[asset.id] ?? _launch(asset);
+    if (running != null) return (flight: running, launched: false);
+    if ((await asset.readiness()).ready) return (flight: null, launched: false);
+    final _Flight? raced = _flights[asset.id];
+    if (raced != null) return (flight: raced, launched: false);
+    return (flight: _launch(asset), launched: true);
   }
 
   void _ended(_Flight flight) {
@@ -338,9 +406,7 @@ class _Flight {
   Future<void> run() async {
     try {
       for (final ModelAsset dependency in asset.requires) {
-        _throwIfCancelled();
-        final _Flight? flight = await manager._flightFor(dependency);
-        if (flight != null) await _join(flight);
+        await _awaitReady(dependency);
       }
       _throwIfCancelled();
       final ModelAssetReadiness before = await asset.readiness();
@@ -350,7 +416,7 @@ class _Flight {
         // 就是「模型 + GPU 运行时」的全量，不在模型下完时往回跳。
         final List<ModelAsset> companions = await _plannedCompanions();
         _addOwnTotal(before.totalBytes);
-        await _pump(asset.install());
+        await _pump(asset.install);
         _throwIfCancelled();
         if (!(await asset.readiness()).ready) {
           throw ModelAssetIncomplete(asset.id);
@@ -384,11 +450,7 @@ class _Flight {
     for (final ModelAsset companion in companions) {
       _throwIfCancelled();
       try {
-        final bool wasRunning = manager.isInstalling(companion.id);
-        final _Flight? flight = await manager._flightFor(companion);
-        if (flight == null) continue;
-        if (!wasRunning) _launchedCompanions.add(flight);
-        await _join(flight, countTotal: false);
+        await _awaitReady(companion, companion: true);
       } on ModelAssetCancelled {
         // 本安装被取消时随行那份也被停：按本安装取消处理；别人取消了随行那份则
         // 只当随行失败，模型本身已装好。
@@ -397,6 +459,34 @@ class _Flight {
       } on Object catch (e) {
         _companionFailed(e);
       }
+    }
+  }
+
+  /// 等 [other] 就绪（硬依赖 / 随行资产）：已在装就挂上去，没在装且未就绪就以
+  /// 它自己的单飞键另起。挂上去的那一飞装的若是同键的另一个资产对象，它结束后
+  /// 按 [other] 自己的判据复核，不就绪再来一轮（与 [ModelAssetManager.ensure]
+  /// 同一条「每个调用方都复核」）。[companion] = 随行：本安装发起的那份记进
+  /// [_launchedCompanions]（取消本安装时一并停），进度不计进总量（已在
+  /// [_plannedCompanions] 里按它的缺口算过）。
+  Future<void> _awaitReady(ModelAsset other, {bool companion = false}) async {
+    while (true) {
+      _throwIfCancelled();
+      final (:_Flight? flight, :bool launched) = await manager._flightFor(
+        other,
+      );
+      if (flight == null) return;
+      if (companion && launched) {
+        _launchedCompanions.add(flight);
+        // 取消闸门：_flightFor 的 await 期间本安装已被取消时，cancel() 已经遍历
+        // 过 [_launchedCompanions]，这份新起的随行要在这里同步停掉。
+        if (cancelling) {
+          await flight.cancel();
+          _throwIfCancelled();
+        }
+      }
+      await _join(flight, countTotal: !companion);
+      if (identical(flight.asset, other)) return;
+      if ((await other.readiness()).ready) return;
     }
   }
 
@@ -427,9 +517,11 @@ class _Flight {
     manager._notify();
   }
 
-  Future<void> _pump(Stream<ModelAssetItemProgress> source) {
+  /// 跑安装流。[install] 在取消闸门之后才调：已取消就不起安装。
+  Future<void> _pump(Stream<ModelAssetItemProgress> Function() install) {
+    if (cancelling) return Future<void>.error(ModelAssetCancelled(asset.id));
     final Completer<void> step = Completer<void>();
-    final StreamSubscription<ModelAssetItemProgress> sub = source.listen(
+    final StreamSubscription<ModelAssetItemProgress> sub = install().listen(
       (ModelAssetItemProgress e) => _record(e.item, e.receivedBytes),
       onError: (Object e, StackTrace stack) {
         if (!step.isCompleted) step.completeError(e, stack);
@@ -443,6 +535,7 @@ class _Flight {
   }
 
   Future<void> _join(_Flight other, {bool countTotal = true}) {
+    if (cancelling) return Future<void>.error(ModelAssetCancelled(asset.id));
     if (countTotal) _joined.add(other);
     final Completer<void> step = Completer<void>();
     final _Listener listener = _Listener(
@@ -463,6 +556,10 @@ class _Flight {
     return _runStep(step, () async => other._listeners.remove(listener));
   }
 
+  /// 登记正在跑的那一步。取消是本飞的状态（[cancelling]），不靠 [cancel] 当下
+  /// 抓到的那一步：[_pump] / [_join] 起步前同步查过 [cancelling]（与这里之间没有
+  /// await），所以 [cancel] 发生在两步之间的 await（就绪判据、随行规划）里时，
+  /// 下一步根本不会起；发生在某一步之中时由 [cancel] 停掉这一步。
   Future<void> _runStep(Completer<void> step, Future<void> Function() stop) {
     _step = step;
     _stopStep = stop;
