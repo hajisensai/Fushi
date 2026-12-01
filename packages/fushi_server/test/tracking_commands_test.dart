@@ -6,12 +6,9 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/args.dart';
-import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/bangumi_api_client.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/tracking_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';

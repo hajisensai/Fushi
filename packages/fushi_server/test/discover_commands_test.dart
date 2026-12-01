@@ -5,12 +5,9 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/args.dart';
-import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/discover_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_runtime.dart';
