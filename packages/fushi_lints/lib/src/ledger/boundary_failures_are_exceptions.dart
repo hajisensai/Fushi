@@ -19,18 +19,8 @@ abstract final class BoundaryFailures {
 
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
-    Allowance(
-      'fushi/lib/main.dart',
-      runtimeError,
-      2,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/popup_main.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
+    Allowance('fushi/lib/main.dart', runtimeError, 2, 'BUG-5711 存量，逐批清零'),
+    Allowance('fushi/lib/popup_main.dart', runtimeError, 1, 'BUG-5711 存量，逐批清零'),
     Allowance(
       'fushi/lib/src/anki/anki_view_model.dart',
       runtimeError,
@@ -101,12 +91,6 @@ abstract final class BoundaryFailures {
       'fushi/lib/src/media/panorama/panorama_page.dart',
       runtimeError,
       1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/media/source_library/source_library_scanner.dart',
-      runtimeError,
-      4,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(

@@ -16,7 +16,6 @@ import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:just_audio/just_audio.dart';
 
 /// 有声书播放控制器。
@@ -1993,7 +1992,8 @@ class AudiobookPlayerController extends ChangeNotifier {
       throw AudiobookLocatorOutOfRange(
         fileIndex: fileIndex,
         positionMs: positionMs,
-        reason: 'offset past the decoded duration '
+        reason:
+            'offset past the decoded duration '
             '${targetDuration.inMilliseconds} ms',
       );
     }

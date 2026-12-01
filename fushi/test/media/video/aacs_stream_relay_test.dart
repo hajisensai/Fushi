@@ -130,7 +130,10 @@ void main() {
       final close = session.close();
       expect(identical(close, session.close()), isTrue);
       await close;
-      await expectLater(session.resolve(first.path), throwsStateError);
+      await expectLater(
+        session.resolve(first.path),
+        throwsA(isA<AacsMediaSessionClosedException>()),
+      );
       expect(
         redactAacsRelayUrls('late native log $secondUrl'),
         'late native log [decrypted Blu-ray]',
