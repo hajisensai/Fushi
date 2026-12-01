@@ -523,7 +523,7 @@ void main() {
     // 根因：`_cleanupOldApks` 的过期完整安装包回收（selectStaleUpdateArtifacts）此前
     // 只在 `_check`（检查更新）路径调用；用户关闭自动检查 / neverRemind 短路时它永不跑，
     // 旧安装包在 updates 目录无限堆积（用户报告「安装包没有自动清除」）。修复把兜底 GC
-    // 挂到每次 Windows 启动的 `reconcilePendingWindowsInstallerHandoff` 入口。这条路径
+    // 挂到每次 Windows 启动的 `_reconcileWindowsInstallerHandoff` 入口。这条路径
     // 是平台耦合 static 方法（依赖 Platform.isWindows / 平台目录 / 弹窗上下文），无法在
     // 纯 Dart 单测里端到端跑，故用源码扫描守卫锚定接线，防未来重构悄悄摘掉它复发。
     late final String source;
@@ -533,9 +533,9 @@ void main() {
       ).readAsStringSync();
     });
 
-    test('reconcilePendingWindowsInstallerHandoff 内调用 _cleanupOldApks', () {
+    test('_reconcileWindowsInstallerHandoff 内调用 _cleanupOldApks', () {
       final int reconcileIdx = source.indexOf(
-        'reconcilePendingWindowsInstallerHandoff(',
+        '_reconcileWindowsInstallerHandoff(',
       );
       expect(
         reconcileIdx,
@@ -560,7 +560,7 @@ void main() {
     test('TODO-1149：reconcile 内握手成功调 stagingDirToDeleteAfterSuccessfulHandoff '
         '即刻清 .staging 暂存根', () {
       final int reconcileIdx = source.indexOf(
-        'reconcilePendingWindowsInstallerHandoff(',
+        '_reconcileWindowsInstallerHandoff(',
       );
       expect(reconcileIdx, greaterThanOrEqualTo(0));
       final int nextMethodIdx = source.indexOf(
@@ -599,10 +599,7 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: '_runDownloadAndInstall 必须存在',
       );
-      final int end = source.indexOf(
-        'reconcilePendingWindowsInstallerHandoff(',
-        idx,
-      );
+      final int end = source.indexOf('_reconcileWindowsInstallerHandoff(', idx);
       expect(end, greaterThan(idx));
       final String body = source.substring(idx, end);
       expect(

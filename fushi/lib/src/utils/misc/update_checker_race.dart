@@ -1,12 +1,12 @@
-part of 'update_checker.dart';
+part of 'update_transfer.dart';
 
-/// **首字节超时（TODO-683）**。[_kPerAttemptTimeout]（8s，TODO-808 从 15s 压下来）管
+/// **首字节超时（TODO-683）**。[kUpdatePerAttemptTimeout]（8s，TODO-808 从 15s 压下来）管
 /// 「一段正式下载」的整体耗时；但下载阶段第一步是对每个候选发探针（`Range: bytes=0-0`，
 /// 只探不真下载），目的只是「这个源能不能用、拿到总大小」。GFW 下坏候选 TCP 连上后挂起
 /// 不返首字节，用 body 超时会让每个坏候选都吃满它，首字节前进度恒显 0%（TODO-596 回归）。
 /// 探针只需
 /// 一个短得多的「建连到首字节」超时来快判死坏候选——5s 足够区分「能用」与「连上即挂」，
-/// 又不会误杀慢但可用的源。**只用于探针**；分段正式下载各段仍用 [_kPerAttemptTimeout]。
+/// 又不会误杀慢但可用的源。**只用于探针**；分段正式下载各段仍用 [kUpdatePerAttemptTimeout]。
 const Duration _kFirstByteTimeout = Duration(seconds: 5);
 
 /// 更新下载链路（竞速探针、分段请求、单线程下载）实际使用的两档超时：建连到首字节
@@ -21,7 +21,7 @@ class UpdateDownloadTimeouts {
 
   static const UpdateDownloadTimeouts standard = UpdateDownloadTimeouts(
     firstByte: _kFirstByteTimeout,
-    body: _kPerAttemptTimeout,
+    body: kUpdatePerAttemptTimeout,
   );
 
   final Duration firstByte;
@@ -50,7 +50,6 @@ const Duration _kDirectTieBreakWindow = Duration(milliseconds: 500);
 ///
 /// 纯逻辑（只写一个注入的 [ValueNotifier<String>]），不碰 UI 结构，便于 widget 测试直接
 /// 注入 status notifier 断言「首信号前显 connecting、首信号后显 downloading」。
-@visibleForTesting
 class UpdateDownloadStatusController {
   UpdateDownloadStatusController(this._status);
 
@@ -223,14 +222,16 @@ Future<bool> _shouldRaceCandidates({
   final int? knownSize = asset.sizeBytes ?? metadata?.sizeBytes;
   if (knownSize != null) {
     final bool permitsSegmentation =
-        planDownloadSegments(
+        DownloadPlan.partCountForConnections(
           totalBytes: knownSize,
           connectionCount: connectionCount,
-          minSegmentBytes: minSegmentBytes,
-        ).length >
+          minPartBytes: minSegmentBytes,
+        ) >
         1;
     if (!permitsSegmentation) return false;
   }
+  // 分片路径有跨进程进度：续传要接着用上次的来源与校验子，换源只会被当成换包。
+  if (await _hasSegmentedProgress(stagingPaths)) return false;
   try {
     if (await stagingPaths.partFile.exists() &&
         await stagingPaths.partFile.length() > 0) {
@@ -358,7 +359,7 @@ Future<List<String>?> raceSelectFastestCandidate({
     // 探针 body 一律 drain：胜出者也 drain（正式下载由现有 _downloadSegmented 重新探+
     // 取），落败者更要 drain（取消语义 R1）；drain await 仅为 Future.wait 收口、回收 socket。
     final int? total = response.statusCode == HttpStatus.partialContent
-        ? _contentRangeTotal(response.header(HttpHeaders.contentRangeHeader))
+        ? contentRangeTotalOf(response.header(HttpHeaders.contentRangeHeader))
         : null;
     if (total != null && total > 0) {
       admit(
@@ -478,7 +479,6 @@ class UpdateDownloadCancelledException implements Exception {
 ///
 /// 与 [UpdateDownloadCancellation] 同范式（registerAbort / clearAbort / 一次性 _fireAbort），
 /// 放在 race part 与下载取消令牌同家。
-@visibleForTesting
 class UpdateCheckCancellation {
   bool _cancelled = false;
   void Function()? _abort;

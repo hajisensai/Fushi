@@ -5,78 +5,59 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
 
 void main() {
-  group('planDownloadSegments (纯函数：分段策略 + 门控)', () {
-    test('null totalBytes → 退化单段（无 Content-Length 不能切）', () {
-      final List<DownloadSegment> segments = planDownloadSegments(
-        totalBytes: null,
+  group('DownloadPlan.forConnections（自更新与推荐包共用的分片规划）', () {
+    test('小文件（< 2*minPartBytes）→ 单片（多线程无收益）', () {
+      final DownloadPlan plan = DownloadPlan.forConnections(
+        urls: const <String>['https://example.com/a'],
+        totalBytes: 3 * 1024 * 1024,
         connectionCount: 4,
+        minPartBytes: 4 * 1024 * 1024,
       );
-      expect(segments, hasLength(1));
-      expect(segments.single.start, 0);
-      expect(segments.single.end, isNull, reason: '未知总大小时末段开放区间，等价单线程整体下载');
+      expect(plan.isSinglePart, isTrue);
+      expect(plan.parts.single.length, 3 * 1024 * 1024);
     });
 
-    test('小文件（< 2*minSegmentBytes）→ 退化单段（多线程无收益）', () {
-      final List<DownloadSegment> segments = planDownloadSegments(
-        totalBytes: 3 * 1024 * 1024, // 3 MiB < 2*4MiB
-        connectionCount: 4,
-        minSegmentBytes: 4 * 1024 * 1024,
-      );
-      expect(segments, hasLength(1));
-      expect(segments.single.start, 0);
-      expect(segments.single.end, 3 * 1024 * 1024 - 1);
-    });
-
-    test('connectionCount 被 clamp 到 1..8', () {
-      // 0 → 1（单段）
+    test('connectionCount 被 clamp 到 1..kMaxConnections', () {
       expect(
-        planDownloadSegments(totalBytes: 100 * 1024 * 1024, connectionCount: 0),
-        hasLength(1),
+        DownloadPlan.partCountForConnections(
+          totalBytes: 100 * 1024 * 1024,
+          connectionCount: 0,
+        ),
+        1,
       );
-      // 大于 8 → 8 段（足够大文件）
-      final List<DownloadSegment> many = planDownloadSegments(
-        totalBytes: 800 * 1024 * 1024,
-        connectionCount: 99,
-        minSegmentBytes: 4 * 1024 * 1024,
+      expect(
+        DownloadPlan.partCountForConnections(
+          totalBytes: 800 * 1024 * 1024,
+          connectionCount: 99,
+        ),
+        DownloadPlan.kMaxConnections,
       );
-      expect(many, hasLength(8));
     });
 
-    test('正常切分：闭区间、首尾相接、末段含余数、覆盖整文件', () {
-      const int total = 100; // 故意用小 min 让它真切
-      final List<DownloadSegment> segments = planDownloadSegments(
-        totalBytes: total,
+    test('正常切分：恰好铺满整文件、片数 = 连接数', () {
+      final DownloadPlan plan = DownloadPlan.forConnections(
+        urls: const <String>['https://example.com/a'],
+        totalBytes: 100,
         connectionCount: 4,
-        minSegmentBytes: 10,
+        minPartBytes: 10,
       );
-      expect(segments, hasLength(4));
-      // 首段从 0 起，末段到 total-1 止
-      expect(segments.first.start, 0);
-      expect(segments.last.end, total - 1);
-      // 段间无缝、无重叠
-      for (int i = 1; i < segments.length; i++) {
-        expect(segments[i].start, segments[i - 1].end! + 1);
-      }
-      // 总字节数 = total
-      final int covered = segments.fold<int>(
-        0,
-        (int acc, DownloadSegment s) => acc + (s.end! - s.start + 1),
-      );
-      expect(covered, total);
+      expect(plan.parts, hasLength(4));
+      expect(plan.parts.first.offset, 0);
+      expect(plan.parts.last.end, 100);
     });
 
-    test('段数受 minSegmentBytes 约束：不会切出比 minSegment 还小的段', () {
-      // 10 MiB，min 4 MiB，请求 4 段 → 实际只能切 2 段（10/4=2）
-      final List<DownloadSegment> segments = planDownloadSegments(
-        totalBytes: 10 * 1024 * 1024,
-        connectionCount: 4,
-        minSegmentBytes: 4 * 1024 * 1024,
+    test('片数受 minPartBytes 约束：不会切出比它还小的片', () {
+      expect(
+        DownloadPlan.partCountForConnections(
+          totalBytes: 10 * 1024 * 1024,
+          connectionCount: 4,
+          minPartBytes: 4 * 1024 * 1024,
+        ),
+        lessThanOrEqualTo(2),
       );
-      expect(segments.length, lessThanOrEqualTo(2));
-      expect(segments.first.start, 0);
-      expect(segments.last.end, 10 * 1024 * 1024 - 1);
     });
   });
 
@@ -127,7 +108,7 @@ void main() {
       );
     });
 
-    test('并发各段写独立 partFile.<i>，全成后 concat，临时分段文件清理', () async {
+    test('分片引擎随机写单个预分配文件，完成后不留分片半截 / 进度 / 旧式分段文件', () async {
       final List<int> payload = _largePayload();
       final UpdateAsset asset = _asset(payload);
       final File file = await downloadUpdateAsset(
@@ -151,9 +132,13 @@ void main() {
             .listSync(recursive: true)
             .whereType<File>()
             .map((File f) => f.path)
-            .where((String p) => RegExp(r'\.part\.\d+$').hasMatch(p))
+            .where(
+              (String p) =>
+                  RegExp(r'\.part\.\d+$').hasMatch(p) ||
+                  p.contains('.segments'),
+            )
             .toList();
-        expect(leftover, isEmpty, reason: '分段临时文件必须在 concat 后清理');
+        expect(leftover, isEmpty, reason: '分片半截与进度必须在 promote 后清理');
       }
     });
 
@@ -315,9 +300,42 @@ void main() {
       expect(fellBackToSingle, isTrue, reason: 'ETag 不一致必须放弃并发分段、退回单线程整体重下');
     });
 
-    test('size 不符 → 抛 integrity 错并删脏文件（不 promote 半成品）', () async {
+    test('某片被截断 → 当传输失败重试 / 退单流，绝不 promote 截断的包', () async {
       final List<int> payload = _largePayload();
       final UpdateAsset asset = _asset(payload);
+
+      final File file = await downloadUpdateAsset(
+        asset: asset,
+        version: '1.2.0',
+        updatesDir: updatesDir,
+        candidateUrls: <String>[asset.url],
+        connectionCount: 4,
+        minSegmentBytes: _minSeg,
+        openUrl: (Uri _, Map<String, String> headers) async {
+          final String? range = headers[HttpHeaders.rangeHeader];
+          // 每段都少返 1 字节；单流（无 Range）正常。
+          if (range != null &&
+              range.startsWith('bytes=') &&
+              range != 'bytes=0-0') {
+            final UpdateDownloadResponse full = _rangeResponse(payload, range);
+            return UpdateDownloadResponse(
+              statusCode: full.statusCode,
+              headers: full.headers,
+              stream: full.stream.map(
+                (List<int> b) => b.isEmpty ? b : b.sublist(0, b.length - 1),
+              ),
+            );
+          }
+          return _rangeResponse(payload, range);
+        },
+      );
+      expect(await file.readAsBytes(), payload);
+    });
+
+    test('内容与公布的 sha256 不符 → 抛完整性错、不 promote', () async {
+      final List<int> payload = _largePayload();
+      final UpdateAsset asset = _asset(payload);
+      final List<int> corrupted = <int>[...payload]..[5] ^= 0xFF;
 
       await expectLater(
         downloadUpdateAsset(
@@ -327,34 +345,82 @@ void main() {
           candidateUrls: <String>[asset.url],
           connectionCount: 4,
           minSegmentBytes: _minSeg,
-          openUrl: (Uri _, Map<String, String> headers) async {
-            final String? range = headers[HttpHeaders.rangeHeader];
-            // 每段都少返 1 字节 → concat 后总长 < 期望 size
-            if (range != null && range.startsWith('bytes=')) {
-              final UpdateDownloadResponse full = _rangeResponse(
-                payload,
-                range,
-              );
-              return UpdateDownloadResponse(
-                statusCode: full.statusCode,
-                headers: full.headers,
-                stream: full.stream.map(
-                  (List<int> b) => b.isEmpty ? b : b.sublist(0, b.length - 1),
-                ),
-              );
-            }
-            return _rangeResponse(payload, range);
-          },
+          openUrl: (Uri _, Map<String, String> headers) async =>
+              _rangeResponse(corrupted, headers[HttpHeaders.rangeHeader]),
         ),
         throwsA(isA<Exception>()),
       );
-
-      // 最终包不应存在（半成品绝不 promote）
       final UpdateDownloadPaths paths = UpdateDownloadPaths.forAsset(
         updatesDir,
         asset,
       );
       expect(paths.file.existsSync(), isFalse);
+    });
+
+    test('取消后重来：分片进度跨次续传，只补没下完的片', () async {
+      final List<int> payload = _largePayload();
+      final UpdateAsset asset = _asset(payload);
+      final UpdateDownloadCancellation cancellation =
+          UpdateDownloadCancellation();
+      // 首片（bytes=0-7）立即给；其余片等首片写完、取消生效后才吐字节，取消点确定。
+      final Completer<void> firstPartWritten = Completer<void>();
+
+      await expectLater(
+        downloadUpdateAsset(
+          asset: asset,
+          version: '1.2.0',
+          updatesDir: updatesDir,
+          candidateUrls: <String>[asset.url],
+          connectionCount: 4,
+          minSegmentBytes: _minSeg,
+          cancellation: cancellation,
+          onProgress: (double value) {
+            if (value >= 8 / 32 && !firstPartWritten.isCompleted) {
+              cancellation.cancel();
+              firstPartWritten.complete();
+            }
+          },
+          openUrl: (Uri _, Map<String, String> headers) async {
+            final String? range = headers[HttpHeaders.rangeHeader];
+            final UpdateDownloadResponse response = _rangeResponse(
+              payload,
+              range,
+            );
+            if (range == null || range == 'bytes=0-0' || range == 'bytes=0-7') {
+              return response;
+            }
+            return UpdateDownloadResponse(
+              statusCode: response.statusCode,
+              headers: response.headers,
+              stream: Stream<void>.fromFuture(
+                firstPartWritten.future,
+              ).asyncExpand((_) => response.stream),
+            );
+          },
+        ),
+        throwsA(isA<UpdateDownloadCancelledException>()),
+      );
+
+      final List<String> secondRunRanges = <String>[];
+      final File file = await downloadUpdateAsset(
+        asset: asset,
+        version: '1.2.0',
+        updatesDir: updatesDir,
+        candidateUrls: <String>[asset.url],
+        connectionCount: 4,
+        minSegmentBytes: _minSeg,
+        openUrl: (Uri _, Map<String, String> headers) async {
+          final String? range = headers[HttpHeaders.rangeHeader];
+          if (range != null && range != 'bytes=0-0') secondRunRanges.add(range);
+          return _rangeResponse(payload, range);
+        },
+      );
+      expect(await file.readAsBytes(), payload);
+      expect(
+        secondRunRanges,
+        isNot(contains('bytes=0-7')),
+        reason: '第一次已下完的首片不应重下',
+      );
     });
 
     test('单线程默认路径不受影响：未传 connectionCount 时小文件走老逻辑', () async {
@@ -406,8 +472,8 @@ void main() {
         final List<int> payload = _largePayload();
         final UpdateAsset asset = _asset(payload);
         final List<double> progressValues = <double>[];
-        // 每个非探针请求按 (起点) 计数，让「第二段第一次」中途抛错、第二次成功。
-        final Map<int, int> attemptByStart = <int, int>{};
+        // 每个非探针请求按片（终点）计数，让「第二段第一次」中途抛错、第二次（从断点续）成功。
+        final Map<int, int> attemptByEnd = <int, int>{};
         var probeServed = false;
 
         final File file = await downloadUpdateAsset(
@@ -432,8 +498,9 @@ void main() {
               probeServed = true;
               return _rangeResponse(payload, range);
             }
-            final int attempt = (attemptByStart[start] ?? 0) + 1;
-            attemptByStart[start] = attempt;
+            final int end = int.parse(m.group(2)!);
+            final int attempt = (attemptByEnd[end] ?? 0) + 1;
+            attemptByEnd[end] = attempt;
             // 选一个非首段：首次 attempt 先吐若干字节，再抛 SocketException。
             if (start > 0 && attempt == 1) {
               return _failMidStreamResponse(payload, start, m.group(2)!);
@@ -471,7 +538,7 @@ void main() {
       final List<int> payload = _largePayload();
       final UpdateAsset asset = _asset(payload);
       final List<double> progressValues = <double>[];
-      final Map<int, int> attemptByStart = <int, int>{};
+      final Map<int, int> attemptByEnd = <int, int>{};
       var probeServed = false;
 
       final File file = await downloadUpdateAsset(
@@ -493,8 +560,9 @@ void main() {
             probeServed = true;
             return _rangeResponse(payload, range);
           }
-          final int attempt = (attemptByStart[start] ?? 0) + 1;
-          attemptByStart[start] = attempt;
+          final int end = int.parse(m.group(2)!);
+          final int attempt = (attemptByEnd[end] ?? 0) + 1;
+          attemptByEnd[end] = attempt;
           // 每一段（含首段正式下载）第一次都中途失败一次，第二次成功。
           if (attempt == 1) {
             return _failMidStreamResponse(payload, start, m.group(2)!);

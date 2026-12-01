@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/onboarding/recommended_pack.dart';
-import 'package:fushi/src/utils/misc/segmented_downloader.dart';
+import 'package:fushi_engine/utils/misc/segmented_downloader.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';

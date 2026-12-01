@@ -24,13 +24,6 @@ const List<String> kGitHubRepoFallbacks = <String>[
   kLegacyGitHubRepo,
 ];
 
-final RegExp _kBetaReleaseTagPattern = RegExp(r'^v\d+(?:\.\d+)*-beta\.\d+$');
-final RegExp _kDebugReleaseTagPattern = RegExp(
-  r'^v\d+(?:\.\d+)*-debug\.\d+\+[0-9A-Fa-f]{7,40}$',
-);
-final RegExp _kBetaVersionPattern = RegExp(r'^\d+(?:\.\d+)*-beta\.\d+$');
-final RegExp _kDebugVersionPattern = RegExp(r'^\d+(?:\.\d+)*-debug\.\d+$');
-
 @visibleForTesting
 class UpdateReleaseSelection {
   const UpdateReleaseSelection({
@@ -217,7 +210,7 @@ class UpdateChecker {
     String? activeAssetFileName,
   }) async {
     try {
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
+      final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
       if (!updatesDir.existsSync()) return;
       final DateTime cutoff = DateTime.now().subtract(const Duration(days: 7));
 
@@ -256,7 +249,7 @@ class UpdateChecker {
         // TODO-1149 根因修复：目录条目的 `entity.uri.pathSegments.last` 恒为空串（Dart
         // 给目录 URI 补尾斜杠），此前使 `.staging` 根永不匹配 `.endsWith('.staging')`、
         // GC 形同虚设。改用按 `.path` 取叶子名，目录/文件一致可靠。
-        final String name = _leafName(entity.path);
+        final String name = updatePathLeafName(entity.path);
         if (entity is Directory) {
           // TODO-1149：目录也带**真实 mtime** 进 GC 决策——`.staging` 下载暂存根按自身
           // mtime 与安装包同策由 selectStaleUpdateArtifacts 一并回收（活跃下载 root mtime
@@ -482,10 +475,7 @@ class UpdateChecker {
       final bool autoInstallBackoff =
           canInstall &&
           autoInstall &&
-          ((Platform.isWindows &&
-                  await _shouldBackOffWindowsAutoInstall(version)) ||
-              (Platform.isMacOS &&
-                  await _shouldBackOffMacAutoInstall(version)));
+          await _shouldBackOffAutoInstall(updater, version);
       if (!context.mounted) return;
       if (_notifyIfUpdateFlowActive(context, version)) return;
       if (canInstall && autoInstall && !autoInstallBackoff) {
@@ -538,19 +528,18 @@ class UpdateChecker {
     _activeCheckCancellation?.cancel();
   }
 
-  /// TODO-1197/1198：Windows 自动安装跨重启失败退避判据。读 handoff 标记判断
-  /// [candidateVersion] 这个确切版本上一轮是否已装失败（标记仍在 = 没落地）；是则
-  /// 返 true，调用方退回手动确认对话框，打断自动安装死循环。读标记出错 → 返 false
-  /// （fail-open，绝不因读不到标记而永久不更新）。仅 Windows 有意义（只有 Windows 走
-  /// handoff 标记），调用点已用 `Platform.isWindows` 门控。
-  static Future<bool> _shouldBackOffWindowsAutoInstall(
+  /// TODO-1197/1198：自动安装跨重启失败退避判据。问 [updater]：[candidateVersion] 这个
+  /// 确切版本上一轮的交接是否没落地（标记仍在）；是则调用方退回手动确认对话框，打断
+  /// 自动安装死循环。读标记出错 → false（fail-open，绝不因读不到标记而永久不更新）。
+  static Future<bool> _shouldBackOffAutoInstall(
+    PlatformUpdater updater,
     String candidateVersion,
   ) async {
     try {
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
-      return await WindowsUpdateHandoff.shouldBackOffAutoInstall(
-        markerFile: WindowsUpdateHandoff.markerFile(updatesDir),
-        candidateVersion: candidateVersion,
+      final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
+      return await updater.shouldBackOffAutoInstall(
+        version: candidateVersion,
+        updatesDir: updatesDir,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log(
@@ -566,7 +555,7 @@ class UpdateChecker {
   /// 多镜像回退的更新检查请求（BUG-277）。生成「直连 + 各 gh 代理前缀」候选列表
   /// （[updateCheckUrls]），交给可注入核心 [fetchFirstSuccessfulBody] 逐个尝试：任一
   /// 返回 HTTP 200 即整体成功，单点不可达/超时自动回退下一个，全失败才返回 null。
-  /// 每个候选带 [_kPerAttemptTimeout] 整体超时，避免坏镜像拖垮整轮检查。
+  /// 每个候选带 [kUpdatePerAttemptTimeout] 整体超时，避免坏镜像拖垮整轮检查。
   static Future<String?> _httpGetString(
     HttpClient client,
     String url, {
@@ -615,7 +604,7 @@ class UpdateChecker {
   }
 
   /// 单个候选 URL 的一次抓取：HTTP 200 返回响应体，否则返回 null（让回退继续）。
-  /// 带 [_kPerAttemptTimeout] 整体超时——TCP 连上却挂起的镜像会被判死并回退。
+  /// 带 [kUpdatePerAttemptTimeout] 整体超时——TCP 连上却挂起的镜像会被判死并回退。
   static Future<String?> _fetchOne(
     HttpClient client,
     String url,
@@ -634,11 +623,11 @@ class UpdateChecker {
       return null;
     }
 
-    return attempt().timeout(_kPerAttemptTimeout);
+    return attempt().timeout(kUpdatePerAttemptTimeout);
   }
 
   /// BUG-846 嵌套合集拉取：越激进的通道合集越大，beta/debug 用户要能收到更新的正式版/
-  /// 更高基版本，永不掉队。按 [_channelsAdmittedBy] 把本通道接纳的每个轨道各拉一次
+  /// 更高基版本，永不掉队。按 [channelsAdmittedBy] 把本通道接纳的每个轨道各拉一次
   /// （stable→[stable]；beta→[stable,beta]；debug→[stable,beta,debug]）并合并——上层
   /// [selectUpdateReleaseForCurrentPlatform] 会按「最新优先」排序后择一，对多轨并集透明。
   static Future<List<Map<String, dynamic>>> _fetchReleasesForChannel(
@@ -646,7 +635,7 @@ class UpdateChecker {
     UpdateChannel channel,
   ) async {
     final List<Map<String, dynamic>> merged = <Map<String, dynamic>>[];
-    for (final UpdateChannel track in _channelsAdmittedBy(channel)) {
+    for (final UpdateChannel track in channelsAdmittedBy(channel)) {
       merged.addAll(await _fetchReleasesForExactChannel(client, track));
     }
     return merged;
@@ -808,7 +797,7 @@ class UpdateChecker {
 
   /// 单个候选 URL 的「读 302 → 解析 tag」一次尝试：关闭重定向跟随，3xx 且
   /// `Location` 头能解析出合法 tag 才返回该 tag（非 null = 成功），否则返 null（让回退
-  /// 继续）。带 [_kPerAttemptTimeout] 整体超时——TCP 连上却挂起的镜像会被判死并回退。
+  /// 继续）。带 [kUpdatePerAttemptTimeout] 整体超时——TCP 连上却挂起的镜像会被判死并回退。
   static Future<String?> _fetchRedirectTagOne(
     HttpClient client,
     String url,
@@ -829,7 +818,7 @@ class UpdateChecker {
       return null;
     }
 
-    return attempt().timeout(_kPerAttemptTimeout);
+    return attempt().timeout(kUpdatePerAttemptTimeout);
   }
 
   static Future<void> _showUpdateDialog(
@@ -1216,7 +1205,7 @@ class UpdateChecker {
     void Function(UpdateDownloadDiagnostics value)? onDiagnostics,
     void Function(String? notice)? onSourceNotice,
   }) async {
-    final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
+    final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
     // 一个 asset 的实际下载（多镜像回退 + 分片 + 续传 + 校验全在引擎里）。抽成闭包，
     // 以便 TODO-1123 的「下载 404 → 重取 manifest 换新 URL 单次重试」复用同一套
     // 进度/诊断/取消接线，而不复制下载参数。
@@ -1224,7 +1213,7 @@ class UpdateChecker {
       // 候选计划一次算清：候选序 + 用户所选来源钉在哪个候选上（钉住就不竞速，
       // 见 orderedCandidatesAfterRace）+ 所选来源是否根本不适用于本资产。
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(target.url);
-      final String? notice = _downloadSourceUnavailableNotice(plan);
+      final String? notice = updateDownloadSourceUnavailableNotice(plan);
       onSourceNotice?.call(notice);
       if (notice != null) {
         ErrorLogService.instance.logDiagnostic(
@@ -1239,7 +1228,7 @@ class UpdateChecker {
         candidateUrls: plan.candidates,
         pinnedCandidateUrl: plan.pinnedUrl,
         openUrl: (Uri uri, Map<String, String> headers) =>
-            _openHttpDownload(client, uri, headers, version),
+            openUpdateHttpDownload(client, uri, headers, version),
         onProgress: onProgress,
         onDiagnostics: (UpdateDownloadDiagnostics value) =>
             onDiagnostics?.call(value),
@@ -1287,7 +1276,7 @@ class UpdateChecker {
     // best-effort：GC 全程 try/catch 吞异常，失败绝不影响安装流程。
     await _cleanupOldApks(
       version,
-      activeAssetFileName: _leafName(outFile.path),
+      activeAssetFileName: updatePathLeafName(outFile.path),
     );
     return outFile;
   }
@@ -1370,11 +1359,25 @@ class UpdateChecker {
     }
   }
 
-  static Future<void> reconcilePendingWindowsInstallerHandoff(
+  /// 启动时对账上一轮应用内安装的跨进程交接（Windows launcher / macOS 换包脚本），
+  /// 提示结果并清理残留。按本平台的安装器分派——平台判断只在
+  /// [updaterForCurrentPlatform] 里出现一次；没有交接的平台什么都不做。
+  static Future<void> reconcilePendingInstallerHandoff(
     BuildContext context,
     String currentVersion,
   ) async {
-    if (!Platform.isWindows) return;
+    final PlatformUpdater updater = updaterForCurrentPlatform();
+    if (updater is WindowsUpdater) {
+      await _reconcileWindowsInstallerHandoff(context, currentVersion);
+    } else if (updater is MacUpdater) {
+      await _reconcileMacInstallerHandoff(context, currentVersion);
+    }
+  }
+
+  static Future<void> _reconcileWindowsInstallerHandoff(
+    BuildContext context,
+    String currentVersion,
+  ) async {
     if (!canShowDialogFromContext(context)) {
       const String message =
           'dialog navigator unavailable before handoff marker reconcile';
@@ -1393,7 +1396,7 @@ class UpdateChecker {
       // 安装的包。
       await _cleanupOldApks(currentVersion);
 
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
+      final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
       final WindowsUpdateHandoffResult? result =
           await WindowsUpdateHandoff.reconcile(
             markerFile: WindowsUpdateHandoff.markerFile(updatesDir),
@@ -1477,39 +1480,14 @@ class UpdateChecker {
     }
   }
 
-  /// macOS 自动安装跨重启失败退避（对齐 Windows）：读握手标记判断 [candidateVersion]
-  /// 这个确切版本上一轮替换是否没落地（标记仍在 = 失败，reconcile 成功会删标记）；是
-  /// 则返 true，调用方退回手动确认对话框，打断「装不成→重启→又自动装」死循环。读标记
-  /// 出错 → false（fail-open）。仅 macOS 有意义（调用点已 `Platform.isMacOS` 门控）。
-  static Future<bool> _shouldBackOffMacAutoInstall(
-    String candidateVersion,
-  ) async {
-    try {
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
-      return await MacUpdateHandoff.shouldBackOffAutoInstall(
-        markerFile: MacUpdateHandoff.markerFile(updatesDir),
-        candidateVersion: candidateVersion,
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'UpdateChecker.macAutoInstallBackoff',
-        e,
-        stack,
-      );
-      debugPrint('[Fushi] mac auto-install backoff check failed: $e');
-      return false;
-    }
-  }
-
   /// macOS 更新握手对账（Phase 3）：启动时读握手标记，据「当前版本是否已到目标」+
   /// 脚本写的 result 判定替换结果并提示，然后清理本轮 scratch。成功 → 删标记；未完成
   /// → 保留标记供退避、弹「更新未完成」并给「前往下载」入口。与 Windows 的
-  /// [reconcilePendingWindowsInstallerHandoff] 平级，在 main.dart 启动流程并列调用。
-  static Future<void> reconcilePendingMacInstallerHandoff(
+  /// Windows 对账平级，经 [reconcilePendingInstallerHandoff] 分派。
+  static Future<void> _reconcileMacInstallerHandoff(
     BuildContext context,
     String currentVersion,
   ) async {
-    if (!Platform.isMacOS) return;
     if (!canShowDialogFromContext(context)) {
       const String message =
           'dialog navigator unavailable before mac handoff reconcile';
@@ -1521,7 +1499,7 @@ class UpdateChecker {
       // 与 Windows 同：把兜底 GC 挂到启动 reconcile，不依赖用户动作确定性回收旧包。
       await _cleanupOldApks(currentVersion);
 
-      final Directory updatesDir = await _updatesDirectoryForCurrentPlatform();
+      final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
       final MacUpdateHandoffResult? result = await MacUpdateHandoff.reconcile(
         markerFile: MacUpdateHandoff.markerFile(updatesDir),
         resultFile: MacUpdateHandoff.resultFile(updatesDir),
@@ -1606,7 +1584,7 @@ class UpdateChecker {
       const String keepMarker = MacUpdateHandoff.markerFileName;
       const String keepResult = MacUpdateHandoff.resultFileName;
       for (final FileSystemEntity entity in updatesDir.listSync()) {
-        final String name = _leafName(entity.path);
+        final String name = updatePathLeafName(entity.path);
         if (!name.startsWith('mac-update-')) continue;
         if (name == keepMarker || name == keepResult) continue;
         try {
@@ -1974,7 +1952,7 @@ Future<UpdateReleaseSelection?> selectUpdateReleaseForCurrentPlatform(
           final String vb =
               normalizeReleaseVersionTag(b['tag_name'] as String? ?? '') ?? '';
           // 降序：新的在前。seq 从各自 release map 顶层取（正式版 302 回退无 → null）。
-          final int recency = _compareReleaseRecency(
+          final int recency = compareReleaseRecency(
             vb,
             va,
             seqA: b['releaseSequence'] as int?,
@@ -1985,7 +1963,10 @@ Future<UpdateReleaseSelection?> selectUpdateReleaseForCurrentPlatform(
           // 同版本下被悄悄换到另一条发布通道。稳定排序保原序时合集里排在前面的 stable
           // 会胜出，把 debug 通道用户换进正式版（2026-10-18 用户实测 3.0.0 vs
           // 3.0.0-debug.19763）。复习（`ModuleId.srs`）现在各轨道都有、不按轨道屏蔽。
-          return _trackRank(vb, channel).compareTo(_trackRank(va, channel));
+          return releaseTrackRank(
+            vb,
+            channel,
+          ).compareTo(releaseTrackRank(va, channel));
         });
 
   UpdateReleaseSelection? fallback;

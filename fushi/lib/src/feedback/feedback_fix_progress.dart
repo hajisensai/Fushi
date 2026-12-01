@@ -2,7 +2,7 @@
 // （FeedbackFix.releases，由 CI 回填），这里按用户当前更新通道 + 本机平台 + 本机版本
 // 算出该给反馈人看哪句话、给哪个按钮。规则真相源：docs/specs/2026-10-08-feedback.md。
 //
-// 版本比较一律复用更新器的判据（channelForUpdateVersion / updateTagIsNewerThanCurrent），
+// 版本比较一律复用更新器的判据（channelForUpdateVersion / isUpdateVersionNewer），
 // 不另写一套：同一个版本串在「检查更新」和这里必须得出同一个先后。
 
 import 'dart:io';
@@ -162,7 +162,7 @@ FeedbackFixProgress feedbackFixProgress(
     final UpdateChannel localChannel = channelForUpdateVersion(local);
     final FeedbackRelease? own = _releaseIn(fix, localChannel, platform);
     if (own != null &&
-        !updateTagIsNewerThanCurrent(own.version, local, localChannel)) {
+        !isUpdateVersionNewer(own.version, local, localChannel)) {
       return FeedbackFixInstalled(own.version);
     }
   }

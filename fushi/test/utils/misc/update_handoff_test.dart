@@ -1100,7 +1100,7 @@ void main() {
           'UpdateChecker.canShowDialogFromContext',
         );
         final int reconcile = source.indexOf(
-          'UpdateChecker.reconcilePendingWindowsInstallerHandoff',
+          'UpdateChecker.reconcilePendingInstallerHandoff',
         );
 
         expect(source, contains('_windowsUpdateHandoffChecked'));
@@ -1136,7 +1136,7 @@ void main() {
         'lib/src/utils/misc/update_checker_release.dart',
       ).readAsStringSync();
       final int method = source.indexOf(
-        'static Future<void> reconcilePendingWindowsInstallerHandoff',
+        'static Future<void> _reconcileWindowsInstallerHandoff',
       );
       final int guard = source.indexOf(
         'canShowDialogFromContext(context)',
@@ -1187,7 +1187,9 @@ void main() {
       // Match on comment-masked, whitespace-collapsed code so the guard pins
       // the expressions themselves, not `dart format` line breaks.
       final String source = compactCode(
-        File('lib/src/utils/misc/platform_updater.dart').readAsStringSync(),
+        File(
+          'lib/src/utils/misc/updaters/windows_updater.dart',
+        ).readAsStringSync(),
       );
       int find(String snippet) =>
           source.indexOf(snippet.replaceAll(RegExp(r'\s+'), ''));

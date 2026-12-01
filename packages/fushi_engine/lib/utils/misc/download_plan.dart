@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:meta/meta.dart';
 
 /// 一片数据的**一个来源**。
 ///
@@ -131,6 +131,60 @@ class DownloadPlan {
     );
   }
 
+  /// 按连接数切的整包 + Range 计划：自更新与推荐包共用的唯一分片规划。
+  ///
+  /// 片数 = `clamp(connectionCount, 1, maxConnections)`，再受 [minPartBytes] 约束
+  /// （`totalBytes ~/ minPartBytes` 为上限），保证不切出比 [minPartBytes] 还小的片；
+  /// 文件小于 `2 * minPartBytes` 或只剩一条连接时退化成单片（[isSinglePart]）——单片
+  /// 计划不值得并发，调用方据此走单流续传（`ResumableDownloader`）。
+  factory DownloadPlan.forConnections({
+    required List<String> urls,
+    required int totalBytes,
+    required int connectionCount,
+    int minPartBytes = kDefaultMinPartBytes,
+    int maxConnections = kMaxConnections,
+    String? sha256,
+    String? version,
+  }) {
+    final int partCount = partCountForConnections(
+      totalBytes: totalBytes,
+      connectionCount: connectionCount,
+      minPartBytes: minPartBytes,
+      maxConnections: maxConnections,
+    );
+    return DownloadPlan.ranged(
+      urls: urls,
+      totalBytes: totalBytes,
+      // 向上取整：恰好切成 partCount 片，余数摊进前面各片而不是多出一个碎片。
+      partSize: (totalBytes + partCount - 1) ~/ partCount,
+      sha256: sha256,
+      version: version,
+    );
+  }
+
+  /// [DownloadPlan.forConnections] 会切出几片（不构造计划，供「要不要并发 / 要不要
+  /// 竞速选源」这类预门控）。[totalBytes] 非正 → 1。
+  static int partCountForConnections({
+    required int totalBytes,
+    required int connectionCount,
+    int minPartBytes = kDefaultMinPartBytes,
+    int maxConnections = kMaxConnections,
+  }) {
+    if (totalBytes <= 0) return 1;
+    final int safeMin = minPartBytes < 1 ? 1 : minPartBytes;
+    final int connections = connectionCount.clamp(1, maxConnections);
+    if (connections <= 1 || totalBytes < 2 * safeMin) return 1;
+    final int byMinPart = totalBytes ~/ safeMin;
+    final int count = connections < byMinPart ? connections : byMinPart;
+    return count < 1 ? 1 : count;
+  }
+
+  /// 并发连接数上限：再大对移动端内存 / CDN 都不友好。
+  static const int kMaxConnections = 8;
+
+  /// 默认最小片长：小于它的切片并发没有收益。
+  static const int kDefaultMinPartBytes = 4 * 1024 * 1024;
+
   /// 单流退化计划：整个文件一片。服务器不支持 Range 时的兜底形态，让消费端仍然
   /// 只认识 [DownloadPlan] 一种输入。
   factory DownloadPlan.single({
@@ -157,6 +211,23 @@ class DownloadPlan {
 
   /// 包版本标识（清单里的 `version`）。进度文件靠它判断「服务端换包了」。
   final String? version;
+
+  /// 只有一片（不值得并发）。
+  bool get isSinglePart => parts.length == 1;
+
+  /// 片表的稳定签名（片序号 / 偏移 / 长度的 FNV-1a）。进度文件记下它：同总长同版本
+  /// 但切法变了（连接数 / 最小片长调整）时，按片序号记的已收字节不能沿用。
+  String get layoutSignature {
+    int hash = 0x811c9dc5;
+    for (final DownloadPart part in parts) {
+      for (final int unit
+          in '${part.index}:${part.offset}:${part.length};'.codeUnits) {
+        hash ^= unit;
+        hash = (hash * 0x01000193) & 0xffffffff;
+      }
+    }
+    return '${parts.length}-${hash.toRadixString(16)}';
+  }
 
   /// 是否每片都带摘要——是则无需整包重读校验。
   bool get hasPerPartDigests =>

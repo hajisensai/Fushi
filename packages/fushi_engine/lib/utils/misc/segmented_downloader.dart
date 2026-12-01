@@ -5,8 +5,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
-import 'package:fushi/src/utils/misc/download_plan.dart';
-import 'package:fushi/src/utils/misc/source_speed_ledger.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
+import 'package:fushi_engine/utils/misc/source_speed_ledger.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 
@@ -22,6 +22,83 @@ class SegmentedDownloadCancelledException implements Exception {
   const SegmentedDownloadCancelledException();
   @override
   String toString() => 'SegmentedDownloadCancelledException';
+}
+
+/// 下到一半服务端换了包：带 `If-Range` 的续传 / 分片请求回了 200（校验子对不上）。
+/// 已收的字节属于旧包，整份作废；换哪个来源都一样，不重试。
+class SegmentedDownloadResourceChangedException implements Exception {
+  const SegmentedDownloadResourceChangedException(this.url);
+  final String url;
+  @override
+  String toString() => 'SegmentedDownloadResourceChangedException($url)';
+}
+
+/// 探针结论：来源支持 Range，且给出了总长 / 校验子（见 [probeRangedDownload]）。
+class RangedDownloadProbe {
+  const RangedDownloadProbe({required this.totalBytes, this.validator});
+
+  /// `Content-Range: bytes 0-0/<total>` 的总长；服务端给 `*` 时为 null。
+  final int? totalBytes;
+
+  /// 可做 `If-Range` 的强校验子（ETag 或 Last-Modified）；没有 → null。
+  final String? validator;
+}
+
+/// 单字节 `Range: bytes=0-0` 探针：来源回 206 → 总长与校验子；回别的状态 / 打不开 →
+/// null（来源不支持 Range，调用方走单流）。只读一个字节：`bytes=0-` 会把整包当开放
+/// 区间返回，丢弃 body 就等于整包白下（BUG-534）。
+Future<RangedDownloadProbe?> probeRangedDownload({
+  required ResumableDownloadOpen open,
+  required Uri uri,
+  String? validator,
+  Duration? firstByteTimeout,
+}) async {
+  final ResumableDownloadResponse response;
+  try {
+    response = await awaitResumableResponse(
+      open(uri, <String, String>{
+        HttpHeaders.rangeHeader: 'bytes=0-0',
+        if (validator != null && validator.isNotEmpty)
+          HttpHeaders.ifRangeHeader: validator,
+      }),
+      firstByteTimeout,
+    );
+  } catch (_) {
+    return null;
+  }
+  if (response.statusCode != HttpStatus.partialContent) {
+    await discardResumableResponse(response);
+    return null;
+  }
+  await response.stream.drain<void>();
+  return RangedDownloadProbe(
+    totalBytes: contentRangeTotalOf(
+      response.header(HttpHeaders.contentRangeHeader),
+    ),
+    validator: rangeValidatorOf(response) ?? validator,
+  );
+}
+
+/// `Content-Range: bytes <a>-<b>/<total>` 的总长；`*` / 缺失 / 畸形 → null。
+int? contentRangeTotalOf(String? value) {
+  if (value == null) return null;
+  final RegExpMatch? match = RegExp(
+    r'^bytes\s+\d+-\d+/(\d+|\*)$',
+  ).firstMatch(value.trim());
+  if (match == null) return null;
+  final String total = match.group(1)!;
+  return total == '*' ? null : int.tryParse(total);
+}
+
+/// 响应里可做 `If-Range` 的校验子：强 ETag 优先，其次 Last-Modified。弱 ETag
+/// （`W/"…"`）按 RFC 9110 不能用于 If-Range（服务器必须回整包 200），跳过。
+String? rangeValidatorOf(ResumableDownloadResponse response) {
+  final String? etag = response.header(HttpHeaders.etagHeader)?.trim();
+  if (etag != null && etag.isNotEmpty && !etag.startsWith('W/')) return etag;
+  final String? lastModified = response
+      .header(HttpHeaders.lastModifiedHeader)
+      ?.trim();
+  return lastModified == null || lastModified.isEmpty ? null : lastModified;
 }
 
 /// 某一片把所有来源都试完仍拿不到。
@@ -69,6 +146,7 @@ class SegmentedDownloader {
     this.isCancelled,
     this.flushInterval = kDefaultFlushInterval,
     this.retryBackoff,
+    this.initialValidators = const <String, String>{},
     Duration Function()? monotonicClock,
   }) : _now = monotonicClock ?? _realMonotonicNow,
        assert(concurrency > 0, 'concurrency 必须为正'),
@@ -106,6 +184,11 @@ class SegmentedDownloader {
   /// 单测注入 [Duration.zero] 免得空等。
   final Duration Function(int attempt)? retryBackoff;
 
+  /// 调用方已经拿到的各来源校验子（来源 URL → 校验子，如 [probeRangedDownload] 的
+  /// 结论）。给了就对该来源从第一个请求起带 `If-Range`，各片同认一个版本；进度文件
+  /// 里记的同一来源校验子与它不同 = 服务端换包，旧进度整份作废。
+  final Map<String, String> initialValidators;
+
   /// 单调时钟：返回某个固定起点以来经过的时长，只用来量每片的传输耗时（喂给
   /// [SourceSpeedLedger] 的吞吐样本）。默认是进程内一块常驻的真实 [Stopwatch]。
   ///
@@ -128,15 +211,30 @@ class SegmentedDownloader {
   late _ProgressStore _store;
   int _receivedTotal = 0;
 
-  /// 服务端校验子（ETag / Last-Modified），首个成功响应捕获，之后续传带 `If-Range`。
-  String? _validator;
+  /// 各来源的校验子（来源 URL → 强 ETag / Last-Modified）。按来源分开记：不同镜像
+  /// 的 ETag 本来就不同，拿 A 的校验子去 B 做 If-Range 只会被当成换包。
+  final Map<String, String> _validators = <String, String>{};
 
   Future<File> download() async {
     if (await destination.exists()) return destination;
     await partFile.parent.create(recursive: true);
 
     _store = await _ProgressStore.load(progressFile, plan);
-    _validator = _store.validator;
+    final bool changedSinceLastRun = initialValidators.entries.any((
+      MapEntry<String, String> e,
+    ) {
+      final String? stored = _store.validators[e.key];
+      return stored != null && stored != e.value;
+    });
+    if (changedSinceLastRun) {
+      // 上次记下的校验子与这次探到的不同：服务端换包，半截属于旧包。
+      _store = _ProgressStore.empty();
+      await _deleteQuietly(partFile);
+      await _deleteQuietly(progressFile);
+    }
+    _validators
+      ..addAll(_store.validators)
+      ..addAll(initialValidators);
     await _preparePartFile();
     _receivedTotal = _store.receivedTotal(plan);
     onProgress?.call(_receivedTotal, plan.totalBytes);
@@ -147,8 +245,12 @@ class SegmentedDownloader {
 
     if (pending.isNotEmpty) {
       _raf = await _openPartFile();
+      bool resourceChanged = false;
       try {
         await _runWorkers(pending);
+      } on SegmentedDownloadResourceChangedException {
+        resourceChanged = true;
+        rethrow;
       } finally {
         try {
           await _raf.flush();
@@ -156,6 +258,11 @@ class SegmentedDownloader {
           // flush 失败不能盖住上面真正的错误；下面 close 仍要跑。
         }
         await _raf.close();
+        if (resourceChanged) {
+          // 换包：半截与进度都属于旧包，留着只会让下次续出一个坏包。
+          await _deleteQuietly(partFile);
+          await _deleteQuietly(progressFile);
+        }
       }
     }
 
@@ -286,6 +393,8 @@ class SegmentedDownloader {
         return;
       } on SegmentedDownloadCancelledException {
         rethrow;
+      } on SegmentedDownloadResourceChangedException {
+        rethrow;
       } catch (e, st) {
         lastError = e;
         lastStack = st;
@@ -318,8 +427,11 @@ class SegmentedDownloader {
     final Map<String, String> headers = <String, String>{
       HttpHeaders.rangeHeader: 'bytes=$start-$end',
     };
-    final String? validator = _validator;
-    if (done > 0 && validator != null && validator.isNotEmpty) {
+    // 校验子一旦已知，每个请求都带 If-Range：各片必须出自同一个版本的包，否则拼出来的
+    // 文件只会在最后的 sha256 上（或没有 sha256 时根本不会）被发现是坏的。
+    final String? validator = _validators[source.url];
+    final bool sentIfRange = validator != null && validator.isNotEmpty;
+    if (sentIfRange) {
       headers[HttpHeaders.ifRangeHeader] = validator;
     }
 
@@ -342,6 +454,10 @@ class SegmentedDownloader {
           uri: Uri.parse(source.url),
         );
       }
+    } else if (response.statusCode == HttpStatus.ok && sentIfRange) {
+      // If-Range 对不上：服务端换包了。
+      await _abort(response);
+      throw SegmentedDownloadResourceChangedException(source.url);
     } else if (response.statusCode == HttpStatus.ok) {
       // 服务器忽略了 Range，body 从**资源第 0 字节**开始。
       if (source.remoteOffset != 0) {
@@ -367,9 +483,8 @@ class SegmentedDownloader {
       );
     }
 
-    _validator ??=
-        response.header(HttpHeaders.etagHeader) ??
-        response.header(HttpHeaders.lastModifiedHeader);
+    final String? captured = rangeValidatorOf(response);
+    if (captured != null) _validators.putIfAbsent(source.url, () => captured);
 
     await _consumePart(part: part, response: response, alreadyDone: done);
   }
@@ -397,33 +512,43 @@ class SegmentedDownloader {
     Stream<List<int>> body = response.stream;
     if (bodyTimeout != null) body = body.timeout(bodyTimeout!);
 
-    await for (final List<int> chunk in body) {
-      if (isCancelled?.call() ?? false) {
-        await _flushAndPersist(part.index, written);
-        throw const SegmentedDownloadCancelledException();
+    // 断流 / 超时也把已写的前缀记成已收：这些字节出自校验过起点的 206，是有效数据。
+    // 不记的话 [_receivedTotal] 已经加过它们，重试从头再写一遍就会重复计数（进度
+    // 超过 100%），还白白重下已到手的部分。
+    try {
+      await for (final List<int> chunk in body) {
+        if (isCancelled?.call() ?? false) {
+          await _flushAndPersist(part.index, written);
+          throw const SegmentedDownloadCancelledException();
+        }
+        if (chunk.isEmpty) continue;
+        // 服务器多给了就只取够（忽略 Range 的 200 会一路送到文件末尾）。
+        final int take = math.min(chunk.length, part.length - written);
+        if (take <= 0) break;
+
+        final int writeAt = part.offset + written;
+        await _ioLock.run(() async {
+          await _raf.setPosition(writeAt);
+          await _raf.writeFrom(chunk, 0, take);
+        });
+        hasher?.addSlice(chunk, 0, take, false);
+
+        written += take;
+        sinceFlush += take;
+        _receivedTotal += take;
+        onProgress?.call(_receivedTotal, plan.totalBytes);
+
+        if (sinceFlush >= flushInterval) {
+          await _flushAndPersist(part.index, written);
+          sinceFlush = 0;
+        }
+        if (written >= part.length) break; // 取够就断连，不读整包
       }
-      if (chunk.isEmpty) continue;
-      // 服务器多给了就只取够（忽略 Range 的 200 会一路送到文件末尾）。
-      final int take = math.min(chunk.length, part.length - written);
-      if (take <= 0) break;
-
-      final int writeAt = part.offset + written;
-      await _ioLock.run(() async {
-        await _raf.setPosition(writeAt);
-        await _raf.writeFrom(chunk, 0, take);
-      });
-      hasher?.addSlice(chunk, 0, take, false);
-
-      written += take;
-      sinceFlush += take;
-      _receivedTotal += take;
-      onProgress?.call(_receivedTotal, plan.totalBytes);
-
-      if (sinceFlush >= flushInterval) {
-        await _flushAndPersist(part.index, written);
-        sinceFlush = 0;
-      }
-      if (written >= part.length) break; // 取够就断连，不读整包
+    } on SegmentedDownloadCancelledException {
+      rethrow;
+    } catch (_) {
+      await _flushAndPersist(part.index, written);
+      rethrow;
     }
 
     if (written < part.length) {
@@ -440,7 +565,7 @@ class SegmentedDownloader {
           _receivedTotal -= _store.receivedOf(part.index);
           _store.setReceived(part.index, 0);
         });
-        await _store.persist(progressFile, plan, _validator);
+        await _store.persist(progressFile, plan, _validators);
         throw ResumableDownloadIntegrityException(
           '片 #${part.index} sha256 不符：得 $actual 期望 $expected',
         );
@@ -482,7 +607,7 @@ class SegmentedDownloader {
       await _raf.flush();
       _store.setReceived(partIndex, received);
     });
-    await _store.persist(progressFile, plan, _validator);
+    await _store.persist(progressFile, plan, _validators);
   }
 
   /// 断开一条不要的响应流：**不能**用 `drain`——整包来源的 body 是 9.5 GB。
@@ -571,25 +696,37 @@ class _DigestSink implements Sink<Digest> {
 /// 各片已收字节的持久化。与计划的 `version` / `totalBytes` / `sha256` 绑定：任何一项
 /// 对不上说明服务端换包了，整份进度作废（而不是把新旧两个包的字节拼在一起）。
 class _ProgressStore {
-  _ProgressStore._(this._received, this.validator);
+  _ProgressStore._(this._received, this.validators);
+
+  factory _ProgressStore.empty() =>
+      _ProgressStore._(<int, int>{}, <String, String>{});
 
   static const int _formatVersion = 1;
 
   final Map<int, int> _received;
-  String? validator;
+
+  /// 来源 URL → 校验子。早期版本只记一个不分来源的 `validator`，读到时丢弃（只少了
+  /// 一道 If-Range，换包仍由计划的 `version` / `sha256` 拦下）。
+  Map<String, String> validators;
 
   static Future<_ProgressStore> load(File file, DownloadPlan plan) async {
     try {
-      if (!await file.exists()) return _ProgressStore._(<int, int>{}, null);
+      if (!await file.exists()) return _ProgressStore.empty();
       final Object? decoded = json.decode(await file.readAsString());
       if (decoded is! Map<String, dynamic>) {
-        return _ProgressStore._(<int, int>{}, null);
+        return _ProgressStore.empty();
       }
       if (decoded['version'] != _formatVersion ||
           decoded['totalBytes'] != plan.totalBytes ||
           decoded['planVersion'] != plan.version ||
           decoded['sha256'] != plan.sha256) {
-        return _ProgressStore._(<int, int>{}, null);
+        return _ProgressStore.empty();
+      }
+      // 片表签名：缺键是早期版本写的进度（按原样沿用）；有键且对不上 = 切法变了，
+      // 按片序号记的已收字节会落到别的偏移上，整份作废。
+      final Object? layout = decoded['layout'];
+      if (layout != null && layout != plan.layoutSignature) {
+        return _ProgressStore.empty();
       }
       final Object? parts = decoded['parts'];
       final Map<int, int> received = <int, int>{};
@@ -608,13 +745,17 @@ class _ProgressStore {
         if (got == null || got <= 0) continue;
         clamped[part.index] = math.min(got, part.length);
       }
-      final Object? validator = decoded['validator'];
-      return _ProgressStore._(
-        clamped,
-        validator is String && validator.isNotEmpty ? validator : null,
-      );
+      final Object? rawValidators = decoded['validators'];
+      final Map<String, String> validators = <String, String>{};
+      if (rawValidators is Map<String, dynamic>) {
+        for (final MapEntry<String, dynamic> e in rawValidators.entries) {
+          final Object? v = e.value;
+          if (v is String && v.isNotEmpty) validators[e.key] = v;
+        }
+      }
+      return _ProgressStore._(clamped, validators);
     } catch (_) {
-      return _ProgressStore._(<int, int>{}, null);
+      return _ProgressStore.empty();
     }
   }
 
@@ -630,8 +771,12 @@ class _ProgressStore {
     return sum;
   }
 
-  Future<void> persist(File file, DownloadPlan plan, String? validator) async {
-    this.validator = validator;
+  Future<void> persist(
+    File file,
+    DownloadPlan plan,
+    Map<String, String> validators,
+  ) async {
+    this.validators = Map<String, String>.of(validators);
     try {
       await file.parent.create(recursive: true);
       await file.writeAsString(
@@ -640,7 +785,8 @@ class _ProgressStore {
           'totalBytes': plan.totalBytes,
           'planVersion': plan.version,
           'sha256': plan.sha256,
-          'validator': validator,
+          'layout': plan.layoutSignature,
+          'validators': this.validators,
           'parts': <String, int>{
             for (final MapEntry<int, int> e in _received.entries)
               if (e.value > 0) '${e.key}': e.value,

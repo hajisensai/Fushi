@@ -1,4 +1,4 @@
-part of 'update_checker.dart';
+part of 'update_transfer.dart';
 
 /// GitHub 直连不通时（GFW 机器，且 app 运行时**不走**本机命令行代理）套在 GitHub
 /// 链接前的加速代理前缀。逐个尝试（见 [fetchFirstSuccessfulBody]），任一成功即返回，
@@ -108,7 +108,6 @@ String? officialR2UrlForUpdateAsset(String url) {
 ///
 /// 把 [pinnedUrl] 与 [requestedSource] 一起带出来，这两件事就都成了可断言、可展示的
 /// 一等信息。**回退行为不变**：[candidates] 始终是完整回退链。
-@visibleForTesting
 class UpdateDownloadPlan {
   const UpdateDownloadPlan({
     required this.candidates,
@@ -144,7 +143,6 @@ class UpdateDownloadPlan {
 /// 用户显式选了来源且该来源在本资产上解析得出候选时，把它提到首位并记进
 /// [UpdateDownloadPlan.pinnedUrl]；解析不出（如对旧仓库资产选了 Cloudflare）时候选序
 /// 不变，由 [UpdateDownloadPlan.preferenceUnavailable] 把这个降级暴露给调用方。
-@visibleForTesting
 UpdateDownloadPlan resolveUpdateDownloadPlan(String url, {String? preference}) {
   final String? officialMirror = officialR2UrlForUpdateAsset(url);
   final List<String> candidates = <String>[
@@ -196,7 +194,7 @@ String updateDownloadSourceLabel(String source) => switch (source) {
 
 /// 所选下载来源对本资产不适用时的用户可见通告；用上了 / 没显式选 → null。
 /// 下载遮罩与诊断日志共用它，「静默降级」从此有唯一一句可展示的话。
-String? _downloadSourceUnavailableNotice(UpdateDownloadPlan plan) {
+String? updateDownloadSourceUnavailableNotice(UpdateDownloadPlan plan) {
   if (!plan.preferenceUnavailable) return null;
   return t.update_download_source_unavailable(
     source: updateDownloadSourceLabel(plan.requestedSource),
@@ -216,7 +214,6 @@ String? _selectedProxyCandidate(String preference, String directUrl) {
 /// 顺序：① 直连 [url] 本身（有 VPN / 系统代理时最快、最权威）→ ② 每个
 /// [updateCheckProxyPrefixes] 套在直连前（GFW 兜底）。逐个尝试，任一成功即整体成功
 /// （见 [fetchFirstSuccessfulBody]）。直连只出现一次、候选无重复。
-@visibleForTesting
 List<String> updateCheckUrls(String url) {
   return <String>[
     url,
@@ -248,7 +245,6 @@ const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
 /// - [fetch] 返回 null 或抛异常 → 视为该候选失败，记 [onFailure]（主机标签 + 错误对象，
 ///   异常时非 null）；落败/失败候选**不**终止其他候选。异常不冒泡。
 /// - 全部候选耗尽仍无合法成功 → 返回 null（由调用方决定如何提示「全失败」）。
-@visibleForTesting
 Future<String?> fetchFirstSuccessfulBody(
   List<String> urls, {
   required Future<String?> Function(String url) fetch,
@@ -411,7 +407,7 @@ bool isStaleAssetDownloadFailure(Object error) {
 final RegExp _kDownload404Pattern = RegExp(r'\(404\)');
 
 /// 更新检查与下载都是 best-effort。网络类失败——连不上、连接超时、TLS 握手
-/// 失败、底层 HTTP 协议错误、单候选整体超时（[_kPerAttemptTimeout]）——是预期现象
+/// 失败、底层 HTTP 协议错误、单候选整体超时（[kUpdatePerAttemptTimeout]）——是预期现象
 /// （尤其 GFW 下访问 GitHub / 代理本就不稳），不该当错误带完整堆栈塞进用户可见的
 /// 错误日志，否则真正的 bug 信号会被这类噪音淹没。返回 true 表示该异常只需
 /// debugPrint / i18n 摘要，无需写完整堆栈到 ErrorLogService。

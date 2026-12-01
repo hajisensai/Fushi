@@ -67,7 +67,7 @@ Future<void> checkAppUpdateNow(
     effectiveChannel,
   );
   if (cached != null) {
-    final bool newer = updateTagIsNewerThanCurrent(
+    final bool newer = isUpdateVersionNewer(
       cached.latestTag,
       currentVersion,
       effectiveChannel,

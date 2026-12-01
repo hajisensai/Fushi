@@ -3,11 +3,12 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/utils/misc/download_plan.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
-import 'package:fushi/src/utils/misc/segmented_downloader.dart';
+import 'package:fushi_engine/utils/misc/segmented_downloader.dart';
+import 'package:fushi_engine/utils/misc/sha256_digest.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:path/path.dart' as p;
 
@@ -249,7 +250,7 @@ RecommendedPackManifest? _parseManifestObject(Map<String, dynamic> decoded) {
   if (url is! String || !url.startsWith('https://')) return null;
   // BUG-3758：sha256 必填。清单只有 TLS 一层信任，缺摘要等于整包内容不受任何
   // 校验；整体判无效后调用方回退到带钉死摘要的内置直链。
-  final String? sha256Hex = _parseSha256(decoded['sha256']);
+  final String? sha256Hex = normalizeSha256Digest(decoded['sha256']);
   if (sha256Hex == null) return null;
   final Object? sizeBytes = decoded['size_bytes'];
   final Object? version = decoded['version'];
@@ -264,12 +265,6 @@ RecommendedPackManifest? _parseManifestObject(Map<String, dynamic> decoded) {
     parts: _parseParts(decoded['parts']),
     partSizeBytes: partSize is int && partSize > 0 ? partSize : null,
   );
-}
-
-String? _parseSha256(Object? raw) {
-  if (raw is! String || raw.isEmpty) return null;
-  final String lower = raw.toLowerCase();
-  return RegExp(r'^[0-9a-f]{64}$').hasMatch(lower) ? lower : null;
 }
 
 List<String> _parseHttpsList(Object? raw) {
@@ -303,7 +298,7 @@ List<RecommendedPackPart> _parseParts(Object? raw) {
         name: name,
         offset: offset,
         length: length,
-        sha256: _parseSha256(item['sha256']),
+        sha256: normalizeSha256Digest(item['sha256']),
       ),
     );
   }

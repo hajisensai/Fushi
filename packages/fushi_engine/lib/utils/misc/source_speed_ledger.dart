@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:fushi/src/utils/misc/download_plan.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
 
 /// 多来源分片下载的**选源账本**：记录每个来源的实测吞吐与失败，回答「下一片派给谁」。
 ///

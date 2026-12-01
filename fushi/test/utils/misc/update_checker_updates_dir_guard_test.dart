@@ -13,7 +13,7 @@ void main() {
 
   String updatesDirFunction() {
     final int start = source.indexOf(
-      'Future<Directory> _updatesDirectoryForCurrentPlatform()',
+      'Future<Directory> updatesDirectoryForCurrentPlatform()',
     );
     expect(start, isNot(-1));
     final int end = source.indexOf(';\n', start);

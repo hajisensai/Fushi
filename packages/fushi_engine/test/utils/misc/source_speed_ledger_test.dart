@@ -1,6 +1,6 @@
-import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/download_plan.dart';
-import 'package:fushi/src/utils/misc/source_speed_ledger.dart';
+import 'package:test/test.dart';
+import 'package:fushi_engine/utils/misc/download_plan.dart';
+import 'package:fushi_engine/utils/misc/source_speed_ledger.dart';
 
 /// 三家来源，url 按字典序递增——定序的兜底规则会先挑 a，所以「摊开」「择快」这类
 /// 断言只要看到 b/c 被选中，就一定是策略起了作用，而不是兜底顺序碰巧对了。
