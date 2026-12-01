@@ -182,6 +182,15 @@ final class LoadedNativeLibrary {
       );
 }
 
+/// 一次加载的结果：成功时 [library]，失败时 [error]（恰有一个非空）。
+typedef _Outcome = ({
+  LoadedNativeLibrary? library,
+  NativeLibraryUnavailableError? error,
+});
+
+_Outcome _failure(NativeLibraryUnavailableError error) =>
+    (library: null, error: error);
+
 /// 第一方原生库的唯一加载器：候选路径、iOS 进程内符号、ABI 握手、逐候选失败原因、按 isolate 缓存。
 abstract final class NativeLibraryLoader {
   static final Map<String, LoadedNativeLibrary> _loaded =
@@ -215,11 +224,7 @@ abstract final class NativeLibraryLoader {
         '${spec.name} is a hard dependency; load it with NativeLibraryLoader.load',
       );
     }
-    try {
-      return load(spec, libraryPath: libraryPath);
-    } on NativeLibraryUnavailableError {
-      return null;
-    }
+    return _open(spec, libraryPath: libraryPath).library;
   }
 
   /// 按 [candidates] 顺序加载；全部失败抛 [NativeLibraryUnavailableError]，带每个候选的失败原因。
@@ -235,30 +240,58 @@ abstract final class NativeLibraryLoader {
     String? currentDirectory,
     bool? debugBuild,
   }) {
+    final _Outcome outcome = _open(
+      spec,
+      libraryPath: libraryPath,
+      environment: environment,
+      executablePath: executablePath,
+      currentDirectory: currentDirectory,
+      debugBuild: debugBuild,
+    );
+    final NativeLibraryUnavailableError? error = outcome.error;
+    if (error != null) throw error;
+    return outcome.library!;
+  }
+
+  /// [load] 与 [tryLoad] 共用的加载过程：失败作为值返回（不抛），由入口决定抛还是给 null。
+  static _Outcome _open(
+    NativeLibrarySpec spec, {
+    String? libraryPath,
+    Map<String, String>? environment,
+    String? executablePath,
+    String? currentDirectory,
+    bool? debugBuild,
+  }) {
     final bool explicit = libraryPath != null && libraryPath.isNotEmpty;
     if (Platform.isIOS && !explicit) {
       if (!spec.iosLinked) {
-        throw NativeLibraryUnavailableError(
-          spec.name,
-          '${spec.name} is not built for iOS',
+        return _failure(
+          NativeLibraryUnavailableError(
+            spec.name,
+            '${spec.name} is not built for iOS',
+          ),
         );
       }
       final DynamicLibrary process = DynamicLibrary.process();
       final String? error = _validate(spec, process);
       if (error != null) {
-        throw NativeLibraryUnavailableError(
-          spec.name,
-          '${spec.name} is not linked into this iOS binary: $error',
-          hint: spec.buildHint,
+        return _failure(
+          NativeLibraryUnavailableError(
+            spec.name,
+            '${spec.name} is not linked into this iOS binary: $error',
+            hint: spec.buildHint,
+          ),
         );
       }
-      return LoadedNativeLibrary._(spec, process, null);
+      return (library: LoadedNativeLibrary._(spec, process, null), error: null);
     }
     final String? fileName = spec.fileName;
     if (fileName == null && !explicit) {
-      throw NativeLibraryUnavailableError(
-        spec.name,
-        '${spec.name} is not built for ${Platform.operatingSystem}',
+      return _failure(
+        NativeLibraryUnavailableError(
+          spec.name,
+          '${spec.name} is not built for ${Platform.operatingSystem}',
+        ),
       );
     }
     final List<String> list = explicit
@@ -292,15 +325,20 @@ abstract final class NativeLibraryLoader {
         attempts.add('$candidate: $error');
         continue;
       }
-      return LoadedNativeLibrary._(spec, lib, candidate);
+      return (
+        library: LoadedNativeLibrary._(spec, lib, candidate),
+        error: null,
+      );
     }
-    throw NativeLibraryUnavailableError(
-      spec.name,
-      'cannot load ${fileName ?? spec.name}',
-      attempts: attempts,
-      hint:
-          '${spec.buildHint ?? 'build native/${spec.name}'}, '
-          'or set ${spec.envVar} to its absolute path',
+    return _failure(
+      NativeLibraryUnavailableError(
+        spec.name,
+        'cannot load ${fileName ?? spec.name}',
+        attempts: attempts,
+        hint:
+            '${spec.buildHint ?? 'build native/${spec.name}'}, '
+            'or set ${spec.envVar} to its absolute path',
+      ),
     );
   }
 
