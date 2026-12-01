@@ -1275,18 +1275,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// D-Bus，第二次启动的 argv 经 `command-line` 信号落到首实例再推过来（见
   /// `linux/runner/my_application.cc`）。macOS 走 `source_urls` 事件流与系统
   /// open-file 事件，不注册本通道。
-  static const MethodChannel _externalVideoChannel = MethodChannel(
-    'app.fushi/external_video',
-  );
+  static const MethodChannel _externalVideoChannel =
+      FushiChannels.externalVideo;
 
   /// TODO-1092: Windows 系统强调色/主题色实时变更通知 channel。runner 侧
   /// （`windows/runner/flutter_window.cpp` 的 MessageHandler）收到
   /// WM_DWMCOLORIZATIONCOLORCHANGED / WM_SETTINGCHANGE("ImmersiveColorSet") /
   /// WM_THEMECHANGED 后经此 channel 推 `onSystemColorChanged`，Dart 侧据此调
   /// [AppModel.refreshSystemPalette] 让动态取色实时刷新（不再等生命周期 resumed）。
-  static const MethodChannel _systemThemeChannel = MethodChannel(
-    'app.fushi/system_theme',
-  );
+  static const MethodChannel _systemThemeChannel = FushiChannels.systemTheme;
 
   /// 去抖：一次系统色变更常连发多条 Win32 广播（DWM + ImmersiveColorSet +
   /// THEMECHANGED），合并到一次 [AppModel.refreshSystemPalette]，避免同一变更重复

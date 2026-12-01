@@ -18,8 +18,9 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show withoutFushiPageBackdrop;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
-const _overlayChannel = MethodChannel('app.fushi.reader/floating_overlay');
+const _overlayChannel = FushiChannels.floatingOverlay;
 
 @pragma('vm:entry-point')
 void floatingDictMain() {

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// Persists and restores macOS sandbox access for a custom data root.
 ///
@@ -14,9 +15,7 @@ class MacOSDataRootAccess {
   const MacOSDataRootAccess._();
 
   static const String dataRootBookmarkPrefKey = 'data_root_bookmark';
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi/data_root_access',
-  );
+  static const MethodChannel _channel = FushiChannels.dataRootAccess;
 
   static Future<String?> createBookmarkForPath(String path) async {
     if (!Platform.isMacOS) return null;

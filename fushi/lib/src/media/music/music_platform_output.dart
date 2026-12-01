@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// Android bit-perfect 请求的结果。
 enum MusicBitPerfectState {
@@ -126,12 +127,10 @@ class MusicIosSampleRateResult {
 
 /// method channel 封装。测试注入 [MethodChannel] 的 mock handler。
 class MusicPlatformOutput {
-  const MusicPlatformOutput({
-    MethodChannel channel = const MethodChannel(kMusicOutputChannel),
-  }) : _channel = channel;
+  const MusicPlatformOutput({MethodChannel channel = FushiChannels.musicOutput})
+    : _channel = channel;
 
   /// 通道名（两端原生实现与 Dart 共用）。
-  static const String kMusicOutputChannel = 'app.fushi.reader/music_output';
 
   final MethodChannel _channel;
 

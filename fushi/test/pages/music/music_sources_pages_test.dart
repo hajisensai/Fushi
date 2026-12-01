@@ -10,8 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:flutter/services.dart' show EventChannel;
-import 'package:fushi/src/media/music/apple_music/apple_music_native_bridge.dart'
-    show kAppleMusicNativeEventChannel;
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -223,7 +222,7 @@ void main() {
     // 给一个不发事件的桩：页面只读「本平台能不能整曲播」，不靠原生事件。
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
+          FushiChannels.appleMusicEvents,
           MockStreamHandler.inline(
             onListen: (Object? _, MockStreamHandlerEventSink __) {},
           ),
@@ -231,10 +230,7 @@ void main() {
   });
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          null,
-        );
+        .setMockStreamHandler(FushiChannels.appleMusicEvents, null);
   });
 
   testWidgets('来源页「添加 › 服务器」推的是 设置 › 在线服务 › 媒体服务器 里那一页（同一棵树）', (

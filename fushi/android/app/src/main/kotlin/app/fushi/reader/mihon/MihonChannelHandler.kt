@@ -1,6 +1,7 @@
 package app.fushi.reader.mihon
 
 import android.app.Application
+import app.fushi.reader.constants.ChannelNames
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -78,7 +79,7 @@ class MihonChannelHandler(private val app: Application) {
     fun register(engine: FlutterEngine) {
         val registered = MethodChannel(
             engine.dartExecutor.binaryMessenger,
-            "app.fushi.reader/mihon",
+            ChannelNames.MIHON,
         )
         channel = registered
         registered.setMethodCallHandler { call, result ->

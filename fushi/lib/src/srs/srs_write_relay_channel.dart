@@ -12,16 +12,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 辅助进程一侧：把一条请求交给主进程，等回包。
-const MethodChannel _clientChannel = MethodChannel(
-  'app.fushi.reader/srs_write_relay',
-);
+const MethodChannel _clientChannel = FushiChannels.srsWriteRelay;
 
 /// 主进程执行引擎一侧。
-const MethodChannel _hostChannel = MethodChannel(
-  'app.fushi.reader/srs_write_relay_host',
-);
+const MethodChannel _hostChannel = FushiChannels.srsWriteRelayHost;
 
 /// [SrsWriteRelayTransport] 的 Android 实现。原生侧有超时，主进程起不来 / 中途死掉时以 [PlatformException] 结束。
 Future<Map<String, Object?>> srsWriteRelayForward(

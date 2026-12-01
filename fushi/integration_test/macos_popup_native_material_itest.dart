@@ -21,6 +21,7 @@ import 'helpers/library_fixture.dart'
 import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// macOS 真机取证：查词浮层的原生系统材质背衬（NSVisualEffectView）。
 ///
@@ -38,7 +39,7 @@ import 'test_helpers.dart';
 ///   FUSHI_TEST_INPUT=1 FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root-mat \
 ///     flutter test integration_test/macos_popup_native_material_itest.dart \
 ///     -d macos --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root-mat
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kWebViewKey = ValueKey<String>('fushi_webview');
 const Key _kContentReadyKey = ValueKey<String>('fushi_content_ready');
 

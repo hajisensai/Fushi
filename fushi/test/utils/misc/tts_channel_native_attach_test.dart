@@ -55,7 +55,7 @@ void main() {
       expect(
         src.substring(start, end),
         contains(
-          'invokeMethod("${TtsChannel.nativeHandlerAttachedMethod}", null)',
+          'invokeMethod(ChannelNames.TtsMethods.NATIVE_HANDLER_ATTACHED, null)',
         ),
       );
     });

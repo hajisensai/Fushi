@@ -160,12 +160,6 @@ void main() {
       'app.fushi.reader/feedback_reply_work',
     );
     expect(
-      _read(
-        'android/app/src/main/java/app/fushi/reader/constants/ChannelNames.java',
-      ),
-      contains('FEEDBACK_REPLY_WORK = PREFIX + "/feedback_reply_work"'),
-    );
-    expect(
       _read('android/app/src/main/java/app/fushi/reader/MainActivity.java'),
       contains('FeedbackReplyWorkChannel.registerWith('),
     );

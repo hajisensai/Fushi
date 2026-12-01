@@ -17,6 +17,7 @@ import 'helpers/observe_capture.dart';
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// BUG-2508 macOS 真机取证：阅读器 Shift-悬停查词 / Shift 按下即查。
 ///
@@ -49,7 +50,7 @@ import 'test_helpers.dart';
 ///     flutter test integration_test/macos_reader_shift_hover_itest.dart -d macos \
 ///     --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root
 
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kWebViewKey = ValueKey<String>('fushi_webview');
 const Key _kContentReadyKey = ValueKey<String>('fushi_content_ready');
 

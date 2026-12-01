@@ -265,7 +265,7 @@ void main() {
       final String swift = maskComments(
         File('ios/Runner/FushiDirectoryImport.swift').readAsStringSync(),
       );
-      expect(swift, contains('"app.fushi.reader/saf"'));
+      expect(swift, contains('FushiChannelName.saf'));
       expect(swift, contains('"pickAndCopyDirectory"'));
       expect(swift, contains('"destPath"'));
       expect(swift, contains('code: "COPY_FAILED"'));
@@ -277,10 +277,6 @@ void main() {
         contains('forOpeningContentTypes: [.folder], asCopy: false'),
       );
       expect(swift, contains('FlutterMethodNotImplemented'));
-      final String dart = File(
-        'lib/src/utils/misc/channel_constants.dart',
-      ).readAsStringSync();
-      expect(dart, contains("MethodChannel('\$_prefix/saf')"));
     });
 
     test('Xcode 工程四处登记齐全', () {

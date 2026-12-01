@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// Magpie 缩放状态监听（仅 Windows）的极薄 channel 封装。
 ///
@@ -11,9 +12,7 @@ import 'package:flutter/services.dart';
 /// 非 Windows / 未构建 native 时 native 永不推送，[setHandler] 装上的回调只是不会被
 /// 调用（不崩、不抛）。
 abstract final class MagpieScalingChannel {
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi.reader/magpie',
-  );
+  static const MethodChannel _channel = FushiChannels.magpie;
 
   /// 当前已装载的回调；null = 未监听。
   static void Function(MagpieScalingEvent event)? _handler;

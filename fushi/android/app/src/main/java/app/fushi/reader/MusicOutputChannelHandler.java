@@ -1,5 +1,6 @@
 package app.fushi.reader;
 
+import app.fushi.reader.constants.ChannelNames;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
@@ -30,7 +31,7 @@ import io.flutter.plugin.common.MethodChannel;
  * 设备提供的格式清单，不假装成功。
  */
 public final class MusicOutputChannelHandler {
-    static final String CHANNEL = "app.fushi.reader/music_output";
+    static final String CHANNEL = ChannelNames.MUSIC_OUTPUT;
     private static final String METHOD_REQUEST = "requestBitPerfect";
     private static final String METHOD_CLEAR = "clearBitPerfect";
 

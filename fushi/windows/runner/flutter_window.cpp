@@ -46,6 +46,7 @@
 #include "window_capture.h"
 #include "window_recorder.h"
 #include "../../../native/galgame_hook/include/voice_hook_ipc.h"
+#include "fushi_channel_names.h"
 
 #pragma comment(lib, "windowscodecs.lib")
 
@@ -498,7 +499,7 @@ bool FlutterWindow::OnCreate() {
   // native caption follows the in-app theme (see window_caption_channel.dart).
   caption_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi/window",
+          flutter_controller_->engine()->messenger(), fushi_channels::kWindow,
           &flutter::StandardMethodCodec::GetInstance());
   caption_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -710,7 +711,7 @@ bool FlutterWindow::OnCreate() {
   clipboard_image_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/clipboard_image",
+          fushi_channels::kClipboardImage,
           &flutter::StandardMethodCodec::GetInstance());
   clipboard_image_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -779,7 +780,7 @@ bool FlutterWindow::OnCreate() {
   external_video_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi/external_video",
+          fushi_channels::kExternalVideo,
           &flutter::StandardMethodCodec::GetInstance());
 
   // TODO-1092: 系统强调色/主题色实时变更通知 channel。runner 侧收到 Windows 的
@@ -789,7 +790,7 @@ bool FlutterWindow::OnCreate() {
   // 首实例无需主动调用任何方法，仅作为 MessageHandler 的出口。
   system_theme_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi/system_theme",
+          flutter_controller_->engine()->messenger(), fushi_channels::kSystemTheme,
           &flutter::StandardMethodCodec::GetInstance());
 
   RegisterImeGuardChannel();
@@ -2020,7 +2021,7 @@ void FlutterWindow::RegisterFloatingLyricChannel() {
   floating_lyric_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/floating_lyric",
+          fushi_channels::kFloatingLyric,
           &flutter::StandardMethodCodec::GetInstance());
 
   // Native taps -> Dart events (handled by FloatingLyricChannel.setEventHandlers
@@ -2206,7 +2207,7 @@ void FlutterWindow::RegisterFloatingBallChannel() {
   floating_ball_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/floating_ball",
+          fushi_channels::kFloatingBall,
           &flutter::StandardMethodCodec::GetInstance());
 
   // 原生 → Dart。窗口过程跑在本（平台）线程，回调里直接 InvokeMethod 是安全的。
@@ -2625,14 +2626,15 @@ void FlutterWindow::RegisterImeGuardChannel() {
   windows_ime_guard_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi/windows_ime_guard",
+          fushi_channels::kWindowsImeGuard,
           &flutter::StandardMethodCodec::GetInstance());
 
   windows_ime_guard_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                  result) {
-        if (call.method_name() != "setImeEnabled") {
+        if (call.method_name() !=
+            fushi_channels::windows_ime_guard_methods::kSetImeEnabled) {
           result->NotImplemented();
           return;
         }
@@ -2676,7 +2678,7 @@ void FlutterWindow::RegisterLookupImeChannel() {
   lookup_ime_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/lookup_ime",
+          fushi_channels::kLookupIme,
           &flutter::StandardMethodCodec::GetInstance());
 
   lookup_ime_channel_->SetMethodCallHandler(
@@ -2693,7 +2695,8 @@ void FlutterWindow::RegisterLookupImeChannel() {
         }
         const DWORD thread_id = GetWindowThreadProcessId(target, nullptr);
 
-        if (call.method_name() == "setLanguage") {
+        if (call.method_name() ==
+            fushi_channels::lookup_ime_methods::kSetLanguage) {
           std::wstring tag;
           if (const auto* value = std::get_if<std::string>(call.arguments())) {
             tag = Utf8ToWideString(*value);
@@ -2724,7 +2727,7 @@ void FlutterWindow::RegisterLookupImeChannel() {
           return;
         }
 
-        if (call.method_name() == "probe") {
+        if (call.method_name() == fushi_channels::lookup_ime_methods::kProbe) {
           // 形状与 macOS 侧一致（语言标签而不是 LANGID），集成测试才能共用一份。
           const auto locale_name = [](HKL layout) -> std::string {
             const LANGID langid =
@@ -2784,7 +2787,7 @@ void FlutterWindow::RegisterGalHookTextChannel() {
   gal_hook_text_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/gal_hook_text",
+          fushi_channels::kGalHookText,
           &flutter::StandardMethodCodec::GetInstance());
 
   attached_text_surface_window_->SetStateCallback(
@@ -3463,7 +3466,7 @@ void FlutterWindow::RegisterGlobalLookupChannel() {
   global_lookup_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/global_lookup",
+          fushi_channels::kGlobalLookup,
           &flutter::StandardMethodCodec::GetInstance());
 
   // image:// -> ask the main Dart engine for the bytes. Asynchronous: the reply
@@ -3809,7 +3812,7 @@ void FlutterWindow::RegisterForegroundSelectionChannel() {
   foreground_selection_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/foreground_selection",
+          fushi_channels::kForegroundSelection,
           &flutter::StandardMethodCodec::GetInstance());
 
   foreground_selection_channel_->SetMethodCallHandler(
@@ -3864,7 +3867,7 @@ void FlutterWindow::RegisterWindowCaptureChannel() {
   window_capture_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/window_capture",
+          fushi_channels::kWindowCapture,
           &flutter::StandardMethodCodec::GetInstance());
 
   window_capture_channel_->SetMethodCallHandler(
@@ -4026,7 +4029,7 @@ void FlutterWindow::RegisterAudioLoopbackChannel() {
   audio_loopback_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/audio_loopback",
+          fushi_channels::kAudioLoopback,
           &flutter::StandardMethodCodec::GetInstance());
 
   audio_loopback_channel_->SetMethodCallHandler(
@@ -4211,7 +4214,7 @@ void FlutterWindow::RegisterVoiceHookChannel() {
   voice_hook_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/voice_hook",
+          fushi_channels::kVoiceHook,
           &flutter::StandardMethodCodec::GetInstance());
 
   voice_hook_channel_->SetMethodCallHandler(
@@ -4653,7 +4656,7 @@ void FlutterWindow::RegisterVoiceHookChannel() {
 void FlutterWindow::RegisterHdrOutputChannel() {
   hdr_output_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi/hdr_output",
+          flutter_controller_->engine()->messenger(), fushi_channels::kHdrOutput,
           &flutter::StandardMethodCodec::GetInstance());
 
   hdr_output_channel_->SetMethodCallHandler(
@@ -4793,7 +4796,7 @@ bool FlutterWindow::SetUnderlayComposition(bool enabled) {
 void FlutterWindow::RegisterMagpieChannel() {
   magpie_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi.reader/magpie",
+          flutter_controller_->engine()->messenger(), fushi_channels::kMagpie,
           &flutter::StandardMethodCodec::GetInstance());
 
   // 广播消息号只注册一次：同一字符串在全系统映射到同一个消息号，Magpie 侧
@@ -4818,7 +4821,7 @@ void FlutterWindow::RegisterGameStreamInputChannel() {
   game_stream_input_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi/game_stream_input",
+          fushi_channels::kGameStreamInput,
           &flutter::StandardMethodCodec::GetInstance());
   game_stream_input_ = std::make_unique<fushi::GameStreamInput>();
   game_stream_input_channel_->SetMethodCallHandler(
@@ -5214,7 +5217,7 @@ std::string TrayStringArg(const flutter::EncodableMap& map, const char* key) {
 void FlutterWindow::RegisterTrayChannel() {
   tray_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi/tray",
+          flutter_controller_->engine()->messenger(), fushi_channels::kTray,
           &flutter::StandardMethodCodec::GetInstance());
   tray_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,

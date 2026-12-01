@@ -223,10 +223,6 @@ void main() {
     });
 
     test('channel 名 Java / Dart 两端一致', () {
-      final String java = File(
-        'android/app/src/main/java/app/fushi/reader/constants/ChannelNames.java',
-      ).readAsStringSync();
-      expect(java, contains('OPEN_WITH = PREFIX + "/open_with"'));
       expect(FushiChannels.openWith.name, 'app.fushi.reader/open_with');
     });
   });

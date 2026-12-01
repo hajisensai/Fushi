@@ -53,16 +53,18 @@ class LookupImeChannel {
   ///
   /// 常规路径请用 [request]/[release]——它们能处理多个查词入口交叠的情况。
   ///
-  /// 没有原生实现的平台（目前 Android / Linux）会抛 [MissingPluginException]，这里
-  /// 咽掉：少一次输入法提示不该让查词页面开不出来。
+  /// 只在通道清单登记了 `setLanguage` 的平台发（能真切系统输入法的 iOS / macOS /
+  /// Windows），其余平台不发调用。
   static Future<void> setLanguage(String? tag) async {
+    if (!FushiLookupImeMethods.setLanguage.isSupported) return;
     final String? normalized = (tag == null || tag.isEmpty) ? null : tag;
     if (normalized == _lastSent) return;
     _lastSent = normalized;
     try {
-      await _channel.invokeMethod<void>('setLanguage', normalized);
-    } on MissingPluginException {
-      // 该平台还没接原生侧。
+      await _channel.invokeMethod<void>(
+        FushiLookupImeMethods.setLanguage.name,
+        normalized,
+      );
     } on PlatformException catch (error) {
       debugPrint('[lookup-ime] setLanguage failed: $error');
       _lastSent = null;
@@ -75,12 +77,14 @@ class LookupImeChannel {
   /// 吃不到 hintLocales 参数），而且它们可能在任何 Flutter 查词页面打开之前就被拉
   /// 起——所以不能等 [request]，必须在偏好变更时和启动时各存一次。
   ///
-  /// 桌面/iOS 没有实现这个方法（它们靠 [request] 真的切输入法），静默跳过。
+  /// 只有 Android 登记了这个方法（桌面 / iOS 靠 [request] 真的切输入法），别处不发。
   static Future<void> persistForNativeSurfaces(String? tag) async {
+    if (!FushiLookupImeMethods.persistLanguage.isSupported) return;
     try {
-      await _channel.invokeMethod<void>('persistLanguage', tag ?? '');
-    } on MissingPluginException {
-      // 该平台没有原生查词输入框需要这个值。
+      await _channel.invokeMethod<void>(
+        FushiLookupImeMethods.persistLanguage.name,
+        tag ?? '',
+      );
     } on PlatformException catch (error) {
       debugPrint('[lookup-ime] persistLanguage failed: $error');
     }
@@ -107,16 +111,17 @@ class LookupImeChannel {
   /// `activeInputModes`。用来分辨「属性没被调用」与「调用了但系统没采纳返回值」——
   /// 这两种失败的修法完全不同。没有原生实现时返回 null。
   static Future<Map<String, Object?>?> probe() async {
+    if (!FushiLookupImeMethods.probe.isSupported) return null;
     try {
       final Map<Object?, Object?>? raw = await _channel
-          .invokeMethod<Map<Object?, Object?>>('probe');
+          .invokeMethod<Map<Object?, Object?>>(
+            FushiLookupImeMethods.probe.name,
+          );
       if (raw == null) return null;
       return raw.map(
         (Object? key, Object? value) =>
             MapEntry<String, Object?>(key?.toString() ?? '', value),
       );
-    } on MissingPluginException {
-      return null;
     } on PlatformException catch (error) {
       debugPrint('[lookup-ime] probe failed: $error');
       return null;

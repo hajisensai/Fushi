@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 import app.fushi.reader.constants.ChannelNames;
+import app.fushi.reader.constants.FushiEngineChannels;
 import io.flutter.FlutterInjector;
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
@@ -171,9 +172,32 @@ public class SecondScreenActivity extends FlutterActivity
     public FlutterEngine provideFlutterEngine(@NonNull Context context) {
         final FlutterEngine engine = new FlutterEngine(context.getApplicationContext(), null, false);
         // Same curated plugin set as the :popup engine (dictionary WebView,
-        // path_provider, sqflite, Anki/TTS channels, ...): the popup's AppModel
-        // runs here too.
-        FloatingDictPluginRegistrant.registerWith(engine, context.getApplicationContext());
+        // path_provider, sqflite, ...): the popup's AppModel runs here too. The app
+        // channels this engine must carry come from the channel manifest
+        // (FushiEngineChannels.SecondScreenEngine).
+        FloatingDictPluginRegistrant.registerPlugins(engine);
+        FushiEngineChannels.bindSecondScreenEngine(engine, new PanelEngineChannels(context));
+        final String bundlePath =
+                FlutterInjector.instance().flutterLoader().findAppBundlePath();
+        engine.getDartExecutor().executeDartEntrypoint(
+                new DartExecutor.DartEntrypoint(bundlePath, ENTRYPOINT));
+        return engine;
+    }
+
+    /** 面板引擎上的 app 通道：副引擎公共的那组 + 本面板与主进程的转发通道。 */
+    private final class PanelEngineChannels extends SecondaryEngineChannelBindings
+            implements FushiEngineChannels.SecondScreenEngine {
+        PanelEngineChannels(@NonNull Context context) {
+            super(context);
+        }
+
+        @Override
+        public void bindSecondScreen(@NonNull FlutterEngine engine) {
+            bindPanelChannel(engine);
+        }
+    }
+
+    private void bindPanelChannel(@NonNull FlutterEngine engine) {
         channel = new MethodChannel(
                 engine.getDartExecutor().getBinaryMessenger(),
                 ChannelNames.SECOND_SCREEN);
@@ -215,11 +239,6 @@ public class SecondScreenActivity extends FlutterActivity
                     result.notImplemented();
             }
         });
-        final String bundlePath =
-                FlutterInjector.instance().flutterLoader().findAppBundlePath();
-        engine.getDartExecutor().executeDartEntrypoint(
-                new DartExecutor.DartEntrypoint(bundlePath, ENTRYPOINT));
-        return engine;
     }
 
     @Override

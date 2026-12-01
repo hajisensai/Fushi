@@ -19,10 +19,7 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_library_client.
     show AppleMusicUserCredentials;
 
 import 'package:fushi/src/media/music/apple_music/apple_music_bridge.dart';
-
-const String kAppleMusicNativeChannel = 'app.fushi.reader/apple_music';
-const String kAppleMusicNativeEventChannel =
-    'app.fushi.reader/apple_music/events';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 原生事件 map → 播放器事件（原生与测试共用）。不认识的类型回 null。
 AppleMusicPlayerEvent? parseAppleMusicNativeEvent(Object? raw) {
@@ -61,10 +58,8 @@ AppleMusicPlayerEvent? parseAppleMusicNativeEvent(Object? raw) {
 
 class AppleMusicNativeBridge implements AppleMusicBridge {
   AppleMusicNativeBridge({
-    MethodChannel channel = const MethodChannel(kAppleMusicNativeChannel),
-    EventChannel eventChannel = const EventChannel(
-      kAppleMusicNativeEventChannel,
-    ),
+    MethodChannel channel = FushiChannels.appleMusic,
+    EventChannel eventChannel = FushiChannels.appleMusicEvents,
   }) : _channel = channel,
        _eventChannel = eventChannel;
 

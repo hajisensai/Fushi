@@ -11,6 +11,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// galgame 一键制卡端到端真机集成测试（docs/specs/galgame-mining）。
 ///
@@ -35,9 +36,7 @@ void main() {
 
   // 引擎-hook 读侧通道：直接用裸 MethodChannel（不经 EngineHookGalAudioSource——那会自己
   // 拉起 injector + 超时杀游戏，本测试要自己掌控每个游戏的生命周期）。
-  const MethodChannel voiceChannel = MethodChannel(
-    'app.fushi.reader/voice_hook',
-  );
+  const MethodChannel voiceChannel = FushiChannels.voiceHook;
 
   testWidgets('逐个 galgame 抓真实音频并经 AnkiConnect 推带音频卡', (
     WidgetTester tester,

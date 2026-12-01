@@ -17,7 +17,7 @@ import Flutter
 /// 一次只合成一句（排队）：`write` 是异步的，合成器必须活到最后一块缓冲回来。
 final class FushiSystemTts: NSObject, AVSpeechSynthesizerDelegate {
   static let shared = FushiSystemTts()
-  static let channelName = "app.fushi.reader/tts"
+  static let channelName = FushiChannelName.tts
 
   /// 一句从开始到结束的上界：个别系统版本 `write` 既不回空缓冲也不回 didFinish，
   /// 队列不能就此卡死。
@@ -49,9 +49,9 @@ final class FushiSystemTts: NSObject, AVSpeechSynthesizerDelegate {
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
-    case "getVoices":
+    case FushiChannelMethod.Tts.getVoices:
       result(Self.voiceList())
-    case "ttsToFile":
+    case FushiChannelMethod.Tts.ttsToFile:
       let args = call.arguments as? [String: Any] ?? [:]
       guard let text = args["text"] as? String, !text.isEmpty,
         let outputPath = args["outputPath"] as? String, !outputPath.isEmpty

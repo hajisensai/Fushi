@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show focusedEditableText;
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// BUG-1450：Windows 上中文输入法激活时全表面快捷键失效的根治开关。
 ///
@@ -27,9 +28,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
 ///
 /// 只作用于 Windows。其它平台不存在这条平台缺陷，`install` 直接空转。
 abstract final class WindowsImeGuard {
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi/windows_ime_guard',
-  );
+  static const MethodChannel _channel = FushiChannels.windowsImeGuard;
 
   static bool _installed = false;
   static bool? _lastSent;
@@ -80,7 +79,10 @@ abstract final class WindowsImeGuard {
 
   static Future<void> _send(bool enable) async {
     try {
-      await _channel.invokeMethod<void>('setImeEnabled', enable);
+      await _channel.invokeMethod<void>(
+        FushiWindowsImeGuardMethods.setImeEnabled.name,
+        enable,
+      );
     } on MissingPluginException {
       // 旧 runner（未含 BUG-1450 的 native 侧）：保持现状，不让缺通道把 app 打挂。
     } on PlatformException {

@@ -39,8 +39,8 @@ void main() {
         'android/app/src/main/java/app/fushi/reader/SystemTtsController.java',
       ).readAsStringSync(),
     );
-    expect(handler, contains('case "getEngines":'));
-    expect(handler, contains('case "getVoices":'));
+    expect(handler, contains('case ChannelNames.TtsMethods.GET_ENGINES:'));
+    expect(handler, contains('case ChannelNames.TtsMethods.GET_VOICES:'));
     expect(handler, contains('call.argument("engine")'));
     expect(handler, contains('call.argument("voice")'));
     // 按包名绑引擎；只用两参构造器就又只能绑默认引擎了。
@@ -59,13 +59,9 @@ void main() {
     final String swift = maskComments(
       File('ios/Runner/FushiSystemTts.swift').readAsStringSync(),
     );
-    final String dartChannel = File(
-      'lib/src/utils/misc/channel_constants.dart',
-    ).readAsStringSync();
-    expect(dartChannel, contains("MethodChannel('\$_prefix/tts')"));
-    expect(swift, contains('"app.fushi.reader/tts"'));
-    expect(swift, contains('case "ttsToFile":'));
-    expect(swift, contains('case "getVoices":'));
+    expect(swift, contains('FushiChannelName.tts'));
+    expect(swift, contains('FushiChannelMethod.Tts.ttsToFile'));
+    expect(swift, contains('FushiChannelMethod.Tts.getVoices'));
     expect(
       File('ios/Runner/AppDelegate.swift').readAsStringSync(),
       contains('FushiSystemTts.register(binaryMessenger:'),
@@ -89,7 +85,7 @@ void main() {
     expect(
       channel,
       contains(
-        'static bool get _nativeSpeech => Platform.isAndroid || Platform.isIOS;',
+        'static bool get _nativeSpeech => FushiTtsMethods.ttsToFile.isSupported;',
       ),
     );
   });

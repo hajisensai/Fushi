@@ -17,6 +17,7 @@ import 'package:fushi/src/floating_ball/screen_ocr_text_block.dart'
     show screenOcrTextBlockOf;
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 测试缝，与 `debugDesktopSystemBallPlatformOverride` 同形：「原生会不会上报传感器
 /// 外壳（刘海 / 灵动岛）在哪条边」与外壳边 → 视口 / 推送回调这些 Dart 逻辑正交。
@@ -31,9 +32,7 @@ bool get floatingBallSensorHousingEdgeSupported =>
 class FloatingBallChannel {
   FloatingBallChannel._();
 
-  static const MethodChannel channel = MethodChannel(
-    'app.fushi.reader/floating_ball',
-  );
+  static const MethodChannel channel = FushiChannels.floatingBall;
 
   static Future<T?> _invoke<T>(String method, [Object? arguments]) async {
     try {

@@ -17,6 +17,7 @@ import 'helpers/library_fixture.dart'
 import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// BUG-2871 macOS 真机取证：阅读器查词浮层右缘的白色竖条。
 ///
@@ -33,7 +34,7 @@ import 'test_helpers.dart';
 ///   FUSHI_TEST_INPUT=1 FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root \
 ///     flutter test integration_test/macos_popup_right_edge_probe_itest.dart \
 ///     -d macos --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kWebViewKey = ValueKey<String>('fushi_webview');
 const Key _kContentReadyKey = ValueKey<String>('fushi_content_ready');
 

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:macos_window_utils/macos_window_utils.dart'
     show NSVisualEffectViewMaterial, WindowManipulator;
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 把标题栏配色推给 Windows 原生 runner（DWM caption / text color）。
 ///
@@ -12,7 +13,7 @@ import 'package:macos_window_utils/macos_window_utils.dart'
 class WindowCaptionChannel {
   WindowCaptionChannel._();
 
-  static const MethodChannel _channel = MethodChannel('app.fushi/window');
+  static const MethodChannel _channel = FushiChannels.window;
 
   static int? _lastCaption;
   static int? _lastText;

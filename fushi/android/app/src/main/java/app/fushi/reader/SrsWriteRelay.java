@@ -1,5 +1,7 @@
 package app.fushi.reader;
 
+import app.fushi.reader.constants.ChannelNames;
+import app.fushi.reader.constants.FushiEngineChannels;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,7 +41,7 @@ import io.flutter.plugin.common.MethodChannel;
  */
 final class SrsWriteRelay {
     private static final String TAG = "SrsWriteRelay";
-    static final String HOST_CHANNEL = "app.fushi.reader/srs_write_relay_host";
+    static final String HOST_CHANNEL = ChannelNames.SRS_WRITE_RELAY_HOST;
     private static final String HEADLESS_ENTRYPOINT = "srsWriteHostMain";
 
     /** 执行引擎装好处理器（{@code ready}）的时限：主界面冷启动时初始化、闪退提示都在它前面。 */
@@ -211,27 +213,11 @@ final class SrsWriteRelay {
             failQueued("could not start the main app's review store: " + e);
             return;
         }
-        FloatingDictPluginRegistrant.registerWith(engine, context);
-        final MethodChannel channel =
-                new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), HOST_CHANNEL);
-        final Target t = new Target(engine, channel, true);
-        channel.setMethodCallHandler((call, result) -> {
-            if ("ready".equals(call.method)) {
-                t.ready = true;
-                result.success(null);
-                if (releasing && headless == t) {
-                    sendRelease(t);
-                } else {
-                    pump();
-                    scheduleIdleRelease();
-                }
-            } else if ("claimPrimary".equals(call.method)) {
-                result.success(null);
-            } else {
-                result.notImplemented();
-            }
-        });
-        headless = t;
+        FloatingDictPluginRegistrant.registerPlugins(engine);
+        // 本引擎该有的 app 通道由通道清单生成的 SrsWriteHostEngine 接口约束；执行端通道
+        // 绑定时把 headless 指向新目标。
+        FushiEngineChannels.bindSrsWriteHostEngine(engine, new HeadlessEngineChannels(context));
+        final Target t = headless;
         engine.getDartExecutor().executeDartEntrypoint(new DartExecutor.DartEntrypoint(
                 FlutterInjector.instance().flutterLoader().findAppBundlePath(),
                 HEADLESS_ENTRYPOINT));
@@ -241,6 +227,38 @@ final class SrsWriteRelay {
             destroyHeadless(t);
             failQueued("the main app's review store did not start in time");
         }, READY_TIMEOUT_MS);
+    }
+
+    /** 无界面写入引擎上的 app 通道：副引擎公共的那组 + 执行端通道。 */
+    private static final class HeadlessEngineChannels extends SecondaryEngineChannelBindings
+            implements FushiEngineChannels.SrsWriteHostEngine {
+        HeadlessEngineChannels(@NonNull Context context) {
+            super(context);
+        }
+
+        @Override
+        public void bindSrsWriteRelayHost(@NonNull FlutterEngine engine) {
+            final MethodChannel channel = new MethodChannel(
+                    engine.getDartExecutor().getBinaryMessenger(), HOST_CHANNEL);
+            final Target t = new Target(engine, channel, true);
+            channel.setMethodCallHandler((call, result) -> {
+                if ("ready".equals(call.method)) {
+                    t.ready = true;
+                    result.success(null);
+                    if (releasing && headless == t) {
+                        sendRelease(t);
+                    } else {
+                        pump();
+                        scheduleIdleRelease();
+                    }
+                } else if ("claimPrimary".equals(call.method)) {
+                    result.success(null);
+                } else {
+                    result.notImplemented();
+                }
+            });
+            headless = t;
+        }
     }
 
     /** 让无界面执行引擎交出主库并销毁；没有它时立即 {@code done}。 */

@@ -1,5 +1,6 @@
 package app.fushi.reader;
 
+import app.fushi.reader.constants.ChannelNames;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -36,7 +37,7 @@ import io.flutter.plugin.common.MethodChannel;
  */
 final class SrsWriteRelayClient {
     private static final String TAG = "SrsWriteRelayClient";
-    static final String CHANNEL = "app.fushi.reader/srs_write_relay";
+    static final String CHANNEL = ChannelNames.SRS_WRITE_RELAY;
     /** 比主进程那端（{@link SrsWriteRelay} 150 秒）长一点：正常情况下总是那端先给出结论。 */
     private static final long REQUEST_TIMEOUT_MS = 170_000L;
     private static final long IDLE_UNBIND_MS = 60_000L;

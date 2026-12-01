@@ -19,6 +19,7 @@ import 'helpers/library_fixture.dart'
 import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 真机取证（用户 2026-11-27）：查词浮层词典卡的紧凑行高 + Apple 半透卡 / 面板光感。
 ///
@@ -32,7 +33,7 @@ import 'test_helpers.dart';
 ///     flutter test integration_test/popup_compact_glass_visual_itest.dart \
 ///     -d macos --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root-compact
 ///   —— 弹窗 WKWebView 是原生平台视图，用 `screencapture -l` 抓合成后的窗口像素。
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kWebViewKey = ValueKey<String>('fushi_webview');
 const Key _kContentReadyKey = ValueKey<String>('fushi_content_ready');
 

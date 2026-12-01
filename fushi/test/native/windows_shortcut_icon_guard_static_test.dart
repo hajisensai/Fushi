@@ -166,7 +166,7 @@ void main() {
   test('Dart syncWindowsShortcutIcons 经 setShortcutIcon 用 iconPath 下发', () {
     final String src = read('lib/src/utils/misc/shortcut_icon_sync.dart');
     expect(
-      src.contains("MethodChannel('app.fushi/window')"),
+      src.contains('FushiChannels.window'),
       isTrue,
       reason: '必须复用 app.fushi/window channel',
     );

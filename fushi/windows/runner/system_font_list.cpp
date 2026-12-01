@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "utils.h"
+#include "fushi_channel_names.h"
 
 namespace fushi {
 namespace {
@@ -137,7 +138,7 @@ void RegisterSystemFontListChannel(flutter::BinaryMessenger* messenger) {
   static std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       channel;
   channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, "app.fushi.reader/fonts",
+      messenger, fushi_channels::kFonts,
       &flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler(
       [](const flutter::MethodCall<flutter::EncodableValue>& call,

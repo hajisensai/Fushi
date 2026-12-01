@@ -238,12 +238,6 @@ void main() {
         reason: shortcut.id,
       );
     }
-    expect(
-      File(
-        'android/app/src/main/java/app/fushi/reader/constants/ChannelNames.java',
-      ).readAsStringSync(),
-      contains('"/app_shortcuts"'),
-    );
     expect(FushiChannels.appShortcuts.name, 'app.fushi.reader/app_shortcuts');
   });
 

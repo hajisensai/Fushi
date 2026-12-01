@@ -22,6 +22,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 行里的一段（平台的「词」，Windows OCR 对日文常常逐字）：在 [SystemOcrTextLine.text]
 /// 里的位置（UTF-16 码元）+ 它自己的框（送检图像素）。
@@ -524,9 +525,7 @@ class MethodChannelSystemOcr
 const String kSystemOcrScreenPurpose = 'screen';
 
 /// 平台通道。原生侧实现同名方法。
-const MethodChannel kSystemOcrChannel = MethodChannel(
-  'app.fushi.reader/system_ocr',
-);
+const MethodChannel kSystemOcrChannel = FushiChannels.systemOcr;
 
 /// 把平台回传的 Map 解析成 [SystemOcrPageResult]。
 ///

@@ -1,5 +1,6 @@
 package app.fushi.reader;
 
+import app.fushi.reader.constants.ChannelNames;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Context;
@@ -27,7 +28,7 @@ import io.flutter.plugin.common.MethodChannel;
  * {@code "unavailable"}（没设锁屏）。
  */
 final class DeviceOwnerAuthChannel {
-    static final String CHANNEL = "app.fushi.reader/device_owner_auth";
+    static final String CHANNEL = ChannelNames.DEVICE_OWNER_AUTH;
     static final int REQUEST_CODE = 0x4A71;
 
     private static DeviceOwnerAuthChannel instance;

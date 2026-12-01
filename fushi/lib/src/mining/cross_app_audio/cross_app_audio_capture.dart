@@ -27,6 +27,7 @@ import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show immersionMiningAudioExtension;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// [CrossAppAudioCapture.start] 的结果：是否录起来了 + 没录起来的原因码
 /// （`denied` / `unsupported` / `busy` / `start_failed` / `missing_plugin`）。
@@ -57,9 +58,7 @@ class CrossAppAudioCapture {
          desktopEncoder: desktopEncoder,
        );
 
-  static const MethodChannel kChannel = MethodChannel(
-    'app.fushi.reader/cross_app_audio',
-  );
+  static const MethodChannel kChannel = FushiChannels.crossAppAudio;
 
   static final CrossAppAudioCapture _platformInstance = CrossAppAudioCapture._(
     kChannel,

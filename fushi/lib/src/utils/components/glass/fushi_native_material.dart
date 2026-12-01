@@ -5,10 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show StandardMessageCodec;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
-
-/// 原生系统材质平台视图的 viewType（`fushi/apple/FushiNativeMaterialView.swift`
-/// 在 macOS / iOS runner 里以同名注册）。
-const String kFushiNativeMaterialViewType = 'app.fushi/native_material';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 宿主进程是否真能挂原生材质视图（真 macOS / iOS 进程）。测试可覆盖。
 ///
@@ -136,13 +133,13 @@ class FushiNativeMaterialBackdrop extends StatelessWidget {
     final Widget view = Theme.of(context).platform == TargetPlatform.macOS
         ? AppKitView(
             key: viewKey,
-            viewType: kFushiNativeMaterialViewType,
+            viewType: FushiPlatformViews.nativeMaterial,
             creationParams: params,
             creationParamsCodec: const StandardMessageCodec(),
           )
         : UiKitView(
             key: viewKey,
-            viewType: kFushiNativeMaterialViewType,
+            viewType: FushiPlatformViews.nativeMaterial,
             creationParams: params,
             creationParamsCodec: const StandardMessageCodec(),
           );

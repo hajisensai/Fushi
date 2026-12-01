@@ -9,6 +9,7 @@ import 'helpers/library_fixture.dart' show readyAppModel, seedDictionary;
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// BUG-3131 macOS 真机取证：查词页手动输入框「查到词就退出输入框、打不了字，
 /// 清空后再触发一次」。
@@ -32,7 +33,7 @@ import 'test_helpers.dart';
 ///     --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root-mlif \
 ///     [--dart-define=WIN_W=560]
 
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kField = ValueKey<String>('home_dictionary_search_field');
 const Key _kEvidence = ValueKey<String>('home_dictionary_result_evidence');
 const int _kWindowWidth = int.fromEnvironment('WIN_W');

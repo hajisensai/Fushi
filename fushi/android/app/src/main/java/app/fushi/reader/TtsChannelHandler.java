@@ -75,37 +75,37 @@ public class TtsChannelHandler {
             new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL);
         channel.setMethodCallHandler((call, result) -> {
                 switch (call.method) {
-                    case "ttsToFile":
+                    case ChannelNames.TtsMethods.TTS_TO_FILE:
                         handleTtsToFile(call, result);
                         break;
-                    case "getEngines":
+                    case ChannelNames.TtsMethods.GET_ENGINES:
                         result.success(systemTts.listEngines());
                         break;
-                    case "getVoices":
+                    case ChannelNames.TtsMethods.GET_VOICES:
                         systemTts.listVoices(call.argument("engine"), result);
                         break;
-                    case "stop":
+                    case ChannelNames.TtsMethods.STOP:
                         handleStop(result);
                         break;
-                    case "playUrl":
+                    case ChannelNames.TtsMethods.PLAY_URL:
                         handlePlayUrl(call, result);
                         break;
-                    case "playFile":
+                    case ChannelNames.TtsMethods.PLAY_FILE:
                         handlePlayFile(call, result);
                         break;
-                    case "setLocalAudioDb":
+                    case ChannelNames.TtsMethods.SET_LOCAL_AUDIO_DB:
                         handleSetLocalAudioDb(call, result);
                         break;
-                    case "queryLocalAudio":
+                    case ChannelNames.TtsMethods.QUERY_LOCAL_AUDIO:
                         handleQueryLocalAudio(call, result);
                         break;
-                    case "listLocalAudioSources":
+                    case ChannelNames.TtsMethods.LIST_LOCAL_AUDIO_SOURCES:
                         handleListLocalAudioSources(call, result);
                         break;
-                    case "extractLocalAudio":
+                    case ChannelNames.TtsMethods.EXTRACT_LOCAL_AUDIO:
                         handleExtractLocalAudio(call, result);
                         break;
-                    case "extractEmbeddedCover":
+                    case ChannelNames.TtsMethods.EXTRACT_EMBEDDED_COVER:
                         handleExtractEmbeddedCover(call, result);
                         break;
                     default:
@@ -116,7 +116,7 @@ public class TtsChannelHandler {
         // 被 audio_service 缓存、比 Activity 活得久：Dart 只在 initialise() 推过一次
         // 库配置。挂上后主动通知 Dart 重推（TtsChannel.onNativeHandlerAttached，
         // BUG-3439）；Dart 还没装监听时消息由 ChannelBuffers 暂存。
-        channel.invokeMethod("nativeHandlerAttached", null);
+        channel.invokeMethod(ChannelNames.TtsMethods.NATIVE_HANDLER_ATTACHED, null);
     }
 
     public void destroy() {

@@ -73,7 +73,7 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       FushiNativeMaterial.register(
         with: controller.registrar(forPlugin: "FushiNativeMaterial"))
       let startupWindowChannel = FlutterMethodChannel(
-        name: "app.fushi/window",
+        name: FushiChannelName.window,
         binaryMessenger: controller.engine.binaryMessenger)
       startupWindowChannel.setMethodCallHandler { [weak self] call, result in
         // App-owned borderless fullscreen (disc sessions); see
@@ -113,14 +113,14 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       }
 
       let sourceUrlChannel = FlutterEventChannel(
-        name: "app.fushi.reader/source_urls/stream",
+        name: FushiChannelName.sourceUrls,
         binaryMessenger: controller.engine.binaryMessenger)
       sourceUrlChannel.setStreamHandler(self)
       challengeBrowser = FushiChallengeBrowser(
         binaryMessenger: controller.engine.binaryMessenger
       ) { [weak self] in self?.mainFlutterWindow }
       let channel = FlutterMethodChannel(
-        name: "app.fushi/data_root_access",
+        name: FushiChannelName.dataRootAccess,
         binaryMessenger: controller.engine.binaryMessenger)
       channel.setMethodCallHandler { [weak self] call, result in
         self?.handleDataRootAccess(call, result: result)
@@ -134,7 +134,7 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       // sentence trimmer. A failure returns null so Dart falls back to the
       // clipboard capture (never break the existing lookup path).
       let foregroundSelectionChannel = FlutterMethodChannel(
-        name: "app.fushi.reader/foreground_selection",
+        name: FushiChannelName.foregroundSelection,
         binaryMessenger: controller.engine.binaryMessenger)
       foregroundSelectionChannel.setMethodCallHandler { call, result in
         AppDelegate.handleForegroundSelection(call, result: result)
@@ -150,7 +150,7 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       // selectText、真弹窗）全是真路径。点击与 flagsChanged 走 postEvent 即可到达。
       if ProcessInfo.processInfo.environment["FUSHI_TEST_INPUT"] != nil {
         let testInputChannel = FlutterMethodChannel(
-          name: "app.fushi.test/input",
+          name: FushiChannelName.testInput,
           binaryMessenger: controller.engine.binaryMessenger)
         testInputChannel.setMethodCallHandler { [weak self] call, result in
           self?.handleTestInput(call, result: result)
@@ -180,15 +180,15 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       // 还必须「切回来」——页面走掉时 Dart 发 null，app 失去前台时我们自己还原
       // （见 applicationDidResignActive）。
       let lookupImeChannel = FlutterMethodChannel(
-        name: "app.fushi.reader/lookup_ime",
+        name: FushiChannelName.lookupIme,
         binaryMessenger: controller.engine.binaryMessenger)
       lookupImeChannel.setMethodCallHandler { [weak self] call, result in
         switch call.method {
-        case "setLanguage":
+        case FushiChannelMethod.LookupIme.setLanguage:
           let tag = call.arguments as? String
           self?.desiredLookupImeTag = (tag?.isEmpty ?? true) ? nil : tag
           result(LookupImeLanguage.setLanguage(tag))
-        case "probe":
+        case FushiChannelMethod.LookupIme.probe:
           result(LookupImeLanguage.probeInfo())
         default:
           result(FlutterMethodNotImplemented)
@@ -198,7 +198,7 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       // 字体库「浏览系统字体」（四端同一契约，见 Windows system_font_list.cpp /
       // Android MainActivity / iOS AppDelegate）：返回 [{family, supportsJapanese?}]。
       let fontsChannel = FlutterMethodChannel(
-        name: "app.fushi.reader/fonts",
+        name: FushiChannelName.fonts,
         binaryMessenger: controller.engine.binaryMessenger)
       fontsChannel.setMethodCallHandler { call, result in
         switch call.method {
@@ -225,7 +225,7 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
   private func installSystemTransparencyChannel(binaryMessenger: FlutterBinaryMessenger) {
     guard systemTransparencyChannel == nil else { return }
     let channel = FlutterMethodChannel(
-      name: "app.fushi/system_transparency",
+      name: FushiChannelName.systemTransparency,
       binaryMessenger: binaryMessenger)
     channel.setMethodCallHandler { call, result in
       switch call.method {

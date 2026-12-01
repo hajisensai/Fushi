@@ -9,6 +9,7 @@ import 'package:flutter/services.dart'
     show MethodChannel, MissingPluginException, PlatformException;
 import 'package:image/image.dart' as img;
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// TODO-901：Windows 桌面换图标后，把桌面 / 开始菜单的快捷方式（.lnk）图标同步成
 /// 用户当前选的图。纯 Dart 侧负责 PNG → 多尺寸 .ico 编码 + 落盘（带内容哈希文件
@@ -147,7 +148,7 @@ Future<String?> ensureShortcutIcoFile(Uint8List sourceBytes) async {
   return dest.path;
 }
 
-const MethodChannel _windowChannel = MethodChannel('app.fushi/window');
+const MethodChannel _windowChannel = FushiChannels.window;
 
 /// 换图标后同步桌面 / 开始菜单快捷方式图标（仅 Windows，其它平台 no-op）。
 ///

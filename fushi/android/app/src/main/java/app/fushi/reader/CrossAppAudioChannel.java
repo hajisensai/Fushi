@@ -1,5 +1,6 @@
 package app.fushi.reader;
 
+import app.fushi.reader.constants.ChannelNames;
 import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,7 +41,7 @@ import io.flutter.plugin.common.MethodChannel;
  */
 final class CrossAppAudioChannel {
     private static final String TAG = "CrossAppAudioChannel";
-    static final String CHANNEL = "app.fushi.reader/cross_app_audio";
+    static final String CHANNEL = ChannelNames.CROSS_APP_AUDIO;
     private static final int AAC_BIT_RATE = 64_000;
 
     private static final ExecutorService ENCODER = Executors.newSingleThreadExecutor();

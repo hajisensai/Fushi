@@ -30,7 +30,7 @@ void main() {
     });
 
     test('registers the shared global_lookup channel', () {
-      expect(swift, contains('"app.fushi.reader/global_lookup"'));
+      expect(swift, contains('FushiChannelName.globalLookup'));
       expect(
         read('lib/src/utils/misc/channel_constants.dart'),
         contains("/global_lookup'"),

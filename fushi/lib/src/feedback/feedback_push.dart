@@ -32,6 +32,7 @@ import 'package:fushi/src/feedback/feedback_reply_state.dart';
 import 'package:fushi/src/feedback/feedback_store.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 原生推送能力。
 abstract class RemotePushPlatform {
@@ -76,7 +77,7 @@ class NoRemotePush implements RemotePushPlatform {
 /// iOS 原生半边（AppDelegate.swift 的 `FushiRemotePush`）。
 class MethodChannelRemotePush implements RemotePushPlatform {
   MethodChannelRemotePush({
-    MethodChannel channel = const MethodChannel(kRemotePushChannel),
+    MethodChannel channel = FushiChannels.remotePush,
     this.tokenTimeout = const Duration(seconds: 30),
   }) : _channel = channel {
     _channel.setMethodCallHandler(_onCall);
@@ -140,7 +141,6 @@ class MethodChannelRemotePush implements RemotePushPlatform {
 }
 
 /// 原生 channel 名（AppDelegate.swift 逐字一致）。
-const String kRemotePushChannel = 'app.fushi.reader/remote_push';
 
 RemotePushPlatform createRemotePushPlatform() =>
     Platform.isIOS ? MethodChannelRemotePush() : const NoRemotePush();

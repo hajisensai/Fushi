@@ -9,7 +9,7 @@ import Network
 /// `NWPathMonitor` 在任何路径属性变化时都会回调；这里只比较 `(status, 可用接口的名字 +
 /// 类型)`，变了才发事件。启动后的第一次回调是当前网络，只记作基线。
 final class FushiNetworkChange: NSObject, FlutterStreamHandler {
-  static let channelName = "app.fushi.reader/network_change"
+  static let channelName = FushiChannelName.networkChange
   private static let shared = FushiNetworkChange()
 
   private let queue = DispatchQueue(label: "app.fushi.reader.network_change")

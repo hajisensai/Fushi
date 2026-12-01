@@ -3,28 +3,28 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
-/// contentBlockers 平台（iOS / macOS）的 WebKit 内容拦截规则表：**进程级、按内容寻址、
-/// 只编译一次**（BUG-4013）。
-///
-/// 上游 `flutter_inappwebview_ios` / `_macos` 1.1.2 每建一个 WebView（以及每次
-/// `setSettings`）都把 `contentBlockers` 整份（约 5 万条）经平台通道传过去、在主线程反序列化，
-/// 再用固定 identifier `ContentBlockingRules` 重新 `compileContentRuleList`，不缓存——多开几个
-/// 标签页就把 iOS 的虚拟地址空间耗尽。现在：
-///
-/// - Rust 核心导出的 WebKit 规则 JSON（[contentRuleListIdentifierFor] 在后台 isolate 算
-///   SHA-256）→ identifier `fushi-adblock-<hex>`；
-/// - 每个规则集只经 [ContentRuleListInstaller] 走一次原生：`activate`（原生内存缓存 →
-///   `WKContentRuleListStore.lookUpContentRuleList`，跨启动复用磁盘上的编译产物），未命中才
-///   `compile` 一次原始 JSON 字节（`Uint8List` 走平台通道是整块拷贝，不逐条编码）；
-/// - 每个 WebView 的 `contentBlockers` 只带一条引用 [contentRuleListReference]，原生
-///   （`ci/patches/hosted/flutter_inappwebview_{ios,macos}-1.1.2/.../FushiContentRuleLists.swift`）
-///   认出引用后挂上**共享**的 `WKContentRuleList`；同一引用的 `setSettings` 不动规则表；
-/// - 原生在启用新规则集后删掉旧的 `fushi-adblock-*` 与上游的 `ContentBlockingRules`。
-///
-/// 引用本身是一条合法的 WebKit 规则（`url-filter` 是只会匹配这串字面量的正则）：补丁万一没打上，
-/// 上游会把它当一条永不命中的规则编译——不拦，但也不误拦、不爆内存。
-const String kContentRuleListChannelName = 'fushi/content_rule_list';
+// contentBlockers 平台（iOS / macOS）的 WebKit 内容拦截规则表：**进程级、按内容寻址、
+// 只编译一次**（BUG-4013）。
+//
+// 上游 `flutter_inappwebview_ios` / `_macos` 1.1.2 每建一个 WebView（以及每次
+// `setSettings`）都把 `contentBlockers` 整份（约 5 万条）经平台通道传过去、在主线程反序列化，
+// 再用固定 identifier `ContentBlockingRules` 重新 `compileContentRuleList`，不缓存——多开几个
+// 标签页就把 iOS 的虚拟地址空间耗尽。现在：
+//
+// - Rust 核心导出的 WebKit 规则 JSON（[contentRuleListIdentifierFor] 在后台 isolate 算
+//   SHA-256）→ identifier `fushi-adblock-<hex>`；
+// - 每个规则集只经 [ContentRuleListInstaller] 走一次原生：`activate`（原生内存缓存 →
+//   `WKContentRuleListStore.lookUpContentRuleList`，跨启动复用磁盘上的编译产物），未命中才
+//   `compile` 一次原始 JSON 字节（`Uint8List` 走平台通道是整块拷贝，不逐条编码）；
+// - 每个 WebView 的 `contentBlockers` 只带一条引用 [contentRuleListReference]，原生
+//   （`ci/patches/hosted/flutter_inappwebview_{ios,macos}-1.1.2/.../FushiContentRuleLists.swift`）
+//   认出引用后挂上**共享**的 `WKContentRuleList`；同一引用的 `setSettings` 不动规则表；
+// - 原生在启用新规则集后删掉旧的 `fushi-adblock-*` 与上游的 `ContentBlockingRules`。
+//
+// 引用本身是一条合法的 WebKit 规则（`url-filter` 是只会匹配这串字面量的正则）：补丁万一没打上，
+// 上游会把它当一条永不命中的规则编译——不拦，但也不误拦、不爆内存。
 
 /// Fushi 编进 `WKContentRuleListStore` 的 identifier 前缀（原生按它清理旧规则表）。
 const String kContentRuleListIdentifierPrefix = 'fushi-adblock-';
@@ -46,9 +46,7 @@ class MethodChannelContentRuleListInstaller
     implements ContentRuleListInstaller {
   const MethodChannelContentRuleListInstaller();
 
-  static const MethodChannel _channel = MethodChannel(
-    kContentRuleListChannelName,
-  );
+  static const MethodChannel _channel = FushiChannels.contentRuleList;
 
   @override
   Future<bool> activate(String identifier) async =>

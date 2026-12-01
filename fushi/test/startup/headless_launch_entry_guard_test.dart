@@ -87,8 +87,13 @@ void main() {
     expect(cfg, isNonNegative);
     final int cfgEnd = java.indexOf('\n    }\n', cfg);
     final String body = java.substring(cfg, cfgEnd);
-    expect(body, contains('ProcessExitChannel.registerWith(flutterEngine'));
-    expect(body, contains('ttsChannelHandler.register(flutterEngine);'));
+    // 主引擎的 app 通道（含 process_exit / tts）全部在这一处经通道清单生成的绑定接口注册。
+    expect(
+      body,
+      contains('FushiEngineChannels.bindMainEngine(flutterEngine, this);'),
+    );
+    expect(java, contains('ProcessExitChannel.registerWith(flutterEngine'));
+    expect(java, contains('ttsChannelHandler.register(flutterEngine);'));
   });
 
   test('放行条件只认前台生命周期，不靠计时', () {

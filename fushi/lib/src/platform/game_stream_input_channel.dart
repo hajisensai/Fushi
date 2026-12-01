@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// Windows bridge for the game-stream host input target.
 ///
@@ -8,9 +9,7 @@ import 'package:flutter/services.dart';
 /// the returned code (for example `window_not_foreground`) to the session
 /// acknowledgement path.
 abstract final class GameStreamInputChannel {
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi/game_stream_input',
-  );
+  static const MethodChannel _channel = FushiChannels.gameStreamInput;
 
   static Future<void> bind(int hwnd) async {
     await _channel.invokeMethod<void>('bind', <String, Object?>{'hwnd': hwnd});

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import app.fushi.reader.constants.ChannelNames
+import app.fushi.reader.constants.FushiEngineChannels
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
@@ -149,11 +150,32 @@ object PopupEngineHolder {
             null,
             false,
         )
-        // BUG-865：传 applicationContext 让 registrant 也注册 anki channel，使 popupMain
-        // 副 engine 上的 app 外查词面制卡不再抛 MissingPluginException。
-        FloatingDictPluginRegistrant.registerWith(engine, context.applicationContext)
-        SelectionActionChannel.registerWith(engine, context.applicationContext)
+        FloatingDictPluginRegistrant.registerPlugins(engine)
+        // 本引擎该有的 app 通道由通道清单生成的 PopupEngine 接口约束（BUG-865 / BUG-3663
+        // 那类副引擎漏注册写不出来）。
+        val appContext = context.applicationContext
+        FushiEngineChannels.bindPopupEngine(
+            engine,
+            object : SecondaryEngineChannelBindings(appContext), FushiEngineChannels.PopupEngine {
+                override fun bindSelectionActions(target: FlutterEngine) {
+                    SelectionActionChannel.registerWith(target, appContext)
+                }
 
+                override fun bindPopup(target: FlutterEngine) {
+                    bindPopupChannel(target)
+                }
+            },
+        )
+
+        val bundlePath = FlutterInjector.instance().flutterLoader().findAppBundlePath()
+        engine.dartExecutor.executeDartEntrypoint(
+            DartExecutor.DartEntrypoint(bundlePath, ENTRYPOINT)
+        )
+        cache.put(ENGINE_ID, engine)
+        return true
+    }
+
+    private fun bindPopupChannel(engine: FlutterEngine) {
         val ch = MethodChannel(engine.dartExecutor.binaryMessenger, ChannelNames.POPUP)
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -178,13 +200,6 @@ object PopupEngineHolder {
             }
         }
         channel = ch
-
-        val bundlePath = FlutterInjector.instance().flutterLoader().findAppBundlePath()
-        engine.dartExecutor.executeDartEntrypoint(
-            DartExecutor.DartEntrypoint(bundlePath, ENTRYPOINT)
-        )
-        cache.put(ENGINE_ID, engine)
-        return true
     }
 
     /**

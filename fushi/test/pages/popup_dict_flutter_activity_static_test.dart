@@ -22,16 +22,14 @@ void main() {
     );
     expect(
       src,
-      contains(
-        'FloatingDictPluginRegistrant.registerWith(engine, context.applicationContext)',
-      ),
+      contains('FloatingDictPluginRegistrant.registerPlugins(engine)'),
     );
     expect(src, isNot(contains('GeneratedPluginRegistrant')));
     expect(src, contains('"popupMain"'));
     expect(src, contains('executeDartEntrypoint'));
     expect(src, contains('FlutterEngineCache.getInstance()'));
     expect(src, contains('ChannelNames.POPUP'));
-    final int handlerIdx = src.indexOf('setMethodCallHandler');
+    final int handlerIdx = src.indexOf('FushiEngineChannels.bindPopupEngine(');
     final int executeIdx = src.indexOf('executeDartEntrypoint');
     expect(handlerIdx, isNonNegative);
     expect(executeIdx, isNonNegative);

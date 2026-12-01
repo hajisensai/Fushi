@@ -5,6 +5,7 @@ import 'package:fushi/src/web_adblock/web_content_rule_list.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/pubspec_lock.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// BUG-4013：iOS 虚拟地址空间耗尽闪退（浏览器那一项）。
 ///
@@ -75,7 +76,7 @@ void main() {
         final String helper = read(
           '$classes/InAppWebView/FushiContentRuleLists.swift',
         );
-        expect(helper, contains('"$kContentRuleListChannelName"'));
+        expect(helper, contains('"${FushiChannels.contentRuleList.name}"'));
         expect(helper, contains('"$kContentRuleListIdentifierPrefix"'));
         expect(helper, contains('"$kContentRuleListReferencePrefix"'));
         expect(
