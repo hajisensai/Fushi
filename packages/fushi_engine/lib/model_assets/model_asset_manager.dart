@@ -190,6 +190,9 @@ class ModelAssetManager extends EngineChangeNotifier {
   /// 自己的 [ModelAsset.readiness] 复核，不就绪就以 [asset] 另起一飞——「装完复核」
   /// 对每个调用方都成立，不只对发起方。
   ///
+  /// 同键那一飞正在取消收尾（点了取消马上又点下载）：不挂到这份注定以取消结束的
+  /// 安装上，等它收尾放出单飞键后以 [asset] 重新起飞。
+  ///
   /// [onCompanionError]：随行资产失败时回调（本次调用方关心时传，例：转录弹层
   /// 弹提示）。挂到已在跑的安装上也会收到。
   Stream<ModelAssetProgress> ensure(
@@ -197,6 +200,9 @@ class ModelAssetManager extends EngineChangeNotifier {
     void Function(Object error)? onCompanionError,
   }) {
     final _Flight? running = _flights[asset.id];
+    if (running != null && running.cancelling) {
+      return _ensureAfterCancel(running, asset, onCompanionError);
+    }
     if (running != null && !identical(running.asset, asset)) {
       return _ensureAfter(running, asset, onCompanionError);
     }
@@ -205,6 +211,37 @@ class ModelAssetManager extends EngineChangeNotifier {
       flight.companionErrorHandlers.add(onCompanionError);
     }
     return flight.watchProgress();
+  }
+
+  /// [ensure] 遇上同键正在取消收尾的那一飞：等它结束（收尾完、键已放出）再
+  /// [ensure] 一次。
+  Stream<ModelAssetProgress> _ensureAfterCancel(
+    _Flight dying,
+    ModelAsset asset,
+    void Function(Object error)? onCompanionError,
+  ) {
+    late final StreamController<ModelAssetProgress> out;
+    StreamSubscription<ModelAssetProgress>? inner;
+    bool cancelled = false;
+    out = StreamController<ModelAssetProgress>(
+      onListen: () {
+        unawaited(
+          dying._done.future.then((_) {
+            if (cancelled || out.isClosed) return;
+            inner = ensure(asset, onCompanionError: onCompanionError).listen(
+              out.add,
+              onError: out.addError,
+              onDone: () => unawaited(out.close()),
+            );
+          }),
+        );
+      },
+      onCancel: () {
+        cancelled = true;
+        return inner?.cancel();
+      },
+    );
+    return out.stream;
   }
 
   /// [ensure] 挂到别的资产对象的飞行上：转发它的进度，它成功结束后按 [asset] 自己
@@ -582,7 +619,15 @@ class _Flight {
     final Future<void> Function()? stop = _stopStep;
     // 先等安装方真正收尾（关连接 / 文件句柄），再让 run() 结束放出单飞键：否则
     // 新一轮安装会和还没退干净的旧写者同时写同一个 `.part`（BUG-3693）。
-    if (stop != null) await stop();
+    if (stop != null) {
+      try {
+        await stop();
+      } on Object catch (e, stack) {
+        // 安装方收尾时抛错（违反 [ModelAsset.install] 的取消契约）也不能把这一飞
+        // 卡死在「取消中」：记下来，照常以取消结束、放出单飞键。
+        engineLog.log('ModelAssetManager[${asset.id}].cancel', e, stack);
+      }
+    }
     if (step != null && !step.isCompleted) {
       step.completeError(ModelAssetCancelled(asset.id));
     }

@@ -409,6 +409,36 @@ void main() {
     });
   });
 
+  test('取消收尾中又 ensure：不挂到注定取消的那份上，等它收尾后重新起飞', () async {
+    final ModelAssetManager m = ModelAssetManager();
+    final _Asset a = _Asset('asr:p');
+    final Future<Object?> first = _outcome(m.ensure(a));
+    await pumpEventQueue();
+    a.emit('enc.onnx', 10);
+    final Future<void> cancelled = m.cancel('asr:p');
+    bool finalizedAtRestart = false;
+    final _Asset again = _Asset('asr:p');
+    final Future<Object?> second = _outcome(m.ensure(again));
+    await cancelled;
+    expect(await first, isA<ModelAssetCancelled>());
+    await pumpEventQueue();
+    finalizedAtRestart = a.finalized;
+    expect(again.installs, 1);
+    expect(finalizedAtRestart, isTrue, reason: '新写者只在旧写者收尾后才起');
+    await again.finish();
+    expect(await second, isNull);
+  });
+
+  test('安装方收尾时抛错：取消照样结束、放出单飞键，不卡在「取消中」', () async {
+    final ModelAssetManager m = ModelAssetManager();
+    final _ThrowingTeardown a = _ThrowingTeardown();
+    final Future<Object?> watched = _outcome(m.ensure(a));
+    await pumpEventQueue();
+    await m.cancel(a.id).timeout(const Duration(seconds: 5));
+    expect(m.isInstalling(a.id), isFalse);
+    expect(await watched, isA<ModelAssetCancelled>());
+  });
+
   group('同键不同资产对象', () {
     test('挂到别的变体那一飞上：它装完后按挂入方自己的判据复核，不就绪就以本方另起', () async {
       final ModelAssetManager m = ModelAssetManager();
@@ -467,6 +497,22 @@ void main() {
       expect(await watched, isNull);
     });
   });
+}
+
+/// 取消订阅时收尾抛错的安装（例：强关连接后下载体以连接错误退出）。
+class _ThrowingTeardown extends ModelAsset {
+  @override
+  String get id => 'teardown';
+
+  @override
+  Future<ModelAssetReadiness> readiness() async =>
+      const ModelAssetReadiness(ready: false);
+
+  @override
+  Stream<ModelAssetItemProgress> install() =>
+      StreamController<ModelAssetItemProgress>(
+        onCancel: () => Future<void>.error(StateError('connection closed')),
+      ).stream;
 }
 
 /// 监听到结束为止；以错误结束的返回那个错误（先挂上处理，取消时的错误不会成为

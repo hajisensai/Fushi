@@ -6,7 +6,11 @@
 /// `fushi_cli models` 之间互相可见。调度规则全在引擎的 [ModelAssetManager]；各种类
 /// 的就绪判据与安装在各自的 adapter（`asr_model_assets.dart`、
 /// `gpu_acceleration.dart` 的 `GpuRuntimeAsset`、`video_subtitle_model_ports.dart`
-/// 的 `MossModelAsset`、`manga_ocr_model_downloads.dart` 的 `MangaOcrModelAsset`）。
+/// 的 `MossModelAsset`、`manga_ocr_model_downloads.dart` 的 `MangaOcrModelAsset`、
+/// `music_audio_analysis_service.dart` 的 `MusicAnalysisModelsAsset`、
+/// `manga_panel_model_service.dart` 的 `MangaPanelModelAsset`、
+/// `manga_upscale_controller.dart` 的 `MangaUpscaleModelAsset`）。新的本机模型下载
+/// 一律写成 provider（守卫 `model_asset_provisioning_guard_test.dart`）。
 /// 要 Flutter `Listenable` 时用 `EngineListenable(modelAssets)` 或按包 / 按模型的
 /// 视图（`AsrModelDownloads` / `MangaOcrModelDownloads`）。
 library;
