@@ -200,7 +200,8 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         arrowKeyClaimedByFocus,
         arrowTraversalDirection,
         dispatchNativeGamepadButtonIntent,
-        focusedEditableText;
+        focusedEditableText,
+        resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show dispatchClaimedMouseAction, resolveMouseBindingAction;
 import 'package:fushi/src/shortcuts/page_scroll_shortcuts.dart'
@@ -1262,10 +1263,16 @@ class _HomePageState extends BasePageState<HomePage>
     if (action == null) {
       final GamepadButton? gamepad = GamepadButton.fromKeyEvent(event);
       if (gamepad != null) {
-        action = appModel.shortcutRegistry.resolve(
-          ShortcutSurface.home,
-          GamepadShortcutInput(gamepad),
-        );
+        // 手柄键事件与 [_handleGamepadButton] 同一入口：经分派计划解析，查词弹窗可见
+        // 时覆盖层按层表位置参与，命中弹窗动作已在弹窗上执行完。
+        final ({ShortcutAction action, bool ranOnPopup})? hit =
+            resolveSurfaceGamepadButton(
+              appModel.shortcutRegistry,
+              ShortcutSurface.home,
+              gamepad,
+            );
+        if (hit != null && hit.ranOnPopup) return KeyEventResult.handled;
+        action = hit?.action;
       }
     }
 
@@ -1567,13 +1574,19 @@ class _HomePageState extends BasePageState<HomePage>
   /// polled path), routing it through the same actions as the key-event path.
   /// Returns true when consumed; false lets the GamepadService fall back to
   /// directional focus / activate / global back.
+  /// Resolution goes through [resolveSurfaceGamepadButton] (the dispatch plan
+  /// decides where the dictionary-popup overlay sits); a popup action that hit
+  /// has already run on the visible popup.
   bool _handleGamepadButton(GamepadButton button) {
-    final ShortcutAction? action = appModel.shortcutRegistry.resolve(
-      ShortcutSurface.home,
-      GamepadShortcutInput(button),
-    );
-    if (action == null) return false;
-    return _executeShortcutAction(action) == KeyEventResult.handled;
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.home,
+          button,
+        );
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    return _executeShortcutAction(hit.action) == KeyEventResult.handled;
   }
 
   @override

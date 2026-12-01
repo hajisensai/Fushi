@@ -74,7 +74,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_review_layout_sheet.dart
 import 'package:fushi/src/pages/implementations/srs/srs_template_editor_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
-    show GamepadButtonIntent;
+    show GamepadButtonIntent, resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -1823,11 +1823,20 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 手柄按钮（桌面轮询的 [GamepadButtonIntent]，Android 的 gameButton* 键事件经全局
   /// wrapper 汇合到同一 Intent）。返回 false 交回 GamepadService 的兜底（弹窗词条导航、
   /// B = 返回上一级…）。
+  ///
+  /// 解析经 [resolveSurfaceGamepadButton] 按分派计划走（覆盖层位置由计划决定，命中
+  /// 弹窗动作已在弹窗上执行完）；页面层只取本页动作，「返回上一级」冒泡给根。
   bool _handleGamepadButton(GamepadButton button) {
-    final ShortcutAction? action = _resolvePageAction(
-      GamepadShortcutInput(button),
-    );
-    if (action == null) return false;
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          _shortcuts,
+          ShortcutSurface.srsReview,
+          button,
+        );
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    final ShortcutAction action = hit.action;
+    if (action.scope != ShortcutScope.srsReview) return false;
     if (action == ShortcutAction.srsReviewDismissDict) {
       // 只关词典：弹窗没开时不消费（交回兜底，绝不做别的）。
       return _lookup.isOpen && _lookup.closeTop();

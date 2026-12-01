@@ -8,9 +8,10 @@
 ///
 /// 分发次序由分派计划（`ShortcutSurface` 各界面层表里的查词弹窗覆盖层）决定：
 /// 阅读器 / 视频页把覆盖层排在页面层之前（页面手柄键位占满了 dpad 上下 / X / Y，
-/// 不先给弹窗就不可达），由页面处理器经 `resolveSurfaceGamepadButton` 解析；其余
-/// 界面排在页面层之后，页面 Actions 没消费的按钮由 `GamepadService._dispatchButton`
-/// / `wrapWithGlobalNavigation` 经 `tryDictionaryPopupGamepadButton` 解析。
+/// 不先给弹窗就不可达），其余界面排在页面层之后。页面手柄处理器一律经
+/// `resolveSurfaceGamepadButton` 按层表解析；页面执行体让路的按钮由
+/// `GamepadService._dispatchButton` / `wrapWithGlobalNavigation` 经
+/// `tryDictionaryPopupGamepadButton` 再问一次覆盖层。
 library;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;

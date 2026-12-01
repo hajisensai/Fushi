@@ -161,14 +161,15 @@ enum ShortcutLayerDispatch {
 
   /// 条件覆盖层：只在某个浮层可见时生效的层。目前只有查词弹窗的手柄层（弹窗可见
   /// 时按 dictionaryPopup scope 解析词条导航 / 制卡 / 发音）。它在计划里的**位置**
-  /// 由每个界面在自己的层表里写明，运行时按位置分两种派发：
-  ///   · 排在页面层**之前**（阅读器 / 视频页：页面手柄键位已占满 dpad 上下 / X / Y，
-  ///     弹窗不先拿键，P2 的默认绑定就结构性不可达）——由页面处理器经
-  ///     `resolveSurfaceGamepadButton` 一次解析（[ShortcutSurface.resolutionLayers]
-  ///     的 `dictionaryPopupVisible`），命中就在弹窗上执行；
-  ///   · 排在页面层**之后**、app 根之前（其余界面）——页面 Actions 没消费的按钮由
-  ///     `GamepadService` / `wrapWithGlobalNavigation` 经
-  ///     `tryDictionaryPopupGamepadButton` 解析。
+  /// 由每个界面在自己的层表里写明（阅读器 / 视频页排在页面层**之前**：页面手柄键位
+  /// 已占满 dpad 上下 / X / Y，弹窗不先拿键，P2 的默认绑定就结构性不可达；其余界面
+  /// 排在页面层**之后**）。运行时不论位置都同一条派发：有手柄处理器的页面一律经
+  /// `resolveSurfaceGamepadButton` 一次解析（[ShortcutSurface.resolutionLayers] 的
+  /// `dictionaryPopupVisible`），覆盖层按层表位置参与，命中就在弹窗上执行；页面层命中
+  /// 但执行体让路（返回未消费）、或界面没有页面处理器（[ShortcutSurface.appRoot]）
+  /// 时，由 `GamepadService` / `wrapWithGlobalNavigation` 经
+  /// `tryDictionaryPopupGamepadButton` 问覆盖层，再落 app 根。哪些地方必须走共享
+  /// 入口由计划推导（`shortcut_surface_plan_test` 的源码守卫），不按页面名单。
   overlay,
 
   /// 界面没消费、冒泡到 app 根 `wrapWithGlobalNavigation` / `GamepadService` 兜底的
@@ -598,9 +599,9 @@ enum ShortcutSurface {
   /// 完整的有效优先级（高 → 低）：app 外查词抢占层 → 本界面的层表（含它声明的查词
   /// 弹窗手柄覆盖层位置）→ app 根兜底层。与运行时顺序逐一对应：
   /// `GamepadService._dispatchButton` / `wrapWithGlobalNavigation` 依次是 app 外查词 →
-  /// 页面 Actions（阅读器 / 视频页在页内经 `resolveSurfaceGamepadButton` 先问弹窗覆盖
-  /// 层再问页面层）→ 弹窗可见时的 `tryDictionaryPopupGamepadButton`（覆盖层排在页面
-  /// 层之后的界面）→ app 根 `resolveAll(appRoot)`。
+  /// 页面 Actions（页内经 `resolveSurfaceGamepadButton` 按本层表连同弹窗覆盖层一次
+  /// 解析）→ 弹窗可见时的 `tryDictionaryPopupGamepadButton`（页面执行体让路后的下一层）
+  /// → app 根 `resolveAll(appRoot)`。
   List<ScopeLayer> get layers => <ScopeLayer>[
     // 只有键盘（win32 RegisterHotKey 全系统吞键）与手柄（GamepadService 排在页面
     // 之前）真的抢键；鼠标侧键走 RawInput 只监听不拦截，页面照常收到同一次按下。

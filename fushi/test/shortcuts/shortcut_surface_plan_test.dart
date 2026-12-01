@@ -334,8 +334,7 @@ void main() {
       //     钩子登记表都不许出现在页面里——页面要让弹窗排在前面只能在层表里声明，经
       //     resolveSurfaceGamepadButton 解析（视频页弹窗面上的模态选词光标也是：按
       //     ShortcutSurface.dictionaryPopup 解析）；
-      //   · 阅读器 / 视频页（含各自的 part 文件）不许自己构造 GamepadShortcutInput 直接
-      //     resolve——那等于另开一条不带弹窗可见条件的手柄解析路。
+      //   · 手柄解析的写法由计划推导、不按页面名单：见下一个用例。
       const List<String> forbidden = <String>[
         'tryDictionaryPopupGamepadButton',
         'dispatchDictionaryPopupGamepadButton',
@@ -353,48 +352,77 @@ void main() {
                   '${f.path}: $token',
       ];
       expect(offenders, isEmpty, reason: offenders.join('\n'));
+    });
 
-      List<File> pageLibrary(String page, String partsDir) => <File>[
-        File(page),
-        for (final FileSystemEntity f in Directory(
-          partsDir,
-        ).listSync(recursive: true))
-          if (f is File && f.path.endsWith('.dart')) f,
-      ];
-      for (final ({String page, String parts}) lib
-          in <({String page, String parts})>[
-            (
-              page: 'lib/src/pages/implementations/reader_fushi_page.dart',
-              parts: 'lib/src/pages/implementations/reader_fushi',
-            ),
-            (
-              page: 'lib/src/pages/implementations/video_fushi_page.dart',
-              parts: 'lib/src/pages/implementations/video_fushi',
-            ),
-          ]) {
-        final List<File> files = pageLibrary(lib.page, lib.parts);
-        final List<String> rawResolves = <String>[
-          for (final File f in files)
-            if (maskComments(
-              f.readAsStringSync(),
-            ).contains('GamepadShortcutInput('))
-              f.path,
-        ];
-        expect(
-          rawResolves,
-          isEmpty,
-          reason: '${lib.page} 的手柄解析须一律经 resolveSurfaceGamepadButton（含弹窗覆盖层）',
-        );
-        expect(
-          files.any(
-            (File f) => maskComments(
-              f.readAsStringSync(),
-            ).contains('resolveSurfaceGamepadButton('),
-          ),
-          isTrue,
-          reason: '${lib.page} 的手柄处理器须经分派计划一次解析',
-        );
+    test('手柄解析须带上计划里的弹窗覆盖层：带覆盖层的界面只经 resolveSurfaceGamepadButton', () {
+      // 「哪些地方必须走共享入口」从分派计划推导，不写页面名单：层表里声明了查词弹窗
+      // 覆盖层的界面（resolutionLayers 随 dictionaryPopupVisible 变化），手柄输入在它
+      // 上面的解析必须把弹窗可见性带进去，否则覆盖层的位置（排在页面层前还是后）在
+      // 运行时不生效——以后把哪个界面的覆盖层挪到页面层之前，那个页面也不会悄悄走
+      // 「页面先吃键」。lib 下每一处构造 GamepadShortcutInput 的语句必须属于下列之一：
+      //   · 带 dictionaryPopupVisible: —— 共享入口 resolveSurfaceGamepadButton 本体；
+      //   · 解析的界面在计划里没有覆盖层（手柄查词模式 / 查词弹窗 / app 外查词）；
+      //   · app 根兜底（resolveAll(ShortcutSurface.appRoot)）：它的覆盖层由同一文件里
+      //     先调用的 tryDictionaryPopupGamepadButton 派发；
+      //   · triggers(动作, 输入) —— 只问「这个键是不是某个动作」，不做界面解析。
+      // 其余（页面直接 resolve(某界面, GamepadShortcutInput(...))、或先构造输入再交给
+      // 辅助函数解析）一律算绕过计划。
+      bool hasOverlay(ShortcutSurface s) =>
+          s.resolutionLayers(dictionaryPopupVisible: true).length !=
+          s.resolutionLayers(dictionaryPopupVisible: false).length;
+      final RegExp construct = RegExp(r'GamepadShortcutInput\(');
+      final RegExp surfaceLiteral = RegExp(r'ShortcutSurface\.(\w+)');
+      final List<String> offenders = <String>[];
+      int checked = 0;
+      for (final FileSystemEntity f in Directory(
+        'lib',
+      ).listSync(recursive: true)) {
+        if (f is! File || !f.path.endsWith('.dart')) continue;
+        final String src = maskComments(f.readAsStringSync());
+        for (final RegExpMatch m in construct.allMatches(src)) {
+          // 类自身的构造函数声明。
+          if (src.startsWith('GamepadShortcutInput(this.', m.start)) continue;
+          checked++;
+          final int stmtStart =
+              <int>[
+                src.lastIndexOf(';', m.start),
+                src.lastIndexOf('{', m.start),
+                src.lastIndexOf('}', m.start),
+              ].reduce((int a, int b) => a > b ? a : b) +
+              1;
+          final int stmtEnd = src.indexOf(';', m.end);
+          final String stmt = src.substring(
+            stmtStart,
+            stmtEnd < 0 ? src.length : stmtEnd,
+          );
+          if (stmt.contains('dictionaryPopupVisible:')) continue;
+          if (stmt.contains('.triggers(')) continue;
+          final List<ShortcutSurface> surfaces = <ShortcutSurface>[
+            for (final RegExpMatch s in surfaceLiteral.allMatches(stmt))
+              ShortcutSurface.values.byName(s.group(1)!),
+          ];
+          final bool ok =
+              surfaces.isNotEmpty &&
+              surfaces.every(
+                (ShortcutSurface s) =>
+                    !hasOverlay(s) ||
+                    (s == ShortcutSurface.appRoot &&
+                        src.contains('tryDictionaryPopupGamepadButton(')),
+              );
+          if (!ok) {
+            final int line = '\n'.allMatches(src.substring(0, m.start)).length;
+            offenders.add('${f.path}:${line + 1}');
+          }
+        }
       }
+      expect(checked, greaterThan(0), reason: '扫描没命中任何构造点，守卫失效');
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            '这些手柄解析没带上计划里的查词弹窗覆盖层，改走 '
+            'resolveSurfaceGamepadButton：\n${offenders.join('\n')}',
+      );
     });
 
     test('首页 / 漫画的手柄 global 归 app 根段：页内不解析（漫画全屏除外），排在弹窗覆盖层之后', () {

@@ -27,12 +27,13 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 /// dictionaryPopup scope 的手柄兜底（手柄重设计 P2）：页面 Actions **未消费**的
 /// 按钮，在有可见查词弹窗时按弹窗绑定解析并执行（词条导航/制卡/发音）。桌面轮询
 /// （[GamepadService._dispatchButton]）与 Android 键事件链
-/// （`wrapWithGlobalNavigation`）共用这一个入口，对应分派计划里排在页面层**之后**
-/// 的查词弹窗覆盖层（[ShortcutLayerDispatch.overlay]）。
+/// （`wrapWithGlobalNavigation`）共用这一个入口：页面执行体让路之后、app 根之前的
+/// 查词弹窗覆盖层（[ShortcutLayerDispatch.overlay]），也是没有页面处理器的界面
+/// （[ShortcutSurface.appRoot]）的覆盖层。
 ///
-/// 只给这两个 app 根派发器用：覆盖层排在页面层之前的界面（阅读器 / 视频页）由页面
-/// 处理器经 [resolveSurfaceGamepadButton] 按分派计划解析，页面里不手写「先问弹窗
-/// 再问页面」（`shortcut_surface_plan_test` 的源码守卫）。
+/// 只给这两个 app 根派发器用：页面的手柄处理器一律经 [resolveSurfaceGamepadButton]
+/// 按分派计划解析（覆盖层位置由层表决定），页面里不手写「先问弹窗再问页面」
+/// （`shortcut_surface_plan_test` 的源码守卫）。
 bool tryDictionaryPopupGamepadButton(
   FushiShortcutRegistry? registry,
   GamepadButton button,

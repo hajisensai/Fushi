@@ -497,7 +497,7 @@ void main() {
       }
       expect(
         code.contains('KeyboardShortcutInput(') &&
-            code.contains('GamepadShortcutInput(') &&
+            code.contains('resolveSurfaceGamepadButton(') &&
             code.contains('ShortcutSurface.manga'),
         isTrue,
         reason:

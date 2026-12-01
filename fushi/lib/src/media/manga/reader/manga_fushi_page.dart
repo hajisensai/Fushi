@@ -165,7 +165,7 @@ import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show contextMenuButtonNumberMatches;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
-    show GamepadButtonIntent;
+    show GamepadButtonIntent, resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/global_navigation.dart'
     show
         desktopWindowFullscreenSupported,
@@ -5078,12 +5078,22 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   ///
   /// 手柄翻页键一律**跨页步进**语义（crossPageStep: true）：手柄没有原生滚动路径，
   /// webtoon 模式下也该用锚点跳页；弹窗可见时关弹窗并翻页。
-  MangaReaderInputAction? _resolveMangaGamepadAction(GamepadButton button) {
-    final FushiShortcutRegistry registry = appModel.shortcutRegistry;
-    final ShortcutAction? bound = registry.resolve(
-      ShortcutSurface.manga,
-      GamepadShortcutInput(button),
-    );
+  ///
+  /// 解析经 [resolveSurfaceGamepadButton] 按分派计划（[ShortcutSurface.manga]）走：
+  /// 查词弹窗可见时覆盖层在层表里的位置由计划决定，命中弹窗动作就地在弹窗上执行完，
+  /// `ranOnPopup` 为 true（页面不再执行）。
+  ({MangaReaderInputAction? action, bool ranOnPopup})
+  _resolveMangaGamepadAction(GamepadButton button) {
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.manga,
+          button,
+        );
+    if (hit != null && hit.ranOnPopup) {
+      return (action: null, ranOnPopup: true);
+    }
+    final ShortcutAction? bound = hit?.action;
     final ShortcutAction? corrected =
         resolveMangaDpadPageTurn(
           button: button,
@@ -5091,17 +5101,23 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           boundAction: bound,
         ) ??
         bound;
-    return MangaFushiPage.inputActionForShortcut(
-      action: corrected,
-      crossPageStep: true,
-      dictionaryShown: isDictionaryShown,
-      mode: _mode,
+    return (
+      action: MangaFushiPage.inputActionForShortcut(
+        action: corrected,
+        crossPageStep: true,
+        dictionaryShown: isDictionaryShown,
+        mode: _mode,
+      ),
+      ranOnPopup: false,
     );
   }
 
   /// 消费一枚手柄按钮；false 交回 GamepadService 的兜底（A=激活、dpad=移焦）。
   bool _handleGamepadButton(GamepadButton button) {
-    final MangaReaderInputAction? action = _resolveMangaGamepadAction(button);
+    final ({MangaReaderInputAction? action, bool ranOnPopup}) resolved =
+        _resolveMangaGamepadAction(button);
+    if (resolved.ranOnPopup) return true;
+    final MangaReaderInputAction? action = resolved.action;
     if (action == null) return false;
     _executeReaderInputAction(action, source: _MangaReaderInputSource.gamepad);
     return true;
