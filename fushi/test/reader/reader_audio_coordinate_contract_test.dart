@@ -94,7 +94,10 @@ void main() {
         helperAt,
         chrome.indexOf('\n  }\n', helperAt),
       );
-      expect(helper, contains('_findCueForOffset(data.matchableOffset!'));
+      expect(
+        helper,
+        contains('_findCueForOffset(MatchableOffset(data.matchableOffset!)'),
+      );
       expect(helper, isNot(contains('normalizedOffset')));
       final String audio = File(
         '${directory}audiobook.part.dart',

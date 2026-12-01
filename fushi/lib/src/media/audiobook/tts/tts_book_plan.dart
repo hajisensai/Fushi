@@ -4,7 +4,8 @@
 /// - 原文 UTF-16（`chapterPlainTextWithRuby` 的 text）——切句用；
 /// - 归一化匹配偏移（[AudioTextNormalizer]）——编进 cue 的 `fushi-cue://` 片段，
 ///   阅读器正文高亮 / 跨章跟随靠它；
-/// - 阅读进度单位（[ReaderAudioPositionIndex]）——「从当前位置读」与目录定位。
+/// - 阅读进度单位（[StudyOffset]，经本章 [ChapterTextMap] 从匹配偏移换算）——「从当前位置读」
+///   与目录定位。
 ///
 /// 整书解析在后台 isolate 里做（大书逐章解析 DOM 要几百毫秒到数秒）。
 library;
@@ -16,7 +17,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
 
-import 'package:fushi/src/reader/reader_audio_position.dart';
+import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 
 class TtsPlanSentence {
   const TtsPlanSentence({
@@ -115,8 +116,9 @@ TtsBookPlan buildTtsBookPlanSync(
     if (book.isChapterNav(section)) continue;
     final EpubPlainTextWithRuby input = book.chapterPlainTextWithRuby(section);
     if (input.text.trim().isEmpty) continue;
-    final ReaderAudioPositionIndex index =
-        ReaderAudioPositionIndex.fromChapterHtml(book.chapters[section].html);
+    final ChapterTextMap? textMap = ReaderResourceSanitizer.chapterTextMap(
+      book.chapters[section].html,
+    );
     final int chapterFirst = out.length;
     final List<({int start, int end})> raw = <({int start, int end})>[];
     final ({List<TtsTextSegment> segments, List<String> spoken}) fitted =
@@ -147,9 +149,9 @@ TtsBookPlan buildTtsBookPlanSync(
           : norm.text.length;
       // 整句没有可匹配字符（纯标点 / 符号）：阅读器高亮不到，也不值得读。
       if (matchEnd == matchStart) continue;
-      final ({int offset, int length})? study = index.studyRangeForFragment(
-        matchableStart: matchStart,
-        matchableEnd: matchEnd,
+      final StudySpan? study = textMap?.studySpanOfMatchable(
+        MatchableOffset(matchStart),
+        MatchableOffset(matchEnd),
       );
       out.add(
         TtsPlanSentence(
@@ -159,8 +161,8 @@ TtsBookPlan buildTtsBookPlanSync(
           spokenText: fitted.spoken[i],
           matchStart: matchStart,
           matchEnd: matchEnd,
-          studyStart: study?.offset ?? 0,
-          studyEnd: (study?.offset ?? 0) + (study?.length ?? 0),
+          studyStart: study?.offset.value ?? 0,
+          studyEnd: (study?.offset.value ?? 0) + (study?.length ?? 0),
         ),
       );
       raw.add((start: seg.start, end: seg.end));

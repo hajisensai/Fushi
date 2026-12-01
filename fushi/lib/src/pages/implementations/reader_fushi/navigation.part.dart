@@ -797,7 +797,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     return audioCueNearStudyOffset(
       ctrl.sentenceAudioCuesForSection(section),
       section: section,
-      studyOffset: studyOffset,
+      studyOffset: StudyOffset(studyOffset),
       studyRangeOf: _studyRangeForAudioFragment,
     );
   }
@@ -1578,22 +1578,24 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       cue.textFragmentId,
     );
     if (frag != null) {
-      final int? studyOffset = _studyRangeForAudioFragment(frag)?.offset;
-      if (studyOffset == null) return null;
-      if (frag.sectionIndex < 0 ||
-          frag.sectionIndex >= _chapterCharCounts.length ||
-          _chapterCharCounts[frag.sectionIndex] <= 0) {
+      final StudyOffset? studyOffset = _studyRangeForAudioFragment(
+        frag,
+      )?.offset;
+      if (studyOffset == null ||
+          frag.sectionIndex >= _chapterCharCounts.length) {
         return null;
       }
-      // The validated XHTML mapping gives the same learning-unit anchor as
-      // the reader, including when exiting lyrics mode without a WebView.
+      // The chapter text map gives the same learning-unit anchor as the
+      // reader, including when exiting lyrics mode without a WebView.
+      final double? progress = audiobookSentenceAudioCrossChapterProgress(
+        studyCharOffset: studyOffset,
+        chapterChars: _chapterCharCounts[frag.sectionIndex],
+      );
+      if (progress == null) return null;
       return (
         section: frag.sectionIndex,
-        progress: (studyOffset / _chapterCharCounts[frag.sectionIndex]).clamp(
-          0.0,
-          1.0,
-        ),
-        charOffset: studyOffset,
+        progress: progress,
+        charOffset: studyOffset.value,
       );
     }
     if (_srtCueChapterMap != null && _srtChapterRanges != null) {

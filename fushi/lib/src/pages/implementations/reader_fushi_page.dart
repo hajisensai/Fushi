@@ -167,7 +167,8 @@ import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_controller_word_step_scripts.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
-import 'package:fushi/src/reader/reader_audio_position.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
 import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
@@ -2395,8 +2396,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // both hit this cache, turning a repeat chapter visit into an in-memory map
   // lookup instead of disk read + utf8 decode + sanitize + regex inject.
   static const int _kChapterHtmlCacheLimit = 6;
-  final LinkedHashMap<String, Uint8List> _sanitizedHtmlCache =
-      LinkedHashMap<String, Uint8List>();
+  final LinkedHashMap<String, SanitizedChapterHtml> _sanitizedHtmlCache =
+      LinkedHashMap<String, SanitizedChapterHtml>();
 
   /// 章节文档路径 → 章号反查表（novel-17e），由 `_chapterIndexForFilePath` 按需建、
   /// 书的章节表或解包目录变了自动重建。
@@ -5430,9 +5431,11 @@ $liveConfigJs
   /// 查词暂停期间最近一次在正文 / 歌词里点中的句，关弹窗「从句首重播」用。
   /// 与 [_lookupCue] 分开存：弹窗收尾的 [clearDictionaryResult] 会先清掉 [_lookupCue]。
   AudioCue? _lookupRestartCue;
-  final LinkedHashMap<int, ({String html, ReaderAudioPositionIndex index})>
-  _audioPositionIndices =
-      LinkedHashMap<int, ({String html, ReaderAudioPositionIndex index})>();
+
+  /// 还没下发过的章节的坐标映射表（按章 LRU，见 [_chapterTextMapFor]）。已下发的章直接用
+  /// [_sanitizedHtmlCache] 里随 HTML 一起建的那份。
+  final LinkedHashMap<int, ({String html, ChapterTextMap? map})>
+  _chapterTextMaps = LinkedHashMap<int, ({String html, ChapterTextMap? map})>();
   ({int offset, int length, String text})? _cachedSelectionRange;
   ({int offset, int length})? _cachedSentenceRange;
 

@@ -427,16 +427,22 @@ extension _ReaderLookup on _ReaderFushiPageState {
                   offset: frag.normCharStart,
                   length: frag.normCharEnd - frag.normCharStart,
                 );
-                final ({int offset, int length})? studyRange =
-                    _studyRangeForAudioFragment(frag);
+                final StudySpan? studyRange = _studyRangeForAudioFragment(frag);
+                // 选区 / 句范围存的是收藏与制卡要落库的学习单位坐标（冻结口径），
+                // 在这里离开类型。
                 _cachedSelectionRange = studyRange == null
                     ? null
                     : (
-                        offset: studyRange.offset,
+                        offset: studyRange.offset.value,
                         length: studyRange.length,
                         text: data.text,
                       );
-                _cachedSentenceRange = studyRange;
+                _cachedSentenceRange = studyRange == null
+                    ? null
+                    : (
+                        offset: studyRange.offset.value,
+                        length: studyRange.length,
+                      );
                 // BUG-492：歌词 cue 选区所属章号取自 fragment（与 _lookupSectionIndex 同源）。
                 _cachedSelectionSectionIndex = frag.sectionIndex;
               }

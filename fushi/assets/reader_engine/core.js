@@ -237,8 +237,44 @@ R.textSemantics = (function() {
     countRawChars: function(text) {
       return Array.from(text || '').length;
     },
+    // 正文文本节点序列的判据：`rt` / `rp` 里的文字（振假名、括号）不是正文（`rtc` 直接带
+    // 的文字保留）。JS 侧只在 selection.js 写一次（选区 / 可匹配偏移 `documentMatchableOffset`
+    // 也用它，且 selection 先于 core 装、歌词等表面只装 selection），这里转交；Rust 侧对应
+    // `reader_text_nodes`（章节坐标映射表、全书搜索文本）。两边差一个标签，映射表就与 DOM
+    // 失步——R.reconcileTextMap 会报出来。
+    isFurigana: function(node) {
+      return window.fushiSelection.isFurigana(node);
+    },
   });
 })();
+
+/**
+ * 章节坐标映射表对账（G4）。Dart 下发的 `C.textMap` 是 Rust 清洗链在产出本文档 HTML 的
+ * 同一次调用里算出的总数（`ChapterTextMap`：学习单位数、可匹配码元数）；这里在任何
+ * mode 改动 DOM 之前（VN 搬节点、无缝跨章挂邻章都在 shell 安装之后）按同一个文本节点
+ * 序列、同一份计数重数一遍。不一致说明 DOM 与映射表失步（解析差异、注入改了正文），
+ * 所有经映射表换算的坐标都会错，发 `onTextMapMismatch` 让它看得见。`C.textMap` 为 null
+ * （这份文档没有映射表）时不对账。
+ */
+R.reconcileTextMap = function(C) {
+  var expected = C.textMap;
+  if (!expected || !document.body) return;
+  var T = R.textSemantics;
+  var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+    acceptNode: function(n) { return T.isFurigana(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
+  });
+  var studyUnits = 0;
+  var matchableLength = 0;
+  var node;
+  while ((node = walker.nextNode())) {
+    var text = node.textContent;
+    studyUnits += T.countChars(text);
+    matchableLength += T.normalizeText(text).length;
+  }
+  if (studyUnits === expected.studyUnits && matchableLength === expected.matchableLength) return;
+  window.fushiBridge.emit('onTextMapMismatch',
+    expected.studyUnits, studyUnits, expected.matchableLength, matchableLength);
+};
 
 /**
  * 初次恢复回执协议 + 分段计时：三种 mode 都经它拿到同一份实现（分页 / 连续经
@@ -484,8 +520,7 @@ R.sharedMethods = function(C) {
     return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, cs.h) };
   },
   isFurigana: function(node) {
-    var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('rt, rp'));
+    return R.textSemantics.isFurigana(node);
   },
   normalizeText: function(text) {
     return R.textSemantics.normalizeText(text);

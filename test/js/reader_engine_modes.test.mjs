@@ -163,6 +163,39 @@ test("text semantics are core's single copy: ヽ ヾ ゟ ヿ match in every mode
   assert.ok(!readEngineFile("mode_vn").includes("readerRegex"), "VN keeps no regex copy");
 });
 
+// 章节坐标映射表对账（G4）：install 在任何 mode 改动 DOM 之前按 core 的文本节点序列
+// （跳过 rt / rp）重数学习单位与可匹配码元，与 Dart 下发的 C.textMap 不一致才发
+// onTextMapMismatch。样本：漢 字 だ 各一个学习单位、abc / def 各一个，振假名不计。
+const TEXT_MAP_BODY = "<p><ruby>漢<rt>かん</rt><rp>(</rp></ruby>字だ。</p><p>abc def</p>";
+for (const mode of MODES) {
+  test(`${mode}: install reconciles the chapter text map against the DOM`, async () => {
+    const ok = await installEngine(mode, {
+      body: TEXT_MAP_BODY,
+      config: { textMap: { studyUnits: 5, matchableLength: 9 } },
+    });
+    assert.deepEqual(ok.errors, []);
+    assert.deepEqual(ok.calls.filter((c) => c[0] === "onTextMapMismatch"), []);
+
+    const off = await installEngine(mode, {
+      body: TEXT_MAP_BODY,
+      config: { textMap: { studyUnits: 6, matchableLength: 8 } },
+    });
+    const mismatch = off.calls.filter((c) => c[0] === "onTextMapMismatch");
+    assert.equal(mismatch.length, 1, JSON.stringify(off.calls));
+    assert.deepEqual(mismatch[0].slice(1, 5), [6, 5, 8, 9]);
+
+    const none = await installEngine(mode, { body: TEXT_MAP_BODY, config: { textMap: null } });
+    assert.deepEqual(none.calls.filter((c) => c[0] === "onTextMapMismatch"), []);
+  });
+}
+
+test("the rt / rp text-node rule is written once in JS (selection.js)", () => {
+  const rule = "return !!(el && el.closest('rt, rp'));";
+  const owners = ["selection", "core", "mode_vn", "mode_paginated", "mode_continuous"]
+    .filter((name) => readEngineFile(name).includes(rule));
+  assert.deepEqual(owners, ["selection"]);
+});
+
 test("every K.<name> the engine references has a constant", () => {
   const missing = [...referencedEngineConstants()].filter((k) => !(k in ENGINE_CONSTANTS));
   assert.deepEqual(missing, []);

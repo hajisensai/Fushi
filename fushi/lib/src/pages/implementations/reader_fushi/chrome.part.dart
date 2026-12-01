@@ -765,7 +765,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ? cueForPointerPayload(data.audioCuePayload!, allCues)
         : null;
     cue ??= data.matchableOffset != null
-        ? _findCueForOffset(data.matchableOffset!)
+        ? _findCueForOffset(MatchableOffset(data.matchableOffset!))
         : null;
     if (cue == null && _srtBookUid != null) {
       cue = _findCueForSentence(data.sentence);

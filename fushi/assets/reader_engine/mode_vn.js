@@ -846,8 +846,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     return window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   },
   isFurigana: function(node) {
-    var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('rt, rp'));
+    return R.textSemantics.isFurigana(node);
   },
   isIgnoredElement: function(node) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;

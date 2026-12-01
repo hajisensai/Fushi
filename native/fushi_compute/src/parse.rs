@@ -30,6 +30,7 @@ pub mod sanitize;
 mod study_char_table;
 pub mod subtitle;
 pub mod subtitle_timing;
+pub mod text_map;
 pub mod title_score;
 pub mod tts_split;
 

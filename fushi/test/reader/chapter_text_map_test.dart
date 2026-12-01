@@ -1,33 +1,58 @@
 import 'dart:io';
 
+import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudioTextNormalizer;
+import 'package:fushi_compute/fushi_compute.dart';
 import 'package:test/test.dart';
-import 'package:fushi/src/reader/reader_audio_position.dart';
+
+/// 还没下发过的章节的映射表（与下发路径同一条清洗链，见
+/// [ReaderResourceSanitizer.chapterTextMap]）。
+ChapterTextMap _map(String html) =>
+    ReaderResourceSanitizer.chapterTextMap(html)!;
+
+StudySpan? _unique(ChapterTextMap map, String text) =>
+    map.studySpanOfUniqueText(AudioTextNormalizer.normalize(text));
+
+StudySpan? _fragment(ChapterTextMap map, int start, int end) =>
+    map.studySpanOfMatchable(MatchableOffset(start), MatchableOffset(end));
+
+StudySpan _span(int offset, int length) =>
+    (offset: StudyOffset(offset), length: length);
 
 void main() {
   test(
     'cue text restores inside a chapter using learning-unit coordinates',
     () {
-      final ReaderAudioPositionIndex index =
-          ReaderAudioPositionIndex.fromChapterHtml(
-            '<body><p>序章</p><p>ABC 123𠮷<ruby>猫<rt>ねこ</rt></ruby>だ。</p></body>',
-          );
-      expect(index.studyRangeForUniqueText('猫 だ。'), (offset: 5, length: 2));
-      expect(index.studyRangeForUniqueText('𠮷猫だ'), (offset: 4, length: 3));
+      final ChapterTextMap index = _map(
+        '<body><p>序章</p><p>ABC 123𠮷<ruby>猫<rt>ねこ</rt></ruby>だ。</p></body>',
+      );
+      expect(_unique(index, '猫 だ。'), _span(5, 2));
+      expect(_unique(index, '𠮷猫だ'), _span(4, 3));
     },
   );
 
+  test('totals match what the JS engine recounts at install', () {
+    // 与 test/js/reader_engine_modes.test.mjs 的 TEXT_MAP_BODY 同一份样本：引擎 install
+    // 时按 core 的文本节点序列重数出 5 / 9，这里的映射表必须给出同样的总数，否则对账
+    // （onTextMapMismatch）会在每一章误报。
+    final ChapterTextMap map = _map(
+      '<html><head></head><body><p><ruby>漢<rt>かん</rt><rp>(</rp></ruby>字だ。'
+      '</p><p>abc def</p></body></html>',
+    );
+    expect(map.studyUnitCount, 5);
+    expect(map.matchableLength, 9);
+  });
+
   test('absent, empty and repeated cue text cannot select a chapter start', () {
-    final ReaderAudioPositionIndex index =
-        ReaderAudioPositionIndex.fromChapterHtml('<body>猫だ。犬だ。猫だ。</body>');
+    final ChapterTextMap index = _map('<body>猫だ。犬だ。猫だ。</body>');
     for (final String text in <String>['', '。 ', '鳥だ', '猫だ']) {
-      expect(index.studyRangeForUniqueText(text), isNull);
+      expect(_unique(index, text), isNull);
     }
   });
 
   test('overlapping repeated cue text is ambiguous', () {
-    final ReaderAudioPositionIndex index =
-        ReaderAudioPositionIndex.fromChapterHtml('<body>あああ</body>');
-    expect(index.studyRangeForUniqueText('ああ'), isNull);
+    final ChapterTextMap index = _map('<body>あああ</body>');
+    expect(_unique(index, 'ああ'), isNull);
   });
 
   test('chapter-only audio fallback must supply a character anchor', () {
@@ -37,82 +62,58 @@ void main() {
     final int start = audio.indexOf('final int fallbackChapter =');
     final int end = audio.indexOf('int _chapterIndexForCue(', start);
     final String fallback = audio.substring(start, end);
-    expect(fallback, contains('studyRangeForUniqueText(cue.text)'));
+    expect(
+      fallback,
+      contains(
+        'studySpanOfUniqueText(AudioTextNormalizer.normalize(cue.text))',
+      ),
+    );
     expect(
       fallback,
       contains('if (range == null || range.length <= 0) return false;'),
     );
-    expect(fallback, contains('charOffset: range.offset'));
+    expect(fallback, contains('charOffset: range.offset.value'));
     expect(fallback, isNot(contains('progress: 0.0,')));
   });
 
   test('Latin and astral CJK audio coordinates convert to study range', () {
-    final ReaderAudioPositionIndex index =
-        ReaderAudioPositionIndex.fromChapterHtml(
-          '<body>ABC 123𠮷<ruby>猫<rt>ねこ</rt></ruby>だ。</body>',
-        );
-    expect(index.studyRangeForFragment(matchableStart: 8, matchableEnd: 10), (
-      offset: 3,
-      length: 2,
-    ));
+    final ChapterTextMap index = _map(
+      '<body>ABC 123𠮷<ruby>猫<rt>ねこ</rt></ruby>だ。</body>',
+    );
+    expect(_fragment(index, 8, 10), _span(3, 2));
   });
 
   test('node boundaries preserve reader word accounting', () {
-    final ReaderAudioPositionIndex index =
-        ReaderAudioPositionIndex.fromChapterHtml(
-          '<body><span>ab</span><em>cd</em><p>猫</p></body>',
-        );
-    expect(index.studyRangeForFragment(matchableStart: 4, matchableEnd: 5), (
-      offset: 2,
-      length: 1,
-    ));
+    final ChapterTextMap index = _map(
+      '<body><span>ab</span><em>cd</em><p>猫</p></body>',
+    );
+    expect(_fragment(index, 4, 5), _span(2, 1));
   });
 
   test('word prefixes do not count unfinished study units', () {
-    final ReaderAudioPositionIndex index =
-        ReaderAudioPositionIndex.fromChapterHtml('<body>ABC 猫</body>');
-    expect(index.studyRangeForFragment(matchableStart: 1, matchableEnd: 2), (
-      offset: 0,
-      length: 0,
-    ));
-    expect(index.studyRangeForFragment(matchableStart: 1, matchableEnd: 3), (
-      offset: 0,
-      length: 1,
-    ));
+    final ChapterTextMap index = _map('<body>ABC 猫</body>');
+    expect(_fragment(index, 1, 2), _span(0, 0));
+    expect(_fragment(index, 1, 3), _span(0, 1));
   });
 
   test(
     'nonmatchable study units and transparent apostrophes are accounted for',
     () {
-      final ReaderAudioPositionIndex index =
-          ReaderAudioPositionIndex.fromChapterHtml(
-            '<body>don\'t café русский 𠮷猫</body>',
-          );
-      expect(index.studyRangeForFragment(matchableStart: 9, matchableEnd: 10), (
-        offset: 4,
-        length: 1,
-      ));
-      expect(index.studyRangeForFragment(matchableStart: 4, matchableEnd: 7), (
-        offset: 1,
-        length: 0,
-      ));
+      final ChapterTextMap index = _map('<body>don\'t café русский 𠮷猫</body>');
+      expect(_fragment(index, 9, 10), _span(4, 1));
+      expect(_fragment(index, 4, 7), _span(1, 0));
     },
   );
 
   test('matched EPUB fragment does not require verbatim subtitle equality', () {
     // A fuzzy SRT match can pair "猫なんだ" with the EPUB fragment "猫だ".
     // Its persisted position is authoritative; no text-search replacement is used.
-    final ReaderAudioPositionIndex index =
-        ReaderAudioPositionIndex.fromChapterHtml('<body>ABC猫だ犬猫だ</body>');
-    expect(index.studyRangeForFragment(matchableStart: 6, matchableEnd: 8), (
-      offset: 4,
-      length: 2,
-    ));
+    final ChapterTextMap index = _map('<body>ABC猫だ犬猫だ</body>');
+    expect(_fragment(index, 6, 8), _span(4, 2));
   });
 
   test('invalid ranges and split surrogate boundaries are rejected', () {
-    final ReaderAudioPositionIndex index =
-        ReaderAudioPositionIndex.fromChapterHtml('<body>ABC𠮷猫</body>');
+    final ChapterTextMap index = _map('<body>ABC𠮷猫</body>');
     for (final (int start, int end) in <(int, int)>[
       (-1, 0),
       (6, 7),
@@ -120,15 +121,9 @@ void main() {
       (3, 4),
       (3, 3),
     ]) {
-      expect(
-        index.studyRangeForFragment(matchableStart: start, matchableEnd: end),
-        isNull,
-      );
+      expect(_fragment(index, start, end), isNull);
     }
-    expect(index.studyRangeForFragment(matchableStart: 3, matchableEnd: 5), (
-      offset: 1,
-      length: 1,
-    ));
+    expect(_fragment(index, 3, 5), _span(1, 1));
   });
 
   test(
@@ -182,7 +177,10 @@ void main() {
       );
       expect(audio, isNot(contains('normCharStart: frag.normCharStart')));
       expect(lookup, contains('_cachedSentenceRange = studyRange'));
-      expect(lookup, contains('_studyRangeForAudioFragment(frag)'));
+      expect(
+        lookup.replaceAll(RegExp(r'\s+'), ''),
+        contains('_studyRangeForAudioFragment(frag'),
+      );
     },
   );
 }

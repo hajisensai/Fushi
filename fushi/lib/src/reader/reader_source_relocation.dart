@@ -17,14 +17,17 @@
 /// 结果幂等：第 2、3 步写回的区间再跑一遍会在第 1 步核对通过。
 ///
 /// 章节文本口径与 [validateReaderSourceLocator] / 阅读器 `nodeStartOffsets` 相同（DOM
-/// 文本节点逐个计、去掉 `<rt>` / `<rp>`），由 [ReaderAudioPositionIndex] 一次 FFI 建好。
+/// 文本节点逐个计、去掉 `<rt>` / `<rp>`），即本章的 [ChapterTextMap]（与阅读器下发的 DOM
+/// 同一条清洗链建）。
 library;
 
 import 'package:fushi_audio/fushi_audio.dart' show AudioTextNormalizer;
+import 'package:fushi_compute/fushi_compute.dart'
+    show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 
-import 'package:fushi/src/reader/reader_audio_position.dart';
+import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 
 /// 第 3 步按文字重新找时，卡上文字归一化后至少要这么长才拿来找（太短的词在章里到处都是，
 /// 找到的不代表那张卡）。第 1、2 步是核对已有区间，不受此限。
@@ -100,7 +103,7 @@ class ReaderSourceRelocation {
 
 /// 在 [chapter]（null = 章不存在）里核对 / 重定位一条出处。纯函数。
 ReaderSourceRelocation relocateReaderSourceSpan(
-  ReaderAudioPositionIndex? chapter,
+  ChapterTextMap? chapter,
   ReaderSourceRelocationRequest request,
 ) {
   if (chapter == null) return const ReaderSourceRelocation.notLocated();
@@ -122,7 +125,13 @@ ReaderSourceRelocation relocateReaderSourceSpan(
   final int offset = request.offset;
   final int length = request.length ?? 0;
   // 1. 学习单位口径。
-  if (length > 0 && onCard(chapter.matchableTextForStudySpan(offset, length))) {
+  if (length > 0 &&
+      onCard(
+        chapter.matchableTextOfStudySpan((
+          offset: StudyOffset(offset),
+          length: length,
+        )),
+      )) {
     return const ReaderSourceRelocation.verified();
   }
   // 2. 匹配坐标口径（BUG-5049 之前的旧值）：精确换算。
@@ -131,24 +140,27 @@ ReaderSourceRelocation relocateReaderSourceSpan(
       offset >= 0 &&
       offset + length <= text.length &&
       onCard(text.substring(offset, offset + length))) {
-    final ({int offset, int length})? span = chapter.studyRangeForFragment(
-      matchableStart: offset,
-      matchableEnd: offset + length,
+    final StudySpan? span = chapter.studySpanOfMatchable(
+      MatchableOffset(offset),
+      MatchableOffset(offset + length),
     );
     if (span != null && span.length > 0) return _result(request, span);
   }
   // 3. 按文字重新找：最长的、能找到的那段；多处出现取离旧起点最近的。
   for (final String needle in needles) {
     if (needle.length < kReaderSourceRelocationMinSearchLength) continue;
-    final List<int> hits = chapter.matchableOccurrences(needle);
+    final List<MatchableOffset> hits = chapter.matchableOccurrences(needle);
     if (hits.isEmpty) continue;
-    int best = hits.first;
-    for (final int at in hits) {
-      if ((at - offset).abs() < (best - offset).abs()) best = at;
+    // 第 3 步的「离旧起点最近」：旧起点口径不明（可能是学习单位，也可能是 BUG-5049 之前
+    // 的可匹配坐标），只用来在多处命中里挑一处，不参与任何换算。
+    final MatchableOffset oldStart = MatchableOffset(offset);
+    MatchableOffset best = hits.first;
+    for (final MatchableOffset at in hits) {
+      if ((at - oldStart).abs() < (best - oldStart).abs()) best = at;
     }
-    final ({int offset, int length})? span = chapter.studyRangeForFragment(
-      matchableStart: best,
-      matchableEnd: best + needle.length,
+    final StudySpan? span = chapter.studySpanOfMatchable(
+      best,
+      best + needle.length,
     );
     if (span != null && span.length > 0) return _result(request, span);
   }
@@ -157,11 +169,11 @@ ReaderSourceRelocation relocateReaderSourceSpan(
 
 ReaderSourceRelocation _result(
   ReaderSourceRelocationRequest request,
-  ({int offset, int length}) span,
-) => span.offset == request.offset && span.length == request.length
+  StudySpan span,
+) => span.offset.value == request.offset && span.length == request.length
     ? const ReaderSourceRelocation.verified()
     : ReaderSourceRelocation.relocated(
-        offset: span.offset,
+        offset: span.offset.value,
         length: span.length,
       );
 
@@ -170,13 +182,12 @@ List<ReaderSourceRelocation> relocateReaderSourceSpansInBook(
   EpubBook book,
   List<ReaderSourceRelocationRequest> requests,
 ) {
-  final Map<int, ReaderAudioPositionIndex?> chapters =
-      <int, ReaderAudioPositionIndex?>{};
-  ReaderAudioPositionIndex? chapter(int index) => chapters.putIfAbsent(
+  final Map<int, ChapterTextMap?> chapters = <int, ChapterTextMap?>{};
+  ChapterTextMap? chapter(int index) => chapters.putIfAbsent(
     index,
     () => index < 0 || index >= book.chapters.length
         ? null
-        : ReaderAudioPositionIndex.fromChapterHtml(book.chapters[index].html),
+        : ReaderResourceSanitizer.chapterTextMap(book.chapters[index].html),
   );
   return <ReaderSourceRelocation>[
     for (final ReaderSourceRelocationRequest r in requests)

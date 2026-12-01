@@ -1706,6 +1706,8 @@ window.fushiSelection = {
     }
     return this.isIntraWordApostrophe(before + content[index] + after, 1);
   },
+  // 正文文本节点序列的唯一 JS 判据（引擎 core 的 textSemantics.isFurigana 转交到这里）；
+  // Rust 侧对应 native/fushi_compute/src/parse/epub.rs `reader_text_nodes`。
   isFurigana: function(node) {
     var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return !!(el && el.closest('rt, rp'));

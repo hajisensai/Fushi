@@ -75,7 +75,8 @@
       "audiobookLineAlignFollow": false,
       "seamlessChapters": false,
       "seamlessChapterIndex": -1,
-      "seamlessChapterOrder": []
+      "seamlessChapterOrder": [],
+      "textMap": null
     },
     "continuous": {
       "navigationGeneration": 1,
@@ -124,7 +125,8 @@
       "audiobookLineAlignFollow": false,
       "seamlessChapters": false,
       "seamlessChapterIndex": -1,
-      "seamlessChapterOrder": []
+      "seamlessChapterOrder": [],
+      "textMap": null
     },
     "vn": {
       "navigationGeneration": 1,
@@ -173,7 +175,8 @@
       "audiobookLineAlignFollow": false,
       "seamlessChapters": false,
       "seamlessChapterIndex": -1,
-      "seamlessChapterOrder": []
+      "seamlessChapterOrder": [],
+      "textMap": null
     }
   },
   "boot": "window.__fushiReaderConfig = /*@config*/;window.__fushiEngine.install(window.__fushiReaderConfig);",

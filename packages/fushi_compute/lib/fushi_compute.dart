@@ -20,6 +20,7 @@ export 'src/pano/fushi_compute_pano.dart';
 export 'src/parse/anidb.dart';
 export 'src/parse/anki_media.dart';
 export 'src/parse/bencode.dart';
+export 'src/parse/chapter_text_map.dart';
 export 'src/parse/danmaku.dart';
 export 'src/parse/epub.dart';
 export 'src/parse/fold.dart';

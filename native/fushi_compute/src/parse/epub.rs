@@ -763,19 +763,41 @@ pub mod flags {
     pub const SEARCH_TEXT: u32 = 32;
 }
 
-fn search_text(tree: &Tree, i: usize, out: &mut Vec<u16>) {
-    match &tree.nodes[i].kind {
-        Kind::Text(t) => out.extend_from_slice(t),
-        Kind::Element { name, .. } => {
-            if name == "rt" || name == "rp" {
-                return;
+/// 阅读器 DOM 的文本节点序列：`document.body` 下的文本节点按文档序，跳过 `rt` / `rp` 子树
+/// （`rtc` 本身的文字保留）。这是 JS 引擎 `createWalker`（`isFurigana` = `closest('rt, rp')`）
+/// 走的同一个序列，全书搜索文本（[flags::SEARCH_TEXT]）与章节坐标映射表
+/// （[super::text_map]）都只从这里取，不各写一份遍历规则。
+///
+/// 显式栈：畸形输入可以嵌套很深，这里不递归。
+fn reader_text_nodes(tree: &Tree, body: Option<usize>) -> Vec<&[u16]> {
+    let mut out: Vec<&[u16]> = Vec::new();
+    let Some(body) = body else {
+        return out;
+    };
+    let mut stack: Vec<usize> = vec![body];
+    while let Some(i) = stack.pop() {
+        match &tree.nodes[i].kind {
+            Kind::Text(t) => out.push(t.as_slice()),
+            Kind::Element { name, .. } => {
+                if name == "rt" || name == "rp" {
+                    continue;
+                }
+                stack.extend(tree.nodes[i].children.iter().rev().copied());
             }
-            for &c in &tree.nodes[i].children {
-                search_text(tree, c, out);
-            }
+            Kind::Document => stack.extend(tree.nodes[i].children.iter().rev().copied()),
+            Kind::Other => {}
         }
-        _ => {}
     }
+    out
+}
+
+/// 解析 [html]，返回 [reader_text_nodes] 序列（[super::text_map] 用）。
+pub(super) fn parse_reader_text_nodes(html: &str) -> Result<Vec<Vec<u16>>, html5lib::ParseFailure> {
+    let tree = Tree::parse(html)?;
+    Ok(reader_text_nodes(&tree, tree.body())
+        .into_iter()
+        .map(<[u16]>::to_vec)
+        .collect())
 }
 
 struct Out(Vec<u16>);
@@ -985,10 +1007,7 @@ fn scan_tree(tree: &Tree, request: u32, wanted: &[Vec<u16>]) -> Vec<u16> {
         }
     }
     if request & flags::SEARCH_TEXT != 0 {
-        let mut text = Vec::new();
-        if let Some(b) = body {
-            search_text(tree, b, &mut text);
-        }
+        let text: Vec<u16> = reader_text_nodes(tree, body).concat();
         out.str(&text);
     }
     out.0

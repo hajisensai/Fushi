@@ -20,15 +20,16 @@ double? audiobookSrtCrossChapterProgress({
 /// TODO-746　sasayaki cue cross-chapter in-chapter progress (0..1). When
 /// `chapterChars <= 0` (chapter char count unknown / empty chapter) returns
 /// null — callers must then preserve the current scroll and never zero.
-/// Both values use learning units; audio character positions must be converted
-/// with ReaderAudioPositionIndex before calling this helper.
+/// Both values use learning units: audio fragment positions are
+/// [MatchableOffset]s and must go through the chapter's [ChapterTextMap] first
+/// (the type makes passing one here a compile error, BUG-2333).
 @visibleForTesting
 double? audiobookSentenceAudioCrossChapterProgress({
-  required int studyCharOffset,
+  required StudyOffset studyCharOffset,
   required int chapterChars,
 }) {
   if (chapterChars <= 0) return null;
-  return (studyCharOffset / chapterChars).clamp(0.0, 1.0);
+  return (studyCharOffset.value / chapterChars).clamp(0.0, 1.0);
 }
 
 /// 普通 EPUB + SRT 音频在 matcher 未能落到 EPUB 章节时，cue 仍保留
@@ -590,36 +591,45 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     return (map, ranges);
   }
 
-  ({int offset, int length})? _studyRangeForAudioFragment(
-    SubtitleRematchFragment frag,
-  ) {
+  /// 有声书 fragment（可匹配坐标）在正文里的学习单位区间：只经本章 [ChapterTextMap]
+  /// 换算（BUG-2333：可匹配偏移不能直接当学习单位用）。章不在 / 映射表建不出 / 区间
+  /// 不合法时返回 null。
+  StudySpan? _studyRangeForAudioFragment(SubtitleRematchFragment frag) {
     final EpubBook? book = _book;
     if (book == null ||
         frag.sectionIndex < 0 ||
         frag.sectionIndex >= book.chapters.length) {
       return null;
     }
-    return _audioPositionIndexFor(frag.sectionIndex).studyRangeForFragment(
-      matchableStart: frag.normCharStart,
-      matchableEnd: frag.normCharEnd,
+    return _chapterTextMapFor(frag.sectionIndex)?.studySpanOfMatchable(
+      MatchableOffset(frag.normCharStart),
+      MatchableOffset(frag.normCharEnd),
     );
   }
 
-  /// 某章的音频位置索引（按章 LRU 缓存 3 章）。调用方保证 [section] 在范围内。
-  ReaderAudioPositionIndex _audioPositionIndexFor(int section) {
+  /// 某章的坐标映射表。调用方保证 [section] 在范围内。
+  ///
+  /// 已下发给 WebView 的章直接取 [_sanitizedHtmlCache] 里随 HTML 一起建的那份（与运行时
+  /// DOM 同源）；还没下发的章（有声书跨章、开书前按 cue 定起点）经
+  /// [ReaderResourceSanitizer.chapterTextMap] 走同一条清洗链建，按章 LRU 缓存 3 章——当前章
+  /// 与相邻章就够，长有声书一路播下去不该攒下整本书的逐字表。
+  ChapterTextMap? _chapterTextMapFor(int section) {
+    final String? filePath = _chapterFilePath(section);
+    final SanitizedChapterHtml? served = filePath == null
+        ? null
+        : _sanitizedHtmlCache[filePath];
+    if (served != null) return served.textMap;
     final String html = _book!.chapters[section].html;
-    final ({String html, ReaderAudioPositionIndex index})? cached =
-        _audioPositionIndices.remove(section);
-    final ReaderAudioPositionIndex index = cached?.html == html
-        ? cached!.index
-        : ReaderAudioPositionIndex.fromChapterHtml(html);
-    _audioPositionIndices[section] = (html: html, index: index);
-    // The current and adjacent chapters suffice; avoid retaining a whole-book
-    // per-character index when playback moves through a long audiobook.
-    while (_audioPositionIndices.length > 3) {
-      _audioPositionIndices.remove(_audioPositionIndices.keys.first);
+    final ({String html, ChapterTextMap? map})? cached = _chapterTextMaps
+        .remove(section);
+    final ChapterTextMap? map = cached != null && identical(cached.html, html)
+        ? cached.map
+        : ReaderResourceSanitizer.chapterTextMap(html);
+    _chapterTextMaps[section] = (html: html, map: map);
+    while (_chapterTextMaps.length > 3) {
+      _chapterTextMaps.remove(_chapterTextMaps.keys.first);
     }
-    return index;
+    return map;
   }
 
   /// 以播放器**当前位置**对应的 cue 作开书起点。返回 false = 算不出（无控制器 /
@@ -650,7 +660,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       // BUG-2333：`frag.normCharStart` 是**音频 UTF-16 坐标**，不能直接当章内学习
       // 单位偏移用（那正是本轮修的混用）。先经 [_studyRangeForAudioFragment] 映射
       // 成学习范围，映射不出就不动起点、让调用方回退阅读进度。
-      final int? studyOffset = _studyRangeForAudioFragment(frag)?.offset;
+      final StudyOffset? studyOffset = _studyRangeForAudioFragment(
+        frag,
+      )?.offset;
       if (studyOffset == null) return false;
       _setOpenResumePoint(
         chapter: frag.sectionIndex,
@@ -662,7 +674,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
             0.0,
         // 有了上面的映射，cue 派生的起点也有精确字符锚了（旧注释说的「没有锚、
         // charOffset 取 -1」是映射存在之前的事实）。
-        charOffset: studyOffset,
+        charOffset: studyOffset.value,
         source: 'audio cue',
       );
       return true;
@@ -700,10 +712,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     if (fallbackChapter < 0) return false;
     // 章节命中只完成了第一步。无持久化字符坐标的 cue 需继续在正文中唯一定位，
     // 在创建 WebView 前直接给出字符锚；找不到/重复时保留阅读存档。
-    final ({int offset, int length})? range =
-        ReaderAudioPositionIndex.fromChapterHtml(
-          _book!.chapters[fallbackChapter].html,
-        ).studyRangeForUniqueText(cue.text);
+    final StudySpan? range = _chapterTextMapFor(
+      fallbackChapter,
+    )?.studySpanOfUniqueText(AudioTextNormalizer.normalize(cue.text));
     if (range == null || range.length <= 0) return false;
     _setOpenResumePoint(
       chapter: fallbackChapter,
@@ -713,7 +724,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
             chapterChars: _chapterCharCounts[fallbackChapter],
           ) ??
           0.0,
-      charOffset: range.offset,
+      charOffset: range.offset.value,
       source: 'audio cue text href=${cue.chapterHref}',
     );
     return true;
@@ -937,8 +948,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final SubtitleRematchFragment? frag = cue == null
         ? null
         : SubtitleRematchCodec.tryDecode(cue.textFragmentId);
+    // 阅读位置的字符锚是 DB `char_offset`（学习单位）的冻结口径，在这里离开类型。
     final int? studyOffset = cue != null && frag?.sectionIndex == newSection
-        ? _studyRangeForAudioFragment(frag!)?.offset
+        ? _studyRangeForAudioFragment(frag!)?.offset.value
         : null;
     // 章尾未匹配 cue（frag == null）：本章最后一句已播完、正在播的这条没匹配上正文，
     // 控制器按播放邻居判定把目标定为下一章（见
@@ -1312,7 +1324,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 查词卡顿（P2）：旧实现每次查词把全书 cue 解码两轮（先按章过滤、再比区间）。现在
   /// 用 [AudioCueOffsetIndex] 缓存本章解码结果，cue 列表实例或章号变了才重建；与
   /// `sentenceAudioCuesForSection` + 顺序首个命中的旧语义逐位相同。
-  AudioCue? _findCueForOffset(int matchableOffset) {
+  AudioCue? _findCueForOffset(MatchableOffset matchableOffset) {
     final AudiobookPlayerController? ctrl = _audiobookController;
     if (ctrl == null) return null;
     final List<AudioCue> cues = ctrl.chapterCuesSnapshot;

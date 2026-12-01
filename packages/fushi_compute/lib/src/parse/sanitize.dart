@@ -5,6 +5,7 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
 import '../native_scratch.dart';
+import 'chapter_text_map.dart';
 
 typedef _ChapterC =
     Int32 Function(
@@ -19,6 +20,8 @@ typedef _ChapterC =
       Size,
       Pointer<Pointer<Uint8>>,
       Pointer<Size>,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
     );
 typedef _ChapterDart =
     int Function(
@@ -31,6 +34,8 @@ typedef _ChapterDart =
       int,
       Pointer<Uint8>,
       int,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
       Pointer<Pointer<Uint8>>,
       Pointer<Size>,
     );
@@ -80,6 +85,10 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 正文的一部分、不当 BOM 去掉（磁盘字节按 `utf8.decode` 的规则去掉开头一个 BOM）。
   static const int inputIsText = 0x100;
 
+  /// 同一次调用里再从**输出的** HTML 生成 [ChapterTextMap]（与下发给 WebView 的 DOM 同源）。
+  /// 只由 [chapterHtml] 的 `withTextMap` 置上，调用方不直接传。
+  static const int _wantTextMap = 0x200;
+
   /// 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。旧 Dart 实现在这里的
   /// `substring` 抛 [RangeError]，保持同一失败形态。
   static const int _statusHeadOrder = FfcStatus.badInput;
@@ -88,10 +97,13 @@ final class ReaderSanitizeNative implements Finalizable {
   final _CssDart _css;
   final void Function(Pointer<Uint8>, int) _freeBytes;
 
-  /// 固定输出槽：outPtr（指针）+ outLen（size_t）。
-  final NativeScratch _slots = NativeScratch.fixed(16);
+  /// 固定输出槽：outPtr（指针）+ outLen（size_t）+ mapPtr（指针）+ mapLen（size_t）。
+  final NativeScratch _slots = NativeScratch.fixed(32);
   Pointer<Pointer<Uint8>> get _outPtr => _slots.pointer.cast<Pointer<Uint8>>();
   Pointer<Size> get _outLen => (_slots.pointer + 8).cast<Size>();
+  Pointer<Pointer<Uint8>> get _mapPtr =>
+      (_slots.pointer + 16).cast<Pointer<Uint8>>();
+  Pointer<Size> get _mapLen => (_slots.pointer + 24).cast<Size>();
 
   static ReaderSanitizeNative? _instance;
 
@@ -128,12 +140,16 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 章节 HTML 链：按 [steps]（`step*` 位或，可另或上 [inputIsText]）依次处理 [input]。
   /// [images] / [headStart] / [headEnd] 是已编码的 UTF-8 串。`</head>` 早于 `<head…>` 结束时
   /// 抛 [RangeError]。四段输入一次拷进同一块暂存区再过界。
-  Uint8List chapterHtml(
+  ///
+  /// [withTextMap] 为 true 时同一次调用里再从输出 HTML 建 [ChapterTextMap]（输出解析不了——
+  /// `package:html` 会抛异常的输入——时为 null）；为 false 时 `textMap` 恒为 null。
+  ({Uint8List html, ChapterTextMap? textMap}) chapterHtml(
     Uint8List input, {
     required int steps,
     Uint8List? images,
     Uint8List? headStart,
     Uint8List? headEnd,
+    bool withTextMap = false,
   }) {
     final int imagesLen = images?.length ?? 0;
     final int headStartLen = headStart?.length ?? 0;
@@ -151,7 +167,7 @@ final class ReaderSanitizeNative implements Finalizable {
     final int status = _chapter(
       base,
       input.length,
-      steps,
+      withTextMap ? steps | _wantTextMap : steps,
       base + imagesAt,
       imagesLen,
       base + headStartAt,
@@ -160,11 +176,22 @@ final class ReaderSanitizeNative implements Finalizable {
       headEndLen,
       _outPtr,
       _outLen,
+      _mapPtr,
+      _mapLen,
     );
     if (status == _statusHeadOrder) {
       throw RangeError('</head> precedes the end of the <head> open tag');
     }
-    return _takeOutput(status, 'ffc_parse_sanitize_chapter');
+    if (status != FfcStatus.ok) {
+      throw StateError('ffc_parse_sanitize_chapter failed with status $status');
+    }
+    final ChapterTextMap? textMap = withTextMap ? _takeTextMap() : null;
+    return (html: _takeBytes(_outPtr, _outLen), textMap: textMap);
+  }
+
+  ChapterTextMap? _takeTextMap() {
+    if (_mapLen.value == 0) return null;
+    return ChapterTextMap.decode(_takeBytes(_mapPtr, _mapLen));
   }
 
   /// 书内 CSS 链：宽松解码后改写 `-epub-*` 前缀属性。[flags] 只认 [inputIsText]。
@@ -179,8 +206,12 @@ final class ReaderSanitizeNative implements Finalizable {
     if (status != FfcStatus.ok) {
       throw StateError('$symbol failed with status $status');
     }
-    final Pointer<Uint8> ptr = _outPtr.value;
-    final int len = _outLen.value;
+    return _takeBytes(_outPtr, _outLen);
+  }
+
+  Uint8List _takeBytes(Pointer<Pointer<Uint8>> slot, Pointer<Size> lenSlot) {
+    final Pointer<Uint8> ptr = slot.value;
+    final int len = lenSlot.value;
     try {
       return Uint8List.fromList(ptr.asTypedListOutOfLine(len));
     } finally {

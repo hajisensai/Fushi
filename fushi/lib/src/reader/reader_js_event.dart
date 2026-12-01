@@ -132,6 +132,27 @@ sealed class ReaderJsEvent {
         error: a.length > 1 ? '${a[1]}' : '',
       ),
     ),
+    ReaderJsEventSpec('onTextMapMismatch', _body, (
+      List<Object?> a,
+      ReaderJsEnvelope e,
+    ) {
+      final int? expectedStudy = _integer(_at(a, 0));
+      final int? actualStudy = _integer(_at(a, 1));
+      final int? expectedMatchable = _integer(_at(a, 2));
+      final int? actualMatchable = _integer(_at(a, 3));
+      if (expectedStudy == null ||
+          actualStudy == null ||
+          expectedMatchable == null ||
+          actualMatchable == null) {
+        return null;
+      }
+      return ReaderTextMapMismatch(
+        expectedStudyUnits: expectedStudy,
+        actualStudyUnits: actualStudy,
+        expectedMatchableLength: expectedMatchable,
+        actualMatchableLength: actualMatchable,
+      );
+    }),
     ReaderJsEventSpec(
       'onRestoreComplete',
       _body,
@@ -529,6 +550,22 @@ final class ReaderInjectionSegmentFailed extends ReaderJsEvent {
 
   final String segment;
   final String error;
+}
+
+/// 引擎 install 时按自己的文本节点序列重数出来的总数，与 Dart 下发的章节坐标映射表
+/// （`ReaderEngineConfig.textMapTotals`）不一致。
+final class ReaderTextMapMismatch extends ReaderJsEvent {
+  const ReaderTextMapMismatch({
+    required this.expectedStudyUnits,
+    required this.actualStudyUnits,
+    required this.expectedMatchableLength,
+    required this.actualMatchableLength,
+  });
+
+  final int expectedStudyUnits;
+  final int actualStudyUnits;
+  final int expectedMatchableLength;
+  final int actualMatchableLength;
 }
 
 final class ReaderRestoreComplete extends ReaderJsEvent

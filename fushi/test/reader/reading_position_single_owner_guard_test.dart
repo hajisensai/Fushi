@@ -132,8 +132,13 @@ void main() {
       compactCode(install),
       contains(
         compactCode(
-          'await controller.evaluateJavascript(source: setupScript); '
-          "ReaderChapterPerfTrace.mark('evalSetupScript'); return true; }, "
+          "ReaderChapterPerfTrace.mark('evalSetupScript'); "
+          'for (final ReaderInjectionSegment segment in <ReaderInjectionSegment>['
+          'ReaderInjectionSegment.bridge, ReaderInjectionSegment.engine, '
+          'ReaderInjectionSegment.boot, ]) { if (!injected.succeeded(segment)) { '
+          "throw StateError('reader injection segment \${segment.name} failed'); } } "
+          'if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) { '
+          'audiobookBridge?.commit(); } return true; }, '
           'sideSteps: <ReaderChapterSideStep>[',
         ),
       ),

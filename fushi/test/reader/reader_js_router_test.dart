@@ -260,7 +260,25 @@ void main() {
           'onLyricsBrowseDiag',
         },
       );
-      expect(ReaderJsEvent.specsFor(ReaderJsSurface.body), hasLength(32));
+      expect(ReaderJsEvent.specsFor(ReaderJsSurface.body), hasLength(33));
+    });
+
+    test('onTextMapMismatch 解出四个总数（期望 / DOM 各两个）', () async {
+      final h = harness();
+      final int doc = h.router.beginDocument();
+      await send(h.router, h.evals, 'onTextMapMismatch', <dynamic>[
+        6,
+        5,
+        8,
+        9,
+        env(doc, 1),
+      ]);
+      final ReaderTextMapMismatch event =
+          h.events.single as ReaderTextMapMismatch;
+      expect(event.expectedStudyUnits, 6);
+      expect(event.actualStudyUnits, 5);
+      expect(event.expectedMatchableLength, 8);
+      expect(event.actualMatchableLength, 9);
     });
 
     test('另一个表面的事件在这个表面上不存在', () async {
