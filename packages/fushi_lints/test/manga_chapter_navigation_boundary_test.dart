@@ -189,14 +189,22 @@ Future<void> a(OnlineMangaLibraryService s) async {
       ]);
     },
     'tryCatchReporting_clean': (_T t) async {
+      // 每个子句都呈现；条件表达式的两支都直接在 await 下；内层 try-finally 不截断。
       const String src =
           '''
 $_imports
-Future<void> a(OnlineMangaLibraryService s) async {
+Future<void> a(OnlineMangaLibraryService s, bool c) async {
   try {
-    await s.selectChapter(chapterKey: 'a');
-  } on FormatException {
-    return;
+    try {
+      await s.selectChapter(chapterKey: 'a');
+      await (c
+          ? s.selectChapter(chapterKey: 'b')
+          : (s.selectChapter(chapterKey: 'c')));
+    } finally {
+      keepAsync = null;
+    }
+  } on FormatException catch (error, stack) {
+    reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
   } catch (error, stack) {
     if (error is Exception) {
       reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
@@ -205,6 +213,91 @@ Future<void> a(OnlineMangaLibraryService s) async {
 }
 ''';
       await t.assertNoDiagnostics(src);
+    },
+    'tryEarlierClauseSwallowsOrRethrows_reported': (_T t) async {
+      // 前一个子句静默吞 / 再抛：那一类失败到不了后面的呈现。
+      const String src =
+          '''
+$_imports
+Future<void> a(OnlineMangaLibraryService s) async {
+  try {
+    await s.selectChapter(chapterKey: 'a');
+  } on FormatException {
+    return;
+  } on Exception catch (error, stack) {
+    reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
+  }
+  try {
+    await s.selectChapter(chapterKey: 'b');
+  } on FormatException {
+    rethrow;
+  } on Exception catch (error, stack) {
+    reportMangaChapterNavigationFailure('b', error, stack, mounted: true);
+  }
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 0),
+        t.lintAt(src, 'selectChapter', occurrence: 1),
+      ]);
+    },
+    'innerTrySwallows_outerReports_reported': (_T t) async {
+      // 只认最内层带 catch 的 try：内层空吞，外层的呈现收不到。
+      const String src =
+          '''
+$_imports
+Future<void> a(OnlineMangaLibraryService s) async {
+  try {
+    try {
+      await s.selectChapter(chapterKey: 'a');
+    } on Exception {
+      // 吞掉
+    }
+  } on Exception catch (error, stack) {
+    reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
+  }
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 0),
+      ]);
+    },
+    'returnInsideTry_reported': (_T t) async {
+      // async 函数在 try 里 return 一个 Future：它的失败不进本函数的 catch。
+      const String src =
+          '''
+$_imports
+Future<void> a(OnlineMangaLibraryService s) async {
+  try {
+    // 分析器自己的提示与规则无关，这里只看规则。
+    // ignore: unawaited_return_in_try_block
+    return s.selectChapter(chapterKey: 'a');
+  } on Exception catch (error, stack) {
+    reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
+  }
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 0),
+      ]);
+    },
+    'conditionalInCondition_notAwaited_reported': (_T t) async {
+      // 只有分支本身直接在 await 下才算；条件里的子表达式不算（Future 类型对不上 bool，原语
+      // 不会直接当条件，这里取它在条件里参与比较的形态）。
+      const String src =
+          '''
+$_imports
+Future<void> a(OnlineMangaLibraryService s) async {
+  try {
+    await ((s.selectChapter(chapterKey: 'a') == keepAsync) ? null : null);
+  } on Exception catch (error, stack) {
+    reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
+  }
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 0),
+      ]);
     },
     'topLevelUnguarded_calledDirectly_reported': (_T t) async {
       // 顶层的 ...Unguarded 函数体照样豁免，但引用它的地方必须交给 guard。

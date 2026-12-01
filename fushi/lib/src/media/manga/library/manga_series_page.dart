@@ -1639,21 +1639,19 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       // 从阅读器回来必须重读：读了哪些页、哪章读完了全在阅读器里写的库。
       await _reloadAfterReading();
     } on OnlineMangaUnavailable catch (error, stack) {
-      // 同 refresh：开章失败绝大多数落在这一支，不记就等于「漫画打不开」这类
-      // 报障永远没有可捞的记录。
-      ErrorLogService.instance.log(
-        'MangaSeriesPage.openChapter[${error.reason.name}]',
-        error,
-        stack,
-      );
+      // 同 refresh：开章失败绝大多数落在这一支。先挂好重试态（错误卡上的「重试」
+      // 重开这一章），再走与阅读器同一个失败呈现（记日志带原因 + 提示）。
       if (mounted) {
         _challengeRetry = () => _openChapterAt(index);
         setState(() => _refreshError = error);
-        FushiToast.show(
-          msg: onlineMangaFailureText(error),
-          severity: ToastSeverity.error,
-        );
       }
+      reportMangaChapterNavigationFailure(
+        'openChapter[${error.reason.name}]',
+        error,
+        stack,
+        mounted: mounted,
+        source: 'MangaSeriesPage',
+      );
     } on Exception catch (error, stack) {
       // 章已不在章表（OnlineMangaChapterNotListed）等：与阅读器的选章 / 换章同一种呈现。
       reportMangaChapterNavigationFailure(

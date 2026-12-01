@@ -1,10 +1,10 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/manga_chapter_navigation_boundary.dart';
 import '../ratchet.dart';
 
@@ -24,12 +24,15 @@ import '../ratchet.dart';
 /// 2. **在 `...Unguarded` 可执行元素的体里被 await / return**——这种元素把边界让给唯一的入口，于是任何库里
 ///    名字以 `Unguarded` 结尾的方法 / 函数，它的**每一处引用**同样必须按第 1 条交给导航边界（`unguarded_ref`）；
 ///    豁免与引用检查用同一个元素谓词；
-/// 3. **在会呈现失败的 try 里被 await / return**：所在 `try` 的主体（不跨闭包）里，且它有一个接住 `Exception`
-///    （`on Exception` / `on Object` / 裸 `catch`）的子句，子句体（不跨闭包）调用了
-///    `reportMangaChapterNavigationFailure` 且不 `throw` / `rethrow`。
+/// 3. **在会呈现失败的 try 里被 await**（只认 await：async 函数在 try 里 `return` 一个 Future，它的失败不进
+///    本函数的 catch）：同一函数体内、主体包住它的**最内层带 catch 的 try** 有一个接住 `Exception`
+///    （`on Exception` / `on Object` / 裸 `catch`）的子句，且它的**每个** catch 子句体（不跨闭包）都调用了
+///    `reportMangaChapterNavigationFailure`、不 `throw` / `rethrow`。不往外层 try 找——内层某个子句静默吞掉
+///    或再抛，外层的呈现就收不到（或者收到的是被吞掉之外的那部分）。
 ///
-/// 「被 await / return」要求原语的值直接在 `await` / `return` / 箭头体下；`unawaited(...)`、存进变量、在闭包里
-/// 调用都不算——那样 Future 的失败离开了边界。其余位置报 `outside_boundary:<所在成员>`；确实另有呈现的
+/// 「被 await / return」要求原语的值直接在 `await` / `return` / 箭头体下（越过括号；条件表达式的两支
+/// `await (c ? a : b)` 都算直接在下面）；`unawaited(...)`、存进变量、在闭包里调用都不算——那样 Future 的
+/// 失败离开了边界。其余位置报 `outside_boundary:<所在成员>`；确实另有呈现的
 /// 只能在账本里按「文件 × 成员 × 个数」登记理由。
 ///
 /// 边界（规则管不到的，评审要人看）：`guardMangaChapterNavigation` 本身会不会 await 它的 body 不归本规则；
@@ -91,13 +94,8 @@ class MangaChapterNavigationBoundaryRule extends RatchetedRule {
   }
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   final List<RuleSite> sites = <RuleSite>[];
-
-  @override
-  void visitComment(Comment node) {
-    // 文档注释里的 `[selectChapter]` 也解析到元素，但它不是使用。
-  }
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
@@ -192,9 +190,25 @@ class _Collector extends RecursiveAstVisitor<void> {
     return p;
   }
 
+  /// 直接消费这个值的节点：越过括号与条件表达式的分支（`await (c ? a : b)` 里 `a`、`b` 都直接在
+  /// `await` 下；条件本身不是分支）。
+  static AstNode? _consumer(Expression value) {
+    Expression v = value;
+    for (;;) {
+      final AstNode? p = v.parent;
+      if (p is ParenthesizedExpression) {
+        v = p;
+      } else if (p is ConditionalExpression && !identical(p.condition, v)) {
+        v = p;
+      } else {
+        return p;
+      }
+    }
+  }
+
   /// 值被直接 await / return / 作为箭头体时，消费它的那个函数体；否则 null。
   static FunctionBody? _consumingBody(Expression value) {
-    final AstNode? p = _skipParens(value);
+    final AstNode? p = _consumer(value);
     if (p is ExpressionFunctionBody) return p;
     if (p is AwaitExpression || p is ReturnStatement) {
       return p!.thisOrAncestorOfType<FunctionBody>();
@@ -211,7 +225,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   /// 第 1 条：tear-off 直接作为 guard 实参，或在直接作为 guard 实参的闭包里被 await / return / 是箭头体。
   static bool _handedToGuard(SimpleIdentifier id) {
     final Expression value = _valueOf(id);
-    if (_isGuardArguments(_skipParens(value))) return true;
+    if (_isGuardArguments(_consumer(value))) return true;
     final FunctionBody? body = _consumingBody(value);
     final AstNode? closure = body?.parent;
     return closure is FunctionExpression && _isGuardArguments(closure.parent);
@@ -231,34 +245,42 @@ class _Collector extends RecursiveAstVisitor<void> {
     return _isUnguarded(element);
   }
 
-  /// 第 3 条：被 await / return，且在同一函数体内某个会呈现失败的 try 的主体里。
+  /// 第 3 条：被 **await**（`return` 不算：async 函数在 try 里 return 一个 Future，它的失败不进本
+  /// 函数的 catch），且同一函数体内、主体包住它的**最内层带 catch 的 try** 会呈现失败——有子句接得住
+  /// `Exception`，并且它的**每个** catch 子句都调用了失败呈现、不再抛。不往外层 try 找：内层子句静默
+  /// 吞掉或再抛，外层的呈现就收不到。
   static bool _awaitedInReportingTry(SimpleIdentifier id) {
     final Expression value = _valueOf(id);
-    final FunctionBody? body = _consumingBody(value);
+    final AstNode? consumer = _consumer(value);
+    if (consumer is! AwaitExpression) return false;
+    final FunctionBody? body = consumer.thisOrAncestorOfType<FunctionBody>();
     if (body == null) return false;
     AstNode child = value;
     for (AstNode? n = value.parent; n != null; child = n, n = n.parent) {
       if (identical(n, body)) return false;
       if (n is TryStatement &&
           identical(child, n.body) &&
-          n.catchClauses.any(_reportsFailure)) {
-        return true;
+          n.catchClauses.isNotEmpty) {
+        return n.catchClauses.any(_catchesException) &&
+            n.catchClauses.every(_reportsWithoutRethrow);
       }
     }
     return false;
   }
 
-  static bool _reportsFailure(CatchClause clause) {
+  /// 子句接得住 `Exception`：`on Exception` / `on Object` / 裸 `catch`。
+  static bool _catchesException(CatchClause clause) {
     final TypeAnnotation? type = clause.exceptionType;
-    if (type != null) {
-      final DartType? caught = type.type;
-      if (caught is! InterfaceType) return false;
-      final InterfaceElement element = caught.element;
-      if (element.library.uri.toString() != 'dart:core' ||
-          (element.name != 'Exception' && element.name != 'Object')) {
-        return false;
-      }
-    }
+    if (type == null) return true;
+    final DartType? caught = type.type;
+    if (caught is! InterfaceType) return false;
+    final InterfaceElement element = caught.element;
+    return element.library.uri.toString() == 'dart:core' &&
+        (element.name == 'Exception' || element.name == 'Object');
+  }
+
+  /// 子句体（不跨闭包）调用了失败呈现，且不 `throw` / `rethrow`。
+  static bool _reportsWithoutRethrow(CatchClause clause) {
     final _CatchBodyScan scan = _CatchBodyScan();
     clause.body.accept(scan);
     return scan.reports && !scan.throws;
@@ -277,7 +299,7 @@ class _Collector extends RecursiveAstVisitor<void> {
 }
 
 /// catch 体（不进闭包）：有没有调用失败呈现、有没有再抛。
-class _CatchBodyScan extends RecursiveAstVisitor<void> {
+class _CatchBodyScan extends CodeVisitor {
   bool reports = false;
   bool throws = false;
 

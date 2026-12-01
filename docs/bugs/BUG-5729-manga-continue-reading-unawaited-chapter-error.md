@@ -45,3 +45,10 @@
     `_loadOnlineBookFromShelf` 的失败呈现是整页「加载失败」态，进账本写明理由。歌词页不属于这套约定的
     `_loadLyricsPageUnguarded` 改名 `_loadLyricsPageBody`。自动装载的「装上了」判据收进 guard 的 `succeeded`
     （`mounted && !_chapterNotDownloaded`），widget 测试按「失败 → 装上 → 再失败」断言提示再出现。
+  - 第四轮复审收紧「会呈现失败的 try」：只认同一函数体内、主体包住原语值的**最内层带 catch 的 try**，它要有接住
+    `Exception` 的子句，且**每个** catch 子句都调 `reportMangaChapterNavigationFailure`、不 `throw` / `rethrow`（前一子句
+    静默吞或再抛、内层空吞外层呈现，都报）；try 判据只认 `await`（async 函数在 try 里 `return` 的 Future 失败不进本函数
+    catch），guard / `...Unguarded` 判据照旧认 return / 箭头体；`await (c ? a : b)` 两支都算直接在 await 下。作品页开章的
+    `on OnlineMangaUnavailable` 子句先挂好重试态（`_challengeRetry` / `_refreshError`），再走
+    `reportMangaChapterNavigationFailure('openChapter[<reason>]', source: 'MangaSeriesPage')`。规则的访问器改继承
+    develop 的 `CodeVisitor`（不进文档注释）。
