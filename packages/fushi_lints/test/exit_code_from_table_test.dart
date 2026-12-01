@@ -109,6 +109,51 @@ ExitCode g() => _id(70);
               t.lintAt(src, '_id', occurrence: 2),
             ]);
           },
+      'decoySeed_uncheckedConversionToTypeParameter_reported':
+          (ExitCodeFromTableTest t) async {
+            // 调用点拿进了 ExitCode 值（T 被 seed 当值喂到），判不出来；体内的转换在声明处判。
+            const String src = '''
+import 'package:fushi_cli/cli_output.dart';
+
+T launder<T>(T seed, Object y) => <Object?>[y].cast<T>().first;
+
+class Box<T> {
+  Box(this.seed);
+  final T seed;
+  T forge(Object y) => <Object?>[y].cast<T>().first;
+}
+
+List<T> a<T>(T seed, List<Object?> ys) => List<T>.from(ys);
+List<T> a2<T>(T seed, List<Object?> ys) => List.from(ys);
+Iterable<T> b<T>(T seed, List<Object?> ys) => Iterable.castFrom<Object?, T>(ys);
+Iterable<T> c<T>(T seed, List<Object?> ys) => ys.whereType<T>();
+
+ExitCode f() => launder<ExitCode>(kExitOk, 70);
+ExitCode g() => Box<ExitCode>(kExitOk).forge(70);
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'T>().first', length: 1),
+              t.lintAt(src, 'T>().first', occurrence: 1, length: 1),
+              t.lintAt(src, 'T>.from', length: 1),
+              t.lintAt(src, 'List.from', length: 'List'.length),
+              t.lintAt(src, 'T>(ys)', length: 1),
+              t.lintAt(src, 'T>();', length: 1),
+            ]);
+          },
+      'typeParameterFedAsValue_clean': (ExitCodeFromTableTest t) async {
+        await t.assertNoDiagnostics('''
+class Slot<T> {
+  Slot(this.value);
+  final T value;
+}
+
+Slot<T> wrap<T>(T v) => Slot<T>(v);
+Future<T> later<T>(T v) => Future<T>.value(v);
+Iterable<T> each<T>(List<T> xs) => xs.map((T x) => x);
+Future<T> serial<T>(Future<void> tail, Future<T> Function() body) =>
+    tail.then((_) => body());
+''');
+      },
       'processExit_bareInt_reported': (ExitCodeFromTableTest t) async {
         const String src = '''
 import 'dart:io';

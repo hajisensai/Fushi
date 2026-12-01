@@ -20,8 +20,10 @@ abstract final class ExitCodeFromTable {
   /// `T id<T>(Object? x) => x as T` 的 `id<ExitCode>(70)` 与推断出的 `id(70)`）。
   static const String uncheckedInstantiation = 'unchecked_instantiation';
 
-  /// 作用域内的运行期类型检查落在类型形参上（`x as T`、`x is T`、`T t` 模式……）：调用方把
-  /// T 定成 [exitCodeType] 就是一次伪造。这条在声明处管，不论调用方怎么实例化。
+  /// 作用域内未检查地转成类型形参：运行期类型检查落在类型形参上（`x as T`、`x is T`、`T t`
+  /// 模式……），或把类型形参交给不收它当值的泛型（`cast<T>()`、`List<T>.from`、
+  /// `castFrom<_, T>`、`whereType<T>()`）。调用方把 T 定成 [exitCodeType] 就是一次伪造。
+  /// 这条在声明处管，不论调用方怎么实例化（签名里另收 `T seed` 当幌子也一样）。
   static const String typeParameterTest = 'type_parameter_test';
 
   /// 绕过表直接给进程设退出码：`dart:io` 的 `exit(…)` / `exitCode = …` 的值静态类型不是

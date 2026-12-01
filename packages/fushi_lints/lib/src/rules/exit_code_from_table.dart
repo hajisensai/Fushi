@@ -28,16 +28,21 @@ import '../ratchet.dart';
 ///   （`List.from(Iterable elements)` 不收 `E`，`List.filled(n, E fill)` 收）。
 ///   `Future.value(kExitOk)`、`then((_) => kExitOk)`、`fold<ExitCode>(kExitOk, …)` 都是拿进
 ///   `ExitCode` 值，不算；
-/// - [ExitCodeFromTable.typeParameterTest]：作用域内对类型形参做运行期检查（`x as T`、`x is T`）——
-///   这是上一条里「被调方内部未检查地转」在作用域内的声明处，不论谁来实例化都判；
+/// - [ExitCodeFromTable.typeParameterTest]：作用域内「未检查地转成类型形参」——这是上一条里
+///   「被调方内部未检查地转」在作用域内的声明处，不论谁来实例化都判。两种写法：对类型形参做
+///   运行期检查（`x as T`、`x is T`、`T t` 模式），以及把类型形参交给上一条那种不收它当值的
+///   泛型（`<Object?>[y].cast<T>()`、`List<T>.from(ys)`、`Iterable.castFrom<Object?, T>(ys)`、
+///   `ys.whereType<T>()`）。所以在签名里另收一个 `T seed` 当幌子（`launder<ExitCode>(kExitOk, 70)`
+///   在调用点看是拿进了 `ExitCode` 值）也躲不过：体内那次转换在声明处就判了；
 /// - [ExitCodeFromTable.processExit]：`dart:io` 的 `exit(…)` / `exitCode = …` 收的值静态类型不是
 ///   `ExitCode`（绕过表直接给进程设数字）。
 ///
 /// 不算：类型标注（返回类型 `Future<ExitCode>`、`ExitCode Function(…)` 签名、变量 / 字段 / 形参
 /// 的类型）、集合字面量的类型实参（`<ExitCode>[…]`，元素静态检查）——这些都不在运行期认值。
 ///
-/// 边界：被调方声明在作用域外、又特意在签名里多收一个 `T` 当幌子（`T id<T>(Object? x, [T? _])`）
-/// 再在体内转的，按签名判不出来；作用域外的这种帮手需要专门写，本仓没有。
+/// 边界：被调方声明在作用域**外**（体不在扫描范围）、又特意在签名里多收一个 `T` 当幌子
+/// （`T id<T>(Object? x, [T? _])`）再在体内转的，按签名判不出来；作用域外的这种帮手需要专门
+/// 写，本仓没有。
 class ExitCodeFromTableRule extends RatchetedRule {
   ExitCodeFromTableRule()
     : super(ExitCodeFromTable.ledger, description: '退出码只取 cli_output.dart 的表');
@@ -355,7 +360,12 @@ class _Collector extends CodeVisitor {
     );
   }
 
-  /// 实参含 `ExitCode` 的类型形参里，有一个在声明签名的值形参里一处都不当值出现就报。
+  /// 被调方声明的某个类型形参在值形参里一处都不当值出现（交出来的这类值只能是被调方内部
+  /// 未检查地转出来的），而调用点给它的实参：
+  /// - 含 `ExitCode` → [ExitCodeFromTable.uncheckedInstantiation]（这一次就是伪造）；
+  /// - 含作用域内的类型形参（`<Object?>[y].cast<T>()`、`List<T>.from(ys)`、`whereType<T>()`）→
+  ///   [ExitCodeFromTable.typeParameterTest]：与 `x as T` 同一判据，在声明处管，不论谁来把 T
+  ///   定成 `ExitCode`（外层再拿一个 `T seed` 当幌子也躲不过）。
   void _judge(
     List<TypeParameterElement> formals,
     List<DartType> params,
@@ -365,19 +375,33 @@ class _Collector extends CodeVisitor {
   ) {
     if (actuals == null || actuals.length != formals.length) return;
     for (int i = 0; i < formals.length; i++) {
-      if (!ExitCodeFromTableRule.containsExitCode(actuals[i])) continue;
+      final DartType actual = actuals[i];
+      final bool forged = ExitCodeFromTableRule.containsExitCode(actual);
+      if (!forged && !ExitCodeFromTableRule.containsTypeParameter(actual)) {
+        continue;
+      }
       final TypeParameterElement formal = formals[i];
       if (params.any((DartType t) => _asValue(t, formal))) continue;
       final List<TypeAnnotation>? written = explicit?.arguments;
       final bool isWritten = written != null && i < written.length;
+      final String where = isWritten ? '' : ' (inferred here)';
       sites.add(
-        RuleSite(
-          isWritten ? written[i] : inferredAt,
-          ExitCodeFromTable.uncheckedInstantiation,
-          'the ExitCode type argument${isWritten ? '' : ' (inferred here)'} '
-          "is not fed by any ExitCode-typed parameter, so the callee's "
-          'ExitCode values come from an unchecked cast.',
-        ),
+        forged
+            ? RuleSite(
+                isWritten ? written[i] : inferredAt,
+                ExitCodeFromTable.uncheckedInstantiation,
+                'the ExitCode type argument$where is not fed by any '
+                "ExitCode-typed parameter, so the callee's ExitCode values "
+                'come from an unchecked cast.',
+              )
+            : RuleSite(
+                isWritten ? written[i] : inferredAt,
+                ExitCodeFromTable.typeParameterTest,
+                'the type-parameter type argument$where is not fed by any '
+                'parameter of that type, so the callee converts values to it '
+                'unchecked; instantiated with ExitCode it lets any int '
+                'through.',
+              ),
       );
     }
   }
