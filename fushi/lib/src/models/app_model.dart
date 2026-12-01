@@ -1149,6 +1149,8 @@ class AppModel
   DatabaseSession? get databaseSessionForTesting => _session;
 
   /// Test seam：标成「初始化已完成」（只接了数据库的测试要验证关库信号把它置回 false 时用）。
+  /// 与生产同一条不变式「初始化完成 ⇒ 偏好已装载」（存储只读判据据此读偏好）：先
+  /// [wirePreferencesForTesting]。
   @visibleForTesting
   void markInitialisedForTesting() => _isInitialised = true;
 
@@ -3882,7 +3884,9 @@ class AppModel
       );
 
   /// 已迁移只读态的偏好（Fushi 迁移 P1-4，见 [MigrationReadonlyPref]）。只给
-  /// [storageReadonly] 与初始化收尾（那时判据的「初始化完成」一项还没置位）读；
+  /// [storageReadonly] 的判据读，且只在「初始化完成」一项为真之后（判据里短路在它
+  /// 后面）：初始化完成的每条路径都先交出已装载的偏好（[_adoptLoadedPrefs]），所以这里
+  /// 直接读 [prefsRepo]，没装载就抛——不存在「偏好没装载、当它不是只读」的默认分支。
   /// 别处一律读 [storageReadonly]。置位后本启动周期内：不自启互联/Yomitan 服务、
   /// 不跑自动同步与后台写手。
   ///
@@ -3890,12 +3894,9 @@ class AppModel
   /// 老包（`app.hibiki.reader`）时才生效——否则 Fushi 导入完成后会误锁自己。
   /// 顺序有意：先查偏好（测试夹具里 [packageInfo] 是未初始化的 late 字段，
   /// 偏好为 false 时短路，不触发 LateInitializationError）。
-  bool get _migrationReadonlyPref {
-    final PreferencesRepository? prefs = _prefsRepo;
-    return prefs != null &&
-        MigrationReadonlyPref.read(prefs) &&
-        packageInfo.packageName == kHibikiPackageName;
-  }
+  bool get _migrationReadonlyPref =>
+      MigrationReadonlyPref.read(prefsRepo) &&
+      packageInfo.packageName == kHibikiPackageName;
 
   /// BUG-815: the currently-running [_initialiseOnce] future, or null when no
   /// init is in flight. [initialise] uses it to serialise concurrent callers so
