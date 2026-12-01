@@ -2488,6 +2488,7 @@ class LivePositionWriteOutcome {
   };
 
   /// 解析失败（非 Map、缺字段、`result` 未知）返回 null，不抛；调用方按「未确认」处理。
+  @remoteJsonParser
   static LivePositionWriteOutcome? tryParse(Object? json) {
     if (json is! Map) return null;
     final LiveWriteResult? result = _liveWriteResultOf(json['result']);
@@ -2518,6 +2519,7 @@ class LiveBookProgressWriteOutcome {
   };
 
   /// 解析失败（非 Map、缺 `progress`、`result` 未知）返回 null，不抛。
+  @remoteJsonParser
   static LiveBookProgressWriteOutcome? tryParse(Object? json) {
     if (json is! Map) return null;
     final LiveWriteResult? result = _liveWriteResultOf(json['result']);
@@ -3617,6 +3619,7 @@ class RemoteVideoStreamUrls {
   /// 退回只用 [subtitleUrl] / [subtitleFileName] 这一条的旧行为。
   final List<RemoteVideoSidecarSubtitle> sidecarSubtitles;
 
+  @remoteJsonParser
   static RemoteVideoStreamUrls fromJson(Map<String, Object?> json) {
     final String streamUrl = json['url']?.toString() ?? '';
     final String? subtitleUrl = json['subtitleUrl']?.toString();
