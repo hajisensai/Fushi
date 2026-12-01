@@ -47,7 +47,10 @@ import '../test_flow/dist_plan.dart'
         isDistItestPath,
         isDistPackageDir,
         isSafeDistAnalyzePath,
+        isSafeDistAnalyzeRepoPath,
         isSafeDistTestPath,
+        kDistAnalyzeOptions,
+        kDistAnalyzeTools,
         kDistAppPackage,
         kDistItestCapability,
         kDistPackageOption,
@@ -1043,19 +1046,14 @@ class SshSchedRemote implements SchedRemote {
           input: '${units.join('\n')}\n',
         );
       case SchedAnalyzeWork():
-        final List<String> paths = units.isEmpty ? work.paths : units;
-        for (final String p in paths) {
-          if (!isSafeDistAnalyzePath(p)) {
-            throw DistWorkerError('refusing to send unsafe analyze path "$p"');
-          }
-        }
+        final String input = _analyzeInput(work);
         return (
           remote: _shim
               ? shimRequest('analyze', <String>[slotWord, ...work.options])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
                     'bash fushi/tool/dist_test/worker_analyze.sh '
                     '${work.options.map(shellQuote).join(' ')}',
-          input: paths.isEmpty ? '' : '${paths.join('\n')}\n',
+          input: input,
         );
       case SchedBuildWork():
         // Builds download (Gradle, CMake): the prepare environment.
@@ -1070,6 +1068,46 @@ class SshSchedRemote implements SchedRemote {
           input: '',
         );
     }
+  }
+
+  /// What worker_analyze.sh reads on stdin for [work]: the line
+  /// `<tool> <dir>`, then one checkout-relative path per line. A
+  /// generation-11 client's work ([SchedAnalyzeWork.legacy]) goes in that
+  /// generation's form (paths relative to fushi/ only), which its snapshot's
+  /// script reads. Throws [DistWorkerError] for anything the script would
+  /// refuse.
+  static String _analyzeInput(SchedAnalyzeWork work) {
+    for (final String o in work.options) {
+      if (!kDistAnalyzeOptions.contains(o)) {
+        throw DistWorkerError('refusing to send analyze option "$o"');
+      }
+    }
+    if (work.legacy) {
+      final List<String> paths = <String>[
+        for (final String p in work.paths)
+          p.startsWith('$kDistAppPackage/')
+              ? p.substring(kDistAppPackage.length + 1)
+              : p,
+      ];
+      for (final String p in paths) {
+        if (!isSafeDistAnalyzePath(p)) {
+          throw DistWorkerError('refusing to send unsafe analyze path "$p"');
+        }
+      }
+      return paths.isEmpty ? '' : '${paths.join('\n')}\n';
+    }
+    if (!kDistAnalyzeTools.contains(work.tool) || !isDistPackageDir(work.dir)) {
+      throw DistWorkerError(
+        'refusing to send analyze "${work.tool}" in "${work.dir}"',
+      );
+    }
+    for (final String p in work.paths) {
+      if (!isSafeDistAnalyzeRepoPath(p)) {
+        throw DistWorkerError('refusing to send unsafe analyze path "$p"');
+      }
+    }
+    return '${work.tool} ${work.dir}\n'
+        '${work.paths.map((String p) => '$p\n').join()}';
   }
 
   Future<void> _killRemote(_Slot s) async {

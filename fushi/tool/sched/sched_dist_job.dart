@@ -1856,7 +1856,8 @@ Future<_SingleOutcome> _singleRound(
             start: DateTime.now(),
             file: File('${log.dir.path}/$what.${e.node}.log'),
           );
-          log.say('[${e.node}] ${build?.label ?? 'flutter analyze'}');
+          final String? analyze = work is SchedAnalyzeWork ? work.label : null;
+          log.say('[${e.node}] ${build?.label ?? analyze ?? 'analyze'}');
         case SchedRemoteLine():
           remote[e.task]?.file.writeAsStringSync(
             '${e.line}\n',
