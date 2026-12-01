@@ -27,7 +27,7 @@ void main() {
   /// 建一个 v162 库，造两个合集 + 两个视频，返回 (路径, 合集 a, 合集 b)。
   Future<(String, int, int)> createDbAt(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
+    final FushiDatabase original = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -77,7 +77,7 @@ void main() {
     raw.execute('PRAGMA user_version = 161');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -194,7 +194,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final (String path, int a, int _) = await createDbAt(directory);
-    final FushiDatabase seeded = FushiDatabase.atFile(
+    final FushiDatabase seeded = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -219,7 +219,7 @@ void main() {
     raw.execute('PRAGMA user_version = 161');
     raw.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.atFile(
+    final FushiDatabase reopened = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );

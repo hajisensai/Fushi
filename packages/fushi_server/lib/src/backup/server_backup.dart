@@ -33,7 +33,6 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
-import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
@@ -163,14 +162,9 @@ class ServerBackupManifest {
   }
 }
 
-/// 本构建的数据库 schema 版本。
-int currentServerSchemaVersion() {
-  final FushiDatabase probe = FushiDatabase.forTesting(NativeDatabase.memory());
-  final int v = probe.schemaVersion;
-  // 没跑过查询的库不会真打开连接；close 只是放掉执行器。
-  probe.close();
-  return v;
-}
+/// 本构建的数据库 schema 版本（`FushiDatabase.schemaVersion` 的唯一来源，不必开一个
+/// 探针库去问）。
+int currentServerSchemaVersion() => kFushiDbSchemaVersion;
 
 /// 生成一份备份到 [output]（先写 `.partial`，成功后改名）。返回写出的文件。
 ///

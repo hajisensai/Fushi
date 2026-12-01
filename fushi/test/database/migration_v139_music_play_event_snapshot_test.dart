@@ -35,7 +35,10 @@ void main() {
 
   Future<String> createDbAt(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     await db.customSelect('SELECT 1').get();
     await db.close();
     return path;
@@ -64,7 +67,7 @@ void main() {
     expect(columnsOf(raw), isNot(contains('source_kind')));
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -90,7 +93,7 @@ void main() {
     // 重跑 v139 步：列已在，不得报错。
     probe.execute('PRAGMA user_version = 138');
     probe.dispose();
-    final FushiDatabase again = FushiDatabase.atFile(
+    final FushiDatabase again = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -104,7 +107,7 @@ void main() {
 
     setUp(() async {
       directory = Directory.systemTemp.createTempSync('music139q');
-      db = FushiDatabase.atFile(
+      db = FushiDatabase.forTestingFile(
         '${directory.path}/test.db',
         isMainProcess: false,
       );

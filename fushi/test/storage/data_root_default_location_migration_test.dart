@@ -78,7 +78,9 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsBytesSync(<int>[9]);
 
-    final FushiDatabase db = FushiDatabase(supportRoot.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      supportRoot.path,
+    );
     try {
       await db.insertEpubBook(
         EpubBooksCompanion.insert(
@@ -118,7 +120,7 @@ void main() {
   }
 
   Future<Map<String, String?>> dbSnapshot(String supportDir) async {
-    final FushiDatabase db = FushiDatabase(supportDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(supportDir);
     try {
       final EpubBookRow b = (await db.getAllEpubBooks()).single;
       final VideoBookRow v = (await db.allVideoBooks()).single;

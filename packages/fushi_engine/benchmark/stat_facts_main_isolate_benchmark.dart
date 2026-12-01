@@ -16,7 +16,7 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 Future<void> main(List<String> args) async {
   final int segmentCount = args.isEmpty ? 120000 : int.parse(args.first);
   final Directory dir = await Directory.systemTemp.createTemp('stat_bench_');
-  final FushiDatabase db = FushiDatabase(dir.path);
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
   try {
     await _seed(db, segmentCount);
     // 空载对照：同一个 1 ms Timer 什么都不做时的最大间隔（Windows 默认计时器粒度约

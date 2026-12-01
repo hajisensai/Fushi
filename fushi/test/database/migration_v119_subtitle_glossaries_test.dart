@@ -24,7 +24,10 @@ void main() {
   /// 建当前 schema 的库写入一条存量角色行，再退回 v118 形态（去列、删表）。
   Future<String> createV118Db(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     await db.upsertVideoMetadataCharacters(<VideoMetadataCharactersCompanion>[
       VideoMetadataCharactersCompanion.insert(
         characterKey: 'character:mal:7',
@@ -57,7 +60,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await createV118Db(directory);
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -135,7 +138,7 @@ void main() {
     probe.execute('PRAGMA user_version = 118');
     probe.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.atFile(
+    final FushiDatabase reopened = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );

@@ -27,7 +27,9 @@ Future<void> launchFushiTestApp({
   await migrateLegacySupportDir();
   await recoverLegacyMacosPrefsFromSharedPreferences();
   final AppPaths paths = await AppPaths.resolve();
-  final FushiDatabase db = FushiDatabase(paths.supportRoot.path);
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(
+    paths.supportRoot.path,
+  );
   try {
     // 已走完引导、首帧一次性提示都已处理的安装（见 existingInstallSeedPrefs）；
     // 要测某个提示本身的用例用 [seedPrefs] 覆盖对应的键。

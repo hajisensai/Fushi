@@ -16,6 +16,7 @@ const SourceLibraryRow _source = SourceLibraryRow(
   id: 1,
   label: 'Anime',
   mediaKind: 'video',
+  lastScanId: 0,
   transport: 'local',
   rootPath: '/videos',
   recursive: true,

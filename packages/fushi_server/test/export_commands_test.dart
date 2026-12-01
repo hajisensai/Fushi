@@ -34,7 +34,9 @@ void main() {
     await ServerConfig.defaults(dataDir: dataDir).save(configFile);
     paths = ServerPaths(dataDir);
     await paths.ensureLayout();
-    final FushiDatabase db = FushiDatabase(paths.support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      paths.support.path,
+    );
     await db.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
         name: 'JMdict',
@@ -99,7 +101,7 @@ void main() {
     expect(r['bytes'], greaterThan(0));
 
     final Directory other = await Directory(p.join(tmp.path, 'other')).create();
-    final FushiDatabase otherDb = FushiDatabase(other.path);
+    final FushiDatabase otherDb = FushiDatabase.forTestingDirectory(other.path);
     final Directory otherRoot = Directory(p.join(other.path, 'dicts'));
     await SyncAssetPackageService(db: otherDb).importDictionaryPackage(
       packageFile: File(target),

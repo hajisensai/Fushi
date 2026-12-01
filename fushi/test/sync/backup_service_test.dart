@@ -217,7 +217,7 @@ void main() {
     test('createBackup produces valid zip with db and metadata', () async {
       // Use an on-disk DB so VACUUM INTO or fallback works
       final dbDir = await Directory.systemTemp.createTemp('backup_export_');
-      final onDiskDb = FushiDatabase(dbDir.path);
+      final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
       try {
         // Insert a book so the metadata has a real count
         await onDiskDb.insertEpubBook(
@@ -259,7 +259,7 @@ void main() {
     test('createBackup strips sync credentials from the DB copy '
         '(HBK-AUDIT-012)', () async {
       final dbDir = await Directory.systemTemp.createTemp('backup_creds_');
-      final onDiskDb = FushiDatabase(dbDir.path);
+      final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
       try {
         await onDiskDb.setPref('sync_dropbox_token', 's:SECRET_TOKEN');
         await onDiskDb.setPref('sync_ftp_password', 's:hunter2');
@@ -284,7 +284,7 @@ void main() {
           'backup_creds_r_',
         );
         await File('${restoreDir.path}/fushi.db').writeAsBytes(dbBytes);
-        final restored = FushiDatabase(restoreDir.path);
+        final restored = FushiDatabase.forTestingDirectory(restoreDir.path);
         try {
           // Credentials must be gone.
           expect(await restored.getPref('sync_dropbox_token'), isNull);
@@ -310,7 +310,7 @@ void main() {
     test('createBackup 保留标识里带 secret / token / password 的书的听书进度与改名'
         '（BUG-5618）', () async {
       final dbDir = await Directory.systemTemp.createTemp('backup_shape_');
-      final onDiskDb = FushiDatabase(dbDir.path);
+      final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
       const Map<String, String> contentPrefs = <String, String>{
         'audiobook_pos_The Secret Garden': 'i:123456',
         'audiobook_pos_at_The Secret Garden': 'i:1700000000000',
@@ -357,7 +357,7 @@ void main() {
           'backup_shape_r_',
         );
         await File('${restoreDir.path}/fushi.db').writeAsBytes(dbBytes);
-        final restored = FushiDatabase(restoreDir.path);
+        final restored = FushiDatabase.forTestingDirectory(restoreDir.path);
         try {
           for (final MapEntry<String, String> e in contentPrefs.entries) {
             expect(
@@ -389,7 +389,7 @@ void main() {
       'createBackup strips dictionary state without touching source DB',
       () async {
         final dbDir = await Directory.systemTemp.createTemp('backup_dict_');
-        final onDiskDb = FushiDatabase(dbDir.path);
+        final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
         try {
           await onDiskDb.upsertDictionaryMeta(
             DictionaryMetadataCompanion.insert(
@@ -424,7 +424,7 @@ void main() {
             'backup_dict_r_',
           );
           await File('${restoreDir.path}/fushi.db').writeAsBytes(dbBytes);
-          final restored = FushiDatabase(restoreDir.path);
+          final restored = FushiDatabase.forTestingDirectory(restoreDir.path);
           try {
             expect(await restored.getAllDictionaryMetadata(), isEmpty);
             expect(await restored.getAllDictionaryHistory(), isEmpty);
@@ -450,7 +450,7 @@ void main() {
         final dictDir = await Directory.systemTemp.createTemp(
           'backup_dict_resources_',
         );
-        final onDiskDb = FushiDatabase(dbDir.path);
+        final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
         try {
           await Directory(
             '${dictDir.path}/JMdict/media',
@@ -509,7 +509,7 @@ void main() {
             zipPath: outputPath,
             dictionaryResourceDirectory: restoredDictDir.path,
           );
-          final restored = FushiDatabase(restoreDir.path);
+          final restored = FushiDatabase.forTestingDirectory(restoreDir.path);
           try {
             expect(await restored.getAllDictionaryMetadata(), hasLength(1));
             // BUG-832: recent-lookup history is a private usage trace and is
@@ -554,7 +554,7 @@ void main() {
         final missingDictDir = Directory(
           '${tmpDir.path}/missing_dictionary_resources',
         );
-        final onDiskDb = FushiDatabase(dbDir.path);
+        final onDiskDb = FushiDatabase.forTestingDirectory(dbDir.path);
         try {
           await Directory(
             '${missingDictDir.path}/download_temp',
@@ -600,7 +600,7 @@ void main() {
             'backup_dict_missing_r_',
           );
           await File('${restoreDir.path}/fushi.db').writeAsBytes(dbBytes);
-          final restored = FushiDatabase(restoreDir.path);
+          final restored = FushiDatabase.forTestingDirectory(restoreDir.path);
           try {
             expect(await restored.getAllDictionaryMetadata(), isEmpty);
             expect(await restored.getAllDictionaryHistory(), isEmpty);
@@ -623,7 +623,7 @@ void main() {
       final srcDir = await Directory.systemTemp.createTemp(
         'backup_no_dict_src_',
       );
-      final srcDb = FushiDatabase(srcDir.path);
+      final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
       try {
         final service = BackupService(
           db: srcDb,
@@ -755,7 +755,7 @@ void main() {
     test('export then import round-trip preserves database content', () async {
       // Source DB on disk: insert a book and a reading statistic.
       final srcDir = await Directory.systemTemp.createTemp('backup_src_');
-      final srcDb = FushiDatabase(srcDir.path);
+      final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
       try {
         await srcDb.insertEpubBook(
           EpubBooksCompanion.insert(
@@ -800,7 +800,7 @@ void main() {
           zipPath: '${tmpDir.path}/round_trip.zip',
         );
 
-        final restored = FushiDatabase(dstDir.path);
+        final restored = FushiDatabase.forTestingDirectory(dstDir.path);
         try {
           final books = await restored.getAllEpubBooks();
           expect(books, hasLength(1));
@@ -857,7 +857,7 @@ void main() {
           'fushi_strip_src_',
         );
         addTearDown(() => cleanupTempDir(srcDir));
-        final srcDb = FushiDatabase(srcDir.path);
+        final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
         // Seed every device-local key with a sentinel value.
         for (final String key in SyncRepository.deviceLocalPrefKeys.keys) {
           await srcDb.setPref(key, 'sentinel-$key');
@@ -899,7 +899,7 @@ void main() {
           zipPath: zipPath,
         );
 
-        final dstDb = FushiDatabase(dstDir.path);
+        final dstDb = FushiDatabase.forTestingDirectory(dstDir.path);
         addTearDown(dstDb.close);
         for (final String key in SyncRepository.deviceLocalPrefKeys.keys) {
           expect(
@@ -950,7 +950,7 @@ void main() {
       // credential owned by another subsystem travelled in the clear.
       final srcDir = await Directory.systemTemp.createTemp('fushi_ns_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final srcDb = FushiDatabase(srcDir.path);
+      final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
       const Map<String, String> credentials = <String, String>{
         'media_source_secret_1': 'BASE64-SFTP-PASSWORD',
         'media_source_secret_2': 'BASE64-PRIVATE-KEY-PEM',
@@ -983,7 +983,7 @@ void main() {
         zipPath: zipPath,
       );
 
-      final dstDb = FushiDatabase(dstDir.path);
+      final dstDb = FushiDatabase.forTestingDirectory(dstDir.path);
       addTearDown(dstDb.close);
       for (final String key in credentials.keys) {
         expect(
@@ -1005,7 +1005,7 @@ void main() {
         // snapshot was taken BEFORE the writer learned to skip credentials.
         final srcDir = await Directory.systemTemp.createTemp('fushi_ps_src_');
         addTearDown(() => cleanupTempDir(srcDir));
-        final srcDb = FushiDatabase(srcDir.path);
+        final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
         final int nowMs = DateTime.now().millisecondsSinceEpoch;
         final int profileId = await srcDb.insertProfile(
           ProfilesCompanion.insert(
@@ -1058,7 +1058,7 @@ void main() {
           zipPath: zipPath,
         );
 
-        final dstDb = FushiDatabase(dstDir.path);
+        final dstDb = FushiDatabase.forTestingDirectory(dstDir.path);
         addTearDown(dstDb.close);
         final List<ProfileSettingRow> rows = await dstDb.getProfileSettings(
           profileId,
@@ -1089,7 +1089,7 @@ void main() {
         // wipe the importing device's own SFTP password / API keys.
         final srcDir = await Directory.systemTemp.createTemp('fushi_sym_src_');
         addTearDown(() => cleanupTempDir(srcDir));
-        final srcDb = FushiDatabase(srcDir.path);
+        final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
         await srcDb.setPref('reader_font_size', '18');
         final zipDir = await Directory.systemTemp.createTemp('fushi_sym_zip_');
         addTearDown(() => cleanupTempDir(zipDir));
@@ -1104,7 +1104,7 @@ void main() {
         // The importing device already has its own credentials configured.
         final dstDir = await Directory.systemTemp.createTemp('fushi_sym_dst_');
         addTearDown(() => cleanupTempDir(dstDir));
-        final localDb = FushiDatabase(dstDir.path);
+        final localDb = FushiDatabase.forTestingDirectory(dstDir.path);
         const Map<String, String> localCredentials = <String, String>{
           'sync_webdav_password': 'LOCAL-WEBDAV-PW',
           'media_source_secret_1': 'LOCAL-SFTP-PASSWORD',
@@ -1121,7 +1121,7 @@ void main() {
           zipPath: zipPath,
         );
 
-        final dstDb = FushiDatabase(dstDir.path);
+        final dstDb = FushiDatabase.forTestingDirectory(dstDir.path);
         addTearDown(dstDb.close);
         for (final MapEntry<String, String> e in localCredentials.entries) {
           expect(
@@ -1148,7 +1148,7 @@ void main() {
         // ── This device: UI pref + profile + binding + sync + local book ──
         final curDir = await Directory.systemTemp.createTemp('fushi_keep_cur_');
         addTearDown(() => cleanupTempDir(curDir));
-        final curDb = FushiDatabase(curDir.path);
+        final curDb = FushiDatabase.forTestingDirectory(curDir.path);
         await curDb.setPref('reader_appearance', 'LOCAL'); // UI pref (keep)
         await curDb.setPref(
           'sync_backend_type',
@@ -1191,7 +1191,7 @@ void main() {
         // ── Backup from another device: different settings/profile/book ──
         final srcDir = await Directory.systemTemp.createTemp('fushi_keep_src_');
         addTearDown(() => cleanupTempDir(srcDir));
-        final srcDb = FushiDatabase(srcDir.path);
+        final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
         await srcDb.setPref('reader_appearance', 'BACKUP');
         await srcDb.insertProfile(
           ProfilesCompanion.insert(
@@ -1232,7 +1232,7 @@ void main() {
         );
         await BackupRestoreService.recoverPendingRestore(curDir.path);
 
-        final after = FushiDatabase(curDir.path);
+        final after = FushiDatabase.forTestingDirectory(curDir.path);
         addTearDown(after.close);
 
         // Settings + profiles + binding kept local:
@@ -1292,7 +1292,7 @@ void main() {
           'fushi_fresh_src_',
         );
         addTearDown(() => cleanupTempDir(srcDir));
-        final srcDb = FushiDatabase(srcDir.path);
+        final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
         await srcDb.setPref('reader_appearance', 'BACKUP');
         await srcDb.insertEpubBook(
           EpubBooksCompanion.insert(
@@ -1329,7 +1329,7 @@ void main() {
         );
         await BackupRestoreService.recoverPendingRestore(dstDir.path);
 
-        final after = FushiDatabase(dstDir.path);
+        final after = FushiDatabase.forTestingDirectory(dstDir.path);
         addTearDown(after.close);
         // Nothing local to preserve → backup applied verbatim (settings included).
         expect(await after.getPref('reader_appearance'), 'BACKUP');
@@ -1350,7 +1350,7 @@ void main() {
       () async {
         final dir = await Directory.systemTemp.createTemp('fushi_nobak_');
         addTearDown(() => cleanupTempDir(dir));
-        final db = FushiDatabase(dir.path);
+        final db = FushiDatabase.forTestingDirectory(dir.path);
         await db.setPref('reader_appearance', 'INTACT');
         await db.close();
 
@@ -1363,7 +1363,7 @@ void main() {
           dir.path,
         ); // must not throw
 
-        final after = FushiDatabase(dir.path);
+        final after = FushiDatabase.forTestingDirectory(dir.path);
         addTearDown(after.close);
         // DB untouched, sidecar cleaned up.
         expect(await after.getPref('reader_appearance'), 'INTACT');

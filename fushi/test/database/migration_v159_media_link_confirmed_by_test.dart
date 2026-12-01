@@ -21,7 +21,10 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('curator_v159');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     // 合集端点必须真实存在：v181 起迁移会清掉指向不存在合集 / 游戏的连接
     // （BUG-5457）。游戏端点换成键跨端稳定的单集视频。
     final MediaLinkEndpoint liveAnime = (
@@ -57,7 +60,7 @@ void main() {
     raw.execute('PRAGMA user_version = 158');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -84,7 +87,7 @@ void main() {
     );
     probe.execute('PRAGMA user_version = 158');
     probe.dispose();
-    final FushiDatabase reopened = FushiDatabase.atFile(
+    final FushiDatabase reopened = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );

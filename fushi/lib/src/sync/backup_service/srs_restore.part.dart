@@ -182,7 +182,12 @@ Future<_SrsRestoreUnits?> _prepareSrsRestoreUnits({
       }
     } else if (legacySrsTablesInFile(mainPath)) {
       // 2026-10-23 之前：SRS 表在备份主库里，只有 v1 事件 → JSONL，内核在临时协议 3 库里备好再读入。
-      final FushiDatabase src = FushiDatabase.atFile(mainPath);
+      // 只读出老形态的 SRS 表；合并路径传进来的 [backupDbPath] 已由调用方按包里
+      // 的源设备根迁过（restore.part.dart `mergeRestoreBackup`），这里不改写路径。
+      final FushiDatabase src = FushiDatabase.atFile(
+        mainPath,
+        hostContext: AppDatabaseHostContexts.backupBlob(StorageRootTable.none),
+      );
       try {
         final SrsBackupSource source = SrsBackupSource.database(src);
         int i = 0;
@@ -320,7 +325,10 @@ Future<void> _finishSrsRestoreInMainDb(
   String dbDirectory,
   List<Map<String, String>> pending,
 ) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase(
+    dbDirectory,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     for (final Map<String, String> pr in pending) {
       await insertSrsRestoredProfile(db, name: pr['name']!, uid: pr['uid']!);

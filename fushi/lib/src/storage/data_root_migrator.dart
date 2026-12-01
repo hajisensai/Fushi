@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart'
 import 'package:fushi/src/models/local_audio_manager.dart'
     show LocalAudioManager;
 import 'package:fushi/src/profile/profile_keys.dart' show ProfileKeys;
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/path_rebase_coverage.dart';
@@ -1213,7 +1214,10 @@ class DataRootMigrator {
     required String newSupportRoot,
     required Set<String>? documentsScopeEntries,
   }) async {
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase(
+      dbDirectory,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
       await rebaseOpenDatabasePaths(
         db: db,

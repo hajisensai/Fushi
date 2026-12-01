@@ -441,6 +441,7 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
     PrefValueCodec<T>? codec,
   }) : _codec = codec,
        isOpenNamespace = false,
+       retiredMovedTo = null,
        assert(
          prefix != '' || suffix != '' || marker != '',
          'a family needs a prefix, a suffix or a marker',
@@ -456,7 +457,46 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
        marker = '',
        _codec = codec,
        isOpenNamespace = true,
+       retiredMovedTo = null,
        assert(prefix != '', 'an open namespace needs a prefix');
+
+  const PrefKeyFamily._retired({
+    required this.prefix,
+    required this.suffix,
+    required this.marker,
+    required String movedTo,
+    required this.defaultValue,
+    required PrefValueCodec<T> codec,
+  }) : _codec = codec,
+       isOpenNamespace = false,
+       retiredMovedTo = movedTo,
+       assert(
+         prefix != '' || suffix != '' || marker != '',
+         'a family needs a prefix, a suffix or a marker',
+       ),
+       super(policy: PrefPolicy.local, kind: PrefKind.state);
+
+  /// 已退役的键族（第 3 批 F5 第二步）：这族的值已由 v183 迁移段搬进专用表 [movedTo]。
+  ///
+  /// 只允许 v183 段读；任何写入口遇到它都是编程错误（F5 写入口抛）；设置同步、Profile
+  /// 快照导入、备份合并收到这些键一律丢弃（旧版对端仍会发）。v183 的 `z99/verify` 断言
+  /// 它们在 `preferences` 与 `profile_settings` 里零行。策略按设备本地登记：从此不出境。
+  ///
+  /// 声明放在 fushi_core `kV183RetiredPrefKeyFamilies`（app 与服务端登记表共用），
+  /// 并删掉该族原来的声明。
+  static PrefKeyFamily<Object?> retired({
+    String prefix = '',
+    String suffix = '',
+    String marker = '',
+    required String movedTo,
+  }) => PrefKeyFamily<Object?>._retired(
+    prefix: prefix,
+    suffix: suffix,
+    marker: marker,
+    movedTo: movedTo,
+    defaultValue: null,
+    codec: const PrefUntypedCodec(),
+  );
 
   /// 开放命名空间：[prefix] 底下是**各自起名的键**（`src:<来源>:<设置名>`），还没逐个
   /// 登记进登记表。这条登记只给整个命名空间定策略的下限；成员在登记表看来仍是
@@ -507,6 +547,12 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
 
   /// 是不是开放命名空间（见 [PrefKeyFamily.openNamespace]）。
   final bool isOpenNamespace;
+
+  /// 已退役时值搬去的地方（表名，见 [PrefKeyFamily.retired]）；未退役为 null。
+  final String? retiredMovedTo;
+
+  /// 是不是已退役的键族（见 [PrefKeyFamily.retired]）。
+  bool get isRetired => retiredMovedTo != null;
 
   final PrefValueCodec<T>? _codec;
 

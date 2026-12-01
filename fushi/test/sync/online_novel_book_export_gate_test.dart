@@ -52,7 +52,7 @@ void main() {
 
     setUp(() async {
       root = await Directory.systemTemp.createTemp('online_novel_gate');
-      db = FushiDatabase(root.path);
+      db = FushiDatabase.forTestingDirectory(root.path);
     });
 
     tearDown(() async {
