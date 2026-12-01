@@ -141,6 +141,7 @@ class LnReaderManager extends ChangeNotifier {
   Future<void> _initialiseOnce() async {
     try {
       await _ensureImported();
+      await _reload();
     } on Object catch (error, stack) {
       _initialising = null;
       _loadError = error;
@@ -151,7 +152,7 @@ class LnReaderManager extends ChangeNotifier {
     }
     _loadError = null;
     _loadErrorStack = null;
-    await _reload();
+    _notify();
     if (refreshOnInitialise) unawaited(refreshStores());
   }
 

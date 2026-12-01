@@ -298,8 +298,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
   'lib/src/media/manga/library/online_manga_runtime_adapter.dart#_nextPageRequestId':
       'request id pairing page requests with the source runtime, in process',
-  'lib/src/media/novel/online/lnreader_manager.dart#_tempSeq':
-      'temporary file name suffix',
   // hook 事件流的序号：界面按它去重 / 排序，操作层回包不带它。
   'lib/src/mining/gal_hook_session_controller.dart#_eventId':
       'sequence number of in-process hook events, not on the wire',
