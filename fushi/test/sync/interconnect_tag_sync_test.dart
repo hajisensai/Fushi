@@ -824,6 +824,7 @@ void main() {
         mergeLockCredentials(
           (verifier: 'b', updatedAt: 3),
           (verifier: 'a', updatedAt: 3),
+          nowMs: 1000,
         ),
         (verifier: 'b', updatedAt: 3),
       );
@@ -831,6 +832,7 @@ void main() {
         mergeLockCredentials(
           (verifier: null, updatedAt: 3),
           (verifier: 'a', updatedAt: 3),
+          nowMs: 1000,
         ),
         (verifier: 'a', updatedAt: 3),
       );

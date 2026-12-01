@@ -104,12 +104,16 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           audiobookDelayAtPrefKey(identity),
           0,
         );
-        if (localAt > info.delayUpdatedAtMs) {
+        // 推 / 拉判定与落地原语同一判据（[syncStampNewer]：两侧毒戳按 0，BUG-3367 /
+        // BUG-5716）：本机存着毒戳时不再每轮推它，远端是毒戳时不再每轮白进拉取分支；
+        // 推上去的戳截到未来余量内。
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        if (syncStampNewer(localAt, info.delayUpdatedAtMs, nowMs: now)) {
           try {
             await backend.putRemoteAudiobookDelay(
               identity,
               localDelay,
-              localAt,
+              capFutureSyncStamp(localAt, nowMs: now),
             );
           } catch (e) {
             _rethrowIfAbortsRound(e);
@@ -117,7 +121,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               '[SyncOrchestrator] audiobook delay push "$identity" failed: $e',
             );
           }
-        } else if (info.delayUpdatedAtMs > localAt) {
+        } else if (syncStampNewer(info.delayUpdatedAtMs, localAt, nowMs: now)) {
           // 比较与写入同一事务（BUG-5610）：本轮清单是拉取前的快照，期间本机调轴
           // 写下的更新值不能被它盖掉；值与戳一次提交。
           await _db.applyStampedIntPrefIfNewer(

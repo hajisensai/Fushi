@@ -36,11 +36,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4906 条。点号进各自文件。
+> 共 4908 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5716](bugs/BUG-5716-audiobook-delay-poison-stamp.md) | 🚧 | 🚧 | 有声书调轴延迟在线同步的推/拉判定裸比较时间戳，毒戳会每轮推送 |
+| [BUG-5722](bugs/BUG-5722-sync-raw-stamp-compare-remaining.md) | 🚧 | 🚧 | 同步 / DAO 的 LWW 落地处仍有裸比较时间戳的实例，且没有机制阻止再写出来 |
+| [BUG-5721](bugs/BUG-5721-backup-merge-progress-not-via-kernel.md) | 🚧 | ✅ | 备份合并的进度类与学习事实段仍是与同步内核并行的一份 SQL |
+| [BUG-5716](bugs/BUG-5716-audiobook-delay-poison-stamp.md) | ✅ | 🚧 | 有声书调轴延迟在线同步的推/拉判定裸比较时间戳，毒戳会每轮推送 |
 | [BUG-5715](bugs/BUG-5715-sync-empty-collection-pruned.md) | 🚧 | 🚧 | 合集同步内核表达不了空合集：新建未放内容的合集不会同步到对端 |
 | [BUG-5698](bugs/BUG-5698-cloud-tags-legacy-carriers.md) | 🚧 | 🚧 | 云通道标签三份载体双写双读，旧载体待退役 |
 | [BUG-5697](bugs/BUG-5697-sync-kind-register-shape-column.md) | 🚧 | 🚧 | 同步种类描述表没有标注进度类种类的寄存器形态 |

@@ -647,12 +647,15 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   /// 合并结果与本地一致时还去 upsert 会让观察者每个防抖窗自激一轮、永不停歇。
   /// [newTagColors] 是远端标签定义的颜色：本机要新建该名标签时沿用它（已有标签
   /// 的颜色不动——颜色没有时钟，不跨端覆盖）。
+  ///
+  /// 毒戳纪律在内核里（[_mergeTagClocks]）：[nowMs] 缺省取当前时刻。
   Future<bool> mergeRemoteTagClocks(
     TagHostKind kind,
     String entryKey, {
     required Map<String, int> remoteAddedAt,
     Map<String, int> remoteTombstones = const <String, int>{},
     Map<String, int> newTagColors = const <String, int>{},
+    int? nowMs,
   }) => transaction(() async {
     final String tombstoneKind = tagTombstoneDomainOf(kind);
     final Map<String, int> localAdded = await _tagAddedAtByName(kind, entryKey);
@@ -665,6 +668,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       remoteAddedAt,
       localTomb,
       remoteTombstones,
+      nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
     );
     bool changed = false;
     for (final MapEntry<String, int> e in merged.present.entries) {
@@ -782,15 +786,21 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     };
   }
 
-  /// 把对端私密时钟并入宿主（逐戳取大）。**只在合并结果与本机不同时写库**，返回
+  /// 把对端私密时钟并入宿主（逐戳取大，毒戳纪律见 [mergePrivacyClocks]；[nowMs] 缺省取
+  /// 当前时刻）。**只在合并结果与本机不同时写库**，返回
   /// 是否改了：理由同 [mergeRemoteTagClocks]（表变更观察者会被无变化的写自激）。
   Future<bool> mergeRemotePrivacyClock(
     TagHostKind kind,
     String entryKey,
-    MediaPrivacyClock remote,
-  ) => transaction(() async {
+    MediaPrivacyClock remote, {
+    int? nowMs,
+  }) => transaction(() async {
     final MediaPrivacyClock local = await mediaPrivacyClock(kind, entryKey);
-    final MediaPrivacyClock merged = mergePrivacyClocks(local, remote);
+    final MediaPrivacyClock merged = mergePrivacyClocks(
+      local,
+      remote,
+      nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
     if (merged == local) return false;
     await into(mediaPrivacyFlags).insertOnConflictUpdate(
       MediaPrivacyFlagsCompanion.insert(
@@ -899,10 +909,15 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<bool> mergeRemoteNsfwClock(
     TagHostKind kind,
     String entryKey,
-    MediaNsfwClock remote,
-  ) => transaction(() async {
+    MediaNsfwClock remote, {
+    int? nowMs,
+  }) => transaction(() async {
     final MediaNsfwClock local = await mediaNsfwClock(kind, entryKey);
-    final MediaNsfwClock merged = mergeNsfwClocks(local, remote);
+    final MediaNsfwClock merged = mergeNsfwClocks(
+      local,
+      remote,
+      nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
     if (merged == local) return false;
     await into(mediaNsfwFlags).insertOnConflictUpdate(
       MediaNsfwFlagsCompanion.insert(
@@ -980,10 +995,15 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<bool> mergeRemoteLockClock(
     TagHostKind kind,
     String entryKey,
-    MediaLockClock remote,
-  ) => transaction(() async {
+    MediaLockClock remote, {
+    int? nowMs,
+  }) => transaction(() async {
     final MediaLockClock local = await mediaLockClock(kind, entryKey);
-    final MediaLockClock merged = mergeLockClocks(local, remote);
+    final MediaLockClock merged = mergeLockClocks(
+      local,
+      remote,
+      nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
     if (merged == local) return false;
     await into(mediaLockedFlags).insertOnConflictUpdate(
       MediaLockedFlagsCompanion.insert(
@@ -1015,10 +1035,13 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<void> setMediaLockCredential(String? verifier, {int? at}) =>
       transaction(() async {
         final MediaLockCredential? current = await mediaLockCredential();
-        int now = at ?? DateTime.now().millisecondsSinceEpoch;
-        if (current != null && now <= current.updatedAt) {
-          now = current.updatedAt + 1;
-        }
+        final int wall = DateTime.now().millisecondsSinceEpoch;
+        int now = at ?? wall;
+        // 已存戳按可信值看（毒戳按 0）：否则「已存毒戳 + 1」会把毒戳续写进本机的新口令。
+        final int stored = current == null
+            ? -1
+            : trustedStoredSyncStamp(current.updatedAt, nowMs: wall);
+        if (now <= stored) now = stored + 1;
         await into(mediaLockCredentials).insertOnConflictUpdate(
           MediaLockCredentialsCompanion.insert(
             credentialKey: _lockCredentialKey,
@@ -1030,22 +1053,31 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   /// 并入对端的口令记录（LWW，见 [mergeLockCredentials]）。只在结果与本机不同时
   /// 写库，返回是否改了。
-  Future<bool> mergeRemoteLockCredential(MediaLockCredential remote) =>
-      transaction(() async {
-        final MediaLockCredential? local = await mediaLockCredential();
-        final MediaLockCredential merged = local == null
-            ? remote
-            : mergeLockCredentials(local, remote);
-        if (merged == local) return false;
-        await into(mediaLockCredentials).insertOnConflictUpdate(
-          MediaLockCredentialsCompanion.insert(
-            credentialKey: _lockCredentialKey,
-            verifier: Value(merged.verifier),
-            updatedAt: merged.updatedAt,
-          ),
-        );
-        return true;
-      });
+  ///
+  /// 毒戳纪律见 [mergeLockCredentials]：时钟走快的设备设下的口令不会永远替换本机口令，
+  /// 本机已存的毒戳口令也会被下一次正常的修改盖掉。[nowMs] 缺省取当前时刻。
+  Future<bool> mergeRemoteLockCredential(
+    MediaLockCredential remote, {
+    int? nowMs,
+  }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final MediaLockCredential? local = await mediaLockCredential();
+    final MediaLockCredential merged = local == null
+        ? (
+            verifier: remote.verifier,
+            updatedAt: capFutureSyncStamp(remote.updatedAt, nowMs: now),
+          )
+        : mergeLockCredentials(local, remote, nowMs: now);
+    if (merged == local) return false;
+    await into(mediaLockCredentials).insertOnConflictUpdate(
+      MediaLockCredentialsCompanion.insert(
+        credentialKey: _lockCredentialKey,
+        verifier: Value(merged.verifier),
+        updatedAt: merged.updatedAt,
+      ),
+    );
+    return true;
+  });
 
   Future<int?> _tagIdByName(String name) async {
     final BookTagRow? row =
@@ -1137,7 +1169,9 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     required String overridesJson,
     required int updatedAt,
     required bool deleted,
+    int? nowMs,
   }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final Map<String, Object?> sparse = _decodeOverrideObject(overridesJson)
       ..removeWhere((String key, Object? value) => value == null);
     if (bookUid.isEmpty ||
@@ -1151,12 +1185,16 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     final MangaReaderOverrideRow? current = await getMangaReaderOverride(
       bookUid,
     );
-    if (current != null && current.updatedAt >= updatedAt) return false;
+    // 毒戳纪律（BUG-3367）：对端严格新于已存才落地，两侧毒戳按 0；落地戳截到未来余量内。
+    if (current != null &&
+        !syncStampNewer(updatedAt, current.updatedAt, nowMs: now)) {
+      return false;
+    }
     await into(mangaReaderOverrides).insertOnConflictUpdate(
       MangaReaderOverrideRow(
         bookUid: bookUid,
         overridesJson: jsonEncode(deleted ? <String, Object?>{} : sparse),
-        updatedAt: updatedAt,
+        updatedAt: capFutureSyncStamp(updatedAt, nowMs: now),
         deleted: deleted || sparse.isEmpty,
       ),
     );
@@ -1405,8 +1443,10 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<List<({String relativePath, String content, bool deleted})>>
   mergeRemoteBookCss(
     String bookUid,
-    Map<String, ({String content, bool deleted, int updatedAt})> remote,
-  ) => transaction(() async {
+    Map<String, ({String content, bool deleted, int updatedAt})> remote, {
+    int? nowMs,
+  }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final Map<String, BookCustomCssRow> localByPath =
         <String, BookCustomCssRow>{
           for (final BookCustomCssRow r in await getBookCssRows(bookUid))
@@ -1418,15 +1458,19 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
         e
         in remote.entries) {
       final BookCustomCssRow? local = localByPath[e.key];
-      // 远端严格更新才落地（相等 / 更旧不动，防每轮写放大 + 保留本地更新）。
-      if (local != null && local.updatedAt >= e.value.updatedAt) continue;
+      // 远端严格更新才落地（相等 / 更旧不动，防每轮写放大 + 保留本地更新）。两侧毒戳按 0、
+      // 落地截戳（BUG-3367）。
+      if (local != null &&
+          !syncStampNewer(e.value.updatedAt, local.updatedAt, nowMs: now)) {
+        continue;
+      }
       await into(bookCustomCss).insertOnConflictUpdate(
         BookCustomCssRow(
           bookUid: bookUid,
           relativePath: e.key,
           content: e.value.deleted ? '' : e.value.content,
           deleted: e.value.deleted,
-          updatedAt: e.value.updatedAt,
+          updatedAt: capFutureSyncStamp(e.value.updatedAt, nowMs: now),
         ),
       );
       changed.add((

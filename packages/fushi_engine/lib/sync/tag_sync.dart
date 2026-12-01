@@ -447,11 +447,19 @@ Future<TagManifest> loadLocalTagManifest(FushiDatabase db) async {
 
 /// 把对端清单并入本机 DB，返回实际改动的宿主数。解析不到本机宿主的条目跳过；
 /// 每个宿主的合并各自一个事务（按名 LWW，重放幂等）。
-Future<int> applyTagManifest(FushiDatabase db, TagManifest remote) async {
+///
+/// 跨设备时间戳纪律（BUG-3367）由各落地原语持有（[FushiDatabase.mergeRemoteTagClocks]
+/// 等）：[nowMs] 是它们共用的「现在」，缺省取当前时刻。
+Future<int> applyTagManifest(
+  FushiDatabase db,
+  TagManifest remote, {
+  int? nowMs,
+}) async {
+  final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   int changed = 0;
   // 口令摘要先于上锁标记落库：同一轮里锁到了、口令没到的窗口不存在。
   if (remote.lockCredential case final MediaLockCredential c) {
-    if (await db.mergeRemoteLockCredential(c)) changed++;
+    if (await db.mergeRemoteLockCredential(c, nowMs: now)) changed++;
   }
   if (remote.entries.isEmpty) return changed;
   final CollectionBookIdentityIndex identities =
@@ -519,19 +527,20 @@ Future<int> applyTagManifest(FushiDatabase db, TagManifest remote) async {
       remoteAddedAt: e.addedAt,
       remoteTombstones: e.tombstones,
       newTagColors: colors,
+      nowMs: now,
     );
     if (e.privacy case final MediaPrivacyClock p) {
-      if (await db.mergeRemotePrivacyClock(kind, localKey, p)) {
+      if (await db.mergeRemotePrivacyClock(kind, localKey, p, nowMs: now)) {
         didChange = true;
       }
     }
     if (e.nsfw case final MediaNsfwClock n) {
-      if (await db.mergeRemoteNsfwClock(kind, localKey, n)) {
+      if (await db.mergeRemoteNsfwClock(kind, localKey, n, nowMs: now)) {
         didChange = true;
       }
     }
     if (e.locked case final MediaLockClock l) {
-      if (await db.mergeRemoteLockClock(kind, localKey, l)) {
+      if (await db.mergeRemoteLockClock(kind, localKey, l, nowMs: now)) {
         didChange = true;
       }
     }
@@ -543,8 +552,19 @@ Future<int> applyTagManifest(FushiDatabase db, TagManifest remote) async {
 /// [remote] 是否已包含 [local] 的全部标签知识（逐宿主逐名：远端的加入 / 移除戳
 /// 不比本机旧）。true ⇒ client 无需 POST（避免每轮无谓回写）。宿主按 kind + 任一
 /// 身份键（主键或别名）对齐，游戏在两端主键不同时也不会被误判成「对端缺它」。
-bool tagManifestCovers(TagManifest remote, TagManifest local) {
-  if (!_lockCredentialCovers(remote.lockCredential, local.lockCredential)) {
+///
+/// 「不比本机旧」与落地同一口径（[syncStampCovers] / [compareSyncStamps]：毒戳按 0）：
+/// 对端存着毒戳、本机是截过 / 真实的戳时判「没覆盖」，推过去让对端按同一判据自愈，
+/// 否则两端会各持一份（对端的毒戳永不被纠正）。[nowMs] 缺省取当前时刻。
+bool tagManifestCovers(TagManifest remote, TagManifest local, {int? nowMs}) {
+  final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+  bool newer(int a, int b) => compareSyncStamps(a, b, nowMs: now) > 0;
+  bool notOlder(int a, int b) => compareSyncStamps(a, b, nowMs: now) >= 0;
+  if (!_lockCredentialCovers(
+    remote.lockCredential,
+    local.lockCredential,
+    nowMs: now,
+  )) {
     return false;
   }
   final Map<String, TagManifestEntry> byKey = <String, TagManifestEntry>{};
@@ -563,20 +583,22 @@ bool tagManifestCovers(TagManifest remote, TagManifest local) {
     for (final MapEntry<String, int> a in l.addedAt.entries) {
       final int? ra = r.addedAt[a.key];
       final int? rt = r.tombstones[a.key];
-      if (!((ra != null && ra >= a.value) || (rt != null && rt >= a.value))) {
+      if (!((ra != null && notOlder(ra, a.value)) ||
+          (rt != null && notOlder(rt, a.value)))) {
         return false;
       }
     }
     for (final MapEntry<String, int> t in l.tombstones.entries) {
       final int? ra = r.addedAt[t.key];
       final int? rt = r.tombstones[t.key];
-      if (!((rt != null && rt >= t.value) || (ra != null && ra > t.value))) {
+      if (!((rt != null && notOlder(rt, t.value)) ||
+          (ra != null && newer(ra, t.value)))) {
         return false;
       }
     }
-    if (!_privacyCovers(r.privacy, l.privacy)) return false;
-    if (!_nsfwCovers(r.nsfw, l.nsfw)) return false;
-    if (!_lockCovers(r.locked, l.locked)) return false;
+    if (!_privacyCovers(r.privacy, l.privacy, now)) return false;
+    if (!_nsfwCovers(r.nsfw, l.nsfw, now)) return false;
+    if (!_lockCovers(r.locked, l.locked, now)) return false;
   }
   return true;
 }
@@ -642,36 +664,57 @@ TagManifest tagManifestMissingFrom(TagManifest remote, TagManifest local) {
   );
 }
 
-/// 远端私密时钟逐戳不比本机旧（本机没有私密知识时恒为 true）。
-bool _privacyCovers(MediaPrivacyClock? remote, MediaPrivacyClock? local) {
-  if (local == null) return true;
-  bool covers(int? r, int? l) => l == null || (r != null && r >= l);
-  return covers(remote?.privateAt, local.privateAt) &&
-      covers(remote?.clearedAt, local.clearedAt);
-}
+/// [remote] 只留「加入」知识（备份合并的标签只并集，架构重构 B7）：剥掉移除墓碑、私密 /
+/// NSFW / 上锁时钟与口令记录，没有加入戳的条目整条去掉。结果经 [applyTagManifest] 落地
+/// 只会给本机加标签（本机移除得比备份的加入晚的照样不复活），不按备份的时钟移除标签、
+/// 改私密 / NSFW / 上锁标记或替换解锁口令。
+///
+/// 这与旧手写 SQL「标签只并集」同一语义；备份按时钟并入这些标记是用户可见的行为变化，
+/// 等拍板（拍板台事项 `design-b7-backup-tag-clocks`）。
+TagManifest tagManifestAddsOnly(TagManifest remote) => TagManifest(
+  tags: remote.tags,
+  entries: <TagManifestEntry>[
+    for (final TagManifestEntry e in remote.entries)
+      if (e.addedAt.isNotEmpty)
+        TagManifestEntry(
+          kind: e.kind,
+          key: e.key,
+          aliases: e.aliases,
+          addedAt: e.addedAt,
+        ),
+  ],
+);
 
-/// 远端 NSFW 时钟逐戳不比本机旧（本机没有 NSFW 知识时恒为 true）。
-bool _nsfwCovers(MediaNsfwClock? remote, MediaNsfwClock? local) {
-  if (local == null) return true;
-  bool covers(int? r, int? l) => l == null || (r != null && r >= l);
-  return covers(remote?.nsfwAt, local.nsfwAt) &&
-      covers(remote?.clearedAt, local.clearedAt);
-}
+/// 远端私密时钟逐戳不比本机旧（本机没有私密知识时恒为 true；口径 [syncStampCovers]）。
+bool _privacyCovers(
+  MediaPrivacyClock? remote,
+  MediaPrivacyClock? local,
+  int nowMs,
+) =>
+    local == null ||
+    (syncStampCovers(remote?.privateAt, local.privateAt, nowMs: nowMs) &&
+        syncStampCovers(remote?.clearedAt, local.clearedAt, nowMs: nowMs));
 
-/// 远端上锁时钟逐戳不比本机旧（本机没有上锁知识时恒为 true）。
-bool _lockCovers(MediaLockClock? remote, MediaLockClock? local) {
-  if (local == null) return true;
-  bool covers(int? r, int? l) => l == null || (r != null && r >= l);
-  return covers(remote?.lockedAt, local.lockedAt) &&
-      covers(remote?.clearedAt, local.clearedAt);
-}
+/// 远端 NSFW 时钟逐戳不比本机旧（本机没有 NSFW 知识时恒为 true；口径 [syncStampCovers]）。
+bool _nsfwCovers(MediaNsfwClock? remote, MediaNsfwClock? local, int nowMs) =>
+    local == null ||
+    (syncStampCovers(remote?.nsfwAt, local.nsfwAt, nowMs: nowMs) &&
+        syncStampCovers(remote?.clearedAt, local.clearedAt, nowMs: nowMs));
 
-/// 远端口令记录不比本机旧（本机没有口令知识时恒为 true）。
+/// 远端上锁时钟逐戳不比本机旧（本机没有上锁知识时恒为 true；口径 [syncStampCovers]）。
+bool _lockCovers(MediaLockClock? remote, MediaLockClock? local, int nowMs) =>
+    local == null ||
+    (syncStampCovers(remote?.lockedAt, local.lockedAt, nowMs: nowMs) &&
+        syncStampCovers(remote?.clearedAt, local.clearedAt, nowMs: nowMs));
+
+/// 远端口令记录不比本机旧（本机没有口令知识时恒为 true）：本机按
+/// [compareLockCredentials] 不严格胜过远端。
 bool _lockCredentialCovers(
   MediaLockCredential? remote,
-  MediaLockCredential? local,
-) {
+  MediaLockCredential? local, {
+  required int nowMs,
+}) {
   if (local == null) return true;
   if (remote == null) return false;
-  return mergeLockCredentials(remote, local) == remote;
+  return compareLockCredentials(local, remote, nowMs: nowMs) <= 0;
 }

@@ -68,3 +68,45 @@ String syncStampNewerSql(
 }) =>
     '${trustedStoredSyncStampSql(incoming, nowMs: nowMs)} > '
     '${trustedStoredSyncStampSql(stored, nowMs: nowMs)}';
+
+/// 对称 LWW（两份知识互相合并、与顺序无关）的戳全序：先比 [trustedStoredSyncStamp]
+/// 看过的可信值（毒戳按 0），平手再比原始值。正 = [a] 新，0 = 相同。
+///
+/// 与 [syncStampNewer] 的差别只在「可信值平手」时：单向的「对端是否严格新于已存」平手
+/// 保留已存；对称合并要与顺序无关，平手必须有确定的胜者（毒戳对 0 / 对毒戳），胜者落地
+/// 时再截到 [capFutureSyncStamp]。纯函数。
+int compareSyncStamps(int a, int b, {required int nowMs}) {
+  final int byTrusted = trustedStoredSyncStamp(
+    a,
+    nowMs: nowMs,
+  ).compareTo(trustedStoredSyncStamp(b, nowMs: nowMs));
+  return byTrusted != 0 ? byTrusted : a.compareTo(b);
+}
+
+/// 成对时钟（设 / 取消、加入 / 移除）里一只戳的合并：两只里按 [compareSyncStamps] 取新，
+/// 落地值是胜者的 [trustedStoredSyncStamp]——毒戳落成 0。两只都为 null 时为 null。与参数
+/// 顺序无关、重放幂等。纯函数。
+///
+/// 为什么不像单值 LWW 那样截到 [capFutureSyncStamp]：成对时钟的含义是在读路径上拿同一条
+/// 记录的两只戳裸比较（`isPrivateByClock` 等）。截过的毒戳是「现在 + 余量」，会压住此前
+/// 所有真实的设 / 取消；落成 0 则保留「发生过」这件事，又让任何真实的反向事件胜过它——
+/// 与比较时「毒戳按 0」是同一个意思（BUG-3367）。
+int? mergeSyncClockStamps(int? a, int? b, {required int nowMs}) {
+  final int? winner = newerSyncStamp(a, b, nowMs: nowMs);
+  return winner == null ? null : trustedStoredSyncStamp(winner, nowMs: nowMs);
+}
+
+/// [a] / [b] 里按 [compareSyncStamps] 较新的那只**原始**戳（不截）；一侧为 null 取另一侧。
+/// 给「先取新、再拿胜者去跟别的戳比、最后才落地」的合并用：截过 / 归零过的戳丢了「它是
+/// 毒戳」这条信息。纯函数。
+int? newerSyncStamp(int? a, int? b, {required int nowMs}) => a == null
+    ? b
+    : (b == null || compareSyncStamps(a, b, nowMs: nowMs) >= 0 ? a : b);
+
+/// 「对端那只可空戳 [remote] 已经覆盖本机 [local]」：本机没有这只戳，或对端按
+/// [compareSyncStamps] 不比本机旧。清单类同步判「要不要把本机知识推给对端」时用，与
+/// 落地同一口径——对端存着毒戳、本机是截过 / 真实的戳时判「没覆盖」，
+/// 推过去让对端按同一判据自愈。纯函数。
+bool syncStampCovers(int? remote, int? local, {required int nowMs}) =>
+    local == null ||
+    (remote != null && compareSyncStamps(remote, local, nowMs: nowMs) >= 0);

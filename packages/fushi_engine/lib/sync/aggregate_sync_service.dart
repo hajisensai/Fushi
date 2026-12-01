@@ -1163,18 +1163,23 @@ class AggregateSyncService {
       tombstones: webTombstoneMap(<AggregateTombstoneRecord>[
         ...local.webHistoryTombstones,
         ...remote.webHistoryTombstones,
-      ]),
+      ], nowMs: now),
     );
     final ({
       List<WebBookmarkRecord> bookmarks,
       List<AggregateTombstoneRecord> tombstones,
     })
     bookmarksArb = arbitrateWebBookmarks(
-      union: mergeWebBookmarks(local.webBookmarks, remote.webBookmarks),
+      union: mergeWebBookmarks(
+        local.webBookmarks,
+        remote.webBookmarks,
+        nowMs: now,
+      ),
       tombstones: webTombstoneMap(<AggregateTombstoneRecord>[
         ...local.webBookmarkTombstones,
         ...remote.webBookmarkTombstones,
-      ]),
+      ], nowMs: now),
+      nowMs: now,
     );
     return AggregateSnapshot(
       webHistory: historyArb.entries,

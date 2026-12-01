@@ -746,6 +746,19 @@ class WebBookmarkRecord {
   final int createdAt;
   final int updatedAt;
 
+  /// 换掉 [updatedAt] 的副本（合并落地截戳用）；戳没变时原样返回。
+  WebBookmarkRecord withUpdatedAt(int at) => at == updatedAt
+      ? this
+      : WebBookmarkRecord(
+          uid: uid,
+          title: title,
+          url: url,
+          parentUid: parentUid,
+          position: position,
+          createdAt: createdAt,
+          updatedAt: at,
+        );
+
   Map<String, Object?> toJson() => <String, Object?>{
     'uid': uid,
     'title': title,

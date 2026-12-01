@@ -80,16 +80,18 @@ class CollectionSyncEngine {
   ///   条目再并。
   /// - **本机的墓碑 / 删除照常生效**（基线 = 0，本端墓碑一律是新闻）：备份不复活本机
   ///   已移出的成员、已删的合集。
-  /// - **手动序平手保留本机**：同步里「平手取远端」是为了多端收敛，单向导入不需要收敛，
-  ///   备份只在手动序**严格更新**时改本机的序。
+  /// - **对侧的手动序一律不采纳**（对侧序戳当 0，平手保留本机）：旧手写 SQL 的语义——
+  ///   备份只补成员，不改本机合集的顺序；新建的合集与旧 SQL 新插入的一样不带手动序戳。
+  ///   备份按时钟改本机顺序是用户可见的行为变化，等拍板（拍板台事项
+  ///   `design-b7-backup-collection-order`）。
   ///
   /// 变更集里不会有删除（死条目 / 移空的活壳都滤掉）：只并集的导入不解散本机任何合集。
-  /// [fillMissingOnly]：只补缺——对侧的手动序一律不采纳（既有合集的序不动）。
+  /// [nowMs] 是跨设备时间戳纪律的「现在」（同 [merge]）。
   static CollectionSyncOutcome mergeUnionOnly({
     required CollectionManifest local,
     required CollectionManifest remote,
-    bool fillMissingOnly = false,
     CollectionRuleOrder? ruleOrder,
+    int? nowMs,
   }) {
     final CollectionManifest unionOnly = CollectionManifest(
       collections: <CollectionManifestEntry>[
@@ -98,7 +100,6 @@ class CollectionSyncEngine {
             CollectionManifestEntry(
               name: e.name,
               collectionType: e.collectionType,
-              orderUpdatedAt: fillMissingOnly ? 0 : e.orderUpdatedAt,
               members: e.members,
               tagNames: e.tagNames,
               episodeOrdered: e.episodeOrdered,
@@ -112,6 +113,7 @@ class CollectionSyncEngine {
       local: local,
       remote: unionOnly,
       lastSyncedAtMs: 0,
+      nowMs: nowMs,
       stampPublish: false,
       ruleOrder: ruleOrder,
       remoteWinsOrderTie: false,
@@ -195,7 +197,14 @@ class CollectionSyncEngine {
   /// 折叠对折叠顺序不变（每项聚合都用 max/min，与顺序无关），不盖新 publishedAt（保真
   /// 对端发布戳）。合集级删除同理：某文件在删除发布戳之后（lastWrittenAt > deletePublishedAt）
   /// 仍把合集列为活的 ⇒ 重建胜；否则删除胜。
-  static CollectionManifest combinePeers(List<CollectionManifest> peers) {
+  ///
+  /// 手动序的「最新」按 [compareSyncStamps]（毒戳按 0，与 [merge] 同一口径）；[nowMs]
+  /// 缺省取当前时刻。
+  static CollectionManifest combinePeers(
+    List<CollectionManifest> peers, {
+    int? nowMs,
+  }) {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final Map<String, _FoldGroup> groups = <String, _FoldGroup>{};
     for (final CollectionManifest peer in peers) {
       final int fileTime = peer.lastWrittenAt;
@@ -204,6 +213,7 @@ class CollectionSyncEngine {
         (groups[e.key] ??= _FoldGroup(
           e.value.name,
           e.value.collectionType,
+          now,
         )).observe(e.value, fileTime);
       }
     }
@@ -392,10 +402,17 @@ class CollectionSyncEngine {
     }
 
     // 手动序整合集 LWW：新者的整表顺序为准；平手取远端（共享态）保证收敛。单向导入
-    // （[mergeUnionOnly]）不需要收敛，平手保留本机。
+    // （[mergeUnionOnly]）不需要收敛，平手保留本机。「新」按 [compareSyncStamps]（毒戳
+    // 按 0，BUG-3367）：时钟走快的设备排过的序不会把合集的顺序永远钉死；合并结果的序戳
+    // 截到 [capFutureSyncStamp]（单值 LWW 的落地口径），毒戳不随结果扩散。
+    final int orderCmp = compareSyncStamps(
+      l.orderUpdatedAt,
+      r.orderUpdatedAt,
+      nowMs: now,
+    );
     final bool localOrderWins = remoteWinsOrderTie
-        ? l.orderUpdatedAt > r.orderUpdatedAt
-        : l.orderUpdatedAt >= r.orderUpdatedAt;
+        ? orderCmp > 0
+        : orderCmp >= 0;
     final _NormalizedEntry winner = localOrderWins ? l : r;
     final _NormalizedEntry loser = localOrderWins ? r : l;
     final List<String> orderedAlive = <String>[
@@ -406,9 +423,10 @@ class CollectionSyncEngine {
           mk,
     ];
 
-    final int mergedOrderUpdatedAt = l.orderUpdatedAt > r.orderUpdatedAt
-        ? l.orderUpdatedAt
-        : r.orderUpdatedAt;
+    final int mergedOrderUpdatedAt = capFutureSyncStamp(
+      orderCmp >= 0 ? l.orderUpdatedAt : r.orderUpdatedAt,
+      nowMs: now,
+    );
     final ({String? key, Set<String> aliases}) identity = mergeOrganizeIdentity(
       keyA: l.organizeKey,
       aliasesA: l.organizeAliases,
@@ -1437,10 +1455,13 @@ class _NormalizedEntry {
 /// - 合集删/活：任一文件在删除发布之后仍把它列为活 ⇒ 重建胜；否则删除胜。
 /// - 手动序 LWW：取最大 orderUpdatedAt 的成员顺序；多份平手取字典序最小者（对折叠顺序不变）。
 class _FoldGroup {
-  _FoldGroup(this.name, this.collectionType);
+  _FoldGroup(this.name, this.collectionType, this._nowMs);
 
   final String name;
   final String collectionType;
+
+  /// 跨设备时间戳纪律的「现在」（手动序按 [compareSyncStamps] 取最新）。
+  final int _nowMs;
 
   // ── 合集级删除聚合 ──
   bool _sawDelete = false;
@@ -1450,8 +1471,7 @@ class _FoldGroup {
 
   // ── 活条目聚合 ──
   int _aliveFileTimeMax = -1; // 把本合集列为活的文件中最新 lastWrittenAt。
-  int _orderUpdatedAtMax = 0;
-  int _orderCandidateAt = -1; // 当前候选顺序对应的 orderUpdatedAt。
+  int? _orderCandidateAt; // 当前候选顺序对应的 orderUpdatedAt（原始戳；null = 还没有）。
   final List<List<String>> _orderCandidates = <List<String>>[];
 
   final Map<String, int> _memberAliveTime = <String, int>{}; // 成员键 → 最新活文件时戳。
@@ -1510,15 +1530,19 @@ class _FoldGroup {
       _episodeOrderedFileTimeMax = fileTime;
     }
     if (fileTime > _aliveFileTimeMax) _aliveFileTimeMax = fileTime;
-    if (e.orderUpdatedAt > _orderUpdatedAtMax) {
-      _orderUpdatedAtMax = e.orderUpdatedAt;
-    }
-    if (e.orderUpdatedAt > _orderCandidateAt) {
+    final int orderCmp = _orderCandidateAt == null
+        ? 1
+        : compareSyncStamps(
+            e.orderUpdatedAt,
+            _orderCandidateAt!,
+            nowMs: _nowMs,
+          );
+    if (orderCmp > 0) {
       _orderCandidateAt = e.orderUpdatedAt;
       _orderCandidates
         ..clear()
         ..add(e.memberOrder);
-    } else if (e.orderUpdatedAt == _orderCandidateAt) {
+    } else if (orderCmp == 0) {
       _orderCandidates.add(e.memberOrder);
     }
     for (final String mk in e.memberOrder) {
@@ -1606,7 +1630,10 @@ class _FoldGroup {
       CollectionManifestEntry(
         name: name,
         collectionType: collectionType,
-        orderUpdatedAt: _orderUpdatedAtMax,
+        orderUpdatedAt: capFutureSyncStamp(
+          _orderCandidateAt ?? 0,
+          nowMs: _nowMs,
+        ),
         members: CollectionSyncEngine._reindexed(
           ordered,
           _pinned.intersection(aliveMembers),

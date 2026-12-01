@@ -146,6 +146,7 @@ void main() {
         mergePrivacyClocks(
           (privateAt: 1, clearedAt: 9),
           (privateAt: 5, clearedAt: null),
+          nowMs: 1000,
         ),
         (privateAt: 5, clearedAt: 9),
       );

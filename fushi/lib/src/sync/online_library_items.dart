@@ -173,6 +173,8 @@ class OnlineLibraryApplier {
     Iterable<OnlineLibraryManifest> manifests, {
     required String ownDeviceId,
   }) async {
+    // 跨设备时间戳纪律（BUG-3367）的「现在」，整次应用同一口径。
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final Map<String, int> ledger = await _loadLedger();
     final _LocalPresence local = await _LocalPresence.load(_db);
     // 本机现有的条目都算见过（含本机自己加的、已下载成本地视频的在线集）。
@@ -184,16 +186,28 @@ class OnlineLibraryApplier {
       _remember(ledger, item.ledgerKey, item.addedAt);
     }
 
-    // 同一条出现在多份清单里：书 / 视频取 addedAt 最大的，音乐取 updatedAt 最大的。
+    // 同一条出现在多份清单里：书 / 视频取 addedAt 最新的，音乐取 updatedAt 最新的。「新」
+    // 按 [compareSyncStamps]（毒戳按 0，BUG-3367）：时钟走快的设备那份不永远胜出。
     final Map<String, OnlineLibraryItem> incoming =
         <String, OnlineLibraryItem>{};
     for (final OnlineLibraryManifest m in manifests) {
       if (ownDeviceId.isNotEmpty && m.deviceId == ownDeviceId) continue;
       for (final OnlineLibraryItem item in m.items) {
         final OnlineLibraryItem? prev = incoming[item.ledgerKey];
-        final bool newer = item.kind == OnlineLibraryItemKind.music
-            ? prev == null || item.updatedAt > prev.updatedAt
-            : prev == null || item.addedAt > prev.addedAt;
+        final bool newer =
+            prev == null ||
+            (item.kind == OnlineLibraryItemKind.music
+                    ? compareSyncStamps(
+                        item.updatedAt,
+                        prev.updatedAt,
+                        nowMs: nowMs,
+                      )
+                    : compareSyncStamps(
+                        item.addedAt,
+                        prev.addedAt,
+                        nowMs: nowMs,
+                      )) >
+                0;
         if (newer) incoming[item.ledgerKey] = item;
       }
     }
@@ -215,7 +229,7 @@ class OnlineLibraryApplier {
     for (final OnlineLibraryItem item in ordered) {
       try {
         if (item.kind == OnlineLibraryItemKind.music) {
-          if (await _applyMusic(item)) {
+          if (await _applyMusic(item, nowMs)) {
             changed++;
             musicChanged = true;
           }
@@ -467,7 +481,7 @@ class OnlineLibraryApplier {
   }
 
   /// 音乐曲目整行 LWW。本机没有、对端也不在曲库里的行（只被对端歌单引用过）不建。
-  Future<bool> _applyMusic(OnlineLibraryItem item) async {
+  Future<bool> _applyMusic(OnlineLibraryItem item, int nowMs) async {
     final MusicRemoteTrackRow remote = MusicRemoteTrackRow.fromJson(
       _payloadOf(item),
     );
@@ -477,16 +491,30 @@ class OnlineLibraryApplier {
     final MusicRemoteTrackRow? local = await _db.getMusicRemoteTrack(item.key);
     if (local == null) {
       if (remote.libraryAddedAt == null) return false;
-      await _db.into(_db.musicRemoteTracks).insert(remote);
+      await _db
+          .into(_db.musicRemoteTracks)
+          .insert(
+            remote.copyWith(
+              updatedAt: capFutureSyncStamp(remote.updatedAt, nowMs: nowMs),
+            ),
+          );
       return true;
     }
-    if (remote.updatedAt <= local.updatedAt) return false;
+    // 对端严格新于本机才落地，两侧毒戳按 0、落地戳截到未来余量内（BUG-3367）。
+    if (!syncStampNewer(remote.updatedAt, local.updatedAt, nowMs: nowMs)) {
+      return false;
+    }
     await _db
         .into(_db.musicRemoteTracks)
         // toCompanion(false)：显式写 null（移出音乐库 = libraryAddedAt 置空），
         // 数据类直插会把 null 当「不改」。
         .insertOnConflictUpdate(
-          remote.copyWith(createdAt: local.createdAt).toCompanion(false),
+          remote
+              .copyWith(
+                createdAt: local.createdAt,
+                updatedAt: capFutureSyncStamp(remote.updatedAt, nowMs: nowMs),
+              )
+              .toCompanion(false),
         );
     return true;
   }

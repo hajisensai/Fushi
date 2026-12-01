@@ -349,6 +349,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           0,
         ),
       ),
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
     // BUG-4430：与 [getVideoPosition] 同一个派生函数（行位置戳取 importedAt），清单、
     // GET 与 PUT 判定对同一断点给出同一对 (位置, 戳)。整书键与第 0 集键是同一个
@@ -981,7 +982,11 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         0,
       ),
     );
-    return VideoPlaybackSyncState.merge(base, stamped);
+    return VideoPlaybackSyncState.merge(
+      base,
+      stamped,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
   }
 
   /// 把 client 上报的播放偏好合并进 host（[VideoPlaybackSyncHost]）。
@@ -1022,6 +1027,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
       held,
       capped,
+      nowMs: nowMs,
     );
     if (merged == held) return; // host 已存更新或相等，no-op。
     final MediaCollectionRow? col = await _primaryVideoCollectionRow(id);

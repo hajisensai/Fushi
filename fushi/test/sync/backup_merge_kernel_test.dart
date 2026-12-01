@@ -158,6 +158,31 @@ void main() {
     ]);
   });
 
+  test('标签只并集：备份里的移除、私密 / NSFW / 上锁与口令不并进本机（拍板前）', () async {
+    final String src = await buildSrc();
+    final FushiDatabase s = FushiDatabase(p.dirname(src));
+    final int future = DateTime.now().millisecondsSinceEpoch + 60000;
+    await s.mergeRemoteTagClocks(
+      TagHostKind.epub,
+      'shared',
+      remoteAddedAt: const <String, int>{},
+      remoteTombstones: <String, int>{'日語': future},
+    );
+    await s.setMediaPrivate(TagHostKind.epub, 'shared', true, at: future);
+    await s.setMediaNsfw(TagHostKind.epub, 'shared', true, at: future);
+    await s.setMediaLocked(TagHostKind.epub, 'shared', true, at: future);
+    await s.setMediaLockCredential('backup-pass', at: future);
+    await s.close();
+    final FushiDatabase t = await buildTarget();
+    await t.setMediaLockCredential('mine');
+    await mergeInto(t, src);
+    expect((await _project(t))['tags'], contains('epub|shared|日語'));
+    expect(await t.isMediaPrivate(TagHostKind.epub, 'shared'), isFalse);
+    expect(await t.isMediaNsfw(TagHostKind.epub, 'shared'), isFalse);
+    expect(await t.isMediaLocked(TagHostKind.epub, 'shared'), isFalse);
+    expect((await t.mediaLockCredential())!.verifier, 'mine');
+  });
+
   test('同一份备份并两次与并一次落出同一个结果（幂等）', () async {
     final String src = await buildSrc();
     final FushiDatabase t = await buildTarget();
@@ -204,25 +229,78 @@ void main() {
       }
     });
 
-    test('备份合并引擎不再手写内核表的写入', () {
-      final String engine = File(
+    test('有寄存器 / 聚合内核的种类走内核，或带着已登记的跟踪 BUG', () {
+      // 同步侧已有寄存器内核（RegisterSyncKernel）或聚合合并内核
+      // （AggregateMergeService）的种类。登记表还没有「数据形态」一列（BUG-5697），
+      // 补上之后这份清单改从 kSyncKinds 派生。
+      const Set<SyncKindId> kernelKinds = <SyncKindId>{
+        SyncKindId.bookProgress,
+        SyncKindId.videoProgress,
+        SyncKindId.audiobookProgress,
+        SyncKindId.mangaChapterProgress,
+        SyncKindId.aggregate,
+      };
+      final Set<String> bugIds = <String>{
+        for (final FileSystemEntity f in Directory('../docs/bugs').listSync())
+          if (RegExp(r'BUG-(\d+)-').firstMatch(p.basename(f.path))
+              case final RegExpMatch m)
+            'BUG-${m.group(1)}',
+      };
+      for (final SyncKind kind in kSyncKinds) {
+        final BackupMergeCoverage c = backupMergeCoverageOf(kind.id);
+        if (c is BackupMergeOwnStep && c.kernelPending != null) {
+          expect(bugIds, contains(c.kernelPending), reason: kind.id.name);
+        }
+        if (!kernelKinds.contains(kind.id)) continue;
+        expect(
+          c is BackupMergeViaKernel ||
+              (c is BackupMergeOwnStep && c.kernelPending != null),
+          isTrue,
+          reason: '${kind.id.name} has a sync kernel',
+        );
+      }
+    });
+
+    test('备份合并引擎不碰内核表：不写 SQL、不用 drift 表对象、不调写它们的 DAO', () {
+      final String raw = File(
         'lib/src/sync/backup_merge_engine.dart',
       ).readAsStringSync();
+      // 相邻字面量拼接（'INSERT INTO ' 'media_links'）先并起来，再不分大小写地找表名：
+      // 任何动词（INSERT / REPLACE / UPSERT / DELETE / UPDATE / SELECT）都不该出现——
+      // 备份库上的读取也走清单 loader / DAO。
+      final String joined = raw
+          .replaceAll(RegExp('[\'"]\\s*[\'"]'), '')
+          .toLowerCase();
       for (final String table in <String>[
         'media_collection_items',
         'collection_member_tombstones',
         'tag_assignments',
         'book_tags',
+        'book_tag_membership_tombstones',
         'media_links',
       ]) {
-        expect(
-          RegExp(
-            '(INSERT[A-Z ]* INTO|DELETE FROM|UPDATE) +$table\\b',
-          ).hasMatch(engine),
-          isFalse,
-          reason: table,
-        );
+        expect(RegExp('\\b$table\\b').hasMatch(joined), isFalse, reason: table);
       }
+      // drift 表对象（`_db.mediaLinks`、`into(view.tagAssignments)` …）。
+      expect(
+        RegExp(
+          r'\b(?:_db|view|db)\s*\.\s*(?:mediaCollectionItems|'
+          r'collectionMemberTombstones|tagAssignments|bookTags|'
+          r'bookTagMembershipTombstones|mediaLinks)\b',
+        ).hasMatch(raw),
+        isFalse,
+      );
+      // 写这些表的 DAO：只许经 applyCollectionLocalChanges / applyTagManifest /
+      // applyMediaLinkManifest 落地。
+      expect(
+        RegExp(
+          r'\b(?:_db|view|db)\s*\.\s*(?:add|remove|delete|upsert|create|set|'
+          r'merge|insert|update|apply|rename|move|reorder|clear|purge|'
+          r'retarget|enforce|write)\w*(?:Tag|CollectionItem|CollectionMember|'
+          r'ToCollection|FromCollection|MediaLink)\w*\s*\(',
+        ).allMatches(raw).map((RegExpMatch m) => m.group(0)).toList(),
+        isEmpty,
+      );
     });
   });
 
@@ -347,6 +425,65 @@ void main() {
             .addedAt,
         <String, int>{'x': 1},
       );
+    });
+
+    test('mergeUnionOnly：对侧的手动序不采纳（拍板前保持旧 SQL 语义）', () {
+      CollectionManifest one(List<String> order, int at) => CollectionManifest(
+        collections: <CollectionManifestEntry>[
+          CollectionManifestEntry(
+            name: 'C',
+            collectionType: 'collection',
+            orderUpdatedAt: at,
+            members: <CollectionManifestMember>[
+              for (int i = 0; i < order.length; i++) m(order[i], i),
+            ],
+          ),
+        ],
+      );
+      final CollectionSyncOutcome out = CollectionSyncEngine.mergeUnionOnly(
+        local: one(<String>['a', 'b'], 10),
+        remote: one(<String>['b', 'a', 'c'], 20),
+      );
+      expect(
+        out.merged.collections.single.members.map(
+          (CollectionManifestMember x) => x.entryKey,
+        ),
+        <String>['a', 'b', 'c'],
+      );
+      expect(out.merged.collections.single.orderUpdatedAt, 10);
+    });
+
+    test('tagManifestAddsOnly：只留加入知识，剥掉移除 / 标记时钟 / 口令', () {
+      const TagManifest remote = TagManifest(
+        lockCredential: (verifier: 'v', updatedAt: 9),
+        entries: <TagManifestEntry>[
+          TagManifestEntry(
+            kind: 'epub',
+            key: 'k',
+            aliases: <String>['k2'],
+            addedAt: <String, int>{'a': 1},
+            tombstones: <String, int>{'b': 2},
+            privacy: (privateAt: 3, clearedAt: null),
+            nsfw: (nsfwAt: 3, clearedAt: null),
+            locked: (lockedAt: 3, clearedAt: null),
+          ),
+          TagManifestEntry(
+            kind: 'epub',
+            key: 'only-flags',
+            privacy: (privateAt: 3, clearedAt: null),
+          ),
+        ],
+      );
+      final TagManifest adds = tagManifestAddsOnly(remote);
+      expect(adds.lockCredential, isNull);
+      final TagManifestEntry k = adds.entries.single;
+      expect(k.key, 'k');
+      expect(k.aliases, <String>['k2']);
+      expect(k.addedAt, <String, int>{'a': 1});
+      expect(k.tombstones, isEmpty);
+      expect(k.privacy, isNull);
+      expect(k.nsfw, isNull);
+      expect(k.locked, isNull);
     });
 
     test('mediaLinkManifestMissingFrom：本机已有的连接（无向关系两端互换也算）不带', () {
