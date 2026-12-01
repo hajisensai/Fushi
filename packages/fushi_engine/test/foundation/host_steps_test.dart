@@ -50,12 +50,13 @@ void main() {
 
   test('提交后、finish 前崩溃：重开不再 apply，只补 finish', () async {
     final _RecordingStep step = _RecordingStep(V183HostStepId.d2LayoutServer);
-    // 执行器按步骤隔离失败：模拟的崩溃进 report.failed，不往外抛。
-    final HostStepReport crashed = await serverRunner(
-      step,
-      faults: _CrashAt(MigrationFaultPoint.hostStepAfterCommit),
-    ).run();
-    expect(crashed.failed.single.error, isStateError);
+    await expectLater(
+      serverRunner(
+        step,
+        faults: _CrashAt(MigrationFaultPoint.hostStepAfterCommit),
+      ).run(),
+      throwsStateError,
+    );
     expect(step.calls, <String>['prepare', 'apply']);
     step.calls.clear();
     await serverRunner(step).run();
@@ -67,9 +68,7 @@ void main() {
       V183HostStepId.d2LayoutServer,
       failApply: true,
     );
-    final HostStepReport failed = await serverRunner(failing).run();
-    expect(failed.failed.single.step, V183HostStepId.d2LayoutServer);
-    expect(failed.failed.single.error, isStateError);
+    await expectLater(serverRunner(failing).run(), throwsStateError);
     expect(await ledgerKind('d2/layout_server'), isNull);
 
     final _RecordingStep retry = _RecordingStep(V183HostStepId.d2LayoutServer);

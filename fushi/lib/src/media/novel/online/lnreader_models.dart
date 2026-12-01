@@ -120,6 +120,8 @@ class LnReaderInstalledPlugin {
     installedAt: installedAt,
   );
 
+  /// 读 v182 `state.json` 的 `installed` 项，只给旧状态导入
+  /// （`lnreader_legacy_state.dart`）用；下一个正式版随导入一起删除。
   static LnReaderInstalledPlugin? tryFromJson(Object? raw) {
     if (raw is! Map) return null;
     final String id = (raw['id'] ?? '').toString();
@@ -159,44 +161,6 @@ class LnReaderInstalledPlugin {
   /// 源级开关「合并段内换行」（拍板台 zCkIxtnwcV，默认关）：取章节正文时把
   /// 句中折行接回去，见 `mergeLnReaderSoftLineBreaks`。只影响开启后取的章节。
   final bool mergeLineBreaks;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
-    'name': name,
-    'site': site,
-    'lang': lang,
-    'version': version,
-    'url': url,
-    'iconUrl': iconUrl,
-    'storeUrl': storeUrl,
-    'enabled': enabled,
-    'pinned': pinned,
-    'sortOrder': sortOrder,
-    'installedAt': installedAt,
-    'mergeLineBreaks': mergeLineBreaks,
-  };
-
-  LnReaderInstalledPlugin copyWith({
-    LnReaderRepoPlugin? metadata,
-    bool? enabled,
-    bool? pinned,
-    int? sortOrder,
-    bool? mergeLineBreaks,
-  }) => LnReaderInstalledPlugin(
-    id: id,
-    name: metadata?.name ?? name,
-    site: metadata?.site ?? site,
-    lang: metadata?.lang ?? lang,
-    version: metadata?.version ?? version,
-    url: metadata?.url ?? url,
-    iconUrl: metadata?.iconUrl ?? iconUrl,
-    storeUrl: metadata?.storeUrl ?? storeUrl,
-    enabled: enabled ?? this.enabled,
-    pinned: pinned ?? this.pinned,
-    sortOrder: sortOrder ?? this.sortOrder,
-    installedAt: installedAt,
-    mergeLineBreaks: mergeLineBreaks ?? this.mergeLineBreaks,
-  );
 }
 
 /// 一个插件仓库（索引地址）。
@@ -208,6 +172,8 @@ class LnReaderStore {
     this.lastError,
   });
 
+  /// 读 v182 `state.json` 的 `stores` 项，只给旧状态导入
+  /// （`lnreader_legacy_state.dart`）用；下一个正式版随导入一起删除。
   static LnReaderStore? tryFromJson(Object? raw) {
     if (raw is! Map) return null;
     final String url = (raw['indexUrl'] ?? '').toString();
@@ -220,11 +186,6 @@ class LnReaderStore {
 
   /// 最近一次刷新的错误；只在内存里，不落盘。
   final String? lastError;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'indexUrl': indexUrl,
-    'name': name,
-  };
 
   LnReaderStore withError(String? error) =>
       LnReaderStore(indexUrl: indexUrl, name: name, lastError: error);

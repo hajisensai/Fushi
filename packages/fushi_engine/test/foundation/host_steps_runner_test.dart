@@ -8,10 +8,22 @@ import 'package:test/test.dart';
 
 /// 记录调用顺序、可按需失败的文件步骤。
 final class _FakeStep extends FileHostStep {
-  _FakeStep(super.id, this.log);
+  _FakeStep(
+    super.id,
+    this.log, {
+    this.failurePolicy = HostStepFailurePolicy.retryByConsumer,
+  });
 
   final List<String> log;
+
+  @override
+  final HostStepFailurePolicy failurePolicy;
+
+  /// 要抛的 [Exception]（可重试的失败）。
   Exception? failPrepare;
+
+  /// 要抛的 [Error]（编程错误）。
+  Error? bugPrepare;
   Completer<void>? holdPrepare;
   int prepares = 0;
   int finishes = 0;
@@ -22,6 +34,8 @@ final class _FakeStep extends FileHostStep {
     log.add('${id.id}:prepare');
     final Completer<void>? hold = holdPrepare;
     if (hold != null) await hold.future;
+    final Error? bug = bugPrepare;
+    if (bug != null) throw bug;
     final Exception? error = failPrepare;
     if (error != null) throw error;
   }
@@ -81,6 +95,30 @@ void main() {
       await MigrationSegmentLedger.isRecorded(db, 'n1/legacy_plans_final'),
       isTrue,
     );
+  });
+
+  test('Error（编程错误）不论策略一律原样抛出 run()，后面的步骤不跑', () async {
+    final StateError bug = StateError('apply before prepare');
+    m2.bugPrepare = bug;
+    await expectLater(runner.run(), throwsA(same(bug)));
+    expect(log, isNot(contains('n1/legacy_plans_final:prepare')));
+  });
+
+  test('abortStartup 步骤的 Exception 原样抛出 run()，后面的步骤不跑', () async {
+    final _FakeStep abortingD2 = _FakeStep(
+      V183HostStepId.d2LayoutApp,
+      log,
+      failurePolicy: HostStepFailurePolicy.abortStartup,
+    );
+    final FileSystemException boom = FileSystemException('io');
+    abortingD2.failPrepare = boom;
+    final HostStepRunner aborting = HostStepRunner(
+      db: db,
+      side: HostStepSide.app,
+      steps: <HostStep>[abortingD2, m2, n1],
+    );
+    await expectLater(aborting.run(), throwsA(same(boom)));
+    expect(log, <String>['d2/layout_app:prepare']);
   });
 
   test('runStep：失败原样抛；修好后单步重跑完成，再跑只补收尾', () async {

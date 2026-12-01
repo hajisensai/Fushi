@@ -34,13 +34,20 @@ void main() {
     await dataRoot.delete(recursive: true);
   });
 
-  test('清单实现位与登记一致：每个 FileHostStep 都登记了 implemented', () {
+  // 清单与登记一致由 app_host_steps_registry_guard_test.dart 查，这里不重复。
+  test('m2/lnreader_import 声明由消费端重试（LNReader 面），其余步骤默认中止启动', () {
     for (final HostStep step in appHostSteps(
       databaseDirectory: dataRoot.path,
     )) {
-      expect(step is FileHostStep, step.id.implemented, reason: step.id.id);
+      if (step is! FileHostStep) continue;
+      expect(
+        step.failurePolicy,
+        step.id == V183HostStepId.m2LnreaderImport
+            ? HostStepFailurePolicy.retryByConsumer
+            : HostStepFailurePolicy.abortStartup,
+        reason: step.id.id,
+      );
     }
-    expect(V183HostStepId.m2LnreaderImport.implemented, isTrue);
   });
 
   test('生产上下文：执行器能构造，m2/lnreader_import 完成导入并记账', () async {

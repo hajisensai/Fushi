@@ -15,11 +15,19 @@
 /// 没做——执行器对**每个已完成的步骤**每次启动都再调一次 [FileHostStep.finish]（它必须
 /// 幂等：没有可提交的暂存件、源已不在就什么都不做），所以收尾不会永远停在半截。
 ///
-/// 失败隔离（M2b 起）：各步骤动的是互不相干的文件，一步失败（读旧文件 IO 出错等）不拖住
-/// 其它步骤——[HostStepRunner.run] 把它记进 [HostStepReport.failed] 接着跑下一步，交宿主
-/// 上报。失败的步骤账本没写，它的消费端（如 LNReader 面）据此显示类型化的「状态读取失败」，
-/// 并经 [HostStepRunner.runStep] 在原地重跑**同一个**步骤实例——启动表与消费端的重试走
-/// 同一个执行器、同一份崩溃纪律，不另开导入通道；同一步骤的并发调用合并成一次。
+/// 失败策略（M2b 起）：每个 [FileHostStep] 用 [FileHostStep.failurePolicy] 声明自己
+/// 失败时怎么办，执行器只按声明分流，不替步骤猜：
+///
+/// * [HostStepFailurePolicy.abortStartup]（默认）：失败原样抛出 [HostStepRunner.run]，宿主
+///   中止启动，下次启动整步重做。没有消费端能在原地补救的步骤（布局搬迁等）都该是它。
+/// * [HostStepFailurePolicy.retryByConsumer]：只有 [Exception]（读旧文件 IO 出错等可重试
+///   的失败）被收进 [HostStepReport.failed]，其余步骤照常跑；该步骤的消费端（如 LNReader
+///   面）据「账本没写」显示类型化的失败，并经 [HostStepRunner.runStep] 在原地重跑**同一个**
+///   步骤实例——启动表与消费端的重试走同一个执行器、同一份崩溃纪律，不另开导入通道；同一
+///   步骤的并发调用合并成一次。
+///
+/// [Error]（编程错误：状态机用错、类型错、模拟崩溃）不论策略一律原样上抛，不当成可重试的
+/// 失败吞掉。
 library;
 
 import 'dart:convert';
@@ -45,10 +53,24 @@ final class PendingHostStep extends HostStep {
   const PendingHostStep(super.id);
 }
 
+/// 一个 [FileHostStep] 失败时执行器怎么办（见库文档「失败策略」）。
+enum HostStepFailurePolicy {
+  /// 失败原样抛出、宿主中止启动（下次启动整步重做）。
+  abortStartup,
+
+  /// [Exception] 收进 [HostStepReport.failed]、其余步骤照常跑；由该步骤的消费端经
+  /// [HostStepRunner.runStep] 重试。只有真有这样一个消费端的步骤才能声明它。
+  retryByConsumer,
+}
+
 /// 已实现的步骤（崩溃纪律见库文档）。
 abstract base class FileHostStep extends HostStep {
   /// 见字段。
   const FileHostStep(super.id);
+
+  /// 失败策略（见库文档）。默认 [HostStepFailurePolicy.abortStartup]：只有有消费端在原地
+  /// 重试的步骤才覆写成 [HostStepFailurePolicy.retryByConsumer]。
+  HostStepFailurePolicy get failurePolicy => HostStepFailurePolicy.abortStartup;
 
   /// 第 1 步：复制成目标旁的暂存件。必须幂等（覆盖写），可重复跑；不得改库。
   Future<void> prepare();
@@ -104,7 +126,8 @@ final class HostStepReport {
   /// 还没实现、被跳过的步骤。
   final List<V183HostStepId> pending;
 
-  /// 本次失败的步骤（其余步骤照常跑完）。宿主负责上报。
+  /// 本次失败、按 [HostStepFailurePolicy.retryByConsumer] 隔离下来的步骤（其余步骤照常
+  /// 跑完）。宿主负责上报，消费端负责重试。
   final List<HostStepFailure> failed;
 }
 
@@ -191,8 +214,10 @@ final class HostStepRunner {
   final Map<V183HostStepId, Future<HostStepOutcome>> _inFlight =
       <V183HostStepId, Future<HostStepOutcome>>{};
 
-  /// 按序执行全部步骤（见库文档的崩溃纪律与失败隔离）。不抛：失败的步骤在
-  /// [HostStepReport.failed] 里。
+  /// 按序执行全部步骤（见库文档的崩溃纪律与失败策略）。声明
+  /// [HostStepFailurePolicy.retryByConsumer] 的步骤抛 [Exception] 时记进
+  /// [HostStepReport.failed]；其余失败（[HostStepFailurePolicy.abortStartup] 的步骤、任何
+  /// [Error]）原样抛出，后面的步骤不再跑。
   Future<HostStepReport> run() async {
     final List<V183HostStepId> applied = <V183HostStepId>[];
     final List<V183HostStepId> alreadyDone = <V183HostStepId>[];
@@ -210,7 +235,10 @@ final class HostStepRunner {
               case HostStepOutcome.alreadyDone:
                 alreadyDone.add(step.id);
             }
-          } on Object catch (error, stack) {
+          } on Exception catch (error, stack) {
+            if (step.failurePolicy != HostStepFailurePolicy.retryByConsumer) {
+              rethrow;
+            }
             failed.add(HostStepFailure(step.id, error, stack));
           }
       }

@@ -252,6 +252,12 @@ final class LnReaderLegacyImportStep extends FileHostStep {
   final Directory root;
   final int Function() _clock;
 
+  /// 读旧文件的 IO 失败不拖住启动：LNReader 面据「账本没写」显示「状态读取失败」，
+  /// 经 [HostStepRunner.runStep] 原地重跑本步骤。
+  @override
+  HostStepFailurePolicy get failurePolicy =>
+      HostStepFailurePolicy.retryByConsumer;
+
   /// [prepare] 读出的快照，[apply] 用完即弃。
   LnReaderLegacySnapshot? _snapshot;
 

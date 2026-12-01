@@ -30,7 +30,7 @@ extension LnReaderManagerTestView on LnReaderManager {
   bool hasUpdate(LnReaderRepoPlugin plugin) => readyView.hasUpdate(plugin);
 
   /// 导入失败的原始错误；没失败为 null。
-  Object? get loadError => switch (state) {
+  Exception? get loadError => switch (state) {
     LnReaderLoadFailed(:final LnReaderStateUnavailable error) => error.cause,
     _ => null,
   };
@@ -76,3 +76,22 @@ LnReaderInstalledPlugin testInstalledLnReaderPlugin(
   sortOrder: 0,
   installedAt: 0,
 );
+
+/// v182 `state.json` 里一项 `installed` 的形态（写旧状态夹具、按字段比对用）。生产
+/// 代码不再写这种 JSON，只有导入读它（`LnReaderInstalledPlugin.tryFromJson`）。
+Map<String, Object?> lnReaderLegacyPluginJson(LnReaderInstalledPlugin plugin) =>
+    <String, Object?>{
+      'id': plugin.id,
+      'name': plugin.name,
+      'site': plugin.site,
+      'lang': plugin.lang,
+      'version': plugin.version,
+      'url': plugin.url,
+      'iconUrl': plugin.iconUrl,
+      'storeUrl': plugin.storeUrl,
+      'enabled': plugin.enabled,
+      'pinned': plugin.pinned,
+      'sortOrder': plugin.sortOrder,
+      'installedAt': plugin.installedAt,
+      'mergeLineBreaks': plugin.mergeLineBreaks,
+    };

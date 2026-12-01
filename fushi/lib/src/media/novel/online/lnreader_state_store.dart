@@ -37,19 +37,18 @@ class LnReaderStateStore {
     ];
   }
 
-  /// 已装插件，「置顶在前，其余按 sortOrder，再按名字」。
+  /// 已装插件，按 [compareLnReaderInstalledPlugins] 排好。
+  ///
+  /// 排序在 Dart 侧做而不交给 `ORDER BY`：名字平局时 SQLite 的 BINARY 排序比的是
+  /// UTF-8 字节序，v182 比的是 [String.compareTo]（UTF-16 码元序），两者在增补平面
+  /// 字符上不一致；只留一个比较器就只有一种顺序。
   Future<List<LnReaderInstalledPlugin>> readPlugins() async {
-    final List<LnreaderPluginRow> rows =
-        await (_db.select(_db.lnreaderPlugins)
-              ..orderBy(<OrderClauseGenerator<$LnreaderPluginsTable>>[
-                ($LnreaderPluginsTable t) => OrderingTerm.desc(t.pinned),
-                ($LnreaderPluginsTable t) => OrderingTerm.asc(t.sortOrder),
-                ($LnreaderPluginsTable t) => OrderingTerm.asc(t.name),
-              ]))
-            .get();
+    final List<LnreaderPluginRow> rows = await _db
+        .select(_db.lnreaderPlugins)
+        .get();
     return <LnReaderInstalledPlugin>[
       for (final LnreaderPluginRow row in rows) _plugin(row),
-    ];
+    ]..sort(compareLnReaderInstalledPlugins);
   }
 
   /// 按 id 取一个已装插件；没装返回 null。
@@ -354,4 +353,15 @@ class LnReaderStateStore {
       );
     }
   }
+}
+
+/// 已装插件的唯一顺序：置顶在前，其余按 `sortOrder`，再按名字（[String.compareTo]，
+/// 与 v182 `state.json` 时代的排序逐条一致）。
+int compareLnReaderInstalledPlugins(
+  LnReaderInstalledPlugin a,
+  LnReaderInstalledPlugin b,
+) {
+  if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+  final int order = a.sortOrder.compareTo(b.sortOrder);
+  return order != 0 ? order : a.name.compareTo(b.name);
 }

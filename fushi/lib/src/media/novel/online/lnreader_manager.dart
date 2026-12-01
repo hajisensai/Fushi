@@ -94,7 +94,7 @@ class LnReaderManager extends ChangeNotifier {
   bool _loading = false;
   Future<void>? _initialising;
   bool _disposed = false;
-  Object? _loadError;
+  Exception? _loadError;
   StackTrace? _loadErrorStack;
 
   bool _ready = false;
@@ -104,7 +104,7 @@ class LnReaderManager extends ChangeNotifier {
   /// 一次，此后只有本 manager 写表）。
   LnReaderState get state {
     if (_ready) return _readyView;
-    final Object? error = _loadError;
+    final Exception? error = _loadError;
     if (error != null) {
       return LnReaderLoadFailed._(
         LnReaderStateUnavailable(error),
@@ -154,15 +154,18 @@ class LnReaderManager extends ChangeNotifier {
   /// 确保旧状态已导入，并开始跟随两张表；幂等，页面进来就调。随后后台刷新用户
   /// 添加的仓库目录。返回时 [stores] / [installed] 已是表的当前内容。
   ///
-  /// **不抛**：页面是 fire-and-forget 调的。导入失败记在 [loadError] 并写错误
-  /// 日志，且不缓存这次失败——下一次调用（页面上的「重试」）从头再跑导入。
+  /// 导入 / 读表抛 [Exception]（IO 失败等可重试的失败）时**不抛**：页面是
+  /// fire-and-forget 调的，失败落成 [LnReaderLoadFailed] 并写错误日志，且不缓存这次
+  /// 失败——下一次调用（页面上的「重试」）从头再跑导入。[Error] 是编程错误，照常上抛。
   Future<void> initialise() => _initialising ??= _initialiseOnce();
 
   Future<void> _initialiseOnce() async {
     try {
       await _ensureImported();
       await _reload();
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
+      // 只接 Exception（读旧文件 / 读表的 IO 失败）：可重试，显示「状态读取失败」。
+      // Error 是编程错误（如本进程没有宿主步骤执行器），照常上抛，不包装成重试按钮。
       _initialising = null;
       _loadError = error;
       _loadErrorStack = stack;
@@ -183,8 +186,9 @@ class LnReaderManager extends ChangeNotifier {
   Future<void> _reload() async {
     final List<LnReaderStore> stores = await store.readStores();
     final List<LnReaderInstalledPlugin> plugins = await store.readPlugins();
-    _storeRows = stores;
-    _installed = plugins;
+    // 不可变副本：[LnReaderReady] 把它们交给调用方，外部改不动 manager 的副本。
+    _storeRows = List<LnReaderStore>.unmodifiable(stores);
+    _installed = List<LnReaderInstalledPlugin>.unmodifiable(plugins);
     _notify();
   }
 
@@ -489,7 +493,7 @@ class LnReaderManager extends ChangeNotifier {
 final class LnReaderStateUnavailable implements Exception {
   const LnReaderStateUnavailable(this.cause);
 
-  final Object cause;
+  final Exception cause;
 
   @override
   String toString() => 'LNReader state unavailable: $cause';

@@ -8,6 +8,8 @@ import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:path/path.dart' as p;
 
+import 'lnreader_test_store.dart';
+
 /// 第 3 批 M2b：v182 留在 `<数据根>/lnreader/` 的 JSON 状态 → 导入快照。
 void main() {
   late Directory root;
@@ -111,7 +113,7 @@ void main() {
     ]);
     final LnReaderInstalledPlugin yomou = snapshot.plugins.first;
     expect(
-      yomou.toJson(),
+      lnReaderLegacyPluginJson(yomou),
       installed(
         'yomou.syosetu',
         legacy,

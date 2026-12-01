@@ -304,7 +304,21 @@ void main() {
         expect(off.xhtmlBody, '<p>空を見上げると、</p><p>星が瞬いていた。</p>');
         final LnReaderEpubChapter on = await fetchSecond(
           manager,
-          source: plugin.copyWith(mergeLineBreaks: true),
+          source: const LnReaderInstalledPlugin(
+            id: 'test.plugin',
+            name: 'Test',
+            site: 'https://example.com/',
+            lang: '日本語',
+            version: '1.0.0',
+            url: '',
+            iconUrl: '',
+            storeUrl: '',
+            enabled: true,
+            pinned: false,
+            sortOrder: 0,
+            installedAt: 0,
+            mergeLineBreaks: true,
+          ),
         );
         expect(on.xhtmlBody, '<p>空を見上げると、星が瞬いていた。</p>');
       });

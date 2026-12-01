@@ -2110,9 +2110,11 @@ class AppModel
   final OwnedSlot<HostStepRunner> _hostStepRunnerSlot =
       OwnedSlot<HostStepRunner>('hostSteps', (HostStepRunner _) {});
 
-  /// 建本代的宿主步骤执行器并按序跑一遍。单步失败不拖住其它步骤、也不拖住启动
-  /// （[HostStepRunner.run] 隔离失败）：记错误日志，该步骤的消费端按「步骤没完成」
-  /// 显示类型化的失败并经 [_runHostStep] 重跑。
+  /// 建本代的宿主步骤执行器并按序跑一遍。失败按各步骤声明的
+  /// [HostStepFailurePolicy]：`abortStartup` 的失败与任何 [Error] 原样抛出、初始化
+  /// 失败；`retryByConsumer` 的 [Exception] 被执行器隔离进 [HostStepReport.failed]，
+  /// 这里记错误日志，该步骤的消费端按「步骤没完成」显示类型化的失败并经
+  /// [_runHostStep] 重跑。
   Future<void> _runHostSteps(DatabaseSession session) async {
     final HostStepRunner runner = _hostStepRunnerSlot.obtain(
       session,

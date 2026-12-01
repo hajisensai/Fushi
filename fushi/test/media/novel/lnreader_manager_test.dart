@@ -190,7 +190,10 @@ void main() {
     // 表就是真相：另起一个 manager 读到同样的状态。
     final LnReaderManager reopened = manager(FakeLnReaderRuntime());
     await reopened.initialise();
-    expect(reopened.installed.single.toJson(), m.installed.single.toJson());
+    expect(
+      lnReaderLegacyPluginJson(reopened.installed.single),
+      lnReaderLegacyPluginJson(m.installed.single),
+    );
 
     await m.persistStorage('yomou.syosetu', <String, Object?>{'k': 1});
     await m.uninstall(m.installed.single);
@@ -317,6 +320,17 @@ void main() {
   );
 
   group('旧状态导入没完成（m2/lnreader_import 失败）', () {
+    test('Error（编程错误）照常上抛，不落成可重试的「状态读取失败」', () async {
+      final StateError bug = StateError('no host step runner in this process');
+      final LnReaderManager m = manager(
+        FakeLnReaderRuntime(),
+        ensureImported: () async => throw bug,
+      );
+      await expectLater(m.initialise(), throwsA(same(bug)));
+      expect(m.state, isA<LnReaderLoading>());
+      expect(m.loadError, isNull);
+    });
+
     test('不当空：状态是 LnReaderLoadFailed，写入口、查已装、ctl 都拿到类型化错误；重试成功后恢复', () async {
       bool failing = true;
       int attempts = 0;
