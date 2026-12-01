@@ -131,6 +131,108 @@ String boundary(
               t.lintAt(src, 'd!'),
             ]);
           },
+      'shapeVariants_var_chain_jsonList_reported':
+          (BoundaryFailuresTest t) async {
+            // 写法变体绕不过去（PR #4738 复审 nit）：只赋值一次的 `var` 局部变量与 `final` 同样追；
+            // split 链上的 toList / where 透传；JSON 形状列表（List<dynamic> / List<Object?>）上的
+            // 定位访问与映射对称地算。再被赋值过的局部变量不追（查不出它此刻的来处）。
+            const String src = '''
+String boundary(String raw, List<dynamic> jl, List<Object?> ol) {
+  try {
+    var parts = raw.split(':');
+    final String a = parts[1];
+    final String b = raw.split(':').toList()[1];
+    final String c = raw.split(',').where((String s) => s.isNotEmpty).toList()[2];
+    final Object? d = jl[2];
+    final Object? e = ol.first;
+    var moved = raw.split(';');
+    moved = <String>['x', 'y'];
+    final String ok = moved[1];
+    return '\$a\$b\$c\$d\$e\$ok';
+  } on Exception {
+    return '';
+  }
+}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'parts[1]'),
+              t.lintAt(src, "raw.split(':').toList()[1]"),
+              t.lintAt(
+                src,
+                "raw.split(',').where((String s) => s.isNotEmpty).toList()[2]",
+              ),
+              t.lintAt(src, 'jl[2]'),
+              t.lintAt(src, 'ol.first'),
+            ]);
+          },
+      'lengthGuardedSplit_notReported': (BoundaryFailuresTest t) async {
+        // 先判过段数、段数够这次下标的定位访问是带校验的解析，不计（PR #4738 复审：
+        // `parseProcStatStartTime` 先判 `fields.length < 20` 再取 `fields[19]`）。段数校验不够
+        // 下标的、变量下标的照计。
+        const String src = '''
+int? boundary(String raw) {
+  try {
+    final List<String> fields = raw.split(' ');
+    if (fields.length < 20) {
+      throw Exception('short');
+    }
+    final String a = fields[19];
+    final List<String> kv = raw.split('=');
+    final String? b = kv.length >= 2 ? kv[1] : null;
+    final String? c = kv.length == 2 && kv[1].isNotEmpty ? kv[1] : null;
+    final List<String> path = raw.split('/');
+    if (path.length > 2) {
+      final String d = path[path.length - 2];
+      if (d.isEmpty) return null;
+    }
+    final List<String> one = raw.split('|');
+    if (one.isEmpty || one.length < 2) return null;
+    final String e = one[1];
+    final List<String> weak = raw.split('#');
+    if (weak.length < 2) return null;
+    final String f = weak[2];
+    final int i = raw.length;
+    final String g = fields[i];
+    return a.length + (b?.length ?? 0) + (c?.length ?? 0) + e.length +
+        f.length + g.length;
+  } on Exception {
+    return null;
+  }
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'weak[2]'),
+          t.lintAt(src, 'fields[i]'),
+        ]);
+      },
+      'typeCheckedCasts_and_guardedJsonList_notReported':
+          (BoundaryFailuresTest t) async {
+            // 判过型再转的解码写法不会失败，不算来源；判的不是同一个取值、判的类型不同、或没判
+            // 的照算。JSON 形状列表上判过段数的定位访问同样不算。
+            const String src = '''
+String boundary(Map<String, dynamic> m, Object? raw, List<dynamic> args) {
+  try {
+    final String a = m['t'] is String ? m['t'] as String : '';
+    if (raw is! Map || raw['n'] is! String) return '';
+    final String b = raw['n'] as String;
+    final String? c = m['k'] is String ? m['k'] as String? : null;
+    final Object? d = (args.isNotEmpty && args.first is Map) ? args.first as Map : null;
+    final int e = m['t'] is String ? m['u'] as int : 0;
+    final int f = m['v'] is num ? m['v'] as int : 0;
+    final String g = m['w'] as String;
+    final Object? h = args.length >= 3 ? args[2] : null;
+    return '\$a\$b\$c\$d\$e\$f\$g\$h';
+  } on Exception {
+    return '';
+  }
+}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, "m['u'] as int"),
+              t.lintAt(src, "m['v'] as int"),
+              t.lintAt(src, "m['w'] as String"),
+            ]);
+          },
       'unavailableByName_notWhitelisted': (BoundaryFailuresTest t) async {
         // 白名单按类型认，不按类名后缀：运行期状态起名 *UnavailableError、却不继承
         // NativeLibraryUnavailableError，照样是运行期 Error；同名的冒牌基类（别的库里声明的

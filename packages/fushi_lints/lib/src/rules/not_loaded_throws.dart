@@ -210,20 +210,52 @@ bool _jsonShapedMap(DartType? type) =>
     type.typeArguments.length == 2 &&
     isUntypedOperand(type.typeArguments[1]);
 
+/// [type] 是不是 JSON 形状的列表：元素类型没有静态担保（`List<dynamic>` / `List<Object?>`）——
+/// 与 [_jsonShapedMap] 对称，元素个数由外部数据决定。
+bool _jsonShapedList(DartType? type) =>
+    type is InterfaceType &&
+    type.element.name == 'List' &&
+    type.element.library.isDartCore &&
+    type.typeArguments.length == 1 &&
+    isUntypedOperand(type.typeArguments.single);
+
+/// `split` 结果经这些 `Iterable` / `List` 变换后，元素个数仍由输入决定（定位访问照样可能越界）。
+const Set<String> _shapePreservingCalls = <String>{
+  'toList',
+  'where',
+  'map',
+  'skip',
+  'take',
+  'skipWhile',
+  'takeWhile',
+  'whereType',
+  'cast',
+};
+
 /// [node] 是不是**不可信形状上的 SDK 操作**：失败与否取决于外部数据的内容，不合预期时以
 /// `Error` 失败（BUG-5657 的隐式半边）。判据是数据的来处，不是操作本身：
 /// * `!` 在 `dynamic` 上；在 JSON 形状映射（[_jsonShapedMap]）或进程外映射（[_externalMaps]）
 ///   的查表结果上；在外部输入的查找 / 解析结果上（[_dataLookups]）；
+/// * JSON 形状列表（[_jsonShapedList]，与映射对称）上的定位访问：`[i]`、`.first` / `.last` /
+///   `.single`、`elementAt(i)`——元素个数由外部数据决定；
 /// * `String.split` 结果上可能越界的定位访问：下标不是字面量 `0` 的 `[i]` / `elementAt(i)`，
 ///   以及 `.single`（段数由输入决定；`.first` / `.last` / `[0]` 恒有，`split` 至少给一段）。
-///   经本函数 `final` 局部变量转一手的也认（[localInit]）。
+///   经本函数里**只赋值一次**的局部变量（`final` 或 `var`，[localInit]）转手的、经
+///   `toList` / `where` / `map` 一类变换（[_shapePreservingCalls]）的都认。
+///
+/// **带校验的定位访问不算**（[_dominated] + 段数原子）：同一函数里先判过段数、段数够这次下标的
+/// ——`if (parts.length < 20) throw/return …;` 之后的 `parts[19]`、`if (parts.length >= 2)`
+/// 分支里的 `parts[1]`、`parts.length > 1 ? parts[1] : null`、`parts.length >= 2 && parts[1] …`；
+/// `parts[parts.length - k]` 要求段数 ≥ k。判据只认对**同一个局部变量**的 `length` 与整数
+/// 字面量的比较（`isEmpty` / `isNotEmpty` 当 0 / 1），以及条件的 `!` / `&&` / `||` 组合；查不出
+/// 段数下界的（变量下标、算出来的界）照算。这样本来就先校验再取的解析函数不用为了迎合规则改写。
 ///
 /// 不认的（有意）：有类型的集合上的一般访问——`l[i]`、`l.first`、`m[k]!`（值有类型的映射）、
 /// 没给 `orElse` 的 `firstWhere`。这些集合是本进程按自己的不变式建的（或已经过类型化解析层），
 /// 访问失败说明不变式被破坏，是编程错误，收窄的边界就该放它过去（2026-11-30 收窄的本意）；
 /// 外部数据要先经类型化解析层收成有类型的值，解析层里的失败抛 `FormatException`。
 ///
-/// [typeOf] 给表达式的静态类型（查不到 = null），[localInit] 给 `final` 局部变量的初始化式
+/// [typeOf] 给表达式的静态类型（查不到 = null），[localInit] 给只赋值一次的局部变量的初始化式
 /// （不是 / 查不到 = null），[sdkMember] 判一次调用是不是落到 SDK 的成员上（仓库自己的同名
 /// 方法按体派生，不在这里认）。
 bool isUntrustedShapeOp(
@@ -234,16 +266,42 @@ bool isUntrustedShapeOp(
 }) {
   bool split(Expression? receiver) {
     Expression? x = receiver?.unParenthesized;
-    if (x is SimpleIdentifier) x = localInit(x)?.unParenthesized;
+    for (int hops = 0; hops < 8 && x != null; hops++) {
+      if (x is SimpleIdentifier) {
+        x = localInit(x)?.unParenthesized;
+        continue;
+      }
+      if (x is MethodInvocation &&
+          _shapePreservingCalls.contains(x.methodName.name) &&
+          x.realTarget != null &&
+          sdkMember(x)) {
+        x = x.realTarget!.unParenthesized;
+        continue;
+      }
+      break;
+    }
     return x is MethodInvocation &&
         x.methodName.name == 'split' &&
         x.realTarget != null &&
         sdkMember(x);
   }
 
+  bool jsonList(Expression? receiver) =>
+      receiver != null && _jsonShapedList(typeOf(receiver));
+
   bool mayOverrun(Expression index) {
     final Expression i = index.unParenthesized;
     return !(i is IntegerLiteral && i.value == 0);
+  }
+
+  /// split 结果上的定位访问 [access]（下标 [index]，`.single` 时为 null）有没有被段数校验护住。
+  bool guarded(AstNode access, Expression? receiver, Expression? index) {
+    final Expression? r = receiver?.unParenthesized;
+    if (r is! SimpleIdentifier) return false;
+    final int? need = index == null
+        ? 1
+        : _requiredLength(index.unParenthesized, r.name);
+    return need != null && _dominated(access, _lengthAtLeast(r.name, need));
   }
 
   bool externalMap(Expression? target) {
@@ -255,6 +313,8 @@ bool isUntrustedShapeOp(
     };
     return name != null && _externalMaps.contains(name);
   }
+
+  const Set<String> positional = <String>{'first', 'last', 'single'};
 
   switch (node) {
     case PostfixExpression(:final Expression operand)
@@ -272,51 +332,349 @@ bool isUntrustedShapeOp(
       }
       return typeOf(x) is DynamicType;
     case IndexExpression(:final Expression index):
-      return mayOverrun(index) && split(node.realTarget);
+      final Expression? target = node.realTarget;
+      if (jsonList(target)) return !guarded(node, target, index);
+      return mayOverrun(index) &&
+          split(target) &&
+          !guarded(node, target, index);
     case PropertyAccess(:final SimpleIdentifier propertyName)
-        when propertyName.name == 'single':
-      return split(node.realTarget);
+        when positional.contains(propertyName.name):
+      if (jsonList(node.realTarget)) {
+        return !guarded(node, node.realTarget, null);
+      }
+      return propertyName.name == 'single' &&
+          split(node.realTarget) &&
+          !guarded(node, node.realTarget, null);
     case PrefixedIdentifier(:final SimpleIdentifier identifier)
-        when identifier.name == 'single':
-      return split(node.prefix);
+        when positional.contains(identifier.name):
+      if (jsonList(node.prefix)) return !guarded(node, node.prefix, null);
+      return identifier.name == 'single' &&
+          split(node.prefix) &&
+          !guarded(node, node.prefix, null);
     case MethodInvocation(:final SimpleIdentifier methodName)
         when methodName.name == 'elementAt':
       final NodeList<Argument> args = node.argumentList.arguments;
-      return args.length == 1 &&
-          mayOverrun(args.single.argumentExpression) &&
-          split(node.realTarget);
+      if (args.length != 1) return false;
+      if (jsonList(node.realTarget)) {
+        return !guarded(node, node.realTarget, args.single.argumentExpression);
+      }
+      return mayOverrun(args.single.argumentExpression) &&
+          split(node.realTarget) &&
+          !guarded(node, node.realTarget, args.single.argumentExpression);
     default:
       return false;
   }
 }
 
-/// 已解析的 [name] 若是本函数里的 `final` 局部变量，给它的初始化式。
+/// 下标 [index] 在名为 [name] 的列表上要求的最小段数：字面量 `k` → `k + 1`；
+/// `name.length - m`（`m` 是正整数字面量）→ `m`；其余查不出 → null。
+int? _requiredLength(Expression index, String name) {
+  if (index is IntegerLiteral) {
+    final int? v = index.value;
+    return v == null ? null : v + 1;
+  }
+  if (index is BinaryExpression &&
+      index.operator.type == TokenType.MINUS &&
+      _isLengthOf(index.leftOperand.unParenthesized, name)) {
+    final Expression m = index.rightOperand.unParenthesized;
+    if (m is IntegerLiteral && (m.value ?? 0) > 0) return m.value;
+  }
+  return null;
+}
+
+/// [e] 是不是 `name.length`。
+bool _isLengthOf(Expression e, String name) => switch (e) {
+  PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier) =>
+    prefix.name == name && identifier.name == 'length',
+  PropertyAccess(:final Expression? target, :final propertyName) =>
+    target is SimpleIdentifier &&
+        target.name == name &&
+        propertyName.name == 'length',
+  _ => false,
+};
+
+/// 条件里的一个原子（不是 `!` / `&&` / `||` / 括号）取值为 `holds` 时，能不能推出要的事实。
+typedef _Leaf = bool Function(Expression leaf, bool holds);
+
+/// 从 [access] 往外走到函数体，看有没有一处条件支配这次访问、且按 [leaf] 推得出要的事实：
+/// `if` 的真 / 假分支、条件表达式的两支、`&&` / `||` 的右操作数，以及同一块里前面的
+/// `if (不成立) return / throw / continue / break;`。
+bool _dominated(AstNode access, _Leaf leaf) {
+  AstNode child = access;
+  for (AstNode? p = access.parent; p != null; p = p.parent) {
+    if (p is FunctionBody) return false;
+    switch (p) {
+      case IfStatement(:final Expression expression):
+        if (identical(child, p.thenStatement) &&
+            _implies(expression, leaf, holds: true)) {
+          return true;
+        }
+        if (identical(child, p.elseStatement) &&
+            _implies(expression, leaf, holds: false)) {
+          return true;
+        }
+      case ConditionalExpression(:final Expression condition):
+        if (identical(child, p.thenExpression) &&
+            _implies(condition, leaf, holds: true)) {
+          return true;
+        }
+        if (identical(child, p.elseExpression) &&
+            _implies(condition, leaf, holds: false)) {
+          return true;
+        }
+      case BinaryExpression(:final Expression leftOperand)
+          when identical(child, p.rightOperand):
+        final TokenType op = p.operator.type;
+        if (op == TokenType.AMPERSAND_AMPERSAND &&
+            _implies(leftOperand, leaf, holds: true)) {
+          return true;
+        }
+        if (op == TokenType.BAR_BAR &&
+            _implies(leftOperand, leaf, holds: false)) {
+          return true;
+        }
+      case Block(:final NodeList<Statement> statements):
+        for (final Statement s in statements) {
+          if (identical(s, child)) break;
+          // `if (不成立) return / throw / continue / break;`：走到后面就说明成立。
+          if (s is IfStatement &&
+              s.elseStatement == null &&
+              _exits(s.thenStatement) &&
+              _implies(s.expression, leaf, holds: false)) {
+            return true;
+          }
+        }
+      default:
+        break;
+    }
+    child = p;
+  }
+  return false;
+}
+
+/// [s] 是不是一定不会正常走完（`return` / `throw` / `continue` / `break`，或含这样一条顶层
+/// 语句的块）。
+bool _exits(Statement s) => switch (s) {
+  ReturnStatement() || ContinueStatement() || BreakStatement() => true,
+  ExpressionStatement(:final Expression expression) =>
+    expression is ThrowExpression || expression is RethrowExpression,
+  Block(:final NodeList<Statement> statements) => statements.any(_exits),
+  _ => false,
+};
+
+/// 条件 [cond] 取值为 [holds] 时，按 [leaf] 能不能推出要的事实（穿过 `!` / `&&` / `||` /
+/// 括号）。
+bool _implies(Expression cond, _Leaf leaf, {required bool holds}) {
+  final Expression c = cond.unParenthesized;
+  if (c is PrefixExpression && c.operator.type == TokenType.BANG) {
+    return _implies(c.operand, leaf, holds: !holds);
+  }
+  if (c is BinaryExpression) {
+    final TokenType op = c.operator.type;
+    if (op == TokenType.AMPERSAND_AMPERSAND) {
+      // A && B 为真 ⇒ A、B 都真；为假推不出哪一边。
+      return holds &&
+          (_implies(c.leftOperand, leaf, holds: true) ||
+              _implies(c.rightOperand, leaf, holds: true));
+    }
+    if (op == TokenType.BAR_BAR) {
+      // A || B 为假 ⇒ A、B 都假；为真推不出哪一边。
+      return !holds &&
+          (_implies(c.leftOperand, leaf, holds: false) ||
+              _implies(c.rightOperand, leaf, holds: false));
+    }
+  }
+  return leaf(c, holds);
+}
+
+/// 段数原子：`name.length OP N` / `N OP name.length`、`name.isEmpty` / `name.isNotEmpty` 取值
+/// 为 [holds] 时推得出 `name.length >= need`。
+_Leaf _lengthAtLeast(String name, int need) => (Expression c, bool holds) {
+  if (c is BinaryExpression) {
+    final int? atLeast = _lengthLowerBound(c, name, holds: holds);
+    return atLeast != null && atLeast >= need;
+  }
+  final String? flag = switch (c) {
+    PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier)
+        when prefix.name == name =>
+      identifier.name,
+    PropertyAccess(:final Expression? target, :final propertyName)
+        when target is SimpleIdentifier && target.name == name =>
+      propertyName.name,
+    _ => null,
+  };
+  // isNotEmpty 为真 / isEmpty 为假 ⇒ 至少 1 段。
+  return need <= 1 &&
+      ((flag == 'isNotEmpty' && holds) || (flag == 'isEmpty' && !holds));
+};
+
+/// 判型原子：`E is T`（取真）/ `E is! T`（取假）推得出 [subject] 是 [type]——`E` 与 [subject]
+/// 是同一段只读取值（局部变量 / 形参上的字面量键下标、属性链，按源码比），`T` 与 [type] 同名
+/// （忽略 `?`：`is String` 之后 `as String?` 也安全）。
+_Leaf _isA(Expression subject, TypeAnnotation type) {
+  final String want = _bareType(type);
+  final String? what = _stableSource(subject);
+  return (Expression c, bool holds) =>
+      what != null &&
+      c is IsExpression &&
+      holds == (c.notOperator == null) &&
+      _stableSource(c.expression) == what &&
+      _bareType(c.type) == want;
+}
+
+String _bareType(TypeAnnotation t) {
+  final String s = t.toSource();
+  return s.endsWith('?') ? s.substring(0, s.length - 1) : s;
+}
+
+/// [e] 是不是一段只读取值（局部变量 / 形参、字面量键 / 下标的查表、属性链），是就给它的
+/// 源码（比对用）；有调用、赋值这类副作用或每次可能不同的，给 null。
+String? _stableSource(Expression e) {
+  bool stable(Expression x) => switch (x.unParenthesized) {
+    SimpleIdentifier() || ThisExpression() => true,
+    PrefixedIdentifier() => true,
+    PropertyAccess(:final Expression? target) =>
+      target != null && stable(target),
+    IndexExpression(:final Expression? target, :final Expression index) =>
+      target != null &&
+          stable(target) &&
+          (index is SimpleStringLiteral || index is IntegerLiteral),
+    PostfixExpression(:final Expression operand, :final operator)
+        when operator.lexeme == '!' =>
+      stable(operand),
+    _ => false,
+  };
+  return stable(e) ? e.unParenthesized.toSource() : null;
+}
+
+/// 带校验的强转：[node]（`E as T`）被同一函数里的 `E is T` 判型支配（见 [_isA]）——判过型再转的
+/// 解码写法（`m['t'] is String ? m['t'] as String : null`、`if (raw is! Map || raw['n'] is!
+/// String) return null;` 之后的 `raw['n'] as String`）不会失败，不算来源。
+bool _typeChecked(AsExpression node) =>
+    _dominated(node, _isA(node.expression, node.type));
+
+/// 比较 [c]（`name.length OP N` 或 `N OP name.length`）取值为 [holds] 时 `name.length` 的下界。
+int? _lengthLowerBound(BinaryExpression c, String name, {required bool holds}) {
+  TokenType op = c.operator.type;
+  final Expression l = c.leftOperand.unParenthesized;
+  final Expression r = c.rightOperand.unParenthesized;
+  final int? n;
+  if (_isLengthOf(l, name) && r is IntegerLiteral) {
+    n = r.value;
+  } else if (_isLengthOf(r, name) && l is IntegerLiteral) {
+    n = l.value;
+    // 翻成 `length OP' N`。
+    op = switch (op) {
+      TokenType.LT => TokenType.GT,
+      TokenType.LT_EQ => TokenType.GT_EQ,
+      TokenType.GT => TokenType.LT,
+      TokenType.GT_EQ => TokenType.LT_EQ,
+      _ => op,
+    };
+  } else {
+    return null;
+  }
+  if (n == null) return null;
+  if (!holds) {
+    // 条件为假：取反。
+    op = switch (op) {
+      TokenType.LT => TokenType.GT_EQ,
+      TokenType.LT_EQ => TokenType.GT,
+      TokenType.GT => TokenType.LT_EQ,
+      TokenType.GT_EQ => TokenType.LT,
+      TokenType.EQ_EQ => TokenType.BANG_EQ,
+      TokenType.BANG_EQ => TokenType.EQ_EQ,
+      _ => op,
+    };
+  }
+  return switch (op) {
+    TokenType.GT_EQ || TokenType.EQ_EQ => n,
+    TokenType.GT => n + 1,
+    _ => null,
+  };
+}
+
+/// 已解析的 [name] 若是本函数里**只赋值一次**的局部变量（`final`，或声明后再没被赋值的
+/// `var` / 带类型声明），给它的初始化式。
 Expression? resolvedLocalInit(SimpleIdentifier name) {
   final Element? e = name.element;
-  if (e is! LocalVariableElement || !e.isFinal) return null;
+  if (e is! LocalVariableElement) return null;
   AstNode? body = name;
   while (body != null && body is! FunctionBody) {
     body = body.parent;
   }
   if (body == null) return null;
   Expression? found;
+  bool reassigned = false;
   body.accept(
-    _LocalDeclarationFinder((VariableDeclaration d) {
-      if (d.declaredFragment?.element == e) found = d.initializer;
-    }),
+    _LocalDeclarationFinder(
+      (VariableDeclaration d) {
+        if (d.declaredFragment?.element == e) found = d.initializer;
+      },
+      onWrite: (SimpleIdentifier target) {
+        if (target.element == e) reassigned = true;
+      },
+    ),
   );
-  return found;
+  return reassigned ? null : found;
+}
+
+/// [d] 声明的局部变量在它所在的函数体里有没有被再赋值（按名字，语法层；解析树世界用）。
+bool localReassigned(VariableDeclaration d) {
+  final AstNode? list = d.parent;
+  if (list is VariableDeclarationList && list.isFinal) return false;
+  AstNode? body = d;
+  while (body != null && body is! FunctionBody) {
+    body = body.parent;
+  }
+  if (body == null) return true;
+  final String name = d.name.lexeme;
+  bool reassigned = false;
+  body.accept(
+    _LocalDeclarationFinder(
+      (VariableDeclaration _) {},
+      onWrite: (SimpleIdentifier target) {
+        if (target.name == name) reassigned = true;
+      },
+    ),
+  );
+  return reassigned;
 }
 
 class _LocalDeclarationFinder extends RecursiveAstVisitor<void> {
-  _LocalDeclarationFinder(this.onDeclaration);
+  _LocalDeclarationFinder(this.onDeclaration, {this.onWrite});
 
   final void Function(VariableDeclaration d) onDeclaration;
+
+  /// 对一个简单名字的写（赋值的左边、`++` / `--` 的操作数）。
+  final void Function(SimpleIdentifier target)? onWrite;
 
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
     onDeclaration(node);
     super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Expression lhs = node.leftHandSide;
+    if (lhs is SimpleIdentifier) onWrite?.call(lhs);
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    final Expression x = node.operand;
+    if (x is SimpleIdentifier && node.operator.lexeme != '!') onWrite?.call(x);
+    super.visitPostfixExpression(node);
+  }
+
+  @override
+  void visitPrefixExpression(PrefixExpression node) {
+    final Expression x = node.operand;
+    final String op = node.operator.lexeme;
+    if (x is SimpleIdentifier && (op == '++' || op == '--')) onWrite?.call(x);
+    super.visitPrefixExpression(node);
   }
 }
 
@@ -1387,7 +1745,8 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
   @override
   void visitAsExpression(AsExpression node) {
     if (isUntypedOperand(node.expression.staticType) &&
-        _narrows(node.type.type)) {
+        _narrows(node.type.type) &&
+        !_typeChecked(node)) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitAsExpression(node);
@@ -2031,8 +2390,9 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
   void visitAsExpression(AsExpression node) {
     final Expression operand = node.expression.unParenthesized;
     final DartType? type = language.typeOf(operand, scope);
-    if (isUntypedOperand(type) ||
-        (type == null && operand is IndexExpression)) {
+    if ((isUntypedOperand(type) ||
+            (type == null && operand is IndexExpression)) &&
+        !_typeChecked(node)) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitAsExpression(node);
@@ -2049,7 +2409,7 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
         final AstNode? list = d.parent;
         return d is VariableDeclaration &&
                 list is VariableDeclarationList &&
-                list.isFinal
+                !localReassigned(d)
             ? d.initializer
             : null;
       },
