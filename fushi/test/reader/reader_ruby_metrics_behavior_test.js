@@ -27,6 +27,26 @@ const vm = require('vm');
 const { engineFile } = require('../helpers/reader_engine_js.cjs');
 const script = engineFile('ruby_metrics');
 
+// 「哪些文本算正文」的判据只在 selection.js（fushiSelection.isNonBodyText，见 BUG-5742）。
+// 度量脚本经它跳过注音找基字；这里不另写一份标签列表，按 selection.js 里真实的
+// nonBodyTextSelector 判，fake 元素的 closest 按标签名匹配选择器列表。
+const NON_BODY_TEXT_SELECTOR = /nonBodyTextSelector: '([^']+)'/.exec(engineFile('selection'))[1];
+function tagClosest(el) {
+  return (selector) => {
+    const tags = selector.split(',').map((t) => t.trim().toUpperCase());
+    for (let n = el; n; n = n.parentNode) {
+      if (n.nodeType === 1 && tags.includes(n.tagName)) return n;
+    }
+    return null;
+  };
+}
+const fushiSelection = {
+  isNonBodyText(node) {
+    const el = node.nodeType === 3 ? node.parentNode : node;
+    return !!(el && el.nodeType === 1 && el.closest(NON_BODY_TEXT_SELECTOR));
+  },
+};
+
 // One fake <ruby>. `rtRects` / `baseRects` are what getClientRects() returns, so a
 // ruby whose annotation was split across two columns (BUG-2810) has two rt rects.
 function makeRuby(spec, opts) {
@@ -36,18 +56,19 @@ function makeRuby(spec, opts) {
   };
   const rtText = { nodeType: 3, nodeValue: 'まれ', parentNode: rt };
   rt.childNodes = [rtText];
-  rt.closest = (s) => (s === 'rt, rp' ? rt : null);
+  rt.closest = tagClosest(rt);
   const baseText = { nodeType: 3, nodeValue: spec.baseText || '稀', baseRects: spec.baseRects };
   const ruby = {
     nodeType: 1, tagName: 'RUBY',
     querySelector: (s) => (s === 'rt' ? rt : null),
-    closest: () => null,
   };
+  ruby.closest = tagClosest(ruby);
   rt.parentNode = ruby;
   // BUG-2806: the audiobook follow highlight wraps the base text in a span INSIDE
   // the ruby; the probe must still find it.
   if (spec.wrappedBase) {
-    const wrapper = { nodeType: 1, tagName: 'SPAN', childNodes: [baseText], parentNode: ruby, closest: () => null };
+    const wrapper = { nodeType: 1, tagName: 'SPAN', childNodes: [baseText], parentNode: ruby };
+    wrapper.closest = tagClosest(wrapper);
     baseText.parentNode = wrapper;
     ruby.childNodes = [wrapper, rt];
   } else {
@@ -102,7 +123,7 @@ function run(opts) {
   };
   const styleEl = { id: 'fushi-reader-style' };
   const sandbox = {
-    window: { MutationObserver: FakeMutationObserver },
+    window: { MutationObserver: FakeMutationObserver, fushiSelection },
     MutationObserver: FakeMutationObserver,
     document: {
       documentElement: root,
