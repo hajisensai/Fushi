@@ -144,6 +144,39 @@ void main() {
     expect(await repo.listAll(), isEmpty);
   });
 
+  test('复用时并进了 Referer：撤销还原成并之前的流规格；之后又被改过 → superseded', () async {
+    const String url = 'https://cdn.example.com/show/ep02.mp4';
+    final OpInvocation first = await run('url.import', <String, Object?>{
+      'url': url,
+    });
+    final String uid = (first.result! as Map)['bookUid'] as String;
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final String? original = (await repo.getByBookUid(uid))!.streamSpecJson;
+
+    final OpInvocation merged = await run('url.import', <String, Object?>{
+      'url': url,
+      'referer': 'https://example.com/',
+    });
+    expect((merged.result! as Map)['specUpdated'], isTrue);
+    expect((await repo.getByBookUid(uid))!.streamSpecJson, isNot(original));
+
+    expect(await undo(merged), OpUndoStatus.done);
+    expect((await repo.getByBookUid(uid))!.streamSpecJson, original);
+    expect(await repo.listAll(), hasLength(1));
+
+    // 再并一次，然后别处又改了流规格：撤销不覆盖后来的改动。
+    final OpInvocation mergedAgain = await run('url.import', <String, Object?>{
+      'url': url,
+      'userAgent': 'FushiTest/1',
+    });
+    await repo.updateStreamSpec(uid, '{"referer":"https://later/"}');
+    expect(await undo(mergedAgain), OpUndoStatus.superseded);
+    expect(
+      (await repo.getByBookUid(uid))!.streamSpecJson,
+      '{"referer":"https://later/"}',
+    );
+  });
+
   test('导入后用户已经删了这条 → superseded', () async {
     final OpInvocation imported = await run('url.import', <String, Object?>{
       'url': 'https://www.bilibili.com/video/BV1xx',

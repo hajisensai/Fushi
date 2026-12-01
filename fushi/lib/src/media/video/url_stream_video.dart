@@ -171,6 +171,50 @@ class StreamVideoSpec {
   }
 }
 
+/// 纯函数：把 [overrides] 里填了的字段并进已存的流规格 [existingRaw]，返回并后的落库
+/// 字符串（同一视频再次「从 URL 导入」、复用已有条目时用）。
+///
+/// - 填了的覆盖、没填的保留原值；字幕地址与字幕文件名成对换（文件名跟着地址走）。
+/// - 原规格里不认识的键原样保留（别的入口写的规格不被这次合并抹掉）。
+/// - 没填任何字段、或并后内容与原来相同 → 原样返回 [existingRaw]（调用方据此不写库）。
+/// - 并后为空对象 → null（与 [StreamVideoSpec.toStorageJson] 同一口径）。
+/// - [existingRaw] 非空但不是合法 JSON 对象 → 抛 [FormatException]，不悄悄丢掉原内容。
+String? mergeStreamSpecStorageJson(
+  String? existingRaw,
+  StreamVideoSpec overrides,
+) {
+  final Map<String, dynamic> given = overrides.toJson();
+  if (given.isEmpty) return existingRaw;
+  final Map<String, dynamic> original;
+  if (existingRaw == null || existingRaw.isEmpty) {
+    original = <String, dynamic>{};
+  } else {
+    final Object? decoded = jsonDecode(existingRaw);
+    if (decoded is! Map<String, dynamic>) {
+      throw FormatException(
+        'stream spec is not a JSON object, cannot merge',
+        existingRaw,
+      );
+    }
+    original = decoded;
+  }
+  final Map<String, dynamic> merged = Map<String, dynamic>.of(original);
+  if (given.containsKey('subtitleUrl')) {
+    merged['subtitleUrl'] = given['subtitleUrl'];
+    final Object? fileName = given['subtitleFileName'];
+    if (fileName == null) {
+      merged.remove('subtitleFileName');
+    } else {
+      merged['subtitleFileName'] = fileName;
+    }
+  }
+  for (final String key in const <String>['referer', 'userAgent']) {
+    if (given.containsKey(key)) merged[key] = given[key];
+  }
+  if (jsonEncode(merged) == jsonEncode(original)) return existingRaw;
+  return merged.isEmpty ? null : jsonEncode(merged);
+}
+
 /// 纯函数：从粘贴的流 URL 派生稳定 bookUid。
 ///
 /// **YouTube**（[isYoutubeUrl]）：先用 [youtubeVideoIdOrNull] 解出 canonical videoId，

@@ -147,9 +147,19 @@ Future<String> setVideoCoverFromPickedFile({
   return dest;
 }
 
-/// 「从 URL 导入」一次的结果：[created] 为 false 表示同一地址已在库、复用了已有条目（[title] 是
-/// 那一行现有的标题）。
-typedef StreamVideoUrlImport = ({String bookUid, String title, bool created});
+/// 复用已有条目时把这次填的字幕 / 请求头并进那一行的流规格：[before] 是并之前的落库
+/// 字符串，[after] 是并之后的（撤销按它判断那一行之后有没有被别处改过）。
+typedef StreamVideoSpecUpdate = ({String? before, String? after});
+
+/// 「从 URL 导入」一次的结果：[created] 为 false 表示同一视频已在库、复用了已有条目（[title] 是
+/// 那一行现有的标题）；复用时这次填了字幕 / 请求头且与原值不同，[specUpdate] 记下并进原行
+/// 的前后值，否则为 null。
+typedef StreamVideoUrlImport = ({
+  String bookUid,
+  String title,
+  bool created,
+  StreamVideoSpecUpdate? specUpdate,
+});
 
 /// 「从 URL 导入视频」的门面（导入对话框粘贴 URL 与控制通道 / AI 的
 /// `POST /api/admin/url-import` 调同一个方法，不依赖 BuildContext）。
@@ -157,18 +167,21 @@ typedef StreamVideoUrlImport = ({String bookUid, String title, bool created});
 /// TODO-1157：把粘贴的流媒体 URL 当作一种视频源**导入**（像本地视频一样落 VideoBooks、
 /// 进书架、可重复打开），而不再「即播不入库」。videoPath 存原始 URL（YouTube=watch URL、
 /// 直链/HLS=直链），外挂字幕 URL + 防盗链 header 存进 [VideoBooks.streamSpecJson]；
-/// 重开时由 [buildStreamVideoLaunch] 据此重建流客户端（YouTube 重解析）。身份按地址认
-/// （入库单一入口的 [VideoPathIdentity]）：同一地址再导入复用已有条目、不再建重复行，
-/// 已有条目的标题 / 字幕 / 请求头不被覆盖；新条目 uid 由 [streamVideoBookUid] 派生，撞了
-/// 加后缀。不下载任何视频字节（不是下载中心的能力）。
+/// 重开时由 [buildStreamVideoLaunch] 据此重建流客户端（YouTube 重解析）。身份就是
+/// [streamVideoBookUid]（入库单一入口的 [VideoUidIdentity]，与网页视频站播起一集、浏览器
+/// 「用 Fushi 播放」、YouTube 播放列表的选集同一身份；YouTube 的各种地址写法收敛到同一个
+/// videoId）：同一视频再导入复用已有条目、不再建重复行。复用时标题不动；这次填了的
+/// 字幕 / 请求头并进那一行的流规格（没填的保留原值），不悄悄丢掉用户这次的输入。不下载
+/// 任何视频字节（不是下载中心的能力）。
 class StreamVideoUrlImporter {
   StreamVideoUrlImporter(this.repo);
 
   final VideoBookRepository repo;
 
-  /// 导入 [url]（须是 [isPlayableStreamUrl]），返回条目的 bookUid 与标题（同一地址已在库
-  /// 时是已有条目，`created == false`）。
-  /// [subtitleUrl] 不是 http(s) 时忽略；[referer] / [userAgent] 空串视为未填。
+  /// 导入 [url]（须是 [isPlayableStreamUrl]），返回条目的 bookUid 与标题（同一视频已在库
+  /// 时是已有条目，`created == false`，这次填了的字幕 / 请求头并进那一行）。
+  /// [subtitleUrl] 不是 http(s) 时忽略；[referer] / [userAgent] 空串视为未填。原行的流
+  /// 规格不是 JSON 对象、并不进去时抛 [FormatException]（调用方提示），不悄悄丢掉。
   Future<StreamVideoUrlImport> importUrl(
     String url, {
     String? subtitleUrl,
@@ -181,6 +194,7 @@ class StreamVideoUrlImporter {
     late String bookUid;
     late String title;
     late bool created;
+    StreamVideoSpecUpdate? specUpdate;
     await _runVideoImportCoverMutation((bool allowAutoCover) async {
       final String subtitleUrlRaw = (subtitleUrl ?? '').trim();
       final String? subtitle = isPlayableStreamUrl(subtitleUrlRaw)
@@ -204,13 +218,14 @@ class StreamVideoUrlImporter {
       title = _streamTitleForUrl(url);
       CoverMetaStore? coverMetaStore;
       String? coverPath;
-      // 按地址认身份：同一地址已在库就复用那一行（身份与落库交给入库单一入口）。
+      // 身份就是 streamVideoBookUid：同一视频已在库就复用那一行（身份与落库交给入库
+      // 单一入口）。
       final VideoAdmitted admitted =
           (await VideoLibraryIntake(repo.database).admitRemoteReferences(
             <RemoteVideoReferenceAdmission>[
               RemoteVideoReferenceAdmission(
                 path: url,
-                identity: VideoPathIdentity(uidBase: streamVideoBookUid(url)),
+                identity: VideoUidIdentity(streamVideoBookUid(url)),
                 prepare: (String uid, VideoBookRow? existing) async {
                   coverMetaStore = await _admitAutoFrameCoverWrite(
                     allowAutoCover: allowAutoCover,
@@ -254,7 +269,11 @@ class StreamVideoUrlImporter {
       bookUid = admitted.bookUid;
       created = admitted.isNew;
       if (!created) {
-        title = (await repo.getByBookUid(bookUid))?.title ?? title;
+        // 复用：prepare 没跑，这次填的字幕 / 请求头并进原行（列级改，不是入库）。
+        final ({String title, StreamVideoSpecUpdate? specUpdate}) reused =
+            await _mergeIntoReused(bookUid, spec);
+        title = reused.title;
+        specUpdate = reused.specUpdate;
       }
       await _commitAutoFrameCoverWrite(
         store: coverMetaStore,
@@ -267,8 +286,41 @@ class StreamVideoUrlImporter {
     if (created) {
       await repo.recordVideoImportActivity(bookUid: bookUid, title: title);
     }
-    return (bookUid: bookUid, title: title, created: created);
+    return (
+      bookUid: bookUid,
+      title: title,
+      created: created,
+      specUpdate: specUpdate,
+    );
   }
+
+  /// 复用已有条目：把 [overrides] 里填了的字段并进那一行的流规格（读、并、写在一个
+  /// 事务里），返回那一行的标题与并进的前后值（没变化为 null）。
+  Future<({String title, StreamVideoSpecUpdate? specUpdate})> _mergeIntoReused(
+    String bookUid,
+    StreamVideoSpec overrides,
+  ) => repo.database.transaction(() async {
+    final VideoBookRow? row = await repo.getByBookUid(bookUid);
+    if (row == null) {
+      throw StateError('reused stream video row vanished: $bookUid');
+    }
+    final String? before = row.streamSpecJson;
+    final String? after = mergeStreamSpecStorageJson(before, overrides);
+    if (after == before) return (title: row.title, specUpdate: null);
+    await repo.updateStreamSpec(bookUid, after);
+    return (title: row.title, specUpdate: (before: before, after: after));
+  });
+
+  /// 撤销复用时并进的流规格：那一行还在、流规格仍是 [update] 的 `after` 时还原成
+  /// `before`，返回 true；行已删或之后被别处改过返回 false（撤销记 superseded，不覆盖
+  /// 后来的改动）。
+  Future<bool> revertSpecUpdate(String bookUid, StreamVideoSpecUpdate update) =>
+      repo.database.transaction(() async {
+        final VideoBookRow? row = await repo.getByBookUid(bookUid);
+        if (row == null || row.streamSpecJson != update.after) return false;
+        await repo.updateStreamSpec(bookUid, update.before);
+        return true;
+      });
 
   /// TODO-1304：YouTube 导入封面 + 真实标题（best-effort，绝不阻断导入）。
   ///
@@ -763,7 +815,8 @@ class _VideoImportDialogState extends State<VideoImportDialog>
   /// 进书架、可重复打开），而不再「即播不入库」。videoPath 存原始 URL（YouTube=watch URL、
   /// 直链/HLS=直链），外挂字幕 URL + 防盗链 header 存进 [VideoBooks.streamSpecJson]；
   /// 重开时由 [buildStreamVideoLaunch] 据此重建流客户端（YouTube 重解析）。导入后 pop 回
-  /// bookUid（与本地导入一致，回书架而非立即播放），身份 [streamVideoBookUid] 稳定去重。
+  /// bookUid（与本地导入一致，回书架而非立即播放），身份 [streamVideoBookUid] 稳定去重；
+  /// 同一视频已在库时这次填的字幕 / 请求头并进原行（[StreamVideoUrlImporter.importUrl]）。
   Future<void> _importStreamUrl(String url) {
     // 错误处理（BUG-1117）走 runImport 模板：流解析/落库异常（拖 URL 自动导入是
     // fire-and-forget 调用，异常必然无人接）落日志 + toast 提示，不逃逸 zone。

@@ -1036,6 +1036,10 @@ class VideoBookRepository {
   Future<void> updatePlaylistJson(String bookUid, String playlistJson) =>
       _db.updateVideoBookPlaylistJson(bookUid, playlistJson);
 
+  /// 换掉已在库那一行的流规格（`streamSpecJson`）；行不存在返回 0。不是入库。
+  Future<int> updateStreamSpec(String bookUid, String? streamSpecJson) =>
+      _db.updateVideoBookStreamSpec(bookUid, streamSpecJson);
+
   /// 更新音画延迟（毫秒）：字幕 cue 同步偏移，跨重启保留。
   Future<void> updateDelayMs(String bookUid, int delayMs) =>
       _db.updateVideoBookDelayMs(bookUid, delayMs);

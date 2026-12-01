@@ -24,16 +24,21 @@ import '../ratchet.dart';
 ///   覆盖 `into(videoBooks)`、Batch 的 `insert / insertAll /
 ///   insertAllOnConflictUpdate / replace / replaceAll`、`TableStatements` 扩展的
 ///   `insert / insertOne / insertOnConflictUpdate / insertReturning* / replaceOne`、
-///   `update(videoBooks).replace(row)`。`InsertStatement` 上的方法不另计：拿到它
-///   只能经 `into(...)` / `table.insert()`，那一步已经计过；
+///   `update(videoBooks).replace(row)`；级联（`videoBooks..insertOne(row)`）与扩展
+///   显式覆盖（`TableStatements(videoBooks).insertOne(row)`，表在覆盖的实参里）同样
+///   计入。`InsertStatement` 上的方法不另计：拿到它只能经 `into(...)` /
+///   `table.insert()`，那一步已经计过；
 /// - 字符串字面量里的 `INSERT … INTO video_books` 裸 SQL。
 ///
 /// 改已在库的行的某几列（进度、封面、字幕选择）走 `update(videoBooks).write`，删行走
 /// `delete`，都不是新建 / 整行覆盖，不归这条规则管。
 ///
-/// 静态分析的边界：drift 写入 API 的 tear-off（`final f = batch.insert; f(videoBooks,
-/// …)`）与把表先擦成 `Object` / `dynamic` 再传，判不出来；这两种写法仓库里没有，
-/// 入口的身份语义由 `video_library_intake_test.dart` 的行为测试兜底。
+/// 静态分析的边界（判不出来的三种写法）：drift 写入 API 的 tear-off（`final f =
+/// batch.insert; f(videoBooks, …)`）；把表先擦成 `Object` / `dynamic` 再传；表经泛型
+/// 类型参数传进帮手再调 drift 写入 API（`put<T extends Table, D>(TableInfo<T, D> t) =>
+/// into(t).insert(…)`，调用处 `put(videoBooks)`——帮手里的静态类型只是类型参数，调用处
+/// 又不是 drift 方法）。这三种写法仓库里没有，入口的身份语义由
+/// `video_library_intake_test.dart` 的行为测试兜底。
 class VideoRowsViaIntakeRule extends RatchetedRule {
   VideoRowsViaIntakeRule()
     : super(VideoRowsViaIntake.ledger, description: '视频条目只经入库单一入口写入');
@@ -135,10 +140,19 @@ class _Collector extends RecursiveAstVisitor<void> {
         !name.startsWith('replace')) {
       return false;
     }
-    final DartType? receiver = node.realTarget?.staticType;
+    final Expression? target = node.realTarget;
+    final DartType? receiver = target?.staticType;
     if (_isInsertStatement(receiver)) return false;
     if (_refersToVideoBooks(receiver)) return true;
-    for (final Argument argument in node.argumentList.arguments) {
+    // 扩展显式覆盖 `TableStatements(videoBooks).insertOne(…)`：覆盖本身没有静态类型，
+    // 真正的接收者是它的实参。
+    final List<Argument> receivers = target is ExtensionOverride
+        ? target.argumentList.arguments
+        : const <Argument>[];
+    for (final Argument argument in <Argument>[
+      ...receivers,
+      ...node.argumentList.arguments,
+    ]) {
       if (_refersToVideoBooks(argument.argumentExpression.staticType)) {
         return true;
       }

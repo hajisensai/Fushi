@@ -119,8 +119,9 @@ void main() {
     _expectOrdered(stream, <String>[
       '_runVideoImportCoverMutation(',
       'admitRemoteReferences(',
-      // URL 按地址认身份：同一地址再导入复用已有条目。
-      'VideoPathIdentity(uidBase: streamVideoBookUid(url))',
+      // URL 的身份就是 streamVideoBookUid（与网页视频站 / 选集同一身份）：同一视频再导入
+      // 复用已有条目。
+      'VideoUidIdentity(streamVideoBookUid(url))',
       '_admitAutoFrameCoverWrite(',
       '_resolveYoutubeImportCover(',
       '_commitAutoFrameCoverWrite(',

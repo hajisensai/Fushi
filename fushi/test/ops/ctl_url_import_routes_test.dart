@@ -5,8 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
+import 'package:fushi/src/media/video/url_stream_video.dart'
+    show streamVideoBookUid;
 import 'package:fushi/src/media/video/video_import_dialog.dart'
     show StreamVideoUrlImporter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -205,6 +208,75 @@ void main() {
     final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
     expect(rows, hasLength(1));
     expect(rows.single.streamSpecJson, row.streamSpecJson);
+    expect(again['specUpdated'], isFalse);
+  });
+
+  test('复用已有条目时这次填的 Referer / UA 并进原行（没填的字幕保留），不建新行', () async {
+    // 典型场景：第一次没填 Referer、播放 403，补上 Referer 再导入一次。
+    const String url = 'https://cdn.example.com/a/guarded.mp4';
+    final Map<String, Object?> first = asMap(
+      await call(
+        'POST',
+        UrlImportOps.root,
+        body: <String, Object?>{
+          'url': url,
+          'subtitleUrl': 'https://cdn.example.com/a/guarded.vtt',
+        },
+      ),
+    );
+    final String uid = first['bookUid']! as String;
+    final String? before = (await VideoBookRepository(
+      db,
+    ).getByBookUid(uid))!.streamSpecJson;
+
+    final Map<String, Object?> again = asMap(
+      await call(
+        'POST',
+        UrlImportOps.root,
+        body: <String, Object?>{
+          'url': url,
+          'referer': 'https://example.com/',
+          'userAgent': 'FushiTest/1',
+        },
+      ),
+    );
+    expect(again['bookUid'], uid);
+    expect(again['created'], isFalse);
+    expect(again['specUpdated'], isTrue);
+    expect(again['specBefore'], before);
+    final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
+    expect(rows, hasLength(1));
+    expect(again['specAfter'], rows.single.streamSpecJson);
+    final Map<String, Object?> spec =
+        jsonDecode(rows.single.streamSpecJson!) as Map<String, Object?>;
+    expect(spec['referer'], 'https://example.com/');
+    expect(spec['userAgent'], 'FushiTest/1');
+    expect(spec['subtitleUrl'], 'https://cdn.example.com/a/guarded.vtt');
+  });
+
+  test('YouTube 换一种地址写法再导入：按 videoId 复用同一条，不建 `(2)`', () async {
+    // 先按 watch 地址落一条（直接走入库入口，导入 YouTube 会联网取标题）。
+    final String uid = streamVideoBookUid(_yt);
+    await VideoLibraryIntake(
+      db,
+    ).admitRemoteReferences(<RemoteVideoReferenceAdmission>[
+      RemoteVideoReferenceAdmission(
+        path: _yt,
+        identity: VideoUidIdentity(uid),
+        prepare: videoRowDraft(const VideoRowDraft(title: 'Rick')),
+      ),
+    ]);
+    final Map<String, Object?> again = asMap(
+      await call(
+        'POST',
+        UrlImportOps.root,
+        body: <String, Object?>{'url': 'https://youtu.be/dQw4w9WgXcQ?si=abc'},
+      ),
+    );
+    expect(again['bookUid'], uid);
+    expect(again['created'], isFalse);
+    expect(again['title'], 'Rick');
+    expect(await VideoBookRepository(db).listAll(), hasLength(1));
   });
 
   test('参数与门：非 http(s) 400、坏字幕地址 400、模块关闭 / 只读 422', () async {

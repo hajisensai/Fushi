@@ -3706,6 +3706,16 @@ mixin _FushiDbVideoDomain
     ),
   );
 
+  /// 换掉一行的流规格（`stream_spec_json`），行不存在就什么都不做——不是入库：只改已在
+  /// 库的行（同一地址再次「从 URL 导入」时把这次填的字幕 / 请求头并进原行，撤销时还原）。
+  /// 返回改到的行数。
+  Future<int> updateVideoBookStreamSpec(
+    String bookUid,
+    String? streamSpecJson,
+  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
+    VideoBooksCompanion(streamSpecJson: Value<String?>(streamSpecJson)),
+  );
+
   /// 更新用户选中的副字幕源（TODO-857）：与 [updateVideoBookSubtitleSource] 同款
   /// 四态编码（外挂路径 / `embedded:<n>` / `off:` / null）。
   Future<void> updateVideoBookSecondarySubtitleSource(

@@ -73,6 +73,22 @@ Future<int> f(FushiDatabase db) => db.videoBooks.insertOnConflictUpdate(1);
           t.lintAt(src, 'db.videoBooks.insertOnConflictUpdate(1)'),
         ]);
       },
+      // 复审变异 3：级联与扩展显式覆盖（表在覆盖的实参里，不在调用的实参里）。
+      'cascadeAndExtensionOverride_reported': (VideoRowsInAppTest t) async {
+        const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) async {
+  db.videoBooks..insertOne(1);
+  await TableStatements(db.videoBooks).insertOne(1);
+  await TableStatements(db.videoMarks).insertOne(1);
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, '..insertOne(1)'),
+          t.lintAt(src, 'TableStatements(db.videoBooks).insertOne(1)'),
+        ]);
+      },
       'batchFamily_reported': (VideoRowsInAppTest t) async {
         const String src = '''
 import 'package:fushi_core/fushi_core.dart';

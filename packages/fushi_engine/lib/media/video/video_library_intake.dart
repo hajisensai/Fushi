@@ -81,7 +81,7 @@ final class VideoPathIdentity extends VideoIdentity {
 }
 
 /// 身份就是外部给定的 [uid]（互联 host 的视频 id、媒体服务器条目、在线源集、IPTV 频道、
-/// 网页视频集）。远端引用：已有同 uid 的行原样复用；本地文件 / 原盘标题：已有同 uid 的行
+/// 网页视频集、导入对话框 / `url.import` 的流 URL）。远端引用：已有同 uid 的行原样复用；本地文件 / 原盘标题：已有同 uid 的行
 /// 是这个外部身份在本机的落点，按本次内容覆盖（下载完成把在线行换成本地文件）。
 final class VideoUidIdentity extends VideoIdentity {
   const VideoUidIdentity(this.uid);
@@ -90,8 +90,8 @@ final class VideoUidIdentity extends VideoIdentity {
 }
 
 /// 每次都是新身份：非复用的清单导入（导入对话框选 m3u8 播放列表，每次是一份新合集），
-/// 不与已在库的行合并；uid 由 [uidBase]（缺省按文件名派生）撞了加后缀。对话框的单文件 /
-/// URL 导入按路径认（[VideoPathIdentity]），同一路径再导入复用已有行。
+/// 不与已在库的行合并；uid 由 [uidBase]（缺省按文件名派生）撞了加后缀。对话框的单文件
+/// 按路径认（[VideoPathIdentity]），URL 按流身份认（[VideoUidIdentity]），再导入都复用已有行。
 final class FreshVideoIdentity extends VideoIdentity {
   const FreshVideoIdentity({this.uidBase});
 
