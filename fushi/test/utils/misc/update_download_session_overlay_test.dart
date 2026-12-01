@@ -1,3 +1,4 @@
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -5,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 
 typedef _TestSession = ({

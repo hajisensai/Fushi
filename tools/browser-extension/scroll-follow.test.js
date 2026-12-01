@@ -137,6 +137,7 @@ function setup() {
   };
   sandbox.window.window = sandbox.window;
 
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(DICT_MEDIA, 'utf8'), sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(src, sandbox, { filename: 'content.js' });

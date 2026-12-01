@@ -309,6 +309,62 @@ void main() {
     });
   });
 
+  test('an analyze in the generation-11 form is journaled with the client '
+      'generation', () async {
+    final SchedDaemon d = await startDaemon();
+    final SchedClient c = await connect();
+    final SchedJobRequest base = jobReq(1, remote: false);
+    Future<void> runOne(SchedWork work, int id) async {
+      final SchedJobHandle h = c.submit(
+        SchedJobRequest(
+          kind: SchedJobKind.analyze,
+          label: 'analyze $id',
+          cwd: base.cwd,
+          worktreeRoot: null,
+          units: <SchedUnit>[SchedUnit(id: 0, path: 'analyze', weightMs: 1000)],
+          work: work,
+          localBookMb: 1000,
+          localCapMb: 1000,
+          localAllowed: true,
+          worktreeExclusive: false,
+          snapshot: null,
+          flutterVersion: '3.50.0',
+        ),
+      );
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+      h.localDone(ev.whereType<SchedRunLocal>().single.task, exitCode: 0);
+      await _until(() => d.debugWorld().running.isEmpty);
+    }
+
+    await runOne(
+      SchedWork.fromJson(<String, Object?>{
+        'type': 'analyze',
+        'options': <String>[],
+        'paths': <String>['lib'],
+      }),
+      1,
+    );
+    await runOne(
+      const SchedAnalyzeWork(
+        tool: 'dart',
+        dir: 'fushi',
+        options: <String>[],
+        paths: <String>['fushi/lib'],
+      ),
+      2,
+    );
+    final List<Map<String, Object?>> journal = <Map<String, Object?>>[
+      for (final String l in File(
+        '${tmp.path}/sched/tasks.jsonl',
+      ).readAsLinesSync())
+        jsonDecode(l) as Map<String, Object?>,
+    ];
+    expect(journal, hasLength(2));
+    expect(journal.first['legacyAnalyzeFrom'], kSchedGeneration);
+    expect(journal.last.containsKey('legacyAnalyzeFrom'), isFalse);
+  });
+
   group('local leases', () {
     test('granted, queued behind, handed on at release', () async {
       final SchedDaemon d = await startDaemon();

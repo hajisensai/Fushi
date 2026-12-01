@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
@@ -163,14 +164,20 @@ String? _hex(Uint8List? digest) {
   return out.toString();
 }
 
+/// 小写 hex 形态的种子 info hash：v1 = 40 位（SHA-1），v2 = 64 位（SHA-256，判据走
+/// [isSha256Hex]）。各处「这是不是一个 info hash」只问这里。
+bool isTorrentInfoHashHex(String value) =>
+    _infoHashV1Hex.hasMatch(value) || isSha256Hex(value);
+
+final RegExp _infoHashV1Hex = RegExp(r'^[0-9a-f]{40}$');
+
 String? _normalizeExpectedHash(String? raw) {
   if (raw == null) return null;
   String value = raw.trim().toLowerCase();
   for (final String prefix in <String>['urn:btih:', 'urn:btmh:1220']) {
     if (value.startsWith(prefix)) value = value.substring(prefix.length);
   }
-  if (RegExp(r'^[0-9a-f]{40}$').hasMatch(value) ||
-      RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+  if (isTorrentInfoHashHex(value)) {
     return value;
   }
   throw TorrentMetainfoException(

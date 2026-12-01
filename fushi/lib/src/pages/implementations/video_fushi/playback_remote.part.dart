@@ -191,6 +191,7 @@ class _VideoPagePlaybackRemote
   Future<VideoRemoteSubtitleState> subtitleState() async {
     final VideoPlayerController controller = _requireController();
     final bool remote = _state._isRemote;
+    final VideoEpisodeSession session = _state._episodeSlot.current;
     if (!remote) {
       // 打开设置面板「字幕」分类时的同一条枚举（按视频路径缓存，只跑一次）。
       await _state._ensureSubtitleMenuSourcesLoaded();
@@ -204,7 +205,9 @@ class _VideoPagePlaybackRemote
                 row.track,
             ]
           : <VideoRemoteSubtitleTrack>[
-              for (final SubtitleSource source in _state._menuSubtitleSources)
+              for (final SubtitleSource source in _state._menuSubtitleSourcesOf(
+                session,
+              ))
                 VideoRemoteSubtitleTrack(
                   source: source.toPersistedValue(),
                   label: source.label,
@@ -229,7 +232,8 @@ class _VideoPagePlaybackRemote
       primarySource: primary,
       secondarySource: secondary,
       remote: remote,
-      asrAvailable: _state._canResolveSubtitleTimingAudio && isAsrSupported,
+      asrAvailable:
+          _state._canResolveSubtitleTimingAudioOf(session) && isAsrSupported,
       alignAvailable: _state._currentVideoPath != null,
       clipAvailable: !remote && _state._currentVideoPath != null,
     );
@@ -291,7 +295,7 @@ class _VideoPagePlaybackRemote
       );
     }
     for (final RemoteVideoEmbeddedSubtitleTrack track
-        in _state._remoteEmbeddedSubtitleTracks) {
+        in _state._episode.remoteEmbeddedSubtitleTracks) {
       final String source = _state._remoteEmbeddedSubtitleSource(track);
       final bool selectable = _state._remoteEmbeddedTrackSelectable(track);
       rows.add(
@@ -345,10 +349,11 @@ class _VideoPagePlaybackRemote
 
   /// 本地视频的可选字幕源里找 [source]（持久化值）。
   Future<SubtitleSource> _menuSource(String source) async {
+    final VideoEpisodeSession session = _state._episodeSlot.current;
     await _state._ensureSubtitleMenuSourcesLoaded();
-    final SubtitleSource? found = _state._menuSubtitleSources.firstWhereOrNull(
-      (SubtitleSource s) => s.toPersistedValue() == source,
-    );
+    final SubtitleSource? found = _state
+        ._menuSubtitleSourcesOf(session)
+        .firstWhereOrNull((SubtitleSource s) => s.toPersistedValue() == source);
     if (found == null) {
       throw VideoRemoteFailure('not_found', '没有字幕轨 $source（video subs 查看）');
     }
@@ -503,10 +508,8 @@ class _VideoPagePlaybackRemote
     final String? current = secondary
         ? _state._currentSecondarySubtitleSource
         : _state._currentSubtitleSource;
-    if (current == null ||
-        SubtitleSource.isOff(current) ||
-        SubtitleSource.isEmbeddedPersisted(current) ||
-        p.basename(current) != p.basename(path)) {
+    if (SubtitleTrackRef.parse(current) is! SubtitleTrackFile ||
+        p.basename(current!) != p.basename(path)) {
       throw VideoRemoteFailure('failed', _failureText(osd, '字幕没有导入'));
     }
     return current;
@@ -572,7 +575,9 @@ class _VideoPagePlaybackRemote
     if (job.cancelRequested) {
       throw const VideoRemoteFailure('cancelled', '已取消');
     }
-    if (after != null && after != before && !SubtitleSource.isOff(after)) {
+    if (after != null &&
+        after != before &&
+        SubtitleTrackRef.parse(after) is! SubtitleTrackOff) {
       return <String, Object?>{'subtitle': after, 'label': p.basename(after)};
     }
     throw VideoRemoteFailure('failed', _failureText(osd, fallback));

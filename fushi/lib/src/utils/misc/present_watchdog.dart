@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-
-import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 
 /// BUG-772：启动 present-watchdog。
 ///
@@ -66,27 +64,13 @@ class PresentWatchdog {
   }
 }
 
-/// present 楔死取证落盘 + 自动重启 marker（仿 `WgcCaptureLog`，路径固定在
+/// present 楔死取证落盘 + 自动重启 marker（取证文件是原生证据通道 [presentStallChannel]，路径固定在
 /// `%LOCALAPPDATA%\Fushi\`，不依赖 `AppModel.initialise()` —— 楔死可能发生在初始化完成
 /// 之前，此刻数据根尚未解析）。全部纯逻辑（注入 file/now），便于单测。
 class PresentStallLog {
   PresentStallLog._();
 
-  static const String logRelative = r'Fushi\present_stall.log';
   static const String markerRelative = r'Fushi\present_stall.marker';
-
-  /// 解析 `%LOCALAPPDATA%\Fushi\<relative>`（仅 Windows；非 Windows / 无 LOCALAPPDATA
-  /// 返回 null）。
-  @visibleForTesting
-  static File? resolveFile(
-    String relative, {
-    bool isWindows = false,
-    String? localAppData,
-  }) {
-    if (!isWindows) return null;
-    if (localAppData == null || localAppData.isEmpty) return null;
-    return File('$localAppData\\$relative');
-  }
 
   /// append 一行取证（best-effort，失败不致命）。生产由 present-watchdog onStall 调用。
   static void appendStall(
@@ -106,25 +90,6 @@ class PresentStallLog {
     } catch (_) {
       // 取证 best-effort：写不进不影响自愈重启。
     }
-  }
-
-  /// 读后清（滚动语义，仿 `WgcCaptureLog.readAndClear`），供启动折进诊断段。
-  @visibleForTesting
-  static String? readAndClear(File file) {
-    if (!file.existsSync()) return null;
-    String content;
-    try {
-      content = file.readAsStringSync().trim();
-    } catch (_) {
-      return null;
-    }
-    if (content.isEmpty) return null;
-    try {
-      file.writeAsStringSync('', flush: true);
-    } catch (_) {
-      // 清不掉留着，下次重复折入一次可接受。
-    }
-    return content;
   }
 
   /// 认领一次自动重启：marker 不存在 → 写 marker 返回 true（可重启）；已存在 → 返回
@@ -148,38 +113,15 @@ class PresentStallLog {
     } catch (_) {}
   }
 
-  /// 启动时把上次运行的 present 楔死取证折进 [ErrorLogService] 诊断段（仅 Windows，
-  /// 与 `WgcCaptureLog.foldIntoErrorLog` 对称，随日志上传带走）。任何异常静默吞掉。
-  static Future<void> foldIntoErrorLog() async {
-    try {
-      final File? file = resolveFile(
-        logRelative,
-        isWindows: Platform.isWindows,
-        localAppData: Platform.environment['LOCALAPPDATA'],
-      );
-      if (file == null) return;
-      final String? content = readAndClear(file);
-      if (content == null) return;
-      ErrorLogService.instance.logDiagnostic(
-        'PresentWatchdog.stall',
-        '上次运行 present 楔死取证（BUG-772，raster/present 管线未出首帧）：\n$content',
-      );
-    } catch (e) {
-      debugPrint('[PresentStallLog] foldIntoErrorLog failed: $e');
-    }
-  }
-
   /// 生产用 marker 文件（Windows），非 Windows / 无 LOCALAPPDATA 返回 null。
-  static File? resolveMarkerFile() => resolveFile(
+  static File? resolveMarkerFile() => resolveLocalAppDataFile(
     markerRelative,
     isWindows: Platform.isWindows,
     localAppData: Platform.environment['LOCALAPPDATA'],
   );
 
-  /// 生产用取证日志文件（Windows），非 Windows / 无 LOCALAPPDATA 返回 null。
-  static File? resolveStallLogFile() => resolveFile(
-    logRelative,
-    isWindows: Platform.isWindows,
-    localAppData: Platform.environment['LOCALAPPDATA'],
-  );
+  /// 生产用取证日志文件（Windows），非 Windows / 无 LOCALAPPDATA 返回 null。路径登记在
+  /// [presentStallChannel]，启动时由 [foldNativeEvidence] 读后清折进错误日志诊断段。
+  static File? resolveStallLogFile() =>
+      presentStallChannel.resolveForPlatform();
 }

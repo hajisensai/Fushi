@@ -303,7 +303,8 @@ void main() {
         final SeekRequest seek = platform.player!.seeks.last;
         expect(seek.index, 1);
         expect(seek.position, const Duration(seconds: 45));
-        expect(controller.explicitSeekInFlightForTesting, isTrue);
+        // 平台的 seek 已返回 = 已落地：没有在途记录。
+        expect(controller.pendingSeekKindForTesting, isNull);
         final int calls = platform.player!.seeks.length;
         await expectLater(
           controller.restoreToFileOffset(fileIndex: 0, positionMs: 3000),
@@ -338,7 +339,7 @@ void main() {
           controller.restoreToFileOffset(fileIndex: 0, positionMs: -1),
           throwsRangeError,
         );
-        expect(controller.explicitSeekInFlightForTesting, isFalse);
+        expect(controller.pendingSeekKindForTesting, isNull);
         await controller.restoreToFileOffset(fileIndex: 0, positionMs: 55000);
         expect(
           controller.position.inMilliseconds,
@@ -346,7 +347,8 @@ void main() {
           reason:
               'unknown duration must not clamp an original file offset to zero',
         );
-        expect(controller.explicitSeekInFlightForTesting, isTrue);
+        // 平台的 seek 已返回 = 已落地：没有在途记录。
+        expect(controller.pendingSeekKindForTesting, isNull);
       },
     );
   });

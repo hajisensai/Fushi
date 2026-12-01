@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -349,7 +350,7 @@ class BlurayJavaArchive {
         uri.scheme != 'https' ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
-        !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
+        !isSha256Hex(hash)) {
       throw const BlurayJavaRuntimeException('invalid-component-manifest');
     }
     return BlurayJavaArchive(uri, hash, p.joinAll(segments));

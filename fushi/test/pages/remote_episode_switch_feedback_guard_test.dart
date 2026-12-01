@@ -28,7 +28,7 @@ void main() {
     );
     final int pause = src.indexOf('await _controller?.pause();', remoteBranch);
     final int load = src.indexOf(
-      'await _loadRemoteEpisode(index, startIntent: intent);',
+      'await _openRemoteEpisode(index, startIntent: intent, exit: exit);',
       remoteBranch,
     );
     expect(remoteBranch, greaterThanOrEqualTo(0));
@@ -66,12 +66,10 @@ void main() {
       reason: '_loadRemoteEpisode 换集时应亮 OSD',
     );
     expect(
-      compactCode(
-        methodBody(page, 'Future<void> _loadRemoteEpisode('),
-      ).contains(
+      compactCode(methodBody(page, 'Future<void> _loadRemoteStream(')).contains(
         compactCode(
           'finally { '
-          'if (mounted && switching && seq == _episodeLoadSeq) { '
+          'if (mounted && switching && seq.isCurrent) { '
           '_remoteSwitchPhase.value = null; } }',
         ),
       ),

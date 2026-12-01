@@ -62,7 +62,10 @@ Future<void> _rebaseGameCoverPaths({
 }) async {
   final String? oldRoot = meta.gameCoversRoot;
   if (oldRoot == null || newGameCoversRoot == null) return;
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+  );
   try {
     for (final GalgameRow g in await db.getAllGalgames()) {
       final String? cover = g.coverPath;
@@ -119,7 +122,10 @@ Future<void> _rebaseContentPaths({
   final bool canAudio = oldAudio != null && newAudiobooksRoot != null;
   if (!canBooks && !canAudio) return;
 
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+  );
   try {
     if (canBooks) {
       for (final EpubBookRow b in await db.getAllEpubBooks()) {
@@ -250,7 +256,10 @@ Future<void> _rebaseFontPaths({
 }) async {
   final String? oldFonts = meta.fontsRoot;
   if (oldFonts == null || newFontsRoot == null) return;
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+  );
   try {
     final Map<String, String> prefs = await db.getAllPrefs();
     final String? catalog = prefs[_fontCatalogPrefKey];
@@ -298,7 +307,10 @@ Future<void> _rebaseLocalAudioPaths({
   required String? newLocalAudioRoot,
 }) async {
   if (meta.localAudioRoot == null || newLocalAudioRoot == null) return;
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+  );
   try {
     final Map<String, String> prefs = await db.getAllPrefs();
     await _normalizePrefInPlace(
@@ -367,7 +379,10 @@ Future<void> _rebaseVideoPaths({
   required String? newVideosRoot,
 }) async {
   if (newVideosRoot == null || meta.videoFiles.isEmpty) return;
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+  );
   try {
     for (final VideoBookRow row in await db.allVideoBooks()) {
       final String videoPath = _rebaseVideoPath(

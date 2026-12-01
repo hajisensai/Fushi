@@ -30,9 +30,9 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
         EmbeddedTorrentHostOpenArgs,
         openEmbeddedTorrentHost;
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/remote_torrent_wire.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -221,20 +221,16 @@ class ServerDownloadHost implements HostDownloadHost {
 
   /// 远程引擎能力位的只读快照（`/api/pairing` 的 `torrentEngine` 用）：**不拉起**
   /// 内置引擎——任何已配对设备探一次能力就在本机起 libtorrent 是不该有的副作用。
-  /// 引擎还没起时按类型报全套能力、运行期能力位报 null（未知；对端乐观处理，真不
-  /// 支持时命令如实回失败）。没有可用后端 → null。
-  ({Set<String> features, bool? pause, bool? detail})? peerBackendTraits() {
+  /// 引擎还没起时能力报 null（未知；对端乐观处理，真不支持时命令如实回失败）。
+  /// 没有可用后端 → null。
+  ({TorrentBackendCapabilities? capabilities})? peerBackendTraits() {
     final TorrentBackend? override = backendOverride;
     if (override != null) return _traitsOf(override);
     switch (_resolvedBackend) {
       case ServerConfig.torrentEngineEmbedded:
         final EmbeddedTorrentHostClient? host = _embedded.current;
         if (host == null) {
-          return (
-            features: kAllTorrentEngineFeatures,
-            pause: null,
-            detail: null,
-          );
+          return (capabilities: null);
         }
         final TorrentBackend view = host.backendView();
         try {
@@ -252,13 +248,9 @@ class ServerDownloadHost implements HostDownloadHost {
   bool get embeddedEngineActive =>
       _embedded.current != null || _embedded.isOpening;
 
-  static ({Set<String> features, bool? pause, bool? detail}) _traitsOf(
+  static ({TorrentBackendCapabilities? capabilities}) _traitsOf(
     TorrentBackend b,
-  ) => (
-    features: torrentEngineFeaturesOf(b),
-    pause: b is TorrentPauseBackend && b.pauseControlAvailable,
-    detail: b is TorrentDetailBackend && b.detailAvailable,
-  );
+  ) => (capabilities: b.capabilities);
 
   TorrentBackend _qbBackend() => _backend ??= QbTorrentBackend(
     QBittorrentClient(
@@ -268,11 +260,26 @@ class ServerDownloadHost implements HostDownloadHost {
     ),
   );
 
-  /// 内置引擎的 resume 保留集合：本机任务行 + 远程租约。
-  Future<Set<String>> _embeddedKeepIds() async => <String>{
-    ...await loadEmbeddedTorrentResumeIds(db),
-    ...await peerTorrentLeases.hashes(),
-  };
+  /// 内置引擎 resume 的持有登记：本机任务行 + 远程租约（服务端没有旧 JSON 计划）。
+  /// 保留集合由登记派生，宿主的剪枝 / 保存 / 关闭只读推过去的那份。
+  final TorrentRetentionLedger _torrentRetention = TorrentRetentionLedger(
+    const <TorrentRetentionHolder>{
+      TorrentRetentionHolder.downloadJobs,
+      TorrentRetentionHolder.peerLeases,
+    },
+  );
+
+  /// 两类持有者各报全量，返回派生出的保留集合。
+  Future<TorrentRetention> _refreshTorrentRetention() async {
+    _torrentRetention.report(
+      TorrentRetentionHolder.downloadJobs,
+      await loadEmbeddedTorrentResumeIds(db),
+    );
+    return _torrentRetention.report(
+      TorrentRetentionHolder.peerLeases,
+      await peerTorrentLeases.hashes(),
+    );
+  }
 
   // ── 「AI 下视频」助手会话（assistant_host.dart）的装配面：与 app 的
   // `createAppVideoAcquisitionService` 接同一组端口。后端没起来时前三项为 null。
@@ -329,7 +336,8 @@ class ServerDownloadHost implements HostDownloadHost {
     if (host == null) return;
     host.postMaintenanceSweep();
     try {
-      await host.saveResumeSnapshot(await _embeddedKeepIds());
+      await host.updateRetention(await _refreshTorrentRetention());
+      await host.saveResumeSnapshot();
     } on Object catch (e, st) {
       engineLog.log('ServerDownloadHost.saveResumeSnapshot', e, st);
     }
@@ -532,16 +540,16 @@ class ServerDownloadHost implements HostDownloadHost {
 
   Future<EmbeddedTorrentHostClient?> _openEmbedded() async {
     await paths.torrentResume.create(recursive: true);
-    // 计划集合 = video_download_jobs 里仍活着的 embedded 任务 + 已配对设备的远程
+    // 保留集合 = video_download_jobs 里仍活着的 embedded 任务 + 已配对设备的远程
     // 租约；resume 目录只是它的镜像。
-    final Set<String> restoreIds = await _embeddedKeepIds();
+    final TorrentRetention retention = await _refreshTorrentRetention();
     final EmbeddedTorrentHostClient? host =
         await EmbeddedTorrentHostClient.open(
           EmbeddedTorrentHostOpenArgs(
             libraryPath: _torrentLibraryPath,
             baseSavePath: downloadRoot.path,
             resumeDir: paths.torrentResume.path,
-            restoreIds: restoreIds,
+            retention: retention,
             listenInterfaces: config.torrentListen,
           ),
           factory: _embeddedHostFactory,
@@ -654,7 +662,8 @@ class ServerDownloadHost implements HostDownloadHost {
     _backend = null;
     final EmbeddedTorrentHostClient? embedded = await _embedded.take();
     if (embedded != null) {
-      await embedded.dispose(keepIds: await _embeddedKeepIds());
+      await embedded.updateRetention(await _refreshTorrentRetention());
+      await embedded.dispose();
     }
   }
 

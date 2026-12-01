@@ -13,6 +13,7 @@
 /// `StoreRestrictedCapability` 的任何一类，五个平台都提供。
 library;
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -93,7 +94,6 @@ class SrsStarterManifestException implements Exception {
 
 final RegExp _idPattern = RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$');
 final RegExp _languagePattern = RegExp(r'^[a-z]{2,3}$');
-final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
 
 String _string(Map<String, Object?> json, String key, String where) {
   final Object? v = json[key];
@@ -155,7 +155,7 @@ List<SrsStarterPack> parseSrsStarterPackManifest(String source) {
       throw SrsStarterManifestException('$where: bad language "$language"');
     }
     final String sha = _string(raw, 'sha256', where).toLowerCase();
-    if (!_sha256Pattern.hasMatch(sha)) {
+    if (!isSha256Hex(sha)) {
       throw SrsStarterManifestException('$where: bad sha256');
     }
     out.add(

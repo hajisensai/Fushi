@@ -20,19 +20,6 @@ ReaderSearchJumpAction decideReaderSearchJump({
   return ReaderSearchJumpAction.evaluateNow;
 }
 
-/// Whether a restore-complete event belongs to the active navigation.
-///
-/// [reportedGeneration] is captured in the document's immutable per-navigation
-/// config. Comparing only the two Dart fields is insufficient: both fields
-/// have already advanced when an old document reports completion late.
-bool isCurrentReaderRestoreCompletion({
-  required int reportedGeneration,
-  required int currentGeneration,
-  required int expectedGeneration,
-}) =>
-    reportedGeneration == currentGeneration &&
-    reportedGeneration == expectedGeneration;
-
 /// 从 JS 桥回调参数里取文档回报的导航代际（`args[index]`）。
 ///
 /// 代际是文档装载时冻结在页面里的整数；缺失、非数字、非有限值或带小数一律返回

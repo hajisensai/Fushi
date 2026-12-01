@@ -37,7 +37,13 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 ///   dart tool/dist_test.dart --itest             # the desktop integration
 ///                                                # tests of dist_itests.json
 ///   dart tool/dist_test.dart --analyze [paths]   # flutter analyze on any
-///                                                # node
+///                                                # node; with
+///                                                # --analyzer=dart dart
+///                                                # analyze, with
+///                                                # --package=packages/<name>
+///                                                # from there (paths as
+///                                                # typed there, ../ allowed
+///                                                # into fushi/ packages/*)
 ///   dart tool/dist_test.dart --package=packages/fushi_engine [paths]
 ///                                                # a workspace package's tests
 ///                                                # (pure Dart ones: dart test)
@@ -56,7 +62,8 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 /// `flutter test` / `dart test` (name / tag / timeout filters such as
 /// `--exclude-tags golden`, `-j N`, the bare flags heavy_offload.dart
 /// parseDistTestArgs lists), or with --analyze the analyze options of
-/// kDistAnalyzeOptions; anything else is refused (64), the options removed
+/// kDistAnalyzeOptions (dist_plan.dart parseDistAnalyze); anything else is
+/// refused (64), the options removed
 /// with the 2026-11-30 scheduler with a note of what replaced them. The nodes are the scheduler's: this machine and
 /// the workers of FUSHI_DIST_CONFIG, else tool/dist_test/workers.local.json
 /// (the scheduler reads it). tool/heavy.dart submits the same jobs for the
@@ -183,9 +190,10 @@ Future<void> main(List<String> args) async {
     code = await entry.runJob((SchedClient c) => runSchedTestJob(c, test));
   } else {
     final DistBuild? build = o.build;
+    final DistAnalyze? analyze = o.analyzeJob;
     final SchedWork work = build != null
         ? SchedBuildWork.of(build)
-        : SchedAnalyzeWork(options: o.flutterArgs, paths: o.paths);
+        : SchedAnalyzeWork.of(analyze!);
     final List<String> argv = build != null
         ? (build.tool == 'gradle'
               ? <String>[
@@ -193,8 +201,10 @@ Future<void> main(List<String> args) async {
                   ...build.args,
                 ]
               : <String>['flutter', 'build', ...build.args])
-        : <String>['flutter', 'analyze', ...o.flutterArgs, ...o.paths];
-    final String cwd = build?.tool == 'gradle'
+        : analyze!.command;
+    final String cwd = build == null
+        ? '$repoRoot/${analyze!.dir}'
+        : build.tool == 'gradle'
         ? '$repoRoot/fushi/android'
         : '$repoRoot/fushi';
     code = await entry.runJob(
@@ -283,8 +293,8 @@ int _dryRun(DistTestOptions o, SchedTestJobSpec? test) {
   if (test == null) {
     stdout.writeln(
       o.analyze
-          ? 'one analyze task: flutter analyze '
-                '${<String>[...o.flutterArgs, ...o.paths].join(' ')}'
+          ? 'one analyze task in ${o.analyzeJob!.dir}: '
+                '${o.analyzeJob!.command.join(' ')}'
           : 'one compile check: ${o.build!.label}',
     );
     return 0;
@@ -361,9 +371,15 @@ class DistTestOptions {
     required this.buildCommand,
     required this.maxMinutes,
     required this.concurrency,
+    this.analyzeJob,
   });
 
   final List<String> paths;
+
+  /// `--analyze`: the job (dist_plan.dart parseDistAnalyze of the paths and
+  /// options, `--analyzer=` and `--package=`); [paths] / [flutterArgs] are
+  /// its paths as typed and its options.
+  final DistAnalyze? analyzeJob;
 
   /// Passed to every `flutter test` (an analyze: its options).
   final List<String> flutterArgs;
@@ -395,9 +411,12 @@ class DistTestOptions {
 
   /// [dartTests]: whether a package's tests run under `dart test` (its
   /// options are judged by that runner's list).
+  /// [analyzePathExists]: whether a path (relative to the package
+  /// directory) exists in this checkout; the default looks.
   static DistTestOptions parse(
     List<String> args, {
     required bool Function(String package) dartTests,
+    bool Function(String package, String path)? analyzePathExists,
   }) {
     final List<String> paths = <String>[];
     final List<String> rest = <String>[];
@@ -416,6 +435,8 @@ class DistTestOptions {
     List<String>? buildCommand;
     int maxMinutes = 0;
     int? concurrency;
+    String analyzer = 'flutter';
+    DistAnalyze? analyzeJob;
     for (int i = 0; i < args.length; i++) {
       final String arg = args[i];
       if (arg == '--' && build) {
@@ -439,6 +460,8 @@ class DistTestOptions {
         itest = true;
       } else if (arg == '--analyze') {
         analyze = true;
+      } else if (arg.startsWith('--analyzer=')) {
+        analyzer = arg.substring('--analyzer='.length);
       } else if (arg == '--no-local') {
         noLocal = true;
       } else if (arg.startsWith('--max-minutes=')) {
@@ -460,19 +483,24 @@ class DistTestOptions {
       }
     }
     if (analyze) {
-      for (final String a in rest) {
-        if (a == '--no-pub') continue;
-        if (!a.startsWith('-')) {
-          paths.add(a.replaceAll(r'\', '/'));
-        } else if (kDistAnalyzeOptions.contains(a)) {
-          flutterArgs.add(a);
-        } else {
-          throw FormatException(
-            '--analyze passes on ${kDistAnalyzeOptions.join(' ')} only, '
-            'not $a',
-          );
-        }
+      final String dir = package;
+      final bool Function(String, String) exists =
+          analyzePathExists ?? _analyzePathExists;
+      switch (parseDistAnalyze(
+        tool: analyzer,
+        dir: dir,
+        args: rest,
+        exists: (String p) => exists(dir, p),
+      )) {
+        case DistAnalyzeRejected(:final String reason):
+          throw FormatException('--analyze: $reason');
+        case DistAnalyzeJob(analyze: final DistAnalyze job):
+          analyzeJob = job;
+          paths.addAll(job.dirPaths);
+          flutterArgs.addAll(job.options);
       }
+    } else if (analyzer != 'flutter') {
+      throw const FormatException('--analyzer goes with --analyze');
     } else if (rest.isNotEmpty) {
       final DistTestArgsParse parsed = parseDistTestArgs(
         rest,
@@ -509,6 +537,15 @@ class DistTestOptions {
       buildCommand: buildCommand,
       maxMinutes: maxMinutes,
       concurrency: concurrency,
+      analyzeJob: analyzeJob,
     );
   }
+}
+
+/// Whether [path] (relative to [package]) exists in this checkout.
+bool _analyzePathExists(String package, String path) {
+  final String? root = locateCheckoutRoot();
+  return root != null &&
+      FileSystemEntity.typeSync('$root/$package/$path') !=
+          FileSystemEntityType.notFound;
 }

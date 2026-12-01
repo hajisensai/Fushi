@@ -95,7 +95,7 @@ void main() {
   Future<Set<String>> names(Future<List<BookTagRow>> rows) async =>
       (await rows).map((BookTagRow t) => t.name).toSet();
 
-  /// 模拟一轮 client ↔ host 标签同步（与 SyncOrchestrator._syncTagsLive 同形）。
+  /// 模拟一轮 client ↔ host 标签同步（与 清单内核 manifest_sync.part.dart 同形）。
   Future<void> syncPair(FushiDatabase client, FushiDatabase host) async {
     final TagManifest remote = await loadLocalTagManifest(host);
     await applyTagManifest(client, remote);
