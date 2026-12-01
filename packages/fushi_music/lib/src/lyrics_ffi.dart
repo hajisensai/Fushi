@@ -227,6 +227,22 @@ Pointer<Uint8> _copyIn(Uint8List bytes, Allocator alloc) {
   return p;
 }
 
+/// 解析 / 内嵌读取失败时抛：先经 `calls.failure` 判成败，badInput（内容解析不了 / 文件读不了）抛
+/// [LyricsParseException]，原因是 Rust 写进出参的错误文字；其余失败抛带 `ffm_last_error` 原因的
+/// [NativeCallException]。
+void _throwOnFailure(
+  _LyricsBindings b,
+  String op,
+  ({int status, Uint8List bytes}) r,
+) {
+  final NativeCallException? failed = b._lib.calls.failure(op, r.status);
+  if (failed == null) return;
+  if (failed.status == FfiStatus.badInput) {
+    throw LyricsParseException(utf8.decode(r.bytes, allowMalformed: true));
+  }
+  throw failed;
+}
+
 /// 歌词胖核心（native/fushi_music/src/lyrics）的同步入口。每个方法 = 一次 FFI 调用、整首处理。
 ///
 /// 解析一般远小于 1 ms，但大文件 / 内嵌读取（IO）会更久：UI isolate 用 [FushiLyricsAsync]。
@@ -254,10 +270,7 @@ abstract final class FushiLyrics {
         len,
       ),
     );
-    if (r.status == FfiStatus.badInput) {
-      throw LyricsParseException(utf8.decode(r.bytes, allowMalformed: true));
-    }
-    b._lib.calls.check('ffm_lyrics_parse', r.status);
+    _throwOnFailure(b, 'ffm_lyrics_parse', r);
     return decodeLyricTimeline(r.bytes);
   }
 
@@ -269,10 +282,7 @@ abstract final class FushiLyrics {
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
           b.embedded(_copyIn(p, a), p.length, durationMs ?? -1, out, len),
     );
-    if (r.status == FfiStatus.badInput) {
-      throw LyricsParseException(utf8.decode(r.bytes, allowMalformed: true));
-    }
-    b._lib.calls.check('ffm_lyrics_embedded', r.status);
+    _throwOnFailure(b, 'ffm_lyrics_embedded', r);
     final ByteData v = ByteData.sublistView(r.bytes);
     int pos = 0;
     int u32() {
