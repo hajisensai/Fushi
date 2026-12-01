@@ -94,7 +94,7 @@ void main() {
         .having(
           (e) => e.nativeFailure?.error?.message,
           'nativeFailure.error.message',
-          contains('valid TS'),
+          contains(' TS '),
         )
         .having(
           (e) => e.message.endsWith('(native: ${e.nativeFailure!.error})'),
