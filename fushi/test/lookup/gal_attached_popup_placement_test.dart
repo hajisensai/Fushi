@@ -146,7 +146,10 @@ void main() {
   // model only; every case must share it or later renders lose their context.
   final _LookupAppModel appModel = _LookupAppModel();
   // 初始化完成的进程形态：AppModel 偏好已装载、来源偏好接了库。
-  setUpAll(() => wireMemoryPrefs(appModel));
+  setUpAll(() async {
+    await wireMemoryPrefs(appModel);
+    wireTempAppDirectory(appModel);
+  });
   declareMemoryMediaSourceDb();
 
   testWidgets(

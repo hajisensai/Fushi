@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 反馈 sOLqsIv6R9：「下载执行设备」是「交给互联电脑办」唯一的控件，AI 设置页的
 /// 链接落在这一行上。没配对任何 host 时这一行也得在（说明 + 去配对），否则链接
@@ -36,7 +37,7 @@ class _TestAppModel extends AppModel {
   QbConnectionConfig? get qbConnectionConfig => null;
 }
 
-Widget _harness() {
+Future<Widget> _harness(WidgetTester tester) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -48,6 +49,8 @@ Widget _harness() {
       'custom_theme_seed': PrefCodec.encode(0xFF1F4959),
     });
   final AppModel appModel = _TestAppModel()..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -80,7 +83,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness());
+    await tester.pumpWidget(await _harness(tester));
     await tester.pumpAndSettle();
 
     expect(
@@ -105,7 +108,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     SettingsSearchReveal.pendingItemId = kDownloadExecutionHostSettingsItemId;
-    await tester.pumpWidget(_harness());
+    await tester.pumpWidget(await _harness(tester));
     await tester.pump();
 
     expect(SettingsSearchReveal.pendingItemId, isNull, reason: '挂点被这一行消费');

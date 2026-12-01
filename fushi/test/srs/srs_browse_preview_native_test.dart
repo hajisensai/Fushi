@@ -65,7 +65,7 @@ void main() {
     addTearDown(tester.view.reset);
     final List<SrsCardFace> webFaces = <SrsCardFace>[];
     final AppModel app = AppModel(testPlatformServices());
-    await ensureMemoryPrefs(app, tester: tester);
+    await ensureMemoryDictionaries(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[

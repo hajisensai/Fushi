@@ -52,6 +52,7 @@ void main() {
   }) async {
     final PushDedupAppModel hostApp = PushDedupAppModel();
     await ensureMemoryPrefs(hostApp, tester: tester);
+    wireTempAppDirectory(hostApp);
     await tester.pumpWidget(
       wrapPopup(
         appModel: hostApp,

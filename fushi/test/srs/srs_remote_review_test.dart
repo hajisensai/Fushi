@@ -57,6 +57,7 @@ import '../../../packages/fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 const FushiClientUrl _peer = FushiClientUrl(
   url: 'http://host:8765',
@@ -383,17 +384,19 @@ Future<void> _pumpHome(
         ...overrides,
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          navigatorKey: nav,
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: false,
+        child: withShortcutScope(
+          MaterialApp(
+            navigatorKey: nav,
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: false,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: home,
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: home,
         ),
       ),
     ),
@@ -1197,21 +1200,23 @@ void main() {
             }),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: false,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: SrsRemoteCollectionScope(
-                store: remote,
-                media: media,
-                child: SrsReviewPage(
-                  deckId: remote.defaultDeckId,
-                  deckName: 'Default',
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: false,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: SrsRemoteCollectionScope(
+                  store: remote,
+                  media: media,
+                  child: SrsReviewPage(
+                    deckId: remote.defaultDeckId,
+                    deckName: 'Default',
+                  ),
                 ),
               ),
             ),
@@ -2110,21 +2115,23 @@ void main() {
             }),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: false,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: SrsRemoteCollectionScope(
-                store: remote,
-                media: media,
-                child: SrsReviewPage(
-                  deckId: remote.defaultDeckId,
-                  deckName: 'Default',
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: false,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: SrsRemoteCollectionScope(
+                  store: remote,
+                  media: media,
+                  child: SrsReviewPage(
+                    deckId: remote.defaultDeckId,
+                    deckName: 'Default',
+                  ),
                 ),
               ),
             ),
@@ -2201,21 +2208,23 @@ void main() {
             }),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: false,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: SrsRemoteCollectionScope(
-                store: remote,
-                media: media,
-                child: SrsReviewPage(
-                  deckId: remote.defaultDeckId,
-                  deckName: 'Default',
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: false,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: SrsRemoteCollectionScope(
+                  store: remote,
+                  media: media,
+                  child: SrsReviewPage(
+                    deckId: remote.defaultDeckId,
+                    deckName: 'Default',
+                  ),
                 ),
               ),
             ),
@@ -2289,19 +2298,21 @@ void main() {
             ...srsTestDonationOverrides,
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: false,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: SrsRemoteCollectionScope(
-                store: remote,
-                media: media,
-                child: SrsEditHistoryPage(noteId: noteId),
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: false,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: SrsRemoteCollectionScope(
+                  store: remote,
+                  media: media,
+                  child: SrsEditHistoryPage(noteId: noteId),
+                ),
               ),
             ),
           ),

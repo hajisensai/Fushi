@@ -106,7 +106,7 @@ void main() {
     );
     addTearDown(lookup.dispose);
     final _LookupApp app = _LookupApp();
-    await ensureMemoryPrefs(app, tester: tester);
+    await ensureMemoryDictionaries(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[

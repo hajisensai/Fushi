@@ -26,6 +26,7 @@ import 'package:material_ui/material_ui.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 SrsTestClock _clock = SrsTestClock();
 
@@ -90,16 +91,18 @@ Future<void> _pump(WidgetTester tester, {required SrsDbStore store}) async {
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: false,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: false,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: const SrsBrowsePage(),
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: const SrsBrowsePage(),
         ),
       ),
     ),

@@ -37,6 +37,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 可手动推进的假导入：每次调用登记一个待完成的导入。
 class _FakeRunner {
@@ -69,6 +70,13 @@ SrsImportReport _report(int added) => SrsImportReport()..notesAdded = added;
 
 Future<void> _settle(WidgetTester tester, {int rounds = 12}) async {
   await srsSettle(tester, minRounds: rounds);
+}
+
+/// 牌组页的宿主 AppModel：偏好接好（生产里页面只在初始化完成后可达；牌组页读迁移提醒等偏好）。
+Future<Override> _srsAppOverride(WidgetTester tester) async {
+  final SrsTestAppModel app = SrsTestAppModel();
+  await ensureMemoryPrefs(app, tester: tester);
+  return appProvider.overrideWith((Ref ref) => app);
 }
 
 Widget _app({
@@ -514,7 +522,7 @@ void main() {
         _app(
           apple: apple,
           overrides: <Override>[
-            appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+            await _srsAppOverride(tester),
             srsStoreProvider.overrideWith((Ref ref) async => store),
             srsConflictCountProvider.overrideWith((Ref ref) async => 0),
             srsImportControllerProvider.overrideWithValue(c),
@@ -618,7 +626,7 @@ void main() {
         _app(
           apple: apple,
           overrides: <Override>[
-            appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+            await _srsAppOverride(tester),
             srsStoreProvider.overrideWith((Ref ref) async => store),
             srsConflictCountProvider.overrideWith(
               (Ref ref) => conflicts.future,
@@ -809,7 +817,7 @@ void main() {
       // 容器比页面活得久（app 根容器）：页面换下去，删牌组控制器还在。
       final ProviderContainer container = ProviderContainer(
         overrides: <Override>[
-          appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+          await _srsAppOverride(tester),
           ...srsTestDonationOverrides,
           srsStoreProvider.overrideWith((Ref ref) async => store),
           srsConflictCountProvider.overrideWith((Ref ref) async => 0),

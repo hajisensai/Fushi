@@ -4,15 +4,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart' show MusicTrackRow;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_unified_search.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart'
     show MusicPluginManifest, MusicPluginSearchType;
 import 'package:material_ui/material_ui.dart';
 
-import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
+import '../../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
+import '../../helpers/test_platform_services.dart';
 
 /// 统一搜索接入服务器来源（Jellyfin / OpenSubsonic / Apple Music catalog）：来源 chip 有
 /// 服务器、结果在插件之后按服务器分段并带服务器名、某台出错只在它那段显示错误行。
@@ -116,7 +117,8 @@ Future<void> _pump(WidgetTester tester, Widget body) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        appProvider.overrideWith((Ref ref) => AppModel(testPlatformServices())),
+        platformServicesProvider.overrideWithValue(testPlatformServices()),
+        memoryHostAppOverride(await openMemoryHost(tester: tester)),
       ],
       child: TranslationProvider(
         child: withShortcutScope(
@@ -519,7 +521,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('Apple Music 曲目有行尾「⋯」；其它服务器曲目没有菜单', (
+    testWidgets('Apple Music 曲目有行尾「⋯」；其它服务器曲目右键是曲库菜单', (
       WidgetTester tester,
     ) async {
       const MusicServerSearchResult result = MusicServerSearchResult(
@@ -564,10 +566,17 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await tester.pumpAndSettle();
+      // 非 Apple Music 服务器曲目没有 Apple 菜单，整行右键给的是曲库菜单（加入音乐库 / 歌单，
+      // musicServerTrackLibraryMenu）：宿主初始化完成、库开着时恒有。
       expect(
-        find.byWidgetPredicate((Widget w) => w is PopupMenuItem),
-        findsNothing,
-        reason: '非 Apple Music 服务器曲目没有菜单，右键不弹',
+        find.byKey(const ValueKey<String>('music-menu-action-addToLibrary')),
+        findsOneWidget,
+        reason: '非 Apple Music 服务器曲目右键弹曲库菜单',
+      );
+      expect(
+        find.byKey(const ValueKey<String>('apple-music-track-menu-tr1')),
+        findsOneWidget,
+        reason: '行尾「⋯」仍只在 Apple Music 那一行',
       );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

@@ -217,7 +217,7 @@ void main() {
       final List<String> selections = <String>[];
       final List<String> defsLog = <String>[];
       final _App hostApp = _App();
-      await ensureMemoryPrefs(hostApp, tester: tester);
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
@@ -387,7 +387,7 @@ void main() {
         showPicture: false,
       );
       final _App app = _App()..value = appearance;
-      await ensureMemoryPrefs(app, tester: tester);
+      await ensureMemoryDictionaries(app, tester: tester);
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[

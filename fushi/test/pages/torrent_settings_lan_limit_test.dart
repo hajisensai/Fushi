@@ -23,6 +23,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(this._config) : super(testPlatformServices());
@@ -50,7 +51,7 @@ class _TestAppModel extends AppModel {
   }
 }
 
-Widget _harness(QbConnectionConfig config) {
+Future<Widget> _harness(WidgetTester tester, QbConnectionConfig config) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -63,6 +64,8 @@ Widget _harness(QbConnectionConfig config) {
     });
   final AppModel appModel = _TestAppModel(config)
     ..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -104,7 +107,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(_embedded));
+    await tester.pumpWidget(await _harness(tester, _embedded));
     await tester.pumpAndSettle();
 
     expect(find.text('Tracker subscription'), findsOneWidget);
@@ -121,7 +124,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(_embedded));
+    await tester.pumpWidget(await _harness(tester, _embedded));
     await tester.pumpAndSettle();
 
     expect(find.text(exempt), findsWidgets);
@@ -134,7 +137,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      _harness(_embedded.copyWith(limitLocalPeers: true)),
+      await _harness(tester, _embedded.copyWith(limitLocalPeers: true)),
     );
     await tester.pumpAndSettle();
 
@@ -152,7 +155,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(_embedded));
+    await tester.pumpWidget(await _harness(tester, _embedded));
     await tester.pumpAndSettle();
 
     expect(find.text('Apply limits to LAN peers'), findsOneWidget);

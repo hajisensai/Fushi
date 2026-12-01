@@ -78,7 +78,7 @@ Future<void> _pumpPage(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel appModel = SrsTestAppModel();
-  await ensureMemoryPrefs(appModel, tester: tester);
+  await ensureMemoryDictionaries(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

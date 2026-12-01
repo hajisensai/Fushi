@@ -119,7 +119,7 @@ Future<void> _pumpReview(
       app ??
       (AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows));
-  await ensureMemoryPrefs(appModel, tester: tester);
+  await ensureMemoryDictionaries(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

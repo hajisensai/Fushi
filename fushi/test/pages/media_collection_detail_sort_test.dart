@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -91,27 +92,29 @@ void main() {
 
   Widget buildApp({ValueChanged<VideoBookRow>? onOpenEpisode}) =>
       TranslationProvider(
-        child: MaterialApp(
-          theme: gridShellTheme(),
-          home: MediaCollectionDetailPage(
-            database: db,
-            collection: MediaCollectionRow(
-              origin: 'user',
-              organizeAliases: '',
-              id: collectionId,
-              name: '某番剧',
-              collectionType: 'playlist',
-              coverSource: null,
-              sortOrder: 0,
-              createdAt: 0,
-              orderUpdatedAt: 0,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: gridShellTheme(),
+            home: MediaCollectionDetailPage(
+              database: db,
+              collection: MediaCollectionRow(
+                origin: 'user',
+                organizeAliases: '',
+                id: collectionId,
+                name: '某番剧',
+                collectionType: 'playlist',
+                coverSource: null,
+                sortOrder: 0,
+                createdAt: 0,
+                orderUpdatedAt: 0,
+              ),
+              loadEpisodes: () async => <CollectionEpisodeSlot>[
+                for (final VideoBookRow row in await (loadMembers)())
+                  CollectionEpisodeSlot.local(row),
+              ],
+              onOpenEpisode: onOpenEpisode ?? (VideoBookRow _) {},
+              onChanged: () {},
             ),
-            loadEpisodes: () async => <CollectionEpisodeSlot>[
-              for (final VideoBookRow row in await (loadMembers)())
-                CollectionEpisodeSlot.local(row),
-            ],
-            onOpenEpisode: onOpenEpisode ?? (VideoBookRow _) {},
-            onChanged: () {},
           ),
         ),
       );

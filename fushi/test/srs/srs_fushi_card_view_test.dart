@@ -91,7 +91,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final _App app = _App()..value = appearance;
-    await ensureMemoryPrefs(app, tester: tester);
+    await ensureMemoryDictionaries(app, tester: tester);
     final List<SrsCardFace> faces = <SrsCardFace>[];
     Widget host(bool showingAnswer) => ProviderScope(
       overrides: <Override>[

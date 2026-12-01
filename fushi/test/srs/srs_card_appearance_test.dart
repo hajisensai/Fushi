@@ -621,7 +621,7 @@ void main() {
           ))!;
           addTearDown(() => tester.runAsync(db.close));
           final _AppearanceApp app = _AppearanceApp();
-          await ensureMemoryPrefs(app, tester: tester);
+          await ensureMemoryDictionaries(app, tester: tester);
           await tester.pumpWidget(
             ProviderScope(
               overrides: <Override>[

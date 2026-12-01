@@ -100,7 +100,9 @@ void main() {
     await repository.setFushiClientUrls(<FushiClientUrl>[peer]);
     host = _PhoneHost();
     appModel = _RemotePageAppModel();
-    await ensureMemoryPrefs(appModel);
+    // 初始化完成后的宿主：查词弹框读主题 / 书库根目录 / 已装载的词典仓库。
+    wireMemoryHost(appModel, await openMemoryHost());
+    await ensureMemoryDictionaries(appModel);
   });
   tearDown(() async => database.close());
 

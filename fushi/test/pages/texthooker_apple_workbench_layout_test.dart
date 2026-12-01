@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 ThemeData _theme({required bool glass}) => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
@@ -40,9 +41,11 @@ Future<void> _pump(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: _theme(glass: glass),
-          home: const Scaffold(body: TexthookerPage(embedded: true)),
+        child: withShortcutScope(
+          MaterialApp(
+            theme: _theme(glass: glass),
+            home: const Scaffold(body: TexthookerPage(embedded: true)),
+          ),
         ),
       ),
     ),

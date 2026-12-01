@@ -183,6 +183,38 @@ Future<void> ensureMemoryDictionaries(
   }
 }
 
+/// 下载入口的页面测试用的根作用域：AppModel 接好内存宿主，两种下载说明（P2P / 游戏资源）都已勾过
+/// 「不再提示」。生产里下载入口只在初始化完成后的界面里、宿主必有 `ProviderScope`
+/// （`confirmDownloadNotice` 取不到就抛）；说明框本身的行为由 download_notice 的测试管。
+Future<Widget> downloadNoticeDismissedScope(
+  WidgetTester tester,
+  Widget child,
+) async {
+  final AppModel app = await memoryPrefsAppModel(tester: tester);
+  await tester.runAsync(() async {
+    await app.setP2pDownloadNoticeDismissed();
+    await app.setGameResourceNoticeDismissed();
+  });
+  return ProviderScope(
+    overrides: <Override>[
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+      appProvider.overrideWith((Ref ref) => app),
+    ],
+    child: child,
+  );
+}
+
+/// 给 [app] 接一个空的临时书库根目录（生产由 `initialise` 定，[AppModel.appDirectory] 之前读即
+/// `late` 未初始化），随 [addTearDown] 删。查词弹窗的字体白名单、广告拦截规则目录等都从它派生。
+Directory wireTempAppDirectory(AppModel app) {
+  final Directory dir = Directory.systemTemp.createTempSync('fushi_app_dir');
+  addTearDown(() {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+  app.wireAppDirectoryForTesting(dir);
+  return dir;
+}
+
 /// [app] 已经接了偏好没有。生产没有这个问法（偏好只在初始化完成后读、没装载就读抛），
 /// 测试夹具在这里按「读一下抛不抛」判，不在 AppModel 上留测试用的判据。
 bool _prefsWired(AppModel app) {

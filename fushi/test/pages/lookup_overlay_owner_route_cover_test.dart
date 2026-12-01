@@ -383,9 +383,18 @@ void main() {
         final String src = File(page).readAsStringSync();
         final int at = src.indexOf('get lookupOwnerRoute');
         expect(at, greaterThan(0), reason: '必须覆写 lookupOwnerRoute');
+        // 本页路由在 didChangeDependencies（element 仍 active）里取进 _ownerRoute：浮层在
+        // 自己的 build 里读 lookupOwnerRoute，那时本页可能已失活，不能再从本页 context 往上找。
         expect(
           src.substring(at, src.indexOf(';', at)),
-          contains('ModalRoute.of(context)'),
+          contains('_ownerRoute'),
+        );
+        final int deps = src.indexOf('void didChangeDependencies() {');
+        expect(deps, greaterThan(0));
+        expect(
+          src.substring(deps, src.indexOf('\n  }', deps)),
+          contains('_ownerRoute = ModalRoute.of(context);'),
+          reason: '本页路由必须在 didChangeDependencies 里取',
         );
         final int build = src.indexOf('Widget build(BuildContext context) {');
         expect(build, greaterThan(0));

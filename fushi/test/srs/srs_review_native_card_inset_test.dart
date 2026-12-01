@@ -87,7 +87,7 @@ Future<void> _pumpReview(
   // 复习页按快捷键注册表解析按键（空格翻面）：装出厂默认（真 app 在 initialise 里装）。
   final AppModel app = AppModel(testPlatformServices())
     ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
-  await ensureMemoryPrefs(app, tester: tester);
+  await ensureMemoryDictionaries(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

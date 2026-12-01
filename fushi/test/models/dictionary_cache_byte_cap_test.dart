@@ -213,13 +213,16 @@ void main() {
         final int at = src.indexOf(marker, from);
         if (at < 0) break;
         // 跳过 import/注释里的出现：只统计 `DictionaryRepository(` 后真正的
-        // 构造实参段（到配对右括号为止的窗口，用 300 字符窗口近似即可）。
+        // 构造实参段（到配对右括号为止）。
         final String window = src.substring(
           at,
-          (at + 300).clamp(0, src.length),
+          _matchingParen(src, at + marker.length - 1) + 1,
         );
         // 生产的两个构造点都建在这一代的连接上（`session.database`）。
-        if (window.contains('session.database')) {
+        if (window
+            .substring(marker.length)
+            .trimLeft()
+            .startsWith('session.database')) {
           found++;
           expect(
             window.contains('isLowMemory'),
@@ -240,4 +243,15 @@ void main() {
       );
     });
   });
+}
+
+/// [open] 处的 `(` 配对的 `)` 下标（没配上就到文末）。
+int _matchingParen(String src, int open) {
+  int depth = 0;
+  for (int i = open; i < src.length; i++) {
+    final String c = src[i];
+    if (c == '(') depth++;
+    if (c == ')' && --depth == 0) return i;
+  }
+  return src.length - 1;
 }

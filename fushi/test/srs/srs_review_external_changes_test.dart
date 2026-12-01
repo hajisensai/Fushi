@@ -4,6 +4,8 @@
 // 内存库 + 确定性假排程内核；widget 测试里没有 WebView，卡面换成纯文本实现并记下每次的 face。
 // 数据库读写一律放 tester.runAsync（fake zone 里 await 真异步会挂死）。
 
+import 'dart:io';
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -475,7 +477,9 @@ void main() {
     testWidgets('复习页：打开失败显示真实错误（可重试），不报「排程内核不可用」', (WidgetTester tester) async {
       await _pumpReview(
         tester,
-        store: () => Future<SrsDbStore?>.error(StateError('srs.db corrupt')),
+        store: () => Future<SrsDbStore?>.error(
+          const FileSystemException('srs.db corrupt'),
+        ),
         faces: <SrsCardFace>[],
         deckId: 'deck',
       );
@@ -498,7 +502,9 @@ void main() {
             ProviderScope(
               overrides: <Override>[
                 srsStoreProvider.overrideWith(
-                  (Ref ref) => Future<SrsDbStore?>.error(StateError('boom')),
+                  (Ref ref) => Future<SrsDbStore?>.error(
+                    const FileSystemException('boom'),
+                  ),
                 ),
               ],
               child: Consumer(
@@ -548,8 +554,12 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(readError, isA<StateError>());
-      expect(ctlError, isA<StateError>(), reason: '操作目录的失败结果是真实错误，不是「复习库还没就绪」');
+      expect(readError, isA<FileSystemException>());
+      expect(
+        ctlError,
+        isA<FileSystemException>(),
+        reason: '操作目录的失败结果是真实错误，不是「复习库还没就绪」',
+      );
       expect(ctlError, isNot(isA<CtlFailure>()));
       expect(absentRead, isTrue);
       expect(none, isNull);

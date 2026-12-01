@@ -9,6 +9,7 @@ import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -68,29 +69,31 @@ void main() {
   }
 
   Widget buildApp() => TranslationProvider(
-    child: MaterialApp(
-      navigatorKey: navigator,
-      home: MediaCollectionDetailPage(
-        database: db,
-        collection: MediaCollectionRow(
-          origin: 'user',
-          organizeAliases: '',
-          id: collectionId,
-          name: 'Show',
-          collectionType: 'playlist',
-          coverSource: null,
-          sortOrder: 0,
-          createdAt: 0,
-          orderUpdatedAt: 0,
-        ),
-        loadEpisodes: loadSlots,
-        // 播放页替身：压一页，测试里写进度后再 pop。
-        onOpenEpisode: (VideoBookRow _) => navigator.currentState!.push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const Scaffold(body: Text('player')),
+    child: withShortcutScope(
+      MaterialApp(
+        navigatorKey: navigator,
+        home: MediaCollectionDetailPage(
+          database: db,
+          collection: MediaCollectionRow(
+            origin: 'user',
+            organizeAliases: '',
+            id: collectionId,
+            name: 'Show',
+            collectionType: 'playlist',
+            coverSource: null,
+            sortOrder: 0,
+            createdAt: 0,
+            orderUpdatedAt: 0,
           ),
+          loadEpisodes: loadSlots,
+          // 播放页替身：压一页，测试里写进度后再 pop。
+          onOpenEpisode: (VideoBookRow _) => navigator.currentState!.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('player')),
+            ),
+          ),
+          onChanged: () {},
         ),
-        onChanged: () {},
       ),
     ),
   );

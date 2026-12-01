@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 final Provider<ProfileDraftCoordinator> _testProfileDraftCoordinatorProvider =
     Provider<ProfileDraftCoordinator>((ref) => ProfileDraftCoordinator());
@@ -160,11 +161,14 @@ Future<({int profileA, int profileB})> _seedTwoProfiles(
   return (profileA: profileA, profileB: profileB);
 }
 
-Widget _buildApp({
+Future<Widget> _buildApp(
+  WidgetTester tester, {
   required AppModel appModel,
   required Widget home,
   bool overrideProfileDraftCoordinator = true,
-}) {
+}) async {
+  // 弹窗读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await ensureMemoryPrefs(appModel, tester: tester);
   return ProviderScope(
     overrides: [
       appProvider.overrideWith((ref) => appModel),
@@ -572,7 +576,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: _FakeCssAppModel(),
         home: const DictCssEditorDialog(previewBuilder: _stubPreview),
       ),
@@ -607,7 +612,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: _FakeCssAppModel(),
         home: const DictCssEditorDialog(previewBuilder: _stubPreview),
       ),
@@ -636,7 +642,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: _FakeCssAppModel(),
         home: const DictCssEditorDialog(previewBuilder: _stubPreview),
       ),
@@ -668,7 +675,8 @@ void main() {
     appModel.savedCustomCss['JMdict'] = '.entry { color: red; }';
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: appModel,
         home: const DictCssEditorDialog(
           initialDictionaryName: 'JMdict',
@@ -691,7 +699,11 @@ void main() {
     final String savedCss = appModel.savedGlobalCss;
 
     await tester.pumpWidget(
-      _buildApp(appModel: appModel, home: const _CssDialogLauncher()),
+      await _buildApp(
+        tester,
+        appModel: appModel,
+        home: const _CssDialogLauncher(),
+      ),
     );
 
     await tester.tap(find.text('打开 CSS'));
@@ -727,7 +739,11 @@ void main() {
     final String savedGlobalCss = appModel.savedGlobalCss;
 
     await tester.pumpWidget(
-      _buildApp(appModel: appModel, home: const _CssDialogLauncher()),
+      await _buildApp(
+        tester,
+        appModel: appModel,
+        home: const _CssDialogLauncher(),
+      ),
     );
 
     await tester.tap(find.text('打开 CSS'));
@@ -760,7 +776,8 @@ void main() {
     appModel.wireDatabaseForTesting(db);
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: appModel,
         home: const _CssDialogLauncher(),
         overrideProfileDraftCoordinator: false,
@@ -830,7 +847,11 @@ void main() {
       final String profileAStoredCss = appModel.savedGlobalCss;
 
       await tester.pumpWidget(
-        _buildApp(appModel: appModel, home: const _CssDialogLauncher()),
+        await _buildApp(
+          tester,
+          appModel: appModel,
+          home: const _CssDialogLauncher(),
+        ),
       );
 
       await tester.tap(find.text('打开 CSS'));
@@ -882,7 +903,11 @@ void main() {
     const String profileBStoredCss = '.profile-b-stored { color: blue; }';
 
     await tester.pumpWidget(
-      _buildApp(appModel: appModel, home: const _CssDialogLauncher()),
+      await _buildApp(
+        tester,
+        appModel: appModel,
+        home: const _CssDialogLauncher(),
+      ),
     );
 
     await tester.tap(find.text('打开 CSS'));
@@ -911,7 +936,8 @@ void main() {
     final _FakeCssAppModel appModel = _FakeCssAppModel();
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: appModel,
         home: const DictCssEditorDialog(previewBuilder: _stubPreview),
       ),
@@ -956,7 +982,8 @@ void main() {
     ];
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: appModel,
         home: const DictCssEditorDialog(previewBuilder: _stubPreview),
       ),
@@ -1065,7 +1092,8 @@ void main() {
     ];
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: appModel,
         home: const DictCssEditorDialog(previewBuilder: _stubPreview),
       ),
@@ -1087,7 +1115,8 @@ void main() {
     final _FakeCssAppModel appModel = _FakeCssAppModel();
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: appModel,
         home: const DictCssEditorDialog(
           initialDictionaryName: 'JMdict',
@@ -1153,7 +1182,8 @@ void main() {
     int requests = 0;
 
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: appModel,
         home: DictCssEditorDialog(
           previewBuilder: _stubPreview,
@@ -1208,7 +1238,8 @@ void main() {
     // 走生产同形的路径：对话框从一个 Scaffold 页面弹出（SnackBar 要有 Scaffold
     // 可挂）。
     await tester.pumpWidget(
-      _buildApp(
+      await _buildApp(
+        tester,
         appModel: appModel,
         home: _CssDialogLauncher(
           resolveAiProvider: usableProvider,

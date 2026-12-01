@@ -361,6 +361,8 @@ Future<void> _pumpPage(
                 FushiGlassScope(child: child!),
             home: page,
           ),
+          // 生产根部挂的就是 AppModel 的注册表：用例改的键在页面上生效。
+          registry: appModel.shortcutRegistry,
         ),
       ),
     ),
@@ -2079,6 +2081,8 @@ void main() {
 
     testWidgets('把「良好」改绑到 G：答案面按 G 评分，原来的 3 不再评分', (WidgetTester tester) async {
       final SrsTestAppModel app = SrsTestAppModel();
+      // 先接偏好（生产先装载偏好、注册表随之从偏好装好），再改键：接偏好会按偏好重装注册表。
+      await ensureMemoryPrefs(app, tester: tester);
       app.shortcutRegistry.updateBinding(
         ShortcutAction.srsReviewGood,
         const ShortcutBindingSet(
@@ -2125,6 +2129,7 @@ void main() {
 
     testWidgets('卡面键盘桥回传改过的键与小键盘 token 也按注册表执行', (WidgetTester tester) async {
       final SrsTestAppModel app = SrsTestAppModel();
+      await ensureMemoryPrefs(app, tester: tester);
       app.shortcutRegistry.updateBinding(
         ShortcutAction.srsReviewPrimary,
         const ShortcutBindingSet(

@@ -66,6 +66,8 @@ void main() {
           'fushi_ext_theme',
         ),
       );
+    // 初始化完成的形态：词典仓库随会话建好并装载（弹窗显示偏好读词典列表，装载前读抛）。
+    await appModel.dictRepo.loadFromDb();
   });
 
   tearDown(() async {

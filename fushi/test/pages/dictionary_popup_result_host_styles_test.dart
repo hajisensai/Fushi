@@ -48,6 +48,7 @@ void main() {
       final ResultHolder holder = ResultHolder(hostResult('語', hostStyles));
       final PushDedupAppModel hostApp = PushDedupAppModel();
       await ensureMemoryPrefs(hostApp, tester: tester);
+      wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
           appModel: hostApp,

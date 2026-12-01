@@ -84,7 +84,7 @@ Future<List<CardSourceLink>> _pumpReview(
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices())
     ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
-  await ensureMemoryPrefs(app, tester: tester);
+  await ensureMemoryDictionaries(app, tester: tester);
   final List<CardSourceLink> opened = <CardSourceLink>[];
   await tester.pumpWidget(
     ProviderScope(

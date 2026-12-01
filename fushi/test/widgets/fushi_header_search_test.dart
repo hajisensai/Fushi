@@ -271,7 +271,9 @@ void main() {
     await pumpPage(tester, wrap: page());
 
     await parkFocus(tester);
-    await pressCtrl(tester, LogicalKeyboardKey.keyF);
+    // 每个按下事件都读宿主、各报一次：只发一个按下事件取异常（合按 Ctrl+F 会攒成「多个异常」）。
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
     expect(
       tester.takeException(),
       isA<FlutterError>().having(
@@ -280,6 +282,8 @@ void main() {
         contains('no ShortcutBindingScope ancestor'),
       ),
     );
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
     expect(search.expanded, isFalse);
     debugDefaultTargetPlatformOverride = null;
   });

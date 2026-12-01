@@ -12,6 +12,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1841：主题 swatch 行的「+新建」圈和「编辑」按钮（当前不在自定义主题上时）
 /// 以前先 `upsertCustomTheme` 一条空主题再进编辑页——用户只是点开看看、什么都
@@ -132,7 +133,12 @@ const CustomThemeEntry _existing = CustomThemeEntry(
   primaryColor: 0xFF112233,
 );
 
-Widget _host(_RecordingAppModel appModel, Widget home) {
+Future<Widget> _host(
+  WidgetTester tester,
+  _RecordingAppModel appModel,
+  Widget home,
+) async {
+  await ensureMemoryPrefs(appModel, tester: tester);
   return ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
@@ -150,8 +156,13 @@ Widget _host(_RecordingAppModel appModel, Widget home) {
 
 /// 真实 swatch 行：`buildThemeSelector` 吃的就是生产 `SettingsContext`，
 /// 不自拟副本，保证测的是用户点到的那两个入口。
-Widget _swatchRowHost(_RecordingAppModel appModel) {
+Future<Widget> _swatchRowHost(
+  WidgetTester tester,
+  _RecordingAppModel appModel,
+) async {
+  await ensureMemoryPrefs(appModel, tester: tester);
   return _host(
+    tester,
     appModel,
     Scaffold(
       body: Consumer(
@@ -217,7 +228,7 @@ void main() {
         final _RecordingAppModel appModel = _RecordingAppModel(
           themes: <CustomThemeEntry>[_existing],
         );
-        await tester.pumpWidget(_swatchRowHost(appModel));
+        await tester.pumpWidget(await _swatchRowHost(tester, appModel));
         await tester.pumpAndSettle();
 
         await _tapIcon(tester, Icons.add);
@@ -243,7 +254,7 @@ void main() {
           themes: <CustomThemeEntry>[_existing],
           themeKey: 'light-theme',
         );
-        await tester.pumpWidget(_swatchRowHost(appModel));
+        await tester.pumpWidget(await _swatchRowHost(tester, appModel));
         await tester.pumpAndSettle();
 
         final Finder editIcon = find.byIcon(Icons.edit_outlined);
@@ -282,7 +293,7 @@ void main() {
         themes: <CustomThemeEntry>[_existing],
         themeKey: 'custom-theme:${_existing.id}',
       );
-      await tester.pumpWidget(_swatchRowHost(appModel));
+      await tester.pumpWidget(await _swatchRowHost(tester, appModel));
       await tester.pumpAndSettle();
 
       await _tapIcon(tester, Icons.edit_outlined);
@@ -303,7 +314,9 @@ void main() {
         final _RecordingAppModel appModel = _RecordingAppModel(
           themes: <CustomThemeEntry>[_existing],
         );
-        await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+        await tester.pumpWidget(
+          await _host(tester, appModel, const CustomThemePage()),
+        );
         await tester.pumpAndSettle();
 
         expect(appModel.upserts, isEmpty, reason: 'initState 不得落库草稿');
@@ -344,11 +357,15 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       // 模拟返回：直接把页面卸掉（等价于 pop），草稿随 State 一起丢弃。
-      await tester.pumpWidget(_host(appModel, const SizedBox.shrink()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const SizedBox.shrink()),
+      );
       await tester.pumpAndSettle();
 
       expect(appModel.upserts, isEmpty);
@@ -364,7 +381,7 @@ void main() {
           themes: <CustomThemeEntry>[_existing],
         );
         await tester.pumpWidget(
-          _host(appModel, CustomThemePage(themeId: _existing.id)),
+          await _host(tester, appModel, CustomThemePage(themeId: _existing.id)),
         );
         await tester.pumpAndSettle();
 
@@ -419,7 +436,7 @@ void main() {
       final _RecordingAppModel appModel = _RecordingAppModel(
         themes: <CustomThemeEntry>[_existing],
       )..overrideSource = ThemeAccentOverrideSource.pageBackdrop;
-      await tester.pumpWidget(_swatchRowHost(appModel));
+      await tester.pumpWidget(await _swatchRowHost(tester, appModel));
       await tester.pumpAndSettle();
       expect(find.text(t.theme_accent_override_page_backdrop), findsOneWidget);
 
@@ -446,7 +463,9 @@ void main() {
       (WidgetTester tester) async {
         final _RecordingAppModel appModel = _RecordingAppModel()
           ..overrideSource = ThemeAccentOverrideSource.appIcon;
-        await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+        await tester.pumpWidget(
+          await _host(tester, appModel, const CustomThemePage()),
+        );
         await tester.pumpAndSettle();
         final Finder note = find.byKey(
           const ValueKey<String>('custom-theme-accent-override-note'),
@@ -471,7 +490,9 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel plain = _RecordingAppModel();
-      await tester.pumpWidget(_host(plain, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, plain, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey<String>('custom-theme-apply')),

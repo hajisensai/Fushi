@@ -73,6 +73,8 @@ void main() {
       ..themeNotifier = notifier
       ..wireDatabaseForTesting(database)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: scratch);
+    // 初始化完成的形态：词典仓库随会话建好并装载（弹窗显示偏好读词典列表，装载前读抛）。
+    await model.dictRepo.loadFromDb();
   });
 
   tearDown(() async {

@@ -4,6 +4,8 @@
 // 内存库 + 确定性假排程内核；打开失败用 srsStoreProvider 的覆盖模拟（可切换成功 / 失败）。
 // 数据库读写一律放 tester.runAsync（fake zone 里 await 真异步会挂死）。
 
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -41,7 +43,7 @@ class _Opener {
   Future<SrsDbStore?> open() {
     attempts++;
     return failing
-        ? Future<SrsDbStore?>.error(StateError('srs.db corrupt'))
+        ? Future<SrsDbStore?>.error(const FileSystemException('srs.db corrupt'))
         : Future<SrsDbStore?>.value(store);
   }
 }
