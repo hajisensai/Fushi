@@ -14,6 +14,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart'
+    show CanonicalJsonManifest;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
@@ -21,11 +24,7 @@ import 'package:fushi_engine/sync/aggregate_sync_service.dart'
         AggregateRemoteEndpointMissing,
         AggregateRemoteRead,
         AggregateRemoteSnapshot;
-import 'package:fushi_engine/sync/collection_manifest.dart';
-import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
-import 'package:fushi_engine/sync/online_library_sync.dart';
-import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -81,9 +80,6 @@ final String _serviceConfigPath = syncLiveEndpointPath(
   SyncKindId.serviceConfig,
 );
 final String _aggregatePath = syncLiveEndpointPath(SyncKindId.aggregate);
-final String _collectionsPath = syncLiveEndpointPath(SyncKindId.collections);
-final String _tagsPath = syncLiveEndpointPath(SyncKindId.tags);
-final String _mediaLinksPath = syncLiveEndpointPath(SyncKindId.mediaLinks);
 final String _videoMetadataPath = syncLiveEndpointPath(
   SyncKindId.videoMetadata,
 );

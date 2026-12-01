@@ -57,45 +57,27 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
       final String ns = await _backend.ensureNamespace(
         kSyncBookManifestNamespace,
       );
-      final List<AssetEntry> manifests = <AssetEntry>[
-        for (final AssetEntry e in await _backend.listChildren(ns))
-          if (!e.isFolder && bookManifestDeviceOf(e.name) != null) e,
-      ];
-      await _retainManifestMirror(
-        SyncOrchestrator._kBookManifestMirror,
-        manifests,
-      );
-      String? ownHash;
-      for (final AssetEntry e in manifests) {
-        final String device = bookManifestDeviceOf(e.name)!;
-        try {
-          final BookChangeManifest m =
-              await _readManifestJson(
-                SyncOrchestrator._kBookManifestMirror,
-                e,
-                BookChangeManifest.fromJson,
-              ) ??
-              BookChangeManifest.fromJson(null);
-          if (device == deviceId) {
-            ownHash = m.contentHash();
-          } else {
-            peers.add(m);
-          }
-        } catch (err) {
-          // 本机那份坏了也如实记一条（本轮该维度显示 partial）：收尾时强制重发自愈，
-          // 本轮全扫；别的设备那份读不出同样本轮全扫。
-          if (device == deviceId) ownStale = true;
-          _noteDimensionError(
+      // 与清单类种类同一个逐设备文件读取原语（manifest_sync.part.dart）。本机那份坏了
+      // 也如实记一条（本轮该维度显示 partial）：收尾时强制重发自愈，本轮全扫；别的设备
+      // 那份读不出同样本轮全扫。
+      final _PerDeviceFiles<BookChangeManifest> read =
+          await _readPerDeviceFiles<BookChangeManifest>(
             report,
-            device == deviceId
-                ? 'own book manifest "${e.name}" unreadable; republishing, '
-                      'full sweep this run'
-                : 'peer book manifest "${e.name}" unreadable; full sweep this run',
-            err,
+            namespaceId: ns,
+            family: SyncOrchestrator._kBookManifestMirror,
+            matches: (String name) => bookManifestDeviceOf(name) != null,
+            ownName: bookManifestNameFor(deviceId),
+            decode: BookChangeManifest.fromJson,
+            describe: 'book manifest',
+            ownConsequence: 'republishing, full sweep this run',
+            peerConsequence: 'full sweep this run',
           );
-          reasons.add('unreadable manifest ${e.name}');
-        }
+      peers.addAll(read.peers);
+      if (read.ownCorrupt) ownStale = true;
+      for (final AssetEntry e in read.unreadable) {
+        reasons.add('unreadable manifest ${e.name}');
       }
+      final String? ownHash = read.own?.contentHash();
       if (ownHash == null || ownHash != state.publishedHash) {
         ownStale = true;
         reasons.add('own manifest absent or differs');

@@ -18,7 +18,7 @@ mixin _VideoEndpoints on _InterconnectSession
   // token URL，media_kit 可直接播放，不依赖自定义 HTTP header。
 
   /// 列出对端 host 当前视频清单（直打 `/api/library/videos`）。老 host 无该端点返回
-  /// 404 时优雅降级返回空表（与 [getRemoteAggregateBody] / [getRemoteCollectionManifest]
+  /// 404 时优雅降级返回空表（与 [getRemoteAggregateBody] / [getLiveManifests]
   /// 的 404 降级同纪律——绝不因老 server 缺端点抛异常让整页占位卡消失/转圈）。请求
   /// 用 [requestTimeout] 封顶，防止 host 接受连接后卡住响应导致视频页无限等待。
   /// 拉取 host 最近活动事件（新首页 Activity 面板互联数据源；display-only）。
