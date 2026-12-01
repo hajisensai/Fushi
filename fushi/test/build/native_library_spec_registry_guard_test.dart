@@ -186,6 +186,42 @@ void main() {
     }
   });
 
+  test('构建脚本 / CI 的 ABI 冒烟从 lib.rs 读 ABI_VERSION，不写死数字', () {
+    // 升 ABI 只改 lib.rs 一处：写死的 `assert v == 1` 会在升版后把构建判红（corpus 2 的 mac 构建脚本）。
+    final RegExp hardCoded = RegExp(r'abi_version[^\n]*(?:==|!=|-eq|-ne)\s*\d');
+    final List<File> scripts = <File>[
+      for (final Directory crate in Directory(
+        p.join(repo, 'native'),
+      ).listSync().whereType<Directory>())
+        for (final File f in crate.listSync().whereType<File>())
+          if (f.path.endsWith('.sh') || f.path.endsWith('.ps1')) f,
+      for (final File f in Directory(
+        p.join(repo, 'tool'),
+      ).listSync(recursive: true).whereType<File>())
+        if (f.path.endsWith('.sh') || f.path.endsWith('.ps1')) f,
+      for (final File f in Directory(
+        p.join(repo, '.github', 'workflows'),
+      ).listSync().whereType<File>())
+        if (f.path.endsWith('.yml')) f,
+    ];
+    final List<String> stray = <String>[
+      for (final File f in scripts)
+        for (final (int i, String line) in f.readAsLinesSync().indexed)
+          if (hardCoded.hasMatch(line))
+            '${p.relative(f.path, from: repo).replaceAll(r'\', '/')}:${i + 1}',
+    ];
+    expect(
+      scripts.map((File f) => p.basename(f.path)),
+      contains('build_macos_dylib.sh'),
+    );
+    expect(
+      stray,
+      isEmpty,
+      reason:
+          '用 `sed -n "s/^pub const ABI_VERSION: i32 = \\([0-9]*\\);.*/\\1/p" src/lib.rs` 读出来再比',
+    );
+  });
+
   test('没有 ABI 握手的库必须在加载时查齐符号（check 或 commonSymbols）', () {
     for (final NativeLibrarySpec spec in specs) {
       if (spec.abiSymbol != null) continue;
