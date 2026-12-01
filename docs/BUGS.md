@@ -38,6 +38,10 @@
 
 > 共 4947 条。点号进各自文件。
 > 共 4950 条。点号进各自文件。
+> 共 4903 条。点号进各自文件。
+> 共 4906 条。点号进各自文件。
+> 共 4941 条。点号进各自文件。
+> 共 4907 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -49,6 +53,7 @@
 | [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | 🚧 | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
 | [BUG-5729](bugs/BUG-5729-manga-continue-reading-unawaited-chapter-error.md) | ✅ | ✅ | 漫画阅读器 fire-and-forget 的选章 / 换章入口漏接错误，章被移出章表时冒未处理异步错误 |
 | [BUG-5724](bugs/BUG-5724-typed-throw-receivers-missed.md) | ✅ | ✅ | 抛出点改成类型化异常后，靠 on StateError 接它的接收方静默漏接 |
+| [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | 🚧 | 🚧 | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
 | [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
 | [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
 | [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | ✅ | ✅ | srt-listall-read-path-writes |
@@ -93,6 +98,7 @@
 | [BUG-5637](bugs/BUG-5637-dictrepo-ready-load-state.md) | ✅ | ✅ | 词典仓库「就绪了没有」是没标记的第二个装载状态来源，读成值给默认值 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
+| [BUG-5629](bugs/BUG-5629-music-plugin-ops-listed-without-runtime.md) | ✅ | ✅ | 音乐插件操作在无插件运行时的构建上进了 AI 可用操作清单 |
 | [BUG-5632](bugs/BUG-5632-galhook-prefs-before-start.md) | 🚧 | 🚧 | galgame 台词浮窗控制器未启动时偏好读写退回默认值 / 静默丢弃 |
 | [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
 | [BUG-5630](bugs/BUG-5630-audiobook-seek-tracker-migration.md) | ✅ | ✅ | 有声书显式 seek 仍按位置猜落地，未收编进 SeekTracker |

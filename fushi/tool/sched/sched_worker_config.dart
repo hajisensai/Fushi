@@ -474,26 +474,100 @@ const String kDistPeakMarker = '::fushi-dist peak-mb::';
 /// `WP_OVER_CAP`): `<marker> <cap MB> <seen MB>`.
 const String kDistOverCapMarker = '::fushi-dist over-cap::';
 
-/// What a worker's memory lines in [line] say: its peak, or that it passed
-/// its ceiling; null for any other line.
-({int? peakMb, ({int capMb, int seenMb})? overCap})? distWorkerMemoryLine(
-  String line,
-) {
-  final String l = line.trim();
-  if (l.startsWith('$kDistPeakMarker ')) {
-    final int? mb = int.tryParse(l.substring(kDistPeakMarker.length).trim());
-    return mb == null ? null : (peakMb: mb, overCap: null);
+/// The line a worker script writes to stderr when the machine cannot give
+/// its work the memory the scheduler estimated (worker_proc.sh
+/// `WP_MEM_SHORT`, wp_mem_admit): `<marker> <need> <available> <held>
+/// <floor>` in MB -- what the machine had available, what other admitted
+/// works still hold back, and what is to stay free. The script then exits
+/// [kDistMemShortExit] without starting anything.
+const String kDistMemShortMarker = '::fushi-dist mem-short::';
+const int kDistMemShortExit = 77;
+
+/// The worker script, checkout-relative, that admits a work by the
+/// machine's memory (wp_mem_admit). A batch runs the copy in its own
+/// snapshot, not this tool's.
+const String kDistWorkerProcPath = 'fushi/tool/dist_test/worker_proc.sh';
+
+/// Whether a worker_proc.sh ([script], a snapshot's copy) admits each work
+/// by the machine's available memory: it declares the refusal marker
+/// ([kDistMemShortMarker], `WP_MEM_SHORT`) that wp_mem_admit writes. Older
+/// copies ignore DIST_MEM_NEED_MB and start whatever they are sent.
+bool distWorkerProcAdmitsMemory(String script) =>
+    script.contains("WP_MEM_SHORT='$kDistMemShortMarker'");
+
+/// Whether the worker scripts of the commit [commit] in the repository
+/// [repoRoot] (a job's snapshot) admit each work by the machine's memory
+/// ([distWorkerProcAdmitsMemory] of its [kDistWorkerProcPath]). Throws
+/// [DistWorkerError] when git cannot read it.
+Future<bool> distSnapshotAdmitsMemory({
+  required String repoRoot,
+  required String commit,
+}) async {
+  final ProcessResult r = await Process.run('git', <String>[
+    '-C',
+    repoRoot,
+    'cat-file',
+    'blob',
+    '$commit:$kDistWorkerProcPath',
+  ], stdoutEncoding: utf8);
+  if (r.exitCode != 0) {
+    throw DistWorkerError(
+      'git cat-file $commit:$kDistWorkerProcPath in $repoRoot: '
+      '${'${r.stderr}'.trim()}',
+    );
   }
-  if (l.startsWith('$kDistOverCapMarker ')) {
-    final List<String> w = l
-        .substring(kDistOverCapMarker.length)
-        .trim()
-        .split(RegExp(r'\s+'));
-    if (w.length != 2) return null;
-    final int? cap = int.tryParse(w[0]);
-    final int? seen = int.tryParse(w[1]);
-    if (cap == null || seen == null) return null;
-    return (peakMb: null, overCap: (capMb: cap, seenMb: seen));
+  return distWorkerProcAdmitsMemory('${r.stdout}');
+}
+
+/// What a worker said about the machine's memory when it refused a work
+/// ([kDistMemShortMarker]), in MB.
+typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});
+
+/// What a worker's memory lines say ([distWorkerMemoryLine]).
+typedef DistWorkerMemory = ({
+  int? peakMb,
+  ({int capMb, int seenMb})? overCap,
+  DistMemShort? memShort,
+});
+
+/// What a worker's memory lines in [line] say: its peak, that it passed
+/// its ceiling, or that the machine could not admit it; null for any other
+/// line.
+DistWorkerMemory? distWorkerMemoryLine(String line) {
+  final String l = line.trim();
+  List<int>? numbers(String marker, int count) {
+    if (!l.startsWith('$marker ')) return null;
+    final List<int?> w = <int?>[
+      for (final String s
+          in l.substring(marker.length).trim().split(RegExp(r'\s+')))
+        int.tryParse(s),
+    ];
+    if (w.length != count || w.contains(null)) return null;
+    return <int>[for (final int? n in w) n!];
+  }
+
+  final List<int>? peak = numbers(kDistPeakMarker, 1);
+  if (peak != null) return (peakMb: peak[0], overCap: null, memShort: null);
+  final List<int>? over = numbers(kDistOverCapMarker, 2);
+  if (over != null) {
+    return (
+      peakMb: null,
+      overCap: (capMb: over[0], seenMb: over[1]),
+      memShort: null,
+    );
+  }
+  final List<int>? short = numbers(kDistMemShortMarker, 4);
+  if (short != null) {
+    return (
+      peakMb: null,
+      overCap: null,
+      memShort: (
+        needMb: short[0],
+        availMb: short[1],
+        heldMb: short[2],
+        floorMb: short[3],
+      ),
+    );
   }
   return null;
 }
