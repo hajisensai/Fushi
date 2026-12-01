@@ -88,7 +88,13 @@ String materializeFixture(ReleaseFixture fixture, Directory dir) {
 }
 
 /// 用**当前代码**按生产路径（按目录开库、后台 isolate 连接）打开 [dir] 里的库：新库走
-/// `onCreate`，旧库走迁移；开好即关。迁移抛的异常原样抛出。
+/// `onCreate`，旧库走迁移；开好即关。
+///
+/// 抛出的异常就是生产开库调用方拿到的那个，**不在这里拆包**：迁移钩子里抛的异常经后台
+/// isolate 连接绕回来时被 drift 包成 `DriftRemoteException`，把开库拒绝类异常还原成原类型
+/// 是生产开库拦截器（`database.dart` 的 `_TypedOpenErrorInterceptor`）的职责——`:popup`
+/// 等生产调用方只经过它。测试在这里拆包会让「生产侧漏还原某个类型」的 bug 在测试里看不见，
+/// 所以用例按真实类型断言（`isA<…>()` / `on …`），不按类型名或消息字符串兜底。
 Future<void> openWithCurrentCode(
   Directory dir, {
   bool isMainProcess = true,
