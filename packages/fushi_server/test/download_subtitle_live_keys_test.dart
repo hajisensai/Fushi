@@ -66,8 +66,7 @@ void main() {
     current = config;
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
-    prefs = ServerPrefs(db);
-    await prefs.warmUp();
+    prefs = await ServerPrefs.open(db);
     final Directory videos = Directory(p.join(tmp.path, 'videos'))
       ..createSync(recursive: true);
     sourceId = await db.insertMediaSource(

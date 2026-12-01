@@ -18,6 +18,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
 import '../helpers/test_platform_services.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:material_ui/material_ui.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 拍板台 pr3605：app 外热键单独一个总开关（`app_external_hotkeys_enabled`），
 /// 不挂在查词页模块上。关着时 OS 热键后端、鼠标侧键 RawInput 监听、手柄触发
@@ -70,9 +73,14 @@ void main() {
     });
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
+    // 初始化完成的宿主形态：主题（载入偏好后的）与书库根目录也接上——覆盖窗预热读界面缩放，
+    // 查词渲染读字体白名单目录。
     final AppModel appModel = AppModel(testPlatformServices())
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir)
-      ..wireDatabaseForTesting(db);
+      ..wireDatabaseForTesting(db)
+      ..themeNotifier = (ThemeNotifier(db, () => const TextTheme())
+        ..onPreferencesLoaded());
+    wireTempAppDirectory(appModel);
     expect(appModel.appExternalHotkeysEnabled, isTrue, reason: '默认开');
     await appModel.setAppExternalHotkeysEnabled(false);
     appModel.shortcutRegistry.loadDefaults(TargetPlatform.windows);

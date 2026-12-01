@@ -50,6 +50,7 @@ import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_sync_scheduler.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -81,7 +82,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     readStore: () async {
       try {
         return await ref.read(srsStoreProvider.future);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readStore', e, stack);
         return null;
       }
@@ -93,7 +94,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
         return await ref.read(srsStoreProvider.future);
       } on SrsStoreOpenBlocked {
         rethrow;
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readRemoteStore', e, stack);
         return null;
       }
@@ -101,7 +102,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     readMedia: () async {
       try {
         return await ref.read(srsMediaStoreProvider.future);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readMedia', e, stack);
         return null;
       }
@@ -225,7 +226,7 @@ class SrsAppRuntime {
     channels: (Future<void> Function(SyncAssetStore backend) body) =>
         runOnAuthenticatedSyncChannels(
           db: app.database,
-          body: (SyncBackend backend) => body(backend),
+          body: (SyncRemote backend) => body(backend),
           onChannelError: _noteChannelError,
         ),
     directoryKeyOf: (SyncAssetStore backend) =>
@@ -255,7 +256,7 @@ class SrsAppRuntime {
     // 一轮跑完问通道那头的设备（互联 host）加入复习同步了没有（BUG-4320）：没加入时摘要 / 立即同步不说「已同步」。
     peerJoined: srsChannelPeerJoined,
     // 经互联 host 的那一路（进复习 tab 只为它的缺口补跑这一路，见 [SrsSyncScheduler.hasHostLaneGap]）。
-    viaHost: (SyncAssetStore backend) => backend is InterconnectSyncBackend,
+    viaHost: (SyncAssetStore backend) => interconnectHostOf(backend) != null,
   );
 
   /// 互联快速通道（srs_interconnect_watch.dart）：长轮询所连 host，有新数据立刻同步这一条通道。
@@ -354,7 +355,7 @@ class SrsAppRuntime {
             runOnAuthenticatedSyncChannels(
               db: app.database,
               where: (SyncChannel c) => c.isInterconnect == interconnect,
-              body: (SyncBackend backend) => body(backend),
+              body: (SyncRemote backend) => body(backend),
               onChannelError: _noteChannelError,
             ),
         lane: interconnect ? kInterconnectPushLane : kCloudPushLane,
@@ -393,11 +394,11 @@ class SrsAppRuntime {
   /// 装进常规同步的通道后置步骤（卸下时按身份核对，不误卸别人装的）。
   late final SyncChannelPostRunHook _postRunHook = _postRun;
 
-  Future<void> _postRun(SyncBackend backend) async {
+  Future<void> _postRun(SyncRemote backend) async {
     final SrsSync2Report? r = await sync.autoSyncWithBackend(backend);
     // 常规同步经这条通道跑通了一轮：它可达，这条通道的推送不必再等退避期满。
     if (r != null && r.error == null) {
-      (backend is InterconnectSyncBackend ? localPush : cloudPush)
+      (interconnectHostOf(backend) != null ? localPush : cloudPush)
           .resetBackoff();
     }
   }
@@ -671,7 +672,7 @@ class SrsAppRuntime {
           runOnAuthenticatedSyncChannels(
             db: app.database,
             where: (SyncChannel c) => c.isInterconnect == interconnect,
-            body: (SyncBackend backend) => body(backend),
+            body: (SyncRemote backend) => body(backend),
             onChannelError: _noteChannelError,
           );
 
@@ -754,7 +755,6 @@ class SrsAppRuntime {
   }
 
   List<String> _ignoredConflicts() {
-    if (!app.isPreferencesReady) return const <String>[];
     final Object? raw = app.prefsRepo.getPref(kIgnoredProfileConflictsPrefKey);
     return raw is List
         ? <String>[for (final Object? x in raw) '$x']
@@ -803,7 +803,6 @@ class SrsAppRuntime {
             _deferredConflictKey = conflict.ignoreKey;
             return;
           case SrsProfileConflictKeepSeparate():
-            if (!app.isPreferencesReady) return;
             await app.prefsRepo.setPref(
               kIgnoredProfileConflictsPrefKey,
               <String>[..._ignoredConflicts(), conflict.ignoreKey],
@@ -836,7 +835,7 @@ class SrsAppRuntime {
               );
             }
         }
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.profileConflict', e, stack);
       } finally {
         _conflictDialogOpen = false;

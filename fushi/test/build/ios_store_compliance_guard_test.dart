@@ -426,7 +426,7 @@ void main() {
           'finalboolbuiltInSources='
           'StoreRestrictedCapability.externalDiscovery.isAvailable;'
           'finalbooluserServerSources='
-          'userConfiguredServersAvailable&&isPreferencesReady;'
+          'userConfiguredServersAvailable;'
           'returnMediaDiscoveryService('
           'sources:<MediaDiscoverySource>['
           'if(builtInSources)..._builtInDiscoverySources(),'
@@ -564,14 +564,11 @@ void main() {
           'StoreRestrictedCapability.downloads.isAvailable&&'
           'StoreRestrictedCapability.externalDiscovery.isAvailable';
 
-      // 首页入口：偏好就绪 + 两道门（AI 未指派 / runtime 没起改在点击时引导，
-      // 不再藏入口——藏了新用户就永远找不到它）。
+      // 首页入口：两道门（AI 未指派 / runtime 没起改在点击时引导，不再藏入口——藏了
+      // 新用户就永远找不到它）。
       expect(
         compactCode(read('lib/src/pages/implementations/home_page.dart')),
-        contains(
-          'boolget_canAiAcquire=>appModelNoUpdate.isPreferencesReady&&'
-          '$gates;',
-        ),
+        contains('boolget_canAiAcquire=>$gates;'),
       );
 
       // 设置分类：section 级 visible，正文 / 主从详情 / 搜索索引三条路径共用。

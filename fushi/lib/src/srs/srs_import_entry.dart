@@ -234,7 +234,7 @@ Future<SrsAnkiExport> buildSrsAnkiExport({
 Future<SrsMediaStore?> _readMedia(WidgetRef ref) async {
   try {
     return await ref.read(srsMediaStoreProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsImportEntry.media', e, stack);
     return null;
   }

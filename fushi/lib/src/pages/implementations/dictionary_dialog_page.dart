@@ -1615,7 +1615,7 @@ class _DictionaryDialogPageState extends BasePageState {
             hadMemoryError = true;
           },
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('DictionaryDialog.fileImport', e, stack);
         failures.add(
           DictionaryTaskFailure(
@@ -1950,7 +1950,7 @@ class _DictionaryDialogPageState extends BasePageState {
                 },
               );
               successCount++;
-            } catch (e, st) {
+            } on Exception catch (e, st) {
               // 取消不是失败：不记错误日志、不计进失败汇总，只停整批。
               if (DictionaryDownloadController.isCancellation(e)) {
                 cancelled = true;
@@ -2343,7 +2343,7 @@ class _DictionaryDialogPageState extends BasePageState {
           hadMemoryError = true;
         },
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('DictionaryDialog.folderImport', e, stack);
       debugPrint('[Dictionary Import] folder import error: $e');
       // BUG-082: don't block 3s here either — capture and toast after the
@@ -4252,7 +4252,7 @@ class _DictionaryDialogPageState extends BasePageState {
             message: t.dict_update_done(name: dictionary.effectiveDisplayName),
             severity: ToastSeverity.success,
           );
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           // 取消不是失败：不写错误日志，只回一条中性提示。此刻词典库与取消前一致——
           // 取消只可能落在下载传输中，导入一旦开始就到底（BUG-1499）。
           if (DictionaryDownloadController.isCancellation(e)) {
@@ -4347,7 +4347,7 @@ class _DictionaryDialogPageState extends BasePageState {
             message: t.dict_update_done(name: dictionary.effectiveDisplayName),
             severity: ToastSeverity.success,
           );
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           ErrorLogService.instance.log(
             'DictionaryDialog.updateFromFile',
             e,
@@ -4450,7 +4450,7 @@ class _DictionaryDialogPageState extends BasePageState {
               job: job,
             );
             updated++;
-          } catch (e, stack) {
+          } on Exception catch (e, stack) {
             if (DictionaryDownloadController.isCancellation(e)) break;
             ErrorLogService.instance.log(
               'DictionaryDialog.checkUpdates',

@@ -20,6 +20,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 class _SearchTestAppModel extends AppModel {
   _SearchTestAppModel() : super(testPlatformServices());
@@ -59,7 +60,9 @@ Future<AppModel> _buildAppModel(String designSystem) async {
   return _SearchTestAppModel()
     ..themeNotifier = notifier
     ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tempDir)
-    ..wireDatabaseForTesting(db);
+    ..wireDatabaseForTesting(db)
+    // 书库根目录（生产由 initialise 定）：设置页的广告拦截规则目录从它派生。
+    ..wireAppDirectoryForTesting(tempDir);
 }
 
 void main() {

@@ -21,6 +21,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 设置项目录导出器（给官网 fushi.moe/settings.md、settings.json 用，读者是 AI）。
 ///

@@ -4,14 +4,16 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-/// [InterconnectPostTransport] 直接守卫。
+import '../helpers/refuse_connect_client.dart';
+
+/// [InterconnectHostFanout] 直接守卫。
 ///
 /// 这套「已启用候选按序 fallback + Basic 鉴权 + https 带指纹强制钉扎 + 每候选独立回收」
 /// 的逻辑此前在 `fushi_remote_lookup_client.dart` 与 `fushi_remote_mining_client.dart`
@@ -33,12 +35,13 @@ Future<SyncRepository> _repo({
   return repo;
 }
 
-Future<InterconnectPostOutcome> _post(InterconnectPostTransport transport) =>
+Future<InterconnectPostOutcome> _post(InterconnectHostFanout transport) =>
     transport.post(
       path: '/api/probe',
       body: const <String, dynamic>{'k': 'v'},
       timeout: const Duration(seconds: 3),
       authErrorMessage: 'rejected',
+      idempotent: false,
     );
 
 void main() {
@@ -53,7 +56,7 @@ void main() {
       ],
     );
     final List<String> hosts = <String>[];
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         hosts.add(request.url.host);
@@ -68,6 +71,58 @@ void main() {
     expect(outcome.allUnreachable, isFalse);
   });
 
+  test('同一台 host 的一条地址回 5xx：幂等的换这台的下一条地址，不幂等的原样收场、绝不重发', () async {
+    final FushiDatabase db = _testDb();
+    addTearDown(db.close);
+    final SyncRepository repo = await _repo(
+      db: db,
+      urls: const <FushiClientUrl>[
+        FushiClientUrl(url: 'http://wan:8765', hostId: 'A'),
+        FushiClientUrl(url: 'http://lan:8765', hostId: 'A', learned: true),
+      ],
+    );
+    addTearDown(resetInterconnectRaceCache);
+    Future<(List<String>, InterconnectPostOutcome)> postOnce({
+      required bool idempotent,
+    }) async {
+      // 两次各从头选路：不让上一次的胜者（lan）排到前面。
+      resetInterconnectRaceCache();
+      final List<String> hosts = <String>[];
+      final InterconnectPostOutcome outcome =
+          await InterconnectHostFanout(
+            repo: repo,
+            httpClient: MockClient((http.Request request) async {
+              hosts.add(request.url.host);
+              if (request.url.host == 'wan') return http.Response('down', 503);
+              return http.Response(
+                jsonEncode(<String, dynamic>{'ok': true}),
+                200,
+              );
+            }),
+            probe: (FushiClientUrl candidate, String? hostId) async =>
+                hostId == 'A',
+          ).post(
+            path: '/api/probe',
+            body: const <String, dynamic>{},
+            timeout: const Duration(seconds: 3),
+            authErrorMessage: 'rejected',
+            idempotent: idempotent,
+          );
+      return (hosts, outcome);
+    }
+
+    final (List<String> readHosts, InterconnectPostOutcome read) =
+        await postOnce(idempotent: true);
+    expect(readHosts, <String>['wan', 'lan']);
+    expect(read.json?['ok'], isTrue);
+
+    final (List<String> writeHosts, InterconnectPostOutcome write) =
+        await postOnce(idempotent: false);
+    expect(writeHosts, <String>['wan'], reason: '5xx 说明不了 host 有没有执行过');
+    expect(write.json, isNull);
+    expect(write.mayHaveDelivered, isTrue);
+  });
+
   test('disabled 候选被跳过', () async {
     final FushiDatabase db = _testDb();
     addTearDown(db.close);
@@ -79,7 +134,7 @@ void main() {
       ],
     );
     final List<String> hosts = <String>[];
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         hosts.add(request.url.host);
@@ -100,7 +155,7 @@ void main() {
       token: 'secret',
     );
     String? auth;
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         auth = request.headers['Authorization'];
@@ -125,7 +180,7 @@ void main() {
       ],
     );
     int calls = 0;
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         calls++;
@@ -150,7 +205,7 @@ void main() {
       token: 'global-token',
     );
     final Map<String, String?> authByHost = <String, String?>{};
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         authByHost[request.url.host] = request.headers['Authorization'];
@@ -181,7 +236,7 @@ void main() {
       token: 'global-token',
     );
     String? auth;
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         auth = request.headers['Authorization'];
@@ -203,7 +258,7 @@ void main() {
         FushiClientUrl(url: 'http://new:8765'),
       ],
     );
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         if (request.url.host == 'old') return http.Response('nope', 404);
@@ -225,7 +280,7 @@ void main() {
         FushiClientUrl(url: 'http://b:8765'),
       ],
     );
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       // 传输层失败（连接拒绝 / 超时 / DNS）在 http 包里就是 ClientException。
       httpClient: MockClient((http.Request request) async {
@@ -245,7 +300,7 @@ void main() {
       db: db,
       urls: const <FushiClientUrl>[FushiClientUrl(url: 'http://a:8765')],
     );
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         return http.Response('not json at all', 200);
@@ -269,7 +324,7 @@ void main() {
       urls: const <FushiClientUrl>[],
     );
     final InterconnectPostOutcome a = await _post(
-      InterconnectPostTransport(
+      InterconnectHostFanout(
         repo: noUrls,
         httpClient: MockClient((_) async => throw StateError('不该发请求')),
       ),
@@ -282,7 +337,7 @@ void main() {
       token: null,
     );
     final InterconnectPostOutcome b = await _post(
-      InterconnectPostTransport(
+      InterconnectHostFanout(
         repo: noToken,
         httpClient: MockClient((_) async => throw StateError('不该发请求')),
       ),
@@ -305,7 +360,7 @@ void main() {
       ],
     );
     final InterconnectPostOutcome outcome = await _post(
-      InterconnectPostTransport(
+      InterconnectHostFanout(
         repo: repo,
         httpClient: MockClient((_) async => throw StateError('不该发请求')),
       ),
@@ -331,7 +386,7 @@ void main() {
     bool sharedUsed = false;
     bool pinnedClosed = false;
 
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((_) async {
         sharedUsed = true;
@@ -364,7 +419,7 @@ void main() {
       urls: const <FushiClientUrl>[FushiClientUrl(url: 'http://plain:8765')],
     );
     bool sharedClosed = false;
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: _ClosableMockClient(
         (http.Request request) async =>
@@ -386,7 +441,7 @@ void main() {
       urls: const <FushiClientUrl>[FushiClientUrl(url: 'https://nofp:8765')],
     );
     bool sharedUsed = false;
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((_) async {
         sharedUsed = true;
@@ -410,7 +465,7 @@ void main() {
       ],
     );
     final List<String> hosts = <String>[];
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
       httpClient: MockClient((http.Request request) async {
         hosts.add(request.url.host);
@@ -443,6 +498,7 @@ void main() {
     Future<InterconnectPostOutcome> postWith(
       Future<http.Response> Function(http.Request) handler, {
       Duration timeout = const Duration(seconds: 3),
+      http.Client? client,
     }) async {
       final FushiDatabase db = _testDb();
       addTearDown(db.close);
@@ -450,20 +506,24 @@ void main() {
         db: db,
         urls: const <FushiClientUrl>[FushiClientUrl(url: 'http://pc:8765')],
       );
-      return InterconnectPostTransport(
+      return InterconnectHostFanout(
         repo: repo,
-        httpClient: MockClient(handler),
+        httpClient: client ?? MockClient(handler),
       ).post(
         path: '/api/mine/forward',
         body: const <String, dynamic>{},
         timeout: timeout,
         authErrorMessage: 'rejected',
+        idempotent: false,
       );
     }
 
     test('建连失败（对端关机 / 拒绝连接）→ 确定没送到', () async {
+      // 建连阶段就失败：请求体一个字节都没写出。MockClient 会先把请求体读完才调
+      // 处理器，模拟不了这一点，所以用一个 send 里直接抛的 client。
       final InterconnectPostOutcome o = await postWith(
-        (_) async => throw http.ClientException('Connection refused'),
+        (_) async => throw StateError('unused'),
+        client: RefuseConnectClient(null),
       );
       expect(o.json, isNull);
       expect(o.allUnreachable, isTrue);

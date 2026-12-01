@@ -91,7 +91,7 @@ class SyncConflictPrompter with PromptQueue {
   Future<void> present({
     required GlobalKey<NavigatorState> navigatorKey,
     required FushiDatabase db,
-    required SyncBackend backend,
+    required SyncRemote backend,
     required List<SyncConflict> conflicts,
     required ConflictSource source,
     required bool inBook,
@@ -119,7 +119,7 @@ class SyncConflictPrompter with PromptQueue {
   Future<void> _presentNow({
     required GlobalKey<NavigatorState> navigatorKey,
     required FushiDatabase db,
-    required SyncBackend backend,
+    required SyncRemote backend,
     required List<SyncConflict> conflicts,
     required ConflictSource source,
     required bool inBook,
@@ -164,7 +164,7 @@ class SyncConflictPrompter with PromptQueue {
   Future<void> _presentPositionConflicts({
     required GlobalKey<NavigatorState> navigatorKey,
     required FushiDatabase db,
-    required SyncBackend backend,
+    required SyncRemote backend,
     required List<SyncConflict> conflicts,
   }) async {
     final List<PlaybackPositionConflictView> views =
@@ -197,7 +197,7 @@ class SyncConflictPrompter with PromptQueue {
   Future<void> _presentBookConflicts({
     required BuildContext ctx,
     required FushiDatabase db,
-    required SyncBackend backend,
+    required SyncRemote backend,
     required List<SyncConflict> conflicts,
     Map<String, SyncChoice>? decisions,
   }) async {

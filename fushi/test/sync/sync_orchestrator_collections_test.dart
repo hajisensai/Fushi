@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -19,7 +20,15 @@ class _BookStageThrowingBackend extends FakeSyncBackend {
 
   @override
   String? get cachedRootFolderId =>
-      throw StateError('boom: book stage failure');
+      throw const FileSystemException('boom: book stage failure');
+}
+
+/// 书阶段第一次后端触点抛 [Error]：程序错误，不是同步失败。
+class _BookStageProgramErrorBackend extends FakeSyncBackend {
+  _BookStageProgramErrorBackend(super.store);
+
+  @override
+  String? get cachedRootFolderId => throw StateError('bug: book stage');
 }
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -48,12 +57,7 @@ class _Dev {
     audioDatabaseRoot: tmp,
     tempDir: tmp,
     deviceId: deviceId,
-    syncStats: false,
-    syncAudioBookPosition: false,
-    syncContent: false,
-    syncMangaContent: false,
-    syncAudioBookFiles: false,
-    syncDictionary: false,
+    enabled: const <SyncToggle>{SyncToggle.favorites},
   );
 
   /// 每轮同步独占一段毫秒：前后各 [_tick]。合集裁决只认毫秒墙钟且用严格 `>`
@@ -507,12 +511,7 @@ void main() {
         audioDatabaseRoot: b.tmp,
         tempDir: b.tmp,
         deviceId: b.deviceId,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       // 修复前：SyncAuthError 直接冲出 run()，合集阶段整轮到不了。
@@ -526,6 +525,21 @@ void main() {
       expect(await b.orderOf('Fav'), <String>[
         'x',
       ], reason: '书阶段失败后合集阶段仍须执行，host/云合集照常落库');
+    });
+
+    test('阶段里抛的是 Error（程序写错）→ 原样冲出 run()，不进报告', () async {
+      // 同步的错误边界只收 Exception（「这一项同步失败」）。断言 / 状态 / 类型错误是
+      // bug：吞成报告里的一行会让登记表、装配写错在测试和运行里都炸不出来。
+      final SyncOrchestrator orch = SyncOrchestrator(
+        db: b.db,
+        backend: _BookStageProgramErrorBackend(store),
+        dictionaryResourceRoot: b.tmp,
+        audioDatabaseRoot: b.tmp,
+        tempDir: b.tmp,
+        deviceId: b.deviceId,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
+      );
+      await expectLater(orch.run(), throwsStateError);
     });
   });
 }

@@ -73,26 +73,46 @@ class GameStreamCompanionApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel appModel = ref.watch(appProvider);
-    final bool ready = appModel.isInitialised;
     // Until the AppModel is up the line already shows (fallback theme); the
     // dictionary needs the user's popup settings and waits.
-    final ThemeData fallback = buildFushiFallbackTheme(
-      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    if (!appModel.isInitialised) {
+      return _app(
+        theme: buildFushiFallbackTheme(
+          WidgetsBinding.instance.platformDispatcher.platformBrightness,
+        ),
+        darkTheme: null,
+        themeMode: ThemeMode.light,
+        dictionaryReady: false,
+      );
+    }
+    return _app(
+      theme: appModel.theme,
+      darkTheme: appModel.darkTheme,
+      themeMode: appModel.themeMode,
+      dictionaryReady: true,
     );
+  }
+
+  Widget _app({
+    required ThemeData theme,
+    required ThemeData? darkTheme,
+    required ThemeMode themeMode,
+    required bool dictionaryReady,
+  }) {
     // The dictionary popup reads its strings through the slang provider.
     return TranslationProvider(
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: ready ? appModel.theme : fallback,
-        darkTheme: ready ? appModel.darkTheme : null,
-        themeMode: ready ? appModel.themeMode : ThemeMode.light,
+        theme: theme,
+        darkTheme: darkTheme,
+        themeMode: themeMode,
         builder: (BuildContext context, Widget? child) =>
             LegacyDesignCompatibility(
               child: FushiGlassScope(child: child ?? const SizedBox.shrink()),
             ),
         home: GameStreamCompanionPage(
           controller: controller,
-          dictionaryReady: ready,
+          dictionaryReady: dictionaryReady,
         ),
       ),
     );

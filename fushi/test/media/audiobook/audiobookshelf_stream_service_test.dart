@@ -363,28 +363,38 @@ void main() {
     );
   });
 
-  testWidgets('没有音轨：StateError，不落任何行', (WidgetTester tester) async {
-    final AudiobookshelfItemDetail empty = _bookDetail(
-      tracks: <Map<String, Object?>>[],
-    );
-    final Object? error = await tester.runAsync<Object?>(() async {
-      try {
-        await service.create(
-          item: empty.item,
-          detail: empty,
-          subtitle: LocalSubtitleChoice(writeLocalSrt()),
-        );
-        return null;
-      } catch (e) {
-        return e;
-      }
-    });
-    expect(error, isA<StateError>());
-    expect(
-      await tester.runAsync(() => SrtBookRepository(db).listAll()),
-      isEmpty,
-    );
-  });
+  testWidgets(
+    '没有音轨：AudiobookshelfNoAudioTracks（Exception，条目页 on Exception 边界接住），不落任何行',
+    (WidgetTester tester) async {
+      final AudiobookshelfItemDetail empty = _bookDetail(
+        tracks: <Map<String, Object?>>[],
+      );
+      final Object? error = await tester.runAsync<Object?>(() async {
+        try {
+          await service.create(
+            item: empty.item,
+            detail: empty,
+            subtitle: LocalSubtitleChoice(writeLocalSrt()),
+          );
+          return null;
+        } catch (e) {
+          return e;
+        }
+      });
+      expect(
+        error,
+        isA<AudiobookshelfNoAudioTracks>().having(
+          (AudiobookshelfNoAudioTracks e) => e.itemId,
+          'itemId',
+          empty.item.id,
+        ),
+      );
+      expect(
+        await tester.runAsync(() => SrtBookRepository(db).listAll()),
+        isEmpty,
+      );
+    },
+  );
 
   testWidgets('refreshExisting：音轨没变不动，服务器重扫后重切', (WidgetTester tester) async {
     final AudiobookshelfItemDetail detail = _bookDetail();

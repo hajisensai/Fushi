@@ -206,10 +206,16 @@ void main() {
       await db.close();
     });
 
-    test('偏好未就绪的 AppModel 同样判关（不 fail-open 露出复习）', () {
+    test('偏好未装载的 AppModel 读模块开关就抛（不 fail-open 露出复习，也不读成默认值）', () {
       final AppModel app = AppModel(testPlatformServices());
-      expect(app.moduleEnabled(ModuleId.srs), isFalse);
-      expect(app.moduleEnabled(ModuleId.books), isTrue);
+      expect(
+        () => app.moduleEnabled(ModuleId.srs),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.moduleEnabled(ModuleId.books),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
     });
 
     // 复习有底栏 tab，所以它的开关在「导航模块」拖拽列表里（#2198 起有 tab 的
