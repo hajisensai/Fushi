@@ -370,10 +370,9 @@ class MusicAudioAnalysisService {
     Future<int> Function()? backend,
     bool? desktop,
     int? threads,
-    Future<void> Function(
+    Stream<ModelDownloadEvent> Function(
       Directory dir,
       List<MusicAnalysisModelFile> files,
-      void Function(ModelDownloadEvent event) onProgress,
     )?
     download,
     ModelAssetManager? assets,
@@ -388,10 +387,7 @@ class MusicAudioAnalysisService {
        _backend = backend ?? (ortPath == null ? _defaultBackend : _cpuBackend),
        _desktop = desktop ?? musicAnalysisIsDesktop,
        _threads = threads ?? math.max(1, Platform.numberOfProcessors ~/ 2),
-       _download =
-           download ??
-           ((Directory dir, List<MusicAnalysisModelFile> files, onProgress) =>
-               downloadMusicAnalysisModels(dir, files, onProgress: onProgress));
+       _download = download ?? downloadMusicAnalysisModels;
 
   static MusicAudioAnalysisService? _instance;
 
@@ -434,10 +430,9 @@ class MusicAudioAnalysisService {
   final Future<int> Function() _backend;
   final bool _desktop;
   final int _threads;
-  final Future<void> Function(
+  final Stream<ModelDownloadEvent> Function(
     Directory,
     List<MusicAnalysisModelFile>,
-    void Function(ModelDownloadEvent),
   )
   _download;
 
@@ -1008,10 +1003,9 @@ class MusicAnalysisModelsAsset extends ModelAsset {
 
   final Directory dir;
   final List<MusicAnalysisModelFile> files;
-  final Future<void> Function(
+  final Stream<ModelDownloadEvent> Function(
     Directory dir,
     List<MusicAnalysisModelFile> files,
-    void Function(ModelDownloadEvent event) onProgress,
   )
   download;
 
@@ -1030,26 +1024,15 @@ class MusicAnalysisModelsAsset extends ModelAsset {
     ),
   );
 
-  /// 下载器是回调式的（没有取消入口）：桥成流，取消订阅只摘监听。
+  /// 取消订阅即取消下载：[downloadMusicAnalysisModels] 的取消要等下载体关掉连接
+  /// 才返回，管理器据此等旧写者退出后再放出单飞键。
   @override
-  Stream<ModelAssetItemProgress> install() {
-    final StreamController<ModelAssetItemProgress> out =
-        StreamController<ModelAssetItemProgress>();
-    download(dir, files, (ModelDownloadEvent e) {
-      if (e.done || out.isClosed) return;
-      out.add(
-        ModelAssetItemProgress(
+  Stream<ModelAssetItemProgress> install() => download(dir, files)
+      .where((ModelDownloadEvent e) => !e.done)
+      .map(
+        (ModelDownloadEvent e) => ModelAssetItemProgress(
           item: e.fileName,
           receivedBytes: e.receivedBytes,
         ),
       );
-    }).then(
-      (_) => out.close(),
-      onError: (Object e, StackTrace st) {
-        if (!out.isClosed) out.addError(e, st);
-        return out.close();
-      },
-    );
-    return out.stream;
-  }
 }
