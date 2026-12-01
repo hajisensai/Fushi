@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:fushi/main.dart' as app;
 import 'package:fushi/src/startup/test_root_shared_preferences.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/legacy_support_dir_migration.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
@@ -27,8 +28,11 @@ Future<void> launchFushiTestApp({
   await migrateLegacySupportDir();
   await recoverLegacyMacosPrefsFromSharedPreferences();
   final AppPaths paths = await AppPaths.resolve();
-  final FushiDatabase db = FushiDatabase.forTestingDirectory(
+  // 开的是 app 真实数据根：与 app.main() 走同一扇升级门（PendingSegment 拒绝、升级前
+  // 快照），不能用测试上下文把旧库半套迁到 183。测试根是新装库时走 onCreate，不受影响。
+  final FushiDatabase db = FushiDatabase(
     paths.supportRoot.path,
+    hostContext: AppDatabaseHostContexts.live,
   );
   try {
     // 已走完引导、首帧一次性提示都已处理的安装（见 existingInstallSeedPrefs）；
