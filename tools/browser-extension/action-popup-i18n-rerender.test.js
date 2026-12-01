@@ -4,7 +4,8 @@
 //   「Follow Fushi」），取到中文后没人重画；
 // - 连接行标题带 data-i18n，连接探测先回来、语言包后到时，applyToDocument 把它重写回
 //   「正在检测 Fushi…」，面板一直停在「检测中」。
-// 这里装真 i18n.js + action-popup.js，按「探测先回、语言包后到」的顺序走一遍。
+// 这里装真 i18n.js + action-popup.js，按真实页面的顺序走：<script> 在 body 末尾、执行时文档
+// 还在 loading，applyToDocument 等 DOMContentLoaded 才跑并订阅语言切换（比 action-popup.js 晚）。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -121,8 +122,9 @@ function loadPopup({ queue }) {
     tabs: { query(_info, cb) { setTimeout(() => cb([{ id: 7, url: 'https://www.youtube.com/watch?v=x' }]), 0); } },
     sidePanel: { open() {}, setOptions() {} },
   };
+  const domReady = [];
   const document = {
-    readyState: 'complete',
+    readyState: 'loading',
     getElementById: getEl,
     querySelector: () => null,
     querySelectorAll(sel) {
@@ -135,7 +137,7 @@ function loadPopup({ queue }) {
     documentElement: new FakeElement('html'),
     head: new FakeElement('head'),
     body: new FakeElement('body'),
-    addEventListener() {},
+    addEventListener(type, fn) { if (type === 'DOMContentLoaded') domReady.push(fn); },
   };
   const sandbox = {
     chrome, document, console,
@@ -164,19 +166,25 @@ function loadPopup({ queue }) {
     'profile-selection.js', 'mine-outcome.js', 'vendor/action-popup.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), sandbox, { filename: f });
   }
-  return { el: getEl, releaseLocale, fushiT: (k, p) => sandbox.fushiT(k, p) };
+  const fireDomReady = () => { document.readyState = 'interactive'; for (const fn of domReady.splice(0)) fn(); };
+  return { el: getEl, releaseLocale, fireDomReady, fushiT: (k, p) => sandbox.fushiT(k, p) };
 }
 
 test('连接探测先回来、语言包后到：连接行停在探测结果，不被重写回「正在检测」', async () => {
   const p = loadPopup({ queue: [] });
-  await settle(); // 探测已回（英文文案），中文语言包还没到
-  assert.notEqual(p.el('hp-connection').dataset.tone, 'loading');
+  await settle(); // 探测已回（英文文案），中文语言包还没到，文档还没 DOMContentLoaded
+  assert.equal(p.el('hp-connection').dataset.tone, 'good');
+  p.fireDomReady();
   p.releaseLocale();
   await settle();
   const title = p.el('hp-connection-title').textContent;
-  assert.notEqual(title, ZH.ap_connection_checking);
   assert.equal(title, ZH.conn_state_connected_title);
-  assert.notEqual(p.el('hp-connection').dataset.tone, 'loading');
+  assert.equal(p.el('hp-connection-detail').textContent, ZH.conn_state_connected_detail);
+  assert.equal(p.el('hp-connection').dataset.tone, 'good');
+  // 手动重检（点连接行）后同样停在结果上
+  p.el('hp-connection').listeners.click[0]();
+  await settle();
+  assert.equal(p.el('hp-connection-title').textContent, ZH.conn_state_connected_title);
 });
 
 test('语言包到达后，脚本画的队列标题 / 配置下拉按新语言重画', async () => {
@@ -184,6 +192,7 @@ test('语言包到达后，脚本画的队列标题 / 配置下拉按新语言�
     queue: [{ id: 'a', word: 'come up with', sentence: 'So trees came up with one…', site: 'youtube', videoId: 'x' }],
   });
   await settle();
+  p.fireDomReady();
   p.releaseLocale();
   await settle();
   const listText = p.el('hp-list').textContent;

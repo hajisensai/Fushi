@@ -230,12 +230,16 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   // “Fushi API 未开启”，直到用户进完整设置手动重检。
   // TODO-1881：探测抽成函数——连接状态行本身可点，点击即强制重检（原来重试只能进 options 页）。
   // 探测结果存成状态、文案每次现算：语言包取到后要按新语言重画（见文末 fushiI18n.onChange）。
+  // 连接行三处文案（标题 / 说明 / title）只归这里写，HTML 上**不挂 data-i18n**：脚本在页面末尾、
+  // 文档还在 loading，applyToDocument 要到 DOMContentLoaded 才执行并订阅语言切换，比这里晚——
+  // 挂着 data-i18n 就会在探测回来之后把标题重写回「正在检测」（BUG-5656）。
   let connection = null; // null = 探测中
   function renderConnection() {
     if (!connection) {
       if (connEl) connEl.dataset.tone = 'loading';
       if (connTitleEl) connTitleEl.textContent = fushiApT('ap_connection_checking');
       if (connDetailEl) connDetailEl.textContent = fushiApT('ap_connection_detail');
+      if (connEl) connEl.title = fushiApT('ap_connection_recheck_title');
       return;
     }
     const c = connection;
@@ -785,8 +789,8 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   // 多半已按内置英文画完：此前取到中文后只有 data-i18n 的静态节点被 applyToDocument 重写，
   // 脚本画的队列标题 / 配置下拉 / 字号「跟随」停在英文（「Cards to generate」「Follow Fushi」）；
   // 连接行的标题又带着 data-i18n，探测先回来时会被重写回「正在检测 Fushi…」并一直停在那里。
-  // 语言一变就把脚本画的部分按当前状态全部重画。applyToDocument 在 i18n.js 装入时先订阅，
-  // 这里后订阅，所以连接行以这里的重画为准。
+  // 语言一变就把脚本画的部分按当前状态全部重画。这些节点都不挂 data-i18n，与 applyToDocument
+  // 谁先谁后无关。
   try {
     if (self.fushiI18n && typeof self.fushiI18n.onChange === 'function') {
       self.fushiI18n.onChange(() => {
