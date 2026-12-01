@@ -7,7 +7,12 @@ import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart'
     show RemoteMineSender, RemoteSourceNoteSender;
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiSourceNote, BaseAnkiRepository, CardSourceKind, CardSourceLink;
+    show
+        AnkiSourceNote,
+        AnkiSourceNoteLocation,
+        BaseAnkiRepository,
+        CardSourceKind,
+        CardSourceLink;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
 
