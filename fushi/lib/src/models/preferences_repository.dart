@@ -554,8 +554,9 @@ class PreferencesRepository extends ChangeNotifier
   /// 作品级配置会话接管的键写进会话覆盖层（[PrefsCore] 改道），全局偏好不动。
   ///
   /// [FushiDatabase.setPref] also bumps the persisted prefs-version (TODO-855)
-  /// for any key other than the version key itself; no explicit bump needed
-  /// here. The in-memory [prefsVersion] getter intentionally does NOT track
+  /// when the key's class asks for it (F5 step 1: settings and cross-process
+  /// state do, app state does not — `PrefKeyRegistry.signalsOtherProcesses`);
+  /// no explicit bump needed here. The in-memory [prefsVersion] getter intentionally does NOT track
   /// that same-process bump — change detection is cross-process and goes
   /// through [readPrefsVersionFromDb] / a full [loadFromDb] reload.
   @override
