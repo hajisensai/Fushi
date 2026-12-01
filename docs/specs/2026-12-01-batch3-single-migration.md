@@ -136,6 +136,13 @@ final class DatabaseHostContext {
 
 文件步骤的崩溃纪律统一：先复制成目标旁的暂存件 → 全部成功后在**一个库事务**里改值并写账本 → 再提交暂存件、删源。中途崩溃时源还在、账本没写，下次启动整步重做（复制是覆盖暂存件，幂等）。这沿用了 `android_stray_library_merge.dart` 文件头写明的顺序。
 
+执行器的失败契约（M2b #4749 落地时定下，P0 定稿时并入 `host_steps.dart`）：
+
+- **失败策略由步骤声明**：`FileHostStep.failurePolicy`，默认 `HostStepFailurePolicy.abortStartup`——失败原样抛出 `run()`、宿主中止启动、下次启动整步重做（H1 / H2 / H4 都是这一档）。只有真有消费端在原地重试的步骤才声明 `retryByConsumer`，本批只有 H3 `m2/lnreader_import`。
+- `run()` 只接 `on Exception`，且只对 `retryByConsumer` 的步骤把失败隔离进 `HostStepReport.failed`（`HostStepFailure`：步骤、原始错误、栈），其余步骤照跑。`Error`（编程错误：apply before prepare、`TypeError`、模拟崩溃）不论策略一律原样上抛，不放宽成 `on Object`。因此步骤读不可信输入时**不得**用类型断言把坏数据变成 `Error`（见 §3.10 导入）。
+- 单步入口 `runStep(V183HostStepId)`：消费端的重试入口，失败原样抛；已完成的只补 `finish`；`Pending` 步骤抛 `StateError`，不属于本宿主的抛 `ArgumentError`；同一步骤的并发调用（启动表 + 消费端重试）合并成一次。
+- 服务端 `runServerHostSteps` 没有按步骤重试的消费端：`report.failed` 有条目就把第一条原样抛出，不在服务端被悄悄隔离。
+
 ### 2.6 性能
 
 - 列改写用集合 SQL：对每个根（按根路径长度降序）一条 `UPDATE t SET c = 'fushi-root://<id>/' || replace(substr(c, <len+2>), '\', '/') WHERE c LIKE '<根>/%' ESCAPE ...`（Windows 上按大小写不敏感比较），最后一条把剩余的非空、非 URL、非 `fushi-` 值包成 `fushi-ext:`。
@@ -443,20 +450,23 @@ wire 不变：host 清单继续发 `bookKey` / `uid`，进出边界用 `audioboo
 | `plugin_id` | TEXT | PK | |
 | `name`, `site`, `lang`, `version`, `url`, `icon_url`, `store_url` | TEXT | NOT NULL | 与 `LnReaderInstalledPlugin`（`lnreader_models.dart:146-157`）逐字段对应 |
 | `enabled`, `pinned` | BOOLEAN | NOT NULL | |
+| `merge_line_breaks` | BOOLEAN | NOT NULL DEFAULT false | 源级「合并段内换行」开关（拍板台 zCkIxtnwcV）；初稿漏了这一列，补上后才真正逐字段对应 |
 | `sort_order` | INTEGER | NOT NULL | |
 | `installed_at` | INTEGER | NOT NULL | |
 
 | 表 `lnreader_plugin_storage` | 类型 | 约束 |
 |---|---|---|
-| `plugin_id` | TEXT | NOT NULL，FK → `lnreader_plugins` ON DELETE CASCADE |
+| `plugin_id` | TEXT | NOT NULL，**不挂外键**（见下） |
 | `storage_key` | TEXT | NOT NULL |
 | `value_json` | TEXT | NOT NULL |
 | `updated_at` | INTEGER | NOT NULL |
 | 主键 | | `(plugin_id, storage_key)` |
 
-插件源码 `plugins/<id>.js` 与 `cookies.json` 留在磁盘；卸载 = 一个库事务删行（存储随外键级联）+ 删 `.js`。`state.json` 里的「旧内置仓库迁移已做」标记（`lnreader_manager.dart:22`）改成一个 `PrefKind.state`、设备本地的偏好键。
+`lnreader_plugin_storage` 不挂外键（初稿写的是 FK → `lnreader_plugins` ON DELETE CASCADE，M2b 落地时改掉）：卸载默认保留登录态、重装后接回（v182 的 `uninstall(clearData: false)`），级联会把它删掉；且 v182 盘上确有「已卸载但留着 `storage/<id>.json`」的插件，`PRAGMA foreign_keys = ON` 下 `INSERT OR IGNORE` 挡不住 FK 违规，导入事务会每次失败。与 `manga_source_preferences` 不挂 `manga_extensions` 同一做法；只有清数据卸载（`clearData: true`）才在同一事务里删存储行。这类无主存储导入时 `plugin_id` 就是 v182 的安全文件名，重装时由 `LnReaderStateStore.upsertPlugin` 认领到真实 id 下。
 
-导入（宿主步骤 `m2/lnreader_import`）：读 `state.json` 与 `storage/*.json`，一个事务写三张表 + 账本；提交后把 `state.json` 改名为 `state.json.imported-v183`、`storage/` 改名为 `storage.imported-v183`（保留到下个正式版）。读失败时步骤不完成，LNReader 面显示类型化的「状态读取失败」（不是空态），下次启动该步骤从头再跑；删除 `_readJsonObject` / `_quarantine` / `_writeChains` / `_writeAtomically` 与各消费端的 `ensureReady` / `stateError` 分支（`lnreader_manager.dart:117-370`）。
+插件源码 `plugins/<id>.js` 与 `cookies.json` 留在磁盘；卸载 = 一个库事务删插件行（清数据时连同存储行）+ 删 `.js`。`state.json` 里的「旧内置仓库迁移已做」标记（`lnreader_manager.dart:22`）**不搬成偏好键**：迁移判据 `migrateLegacyBuiltinLnReaderStore` 只在导入时跑一次，导入后仓库表就是唯一真相，这个标记没有读者（F5 盘点偏好键时不要补出它）。
+
+导入（宿主步骤 `m2/lnreader_import`，失败策略 `retryByConsumer`，见 §2.5）：读 `state.json` 与 `storage/*.json`，一个事务写三张表 + 账本；提交后把 `state.json` 改名为 `state.json.imported-v183`、`storage/` 改名为 `storage.imported-v183`（保留到下个正式版）。「读失败时步骤不完成」只算**读不出来**（IO 异常：占用、权限、磁盘错误）：步骤不完成，LNReader 面显示类型化的「状态读取失败」（不是空态）加重试（重试走执行器的 `runStep`），下次启动该步骤从头再跑。**内容坏**不算失败，与 v182 遇坏文件「留底、按空起」一致：文件不是 JSON 对象，或是 JSON 对象但项 / 字段类型不对（`installed` 项的 `sortOrder` 是字符串、`stores` 不是数组等），都记进快照的 `unreadable`、写进账本 `detail_json`，能导的照导（类型不对的字段按缺省值导入），步骤照常完成，原文件随改名留底。旧文件是不可信输入，解析只做类型检查、不做类型断言——断言抛出的 `TypeError` 是 `Error`，会绕过 `retryByConsumer` 的隔离拖垮整个初始化。删除 `_readJsonObject` / `_quarantine` / `_writeChains` / `_writeAtomically` 与各消费端的 `ensureReady` / `stateError` 分支（`lnreader_manager.dart:117-370`）。
 
 三张表的备份去向与现在 `<数据根>/lnreader/` 目录的去向保持一致（PR 里核对 `table_rules.part.dart` 与备份打包清单后登记），不借机改变。
 
