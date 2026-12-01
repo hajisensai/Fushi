@@ -116,7 +116,27 @@ const int kSchedProtocol = 1;
 ///
 /// 14: an analyze on another machine books by that machine's OS
 /// (schedAnalyzeBookMbOn), not the number its client measured here.
-const int kSchedGeneration = 14;
+///
+/// 15: remote workers report the peak memory of their work's process group
+/// and end it past DIST_MEM_CAP_MB; a remote batch books the p90 of what its
+/// kind measured on that node (else the kind's ceiling) instead of a table
+/// per OS; a prepare the machine itself refuses (untrusted mount point)
+/// leaves the node unhealthy for hours.
+///
+/// 16: a kind not yet measured on a remote node books its ceiling held to
+/// the node's budget (schedUnmeasuredBookMb), so a slot someone else holds
+/// no longer keeps every batch of it off the node.
+///
+/// 17: 16 withdrawn -- an unmeasured kind books its ceiling again (beside a
+/// slot someone else holds an analyze held to the budget is the OOM 13
+/// fixed); this number only retires a running 16.
+///
+/// 18: remote workers on trusted Linux / macOS admit each batch by the
+/// machine's available memory (DIST_MEM_NEED_MB / DIST_MEM_FLOOR_MB, a
+/// reservation per admitted batch); there a slot someone else holds no
+/// longer ends a node's idleness, and a refusal rests the node
+/// (SchedRemoteFailureKind.memory).
+const int kSchedGeneration = 18;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

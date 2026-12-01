@@ -14,7 +14,10 @@
 //    regular slots only; foreignSlots count as taken); on nodes with a
 //    memBudgetMb: booked (running + foreignBookedMb) + memMb <= budget,
 //    except that an idle node (nothing running, nothing foreign, no busy
-//    remote slot) always admits one task; worktreeExclusive local tasks of the same worktree
+//    remote slot -- a busy slot does not count on a node whose worker
+//    admits by the machine's memory, checksMemory) always admits one task;
+//    a remote node whose worker found the machine short of memory
+//    (memShortWhy) takes nothing until its backoff ends; worktreeExclusive local tasks of the same worktree
 //    never overlap.
 //  - Fairness: repeatedly pick the job with the fewest running
 //    (non-speculative) batches, then the least pending weight, then the
@@ -405,6 +408,8 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   if (now && node.slots > 0 && node.busySlots.length >= node.slots) {
     return 'every slot busy with another run';
   }
+  final String? short = node.memShortWhy;
+  if (now && short != null) return 'short of memory: $short';
   final bool lanes = job.light && node.local && node.lightSlots > 0;
   if (node.slots <= 0 && !lanes) return 'no slots';
   return null;
@@ -491,13 +496,15 @@ _Slot? _slotFor(
   final int? budget = node.memBudgetMb;
   if (budget != null) {
     // Slots someone else holds (local foreign, remote busy) carry memory
-    // nobody here booked: the node is not idle while one is taken.
+    // nobody here booked: the node is not idle while one is taken -- unless
+    // its worker admits by what the machine really has free
+    // (SchedNode.checksMemory), which counts them.
     final bool idle =
         count == 0 &&
         node.foreignSlots == 0 &&
         node.foreignLanes.isEmpty &&
         node.foreignBookedMb == 0 &&
-        node.busySlots.isEmpty;
+        (node.busySlots.isEmpty || node.checksMemory);
     final bool fits =
         booked + node.foreignBookedMb + job.memMbOn(node) <=
         budget - reservedMb;
@@ -922,6 +929,7 @@ SchedJob _jobWith(
   nodes: j.nodes,
   avoid: j.avoid,
   memMb: j.memMb,
+  capMb: j.capMb,
   light: j.light,
   worktreeExclusive: j.worktreeExclusive,
   flutterVersion: j.flutterVersion,
