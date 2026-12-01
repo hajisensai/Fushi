@@ -51,18 +51,66 @@ void main() {
   });
 
   group('登记表', () {
-    test('每个通道的路径与 native 写入端逐字一致', () {
-      final Map<String, String> paths = <String, String>{
-        for (final NativeEvidenceChannel c in kNativeEvidenceChannels)
-          c.id: c.resolve(isWindows: true, localAppData: localAppData)!.path,
+    test('每个通道的路径与写入端源码逐字一致（从 native / Dart 写入端源码提取对拍）', () {
+      // 写入端：通道 id → (源码文件（相对 fushi/）, 目录段, 文件名)。目录段与文件名都从源码里
+      // 的宽字符串字面量 L"\\<段>" 取，写入端改了路径这里就红。
+      String read(String rel) => File(rel).readAsStringSync();
+      Set<String> wideSegments(String src) => RegExp(
+        r'L"\\\\([A-Za-z0-9_.]+)"',
+      ).allMatches(src).map((RegExpMatch m) => m.group(1)!).toSet();
+      final Set<String> crashDir = wideSegments(
+        read('windows/runner/crash_dump.cpp'),
+      );
+      expect(crashDir, containsAll(<String>['Fushi', 'crashdumps']));
+      final Map<String, (String, String)>
+      nativeWriters = <String, (String, String)>{
+        'wgc_capture': (
+          '../packages/flutter_inappwebview_windows/windows/utils/wgc_log.cpp',
+          r'Fushi',
+        ),
+        'hang_watchdog': (
+          'windows/runner/hang_watchdog.cpp',
+          r'Fushi\crashdumps',
+        ),
+        'code_integrity': (
+          'windows/runner/code_integrity_probe.cpp',
+          r'Fushi\crashdumps',
+        ),
       };
-      expect(paths, <String, String>{
-        'wgc_capture': '$localAppData\\Fushi\\wgc_capture.log',
-        'present_stall': '$localAppData\\Fushi\\present_stall.log',
-        'hang_watchdog': '$localAppData\\Fushi\\crashdumps\\hang_watchdog.log',
-        'code_integrity':
-            '$localAppData\\Fushi\\crashdumps\\code_integrity.log',
-      });
+      for (final MapEntry<String, (String, String)> w
+          in nativeWriters.entries) {
+        final NativeEvidenceChannel c = kNativeEvidenceChannels.singleWhere(
+          (NativeEvidenceChannel c) => c.id == w.key,
+        );
+        final Set<String> segs = wideSegments(read(w.value.$1));
+        final String fileName = c.relativePath.split(r'\').last;
+        expect(segs, contains(fileName), reason: '${w.key}: ${w.value.$1}');
+        expect(c.relativePath, '${w.value.$2}\\$fileName', reason: w.key);
+        if (w.value.$2 == r'Fushi') expect(segs, contains('Fushi'));
+      }
+      // present 楔死取证由 Dart 侧按通道本身落盘（同一个 relativePath），没有第二份路径。
+      final String presentWriter = read(
+        'lib/src/utils/misc/present_watchdog.dart',
+      );
+      expect(
+        presentWriter,
+        contains('presentStallChannel.resolveForPlatform()'),
+      );
+      expect(presentWriter, isNot(contains('present_stall.log')));
+      // 登记表恰好是这四个通道（新增通道要在这里补写入端）。
+      expect(
+        kNativeEvidenceChannels.map((NativeEvidenceChannel c) => c.id).toSet(),
+        <String>{...nativeWriters.keys, 'present_stall'},
+      );
+      expect(
+        kNativeEvidenceChannels
+            .map(
+              (NativeEvidenceChannel c) =>
+                  c.resolve(isWindows: true, localAppData: localAppData)!.path,
+            )
+            .every((String p) => p.startsWith('$localAppData\\Fushi\\')),
+        isTrue,
+      );
     });
 
     test('id / 路径 / source 都不重复', () {

@@ -20,6 +20,7 @@ import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/feedback/feedback_log_redaction.dart';
 import 'package:fushi/src/feedback/feedback_video_diag_log.dart';
 import 'package:fushi/src/floating_ball/floating_ball_channel.dart';
+import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -351,7 +352,6 @@ class FeedbackLogSection {
 ///
 /// 原生证据文件（WGC / present 楔死 / 看门狗 / 代码完整性，`diag_channels.dart`）与存储
 /// 占用（`storage_footprint_log.dart`）启动时已折进错误日志，随「error log」一节带走，不另立节。
-/// 统计诊断流水（`study_diag_log.txt`）带书名，只走「设置 › 诊断 › 导出统计诊断日志」。
 final List<FeedbackLogSection> kFeedbackLogSections = <FeedbackLogSection>[
   FeedbackLogSection(
     title: 'error log',
@@ -389,6 +389,13 @@ final List<FeedbackLogSection> kFeedbackLogSections = <FeedbackLogSection>[
           'msg-level: ${VideoDiagLog.instance.msgLevel}\n'
           '${lines.join('\n')}\n';
     },
+  ),
+  // 学习统计诊断流水（study_diag_log.txt：段开 / 封、入账 / 撤回、位置恢复……）里有书名，
+  // 与调试日志同一道用户开关（提交页「附调试日志」），闪退报告不带；出口同样过脱敏。
+  FeedbackLogSection(
+    title: 'study diagnostics',
+    debugOptIn: true,
+    body: () => StudyDiagLog.instance.readFeedbackTailSync(),
   ),
   // BUG-5490：数据位置取证环（书库根判定 / 重定位 / 迁移 / 词典文件缺失，跨运行保留）
   // 放在最末尾：超出上传上限时 [buildFeedbackLogGzip] 只留尾部，它最后才被丢。闪退报告
