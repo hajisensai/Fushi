@@ -44,8 +44,13 @@ abstract interface class PrefsBacking {
   @rawPrefAccess
   Future<String?> readPref(String key);
 
-  /// 跨进程水位行（[PrefsCore.versionKey] 指的那一行）的现读。键固定由持久层自己定，
-  /// 不是原语读取面：[PrefsCore.reloadIfVersionChanged] 只问「别的进程改过没有」。
+  /// 跨进程水位行的键；null = 这个持久层没有水位。水位是持久层的事实（哪一行、由谁在
+  /// 写事务里推进都是它定的），[PrefsCore] 只从这里取，不另收一份。
+  String? get versionKey;
+
+  /// [versionKey] 那一行的现读。不收键参数：读哪一行由持久层自己定，所以不是原语读取面
+  /// ——[PrefsCore.reloadIfVersionChanged] 只问「别的进程改过没有」，不按调用方的键读偏好。
+  /// 只在 [versionKey] 非 null 时被调用。
   Future<String?> readVersionRow();
 
   /// 写一组键（一个逻辑设置的多个键必须同事务落盘）。[ticket] 是这次乐观写的在途凭据：
@@ -226,14 +231,13 @@ final class PrefMirrorRegistration {
 
 /// 见库文档。
 final class PrefsCore {
-  /// 建在 [backing] 上的实例。[versionKey] 是跨进程水位行的键（[reloadIfVersionChanged]）。
-  PrefsCore(PrefsBacking backing, {this.versionKey}) : _backing = backing;
+  /// 建在 [backing] 上的实例。跨进程水位（[reloadIfVersionChanged]）由持久层声明
+  /// （[PrefsBacking.versionKey]）。
+  PrefsCore(PrefsBacking backing) : _backing = backing;
 
   /// 固定快照上的只读实例（某个非激活 Profile 的设置视图、测试）：不落盘、不叠加层，
   /// 任何写入抛 [UnsupportedError]。
-  PrefsCore.fixed(Map<String, String> values)
-    : _backing = null,
-      versionKey = null {
+  PrefsCore.fixed(Map<String, String> values) : _backing = null {
     _base.addAll(values);
     _loaded = true;
   }
@@ -248,8 +252,9 @@ final class PrefsCore {
 
   final PrefsBacking? _backing;
 
-  /// 跨进程水位行的键；null = 没有水位（固定快照、测试持久层）。
-  final String? versionKey;
+  /// 跨进程水位行的键（取自持久层，[PrefsBacking.versionKey]）；null = 没有水位（固定快照、
+  /// 不带水位的持久层）。
+  String? get versionKey => _backing?.versionKey;
 
   /// 是否固定快照上的只读实例。
   bool get isReadOnly => _backing == null;

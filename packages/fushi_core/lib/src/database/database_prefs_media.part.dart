@@ -19,10 +19,8 @@ mixin _FushiDbPrefsMedia
   /// 事务体里、语句执行之后登记改过的行（[_recordPrefWrite]），最外层事务提交后整批报告给
   /// 它，所以经哪个入口写都不会留下第二份过期副本。没人取过它的连接（后台 isolate 的只写
   /// 连接）不建缓存，登记只是往事务帧里追加一条记录。
-  PrefsCore get prefsCore => _prefsCore ??= PrefsCore(
-    _DatabasePrefsBacking(this),
-    versionKey: FushiDatabase.prefsVersionKey,
-  );
+  PrefsCore get prefsCore =>
+      _prefsCore ??= PrefsCore(_DatabasePrefsBacking(this));
 
   /// 事务帧的 zone key：**每条连接一个**。别的连接的事务 zone 里调本连接的写入口时，本连接
   /// 看不到那一帧，自己开最外层帧、提交后报告给自己的缓存。
@@ -1009,6 +1007,10 @@ final class _DatabasePrefsBacking implements PrefsBacking {
 
   @override
   Future<String?> readPref(String key) => _db.getPref(key);
+
+  /// 写入口在每个偏好写事务里推进的那一行（[FushiDatabase.prefsVersionKey]）。
+  @override
+  String get versionKey => FushiDatabase.prefsVersionKey;
 
   @override
   Future<String?> readVersionRow() =>
