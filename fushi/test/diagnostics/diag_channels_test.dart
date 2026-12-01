@@ -58,35 +58,50 @@ void main() {
       Set<String> wideSegments(String src) => RegExp(
         r'L"\\\\([A-Za-z0-9_.]+)"',
       ).allMatches(src).map((RegExpMatch m) => m.group(1)!).toSet();
-      final Set<String> crashDir = wideSegments(
-        read('windows/runner/crash_dump.cpp'),
+      // crashdumps 目录只由 crash_dump.cpp 的 ResolveCrashDumpDirectory 拼：按函数体里
+      // L"\\<段>" 的出现顺序取出目录段，各写入端必须调用它、不得自建目录段。
+      const String resolver = 'ResolveCrashDumpDirectory';
+      final String crashSrc = read('windows/runner/crash_dump.cpp');
+      final int resolverAt = crashSrc.indexOf('bool $resolver(wchar_t* dir)');
+      expect(resolverAt, isNonNegative, reason: '$resolver 定义找不到');
+      final String resolverBody = crashSrc.substring(
+        resolverAt,
+        crashSrc.indexOf('\n  }', resolverAt),
       );
-      expect(crashDir, containsAll(<String>['Fushi', 'crashdumps']));
-      final Map<String, (String, String)>
-      nativeWriters = <String, (String, String)>{
+      final String crashDumpDir = RegExp(
+        r'L"\\\\([A-Za-z0-9_.]+)"',
+      ).allMatches(resolverBody).map((RegExpMatch m) => m.group(1)!).join(r'\');
+      expect(crashDumpDir, r'Fushi\crashdumps');
+      // 写入端：通道 id → (源码文件（相对 fushi/）, 目录是否经 ResolveCrashDumpDirectory)。
+      final Map<String, (String, bool)>
+      nativeWriters = <String, (String, bool)>{
         'wgc_capture': (
           '../packages/flutter_inappwebview_windows/windows/utils/wgc_log.cpp',
-          r'Fushi',
+          false,
         ),
-        'hang_watchdog': (
-          'windows/runner/hang_watchdog.cpp',
-          r'Fushi\crashdumps',
-        ),
-        'code_integrity': (
-          'windows/runner/code_integrity_probe.cpp',
-          r'Fushi\crashdumps',
-        ),
+        'hang_watchdog': ('windows/runner/hang_watchdog.cpp', true),
+        'code_integrity': ('windows/runner/code_integrity_probe.cpp', true),
       };
-      for (final MapEntry<String, (String, String)> w
-          in nativeWriters.entries) {
+      for (final MapEntry<String, (String, bool)> w in nativeWriters.entries) {
         final NativeEvidenceChannel c = kNativeEvidenceChannels.singleWhere(
           (NativeEvidenceChannel c) => c.id == w.key,
         );
-        final Set<String> segs = wideSegments(read(w.value.$1));
+        final String src = read(w.value.$1);
+        final Set<String> segs = wideSegments(src);
         final String fileName = c.relativePath.split(r'\').last;
         expect(segs, contains(fileName), reason: '${w.key}: ${w.value.$1}');
-        expect(c.relativePath, '${w.value.$2}\\$fileName', reason: w.key);
-        if (w.value.$2 == r'Fushi') expect(segs, contains('Fushi'));
+        if (w.value.$2) {
+          expect(src, contains('$resolver('), reason: w.key);
+          expect(
+            segs,
+            isNot(anyOf(contains('Fushi'), contains('crashdumps'))),
+            reason: '${w.key} 不得自建 crashdumps 目录段',
+          );
+          expect(c.relativePath, '$crashDumpDir\\$fileName', reason: w.key);
+        } else {
+          expect(segs, contains('Fushi'), reason: w.key);
+          expect(c.relativePath, 'Fushi\\$fileName', reason: w.key);
+        }
       }
       // present 楔死取证由 Dart 侧按通道本身落盘（同一个 relativePath），没有第二份路径。
       final String presentWriter = read(

@@ -300,7 +300,8 @@ class FeedbackAttachmentInfo {
         name: _nonEmpty(j['name']),
       );
 
-  /// `log` | `s0`..`s2` | `v0` | `f0`..`f2`。
+  /// 槽位名，取值只来自 `FeedbackLimits`（feedback_wire.g.dart）的 `logSlot` /
+  /// `screenshotSlots` / `videoSlot` / `fileSlots`。
   final String slot;
 
   /// `log` | `screenshot` | `video` | `file`。

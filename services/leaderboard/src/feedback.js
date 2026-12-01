@@ -621,7 +621,7 @@ export async function createFeedback(env, account, ip, body, now, origin = {}, i
 }
 
 function slotKind(slot, bytes) {
-  if (slot === 'log') {
+  if (slot === FEEDBACK_SLOTS.log) {
     if (bytes.length > FEEDBACK_LIMITS.logMaxBytes) throw new HttpError(413, 'body_too_large');
     // 日志必须是客户端压缩好的 gzip：服务端不替人存未压缩的大文本。
     if (bytes.length < 18 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) throw new HttpError(415, 'not_gzip');
