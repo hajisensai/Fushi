@@ -316,7 +316,6 @@ void main() {
       eventType: kActivityRead,
       mediaType: kActivityMediaBook,
       title: '活动书名',
-      dateKey: todayKey,
       timestampMs: now.millisecondsSinceEpoch,
       durationMs: 600000,
       charsDelta: 800,
@@ -2501,13 +2500,10 @@ void main() {
     );
     if (playedAt != null) {
       await db.insertGalgameSession(
-        GalgameSessionsCompanion(
-          gameId: Value(id),
-          startMs: Value(playedAt.millisecondsSinceEpoch - 60000),
-          endMs: Value(playedAt.millisecondsSinceEpoch),
-          durationSeconds: const Value(60),
-          dateKey: Value(FushiTimeFormat.dayKey(playedAt)),
-        ),
+        gameId: id,
+        startMs: playedAt.millisecondsSinceEpoch - 60000,
+        endMs: playedAt.millisecondsSinceEpoch,
+        durationSeconds: 60,
       );
     }
   }

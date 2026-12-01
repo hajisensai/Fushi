@@ -303,13 +303,10 @@ void main() {
       );
       await db.upsertStudySegment(_seg('a1', ms: 5000, chars: 100));
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 100,
-          endMs: 200,
-          durationSeconds: 90,
-          dateKey: '2026-09-01',
-        ),
+        gameId: 'g1',
+        startMs: 100,
+        endMs: 200,
+        durationSeconds: 90,
       );
       await _activate(db, b);
       await db.upsertStudySegment(_seg('b1', ms: 7000, chars: 200));
@@ -356,14 +353,12 @@ void main() {
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'Old',
-        dateKey: '2026-07-05',
         timestampMs: 10,
       );
       await db.addActivityEvent(
         eventType: kActivityAdded,
         mediaType: kActivityMediaBook,
         title: 'Imported',
-        dateKey: '2026-07-06',
         timestampMs: 20,
       );
 

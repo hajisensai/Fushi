@@ -661,13 +661,11 @@ void main() {
         ),
       );
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: id,
-          startMs: 0,
-          endMs: 60000,
-          durationSeconds: 60,
-          dateKey: '2026-07-05',
-        ),
+        gameId: id,
+        // 日键由 DB 按 endMs 派生：会话放在 2026-07-05 当天。
+        startMs: DateTime(2026, 7, 5, 12).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 7, 5, 12, 1).millisecondsSinceEpoch,
+        durationSeconds: 60,
       );
       await _seedSegment(
         db,
@@ -758,14 +756,12 @@ void main() {
       );
       for (final int profileId in <int>[0, 7]) {
         await db.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: id,
-            startMs: 0,
-            endMs: 60000,
-            durationSeconds: 60,
-            dateKey: '2026-07-05',
-            profileId: Value(profileId),
-          ),
+          gameId: id,
+          // 日键由 DB 按 endMs 派生：会话放在 2026-07-05 当天。
+          startMs: DateTime(2026, 7, 5, 12).millisecondsSinceEpoch,
+          endMs: DateTime(2026, 7, 5, 12, 1).millisecondsSinceEpoch,
+          durationSeconds: 60,
+          profileId: profileId,
         );
       }
       await _seedSegment(

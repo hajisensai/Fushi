@@ -80,22 +80,16 @@ void main() {
     if (withSessions) {
       // 两条会话：60s + 300s，最后一次结束于 2026-07-02。
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: DateTime(2026, 7, 1, 20).millisecondsSinceEpoch,
-          endMs: DateTime(2026, 7, 1, 21).millisecondsSinceEpoch,
-          durationSeconds: 3600,
-          dateKey: '2026-07-01',
-        ),
+        gameId: 'g1',
+        startMs: DateTime(2026, 7, 1, 20).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 7, 1, 21).millisecondsSinceEpoch,
+        durationSeconds: 3600,
       );
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: DateTime(2026, 7, 2, 20).millisecondsSinceEpoch,
-          endMs: DateTime(2026, 7, 2, 20, 30).millisecondsSinceEpoch,
-          durationSeconds: 1800,
-          dateKey: '2026-07-02',
-        ),
+        gameId: 'g1',
+        startMs: DateTime(2026, 7, 2, 20).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 7, 2, 20, 30).millisecondsSinceEpoch,
+        durationSeconds: 1800,
       );
       await appModel.galgameRepo.load();
     }
@@ -441,6 +435,20 @@ void main() {
     expect(data.last.dateKey, '2026-07-07');
     expect(data[4].ms, 120 * 1000); // 2026-07-05 是第 5 个点（index 4）
     expect(data[0].ms, 0);
+  });
+
+  test('buildGalgameRangeChartData 按统计日切：重置整点 > 0 时凌晨仍属前一天（BUG-5700）', () {
+    final int savedResetHour = FushiDatabase.statDayResetHour;
+    FushiDatabase.statDayResetHour = 4;
+    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    final List<StatDayData> data = buildGalgameRangeChartData(
+      DateTime(2026, 7, 7, 2),
+      7,
+      <String, int>{'2026-07-06': 90},
+    );
+    expect(data.first.dateKey, '2026-06-30');
+    expect(data.last.dateKey, '2026-07-06');
+    expect(data.last.ms, 90 * 1000);
   });
 
   test('parseGalgameTagInput / parseGalgameRating 纯函数', () {

@@ -21,7 +21,6 @@ void main() {
         mediaType: kActivityMediaBook,
         title: '吾輩は猫である',
         mediaKey: 'book-1',
-        dateKey: '2026-07-18',
         timestampMs: 1000,
         durationMs: 60000,
         charsDelta: 300,
@@ -43,7 +42,6 @@ void main() {
           eventType: kActivityRead,
           mediaType: kActivityMediaBook,
           title: 'T$ts',
-          dateKey: '2026-07-18',
           timestampMs: ts,
         );
       }
@@ -62,7 +60,6 @@ void main() {
           eventType: kActivityWatch,
           mediaType: kActivityMediaVideo,
           title: 'V$i',
-          dateKey: '2026-07-18',
           timestampMs: i,
         );
       }
@@ -83,21 +80,18 @@ void main() {
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'R',
-        dateKey: '2026-07-18',
         timestampMs: 1,
       );
       await db.addActivityEvent(
         eventType: kActivityWatch,
         mediaType: kActivityMediaVideo,
         title: 'W',
-        dateKey: '2026-07-18',
         timestampMs: 2,
       );
       await db.addActivityEvent(
         eventType: kActivityAdded,
         mediaType: kActivityMediaBook,
         title: 'A',
-        dateKey: '2026-07-18',
         timestampMs: 3,
       );
       final List<ActivityEventRow> onlyWatch = await db.getRecentActivityEvents(
@@ -122,14 +116,12 @@ void main() {
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'Keep',
-        dateKey: '2026-07-18',
         timestampMs: 1,
       );
       await db.addActivityEvent(
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'Drop',
-        dateKey: '2026-07-18',
         timestampMs: 2,
       );
       final int deleted = await db.deleteActivityEventsForTitle('Drop');
@@ -150,7 +142,6 @@ void main() {
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'X',
-        dateKey: '2026-07-20',
         timestampMs: 1,
       );
       // 不抛 = 收到 emit（.first 自行取消订阅，onCancel 收敛不挂测试）。

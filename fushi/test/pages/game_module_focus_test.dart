@@ -21,7 +21,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show FushiShellTheme, ShellContentLayout;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 import '../helpers/test_platform_services.dart';
 
@@ -161,13 +160,10 @@ void main() {
         // 一段游玩会话 → lastPlayedMs>0 → Focus 卡渲染「最近玩过」缩略图条。
         final DateTime now = DateTime.now();
         await appModel.database.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: 'g1',
-            startMs: now.millisecondsSinceEpoch - 600000,
-            endMs: now.millisecondsSinceEpoch,
-            durationSeconds: 600,
-            dateKey: FushiTimeFormat.dayKey(now),
-          ),
+          gameId: 'g1',
+          startMs: now.millisecondsSinceEpoch - 600000,
+          endMs: now.millisecondsSinceEpoch,
+          durationSeconds: 600,
         );
 
         final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();

@@ -218,13 +218,10 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
       );
       final DateTime end = start.add(Duration(minutes: 70 - i * 12));
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: gameIds[i],
-          startMs: start.millisecondsSinceEpoch,
-          endMs: end.millisecondsSinceEpoch,
-          durationSeconds: end.difference(start).inSeconds,
-          dateKey: FushiDatabase.statDateKeyOf(end),
-        ),
+        gameId: gameIds[i],
+        startMs: start.millisecondsSinceEpoch,
+        endMs: end.millisecondsSinceEpoch,
+        durationSeconds: end.difference(start).inSeconds,
       );
     }
   }

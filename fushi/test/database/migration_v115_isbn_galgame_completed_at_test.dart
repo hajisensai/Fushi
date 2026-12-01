@@ -33,14 +33,11 @@ void main() {
     );
     Future<void> session(String gameId, int endMs, int profileId) =>
         original.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: gameId,
-            startMs: endMs - 1000,
-            endMs: endMs,
-            durationSeconds: 1,
-            dateKey: '2026-09-01',
-            profileId: Value<int>(profileId),
-          ),
+          gameId: gameId,
+          startMs: endMs - 1000,
+          endMs: endMs,
+          durationSeconds: 1,
+          profileId: profileId,
         );
     await game('played', 2);
     await game('played_no_sessions', 2);

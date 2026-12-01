@@ -15,7 +15,6 @@ import 'package:fushi/src/pdf/pdf_engine.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException, writeCoverBytesAtomically;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 /// PDF 阅读器（Phase 1）的导入器：把一份 PDF 作为「第二种书」落进 `EpubBooks`
 /// 表（`format='pdf'`），复用整套书架 / 进度 / 删除管线，而非另建平行表。
@@ -223,9 +222,6 @@ class PdfImporter {
           mediaType: kActivityMediaBook,
           title: placed.storedTitle,
           mediaKey: placed.bookKey,
-          dateKey: FushiTimeFormat.dayKey(
-            DateTime.fromMillisecondsSinceEpoch(placed.importedAtMs),
-          ),
           timestampMs: placed.importedAtMs,
         );
       } catch (e) {

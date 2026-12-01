@@ -3459,7 +3459,8 @@ class GalgameSessions extends Table {
   /// 上游存分钟，这里存秒——格式化是 UI 层的事，事实表不该先损失精度。
   IntColumn get durationSeconds => integer()();
 
-  /// 冗余的按天分组键（'YYYY-MM-DD'，本地时区，取 [endMs] 的日期），
+  /// 冗余的按天分组键（'YYYY-MM-DD'，[endMs] 所属的统计日，由 DAO 按
+  /// `statDateKeyOf` 派生、调用方不传；BUG-5700 前的存量行是日历日），
   /// 与其它统计表 dateKey 同源，避免读取端为分组反算。
   TextColumn get dateKey => text()();
 

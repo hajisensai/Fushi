@@ -1,3 +1,4 @@
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/galgame_home_selection.dart';
 import 'package:fushi/src/stats/stat_window.dart';
@@ -66,6 +67,43 @@ void main() {
         now: now,
       );
       expect(days, <int>[0, 0, 0, 0, 0, 0, 50]);
+    });
+
+    // BUG-5700：重置整点 > 0 时，凌晨（00:00～重置整点）结束的游玩属于前一个
+    // 统计日。会话日键由 DB 按统计日派生，指标窗口也按统计日切——两头同一语义，
+    // 凌晨玩的这一局算进「今日」（此前写入按日历日，今日 / 本周都漏掉它）。
+    test('重置整点 > 0：凌晨结束的会话经事实面计入今日', () async {
+      final int savedResetHour = FushiDatabase.statDayResetHour;
+      FushiDatabase.statDayResetHour = 4;
+      addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      await db.upsertGalgame(
+        GalgamesCompanion.insert(
+          id: 'g',
+          name: 'g',
+          exePath: '/g/g.exe',
+          workdir: '/g',
+          addedAt: 0,
+        ),
+      );
+      final DateTime end = DateTime(2026, 9, 15, 2, 30);
+      await db.insertGalgameSession(
+        gameId: 'g',
+        startMs: end.millisecondsSinceEpoch - 600000,
+        endMs: end.millisecondsSinceEpoch,
+        durationSeconds: 600,
+      );
+      final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
+      final List<int> days = galgameRecentDaySeconds(
+        facts.dailyGames,
+        visibleIds: <String>{'g'},
+        now: DateTime(2026, 9, 15, 3),
+      );
+      expect(days.last, 600, reason: '03:00 仍是 9/14 这个统计日，02:30 那局算今日');
+      expect(days.fold<int>(0, (int a, int b) => a + b), 600);
     });
   });
 }

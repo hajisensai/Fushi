@@ -20,7 +20,6 @@ import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 
 /// 页图来源目录归谁——决定页图是**拷**进书目录还是**移**进去。
@@ -772,9 +771,6 @@ class MangaImporter {
           mediaType: kActivityMediaBook,
           title: placed.storedTitle,
           mediaKey: placed.bookKey,
-          dateKey: FushiTimeFormat.dayKey(
-            DateTime.fromMillisecondsSinceEpoch(placed.importedAtMs),
-          ),
           timestampMs: placed.importedAtMs,
         );
       } catch (e) {

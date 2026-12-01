@@ -357,11 +357,13 @@ mixin _FushiDbStatistics
     return next.difference(now);
   }
 
+  /// 追加一条活动事件。`date_key` 由 DB 层从 [timestampMs] 经 [statDateKeyOf]
+  /// 派生（统计日，跟随重置整点），与学习段 / 游玩会话同一语义——调用方不传日键，
+  /// 也就没法再按日历日自算一份（BUG-5700）。
   Future<void> addActivityEvent({
     required String eventType,
     required String mediaType,
     required String title,
-    required String dateKey,
     required int timestampMs,
     String? mediaKey,
     int? durationMs,
@@ -371,7 +373,7 @@ mixin _FushiDbStatistics
       eventType: eventType,
       mediaType: mediaType,
       title: title,
-      dateKey: dateKey,
+      dateKey: statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(timestampMs)),
       timestampMs: timestampMs,
       mediaKey: Value(mediaKey),
       durationMs: Value(durationMs),
@@ -993,13 +995,32 @@ mixin _FushiDbStatistics
     galgameSources,
   )..where((t) => t.gameId.equals(gameId) & t.source.equals(source))).go();
 
-  /// 落一条游玩会话。返回自增 id。v105：`profile_id` 缺席时盖当前激活 Profile。
-  Future<int> insertGalgameSession(GalgameSessionsCompanion entry) async {
-    final GalgameSessionsCompanion row = entry.profileId.present
-        ? entry
-        : entry.copyWith(profileId: Value(await resolveActiveProfileId()));
-    return into(galgameSessions).insert(row);
-  }
+  /// 落一条游玩会话。返回自增 id。v105：[profileId] 缺省时盖当前激活 Profile。
+  ///
+  /// `date_key` 由 DB 层从 [endMs] 经 [statDateKeyOf] 派生（统计日，跟随重置整点），
+  /// 与学习段（含同一次游玩的 hook 字数段）同一语义：调用方不传日键，同一次游玩的
+  /// 时长与字数不会因一边按日历日、一边按统计日而落到相邻两天（BUG-5700）。
+  Future<int> insertGalgameSession({
+    required String gameId,
+    required int startMs,
+    required int endMs,
+    required int durationSeconds,
+    int? profileId,
+  }) async => into(galgameSessions).insert(
+    GalgameSessionsCompanion.insert(
+      gameId: gameId,
+      startMs: startMs,
+      endMs: endMs,
+      durationSeconds: durationSeconds,
+      dateKey: galgameSessionDateKeyOf(endMs),
+      profileId: Value(profileId ?? await resolveActiveProfileId()),
+    ),
+  );
+
+  /// 游玩会话行的 `date_key`：会话结束时刻所属的统计日。落库与编辑会话
+  /// （[updateStudySession]）共用这一个派生，别处不另算。
+  static String galgameSessionDateKeyOf(int endMs) =>
+      statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(endMs));
 
   /// 某游戏的会话流水，按起始时间倒序（详情页时间线，支持分页）。v105：只看
   /// [profileId]（null = 当前激活 Profile）。

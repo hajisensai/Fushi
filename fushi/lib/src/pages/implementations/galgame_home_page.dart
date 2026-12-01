@@ -363,7 +363,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
           mediaType: kActivityMediaGame,
           title: g.displayName,
           mediaKey: g.id,
-          dateKey: FushiTimeFormat.dayKey(g.addedAt),
+          // 与真实活动行同一语义：时刻所属的统计日（BUG-5700）。
+          dateKey: FushiDatabase.statDateKeyOf(g.addedAt),
           timestampMs: g.addedAt.millisecondsSinceEpoch,
         ),
     ];
@@ -661,10 +662,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
         if (_timelineFilter == null || r.eventType == _timelineFilter) r,
     ];
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
-    );
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(now);
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     return <GalgameHomeTimelineDay>[
       for (final ActivityDateGroup g in aggregateActivityEvents(filtered))
         GalgameHomeTimelineDay(
@@ -1145,10 +1145,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
       ),
     ];
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
-    );
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(now);
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     return FushiEntranceScope(
       child: MediaQuery.removePadding(
         context: context,
@@ -1325,10 +1324,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     ];
     final List<ActivityDateGroup> groups = aggregateActivityEvents(filtered);
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
-    );
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(now);
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     final List<GalgameTimelineGroupData> head = <GalgameTimelineGroupData>[];
     final List<({String key, GalgameTimelineGroupData data})> rest =
         <({String key, GalgameTimelineGroupData data})>[];
@@ -1730,10 +1728,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
               .toList();
     final List<ActivityDateGroup> groups = aggregateActivityEvents(filtered);
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
-    );
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(now);
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
 
     return <Widget>[
       SliverToBoxAdapter(
