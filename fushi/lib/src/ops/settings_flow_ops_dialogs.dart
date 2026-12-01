@@ -244,6 +244,10 @@ Future<Object?> _setCustomIcon(
   if (!File(path).isAbsolute) {
     throw ArgumentError('path 必须是绝对路径：$path');
   }
+  // 与图标网格的「自定义」格同一判据：启动器不支持时直接说，不去碰原生。
+  if (!await loadAppIconCustomSupport()) {
+    throw StateError(t.icon_shortcut_unsupported);
+  }
   final bool ok = await applyCustomAppIcon(path);
   if (!ok) {
     throw StateError(

@@ -7,6 +7,12 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/settings_flow_ops_content_language.dart';
+import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/settings_index.dart';
+import 'package:fushi/src/settings/settings_schema_general.dart';
+import 'package:fushi/src/settings/settings_schema_lookup.dart';
+import 'package:fushi/src/settings/content_language_cli.dart';
+import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -21,13 +27,22 @@ void main() {
   late AppModel appModel;
   late SettingsContext sc;
 
-  SettingsCliValue valueOf(String id) =>
-      (<SettingsItem>[
-                ...defaultContentLanguageFlowOps(),
-                ...lookupImeLanguageFlowOps(),
-              ].singleWhere((SettingsItem i) => i.id == id)
-              as SettingsCustomItem)
-          .cliValue!;
+  // 值声明在拥有者行上（SettingsNavigationItem.cliValue），控制通道经设置索引
+  // 读写；迁移前的旧键经 kSettingsIndexKeyAliases 解析到同一行。
+  // 只索引这两行所在的分类：整棵树里别的分类的可见谓词会拉起读库的
+  // provider，挂在 fake-async 里的查询让 tearDown 的 db.close() 永远等不到。
+  SettingsIndexEntry entryOf(String key) => requireSettingsIndexEntry(
+    buildSettingsIndex(
+      sc,
+      destinations: <SettingsDestination>[
+        buildGeneralDestination(),
+        buildLookupDestination(),
+      ],
+      bodyPages: const <CtlBodyPage>[],
+    ),
+    key,
+  );
+  SettingsCliValue valueOf(String key) => entryOf(key).cliValue!;
 
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -80,9 +95,15 @@ void main() {
     WidgetTester tester,
   ) async {
     await pumpContext(tester);
-    final SettingsCliValue cli = valueOf(
-      'appearance.content_language.cli.value',
+    final SettingsIndexEntry row = entryOf('appearance.content_language');
+    // 是设置行本身（带所属分类，伴屏 / 搜索同源），不是另登记的流程入口。
+    expect(row.destinationId, SettingsDestinationId.general);
+    expect(row.kind, 'value');
+    expect(
+      entryOf('appearance.content_language.cli.value').key,
+      'appearance.content_language',
     );
+    final SettingsCliValue cli = valueOf('appearance.content_language');
     expect(cli.read(sc), 'none');
     expect(cli.options!(sc), ctlContentLanguageOptions());
     await cli.write(sc, 'ja');
@@ -155,7 +176,8 @@ void main() {
     WidgetTester tester,
   ) async {
     await pumpContext(tester);
-    final SettingsCliValue cli = valueOf('lookup.ime_language.cli.value');
+    expect(entryOf('lookup.ime_language.cli.value').key, 'lookup.ime_language');
+    final SettingsCliValue cli = valueOf('lookup.ime_language');
     expect(cli.read(sc), 'none');
     // 写入会经 method channel 持久化给原生查词框：真异步，放 runAsync。
     await tester.runAsync(() async {

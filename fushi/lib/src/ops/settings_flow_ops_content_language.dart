@@ -1,70 +1,15 @@
-import 'package:flutter/widgets.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/components/content_language_picker.dart';
+import 'package:fushi/src/settings/content_language_cli.dart';
 
-/// 内容语言选择器（[showContentLanguagePicker]）在设置里的两处全局用法在控制
-/// 通道上的入口：外观 › 默认内容语言、查词 › 查词输入法语言（分别挂在这两行之下，
-/// 见 `settings_flow_ops.dart`）。
-///
-/// 写入调对话框 `onSelected` 里同一组偏好 setter 与副作用（阅读器实时刷新 /
-/// 原生查词输入框持久化）。条目级的内容语言（词典 / 游戏）走 `fushi_cli dict` /
-/// `game` 已有命令。
-const String kCtlContentLanguageUnset = 'none';
-
-/// 可写的取值：[kCtlContentLanguageUnset] + 选择器的全部 BCP-47 标签。
-List<String> ctlContentLanguageOptions() => <String>[
-  kCtlContentLanguageUnset,
-  for (final ({String? tag, String label}) option in kContentLanguageOptions)
-    if (option.tag != null) option.tag!,
-];
-
-/// CLI 写法 → 偏好值（空串 = 未设置）。不在选择器清单里的抛 [ArgumentError]。
-String parseCtlContentLanguage(String raw) {
-  final String value = raw.trim();
-  if (value.isEmpty || value.toLowerCase() == kCtlContentLanguageUnset) {
-    return '';
-  }
-  for (final String option in ctlContentLanguageOptions()) {
-    if (option.toLowerCase() == value.toLowerCase()) return option;
-  }
-  throw ArgumentError(
-    '不认识的内容语言「$raw」；可选：${ctlContentLanguageOptions().join(' / ')}',
-  );
-}
-
-String _shown(String stored) =>
-    stored.isEmpty ? kCtlContentLanguageUnset : stored;
-
-String get _help =>
-    '${ctlContentLanguageOptions().join(' / ')}（$kCtlContentLanguageUnset = 未设置）';
-
+/// 内容语言行下的流程入口。两行自己的值（默认内容语言、查词输入法语言）声明在
+/// 拥有者行上（`SettingsNavigationItem.cliValue`），这里只留不是这两行的值的操作：
+/// 条目级内容语言（界面入口在书架 / 视频库条目菜单）与输入法可用性检查。
 List<SettingsItem> defaultContentLanguageFlowOps() => <SettingsItem>[
-  SettingsCustomItem(
-    id: 'appearance.content_language.cli.value',
-    builder: (SettingsContext _) => const SizedBox.shrink(),
-    searchTitle: t.settings_content_language_title,
-    cliValue: SettingsCliValue(
-      read: (SettingsContext c) =>
-          _shown(c.appModel.prefsRepo.defaultContentLanguage),
-      write: (SettingsContext c, String raw) async {
-        await c.appModel.prefsRepo.setDefaultContentLanguage(
-          parseCtlContentLanguage(raw),
-        );
-        // 与设置页同一个副作用（notifyReaderSettingsChanged）：活着的阅读器
-        // 按新语言重选字体链。
-        ReaderFushiSource.onSettingsChangedLive?.call();
-        c.refresh();
-      },
-      help: _help,
-      options: (SettingsContext _) => ctlContentLanguageOptions(),
-    ),
-  ),
   SettingsActionItem(
     id: kCtlItemLanguageId,
     title: t.book_language_action,
@@ -92,26 +37,6 @@ List<SettingsItem> defaultContentLanguageFlowOps() => <SettingsItem>[
 ];
 
 List<SettingsItem> lookupImeLanguageFlowOps() => <SettingsItem>[
-  SettingsCustomItem(
-    id: 'lookup.ime_language.cli.value',
-    builder: (SettingsContext _) => const SizedBox.shrink(),
-    searchTitle: t.settings_lookup_ime_language_title,
-    cliValue: SettingsCliValue(
-      read: (SettingsContext c) =>
-          _shown(c.appModel.prefsRepo.lookupImeLanguage),
-      write: (SettingsContext c, String raw) async {
-        final String tag = parseCtlContentLanguage(raw);
-        await c.appModel.prefsRepo.setLookupImeLanguage(tag);
-        // 原生查词界面（Android 悬浮 / 弹窗词典的 EditText）读这份持久化值。
-        await LookupImeChannel.persistForNativeSurfaces(
-          tag.isEmpty ? null : tag,
-        );
-        c.refresh();
-      },
-      help: _help,
-      options: (SettingsContext _) => ctlContentLanguageOptions(),
-    ),
-  ),
   SettingsActionItem(
     id: 'lookup.ime_language.cli.check',
     title: '${t.settings_lookup_ime_language_title} · check',
@@ -122,7 +47,7 @@ List<SettingsItem> lookupImeLanguageFlowOps() => <SettingsItem>[
   ),
 ];
 
-/// 条目级内容语言：书架 / 视频库条目右键「内容语言」（[showContentLanguagePicker]
+/// 条目级内容语言：书架 / 视频库条目右键「内容语言」（`showContentLanguagePicker`
 /// 的 `onSelected`）写的同一列。`key` 与 `fushi_cli library ls` 的条目键同形。
 const String kCtlItemLanguageId = 'library.content_language.cli.item';
 
@@ -190,7 +115,7 @@ Future<Object?> _checkImeLanguage(
 ) async {
   final String tag = c.appModel.prefsRepo.lookupImeLanguage;
   return <String, Object?>{
-    'language': _shown(tag),
+    'language': ctlContentLanguageShown(tag),
     // 与设置页选完后的提示同一判据：系统里没装这个输入法时设了也没反应。
     'available': await LookupImeChannel.isLanguageAvailable(tag),
   };

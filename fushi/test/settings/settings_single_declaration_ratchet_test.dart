@@ -1,25 +1,36 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/settings_flow_ops.dart';
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_schema.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/test_platform_services.dart';
 
 /// 架构重构 O3「设置项只声明一次」的棘轮（审计发现
 /// settings-body-escape-hatch-dual-declaration）。
 ///
 /// 设置项的唯一声明形式是 schema item（`settings_schema_<域>.dart`）：设置页、
-/// 设置搜索、`fushi_cli config`、伴屏都从同一棵树派生。还没迁完的三类旧形态只减
-/// 不增——每迁完一页就把它从下面对应的清单里删掉（清单与现状必须**相等**：多了
-/// 是新增旁路，少了是迁完没收紧棘轮）。
+/// 设置搜索、`fushi_cli config`、伴屏都从同一棵树派生。还没迁完的旧形态只减不增
+/// ——每迁完一页就把它从下面对应的清单里删掉（清单与现状必须**相等**：多了是新增
+/// 旁路，少了是迁完没收紧棘轮）。
 ///
-/// - `ops/ctl_settings_body_*.dart`：给自绘正文页另写一份控制通道条目
-///   （`CtlBodyPage`）。迁移目标：正文里的行写成 schema 行；对话框 / 独立编辑页
-///   / 数据视图里的操作登记成拥有者行 / 分类的流程入口
-///   （`ops/settings_flow_ops.dart`）。
-/// - `SettingsDestination.body` / `bodySearchEntries`：整页自绘正文与它的手工
-///   搜索登记。
-/// - settings/ 之外手搭 `AdaptiveSettingsSection` 的文件：这些页的行对 schema、
-///   搜索、伴屏都不可见。新页面一律写成 schema 子页，不再新建这类文件。
+/// 计数不看文件名、不看字面写法（换文件名、tear-off、经 helper 透传都绕不过去）：
+/// - 运行期：遍历 [buildSettingsSchema] 整棵树（含子页），按「分类 / 打开子页的
+///   行 id 链」收集带 `body` 与 `bodySearchEntries` 的页；[buildCtlBodyPages] 的
+///   页与条目数；`settings_flow_ops.dart` 登记表的每个拥有者与它的条目 id；流程
+///   入口里带值读写（`cliValue`）的条目。
+/// - 结构：lib/ 下全部 `CtlBodyPage(` 构造点；全部以 `SettingsDestination(` 实参
+///   身份出现的 `body:` / `bodySearchEntries:`（覆盖 schema 树之外独立推入的页）。
 ///
 /// 剩余迁移登记在 BUG-5664。
 void main() {
@@ -31,38 +42,187 @@ void main() {
       .where((File f) => f.path.endsWith('.dart'))
       .toList();
 
-  test('ops/ctl_settings_body_*.dart 只减不增', () {
-    final Set<String> actual = <String>{
-      for (final File f in Directory(
-        'lib/src/ops',
-      ).listSync().whereType<File>())
-        if (f.uri.pathSegments.last.startsWith('ctl_settings_body_'))
-          f.uri.pathSegments.last,
-    };
-    expect(actual, _ctlBodyFiles, reason: _shrinkHint);
-  });
+  late SettingsContext settings;
 
-  test('SettingsDestination.body 逃生口只减不增', () {
-    final RegExp body = RegExp(r'\bbody: \((SettingsContext[^)]*|_)\)');
-    final Map<String, int> actual = <String, int>{};
-    for (final File f in dartFiles('lib/src')) {
-      final int n = body.allMatches(maskComments(f.readAsStringSync())).length;
-      if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
+  Future<void> captureContext(WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Consumer(
+            builder: (BuildContext context, WidgetRef ref, Widget? _) {
+              settings = SettingsContext(
+                context: context,
+                appModel: AppModel(testPlatformServices()),
+                ref: ref,
+                readerSource: ReaderFushiSource.instance,
+                refresh: () {},
+              );
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// schema 树里的每一页（键：分类 id，子页再接打开它的行 id 链）。
+  Map<String, SettingsDestination> schemaPages() {
+    final Map<String, SettingsDestination> pages =
+        <String, SettingsDestination>{};
+    void walk(SettingsDestination page, String key, int depth) {
+      pages[key] = page;
+      for (final SettingsSection section in page.sections) {
+        for (final SettingsItem item in section.items) {
+          final SettingsDestination Function()? subPage = item.subPage;
+          if (subPage != null && depth < 3) {
+            walk(subPage(), '$key/${item.id}', depth + 1);
+          }
+        }
+      }
     }
-    expect(actual, _bodyEscapeHatches, reason: _shrinkHint);
+
+    for (final SettingsDestination page in buildSettingsSchema(settings)) {
+      walk(page, page.id.name, 0);
+    }
+    return pages;
+  }
+
+  String dump(Object value) =>
+      const JsonEncoder.withIndent('  ').convert(value);
+
+  testWidgets('schema 树里的 body 逃生口页只减不增', (WidgetTester tester) async {
+    await captureContext(tester);
+    final Set<String> actual = <String>{
+      for (final MapEntry<String, SettingsDestination> e
+          in schemaPages().entries)
+        if (e.value.body != null) e.key,
+    };
+    expect(
+      actual,
+      _schemaBodyPages,
+      reason: '$_shrinkHint\n现状：${dump(actual.toList()..sort())}',
+    );
   });
 
-  test('bodySearchEntries 手工搜索登记只减不增', () {
+  testWidgets('schema 树里的 bodySearchEntries 手工搜索登记只减不增', (
+    WidgetTester tester,
+  ) async {
+    await captureContext(tester);
+    final Map<String, int> actual = <String, int>{
+      for (final MapEntry<String, SettingsDestination> e
+          in schemaPages().entries)
+        if (e.value.bodySearchEntries.isNotEmpty)
+          e.key: e.value.bodySearchEntries.length,
+    };
+    expect(
+      actual,
+      _schemaBodySearchEntries,
+      reason: '$_shrinkHint\n现状：${dump(actual)}',
+    );
+  });
+
+  test('CtlBodyPage 的页与条目数只减不增', () {
+    final Map<String, int> actual = <String, int>{
+      for (final CtlBodyPage page in buildCtlBodyPages())
+        page.breadcrumb: page.items.length,
+    };
+    expect(actual, _ctlBodyPages, reason: '$_shrinkHint\n现状：${dump(actual)}');
+  });
+
+  test('流程入口登记表与清单相等（新增入口必须显式改清单）', () {
+    final Map<String, List<String>> actual = <String, List<String>>{
+      for (final String owner in settingsFlowOpRowOwners)
+        owner: <String>[
+          for (final SettingsItem op in settingsRowFlowOps(owner)) op.id,
+        ],
+      for (final SettingsDestinationId owner in settingsFlowOpPageOwners)
+        'page:${owner.name}': <String>[
+          for (final SettingsItem op in settingsPageFlowOps(owner)) op.id,
+        ],
+    };
+    expect(
+      actual,
+      _flowOps,
+      reason:
+          '流程入口只放对话框 / 编辑页 / 数据视图里的操作；能画成设置行的值'
+          '写成 schema 行。确属流程入口再改本清单。\n现状：${dump(actual)}',
+    );
+  });
+
+  test('流程入口不声明值读写（值归拥有者行，cliValue 只许白名单）', () {
+    final Set<String> actual = <String>{
+      for (final String owner in settingsFlowOpRowOwners)
+        for (final SettingsItem op in settingsRowFlowOps(owner))
+          if (op.cliValue != null) op.id,
+      for (final SettingsDestinationId owner in settingsFlowOpPageOwners)
+        for (final SettingsItem op in settingsPageFlowOps(owner))
+          if (op.cliValue != null) op.id,
+    };
+    expect(
+      actual,
+      _flowOpValueWhitelist,
+      reason:
+          '能画成设置行的值在拥有者行上声明（SettingsNavigationItem / '
+          'SettingsCustomItem 的 cliValue，选择器回调与 write 调同一个写入函数），'
+          '不在流程入口里另写一份。白名单只收对话框 / 编辑器内部、行树里没有对应'
+          '行的值。\n现状：${dump(actual.toList()..sort())}',
+    );
+  });
+
+  test('lib/ 下 CtlBodyPage 构造点只减不增（不限文件名）', () {
     final Map<String, int> actual = <String, int>{};
-    for (final File f in dartFiles('lib/src')) {
-      if (rel(f).endsWith('settings/settings_destination.dart')) continue;
-      final int n = RegExp(
-        r'\bbodySearchEntries:',
+    for (final File f in dartFiles('lib')) {
+      final int n = identifierCall(
+        'CtlBodyPage',
       ).allMatches(maskComments(f.readAsStringSync())).length;
       if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
     }
-    expect(actual, _bodySearchEntries, reason: _shrinkHint);
+    expect(
+      actual,
+      _ctlBodyPageCalls,
+      reason: '$_shrinkHint\n现状：${dump(actual)}',
+    );
   });
+
+  test(
+    'SettingsDestination 的 body / bodySearchEntries 实参只减不增（含 schema 外独立页）',
+    () {
+      Map<String, int> count(String label) {
+        final Map<String, int> actual = <String, int>{};
+        final RegExp pattern = RegExp(
+          r'(?<![A-Za-z0-9_$.])' + RegExp.escape(label) + r'\s*:',
+        );
+        for (final File f in dartFiles('lib')) {
+          final String structural = maskCommentsAndStrings(
+            f.readAsStringSync(),
+          );
+          int n = 0;
+          for (final RegExpMatch m in pattern.allMatches(structural)) {
+            final String? callee = _calleeAt(structural, m.start);
+            if (callee == 'SettingsDestination' ||
+                (callee?.startsWith('SettingsDestination.') ?? false)) {
+              n++;
+            }
+          }
+          if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
+        }
+        return actual;
+      }
+
+      final Map<String, int> body = count('body');
+      final Map<String, int> entries = count('bodySearchEntries');
+      expect(
+        body,
+        _destinationBodyArgs,
+        reason: '$_shrinkHint\n现状：${dump(body)}',
+      );
+      expect(
+        entries,
+        _destinationBodySearchArgs,
+        reason: '$_shrinkHint\n现状：${dump(entries)}',
+      );
+    },
+  );
 
   test('settings/ 之外手搭 AdaptiveSettingsSection 的文件只减不增', () {
     final Set<String> actual = <String>{
@@ -79,20 +239,249 @@ void main() {
   });
 }
 
+/// [structural]（已掩码注释与字符串）里下标 [index] 处于哪个调用的实参表：
+/// 返回被调名（含命名构造器 / 点链）；不在任何调用的实参里返回 null。
+String? _calleeAt(String structural, int index) {
+  int depth = 0;
+  int open = -1;
+  for (int i = index - 1; i >= 0; i--) {
+    final String c = structural[i];
+    if (c == ')') depth++;
+    if (c == '(') {
+      if (depth == 0) {
+        open = i;
+        break;
+      }
+      depth--;
+    }
+  }
+  if (open < 0) return null;
+  int end = open;
+  while (end > 0 && structural[end - 1].trim().isEmpty) {
+    end--;
+  }
+  if (end > 0 && structural[end - 1] == '>') {
+    int generic = 0;
+    while (end > 0) {
+      final String c = structural[end - 1];
+      if (c == '>') generic++;
+      if (c == '<') {
+        generic--;
+        if (generic == 0) {
+          end--;
+          break;
+        }
+      }
+      end--;
+    }
+  }
+  int start = end;
+  while (start > 0 &&
+      (sourceIdentifierChar.hasMatch(structural[start - 1]) ||
+          structural[start - 1] == '.')) {
+    start--;
+  }
+  return start < end ? structural.substring(start, end) : null;
+}
+
 const String _shrinkHint =
     '设置项只在 schema 里声明一次（架构重构 O3）：不要新增逃生口；迁完一页就从本'
     '守卫的清单里删掉它。';
 
-const Set<String> _ctlBodyFiles = <String>{
-  'ctl_settings_body_anki.dart',
-  'ctl_settings_body_anki_sync.dart',
-  'ctl_settings_body_downloads.dart',
-  'ctl_settings_body_items.dart',
-  'ctl_settings_body_music_effects.dart',
-  'ctl_settings_body_video_providers.dart',
+/// schema 树里带 `body` 逃生口的页（键：分类，子页接打开它的行 id）。
+const Set<String> _schemaBodyPages = <String>{
+  'ai',
+  'cardCreation',
+  'cardCreation/card_creation.connection.open',
+  'cardCreation/card_creation.fields.open',
+  'cardCreation/card_creation.lapis.open',
+  'cardCreation/card_creation.maintenance.open',
+  'cardCreation/card_creation.media.open',
+  'downloads',
+  'downloads/downloads.advanced',
+  'downloads/downloads.connection',
+  'downloads/downloads.routing',
+  'downloads/downloads.trackers',
+  'manga/manga.ocr',
+  'manga/manga.panel_model',
+  'mediaTracking',
+  'models/listening.asr_models',
+  'models/models.ocr',
+  'models/storage.ocr_models',
+  'music/music.equalizer',
+  'music/music.lyrics_providers',
+  'profiles',
+  'services/services.alist_sites',
+  'services/services.audiobookshelf_servers',
+  'services/services.bt_sites',
+  'services/services.discovery_sources',
+  'services/services.jimaku',
+  'services/services.kavita_servers',
+  'services/services.media_server.jellyfin',
+  'services/services.media_server.plex',
+  'services/services.music_servers',
+  'services/services.opds_servers',
+  'services/services.opensubtitles',
+  'services/services.subdl',
+  'services/services.torznab',
+  'storage',
 };
 
-const Map<String, int> _bodyEscapeHatches = <String, int>{
+/// schema 树里带手工 `bodySearchEntries` 的页 → 条目数。
+const Map<String, int> _schemaBodySearchEntries = <String, int>{
+  'ai': 2,
+  'cardCreation': 30,
+  'cardCreation/card_creation.connection.open': 9,
+  'cardCreation/card_creation.fields.open': 1,
+  'cardCreation/card_creation.lapis.open': 6,
+  'cardCreation/card_creation.maintenance.open': 4,
+  'cardCreation/card_creation.media.open': 19,
+  'downloads': 9,
+  'downloads/downloads.advanced': 18,
+  'downloads/downloads.connection': 3,
+  'downloads/downloads.routing': 2,
+  'downloads/downloads.trackers': 2,
+  'mediaTracking': 2,
+  'music/music.equalizer': 11,
+  'services/services.jimaku': 1,
+  'services/services.music_servers': 2,
+  'services/services.opensubtitles': 5,
+  'services/services.subdl': 1,
+  'storage': 4,
+};
+
+/// [buildCtlBodyPages] 的页（面包屑，测试语言英文）→ 条目数。
+const Map<String, int> _ctlBodyPages = <String, int>{
+  'Card creation › Anki › Anki': 8,
+  'Card creation › Anki › AnkiConnect': 9,
+  'Card creation › Anki › Deck': 14,
+  'Card creation › Anki › Default tags': 6,
+  'Card creation › Anki › Lapis card style': 9,
+  'Card creation › Anki › Card media': 19,
+  'Card creation › Anki › Anki media storage optimization': 4,
+  'Card creation › Anki › Field mappings': 3,
+  'Anki sync (no Anki needed)': 7,
+  'Downloads': 13,
+  'Downloads › External qBittorrent': 4,
+  'Downloads › Tracker subscription': 3,
+  'Downloads › Engine and seeding': 18,
+  'Online services › Jimaku': 2,
+  'Online services › OpenSubtitles': 7,
+  'Online services › SubDL': 2,
+  'Online services › BT sites': 1,
+  'Online services › Torznab indexers': 1,
+  'Downloads › Completed downloads': 3,
+  'Music › Audio effects': 23,
+};
+
+/// 流程入口登记表：拥有者行 id（分类写 `page:<id>`）→ 条目 id。
+const Map<String, List<String>> _flowOps = <String, List<String>>{
+  'system.check_update_now': <String>[
+    'system.update.download',
+    'system.update.cancel',
+    'system.update.install',
+  ],
+  'sync.compare': <String>['sync.compare_apply'],
+  'lookup.audio_sources': <String>[
+    'lookup.audio_sources.items',
+    'lookup.audio_sources.reset',
+    'lookup.audio_sources.local_sources',
+  ],
+  'video.player.shaders': <String>[
+    'video.player.shader_tier',
+    'video.player.mpv_shader_dir',
+    'video.player.shader_discover',
+  ],
+  'appearance.app_icon.cli.icon': <String>[
+    'appearance.app_icon.cli.set_custom',
+  ],
+  'appearance.theme': <String>['appearance.custom_themes.cli.themes'],
+  'appearance.font_catalog': <String>[
+    'appearance.font_catalog.cli.fonts',
+    'appearance.font_catalog.cli.target.appUi',
+    'appearance.font_catalog.cli.target.body',
+    'appearance.font_catalog.cli.target.dictionary',
+    'appearance.font_catalog.cli.target.videoSubtitle',
+    'appearance.font_catalog.cli.target.gameLookup',
+    'appearance.font_catalog.cli.target.floatingLyric',
+    'appearance.font_catalog.cli.target.srsCard',
+    'appearance.font_catalog.cli.download',
+    'appearance.font_catalog.cli.recommended',
+    'appearance.font_catalog.cli.system_fonts',
+  ],
+  'appearance.content_language': <String>['library.content_language.cli.item'],
+  'lookup.ime_language': <String>['lookup.ime_language.cli.check'],
+  'lookup.custom_css': <String>['lookup.custom_css.cli.visual_rules'],
+  'local_services.browser_extension': <String>[
+    'lookup.browser_extension.cli.status',
+    'lookup.browser_extension.cli.prepare',
+    'lookup.browser_extension.cli.verify',
+    'lookup.browser_extension.cli.open_test_page',
+    'lookup.browser_extension.cli.open_extensions_page',
+  ],
+  'services.media_server.plex': <String>['services.media_server.plex.sign_in'],
+  'services.discovery_sources': <String>[
+    'services.discovery_sources.cli.sources',
+  ],
+  'services.opds_servers': <String>[
+    'services.opds_servers.cli.servers',
+    'services.opds_servers.cli.test',
+  ],
+  'services.alist_sites': <String>[
+    'services.alist_sites.cli.sites',
+    'services.alist_sites.cli.test',
+  ],
+  'services.audiobookshelf_servers': <String>[
+    'services.audiobookshelf_servers.cli.servers',
+    'services.audiobookshelf_servers.cli.sign_in',
+    'services.audiobookshelf_servers.cli.sign_out',
+    'services.audiobookshelf_servers.cli.test',
+  ],
+  'page:storage': <String>[
+    'storage.cli.categories',
+    'storage.cli.entries',
+    'storage.cli.bundled',
+    'storage.cli.anime4k_delete',
+  ],
+  'page:mediaTracking': <String>[
+    'media_tracking.cli.status',
+    'media_tracking.cli.connect',
+    'media_tracking.cli.sync_now',
+    'media_tracking.cli.search',
+    'media_tracking.cli.local_targets',
+    'media_tracking.cli.mappings',
+  ],
+};
+
+/// 流程入口里允许的值读写：只收对话框 / 编辑器内部、行树里没有对应行的值。
+/// - 着色器管理视图里的画质档位与 mpv 着色器目录（播放页与设置共用的自绘面板）；
+/// - 字体库编辑页里各用途的字体链（列表编辑器里的拖排结果）。
+const Set<String> _flowOpValueWhitelist = <String>{
+  'appearance.font_catalog.cli.target.appUi',
+  'appearance.font_catalog.cli.target.body',
+  'appearance.font_catalog.cli.target.dictionary',
+  'appearance.font_catalog.cli.target.floatingLyric',
+  'appearance.font_catalog.cli.target.gameLookup',
+  'appearance.font_catalog.cli.target.srsCard',
+  'appearance.font_catalog.cli.target.videoSubtitle',
+  'video.player.mpv_shader_dir',
+  'video.player.shader_tier',
+};
+
+/// lib/ 下 `CtlBodyPage(` 构造点（含类本身的构造器声明）。
+const Map<String, int> _ctlBodyPageCalls = <String, int>{
+  'ops/ctl_settings_body_anki.dart': 8,
+  'ops/ctl_settings_body_anki_sync.dart': 1,
+  'ops/ctl_settings_body_downloads.dart': 4,
+  'ops/ctl_settings_body_items.dart': 1,
+  'ops/ctl_settings_body_music_effects.dart': 1,
+  'ops/ctl_settings_body_video_providers.dart': 6,
+};
+
+/// 以 `SettingsDestination(` 实参身份出现的 `body:`（含 schema 树外独立推入的
+/// 页；经 helper 透传的由上面的运行期清单逐页计）。
+const Map<String, int> _destinationBodyArgs = <String, int>{
+  'media/video/video_quick_settings_sheet.dart': 1,
   'pages/implementations/bt_site_settings_route.dart': 1,
   'pages/implementations/shortcut_settings_page.dart': 1,
   'pages/implementations/web_browser/web_browser_settings_page.dart': 1,
@@ -104,12 +493,13 @@ const Map<String, int> _bodyEscapeHatches = <String, int>{
   'settings/settings_schema_models.dart': 2,
   'settings/settings_schema_music.dart': 2,
   'settings/settings_schema_profiles.dart': 1,
-  'settings/settings_schema_services.dart': 10,
+  'settings/settings_schema_services.dart': 4,
   'settings/settings_schema_storage.dart': 1,
   'settings/settings_schema_tracking.dart': 1,
 };
 
-const Map<String, int> _bodySearchEntries = <String, int>{
+/// 以 `SettingsDestination(` 实参身份出现的 `bodySearchEntries:`。
+const Map<String, int> _destinationBodySearchArgs = <String, int>{
   'settings/settings_schema_ai.dart': 1,
   'settings/settings_schema_card_creation.dart': 2,
   'settings/settings_schema_downloads.dart': 3,

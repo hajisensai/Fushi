@@ -252,6 +252,7 @@ class SettingsIndexEntry {
 
   String get type {
     if (virtual != null) return CtlSettingType.choice;
+    if (cliValue != null) return CtlSettingType.text;
     return switch (item) {
       SettingsSwitchItem() => CtlSettingType.boolean,
       SettingsSegmentedItem<Object>() => CtlSettingType.choice,
@@ -262,8 +263,6 @@ class SettingsIndexEntry {
         isSecret ? CtlSettingType.secret : CtlSettingType.text,
       SettingsActionItem() => CtlSettingKind.action,
       SettingsStatusItem() => CtlSettingKind.status,
-      SettingsCustomItem(cliValue: final SettingsCliValue _) =>
-        CtlSettingType.text,
       SettingsCustomItem(cliList: final SettingsCliList _) =>
         CtlSettingKind.list,
       SettingsCustomItem() => CtlSettingKind.custom,
@@ -275,18 +274,14 @@ class SettingsIndexEntry {
   String get kind => switch (item) {
     SettingsActionItem() => CtlSettingKind.action,
     SettingsStatusItem() => CtlSettingKind.status,
-    SettingsCustomItem(cliValue: final SettingsCliValue _) =>
-      CtlSettingKind.value,
+    SettingsItem(cliValue: final SettingsCliValue _) => CtlSettingKind.value,
     SettingsCustomItem(cliList: final SettingsCliList _) => CtlSettingKind.list,
     SettingsCustomItem() => CtlSettingKind.custom,
     _ => CtlSettingKind.value,
   };
 
-  /// 自绘行声明的单值读写（[SettingsCustomItem.cliValue]）。
-  SettingsCliValue? get cliValue => switch (item) {
-    SettingsCustomItem(:final SettingsCliValue? cliValue) => cliValue,
-    _ => null,
-  };
+  /// 行声明的单值读写（[SettingsItem.cliValue]：自绘行 / 选择器导航行）。
+  SettingsCliValue? get cliValue => item?.cliValue;
 
   /// 自绘行声明的记录列表操作（[SettingsCustomItem.cliList]）。
   SettingsCliList? get cliList => switch (item) {
@@ -359,7 +354,8 @@ Map<String, SettingsIndexEntry> buildSettingsIndex(
         item is SettingsTextItem ||
         item is SettingsActionItem ||
         item is SettingsStatusItem ||
-        item is SettingsCustomItem;
+        item is SettingsCustomItem ||
+        item.cliValue != null;
     if (!indexed) return;
     index[item.id] = SettingsIndexEntry(
       key: item.id,
@@ -545,7 +541,7 @@ Map<String, Object?> settingsIndexEntryJson(
               item.subtitleBuilder?.call(context) ?? item.subtitle ?? '';
           value = status;
           display = status;
-        case SettingsCustomItem(cliValue: final SettingsCliValue cli):
+        case SettingsItem(cliValue: final SettingsCliValue cli):
           final String v = cli.read(context);
           value = v;
           display = v;
@@ -639,11 +635,21 @@ bool settingsIndexRunnable(SettingsIndexEntry entry) {
       (item is SettingsStatusItem && item.onAction != null);
 }
 
+/// 迁移后改了键名的条目：旧键 → 现键（wire 只增不改，旧键永久可用）。
+///
+/// 值原先另登记在操作层、迁回拥有者行之后，键就是拥有者行的 id；旧脚本 / AI
+/// 记住的旧键经这里解析到同一行，不再保留第二份读写实现（架构重构 O3）。
+const Map<String, String> kSettingsIndexKeyAliases = <String, String>{
+  'appearance.content_language.cli.value': 'appearance.content_language',
+  'lookup.ime_language.cli.value': 'lookup.ime_language',
+};
+
 SettingsIndexEntry requireSettingsIndexEntry(
   Map<String, SettingsIndexEntry> index,
   String key,
 ) {
-  final SettingsIndexEntry? entry = index[key];
+  final SettingsIndexEntry? entry =
+      index[key] ?? index[kSettingsIndexKeyAliases[key]];
   if (entry == null) {
     throw CtlFailure.badRequest('未知设置项「$key」（用 config ls --search 查键名）');
   }
@@ -742,7 +748,7 @@ Future<void> applySettingsIndexValue(
       await guardSettingsCliInput<void>(() async {
         await item.onChanged(context, raw);
       });
-    case SettingsCustomItem(cliValue: final SettingsCliValue cli):
+    case SettingsItem(cliValue: final SettingsCliValue cli):
       await guardSettingsCliInput(() => cli.write(context, raw));
     default:
       final bool resettable =

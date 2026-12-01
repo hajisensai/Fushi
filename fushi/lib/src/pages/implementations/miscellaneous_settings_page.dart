@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -39,7 +40,6 @@ class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
   /// `_currentIcon`，与那个 notifier 各写各的——正是本 PR 要消灭的形状。
   String get _currentIcon => currentAppIconSelection.value.presetKey;
   bool _switching = false;
-  bool _customSupported = false;
 
   @override
   void initState() {
@@ -48,27 +48,18 @@ class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
   }
 
   Future<void> _loadCurrentIcon() async {
+    // 「能否自定义」是全局判据（app_icon_apply.dart），网格与分组脚注都读它。
+    unawaited(loadAppIconCustomSupport());
     if (Platform.isAndroid) {
-      final results = await Future.wait([
-        FushiChannels.iconSwitch.invokeMethod<String>('getCurrentIcon'),
-        FushiChannels.iconSwitch.invokeMethod<bool>(
-          'isCustomShortcutSupported',
-        ),
-      ]);
+      final String? current = await FushiChannels.iconSwitch
+          .invokeMethod<String>('getCurrentIcon');
       await publishAppIconSelection(
-        AppIconSelection(presetKey: (results[0] as String?) ?? 'default'),
+        AppIconSelection(presetKey: current ?? 'default'),
       );
-      if (!mounted) return;
-      setState(() {
-        _customSupported = (results[1] as bool?) ?? false;
-      });
     } else if (Platform.isWindows) {
       await loadAppIconSelection();
-      if (!mounted) return;
-      setState(() {
-        _customSupported = true; // Windows 支持任意图片
-      });
     }
+    if (mounted) setState(() {});
   }
 
   Future<void> _switchPreset(String key) async {
@@ -205,11 +196,15 @@ class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
         horizontal: tokens.spacing.rowHorizontal,
         vertical: tokens.spacing.rowVertical,
       ),
-      child: _buildIconGrid(),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: appIconCustomSupported,
+        builder: (BuildContext context, bool customSupported, Widget? _) =>
+            _buildIconGrid(customSupported: customSupported),
+      ),
     );
   }
 
-  Widget _buildIconGrid() {
+  Widget _buildIconGrid({required bool customSupported}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final presets = [
       _IconOption(
@@ -224,7 +219,7 @@ class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
       runSpacing: tokens.spacing.gap,
       children: [
         for (final preset in presets) _buildPresetTile(preset),
-        if (_customSupported) _buildCustomTile(),
+        if (customSupported) _buildCustomTile(),
       ],
     );
   }
@@ -351,7 +346,10 @@ SettingsDestination buildAppIconSettingsDestination() => SettingsDestination(
     SettingsSection(
       id: 'appearance.app_icon.presets',
       title: t.app_icon_presets,
-      footer: t.icon_custom_hint,
+      // 「…或在下方选择自定义图片」只在网格里真有自定义格时说。
+      footerBuilder: (SettingsContext _) =>
+          appIconCustomSupported.value ? t.icon_custom_hint : null,
+      liveListenable: (SettingsContext _) => appIconCustomSupported,
       items: <SettingsItem>[
         SettingsCustomItem(
           id: '${kAppIconIdPrefix}icon',

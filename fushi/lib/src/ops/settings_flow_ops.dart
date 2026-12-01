@@ -25,7 +25,10 @@ import 'package:fushi/src/sync/plex_settings_widget.dart'
 /// 页面改动就漂移）。拥有者必须是 schema 里真实存在的行 / 分类，守卫
 /// `test/ops/settings_flow_ops_index_test.dart`。
 ///
-/// 能画成设置行的值 / 动作不许登记在这里，直接写成 schema 行（架构重构 O3）。
+/// 能画成设置行的值 / 动作不许登记在这里，直接写成 schema 行（架构重构 O3）：
+/// 「点开选择器选一个值」的行把值声明在行自己的 `cliValue` 上。登记表与条目里
+/// 的 `cliValue` 由 `test/settings/settings_single_declaration_ratchet_test.dart`
+/// 按相等清单钉住，新增入口必须显式改清单。
 /// 流程入口住在操作层（本目录），设置 schema 不 import 它们：依赖方向保持
 /// 「控制通道 → 设置 schema」，执行体不进 UI 的 import 环。
 const Map<String, List<SettingsItem> Function()> _rowFlowOps =

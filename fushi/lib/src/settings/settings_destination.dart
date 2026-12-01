@@ -176,6 +176,7 @@ class SettingsSection {
     this.id,
     this.title,
     this.footer,
+    this.footerBuilder,
     this.visible,
     bool collapsedByDefault = false,
     SettingsSectionPresentation? presentation,
@@ -186,6 +187,7 @@ class SettingsSection {
            (collapsedByDefault
                ? SettingsSectionPresentation.collapsed
                : SettingsSectionPresentation.alwaysExpanded),
+       assert(footer == null || footerBuilder == null),
        _unfiltered = null;
 
   /// [visibleCopy] 的产物：记住过滤前的分组，[liveListenable] 触发时据此重新
@@ -197,6 +199,7 @@ class SettingsSection {
     this.id,
     this.title,
     this.footer,
+    this.footerBuilder,
     this.visible,
     this.summaryBuilder,
     this.liveListenable,
@@ -209,8 +212,16 @@ class SettingsSection {
 
   final String? title;
   final String? footer;
+
+  /// 组尾说明取决于运行期状态时用它（返回 null = 不显示），与 [footer] 二选一。
+  /// 状态不经 `SettingsContext.refresh` 变化的，配 [liveListenable] 一起声明。
+  final SettingsSubtitleBuilder? footerBuilder;
   final SettingsVisibility? visible;
   final List<SettingsItem> items;
+
+  /// 渲染用的组尾说明（[footerBuilder] 优先于静态 [footer]）。
+  String? resolveFooter(SettingsContext context) =>
+      footerBuilder != null ? footerBuilder!(context) : footer;
 
   /// 本分组的行（标题 / 副标题 / 值 / 行级可见性）读的**外部事件源**——不是设置
   /// 偏好、不经 `SettingsContext.refresh` 变化的运行期状态（错误 / 调试日志条数、
@@ -233,6 +244,21 @@ class SettingsSection {
 
   bool isVisible(SettingsContext context) => visible?.call(context) ?? true;
 
+  /// 换掉行、其余声明（标题 / 组尾说明 / 可见性 / 折叠形态 / 摘要 / 事件源）原样
+  /// 保留的副本。投影页（快捷面板等）改行时一律用它，不手抄字段——手抄会在分组
+  /// 新增字段时静默丢掉它（曾丢 [liveListenable]）。
+  SettingsSection withItems(List<SettingsItem> items) => SettingsSection(
+    id: id,
+    title: title,
+    footer: footer,
+    footerBuilder: footerBuilder,
+    visible: visible,
+    presentation: presentation,
+    summaryBuilder: summaryBuilder,
+    liveListenable: liveListenable,
+    items: items,
+  );
+
   SettingsSection visibleCopy(SettingsContext context) {
     final SettingsSection source = _unfiltered ?? this;
     return SettingsSection._filtered(
@@ -242,6 +268,7 @@ class SettingsSection {
           (source.items.isEmpty ? null : 'section.${source.items.first.id}'),
       title: source.title,
       footer: source.footer,
+      footerBuilder: source.footerBuilder,
       visible: source.visible,
       presentation: source.presentation,
       summaryBuilder: source.summaryBuilder,
@@ -319,6 +346,13 @@ sealed class SettingsItem {
   /// 地址分组都只经这一个入口走进子页（[SettingsNavigationItem.child] 与自绘
   /// 入口行 [SettingsCustomItem.child]）。null = 本行没有子页。
   SettingsDestination Function()? get subPage => null;
+
+  /// 本行的值在控制通道上的读写（`fushi_cli config get/set`），给值闭包不是
+  /// 开关 / 分段 / 滑杆那几种标准形态的行用：自绘行（[SettingsCustomItem.cliValue]）
+  /// 与「点开选择器选一个值」的导航行（[SettingsNavigationItem.cliValue]）。值只在
+  /// 拥有它的这一行上声明一次——选择器的回调与 [SettingsCliValue.write] 调同一个
+  /// 写入函数，不另在操作层登记一份（架构重构 O3）。null = 本行没有可直接读写的值。
+  SettingsCliValue? get cliValue => null;
 }
 
 class SettingsNavigationItem extends SettingsItem {
@@ -330,6 +364,7 @@ class SettingsNavigationItem extends SettingsItem {
     this.onTap,
     this.child,
     this.showIcon = false,
+    this.cliValue,
     super.subtitle,
     super.subtitleBuilder,
     super.icon,
@@ -351,6 +386,11 @@ class SettingsNavigationItem extends SettingsItem {
   /// `settings_schema_cache_test` 纪律）。
   final SettingsDestination Function()? child;
   final bool showIcon;
+
+  /// 点本行打开选择器选一个值（内容语言、输入法语言…）时，这个值在控制通道上的
+  /// 读写；[onTap] 里选择器的回调与 [SettingsCliValue.write] 调同一个写入函数。
+  @override
+  final SettingsCliValue? cliValue;
 
   @override
   SettingsDestination Function()? get subPage => child;
@@ -951,6 +991,7 @@ class SettingsCustomItem extends SettingsItem {
   final SettingsCustomReset? reset;
 
   /// 控制通道上的单值读写（见 [SettingsCliValue]）；与 [cliList] 二选一。
+  @override
   final SettingsCliValue? cliValue;
 
   /// 控制通道上的记录列表操作（见 [SettingsCliList]）。
