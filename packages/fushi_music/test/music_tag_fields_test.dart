@@ -76,7 +76,7 @@ void main() {
         isA<MusicTagWriteException>().having(
           (MusicTagWriteException e) => e.status,
           'status',
-          FfmStatus.invalidArgument,
+          FfiStatus.invalidArgument,
         ),
       ),
     );
@@ -87,11 +87,18 @@ void main() {
     expect(
       () => io.read('${tmp.path}/missing.flac'),
       throwsA(
-        isA<MusicTagWriteException>().having(
-          (MusicTagWriteException e) => e.status,
-          'status',
-          FfmStatus.badInput,
-        ),
+        isA<MusicTagWriteException>()
+            .having(
+              (MusicTagWriteException e) => e.status,
+              'status',
+              FfiStatus.badInput,
+            )
+            // 原因经 ffm_last_error 带回来，不只剩状态码。
+            .having(
+              (MusicTagWriteException e) => e.error?.message,
+              'error.message',
+              contains('missing.flac'),
+            ),
       ),
     );
   });

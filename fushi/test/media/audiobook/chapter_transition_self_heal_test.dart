@@ -74,7 +74,7 @@ void main() {
         reason: '守卫期间不得推进 cue（否则 positionStream 每 tick 重发跨章）',
       );
 
-      // reader 的导航中止（装载失败 / 兜底超时 / 加载错误）→ _failNavigation。
+      // reader 的导航中止（装载失败 / 看门狗到点 / 加载错误）→ _unwindNavigation。
       controller.abortChapterTransition();
       expect(controller.chapterTransitionHeldForTesting, isFalse);
       controller.debugUpdateCueForPosition(1500);

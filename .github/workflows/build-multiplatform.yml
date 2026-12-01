@@ -682,7 +682,7 @@ jobs:
           mkdir -p "$(dirname "$FUSHI_P2P_LIB")"
           cp "$GITHUB_WORKSPACE/native/fushi_p2p/prebuilt/linux-x64/libfushi_p2p.so" "$FUSHI_P2P_LIB"
           dart pub get
-          # 原生库是硬依赖：加载不了测试直接红（FushiP2pUnavailableError），退出码就是判据。
+          # 原生库是硬依赖：加载不了测试直接红（NativeLibraryUnavailableError），退出码就是判据。
           dart test --reporter expanded
       - name: Save fushi_p2p .so to native artifact store
         if: steps.p2p_store.outputs.hit != 'true'
@@ -1646,10 +1646,10 @@ jobs:
       # DynamicLibrary.process().lookup 在用户手里才抛。直接查 Runner 主二进制的导出表。
       # Xcode 的 debug 构建会把 app 代码放进 Runner.debug.dylib（ENABLE_DEBUG_DYLIB），有就查它。
       # 四组都查：fp2p_*（互联 P2P）、ffsrs_*（SRS 排程内核，缺了复习页报「排程内核不可用」）、
-      # ffc_*（计算内核，硬依赖：没有 Dart 实现可退，缺了运行时 FushiComputeUnavailableError）与
+      # ffc_*（计算内核，硬依赖：没有 Dart 实现可退，缺了运行时 NativeLibraryUnavailableError）与
       # fwc_*（网页内容核心，硬依赖：缺了运行时
-      # FushiWebCoreLibraryMissing），以及 frwkv_*（RWKV 排程推理，硬依赖：缺了运行时
-      # FushiRwkvUnavailableError）。
+      # NativeLibraryUnavailableError），以及 frwkv_*（RWKV 排程推理，硬依赖：缺了运行时
+      # NativeLibraryUnavailableError）。
       - name: Verify fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus symbols are linked into Runner (iOS)
         working-directory: fushi
         shell: bash

@@ -1807,7 +1807,7 @@ class ThemeNotifier extends ChangeNotifier {
     String? activeUid;
     try {
       activeUid = await _db.resolveActiveProfileUid();
-    } on StateError {
+    } on ProfileNotFoundException {
       // 激活配置行不在（只在纯 DB 测试里出现）：所有停放值都算引用，宁可多留。
       activeUid = null;
     }

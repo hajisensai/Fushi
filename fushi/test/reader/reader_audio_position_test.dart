@@ -151,15 +151,12 @@ void main() {
         matches(RegExp(r'charOffset:\s*studyOffset')),
         reason: '音频 cue 派生的起点必须带上映射后的学习单位字符锚',
       );
-      // 反过来也钉住：不得绕开写入口裸写起点字段（绕开就会留下别的分支的残留锚）。
+      // 反过来也钉住：不得绕开写入口直接把起点交给位置机（绕开就会留下别的分支的
+      // 残留锚）。
       expect(
-        RegExp(
-          r'^\s*_initialCharOffset\s*=',
-          multiLine: true,
-        ).allMatches(audio).length,
-        0,
-        reason:
-            'audiobook.part 不得绕开 _setOpenResumePoint 直接写 _initialCharOffset',
+        audio.contains('ResumePointChosen('),
+        isFalse,
+        reason: 'audiobook.part 不得绕开 _setOpenResumePoint 直接写开书起点',
       );
       expect(
         audio,
@@ -173,8 +170,11 @@ void main() {
         reason: '跟读派生的阅读位置必须带上映射后的学习单位字符锚',
       );
       expect(
-        navigation,
-        contains('_lastProgressCharOffset = position.charOffset'),
+        navigation.replaceAll(RegExp(r'\s+'), ''),
+        contains(
+          'CueSampled(anchor:ReadingAnchor(section:position.section,'
+          'progress:position.progress,charOffset:position.charOffset,',
+        ),
       );
       expect(
         navigation,

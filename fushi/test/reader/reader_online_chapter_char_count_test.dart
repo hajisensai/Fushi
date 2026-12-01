@@ -339,7 +339,11 @@ void main() {
       expect(apply, greaterThan(leave), reason: '先结算上一章的当前单元');
       expect(
         apply,
-        lessThan(seamless.indexOf('_currentChapter = to;')),
+        lessThan(
+          seamless.indexOf(
+            '_dispatchPosition(SeamlessSectionEntered(section: to));',
+          ),
+        ),
         reason: '在第一个 await 之前的同步段里',
       );
 

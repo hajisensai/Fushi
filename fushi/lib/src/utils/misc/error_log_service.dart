@@ -488,7 +488,7 @@ class ErrorLogService extends ChangeNotifier
   /// 混进「错误日志」页用户可见错误计数/正文、但仍有排障与上传价值的信息：
   /// * 更新检查多镜像 failover 的**瞬时网络探测失败**摘要（连不上某个 gh 镜像是预期路径，
   ///   全失败才是真失败，中途每个镜像不可达都是噪声，不该当应用错误刷进报错日志）。
-  /// * WGC 帧捕获生命周期取证（BUG-209，见 [WgcCaptureLog.foldIntoErrorLog]）。
+  /// * WGC 帧捕获生命周期取证（BUG-209，`diag_channels.dart` 的 `wgcCaptureChannel`）。
   ///
   /// 进入 [_diagnosticEntries]（独立于 [_entries]）：不计入错误计数、不进用户可见错误
   /// 列表、不写持久化文件；但仍纳入 [getFullLog] 的「诊断/取证」段，随复制/分享/上传带走

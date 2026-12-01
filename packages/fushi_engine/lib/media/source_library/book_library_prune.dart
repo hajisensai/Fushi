@@ -28,7 +28,6 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
-import 'package:fushi_engine/media/manga/manga_folder_plan.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
@@ -570,61 +569,6 @@ retireFlattenedMangaSeries({
   return (retiredUids: retired, errors: errors);
 }
 
-/// 书根：[root] 下全部 `.epub`（递归、不跟链接、按路径排序）。
-Future<List<String>> listEpubSourceFiles(Directory root) async {
-  final List<String> out = <String>[];
-  await for (final FileSystemEntity e in root.list(
-    recursive: true,
-    followLinks: false,
-  )) {
-    if (e is File && p.extension(e.path).toLowerCase() == '.epub') {
-      out.add(e.path);
-    }
-  }
-  out.sort();
-  return out;
-}
-
-/// 枚举 [root] 下现存的书 / 漫画源（索引键形态，见 [bookSourceRelPath]）：书根是
-/// `.epub` 文件，漫画根是引擎归组出的 `.mokuro` 卷、单文件卷与纯页图卷目录——与扫描器导入的
-/// 口径逐一对应。
-Future<Set<String>> enumerateBookSourceRelPaths(
-  Directory root, {
-  required SourceLibraryKind kind,
-}) async {
-  final List<String> paths;
-  switch (kind) {
-    case SourceLibraryKind.book:
-      paths = await listEpubSourceFiles(root);
-    case SourceLibraryKind.manga:
-      final MangaFolderPlan plan = planMangaFoldersInDirectory(root);
-      // 单文件卷（cbz / zip / rar …）同样是扫描器登记进索引的源；漏掉它们，
-      // 不带 foundRelPaths 的对账会把每一本压缩包卷都当成「源已不在」回收。
-      paths = <String>[
-        ...plan.mokuroPaths,
-        ...plan.carrierPaths,
-        ...plan.imageFolders,
-      ];
-    case SourceLibraryKind.video:
-      throw ArgumentError.value(kind, 'kind', 'video roots use video prune');
-    case SourceLibraryKind.music:
-      throw ArgumentError.value(
-        kind,
-        'kind',
-        'music roots soft-delete via the music scanner',
-      );
-    case SourceLibraryKind.game:
-      throw ArgumentError.value(
-        kind,
-        'kind',
-        'game roots are reconciled by the game source scanner',
-      );
-  }
-  return <String>{
-    for (final String path in paths) bookSourceRelPath(root.path, path),
-  };
-}
-
 /// 回收一本**已删行**的书导入时拷进 `fushi_books/` 的正文副本；不碰源文件。
 ///
 /// 书目录只在确实位于书库根（[EpubStorage.baseDirectory]）之内时才删——PDF 等把
@@ -644,8 +588,10 @@ bool _entryExists(String path) =>
 /// 对一个书 / 漫画来源做一次对账：挑出「认领它的源全都不在了」的书并回收。
 ///
 /// [index] 不给就从库里读；对账后（非 dryRun、未被拦下）写回：删掉已回收的书的条目、
-/// 以及「源已不在但书还被别的源认领着」的死条目。[foundRelPaths] 不给就自行枚举
-/// （[enumerateBookSourceRelPaths]）。[baselineBookUids] 与视频对账同义：只在本轮
+/// 以及「源已不在但书还被别的源认领着」的死条目。[foundRelPaths] 是磁盘上现存的源
+/// （索引键形态），**必须**由调用方按与扫描同一份列目录 + 归类判据给出（引擎
+/// `scanPlanBookFoundRelPaths` / `scanPlanMangaFoundRelPaths`）：对账自己不列目录，
+/// 「什么算一个源」只有扫描器一份判据（BUG-5658）。[baselineBookUids] 与视频对账同义：只在本轮
 /// 扫描导入前就被认领的书上判失效与算护栏比例。
 ///
 /// 护栏（[force] 全部越过，只留「源确实不存在」）：库根不存在 / 一个源都枚举不到 →
@@ -656,7 +602,7 @@ Future<LibraryPruneReport> pruneMissingBookRows({
   required Directory root,
   required SourceLibraryKind kind,
   BookSourceIndex? index,
-  Set<String>? foundRelPaths,
+  required Set<String> foundRelPaths,
   Set<String>? baselineBookUids,
   LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
   bool force = false,
@@ -688,11 +634,7 @@ Future<LibraryPruneReport> pruneMissingBookRows({
     return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
   }
   final bool rootExists = await root.exists();
-  final Set<String> found =
-      foundRelPaths ??
-      (rootExists
-          ? await enumerateBookSourceRelPaths(root, kind: kind)
-          : <String>{});
+  final Set<String> found = foundRelPaths;
   final String? rootSkip = force
       ? null
       : libraryRootSkipReason(

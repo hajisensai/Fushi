@@ -3381,8 +3381,8 @@ class AnotherPopupPart {
       // 状态动画时长 / 曲线必须来自共享动效 token：MD3 时代的
       // fushiMd3StateDuration / fushiMd3StateCurve，或 M3E 弹簧推导的
       // FushiMotion.short（effects default）/ FushiMotion.standard（2026-10 M3E
-      // 列表与卡片共享层把 FushiListItem 迁到了后者）。经 einkSafeDuration 包装
-      // （eink 下归零）也算合规——守卫的意图是「用共享 token」，不是「禁止 eink
+      // 列表与卡片共享层把 FushiListItem 迁到了后者）。经 fushiMotionDuration 包装
+      // （墨水屏 / 减弱动态效果下归零）也算合规——守卫的意图是「用共享 token」，不是「禁止 eink
       // 例外」；禁止的是页面 / 组件自写 Duration 字面量。
       const List<String> durationTokens = <String>[
         'fushiMd3StateDuration',
@@ -3392,13 +3392,15 @@ class AnotherPopupPart {
         durationTokens.any(
           (String token) =>
               section.contains('duration: $token') ||
-              section.contains('duration: einkSafeDuration(context, $token)'),
+              section.contains(
+                'duration: fushiMotionDuration(context, $token)',
+              ),
         ),
         isTrue,
         reason:
             '$start section must animate with a shared state-motion token '
             '(fushiMd3StateDuration or M3E FushiMotion.short, optionally '
-            'eink-gated via einkSafeDuration)',
+            'motion-gated via fushiMotionDuration)',
       );
       expect(
         section.contains('curve: fushiMd3StateCurve') ||

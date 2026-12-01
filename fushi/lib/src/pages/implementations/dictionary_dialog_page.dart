@@ -62,6 +62,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
@@ -1026,8 +1027,8 @@ class _DictionaryDialogPageState extends BasePageState {
               actions: actions,
               body: _buildSplitBody(listChildren),
             )
-          : AdaptiveSettingsScaffold(
-              title: Text(t.dictionaries),
+          : SettingsKitScaffold.list(
+              title: t.dictionaries,
               subtitle: _buildProfileSubtitle(),
               // Cupertino (iOS/macOS) keeps its native nav-bar icon actions.
               // Material (Android/Windows/Linux) empties the app bar and
@@ -1085,7 +1086,7 @@ class _DictionaryDialogPageState extends BasePageState {
         ? t.dict_auto_update_never
         : lastUpdate.toLocal().toString().split('.').first;
     // TODO-1343：自动更新设置卡与上方词典列表之间补一段顶部间距。
-    // AdaptiveSettingsScaffold 的 children 之间不插任何间隔，靠每个子块自带
+    // SettingsKitScaffold.list 的 children 之间不插任何间隔，靠每个子块自带
     // 分隔（action bar / 分类选择器都用 gap+gap/2 的底部间距分隔下一块）；
     // 而 buildContent()（词典列表）没有底部间距、本卡原来又只有底部间距，
     // 于是列表最后一张词典卡与本卡直接贴在一起（用户报「自动更新和词典粘一

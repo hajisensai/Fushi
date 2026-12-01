@@ -235,7 +235,9 @@ class _AppleChipState extends State<_AppleChip> {
       ),
     );
     pill = AnimatedOpacity(
-      duration: _pressed ? Duration.zero : const Duration(milliseconds: 160),
+      duration: _pressed
+          ? Duration.zero
+          : fushiMotionDuration(context, _kChipPressRelease),
       opacity: !widget.enabled && widget.interactive
           ? 0.4
           : (_pressed ? 0.6 : 1),
@@ -1390,3 +1392,6 @@ class FushiInputChip extends StatelessWidget {
     );
   }
 }
+
+/// 玻璃 chip 松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
+const Duration _kChipPressRelease = Duration(milliseconds: 160);

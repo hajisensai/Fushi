@@ -1,6 +1,7 @@
 // 反馈中心 / 提交页的真实交互：空表单不发请求；填好提交后回到中心、列表出现新反馈；
 // 开发者有新回复的条目标红点；开发者账户才出现处理台入口。
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -22,7 +23,6 @@ import 'package:fushi/src/pages/implementations/feedback/feedback_dev_page.dart'
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show ImageZoomFrame;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';

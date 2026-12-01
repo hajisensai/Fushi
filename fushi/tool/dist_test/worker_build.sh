@@ -172,10 +172,14 @@ wp_work_begin "$state" build
 log="$state/build.log"
 : > "$log"
 run_child() {
-  "$@" >> "$log" 2>&1 < /dev/null &
-  pid=$!
+  local status
+  wp_spawn "$@" >> "$log" 2>&1 < /dev/null
+  pid=$wp_child
   wp_holder "$state" build "$pid"
-  wait "$pid"
+  wp_wait "$pid"
+  status=$?
+  wp_reap "$pid" 2>> "$log"
+  return "$status"
 }
 finish() {
   if [ "$need" = android ]; then

@@ -228,7 +228,7 @@ class _NavRailPeekScopeState extends State<_NavRailPeekScope>
   final Map<FushiFocusId, (DateTime, Future<AdaptiveNavPeekData>)> _cache =
       <FushiFocusId, (DateTime, Future<AdaptiveNavPeekData>)>{};
 
-  bool get _motion => fushiExpressiveMotionEnabled(context);
+  bool get _motion => fushiMotionEnabled(context);
 
   @override
   void initState() {

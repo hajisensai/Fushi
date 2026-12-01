@@ -60,7 +60,7 @@ void main() {
     );
     final VideoBookRepository repo = VideoBookRepository(model.database);
     const String bookUid = 'video/itest-system-bars';
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(bookUid),
         title: const Value('system bars probe'),

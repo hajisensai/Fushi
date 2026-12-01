@@ -11,7 +11,7 @@ import 'package:fushi_platform/fushi_channels.dart';
 
 /// 应用图标「真正换上去」的执行体：原生图标切换 + 偏好落盘 + 发布当前选择。
 ///
-/// 从应用图标设置页（`MiscellaneousSettingsBody`）搬出来，页面与控制通道
+/// 从应用图标设置页（`AppIconPresetGrid`）搬出来，页面与控制通道
 /// （`fushi_cli config set/run appearance.app_icon.cli.*`）共用同一份实现。
 /// 只负责业务，不弹框、不管 SnackBar。
 
@@ -31,6 +31,33 @@ class AppIconApplyException implements Exception {
 /// 本平台支不支持换应用图标（Android launcher alias / Windows 窗口图标）。
 bool get appIconSwitchSupported =>
     hostPlatform.isAndroid || hostPlatform.isWindows;
+
+/// 本机能不能设自定义应用图标：Windows 恒可（窗口图标收任意图片）；Android
+/// 要启动器支持自定义快捷方式（原生 `isCustomShortcutSupported`）。
+///
+/// 图标网格里「自定义」那一格、分组脚注「…或在下方选择自定义图片」与控制通道
+/// `appearance.app_icon.cli.set_custom` 共用这一个判据，不在各自状态里另存一份
+/// （此前脚注没读它，不支持的启动器上也提示「在下方选择」）。读之前先
+/// [loadAppIconCustomSupport]；未查询前为 false。
+final ValueNotifier<bool> appIconCustomSupported = ValueNotifier<bool>(false);
+
+Future<bool>? _appIconCustomSupportProbe;
+
+/// 查询一次 [appIconCustomSupported] 并缓存（启动器能力在进程内不变）。
+Future<bool> loadAppIconCustomSupport() =>
+    _appIconCustomSupportProbe ??= _probeAppIconCustomSupport();
+
+Future<bool> _probeAppIconCustomSupport() async {
+  final bool supported = hostPlatform.isWindows
+      ? true
+      : hostPlatform.isAndroid &&
+            (await FushiChannels.iconSwitch.invokeMethod<bool>(
+                  'isCustomShortcutSupported',
+                ) ??
+                false);
+  appIconCustomSupported.value = supported;
+  return supported;
+}
 
 /// 原生图标已切换成功后落盘选择。偏好写失败时降级为只发布本次运行态（原生
 /// 窗口 / launcher 图标已经换了，rail 与设置不能继续显示旧值），并留诊断日志。

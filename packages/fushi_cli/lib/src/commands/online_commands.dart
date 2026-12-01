@@ -1,5 +1,6 @@
 import 'package:args/args.dart';
 
+import '../../subtitle_track_ref.dart';
 import '../ctl_commands.dart';
 import 'ai_download_commands.dart';
 
@@ -1325,20 +1326,11 @@ String _renderPlayback(Object? data) {
     '${_clock(data['positionMs'])} / ${_clock(data['durationMs'])}  ×${data['speed']}'
         '${data['volume'] is num ? '  音量 ${(data['volume'] as num).round()}' : ''}',
     if (data['audioTrack'] != null) '音轨：${data['audioTrack']}',
-    if (data['subtitle'] != null) '字幕：${_subtitleLabel(data['subtitle'])}',
+    if (data['subtitle'] != null) '字幕：${subtitleTrackLabel(data['subtitle'])}',
     if (data['secondarySubtitle'] != null)
-      '副字幕：${_subtitleLabel(data['secondarySubtitle'])}',
+      '副字幕：${subtitleTrackLabel(data['secondarySubtitle'])}',
     if (data['cue'] != null) '「${data['cue']}」',
   ].join('\n');
-}
-
-/// 字幕源的持久化值 → 可读：`off:` 哨兵 = 关闭，`embedded:<n>` = 内嵌第 n 轨，
-/// 其余是外挂文件路径（原样）。
-String _subtitleLabel(Object? source) {
-  final String text = '$source';
-  if (text.startsWith('off:')) return '关闭';
-  if (text.startsWith('embedded:')) return '内嵌轨 ${text.substring(9)}';
-  return text;
 }
 
 // ── nav ──────────────────────────────────────────────────────────────────

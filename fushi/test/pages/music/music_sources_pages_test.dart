@@ -121,6 +121,7 @@ class _FakeBrowser implements MusicServerBrowser {
 }
 
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-sources-test-no-plugins',
   ),

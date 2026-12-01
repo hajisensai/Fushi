@@ -280,14 +280,16 @@
 
   function applySubtitlePreferences(c) {
     c = c || {};
-    st.overlayEnabled = c.subtitleOverlayEnabled !== false;
-    st.dragDropEnabled = c.subtitleDragDropEnabled !== false;
-    st.autoScroll = c.subtitleAutoScroll !== false;
-    st.overlayAutoLookup = c.subtitleOverlayAutoLookup === true;
-    st.overlayBlur = c.subtitleOverlayBlur === true;
-    st.overlayAllTracks = c.subtitleOverlayAllTracks === true;
-    st.overlayBackground = c.subtitleOverlayBackground !== false;
-    st.replaceNative = c.subtitleReplaceNative === true;
+    // 缺省值只在 settings-manifest.js（manifest.json 先于本文件装入）。
+    var S = globalThis.FUSHI_SETTINGS_MANIFEST;
+    st.overlayEnabled = S.toggle(c, 'subtitleOverlayEnabled');
+    st.dragDropEnabled = S.toggle(c, 'subtitleDragDropEnabled');
+    st.autoScroll = S.toggle(c, 'subtitleAutoScroll');
+    st.overlayAutoLookup = S.toggle(c, 'subtitleOverlayAutoLookup');
+    st.overlayBlur = S.toggle(c, 'subtitleOverlayBlur');
+    st.overlayAllTracks = S.toggle(c, 'subtitleOverlayAllTracks');
+    st.overlayBackground = S.toggle(c, 'subtitleOverlayBackground');
+    st.replaceNative = S.toggle(c, 'subtitleReplaceNative');
     st.overlayPos = normalizeOverlayPos(c[OVERLAY_POS_KEY]);
     st.overlayStyle = (c[OVERLAY_STYLE_KEY] && typeof c[OVERLAY_STYLE_KEY] === 'object') ? c[OVERLAY_STYLE_KEY] : null;
     // 外观变了（字号/行高/底板尺寸/自适应开关…）：下一次重摆必须重算自适应倍率，否则

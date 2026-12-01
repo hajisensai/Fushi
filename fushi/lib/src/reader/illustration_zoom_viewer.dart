@@ -104,10 +104,7 @@ class ImageZoomFrame extends StatelessWidget {
     // M3E 图片查看器：图从 0.92 弹到原尺寸（expressive spatial），右上角一枚
     // 浮在 scrim 上的 tonal 关闭圆钮（点图 / 点遮罩关闭照旧，这枚给鼠标与
     // 不知道「点图关闭」的人一个明确出口）。减弱动态效果 / 墨水屏不弹。
-    final Duration enter = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 420),
-    );
+    final Duration enter = fushiMotionDuration(context, FushiMotion.long);
     final ColorScheme cs = Theme.of(context).colorScheme;
     return Stack(
       fit: StackFit.expand,

@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart'
     show singleVideoBookUid;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart'
@@ -87,7 +88,7 @@ Future<String> _seedVideo(VideoBookRepository repo, Directory dir) async {
     '${videoPath.substring(0, videoPath.lastIndexOf('.'))}.srt',
   ).writeAsString(cuesToSrt(cues));
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('covered-home'),
@@ -190,9 +191,9 @@ void main() {
       expect(find.byType(HomeDashboardPage), findsOneWidget);
 
       int dataChanges = 0;
-      final StreamSubscription<void> changesSub = appModel.database
-          .watchDashboardDataChanges()
-          .listen((_) => dataChanges++);
+      final StreamSubscription<void> changesSub = watchHomeDataChanges(
+        appModel.database,
+      ).listen((_) => dataChanges++);
       addTearDown(changesSub.cancel);
 
       final BuildContext ctx = tester.element(find.byType(HomeDashboardPage));

@@ -42,18 +42,62 @@ import 'package:fushi/src/ops/op_context.dart';
 ///   落盘、单并发、重启续跑；任务的进度 / 取消 / 重试都是队列自己的方法）。
 List<CtlRoute> buildAudiobookCtlRoutes(OpContext context) {
   final _AudiobookHandlers h = _AudiobookHandlers(context);
+  final OpGates gates = context.gates;
+  final OpGate listening = gates.module(
+    LibraryCtlKind.audiobook.module,
+    '书架模块已在设置里关闭',
+  );
   return <CtlRoute>[
-    CtlRoute.post('$kAudiobookCtlItemsPath/:key/audiobook', h.attach),
-    CtlRoute.post('$kAudiobookCtlItemsPath/:key/audiobook/rematch', h.rematch),
-    CtlRoute.get(kAudiobookCtlTasksPath, h.listTasks),
-    CtlRoute.get('$kAudiobookCtlTasksPath/:id', h.getTask),
-    CtlRoute.post('$kAudiobookCtlTasksPath/:id/cancel', h.cancelTask),
-    CtlRoute.get(kAudiobookCtlJobsPath, h.listJobs),
-    CtlRoute.post(kAudiobookCtlJobsPath, h.transcribe),
-    CtlRoute.get('$kAudiobookCtlJobsPath/:id', h.getJob),
-    CtlRoute.post('$kAudiobookCtlJobsPath/:id/cancel', h.cancelJob),
-    CtlRoute.post('$kAudiobookCtlJobsPath/:id/retry', h.retryJob),
-    CtlRoute.delete('$kAudiobookCtlJobsPath/:id', h.removeJob),
+    CtlRoute.post(
+      '$kAudiobookCtlItemsPath/:key/audiobook',
+      h.attach,
+      availability: listening,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '$kAudiobookCtlItemsPath/:key/audiobook/rematch',
+      h.rematch,
+      availability: listening,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.get(kAudiobookCtlTasksPath, h.listTasks, availability: listening),
+    CtlRoute.get(
+      '$kAudiobookCtlTasksPath/:id',
+      h.getTask,
+      availability: listening,
+    ),
+    CtlRoute.post(
+      '$kAudiobookCtlTasksPath/:id/cancel',
+      h.cancelTask,
+      availability: listening,
+    ),
+    CtlRoute.get(kAudiobookCtlJobsPath, h.listJobs, availability: listening),
+    CtlRoute.post(
+      kAudiobookCtlJobsPath,
+      h.transcribe,
+      availability: listening,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.get(
+      '$kAudiobookCtlJobsPath/:id',
+      h.getJob,
+      availability: listening,
+    ),
+    CtlRoute.post(
+      '$kAudiobookCtlJobsPath/:id/cancel',
+      h.cancelJob,
+      availability: listening,
+    ),
+    CtlRoute.post(
+      '$kAudiobookCtlJobsPath/:id/retry',
+      h.retryJob,
+      availability: listening,
+    ),
+    CtlRoute.delete(
+      '$kAudiobookCtlJobsPath/:id',
+      h.removeJob,
+      availability: listening,
+    ),
   ];
 }
 
@@ -120,12 +164,6 @@ class _AudiobookHandlers {
   AppModel get _app => _context.appModel;
   FushiDatabase get _db => _app.database;
 
-  void _requireWritable() {
-    if (_app.isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   LibraryCtlKey _key(CtlCall call) {
     final String raw = call.params['key'] ?? '';
     final LibraryCtlKey? key = LibraryCtlKey.tryParse(raw);
@@ -136,12 +174,6 @@ class _AudiobookHandlers {
       throw const CtlFailure.rejected('有声书只挂在书（book:）或字幕书（srt:）上');
     }
     return key;
-  }
-
-  void _requireListening() {
-    if (!_app.moduleVisibility.isEnabled(LibraryCtlKind.audiobook.module)) {
-      throw const CtlFailure.rejected('书架模块已在设置里关闭');
-    }
   }
 
   List<String> _existingFiles(CtlCall call, String name) {
@@ -188,8 +220,6 @@ class _AudiobookHandlers {
   }
 
   Future<Object?> attach(CtlCall call) async {
-    _requireWritable();
-    _requireListening();
     final LibraryCtlKey key = _key(call);
     final List<String> audio = _existingFiles(call, 'audio');
     for (final String path in audio) {
@@ -370,8 +400,6 @@ class _AudiobookHandlers {
   // ── 重新匹配 ─────────────────────────────────────────────────────────
 
   Future<Object?> rematch(CtlCall call) async {
-    _requireWritable();
-    _requireListening();
     final LibraryCtlKey key = _key(call);
     String bookKey = key.id;
     if (key.store == LibraryCtlStore.srt) {
@@ -506,8 +534,6 @@ class _AudiobookHandlers {
   /// 成独立字幕书），或 `into` 指定库里已有的书（转完挂到它上面）。同一组音频已有
   /// 未结束任务时队列返回那个，不重复排。
   Future<Object?> transcribe(CtlCall call) async {
-    _requireWritable();
-    _requireListening();
     final AudiobookTranscribeImportQueue queue = _queue();
     final List<String> audio = _existingFiles(call, 'audio');
     if (audio.isEmpty) throw const CtlFailure.badRequest('audio 缺失');

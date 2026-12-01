@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse, PlatformDispatcher;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:fushi_platform/fushi_channels.dart';
@@ -90,9 +90,6 @@ import 'package:fushi/src/utils/misc/flutter_error_log.dart';
 import 'package:fushi/src/utils/misc/present_watchdog.dart';
 import 'package:fushi/src/utils/misc/shortcut_icon_sync.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
-import 'package:fushi/src/utils/misc/code_integrity_log.dart';
-import 'package:fushi/src/utils/misc/hang_watchdog_log.dart';
-import 'package:fushi/src/utils/misc/wgc_capture_log.dart';
 import 'package:fushi/src/utils/rasterized_frame_size_reporter.dart';
 import 'package:fushi/src/utils/dart_heartbeat.dart';
 import 'package:fushi/src/utils/scheduling/ambient_ticker.dart'
@@ -116,6 +113,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
@@ -138,6 +136,7 @@ import 'package:fushi/src/pages/implementations/status_monitor_overlay.dart';
 import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/diagnostics/storage_footprint_log.dart';
 import 'package:fushi/src/storage/scratch_root_sweep.dart';
@@ -230,6 +229,7 @@ import 'package:fushi/src/platform/engine_deep_link_route_guard.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/floating_ball/app_floating_ball_host.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/feedback/crash_report.dart';
 import 'package:fushi/src/feedback/feedback_service.dart'
@@ -799,25 +799,20 @@ void main([List<String> args = const <String>[]]) {
         // 去屈折规则表（随包资源）：之后新建的词典引擎实例才装得上，须先于
         // AppModel.initialise()。
         FushiDicts.preloadTransforms(),
+        // 阅读器 JS 引擎源码（assets/reader_engine）：阅读器、查词弹窗、漫画、卡面、
+        // 浏览器拼 HTML / 注入脚本都同步读它，须在任何 WebView 宿主建起来之前装好。
+        ReaderEngineAssets.preload(),
         DebugLogService.instance.init(),
         // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时不采样、零开销。
         StatusMonitor.instance.init(),
         // 用户 2026-09-22：视频卡顿 / 查词卡的分析日志。默认关闭（开关在设置 › 诊断），
         // init 只读一次偏好 + 解析日志文件位置，关着时后续全链路零开销。
         VideoDiagLog.instance.init(),
-        // BUG-209 / TODO-398：把上次运行残留的 Windows WGC 帧捕获生命周期日志
-        // 折进错误日志（仅 Windows），纳入现有上传链路，为 GraphicsCapture 延迟
-        // UAF 崩溃提供可读的崩前生命周期证据。
-        WgcCaptureLog.foldIntoErrorLog(),
-        // BUG-772：把上次运行 present 楔死取证（首帧从未 rasterize）折进错误日志（仅
-        // Windows），纳入上传链路，为 raster/present 管线死锁提供可读崩前证据。
-        PresentStallLog.foldIntoErrorLog(),
-        // BUG-2588：把上次运行主线程停泵看门狗抓 hang dump 的记录折进错误日志（仅
-        // Windows），让「卡死后强杀」在日志里与 native 崩溃分开、并指向可分享的 hang-*.dmp。
-        HangWatchdogLog.foldIntoErrorLog(),
-        // BUG-5484：runner 自动读出的智能应用控制 / WDAC 拦截记录（被拦的 Fushi 文件 +
-        // SAC 状态）折进错误日志，用户不用自己翻事件查看器。
-        CodeIntegrityLog.foldIntoErrorLog(),
+        // 原生证据通道（仅 Windows）：WGC 帧捕获生命周期（BUG-209）、present 楔死（BUG-772）、
+        // 主线程停泵看门狗（BUG-2588）、智能应用控制 / WDAC 拦截（BUG-5484）……上次运行
+        // 留下的记录读后清、按登记表的严重度折进错误日志，随反馈上传。新增一种原生证据只在
+        // `diag_channels.dart` 的 kNativeEvidenceChannels 加一项。
+        foldNativeEvidence(),
         // 上次进程「怎么没的」：会话标记（全平台）+ Android ApplicationExitInfo /
         // onTrimMemory、Windows 崩溃摘要、macOS .ips、iOS MetricKit 的摘要折进错误
         // 日志，随反馈日志上传（Dart 接不到的原生崩溃 / 被系统杀）。
@@ -1123,45 +1118,48 @@ void main([List<String> args = const <String>[]]) {
       // galgame helper 与 Magpie 都只从 Windows 主包随附归档安装（BUG-1196 / BUG-1292）。
       // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
 
-      /// Capture Flutter framework errors with full details.
-      FlutterError.onError = (details) {
-        final msg = details.exceptionAsString();
-        FlutterError.presentError(details);
-        // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
-        // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
-        // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
-        if (details.silent) {
-          ErrorLogService.instance.logDiagnostic(
+      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收
+      /// （[installTopLevelErrorHooks]，四个入口同一份）。
+      installTopLevelErrorHooks(
+        onFlutterError: (FlutterErrorDetails details) {
+          final msg = details.exceptionAsString();
+          FlutterError.presentError(details);
+          // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
+          // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
+          // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
+          if (details.silent) {
+            ErrorLogService.instance.logDiagnostic(
+              flutterErrorLogSource(details),
+              '$msg\n${details.stack}',
+            );
+            return;
+          }
+          // TODO-607 P0-1：FlutterError 是致命级，用同步 flush 落盘——若这条错误紧接着把
+          // 进程带崩（如 build/layout 期的 native 回调异常），异步 append 来不及写盘。
+          ErrorLogService.instance.logFatal(
             flutterErrorLogSource(details),
-            '$msg\n${details.stack}',
+            msg,
+            details.stack,
           );
-          return;
-        }
-        // TODO-607 P0-1：FlutterError 是致命级，用同步 flush 落盘——若这条错误紧接着把
-        // 进程带崩（如 build/layout 期的 native 回调异常），异步 append 来不及写盘。
-        ErrorLogService.instance.logFatal(
-          flutterErrorLogSource(details),
-          msg,
-          details.stack,
-        );
-      };
+        },
 
-      /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
-      /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
-      /// [runZonedGuarded] 的 onError——它们走 [PlatformDispatcher.onError]。此前没装
-      /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
-      /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
-      /// 引擎把它再当未处理崩溃上报。
-      PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
-        ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
-        return true;
-      };
+        /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
+        /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
+        /// [runZonedGuarded] 的 onError——它们走 `PlatformDispatcher.onError`。此前没装
+        /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
+        /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
+        /// 引擎把它再当未处理崩溃上报。
+        onPlatformError: (Object error, StackTrace stack) {
+          ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
+          return true;
+        },
+      );
     },
-    (exception, stack) {
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       /// Log the error. UncaughtZone 是致命级（zone 顶层未捕获），同步 flush 落盘
       /// （TODO-607 P0-1）——这条之后进程往往就终止了，异步 append 来不及写盘。
       ErrorLogService.instance.logFatal('UncaughtZone', exception, stack);
-    },
+    }),
   );
 }
 
@@ -1501,7 +1499,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     // 桌面 Mihon sidecar 是无头 JVM，被 Cloudflare 拦下时由宿主弹 WebView 解题；
     // Android 有自己的 CloudflareChallengeActivity，不走这条。
-    if (MihonRuntimeFactory.isSupported && !Platform.isAndroid) {
+    if (MihonRuntimeFactory.usesDesktopSidecar) {
       installMihonCloudflareResolver(ref.read(appProvider).navigatorKey);
     }
     // 发现页直链下载撞上下载网关的人机验证（BUG-4354）时，由宿主弹 WebView 解题。
@@ -2799,16 +2797,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         return;
       }
       _windowsUpdateHandoffChecked = true;
-      // Windows 与 macOS 运行时互斥；两个 reconcile 各自按平台自守（非本平台即早退），
-      // 故并列调用只会有一个真正执行。共用同一 checked 旗标做一次性去重。
+      // 按本平台安装器分派（Windows launcher / macOS 换包脚本；其余平台无交接）。
       unawaited(
-        UpdateChecker.reconcilePendingWindowsInstallerHandoff(
-          navigatorContext,
-          currentVersion,
-        ),
-      );
-      unawaited(
-        UpdateChecker.reconcilePendingMacInstallerHandoff(
+        UpdateChecker.reconcilePendingInstallerHandoff(
           navigatorContext,
           currentVersion,
         ),

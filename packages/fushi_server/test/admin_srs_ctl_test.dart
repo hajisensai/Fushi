@@ -34,6 +34,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 const String kZh = '01928c3e-0000-7000-8000-00000000b0b0';
@@ -551,11 +552,19 @@ void main() {
       'server.srs.notes.find-replace',
     ];
 
-    OpCatalog catalog() =>
-        buildServerAdminOpCatalog(() => api.handle, srs: () => host.srs);
+    OpCatalog catalog() => buildServerAdminOpCatalog(
+      () => api.invoke,
+      downloads: () => null,
+      jobs: () => null,
+      srs: () => host.srs,
+    );
 
     test('接了复习库才有这组操作；没有可用的 profile 时不可用；风险分级与撤销齐全、都不常驻', () async {
-      final OpCatalog without = buildServerAdminOpCatalog(() => api.handle);
+      final OpCatalog without = buildServerAdminOpCatalog(
+        () => api.invoke,
+        downloads: () => null,
+        jobs: () => null,
+      );
       final OpCatalog with_ = catalog();
       for (final String id in kDataOps) {
         expect(without[id], isNull, reason: id);
@@ -694,10 +703,12 @@ void main() {
       final List<String> forwarded = <String>[];
       final OpInvoker invoker = OpInvoker(
         buildServerAdminOpCatalog(
-          () => (shelf.Request r) async {
+          () => shelfAdminInvoke((shelf.Request r) async {
             forwarded.add('${r.method} /${r.url.path}');
             return api.handle(r);
-          },
+          }),
+          downloads: () => null,
+          jobs: () => null,
           srs: () => host.srs,
         ),
       );

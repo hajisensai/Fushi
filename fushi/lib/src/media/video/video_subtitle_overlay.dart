@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/rendering.dart'
     show
         BoxHitTestEntry,
@@ -4002,7 +4003,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       builder: (BuildContext _, bool controlsVisible, Widget? padded) {
         return AnimatedPadding(
           // 与 media_kit 控制条淡入淡出同量级（~200ms），字幕上顶/落回跟随控制条显隐。
-          duration: const Duration(milliseconds: 200),
+          duration: fushiMotionDuration(context, Durations.short4),
           curve: Curves.easeOut,
           padding: _paddingFor(
             anchor,

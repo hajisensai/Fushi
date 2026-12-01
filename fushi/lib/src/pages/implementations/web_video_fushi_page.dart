@@ -20,12 +20,14 @@ import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show fushiTopBarActionsBudget;
 import 'package:fushi/src/focus/panel_focus_scope.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_m3e_panel_theme.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_current_line_copy.dart';
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
@@ -39,6 +41,7 @@ import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/media/video/web_video_host_fullscreen.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
+import 'package:fushi/src/media/video/web_video_seek_ledger.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/media/video/web_video_track_selection.dart';
 import 'package:fushi/src/media/video/web_video_subtitle_generation.dart';
@@ -48,7 +51,7 @@ import 'package:fushi/src/media/video/web_video_subtitle_media.dart'
         webVideoGeneratedSubtitleLanguage,
         webVideoGeneratedTrackKey;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show isExternalSubtitleFilePathForMenu;
+    show SubtitleTrackFile, SubtitleTrackRef;
 import 'package:fushi/src/web_adblock/web_adblock_service.dart'
     show WebAdblockService, webAdblockServiceProvider;
 import 'package:fushi/src/media/video/web_video_shaders.dart';
@@ -452,7 +455,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 窗口全屏（Fushi 切的）与站点 DOM 全屏分开记（[WebVideoHostFullscreen]，BUG-5414 备注）。
   final WebVideoHostFullscreen _fullscreen = WebVideoHostFullscreen();
 
-  bool _pausedForLookup = false;
+  /// 查词按住播放的记账（与本地视频页同一个 [PlaybackHoldSet]）。
+  late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
+    CallbackPlaybackHoldTarget(
+      isPlaying: () => _controller.isPlaying,
+      pause: () => unawaited(_playbackHoldCommand = _pause()),
+      resume: () => unawaited(_playbackHoldCommand = _play()),
+    ),
+  );
+
+  /// 最近一次由持有集合下发的暂停 / 续播（手机遥控查词要等它做完再回读播放态）。
+  Future<void> _playbackHoldCommand = Future<void>.value();
   AudioCue? _lastLookupCue;
 
   OverlayEntry? _popupOverlayEntry;
@@ -608,9 +621,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：撤掉查词暂停标记，随后
   /// [_popNestedPopupAt] 关栈时就不续播。
   @override
-  void dropLookupPauseMark() {
-    _pausedForLookup = false;
-  }
+  void dropLookupPauseMark() => _playbackHolds.surrender();
 
   /// 查词 / 制卡计数归属 = 观看时长同一身份（时钟 `mediaKey` = [WebVideoFushiPage.bookUid]），
   /// 与本地视频页 `_studyStatsIdentity` 同律；此前未覆写，网页档的查词 / 制卡只进汇总。
@@ -645,6 +656,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   @override
   void initState() {
     super.initState();
+    _controller.bindSeekBackend(_seekLedger);
     attachLookupCounter(_popup);
     _studyLifecycle = AppLifecycleListener(
       onStateChange: _onStudyLifecycleChanged,
@@ -801,6 +813,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     _session = null;
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
+    unawaited(_seekLedger.dispose());
     _popup.dispose();
     _searchRequests.dispose();
     _m3eChromeVisible.dispose();
@@ -886,7 +899,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final WebVideoPlaybackState? last = _state;
     _shaderActive = false;
     _state = null;
-    _dropSeekTarget();
+    _seekLedger.abort(); // 渲染进程没了：在途的 seek 不会再有回执
     final ({LoopbackGalAudioSource source, PcmFormat format})? pre =
         _preStartedAudio;
     _preStartedAudio = null;
@@ -914,6 +927,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   /// 每个文档加载完（会话已重投整轨）：重挂属于当前文档、整页导航会丢的页面状态。
   void _onDocumentReady() {
+    _seekLedger.abort(); // 上一份文档里在途的 seek 随文档一起没了
     unawaited(_setNativeSubtitlesHidden(_hideNativeSubtitles || _mineRunning));
     // BUG-2260：队列换集走 loadUrl 整页重载，上一份文档里的 chrome 隐藏 <style> 随之消失，
     // 之后每张卡都带控制条/分级提示。隐藏态归 Dart 所有，新文档就绪时按 _mineRunning 重挂。
@@ -959,7 +973,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       final bool generatedWasActive =
           _trackSel.activeKey != null &&
           _trackSel.activeKey == webVideoGeneratedTrackKey(_trackSel.videoKey);
-      _dropSeekTarget(); // 上一个视频的跳转目标对这一个没有意义
+      _seekLedger.abort(); // 上一个视频上在途的 seek 不会再有回执
       _trackSel.beginVideo(state.videoKey);
       _reselectTrack();
       _installGeneratedTrack(
@@ -1038,55 +1052,42 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   // 播放控制意图都记一笔 [_remoteControlRevision]（手机遥控据此判断查词期间电脑上有没有
   // 人动过播放，语义同 [VideoPlayerController.remoteControlRevision]）。
   //
-  // 每次 seek 带序号：glue / bridge 在途时把连发的 seek 合并成「落地后补发最后一个」，
-  // [_seekTargetMs] 记住最后一次的目标，回执（或没发出去）才清掉。连按 ←/→ 时相对跳转以它为
-  // 基准，而不是以还没追上的轮询位置为基准对同一落点反复 seek。回执可能永远不来（在途时整页
-  // 重载 / 换集，页面里的轮询随文档一起没了），所以目标只在 [_kSeekTargetLifetime] 内、且仍是
-  // 同一个视频时作数（[_relativeSeekBaseMs]），换视频时直接作废。
-  Future<void> _seekMs(int ms) async {
+  // seek 只有这一个出口。每次都先在控制器的 [SeekTracker] 里登记成在途（[cue] 非空 =
+  // 跳到这一句，高亮钉在它上面；否则是普通跳转，字幕按目标位置算），再带序号发给页面；
+  // glue / bridge 在途时把连发的 seek 合并成「落地后补发最后一个」。收场只听页面的事实
+  // （[_seekLedger]）：回执、没发出去、换了视频、换了文档、渲染进程没了。连按 ←/→ 的
+  // 相对跳转以在途目标为基准（[VideoPlayerController.resumePositionMs]），而不是以还没
+  // 追上的轮询位置为基准对同一落点反复 seek。
+  Future<void> _seekMs(int ms, {AudioCue? cue}) async {
     _remoteControlRevision++;
-    final int id = ++_seekSeq;
-    _seekTargetMs = ms;
-    _seekTargetAt = DateTime.now();
+    if (cue != null) {
+      unawaited(_controller.skipToCue(cue));
+    } else {
+      _controller.notifyExternalSeek(ms);
+    }
+    final int id = _seekLedger.begin(ms);
     final Object? result = await _js('window.__fushiWebVideo.seek($ms, $id)');
-    if (!mounted || id != _seekSeq) return;
-    if (result != 'bridge' && result != 'direct') _dropSeekTarget();
+    if (result != 'bridge' && result != 'direct') _seekLedger.notSent(id);
   }
 
-  int _seekSeq = 0;
-  int? _seekTargetMs;
-  DateTime? _seekTargetAt;
+  /// 站点 `<video>` 上在途的 seek：本页控制器的 seek 后端
+  /// （[VideoPlayerController.bindSeekBackend]）。
+  final WebVideoSeekLedger _seekLedger = WebVideoSeekLedger();
 
   /// seek 回执写日志的判据与限流状态（与播放器后端同一份，BUG-4186 诊断）。
   final WebVideoSeekDoneLog _seekDoneLog = WebVideoSeekDoneLog();
 
-  /// bridge 单次 seek 最长 4 s 超时，再留一次排队补发的余量。
-  static const Duration _kSeekTargetLifetime = Duration(seconds: 9);
-
-  void _dropSeekTarget() {
-    _seekTargetMs = null;
-    _seekTargetAt = null;
-  }
-
-  int _relativeSeekBaseMs() {
-    final int? target = _seekTargetMs;
-    final DateTime? at = _seekTargetAt;
-    if (target != null &&
-        at != null &&
-        DateTime.now().difference(at) <= _kSeekTargetLifetime) {
-      return target;
-    }
-    _dropSeekTarget();
-    return _state?.positionMs ?? 0;
-  }
+  int _relativeSeekBaseMs() =>
+      _controller.resumePositionMs ?? _state?.positionMs ?? 0;
 
   void _onSeekDone(WebVideoSeekDone? done) {
     if (done == null) return;
     final String? line = _seekDoneLog.lineFor(done);
     if (line != null) ErrorLogService.instance.log('web_video', line);
-    if (done.id == null || done.id == _seekSeq) _dropSeekTarget();
+    _seekLedger.done(id: done.id, ok: done.ok);
   }
 
+  @startsPlayback
   Future<void> _play() {
     _remoteControlRevision++;
     return _js('window.__fushiWebVideo.play()');
@@ -2174,10 +2175,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }) async {
     final String term = subtitleLookupTerm(sentence, graphemeIndex);
     if (term.isEmpty) return;
-    if (_controller.isPlaying) {
-      _pausedForLookup = true;
-      unawaited(_pause());
-    }
+    _playbackHolds.acquire(PlaybackHoldReason.lookup);
     _lastLookupCue = resolveVideoLookupAnchorCue(
       overrideCue: overrideCue,
       currentCue: _controller.currentCue,
@@ -2265,10 +2263,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
     setState(() => _popup.dismissAt(index));
     if (!_popup.hasVisiblePopup) {
-      if (_pausedForLookup) {
-        _pausedForLookup = false;
-        unawaited(_play());
-      }
+      _playbackHolds.release(PlaybackHoldReason.lookup);
       _focusOwnership.reclaim(FocusReclaimCause.popupDismissed);
     }
   }
@@ -2591,10 +2586,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 重进时读回这本书登记的生成字幕（`subtitleSource`，由管线落点写）：文件还在就作为生成
   /// 字幕轨装上（站点视频 key 还没到时，到了再挂）。
   Future<void> _restoreGeneratedSubtitle(VideoBookRow row) async {
-    final String? source = row.subtitleSource;
-    if (source == null ||
-        !isExternalSubtitleFilePathForMenu(source) ||
-        !await File(source).exists()) {
+    final String source;
+    if (SubtitleTrackRef.parse(row.subtitleSource) case SubtitleTrackFile(
+      :final String path,
+    ) when await File(path).exists()) {
+      source = path;
+    } else {
       return;
     }
     final List<AudioCue> cues = await loadVideoRemoteSubtitleFile(
@@ -2648,6 +2645,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       return;
     }
     final VideoRemotePlaybackBinding binding = VideoRemotePlaybackBinding(
+      // 手机遥控查词与页内查词同一份记账。
+      playbackHolds: _playbackHolds,
+      playbackHoldsSettled: () => _playbackHoldCommand,
       identity: _remoteIdentity,
       title: () {
         final VideoBookRow? row = _row;
@@ -3666,10 +3666,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       child: VideoSubtitleJumpPanel(
         key: const ValueKey<String>('web-video-subtitle-jump-panel'),
         controller: _controller,
-        onTapCue: (AudioCue cue) {
-          _controller.skipToCue(cue);
-          unawaited(_seekMs(cue.startMs));
-        },
+        onTapCue: (AudioCue cue) => unawaited(_seekMs(cue.startMs, cue: cue)),
         onLookupCue: _handleListLookup,
         hitTester: _listHitTester,
         onCopyCue: _copyCue,
