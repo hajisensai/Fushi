@@ -223,7 +223,7 @@ void main() {
                 bookUid: uid,
                 sectionIndex: 0,
                 normCharOffset: 500,
-                charAnchor: ReaderCharAnchor.exact(null),
+                charAnchor: ReaderCharAnchor.unmeasured,
               ),
             );
             const int audioCue = 90;

@@ -94,7 +94,11 @@ void main() {
         final ReaderProgressStore posRepo = ReaderProgressStore(
           appModel.database,
         );
-        await posRepo.delete(bookUid);
+        // 清掉存档（测试夹具直接动表：进度仓不提供删除，生产里没有删位置的写者）。
+        await appModel.database.customStatement(
+          'DELETE FROM reader_positions WHERE book_uid = ?',
+          <Object>[bookUid],
+        );
 
         // Open the reader via the SOURCE's real launch page (the exact widget the
         // shelf pushes). Avoids relying on focus traversal through a crowded
