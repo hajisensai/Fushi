@@ -1,7 +1,7 @@
 import 'package:fushi_lints/src/ledger/stat_fact_reads_via_service.dart';
 import 'package:fushi_lints/src/ratchet.dart' show Allowance;
 import 'package:fushi_lints/src/rules/stat_fact_reads_via_service.dart';
-import 'package:test/test.dart' show expect, isTrue, test;
+import 'package:test/test.dart' show expect, isFalse, isTrue, test;
 
 import 'rule_test_base.dart';
 
@@ -96,6 +96,69 @@ Future<List<int>> h(FushiDatabase db) => db.getAllVideoHourlyLogs();
               t.lintAt(src, 'getAllVideoHourlyLogs'),
             ]);
           },
+      'extensionAndTopLevelRead_reported': (StatFactReadsInAppTest t) async {
+        // 数据库目录里的扩展方法、别的库里的顶层函数，同名就是同一类读取。
+        const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<List<int>> f(FushiDatabase db) => db.getRecentActivityEvents();
+Future<List<int>> g(FushiDatabase db) => getGalgamePlayTotals(db);
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'getRecentActivityEvents'),
+          t.lintAt(src, 'getGalgamePlayTotals'),
+        ]);
+      },
+      'tableAccessor_reported': (StatFactReadsInAppTest t) async {
+        const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Object f(FushiDatabase db) => db.select(db.studySegments);
+Object g(FushiDatabase db) => db..select(db..studySegments);
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'studySegments'),
+          t.lintAt(src, 'studySegments', occurrence: 1),
+        ]);
+      },
+      'sqlText_onePerTablePerString': (StatFactReadsInAppTest t) async {
+        // 相邻拼接、插值都按最外层整串算；一串里两张表各算一处；拆开写的表名照样认。
+        const String adjacent =
+            "'SELECT * FROM study_segments s '\n"
+            "      'JOIN galgame_sessions g ON 1'";
+        const String interpolated = r"'SELECT * FROM $alias.study_segments'";
+        const String split = "'FROM study_' 'segments'";
+        const String src =
+            '''
+import 'package:fushi_core/fushi_core.dart';
+
+const String alias = 'src';
+Object f(FushiDatabase db) => db.customSelect(
+      $adjacent,
+    );
+Object g(FushiDatabase db) => db.customSelect($interpolated);
+Object h(FushiDatabase db) => db.customSelect($split);
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, adjacent),
+          t.lintAt(src, adjacent),
+          t.lintAt(src, interpolated),
+          t.lintAt(src, split),
+        ]);
+      },
+      'nonTableText_clean': (StatFactReadsInAppTest t) async {
+        await t.assertNoDiagnostics('''
+// study_segments 只在注释里出现不算。
+import 'package:fushi_core/fushi_core.dart';
+
+class Snapshot {
+  final List<int> studySegments = <int>[];
+}
+
+/// [FushiDatabase.studySegments] in a doc comment.
+Object f(Snapshot s) => <Object>[s.studySegments, 'study_segments_archive'];
+''');
+      },
       'allowance_unused_isStale': (StatFactReadsInAppTest t) async {
         final String path = t.writePackageFile(_compareDialog, '''
 void f() {}
@@ -127,10 +190,23 @@ Future<List<int>> f(FushiDatabase db) => db.getAllReadingHourlyLogs();
 ''');
         await t.assertNoDiagnosticsInFile(path);
       },
+      'engineStats_directTableAccess_stillReported':
+          (StatFactReadsInEngineTest t) async {
+            // 统计模块只有「统计读取方法」不计数；它自己也不许绕过库方法直接碰表。
+            const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Object f(FushiDatabase db) => db.select(db.studySegments);
+''';
+            final String path = t.writePackageFile('lib/stats/raw.dart', src);
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, 'studySegments'),
+            ]);
+          },
     },
   );
 
-  test('账本：每种读取都把统计模块记为不计数，豁免只用管着的 kind', () {
+  test('账本：每种读取都把统计模块记为不计数，直接碰表只在数据库目录不计数', () {
     for (final String read in StatFactReads.factReads) {
       expect(
         StatFactReads.ledger.isUncounted(
@@ -141,8 +217,32 @@ Future<List<int>> f(FushiDatabase db) => db.getAllReadingHourlyLogs();
         reason: read,
       );
     }
+    for (final String table in StatFactReads.tableKinds) {
+      expect(StatFactReads.ledger.manages(table), isTrue, reason: table);
+      expect(
+        StatFactReads.ledger.isUncounted(
+          'packages/fushi_core/lib/src/database/database_statistics.part.dart',
+          table,
+        ),
+        isTrue,
+        reason: table,
+      );
+      expect(
+        StatFactReads.ledger.isUncounted(
+          'packages/fushi_engine/lib/stats/stat_facts.dart',
+          table,
+        ),
+        isFalse,
+        reason: table,
+      );
+    }
+    expect(
+      StatFactReads.ledger.appliesTo('packages/fushi_core/lib/src/a.dart'),
+      isTrue,
+      reason: 'fushi_core 数据库目录之外也在管',
+    );
     for (final Allowance a in StatFactReads.exemptions) {
-      expect(StatFactReads.factReads.contains(a.kind), isTrue, reason: a.path);
+      expect(StatFactReads.ledger.manages(a.kind), isTrue, reason: a.path);
     }
   });
 }
@@ -158,7 +258,22 @@ class FushiDatabase with _FushiDbStatistics {
   Future<List<int>> getAllReadingHourlyLogs() async => <int>[];
   Future<List<int>> getAllMiningStatistics() async => <int>[];
   Future<List<int>> getFavoriteSentenceStatRows() async => <int>[];
+  // drift 生成的表访问器（真实库里在 `_\$FushiDatabase`）。
+  Object get studySegments => Object();
+  Object select(Object table) => table;
+  Object customSelect(String sql) => sql;
 }
+
+extension FushiDbActivity on FushiDatabase {
+  Future<List<int>> getRecentActivityEvents() async => <int>[];
+}
+''';
+
+/// 数据库目录里的另一个库（真实的 database_check.dart 这类）：顶层函数也算库成员。
+const String _databaseHelpers = '''
+import 'database.dart';
+
+Future<List<int>> getGalgamePlayTotals(FushiDatabase db) async => <int>[];
 ''';
 
 const String _statisticsPart = '''
@@ -174,8 +289,13 @@ abstract class _StatFactReadsTest extends FushiRuleTest {
   void setUp() {
     rule = StatFactReadsViaService();
     newPackage('fushi_core')
-      ..addFile('lib/fushi_core.dart', "export 'src/database/database.dart';")
+      ..addFile(
+        'lib/fushi_core.dart',
+        "export 'src/database/database.dart';\n"
+            "export 'src/database/database_helpers.dart';",
+      )
       ..addFile('lib/src/database/database.dart', _database)
+      ..addFile('lib/src/database/database_helpers.dart', _databaseHelpers)
       ..addFile(
         'lib/src/database/database_statistics.part.dart',
         _statisticsPart,

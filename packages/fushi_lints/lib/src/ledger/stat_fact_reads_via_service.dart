@@ -5,14 +5,18 @@ import 'ledger.dart';
 ///
 /// 存量是 2026-12-01 纳入时的盘点（架构重构 Q2，stat-facts-no-resident-state）：
 /// 都不是「自己读表算统计」——同步 / 导入要的是原始行本身（上 wire、按行合并、逐书
-/// 对比）。只减不增，迁走就删行。
+/// 对比），整库备份按表名搬行。只减不增，迁走就删行。
 abstract final class StatFactReads {
   static const String ruleName = 'fushi_stat_fact_reads_via_service';
 
-  /// 统计事实表：drift 表访问器名 → SQL 表名。`fushi_core` 库里碰到这些表的每个
-  /// 公开方法都必须登记在 [factReads] 或 [nonFactReads]
-  /// （`test/stat_fact_reads_alignment_test.dart` 按表枚举），守卫范围按表划定、不按
-  /// 「事实面调了谁」反推。收藏词 / 制卡句子表是内容本身（生词本、句库），不在其列；
+  /// 统计事实表：drift 表访问器名 → SQL 表名。两头按表划定：
+  /// - `fushi_core` 数据库目录里碰到这些表的每个公开成员（`FushiDatabase` 的方法、
+  ///   扩展方法、顶层函数、常量）都必须登记在 [factReads] 或 [nonFactReads]
+  ///   （`test/stat_fact_reads_alignment_test.dart` 按表枚举）；
+  /// - 目录之外直接碰表（表访问器、SQL 文本里的表名）由规则报，kind = SQL 表名
+  ///   （[tableKinds]）。
+  ///
+  /// 不按「事实面调了谁」反推。收藏词 / 制卡句子表是内容本身（生词本、句库），不在其列；
   /// 收藏句表的统计读取只有来源 / 收藏日三列（[factReads] 里的
   /// `getFavoriteSentenceStatRows`），其余是收藏句内容的增删改查。
   static const Map<String, String> statTables = <String, String>{
@@ -142,6 +146,12 @@ abstract final class StatFactReads {
     'watchDashboardDataChanges': _changeSignal,
     'watchFavoriteSentencesChanged': _changeSignal,
     'migration': 'schema 迁移（建表 / 改列 / 回填）',
+    // 库体检 / 修复（database_check.dart）：设置页「检查数据库」的完整性检查与乱码
+    // 书名修复，按行改写统计表（写）。
+    'runDatabaseCheck': '库体检入口：完整性检查并调起统计行修复（写）',
+    'repairLatin1MojibakeStatistics': '乱码书名修复：统计行逐字段 MAX 回剥层后的原桶（写）',
+    // 名字与表同名的偏好键（v166 前收藏句存在偏好里），指的是偏好不是表。
+    'kFavoriteSentencesPrefKey': '收藏句旧版偏好键名（与表同名，只给迁移阶梯与旧备份读偏好）',
   };
 
   static const String _write = '写入面：计时器 / 计数器落一条事实（写）';
@@ -163,6 +173,32 @@ abstract final class StatFactReads {
       '每日秒数（无会话数、无结束时刻），迁移需先给事实面加这两列';
 
   static const String _syncWire = '同步：原始行本身就是要上 wire / 按行合并的数据，不是统计派生';
+
+  static const String _backupMerge =
+      '备份合并：按表把来源库的原始行 MERGE 进本库（整库备份的本职，搬行不派生统计）';
+
+  static const String _backupService =
+      '备份：按表名清单导出 / 分类，按游戏 / 媒体删统计行（整库备份的本职，不派生统计）';
+
+  static const String _backupServiceFavoritePrefKey =
+      '收藏句旧版存放的偏好键名恰好也叫 favorite_sentences（冻结的存量偏好键，'
+      '指的是偏好不是表）';
+
+  static const String _backupRestore = '恢复：按表名数行数做恢复前后核对、整表替换收藏句内容（整库备份的本职）';
+
+  static const String _backupTableRules = '备份分类表：表名 → 备份类别（只登记表名，不读行）';
+
+  static const String _migrationManifest = '迁移清单：列出随库核对行数的表名（只登记表名，不读行）';
+
+  static const String _changeTrigger =
+      '首页收藏面板只订阅收藏句表的变更信号（tableUpdates 触发重读），不读行';
+
+  /// 规则里「直接碰表」那一类命中的 kind：SQL 表名（[statTables] 的值）。
+  static final Set<String> tableKinds = statTables.values.toSet();
+
+  /// `fushi_core` 的数据库目录：统计读取方法与表的定义处，两类命中都不计数（它自己
+  /// 「碰表的公开成员都得登记」由对齐测试按表钉住）。
+  static const String databaseDir = 'packages/fushi_core/lib/src/database/';
 
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
@@ -244,22 +280,271 @@ abstract final class StatFactReads {
       1,
       _syncWire,
     ),
+    Allowance(
+      'fushi/lib/src/migration/migration_manifest.dart',
+      'mining_statistics',
+      1,
+      _migrationManifest,
+    ),
+    Allowance(
+      'fushi/lib/src/migration/migration_manifest.dart',
+      'reading_hourly_logs',
+      1,
+      _migrationManifest,
+    ),
+    Allowance(
+      'fushi/lib/src/migration/migration_manifest.dart',
+      'reading_statistics',
+      1,
+      _migrationManifest,
+    ),
+    Allowance(
+      'fushi/lib/src/migration/migration_manifest.dart',
+      'video_watch_statistics',
+      1,
+      _migrationManifest,
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/home_favorites_panel.dart',
+      'favorite_sentences',
+      1,
+      _changeTrigger,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'activity_events',
+      2,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'favorite_sentences',
+      3,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'galgame_sessions',
+      1,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'lookup_mining_counters',
+      2,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'mining_statistics',
+      2,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'reading_hourly_logs',
+      1,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'reading_statistics',
+      2,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'study_segments',
+      5,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'video_hourly_logs',
+      1,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'video_watch_statistics',
+      2,
+      _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'activity_events',
+      2,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'favorite_sentences',
+      1,
+      _backupServiceFavoritePrefKey,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'galgame_sessions',
+      2,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'lookup_mining_counters',
+      1,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'mining_statistics',
+      1,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'reading_hourly_logs',
+      1,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'reading_statistics',
+      1,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'study_segments',
+      2,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'video_hourly_logs',
+      1,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      'video_watch_statistics',
+      1,
+      _backupService,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/restore.part.dart',
+      'favorite_sentences',
+      3,
+      _backupRestore,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/restore.part.dart',
+      'mining_statistics',
+      1,
+      _backupRestore,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/restore.part.dart',
+      'reading_statistics',
+      1,
+      _backupRestore,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/restore.part.dart',
+      'study_segments',
+      1,
+      _backupRestore,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/restore.part.dart',
+      'video_watch_statistics',
+      1,
+      _backupRestore,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'activity_events',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'favorite_sentences',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'galgame_sessions',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'lookup_mining_counters',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'mining_statistics',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'reading_hourly_logs',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'reading_statistics',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'study_segments',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'video_hourly_logs',
+      1,
+      _backupTableRules,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service/table_rules.part.dart',
+      'video_watch_statistics',
+      1,
+      _backupTableRules,
+    ),
     // ALLOWANCES-END
   ];
 
   static final RuleLedger ledger = RuleLedger(
     name: ruleName,
-    // 读统计的全部 Dart 层：app、无头引擎、服务端（都挂了本插件）。fushi_core 是这些
-    // 读取的定义处，不在作用域内。
+    // 能拿到 FushiDatabase 的全部 Dart 层（都挂了本插件）：app、无头引擎、服务端，
+    // 以及依赖 fushi_core 的各包（含 fushi_core 自己——数据库目录之外也不许直接碰
+    // 统计表）。数据库目录是定义处，见 [databaseDir]。
     scope: <String>[
       'fushi/lib/',
+      'packages/fushi_anki/lib/',
+      'packages/fushi_audio/lib/',
+      'packages/fushi_core/lib/',
+      'packages/fushi_dictionary/lib/',
       'packages/fushi_engine/lib/',
+      'packages/fushi_music/lib/',
+      'packages/fushi_rwkv/lib/',
       'packages/fushi_server/lib/',
     ],
-    kinds: factReads,
+    kinds: <String>{...factReads, ...tableKinds},
     allowances: exemptions,
     uncounted: <String, List<String>>{
-      for (final String read in factReads) read: statsModules,
+      for (final String read in factReads)
+        read: <String>[...statsModules, databaseDir],
+      for (final String table in tableKinds) table: <String>[databaseDir],
     },
   );
 }
