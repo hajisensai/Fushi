@@ -3394,10 +3394,12 @@ mixin _FushiDbVideoDomain
     videoDownloadSubscriptionItems,
   )..where(($VideoDownloadSubscriptionItemsTable t) => t.id.equals(id))).go();
 
-  /// 仅发出 video_books 表级更新通知，不改任何业务列。导入事务和 metadata apply
-  /// 在写入多个关联表后可显式调用，让监听 video_books 表级变化的汇总视图（首页
-  /// dashboard 等）统一重查。书库行读缓存（`VideoLibraryProjection`）只认逐行变更
-  /// 日志，这一声对它是一次空增量，不会整表重读。
+  /// 仅发出 video_books 表级更新通知，不改任何业务列。
+  ///
+  /// 架构重构 H5 之后已没有听众：`video_books` 的表级监听只剩书库行读缓存
+  /// （`VideoLibraryProjection`），它只认逐行变更日志，这一声对它是一次空增量；首页
+  /// 等汇总视图改为按数据订阅（行变化走读缓存、合集走合集两表）。调用点随
+  /// BUG-5701 一次删掉（其中下载管线三处在 arch/video-intake 的地盘里，等它合入）。
   void notifyVideoLibraryChanged() {
     notifyUpdates(<TableUpdate>{
       TableUpdate.onTable(videoBooks, kind: UpdateKind.update),

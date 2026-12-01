@@ -164,7 +164,9 @@ class MediaServerVideoLibrary {
       workId: work.id,
     );
     final Set<String> online = <String>{
-      for (final VideoBookRow row in await database.allVideoBooks())
+      for (final VideoBookRow row in await VideoLibraryProjection.of(
+        database,
+      ).rows())
         if (mediaServerWorkOfRow(row) == target) row.bookUid,
     };
     return MediaServerWorkLibraryStatus(online);
@@ -172,9 +174,10 @@ class MediaServerVideoLibrary {
 
   /// 入库行增删的信号（任何入口：服务器详情页、库页菜单、后台新集探针）。走书库行
   /// 读缓存：只在 uid 集合变了时发——在库与否只随行的增删变，播放进度等列更新不触发。
-  /// 订阅时先发一次（读缓存的当前快照），订阅方据此对齐一次当前在库状态。
+  /// 只发订阅**之后**的变化（不重放当前快照）：订阅方订阅时自己读一次当前在库状态
+  /// （[statusOf]）。读缓存加载失败由它自己记日志，不作为错误事件送达。
   Stream<void> get membershipChanges => VideoLibraryProjection.of(database)
-      .watch()
+      .changes()
       .where((VideoLibrarySnapshot snapshot) => snapshot.uidSetChanged)
       .map((VideoLibrarySnapshot _) {});
 
@@ -278,7 +281,9 @@ class MediaServerVideoLibrary {
   seriesWorksInLibrary() async {
     final Set<({String serverId, String workId})> works =
         <({String serverId, String workId})>{};
-    for (final VideoBookRow row in await database.allVideoBooks()) {
+    for (final VideoBookRow row in await VideoLibraryProjection.of(
+      database,
+    ).rows()) {
       if (!isMediaServerVideoPath(row.videoPath)) continue;
       final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
         row.streamSpecJson,

@@ -490,6 +490,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 一份，露出来再落（播放时每秒一次断点写入不在后台重建整页，BUG-3610 / BUG-4895）。
   VideoLibrarySnapshot? _pendingLibrary;
 
+  /// 首份快照加载失败（库正在关 / 读库出错）。置位后首屏按空库画、不再转骨架；之后
+  /// 任何一份快照到达（下一次库写入或下拉刷新时读缓存再试成功）就清掉。
+  bool _libraryLoadFailed = false;
+
   List<VideoBookRow>? get _libraryRows => _library?.rows;
 
   /// 本地封面 / 海报 / 附加图的「文件在不在」异步记忆表（BUG-3756）：这些路径常落在
@@ -1187,9 +1191,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (_library == null || isShownToUser) _applyPendingLibrary();
   }
 
-  /// 读缓存加载失败（库正在关等）：按空库画，不让首屏骨架一直转。
+  /// 读缓存加载失败（库正在关等，读缓存已记日志）：还没有任何快照时按空库画，不让
+  /// 首屏骨架一直转；已有快照就留着旧的（读缓存下次写入 / 下拉刷新时再试）。
   void _onLibraryError(Object error, StackTrace stack) {
-    debugPrint('[home-video] library rows failed: $error');
+    if (!mounted || _library != null || _libraryLoadFailed) return;
+    setState(() => _libraryLoadFailed = true);
   }
 
   /// 把待落的快照落到页面上，并按「变了什么」补做派生：
@@ -1204,7 +1210,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final VideoLibrarySnapshot? previous = _library;
     if (identical(previous, next)) return;
     if (previous != null) _coverExists.revalidateMissing();
-    setState(() => _library = next);
+    setState(() {
+      _library = next;
+      _libraryLoadFailed = false;
+    });
     if (previous == null) return;
     if (next.uidSetChanged) _onLibraryUidSetChanged();
     if (_watchStateChanged(previous, next)) unawaited(_loadWatchRecency());
@@ -6027,7 +6036,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Widget _buildVideoLibraryBody() {
     return Builder(
       builder: (BuildContext context) {
-        final List<VideoBookRow>? loaded = _libraryRows;
+        // 首份快照加载失败时按空库画（[_libraryLoadFailed]）。
+        final List<VideoBookRow>? loaded =
+            _libraryRows ??
+            (_libraryLoadFailed ? const <VideoBookRow>[] : null);
         // 首屏要列表与映射**都**到位才画真卡（见 [_libraryMapsReady]）；任一未到
         // 都画同几何骨架。后续刷新用旧列表 / 旧映射顶住，不闪屏。
         final bool firstPaintPending = loaded == null || !_libraryMapsReady;
@@ -10921,7 +10933,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final Set<String> memberUids = memberUidOrder.toSet();
     final List<VideoBookRow> library = memberUids.isEmpty
         ? const <VideoBookRow>[]
-        : await repo.listAll();
+        : await VideoLibraryProjection.of(db).rows();
     final bool anyLocalFile = library.any(
       (VideoBookRow b) =>
           memberUids.contains(b.bookUid) && videoBookHasLocalFiles(b),

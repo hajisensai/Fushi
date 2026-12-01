@@ -111,6 +111,50 @@ void main() {
     expect(late.first.revision, seen.last.revision);
   });
 
+  test('快照带变更前的行：changedWhere 只对关心的列起反应', () async {
+    await db.upsertVideoBook(_book('a'));
+    final VideoLibraryProjection projection = VideoLibraryProjection.of(db);
+    final VideoLibrarySnapshot first = await projection.current();
+    expect(first.previousByUid, isEmpty);
+    expect(first.changedWhere((_, _) => false), isTrue, reason: '整表重读一律算变');
+
+    bool coverChanged(VideoBookRow? before, VideoBookRow? after) =>
+        before?.coverPath != after?.coverPath;
+
+    await db.updateVideoBookPosition('a', 1000, playedAt: 1);
+    final VideoLibrarySnapshot progressed = await projection.current();
+    expect(progressed.previousByUid['a']!.lastPositionMs, 0);
+    expect(progressed.changedWhere(coverChanged), isFalse);
+
+    await db.updateVideoBookCover('a', '/abs/a.jpg');
+    expect((await projection.current()).changedWhere(coverChanged), isTrue);
+
+    await db.upsertVideoBook(_book('b'));
+    final VideoLibrarySnapshot added = await projection.current();
+    expect(added.previousByUid.containsKey('b'), isFalse, reason: '新增行没有前值');
+    expect(
+      added.changedWhere((VideoBookRow? before, _) => before == null),
+      isTrue,
+    );
+  });
+
+  test('changes 不重放当前快照，只发订阅之后的变化', () async {
+    await db.upsertVideoBook(_book('a'));
+    final VideoLibraryProjection projection = VideoLibraryProjection.of(db);
+    await projection.current();
+    final List<VideoLibrarySnapshot> seen = <VideoLibrarySnapshot>[];
+    final StreamSubscription<VideoLibrarySnapshot> sub = projection
+        .changes()
+        .listen(seen.add);
+    addTearDown(sub.cancel);
+    await pumpEventQueue();
+    expect(seen, isEmpty);
+
+    await db.updateVideoBookPosition('a', 1000, playedAt: 1);
+    await pumpEventQueue();
+    expect(seen.single.changedUids, <String>{'a'});
+  });
+
   test('一次碰到的行太多时整表重读（结果与整表读一致）', () async {
     final VideoLibraryProjection projection = VideoLibraryProjection.of(db);
     await projection.current();

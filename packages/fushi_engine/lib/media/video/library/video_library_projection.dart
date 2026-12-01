@@ -15,8 +15,9 @@
 // 每个库连接一份（[VideoLibraryProjection.of]），app 与 fushi_server 都用同一个入口。
 import 'dart:async';
 
-import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
+import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery, Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:meta/meta.dart';
 
 /// 视频库行的一份不可变快照。
@@ -26,13 +27,16 @@ final class VideoLibrarySnapshot {
     required List<VideoBookRow> rows,
     required this.revision,
     required this.changedUids,
+    required Map<String, VideoBookRow> previousByUid,
     required this.uidSetChanged,
-  }) : rows = List<VideoBookRow>.unmodifiable(rows),
+  }) : previousByUid = Map<String, VideoBookRow>.unmodifiable(previousByUid),
+       rows = List<VideoBookRow>.unmodifiable(rows),
        byUid = Map<String, VideoBookRow>.unmodifiable(<String, VideoBookRow>{
          for (final VideoBookRow row in rows) row.bookUid: row,
        });
 
-  /// 全部行。顺序 = 首次被看见的顺序（整表读时的表序，之后新增的接在末尾）。
+  /// 全部行。顺序 = 首次被看见的顺序（整表读时的表序，之后新增的接在末尾；uid 改名
+  /// 是「删旧加新」，也接在末尾）。与 rowid 序不保证一致，要排序的消费方自己排。
   final List<VideoBookRow> rows;
 
   /// 按 uid 索引的同一批行。
@@ -44,8 +48,27 @@ final class VideoLibrarySnapshot {
   /// 相对上一份快照变了（新增 / 改动 / 删除）的 uid；null = 整表重读得来。
   final Set<String>? changedUids;
 
+  /// [changedUids] 里每个 uid 在上一份快照里的行；新增的行不在其中。整表重读为空。
+  ///
+  /// 消费方据此只对自己关心的列起反应（例：缺封面回填只看「新增 / 封面被清空 /
+  /// 视频路径变了」，不因每秒一次的断点写入排活）。
+  final Map<String, VideoBookRow> previousByUid;
+
   /// 相对上一份快照新增或删除了行（uid 集合变了）。整表重读一律视为变了。
   final bool uidSetChanged;
+
+  /// 相对上一份快照，是否有行在 [differs] 关心的列上变了（[differs] 收到变更前 / 后
+  /// 的行，新增时前者为 null、删除时后者为 null）。整表重读一律视为变了。
+  bool changedWhere(
+    bool Function(VideoBookRow? before, VideoBookRow? after) differs,
+  ) {
+    final Set<String>? changed = changedUids;
+    if (changed == null) return true;
+    for (final String uid in changed) {
+      if (differs(previousByUid[uid], byUid[uid])) return true;
+    }
+    return false;
+  }
 }
 
 /// 视频库行读缓存，见文件头。
@@ -95,7 +118,11 @@ final class VideoLibraryProjection {
   Future<List<VideoBookRow>> rows() async => (await current()).rows;
 
   /// 订阅快照：先发一份当前快照（已加载过就立即发，否则等首次加载），之后每次库行
-  /// 变化发一份新的。加载失败经错误事件送达；投影被撤（[release]）时流结束。
+  /// 变化发一份新的。投影被撤（[release]）时流结束。
+  ///
+  /// 加载失败经错误事件送达：这是给要**画状态**的订阅方（库页首屏）的——它据此收起
+  /// 骨架、按空库画。下一次库写入或任意 [current] 调用会再试，成功后照常发快照。
+  /// 只要「变了就重算」信号的订阅方用 [changes]。
   Stream<VideoLibrarySnapshot> watch() {
     StreamSubscription<VideoLibrarySnapshot>? inner;
     late final StreamController<VideoLibrarySnapshot> out;
@@ -113,6 +140,31 @@ final class VideoLibraryProjection {
         _sync().ignore();
       },
       // 手动 controller（不用 async*）：订阅取消必须能收敛（BUG-834）。
+      onCancel: () async => inner?.cancel(),
+    );
+    return out.stream;
+  }
+
+  /// 订阅之后的每次库行变化（不重放当前快照、首次加载也不算变化，适合「变了就重算」
+  /// 的信号订阅方，它们订阅时已经自己对齐过一次）。加载失败不作为错误事件送达——读缓存在 [_drain]
+  /// 一处记日志，下一次库写入或 [current] 调用会再试；投影被撤时流结束。
+  Stream<VideoLibrarySnapshot> changes() {
+    StreamSubscription<VideoLibrarySnapshot>? inner;
+    late final StreamController<VideoLibrarySnapshot> out;
+    out = StreamController<VideoLibrarySnapshot>(
+      onListen: () {
+        inner = _published.stream.listen(
+          (VideoLibrarySnapshot snapshot) {
+            // 首次加载不是「变化」（订阅方自己对齐过当前状态）；之后的整表重读
+            // （日志失效等）照常算变化。
+            if (snapshot.revision > 1) out.add(snapshot);
+          },
+          onError: (Object _, StackTrace _) {},
+          onDone: out.close,
+        );
+        // 挂上表级监听（首次订阅时库可能还没人读过）；失败已在 [_drain] 记过。
+        _sync().ignore();
+      },
       onCancel: () async => inner?.cancel(),
     );
     return out.stream;
@@ -139,6 +191,8 @@ final class VideoLibraryProjection {
         await _step();
       }
     } catch (error, stack) {
+      // 唯一记日志处：[watch] 的订阅方另收错误事件画状态，[changes] 的不收。
+      engineLog.log('VideoLibraryProjection.load', error, stack);
       if (!_published.isClosed) _published.addError(error, stack);
       rethrow;
     } finally {
@@ -185,6 +239,7 @@ final class VideoLibraryProjection {
         rows: rows,
         revision: (_snapshot?.revision ?? 0) + 1,
         changedUids: null,
+        previousByUid: const <String, VideoBookRow>{},
         uidSetChanged: true,
       ),
     );
@@ -199,6 +254,7 @@ final class VideoLibraryProjection {
       for (final VideoBookRow row in fresh) row.bookUid: row,
     };
     final Set<String> changed = <String>{};
+    final Map<String, VideoBookRow> previous = <String, VideoBookRow>{};
     bool uidSetChanged = false;
     final List<VideoBookRow> rows = <VideoBookRow>[];
     for (final VideoBookRow row in base.rows) {
@@ -209,10 +265,14 @@ final class VideoLibraryProjection {
       final VideoBookRow? next = freshByUid.remove(row.bookUid);
       if (next == null) {
         changed.add(row.bookUid);
+        previous[row.bookUid] = row;
         uidSetChanged = true;
         continue;
       }
-      if (next != row) changed.add(row.bookUid);
+      if (next != row) {
+        changed.add(row.bookUid);
+        previous[row.bookUid] = row;
+      }
       rows.add(next);
     }
     for (final VideoBookRow added in freshByUid.values) {
@@ -227,6 +287,7 @@ final class VideoLibraryProjection {
         rows: rows,
         revision: base.revision + 1,
         changedUids: changed,
+        previousByUid: previous,
         uidSetChanged: uidSetChanged,
       ),
     );
@@ -244,3 +305,23 @@ final class VideoLibraryProjection {
     unawaited(_published.close());
   }
 }
+
+/// 视频卡 / 「继续观看」这类展示面关心的列有没有变（[VideoLibrarySnapshot.changedWhere]
+/// 的判据）。新增 / 删除一律算变。只排除**播放配置**列（字幕来源 / 格式 / 内嵌轨、
+/// 音轨、语言、字幕延迟）——它们只在播放页里用，改了不该让首页、小组件、伴屏重算；
+/// 以后新增的列默认算展示相关（宁可多算一次，不漏刷新）。
+bool videoBookDisplayDiffers(VideoBookRow? before, VideoBookRow? after) {
+  if (before == null || after == null) return before != after;
+  return _withoutPlaybackConfig(before) != _withoutPlaybackConfig(after);
+}
+
+VideoBookRow _withoutPlaybackConfig(VideoBookRow row) => row.copyWith(
+  language: const Value<String?>(null),
+  subtitleSource: const Value<String?>(null),
+  secondarySubtitleSource: const Value<String?>(null),
+  subtitleFormat: const Value<String?>(null),
+  embeddedSubtitleTrack: const Value<int?>(null),
+  audioTrackId: const Value<String?>(null),
+  delayMs: 0,
+  secondaryDelayMs: const Value<int?>(null),
+);

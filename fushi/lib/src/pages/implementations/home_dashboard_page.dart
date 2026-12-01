@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
@@ -1130,11 +1131,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     unawaited(_loadServerContinue());
     // 阅读/观看/导入写库 → 表级变更 → 防抖后重查聚合，首页自动刷新（竞态无关：
     // 信号在写入 commit 后才发，重查读到的是已落库数据）。
-    _dataChangeSub = ref
-        .read(appProvider)
-        .database
-        .watchDashboardDataChanges()
-        .listen((_) => _scheduleReload());
+    _dataChangeSub = watchHomeDataChanges(
+      ref.read(appProvider).database,
+    ).listen((_) => _scheduleReload());
     final FushiDatabase db = ref.read(appProvider).database;
     _profileChangeSub = db
         .tableUpdates(
@@ -1149,7 +1148,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // P4：游戏改名/刮削（库页写穿 galgames 表后 GalgameRepository.load() 通知）
     // 也要刷新日明细/时间轴的游戏显示名——galgames 表不在
     // watchDashboardDataChanges 的表集里，走仓储 ChangeNotifier 这条既有通道
-    // 与视频（videoBooks 表级信号）对齐失效语义。
+    // 与视频（书库行读缓存的展示变化，见 watchHomeDataChanges）对齐失效语义。
     _galgameRepo = ref.read(appProvider).galgameRepo
       ..addListener(_scheduleReload);
     // Bangumi 同步状态：outbox 与偏好都不在 watchDashboardDataChanges 的表集里，

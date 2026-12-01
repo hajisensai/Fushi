@@ -23,6 +23,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -164,9 +165,9 @@ class WidgetSnapshotSource {
     if (!enabled || _started || !_isActive()) return;
     _started = true;
     final AppModel appModel = _ref.read(appProvider);
-    _dataSubscription = appModel.database.watchDashboardDataChanges().listen(
-      (_) => requestRefresh(),
-    );
+    _dataSubscription = watchHomeDataChanges(
+      appModel.database,
+    ).listen((_) => requestRefresh());
     _srsSubscription = _ref.listenManual<int>(
       srsRevisionProvider,
       (int? _, int __) => requestRefresh(),

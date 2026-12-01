@@ -3574,11 +3574,12 @@ class _HomePageState extends BasePageState<HomePage>
           ),
         );
         // 库里多了 / 少了视频（任意入库路径）才重算；断点等列更新不影响获取状态。
+        // 读缓存加载失败由它自己记日志、下次写入再试，这里只收变化。
         subscriptions.add(
           VideoLibraryProjection.of(appModelNoUpdate.database)
-              .watch()
+              .changes()
               .where((VideoLibrarySnapshot s) => s.uidSetChanged)
-              .listen((_) => unawaited(emit()), onError: (Object _) {}),
+              .listen((_) => unawaited(emit())),
         );
         _videoLibraryRefreshSignal.addListener(onLibraryRefresh);
         unawaited(emit());

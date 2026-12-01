@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
     show AudiobookPlayerController;
 import 'package:fushi/src/media/audiobook/audiobook_session.dart'
@@ -319,9 +320,9 @@ final Provider<CompanionBridge> companionBridgeProvider =
                 .listen((_) => bridge.notifySettingsChanged()),
           )
           ..add(
-            db.watchDashboardDataChanges().listen(
-              (_) => bridge.notifyLibraryChanged(),
-            ),
+            watchHomeDataChanges(
+              db,
+            ).listen((_) => bridge.notifyLibraryChanged()),
           );
         bridge.start();
       }

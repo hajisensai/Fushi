@@ -102,6 +102,60 @@ void main() {
     expect(extracted, <String>['a']);
   });
 
+  test('缺封面行的断点 / 播放时刻 / 看完写入不排活；视频路径变了才重排', () async {
+    // 流 URL 行（IPTV / 在线源）没有封面，播放时每秒一次断点写入。
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: 'stream',
+        title: 'stream',
+        videoPath: 'https://example.invalid/live.m3u8',
+      ),
+    );
+    // 本地行抽帧失败（被失败账本拦住），同样一直缺封面。
+    final File broken = File(p.join(temp.path, 'broken.mp4'))
+      ..writeAsBytesSync(<int>[0]);
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: 'broken',
+        title: 'broken',
+        videoPath: broken.path,
+      ),
+    );
+    maintenance.extractCover =
+        ({required String videoPath, required String bookUid}) async {
+          extracted.add(bookUid);
+          return null;
+        };
+    maintenance.start();
+    await settle();
+    expect(extracted, <String>['broken']);
+    final int passesAfterStart = maintenance.passCount;
+
+    for (int i = 1; i <= 5; i++) {
+      await db.updateVideoBookPosition('stream', i * 1000, playedAt: i);
+      await db.updateVideoBookPosition('broken', i * 1000, playedAt: i);
+      await settle();
+    }
+    await db.customStatement(
+      'UPDATE video_books SET completed_at = 1 WHERE book_uid = ?',
+      <Object?>['broken'],
+    );
+    await settle();
+    expect(maintenance.passCount, passesAfterStart);
+    expect(extracted, <String>['broken']);
+
+    // 视频路径变了（换了文件）：值得再试一次。
+    final File replaced = File(p.join(temp.path, 'replaced.mp4'))
+      ..writeAsBytesSync(<int>[0, 1]);
+    await db.customStatement(
+      'UPDATE video_books SET video_path = ? WHERE book_uid = ?',
+      <Object?>[replaced.path, 'broken'],
+    );
+    await settle();
+    expect(maintenance.passCount, passesAfterStart + 1);
+    expect(extracted, <String>['broken', 'broken']);
+  });
+
   test('已有可用封面、流 URL 行都不抽帧', () async {
     final File cover = File(p.join(temp.path, 'has.jpg'))
       ..writeAsBytesSync(<int>[1]);

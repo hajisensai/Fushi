@@ -4,11 +4,13 @@
 // （`listForShelf` 每次列出都可能回写库），缺封面抽帧回填由页面 initState / 刷新 /
 // 刮削回调触发、靠 `mounted` 收尾，页面不在就不补、页面重建就重来。
 //
-// 现在维护是库连接级的服务：宿主（app 的主进程、fushi_server）开库后 [start] 一次，
-// 换库 / 关库时 [VideoLibraryMaintenance.release]。触发全部来自数据：
+// 现在维护是库连接级的服务：app 的库会话（`AppModel` 开库处）开库后 [start] 一次，
+// 换库 / 关库时 [VideoLibraryMaintenance.release]。fushi_server 只读书库行读缓存
+// （互联 host 清单），不跑这份维护（无头宿主的封面回填另记 BUG-5704）。触发全部来自数据：
 // - 启动：路径自愈 + 全库缺封面回填 + 存量内容指纹补算；
-// - 书库行读缓存（[VideoLibraryProjection]）每次变化：新增 / 改动后缺封面的本地行
-//   排进回填队列（入库、刮削清理封面、拆集……任何写入方都不用记得通知谁）；
+// - 书库行读缓存（[VideoLibraryProjection]）的变化里，**与封面相关**的那些：新增行、
+//   封面从有变空、视频路径变了，且变化后缺封面（入库、刮削清理封面、拆集……任何写入方
+//   都不用记得通知谁）。播放每秒一次的断点 / 时刻 / 看完标记写入不排活；
 // - 用户显式刷新：[requestFullPass] 清失败账本再全库过一遍。
 //
 // 读路径不再写库；书架看到的新封面由读缓存按 uid 增量带上，不用整表重列。
@@ -82,6 +84,10 @@ final class VideoLibraryMaintenance {
   final Set<String> _pendingUids = <String>{};
   Future<void>? _running;
 
+  /// 已进入的轮次数（被门挡回的也算）。测试据此断言「这次写入没有排活」。
+  @visibleForTesting
+  int passCount = 0;
+
   /// 当前这一轮（含排队中的后续轮）跑完。没有在跑时立即完成。测试与诊断用。
   @visibleForTesting
   Future<void> get idle => _running ?? Future<void>.value();
@@ -92,12 +98,9 @@ final class VideoLibraryMaintenance {
     _started = true;
     // 搬家识别：给还没有内容指纹的本地视频补算（进程内一次，见仓库方法注释）。
     unawaited(_repo.backfillContentFingerprintsOncePerProcess());
-    _rows = VideoLibraryProjection.of(_db).watch().listen(
-      _onRows,
-      // 读缓存加载失败（库正在关等）已由读缓存的订阅方各自呈现；维护只是不补。
-      onError: (Object error, StackTrace stack) =>
-          engineLog.logDiagnostic('VideoLibraryMaintenance.rows', error),
-    );
+    // 只要订阅之后的变化：启动这一轮整库已覆盖当前状态。读缓存加载失败由它自己记，
+    // 这里不收错误事件。
+    _rows = VideoLibraryProjection.of(_db).changes().listen(_onRows);
     _schedule(full: true);
   }
 
@@ -110,11 +113,12 @@ final class VideoLibraryMaintenance {
 
   void _onRows(VideoLibrarySnapshot snapshot) {
     final Set<String>? changed = snapshot.changedUids;
-    if (changed == null) return; // 整表重读：启动那一轮已覆盖。
-    final Iterable<String> missing = changed.where((String uid) {
-      final VideoBookRow? row = snapshot.byUid[uid];
-      return row != null && _lacksCoverPath(row);
-    });
+    // 整表重读（日志失效 / 一次变更太多）：拿不到逐行前后对比，按整库一轮补。
+    if (changed == null) return _schedule(full: true);
+    final Iterable<String> missing = changed.where(
+      (String uid) =>
+          _coverWorkNeeded(snapshot.previousByUid[uid], snapshot.byUid[uid]),
+    );
     if (missing.isEmpty) return;
     _pendingUids.addAll(missing);
     _schedule(full: false);
@@ -147,6 +151,7 @@ final class VideoLibraryMaintenance {
 
   /// 跑一轮；被刮削资料清理的门挡回（没做）时返回 false。
   Future<bool> _runPass({required bool full, required Set<String> uids}) async {
+    passCount++;
     if (VideoScrapeOperationGate.isMaintenanceActive) return false;
     try {
       return await _db.runBackgroundWork<bool>('video.libraryMaintenance', (
@@ -173,6 +178,15 @@ final class VideoLibraryMaintenance {
     _stopped = true;
     unawaited(_rows?.cancel());
     _rows = null;
+  }
+
+  /// 一行从 [before] 变成 [after] 后要不要排回填：变化后缺封面，且这次变化是新增行、
+  /// 封面从有变空、或视频路径变了。断点 / 播放时刻 / 看完标记等列更新不排——没封面的
+  /// 流 URL 行播放时每秒都有一次断点写入，不能每秒拿一次操作租约、读一次库。
+  static bool _coverWorkNeeded(VideoBookRow? before, VideoBookRow? after) {
+    if (after == null || !_lacksCoverPath(after)) return false;
+    if (before == null) return true;
+    return !_lacksCoverPath(before) || before.videoPath != after.videoPath;
   }
 
   static bool _lacksCoverPath(VideoBookRow row) {

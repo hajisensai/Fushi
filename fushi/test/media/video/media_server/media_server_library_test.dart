@@ -358,6 +358,7 @@ void main() {
       }
 
       await flush();
+      expect(signals, 0, reason: '首次加载不算变化：订阅方自己读一次当前在库状态');
       expect(await library.addToLibrary(browser, series), 3);
       await flush();
       expect(signals, greaterThan(0), reason: '加入要通知压在栈里的详情页');

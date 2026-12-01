@@ -42,6 +42,50 @@ void main() {
 
   String normalized(String path) => path.replaceAll(r'\', '/');
 
+  /// 识别 `video_books` 出现在任意表级监听里的写法：`tableUpdates(...)` /
+  /// `TableUpdateQuery.onTable(...)` / `onAllTables(...)` / `onTableName(...)` 的实参里
+  /// 有它，或一条语句里既有 `.watch()` / `.watchSingle()` / `.watchSingleOrNull()`
+  /// 又提到它（`select(videoBooks)`、`readsFrom: {videoBooks}`、SQL 里的表名）。
+  bool watchesVideoBooks(String source) {
+    final RegExp table = RegExp(r'\bvideoBooks\b|\bvideo_books\b');
+    final RegExp watch = RegExp(r'\.watch(?:Single(?:OrNull)?)?\(\)');
+    for (final RegExpMatch call in RegExp(
+      r'(?:\btableUpdates|TableUpdateQuery\.(?:onTable|onAllTables|onTableName))\(',
+    ).allMatches(source)) {
+      int depth = 1;
+      int i = call.end;
+      while (i < source.length && depth > 0) {
+        final String c = source[i];
+        if (c == '(') depth++;
+        if (c == ')') depth--;
+        i++;
+      }
+      if (table.hasMatch(source.substring(call.end, i))) return true;
+    }
+    for (final String statement in source.split(';')) {
+      if (watch.hasMatch(statement) && table.hasMatch(statement)) return true;
+    }
+    return false;
+  }
+
+  /// 整表读视频行的调用点数：`allVideoBooks()` 字面量，加上它的仓储包装
+  /// `VideoBookRepository.listAll()`（按接收者认：`VideoBookRepository(...)`、惯用的
+  /// 仓储变量名，以及仓储类内部的裸调用）。
+  final RegExp repoListAll = RegExp(
+    r'(?:VideoBookRepository\([^()]*\)|\b(?:repo|_repo|_videoRepo|_repository|'
+    r'repository|_videos|widget\.repo))\.listAll\(\)',
+  );
+  int fullTableReads(String path, String source) {
+    int count =
+        'allVideoBooks()'.allMatches(source).length +
+        repoListAll.allMatches(source).length;
+    if (path.endsWith('/media/video/video_book_repository.dart')) {
+      // 仓储内部的裸调用（减去定义本身那一处）。
+      count += RegExp(r'(?<![.\w])listAll\(\)').allMatches(source).length - 1;
+    }
+    return count;
+  }
+
   /// 去掉注释行后的源码（注释里讲历史沿革可以提旧名字）。
   String code(File file) => file
       .readAsLinesSync()
@@ -49,22 +93,45 @@ void main() {
       .join('\n');
 
   test('只有书库行读缓存对 video_books 挂表级监听', () {
-    final RegExp tableWatch = RegExp(
-      r'TableUpdateQuery\.onTable\(\s*(?:\w+\.)?videoBooks\b',
-    );
     final List<String> offenders = <String>[
       for (final File file in dartSources())
         if (normalized(file.path) != projectionFile &&
-            tableWatch.hasMatch(code(file)))
+            watchesVideoBooks(code(file)))
           normalized(file.path),
     ];
     expect(
       offenders,
       isEmpty,
       reason:
-          '要跟着视频库行变化走，订阅 VideoLibraryProjection.of(db).watch()；'
-          '不要再对 video_books 挂表级监听后整表重查',
+          '要跟着视频库行变化走，订阅 VideoLibraryProjection.of(db).watch() / '
+          'changes()（首页类信号用 watchHomeDataChanges）；不要再对 video_books '
+          '挂表级监听（tableUpdates / onTable / onAllTables / .watch() / readsFrom）',
     );
+  });
+
+  test('表级监听识别器认得出每一种写法（防守卫自己失效）', () {
+    const List<String> caught = <String>[
+      'db.tableUpdates(TableUpdateQuery.onTable(db.videoBooks)).listen(f);',
+      'tableUpdates(TableUpdateQuery.onAllTables(<X>[a, videoBooks])).listen(f);',
+      'tableUpdates(TableUpdateQuery.onTableName(\'video_books\')).listen(f);',
+      'final s = select(videoBooks).watch();',
+      '(select(videoBooks)..where((t) => t.x)).watchSingleOrNull();',
+      'customSelect(\'SELECT 1\', readsFrom: {videoBooks}).watch();',
+      'customSelect(\'SELECT * FROM video_books\').watch();',
+    ];
+    for (final String snippet in caught) {
+      expect(watchesVideoBooks(snippet), isTrue, reason: snippet);
+    }
+    const List<String> allowed = <String>[
+      // 发通知不是监听。
+      'notifyUpdates({TableUpdate.onTable(videoBooks, kind: k)});',
+      'select(videoBooks).get();',
+      'tableUpdates(TableUpdateQuery.onTable(db.preferences)).listen(f);',
+      'VideoLibraryProjection.of(db).watch().listen(f);',
+    ];
+    for (final String snippet in allowed) {
+      expect(watchesVideoBooks(snippet), isFalse, reason: snippet);
+    }
   });
 
   test('删掉的整表信号流与自愈式读路径不许回来', () {
@@ -80,17 +147,19 @@ void main() {
   });
 
   test('整表读视频行的调用点只减不增（展示类读取走读缓存）', () {
-    // 2026-12-01 基线。读缓存自己的整表重读不计（它就是唯一该整表读的展示源）；
-    // 写路径 / 迁移 / 备份需要事务内一致读，留在这里。新增展示类读取请改用
-    // `VideoLibraryProjection.of(db).rows()`；迁走一处就把基线调小。
-    const int baseline = 53;
+    // 基线 = 当前精确值（不留可新增的名额）。读缓存自己的整表重读不计（它就是唯一
+    // 该整表读的展示源）；写路径 / 迁移 / 备份 / 刮削规划需要与写入一致的读，留在
+    // 这里。新增展示类读取请改用 `VideoLibraryProjection.of(db).rows()`；迁走一处就
+    // 把基线调小，多了少了都红。
+    const int baseline = 82;
     int count = 0;
     for (final File file in dartSources()) {
-      if (normalized(file.path) == projectionFile) continue;
-      if (normalized(file.path).startsWith('../packages/fushi_core/')) continue;
-      count += 'allVideoBooks()'.allMatches(code(file)).length;
+      final String path = normalized(file.path);
+      if (path == projectionFile) continue;
+      if (path.startsWith('../packages/fushi_core/')) continue;
+      count += fullTableReads(path, code(file));
     }
-    expect(count, lessThanOrEqualTo(baseline));
+    expect(count, baseline);
   });
 
   test('库页订阅书库行读缓存并在 dispose 取消（BUG-793）', () {

@@ -82,7 +82,7 @@ Future<List<CompanionContinueCandidate>> collectCompanionContinueCandidates(
 /// `onSourceExit`), several awaits after the top context already went back to
 /// "none" and the summary was collected, so the summary showed the progress
 /// from before the reading session. Collections are triggered by the
-/// database's own change stream (`watchDashboardDataChanges`), so the data
+/// database's own change stream (`watchHomeDataChanges`), so the data
 /// they read must come from the same place.
 Future<List<CompanionContinueCandidate>> _bookCandidates(
   AppModel appModel,
