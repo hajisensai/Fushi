@@ -77,8 +77,8 @@ void main() {
 
     test('时长随刚度单调：fast < default < slow；没有超过 500ms 的 token', () {
       for (final FushiMotionScheme scheme in <FushiMotionScheme>[
-        FushiMotionScheme.expressive,
-        FushiMotionScheme.apple,
+        FushiMotionScheme.preset(apple: false),
+        FushiMotionScheme.preset(apple: true),
       ]) {
         expect(
           scheme.spatialFast.duration < scheme.spatialDefault.duration,
@@ -120,10 +120,13 @@ void main() {
       );
       expect(snappy.dampingRatio, closeTo(0.85, 1e-9));
       expect(
-        FushiMotionScheme.apple.spatialDefault.stiffness,
+        FushiMotionScheme.preset(apple: true).spatialDefault.stiffness,
         closeTo(snappy.stiffness, 0.01),
       );
-      expect(FushiMotionScheme.apple.effectsDefault.dampingRatio, 1);
+      expect(
+        FushiMotionScheme.preset(apple: true).effectsDefault.dampingRatio,
+        1,
+      );
     });
   });
 
@@ -204,7 +207,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(material.spatialDefault, FushiSprings.spatialDefault);
       expect(material.enabled, isTrue);
-      expect(apple.spatialDefault, FushiMotionScheme.apple.spatialDefault);
+      expect(
+        apple.spatialDefault,
+        FushiMotionScheme.preset(apple: true).spatialDefault,
+      );
     });
 
     for (final (String name, bool eink, bool reduce) in <(String, bool, bool)>[

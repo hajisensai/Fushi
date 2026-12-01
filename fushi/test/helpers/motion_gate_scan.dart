@@ -10,18 +10,24 @@
 /// 才算门控——
 ///
 /// - `fushiMotionDuration(…)`、链上带 `.fushiMotion`、`FushiMotionScheme.of(…)`
-///   （都经 `fushiMotionEnabled` 一处判据），声明类型是 `FushiMotionScheme` 的变量；
+///   （都经 `fushiMotionEnabled` 一处判据），声明类型是 `FushiMotionScheme` 的变量
+///   （按类型信任成立的前提：`FushiMotionScheme` 的构造与未降级预设都是库私有，
+///   lib 里只能经 `FushiMotionScheme.of` / `context.fushiMotion` 拿到实例）；
 /// - `Duration.zero`；
 /// - `fushiMotionEnabled(ctx) ? … : Duration.zero`（同一判据的手写形式，反向亦可）；
 /// - 解析到的声明的**全部来源**都已门控：局部变量 = 初值 + 作用域内全部改写；
 ///   字段 = 初值 + 构造初始化列表 + 本类（含 extension / part）里全部
-///   `name =` / `this.name =` 改写，构造形参 `this.name` 一律算未门控（调用方传什么
-///   都行）；getter / 返回 Duration 的函数 = 全部 return 值。
+///   `name =` / `this.name =` 改写 + 库内任何 `<别的对象>.name =` / `..name =` 改写
+///   （未解析 AST 认不出目标对象的类型，同名字段一律都算来源，宁可误红），构造形参
+///   `this.name` 一律算未门控（调用方传什么都行）；getter / 返回 Duration 的函数 =
+///   全部 return 值。
 ///
 /// 一律算未门控：形参（门控放在消费处）、`widget.x`、原始 token（`FushiMotion.*` /
 /// `Durations.*` / `FushiSprings.*` / `fushiMd3StateDuration`）、`Duration(` 字面量、
-/// 别的文件里的常量、循环变量、解析不出来源的值。三元 / `??` / switch 表达式的每个
-/// 分支分别判定；`*` `/` `~/` 的右操作数是倍数，不算时长来源。
+/// 别的文件里的常量、循环变量、解析不出来源的值。三元 / `??` / `+` / `-` / switch
+/// 表达式的每个分支、赋值右侧、return 值都是时长来源，**每一个**都要能证明已门控
+/// （任一来源解析不出就整体未门控，不被已门控的兄弟分支吞掉）；`*` `/` `~/` 的右
+/// 操作数是倍数，不算时长来源。
 library;
 
 import 'package:analyzer/dart/analysis/utilities.dart';
@@ -55,19 +61,22 @@ class UngatedMotionArg {
 }
 
 /// 吃时长实参的动画原语：隐式动画、补间、控制器（含 `AnimationController.unbounded`
-/// 等具名构造）、滚动动画、对话框嵌入动画、liquid_glass 弹簧。`AnimationStyle(…)`
+/// 等具名构造与 `repeat(period:)`）、滚动动画、对话框嵌入动画、liquid_glass 弹簧。`AnimationStyle(…)`
 /// 是样式对象的**定义**（token 层），门控在它被路由 / 弹层消费处（BUG-5709），不在
 /// 这里扫。
 final RegExp motionPrimitiveCall = RegExp(
   r'^(?:\w*Animated\w*|AnimationController(?:\.\w+)?|TweenAnimationBuilder|'
-  r'animateTo|ensureVisible|animateToPage|nextPage|'
+  r'repeat|animateTo|ensureVisible|animateToPage|nextPage|'
   r'previousPage|Dialog|Dialog\.fullscreen|GlassSpring\.\w+)$',
 );
 
 /// 实参名本身就表明是动画时长（任何调用都算）：`transitionDuration`、
 /// `insetAnimationDuration`、`animationDuration`、`controlsTransitionDuration` …
 final RegExp _animationNamedArg = RegExp(r'[Aa]nimation|[Tt]ransition');
-final RegExp _durationArg = RegExp(r'^\w*[Dd]uration$');
+
+/// 时长实参名：`…duration` / `…Duration`，以及 `AnimationController.repeat` 的
+/// `period`（一轮的时长；null = 沿用控制器已门控的 duration）。
+final RegExp _durationArg = RegExp(r'^(?:\w*[Dd]uration|period)$');
 
 /// 路由 / 转场类重写的时长 getter（`ModalRoute.transitionDuration` 等）。
 final RegExp _transitionGetter = RegExp(r'^(?:reverse)?[Tt]ransitionDuration$');
@@ -81,7 +90,9 @@ const Set<String> _rawTokenOwners = <String>{
 };
 const Set<String> _rawTokenNames = <String>{'fushiMd3StateDuration'};
 
-const String _neutral = '\u0000neutral';
+/// 解析回到正在求值的声明（`d = d * 2`、互相引用的 getter）：这条来源不带来新
+/// 信息，由同一声明的其余来源决定；全部来源都是回环则未门控。
+const String _cycle = '\u0000cycle';
 
 /// 门控入口：`fushiMotionDuration(context, d)` 与路由时长 getter 用的
 /// `fushiRouteMotionDuration(route, d)`（取 route 所在 Navigator 的 context，同一判据）。
@@ -259,7 +270,8 @@ class _Library {
   /// 库内类型声明，查父类 / mixin / extension on 类型的成员用。
   final Map<String, AstNode> types = <String, AstNode>{};
 
-  /// 赋值目标名（`name =` / `this.name =`）→ 赋值表达式。
+  /// 赋值目标的成员名（`name =` / `this.name =` / `x.name =` / `..name =`）→
+  /// 赋值表达式。
   final Map<String, List<AssignmentExpression>> assignments =
       <String, List<AssignmentExpression>>{};
 }
@@ -277,14 +289,14 @@ class _AssignmentCollector extends RecursiveAstVisitor<void> {
   }
 }
 
-/// `name = …` / `this.name = …` 的 name；改写别的对象的属性返回 null。
-String? _assignedName(Expression lhs) {
-  if (lhs is SimpleIdentifier) return lhs.name;
-  if (lhs is PropertyAccess && lhs.target is ThisExpression) {
-    return lhs.propertyName.name;
-  }
-  return null;
-}
+/// 赋值目标的成员名：`name =`、`this.name =`、`<别的对象>.name =`、`..name =`；
+/// 下标赋值等返回 null。
+String? _assignedName(Expression lhs) => switch (lhs) {
+  SimpleIdentifier() => lhs.name,
+  PropertyAccess() => lhs.propertyName.name,
+  PrefixedIdentifier() => lhs.identifier.name,
+  _ => null,
+};
 
 class _Site {
   _Site(this.at, this.call, this.arg, this.value, {required this.allowNull});
@@ -349,7 +361,7 @@ class _SiteCollector extends RecursiveAstVisitor<void> {
             call,
             arg,
             value,
-            allowNull: arg.startsWith('reverse'),
+            allowNull: arg.startsWith('reverse') || arg == 'period',
           ),
         );
       }
@@ -489,10 +501,11 @@ class _Resolver {
   /// 站点值的判定：null = 已门控；其余 = 未门控原因。
   String? top(Expression e) {
     final String? why = expr(e);
-    return why == _neutral ? _unproven : why;
+    return why == _cycle ? _unproven : why;
   }
 
-  /// null = 已门控；[_neutral] = 不是时长来源；其余 = 未门控原因。
+  /// [e] 作为时长来源的判定：null = 已门控；[_cycle] = 回到正在求值的声明；
+  /// 其余 = 未门控原因。
   String? expr(Expression e) {
     final Expression v = _unwrap(e);
     switch (v) {
@@ -515,9 +528,9 @@ class _Resolver {
             op == TokenType.TILDE_SLASH) {
           return expr(v.leftOperand);
         }
-        return _neutral;
+        return _unproven;
       case NullLiteral():
-        return allowNull ? null : _neutral;
+        return allowNull ? null : 'null';
       case ListLiteral():
         return _all(<Expression>[
           for (final CollectionElement x in v.elements)
@@ -556,34 +569,37 @@ class _Resolver {
     }
     if (root is PrefixedIdentifier) return _identifier(root.prefix);
     if (root is SimpleIdentifier) return _identifier(root);
-    return _neutral;
+    return _unproven;
   }
 
-  /// 每个来源都要门控：任一未门控即未门控；有门控来源即门控；全是中性即中性。
+  /// 每个来源都是时长，都要能证明已门控：任一来源未门控（含解析不出来源）即
+  /// 未门控；回环来源不带新信息，跳过；没有来源 → 未门控，全是回环 → [_cycle]。
   String? _all(Iterable<Expression> sources) {
+    bool any = false;
     bool gated = false;
     for (final Expression s in sources) {
+      any = true;
       final String? why = expr(s);
       if (why == null) {
         gated = true;
-      } else if (why != _neutral) {
+      } else if (why != _cycle) {
         return why;
       }
     }
-    return gated ? null : _neutral;
+    if (gated) return null;
+    return any ? _cycle : _unproven;
   }
 
   /// [name] 的声明（词法作用域）及其来源。
   String? _identifier(SimpleIdentifier id) {
     final String name = id.name;
-    if (name == 'context' || name == 'this') return _neutral;
     final AstNode? decl = _declarationOf(name, id);
-    if (decl == null) return _neutral;
+    if (decl == null) return '$name 不在本库（别的文件的值）';
     if (_isMotionScheme(_declaredType(decl))) return null;
-    if (!visiting.add(decl)) return _neutral;
+    if (!visiting.add(decl)) return _cycle;
     try {
       final String? why = _sourcesOf(name, decl);
-      return why == null || why == _neutral ? why : '$name ← $why';
+      return why == null || why == _cycle ? why : '$name ← $why';
     } finally {
       visiting.remove(decl);
     }
@@ -599,14 +615,14 @@ class _Resolver {
       MethodDeclaration() => decl.body,
       _ => null,
     };
-    if (body == null) return _neutral;
+    if (body == null) return '$name() 不在本库（别的文件的值）';
     final TypeAnnotation? type = _declaredType(decl!);
     if (_isMotionScheme(type)) return null;
-    if (!_isDuration(type)) return _neutral;
-    if (!visiting.add(decl)) return _neutral;
+    if (!_isDuration(type)) return '$name() 不返回 Duration';
+    if (!visiting.add(decl)) return _cycle;
     try {
       final String? why = _all(_returnValues(body));
-      return why == null || why == _neutral ? why : '$name() ← $why';
+      return why == null || why == _cycle ? why : '$name() ← $why';
     } finally {
       visiting.remove(decl);
     }
@@ -619,19 +635,19 @@ class _Resolver {
       case DeclaredIdentifier():
         return '循环变量 $name';
       case CatchClauseParameter():
-        return _neutral;
+        return 'catch 变量 $name';
       case FunctionDeclaration():
-        if (!decl.isGetter) return _neutral;
+        if (!decl.isGetter) return '函数 $name 不是时长';
         return _all(_returnValues(decl.functionExpression.body));
       case MethodDeclaration():
-        if (!decl.isGetter) return _neutral;
+        if (!decl.isGetter) return '方法 $name 不是时长';
         return _all(_returnValues(decl.body));
       case VariableDeclaration():
         final List<Expression> sources = <Expression>[
           if (decl.initializer case final Expression init) init,
           for (final AssignmentExpression a
               in lib.assignments[name] ?? const <AssignmentExpression>[])
-            if (identical(_assignmentTarget(name, a), decl)) a.rightHandSide,
+            if (_assigns(name, a, decl)) a.rightHandSide,
         ];
         final AstNode? type = _fieldOwner(decl);
         if (type != null) {
@@ -654,18 +670,28 @@ class _Resolver {
         if (sources.isEmpty) return '$name 没有可证明的赋值';
         return _all(sources);
       default:
-        return _neutral;
+        return _unproven;
     }
   }
 
-  /// 赋值 [a] 的目标声明（`this.name` 取所在类型的成员）。
-  AstNode? _assignmentTarget(String name, AssignmentExpression a) {
+  /// 赋值 [a] 是否可能改写声明 [decl]：`name =` 按词法作用域解析，`this.name =`
+  /// 取所在类型的成员；改写别的对象（`s.name =` / `..name =` / `Foo.name =`）认不出
+  /// 目标类型，凡 [decl] 是字段（所在类型有这个成员）就算——同名字段有歧义时宁可
+  /// 多收来源误红，不漏。
+  bool _assigns(String name, AssignmentExpression a, AstNode decl) {
     final Expression lhs = a.leftHandSide;
-    if (lhs is SimpleIdentifier) return _declarationOf(name, lhs);
-    for (AstNode? n = a.parent; n != null; n = n.parent) {
-      if (_isTypeDecl(n)) return _memberOf(n, name, <AstNode>{});
+    if (lhs is SimpleIdentifier) {
+      return identical(_declarationOf(name, lhs), decl);
     }
-    return null;
+    if (lhs is PropertyAccess && lhs.target is ThisExpression) {
+      for (AstNode? n = a.parent; n != null; n = n.parent) {
+        if (_isTypeDecl(n)) {
+          return identical(_memberOf(n, name, <AstNode>{}), decl);
+        }
+      }
+      return false;
+    }
+    return decl is VariableDeclaration && _fieldOwner(decl) != null;
   }
 
   /// 从 [use] 往外逐层找 [name] 的声明。

@@ -418,6 +418,101 @@ class P extends ScrollPosition {
     },
   );
 
+  test(
+    'animation gate scanner: every source must be gated — unresolved siblings are not swallowed (2026-12 复审变异)',
+    () {
+      // 解析不出来源的值（别的文件的常量 / 调用 / 静态成员）和已门控的分支一起出现
+      // 时不被吞掉：三元、手写门控（条件不是 fushiMotionEnabled）、`??`、`+`、局部
+      // 变量改写、路由 getter 都逐个来源判定。
+      const String mixed = r'''
+class R extends PopupRoute<void> {
+  R(this.apple);
+  final bool apple;
+  @override
+  Duration get transitionDuration =>
+      apple ? kAppleExtern : fushiRouteMotionDuration(this, FushiMotion.short);
+}
+Widget f(BuildContext ctx, bool b) {
+  Duration d = fushiMotionDuration(ctx, FushiMotion.short);
+  d = otherFileDuration();
+  return Column(children: <Widget>[
+    AnimatedOpacity(duration: b ? fushiMotionDuration(ctx, FushiMotion.short) : kOtherFileFade),
+    AnimatedOpacity(duration: b ? Duration.zero : OtherTokens.fade),
+    AnimatedOpacity(duration: Theme.of(ctx).extension<X>()?.fade ?? fushiMotionDuration(ctx, FushiMotion.short)),
+    AnimatedOpacity(duration: fushiMotionDuration(ctx, FushiMotion.short) + kOtherFileFade),
+    AnimatedOpacity(duration: d),
+    AnimatedOpacity(duration: kOtherFileFade),
+  ]);
+}
+''';
+      expect(
+        ungatedMotionArgs(mixed).map((UngatedMotionArg h) => h.line),
+        <int>[6, 12, 13, 14, 15, 16, 17],
+      );
+      // 回环来源（`d = d * 2`）不带新信息，由其余来源决定；`+` 两侧都门控才放行。
+      const String cyclic = r'''
+Widget f(BuildContext ctx, bool b) {
+  Duration d = fushiMotionDuration(ctx, FushiMotion.short);
+  if (b) d = d * 2;
+  Duration e = fushiMotionDuration(ctx, FushiMotion.short);
+  if (b) e = e + FushiMotion.long;
+  return Column(children: <Widget>[
+    AnimatedOpacity(duration: d),
+    AnimatedOpacity(duration: e),
+    AnimatedOpacity(duration: d + fushiMotionDuration(ctx, FushiMotion.short)),
+  ]);
+}
+''';
+      expect(
+        ungatedMotionArgs(cyclic).map((UngatedMotionArg h) => h.line),
+        <int>[8],
+      );
+    },
+  );
+
+  test(
+    'animation gate scanner: fields rewritten through another object and repeat(period:) (2026-12 复审变异)',
+    () {
+      // 同库里经别的对象（含级联）改写私有字段也是字段的来源。
+      const String viaOther = r'''
+class _S extends State<W> {
+  Duration _d = Duration.zero;
+  Duration _e = Duration.zero;
+  Duration _g = Duration.zero;
+  @override
+  Widget build(BuildContext context) => Column(children: <Widget>[
+    AnimatedOpacity(duration: _d),
+    AnimatedOpacity(duration: _e),
+    AnimatedOpacity(duration: _g),
+  ]);
+}
+void retime(BuildContext context, _S s) {
+  s._d = FushiMotion.long;
+  s.._e = FushiMotion.long;
+  s._g = fushiMotionDuration(context, FushiMotion.long);
+}
+''';
+      expect(
+        ungatedMotionArgs(viaOther).map((UngatedMotionArg h) => h.line),
+        <int>[7, 8],
+      );
+      // `AnimationController.repeat(period:)` 是一轮的时长；不给 period 沿用控制器
+      // 已门控的 duration。
+      const String repeat = r'''
+void f(BuildContext context, AnimationController c) {
+  c.repeat(period: FushiMotion.long);
+  c.repeat(period: fushiMotionDuration(context, FushiMotion.long));
+  c.repeat(reverse: true);
+  c.repeat(period: null);
+}
+''';
+      expect(
+        ungatedMotionArgs(repeat).map((UngatedMotionArg h) => h.line),
+        <int>[2],
+      );
+    },
+  );
+
   test('lib/ 动画时长实参一律经 fushiMotionDuration 门控', () {
     final Map<String, List<String>> hits = <String, List<String>>{};
     for (final Map<String, String> library in _libraries().values) {
@@ -652,6 +747,12 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
   'lib/src/utils/components/glass/fushi_glass_toggles.dart': (
     count: 1,
     why: 'SegmentedButton.styleFrom 透传（样式对象，不是消费处），BUG-5709',
+  ),
+  'lib/src/utils/components/mascot_glow.dart': (
+    count: 1,
+    why:
+        '呼吸光的 repeat(period:) 循环周期（归零即除零）：只在 '
+        'fushiMotionEnabled 时 repeat，否则收掉 ticker（_syncBreath）',
   ),
   'lib/src/utils/misc/fushi_toast.dart': (
     count: 2,

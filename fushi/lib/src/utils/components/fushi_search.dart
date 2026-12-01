@@ -468,7 +468,6 @@ Future<String?> showFushiSearchView({
   }
   final String? result = await navigator.push<String>(
     _FushiSearchViewRoute(
-      motionEnabled: fushiMotionEnabled(context),
       appleFade: isGlassDesign(context)
           ? context.fushiMotion.effectsDefault
           : null,
@@ -536,12 +535,8 @@ class _FushiSearchViewRoute extends PopupRoute<String> {
     required this.config,
     required this.anchorRect,
     required this.barrierLabel,
-    required this.motionEnabled,
     required this.appleFade,
   });
-
-  /// 打开时的动效资格（墨水屏 / 系统减弱动效 → false，路由瞬开瞬关）。
-  final bool motionEnabled;
 
   /// Apple 设计系统的淡入淡出弹簧（effects，临界阻尼）；null = MD3 容器变换。
   final FushiSpringSpec? appleFade;

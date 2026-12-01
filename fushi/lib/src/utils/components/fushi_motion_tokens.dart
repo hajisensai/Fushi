@@ -213,9 +213,14 @@ abstract final class FushiSprings {
 /// );
 /// _controller.fushiSpringTo(1, m.spatialFast);
 /// ```
+///
+/// 构造与两套未降级预设都是库私有：lib 里拿到的每个实例都出自 [of]（已按
+/// `fushiMotionEnabled` 降级），所以声明类型是 [FushiMotionScheme] 的值本身就是
+/// 门控过的时长来源（动画时长门控守卫 `motion_type_token_guard_test.dart` 按类型
+/// 信任它）。
 @immutable
 class FushiMotionScheme {
-  const FushiMotionScheme({
+  const FushiMotionScheme._({
     required this.spatialFast,
     required this.spatialDefault,
     required this.spatialSlow,
@@ -225,7 +230,7 @@ class FushiMotionScheme {
   });
 
   /// Material 设计系统：M3 Expressive 弹簧（官方 [Springs]）。
-  static final FushiMotionScheme expressive = FushiMotionScheme(
+  static final FushiMotionScheme _expressive = FushiMotionScheme._(
     spatialFast: FushiSprings.spatialFast,
     spatialDefault: FushiSprings.spatialDefault,
     spatialSlow: FushiSprings.spatialSlow,
@@ -238,7 +243,7 @@ class FushiMotionScheme {
   /// （bounce 0.1–0.15，几乎看不出回弹，是 iOS 的克制手感），effects 走
   /// `.smooth`（bounce 0）。数值是 (2π/d)² 的换算结果，见
   /// [FushiSpringSpec.perceptual]。
-  static const FushiMotionScheme apple = FushiMotionScheme(
+  static const FushiMotionScheme _apple = FushiMotionScheme._(
     // d = 0.35 s, bounce 0.15
     spatialFast: FushiSpringSpec(dampingRatio: 0.85, stiffness: 322.27),
     // d = 0.5 s, bounce 0.15（SwiftUI .snappy）
@@ -264,7 +269,7 @@ class FushiMotionScheme {
   bool get enabled => spatialDefault.enabled;
 
   /// 所有 token 降级（时长归零）。
-  FushiMotionScheme get reduced => FushiMotionScheme(
+  FushiMotionScheme get reduced => FushiMotionScheme._(
     spatialFast: spatialFast.reduced,
     spatialDefault: spatialDefault.reduced,
     spatialSlow: spatialSlow.reduced,
@@ -273,12 +278,20 @@ class FushiMotionScheme {
     effectsSlow: effectsSlow.reduced,
   );
 
-  /// 当前上下文的方案：Apple 设计系统 → [apple]，其余 → [expressive]；
+  /// 当前上下文的方案：Apple 设计系统 → [_apple]，其余 → [_expressive]；
   /// 墨水屏 / 减弱动态效果 → 对应方案的 [reduced]。
   static FushiMotionScheme of(BuildContext context) {
-    final FushiMotionScheme base = isGlassDesign(context) ? apple : expressive;
+    final FushiMotionScheme base = isGlassDesign(context)
+        ? _apple
+        : _expressive;
     return fushiMotionEnabled(context) ? base : base.reduced;
   }
+
+  /// 未降级的预设本身（[apple] = Apple 设计系统，否则 Material），只给 token
+  /// 数值测试用；lib 里一律经 [of] / `context.fushiMotion` 拿。
+  @visibleForTesting
+  static FushiMotionScheme preset({required bool apple}) =>
+      apple ? _apple : _expressive;
 }
 
 /// `context.fushiMotion` 简写。
