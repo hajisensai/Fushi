@@ -319,11 +319,8 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
   static const Duration _collapseDuration = Duration(milliseconds: 190);
   static const Duration _snapDuration = Duration(milliseconds: 220);
 
-  late final AnimationController _expand = AnimationController(
-    vsync: this,
-    duration: widget.animate ? _expandDuration : Duration.zero,
-    reverseDuration: widget.animate ? _collapseDuration : Duration.zero,
-  );
+  /// 时长由 [_applyMotion] 写入（didChangeDependencies 起，首帧之前）。
+  late final AnimationController _expand = AnimationController(vsync: this);
 
   /// 此刻是否做过渡：墨水屏（[ReaderFloatingBall.animate] = false）与系统「减弱
   /// 动态效果」（MediaQuery.disableAnimations，HBK028）下一律零时长。
@@ -332,8 +329,12 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
   void _applyMotion() {
     final bool motion = widget.animate && fushiMotionEnabled(context);
     _motion = motion;
-    _expand.duration = motion ? _expandDuration : Duration.zero;
-    _expand.reverseDuration = motion ? _collapseDuration : Duration.zero;
+    _expand.duration = widget.animate
+        ? fushiMotionDuration(context, _expandDuration)
+        : Duration.zero;
+    _expand.reverseDuration = widget.animate
+        ? fushiMotionDuration(context, _collapseDuration)
+        : Duration.zero;
   }
 
   @override

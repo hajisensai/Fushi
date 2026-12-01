@@ -4033,7 +4033,7 @@ class _AppleSegmentThumbMotion extends StatelessWidget {
     final Duration lensDuration = _appleLensDuration(context);
     return TweenAnimationBuilder<Offset>(
       tween: Tween<Offset>(end: Offset(left, width)),
-      duration: slideDuration,
+      duration: fushiMotionDuration(context, slideDuration),
       curve: slideCurve,
       builder: (BuildContext context, Offset frame, Widget? _) {
         final bool sliding =

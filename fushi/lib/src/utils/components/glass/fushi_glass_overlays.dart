@@ -534,7 +534,7 @@ class _FushiGlassDialogShell extends StatelessWidget {
       role: semanticsRole,
       child: AnimatedPadding(
         padding: effectivePadding,
-        duration: insetAnimationDuration,
+        duration: fushiMotionDuration(context, insetAnimationDuration),
         curve: insetAnimationCurve,
         child: MediaQuery.removeViewInsets(
           removeLeft: true,
@@ -1270,11 +1270,14 @@ class FushiDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 嵌入动画（键盘推起时的内边距补间）随墨水屏 / 减弱动态效果归零；三条分支
+    // 共用一个门控后的时长。
+    final Duration inset = fushiMotionDuration(context, insetAnimationDuration);
     if (!isGlassDesign(context)) {
       if (_fullscreen) {
         return Dialog.fullscreen(
           backgroundColor: backgroundColor,
-          insetAnimationDuration: insetAnimationDuration,
+          insetAnimationDuration: inset,
           insetAnimationCurve: insetAnimationCurve,
           semanticsRole: semanticsRole,
           child: child,
@@ -1287,7 +1290,7 @@ class FushiDialog extends StatelessWidget {
           elevation: elevation,
           shadowColor: shadowColor,
           surfaceTintColor: surfaceTintColor,
-          insetAnimationDuration: insetAnimationDuration,
+          insetAnimationDuration: inset,
           insetAnimationCurve: insetAnimationCurve,
           insetPadding: _resolveDialogInset(context, insetPadding),
           clipBehavior: clipBehavior,
@@ -1306,7 +1309,7 @@ class FushiDialog extends StatelessWidget {
       constraints: constraints,
       clipBehavior: clipBehavior,
       semanticsRole: semanticsRole,
-      insetAnimationDuration: insetAnimationDuration,
+      insetAnimationDuration: inset,
       insetAnimationCurve: insetAnimationCurve,
       fullscreen: _fullscreen,
       child: child ?? const SizedBox.shrink(),

@@ -198,7 +198,7 @@ class _HighlightStylePageState extends State<HighlightStylePage>
       _stroke.value = 1;
       return;
     }
-    _stroke.duration = duration;
+    _stroke.duration = fushiMotionDuration(context, duration);
     _stroke.forward(from: 0);
   }
 

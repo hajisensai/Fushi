@@ -3295,7 +3295,7 @@ class FushiColorSwatch extends StatelessWidget {
       width: resolvedWidth,
       height: resolvedHeight,
       child: AnimatedContainer(
-        duration: fushiMd3StateDuration,
+        duration: fushiMotionDuration(context, fushiMd3StateDuration),
         curve: fushiMd3StateCurve,
         decoration: BoxDecoration(
           color: color,
@@ -3696,7 +3696,7 @@ class FushiSchemeSwatch extends StatelessWidget {
         children: <Widget>[
           Positioned.fill(
             child: AnimatedContainer(
-              duration: fushiMd3StateDuration,
+              duration: fushiMotionDuration(context, fushiMd3StateDuration),
               curve: fushiMd3StateCurve,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(radius + ring + gap),

@@ -3449,7 +3449,8 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
     final bool dark =
         Theme.of(context).colorScheme.brightness == Brightness.dark;
     final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
-    final bool reduceMotion = widget.duration == Duration.zero;
+    final Duration duration = fushiMotionDuration(context, widget.duration);
+    final bool reduceMotion = duration == Duration.zero;
     final bool morph = !solid && !reduceMotion;
     final GlassQuality quality = fushiGlassQuality(context, prominent: true);
     const double radius = kGlassNavBarCapsuleHeight / 2;
@@ -3536,7 +3537,7 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
               scale: scale,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: widget.width),
-                duration: widget.duration,
+                duration: duration,
                 curve: widget.curve,
                 builder: (BuildContext context, double w, Widget? _) {
                   // 宽度动画中 / 最小化时裁到胶囊内（隐藏层是定宽溢出盒）；

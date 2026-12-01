@@ -82,12 +82,17 @@ AnimatedSize(duration: motion.duration, child: x);
       final String source = maskCommentsAndStrings(
         File(_wrapper).readAsStringSync(),
       );
-      expect(_durations(source), <String>['widget.duration']);
+      // 门控放在消费处（2026-12 动效时长白名单）：先经 fushiMotionDuration，
+      // 归零时直接返回 child，不建 AnimatedSize。
+      expect(_durations(source), <String>['duration']);
       expect(
         source,
         matches(
           RegExp(
-            r'if\s*\(widget\.duration\s*==\s*Duration\.zero\)\s*\{\s*return child;\s*\}\s*return AnimatedSize\(',
+            r'final Duration duration = fushiMotionDuration\(\s*context,\s*'
+            r'widget\.duration,?\s*\);\s*'
+            r'if\s*\(duration\s*==\s*Duration\.zero\)\s*\{\s*'
+            r'(?:\s*//[^\n]*\n)*\s*return child;\s*\}\s*return AnimatedSize\(',
           ),
         ),
       );
@@ -137,7 +142,8 @@ List<String> _durations(String source) {
 // Baseline a9576e38506, after the five shared consumers were migrated.
 const Map<String, int> _legacy = <String, int>{
   'lib/src/anki/lapis_style_editor_page.dart|spring.duration': 1,
-  'lib/src/controls/control_layout_editor.dart|style.duration(220)': 1,
+  'lib/src/controls/control_layout_editor.dart|fushiMotionDuration(context,Durations.short4)':
+      1,
   'lib/src/media/audiobook/asr_local_model_dialog.dart|motion.spatialDefault.duration':
       1,
   'lib/src/media/audiobook/asr_transcribe_sheet.dart|motion.spatialDefault.duration':

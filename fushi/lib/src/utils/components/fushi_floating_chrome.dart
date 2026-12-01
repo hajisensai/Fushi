@@ -375,10 +375,11 @@ bool fushiRevealBelowFloatingChrome(
     position.minScrollExtent,
     position.maxScrollExtent,
   );
-  if (duration == Duration.zero) {
+  final Duration gated = fushiMotionDuration(target, duration);
+  if (gated == Duration.zero) {
     position.jumpTo(to);
   } else {
-    position.animateTo(to, duration: duration, curve: FushiMotion.standard);
+    position.animateTo(to, duration: gated, curve: FushiMotion.standard);
   }
   return true;
 }
@@ -1611,7 +1612,7 @@ class FushiFloatingActionsPill extends StatelessWidget {
     final FushiMotionScheme motion = context.fushiMotion;
     final FushiSpringSpec size = fushiAppleChromeSpatial(context);
     return FushiAnimatedSize(
-      duration: size.duration,
+      duration: fushiMotionDuration(context, size.duration),
       curve: size.curve,
       alignment: AlignmentDirectional.centerEnd,
       clipBehavior: Clip.none,

@@ -65,7 +65,7 @@ class _DelayedRevealState extends State<DelayedReveal> {
     if (!_revealed) return const SizedBox.shrink();
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
-      duration: widget.fadeDuration,
+      duration: fushiMotionDuration(context, widget.fadeDuration),
       curve: Curves.easeOut,
       builder: (BuildContext context, double opacity, Widget? child) =>
           Opacity(opacity: opacity, child: child),

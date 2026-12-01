@@ -739,7 +739,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
     return Center(
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(begin: 0, end: 1),
-        duration: FushiOverlayMotion.heroDuration,
+        duration: fushiMotionDuration(context, FushiOverlayMotion.heroDuration),
         curve: FushiOverlayMotion.heroSpring,
         child: body,
         builder: (BuildContext context, double v, Widget? child) =>

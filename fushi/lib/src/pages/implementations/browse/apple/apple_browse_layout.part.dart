@@ -590,18 +590,19 @@ class _AppleFadeIn extends StatefulWidget {
 
 class _AppleFadeInState extends State<_AppleFadeIn>
     with SingleTickerProviderStateMixin {
+  /// 静止在终态（value 1）；只在 didUpdateWidget 里按门控后的时长重放。
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: widget.duration,
     value: 1,
   );
 
   @override
   void didUpdateWidget(_AppleFadeIn oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _controller.duration = widget.duration;
+    final Duration duration = fushiMotionDuration(context, widget.duration);
+    _controller.duration = duration;
     if (widget.active && !oldWidget.active) {
-      if (widget.duration == Duration.zero) {
+      if (duration == Duration.zero) {
         _controller.value = 1;
       } else {
         _controller.forward(from: 0);

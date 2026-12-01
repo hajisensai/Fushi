@@ -1186,7 +1186,7 @@ class _AppleMorphDestinationState extends State<_AppleMorphDestination> {
                   behavior: HitTestBehavior.opaque,
                   onTap: widget.onSelect,
                   child: AnimatedContainer(
-                    duration: widget.fillDuration,
+                    duration: fushiMotionDuration(context, widget.fillDuration),
                     curve: FushiMotion.standard,
                     decoration: BoxDecoration(
                       color: background,
