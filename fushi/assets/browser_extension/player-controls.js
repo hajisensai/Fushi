@@ -73,11 +73,6 @@
   }
 
   // 只有显式 false 才算关——与 subtitle-panel.js applySubtitlePreferences 同型（缺省 = 开）。
-  function readBool(stored, key, dflt) {
-    var v = stored ? stored[key] : undefined;
-    return typeof v === 'boolean' ? v : dflt;
-  }
-
   // 菜单模型（纯数据，渲染与测试共用）。state:
   //   {overlayOn, replaceNative, allTracks, background, hidden, hasTrack, externalTrack}
   // 三个从属开关在总开关关掉时置灰：它们全部只在覆盖层出画时有意义，亮着会让人以为翻了有用。
@@ -305,20 +300,30 @@
 
   // ────────────────────────────── DOM 装配 ──────────────────────────────
 
+  // 开关缺省值只在 settings-manifest.js（manifest.json 先于本文件装入）；st.prefs 是读回后
+  // 归一成布尔的镜像，下面的读取直接用值，不再写字面回落。
+  var SETTINGS = globalThis.FUSHI_SETTINGS_MANIFEST;
+  var TOGGLE_PREF_KEYS = [
+    'subtitleOverlayEnabled',
+    'subtitleReplaceNative',
+    'subtitleMergeAsrSentences',
+    'subtitleOverlayAllTracks',
+    'subtitleOverlayBackground',
+    'subtitleHidden',
+    'studyTrackVideo',
+  ];
+  function readPrefs(stored) {
+    var prefs = {};
+    TOGGLE_PREF_KEYS.forEach(function (key) { prefs[key] = SETTINGS.toggle(stored, key); });
+    return prefs;
+  }
+
   var st = {
-    enabled: true,
-    prefs: {
-      subtitleOverlayEnabled: true,
-      subtitleReplaceNative: false,
-      subtitleMergeAsrSentences: false,
-      subtitleOverlayAllTracks: false,
-      subtitleOverlayBackground: true,
-      subtitleHidden: false,
-      studyTrackVideo: true,
-    },
+    enabled: SETTINGS.toggleDefault(SETTING_KEY),
+    prefs: readPrefs(null),
     // BUG-3145：字幕能力总门（netflixSubtitlePanel，缺省关）。覆盖层受它门控，「Fushi 字幕」
     // 显示开必须两者都开，否则是一个拨了也不出字的假「开」。
-    gate: false,
+    gate: SETTINGS.toggleDefault(PANEL_GATE_KEY),
     style: null,
     open: false,
     page: 'main',
@@ -756,7 +761,7 @@
   // 「Fushi 字幕」此刻是否真在出画：覆盖层开关 + 字幕能力总门（与工具栏弹窗
   // fushiOverlayToggleState 同一判据）。
   function overlayEffective() {
-    return st.prefs.subtitleOverlayEnabled !== false && st.gate === true;
+    return st.prefs.subtitleOverlayEnabled && st.gate === true;
   }
 
   function renderMain() {
@@ -764,17 +769,17 @@
     mainPageEl.textContent = '';
     var items = menuModel(Object.assign({
       overlayOn: overlayEffective(),
-      replaceNative: !!st.prefs.subtitleReplaceNative,
+      replaceNative: st.prefs.subtitleReplaceNative,
       asrMergeAvailable: site === 'youtube',
-      mergeAsr: !!st.prefs.subtitleMergeAsrSentences,
-      allTracks: !!st.prefs.subtitleOverlayAllTracks,
-      background: st.prefs.subtitleOverlayBackground !== false,
-      hidden: !!st.prefs.subtitleHidden,
+      mergeAsr: st.prefs.subtitleMergeAsrSentences,
+      allTracks: st.prefs.subtitleOverlayAllTracks,
+      background: st.prefs.subtitleOverlayBackground,
+      hidden: st.prefs.subtitleHidden,
       fullscreenAvailable: !!pageFullscreen(),
       fullscreenActive: !!document.fullscreenElement,
       hasTrack: hasTrack(),
       externalTrack: hasExternalTrack(),
-      study: st.prefs.studyTrackVideo !== false,
+      study: st.prefs.studyTrackVideo,
       maskOn: maskOn(),
       trackLabel: activeTrackLabel(),
       offsetMs: trackInfo().offsetMs,
@@ -1275,8 +1280,8 @@
     if (id === 'replaceNative') return writePrefs({ subtitleReplaceNative: !st.prefs.subtitleReplaceNative });
     if (id === 'mergeAsr') return writePrefs({ subtitleMergeAsrSentences: !st.prefs.subtitleMergeAsrSentences });
     if (id === 'allTracks') return writePrefs({ subtitleOverlayAllTracks: !st.prefs.subtitleOverlayAllTracks });
-    if (id === 'background') return writePrefs({ subtitleOverlayBackground: st.prefs.subtitleOverlayBackground === false });
-    if (id === 'study') return writePrefs({ studyTrackVideo: st.prefs.studyTrackVideo === false });
+    if (id === 'background') return writePrefs({ subtitleOverlayBackground: !st.prefs.subtitleOverlayBackground });
+    if (id === 'study') return writePrefs({ studyTrackVideo: !st.prefs.studyTrackVideo });
     if (id === 'mask') {
       var sm = subtitleMask();
       if (sm) { sm.setEnabled(!sm.state().enabled); renderMain(); }
@@ -1379,15 +1384,9 @@
 
   function adoptStored(stored) {
     var s = stored || {};
-    st.enabled = readBool(s, SETTING_KEY, true);
-    st.gate = s[PANEL_GATE_KEY] === true;
-    st.prefs.subtitleOverlayEnabled = readBool(s, 'subtitleOverlayEnabled', true);
-    st.prefs.subtitleReplaceNative = readBool(s, 'subtitleReplaceNative', false);
-    st.prefs.subtitleMergeAsrSentences = readBool(s, 'subtitleMergeAsrSentences', false);
-    st.prefs.subtitleOverlayAllTracks = readBool(s, 'subtitleOverlayAllTracks', false);
-    st.prefs.subtitleOverlayBackground = readBool(s, 'subtitleOverlayBackground', true);
-    st.prefs.subtitleHidden = readBool(s, 'subtitleHidden', false);
-    st.prefs.studyTrackVideo = readBool(s, 'studyTrackVideo', true);
+    st.enabled = SETTINGS.toggle(s, SETTING_KEY);
+    st.gate = SETTINGS.toggle(s, PANEL_GATE_KEY);
+    st.prefs = readPrefs(s);
     if (Object.prototype.hasOwnProperty.call(s, 'subtitleStyle')) st.style = s.subtitleStyle || null;
   }
 

@@ -1,0 +1,6 @@
+## BUG-5701 · video-library-page-derived-map-subscriptions
+- **报告**：2026-12-01（架构重构 H5 复审，PR #4735；审计 video-library-projection）
+- **真实性**：✅ 真问题（架构欠账，非用户可见崩溃）。H5 只把书库行收进读缓存（`VideoLibraryProjection`），库页 `fushi/lib/src/pages/implementations/home_video_page.dart` 仍自己挂四条订阅并各带防抖 / stale 标记：合集两表（`_collectionTablesSub` / `_collectionsReloadDebounce`）、刮削展示投影（`_scrapePresentationSub` / `_scrapePresentationReloadDebounce` / `_ScrapePresentationStale`）、远端断点（`_remotePositionsSub` / `_remotePositionsStale`，见 BUG-5702）、下载订阅（`_downloadSubscriptionsSub`）；合集折叠、刮削映射仍由 `_loadLibraryMaps` → `_loadLibraryMapsInner` 在页面里拼。
+- **[ ] ① 未修复** — 根本方案：这几份数据不是 `video_books` 的列，吃不了书库行快照；要像书库行一样各建库连接级读缓存（合集成员、刮削展示投影），由 engine 持有、按变更增量 patch，库页只订阅快照、派生收成吃快照的纯函数，删掉页面上的订阅 / 防抖 / stale 字段和 `_loadLibraryMaps` 的页面级拼装。依赖：刮削展示投影的变更日志已有（`readVideoScrapePresentationDelta`），合集两表要补同款 TEMP 触发器日志。清理条件：库页不再出现 `TableUpdateQuery` / `Timer` 驱动的映射重载。
+- **[ ] ② 未加自动化测试** — 落地时把 `fushi/test/pages/video_library_projection_guard_test.dart` 扩到「库页不对合集 / 刮削展示表挂表级监听」。
+- **备注**：H5 复审发现 3①，本 PR 不做（另立子任务，跨合集与刮削两个子系统）。同批清理：`FushiDatabase.notifyVideoLibraryChanged`（`packages/fushi_core/lib/src/database/database_video_domain.part.dart`）在 H5 后已无听众（首页信号改按数据订阅：行走读缓存、合集走合集两表），十几处调用点要一次删掉；其中 `video_download_pipeline_service.dart` 三处在 arch/video-intake 地盘里，等它合入后删。

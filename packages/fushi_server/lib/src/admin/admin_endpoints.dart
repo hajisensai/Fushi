@@ -151,7 +151,8 @@ abstract final class ServerOps {
         'List the review (SRS) sync devices the server has not trusted yet, per served profile: device id, name, when it first appeared, whether it is pending or rejected, and how many of its deletes / purges are held on the server until the owner trusts it in the server admin page.',
   );
 
-  static const OpSpec libraryAdd = OpSpec(
+  /// 不是 `const`：`kind` 的可选值取自种类登记（[kServerLibraryRootKinds]），运行期派生。
+  static final OpSpec libraryAdd = OpSpec(
     id: 'server.library.add',
     method: 'POST',
     pattern: '/api/admin/libraries',
@@ -160,7 +161,7 @@ abstract final class ServerOps {
         'Add a library root folder on the server (created if missing). Undo removes it again (the folder and its files stay).',
     risk: OpRisk.write,
     params: <OpParam>[
-      OpParam.string(
+      const OpParam.string(
         'path',
         description: 'Absolute folder path on the server.',
         required: true,
@@ -170,7 +171,7 @@ abstract final class ServerOps {
         description: 'What the folder holds.',
         enumValues: kServerLibraryRootKinds,
       ),
-      OpParam.string(
+      const OpParam.string(
         'id',
         description: 'Optional stable id; generated when omitted.',
       ),

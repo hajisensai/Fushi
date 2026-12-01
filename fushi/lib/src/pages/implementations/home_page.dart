@@ -43,9 +43,11 @@ import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_auto_scan.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
@@ -132,8 +134,7 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_sessio
     show MediaServerSession, MediaServerPlayRequest;
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_backends.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart'
-    show isVideoOnlineSourcesAvailable;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart'
     show MihonExtensionsPage;
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart'
@@ -217,6 +218,7 @@ import 'package:fushi_core/fushi_core.dart'
         MediaCollectionRow,
         MediaKind,
         MediaSourceRow,
+        SourceContentMode,
         SourceLibraryKind,
         VideoBookRow,
         VideoDownloadJobLifecycle,
@@ -807,19 +809,8 @@ class _HomePageState extends BasePageState<HomePage>
         _triggerFullAutoSync();
       }
       if (startupModules.isEnabled(ModuleId.video)) {
-        unawaited(
-          appModel.database.interruptStaleVideoSourceScrapeRuns().catchError((
-            Object error,
-            StackTrace stackTrace,
-          ) {
-            ErrorLogService.instance.log(
-              'HomePage.interruptStaleVideoScrapeRuns',
-              error,
-              stackTrace,
-            );
-            return 0;
-          }),
-        );
+        // 上一进程遗留的 running 刮削 run 已在 AppModel.initialise 里收成中断（与模块
+        // 开关无关：那是数据对账，不是后台任务），这里不再重复。
         // v77 之前已经存在于库中的来源不会自动重触发扫描。启动时做一次纯本地、
         // 幂等的作品索引，把旧合集/独立电影补成规范 VideoMetadataWork；否则系列页
         // 能看到临时卡片，点进详情却永远只能落到无资料的旧合集视图。
@@ -2602,7 +2593,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   /// 作品详情页「获取途径」的生产装配。合规门在这里决定传不传某个渠道：
-  /// 在线源过 [isVideoOnlineSourcesAvailable]（onlineVideoSource + Mihon 宿主），
+  /// 在线源过 [OnlineSourceKind.anime.isAvailable]（onlineVideoSource + Mihon 宿主），
   /// BT 搜索过 [StoreRestrictedCapability.downloads]，关掉的渠道整组不出现。
   List<VideoAcquisitionChannelBackend> _videoWorkAcquisitionBackends(
     VideoDiscoveryItem item,
@@ -2612,7 +2603,7 @@ class _HomePageState extends BasePageState<HomePage>
         find: (VideoMediaReference reference) =>
             _findLibraryAcquisitionHit(item),
       ),
-      if (isVideoOnlineSourcesAvailable)
+      if (OnlineSourceKind.anime.isAvailable)
         OnlineSourceAcquisitionBackend(
           targets: () =>
               mihonAnimeAcquisitionTargets(appModelNoUpdate.animeMihonManager),
@@ -3573,10 +3564,13 @@ class _HomePageState extends BasePageState<HomePage>
             (_) => unawaited(emit()),
           ),
         );
+        // 库里多了 / 少了视频（任意入库路径）才重算；断点等列更新不影响获取状态。
+        // 读缓存加载失败由它自己记日志、下次写入再试，这里只收变化。
         subscriptions.add(
-          _videoRepository.watchVideoBookUids().listen(
-            (_) => unawaited(emit()),
-          ),
+          VideoLibraryProjection.of(appModelNoUpdate.database)
+              .changes()
+              .where((VideoLibrarySnapshot s) => s.uidSetChanged)
+              .listen((_) => unawaited(emit())),
         );
         _videoLibraryRefreshSignal.addListener(onLibraryRefresh);
         unawaited(emit());
@@ -4127,8 +4121,9 @@ class _HomePageState extends BasePageState<HomePage>
     );
   }
 
-  /// BUG-5570：书库内容成片缺失时可重扫的来源：书 / 漫画来源（扫描会对照原件重建）。
-  /// 视频 / 音乐是原地播放，不在受管书库里，不在此列。库处于「已迁移只读」时一个都不扫。
+  /// BUG-5570：书库内容成片缺失时可重扫的来源：内容拷进受管库的种类
+  /// （[SourceContentMode.copiedIntoLibrary]，书 / 漫画；扫描会对照原件重建）。原地引用
+  /// 源文件的种类不在受管书库里，不在此列。库处于「已迁移只读」时一个都不扫。
   Future<List<SourceLibraryRow>> _loadLibraryRescanSources() async {
     if (appModelNoUpdate.storageReadonly.isReadonly) {
       return const <SourceLibraryRow>[];
@@ -4137,12 +4132,12 @@ class _HomePageState extends BasePageState<HomePage>
     return <SourceLibraryRow>[
       for (final SourceLibraryRow source
           in await appModelNoUpdate.database.getAllMediaSources())
-        if (switch (SourceLibraryKind.tryParse(source.mediaKind)) {
-          SourceLibraryKind.book => visibility.isEnabled(ModuleId.books),
-          SourceLibraryKind.manga => visibility.isEnabled(ModuleId.manga),
-          _ => false,
-        })
-          source,
+        if (SourceLibraryKind.tryParse(source.mediaKind)
+            case final SourceLibraryKind kind
+            when kind.contentMode == SourceContentMode.copiedIntoLibrary)
+          if (sourceKindUiOf(kind) case final SourceKindUi ui
+              when visibility.isEnabled(ui.module))
+            source,
     ];
   }
 
@@ -4160,7 +4155,8 @@ class _HomePageState extends BasePageState<HomePage>
   Future<SourceAutoScanOutcome> _runAutoSourceScan(SourceLibraryRow source) {
     final SourceLibraryScanner scanner = SourceLibraryScanner(
       appModelNoUpdate.database,
-      transcribeAudiobook: source.mediaKind == SourceLibraryKind.book.dbValue
+      transcribeAudiobook:
+          sourceKindUiOfDbValue(source.mediaKind)?.bookAudiobooks == true
           ? appModelNoUpdate.folderImportTranscribePort
           : null,
     );

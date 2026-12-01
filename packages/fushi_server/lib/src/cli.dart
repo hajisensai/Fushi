@@ -528,7 +528,7 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
     stdout.writeln('  ! $err');
   }
   final bool hasVideoRoot = rt.config.libraries.any(
-    (LibraryRootConfig l) => l.kind == 'video',
+    (LibraryRootConfig l) => l.kind == SourceLibraryKind.video,
   );
   if (hasVideoRoot && (scrape ?? rt.config.scanScrape)) {
     // 一次性命令：同步等补刮跑完再退出（只刮从未识别过的作品，见 video_scrape_host.dart）。

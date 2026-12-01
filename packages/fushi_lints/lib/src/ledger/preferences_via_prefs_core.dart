@@ -101,6 +101,12 @@ abstract final class PreferencesViaPrefsCore {
       _migration,
     ),
     Allowance(
+      'packages/fushi_core/lib/src/database/database_infra.part.dart',
+      allTables,
+      3,
+      '开库形状对账（F8）：按生成的 schema 补缺表 / 缺列 / 已声明索引，只发 DDL，不读写行',
+    ),
+    Allowance(
       'packages/fushi_core/lib/src/database/database_music_identity.part.dart',
       sql,
       2,
@@ -183,12 +189,12 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/models/app_model.dart',
       readyCheck,
-      26,
+      24,
       'AppModel 自己的装载 / 关库流程：初始化幂等与串行（重复调 initialise* 直接返回、复习写入'
           '转交等初始化完成、第二块屏控制器初始化完再起）、dispose 只释放已装载的仓库（装载前退出也要释放）；库的生命周期门'
           '（绑库服务的 database 闭包换库窗口给 null、换库窗口不开新的库工作、通知落点 / 互联 / '
-          '词典传输在库关着时不取连接）；存储只读判据的生命周期门（初始化完成前不生效；没装载偏好'
-          '的入口——无界面的复习写入引擎、测试夹具——不判只读）',
+          '词典传输在库关着时不取连接）；存储只读判据（StorageReadonlyAuthority）的「初始化完成」'
+          '一项：只读态从初始化完成起生效，初始化期间的开库 / 迁移 / 整理照常写（1 处）',
     ),
     Allowance(
       'fushi/lib/src/ops/ctl_download_job_routes.dart',

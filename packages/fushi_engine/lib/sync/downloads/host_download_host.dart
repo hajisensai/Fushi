@@ -18,7 +18,7 @@ import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
     show VideoDownloadBackendTarget;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
-    show TorrentFileEntry, TorrentSnapshot;
+    show TorrentFileEntry, TorrentSnapshot, torrentLegacyStateWord;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show
         VideoDownloadJobDetails,
@@ -518,7 +518,9 @@ Map<String, Object?> downloadJobDetailsToWire(HostDownloadJobDetails job) {
     'torrent': <String, Object?>{
       'hash': s.hash,
       'name': s.name,
-      'state': s.state,
+      // 旧调用方只认 `state` 并按词表解读：继续发它能懂的词，新调用方读 `phase`。
+      'state': torrentLegacyStateWord(s),
+      'phase': s.phase.name,
       'progress': s.progress,
       if (s.totalSizeBytes >= 0) 'totalBytes': s.totalSizeBytes,
       if (s.amountLeft >= 0) 'leftBytes': s.amountLeft,

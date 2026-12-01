@@ -9,7 +9,8 @@
 ## 入口与启动
 
 - 库入口：`lib/fushi_core.dart`
-- 数据库在 `lib/src/database/database.dart` 中通过 `FushiDatabase(dbDirectory)` 构造，内部使用 `NativeDatabase.createInBackground()` 在后台线程打开 `fushi.db`。
+- 数据库在 `lib/src/database/database.dart` 中通过 `FushiDatabase(dbDirectory)` 构造。开库是**后台 isolate 里的单次打开**（`_openFushiDatabase`，F8）：头部校验、侧车恢复阶梯、PRAGMA、版本门槛与失败分类在同一个 isolate 里一次做完，开好的连接原地交给那里的 drift 服务端；调用方 isolate 上没有同步 sqlite 调用，失败在 open future 上以类型化异常回来。不要再引入第二条开库生命周期（`createInBackground` 再开一次、调用方 isolate 上探测），守卫 `fushi/test/database/db_open_recovery_guard_test.dart`。
+- 索引一律以 `@TableIndex` 声明在表类上（新装由 `createAll` 建全，迁移台阶调 `_createDeclaredIndexes`），不再手写 `CREATE INDEX` 清单。每次开库 `beforeOpen` 跑 `_reconcileSchemaShape`，按生成的 schema 补缺表 / 缺列 / 缺或走样的索引并记日志。守卫 `test/schema_upgrade_equivalence_test.dart`：v75 真实库（`test/fixtures/fushi_db_v75_schema.sql`）按生产路径升到当前版本后与新装库逐项等价、对账零补，且 `drift_schemas/drift_schema_v<当前版本>.json` 与生成 schema 同形——升 schema 后在本目录跑 `dart run drift_dev schema dump lib/src/database/database.dart drift_schemas/drift_schema_v<N>.json` 追加快照。
 - PRAGMA 配置：`journal_mode=WAL`，`foreign_keys=ON`。
 
 ## 对外接口

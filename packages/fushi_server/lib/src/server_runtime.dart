@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi_server/src/commands/command_io.dart' show kExitConflict;
@@ -57,6 +58,8 @@ class ServerRuntime {
 
   Future<void> dispose() async {
     try {
+      // 书库行读缓存（互联 host 清单在用）随库连接撤掉：停表级监听、关流。
+      VideoLibraryProjection.release(db);
       await db.close();
       await log.close();
     } finally {
@@ -228,6 +231,9 @@ Future<int> _withInstalledRuntime(
     paths.support.path,
     access: _serverAccess,
   );
+  // 上一个进程硬退出留下的 `running` 刮削 run 收成中断，先于本进程任何刮削批次
+  // （与 app 主进程 initialise 对偶；F8：不再挂在开库的 beforeOpen 里）。
+  await db.interruptStaleVideoSourceScrapeRuns();
   final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);

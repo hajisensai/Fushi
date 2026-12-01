@@ -90,9 +90,6 @@ import 'package:fushi/src/utils/misc/flutter_error_log.dart';
 import 'package:fushi/src/utils/misc/present_watchdog.dart';
 import 'package:fushi/src/utils/misc/shortcut_icon_sync.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
-import 'package:fushi/src/utils/misc/code_integrity_log.dart';
-import 'package:fushi/src/utils/misc/hang_watchdog_log.dart';
-import 'package:fushi/src/utils/misc/wgc_capture_log.dart';
 import 'package:fushi/src/utils/rasterized_frame_size_reporter.dart';
 import 'package:fushi/src/utils/dart_heartbeat.dart';
 import 'package:fushi/src/utils/scheduling/ambient_ticker.dart'
@@ -139,6 +136,7 @@ import 'package:fushi/src/pages/implementations/status_monitor_overlay.dart';
 import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/diagnostics/storage_footprint_log.dart';
 import 'package:fushi/src/storage/scratch_root_sweep.dart';
@@ -804,19 +802,11 @@ void main([List<String> args = const <String>[]]) {
         // 用户 2026-09-22：视频卡顿 / 查词卡的分析日志。默认关闭（开关在设置 › 诊断），
         // init 只读一次偏好 + 解析日志文件位置，关着时后续全链路零开销。
         VideoDiagLog.instance.init(),
-        // BUG-209 / TODO-398：把上次运行残留的 Windows WGC 帧捕获生命周期日志
-        // 折进错误日志（仅 Windows），纳入现有上传链路，为 GraphicsCapture 延迟
-        // UAF 崩溃提供可读的崩前生命周期证据。
-        WgcCaptureLog.foldIntoErrorLog(),
-        // BUG-772：把上次运行 present 楔死取证（首帧从未 rasterize）折进错误日志（仅
-        // Windows），纳入上传链路，为 raster/present 管线死锁提供可读崩前证据。
-        PresentStallLog.foldIntoErrorLog(),
-        // BUG-2588：把上次运行主线程停泵看门狗抓 hang dump 的记录折进错误日志（仅
-        // Windows），让「卡死后强杀」在日志里与 native 崩溃分开、并指向可分享的 hang-*.dmp。
-        HangWatchdogLog.foldIntoErrorLog(),
-        // BUG-5484：runner 自动读出的智能应用控制 / WDAC 拦截记录（被拦的 Fushi 文件 +
-        // SAC 状态）折进错误日志，用户不用自己翻事件查看器。
-        CodeIntegrityLog.foldIntoErrorLog(),
+        // 原生证据通道（仅 Windows）：WGC 帧捕获生命周期（BUG-209）、present 楔死（BUG-772）、
+        // 主线程停泵看门狗（BUG-2588）、智能应用控制 / WDAC 拦截（BUG-5484）……上次运行
+        // 留下的记录读后清、按登记表的严重度折进错误日志，随反馈上传。新增一种原生证据只在
+        // `diag_channels.dart` 的 kNativeEvidenceChannels 加一项。
+        foldNativeEvidence(),
         // 上次进程「怎么没的」：会话标记（全平台）+ Android ApplicationExitInfo /
         // onTrimMemory、Windows 崩溃摘要、macOS .ips、iOS MetricKit 的摘要折进错误
         // 日志，随反馈日志上传（Dart 接不到的原生崩溃 / 被系统杀）。
@@ -1506,7 +1496,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     // 桌面 Mihon sidecar 是无头 JVM，被 Cloudflare 拦下时由宿主弹 WebView 解题；
     // Android 有自己的 CloudflareChallengeActivity，不走这条。
-    if (MihonRuntimeFactory.isSupported && !Platform.isAndroid) {
+    if (MihonRuntimeFactory.usesDesktopSidecar) {
       installMihonCloudflareResolver(ref.read(appProvider).navigatorKey);
     }
     // 发现页直链下载撞上下载网关的人机验证（BUG-4354）时，由宿主弹 WebView 解题。
@@ -2804,16 +2794,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         return;
       }
       _windowsUpdateHandoffChecked = true;
-      // Windows 与 macOS 运行时互斥；两个 reconcile 各自按平台自守（非本平台即早退），
-      // 故并列调用只会有一个真正执行。共用同一 checked 旗标做一次性去重。
+      // 按本平台安装器分派（Windows launcher / macOS 换包脚本；其余平台无交接）。
       unawaited(
-        UpdateChecker.reconcilePendingWindowsInstallerHandoff(
-          navigatorContext,
-          currentVersion,
-        ),
-      );
-      unawaited(
-        UpdateChecker.reconcilePendingMacInstallerHandoff(
+        UpdateChecker.reconcilePendingInstallerHandoff(
           navigatorContext,
           currentVersion,
         ),

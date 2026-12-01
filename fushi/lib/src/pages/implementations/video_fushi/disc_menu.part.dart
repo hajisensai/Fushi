@@ -380,7 +380,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       _lastLookupSentence = '';
       _subtitleLookupHighlight = null;
       _clearClipExportState();
-      _pausedForLookup = false;
+      _playbackHolds.surrender();
       if (_hasVisiblePopup) _popNestedPopupAt(0);
       // Reveal the menu chrome once on entry so it can be found, then let it fade.
       // The previous chrome may have unmounted under the pointer / focus without
@@ -394,12 +394,14 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     if (selected != _discBindingPath ||
         _discNativeGeneration != controller.discTitleGeneration) {
       _discNativeGeneration = controller.discTitleGeneration;
-      _episodeLoadSeq++;
+      _episodeSlot.renew();
       // 换了光盘标题：旧标题的图形字幕整轨转文字作废，强杀在途抽轨（见 _applyLoad）。
       _cancelGraphicSubtitleOcr();
       _discBindingPath = selected;
       _discMenuEpisodes = null;
-      final int generation = ++_discBindingGeneration;
+      final VideoEpisodeTask generation = _episodeSlot.beginTask(
+        VideoEpisodeTaskKind.discBinding,
+      );
       if (selected != null) {
         unawaited(
           _bindDiscPlaylist(
@@ -418,13 +420,13 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   Future<void> _bindDiscPlaylist(
     VideoPlayerController controller,
     String path,
-    int generation,
+    VideoEpisodeTask generation,
     int nativeGeneration,
   ) async {
     bool current() =>
         mounted &&
         identical(_controller, controller) &&
-        generation == _discBindingGeneration &&
+        generation.isCurrent &&
         controller.selectedDiscPlaylistPath == path &&
         controller.discTitleGeneration == nativeGeneration;
     try {
@@ -439,7 +441,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         // 与本机原盘换 title 同样清掉。
         _rebuild(() {
           _currentSubtitleSource = null;
-          _importedSubtitleSources = const <SubtitleSource>[];
+          _episode.importedSubtitleSources = const <SubtitleSource>[];
           _subtitleMenuSources = const <SubtitleSource>[];
           _subtitleMenuSourcesPath = null;
           _subtitleMenuLoading = false;
@@ -484,7 +486,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         _delayMs = 0;
         _secondaryDelayMs = null;
         _subtitleMenuSources = const <SubtitleSource>[];
-        _importedSubtitleSources = const <SubtitleSource>[];
+        generation.session.state.importedSubtitleSources =
+            const <SubtitleSource>[];
         _favoritedVideoSentences.clear();
         _danmakuVisibleItems = const <VideoDanmakuItem>[];
         _subtitleMenuSourcesPath = null;

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/settings_flow_ops.dart';
 import 'package:fushi/src/settings/settings_cli_values.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -43,13 +44,14 @@ void main() {
   List<SettingsItem> allItems() {
     final List<SettingsItem> items = <SettingsItem>[];
     void walk(SettingsDestination page, int depth) {
+      if (depth == 0) items.addAll(settingsPageFlowOps(page.id));
       for (final SettingsSection section in page.sections) {
         for (final SettingsItem item in section.items) {
           items.add(item);
-          if (item is SettingsNavigationItem &&
-              item.child != null &&
-              depth < 3) {
-            walk(item.child!(), depth + 1);
+          items.addAll(settingsRowFlowOps(item.id));
+          final SettingsDestination Function()? subPage = item.subPage;
+          if (subPage != null && depth < 3) {
+            walk(subPage(), depth + 1);
           }
         }
       }

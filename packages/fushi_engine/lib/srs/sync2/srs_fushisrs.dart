@@ -34,6 +34,7 @@
 /// 主 isolate 只发内核命令（导出时内核直接把 `ops.bin` 写进临时文件，导入时内核直接读临时文件——操作字节不经 Dart 内存）。
 library;
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -64,8 +65,6 @@ const int _kLegacyReaderVersion = 1;
 const int _kLegacyMaxEventsBytes = 1024 << 20;
 const int _kLegacyMaxServerTimesBytes = 512 << 20;
 const int _kLegacyMaxMediaBytes = 2047 << 20;
-
-final RegExp _sha256Re = RegExp(r'^[0-9a-f]{64}$');
 
 /// 清单的上限（外部文件不可信，防解压炸弹）。
 const int _kMaxManifestBytes = 64 << 20;
@@ -773,7 +772,7 @@ Future<List<String>> _copyLegacyMedia(String path, String mediaRootPath) async {
       final Object? name = raw['name'];
       final Object? sha = raw['sha256'];
       if (name is! String || sha is! String) continue;
-      if (!srsIsBareMediaName(name) || !_sha256Re.hasMatch(sha)) continue;
+      if (!srsIsBareMediaName(name) || !isSha256Hex(sha)) continue;
       final File local = File(p.join(mediaRoot.path, name));
       if (local.existsSync()) continue;
       final List<int>? bytes = _legacyMediaBytes(zip, sha, pool);

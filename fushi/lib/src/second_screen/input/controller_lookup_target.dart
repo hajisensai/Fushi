@@ -1,3 +1,4 @@
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 
 /// How controller lookup mode is switched on (preference
@@ -73,6 +74,7 @@ abstract class ControllerLookupTarget {
 
   /// The mode switched off: remove the cursor, resume media per the page's
   /// existing behaviour.
+  @startsPlayback
   void onModeExited();
 
   /// Moves the cursor [dir] (+1 forward, -1 back) by word or character.

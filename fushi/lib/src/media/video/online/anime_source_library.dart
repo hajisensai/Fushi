@@ -68,7 +68,7 @@ typedef AnimeOnlinePositionReader =
     AnimeOnlinePosition? Function(String episodeId);
 
 /// 一集的在线断点：播放页合集模式落盘的同一把键 `(成员 id, 0)`（见
-/// `VideoFushiPage._remotePositionKeyForIndex`）。没有 / 近起点返回 null。作品页与控制
+/// `_VideoFushiPageState._remoteEpisodeIdentity`）。没有 / 近起点返回 null。作品页与控制
 /// 通道的「下载后入库」共用这一份（[AnimeOnlinePositionReader] 的唯一实现）。
 AnimeOnlinePosition? readAnimeOnlinePosition(PrefStore prefs, String id) {
   int readInt(String key) {

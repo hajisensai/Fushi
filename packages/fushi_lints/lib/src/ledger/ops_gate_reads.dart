@@ -78,31 +78,13 @@ abstract final class OpsGateReads {
       '设置项可见性：哪些 Anki 设置项在本平台出现',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_discovery.dart',
-      store,
-      2,
-      '设置项可见性：外部发现源 / 自建服务器设置在本构建出现',
-    ),
-    Allowance(
       'fushi/lib/src/ops/ctl_settings_body_downloads.dart',
       module,
       1,
       '设置项可见性（哪些设置项此刻在设置页里）',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_misc.dart',
-      platform,
-      2,
-      '回包文案按平台区分（Android 建快捷方式 vs 桌面窗口图标）',
-    ),
-    Allowance(
       'fushi/lib/src/ops/ctl_settings_body_music_effects.dart',
-      module,
-      1,
-      '设置项可见性',
-    ),
-    Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_tracking.dart',
       module,
       1,
       '设置项可见性',
@@ -142,6 +124,12 @@ abstract final class OpsGateReads {
       store,
       1,
       '视频设置回显：外部发现源可不可用',
+    ),
+    Allowance(
+      'fushi/lib/src/ops/settings_flow_ops_dialogs.dart',
+      platform,
+      2,
+      '自定义图标的回包按平台选提示文案（Android 建快捷方式 / 桌面换窗口图标，不拒绝调用）',
     ),
     // ALLOWANCES-END
   ];

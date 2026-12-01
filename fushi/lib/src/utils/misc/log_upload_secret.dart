@@ -1,10 +1,7 @@
-// 入库默认值（空，保证任何 clone/worktree 都能直接编译；端点为空时日志页的
-// 「上传」按钮自动隐藏，故 fresh clone 不配此文件也能正常构建）。
-//
-// 本机要启用日志上传时：填真值后执行一次——
-//   git update-index --skip-worktree fushi/lib/src/utils/misc/log_upload_secret.dart
-// 真值只留本地、不显示 dirty、永不提交。来源见 server/cf-worker/DEPLOYMENT_SECRETS.local.md：
-//   kLogUploadEndpoint = 'https://logs.<你的域名>/api/logs'
-//   kLogUploadToken    = 接收端的 UPLOAD_TOKEN
-const String kLogUploadEndpoint = '';
-const String kLogUploadToken = '';
+// 真值文件（本地，.gitignore 忽略，绝不提交）。
+// 模板见 log_upload_secret.example.dart。
+// 端点含随机密钥路径前缀（ROUTE_PREFIX），裸域名访问一律 404。
+const String kLogUploadEndpoint =
+    'https://logs.wrds.xyz/ec70ba12423faf232c57/api/logs';
+const String kLogUploadToken =
+    '2215dac4afb806a1858b9149038270c7786f2eb31d90498d5fde3f068ec46e8e';

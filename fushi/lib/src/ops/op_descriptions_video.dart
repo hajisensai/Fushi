@@ -4,6 +4,8 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeConfirmation, VideoSourceScrapeTaskController;
 import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
+import 'package:fushi_cli/subtitle_track_ref.dart'
+    show SubtitleTrackOff, SubtitleTrackRef;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart'
@@ -529,7 +531,11 @@ OpUndo _subtitleSelectionUndo(
     await kit.callRoute(
       'POST',
       '$_player/subtitle',
-      body: source == null || source.isEmpty || source.startsWith('off:')
+      body:
+          switch (SubtitleTrackRef.parse(source)) {
+            null || SubtitleTrackOff() => true,
+            _ => false,
+          }
           ? <String, Object?>{'off': true, 'secondary': secondary}
           : <String, Object?>{'source': source, 'secondary': secondary},
     );

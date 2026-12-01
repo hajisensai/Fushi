@@ -44,6 +44,7 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart'
     show MusicDiscArtIndex, isLocalMusicTrackPath;
 import 'package:fushi/src/media/music/music_range_preview.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -327,12 +328,6 @@ List<FushiRubySpan> musicLyricsRubySpans(
   return spans;
 }
 
-/// 纯函数：查词时要不要暂停（设置开着且正在播）。
-bool musicLyricsShouldPauseForLookup({
-  required bool settingEnabled,
-  required bool playing,
-}) => settingEnabled && playing;
-
 /// 截一段音频（制卡句子音频）。生产 = ffmpeg（[TtsChannel.extractAudioSegment]）；widget
 /// 测试换成不起子进程的替身。失败返回 null，原因经 [onFailure] 带出。
 ///
@@ -391,7 +386,6 @@ RemoteAudioMaterializer? musicLyricsClipMaterializer;
 typedef _MusicAdvancedMiningSession = ({
   String trackUid,
   Duration lookupPosition,
-  bool wasPlaying,
   (int, int)? suspendedLoop,
   bool previewed,
 });
@@ -471,7 +465,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   bool _searchingOnline = false;
   Object? _error;
   int _offsetMs = 0;
-  bool _pausedForLookup = false;
+
+  /// 「查词时暂停」的记账：音乐会话唯一的那份（页内弹窗、副屏查词页、对话框各是一个
+  /// 持有者，与系统音频打断、桌面歌词查词同在一份里）。
+  PlaybackHoldSet get _lookupHolds => appModelNoUpdate.musicSession.holds;
+
+  /// 本页可能按着的来源：离页时只销账、不续播。
+  static const List<PlaybackHoldReason> _pageHoldReasons = <PlaybackHoldReason>[
+    PlaybackHoldReason.lookup,
+    PlaybackHoldReason.companionLookup,
+    PlaybackHoldReason.dialog,
+  ];
 
   /// 最近一次查词所在的行（制卡的句子 / 音频片段取它）。
   int? _lookupLine;
@@ -605,6 +609,11 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _companion.dispose();
     _lyricsExtras.dispose();
     _playbackRouteMark.dispose();
+    for (final PlaybackHoldReason reason in _pageHoldReasons) {
+      if (_lookupHolds.holds(reason)) {
+        _lookupHolds.release(reason, resume: false);
+      }
+    }
     _engine.removeListener(_onEngine);
     unawaited(_generatedSub?.cancel());
     unawaited(_autoSyncSub?.cancel());
@@ -665,7 +674,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       route: _companionRoute,
       onCommand: _onCompanionCommand,
       onLookupCounted: recordCompanionLookup,
-      onLookupOpened: _pauseForLookup,
+      onLookupOpened: () => _pauseForLookup(PlaybackHoldReason.companionLookup),
       onLookupClosed: _companionLookupClosed,
     );
   }
@@ -974,7 +983,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       }
       if (!mounted) return 0;
     }
-    _pauseForLookup();
+    _pauseForLookup(PlaybackHoldReason.lookup);
     // 换词：已开着的页内查词（连同嵌套层）先收回热槽，新词原地复用热槽，不在上面
     // 再叠一层顶层弹窗。不走 [clearDictionaryResult]：那条是「关查词」，会续播。
     if (dictionaryPopupShown) {
@@ -990,24 +999,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 「查词时暂停」（页内弹窗与副屏查词页同一入口，含副屏歌词上点的词）：设置开着
-  /// 且正在播才暂停并记下，关查词时据此续播。已暂停时不动标记，重复调用无副作用。
-  void _pauseForLookup() {
+  /// 且正在播才暂停并欠一次续播，查词全部关掉时据此续播。重复调用无副作用。
+  void _pauseForLookup(PlaybackHoldReason reason) {
     if (!mounted) return;
-    if (musicLyricsShouldPauseForLookup(
-      settingEnabled: appModel.musicLyricsLookupPause,
-      playing: _engine.isPlaying,
-    )) {
-      _pausedForLookup = true;
-      unawaited(_engine.pause());
-    }
+    _lookupHolds.acquire(reason, pause: appModel.musicLyricsLookupPause);
   }
 
   @override
   void clearDictionaryResult() {
     super.clearDictionaryResult();
-    // 副屏查词页上为本页打开的查词还开着：暂停归它，关它时再续播。
-    if (_companion.lookupOpen) return;
-    _releaseLookupPause(resume: true);
+    // 副屏查词页上为本页打开的查词还开着时暂停归它，关它时再续播。
+    _lookupHolds.release(PlaybackHoldReason.lookup);
   }
 
   /// 整条查词浮层栈关闭 = 一次查词会话结束：丢掉没用上的前后文选择（制卡成功已清过，
@@ -1018,23 +1020,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     super.onAllPopupsDismissed();
   }
 
-  /// 副屏查词关闭（[resume]：用户关的）或随副屏消失（false：只撤标记、保持暂停）。
+  /// 副屏查词关闭（[resume]：用户关的）或随副屏消失（false：只销账、保持暂停）。
   /// 页内弹窗还开着时暂停归弹窗。
   void _companionLookupClosed({required bool resume}) {
-    if (!mounted || dictionaryPopupShown) return;
-    _releaseLookupPause(resume: resume);
+    if (!mounted) return;
+    _lookupHolds.release(PlaybackHoldReason.companionLookup, resume: resume);
   }
 
-  /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：撤掉查词暂停标记，随后的
+  /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：销掉欠的续播，随后的
   /// [clearDictionaryResult] 就不续播。
   @override
-  void dropLookupPauseMark() => _releaseLookupPause(resume: false);
-
-  void _releaseLookupPause({required bool resume}) {
-    if (!_pausedForLookup) return;
-    _pausedForLookup = false;
-    if (resume) unawaited(_engine.play());
-  }
+  void dropLookupPauseMark() => _lookupHolds.surrender();
 
   // ── 学习闭环：统计归属 / 收藏上下文 / 制卡 ──────────────────────────────
 
@@ -1162,7 +1158,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _advancedMiningSession = (
       trackUid: item.trackUid,
       lookupPosition: _engine.position,
-      wasPlaying: _engine.isPlaying,
       suspendedLoop: null,
       previewed: false,
     );
@@ -1232,25 +1227,32 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _advancedMiningSession = (
       trackUid: session.trackUid,
       lookupPosition: session.lookupPosition,
-      wasPlaying: session.wasPlaying,
       suspendedLoop: suspended,
       previewed: true,
     );
+    // 试听借走了播放头：对话框算一个按住播放的持有者（此刻在播就记一次欠的续播），
+    // 关窗时放手。还有别的持有者（查词浮层）按着就不会自己播起来。
+    _lookupHolds.acquire(PlaybackHoldReason.dialog);
     return _rangePreview.play(start, end);
   }
 
   /// 对话框关闭（确认或取消）：试听过的，停试听、恢复撤下的 A-B 循环、把播放头放回
-  /// 查词时的位置；打开对话框时正在播的接着播（查词暂停的由关查词弹窗统一续播）。
+  /// 查词时的位置，然后放手（[PlaybackHoldReason.dialog]）：试听前正在播、且没有别的
+  /// 持有者按着才接着播（查词暂停的由关查词弹窗统一续播）。
   Future<void> _closeAdvancedMiningSession() async {
     final _MusicAdvancedMiningSession? session = _advancedMiningSession;
     _advancedMiningSession = null;
     if (session == null || !session.previewed) return;
     await _rangePreview.stop();
-    if (!mounted || _engine.current?.trackUid != session.trackUid) return;
+    if (!mounted || _engine.current?.trackUid != session.trackUid) {
+      // 换了曲 / 页面没了：只销账，不替用户播。
+      _lookupHolds.release(PlaybackHoldReason.dialog, resume: false);
+      return;
+    }
     final (int, int)? loop = session.suspendedLoop;
     if (loop != null) await _applyLoop(loop.$1, loop.$2);
     await _engine.seek(session.lookupPosition);
-    if (session.wasPlaying && !_engine.isPlaying) await _engine.play();
+    _lookupHolds.release(PlaybackHoldReason.dialog);
   }
 
   /// 查词弹窗点「+」制卡（设计 §12）：句子 = 查词那行，音频片段 = 该行（前后扩 0.5 s），

@@ -298,7 +298,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
   }
 
   /// 按远端断点时间戳找最近看过的一集。键与播放页合集模式的落盘同式：
-  /// `(成员 id, 0)`（见 `VideoFushiPage._remotePositionKeyForIndex`）。
+  /// `(成员 id, 0)`（见 `_VideoFushiPageState._remoteEpisodeIdentity`）。
   void _reloadResumeIndex() {
     final AnimeSourceVideoClient? client = _client;
     final AppModel? appModel = _appModelOrNull;

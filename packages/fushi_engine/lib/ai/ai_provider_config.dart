@@ -18,18 +18,42 @@ import 'package:fushi_engine/media/torrent/torznab_client.dart'
     show isPrivateNetworkProviderHost, isSafeExternalProviderEndpoint;
 
 /// 请求/响应的 wire 协议。
+///
+/// 每个协议在请求 / 应答 / 能力上的差异都在它的适配器里
+/// （`wire/ai_wire_adapter.dart` 的 `AiWireProtocolAdapter.adapter`），这里只放
+/// 名字类元数据：存储键、显示名、`fushi ctl` 的短名。
 enum AiWireProtocol {
   /// `POST {baseUrl}/chat/completions`，OpenAI 的 Chat Completions 形状。
   /// 绝大多数厂商（含国内厂商的兼容端点）都走这个。
-  openAiCompatible,
+  openAiCompatible(displayName: 'OpenAI Compatible', cliName: 'openai'),
 
   /// `POST {baseUrl}/v1/messages`，Anthropic Messages API。
-  anthropicMessages,
+  anthropicMessages(displayName: 'Anthropic Messages', cliName: 'anthropic'),
 
   /// `POST {baseUrl}/models/{model}:generateContent`，Google Gemini。
-  geminiGenerateContent;
+  geminiGenerateContent(
+    displayName: 'Gemini generateContent',
+    cliName: 'gemini',
+  );
+
+  const AiWireProtocol({required this.displayName, required this.cliName});
+
+  /// 设置页显示的协议名：wire 事实（各家 API 文档里的原名），不翻译。
+  final String displayName;
+
+  /// `fushi ctl` 参数里的短名（也接受完整的 [storageKey]，大小写不敏感）。
+  final String cliName;
 
   String get storageKey => name;
+
+  /// 按 [cliName] 或 [storageKey]（大小写不敏感）找协议；认不出为 null。
+  static AiWireProtocol? fromCliName(String raw) {
+    final String lower = raw.trim().toLowerCase();
+    for (final AiWireProtocol p in AiWireProtocol.values) {
+      if (p.cliName == lower || p.storageKey.toLowerCase() == lower) return p;
+    }
+    return null;
+  }
 
   static AiWireProtocol fromStorageKey(String? key) {
     for (final AiWireProtocol p in AiWireProtocol.values) {

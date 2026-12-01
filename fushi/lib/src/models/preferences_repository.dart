@@ -595,8 +595,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
-  /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。键是
-  /// [expectedRaw] 的各个键名，调用处看不出读的是哪些键（[rawPrefOpaqueAccess]）。
+  /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。
   @rawPrefOpaqueAccess
   Future<bool> compareAndSetPrefs({
     required Map<String, String?> expectedRaw,
@@ -657,6 +656,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 按行从库里重读 [popupWrittenKeys]（每键一次索引读），有变化才通知监听者。返回是否变过。
   /// 主进程回到前台时调用（弹窗关掉后主 Activity 会 resume）。
+  @rawPrefOpaqueAccess
   Future<bool> reloadPopupWrittenPrefs() async {
     final bool changed = (await _core.reloadKeys(popupWrittenKeys)).isNotEmpty;
     if (changed) notifyListeners();
@@ -664,7 +664,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// [key] 在库里的当前原始值（同时刷新本进程缓存）；给 [popupWrittenKeys] 的读改写用。
-  @rawPrefAccess
+  @rawPrefOpaqueAccess
   Future<String?> _freshRaw(String key) async {
     await _core.reloadKeys(<String>[key]);
     return _core.baseRawOf(key);
