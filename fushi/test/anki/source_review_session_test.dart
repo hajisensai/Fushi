@@ -34,6 +34,38 @@ class _UncalledSourceSender
   }
 }
 
+/// 已配对设备上读得到出处笔记，但任何写入都不该发生。
+class _ServingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
+  int patches = 0;
+  bool served = false;
+
+  @override
+  Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
+    served = true;
+    return AnkiSourceNote(
+      sourceId: sourceId,
+      noteId: 17,
+      fields: const <String, String>{'Sentence': 'old'},
+    );
+  }
+
+  @override
+  String? sourcePeerUrl(String sourceId) =>
+      served ? 'https://desktop:8765' : null;
+
+  @override
+  String? sourcePeerIdentity(String sourceId) => served ? 'pairing' : null;
+
+  @override
+  Future<void> patchSourceNote({
+    required AnkiSourceNote original,
+    required Map<String, String> fields,
+  }) async => patches++;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _DraftStore extends SourceReviewDraftStore {
   _DraftStore(super.root);
   int completedReads = 0;
@@ -105,6 +137,13 @@ class _Repository implements BaseAnkiRepository {
     additions++;
     throw StateError('Source edits must never add notes');
   }
+
+  /// 出处笔记在本机读写。
+  @override
+  String? sourcePeerUrl(String sourceId) => null;
+
+  @override
+  String? sourcePeerIdentity(String sourceId) => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -218,6 +257,37 @@ void main() {
       );
     },
   );
+
+  test('local draft is never written through a chain that read the note on a '
+      'paired device', () async {
+    final AnkiSourceNote original = AnkiSourceNote(
+      sourceId: _sourceId,
+      noteId: 17,
+      fields: <String, String>{'Sentence': 'old'},
+    );
+    await store.savePatch(
+      original: original,
+      fields: <String, String>{'Sentence': 'saved draft'},
+    );
+    final _ServingSourceSender sender = _ServingSourceSender();
+    session.dispose();
+    session = SourceReviewSession(
+      link: _link,
+      repository: RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        local: repository,
+        client: sender,
+      ),
+      draftStore: store,
+    );
+    await session.resumeDraft();
+    expect(sender.served, isTrue);
+    expect(sender.patches, 0);
+    expect(
+      (await store.read(_sourceId))!.patch!.fields['Sentence'],
+      'saved draft',
+    );
+  });
 
   testWidgets('banner keyboard controls precede the reader host key handler', (
     WidgetTester tester,

@@ -294,6 +294,33 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// that holds the same collection (`miningChainBase` in the app).
   bool get supportsSourceNotes => false;
 
+  /// Whether this repository's notes live on a paired device it forwards to
+  /// rather than on this device's own backend (configuration — settings,
+  /// decks, field mappings — still reads the local backend). Decorators report
+  /// their inner repository's answer, so callers ask the whole chain instead of
+  /// checking the outermost runtime type.
+  bool get forwardsToPairedDevice => false;
+
+  /// The paired device that served [sourceId]'s source note on the last
+  /// [readSourceNote] (a safe display URL), or null when the note was read on
+  /// this device. Source review drafts persist it so a resumed draft returns to
+  /// the same device.
+  String? sourcePeerUrl(String sourceId) => null;
+
+  /// Verified pairing identity of [sourcePeerUrl]; null when the note was read
+  /// on this device.
+  String? sourcePeerIdentity(String sourceId) => null;
+
+  /// Rebind [sourceId] to the paired device a saved draft came from. A
+  /// repository that never forwards source notes cannot honour it.
+  Future<void> bindSourcePeer(
+    String sourceId,
+    String peerUrl, {
+    required String pairingIdentity,
+  }) async => throw UnsupportedError(
+    'Source notes are not forwarded to a paired device',
+  );
+
   /// Prepare mapped fields/media for an explicit field-diff editor. Never adds
   /// a note or changes an existing note. Uploaded unused media may be cleaned
   /// by Anki's normal unused-media cleanup if the user cancels the editor.

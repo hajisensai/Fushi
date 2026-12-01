@@ -1462,11 +1462,20 @@ class _VideoOsdMessage {
     this.progress,
     this.prominent = false,
     this.severity = ToastSeverity.neutral,
+    this.backgroundColor,
+    this.textColor,
   });
 
   final String message;
   final IconData? icon;
   final double? progress;
+
+  /// 调用点自带的配色（经 `FushiToast.show` 交给本页的提示，如标签 chip 透传自身颜色）：
+  /// 照它画、不配语义图标，与底部 toast 同一约定。
+  final Color? backgroundColor;
+  final Color? textColor;
+
+  bool get hasCustomColors => backgroundColor != null || textColor != null;
 
   /// 语义配色。左上角 OSD 此前**没有任何颜色参数**（70 处调用全恒灰），成功与失败
   /// 长得一模一样——包括视频页制卡：`describeMineOutcome` 早就算出了状态，却只被
@@ -1706,7 +1715,10 @@ class _VideoControlPopoverPlacement {
 }
 
 class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
-    with DictionaryPageMixin, WidgetsBindingObserver
+    with
+        DictionaryPageMixin,
+        WidgetsBindingObserver,
+        MineNoticeHostState<VideoFushiPage>
     implements VideoFushiTestHooks, DictionaryCaretHost {
   // 控制条尺寸基线（界面缩放 ×1.0 时的值）。视频页整页被
   // [FushiAppUiScaleNeutralizer] 中和回 scale=1.0（保证 WebView 查词坐标一致），
@@ -2803,9 +2815,25 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   final MineNoticeController _mineNotices = MineNoticeController();
 
   /// 全局发出的提示（制卡链的自动重排失败、后台制卡结果……，它们不知道视频页在前台）由本页
-  /// 接管、落左上角 OSD（BUG-931）。前台判据：本页没被别的路由整个盖住（[TickerMode]）。
-  late final MineNoticeHost _noticeHost;
-  bool _noticeHostLive = true;
+  /// 接管、落左上角 OSD（BUG-931）。前台判据（本页是当前最顶层路由；查词弹窗在本页自己的
+  /// 嵌套 navigator 里，不算盖住）在 [MineNoticeHostState] 里。
+  @override
+  void showHostedMineNotice(MineNotice notice) => _showMineOsd(
+    notice.message,
+    notice.status,
+    term: notice.term,
+    reading: notice.reading,
+    detail: notice.detail,
+    fallbackAction: notice.action,
+  );
+
+  @override
+  void showHostedNotice(HostedNotice notice) => _showOsd(
+    notice.message,
+    severity: notice.severity,
+    backgroundColor: notice.backgroundColor,
+    textColor: notice.textColor,
+  );
 
   /// 「识别一次当前画面」请求序号（反馈 X3ozgOAx8v）：[_ocrCurrentFrame] 每次 +1，
   /// 暂停 OCR 覆盖层看到变化就手动识别当前暂停帧（见
@@ -3444,7 +3472,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _providerContainer = ProviderScope.containerOf(context, listen: false);
-    _noticeHostLive = TickerMode.valuesOf(context).enabled;
     _playbackRouteMark.attach(ModalRoute.of(context));
     _companionHook.attach(ModalRoute.of(context));
     _studyClockGate.attach(ModalRoute.of(context));
@@ -4500,19 +4527,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       'page open platform=${Platform.operatingSystem}',
     );
     _registerExternalNavigation();
-    _noticeHost = MineNoticeHost.claim(
-      isForeground: () => mounted && _noticeHostLive,
-      showMine: (MineNotice notice) => _showMineOsd(
-        notice.message,
-        notice.status,
-        term: notice.term,
-        reading: notice.reading,
-        detail: notice.detail,
-        fallbackAction: notice.action,
-      ),
-      show: (String message, ToastSeverity severity) =>
-          _showOsd(message, severity: severity),
-    );
     // 字幕列表侧栏按刘海 / 灵动岛所在边让位（BUG-3411）：横屏左 ↔ 右翻转时只有它变。
     sensorHousingEdge.addListener(_onSensorHousingEdgeChanged);
     appFloatingBallPointerInside.addListener(_onFloatingBallPointerChanged);
@@ -8626,7 +8640,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _lockButtonHovered.dispose();
     _osdTimer?.cancel();
     _osdNotifier.dispose();
-    _noticeHost.release();
     _mineNotices.dispose();
     _manualFrameOcrRequests.dispose();
     _minesInFlight.dispose();

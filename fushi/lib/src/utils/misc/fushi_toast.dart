@@ -65,10 +65,17 @@ abstract final class FushiToast {
     Color? textColor,
     ToastSeverity severity = ToastSeverity.neutral,
   }) {
-    // 前台宿主（视频页）接管时落它的 OSD（BUG-931）；自带配色的调用点只在底部 toast 上有意义。
+    // 前台宿主（视频页）接管时落它的 OSD（BUG-931）；调用点自带的配色随提示一起交过去。
     final MineNoticeHost? host = MineNoticeHost.foreground;
     if (host != null) {
-      host.show(msg, severity);
+      host.show(
+        HostedNotice(
+          message: msg,
+          severity: severity,
+          backgroundColor: backgroundColor,
+          textColor: textColor,
+        ),
+      );
       return;
     }
     final ({Color background, Color foreground, IconData icon})? palette =

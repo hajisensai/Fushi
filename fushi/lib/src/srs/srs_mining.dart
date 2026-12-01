@@ -589,6 +589,20 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   @override
   bool get supportsSourceNotes => true;
 
+  /// 出处笔记上一次是在复习里读到的：在本机，没有对端；否则由 [inner]（Anki 后端或已配对
+  /// 设备的转发）回答。
+  @override
+  String? sourcePeerUrl(String sourceId) =>
+      _srsSourceNotes.containsKey(sourceId)
+      ? null
+      : inner.sourcePeerUrl(sourceId);
+
+  @override
+  String? sourcePeerIdentity(String sourceId) =>
+      _srsSourceNotes.containsKey(sourceId)
+      ? null
+      : inner.sourcePeerIdentity(sourceId);
+
   /// 复习里带这个出处的笔记优先；复习里没有才问 Anki（切换前制进 Anki 的卡）。
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {

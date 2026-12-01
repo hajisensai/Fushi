@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart';
-import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/anki/source_review_draft_store.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/anki/source_review_controls.dart';
@@ -86,15 +85,12 @@ class SourceReviewSession extends ChangeNotifier {
     _notify();
   }
 
-  String? get _peerUrl => repository is RemoteMiningAnkiRepository
-      ? (repository as RemoteMiningAnkiRepository).sourcePeerUrl(link.sourceId)
-      : null;
+  /// 出处笔记由哪台已配对设备代读写（链在上一次 [BaseAnkiRepository.readSourceNote] 时
+  /// 决定；本机读到的为 null）。问整条链，不看最外层类型：复习层包在转发外面时，复习里的
+  /// 笔记在本机、切换前制进 Anki 的笔记经已配对设备（`miningChainBase`）。
+  String? get _peerUrl => repository.sourcePeerUrl(link.sourceId);
 
-  String? get _peerIdentity => repository is RemoteMiningAnkiRepository
-      ? (repository as RemoteMiningAnkiRepository).sourcePeerIdentity(
-          link.sourceId,
-        )
-      : null;
+  String? get _peerIdentity => repository.sourcePeerIdentity(link.sourceId);
 
   void _message(String message) {
     final BuildContext? ui = _context;
@@ -255,25 +251,28 @@ class SourceReviewSession extends ChangeNotifier {
         return;
       }
       if (draft.peerUrl != null) {
-        final BaseAnkiRepository target = repository;
-        if (target is! RemoteMiningAnkiRepository) {
-          throw StateError('The draft belongs to a paired device');
-        }
         final String? pairingIdentity = draft.peerIdentity;
         if (pairingIdentity == null) {
           throw StateError('The saved draft has no verified pairing identity');
         }
-        await target.bindSourcePeer(
+        // 链不转发出处笔记时 [BaseAnkiRepository.bindSourcePeer] 明确抛错：草稿属于已配对设备。
+        await repository.bindSourcePeer(
           link.sourceId,
           draft.peerUrl!,
           pairingIdentity: pairingIdentity,
         );
-      } else if (draft.patch != null &&
-          repository is RemoteMiningAnkiRepository) {
-        throw StateError('The draft belongs to local Anki');
       }
       if (draft.patch != null) {
         final AnkiSourceNote current = await _readOriginal();
+        // 草稿与这次读到的出处笔记必须在同一台设备上：本机草稿不能写到已配对设备，
+        // 反之亦然（读在哪由链决定，见 [_peerUrl]）。
+        if ((draft.peerUrl == null) != (_peerUrl == null)) {
+          throw StateError(
+            draft.peerUrl == null
+                ? 'The draft belongs to local Anki'
+                : 'The draft belongs to a paired device',
+          );
+        }
         if (current.noteId != draft.patch!.original.noteId) {
           throw StateError('The original note was replaced');
         }

@@ -177,6 +177,24 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   bool get supportsSourceNotes => inner.supportsSourceNotes;
 
   @override
+  bool get forwardsToPairedDevice => inner.forwardsToPairedDevice;
+
+  @override
+  String? sourcePeerUrl(String sourceId) => inner.sourcePeerUrl(sourceId);
+
+  @override
+  String? sourcePeerIdentity(String sourceId) =>
+      inner.sourcePeerIdentity(sourceId);
+
+  @override
+  Future<void> bindSourcePeer(
+    String sourceId,
+    String peerUrl, {
+    required String pairingIdentity,
+  }) =>
+      inner.bindSourcePeer(sourceId, peerUrl, pairingIdentity: pairingIdentity);
+
+  @override
   Future<AnkiNoteTypeDefinition?> readNoteTypeDefinition(String modelName) =>
       inner.readNoteTypeDefinition(modelName);
 

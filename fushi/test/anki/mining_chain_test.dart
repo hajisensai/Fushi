@@ -5,9 +5,11 @@ import 'package:fushi/src/anki/mining_chain.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart'
-    show RemoteMineSender;
-import 'package:fushi_anki/fushi_anki.dart' show BaseAnkiRepository;
+    show RemoteMineSender, RemoteSourceNoteSender;
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiSourceNote, BaseAnkiRepository;
 import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
 
 class _Repo implements BaseAnkiRepository {
   _Repo(this.label, [this.inner]);
@@ -34,6 +36,43 @@ class _Backend implements BaseAnkiRepository {
 }
 
 class _Sender implements RemoteMineSender {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 已配对设备上有这条出处笔记（切换到复习之前制进 Anki 的卡）。
+class _PeerSender implements RemoteMineSender, RemoteSourceNoteSender {
+  static const String peer = 'https://desktop:8765';
+  final Set<String> served = <String>{};
+
+  @override
+  Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
+    served.add(sourceId);
+    return AnkiSourceNote(
+      sourceId: sourceId,
+      noteId: 7,
+      fields: const <String, String>{'Sentence': 'anki'},
+    );
+  }
+
+  @override
+  String? sourcePeerUrl(String sourceId) =>
+      served.contains(sourceId) ? peer : null;
+
+  @override
+  String? sourcePeerIdentity(String sourceId) =>
+      served.contains(sourceId) ? 'pairing' : null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 复习库里没有任何带出处的笔记。
+class _EmptyReview implements SrsMiner {
+  @override
+  Future<List<String>> sourceNoteCandidates(String sourceId) async =>
+      const <String>[];
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -119,25 +158,38 @@ void main() {
 
   // 「卡 / 出处笔记落在哪台设备」只由 miningChainBase 按目标给出（K2 复审：来源回看此前剥装饰器
   // 判「是否落本机 AnkiMobile」，复习目标的链会被剥穿、整条外包一层互联转发）。
-  test('底座：只有转发目标、或 Anki 目标且本机后端读不了出处笔记的来源回看才转发', () {
+  test('底座：只有转发目标、或本机后端读不了出处笔记的来源回看才转发', () {
     for (final bool reads in <bool>[true, false]) {
       MiningChainBase base(MiningDestination d, MiningChainRole role) =>
           miningChainBase(d, role, localBackendReadsSourceNotes: reads);
-      for (final MiningChainRole role in MiningChainRole.values) {
+      for (final MiningChainRole role in <MiningChainRole>[
+        MiningChainRole.local,
+        MiningChainRole.host,
+        MiningChainRole.remoteControl,
+      ]) {
+        for (final MiningDestination d in const <MiningDestination>[
+          AnkiDestination(),
+          ReviewDestination(),
+        ]) {
+          expect(
+            base(d, role),
+            MiningChainBase.localBackend,
+            reason: '$role × $d：制新卡落本机',
+          );
+        }
+      }
+      // 来源回看：复习与 Anki 两种目标同一判据——复习层在复习里找不到时回退底座（切换前制进
+      // Anki 的卡），底座读不了出处笔记（AnkiMobile）就由已配对设备代读写。
+      for (final MiningDestination d in const <MiningDestination>[
+        AnkiDestination(),
+        ReviewDestination(),
+      ]) {
         expect(
-          base(const ReviewDestination(), role),
-          MiningChainBase.localBackend,
-          reason: '$role：复习目标的卡与出处笔记都在本机复习',
+          base(d, MiningChainRole.sourceReview),
+          reads ? MiningChainBase.localBackend : MiningChainBase.pairedHost,
+          reason: '$d, reads=$reads',
         );
       }
-      expect(
-        base(const AnkiDestination(), MiningChainRole.local),
-        MiningChainBase.localBackend,
-      );
-      expect(
-        base(const AnkiDestination(), MiningChainRole.sourceReview),
-        reads ? MiningChainBase.localBackend : MiningChainBase.pairedHost,
-      );
       for (final MiningChainRole role in <MiningChainRole>[
         MiningChainRole.local,
         MiningChainRole.sourceReview,
@@ -170,16 +222,55 @@ void main() {
       pairedHost: PairedHostBaseDeps(client: () => _Sender()),
     );
 
-    test('复习目标的来源回看落本机复习层，不转发（本机后端读不了出处笔记也一样）', () {
-      final _Backend backend = _Backend(readsSourceNotes: false);
+    test('复习目标的来源回看：复习层在外，底座按后端能否读出处笔记选', () {
+      final _Backend capable = _Backend(readsSourceNotes: true);
+      final BaseAnkiRepository local = buildMiningChain(
+        destination: const ReviewDestination(),
+        role: MiningChainRole.sourceReview,
+        localBackend: capable,
+        deps: deps(),
+      );
+      expect(local, isA<SrsMiningAnkiRepository>());
+      expect((local as SrsMiningAnkiRepository).inner, same(capable));
+      expect(local.forwardsToPairedDevice, isFalse);
+
+      // AnkiMobile：复习层包在转发底座外面。
+      final BaseAnkiRepository forwarded = buildMiningChain(
+        destination: const ReviewDestination(),
+        role: MiningChainRole.sourceReview,
+        localBackend: _Backend(readsSourceNotes: false),
+        deps: deps(),
+      );
+      expect(forwarded, isA<SrsMiningAnkiRepository>());
+      expect(
+        (forwarded as SrsMiningAnkiRepository).inner,
+        isA<RemoteMiningAnkiRepository>(),
+      );
+    });
+
+    test('复习里没有的出处笔记（切换前制进 Anki 的卡）经已配对设备读，链报出对端', () async {
+      final _PeerSender sender = _PeerSender();
       final BaseAnkiRepository repo = buildMiningChain(
         destination: const ReviewDestination(),
         role: MiningChainRole.sourceReview,
-        localBackend: backend,
-        deps: deps(),
+        localBackend: _Backend(readsSourceNotes: false),
+        deps: MiningLayerDeps(
+          review: ReviewLayerDeps(
+            miner: () async => _EmptyReview(),
+            openNote: (String _) async => false,
+            writer: const LocalSrsNoteWriter(),
+          ),
+          pairedHost: PairedHostBaseDeps(client: () => sender),
+        ),
       );
-      expect(repo, isA<SrsMiningAnkiRepository>());
-      expect((repo as SrsMiningAnkiRepository).inner, same(backend));
+      const String sourceId = '00112233-4455-4677-8899-aabbccddeeff';
+      expect(repo.sourcePeerUrl(sourceId), isNull);
+      final AnkiSourceNote? note = await repo.readSourceNote(sourceId);
+      expect(note?.noteId, 7);
+      // 会话问整条链（不看最外层类型）就能把草稿绑到这台设备。
+      expect(repo.sourcePeerUrl(sourceId), _PeerSender.peer);
+      expect(repo.sourcePeerIdentity(sourceId), 'pairing');
+      expect(repo.forwardsToPairedDevice, isTrue);
     });
 
     test('Anki 目标：后端读不了出处笔记（AnkiMobile）时来源回看由已配对设备代读写', () {
@@ -189,8 +280,8 @@ void main() {
         localBackend: _Backend(readsSourceNotes: false),
         deps: deps(),
       );
-      // 最外层就是转发仓库：会话靠它绑定主机。
       expect(forwarded, isA<RemoteMiningAnkiRepository>());
+      expect(forwarded.forwardsToPairedDevice, isTrue);
       final _Backend capable = _Backend(readsSourceNotes: true);
       expect(
         buildMiningChain(

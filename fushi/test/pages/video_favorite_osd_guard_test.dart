@@ -75,9 +75,13 @@ void main() {
       // 经 provider / 制卡链等全局出口发出的提示（不知道视频页在前台）也要落 OSD：本页把自己
       // 登记成提示宿主（行为见 test/utils/misc/mine_notice_host_test.dart）。
       expect(
-        compactCode(src).contains(compactCode('MineNoticeHost.claim(')),
+        compactCode(
+          src,
+        ).contains(compactCode('MineNoticeHostState<VideoFushiPage>')),
         isTrue,
-        reason: 'BUG-931：视频页必须登记 MineNoticeHost，全局提示才会落左上角 OSD。',
+        reason:
+            'BUG-931：视频页必须混入 MineNoticeHostState 登记成提示宿主，全局提示才会落'
+            '左上角 OSD。',
       );
       // 收藏加/移除确实用 OSD（防止有人把提示整个删掉来「绕过」守卫）。
       expect(

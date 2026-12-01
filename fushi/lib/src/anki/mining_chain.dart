@@ -79,8 +79,9 @@ enum MiningChainRole {
   remoteControl,
 
   /// 卡片来源回看（读 / 比对 / 回写出处笔记，不制新卡）：只要「出处笔记住在哪」那一层。
-  /// 目标是复习 → 本机复习层；目标是 Anki → 本机后端，后端读不了出处笔记（AnkiMobile）时
-  /// 改由已配对设备代读写（[miningChainBase]）；目标是已配对设备 → 转发。
+  /// 目标是复习 → 本机复习层（复习里没有再问底座）；底座是本机后端，后端读不了出处笔记
+  /// （AnkiMobile）时改由已配对设备代读写（[miningChainBase]）；目标是已配对设备 → 转发。
+  /// 某条出处笔记最后是在哪台设备读到的由链自己回答（[BaseAnkiRepository.sourcePeerUrl]）。
   sourceReview,
 }
 
@@ -110,10 +111,11 @@ MiningChainBase miningChainBase(
   // 替对端制卡与遥控本机制卡的目标解析恒不转发；万一到了 PairedHost 也按本机处理。
   MiningChainRole.host ||
   MiningChainRole.remoteControl => MiningChainBase.localBackend,
+  // 复习目标的底座同样要能读出处笔记：复习层在复习里找不到时回退底座（切换前制进 Anki 的
+  // 卡），本机后端读不了（AnkiMobile）就由已配对设备代读写，复习层仍包在外面。
   MiningChainRole.sourceReview => switch (destination) {
     PairedHostDestination() => MiningChainBase.pairedHost,
-    ReviewDestination() => MiningChainBase.localBackend,
-    AnkiDestination() =>
+    AnkiDestination() || ReviewDestination() =>
       localBackendReadsSourceNotes
           ? MiningChainBase.localBackend
           : MiningChainBase.pairedHost,
@@ -163,7 +165,8 @@ List<MiningChainLayer> miningChainLayers(
     ],
   },
   // 来源回看不制新卡：缓存 / 自动重排 / 待发队列都管不到出处笔记，只留决定「出处笔记在哪」的
-  // 复习层；底座是转发时最外层就是 [RemoteMiningAnkiRepository]（会话要用它绑定主机）。
+  // 复习层。会话绑定主机问整条链（[BaseAnkiRepository.sourcePeerUrl] / `bindSourcePeer`，
+  // 装饰层透传），不看最外层类型。
   MiningChainRole.sourceReview => switch (destination) {
     ReviewDestination() => const <MiningChainLayer>[MiningChainLayer.review],
     AnkiDestination() || PairedHostDestination() => const <MiningChainLayer>[],
