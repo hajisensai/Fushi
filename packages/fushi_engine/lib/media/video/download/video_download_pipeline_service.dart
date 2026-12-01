@@ -5342,8 +5342,10 @@ class VideoDownloadPipelineService {
       final MediaSourceRow? source = await database.getMediaSourceById(
         sourceId,
       );
-      if (source == null || source.mediaKind != SourceLibraryKind.video.dbValue)
+      if (source == null ||
+          source.mediaKind != SourceLibraryKind.video.dbValue) {
         continue;
+      }
       final List<VideoDownloadJobFileRow> rows = await database
           .getVideoDownloadJobFiles(job.jobId);
       if (!rows.any(

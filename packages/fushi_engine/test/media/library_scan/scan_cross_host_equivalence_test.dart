@@ -9,7 +9,6 @@ import 'package:fushi_engine/epub/book_title_conflict.dart'
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/library_scan/library_scan_host.dart';
-import 'package:fushi_engine/media/library_scan/source_file_system.dart';
 import 'package:fushi_engine/media/library_scan/source_library_scanner.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:path/path.dart' as p;
