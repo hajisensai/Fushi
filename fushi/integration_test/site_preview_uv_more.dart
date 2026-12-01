@@ -377,6 +377,23 @@ const List<String> _kUvSrsWords = <String>[
   '煩わしい',
 ];
 
+/// uv.json 的 `srs` 配置（可缺）：`words` 换词表、`decks` 换三个牌组名（依次是视频 / 漫画 /
+/// 书来源）、`calibration: false` 不演示模型校准（只翻统计图）。英语期用它换成英语词。
+Map<String, Object?> _uvSrsConfig() => _kUv.isEmpty
+    ? <String, Object?>{}
+    : (_uvJson()['srs'] as Map<String, Object?>?) ?? <String, Object?>{};
+
+List<String> _uvSrsWords() => <String>[
+  for (final Object? w
+      in (_uvSrsConfig()['words'] as List<Object?>?) ?? _kUvSrsWords)
+    '$w',
+];
+
+String _uvSrsDeckName(int index, String fallback) {
+  final List<Object?>? names = _uvSrsConfig()['decks'] as List<Object?>?;
+  return names != null && index < names.length ? '${names[index]}' : fallback;
+}
+
 /// 几乎每次都忘的词（易忘卡那一栏要有内容）。
 const Set<int> _kUvSrsLeeches = <int>{4, 37, 66, 84, 113};
 
@@ -415,28 +432,32 @@ Future<(SrsDbStore, int)> _uvSeedSrsHistory(ProviderContainer container) async {
     trustedClock: SrsTrustedClock(wallClockMs: clockMs, bootClockMs: clockMs),
   );
   await store.ensureBuiltins();
+  final List<String> words = _uvSrsWords();
+  final String deck0 = _uvSrsDeckName(0, '薬屋のひとりごと');
+  final String deck1 = _uvSrsDeckName(1, "BanG Dream! It's MyGO!!!!!");
+  final String deck2 = _uvSrsDeckName(2, 'JLPT N1');
   final List<(String, SrsSourceRef Function(int i))> decks =
       <(String, SrsSourceRef Function(int i))>[
         (
-          '薬屋のひとりごと',
+          deck0,
           (int i) => SrsSourceRef.media(
             kind: SrsSourceKind.video,
             mediaKey: 'uv-kusuriya',
             startMs: 20000 + i * 7300,
-            title: '薬屋のひとりごと',
+            title: deck0,
           ),
         ),
         (
-          "BanG Dream! It's MyGO!!!!!",
+          deck1,
           (int i) => SrsSourceRef.manga(
             mangaKey: 'uv-mygo',
             chapterKey: 'vol-1',
             page: 4 + i % 120,
-            title: "BanG Dream! It's MyGO!!!!!",
+            title: deck1,
           ),
         ),
         (
-          'JLPT N1',
+          deck2,
           (int i) => SrsSourceRef.book(
             bookKey: 'uv-n1',
             sectionIndex: i % 12,
@@ -498,12 +519,11 @@ Future<(SrsDbStore, int)> _uvSeedSrsHistory(ProviderContainer container) async {
     if (d < 120) {
       for (int k = 0; k < newPerDay; k++) {
         final int deck = created % decks.length;
-        final int word =
-            (created ~/ decks.length + deck * 40) % _kUvSrsWords.length;
+        final int word = (created ~/ decks.length + deck * 40) % words.length;
         final String note = await store.createNote(
           noteTypeId: store.lapisNoteTypeId,
           deckId: deckIds[deck],
-          fieldsById: <String, String>{expressionField: _kUvSrsWords[word]},
+          fieldsById: <String, String>{expressionField: words[word]},
           source: decks[deck].$2(created),
         );
         final String card = (await store.cardsOfNote(note)).first.id;
@@ -738,6 +758,30 @@ Future<void> _sceneUvSrs(_Ctx c) async {
   await _hold(tester, const Duration(milliseconds: 2600));
   cursor.hide();
 
+  if (_uvSrsConfig()['calibration'] == false) {
+    // 不演示校准：慢慢往下翻过各张统计图就收尾。
+    unawaited(
+      Scrollable.ensureVisible(
+        tester.element(calibration),
+        duration: const Duration(milliseconds: 3200),
+        curve: Curves.easeInOutCubic,
+        alignment: 0.95,
+      ),
+    );
+    final int posterMs = _sinceStart(rec) + 600;
+    await _hold(tester, const Duration(milliseconds: 4600));
+    await c.end(
+      'uv-srs',
+      rec,
+      tl,
+      cursor,
+      posterMs: posterMs,
+      outSize: _kUvSceneSize,
+    );
+    c.nav.popUntil((Route<dynamic> r) => r.isFirst);
+    await _hold(tester, const Duration(seconds: 1));
+    return;
+  }
   // 滚到「模型校准」。
   unawaited(
     Scrollable.ensureVisible(

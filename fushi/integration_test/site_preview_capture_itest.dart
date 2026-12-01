@@ -85,7 +85,15 @@ import 'package:fushi/src/pages/implementations/statistics_center_page.dart'
 import 'package:fushi/src/pages/shared/library_section_tabs.dart'
     show LibrarySectionTabs;
 import 'package:fushi/src/srs/srs_providers.dart'
-    show srsEngineProvider, srsStoreProvider;
+    show
+        srsEngineProvider,
+        srsMiningToReviewProvider,
+        srsRevisionProvider,
+        srsStoreProvider;
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
+import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart'
+    show SrsReviewPage;
+import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
@@ -376,9 +384,12 @@ Future<DictionaryPopupWebViewState?> _timedPopup(
 }
 
 /// 弹窗里第一个词条的「+」制卡钮中心（全局逻辑坐标）。
-Future<Offset?> _mineButtonCenter(DictionaryPopupWebViewState popup) async {
+Future<Offset?> _mineButtonCenter(
+  DictionaryPopupWebViewState popup, {
+  int entryIndex = 0,
+}) async {
   final Object? raw = await popup.debugEval('''JSON.stringify((() => {
-    const b = (window.__fushiRoot||document).querySelector('.entry .mine-button');
+    const b = (window.__fushiRoot||document).querySelectorAll('.entry .mine-button')[$entryIndex];
     if (!b) return null;
     const r = b.getBoundingClientRect();
     return {x: r.left + r.width / 2, y: r.top + r.height / 2};
@@ -391,15 +402,20 @@ Future<Offset?> _mineButtonCenter(DictionaryPopupWebViewState popup) async {
   );
 }
 
-/// 指针移到弹窗「+」并点下（真点 DOM 里的按钮），等假 AnkiConnect 收到卡。
+/// 指针移到弹窗第 [entryIndex] 个词条的「+」并点下（真点 DOM 里的按钮），等假 AnkiConnect 收到卡。
 Future<void> _mineFromPopup(
   WidgetTester tester,
   SitePreviewCursor cursor,
   DictionaryPopupWebViewState popup,
-  FakeAnkiConnect anki,
-) async {
+  FakeAnkiConnect anki, {
+  int entryIndex = 0,
+}) async {
   final int before = anki.notes.length;
-  final Offset? target = await _mineButtonCenter(popup);
+  // 制卡目标是 Fushi 复习时卡不经 AnkiConnect：等复习库的修订号（写库后 +1）。
+  final ProviderContainer container = ProviderScope.containerOf(popup.context);
+  final bool toSrs = container.read(srsMiningToReviewProvider);
+  final int revisionBefore = container.read(srsRevisionProvider);
+  final Offset? target = await _mineButtonCenter(popup, entryIndex: entryIndex);
   debugPrint('[site-preview] mine button target=$target');
   if (target != null) {
     await cursor.moveTo(tester, target);
@@ -407,19 +423,21 @@ Future<void> _mineFromPopup(
       tester,
       onDown: () async {
         await popup.debugEval(
-          "(window.__fushiRoot||document).querySelector('.entry .mine-button').click()",
+          "(window.__fushiRoot||document).querySelectorAll('.entry .mine-button')[$entryIndex].click()",
         );
       },
     );
   } else {
     debugPrint('[site-preview] 弹窗里没有 .mine-button，直接走 mineEntryByIndex');
-    await popup.mineEntryByIndex(0, releaseWhenPayloadConsumed: true);
+    await popup.mineEntryByIndex(entryIndex, releaseWhenPayloadConsumed: true);
   }
   await _waitFor(
     tester,
-    () => anki.notes.length > before,
+    () => toSrs
+        ? container.read(srsRevisionProvider) > revisionBefore
+        : anki.notes.length > before,
     timeout: const Duration(seconds: 40),
-    what: '假 AnkiConnect 收到 addNote',
+    what: toSrs ? '卡片写进 Fushi 复习库' : '假 AnkiConnect 收到 addNote',
   );
 }
 
@@ -596,6 +614,7 @@ Future<void> _recordVideoLookup(
   required int cueStart,
   required String title,
   required Size size,
+  int mineEntryIndex = 0,
 }) async {
   final WidgetTester tester = c.tester;
   // sidecar 字幕与视频同名同目录。
@@ -690,7 +709,13 @@ Future<void> _recordVideoLookup(
   expect(popup, isNotNull, reason: '视频查词弹窗应出词条');
   final int posterMs = _sinceStart(rec) + 1200;
   await _hold(tester, const Duration(milliseconds: 2600));
-  await _mineFromPopup(tester, cursor, popup!, c.anki);
+  await _mineFromPopup(
+    tester,
+    cursor,
+    popup!,
+    c.anki,
+    entryIndex: mineEntryIndex,
+  );
   await _hold(tester, const Duration(milliseconds: 2400));
   await c.end(scene, rec, tl, cursor, posterMs: posterMs, outSize: size);
   c.nav.pop();
@@ -1293,6 +1318,7 @@ void main() {
       bool uv(String scene) =>
           _kOnly.split(',').map((String s) => s.trim()).contains(scene);
       if (<String>['uv-manga', 'uv-paste', 'uv-video', 'uv-video2'].any(uv)) {
+        await _uvConfigureMiningTarget(appModel);
         if (!anyScene) await configureFakeAnkiConnect(tester, anki);
         // 有素材夹具时换成真词典（官网场景已导过 demo 词库就不再重复导）。
         if (_kUv.isNotEmpty || !anyScene) {
@@ -1307,6 +1333,7 @@ void main() {
       if (uv('uv-video2')) {
         await _sceneUvVideo(c, scene: 'uv-video2', key: 'video2');
       }
+      if (uv('uv-srs-card')) await _sceneUvSrsCard(c);
       if (uv('uv-lyrics')) await _sceneUvLyrics(c);
       if (uv('uv-voiced')) await _sceneUvVoiced(c);
       if (uv('uv-subtitle')) await _sceneUvSubtitle(c);

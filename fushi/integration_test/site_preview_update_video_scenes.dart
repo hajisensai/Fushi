@@ -8,6 +8,7 @@
 // 素材夹具（SITE_PREVIEW_UV，可空；空则用官网 demo 素材）：
 //   uv.json   {"video": {file, subtitles, title, sentence, charIndex, length, cueStartMs},
 //              "video2": {同 video，可缺；uv-video2 用},
+//              （video / video2 可带 mineEntry：弹窗里第几个词条制卡，缺省 0）
 //              "manga": {title}, "dicts": ["dict/a.zip", ...]}
 //   manga/ocr.json + 页图（同 demo：pages[{image,width,height,blocks[{box,vertical,lines}]}]）
 //   video/<片段> + .srt（同名 sidecar）
@@ -663,5 +664,78 @@ Future<void> _sceneUvVideo(
     cueStart: v['cueStartMs']! as int,
     title: v['title']! as String,
     size: _kUvSceneSize,
+    // 弹窗里第几个词条制卡（变形词首条常是同形的另一个词，如 cooler 名词「冷却器」）。
+    mineEntryIndex: (v['mineEntry'] as int?) ?? 0,
   );
+}
+
+/// uv.json 的 `mineToSrs: true`：视频 / 阅读段制的卡直接进 Fushi 内置复习库（而不是假
+/// AnkiConnect），后面的 uv-srs-card 才有刚制的卡可背。后台制卡关掉，好按写库判「制好了」。
+Future<void> _uvConfigureMiningTarget(AppModel appModel) async {
+  if (_kUv.isEmpty || _uvJson()['mineToSrs'] != true) return;
+  await appModel.setModuleEnabled(ModuleId.srs, true);
+  await appModel.setSrsMiningTarget(SrsMiningTarget.srs);
+  await appModel.setSrsMiningBackground(false);
+}
+
+/// 复习：打开默认牌组（视频段刚制的卡就落在这里），每张卡正面 → 空格翻到背面
+/// （截图、例句、释义）→ 3 打「良好」，背完夹具里 `srsCard.cards` 张为止。
+Future<void> _sceneUvSrsCard(_Ctx c) async {
+  final WidgetTester tester = c.tester;
+  final Map<String, Object?> cfg =
+      (_uvJson()['srsCard'] as Map<String, Object?>?) ?? <String, Object?>{};
+  final int cards = (cfg['cards'] as int?) ?? 2;
+  final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
+  final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
+  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  unawaited(
+    c.nav.push(
+      adaptivePageRoute<void>(
+        context: c.nav.context,
+        builder: (_) => SrsReviewPage(
+          deckId: store.defaultDeckId,
+          deckName: (cfg['deckName'] as String?) ?? 'English',
+        ),
+      ),
+    ),
+  );
+  final Finder surface = find.byKey(const ValueKey<String>('srs-card-surface'));
+  await _waitFor(
+    tester,
+    () => surface.evaluate().isNotEmpty,
+    timeout: const Duration(seconds: 30),
+    what: '复习页出卡',
+  );
+  await _hold(tester, const Duration(milliseconds: 1500));
+
+  final (
+    SitePreviewRecording rec,
+    SitePreviewTimeline tl,
+    SitePreviewCursor cursor,
+  ) = await c.begin(
+    'uv-srs-card',
+    rect,
+    Offset(_kUvSceneSize.width - 220, _kUvSceneSize.height - 160),
+  );
+  cursor.hide();
+  int posterMs = 0;
+  for (int i = 0; i < cards; i++) {
+    await _hold(tester, const Duration(milliseconds: 2200));
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    if (i == 0) posterMs = _sinceStart(rec) + 1800;
+    await _hold(tester, const Duration(milliseconds: 4200));
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+    await _hold(tester, const Duration(milliseconds: 900));
+  }
+  await _hold(tester, const Duration(milliseconds: 1500));
+  await c.end(
+    'uv-srs-card',
+    rec,
+    tl,
+    cursor,
+    posterMs: posterMs,
+    outSize: _kUvSceneSize,
+  );
+  c.nav.popUntil((Route<dynamic> r) => r.isFirst);
+  await _hold(tester, const Duration(seconds: 1));
 }
