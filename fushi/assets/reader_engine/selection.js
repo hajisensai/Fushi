@@ -1739,9 +1739,27 @@ window.fushiSelection = {
     return !!(el && el.nodeType === Node.ELEMENT_NODE &&
       el.closest(window.fushiSelection.unrenderedSelector));
   },
-  rubyForNode: function(node) {
+  // ruby 的元素判据也只在这里写（引擎其余文件与注入阅读器正文的 Dart 内嵌 JS 不按标签名
+  // 自判 ruby / rt，守卫 test/js/reader_engine_modes.test.mjs 会红）：
+  // - [rubyForNode]：node（文本节点按父元素）所在的 <ruby>，含 node 自身是 <ruby>。给了
+  //   [root] 时只在 root 子树内找（root 自身可以是那颗 ruby），越过 root 的祖先不算。
+  // - [rubiesIn]：root 子树里的全部 <ruby>（活的 HTMLCollection，文档序）。
+  // - [containsRuby]：元素子树里有没有 <ruby>（不含自身）。
+  // - [rubyTextOf]：一颗 <ruby> 的第一个 <rt>（读音注释），没有时 null。
+  rubyForNode: function(node, root) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return el && el.closest ? el.closest('ruby') : null;
+    var ruby = el && el.closest ? el.closest('ruby') : null;
+    if (!ruby || !root || ruby === root) return ruby;
+    return root.contains && root.contains(ruby) ? ruby : null;
+  },
+  rubiesIn: function(root) {
+    return root && root.getElementsByTagName ? root.getElementsByTagName('ruby') : [];
+  },
+  containsRuby: function(el) {
+    return !!(el && el.querySelector && el.querySelector('ruby'));
+  },
+  rubyTextOf: function(ruby) {
+    return ruby && ruby.querySelector ? ruby.querySelector('rt') : null;
   },
   // 文本节点所在的 ruby 基字段：{ nodes: 该段基字的文本节点（文档序）, reading: 配对的
   // <rt> 文本 }。一个 <ruby> 可有多对基字 / rt（<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>），

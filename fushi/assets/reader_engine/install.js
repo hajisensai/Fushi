@@ -309,7 +309,11 @@ install: function(C) {
     if (!_fushiReaderPointerPrimaryButton(e)) return false;
     var target = e.target || document.elementFromPoint(e.clientX, e.clientY);
     if (target && target.closest) {
-      if (target.closest('a[href], ruby, rt, rp')) return false;
+      // 链接与 ruby（含注音）上不起拖动，保留原生选字 / 点击。ruby 判据只经 fushiSelection
+      // （selection.js 写一次）；本文件别处一样按「fushiSelection 可能未就绪」处理。
+      var sel = window.fushiSelection;
+      if (target.closest('a[href]')) return false;
+      if (sel && (sel.rubyForNode(target) || sel.isFurigana(target))) return false;
       if (target.closest('input, textarea, select, button, [contenteditable="true"], [data-fushi-clk], #fushi-caret-ring')) return false;
     }
     var selected = window.getSelection && window.getSelection();

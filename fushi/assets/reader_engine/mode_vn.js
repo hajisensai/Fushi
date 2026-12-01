@@ -268,15 +268,6 @@ var P = window.__fushiReaderParts;
     return candidate || node;
   }
 
-  function closestAncestor(node, root, targetTag) {
-    var current = node && node.nodeType === TEXT_NODE ? node.parentNode : node;
-    while (current && current !== root) {
-      if (current.nodeType === ELEMENT_NODE && tagName(current) === targetTag) return current;
-      current = current.parentNode;
-    }
-    return current && current.nodeType === ELEMENT_NODE && tagName(current) === targetTag ? current : null;
-  }
-
   function ReaderVnContentStream(root, options) {
     this.root = root;
     this.options = options || {};
@@ -639,8 +630,9 @@ var P = window.__fushiReaderParts;
       return { hasText: false, startChar: char, endChar: char, startRaw: raw, endRaw: raw };
     },
 
+    // ruby 的判据只在 selection.js 写一次（rubyForNode），这里只给出 VN 根作上界。
     rubyRootForTextNode: function(node) {
-      return closestAncestor(node, this.root, 'ruby');
+      return global.fushiSelection.rubyForNode(node, this.root);
     }
   };
 

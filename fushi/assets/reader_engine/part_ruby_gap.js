@@ -75,7 +75,7 @@ window.__fushiReaderParts.rubyGap = function(C) {
     for (var n = a.nextSibling; n; n = n.nextSibling) {
       if (n === b) return true;
       if (n.nodeType !== 1) continue;
-      if (this.rubyForNode(n) === n || (n.querySelector && n.querySelector('ruby'))) return false;
+      if (this.rubyForNode(n) === n || window.fushiSelection.containsRuby(n)) return false;
       var display = getComputedStyle(n).display;
       if (display.indexOf('inline') !== 0 && display !== 'contents' && display !== 'none') return false;
     }

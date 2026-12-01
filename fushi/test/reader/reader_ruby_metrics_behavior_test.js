@@ -40,7 +40,16 @@ function tagClosest(el) {
     return null;
   };
 }
+// ruby 元素的取法（rubiesIn / rubyTextOf）同样只在 selection.js 写一次：按原文取出来用。
+const SELECTION_SOURCE = engineFile('selection');
+function selectionMethod(name) {
+  const m = new RegExp('\\n  ' + name + ': function\\([\\s\\S]*?\\n  \\},').exec(SELECTION_SOURCE);
+  assert.ok(m, 'missing fushiSelection.' + name);
+  return vm.runInNewContext('({' + m[0].trim().replace(/,$/, '') + '})')[name];
+}
 const fushiSelection = {
+  rubiesIn: selectionMethod('rubiesIn'),
+  rubyTextOf: selectionMethod('rubyTextOf'),
   isNonBodyText(node) {
     const el = node.nodeType === 3 ? node.parentNode : node;
     return !!(el && el.nodeType === 1 && el.closest(NON_BODY_TEXT_SELECTOR));

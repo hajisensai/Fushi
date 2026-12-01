@@ -328,8 +328,38 @@ test("every Dart file that walks DOM text says which document it runs in", () =>
 // createWalker / renderedTextWalker。不带过滤的 walker 会把 rt 与 <style> 的文字当正文（VN 的
 // 屏内搜索高亮曾这样把「東<rt>とう</rt>京」拼成「東とう京」）。唯一的例外是 caret.js 的回退：
 // ReaderCaretScripts 也注入词典弹窗文档，那里没有 fushiSelection，需在实参里写明
-// `reader-walker-exempt:` 理由。ruby 的语义同样只经 fushiSelection（rubyForNode /
-// rubyAnnotationSelector / isFurigana），selection.js 以外不按标签名自判 ruby 与注释。
+// `reader-walker-exempt:` 理由（集成方拍板：这是唯一豁免）。ruby 的语义同样只经 fushiSelection
+// （rubyForNode / rubiesIn / containsRuby / rubyTextOf / rubyAnnotationSelector / isFurigana），
+// selection.js 以外不按标签名自判 ruby 与注释：源码里只要出现作标签名用的 ruby / rt / rp /
+// rtc / rb 字面量就算自判——nodeName / tagName 比对、closest / querySelector /
+// getElementsByTagName 的选择器、标签集合，以及把 'ruby' 当参数传给自写的祖先查找（VN 曾有
+// closestAncestor(node, root, 'ruby')，旧守卫只认「tagName === 'ruby'」这种写法，漏了它）。
+const ownRubyTagRules = [
+  // 引号里恰好是一个 ruby 标签名（Dart 内嵌 JS 里引号可能带反斜杠转义）：'ruby'、"RT"、\'rt\'。
+  /\\?(['"`])(?:ruby|rt|rp|rtc|rb)\\?\1/i,
+  // 选择器列表里排在后面的 ruby 标签：'a[href], ruby, rt'、'p > rt'。
+  /['"`][^'"`\n]*[,>+~]\s*(?:ruby|rt|rp|rtc|rb)\s*(?:[,>+~'"`\\]|$)/im,
+  // 以 ruby 标签开头的选择器：'ruby rt'、'rt, rp'、'ruby.x'。
+  /['"`](?:ruby|rt|rp|rtc|rb)\s*[,>+~ .:[]/i,
+  // 按节点名比对，不论字面量大小写。
+  /(?:nodeName|tagName|localName)\b[^;\n]{0,40}[!=]==?\s*\\?['"`](?:ruby|rt|rp|rtc|rb)\b/i,
+];
+
+/** 去掉块注释与 `//` 行注释（注释里的说明文字不算自判；`://` 不当注释）。 */
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+}
+
+/** 源码里第一处按标签名自判 ruby 的片段，没有时 null。 */
+function ownRubyTagHit(source) {
+  const code = stripComments(source);
+  for (const rule of ownRubyTagRules) {
+    const hit = code.match(rule);
+    if (hit) return hit[0];
+  }
+  return null;
+}
+
 test("every reader-body text walker delegates to the single non-body rule", () => {
   const sources = [
     ...readdirSync(ENGINE_DIR)
@@ -340,14 +370,15 @@ test("every reader-body text walker delegates to the single non-body rule", () =
   const unfiltered = [];
   const exempt = [];
   const ownRubyRule = [];
-  const rubyTag = /(?:nodeName|tagName|localName)\s*[!=]==?\s*['"](?:ruby|rt|rp|rtc|rb)['"]|closest\(\s*['"](?:ruby|rt|rp|rtc)\b/i;
   for (const [path, source] of sources) {
     for (const args of treeWalkerCalls(source)) {
       if (/\bisNonBodyText\b|\bisUnrendered\b/.test(args)) continue;
       if (/reader-walker-exempt:\s*\S/.test(args)) exempt.push(path);
       else unfiltered.push(`${path}: createTreeWalker(${args})`);
     }
-    if (path !== "reader_engine/selection.js" && rubyTag.test(source)) ownRubyRule.push(path);
+    if (path === "reader_engine/selection.js") continue;
+    const hit = ownRubyTagHit(source);
+    if (hit !== null) ownRubyRule.push(`${path}: ${hit}`);
   }
   assert.deepEqual(unfiltered, []);
   assert.deepEqual(exempt, ["reader_engine/caret.js"]);
