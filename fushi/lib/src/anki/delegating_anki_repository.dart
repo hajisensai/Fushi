@@ -174,6 +174,9 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   bool get supportsNoteTypeEditing => inner.supportsNoteTypeEditing;
 
   @override
+  bool get supportsSourceNotes => inner.supportsSourceNotes;
+
+  @override
   Future<AnkiNoteTypeDefinition?> readNoteTypeDefinition(String modelName) =>
       inner.readNoteTypeDefinition(modelName);
 

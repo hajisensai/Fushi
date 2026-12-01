@@ -1,16 +1,51 @@
-/// 制卡装饰链的层序声明与唯一拼装函数（架构重构 K2 修正方案 (b)）。
+/// 制卡装饰链的层序声明与唯一拼装处（架构重构 K2 修正方案 (b)）。
 ///
 /// 此前 `ankiRepositoryProvider` / `hostMiningAnkiRepositoryProvider` / `_withSrsMining` /
 /// `AppModel.hostMiningRepositoryForView` / `_hostReviewMiningRepository` / 视频页遥控制卡的
-/// `_localAutoRepositionAnkiRepository` 各自手拼一条链，
-/// 层序（复习层在待发队列外面、自动重排不套在复习层外面、离线已制卡缓存最里层）只写在注释里。
-/// 现在层序是 [MiningChainLayer] 的枚举顺序，每种 [MiningDestination] × [MiningChainRole]
-/// 该有哪几层由 [miningChainLayers] 一处给出，[assembleMiningChain] 按声明顺序从内到外包；
+/// `_localAutoRepositionAnkiRepository` / 来源回看的「iOS AnkiMobile 外包一层互联转发」各自手拼
+/// 一条链，层序（复习层在待发队列外面、自动重排不套在复习层外面、离线已制卡缓存最里层）只写在
+/// 注释里，「卡落在哪」还要靠剥装饰器去猜。现在：
+///
+/// - 底座（本机后端 / 互联转发）由 [miningChainBase] 按目标给出；
+/// - 层序是 [MiningChainLayer] 的枚举顺序，每种 [MiningDestination] × [MiningChainRole] 该有
+///   哪几层由 [miningChainLayers] 一处给出；
+/// - [buildMiningChain] 是**唯一**实例化装饰层与转发底座的地方：五个类的构造器都要一张
+///   [MiningChainLicense]，它只能在本库里造出来（测试经 [MiningChainLicense.forTesting]），
+///   别处手拼链编译期就过不去（`.new` tear-off、typedef 别名同样要许可）。
+///
 /// 形状由 `mining_chain_test.dart` 逐个钉住。
 library;
 
 import 'package:fushi_anki/fushi_anki.dart' show BaseAnkiRepository;
 import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
+
+import 'package:fushi/src/anki/anki_auto_reposition.dart'
+    show AnkiAutoRepositionScheduler;
+import 'package:fushi/src/anki/auto_reposition_anki_repository.dart';
+import 'package:fushi/src/anki/mined_expression_cache.dart';
+import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
+import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
+import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
+import 'package:fushi/src/srs/srs_mining.dart';
+import 'package:fushi/src/sync/fushi_remote_mining_client.dart'
+    show RemoteMineSender;
+
+/// 装饰层 / 转发底座的构造许可。
+///
+/// [MinedExpressionCacheAnkiRepository]、[AutoRepositionAnkiRepository]、
+/// [PendingMiningAnkiRepository]、[SrsMiningAnkiRepository]、[RemoteMiningAnkiRepository] 的
+/// 构造器都要它；生产代码只能经 [buildMiningChain] 拿到这些对象。
+final class MiningChainLicense {
+  const MiningChainLicense._();
+
+  /// 单测直接构造单个装饰层用。生产代码引用它 analyzer 报
+  /// `invalid_use_of_visible_for_testing_member`（`flutter analyze` 判红）。
+  @visibleForTesting
+  static const MiningChainLicense forTesting = MiningChainLicense._();
+}
+
+const MiningChainLicense _license = MiningChainLicense._();
 
 /// 装饰链的层，**枚举顺序 = 从内到外的包装顺序**。
 enum MiningChainLayer {
@@ -42,7 +77,48 @@ enum MiningChainRole {
   /// 作品会话、带自动重排，但不进待发队列（失败要当场报回手机），按目标加复习层。目标由
   /// `localMiningDestinationProvider`（不转发的解析）给出，到不了 [PairedHostDestination]。
   remoteControl,
+
+  /// 卡片来源回看（读 / 比对 / 回写出处笔记，不制新卡）：只要「出处笔记住在哪」那一层。
+  /// 目标是复习 → 本机复习层；目标是 Anki → 本机后端，后端读不了出处笔记（AnkiMobile）时
+  /// 改由已配对设备代读写（[miningChainBase]）；目标是已配对设备 → 转发。
+  sourceReview,
 }
+
+/// 链的底座。
+enum MiningChainBase {
+  /// 本机后端（AnkiConnect / AnkiDroid / AnkiMobile，按平台编译期选择）。
+  localBackend,
+
+  /// 互联转发（[RemoteMiningAnkiRepository]）：查重 / 落卡 / 出处笔记都在已配对的主机上，配置类
+  /// 方法仍委派本机后端。
+  pairedHost,
+}
+
+/// [destination] 在 [role] 这条链上的底座。唯一的「卡 / 出处笔记落在哪台设备」判据。
+///
+/// [localBackendReadsSourceNotes]：本机后端的 [BaseAnkiRepository.supportsSourceNotes]，只有
+/// [MiningChainRole.sourceReview] 看它。
+MiningChainBase miningChainBase(
+  MiningDestination destination,
+  MiningChainRole role, {
+  required bool localBackendReadsSourceNotes,
+}) => switch (role) {
+  MiningChainRole.local => switch (destination) {
+    PairedHostDestination() => MiningChainBase.pairedHost,
+    AnkiDestination() || ReviewDestination() => MiningChainBase.localBackend,
+  },
+  // 替对端制卡与遥控本机制卡的目标解析恒不转发；万一到了 PairedHost 也按本机处理。
+  MiningChainRole.host ||
+  MiningChainRole.remoteControl => MiningChainBase.localBackend,
+  MiningChainRole.sourceReview => switch (destination) {
+    PairedHostDestination() => MiningChainBase.pairedHost,
+    ReviewDestination() => MiningChainBase.localBackend,
+    AnkiDestination() =>
+      localBackendReadsSourceNotes
+          ? MiningChainBase.localBackend
+          : MiningChainBase.pairedHost,
+  },
+};
 
 /// [destination] 在 [role] 这条链上的层（从内到外）。唯一的形状来源。
 List<MiningChainLayer> miningChainLayers(
@@ -86,6 +162,12 @@ List<MiningChainLayer> miningChainLayers(
       MiningChainLayer.autoReposition,
     ],
   },
+  // 来源回看不制新卡：缓存 / 自动重排 / 待发队列都管不到出处笔记，只留决定「出处笔记在哪」的
+  // 复习层；底座是转发时最外层就是 [RemoteMiningAnkiRepository]（会话要用它绑定主机）。
+  MiningChainRole.sourceReview => switch (destination) {
+    ReviewDestination() => const <MiningChainLayer>[MiningChainLayer.review],
+    AnkiDestination() || PairedHostDestination() => const <MiningChainLayer>[],
+  },
 };
 
 /// 按 [layers]（必须是 [MiningChainLayer] 的严格递增子序列）从内到外给 [base] 包层，
@@ -110,4 +192,154 @@ BaseAnkiRepository assembleMiningChain(
     previous = layer;
   }
   return repo;
+}
+
+/// 复习层（[SrsMiningAnkiRepository]）的依赖。
+final class ReviewLayerDeps {
+  const ReviewLayerDeps({
+    required this.miner,
+    required this.openNote,
+    required this.writer,
+    this.backgroundMining,
+    this.onBackgroundOutcome,
+  });
+
+  final SrsMinerResolver miner;
+  final SrsNoteOpener openNote;
+
+  /// 只读打开复习库的辅助进程里，写入转交主进程执行（BUG-5542）；主进程本地写。
+  final SrsNoteWriter writer;
+
+  /// 「后台制卡」开关（每次制卡现读）。null = 恒同步：替对端制卡要确定的结果。
+  final bool Function()? backgroundMining;
+  final SrsBackgroundMineReporter? onBackgroundOutcome;
+}
+
+/// 待发队列层（[PendingMiningAnkiRepository]）的依赖。
+final class PendingQueueLayerDeps {
+  const PendingQueueLayerDeps({required this.store, this.openUrl});
+
+  final PendingMineStore store;
+  final PendingMineUrlOpener? openUrl;
+}
+
+/// 互联转发底座（[RemoteMiningAnkiRepository]）的依赖。
+final class PairedHostBaseDeps {
+  const PairedHostBaseDeps({
+    required this.client,
+    this.targetResetNotice,
+    this.onAuthRejected,
+  });
+
+  /// 用到转发时才建客户端。
+  final RemoteMineSender Function() client;
+  final String Function()? targetResetNotice;
+  final RemoteMiningAuthReporter? onAuthRejected;
+}
+
+/// [buildMiningChain] 各层 / 底座的依赖。某条链的形状用不到的给 null；形状要了却没给是装配错误
+/// （[StateError]）。
+final class MiningLayerDeps {
+  const MiningLayerDeps({
+    this.autoRepositionScheduler,
+    this.pendingQueue,
+    this.review,
+    this.pairedHost,
+  });
+
+  /// 给被包装的仓库建自动重排调度器（调度器的生命周期归调用方）。
+  final AnkiAutoRepositionScheduler Function(BaseAnkiRepository inner)?
+  autoRepositionScheduler;
+  final PendingQueueLayerDeps? pendingQueue;
+  final ReviewLayerDeps? review;
+  final PairedHostBaseDeps? pairedHost;
+}
+
+/// 按 [miningChainBase] / [miningChainLayers] 的声明拼一条链：**唯一**实例化装饰层与转发底座的
+/// 地方（Riverpod 侧与 AppModel 侧共用）。
+BaseAnkiRepository buildMiningChain({
+  required MiningDestination destination,
+  required MiningChainRole role,
+  required BaseAnkiRepository localBackend,
+  required MiningLayerDeps deps,
+}) {
+  final BaseAnkiRepository base = switch (miningChainBase(
+    destination,
+    role,
+    localBackendReadsSourceNotes: localBackend.supportsSourceNotes,
+  )) {
+    MiningChainBase.localBackend => localBackend,
+    MiningChainBase.pairedHost => _pairedHostBase(
+      localBackend,
+      _require(deps.pairedHost, 'pairedHost', role),
+    ),
+  };
+  return assembleMiningChain(
+    base,
+    miningChainLayers(destination, role),
+    (MiningChainLayer layer, BaseAnkiRepository inner) =>
+        _layer(layer, inner, deps, role),
+  );
+}
+
+T _require<T extends Object>(T? dep, String name, MiningChainRole role) =>
+    dep ?? (throw StateError('$role chain needs $name deps'));
+
+RemoteMiningAnkiRepository _pairedHostBase(
+  BaseAnkiRepository local,
+  PairedHostBaseDeps deps,
+) => RemoteMiningAnkiRepository(
+  license: _license,
+  local: local,
+  client: deps.client(),
+  targetResetNotice: deps.targetResetNotice,
+  onAuthRejected: deps.onAuthRejected,
+);
+
+BaseAnkiRepository _layer(
+  MiningChainLayer layer,
+  BaseAnkiRepository inner,
+  MiningLayerDeps deps,
+  MiningChainRole role,
+) {
+  switch (layer) {
+    case MiningChainLayer.minedCache:
+      return MinedExpressionCacheAnkiRepository(
+        license: _license,
+        inner: inner,
+      );
+    case MiningChainLayer.autoReposition:
+      return AutoRepositionAnkiRepository(
+        license: _license,
+        inner: inner,
+        scheduler: _require(
+          deps.autoRepositionScheduler,
+          'autoReposition',
+          role,
+        )(inner),
+      );
+    case MiningChainLayer.pendingQueue:
+      final PendingQueueLayerDeps queue = _require(
+        deps.pendingQueue,
+        'pendingQueue',
+        role,
+      );
+      return PendingMiningAnkiRepository(
+        license: _license,
+        inner: inner,
+        store: queue.store,
+        openUrl: queue.openUrl,
+      );
+    case MiningChainLayer.review:
+      final ReviewLayerDeps review = _require(deps.review, 'review', role);
+      return SrsMiningAnkiRepository(
+        license: _license,
+        inner: inner,
+        miner: review.miner,
+        openNote: review.openNote,
+        writer: review.writer,
+        backgroundMining: review.backgroundMining,
+        onBackgroundOutcome: review.onBackgroundOutcome,
+      );
+  }
 }

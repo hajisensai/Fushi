@@ -4,6 +4,7 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// BUG-1185：把「已配对主机拒绝了互联 token」上报给用户可见的通道（toast）。
 /// 注入而非直接调 UI，是为了让 repository 保持无 Flutter 依赖、可纯 Dart 单测。
@@ -32,6 +33,8 @@ typedef RemoteMiningAuthReporter = void Function(String message);
 /// `FushiDicts.getMediaFile`。
 class RemoteMiningAnkiRepository extends BaseAnkiRepository {
   RemoteMiningAnkiRepository({
+    // 只能经 `buildMiningChain` 构造（[MiningChainLicense]）。
+    required MiningChainLicense license,
     required BaseAnkiRepository local,
     required RemoteMineSender client,
     DictMediaByteLoader? dictMediaLoader,
@@ -239,6 +242,10 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
 
   String? sourcePeerIdentity(String sourceId) =>
       _sourceClient.sourcePeerIdentity(sourceId);
+
+  /// 出处笔记在主机上读写（主机的客户端不支持时 [readSourceNote] 等明确抛错，不回退本机）。
+  @override
+  bool get supportsSourceNotes => true;
 
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) =>

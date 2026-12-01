@@ -9,15 +9,12 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi/src/anki/anki_auto_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
-import 'package:fushi/src/anki/auto_reposition_anki_repository.dart';
 import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
-import 'package:fushi/src/anki/mined_expression_cache.dart';
 import 'package:fushi/src/anki/mining_chain.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/anki/anki_video_template_service.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
-import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
@@ -755,44 +752,31 @@ final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
   // 反馈 kEFPY4cuKZ：本机制卡的牌组 / 笔记类型 / 字段映射跟着打开作品的作品级配置走
   // （[WorkScopedAnkiSettingsStore]）。替对端 / 浏览器扩展制卡（[hostMiningAnkiRepositoryProvider]
   // 等）走自己的设置来源，不叠本机作品会话。
-  final BaseAnkiRepository local = ref
-      .watch(platformServicesProvider)
-      .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore());
-  final MiningDestination destination = ref.watch(miningDestinationProvider);
-  final BaseAnkiRepository base = switch (destination) {
-    AnkiDestination() || ReviewDestination() => local,
-    PairedHostDestination() => _remoteMiningRepository(ref, local),
-  };
-  return assembleMiningChain(
-    base,
-    miningChainLayers(destination, MiningChainRole.local),
-    (MiningChainLayer layer, BaseAnkiRepository inner) => _wrapMiningLayer(
-      ref,
-      layer,
-      inner,
-      followWorkSession: true,
-      background: true,
-    ),
+  return buildMiningChain(
+    destination: ref.watch(miningDestinationProvider),
+    role: MiningChainRole.local,
+    localBackend: ref
+        .watch(platformServicesProvider)
+        .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore()),
+    deps: _miningLayerDeps(ref, followWorkSession: true, background: true),
   );
 });
 
-RemoteMiningAnkiRepository _remoteMiningRepository(
-  Ref ref,
-  BaseAnkiRepository local,
-) {
-  final AppModel appModel = ref.read(appProvider);
-  return RemoteMiningAnkiRepository(
-    local: local,
-    // 「保存到」被主机退回默认时的提示跟着制卡结果走（RemoteMiningAnkiRepository 填
-    // MineOutcome.notice）：单独弹一条会被紧随其后的结果提示顶掉（BUG-4287）。
-    client: appModel.createRemoteMiningClient(),
-    targetResetNotice: () => t.anki_mine_to_server_target_reset,
-    // BUG-1185：主机拒绝互联 token 时查重根本没跑成。bool 契约表达不了「不知道」，
-    // 所以在这里把它变成用户可见的失败提示，而不是让用户收到一个静默的「不重复」。
-    onAuthRejected: (String message) =>
-        FushiToast.showMine(msg: message, status: MineToastStatus.failed),
-  );
-}
+/// 卡片来源回看（[MiningChainRole.sourceReview]）读 / 回写出处笔记用的仓库：出处笔记住在哪由
+/// [miningChainBase] 按本机制卡目标给出——复习 → 本机复习层；Anki → 本机后端（AnkiMobile 读不了
+/// 出处笔记，改由已配对设备代读写）；制卡到已配对设备 → 转发。不制新卡，故不套缓存 / 自动重排 /
+/// 待发队列；底座是转发时最外层就是 [RemoteMiningAnkiRepository]，会话据此绑定主机。
+final Provider<BaseAnkiRepository> sourceReviewAnkiRepositoryProvider =
+    Provider<BaseAnkiRepository>((Ref ref) {
+      return buildMiningChain(
+        destination: ref.watch(miningDestinationProvider),
+        role: MiningChainRole.sourceReview,
+        localBackend: ref
+            .watch(platformServicesProvider)
+            .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore()),
+        deps: _miningLayerDeps(ref, followWorkSession: true),
+      );
+    });
 
 /// 互联主机**替别的设备**制卡（收转发、浏览器扩展、读写出处笔记）用的仓库：裸本机后端，
 /// 不套待发队列 / 制卡到主机（[MiningChainRole.host]），但必须遵守本机的挖词目标——主机已迁到
@@ -807,11 +791,11 @@ final hostMiningAnkiRepositoryProvider = Provider<BaseAnkiRepository>((
   final MiningDestination destination = ref.watch(
     hostMiningDestinationProvider,
   );
-  return assembleMiningChain(
-    ref.watch(platformServicesProvider).createAnkiRepository(),
-    miningChainLayers(destination, MiningChainRole.host),
-    (MiningChainLayer layer, BaseAnkiRepository inner) =>
-        _wrapMiningLayer(ref, layer, inner, followWorkSession: false),
+  return buildMiningChain(
+    destination: destination,
+    role: MiningChainRole.host,
+    localBackend: ref.watch(platformServicesProvider).createAnkiRepository(),
+    deps: _miningLayerDeps(ref, followWorkSession: false),
   );
 });
 
@@ -827,54 +811,59 @@ final Provider<BaseAnkiRepository> remoteControlAnkiRepositoryProvider =
       final MiningDestination destination = ref.watch(
         localMiningDestinationProvider,
       );
-      return assembleMiningChain(
-        ref
+      return buildMiningChain(
+        destination: destination,
+        role: MiningChainRole.remoteControl,
+        localBackend: ref
             .watch(platformServicesProvider)
             .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore()),
-        miningChainLayers(destination, MiningChainRole.remoteControl),
-        (MiningChainLayer layer, BaseAnkiRepository inner) =>
-            _wrapMiningLayer(ref, layer, inner, followWorkSession: true),
+        deps: _miningLayerDeps(ref, followWorkSession: true),
       );
     });
 
-/// [assembleMiningChain] 的层构造（Riverpod 装配的各条链共用）。
+/// Riverpod 装配的各条链交给 [buildMiningChain] 的依赖（层本身只在那里构造）。
 ///
-/// [followWorkSession]：true = 本机制卡链（含遥控本机制卡），挖词目标 / 落点 / 复习副本跟着本机
-/// 作品会话走；false = 替对端制卡链，一律按激活配置。
+/// [followWorkSession]：true = 本机制卡链（含遥控本机制卡、来源回看），挖词目标 / 落点 / 复习副本
+/// 跟着本机作品会话走；false = 替对端制卡链，一律按激活配置。
 ///
 /// [background]：本机制卡链路接上「后台制卡」开关（反馈 Rl00Di264R，每次制卡现读
 /// [AppModel.srsMiningBackground]）。替别的设备制卡不接：对端要确定的结果，不能回「已入队」。
-BaseAnkiRepository _wrapMiningLayer(
-  Ref ref,
-  MiningChainLayer layer,
-  BaseAnkiRepository inner, {
+MiningLayerDeps _miningLayerDeps(
+  Ref ref, {
   required bool followWorkSession,
   bool background = false,
 }) {
-  switch (layer) {
-    case MiningChainLayer.minedCache:
-      return MinedExpressionCacheAnkiRepository(inner: inner);
-    case MiningChainLayer.autoReposition:
-      return _withAutoReposition(ref, inner);
-    case MiningChainLayer.pendingQueue:
-      return _withPendingQueue(ref, inner);
-    case MiningChainLayer.review:
-      final AppModel appModel = ref.read(appProvider);
-      return SrsMiningAnkiRepository(
-        inner: inner,
-        miner: () => _readSrsMiner(ref, followWorkSession: followWorkSession),
-        backgroundMining: background
-            ? () => appModel.srsMiningBackground
-            : null,
-        onBackgroundOutcome: background ? showSrsBackgroundMineOutcome : null,
-        // 只读打开复习库的辅助进程（Android `:popup` 查词窗 / 第二块屏面板）里，写入转交主进程执行（BUG-5542）。
-        writer: appModel.srsNoteWriter,
-        // 「打开笔记」= 复习的笔记编辑页（复习模块开着时 SrsAppHost 已装上）。作品会话期间
-        // 卡在作品配置的复习副本里，编辑页套那份副本打开。
-        openNote: (String noteId) =>
-            _openSrsNote(ref, noteId, followWorkSession: followWorkSession),
-      );
-  }
+  final AppModel appModel = ref.read(appProvider);
+  return MiningLayerDeps(
+    autoRepositionScheduler: (BaseAnkiRepository inner) =>
+        _autoRepositionScheduler(ref, inner),
+    pendingQueue: PendingQueueLayerDeps(
+      store: pendingMineStoreFor(appModel),
+      openUrl: (Uri uri) =>
+          launchUrl(uri, mode: LaunchMode.externalApplication),
+    ),
+    review: ReviewLayerDeps(
+      miner: () => _readSrsMiner(ref, followWorkSession: followWorkSession),
+      backgroundMining: background ? () => appModel.srsMiningBackground : null,
+      onBackgroundOutcome: background ? showSrsBackgroundMineOutcome : null,
+      // 只读打开复习库的辅助进程（Android `:popup` 查词窗 / 第二块屏面板）里，写入转交主进程执行（BUG-5542）。
+      writer: appModel.srsNoteWriter,
+      // 「打开笔记」= 复习的笔记编辑页（复习模块开着时 SrsAppHost 已装上）。作品会话期间
+      // 卡在作品配置的复习副本里，编辑页套那份副本打开。
+      openNote: (String noteId) =>
+          _openSrsNote(ref, noteId, followWorkSession: followWorkSession),
+    ),
+    pairedHost: PairedHostBaseDeps(
+      client: appModel.createRemoteMiningClient,
+      // 「保存到」被主机退回默认时的提示跟着制卡结果走（RemoteMiningAnkiRepository 填
+      // MineOutcome.notice）：单独弹一条会被紧随其后的结果提示顶掉（BUG-4287）。
+      targetResetNotice: () => t.anki_mine_to_server_target_reset,
+      // BUG-1185：主机拒绝互联 token 时查重根本没跑成。bool 契约表达不了「不知道」，
+      // 所以在这里把它变成用户可见的失败提示，而不是让用户收到一个静默的「不重复」。
+      onAuthRejected: (String message) =>
+          FushiToast.showMine(msg: message, status: MineToastStatus.failed),
+    ),
+  );
 }
 
 Future<bool> _openSrsNote(
@@ -959,7 +948,7 @@ String repositionSnapshotFolderFor(BaseAnkiRepository repo) {
 }
 
 /// 当前 profile 的 SRS 制卡器（store / 媒体目录打不开时为 null，并留痕；库在换代途中原样抛出代际异常）。
-/// [followWorkSession] 见 [_wrapMiningLayer]。
+/// [followWorkSession] 见 [_miningLayerDeps]。
 Future<SrsMiner?> _readSrsMiner(
   Ref ref, {
   required bool followWorkSession,
@@ -1005,17 +994,6 @@ Future<SrsMiner?> _readSrsMiner(
   }
 }
 
-/// 最外层套上「待发制卡队列」：后端不可达 / 批量模式时把卡冻结进队列而不是丢掉，
-/// 之后补发（见 [PendingMiningAnkiRepository]）。包在自动重排**外面**，补发进去的卡
-/// 同样会触发自动重排。
-BaseAnkiRepository _withPendingQueue(Ref ref, BaseAnkiRepository repo) {
-  return PendingMiningAnkiRepository(
-    inner: repo,
-    store: pendingMineStoreFor(ref.read(appProvider)),
-    openUrl: (Uri uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
-  );
-}
-
 /// 本机的待发制卡队列存储（`<support>/pending_mine_queue`）。
 PendingMineStore pendingMineStoreFor(AppModel appModel) =>
     pendingMineStoreAtSupportRoot(() => appModel.database);
@@ -1038,7 +1016,7 @@ final StreamProvider<int> pendingMineCountProvider = StreamProvider<int>((
 int pendingMineCountOf(WidgetRef ref) =>
     ref.watch(pendingMineCountProvider).valueOrNull ?? 0;
 
-/// 给 [repo] 套上「制卡后自动重排新卡」。
+/// 给 [repo] 建「制卡后自动重排新卡」的调度器（[MiningChainLayer.autoReposition] 层用）。
 ///
 /// 调度器随 provider 生命周期走：provider 被 invalidate（切 Profile、改 Anki 连接
 /// 设置）时旧的必须 [AnkiAutoRepositionScheduler.dispose]，否则它手里的防抖 Timer
@@ -1050,7 +1028,10 @@ int pendingMineCountOf(WidgetRef ref) =>
 /// 这里**不**看 `autoRepositionEnabled`：开关由调度器每轮重新读。若在此处按开关
 /// 决定包不包，provider 就得 watch 它，而它存在 Anki 仓库的设置存储（Drift `anki_settings` 行）里
 /// （不是 Riverpod 状态）watch 不到，那样改开关得重启 app 才生效。
-BaseAnkiRepository _withAutoReposition(Ref ref, BaseAnkiRepository repo) {
+AnkiAutoRepositionScheduler _autoRepositionScheduler(
+  Ref ref,
+  BaseAnkiRepository repo,
+) {
   final AnkiAutoRepositionScheduler scheduler = AnkiAutoRepositionScheduler(
     runner: AnkiDeckRepositionRunner(
       repo,
@@ -1074,7 +1055,7 @@ BaseAnkiRepository _withAutoReposition(Ref ref, BaseAnkiRepository repo) {
     },
   );
   ref.onDispose(scheduler.dispose);
-  return AutoRepositionAnkiRepository(inner: repo, scheduler: scheduler);
+  return scheduler;
 }
 
 final ankiViewModelProvider = StateNotifierProvider<AnkiViewModel, AnkiUiState>(

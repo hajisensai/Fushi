@@ -287,6 +287,13 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     );
   }
 
+  /// Whether this backend can find, read and patch the note carrying a card's
+  /// source link ([readSourceNote] / [patchSourceNote] /
+  /// [prepareSourceNoteFields]). A backend that cannot (AnkiMobile only opens
+  /// the app through x-callback URLs) leaves source review to a paired device
+  /// that holds the same collection (`miningChainBase` in the app).
+  bool get supportsSourceNotes => false;
+
   /// Prepare mapped fields/media for an explicit field-diff editor. Never adds
   /// a note or changes an existing note. Uploaded unused media may be cleaned
   /// by Anki's normal unused-media cleanup if the user cancels the editor.

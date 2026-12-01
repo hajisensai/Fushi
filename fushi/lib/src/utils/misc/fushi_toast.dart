@@ -65,6 +65,12 @@ abstract final class FushiToast {
     Color? textColor,
     ToastSeverity severity = ToastSeverity.neutral,
   }) {
+    // 前台宿主（视频页）接管时落它的 OSD（BUG-931）；自带配色的调用点只在底部 toast 上有意义。
+    final MineNoticeHost? host = MineNoticeHost.foreground;
+    if (host != null) {
+      host.show(msg, severity);
+      return;
+    }
     final ({Color background, Color foreground, IconData icon})? palette =
         toastSeverityPalette(severity);
     final int durationMs =
@@ -127,19 +133,23 @@ abstract final class FushiToast {
     String? detail,
   }) {
     if (!mineNoticeFilter(status)) return;
+    final MineNotice notice = MineNotice(
+      status: status,
+      message: msg,
+      term: term,
+      reading: reading,
+      detail: detail,
+      action: action,
+    );
+    // 前台宿主（视频页）接管时进它的制卡结果队列（左上角 OSD，BUG-931）。
+    final MineNoticeHost? host = MineNoticeHost.foreground;
+    if (host != null) {
+      host.showMine(notice);
+      return;
+    }
     final overlay = _toastNavigatorKey?.currentState?.overlay;
     if (overlay != null) {
-      _showMineOverlay(
-        overlay: overlay,
-        notice: MineNotice(
-          status: status,
-          message: msg,
-          term: term,
-          reading: reading,
-          detail: detail,
-          action: action,
-        ),
-      );
+      _showMineOverlay(overlay: overlay, notice: notice);
       return;
     }
     // pending 是过渡态（只有能被结果原地替换时才有意义）。无 overlay 的降级路径

@@ -633,6 +633,9 @@ class AnkiRepository extends BaseAnkiRepository {
   }
 
   @override
+  bool get supportsSourceNotes => true;
+
+  @override
   Future<List<int>> findSourceNoteCandidates(String sourceId) async {
     await _ensurePermission();
     // The native side validates the UUID and builds the field substring query

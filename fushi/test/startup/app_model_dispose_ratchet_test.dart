@@ -243,8 +243,6 @@ const List<String> _mutableFieldBaseline = <String>[
   'browserExtensionProfileApi',
   'srsProfileStoresReader',
   'srsProfileNoteOpener',
-  'ankiRepositoryReader',
-  'hostMiningRepositoryReader',
   // 以下 6 个是按行匹配时认不出的存量（类型被 dart format 折行 / 记录类型），按声明解析
   // 之后才进基线；都不握连接。
   'videoScrapeControllerResolver',

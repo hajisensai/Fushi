@@ -31,6 +31,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 假的内层 Anki 仓库：记录 mineEntry，结果与查重可配。
 class _FakeAnki extends BaseAnkiRepository {
@@ -161,6 +162,7 @@ void main() {
   });
 
   SrsMiningAnkiRepository repoFor(_FakeAnki inner) => SrsMiningAnkiRepository(
+    license: MiningChainLicense.forTesting,
     inner: inner,
     miner: () async => SrsMiner(store: store, media: media),
   );
@@ -296,6 +298,7 @@ void main() {
   test('SRS 打不开：制卡报错（不悄悄落回 Anki），判重为否', () async {
     final _FakeAnki inner = _FakeAnki(duplicate: true);
     final SrsMiningAnkiRepository repo = SrsMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
       inner: inner,
       miner: () async => null,
     );
@@ -356,6 +359,7 @@ void main() {
 
   SrsMiningAnkiRepository repoWith(SrsMiningDestination destination) =>
       SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         inner: _FakeAnki(),
         miner: () async =>
             SrsMiner(store: store, media: media, destination: destination),
@@ -664,6 +668,7 @@ void main() {
       inner = _FakeAnki();
       opened = <String>[];
       repo = SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         inner: inner,
         miner: () async => SrsMiner(store: store, media: media),
         openNote: (String id) async {

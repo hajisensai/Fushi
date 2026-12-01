@@ -682,6 +682,9 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   }
 
   @override
+  bool get supportsSourceNotes => true;
+
+  @override
   Future<List<int>> findSourceNoteCandidates(String sourceId) async {
     final AnkiSettings settings = await loadSettings();
     return _serviceForSettings(settings).findNotesBySourceId(sourceId);

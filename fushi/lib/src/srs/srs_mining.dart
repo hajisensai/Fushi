@@ -34,6 +34,7 @@ import 'package:fushi/src/mining/serial_job_queue.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 打开 SRS 制卡所需的 store + 媒体目录（模块关着 / 打开失败时为 null）。
 ///
@@ -155,6 +156,8 @@ typedef SrsBackgroundMineReporter =
 ///   刷新入口在此模式下已隐藏）。
 class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   SrsMiningAnkiRepository({
+    // 只能经 `buildMiningChain` 构造（[MiningChainLicense]）。
+    required MiningChainLicense license,
     required super.inner,
     required SrsMinerResolver miner,
     SrsNoteOpener? openNote,
@@ -581,6 +584,10 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   }
 
   // ------------------------------------------------------------ 回到出处改卡
+
+  /// 复习里的出处笔记总能读写（复习里没有时再问 Anki）。
+  @override
+  bool get supportsSourceNotes => true;
 
   /// 复习里带这个出处的笔记优先；复习里没有才问 Anki（切换前制进 Anki 的卡）。
   @override

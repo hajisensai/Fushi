@@ -44,6 +44,57 @@ class MineNotice {
   final MineNoticeAction? action;
 }
 
+/// 接管通知落点的前台宿主（K2 复审 / BUG-931 按类收口）：在前台时，全局发出的提示
+/// （`FushiToast.showMine` / `FushiToast.show`——制卡链里的自动重排失败、后台制卡结果、
+/// 互联鉴权失败等，都不知道此刻是哪个页面在前台）交给它就地显示，而不是落到屏幕底部。
+///
+/// 视频页登记自己：提示统一落左上角 OSD（BUG-931）。最后登记且 [isForeground] 为真的那个
+/// 宿主生效；没有就照常落底部 toast。住在这里而不是 toast 里：视频页禁止 import toast。
+final class MineNoticeHost {
+  MineNoticeHost._({
+    required this.isForeground,
+    required this.showMine,
+    required this.show,
+  });
+
+  /// 此刻是否在前台（被别的路由整个盖住时为 false，见 [TickerMode]）。
+  final bool Function() isForeground;
+
+  /// 制卡结果（已过「制卡提示」开关）。
+  final void Function(MineNotice notice) showMine;
+
+  /// 普通短提示。
+  final void Function(String message, ToastSeverity severity) show;
+
+  static final List<MineNoticeHost> _hosts = <MineNoticeHost>[];
+
+  /// 登记一个宿主；页面销毁时 [release]。
+  static MineNoticeHost claim({
+    required bool Function() isForeground,
+    required void Function(MineNotice notice) showMine,
+    required void Function(String message, ToastSeverity severity) show,
+  }) {
+    final MineNoticeHost host = MineNoticeHost._(
+      isForeground: isForeground,
+      showMine: showMine,
+      show: show,
+    );
+    _hosts.add(host);
+    return host;
+  }
+
+  /// 此刻接管通知的宿主：最后登记且在前台的那个；没有为 null。
+  static MineNoticeHost? get foreground {
+    for (int i = _hosts.length - 1; i >= 0; i--) {
+      if (_hosts[i].isForeground()) return _hosts[i];
+    }
+    return null;
+  }
+
+  /// 撤销登记（可重复调用）。
+  void release() => _hosts.remove(this);
+}
+
 /// 队列里的一张卡：[id] 在原地变形时不变（卡片 widget 靠它保住状态做过渡）。
 final class MineNoticeEntry {
   MineNoticeEntry._(this.id, this.notice);

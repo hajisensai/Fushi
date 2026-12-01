@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:path/path.dart' as p;
 import '../helpers/glass_unwrap.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 const String _sourceId = '00112233-4455-4677-8899-aabbccddeeff';
 final CardSourceLink _link = CardSourceLink(
@@ -203,6 +204,7 @@ void main() {
       session = SourceReviewSession(
         link: _link,
         repository: RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: repository,
           client: sender,
         ),

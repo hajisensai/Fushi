@@ -2802,6 +2802,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_showMineOsd] 写入。
   final MineNoticeController _mineNotices = MineNoticeController();
 
+  /// 全局发出的提示（制卡链的自动重排失败、后台制卡结果……，它们不知道视频页在前台）由本页
+  /// 接管、落左上角 OSD（BUG-931）。前台判据：本页没被别的路由整个盖住（[TickerMode]）。
+  late final MineNoticeHost _noticeHost;
+  bool _noticeHostLive = true;
+
   /// 「识别一次当前画面」请求序号（反馈 X3ozgOAx8v）：[_ocrCurrentFrame] 每次 +1，
   /// 暂停 OCR 覆盖层看到变化就手动识别当前暂停帧（见
   /// [VideoGraphicSubtitleOcrOverlay.manualRequestSerial]）。
@@ -3439,6 +3444,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _providerContainer = ProviderScope.containerOf(context, listen: false);
+    _noticeHostLive = TickerMode.valuesOf(context).enabled;
     _playbackRouteMark.attach(ModalRoute.of(context));
     _companionHook.attach(ModalRoute.of(context));
     _studyClockGate.attach(ModalRoute.of(context));
@@ -4494,6 +4500,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       'page open platform=${Platform.operatingSystem}',
     );
     _registerExternalNavigation();
+    _noticeHost = MineNoticeHost.claim(
+      isForeground: () => mounted && _noticeHostLive,
+      showMine: (MineNotice notice) => _showMineOsd(
+        notice.message,
+        notice.status,
+        term: notice.term,
+        reading: notice.reading,
+        detail: notice.detail,
+        fallbackAction: notice.action,
+      ),
+      show: (String message, ToastSeverity severity) =>
+          _showOsd(message, severity: severity),
+    );
     // 字幕列表侧栏按刘海 / 灵动岛所在边让位（BUG-3411）：横屏左 ↔ 右翻转时只有它变。
     sensorHousingEdge.addListener(_onSensorHousingEdgeChanged);
     appFloatingBallPointerInside.addListener(_onFloatingBallPointerChanged);
@@ -8607,6 +8626,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _lockButtonHovered.dispose();
     _osdTimer?.cancel();
     _osdNotifier.dispose();
+    _noticeHost.release();
     _mineNotices.dispose();
     _manualFrameOcrRequests.dispose();
     _minesInFlight.dispose();
