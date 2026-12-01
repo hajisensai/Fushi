@@ -122,7 +122,9 @@ Map<String, String> _channelTypeAliases(
 /// 是第一个实参）：`setMessageHandler(<名字>, …)` / `setMockMessageHandler` /
 /// `SetMessageHandler` / `handlePlatformMessage`。方法名本身够特定，不看接收者叫什么
 /// （`bm.setMessageHandler`、`m.setMessageHandler` 一样认）；通道对象上同名的
-/// `setMessageHandler(handler)` 只有一个实参，[_channelNameArgs] 按实参个数排除。
+/// `setMessageHandler(handler)` 只有一个实参，[_channelNameArgs] 按实参个数排除——
+/// Kotlin 尾随 lambda（`m.setMessageHandler("x") { msg, reply -> … }`）是括号外的
+/// 一个实参，同样计数（[_effectiveArgCount]）。
 final RegExp _rawMessengerHandlerCall = RegExp(
   r'(?:\?\.|!!\.|\.|->)\s*'
   r'(?:setMessageHandler|setMockMessageHandler|SetMessageHandler|'
@@ -138,13 +140,33 @@ final RegExp _rawMessengerSend = RegExp(
 );
 
 /// dart:ui 引擎层直接按名字收发（名字是第一个实参）：`sendPlatformMessage` /
-/// `sendPortPlatformMessage`，以及 `channelBuffers` 上的 `push` / `setListener` /
-/// `clearListener` / `drain` / `resize` / `allowOverflow`。
-final RegExp _engineChannelCall = RegExp(
+/// `sendPortPlatformMessage`，以及 [ChannelBuffers] 上的 `push` / `setListener` /
+/// `clearListener` / `drain` / `resize` / `allowOverflow`。接收者是 `channelBuffers`
+/// 本身，或扫描面里任何类型为 / 取值自 `ChannelBuffers` 的变量与字段（[buffers]，
+/// 见 [_channelBuffersNames]）。
+RegExp _engineChannelCall(Set<String> buffers) => RegExp(
   r'(?<!\w)(?:sendPlatformMessage|sendPortPlatformMessage|'
-  r'channelBuffers\s*\.\s*'
+  '(?:${<String>['channelBuffers', ...buffers.map(RegExp.escape)].join('|')})'
+  r'\s*(?:\?\.|!\.|\.)\s*'
   r'(?:push|setListener|clearListener|drain|resize|allowOverflow))\s*(\()',
 );
+
+/// Dart 里持有 [ChannelBuffers] 的变量 / 字段名：声明类型是 `ChannelBuffers`
+/// （`ChannelBuffers cb`、`final ChannelBuffers? _cb`），或初值取自某个
+/// `.channelBuffers`（`final cb = ServicesBinding.instance.channelBuffers;`）。
+/// 做法同 [_ScanContext.cppMembers]：先收名字，再按名字认接收者。
+Set<String> _channelBuffersNames(Iterable<String> dartSources) => <String>{
+  for (final String src in dartSources) ...<String>[
+    for (final RegExpMatch m in RegExp(
+      r'(?<![\w.])(?:ui\.)?ChannelBuffers\??\s+(\w+)\s*[=;,)]',
+    ).allMatches(src))
+      m[1]!,
+    for (final RegExpMatch m in RegExp(
+      r'(\w+)\s*=\s*[\w.!?()]*\bchannelBuffers\s*[;,)]',
+    ).allMatches(src))
+      m[1]!,
+  ],
+}..remove('channelBuffers');
 
 /// Swift 直接在 messenger 上按名字收发：`setMessageHandlerOnChannel(<名字>, …)` /
 /// `send(onChannel: <名字>, …)`。
@@ -534,7 +556,12 @@ List<(int, String)> _dartChannelOpenings(String src, _DartChannelTypes types) {
 /// 整个扫描面一次收齐、逐文件判定时要用的跨文件事实：Dart 通道子类与别名、其他语言给
 /// 通道类型起的别名、C / C++ 通道类型的成员名。
 final class _ScanContext {
-  const _ScanContext._(this.dartTypes, this.aliases, this.cppMembers);
+  const _ScanContext._(
+    this.dartTypes,
+    this.aliases,
+    this.cppMembers,
+    this.channelBuffers,
+  );
 
   /// [sources]：路径 → 去掉注释后的源码。
   factory _ScanContext.of(Map<String, String> sources) {
@@ -555,6 +582,10 @@ final class _ScanContext {
           if (isCpp(e.key))
             for (final RegExpMatch m in member.allMatches(e.value)) m[1]!,
       },
+      _channelBuffersNames(<String>[
+        for (final MapEntry<String, String> e in sources.entries)
+          if (e.key.endsWith('.dart')) e.value,
+      ]),
     );
   }
 
@@ -566,6 +597,28 @@ final class _ScanContext {
 
   /// C / C++ 类型为通道类型的成员名（构造函数初始化列表里给它传名字）。
   final Set<String> cppMembers;
+
+  /// Dart 里持有 `ChannelBuffers` 的变量 / 字段名（[_channelBuffersNames]）。
+  final Set<String> channelBuffers;
+}
+
+/// 从 [open]（左圆括号下标）起这次调用的实参个数（非空实参）。Kotlin（`.kt`）的尾随
+/// lambda——右括号后紧跟的 `{ … }`——也是一个实参。
+int _effectiveArgCount(String path, String src, int open) {
+  final String args = _callArgs(src, open);
+  int n = _splitTopLevel(
+    args,
+    ',',
+    angle: true,
+  ).where((String a) => a.isNotEmpty).length;
+  if (path.endsWith('.kt')) {
+    final int close = open + 1 + args.length;
+    if (close < src.length &&
+        RegExp(r'^\)\s*\{').hasMatch(src.substring(close))) {
+      n++;
+    }
+  }
+  return n;
 }
 
 /// 一个源文件里所有「按名字开通道 / 直接按名字收发」处的名字实参：(位置, 实参原文)。
@@ -623,14 +676,8 @@ List<(int, String)> _channelNameArgs(
     if (!swift)
       for (final RegExpMatch m in _rawMessengerHandlerCall.allMatches(src))
         // 通道对象上的 `setMessageHandler(handler)` 只有一个实参：不是按名字收发。
-        if (_splitTopLevel(
-              _callArgs(src, m.end - 1),
-              ',',
-              angle: true,
-            ).where((String a) => a.isNotEmpty).length >
-            1)
-          m,
-    if (dart) ..._engineChannelCall.allMatches(src),
+        if (_effectiveArgCount(path, src, m.end - 1) > 1) m,
+    if (dart) ..._engineChannelCall(ctx.channelBuffers).allMatches(src),
   ];
   for (final RegExpMatch m in rawCalls) {
     final String? arg = _nameArgument(
@@ -1349,6 +1396,13 @@ void main() {
       ): null,
       ('a.kt', 'channel.setMessageHandler { m, reply -> reply.reply(m) }'):
           null,
+      ('a.kt', 'channel.setMessageHandler(h)'): null,
+      // Kotlin 尾随 lambda：括号里只剩名字，处理器在括号外，仍是按名字收发。
+      (
+        'a.kt',
+        'm.setMessageHandler("zz.mut/kt-trailing") { message, reply ->\n'
+            '  reply.reply(null)\n}',
+      ): 'literal:zz.mut/kt-trailing',
       ('a.cpp', 'channel->SetMessageHandler([](auto& m, auto r) { r(m); });'):
           null,
       // dart:ui 引擎层直接按名字收发。
@@ -1364,6 +1418,19 @@ void main() {
       ): 'literal:zz.mut/cb',
       ('a.dart', "f() => ui.channelBuffers.push('zz/cbp', d, cb);"):
           'literal:zz/cbp',
+      // 先把 channelBuffers 存进局部变量 / 字段，再在上面收发。
+      (
+        'a.dart',
+        'f() {\n  final cb = ServicesBinding.instance.channelBuffers;\n'
+            "  cb.push('zz.mut/cb-local', d, c);\n}",
+      ): 'literal:zz.mut/cb-local',
+      (
+        'a.dart',
+        'class K {\n  final ChannelBuffers? _bufs;\n'
+            "  void f() => _bufs?.setListener('zz.mut/cb-field', l);\n}",
+      ): 'literal:zz.mut/cb-field',
+      // 不是 ChannelBuffers 的同名方法不算。
+      ('a.dart', "f(List<int> cb) => cb.push('zz.mut/not-cb', d, c);"): null,
       ('a.dart', "f(B b) => b.channelBuffers.push('flutter/lifecycle', d, c);"):
           'literal:flutter/lifecycle',
       (
