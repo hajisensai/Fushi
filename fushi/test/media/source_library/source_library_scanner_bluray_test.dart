@@ -320,7 +320,7 @@ void main() {
       final VideoBookRow main = (await repo.findByVideoPath(
         p.join(disc, 'BDMV', 'PLAYLIST', '00001.mpls'),
       ))!;
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/other',
           title: 'other',

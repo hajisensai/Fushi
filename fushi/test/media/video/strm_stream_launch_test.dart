@@ -42,7 +42,7 @@ class _PrefixResolver implements StreamUrlResolver {
 Future<VideoBookRow> _row(FushiDatabase db, String videoPath) async {
   final VideoBookRepository repo = VideoBookRepository(db);
   final String uid = 'video/${p.basename(videoPath)}';
-  await repo.database.upsertVideoBook(
+  await repo.saveVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: const Value('t'),

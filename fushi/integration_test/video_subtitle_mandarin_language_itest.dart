@@ -120,7 +120,7 @@ void main() {
         continue;
       }
       final String bookUid = 'video/itest-${c.name}';
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: Value<String>(bookUid),
           title: Value<String>('itest ${c.name}'),

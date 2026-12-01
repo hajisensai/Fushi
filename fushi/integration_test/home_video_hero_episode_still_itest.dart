@@ -84,7 +84,7 @@ void main() {
     final File video = File('${dir.path}/Show - S01E01.mp4')
       ..writeAsBytesSync(<int>[0]);
 
-    await VideoBookRepository(db).database.upsertVideoBook(
+    await VideoBookRepository(db).saveVideoBook(
       VideoBooksCompanion(
         bookUid: const Value<String>(_bookUid),
         title: const Value<String>('Beyond Time Gaze S01E01'),

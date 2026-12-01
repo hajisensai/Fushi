@@ -298,7 +298,7 @@ void main() {
     setUp(() async {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       repo = VideoBookRepository(db);
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/test_ep'),
           title: const Value('测试视频'),

@@ -97,7 +97,7 @@ void main() {
         final AppModel appModel = container.read(appProvider);
         final VideoBookRepository repo = VideoBookRepository(appModel.database);
         expect(File(_kVideoFixture).existsSync(), isTrue);
-        await repo.database.upsertVideoBook(
+        await repo.saveVideoBook(
           VideoBooksCompanion(
             bookUid: const Value(_kVideoBookUid),
             title: const Value('bar overflow itest'),

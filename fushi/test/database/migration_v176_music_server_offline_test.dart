@@ -59,7 +59,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final Map<String, MusicServerDownloadRow> rows = await migrated
         .listMusicServerDownloadsOf(<String>['srv-a', 'srv-b', 'srv-c']);
     expect(rows['srv-a']?.serverKind, 'jellyfin');

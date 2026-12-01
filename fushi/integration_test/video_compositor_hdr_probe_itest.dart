@@ -87,7 +87,7 @@ void main() {
       final AppModel appModel = container.read(appProvider);
       await appModel.setVideoHdrOutputMode(VideoHdrOutputMode.always);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('compositor hdr probe'),

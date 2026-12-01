@@ -1,3 +1,4 @@
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -17,7 +18,10 @@ import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
-    show SourceLibraryScanner, applyBlurayDiscCollectionArtwork;
+    show SourceLibraryScanner, appScanSubtitleLanguagePreference;
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
+    show resolveSubtitleLanguageTarget;
+import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
@@ -56,8 +60,7 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/update_probes.dart';
 import 'package:fushi/src/updates/video_library_update_probe.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart'
-    show isVideoOnlineSourcesAvailable;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/favorites/favorite_video_origin.dart'
     show FavoriteVideoOriginSources;
 import 'package:fushi/src/sync/remote_library_cache.dart'
@@ -82,6 +85,7 @@ import 'package:http/http.dart' as http;
 import 'package:remove_emoji/remove_emoji.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
+import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart'
     show systemTtsDictionaryLanguages;
 import 'package:fushi/src/creator/actions/add_to_stash_action.dart';
@@ -186,6 +190,7 @@ import 'package:fushi/src/models/dictionary_format_upgrade.dart';
 import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
 import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
+import 'package:fushi/src/ops/op_gates.dart' show OpGatesHost;
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
@@ -409,6 +414,8 @@ import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/scraped_work_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
+import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
@@ -522,7 +529,7 @@ import 'package:fushi/src/media/music/music_view_style.dart'
     show MusicViewStyleStore;
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/lyrics/music_desktop_lyrics_surface.dart';
-import 'package:fushi/src/media/music/lyrics/music_lookup_pause.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
@@ -769,15 +776,13 @@ SectionTabOrderStore _appSectionTabOrderStore(BuildContext context) {
 /// AppModel's preferences are loaded. Defined here rather than next to
 /// [SecondScreenController] so that file stays out of the AppModel import
 /// cycle (`test/build/import_cycle_guard_test.dart`): the controller only gets
-/// preference callbacks injected.
+/// the narrow `PrefStore` interface injected.
 final ChangeNotifierProvider<SecondScreenController>
 secondScreenControllerProvider = ChangeNotifierProvider<SecondScreenController>(
   (Ref ref) {
     final AppModel appModel = ref.read(appProvider);
     final SecondScreenController controller = SecondScreenController(
-      readPref: (String key) => appModel.prefsRepo.getPref(key),
-      writePref: (String key, Object? value) =>
-          appModel.prefsRepo.setPref(key, value),
+      prefs: () => appModel.prefsRepo,
       host: SecondScreenHost.forCurrentPlatform(),
     );
     void maybeStart() {
@@ -1098,7 +1103,8 @@ class AppModel
         LookupMatchSearchHost,
         StudyGoalHost,
         TrackingSeriesCardHost,
-        AiringCalendarHost {
+        AiringCalendarHost,
+        OpGatesHost {
   /// Platform-specific service implementations, injected at construction.
   final PlatformServices platformServices;
 
@@ -1151,6 +1157,8 @@ class AppModel
   DatabaseSession? get databaseSessionForTesting => _session;
 
   /// Test seam：标成「初始化已完成」（只接了数据库的测试要验证关库信号把它置回 false 时用）。
+  /// 与生产同一条不变式「初始化完成 ⇒ 偏好已装载」（存储只读判据据此读偏好）：先
+  /// [wirePreferencesForTesting]。
   @visibleForTesting
   void markInitialisedForTesting() => _isInitialised = true;
 
@@ -1239,7 +1247,6 @@ class AppModel
       database: () => database,
       navigatorKey: navigatorKey,
       stopAudiobook: () => audiobookSession.stop(),
-      isMigrationReadonly: () => isMigrationReadonly,
     ),
   );
 
@@ -2060,6 +2067,11 @@ class AppModel
             isLowMemory: () => prefsRepo.lowMemoryMode,
           ),
     );
+    // 视频库行读缓存绑这一代连接：关闭开始时撤（停表级监听、关快照流）。
+    session.onClosing(
+      () => VideoLibraryProjection.release(database),
+      label: 'videoLibraryProjection',
+    );
     // 存储占用快照里书 / 词典两类的测量由这一代连接的库表更新流负责失效（D4）。
     StorageUsageService.shared.trackLibraryChanges(database);
     session.onClosing(
@@ -2124,8 +2136,13 @@ class AppModel
   /// 偏好仓库变更转发成本模型通知：订阅的是这一代的仓库，本代关闭时撤。
   void _forwardPreferenceChanges(DatabaseSession session) {
     session.own<PreferencesRepository>(
-      () => prefsRepo..addListener(notifyListeners),
-      (PreferencesRepository r) => r.removeListener(notifyListeners),
+      () => prefsRepo
+        ..addListener(notifyListeners)
+        // 只读偏好变了：把新的判据广播给别的 isolate 上的库连接。
+        ..addListener(storageReadonly.refresh),
+      (PreferencesRepository r) => r
+        ..removeListener(notifyListeners)
+        ..removeListener(storageReadonly.refresh),
       label: 'prefsRepo.listener',
     );
   }
@@ -2317,7 +2334,11 @@ class AppModel
     try {
       await _prepareRuntimeDirectories();
       await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_installedStorageReadonly),
+          isMainProcess: false,
+        ),
         label: 'srsWriteHost',
         srs: (isMainProcess: true, beforePrimaryOpen: null),
       );
@@ -2573,7 +2594,7 @@ class AppModel
           loadMediaServers: SyncRepository(database).getMediaServers,
           // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）；平台 / 合规门外
           // 恒为 null。
-          animeManager: isVideoOnlineSourcesAvailable
+          animeManager: OnlineSourceKind.anime.isAvailable
               ? _animeMihonManager
               : null,
         ),
@@ -3133,20 +3154,21 @@ class AppModel
       ),
     );
     // 桌面歌词点词查词遵守「查词时暂停」（与歌词页同一个设置）；关卡后续播。
-    final MusicLookupPause lookupPause = MusicLookupPause(
-      playback: engine,
-      isPlaying: () => engine.isPlaying,
-      play: engine.play,
-      pause: engine.pause,
-      settingEnabled: () => prefsRepo.musicLyricsLookupPause,
+    // 查词卡开着期间用户自己恢复了播放就不再欠续播（`playback: engine` 观察到的
+    // 「停 → 播」），之后用户再暂停，关卡也不替用户续播。
+    // 与歌词页、系统音频打断同一份记账（会话唯一的 [MusicSession.holds]）。
+    final PlaybackHoldSet lookupHolds = session.holds;
+    void lookupStarted() => lookupHolds.acquire(
+      PlaybackHoldReason.desktopLyricsLookup,
+      pause: prefsRepo.musicLyricsLookupPause,
     );
-    GlobalLookupController.instance.addHiddenListener(lookupPause.lookupClosed);
-    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(
-      lookupPause.lookupClosed,
-    );
-    // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先撤暂停标记。
+    void lookupClosed() =>
+        lookupHolds.release(PlaybackHoldReason.desktopLyricsLookup);
+    GlobalLookupController.instance.addHiddenListener(lookupClosed);
+    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(lookupClosed);
+    // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先销掉欠的续播。
     FloatingLyricLookupNotifier.instance.lookupPauseDropped.addListener(
-      lookupPause.dropPauseMark,
+      lookupHolds.surrender,
     );
     final MusicLyricsLive live = MusicLyricsLive(
       engine: engine,
@@ -3166,12 +3188,12 @@ class AppModel
               wordRect: wordRect,
             )) {
               // 全局查词卡确实弹出来了才暂停：关卡回调（onHidden）只对弹出过的卡触发。
-              lookupPause.lookupStarted();
+              lookupStarted();
               return;
             }
             // requestLookup 对空白文本直接忽略、不会弹卡，也就不会有关卡回调来续播。
             if (text.trim().isEmpty) return;
-            lookupPause.lookupStarted();
+            lookupStarted();
             FloatingLyricLookupNotifier.instance.requestLookup(
               text,
               index,
@@ -3458,6 +3480,8 @@ class AppModel
     );
     final MusicPluginManager manager = MusicPluginManager(
       rootDir: pluginRoot,
+      // 插件目录是数据目录里的受管文件：与库同一道存储只读门。
+      ensureWritable: ManagedFileWrites.ensureWritable,
       // 非 Windows：保险库数据密钥在系统安全存储里（含旧版明文密钥文件的一次性迁移）。
       vaultKey: MusicPluginVaultKey(
         vaultRoot: pluginRoot.path,
@@ -3819,17 +3843,67 @@ class AppModel
   @loadState
   bool get isInitialised => _isInitialised;
   @loadState
-  bool _isInitialised = false;
+  bool get _isInitialised => _initialisedFlag;
+  set _isInitialised(bool value) {
+    _initialisedFlag = value;
+    // 只读判据含「初始化完成」这一项：变了就广播给别的 isolate 上的库连接。
+    storageReadonly.refresh();
+  }
 
-  /// 已迁移只读态（Fushi 迁移 P1-4，见 [kMigrationReadonlyPrefKey]）。
-  /// 置位后本启动周期内：不自启互联/Yomitan 服务、不跑自动同步与后台写手。
+  bool _initialisedFlag = false;
+
+  /// 存储只读判据：进程级唯一来源（[StorageReadonlyAuthority]，全仓只在这里构造）。
+  /// 主库连接在开库时向它登记（[StorageWriteAccess.gated]），别的 isolate 接上主库的
+  /// 连接经端口继承；数据目录里的受管文件写入口、界面的预判（按钮置灰等）读的也是它
+  /// （经 `database.writeGate`）。
+  ///
+  /// 判据 = 初始化已完成 ∧ 已迁移只读态：初始化期间的开库 / 迁移 / 整理照常写——
+  /// 只读态从初始化完成起生效。
+  late final StorageReadonlyAuthority storageReadonly =
+      StorageReadonlyAuthority(() => _isInitialised && _migrationReadonlyPref);
+
+  /// 开主库时用的只读判据（三条开主库的路径共用）：顺带把同一个判据装给数据目录里
+  /// 受管文件的写入口（[ManagedFileWrites]）——库与受管文件同属一份数据、同一道门。
+  StorageReadonlyAuthority get _installedStorageReadonly {
+    ManagedFileWrites.install(storageReadonly);
+    return storageReadonly;
+  }
+
+  /// 有界面的入口（主界面 [initialise]；查词弹窗 / 悬浮词典 / 第二块屏共用的
+  /// [initialiseForDictionaryPopup]）开主库时用的判据：再把判据上的每一次写入拒绝接到
+  /// 「已迁移只读」提示（[showStorageReadonlyRejections]）。无界面的复习写入引擎不接。
+  ///
+  /// 提示的订阅是进程级常驻的（不握某一代连接、换库不重建）：登记在 [_processLifetime]
+  /// 上，[dispose] 统一收尾。
+  StorageReadonlyAuthority get _storageReadonlyWithNotices {
+    _storageReadonlyNoticesSlot.obtain(
+      _processLifetime,
+      () => showStorageReadonlyRejections(storageReadonly),
+    );
+    return _installedStorageReadonly;
+  }
+
+  late final OwnedSlot<StreamSubscription<StorageReadonlyException>>
+  _storageReadonlyNoticesSlot =
+      OwnedSlot<StreamSubscription<StorageReadonlyException>>(
+        'storageReadonlyNotices',
+        (StreamSubscription<StorageReadonlyException> notices) =>
+            notices.cancel(),
+      );
+
+  /// 已迁移只读态的偏好（Fushi 迁移 P1-4，见 [MigrationReadonlyPref]）。只给
+  /// [storageReadonly] 的判据读，且只在「初始化完成」一项为真之后（判据里短路在它
+  /// 后面）：初始化完成的每条路径都先交出已装载的偏好（[_adoptLoadedPrefs]），所以这里
+  /// 直接读 [prefsRepo]，没装载就抛——不存在「偏好没装载、当它不是只读」的默认分支。
+  /// 别处一律读 [storageReadonly]。置位后本启动周期内：不自启互联/Yomitan 服务、
+  /// 不跑自动同步与后台写手。
   ///
   /// **包名门**：该偏好会随迁移 core 批原样合并进 Fushi 的库，只有真正运行为
   /// 老包（`app.hibiki.reader`）时才生效——否则 Fushi 导入完成后会误锁自己。
   /// 顺序有意：先查偏好（测试夹具里 [packageInfo] 是未初始化的 late 字段，
   /// 偏好为 false 时短路，不触发 LateInitializationError）。
-  bool get isMigrationReadonly =>
-      prefsRepo.getPref(kMigrationReadonlyPrefKey) == true &&
+  bool get _migrationReadonlyPref =>
+      MigrationReadonlyPref.read(prefsRepo) &&
       packageInfo.packageName == kHibikiPackageName;
 
   /// BUG-815: the currently-running [_initialiseOnce] future, or null when no
@@ -6215,7 +6289,12 @@ class AppModel
       ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
       // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path),
+        // 主库向进程级只读判据登记（存储写入层的唯一执行点，[StorageWriteGate]）：界面、
+        // 后台任务、控制通道写的是同一个库，不各自在入口判。
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_storageReadonlyWithNotices),
+        ),
         label: 'main',
         srs: (
           isMainProcess: true,
@@ -6224,6 +6303,9 @@ class AppModel
               : null,
         ),
       );
+      // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
+      // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
+      await session.database.interruptStaleVideoSourceScrapeRuns();
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
@@ -6266,6 +6348,8 @@ class AppModel
       // 游戏来源扫完 → 游戏库缓存重载 + 新游戏后台补封面（反馈 9Rm_8JEkGM）。
       onGameSourceScanned = (List<String> created) =>
           unawaited(adoptSourceScannedGames(galgameRepo, created));
+      // 来源扫描给视频 / 有声书挑外挂字幕按 app 的首选字幕语言排序。
+      appScanSubtitleLanguagePreference = () => preferredSubtitleLanguageTag;
 
       // Sync-pref maintenance, before any repository loads them or sync runs:
       // 1) recover device-local sync config if a previous backup import crashed
@@ -6560,6 +6644,14 @@ class AppModel
       // 否则旧定时器会拿着旧 repository 继续同步。
       _mediaTrackingServiceSlot.replace(session, _buildMediaTrackingService);
       _startTrackingPlugins();
+      // 视频库后台维护（封面路径自愈 / 缺封面回填 / 内容指纹补算）跟着这一代连接走，
+      // 不挂在视频库页上：页面没开也补，页面重建不重来（架构重构 H5）。
+      session.own<VideoLibraryMaintenance>(
+        () => VideoLibraryMaintenance.of(session.database)..start(),
+        (VideoLibraryMaintenance _) =>
+            VideoLibraryMaintenance.release(session.database),
+        label: 'VideoLibraryMaintenance',
+      );
       // 互联「来源共享」收插件时用的本机插件体系（同步编排在别处建，经全局装配点取）。
       sourceSharePluginStores = sourceSharePluginStoresOf;
       sourceSharePrefWriter = loadedPrefs.replaceSharedSourceListPref;
@@ -6856,7 +6948,7 @@ class AppModel
       // 已迁移只读态（Fushi 迁移 P1-4）：不再自启互联服务——两版并存时端口
       // 固定必冲突（SyncServerPortInUseException 会打到用户脸上）；老版只保
       // 留「重新导出」通道。
-      if (isMigrationReadonly) {
+      if (storageReadonly.isReadonly) {
         notifyListeners();
         return;
       }
@@ -7116,7 +7208,11 @@ class AppModel
       // TODO-905 D3: the :popup process must NOT delete a poisoned -wal/-shm
       // sidecar (the main process owns recovery); it backs off on IOERR.
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_storageReadonlyWithNotices),
+          isMainProcess: false,
+        ),
         label: 'popup',
         srs: (isMainProcess: false, beforePrimaryOpen: null),
       );
@@ -7353,6 +7449,7 @@ class AppModel
 
   // ── sync pref helpers (delegated to PreferencesRepository) ──────────
 
+  @rawPrefAccess
   dynamic _getPref(String key, {dynamic defaultValue}) =>
       prefsRepo.getPref(key, defaultValue: defaultValue);
 
@@ -8550,6 +8647,16 @@ class AppModel
   /// [PreferencesRepository.jimakuDefaultLanguage]。
   String get jimakuDefaultLanguage => prefsRepo.jimakuDefaultLanguage;
 
+  /// 首选字幕语言标签（`ja` / `zh-Hant` …；`''` = 未知，不猜）：字幕工作台默认语言 >
+  /// 默认内容语言（[resolveSubtitleLanguageTarget]，与播放器挑字幕同一条链，只是没有单个
+  /// 视频的证据）。来源扫描与「导入视频」对话框自动挂同名字幕都按它排序。
+  String get preferredSubtitleLanguageTag =>
+      resolveSubtitleLanguageTarget(
+        explicitSubtitlePreference: jimakuDefaultLanguage,
+        globalDefaultContentLanguage: defaultContentLanguage,
+      )?.tag ??
+      '';
+
   /// 默认内容语言（`''` = 未设置）。见 [PreferencesRepository.defaultContentLanguage]。
   @override
   String get defaultContentLanguage => prefsRepo.defaultContentLanguage;
@@ -8843,7 +8950,7 @@ class AppModel
 
   /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
   /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
-  /// 扩展 manager 只在解析器过了 [isVideoOnlineSourcesAvailable] 门、真要重建在线集
+  /// 扩展 manager 只在解析器过了 [OnlineSourceKind.anime.isAvailable] 门、真要重建在线集
   /// 时才取（门外取会在 iOS / 没有 Mihon 宿主的平台上起宿主）；字幕语言与在线作品页
   /// 同一条链；[cache] 是库页的远端清单缓存。
   FavoriteVideoOriginSources favoriteVideoOriginSources({
@@ -8887,14 +8994,10 @@ class AppModel
       MihonMediaKind.anime => _animeMihonManager,
     };
     if (existing != null) return existing;
-    if (!mihonExtensionAutoUpdate || !MihonRuntimeFactory.isSupported) {
+    if (!mihonExtensionAutoUpdate ||
+        !OnlineSourceKind.ofMihon(kind).isAvailable) {
       return null;
     }
-    final StoreRestrictedCapability capability = switch (kind) {
-      MihonMediaKind.manga => StoreRestrictedCapability.onlineMangaSource,
-      MihonMediaKind.anime => StoreRestrictedCapability.onlineVideoSource,
-    };
-    if (!capability.isAvailable) return null;
     final List<MangaExtensionRow> installed = await database.getMangaExtensions(
       mediaKind: kind.dbValue,
     );
@@ -9004,7 +9107,7 @@ class AppModel
 
   /// 小说在线源（LNReader 插件）管理器。按首次访问懒建，只有进入书的「导入」
   /// 视图在线源三段才会碰；插件运行时（headless WebView）更要等第一次真正调用
-  /// 插件才起。平台门在 [isNovelOnlineSourcesAvailable]，没过门的平台别来取。
+  /// 插件才起。平台门在 [OnlineSourceKind.novel.isAvailable]，没过门的平台别来取。
   late final OwnedSlot<LnReaderManager> _lnReaderManagerSlot =
       OwnedSlot<LnReaderManager>(
         'lnReaderManager',
@@ -12831,8 +12934,8 @@ class AppModel
     // 已迁移只读态（Fushi 迁移 P1-4b）：单闸门挡掉全部媒体打开路径——进度/
     // 统计/制卡的所有写点都在媒体页内，媒体不开则写路径整体不可达（好过在
     // 每个写点各加一个特例分支）。老版此时只保留「重新导出」通道。
-    if (isMigrationReadonly) {
-      FushiToast.show(msg: t.migration_readonly_note);
+    if (database.writeGate.isReadonly) {
+      showStorageReadonlyNotice();
       return;
     }
     if (killOnPop) {

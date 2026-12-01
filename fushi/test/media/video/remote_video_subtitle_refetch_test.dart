@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +25,7 @@ class _FakeSubtitleServer implements RemoteVideoClient {
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     requestedStreams.add(embeddedStreamIndex);
@@ -89,7 +90,7 @@ void main() {
 
     // 模拟「当初从服务端下载」的状态：字幕 v1（落在 video_subtitles/<uid>.srt，与
     // 首次下载同名）+ cue v1 + 已看到 12 分钟。
-    await repo.database.upsertVideoBook(
+    await repo.saveVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(uid),
         title: const Value('ep01'),

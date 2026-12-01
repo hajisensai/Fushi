@@ -1,12 +1,11 @@
 import 'package:drift/native.dart';
-import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-/// 统一合集 Phase 2：[VideoLibraryIntake.admitSplitPlaylist] 把一个多集播放列表拆成
+/// 统一合集 Phase 2：[VideoBookRepository.importSplitPlaylist] 把一个多集播放列表拆成
 /// N 条独立 VideoBooks 行 + 一个 playlist 合集（成员按序），与 v38 迁移落库形状对齐。
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -30,9 +29,10 @@ void main() {
       const PlaylistEntry(title: '', path: '/v/Show E03.mkv'),
     ];
 
-    final SplitPlaylistImportResult result = await VideoLibraryIntake(
-      repo.database,
-    ).admitSplitPlaylist(collectionName: 'Show', entries: entries);
+    final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
+      collectionName: 'Show',
+      entries: entries,
+    );
 
     // 每集 uid = video/<集文件名>，有序返回。
     expect(result.episodeUids, <String>[
@@ -84,18 +84,16 @@ void main() {
       PlaylistEntry(title: 'E2', path: 'D:/Downloads/Show E02.mkv'),
     ];
 
-    final SplitPlaylistImportResult initial =
-        await VideoLibraryIntake(repo.database).admitSplitPlaylist(
-          collectionName: 'Show',
-          entries: first,
-          reuseExistingPaths: true,
-        );
-    final SplitPlaylistImportResult restarted =
-        await VideoLibraryIntake(repo.database).admitSplitPlaylist(
-          collectionName: 'Show',
-          entries: replay,
-          reuseExistingPaths: true,
-        );
+    final SplitPlaylistImportResult initial = await repo.importSplitPlaylist(
+      collectionName: 'Show',
+      entries: first,
+      reuseExistingPaths: true,
+    );
+    final SplitPlaylistImportResult restarted = await repo.importSplitPlaylist(
+      collectionName: 'Show',
+      entries: replay,
+      reuseExistingPaths: true,
+    );
 
     expect(restarted.collectionId, initial.collectionId);
     expect(restarted.episodeUids, initial.episodeUids);
@@ -110,19 +108,18 @@ void main() {
     final VideoBookRepository repo = VideoBookRepository(db);
     int? collectionId;
     for (final int episode in <int>[4, 3, 2, 5, 6, 7, 1]) {
-      final SplitPlaylistImportResult result =
-          await VideoLibraryIntake(repo.database).admitSplitPlaylist(
-            collectionName: 'Mushoku Tensei III',
-            entries: <PlaylistEntry>[
-              PlaylistEntry(
-                title: 'Episode $episode',
-                path:
-                    'D:/Videos/Mushoku Tensei III - '
-                    'S03E${episode.toString().padLeft(2, '0')}.mkv',
-              ),
-            ],
-            reuseExistingPaths: true,
-          );
+      final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
+        collectionName: 'Mushoku Tensei III',
+        entries: <PlaylistEntry>[
+          PlaylistEntry(
+            title: 'Episode $episode',
+            path:
+                'D:/Videos/Mushoku Tensei III - '
+                'S03E${episode.toString().padLeft(2, '0')}.mkv',
+          ),
+        ],
+        reuseExistingPaths: true,
+      );
       collectionId = result.collectionId;
     }
     expect(
@@ -165,14 +162,13 @@ void main() {
     addTearDown(db.close);
     final VideoBookRepository repo = VideoBookRepository(db);
 
-    final SplitPlaylistImportResult result =
-        await VideoLibraryIntake(repo.database).admitSplitPlaylist(
-          collectionName: 'Show',
-          entries: const <PlaylistEntry>[
-            PlaylistEntry(title: 'E1', path: '/v/a.mkv'),
-            PlaylistEntry(title: 'E2', path: '/v/b.mkv'),
-          ],
-        );
+    final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
+      collectionName: 'Show',
+      entries: const <PlaylistEntry>[
+        PlaylistEntry(title: 'E1', path: '/v/a.mkv'),
+        PlaylistEntry(title: 'E2', path: '/v/b.mkv'),
+      ],
+    );
 
     await repo.deleteVideoBook(result.episodeUids.first);
     expect(
@@ -213,18 +209,17 @@ void main() {
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
 
-      final SplitPlaylistImportResult result =
-          await VideoLibraryIntake(repo.database).admitSplitPlaylist(
-            collectionName: 'Show',
-            entries: const <PlaylistEntry>[
-              PlaylistEntry(title: 'E1', path: '/v/Show E01.mkv'),
-              PlaylistEntry(title: 'E2', path: '/v/Show E02.mkv'),
-            ],
-          );
+      final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
+        collectionName: 'Show',
+        entries: const <PlaylistEntry>[
+          PlaylistEntry(title: 'E1', path: '/v/Show E01.mkv'),
+          PlaylistEntry(title: 'E2', path: '/v/Show E02.mkv'),
+        ],
+      );
 
       // 磁盘上编辑 m3u8：删 E01、留 E02、加 E03。
-      final ({int added, int removed}) recon =
-          await VideoLibraryIntake(repo.database).reconcileSplitPlaylist(
+      final ({int added, int removed}) recon = await repo
+          .reconcileSplitPlaylist(
             collectionId: result.collectionId,
             entries: const <PlaylistEntry>[
               PlaylistEntry(title: 'E2', path: '/v/Show E02.mkv'),
@@ -258,18 +253,19 @@ void main() {
         PlaylistEntry(title: 'E1', path: '/v/a.mkv'),
         PlaylistEntry(title: 'E2', path: '/v/b.mkv'),
       ];
-      final SplitPlaylistImportResult result = await VideoLibraryIntake(
-        repo.database,
-      ).admitSplitPlaylist(collectionName: 'Show', entries: entries);
+      final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
+        collectionName: 'Show',
+        entries: entries,
+      );
 
-      final ({int added, int removed}) recon =
-          await VideoLibraryIntake(repo.database).reconcileSplitPlaylist(
+      final ({int added, int removed}) recon = await repo
+          .reconcileSplitPlaylist(
             collectionId: result.collectionId,
             entries: entries,
           );
       expect(recon.added, 0);
       expect(recon.removed, 0);
-      // 未变集不重跑 admitSplitPlaylist → 不撞 uid 加后缀造重复行（旧代码整体跳过之因）。
+      // 未变集不重跑 importSplitPlaylist → 不撞 uid 加后缀造重复行（旧代码整体跳过之因）。
       expect((await repo.listAll()).length, 2);
       expect(await memberPaths(db, repo, result.collectionId), <String>{
         '/v/a.mkv',
@@ -282,14 +278,13 @@ void main() {
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
 
-      final SplitPlaylistImportResult result =
-          await VideoLibraryIntake(repo.database).admitSplitPlaylist(
-            collectionName: 'Show',
-            entries: const <PlaylistEntry>[
-              PlaylistEntry(title: 'E1', path: '/v/Show E01.mkv'),
-            ],
-          );
-      await repo.database.upsertVideoBook(
+      final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
+        collectionName: 'Show',
+        entries: const <PlaylistEntry>[
+          PlaylistEntry(title: 'E1', path: '/v/Show E01.mkv'),
+        ],
+      );
+      await repo.saveVideoBook(
         const VideoBooksCompanion(
           bookUid: Value<String>('manual-e2'),
           title: Value<String>('Manual E2'),
@@ -298,8 +293,8 @@ void main() {
         ),
       );
 
-      final ({int added, int removed}) recon =
-          await VideoLibraryIntake(repo.database).reconcileSplitPlaylist(
+      final ({int added, int removed}) recon = await repo
+          .reconcileSplitPlaylist(
             collectionId: result.collectionId,
             entries: const <PlaylistEntry>[
               PlaylistEntry(title: 'E1', path: '/v/Show E01.mkv'),
@@ -326,17 +321,16 @@ void main() {
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
 
-      final SplitPlaylistImportResult result =
-          await VideoLibraryIntake(repo.database).admitSplitPlaylist(
-            collectionName: 'Show',
-            entries: const <PlaylistEntry>[
-              PlaylistEntry(title: 'E1', path: '/v/a.mkv'),
-              PlaylistEntry(title: 'E2', path: '/v/b.mkv'),
-            ],
-          );
+      final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
+        collectionName: 'Show',
+        entries: const <PlaylistEntry>[
+          PlaylistEntry(title: 'E1', path: '/v/a.mkv'),
+          PlaylistEntry(title: 'E2', path: '/v/b.mkv'),
+        ],
+      );
 
-      final ({int added, int removed}) recon =
-          await VideoLibraryIntake(repo.database).reconcileSplitPlaylist(
+      final ({int added, int removed}) recon = await repo
+          .reconcileSplitPlaylist(
             collectionId: result.collectionId,
             entries: const <PlaylistEntry>[
               PlaylistEntry(title: 'E3', path: '/v/c.mkv'),

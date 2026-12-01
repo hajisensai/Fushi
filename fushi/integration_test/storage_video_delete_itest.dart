@@ -70,7 +70,7 @@ void main() {
       ('itest-ep2', 'Episode 2', ep2),
       ('itest-ep3', 'Episode 3', ep3),
     ]) {
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(title),

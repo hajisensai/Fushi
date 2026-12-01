@@ -49,7 +49,7 @@ void main() {
     int lastPositionMs = 0,
     DateTime? completedAt,
     String? subtitleSource,
-  }) => repo.database.upsertVideoBook(
+  }) => repo.saveVideoBook(
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(p.basenameWithoutExtension(path)),
@@ -415,7 +415,7 @@ void main() {
 
     await video('v/1', a1);
     await video('v/2', a2);
-    await repo.database.upsertVideoBook(
+    await repo.saveVideoBook(
       VideoBooksCompanion(
         bookUid: const Value<String>('v/3'),
         title: const Value<String>('drama3'),

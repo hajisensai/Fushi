@@ -196,7 +196,7 @@ Future<int> _seedLibrary(AppModel appModel) async {
       if (!video.existsSync()) video.writeAsBytesSync(clipBytes);
       final String path = video.absolute.path;
       final String uid = singleVideoBookUid(path);
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value('$name - ${(e + 1).toString().padLeft(2, '0')}'),

@@ -69,7 +69,7 @@ void main() {
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
 
       // 单视频（非播放列表），从 0 开始——与故障现场一致（lastPositionMs=0）。
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('itest reopen same episode'),

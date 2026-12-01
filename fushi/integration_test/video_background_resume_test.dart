@@ -105,7 +105,7 @@ void main() {
         );
       }
       const String bookUid = 'video/itest-background-resume';
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(bookUid),
           title: const Value('background resume probe'),

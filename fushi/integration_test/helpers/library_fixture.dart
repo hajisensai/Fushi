@@ -368,7 +368,7 @@ Future<String> seedAudiobook(
 /// 程序化播种一个视频（ffmpeg 造 mp4），返回 bookUid。
 ///
 /// 流程：[generateTestVideo] 落 fixtures → [singleVideoBookUid] 算 uid →
-/// [FushiDatabase.upsertVideoBook] 写元数据 → invalidate（best-effort）→
+/// [VideoBookRepository.saveVideoBook] 写元数据 → invalidate（best-effort）→
 /// 轮询视频卡出现（与 [seedReaderBook] 一致：轮询失败不抛、打 warning）。
 ///
 /// 视频库列表是 [home_video_page] 页内 `repo.listAll()` 的 FutureBuilder（非
@@ -391,7 +391,7 @@ Future<String> seedVideo(
   debugPrint('[fixture] Seeded video uid=$bookUid ($title)');
 
   final VideoBookRepository repo = VideoBookRepository(appModel.database);
-  await repo.database.upsertVideoBook(
+  await repo.saveVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),

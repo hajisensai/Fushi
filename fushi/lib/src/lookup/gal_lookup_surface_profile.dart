@@ -1,6 +1,7 @@
 /// Pure-Dart persisted plan for galgame text lookup surfaces.
 library;
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:math' as math;
 
 const String kGalLookupSurfaceProfilePreferencePrefix =
@@ -981,7 +982,7 @@ class GalLookupSurfaceProfileV1 {
   static String normalizeSha256(String value) => value.trim().toLowerCase();
 
   static bool isValidSha256(String value) =>
-      RegExp(r'^[0-9a-f]{64}$').hasMatch(normalizeSha256(value));
+      isSha256Hex(normalizeSha256(value));
 
   static String preferenceKeyForExePath(String exePath) {
     final String normalized = normalizeExePath(exePath);

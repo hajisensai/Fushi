@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_engine/ai/ai_provider_config.dart' show AiWireProtocol;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
@@ -968,21 +969,27 @@ const OpParam _providerBaseUrl = OpParam.remoteUrl(
   description: 'API base URL.',
 );
 
-const List<OpParam> _providerEditable = <OpParam>[
-  OpParam.string('name', description: 'Display name.'),
-  OpParam.string('model', description: 'Model name.'),
+/// protocol 的取值由 [AiWireProtocol.cliName] 派生（协议登记只有那一份），所以本表不是 const。
+final List<OpParam> _providerEditable = <OpParam>[
+  const OpParam.string('name', description: 'Display name.'),
+  const OpParam.string('model', description: 'Model name.'),
   OpParam.string(
     'protocol',
     description: 'Wire protocol override.',
-    enumValues: <String>['openai', 'anthropic', 'gemini'],
+    enumValues: <String>[
+      for (final AiWireProtocol p in AiWireProtocol.values) p.cliName,
+    ],
   ),
-  OpParam.string(
+  const OpParam.string(
     'reasoning',
     description: 'Reasoning effort.',
     enumValues: <String>['none', 'low', 'medium', 'high'],
   ),
-  OpParam.boolean('enabled', description: 'Provider enabled.'),
-  OpParam.integer('rpm', description: 'Max requests per minute (0 = no cap).'),
+  const OpParam.boolean('enabled', description: 'Provider enabled.'),
+  const OpParam.integer(
+    'rpm',
+    description: 'Max requests per minute (0 = no cap).',
+  ),
   // allowInsecureHttp（明文 http 发送 API Key）刻意不声明：userGate 对可逆操作会被
   // 运行时直接注入成 true，等于替用户放开明文；只能用户自己在设置页打开。
 ];
@@ -1015,15 +1022,15 @@ List<OpDescription> _aiOps(OpDescribeKit kit) => <OpDescription>[
         'confirms first: a new provider points the app at a new address.',
     risk: OpRisk.write,
     confirm: true,
-    params: const <OpParam>[
-      OpParam.string(
+    params: <OpParam>[
+      const OpParam.string(
         'preset',
         description: 'Preset id from settings.ai.preset.list.',
         required: true,
       ),
       _providerBaseUrl,
       ..._providerEditable,
-      OpParam.boolean(
+      const OpParam.boolean(
         'makeDefault',
         description: 'Also make it the default provider.',
       ),
@@ -1040,7 +1047,7 @@ List<OpDescription> _aiOps(OpDescribeKit kit) => <OpDescription>[
         'user must edit them on the Settings › Models › LLM page. Undo '
         'restores the previous values.',
     risk: OpRisk.write,
-    params: const <OpParam>[_providerRef, ..._providerEditable],
+    params: <OpParam>[_providerRef, ..._providerEditable],
     undo: _resolvedSnapshotUndo(
       resolve: (CtlCall call) async =>
           '${(await _provider(kit, call.params['id']!))['id']}',

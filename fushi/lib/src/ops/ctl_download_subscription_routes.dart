@@ -26,17 +26,12 @@ import 'package:fushi_engine/sync/subscriptions/pipeline_subscription_host.dart'
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscription_edit_dialog.dart'
     show editVideoSubscriptionFilterJson, videoSubscriptionFilterValues;
-import 'package:fushi/src/ops/ctl_download_support.dart'
-    show requireCtlDownloadCenter;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/sync/app_download_host.dart' show AppSubscriptionHost;
 
 /// 订阅路由表（挂在 `buildDataCtlRoutes` 下）。
 List<CtlRoute> buildDownloadSubscriptionCtlRoutes(OpContext context) {
-  AppSubscriptionHost host() {
-    requireCtlDownloadCenter(context.appModel);
-    return context.appModel.appDownloadHost.subscriptions;
-  }
+  AppSubscriptionHost host() => context.appModel.appDownloadHost.subscriptions;
 
   return <CtlRoute>[
     // 与订阅页列表同一份数据：能力位 + 订阅行 + 卡片上的逐集计数。
@@ -50,7 +45,7 @@ List<CtlRoute> buildDownloadSubscriptionCtlRoutes(OpContext context) {
             _subscriptionToWire(row, counts[row.subscriptionId]),
         ],
       };
-    }),
+    }, availability: context.gates.downloadCenter),
     CtlRoute.get('/api/admin/subscriptions/:id', (CtlCall call) async {
       final AppSubscriptionHost subs = host();
       final VideoDownloadSubscriptionRow row = await _requireRow(
@@ -61,7 +56,7 @@ List<CtlRoute> buildDownloadSubscriptionCtlRoutes(OpContext context) {
         row,
         (await subs.itemCounts())[row.subscriptionId],
       );
-    }),
+    }, availability: context.gates.downloadCenter),
     // 订阅卡展开后的逐集状态视图。
     CtlRoute.get('/api/admin/subscriptions/:id/items', (CtlCall call) async {
       final List<VideoDownloadSubscriptionItemRow> items = await _mapRejected(
@@ -73,27 +68,38 @@ List<CtlRoute> buildDownloadSubscriptionCtlRoutes(OpContext context) {
             _itemToWire(item),
         ],
       };
-    }),
+    }, availability: context.gates.downloadCenter),
     // 订阅页「全部检查」：所有启用的订阅立即到期，跑一轮。
     CtlRoute.post('/api/admin/subscriptions/check', (CtlCall call) async {
       await _mapRejected(() => host().checkNow(null));
       return null;
-    }),
+    }, availability: context.gates.downloadCenter),
     // 订阅卡「立即检查」。
     CtlRoute.post('/api/admin/subscriptions/:id/check', (CtlCall call) async {
       await _mapRejected(() => host().checkNow(call.params['id']!));
       return null;
-    }),
+    }, availability: context.gates.downloadCenter),
     // 订阅卡开关（body `enabled`）。
-    CtlRoute.post('/api/admin/subscriptions/:id/enable', (CtlCall call) async {
-      final bool enabled =
-          call.optBool('enabled') ??
-          (throw const CtlFailure.badRequest('enabled 缺失'));
-      final AppSubscriptionHost subs = host();
-      final String id = call.params['id']!;
-      await _mapRejected(() => subs.setEnabled(id, enabled));
-      return _subscriptionToWire(await _requireRow(subs, id), null);
-    }),
+    CtlRoute.post(
+      '/api/admin/subscriptions/:id/enable',
+      prepare: (CtlCall call) {
+        // enabled 没给先回 400，再看门。
+        if (call.optBool('enabled') == null) {
+          throw const CtlFailure.badRequest('enabled 缺失');
+        }
+        return call;
+      },
+      (CtlCall call) async {
+        final bool enabled =
+            call.optBool('enabled') ??
+            (throw const CtlFailure.badRequest('enabled 缺失'));
+        final AppSubscriptionHost subs = host();
+        final String id = call.params['id']!;
+        await _mapRejected(() => subs.setEnabled(id, enabled));
+        return _subscriptionToWire(await _requireRow(subs, id), null);
+      },
+      availability: context.gates.downloadCenter,
+    ),
     // 订阅卡「编辑」：只改给出的字段（与编辑对话框同一组白名单列）。
     CtlRoute.put('/api/admin/subscriptions/:id', (CtlCall call) async {
       final AppSubscriptionHost subs = host();
@@ -113,16 +119,18 @@ List<CtlRoute> buildDownloadSubscriptionCtlRoutes(OpContext context) {
         await _mapRejected(() => subs.update(row.subscriptionId, edit)),
         null,
       );
-    }),
+    }, availability: context.gates.downloadCenter),
     // 订阅卡「删除」：只删订阅与逐集历史，已派出的下载任务与文件不动。
-    CtlRoute.delete('/api/admin/subscriptions/:id', (CtlCall call) async {
-      if (call.optBool('confirm') != true) {
-        throw const CtlFailure.badRequest('删除订阅需要确认（confirm: true）');
-      }
-      final String id = call.params['id']!;
-      await _mapRejected(() => host().delete(id));
-      return <String, Object?>{'ok': true, 'subscriptionId': id};
-    }),
+    CtlRoute.delete(
+      '/api/admin/subscriptions/:id',
+      prepare: requireConfirm('删除订阅需要确认（confirm: true）'),
+      (CtlCall call) async {
+        final String id = call.params['id']!;
+        await _mapRejected(() => host().delete(id));
+        return <String, Object?>{'ok': true, 'subscriptionId': id};
+      },
+      availability: context.gates.downloadCenter,
+    ),
   ];
 }
 

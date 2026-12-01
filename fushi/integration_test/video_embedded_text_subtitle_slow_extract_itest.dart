@@ -245,7 +245,7 @@ Future<(String, String)> _seedVideo(
     throw StateError('ffmpeg 生成素材失败: ${r.failureSummary}');
   }
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.database.upsertVideoBook(
+  await repo.saveVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('embedded-sub-slow'),

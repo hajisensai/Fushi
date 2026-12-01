@@ -78,7 +78,7 @@ void main() {
       '../packages/fushi_engine/lib/storage/storage_usage_scanner.dart',
       'lib/src/storage/storage_usage_service.dart',
       'lib/src/pages/implementations/storage_usage_view.dart',
-      'lib/src/ops/ctl_settings_body_storage.dart',
+      'lib/src/ops/settings_flow_ops_storage.dart',
     ];
     final RegExp deletabilityLiteral = RegExp(
       r'StorageEntryDeletability\.(?:no|confirm|cacheBulk)\b',

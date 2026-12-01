@@ -37,7 +37,6 @@ import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
-import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show downloadVideoCoverToPath, videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -234,17 +233,16 @@ class OnlineLibraryApplier {
           _ => null,
         };
         if (deletedAt != null && deletedAt >= item.addedAt) continue;
-        // 走到这里条目一定在库了：要么本次真新建（计入 changed），要么快照之后已被别的
-        // 写手建出、入口原样复用（与上面 `local.contains` 同口径：只记账、不计变更）。
         final bool created = switch (item.kind) {
           OnlineLibraryItemKind.manga => await _createManga(item),
           OnlineLibraryItemKind.novel => await _createNovel(item),
           OnlineLibraryItemKind.video => await _createVideo(item, followUps),
-          OnlineLibraryItemKind.music => throw StateError('handled above'),
+          OnlineLibraryItemKind.music => false,
         };
+        if (!created) continue;
         local.add(item);
         _remember(ledger, item.ledgerKey, item.addedAt);
-        if (created) changed++;
+        changed++;
       } catch (e) {
         errors.add('"${item.title}" (${item.kind.wire}): $e');
       }
@@ -407,8 +405,6 @@ class OnlineLibraryApplier {
     return true;
   }
 
-  /// 返回本次是否真新建了视频行：入口按外部 uid 认身份，已在库的行原样复用（不覆盖
-  /// 标题 / 路径 / spec），复用时不算变更、也不补封面。
   Future<bool> _createVideo(
     OnlineLibraryItem item,
     List<Future<void> Function()> followUps,
@@ -422,26 +418,16 @@ class OnlineLibraryApplier {
             (spec is! String || spec.length > kStreamVideoSpecMaxChars * 4))) {
       throw const FormatException('bad online video entry');
     }
-    final VideoAdmitted admitted =
-        (await VideoLibraryIntake(_db).admitRemoteReferences(
-          <RemoteVideoReferenceAdmission>[
-            RemoteVideoReferenceAdmission(
-              path: path,
-              identity: VideoUidIdentity(item.key),
-              prepare: videoRowDraft(
-                VideoRowDraft(
-                  title: item.title.isEmpty ? item.key : item.title,
-                  fields: VideoBooksCompanion(
-                    streamSpecJson: Value<String?>(spec as String?),
-                    importedAt: Value<int?>(item.addedAt),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        )).single.admittedOrThrow;
-    if (!admitted.isNew) return false;
-    final String uid = admitted.bookUid;
+    await _db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(item.key),
+        title: Value<String>(item.title.isEmpty ? item.key : item.title),
+        videoPath: Value<String>(path),
+        streamSpecJson: Value<String?>(spec as String?),
+        importedAt: Value<int?>(item.addedAt),
+      ),
+    );
+    final String uid = item.key;
     followUps.add(() => _backfillVideoCover(uid, path, spec));
     return true;
   }

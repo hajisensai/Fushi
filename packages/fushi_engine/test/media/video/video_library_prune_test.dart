@@ -4,6 +4,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
+    show classifyLocalSourceDirectory, scanPlanVideoFoundPaths;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -46,9 +48,18 @@ void main() {
     if (engineRoot.existsSync()) engineRoot.deleteSync(recursive: true);
   });
 
+  /// 库根下现存的视频：与扫描同一份列目录 + 归类判据（对账自己不列目录，BUG-5658）。
+  Future<Set<String>> foundIn(Directory root) async => scanPlanVideoFoundPaths(
+    (await classifyLocalSourceDirectory(
+      root.path,
+      kind: SourceLibraryKind.video,
+      includePdf: false,
+    )).plan,
+  );
+
   Future<String> addVideo(String path) async {
     final String uid = 'video/${p.basename(path)}';
-    await repo.database.upsertVideoBook(
+    await repo.saveVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(p.basenameWithoutExtension(path)),
@@ -184,6 +195,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
 
       expect(report.deleted, 1);
@@ -202,6 +214,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: Directory('/mnt/nfs-missing'),
+        foundPaths: await foundIn(Directory('/mnt/nfs-missing')),
       );
 
       expect(report.skipped, isTrue);
@@ -229,6 +242,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
 
       expect(report.skipped, isTrue);
@@ -249,6 +263,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
 
       expect(report.skipped, isTrue);
@@ -278,6 +293,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
 
       expect(report.unreachable, 1);
@@ -309,6 +325,7 @@ void main() {
       final LibraryPruneReport diluted = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
         dryRun: true,
       );
       expect(diluted.skipped, isFalse);
@@ -316,6 +333,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
         baselineBookUids: baseline,
       );
       expect(report.considered, 20);
@@ -338,6 +356,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
 
       expect(report.deleted, 0);
@@ -360,6 +379,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
 
       expect(report.skipped, isTrue);
@@ -379,6 +399,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
         force: true,
       );
 
@@ -398,6 +419,7 @@ void main() {
       final LibraryPruneReport dry = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
         force: true,
         dryRun: true,
       );
@@ -408,6 +430,7 @@ void main() {
       final LibraryPruneReport forced = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
         force: true,
       );
       expect(forced.deleted, 20);
@@ -430,10 +453,12 @@ void main() {
       final LibraryPruneReport first = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
       final LibraryPruneReport second = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
 
       expect(first.deleted, 1);
@@ -455,6 +480,7 @@ void main() {
       final LibraryPruneReport report = await pruneMissingVideoRows(
         repository: repo,
         root: root,
+        foundPaths: await foundIn(root),
       );
 
       expect(report.deleted, 0);

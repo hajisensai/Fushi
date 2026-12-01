@@ -92,7 +92,7 @@ Future<String> _seedEpisode(
   final String srt = cuesToSrt(buildSampleCues(bookKey: title, count: 5));
   await File('${dir.path}$sep$title.srt').writeAsString(srt);
   final String bookUid = singleVideoBookUid(File(videoPath).absolute.path);
-  await repo.database.upsertVideoBook(
+  await repo.saveVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),

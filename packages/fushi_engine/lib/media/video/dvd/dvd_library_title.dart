@@ -3,13 +3,13 @@
 // 成员合集）；随后由索引器（`discMemberExtras`）挂到正片作品下。已有的行只补缺
 // （来源为空才补），幂等，不动用户改过的标题与进度。
 
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_library_intake.dart';
 
 /// [disc] 上的特典 [titlePaths]（须是 [DvdDisc.extras] 里的成员路径）按扫描导入的
 /// 规则入库，返回与入参同序的库行。不在 [DvdDisc.extras] 里的路径被忽略。
@@ -28,21 +28,46 @@ Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
   ];
   if (paths.isEmpty) return const <VideoBookRow>[];
   final VideoBookRepository repo = VideoBookRepository(db);
-  // 身份（同路径复用 / 新建 + 无归属认领）由入库单一入口定，整批一个事务。
-  final List<VideoAdmissionOutcome> outcomes = await VideoLibraryIntake(db)
-      .admitDiscTitles(<DiscTitleAdmission>[
-        for (final String path in paths)
-          DiscTitleAdmission(
-            path: path,
-            prepare: videoRowDraft(
-              VideoRowDraft(title: extraByPath[normalizeVideoPath(path)]!.name),
-            ),
-          ),
-      ], sourceId: sourceId);
-  return <VideoBookRow>[
-    for (final VideoAdmissionOutcome outcome in outcomes)
-      (await repo.getByBookUid(outcome.admittedOrThrow.bookUid))!,
-  ];
+  return db.transaction(() async {
+    final List<VideoBookRow> books = await repo.listAll();
+    final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
+      for (final VideoBookRow b in books) normalizeVideoPath(b.videoPath): b,
+    };
+    final Set<String> taken = <String>{
+      for (final VideoBookRow b in books) b.bookUid,
+    };
+    final List<String> uids = <String>[];
+    for (final String path in paths) {
+      final String key = normalizeVideoPath(path);
+      final VideoBookRow? row = byPath[key];
+      if (row != null) {
+        if (row.sourceId == null && sourceId != null) {
+          await repo.assignSourceIfNull(row.bookUid, sourceId);
+        }
+        uids.add(row.bookUid);
+        continue;
+      }
+      final String uid = coreUniqueVideoBookUid(
+        coreSingleVideoBookUid(path),
+        taken,
+      );
+      taken.add(uid);
+      await repo.saveVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value(uid),
+          title: Value(extraByPath[key]!.name),
+          videoPath: Value(path),
+          importedAt: Value(DateTime.now().millisecondsSinceEpoch),
+        ),
+        sourceId: sourceId,
+      );
+      byPath[key] = (await repo.getByBookUid(uid))!;
+      uids.add(uid);
+    }
+    return <VideoBookRow>[
+      for (final String uid in uids) (await repo.getByBookUid(uid))!,
+    ];
+  });
 }
 
 /// The library row of DVD title [titlePath] (`<disc>/VIDEO_TS/TITLE_nn.dvdtitle`)

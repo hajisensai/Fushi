@@ -1,7 +1,7 @@
 /// The local side of a manual tracking link: which local items can be linked,
 /// with which kind and progress unit by default, and the search text a link
 /// dialog starts with. Shared by the Tracking page's link dialog and the
-/// control channel (`ctl_settings_body_tracking.dart`).
+/// control channel (`ops/settings_flow_ops_media_tracking.dart`).
 library;
 
 import 'package:fushi/src/media/tracking/page/tracking_row_facts.dart';

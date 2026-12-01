@@ -2,8 +2,6 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
 
@@ -219,7 +217,6 @@ List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.integer('start', description: 'Page offset (default 0).'),
       OpParam.integer('limit', description: 'Page size.'),
     ],
-    availability: kit.whenModule(ModuleId.video),
   ),
   OpDescription(
     id: 'mediaserver.search',
@@ -237,7 +234,6 @@ List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.integer('start', description: 'Page offset (default 0).'),
       OpParam.integer('limit', description: 'Page size.'),
     ],
-    availability: kit.whenModule(ModuleId.video),
   ),
 
   // ── 互联 ──────────────────────────────────────────────────────────────
@@ -492,11 +488,6 @@ const OpParam _jobDevice = OpParam.string(
 );
 
 List<OpDescription> _downloadOps(OpDescribeKit kit) {
-  final OpAvailability Function() available = kit
-      .all(<OpAvailability Function()>[
-        kit.whenStoreAllows(StoreRestrictedCapability.downloads),
-        kit.whenModule(ModuleId.browse),
-      ]);
   return <OpDescription>[
     OpDescription(
       id: 'downloads.job.list',
@@ -506,7 +497,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
           'List download center jobs (magnet / torrent / http direct links) '
           'with progress, or the jobs of an interconnect host.',
       params: const <OpParam>[_jobDevice],
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.get',
@@ -514,7 +504,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
       pattern: '/api/admin/downloads/:id',
       summary: 'Read one download job.',
       params: const <OpParam>[_jobId, _jobDevice],
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.detail',
@@ -524,7 +513,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
           'Torrent details of a local job: files, torrent snapshot and where '
           'it is saved.',
       params: const <OpParam>[_jobId],
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.targets',
@@ -533,7 +521,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
       summary:
           'Where a download can go: target video libraries (source ids) and '
           'devices (this device or online interconnect hosts).',
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.add',
@@ -588,7 +575,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
         ),
       ],
       undo: _downloadAddUndo(kit),
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.cancel',
@@ -600,7 +586,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: const <OpParam>[_jobId, _jobDevice],
       undo: _downloadInverseUndo(kit, resume: true),
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.retry',
@@ -611,7 +596,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: const <OpParam>[_jobId, _jobDevice],
       undo: _downloadInverseUndo(kit, resume: false),
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.resume',
@@ -621,7 +605,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: const <OpParam>[_jobId],
       undo: _downloadInverseUndo(kit, resume: false),
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.priority',
@@ -659,7 +642,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
         newValue: (CtlCall call, Object? result) =>
             result is Map ? result['priority'] : call.body['priority'],
       ),
-      availability: available,
     ),
     OpDescription(
       id: 'downloads.job.remove',
@@ -681,7 +663,6 @@ List<OpDescription> _downloadOps(OpDescribeKit kit) {
           description: 'User confirmed removing the job.',
         ),
       ],
-      availability: available,
     ),
   ];
 }

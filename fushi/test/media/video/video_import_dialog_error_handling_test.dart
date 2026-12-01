@@ -18,9 +18,8 @@ import '../../helpers/glass_unwrap.dart';
 /// 模板（审计 §1-K），四个方法全部改走模板，行为不变。
 ///
 /// 两层守卫：
-/// 1) **widget 行为层**：注入读视频行快照必抛的数据库（导入都经入库单一入口
-///    `VideoLibraryIntake`，它第一步读 `allVideoBooks()` 快照，在进 ffmpeg 前
-///    确定性触发 catch），断言
+/// 1) **widget 行为层**：注入 `listAll()` 必抛的仓库（四条导入路径都先经
+///    `_uniqueBookUid → repo.listAll()`，在进 ffmpeg 前确定性触发 catch），断言
 ///    异常不再逃逸 zone（`takeException() == null`，修复前此断言红）且 `importing`
 ///    已复位（确认按钮恢复可用、spinner 消失）。
 /// 2) **源码扫描层**：对 4 个方法各断言以对应 logTag 走 `runImport(` 模板，
@@ -42,9 +41,11 @@ void main() {
     testWidgets('stream url import failure does not escape the zone', (
       WidgetTester tester,
     ) async {
-      final FushiDatabase db = _ThrowingSnapshotDb();
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
       addTearDown(db.close);
-      final VideoBookRepository repo = VideoBookRepository(db);
+      final VideoBookRepository repo = _ThrowingRepo(db);
       final int entriesBefore = ErrorLogService.instance.entries.length;
 
       await tester.pumpWidget(buildApp(VideoImportDialog(repo: repo)));
@@ -94,9 +95,11 @@ void main() {
     testWidgets(
       'fire-and-forget auto import (initialStreamUrl) failure is caught',
       (WidgetTester tester) async {
-        final FushiDatabase db = _ThrowingSnapshotDb();
+        final FushiDatabase db = FushiDatabase.forTesting(
+          NativeDatabase.memory(),
+        );
         addTearDown(db.close);
-        final VideoBookRepository repo = VideoBookRepository(db);
+        final VideoBookRepository repo = _ThrowingRepo(db);
         final int entriesBefore = ErrorLogService.instance.entries.length;
 
         // 拖入 URL 的 postFrameCallback 自动导入是 fire-and-forget：无 catch 时
@@ -219,12 +222,11 @@ void main() {
   });
 }
 
-/// 导入都经入库单一入口 `VideoLibraryIntake`，它在任何 prepare（封面 ffmpeg、字幕
-/// 解析）之前先读 `allVideoBooks()` 快照——让它抛错即可在进外部进程前确定性触发
-/// catch 路径。
-class _ThrowingSnapshotDb extends FushiDatabase {
-  _ThrowingSnapshotDb() : super.forTesting(NativeDatabase.memory());
+/// 四条导入路径都先经 `_uniqueBookUid → repo.listAll()` 再进 ffmpeg——override
+/// listAll 抛错即可在进外部进程前确定性触发 catch 路径。
+class _ThrowingRepo extends VideoBookRepository {
+  const _ThrowingRepo(super.db);
 
   @override
-  Future<List<VideoBookRow>> allVideoBooks() async => throw StateError('boom');
+  Future<List<VideoBookRow>> listAll() async => throw StateError('boom');
 }

@@ -38,7 +38,7 @@ void main() {
       final repo = VideoBookRepository(db);
 
       // 现有单视频卡（无字幕）。
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/My Movie'),
           title: Value('My Movie'),
@@ -88,7 +88,7 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
 
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/playlist/Show'),
           title: Value('Show'),
@@ -127,7 +127,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.database.upsertVideoBook(
+    await repo.saveVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/x'),
         title: Value('X'),
@@ -155,7 +155,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/e'),
           title: Value('E'),
@@ -191,7 +191,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.database.upsertVideoBook(
+    await repo.saveVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/m'),
         title: Value('M'),
@@ -217,7 +217,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.database.upsertVideoBook(
+    await repo.saveVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/r'),
         title: Value('R'),
@@ -248,7 +248,7 @@ void main() {
   test('落库抛异常 -> persistFailed，不作为异步异常逃逸', () async {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     final repo = VideoBookRepository(db);
-    await repo.database.upsertVideoBook(
+    await repo.saveVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/s'),
         title: Value('S'),

@@ -93,7 +93,7 @@ Future<String> _seedVideo(VideoBookRepository repo) async {
     if (!r.isSuccess) fail('ffmpeg 生成素材失败: ${r.failureSummary}');
   }
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.database.upsertVideoBook(
+  await repo.saveVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('present-probe'),

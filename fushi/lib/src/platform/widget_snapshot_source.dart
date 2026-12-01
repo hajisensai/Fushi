@@ -7,13 +7,13 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
     show DiscoveryDownloadQueue, DiscoveryDownloadStatus, DiscoveryDownloadTask;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentSnapshot;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
@@ -23,6 +23,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -89,7 +90,7 @@ const int _kCoverProbeLimit = kWidgetShelfLimit;
 ///   「继续」同口径混排：
 ///   - 书 / 漫画：`fushiBooksProvider` + [isDashboardContinueBook]，最近阅读时刻取
 ///     `bookLastReadAtProvider`。
-///   - 视频：`VideoBookRepository.listForShelf()` 里有断点且没看完的，进度
+///   - 视频：书库行读缓存（`VideoLibraryProjection`）里有断点且没看完的，进度
 ///     [dashboardVideoContinueProgress]，封面 [dashboardVideoCoverPath]。
 ///   - 游戏：`GalgameRepository` 里玩过的（`lastPlayedMs > 0`，与首页同判据），点卡
 ///     落到游戏 tab。
@@ -164,9 +165,9 @@ class WidgetSnapshotSource {
     if (!enabled || _started || !_isActive()) return;
     _started = true;
     final AppModel appModel = _ref.read(appProvider);
-    _dataSubscription = appModel.database.watchDashboardDataChanges().listen(
-      (_) => requestRefresh(),
-    );
+    _dataSubscription = watchHomeDataChanges(
+      appModel.database,
+    ).listen((_) => requestRefresh());
     _srsSubscription = _ref.listenManual<int>(
       srsRevisionProvider,
       (int? _, int __) => requestRefresh(),
@@ -1158,9 +1159,9 @@ class WidgetSnapshotSource {
     FushiDatabase db,
     StatFacts facts,
   ) async {
-    final List<VideoBookRow> videos = await VideoBookRepository(
+    final List<VideoBookRow> videos = await VideoLibraryProjection.of(
       db,
-    ).listForShelf();
+    ).rows();
     final List<VideoBookRow> watching = <VideoBookRow>[
       for (final VideoBookRow v in videos)
         if (v.lastPositionMs > 0 && v.completedAt == null) v,

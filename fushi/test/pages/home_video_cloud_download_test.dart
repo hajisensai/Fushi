@@ -246,7 +246,7 @@ void main() {
     await tester.pumpAndSettle();
     await tapAndAwaitDownload(tester, find.text(t.remote_video_download));
 
-    // 撤掉入库建行后此断言转红（行不存在）。
+    // 撤掉 saveVideoBook 建行后此断言转红（行不存在）。
     final VideoBookRow? row = await repo.getByBookUid('cloud/vid1');
     expect(row, isNotNull, reason: '云视频下载后必须建 VideoBooks 行');
     expect(row!.title, 'Cloud Vid');

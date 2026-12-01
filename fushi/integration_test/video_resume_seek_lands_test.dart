@@ -107,7 +107,7 @@ void main() {
         );
       }
       const String bookUid = 'video/itest-resume-seek-lands';
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(bookUid),
           title: const Value('resume seek probe'),

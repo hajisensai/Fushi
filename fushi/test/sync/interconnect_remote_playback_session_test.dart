@@ -148,7 +148,7 @@ void main() {
     await clientDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), at);
   }
 
-  Future<PlaybackPosition> local(String uid) => videoSync().localPosition(uid);
+  Future<PlaybackPosition> local(String uid) => videoSync().localValue(uid);
 
   Future<int> hostPos(String uid) async =>
       (await host.getVideoPosition(uid)).positionMs;
@@ -328,7 +328,7 @@ void main() {
       50000,
     );
     expect(hookDb.casCalls, 1);
-    expect((await hookSync.localPosition(_videoUid)).positionMs, 50000);
+    expect((await hookSync.localValue(_videoUid)).positionMs, 50000);
     expect(await hookSync.baseline(_videoUid), 10000, reason: '没落地就不记基线');
   });
 

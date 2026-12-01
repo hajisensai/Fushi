@@ -52,7 +52,7 @@ void main() {
       final File fixture = File(_kVideoFixture);
       expect(fixture.existsSync(), isTrue, reason: '测试视频 $_kVideoFixture 应存在');
 
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_kVideoBookUid),
           title: const Value('danmaku itest'),

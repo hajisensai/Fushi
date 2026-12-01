@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +6,7 @@ import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/stream_url_resolver.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show YoutubeAudioStream, YoutubeCaptionTrack;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -94,7 +94,7 @@ void main() {
         final RemoteVideoStreamUrls a = await c.remoteVideoStreamUrls('id');
         final RemoteVideoStreamUrls b = await c.remoteVideoStreamUrls(
           'id',
-          episodeIndex: 7,
+          episodeIndex: HostEpisodeIndex(7),
         );
         expect(a.streamUrl, 'https://a.test/v.mp4');
         expect(b.streamUrl, a.streamUrl);
@@ -166,11 +166,16 @@ void main() {
           streamUrl: 'https://a.test/v.mp4',
         );
         final ({int positionMs, int updatedAtMs}) pos = await c
-            .remoteVideoPosition('id', episodeIndex: 3);
+            .remoteVideoPosition('id', episodeIndex: HostEpisodeIndex(3));
         expect(pos.positionMs, 0);
         expect(pos.updatedAtMs, 0);
         // no-op: must not throw / no observable side-effect.
-        await c.putRemoteVideoPosition('id', 12345, 999, episodeIndex: 3);
+        await c.putRemoteVideoPosition(
+          'id',
+          12345,
+          999,
+          episodeIndex: HostEpisodeIndex(3),
+        );
       },
     );
   });
@@ -320,7 +325,7 @@ void main() {
 
   group('streamVideoBookUid YouTube canonicalization (TODO-1304 去重)', () {
     // 同一支视频 dQw4w9WgXcQ 的各种 URL 写法（不同 host / 短链 / 追踪参数）都必须收敛
-    // 到同一 book_uid `video/stream/yt:<videoId>`（入库单一入口按它派生新条目 uid）。
+    // 到同一 book_uid `video/stream/yt:<videoId>`，让 _uniqueBookUid 自然去重。
     const String canonical = 'video/stream/yt:dQw4w9WgXcQ';
 
     test('watch / youtu.be / shorts / m. / music. all converge to yt:<id>', () {
@@ -501,64 +506,6 @@ void main() {
       );
       expect(spec.isEmpty, isFalse);
       expect(spec.httpHeaderFields, isEmpty);
-    });
-  });
-
-  group('mergeStreamSpecStorageJson（同一视频再导入并进这次填的字段）', () {
-    test('没填任何字段：原样返回，不写库', () {
-      const String raw = '{"referer":"https://old/"}';
-      expect(mergeStreamSpecStorageJson(raw, const StreamVideoSpec()), raw);
-      expect(mergeStreamSpecStorageJson(null, const StreamVideoSpec()), isNull);
-    });
-
-    test('填了的覆盖、没填的保留，不认识的键原样保留', () {
-      const String raw =
-          '{"subtitleUrl":"https://old/a.srt","subtitleFileName":"a.srt",'
-          '"userAgent":"Old/1","extra":7}';
-      final String? merged = mergeStreamSpecStorageJson(
-        raw,
-        const StreamVideoSpec(referer: 'https://example.com/'),
-      );
-      expect(jsonDecode(merged!), <String, Object?>{
-        'subtitleUrl': 'https://old/a.srt',
-        'subtitleFileName': 'a.srt',
-        'userAgent': 'Old/1',
-        'extra': 7,
-        'referer': 'https://example.com/',
-      });
-    });
-
-    test('字幕地址与文件名成对换', () {
-      final String? merged = mergeStreamSpecStorageJson(
-        '{"subtitleUrl":"https://old/a.srt","subtitleFileName":"a.srt"}',
-        const StreamVideoSpec(
-          subtitleUrl: 'https://new/b.vtt',
-          subtitleFileName: 'b.vtt',
-        ),
-      );
-      expect(jsonDecode(merged!), <String, Object?>{
-        'subtitleUrl': 'https://new/b.vtt',
-        'subtitleFileName': 'b.vtt',
-      });
-    });
-
-    test('原规格为空时等于这次的规格；与原值相同时原样返回', () {
-      const StreamVideoSpec given = StreamVideoSpec(userAgent: 'UA/2');
-      expect(mergeStreamSpecStorageJson(null, given), given.toStorageJson());
-      const String same = '{"userAgent":"UA/2"}';
-      expect(identical(mergeStreamSpecStorageJson(same, given), same), isTrue);
-    });
-
-    test('原规格不是 JSON 对象：抛 FormatException，不悄悄抹掉', () {
-      const StreamVideoSpec given = StreamVideoSpec(referer: 'https://r/');
-      expect(
-        () => mergeStreamSpecStorageJson('[1,2]', given),
-        throwsFormatException,
-      );
-      expect(
-        () => mergeStreamSpecStorageJson('not json', given),
-        throwsFormatException,
-      );
     });
   });
 

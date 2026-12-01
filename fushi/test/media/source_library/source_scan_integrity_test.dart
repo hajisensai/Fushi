@@ -13,7 +13,6 @@
 // 漫画来源索引逐卷落盘（BUG-4833）的测试在 source_library_scanner_test.dart 的
 // 「SourceLibraryScanner.scan manga source」组里（要用那里的压缩包夹具）。
 
-import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -900,7 +899,7 @@ void main() {
       final String oldFile = p.join(tmp.path, 'manual', 'Inbox', '01.mkv');
       _video(oldFile, fill: 5);
       final VideoBookRepository repo = VideoBookRepository(db);
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: const Value<String>('video/01'),
           title: const Value<String>('01'),
@@ -1333,7 +1332,7 @@ void main() {
       final SourceScanSummary? summary = await importLocalFolderOnceAt(
         db: db,
         transcribeAudiobook: null,
-        mediaKind: 'video',
+        kind: SourceLibraryKind.video,
         path: p.join(tmp.path, 'once'),
         // 查询在扫描开始前就排进了库的执行队列，读到的是扫描期间的那一行。
         onScanning: (int id) {

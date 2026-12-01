@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -49,7 +50,10 @@ class _Ops {
     final OpContext context = OpContext(ref: _UnusedRef());
     debugOverrideSrsCtlDeps(
       context,
-      SrsCtlDeps(store: () async => store, moduleEnabled: () => true),
+      SrsCtlDeps(
+        store: () async => store,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => true),
+      ),
     );
     catalog = buildAppOpCatalog(context, buildDomainOpRoutes(context));
     invoker = OpInvoker(catalog);

@@ -235,7 +235,7 @@ Future<String> _seedVideo(VideoBookRepository repo, Directory dir) async {
     await srt.writeAsString(cuesToSrt(cues));
   }
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.database.upsertVideoBook(
+  await repo.saveVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('sublist-perf'),

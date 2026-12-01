@@ -9,7 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// BUG-1896：播放器「选集」横排缩略图乱序（用户报 `13 | 01 02 | 07 08 | 05 | 03 04 06`）。
 ///
 /// 根因是番剧下载入库**只排本批**：`sortVideoPathsByEpisode` 给本次完成的路径排序，
-/// 但 `admitSplitPlaylist` 对已存在的合集是尾插（`_nextCollectionSortIndex` 取 max+1），
+/// 但 `importSplitPlaylist` 对已存在的合集是尾插（`_nextCollectionSortIndex` 取 max+1），
 /// 于是每批下载成为「批内升序、整段追加到表尾」的区块，跨批次顺序 = 下载完成先后。
 /// 而卡片角标是渲染时从文件名现算的**真集号**，两条通道打架，才会出现「角标写着 13
 /// 的卡排在第一位」。

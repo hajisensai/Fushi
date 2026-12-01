@@ -83,11 +83,11 @@ void main() {
     );
   });
 
-  test('视频播放列表导入走 admitSplitPlaylist（拆集），不再写整本 playlistJson', () {
+  test('视频播放列表导入走 importSplitPlaylist（拆集），不再写整本 playlistJson', () {
     expect(
-      importSrc.contains('admitSplitPlaylist('),
+      importSrc.contains('importSplitPlaylist('),
       isTrue,
-      reason: '播放列表导入必须拆成独立行 + 合集（单一真相源 admitSplitPlaylist）',
+      reason: '播放列表导入必须拆成独立行 + 合集（单一真相源 importSplitPlaylist）',
     );
     // 导入对话框绝不再往 VideoBooks 写 playlistJson 整本列（拆集后该列恒 NULL）。
     expect(
@@ -335,14 +335,17 @@ void main() {
   });
 
   test('每集独立视频各自有封面：后台补齐 + playlist 详情页渲染每集缩略图', () {
-    // 拆集/迁移拆出的非首集 cover_path 为空 → home_video_page 后台逐集抽帧补齐。
+    // 拆集/迁移拆出的非首集 cover_path 为空 → 书库后台维护逐集抽帧补齐。
+    final String maintenanceSrc = File(
+      '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart',
+    ).readAsStringSync();
     expect(
-      homeSrc.contains('_maybeBackfillCovers'),
+      maintenanceSrc.contains('Future<bool> _backfillCovers('),
       isTrue,
       reason: '视频库必须后台给缺封面的各集抽帧补封面（每集独立视频应各有封面）',
     );
     expect(
-      homeSrc.contains('extractVideoCover'),
+      maintenanceSrc.contains('extractVideoCover('),
       isTrue,
       reason: '补封面走单视频抽帧 extractVideoCover（非整本 playlist 封面）',
     );

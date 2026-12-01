@@ -62,7 +62,6 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart' show DeleteScope;
 
 /// 一张盘的合集就绪（新建或重扫对齐）后调用：盘根 + 合集 id。扫描器在这里补盘面图。
@@ -664,7 +663,7 @@ class DiscLibraryImporter {
   /// 反向迁移过的分集行（含改回整卷的那一行）从导入器建的合集（成员全是这个发布
   /// 目录下的原盘成员，见 [_collectionBelongsToRelease]）里移出，[keepCollectionId]
   /// （本轮这张盘对齐 / 新建的合集）除外。只解绑，不删行——与
-  /// `VideoLibraryIntake.reconcileSplitPlaylist` 同一约定；混了别的东西的合集不碰。
+  /// `VideoBookRepository.reconcileSplitPlaylist` 同一约定；混了别的东西的合集不碰。
   /// 移出经 [_retire]：用户的合集只记建议。
   Future<void> _unbindRevertedEpisodes(
     List<_RevertedEpisodes> reverted, {
@@ -916,8 +915,8 @@ class DiscLibraryImporter {
             (await _db.getRejectedOrganizeGroups()).containsKey(organizeKey))) {
       return null;
     }
-    final SplitPlaylistImportResult result = await VideoLibraryIntake(_db)
-        .admitSplitPlaylist(
+    final SplitPlaylistImportResult result = await _videoRepo
+        .importSplitPlaylist(
           collectionName: name,
           entries: entries,
           sourceId: sourceId,
@@ -1212,7 +1211,7 @@ class DiscLibraryImporter {
     );
   }
 
-  /// 把发布组合集的成员对齐到 [entries]。与 [VideoLibraryIntake.reconcileSplitPlaylist]
+  /// 把发布组合集的成员对齐到 [entries]。与 [VideoBookRepository.reconcileSplitPlaylist]
   /// 的区别是**按完整路径**对账：同一发布的两张盘各有一条 `00001.p01.mpls`，基身份
   /// 相同，按基身份对账会把第二张盘的各集判成「已是成员」。只移出盘根在 [discRoots]
   /// 里（本轮确实读到了）的原盘成员——没插上的那张盘的各集、用户自己加进来的普通视频
@@ -1227,9 +1226,13 @@ class DiscLibraryImporter {
     required List<_PendingRemoval> removals,
   }) async {
     final List<VideoBookRow> books = await _videoRepo.listAll();
-    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
-      for (final VideoBookRow row in books) row.bookUid: row,
-    };
+    final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{};
+    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{};
+    for (final VideoBookRow row in books) {
+      byUid[row.bookUid] = row;
+      byPath.putIfAbsent(normalizeVideoPath(row.videoPath), () => row);
+    }
+    final Set<String> taken = byUid.keys.toSet();
     final Set<String> members = <String>{
       for (final MediaCollectionItemRow item in await _db.getCollectionItems(
         collectionId,
@@ -1242,25 +1245,33 @@ class DiscLibraryImporter {
     final List<String> extras = <String>[];
     final List<String> stale = <String>[];
     await _db.transaction(() async {
-      // 先加后删：绝不让合集瞬时空掉被「移空自删」误删。条目身份（同路径复用 / 新建 +
-      // 无归属认领）由入库单一入口定。
-      final List<VideoAdmissionOutcome> admitted = await VideoLibraryIntake(_db)
-          .admitDiscTitles(<DiscTitleAdmission>[
-            for (final PlaylistEntry entry in entries)
-              DiscTitleAdmission(
-                path: entry.path,
-                prepare: videoRowDraft(
-                  VideoRowDraft(
-                    title: entry.title,
-                    fields: const VideoBooksCompanion(
-                      embeddedSubtitleTrack: Value<int?>(0),
-                    ),
-                  ),
-                ),
-              ),
-          ], sourceId: sourceId);
-      for (final VideoAdmissionOutcome outcome in admitted) {
-        final String uid = outcome.admittedOrThrow.bookUid;
+      // 先加后删：绝不让合集瞬时空掉被「移空自删」误删。
+      for (final PlaylistEntry entry in entries) {
+        final String key = normalizeVideoPath(entry.path);
+        final VideoBookRow? existing = byPath[key];
+        final String uid;
+        if (existing != null) {
+          uid = existing.bookUid;
+          if (sourceId != null && existing.sourceId == null) {
+            await _videoRepo.assignSourceIfNull(uid, sourceId);
+          }
+        } else {
+          uid = coreUniqueVideoBookUid(
+            coreSingleVideoBookUid(entry.path),
+            taken,
+          );
+          taken.add(uid);
+          await _videoRepo.saveVideoBook(
+            VideoBooksCompanion(
+              bookUid: Value<String>(uid),
+              title: Value<String>(entry.title),
+              videoPath: Value<String>(entry.path),
+              embeddedSubtitleTrack: const Value<int?>(0),
+              importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
+            ),
+            sourceId: sourceId,
+          );
+        }
         if (members.add(uid)) {
           await _db.addToCollection(
             collectionId,

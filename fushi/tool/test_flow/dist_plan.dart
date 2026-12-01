@@ -1070,8 +1070,12 @@ bool isSafeDistTestPath(String path) =>
         kDistItestPathPattern.hasMatch(path)) &&
     !path.split('/').contains('..');
 
-/// A path `dist_test.dart --analyze` may send (worker_analyze.sh checks the
-/// same pattern): a file or directory of the app's Dart sources.
+/// The path form of a generation-11 analyze request (relative to fushi/,
+/// lib/ test/ tool/ ... only). A generation-12 daemon still sends it, in
+/// that form, for a client of generation 11, whose snapshot's
+/// worker_analyze.sh reads nothing else ([SchedAnalyzeWork.legacy]). A
+/// registered compatibility layer (docs/bugs/BUG-5737): dropped with it once
+/// tasks.jsonl has no `legacyAnalyzeFrom` line for 7 days in a row.
 final RegExp kDistAnalyzePathPattern = RegExp(
   r'^(lib|test|tool|integration_test|test_driver|bin)(/[A-Za-z0-9_.-]+)*/?$',
 );
@@ -1079,8 +1083,181 @@ final RegExp kDistAnalyzePathPattern = RegExp(
 bool isSafeDistAnalyzePath(String path) =>
     kDistAnalyzePathPattern.hasMatch(path) && !path.split('/').contains('..');
 
-/// The `flutter analyze` options `dist_test.dart --analyze` passes on (the
-/// shim and worker_analyze.sh accept these and nothing else).
+/// A path an analyze job may name, relative to the checkout root: a dist
+/// package directory ([isDistPackageDir]) or a file / directory inside it,
+/// every segment plain (letters, digits, `_.-`, not starting with `.` or
+/// `-`: no `..`, no hidden directory, nothing a shell reads). The one form
+/// on the wire; worker_analyze.sh checks the same pattern before it runs.
+final RegExp kDistAnalyzeRepoPathPattern = RegExp(
+  r'^(fushi|packages/[a-z0-9_]+)(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$',
+);
+
+bool isSafeDistAnalyzeRepoPath(String path) =>
+    kDistAnalyzeRepoPathPattern.hasMatch(path);
+
+/// The analyzers an analyze job may run: what was typed, `flutter analyze`
+/// or `dart analyze`. Both run the same analysis server of the same SDK, so
+/// the diagnostics are the same; they differ in their defaults (flutter:
+/// infos and warnings fatal, exit 1; dart: warnings fatal, infos not,
+/// exit 3 / 2 / 1 by severity) -- which is why a job runs the analyzer that
+/// was typed, never one picked by the package: its exit code is then the
+/// one this machine would have given.
+const List<String> kDistAnalyzeTools = <String>['flutter', 'dart'];
+
+/// An analyze job: `[tool] analyze [options] [paths]` run from [dir], the
+/// same command as typed there. One analyzer run however many packages the
+/// paths touch (in the workspace each package is its own analysis context
+/// either way), so the output and the exit code are the ones a run here
+/// gives.
+class DistAnalyze {
+  const DistAnalyze({
+    required this.tool,
+    required this.dir,
+    required this.options,
+    required this.paths,
+  });
+
+  /// `flutter` or `dart` ([kDistAnalyzeTools]).
+  final String tool;
+
+  /// Where it runs, relative to the checkout root: `fushi` or
+  /// `packages/<name>` ([isDistPackageDir]).
+  final String dir;
+
+  /// Of [kDistAnalyzeOptions], as typed.
+  final List<String> options;
+
+  /// Relative to the checkout root ([isSafeDistAnalyzeRepoPath]); empty:
+  /// [dir] itself, as a bare `analyze` there.
+  final List<String> paths;
+
+  /// [paths] as they are passed to the analyzer in [dir]
+  /// ([distAnalyzeRelative]; worker_analyze.sh turns them the same way).
+  List<String> get dirPaths => <String>[
+    for (final String p in paths) distAnalyzeRelative(dir, p),
+  ];
+
+  /// The command as it runs in [dir] (without the `--no-pub` a remote
+  /// `flutter analyze` gets).
+  List<String> get command => <String>[
+    tool,
+    'analyze',
+    ...options,
+    ...dirPaths,
+  ];
+}
+
+/// [path] (relative to the checkout root) relative to [dir]: `.` for [dir]
+/// itself, the rest below it, else through `..`.
+String distAnalyzeRelative(String dir, String path) {
+  if (path == dir) return '.';
+  if (path.startsWith('$dir/')) return path.substring(dir.length + 1);
+  return '${'../' * dir.split('/').length}$path';
+}
+
+/// [parseDistAnalyze]'s answer.
+sealed class DistAnalyzeParse {
+  const DistAnalyzeParse();
+}
+
+/// No analyze job can carry the command: [reason] says why.
+final class DistAnalyzeRejected extends DistAnalyzeParse {
+  const DistAnalyzeRejected(this.reason);
+
+  final String reason;
+}
+
+/// The job.
+final class DistAnalyzeJob extends DistAnalyzeParse {
+  const DistAnalyzeJob(this.analyze);
+
+  final DistAnalyze analyze;
+}
+
+/// `[tool] analyze [args]` typed in [dir] (relative to the checkout root) as
+/// an analyze job: the one place that decides what an analyze job takes,
+/// for heavy.dart (heavy_offload.dart) and dist_test.dart --analyze.
+/// [exists] says whether a path, relative to [dir] as typed, exists here.
+/// Options: [kDistAnalyzeOptions]; `--no-pub` is dropped for flutter (a
+/// remote `flutter analyze` always runs with it) and refused for dart
+/// (`dart analyze` has no such option). Paths: relative (`\` or `/`), they
+/// may climb out of [dir] (`../packages/<name>/lib`) as long as they land
+/// in a dist package of the checkout.
+DistAnalyzeParse parseDistAnalyze({
+  required String tool,
+  required String dir,
+  required List<String> args,
+  required bool Function(String path) exists,
+}) {
+  if (!kDistAnalyzeTools.contains(tool)) {
+    return DistAnalyzeRejected('$tool analyze is not an analyzer a job runs');
+  }
+  if (!isDistPackageDir(dir)) {
+    return DistAnalyzeRejected(
+      'it runs in ${dir.isEmpty ? 'the checkout root' : dir}, not in fushi/ '
+      'or packages/<name>/',
+    );
+  }
+  final List<String> options = <String>[];
+  final List<String> paths = <String>[];
+  for (final String a in args) {
+    if (a == '--no-pub') {
+      if (tool == 'dart') {
+        return const DistAnalyzeRejected('dart analyze has no --no-pub');
+      }
+      continue;
+    }
+    if (kDistAnalyzeOptions.contains(a)) {
+      options.add(a);
+      continue;
+    }
+    if (a.startsWith('-')) {
+      return DistAnalyzeRejected(
+        'option $a is not one the workers pass on '
+        '(${kDistAnalyzeOptions.join(' ')})',
+      );
+    }
+    final String? path = _distAnalyzeRepoPath(dir, a);
+    if (path == null) {
+      return DistAnalyzeRejected(
+        'path $a is not a plain relative path inside fushi/ or '
+        'packages/<name>/ (no absolute path, hidden directory, space or '
+        'shell character)',
+      );
+    }
+    if (!exists(distAnalyzeRelative(dir, path))) {
+      return DistAnalyzeRejected('path $a does not exist');
+    }
+    paths.add(path);
+  }
+  return DistAnalyzeJob(
+    DistAnalyze(tool: tool, dir: dir, options: options, paths: paths),
+  );
+}
+
+/// [raw] (relative to [dir]) relative to the checkout root, or null when
+/// it is absolute, leaves the checkout, or is no [isSafeDistAnalyzeRepoPath].
+String? _distAnalyzeRepoPath(String dir, String raw) {
+  final String p = raw.replaceAll(r'\', '/');
+  if (p.startsWith('/') || RegExp(r'^[A-Za-z]:').hasMatch(p)) return null;
+  if (!RegExp(r'^[A-Za-z0-9_./-]+$').hasMatch(p)) return null;
+  final List<String> out = dir.split('/');
+  for (final String seg in p.split('/')) {
+    if (seg.isEmpty || seg == '.') continue;
+    if (seg == '..') {
+      if (out.isEmpty) return null;
+      out.removeLast();
+      continue;
+    }
+    out.add(seg);
+  }
+  final String path = out.join('/');
+  return isSafeDistAnalyzeRepoPath(path) ? path : null;
+}
+
+/// The analyze options an analyze job passes on (the shim and
+/// worker_analyze.sh accept these and nothing else); `flutter analyze` and
+/// `dart analyze` both take them.
 const List<String> kDistAnalyzeOptions = <String>[
   '--fatal-infos',
   '--no-fatal-infos',

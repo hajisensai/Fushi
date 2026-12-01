@@ -169,7 +169,7 @@ DownloadTaskEntry videoDownloadJobTaskEntry(
     VideoDownloadJobLifecycle.cancelled => DownloadTaskStatus.cancelled,
     VideoDownloadJobLifecycle.failed ||
     VideoDownloadJobLifecycle.needsAttention => DownloadTaskStatus.attention,
-    _ => switch (snapshot == null ? null : snapshot.phase) {
+    _ => switch (snapshot?.phase) {
       TorrentPhase.paused => DownloadTaskStatus.paused,
       TorrentPhase.queued => DownloadTaskStatus.queued,
       TorrentPhase.error => DownloadTaskStatus.attention,

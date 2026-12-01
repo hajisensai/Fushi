@@ -107,7 +107,7 @@ void main() {
       final String uid =
           'video/itest-disc-menu-${DateTime.now().microsecondsSinceEpoch}';
       const int resumeSentinel = 12000;
-      await repo.database.upsertVideoBook(
+      await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('BD menu integration fixture'),

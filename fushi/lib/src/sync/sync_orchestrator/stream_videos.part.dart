@@ -185,18 +185,16 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
       final int? deletedAt = localTombstones[info.id];
       if (deletedAt != null && deletedAt >= addedAt) continue;
       try {
-        (await VideoLibraryIntake(_db).admitRemoteReferences(
-          <RemoteVideoReferenceAdmission>[
-            streamVideoAdmission(
-              bookUid: info.id,
-              title: info.title,
-              url: stream.url,
-              streamSpecJson: stream.streamSpecJson,
-              importedAt: info.importedAt,
-              nowMs: DateTime.now().millisecondsSinceEpoch,
-            ),
-          ],
-        )).single.admittedOrThrow;
+        await _db.upsertVideoBook(
+          streamVideoRowCompanion(
+            bookUid: info.id,
+            title: info.title,
+            url: stream.url,
+            streamSpecJson: stream.streamSpecJson,
+            importedAt: info.importedAt,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
         report.streamVideosPulled++;
         created.add((uid: info.id, url: stream.url));
       } catch (e) {

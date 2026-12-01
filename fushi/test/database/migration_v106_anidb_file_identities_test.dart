@@ -34,7 +34,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       expect(
         await migrated.anidbFileIdentityByHash(
           ed2k: '0123456789abcdef0123456789abcdef',

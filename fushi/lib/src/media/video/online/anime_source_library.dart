@@ -23,10 +23,10 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -66,6 +66,23 @@ typedef AnimeOnlinePosition = ({int positionMs, int playedAt});
 /// 读一集的在线断点；没有返回 null。由调用方注入（prefs 在 app 层，本类不碰）。
 typedef AnimeOnlinePositionReader =
     AnimeOnlinePosition? Function(String episodeId);
+
+/// 一集的在线断点：播放页合集模式落盘的同一把键 `(成员 id, 0)`（见
+/// `_VideoFushiPageState._remoteEpisodeIdentity`）。没有 / 近起点返回 null。作品页与控制
+/// 通道的「下载后入库」共用这一份（[AnimeOnlinePositionReader] 的唯一实现）。
+AnimeOnlinePosition? readAnimeOnlinePosition(PrefStore prefs, String id) {
+  int readInt(String key) {
+    final Object? raw = prefs.getPref(key, defaultValue: 0);
+    return raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}') ?? 0;
+  }
+
+  final int positionMs = readInt(videoRemotePositionEpisodePrefKey(id, 0));
+  if (positionMs <= 0) return null;
+  return (
+    positionMs: positionMs,
+    playedAt: readInt(videoRemotePositionEpisodeAtPrefKey(id, 0)),
+  );
+}
 
 /// 本作品各集在媒体库里的状态（一次遍历读出）。三个集合互斥。
 @immutable
@@ -160,39 +177,28 @@ class AnimeSourceLibrary {
     final List<RemoteVideoInfo> infos = client.remoteVideos;
     final List<String> added = <String>[];
     final List<RemoteVideoInfo> addedInfos = <RemoteVideoInfo>[];
-    // 身份是在线源的集 id：已在库（在线行或已下载的本地行）原样复用，缺的建（入库单一
-    // 入口）。
-    final List<VideoAdmissionOutcome> outcomes =
-        await VideoLibraryIntake(
-          database,
-        ).admitRemoteReferences(<RemoteVideoReferenceAdmission>[
-          for (int index = 0; index < infos.length; index++)
-            RemoteVideoReferenceAdmission(
-              path: animeSourceVideoPath(
+    for (int index = 0; index < infos.length; index++) {
+      final RemoteVideoInfo info = infos[index];
+      final MihonEpisode episode = client.episodes[index];
+      if (await repository.getByBookUid(info.id) == null) {
+        await repository.saveVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(info.id),
+            title: Value<String>(info.title),
+            videoPath: Value<String>(
+              animeSourceVideoPath(
                 extensionPackage: client.context.source.extensionPackage,
                 sourceId: client.context.source.id,
-                label: animeSourceEpisodeLabel(
-                  client.anime,
-                  client.episodes[index],
-                ),
-              ),
-              identity: VideoUidIdentity(infos[index].id),
-              prepare: videoRowDraft(
-                VideoRowDraft(
-                  title: infos[index].title,
-                  fields: VideoBooksCompanion(
-                    streamSpecJson: Value<String?>(
-                      _specFor(client, client.episodes[index]).encode(),
-                    ),
-                  ),
-                ),
+                label: animeSourceEpisodeLabel(client.anime, episode),
               ),
             ),
-        ], atomicity: VideoAdmissionAtomicity.allOrNothing);
-    for (int index = 0; index < infos.length; index++) {
-      if (!outcomes[index].admittedOrThrow.isNew) continue;
-      added.add(infos[index].id);
-      addedInfos.add(infos[index]);
+            streamSpecJson: Value<String?>(_specFor(client, episode).encode()),
+            importedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
+          ),
+        );
+        added.add(info.id);
+        addedInfos.add(info);
+      }
     }
     // 已在库的集也重新收养一次：合集被用户删掉后重新加入能回到合集里；整部作品
     // 一起收养，整理记录只读一次（BUG-5518）。
@@ -255,42 +261,32 @@ class AnimeSourceLibrary {
                 (existing.lastPlayedAt ?? 0) < online.playedAt)
         ? online
         : null;
-    // 身份是在线源的集 id：本机文件就是它的落点，同 id 的在线行换成本地文件。
-    (await VideoLibraryIntake(database).admitLocalFiles(
-      <LocalVideoFileAdmission>[
-        LocalVideoFileAdmission(
-          path: file.path,
-          identity: VideoUidIdentity(info.id),
-          prepare: videoRowDraft(
-            VideoRowDraft(
-              title: info.title,
-              fields: VideoBooksCompanion(
-                // 已是本地文件：不再是流媒体书，重开规格清掉。
-                streamSpecJson: const Value<String?>(null),
-                // 源没有默认字幕轨时保留行上原有的字幕（用户在线时挂的外挂字幕等），
-                // 不拿 null 盖掉。
-                subtitleSource: hasSubtitle
-                    ? Value<String?>(subtitle.source)
-                    : const Value<String?>.absent(),
-                subtitleFormat: hasSubtitle
-                    ? Value<String?>(subtitle.format)
-                    : const Value<String?>.absent(),
-                lastPositionMs: adopted != null
-                    ? Value<int>(adopted.positionMs)
-                    : const Value<int>.absent(),
-                lastPlayedAt: adopted != null && adopted.playedAt > 0
-                    ? Value<int?>(adopted.playedAt)
-                    : const Value<int?>.absent(),
-                importedAt: Value<int?>(
-                  existing?.importedAt ?? DateTime.now().millisecondsSinceEpoch,
-                ),
-              ),
-            ),
-          ),
+    await repository.saveVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(info.id),
+        title: Value<String>(info.title),
+        videoPath: Value<String>(file.path),
+        // 已是本地文件：不再是流媒体书，重开规格清掉。
+        streamSpecJson: const Value<String?>(null),
+        // 源没有默认字幕轨时保留行上原有的字幕（用户在线时挂的外挂字幕等），
+        // 不拿 null 盖掉。
+        subtitleSource: hasSubtitle
+            ? Value<String?>(subtitle.source)
+            : const Value<String?>.absent(),
+        subtitleFormat: hasSubtitle
+            ? Value<String?>(subtitle.format)
+            : const Value<String?>.absent(),
+        lastPositionMs: adopted != null
+            ? Value<int>(adopted.positionMs)
+            : const Value<int>.absent(),
+        lastPlayedAt: adopted != null && adopted.playedAt > 0
+            ? Value<int?>(adopted.playedAt)
+            : const Value<int?>.absent(),
+        importedAt: Value<int?>(
+          existing?.importedAt ?? DateTime.now().millisecondsSinceEpoch,
         ),
-      ],
-      atomicity: VideoAdmissionAtomicity.allOrNothing,
-    )).single.admittedOrThrow;
+      ),
+    );
     await RemoteCollectionAdoptionService(
       database,
     ).adoptVideo(info, userIntent: true);
