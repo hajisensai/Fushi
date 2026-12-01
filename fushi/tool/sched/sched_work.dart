@@ -3,7 +3,8 @@
 // (sched_remote.dart). Plain data with a JSON form (it crosses the
 // client <-> daemon connection).
 
-import '../test_flow/dist_plan.dart' show DistBuild, DistToolchain;
+import '../test_flow/dist_plan.dart'
+    show DistAnalyze, DistBuild, DistToolchain, kDistAppPackage;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -50,10 +51,7 @@ sealed class SchedWork {
       coverage: j['coverage'] == true,
       itest: j['itest'] == true,
     ),
-    'analyze' => SchedAnalyzeWork(
-      options: (j['options']! as List<Object?>).cast<String>(),
-      paths: (j['paths']! as List<Object?>).cast<String>(),
-    ),
+    'analyze' => SchedAnalyzeWork.fromJson(j),
     'build' => SchedBuildWork(
       tool: j['tool']! as String,
       args: (j['args']! as List<Object?>).cast<String>(),
@@ -98,18 +96,81 @@ class SchedTestWork extends SchedWork {
   };
 }
 
-/// `flutter analyze --no-pub [options] [paths]` (worker_analyze.sh).
+/// An analyze job's one batch ([DistAnalyze]: the analyzer as typed, run
+/// from its package directory over checkout-relative paths;
+/// worker_analyze.sh).
 class SchedAnalyzeWork extends SchedWork {
-  const SchedAnalyzeWork({required this.options, required this.paths});
+  const SchedAnalyzeWork({
+    this.tool = 'flutter',
+    this.dir = kDistAppPackage,
+    required this.options,
+    required this.paths,
+    this.legacy = false,
+  });
 
+  SchedAnalyzeWork.of(DistAnalyze a)
+    : tool = a.tool,
+      dir = a.dir,
+      options = a.options,
+      paths = a.paths,
+      legacy = false;
+
+  /// A generation-11 client's request (no `tool` / `dir`: `flutter analyze`
+  /// in fushi/, paths relative to fushi/) reads as the same job, paths made
+  /// checkout-relative, marked [legacy]: that client's snapshot has the
+  /// worker_analyze.sh of then, which reads only the old stdin.
+  factory SchedAnalyzeWork.fromJson(Map<String, Object?> j) {
+    final List<String> options = (j['options']! as List<Object?>)
+        .cast<String>();
+    final List<String> paths = (j['paths']! as List<Object?>).cast<String>();
+    final String? dir = j['dir'] as String?;
+    if (dir == null) {
+      return SchedAnalyzeWork(
+        options: options,
+        paths: <String>[for (final String p in paths) '$kDistAppPackage/$p'],
+        legacy: true,
+      );
+    }
+    return SchedAnalyzeWork(
+      tool: j['tool']! as String,
+      dir: dir,
+      options: options,
+      paths: paths,
+    );
+  }
+
+  /// `flutter` or `dart`.
+  final String tool;
+
+  /// `fushi` or `packages/<name>`, relative to the checkout root.
+  final String dir;
   final List<String> options;
+
+  /// Relative to the checkout root.
   final List<String> paths;
+
+  /// From a generation-11 client: sent to the worker in that generation's
+  /// form (sched_remote_ssh.dart). Drop with kDistAnalyzePathPattern once no
+  /// generation-11 checkout asks a scheduler any more.
+  final bool legacy;
+
+  DistAnalyze get analyze =>
+      DistAnalyze(tool: tool, dir: dir, options: options, paths: paths);
+
+  /// The command as it runs, and where (logs).
+  String get label => '${analyze.command.join(' ')} (in $dir/)';
 
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'analyze',
+    if (!legacy) ...<String, Object?>{'tool': tool, 'dir': dir},
     'options': options,
-    'paths': paths,
+    'paths': legacy
+        ? <String>[
+            for (final String p in paths)
+              p.substring(kDistAppPackage.length + 1),
+          ]
+        : paths,
   };
 }
 
