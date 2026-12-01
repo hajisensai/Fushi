@@ -363,7 +363,7 @@ void main() {
       reason: '播放列表：只写指针，为 null',
     );
     expect(
-      forget.contains('offSentinel'),
+      forget.contains('SubtitleTrackOff'),
       isFalse,
       reason: 'off: 会短路下次起播的自动选择（TODO-818）',
     );

@@ -431,7 +431,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 外挂字幕文件 / 文件已不在 / 行是多集播放列表 → null。
   ///
   /// 应用内「下载字幕」与手动导入的字幕拷在 `<appDocs>/video_subtitles/`，**不在**
-  /// 视频旁（[isImportedExternalSubtitlePath]），host 本机播放按这个持久化路径直接
+  /// 视频旁（[SubtitleTrackFile.hasParseableExtension]），host 本机播放按这个持久化路径直接
   /// 加载；只扫同目录 sidecar 的远端下发因此看不到它，client 只能再下一遍
   /// （BUG-3615）。这里让远端与 host 本机播放读同一份选择。
   ///
@@ -439,9 +439,17 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 时另有沿用规则，按集下标下发会把它错配到别的集上——这类行维持原来只看 sidecar。
   /// 值来自 host 自己的 DB（不接受外部路径），扩展名再过一道字幕白名单。
   Future<String?> _persistedExternalSubtitlePath(VideoBookRow row) async {
-    final String? persisted = row.subtitleSource;
-    if (persisted == null || !isImportedExternalSubtitlePath(persisted)) {
-      return null;
+    final String persisted;
+    switch (SubtitleTrackRef.parse(row.subtitleSource)) {
+      case SubtitleTrackFile(:final String path, hasParseableExtension: true):
+        persisted = path;
+      case SubtitleTrackFile() ||
+          SubtitleTrackOff() ||
+          SubtitleTrackEmbedded() ||
+          SubtitleTrackHostSidecar() ||
+          SubtitleTrackUnrecognized() ||
+          null:
+        return null;
     }
     if (_parsePlaylistEntries(row.playlistJson).length > 1) return null;
     if (isNetworkOnlyVideoPath(persisted)) return null;

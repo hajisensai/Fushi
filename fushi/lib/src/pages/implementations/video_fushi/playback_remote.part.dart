@@ -503,10 +503,8 @@ class _VideoPagePlaybackRemote
     final String? current = secondary
         ? _state._currentSecondarySubtitleSource
         : _state._currentSubtitleSource;
-    if (current == null ||
-        SubtitleSource.isOff(current) ||
-        SubtitleSource.isEmbeddedPersisted(current) ||
-        p.basename(current) != p.basename(path)) {
+    if (SubtitleTrackRef.parse(current) is! SubtitleTrackFile ||
+        p.basename(current!) != p.basename(path)) {
       throw VideoRemoteFailure('failed', _failureText(osd, '字幕没有导入'));
     }
     return current;
@@ -572,7 +570,9 @@ class _VideoPagePlaybackRemote
     if (job.cancelRequested) {
       throw const VideoRemoteFailure('cancelled', '已取消');
     }
-    if (after != null && after != before && !SubtitleSource.isOff(after)) {
+    if (after != null &&
+        after != before &&
+        SubtitleTrackRef.parse(after) is! SubtitleTrackOff) {
       return <String, Object?>{'subtitle': after, 'label': p.basename(after)};
     }
     throw VideoRemoteFailure('failed', _failureText(osd, fallback));

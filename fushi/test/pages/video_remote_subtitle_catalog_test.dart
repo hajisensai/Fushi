@@ -16,6 +16,15 @@ import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
 SubtitleSource _local(String path) =>
     SubtitleSource.external(externalPath: path, label: path.split('/').last);
 
+/// 「持久化值能否按路径直接重放」（原 `isImportedExternalSubtitlePath`）：
+/// [SubtitleTrackFile] 且扩展名可解析。
+bool replayableSubtitleFile(String? persisted) =>
+    switch (SubtitleTrackRef.parse(persisted)) {
+      SubtitleTrackFile(:final bool hasParseableExtension) =>
+        hasParseableExtension,
+      _ => false,
+    };
+
 void main() {
   group('remoteSubtitleFileEntries', () {
     test('后端默认字幕一行（不可删）+ 每个本机档一行（可删）', () {
@@ -123,12 +132,15 @@ void main() {
       });
 
       test('选择编码往返：找回同一条；host 已没有 / 不是该编码 → null', () {
-        final String key = remoteHostSidecarSubtitleSource('ep01.zh.ass');
-        expect(SubtitleSource.isHostSidecarPersisted(key), isTrue);
+        final String key = SubtitleTrackHostSidecar('ep01.zh.ass').persisted;
+        expect(
+          (SubtitleTrackRef.parse(key) is SubtitleTrackHostSidecar),
+          isTrue,
+        );
         expect(remoteHostSidecarForSource(key, sidecars), same(sidecars[1]));
         expect(
           remoteHostSidecarForSource(
-            remoteHostSidecarSubtitleSource('gone.srt'),
+            SubtitleTrackHostSidecar('gone.srt').persisted,
             sidecars,
           ),
           isNull,
@@ -147,29 +159,29 @@ void main() {
         expect(def.kind, RemoteSubtitleFileKind.backendDefault);
         expect(def.isSelectedBy('/tmp/fushi_remote_ep01.ja.srt'), isTrue);
         expect(
-          def.isSelectedBy(remoteHostSidecarSubtitleSource('ep01.ja.srt')),
+          def.isSelectedBy(SubtitleTrackHostSidecar('ep01.ja.srt').persisted),
           isTrue,
         );
         expect(
-          def.isSelectedBy(remoteHostSidecarSubtitleSource('ep01.zh.ass')),
+          def.isSelectedBy(SubtitleTrackHostSidecar('ep01.zh.ass').persisted),
           isFalse,
         );
         expect(def.isSelectedBy(null), isFalse);
         final RemoteSubtitleFileEntry zh = rows[1];
         expect(
-          zh.isSelectedBy(remoteHostSidecarSubtitleSource('ep01.zh.ass')),
+          zh.isSelectedBy(SubtitleTrackHostSidecar('ep01.zh.ass').persisted),
           isTrue,
         );
         expect(
-          zh.isSelectedBy(remoteHostSidecarSubtitleSource('ep01.ja.srt')),
+          zh.isSelectedBy(SubtitleTrackHostSidecar('ep01.ja.srt').persisted),
           isFalse,
         );
       });
 
       test('选择编码不是本机文件路径：不会被当成导入档去按路径重放', () {
-        final String key = remoteHostSidecarSubtitleSource('ep01.ja.srt');
-        expect(isExternalSubtitleFilePathForMenu(key), isFalse);
-        expect(isImportedExternalSubtitlePath(key), isFalse);
+        final String key = SubtitleTrackHostSidecar('ep01.ja.srt').persisted;
+        expect((SubtitleTrackRef.parse(key) is SubtitleTrackFile), isFalse);
+        expect(replayableSubtitleFile(key), isFalse);
       });
     });
 

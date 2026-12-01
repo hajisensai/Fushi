@@ -1700,10 +1700,12 @@ extension _VideoWebSource on _VideoFushiPageState {
     final VideoBookRow? row = await appModel.database.getVideoBookByBookUid(
       bookUid,
     );
-    final String? source = row?.subtitleSource;
-    if (source == null ||
-        !isExternalSubtitleFilePathForMenu(source) ||
-        !await File(source).exists()) {
+    final String source;
+    if (SubtitleTrackRef.parse(row?.subtitleSource) case SubtitleTrackFile(
+      :final String path,
+    ) when await File(path).exists()) {
+      source = path;
+    } else {
       return;
     }
     final List<AudioCue> cues = await _loadExternalSubtitleCues(

@@ -10,8 +10,8 @@ import 'package:fushi/src/second_screen/companion/modules/video_companion_now_pl
 import 'package:fushi/src/second_screen/companion/modules/video_companion_schema.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
+import 'package:fushi_cli/subtitle_track_ref.dart'
+    show SubtitleTrackOff, SubtitleTrackRef;
 import 'package:material_ui/material_ui.dart' show Route;
 
 /// An audio or subtitle track as the companion lists it. [id] is the audio
@@ -472,8 +472,10 @@ Map<String, Object?> buildVideoCompanionSnapshot(
           VideoCompanionKeys.selected: t.selected,
         },
     ],
-    VideoCompanionKeys.subtitlesOff:
-        source == null || source.isEmpty || SubtitleSource.isOff(source),
+    VideoCompanionKeys.subtitlesOff: switch (SubtitleTrackRef.parse(source)) {
+      null || SubtitleTrackOff() => true,
+      _ => false,
+    },
     VideoCompanionKeys.subtitleLoading: frame.subtitleLoading,
     if (infoJson.isNotEmpty) VideoCompanionKeys.info: infoJson,
     VideoCompanionKeys.autoPause: frame.autoPause,

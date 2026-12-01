@@ -48,7 +48,7 @@ import 'package:fushi/src/media/video/web_video_subtitle_media.dart'
         webVideoGeneratedSubtitleLanguage,
         webVideoGeneratedTrackKey;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show isExternalSubtitleFilePathForMenu;
+    show SubtitleTrackFile, SubtitleTrackRef;
 import 'package:fushi/src/web_adblock/web_adblock_service.dart'
     show WebAdblockService, webAdblockServiceProvider;
 import 'package:fushi/src/media/video/web_video_shaders.dart';
@@ -2588,10 +2588,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 重进时读回这本书登记的生成字幕（`subtitleSource`，由管线落点写）：文件还在就作为生成
   /// 字幕轨装上（站点视频 key 还没到时，到了再挂）。
   Future<void> _restoreGeneratedSubtitle(VideoBookRow row) async {
-    final String? source = row.subtitleSource;
-    if (source == null ||
-        !isExternalSubtitleFilePathForMenu(source) ||
-        !await File(source).exists()) {
+    final String source;
+    if (SubtitleTrackRef.parse(row.subtitleSource) case SubtitleTrackFile(
+      :final String path,
+    ) when await File(path).exists()) {
+      source = path;
+    } else {
       return;
     }
     final List<AudioCue> cues = await loadVideoRemoteSubtitleFile(
