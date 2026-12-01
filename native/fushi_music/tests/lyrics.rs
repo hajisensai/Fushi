@@ -21,7 +21,8 @@ fn take(ptr: *mut u8, len: usize) -> Vec<u8> {
         return Vec::new();
     }
     let v = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-    ffm_free_bytes(ptr, len);
+    // Safety: ptr / len 原样来自本库刚交出的缓冲区，只释放这一次。
+    unsafe { ffm_free_bytes(ptr, len) };
     v
 }
 
