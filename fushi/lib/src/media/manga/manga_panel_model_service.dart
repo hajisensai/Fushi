@@ -158,7 +158,7 @@ class MangaPanelModelAsset extends ModelAsset {
                 ),
               ),
               onError: out.addError,
-              onDone: out.close,
+              onDone: () => unawaited(out.close()),
             );
       },
       onCancel: () async {
