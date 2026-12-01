@@ -96,20 +96,14 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     // ——上一章的单元刚结算完（BUG-4809）。
     _applyDeferredOnlineChapterCharCounts();
     _audiobookController?.noteManualReaderNavigation();
-    final int generation = _advanceNavigationGeneration();
+    // 代际 +1、章号换成 to、恢复目标与可信位置落在新章章首（位置机一次写齐）。
+    _dispatchPosition(SeamlessSectionEntered(section: to));
+    final int generation = _navigateGeneration;
     _chapterAdvanceDirection = to > from ? 1 : -1;
     if (_jumpTargetSpan?.chapter != to) _jumpTargetSpan = null;
     _preciseLocateQueue.clear();
     _pageTurnQueue.clear();
-    _currentChapter = to;
     _onlineMissingImages?.show(to);
-    _initialProgress = 0.0;
-    _initialCharOffset = -1;
-    _initialCharOffsetEnd = -1;
-    _initialFragment = null;
-    _lastProgressSection = to;
-    _lastProgressValue = 0.0;
-    _lastProgressCharOffset = -1;
     _rebuild(() {});
 
     bool stale() =>

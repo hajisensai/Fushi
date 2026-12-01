@@ -869,11 +869,11 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // settle 保护窗（与 恢复/缩放/换样式 三条 reanchor commit 同机制，见 eaa151581）：smooth
     // 动画跨多帧落定，落定那帧 WebView 回弹的 scroll 经 _handleReaderScroll 回传 → 若不抑制就
     // 触发 _refreshProgress setState 重绘 + 可能命中 TODO-798 非自愿归零判据被反手二次滚动 =
-    // 「停下→被拽回」闪屏。在发起跟随滚动前打点 _reanchorClearedAt，使 readerScrollWithinReanchorSettle
-    // 在落定尾沿 250ms 内一律 return 不落库/不复位，从源头消除二次反弹——动画保留，闪烁治住。
+    // 「停下→被拽回」闪屏。在发起跟随滚动前开 settle 窗（[ProgrammaticScrollIssued]），落定
+    // 尾沿的 scroll 一律不采样不落库，从源头消除二次反弹——动画保留，闪烁治住。
     // reveal=false（被动高亮/暂停态）不滚视口，不打点，不影响用户自控滚动落库。
     if (reveal) {
-      _reanchorClearedAt = DateTime.now();
+      _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
     }
     // 分页「读到页边就翻」（反馈 tUJsiLpL9d）：旧的句内观察作废，揭示后按新量的分界重挂；
     // 「已翻到后半截」只在音频仍在那句后半截时保留（JS 揭示同一句时据此停在后半截页）。
@@ -1218,7 +1218,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
     final int gen = ++_audioCueEdgeGen;
     // 与 cue 跟随同一套 B-3 settle 窗（TODO-825）：翻页落定的 scroll 回传不触发二次复位。
-    _reanchorClearedAt = DateTime.now();
+    _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
     _audioCueTail = (cue: cue, fromMs: atMs);
     final ({int before, int total})? next =
         await AudiobookBridge.revealAudioCueTail(web, cue.textFragmentId);
@@ -1241,7 +1241,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
     final int gen = ++_audioCueEdgeGen;
     _audioCueTail = null;
-    _reanchorClearedAt = DateTime.now();
+    _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
     await AudiobookBridge.dropAudioCueTail(web);
     if (!mounted || gen != _audioCueEdgeGen) return;
     // 同一句重揭：上一句锚点就是这句，跨图判定天然为空，pauseEnabled 无从生效。
@@ -1259,19 +1259,19 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   /// 听书跟随 reveal（`AudiobookBridge.highlight(reveal: true)`）落定后补刷一次进度。
   ///
-  /// reveal 前打点 `_reanchorClearedAt` 武装了 B-3 settle 窗（TODO-825 治闪屏）：分页 /
+  /// reveal 前开了 B-3 settle 窗（[ProgrammaticScrollIssued]）（TODO-825 治闪屏）：分页 /
   /// VN 的 reveal 是瞬时翻页（JS 调用内落定），连续模式是 smooth 动画（多帧）——两者
   /// 落定那几帧的 scroll 回传都落在窗内被 `_handleReaderScroll` 直接 return，新页不会
   /// 经 scroll 通道 arrive，只能等 10s 轮询；`ReadUnitLedger` 是翻走即计，晚 arrive 就
   /// 晚结算上一页（且期间若关书 / 跳句，新页整页漏计）。这里按同一个窗常量
-  /// [kReaderReanchorSettleMs] 排在窗关之后补刷一次：瞬时 reveal 此刻早已落定；smooth
+  /// [ReadingPositionMachine.settleWindow] 排在窗关之后补刷一次：瞬时 reveal 此刻早已落定；smooth
   /// 动画若还没停，窗关后的尾沿 scroll 回传本就会照常再刷（同单元重复采样是 no-op）。
   /// 单 Timer 复位：连续 cue 推进只保留最后一次。BUG-2227 起 `_handleReaderScroll`
   /// 在 B-3 窗内丢弃 scroll 回传时也排这一个 Timer（同一个窗、同一个补刷语义）。
   void _scheduleReanchorSettleProgressRefresh() {
     _revealProgressRefreshTimer?.cancel();
     _revealProgressRefreshTimer = Timer(
-      const Duration(milliseconds: kReaderReanchorSettleMs),
+      ReadingPositionMachine.settleWindow,
       () {
         _revealProgressRefreshTimer = null;
         if (!mounted) return;
