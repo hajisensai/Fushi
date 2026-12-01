@@ -9,6 +9,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+// drift/remote.dart 标了 experimental；后台 isolate 连接上迁移语句的错误只以
+// DriftRemoteException 送回，还原 SQLITE_BUSY 要靠它（同 database.dart）。
+// ignore: experimental_member_use
 import 'package:drift/remote.dart' show DriftRemoteException;
 import 'package:sqlite3/common.dart' show SqliteException;
 

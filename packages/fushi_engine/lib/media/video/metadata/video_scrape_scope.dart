@@ -30,6 +30,7 @@ const SourceLibraryRow sourcelessLocalVideoScrapeScope = SourceLibraryRow(
   id: kSourcelessLocalVideoScrapeScopeId,
   label: '',
   mediaKind: 'video',
+  lastScanId: 0,
   transport: 'local',
   rootPath: '',
   mediaCount: 0,
