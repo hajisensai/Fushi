@@ -1057,6 +1057,25 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     });
   }
 
+  /// [torrent] 作为下载管线资源候选（入队与订阅判据共用这一份）。
+  VideoResourceCandidate _resourceFor(NyaaTorrent torrent) =>
+      NyaaResourceCandidate(
+        torrent,
+        _animeSite?.id ?? kNyaaResourceProviderId,
+        kNyaaResourceProviderDefaultPriority,
+      );
+
+  /// 「下载并订阅」的严格订阅规则；null = 不能订阅。按钮是否可用与 [_push] 实际建订阅
+  /// 用的是这同一个判据：合集没有下一集可追、认不出集号无从定起点、版本证据不够
+  /// （[deriveStrictVideoSubscriptionFilter]：Nyaa 要字幕组 + 分辨率）、订阅服务不在。
+  StrictVideoSubscriptionFilter? _subscriptionFilterFor(NyaaTorrent torrent) {
+    if (torrent.isBatch || torrent.episode == null) return null;
+    if (ref.read(appProvider).videoDownloadSubscriptionService == null) {
+      return null;
+    }
+    return deriveStrictVideoSubscriptionFilter(_resourceFor(torrent));
+  }
+
   /// 入队下载：选中的发布交给下载管线（与发现页资源搜索同一个
   /// [enqueueLocalVideoDownload]，任务出现在下载页的统一任务列表里）。勾了
   /// 「下载并订阅」时再按这条发布的版本证据建一条严格订阅（同发现页订阅）。
@@ -1094,11 +1113,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     setState(() => _pushing = true);
 
     final VideoMediaReference reference = videoMediaReferenceFromAniList(media);
-    final VideoResourceCandidate resource = NyaaResourceCandidate(
-      torrent,
-      _animeSite?.id ?? kNyaaResourceProviderId,
-      kNyaaResourceProviderDefaultPriority,
-    );
+    final VideoResourceCandidate resource = _resourceFor(torrent);
     final VideoDiscoveryDownloadSelection selection =
         VideoDiscoveryDownloadSelection(
           media: reference,
@@ -1108,21 +1123,12 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
               ? VideoDownloadSubtitlePolicy.bestEffort
               : VideoDownloadSubtitlePolicy.none,
         );
+    final StrictVideoSubscriptionFilter? filter = subscribe
+        ? _subscriptionFilterFor(torrent)
+        : null;
     final VideoDownloadBackendTarget target;
     try {
       target = await appModel.currentVideoDownloadBackendTarget();
-      await enqueueLocalVideoDownload(
-        pipeline: pipeline,
-        coverUrl: media.coverUrl,
-        selection: selection,
-        target: target,
-      );
-    } on VideoDownloadAlreadyQueued {
-      if (mounted) {
-        setState(() => _pushing = false);
-        _snack(t.download_selection_already_queued);
-      }
-      return;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('AnimeDownloadDialog.enqueue', error, stack);
       if (mounted) {
@@ -1131,17 +1137,36 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       }
       return;
     }
-    bool subscribed = false;
-    if (subscribe) {
-      final StrictVideoSubscriptionFilter? filter =
-          deriveStrictVideoSubscriptionFilter(resource);
-      final int? episode = torrent.episode;
-      final VideoDownloadSubscriptionService? subscriptionService =
-          appModel.videoDownloadSubscriptionService;
-      if (filter != null &&
-          episode != null &&
-          !torrent.isBatch &&
-          subscriptionService != null) {
+    try {
+      await enqueueLocalVideoDownload(
+        pipeline: pipeline,
+        coverUrl: media.coverUrl,
+        selection: selection,
+        target: target,
+      );
+    } on VideoDownloadAlreadyQueued {
+      // 这条发布已经在队列里：只下载就到此为止；要订阅的照样往下建订阅——上次可能
+      // 正是订阅没建成（下面的失败分支），用户再点一次「下载并订阅」就是在补它。
+      if (filter == null) {
+        if (mounted) {
+          setState(() => _pushing = false);
+          _snack(t.download_selection_already_queued);
+        }
+        return;
+      }
+    } on Object catch (error, stack) {
+      ErrorLogService.instance.log('AnimeDownloadDialog.enqueue', error, stack);
+      if (mounted) {
+        setState(() => _pushing = false);
+        _snack(t.download_request_failed);
+      }
+      return;
+    }
+    // 判据与按钮可用性同源（[_subscriptionFilterFor]）：按钮能点，这里就一定建。
+    final VideoDownloadSubscriptionService? subscriptionService =
+        appModel.videoDownloadSubscriptionService;
+    if (filter != null && subscriptionService != null) {
+      try {
         await createLocalVideoDownloadSubscription(
           database: appModel.database,
           reference: reference,
@@ -1149,7 +1174,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
           selection: VideoDiscoverySubscriptionSelection(
             download: selection,
             filter: filter,
-            startAfterEpisode: episode,
+            startAfterEpisode: torrent.episode,
           ),
           target: target,
           searchQuery: _nyaaQueryCtrl.text.trim().isEmpty
@@ -1157,12 +1182,24 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
               : _nyaaQueryCtrl.text.trim(),
           checkNow: subscriptionService.checkNow,
         );
-        subscribed = true;
+      } on Object catch (error, stack) {
+        // 任务已经入队，只是订阅没建成：说清楚，并留在对话框里让用户再点一次补订阅
+        // （再点时入队报「已在队列」，上面放行到这里）。
+        ErrorLogService.instance.log(
+          'AnimeDownloadDialog.subscribe',
+          error,
+          stack,
+        );
+        if (mounted) {
+          setState(() => _pushing = false);
+          _snack(t.download_subscription_create_failed_queued);
+        }
+        return;
       }
     }
     if (!mounted) return;
     // 说清字幕的时序：勾了字幕就必然还没下，别让用户以为「推送时字幕已经拿好」。
-    final String pushedMessage = subscribed
+    final String pushedMessage = filter != null
         ? t.download_subscription_created
         : t.anime_download_pushed;
     _snack(
@@ -1911,6 +1948,14 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
                     enabled: !_pushing && !_jimakuLoading,
                     onSelected: _selectJimakuLanguage,
                   ),
+                  const SizedBox(height: 4),
+                  // 条目 / 语言选择只决定下面列出哪些字幕给用户看：下载管线在下载完成后
+                  // 按包内真实文件名、依全局字幕语言自己匹配（BUG-1206），不接收这里的
+                  // 选择。条目级钉选要不要交给管线，在拍板台（design-b3-n1-jimaku-pin）。
+                  Text(
+                    t.anime_download_jimaku_preview_hint,
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ],
                 const SizedBox(height: 4),
                 if (_chosenSubs.isNotEmpty)
@@ -1933,13 +1978,9 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         Builder(
           builder: (BuildContext context) {
             final NyaaTorrent torrent = _selectedTorrent!;
-            final String? group = torrent.releaseGroup?.trim();
-            final bool canSubscribe =
-                !torrent.isBatch &&
-                torrent.episode != null &&
-                group != null &&
-                group.isNotEmpty &&
-                ref.read(appProvider).videoDownloadSubscriptionService != null;
+            final StrictVideoSubscriptionFilter? subscriptionFilter =
+                _subscriptionFilterFor(torrent);
+            final bool canSubscribe = subscriptionFilter != null;
             final Widget progressIcon = _pushing
                 ? const SizedBox(
                     width: 16,
@@ -1973,26 +2014,15 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  canSubscribe
+                  subscriptionFilter != null
                       ? t.download_subscription_choice_hint(
-                          group: group,
-                          resolution: torrent.resolution ?? '-',
+                          group: subscriptionFilter.releaseGroup ?? '-',
+                          resolution: subscriptionFilter.resolution ?? '-',
                         )
                       : t.download_subscription_unavailable_hint,
                   textAlign: TextAlign.end,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                if (canSubscribe && _selectedJimakuEntry != null)
-                  Text(
-                    '${t.video_jimaku_source}: '
-                    '${_selectedJimakuEntry!.name}'
-                    '${_jimakuPreferredLanguage == null ? '' : ' · '
-                              '${jimakuLanguageLabel(_jimakuPreferredLanguage!)}'}',
-                    textAlign: TextAlign.end,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
               ],
             );
           },

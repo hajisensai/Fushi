@@ -14,6 +14,10 @@ import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
+import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
+    show VideoDownloadSubscriptionService;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiOutlinedButton;
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart';
@@ -162,6 +166,21 @@ class _FakeAppModel extends AppModel {
   @override
   Future<http.Client> createDownloadHttpClient() async =>
       MockClient(_httpHandler);
+}
+
+/// 订阅服务在场（只用到「在不在」；建订阅本身经库，见用例）。
+class _PresentSubscriptionService implements VideoDownloadSubscriptionService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 订阅服务在场、但库不可用：建订阅一定失败（任务已入队之后）。
+class _SubscribingAppModel extends _FakeAppModel {
+  _SubscribingAppModel(super.httpHandler);
+
+  @override
+  VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
+      _PresentSubscriptionService();
 }
 
 /// 用户还没添加任何 BT 站。
@@ -774,6 +793,87 @@ void main() {
       findsOneWidget,
       reason: '推送成功必须说清字幕的时序',
     );
+  });
+
+  group('下载并订阅：按钮可用性与实际建订阅同一判据', () {
+    FushiOutlinedButton subscribeButton(WidgetTester tester) =>
+        tester.widget<FushiOutlinedButton>(
+          find.ancestor(
+            of: find.text(t.download_subscription_download_and_create),
+            matching: find.byType(FushiOutlinedButton),
+          ),
+        );
+
+    testWidgets('标题里没有分辨率：Nyaa 严格规则建不出来，按钮不可点并说明原因', (
+      WidgetTester tester,
+    ) async {
+      final _SubscribingAppModel appModel = _SubscribingAppModel(
+        (http.Request _) async => http.Response('[]', 200),
+      );
+      const NyaaTorrent noResolution = NyaaTorrent(
+        title: '[Group] Test Anime - 01',
+        torrentUrl: '',
+        pageUrl: '',
+        infoHash: 'dddddddddddddddddddddddddddddddddddddddd',
+        seeders: 10,
+        leechers: 0,
+        downloads: 0,
+        sizeText: '1 GiB',
+        sizeBytes: null,
+        categoryId: '1_2',
+        trusted: false,
+        remake: false,
+        pubDate: null,
+      );
+      await pumpDialog(tester, appModel, torrent: noResolution);
+      expect(subscribeButton(tester).onPressed, isNull);
+      expect(
+        find.text(t.download_subscription_unavailable_hint),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('有字幕组 + 分辨率：按钮可点；建订阅失败时说清任务已入队、对话框复位可重试', (
+      WidgetTester tester,
+    ) async {
+      final _SubscribingAppModel appModel = _SubscribingAppModel(
+        (http.Request _) async => http.Response('[]', 200),
+      );
+      await pumpDialog(tester, appModel, torrent: _kTorrent);
+      expect(subscribeButton(tester).onPressed, isNotNull);
+
+      await tester.runAsync(() async {
+        await tester.tap(
+          find.text(t.download_subscription_download_and_create),
+        );
+        for (int i = 0; i < 200; i++) {
+          await tester.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          if (find.byType(SnackBar).evaluate().isNotEmpty) break;
+        }
+      });
+      await tester.pump();
+
+      expect(appModel.pipeline.enqueued, hasLength(1), reason: '任务照常入队');
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text(t.download_subscription_create_failed_queued),
+        ),
+        findsOneWidget,
+        reason: '订阅没建成要明说，不能只说「已推送」',
+      );
+      expect(
+        find.byType(AnimeDownloadDialog),
+        findsOneWidget,
+        reason: '留在对话框里让用户再点一次补订阅',
+      );
+      expect(
+        subscribeButton(tester).onPressed,
+        isNotNull,
+        reason: '_pushing 必须复位，否则对话框卡死',
+      );
+    });
   });
 
   // PR#530 补的另一半：条目选择层的季号校验。落位层（按包内真实文件名反查）只能
