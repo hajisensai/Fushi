@@ -433,9 +433,9 @@ final List<V182StateKeyFamily> kV182StateKeyFamilies = <V182StateKeyFamily>[
 ];
 
 /// 设计 §3.5「本批不搬」清单里的键族写法（§10.1 第 3 条拍板改成本批全部搬表，即 F5b 的
-/// 范围），原样照抄，含通配项 `gal_*`（这里写成前缀 `gal_`）。[kV182StateKeyFamilies] 是
-/// 把这份范围落到 v182 具体键族的结果；通配项展开出来但不搬的键族必须在
-/// [kV182F5bRetainedFamilies] 写明理由，否则 `f5b_scope_test.dart` 红。
+/// 范围），原样照抄，含通配项 `gal_*`（这里写成前缀 `gal_`）。每一项落到哪些 v182 具体
+/// 键族见 [kF5bDesignScopeV182Families]；展开出来的键族要么在 [kV182StateKeyFamilies]（搬），
+/// 要么在 [kV182F5bRetainedFamilies] 写明理由，否则 `f5b_scope_test.dart` 红。
 const List<String> kF5bDesignScopePrefixes = <String>[
   'video_remote_delay_',
   'video_remote_audio_track_',
@@ -451,6 +451,59 @@ const List<String> kF5bDesignScopePrefixes = <String>[
   'gal_',
 ];
 
+/// [kF5bDesignScopePrefixes] 每一项展开成的 v182 具体键族（冻结的发版事实，出处是 v3.4.2
+/// 源码里写这些键的位置）：设计范围的每一项都必须落到这里列出的具体键族上，每个具体键族
+/// 又必须在 [kV182StateKeyFamilies]（搬）或 [kV182F5bRetainedFamilies]（不搬）里。
+///
+/// 只按「判据里有没有以该项开头的族」查不够：`video_volume_collection_` 也以
+/// `video_volume_` 开头，删掉逐条的 `video_volume_` 族照样满足。所以这里逐项列全。
+///
+/// 这份展开不从 [kV182KnownPreferenceKeyPrefixes] 推：v182 把 `video_volume_<bookUid>`、
+/// `video_speed_<bookUid>`、`airing_calendar_cache`、`spread_match:<bookId>` 当裸键 / 精确键
+/// 写，从没登记成前缀族。`gal_` 只展开 v182 的动态键族；`gal_hook_*` / `gal_mining_*` 等
+/// 精确键是 `PrefKey` 登记的固定设置键，不在 §3.5「状态键族」清单的范围里。
+const Map<String, List<String>>
+kF5bDesignScopeV182Families = <String, List<String>>{
+  // video_fushi_page.dart `videoRemoteDelayPrefKey` / 对应 `_at_` 戳。
+  'video_remote_delay_': <String>[
+    'video_remote_delay_',
+    'video_remote_delay_at_',
+  ],
+  // video_fushi_page.dart `_stampRemoteStringPref`（音轨）与 `_at_` 戳。
+  'video_remote_audio_track_': <String>[
+    'video_remote_audio_track_',
+    'video_remote_audio_track_at_',
+  ],
+  // 副字幕轨与副字幕调轴，各带 `_at_` 戳。
+  'video_remote_secondary_': <String>[
+    'video_remote_secondary_subtitle_',
+    'video_remote_secondary_subtitle_at_',
+    'video_remote_secondary_delay_',
+    'video_remote_secondary_delay_at_',
+  ],
+  // video_volume_pref.dart：`videoVolumePrefKey` / `videoSeriesVolumePrefKey`。
+  'video_volume_': <String>['video_volume_', 'video_volume_collection_'],
+  // video_speed_pref.dart：`videoSpeedPrefKey` / 系列键。
+  'video_speed_': <String>['video_speed_', 'video_speed_collection_'],
+  // tts_voice_preset.dart `resumeKeyFor`。
+  'tts_resume_': <String>['tts_resume_'],
+  // airing_calendar_cache.dart `kAiringCalendarCachePrefKey`（唯一键）。
+  'airing_calendar_': <String>['airing_calendar_cache'],
+  // update_check_scheduler.dart。
+  'updates_last_check_': <String>['updates_last_check_'],
+  'video_danmaku_episode/': <String>['video_danmaku_episode/'],
+  'music_lyric_coverage_': <String>['music_lyric_coverage_'],
+  // epub_spread_analyzer.dart `_cacheKey`。
+  'spread_match:': <String>['spread_match:'],
+  // gal_hook_text_overlay_controller.dart（捕获记忆）、gal_lookup_surface_profile.dart、
+  // 游戏详情页的单游戏制卡覆盖层。
+  'gal_': <String>[
+    'gal_capture_memory::',
+    'gal_lookup_surface_v1::',
+    'gal_mining_overrides::',
+  ],
+};
+
 /// 落在 [kF5bDesignScopePrefixes] 范围里、但 F5b **不搬**的 v182 键族 → 理由（带出处）。
 ///
 /// §3.5 那份清单的标题是「留在偏好表按 `state` 不抬版本号的键族」，范围只含状态键；
@@ -464,8 +517,13 @@ const Map<String, String> kV182F5bRetainedFamilies = <String, String>{
 };
 
 /// v3.4.2（schema 182）`fushi/lib/src/models/preference_keys.dart` 的
-/// `kKnownPreferenceKeyPrefixes` 全集（常量已展开）。冻结的发版数据：v182 登记过的全部
-/// 动态键族前缀，F5b 范围按它展开通配项；不随当前代码改。
+/// `kKnownPreferenceKeyPrefixes` 全集（常量已展开）。冻结的发版数据：v182 **登记过**的
+/// 动态键族前缀；不随当前代码改。
+///
+/// 它不是 v182 动态键的全集：`video_volume_` / `video_speed_`（含 `_collection_` 变体）、
+/// `airing_calendar_cache`、`spread_match:` 等是 v182 直接写的裸键 / 精确键，从没登记。
+/// F5b 范围的落点以 [kF5bDesignScopeV182Families] 为准；这份登记全集只用来反查「登记过、
+/// 落在设计范围里、却没进展开」的键族。
 const List<String> kV182KnownPreferenceKeyPrefixes = <String>[
   'audiobook_delay_',
   'audiobook_delay_at_',
