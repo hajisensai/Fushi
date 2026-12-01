@@ -379,29 +379,36 @@ void main() {
         2,
         reason: '云通道 sync() 与互联 syncOverClient() 两处都要接锁',
       );
-      for (final String path in <String>[
-        'lib/src/sync/sync_orchestrator.dart',
-        'lib/src/sync/sync_orchestrator/collections.part.dart',
-      ]) {
-        final String src = File(path).readAsStringSync();
-        // 容忍 dart format 把实参拆到下一行（`applyCollectionLocalChanges(\n  _db,`）。
-        final int applyAt =
-            RegExp(
-              r'applyCollectionLocalChanges\(\s*_db',
-            ).firstMatch(src)?.start ??
-            -1;
-        expect(applyAt, greaterThan(0), reason: path);
-        final int lockAt = src.lastIndexOf(
-          'runExclusiveWithSyncStateApply(',
-          applyAt,
-        );
-        expect(lockAt, greaterThan(0), reason: '$path 的合集落库未持窄锁');
-        expect(
-          src.substring(lockAt, applyAt),
-          isNot(contains('await _backend')),
-          reason: '$path：窄锁内不得有网络调用',
-        );
-      }
+      // 清单内核（manifest_sync.part.dart）：种类的并入（含合集落库）只在
+      // _mergeManifestLocked 的窄锁里调，锁内没有网络调用；合集落库只在合集轮次的并入里。
+      final String manifest = File(
+        'lib/src/sync/sync_orchestrator/manifest_sync.part.dart',
+      ).readAsStringSync();
+      final List<RegExpMatch> merges = RegExp(
+        r'\.mergeLocked\(',
+      ).allMatches(manifest).toList();
+      expect(merges, hasLength(1), reason: '并入只有内核这一个调用点');
+      final int lockAt = manifest.lastIndexOf(
+        'runExclusiveWithSyncStateApply(',
+        merges.single.start,
+      );
+      expect(lockAt, greaterThan(0), reason: '清单并入未持窄锁');
+      expect(
+        manifest.substring(lockAt, merges.single.start),
+        isNot(contains('backend')),
+        reason: '窄锁内不得有网络调用',
+      );
+      expect(
+        RegExp(r'applyCollectionLocalChanges\(').allMatches(manifest).length,
+        1,
+      );
+      expect(
+        File(
+          'lib/src/sync/sync_orchestrator.dart',
+        ).readAsStringSync().contains('applyCollectionLocalChanges('),
+        isFalse,
+        reason: '合集落库只在清单内核里',
+      );
     });
   });
 }

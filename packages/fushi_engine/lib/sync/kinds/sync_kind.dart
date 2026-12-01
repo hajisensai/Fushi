@@ -15,10 +15,13 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi_engine/sync/interconnect_source_share.dart'
     show kInterconnectSourceSharePath;
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'
     show kMangaChapterProgressPath;
 import 'package:fushi_engine/sync/online_library_sync.dart'
     show kOnlineLibraryItemsPath;
+import 'package:fushi_engine/sync/sync_manifest_codec.dart'
+    show CanonicalJsonManifest;
 
 /// 一条通道的**同步语义**。资产层（按命名空间存取字节 / JSON 的 `SyncAssetStore`）两种
 /// 通道都有，不在这里区分。
@@ -203,6 +206,7 @@ enum SyncStageId {
     SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
   ),
   tagsLive(SyncStageFlow()),
+  tagsCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
   mediaLinksLive(SyncStageFlow()),
   mediaLinksCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
   videoMetadataLive(SyncStageFlow()),
@@ -302,6 +306,7 @@ final class SyncKind {
     required this.fileStore,
     this.dependsOn = const <SyncKindId>{},
     this.inSweep = true,
+    this.manifest,
   });
 
   final SyncKindId id;
@@ -313,6 +318,11 @@ final class SyncKind {
 
   /// 是否随全量 sweep 跑。false = 只由显式动作驱动（本地音频库、字体）。
   final bool inSweep;
+
+  /// 清单类种类的描述（`manifest_kind.dart`）：编解码、host 上的形状、文件箱上的命名。
+  /// 不为空的种类两条通道都由同一个清单内核执行（app 的 `manifest_sync.part.dart`），
+  /// host 端点也从它编解码。
+  final ManifestKind<CanonicalJsonManifest>? manifest;
 
   SyncBinding bindingOn(SyncChannelSemantics channel) => switch (channel) {
     SyncChannelSemantics.liveHost => liveHost,
@@ -498,6 +508,7 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   ),
   SyncKind(
     SyncKindId.onlineLibrary,
+    manifest: kOnlineLibraryManifestKind,
     liveHost: SyncBound(
       SyncStageId.onlineLibraryLive,
       endpoint: SyncLiveEndpoint(
@@ -512,6 +523,7 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   SyncKind(
     SyncKindId.collections,
     dependsOn: <SyncKindId>{SyncKindId.onlineLibrary},
+    manifest: kCollectionsManifestKind,
     liveHost: SyncBound(
       SyncStageId.collectionsLive,
       endpoint: SyncLiveEndpoint('/api/library/collections'),
@@ -522,6 +534,7 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
   SyncKind(
     SyncKindId.tags,
     dependsOn: <SyncKindId>{SyncKindId.collections},
+    manifest: kTagsManifestKind,
     liveHost: SyncBound(
       SyncStageId.tagsLive,
       endpoint: SyncLiveEndpoint(
@@ -529,18 +542,16 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
         capability: HostCapability.tags,
       ),
     ),
-    // 合集清单自带 additive 的 tagNames，缺的是书 / 视频 / 游戏等宿主的标签；云端标签清单
-    // 是新的云端文件格式（拍板 design-arch-cloud-tags，归 B2 清单内核一起落）。
-    fileStore: SyncUnsupported(
-      'file stores carry no tag manifest yet (collection manifests carry '
-      'collection tags only); the cloud tag manifest lands with the manifest '
-      'kernel',
-    ),
+    // 云通道按设备各写一份 `tags-<deviceId>.json`（拍板 cloud-tags：做）。书文件夹里的
+    // 标签 sidecar 与视频清单条目上的标签时钟是同一套 LWW 知识的旧载体，照旧写读（老版本
+    // 对端只认它们），并入幂等、不冲突。
+    fileStore: SyncBound(SyncStageId.tagsCloud),
   ),
   // 作品图谱按合集自然键 / 书 / 游戏身份解析端点，同样要在合集落地之后。
   SyncKind(
     SyncKindId.mediaLinks,
     dependsOn: <SyncKindId>{SyncKindId.collections},
+    manifest: kMediaLinksManifestKind,
     liveHost: SyncBound(
       SyncStageId.mediaLinksLive,
       endpoint: SyncLiveEndpoint(

@@ -3,7 +3,7 @@
 /// 1. 登记表本身：每个种类恰好一项、两条通道都表态（绑定或带原因的「不支持」）、阶段与通道
 ///    对得上、基础设施阶段不被种类绑定。
 /// 2. host 派生：登记表里每个专属端点都能在 host 的端点表里查到路由，它声明的能力位就是
-///    `liveLibrary` 分组里的成员；后台现算的清单端点（[HostManifestKind]）都是表里的清单类种类。
+///    `liveLibrary` 分组里的成员；清单类种类（[kManifestKinds]）挂在表上，端点取自表。
 /// 3. 计划：两条通道的全量阶段序列逐项钉住（重构前 `SyncOrchestrator.run()` 的语句顺序）；
 ///    轻量计划是全量计划的子序列；成环在构建时就报错。
 library;
@@ -11,11 +11,12 @@ library;
 import 'dart:io';
 
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_plan.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:test/test.dart';
 
 import '../../support/host_test_assembly.dart';
@@ -218,13 +219,32 @@ void main() {
       ]);
     });
 
-    test('后台现算的清单端点都在表里、路径取自表', () {
+    test('清单类种类挂在表上、端点路径取自表、文件名前缀互不相交', () {
       final Set<SyncKindId> seen = <SyncKindId>{};
-      for (final HostManifestKind kind in HostManifestKind.values) {
-        final SyncKind entry = syncKindOf(kind.syncKind);
-        expect(kind.endpointPath, entry.liveEndpoint!.path);
-        expect(seen.add(kind.syncKind), isTrue, reason: kind.name);
+      for (final ManifestKind<CanonicalJsonManifest> kind in kManifestKinds) {
+        final SyncKind entry = syncKindOf(kind.id);
+        expect(identical(entry.manifest, kind), isTrue, reason: kind.fileStem);
+        expect(kind.liveEndpointPath, entry.liveEndpoint!.path);
+        expect(seen.add(kind.id), isTrue, reason: kind.fileStem);
+        // 清单内核两条通道都跑：清单类种类没有「这条通道不同步」。
+        expect(entry.liveHost, isA<SyncBound>(), reason: kind.fileStem);
+        expect(entry.fileStore, isA<SyncBound>(), reason: kind.fileStem);
+        for (final ManifestKind<CanonicalJsonManifest> other
+            in kManifestKinds) {
+          if (identical(other, kind)) continue;
+          expect(
+            other.isFileName(kind.fileNameFor('devA')),
+            isFalse,
+            reason: '${other.fileStem} misreads ${kind.fileStem}',
+          );
+        }
       }
+      expect(seen, <SyncKindId>{
+        SyncKindId.onlineLibrary,
+        SyncKindId.collections,
+        SyncKindId.tags,
+        SyncKindId.mediaLinks,
+      });
     });
   });
 
@@ -283,6 +303,7 @@ void main() {
         SyncStageId.settings,
         SyncStageId.onlineLibraryCloud,
         SyncStageId.collectionsCloud,
+        SyncStageId.tagsCloud,
         SyncStageId.mediaLinksCloud,
         SyncStageId.deletionTombstonesCloud,
         SyncStageId.pendingMines,
@@ -375,10 +396,11 @@ void main() {
         SyncStageId.tagsLive,
         SyncStageId.mediaLinksLive,
       ]);
-      // 云路径的命名空间依赖同步根已解析；标签在云通道不同步。
+      // 云路径的命名空间依赖同步根已解析。
       expect(plan(SyncChannelSemantics.fileStore, collections), <SyncStageId>[
         SyncStageId.remoteRoot,
         SyncStageId.collectionsCloud,
+        SyncStageId.tagsCloud,
         SyncStageId.mediaLinksCloud,
       ]);
       // 显式动作不看开关。
