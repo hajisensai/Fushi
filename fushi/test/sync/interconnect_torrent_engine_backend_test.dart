@@ -62,6 +62,9 @@ class _FakeBackend
   /// 非 null 时 [listTorrents] 抛它（host 自己的后端此刻列不出种子）。
   TorrentBackendUnreachable? listFailure;
 
+  /// 非 null 时 [addTorrent] 抛它（host 自己的后端在加种子这一步失败）。
+  TorrentBackendUnreachable? addFailure;
+
   @override
   bool get pauseControlAvailable => true;
   @override
@@ -81,6 +84,7 @@ class _FakeBackend
     bool firstLastPiecePrio = false,
   }) async {
     addCalls++;
+    if (addFailure != null) throw addFailure!;
     final String hash = RegExp(
       r'btih:([0-9a-f]{40})',
     ).firstMatch(magnetOrUrl)!.group(1)!;
@@ -407,6 +411,39 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('加种子时 host 列不出种子 → 不登记租约；恢复后重试照样不让接管 host 自己的种子', () async {
+    final RemoteFushiTorrentBackend b = await client();
+    backend.listFailure = const TorrentBackendUnreachable('qb offline');
+    expect(
+      await b.addTorrent(magnet(_hostOwnHash), category: 'fushi'),
+      isFalse,
+    );
+    expect(await leases.hashes(), isEmpty, reason: '存在检查在登记租约之前');
+    expect(backend.addCalls, 0);
+
+    // 租约没残留，重试时「host 已有同一颗种子」的检查不会被「已租过」跳过。
+    backend.listFailure = null;
+    expect(
+      await b.addTorrent(magnet(_hostOwnHash), category: 'fushi'),
+      isFalse,
+    );
+    expect(await leases.hashes(), isEmpty);
+    expect(await b.removeTorrent(_hostOwnHash, deleteFiles: true), isFalse);
+    expect(backend.torrents.containsKey(_hostOwnHash), isTrue);
+  });
+
+  test('加种子这一步抛错 → 这次新登记的租约回收', () async {
+    final RemoteFushiTorrentBackend b = await client();
+    backend.addFailure = const TorrentBackendUnreachable('qb offline');
+    expect(await b.addTorrent(magnet(_hashA), category: 'fushi'), isFalse);
+    expect(backend.addCalls, 1);
+    expect(await leases.hashes(), isEmpty);
+
+    backend.addFailure = null;
+    expect(await b.addTorrent(magnet(_hashA), category: 'fushi'), isTrue);
+    expect(await leases.contains(_hashA), isTrue);
   });
 
   test('host 自己的种子对远程不存在：读不到、删不掉、改不了', () async {
