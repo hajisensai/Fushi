@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 
 /// BUG-3528：互联推送「写入已落地、确认丢失」被误判成冲突。
@@ -116,7 +117,7 @@ void main() {
       // 两端此前在第 30 页达成一致。
       await _setLocal(db, book, 30, 1000);
       backend.books['shino2'] = _page(30, 1000);
-      await sync.recordBaseline(book, _page(30, 1000));
+      await sync.recordBaseline(book, BookProgressBaseline.of(_page(30, 1000)));
     });
 
     tearDown(() => db.close());
@@ -128,8 +129,8 @@ void main() {
       await expectLater(
         sync.pushLocal(
           book,
-          local: await sync.localProgress(book),
-          remote: await sync.remoteProgress(book),
+          local: await sync.localValue(book),
+          remote: await sync.remoteValue(book),
         ),
         throwsA(isA<TimeoutException>()),
       );
@@ -138,22 +139,23 @@ void main() {
 
       // 16:34 读到 131 页。
       await _setLocal(db, book, 131, 3000);
-      final RemoteBookProgress local = await sync.localProgress(book);
-      final RemoteBookProgress remote = await sync.remoteProgress(book);
+      final RemoteBookProgress local = await sync.localValue(book);
+      final RemoteBookProgress remote = await sync.remoteValue(book);
 
       // 只看已确认基线（修复前的判据）就是截图里的幻象冲突。
       expect(
-        resolveBookProgressThreeWay(
+        decideRegisterThreeWay(
+          kBookProgressRegister,
           local: local,
           remote: remote,
           base: await sync.baseline(book),
         ),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
 
       expect(
         await sync.decide(book, local: local, remote: remote),
-        BookProgressSyncAction.pushLocal,
+        RegisterSyncAction.pushLocal,
       );
       expect((await sync.baseline(book))!.sectionIndex, 87);
     });
@@ -164,8 +166,8 @@ void main() {
       await expectLater(
         sync.pushLocal(
           book,
-          local: await sync.localProgress(book),
-          remote: await sync.remoteProgress(book),
+          local: await sync.localValue(book),
+          remote: await sync.remoteValue(book),
         ),
         throwsA(isA<TimeoutException>()),
       );
@@ -176,10 +178,10 @@ void main() {
       expect(
         await sync.decide(
           book,
-          local: await sync.localProgress(book),
-          remote: await sync.remoteProgress(book),
+          local: await sync.localValue(book),
+          remote: await sync.remoteValue(book),
         ),
-        BookProgressSyncAction.conflict,
+        RegisterSyncAction.conflict,
       );
     });
 
@@ -187,8 +189,8 @@ void main() {
       await _setLocal(db, book, 87, 2000);
       await sync.pushLocal(
         book,
-        local: await sync.localProgress(book),
-        remote: await sync.remoteProgress(book),
+        local: await sync.localValue(book),
+        remote: await sync.remoteValue(book),
       );
       expect(
         await db.getSyncBaseline(
@@ -231,8 +233,8 @@ void main() {
       await expectLater(
         sync.pushLocal(
           'v',
-          local: await sync.localPosition('v'),
-          remote: await sync.remotePosition('v'),
+          local: await sync.localValue('v'),
+          remote: await sync.remoteValue('v'),
         ),
         throwsA(isA<TimeoutException>()),
       );
@@ -242,10 +244,10 @@ void main() {
       expect(
         await sync.decide(
           'v',
-          local: await sync.localPosition('v'),
-          remote: await sync.remotePosition('v'),
+          local: await sync.localValue('v'),
+          remote: await sync.remoteValue('v'),
         ),
-        BookProgressSyncAction.pushLocal,
+        RegisterSyncAction.pushLocal,
       );
       expect(await sync.baseline('v'), 600);
     });
@@ -262,10 +264,10 @@ void main() {
       expect(
         await sync.decide(
           'v',
-          local: await sync.localPosition('v'),
-          remote: await sync.remotePosition('v'),
+          local: await sync.localValue('v'),
+          remote: await sync.remoteValue('v'),
         ),
-        BookProgressSyncAction.pushLocal,
+        RegisterSyncAction.pushLocal,
       );
     });
   });

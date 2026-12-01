@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo, resolvePositionLww, videoRemotePositionPrefKeys;
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 /// 远端视频断点的 LWW 判定：本机库断点与一份已知的 host 断点「取较新时间戳」
 /// （[resolvePositionLww]）。非三方场景的库页卡片「看到 X」
@@ -107,7 +108,7 @@ Future<int> resolveRemoteVideoResumeMs({
 Future<List<RemoteVideoInfo>> withLocalRemoteVideoPositions(
   FushiDatabase db,
   List<RemoteVideoInfo> videos, {
-  PlaybackBaselineSnapshot? threeWay,
+  RegisterBaselineSnapshot? threeWay,
 }) async {
   if (videos.isEmpty) return videos;
   final Map<String, String> prefs = await db.getPrefsByPrefix(
@@ -123,7 +124,7 @@ Future<List<RemoteVideoInfo>> withLocalRemoteVideoPositions(
 /// 库页卡片用的互联位置基线：[source] 是互联 host 且会话已选定它时给出那台 host
 /// 的基线快照，否则 null（媒体服务器 / 云盘没有三方判定；离线时不为此等选路，卡片
 /// 退回取较新时间戳，与开播的离线回退同一口径）。
-Future<PlaybackBaselineSnapshot?> remoteVideoCardBaselines(
+Future<RegisterBaselineSnapshot?> remoteVideoCardBaselines(
   FushiDatabase db,
   Object? source,
 ) async {
@@ -145,7 +146,7 @@ Future<PlaybackBaselineSnapshot?> remoteVideoCardBaselines(
 RemoteVideoInfo _withLocalPosition(
   RemoteVideoInfo info,
   Map<String, String> prefs,
-  PlaybackBaselineSnapshot? threeWay,
+  RegisterBaselineSnapshot? threeWay,
 ) {
   final HostEpisodeIndex episode = remoteVideoListedEpisode(info);
   final PlaybackPosition local = localRemoteVideoPositionFromPrefs(

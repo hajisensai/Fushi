@@ -1,49 +1,23 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi/src/media/video/video_episode_start_policy.dart';
+import 'package:fushi/src/sync/interconnect_register_remote.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
-import 'package:fushi/src/sync/sync_baseline_scope.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 /// 一条播放位置：毫秒位置 + 最后更新时刻（epoch 毫秒，0 = 无记录 / 旧数据）。
 typedef PlaybackPosition = ({int positionMs, int updatedAtMs});
-
-/// 一轮 sweep 开头一次读齐的位置基线（assetKey → 位置毫秒）与「待确认」推送基线
-/// （见 [InterconnectPlaybackPositionSync.loadBaselineSnapshot]）。
-typedef PlaybackBaselineSnapshot = ({
-  Map<String, int> baselines,
-  Map<String, int> pending,
-});
-
-/// 播放页实时上报（[InterconnectPlaybackPositionSync.reportLive]）的结局（BUG-4431）。
-enum LiveReportResult {
-  /// host 确认停在上报位置，基线已推进。
-  confirmed,
-
-  /// host 没采纳或已被别的设备改写：基线不动，交给下一轮 sweep 判定。
-  held,
-}
-
-/// 一条播放位置走完一次 live 三方同步的结局（[InterconnectPlaybackPositionSync.syncOne]）。
-///
-/// [local] / [remote] 是判定用的两端值；[localChanged] = 本端是否被改写（落地
-/// host 值或对齐时间戳）；[push] = 推送了本端时的 host 结论（未推送为 null）。
-typedef PlaybackPositionSyncStep = ({
-  BookProgressSyncAction action,
-  PlaybackPosition local,
-  PlaybackPosition remote,
-  bool localChanged,
-  LivePushStatus? push,
-});
 
 /// 本机记下的远端视频断点（`video_remote_position_*` 位置 + `_at_` 时间戳键对），
 /// **直接读库**。[episodeIndex] 的键规则见 [videoRemotePositionEpisodePrefKey]。
 ///
 /// 这对键有多个写者：播放页（经 `PreferencesRepository.setPref`，库 + 内存缓存）、
-/// 互联 sweep 与冲突弹窗（[InterconnectPlaybackPositionSync._writeLocal]，只写库）、
+/// 互联 sweep 与冲突弹窗（`_PlaybackPositionLocal._writeLocal`，只写库）、
 /// 本机作为互联 host 收到的对端 PUT（引擎层，只写库）。库是唯一真相源；读
 /// `PreferencesRepository` 的内存缓存会拿到本机上次自己写的旧断点（BUG-4304）。
 /// sweep 与播放页开播都从这里读，两处口径不会漂移。
@@ -113,88 +87,211 @@ PlaybackPositionKind? playbackPositionKindOfDimension(String dimension) =>
       _ => null,
     };
 
-/// 互联播放位置（视频 / 有声书）的三方同步落地层（BUG-3367）：sweep
-/// （`SyncOrchestrator`）与冲突弹窗（`PlaybackPositionConflictDialog`）共用同一份
-/// 读 / 写 / 记基线，两处口径不会漂移。判定本身是纯函数
-/// [resolvePlaybackPositionThreeWay]，这里只做 IO。形态照
-/// `InterconnectBookProgressSync`（书籍进度，BUG-2506）。
+/// 互联播放位置（视频 / 有声书）的三方同步（BUG-3367）：[RegisterSyncKernel] 在播放位置
+/// 上的适配。sweep（`SyncOrchestrator`）、播放页开播与实时上报、冲突弹窗
+/// （`PlaybackPositionConflictDialog`）共用同一份判定 / 推送 / 落地 / 记基线，几处口径
+/// 不会漂移；与书进度（`InterconnectBookProgressSync`）也是同一个内核。这里只写播放位置
+/// 特有的 IO：本端是位置 / 时间戳 pref 键对（书架视频另有 `VideoBooks.lastPositionMs`），
+/// 远端是 host 的视频 / 有声书位置 live 端点。
 ///
-/// 时间戳纪律：host 端 PUT 仍是防御性的「严格较新时间戳者胜」，所以 [pushLocal]
-/// 在本端时间戳不新于 host 时把它抬到 `host + 1`，并只把这个戳写回本端的时间戳
-/// pref——**不**写 `VideoBooks.lastPlayedAt`：那一列是「这一集是什么时候看的」，
-/// 抬戳不是一次观看，写进去会污染合集续播锚点（BUG-1542）。
+/// 抬戳只写本端的时间戳 pref——**不**写 `VideoBooks.lastPlayedAt`：那一列是「这一集是
+/// 什么时候看的」，抬戳不是一次观看，写进去会污染合集续播锚点（BUG-1542）。
 ///
-/// 基线按 host 分槽（BUG-4434）：一个实例一生只绑一台 host（[bind]），基线读写都落
-/// 那台 host 的存储维度，host 读写都钉住它（[InterconnectHostPin]）；会话中途换了
-/// host 时 live 读写抛 [InterconnectHostChangedException]，不拿这台 host 的基线去判
-/// 另一台 host 的值。sweep 每轮、弹窗每次加载各建新实例。
-class InterconnectPlaybackPositionSync {
+/// 基线按 host 分槽（BUG-4434）：一个实例一生只绑一台 host（[bind]）；sweep 每轮、弹窗
+/// 每次加载各建新实例。
+final class InterconnectPlaybackPositionSync
+    extends RegisterSyncKernel<String, PlaybackPosition, int> {
   InterconnectPlaybackPositionSync({
     required FushiDatabase db,
     required InterconnectSyncBackend backend,
-    required this.kind,
-  }) : _db = db,
-       _backend = backend;
+    required PlaybackPositionKind kind,
+  }) : this._(
+         db,
+         kind,
+         _PlaybackPositionRemote(db: db, backend: backend, kind: kind),
+       );
 
-  final FushiDatabase _db;
-  final InterconnectSyncBackend _backend;
+  InterconnectPlaybackPositionSync._(
+    FushiDatabase db,
+    this.kind,
+    _PlaybackPositionRemote remote,
+  ) : _remote = remote,
+      super(
+        db: db,
+        semantics: kPlaybackPositionRegister,
+        local: _PlaybackPositionLocal(db, kind),
+        remote: remote,
+        lock: _PlaybackPositionLock(kind),
+      );
+
+  /// 条目种类。
   final PlaybackPositionKind kind;
+  final _PlaybackPositionRemote _remote;
 
   /// 本种类基线的**逻辑** dimension（冲突上报 / 裁决簿用；落库用 [bind] 后的存储
   /// 维度）。
-  String get dimension => switch (kind) {
-    PlaybackPositionKind.video => kInterconnectVideoPositionDimension,
-    PlaybackPositionKind.audiobook => kInterconnectAudiobookPositionDimension,
-  };
-
-  Future<void>? _binding;
-  InterconnectHostPin? _pin;
-  String? _storageDimension;
-  String? _storagePendingDimension;
+  String get dimension => playbackPositionDimensionOf(kind);
 
   /// 绑定的 host（[bind] 之前为 null）。
-  InterconnectHostPin? get pin => _pin;
+  InterconnectHostPin? get pin => _remote.pin;
 
-  /// 绑到会话此刻所连的 host（BUG-4434）：取作用域、领养升级前的无后缀旧行、记下
-  /// 存储维度。同一实例只绑一次（并发调用 await 同一个）；失败下次重试。不发请求。
-  Future<void> bind() => _binding ??= _bind().then(
-    (_) {},
-    onError: (Object e, StackTrace st) {
-      _binding = null;
-      Error.throwWithStackTrace(e, st);
-    },
-  );
+  /// 从整表偏好快照读本端位置（与本端读同口径，零 SQL）。
+  ///
+  /// [prefs] 是 sweep 开头一次读齐的 `preferences`（[FushiDatabase.getAllPrefs]）；
+  /// [rowPositionMs] 是视频的 `VideoBooks.lastPositionMs`（无行 = null，有声书忽略）。
+  /// 只用于 sweep 的「已收敛则跳过」判定（[isSettled]）；需要落地时一律重读本端。
+  PlaybackPosition localPositionFromPrefs(
+    String key, {
+    required Map<String, String> prefs,
+    int? rowPositionMs,
+  }) {
+    int readInt(String prefKey) {
+      final String? raw = prefs[prefKey];
+      return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
+    }
 
-  Future<void> _bind() async {
-    final InterconnectHostScope scope = await _backend.liveHostScope();
-    final String? tag = scope.pin.tag;
-    await ensureBaselinesAdopted(
-      _db,
-      logicalDimensions: <String>[dimension, pendingDimension],
-      tag: tag,
-      adoption: scope.adoption,
-      predecessorTags: scope.predecessorTags,
-    );
-    _storageDimension = baselineStorageDimension(dimension, tag);
-    _storagePendingDimension = baselineStorageDimension(pendingDimension, tag);
-    _pin = scope.pin;
-  }
-
-  /// 测试入口：绑定后的基线存储维度。
-  @visibleForTesting
-  Future<String> storageDimensionForTest() async {
-    await bind();
-    return _storageDimension!;
-  }
-
-  String get _baseDim => _storageDimension!;
-  String get _pendingDim => _storagePendingDimension!;
-
-  /// 本端位置。视频：书架视频的位置在 `VideoBooks.lastPositionMs`，流式视频的位置
-  /// 在 `video_remote_position_<uid>` pref，时间戳统一取 `_at_` pref（与此前 sweep
-  /// 的读法一致）；有声书：`audiobook_pos_<identity>` + `_at_` pref。
-  Future<PlaybackPosition> localPosition(String key) async {
     switch (kind) {
+      case PlaybackPositionKind.video:
+        // 与本端读 / 播放页开播同一份键对解码（BUG-4304）。
+        final PlaybackPosition prefsPosition =
+            localRemoteVideoPositionFromPrefs(prefs, key);
+        return (
+          positionMs: rowPositionMs ?? prefsPosition.positionMs,
+          updatedAtMs: prefsPosition.updatedAtMs,
+        );
+      case PlaybackPositionKind.audiobook:
+        return (
+          positionMs: readInt(audiobookPositionPrefKey(key)),
+          updatedAtMs: readInt(audiobookPositionAtPrefKey(key)),
+        );
+    }
+  }
+
+  /// [loadBaselineSnapshot] 的不等待版：会话已选定 host 才读，否则返回 null、不触发
+  /// 选路（库页卡片用，见 [displayPosition]）。
+  Future<RegisterBaselineSnapshot?> loadBaselineSnapshotIfResolved() async {
+    if (!_remote.backend.sessionResolved) return null;
+    return loadBaselineSnapshot();
+  }
+
+  /// 库页卡片上 [key] 这条该显示哪一端的位置：开播会从哪一端起播就显示哪一端
+  /// （BUG-4436）。与开播（[InterconnectRemotePlaybackSession.startPositionFor]）同
+  /// 一份三方判定：host 单边前进 → host 值；本端单边前进 → 本端值；冲突（待弹窗裁决）
+  /// → 本端值，因为开播也从本端起；两端位置相同 → 时间戳较新的那份（位置一样，戳只
+  /// 影响「最近观看」排序）。
+  ///
+  /// 只读：不提升 pending、不写基线。[remote] 是清单带回的 host 值（可能是几分钟前
+  /// 的快照）；开播时现读 host，host 在这期间变了两者才会不同。
+  static PlaybackPosition displayPosition({
+    required String key,
+    required PlaybackPosition local,
+    required PlaybackPosition remote,
+    required RegisterBaselineSnapshot snapshot,
+  }) {
+    final RegisterSyncAction action = decideRegisterThreeWay(
+      kPlaybackPositionRegister,
+      local: local,
+      remote: remote,
+      base: effectiveRegisterBaseline(
+        kPlaybackPositionRegister,
+        base: snapshot.baselines[key],
+        pending: snapshot.pending[key],
+        remote: remote,
+      ),
+    );
+    return switch (action) {
+      RegisterSyncAction.applyRemote => remote,
+      RegisterSyncAction.pushLocal || RegisterSyncAction.conflict => local,
+      RegisterSyncAction.synced =>
+        remote.updatedAtMs > local.updatedAtMs ? remote : local,
+    };
+  }
+}
+
+/// 播放位置的条目锁：[syncPlaybackPositionResource]（BUG-4432）。
+final class _PlaybackPositionLock implements RegisterEntryLock<String> {
+  const _PlaybackPositionLock(this._kind);
+
+  final PlaybackPositionKind _kind;
+
+  @override
+  Future<T> withEntryLock<T>(String key, Future<T> Function() body) =>
+      syncResourceLocks.withResources(<String>{
+        syncPlaybackPositionResource(_kind, key),
+      }, body);
+}
+
+/// [kind] 的基线逻辑维度（冻结键）。
+String playbackPositionDimensionOf(PlaybackPositionKind kind) => switch (kind) {
+  PlaybackPositionKind.video => kInterconnectVideoPositionDimension,
+  PlaybackPositionKind.audiobook => kInterconnectAudiobookPositionDimension,
+};
+
+/// 播放位置的远端：host 的视频 / 有声书位置 live 端点（钉住绑定的 host）。
+final class _PlaybackPositionRemote
+    extends InterconnectRegisterRemote<String, PlaybackPosition, int> {
+  _PlaybackPositionRemote({
+    required super.db,
+    required super.backend,
+    required this.kind,
+  }) : super(
+         logicalDimension: playbackPositionDimensionOf(kind),
+         // 「已发出、尚未确认」推送位置的逻辑 dimension（BUG-3528）。
+         logicalPendingDimension:
+             '${playbackPositionDimensionOf(kind)}_pending',
+       );
+
+  final PlaybackPositionKind kind;
+
+  @override
+  Future<PlaybackPosition> read(String key) => switch (kind) {
+    PlaybackPositionKind.video => backend.getLiveVideoPosition(key, pin: pin),
+    PlaybackPositionKind.audiobook => backend.getLiveAudiobookPosition(
+      key,
+      pin: pin,
+    ),
+  };
+
+  @override
+  Future<LivePositionPush> write(
+    String key,
+    PlaybackPosition value, {
+    required List<int> expected,
+  }) => switch (kind) {
+    PlaybackPositionKind.video => backend.putLiveVideoPosition(
+      key,
+      value.positionMs,
+      value.updatedAtMs,
+      expectedPositionsMs: expected,
+      pin: pin,
+    ),
+    PlaybackPositionKind.audiobook => backend.putLiveAudiobookPosition(
+      key,
+      value.positionMs,
+      value.updatedAtMs,
+      expectedPositionsMs: expected,
+      pin: pin,
+    ),
+  };
+}
+
+/// 播放位置的本端。视频：书架视频的位置在 `VideoBooks.lastPositionMs`，流式视频的位置
+/// 在 `video_remote_position_<uid>` pref，时间戳统一取 `_at_` pref；有声书：
+/// `audiobook_pos_<identity>` + `_at_` pref。比较后写入以时间戳 pref 为准
+/// （[FushiDatabase.runIfIntPrefUnchanged]，重读与写入同一事务，BUG-3537）。
+final class _PlaybackPositionLocal
+    implements RegisterLocalStore<String, PlaybackPosition> {
+  const _PlaybackPositionLocal(this._db, this._kind);
+
+  final FushiDatabase _db;
+  final PlaybackPositionKind _kind;
+
+  @override
+  String assetKeyOf(String key) => key;
+
+  @override
+  Future<PlaybackPosition> read(String key) async {
+    switch (_kind) {
       case PlaybackPositionKind.video:
         final VideoBookRow? row = await _db.getVideoBookByBookUid(key);
         final PlaybackPosition prefs = await readLocalRemoteVideoPosition(
@@ -219,507 +316,39 @@ class InterconnectPlaybackPositionSync {
     }
   }
 
-  /// 从整表偏好快照读本端位置（与 [localPosition] 同口径，零 SQL）。
-  ///
-  /// [prefs] 是 sweep 开头一次读齐的 `preferences`（[FushiDatabase.getAllPrefs]）；
-  /// [rowPositionMs] 是视频的 `VideoBooks.lastPositionMs`（无行 = null，有声书忽略）。
-  /// 只用于 sweep 的「已收敛则跳过」判定；需要落地时一律回到 [localPosition] 重读。
-  PlaybackPosition localPositionFromPrefs(
-    String key, {
-    required Map<String, String> prefs,
-    int? rowPositionMs,
-  }) {
-    int readInt(String prefKey) {
-      final String? raw = prefs[prefKey];
-      return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
-    }
-
-    switch (kind) {
-      case PlaybackPositionKind.video:
-        // 与 [localPosition] / 播放页开播同一份键对解码（BUG-4304）。
-        final PlaybackPosition prefsPosition =
-            localRemoteVideoPositionFromPrefs(prefs, key);
-        return (
-          positionMs: rowPositionMs ?? prefsPosition.positionMs,
-          updatedAtMs: prefsPosition.updatedAtMs,
-        );
-      case PlaybackPositionKind.audiobook:
-        return (
-          positionMs: readInt(audiobookPositionPrefKey(key)),
-          updatedAtMs: readInt(audiobookPositionAtPrefKey(key)),
-        );
-    }
-  }
-
-  /// 一次读齐本种类全部条目的基线与「待确认」基线（两条查询），供 sweep 在内存里
-  /// 判定 [isSettled]，免逐条 `getSyncBaseline`。
-  Future<PlaybackBaselineSnapshot> loadBaselineSnapshot() async {
-    await bind();
-    return (
-      baselines: await _db.getSyncBaselinesForDimension(_baseDim),
-      pending: await _db.getSyncBaselinesForDimension(_pendingDim),
-    );
-  }
-
-  /// [loadBaselineSnapshot] 的不等待版：会话已选定 host 才读，否则返回 null、不触发
-  /// 选路（库页卡片用，见 [displayPosition]）。
-  Future<PlaybackBaselineSnapshot?> loadBaselineSnapshotIfResolved() async {
-    if (!_backend.sessionResolved) return null;
-    return loadBaselineSnapshot();
-  }
-
-  /// 三方判定实际用的基线：记下的基线 [base]，或「已发出、尚未确认」的推送位置
-  /// [pending]——它正是 host 当前位置时，那次推送其实已在 host 提交（BUG-3528），
-  /// 按它判。[decide] 与 [displayPosition] 共用，两处不会各算各的。
-  static int? effectiveBaseline({
-    required int? base,
-    required int? pending,
-    required PlaybackPosition remote,
-  }) =>
-      pending != null &&
-          remote.updatedAtMs > 0 &&
-          pending == remote.positionMs &&
-          base != remote.positionMs
-      ? pending
-      : base;
-
-  /// 库页卡片上 [key] 这条该显示哪一端的位置：开播会从哪一端起播就显示哪一端
-  /// （BUG-4436）。与开播（[InterconnectRemotePlaybackSession.startPositionFor]）同
-  /// 一份 [resolvePlaybackPositionThreeWay]：host 单边前进 → host 值；本端单边前进
-  /// → 本端值；冲突（待弹窗裁决）→ 本端值，因为开播也从本端起；两端位置相同 →
-  /// 时间戳较新的那份（位置一样，戳只影响「最近观看」排序）。
-  ///
-  /// 只读：不提升 pending、不写基线。[remote] 是清单带回的 host 值（可能是几分钟前
-  /// 的快照）；开播时现读 host，host 在这期间变了两者才会不同。
-  static PlaybackPosition displayPosition({
-    required String key,
-    required PlaybackPosition local,
-    required PlaybackPosition remote,
-    required PlaybackBaselineSnapshot snapshot,
-  }) {
-    final BookProgressSyncAction action = resolvePlaybackPositionThreeWay(
-      local: local,
-      remote: remote,
-      basePositionMs: effectiveBaseline(
-        base: snapshot.baselines[key],
-        pending: snapshot.pending[key],
-        remote: remote,
-      ),
-    );
-    return switch (action) {
-      BookProgressSyncAction.applyRemote => remote,
-      BookProgressSyncAction.pushLocal ||
-      BookProgressSyncAction.conflict => local,
-      BookProgressSyncAction.synced =>
-        remote.updatedAtMs > local.updatedAtMs ? remote : local,
-    };
-  }
-
-  /// 两端已完全收敛、这一轮无事可做：位置与时间戳都相同、基线已等于该位置、
-  /// 没有「待确认」推送。
-  ///
-  /// 此时原路径是 [decide] → synced → [alignSynced]：不 PUT（时间戳相等）、不落
-  /// 本端（时间戳相等）、只把同一个值重写一遍基线并删一条不存在的待确认行——
-  /// 净效果为零，却是每条目每轮固定的读写。条件里任何一项不成立都
-  /// 不算收敛，调用方回到原路径逐条重读、判定、落地，语义不变。
-  static bool isSettled({
-    required PlaybackPosition local,
-    required PlaybackPosition remote,
-    required PlaybackBaselineSnapshot snapshot,
-    required String key,
-  }) {
-    if (snapshot.pending.containsKey(key)) return false;
-    if (local.positionMs != remote.positionMs ||
-        local.updatedAtMs != remote.updatedAtMs) {
-      return false;
-    }
-    final int recorded = local.positionMs < 0 ? 0 : local.positionMs;
-    return snapshot.baselines[key] == recorded;
-  }
-
-  /// 绑定的 host 端位置（host 无记录 → 0@0）；会话已换 host 时抛
-  /// [InterconnectHostChangedException]。
-  Future<PlaybackPosition> remotePosition(String key) async {
-    await bind();
-    return switch (kind) {
-      PlaybackPositionKind.video => _backend.getLiveVideoPosition(
-        key,
-        pin: _pin,
-      ),
-      PlaybackPositionKind.audiobook => _backend.getLiveAudiobookPosition(
-        key,
-        pin: _pin,
-      ),
-    };
-  }
-
-  /// 「已发出、尚未确认」推送位置的逻辑 dimension（BUG-3528）。
-  String get pendingDimension => '${dimension}_pending';
-
-  /// 会话仍连着绑定的 host（[InterconnectSyncBackend.verifyHostPin]），否则抛
-  /// [InterconnectHostChangedException]。会话已解析时不发请求。
-  Future<void> verifyBoundHost() async {
-    await bind();
-    await _backend.verifyHostPin(_pin!);
-  }
-
-  /// 与绑定的 host 上次达成一致的位置（毫秒）；没有基线返回 null。
-  Future<int?> baseline(String key) async {
-    await bind();
-    return _db.getSyncBaseline(key, _baseDim);
-  }
-
-  /// 三方判定的唯一入口：sweep 与冲突弹窗都走这里，不各自读基线。
-  ///
-  /// 与书籍版 `InterconnectBookProgressSync.decide` 同理（BUG-3528）：PUT 在 host
-  /// 端已提交、客户端却超时时基线没推进，下一轮会把 host 上本机自己的写入误判成
-  /// 对端改动。推送前记下的「待确认」位置若正是 host 当前位置，先提升为基线。
-  Future<BookProgressSyncAction> decide(
-    String key, {
-    required PlaybackPosition local,
-    required PlaybackPosition remote,
-  }) async {
-    final int? recorded = await baseline(key);
-    final int? base = effectiveBaseline(
-      base: recorded,
-      pending: await _db.getSyncBaseline(key, _pendingDim),
-      remote: remote,
-    );
-    if (base != null && base != recorded) await recordBaseline(key, base);
-    return resolvePlaybackPositionThreeWay(
-      local: local,
-      remote: remote,
-      basePositionMs: base,
-    );
-  }
-
-  /// 一条的完整 live 三方同步：重读本端 → [decide] → 推送 / 落地 / 对齐（BUG-4436）。
-  ///
-  /// sweep（`SyncOrchestrator._syncPositionsLive`）与播放页开播
-  /// （[InterconnectRemotePlaybackSession.startPositionFor]）共用这一份，开播不再另走
-  /// 一套 LWW。[remote] 是调用方刚从绑定的 host 读到的值，同时作推送的前置条件
-  /// （BUG-4432）。冲突时两端都不写，由调用方上报。调用方须已持有该条目的
-  /// [syncPlaybackPositionResource] 锁。
-  Future<PlaybackPositionSyncStep> syncOne(
-    String key, {
-    required PlaybackPosition remote,
-  }) async {
-    final PlaybackPosition local = await localPosition(key);
-    final BookProgressSyncAction action = await decide(
-      key,
-      local: local,
-      remote: remote,
-    );
-    final List<int> expected = <int>[remote.positionMs];
-    bool localChanged = false;
-    LivePushStatus? push;
-    switch (action) {
-      case BookProgressSyncAction.synced:
-        localChanged = await alignSynced(
-          key,
-          local: local,
-          remote: remote,
-          expectedRemotePositions: expected,
-        );
-      case BookProgressSyncAction.pushLocal:
-        push = (await pushLocal(
-          key,
-          local: local,
-          remote: remote,
-          expectedRemotePositions: expected,
-        )).status;
-      case BookProgressSyncAction.applyRemote:
-        localChanged = await applyRemote(key, remote, local: local);
-      case BookProgressSyncAction.conflict:
-        break;
-    }
-    return (
-      action: action,
-      local: local,
-      remote: remote,
-      localChanged: localChanged,
-      push: push,
-    );
-  }
-
-  /// 记下两端此刻达成一致的位置；同时作废「待确认」推送。
-  Future<void> recordBaseline(String key, int positionMs) async {
-    await bind();
-    await _db.setSyncBaseline(key, _baseDim, positionMs < 0 ? 0 : positionMs);
-    await _db.deleteSyncBaseline(key, _pendingDim);
-  }
-
-  /// 推送前记下「待确认」位置（见 [decide]）。先核对会话仍连着绑定的 host：换了
-  /// host 就不在这台 host 的作用域里留一条注定不会发出的「待确认」行。
-  Future<void> _recordPending(String key, int positionMs) {
-    _backend.checkHostPin(_pin!);
-    return _db.setSyncBaseline(
-      key,
-      _pendingDim,
-      positionMs < 0 ? 0 : positionMs,
-    );
-  }
-
-  /// 本端胜出：推给 host（时间戳不新于 host 时抬到 host + 1，见类头），**host 确认**
-  /// 停在推送位置后本端只对齐时间戳 pref、记基线（BUG-4431）。返回推送结局与推送
-  /// 的位置。
-  ///
-  /// 推送带前置条件「host 仍停在判定时读到的 [remote]」：
-  /// - [LivePushStatus.confirmed]：本端 `_at_` pref 对齐到 host 写后的戳，记基线；
-  /// - [LivePushStatus.rejected] / [LivePushStatus.superseded]：host 没采纳或判定后
-  ///   被第三台设备改写——删「待确认」行，不动本端、不记基线，下一轮按新事实重判；
-  /// - 抛异常（超时 / 断网）：不处理，「待确认」行保留，下一轮 [decide] 照 BUG-3528
-  ///   提升。
-  ///
-  /// 抬戳纪律与书籍版 `InterconnectBookProgressSync.pushLocal` 一致（BUG-3367 的
-  /// 书籍版补上了同一套防护）：抬出来的戳
-  /// 至少是 [nowMs]；host 已存的超限毒戳（[trustedStoredSyncStamp]）按 0 比较，
-  /// 结果再截到 [capFutureSyncStamp]——否则 `毒戳 + 1` 会写进本端 `_at_` pref，
-  /// host 却把上报戳截成 `now + 余量`，下一轮两端位置相同、本端戳更新 →
-  /// [alignSynced] 又 PUT 一次，每轮重复写。
-  ///
-  /// [expectedRemotePositions] 是前置条件：写者「判定时看到的 host 位置」。省略 =
-  /// `[remote.positionMs]`（sweep 判定读到的就是 [remote]）；冲突弹窗传弹窗展示给
-  /// 用户的对端值（BUG-4432）。调用方须持有该条目的
-  /// [syncPlaybackPositionResource] 锁。
-  Future<({LivePushStatus status, PlaybackPosition agreed})> pushLocal(
-    String key, {
-    required PlaybackPosition local,
-    required PlaybackPosition remote,
-    List<int>? expectedRemotePositions,
-    int? nowMs,
-  }) async {
-    await bind();
-    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final int remoteTs = trustedStoredSyncStamp(remote.updatedAtMs, nowMs: now);
-    int ts = local.updatedAtMs;
-    if (ts <= remoteTs) {
-      ts = remoteTs + 1;
-      if (now > ts) ts = now;
-    }
-    ts = capFutureSyncStamp(ts, nowMs: now);
-    final PlaybackPosition agreed = (
-      positionMs: local.positionMs,
-      updatedAtMs: ts,
-    );
-    await _recordPending(key, agreed.positionMs);
-    final LivePositionPush pushed = await _putLive(
-      key,
-      agreed,
-      expectedPositionsMs: expectedRemotePositions ?? <int>[remote.positionMs],
-    );
-    if (pushed.status != LivePushStatus.confirmed) {
-      await _dropPending(key);
-      return (status: pushed.status, agreed: agreed);
-    }
-    // host 可能把戳再抬过（前置条件命中时取 max(上报戳, 已存戳 + 1)），本端对齐到
-    // host 写后的那个戳，下一轮两端戳相同、不再重复对齐。
-    final int hostTs = capFutureSyncStamp(
-      pushed.hostNow?.updatedAtMs ?? ts,
-      nowMs: now,
-    );
-    if (hostTs != local.updatedAtMs) {
-      // 比较后写入（BUG-3537）：PUT 期间本端断点若已被改写，抬戳作废，本端留着
-      // 更新的那份，下一轮照常再推；host 已确认停在 [agreed]，基线照记。
-      await _db.runIfIntPrefUnchanged(
-        stampKey: _localAtPrefKey(key),
-        expectedStamp: local.updatedAtMs,
-        write: () => _db.setPrefTyped<int>(_localAtPrefKey(key), hostTs),
-      );
-    }
-    await recordBaseline(key, agreed.positionMs);
-    return (status: LivePushStatus.confirmed, agreed: agreed);
-  }
-
-  /// 播放页实时上报（节流回调）：本端位置 [live] 已由播放页写进本地 pref，这里推给
-  /// host，**host 确认**后把基线推进到上报位置（BUG-4431）。
-  ///
-  /// 与 sweep 共用这一入口而不是播放页裸调 `putRemoteVideoPosition`：实时上报本身
-  /// 就是「两端在这个位置达成一致」，不推进基线的话，A 串流到 600（host=600、基线
-  /// 仍停在旧的 100）→ B 从 600 接着看到 900 → A 下轮 sweep 见 local=600 ≠ 基线、
-  /// remote=900 ≠ 基线，会把顺序接力误判成两端分叉而弹冲突（BUG-3367）。
-  ///
-  /// 前置条件 = 基线与「待确认」位置里非空的那些：host 仍停在两端上次一致的位置（或
-  /// 本机上一次已发出的位置）上，说明期间没有别的设备写过，上报可以接续推进——即使
-  /// host 的戳因时钟差比本机新（V-C3）。host 已被第三台设备改写 → 不写、不记基线，
-  /// 返回 [LiveReportResult.held]，交给下一轮 sweep 判定。
-  ///
-  /// 两者都没有（这一条从未同步过）：现读 host 跑一次 [decide]——`synced` 只记基线，
-  /// `pushLocal` 以读到的 host 位置为前置条件推送，`applyRemote` / `conflict` 不写
-  /// （播放中不把 host 值落到本端），返回 held。
-  ///
-  /// 整段在该条目的 [syncPlaybackPositionResource] 锁里（BUG-4432）：锁罩住网络往返，
-  /// host 上的写入顺序与基线的写入顺序一致——否则先确认的写可能后记基线，把基线
-  /// 倒退；sweep / 弹窗也不会拿各自的旧判定与它交错落地。播放页的每秒上报经
-  /// [LivePositionReporter] 合并，积压不超过每条一个在途 + 一个待发。
-  Future<LiveReportResult> reportLive(
-    String key,
-    PlaybackPosition live,
-  ) async => (await _reportLiveLocked(key, live)).result;
-
-  /// [reportLive] 的本体；同时带回锁内最后读到的基线（held 时 [LivePositionReporter]
-  /// 记下它，基线被 sweep / 弹窗改写后才恢复上报）。
-  Future<({LiveReportResult result, int? baseline})> _reportLiveLocked(
-    String key,
-    PlaybackPosition live,
-  ) => syncResourceLocks.withResources(<String>{
-    syncPlaybackPositionResource(kind, key),
-  }, () => _reportLiveUnlocked(key, live));
-
-  Future<({LiveReportResult result, int? baseline})> _reportLiveUnlocked(
-    String key,
-    PlaybackPosition live,
-  ) async {
-    final int? base = await baseline(key);
-    final int? pending = await _db.getSyncBaseline(key, _pendingDim);
-    final List<int> expected = <int>[
-      if (base != null) base,
-      if (pending != null && pending != base) pending,
-    ];
-    if (expected.isEmpty) {
-      final PlaybackPosition remote = await remotePosition(key);
-      switch (await decide(key, local: live, remote: remote)) {
-        case BookProgressSyncAction.synced:
-          await recordBaseline(key, live.positionMs);
-          return (
-            result: LiveReportResult.confirmed,
-            baseline: live.positionMs,
-          );
-        case BookProgressSyncAction.pushLocal:
-          expected.add(remote.positionMs);
-        case BookProgressSyncAction.applyRemote:
-        case BookProgressSyncAction.conflict:
-          // decide 可能刚把「待确认」提升成基线：held 记的是此刻的基线。
-          return (result: LiveReportResult.held, baseline: await baseline(key));
-      }
-    }
-    await _recordPending(key, live.positionMs);
-    final LivePositionPush pushed = await _putLive(
-      key,
-      live,
-      expectedPositionsMs: expected,
-    );
-    if (pushed.status != LivePushStatus.confirmed) {
-      await _dropPending(key);
-      return (result: LiveReportResult.held, baseline: base);
-    }
-    await recordBaseline(key, live.positionMs);
-    return (result: LiveReportResult.confirmed, baseline: live.positionMs);
-  }
-
-  /// host 胜出：落回本端，记基线。返回是否真的落地。
-  ///
-  /// [local] 是判定时读到的本端断点。落地是「比较后写入」（BUG-3537，与书籍版
-  /// `InterconnectBookProgressSync.applyRemote` 同纪律）：判定前刚走过一次网络读
-  /// host，这期间本机播放器或本机作为互联 host 收到的对端 PUT 可能已写进更新的
-  /// 断点；本端时间戳一变就不落地、不记基线，交给下一轮重新判定。
-  ///
-  /// 落到本端的时间戳截到 [capFutureSyncStamp]：host 上的超限毒戳不进本端
-  /// `_at_` pref（视频还会写进 `lastPlayedAt`）。
-  Future<bool> applyRemote(
-    String key,
-    PlaybackPosition remote, {
-    required PlaybackPosition local,
-  }) async {
-    await bind();
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final bool landed = await _writeLocalIfUnchanged(key, (
-      positionMs: remote.positionMs,
-      updatedAtMs: capFutureSyncStamp(remote.updatedAtMs, nowMs: now),
-    ), expected: local);
-    if (landed) await recordBaseline(key, remote.positionMs);
-    return landed;
-  }
-
-  /// 两端位置一致、只是时间戳不同：把较新的时间戳对齐到另一端（沿用此前 LWW 路径
-  /// 的对齐写法），记基线。返回本端是否被改写。
-  ///
-  /// 比较用 host 的可信戳（[trustedStoredSyncStamp]）：host 上的超限毒戳按 0，
-  /// 本端胜出、把本端戳推给 host，本端不会被对齐成毒戳。
-  ///
-  /// [expectedRemotePositions] 同 [pushLocal]（省略 = `[remote.positionMs]`）；调用方
-  /// 须持有该条目的 [syncPlaybackPositionResource] 锁。
-  Future<bool> alignSynced(
-    String key, {
-    required PlaybackPosition local,
-    required PlaybackPosition remote,
-    List<int>? expectedRemotePositions,
-  }) async {
-    await bind();
-    final int remoteTs = trustedStoredSyncStamp(
-      remote.updatedAtMs,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    bool localChanged = false;
-    if (local.updatedAtMs > remoteTs) {
-      // 位置相同、只推本端较新的戳；host 判定后被改写（superseded）则这次判定作废，
-      // 不记基线。host 拒收（rejected）不影响「两端位置一致」这一事实，基线照记。
-      final LivePositionPush pushed = await _putLive(
-        key,
-        local,
-        expectedPositionsMs:
-            expectedRemotePositions ?? <int>[remote.positionMs],
-      );
-      if (pushed.status == LivePushStatus.superseded) {
-        await _dropPending(key);
-        return false;
-      }
-    } else if (remoteTs > local.updatedAtMs) {
-      // 比较后写入（BUG-3537）：判定后本端被改写就不对齐。
-      localChanged = await _writeLocalIfUnchanged(key, remote, expected: local);
-    }
-    await recordBaseline(key, local.positionMs);
-    return localChanged;
-  }
-
-  /// 删「待确认」行：这次推送 host 明确没采纳（BUG-4431），它不再携带信息。
-  Future<void> _dropPending(String key) =>
-      _db.deleteSyncBaseline(key, _pendingDim);
-
-  /// 带前置条件的 live 写入（[InterconnectSyncBackend.putLiveVideoPosition]）。
-  Future<LivePositionPush> _putLive(
-    String key,
-    PlaybackPosition p, {
-    required List<int> expectedPositionsMs,
-  }) => switch (kind) {
-    PlaybackPositionKind.video => _backend.putLiveVideoPosition(
-      key,
-      p.positionMs,
-      p.updatedAtMs,
-      expectedPositionsMs: expectedPositionsMs,
-      pin: _pin,
-    ),
-    PlaybackPositionKind.audiobook => _backend.putLiveAudiobookPosition(
-      key,
-      p.positionMs,
-      p.updatedAtMs,
-      expectedPositionsMs: expectedPositionsMs,
-      pin: _pin,
-    ),
-  };
-
-  String _localAtPrefKey(String key) => switch (kind) {
+  String _atPrefKey(String key) => switch (_kind) {
     PlaybackPositionKind.video => videoRemotePositionAtPrefKey(key),
     PlaybackPositionKind.audiobook => audiobookPositionAtPrefKey(key),
   };
 
-  /// 本端落地的唯一写口：仅当本端时间戳 pref 仍是判定时读到的 [expected] 才写
-  /// （[FushiDatabase.runIfIntPrefUnchanged]，重读与写入同一事务，BUG-3537）。
-  Future<bool> _writeLocalIfUnchanged(
+  @override
+  Future<bool> landIfUnchanged(
     String key,
-    PlaybackPosition p, {
+    PlaybackPosition value, {
     required PlaybackPosition expected,
   }) => _db.runIfIntPrefUnchanged(
-    stampKey: _localAtPrefKey(key),
+    stampKey: _atPrefKey(key),
     expectedStamp: expected.updatedAtMs,
-    write: () => _writeLocal(key, p),
+    write: () => _writeLocal(key, value),
+  );
+
+  /// 只写时间戳 pref（见类头 BUG-1542）。
+  @override
+  Future<void> restampIfUnchanged(
+    String key,
+    PlaybackPosition landed, {
+    required PlaybackPosition expected,
+  }) => _db.runIfIntPrefUnchanged(
+    stampKey: _atPrefKey(key),
+    expectedStamp: expected.updatedAtMs,
+    write: () => _db.setPrefTyped<int>(_atPrefKey(key), landed.updatedAtMs),
   );
 
   /// 把对端位置落到本端。视频写回 pref 键对，并**仅当本地有 VideoBooks 行时**
   /// 写穿 `lastPositionMs`（流式视频不强建行污染书架）；`playedAt` 用**对端的**
   /// 时刻而不是 now（BUG-1542）。
   Future<void> _writeLocal(String key, PlaybackPosition p) async {
-    switch (kind) {
+    switch (_kind) {
       case PlaybackPositionKind.video:
         await _db.setPrefTyped<int>(
           videoRemotePositionPrefKey(key),
@@ -874,8 +503,10 @@ class LivePositionReporter {
       if (await sync.baseline(key) == _held[key]) return;
       _held.remove(key);
     }
-    final ({LiveReportResult result, int? baseline}) r = await sync
-        ._reportLiveLocked(key, live);
+    final ({LiveReportResult result, int? baseline}) r = await sync.reportLive(
+      key,
+      live,
+    );
     if (r.result == LiveReportResult.held) {
       _held[key] = r.baseline;
     }
@@ -935,7 +566,7 @@ class InterconnectRemotePlaybackSession {
   ///   上报自动恢复。
   ///
   /// 网络失败 / 会话换了 host 时才求 [fallback]（离线照常能播），之后的上报照
-  /// [InterconnectPlaybackPositionSync.reportLive] 的规则走。[fallback] 惰性求值：
+  /// [RegisterSyncKernel.reportLive] 的规则走。[fallback] 惰性求值：
   /// 判定成功时不算回退值——播放页的回退值本身要读库 / 清单，不该在每次开播前白算，
   /// 更不该再问一次 host（离线时多等一轮超时）。
   Future<int> startPositionFor(
@@ -944,9 +575,10 @@ class InterconnectRemotePlaybackSession {
   }) async {
     final InterconnectPlaybackPositionSync sync = _reporter._sync;
     try {
-      return await syncResourceLocks.withResources(<String>{
-        syncPlaybackPositionResource(sync.kind, key),
-      }, () => _startPositionLocked(sync, key));
+      return await sync.withEntryLock(
+        key,
+        () => _startPositionLocked(sync, key),
+      );
     } on InterconnectHostChangedException catch (e) {
       _reporter._rebind(sync);
       debugPrint('[sync] remote playback start "$key": $e');
@@ -960,21 +592,21 @@ class InterconnectRemotePlaybackSession {
     InterconnectPlaybackPositionSync sync,
     String key,
   ) async {
-    final PlaybackPosition remote = await sync.remotePosition(key);
-    final PlaybackPositionSyncStep step = await sync.syncOne(
+    final PlaybackPosition remote = await sync.remoteValue(key);
+    final RegisterSyncStep<PlaybackPosition> step = await sync.syncOne(
       key,
       remote: remote,
     );
     final int start;
     switch (step.action) {
-      case BookProgressSyncAction.applyRemote:
+      case RegisterSyncAction.applyRemote:
         start = step.localChanged
             ? remote.positionMs
-            : (await sync.localPosition(key)).positionMs;
-      case BookProgressSyncAction.pushLocal:
-      case BookProgressSyncAction.synced:
+            : (await sync.localValue(key)).positionMs;
+      case RegisterSyncAction.pushLocal:
+      case RegisterSyncAction.synced:
         start = step.local.positionMs;
-      case BookProgressSyncAction.conflict:
+      case RegisterSyncAction.conflict:
         _reporter._held[key] = await sync.baseline(key);
         return step.local.positionMs < 0 ? 0 : step.local.positionMs;
     }

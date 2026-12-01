@@ -28,6 +28,9 @@ import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_stamp.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart'
+    show LivePushStatus;
 import 'package:fushi_engine/media/video/bluray/bluray_angle.dart'
     show parseBlurayAnglePath;
 import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
@@ -1887,19 +1890,6 @@ class InterconnectHostChangedException implements Exception {
   @override
   String toString() =>
       'InterconnectHostChangedException: session moved off $expected';
-}
-
-/// 三方同步一次 live 写入的结局（BUG-4431）。
-enum LivePushStatus {
-  /// host 确认停在上报位置：调用方可以记基线。
-  confirmed,
-
-  /// host 没采纳（较新戳胜出 / 条目不存在 / 回执不可识别）：不记基线。
-  rejected,
-
-  /// host 此刻的值已不是判定时读到的那份（对端在判定后又写过）：不写、不记基线，
-  /// 交给下一轮按新事实重新判定。
-  superseded,
 }
 
 /// 一条 live 播放位置：毫秒位置 + host 记下的时间戳。

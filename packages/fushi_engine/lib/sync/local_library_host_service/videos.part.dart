@@ -830,7 +830,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   }
 
   /// 带回执与可选前置条件的视频断点写入（BUG-4431，[LivePositionWriteHost]）。判定
-  /// 口径只在 [resolveLivePositionWrite] 一处；host 当前值取 [getVideoPosition]
+  /// 口径只在 [resolveRegisterWrite] 一处；host 当前值取 [getVideoPosition]
   /// （与清单同一派生函数，BUG-4430）。存在性闸门在端点（404），这里不重复。
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
     String id,
@@ -854,11 +854,11 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           LiveWriteResult result,
           ({int positionMs, int updatedAtMs}) next,
         })
-        decision = resolveLivePositionWrite(
+        decision = resolveRegisterWrite(
+          kPlaybackPositionRegister,
           current: current,
-          positionMs: positionMs,
-          updatedAtMs: updatedAtMs,
-          expectedPositionsMs: expectedPositionsMs,
+          incoming: (positionMs: positionMs, updatedAtMs: updatedAtMs),
+          expected: expectedPositionsMs,
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
         if (decision.result == LiveWriteResult.applied) {

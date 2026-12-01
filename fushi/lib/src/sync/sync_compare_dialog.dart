@@ -64,6 +64,8 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/sync/synced_book_import.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 enum SyncChoice { skip, useLocal, useRemote }
 
@@ -158,7 +160,7 @@ class SyncCompareEntry {
   /// 来自 host DB（`/api/library/books/<key>/progress`）而不是 WebDAV 文件箱，
   /// 冲突 / 方向 / 应用都按它走：文件箱里 `progress_*.json` 只有 client 自己写、
   /// host 从不读回，对互联通道它描述不了「host 与本机的分歧」。
-  final BookProgressSyncAction? liveAction;
+  final RegisterSyncAction? liveAction;
 
   /// 加载时 live 探测读到的本机 / host 书进度（[liveAction] 的判定输入，BUG-4432）。
   /// 「应用」按用户**在这一行看到的** host 值落地：选本机时它是推送的前置条件，
@@ -181,34 +183,35 @@ class SyncCompareEntry {
   bool get hasRemote => remoteUpdatedAt != null;
 
   /// 冲突 = 双边都偏离共同祖先 base（真分叉），不再是简单的时间戳不等。
-  /// 单边改动（一边等于 base）由 [resolveProgressSync] 判为自动方向，不算冲突。
+  /// 单边改动（一边等于 base）由 [decideFileBoxProgress] 判为自动方向，不算冲突。
   /// 互联 live 行按位置基线三方判定（[liveAction]，BUG-2506）。
   bool get hasConflict => !syncsBookProgress
       ? false
       : liveAction != null
-      ? liveAction == BookProgressSyncAction.conflict
-      : resolveProgressSync(
-          local: localUpdatedAt,
-          remote: remoteUpdatedAt,
-          base: base,
-        ).isConflict;
+      ? liveAction == RegisterSyncAction.conflict
+      : decideFileBoxProgress(
+              local: localUpdatedAt,
+              remote: remoteUpdatedAt,
+              base: base,
+            ) ==
+            RegisterSyncAction.conflict;
   bool get isSynced => !syncsBookProgress
       ? true
       : liveAction != null
-      ? liveAction == BookProgressSyncAction.synced
+      ? liveAction == RegisterSyncAction.synced
       : hasLocal && hasRemote && localUpdatedAt == remoteUpdatedAt;
   bool get needsManualChoice => hasConflict;
 
   SyncDirection get autoDirection {
     if (!syncsBookProgress) return SyncDirection.synced;
     switch (liveAction) {
-      case BookProgressSyncAction.synced:
+      case RegisterSyncAction.synced:
         return SyncDirection.synced;
-      case BookProgressSyncAction.pushLocal:
+      case RegisterSyncAction.pushLocal:
         return SyncDirection.exportToTtu;
-      case BookProgressSyncAction.applyRemote:
+      case RegisterSyncAction.applyRemote:
         return SyncDirection.importFromTtu;
-      case BookProgressSyncAction.conflict:
+      case RegisterSyncAction.conflict:
       case null:
         break;
     }
@@ -473,7 +476,7 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
             db: db,
             backend: host!,
             kind: PlaybackPositionKind.audiobook,
-          ).localPosition(liveAudioKey);
+          ).localValue(liveAudioKey);
           localAudioMs = liveLocalAudio.positionMs;
         } else {
           localAudioMs = await repo.getAudiobookPosition(local.bookKey);
@@ -516,10 +519,10 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
     // 并挂在远端名下（见上方 fileBoxBaseDimension），与 SyncManager 读写的是同一行。
     final int? base = fileBoxBaseDimension == null
         ? null
-        : await db.getSyncBaseline(
-            sanitizeTtuFilename(title),
+        : await fileBoxProgressBaselines(
+            db,
             fileBoxBaseDimension,
-          );
+          ).read(sanitizeTtuFilename(title));
 
     // 互联 live 行：远端进度 / 时间戳换成 host DB 的（BUG-2506）；host 无记录时
     // 远端显示「无数据」而不是文件箱里 client 自己上次导出的旧值。
@@ -803,7 +806,7 @@ class _LiveProgressRow {
 
   final RemoteBookProgress local;
   final RemoteBookProgress remote;
-  final BookProgressSyncAction action;
+  final RegisterSyncAction action;
 }
 
 /// 取一本书的 host 进度并做三方判定；网络失败返回 null（这一行退回文件箱口径，
@@ -813,8 +816,8 @@ Future<_LiveProgressRow?> _fetchLiveProgress(
   EpubBookRow book,
 ) async {
   try {
-    final RemoteBookProgress remote = await sync.remoteProgress(book);
-    final RemoteBookProgress local = await sync.localProgress(book);
+    final RemoteBookProgress remote = await sync.remoteValue(book);
+    final RemoteBookProgress local = await sync.localValue(book);
     return _LiveProgressRow(
       local: local,
       remote: remote,
@@ -1327,8 +1330,8 @@ Future<SyncApplyOutcome> _applyLiveChoice({
 /// 有声书断点在对比弹窗「应用」时走它自己的三方判定（BUG-4433），不跟随用户对
 /// 书进度的选择：书与有声书是两个维度，各自的基线、各自的分叉。
 ///
-/// - 单边变化（[BookProgressSyncAction.pushLocal] / [BookProgressSyncAction.applyRemote]
-///   / [BookProgressSyncAction.synced]）按三方结论落地，与这一行的选择无关——与
+/// - 单边变化（[RegisterSyncAction.pushLocal] / [RegisterSyncAction.applyRemote]
+///   / [RegisterSyncAction.synced]）按三方结论落地，与这一行的选择无关——与
 ///   sweep 同一结论，前置条件是这次重读的 host 值。
 /// - 真分叉：只有重读的 host 值仍是用户在这一行看到的 [seenRemote] 时才按这一行的
 ///   选择落地；host 期间又变了（或加载时没读到 host 断点）就两端都不动、基线不动，
@@ -1342,40 +1345,40 @@ Future<bool> _applyLiveAudioChoice({
   required PlaybackPosition? seenRemote,
   required bool useLocal,
 }) async {
-  final PlaybackPosition local = await audio.localPosition(audiobookKey);
-  final PlaybackPosition remote = await audio.remotePosition(audiobookKey);
-  final BookProgressSyncAction action = await audio.decide(
+  final PlaybackPosition local = await audio.localValue(audiobookKey);
+  final PlaybackPosition remote = await audio.remoteValue(audiobookKey);
+  final RegisterSyncAction action = await audio.decide(
     audiobookKey,
     local: local,
     remote: remote,
   );
   switch (action) {
-    case BookProgressSyncAction.synced:
+    case RegisterSyncAction.synced:
       return audio.alignSynced(
         audiobookKey,
         local: local,
         remote: remote,
-        expectedRemotePositions: <int>[remote.positionMs],
+        expected: <int>[remote.positionMs],
       );
-    case BookProgressSyncAction.pushLocal:
+    case RegisterSyncAction.pushLocal:
       // BUG-4431：host 确认采纳才算写成功。
       return (await audio.pushLocal(
             audiobookKey,
             local: local,
             remote: remote,
-            expectedRemotePositions: <int>[remote.positionMs],
+            expected: <int>[remote.positionMs],
           )).status ==
           LivePushStatus.confirmed;
-    case BookProgressSyncAction.applyRemote:
+    case RegisterSyncAction.applyRemote:
       return audio.applyRemote(audiobookKey, remote, local: local);
-    case BookProgressSyncAction.conflict:
+    case RegisterSyncAction.conflict:
       if (seenRemote == null || seenRemote != remote) return false;
       if (useLocal) {
         return (await audio.pushLocal(
               audiobookKey,
               local: local,
               remote: remote,
-              expectedRemotePositions: <int>[seenRemote.positionMs],
+              expected: <int>[seenRemote.positionMs],
             )).status ==
             LivePushStatus.confirmed;
       }
@@ -1407,8 +1410,8 @@ Future<bool> _applyLiveProgressChoice({
   );
   await sync.bind();
   _requireSeenHost(sync.pin, entry.liveHostPin);
-  final RemoteBookProgress local = await sync.localProgress(book);
-  final RemoteBookProgress remote = await sync.remoteProgress(book);
+  final RemoteBookProgress local = await sync.localValue(book);
+  final RemoteBookProgress remote = await sync.remoteValue(book);
   final RemoteBookProgress? seen = entry.liveRemoteProgress;
   if (useLocal) {
     if (local.updatedAtMs <= 0) return false;

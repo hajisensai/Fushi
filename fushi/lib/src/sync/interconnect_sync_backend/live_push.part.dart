@@ -221,7 +221,7 @@ mixin _LivePushEndpoints
   }
 
   /// 兼容层发给旧 host 的上报戳：模拟新 host「前置条件命中就不按戳拒收」的口径
-  /// （[resolveLivePositionWrite]）——前置 GET 已核对 host 停在期望位置上，上报戳
+  /// （[resolveRegisterWrite]）——前置 GET 已核对 host 停在期望位置上，上报戳
   /// 不新于 host 已存可信戳（[trustedStoredSyncStamp]）时抬到「已存戳 + 1」，再截到
   /// [capFutureSyncStamp]。不抬的话旧 host 按 LWW 拒收时钟偏慢设备的每一次上报，
   /// 实时上报整场 held（BUG-4431 评审 correctness-1）。
