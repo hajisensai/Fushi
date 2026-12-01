@@ -503,13 +503,13 @@ void main() {
         isTrue,
         reason: '最外层兜底必须按 universal 解析 globalBack',
       );
-      // 唯一允许残留的硬编码 Escape 判定：注册表缺席（测试宿主）时的降级，以及
-      // 「Esc 落在弹层上让给框架」那一条既有语义。
+      // 唯一允许残留的硬编码 Escape 判定：「Esc 落在弹层上让给框架」那一条既有语义。
+      // 注册表缺席不再降级成硬编码 Escape——宿主必挂注册表，缺了就抛（BUG-5644）。
       expect(
         'LogicalKeyboardKey.escape'.allMatches(code).length,
-        2,
+        1,
         reason:
-            '硬编码 Escape 只允许出现在无注册表降级 + 弹层让路两处；'
+            '硬编码 Escape 只允许出现在弹层让路一处；'
             '多出来的就是又一条改不动的隐形返回路径',
       );
     });

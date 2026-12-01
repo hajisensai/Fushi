@@ -150,13 +150,13 @@ void main() {
 
     // 默认装机的形状：只有主源（AniDB），没有 TMDB key。[tmdb] 非 null = 这台主机
     // 配了 TMDB（调用方同时把 key 写进 [config]，补刮账本的指纹取自它）。
-    ServerVideoScrape build({
+    Future<ServerVideoScrape> build({
       AiVideoIdentityAdvisor? advisor,
       VideoScrapeSweepLedger? ledger,
       _RecordingProvider? tmdb,
-    }) => ServerVideoScrape(
+    }) async => ServerVideoScrape(
       db: db,
-      prefs: ServerPrefs(db),
+      prefs: await ServerPrefs.open(db),
       config: () => config,
       ledger: ledger ?? VideoScrapeSweepLedger(),
       coordinatorFactory: (scrapeConfig) => VideoSourceScrapeCoordinator(
@@ -182,7 +182,7 @@ void main() {
     test('扫描进来的作品交给刮削器（带作品标题问资料源）', () async {
       writeSeries('Frieren', 3);
       await scan();
-      final ServerVideoScrape scrape = build();
+      final ServerVideoScrape scrape = await build();
       addTearDown(scrape.close);
 
       await scrape.sweep();
@@ -200,7 +200,7 @@ void main() {
     test('补刮结果里的 pending 是这一批跑完之后的数，不是发批次前算的那份', () async {
       writeSeries('Frieren', 3);
       await scan();
-      final ServerVideoScrape scrape = build();
+      final ServerVideoScrape scrape = await build();
       addTearDown(scrape.close);
       final String workKey = await onlyPendingId(scrape);
       // 批次进行中这部作品离开了待确认清单。真实场景是它被认出来；这里用「忽略」
@@ -225,7 +225,7 @@ void main() {
         'AI 识别有 AI 时是 not identified', () async {
       writeSeries('Frieren', 3);
       await scan();
-      final ServerVideoScrape scrape = build(advisor: _NoIdeaAdvisor());
+      final ServerVideoScrape scrape = await build(advisor: _NoIdeaAdvisor());
       addTearDown(scrape.close);
       expect(scrape.scrapeConfig.tmdbApiKey, isEmpty);
       final String workKey = await onlyPendingId(scrape);
@@ -269,7 +269,7 @@ void main() {
       VideoScrapeSweepLedger ledger() =>
           VideoScrapeSweepLedger(file: ledgerFile);
 
-      final ServerVideoScrape first = build(ledger: ledger());
+      final ServerVideoScrape first = await build(ledger: ledger());
       await first.sweep();
       expect(
         (await first.pendingWorks()).single['status'],
@@ -280,7 +280,7 @@ void main() {
       expect(askedOnce, greaterThan(0));
 
       // 重启、配置没变：账本还认这次「试过没中」。
-      final ServerVideoScrape unchanged = build(ledger: ledger());
+      final ServerVideoScrape unchanged = await build(ledger: ledger());
       await unchanged.sweep();
       unchanged.close();
       expect(provider.searchedTitles, hasLength(askedOnce));
@@ -290,7 +290,10 @@ void main() {
       final _RecordingProvider tmdb = _RecordingProvider(
         kind: VideoMetadataProviderKind.tmdb,
       );
-      final ServerVideoScrape withKey = build(ledger: ledger(), tmdb: tmdb);
+      final ServerVideoScrape withKey = await build(
+        ledger: ledger(),
+        tmdb: tmdb,
+      );
       addTearDown(withKey.close);
       expect(withKey.scrapeConfig.tmdbApiKey, 'test-key');
       final VideoScrapeSweepRound round = await withKey.sweep();
@@ -302,7 +305,7 @@ void main() {
     test('这台主机没有装配 AI：AI 识别没认出来 → failed（AI 没被问到）', () async {
       writeSeries('Frieren', 3);
       await scan();
-      final ServerVideoScrape scrape = build();
+      final ServerVideoScrape scrape = await build();
       addTearDown(scrape.close);
 
       expect(scrape.aiIdentityAvailable, isFalse);
@@ -317,7 +320,7 @@ void main() {
     test('资料源出错：协调器只把错记进报告、不抛 → 补刮任务与 AI 识别任务都是 failed', () async {
       writeSeries('Frieren', 3);
       await scan();
-      final ServerVideoScrape scrape = build(advisor: _NoIdeaAdvisor());
+      final ServerVideoScrape scrape = await build(advisor: _NoIdeaAdvisor());
       addTearDown(scrape.close);
       final String workKey = await onlyPendingId(scrape);
       provider.failure = StateError('provider exploded');
@@ -350,7 +353,7 @@ void main() {
       writeSeries('Frieren', 2);
       await scan();
       config = config.copyWith(scanScrape: false);
-      final ServerVideoScrape scrape = build();
+      final ServerVideoScrape scrape = await build();
       addTearDown(scrape.close);
 
       await scrape.sweep();
@@ -360,7 +363,7 @@ void main() {
     });
 
     test('TMDB key：配置文件优先，其次偏好表；都没有就是空（服务端没有内置 key）', () async {
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       expect(resolveServerTmdbApiKey(config, prefs), isEmpty);
       await prefs.setPref('video_scraper_tmdb_api_key', 'from-prefs');
       expect(resolveServerTmdbApiKey(config, prefs), 'from-prefs');

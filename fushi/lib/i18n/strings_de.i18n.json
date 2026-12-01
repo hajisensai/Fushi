@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Gekoppelte Geräte",
   "sync_password": "Passwort",
   "sync_peer_book_delete_confirm": "„$name“ vom Partnergerät löschen? Die dortigen Dateien und der Lesefortschritt werden endgültig entfernt, und auf diesem Gerät liegt keine Kopie. Dies kann nicht rückgängig gemacht werden.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Sammlungen",
   "sync_peer_gap_dim_deletion_tombstones": "Auf dem Host vorgenommene Löschungen",
   "sync_peer_gap_dim_local_audio": "Lokales Audio (nur nach Anzeigename zugeordnet)",

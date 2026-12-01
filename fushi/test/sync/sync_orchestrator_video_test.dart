@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/cloud_remote_video_client.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
@@ -30,13 +31,10 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncVideoFiles: syncVideoFiles,
-  syncDictionary: false,
+  enabled: <SyncToggle>{
+    SyncToggle.favorites,
+    if (syncVideoFiles) SyncToggle.videoFiles,
+  },
 );
 
 /// Seeds one local-file video book with a real file on disk. Returns its uid.

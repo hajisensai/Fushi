@@ -24,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show capFutureSyncStamp, trustedStoredSyncStamp;
 import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart'
     show readJsonObjectBody;
 import 'package:shelf/shelf.dart' as shelf;
@@ -165,6 +166,7 @@ Map<String, Object?> encodeMangaChapterStates(
 };
 
 /// [encodeMangaChapterStates] 的逆；形态不对 → [FormatException]。空章 key 丢弃。
+@remoteJsonParser
 Map<String, RemoteMangaChapterState> decodeMangaChapterStates(Object? json) {
   if (json is! Map) {
     throw const FormatException('manga chapter states: expected an object');

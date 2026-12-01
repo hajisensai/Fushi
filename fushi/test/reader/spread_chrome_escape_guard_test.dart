@@ -262,10 +262,11 @@ void main() {
   group('spreadMode 默认不再自动进双页 (BUG-1280)', () {
     late FushiDatabase db;
 
-    setUp(() {
+    setUp(() async {
       db = FushiDatabase.forTesting(
         DatabaseConnection(NativeDatabase.memory()),
       );
+      await db.prefsCore.load();
     });
 
     tearDown(() async {

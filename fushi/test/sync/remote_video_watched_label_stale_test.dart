@@ -24,6 +24,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
@@ -167,15 +168,10 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
     final SyncRunReport report = SyncRunReport();
-    await orch.syncVideoProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
 
     // 修复前卡片直接显示清单快照：40 s。
@@ -529,15 +525,10 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
     final SyncRunReport report = SyncRunReport();
-    await orch.syncVideoProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.videoPositionsReceived, 1);
     await _settle();

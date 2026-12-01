@@ -47,7 +47,7 @@ Future<void> main() async {
     final ServerConfig config = ServerConfig.defaults(
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(port: 0, bind: bind, tls: false, p2p: p2p);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
     final HeadlessHost h = HeadlessHost(

@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 小说阅读器快捷设置 › 查词：弹窗宽高调整（用户 2026-10-05）。
 ///

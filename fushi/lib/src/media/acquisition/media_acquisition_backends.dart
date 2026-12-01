@@ -127,7 +127,7 @@ class DiscoveryAcquisitionBackend implements MediaAcquisitionBackend {
           DiscoveryRequest(kind: kind, query: query),
           disabledSourceIds: appModel.discoveryDisabledSourceIds,
         );
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
         ErrorLogService.instance.log(
           'MediaAcquisition.discovery',
           error,
@@ -298,7 +298,7 @@ class MihonMangaAcquisitionBackend implements MediaAcquisitionBackend {
           t.manga_series_download_all_queued(count: pending.length),
         ),
       ]);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       return DownloadStartResult.failed(<DownloadStartNotice>[
         DownloadStartNotice.error(
           describeOnlineSourceError(

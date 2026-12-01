@@ -34,6 +34,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/shortcut_scope.dart';
 
 const String _kDir = 'D:/lib';
 
@@ -139,11 +140,13 @@ Future<void> _pump(
         ...overrides,
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: _theme(),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: home,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: _theme(),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: home,
+          ),
         ),
       ),
     ),

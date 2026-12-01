@@ -1479,21 +1479,12 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// （`popup_main.dart` / `floating_dict_main.dart`）里它**恒为 null**：任何直接
   /// 读它的判据在 app 外查词时都会静默退化成「用户什么都没配」。
   ///
-  /// 没有活着的阅读器时退到 DB 背书的实例。注意必须**同时**灌 prefs 快照
-  /// （[ReaderSettings.applyPrefsSnapshot]）：`ReaderSettings(db)` 的内存缓存是空
-  /// 的，且所有读取器都是同步 getter、不会自己回源，只 new 一个出来等于返回一份
-  /// 「所有设置都是默认值」的假设置。快照取自 [AppModel.prefsRepo]（已在初始化里
-  /// 一次性读全表），因此这条路是纯内存的，热路径可调用。
-  ///
-  /// DB / prefs 仓库任一未就绪时返回 null（两者都是 late 字段，早期与测试 seam 会
-  /// 撞进未赋值窗口），调用方按「无设置」降级。
-  static ReaderSettings? resolveEffectiveReaderSettings(AppModel appModel) {
-    final ReaderSettings? live = readerSettings;
-    if (live != null) return live;
-    if (!appModel.isDatabaseReady || !appModel.isPreferencesReady) return null;
-    return ReaderSettings(appModel.database)
-      ..applyPrefsSnapshot(appModel.prefsRepo.prefsSnapshot);
-  }
+  /// 没有活着的阅读器时退到偏好缓存背书的实例：[ReaderSettings] 不存偏好副本，是
+  /// [AppModel.prefsRepo] 那份 [PrefsCore] 的视图，new 出来就读得到当前生效值，纯内存，
+  /// 热路径可调用。查词界面只在偏好装载后出现：没装载就抛（不返回「无设置」让调用方降级
+  /// 成出厂值）；换库窗口里读到的是上一代已装载的值（见 [AppModel.prefsRepo]）。
+  static ReaderSettings resolveEffectiveReaderSettings(AppModel appModel) =>
+      readerSettings ?? ReaderSettings.onCore(appModel.prefsRepo.core);
 
   /// Fired on CSS-only setting changes (font size / line height / margins /
   /// indentation / justify / kerning / vpal / furigana / vert-orient). The
@@ -1658,14 +1649,10 @@ class ReaderFushiSource extends ReaderMediaSource {
         ));
   }
 
-  // TODO-080B: read through THIS source's profile-aware preference cache
-  // ([_preferences], reloaded by AppModel.refreshPrefCache on every profile
-  // switch) instead of the reader-page-owned static [readerSettings] snapshot.
-  // The video page (and any DictionaryPageMixin surface) never refreshes
-  // [readerSettings], so going through it leaked a stale "last reader profile"
-  // value — subtitle lookups auto-read even after the user turned the setting
-  // off. The DB row (`src:reader_fushi:auto_read_on_lookup`) is identical for
-  // both code paths, so there is a single source of truth and no migration.
+  // TODO-080B: read through this source's preference view (the connection's
+  // PrefsCore, the same cache every surface reads) rather than a page-owned
+  // snapshot — subtitle lookups used to auto-read even after the user turned
+  // the setting off. The DB row is `src:reader_fushi:auto_read_on_lookup`.
   bool get autoReadOnLookup => getPreference<bool>(
     key: 'auto_read_on_lookup',
     defaultValue: _kAutoReadOnLookupDefault,

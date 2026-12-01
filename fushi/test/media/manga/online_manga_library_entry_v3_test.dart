@@ -333,7 +333,7 @@ void main() {
           entry: pageSnapshot,
           chapterKey: '/gone',
         ),
-        throwsA(isA<StateError>()),
+        throwsA(isA<OnlineMangaChapterNotListed>()),
       );
     });
 
