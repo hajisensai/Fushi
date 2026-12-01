@@ -214,7 +214,8 @@
 | 第 0 批与第 1 批的前 12 条 | 已并入 `develop`（`9a147529a1`）：#4615～#4621、#4623～#4626、#4630，见 §10 |
 | 第 1 批其余与拍板后续 | #4632、#4636 复审通过，在第二批合并里验证；#4631、#4628、#4637～#4640 第四轮返修中，见 §10 |
 | i18n 拆分（P5） | 等第 1 批的 PR 合完再做，避免与它们的 i18n 改动冲突 |
-| 第 2 批及以后 | 未开始 |
+| 第 2 批 | 已并入：C2 相关的 AI 作废 wire（#4664）、K1 / K3 / K4（#4671）、A3 / A4（#4681）、D4 / D5（#4674），见 §13；B1 / B4 / B6（#4672）、C2 + C5（#4668）、H2 / H4 / H6（#4676）、J1～J3（#4679）、F2～F4（#4680）第九轮返修中 |
+| 第 3、4 批 | 未开始（第 2 批合完后开工，第 3 批合成一次迁移） |
 
 ## 6. 第 0 批的结论与遗留
 
@@ -430,3 +431,29 @@
 | dist 批量命令里带 runId 的锁契约；wight-* 两台机器要重跑一次 `worker_setup` | 工作流 P，后者要通知机器主人 |
 | 本机 `C:\Windows\System32\taskkill` 有一个零字节的同名文件，会挡住不带扩展名的调用，删它要管理员权限 | 等用户处理 |
 | 命令行与互联远端界面不知道「这句话被作废」 | 拍板台 `design-arch-b1-ai-ask-outcome-wire`，等拍板 |
+
+## 13. 第五至十三批合并（2026-11-29 ～ 12-01）
+
+| 批 | `develop` 尖端 | 并入 |
+|---|---|---|
+| 5～7 | — | #4664（AI 提问带 id，命令行与互联远端得知「这句话被作废」，关拍板台 `design-arch-b1-ai-ask-outcome-wire`）、#4673（本机 pre-push 对齐 CI 快门） |
+| 8 | — | #4671（K1 / K3 / K4：`SrsCollection` 窄接口、类型化操作目录、内核命令目录生成 Dart 枚举） |
+| 9 | — | #4687（develop 发布红：BUG-5626～5628）、#4681（A3 / A4：互联 host 不可变装配 + `InterconnectHostRuntime`） |
+| 11 | — | #4692（本机加载 prebuilt 原生库前按戳记核对源码键） |
+| 12 | `0785cceba3` | #4674（D4 占用快照、D5 专属临时根）、#4695（常驻辅助 isolate 随所有者退出，`spawnOwnedIsolate`）、#4696 / #4698（补丁包改内容寻址副本 + path override，全局 pub cache 不再被改写） |
+| 13 | `9c145e3c3e` | #4694（算力调度器重写：每机一个常驻调度器，heavy / dist_test / pre_push 是它的客户端）、#4707（Windows 原子写改 POSIX 语义替换，BUG-5651） |
+
+合并时处理的事（集成方提交）：
+
+- 第 12 批：fushi_music / fushi_rwkv 挂上 fushi_lints 并纳入专属临时根规则；Anki 媒体暂存写入按目标内容落位（同内容不替换、同目标本 isolate 串行、跨进程改名失败核对目标内容）；pre-push 在包测试前照 workflow 取 RWKV 权重；AVIF 预取帧测试改等组件观察点，「按轮数封顶等真异步」收进棘轮守卫（存量 40 处）；单独分析的包从 `gate.dart --list-mounts` 派生。#4695 审查遗留登记 BUG-5649（drift 后台 isolate 未关库泄漏）。
+- 第 13 批：`heavy.dart` 冲突按两边意图合并——develop 的 patched pub 链接与 i18n 生成合成 `_localTreeReady`，外包测试与本机执行两条路径都先过它，准备失败一律 127（不透传子进程码，1 会被读成测试红）；调度器只经 `suite_load_stall` 引用 `pre_push_selection.descendantPids`，develop 对该文件的改动不涉及守护进程行为，只更新 behaviourHash，代数仍 11。#4707 在集成 pre-push 上被 `host_native_libs_entry_guard`、`source_guard_adoption`、Lens 接线守卫抓到三处，在原 PR 修完再合。
+
+**本机验证的现象**（不是代码结论）：第 13 批最后一轮全量 pre-push 在机器过载时（fushi_engine 包测试 2729 s，平时约 350 s）SRS 测试成片 30 s 超时并连带「store 已关闭」，fushi_server 撞上另一个 serve 进程占着数据锁；两包完整测试单独重跑全绿（4337 / 836 个），按伪红处理。
+
+**新增遗留**
+
+| 遗留 | 归属 |
+|---|---|
+| drift 后台 isolate 未关库泄漏 | BUG-5649 |
+| 只改 lib、不改 Windows 专属测试文件的 PR 不开 windows job；逐用例 `testOn: 'windows'` 的用例在 CI 上零执行；FAT / exFAT / 网络盘上退回 `File.rename` 未实测 | BUG-5651 遗留 |
+| 第 13 批 fushi_server 过载那轮出现的另一个 serve 进程来源 | 未查到，重跑未复现 |
