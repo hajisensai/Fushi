@@ -270,7 +270,7 @@ void main() {
             ReaderChapterSideStep('caretReanchor', () => ran.add('caret')),
             ReaderChapterSideStep('highlights', () async {
               ran.add('highlights');
-              throw StateError('HighlightBridge.inject failed');
+              throw Exception('HighlightBridge.inject failed');
             }),
             ReaderChapterSideStep('prefetch', () => ran.add('prefetch')),
           ],
@@ -306,7 +306,7 @@ void main() {
           driver,
           generation: driver.state.generation,
           logged: logged,
-          engine: () async => throw StateError('evaluateJavascript failed'),
+          engine: () async => throw Exception('evaluateJavascript failed'),
           steps: <ReaderChapterSideStep>[
             ReaderChapterSideStep('highlights', () => sideRan = true),
           ],
@@ -393,7 +393,7 @@ void main() {
         install(
           driver,
           generation: stale,
-          engine: () async => throw StateError('old document'),
+          engine: () async => throw Exception('old document'),
         );
         async.flushMicrotasks();
         expect(host.failed, isEmpty);
@@ -411,7 +411,7 @@ void main() {
         install(
           driver,
           generation: driver.state.generation,
-          engine: () async => throw StateError('torn down'),
+          engine: () async => throw Exception('torn down'),
         );
         async.flushMicrotasks();
         expect(host.failed, isEmpty);

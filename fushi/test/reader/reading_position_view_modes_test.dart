@@ -5,6 +5,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show readerPositionSaveArgs;
 import 'package:fushi/src/reader/reader_chapter_install.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/reading_position_machine.dart';
@@ -31,8 +32,8 @@ import 'reading_position_test_host.dart';
 /// - 恢复重锚 / 缩放重锚只在连续模式跑（分页 / VN 有分页 snap 保护）；样式重锚三种
 ///   模式都跑。
 void main() {
-  for (final String mode in <String>['paginated', 'continuous', 'vn']) {
-    group('view mode = $mode', () {
+  for (final ReaderViewMode mode in ReaderViewMode.values) {
+    group('view mode = ${mode.storedName}', () {
       late FushiDatabase db;
       late ReaderSettings settings;
 
@@ -149,7 +150,7 @@ void main() {
           reader.exitRead(progress: 0.0, charOffset: 0);
           final ({int normCharOffset, int? charOffset}) flushed = reader
               .flush();
-          if (mode == 'continuous') {
+          if (mode == ReaderViewMode.continuous) {
             expect(flushed, (
               normCharOffset: 4800,
               charOffset: 1440,
@@ -167,7 +168,7 @@ void main() {
         '重锚门控：恢复 / 缩放重锚只在连续模式，样式重锚三种模式都跑',
         () => fakeAsync((FakeAsync async) {
           final _Reader reader = _Reader(settings, async)..openAndRestore();
-          final bool continuous = mode == 'continuous';
+          final bool continuous = mode == ReaderViewMode.continuous;
           expect(reader.mayReanchor(ReanchorKind.restore), continuous);
           expect(reader.mayReanchor(ReanchorKind.uiScale), continuous);
           expect(reader.mayReanchor(ReanchorKind.style), isTrue);
@@ -261,7 +262,7 @@ class _Reader {
         ),
         ReaderChapterSideStep(
           'highlights',
-          () => throw StateError('HighlightBridge.inject failed'),
+          () => throw Exception('HighlightBridge.inject failed'),
         ),
       ],
       logFailure: (String step, Object e, StackTrace s) =>
