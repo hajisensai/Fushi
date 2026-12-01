@@ -186,16 +186,19 @@ printf '%s %s %s\\n' ${p.value} "\$(basename "\${1:-none}")" "\${GIT_DIR-<unset>
 case "\${1:-}" in *i18n_merge_driver.dart) cp "\$4" "\$3" ;; esac
 exit 0
 ''');
-      // 入口脚本与对照组都直接执行探针（和真 SDK 的二进制一样），POSIX 上要
-      // 可执行位；Windows 的 MSYS sh 凭 shebang 认可执行，不需要。
-      if (!Platform.isWindows) {
-        final ProcessResult chmod = Process.runSync('chmod', <String>[
-          '+x',
-          path,
-        ]);
-        expect(chmod.exitCode, 0, reason: 'chmod +x $path: ${chmod.stderr}');
-      }
     }
+    // 入口脚本与对照组都直接执行探针（和真 SDK 的二进制一样），POSIX 上要
+    // 可执行位（写出来是 0644，直接执行报 126）。经本测试本来就依赖的 sh 去
+    // chmod：各平台同一条路径（Windows 的 MSYS sh 凭 shebang 认可执行，chmod
+    // 无害），也不用写平台判断——dist 调度按源码里的平台判断把整个文件钉到那个
+    // 平台，POSIX 节点就再也跑不到它。
+    final ProcessResult chmod = Process.runSync('sh', <String>[
+      '-c',
+      r'chmod +x "$@"',
+      'sh',
+      for (final String rel in probes.keys) '$sdk/$rel',
+    ]);
+    expect(chmod.exitCode, 0, reason: 'chmod +x 探针: ${chmod.stderr}');
 
     final Map<String, String> env = <String, String>{
       'PROBE_LOG': log,
