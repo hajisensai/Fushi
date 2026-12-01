@@ -263,7 +263,7 @@ void main() {
       expect(ReaderJsEvent.specsFor(ReaderJsSurface.body), hasLength(33));
     });
 
-    test('onTextMapMismatch 解出四个总数（期望 / DOM 各两个）', () async {
+    test('onTextMapMismatch 解出四个总数（期望 / 遍历各两个）与遍历名', () async {
       final h = harness();
       final int doc = h.router.beginDocument();
       await send(h.router, h.evals, 'onTextMapMismatch', <dynamic>[
@@ -271,10 +271,12 @@ void main() {
         5,
         8,
         9,
+        'vn-source',
         env(doc, 1),
       ]);
       final ReaderTextMapMismatch event =
           h.events.single as ReaderTextMapMismatch;
+      expect(event.traversal, 'vn-source');
       expect(event.expectedStudyUnits, 6);
       expect(event.actualStudyUnits, 5);
       expect(event.expectedMatchableLength, 8);

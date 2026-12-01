@@ -289,6 +289,7 @@ var P = window.__fushiReaderParts;
     this.textEntries = [];
     this.totalStudyChars = 0;
     this.totalRawChars = 0;
+    this.totalMatchable = 0;
     this.sourceTextOffsets = new WeakMap();
     this.sourceTextRawOffsets = new WeakMap();
     this.sourceNodeStats = new WeakMap();
@@ -346,6 +347,7 @@ var P = window.__fushiReaderParts;
 
       this.totalStudyChars = count;
       this.totalRawChars = rawCount;
+      this.totalMatchable = matchableCount;
       this.mediaNodeEntries = this.collectMediaNodeEntries();
     },
 
@@ -1155,6 +1157,12 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     this.contentStream = contentStreamFactory(this.sourceRoot);
     this.rangeMap = rangeMapFactory(this);
     this.totalChapterChars = this.contentStream.totalStudyChars;
+    // VN 的坐标出自 contentStream 自己的正文遍历（walkTextNodes / isIgnoredNode），不是
+    // install 对账过的那条序列：建好就把它的总数接进映射表对账（见 R.reconcileTextMap）。
+    R.reconcileTextMap(C, 'vn-source', {
+      studyUnits: this.contentStream.totalStudyChars,
+      matchableLength: this.contentStream.totalMatchable
+    });
   },
   buildScreens: function() {
     var mode = String(this.screenMode || '').toLowerCase();

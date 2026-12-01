@@ -140,13 +140,16 @@ sealed class ReaderJsEvent {
       final int? actualStudy = _integer(_at(a, 1));
       final int? expectedMatchable = _integer(_at(a, 2));
       final int? actualMatchable = _integer(_at(a, 3));
+      final String? traversal = _string(_at(a, 4));
       if (expectedStudy == null ||
           actualStudy == null ||
           expectedMatchable == null ||
-          actualMatchable == null) {
+          actualMatchable == null ||
+          traversal == null) {
         return null;
       }
       return ReaderTextMapMismatch(
+        traversal: traversal,
         expectedStudyUnits: expectedStudy,
         actualStudyUnits: actualStudy,
         expectedMatchableLength: expectedMatchable,
@@ -552,16 +555,20 @@ final class ReaderInjectionSegmentFailed extends ReaderJsEvent {
   final String error;
 }
 
-/// 引擎 install 时按自己的文本节点序列重数出来的总数，与 Dart 下发的章节坐标映射表
-/// （`ReaderEngineConfig.textMapTotals`）不一致。
+/// 引擎里某条正文遍历（[traversal]）数出来的总数，与 Dart 下发的章节坐标映射表
+/// （`ReaderEngineConfig.textMapTotals`）不一致（JS `R.reconcileTextMap`）。
 final class ReaderTextMapMismatch extends ReaderJsEvent {
   const ReaderTextMapMismatch({
+    required this.traversal,
     required this.expectedStudyUnits,
     required this.actualStudyUnits,
     required this.expectedMatchableLength,
     required this.actualMatchableLength,
   });
 
+  /// 数出 [actualStudyUnits] / [actualMatchableLength] 的那条遍历：`document`（装章时的
+  /// 文档正文序列，分页 / 连续的坐标出自它）或 `vn-source`（VN 的 contentStream）。
+  final String traversal;
   final int expectedStudyUnits;
   final int actualStudyUnits;
   final int expectedMatchableLength;

@@ -163,17 +163,38 @@ test("text semantics are core's single copy: ヽ ヾ ゟ ヿ match in every mode
   assert.ok(!readEngineFile("mode_vn").includes("readerRegex"), "VN keeps no regex copy");
 });
 
-// 章节坐标映射表对账（G4）：install 在任何 mode 改动 DOM 之前按 core 的文本节点序列
-// （跳过 ruby 注释，判据 selection.js isFurigana）重数学习单位与可匹配码元，与 Dart 下发的
-// C.textMap 不一致才发 onTextMapMismatch。期望总数来自跨语言共享夹具
-// fixtures/chapter_text_map_cases.json：由 Rust 映射表算出（Dart 的 chapter_text_map_test
-// 钉住夹具与映射表逐字一致，Rust 测试钉住映射表与有声书匹配器的章节纯文本同口径），这里
-// 三种 mode 各装一遍——JS 与 Rust 任一侧改了「哪些文本算正文」或计数规则，这里就红。
+// 章节坐标映射表对账（G4）：引擎里每条自建的正文遍历建好时都把自己的总数报进
+// R.reconcileTextMap——install 在任何 mode 改动 DOM 之前按 core 的文本节点序列
+// （R.bodyTextWalker，跳过 ruby 注释，判据 selection.js isFurigana；分页 / 连续的坐标都出自
+// 它）数一遍（traversal 'document'），VN 的 contentStream 建好时按它自己的
+// walkTextNodes / isIgnoredNode 再数一遍（'vn-source'）；与 Dart 下发的 C.textMap 不一致就发
+// onTextMapMismatch。期望总数来自跨语言共享夹具 fixtures/chapter_text_map_cases.json：由
+// Rust 映射表算出（Dart 的 chapter_text_map_test 钉住夹具与映射表逐字一致，Rust 测试钉住
+// 映射表与有声书匹配器的章节纯文本同口径）。这里三种 mode 各装一遍，除了「不发失步」，
+// 还直接断言 mode 自己回答的总数等于夹具值——JS 与 Rust 任一侧、任一条 mode 自建遍历改了
+// 「哪些文本算正文」或计数规则，这里就红。
 const TEXT_MAP_CASES = JSON.parse(
   readFileSync(new URL("fixtures/chapter_text_map_cases.json", import.meta.url), "utf8"),
 ).cases;
+// 每种 mode 的坐标出自哪几条遍历（对账事件的 traversal，按发出顺序）。
+const TEXT_MAP_TRAVERSALS = {
+  paginated: ["document"],
+  continuous: ["document"],
+  vn: ["document", "vn-source"],
+};
+
+/** mode 自己回答的章级总数：学习单位走契约 chapterCharTotal；VN 另有 contentStream 的可匹配总数。 */
+async function modeTextMapTotals(mode, window) {
+  const r = window.fushiReader;
+  if (mode === "vn") {
+    await r.ensureReady();
+    return { studyUnits: r.chapterCharTotal(), matchableLength: r.contentStream.totalMatchable };
+  }
+  return { studyUnits: r.chapterCharTotal() };
+}
+
 for (const mode of MODES) {
-  test(`${mode}: install reconciles the shared chapter text map fixture against the DOM`, async () => {
+  test(`${mode}: every text traversal reconciles the shared chapter text map fixture`, async () => {
     assert.ok(TEXT_MAP_CASES.length >= 8);
     for (const c of TEXT_MAP_CASES) {
       const ok = await installEngine(mode, {
@@ -181,6 +202,11 @@ for (const mode of MODES) {
         config: { textMap: { studyUnits: c.studyUnits, matchableLength: c.matchableLength } },
       });
       assert.deepEqual(ok.errors, [], c.name);
+      const totals = await modeTextMapTotals(mode, ok.window);
+      assert.equal(totals.studyUnits, c.studyUnits, `${mode} ${c.name}: chapterCharTotal`);
+      if (totals.matchableLength !== undefined) {
+        assert.equal(totals.matchableLength, c.matchableLength, `${mode} ${c.name}: matchable total`);
+      }
       assert.deepEqual(ok.calls.filter((call) => call[0] === "onTextMapMismatch"), [], c.name);
     }
 
@@ -189,13 +215,17 @@ for (const mode of MODES) {
       body: sample.body,
       config: { textMap: { studyUnits: sample.studyUnits + 1, matchableLength: sample.matchableLength - 1 } },
     });
+    await modeTextMapTotals(mode, off.window);
     const mismatch = off.calls.filter((c) => c[0] === "onTextMapMismatch");
-    assert.equal(mismatch.length, 1, JSON.stringify(off.calls));
-    assert.deepEqual(mismatch[0].slice(1, 5), [
-      sample.studyUnits + 1, sample.studyUnits, sample.matchableLength - 1, sample.matchableLength,
-    ]);
+    assert.deepEqual(mismatch.map((c) => c[5]), TEXT_MAP_TRAVERSALS[mode], JSON.stringify(off.calls));
+    for (const m of mismatch) {
+      assert.deepEqual(m.slice(1, 5), [
+        sample.studyUnits + 1, sample.studyUnits, sample.matchableLength - 1, sample.matchableLength,
+      ]);
+    }
 
     const none = await installEngine(mode, { body: sample.body, config: { textMap: null } });
+    await modeTextMapTotals(mode, none.window);
     assert.deepEqual(none.calls.filter((c) => c[0] === "onTextMapMismatch"), []);
   });
 }

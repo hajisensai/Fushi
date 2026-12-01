@@ -1663,9 +1663,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
         // 映射表与运行时 DOM 失步：有声书 / 收藏 / 统计的坐标换算会一起错。
         ErrorLogService.instance.log(
           'ReaderFushi.textMap',
-          'chapter $_currentChapter: study ${event.expectedStudyUnits} '
-              'vs DOM ${event.actualStudyUnits}, matchable '
-              '${event.expectedMatchableLength} vs DOM '
+          'chapter $_currentChapter (${event.traversal}): study '
+              '${event.expectedStudyUnits} vs ${event.actualStudyUnits}, '
+              'matchable ${event.expectedMatchableLength} vs '
               '${event.actualMatchableLength}',
         );
         return null;

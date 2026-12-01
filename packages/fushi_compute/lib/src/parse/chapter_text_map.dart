@@ -28,6 +28,9 @@ import 'dart:typed_data';
 /// （章节纯文本、映射表的文本节点序列、目录锚点、全书搜索都问它），JS 只在
 /// `selection.js` 的 `isFurigana` 写一次；两边对齐由共享夹具
 /// `test/js/fixtures/chapter_text_map_cases.json` 钉住（Rust / Dart / JS 三侧读同一份）。
+/// 这个判据在 G4 之前的 JS 侧只排除 `rt` / `rp`：`rtc` 直接带的文字（不在 `rt` 里的部分）
+/// 当时算正文，按那个口径写进库的学习单位 / 可匹配坐标在含这类文字的章节里会一次性偏移
+/// ——是一次性口径变更，随第 3 批迁移重算或校验（BUG-5739）。
 extension type const StudyOffset(int value) {
   bool operator <(StudyOffset other) => value < other.value;
   bool operator <=(StudyOffset other) => value <= other.value;

@@ -192,9 +192,10 @@ class ReaderEngineConfig {
 
   // ── 章节坐标映射表对账 ────────────────────────────────────────────
   /// 这份文档的章节坐标映射表（`ChapterTextMap`，Rust 清洗链产出下发 HTML 的同一次调用
-  /// 生成）的两个总数。引擎 install 时按自己的文本节点序列重数一遍，与这里不一致就发
-  /// `onTextMapMismatch`：映射表与运行时 DOM 失步会让有声书 / 收藏 / 统计的坐标换算一起
-  /// 错，必须看得见。null = 这份文档没有映射表（不对账）。
+  /// 生成）的两个总数。引擎里每条自建的正文遍历（install 时的文档序列、VN 的
+  /// contentStream）建好时各重数一遍，与这里不一致就发 `onTextMapMismatch`：映射表与运行
+  /// 时 DOM 失步会让有声书 / 收藏 / 统计的坐标换算一起错，必须看得见。null = 这份文档
+  /// 没有映射表（不对账）。
   final ({int studyUnits, int matchableLength})? textMapTotals;
 
   /// 除 [sasayakiCuesJson] 外的全部字段（它是已编码的 JSON 片段，见 [toJsLiteral]）。
