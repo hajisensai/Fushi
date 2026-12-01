@@ -36,22 +36,21 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4901 条。点号进各自文件。
+> 共 4906 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5652](bugs/BUG-5652-popup-node-harness-families-outside-pages.md) | 🚧 | 🚧 | test/pages 之外的 popup.js node 测试各自另建 vm 宿主 |
-| [BUG-5646](bugs/BUG-5646-cli-json-render-not-unified.md) | 🚧 | 🚧 | CLI --json 结果渲染格式未收成一份 |
-| [BUG-5643](bugs/BUG-5643-isolate-envelopes-torrent-aacs.md) | ✅ | ✅ | 内嵌 torrent worker 仍手写错误信封（失败只剩文本），没走 fushi_isolate_reply |
-| [BUG-5640](bugs/BUG-5640-isolate-error-envelopes-hand-rolled.md) | ✅ | ✅ | 其余 worker isolate 各自手写错误信封（丢类型 / 按标签重建 / 重复实现），没走共享的 fushi_isolate_reply |
-| [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
-| [BUG-5633](bugs/BUG-5633-native-load-failure-swallowed-via-local-future-helper.md) | ✅ | ✅ | 原生库加载失败经本文件 Future 转手函数（AppModel.lookup 等）流进兜底 catch 被吞 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |
+| [BUG-5646](bugs/BUG-5646-cli-json-render-not-unified.md) | ✅ | ✅ | CLI --json 结果渲染格式未收成一份 |
+| [BUG-5643](bugs/BUG-5643-isolate-envelopes-torrent-aacs.md) | ✅ | ✅ | 内嵌 torrent worker 仍手写错误信封（失败只剩文本），没走 fushi_isolate_reply |
+| [BUG-5640](bugs/BUG-5640-isolate-error-envelopes-hand-rolled.md) | ✅ | ✅ | 其余 worker isolate 各自手写错误信封（丢类型 / 按标签重建 / 重复实现），没走共享的 fushi_isolate_reply |
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
+| [BUG-5633](bugs/BUG-5633-native-load-failure-swallowed-via-local-future-helper.md) | ✅ | ✅ | 原生库加载失败经本文件 Future 转手函数（AppModel.lookup 等）流进兜底 catch 被吞 |
 | [BUG-5628](bugs/BUG-5628-torrent-local-seeder-metadata-stall.md) | ✅ | ✅ | 本地 rig 拿不到元数据：做种端 UDP 被挪走后，重复 connect_peer 撤销 uTP→TCP 回退 |
 | [BUG-5627](bugs/BUG-5627-ios-umbrella-check-sigpipe-guard-gap.md) | ✅ | ✅ | iOS 伞形库检查 SIGPIPE 假红（BUG-2804 同一机制重演）：pipefail + `\| grep -q` 守卫只扫 workflow |
 | [BUG-5626](bugs/BUG-5626-torrent-upload-gate-swallowed-requests-stall.md) | ✅ | ✅ | 单种子停上传闸静默吞请求：截停期间被 unchoke 的连接，解除后下载卡满一分钟 |

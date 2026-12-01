@@ -5,7 +5,6 @@
 /// 守着：任何包的 `lib/` 都不得 import 本文件。
 library;
 
-import 'src/engine/engine_load_spec.dart';
 import 'src/engine/fushidicts.dart';
 
 export 'src/engine/fushidicts.dart' show FushiDictsEngine;

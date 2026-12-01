@@ -449,8 +449,11 @@ class EmbeddedTorrentWorker {
     if (_closed) return;
     try {
       await _requestShutdown();
-    } on Object {
-      // isolate 已退出：下面照样收尾。
+    } on EmbeddedTorrentWorkerClosed {
+      // 关闭途中 isolate 退出（判死）：session 随它一起没了，关闭已经达成，下面照样收尾。
+    } on Object catch (e, s) {
+      // 收尾命令自己在 worker 里失败：与 finalCommand 同口径记下，照样收尾。
+      engineLog.log('EmbeddedTorrentWorker.close', e, s);
     }
     _shutDownLocally();
   }

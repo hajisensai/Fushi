@@ -385,24 +385,22 @@ class ServerDictionaryHost {
     if (!dir.existsSync()) dir.createSync(recursive: true);
     final List<({String dictionary, String path})> wanted =
         <({String dictionary, String path})>[];
-    final List<File> targets = <File>[];
+    final List<String> names = <String>[];
     for (final Object? raw in decoded) {
       if (raw is! Map) continue;
       final String dict = raw['dictionary']?.toString() ?? '';
       final String path = raw['path']?.toString() ?? '';
       if (dict.isEmpty || path.isEmpty) continue;
       final String name = ankiDictionaryMediaCacheFilename(dict, path);
-      final File file = File(p.join(dir.path, name));
-      if (file.existsSync()) continue;
+      if (File(p.join(dir.path, name)).existsSync()) continue;
       wanted.add((dictionary: dict, path: path));
-      targets.add(file);
+      names.add(name);
     }
     // 一条引擎命令取整批字节。
     final List<Uint8List?> loaded = await FushiDicts.mediaFiles(wanted);
     for (int i = 0; i < wanted.length; i++) {
       final String dict = wanted[i].dictionary;
       final String path = wanted[i].path;
-      final File file = targets[i];
       final Uint8List? bytes = loaded[i];
       if (bytes == null || bytes.isEmpty) {
         engineLog.logDiagnostic(
@@ -414,7 +412,7 @@ class ServerDictionaryHost {
         );
         continue;
       }
-      await writeAnkiMediaStagingFile(name, bytes: bytes, dir: dir);
+      await writeAnkiMediaStagingFile(names[i], bytes: bytes, dir: dir);
     }
   }
 }

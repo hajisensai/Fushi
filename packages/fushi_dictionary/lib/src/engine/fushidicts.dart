@@ -496,6 +496,11 @@ abstract final class FushiDicts {
     return _EngineClient.instance.dispose();
   }
 
+  /// 只给测试用：不经 [disposeInstance] / [shutdown] 直接杀掉引擎 isolate，模拟它意外
+  /// 死亡（宿主随后收到 onExit、判死）。
+  @visibleForTesting
+  static void debugKillEngineIsolate() => _EngineClient.debugKill();
+
   /// 释放**全部**已加载词典的文件映射（待装的一并丢掉），完成时映射已解除。
   ///
   /// 为什么需要这个：词典加载时，native 侧把每本词典的索引、记录文件、`media.bin` /

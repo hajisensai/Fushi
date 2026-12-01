@@ -682,6 +682,10 @@ class _EngineClient {
 
   static _EngineClient get instance => _current ??= _EngineClient();
 
+  /// 见 [FushiDicts.debugKillEngineIsolate]。
+  static void debugKill() =>
+      _current?._isolate?.kill(priority: Isolate.immediate);
+
   static EngineSnapshot lastSnapshot = EngineSnapshot.empty;
   static final StreamController<EngineSnapshot> _snapshots =
       StreamController<EngineSnapshot>.broadcast();

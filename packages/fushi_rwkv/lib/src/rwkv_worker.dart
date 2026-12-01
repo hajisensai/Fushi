@@ -251,6 +251,10 @@ class RwkvWorker {
     );
   }
 
+  /// 只给测试用：不经 [close] 直接杀掉 worker isolate，模拟 worker 意外死亡（宿主随后收到
+  /// onExit、判死）。
+  void debugKillIsolate() => _isolate.kill(priority: Isolate.immediate);
+
   /// 释放 runtime 并结束 isolate；挂起的调用以 [StateError] 结束。
   ///
   /// worker 判死（调用前已死，或 close 已发出、等回信时才死）都算关闭成功：runtime 随

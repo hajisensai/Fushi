@@ -367,7 +367,7 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
   // 先定下要取的那几条，再用一条引擎命令取整批字节（不逐条过 isolate 边界）。
   final List<({String dictionary, String path})> wanted =
       <({String dictionary, String path})>[];
-  final List<File> targets = <File>[];
+  final List<String> names = <String>[];
   for (final dynamic raw in entries) {
     if (raw is! Map) continue;
     final String dict = raw['dictionary']?.toString() ?? '';
@@ -377,10 +377,9 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
       continue;
     }
     final String name = ankiDictionaryMediaCacheFilename(dict, path);
-    final File file = File('${dir.path}/$name');
-    if (file.existsSync()) continue; // 幂等：已缓存。
+    if (File('${dir.path}/$name').existsSync()) continue; // 幂等：已缓存。
     wanted.add((dictionary: dict, path: path));
-    targets.add(file);
+    names.add(name);
   }
   if (wanted.isEmpty) return;
   // 引擎命令不包进逐条 try：装不了词典不是「写盘失败」。
@@ -388,7 +387,6 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
   for (int i = 0; i < wanted.length; i++) {
     final String dict = wanted[i].dictionary;
     final String path = wanted[i].path;
-    final File file = targets[i];
     try {
       final Uint8List? bytes = loaded[i];
       if (bytes == null || bytes.isEmpty) {
@@ -397,7 +395,7 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
         _logDictionaryMediaSkip('词典「$dict」取不到媒体字节: $path');
         continue;
       }
-      await writeAnkiMediaStagingFile(name, bytes: bytes, dir: dir);
+      await writeAnkiMediaStagingFile(names[i], bytes: bytes, dir: dir);
     } catch (e, stack) {
       _logDictionaryMediaSkip('写盘失败 $dict/$path: $e', stack);
     }
