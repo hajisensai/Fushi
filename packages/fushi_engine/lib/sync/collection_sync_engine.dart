@@ -164,6 +164,7 @@ class CollectionSyncEngine {
         l,
         r,
         lastSyncedAtMs: lastSyncedAtMs,
+        nowMs: now,
         lPeer: localIsPeer,
         remoteWinsOrderTie: remoteWinsOrderTie,
       );
@@ -299,6 +300,7 @@ class CollectionSyncEngine {
     _NormalizedEntry? l,
     _NormalizedEntry? r, {
     required int lastSyncedAtMs,
+    required int nowMs,
     bool lPeer = false,
     bool rPeer = true,
     bool remoteWinsOrderTie = true,
@@ -408,7 +410,7 @@ class CollectionSyncEngine {
     final int orderCmp = compareSyncStamps(
       l.orderUpdatedAt,
       r.orderUpdatedAt,
-      nowMs: now,
+      nowMs: nowMs,
     );
     final bool localOrderWins = remoteWinsOrderTie
         ? orderCmp > 0
@@ -425,7 +427,7 @@ class CollectionSyncEngine {
 
     final int mergedOrderUpdatedAt = capFutureSyncStamp(
       orderCmp >= 0 ? l.orderUpdatedAt : r.orderUpdatedAt,
-      nowMs: now,
+      nowMs: nowMs,
     );
     final ({String? key, Set<String> aliases}) identity = mergeOrganizeIdentity(
       keyA: l.organizeKey,

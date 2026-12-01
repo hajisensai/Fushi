@@ -2248,7 +2248,8 @@ class VideoPlaybackSyncState {
   /// 覆盖该字段（平局保守持有侧——host 收 PUT 时 held=已存，client 起播决议时
   /// held=host 下发值，与 [resolveDelayLww] 同一平局哲学）。纯函数。
   ///
-  /// 「严格新于」按 [syncStampNewer]（两侧超出未来余量的毒戳按 0，BUG-3367），胜出字段的
+  /// 「严格新于」按 [compareSyncStamps] 的全序（超出未来余量的毒戳按 0，BUG-3367；平手再比
+  /// 原始值，所以从未设过的字段仍收下对端带毒戳的值），胜出字段的
   /// 戳截到 [capFutureSyncStamp]：时钟走快的设备调过的轴不会永远压住别的设备之后的调整，
   /// 已存的毒戳也会被下一次正常值盖掉。
   static VideoPlaybackSyncState merge(
@@ -2256,8 +2257,10 @@ class VideoPlaybackSyncState {
     VideoPlaybackSyncState incoming, {
     required int nowMs,
   }) {
+    // 全序：毒戳按 0 比，平手再比原始值——字段从未设过（戳 0）时对端带毒戳的值仍并入
+    // （落地截戳），已存真实戳时毒戳压不过它。
     bool wins(int incomingAt, int heldAt) =>
-        syncStampNewer(incomingAt, heldAt, nowMs: nowMs);
+        compareSyncStamps(incomingAt, heldAt, nowMs: nowMs) > 0;
     int cap(int at) => capFutureSyncStamp(at, nowMs: nowMs);
     final bool delay = wins(incoming.delayAt, held.delayAt);
     final bool audio = wins(incoming.audioTrackAt, held.audioTrackAt);

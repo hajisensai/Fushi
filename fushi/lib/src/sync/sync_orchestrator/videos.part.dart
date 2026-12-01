@@ -338,15 +338,18 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
 
   /// 本地→host 要推的字段：只带本地严格较新的（at 置 0 的字段 host 端 merge 忽略）。
   ///
-  /// 「严格较新」与 host 端 [VideoPlaybackSyncState.merge] 同一判据（[syncStampNewer]：
-  /// 两侧毒戳按 0，BUG-3367）——host 存着毒戳、本机是真实的较新值时照样推，让 host 自愈。
+  /// 「严格较新」与 host 端 [VideoPlaybackSyncState.merge] 同一判据（[compareSyncStamps]
+  /// 的全序：两侧毒戳按 0，BUG-3367）——host 存着毒戳、本机是真实的较新值时照样推，让
+  /// host 自愈；推出去的戳截到 [capFutureSyncStamp]，本机的毒戳不外传。
   VideoPlaybackSyncState _videoPlaybackPush(
     VideoPlaybackSyncState local,
     VideoPlaybackSyncState host, {
     required int nowMs,
   }) {
     int pushed(int localAt, int hostAt) =>
-        syncStampNewer(localAt, hostAt, nowMs: nowMs) ? localAt : 0;
+        compareSyncStamps(localAt, hostAt, nowMs: nowMs) > 0
+        ? capFutureSyncStamp(localAt, nowMs: nowMs)
+        : 0;
     return VideoPlaybackSyncState(
       delayMs: local.delayMs,
       delayAt: pushed(local.delayAt, host.delayAt),
