@@ -232,7 +232,21 @@ class TorrentFileEntry {
   final int index;
 }
 
-/// 种子下载后端接口。所有方法容错：异常/失败一律返回
+/// 后端此刻列不出种子（连不上、认证失败、对端报错）：[TorrentBackend.listTorrents]
+/// 的类型化失败。[reason] 是可读原因（后端 / 客户端原文）。
+///
+/// 只有列种子需要它：「后端里有没有这颗种子」是认领、核对、释放的判据，空列表必须
+/// 只代表「连上了，确实没有」，连不上不能折叠成空——否则调用方会把离线判成丢失。
+final class TorrentBackendUnreachable implements Exception {
+  const TorrentBackendUnreachable(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'TorrentBackendUnreachable: $reason';
+}
+
+/// 种子下载后端接口。除 [listTorrents] 外所有方法容错：异常/失败一律返回
 /// null / false / 空列表，绝不抛（与现有 qb 客户端契约一致）。
 abstract interface class TorrentBackend {
   /// 连接/就绪测试。成功返回可读的版本/标识字符串（qb = WebUI 版本号），
@@ -258,7 +272,8 @@ abstract interface class TorrentBackend {
     bool firstLastPiecePrio = false,
   });
 
-  /// 列种子；[category] 非空时只列该分类。
+  /// 列种子；[category] 非空时只列该分类。空列表 = 连上了、确实没有；列不出来
+  /// （连不上 / 认证失败 / 对端报错）抛 [TorrentBackendUnreachable]，不折叠成空列表。
   Future<List<TorrentSnapshot>> listTorrents({String? category});
 
   /// 列某个种子内的文件；[torrentId] 是 infohash。

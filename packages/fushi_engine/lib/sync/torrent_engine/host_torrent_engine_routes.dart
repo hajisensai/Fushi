@@ -149,6 +149,10 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
     return _bad(e.message);
   } on _HostNotReady {
     return _unavailable();
+  } on TorrentBackendUnreachable {
+    // host 自己的后端（例如服务端接的 qBittorrent）此刻列不出种子：对远程同样是
+    // 「引擎此刻不可用」，不把它说成「没有种子」。
+    return _unavailable();
   }
 }
 

@@ -59,6 +59,9 @@ class _FakeBackend
   int addCalls = 0;
   int closeCalls = 0;
 
+  /// 非 null 时 [listTorrents] 抛它（host 自己的后端此刻列不出种子）。
+  TorrentBackendUnreachable? listFailure;
+
   @override
   bool get pauseControlAvailable => true;
   @override
@@ -119,21 +122,23 @@ class _FakeBackend
 
   @override
   Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      <TorrentSnapshot>[
-        for (final _FakeTorrent t in torrents.values)
-          TorrentSnapshot(
-            hash: t.hash,
-            name: 'name-${t.hash.substring(0, 4)}',
-            progress: 0.5,
-            state: t.paused ? 'pausedDL' : 'downloading',
-            savePath: t.savePath,
-            contentPath: '${t.savePath}/x',
-            amountLeft: 10,
-            totalSizeBytes: 20,
-            downRateBps: 7,
-            numSeeds: 3,
-          ),
-      ];
+      listFailure != null
+      ? throw listFailure!
+      : <TorrentSnapshot>[
+          for (final _FakeTorrent t in torrents.values)
+            TorrentSnapshot(
+              hash: t.hash,
+              name: 'name-${t.hash.substring(0, 4)}',
+              progress: 0.5,
+              state: t.paused ? 'pausedDL' : 'downloading',
+              savePath: t.savePath,
+              contentPath: '${t.savePath}/x',
+              amountLeft: 10,
+              totalSizeBytes: 20,
+              downRateBps: 7,
+              numSeeds: 3,
+            ),
+        ];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -389,6 +394,21 @@ void main() {
     expect(listed.single.numSeeds, 3);
   });
 
+  test('host 自己的后端列不出种子 → 503，远程拿到类型化失败而不是空列表', () async {
+    final RemoteFushiTorrentBackend b = await client();
+    backend.listFailure = const TorrentBackendUnreachable('qb offline');
+    await expectLater(
+      b.listTorrents(),
+      throwsA(
+        isA<TorrentBackendUnreachable>().having(
+          (TorrentBackendUnreachable e) => e.reason,
+          'reason',
+          contains('503'),
+        ),
+      ),
+    );
+  });
+
   test('host 自己的种子对远程不存在：读不到、删不掉、改不了', () async {
     final RemoteFushiTorrentBackend b = await client();
     expect(await b.listFiles(_hostOwnHash), isEmpty);
@@ -558,7 +578,16 @@ void main() {
   test('共享 token（非已配对设备凭据）→ 403，客户端只得到失败值', () async {
     final RemoteFushiTorrentBackend b = await client(token: _sharedToken);
     expect(await b.addTorrent(magnet(_hashA), category: 'fushi'), isFalse);
-    expect(await b.listTorrents(), isEmpty);
+    await expectLater(
+      b.listTorrents(),
+      throwsA(
+        isA<TorrentBackendUnreachable>().having(
+          (TorrentBackendUnreachable e) => e.reason,
+          'reason',
+          contains('403'),
+        ),
+      ),
+    );
     expect(backend.addCalls, 0);
   });
 
@@ -580,7 +609,16 @@ void main() {
       final TorrentEngineCapability? cap = await b.refreshCapability();
       expect(cap?.supported, isFalse);
       expect(await b.addTorrent(magnet(_hashA), category: 'fushi'), isFalse);
-      expect(await b.listTorrents(), isEmpty);
+      await expectLater(
+        b.listTorrents(),
+        throwsA(
+          isA<TorrentBackendUnreachable>().having(
+            (TorrentBackendUnreachable e) => e.reason,
+            'reason',
+            contains('503'),
+          ),
+        ),
+      );
       expect(built, 0);
       expect(backend.addCalls, 0);
     });

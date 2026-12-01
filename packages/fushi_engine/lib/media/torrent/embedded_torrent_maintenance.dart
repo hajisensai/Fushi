@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
-import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
-    show EmbeddedTorrentWorkerClosed, EmbeddedTorrentWorkerError;
 
 /// 内置引擎维护节拍的周期（app 与无头服务端同值）。
 ///
@@ -27,9 +25,8 @@ const Duration kEmbeddedTorrentMaintenanceInterval = Duration(seconds: 20);
 final class EmbeddedTorrentMaintenanceTicker {
   /// [saveResume] 落一次 resume 快照（各宿主的保留集合来源不同：app 要在这一代
   /// 库的资源回调里现算，服务端读自己的任务表 + 远程租约）。它的运行期失败
-  /// （[Exception]，以及工作 isolate 的两种失败 [EmbeddedTorrentWorkerClosed] /
-  /// [EmbeddedTorrentWorkerError]——它们按历史定义成 `Error`，实为引擎退出 / 远端命令
-  /// 失败）交给 [onError]，不打断节拍；其余 `Error` 是编程错误，原样上抛。
+  /// （[Exception]，含工作 isolate 退出 / 远端命令失败）交给 [onError]，不打断节拍；
+  /// `Error` 是编程错误，原样上抛。
   EmbeddedTorrentMaintenanceTicker({
     required EmbeddedTorrentHostSlot slot,
     required Future<void> Function(EmbeddedTorrentHostClient host) saveResume,
@@ -83,10 +80,6 @@ final class EmbeddedTorrentMaintenanceTicker {
       host.postMaintenanceSweep();
       await _saveResume(host);
     } on Exception catch (error, stack) {
-      _onError(error, stack);
-    } on EmbeddedTorrentWorkerClosed catch (error, stack) {
-      _onError(error, stack);
-    } on EmbeddedTorrentWorkerError catch (error, stack) {
       _onError(error, stack);
     }
   }

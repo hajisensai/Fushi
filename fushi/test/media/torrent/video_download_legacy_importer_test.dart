@@ -13,6 +13,8 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
     show pruneResumeFiles;
+import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
@@ -21,6 +23,8 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
     show VideoDownloadEnqueueRequest, loadEmbeddedTorrentResumeIds;
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
 /// v182 落盘的旧计划 JSON 形状（写它的代码已删除；字段名按旧版逐字冻结，作为
@@ -195,7 +199,7 @@ void main() {
     LegacyDownloadBackend backend, {
     MigrationFaultInjector? faults,
     Duration externalSnapshotTimeout = kLegacyExternalSnapshotTimeout,
-    Future<String> Function(File file)? readLegacyFile,
+    Future<List<int>> Function(File file)? readLegacyFile,
   }) => HostStepRunner(
     db: database,
     side: HostStepSide.app,
@@ -422,6 +426,77 @@ void main() {
   });
 
   test(
+    'a real qBittorrent backend that cannot be reached is reported as '
+    'unreachable with its reason, not as "connected but no such torrent"',
+    () async {
+      final LegacyDownloadPlan legacy = plan();
+      await writePlan(legacy);
+      await runStep(
+        qbBackend(
+          legacyBackendTorrentLister(
+            () => QbTorrentBackend(
+              QBittorrentClient(
+                baseUrl: _qbConfig.baseUrl,
+                username: 'admin',
+                password: 'hunter2',
+                client: MockClient(
+                  (http.Request _) async =>
+                      throw http.ClientException('connection refused'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final VideoDownloadJobRow job =
+          (await database.getVideoDownloadJobs()).single;
+      expect(job.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+      expect(job.lastError, contains('unreachable'));
+      final LegacyImportIssue issue = issues.single;
+      expect(issue.kind, LegacyImportIssueKind.backendUnreachable);
+      expect(issue.message, contains('TorrentBackendUnreachable'));
+      expect(issue.message, contains('connection refused'));
+      expect(issue.message, isNot(contains('hunter2')));
+    },
+  );
+
+  test(
+    'a real qBittorrent backend that answers with an empty list is '
+    '"connected but no such torrent" (unconfirmed), not unreachable',
+    () async {
+      await writePlan(plan());
+      await runStep(
+        qbBackend(
+          legacyBackendTorrentLister(
+            () => QbTorrentBackend(
+              QBittorrentClient(
+                baseUrl: _qbConfig.baseUrl,
+                username: 'admin',
+                password: 'secret',
+                client: MockClient((http.Request request) async {
+                  if (request.url.path == '/api/v2/auth/login') {
+                    return http.Response(
+                      'Ok.',
+                      200,
+                      headers: <String, String>{
+                        'set-cookie': 'SID=abc; path=/',
+                      },
+                    );
+                  }
+                  return http.Response('[]', 200);
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(issueKinds(), <LegacyImportIssueKind>[
+        LegacyImportIssueKind.backendUnconfirmed,
+      ]);
+    },
+  );
+
+  test(
     'a programming error while listing the external backend is not '
     'mistaken for "unreachable": it propagates and the step stays undone',
     () async {
@@ -623,16 +698,77 @@ void main() {
     );
   });
 
-  test('pendingLegacyPlanTorrentIds keeps unreadable and corrupt plans too '
-      '(by the v182 file name `<infohash>.json`)', () async {
+  test('a plan whose bytes are not valid UTF-8 (re-saved by an ANSI / Shift-JIS '
+      'editor) is corrupt content, not an IO failure: the real file read path '
+      'completes the step, quarantines it with a report row, and its torrent '
+      'stays protected from resume pruning', () async {
+    final LegacyDownloadPlan legacy = plan();
+    final Directory plans = Directory(p.join(root.path, 'plans'));
+    await plans.create(recursive: true);
+    final File source = File(p.join(plans.path, '${legacy.id}.json'));
+    // `{"id":"` + Shift-JIS「日本」（0x93 0xFA 0x96 0x7B：0x93 不是合法 UTF-8 起始字节）+ `"}`。
+    await source.writeAsBytes(<int>[
+      ...utf8.encode('{"id":"'),
+      0x93,
+      0xFA,
+      0x96,
+      0x7B,
+      ...utf8.encode('"}'),
+    ]);
+    // 先证明这正是 dart:io readAsString 会包成 FileSystemException 的那种文件。
+    await expectLater(
+      source.readAsString(),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    final HostStepReport report = await runStep(
+      const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+    );
+
+    expect(report.applied, <V183HostStepId>[V183HostStepId.n1LegacyPlansFinal]);
+    expect(await ledgerKind(), 'host');
+    expect(source.existsSync(), isFalse);
+    expect(
+      File(
+        p.join(
+          root.path,
+          'legacy_import_quarantine',
+          'plans',
+          '${legacy.id}.json',
+        ),
+      ).existsSync(),
+      isTrue,
+    );
+    final VideoDownloadJobRow reportRow =
+        (await database.getVideoDownloadJobs()).single;
+    expect(reportRow.resourceProvider, 'legacy-import-report');
+    expect(reportRow.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+    expect(issueKinds(), contains(LegacyImportIssueKind.corruptFile));
+    expect(await pendingLegacyPlanTorrentIds(root), <String>{
+      legacy.id.toLowerCase(),
+    });
+  });
+
+  test('pendingLegacyPlanTorrentIds keeps unreadable, corrupt, and quarantined '
+      'plans too (by the v182 file name `<infohash>.json`)', () async {
     final Directory plans = Directory(p.join(root.path, 'plans'));
     await plans.create(recursive: true);
     const String corruptHash = 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC';
     await File(
       p.join(plans.path, '$corruptHash.json'),
     ).writeAsString('{not-json');
+    // 隔离区里内容坏的计划（撞名时带时间戳后缀）没有任务行认领，种子同样保留。
+    final Directory quarantined = Directory(
+      p.join(root.path, 'legacy_import_quarantine', 'plans'),
+    );
+    await quarantined.create(recursive: true);
+    const String quarantinedHash = 'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD';
+    await File(
+      p.join(quarantined.path, '$quarantinedHash.1700000000000000.json'),
+    ).writeAsString('{not-json');
     expect(await pendingLegacyPlanTorrentIds(root), <String>{
       corruptHash.toLowerCase(),
+      quarantinedHash.toLowerCase(),
     });
   });
 

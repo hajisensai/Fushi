@@ -13,9 +13,12 @@
 ///
 /// 1. [prepare]：解码全部 JSON（不改库）；外接后端的计划按分类各列一次种子快照，在快照里
 ///    核对 hash / 标题（网络往返次数与计划条数无关，总时长有上限：它挡在启动路径上）。
-///    「读不出来」与「内容坏」是两回事：文件读不出（IO 异常：占用、权限、磁盘错误）时
-///    [FileSystemException] 原样上抛，步骤不完成，按 `abortStartup` 下次启动整步重做（设计
-///    §2.5）；只有读得出、但不是 JSON 对象或缺身份字段的才算损坏。末了把每个文件的去向
+///    「读不出来」与「内容坏」是两回事，判据落在类型上：IO 只用 [File.readAsBytes]，它抛的
+///    [FileSystemException]（占用、权限、磁盘错误）才代表读不出来，原样上抛，步骤不完成，
+///    按 `abortStartup` 下次启动整步重做（设计 §2.5）；字节读得出、但不是合法 UTF-8
+///    （被 ANSI / Shift-JIS 编辑器另存过、字节坏了）、不是 JSON 对象或缺身份字段的都算
+///    内容坏。不用 [File.readAsString]：它把 UTF-8 解码失败也包成 [FileSystemException]，
+///    内容坏会被当成 IO 失败、每次启动都中止。末了把每个文件的去向
 ///    （导入 → archive，损坏 → quarantine）原子写进导入清单 `legacy_import_manifest.json`
 ///    ——这就是本步骤的暂存件。
 /// 2. [apply]：在执行器开的账本事务里写全部任务 / 订阅 / 损坏文件报告（一个事务，全有或
@@ -41,6 +44,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
     show
@@ -66,12 +70,40 @@ class LegacyBackendTorrent {
 }
 
 /// 外接后端的种子快照：[categories] 里每个分类各列一次（同一个后端实例、同一次登录），
-/// 返回「分类 → 该分类下的种子」。抛出或超时都按「后端连不上」处理，整批旧计划按
-/// 「未确认」导入。
+/// 返回「分类 → 该分类下的种子」。抛 [Exception]（如 [TorrentBackendUnreachable]）或超时
+/// 都按「后端连不上」处理，整批旧计划按「未确认」导入并带上原因。
 typedef LegacyBackendTorrentLister =
     Future<Map<String, List<LegacyBackendTorrent>>> Function(
       Set<String> categories,
     );
+
+/// 用真实下载后端拍 [LegacyBackendTorrentLister] 要的快照：建**一个**后端实例
+/// （[createBackend]），每个分类列一次，用完关掉。
+///
+/// 列不出来时后端抛 [TorrentBackendUnreachable]（带原因，见 [TorrentBackend.listTorrents]
+/// 的契约）——步骤据此报「后端连不上」，不会把它当成「连上了、没有这颗种子」。
+LegacyBackendTorrentLister legacyBackendTorrentLister(
+  TorrentBackend Function() createBackend,
+) => (Set<String> categories) async {
+  final TorrentBackend backend = createBackend();
+  try {
+    return <String, List<LegacyBackendTorrent>>{
+      for (final String category in categories)
+        category: <LegacyBackendTorrent>[
+          for (final TorrentSnapshot snapshot in await backend.listTorrents(
+            category: category,
+          ))
+            LegacyBackendTorrent(
+              hash: snapshot.hash,
+              name: snapshot.name,
+              savePath: snapshot.savePath,
+            ),
+        ],
+    };
+  } finally {
+    backend.close();
+  }
+};
 
 /// 旧订阅并入新订阅服务时的落地来源（默认受管视频来源，与新建订阅同一条规则）；
 /// null = 本机没有可用的受管视频来源。[db] 是步骤事务里的库。
@@ -178,7 +210,8 @@ enum _LegacyFileDestination {
   /// 已导入：挪进 `legacy_import_archive/`。
   archive('legacy_import_archive'),
 
-  /// 内容坏（不是 JSON 对象 / 缺身份字段），已留报告行：挪进 `legacy_import_quarantine/`。
+  /// 内容坏（不是合法 UTF-8 / 不是 JSON 对象 / 缺身份字段），已留报告行：挪进
+  /// `legacy_import_quarantine/`。
   quarantine('legacy_import_quarantine');
 
   const _LegacyFileDestination(this.directoryName);
@@ -238,9 +271,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     this.onIssue,
     this.externalSnapshotTimeout = kLegacyExternalSnapshotTimeout,
     DateTime Function()? now,
-    Future<String> Function(File file)? readLegacyFile,
+    Future<List<int>> Function(File file)? readLegacyFile,
   }) : _now = now ?? DateTime.now,
-       _readLegacyFile = readLegacyFile ?? _readFileAsString,
+       _readLegacyFile = readLegacyFile ?? _readFileBytes,
        super(V183HostStepId.n1LegacyPlansFinal);
 
   /// 下载数据根（`AppStorageArea.animeDownloads`），`plans/` 与 `subscriptions/` 在它下面。
@@ -261,11 +294,11 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
 
   final DateTime Function() _now;
 
-  /// 读一个旧文件的全文。读不出来时抛 [FileSystemException]（不吞，见库文档）。测试缝：
-  /// 注入「首启被占用、次启能读」。
-  final Future<String> Function(File file) _readLegacyFile;
+  /// 读一个旧文件的原始字节（只做 IO，不解码）。读不出来时抛 [FileSystemException]
+  /// （不吞，见库文档）。测试缝：注入「首启被占用、次启能读」。
+  final Future<List<int>> Function(File file) _readLegacyFile;
 
-  static Future<String> _readFileAsString(File file) => file.readAsString();
+  static Future<List<int>> _readFileBytes(File file) => file.readAsBytes();
 
   _PreparedLegacyImport? _prepared;
 
@@ -565,13 +598,13 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
   /// 读导入清单：相对路径 → 去向。没有清单 = 空（目录里剩的文件都算清单外）。清单是本
   /// 步骤原子写的，解析不出只可能是盘坏了：同样按空处理，文件原地不动、逐个报出来。
   Future<Map<String, _LegacyFileDestination>> _readManifest() async {
-    final String text;
+    final List<int> bytes;
     try {
-      text = await _manifestFile.readAsString();
+      bytes = await _manifestFile.readAsBytes();
     } on PathNotFoundException {
       return const <String, _LegacyFileDestination>{};
     }
-    final Map<dynamic, dynamic>? raw = _parseJsonMap(text);
+    final Map<dynamic, dynamic>? raw = _parseJsonBytes(bytes);
     if (raw == null) return const <String, _LegacyFileDestination>{};
     return <String, _LegacyFileDestination>{
       for (final _LegacyFileDestination destination
@@ -587,7 +620,8 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
   Future<List<_PreparedLegacyFile>> _readDirectory(_LegacyFileKind kind) async {
     final List<_PreparedLegacyFile> prepared = <_PreparedLegacyFile>[];
     for (final File file in await _listJson(kind)) {
-      // 读不出来（[FileSystemException]）原样上抛：步骤不完成，下次启动整步重做。
+      // 读不出来（[FileSystemException]）原样上抛：步骤不完成，下次启动整步重做。解码
+      // 失败（非法 UTF-8 / 非 JSON）是内容坏，由 [_decode] 返回 null。
       final Object? decoded = _decode(kind, await _readLegacyFile(file));
       prepared.add(
         _PreparedLegacyFile(
@@ -617,10 +651,11 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     return files;
   }
 
-  /// 解码一个旧文件的全文 [text]：计划 → [LegacyDownloadPlan]，订阅 →
-  /// [LegacyDownloadSubscription]；不是 JSON 对象或缺身份字段（内容坏）返回 null。
-  static Object? _decode(_LegacyFileKind kind, String text) {
-    final Map<dynamic, dynamic>? raw = _parseJsonMap(text);
+  /// 解码一个旧文件的原始字节 [bytes]：计划 → [LegacyDownloadPlan]，订阅 →
+  /// [LegacyDownloadSubscription]；不是合法 UTF-8、不是 JSON 对象或缺身份字段（内容坏）
+  /// 返回 null。
+  static Object? _decode(_LegacyFileKind kind, List<int> bytes) {
+    final Map<dynamic, dynamic>? raw = _parseJsonBytes(bytes);
     if (raw == null) return null;
     switch (kind) {
       case _LegacyFileKind.plans:
@@ -1083,10 +1118,11 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
       plan.jimakuEntryId != null &&
       plan.subtitleStatus == LegacyDownloadPlan.subtitlePending;
 
-  /// 解析 JSON 对象；不是 JSON 或不是对象返回 null（内容坏）。不碰 IO。
-  static Map<dynamic, dynamic>? _parseJsonMap(String text) {
+  /// 按 UTF-8 解析 JSON 对象；不是合法 UTF-8、不是 JSON 或不是对象返回 null（内容坏）。
+  /// 不碰 IO：UTF-8 解码失败与 JSON 解析失败同为 [FormatException]，同等处理。
+  static Map<dynamic, dynamic>? _parseJsonBytes(List<int> bytes) {
     try {
-      final Object? decoded = jsonDecode(text);
+      final Object? decoded = jsonDecode(utf8.decode(bytes));
       return decoded is Map ? decoded : null;
     } on FormatException {
       return null;
@@ -1318,25 +1354,38 @@ final class _LegacySubscriptionImport {
   final VideoDownloadSubscriptionConfigIssue? issue;
 }
 
-/// `plans/` 里还没导入的旧计划的种子 hash（小写）。
+/// 还拥有种子、却没有任务行的旧计划的种子 hash（小写）：`plans/` 里还没导入的，加上
+/// `legacy_import_quarantine/plans/` 里内容坏、导不进来的。
 ///
-/// 宿主步骤 `n1/legacy_plans_final` 提交之前，这些计划是它们种子的所有者：resume 保留
-/// 集合必须并上它们，否则内置引擎恢复时把这些种子的 `.resume` 当孤儿剪掉。步骤完成后
-/// 文件已归档，这里返回空集合。
+/// 宿主步骤 `n1/legacy_plans_final` 提交之前，`plans/` 里的计划是它们种子的所有者：resume
+/// 保留集合必须并上它们，否则内置引擎恢复时把这些种子的 `.resume` 当孤儿剪掉。步骤完成后
+/// 导入了的已归档（种子归任务行管），内容坏的进了隔离区、只留一条报告行——它们的种子
+/// 没有任何任务行认领，同样要保留，直到用户处理掉隔离区里的文件。
 ///
-/// 按文件名取，不读内容：v182 的计划仓库把计划写成 `plans/<id>.json`，id 就是 infohash。
-/// 读不出（被占用）或内容坏的计划同样还没导入、同样可能拥有种子——保留集合只能多不能
-/// 少，所以它们也算进来（多保留一个 `.resume` 无害，剪错一个就丢了续传）。
+/// 按文件名取，不读内容：v182 的计划仓库把计划写成 `plans/<id>.json`，id 就是 infohash；
+/// 隔离时撞名会加时间戳（`<id>.<微秒>.json`），所以取第一个 `.` 之前的部分。读不出（被
+/// 占用）或内容坏的计划同样可能拥有种子——保留集合只能多不能少（多保留一个 `.resume`
+/// 无害，剪错一个就丢了续传）。
 Future<Set<String>> pendingLegacyPlanTorrentIds(Directory baseDirectory) async {
-  final Directory plans = Directory(p.join(baseDirectory.path, 'plans'));
-  if (!await plans.exists()) return const <String>{};
   final Set<String> ids = <String>{};
-  await for (final FileSystemEntity entity in plans.list()) {
-    if (entity is! File || p.extension(entity.path).toLowerCase() != '.json') {
-      continue;
+  for (final String directory in <String>[
+    p.join(baseDirectory.path, _LegacyFileKind.plans.directoryName),
+    p.join(
+      baseDirectory.path,
+      _LegacyFileDestination.quarantine.directoryName,
+      _LegacyFileKind.plans.directoryName,
+    ),
+  ]) {
+    final Directory plans = Directory(directory);
+    if (!await plans.exists()) continue;
+    await for (final FileSystemEntity entity in plans.list()) {
+      if (entity is! File ||
+          p.extension(entity.path).toLowerCase() != '.json') {
+        continue;
+      }
+      final String id = p.basename(entity.path).split('.').first.trim();
+      if (id.isNotEmpty) ids.add(id.toLowerCase());
     }
-    final String id = p.basenameWithoutExtension(entity.path).trim();
-    if (id.isNotEmpty) ids.add(id.toLowerCase());
   }
   return ids;
 }

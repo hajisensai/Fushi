@@ -134,7 +134,32 @@ class RemoteFushiTorrentBackend
     Map<String, String> query = const <String, String>{},
     bool idempotent = false,
   }) async {
-    if (_closed) return null;
+    try {
+      return await _callOrThrow(
+        method,
+        path,
+        body: body,
+        query: query,
+        idempotent: idempotent,
+      );
+    } on TorrentBackendUnreachable {
+      return null;
+    }
+  }
+
+  /// 发一条命令；连不上 / 对端报错抛 [TorrentBackendUnreachable]（带原因）。
+  Future<Map<String, dynamic>> _callOrThrow(
+    String method,
+    String path, {
+    Map<String, Object?>? body,
+    Map<String, String> query = const <String, String>{},
+    bool idempotent = false,
+  }) async {
+    if (_closed) {
+      throw const TorrentBackendUnreachable(
+        'the remote torrent backend is closed',
+      );
+    }
     final InterconnectChannelResponse r;
     try {
       r = await _channel.send(
@@ -145,20 +170,22 @@ class RemoteFushiTorrentBackend
         timeout: _requestTimeout,
         idempotent: idempotent || method == 'GET',
       );
-    } on InterconnectChannelException {
-      return null;
+    } on InterconnectChannelException catch (error) {
+      throw TorrentBackendUnreachable('interconnect channel: ${error.code}');
     }
     if (r.statusCode >= 400) {
+      final String detail = r.jsonString('error') ?? r.text;
       // 400 / 404 是请求或状态问题（路径越界、种子不是远程任务）——记下原文，
       // 503 / 连接类是对端此刻没引擎，属于离线，不刷日志。
       if (r.statusCode != 503) {
         engineLog.logDiagnostic(
           'RemoteFushiTorrentBackend',
-          '$method $path → HTTP ${r.statusCode}: '
-              '${r.jsonString('error') ?? r.text}',
+          '$method $path → HTTP ${r.statusCode}: $detail',
         );
       }
-      return null;
+      throw TorrentBackendUnreachable(
+        '$method $path → HTTP ${r.statusCode}: $detail',
+      );
     }
     return r.jsonObject ?? <String, dynamic>{};
   }
@@ -281,7 +308,7 @@ class RemoteFushiTorrentBackend
 
   @override
   Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
-    final Map<String, dynamic>? r = await _call(
+    final Map<String, dynamic> r = await _callOrThrow(
       'GET',
       '/torrents',
       query: category == null
@@ -289,7 +316,7 @@ class RemoteFushiTorrentBackend
           : <String, String>{'category': category},
     );
     return decodeTorrentWireList<TorrentSnapshot>(
-      r?['torrents'],
+      r['torrents'],
       torrentSnapshotFromWire,
     );
   }

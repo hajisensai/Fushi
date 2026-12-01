@@ -9973,27 +9973,14 @@ class AppModel
     return LegacyExternalDownloadBackend(
       config: config,
       identity: identity,
-      listTorrents: (Set<String> categories) async {
-        final TorrentBackend? backend = _createExactTorrentBackend(config);
-        if (backend == null)
-          return const <String, List<LegacyBackendTorrent>>{};
-        try {
-          return <String, List<LegacyBackendTorrent>>{
-            for (final String category in categories)
-              category: <LegacyBackendTorrent>[
-                for (final TorrentSnapshot snapshot
-                    in await backend.listTorrents(category: category))
-                  LegacyBackendTorrent(
-                    hash: snapshot.hash,
-                    name: snapshot.name,
-                    savePath: snapshot.savePath,
-                  ),
-              ],
-          };
-        } finally {
-          backend.close();
-        }
-      },
+      listTorrents: legacyBackendTorrentLister(
+        () =>
+            _createExactTorrentBackend(config) ??
+            (throw TorrentBackendUnreachable(
+              'no ${identity.kind} backend instance for the configured '
+              'download backend',
+            )),
+      ),
     );
   }
 
@@ -10631,7 +10618,8 @@ class AppModel
         ? const <String>{}
         : await leases.hashes();
     // 宿主步骤 `n1/legacy_plans_final` 还没提交时（导入失败，下次启动重做），`plans/`
-    // 里的旧计划仍是它们种子的所有者。
+    // 里的旧计划仍是它们种子的所有者；提交后内容坏、进了隔离区的计划没有任务行认领，
+    // 同样保留（见 [pendingLegacyPlanTorrentIds]）。
     final Set<String> pendingLegacy = await pendingLegacyPlanTorrentIds(
       await AppPaths.areaDirectory(AppStorageArea.animeDownloads),
     );

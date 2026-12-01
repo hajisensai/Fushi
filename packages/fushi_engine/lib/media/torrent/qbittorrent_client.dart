@@ -566,13 +566,25 @@ class QBittorrentClient {
   }
 
   /// 列种子：`GET /api/v2/torrents/info`，[category] 非空时只列该分类。
+  ///
+  /// 列不出来（连不上 / 认证失败 / 非 200）抛 [TorrentBackendUnreachable]，原因取
+  /// [lastFailure]（见 [TorrentBackend.listTorrents] 的契约）。
   Future<List<TorrentSnapshot>> fetchTorrents({String? category}) async {
+    const String path = '/api/v2/torrents/info';
     final http.Response? res = await _request(
       'GET',
-      '/api/v2/torrents/info',
+      path,
       query: category == null ? null : <String, String>{'category': category},
     );
-    if (res == null || res.statusCode != 200) return const <TorrentSnapshot>[];
+    if (res == null) {
+      throw TorrentBackendUnreachable(
+        _lastFailure ?? 'qBittorrent request failed: GET $path',
+      );
+    }
+    if (res.statusCode != 200) {
+      _lastFailure = 'HTTP ${res.statusCode} from $path';
+      throw TorrentBackendUnreachable(_lastFailure!);
+    }
     return parseQbTorrentInfos(res.body);
   }
 
