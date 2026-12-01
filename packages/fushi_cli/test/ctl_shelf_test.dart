@@ -163,6 +163,114 @@ void main() {
       );
     });
 
+    test('HTTP 多给的未声明参数告警不拒绝：照常执行、回包头列出被忽略的键；'
+        '进程内调用照旧 400', () async {
+      final FushiOp op = _write.bind(
+        handler: (OpArgs args) async => <String, Object?>{
+          'note': args.text(_note),
+        },
+        gates: <OpParam, OpGateRule>{
+          _agree: OpGateRule(
+            refusal: () =>
+                const CtlFailure(400, 'consent_required', 'ask the user'),
+          ),
+        },
+      );
+      final shelf.Response r =
+          await CtlShelfDispatcher(
+            routes: () => <CtlRoute>[op.route],
+            presenter: const _Presenter(),
+          ).handle(
+            _req(
+              'POST',
+              '/api/admin/things/note',
+              body: '{"note":"hi","confirm":true,"stray":1,"other":2}',
+            ),
+          );
+      expect(r.statusCode, 200);
+      expect(await r.readAsString(), '{"note":"hi"}');
+      expect(r.headers[kCtlIgnoredParamsHeader], 'stray,other');
+      // 失败的回包同样带上（参数错误先于实现）。
+      final shelf.Response bad =
+          await CtlShelfDispatcher(
+            routes: () => <CtlRoute>[op.route],
+            presenter: const _Presenter(),
+          ).handle(
+            _req(
+              'POST',
+              '/api/admin/things/note',
+              body: '{"note":"hi","count":"x","stray":1}',
+            ),
+          );
+      expect(bad.statusCode, 400);
+      expect(bad.headers[kCtlIgnoredParamsHeader], 'stray');
+      // 进程内（撤销 / 组合 / admin invoke）：调用方是本仓代码，写错参数名立刻 400。
+      expect(
+        () => OpArgs.direct(_write, body: <String, Object?>{'stray': 1}),
+        throwsA(
+          isA<CtlFailure>().having(
+            (CtlFailure f) => f.message,
+            'message',
+            '未知参数：stray',
+          ),
+        ),
+      );
+    });
+
+    test('参数旧名（legacyNames）：HTTP / 进程内直连等于给了新名，新旧同给 400；'
+        '模型只认新名、schema 里没有旧名', () async {
+      const OpParam renamed = OpParam.string(
+        'target',
+        description: 'Target.',
+        required: true,
+        legacyNames: <String>['magnet'],
+      );
+      const OpSpec spec = OpSpec(
+        id: 'thing.add',
+        method: 'POST',
+        pattern: '/api/admin/things/add',
+        summary: 'Add a thing.',
+        risk: OpRisk.write,
+        params: <OpParam>[renamed],
+      );
+      final FushiOp op = spec.bind(
+        handler: (OpArgs args) async => <String, Object?>{
+          'target': args.requiredText(renamed),
+          'declared': args.declaredValues,
+        },
+      );
+      final shelf.Response r = await CtlShelfDispatcher(
+        routes: () => <CtlRoute>[op.route],
+        presenter: const _Presenter(),
+      ).handle(_req('POST', '/api/admin/things/add', body: '{"magnet":"m"}'));
+      expect(r.statusCode, 200);
+      expect(
+        await r.readAsString(),
+        '{"target":"m","declared":{"target":"m"}}',
+      );
+      expect(r.headers[kCtlIgnoredParamsHeader], isNull);
+      expect(
+        () => OpArgs.direct(
+          spec,
+          body: <String, Object?>{'magnet': 'm', 'target': 't'},
+        ),
+        throwsA(
+          isA<CtlFailure>().having(
+            (CtlFailure f) => f.message,
+            'message',
+            'give either target or magnet (legacy alias), not both',
+          ),
+        ),
+      );
+      expect(
+        () => OpInvoker(
+          OpCatalog(<FushiOp>[op]),
+        ).buildCall(op, <String, Object?>{'magnet': 'm'}),
+        throwsA(isA<CtlFailure>()),
+      );
+      expect(jsonEncode(op.spec.toJson()), isNot(contains('magnet')));
+    });
+
     test('原始路由：处理器自己读写 shelf；`*name` 收下剩余整段路径；anyMethod 收任何方法', () async {
       final List<CtlRoute> routes = <CtlRoute>[
         _download.bindRaw(

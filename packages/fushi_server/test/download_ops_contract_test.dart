@@ -19,7 +19,8 @@ import 'support/fake_download_host.dart';
 /// 任务用的同一个 [HostDownloadOpFacade]）：状态码与回包字段必须一致——以前三份手写
 /// 外壳分叉过（服务端删一个不存在的任务静默回 ok、互联拒 `..` 而 admin 不拒、新建的撤销
 /// 一边只取消一边连数据删、回包各一个形状）。
-typedef _Reply = ({int status, Object? body});
+/// [ignored]：回包头 `kCtlIgnoredParamsHeader`（被忽略的未声明参数），没有为 null。
+typedef _Reply = ({int status, Object? body, String? ignored});
 
 class _Surface {
   _Surface(this.name, this.root, this.target, this.send);
@@ -69,7 +70,11 @@ Future<_Reply> _shelf(
       },
     ),
   );
-  return (status: r.statusCode, body: _decode(await r.readAsString()));
+  return (
+    status: r.statusCode,
+    body: _decode(await r.readAsString()),
+    ignored: r.headers[kCtlIgnoredParamsHeader],
+  );
 }
 
 class _AppHandler implements CtlDesktopHandler {
@@ -208,6 +213,7 @@ void main() {
         return (
           status: res.statusCode,
           body: _decode(await utf8.decodeStream(res)),
+          ignored: res.headers.value(kCtlIgnoredParamsHeader),
         );
       }),
     ];
@@ -297,19 +303,83 @@ void main() {
     });
   });
 
-  test('互联面：对端多带的字段忽略（仍 200）；admin / app 严格校验 400', () async {
+  test('HTTP 多带的未声明字段：三个面都告警不拒绝（仍 200，回包头列出被忽略的键）', () async {
     await onEach((_Surface s) async {
       final _Reply r = await s.send(
         'POST',
         s.root,
         body: <String, Object?>{s.target: _magnet, 'fieldFromTheFuture': 1},
       );
-      expect(
-        r.status,
-        s.name == 'interconnect' ? 200 : 400,
-        reason: '${s.name} ${r.body}',
+      expect(r.status, 200, reason: '${s.name} ${r.body}');
+      expect(r.ignored, 'fieldFromTheFuture', reason: s.name);
+      expect(host.added, hasLength(1), reason: s.name);
+      // 声明过的参数不进告警。
+      final _Reply clean = await s.send(
+        'POST',
+        s.root,
+        body: <String, Object?>{s.target: _magnet},
       );
+      expect(clean.ignored, isNull, reason: s.name);
     });
+  });
+
+  test('旧字段名照收：app 新建的 magnet（= target）；新旧名同给 400', () async {
+    final _Surface appSurface = surfaces.singleWhere(
+      (_Surface s) => s.name == 'app',
+    );
+    _Reply r = await appSurface.send(
+      'POST',
+      appSurface.root,
+      body: <String, Object?>{'magnet': _magnet},
+    );
+    expect(r.status, 200, reason: '${r.body}');
+    expect(r.ignored, isNull);
+    expect(host.added.single.magnetUri, _magnet);
+    r = await appSurface.send(
+      'POST',
+      appSurface.root,
+      body: <String, Object?>{'magnet': _magnet, 'target': _magnet},
+    );
+    expect(r.status, 400, reason: '${r.body}');
+    expect(
+      obj(r)['message'],
+      'give either target or magnet (legacy alias), not both',
+    );
+    expect(host.added, hasLength(1));
+  });
+
+  test('长任务读数按执行设备取门面：互联 host 代办的任务 id 带设备名，不拿远端 jobId 问本机', () async {
+    final List<String?> asked = <String?>[];
+    final FushiOp add = buildDownloadOps(
+      DownloadOpMount.app,
+      DownloadOpHost(
+        facade: (String? device, {required bool forAdd}) async {
+          asked.add(device);
+          return _AppLocalFacade(host);
+        },
+      ),
+    ).singleWhere((FushiOp op) => op.id == AppDownloadOps.add.id);
+    expect(
+      add.taskIdFrom(<String, Object?>{
+        'jobId': 'j1',
+        'device': 'living-room-pc',
+        'remote': true,
+      }),
+      'living-room-pc/j1',
+    );
+    expect(
+      add.taskIdFrom(<String, Object?>{'jobId': 'j1', 'device': 'local'}),
+      'j1',
+      reason: '本机任务的 id 与会话存档里已有的一致',
+    );
+    final OpInvocation inv = await OpInvoker(
+      OpCatalog(<FushiOp>[add]),
+    ).invoke(add.id, <String, Object?>{'target': _magnet});
+    final String jobId = add.taskIdFrom(inv.result)!;
+    asked.clear();
+    await add.taskStatus!('living-room-pc/$jobId');
+    await add.taskStatus!(jobId);
+    expect(asked, <String?>['living-room-pc', null]);
   });
 
   test('暂停 / 重试：成功 {ok}；任务不存在 404 且不碰 host', () async {

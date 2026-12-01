@@ -1,4 +1,3 @@
-import 'dart:collection' show UnmodifiableMapView;
 import 'dart:convert';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -596,8 +595,9 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
-  /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。
-  @rawPrefAccess
+  /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。键是
+  /// [expectedRaw] 的各个键名，调用处看不出读的是哪些键（[rawPrefOpaqueAccess]）。
+  @rawPrefOpaqueAccess
   Future<bool> compareAndSetPrefs({
     required Map<String, String?> expectedRaw,
     required Map<String, dynamic> updates,

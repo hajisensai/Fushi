@@ -163,7 +163,8 @@ class _FakeHost implements HostSubscriptionHost {
   Future<bool> acceptsTargetSource(int sourceId) async => sourceId == 1;
 }
 
-typedef _Reply = ({int status, Map<String, Object?> body});
+/// [ignored]：回包头 `kCtlIgnoredParamsHeader`（被忽略的未声明参数），没有为 null。
+typedef _Reply = ({int status, Map<String, Object?> body, String? ignored});
 
 /// 一个宿主的真实 HTTP 入口。[codeOf]：从这个宿主的错误体里取错误短码（各宿主的错误体
 /// 形状是各自的线上契约，短码必须一致）。
@@ -204,7 +205,11 @@ Future<_Reply> _shelf(
       },
     ),
   );
-  return (status: r.statusCode, body: _decode(await r.readAsString()));
+  return (
+    status: r.statusCode,
+    body: _decode(await r.readAsString()),
+    ignored: r.headers[kCtlIgnoredParamsHeader],
+  );
 }
 
 class _AppHandler implements CtlDesktopHandler {
@@ -324,6 +329,7 @@ void main() {
         return (
           status: res.statusCode,
           body: _decode(await utf8.decodeStream(res)),
+          ignored: res.headers.value(kCtlIgnoredParamsHeader),
         );
       }, (Map<String, Object?> b) => b['error'] as String?),
     ];
@@ -550,20 +556,16 @@ void main() {
     });
   });
 
-  test('互联面：新版客户端多带的字段忽略（仍 200）；admin / app 严格校验', () async {
+  test('HTTP 多带的未声明字段：三个面都告警不拒绝（仍 200，回包头列出被忽略的键）', () async {
     await onEach((_Surface s) async {
       final _Reply r = await s.send(
         'POST',
         '',
         body: <String, Object?>{...frieren, 'extraFutureField': 1},
       );
-      if (s.name == 'interconnect') {
-        expect(r.status, 200, reason: '不同版本对端之间的 wire 只增不改');
-        expect(host.rows, contains('s1'));
-      } else {
-        expect(r.status, 400, reason: s.name);
-        expect(host.calls, isEmpty, reason: s.name);
-      }
+      expect(r.status, 200, reason: '${s.name} ${r.body}');
+      expect(r.ignored, 'extraFutureField', reason: s.name);
+      expect(host.rows, contains('s1'), reason: s.name);
     });
   });
 

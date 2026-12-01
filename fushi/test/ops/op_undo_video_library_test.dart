@@ -41,7 +41,6 @@ class _TestAppModel extends AppModel {
   @override
   FushiDatabase get database => _db;
 
-
   @override
   VideoSubtitleBackfillService? get videoSubtitleBackfillService => backfill;
 

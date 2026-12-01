@@ -347,8 +347,7 @@ class _Cli {
         _exitCodeOf(error),
         detail == null || detail.isEmpty || detail == hint
             ? hint
-            : '$hint
-$detail',
+            : '$hint\n$detail',
       );
     }
     final Future<int> Function(CtlFollowContext, Object?)? follow = spec.follow;
@@ -520,7 +519,13 @@ $detail',
       return current;
     }
     current?.close();
-    return _client = CtlClient(endpoint);
+    return _client = CtlClient(
+      endpoint,
+      // 宿主经 HTTP 收下请求、忽略了它没声明的参数（多半是拼错的 flag 或给更新版本写
+      // 的脚本）：照常执行，在这里告警一次。
+      onIgnoredParams: (String method, String path, List<String> names) =>
+          err.writeln('警告：$method $path 忽略了未声明的参数：${names.join(', ')}'),
+    );
   }
 
   /// 确保 app 在运行且初始化完成；没在运行就拉起。

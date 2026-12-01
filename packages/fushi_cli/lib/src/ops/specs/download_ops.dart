@@ -252,15 +252,11 @@ abstract final class DownloadOps {
     modelGuard: torrentNotForModel,
   );
 
+  /// 旧名 `fileIndexes`：#2015 先上线的同义字段，互联对端可能在发。
   static const OpParam files = OpParam.stringList(
     'files',
     description: 'Torrent file indexes to download (default all).',
-  );
-
-  /// `files` 的旧名（#2015 先上线的同义字段，互联对端可能在发）。
-  static const OpParam legacyFileIndexes = OpParam.stringList(
-    'fileIndexes',
-    description: 'Legacy name of files.',
+    legacyNames: <String>['fileIndexes'],
   );
 
   static const OpParam year = OpParam.integer(
@@ -312,10 +308,12 @@ abstract final class DownloadOps {
   );
 
   /// app：磁链、本机 .torrent 绝对路径或 http(s) 直链（由 app 的门面按形态分流）。
+  /// 旧名 `magnet`：迁移前 app 控制通道的新建收过这个同义字段，外部脚本可能在发。
   static const OpParam target = OpParam.string(
     'target',
     description: 'Magnet link, absolute .torrent path, or http(s) URL.',
     required: true,
+    legacyNames: <String>['magnet'],
   );
 
   /// app：内容类型（视频 movie / tv，或按域入库的发现页类型；http 直链必填）。
@@ -697,7 +695,7 @@ abstract final class ServerDownloadOps {
 }
 
 /// 互联 host 上的下载操作（已配对设备；不进任何操作目录）。新版客户端多带的字段老 host
-/// 照旧忽略——宽松是互联这一面的属性（互联模块的分发器带 `CtlCall.peerWire`）。新建
+/// 照旧忽略——经 HTTP 进来的调用一律告警不拒绝（`CtlCall.ignoredParams`）。新建
 /// 任务的字段全按「可选」声明：缺什么由请求解析（`HostDownloadAddRequest.fromJson`）按
 /// 这条路由一直以来的文案回 400。
 abstract final class InterconnectDownloadOps {
@@ -728,11 +726,7 @@ abstract final class InterconnectDownloadOps {
         'Queue a torrent download (magnet or .torrent bytes) into this '
         "host's library. Undo cancels the job and deletes its partial data.",
     risk: OpRisk.write,
-    params: <OpParam>[
-      DownloadOps.magnetHashOnly,
-      ..._Shape.serverAddFields,
-      DownloadOps.legacyFileIndexes,
-    ],
+    params: <OpParam>[DownloadOps.magnetHashOnly, ..._Shape.serverAddFields],
   );
 
   static const OpSpec cancel = OpSpec(

@@ -566,8 +566,8 @@ abstract final class ServerSubscriptionOps {
 ///
 /// 这一面是不同版本的已配对设备之间的 wire：新版客户端多带的字段，老 host 照旧忽略，
 /// 不因为一个没见过的键整条拒掉——与迁移前 `HostSubscriptionCreateRequest.fromJson`
-/// 直接解析时的口径一致。宽松是互联这一面的属性（互联模块的分发器带
-/// [CtlCall.peerWire]），不写在单条声明上。
+/// 直接解析时的口径一致。经 HTTP 进来的调用一律告警不拒绝（[CtlCall.ignoredParams]），
+/// 不写在单条声明上。
 abstract final class InterconnectSubscriptionOps {
   static const String _root = SubscriptionOps.interconnectRoot;
 

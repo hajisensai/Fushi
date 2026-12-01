@@ -87,7 +87,7 @@ void main() {
     // 每次 build 都是一套新宿主：引擎装配一个 isolate 只许装一次，换装配先复位。
     resetEngineBindings();
     installServerHostBindings(config: config, paths: paths, log: log);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     api = AdminApi(
       AdminContext(
@@ -247,11 +247,15 @@ void main() {
         for (final OpSpec spec in api.endpoints) api.table.routeOf(spec)!,
       ]);
     final Set<CtlRoute> engine = api.table.engineRoutes;
-    // engine 的三批：复习库（srsCtlRoutes）、订阅与宿主任务（跨宿主共用的同一份声明，C3）。
+    // engine 的四批：复习库（srsCtlRoutes）、订阅 / 下载任务 / 宿主任务（跨宿主共用的同一份
+    // 声明，C3；下载任务的收窄视图 add-with-trackers 只进操作目录、不挂路由）。
     final List<String> sharedPatterns = <String>[
       for (final SubscriptionOpKind kind in SubscriptionOpMount.server.kinds)
         '${SubscriptionOpMount.server[kind]!.method} '
             '${SubscriptionOpMount.server[kind]!.pattern}',
+      for (final DownloadOpKind kind in DownloadOpMount.server.routeKinds)
+        '${DownloadOpMount.server[kind]!.method} '
+            '${DownloadOpMount.server[kind]!.pattern}',
       for (final HostJobOpKind kind in HostJobOpMount.server.kinds)
         '${HostJobOpMount.server[kind]!.method} '
             '${HostJobOpMount.server[kind]!.pattern}',
@@ -272,13 +276,13 @@ void main() {
         expect(
           enginePatterns,
           contains('${route.method} ${route.pattern}'),
-          reason: 'engine 入口只收 srsCtlRoutes、订阅与宿主任务那三批',
+          reason: 'engine 入口只收 srsCtlRoutes、订阅 / 下载任务 / 宿主任务那四批',
         );
       }
     }
     expect(engine, hasLength(api.srsCtl.routes.length + sharedPatterns.length));
-    // engine 入口只有复习库与「共用操作」（engineOps）两处调用；共用操作只登记订阅与
-    // 宿主任务两批。
+    // engine 入口只有复习库与「共用操作」（engineOps）两处调用；共用操作只登记订阅、
+    // 下载任务与宿主任务三批。
     Set<String> callersOf(String pattern) => <String>{
       for (final FileSystemEntity f in Directory(
         'lib/src',

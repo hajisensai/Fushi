@@ -168,12 +168,14 @@ List<FushiOp> buildDownloadOps(
           handler: impl.add,
           undo: impl.addUndo,
           taskStatus: mount.add.longRunning ? impl.taskStatus : null,
+          taskIdOf: _DownloadOps.taskIdOf,
         ),
         DownloadOpKind.addWithTrackers => mount.addWithTrackers!.bind(
           availability: gate,
           handler: impl.add,
           undo: impl.addUndo,
           taskStatus: impl.taskStatus,
+          taskIdOf: _DownloadOps.taskIdOf,
           gates: <OpParam, OpGateRule>{
             DownloadOps.trustMagnetAddresses: OpGateRule(
               modelOnly: true,
@@ -369,9 +371,28 @@ class _DownloadOps {
     }
   });
 
-  /// 长任务读数：按新建回包里的 jobId 读一次任务（本机门面）。
-  Future<OpTaskStatus> taskStatus(String jobId) => _guard(() async {
-    final DownloadOpFacade f = await _facade(null);
+  /// 新建的长任务 id（[taskStatus] 读它）：本机任务就是 `jobId`（会话存档里已有的
+  /// 格式）；由互联 host 代办的（回包 `remote: true`，「下载执行设备」偏好或调用方给了
+  /// `device`）写成 `<设备名>/<jobId>`——任务 id 不含 `/`（[_validId]），读数时按设备名
+  /// 取回同一个门面，而不是拿远端的 jobId 去问本机。
+  static String? taskIdOf(Object? result) {
+    if (result is! Map) return null;
+    final Object? jobId = result['jobId'];
+    if (jobId is! String || jobId.isEmpty) return null;
+    final Object? device = result['device'];
+    return result['remote'] == true && device is String && device.isNotEmpty
+        ? '$device/$jobId'
+        : jobId;
+  }
+
+  /// 长任务读数：按 [taskIdOf] 给的任务 id 取门面（带设备名的去那台互联 host），读一次
+  /// 任务。
+  Future<OpTaskStatus> taskStatus(String taskId) => _guard(() async {
+    final int slash = taskId.lastIndexOf('/');
+    final String jobId = taskId.substring(slash + 1);
+    final DownloadOpFacade f = await _facade(
+      slash > 0 ? taskId.substring(0, slash) : null,
+    );
     try {
       return downloadJobTaskStatus(await f.getJob(jobId), jobId);
     } finally {

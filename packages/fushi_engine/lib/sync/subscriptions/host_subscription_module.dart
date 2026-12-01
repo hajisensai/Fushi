@@ -22,7 +22,6 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
-import 'package:fushi_engine/sync/interconnect_op_dispatcher.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart'
     show readBoundedBodyString;
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
@@ -68,7 +67,7 @@ class HostSubscriptionsInterconnectModule extends InterconnectHostModule {
       op.route,
   ];
 
-  late final CtlShelfDispatcher _dispatcher = interconnectOpDispatcher(
+  late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
     routes: () => _routes,
     presenter: const _InterconnectSubscriptionPresenter(),
   );

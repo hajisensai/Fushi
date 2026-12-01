@@ -28,7 +28,6 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
-import 'package:fushi_engine/sync/interconnect_op_dispatcher.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart'
     show readBoundedBodyString;
 import 'package:shelf/shelf.dart' as shelf;
@@ -88,7 +87,7 @@ class HostDownloadsInterconnectModule extends InterconnectHostModule {
       op.route,
   ];
 
-  late final CtlShelfDispatcher _dispatcher = interconnectOpDispatcher(
+  late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
     routes: () => _routes,
     presenter: const _InterconnectDownloadPresenter(),
   );

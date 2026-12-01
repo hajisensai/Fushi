@@ -445,7 +445,7 @@ void main() {
         resourceRegistry: () => null,
         subscriptionService: () => null,
         isManagedVideoSource: (int id) async => id == sourceId,
-    pathMappings: (String? profileId) => const <VideoDownloadPathMapping>[],
+        pathMappings: (String? profileId) => const <VideoDownloadPathMapping>[],
       ),
     );
     final HttpClient http = HttpClient();

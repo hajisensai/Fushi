@@ -239,8 +239,8 @@ abstract final class ServerHostJobOps {
 }
 
 /// 互联 host 上的任务操作（已配对设备；不进任何操作目录）。不同版本的对端之间的 wire：
-/// 新版客户端多带的字段，老 host 照旧忽略——宽松是互联这一面的属性（互联模块的分发器
-/// 带 [CtlCall.peerWire]），不写在单条声明上。
+/// 新版客户端多带的字段，老 host 照旧忽略——经 HTTP 进来的调用一律告警不拒绝
+/// （[CtlCall.ignoredParams]），不写在单条声明上。
 abstract final class InterconnectHostJobOps {
   static const String _root = HostJobOps.interconnectRoot;
 

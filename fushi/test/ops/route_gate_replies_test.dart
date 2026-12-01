@@ -59,15 +59,9 @@ enum _Change {
   /// 现在回只读；「模块全关」不变。
   readonlyBeforeLookup,
 
-  /// ③ 迁到 OpSpec 的订阅操作先按声明校验参数（C3）：带未声明参数（本测试按库种类塞的
-  /// `kind` / `key` 等）的调用在任何状态下都回 400，门只对参数合法的调用生效。不带额外
-  /// 参数的那一次（`""`）与 develop 的回包逐字节相同，只是收拢形状从「各取值一样」变成
-  /// 「只有 `""` 被门拦」。
-  declaredParams,
-
-  /// ③ 的连带效果：删除订阅的表态门（app 控制通道上约束每个调用方）由 [FushiOp.run] 在
-  /// 模块门之后判，不再像 develop 那样写在处理器里、先于模块门回 400「需要确认」，于是
-  /// 模块门在「模块全关」「两者同时」下露出来（只有 `""` 那一次，同 ③）；「只读」不变。
+  /// ③ 迁到 OpSpec 的删除（订阅，C3）：表态门（app 控制通道上约束每个调用方）由
+  /// [FushiOp.run] 在模块门之后判，不再像 develop 那样写在处理器里、先于模块门回 400
+  /// 「需要确认」，于是模块门在「模块全关」「两者同时」下露出来；「只读」不变。
   moduleBeforeConfirm,
 }
 
@@ -107,12 +101,6 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'PUT /api/admin/tts/manga/:key/characters/:name':
       _Change.readonlyBeforeLookup,
   'PUT /api/admin/tts/manga/:key/lines/:line': _Change.readonlyBeforeLookup,
-  'GET /api/admin/subscriptions': _Change.declaredParams,
-  'GET /api/admin/subscriptions/:id': _Change.declaredParams,
-  'GET /api/admin/subscriptions/:id/items': _Change.declaredParams,
-  'POST /api/admin/subscriptions/:id/check': _Change.declaredParams,
-  'POST /api/admin/subscriptions/check': _Change.declaredParams,
-  'PUT /api/admin/subscriptions/:id': _Change.declaredParams,
   'DELETE /api/admin/subscriptions/:id': _Change.moduleBeforeConfirm,
 };
 
@@ -158,23 +146,11 @@ String? _shapeMismatch(
         }
       }
       if (branch['readonly'] != readonlyReply) return '只读状态下没回只读';
-    case _Change.declaredParams:
-      for (final String state in <String>['modulesOff', 'readonly', 'both']) {
-        final Object? d = develop[state];
-        final Object? b = branch[state];
-        if (d == null && b == null) continue;
-        if (b is! Map || b.length != 1 || b[''] != d) {
-          return '$state 不是「只有不带额外参数的那一次被门拦、回包同 develop」';
-        }
-      }
     case _Change.moduleBeforeConfirm:
       if (develop.isNotEmpty) return 'develop 已有门的回包';
       if (branch['readonly'] != null) return '只读状态的回包也变了';
       for (final String state in <String>['modulesOff', 'both']) {
-        final Object? b = branch[state];
-        if (b is! Map || b.length != 1 || !isModuleOff(b[''])) {
-          return '$state 不是「只有不带额外参数的那一次回模块关闭」';
-        }
+        if (!isModuleOff(branch[state])) return '$state 不是回模块关闭';
       }
   }
   return null;
@@ -275,10 +251,13 @@ CtlCall _callFor(CtlRoute route, String? kind) {
             : s,
       )
       .join('/');
+  // 与 HTTP 入口（`CtlShelfDispatcher`）同一个口径：按库种类塞的 `kind` / `key` 等，
+  // 路由没声明的告警不拒绝（`CtlCall.ignoredParams`），门照常对这次调用生效。
   return CtlCall(
     method: route.method,
     path: path,
     params: params,
+    ignoredParams: <String>[],
     body: <String, Object?>{
       if (kind != null) ...<String, Object?>{
         'kind': kind,

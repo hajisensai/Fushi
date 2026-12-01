@@ -6,13 +6,15 @@
 - **[x] ① 修复**（arch/capability-ops）
   - 宿主任务：声明 `packages/fushi_cli/lib/src/ops/specs/host_job_ops.dart`（`HostJobOpMount.server` / `.interconnect`，服务端 id `server.job.list` / `server.job.delete` 沿用），实现 `packages/fushi_engine/lib/sync/host_jobs/host_job_ops.dart` 的 `buildHostJobOps` + 互联独有的上传 / 取产物原始端点 `buildHostJobRawRoutes`；admin 路由表与服务端 AI 操作目录、互联模块挂同一份。删不存在的任务两面都 404，id 判据同一条，没有任务能力时 admin 列表空、删除 404。
   - 下载任务：声明 `packages/fushi_cli/lib/src/ops/specs/download_ops.dart`（`DownloadOpMount.app` / `.server` / `.interconnect`，app 的 `downloads.job.*` 与服务端的 `server.download.*` id 沿用已持久化的那组，新增 `downloads.job.subtitles` 与 `server.download.get` / `details` / `resume` / `priority`），实现 `packages/fushi_engine/lib/sync/downloads/download_ops.dart` 的 `buildDownloadOps(mount, host)`；宿主只注入任务门面（`DownloadOpFacade`）：服务端与互联是 `HostDownloadOpFacade` 包 `HostDownloadHost`（`HostDownloadHost` 补齐 get / resume / priority / details，`ServerDownloadHost` 与 `AppDownloadHost` 共用 `PipelineHostDownloadJobs`），app 在 `fushi/lib/src/ops/ctl_download_job_routes.dart` 按 `device` / 任务 id 前缀选门面（本机管线、`direct:` 直链队列、互联 host 的 `RemoteDownloadOpFacade`），共用实现里不写特例。撤销读得出每一代旧载荷（服务端 `{jobId}` / `{jobId, lifecycle}`、app `{jobId, device}` / `{id, device}` / `snapshotUndo` 的 `{params, old, new}`）。CLI `dl` 组改引用 `AppDownloadOps`，补 `dl subtitles`。
-  - 互联面「容忍对端多发字段」从每条声明上的 `ignoreUnknownParams` 收到挂载层：`interconnectOpDispatcher`（`CtlCall.peerWire`），engine 里不许直接 `CtlShelfDispatcher(`（守卫 `packages/fushi_engine/test/sync/interconnect_op_dispatcher_guard_test.dart`）。
+  - 「容忍调用方多发字段」不再按声明逐条开（`ignoreUnknownParams`）或按挂载面开（`peerWire`）：按总方案 C1「HTTP 未知参数先告警不拒绝」，经 HTTP 进来的调用（唯一的 HTTP 分发器 `CtlShelfDispatcher` 给 `CtlCall.ignoredParams`）未声明的键一律忽略并写进回包头 `x-fushi-ignored-params`，CLI 据此在 stderr 告警；进程内调用（AI 调用器、撤销 / 组合、admin 进程内 invoke）照旧 400 `未知参数`。三个宿主的 HTTP 面同一个口径，新的互联模块不可能「漏开宽松」。
 - **[x] ② 自动化测试**：宿主任务 `packages/fushi_server/test/host_job_ops_contract_test.dart`；下载任务 `packages/fushi_server/test/download_ops_contract_test.dart`（同一个假 host 从 `FushiSyncServer` 整条请求管线、admin 路由表、app 控制通道 HTTP 监听各打一遍，核对状态码与回包；撤销含旧载荷）。
 - **行为变化**（wire 只增不减；以下是错误码 / 语义收齐到同一口径）：
   - 服务端删除 / 取消 / 重试一个不存在的任务：200 → 404；互联删除不存在的任务同样 404。
   - 新建的撤销三面统一：没下完的连同数据一起移除，已下完的不动（以前服务端只取消、app 连已下完的也删）。
   - 下载后端要用户先处理（`ActionRequired`）：app 由 422 `rejected` 改为 409 `action_required`（与服务端 / 互联一致）。
   - app 控制通道删除任务不带 `confirm`：400 → 422 `rejected`（`confirmation_required`），与 app 删除订阅同一条表态门。
-  - 服务端新建可以给 `.torrent`（base64，模型调用不收）、磁链不再必填；app 新建去掉 `magnet` 别名（一律 `target`）。没给标题时取磁链 `dn` / 种子名。
+  - 服务端新建可以给 `.torrent`（base64，模型调用不收）、磁链不再必填；app 新建的旧名 `magnet` 照收（= `target`，两个都给 400），互联的旧名 `fileIndexes` 照收（= `files`）——旧名统一由参数声明 `OpParam.legacyNames` 归一，不进 schema、模型不收。没给标题时取磁链 `dn` / 种子名。
+  - 经 HTTP 进来的调用多给未声明的参数：三个面一律告警不拒绝（总方案 C1），回包头 `x-fushi-ignored-params` 列出被忽略的键，CLI 在 stderr 告警；以前 app / admin 回 400 `未知参数`。进程内调用（AI 调用器、撤销 / 组合）照旧 400。
+  - app 新建落到互联 host（「下载执行设备」偏好或给了 `device`）时，AI 长任务读数的任务 id 写成 `<设备名>/<jobId>`、按设备名回那台 host 读（以前拿远端 jobId 问本机，读数 404）；本机任务 id 不变。
   - 文件下标收数字字符串（`"2"`），以前只收 JSON 整数。
 - **备注**：互联面的下载 / 任务回包是已配对设备在用的 wire，迁移时只增不减（互联错误体沿用纯文本 / 冲突 JSON 的旧形状，对端多带的字段忽略；`metadataProvider` 不在声明层设大小写敏感的枚举，老对端发的 `TMDB` 照收）。
