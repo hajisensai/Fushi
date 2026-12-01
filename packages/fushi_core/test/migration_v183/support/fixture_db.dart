@@ -109,12 +109,24 @@ Future<void> openWithCurrentCode(
     hostContext: hostContext,
     isMainProcess: isMainProcess,
   );
+  Object? openError;
   try {
     await db.customSelect('SELECT 1').get();
+  } on Object catch (e) {
+    openError = e;
+    rethrow;
   } finally {
-    await db.close().catchError((Object _) {
-      // 开库回调本身抛了时 LazyDatabase.close 会把同一个异常再抛一次；异常已由上面抛出。
-    });
+    await _closeAfter(db, openError);
+  }
+}
+
+/// 关掉 [db]。开库成功（[openError] 为 null）时 close 的任何失败照常抛出；只有开库已经
+/// 抛了、且 close 把**同一个**异常对象再抛一次（`LazyDatabase.close` 会这样）时才不重复抛。
+Future<void> _closeAfter(FushiDatabase db, Object? openError) async {
+  try {
+    await db.close();
+  } on Object catch (e) {
+    if (openError == null || !identical(e, openError)) rethrow;
   }
 }
 
