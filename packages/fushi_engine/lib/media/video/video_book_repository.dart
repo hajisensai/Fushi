@@ -1298,7 +1298,7 @@ class VideoBookRepository {
       _db.updateVideoBookSecondaryDelayMs(bookUid, secondaryDelayMs);
 
   /// 更新用户选中的字幕源（外挂存绝对路径；内嵌存 `embedded:<n>`；用户显式关闭存
-  /// `off:` 哨兵 `SubtitleSource.offSentinel`，TODO-818；null=无偏好/从未选过，按
+  /// `off:` 哨兵 `SubtitleTrackOff`，TODO-818；null=无偏好/从未选过，按
   /// 「自动选默认」恢复，与「显式关闭」区分，勿混用）。
   Future<void> updateSubtitleSource(String bookUid, String? subtitleSource) =>
       _db.updateVideoBookSubtitleSource(bookUid, subtitleSource);

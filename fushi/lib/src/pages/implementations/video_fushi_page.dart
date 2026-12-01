@@ -4001,7 +4001,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   // 外挂音轨、分离音轨回退流：都是本集状态，在 [VideoEpisodeState]（[_episode]）。
 
   /// 当前选中的字幕源持久化值（外挂路径 / `embedded:<n>` / `off:`=用户显式关闭哨兵
-  /// （[SubtitleSource.offSentinel]，TODO-818） / null=无偏好或远端清字幕）；用于字幕
+  /// （[SubtitleTrackOff]，TODO-818） / null=无偏好或远端清字幕）；用于字幕
   /// 源菜单高亮当前项。
   ///
   /// 每次改写都顺带重算「当前档是不是对齐产物 → 调轴归零」
@@ -5798,7 +5798,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           persistedSub ??
           (startupTrack == null
               ? null
-              : '${SubtitleSource.embeddedPrefix}${startupTrack.streamIndex}');
+              : SubtitleTrackEmbedded(startupTrack.streamIndex).persisted);
+      final SubtitleTrackRef? startupRef = SubtitleTrackRef.parse(startupSub);
       bool subtitleResolved = false;
       // 内嵌轨重放成功时的持久化编码（`embedded:<n>`）——_applyLoad 会把
       // _currentSubtitleSource 设成外挂文件路径（下载的临时抽取产物），须在其后
@@ -5808,11 +5809,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 序号交给 libmpv（mpv 轨表要等 load 后才有，故记下来在 _applyLoad 之后做）。
       RemoteVideoEmbeddedSubtitleTrack? playerRenderedTrack;
       if (startupSub != null) {
-        if (SubtitleSource.isOff(startupSub)) {
+        if (startupRef is SubtitleTrackOff) {
           // 上次显式关闭 → 保持关闭，不加载 host 默认字幕（尊重用户选择）。
           _currentSubtitleSource = null;
           subtitleResolved = true;
-        } else if (SubtitleSource.isHostSidecarPersisted(startupSub)) {
+        } else if (startupRef is SubtitleTrackHostSidecar) {
           // 上次选的是互联 host 上的某一条外挂字幕（反馈 -CaVsioFhG）：按文件名
           // 重新下载。host 这一集已没有它 / 下载或解析失败 → 落回下方后端默认分支。
           final RemoteVideoSidecarSubtitle? sidecar =
@@ -5842,7 +5843,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             }
             if (!seq.isCurrent || !mounted) return;
           }
-        } else if (isExternalSubtitleFilePathForMenu(startupSub) &&
+        } else if (startupRef is SubtitleTrackFile &&
             await _isRemoteLocalSubtitleFile(seq, startupSub)) {
           // 本机已下载 / 导入的字幕档（Jimaku / 手动导入落 video_subtitles/）→ 重放成
           // 「本机字幕」行的选中态（Xt3RCTPKhX：不再挂到后端默认字幕槽上）。旧版本只记了
@@ -5850,7 +5851,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           // 字幕的临时档（不在本机字幕目录、也不在本集列表里），不走这里——落回下方
           // 后端默认分支重新下发，它仍是那条「服务端字幕」行。
           final bool exists =
-              subtitleFormatForPath(startupSub) != null &&
+              startupRef.hasParseableExtension &&
               await File(startupSub).exists();
           if (exists) {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
@@ -5891,17 +5892,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               severity: ToastSeverity.warning,
             );
           }
-        } else if (startupSub.startsWith(SubtitleSource.embeddedPrefix)) {
+        } else if (startupRef is SubtitleTrackEmbedded) {
           // 远端内嵌轨选择重放（互联完整支持批次）：此前 `embedded:<n>` 不重放、
           // 重进落回 host 默认字幕（选内嵌轨的用户每次进影片都要重选一遍）。向
           // host 重新抽取该轨（与 [_applyRemoteEmbeddedSubtitle] 同端点）；抽取
           // 失败（轨已变 / 旧 host）静默落回 host 默认分支，不阻断起播。
-          final int? streamIndex = int.tryParse(
-            startupSub.substring(SubtitleSource.embeddedPrefix.length),
-          );
-          final RemoteVideoEmbeddedSubtitleTrack? track = streamIndex == null
-              ? null
-              : _remoteEmbeddedTrackByStreamIndex(seq, streamIndex);
+          final int streamIndex = startupRef.streamIndex;
+          final RemoteVideoEmbeddedSubtitleTrack? track =
+              _remoteEmbeddedTrackByStreamIndex(seq, streamIndex);
           if (track != null && !track.isText) {
             // 上次选的是图形轨：没有文字可下，起播后照旧交给 libmpv 自绘（时间表随选轨
             // 走边播边记 + 整轨来源）。流不是原始容器（转码 HLS 不带轨）就落回默认分支。
@@ -5909,7 +5907,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               playerRenderedTrack = track;
               subtitleResolved = true;
             }
-          } else if (streamIndex != null) {
+          } else {
             _setLoadingPhase(_VideoLoadPhase.downloadingSubtitle);
             try {
               final Directory temp = await AppPaths.sessionTempDirectory();
@@ -6672,7 +6670,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         '';
     if (!session.isCurrent) return;
     _resolvedSubtitleLanguageTag = languageTag;
-    final bool subtitleExplicitlyOff = SubtitleSource.isOff(row.subtitleSource);
+    final bool subtitleExplicitlyOff =
+        SubtitleTrackRef.parse(row.subtitleSource) is SubtitleTrackOff;
     // BUG-5464：本行自己没有选择（null / 空；`off:` 是自己的选择）时，兄弟集最近一次的
     // 选择翻译成在本集上的意图。只用于本次加载、不写回本行——用户在本集真正选了才写。
     final String? ownSubtitleChoice = row.subtitleSource;
@@ -6721,7 +6720,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         !subtitleExplicitlyOff &&
         rehydratePath == null &&
         cues.isNotEmpty &&
-        SubtitleSource.isEmbeddedPersisted(externalSub);
+        SubtitleTrackRef.parse(externalSub) is SubtitleTrackEmbedded;
 
     // TODO-818：用户显式关闭字幕。哨幕短路两个自动重选向量（sidecar 探测 + 内嵌轨
     // 抽取），externalSub 保持哨兵原样传给 _applyLoad，恢复后仍是关闭态；cues 保持
@@ -6793,7 +6792,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           cues.isEmpty &&
           graphicStreamIndex == null) {
         if (inheritedSubtitle is InheritSubtitleOff) {
-          externalSub = SubtitleSource.offSentinel;
+          externalSub = const SubtitleTrackOff().persisted;
         } else {
           final ({
             String persisted,
@@ -6815,7 +6814,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 自动探测这几层只在「上面都没拿到字幕、也没被关掉」时试：已确定渲染图形轨不再试
     // （BUG-3103），兄弟集关了字幕（①b）也不再试。
     if (!subtitleExplicitlyOff &&
-        !SubtitleSource.isOff(externalSub) &&
+        SubtitleTrackRef.parse(externalSub) is! SubtitleTrackOff &&
         cues.isEmpty &&
         graphicStreamIndex == null) {
       // ② 仍为空：退默认 sidecar 探测。判据只看「还没有 cue」——旧判据额外要求
@@ -6841,7 +6840,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // ③ 还是空：别拿一个恢复不出任何内容的外挂源去挡住播放器的内封轨自动加载
       // （`VideoPlayerController.load` 只在「无外挂路径 + 无 cue」时才后台抽内封文本轨）。
       // 只影响本次加载，**不回写 DB**——用户选过的源仍在库里，下次仍会先试它。
-      if (cues.isEmpty && !SubtitleSource.isEmbeddedPersisted(externalSub)) {
+      if (cues.isEmpty &&
+          SubtitleTrackRef.parse(externalSub) is! SubtitleTrackEmbedded) {
         externalSub = null;
       }
     }
@@ -6915,11 +6915,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 主要救合集里的一集（只存源指针不存 cue）。这里恢复的是**本行自己**的选择，同一
     // 视频本就该恢复同一档；别的集的导入档不会经这里搬过来（BUG-165，见
     // [inheritedSubtitleIntent]）。
-    if (isImportedExternalSubtitlePath(persisted) &&
-        await File(persisted).exists()) {
+    if (SubtitleTrackRef.parse(persisted) case SubtitleTrackFile(
+      :final String path,
+      hasParseableExtension: true,
+    ) when await File(path).exists()) {
       final SubtitleSource external = SubtitleSource.external(
-        externalPath: persisted,
-        label: p.basename(persisted),
+        externalPath: path,
+        label: p.basename(path),
       );
       final List<AudioCue> cues = await _loadCuesForSourceInLoad(
         external,
@@ -7103,11 +7105,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// async：档案常是视频同目录 sidecar，视频在网络盘上时同步 stat 会冻结 UI isolate
   /// （BUG-3756）。
   Future<String?> _rehydratableExternalSubtitlePath(String? source) async {
-    if (source == null || source.isEmpty) return null;
-    if (SubtitleSource.isOff(source)) return null;
-    if (subtitleFormatForPath(source) == null) return null;
-    if (!await File(source).exists()) return null;
-    return source;
+    if (SubtitleTrackRef.parse(source) case SubtitleTrackFile(
+      :final String path,
+      hasParseableExtension: true,
+    ) when await File(path).exists()) {
+      return path;
+    }
+    return null;
   }
 
   /// 探测视频同目录 sidecar 字幕并解析为 cue（无则 null）。
@@ -7396,7 +7400,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         externalSubtitlePath: externalSubtitlePath,
         // TODO-818：externalSubtitlePath 为「显式关闭」哨兵时，禁止 controller 后台
         // 自动抽取内嵌文本轨成 cue（否则关了字幕重启又被内嵌轨自动选上）。
-        subtitleExplicitlyOff: SubtitleSource.isOff(externalSubtitlePath),
+        subtitleExplicitlyOff:
+            SubtitleTrackRef.parse(externalSubtitlePath) is SubtitleTrackOff,
         renderGraphicStreamIndex: renderGraphicStreamIndex,
         shaderPaths: shaderPaths,
         luaScriptPaths: luaScriptPaths,
@@ -7661,7 +7666,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     await _restoreSecondarySubtitle(controller, session);
     if (!session.isCurrent) return;
     final String? primary = _currentSubtitleSource;
-    if (primary == null || primary.isEmpty || SubtitleSource.isOff(primary)) {
+    final SubtitleTrackRef? primaryRef = SubtitleTrackRef.parse(primary);
+    if (primary == null ||
+        primaryRef == null ||
+        primaryRef is SubtitleTrackOff) {
       return;
     }
     await _applyDefaultSecondarySubtitle(
@@ -11144,11 +11152,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         on = appModel.videoDanmakuEnabled;
       case VideoControlItem.subtitleTrack:
         {
-          final String? source = _currentSubtitleSource;
-          on =
-              source != null &&
-              source.isNotEmpty &&
-              source != SubtitleSource.offSentinel;
+          on = switch (SubtitleTrackRef.parse(_currentSubtitleSource)) {
+            null || SubtitleTrackOff() => false,
+            SubtitleTrackEmbedded() ||
+            SubtitleTrackFile() ||
+            SubtitleTrackHostSidecar() ||
+            SubtitleTrackUnrecognized() => true,
+          };
         }
       case VideoControlItem.favoriteSentence:
         {
