@@ -58,10 +58,8 @@ owner=$(cat "$state/lock/owner" 2>/dev/null || true)
 rm -f "$phase_file"
 export DIST_WATCH_PHASE=$phase_file
 
-set -m
-"$@" > "$log" 2>&1 < /dev/null &
-child=$!
-set +m
+wp_spawn "$@" > "$log" 2>&1 < /dev/null
+child=$wp_child
 wp_holder "$state" "$what" "$child"
 # A write to a closed session must fail, not end this script before it
 # cleaned up. Only from here on: an ignored SIGPIPE is inherited, and the
@@ -157,6 +155,7 @@ while :; do
   if ! kill -0 "$child" 2>/dev/null; then
     wait "$child"
     rc=$?
+    wp_reap "$child"
     flush
     if [ "$rc" -ne 0 ]; then
       reason=$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 1)

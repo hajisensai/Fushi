@@ -2,8 +2,10 @@ import 'ratchet.dart';
 import 'rules/boundary_failures_are_exceptions.dart';
 import 'rules/episode_session_threading.dart';
 import 'rules/host_assembly_shape.dart';
+import 'rules/manga_chapter_navigation_boundary.dart';
 import 'rules/no_legacy_design_import.dart';
 import 'rules/no_raw_design_controls.dart';
+import 'rules/no_state_error_receiver.dart';
 import 'rules/ops_gate_reads.dart';
 import 'rules/platform_dirs_via_app_paths.dart';
 import 'rules/playback_play_sites.dart';
@@ -22,8 +24,10 @@ import 'rules/tree_bytes_via_storage_walk.dart';
 List<RatchetedRule> fushiRules() => <RatchetedRule>[
   BoundaryFailuresAreExceptions(),
   HostAssemblyShape(),
+  MangaChapterNavigationBoundaryRule(),
   NoLegacyDesignImport(),
   NoRawDesignControls(),
+  NoStateErrorReceiver(),
   PlatformDirsViaAppPaths(),
   PreferencesViaPrefsCoreRule(),
   ProcessEntryClaimsScratchSession(),

@@ -55,6 +55,9 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
+
+export 'package:fushi_engine/srs/srs_unavailable.dart';
 
 /// 复习模块此刻是否可见（用户意愿 + 平台判据的唯一合成，见 [ModuleVisibility]）。
 final Provider<bool> srsModuleEnabledProvider = Provider<bool>(

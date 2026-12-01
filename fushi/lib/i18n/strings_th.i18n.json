@@ -6417,6 +6417,7 @@
   "manga_reader_bubble_zoom_hover_dwell": "โฮเวอร์เพื่อซูม",
   "manga_reader_bubble_zoom_hover_off": "ปิด",
   "manga_reader_bubble_zoom_scale": "ระดับการซูม",
+  "manga_reader_chapter_not_listed": "This chapter is no longer in the chapter list",
   "manga_reader_color_filter_color": "สีฟิลเตอร์",
   "manga_reader_color_filter_opacity": "ความทึบของฟิลเตอร์",
   "manga_reader_contrast": "คอนทราสต์",

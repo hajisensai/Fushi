@@ -7,6 +7,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/boundary_failures_are_exceptions.dart';
 import '../ratchet.dart';
 import 'not_loaded_throws.dart';
@@ -143,14 +144,11 @@ class BoundaryFailuresAreExceptions extends RatchetedRule {
   }
 }
 
-class _Boundaries extends RecursiveAstVisitor<void> {
+class _Boundaries extends CodeVisitor {
   _Boundaries(this.throws);
 
   final NotLoadedThrows throws;
   final List<RuleSite> sites = <RuleSite>[];
-
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitTryStatement(TryStatement node) {

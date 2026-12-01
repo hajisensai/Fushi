@@ -75,4 +75,46 @@ void main() {
     enabled = false;
     expect(() => call(const <String, Object?>{'confirm': true}), _status(422));
   });
+
+  test(
+    '执行途中库被关（SrsCoreClosedException）：409 conflict，不落成 500（BUG-5724）',
+    () async {
+      final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore();
+      addTearDown(db.close);
+      await db
+          .into(db.minedSentences)
+          .insert(
+            MinedSentencesCompanion.insert(
+              expression: const Value<String>('雪'),
+              sentence: const Value<String>('雪が降る。'),
+              source: 'book',
+              dateKey: '2026-09-01',
+              createdAt: 1000,
+            ),
+          );
+      final CtlRoute route = buildSrsMinedImportCtlRoutesFor(
+        srs: SrsCtlDeps(
+          store: () async => store,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => true),
+        ),
+        database: () => db,
+      ).single;
+      await store.core.close();
+      await expectLater(
+        route.invoke(
+          CtlCall(
+            method: 'POST',
+            path: kSrsMinedImportCtlPath,
+            params: const <String, String>{},
+            body: const <String, Object?>{'confirm': true},
+          ),
+        ),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 409)
+              .having((CtlFailure f) => f.code, 'code', 'conflict'),
+        ),
+      );
+    },
+  );
 }

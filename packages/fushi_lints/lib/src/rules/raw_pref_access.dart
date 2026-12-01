@@ -9,6 +9,7 @@ import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/dart/element/type_system.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/raw_pref_access.dart';
 import '../ratchet.dart';
 import 'ops_gate_reads.dart';
@@ -260,7 +261,7 @@ Map<Element, Expression> _valueExpressions(List<CompilationUnit> units) {
   return v.values;
 }
 
-class _ValueExpressions extends RecursiveAstVisitor<void> {
+class _ValueExpressions extends CodeVisitor {
   final Map<Element, Expression> values = <Element, Expression>{};
 
   @override
@@ -298,7 +299,7 @@ class _ValueExpressions extends RecursiveAstVisitor<void> {
 
 /// 逐个声明（方法、顶层函数、带初始化式的字段 / 顶层变量）检查；声明里嵌套的函数与闭包
 /// 算在外层声明里（它们的形参同样是外层交出的「调用方给的键」）。
-class _Declarations extends RecursiveAstVisitor<void> {
+class _Declarations extends CodeVisitor {
   _Declarations(this.stateKeys, this.values);
 
   final Map<String, String> stateKeys;
@@ -538,7 +539,7 @@ class _Declarations extends RecursiveAstVisitor<void> {
 }
 
 /// 声明体里的全部函数字面量（闭包）与局部函数（它们的 [FunctionExpression]）。
-class _FunctionLiterals extends RecursiveAstVisitor<void> {
+class _FunctionLiterals extends CodeVisitor {
   final List<FunctionExpression> found = <FunctionExpression>[];
 
   @override
@@ -638,7 +639,7 @@ List<Expression> _valueLeaves(Expression e) => switch (e) {
 ///   不当键用的 `String` 形参被调用处当键判只会更严）。
 ///
 /// 标记必须等于推导结果，否则报 `misdeclared`。
-final class _KeySemantics extends RecursiveAstVisitor<void> {
+final class _KeySemantics extends CodeVisitor {
   _KeySemantics(this.member, this._sources)
     : params = <Element>{
         for (final FormalParameterElement p in member.formalParameters)
@@ -875,7 +876,7 @@ final class _KeySemantics extends RecursiveAstVisitor<void> {
 }
 
 /// 变形键里引用到的 [_KeySemantics.member] 形参与局部来源。
-class _Referenced extends RecursiveAstVisitor<void> {
+class _Referenced extends CodeVisitor {
   _Referenced(this.owner, this.kind, this.at, this.visited);
 
   final _KeySemantics owner;
@@ -896,7 +897,7 @@ class _Referenced extends RecursiveAstVisitor<void> {
 }
 
 /// 一个声明体里交还调用方的原语读。
-class _Reads extends RecursiveAstVisitor<void> {
+class _Reads extends CodeVisitor {
   _Reads(
     this.stateKeys,
     this.values,
@@ -1242,7 +1243,7 @@ String _constantPrefix(Expression key) {
 /// → 调用方能左右（[caller]）；局部来源（[_Sources.isLocal]：局部变量、局部函数 / 闭包的
 /// 形参）与同库里取值式看得到的 getter 留给调用方追来源（[deferred]，认不出的来源按不受限
 /// 算）；枚举值上的字段按各枚举常量的取值判；经函数调用算出的键视为那个函数定义的键族。
-class _KeySources extends RecursiveAstVisitor<void> {
+class _KeySources extends CodeVisitor {
   _KeySources(this.domain, this.values, this.sources, this.declared);
 
   final _KeyDomain domain;
@@ -1398,7 +1399,7 @@ _Sources _collectSources(AstNode body) {
   return _Sources(c.sources, c.closures);
 }
 
-class _SourceCollector extends RecursiveAstVisitor<void> {
+class _SourceCollector extends CodeVisitor {
   final Map<Element, List<Expression?>> sources =
       <Element, List<Expression?>>{};
   final Set<Element> closures = <Element>{};
