@@ -611,12 +611,7 @@ final class SrsCoreBindings {
     try {
       b = SrsCoreBindings._(lib, _reopen(lib.libraryPath));
     } on ArgumentError catch (e) {
-      throw NativeLibraryUnavailableError(
-        kFushiFsrsSpec.name,
-        'fushi_fsrs at ${lib.libraryPath ?? '<process>'} lacks the srs store '
-        'symbols (library older than the Dart bindings?): ${e.message}',
-        hint: kFushiFsrsSpec.buildHint,
-      );
+      throw lib.missingSymbols('srs store', e.message ?? e);
     }
     if (libraryPath == null) _instance = b;
     return b;

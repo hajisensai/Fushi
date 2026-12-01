@@ -21,9 +21,17 @@ const NativeLibrarySpec kFushiDictsSpec = NativeLibrarySpec(
   macos: 'libfushidicts_ffi.dylib',
   linux: 'libfushidicts_ffi.so',
   android: 'libfushidicts_ffi.so',
+  check: _checkBindings,
   buildHint:
       'build it with native/fushidicts/build_*.{ps1,sh} (tool/native_libs.ps1 / tool/bootstrap.sh run them)',
 );
+
+/// 核心符号表能整份构造（C++ 模块没有 ABI 握手；缺符号抛 [ArgumentError]，加载器记成这个候选的失败
+/// 原因、统一转成 [NativeLibraryUnavailableError]）。
+String? _checkBindings(DynamicLibrary lib) {
+  FushidictsFfiBindings._of(lib);
+  return null;
+}
 
 /// 打开 fushidicts 原生库：[FushidictsFfiBindings.libraryPathOverride] 点名了文件就只认它，否则按
 /// [NativeLibraryLoader] 的默认候选（本 isolate 缓存）。打不开一律抛 [NativeLibraryUnavailableError]：
@@ -367,20 +375,13 @@ class FushidictsFfiBindings {
   /// 一旦创建就缓存，之后改它不会换库。
   static String? libraryPathOverride;
 
-  /// 打开库并解析全部核心符号；库加载不了、或缺核心符号（库比绑定旧）都抛
-  /// [NativeLibraryUnavailableError]。
-  FushidictsFfiBindings() {
-    _lib = _openNativeLib();
-    try {
-      _bindSymbols();
-    } on ArgumentError catch (e) {
-      throw NativeLibraryUnavailableError(
-        kFushiDictsSpec.name,
-        'fushidicts lacks core symbols (library older than the Dart bindings?): '
-        '${e.message}',
-        hint: kFushiDictsSpec.buildHint,
-      );
-    }
+  /// 打开库并解析全部核心符号；库加载不了、或缺核心符号（库比绑定旧，加载时 [kFushiDictsSpec] 的
+  /// `check` 就判掉了）都抛 [NativeLibraryUnavailableError]。
+  FushidictsFfiBindings() : this._of(_openNativeLib());
+
+  FushidictsFfiBindings._of(DynamicLibrary lib) {
+    _lib = lib;
+    _bindSymbols();
   }
 
   void _bindSymbols() {

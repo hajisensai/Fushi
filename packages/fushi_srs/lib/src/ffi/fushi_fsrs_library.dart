@@ -70,6 +70,10 @@ class FushiFsrs {
   static bool isIdAuditVariantPath(String? path) =>
       NativeLibraryLoader.isVariantPath(path, kFushiFsrsSpec.debugVariant!);
 
+  /// 某个域的绑定 lookup 失败时抛的统一错误（库比绑定旧）。
+  NativeLibraryUnavailableError missingSymbols(String domain, Object error) =>
+      kFushiFsrsSpec.missingSymbols(libraryPath, domain, error);
+
   static FushiFsrs? _default;
 
   /// 按默认规则加载一次并缓存；失败抛 [NativeLibraryUnavailableError]（之后每次访问都抛同一个）。

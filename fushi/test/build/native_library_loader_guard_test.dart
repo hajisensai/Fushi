@@ -77,9 +77,15 @@ void main() {
       final String? src = sources[file];
       expect(src, isNotNull, reason: '$file 已不存在：从清单里删掉');
       expect(opens.hasMatch(src!), isTrue, reason: '$file 已不再直接开库：从清单里删掉');
+      // 相邻字面量拼接（`'fushi_' 'compute.dll'`、`'fushi_' + 'compute.dll'`）先并成一个再比，免得
+      // 拆开写就绕过。
+      final String joined = src.replaceAll(
+        RegExp(r'''(['"])\s*\+?\s*\1'''),
+        '',
+      );
       for (final String artifact in artifacts) {
         expect(
-          src.contains("'$artifact'") || src.contains('"$artifact"'),
+          joined.contains("'$artifact'") || joined.contains('"$artifact"'),
           isFalse,
           reason: '$file 写着第一方产物名 $artifact：改走 NativeLibrarySpec',
         );

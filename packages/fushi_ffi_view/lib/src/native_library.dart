@@ -105,6 +105,20 @@ final class NativeLibrarySpec {
     _ => null,
   };
 
+  /// 从 [path]（null = iOS 进程内静态链接）加载的这个库缺 [domain] 那组符号时抛的统一错误：库比绑定旧。
+  /// 不持有 `DynamicLibrary` 的句柄类型（要随闭包发进 `Isolate.run`）用它；持有的用
+  /// [LoadedNativeLibrary.missingSymbols]。
+  NativeLibraryUnavailableError missingSymbols(
+    String? path,
+    String domain,
+    Object error,
+  ) => NativeLibraryUnavailableError(
+    name,
+    '$name at ${path ?? '<process>'} lacks the $domain symbols '
+    '(library older than the Dart bindings?): $error',
+    hint: buildHint,
+  );
+
   @override
   String toString() => 'NativeLibrarySpec($name)';
 }
@@ -174,12 +188,7 @@ final class LoadedNativeLibrary {
 
   /// 某个域的绑定 lookup 失败时抛的统一错误。
   NativeLibraryUnavailableError missingSymbols(String domain, Object error) =>
-      NativeLibraryUnavailableError(
-        spec.name,
-        '${spec.name} at ${path ?? '<process>'} lacks the $domain symbols '
-        '(library older than the Dart bindings?): $error',
-        hint: spec.buildHint,
-      );
+      spec.missingSymbols(path, domain, error);
 }
 
 /// 一次加载的结果：成功时 [library]，失败时 [error]（恰有一个非空）。

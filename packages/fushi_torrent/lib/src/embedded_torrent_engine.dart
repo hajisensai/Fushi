@@ -5,6 +5,7 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_ffi_view/native_library.dart';
 
 import 'ffi/fushi_torrent_bindings.dart';
+import 'ffi/fushi_torrent_symbols.dart';
 import 'native_json.dart';
 
 export 'package:fushi_ffi_view/native_library.dart'
@@ -31,6 +32,8 @@ const NativeLibrarySpec kFushiTorrentSpec = NativeLibrarySpec(
   iosLinked: false,
   required: false,
   preloadSiblingsOnWindows: true,
+  // C++ 模块没有 ABI 握手：整张符号表查齐才算这个候选可用（见 [kFushiTorrentSymbols]）。
+  commonSymbols: kFushiTorrentSymbols,
   buildHint: 'build it with native/fushi_torrent/build_*.{ps1,sh}',
 );
 

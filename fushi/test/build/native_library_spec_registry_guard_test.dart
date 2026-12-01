@@ -12,7 +12,8 @@ import 'package:fushi_music/fushi_music.dart' show kFushiMusicSpec;
 import 'package:fushi_p2p/fushi_p2p.dart' show kFushiP2pSpec;
 import 'package:fushi_rwkv/fushi_rwkv.dart' show kFushiRwkvSpec;
 import 'package:fushi_srs/fushi_srs.dart' show kFushiFsrsSpec;
-import 'package:fushi_torrent/fushi_torrent.dart' show kFushiTorrentSpec;
+import 'package:fushi_torrent/fushi_torrent.dart'
+    show kFushiTorrentSpec, kFushiTorrentSymbols;
 import 'package:fushi_web_core/fushi_web_core.dart' show kFushiWebCoreSpec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -183,5 +184,36 @@ void main() {
             '（升 ABI 要两边一起改）',
       );
     }
+  });
+
+  test('没有 ABI 握手的库必须在加载时查齐符号（check 或 commonSymbols）', () {
+    for (final NativeLibrarySpec spec in specs) {
+      if (spec.abiSymbol != null) continue;
+      expect(
+        spec.check != null || spec.commonSymbols.isNotEmpty,
+        isTrue,
+        reason:
+            '${spec.name}：没有 abiSymbol 时，库比绑定旧只能靠加载期查符号发现；给 spec 加 `check:`'
+            '（构造整张绑定表）或 `commonSymbols:`，否则缺符号会以裸 ArgumentError 在调用处崩',
+      );
+    }
+  });
+
+  test('fushi_torrent 的 commonSymbols 与 ffigen 绑定里 lookup 的符号逐项相等', () {
+    final String bindings = File(
+      p.join(
+        repo,
+        'packages/fushi_torrent/lib/src/ffi/fushi_torrent_bindings.dart',
+      ),
+    ).readAsStringSync();
+    final Set<String> looked = <String>{
+      for (final RegExpMatch m in RegExp(
+        r"'(ht_[a-z0-9_]+)'",
+      ).allMatches(bindings))
+        m[1]!,
+    };
+    expect(looked, isNotEmpty);
+    expect(kFushiTorrentSymbols.toSet(), looked);
+    expect(kFushiTorrentSpec.commonSymbols, same(kFushiTorrentSymbols));
   });
 }
