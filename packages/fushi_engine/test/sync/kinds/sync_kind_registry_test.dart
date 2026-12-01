@@ -333,7 +333,6 @@ void main() {
           SyncKindId.sourceShare,
           SyncKindId.mangaChapterProgress,
           SyncKindId.videoProgress,
-          SyncKindId.tags,
           SyncKindId.videoMetadata,
         },
       );
