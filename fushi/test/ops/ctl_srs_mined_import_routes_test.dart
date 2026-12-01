@@ -93,12 +93,15 @@ void main() {
             ),
           );
       final CtlRoute route = buildSrsMinedImportCtlRoutesFor(
-        srs: SrsCtlDeps(store: () async => store, moduleEnabled: () => true),
+        srs: SrsCtlDeps(
+          store: () async => store,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => true),
+        ),
         database: () => db,
       ).single;
       await store.core.close();
       await expectLater(
-        route.handler(
+        route.invoke(
           CtlCall(
             method: 'POST',
             path: kSrsMinedImportCtlPath,
