@@ -4,7 +4,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
-    show TorrentFileEntry, TorrentSnapshot;
+    show TorrentFileEntry, TorrentPhase, TorrentSnapshot;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadJobDetails, VideoDownloadLiveDataAbsence;
 import 'package:fushi_engine/sync/sync_backend_type.dart';
@@ -382,7 +382,7 @@ void main() {
             hash: 'abc',
             name: 'Show',
             progress: 0.5,
-            state: 'downloading',
+            phase: TorrentPhase.downloading,
             savePath: '/dl',
             contentPath: '/dl/Show',
             amountLeft: 5,
@@ -402,6 +402,30 @@ void main() {
         'bytes': 10,
         'progress': 1.0,
       });
+    });
+
+    test('downloadJobDetailsToWire：无实时快照的已完成任务，旧 state 键不为空', () {
+      // buildPersistedVideoDownloadJobDetails 的形状：phase 由持久化阶段推出，
+      // 没有后端原词。
+      final Map<String, Object?> wire = downloadJobDetailsToWire(
+        const VideoDownloadJobDetails(
+          snapshot: TorrentSnapshot(
+            hash: 'abc',
+            name: 'Show',
+            progress: 1,
+            phase: TorrentPhase.finished,
+            savePath: '/dl',
+            contentPath: '/dl/Show',
+            amountLeft: 0,
+          ),
+          files: <TorrentFileEntry>[],
+          liveDataAbsence: VideoDownloadLiveDataAbsence.backendOffline,
+        ),
+      );
+      final Map<String, Object?> torrent =
+          wire['torrent']! as Map<String, Object?>;
+      expect(torrent['phase'], 'finished');
+      expect(torrent['state'], 'finished');
     });
   });
 
