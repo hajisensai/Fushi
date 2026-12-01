@@ -548,6 +548,111 @@ void main() {
     );
   });
 
+  group('清除数据连同盘上的 v182 旧存储副本一起删', () {
+    // 导入后改名留底的 storage.imported-v183/、v182 的坏文件留底、原子写残留，
+    // 以及 finish 改名失败时以原名留在 storage/ 下的文件：都是同一份 token。
+    Future<LnReaderManager> imported() async {
+      final String repo = '$base/plugins.min.json';
+      await File('${root.path}/state.json').writeAsString(
+        jsonEncode(<String, Object?>{
+          'stores': <Object?>[
+            <String, Object?>{'indexUrl': repo, 'name': 'repo'},
+          ],
+          'installed': <Object?>[
+            <String, Object?>{
+              'id': 'yomou.syosetu',
+              'name': 'Syosetu',
+              'site': 'https://yomou.syosetu.com/',
+              'lang': '日本語',
+              'version': '1.0.0',
+              'url': '$base/Syosetu.js',
+              'iconUrl': '',
+              'storeUrl': repo,
+            },
+          ],
+          kLnReaderLegacyStoreMigratedKey: true,
+        }),
+      );
+      final Directory storage = await Directory(
+        '${root.path}/storage',
+      ).create();
+      for (final String name in <String>[
+        'yomou.syosetu.json',
+        'yomou.syosetu.json.corrupt-123',
+        // 别的插件：安全名以 `yomou.syosetu` 开头，不能被误删。
+        'yomou.syosetu.r18.json',
+        'yomou.syosetu.json.corrupt-x.json',
+        'kakuyomu.json',
+      ]) {
+        await File(
+          '${storage.path}/$name',
+        ).writeAsString(jsonEncode(<String, Object?>{'token': name}));
+      }
+      final HostStepRunner runner = hostSteps();
+      expect((await runner.run()).failed, isEmpty);
+      // finish 改名之后又以原名留在 storage/ 下的副本（改名失败 / 原子写残留）。
+      await storage.create();
+      await File(
+        '${storage.path}/yomou.syosetu.json',
+      ).writeAsString('{"token":"left"}');
+      await File(
+        '${storage.path}/yomou.syosetu.json.1234-abcd-0.tmp',
+      ).writeAsString('{"token":"tmp"}');
+      final LnReaderManager m = manager(
+        FakeLnReaderRuntime(),
+        ensureImported: importVia(runner),
+      );
+      await m.initialise();
+      return m;
+    }
+
+    List<String> left(String dir) => <String>[
+      for (final FileSystemEntity e in Directory(
+        '${root.path}/$dir',
+      ).listSync())
+        e.uri.pathSegments.last,
+    ]..sort();
+
+    const List<String> others = <String>[
+      'kakuyomu.json',
+      'yomou.syosetu.json.corrupt-x.json',
+      'yomou.syosetu.r18.json',
+    ];
+
+    test('clearData：删行，也删两处目录里该插件的全部副本，别的插件不动', () async {
+      final LnReaderManager m = await imported();
+      expect(await store.readStorage('yomou.syosetu'), isNotEmpty);
+      await m.clearData(m.installed.single);
+      expect(await store.readStorage('yomou.syosetu'), isEmpty);
+      expect(left('storage$kLnReaderImportedSuffix'), others);
+      expect(left('storage'), isEmpty);
+      expect(await store.readStorage('kakuyomu'), isNotEmpty);
+    });
+
+    test('uninstall(clearData: true) 同样删副本；不清数据的卸载不碰留底', () async {
+      final LnReaderManager m = await imported();
+      await m.uninstall(m.installed.single);
+      expect(
+        left('storage$kLnReaderImportedSuffix'),
+        <String>[
+          'yomou.syosetu.json',
+          'yomou.syosetu.json.corrupt-123',
+          ...others,
+        ]..sort(),
+      );
+      await m.refreshStores();
+      await m.install(
+        m.available.firstWhere(
+          (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
+        ),
+      );
+      await m.uninstall(m.installed.single, clearData: true);
+      expect(await store.readStorage('yomou.syosetu'), isEmpty);
+      expect(left('storage$kLnReaderImportedSuffix'), others);
+      expect(left('storage'), isEmpty);
+    });
+  });
+
   test('索引解析：不是数组直接报错（填成仓库主页地址的常见错误）', () {
     expect(
       () => parseLnReaderIndex('{"a":1}', storeUrl: 'x'),

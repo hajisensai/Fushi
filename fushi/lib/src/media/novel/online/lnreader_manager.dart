@@ -386,12 +386,16 @@ class LnReaderManager extends ChangeNotifier {
   /// 卸载：删插件代码与登记。插件的 `@libs/storage`（登录态 / token）默认**保留**，
   /// 重装同一插件即接回——与 Mihon / Aniyomi 卸载默认保留源偏好同一口径（spec
   /// 2026-10-26 §5.2「卸载扩展：保留扩展数据，撤销即重装并接回」）。[clearData]
-  /// 为 true 时同一个事务里一并删存储（清数据也有独立入口 [clearData]）。
+  /// 为 true 时同一个事务里一并删存储行，并删掉盘上的旧存储副本（同 [clearData]；
+  /// 清数据也有独立入口）。
   Future<void> uninstall(
     LnReaderInstalledPlugin plugin, {
     bool clearData = false,
   }) async {
     await _requireImported();
+    if (clearData) {
+      await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
+    }
     await store.deletePlugin(plugin.id, clearStorage: clearData);
     await _reload();
     await runtime.forget(plugin.id);
@@ -441,8 +445,14 @@ class LnReaderManager extends ChangeNotifier {
   }
 
   /// 清掉插件的 `@libs/storage`（登录态 / 缓存的 token 等），并让运行时重新装载。
+  ///
+  /// 存储行与盘上的 v182 旧副本（导入后的 `storage.imported-v183/` 留底、坏文件
+  /// 留底、改名没成功时的原名文件）是同一份 token，一起删
+  /// （[purgeLnReaderLegacyStorageCopies]）。先删文件：删不掉就抛、行还在，用户
+  /// 重试即可，不会出现「显示已清除、盘上还有 token」。
   Future<void> clearData(LnReaderInstalledPlugin plugin) async {
     await _requireImported();
+    await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
     await store.clearStorage(plugin.id);
     await runtime.forget(plugin.id);
   }

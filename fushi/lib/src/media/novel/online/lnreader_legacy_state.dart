@@ -269,6 +269,40 @@ Future<void> retireLnReaderLegacyFiles(Directory root) async {
   }
 }
 
+/// 删掉某插件留在盘上的**全部** v182 存储副本：`storage/`（改名没成功时旧文件
+/// 原名留着）与 `storage.imported-v183/`（导入后的改名留底）下的
+/// `<安全名>.json`、v182 读盘时的坏文件留底 `<安全名>.json.corrupt-<时间戳>`、
+/// 原子写崩溃残留的临时文件 `<安全名>.json[.<标签>].tmp`。
+///
+/// 这些副本里是与 `lnreader_plugin_storage` 行同一份登录态 / token：「清除数据」
+/// （[LnReaderStateStore.clearStorage] 删行）**必须**同时调它，否则 token 会在
+/// 盘上再留一个发版周期（v182 `_deleteStorage` 的不变量）。只认 [pluginId] 的
+/// 安全名精确匹配——别的插件的副本（安全名恰好以它为前缀）不受影响。删除失败抛
+/// [FileSystemException]，由调用方当成「清除失败」交给用户重试。
+Future<void> purgeLnReaderLegacyStorageCopies(
+  Directory root,
+  String pluginId,
+) async {
+  final String file = '${lnReaderPluginFileStem(pluginId)}.json';
+  final RegExp copy = RegExp(
+    '^${RegExp.escape(file)}'
+    r'(\.corrupt-\d+|(\.[0-9a-f-]+)?\.tmp)?$',
+  );
+  for (final Directory dir in <Directory>[
+    _storageDirectory(root),
+    Directory('${_storageDirectory(root).path}$kLnReaderImportedSuffix'),
+  ]) {
+    if (!await dir.exists()) continue;
+    final List<File> targets = <File>[
+      await for (final FileSystemEntity entity in dir.list())
+        if (entity is File && copy.hasMatch(p.basename(entity.path))) entity,
+    ];
+    for (final File target in targets) {
+      await target.delete();
+    }
+  }
+}
+
 /// 宿主步骤 `m2/lnreader_import`（第 3 批设计 §2.5 文件步骤的崩溃纪律，由
 /// [HostStepRunner] 执行——启动表与 LNReader 面的重试走同一个执行器）：
 ///
