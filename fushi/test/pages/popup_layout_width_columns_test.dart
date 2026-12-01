@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show kLookupPopupMaxWidth;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';

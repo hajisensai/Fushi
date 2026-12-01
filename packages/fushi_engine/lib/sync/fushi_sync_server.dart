@@ -95,6 +95,7 @@ import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
@@ -771,6 +772,11 @@ class FushiSyncServer {
   /// 装了也可能是另一个版本。null = 端点 404（老调用方 / 单测不接线）。
   HostDictionaryStylesProvider? get _dictionaryStylesProvider =>
       host.dictionaryStylesProvider.valueOrNull;
+
+  /// 浏览器扩展直连本 host 时的弹窗外观（主题 / 语言 / 尺寸回写）。null = 字段省略、
+  /// `/api/extension/popup-size` 404。
+  ExtensionPopupAppearance? get _extensionPopupAppearance =>
+      host.extensionPopupAppearance.valueOrNull;
 
   /// `/api/lookup/dictionary` 的 `stylesRevision` 门控用的样式快照（BUG-3425），按
   /// [_dictionaryStylesProvider] 返回的 map **身份**复用：词典集合不变就不重算指纹。
