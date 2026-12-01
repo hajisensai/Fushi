@@ -30,6 +30,8 @@ import 'package:fushi/src/media/import/import_page_layout.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show PickedFilePath;
 import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -296,14 +298,14 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
         widget.onLibraryChanged?.call();
       case IptvPlaylistIsHlsStream(
         :final String? url,
-        :final String? localPath,
+        :final PickedFilePath? localFile,
       ):
         final String? bookUid = await showAppDialog<String>(
           context: context,
           builder: (_) => VideoImportDialog(
             repo: repo,
             initialStreamUrl: url,
-            initialVideoPath: localPath,
+            initialVideo: localFile,
           ),
         );
         if (bookUid != null && mounted) widget.onLibraryChanged?.call();

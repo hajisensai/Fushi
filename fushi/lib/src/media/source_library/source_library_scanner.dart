@@ -25,7 +25,7 @@ import 'package:fushi_engine/media/manga/manga_archive_importer.dart'
     show MangaSevenZipExtractor;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_music/fushi_music.dart'
-    show FushiMusicUnavailableError, MusicScanRootError;
+    show MusicScanRootError, NativeLibraryUnavailableError;
 
 import 'package:fushi/i18n/strings.g.dart' show t;
 import 'package:fushi/src/media/collections/collection_ai_order.dart'
@@ -243,7 +243,7 @@ class AppLibraryScanHost implements LibraryScanHost {
         imported: summary.trackCount,
         error: summary.errorSummary,
       );
-    } on FushiMusicUnavailableError {
+    } on NativeLibraryUnavailableError {
       rethrow;
     } catch (e, stack) {
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。

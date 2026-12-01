@@ -11,7 +11,7 @@ import '../native_scratch.dart';
 // 与 AniDB 标题目录 / anime XML 解析（`ffc_parse_anidb_*`，src/parse/anidb.rs）的绑定。
 //
 // 这是这些算法**唯一**的运行时实现：没有 Dart 回退。原生库或符号缺失时首次使用抛
-// [FushiComputeUnavailableError]。每个 isolate 各持一份符号表与一块复用的原生暂存区。
+// [NativeLibraryUnavailableError]。每个 isolate 各持一份符号表与一块复用的原生暂存区。
 
 typedef _NormalizeC =
     Int32 Function(Pointer<Uint16>, Size, Pointer<Uint16>, Size, Pointer<Size>);
@@ -298,11 +298,9 @@ final class _AniDbNative implements Finalizable {
   }
 }
 
-void _check(int status, String symbol) {
-  if (status != FfcStatus.ok) {
-    throw StateError('$symbol failed with status $status');
-  }
-}
+/// 失败（负数状态码）时抛带 `ffc_last_error` 原因的 [NativeCallException]。
+void _check(int status, String symbol) =>
+    _AniDbNative.instance.compute.calls.check(symbol, status);
 
 /// Rust `encode_string_list` 的格式（`u32 count`、`count` 个 `u32` 长度、拼接的 UTF-16 码元）。
 List<String> _decodeStringList(Uint8List bytes, [int offset = 0]) {
@@ -334,7 +332,7 @@ abstract final class TitleScoreNative {
     for (;;) {
       final Pointer<Uint16> out = n.output(capacity);
       final int status = n.normalize(input, length, out, capacity, n.sizeOut);
-      if (status == FfcStatus.bufferTooSmall) {
+      if (status == FfiStatus.bufferTooSmall) {
         capacity = n.sizeOut.value;
         continue;
       }
@@ -544,10 +542,10 @@ final class AniDbCatalogNativeError implements Exception {
 /// 流式喂入解压后标题包的构建器。用完必须 [dispose]（成功 [finish] 之后也要）。
 final class AniDbCatalogBuilderNative implements Finalizable {
   AniDbCatalogBuilderNative() : _n = _AniDbNative.instance {
-    _handle = _n.builderNew();
-    if (_handle == nullptr) {
-      throw StateError('ffc_parse_anidb_catalog_builder_new returned null');
-    }
+    _handle = _n.compute.calls.handle(
+      'ffc_parse_anidb_catalog_builder_new',
+      _n.builderNew(),
+    );
   }
 
   final _AniDbNative _n;
@@ -569,9 +567,16 @@ final class AniDbCatalogBuilderNative implements Finalizable {
     );
   }
 
+  /// 失败时：badInput 是目录数据本身不合格，抛 builder 记下的结构化原因（[AniDbCatalogNativeError]，
+  /// 比 `ffc_last_error` 的文字更细）；其余抛带 `ffc_last_error` 原因的 [NativeCallException]。
   void _status(int status, String symbol) {
-    if (status == FfcStatus.badInput) throw _error();
-    _check(status, symbol);
+    final NativeCallException? failed = _n.compute.calls.failure(
+      symbol,
+      status,
+    );
+    if (failed == null) return;
+    if (failed.status == FfiStatus.badInput) throw _error();
+    throw failed;
   }
 
   /// 喂一块解压后的字节。
@@ -1037,8 +1042,13 @@ FfcXmlElement parseAniDbAnimeXml(String xml) {
   final _AniDbNative n = _AniDbNative.instance;
   final Pointer<Uint16> input = n.units(xml.length);
   _AniDbNative.write(input, 0, xml);
-  final int status = n.animeXml(input, xml.length, n.bytesOut, n.sizeOut);
-  if (status == FfcStatus.badInput) {
+  final NativeCallException? failed = n.compute.calls.failure(
+    'ffc_parse_anidb_anime_xml',
+    n.animeXml(input, xml.length, n.bytesOut, n.sizeOut),
+  );
+  if (failed != null) {
+    // badInput 时出参里是结构化的解析错误（种类、位置、期望 / 实际元素名），比 ffc_last_error 的文字更细。
+    if (failed.status != FfiStatus.badInput) throw failed;
     final Uint8List bytes = n.takeBytes();
     final ByteData data = ByteData.sublistView(bytes);
     final List<String> items = _decodeStringList(bytes, 8);
@@ -1050,7 +1060,6 @@ FfcXmlElement parseAniDbAnimeXml(String xml) {
       actualName: items[2],
     );
   }
-  _check(status, 'ffc_parse_anidb_anime_xml');
   final _FfcXmlDocument doc = _FfcXmlDocument(n.takeBytes());
   for (int i = 0; i < doc.parents.length; i++) {
     if (doc.parents[i] < 0) return doc.elements[i];

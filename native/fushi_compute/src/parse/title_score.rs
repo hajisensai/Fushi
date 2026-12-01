@@ -663,10 +663,11 @@ pub unsafe extern "C" fn ffc_parse_title_normalize_batch(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let Some(inputs) = segments(units, offsets, count) else {
             return status::INVALID_ARGUMENT;
         };
@@ -691,14 +692,15 @@ pub unsafe extern "C" fn ffc_parse_title_similarity_normalized_matrix(
     candidate_count: usize,
     out: *mut f64,
 ) -> i32 {
-    let total = query_count.saturating_mul(candidate_count);
-    if total == 0 {
-        return status::OK;
-    }
-    if out.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        let total = query_count.saturating_mul(candidate_count);
+        if total == 0 {
+            return status::OK;
+        }
+        if out.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let (Some(queries), Some(candidates)) = (
             segments(query_units, query_offsets, query_count),
             segments(candidate_units, candidate_offsets, candidate_count),
@@ -759,13 +761,14 @@ pub unsafe extern "C" fn ffc_parse_title_normalize(
     out_cap: usize,
     out_len: *mut usize,
 ) -> i32 {
-    if out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let Some(input) = units_arg(units, len) else {
-        return status::NULL_ARGUMENT;
-    };
     guard(|| {
+        if out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        let Some(input) = units_arg(units, len) else {
+            return status::NULL_ARGUMENT;
+        };
+
         let normalized = normalize(input);
         *out_len = normalized.len();
         if normalized.len() > out_cap {
@@ -792,13 +795,14 @@ pub unsafe extern "C" fn ffc_parse_title_tokens(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let Some(input) = units_arg(units, len) else {
-        return status::NULL_ARGUMENT;
-    };
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        let Some(input) = units_arg(units, len) else {
+            return status::NULL_ARGUMENT;
+        };
+
         let mut items: Vec<Vec<u16>> = Vec::new();
         tokens_of_runes(&runes(input), |token| {
             let mut item = Vec::with_capacity(token.len());
@@ -824,13 +828,14 @@ pub unsafe extern "C" fn ffc_parse_title_similarity(
     b_len: usize,
     out: *mut f64,
 ) -> i32 {
-    if out.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let (Some(a), Some(b)) = (units_arg(a, a_len), units_arg(b, b_len)) else {
-        return status::NULL_ARGUMENT;
-    };
     guard(|| {
+        if out.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        let (Some(a), Some(b)) = (units_arg(a, a_len), units_arg(b, b_len)) else {
+            return status::NULL_ARGUMENT;
+        };
+
         *out = similarity(a, b);
         status::OK
     })
@@ -848,13 +853,14 @@ pub unsafe extern "C" fn ffc_parse_title_similarity_normalized(
     b_len: usize,
     out: *mut f64,
 ) -> i32 {
-    if out.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let (Some(a), Some(b)) = (units_arg(a, a_len), units_arg(b, b_len)) else {
-        return status::NULL_ARGUMENT;
-    };
     guard(|| {
+        if out.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        let (Some(a), Some(b)) = (units_arg(a, a_len), units_arg(b, b_len)) else {
+            return status::NULL_ARGUMENT;
+        };
+
         *out = similarity_normalized(a, b);
         status::OK
     })
@@ -876,16 +882,17 @@ pub unsafe extern "C" fn ffc_parse_title_similarity_normalized_batch(
     count: usize,
     out: *mut f64,
 ) -> i32 {
-    let Some(query) = units_arg(query, query_len) else {
-        return status::NULL_ARGUMENT;
-    };
-    if count == 0 {
-        return status::OK;
-    }
-    if offsets.is_null() || out.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        let Some(query) = units_arg(query, query_len) else {
+            return status::NULL_ARGUMENT;
+        };
+        if count == 0 {
+            return status::OK;
+        }
+        if offsets.is_null() || out.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let offsets = std::slice::from_raw_parts(offsets, count + 1);
         let total = offsets[count] as usize;
         let Some(all) = units_arg(units, total) else {

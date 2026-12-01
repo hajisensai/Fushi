@@ -28,7 +28,7 @@ img.Image _resize(
 
 void main() {
   test('native image kernels are loadable', () {
-    // 抛 FushiComputeUnavailableError 即失败：图像内核没有 Dart 回退。
+    // 抛 NativeLibraryUnavailableError 即失败：图像内核没有 Dart 回退。
     expect(FushiComputeImage.instance, isNotNull);
   });
 

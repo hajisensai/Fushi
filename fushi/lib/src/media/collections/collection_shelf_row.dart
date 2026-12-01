@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -261,7 +262,7 @@ class _CollectionShelfRowState extends State<CollectionShelfRow> {
                     ),
                     icon: AnimatedRotation(
                       turns: widget.collapsed ? -0.25 : 0,
-                      duration: const Duration(milliseconds: 150),
+                      duration: fushiMotionDuration(context, Durations.short3),
                       child: FushiIcon(
                         Icons.expand_more,
                         size: 20,

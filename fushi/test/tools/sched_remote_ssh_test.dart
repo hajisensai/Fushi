@@ -898,11 +898,57 @@ void main() {
         timeout: const Duration(minutes: 1),
         onLine: (_) {},
         log: logged.add,
-        memCapMb: 13928,
+        memory: const SchedRemoteMemory(
+          capMb: 13928,
+          needMb: 9984,
+          floorMb: 2048,
+        ),
       );
-      expect(t.calls.last.remote, contains('DIST_MEM_CAP_MB=13928 bash'));
+      expect(
+        t.calls.last.remote,
+        contains(
+          'DIST_MEM_CAP_MB=13928 DIST_MEM_NEED_MB=9984 '
+          'DIST_MEM_FLOOR_MB=2048 bash',
+        ),
+      );
       expect(capped.peakMb, 14100);
       expect(capped.overCap, (capMb: 13928, seenMb: 14100));
+      expect(capped.memShort, isNull);
+      expect(node.checksMemory, isTrue);
+
+      // The machine had no room for it: nothing ran, and it says why.
+      t.reply = (_Call c) => c.remote.contains('worker_analyze.sh')
+          ? (
+              out: '',
+              err: '::fushi-dist mem-short:: 9984 9908 1000 2048\n',
+              exit: 77,
+            )
+          : trusted(c);
+      final SchedRemoteResult refused = await node.run(
+        1,
+        const SchedAnalyzeWork(
+          options: <String>[],
+          paths: <String>['fushi/lib'],
+          tool: 'flutter',
+          dir: 'fushi',
+        ),
+        const <String>['fushi/lib'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: logged.add,
+        memory: const SchedRemoteMemory(
+          capMb: 13928,
+          needMb: 9984,
+          floorMb: 2048,
+        ),
+      );
+      expect(refused.memShort, (
+        needMb: 9984,
+        availMb: 9908,
+        heldMb: 1000,
+        floorMb: 2048,
+      ));
+      expect(refused.infra, contains('9908 MB available'));
       t.reply = trusted;
 
       await node.release(1);

@@ -55,6 +55,8 @@ class SchedNode {
     this.foreignLanes = const <int>{},
     this.busySlots = const <int>{},
     this.measuredMb = const <SchedJobKind, int>{},
+    this.checksMemory = false,
+    this.memShortWhy,
   });
 
   final String name;
@@ -123,6 +125,20 @@ class SchedNode {
   /// peaks (sched_stats.dart schedMeasuredBookMb); a kind without enough
   /// of them is not in the map (it books its ceiling, [schedBookMbOn]).
   final Map<SchedJobKind, int> measuredMb;
+
+  /// Remote nodes whose worker can admit each batch by the machine's
+  /// available memory (SchedRemote.checksMemory, RAM known). Memory nobody
+  /// here booked (a [busySlots] slot, another coordinator's run) is the
+  /// worker's to judge there for a job whose snapshot's scripts do judge it
+  /// ([SchedJob.workerAdmitsMemory]), so it does not end idleness for that
+  /// job: with nothing of this scheduler's running, the node takes one of
+  /// its batches whatever its booking, and the worker admits it or not.
+  final bool checksMemory;
+
+  /// Set while the node's worker recently found the machine short of memory
+  /// for a batch (SchedRemoteFailureKind.memory): why; no task goes here
+  /// until the backoff ends.
+  final String? memShortWhy;
 }
 
 /// One unit of work: a test suite (path relative to the package), an itest
@@ -162,10 +178,10 @@ class SchedUnit {
 /// client's number, which says nothing about another OS: 2026-12-02 a full
 /// analyze booked at the Windows desktop's 8 GB was OOM-killed on self-linux
 /// (16 GB, no swap) in 36 of 64 runs, at 10 GB and growing. A ceiling past
-/// the node's budget runs there only by the policy's idle rule, which a slot
-/// someone else holds (SchedNode.busySlots, memory unknown) does not meet:
-/// not held to the budget, which would put an unmeasured analyze beside
-/// that unknown -- the OOM above.
+/// the node's budget runs there only by the policy's idle rule; where the
+/// node's worker admits by the machine's memory ([SchedNode.checksMemory])
+/// what others hold there does not end idleness, elsewhere it does
+/// (SchedNode.busySlots, memory unknown).
 int schedBookMbOn(
   SchedJobKind kind, {
   required int memMb,
@@ -181,9 +197,30 @@ int schedBookMbOn(
 /// [capMb].
 int schedRemoteCapMb(int capMb, int? memTotalMb) {
   if (memTotalMb == null) return capMb;
-  final int reserve = memTotalMb ~/ 8 < 1024 ? 1024 : memTotalMb ~/ 8;
-  final int room = memTotalMb - reserve;
+  final int room = memTotalMb - schedRemoteReserveMb(memTotalMb);
   return capMb < room ? capMb : room;
+}
+
+/// What a remote machine keeps free for its system (DIST_MEM_FLOOR_MB): an
+/// eighth of its RAM, at least 1 GB (RAM unknown: 1 GB).
+int schedRemoteReserveMb(int? memTotalMb) =>
+    memTotalMb == null || memTotalMb ~/ 8 < 1024 ? 1024 : memTotalMb ~/ 8;
+
+/// What one batch is estimated to take on a remote node, for its worker's
+/// admission (DIST_MEM_NEED_MB, worker_proc.sh wp_mem_admit): what batches
+/// of the kind measured there ([measuredMb]), else the client's own booking
+/// [memMb], held to the ceiling [capMb]. Unlike the booking
+/// ([schedBookMbOn]) not the ceiling for an unmeasured kind: the worker
+/// checks the estimate against what the machine really has, and its sampler
+/// ends a batch that outgrows it once the machine runs short -- reported,
+/// its peak measured, so the next estimate is the measurement.
+int schedRemoteNeedMb({
+  required int? measuredMb,
+  required int memMb,
+  required int capMb,
+}) {
+  final int need = measuredMb ?? memMb;
+  return need < capMb ? need : capMb;
 }
 
 /// A job as the policy sees it.
@@ -208,6 +245,7 @@ class SchedJob {
     this.prepareKey,
     this.blockedSinceUs,
     this.runningUnits = const <SchedUnit>[],
+    this.workerAdmitsMemory = false,
   });
 
   final String id;
@@ -279,6 +317,13 @@ class SchedJob {
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
+
+  /// Whether the worker scripts of the job's snapshot admit each batch by
+  /// the machine's available memory (sched_worker_config.dart
+  /// distSnapshotAdmitsMemory): a batch runs its snapshot's scripts, so only
+  /// then may a node whose worker could check ([SchedNode.checksMemory])
+  /// take it beside memory nobody here booked. False until known.
+  final bool workerAdmitsMemory;
 }
 
 /// A batch running now.

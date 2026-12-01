@@ -130,7 +130,18 @@ const int kSchedProtocol = 1;
 /// 17: 16 withdrawn -- an unmeasured kind books its ceiling again (beside a
 /// slot someone else holds an analyze held to the budget is the OOM 13
 /// fixed); this number only retires a running 16.
-const int kSchedGeneration = 17;
+///
+/// 18: remote workers on trusted Linux / macOS admit each batch by the
+/// machine's available memory (DIST_MEM_NEED_MB / DIST_MEM_FLOOR_MB, a
+/// reservation per admitted batch); there a slot someone else holds no
+/// longer ends a node's idleness, and a refusal rests the node
+/// (SchedRemoteFailureKind.memory).
+///
+/// 19: the admission by memory counts only for a job whose snapshot's
+/// worker_proc.sh admits (SchedJob.workerAdmitsMemory, read from the
+/// snapshot): an older snapshot keeps the older rule beside a slot someone
+/// else holds. Worker scripts wait for their children through wp_wait.
+const int kSchedGeneration = 19;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

@@ -104,7 +104,8 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
 
       // ── 按章重新下发章内数据（与 [_onChapterLoadComplete] 的章内部分同一套）──
       // ack 是代次握手（JS 侧从此用新代次上报），单独先发；其余章内数据先查齐，再拼成
-      // 一次 evaluateJavascript（每段独立失败域，见 [ReaderInjectionBatch]）。
+      // 一次 evaluateJavascript（每段只隔离运行时异常；有语法错误时整批不执行，由成败表缺失
+      // 归因，见 [ReaderInjectionBatch]）。
       final String? cuesJson = _audiobookController != null
           ? await _prepareSentenceAudioCuesJson()
           : null;

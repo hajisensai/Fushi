@@ -586,7 +586,7 @@ class _ColorChoice extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             child: AnimatedContainer(
-              duration: spring.duration,
+              duration: fushiMotionDuration(context, spring.duration),
               curve: spring.curve,
               width: 32,
               height: 32,

@@ -43,11 +43,11 @@ dependencies:
   fushi_cli:
     path: ../fushi_cli
   # Rust 计算内核（native/fushi_compute，纯 Dart FFI）。硬依赖、没有 Dart 回退：原生库或某域
-  # 符号缺失时调用即抛 FushiComputeUnavailableError。
+  # 符号缺失时调用即抛 NativeLibraryUnavailableError。
   fushi_compute:
     path: ../fushi_compute
   # RWKV-Instant 推理（native/fushi_rwkv，AGPL-3.0-or-later，纯 Dart FFI + 后台 worker isolate）。
-  # 硬依赖：库加载失败抛 FushiRwkvUnavailableError；权重按需下载（srs/srs_rwkv_models.dart）。
+  # 硬依赖：库加载失败抛 NativeLibraryUnavailableError；权重按需下载（srs/srs_rwkv_models.dart）。
   fushi_rwkv:
     path: ../fushi_rwkv
   # 版本由根 pubspec.yaml 的 dependency_overrides 统一钉（OCR 与 ASR 共用 OnnxSessionFactory 抽象）。

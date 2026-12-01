@@ -77,7 +77,7 @@ typedef _ParseMarkupDart =
 /// 行内标签剥离。
 ///
 /// 这是这些解析的**唯一**运行时实现：没有 Dart 回退。原生库或符号缺失时 [instance] 抛
-/// [FushiComputeUnavailableError]。本类只负责把 Dart String 的 UTF-16 码元送进原生内存、
+/// [NativeLibraryUnavailableError]。本类只负责把 Dart String 的 UTF-16 码元送进原生内存、
 /// 拿回结果字节块（[SubtitleNativeResult]）；把结果解码成 `AudioCue` / `SubtitleMarkup`
 /// 的是 packages/fushi_audio（本包不依赖它）。
 ///
@@ -242,9 +242,7 @@ final class SubtitleParseNative implements Finalizable {
     );
     if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
     if (_ends.capacity > _retainCapacity * 2) _ends.release();
-    if (status != FfcStatus.ok) {
-      throw StateError('ffc_parse_subtitle_* failed with status $status');
-    }
+    FushiCompute.require().calls.check('ffc_parse_subtitle_*', status);
     final SubtitleNativeResult result = SubtitleNativeResult._(
       _compute,
       _outPtr.value,
@@ -272,9 +270,7 @@ final class SubtitleParseNative implements Finalizable {
     }
     final int status = invoke(buffer, length);
     if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
-    if (status != FfcStatus.ok) {
-      throw StateError('ffc_parse_subtitle_* failed with status $status');
-    }
+    FushiCompute.require().calls.check('ffc_parse_subtitle_*', status);
     return SubtitleNativeResult._(_compute, _outPtr.value, _outLen.value);
   }
 }

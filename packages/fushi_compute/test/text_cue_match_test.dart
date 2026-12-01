@@ -47,7 +47,7 @@ void main() {
   final FushiCompute lib;
   try {
     lib = FushiCompute.load(libraryPath: path);
-  } on FushiComputeUnavailableError catch (e) {
+  } on NativeLibraryUnavailableError catch (e) {
     test('fushi_compute native library is required', () {
       fail('native library not usable at $path: $e');
     });

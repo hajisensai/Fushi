@@ -40,8 +40,16 @@ void main() {
     });
 
     test('本地扫描根这一节仍是漫画种类的 MediaSourcesView（没接成 book）', () {
-      expect(sources, contains('MediaSourcesView('));
-      expect(sources, contains("mediaKind: 'manga'"));
+      // 按调用结构判：取 `MediaSourcesView(...)` 这次构造的实参，其 `kind:` 必须是
+      // 漫画种类（E2 起种类是 `SourceLibraryKind` 登记项，不再是 'manga' 字符串）。
+      const String ctor = 'MediaSourcesView(';
+      final int at = sources.indexOf(ctor);
+      expect(at, greaterThanOrEqualTo(0), reason: '找不到 MediaSourcesView 构造');
+      final EnclosingCall view = enclosingCall(sources, at + ctor.length);
+      expect(view.name, 'MediaSourcesView');
+      expect(namedArgumentValues(view.text, 'kind'), <String>[
+        'SourceLibraryKind.manga',
+      ]);
     });
 
     test('Mihon 扩展管理内嵌在漫画在线来源面里，不在导入页', () {

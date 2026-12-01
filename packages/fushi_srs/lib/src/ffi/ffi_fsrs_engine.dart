@@ -22,7 +22,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
   FfiFsrsEngine(this.library);
 
   /// 按 [FushiFsrs] 的定位规则加载原生库并建引擎（[libraryPath] 只试这一个）；加载不了抛
-  /// [FushiFsrsUnavailableError]。
+  /// [NativeLibraryUnavailableError]。
   static FfiFsrsEngine create({String? libraryPath}) => FfiFsrsEngine(
     libraryPath == null
         ? FushiFsrs.instance

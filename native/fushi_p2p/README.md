@@ -57,7 +57,7 @@ Dart FFI（`packages/fushi_p2p`，纯 Dart，无 Flutter / 插件依赖）。设
   libraries」阶段 `exit 1`，Android `checkFushiNativeLibs`（挂每个变体的 `merge*JniLibFolders`）失败，iOS
   编译前 `fushi/ios/check_native_libs.sh` 失败，Debug 构建也一样。没装 Rust 的机器出不了包；`tool/bootstrap.*` /
   `tool/native_libs.ps1` 事先备好（iroh 冷编几分钟）。Dart 侧没有「库加载失败 → P2P 不可用」的分支：
-  `FushiP2p.load` 加载不了就抛 `FushiP2pUnavailableError`（带库名与逐个候选路径的失败原因）。`fushi_p2p` 是
+  `FushiP2p.load` 加载不了就抛 `NativeLibraryUnavailableError`（带库名与逐个候选路径的失败原因）。`fushi_p2p` 是
   登记表里的主机测试库（`host_test_lib`），`flutter test` / `dart test` 也加载它。发布包的核对在 CI：见下「CI / 发布」。
 - iOS 为什么是 staticlib + `-force_load`：App 不能加载自带的任意 dylib；静态库没人引用 `fp2p_*`，
   普通链接会整包丢掉。符号在 dead-strip 下靠 Runner 既有的 `-Wl,-export_dynamic` +
@@ -84,7 +84,7 @@ Android 用 `taiki-e/install-action` 装 cargo-ndk 4.1.2。**失败口径与内�
 | `build-multiplatform.yml`（PR） | Linux / Windows / macOS / iOS | 同上 | Linux、Windows 跑真隧道测试；macOS ctypes 冒烟；iOS 查 Runner 符号 |
 | `native-p2p-gate.yml`（PR，paths） | Android 三 ABI | 同上 | ELF 架构 + 符号 |
 
-真隧道测试在库加载失败时直接红（`FushiP2pUnavailableError`），CI 以退出码为判据。
+真隧道测试在库加载失败时直接红（`NativeLibraryUnavailableError`），CI 以退出码为判据。
 
 体积（release，`opt-level="s"` + fat LTO + `codegen-units=1` + strip，2026-09-28 实测）：
 Windows x64 DLL 7.68 MB；Android arm64-v8a 6.6 MB、x86_64 7.4 MB（只依赖 libc/libm/libdl）。

@@ -790,7 +790,6 @@ Future<T?> showReaderSideSheet<T>({
     to: Navigator.of(context).context,
   );
   final LyricsThemeHostState? themeHost = LyricsThemeHost.maybeOf(context);
-  final bool motion = fushiMotionEnabled(context);
   final Size window = MediaQuery.sizeOf(context);
   final ReaderPanelPresentation openedAs = readerPanelPresentationFor(
     window,
@@ -812,7 +811,7 @@ Future<T?> showReaderSideSheet<T>({
     barrierColor: scrim == 0
         ? Colors.transparent
         : Theme.of(context).colorScheme.scrim.withValues(alpha: scrim),
-    transitionDuration: motion ? FushiMotion.long : Duration.zero,
+    transitionDuration: fushiMotionDuration(context, FushiMotion.long),
     // 侧板随 [studyClockTransparentWhen] 豁免学习计时（统计侧板），见
     // StudyClockTransparentSettings（BUG-3994）。
     routeSettings: studyClockRouteSettings(
