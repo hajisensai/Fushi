@@ -1537,22 +1537,6 @@ class FushiDatabase extends _$FushiDatabase
     );
   }
 
-  /// BUG-2335: version 97 also exists in a parallel migration history without
-  /// the v96 expansion column. Reuse the additive migration on open so a
-  /// matching user_version cannot skip the column required by the mapper.
-  Future<void> _ensureDictionaryExpandedLanguagesColumn(Migrator m) async {
-    if (await _tableExists('dictionary_metadata') &&
-        !await _columnExists(
-          'dictionary_metadata',
-          'expanded_languages_json',
-        )) {
-      await m.addColumn(
-        dictionaryMetadata,
-        dictionaryMetadata.expandedLanguagesJson,
-      );
-    }
-  }
-
   /// v97：把 v52 / v57 / v87 / v88 四级台阶里「加列 / 改列名」的幂等语句重放一次，
   /// 补齐漂移库（版本号先于这些台阶被写高的库）。每条都先查 `_columnExists`，
   /// 正常库全部 no-op。语句与原台阶逐字相同，避免两处定义出现分叉。
@@ -1778,7 +1762,7 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('video_sidecar_artifacts')) {
           await m.createTable(videoSidecarArtifacts);
         }
-        await _ensureIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 78) {
         // v78：通用视频下载/订阅持久层（PR #794 增量，收拢为一步迁移；
@@ -1800,7 +1784,7 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('video_download_subscription_items')) {
           await m.createTable(videoDownloadSubscriptionItems);
         }
-        await _ensureIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 79) {
         // v79（五张标签映射表合一，2026-08 数据层重构·用户拍板）：
@@ -1896,10 +1880,9 @@ class FushiDatabase extends _$FushiDatabase
           );
           await customStatement('DROP TABLE galgame_tag_mappings');
         }
-        // 升级路径也要拿到 idx_tag_assignments_tag_id（_ensureIndexes 平时
-        // 只在 onCreate 与 v14 步跑，老库升级会漏；幂等，from<48 步先例。
-        // review5-5）。
-        await _ensureIndexes();
+        // 升级路径也要拿到 idx_tag_assignments_tag_id（review5-5）：建当前形状上
+        // 能建的已声明索引（`@TableIndex`，幂等）。
+        await _createDeclaredIndexes();
         if (!hasBookTags) {
           for (final String legacy in <String>[
             'book_tag_mappings',
@@ -1971,9 +1954,9 @@ class FushiDatabase extends _$FushiDatabase
         // v81（P3 Stage 1：书身份地基）：epub_books 加本机稳定 uid 列。
         // 存量回填 `book_<rowid>_<epoch>`——rowid 保批内唯一，与导入路径
         // 的 [generateEpubBookUid]（时刻+计数器）同一命名空间不同后缀形，
-        // 不可能撞。回填后建独立唯一索引（ADD COLUMN 不能带 UNIQUE；这条
-        // 索引也刻意**不进 _ensureIndexes** ——那个清单会被更早的迁移步
-        // 调用，彼时列还不存在会当场崩，见 onCreate 侧的成对内联）。
+        // 不可能撞。回填后建独立唯一索引（ADD COLUMN 不能带 UNIQUE；索引
+        // 声明在 EpubBooks 上，[_createDeclaredIndexes] 按列存在性建，早期台阶
+        // 上列还不在就跳过）。
         if (await _tableExists('epub_books')) {
           if (!await _columnExists('epub_books', 'uid')) {
             await customStatement(
@@ -1985,10 +1968,7 @@ class FushiDatabase extends _$FushiDatabase
               "strftime('%s','now') WHERE uid = ''",
             );
           }
-          await customStatement(
-            'CREATE UNIQUE INDEX IF NOT EXISTS idx_epub_books_uid '
-            "ON epub_books (uid) WHERE uid != ''",
-          );
+          await _createDeclaredIndexes();
         }
       }
       if (from < 82) {
@@ -2109,15 +2089,11 @@ class FushiDatabase extends _$FushiDatabase
             'ALTER TABLE revealed_images_v82 RENAME TO revealed_images',
           );
         }
-        // 书签索引换列成对重建（旧 idx 已随 DROP TABLE 消亡；本索引与
-        // idx_epub_books_uid 同理不进 _ensureIndexes——那个清单会被更早
-        // 的迁移步调用，彼时新列还不存在）。
+        // 书签索引换列重建（旧 idx 已随 DROP TABLE 消亡；新索引声明在
+        // Bookmarks 上，按列存在性建）。
         if (await _tableExists('bookmarks') &&
             await _columnExists('bookmarks', 'book_uid')) {
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_bookmarks_book_uid_created '
-            'ON bookmarks (book_uid, created_at DESC)',
-          );
+          await _createDeclaredIndexes();
         }
       }
       if (from < 83 && await _tableExists('epub_books')) {
@@ -2410,14 +2386,14 @@ class FushiDatabase extends _$FushiDatabase
         // 合成都得丢一维或双计（Never break userspace = 老数字一个字节不动）。
         //
         // 幂等：fresh DB 由 onCreate 的 createAll 建好；重复升级被 _tableExists
-        // 短路 no-op；索引走 _ensureIndexes（IF NOT EXISTS）。
+        // 短路 no-op；索引按声明幂等补建（[_createDeclaredIndexes]）。
         if (!await _tableExists('study_segments')) {
           await m.createTable(studySegments);
         }
         if (!await _tableExists('study_segment_tombstones')) {
           await m.createTable(studySegmentTombstones);
         }
-        await _ensureIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 93) {
         // v93（网页播放器自动制卡队列）：新表 web_mine_queue，设备本地、无 FK、
@@ -2471,7 +2447,16 @@ class FushiDatabase extends _$FushiDatabase
         // = 逐字节保持 v96 前的折叠行为（Never break userspace）。
         // 幂等：fresh DB 由 onCreate 的 createAll 建好；重复升级被
         // _columnExists 短路。
-        await _ensureDictionaryExpandedLanguagesColumn(m);
+        if (await _tableExists('dictionary_metadata') &&
+            !await _columnExists(
+              'dictionary_metadata',
+              'expanded_languages_json',
+            )) {
+          await m.addColumn(
+            dictionaryMetadata,
+            dictionaryMetadata.expandedLanguagesJson,
+          );
+        }
       }
       if (from < 97) {
         // v97（schema 漂移修补，BUG-2162）：真实用户库 user_version 已是 95，却缺
@@ -2537,12 +2522,8 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('language_profiles')) {
           await m.createTable(languageProfiles);
         }
-        // 索引与建表同步内联：`_ensureIndexes` 只在 onCreate 与个别迁移步里跑，
-        // 升级路径不会自动补上（与 v9 同款处理）。
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_language_profiles_profile '
-          'ON language_profiles (profile_id)',
-        );
+        // 索引声明在表类上（`@TableIndex`），建表后按声明补建。
+        await _createDeclaredIndexes();
       }
       if (from < 101) {
         // v101（词典改名）：dictionary_metadata 加 display_name——用户给词典
@@ -2570,16 +2551,9 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('update_feed_entries')) {
           await m.createTable(updateFeedEntries);
         }
-        // 索引与建表同步内联（`_ensureIndexes` 不覆盖升级路径，见 v100 步）。
-        // 未读计数与按域分组是仅有的两种读法，一条复合索引兜住。
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_update_feed_kind_seen '
-          'ON update_feed_entries (kind, seen_at)',
-        );
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_update_feed_discovered '
-          'ON update_feed_entries (discovered_at)',
-        );
+        // 未读计数与按域分组是仅有的两种读法，一条复合索引兜住；索引声明在
+        // UpdateFeedEntries 上，建表后按声明补建。
+        await _createDeclaredIndexes();
       }
       if (from < 103) {
         // v103（漫画先下载再读）：新表 manga_download_jobs——在线章节 /
@@ -2591,16 +2565,8 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('manga_download_jobs')) {
           await m.createTable(mangaDownloadJobs);
         }
-        // 索引与建表同步内联（升级路径不会自动补上）；fresh 库由
-        // `_ensureIndexes` 建同名索引，两处 SQL 必须逐字一致。
-        await customStatement(
-          'CREATE UNIQUE INDEX IF NOT EXISTS idx_manga_download_jobs_identity '
-          'ON manga_download_jobs (kind, book_key, chapter_key)',
-        );
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_manga_download_jobs_status_created '
-          'ON manga_download_jobs (status, created_at)',
-        );
+        // 索引声明在表类上（`@TableIndex`），建表后按声明补建。
+        await _createDeclaredIndexes();
       }
       if (from < 104) {
         if (!await _tableExists('collection_book_aliases')) {
@@ -2655,20 +2621,9 @@ class FushiDatabase extends _$FushiDatabase
             'RENAME TO study_segment_tombstones',
           );
         }
-        // 分区索引与加列同步内联（升级路径不跑 _ensureIndexes）。表存在性
-        // 守卫与 _ensureIndexes 同理：部分迁移的老库可能缺这两张表。
-        if (await _tableExists('study_segments')) {
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_study_segments_profile_date '
-            'ON study_segments (profile_id, date_key)',
-          );
-        }
-        if (await _tableExists('galgame_sessions')) {
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_galgame_sessions_profile_date '
-            'ON galgame_sessions (profile_id, date_key)',
-          );
-        }
+        // 分区索引（声明在 StudySegments / GalgameSessions 上）随加列补建；
+        // 部分迁移的老库可能缺这两张表，按表与列存在性跳过。
+        await _createDeclaredIndexes();
         if (owner > 0 && await _tableExists('preferences')) {
           await customStatement(
             'INSERT OR REPLACE INTO preferences ("key", "value", updated_at) '
@@ -2689,16 +2644,8 @@ class FushiDatabase extends _$FushiDatabase
         if (!await _tableExists('anidb_file_identities')) {
           await m.createTable(anidbFileIdentities);
         }
-        // 索引与建表同步内联（升级路径不会自动补上）；fresh 库由
-        // `_ensureIndexes` 建同名索引，两处 SQL 必须逐字一致。
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_anidb_file_identities_path '
-          'ON anidb_file_identities (file_path, file_size)',
-        );
-        await customStatement(
-          'CREATE INDEX IF NOT EXISTS idx_anidb_file_identities_anime '
-          'ON anidb_file_identities (anidb_anime_id)',
-        );
+        // 索引声明在表类上（`@TableIndex`），建表后按声明补建。
+        await _createDeclaredIndexes();
       }
       if (from < 107) {
         // v107（视频在线源扩展）：Mihon 扩展三张表加 media_kind 列，把
@@ -2842,7 +2789,7 @@ class FushiDatabase extends _$FushiDatabase
             }
           }
         }
-        await _ensureIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 111) {
         // v111：① anidb_file_identities.anime_type——FILE amask 取回的 AniDB
@@ -2992,7 +2939,7 @@ class FushiDatabase extends _$FushiDatabase
             await m.addColumn(profiles, profiles.uid);
           }
           await _backfillProfileUids();
-          await _ensureProfileUidIndex();
+          await _createDeclaredIndexes();
         }
         // srs_* 表从 2026-10-23 起归 Rust 独占的 srs.db（docs/specs/2026-10-23-srs-rust-store.md），
         // 不再在 Drift 里声明；老库仍按当年的形状建出来（旧版本的一次性搬迁搬走后删除；新代不搬，
@@ -3195,7 +3142,7 @@ class FushiDatabase extends _$FushiDatabase
             await m.createTable(table);
           }
         }
-        await _ensureMusicIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 132) {
         // v131（作品图谱 L2，docs/specs/2026-10-24-cross-media-links.md §2）：
@@ -3282,7 +3229,7 @@ class FushiDatabase extends _$FushiDatabase
             await m.createTable(table);
           }
         }
-        await _ensureAiAgentIndexes();
+        await _createDeclaredIndexes();
       }
       if (from < 137) {
         // v137：字幕书与远端（流式）音频的绑定表。纯新增、无回填；幂等守卫，
@@ -3361,7 +3308,7 @@ class FushiDatabase extends _$FushiDatabase
             await m.addColumn(aiAgentSessions, aiAgentSessions.profileUid);
           }
           await _backfillAiAgentSessionProfiles();
-          await _ensureAiAgentSessionProfileIndex();
+          await _createDeclaredIndexes();
         }
       }
       if (from < 142) {
@@ -3403,7 +3350,7 @@ class FushiDatabase extends _$FushiDatabase
           await m.addColumn(aiAgentSessions, aiAgentSessions.originPeerId);
         }
         if (await _tableExists('ai_agent_sessions')) {
-          await _ensureAiAgentSessionOriginIndex();
+          await _createDeclaredIndexes();
         }
       }
       if (from < 145) {
@@ -3432,7 +3379,7 @@ class FushiDatabase extends _$FushiDatabase
           if (!await _columnExists('music_tracks', musicTracks.pathKey.name)) {
             await m.addColumn(musicTracks, musicTracks.pathKey);
           }
-          await _ensureMusicPathKeyIndex();
+          await _createDeclaredIndexes();
           await backfillMusicTrackPathKeys();
           await mergeDuplicateMusicTracks();
         }
@@ -3572,14 +3519,7 @@ class FushiDatabase extends _$FushiDatabase
               'manga_download_jobs',
             )).contains("'paused'")) {
           await m.alterTable(TableMigration(mangaDownloadJobs));
-          await customStatement(
-            'CREATE UNIQUE INDEX IF NOT EXISTS idx_manga_download_jobs_identity '
-            'ON manga_download_jobs (kind, book_key, chapter_key)',
-          );
-          await customStatement(
-            'CREATE INDEX IF NOT EXISTS idx_manga_download_jobs_status_created '
-            'ON manga_download_jobs (status, created_at)',
-          );
+          await _createDeclaredIndexes();
         }
       }
       if (from < 156) {
@@ -3733,9 +3673,9 @@ class FushiDatabase extends _$FushiDatabase
       }
       // v168：表结构不变，只加单媒体统计读路径的四条索引（HBK-AUDIT-042：统计侧栏
       // 只看一本书时，段 / 计数 / 视频 legacy 行 / 书表的等值条件没有可用索引，
-      // 扫本 Profile 全部段与整张计数表）。索引由下面的 _ensureStatIndexes 建——它在
-      // 阶梯末尾每次升 schema 都跑、按列存在性守卫、全幂等；升这一档就是为了让已在
-      // v167 的存量库也走一次 onUpgrade 补上。
+      // 扫本 Profile 全部段与整张计数表）。索引以 `@TableIndex` 声明在表类上，
+      // 存量库由每次开库的 [_reconcileSchemaShape] 补上（F8；原先靠阶梯末尾的
+      // `_ensureStatIndexes`，升这一档是为了让已在 v167 的存量库走一次 onUpgrade）。
       if (from < 169) {
         // v169：video_collection_section_overrides——用户 / AI 钉死的「文件 → 合集
         // 分栏」（拍板台 iR6ccUys9H：短篇被文件名集号推进正片栏、指定第 0 季后分栏
@@ -3912,33 +3852,10 @@ class FushiDatabase extends _$FushiDatabase
           await purgeDanglingVideoBookRefs();
         }
       }
-      // 阶梯之后（列已齐）补统计分区索引：v105 后新装的库 onCreate 曾漏建
-      // （video-36i），每次升 schema 都幂等补一次。
-      await _ensureStatIndexes();
     },
-    onCreate: (m) async {
-      await m.createAll();
-      // 与 v81 步成对：uid 唯一索引不进 _ensureIndexes（会被早期迁移步在
-      // 列不存在时调用），fresh 库在此内联补上。
-      await customStatement(
-        'CREATE UNIQUE INDEX IF NOT EXISTS idx_epub_books_uid '
-        "ON epub_books (uid) WHERE uid != ''",
-      );
-      // 与 v82 步成对：书签索引换 book_uid 列，同理不进 _ensureIndexes。
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_bookmarks_book_uid_created '
-        'ON bookmarks (book_uid, created_at DESC)',
-      );
-      await _ensureIndexes();
-      await _ensureProfileUidIndex();
-      await _ensureSrsIndexes();
-      await _ensureMusicIndexes();
-      await _ensureMusicPathKeyIndex();
-      await _ensureAiAgentIndexes();
-      await _ensureAiAgentSessionProfileIndex();
-      await _ensureAiAgentSessionOriginIndex();
-      await _ensureStatIndexes();
-    },
+    // 新装库只靠 createAll：索引一律以 `@TableIndex` 声明在表类上（F8），createAll
+    // 连同索引一起建全，不再手串任何 CREATE INDEX。
+    onCreate: (Migrator m) => m.createAll(),
     beforeOpen: (details) async {
       // Second, belt-and-suspenders downgrade guard. drift calls beforeOpen
       // on every open with the on-disk version (`versionBefore`, null for a
@@ -3960,10 +3877,12 @@ class FushiDatabase extends _$FushiDatabase
         throw UnsupportedLegacySchemaException(dbVersion: before);
       }
 
-      // This one known same-version collision cannot reach onUpgrade.
-      // Keep it after downgrade refusal and before any generated query;
-      // do not rewrite user_version or replay unrelated migration steps.
-      await _ensureDictionaryExpandedLanguagesColumn(createMigrator());
+      // 形状对账（F8）：版本号与真实形状对不上的库（并行迁移史撞号，如 BUG-2335 的
+      // 同版本 v97 缺 dictionary_metadata.expanded_languages_json；BUG-2162 一类
+      // 版本号先被写高的漂移库）走不到 onUpgrade。每次开库按生成的 schema 补齐缺表 /
+      // 缺列 / 缺或走样的已声明索引，补了什么记日志；正常库只读两条元数据查询、零写入。
+      // 必须在降级拒绝之后、任何生成的查询之前。
+      await _reconcileSchemaShape(createMigrator());
 
       // 覆盖恢复曾按位置复制 profiles，把 uid / created_at / updated_at 写错了位
       // （推荐包导入后每次启动 `Invalid radix-10 number`）。必须在任何生成的

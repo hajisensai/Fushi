@@ -138,15 +138,6 @@ mixin _FushiDbSrs on _$FushiDatabase {
     }
   }
 
-  /// profiles.uid 的唯一索引。与 [_ensureSrsIndexes] 分开：迁移阶梯上 profiles 表
-  /// 可能不存在（极老 / 合成库），调用方先确认表在再建。
-  Future<void> _ensureProfileUidIndex() async {
-    await customStatement(
-      'CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_uid ON profiles (uid) '
-      "WHERE uid IS NOT NULL AND uid != ''",
-    );
-  }
-
   /// 老库的 srs_* 表索引（只在表还在时补；搬迁到 srs.db 后旧表已删，什么都不做）。
   Future<void> _ensureSrsIndexes() async {
     if (!await _srsTableExists('srs_entities')) return;
