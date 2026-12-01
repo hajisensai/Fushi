@@ -13,6 +13,7 @@ import 'package:fushi/src/mining/galgame_helper_installer.dart'
     show kGalgameHelperInstallDirectoryName;
 import 'package:fushi/src/platform/app_exit_coordinator.dart';
 import 'package:fushi/src/platform/desktop/windows_native_pre_exit.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart';
@@ -31,6 +32,12 @@ class WindowsUpdater extends PlatformUpdater {
 
   @override
   bool get supportsInAppInstall => true;
+
+  @override
+  bool get restartsAfterInstall => true;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloads;
 
   @override
   Future<UpdateAsset?> selectAsset(

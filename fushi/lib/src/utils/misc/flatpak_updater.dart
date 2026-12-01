@@ -29,6 +29,7 @@ import 'package:dbus/dbus.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:fushi/src/platform/desktop/desktop_lifecycle_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -411,6 +412,12 @@ class FlatpakUpdater extends PackageManagedUpdater {
   /// Only a branch the release CI publishes can be updated through the portal.
   @override
   bool get supportsInAppInstall => installation.channel != null;
+
+  @override
+  bool get restartsAfterInstall => true;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
 
   @override
   UpdateChannel? get installedChannel => installation.channel;

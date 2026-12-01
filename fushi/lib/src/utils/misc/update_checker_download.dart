@@ -537,6 +537,9 @@ Future<File> _downloadUpdateAssetUncoalesced({
             minPartBytes: minSegmentBytes,
           ) >
           1;
+  // 探针结论同时喂给分片账本与单流退路：探针已经为某个来源白等过一次首字节超时，
+  // 分片阶段与单流阶段都不再为它付第二次。
+  DownloadSourceProbeReport? probe;
   if (connectionCount > 1 &&
       sizePermitsSegmentation &&
       await _resumeOffsetForPart(
@@ -547,6 +550,19 @@ Future<File> _downloadUpdateAssetUncoalesced({
           ) ==
           0) {
     cancellation?.throwIfCancelled();
+    final Map<String, int> sourcePreference = _updateSourcePreference(
+      candidateUrls,
+      pinnedCandidateUrl: pinnedCandidateUrl,
+    );
+    await _deleteLegacySegmentFiles(stagingPaths);
+    final DownloadSourceProbeReport report = await probeDownloadSources(
+      open: openUrl,
+      urls: candidateUrls,
+      sourcePreference: sourcePreference,
+      firstByteTimeout: _dlTimeouts.firstByte,
+    );
+    probe = report;
+    cancellation?.throwIfCancelled();
     try {
       final File? segmented = await _downloadSegmented(
         asset: asset,
@@ -554,10 +570,8 @@ Future<File> _downloadUpdateAssetUncoalesced({
         paths: paths,
         stagingPaths: stagingPaths,
         candidateUrls: candidateUrls,
-        sourcePreference: _updateSourcePreference(
-          candidateUrls,
-          pinnedCandidateUrl: pinnedCandidateUrl,
-        ),
+        sourcePreference: sourcePreference,
+        probe: report,
         openUrl: openUrl,
         metadata: segMetadata,
         connectionCount: connectionCount,
@@ -574,7 +588,9 @@ Future<File> _downloadUpdateAssetUncoalesced({
       if (cancellation?.isCancelled ?? false) {
         throw const UpdateDownloadCancelledException();
       }
-      // 完整性错（大小 / sha256 不符，引擎已删坏档）：记一笔，仍走单流逐源重下。
+      // 完整性错（大小 / sha256 不符，引擎已删坏档）：记一笔，走单流逐源重下。分片计划
+      // 把多家来源的字节拼进同一个文件，认不出是哪家给了坏字节；只有逐源单流能把一个
+      // 坏镜像隔离出来，让健康的来源把包下对。
       failures.add(
         UpdateDownloadAttemptFailure(
           url: candidateUrls.first,
@@ -587,8 +603,10 @@ Future<File> _downloadUpdateAssetUncoalesced({
   }
 
   // 单流（不支持 Range / 小文件 / 续传 / 分片失败）：按候选序逐个尝试——用户钉住的来源
-  // 恒在首位，中转镜像在后（[downloadUrlCandidates] 的序就是偏好序）。
-  for (final String url in candidateUrls) {
+  // 恒在首位，中转镜像在后（[downloadUrlCandidates] 的序就是偏好序）；探针判为连不上的
+  // 挪到最后，不再从它们开始逐个等首字节超时。
+  for (final String url
+      in probe?.reachableFirst(candidateUrls) ?? candidateUrls) {
     cancellation?.throwIfCancelled();
     try {
       final _UpdateDownloadMetadata? currentMetadata =
@@ -887,8 +905,10 @@ Map<String, int> _updateSourcePreference(
 /// 全部候选进一份计划 → 写 staging metadata → 跑引擎 → 进度 / 诊断换算 →
 /// staging→final promote。
 ///
-/// 探针按偏好序逐个试，第一个回 206 且给出总长的来源定下总长与它的校验子；其余来源的
-/// 校验子由引擎在各自首个 206 上记下。返回 null = 不适合 / 没成功分片，调用方退单流：
+/// [probe] 是调用方按偏好档逐档并发做完的探针（[probeDownloadSources]），原样交给引擎
+/// 当选源账本的初始状态：连不上 / 分不了片的来源一开始就降档，每个来源最多付一次首字节
+/// 超时。偏好序里第一个回 206 的来源定下总长；各来源的校验子来自探针，没探到的由引擎在
+/// 各自首个 206 上记下。返回 null = 不适合 / 没成功分片，调用方退单流：
 /// 没有来源支持 Range、总长未知、切不出多片、某片所有来源与重试耗尽、下到一半服务端
 /// 换包。用户取消 → 抛 [UpdateDownloadCancelledException]，半截与进度留着下次续。
 /// 完整性（大小 / sha256）不符 → 引擎删档并抛错。
@@ -899,6 +919,7 @@ Future<File?> _downloadSegmented({
   required _UpdateDownloadStagingPaths stagingPaths,
   required List<String> candidateUrls,
   required Map<String, int> sourcePreference,
+  required DownloadSourceProbeReport probe,
   required UpdateDownloadOpen openUrl,
   required _UpdateDownloadMetadata? metadata,
   required int connectionCount,
@@ -907,28 +928,16 @@ Future<File?> _downloadSegmented({
   void Function(double value)? onProgress,
   UpdateDownloadDiagnosticsCallback? onDiagnostics,
 }) async {
-  await _deleteLegacySegmentFiles(stagingPaths);
   final List<String> probeOrder = <String>[...candidateUrls]
     ..sort(
       (String a, String b) =>
           (sourcePreference[a] ?? 0).compareTo(sourcePreference[b] ?? 0),
     );
-  String? probedUrl;
-  RangedDownloadProbe? probe;
-  for (final String url in probeOrder) {
-    cancellation?.throwIfCancelled();
-    final RangedDownloadProbe? result = await probeRangedDownload(
-      open: openUrl,
-      uri: Uri.parse(url),
-      firstByteTimeout: _dlTimeouts.firstByte,
-    );
-    if (result == null) continue; // 不支持 Range / 打不开：试下一家。
-    probedUrl = url;
-    probe = result;
-    break;
-  }
-  if (probe == null || probedUrl == null) return null;
-  final int? total = probe.totalBytes ?? asset.sizeBytes ?? metadata?.sizeBytes;
+  final String? probedUrl = probe.firstRangedIn(probeOrder);
+  if (probedUrl == null) return null; // 没有来源回 206：分不了片。
+  final RangedDownloadProbe probed = probe.ranged[probedUrl]!;
+  final int? total =
+      probed.totalBytes ?? asset.sizeBytes ?? metadata?.sizeBytes;
   if (total == null || total <= 0) return null;
   final DownloadPlan plan = DownloadPlan.forConnections(
     urls: candidateUrls,
@@ -946,7 +955,7 @@ Future<File?> _downloadSegmented({
     name: asset.name,
     url: asset.url,
     sizeBytes: asset.sizeBytes ?? total,
-    etag: probe.validator ?? metadata?.etag,
+    etag: probed.validator ?? metadata?.etag,
     lastModified: metadata?.lastModified,
     sha256Digest: asset.sha256Digest,
   );
@@ -1001,9 +1010,7 @@ Future<File?> _downloadSegmented({
     concurrency: connectionCount.clamp(1, DownloadPlan.kMaxConnections),
     // 每片至少让每个候选各试一次：首选来源全挂时还轮得到中转镜像。
     maxAttemptsPerPart: math.max(_kSegmentMaxAttempts, candidateUrls.length),
-    initialValidators: <String, String>{
-      if (probe.validator != null) probedUrl: probe.validator!,
-    },
+    sourceProbe: probe,
     onSourcePicked: (String url) => activeUrl = url,
     firstByteTimeout: _dlTimeouts.firstByte,
     bodyTimeout: _dlTimeouts.body,
@@ -1019,7 +1026,8 @@ Future<File?> _downloadSegmented({
   } on SegmentedDownloadCancelledException {
     throw const UpdateDownloadCancelledException();
   } on ResumableDownloadIntegrityException {
-    // 引擎已删坏档；完整性错不是「这个源不支持分片」，不退单流重下同一个坏包。
+    // 引擎已删坏档。完整性错不是「这个源不支持分片」，不在这里当门控退化吞掉：交给外层
+    // 记进失败表，再走单流逐源重下（理由见外层 catch）。
     rethrow;
   } catch (e, stack) {
     if (cancellation?.isCancelled ?? false) {
@@ -1070,15 +1078,6 @@ Future<UpdateDownloadResponse> openUpdateHttpDownload(
     stream: response,
   );
 }
-
-/// 更新包下载 / 清理目录 `<根>/updates`。清理会删其中非临时文件，根必须只属于 Fushi
-/// （BUG-4118：非 Windows 曾用共享临时根，Linux 上即 `/tmp`）。
-Future<Directory> updatesDirectoryForCurrentPlatform() =>
-    AppPaths.areaDirectory(
-      Platform.isWindows
-          ? AppStorageArea.updateDownloads
-          : AppStorageArea.updateDownloadsCache,
-    );
 
 Future<_UpdateDownloadStagingPaths> _resolveStagingPaths(
   UpdateDownloadPaths paths,

@@ -22,8 +22,6 @@ import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/mobile/android_download_keep_alive.dart';
 import 'package:fushi/src/platform/mobile/download_keep_alive_hub.dart';
-import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/github_mirrors.dart';
 import 'package:fushi_engine/updates/release_model.dart';

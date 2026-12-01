@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
@@ -55,6 +56,12 @@ class AndroidUpdater extends PlatformUpdater {
 
   @override
   bool get supportsInAppInstall => true;
+
+  @override
+  bool get restartsAfterInstall => false;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
 
   @override
   Future<UpdateAsset?> selectAsset(

@@ -15,6 +15,8 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/flatpak_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart'
     show UpdateDownloadCancellation;
@@ -55,6 +57,17 @@ abstract class PlatformUpdater {
 
   /// 应用已下载到 [file] 的更新。仅在 [supportsInAppInstall] 为 true 时被调用。
   Future<void> apply(File file, String version);
+
+  /// 安装是否要本进程退出、由安装器 / 换包脚本 / 包管理器把新版拉起来（Windows /
+  /// macOS / Flatpak）。false = 安装交给系统确认，app 照常运行（Android 系统安装器）。
+  /// 调用方据此告诉用户「app 会重启」还是「去设备上点安装」，不按平台猜。
+  bool get restartsAfterInstall;
+
+  /// 更新包下载 / 暂存目录所在的存储区域。Windows 安装器在本进程退出后还要读着安装包，
+  /// 包要落在平台 support 根（[AppStorageArea.updateDownloads]）；其余平台落本 app 专属
+  /// 的缓存根（[AppStorageArea.updateDownloadsCache]）。两者都是 `updates` 子目录，
+  /// 绝不是共享临时根（BUG-4118）。
+  AppStorageArea get updateDownloadsArea;
 
   /// 本安装绑定的更新通道；非 null 时**覆盖**设置里的通道。只有「装哪条轨由安装方式
   /// 决定、应用内换不了」的平台才返回值（Flatpak：portal 只能更新已安装的 branch）。
@@ -229,6 +242,12 @@ PlatformUpdater updaterForCurrentPlatform() {
   return UnsupportedUpdater();
 }
 
+/// 更新包下载 / 清理目录 `<根>/updates`。清理会删其中非临时文件，根必须只属于 Fushi
+/// （BUG-4118：非 Windows 曾用共享临时根，Linux 上即 `/tmp`）。落在哪个存储区域是
+/// 安装器的事实（[PlatformUpdater.updateDownloadsArea]），这里不按平台再选一次。
+Future<Directory> updatesDirectoryForCurrentPlatform() =>
+    AppPaths.areaDirectory(updaterForCurrentPlatform().updateDownloadsArea);
+
 /// 本产品族（`app.fushi.reader`）的发布资产名前缀。CI 对全平台产物统一按
 /// `fushi-<version>-<平台后缀>` 命名，[synthesizeStableAssetNames] 合成的候选名同源。
 const String kFushiAssetPrefix = 'fushi-';
@@ -283,6 +302,12 @@ class UnsupportedUpdater extends PlatformUpdater {
   Future<void> apply(File file, String version) async {
     throw StateError('UnsupportedUpdater.apply must not be called');
   }
+
+  @override
+  bool get restartsAfterInstall => false;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
 }
 
 /// Windows 安装器启动/校验失败。被 UpdateChecker 的下载流程 catch → SnackBar 优雅

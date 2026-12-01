@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/app_exit_coordinator.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/mac_update_handoff.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
@@ -38,6 +39,12 @@ class MacUpdater extends PlatformUpdater {
 
   @override
   bool get supportsInAppInstall => true;
+
+  @override
+  bool get restartsAfterInstall => true;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
 
   @override
   Future<UpdateAsset?> selectAsset(

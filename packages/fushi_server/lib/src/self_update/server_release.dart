@@ -118,7 +118,7 @@ class ServerReleaseInfo {
 }
 
 String displayVersionOfTag(String tag) =>
-    tag.startsWith('v') ? tag.substring(1) : tag;
+    normalizeReleaseVersionTag(tag) ?? tag;
 
 /// [displayVersionOfTag]，但滚动 debug tag 换成 `<version>-debug.<sequence>`。
 String displayVersionOf({

@@ -33,7 +33,7 @@ class SegmentedDownloadResourceChangedException implements Exception {
   String toString() => 'SegmentedDownloadResourceChangedException($url)';
 }
 
-/// 探针结论：来源支持 Range，且给出了总长 / 校验子（见 [probeRangedDownload]）。
+/// 探针结论：来源支持 Range，且给出了总长 / 校验子（见 [probeDownloadSources]）。
 class RangedDownloadProbe {
   const RangedDownloadProbe({required this.totalBytes, this.validator});
 
@@ -44,38 +44,157 @@ class RangedDownloadProbe {
   final String? validator;
 }
 
-/// 单字节 `Range: bytes=0-0` 探针：来源回 206 → 总长与校验子；回别的状态 / 打不开 →
-/// null（来源不支持 Range，调用方走单流）。只读一个字节：`bytes=0-` 会把整包当开放
-/// 区间返回，丢弃 body 就等于整包白下（BUG-534）。
-Future<RangedDownloadProbe?> probeRangedDownload({
+/// 一次来源探针的全部结论，也是 [SegmentedDownloader] 选源账本的**初始状态**：探针
+/// 已经付出的首字节超时不能在分片阶段每片再付一遍（BUG-5673 复审）。
+///
+/// 三类来源互斥：
+/// - [ranged]：回了 206，可分片；带各自的总长与校验子。
+/// - [unreachable]：连不上 / 首字节超时 / 回了 200、206 以外的状态——本次下载里降档。
+/// - [rangeUnsupported]：回了 200（忽略 Range）。能整包单流下，但分不了片。
+///
+/// 三者都不含的来源是**没探**的（更优档已有可分片来源，见 [probeDownloadSources]）。
+class DownloadSourceProbeReport {
+  const DownloadSourceProbeReport({
+    this.ranged = const <String, RangedDownloadProbe>{},
+    this.unreachable = const <String>{},
+    this.rangeUnsupported = const <String>{},
+  });
+
+  final Map<String, RangedDownloadProbe> ranged;
+  final Set<String> unreachable;
+  final Set<String> rangeUnsupported;
+
+  /// 各可分片来源的校验子（来源 URL → 校验子）。
+  Map<String, String> get validators => <String, String>{
+    for (final MapEntry<String, RangedDownloadProbe> e in ranged.entries)
+      if (e.value.validator case final String v when v.isNotEmpty) e.key: v,
+  };
+
+  /// 分片阶段一开始就不该派片的来源：连不上的，加上分不了片的。
+  Set<String> get unusableForSegments => <String>{
+    ...unreachable,
+    ...rangeUnsupported,
+  };
+
+  /// 按 [order] 找第一个可分片来源（定总长用）；没有 → null。
+  String? firstRangedIn(Iterable<String> order) {
+    for (final String url in order) {
+      if (ranged.containsKey(url)) return url;
+    }
+    return null;
+  }
+
+  /// [order] 里连得上的在前、连不上的挪到末尾（各自保持原序）：单流退路不该再从
+  /// 探针已判死的来源开始逐个等超时。
+  List<String> reachableFirst(Iterable<String> order) => <String>[
+    ...order.where((String url) => !unreachable.contains(url)),
+    ...order.where(unreachable.contains),
+  ];
+}
+
+/// 按偏好档**逐档并发**探针（单字节 `Range: bytes=0-0`）：同一档的来源一起探，每个
+/// 来源最多付一次首字节超时；这一档有来源回 206 就停，不再惊动更差的档——钉住的来源
+/// 健康时别的候选连探针都不发，中转镜像只在首选来源全连不上时才被探（用户
+/// 2026-10-18）。[sourcePreference] 未列出的来源按 0 档。
+///
+/// 只读一个字节：`bytes=0-` 会把整包当开放区间返回，丢弃 body 就等于整包白下
+/// （BUG-534）。
+Future<DownloadSourceProbeReport> probeDownloadSources({
+  required ResumableDownloadOpen open,
+  required List<String> urls,
+  Map<String, int> sourcePreference = const <String, int>{},
+  Duration? firstByteTimeout,
+}) async {
+  final Map<int, List<String>> tiers = <int, List<String>>{};
+  for (final String url in urls) {
+    tiers.putIfAbsent(sourcePreference[url] ?? 0, () => <String>[]).add(url);
+  }
+  final List<int> order = tiers.keys.toList()..sort();
+  final Map<String, RangedDownloadProbe> ranged =
+      <String, RangedDownloadProbe>{};
+  final Set<String> unreachable = <String>{};
+  final Set<String> rangeUnsupported = <String>{};
+  for (final int tier in order) {
+    final List<String> tierUrls = tiers[tier]!;
+    final List<_ProbeOutcome> outcomes = await Future.wait<_ProbeOutcome>(
+      tierUrls.map(
+        (String url) => _probeOne(
+          open: open,
+          uri: Uri.parse(url),
+          firstByteTimeout: firstByteTimeout,
+        ),
+      ),
+    );
+    for (int i = 0; i < tierUrls.length; i++) {
+      final String url = tierUrls[i];
+      switch (outcomes[i]) {
+        case _ProbeRanged(:final RangedDownloadProbe probe):
+          ranged[url] = probe;
+        case _ProbeUnreachable():
+          unreachable.add(url);
+        case _ProbeRangeUnsupported():
+          rangeUnsupported.add(url);
+      }
+    }
+    if (ranged.isNotEmpty) break;
+  }
+  return DownloadSourceProbeReport(
+    ranged: ranged,
+    unreachable: unreachable,
+    rangeUnsupported: rangeUnsupported,
+  );
+}
+
+sealed class _ProbeOutcome {
+  const _ProbeOutcome();
+}
+
+final class _ProbeRanged extends _ProbeOutcome {
+  const _ProbeRanged(this.probe);
+  final RangedDownloadProbe probe;
+}
+
+final class _ProbeUnreachable extends _ProbeOutcome {
+  const _ProbeUnreachable();
+}
+
+final class _ProbeRangeUnsupported extends _ProbeOutcome {
+  const _ProbeRangeUnsupported();
+}
+
+Future<_ProbeOutcome> _probeOne({
   required ResumableDownloadOpen open,
   required Uri uri,
-  String? validator,
   Duration? firstByteTimeout,
 }) async {
   final ResumableDownloadResponse response;
   try {
     response = await awaitResumableResponse(
-      open(uri, <String, String>{
-        HttpHeaders.rangeHeader: 'bytes=0-0',
-        if (validator != null && validator.isNotEmpty)
-          HttpHeaders.ifRangeHeader: validator,
-      }),
+      open(uri, <String, String>{HttpHeaders.rangeHeader: 'bytes=0-0'}),
       firstByteTimeout,
     );
   } catch (_) {
-    return null;
+    return const _ProbeUnreachable();
   }
-  if (response.statusCode != HttpStatus.partialContent) {
+  final int status = response.statusCode;
+  if (status != HttpStatus.partialContent) {
     await discardResumableResponse(response);
-    return null;
+    return status == HttpStatus.ok
+        ? const _ProbeRangeUnsupported()
+        : const _ProbeUnreachable();
   }
-  await response.stream.drain<void>();
-  return RangedDownloadProbe(
-    totalBytes: contentRangeTotalOf(
-      response.header(HttpHeaders.contentRangeHeader),
+  try {
+    await response.stream.drain<void>();
+  } catch (_) {
+    return const _ProbeUnreachable();
+  }
+  return _ProbeRanged(
+    RangedDownloadProbe(
+      totalBytes: contentRangeTotalOf(
+        response.header(HttpHeaders.contentRangeHeader),
+      ),
+      validator: rangeValidatorOf(response),
     ),
-    validator: rangeValidatorOf(response) ?? validator,
   );
 }
 
@@ -146,7 +265,7 @@ class SegmentedDownloader {
     this.isCancelled,
     this.flushInterval = kDefaultFlushInterval,
     this.retryBackoff,
-    this.initialValidators = const <String, String>{},
+    this.sourceProbe = const DownloadSourceProbeReport(),
     this.onSourcePicked,
     Duration Function()? monotonicClock,
   }) : _now = monotonicClock ?? _realMonotonicNow,
@@ -185,10 +304,13 @@ class SegmentedDownloader {
   /// 单测注入 [Duration.zero] 免得空等。
   final Duration Function(int attempt)? retryBackoff;
 
-  /// 调用方已经拿到的各来源校验子（来源 URL → 校验子，如 [probeRangedDownload] 的
-  /// 结论）。给了就对该来源从第一个请求起带 `If-Range`，各片同认一个版本；进度文件
-  /// 里记的同一来源校验子与它不同 = 服务端换包，旧进度整份作废。
-  final Map<String, String> initialValidators;
+  /// 调用方已经做过的来源探针（[probeDownloadSources]），是选源账本与校验子的初始
+  /// 状态，不是参考信息：
+  /// - 可分片来源的校验子：对该来源从第一个请求起带 `If-Range`，各片同认一个版本；
+  ///   进度文件里记的同一来源校验子与它不同 = 服务端换包，旧进度整份作废。
+  /// - 连不上 / 分不了片的来源：账本一开始就把它们记成本次下载不可达，片不再派过去
+  ///   逐片撞首字节超时（该来源后来有片成功才恢复，见 [SourceSpeedLedger]）。
+  final DownloadSourceProbeReport sourceProbe;
 
   /// 每次给一片选定来源时回调（来源 URL）：多来源下载的诊断（「正在从哪儿下」）用。
   final void Function(String url)? onSourcePicked;
@@ -224,7 +346,8 @@ class SegmentedDownloader {
     await partFile.parent.create(recursive: true);
 
     _store = await _ProgressStore.load(progressFile, plan);
-    final bool changedSinceLastRun = initialValidators.entries.any((
+    final Map<String, String> probedValidators = sourceProbe.validators;
+    final bool changedSinceLastRun = probedValidators.entries.any((
       MapEntry<String, String> e,
     ) {
       final String? stored = _store.validators[e.key];
@@ -238,7 +361,10 @@ class SegmentedDownloader {
     }
     _validators
       ..addAll(_store.validators)
-      ..addAll(initialValidators);
+      ..addAll(probedValidators);
+    for (final String url in sourceProbe.unusableForSegments) {
+      _ledger.recordFailure(url, kind: DownloadSourceFailure.unreachable);
+    }
     await _preparePartFile();
     _receivedTotal = _store.receivedTotal(plan);
     onProgress?.call(_receivedTotal, plan.totalBytes);
@@ -388,8 +514,9 @@ class SegmentedDownloader {
       // 传输量比这个大，吞吐会被略微低估——罕见路径，不值得为它把字节数一路回传。
       final int before = _store.receivedOf(part.index);
       final Duration startedAt = _now();
+      final _AttemptPhase phase = _AttemptPhase();
       try {
-        await _fetchPartFrom(part, source);
+        await _fetchPartFrom(part, source, phase);
         _ledger.recordSuccess(
           source.url,
           bytes: part.length - before,
@@ -403,8 +530,16 @@ class SegmentedDownloader {
       } catch (e, st) {
         lastError = e;
         lastStack = st;
-        // 冷却是**跨片**的：这家挂了，别的片也别再撞上去。上层的 backoff 只管本片。
-        _ledger.recordFailure(source.url);
+        // 账本是**跨片**的：这家挂了，别的片也别再撞上去。上层的 backoff 只管本片。
+        // 两类失败代价不同：还没开始收 body 就失败（连不上 / 首字节超时 / 状态或
+        // Content-Range 不对）下次多半还是要白等一个超时，本次下载里降档；收到一半
+        // 断流只是传输抖动，短冷却后照常派片。
+        _ledger.recordFailure(
+          source.url,
+          kind: phase.streaming
+              ? DownloadSourceFailure.interrupted
+              : DownloadSourceFailure.unreachable,
+        );
         failedHere.add(source.url);
         if (attempt + 1 < maxAttemptsPerPart) {
           final Duration wait = (retryBackoff ?? _defaultBackoff)(attempt);
@@ -423,7 +558,11 @@ class SegmentedDownloader {
     );
   }
 
-  Future<void> _fetchPartFrom(DownloadPart part, DownloadSource source) async {
+  Future<void> _fetchPartFrom(
+    DownloadPart part,
+    DownloadSource source,
+    _AttemptPhase phase,
+  ) async {
     int done = _store.receivedOf(part.index);
     if (done >= part.length) return;
 
@@ -491,6 +630,7 @@ class SegmentedDownloader {
     final String? captured = rangeValidatorOf(response);
     if (captured != null) _validators.putIfAbsent(source.url, () => captured);
 
+    phase.streaming = true;
     await _consumePart(part: part, response: response, alreadyDone: done);
   }
 
@@ -812,4 +952,11 @@ class _ProgressStore {
       // 进度落盘失败只影响续传效率，不该中断正在进行的下载。
     }
   }
+}
+
+/// 一次取片尝试走到了哪一步：失败时据此区分「连不上」与「传到一半断了」
+/// （见 [DownloadSourceFailure]）。
+class _AttemptPhase {
+  /// 已经验过响应、开始收 body。
+  bool streaming = false;
 }

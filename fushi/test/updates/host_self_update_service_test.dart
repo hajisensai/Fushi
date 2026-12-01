@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart'
     show UpdateDownloadCancelledException;
@@ -12,6 +13,12 @@ import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 
 /// 反馈 Pp8XPyve0N：host 侧远程自更新状态机（平台门 / 节流 / 各平台结局）。
 class _FakePlatformUpdater extends PlatformUpdater {
+  @override
+  bool get restartsAfterInstall => true;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
+
   _FakePlatformUpdater({required this.inApp});
 
   final bool inApp;

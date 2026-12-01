@@ -47,6 +47,14 @@ String? normalizeReleaseVersionTag(String tag) {
 String canonicalReleaseVersion(String version) =>
     _stripBuildMetadata(_stripLeadingV(version.trim()));
 
+/// 版本串的基版本段（`v2.2.1-beta.30+7` → `2.2.1`）：只收数字段的原生版本字段
+/// （Windows 版本资源等）里落地的就是这个值。
+String releaseVersionBase(String version) {
+  final String stripped = canonicalReleaseVersion(version);
+  final int hyphen = stripped.indexOf('-');
+  return hyphen < 0 ? stripped : stripped.substring(0, hyphen);
+}
+
 /// 版本串的预发布段（`1.2.3-debug.45` → `debug.45`）；正式版 → null。
 String? releaseVersionPrerelease(String version) {
   final String stripped = canonicalReleaseVersion(version);

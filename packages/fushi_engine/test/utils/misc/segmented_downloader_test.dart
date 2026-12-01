@@ -487,6 +487,142 @@ void main() {
       );
     });
 
+    group('黑洞来源（连接永不返回）只付一次首字节超时（BUG-5673 复审）', () {
+      const String blackhole = 'https://blackhole/pack.zip';
+      const String relay = 'https://relay/pack.zip';
+      const Duration firstByte = Duration(milliseconds: 40);
+
+      ResumableDownloadOpen withBlackhole(_FakeHost host) =>
+          (Uri uri, Map<String, String> headers) {
+            if (uri.toString() == blackhole) {
+              host.requests.add(
+                MapEntry<String, String?>(
+                  blackhole,
+                  headers['range'] ?? headers['Range'],
+                ),
+              );
+              return Completer<ResumableDownloadResponse>().future;
+            }
+            return host.open(uri, headers);
+          };
+
+      int hits(_FakeHost host, String url) => host.requests
+          .where((MapEntry<String, String?> e) => e.key == url)
+          .length;
+
+      test('探针逐档并发：首选档黑洞时一起付一次超时，再探中转档', () async {
+        final Uint8List body = _payload(400);
+        final _FakeHost host = _FakeHost()..resources[relay] = body;
+        final Stopwatch watch = Stopwatch()..start();
+
+        final DownloadSourceProbeReport report = await probeDownloadSources(
+          open: withBlackhole(host),
+          urls: const <String>[blackhole, 'https://dead/pack.zip', relay],
+          sourcePreference: const <String, int>{
+            blackhole: 1,
+            'https://dead/pack.zip': 1,
+            relay: 2,
+          },
+          firstByteTimeout: firstByte,
+        );
+
+        expect(report.unreachable, <String>{
+          blackhole,
+          'https://dead/pack.zip',
+        });
+        expect(report.ranged.keys, <String>[relay]);
+        expect(report.ranged[relay]!.totalBytes, 400);
+        expect(report.firstRangedIn(<String>[blackhole, relay]), relay);
+        expect(report.reachableFirst(<String>[blackhole, relay]), <String>[
+          relay,
+          blackhole,
+        ]);
+        expect(
+          watch.elapsed,
+          lessThan(firstByte * 4),
+          reason: '同档并发探，不是逐个串行等超时',
+        );
+      });
+
+      test('首选档有可分片来源时不惊动更差的档', () async {
+        final Uint8List body = _payload(400);
+        final _FakeHost host = _FakeHost()
+          ..resources['https://a/pack.zip'] = body
+          ..resources[relay] = body;
+
+        final DownloadSourceProbeReport report = await probeDownloadSources(
+          open: host.open,
+          urls: const <String>['https://a/pack.zip', relay],
+          sourcePreference: const <String, int>{relay: 2},
+        );
+
+        expect(report.ranged.keys, <String>['https://a/pack.zip']);
+        expect(hits(host, relay), 0);
+      });
+
+      test('探针判死的来源分片阶段一片都不派', () async {
+        final Uint8List body = _payload(400);
+        final _FakeHost host = _FakeHost()..resources[relay] = body;
+        final ResumableDownloadOpen open = withBlackhole(host);
+        const Map<String, int> preference = <String, int>{
+          blackhole: 1,
+          relay: 2,
+        };
+        final DownloadSourceProbeReport report = await probeDownloadSources(
+          open: open,
+          urls: const <String>[blackhole, relay],
+          sourcePreference: preference,
+          firstByteTimeout: firstByte,
+        );
+        final DownloadPlan plan = DownloadPlan.ranged(
+          urls: const <String>[blackhole, relay],
+          totalBytes: body.length,
+          partSize: 50,
+          sourcePreference: preference,
+        );
+
+        final File out = await SegmentedDownloader(
+          plan: plan,
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          open: open,
+          sourceProbe: report,
+          firstByteTimeout: firstByte,
+          retryBackoff: (int _) => Duration.zero,
+        ).download();
+
+        expect(out.readAsBytesSync(), body);
+        expect(hits(host, blackhole), 1, reason: '只有探针那一次');
+      });
+
+      test('分片阶段才发现的黑洞也只等一次：之后的片全派给中转', () async {
+        final Uint8List body = _payload(400);
+        final _FakeHost host = _FakeHost()..resources[relay] = body;
+        final DownloadPlan plan = DownloadPlan.ranged(
+          urls: const <String>[blackhole, relay],
+          totalBytes: body.length,
+          partSize: 50,
+          sourcePreference: const <String, int>{blackhole: 1, relay: 2},
+        );
+
+        final File out = await SegmentedDownloader(
+          plan: plan,
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          open: withBlackhole(host),
+          concurrency: 1,
+          firstByteTimeout: firstByte,
+          retryBackoff: (int _) => Duration.zero,
+        ).download();
+
+        expect(out.readAsBytesSync(), body);
+        expect(hits(host, blackhole), 1, reason: '连不上是本次下载降档，不是短冷却到期再撞一轮');
+        expect(hits(host, relay), plan.parts.length);
+      });
+    });
+
     test('多源时首轮就摊到所有来源，而不是全压首选源', () async {
       // 「GitHub 放切片、CF 放整包」要真的并拉，前提是并发的各片**首轮**就分散到
       // 不同来源。只按 attempt 取模会让首轮全部打 sources[0]，第二个源沦为纯故障
@@ -1008,9 +1144,14 @@ void main() {
           partFile: part(),
           progressFile: progress(),
           open: host.open,
-          initialValidators: const <String, String>{
-            'https://a/pack.zip': '"old"',
-          },
+          sourceProbe: const DownloadSourceProbeReport(
+            ranged: <String, RangedDownloadProbe>{
+              'https://a/pack.zip': RangedDownloadProbe(
+                totalBytes: 200,
+                validator: '"old"',
+              ),
+            },
+          ),
           retryBackoff: (int _) => Duration.zero,
         ).download(),
         throwsA(isA<SegmentedDownloadResourceChangedException>()),
@@ -1044,7 +1185,14 @@ void main() {
         partFile: part(),
         progressFile: progress(),
         open: host.open,
-        initialValidators: const <String, String>{'https://a/pack.zip': '"v1"'},
+        sourceProbe: const DownloadSourceProbeReport(
+          ranged: <String, RangedDownloadProbe>{
+            'https://a/pack.zip': RangedDownloadProbe(
+              totalBytes: 200,
+              validator: '"v1"',
+            ),
+          },
+        ),
         retryBackoff: (int _) => Duration.zero,
       ).download();
 

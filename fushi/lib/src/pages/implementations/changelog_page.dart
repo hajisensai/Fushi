@@ -211,10 +211,10 @@ class ChangelogReleaseCard extends StatelessWidget {
 
   /// 是否预发布：轨道由 release 模型的 [releaseTrackOf] 认（beta/debug 对「看更新
   /// 日志」的用户无区分意义，统一显示一个「预发布」徽标）。
-  bool get _isPrerelease {
-    final UpdateChannel? track = releaseTrackOf(release);
-    return track != null && track != UpdateChannel.stable;
-  }
+  ///
+  /// 认不出轨道（null）也算预发布：上游已滤掉草稿与非版本 tag，剩下的 null 只可能是
+  /// GitHub 标了 prerelease、tag 却不是 beta/debug 形状的 release——那仍是预发布。
+  bool get _isPrerelease => releaseTrackOf(release) != UpdateChannel.stable;
 
   @override
   Widget build(BuildContext context) {

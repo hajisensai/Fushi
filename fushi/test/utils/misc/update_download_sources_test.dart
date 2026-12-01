@@ -1,4 +1,5 @@
 import 'package:fushi_engine/updates/release_model.dart';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -214,6 +215,47 @@ void main() {
 
       expect(await file.readAsBytes(), payload);
       expect(segmentHosts, contains(relayHost));
+    });
+
+    test('首选来源被黑洞（连接永不返回）：每家只等一次首字节超时，分片全派给中转', () async {
+      debugUpdateDownloadTimeoutsOverride = const UpdateDownloadTimeouts(
+        firstByte: Duration(milliseconds: 60),
+        body: Duration(seconds: 5),
+      );
+      addTearDown(() => debugUpdateDownloadTimeoutsOverride = null);
+      final List<int> payload = _largePayload();
+      final UpdateAsset asset = _asset(payload);
+      final String cloudflare = 'https://dl.fushi.example/${asset.name}';
+      final String relay = '${kGitHubMirrorPrefixes.first}${asset.url}';
+      final String relayHost = Uri.parse(relay).host;
+      final Map<String, int> opens = <String, int>{};
+      final List<String> segmentHosts = <String>[];
+
+      final File file = await downloadUpdateAsset(
+        asset: asset,
+        version: '1.2.0',
+        updatesDir: updatesDir,
+        candidateUrls: <String>[cloudflare, asset.url, relay],
+        connectionCount: 4,
+        minSegmentBytes: _minSeg,
+        openUrl: (Uri uri, Map<String, String> headers) {
+          opens.update(uri.host, (int n) => n + 1, ifAbsent: () => 1);
+          final String? range = headers[HttpHeaders.rangeHeader];
+          if (uri.host != relayHost) {
+            return Completer<UpdateDownloadResponse>().future;
+          }
+          if (range != 'bytes=0-0') segmentHosts.add(uri.host);
+          return Future<UpdateDownloadResponse>.value(
+            _rangeResponse(payload, range),
+          );
+        },
+      );
+
+      expect(await file.readAsBytes(), payload);
+      expect(opens['dl.fushi.example'], 1, reason: '只有探针那一次');
+      expect(opens['github.com'], 1, reason: '只有探针那一次');
+      expect(segmentHosts, isNotEmpty);
+      expect(segmentHosts.toSet(), <String>{relayHost});
     });
 
     test('钉住所选源：探针与分段都先走所选源', () async {
