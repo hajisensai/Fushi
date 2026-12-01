@@ -36,6 +36,9 @@ String asrAssetIdFor(AsrLanguage language, AsrAudioProfile profile) {
       : asrPackAssetId(packId);
 }
 
+/// 不随行装 GPU 运行时（[AsrPackAsset.forService] 的缺省）。
+Future<GpuRuntimeStore?> _noGpuRuntime() async => null;
+
 ModelAssetItemProgress _item(ModelDownloadEvent e) =>
     ModelAssetItemProgress(item: e.fileName, receivedBytes: e.receivedBytes);
 
@@ -50,12 +53,16 @@ ModelAssetReadiness _readiness(AsrModelStatus status) => ModelAssetReadiness(
 class AsrPackAsset extends ModelAsset {
   /// 按服务：[service] 按语言 + 它的素材选包。[variant] 给定时装这个变体（调用方
   /// 按自己的加速偏好 plan 出来的）；null 时每次按 [preference] 现 plan。
+  ///
+  /// [gpuRuntime] 缺省**不**随行装 GPU 运行时：只有用户在转录弹层里点的下载
+  /// 传 `gpuRuntimeToDownloadForUi`（收编前就只有它这样做）；视频字幕 / 音乐歌词 /
+  /// 有声书自动转录只装识别模型，不在后台顺带下几百 MB 的 GPU 运行时。
   AsrPackAsset.forService(
     AsrTranscriptionService service, {
     required AsrLanguage language,
     AsrEncoderVariant? variant,
     AsrAccelerationPreference preference = AsrAccelerationPreference.auto,
-    Future<GpuRuntimeStore?> Function() gpuRuntime = gpuRuntimeToDownloadForUi,
+    Future<GpuRuntimeStore?> Function() gpuRuntime = _noGpuRuntime,
   }) : this._(
          packId: asrModelPackFor(language, profile: service.audioProfile).id,
          status: () async {
@@ -197,14 +204,11 @@ class AsrSongAsset extends ModelAsset {
   }
 }
 
-/// 不随行装 GPU 运行时（见 [asrModelAssetFor]）。
-Future<GpuRuntimeStore?> _noGpuRuntime() async => null;
-
 /// [language] 在 [profile] 素材下要装的那份资产（歌曲档是 [AsrSongAsset]，其余是
 /// 按服务取的 [AsrPackAsset]）。[serviceFor] 按素材建服务（缺省生产装配）。
 ///
 /// 视频字幕 / 音乐歌词的入口：**只装识别模型，不随行装 GPU 运行时**（与收编前
-/// 这两条入口的行为一致；GPU 运行时由转录弹层 / 设置页的 GPU 卡片负责）。
+/// 这两条入口的行为一致；GPU 运行时由转录弹层 / 设置页负责）。
 ModelAsset asrModelAssetFor({
   required AsrLanguage language,
   required AsrAudioProfile profile,
@@ -214,21 +218,13 @@ ModelAsset asrModelAssetFor({
       serviceFor ??
       ((AsrAudioProfile p) => createAsrTranscriptionService(audioProfile: p));
   if (!profile.separatesVocals) {
-    return AsrPackAsset.forService(
-      make(profile),
-      language: language,
-      gpuRuntime: _noGpuRuntime,
-    );
+    return AsrPackAsset.forService(make(profile), language: language);
   }
   final AsrTranscriptionService mixedService = make(AsrAudioProfile.mixedAudio);
   return AsrSongAsset(
     service: make(profile),
     mixedService: mixedService,
     language: language,
-    mixed: AsrPackAsset.forService(
-      mixedService,
-      language: language,
-      gpuRuntime: _noGpuRuntime,
-    ),
+    mixed: AsrPackAsset.forService(mixedService, language: language),
   );
 }

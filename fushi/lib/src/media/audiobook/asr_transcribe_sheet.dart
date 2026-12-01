@@ -853,6 +853,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
           language: plan.language,
           variant: plan.variant,
           preference: _preference,
+          gpuRuntime: gpuRuntimeToDownloadForUi,
         ),
         onCompanionError: _toastGpuFailed,
       ),
