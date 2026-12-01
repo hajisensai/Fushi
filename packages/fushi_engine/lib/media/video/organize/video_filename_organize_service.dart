@@ -51,6 +51,8 @@ import 'package:fushi_engine/media/video/dvd/dvd_disc.dart' show isDvdTitlePath;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/media/video/organize/video_filename_organize.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoSeasonDirectoryName;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart'
     show videoAudioAlbumFolderPath, videoSourceFolderPath;
@@ -984,7 +986,7 @@ class VideoFilenameOrganizeService {
             ? workDir
             : p.join(
                 workDir,
-                canonicalVideoSeasonDirectoryName(seasonNumbers[seasonId]!),
+                videoSeasonDirectoryName(seasonNumbers[seasonId]!),
               );
         final String from = p.normalize(artifact.path);
         final String to = p.join(targetDir, name);

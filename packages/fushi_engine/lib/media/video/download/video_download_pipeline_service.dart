@@ -68,6 +68,8 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
@@ -6093,11 +6095,8 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
 
   /// 不带作品名的集标签（`S01E03`）。更新提醒的副标题用它——那里作品名已经在
   /// 主标题上了，再拼一遍只会把通知栏的一行挤没。
-  static String _episodeLabel(VideoDownloadJobFileRow file) {
-    final String season = (file.season ?? 1).toString().padLeft(2, '0');
-    final String episode = (file.episode ?? 0).toString().padLeft(2, '0');
-    return 'S${season}E$episode';
-  }
+  static String _episodeLabel(VideoDownloadJobFileRow file) =>
+      videoEpisodeToken(file.season ?? 1, file.episode ?? 0);
 
   static String _safeSubtitleExtension(String fileName) {
     final String extension = p.extension(fileName).toLowerCase();
