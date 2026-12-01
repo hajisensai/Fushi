@@ -36,10 +36,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4950 条。点号进各自文件。
+> 共 4951 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5751](bugs/BUG-5751-heavy-analyze-junction-stale-lint-plugin.md) | 🚧 | 🚧 | heavy 的 analyze 走槽位 junction 时，lint 插件可能是别的 checkout 编出来的 |
 | [BUG-5748](bugs/BUG-5748-boundary-repo-callback-closures.md) | 🚧 | 🚧 | 边界规则不派生交给本仓库函数、在调用处同步执行的闭包 |
 | [BUG-5744](bugs/BUG-5744-worker-orphan-test-process.md) | ✅ | ✅ | dist worker 作业子进程不在自己的进程组：结束/取消后留下父进程为 init 的 flutter_tester |
 | [BUG-5741](bugs/BUG-5741-sched-remote-no-memory-budget.md) | ✅ | ✅ | dist 远端节点无内存预算：self-linux 上全量 flutter analyze 被 OOM killer 杀（exit 247） |

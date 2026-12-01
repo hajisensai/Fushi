@@ -19,14 +19,8 @@ abstract final class BoundaryFailures {
 
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
-    Allowance('fushi/lib/main.dart', runtimeError, 2, 'BUG-5711 存量，逐批清零'),
+    Allowance('fushi/lib/main.dart', runtimeError, 1, 'BUG-5711 存量，逐批清零'),
     Allowance('fushi/lib/popup_main.dart', runtimeError, 1, 'BUG-5711 存量，逐批清零'),
-    Allowance(
-      'fushi/lib/src/anki/anki_view_model.dart',
-      runtimeError,
-      2,
-      'BUG-5711 存量，逐批清零',
-    ),
     Allowance(
       'fushi/lib/src/creator/enhancements/local_audio_enhancement.dart',
       runtimeError,
@@ -72,29 +66,17 @@ abstract final class BoundaryFailures {
     Allowance(
       'fushi/lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
       runtimeError,
-      3,
+      1,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
       'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
       runtimeError,
-      7,
+      4,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
       'fushi/lib/src/media/music/lyrics/music_lyrics_service.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/media/panorama/panorama_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/mining/cross_app_audio/cross_app_audio_preview.dart',
       runtimeError,
       1,
       'BUG-5711 存量，逐批清零',
@@ -124,12 +106,6 @@ abstract final class BoundaryFailures {
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/download_actions.dart',
-      runtimeError,
-      3,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/floating_dict_page.dart',
       runtimeError,
       1,
@@ -148,25 +124,7 @@ abstract final class BoundaryFailures {
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/manual_download_task_dialog.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/migration_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/music/music_lyrics_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/onboarding_wizard_page.dart',
       runtimeError,
       1,
       'BUG-5711 存量，逐批清零',
@@ -174,7 +132,7 @@ abstract final class BoundaryFailures {
     Allowance(
       'fushi/lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
       runtimeError,
-      4,
+      2,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
@@ -186,7 +144,7 @@ abstract final class BoundaryFailures {
     Allowance(
       'fushi/lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
       runtimeError,
-      4,
+      3,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
@@ -198,7 +156,7 @@ abstract final class BoundaryFailures {
     Allowance(
       'fushi/lib/src/pages/implementations/reader_fushi/webview.part.dart',
       runtimeError,
-      6,
+      5,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
@@ -216,55 +174,25 @@ abstract final class BoundaryFailures {
     Allowance(
       'fushi/lib/src/pages/implementations/reader_pdf_page.dart',
       runtimeError,
-      2,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_anki_migration_page.dart',
-      runtimeError,
-      2,
+      1,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
       'fushi/lib/src/pages/implementations/srs/srs_browse_inspector.dart',
       runtimeError,
-      2,
+      1,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
       'fushi/lib/src/pages/implementations/srs/srs_browse_page.dart',
       runtimeError,
-      7,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_browse_preview.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_browse_views.dart',
-      runtimeError,
-      1,
+      4,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
       'fushi/lib/src/pages/implementations/srs/srs_card_appearance_page.dart',
       runtimeError,
-      2,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_card_face.dart',
-      runtimeError,
-      2,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_change_note_type_page.dart',
-      runtimeError,
-      2,
+      1,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
@@ -274,75 +202,15 @@ abstract final class BoundaryFailures {
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_deck_settings_page.dart',
-      runtimeError,
-      3,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_edit_history_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_field_editors.dart',
-      runtimeError,
-      2,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_field_info_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_history_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_legacy_lapis_migration_page.dart',
+      'fushi/lib/src/pages/implementations/srs/srs_review_page.dart',
       runtimeError,
       4,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_note_editor_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_note_type_editor_page.dart',
-      runtimeError,
-      6,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_note_types_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_review_page.dart',
-      runtimeError,
-      6,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/srs/srs_template_editor_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/srs_statistics_page.dart',
       runtimeError,
-      3,
+      1,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
@@ -354,41 +222,17 @@ abstract final class BoundaryFailures {
     Allowance(
       'fushi/lib/src/pages/implementations/video_fushi_page.dart',
       runtimeError,
-      6,
+      1,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
       'fushi/lib/src/platform/widget_snapshot_source.dart',
       runtimeError,
-      4,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/second_screen/panel/companion_panel_app.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/srs/donation/srs_donation_page.dart',
-      runtimeError,
-      1,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/srs/srs_app_runtime.dart',
-      runtimeError,
-      3,
-      'BUG-5711 存量，逐批清零',
-    ),
-    Allowance(
-      'fushi/lib/src/srs/srs_change_note_type.dart',
-      runtimeError,
       2,
       'BUG-5711 存量，逐批清零',
     ),
     Allowance(
-      'fushi/lib/src/srs/srs_import_entry.dart',
+      'fushi/lib/src/second_screen/panel/companion_panel_app.dart',
       runtimeError,
       1,
       'BUG-5711 存量，逐批清零',

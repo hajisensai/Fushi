@@ -5215,12 +5215,23 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       row,
       (Object? r) => (r as List?) ?? const <Object?>[],
     );
-    T? cell<T extends Object>(int i) => c.length > i
-        ? parseContract('study counts row', c[i], (Object? v) => v as T?)
-        : null;
-    int at(int i, int fallback) => cell<int>(i) ?? fallback;
-    final String? reason = cell<String>(7);
-    final int? minutesLeft = cell<int>(8);
+    int at(int i, int fallback) =>
+        parseContract(
+          'study counts row',
+          c,
+          (_) => c.length > i ? c[i] as int? : null,
+        ) ??
+        fallback;
+    final String? reason = parseContract(
+      'study counts row',
+      c,
+      (_) => c.length > 7 ? c[7] as String? : null,
+    );
+    final int? minutesLeft = parseContract(
+      'study counts row',
+      c,
+      (_) => c.length > 8 ? c[8] as int? : null,
+    );
     return SrsDeckSummary(
       deck: d,
       fullName: tree.fullName(d.id),
