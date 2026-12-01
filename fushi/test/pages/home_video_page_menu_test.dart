@@ -56,6 +56,7 @@ import 'package:path/path.dart' as p;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 永不被真调用的刮削 runner：菜单测试只需要一个在场的 controller 来点亮入口。
 class _IdleScrapeRunner implements VideoSourceScrapeRunner {
@@ -403,20 +404,22 @@ void main() {
       // （helpers/fake_video_specs_probe.dart）。
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        navigatorKey: captureToasts ? toastNavigatorKey : null,
-        // HomeVideoPage 不再自带 Scaffold（与书架/词典 tab 统一，运行时挂在
-        // HomePage 的外层 Scaffold 内）；测试照样在 Scaffold 内 pump，
-        // FushiPageHeader 的 FushiIconButton(InkWell) 才有 Material 祖先。
-        // #792 分区化后 home 分区只渲染 dashboard 概览；标签栏/选择入口与
-        // 全量墙卡（tap 直接 _open 开播）都在 allVideos 分区，钉住该分区。
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: repo ?? VideoBookRepository(db),
-            section: section,
-            scrapeTaskController: scrapeTaskController,
-            frameCoverDurationProbe: frameCoverDurationProbe,
-            frameCoverGrabber: frameCoverGrabber,
+      child: withShortcutScope(
+        MaterialApp(
+          navigatorKey: captureToasts ? toastNavigatorKey : null,
+          // HomeVideoPage 不再自带 Scaffold（与书架/词典 tab 统一，运行时挂在
+          // HomePage 的外层 Scaffold 内）；测试照样在 Scaffold 内 pump，
+          // FushiPageHeader 的 FushiIconButton(InkWell) 才有 Material 祖先。
+          // #792 分区化后 home 分区只渲染 dashboard 概览；标签栏/选择入口与
+          // 全量墙卡（tap 直接 _open 开播）都在 allVideos 分区，钉住该分区。
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: repo ?? VideoBookRepository(db),
+              section: section,
+              scrapeTaskController: scrapeTaskController,
+              frameCoverDurationProbe: frameCoverDurationProbe,
+              frameCoverGrabber: frameCoverGrabber,
+            ),
           ),
         ),
       ),

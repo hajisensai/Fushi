@@ -18,7 +18,7 @@ part of 'music_lyrics_page.dart';
 /// buttons, words inside it are picked by touch or mouse. No music gamepad
 /// channel is opened: the mode intercepts the buttons before page dispatch.
 class _MusicControllerLookupTarget extends ControllerLookupTarget {
-  _MusicControllerLookupTarget(this._s, {required super.readPref});
+  _MusicControllerLookupTarget(this._s, {required super.prefs});
 
   final _MusicLyricsPageState _s;
   bool _detached = false;

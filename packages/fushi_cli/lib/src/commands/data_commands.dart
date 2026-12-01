@@ -854,7 +854,7 @@ String _renderDlDetail(Object? data) {
   return <String>[
     '${data['jobId']}（${data['title']}）：${data['lifecycle']} / ${data['stage']}',
     if (torrent is Map)
-      '种子：${torrent['name']}  状态 ${torrent['state']}  '
+      '种子：${torrent['name']}  状态 ${torrent['phase'] ?? torrent['state']}  '
           '↓ ${_bytes(torrent['downRateBps'])}/s  ↑ ${_bytes(torrent['upRateBps'])}/s',
     if (data['liveData'] != null && data['liveData'] != 'none')
       '实时数据：${data['liveData']}',

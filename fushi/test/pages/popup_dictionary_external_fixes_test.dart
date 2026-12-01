@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// TODO-951 — app 外查词弹窗（独立 PopupDictionaryPage 表面）四症状修复守卫。
@@ -22,7 +23,9 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 ///  - 症状 C：宿主 popup_main 不再 ValueKey 重建整页 + 页面 seed 常驻热槽、热槽
 ///    keepWebViewWarm 全程预热。
 class _PopupTestAppModel extends AppModel {
-  _PopupTestAppModel() : super(testPlatformServices());
+  _PopupTestAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   @override
   int get maximumTerms => 10;
@@ -74,7 +77,14 @@ Widget _wrap(AppModel appModel, Widget home) {
   );
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   String popupSrc() => File(
@@ -148,6 +158,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final AppModel appModel = _PopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _wrap(
           appModel,
@@ -182,6 +193,7 @@ void main() {
     ) async {
       bool closed = false;
       final AppModel appModel = _PopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _wrap(
           appModel,
@@ -206,6 +218,7 @@ void main() {
     'symptom C: the rendered popup layer keeps its WebView warm (warm slot)',
     (WidgetTester tester) async {
       final AppModel appModel = _PopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _wrap(
           appModel,
@@ -218,8 +231,8 @@ void main() {
       );
       await tester.pump();
 
-      // 手动提交查词（测试 AppModel 未跑完整初始化，autoSearchOnOpen 不触发；与既有
-      // popup widget 测试同范式——手动 enterText + search action 驱动一次真实查词）。
+      // 手动提交查词（autoSearchOnOpen: false；与既有 popup widget 测试同范式——手动
+      // enterText + search action 驱动一次真实查词）。
       final Finder searchField = find.byKey(
         const ValueKey<String>('popup_dictionary_search_field'),
       );
@@ -234,13 +247,12 @@ void main() {
       final Iterable<DictionaryPopupLayer> layers = tester
           .widgetList<DictionaryPopupLayer>(find.byType(DictionaryPopupLayer));
       expect(layers, isNotEmpty, reason: '查词后至少渲染一层弹窗');
-      // keepWebViewWarm 字段恒被透传（热槽=true / 普通层=false）。本测试 AppModel 未跑
-      // 完整初始化故无热槽，断言「字段已接线」即可；热槽=true 的实际复用行为由 source
-      // guard（keepWebViewWarm: entry.isWarmSlot）+ controller 单元测试覆盖。
+      // 页面只在初始化完成后挂载，开页就种下热槽：复用热槽的那层 keepWebViewWarm=true
+      // （字段按 entry.isWarmSlot 透传，热槽之外的层为 false）。
       expect(
-        layers.every((DictionaryPopupLayer l) => l.keepWebViewWarm == false),
+        layers.any((DictionaryPopupLayer l) => l.keepWebViewWarm),
         isTrue,
-        reason: '非热槽层 keepWebViewWarm=false（字段已接线，热槽真值由 source guard 守）',
+        reason: '查词复用热槽，那层 keepWebViewWarm=true',
       );
 
       // 顶层查词，搜索栏唯一。
@@ -254,6 +266,7 @@ void main() {
     'TODO-1144: popup close button height matches the compact search row (44)',
     (WidgetTester tester) async {
       final AppModel appModel = _PopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _wrap(
           appModel,
@@ -325,6 +338,7 @@ void main() {
       (WidgetTester tester) async {
         int closeCount = 0;
         final AppModel appModel = _PopupTestAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
 
         Widget build(int generation) => _wrap(
           appModel,

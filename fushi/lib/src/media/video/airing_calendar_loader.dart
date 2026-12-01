@@ -81,6 +81,7 @@ abstract interface class AiringCalendarHost {
   /// 旧版番剧订阅（null = 还没装好）。
   AnimeDownloadSubscriptionStore? get animeDownloadSubscriptionStore;
 
+  @throwsUntilLoaded
   PreferencesRepository get prefsRepo;
 
   /// 全应用统一代理出口的 HTTP 客户端。

@@ -439,6 +439,7 @@ extension _VideoWebSource on _VideoFushiPageState {
       onPageLookup: _onWebPageLookup,
       hoverLookupModifier: () => ReaderFushiSource.instance.hoverLookupModifier,
       onSeekDone: (WebVideoSeekDone done) => _webPlatform?.applySeekDone(done),
+      onDocumentReady: () => _webPlatform?.applyDocumentReplaced(),
       onCommandFailed: (String command, String _) =>
           _webPlatform?.applyCommandFailed(command),
       onTrackFailed: _onWebTrackFailed,
@@ -475,7 +476,7 @@ extension _VideoWebSource on _VideoFushiPageState {
         initialSpeed: _playbackSpeed,
         initialVolume: _playbackVolume,
       );
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // WebView2 Runtime 缺失 / 用户数据目录被占 / 资产缺失：落进带返回键的失败态。
       ErrorLogService.instance.log('VideoFushi.web', e, st);
       session.dispose();
@@ -713,6 +714,13 @@ extension _VideoWebSource on _VideoFushiPageState {
       return;
     }
     final VideoBookRow bound = row;
+    // 站内换到了另一集（落到另一本书上）：新一程，上一集还在途的任务（含各类任务票）
+    // 作废。网页档的断点由站点状态回调按书落（[_persistWebPosition]），旧一程没有要
+    // 另落的。
+    _episodeSlot.open(
+      _localEpisodeIdentity(bound.bookUid),
+      exit: const VideoEpisodeExit.discard(),
+    );
     _rebuild(() {
       _webEpisodeBookUid = bound.bookUid;
       _webBoundEpisodeUrl = url;
@@ -1700,10 +1708,12 @@ extension _VideoWebSource on _VideoFushiPageState {
     final VideoBookRow? row = await appModel.database.getVideoBookByBookUid(
       bookUid,
     );
-    final String? source = row?.subtitleSource;
-    if (source == null ||
-        !isExternalSubtitleFilePathForMenu(source) ||
-        !await File(source).exists()) {
+    final String source;
+    if (SubtitleTrackRef.parse(row?.subtitleSource) case SubtitleTrackFile(
+      :final String path,
+    ) when await File(path).exists()) {
+      source = path;
+    } else {
       return;
     }
     final List<AudioCue> cues = await _loadExternalSubtitleCues(

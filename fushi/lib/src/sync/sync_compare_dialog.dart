@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show remoteAudiobookRevisionKeyForBook;
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
     show recordRemoteAudiobookPackageDownload;
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
@@ -36,6 +37,7 @@ import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/sync/sync_message_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/sync_peer_gap_ui.dart';
 import 'package:fushi/src/sync/sync_progress_resolver.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -62,6 +64,8 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/sync/synced_book_import.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 enum SyncChoice { skip, useLocal, useRemote }
 
@@ -156,7 +160,7 @@ class SyncCompareEntry {
   /// 来自 host DB（`/api/library/books/<key>/progress`）而不是 WebDAV 文件箱，
   /// 冲突 / 方向 / 应用都按它走：文件箱里 `progress_*.json` 只有 client 自己写、
   /// host 从不读回，对互联通道它描述不了「host 与本机的分歧」。
-  final BookProgressSyncAction? liveAction;
+  final RegisterSyncAction? liveAction;
 
   /// 加载时 live 探测读到的本机 / host 书进度（[liveAction] 的判定输入，BUG-4432）。
   /// 「应用」按用户**在这一行看到的** host 值落地：选本机时它是推送的前置条件，
@@ -179,34 +183,35 @@ class SyncCompareEntry {
   bool get hasRemote => remoteUpdatedAt != null;
 
   /// 冲突 = 双边都偏离共同祖先 base（真分叉），不再是简单的时间戳不等。
-  /// 单边改动（一边等于 base）由 [resolveProgressSync] 判为自动方向，不算冲突。
+  /// 单边改动（一边等于 base）由 [decideFileBoxProgress] 判为自动方向，不算冲突。
   /// 互联 live 行按位置基线三方判定（[liveAction]，BUG-2506）。
   bool get hasConflict => !syncsBookProgress
       ? false
       : liveAction != null
-      ? liveAction == BookProgressSyncAction.conflict
-      : resolveProgressSync(
-          local: localUpdatedAt,
-          remote: remoteUpdatedAt,
-          base: base,
-        ).isConflict;
+      ? liveAction == RegisterSyncAction.conflict
+      : decideFileBoxProgress(
+              local: localUpdatedAt,
+              remote: remoteUpdatedAt,
+              base: base,
+            ) ==
+            RegisterSyncAction.conflict;
   bool get isSynced => !syncsBookProgress
       ? true
       : liveAction != null
-      ? liveAction == BookProgressSyncAction.synced
+      ? liveAction == RegisterSyncAction.synced
       : hasLocal && hasRemote && localUpdatedAt == remoteUpdatedAt;
   bool get needsManualChoice => hasConflict;
 
   SyncDirection get autoDirection {
     if (!syncsBookProgress) return SyncDirection.synced;
     switch (liveAction) {
-      case BookProgressSyncAction.synced:
+      case RegisterSyncAction.synced:
         return SyncDirection.synced;
-      case BookProgressSyncAction.pushLocal:
+      case RegisterSyncAction.pushLocal:
         return SyncDirection.exportToTtu;
-      case BookProgressSyncAction.applyRemote:
+      case RegisterSyncAction.applyRemote:
         return SyncDirection.importFromTtu;
-      case BookProgressSyncAction.conflict:
+      case RegisterSyncAction.conflict:
       case null:
         break;
     }
@@ -259,7 +264,7 @@ class SyncDictEntry {
 /// offers a download it can't fulfil (BUG-049). Errs toward *showing* the entry
 /// when the listing fails, so a transient error never hides a real remote book.
 Future<bool> _remoteFolderHasContent(
-  SyncBackend backend,
+  SyncRemote backend,
   String folderId,
 ) async {
   try {
@@ -281,35 +286,35 @@ Future<bool> _remoteFolderHasContent(
 @visibleForTesting
 Future<List<SyncCompareEntry>> fetchCompareDataForTest(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
 ) => _fetchCompareData(db, backend);
 
 Future<List<SyncCompareEntry>> _fetchCompareData(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
 ) async {
   final repo = SyncRepository(db);
+  final InterconnectSyncBackend? host = liveHostOf(backend);
+  // 文件箱通道才有书文件夹；互联后端在类型上就没有那一半。
+  final SyncBackend? store = fileStoreOf(backend);
 
-  // 反馈 kM-Gb_Xnu-：互联通道的真相源是 host 数据库，不是 host 上那个 WebDAV 文件箱。
-  // 文件箱只有本 client 自己写、host 从不读回（[SyncManager] 的
-  // `_fileBoxIsClientOwned`），多个 client 连同一台 host 时还会读到别的 client 的导出。
-  // 所以互联一律不列文件箱：远端书 = host 书库，进度 / 统计 / 有声书断点都取 host 的。
-  final bool live = backend is InterconnectSyncBackend;
+  // 反馈 kM-Gb_Xnu-：互联通道的真相源是 host 数据库：远端书 = host 书库，进度 / 统计 /
+  // 有声书断点都取 host 的。
   final List<SyncFileRef> remoteBooks;
-  if (live) {
+  if (store == null) {
     remoteBooks = const <SyncFileRef>[];
   } else {
-    final rootId = await _ensureRoot(backend, repo);
+    final rootId = await _ensureRoot(store, repo);
     // Reserved asset namespaces (e.g. __dictionaries__) live alongside book
     // folders under the root; they are not books and must not appear as
     // phantom compare entries.
-    remoteBooks = (await backend.listBooks(
+    remoteBooks = (await store.listBooks(
       rootId,
     )).where((SyncFileRef f) => !isReservedSyncFolderName(f.name)).toList();
-    backend.cacheBookFolderIds(remoteBooks);
+    store.cacheBookFolderIds(remoteBooks);
   }
-  final List<RemoteBookInfo> liveBooks = backend is InterconnectSyncBackend
-      ? await backend.listRemoteBooks()
+  final List<RemoteBookInfo> liveBooks = host != null
+      ? await host.listRemoteBooks()
       : [];
   final localBooks = await db.getAllEpubBooks();
 
@@ -353,7 +358,12 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   for (var i = 0; i < remoteJobs.length; i += batchSize) {
     final batch = remoteJobs.skip(i).take(batchSize).toList();
     final results = await Future.wait(
-      batch.map((e) => _fetchRemoteBookData(backend, e.value)),
+      // remoteJobs 来自 remoteBooks：只有文件箱通道（store 非空）才有。
+      batch.map(
+        (e) => store == null
+            ? Future<_RemoteBookData>.value(const _RemoteBookData())
+            : _fetchRemoteBookData(store, e.value),
+      ),
     );
     for (var j = 0; j < batch.length; j++) {
       remoteDataMap[batch[j].key] = results[j];
@@ -367,10 +377,10 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   final Map<String, _LiveProgressRow> liveProgressByTitle =
       <String, _LiveProgressRow>{};
   InterconnectHostPin? liveHostPin;
-  if (backend is InterconnectSyncBackend) {
+  if (host != null) {
     final InterconnectBookProgressSync liveSync = InterconnectBookProgressSync(
       db: db,
-      backend: backend,
+      backend: host,
     );
     // 这次加载绑在此刻所连的 host 上（BUG-4434）；绑不上（连不到 host）时 live 行
     // 都退回文件箱口径，与逐本 GET 失败同纪律。
@@ -406,8 +416,8 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   }
 
   // 互联：统计数与有声书断点同样取 host 的（host 聚合快照 / host 有声书清单）。
-  final _LiveCompareExtras? liveExtras = backend is InterconnectSyncBackend
-      ? await _fetchLiveCompareExtras(backend, localBooks)
+  final _LiveCompareExtras? liveExtras = host != null
+      ? await _fetchLiveCompareExtras(host, localBooks)
       : null;
 
   // 文件箱进度基线的存储维度（BUG-4434）：挂在当前远端名下，与 SyncManager 读写
@@ -415,10 +425,9 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   // 的共同祖先，按无基线展示（时间戳不等即冲突），不挑别人的槽。
   String? fileBoxBaseDimension;
   try {
-    fileBoxBaseDimension = (await progressBaselineStorageFor(
-      db,
-      backend,
-    )).storageDimension;
+    fileBoxBaseDimension = store == null
+        ? null
+        : await progressBaselineStorageFor(db, store);
   } on SyncRemoteIdentityUnavailableError {
     fileBoxBaseDimension = null;
   }
@@ -465,9 +474,9 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
           // 互联：带时间戳读，「应用」按有声书自己的三方判定落地要用它。
           liveLocalAudio = await InterconnectPlaybackPositionSync(
             db: db,
-            backend: backend as InterconnectSyncBackend,
+            backend: host!,
             kind: PlaybackPositionKind.audiobook,
-          ).localPosition(liveAudioKey);
+          ).localValue(liveAudioKey);
           localAudioMs = liveLocalAudio.positionMs;
         } else {
           localAudioMs = await repo.getAudiobookPosition(local.bookKey);
@@ -510,10 +519,10 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
     // 并挂在远端名下（见上方 fileBoxBaseDimension），与 SyncManager 读写的是同一行。
     final int? base = fileBoxBaseDimension == null
         ? null
-        : await db.getSyncBaseline(
-            sanitizeTtuFilename(title),
+        : await fileBoxProgressBaselines(
+            db,
             fileBoxBaseDimension,
-          );
+          ).read(sanitizeTtuFilename(title));
 
     // 互联 live 行：远端进度 / 时间戳换成 host DB 的（BUG-2506）；host 无记录时
     // 远端显示「无数据」而不是文件箱里 client 自己上次导出的旧值。
@@ -592,12 +601,12 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   // BUG-1576：folder 缓存按通道分槽落盘。对比对话框拿的是**某一条**已解析通道的
   // 后端（冲突提示器注入的就是出冲突那条通道），写回全局单份键会把另一条通道的
   // 目录布局覆盖掉。
-  // 互联没碰文件箱，也就没有 folder 缓存要写回。
-  if (!live) {
-    final SyncChannelScope scope = syncChannelScopeOf(backend);
-    final rootIdNow = backend.cachedRootFolderId;
+  // 互联没有文件箱，也就没有 folder 缓存要写回。
+  if (store != null) {
+    final SyncChannelScope scope = syncChannelScopeOf(store);
+    final rootIdNow = store.cachedRootFolderId;
     if (rootIdNow != null) await repo.setRootFolderId(scope, rootIdNow);
-    final cache = backend.cachedFolderIds;
+    final cache = store.cachedFolderIds;
     if (cache.isNotEmpty) await repo.setFolderCache(scope, cache);
   }
 
@@ -636,10 +645,11 @@ Future<_LiveCompareExtras> _fetchLiveCompareExtras(
 ) async {
   final Map<String, int> statCountByTitle = <String, int>{};
   try {
-    final Uint8List? body = await backend.getRemoteAggregateBody();
     // HBK-AUDIT-028：整份快照在后台解码，只回「每本书几条统计」的小表；顶层非
-    // object 当空快照（无统计）。
-    if (body != null) {
+    // object 当空快照（无统计）。host 没有聚合端点 = 这一列无数据。
+    if (await backend.getRemoteAggregateBody() case AggregateRemoteSnapshot(
+      :final Uint8List body,
+    )) {
       statCountByTitle.addAll(
         await AggregateSyncService.readingStatCountsByTitle(body),
       );
@@ -713,7 +723,7 @@ Future<_LiveCompareExtras> _fetchLiveCompareExtras(
 
 Future<List<SyncDictEntry>> _fetchDictEntries(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
 ) async {
   final String ns = await backend.ensureNamespace(kSyncDictionaryNamespace);
   final List<AssetEntry> remote = await backend.listChildren(ns);
@@ -796,7 +806,7 @@ class _LiveProgressRow {
 
   final RemoteBookProgress local;
   final RemoteBookProgress remote;
-  final BookProgressSyncAction action;
+  final RegisterSyncAction action;
 }
 
 /// 取一本书的 host 进度并做三方判定；网络失败返回 null（这一行退回文件箱口径，
@@ -806,8 +816,8 @@ Future<_LiveProgressRow?> _fetchLiveProgress(
   EpubBookRow book,
 ) async {
   try {
-    final RemoteBookProgress remote = await sync.remoteProgress(book);
-    final RemoteBookProgress local = await sync.localProgress(book);
+    final RemoteBookProgress remote = await sync.remoteValue(book);
+    final RemoteBookProgress local = await sync.localValue(book);
     return _LiveProgressRow(
       local: local,
       remote: remote,
@@ -917,9 +927,9 @@ Future<String> _ensureRoot(SyncBackend backend, SyncRepository repo) async {
 /// 比较用的后端：同步真正会跑的通道里第一条认证通过的（云通道在前、互联在后）；
 /// 一条都没有 = 没配过同步。设置页对话框与控制通道（`fushi_cli sync compare`）共用。
 /// 理由见 [showSyncCompareDialog] 里的 BUG-1566 / BUG-047 / BUG-083 注释。
-Future<SyncBackend?> resolveSyncCompareBackend(
+Future<SyncRemote?> resolveSyncCompareBackend(
   SyncRepository repo,
-) => runExclusiveWithSync<SyncBackend?>(() async {
+) => runExclusiveWithSync<SyncRemote?>(() async {
   for (final SyncChannel channel in await enabledSyncChannelBackends(repo)) {
     try {
       await channel.backend.restoreAuth(repo);
@@ -939,7 +949,7 @@ Future<SyncBackend?> resolveSyncCompareBackend(
 /// 拉一次对比数据（书 + 词典）。在同步互斥锁下跑：它会重新列远端并改写单例后端的
 /// 文件夹缓存，与在途同步并发会搅乱同步的视图（BUG-083）。
 Future<({List<SyncCompareEntry> books, List<SyncDictEntry> dicts})>
-loadSyncCompareData(FushiDatabase db, SyncBackend backend) async {
+loadSyncCompareData(FushiDatabase db, SyncRemote backend) async {
   final results = await runExclusiveWithSync(
     () => Future.wait(<Future<Object>>[
       _fetchCompareData(db, backend),
@@ -1055,7 +1065,7 @@ class SyncCompareApplyResult {
 /// [decisions]：跨通道裁决簿（见 [SyncCompareDialog.decisions]），null = 不记。
 Future<SyncCompareApplyResult> applySyncCompareChoices({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required List<SyncCompareEntry> actionable,
   required Map<String, SyncChoice> choices,
   required Directory tempDir,
@@ -1065,13 +1075,14 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
   final total = actionable.length;
   return runExclusiveWithSync(() async {
     final repo = SyncRepository(db);
+    final InterconnectSyncBackend? host = liveHostOf(backend);
     // BUG-988：手动「解决冲突并应用」与自动同步走**同一份** [resolveChannelSyncFlags]。
     // 原来只有 content 在这里做了分通道三元式，统计仍读云备份的 sync_stats_enabled
     // ——用户关掉互联「共享统计」后，手动应用一本书仍会把它的 `statistics_*.json`
     // 推给互联 host 再 merge 回本地。整份 flags 一起解析就没有漏项可言。
     final ChannelSyncFlags flags = await resolveChannelSyncFlags(
       repo,
-      isInterconnect: backend is InterconnectSyncBackend,
+      isInterconnect: host != null,
     );
     final bool syncStats = flags.syncStats;
     final bool syncAudioBook = flags.syncAudioBookPosition;
@@ -1083,15 +1094,21 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
     var done = 0;
     // Blend per-file transfer fraction into the overall book progress so the
     // bar advances smoothly during large content downloads/uploads.
-    final manager = SyncManager(
-      db: db,
-      backend: backend,
-      onContentProgress: (double fraction, [int? _]) {
-        if (total > 0) {
-          onProgress?.call((done + fraction.clamp(0.0, 1.0)) / total, null);
-        }
-      },
-    );
+    final SyncBackend? store = fileStoreOf(backend);
+    final SyncManager? manager = store == null
+        ? null
+        : SyncManager(
+            db: db,
+            backend: store,
+            onContentProgress: (double fraction, [int? _]) {
+              if (total > 0) {
+                onProgress?.call(
+                  (done + fraction.clamp(0.0, 1.0)) / total,
+                  null,
+                );
+              }
+            },
+          );
 
     int applied = 0;
     final errors = <String>[];
@@ -1150,15 +1167,18 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
         outcome = await syncResourceLocks.withResources(
           <String>{syncBookResource(book.bookKey)},
           () async {
-            if (backend is InterconnectSyncBackend) {
+            if (host != null) {
               return _applyLiveChoice(
                 db: db,
-                backend: backend,
+                backend: host,
                 book: book,
                 entry: entry,
                 useLocal: choice == SyncChoice.useLocal,
                 syncAudioBook: syncAudioBook,
               );
+            }
+            if (manager == null) {
+              throw StateError('file-store apply on a live-host channel');
             }
             final SyncBookResult bookResult = await manager.syncBook(
               book: book,
@@ -1183,7 +1203,7 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
           stack,
         );
       }
-      if (backend is InterconnectSyncBackend) liveBooksTouched = true;
+      if (host != null) liveBooksTouched = true;
       switch (outcome) {
         case SyncApplyOutcome.applied:
           applied++;
@@ -1200,23 +1220,34 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
     }
     // 统计不分方向（按天并集、值取大），与 sweep 的互联聚合阶段同一份实现，只合并
     // 统计这一族。
-    if (backend is! InterconnectSyncBackend && applied > 0) {
+    if (store != null && applied > 0) {
       // wiO0nN8aiG：手动应用改了书文件夹，让对端下一轮按书级清单看见。
-      await publishOwnBookManifestAfterBookSync(db: db, backend: backend);
+      await publishOwnBookManifestAfterBookSync(db: db, backend: store);
     }
-    if (backend is InterconnectSyncBackend && syncStats && liveBooksTouched) {
+    if (host != null && syncStats && liveBooksTouched) {
       try {
-        await AggregateSyncService(
-          db,
-          scope: syncChannelScopeOf(backend),
-          localApplyLock: runExclusiveWithSyncStateApply,
-        ).syncOverClient(
-          fetchRemote: backend.getRemoteAggregateBody,
-          pushMerged: backend.putRemoteAggregateBody,
-          shareStats: true,
-          shareFavorites: false,
-          shareWebHistory: false,
-        );
+        final AggregateLiveSyncOutcome outcome =
+            await AggregateSyncService(
+              db,
+              scope: syncChannelScopeOf(backend),
+              localApplyLock: runExclusiveWithSyncStateApply,
+            ).syncOverClient(
+              fetchRemote: host.getRemoteAggregateBody,
+              pushMerged: host.putRemoteAggregateBody,
+              shareStats: true,
+              shareFavorites: false,
+              shareWebHistory: false,
+            );
+        if (outcome == AggregateLiveSyncOutcome.endpointMissing) {
+          // 与同步编排记的同一条「对端版本过旧」：统计没同步，原因是 host 太旧。
+          errors.add(t.sync_statistics);
+          failureReasons[t.sync_statistics] = syncPeerGapLine(
+            const SyncPeerGap(
+              dimension: SyncPeerGapDimension.aggregate,
+              outdated: true,
+            ),
+          );
+        }
       } catch (e, stack) {
         errors.add(t.sync_statistics);
         failureReasons[t.sync_statistics] = friendlySyncErrorDetail(e);
@@ -1234,8 +1265,8 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
 /// 对比表这一行的书级进度是否参与同步：加载（live 探测、方向 / 冲突判定）与「应用」
 /// 共用这一个判据（BUG-5359）。互联通道按 [InterconnectBookProgressSync.syncsBookProgress]
 /// （sweep / 退出书同步同一判据）；云通道恒参与。
-bool _rowSyncsBookProgress(SyncBackend backend, EpubBookRow book) =>
-    backend is! InterconnectSyncBackend ||
+bool _rowSyncsBookProgress(SyncRemote backend, EpubBookRow book) =>
+    liveHostOf(backend) == null ||
     InterconnectBookProgressSync.syncsBookProgress(book);
 
 /// 互联通道上应用一本书的选择：书进度按选择经 live 端点落地；有声书断点走它自己的
@@ -1299,8 +1330,8 @@ Future<SyncApplyOutcome> _applyLiveChoice({
 /// 有声书断点在对比弹窗「应用」时走它自己的三方判定（BUG-4433），不跟随用户对
 /// 书进度的选择：书与有声书是两个维度，各自的基线、各自的分叉。
 ///
-/// - 单边变化（[BookProgressSyncAction.pushLocal] / [BookProgressSyncAction.applyRemote]
-///   / [BookProgressSyncAction.synced]）按三方结论落地，与这一行的选择无关——与
+/// - 单边变化（[RegisterSyncAction.pushLocal] / [RegisterSyncAction.applyRemote]
+///   / [RegisterSyncAction.synced]）按三方结论落地，与这一行的选择无关——与
 ///   sweep 同一结论，前置条件是这次重读的 host 值。
 /// - 真分叉：只有重读的 host 值仍是用户在这一行看到的 [seenRemote] 时才按这一行的
 ///   选择落地；host 期间又变了（或加载时没读到 host 断点）就两端都不动、基线不动，
@@ -1314,40 +1345,40 @@ Future<bool> _applyLiveAudioChoice({
   required PlaybackPosition? seenRemote,
   required bool useLocal,
 }) async {
-  final PlaybackPosition local = await audio.localPosition(audiobookKey);
-  final PlaybackPosition remote = await audio.remotePosition(audiobookKey);
-  final BookProgressSyncAction action = await audio.decide(
+  final PlaybackPosition local = await audio.localValue(audiobookKey);
+  final PlaybackPosition remote = await audio.remoteValue(audiobookKey);
+  final RegisterSyncAction action = await audio.decide(
     audiobookKey,
     local: local,
     remote: remote,
   );
   switch (action) {
-    case BookProgressSyncAction.synced:
+    case RegisterSyncAction.synced:
       return audio.alignSynced(
         audiobookKey,
         local: local,
         remote: remote,
-        expectedRemotePositions: <int>[remote.positionMs],
+        expected: <int>[remote.positionMs],
       );
-    case BookProgressSyncAction.pushLocal:
+    case RegisterSyncAction.pushLocal:
       // BUG-4431：host 确认采纳才算写成功。
       return (await audio.pushLocal(
             audiobookKey,
             local: local,
             remote: remote,
-            expectedRemotePositions: <int>[remote.positionMs],
+            expected: <int>[remote.positionMs],
           )).status ==
           LivePushStatus.confirmed;
-    case BookProgressSyncAction.applyRemote:
+    case RegisterSyncAction.applyRemote:
       return audio.applyRemote(audiobookKey, remote, local: local);
-    case BookProgressSyncAction.conflict:
+    case RegisterSyncAction.conflict:
       if (seenRemote == null || seenRemote != remote) return false;
       if (useLocal) {
         return (await audio.pushLocal(
               audiobookKey,
               local: local,
               remote: remote,
-              expectedRemotePositions: <int>[seenRemote.positionMs],
+              expected: <int>[seenRemote.positionMs],
             )).status ==
             LivePushStatus.confirmed;
       }
@@ -1379,8 +1410,8 @@ Future<bool> _applyLiveProgressChoice({
   );
   await sync.bind();
   _requireSeenHost(sync.pin, entry.liveHostPin);
-  final RemoteBookProgress local = await sync.localProgress(book);
-  final RemoteBookProgress remote = await sync.remoteProgress(book);
+  final RemoteBookProgress local = await sync.localValue(book);
+  final RemoteBookProgress remote = await sync.remoteValue(book);
   final RemoteBookProgress? seen = entry.liveRemoteProgress;
   if (useLocal) {
     if (local.updatedAtMs <= 0) return false;
@@ -1484,13 +1515,14 @@ Future<void> _downloadLiveAudiobookFor(
 /// 调用方负责持有同步互斥锁（[runExclusiveWithSync]）。
 Future<bool> downloadSyncCompareRemoteOnly({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required SyncCompareEntry entry,
   required Directory tempDir,
   Directory? audioDatabaseRoot,
 }) async {
   if (!entry.isDownloadableRemoteOnly) return false;
-  if (entry.remoteLiveTitle != null && backend is InterconnectSyncBackend) {
+  final InterconnectSyncBackend? host = liveHostOf(backend);
+  if (entry.remoteLiveTitle != null && host != null) {
     final Directory dir = tempDir;
     if (!dir.existsSync()) dir.createSync(recursive: true);
     final File tmp = File(
@@ -1500,7 +1532,7 @@ Future<bool> downloadSyncCompareRemoteOnly({
       ),
     );
     try {
-      await backend.getRemoteBook(entry.remoteLiveTitle!, tmp);
+      await host.getRemoteBook(entry.remoteLiveTitle!, tmp);
       // 互联 host 的书内容端点对 EPUB、漫画包与 PDF 原件共用 `.epub` 名（内容即
       // 真相），故按内容嗅探分流——与书架页下载同一个入口（[importSyncedBookFile]），
       // 此前两处各写一份，这里曾漏过漫画。标题用远端 raw title（bookKey 由它派生），
@@ -1515,7 +1547,7 @@ Future<bool> downloadSyncCompareRemoteOnly({
       // 互联下载同接线）。bookKeyOverride 绑定到本地刚导入 EPUB 的 bookKey。
       await _downloadLiveAudiobookFor(
         db,
-        backend,
+        host,
         entry,
         localBookKey,
         tempDir: tempDir,
@@ -1562,7 +1594,7 @@ Future<void> showSyncCompareDialog(
   // "set up sync first" (mobile google_sign_in / desktop refresh) (BUG-047).
   // Do it under the sync mutex so the auth restore (which can reconnect/clear a
   // backend's cache) never races an in-flight sync (BUG-083).
-  final SyncBackend? backend = await resolveSyncCompareBackend(repo);
+  final SyncRemote? backend = await resolveSyncCompareBackend(repo);
   if (backend == null) {
     if (!context.mounted) return;
     // The compare precondition is "a sync target is configured" — not an
@@ -1608,7 +1640,7 @@ class SyncCompareDialog extends StatefulWidget {
     super.key,
   });
   final FushiDatabase db;
-  final SyncBackend backend;
+  final SyncRemote backend;
 
   /// 只显示真分叉冲突项（隐藏自动可解的书与词典分组）。冲突解决弹窗用。
   final bool conflictsOnly;
@@ -1879,16 +1911,16 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     if (!await _confirmDelete(name)) return;
     try {
       await widget.backend.deleteAsset(id, isFolder: isFolder);
-      if (isFolder) {
+      final SyncBackend? store = fileStoreOf(widget.backend);
+      if (isFolder && store != null) {
         // 删的是整本书文件夹：逐出书名→folderId 内存缓存里这个 folderId，再把
         // 逐出后的缓存重写回持久层。否则陈旧条目（书名仍映射到已删/已 trash 的
         // folderId）会被 ensureBookFolder 命中，上传打向 trashed 文件夹 → 复传石沉
         // （BUG-202）。DB 写不依赖 UI，放在 mounted 检查前以保证一定落盘。
-        widget.backend.evictFolderId(id);
-        await SyncRepository(widget.db).setFolderCache(
-          syncChannelScopeOf(widget.backend),
-          widget.backend.cachedFolderIds,
-        );
+        store.evictFolderId(id);
+        await SyncRepository(
+          widget.db,
+        ).setFolderCache(syncChannelScopeOf(store), store.cachedFolderIds);
       }
       if (!mounted) return;
       setState(onSuccess);

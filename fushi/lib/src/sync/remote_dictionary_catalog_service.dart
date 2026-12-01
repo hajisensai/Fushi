@@ -5,7 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_reachability.dart';
 import 'package:fushi/src/sync/sync_backend.dart' show SyncAuthError;
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -68,7 +68,7 @@ class RemoteDictionaryCatalogService {
   RemoteDictionaryCatalogService({
     required FushiDatabase db,
     required SyncRepository syncRepository,
-    required InterconnectPostTransport transport,
+    required InterconnectHostFanout transport,
     DictionaryRepository? dictionaries,
     RemoteDictionaryReachability? reachability,
     DateTime Function() now = DateTime.now,
@@ -91,7 +91,7 @@ class RemoteDictionaryCatalogService {
 
   final FushiDatabase _db;
   final SyncRepository _syncRepository;
-  final InterconnectPostTransport _transport;
+  final InterconnectHostFanout _transport;
   final DictionaryRepository? _dictionaries;
   final DateTime Function() _now;
   final Duration _timeout;

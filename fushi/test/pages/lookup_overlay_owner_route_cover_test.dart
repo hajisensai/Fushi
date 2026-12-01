@@ -14,6 +14,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-3685（反馈 5yWS2o6U6q）：视频页查词浮层压在之后推入的整页之上。
@@ -218,10 +219,12 @@ Future<_CoverHostPageState> _pumpHost(
   required bool followRoute,
 }) async {
   final GlobalKey<_CoverHostPageState> key = GlobalKey<_CoverHostPageState>();
+  final _CoverTestAppModel hostApp = _CoverTestAppModel();
+  await ensureMemoryPrefs(hostApp, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
-        appProvider.overrideWith((Ref ref) => _CoverTestAppModel()),
+        appProvider.overrideWith((Ref ref) => hostApp),
         ...popupMiningTargetTestOverrides(),
       ],
       child: TranslationProvider(
@@ -265,6 +268,8 @@ Future<void> _pushFeedbackLikePage(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
 
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -332,7 +337,15 @@ void main() {
       final String body = src.substring(at, src.indexOf('}', at));
       expect(body, contains('_videoFullscreenActive'));
       expect(body, contains('_videoFullscreenRoute'));
-      expect(body, contains('ModalRoute.of(context)'));
+      // 本页路由在 didChangeDependencies 缓存（失活帧里不往上找祖先），getter 只读缓存。
+      expect(body, contains('_ownerRoute'));
+      expect(body, isNot(contains('ModalRoute.of(context)')));
+      final int deps = src.indexOf('void didChangeDependencies()');
+      expect(deps, greaterThan(0));
+      expect(
+        src.substring(deps, src.indexOf('\n  }\n', deps)),
+        contains('_ownerRoute = ModalRoute.of(context);'),
+      );
     });
 
     test('窗口与全屏两条路由里都挂了栈顶探针', () {
@@ -350,7 +363,9 @@ void main() {
         'if (lookupOwnerRouteCovered) return 0;',
         at,
       );
-      final int pause = src.indexOf('controller.pause()', at);
+      // 查词暂停 = 在本页的 PlaybackHoldSet 里按住（H6）。
+      final int pause = src.indexOf('_pauseForLookup(', at);
+      expect(pause, greaterThan(at));
       final int push = src.indexOf('pushNestedPopup(', at);
       expect(gate, greaterThan(at));
       expect(gate, lessThan(pause), reason: '门控必须在暂停之前');
@@ -369,9 +384,18 @@ void main() {
         final String src = File(page).readAsStringSync();
         final int at = src.indexOf('get lookupOwnerRoute');
         expect(at, greaterThan(0), reason: '必须覆写 lookupOwnerRoute');
+        // 本页路由在 didChangeDependencies（element 仍 active）里取进 _ownerRoute：浮层在
+        // 自己的 build 里读 lookupOwnerRoute，那时本页可能已失活，不能再从本页 context 往上找。
         expect(
           src.substring(at, src.indexOf(';', at)),
-          contains('ModalRoute.of(context)'),
+          contains('_ownerRoute'),
+        );
+        final int deps = src.indexOf('void didChangeDependencies() {');
+        expect(deps, greaterThan(0));
+        expect(
+          src.substring(deps, src.indexOf('\n  }', deps)),
+          contains('_ownerRoute = ModalRoute.of(context);'),
+          reason: '本页路由必须在 didChangeDependencies 里取',
         );
         final int build = src.indexOf('Widget build(BuildContext context) {');
         expect(build, greaterThan(0));

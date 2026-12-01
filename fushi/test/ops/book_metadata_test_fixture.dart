@@ -26,8 +26,9 @@ import '../helpers/test_platform_services.dart';
 
 /// 只覆盖书架 / 刮削用到的 AppModel 面。
 class BookMetaTestModel extends AppModel {
-  BookMetaTestModel(this._db, this._prefs, this._thumbs)
+  BookMetaTestModel(this._db, PreferencesRepository prefs, this._thumbs)
     : super(testPlatformServices()) {
+    wirePreferencesForTesting(prefs);
     mediaTypes = <String, MediaType>{
       ReaderMediaType.instance.uniqueKey: ReaderMediaType.instance,
     };
@@ -39,7 +40,6 @@ class BookMetaTestModel extends AppModel {
   }
 
   final FushiDatabase _db;
-  final PreferencesRepository _prefs;
   final Directory _thumbs;
 
   /// 关掉的模块。
@@ -49,13 +49,7 @@ class BookMetaTestModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  PreferencesRepository get prefsRepo => _prefs;
-
-  @override
   Directory get thumbnailsDirectory => _thumbs;
-
-  @override
-  bool get isMigrationReadonly => false;
 
   @override
   bool moduleEnabled(ModuleId module) => !disabled.contains(module);

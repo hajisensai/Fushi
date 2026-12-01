@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -19,7 +21,15 @@ class _BookStageThrowingBackend extends FakeSyncBackend {
 
   @override
   String? get cachedRootFolderId =>
-      throw StateError('boom: book stage failure');
+      throw const FileSystemException('boom: book stage failure');
+}
+
+/// 书阶段第一次后端触点抛 [Error]：程序错误，不是同步失败。
+class _BookStageProgramErrorBackend extends FakeSyncBackend {
+  _BookStageProgramErrorBackend(super.store);
+
+  @override
+  String? get cachedRootFolderId => throw StateError('bug: book stage');
 }
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -33,7 +43,7 @@ Future<void> _tick() async {
 }
 
 /// 一台设备：自有 DB + deviceId，共享同一 FakeAssetStore（模拟同一云命名空间）。
-/// [syncCollections] 复刻编排器的云后端合集阶段（per-device 文件读-合-写）。
+/// [sync] 跑编排器的云后端合集阶段（清单内核，per-device 文件读-合-写）。
 class _Dev {
   _Dev(this.db, this.backend, this.tmp, this.deviceId);
   final FushiDatabase db;
@@ -48,12 +58,7 @@ class _Dev {
     audioDatabaseRoot: tmp,
     tempDir: tmp,
     deviceId: deviceId,
-    syncStats: false,
-    syncAudioBookPosition: false,
-    syncContent: false,
-    syncMangaContent: false,
-    syncAudioBookFiles: false,
-    syncDictionary: false,
+    enabled: const <SyncToggle>{SyncToggle.favorites},
   );
 
   /// 每轮同步独占一段毫秒：前后各 [_tick]。合集裁决只认毫秒墙钟且用严格 `>`
@@ -64,7 +69,7 @@ class _Dev {
   Future<SyncRunReport> sync() async {
     await _tick();
     final SyncRunReport report = SyncRunReport();
-    await _orch.syncCollections(report);
+    await _orch.runKinds(report, const <SyncKindId>{SyncKindId.collections});
     await _tick();
     return report;
   }
@@ -127,7 +132,7 @@ void main() {
     );
     return <AssetEntry>[
       for (final AssetEntry e in children)
-        if (!e.isFolder && isCollectionsManifestName(e.name)) e,
+        if (!e.isFolder && kCollectionsManifestKind.isFileName(e.name)) e,
     ];
   }
 
@@ -436,7 +441,7 @@ void main() {
         // 预置一份旧单文件 collections.json（per-device 布局前遗留），带 Fav{legacy}。
         await store.putJsonAsset(
           kSyncCollectionsNamespace,
-          kSyncCollectionsManifestName,
+          kCollectionsManifestKind.singleFileName!,
           const CollectionManifest(
             collections: <CollectionManifestEntry>[
               CollectionManifestEntry(
@@ -464,7 +469,7 @@ void main() {
         expect(
           await store.findAsset(
             kSyncCollectionsNamespace,
-            kSyncCollectionsManifestName,
+            kCollectionsManifestKind.singleFileName!,
           ),
           isNull,
           reason: 'finding1：吸收后删除旧单文件，消除永久陈旧源',
@@ -507,12 +512,7 @@ void main() {
         audioDatabaseRoot: b.tmp,
         tempDir: b.tmp,
         deviceId: b.deviceId,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       // 修复前：SyncAuthError 直接冲出 run()，合集阶段整轮到不了。
@@ -526,6 +526,21 @@ void main() {
       expect(await b.orderOf('Fav'), <String>[
         'x',
       ], reason: '书阶段失败后合集阶段仍须执行，host/云合集照常落库');
+    });
+
+    test('阶段里抛的是 Error（程序写错）→ 原样冲出 run()，不进报告', () async {
+      // 同步的错误边界只收 Exception（「这一项同步失败」）。断言 / 状态 / 类型错误是
+      // bug：吞成报告里的一行会让登记表、装配写错在测试和运行里都炸不出来。
+      final SyncOrchestrator orch = SyncOrchestrator(
+        db: b.db,
+        backend: _BookStageProgramErrorBackend(store),
+        dictionaryResourceRoot: b.tmp,
+        audioDatabaseRoot: b.tmp,
+        tempDir: b.tmp,
+        deviceId: b.deviceId,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
+      );
+      await expectLater(orch.run(), throwsStateError);
     });
   });
 }

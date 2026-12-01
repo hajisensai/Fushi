@@ -618,6 +618,8 @@ void main() {
     });
 
     test('(o) 把词典类型探测放回「这一本改判失败」的兜底里', () {
+      // 旧写法：探测在 try 里、兜底是 catch-all（加载失败的 Error 也被改判成「这一本失败」）。
+      // 现在的兜底是 on Exception、接不住加载失败，两样都放回去才是旧写法。
       final List<_Finding> added = mutate(
         'fushi/lib/src/models/app_model.dart',
         RegExp(

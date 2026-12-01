@@ -13,31 +13,13 @@ CtlCall _post(Map<String, Object?> body) =>
     CtlCall(method: 'POST', path: kCtlVideoSubtitleFillPath, body: body);
 
 /// 校验分支都在碰 controller / database 之前返回；碰到就说明校验漏了。
-CtlVideoSubtitleFillHandlers _handlers({bool enabled = true}) =>
-    CtlVideoSubtitleFillHandlers(
-      controller: () => throw StateError('controller must not be reached'),
-      database: () => throw StateError('database must not be reached'),
-      videoModuleEnabled: () => enabled,
-    );
+CtlVideoSubtitleFillHandlers _handlers() => CtlVideoSubtitleFillHandlers(
+  controller: () => throw StateError('controller must not be reached'),
+  database: () => throw StateError('database must not be reached'),
+);
 
 void main() {
   group('CtlVideoSubtitleFillHandlers 校验', () {
-    test('视频模块关闭时三个入口都拒绝', () async {
-      final CtlVideoSubtitleFillHandlers h = _handlers(enabled: false);
-      await expectLater(
-        h.start(_post(<String, Object?>{'language': 'ja'})),
-        _status(422),
-      );
-      await expectLater(
-        h.status(const CtlCall(method: 'GET', path: kCtlVideoSubtitleFillPath)),
-        _status(422),
-      );
-      await expectLater(
-        h.undo(_post(<String, Object?>{'jobId': 'fill-20261126153012345'})),
-        _status(422),
-      );
-    });
-
     test('缺 language / 认不出的 language → 400', () async {
       final CtlVideoSubtitleFillHandlers h = _handlers();
       await expectLater(

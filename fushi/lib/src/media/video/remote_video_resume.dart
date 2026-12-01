@@ -1,13 +1,15 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show TableUpdateQuery;
-import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
+import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo, resolvePositionLww, videoRemotePositionPrefKeys;
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 /// 远端视频断点的 LWW 判定：本机库断点与一份已知的 host 断点「取较新时间戳」
 /// （[resolvePositionLww]）。非三方场景的库页卡片「看到 X」
@@ -33,8 +35,8 @@ PlaybackPosition newestRemoteVideoPosition({
 /// 清单条目带回的 host 断点属于哪一集：单视频 / 合集成员恒 0；host 播放列表是
 /// host 的当前集（清单只带这一集的进度，见播放页 `_resolveRemoteInitialPositionMs`
 /// 的 `hostProgressApplies`）。本机断点键按这一集取。
-int remoteVideoListedEpisode(RemoteVideoInfo info) =>
-    info.isPlaylist ? info.currentEpisode : 0;
+HostEpisodeIndex remoteVideoListedEpisode(RemoteVideoInfo info) =>
+    info.isPlaylist ? info.currentEpisode : HostEpisodeIndex.single;
 
 /// 远端视频开播位置（TODO-653/885 → BUG-4304）：本机带戳断点、host 清单快照、
 /// 互联 host 此刻的断点三者「取较新时间戳」（[newestRemoteVideoPosition]）。
@@ -56,19 +58,22 @@ Future<int> resolveRemoteVideoResumeMs({
   required FushiDatabase db,
   required RemoteVideoClient client,
   required String uid,
-  required int episodeIndex,
+  required HostEpisodeIndex episodeIndex,
   required PlaybackPosition listed,
   bool askHost = true,
 }) async {
   final PlaybackPosition local = await readLocalRemoteVideoPosition(
     db,
     uid,
-    episodeIndex: episodeIndex,
+    episodeIndex: episodeIndex.value,
   );
   PlaybackPosition host = listed;
-  if (askHost && client is InterconnectSyncBackend) {
+  final InterconnectSyncBackend? liveHost = askHost
+      ? interconnectHostOf(client)
+      : null;
+  if (liveHost != null) {
     try {
-      final PlaybackPosition live = await client.remoteVideoPosition(
+      final PlaybackPosition live = await liveHost.remoteVideoPosition(
         uid,
         episodeIndex: episodeIndex,
       );
@@ -102,7 +107,7 @@ Future<int> resolveRemoteVideoResumeMs({
 Future<List<RemoteVideoInfo>> withLocalRemoteVideoPositions(
   FushiDatabase db,
   List<RemoteVideoInfo> videos, {
-  PlaybackBaselineSnapshot? threeWay,
+  RegisterBaselineSnapshot? threeWay,
 }) async {
   if (videos.isEmpty) return videos;
   final Map<String, String> prefs = await db.getPrefsByPrefix(
@@ -118,15 +123,16 @@ Future<List<RemoteVideoInfo>> withLocalRemoteVideoPositions(
 /// 库页卡片用的互联位置基线：[source] 是互联 host 且会话已选定它时给出那台 host
 /// 的基线快照，否则 null（媒体服务器 / 云盘没有三方判定；离线时不为此等选路，卡片
 /// 退回取较新时间戳，与开播的离线回退同一口径）。
-Future<PlaybackBaselineSnapshot?> remoteVideoCardBaselines(
+Future<RegisterBaselineSnapshot?> remoteVideoCardBaselines(
   FushiDatabase db,
   Object? source,
 ) async {
-  if (source is! InterconnectSyncBackend) return null;
+  final InterconnectSyncBackend? host = interconnectHostOf(source);
+  if (host == null) return null;
   try {
     return await InterconnectPlaybackPositionSync(
       db: db,
-      backend: source,
+      backend: host,
       kind: PlaybackPositionKind.video,
     ).loadBaselineSnapshotIfResolved();
   } catch (e) {
@@ -139,19 +145,19 @@ Future<PlaybackBaselineSnapshot?> remoteVideoCardBaselines(
 RemoteVideoInfo _withLocalPosition(
   RemoteVideoInfo info,
   Map<String, String> prefs,
-  PlaybackBaselineSnapshot? threeWay,
+  RegisterBaselineSnapshot? threeWay,
 ) {
-  final int episode = remoteVideoListedEpisode(info);
+  final HostEpisodeIndex episode = remoteVideoListedEpisode(info);
   final PlaybackPosition local = localRemoteVideoPositionFromPrefs(
     prefs,
     info.id,
-    episodeIndex: episode,
+    episodeIndex: episode.value,
   );
   final PlaybackPosition listed = (
     positionMs: info.positionMs,
     updatedAtMs: info.positionUpdatedAtMs,
   );
-  final PlaybackPosition winner = threeWay != null && episode <= 0
+  final PlaybackPosition winner = threeWay != null && !episode.isPlaylistEpisode
       ? InterconnectPlaybackPositionSync.displayPosition(
           key: info.id,
           local: local,
@@ -173,53 +179,7 @@ RemoteVideoInfo _withLocalPosition(
 /// 数据层信号重读（[withLocalRemoteVideoPositions]），不靠每个写者各自记得通知
 /// （BUG-4303）。
 ///
-/// 订阅偏好表的表级更新，比较这组键的快照，变了才发；别的偏好写入不发。首次查询
-/// 只登记基线。查询在途时到达的通知合并成一次重查（播放中每秒落一次断点，不排长队）。
-/// 用 [FushiDatabase.tableUpdates] + 手动 [StreamController]，不用 drift keyed
-/// `.watch()`（BUG-834）。
-Stream<void> watchLocalRemoteVideoPositionsChanged(FushiDatabase db) {
-  late final StreamController<void> controller;
-  StreamSubscription<void>? updatesSub;
-  Map<String, String>? last;
-  bool running = false;
-  bool rerun = false;
-
-  Future<void> check() async {
-    if (running) {
-      rerun = true;
-      return;
-    }
-    running = true;
-    try {
-      do {
-        rerun = false;
-        final Map<String, String> snapshot = await db.getPrefsByPrefix(
-          videoRemotePositionPrefKeys.positionPrefix,
-        );
-        if (controller.isClosed) return;
-        final Map<String, String>? previous = last;
-        last = snapshot;
-        if (previous != null && !mapEquals(previous, snapshot)) {
-          controller.add(null);
-        }
-      } while (rerun && !controller.isClosed);
-    } catch (error, stack) {
-      if (!controller.isClosed) controller.addError(error, stack);
-    } finally {
-      running = false;
-    }
-  }
-
-  controller = StreamController<void>(
-    onListen: () {
-      unawaited(check());
-      updatesSub = db
-          .tableUpdates(TableUpdateQuery.onTable(db.preferences))
-          .listen((_) => unawaited(check()));
-    },
-    onCancel: () async {
-      await updatesSub?.cancel();
-    },
-  );
-  return controller.stream;
-}
+/// 「这族键变了才发、别的偏好写入不发、在途重查合并」由偏好入口
+/// [FushiDatabase.watchPrefsByPrefixChanged] 统一实现（表级订阅只在那里）。
+Stream<void> watchLocalRemoteVideoPositionsChanged(FushiDatabase db) =>
+    db.watchPrefsByPrefixChanged(videoRemotePositionPrefKeys.positionPrefix);

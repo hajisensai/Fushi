@@ -8,7 +8,11 @@ import 'package:fushi_audio/fushi_audio.dart'
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
 import 'package:fushi/src/mining/gal_mining_settings.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kDesktopCloseToTrayPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
@@ -273,7 +277,11 @@ enum FloatingLyricColorRole {
 
 class PreferencesRepository extends ChangeNotifier
     implements PrefStore, AiSettingsSource, AiSavedPromptStore {
-  PreferencesRepository(this._db) : _readOnly = false;
+  PreferencesRepository(this._db)
+    : _readOnly = false,
+      _core = appPrefsCore(_db) {
+    _core.addSnapshotListener(_onSnapshotReplaced);
+  }
 
   /// 反馈 biLEesNqWb：某个配置（Profile）的**只读**偏好视图——浏览器扩展选了一个不是
   /// App 当前激活的配置时，按它处理请求用。[prefs] 是「切到这个配置后会生效」的整份
@@ -281,9 +289,8 @@ class PreferencesRepository extends ChangeNotifier
   /// 全部 getter 照常可用；任何写入（[setPref] / [setPrefs] / 迁移 / 重载）一律抛
   /// [UnsupportedError]——视图绝不能改动 App 当前生效的偏好。
   PreferencesRepository.readOnlySnapshot(this._db, Map<String, String> prefs)
-    : _readOnly = true {
-    _prefCache.addAll(prefs);
-  }
+    : _readOnly = true,
+      _core = PrefsCore.fixed(prefs);
 
   /// true = [PreferencesRepository.readOnlySnapshot] 建的只读视图。
   final bool _readOnly;
@@ -326,27 +333,88 @@ class PreferencesRepository extends ChangeNotifier
   static const String prefsVersionKey = FushiDatabase.prefsVersionKey;
 
   final FushiDatabase _db;
-  final Map<String, String> _prefCache = {};
 
-  Future<void> loadFromDb() async {
-    _ensureWritable('loadFromDb');
-    final all = await _db.getAllPrefs();
-    _prefCache
-      ..clear()
-      ..addAll(all);
-    // 启动即把弹幕来源配置推进进程级静态，供播放页里无参构造的 DandanplayClient 读取
-    // （它在 prefs 加载后才会被构造，故此处一次推送即可覆盖首次播放）。
-    DandanplayConfig.current = DandanplayConfig.decode(
-      getPref('video_danmaku_config', defaultValue: '') as String,
+  /// 本连接唯一的偏好缓存（只读视图 = 那份快照上的固定实例）。本仓库不存任何偏好副本：
+  /// 全部 getter 现读它，写入经它落盘并按键发信号。
+  final PrefsCore _core;
+
+  /// 偏好缓存本身：按键订阅（[PrefsCore.addKeyListener]）、类型化读写、快照替换事件、
+  /// [PrefMirror] 登记都在它上面。
+  PrefsCore get core => _core;
+
+  /// 类型化读（[PrefKey] 自带类型、默认值与编解码）。
+  T get<T>(PrefKey<T> key) => _core.get(key);
+
+  /// 类型化写；只通知订阅了 [key] 的消费方，不做全局广播。
+  Future<void> set<T>(PrefKey<T> key, T value) {
+    _ensureWritable('set');
+    return _core.set(key, value);
+  }
+
+  /// [key] 生效值的精确订阅（单键写入 / 整表重载 / 作品叠加层进出，值真的变了才通知）。
+  ValueListenable<T> listenable<T>(PrefKey<T> key) =>
+      PrefValueListenable<T>(_core, key);
+
+  /// 偏好快照被整体换掉（切 Profile、设置同步导入、别的进程改过、作品叠加层进出、备份
+  /// 恢复）：每个 getter 的生效值都可能变了，通知整仓监听者重读。
+  void _onSnapshotReplaced(PrefsSnapshotReplaced event) => notifyListeners();
+
+  @override
+  void dispose() {
+    _core.removeSnapshotListener(_onSnapshotReplaced);
+    super.dispose();
+  }
+
+  /// 从偏好派生、活在进程级静态里的状态。登记一次，此后单键变化与快照替换都由
+  /// [PrefsCore] 重放，没有「切 Profile 要记得刷新谁」的名单。
+  void _ensureProcessMirrors() {
+    final Set<String> registered = _core.mirrorNames.toSet();
+    void ensure(PrefMirror mirror) {
+      if (!registered.contains(mirror.name)) _core.registerMirror(mirror);
+    }
+
+    // 统计日界与周起始日：dateKey 派生 / 「本周」窗口的唯一输入（BUG-5073）。
+    ensure(
+      PrefMirror(
+        name: 'stats.dayBoundary',
+        keys: const <String>{kStatDayResetHourPrefKey, 'stats_week_start'},
+        causes: PrefsSnapshotCause.all,
+        apply: (_) {
+          FushiDatabase.statDayResetHour = statDayResetHour;
+          StatWindow.weekStartDay = statWeekStart;
+        },
+      ),
     );
+    // 弹幕来源配置：播放页里无参构造的 DandanplayClient 读进程级静态。
+    ensure(
+      PrefMirror(
+        name: 'video.danmakuConfig',
+        keys: const <String>{'video_danmaku_config'},
+        causes: PrefsSnapshotCause.all,
+        apply: (_) => DandanplayConfig.current = videoDanmakuConfig,
+      ),
+    );
+  }
+
+  Future<void> loadFromDb() => _load(null);
+
+  Future<void> _load(PrefsSnapshotCause? cause) async {
+    _ensureWritable('loadFromDb');
+    // 先整表读进来（[cause] 非 null 走快照替换管线：顺带按登记顺序重放已有镜像、发快照
+    // 替换事件），再登记本进程的镜像（按名幂等，登记时按刚读到的偏好推导一次）。不问
+    // 「装载过没有」：第一次与之后走同一条路径，每次都整表读一遍。
+    if (cause != null) {
+      await _core.reload(cause);
+    } else {
+      await _core.load();
+    }
+    _ensureProcessMirrors();
     await _repairOpenSubtitlesEnabledOnce();
     await _migrateAiWebSearchKeyStorage();
     // 上面那次修复写会经 setPref 抬高持久化版本号，而缓存是**在它之前**读的。
     // 不把版本重读回来，loadFromDb 一结束进程内值就比 DB 少一个，
     // 「版本不同 = 别的进程改过」于是每次启动误报一次、白重载一次。
-    _prefCache[prefsVersionKey] = PrefCodec.encode(
-      await readPrefsVersionFromDb(),
-    );
+    await _core.syncVersionWatermark();
     _installAppProxyReaders();
     // 媒体服务器多版本选择的记忆落偏好表（进程级装配点，取流时由 client 读）；
     // 理由同上：挂在偏好变得可读的那一刻，所有入口都拿到同一份。
@@ -441,36 +509,15 @@ class PreferencesRepository extends ChangeNotifier
     FushiDicts.scanLengthReader = () => lookupScanLength;
   }
 
-  Map<String, String> get prefsSnapshot => Map<String, String>.unmodifiable(
-    _readOnly
-        ? _prefCache
-        : WorkProfileScope.instance.effectivePrefs(_prefCache),
-  );
-
-  /// 反馈 kEFPY4cuKZ：打开的作品带着作品级配置时，作品级键（阅读样式 / 悬浮字幕样式）
-  /// 的读写改走 [WorkProfileScope] 的会话覆盖层，全局偏好不动。只读视图不参与。
-  bool _workScoped(String key) =>
-      !_readOnly &&
-      _bypassWorkScope == 0 &&
-      WorkProfileScope.instance.overrides(key);
-
-  /// [withoutWorkScope] 嵌套深度；> 0 时读侧跳过作品会话覆盖层。
-  int _bypassWorkScope = 0;
+  /// 整份生效偏好（全局值叠上当前作品会话；只读视图 = 那份快照）：任何键都读得到
+  /// （[rawPrefAccess]）。
+  @rawPrefAccess
+  Map<String, String> get prefsSnapshot => _core.effectiveSnapshot();
 
   /// 同步执行 [read]，期间作品级键读的是**全局**（激活配置）值，不叠本机作品会话。给替别的
   /// 设备 / 浏览器扩展制卡的链路用（`hostMiningAnkiRepositoryProvider`）：主机此刻打开着哪本书
   /// 与对端无关。[read] 必须是同步的（Dart 单线程，期间不会有别的读交错进来）。
-  T withoutWorkScope<T>(T Function() read) {
-    _bypassWorkScope++;
-    try {
-      return read();
-    } finally {
-      _bypassWorkScope--;
-    }
-  }
-
-  /// 作品级配置会话装上 / 撤下后通知监听者重读（偏好值本身由 getter 动态解析）。
-  void notifyWorkProfileScopeChanged() => notifyListeners();
+  T withoutWorkScope<T>(T Function() read) => _core.withoutOverlay(read);
 
   /// 主进程发布的当前作品会话（见 [kWorkProfileSessionPrefKey]；空串 = 没有会话）。
   String get workProfileSession =>
@@ -482,37 +529,42 @@ class PreferencesRepository extends ChangeNotifier
     await setPref(kWorkProfileSessionPrefKey, value);
   }
 
-  Future<void> refreshFromDb() async {
-    await loadFromDb();
-    notifyListeners();
+  /// `preferences` 表被整体换过（[cause]：切 Profile、设置同步导入、备份恢复……）：整表
+  /// 重读，生效值变了的键各自发信号，登记的 [PrefMirror] 重放，再通知整仓监听者。
+  Future<void> refreshFromDb([
+    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
+  ]) => _load(cause);
+
+  /// 别的进程改过偏好才重载（`prefs_version` 一行读门控）；返回是否重载过。
+  Future<bool> refreshFromDbIfChanged() async {
+    _ensureWritable('refreshFromDbIfChanged');
+    // 只在已装载的仓库上对账（AppModel 只交出已装载的仓库）：没装载就抛，不在这里顺手
+    // 装载、不另走一条「第一次」的路径。
+    _core.requireLoaded();
+    return _core.reloadIfVersionChanged();
   }
 
   @override
+  @rawPrefAccess
   dynamic getPref(String key, {dynamic defaultValue}) {
-    final raw = _workScoped(key)
-        ? WorkProfileScope.instance.scopedRaw(key)
-        : _prefCache[key];
+    final String? raw = _core.rawOf(key);
     if (raw == null) {
       return defaultValue;
     }
     return PrefCodec.decode(raw, defaultValue);
   }
 
+  /// 作品级配置会话接管的键写进会话覆盖层（[PrefsCore] 改道），全局偏好不动。
+  ///
+  /// [FushiDatabase.setPref] also bumps the persisted prefs-version (TODO-855)
+  /// for any key other than the version key itself; no explicit bump needed
+  /// here. The in-memory [prefsVersion] getter intentionally does NOT track
+  /// that same-process bump — change detection is cross-process and goes
+  /// through [readPrefsVersionFromDb] / a full [loadFromDb] reload.
   @override
-  Future<void> setPref(String key, dynamic value) async {
+  Future<void> setPref(String key, dynamic value) {
     _ensureWritable('setPref');
-    final String strVal = PrefCodec.encode(value);
-    if (_workScoped(key)) {
-      await WorkProfileScope.instance.write(key, strVal);
-      return;
-    }
-    _prefCache[key] = strVal;
-    // [FushiDatabase.setPref] also bumps the persisted prefs-version (TODO-855)
-    // for any key other than the version key itself; no explicit bump needed
-    // here. The in-memory [prefsVersion] getter intentionally does NOT track
-    // that same-process bump — change detection is cross-process and goes
-    // through [readPrefsVersionFromDb] / a full [loadFromDb] reload.
-    await _db.setPref(key, strVal);
+    return _core.setRaw(key, PrefCodec.encode(value));
   }
 
   /// Deletes the row of [key] (cache and database), so it reads as never set.
@@ -520,11 +572,10 @@ class PreferencesRepository extends ChangeNotifier
   /// interconnect service config snapshot (it means "never configured here").
   Future<void> removePref(String key) async {
     _ensureWritable('removePref');
-    if (_workScoped(key)) {
+    if (_core.isOverlaid(key)) {
       throw ArgumentError.value(key, 'key', 'work-scoped keys are not removed');
     }
-    _prefCache.remove(key);
-    await _db.deletePref(key);
+    await _core.remove(key);
   }
 
   /// 一个**逻辑设置**由多个 key 承载时（三态投影成两个 bool 键、值 + 判别键……）的写入
@@ -534,28 +585,18 @@ class PreferencesRepository extends ChangeNotifier
   /// 消除「半个设置已落盘」的可观察窗口——:popup 进程不会读到 blur=true / hide 尚未写入
   /// 的中间态。同样重要的是**同步段**：返回的 Future 之前，缓存里所有 key 已是新值，故
   /// 调用方可以先刷 UI 再落盘，getter 立即返回一致的完整设置。
-  Future<void> setPrefs(Map<String, dynamic> values) async {
+  Future<void> setPrefs(Map<String, dynamic> values) {
     _ensureWritable('setPrefs');
-    final Map<String, String> encoded = <String, String>{
+    return _core.setRawMany(<String, String>{
       for (final MapEntry<String, dynamic> e in values.entries)
         e.key: PrefCodec.encode(e.value),
-    };
-    final Map<String, String> scoped = <String, String>{
-      for (final MapEntry<String, String> e in encoded.entries)
-        if (_workScoped(e.key)) e.key: e.value,
-    };
-    encoded.removeWhere((String key, String _) => scoped.containsKey(key));
-    _prefCache.addAll(encoded);
-    await Future.wait(<Future<void>>[
-      if (encoded.isNotEmpty) _db.setPrefs(encoded),
-      for (final MapEntry<String, String> e in scoped.entries)
-        WorkProfileScope.instance.write(e.key, e.value),
-    ]);
+    });
   }
 
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
   /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。
+  @rawPrefOpaqueAccess
   Future<bool> compareAndSetPrefs({
     required Map<String, String?> expectedRaw,
     required Map<String, dynamic> updates,
@@ -566,15 +607,19 @@ class PreferencesRepository extends ChangeNotifier
         entry.key: PrefCodec.encode(entry.value),
     };
     final bool applied = await _db.transaction(() async {
-      final Map<String, String> persisted = await _db.getAllPrefs();
       for (final MapEntry<String, String?> entry in expectedRaw.entries) {
-        if (persisted[entry.key] != entry.value) return false;
+        if (await _db.getPref(entry.key) != entry.value) return false;
       }
       await _db.setPrefs(encoded);
       return true;
     });
-    // 冲突时也刷新本进程，后续绑定必须使用赢家配置；提交前不改缓存。
-    await loadFromDb();
+    // 写成了：提交报告已经把新值推进缓存（提交前不改缓存）。冲突：后续绑定必须使用赢家
+    // 配置——参与比较 / 要写的键按行重读；赢家是别的进程时它抬过版本号，走跨进程那条快照
+    // 替换管线把它一并写下的其余键也收进来。
+    if (!applied) {
+      await _core.reloadKeys(<String>{...expectedRaw.keys, ...encoded.keys});
+      await refreshFromDbIfChanged();
+    }
     return applied;
   }
 
@@ -587,10 +632,7 @@ class PreferencesRepository extends ChangeNotifier
   /// through [readPrefsVersionFromDb]. Stored as a PrefCodec int, so
   /// [PrefCodec.decode] tolerates both the tagged (`i:N`) and legacy raw (`N`)
   /// form.
-  int get prefsVersion {
-    final String? raw = _prefCache[prefsVersionKey];
-    return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
-  }
+  int get prefsVersion => _core.loadedVersion;
 
   /// Read the prefs-version straight from the DB (single indexed row lookup),
   /// bypassing this process's in-memory cache. The :popup process uses this to
@@ -614,36 +656,23 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 按行从库里重读 [popupWrittenKeys]（每键一次索引读），有变化才通知监听者。返回是否变过。
   /// 主进程回到前台时调用（弹窗关掉后主 Activity 会 resume）。
+  @rawPrefOpaqueAccess
   Future<bool> reloadPopupWrittenPrefs() async {
-    bool changed = false;
-    for (final String key in popupWrittenKeys) {
-      final String? raw = await _db.getPref(key);
-      if (raw == _prefCache[key]) continue;
-      if (raw == null) {
-        _prefCache.remove(key);
-      } else {
-        _prefCache[key] = raw;
-      }
-      changed = true;
-    }
+    final bool changed = (await _core.reloadKeys(popupWrittenKeys)).isNotEmpty;
     if (changed) notifyListeners();
     return changed;
   }
 
   /// [key] 在库里的当前原始值（同时刷新本进程缓存）；给 [popupWrittenKeys] 的读改写用。
+  @rawPrefOpaqueAccess
   Future<String?> _freshRaw(String key) async {
-    final String? raw = await _db.getPref(key);
-    if (raw == null) {
-      _prefCache.remove(key);
-    } else {
-      _prefCache[key] = raw;
-    }
-    return raw;
+    await _core.reloadKeys(<String>[key]);
+    return _core.baseRawOf(key);
   }
 
-  bool containsKey(String key) => _workScoped(key)
-      ? WorkProfileScope.instance.scopedRaw(key) != null
-      : _prefCache.containsKey(key);
+  /// [key] 有没有值：键由调用方给（[rawPrefAccess]）。
+  @rawPrefAccess
+  bool containsKey(String key) => _core.containsKey(key);
 
   // ── player preferences ───────────────────────────────────────────────
 
@@ -1029,11 +1058,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// Windows：点关闭按钮 / Alt+F4 时把主窗口收进托盘继续运行，而不是退出。默认关
   /// （沿用「关闭 = 退出」）；托盘图标本身始终在，菜单里有「退出 Fushi」。
-  bool get desktopCloseToTray =>
-      getPref('desktop_close_to_tray', defaultValue: false) as bool;
+  bool get desktopCloseToTray => get(kDesktopCloseToTrayPref);
 
   Future<void> setDesktopCloseToTray(bool value) async {
-    await setPref('desktop_close_to_tray', value);
+    await set(kDesktopCloseToTrayPref, value);
     notifyListeners();
   }
 
@@ -1119,56 +1147,53 @@ class PreferencesRepository extends ChangeNotifier
     getPref(aiKeyHealthPrefKey, defaultValue: '') as String,
   );
 
-  /// 正在落库的 [updateAiKeyHealth] 笔数；归零时才把缓存对齐到持久值。
-  int _aiKeyHealthWritesInFlight = 0;
-
   /// 改一条冷却记录（[AiKeyHealthStore.update] 的偏好表实现）。不 notifyListeners：
   /// 设置页在自己的探测结束时重建，没有别的界面监听它。
   ///
   /// 对同一条记录分两处各算一次 [update]（所以它必须是纯函数）：
-  /// 1. 进程内缓存**同步**生效——请求热路径上的下一次 read 立刻看得到；
+  /// 1. 进程内缓存**同步**生效（[PrefsCore.optimistic]）——请求热路径上的下一次 read 立刻
+  ///    看得到；
   /// 2. 落库在一个事务里**重读最新持久值**、只改 [fingerprint] 这一条再写回。
   ///    弹窗词典 `:popup` 进程与主进程各有一份偏好缓存，拿自己缓存里的整份 map
   ///    覆盖写回会抹掉对方刚记的冷却；按条合并则互不影响，[update] 看到的也是
   ///    别的进程写过之后的当前值。
-  /// 最后一笔在途写完成时把缓存换成持久值（顺带收进别的进程记的条目）。
+  /// 落库有结论后缓存就是持久值（顺带收进别的进程记的条目）。
   Future<void> updateAiKeyHealth(
     String fingerprint,
     AiKeyHealthUpdate update,
   ) async {
     _ensureWritable('updateAiKeyHealth');
     final Map<String, AiKeyHealth> cached = aiKeyHealth;
-    if (_applyAiKeyHealthUpdate(cached, fingerprint, update)) {
-      _prefCache[aiKeyHealthPrefKey] = PrefCodec.encode(
-        _encodeAiKeyHealth(cached),
-      );
-    }
+    final bool cacheChanged = _applyAiKeyHealthUpdate(
+      cached,
+      fingerprint,
+      update,
+    );
     // 缓存里没变也照样去持久值上算一遍：别的进程可能刚写过这一条（例如缓存里
     // 没有、持久值里有），只看缓存就跳过会漏掉该做的清除 / 合并。没变时事务里
     // 只有一次读、不写不抬版本号。
-    _aiKeyHealthWritesInFlight++;
-    final String? persistedRaw;
-    try {
-      persistedRaw = await _db.transaction(() async {
-        final String? raw = await _db.getPref(aiKeyHealthPrefKey);
-        final Map<String, AiKeyHealth> persisted = _decodeAiKeyHealth(
-          raw == null ? '' : PrefCodec.decode<String>(raw, ''),
-        );
-        if (!_applyAiKeyHealthUpdate(persisted, fingerprint, update)) {
-          return raw;
-        }
-        final String encoded = PrefCodec.encode(_encodeAiKeyHealth(persisted));
-        await _db.setPref(aiKeyHealthPrefKey, encoded);
-        return encoded;
-      });
-    } finally {
-      _aiKeyHealthWritesInFlight--;
-    }
-    if (_aiKeyHealthWritesInFlight > 0) return;
-    if (persistedRaw == null) {
-      _prefCache.remove(aiKeyHealthPrefKey);
-    } else {
-      _prefCache[aiKeyHealthPrefKey] = persistedRaw;
+    Future<String?> mergeIntoPersisted() => _db.transaction(() async {
+      final String? raw = await _db.getPref(aiKeyHealthPrefKey);
+      final Map<String, AiKeyHealth> persisted = _decodeAiKeyHealth(
+        raw == null ? '' : PrefCodec.decode<String>(raw, ''),
+      );
+      if (!_applyAiKeyHealthUpdate(persisted, fingerprint, update)) {
+        return raw;
+      }
+      final String encoded = PrefCodec.encode(_encodeAiKeyHealth(persisted));
+      await _db.setPref(aiKeyHealthPrefKey, encoded);
+      return encoded;
+    });
+    // 乐观值盖到这次落库有结论为止；落库写下的合并结果由连接的提交报告进缓存。
+    final String? persistedRaw = cacheChanged
+        ? await _core.optimistic<String?>(<String, String?>{
+            aiKeyHealthPrefKey: PrefCodec.encode(_encodeAiKeyHealth(cached)),
+          }, mergeIntoPersisted)
+        : await mergeIntoPersisted();
+    // 事务里没写（持久值上算出来没变）而缓存与持久值不同 = 别的进程记过别的条目：按行
+    // 重读收进来。
+    if (_core.baseRawOf(aiKeyHealthPrefKey) != persistedRaw) {
+      await _core.reloadKeys(const <String>[aiKeyHealthPrefKey]);
     }
   }
 
@@ -2718,18 +2743,14 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// Dandanplay 弹幕来源配置（自建服务器地址 + 可选 API 凭据，JSON；见
-  /// [DandanplayConfig]）。读时同步推送进程级 [DandanplayConfig.current]，使无参
-  /// 构造的 [DandanplayClient]（播放页里）立即吃到配置，无需改播放页的构造调用点。
-  DandanplayConfig get videoDanmakuConfig {
-    final DandanplayConfig config = DandanplayConfig.decode(
-      getPref('video_danmaku_config', defaultValue: '') as String,
-    );
-    DandanplayConfig.current = config;
-    return config;
-  }
+  /// [DandanplayConfig]）。进程级 [DandanplayConfig.current]（播放页里无参构造的
+  /// [DandanplayClient] 读它）是这个键的登记镜像（[_ensureProcessMirrors]）：写入、切
+  /// Profile、别的进程改过都自动跟上。
+  DandanplayConfig get videoDanmakuConfig => DandanplayConfig.decode(
+    getPref('video_danmaku_config', defaultValue: '') as String,
+  );
 
   Future<void> setVideoDanmakuConfig(DandanplayConfig config) async {
-    DandanplayConfig.current = config;
     await setPref('video_danmaku_config', DandanplayConfig.encode(config));
     notifyListeners();
   }
@@ -3006,8 +3027,8 @@ class PreferencesRepository extends ChangeNotifier
   AiProviderConfig? resolveAiFeatureProvider(AiFeature feature) {
     // 模块门在缓存之外判：缓存键只有两份原始串，翻模块开关不会换串。
     if (!moduleEnabled(ModuleId.ai)) return null;
-    final String? providersRaw = _prefCache['ai_providers'];
-    final String? assignmentsRaw = _prefCache['ai_feature_providers'];
+    final String? providersRaw = _core.baseRawOf('ai_providers');
+    final String? assignmentsRaw = _core.baseRawOf('ai_feature_providers');
     var cache = _aiResolveCache;
     if (cache == null ||
         cache.providersRaw != providersRaw ||
@@ -4744,7 +4765,9 @@ class PreferencesRepository extends ChangeNotifier
     await setPrefs(_moduleEntry(ModuleId.tracking, signedIn));
   }
 
-  /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。
+  /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。键由 [module] 派生，
+  /// 调用处看不出读的是哪个键（[rawPrefOpaqueAccess]）。
+  @rawPrefOpaqueAccess
   bool _moduleStored(ModuleId module) =>
       getPref(module.prefKey, defaultValue: null) != null;
 
@@ -4945,6 +4968,7 @@ class PreferencesRepository extends ChangeNotifier
     ('gal_mining_image_mode', 'gal_mining_clip_format'),
   ];
 
+  @rawPrefAccess
   VideoMiningImageMode _miningImageMode(
     String key, {
     VideoMiningImageMode fallback = VideoMiningImageMode.videoClip,
@@ -4976,7 +5000,10 @@ class PreferencesRepository extends ChangeNotifier
           if (getPref(modeKey, defaultValue: null) ==
               VideoMiningImageMode.gif.wireName) ...<String, dynamic>{
             if (getPref(formatKey, defaultValue: null) == null)
-              formatKey: _miningClipFormat(formatKey, modeKey).wireName,
+              formatKey: _miningClipFormat(
+                formatKey: formatKey,
+                modeKey: modeKey,
+              ).wireName,
             modeKey: VideoMiningImageMode.videoClip.wireName,
           },
     };
@@ -5096,16 +5123,20 @@ class PreferencesRepository extends ChangeNotifier
   // 的老用户（多为要在 iPhone 上复习的）升级后必须仍是 MP4，否则新卡变成 AnkiMobile 放不了
   // 的 WebM（Never break userspace）。其余人（含从没设过模式、吃新默认 videoClip 的）取
   // 平台默认：iOS MP4，其余 WebM VP9。
-  MiningClipFormat get videoMiningClipFormat =>
-      _miningClipFormat('video_mining_clip_format', 'video_mining_image_mode');
+  MiningClipFormat get videoMiningClipFormat => _miningClipFormat(
+    formatKey: 'video_mining_clip_format',
+    modeKey: 'video_mining_image_mode',
+  );
 
   void setVideoMiningClipFormat(MiningClipFormat format) async {
     await setPref('video_mining_clip_format', format.wireName);
     notifyListeners();
   }
 
-  MiningClipFormat get galMiningClipFormat =>
-      _miningClipFormat('gal_mining_clip_format', 'gal_mining_image_mode');
+  MiningClipFormat get galMiningClipFormat => _miningClipFormat(
+    formatKey: 'gal_mining_clip_format',
+    modeKey: 'gal_mining_image_mode',
+  );
 
   void setGalMiningClipFormat(MiningClipFormat format) async {
     await setPref('gal_mining_clip_format', format.wireName);
@@ -5161,7 +5192,11 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  MiningClipFormat _miningClipFormat(String formatKey, String modeKey) {
+  @rawPrefAccess
+  MiningClipFormat _miningClipFormat({
+    required String formatKey,
+    required String modeKey,
+  }) {
     final String? legacyMode = getPref(modeKey, defaultValue: null) as String?;
     return MiningClipFormat.fromWireName(
       getPref(formatKey, defaultValue: null) as String?,
@@ -5184,7 +5219,10 @@ class PreferencesRepository extends ChangeNotifier
   ) {
     final Map<String, dynamic> values = <String, dynamic>{
       if (getPref(formatKey, defaultValue: null) == null)
-        formatKey: _miningClipFormat(formatKey, modeKey).wireName,
+        formatKey: _miningClipFormat(
+          formatKey: formatKey,
+          modeKey: modeKey,
+        ).wireName,
       modeKey: mode.wireName,
     };
     return setPrefs(values);
@@ -5589,6 +5627,7 @@ class PreferencesRepository extends ChangeNotifier
   static const int galHookTextOutlineColorDefault = 0xE0000000;
   static const double galHookTextBackgroundOpacityDefault = 0.0;
 
+  @rawPrefAccess
   double _galHookDouble(
     String key, {
     required double fallback,
@@ -5600,6 +5639,7 @@ class PreferencesRepository extends ChangeNotifier
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _galHookColor(String key, int fallback) {
     final Object? stored = getPref(key, defaultValue: fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();
@@ -8187,7 +8227,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 统计「今日」重置时刻（整点 0..23，默认 0 = 本地午夜）：写入时把 dateKey 前移
   /// 该小时数（凌晨 2 点读的书在重置 = 4 时记到「昨日」）。全局唯一入口是
-  /// [FushiDatabase.statDayResetHour]，AppModel 在偏好加载后与变更时镜像过去；
+  /// [FushiDatabase.statDayResetHour]，它是这个键的登记镜像（[_ensureProcessMirrors]）；
   /// 历史段不重分桶（用户改设置只影响之后写入）。
   static const int statDayResetHourMin = 0;
   static const int statDayResetHourMax = 23;
@@ -8206,8 +8246,8 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 一周从星期几开始（[DateTime.weekday]，1 = 周一 … 7 = 周日；缺省周一）。AppModel
-  /// 把它镜像到 `StatWindow.weekStartDay`（与日界同一种做法），窗口谓词不各自读偏好。
+  /// 一周从星期几开始（[DateTime.weekday]，1 = 周一 … 7 = 周日；缺省周一）。
+  /// `StatWindow.weekStartDay` 是它的登记镜像（与日界同一条），窗口谓词不各自读偏好。
   int get statWeekStart {
     final Object? raw = getPref('stats_week_start', defaultValue: 1);
     final int day = raw is int ? raw : DateTime.monday;
@@ -8360,6 +8400,7 @@ class PreferencesRepository extends ChangeNotifier
   static const int _kGoalMinutesMax = 24 * 60;
   static const int _kGoalCountMax = 1000000;
 
+  @rawPrefAccess
   int _goal(String key, int max) =>
       (getPref(key, defaultValue: 0) as int).clamp(0, max);
 

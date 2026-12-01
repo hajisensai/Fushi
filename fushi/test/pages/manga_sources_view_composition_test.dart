@@ -120,7 +120,7 @@ void main() {
       // AppModel.mihonManager 在没有 Mihon 宿主的平台（iOS）抛 UnsupportedError：读它之前必须有门。
       expect(
         sources,
-        contains('if (!MihonRuntimeFactory.isSupported) return;'),
+        contains('if (!OnlineSourceKind.manga.isAvailable) return;'),
         reason: '不设门就会在 iOS 上抛 UnsupportedError，视图直接白屏',
       );
       expect(
@@ -143,7 +143,7 @@ void main() {
       ]);
       expect(
         discovery,
-        contains('if (!MihonRuntimeFactory.isSupported) return;'),
+        contains('if (!OnlineSourceKind.manga.isAvailable) return;'),
         reason: '同上：iOS 上不得触碰 AppModel.mihonManager',
       );
       expect(

@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
@@ -238,7 +239,7 @@ Future<void> _seedSettledBook(
   );
   await db.setSyncBaseline(
     sanitizeTtuFilename(title),
-    progressBaselineDimensionOf(backend),
+    kFileBoxProgressDimension,
     1000,
   );
   backend.folders[backend.folderOf(title)] = <String, Object?>{
@@ -271,6 +272,9 @@ class _CountingAssetBackend extends FakeSyncBackend {
     return super.getJsonAsset(assetId);
   }
 }
+
+/// 只跑合集这一个清单类种类（显式选集）。
+const Set<SyncKindId> _collectionsOnly = <SyncKindId>{SyncKindId.collections};
 
 void main() {
   late Directory work;
@@ -463,12 +467,10 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: true,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.audiobookFiles,
+      },
     );
 
     setUp(() async {
@@ -587,12 +589,7 @@ void main() {
       audioDatabaseRoot: work,
       tempDir: work,
       deviceId: deviceId,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
       remoteManifestMirror: DirectoryAggregatePeerSnapshotCache(
         () async => Directory('${work.path}/mirror_$deviceId'),
       ),
@@ -620,13 +617,13 @@ void main() {
       final int fav = await dbA.createMediaCollection('Fav');
       await dbA.addToCollection(fav, MediaKind.epub, 'x');
       await tick();
-      await orchFor(dbA, a, 'devA').syncCollections(SyncRunReport());
+      await orchFor(dbA, a, 'devA').runKinds(SyncRunReport(), _collectionsOnly);
       await tick();
 
       Future<int> syncB() async {
         b.jsonDownloads = 0;
         final SyncRunReport r = SyncRunReport();
-        await orchFor(dbB, b, 'devB').syncCollections(r);
+        await orchFor(dbB, b, 'devB').runKinds(r, _collectionsOnly);
         expect(r.errors, isEmpty, reason: r.errors.join(' | '));
         await tick();
         return b.jsonDownloads;
@@ -647,7 +644,7 @@ void main() {
       // A 改了合集：版本变了，B 必须重下并看到新成员。
       await dbA.addToCollection(fav, MediaKind.epub, 'y');
       await tick();
-      await orchFor(dbA, a, 'devA').syncCollections(SyncRunReport());
+      await orchFor(dbA, a, 'devA').runKinds(SyncRunReport(), _collectionsOnly);
       await tick();
       expect(await syncB(), 1);
       expect(

@@ -203,9 +203,12 @@ extension _VideoLookupMining on _VideoFushiPageState {
   })
   _resolveVideoMiningRange(VideoPlayerController controller) {
     final CardSourceLink? restored = widget.sourceReview;
-    final (String currentUid, int currentEpisode) = _isRemote
-        ? _remotePositionKeyForIndex(_currentEpisode)
-        : (_activeBookUid, 0);
+    final EpisodeProgressKey(
+      uid: String currentUid,
+      episodeIndex: int currentEpisode,
+    ) = _isRemote
+        ? _currentProgressKey
+        : EpisodeProgressKey(_activeBookUid, 0);
     if (restored?.startMs != null &&
         restored?.endMs != null &&
         restored?.uid == currentUid &&
@@ -740,12 +743,16 @@ extension _VideoLookupMining on _VideoFushiPageState {
       volume: controller.muted ? 0 : controller.requestedVolume,
       webBackend: controller.isWebBackend,
     );
-    final int episode = _playingEpisodeIndex;
     final String episodeScope = _playingEpisodeScope;
     final SourceReviewSession? reviewSession = _sourceReviewSession;
-    final (String sourceUid, int sourceEpisode) = _isRemote
-        ? _remotePositionKeyForIndex(episode)
-        : (_activeBookUid, 0);
+    final EpisodeProgressKey(
+      uid: String sourceUid,
+      episodeIndex: int sourceEpisode,
+    ) = _isRemote
+        ? _currentProgressKey
+        : EpisodeProgressKey(_activeBookUid, 0);
+    // 向 host 取指纹带的集序号：这一程身份里那一份（与取流同源），不拿断点键的集号顶。
+    final HostEpisodeIndex sourceHostEpisode = _currentHostEpisodeIndex;
     final String sourceId =
         reviewSession?.link.sourceId ?? CardSourceLink.newSourceId();
     final String? localSourcePath = controller.videoPath;
@@ -787,7 +794,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         try {
           fingerprint = await hostFingerprints.fetchRemoteVideoFingerprint(
             sourceUid,
-            episodeIndex: sourceEpisode,
+            episodeIndex: sourceHostEpisode,
           );
         } on Object catch (error, stack) {
           ErrorLogService.instance.log(
@@ -993,9 +1000,10 @@ extension _VideoLookupMining on _VideoFushiPageState {
     // 补丁）按指纹接受自签流抽音频/帧，绕过「Protocol not found」。非 Fushi host（本地 /
     // YouTube / 直链）为 null，不钉扎。
     final RemoteVideoClient? remoteClient = _effectiveRemoteClient;
-    final String? mediaSourceTlsPin = remoteClient is InterconnectSyncBackend
-        ? remoteClient.activeFingerprintSha256
-        : null;
+    final InterconnectSyncBackend? remoteHost = interconnectHostOf(
+      remoteClient,
+    );
+    final String? mediaSourceTlsPin = remoteHost?.activeFingerprintSha256;
     // BUG-1004：互联 host（LAN Fushi 库）远端流——注入「host 端裁音频段」裁切器：host 用
     // 本地文件裁好句子音频再经已鉴权/钉扎的下载通道回传，client 全程不用 ffmpeg 抓远端流，
     // 从根上绕开 client ffmpeg 打不开 host 自签 https/token 流的整类失败（BUG-891 pin 路径
@@ -1009,8 +1017,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
       required String outputPath,
     })?
     remoteAudioClipper;
-    if (remoteClient is InterconnectSyncBackend && remoteInfo != null) {
-      final InterconnectSyncBackend backend = remoteClient;
+    if (remoteHost != null && remoteInfo != null) {
+      final InterconnectSyncBackend backend = remoteHost;
       final String remoteId = remoteInfo.id;
       final int ac = mediaCompression.audioChannels;
       final String bitrate = mediaCompression.audioBitrate;
@@ -1027,7 +1035,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 dest,
                 startMs: startMs,
                 endMs: endMs,
-                episodeIndex: episode,
+                episodeIndex: sourceHostEpisode,
                 audioStreamIndex: audioStreamIndex,
                 audioStreamCount: audioStreamCount,
                 audioChannels: ac,

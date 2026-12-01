@@ -97,7 +97,9 @@ class AdminContext {
   /// 识别过的作品，`scan_scrape: false` 时补刮器自己短路；已有批次在跑时本轮不发
   /// 批次，门空了由补刮器兑现。
   void _scrapeAfterScan() {
-    if (!config.libraries.any((LibraryRootConfig l) => l.kind == 'video')) {
+    if (!config.libraries.any(
+      (LibraryRootConfig l) => l.kind == SourceLibraryKind.video,
+    )) {
       return;
     }
     final ServerVideoScrape? scrape = host.videoScrape;

@@ -69,10 +69,11 @@ import 'package:fushi/src/media/manga/library/manga_adjacent_chapter.dart';
 import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
+import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
+import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
@@ -427,6 +428,19 @@ const List<ShortcutScope> _kMangaMouseLadder = <ShortcutScope>[
   ShortcutScope.universal,
   ShortcutScope.global,
 ];
+
+/// 漫画打开流程里的预期失败：卡片来源没带章节身份、条目没有章节、章节解析出零页。
+///
+/// 是源站 / 条目数据的运行期状态，不是编程错误：打开流程的 `on Exception` 错误边界接住它，记日志后进
+/// 「加载失败」态 / 失败 toast。
+final class MangaOpenException implements Exception {
+  const MangaOpenException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'MangaOpenException: $message';
+}
 
 /// Serializes burst page-turn input across asynchronous WebView window loads.
 ///
@@ -2173,6 +2187,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     setState(() {});
   }
 
+  /// 来源回看结束、转为正常阅读：把正在看的这一章记成书架的当前章，再落一次进度。两步各自是
+  /// 一次导航边界（[guardMangaChapterNavigation]）：章已被源刷新移出章表时选章失败、给提示，
+  /// 进度照样落。
   Future<void> _continueSourceReading() async {
     final OnlineMangaLibraryService? service = _shelfLibraryService;
     final OnlineMangaLibraryEntry? entry = _shelfEntry;
@@ -2180,13 +2197,22 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         entry != null &&
         _shelfChapterIndex >= 0 &&
         _shelfChapterIndex < entry.chapters.length) {
-      await service.selectChapter(
-        bookKey: widget.bookKey,
-        entry: entry,
-        chapterKey: entry.chapters[_shelfChapterIndex].key,
+      final String chapterKey = entry.chapters[_shelfChapterIndex].key;
+      await guardMangaChapterNavigation(
+        'continueSourceReading',
+        () => service.selectChapter(
+          bookKey: widget.bookKey,
+          entry: entry,
+          chapterKey: chapterKey,
+        ),
+        mounted: () => mounted,
       );
     }
-    await _flushPosition();
+    await guardMangaChapterNavigation(
+      'continueSourceReading.flush',
+      _flushPosition,
+      mounted: () => mounted,
+    );
   }
 
   @override
@@ -2901,7 +2927,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       if (!_sourceLocatorApplied &&
           widget.sourceReview != null &&
           widget.sourceReview!.chapterId == null) {
-        throw StateError('The card source has no chapter identity');
+        throw const MangaOpenException(
+          'The card source has no chapter identity',
+        );
       }
       if (!_sourceLocatorApplied && widget.sourceReview?.chapterId != null) {
         chapterIndex = entry.chapters.indexWhere(
@@ -2910,7 +2938,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         );
       }
       if (chapterIndex < 0) {
-        throw StateError('The manga has no chapters');
+        throw const MangaOpenException('The manga has no chapters');
       }
       // 一次性目录迁移：旧条目从 `<runtimeRoot>/library` / `fushi_books` 搬进
       // 下载根 `<下载根>/manga/<bookKey>`，章目录才有地方落。
@@ -2932,7 +2960,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         chapterIndex: chapterIndex,
         explicitInitialPage: explicitPage,
       );
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.loadOnlineShelf',
         error,
@@ -3089,7 +3117,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         entry: entry,
         chapter: chapter,
       );
-      if (pages.isEmpty) throw StateError('The chapter has no pages');
+      if (pages.isEmpty) {
+        throw const MangaOpenException('The chapter has no pages');
+      }
       if (!mounted) return true;
       final OnlineMangaPageCancellable? cancellable =
           adapter is OnlineMangaPageCancellable
@@ -3168,7 +3198,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         streaming: true,
       );
       return true;
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       await pendingSession?.close();
       ErrorLogService.instance.log(
         'MangaFushiPage.openStreamingChapter',
@@ -3178,9 +3208,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       if (mounted) {
         FushiToast.show(
           // 原始异常已进上面的错误日志；toast 只给归一后的短句。
-          msg: error is OnlineMangaUnavailable
-              ? error.userMessage
-              : describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -3256,7 +3284,21 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
   }
 
-  Future<void> _reloadIfCurrentChapterArrived() async {
+  /// 下载表每变一次就试一次：同一章同一种失败只提示一次（[_arrivedReloadNotice]），日志每次照记。
+  Future<void> _reloadIfCurrentChapterArrived() => guardMangaChapterNavigation(
+    'reloadArrivedChapter',
+    _reloadIfCurrentChapterArrivedUnguarded,
+    mounted: () => mounted,
+    notice: _arrivedReloadNotice,
+    noticeScope: _shelfChapterKey ?? '',
+    // 这一章装上了（不再是「本章未下载」态）：之前记下的失败作废，以后它再失败照常提示。
+    succeeded: () => mounted && !_chapterNotDownloaded,
+  );
+
+  final MangaNavigationNoticeOnce _arrivedReloadNotice =
+      MangaNavigationNoticeOnce();
+
+  Future<void> _reloadIfCurrentChapterArrivedUnguarded() async {
     final OnlineMangaLibraryService? service = _shelfLibraryService;
     final OnlineMangaLibraryEntry? entry = _shelfEntry;
     final EpubBookRow? row = _bookRow;
@@ -3294,7 +3336,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         _payload?.ocr,
         localEngineSignature: p.basename(cacheDir),
       );
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.relayoutCheck',
         error,
@@ -3364,7 +3406,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           );
         }
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.recoverIncrementalOcrCache',
         error,
@@ -4327,7 +4369,17 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   /// 读到当前章的边界（[delta] > 0 = 想往后翻）。
-  Future<void> _onReachedChapterEdge(int delta) async {
+  ///
+  /// 失败时清空翻页队列：长按 / 连滑撞到章边界时队列里还攒着步数，它们都冲着这次失败的换章去，
+  /// 留着就是每一步再撞一次边界、再失败一次、再弹一次错（换章成功时 [_switchToChapter] 同样清队列）。
+  Future<void> _onReachedChapterEdge(int delta) => guardMangaChapterNavigation(
+    'chapterEdge',
+    () => _onReachedChapterEdgeUnguarded(delta),
+    mounted: () => mounted,
+    onFailure: _turnQueue.clear,
+  );
+
+  Future<void> _onReachedChapterEdgeUnguarded(int delta) async {
     final OnlineMangaLibraryEntry? entry = _shelfEntry;
     if (entry == null || _switchingChapter) return;
     final bool forward = delta > 0;
@@ -4422,16 +4474,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           !_chapterNotDownloaded) {
         _recordProgress();
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       _einkTurnPendingOnWindowReady = false;
-      ErrorLogService.instance.log(
-        'MangaFushiPage.switchChapter',
+      reportMangaChapterNavigationFailure(
+        'switchChapter',
         error,
         stack,
+        mounted: mounted,
       );
-      if (mounted) {
-        FushiToast.show(msg: '$error', severity: ToastSeverity.error);
-      }
     } finally {
       if (mounted) setState(() => _switchingChapter = false);
     }
@@ -5526,7 +5576,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           setState(() {});
           _readAloud._failWaiters(MangaPageTextUnavailableReason.lensDeclined);
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.autoVolumeOcr',
         error,
@@ -5685,7 +5735,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         case MangaStreamOcrUnsupported():
           _readAloud._failWaiters(MangaPageTextUnavailableReason.failed);
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.streamOcr', error, stack);
       _readAloud._failWaiters(MangaPageTextUnavailableReason.failed);
     } finally {
@@ -6230,7 +6280,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         return null;
       }
       return (path: path, dir: dir);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.miningSentenceAudio',
         error,
@@ -6382,7 +6432,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       final File out = File(p.join(dir.path, 'card.${cropped.extension}'));
       await out.writeAsBytes(cropped.bytes, flush: true);
       return (path: out.path, dir: dir);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.cropCover', error, stack);
       if (dir != null) unawaited(_deleteTempDir(dir));
       return null;
@@ -6619,7 +6669,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       // 失败结局一律经 .failed(outcome) 这一个入口，别在各表面散写判据。
       // 失败原因交给弹窗就地说，不另弹 toast（见 MinePopupResult.message）。
       return MinePopupResult.failed(outcome, message: described.message);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('MangaFushiPage.onMineFromPopup', e, stack);
       return const MinePopupResult();
     } finally {
@@ -7160,7 +7210,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   ///
   /// 列表复用作品页那一份 [MangaChapterList]：两处对「已读怎么显示、当前章怎么
   /// 高亮、排序默认哪个方向」的答案必须一致，各写一份必然漂移。
-  Future<void> _showChapterPicker() async {
+  Future<void> _showChapterPicker() => guardMangaChapterNavigation(
+    'chapterPicker',
+    _showChapterPickerUnguarded,
+    mounted: () => mounted,
+  );
+
+  Future<void> _showChapterPickerUnguarded() async {
     final OnlineMangaLibraryEntry? entry = _shelfEntry;
     final EpubBookRow? row = _bookRow;
     if (entry == null || row == null) return;
@@ -7305,7 +7361,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           await appModel.database.setMangaReaderOverride(row.uid, value);
           try {
             await _reapplyReaderPreferences();
-          } on Object catch (error, stack) {
+          } on Exception catch (error, stack) {
             ErrorLogService.instance.log(
               'MangaFushiPage.readerSettingsApply',
               error,
@@ -7333,7 +7389,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           }
           try {
             await _reapplyReaderPreferences();
-          } on Object catch (error, stack) {
+          } on Exception catch (error, stack) {
             ErrorLogService.instance.log(
               'MangaFushiPage.readerSettingsApply',
               error,
@@ -7506,7 +7562,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           );
         }
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaFushiPage.devicePreferences',
         error,
@@ -7686,7 +7742,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               if (!mounted) return;
               try {
                 await _reapplyReaderPreferences();
-              } on Object catch (error, stack) {
+              } on Exception catch (error, stack) {
                 ErrorLogService.instance.log(
                   'MangaFushiPage.quickSettingsApply',
                   error,
@@ -7705,7 +7761,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   /// 底栏上一章 / 下一章：与翻过章节边界同一判据（[_adjacentChapterIndex]，
   /// 尊重「跳过已读 / 重复」），但**不**记已读——按钮是跳转，不是读完。
-  Future<void> _goToAdjacentChapter({required bool forward}) async {
+  Future<void> _goToAdjacentChapter({required bool forward}) =>
+      guardMangaChapterNavigation(
+        'adjacentChapter',
+        () => _goToAdjacentChapterUnguarded(forward: forward),
+        mounted: () => mounted,
+      );
+
+  Future<void> _goToAdjacentChapterUnguarded({required bool forward}) async {
     if (_shelfEntry == null || _switchingChapter) return;
     final int? target = await _adjacentChapterIndex(forward: forward);
     if (!mounted) return;
@@ -7881,7 +7944,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     Map<dynamic, dynamic> hit,
   ) async {
     final _MangaHitSentence? target = _hitSentenceAt(hit);
-    if (target == null || appModel.isMigrationReadonly) return null;
+    if (target == null || appModel.database.writeGate.isReadonly) {
+      return null;
+    }
     final bool known = await mangaAudioHasLineAt(
       appModel,
       bookKey: widget.bookKey,
@@ -9418,7 +9483,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 跳到书签：同章（或本地卷）跳页；在线其它章先存当前章进度再换章落页（
   /// [_switchToChapter] 内部先 `_saveCurrentChapterState`）；章已不在列表里给
   /// 提示、不跳。
-  Future<void> _jumpToBookmark(Bookmark bookmark) async {
+  Future<void> _jumpToBookmark(Bookmark bookmark) =>
+      guardMangaChapterNavigation(
+        'bookmarkJump',
+        () => _jumpToBookmarkUnguarded(bookmark),
+        mounted: () => mounted,
+      );
+
+  Future<void> _jumpToBookmarkUnguarded(Bookmark bookmark) async {
     final OnlineMangaLibraryEntry? entry = _shelfEntry;
     final MangaBookmarkJump jump = resolveMangaBookmarkJump(
       bookmark,

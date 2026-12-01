@@ -599,45 +599,48 @@ void main() {
       );
     });
 
-    test('互联后端**每一个** WebDavOps 都声明了自己的凭据语义（源码守卫）', () {
-      // 漏一处 = 那条路径上的 401 又变回「登录已过期」。互联侧的构造点会随功能
-      // 增加（探测/暂定句柄/已解析会话/测试连接…），故按出现次数配对扫描，而不是
-      // 钉死行号。
+    test('互联后端的 401 只有两个出口，都声明了凭据语义（源码守卫）', () {
+      // 漏一处 = 那条路径上的 401 又变回「登录已过期」。架构重构 B4 之后后端不再自建
+      // WebDavOps：请求全经 InterconnectHostChannel，401 只可能从两处变成 SyncAuthError
+      // ——通道报 authRejected（`_throwChannelFailure`），或端点代码拿到 401 应答后过
+      // `_checkStatus`。
       final String src = maskComments(
-        File('lib/src/sync/interconnect_sync_backend.dart').readAsStringSync(),
+        <String>[
+          File(
+            'lib/src/sync/interconnect_sync_backend.dart',
+          ).readAsStringSync(),
+          for (final FileSystemEntity e in Directory(
+            'lib/src/sync/interconnect_sync_backend',
+          ).listSync())
+            if (e is File && e.path.endsWith('.dart')) e.readAsStringSync(),
+        ].join('\n'),
       );
-      final int constructions = 'WebDavOps('.allMatches(src).length;
-      final int declared =
-          'unauthorizedKind: SyncAuthFailureKind.pairingRejected'
-              .allMatches(src)
-              .length;
-      // 下限只防「文件改名/扫描面丢了」导致的空扫描恒真。XVEF3huDTF 把暂定句柄与
-      // 已解析句柄两处收进唯一构造点 `_sessionOps`，构造点由 5 处合并为 4 处
-      // （默认探测 / 钉指纹探测 / _sessionOps / testConnection）——凭据语义覆盖不变。
+      expect('WebDavOps('.allMatches(src).length, 0, reason: '后端不自建传输');
       expect(
-        constructions,
-        greaterThanOrEqualTo(4),
-        reason: '互联后端至少有 4 处 WebDavOps 构造点',
-      );
-      expect(
-        RegExp(r'_sessionOps\(').allMatches(src).length,
-        greaterThanOrEqualTo(3),
-        reason: '暂定句柄与解析后句柄都必须经 _sessionOps 构造（定义 + 两处调用）',
+        'checkSyncHttpStatus('.allMatches(src).length,
+        1,
+        reason: '状态码 → 同步错误只经 _checkStatus 这一处',
       );
       expect(
-        declared,
-        constructions,
-        reason:
-            '有 WebDavOps 构造点没声明 unauthorizedKind —— '
-            '那条路径上的对端 401 会重新被说成「登录已过期」',
+        'unauthorizedKind: SyncAuthFailureKind.pairingRejected'
+            .allMatches(src)
+            .length,
+        1,
+        reason: '_checkStatus 必须声明 401 = 配对被拒',
+      );
+      expect(
+        RegExp(
+          r'case InterconnectChannelFailure\.authRejected:[\s\S]{0,400}?'
+          r'SyncAuthFailureKind\.pairingRejected',
+        ).hasMatch(src),
+        isTrue,
+        reason: '通道的 authRejected 必须翻成配对被拒',
       );
     });
 
     test('互联的 POST 传输层同样带类型（远程查词/制卡的 401）', () {
       final String src = maskComments(
-        File(
-          'lib/src/sync/interconnect_post_transport.dart',
-        ).readAsStringSync(),
+        File('lib/src/sync/interconnect_host_fanout.dart').readAsStringSync(),
       );
       expect(src, contains('kind: SyncAuthFailureKind.pairingRejected'));
     });

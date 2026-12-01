@@ -21,6 +21,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// PR #997 给「下载」「查词」加模块开关后，`_HomePageState._selectTab` 新增
@@ -166,6 +167,7 @@ Future<_HomeShellAppModel> _pumpHome(
         ..populateLanguages()
         ..populateMediaTypes()
         ..populateMediaSources();
+  wireMemoryHost(appModel, await openMemoryHost(tester: tester));
 
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('window_manager'),

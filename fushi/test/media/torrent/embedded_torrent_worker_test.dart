@@ -352,15 +352,15 @@ void main() {
     addTearDown(client.dispose);
 
     final EmbeddedTorrentBackendProxy backend = client.backendView();
-    expect(backend.pauseControlAvailable, isTrue);
-    expect(backend.detailAvailable, isFalse);
+    expect(backend.capabilities.has(TorrentEngineFeature.pause), isTrue);
+    expect(backend.capabilities.has(TorrentEngineFeature.detail), isFalse);
 
     final List<TorrentSnapshot> before = await backend.listTorrents();
     expect(before.map((TorrentSnapshot t) => t.hash), <String>[_torrentId]);
-    expect(before.single.state, 'downloading');
+    expect(before.single.phase, TorrentPhase.downloading);
 
     expect(await backend.pauseTorrent(_torrentId), isTrue);
-    expect((await backend.listTorrents()).single.state, 'pausedDL');
+    expect((await backend.listTorrents()).single.phase, TorrentPhase.paused);
 
     backend.close();
     expect(await backend.listTorrents(), isEmpty);
@@ -430,7 +430,7 @@ void main() {
         ))!;
     addTearDown(client.dispose);
 
-    await client.flushResumeForExit(<String>{_torrentId});
+    await client.flushResumeForExit();
     final List<String> calls = await client.runForTesting(_readCalls);
     expect(
       calls,
@@ -459,7 +459,7 @@ void main() {
     final EmbeddedTorrentBackendProxy backend = client.backendView();
     expect(await backend.listTorrents(), hasLength(1));
 
-    await client.dispose(keepIds: <String>{_torrentId});
+    await client.dispose();
     await client.dispose(); // 幂等
     expect(client.isClosed, isTrue);
     await expectLater(
@@ -469,7 +469,7 @@ void main() {
     expect(await backend.listTorrents(), isEmpty);
     expect(await backend.pauseTorrent(_torrentId), isFalse);
     // 关闭后再刷退出 flush 是 no-op（关闭与退出竞发）。
-    await client.flushResumeForExit(null);
+    await client.flushResumeForExit();
   });
 
   test('对 config 的上传策略下发经工作 isolate 落到 C ABI', () async {
@@ -559,7 +559,7 @@ void main() {
             _args(dir),
             factory: _markedHostFactory,
           ))!;
-      await client.dispose(keepIds: <String>{_torrentId});
+      await client.dispose();
       // 关闭应答排在 session 真正关掉之后。
       expect(_destroyMarks(dir), 1);
       await client.closed.timeout(const Duration(seconds: 10));

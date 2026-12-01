@@ -49,8 +49,10 @@ import 'package:fushi_engine/media/manga/manga_archive_probe.dart'
     show looksLikeImageArchiveInBackground;
 import 'package:fushi_engine/media/manga/manga_folder_plan.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
-import 'package:fushi_engine/media/source_library/book_library_prune.dart'
-    show listEpubSourceFiles;
+import 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
+    show ScanBookItem, classifyLocalSourceDirectory, listLocalSourceEntries;
+import 'package:fushi_engine/media/library_scan/source_file_system.dart'
+    show SourceFileEntry;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show kMangaOcrOutDirName, kMangaOcrOutputFileName;
 import 'package:fushi_engine/utils/archive/archive_volumes.dart';
@@ -150,11 +152,10 @@ Future<AutoImportRoute> routeAutoImport(
 }) async {
   final FileSystemEntityType type = FileSystemEntity.typeSync(path);
   if (type == FileSystemEntityType.directory) {
+    // 与库扫描同一份列目录 + 过滤（垃圾条目 / 下载暂存目录不参与路由，BUG-5658）。
     final List<String> files = <String>[
-      for (final FileSystemEntity e in Directory(
-        path,
-      ).listSync(recursive: true, followLinks: false))
-        if (e is File &&
+      for (final SourceFileEntry e in await listLocalSourceEntries(path))
+        if (!e.isDirectory &&
             !p
                 .split(p.relative(e.path, from: path))
                 .contains(kMangaOcrOutDirName))
@@ -317,8 +318,17 @@ class _Importer {
   static List<String>? _one(String? key) => key == null ? null : <String>[key];
 
   Future<List<ImportItem>> epub(String path) async {
+    // 目录：与库扫描同一份列目录 + 过滤 + 归类判据（垃圾条目 / 下载暂存目录不算书，
+    // BUG-5658）；服务端不收 PDF（与库根扫描同一项宿主能力）。
     final List<String> files = FileSystemEntity.isDirectorySync(path)
-        ? await listEpubSourceFiles(Directory(path))
+        ? (<String>[
+            for (final ScanBookItem item in (await classifyLocalSourceDirectory(
+              path,
+              kind: SourceLibraryKind.book,
+              includePdf: false,
+            )).plan.books)
+              item.bookPath,
+          ]..sort())
         : <String>[path];
     if (files.isEmpty) {
       return <ImportItem>[
@@ -366,10 +376,8 @@ class _Importer {
     }
     final MangaFolderPlan plan = planMangaFoldersInDirectory(Directory(path));
     final List<String> extras = <String>[
-      for (final FileSystemEntity e in Directory(
-        path,
-      ).listSync(recursive: true, followLinks: false))
-        if (e is File &&
+      for (final SourceFileEntry e in await listLocalSourceEntries(path))
+        if (!e.isDirectory &&
             (_kMangaArchiveExtensions.contains(_ext(e.path)) ||
                 _isMangaJson(e.path)) &&
             !p

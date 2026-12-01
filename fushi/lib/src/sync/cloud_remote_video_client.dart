@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -77,9 +78,11 @@ class CloudRemoteVideoClient implements RemoteVideoSource {
       kSyncVideosManifestName,
     );
     if (asset == null) return const <RemoteVideoManifestEntry>[];
-    final Object? json = await backend.getJsonAsset(asset.id);
-    if (json == null) return const <RemoteVideoManifestEntry>[];
-    return RemoteVideoManifest.fromJson(json).videos;
+    return await backend.readJsonAsset(
+          asset.id,
+          (Object? json) => RemoteVideoManifest.fromJson(json).videos,
+        ) ??
+        const <RemoteVideoManifestEntry>[];
   }
 
   /// [RemoteVideoSource] 视图：把云清单条目适配成库页主网格消费的 [RemoteVideoInfo]。
@@ -222,7 +225,7 @@ class CloudStreamVideoClient extends RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final AssetEntry asset = await _videoAsset(id);
     await _preflight(asset.id);
@@ -281,7 +284,7 @@ class CloudStreamVideoClient extends RemoteVideoClient {
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     throw SyncBackendError('cloud videos have no server-side subtitles: $id');
@@ -291,7 +294,7 @@ class CloudStreamVideoClient extends RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   /// 云盘没有服务端断点可上报；本机 prefs 已由播放页写好。
@@ -300,6 +303,6 @@ class CloudStreamVideoClient extends RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

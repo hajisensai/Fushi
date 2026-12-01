@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:drift/isolate.dart' show DriftIsolate;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart';
@@ -84,14 +83,14 @@ final class AggregateSyncOwner {
   /// 为 [db] 起一个后台所有者。用完必须 [close]（放在 finally 里）。
   static Future<AggregateSyncOwner> spawn(FushiDatabase db) async {
     if (debugAggregateSyncOwnerInline) return AggregateSyncOwner._inline(db);
-    final DriftIsolate connection = await db.backgroundConnection();
+    final FushiSharedConnection connection = await db.backgroundConnection();
     final ReceivePort replies = ReceivePort(
       '$kAggregateSyncOwnerDebugName/replies',
     );
     final ReceivePort exit = ReceivePort('$kAggregateSyncOwnerDebugName/exit');
     final Isolate isolate;
     try {
-      isolate = await spawnOwnedIsolate<(SendPort, DriftIsolate)>(
+      isolate = await spawnOwnedIsolate<(SendPort, FushiSharedConnection)>(
         _ownerMain,
         (replies.sendPort, connection),
         debugName: kAggregateSyncOwnerDebugName,
@@ -172,11 +171,11 @@ final class AggregateSyncOwner {
   Isolate? get isolateForTesting => _isolate;
 }
 
-Future<void> _ownerMain((SendPort, DriftIsolate) args) async {
-  final (SendPort replies, DriftIsolate connection) = args;
+Future<void> _ownerMain((SendPort, FushiSharedConnection) args) async {
+  final (SendPort replies, FushiSharedConnection connection) = args;
   final FushiDatabase db;
   try {
-    db = FushiDatabase.shared(await connection.connect());
+    db = await connection.open();
   } catch (e, stack) {
     IsolateReply.sendError(replies, _kStartupFailure, e, stack);
     return;

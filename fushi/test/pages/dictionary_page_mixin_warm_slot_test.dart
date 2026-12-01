@@ -10,6 +10,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-094: the video player seeds one persistent hidden warm popup slot and
@@ -138,6 +139,16 @@ class MixinHostPageState extends ConsumerState<MixinHostPage>
   }
 }
 
+/// [wrap] 之前给替身接上内存偏好（AppModel 的偏好 getter 装载前读会抛）。
+Future<Widget> ensuredWrap(
+  WidgetTester tester,
+  AppModel appModel,
+  GlobalKey<MixinHostPageState> key,
+) async {
+  await ensureMemoryPrefs(appModel, tester: tester);
+  return wrap(appModel, key);
+}
+
 Widget wrap(AppModel appModel, GlobalKey<MixinHostPageState> key) {
   return ProviderScope(
     overrides: [
@@ -154,6 +165,8 @@ Widget wrap(AppModel appModel, GlobalKey<MixinHostPageState> key) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
 
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -162,7 +175,9 @@ void main() {
     WidgetTester tester,
   ) async {
     final key = GlobalKey<MixinHostPageState>();
-    await tester.pumpWidget(wrap(MixinTestAppModel(), key));
+    await tester.pumpWidget(
+      await ensuredWrap(tester, MixinTestAppModel(), key),
+    );
     key.currentState!.seedWarmSlot();
     await tester.pump();
 
@@ -192,7 +207,8 @@ void main() {
     (WidgetTester tester) async {
       final key = GlobalKey<MixinHostPageState>();
       await tester.pumpWidget(
-        wrap(
+        await ensuredWrap(
+          tester,
           MixinTestAppModel(
             results: <DictionaryEntry>[
               DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
@@ -244,7 +260,8 @@ void main() {
     (WidgetTester tester) async {
       final key = GlobalKey<MixinHostPageState>();
       await tester.pumpWidget(
-        wrap(
+        await ensuredWrap(
+          tester,
           MixinTestAppModel(
             results: <DictionaryEntry>[
               DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
@@ -287,7 +304,9 @@ void main() {
     'reuseWarmSlot drops nested children but keeps the warm WebView',
     (WidgetTester tester) async {
       final key = GlobalKey<MixinHostPageState>();
-      await tester.pumpWidget(wrap(MixinTestAppModel(), key));
+      await tester.pumpWidget(
+        await ensuredWrap(tester, MixinTestAppModel(), key),
+      );
       key.currentState!.seedWarmSlot();
       await tester.pump();
 
@@ -314,7 +333,9 @@ void main() {
   ) async {
     // Mirrors low-memory mode (no seed): a fresh entry is created each lookup.
     final key = GlobalKey<MixinHostPageState>();
-    await tester.pumpWidget(wrap(MixinTestAppModel(), key));
+    await tester.pumpWidget(
+      await ensuredWrap(tester, MixinTestAppModel(), key),
+    );
     await tester.pump();
 
     final state = key.currentState!;
@@ -331,7 +352,8 @@ void main() {
     (WidgetTester tester) async {
       final key = GlobalKey<MixinHostPageState>();
       await tester.pumpWidget(
-        wrap(
+        await ensuredWrap(
+          tester,
           MixinTestAppModel(
             results: <DictionaryEntry>[
               DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),

@@ -34,7 +34,9 @@ class _FakeAppModel extends ChangeNotifier implements AppModel {
   @override
   bool isDictionaryInstalledOnDisk(String name) => true;
   @override
-  Future<void> refreshPrefCache() async {}
+  Future<void> refreshPrefCache([
+    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
+  ]) async {}
   @override
   Future<void> reloadDictionariesFromDb() => gate.future;
   @override

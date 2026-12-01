@@ -6,6 +6,7 @@
 /// 业务逻辑。纯 Dart：app、CLI、服务端都能依赖。
 library;
 
+import 'dart:async';
 import 'package:fushi_cli/src/ctl_routes.dart';
 import 'package:fushi_cli/src/ops/op_spec.dart';
 
@@ -90,6 +91,8 @@ class OpParam {
     this.role = OpParamRole.plain,
     this.httpOnly = false,
     this.min,
+    this.blankIsValue = false,
+    this.modelGuard,
   });
 
   const OpParam.string(
@@ -271,6 +274,16 @@ class OpParam {
   /// 数字参数的下限（含）：小于它在 [OpArgs.parse] 回 400。不进线上 schema。
   final int? min;
 
+  /// 字符串参数：空串是一个有意义的值（「空 = 跟随默认」这类），不当「没给」。
+  /// 用 [OpArgs.rawText] 读。不进线上 schema。
+  final bool blankIsValue;
+
+  /// 只约束**模型**发起的调用的取值门（[OpArgs.parse] 在 `fromModel` 时对给了的值
+  /// 求值，返回非 null 就以它拒绝）：模型自己拼出来会造成撤销不了的后果、而用户
+  /// 亲手给就是用户意图的那类值（如带 tracker 地址的磁力链接）。判据写在参数声明
+  /// 上，实现与转发层都不再各判一遍。不进线上 schema。
+  final CtlFailure? Function(String value)? modelGuard;
+
   Map<String, Object?> toJsonSchema() => <String, Object?>{
     'type': type.schemaType,
     'description': description,
@@ -309,14 +322,63 @@ class OpParam {
 /// 当前能不能用。不可用时带一个短码（`module_disabled` / `store_restricted` /
 /// `platform_unsupported` / `not_configured`…）与可选说明。
 class OpAvailability {
-  const OpAvailability.available() : code = null, message = null;
-  const OpAvailability.unavailable(String this.code, [this.message]);
+  const OpAvailability.available()
+    : code = null,
+      message = null,
+      directMessage = null,
+      directReply = null;
+
+  /// [code]：稳定短码（[kOpUnavailableDirectReplies] 的键）；[message]：给模型看的
+  /// 说明（模块名、能力名）；[directMessage]：HTTP 直连面上回给人看的既有文案。
+  const OpAvailability.unavailable(
+    String this.code, [
+    this.message,
+    this.directMessage,
+    this.directReply,
+  ]);
 
   final String? code;
   final String? message;
+  final String? directMessage;
+
+  /// 这一处声明在 HTTP 直连面上的状态码 / 错误短码，顶替 [kOpUnavailableDirectReplies]
+  /// 里按短码查到的那一行（既有路由里同一个短码回过不同状态码的，照原样留着）。
+  final ({int status, String? error})? directReply;
 
   bool get isAvailable => code == null;
+
+  /// 进程内调用器（AI 助手）面的拒绝：一律 422 `rejected`，消息 `code` 或
+  /// `code: 说明`——模型按短码判断该不该换别的操作。
+  CtlFailure toInvokerFailure() =>
+      CtlFailure.rejected('$code${message == null ? '' : ': $message'}');
+
+  /// HTTP 直连面的拒绝：状态码与错误短码按 [kOpUnavailableDirectReplies] 查
+  /// （表里没有的短码回 422 `rejected`），文案是声明处给的 [directMessage]。
+  CtlFailure toDirectFailure() {
+    final ({int status, String? error})? reply =
+        directReply ?? kOpUnavailableDirectReplies[code];
+    return CtlFailure(
+      reply?.status ?? 422,
+      reply == null ? 'rejected' : reply.error ?? code!,
+      directMessage ?? '$code${message == null ? '' : ': $message'}',
+    );
+  }
 }
+
+/// 不可用短码 → HTTP 直连面的状态码与错误短码（`error` 字段；null = 就用不可用短码
+/// 本身）。这张表是 HTTP 面的既有线上契约：模块关闭、存储只读是 422 `rejected`，
+/// 本平台 / 本构建没有这项能力（含上架合规裁掉的）是 501 `unsupported`，联网搜索的
+/// 两种把短码放在 `error` 字段里。进程内调用器面的形状在
+/// [OpAvailability.toInvokerFailure]，两张表各自独立。新短码不登记就是 422 `rejected`。
+const Map<String, ({int status, String? error})> kOpUnavailableDirectReplies =
+    <String, ({int status, String? error})>{
+      'module_disabled': (status: 422, error: 'rejected'),
+      'readonly': (status: 422, error: 'rejected'),
+      'platform_unsupported': (status: 501, error: 'unsupported'),
+      'store_restricted': (status: 501, error: 'unsupported'),
+      'no_search_backend': (status: 422, error: null),
+      'web_search_off': (status: 422, error: null),
+    };
 
 /// 撤销的结果。
 enum OpUndoStatus {
@@ -530,6 +592,7 @@ class FushiOp {
     bool needsUi = false,
     bool confirm = false,
     OpAvailability Function()? availability,
+    CtlCallAvailability? availabilityFor,
     OpUndo? undo,
     bool inProcessOnly = false,
     bool sensitiveResult = false,
@@ -553,9 +616,9 @@ class FushiOp {
            requiresReady: route.requiresReady,
            inProcessOnly: inProcessOnly,
          ),
-         run: route.handler,
          legacyRoute: route,
          availability: availability,
+         availabilityFor: availabilityFor,
          undo: undo,
          taskStatus: taskStatus,
          taskIdOf: taskIdOf,
@@ -567,6 +630,8 @@ class FushiOp {
     OpSpec decl, {
     required OpHandler handler,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
+    CtlCallAvailability? availabilityFor,
     OpUndo? undo,
     Future<OpTaskStatus> Function(String taskId)? taskStatus,
     String? Function(Object? result)? taskIdOf,
@@ -576,6 +641,8 @@ class FushiOp {
          decl,
          run: handler,
          availability: availability,
+         listingAvailability: listingAvailability,
+         availabilityFor: availabilityFor,
          undo: undo,
          taskStatus: taskStatus,
          taskIdOf: taskIdOf,
@@ -585,9 +652,11 @@ class FushiOp {
 
   FushiOp._(
     this.decl, {
-    required OpHandler run,
+    OpHandler? run,
     CtlRoute? legacyRoute,
-    this.availability,
+    OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
+    CtlCallAvailability? availabilityFor,
     this.undo,
     this.taskStatus,
     this.taskIdOf,
@@ -601,17 +670,33 @@ class FushiOp {
         CtlRoute(
           decl.method,
           decl.pattern,
-          // async：参数错误也以 Future 的错误交出去，与实现里抛的同一种形态。
-          (CtlCall call) async => this.run(parse(call)),
+          (CtlCall call) => _execute(call as OpArgs),
           requiresReady: decl.requiresReady,
+          paths: decl.paths,
           op: this,
+          // HTTP 直连给的是原始调用：按声明解析（参数错误在这里 400）；进程内调用方
+          // 给的已经是按本声明解析好的。
+          prepare: (CtlCall call) =>
+              call is OpArgs && identical(call.spec, decl) ? call : parse(call),
         );
+    // 可用性门只声明这一次：接到路由上，由路由的唯一入口（[CtlRoute.invokeWith]）在
+    // 调处理器之前执行——HTTP 直连、进程内调用器、撤销 / 组合全走那一个入口。
+    if (availability != null ||
+        listingAvailability != null ||
+        availabilityFor != null) {
+      route.bindAvailability(
+        availability,
+        listing: listingAvailability,
+        forCall: availabilityFor,
+      );
+    }
   }
 
   /// 声明（[OpSpec.bind] 来路的是 const 声明本身；旧路径的由路由现拼）。
   final OpSpec decl;
 
-  final OpHandler _run;
+  /// [OpSpec] 来路的实现；旧路径为 null（实现就是那条手写路由的处理器）。
+  final OpHandler? _run;
 
   /// [OpSpec.bind] 来路（声明与实现同处，实现用 [OpArgs] 的带类型取值）；false =
   /// 旧路径（实现是手写路由的 handler，自己读 body）。
@@ -639,9 +724,6 @@ class FushiOp {
   bool get inProcessOnly => decl.inProcessOnly;
   bool get sensitiveResult => decl.sensitiveResult;
 
-  /// 平台 / 合规 / 模块开关 / 前置条件。null = 恒可用。
-  final OpAvailability Function()? availability;
-
   final OpUndo? undo;
 
   /// [longRunning] 操作的状态读数：按执行结果里的 taskId 读一次（用现有的状态路由）。
@@ -659,18 +741,43 @@ class FushiOp {
   /// MCP / 远端宿主照旧逐次确认。
   final bool Function()? consentGranted;
 
-  /// 用已解析的参数执行：进程内调用器、撤销、组合操作直接调，[OpSpec] 来路的 HTTP
-  /// 直连经 [route] 解析后也调到这里。[args] 必须是按本操作的声明解析的。
-  ///
-  /// 调实现之前先按 [gates] 判表态参数（[OpArgs.enforceGates]）：需要用户表态而没给
-  /// 的在这里就拒绝，实现不会被执行。
-  Future<Object?> run(OpArgs args) async {
+  /// 用已解析的参数执行：进程内调用器、撤销、组合操作调它。[args] 必须是按本操作的
+  /// 声明解析的。经路由的唯一入口（[CtlRoute.invoke]）：「未就绪」门、可用性门与 HTTP
+  /// 直连同一份。
+  Future<Object?> run(OpArgs args, {bool ready = true}) {
     if (!identical(args.spec, decl)) {
-      throw StateError('$id：参数是按 ${args.spec.id} 的声明解析的');
+      // 与入口同一条约定：错误一律以 Future 的错误交出去，不同步抛。
+      return Future<Object?>.error(
+        StateError('$id：参数是按 ${args.spec.id} 的声明解析的'),
+        StackTrace.current,
+      );
     }
+    return route.invoke(args, ready: ready);
+  }
+
+  /// 同 [run]，参数现取，以进程内调用器的身份（[CtlFace.invoker]：不看参数的可用性门
+  /// 先于 [args] 执行，见 [CtlRoute.invokeWith]）。
+  Future<Object?> runWith(
+    FutureOr<OpArgs> Function() args, {
+    required bool ready,
+  }) => route.invokeWith(
+    () async {
+      final OpArgs call = await args();
+      if (!identical(call.spec, decl)) {
+        throw StateError('$id：参数是按 ${call.spec.id} 的声明解析的');
+      }
+      return call;
+    },
+    ready: ready,
+    face: CtlFace.invoker,
+  );
+
+  /// [OpSpec] 来路的路由处理器：调实现之前先按 [gates] 判表态参数
+  /// （[OpArgs.enforceGates]）——需要用户表态而没给的在这里就拒绝，实现不会被执行。
+  Future<Object?> _execute(OpArgs args) async {
     // 没有表态参数的操作不多绕一轮事件循环：实现与调用方在同一个同步段里开始跑。
     if (gates.isNotEmpty) await args.enforceGates(gates);
-    return _run(args);
+    return _run!(args);
   }
 
   /// 此刻是否已有长期同意（见 [consentGranted]）。
@@ -679,8 +786,10 @@ class FushiOp {
   /// 这次执行结果对应的任务 id（没有返回 null）。
   String? taskIdFrom(Object? result) => (taskIdOf ?? defaultOpTaskIdOf)(result);
 
-  OpAvailability currentAvailability() =>
-      availability?.call() ?? const OpAvailability.available();
+  /// 此刻的可用性（平台 / 合规 / 模块开关 / 前置条件）。门只有路由上那一份声明
+  /// （路由构造处声明的，或本操作构造时绑上去的）：清单与调用器读不看参数的两类门
+  /// （[CtlRoute.listedAvailability]）；HTTP 直连面只求值其中的 [CtlRoute.availability]。
+  OpAvailability currentAvailability() => route.listedAvailability();
 
   FushiOpSpec get spec => FushiOpSpec(
     id: id,
@@ -707,6 +816,12 @@ class FushiOp {
       throw ArgumentError('操作 id 要点分小写：$id');
     }
     if (summary.trim().isEmpty) throw ArgumentError('$id：summary 为空');
+    if (decl.raw || !decl.exposeToAgent) {
+      throw ArgumentError(
+        '$id：${decl.raw ? '原始端点' : '声明了 exposeToAgent: false 的端点'}'
+        '不进操作目录（用 OpSpec.${decl.raw ? 'bindRaw' : 'bindRoute'}）',
+      );
+    }
     validateOpSpec(decl);
     if (longRunning && taskStatus == null) {
       throw ArgumentError(
@@ -761,6 +876,7 @@ class OpDescription {
     this.needsUi = false,
     this.confirm = false,
     this.availability,
+    this.availabilityFor,
     this.undo,
     this.sensitiveResult = false,
     this.installsCode = false,
@@ -779,6 +895,9 @@ class OpDescription {
   final bool needsUi;
   final bool confirm;
   final OpAvailability Function()? availability;
+
+  /// 要看调用参数才能判的可用性（见 [CtlRoute.availabilityFor]）。
+  final CtlCallAvailability? availabilityFor;
   final OpUndo? undo;
 
   /// 见 [FushiOpSpec.sensitiveResult]。
@@ -808,6 +927,7 @@ class OpDescription {
     needsUi: needsUi,
     confirm: confirm,
     availability: availability,
+    availabilityFor: availabilityFor,
     undo: undo,
     sensitiveResult: sensitiveResult,
     installsCode: installsCode,

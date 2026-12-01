@@ -319,7 +319,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       }
       session = s;
       result = await _compute(session, reuse: reuse);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.refresh', e, stack);
       if (!mounted || generation != _queryGeneration) return;
       setState(() {
@@ -969,7 +969,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       if (store == null) return null;
       final SrsNoteView? note = await store.note(row.noteId);
       return note?.field(field.id);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.loadCell', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -993,7 +993,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       final SrsFieldDef? field = _cellField(row, column);
       if (field == null) return;
       await _saveField(row.noteId, field.name, value);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.cellEdit', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -1368,7 +1368,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     final SrsCollection? opened;
     try {
       opened = await readSrsCollection(ref);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.batch.openStore', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -1593,7 +1593,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       _revision++;
       // 原生会话按 id 重读这次写过的行（增量），再按同样的条件重算。
       await _refresh();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.batch.${action.name}', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

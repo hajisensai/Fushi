@@ -1,0 +1,2247 @@
+> GET /api/admin/ai/sessions/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> GET /api/admin/ai/sessions/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no such session"}
+
+> PUT /api/admin/pairing/peers/a/b/owner
+< 400 content-type: application/json; charset=utf-8
+{"error":"owner must be a boolean"}
+
+> PUT /api/admin/pairing/peers/a/b/owner {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/pairing/peers/a/b/owner [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/pairing/peers/a%2Fb/owner
+< 400 content-type: application/json; charset=utf-8
+{"error":"owner must be a boolean"}
+
+> PUT /api/admin/pairing/peers/a%2Fb/owner {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/pairing/peers/a%2Fb/owner [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/pairing/peers/%zz/owner
+< 400 content-type: application/json; charset=utf-8
+{"error":"owner must be a boolean"}
+
+> PUT /api/admin/pairing/peers/%zz/owner {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/pairing/peers/%zz/owner [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/pairing/peers/x%25y/owner
+< 400 content-type: application/json; charset=utf-8
+{"error":"owner must be a boolean"}
+
+> PUT /api/admin/pairing/peers/x%25y/owner {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/pairing/peers/x%25y/owner [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/pairing/peers//owner
+< 400 content-type: application/json; charset=utf-8
+{"error":"owner must be a boolean"}
+
+> PUT /api/admin/pairing/peers//owner {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/pairing/peers//owner [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/pairing/peers/a//owner
+< 400 content-type: application/json; charset=utf-8
+{"error":"owner must be a boolean"}
+
+> PUT /api/admin/pairing/peers/a//owner {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/pairing/peers/a//owner [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> DELETE /api/admin/pairing/peers/a/b
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/a/b {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/a/b [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/a%2Fb
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/a%2Fb {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/a%2Fb [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/%zz
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/%zz {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/%zz [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/x%25y
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/x%25y {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/x%25y [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/ {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/ [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/a/
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/a/ {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/pairing/peers/a/ [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":false}
+
+> DELETE /api/admin/libraries/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/b"}
+
+> DELETE /api/admin/libraries/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/b"}
+
+> DELETE /api/admin/libraries/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/b"}
+
+> DELETE /api/admin/libraries/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/b"}
+
+> DELETE /api/admin/libraries/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/b"}
+
+> DELETE /api/admin/libraries/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/b"}
+
+> DELETE /api/admin/libraries/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library %zz"}
+
+> DELETE /api/admin/libraries/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library %zz"}
+
+> DELETE /api/admin/libraries/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library %zz"}
+
+> DELETE /api/admin/libraries/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library x%y"}
+
+> DELETE /api/admin/libraries/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library x%y"}
+
+> DELETE /api/admin/libraries/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library x%y"}
+
+> DELETE /api/admin/libraries/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library "}
+
+> DELETE /api/admin/libraries/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library "}
+
+> DELETE /api/admin/libraries/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library "}
+
+> DELETE /api/admin/libraries/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/"}
+
+> DELETE /api/admin/libraries/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/"}
+
+> DELETE /api/admin/libraries/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library a/"}
+
+> GET /api/admin/tasks/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/b\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/b\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/b\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/b\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/b\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/b\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"%zz\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"%zz\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"%zz\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"x%y\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"x%y\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"x%y\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> GET /api/admin/tasks/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"task \"a/\" not found (the server restarted since it was started, or it finished long ago)"}
+
+> DELETE /api/admin/jobs/a/b
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/a/b {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/a/b [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/a%2Fb
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/a%2Fb {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/a%2Fb [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/%zz
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/%zz {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/%zz [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/x%25y
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/x%25y {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/x%25y [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/ {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/ [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/a/
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/a/ {bad
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> DELETE /api/admin/jobs/a/ [1]
+< 200 content-type: application/json; charset=utf-8
+{"ok":true}
+
+> POST /api/admin/downloads/a/b/cancel
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a/b/cancel {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a/b/cancel [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a%2Fb/cancel
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a%2Fb/cancel {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a%2Fb/cancel [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/%zz/cancel
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/%zz/cancel {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/%zz/cancel [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/x%25y/cancel
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/x%25y/cancel {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/x%25y/cancel [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads//cancel
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads//cancel {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads//cancel [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a//cancel
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a//cancel {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a//cancel [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a/b/retry
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a/b/retry {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a/b/retry [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a%2Fb/retry
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a%2Fb/retry {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a%2Fb/retry [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/%zz/retry
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/%zz/retry {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/%zz/retry [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/x%25y/retry
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/x%25y/retry {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/x%25y/retry [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads//retry
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads//retry {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads//retry [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a//retry
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a//retry {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/downloads/a//retry [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a/b/subtitles
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a/b/subtitles {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a/b/subtitles [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a%2Fb/subtitles
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a%2Fb/subtitles {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a%2Fb/subtitles [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/%zz/subtitles
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/%zz/subtitles {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/%zz/subtitles [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/x%25y/subtitles
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/x%25y/subtitles {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/x%25y/subtitles [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads//subtitles
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads//subtitles {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads//subtitles [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a//subtitles
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a//subtitles {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> GET /api/admin/downloads/a//subtitles [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a/b
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a/b {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a/b [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a%2Fb
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a%2Fb {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a%2Fb [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/%zz
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/%zz {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/%zz [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/x%25y
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/x%25y {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/x%25y [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a/
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> DELETE /api/admin/downloads/a/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"downloads not available"}
+
+> POST /api/admin/subscriptions/a/b/enable
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a/b/enable {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/subscriptions/a/b/enable [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/subscriptions/a%2Fb/enable
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a%2Fb/enable {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/subscriptions/a%2Fb/enable [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/subscriptions/%zz/enable
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/%zz/enable {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/subscriptions/%zz/enable [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/subscriptions/x%25y/enable
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/x%25y/enable {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/subscriptions/x%25y/enable [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/subscriptions//enable
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions//enable {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/subscriptions//enable [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/subscriptions/a//enable
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a//enable {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/subscriptions/a//enable [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/subscriptions/a/b/check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a/b/check {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a/b/check [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a%2Fb/check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a%2Fb/check {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a%2Fb/check [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/%zz/check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/%zz/check {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/%zz/check [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/x%25y/check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/x%25y/check {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/x%25y/check [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions//check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions//check {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions//check [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a//check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a//check {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/a//check [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a/b
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a/b {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a/b [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a%2Fb
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a%2Fb {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a%2Fb [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/%zz
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/%zz {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/%zz [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/x%25y
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/x%25y {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/x%25y [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a/
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> DELETE /api/admin/subscriptions/a/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/resource-indexers/bt-sites/a/b/reprobe
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/a/b/reprobe {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/a/b/reprobe [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/a%2Fb/reprobe
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/a%2Fb/reprobe {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/a%2Fb/reprobe [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/%zz/reprobe
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/%zz/reprobe {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/%zz/reprobe [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/x%25y/reprobe
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/x%25y/reprobe {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/x%25y/reprobe [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites//reprobe
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites//reprobe {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites//reprobe [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/a//reprobe
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/a//reprobe {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/resource-indexers/bt-sites/a//reprobe [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a/b {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a/b [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a%2Fb {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a%2Fb [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/resource-indexers/bt-sites/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> PUT /api/admin/resource-indexers/bt-sites/%zz {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/resource-indexers/bt-sites/%zz [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/resource-indexers/bt-sites/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> PUT /api/admin/resource-indexers/bt-sites/x%25y {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/resource-indexers/bt-sites/x%25y [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/resource-indexers/bt-sites/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> PUT /api/admin/resource-indexers/bt-sites/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/resource-indexers/bt-sites/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/resource-indexers/bt-sites/a/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> DELETE /api/admin/resource-indexers/bt-sites/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown BT site"}
+
+> POST /api/admin/profiles/a/b/share
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> POST /api/admin/profiles/a/b/share {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> POST /api/admin/profiles/a/b/share [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> POST /api/admin/profiles/a%2Fb/share
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> POST /api/admin/profiles/a%2Fb/share {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> POST /api/admin/profiles/a%2Fb/share [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> POST /api/admin/profiles/%zz/share
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"%zz\""}
+
+> POST /api/admin/profiles/%zz/share {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"%zz\""}
+
+> POST /api/admin/profiles/%zz/share [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"%zz\""}
+
+> POST /api/admin/profiles/x%25y/share
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"x%y\""}
+
+> POST /api/admin/profiles/x%25y/share {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"x%y\""}
+
+> POST /api/admin/profiles/x%25y/share [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"x%y\""}
+
+> POST /api/admin/profiles//share
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"\""}
+
+> POST /api/admin/profiles//share {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"\""}
+
+> POST /api/admin/profiles//share [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"\""}
+
+> POST /api/admin/profiles/a//share
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/\""}
+
+> POST /api/admin/profiles/a//share {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/\""}
+
+> POST /api/admin/profiles/a//share [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/\""}
+
+> DELETE /api/admin/profiles/a/b
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> DELETE /api/admin/profiles/a/b {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> DELETE /api/admin/profiles/a/b [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> DELETE /api/admin/profiles/a%2Fb
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> DELETE /api/admin/profiles/a%2Fb {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> DELETE /api/admin/profiles/a%2Fb [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/b\""}
+
+> DELETE /api/admin/profiles/%zz
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"%zz\""}
+
+> DELETE /api/admin/profiles/%zz {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"%zz\""}
+
+> DELETE /api/admin/profiles/%zz [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"%zz\""}
+
+> DELETE /api/admin/profiles/x%25y
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"x%y\""}
+
+> DELETE /api/admin/profiles/x%25y {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"x%y\""}
+
+> DELETE /api/admin/profiles/x%25y [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"x%y\""}
+
+> DELETE /api/admin/profiles/
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"\""}
+
+> DELETE /api/admin/profiles/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"\""}
+
+> DELETE /api/admin/profiles/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"\""}
+
+> DELETE /api/admin/profiles/a/
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/\""}
+
+> DELETE /api/admin/profiles/a/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/\""}
+
+> DELETE /api/admin/profiles/a/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"invalid profile id \"a/\""}
+
+> GET /api/admin/backups/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/backups/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> DELETE /api/admin/backups/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> PATCH /api/admin/dictionaries/a/b
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must contain hidden, defaultEnabled, languageOverride or displayName"}
+
+> PATCH /api/admin/dictionaries/a/b {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PATCH /api/admin/dictionaries/a/b [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PATCH /api/admin/dictionaries/a%2Fb
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must contain hidden, defaultEnabled, languageOverride or displayName"}
+
+> PATCH /api/admin/dictionaries/a%2Fb {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PATCH /api/admin/dictionaries/a%2Fb [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PATCH /api/admin/dictionaries/%zz
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must contain hidden, defaultEnabled, languageOverride or displayName"}
+
+> PATCH /api/admin/dictionaries/%zz {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PATCH /api/admin/dictionaries/%zz [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PATCH /api/admin/dictionaries/x%25y
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must contain hidden, defaultEnabled, languageOverride or displayName"}
+
+> PATCH /api/admin/dictionaries/x%25y {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PATCH /api/admin/dictionaries/x%25y [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PATCH /api/admin/dictionaries/
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must contain hidden, defaultEnabled, languageOverride or displayName"}
+
+> PATCH /api/admin/dictionaries/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PATCH /api/admin/dictionaries/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PATCH /api/admin/dictionaries/a/
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must contain hidden, defaultEnabled, languageOverride or displayName"}
+
+> PATCH /api/admin/dictionaries/a/ {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PATCH /api/admin/dictionaries/a/ [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> DELETE /api/admin/dictionaries/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/b\""}
+
+> DELETE /api/admin/dictionaries/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/b\""}
+
+> DELETE /api/admin/dictionaries/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/b\""}
+
+> DELETE /api/admin/dictionaries/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/b\""}
+
+> DELETE /api/admin/dictionaries/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/b\""}
+
+> DELETE /api/admin/dictionaries/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/b\""}
+
+> DELETE /api/admin/dictionaries/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"%zz\""}
+
+> DELETE /api/admin/dictionaries/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"%zz\""}
+
+> DELETE /api/admin/dictionaries/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"%zz\""}
+
+> DELETE /api/admin/dictionaries/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"x%y\""}
+
+> DELETE /api/admin/dictionaries/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"x%y\""}
+
+> DELETE /api/admin/dictionaries/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"x%y\""}
+
+> DELETE /api/admin/dictionaries/
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"\""}
+
+> DELETE /api/admin/dictionaries/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"\""}
+
+> DELETE /api/admin/dictionaries/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"\""}
+
+> DELETE /api/admin/dictionaries/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/\""}
+
+> DELETE /api/admin/dictionaries/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/\""}
+
+> DELETE /api/admin/dictionaries/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"a/\""}
+
+> GET /api/admin/srs/decks/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a/b"}
+
+> GET /api/admin/srs/decks/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a/b"}
+
+> GET /api/admin/srs/decks/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a/b"}
+
+> GET /api/admin/srs/decks/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a%2Fb"}
+
+> GET /api/admin/srs/decks/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a%2Fb"}
+
+> GET /api/admin/srs/decks/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a%2Fb"}
+
+> GET /api/admin/srs/decks/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/%25zz"}
+
+> GET /api/admin/srs/decks/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/%25zz"}
+
+> GET /api/admin/srs/decks/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/%25zz"}
+
+> GET /api/admin/srs/decks/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/x%25y"}
+
+> GET /api/admin/srs/decks/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/x%25y"}
+
+> GET /api/admin/srs/decks/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/x%25y"}
+
+> GET /api/admin/srs/decks/
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/decks/ {bad
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/decks/ [1]
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/decks/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a/"}
+
+> GET /api/admin/srs/decks/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a/"}
+
+> GET /api/admin/srs/decks/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/decks/a/"}
+
+> GET /api/admin/srs/notes/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/notes/a/b"}
+
+> GET /api/admin/srs/notes/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/notes/a/b"}
+
+> GET /api/admin/srs/notes/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/notes/a/b"}
+
+> GET /api/admin/srs/notes/a%2Fb
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/a%2Fb {bad
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/a%2Fb [1]
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/%zz
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/%zz {bad
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/%zz [1]
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/x%25y
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/x%25y {bad
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/x%25y [1]
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/ {bad
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/ [1]
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/a/
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/a/ {bad
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> GET /api/admin/srs/notes/a/ [1]
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> DELETE /api/admin/srs/notes/a/b
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a/b"}
+
+> DELETE /api/admin/srs/notes/a/b {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a/b"}
+
+> DELETE /api/admin/srs/notes/a/b [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a/b"}
+
+> DELETE /api/admin/srs/notes/a%2Fb
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a%2Fb"}
+
+> DELETE /api/admin/srs/notes/a%2Fb {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a%2Fb"}
+
+> DELETE /api/admin/srs/notes/a%2Fb [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a%2Fb"}
+
+> DELETE /api/admin/srs/notes/%zz
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/%25zz"}
+
+> DELETE /api/admin/srs/notes/%zz {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/%25zz"}
+
+> DELETE /api/admin/srs/notes/%zz [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/%25zz"}
+
+> DELETE /api/admin/srs/notes/x%25y
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/x%25y"}
+
+> DELETE /api/admin/srs/notes/x%25y {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/x%25y"}
+
+> DELETE /api/admin/srs/notes/x%25y [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/x%25y"}
+
+> DELETE /api/admin/srs/notes/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/"}
+
+> DELETE /api/admin/srs/notes/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/"}
+
+> DELETE /api/admin/srs/notes/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/"}
+
+> DELETE /api/admin/srs/notes/a/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a/"}
+
+> DELETE /api/admin/srs/notes/a/ {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a/"}
+
+> DELETE /api/admin/srs/notes/a/ [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/notes/a/"}
+
+> POST /api/admin/libraries {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/libraries [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/libraries "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/libraries
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/scan {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/scan [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/scan "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/scan
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/downloads {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/downloads [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/downloads "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/downloads
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/subscriptions {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/subscriptions [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/subscriptions "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/subscriptions
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> PUT /api/admin/resource-indexers {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/resource-indexers [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/resource-indexers "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/resource-indexers
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/resource-indexers/bt-sites {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/resource-indexers/bt-sites [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/resource-indexers/bt-sites "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/resource-indexers/bt-sites
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/models/pull {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/models/pull [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/models/pull "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/models/pull
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> PUT /api/admin/settings {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/settings [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/settings "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/settings
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/anki/login {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/anki/login [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/anki/login "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/anki/login
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/anki/logout {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/anki/logout [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/anki/logout "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/anki/logout
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> PUT /api/admin/anki/settings {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/anki/settings [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/anki/settings "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/anki/settings
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/anki/landing {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/anki/landing [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/anki/landing "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> POST /api/admin/anki/landing
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/scrape/ai-identify {bad
+< 503 content-type: application/json; charset=utf-8
+{"error":"video scrape is not running"}
+
+> POST /api/admin/scrape/ai-identify [1]
+< 503 content-type: application/json; charset=utf-8
+{"error":"video scrape is not running"}
+
+> POST /api/admin/scrape/ai-identify "x"
+< 503 content-type: application/json; charset=utf-8
+{"error":"video scrape is not running"}
+
+> POST /api/admin/scrape/ai-identify
+< 503 content-type: application/json; charset=utf-8
+{"error":"video scrape is not running"}
+
+> PUT /api/admin/srs {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/srs [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must be a JSON object"}
+
+> PUT /api/admin/srs "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must be a JSON object"}
+
+> PUT /api/admin/srs
+< 200 content-type: application/json; charset=utf-8
+{"enabled":false,"config":{"profiles":[],"defaultProfile":"","rolloverHour":4,"miningTarget":"auto","miningDecks":{},"profileNames":{},"rwkvModel":null},"ankiConnect":{"enabled":false,"bind":"127.0.0.1","port":8765,"apiKeySet":false,"profileKeysSet":{},"corsOrigins":[],"listening":false,"listeningPort":null,"lastError":null}}
+
+> POST /api/admin/srs/sync {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/srs/sync [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must be a JSON object"}
+
+> POST /api/admin/srs/sync "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must be a JSON object"}
+
+> POST /api/admin/srs/sync
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/devices/trust {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/srs/devices/trust [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must be a JSON object"}
+
+> POST /api/admin/srs/devices/trust "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"body must be a JSON object"}
+
+> POST /api/admin/srs/devices/trust
+< 400 content-type: application/json; charset=utf-8
+{"error":"device must be a device id"}
+
+> POST /api/admin/srs/migration/start {bad
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/migration/start [1]
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/migration/start "x"
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/migration/start
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs/notes/search {bad
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/srs/notes/search"}
+
+> POST /api/admin/srs/notes/search [1]
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/srs/notes/search"}
+
+> POST /api/admin/srs/notes/search "x"
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/srs/notes/search"}
+
+> POST /api/admin/srs/notes/search
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/srs/notes/search"}
+
+> PUT /api/admin/dictionaries/order {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> PUT /api/admin/dictionaries/order [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/dictionaries/order "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"JSON object body required"}
+
+> PUT /api/admin/dictionaries/order
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected end of input"}
+
+> POST /api/admin/subscriptions/check {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/check [1]
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/check "x"
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/subscriptions/check
+< 400 content-type: application/json; charset=utf-8
+{"error":"subscriptions not available"}
+
+> POST /api/admin/pairing/link {bad
+< 409 content-type: application/json; charset=utf-8
+{"reason":"not_running"}
+
+> POST /api/admin/pairing/link [1]
+< 409 content-type: application/json; charset=utf-8
+{"reason":"not_running"}
+
+> POST /api/admin/pairing/link "x"
+< 409 content-type: application/json; charset=utf-8
+{"reason":"not_running"}
+
+> POST /api/admin/pairing/link
+< 409 content-type: application/json; charset=utf-8
+{"reason":"not_running"}
+
+> GET /api/admin/status/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/status/"}
+
+> POST /api/admin/status/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/status/"}
+
+> DELETE /api/admin/status/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/status/"}
+
+> GET /api/admin//status
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin//status"}
+
+> POST /api/admin//status
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin//status"}
+
+> DELETE /api/admin//status
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin//status"}
+
+> GET /api/admin/libraries/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/libraries/"}
+
+> POST /api/admin/libraries/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/libraries/"}
+
+> DELETE /api/admin/libraries/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown library "}
+
+> GET /api/admin/srs/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/srs/"}
+
+> POST /api/admin/srs/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/srs/"}
+
+> DELETE /api/admin/srs/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs/"}
+
+> GET /api/admin/srs//decks
+< 409 content-type: application/json; charset=utf-8
+{"error":"srs_unavailable","reason":"srs_unavailable"}
+
+> POST /api/admin/srs//decks
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/srs//decks"}
+
+> DELETE /api/admin/srs//decks
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/srs//decks"}
+
+> GET /api/admin/backups/
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> POST /api/admin/backups/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/backups/"}
+
+> DELETE /api/admin/backups/
+< 404 content-type: application/json; charset=utf-8
+{"error":"not found"}
+
+> GET /api/admin/dictionaries/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/dictionaries/"}
+
+> POST /api/admin/dictionaries/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/dictionaries/"}
+
+> DELETE /api/admin/dictionaries/
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"\""}
+
+> GET /api/admin/dictionaries/lookup/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route GET /api/admin/dictionaries/lookup/"}
+
+> POST /api/admin/dictionaries/lookup/
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/dictionaries/lookup/"}
+
+> DELETE /api/admin/dictionaries/lookup/
+< 404 content-type: application/json; charset=utf-8
+{"error":"no dictionary named \"lookup/\""}
+
+> POST /api/admin/backups {bad
+< 400 content-type: application/json; charset=utf-8
+{"error":"Unexpected character"}
+
+> POST /api/admin/backups {}
+< 202 content-type: application/json; charset=utf-8
+{"name":"<BACKUP>"}
+
+> POST /api/admin/backups {bad
+< 409 content-type: application/json; charset=utf-8
+{"error":"backup in progress","running":"<BACKUP>"}
+
+> POST /api/admin/backups [1]
+< 409 content-type: application/json; charset=utf-8
+{"error":"backup in progress","running":"<BACKUP>"}

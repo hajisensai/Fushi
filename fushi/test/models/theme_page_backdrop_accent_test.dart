@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 页面背景：自定义图片导入、候选取色与「从图片取色」覆盖主题配色。
 void main() {
@@ -766,6 +767,23 @@ void main() {
     );
   });
 
+  test('换图清孤儿时激活配置行恰好不在（ProfileNotFoundException）：照常换图、旧图收掉，不中断', () async {
+    // BUG-5724：profileUidOf 缺行改抛 ProfileNotFoundException 后，清孤儿那处 `on StateError` 接不到它，
+    // 换图整个失败。这里让解析激活配置身份时抛它，换图仍要走完。
+    await database.close();
+    database = _ActiveProfileRowGoneDatabase();
+    notifier = build();
+    await notifier.importPageBackdropImage(source('a.png'), portrait: false);
+    final String first = pageBackdropSettings.value.landscapeImagePath!;
+
+    await notifier.importPageBackdropImage(source('b.png'), portrait: false);
+
+    final String second = pageBackdropSettings.value.landscapeImagePath!;
+    expect(second, isNot(first));
+    expect(File(second).existsSync(), isTrue);
+    expect(File(first).existsSync(), isFalse, reason: '没人引用的旧复制件照常收掉');
+  });
+
   test('没存过背景样式（新装 / 恢复默认删键）默认柔光晕染', () {
     notifier = build();
     expect(notifier.pageBackdropPreset, PageBackdropPreset.mesh);
@@ -784,4 +802,13 @@ void main() {
       PageBackdropPreset.mesh,
     );
   });
+}
+
+/// 激活配置行在两次查询之间被删的库：[FushiDatabase.resolveActiveProfileUid] 抛 [ProfileNotFoundException]。
+class _ActiveProfileRowGoneDatabase extends FushiDatabase {
+  _ActiveProfileRowGoneDatabase() : super.forTesting(NativeDatabase.memory());
+
+  @override
+  Future<String> resolveActiveProfileUid() async =>
+      throw const ProfileNotFoundException(1);
 }

@@ -14,6 +14,8 @@ on:
       - 'services/leaderboard/**'
       # test/feedback_repo_bugs.test.js 端到端跑这个 CI 脚本。
       - 'tool/bug_feedback_sync.mjs'
+      # test/wire_contract.test.js 核对 app 侧由契约生成的常量文件。
+      - 'packages/fushi_engine/lib/feedback/feedback_wire.g.dart'
       - '.github/workflows/leaderboard-worker.yml'
   push:
     branches: ['develop']
@@ -21,6 +23,8 @@ on:
       - 'services/leaderboard/**'
       # test/feedback_repo_bugs.test.js 端到端跑这个 CI 脚本。
       - 'tool/bug_feedback_sync.mjs'
+      # test/wire_contract.test.js 核对 app 侧由契约生成的常量文件。
+      - 'packages/fushi_engine/lib/feedback/feedback_wire.g.dart'
       - '.github/workflows/leaderboard-worker.yml'
 
 permissions:

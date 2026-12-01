@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -35,14 +36,16 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 }
 
-/// 读库行这一步就抛（库被并发关闭 / 迁移中断 / 磁盘错误）：[VideoFushiPage] 的
+/// 读库行这一步就抛（磁盘 I/O 错误）：[VideoFushiPage] 的
 /// `_initVideo` 对这一步没有局部 try/catch，异常只能落到 `_init` 的兜底。
 class _ThrowingRowRepository extends VideoBookRepository {
   const _ThrowingRowRepository(super.db);
 
   @override
   Future<VideoBookRow?> getByBookUid(String bookUid) =>
-      Future<VideoBookRow?>.error(StateError('database is closed'));
+      Future<VideoBookRow?>.error(
+        const FileSystemException('database disk I/O error'),
+      );
 }
 
 /// 取流按集挂起、由测试决定每一集何时失败：用来摆出「旧一程失败晚于新一程开始」。
@@ -65,13 +68,13 @@ class _GatedRemoteClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) => (_streams[id] = Completer<RemoteVideoStreamUrls>()).future;
 
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override

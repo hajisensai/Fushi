@@ -42,10 +42,7 @@ void main() {
     () {
       final int start = pageSrc.indexOf('Future<void> _initRemote() async {');
       expect(start, isNonNegative);
-      final int end = pageSrc.indexOf(
-        'Future<void> _loadRemoteEpisode(',
-        start,
-      );
+      final int end = pageSrc.indexOf('Future<void> _loadRemoteStream(', start);
       expect(end, isNonNegative);
       final String initRemote = pageSrc.substring(start, end);
       expect(
@@ -68,7 +65,7 @@ void main() {
     () {
       // _loadRemoteEpisode 向 host 按主机侧集序号 streamEpisodeIndex 换流式 url 与字幕
       // （绝不用本地 path；合集连播下 index 是合集位置、主机侧恒 0，见 BUG-3804）。
-      final int loadStart = pageSrc.indexOf('Future<void> _loadRemoteEpisode(');
+      final int loadStart = pageSrc.indexOf('Future<void> _loadRemoteStream(');
       expect(loadStart, isNonNegative);
       // TODO-1000：分离流（video-only + 外挂 audio-only）接线把 _loadRemoteEpisode 撑大，
       // getRemoteVideoSubtitle 落到旧 1200 字窗外 → 守卫误报。改切到方法体真实终点（下一
@@ -96,7 +93,7 @@ void main() {
       expect(
         episodeSrc.contains('if (_isRemote && !_streamBookEpisodes) {') &&
             episodeSrc.contains(
-              '_loadRemoteEpisode(index, startIntent: intent)',
+              '_openRemoteEpisode(index, startIntent: intent, exit: exit)',
             ),
         isTrue,
         reason: 'episode switch must route remote videos to _loadRemoteEpisode',
@@ -110,8 +107,8 @@ void main() {
     // 实参尾逗号随 dart format 折行与否出现 / 消失，不作为守卫前提。
     expect(
       RegExp(
-        r'if\(video\.isPlaylist\)video\.currentEpisode>0\|\|video\.positionMs>0'
-        r'\?t\.video_home_continue_episode_number\(n:video\.currentEpisode\+1,?\)'
+        r'if\(video\.isPlaylist\)video\.currentEpisode\.isPlaylistEpisode\|\|video\.positionMs>0'
+        r'\?t\.video_home_continue_episode_number\(n:video\.currentEpisode\.value\+1,?\)'
         r':t\.video_playlist_episodes\(count:video\.episodes\.length,?\)',
       ).hasMatch(code),
       isTrue,

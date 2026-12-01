@@ -310,7 +310,10 @@ class BackupRestoreService {
   /// `SELECT COUNT(*)` of [table] on an open read-only sqlite [db], or 0 when the
   /// 从 [dbDirectory] 的库里删掉「音乐」类别的用户数据表（子表在前）。
   static Future<void> _stripMusicUserData(String dbDirectory) async {
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _backupAccess,
+    );
     try {
       await db.transaction(() async {
         for (final String table in musicUserTables) {
@@ -344,7 +347,10 @@ class BackupRestoreService {
   static Future<void> _scrubRestoredMusicCredentials(String dbDirectory) async {
     final String dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
     if (!File(dbPath).existsSync() || !await _hasSqliteHeader(dbPath)) return;
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _backupAccess,
+    );
     try {
       await db.scrubMusicPlayEventCredentials();
     } finally {
@@ -394,7 +400,7 @@ class BackupRestoreService {
     }
     FushiDatabase? db;
     try {
-      db = FushiDatabase(dbDirectory);
+      db = FushiDatabase.open(dbDirectory, access: _backupAccess);
       final String safeBak = bakPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
@@ -725,7 +731,7 @@ class BackupRestoreService {
     }
     FushiDatabase? db;
     try {
-      db = FushiDatabase(dbDirectory);
+      db = FushiDatabase.open(dbDirectory, access: _backupAccess);
       final String safeBak = bakPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
@@ -1645,7 +1651,10 @@ class BackupRestoreService {
     await _safeDelete('$srcPath-wal');
     await _safeDelete('$srcPath-shm');
     await snapshot.copy(srcPath);
-    final FushiDatabase src = FushiDatabase.atFile(srcPath);
+    final FushiDatabase src = FushiDatabase.openFile(
+      srcPath,
+      access: _backupAccess,
+    );
     try {
       final Set<String> liveBookKeys = <String>{
         for (final EpubBookMeta b in await liveDb.getEpubBookMetas()) b.bookKey,
@@ -1769,7 +1778,10 @@ class BackupRestoreService {
     // 与书文件已不在盘上的书。
     final Set<String> reachableVideos = <String>{};
     final Set<String> booksWithoutFiles = <String>{};
-    final FushiDatabase srcMigrate = FushiDatabase.atFile(mergeSrcPath);
+    final FushiDatabase srcMigrate = FushiDatabase.openFile(
+      mergeSrcPath,
+      access: _backupAccess,
+    );
     try {
       final List<String> videoPaths = <String>[
         for (final VideoBookRow v in await srcMigrate.allVideoBooks())
@@ -1801,7 +1813,10 @@ class BackupRestoreService {
       jsonEncode(<String, dynamic>{'mode': 'merge', 'mergeSrc': mergeSrcPath}),
     );
 
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _backupAccess,
+    );
     try {
       final String safeSrc = mergeSrcPath
           .replaceAll(r'\', '/')
@@ -1935,7 +1950,10 @@ class BackupRestoreService {
       //    with the live DB for the ATTACH-based row merge. (Its schemaVersion
       //    is <= current — validated by the caller.) Opening + closing
       //    FushiDatabase on its file runs onUpgrade if needed.
-      final FushiDatabase srcMigrate = FushiDatabase.atFile(mergeSrcPath);
+      final FushiDatabase srcMigrate = FushiDatabase.openFile(
+        mergeSrcPath,
+        access: _backupAccess,
+      );
       try {
         await srcMigrate.customStatement('PRAGMA user_version');
       } finally {
@@ -1991,7 +2009,10 @@ class BackupRestoreService {
 
         // 4) Open the live DB, ATTACH the backup, run the whole row merge in one
         //    transaction (rolled back on any failure -> DB unchanged).
-        final FushiDatabase db = FushiDatabase(dbDirectory);
+        final FushiDatabase db = FushiDatabase.open(
+          dbDirectory,
+          access: _backupAccess,
+        );
         try {
           final String safeSrc = mergeSrcPath
               .replaceAll(r'\', '/')
@@ -2021,7 +2042,10 @@ class BackupRestoreService {
         //     复习数据时不打开本机复习库（复习从没用过的设备不凭空建库）。
         if (srsUnits != null) {
           final SrsCore core = await SrsCore.openInBackground(dbDirectory);
-          final FushiDatabase sdb = FushiDatabase(dbDirectory);
+          final FushiDatabase sdb = FushiDatabase.open(
+            dbDirectory,
+            access: _backupAccess,
+          );
           try {
             srsResults = await mergeSrsIntoLocal(
               db: sdb,
@@ -2161,7 +2185,10 @@ class BackupRestoreService {
   static Future<List<SrsLocalProfile>> _currentProfiles(
     String dbDirectory,
   ) async {
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _backupAccess,
+    );
     try {
       return await srsLocalProfilesOf(db);
     } finally {
@@ -2220,7 +2247,10 @@ class BackupRestoreService {
 
       // Migrate the extracted DB up to the current schema so its columns align
       // for the ATTACH-based COUNT queries (same contract as the real merge).
-      final FushiDatabase srcMigrate = FushiDatabase.atFile(tmpSrc);
+      final FushiDatabase srcMigrate = FushiDatabase.openFile(
+        tmpSrc,
+        access: _backupAccess,
+      );
       try {
         await srcMigrate.customStatement('PRAGMA user_version');
       } finally {
@@ -2278,7 +2308,10 @@ class BackupRestoreService {
       mangaRoot,
       onBytes: onBytes,
     );
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _backupAccess,
+    );
     try {
       for (final EpubBookRow b in await db.getAllEpubBooks()) {
         if (!DownloadLayout.isMangaBookDirectory(b.extractDir, b.bookKey)) {
@@ -2474,7 +2507,7 @@ class BackupRestoreService {
       );
       return;
     }
-    final db = FushiDatabase(dbDirectory);
+    final db = FushiDatabase.open(dbDirectory, access: _backupAccess);
     try {
       final String safeBak = bakPath
           .replaceAll(r'\', '/')
@@ -2549,7 +2582,10 @@ class BackupRestoreService {
       );
       return;
     }
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _backupAccess,
+    );
     try {
       final String safeBak = bakPath
           .replaceAll(r'\', '/')
@@ -2623,7 +2659,10 @@ class BackupRestoreService {
       );
       return;
     }
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _backupAccess,
+    );
     try {
       final String safeBak = bakPath
           .replaceAll(r'\', '/')
@@ -2654,12 +2693,17 @@ class BackupRestoreService {
   /// exactly how the two sides would drift: every key the strip removed but the
   /// list did not name would be deleted from the imported DB and never restored,
   /// silently wiping this device's own SFTP passwords / API keys on import.
+  ///
+  /// Reads the whole table and keeps what the predicate matches: [dbDirectory]
+  /// picks the database, not a key, so the call site cannot see which keys
+  /// come back ([rawPrefOpaqueAccess]).
+  @rawPrefOpaqueAccess
   static Future<Map<String, String>> _readDeviceLocalPrefs(
     String dbDirectory,
   ) async {
     FushiDatabase? db;
     try {
-      db = FushiDatabase(dbDirectory);
+      db = FushiDatabase.open(dbDirectory, access: _backupAccess);
       final all = await db.getAllPrefs();
       final out = <String, String>{};
       for (final MapEntry<String, String> entry in all.entries) {
@@ -2689,7 +2733,7 @@ class BackupRestoreService {
     String dbDirectory,
     Map<String, String> prefs,
   ) async {
-    final db = FushiDatabase(dbDirectory);
+    final db = FushiDatabase.open(dbDirectory, access: _backupAccess);
     try {
       for (final entry in prefs.entries) {
         await db.setPref(entry.key, entry.value);
@@ -2716,7 +2760,7 @@ class BackupRestoreService {
   static Future<void> _clearInstallScopedPrefs(String dbDirectory) async {
     FushiDatabase? db;
     try {
-      db = FushiDatabase(dbDirectory);
+      db = FushiDatabase.open(dbDirectory, access: _backupAccess);
       // 逐键按生效策略判（与导出剔除 [_stripCredentials] 同一写法）：安装级的键族和固定键
       // 一样被清掉，不靠一份只列得出固定键的名单。
       final List<String> keys = (await db.getAllPrefs()).keys

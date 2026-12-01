@@ -19,7 +19,6 @@ import '../../ops/book_metadata_test_fixture.dart';
 void main() {
   late FushiDatabase db;
   late Directory thumbs;
-  late BookMetaTestModel model;
   late BookArtStore store;
 
   setUp(() async {
@@ -28,7 +27,6 @@ void main() {
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     thumbs = await Directory.systemTemp.createTemp('fushi_art_clear_');
-    model = BookMetaTestModel(db, prefs, thumbs);
     store = BookArtStore.of(thumbs);
     await store.write(
       record: const BookArtRecord(
@@ -68,7 +66,6 @@ void main() {
       database: db,
       thumbnailsDirectory: thumbs,
       servicesEnabled: () => true,
-      migrationReadonly: () => model.isMigrationReadonly,
     ).clear(host, collectionId: 1, onChanged: () => changed = true);
     await tester.pumpAndSettle();
     expect(find.text(t.collection_art_scrape_clear_confirm), findsOneWidget);
@@ -111,7 +108,6 @@ void main() {
       database: db,
       thumbnailsDirectory: thumbs,
       servicesEnabled: () => true,
-      migrationReadonly: () => model.isMigrationReadonly,
     ).clear(host, collectionId: collectionId, onChanged: () => changed = true);
     await tester.pumpAndSettle();
     expect(find.text(t.collection_art_scrape_clear_confirm), findsOneWidget);

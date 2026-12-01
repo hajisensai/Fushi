@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// P1-A / P1-D（2026-10-20，用户：查词卡手）：mixin 家族（视频页 / 首页词典 /
@@ -177,6 +178,8 @@ Positioned _layerBox(WidgetTester tester) => tester.widget<Positioned>(
 );
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -184,6 +187,7 @@ void main() {
     'P1-A: result fill + reveal rebuild only the popup layer, not the host',
     (WidgetTester tester) async {
       final _SpeedAppModel model = _SpeedAppModel();
+      await ensureMemoryPrefs(model, tester: tester);
       final GlobalKey<_HostPageState> key = GlobalKey<_HostPageState>();
       await tester.pumpWidget(_wrap(model, key));
       final _HostPageState state = key.currentState!;
@@ -225,6 +229,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _SpeedAppModel model = _SpeedAppModel();
+    await ensureMemoryPrefs(model, tester: tester);
     final GlobalKey<_HostPageState> key = GlobalKey<_HostPageState>();
     await tester.pumpWidget(_wrap(model, key));
     final _HostPageState state = key.currentState!;
@@ -265,6 +270,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _SpeedAppModel model = _SpeedAppModel();
+    await ensureMemoryPrefs(model, tester: tester);
     final GlobalKey<_HostPageState> key = GlobalKey<_HostPageState>();
     await tester.pumpWidget(_wrap(model, key));
     final _HostPageState state = key.currentState!;

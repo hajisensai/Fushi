@@ -1,21 +1,45 @@
+import 'episode_session_threading.dart';
 import 'host_assembly_shape.dart';
 import 'ledger.dart';
+import 'manga_chapter_navigation_boundary.dart';
 import 'no_legacy_design_import.dart';
+import 'ops_gate_reads.dart';
 import 'no_raw_design_controls.dart';
+import 'no_state_error_receiver.dart';
 import 'platform_dirs_via_app_paths.dart';
+import 'playback_play_sites.dart';
 import 'popup_projection_via_selection.dart';
+import 'preferences_via_prefs_core.dart';
 import 'process_entry_claims_scratch_session.dart';
 import 'pure_dart_package_imports.dart';
+import 'raw_pref_access.dart';
+import 'reader_position_single_writer.dart';
+import 'remote_json_parse.dart';
+import 'seek_landing_guess.dart';
+import 'storage_write_access.dart';
+import 'sync_stage_error_boundary.dart';
 import 'tree_bytes_via_storage_walk.dart';
 
 /// 全部规则的账。`lib/src/rules.dart` 的规则类各持其中一份，门校验两边一一对应。
 List<RuleLedger> fushiLedgers() => <RuleLedger>[
   HostAssemblyShapes.ledger,
+  MangaChapterNavigationBoundary.ledger,
   LegacyDesignImports.ledger,
   DesignControls.ledger,
+  StateErrorReceivers.ledger,
   PlatformDirs.ledger,
   PopupProjection.ledger,
+  PreferencesViaPrefsCore.ledger,
   ProcessEntries.ledger,
   PureDartPackages.ledger,
+  RemoteJsonParse.ledger,
+  SyncStageErrorBoundary.ledger,
+  PlaybackPlaySites.ledger,
+  EpisodeSessionThreading.ledger,
+  SeekLandingGuess.ledger,
+  StorageWriteAccessLedger.ledger,
+  OpsGateReads.ledger,
+  RawPrefAccessLedger.ledger,
+  ReaderPositionWriters.ledger,
   TreeBytesWalks.ledger,
 ];

@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:meta/meta.dart';
 
 /// 「一条 preferences key 能不能作为设置跨设备流动」的唯一判定。
@@ -113,6 +114,7 @@ class SettingsSnapshot {
 
   /// 解析对端快照；格式不对抛 [FormatException]。读入时**再过一遍**
   /// [PortableSettingsPolicy]：对端可能是判定更宽的旧 / 新版本，不能因为它发了就收。
+  @remoteJsonParser
   static SettingsSnapshot fromJson(Object? json) {
     if (json is! Map || json['format'] != format) {
       throw const FormatException('not a fushi settings snapshot');
@@ -200,7 +202,7 @@ Map<String, PortableSettingValue> settingsToAdopt({
 Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   FushiDatabase db,
 ) async {
-  final List<PreferenceRow> rows = await db.select(db.preferences).get();
+  final List<PreferenceRow> rows = await db.getAllPrefRows();
   return <String, PortableSettingValue>{
     for (final PreferenceRow r in rows)
       if (PortableSettingsPolicy.isPortable(r.key))
@@ -209,6 +211,9 @@ Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
 }
 
 /// 把 [adopt] 写进本机（沿用对端时刻，严格更新才写）；返回实际改动的行数。
+///
+/// 键是 [adopt] 的各个键，调用处看不出读的是哪些键（[rawPrefOpaqueAccess]）。
+@rawPrefOpaqueAccess
 Future<int> applyAdoptedSettings(
   FushiDatabase db,
   Map<String, PortableSettingValue> adopt,

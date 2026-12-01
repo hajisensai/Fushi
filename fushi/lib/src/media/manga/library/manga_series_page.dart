@@ -8,7 +8,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery;
+    show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -41,7 +41,6 @@ import 'package:fushi/src/media/selection/media_selection_controller.dart';
 import 'package:fushi/src/media/selection/selection_gestures.dart';
 import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
 import 'package:fushi/src/media/online/online_shelf_removal.dart';
-import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/media/online/online_work_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
@@ -52,6 +51,7 @@ import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show fushiPageBackgroundColor;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
+import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
@@ -62,6 +62,7 @@ import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
+import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_auto_ocr.dart';
 import 'package:fushi_audio/fushi_audio.dart'
@@ -301,7 +302,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   ReaderPosition? _localPosition;
 
   /// 本地卷的库写入通知（[_watchLocalVolume]）；读取按代次只认最后一次。
-  StreamSubscription<Set<TableUpdate>>? _localVolumeChanges;
+  List<StreamSubscription<void>>? _localVolumeChanges;
   int _localVolumeGeneration = 0;
 
   /// 单本刮削资料（`item_scrape_meta` + `item_images`，没有就退到所属合集的作品
@@ -404,7 +405,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     _jobsWatchBookKey = null;
     unawaited(_ocrChangesWatch?.cancel());
     unawaited(_ocrEventsWatch?.cancel());
-    unawaited(_localVolumeChanges?.cancel());
+    for (final StreamSubscription<void> sub
+        in _localVolumeChanges ?? const <StreamSubscription<void>>[]) {
+      unawaited(sub.cancel());
+    }
     unawaited(_scrapeChanges?.cancel());
     _scroll.dispose();
     super.dispose();
@@ -631,11 +635,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         autoOcr: appModel.mangaDownloadAutoOcr,
       );
       if (mounted) FushiToast.show(msg: t.manga_chapter_download_queued);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.enqueue', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -792,7 +796,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       );
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -869,11 +873,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           msg: t.manga_series_download_all_queued(count: pending.length),
         );
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.downloadAll', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -992,7 +996,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     } on OnlineMangaUnavailable catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.sibling', error, stack);
       if (mounted) {
-        FushiToast.show(msg: error.userMessage, severity: ToastSeverity.error);
+        FushiToast.show(
+          msg: onlineMangaFailureText(error),
+          severity: ToastSeverity.error,
+        );
       }
       return;
     } finally {
@@ -1039,7 +1046,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     } on Object catch (error) {
       if (!mounted) return;
       FushiToast.show(
-        msg: describeOnlineSourceError(error),
+        msg: onlineMangaFailureText(error),
         severity: ToastSeverity.error,
       );
     }
@@ -1208,7 +1215,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       ErrorLogService.instance.log('MangaSeriesPage.subscribe', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -1437,12 +1444,12 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           severity: ToastSeverity.error,
         );
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.refresh', error, stack);
       if (!mounted) return;
       final OnlineMangaUnavailable wrapped = OnlineMangaUnavailable(
         OnlineMangaUnavailableReason.runtimeFailure,
-        describeOnlineSourceError(error),
+        onlineMangaFailureText(error),
         cause: error,
       );
       setState(() => _refreshError = wrapped);
@@ -1470,11 +1477,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         _entry = OnlineMangaLibraryEntry.tryParse(row.sourceMetadata) ?? entry;
       });
       unawaited(_refreshDownloadState());
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.add', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -1550,7 +1557,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       ErrorLogService.instance.log('MangaSeriesPage.remove', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -1632,26 +1639,28 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       // 从阅读器回来必须重读：读了哪些页、哪章读完了全在阅读器里写的库。
       await _reloadAfterReading();
     } on OnlineMangaUnavailable catch (error, stack) {
-      // 同 refresh：开章失败绝大多数落在这一支，不记就等于「漫画打不开」这类
-      // 报障永远没有可捞的记录。
-      ErrorLogService.instance.log(
-        'MangaSeriesPage.openChapter[${error.reason.name}]',
-        error,
-        stack,
-      );
+      // 同 refresh：开章失败绝大多数落在这一支。先挂好重试态（错误卡上的「重试」
+      // 重开这一章），再走与阅读器同一个失败呈现（记日志带原因 + 提示）。
       if (mounted) {
         _challengeRetry = () => _openChapterAt(index);
         setState(() => _refreshError = error);
-        FushiToast.show(msg: error.userMessage, severity: ToastSeverity.error);
       }
-    } on Object catch (error, stack) {
-      ErrorLogService.instance.log('MangaSeriesPage.openChapter', error, stack);
-      if (mounted) {
-        FushiToast.show(
-          msg: describeOnlineSourceError(error),
-          severity: ToastSeverity.error,
-        );
-      }
+      reportMangaChapterNavigationFailure(
+        'openChapter[${error.reason.name}]',
+        error,
+        stack,
+        mounted: mounted,
+        source: 'MangaSeriesPage',
+      );
+    } on Exception catch (error, stack) {
+      // 章已不在章表（OnlineMangaChapterNotListed）等：与阅读器的选章 / 换章同一种呈现。
+      reportMangaChapterNavigationFailure(
+        'openChapter',
+        error,
+        stack,
+        mounted: mounted,
+        source: 'MangaSeriesPage',
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -2502,7 +2511,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           icon: FushiIcons.error,
           tone: FushiPlaceholderTone.error,
           message: t.manga_online_detail_load_failed,
-          detail: describeOnlineSourceError(error),
+          detail: onlineMangaFailureText(error),
           detailMaxLines: 6,
           action: FushiFilledButton.icon(
             key: const ValueKey<String>('manga_series_fatal_retry'),
@@ -3248,17 +3257,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   void _watchLocalVolume(String bookKey) {
     if (_localVolumeChanges != null) return;
     final FushiDatabase db = _appModel.database;
-    _localVolumeChanges = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.epubBooks,
-              db.readerPositions,
-              db.preferences,
-            ],
-          ),
-        )
-        .listen((Set<TableUpdate> _) => unawaited(_syncLocalVolume(bookKey)));
+    void sync(Object? _) => unawaited(_syncLocalVolume(bookKey));
+    _localVolumeChanges = <StreamSubscription<void>>[
+      db
+          .tableUpdates(
+            TableUpdateQuery.onAllTables(
+              <ResultSetImplementation<dynamic, dynamic>>[
+                db.epubBooks,
+                db.readerPositions,
+              ],
+            ),
+          )
+          .listen(sync),
+      // 改名覆盖层在偏好里：偏好表的变化信号只经偏好入口取。
+      db.watchPrefRowsChanged().listen(sync),
+    ];
   }
 
   Future<void> _syncLocalVolume(String bookKey) async {

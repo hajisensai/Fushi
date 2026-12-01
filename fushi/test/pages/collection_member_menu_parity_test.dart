@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/media_collection_grid_detail_pag
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-2969：合集详情页成员的右键 / 长按菜单曾是详情页自绘的「打开 / 移出」两项，
 /// 与书架书卡的菜单（标签 / 标记读完 / 删除 / 重命名…）不是一回事——合集内选不了
@@ -53,22 +54,24 @@ void main() {
     VoidCallback? remove;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: MediaCollectionGridDetailPage(
-            database: s.db,
-            collection: s.col,
-            memberCardBuilder: cardBuilder,
-            onOpenMember: (_, __) {},
-            onChanged: () {},
-            onShowMemberMenu:
-                (
-                  String mediaType,
-                  String entryKey, {
-                  required VoidCallback onRemoveFromCollection,
-                }) async {
-                  menus.add('$mediaType|$entryKey');
-                  remove = onRemoveFromCollection;
-                },
+        child: withShortcutScope(
+          MaterialApp(
+            home: MediaCollectionGridDetailPage(
+              database: s.db,
+              collection: s.col,
+              memberCardBuilder: cardBuilder,
+              onOpenMember: (_, __) {},
+              onChanged: () {},
+              onShowMemberMenu:
+                  (
+                    String mediaType,
+                    String entryKey, {
+                    required VoidCallback onRemoveFromCollection,
+                  }) async {
+                    menus.add('$mediaType|$entryKey');
+                    remove = onRemoveFromCollection;
+                  },
+            ),
           ),
         ),
       ),

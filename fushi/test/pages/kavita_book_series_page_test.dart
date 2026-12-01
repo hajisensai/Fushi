@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/shortcut_scope.dart';
 
 class _FakeKavita {
   /// chapterId -> pagesRead
@@ -124,12 +125,14 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: KavitaBookSeriesPage(
-            server: server,
-            series: series,
-            api: api,
-            service: service,
+        child: withShortcutScope(
+          MaterialApp(
+            home: KavitaBookSeriesPage(
+              server: server,
+              series: series,
+              api: api,
+              service: service,
+            ),
           ),
         ),
       ),

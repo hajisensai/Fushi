@@ -7,6 +7,7 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// TODO-834（反转 TODO-720 / BUG-403）：区分两种「点弹窗外」——
@@ -133,6 +134,8 @@ Future<void> buildVisibleLayers(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });
@@ -142,6 +145,7 @@ void main() {
     tester,
   ) async {
     final appModel = TapOutsideTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<TapOutsideHostPageState>();
     await tester.pumpWidget(
       buildTapOutsideTestApp(appModel: appModel, hostKey: hostKey),
@@ -181,6 +185,7 @@ void main() {
     'tap on the top layer body is a no-op when it has no descendants',
     (tester) async {
       final appModel = TapOutsideTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<TapOutsideHostPageState>();
       await tester.pumpWidget(
         buildTapOutsideTestApp(appModel: appModel, hostKey: hostKey),
@@ -211,6 +216,7 @@ void main() {
     'and ends the session, keeping the hidden warm slot',
     (tester) async {
       final appModel = TapOutsideTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<TapOutsideHostPageState>();
       await tester.pumpWidget(
         buildTapOutsideTestApp(appModel: appModel, hostKey: hostKey),

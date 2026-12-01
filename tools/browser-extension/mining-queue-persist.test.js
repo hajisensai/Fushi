@@ -117,6 +117,7 @@ function loadContent(opts = {}) {
       storage: { local, onChanged: { addListener(fn) { changeListeners.push(fn); } } },
     },
   };
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   const ctx = vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(ADAPTERS, 'utf8'), ctx, { filename: 'subtitle-adapters.js' });
   vm.runInContext(fs.readFileSync(DICT_MEDIA, 'utf8'), ctx, { filename: 'vendor/dict-media.js' });

@@ -184,8 +184,8 @@ void main() {
         endpointStatusLoader: () => const <TexthookerEndpointStatus>[],
       );
       attachedText = GalAttachedTextController(
-        preferenceReader: (_) => null,
-        preferenceWriter: (_, __) async {},
+        profileReader: (_) => null,
+        profileWriter: (_, __) async {},
       );
     });
 

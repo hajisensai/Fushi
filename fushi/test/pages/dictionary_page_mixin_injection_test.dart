@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// [DictionaryPageMixin] 的数据源 / 发音 / 词典资源注入点：手机字幕遥控器靠它们把
@@ -151,6 +152,8 @@ class _HostState extends ConsumerState<_Host> with DictionaryPageMixin {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -159,6 +162,7 @@ void main() {
   ) async {
     final GlobalKey<_HostState> key = GlobalKey<_HostState>();
     final _LocalSearchForbiddenAppModel app = _LocalSearchForbiddenAppModel();
+    await ensureMemoryPrefs(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [appProvider.overrideWith((Ref ref) => app)],

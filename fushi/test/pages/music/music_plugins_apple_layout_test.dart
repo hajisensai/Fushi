@@ -50,6 +50,7 @@ InstalledMusicPlugin _plugin(String id, String name) => InstalledMusicPlugin(
 class _FakeManager extends MusicPluginManager {
   _FakeManager(this.plugins)
     : super(
+        ensureWritable: (String _) {},
         rootDir: Directory('${Directory.systemTemp.path}/fushi-plugins-apple'),
         httpClientFactory: HttpClient.new,
         log: (_, _, _) {},

@@ -10,6 +10,7 @@ import 'package:fushi/src/mining/galgame_library.dart' show GalgameEntry;
 import 'package:fushi/src/pages/implementations/games_library_page.dart'
     show isGameCollectionMemberVisible;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
@@ -196,7 +197,9 @@ void main() {
     tearDown(() => db.close());
 
     Future<int> visibleCount({required bool online}) async {
-      final List<VideoBookRow> local = await repo.listForShelf();
+      final List<VideoBookRow> local = await VideoLibraryProjection.of(
+        db,
+      ).rows();
       final List<RemoteVideoInfo> remote = online
           ? remoteList
           : const <RemoteVideoInfo>[];

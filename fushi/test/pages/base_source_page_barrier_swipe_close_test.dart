@@ -14,6 +14,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// TODO-716: desktop aligns with mobile swipe-to-close. On mobile only the popup
@@ -196,6 +197,8 @@ Future<void> _seedTwoVisibleLayers(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);
@@ -208,6 +211,7 @@ void main() {
     (WidgetTester tester) async {
       await ReaderFushiSource.instance.setEnableSwipeToClose(true);
       final appModel = BarrierSwipeAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<BarrierSwipeHostPageState>();
       await tester.pumpWidget(
         buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),
@@ -241,6 +245,7 @@ void main() {
     (WidgetTester tester) async {
       await ReaderFushiSource.instance.setEnableSwipeToClose(true);
       final appModel = BarrierSwipeAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<BarrierSwipeHostPageState>();
       await tester.pumpWidget(
         buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),
@@ -267,6 +272,7 @@ void main() {
   ) async {
     await ReaderFushiSource.instance.setEnableSwipeToClose(true);
     final appModel = BarrierSwipeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<BarrierSwipeHostPageState>();
     await tester.pumpWidget(
       buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),
@@ -293,6 +299,7 @@ void main() {
     (WidgetTester tester) async {
       await ReaderFushiSource.instance.setEnableSwipeToClose(false);
       final appModel = BarrierSwipeAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<BarrierSwipeHostPageState>();
       await tester.pumpWidget(
         buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),
@@ -335,6 +342,7 @@ void main() {
   ) async {
     await ReaderFushiSource.instance.setEnableSwipeToClose(true);
     final appModel = BarrierSwipeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<BarrierSwipeHostPageState>();
     await tester.pumpWidget(
       buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),
@@ -369,6 +377,7 @@ void main() {
   ) async {
     await ReaderFushiSource.instance.setEnableSwipeToClose(true);
     final appModel = BarrierSwipeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<BarrierSwipeHostPageState>();
     await tester.pumpWidget(
       buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),
@@ -401,6 +410,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = BarrierSwipeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<BarrierSwipeHostPageState>();
     await tester.pumpWidget(
       buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),
@@ -439,6 +449,7 @@ void main() {
     (WidgetTester tester) async {
       await ReaderFushiSource.instance.setEnableSwipeToClose(true);
       final appModel = BarrierSwipeAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<BarrierSwipeHostPageState>();
       await tester.pumpWidget(
         buildBarrierSwipeApp(appModel: appModel, hostKey: hostKey),

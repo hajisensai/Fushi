@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart'
     show BuildContext, Color, ColorScheme, Theme, ThemeData;
@@ -315,8 +316,15 @@ class GalHookTextOverlayController extends ChangeNotifier {
     _attachedText =
         attachedText ??
         GalAttachedTextController(
-          preferenceReader: (String key) => _readPreference(key, ''),
-          preferenceWriter: _writeAttachedPreference,
+          profileReader: (String exePath) => _readPreference(
+            GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+            '',
+          ),
+          profileWriter: (String exePath, Object? value) =>
+              _writeAttachedPreference(
+                GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+                value,
+              ),
           onBeforeAttachedActivation: _beforeAttachedActivation,
           onLookup: _onAttachedLookupText,
         );
@@ -464,10 +472,8 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 库条目拿 `galgames.id` 与它声明的内容语言；没声明 / 不在库里时语言落全局默认
   /// 内容语言——与 [AppModel.enterGameLookupLanguage] 同一套解析。
   GalLineTtsVoiceContext _lineTtsVoiceContext() {
-    final AppModel? appModel = _appModel;
-    if (appModel == null || !appModel.isInitialised) {
-      return const GalLineTtsVoiceContext();
-    }
+    // 台词只在 [start]（初始化完成后）之后的会话里来。
+    final AppModel appModel = _appModel!;
     final String exe = _session.currentCaptureExecutable?.trim() ?? '';
     final GalgameEntry? game = exe.isEmpty
         ? null
@@ -696,11 +702,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
   ///
   /// 三条边界都落到「关闭」（裁决本身是纯函数 [resolveSessionUpscalingMode]）：
   /// ① 窗口附着捕获（没走启动路径）→ `launchExe` 为空 → 没有稳定游戏身份，不猜；
-  /// ② 游戏不在库里（用户从别处拉起的）→ 没有那一行可读；
-  /// ③ App 还没初始化完 → 没有 DB。
-  /// 任何一条都不该替用户默默打开一个吃 GPU 的东西。
+  /// ② 游戏不在库里（用户从别处拉起的）→ 没有那一行可读。
+  /// 任何一条都不该替用户默默打开一个吃 GPU 的东西。会话只在 [start]（初始化完成后）
+  /// 之后起。
   MagpieUpscalingMode _upscalingModeForCurrentSession(AppModel appModel) {
-    if (!appModel.isInitialised) return kMagpieDefaultUpscalingMode;
     final String? exe = _session.state.launchExe;
     final GalgameEntry? game = (exe == null || exe.isEmpty)
         ? null
@@ -738,6 +743,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     }
   }
 
+  @rawPrefAccess
   Object? _readPreference(String key, Object? fallback) {
     final GalHookPreferenceReader? reader = _preferenceReader;
     if (reader != null) return reader(key, defaultValue: fallback);
@@ -769,6 +775,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
   }
 
+  @rawPrefAccess
   double _readDouble(
     String key, {
     required double fallback,
@@ -780,6 +787,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _readColor(String key, int fallback) {
     final Object? stored = _readPreference(key, fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();
@@ -1212,7 +1220,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
         admitted,
         stillCurrent: stillCurrent,
       );
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // setProviderAdmission closes its local gate before retiring an existing
       // route. The caller must not cross a provider/session handoff after a
       // failed retirement; a later sync can retry the same false edge.

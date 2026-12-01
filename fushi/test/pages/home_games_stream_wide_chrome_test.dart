@@ -25,6 +25,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 class _HomeShellAppModel extends AppModel {
   _HomeShellAppModel(this._dir, PlatformServices services) : super(services);

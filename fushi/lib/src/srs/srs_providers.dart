@@ -54,6 +54,9 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
+
+export 'package:fushi_engine/srs/srs_unavailable.dart';
 
 /// 复习模块此刻是否可见（用户意愿 + 平台判据的唯一合成，见 [ModuleVisibility]）。
 final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
@@ -911,8 +914,6 @@ srsDeckListProvider = FutureProvider<SrsDeckListData?>((Ref ref) async {
 final StateProvider<bool> srsLapisMigrationReminderProvider =
     StateProvider<bool>((Ref ref) {
       final AppModel app = ref.read(appProvider);
-      // 偏好还没装好（启动早期 / 未初始化的测试 AppModel）：按缺省提醒。
-      if (!app.isPreferencesReady) return true;
       return app.prefsRepo.getPref(
             kSrsLapisMigrationReminderPrefKey,
             defaultValue: true,
@@ -924,7 +925,6 @@ final StateProvider<bool> srsLapisMigrationReminderProvider =
 Future<void> dismissSrsLapisMigrationReminder(WidgetRef ref) async {
   ref.read(srsLapisMigrationReminderProvider.notifier).state = false;
   final AppModel app = ref.read(appProvider);
-  if (!app.isPreferencesReady) return;
   await app.prefsRepo.setPref(kSrsLapisMigrationReminderPrefKey, false);
 }
 
@@ -1090,6 +1090,15 @@ Future<SrsDbStore?> readSrsStore(WidgetRef ref) =>
 /// 等复习会话的库就绪（复习会话可达的页面用；远程复习的作用域里是主机的库）。null / 抛错的含义同 [readSrsStore]。
 Future<SrsCollection?> readSrsCollection(WidgetRef ref) =>
     ref.read(srsCollectionProvider.future);
+
+/// [readSrsStore]，没有复习库就抛 [SrsUnavailableException.noStore]（页面动作 / 载入里用，交给错误边界）。
+Future<SrsDbStore> requireSrsStore(WidgetRef ref) async =>
+    await readSrsStore(ref) ?? (throw const SrsUnavailableException.noStore());
+
+/// [readSrsCollection]，没有复习库就抛 [SrsUnavailableException.noStore]。
+Future<SrsCollection> requireSrsCollection(WidgetRef ref) async =>
+    await readSrsCollection(ref) ??
+    (throw const SrsUnavailableException.noStore());
 
 /// 错误态「重试」前调：上次打开失败时 [srsStoreProvider]（及它等的 [srsStorageProvider]）缓存着那个错误，
 /// 不作废的话之后的 [readSrsStore] 只会原样拿回同一个失败。只作废失败了的那一层；已经打开好的库不动

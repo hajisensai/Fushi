@@ -490,12 +490,41 @@ class SrsAnkiLogAt {
   final bool visible;
 }
 
+/// 副本已作废（[SrsDbStore.isUsable] 为 false）之后，排着的与以后再来的写入抛它：写失败后重读本机状态也失败时是它
+/// 本身，被 [SrsDbStore.retire] 作废时是子类 [SrsStoreRetiredError]。控制通道按类型把它映射成 409（稍后重试），不靠文案。
+class SrsStoreUnusableError extends StateError {
+  SrsStoreUnusableError(super.message);
+}
+
 /// 副本被 [SrsDbStore.retire] 作废之后，排着的与以后再来的写入抛它。[store] 是被作废的那份副本：在跑的同步 / 维护
-/// 据此认出「我用的副本被换掉了」（与写失败重读也失败的作废区分开，那种仍是普通 [StateError]）。
-class SrsStoreRetiredError extends StateError {
-  SrsStoreRetiredError(this.store, super.message);
+/// 据此认出「我用的副本被换掉了」（与写失败重读也失败的作废区分开，那种是 [SrsStoreUnusableError] 本身）。
+class SrsStoreRetiredError extends SrsStoreUnusableError {
+  SrsStoreRetiredError(this.store, String message) : super(message);
 
   final SrsDbStore store;
+}
+
+/// 合并重复笔记被内核拒绝（`merge_notes`）：点名的笔记不在，或几条笔记的类型不同。是请求本身不成立，调用方按
+/// [reason] 分支（控制通道：不在 → 404，类型不同 → 400），不认文案。
+final class SrsMergeRejected implements Exception {
+  const SrsMergeRejected(this.reason, this.message);
+
+  final SrsMergeRejectReason reason;
+
+  /// 内核的原文（去掉 `merge_notes: ` 前缀）。
+  final String message;
+
+  @override
+  String toString() => 'SrsMergeRejected(${reason.name}): $message';
+}
+
+/// [SrsMergeRejected] 的原因。
+enum SrsMergeRejectReason {
+  /// 点名的笔记不在（`merge_notes: note … not found`）。
+  noteMissing,
+
+  /// 几条笔记的笔记类型不同。
+  differentNoteTypes,
 }
 
 /// 辅助进程（查词弹窗等只读打开的库）里，这个 profile 还没有本机身份：集合、绑定与身份只由主进程在打开 profile 时
@@ -1192,7 +1221,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 共用的写连接，别的副本的语句会落进那笔事务；Drift 只读、没有跨调用的事务之后那把锁没有要保护的东西，删了。
   @override
   Future<T> runExclusive<T>(Future<T> Function() body) async {
-    final StateError? unusable = _unusable;
+    final SrsStoreUnusableError? unusable = _unusable;
     if (unusable != null) throw unusable;
     if (identical(Zone.current[_writeZoneKey], this)) return body();
     return _runExclusiveOwn(body);
@@ -1205,7 +1234,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     try {
       if (prev != null) await prev;
       // 排队期间前面那位把副本作废了（写失败重读也失败 / [retire]）：排着的也不再写。
-      final StateError? retired = _unusable;
+      final SrsStoreUnusableError? retired = _unusable;
       if (retired != null) throw retired;
       return await runZoned(
         body,
@@ -4126,12 +4155,20 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         'deletedAt': now().$1,
       });
     } on SrsCoreException catch (e) {
-      // 调用方（冲突页、控制通道）按 StateError 的文案区分「笔记不存在」。
-      if (e.message.contains('merge_notes: note') ||
-          e.message.contains('different note types')) {
-        throw StateError(e.message.replaceFirst('merge_notes: ', ''));
-      }
-      rethrow;
+      // 内核只有文案（gen4 `merge_notes`）：这里是唯一认文案的地方，往上交类型化的 [SrsMergeRejected]。
+      // 文案见 native/fushi_fsrs/src/store/gen4/cmd/writes_intent.rs `merge_notes`：
+      // `merge_notes: note <id> not found` / `merge_notes: notes of different note types …`。
+      final String m = e.message;
+      final SrsMergeRejectReason? reason = m.contains('different note types')
+          ? SrsMergeRejectReason.differentNoteTypes
+          : m.startsWith('merge_notes: note ') && m.endsWith(' not found')
+          ? SrsMergeRejectReason.noteMissing
+          : null;
+      if (reason == null) rethrow;
+      throw SrsMergeRejected(
+        reason,
+        e.message.replaceFirst('merge_notes: ', ''),
+      );
     }
     onEdits?.call((r['edits'] as List<Object?>?) ?? const <Object?>[]);
     return (linked: r['linked']! as int, unmatched: r['unmatched']! as int);
@@ -6430,7 +6467,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       try {
         await _loadLocal();
       } on Object catch (reloadError) {
-        _unusable = StateError(
+        _unusable = SrsStoreUnusableError(
           'SRS store is unusable: reloading local state after a failed '
           'write failed ($reloadError); original error: $error',
         );
@@ -6440,7 +6477,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// 写失败后重读本机状态也失败时置上（见 [_commandOrReload]）；之后进独占区的写入都抛它。
-  StateError? _unusable;
+  SrsStoreUnusableError? _unusable;
 
   /// 改投影的命令的回包：先核对内核写下的修订号与纪元（`localRevision` / `localEpoch`）在，再把投影变化接进内存
   /// （[_absorbProjection]）。修订号与纪元以内核写下的为准——内核在命令的同一笔事务里从**库里的值**推进

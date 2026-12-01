@@ -24,7 +24,7 @@ void main() {
 
     final String buildSource = source.substring(buildStart, clearDialogStart);
 
-    expect(buildSource, contains('AdaptiveSettingsScaffold'));
+    expect(buildSource, contains('SettingsKitScaffold.list'));
     expect(buildSource, isNot(contains('adaptiveAlertDialog(')));
     expect(buildSource, isNot(contains('DictionaryManagerDialogFrame')));
   });

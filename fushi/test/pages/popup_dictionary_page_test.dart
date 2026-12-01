@@ -15,10 +15,13 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 class PopupTestAppModel extends AppModel {
-  PopupTestAppModel() : super(testPlatformServices());
+  PopupTestAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   @override
   int get maximumTerms => 10;
@@ -70,7 +73,14 @@ Widget buildTestApp({required AppModel appModel, required Widget home}) {
   );
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   final List<String> launchedUrls = <String>[];
 
   setUp(() {
@@ -101,7 +111,7 @@ void main() {
     WidgetTester tester,
   ) async {
     bool closed = false;
-    final AppModel appModel = AppModel(testPlatformServices());
+    final AppModel appModel = PopupTestAppModel();
 
     await tester.pumpWidget(
       buildTestApp(
@@ -131,7 +141,7 @@ void main() {
   testWidgets('desktop lookup opens in-app instead of launching fushi url', (
     WidgetTester tester,
   ) async {
-    final AppModel appModel = AppModel(testPlatformServices());
+    final AppModel appModel = PopupTestAppModel();
 
     await tester.pumpWidget(
       buildTestApp(
@@ -162,7 +172,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 240);
     addTearDown(tester.view.reset);
-    final AppModel appModel = AppModel(testPlatformServices());
+    final AppModel appModel = PopupTestAppModel();
 
     await tester.pumpWidget(
       buildTestApp(
@@ -188,7 +198,7 @@ void main() {
   testWidgets('exposes stable popup search targets for desktop drive', (
     WidgetTester tester,
   ) async {
-    final AppModel appModel = AppModel(testPlatformServices());
+    final AppModel appModel = PopupTestAppModel();
 
     await tester.pumpWidget(
       buildTestApp(
@@ -216,7 +226,7 @@ void main() {
   testWidgets('popup search bar submits trimmed query from button', (
     WidgetTester tester,
   ) async {
-    final AppModel appModel = AppModel(testPlatformServices());
+    final AppModel appModel = PopupTestAppModel();
     final TextEditingController controller = TextEditingController(
       text: '  日本語  ',
     );
@@ -250,7 +260,7 @@ void main() {
   testWidgets('popup search bar submits trimmed query from keyboard action', (
     WidgetTester tester,
   ) async {
-    final AppModel appModel = AppModel(testPlatformServices());
+    final AppModel appModel = PopupTestAppModel();
     final TextEditingController controller = TextEditingController();
     final FocusNode focusNode = FocusNode();
     final List<String> submitted = <String>[];
@@ -286,6 +296,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = PopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
 
     await tester.pumpWidget(
       buildTestApp(
@@ -317,6 +328,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = PopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
 
     await tester.pumpWidget(
       buildTestApp(
@@ -348,6 +360,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final AppModel appModel = PopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
 
     await tester.pumpWidget(
       buildTestApp(
@@ -447,7 +460,7 @@ void main() {
   testWidgets(
     'TODO-708 P3: search bar shown by default (PROCESS_TEXT / standalone)',
     (WidgetTester tester) async {
-      final AppModel appModel = AppModel(testPlatformServices());
+      final AppModel appModel = PopupTestAppModel();
 
       await tester.pumpWidget(
         buildTestApp(
@@ -477,7 +490,7 @@ void main() {
     'TODO-708 P3: point-lookup entry hides search bar, keeps close button',
     (WidgetTester tester) async {
       bool closed = false;
-      final AppModel appModel = AppModel(testPlatformServices());
+      final AppModel appModel = PopupTestAppModel();
 
       await tester.pumpWidget(
         buildTestApp(
@@ -526,7 +539,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       bool closed = false;
-      final AppModel appModel = AppModel(testPlatformServices());
+      final AppModel appModel = PopupTestAppModel();
       const Rect anchor = Rect.fromLTWH(600, 80, 24, 24);
 
       await tester.pumpWidget(
@@ -545,7 +558,8 @@ void main() {
       await tester.pump();
 
       expect(tester.takeException(), isNull);
-      final Finder card = find.byType(FushiPopupSurface);
+      // 开页就种下的热槽停在屏外、不认领命中；这里找的是在屏上的那张卡。
+      final Finder card = find.byType(FushiPopupSurface).hitTestable();
       expect(card, findsOneWidget);
       final Rect cardRect = tester.getRect(card);
       expect(cardRect.width, greaterThan(0));

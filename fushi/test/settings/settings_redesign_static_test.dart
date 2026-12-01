@@ -541,7 +541,10 @@ void main() {
     expect(_yamlDeclares(pubspec, 'cupertino_icons:'), isTrue);
   });
 
-  test('profile switching waits for reader settings refresh', () {
+  test('profile switching waits for the prefs snapshot replay', () {
+    // 阅读器设置是偏好缓存上的视图：切配置不点名刷新它，等的是「偏好快照替换」那一次
+    // 重放（缓存整份重读 + 各登记镜像跑完）。行为由
+    // test/prefs/prefs_single_cache_guard_test.dart 的「切配置后字体目录」用例盯。
     final String source = readNormalizedSource(
       'lib/src/profile/profile_view_model.dart',
     );
@@ -549,10 +552,11 @@ void main() {
     expect(
       containsCodeLine(
         source,
-        'await ReaderFushiSource.readerSettings?.refreshFromDb()',
+        '.refreshPrefCache(PrefsSnapshotCause.profileSwitch);',
       ),
       isTrue,
     );
+    expect(source.contains('readerSettings?.refreshFromDb'), isFalse);
   });
 
   test(
@@ -838,10 +842,10 @@ void main() {
     // must route through that one shell — NOT its own bespoke scaffold — so the
     // user never sees a style jump between the detail pane and what it opens.
     // (Anki / Profile are projected as destination bodies and so are covered by
-    // the renderer directly; these two are pushed sub-pages.)
+    // the renderer directly; the app-icon page is a schema sub-page now
+    // (buildAppIconSettingsDestination); this one is a pushed sub-page.)
     for (final String path in <String>[
       'lib/src/pages/implementations/shortcut_settings_page.dart',
-      'lib/src/pages/implementations/miscellaneous_settings_page.dart',
     ]) {
       final String source =
           readNormalizedSource(path) +
@@ -856,9 +860,9 @@ void main() {
         reason: '$path must render through the unified settings detail shell',
       );
       // No parallel page-shell vocabulary: the converged pages do not stand up
-      // their own AdaptiveSettingsScaffold or hand-rolled FushiPageScaffold.
+      // their own SettingsKitScaffold or hand-rolled FushiPageScaffold.
       expect(
-        containsIdentifierCall(source, 'AdaptiveSettingsScaffold'),
+        containsIdentifierCall(source, 'SettingsKitScaffold'),
         isFalse,
         reason: '$path must not reintroduce its own settings scaffold',
       );

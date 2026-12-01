@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/fake_task_snapshot_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/downloads/download_batch.dart';
 import 'package:fushi/src/media/downloads/download_task_browser.dart';
@@ -254,19 +256,23 @@ void main() {
       VideoDownloadJobsPanel(
         store: store,
         unified: true,
-        metricsLoader: (Iterable<VideoDownloadJobRow> jobs) async =>
-            <String, TorrentSnapshot>{
-              for (final VideoDownloadJobRow job in jobs)
-                job.jobId: TorrentSnapshot(
-                  hash: job.jobId,
-                  name: job.title,
-                  progress: 0.3,
-                  state: job.jobId == 'paused' ? 'pausedDL' : 'queuedDL',
-                  savePath: '',
-                  contentPath: '',
-                  amountLeft: 100,
-                ),
-            },
+        snapshotSource: FakeTaskSnapshotSource(
+          (Iterable<VideoDownloadJobRow> jobs) async =>
+              <String, TorrentSnapshot>{
+                for (final VideoDownloadJobRow job in jobs)
+                  job.jobId: TorrentSnapshot(
+                    hash: job.jobId,
+                    name: job.title,
+                    progress: 0.3,
+                    phase: job.jobId == 'paused'
+                        ? TorrentPhase.paused
+                        : TorrentPhase.queued,
+                    savePath: '',
+                    contentPath: '',
+                    amountLeft: 100,
+                  ),
+              },
+        ),
       ),
     );
     store.controller.add(<VideoDownloadJobRow>[
@@ -323,20 +329,24 @@ void main() {
             resumedSeeding.addAll(_ids(jobs));
             return const <String, Object>{};
           },
-          metricsLoader: (Iterable<VideoDownloadJobRow> jobs) async =>
-              <String, TorrentSnapshot>{
-                for (final VideoDownloadJobRow job in jobs)
-                  if (job.jobId != 'gone')
-                    job.jobId: TorrentSnapshot(
-                      hash: job.jobId,
-                      name: job.title,
-                      progress: 1,
-                      state: job.jobId == 'stopped' ? 'pausedUP' : 'uploading',
-                      savePath: '',
-                      contentPath: '',
-                      amountLeft: 0,
-                    ),
-              },
+          snapshotSource: FakeTaskSnapshotSource(
+            (Iterable<VideoDownloadJobRow> jobs) async =>
+                <String, TorrentSnapshot>{
+                  for (final VideoDownloadJobRow job in jobs)
+                    if (job.jobId != 'gone')
+                      job.jobId: TorrentSnapshot(
+                        hash: job.jobId,
+                        name: job.title,
+                        progress: 1,
+                        phase: job.jobId == 'stopped'
+                            ? TorrentPhase.paused
+                            : TorrentPhase.seeding,
+                        savePath: '',
+                        contentPath: '',
+                        amountLeft: 0,
+                      ),
+                },
+          ),
         ),
       );
       const String completed = VideoDownloadJobLifecycle.completed;
@@ -441,7 +451,9 @@ void main() {
           seedingResumeCalls.add(_ids(jobs));
           return const <String, Object>{};
         },
-        metricsLoader: (Iterable<VideoDownloadJobRow> jobs) async {
+        snapshotSource: FakeTaskSnapshotSource((
+          Iterable<VideoDownloadJobRow> jobs,
+        ) async {
           metricsLoads++;
           return <String, TorrentSnapshot>{
             for (final VideoDownloadJobRow job in jobs)
@@ -450,15 +462,15 @@ void main() {
                   hash: job.jobId,
                   name: job.title,
                   progress: 1,
-                  state: job.jobId.startsWith('stopped')
-                      ? 'pausedUP'
-                      : 'uploading',
+                  phase: job.jobId.startsWith('stopped')
+                      ? TorrentPhase.paused
+                      : TorrentPhase.seeding,
                   savePath: '',
                   contentPath: '',
                   amountLeft: 0,
                 ),
           };
-        },
+        }),
       ),
     );
     const String completed = VideoDownloadJobLifecycle.completed;

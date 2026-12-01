@@ -10,6 +10,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 反馈 K9YPrjtZE1：Android 平板（668×1070 逻辑像素）上 app 外查词浮卡近乎全屏。
@@ -17,19 +18,19 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// 设置；宽读 app 内 popupMaxWidth 而非 overlayLookupEffectiveSize。
 class _SizedPopupAppModel extends AppModel {
   _SizedPopupAppModel({this.overlaySize, this.uiScale = 1.0})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
-  /// 非 null 时模拟「已初始化 + 用户设了 app 外最大宽高」。
+  /// 非 null 时模拟「用户设了 app 外最大宽高」；null 读偏好里的默认值。
   final LookupSize? overlaySize;
 
   /// 模拟「界面大小」（平板竖屏自动约 1.11，用户可手动调大）。
   final double uiScale;
 
   @override
-  bool get isInitialised => overlaySize != null;
-
-  @override
-  LookupSize get overlayLookupEffectiveSize => overlaySize!;
+  LookupSize get overlayLookupEffectiveSize =>
+      overlaySize ?? super.overlayLookupEffectiveSize;
 
   @override
   bool get lowMemoryMode => false;
@@ -92,9 +93,14 @@ Future<Size> _pumpCard(
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = logicalScreen;
   addTearDown(tester.view.reset);
+  final _SizedPopupAppModel hostApp = _SizedPopupAppModel(
+    overlaySize: overlaySize,
+    uiScale: uiScale,
+  );
+  await ensureMemoryPrefs(hostApp, tester: tester);
   await tester.pumpWidget(
     _wrap(
-      _SizedPopupAppModel(overlaySize: overlaySize, uiScale: uiScale),
+      hostApp,
       PopupDictionaryPage(
         searchTerm: 'neko',
         autoSearchOnOpen: autoSearchOnOpen,
@@ -113,7 +119,14 @@ Future<Size> _pumpCard(
   return tester.getSize(find.byType(FushiPopupSurface).first);
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   group('resolveExternalPopupCardBounds', () {

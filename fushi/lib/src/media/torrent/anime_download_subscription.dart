@@ -701,12 +701,13 @@ class AnimeDownloadSubscriptionService {
               firstLastPiecePrio: true,
             );
             if (!queued) {
-              final List<TorrentSnapshot> torrents = await backend.listTorrents(
-                category: config.category.isEmpty ? null : config.category,
-              );
-              queued = torrents.any(
-                (TorrentSnapshot snapshot) => snapshot.hash.toLowerCase() == id,
-              );
+              queued =
+                  await findTorrentByHash(
+                    backend,
+                    id,
+                    category: config.category,
+                  ) !=
+                  null;
             }
             if (!queued) await planStore.delete(id);
           }

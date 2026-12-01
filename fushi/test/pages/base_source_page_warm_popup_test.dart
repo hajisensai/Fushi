@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// Tests BUG-092: the reader/video/audiobook (base_source_page) dictionary popup
@@ -119,6 +120,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = WarmPopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<WarmPopupHostPageState>();
 
     await tester.pumpWidget(
@@ -139,6 +141,7 @@ void main() {
     'reader-style lookup reuses the warm slot key across prunePopupStack(0)',
     (WidgetTester tester) async {
       final appModel = WarmPopupTestAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final hostKey = GlobalKey<WarmPopupHostPageState>();
 
       await tester.pumpWidget(
@@ -168,6 +171,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = WarmPopupTestAppModel(lowMemory: true);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<WarmPopupHostPageState>();
 
     await tester.pumpWidget(

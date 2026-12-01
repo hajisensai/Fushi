@@ -209,8 +209,10 @@ class TexthookerPage extends ConsumerStatefulWidget {
 }
 
 class _TexthookerPageState extends ConsumerState<TexthookerPage>
-    with DictionaryPageMixin, WidgetsBindingObserver
-    implements SharedLookupPopupOwner {
+    with
+        DictionaryPageMixin,
+        WidgetsBindingObserver,
+        SharedLookupPopupOwnerState<TexthookerPage> {
   /// 查词弹窗栈与根 Overlay 浮层宿主。首页外壳里与查词 tab 共用同一个（只有一个常驻
   /// 热槽 WebView，拍板台 design-shared-lookup-webview）；外壳外（串流副屏等）私有一个。
   late final SharedLookupPopupHost _popupHost;
@@ -654,9 +656,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final List<TexthookerLineEntry> initialLines =
         TexthookerService.instance.entries;
     _lastObservedLineId = initialLines.isEmpty ? null : initialLines.last.id;
-    _autoLookupNewLines =
-        _appModel.isPreferencesReady &&
-        _appModel.prefsRepo.texthookerAutoLookupNewLines;
+    _autoLookupNewLines = _appModel.prefsRepo.texthookerAutoLookupNewLines;
     TexthookerService.instance.addListener(_onLines);
     _session.addListener(_onSessionChanged);
     GalHookTextOverlayController.instance.attachedText.addListener(
@@ -702,8 +702,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   Future<void> _revalidateMinedLines() async {
     if (_revalidatingMined) return;
     final Set<int> noteIds = TexthookerService.instance.minedNoteIds;
-    if (noteIds.isEmpty) return;
-    if (!mounted || !_appModel.isInitialised) return;
+    if (noteIds.isEmpty || !mounted) return;
     _revalidatingMined = true;
     try {
       final BaseAnkiRepository repo = _appModel.platformServices
@@ -731,10 +730,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   }
 
   /// BUG-1028：开页 seed 常驻隐藏热槽（低内存模式 [DictionaryPopupController.seedWarmSlot]
-  /// 据 lowMemory 早退不保留）。仅在 AppModel 已初始化（能安全读 lowMemoryMode）时执行，
-  /// 与 home_dictionary_page 的 `_seedWarmPopup` 同范式。
+  /// 据 lowMemory 早退不保留）。与 home_dictionary_page 的 `_seedWarmPopup` 同范式。
   void _seedWarmPopup() {
-    if (!mounted || !_appModel.isInitialised) return;
+    if (!mounted) return;
     _popup.lowMemory = _appModel.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
@@ -758,27 +756,22 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   }
 
   @override
-  void deactivate() {
-    _popupHost.setOwnerVisible(this, false);
-    super.deactivate();
-  }
-
-  @override
-  void activate() {
-    super.activate();
-    _popupHost.setOwnerVisible(this, true);
-  }
+  SharedLookupPopupHost get sharedLookupPopupHost => _popupHost;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ownerRoute = ModalRoute.of(context);
     // BUG-953：games 是保活 tab，切走时用 Offstage 隐藏（**不触发 deactivate**），但 home_page
     // 同步把 TickerMode 关掉。用 TickerMode 作可见性信号上报宿主：本页是渲染方而不可见时，
     // 插在 root Overlay 的查词浮层置 inert（整棵 Offstage，见 [SharedLookupPopupHost]），防止
     // 弹窗/barrier 跨 tab 残留遮挡新 tab；重新可见时恢复，保留用户查词浮层状态。仅 Offstage
     // 隐藏这一路 deactivate 覆盖不到。宿主在帧后刷新浮层（根 Overlay 是祖先，build 期间
     // 不能反向标脏）。
-    _popupHost.setOwnerVisible(this, TickerMode.of(context));
+    _popupHost.setOwnerVisible(
+      this,
+      TickerMode.of(context) && sharedLookupPopupOwnerActive,
+    );
   }
 
   /// 测试可见：查词浮层当前是否被置为 inert（隐藏 tab / 失活时收起）。BUG-953 守卫用。
@@ -812,9 +805,6 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   @override
   ThemeData? get sharedLookupPopupTheme => _appModel.overrideDictionaryTheme;
-
-  @override
-  bool get sharedLookupPopupOwnerAlive => mounted;
 
   /// TODO-1204：成为弹窗栈渲染方时接线查词计数（每次查词 +1 → lookup_mining_counters，
   /// 归游戏域）。
@@ -1835,9 +1825,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       _autoLookupNewLines = value;
       if (!value) _autoLookupTarget = null;
     });
-    if (_appModel.isPreferencesReady) {
-      unawaited(_appModel.prefsRepo.setTexthookerAutoLookupNewLines(value));
-    }
+    unawaited(_appModel.prefsRepo.setTexthookerAutoLookupNewLines(value));
   }
 
   void _maybeScheduleCaptureSetupDialog() {
@@ -2023,9 +2011,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// BUG-3685（反馈 5yWS2o6U6q）：查词浮层挂在根 Overlay、跟随本页路由。别的整页
   /// 推上来（设置 / 反馈……）时本页不再是栈顶，[DictionaryPageMixin] 把浮层停靠屏外、
   /// 撤掉整屏 barrier——否则 `Overlay.rearrange` 把浮层排回最顶，压住新页面、吃掉点击。
+  /// 本页所在路由，在 [didChangeDependencies]（element 仍 active）里取：[lookupOwnerRoute]
+  /// 由根 Overlay 浮层在它自己的 build 里读，那时本页可能已 deactivate（换宿主 / 卸载
+  /// 的同一帧），不能再从本页 context 往上找。
+  ModalRoute<Object?>? _ownerRoute;
+
   @override
-  ModalRoute<Object?>? get lookupOwnerRoute =>
-      mounted ? ModalRoute.of(context) : null;
+  ModalRoute<Object?>? get lookupOwnerRoute => mounted ? _ownerRoute : null;
 
   /// [LookupOwnerRouteProbe] 回报本页路由栈顶状态变了：帧后刷新根 Overlay 浮层 entry
   /// （它只在自己 build 时读 [lookupOwnerRoute]；探针回调在 build 阶段，不能同步刷新）。
@@ -2367,9 +2359,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final bool canStart = embeddedSession && _hookCapture && !state.isActive;
     final String? launchExe = state.launchExe;
     final GalgameEntry? sessionGame =
-        launchExe == null ||
-            launchExe.trim().isEmpty ||
-            !_appModel.isInitialised
+        launchExe == null || launchExe.trim().isEmpty
         ? null
         : findGalgameByExePath(_appModel.galgameRepo.games, launchExe);
     // BUG-1007：Anki 是否已配置（牌组 + 笔记类型均已选），实时信号「Anki」格用。
@@ -3212,10 +3202,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   /// 解析「galgame 文本处理」当前可用的 AI 提供商。
   ///
-  /// 偏好未就绪（早一帧打开 / 无 ProviderScope 的纯布局测试）返回 null，编辑页据此提示
-  /// 去设置里配一家，而不是发一个注定失败的请求。
   AiProviderConfig? _resolveTextProcessAiProvider() {
-    if (!_appModel.isPreferencesReady) return null;
     final PreferencesRepository prefs = _appModel.prefsRepo;
     return prefs.aiFeatureAssignments.resolve(
       AiFeature.galgameTextProcess,

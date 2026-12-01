@@ -231,12 +231,12 @@ extension _AppleBrowseLayout on _BrowsePageState {
         );
       }(),
       BrowseTab.sources || BrowseTab.extensions => () {
-        final List<OnlineSourcesDomain> domains = visibleOnlineSourcesDomains(
+        final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
           appModel.moduleVisibility,
         );
         return (
           <LibrarySectionTab<Object>>[
-            for (final OnlineSourcesDomain d in domains)
+            for (final OnlineSourceKind d in domains)
               LibrarySectionTab<Object>(
                 value: d,
                 label: onlineSourcesDomainLabel(d),
@@ -317,7 +317,7 @@ extension _AppleBrowseLayout on _BrowsePageState {
     switch (value) {
       case final _DownloadsResourceDomain domain:
         _selectResourceDomain(domain);
-      case final OnlineSourcesDomain domain:
+      case final OnlineSourceKind domain:
         _selectOnlineDomain(domain);
       case final BrowseDownloadsSection section:
         if (section == _downloadsSection) return;
@@ -348,11 +348,11 @@ extension _AppleBrowseLayout on _BrowsePageState {
         );
       }(),
       BrowseTab.sources || BrowseTab.extensions => () {
-        final List<OnlineSourcesDomain> domains = visibleOnlineSourcesDomains(
+        final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
           appModel.moduleVisibility,
         );
         if (domains.isEmpty) return const SizedBox.shrink();
-        return _AppleBrowseSections<OnlineSourcesDomain>(
+        return _AppleBrowseSections<OnlineSourceKind>(
           values: domains,
           selected: domains.contains(_onlineDomain)
               ? _onlineDomain

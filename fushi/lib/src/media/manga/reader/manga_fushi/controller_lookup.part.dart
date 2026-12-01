@@ -36,7 +36,7 @@ part of '../manga_fushi_page.dart';
 /// intercepts controller buttons before page dispatch, so no gamepad channel
 /// is opened here and no focus is requested.
 class _MangaControllerLookupTarget extends ControllerLookupTarget {
-  _MangaControllerLookupTarget(this._s, {required super.readPref});
+  _MangaControllerLookupTarget(this._s, {required super.prefs});
 
   final _MangaFushiPageState _s;
 
@@ -267,7 +267,7 @@ extension _MangaControllerLookup on _MangaFushiPageState {
   void _attachControllerLookup() {
     final _MangaControllerLookupTarget target = _MangaControllerLookupTarget(
       this,
-      readPref: (String key) => appModelNoUpdate.prefsRepo.getPref(key),
+      prefs: appModelNoUpdate.prefsRepo,
     );
     _controllerLookupTarget = target;
     ControllerLookupMode.instance.attach(target);

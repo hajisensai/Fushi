@@ -17,7 +17,6 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
-import 'package:fushi/src/ops/op_descriptions_games.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -263,13 +262,6 @@ class _GameHost implements GameCtlHost {
   GalLookupSurfaceMode? attachedMode = GalLookupSurfaceMode.auto;
 
   @override
-  bool get isWindows => true;
-  @override
-  bool get gamesModuleEnabled => true;
-  @override
-  bool get isMigrationReadonly => false;
-
-  @override
   Future<List<GalgameEntry>> loadGames() async => repo.entries;
 
   @override
@@ -467,7 +459,10 @@ void main() {
     final OpContext context = OpContext(ref: _Ref(app));
     // 只把 buildGameCtlRoutes 那一组换成绑假宿主的版本；同在 /api/admin/game/ 下、
     // 但由别的构造器提供的路由（如 Hook Code 配置）照常保留，否则它们的操作描述挂不上。
-    final List<CtlRoute> gameRoutes = buildGameCtlRoutesWith(host);
+    final List<CtlRoute> gameRoutes = buildGameCtlRoutesWith(
+      host,
+      gates: OpGates.fake(windows: () => gameOpsPlatformSupported()),
+    );
     final Set<String> replaced = <String>{
       for (final CtlRoute r in gameRoutes) '${r.method} ${r.pattern}',
     };

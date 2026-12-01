@@ -107,7 +107,7 @@ void main() {
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('fushi_admin_ri_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    prefs = ServerPrefs(db);
+    prefs = await ServerPrefs.open(db);
     probeRequests = <http.Request>[];
   });
 

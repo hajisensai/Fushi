@@ -24,6 +24,8 @@ import 'package:fushi_engine/epub/epub_book.dart'
     show EpubBook, EpubChapter, EpubImageRef;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-2521：章节列表与插图画廊的「同合集卷」切换。
 ///
@@ -72,27 +74,29 @@ void main() {
       ];
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            theme: ThemeData(useMaterial3: true),
-            home: Scaffold(
-              body: Consumer(
-                builder: (BuildContext context, WidgetRef ref, _) =>
-                    ReaderQuickSettingsSheet(
-                      controller: null,
-                      toc: toc,
-                      readerProgress: const (0, 2),
-                      onJumpSection: (int index, String? _) async =>
-                          jumpedSections.add(index),
-                      onExitReader: () {},
-                      appModel: model,
-                      ref: ref,
-                      isFushiReader: true,
-                      presentation:
-                          ReaderQuickSettingsPresentation.sideSheetNavigation,
-                      onStyleChanged: () async {},
-                      onThemeChanged: () async {},
-                      volumeSwitch: volumeSwitch,
-                    ),
+          child: withShortcutScope(
+            MaterialApp(
+              theme: ThemeData(useMaterial3: true),
+              home: Scaffold(
+                body: Consumer(
+                  builder: (BuildContext context, WidgetRef ref, _) =>
+                      ReaderQuickSettingsSheet(
+                        controller: null,
+                        toc: toc,
+                        readerProgress: const (0, 2),
+                        onJumpSection: (int index, String? _) async =>
+                            jumpedSections.add(index),
+                        onExitReader: () {},
+                        appModel: model,
+                        ref: ref,
+                        isFushiReader: true,
+                        presentation:
+                            ReaderQuickSettingsPresentation.sideSheetNavigation,
+                        onStyleChanged: () async {},
+                        onThemeChanged: () async {},
+                        volumeSwitch: volumeSwitch,
+                      ),
+                ),
               ),
             ),
           ),
@@ -262,33 +266,35 @@ void main() {
       addTearDown(() => ReaderFushiSource.readerSettings = previous);
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            theme: ThemeData(useMaterial3: true),
-            home: Scaffold(
-              body: Consumer(
-                builder: (BuildContext context, WidgetRef ref, _) =>
-                    ReaderQuickSettingsSheet(
-                      controller: null,
-                      toc: const <TtuTocEntry>[
-                        TtuTocEntry(index: 0, label: 'Cur-1'),
-                      ],
-                      readerProgress: const (0, 1),
-                      onJumpSection: (int _, String? __) async {},
-                      onExitReader: () {},
-                      appModel: model,
-                      ref: ref,
-                      isFushiReader: true,
-                      presentation:
-                          ReaderQuickSettingsPresentation.sideSheetNavigation,
-                      onStyleChanged: () async {},
-                      onThemeChanged: () async {},
-                      volumeSwitch: ReaderTocVolumeSwitch(
-                        labels: labels,
-                        currentIndex: current,
-                        tocOf: (int _) async => const <TtuTocEntry>[],
-                        onJump: (int _, int? __) async {},
+          child: withShortcutScope(
+            MaterialApp(
+              theme: ThemeData(useMaterial3: true),
+              home: Scaffold(
+                body: Consumer(
+                  builder: (BuildContext context, WidgetRef ref, _) =>
+                      ReaderQuickSettingsSheet(
+                        controller: null,
+                        toc: const <TtuTocEntry>[
+                          TtuTocEntry(index: 0, label: 'Cur-1'),
+                        ],
+                        readerProgress: const (0, 1),
+                        onJumpSection: (int _, String? __) async {},
+                        onExitReader: () {},
+                        appModel: model,
+                        ref: ref,
+                        isFushiReader: true,
+                        presentation:
+                            ReaderQuickSettingsPresentation.sideSheetNavigation,
+                        onStyleChanged: () async {},
+                        onThemeChanged: () async {},
+                        volumeSwitch: ReaderTocVolumeSwitch(
+                          labels: labels,
+                          currentIndex: current,
+                          tocOf: (int _) async => const <TtuTocEntry>[],
+                          onJump: (int _, int? __) async {},
+                        ),
                       ),
-                    ),
+                ),
               ),
             ),
           ),
@@ -403,31 +409,33 @@ void main() {
       addTearDown(() => ReaderFushiSource.readerSettings = previous);
       await tester.pumpWidget(
         ProviderScope(
-          child: MaterialApp(
-            theme: ThemeData(useMaterial3: true),
-            home: Scaffold(
-              body: Consumer(
-                builder: (BuildContext context, WidgetRef ref, _) =>
-                    ReaderQuickSettingsSheet(
-                      controller: null,
-                      toc: const <TtuTocEntry>[
-                        TtuTocEntry(index: 0, label: 'Cur-1'),
-                      ],
-                      readerProgress: const (0, 1),
-                      onJumpSection: (int _, String? __) async {},
-                      onExitReader: () {},
-                      appModel: model,
-                      ref: ref,
-                      isFushiReader: true,
-                      presentation:
-                          ReaderQuickSettingsPresentation.sideSheetNavigation,
-                      onStyleChanged: () async {},
-                      onThemeChanged: () async {},
-                      lyricsMode: lyricsMode,
-                      lyricsCueSearch: search,
-                      epubBook: epubBook,
-                      onSearchJump: onSearchJump,
-                    ),
+          child: withShortcutScope(
+            MaterialApp(
+              theme: ThemeData(useMaterial3: true),
+              home: Scaffold(
+                body: Consumer(
+                  builder: (BuildContext context, WidgetRef ref, _) =>
+                      ReaderQuickSettingsSheet(
+                        controller: null,
+                        toc: const <TtuTocEntry>[
+                          TtuTocEntry(index: 0, label: 'Cur-1'),
+                        ],
+                        readerProgress: const (0, 1),
+                        onJumpSection: (int _, String? __) async {},
+                        onExitReader: () {},
+                        appModel: model,
+                        ref: ref,
+                        isFushiReader: true,
+                        presentation:
+                            ReaderQuickSettingsPresentation.sideSheetNavigation,
+                        onStyleChanged: () async {},
+                        onThemeChanged: () async {},
+                        lyricsMode: lyricsMode,
+                        lyricsCueSearch: search,
+                        epubBook: epubBook,
+                        onSearchJump: onSearchJump,
+                      ),
+                ),
               ),
             ),
           ),
@@ -603,24 +611,26 @@ void main() {
         final File fake = File('${dir.path}/s0.png')..writeAsBytesSync(<int>[]);
 
         await tester.pumpWidget(
-          MaterialApp(
-            home: ReaderGalleryPage(
-              images: images('c', 2),
-              currentChapter: 0,
-              fileForRef: (_) => null,
-              onOpenImage: (_) {},
-              onJumpTo: jumpedCurrent.add,
-              volumeSwitch: ReaderGalleryVolumeSwitch(
-                labels: const <String>['Vol 1', 'Vol 2'],
-                currentIndex: 0,
-                imagesOf: (int volume) {
-                  expect(volume, 1);
-                  return sibling.future;
-                },
-                onJumpTo: (int v, EpubImageRef ref) =>
-                    jumpedVolume.add((v, ref.src)),
-                onOpenImage: (int v, EpubImageRef ref, File _) =>
-                    openedVolume.add((v, ref.src)),
+          withShortcutScope(
+            MaterialApp(
+              home: ReaderGalleryPage(
+                images: images('c', 2),
+                currentChapter: 0,
+                fileForRef: (_) => null,
+                onOpenImage: (_) {},
+                onJumpTo: jumpedCurrent.add,
+                volumeSwitch: ReaderGalleryVolumeSwitch(
+                  labels: const <String>['Vol 1', 'Vol 2'],
+                  currentIndex: 0,
+                  imagesOf: (int volume) {
+                    expect(volume, 1);
+                    return sibling.future;
+                  },
+                  onJumpTo: (int v, EpubImageRef ref) =>
+                      jumpedVolume.add((v, ref.src)),
+                  onOpenImage: (int v, EpubImageRef ref, File _) =>
+                      openedVolume.add((v, ref.src)),
+                ),
               ),
             ),
           ),

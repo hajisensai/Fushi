@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
@@ -58,6 +59,17 @@ final Map<String, Future<void> Function(AppModel model)> _closeBoundaries =
       'retryInitialise': (AppModel model) => model.retryInitialise(),
     };
 
+/// 本代会话有没有词典仓库（`AppModel.dictRepo` 没有开着的会话就抛 [PrefsNotLoadedError]，
+/// BUG-5637 删掉了 `isDictionaryRepoReady`）。
+bool _hasDictRepo(AppModel model) {
+  try {
+    model.dictRepo;
+    return true;
+  } on PrefsNotLoadedError {
+    return false;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -77,14 +89,14 @@ void main() {
       model.databaseCloseNotifier.addListener(() => closeSignals++);
       final VideoSpecsService specs = model.videoSpecsService;
       expect(model.isDatabaseReady, isTrue);
-      expect(model.isDictionaryRepoReady, isTrue);
+      expect(_hasDictRepo(model), isTrue);
 
       await _closeBoundaries[boundary]!(model);
 
       expect(db.closeCalls, 1);
       expect(closeSignals, 1);
       expect(model.isDatabaseReady, isFalse);
-      expect(model.isDictionaryRepoReady, isFalse);
+      expect(_hasDictRepo(model), isFalse);
       expect(
         ExitFlushRegistry.instance.callbackCount,
         0,
@@ -108,8 +120,12 @@ void main() {
     test('${boundary.key}：关库前等登记的写手，等的时候「已初始化」与「库可用」都已经是 false、'
         '连接还开着', () async {
       final _CountingDatabase db = _CountingDatabase(NativeDatabase.memory());
+      // 「初始化完成 ⇒ 偏好已装载」：与生产一样先交出已装载的偏好再标初始化完成。
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await prefs.loadFromDb();
       final _GenerationAppModel model = _GenerationAppModel()
         ..wireDatabaseForTesting(db)
+        ..wirePreferencesForTesting(prefs)
         ..markInitialisedForTesting();
       final List<String> seen = <String>[];
       Future<void> quiesce() async {
@@ -236,7 +252,7 @@ void main() {
     expect(identical(model.dictRepo, oldRepo), isFalse);
     expect(identical(model.galgameRepo, oldGalgame), isFalse);
     expect(identical(model.onlineMangaReshelf, oldReshelf), isFalse);
-    expect(model.isDictionaryRepoReady, isTrue);
+    expect(_hasDictRepo(model), isTrue);
     expect(model.isDatabaseReady, isTrue);
     expect(next.closeCalls, 0);
 
@@ -329,7 +345,7 @@ void main() {
     model.dispose();
     await pumpEventQueue();
 
-    expect(model.isDictionaryRepoReady, isFalse);
+    expect(_hasDictRepo(model), isFalse);
     expect(ExitFlushRegistry.instance.callbackCount, 0);
     expect(collectionsSyncWatcherInstalledForTest, isFalse);
     expect(

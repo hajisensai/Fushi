@@ -100,7 +100,23 @@ const int kSchedProtocol = 1;
 /// single job whose remote copy failed waited for it forever); a daemon
 /// takes its `.alive` lock under admission.lock, where the scan that
 /// deletes unheld `.alive` files runs.
-const int kSchedGeneration = 11;
+///
+/// 12: an analyze job is the analyzer as typed (`flutter analyze` or `dart
+/// analyze`) run from its package directory (fushi/ or packages/<name>/)
+/// over checkout-relative paths in any dist package (SchedAnalyzeWork
+/// tool / dir; worker_analyze.sh reads `<tool> <dir>` and then the paths on
+/// stdin); a generation-11 client's analyze still goes out in its old form
+/// (SchedAnalyzeWork.legacy).
+///
+/// 13: remote nodes have a memory budget (defaultHeavyBudgetMb of the RAM
+/// their probe reports as `mem_total_mb`) and a remote task books its job's
+/// memory against it, as a local one does; before, remote tasks booked 0 MB
+/// and self-linux (16 GB, no swap, 2 slots) OOM-killed the analysis server
+/// of a full analyze that ran next to a test batch (exit 247).
+///
+/// 14: an analyze on another machine books by that machine's OS
+/// (schedAnalyzeBookMbOn), not the number its client measured here.
+const int kSchedGeneration = 14;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

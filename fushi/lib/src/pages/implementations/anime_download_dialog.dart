@@ -200,16 +200,14 @@ DownloadTaskEntry animeDownloadTaskEntry({
     AnimeDownloadPlan.kindAudiobook => DownloadTaskKind.audiobook,
     _ => DownloadTaskKind.video,
   };
-  final TorrentDisplayStatus? observed = stats == null
-      ? null
-      : torrentDisplayStatusFor(stats.state);
+  final TorrentPhase? observed = stats?.phase;
   final DownloadTaskStatus status = switch (plan.status) {
     AnimeDownloadPlan.statusImported => DownloadTaskStatus.completed,
     AnimeDownloadPlan.statusFailed => DownloadTaskStatus.attention,
     _ => switch (observed) {
-      TorrentDisplayStatus.paused => DownloadTaskStatus.paused,
-      TorrentDisplayStatus.queued => DownloadTaskStatus.queued,
-      TorrentDisplayStatus.error => DownloadTaskStatus.attention,
+      TorrentPhase.paused => DownloadTaskStatus.paused,
+      TorrentPhase.queued => DownloadTaskStatus.queued,
+      TorrentPhase.error => DownloadTaskStatus.attention,
       _ => DownloadTaskStatus.active,
     },
   };
@@ -232,7 +230,7 @@ DownloadTaskEntry animeDownloadTaskEntry({
     // 观测值与视频任务同口径投影进 Entry：做种位喂「做种」筛选，速率喂下载中心
     // 顶部合计速度——此前只拿 stats 算状态，合计里 legacy 行恒按 0 计（反馈
     // D8YKoitTvM）。
-    seeding: observed == TorrentDisplayStatus.seeding,
+    seeding: observed == TorrentPhase.seeding,
     downRateBps: stats?.downRateBps,
     upRateBps: stats?.upRateBps,
     // 旧番剧计划唯一记着的作品身份是 AniList id：有它就能被「定位到这部番」精确
@@ -1463,14 +1461,11 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     TorrentSnapshot? snapshot;
     List<TorrentFileEntry> files = const <TorrentFileEntry>[];
     try {
-      for (final TorrentSnapshot t in await backend.listTorrents(
-        category: config.category.isEmpty ? null : config.category,
-      )) {
-        if (t.hash.toLowerCase() == plan.id.toLowerCase()) {
-          snapshot = t;
-          break;
-        }
-      }
+      snapshot = await findTorrentByHash(
+        backend,
+        plan.id,
+        category: config.category,
+      );
       if (snapshot != null) files = await backend.listFiles(snapshot.hash);
     } catch (_) {
       snapshot = null;
@@ -2858,7 +2853,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       effectiveTorrentConfig(appModel.qbConnectionConfig),
     );
     try {
-      if (backend is! TorrentPauseBackend) {
+      if (!backend.capabilities.has(TorrentEngineFeature.pause)) {
         throw StateError('backend does not support pause control');
       }
       final bool ok = pause
@@ -2892,10 +2887,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     final AppModel appModel = ref.read(appProvider);
     final bool imported = plan.status == AnimeDownloadPlan.statusImported;
     final bool failed = plan.status == AnimeDownloadPlan.statusFailed;
-    final TorrentDisplayStatus? observed = stats == null
-        ? null
-        : torrentDisplayStatusFor(stats.state);
-    final bool paused = observed == TorrentDisplayStatus.paused;
+    final TorrentPhase? observed = stats?.phase;
+    final bool paused = observed == TorrentPhase.paused;
     // 后端不支持暂停控制时两个槽位都留 null——摆出来点了没反应比没有更糟。
     final bool pauseCapable = _pauseCapable;
     // 计划仓库没装配（Profile 切换中 / 初始化未完成）时 _deletePlanResolved 会
@@ -2946,12 +2939,13 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         firstLastPiecePrio: true,
       );
       if (!pushed) {
-        final List<TorrentSnapshot> torrents = await backend.listTorrents(
-          category: config.category.isEmpty ? null : config.category,
-        );
-        pushed = torrents.any(
-          (TorrentSnapshot t) => t.hash.toLowerCase() == plan.id.toLowerCase(),
-        );
+        pushed =
+            await findTorrentByHash(
+              backend,
+              plan.id,
+              category: config.category,
+            ) !=
+            null;
       }
     } finally {
       backend.close();
@@ -2971,8 +2965,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     await _reloadPlans();
   }
 
-  /// TODO-2481：当前后端是否支持暂停/恢复。探测 = `is TorrentPauseBackend`
-  /// + 运行时能力位（内置引擎老 DLL 缺原语时类型过了也点不动）。对话框
+  /// TODO-2481：当前后端是否支持暂停/恢复（[TorrentBackend.capabilities]，
+  /// 内置引擎老 DLL 缺原语时缺席）。对话框
   /// 生命周期内缓存一次 —— 只在任务行确实处于下载中时才会走到这里，此时
   /// 轮询服务本就每 tick 建同款后端，探测不会额外拉起会话。
   bool? _pauseCapableCache;
@@ -2987,7 +2981,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     );
     bool capable = false;
     try {
-      capable = backend is TorrentPauseBackend && backend.pauseControlAvailable;
+      capable = backend.capabilities.has(TorrentEngineFeature.pause);
     } finally {
       backend.close();
     }
@@ -3007,11 +3001,9 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     );
     bool ok = false;
     try {
-      if (backend is TorrentPauseBackend) {
-        ok = pause
-            ? await backend.pauseTorrent(plan.id)
-            : await backend.resumeTorrent(plan.id);
-      }
+      ok = pause
+          ? await backend.pauseTorrent(plan.id)
+          : await backend.resumeTorrent(plan.id);
     } finally {
       backend.close();
     }
@@ -3023,19 +3015,19 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   }
 
   /// TODO-2481：显示状态 → i18n 文案；unknown 返回 null（该段不渲染）。
-  String? _torrentStatusLabel(TorrentDisplayStatus status) {
+  String? _torrentStatusLabel(TorrentPhase status) {
     return switch (status) {
-      TorrentDisplayStatus.downloading => t.download_task_status_downloading,
-      TorrentDisplayStatus.seeding => t.download_task_status_seeding,
-      TorrentDisplayStatus.completed => t.download_task_status_completed,
-      TorrentDisplayStatus.paused => t.download_task_status_paused,
-      TorrentDisplayStatus.queued => t.download_task_status_queued,
-      TorrentDisplayStatus.stalled => t.download_task_status_stalled,
-      TorrentDisplayStatus.checking => t.download_task_status_checking,
-      TorrentDisplayStatus.fetchingMetadata => t.download_task_status_metadata,
-      TorrentDisplayStatus.moving => t.download_task_status_moving,
-      TorrentDisplayStatus.error => t.download_task_status_error,
-      TorrentDisplayStatus.unknown => null,
+      TorrentPhase.downloading => t.download_task_status_downloading,
+      TorrentPhase.seeding => t.download_task_status_seeding,
+      TorrentPhase.finished => t.download_task_status_completed,
+      TorrentPhase.paused => t.download_task_status_paused,
+      TorrentPhase.queued => t.download_task_status_queued,
+      TorrentPhase.stalled => t.download_task_status_stalled,
+      TorrentPhase.checking => t.download_task_status_checking,
+      TorrentPhase.metadata => t.download_task_status_metadata,
+      TorrentPhase.moving => t.download_task_status_moving,
+      TorrentPhase.error => t.download_task_status_error,
+      TorrentPhase.unknown => null,
     };
   }
 
@@ -3132,9 +3124,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     // BUG-1296：百分比只依赖 progress；观测值缺席就只渲染百分比，不整条消失。
     // TODO-2481：再补状态文本 / ETA / 分享率 —— 三者都是增强位，算不出
     // （未知词 / 零速度 / 零分母）就整段不渲染，绝不把百分比一起吞掉。
-    final TorrentDisplayStatus? displayStatus = stats == null
-        ? null
-        : torrentDisplayStatusFor(stats.state);
+    final TorrentPhase? displayStatus = stats?.phase;
     final String? statusLabel = displayStatus == null
         ? null
         : _torrentStatusLabel(displayStatus);
@@ -3242,7 +3232,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
           // TODO-2481：暂停/恢复（仅后端具备该能力时显示）。图标随当前
           // 状态切换；操作成功由 tick 刷出新状态，无本地乐观态。
           if (downloading && _pauseCapable)
-            if (displayStatus == TorrentDisplayStatus.paused)
+            if (displayStatus == TorrentPhase.paused)
               FushiIconButton(
                 tooltip: t.download_task_resume,
                 icon: FushiIcons.play,
@@ -3330,9 +3320,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
                     : plan.status == AnimeDownloadPlan.statusFailed
                     ? t.download_task_status_error
                     : _torrentStatusLabel(
-                            torrentDisplayStatusFor(
-                              stats[plan.id]?.state ?? '',
-                            ),
+                            stats[plan.id]?.phase ?? TorrentPhase.unknown,
                           ) ??
                           t.download_task_status_downloading,
                 progress: plan.status == AnimeDownloadPlan.statusImported

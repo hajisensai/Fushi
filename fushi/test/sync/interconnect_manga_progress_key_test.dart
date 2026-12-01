@@ -22,6 +22,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
@@ -179,12 +181,15 @@ void main() {
     expect(InterconnectBookProgressSync.hostBookKeyOf(book), _peerKey);
 
     final InterconnectBookProgressSync sync = newSync();
-    final RemoteBookProgress remote = await sync.remoteProgress(book);
+    final RemoteBookProgress remote = await sync.remoteValue(book);
     expect(remote.sectionIndex, 43);
     expect(remote.updatedAtMs, now - 1000);
 
-    final BookProgressSyncStep step = await sync.syncOne(book, remote: remote);
-    expect(step.action, BookProgressSyncAction.applyRemote);
+    final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
+      book,
+      remote: remote,
+    );
+    expect(step.action, RegisterSyncAction.applyRemote);
     expect(step.localChanged, isTrue);
     expect((await clientDb.getReaderPosition(book.uid))!.sectionIndex, 43);
     // 书架在线条目开章只认章级进度：唯一一章（key = 对端键）必须落到同一页。
@@ -221,16 +226,16 @@ void main() {
       chaptered: false,
     );
     final InterconnectBookProgressSync sync = newSync();
-    await sync.syncOne(book, remote: await sync.remoteProgress(book));
+    await sync.syncOne(book, remote: await sync.remoteValue(book));
 
     await _setPage(clientDb, book, 60, now);
-    final BookProgressSyncStep step = await sync.syncOne(
+    final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
       book,
-      remote: await sync.remoteProgress(book),
+      remote: await sync.remoteValue(book),
     );
 
-    expect(step.action, BookProgressSyncAction.pushLocal);
-    expect(step.pushed, isTrue);
+    expect(step.action, RegisterSyncAction.pushLocal);
+    expect(step.push, LivePushStatus.confirmed);
     expect((await host.getBookProgress(_peerKey)).sectionIndex, 60);
   });
 
@@ -269,11 +274,11 @@ void main() {
     };
 
     final InterconnectBookProgressSync sync = newSync();
-    final BookProgressSyncStep step = await sync.syncOne(
+    final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
       book,
-      remote: await sync.remoteProgress(book),
+      remote: await sync.remoteValue(book),
     );
-    expect(step.action, BookProgressSyncAction.applyRemote);
+    expect(step.action, RegisterSyncAction.applyRemote);
     expect(reader, isNotNull, reason: '钩子必须在同步写章级时触发');
     await reader;
 
@@ -298,7 +303,7 @@ void main() {
 
     final InterconnectBookProgressSync sync = newSync();
     await expectLater(
-      sync.syncOne(book, remote: await sync.remoteProgress(book)),
+      sync.syncOne(book, remote: await sync.remoteValue(book)),
       throwsA(isA<StateError>()),
     );
 
@@ -313,11 +318,11 @@ void main() {
     expect(await sync.baseline(book), isNull);
 
     // 下一轮照常拉到两张表。
-    final BookProgressSyncStep retry = await sync.syncOne(
+    final RegisterSyncStep<RemoteBookProgress> retry = await sync.syncOne(
       book,
-      remote: await sync.remoteProgress(book),
+      remote: await sync.remoteValue(book),
     );
-    expect(retry.action, BookProgressSyncAction.applyRemote);
+    expect(retry.action, RegisterSyncAction.applyRemote);
     expect((await clientDb.getReaderPosition(book.uid))!.sectionIndex, 43);
   });
 
@@ -328,7 +333,7 @@ void main() {
     );
     expect(InterconnectBookProgressSync.hostBookKeyOf(book), isNull);
     expect(InterconnectBookProgressSync.syncsBookProgress(book), isFalse);
-    expect(() => newSync().remoteProgress(book), throwsA(isA<ArgumentError>()));
+    expect(() => newSync().remoteValue(book), throwsA(isA<ArgumentError>()));
   });
 
   test('普通书：wire 键就是本机键', () async {

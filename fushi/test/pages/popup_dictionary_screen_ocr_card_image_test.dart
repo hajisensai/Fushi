@@ -23,6 +23,7 @@ import 'package:image/image.dart' as img;
 
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 截屏识字制卡带图的接线（反馈 Gz7z6Y6Mbr / mOe5HjBtuG）：真 [PopupDictionaryPage]
@@ -172,6 +173,8 @@ const MiningImageCrop _quarterCrop = MiningImageCrop(
 double _aspect(_Cover cover) => cover!.width / cover.height;
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   late FushiDatabase db;
   late PreferencesRepository prefs;
   late _CardImageAppModel appModel;

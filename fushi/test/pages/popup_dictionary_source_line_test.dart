@@ -21,6 +21,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-2899 / BUG-2900：截屏识字 / 悬浮字幕点字把「被点字所在的整行 + 被点字下标」
@@ -282,6 +283,8 @@ Future<String?> _mineSentence(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   testWidgets(
@@ -293,6 +296,7 @@ void main() {
         (int i) => String.fromCharCode(0x4e00 + i),
       ).join();
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _buildApp(
           appModel: appModel,
@@ -360,9 +364,11 @@ void main() {
         400,
         (int i) => String.fromCharCode(0x4e00 + i),
       ).join();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: _RecordingAnkiRepo(),
           text: text,
           charIndex: 360,
@@ -392,6 +398,7 @@ void main() {
     'collapsed source keeps the complete mining sentence and can reopen',
     (tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       const String text = '今日は良い天気ですね';
       await tester.pumpWidget(
@@ -423,6 +430,7 @@ void main() {
     'changing only the collapse flag toggles the source without a new lookup',
     (tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final ValueNotifier<bool> collapsed = ValueNotifier<bool>(false);
       addTearDown(collapsed.dispose);
       const String text = '今日は良い天気ですね';
@@ -471,9 +479,11 @@ void main() {
         400,
         (int i) => String.fromCharCode(0x4e00 + i),
       ).join();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: _RecordingAnkiRepo(),
           text: text,
           charIndex: 360,
@@ -501,6 +511,7 @@ void main() {
     'and scans from the tapped glyph',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       // 截屏识字的行文本是原生字符串；被点的是「天」（UTF-16 下标 5）。
       await tester.pumpWidget(
         _buildApp(
@@ -537,6 +548,7 @@ void main() {
       final _SourceLineAppModel appModel = _SourceLineAppModel()
         ..wordHits['呼んでいた'] = '呼ぶ'
         ..wordHits['私は'] = '私';
+      await ensureMemoryPrefs(appModel, tester: tester);
       final List<String> headwords = <String>[];
       await tester.pumpWidget(
         _buildApp(
@@ -562,6 +574,7 @@ void main() {
     'whole string',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _buildApp(
           appModel: appModel,
@@ -586,6 +599,7 @@ void main() {
     'line',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       await tester.pumpWidget(
         _buildApp(
@@ -626,6 +640,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _SourceLineAppModel appModel = _SourceLineAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
     await tester.pumpWidget(
       _buildApp(appModel: appModel, repo: repo, text: '天気', charIndex: -1),
@@ -650,6 +665,7 @@ void main() {
     'didUpdateWidget (second and later lookups)',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       final ValueNotifier<_Push> push = ValueNotifier<_Push>(
         const _Push('今日は良い天気ですね', 5, 1),
@@ -691,6 +707,7 @@ void main() {
     'previous line as the sentence',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       final ValueNotifier<_Push> push = ValueNotifier<_Push>(
         const _Push('今日は良い天気ですね', 5, 1),
@@ -714,6 +731,7 @@ void main() {
     'BUG-2900: mining after a search-bar submit carries no source sentence',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       await tester.pumpWidget(
         _buildApp(
@@ -742,6 +760,7 @@ void main() {
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel()
         ..kanjiHits.add('天');
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       await tester.pumpWidget(
         _buildApp(
@@ -776,6 +795,7 @@ void main() {
     'BUG-3487: a screen-OCR line mines the whole sentence from its text block',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       // 竖排：一句被 ML Kit 拆成三行；用户点的是第二行「良」。
       const String block = '今日は\n良い天気ですね。\n散歩に行こう。';
@@ -811,6 +831,7 @@ void main() {
     'BUG-3487: tapping another glyph on the strip re-picks its sentence',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       const String block = 'まだ早い。\nもう行く。今日は雨';
       const String line = 'もう行く。今日は雨';
@@ -840,6 +861,7 @@ void main() {
     'OCR line breaks, not only the tapped line',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       // 「スタンプ」被折成「…スタン」/「プが…」两行，句首还在上一行。点的是「ス」。
       const String block = 'さっき\n新しいコラボLINEスタン\nプが映りました。次は';
@@ -881,6 +903,7 @@ void main() {
     'line break, from the host and from the strip',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       // 「天気」被折成两行：第一行末尾「天」、第二行开头「気」。用户点的是「天」。
       const String block = '今日は良い天\n気ですね。\n散歩に行こう。';
@@ -923,6 +946,7 @@ void main() {
     'line with one space',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       // 行内后缀是 trim 后的行，续文的空格要按去掉行尾空白后的末字判断。
       const String block = 'I like the \nweather today';
       const String line = 'I like the ';
@@ -946,9 +970,11 @@ void main() {
     'falls back to the whole line',
     (WidgetTester tester) async {
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: repo,
           text: 'もう行く。今日は雨',
           charIndex: 0,
@@ -970,6 +996,7 @@ void main() {
     'the page without cutting it into a word',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       const MethodChannel channel = FushiChannels.popup;
       final TestDefaultBinaryMessengerBinding binding =
           TestDefaultBinaryMessengerBinding.instance;
@@ -1091,6 +1118,7 @@ void main() {
       );
       final _FavoriteAppModel appModel = _FavoriteAppModel(db)
         ..wordHits['天気ですね'] = '天気';
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _buildApp(
           appModel: appModel,

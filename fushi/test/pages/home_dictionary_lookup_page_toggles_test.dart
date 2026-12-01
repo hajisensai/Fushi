@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 反馈 3D-JH966Kr / cczhbM7ZOI（设计第 9 项）：查词页两个开关 + 收起键盘按钮。
@@ -24,7 +26,9 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// 两个开关默认开 = 原行为，默认分支各有一条断言钉住。
 class _TogglesAppModel extends AppModel {
   _TogglesAppModel({required this.pullToClear, required this.autoShowKeyboard})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final bool pullToClear;
   final bool autoShowKeyboard;
@@ -100,7 +104,10 @@ Widget _wrap(
   ValueNotifier<DictionaryFocusRequest?>? focusSignal,
 }) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -153,7 +160,14 @@ void _releaseTopPull(WidgetTester tester) {
   webView.onTopPullReleased!.call();
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);
@@ -171,6 +185,7 @@ void main() {
         pullToClear: true,
         autoShowKeyboard: true,
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(_wrap(appModel));
       await tester.pump();
       await _searchFor(tester, 'word');
@@ -188,6 +203,7 @@ void main() {
         pullToClear: false,
         autoShowKeyboard: true,
       );
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(_wrap(appModel));
       await tester.pump();
       await _searchFor(tester, 'word');

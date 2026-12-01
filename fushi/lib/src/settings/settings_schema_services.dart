@@ -625,7 +625,6 @@ SettingsItem buildSubtitleSearchLanguageItem() {
 /// 分组顺序**保持原样**、不把已配置的组挪到前面：位置稳定才有肌肉记忆、顶部
 /// 分区跳转条与焦点遍历顺序也不随配置变化跳动；状态已由摘要在收起时报出。
 String? _servicesSectionSummary(String sectionId, SettingsContext context) {
-  if (!context.appModel.isPreferencesReady) return null;
   final SettingsSection section = buildServicesDestination().sections
       .firstWhere((SettingsSection s) => s.id == sectionId);
   final String configuredLabel = t.settings_service_configured;
@@ -802,15 +801,7 @@ class _JellyfinSettingsLinkState extends State<_JellyfinSettingsLink> {
     // 复用父分类 `services` 的 id，按 id 找回来的是整页「在线服务」（BUG-2485）。
     await pushSettingsPage(
       widget.settingsContext,
-      (_) => SettingsDetailPage.subPage(
-        () => SettingsDestination(
-          id: SettingsDestinationId.services,
-          title: 'Jellyfin · Emby',
-          icon: FushiIcons.cloud,
-          sections: const <SettingsSection>[],
-          body: (SettingsContext c) => JellyfinConfigWidget(settingsContext: c),
-        ),
-      ),
+      (_) => const SettingsDetailPage.subPage(buildJellyfinSettingsDestination),
     );
     if (mounted) {
       setState(_load);
@@ -833,6 +824,66 @@ class _JellyfinSettingsLinkState extends State<_JellyfinSettingsLink> {
             ),
   );
 }
+
+/// Jellyfin / Emby 配置子页。两枚全局偏好是 schema 行（设置搜索、控制通道、伴屏
+/// 都认得）；已登录服务器列表与登录表单是正文（记录列表的控制通道入口是
+/// `services.media_server.jellyfin` 行的 cliList）。
+SettingsDestination buildJellyfinSettingsDestination() => SettingsDestination(
+  id: SettingsDestinationId.services,
+  title: 'Jellyfin · Emby',
+  icon: FushiIcons.cloud,
+  sections: <SettingsSection>[
+    SettingsSection(
+      id: 'services.media_server.jellyfin.library',
+      items: <SettingsItem>[
+        // B4：混排是显式 opt-in（默认关）：开了才把服务器条目拍平混进首页 /
+        // 系列 / 全部视频；关着时条目只在「媒体服务器」分区按服务器自己的树浏览。
+        SettingsSwitchItem(
+          id: 'services.media_server.jellyfin.show_in_library',
+          title: t.jellyfin_show_in_library_title,
+          subtitle: t.jellyfin_show_in_library_hint,
+          value: (SettingsContext c) =>
+              c.appModel.prefsRepo.jellyfinShowInLibrary,
+          onChanged: (SettingsContext c, bool value) async {
+            await c.appModel.prefsRepo.setJellyfinShowInLibrary(value);
+            c.refresh();
+          },
+          defaultValue: false,
+        ),
+        // BUG-1891 止血阀 ①：进页面自动枚举的总开关（默认开，小库无感）。全局
+        // 偏好（非每服务器——换服务器重登也该保持）。混排关着时没有意义——库页
+        // 根本不会去问服务器要拍平清单——所以禁用而不是藏起来，用户能看出两者的
+        // 从属关系。
+        SettingsSwitchItem(
+          id: 'services.media_server.jellyfin.auto_list_videos',
+          title: t.jellyfin_auto_list_title,
+          subtitle: t.jellyfin_auto_list_hint,
+          value: (SettingsContext c) =>
+              c.appModel.prefsRepo.jellyfinAutoListVideos,
+          enabled: (SettingsContext c) =>
+              c.appModel.prefsRepo.jellyfinShowInLibrary,
+          onChanged: (SettingsContext c, bool value) async {
+            await c.appModel.prefsRepo.setJellyfinAutoListVideos(value);
+            c.refresh();
+          },
+          defaultValue: true,
+        ),
+      ],
+    ),
+  ],
+  body: (SettingsContext c) => JellyfinConfigWidget(settingsContext: c),
+);
+
+/// Plex 配置子页。正文是已登录服务器列表、plex.tv PIN 登录与手动添加；PIN 登录
+/// 在控制通道上是本页入口行的流程入口（后台任务：打印授权链接与 PIN，
+/// `fushi_cli task get <id> --wait 60` 等结果）。
+SettingsDestination buildPlexSettingsDestination() => SettingsDestination(
+  id: SettingsDestinationId.services,
+  title: 'Plex',
+  icon: FushiIcons.cloud,
+  sections: const <SettingsSection>[],
+  body: (SettingsContext c) => PlexConfigWidget(settingsContext: c),
+);
 
 /// Plex 入口行：与 [_JellyfinSettingsLink] 同形，只读本地配置判「已配置」。
 class _PlexSettingsLink extends StatefulWidget {
@@ -865,15 +916,7 @@ class _PlexSettingsLinkState extends State<_PlexSettingsLink> {
     // 与 Jellyfin 入口同理必须走 `.subPage`（BUG-2485）。
     await pushSettingsPage(
       widget.settingsContext,
-      (_) => SettingsDetailPage.subPage(
-        () => SettingsDestination(
-          id: SettingsDestinationId.services,
-          title: 'Plex',
-          icon: FushiIcons.cloud,
-          sections: const <SettingsSection>[],
-          body: (SettingsContext c) => PlexConfigWidget(settingsContext: c),
-        ),
-      ),
+      (_) => const SettingsDetailPage.subPage(buildPlexSettingsDestination),
     );
     if (mounted) {
       setState(_load);
@@ -921,6 +964,7 @@ SettingsSection buildMediaServersSection() {
         id: 'services.media_server.jellyfin',
         searchTitle: 'Jellyfin · Emby · ${t.jellyfin_settings_title}',
         cliList: buildJellyfinCliList(),
+        child: buildJellyfinSettingsDestination,
         builder: (SettingsContext c) =>
             _JellyfinSettingsLink(settingsContext: c),
       ),
@@ -928,6 +972,7 @@ SettingsSection buildMediaServersSection() {
         id: 'services.media_server.plex',
         searchTitle: 'Plex · ${t.video_library_media_servers}',
         cliList: buildPlexCliList(),
+        child: buildPlexSettingsDestination,
         builder: (SettingsContext c) => _PlexSettingsLink(settingsContext: c),
       ),
       // 以下四项都是用户自己填地址的服务器（同 Jellyfin / Plex）：浏览、阅读 /

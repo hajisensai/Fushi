@@ -16,6 +16,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-712 P1 守卫：每次查词只把结果推进弹窗 WebView 一次。
@@ -36,6 +37,8 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// onWebViewCreated → onLoadStop、并记录 evaluateJavascript 脚本与 JS 处理器的
 /// 记录桩，用真实的 _pushResults / popupRendered 往返驱动上述状态机。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   late RecordingWebViewHarness harness;
 
   setUp(() {
@@ -51,6 +54,8 @@ void main() {
     testWidgets('in-flight same result: refreshCurrentResult returns true '
         'without a second renderPopup injection', (WidgetTester tester) async {
       final appModel = PushDedupAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
+      wireTempAppDirectory(appModel);
       await tester.pumpWidget(
         wrapPopup(
           appModel: appModel,
@@ -91,6 +96,8 @@ void main() {
       'to false; a stale token does not',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
+        wireTempAppDirectory(appModel);
         int renderedCount = 0;
         await tester.pumpWidget(
           wrapPopup(
@@ -140,6 +147,8 @@ void main() {
       WidgetTester tester,
     ) async {
       final appModel = PushDedupAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
+      wireTempAppDirectory(appModel);
       // widget.result 可变替身：换结果对象但不重建 widget → didUpdateWidget 不跑，
       // 精确复现 BUG-523「隐藏/屏外槽的结果推送被漏掉」，refreshCurrentResult 是
       // 唯一安全网。
@@ -203,6 +212,8 @@ void main() {
       'new session with the identical result re-pushes a full render',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
+        wireTempAppDirectory(appModel);
         final GlobalKey<DictionaryPopupWebViewState> key =
             GlobalKey<DictionaryPopupWebViewState>();
         final DictionarySearchResult cached = makeResult('語');
@@ -239,6 +250,8 @@ void main() {
     testWidgets('placeholder in a new session is not pushed; load-more in the '
         'same session stays incremental', (WidgetTester tester) async {
       final appModel = PushDedupAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
+      wireTempAppDirectory(appModel);
       final GlobalKey<DictionaryPopupWebViewState> key =
           GlobalKey<DictionaryPopupWebViewState>();
       await tester.pumpWidget(
@@ -292,9 +305,12 @@ void main() {
       WidgetTester tester,
     ) async {
       harness.failViewportInjection = true;
+      final PushDedupAppModel hostApp = PushDedupAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
+      wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
-          appModel: PushDedupAppModel(),
+          appModel: hostApp,
           popup: DictionaryPopupWebView(result: makeResult('語')),
         ),
       );
@@ -318,9 +334,12 @@ void main() {
       'unhandled Flutter error',
       (WidgetTester tester) async {
         harness.blockViewportInjection = true;
+        final PushDedupAppModel hostApp = PushDedupAppModel();
+        await ensureMemoryPrefs(hostApp, tester: tester);
+        wireTempAppDirectory(hostApp);
         await tester.pumpWidget(
           wrapPopup(
-            appModel: PushDedupAppModel(),
+            appModel: hostApp,
             popup: DictionaryPopupWebView(result: makeResult('語')),
           ),
         );
@@ -355,9 +374,12 @@ void main() {
     testWidgets('late loadStop from a replaced controller is ignored', (
       WidgetTester tester,
     ) async {
+      final PushDedupAppModel hostApp = PushDedupAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
+      wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
-          appModel: PushDedupAppModel(),
+          appModel: hostApp,
           popup: DictionaryPopupWebView(result: makeResult('語')),
         ),
       );
@@ -406,9 +428,12 @@ void main() {
     testWidgets(
       'rendered result reload sends full entries, static and extras',
       (WidgetTester tester) async {
+        final PushDedupAppModel hostApp = PushDedupAppModel();
+        await ensureMemoryPrefs(hostApp, tester: tester);
+        wireTempAppDirectory(hostApp);
         await tester.pumpWidget(
           wrapPopup(
-            appModel: PushDedupAppModel(),
+            appModel: hostApp,
             popup: DictionaryPopupWebView(result: makeResult('語')),
           ),
         );
@@ -461,9 +486,12 @@ void main() {
       WidgetTester tester,
     ) async {
       final GlobalKey<ReorderProbeState> probe = GlobalKey<ReorderProbeState>();
+      final PushDedupAppModel hostApp = PushDedupAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
+      wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
-          appModel: PushDedupAppModel(),
+          appModel: hostApp,
           popup: ReorderProbe(key: probe, initial: makeResult('語')),
         ),
       );
@@ -501,9 +529,12 @@ void main() {
         'cannot ready the new document',
         (WidgetTester tester) async {
           harness.blockViewportInjection = true;
+          final PushDedupAppModel hostApp = PushDedupAppModel();
+          await ensureMemoryPrefs(hostApp, tester: tester);
+          wireTempAppDirectory(hostApp);
           await tester.pumpWidget(
             wrapPopup(
-              appModel: PushDedupAppModel(),
+              appModel: hostApp,
               popup: DictionaryPopupWebView(result: makeResult('語')),
             ),
           );
@@ -556,6 +587,8 @@ void main() {
       'but still carries the entries + renderPopup',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
+        wireTempAppDirectory(appModel);
         final ResultHolder holder = ResultHolder(makeResult('語'));
         await tester.pumpWidget(
           wrapPopup(
@@ -609,6 +642,8 @@ void main() {
       'omitted; a static-relevant pref flip resends BOTH static + extras',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
+        await ensureMemoryPrefs(appModel, tester: tester);
+        wireTempAppDirectory(appModel);
         final ResultHolder holder = ResultHolder(makeResult('語'));
         await tester.pumpWidget(
           wrapPopup(
@@ -705,6 +740,8 @@ void main() {
             ),
           ],
         );
+        await ensureMemoryPrefs(appModel, tester: tester);
+        wireTempAppDirectory(appModel);
         final hostKey = GlobalKey<DedupHostPageState>();
         await tester.pumpWidget(
           buildDedupHostApp(appModel: appModel, hostKey: hostKey),
