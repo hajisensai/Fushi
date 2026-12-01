@@ -18,6 +18,7 @@ import 'rules/seek_landing_guess.dart';
 import 'rules/storage_write_access.dart';
 import 'rules/sync_stage_error_boundary.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
+import 'rules/video_rows_via_intake.dart';
 
 /// 插件注册的全部规则。新增一条代码不变式 = 在这里加一个规则类 + 它的单测。
 List<RatchetedRule> fushiRules() => <RatchetedRule>[
@@ -40,4 +41,5 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   RawPrefAccessRule(),
   ReaderPositionSingleWriter(),
   TreeBytesViaStorageWalk(),
+  VideoRowsViaIntakeRule(),
 ];

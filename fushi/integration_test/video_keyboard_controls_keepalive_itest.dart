@@ -84,7 +84,7 @@ void main() {
           isTrue,
           reason: '测试视频 $_kVideoFixture 应存在',
         );
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: const Value(_kVideoBookUid),
             title: const Value('keepalive itest'),
