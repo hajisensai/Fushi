@@ -24,7 +24,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show downloadOnlyKindOfOrganizationPolicy;
+    show VideoDownloadTaskSnapshotSource, downloadOnlyKindOfOrganizationPolicy;
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -92,7 +92,7 @@ bool videoDownloadJobCanPauseSeeding(
   TorrentSnapshot? snapshot,
 ) =>
     _completedJobSeedInBackend(job, snapshot) &&
-    torrentDisplayStatusFor(snapshot!.state) != TorrentDisplayStatus.paused;
+    snapshot!.phase != TorrentPhase.paused;
 
 /// 能否继续做种：已完成、种子仍在后端且处于暂停态。对应 `resumeSeedingJob`。
 bool videoDownloadJobCanResumeSeeding(
@@ -100,7 +100,7 @@ bool videoDownloadJobCanResumeSeeding(
   TorrentSnapshot? snapshot,
 ) =>
     _completedJobSeedInBackend(job, snapshot) &&
-    torrentDisplayStatusFor(snapshot!.state) == TorrentDisplayStatus.paused;
+    snapshot!.phase == TorrentPhase.paused;
 
 /// 这条任务此刻的「暂停」作用在哪：在跑的任务停持久流程（lifecycle → cancel），
 /// 已完成仍做种的任务停做种（seeding）；都不适用返回 null。
@@ -149,11 +149,6 @@ typedef VideoDownloadJobDeleteAction =
     Future<void> Function(VideoDownloadJobRow job, {required bool deleteFiles});
 
 typedef VideoDownloadPathRevealer = Future<bool> Function(String path);
-typedef VideoDownloadJobMetricsLoader =
-    Future<Map<String, TorrentSnapshot>> Function(
-      Iterable<VideoDownloadJobRow> jobs,
-    );
-
 typedef VideoDownloadJobSelectedSizeLoader =
     Future<Map<String, int>> Function(Iterable<VideoDownloadJobRow> jobs);
 
@@ -174,12 +169,10 @@ DownloadTaskEntry videoDownloadJobTaskEntry(
     VideoDownloadJobLifecycle.cancelled => DownloadTaskStatus.cancelled,
     VideoDownloadJobLifecycle.failed ||
     VideoDownloadJobLifecycle.needsAttention => DownloadTaskStatus.attention,
-    _ => switch (snapshot == null
-        ? null
-        : torrentDisplayStatusFor(snapshot.state)) {
-      TorrentDisplayStatus.paused => DownloadTaskStatus.paused,
-      TorrentDisplayStatus.queued => DownloadTaskStatus.queued,
-      TorrentDisplayStatus.error => DownloadTaskStatus.attention,
+    _ => switch (snapshot == null ? null : snapshot.phase) {
+      TorrentPhase.paused => DownloadTaskStatus.paused,
+      TorrentPhase.queued => DownloadTaskStatus.queued,
+      TorrentPhase.error => DownloadTaskStatus.attention,
       _ => DownloadTaskStatus.active,
     },
   };
@@ -207,9 +200,7 @@ DownloadTaskEntry videoDownloadJobTaskEntry(
       job.metadataProvider,
       job.externalId,
     ),
-    seeding:
-        snapshot != null &&
-        torrentDisplayStatusFor(snapshot.state) == TorrentDisplayStatus.seeding,
+    seeding: snapshot != null && snapshot.phase == TorrentPhase.seeding,
     downRateBps: snapshot?.downRateBps,
     upRateBps: snapshot?.upRateBps,
     searchTerms: <String>[
@@ -397,7 +388,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     this.locationLoader,
     this.onDelete,
     this.pathRevealer = revealInFileManager,
-    this.metricsLoader,
+    this.snapshotSource,
     this.selectedSizeLoader,
     this.lifecycleLabel,
     this.stageLabel,
@@ -425,7 +416,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     VideoDownloadJobLocationLoader? locationLoader,
     VideoDownloadJobDeleteAction? onDelete,
     VideoDownloadPathRevealer pathRevealer = revealInFileManager,
-    VideoDownloadJobMetricsLoader? metricsLoader,
+    VideoDownloadTaskSnapshotSource? snapshotSource,
     VideoDownloadJobSelectedSizeLoader? selectedSizeLoader,
     String Function(String lifecycle)? lifecycleLabel,
     String Function(String stage)? stageLabel,
@@ -451,7 +442,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     locationLoader: locationLoader,
     onDelete: onDelete,
     pathRevealer: pathRevealer,
-    metricsLoader: metricsLoader,
+    snapshotSource: snapshotSource,
     selectedSizeLoader:
         selectedSizeLoader ??
         (Iterable<VideoDownloadJobRow> jobs) =>
@@ -507,7 +498,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
   final VideoDownloadJobLocationLoader? locationLoader;
   final VideoDownloadJobDeleteAction? onDelete;
   final VideoDownloadPathRevealer pathRevealer;
-  final VideoDownloadJobMetricsLoader? metricsLoader;
+  final VideoDownloadTaskSnapshotSource? snapshotSource;
   final VideoDownloadJobSelectedSizeLoader? selectedSizeLoader;
 
   /// Optional localization hooks. The persisted values remain visible by
@@ -919,7 +910,7 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
       onOpenExecutionSettings: widget.onOpenExecutionSettings,
       unified: widget.unified,
       additionalTasks: widget.additionalTasks,
-      metricsLoader: widget.metricsLoader,
+      snapshotSource: widget.snapshotSource,
       selectedSizeLoader: widget.selectedSizeLoader,
       actionsFor: _entryActions,
       snapshotRefresh: _snapshotRefresh,
@@ -1018,7 +1009,7 @@ typedef _VideoDownloadJobItemBuilder =
 class _VideoDownloadJobList extends StatefulWidget {
   const _VideoDownloadJobList({
     required this.jobs,
-    required this.metricsLoader,
+    required this.snapshotSource,
     required this.selectedSizeLoader,
     required this.itemBuilder,
     required this.actionsFor,
@@ -1056,7 +1047,7 @@ class _VideoDownloadJobList extends StatefulWidget {
   final bool unified;
   final List<DownloadTaskEntry> additionalTasks;
   final List<VideoDownloadJobRow> jobs;
-  final VideoDownloadJobMetricsLoader? metricsLoader;
+  final VideoDownloadTaskSnapshotSource? snapshotSource;
   final VideoDownloadJobSelectedSizeLoader? selectedSizeLoader;
   final _VideoDownloadJobItemBuilder itemBuilder;
 
@@ -1065,10 +1056,9 @@ class _VideoDownloadJobList extends StatefulWidget {
 }
 
 class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
-  static const Duration _refreshInterval = Duration(seconds: 3);
-
-  Timer? _timer;
-  bool _loading = false;
+  /// 实时快照订阅（管线的快照总线）：有订阅时总线按节拍轮询，本列表不自建 Timer。
+  StreamSubscription<Map<String, TorrentSnapshot>>? _snapshotSubscription;
+  bool _tickerEnabled = true;
   Map<String, TorrentSnapshot> _snapshots = const <String, TorrentSnapshot>{};
   Map<String, int> _selectedSizes = const <String, int>{};
 
@@ -1076,10 +1066,22 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
   void initState() {
     super.initState();
     widget.snapshotRefresh.addListener(_onSnapshotRefreshRequested);
-    _restartMetrics();
+    _loadSelectedSizesOnce();
   }
 
-  void _onSnapshotRefreshRequested() => unawaited(_refreshMetrics());
+  void _onSnapshotRefreshRequested() =>
+      widget.snapshotSource?.refreshTaskSnapshots();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 页面不可见（TickerMode 关）时退订：总线没有订阅者就不轮询。
+    final bool enabled = TickerMode.of(context);
+    if (enabled != _tickerEnabled || _snapshotSubscription == null) {
+      _tickerEnabled = enabled;
+      _resubscribe();
+    }
+  }
 
   @override
   void didUpdateWidget(_VideoDownloadJobList oldWidget) {
@@ -1090,8 +1092,8 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
     }
     final bool jobsChanged =
         _jobIdentity(oldWidget.jobs) != _jobIdentity(widget.jobs);
-    if (oldWidget.metricsLoader != widget.metricsLoader || jobsChanged) {
-      _restartMetrics();
+    if (oldWidget.snapshotSource != widget.snapshotSource || jobsChanged) {
+      _resubscribe();
     }
     if (oldWidget.selectedSizeLoader != widget.selectedSizeLoader ||
         jobsChanged) {
@@ -1106,20 +1108,21 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
       )
       .join('|');
 
-  void _restartMetrics() {
-    _timer?.cancel();
-    _timer = null;
-    _loadSelectedSizesOnce();
-    if (widget.metricsLoader == null) {
+  void _resubscribe() {
+    unawaited(_snapshotSubscription?.cancel());
+    _snapshotSubscription = null;
+    final VideoDownloadTaskSnapshotSource? source = widget.snapshotSource;
+    if (source == null) {
       _snapshots = const <String, TorrentSnapshot>{};
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_refreshMetrics());
-    });
-    _timer = Timer.periodic(
-      _refreshInterval,
-      (_) => unawaited(_refreshMetrics()),
+    if (!_tickerEnabled) return;
+    _snapshotSubscription = source.watchTaskSnapshots(widget.jobs).listen(
+      (Map<String, TorrentSnapshot> next) {
+        if (mounted) setState(() => _snapshots = next);
+      },
+      // 实时指标失败不影响持久任务本身的展示；保留上一帧避免数据闪烁。
+      onError: (Object _) {},
     );
   }
 
@@ -1134,26 +1137,10 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
     );
   }
 
-  Future<void> _refreshMetrics() async {
-    final VideoDownloadJobMetricsLoader? loader = widget.metricsLoader;
-    if (!mounted || loader == null || _loading || !TickerMode.of(context)) {
-      return;
-    }
-    _loading = true;
-    try {
-      final Map<String, TorrentSnapshot> next = await loader(widget.jobs);
-      if (mounted) setState(() => _snapshots = next);
-    } on Object {
-      // 实时指标失败不影响持久任务本身的展示；保留上一帧避免数据闪烁。
-    } finally {
-      _loading = false;
-    }
-  }
-
   @override
   void dispose() {
     widget.snapshotRefresh.removeListener(_onSnapshotRefreshRequested);
-    _timer?.cancel();
+    unawaited(_snapshotSubscription?.cancel());
     super.dispose();
   }
 
@@ -1812,11 +1799,11 @@ class _VideoDownloadJobCard extends StatelessWidget {
     }
     final TorrentSnapshot? value = snapshot;
     if (value == null) return DownloadTaskTone.active;
-    return switch (torrentDisplayStatusFor(value.state)) {
-      TorrentDisplayStatus.paused => DownloadTaskTone.paused,
-      TorrentDisplayStatus.error => DownloadTaskTone.error,
-      TorrentDisplayStatus.seeding ||
-      TorrentDisplayStatus.completed => DownloadTaskTone.completed,
+    return switch (value.phase) {
+      TorrentPhase.paused => DownloadTaskTone.paused,
+      TorrentPhase.error => DownloadTaskTone.error,
+      TorrentPhase.seeding ||
+      TorrentPhase.finished => DownloadTaskTone.completed,
       _ => DownloadTaskTone.active,
     };
   }
@@ -2102,18 +2089,18 @@ class _VideoDownloadJobCard extends StatelessWidget {
       }
       return null;
     }
-    return switch (torrentDisplayStatusFor(value.state)) {
-      TorrentDisplayStatus.downloading => t.download_task_status_downloading,
-      TorrentDisplayStatus.seeding => t.download_task_status_seeding,
-      TorrentDisplayStatus.completed => t.download_task_status_completed,
-      TorrentDisplayStatus.paused => t.download_task_status_paused,
-      TorrentDisplayStatus.queued => t.download_task_status_queued,
-      TorrentDisplayStatus.stalled => t.download_task_status_stalled,
-      TorrentDisplayStatus.checking => t.download_task_status_checking,
-      TorrentDisplayStatus.fetchingMetadata => t.download_task_status_metadata,
-      TorrentDisplayStatus.moving => t.download_task_status_moving,
-      TorrentDisplayStatus.error => t.download_task_status_error,
-      TorrentDisplayStatus.unknown => null,
+    return switch (value.phase) {
+      TorrentPhase.downloading => t.download_task_status_downloading,
+      TorrentPhase.seeding => t.download_task_status_seeding,
+      TorrentPhase.finished => t.download_task_status_completed,
+      TorrentPhase.paused => t.download_task_status_paused,
+      TorrentPhase.queued => t.download_task_status_queued,
+      TorrentPhase.stalled => t.download_task_status_stalled,
+      TorrentPhase.checking => t.download_task_status_checking,
+      TorrentPhase.metadata => t.download_task_status_metadata,
+      TorrentPhase.moving => t.download_task_status_moving,
+      TorrentPhase.error => t.download_task_status_error,
+      TorrentPhase.unknown => null,
     };
   }
 

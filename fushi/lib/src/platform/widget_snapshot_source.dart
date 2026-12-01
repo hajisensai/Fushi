@@ -845,7 +845,7 @@ class WidgetSnapshotSource {
       final TorrentSnapshot? snap = snapshots[job.jobId];
       final WidgetDownloadState? state = widgetDownloadStateForJob(
         lifecycle: job.lifecycle,
-        backendState: snap?.state,
+        backendPhase: snap?.phase,
       );
       if (state == null) continue;
       if (state == WidgetDownloadState.failed &&

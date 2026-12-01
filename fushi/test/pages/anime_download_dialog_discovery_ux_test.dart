@@ -107,7 +107,9 @@ class _MemPlanStore extends AnimeDownloadPlanStore {
 }
 
 /// 推送必成功的假后端（真 qb 在 widget 测试里连不上，会在 snack 之前就早退）。
-class _FakeTorrentBackend implements TorrentBackend {
+class _FakeTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   @override
   Future<bool> addTorrent(
     String magnetOrUrl, {
@@ -124,8 +126,10 @@ class _FakeTorrentBackend implements TorrentBackend {
   Future<String?> probeConnection() async => null;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>

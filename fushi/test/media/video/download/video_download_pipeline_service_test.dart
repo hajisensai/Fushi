@@ -3272,7 +3272,8 @@ void main() {
           hash: _torrentHash,
           name: 'Show',
           progress: 1,
-          state: 'uploading',
+          phase: TorrentPhase.seeding,
+          rawState: 'uploading',
           savePath: environment.root.path,
           contentPath: p.join(environment.root.path, 'Show'),
           amountLeft: 0,
@@ -3668,7 +3669,8 @@ void main() {
               hash: hash,
               name: 'Show',
               progress: 1,
-              state: 'uploading',
+              phase: TorrentPhase.seeding,
+              rawState: 'uploading',
               savePath: '/downloads',
               contentPath: '/downloads/Show',
               amountLeft: 0,
@@ -3724,7 +3726,8 @@ void main() {
               hash: hash,
               name: 'Show',
               progress: 0.4,
-              state: 'stoppedDL',
+              phase: TorrentPhase.paused,
+              rawState: 'stoppedDL',
               savePath: '/downloads',
               contentPath: '/downloads/Show',
               amountLeft: 100,
@@ -5502,7 +5505,8 @@ void main() {
               hash: stuckHash,
               name: 'Show',
               progress: 1,
-              state: 'uploading',
+              phase: TorrentPhase.seeding,
+              rawState: 'uploading',
               savePath: '/old',
               contentPath: '/old/Show',
               amountLeft: 0,
@@ -5926,7 +5930,7 @@ TorrentSnapshot _downloadingSnapshot({required double progress}) =>
       hash: _torrentHash,
       name: 'Show',
       progress: progress,
-      state: 'downloading',
+      phase: TorrentPhase.downloading,
       savePath: '/downloads',
       contentPath: '/downloads/Show',
       amountLeft: 100,
@@ -5936,7 +5940,8 @@ TorrentSnapshot _completeSnapshot() => const TorrentSnapshot(
   hash: _torrentHash,
   name: 'Show',
   progress: 1,
-  state: 'uploading',
+  phase: TorrentPhase.seeding,
+  rawState: 'uploading',
   savePath: '/downloads',
   contentPath: '/downloads/Show',
   amountLeft: 0,
@@ -6425,7 +6430,9 @@ class _GatewayTimeoutMalProvider implements VideoMetadataProvider {
   void close() {}
 }
 
-class _FakeTorrentBackend implements TorrentPauseBackend {
+class _FakeTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _FakeTorrentBackend({
     this.snapshots = const <TorrentSnapshot>[],
     this.files = const <TorrentFileEntry>[],
@@ -6458,7 +6465,10 @@ class _FakeTorrentBackend implements TorrentPauseBackend {
   final List<int> listTorrentsCallsAtResume = <int>[];
 
   @override
-  bool get pauseControlAvailable => true;
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+      });
 
   @override
   Future<bool> pauseTorrent(String torrentId) async {
@@ -6505,7 +6515,10 @@ class _FakeTorrentBackend implements TorrentPauseBackend {
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
     listTorrentsCalls += 1;
     return snapshots;
   }
@@ -6582,7 +6595,10 @@ class _DirectoryCategoryTorrentBackend extends _FakeTorrentBackend {
   void seed(TorrentSnapshot snapshot) => _seeded.add(snapshot);
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
     listTorrentsCalls += 1;
     return <TorrentSnapshot>[
       for (final TorrentSnapshot snapshot in _seeded)
@@ -6594,8 +6610,7 @@ class _DirectoryCategoryTorrentBackend extends _FakeTorrentBackend {
 }
 
 /// 带文件优先级能力的 fake：记录每次写入的优先级与被改名的文件序号。
-class _FakeDetailTorrentBackend extends _FakeTorrentBackend
-    implements TorrentDetailBackend, TorrentRemovalBackend {
+class _FakeDetailTorrentBackend extends _FakeTorrentBackend {
   _FakeDetailTorrentBackend({
     required List<TorrentSnapshot> snapshots,
     required List<TorrentFileEntry> files,
@@ -6618,7 +6633,12 @@ class _FakeDetailTorrentBackend extends _FakeTorrentBackend
   }
 
   @override
-  bool get detailAvailable => true;
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.detail,
+        TorrentEngineFeature.removal,
+      });
 
   @override
   Future<List<TorrentPeerDetail>?> listPeers(String torrentId) async => null;
@@ -6661,13 +6681,22 @@ class _FakeDetailTorrentBackend extends _FakeTorrentBackend
 
 /// 能以暂停态添加 .torrent 的 fake：单文件选择（CoreAudio/TMW）走这条路。
 /// 后端当前持有哪些种子随 add/remove 变化，文件优先级按写入回读。
-class _FakePausedMetainfoBackend extends _FakeDetailTorrentBackend
-    implements TorrentPausedMetainfoBackend, TorrentMetainfoBackend {
+class _FakePausedMetainfoBackend extends _FakeDetailTorrentBackend {
   _FakePausedMetainfoBackend({required this.fileCount})
     : super(
         snapshots: const <TorrentSnapshot>[],
         files: const <TorrentFileEntry>[],
       );
+
+  @override
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.detail,
+        TorrentEngineFeature.removal,
+        TorrentEngineFeature.metainfo,
+        TorrentEngineFeature.pausedMetainfo,
+      });
 
   final int fileCount;
   final Set<String> held = <String>{};
@@ -6703,19 +6732,21 @@ class _FakePausedMetainfoBackend extends _FakeDetailTorrentBackend
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      <TorrentSnapshot>[
-        for (final String hash in held)
-          TorrentSnapshot(
-            hash: hash,
-            name: 'pack',
-            progress: 0.1,
-            state: 'downloading',
-            savePath: '/downloads',
-            contentPath: '/downloads/pack',
-            amountLeft: 100,
-          ),
-      ];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => <TorrentSnapshot>[
+    for (final String hash in held)
+      TorrentSnapshot(
+        hash: hash,
+        name: 'pack',
+        progress: 0.1,
+        phase: TorrentPhase.downloading,
+        savePath: '/downloads',
+        contentPath: '/downloads/pack',
+        amountLeft: 100,
+      ),
+  ];
 
   @override
   Future<List<TorrentFilePriority>?> filePriorities(String torrentId) async =>
@@ -6776,12 +6807,18 @@ class _RecordingUpdateFeed implements UpdateFeedPublisher {
 }
 
 /// 带移除能力的假后端（BUG-2776）：[failingIds] 里的种子摘除返回 false。
-class _RemovingTorrentBackend extends _FakeTorrentBackend
-    implements TorrentRemovalBackend {
+class _RemovingTorrentBackend extends _FakeTorrentBackend {
   _RemovingTorrentBackend({
     super.snapshots,
     this.failingIds = const <String>{},
   });
+
+  @override
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.removal,
+      });
 
   final Set<String> failingIds;
   final List<(String, bool)> removals = <(String, bool)>[];

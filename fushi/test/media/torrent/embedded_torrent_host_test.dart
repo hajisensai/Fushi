@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
 import 'package:fushi_torrent/testing.dart';
@@ -164,10 +165,11 @@ void main() {
 
       final File resumeFile = File(p.join(resumeDir, '${rig.infoHash}.resume'));
 
-      // ① 计划仍在 → resume 落盘保留。
+      // ① 任务仍被持有 → resume 落盘保留。
+      host.updateRetention(TorrentRetention.of(<String>[rig.infoHash]));
       await _pollUntil(
         () async {
-          host.saveResumeSnapshot(<String>{rig.infoHash}, force: true);
+          host.saveResumeSnapshot(force: true);
           return resumeFile.existsSync();
         },
         timeout: const Duration(seconds: 30),
@@ -175,11 +177,12 @@ void main() {
       );
 
       // ② 节流：非 force 的紧接一次调用应被跳过（返回 null），不写盘。
-      expect(host.saveResumeSnapshot(<String>{rig.infoHash}), isNull);
+      expect(host.saveResumeSnapshot(), isNull);
 
-      // ③ 计划被用户删掉（keepIds 里没有它）→ resume 文件必须被剪掉，
+      // ③ 任务被用户删掉（登记里没有它）→ resume 文件必须被剪掉，
       //    否则下次启动这个种子会复活。
-      host.saveResumeSnapshot(const <String>{}, force: true);
+      host.updateRetention(TorrentRetention.of(const <String>[]));
+      host.saveResumeSnapshot(force: true);
       expect(
         resumeFile.existsSync(),
         isFalse,
@@ -189,7 +192,7 @@ void main() {
       );
 
       // ④ 剪光之后再恢复：没有任何东西可加回来。
-      expect(host.restoreFromResume(const <String>{}), 0);
+      expect(host.restoreFromResume(), 0);
     },
     skip: skip,
     timeout: const Timeout(Duration(minutes: 2)),
@@ -234,7 +237,10 @@ void main() {
       addTearDown(host!.dispose);
 
       // 启动恢复：加载 0 个，但暂停记录必须保留（.resume 还在 = 瞬时失败）。
-      expect(host.restoreFromResume(<String>{rig.infoHash}), 0);
+      expect(
+        host.updateRetention(TorrentRetention.of(<String>[rig.infoHash])),
+        0,
+      );
       expect(readUserPausedFile(resumeDir), contains(rig.infoHash));
 
       // 用户本会话把同一种子重新 add 回来。
@@ -299,7 +305,10 @@ void main() {
       expect(host, isNotNull);
       addTearDown(host!.dispose);
 
-      expect(host.restoreFromResume(<String>{rig.infoHash}), 0);
+      expect(
+        host.updateRetention(TorrentRetention.of(<String>[rig.infoHash])),
+        0,
+      );
       expect(readUserPausedFile(resumeDir), contains(rig.infoHash));
 
       expect(
@@ -345,7 +354,7 @@ void main() {
     expect(host, isNotNull);
     addTearDown(host!.dispose);
 
-    expect(host.restoreFromResume(<String>{'deadbeef'}), 0);
+    expect(host.updateRetention(TorrentRetention.of(<String>['deadbeef'])), 0);
   }, skip: skip);
 }
 

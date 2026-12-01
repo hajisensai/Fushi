@@ -18,7 +18,9 @@ import 'package:fushi_engine/media/video/video_path_migration.dart';
 import 'package:path/path.dart' as p;
 
 /// 可编程后端：记录收到的调用，按需返回成功/失败。
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _FakeBackend({
     this.result = const TorrentStorageResult(ok: true, path: 'x'),
     this.files = const <TorrentFileEntry>[],
@@ -67,8 +69,10 @@ class _FakeBackend implements TorrentBackend {
   }) async => true;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async => files;

@@ -21,8 +21,7 @@ import 'package:meta/meta.dart';
 
 /// 每台 host 最近一次探到的引擎能力（按 [InterconnectHostRef.key]）。
 ///
-/// [TorrentPauseBackend.pauseControlAvailable] / [TorrentDetailBackend.detailAvailable]
-/// 是同步 getter，而管线每个 tick 都新建后端实例：能力必须跨实例缓存，否则每个
+/// [TorrentBackend.capabilities] 是同步 getter，而管线每个 tick 都新建后端实例：能力必须跨实例缓存，否则每个
 /// 新实例在首次往返前都只能瞎猜。
 final Map<String, TorrentEngineCapability> _capabilityCache =
     <String, TorrentEngineCapability>{};
@@ -31,15 +30,7 @@ final Map<String, TorrentEngineCapability> _capabilityCache =
 @visibleForTesting
 void resetRemoteTorrentEngineCapabilityCache() => _capabilityCache.clear();
 
-class RemoteFushiTorrentBackend
-    implements
-        TorrentRemovalBackend,
-        TorrentPauseBackend,
-        TorrentDetailBackend,
-        TorrentMetainfoBackend,
-        TorrentPausedMetainfoBackend,
-        TorrentBulkFilePriorityBackend,
-        TorrentTrackerMutationBackend {
+class RemoteFushiTorrentBackend implements TorrentBackend {
   RemoteFushiTorrentBackend({
     required SyncRepository repo,
     required this.host,
@@ -84,13 +75,11 @@ class RemoteFushiTorrentBackend
   /// 最近一次探到的能力；没探过 = null。
   TorrentEngineCapability? get capability => _capabilityCache[host.key];
 
-  /// 没探过时按「对端是 Fushi 引擎、能力齐全」乐观处理：内置引擎与 qb 都实现全部
-  /// 能力，真不支持时对端回 `ok:false`，调用方按失败处理（不会静默成功）。
+  /// 没探过 / 对端能力未知时按「对端是 Fushi 引擎、能力齐全」乐观处理：真不
+  /// 支持时对端回 `ok:false`，调用方按失败处理（不会静默成功）。
   @override
-  bool get pauseControlAvailable => capability?.pauseControlAvailable ?? true;
-
-  @override
-  bool get detailAvailable => capability?.detailAvailable ?? true;
+  TorrentBackendCapabilities get capabilities =>
+      capability?.effectiveCapabilities ?? TorrentBackendCapabilities.all;
 
   /// 重新探这台 host 的 `torrentEngine` 能力并写进缓存；探不到返回 null（缓存保留
   /// 上一次的值：一次网络抖动不该把能力位翻成 false）。
@@ -280,18 +269,27 @@ class RemoteFushiTorrentBackend
       );
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
+    if (hashes != null && hashes.isEmpty) return const <TorrentSnapshot>[];
     final Map<String, dynamic>? r = await _call(
       'GET',
       '/torrents',
-      query: category == null
-          ? const <String, String>{}
-          : <String, String>{'category': category},
+      query: <String, String>{
+        if (category != null) 'category': category,
+        if (hashes != null) 'hashes': (hashes.toList()..sort()).join('|'),
+      },
     );
-    return decodeTorrentWireList<TorrentSnapshot>(
-      r?['torrents'],
-      torrentSnapshotFromWire,
-    );
+    // 旧 host 不认 `hashes` 参数、回的是全量：本端再按同一判定过滤一次。
+    return <TorrentSnapshot>[
+      for (final TorrentSnapshot s in decodeTorrentWireList<TorrentSnapshot>(
+        r?['torrents'],
+        torrentSnapshotFromWire,
+      ))
+        if (torrentHashSelected(hashes, s.hash)) s,
+    ];
   }
 
   @override

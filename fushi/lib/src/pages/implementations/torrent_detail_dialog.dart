@@ -32,10 +32,9 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 /// TODO-2482：下载任务详情对话框（qb/hayase 式四 tab：总览 / 文件 /
 /// 节点 / Tracker）。入口 = 下载任务行点击。
 ///
-/// 数据面走 [TorrentDetailBackend] 可选能力接口：`backend is` 探测 +
-/// [TorrentDetailBackend.detailAvailable] 运行时能力位双重把关（内置引擎
-/// 随包 DLL 过旧时类型探测过了符号也缺）；缺能力的 tab 显示「当前后端
-/// 不支持」而不是空白。文件列表是 [TorrentBackend] 基础能力，不受降级
+/// 数据面看 [TorrentBackend.capabilities] 的 [TorrentEngineFeature.detail]
+/// （内置引擎随包 DLL 过旧时缺席）；缺能力的 tab 显示「当前后端不支持」而不是
+/// 空白。文件列表是 [TorrentBackend] 基础能力，不受降级
 /// 影响；文件优先级下拉只在详情能力可用时出现。
 ///
 /// 轮询：对话框自持一个后端实例（qb = 独立 http 客户端；内置 = 常驻
@@ -154,8 +153,7 @@ class _TorrentTaskDetailDialogState
     if (override != null) {
       _backend = override;
       _ownsBackend = false;
-      _detailCapable =
-          override is TorrentDetailBackend && override.detailAvailable;
+      _detailCapable = override.capabilities.has(TorrentEngineFeature.detail);
     } else if (widget.resolveBackendFromAppModel) {
       final AppModel appModel = ref.read(appProvider);
       if (torrentBackendReady(appModel)) {
@@ -163,8 +161,7 @@ class _TorrentTaskDetailDialogState
           effectiveTorrentConfig(appModel.qbConnectionConfig),
         );
         _backend = backend;
-        _detailCapable =
-            backend is TorrentDetailBackend && backend.detailAvailable;
+        _detailCapable = backend.capabilities.has(TorrentEngineFeature.detail);
       }
     }
     unawaited(_refresh());
@@ -202,15 +199,10 @@ class _TorrentTaskDetailDialogState
     }
     _snapshotRefreshing = true;
     try {
-      final String wantedHash = widget.torrentId.toLowerCase();
-      final List<TorrentSnapshot> torrents = await backend.listTorrents();
-      TorrentSnapshot? snapshot;
-      for (final TorrentSnapshot t in torrents) {
-        if (t.hash.toLowerCase() == wantedHash) {
-          snapshot = t;
-          break;
-        }
-      }
+      final TorrentSnapshot? snapshot = await findTorrentByHash(
+        backend,
+        widget.torrentId,
+      );
       if (!mounted) return;
       setState(() {
         _snapshot = snapshot == null
@@ -243,8 +235,7 @@ class _TorrentTaskDetailDialogState
       return;
     }
     _refreshingTabs.add(tab);
-    final TorrentDetailBackend? detail =
-        _detailCapable && backend is TorrentDetailBackend ? backend : null;
+    final TorrentBackend? detail = _detailCapable ? backend : null;
     try {
       switch (tab) {
         case 0:
@@ -337,7 +328,7 @@ class _TorrentTaskDetailDialogState
     TorrentFilePriority priority,
   ) async {
     final TorrentBackend? backend = _backend;
-    if (backend is! TorrentDetailBackend || !_detailCapable) return;
+    if (backend == null || !_detailCapable) return;
     await backend.setFilePriority(widget.torrentId, fileIndex, priority);
     await _refresh();
   }
@@ -519,18 +510,18 @@ class _TorrentTaskDetailDialogState
   }
 
   String _statusLabelFor(TorrentSnapshot snapshot) {
-    return switch (torrentDisplayStatusFor(snapshot.state)) {
-      TorrentDisplayStatus.downloading => t.download_task_status_downloading,
-      TorrentDisplayStatus.seeding => t.download_task_status_seeding,
-      TorrentDisplayStatus.completed => t.download_task_status_completed,
-      TorrentDisplayStatus.paused => t.download_task_status_paused,
-      TorrentDisplayStatus.queued => t.download_task_status_queued,
-      TorrentDisplayStatus.stalled => t.download_task_status_stalled,
-      TorrentDisplayStatus.checking => t.download_task_status_checking,
-      TorrentDisplayStatus.fetchingMetadata => t.download_task_status_metadata,
-      TorrentDisplayStatus.moving => t.download_task_status_moving,
-      TorrentDisplayStatus.error => t.download_task_status_error,
-      TorrentDisplayStatus.unknown => snapshot.state,
+    return switch (snapshot.phase) {
+      TorrentPhase.downloading => t.download_task_status_downloading,
+      TorrentPhase.seeding => t.download_task_status_seeding,
+      TorrentPhase.finished => t.download_task_status_completed,
+      TorrentPhase.paused => t.download_task_status_paused,
+      TorrentPhase.queued => t.download_task_status_queued,
+      TorrentPhase.stalled => t.download_task_status_stalled,
+      TorrentPhase.checking => t.download_task_status_checking,
+      TorrentPhase.metadata => t.download_task_status_metadata,
+      TorrentPhase.moving => t.download_task_status_moving,
+      TorrentPhase.error => t.download_task_status_error,
+      TorrentPhase.unknown => snapshot.rawState,
     };
   }
 
@@ -602,7 +593,7 @@ class _TorrentTaskDetailDialogState
           t.download_detail_hash_label,
           snapshot.hash.trim().isEmpty ? '—' : snapshot.hash,
         ),
-        _statRow(theme, t.download_detail_raw_state_label, snapshot.state),
+        _statRow(theme, t.download_detail_raw_state_label, snapshot.rawState),
         if (snapshot.totalSizeBytes >= 0)
           _statRow(
             theme,

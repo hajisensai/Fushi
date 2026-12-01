@@ -1045,10 +1045,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onAddTask: _openManualTaskDialog,
       executionDeviceLabel: _executionDeviceLabel,
       onOpenExecutionSettings: _openDownloadSettings,
-      metricsLoader: ref
-          .read(appProvider)
-          .videoDownloadPipelineService
-          ?.loadTaskSnapshots,
+      snapshotSource: ref.read(appProvider).videoDownloadPipelineService,
       onRetry: (VideoDownloadJobRow job) async {
         await ref
             .read(appProvider)

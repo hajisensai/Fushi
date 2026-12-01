@@ -81,7 +81,9 @@ class _MemPlanStore extends AnimeDownloadPlanStore {
 }
 
 /// 恒成功的假种子后端。
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   int addCalls = 0;
 
   @override
@@ -103,8 +105,10 @@ class _FakeBackend implements TorrentBackend {
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -370,7 +374,7 @@ void main() {
         uploadedBytes: 0,
         numPeers: 0,
         // TODO-2481：state 未知词 → 状态段不渲染，本用例仍只看速度段。
-        state: '',
+        phase: TorrentPhase.unknown,
         amountLeft: -1,
       ),
     };

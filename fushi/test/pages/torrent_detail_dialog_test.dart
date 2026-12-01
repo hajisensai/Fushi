@@ -1,7 +1,7 @@
 // TODO-2482：任务详情对话框 —— 能力探测降级与四 tab 数据渲染。
 //
 // 核心契约：
-// - 后端不是 TorrentDetailBackend（或运行时能力位 false）→ Peers/Trackers
+// - 后端能力不含 detail（[TorrentBackendCapabilities]）→ Peers/Trackers
 //   tab 显示「当前后端不支持」，绝不空白；文件 tab（基础能力）照常。
 // - 详情后端 → peers/trackers/优先级下拉/会话状态如实渲染。
 // 后端经 backendOverride 注入（不拉起 AppModel）。
@@ -32,7 +32,7 @@ TorrentSnapshot _snapshot() => const TorrentSnapshot(
   hash: _hash,
   name: 'Series X',
   progress: 0.5,
-  state: 'downloading',
+  phase: TorrentPhase.downloading,
   savePath: '/dl',
   contentPath: '/dl/x',
   amountLeft: 1024,
@@ -50,8 +50,10 @@ TorrentSnapshot _snapshot() => const TorrentSnapshot(
   seedingDurationSeconds: 0,
 );
 
-/// 只有基础能力的假后端（非 TorrentDetailBackend）。
-class _BaseFakeBackend implements TorrentBackend {
+/// 只有基础能力的假后端（能力不含 detail）。
+class _BaseFakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _BaseFakeBackend({this.failListTorrents = false, this.failListFiles = false});
 
   /// 模拟「后端持续报错」（qb 掉线 / 内置引擎 session 已死）。
@@ -74,7 +76,10 @@ class _BaseFakeBackend implements TorrentBackend {
   }) async => false;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
     if (failListTorrents) throw StateError('backend offline');
     return <TorrentSnapshot>[_snapshot()];
   }
@@ -105,8 +110,7 @@ class _BaseFakeBackend implements TorrentBackend {
 }
 
 /// 全量详情能力的假后端。
-class _DetailFakeBackend extends _BaseFakeBackend
-    implements TorrentDetailBackend {
+class _DetailFakeBackend extends _BaseFakeBackend {
   _DetailFakeBackend({
     this.peerGate,
     this.trackerGate,
@@ -128,7 +132,10 @@ class _DetailFakeBackend extends _BaseFakeBackend
       <(String, int, TorrentFilePriority)>[];
 
   @override
-  bool get detailAvailable => true;
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.detail,
+      });
 
   @override
   Future<List<TorrentPeerDetail>?> listPeers(String torrentId) async {
@@ -273,7 +280,8 @@ Future<void> _pumpPersistedFallback(
               hash: _hash,
               name: 'Persisted Series',
               progress: 1,
-              state: 'completed',
+              phase: TorrentPhase.unknown,
+              rawState: 'completed',
               savePath: r'D:\downloads',
               contentPath:
                   r'D:\downloads\a-very-long-library-folder\season-03\'

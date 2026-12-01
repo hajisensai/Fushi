@@ -5,15 +5,7 @@ import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 
 /// [TorrentBackend] 的外接 qBittorrent 实现：把接口语义映射到
 /// [QBittorrentClient] 的 WebUI 调用，并按配置为新任务附加订阅 tracker。
-class QbTorrentBackend
-    implements
-        TorrentRemovalBackend,
-        TorrentPauseBackend,
-        TorrentDetailBackend,
-        TorrentMetainfoBackend,
-        TorrentPausedMetainfoBackend,
-        TorrentBulkFilePriorityBackend,
-        TorrentTrackerMutationBackend {
+class QbTorrentBackend implements TorrentBackend {
   QbTorrentBackend(
     this._client, {
     TrackerSubscriptionService? trackerSubscriptionService,
@@ -43,9 +35,10 @@ class QbTorrentBackend
   }
 
   /// qb WebUI 一直有暂停/恢复端点（4.x pause/resume、5.x stop/start，
-  /// 客户端已双名兼容），能力恒可用。
+  /// 客户端已双名兼容）；WebUI API v2（qBittorrent 4.1+）从一开始就带全部详情
+  /// 端点（peers/trackers/files/filePrio/transfer/pieceStates）。能力恒全齐。
   @override
-  bool get pauseControlAvailable => true;
+  TorrentBackendCapabilities get capabilities => TorrentBackendCapabilities.all;
 
   @override
   Future<bool> pauseTorrent(String torrentId) =>
@@ -140,8 +133,10 @@ class QbTorrentBackend
       _client.addTrackers(torrentId, trackerUrls);
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) =>
-      _client.fetchTorrents(category: category);
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) => _client.fetchTorrents(category: category, hashes: hashes);
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) =>
@@ -200,11 +195,6 @@ class QbTorrentBackend
       error: error,
     );
   }
-
-  /// TODO-2482：qb WebUI API v2（qBittorrent 4.1+）从一开始就带全部详情
-  /// 端点（peers/trackers/files/filePrio/transfer/pieceStates），能力恒可用。
-  @override
-  bool get detailAvailable => true;
 
   @override
   Future<List<TorrentPeerDetail>?> listPeers(String torrentId) =>

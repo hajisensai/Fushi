@@ -16,7 +16,9 @@ const QbConnectionConfig _kConfig = QbConnectionConfig(
 );
 
 /// 可编程快照的假后端（服务经 backendFactory 注入，不碰网络）。
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   List<TorrentSnapshot> torrents = <TorrentSnapshot>[];
 
   @override
@@ -35,8 +37,10 @@ class _FakeBackend implements TorrentBackend {
   }) async => true;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      torrents;
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => torrents;
 
   /// 种子内文件清单；默认空（多数用例只关心进度表）。`importNow` 路径需要至少
   /// 一个可识别视频，否则服务在发布进度之前就提前返回。
@@ -75,7 +79,9 @@ TorrentSnapshot _snapshot({
     hash: _kHash,
     name: 'torrent',
     progress: progress,
-    state: state,
+    phase: torrentPhaseFromStateWord(state),
+    downloadDone: torrentStateFromWord(state).downloadDone,
+    rawState: state,
     savePath: '',
     contentPath: '',
     amountLeft: state == 'downloading' ? 100 : 0,

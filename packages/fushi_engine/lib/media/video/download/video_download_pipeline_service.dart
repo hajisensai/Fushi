@@ -31,6 +31,7 @@ import 'package:fushi_engine/media/torrent/public_video_index_provider.dart'
 import 'package:fushi_engine/media/torrent/torrent_add_coordinator.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
+import 'package:fushi_engine/media/torrent/torrent_observation_hub.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
@@ -385,7 +386,7 @@ VideoDownloadJobDetails buildPersistedVideoDownloadJobDetails(
           ? job.resourceTitle!.trim()
           : job.title,
       progress: progress,
-      state: _persistedTorrentState(job),
+      phase: _persistedTorrentPhase(job),
       savePath: savePath,
       contentPath: contentPath,
       amountLeft: totalBytes > 0 ? (totalBytes * (1 - progress)).round() : -1,
@@ -401,15 +402,27 @@ bool _persistedFileIsComplete(String status) =>
     status == VideoDownloadJobFileStatus.organized ||
     status == VideoDownloadJobFileStatus.imported;
 
-String _persistedTorrentState(VideoDownloadJobRow job) {
-  if (job.lifecycle == VideoDownloadJobLifecycle.completed) return 'completed';
-  if (job.lifecycle == VideoDownloadJobLifecycle.cancelled) return 'pausedDL';
-  if (job.lifecycle == VideoDownloadJobLifecycle.failed ||
-      job.lifecycle == VideoDownloadJobLifecycle.needsAttention) {
-    return 'error';
+/// 没有实时快照时由持久化的 lifecycle / stage 推出任务阶段（下载阶段之后的
+/// 整理 / 字幕 / 入库 / 刮削都意味着数据已下完）。
+TorrentPhase _persistedTorrentPhase(VideoDownloadJobRow job) {
+  switch (job.lifecycle) {
+    case VideoDownloadJobLifecycle.completed:
+      return TorrentPhase.finished;
+    case VideoDownloadJobLifecycle.cancelled:
+      return TorrentPhase.paused;
+    case VideoDownloadJobLifecycle.failed:
+    case VideoDownloadJobLifecycle.needsAttention:
+      return TorrentPhase.error;
   }
-  if (job.stage == VideoDownloadJobStage.download) return 'downloading';
-  return job.stage;
+  return switch (job.stage) {
+    VideoDownloadJobStage.enqueue => TorrentPhase.queued,
+    VideoDownloadJobStage.download => TorrentPhase.downloading,
+    VideoDownloadJobStage.organize ||
+    VideoDownloadJobStage.subtitle ||
+    VideoDownloadJobStage.import ||
+    VideoDownloadJobStage.scrape => TorrentPhase.finished,
+    _ => TorrentPhase.unknown,
+  };
 }
 
 /// Splits a backend-reported relative path into trusted path segments.
@@ -1054,7 +1067,20 @@ class VideoDownloadLeaseGuard {
 
 /// v78 持久任务执行器。每轮只推进一个阶段，阶段意图和文件级检查点先落 Drift，
 /// 再执行后端/网络/文件副作用；进程退出后下一次 claim 从持久 stage 继续。
-class VideoDownloadPipelineService {
+/// 任务页 / 小组件读实时种子快照的入口：订阅 + 立刻补拉。由管线的快照总线
+/// （[TorrentObservationHub]）实现，观测方不自建 Timer 去拉后端。
+abstract interface class VideoDownloadTaskSnapshotSource {
+  /// 订阅 [jobs] 的实时快照（以持久任务 id 为键）。有订阅者时每个后端绑定一个
+  /// 轮询循环，多处订阅同一后端共用它。
+  Stream<Map<String, TorrentSnapshot>> watchTaskSnapshots(
+    Iterable<VideoDownloadJobRow> jobs,
+  );
+
+  /// 用户动作后立刻补拉一轮（不等下一个轮询节拍）。
+  void refreshTaskSnapshots();
+}
+
+class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   VideoDownloadPipelineService({
     required this.database,
     required this.resourceRegistry,
@@ -1109,7 +1135,9 @@ class VideoDownloadPipelineService {
        workerId = workerId ?? 'video-${generateVideoDownloadInstallationId()}',
        _coverExtractor = coverExtractor ?? extractVideoCover,
        _videoRepository = VideoBookRepository(database),
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now {
+    _snapshotHub = TorrentObservationHub(now: _now);
+  }
 
   final FushiDatabase database;
   final VideoResourceRegistry resourceRegistry;
@@ -1229,6 +1257,17 @@ class VideoDownloadPipelineService {
   /// [VideoDownloadSubscriptionService] 同形。租约到期是这个时钟上的算术，
   /// 测试注入手动时钟后租约边界就与调度延迟无关。
   final DateTime Function() _now;
+
+  /// 种子快照总线：管线观察、任务面板、小组件读同一个后端绑定时共用一次拉取。
+  late final TorrentObservationHub _snapshotHub;
+
+  /// 本轮 drain 的起点：观察阶段只复用不早于它的快照，于是一轮里同一后端只列
+  /// 一次、结果分给本轮各任务。
+  DateTime? _drainRoundStartedAt;
+
+  /// 一次性读取（[loadTaskSnapshots]）复用快照的窗口：任务页、小组件、打开目录
+  /// 前后脚读同一后端时共用一次拉取。
+  static const Duration _snapshotReuseWindow = Duration(seconds: 1);
 
   Timer? _timer;
   bool _running = false;
@@ -1780,7 +1819,7 @@ class VideoDownloadPipelineService {
       final TorrentBackend backend = binding!.backend;
       final bool backendTaskExists = await lookup.contains(backend, torrentId);
       if (backendTaskExists) {
-        if (backend is TorrentPauseBackend && backend.pauseControlAvailable) {
+        if (backend.capabilities.has(TorrentEngineFeature.pause)) {
           final bool resumed = await backend.resumeTorrent(torrentId);
           if (!resumed) {
             throw const VideoDownloadPipelineActionRequired(
@@ -1838,7 +1877,7 @@ class VideoDownloadPipelineService {
       final VideoDownloadBackendBinding? binding = await backendResolver(job);
       _validateBackendBinding(job, binding);
       final TorrentBackend backend = binding!.backend;
-      if (backend is TorrentPauseBackend && backend.pauseControlAvailable) {
+      if (backend.capabilities.has(TorrentEngineFeature.pause)) {
         final bool paused = await backend.pauseTorrent(backendTaskId!);
         if (!paused) {
           throw const VideoDownloadPipelineActionRequired(
@@ -1947,7 +1986,7 @@ class VideoDownloadPipelineService {
     final VideoDownloadBackendBinding? binding = await backendResolver(job);
     _validateBackendBinding(job, binding);
     final TorrentBackend backend = binding!.backend;
-    if (backend is! TorrentPauseBackend || !backend.pauseControlAvailable) {
+    if (!backend.capabilities.has(TorrentEngineFeature.pause)) {
       throw const VideoDownloadPipelineActionRequired(
         'The original download backend cannot pause or resume seeding',
       );
@@ -2071,7 +2110,7 @@ class VideoDownloadPipelineService {
         _validateBackendBinding(job, binding);
         backend = binding!.backend;
         backendOnline = true;
-        liveSnapshot = await _findBackendTorrent(backend, torrentId);
+        liveSnapshot = await findTorrentByHash(backend, torrentId);
         final List<TorrentFileEntry> backendFiles = await backend.listFiles(
           torrentId,
         );
@@ -2115,7 +2154,7 @@ class VideoDownloadPipelineService {
       final VideoDownloadBackendBinding? binding = await backendResolver(job);
       _validateBackendBinding(job, binding);
       final TorrentBackend backend = binding!.backend;
-      if (backend is! TorrentDetailBackend || !backend.detailAvailable) {
+      if (!backend.capabilities.has(TorrentEngineFeature.detail)) {
         return false;
       }
       return await backend.setFilePriority(
@@ -2198,17 +2237,11 @@ class VideoDownloadPipelineService {
         final VideoDownloadBackendBinding? binding = await backendResolver(job);
         _validateBackendBinding(job, binding);
         final TorrentBackend backend = binding!.backend;
-        if (backend is! TorrentRemovalBackend) continue;
+        if (!backend.capabilities.has(TorrentEngineFeature.removal)) continue;
         if (!await backend.removeTorrent(torrentId, deleteFiles: false)) {
           // 摘除返回 false 可能只是种子早已不在后端（被剪枝 / 用户在 qB 里删过）；
           // 确认不在了同样算摘掉，否则保持原样下次再试。
-          final String id = torrentId.toLowerCase();
-          final List<TorrentSnapshot> present = await backend.listTorrents();
-          if (present.any(
-            (TorrentSnapshot snapshot) => snapshot.hash.toLowerCase() == id,
-          )) {
-            continue;
-          }
+          if (await findTorrentByHash(backend, torrentId) != null) continue;
         }
       } on Object catch (error, stack) {
         engineLog.log(
@@ -2289,7 +2322,7 @@ class VideoDownloadPipelineService {
         _validateBackendBinding(job, binding);
         pathMappings = binding!.pathMappings;
         final TorrentBackend backend = binding.backend;
-        if (backend is TorrentRemovalBackend) {
+        if (backend.capabilities.has(TorrentEngineFeature.removal)) {
           // 选择下载任务共用整颗合集 torrent。后端 deleteFiles 会删除合集下
           // 全部文件；这里只移除后端任务，选中卷由下面的精确路径删除负责。
           await backend.removeTorrent(
@@ -2347,75 +2380,139 @@ class VideoDownloadPipelineService {
     TorrentBackend backend,
   ) => backend.listTorrents();
 
-  /// 在 [backend] 里按 info hash 找任务行记的那颗种子；不在返回 null。
-  static Future<TorrentSnapshot?> _findBackendTorrent(
-    TorrentBackend backend,
-    String torrentId,
-  ) async {
-    final String id = torrentId.trim().toLowerCase();
-    if (id.isEmpty) return null;
-    final List<TorrentSnapshot> snapshots = await _listBackendTorrentsForJobs(
-      backend,
-    );
-    for (final TorrentSnapshot snapshot in snapshots) {
-      if (snapshot.hash.toLowerCase() == id) return snapshot;
+  /// 任务行认领种子用的 info hash（小写；没有 = 空串）。
+  static String _jobTorrentId(VideoDownloadJobRow job) =>
+      (job.backendTaskId ?? job.torrentHash ?? '').trim().toLowerCase();
+
+  /// 快照总线的绑定键：同一 kind / profile / fingerprint 就是同一个后端。
+  static String _snapshotBindingKey(VideoDownloadJobRow job) => <String?>[
+    job.backendKind,
+    job.backendProfileId,
+    job.fingerprint,
+  ].map((String? value) => value ?? '').join('\u0000');
+
+  /// 按后端绑定分组（没有 info hash 的任务不观察）。
+  static Map<String, List<VideoDownloadJobRow>> _groupJobsByBinding(
+    Iterable<VideoDownloadJobRow> jobs,
+  ) {
+    final Map<String, List<VideoDownloadJobRow>> groups =
+        <String, List<VideoDownloadJobRow>>{};
+    for (final VideoDownloadJobRow job in jobs) {
+      if (_jobTorrentId(job).isEmpty) continue;
+      groups
+          .putIfAbsent(_snapshotBindingKey(job), () => <VideoDownloadJobRow>[])
+          .add(job);
     }
-    return null;
+    return groups;
   }
 
-  /// 读取任务页所需的真实后端快照。
+  /// 某个绑定的全量列举（快照总线的拉取函数）：解析出任务行记的那个后端，
+  /// 按 hash 认领、不按分类过滤（[_listBackendTorrentsForJobs]）。
+  TorrentSnapshotLister _bindingLister(VideoDownloadJobRow representative) =>
+      () async {
+        final VideoDownloadBackendBinding? binding = await backendResolver(
+          representative,
+        );
+        _validateBackendBinding(representative, binding);
+        return _listBackendTorrentsForJobs(binding!.backend);
+      };
+
+  /// 把各绑定最近一次观测投影成「任务 id → 快照」。
+  Map<String, TorrentSnapshot> _projectSnapshots(
+    Map<String, List<VideoDownloadJobRow>> groups,
+    Map<String, TorrentObservation> observations,
+  ) {
+    final Map<String, TorrentSnapshot> result = <String, TorrentSnapshot>{};
+    groups.forEach((String key, List<VideoDownloadJobRow> group) {
+      final TorrentObservation? observation = observations[key];
+      if (observation == null) return;
+      for (final VideoDownloadJobRow job in group) {
+        final TorrentSnapshot? snapshot = observation[_jobTorrentId(job)];
+        if (snapshot != null) result[job.jobId] = snapshot;
+      }
+    });
+    return Map<String, TorrentSnapshot>.unmodifiable(result);
+  }
+
+  /// 读取任务页所需的真实后端快照（一次性）。
   ///
-  /// 按后端身份分组，每组只列一次 torrent；返回值以持久任务 id 为键。
-  /// 已完成但仍在做种的任务也会被观察，所以任务页能继续显示上传速度、节点与
-  /// 分享率。配置已切换或后端不可用的组安全降级为空，由 UI 显示未知值。
+  /// 经快照总线按后端绑定分组，每组只列一次 torrent，且与 [_snapshotReuseWindow]
+  /// 内其它读取方（管线观察、面板订阅、小组件）共用同一次拉取；返回值以持久任务
+  /// id 为键。已完成但仍在做种的任务也会被观察，所以任务页能继续显示上传速度、
+  /// 节点与分享率。配置已切换或后端不可用的组安全降级为空，由 UI 显示未知值。
   ///
   /// 按任务行记的 info hash 认领（[_listBackendTorrentsForJobs]），不按分类过滤：
   /// 整理后挪到来源根继续做种的种子不在任何「下载根/分类」目录下（BUG-3700）。
   Future<Map<String, TorrentSnapshot>> loadTaskSnapshots(
     Iterable<VideoDownloadJobRow> jobs,
   ) async {
-    final Map<String, List<VideoDownloadJobRow>> groups =
-        <String, List<VideoDownloadJobRow>>{};
-    for (final VideoDownloadJobRow job in jobs) {
-      final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-          .trim()
-          .toLowerCase();
-      if (torrentId.isEmpty) continue;
-      final String key = <String?>[
-        job.backendKind,
-        job.backendProfileId,
-        job.fingerprint,
-      ].map((String? value) => value ?? '').join('\u0000');
-      groups.putIfAbsent(key, () => <VideoDownloadJobRow>[]).add(job);
-    }
-
-    final Map<String, TorrentSnapshot> result = <String, TorrentSnapshot>{};
-    for (final List<VideoDownloadJobRow> group in groups.values) {
-      final VideoDownloadJobRow first = group.first;
+    final Map<String, List<VideoDownloadJobRow>> groups = _groupJobsByBinding(
+      jobs,
+    );
+    final DateTime notBefore = _now().subtract(_snapshotReuseWindow);
+    final Map<String, TorrentObservation> observations =
+        <String, TorrentObservation>{};
+    for (final MapEntry<String, List<VideoDownloadJobRow>> group
+        in groups.entries) {
       try {
-        final VideoDownloadBackendBinding? binding = await backendResolver(
-          first,
+        observations[group.key] = await _snapshotHub.read(
+          group.key,
+          _bindingLister(group.value.first),
+          notBefore: notBefore,
         );
-        _validateBackendBinding(first, binding);
-        final List<TorrentSnapshot> snapshots =
-            await _listBackendTorrentsForJobs(binding!.backend);
-        final Map<String, TorrentSnapshot> byHash = <String, TorrentSnapshot>{
-          for (final TorrentSnapshot snapshot in snapshots)
-            snapshot.hash.toLowerCase(): snapshot,
-        };
-        for (final VideoDownloadJobRow job in group) {
-          final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-              .trim()
-              .toLowerCase();
-          final TorrentSnapshot? snapshot = byHash[torrentId];
-          if (snapshot != null) result[job.jobId] = snapshot;
-        }
       } on Object {
         // 指标是增强信息；后端暂不可读不能让持久任务列表一起消失。
       }
     }
-    return Map<String, TorrentSnapshot>.unmodifiable(result);
+    return _projectSnapshots(groups, observations);
   }
+
+  @override
+  Stream<Map<String, TorrentSnapshot>> watchTaskSnapshots(
+    Iterable<VideoDownloadJobRow> jobs,
+  ) {
+    final Map<String, List<VideoDownloadJobRow>> groups = _groupJobsByBinding(
+      jobs,
+    );
+    final List<StreamSubscription<TorrentObservation>> subscriptions =
+        <StreamSubscription<TorrentObservation>>[];
+    late final StreamController<Map<String, TorrentSnapshot>> controller;
+    void emit() {
+      if (controller.isClosed) return;
+      controller.add(
+        _projectSnapshots(groups, <String, TorrentObservation>{
+          for (final String key in groups.keys)
+            if (_snapshotHub.latest(key) case final TorrentObservation o)
+              key: o,
+        }),
+      );
+    }
+
+    controller = StreamController<Map<String, TorrentSnapshot>>(
+      onListen: () {
+        // 先把总线上已有的观测交出去（另一个观测方刚拉过就不必等一个节拍）。
+        emit();
+        for (final MapEntry<String, List<VideoDownloadJobRow>> group
+            in groups.entries) {
+          subscriptions.add(
+            _snapshotHub
+                .watch(group.key, _bindingLister(group.value.first))
+                .listen((_) => emit()),
+          );
+        }
+      },
+      onCancel: () async {
+        for (final StreamSubscription<TorrentObservation> s in subscriptions) {
+          await s.cancel();
+        }
+        subscriptions.clear();
+      },
+    );
+    return controller.stream;
+  }
+
+  @override
+  void refreshTaskSnapshots() => _snapshotHub.refreshAll();
 
   void start() {
     if (_disposed || _timer != null) return;
@@ -2486,9 +2583,11 @@ class VideoDownloadPipelineService {
   Future<void> dispose({Duration? drainTimeout}) async {
     _disposed = true;
     await stop(drainTimeout: drainTimeout);
+    _snapshotHub.dispose();
   }
 
   Future<void> _drain() async {
+    _drainRoundStartedAt = _now();
     for (int processed = 0; processed < 8 && !_disposed; processed++) {
       final int now = _now().millisecondsSinceEpoch;
       final VideoDownloadJobRow? job = await database.claimNextVideoDownloadJob(
@@ -2701,7 +2800,7 @@ class VideoDownloadPipelineService {
       ).add(payload, category: category, savePath: savePath);
       _ensureLeaseHeld();
       if (!added) {
-        final TorrentSnapshot? present = await _findBackendTorrent(
+        final TorrentSnapshot? present = await findTorrentByHash(
           binding.backend,
           hash,
         );
@@ -2795,29 +2894,27 @@ class VideoDownloadPipelineService {
     required String torrentId,
   }) async {
     if (payload is! TorrentMetainfoPayload ||
-        backend is! TorrentPausedMetainfoBackend ||
-        backend is! TorrentDetailBackend ||
-        backend is! TorrentPauseBackend ||
-        !(backend as TorrentDetailBackend).detailAvailable ||
-        !(backend as TorrentPauseBackend).pauseControlAvailable) {
+        !backend.capabilities.hasAll(const <TorrentEngineFeature>[
+          TorrentEngineFeature.pausedMetainfo,
+          TorrentEngineFeature.detail,
+          TorrentEngineFeature.pause,
+        ])) {
       throw const VideoDownloadPipelineActionRequired(
         'The download backend cannot safely apply a single-file selection',
       );
     }
-    final TorrentPausedMetainfoBackend pausedBackend = backend;
-    final TorrentDetailBackend detailBackend = backend as TorrentDetailBackend;
-    final TorrentPauseBackend pauseBackend = backend as TorrentPauseBackend;
-    final List<TorrentSnapshot> existing = await backend.listTorrents();
+    final TorrentSnapshot? existing = await findTorrentByHash(
+      backend,
+      torrentId,
+    );
     _ensureLeaseHeld();
-    if (existing.any(
-      (TorrentSnapshot value) => value.hash.toLowerCase() == torrentId,
-    )) {
+    if (existing != null) {
       throw const VideoDownloadPipelineActionRequired(
         'This torrent already exists in the download backend; '
         'it will not be taken over or have its file priorities changed',
       );
     }
-    final bool added = await pausedBackend.addTorrentMetainfoPaused(
+    final bool added = await backend.addTorrentMetainfoPaused(
       payload,
       category: category,
       savePath: savePath,
@@ -2831,16 +2928,11 @@ class VideoDownloadPipelineService {
       await _applyPersistedFileSelection(
         job: job,
         backend: backend,
-        detail: detailBackend,
-        pause: pauseBackend,
         torrentId: torrentId,
       );
     } on Object {
-      if (backend is TorrentRemovalBackend) {
-        await (backend as TorrentRemovalBackend).removeTorrent(
-          torrentId,
-          deleteFiles: false,
-        );
+      if (backend.capabilities.has(TorrentEngineFeature.removal)) {
+        await backend.removeTorrent(torrentId, deleteFiles: false);
         _ensureLeaseHeld();
       }
       rethrow;
@@ -2850,8 +2942,6 @@ class VideoDownloadPipelineService {
   Future<void> _applyPersistedFileSelection({
     required VideoDownloadJobRow job,
     required TorrentBackend backend,
-    required TorrentDetailBackend detail,
-    required TorrentPauseBackend pause,
     required String torrentId,
   }) async {
     final List<VideoDownloadJobFileRow> rows = await database
@@ -2873,7 +2963,6 @@ class VideoDownloadPipelineService {
     }
     if (!await _setFilePriorities(
       backend,
-      detail,
       torrentId,
       skipped,
       TorrentFilePriority.skip,
@@ -2885,7 +2974,6 @@ class VideoDownloadPipelineService {
     _ensureLeaseHeld();
     if (!await _setFilePriorities(
       backend,
-      detail,
       torrentId,
       selected,
       TorrentFilePriority.normal,
@@ -2895,7 +2983,7 @@ class VideoDownloadPipelineService {
       );
     }
     _ensureLeaseHeld();
-    final List<TorrentFilePriority>? priorities = await detail.filePriorities(
+    final List<TorrentFilePriority>? priorities = await backend.filePriorities(
       torrentId,
     );
     _ensureLeaseHeld();
@@ -2914,7 +3002,7 @@ class VideoDownloadPipelineService {
         'The backend did not confirm the requested torrent file selection',
       );
     }
-    if (!await pause.resumeTorrent(torrentId)) {
+    if (!await backend.resumeTorrent(torrentId)) {
       throw const VideoDownloadPipelineActionRequired(
         'The selected torrent could not be resumed',
       );
@@ -2923,17 +3011,16 @@ class VideoDownloadPipelineService {
 
   Future<bool> _setFilePriorities(
     TorrentBackend backend,
-    TorrentDetailBackend detail,
     String torrentId,
     List<int> indexes,
     TorrentFilePriority priority,
   ) async {
     if (indexes.isEmpty) return true;
-    if (backend is TorrentBulkFilePriorityBackend) {
+    if (backend.capabilities.has(TorrentEngineFeature.bulkPriority)) {
       return backend.setFilePriorities(torrentId, indexes, priority);
     }
     for (final int index in indexes) {
-      if (!await detail.setFilePriority(torrentId, index, priority)) {
+      if (!await backend.setFilePriority(torrentId, index, priority)) {
         return false;
       }
     }
@@ -3076,10 +3163,14 @@ class VideoDownloadPipelineService {
         'The backend torrent id is missing',
       );
     }
-    final TorrentSnapshot? snapshot = await _findBackendTorrent(
-      binding.backend,
-      hash,
+    // 经快照总线读：本轮里同一后端只列一次，结果分给本轮各任务（面板订阅刚拉过
+    // 的也直接复用）。
+    final TorrentObservation observation = await _snapshotHub.read(
+      _snapshotBindingKey(job),
+      () => _listBackendTorrentsForJobs(binding.backend),
+      notBefore: _drainRoundStartedAt,
     );
+    final TorrentSnapshot? snapshot = observation[hash];
     _ensureLeaseHeld();
     if (snapshot == null) {
       if (job.backendKind == QbConnectionConfig.backendEmbedded) {
@@ -3105,7 +3196,7 @@ class VideoDownloadPipelineService {
     }
     if (snapshot.isFailure) {
       throw VideoDownloadPipelineActionRequired(
-        'The download backend reported ${snapshot.state}',
+        'The download backend reported ${snapshot.rawState}',
       );
     }
     if (!snapshot.isComplete) {
@@ -3168,7 +3259,7 @@ class VideoDownloadPipelineService {
         _extrasSkipAppliedJobIds.contains(job.jobId)) {
       return;
     }
-    if (backend is! TorrentDetailBackend || !backend.detailAvailable) return;
+    if (!backend.capabilities.has(TorrentEngineFeature.detail)) return;
     _ensureLeaseHeld();
     final List<VideoDownloadJobFileRow> existing = await database
         .getVideoDownloadJobFiles(job.jobId);
@@ -3190,7 +3281,6 @@ class VideoDownloadPipelineService {
       return;
     }
     if (!await _setFilePriorities(
-      backend,
       backend,
       hash,
       extras.toList()..sort(),
@@ -3239,7 +3329,7 @@ class VideoDownloadPipelineService {
   /// 的任务（用户手动选择的任务）不归这里管，判一次就记为已决定。
   Future<void> _reapplyExtrasSkip(
     VideoDownloadJobRow job,
-    TorrentDetailBackend backend,
+    TorrentBackend backend,
     String hash,
     List<VideoDownloadJobFileRow> rows,
   ) async {
@@ -3257,7 +3347,6 @@ class VideoDownloadPipelineService {
     _ensureLeaseHeld();
     if (files.isEmpty) return;
     if (!await _setFilePriorities(
-      backend,
       backend,
       hash,
       skipped,
@@ -3867,7 +3956,7 @@ class VideoDownloadPipelineService {
     }
     if (downloadOnlyKindOfOrganizationPolicy(job.organizationPolicy) != null) {
       final TorrentBackend backend = binding.backend;
-      if (backend is! TorrentRemovalBackend ||
+      if (!backend.capabilities.has(TorrentEngineFeature.removal) ||
           !await backend.removeTorrent(hash, deleteFiles: false)) {
         throw const VideoDownloadPipelineActionRequired(
           'The completed pack could not be detached from the download backend',

@@ -54,7 +54,9 @@ class _MemoryPlanStore extends AnimeDownloadPlanStore {
       const <AnimeDownloadPlan>[];
 }
 
-class _NoopBackend implements TorrentBackend {
+class _NoopBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   @override
   Future<bool> addTorrent(
     String magnetOrUrl, {
@@ -87,8 +89,10 @@ class _NoopBackend implements TorrentBackend {
       const <TorrentFileEntry>[];
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<bool> prepareCategory(String category) async => true;

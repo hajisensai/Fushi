@@ -4,7 +4,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
-    show TorrentFileEntry, TorrentSnapshot;
+    show TorrentFileEntry, TorrentPhase, TorrentSnapshot;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadJobDetails, VideoDownloadLiveDataAbsence;
 import 'package:fushi_engine/sync/sync_backend_type.dart';
@@ -382,7 +382,7 @@ void main() {
             hash: 'abc',
             name: 'Show',
             progress: 0.5,
-            state: 'downloading',
+            phase: TorrentPhase.downloading,
             savePath: '/dl',
             contentPath: '/dl/Show',
             amountLeft: 5,
