@@ -331,8 +331,6 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
         EmbeddedTorrentHostOpenArgs,
         EmbeddedTorrentWorkerClosed,
         EmbeddedTorrentWorkerError;
-import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
@@ -340,6 +338,8 @@ import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart';
+import 'package:fushi/src/media/downloads/app_torrent_backend_sources.dart';
 import 'package:fushi_engine/utils/net/fake_ip_dns.dart';
 import 'package:fushi_torrent/fushi_torrent.dart' show FtSessionStatus;
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
@@ -460,9 +460,8 @@ import 'package:fushi/src/sync/app_download_host.dart';
 import 'package:fushi/src/sync/online_library_items.dart'
     show AppOnlineLibraryParticipant;
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
-    show InterconnectHostRef, kInterconnectConnectTimeout;
+    show kInterconnectConnectTimeout;
 import 'package:fushi/src/sync/app_peer_torrent_engine.dart';
-import 'package:fushi/src/sync/interconnect_torrent_engine_backend.dart';
 import 'package:fushi/src/ai/agent/ai_agent_assistant_host.dart'
     show createAppAssistantHost;
 import 'package:fushi/src/sync/backup_service.dart';
@@ -9329,6 +9328,19 @@ class AppModel
   TrackerSubscriptionService get _trackers => _trackerSubscriptionService ??=
       TrackerSubscriptionService(httpClientFactory: createDownloadHttpClient);
 
+  /// 下载后端的唯一构造工厂（选择规则与构造都在引擎
+  /// `torrent_backend_selection.dart`，与无头服务端同一份）：内置引擎走懒建的
+  /// 共享会话，互联设备借已配对 host 的引擎，三种后端挂同一份 tracker 订阅。
+  late final TorrentBackendFactory _torrentBackends = TorrentBackendFactory(
+    embedded: AppEmbeddedTorrentBackendSource(
+      supported: _supportsEmbeddedTorrent,
+      capabilities: _embeddedTorrentHostCapabilities,
+      ensure: _ensureEmbeddedTorrentHost,
+    ),
+    remote: AppRemoteTorrentBackendSource(() => SyncRepository(database)),
+    trackers: _trackers,
+  );
+
   Future<List<String>> refreshTrackerSubscription({
     String? sourceUrl,
     bool forceRefresh = true,
@@ -9938,7 +9950,7 @@ class AppModel
         ).resolve,
         // 对时间轴在视频真正下完后做（边下边播那一轮视频还残缺）。
         subtitleAligner: alignDownloadedSubtitle,
-        backendFactory: _torrentBackendFor,
+        backendFactory: _torrentBackends.forEnqueue,
         onTick: () {
           // BUG-3577：两轮扫描在工作 isolate 里按序执行，这里只投递。
           final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
@@ -9959,7 +9971,7 @@ class AppModel
         store: subscriptionStore,
         planStore: store,
         configProvider: () => effectiveTorrentConfig(prefs.qbConnectionConfig),
-        backendFactory: _torrentBackendFor,
+        backendFactory: _torrentBackends.forEnqueue,
         jimakuApiKeyProvider: () => prefs.jimakuApiKey,
         httpClientFactory: createDownloadHttpClient,
         animeSiteProvider: () => prefs.btSites
@@ -10037,7 +10049,7 @@ class AppModel
           // 旧记录自己的分类就是它的事实：拿它去后端核对 hash+title 即可。
           // 不能再要求它等于**当前配置**的分类——用户改一次分类（或升级后默认
           // 分类漂移）会让全部旧任务无法被认领（BUG-1879）。
-          final TorrentBackend? backend = _createExactTorrentBackend(config);
+          final TorrentBackend? backend = _torrentBackends.exact(config);
           if (backend == null) return null;
           try {
             final TorrentSnapshot? snapshot = await session.whileOpen(
@@ -10126,22 +10138,16 @@ class AppModel
   /// 它要求 http/https scheme + 非空 host，而 qb 用户最常见的手输形式恰恰是
   /// `127.0.0.1:8080`；两套判据一松一严时「非空」会放行 → 落库 → 身份解析抛
   /// ArgumentError → 调用方当「未配置」再弹一次配置引导，用户出不去。
-  String? get readyVideoDownloadBackend {
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      qbConnectionConfig,
-    );
-    if (config.backend == QbConnectionConfig.backendFushiHost) {
-      // 选了互联设备就只认它：没选定设备 = 没配好，不悄悄退回本机引擎。
-      return config.isConfigured ? QbConnectionConfig.backendFushiHost : null;
-    }
-    if (isEmbeddedTorrentReady &&
-        config.backend != QbConnectionConfig.backendQbittorrent) {
-      return QbConnectionConfig.backendEmbedded;
-    }
-    return normalizeQbBackendAddress(config.baseUrl).isNotEmpty
-        ? QbConnectionConfig.backendQbittorrent
-        : null;
-  }
+  ///
+  /// 规则本身在引擎 [readyTorrentBackend]（与服务端启动解析同一份）；这里只给出
+  /// 本机的能力快照。
+  String? get readyVideoDownloadBackend => readyTorrentBackend(
+    effectiveTorrentConfig(qbConnectionConfig),
+    TorrentBackendAvailability(
+      embeddedSupported: _supportsEmbeddedTorrent(),
+      embeddedReady: isEmbeddedTorrentReady,
+    ),
+  );
 
   /// 互联 host 的代下载 / 订阅面（设计 §3.3）：对端交来的任务投进本机管线。
   /// 全部按闭包现取——管线是 fire-and-forget 起来的，host 可能先绑上端口。
@@ -10219,29 +10225,6 @@ class AppModel
               Directory(source.rootPath).existsSync(),
         )
         .toList(growable: false);
-  }
-
-  TorrentBackend? _createExactTorrentBackend(QbConnectionConfig config) {
-    final String resolved = config.resolveBackend(
-      embeddedSupported: _supportsEmbeddedTorrent(),
-    );
-    if (resolved == QbConnectionConfig.backendEmbedded) {
-      return _embeddedTorrentBackendProxy(config);
-    }
-    if (resolved == QbConnectionConfig.backendFushiHost) {
-      return _remoteFushiTorrentBackend(config);
-    }
-    if (config.baseUrl.trim().isEmpty) return null;
-    return QbTorrentBackend(
-      QBittorrentClient(
-        baseUrl: config.baseUrl,
-        username: config.username,
-        password: config.password,
-      ),
-      trackerSubscriptionService: _trackers,
-      autoAddTrackerSubscription: config.autoAddTrackerSubscription,
-      trackerSubscriptionUrl: config.trackerSubscriptionUrl,
-    );
   }
 
   /// 起 [launch] 那一代的下载流水线运行时（已有一套就什么都不做）。只经
@@ -10627,7 +10610,7 @@ class AppModel
         '${identity.fingerprint}';
     final TorrentBackend? backend = cache.resolve(
       cacheKey,
-      () => _createExactTorrentBackend(config),
+      () => _torrentBackends.exact(config),
     );
     if (backend == null) return null;
     final List<VideoDownloadPathMapping> mappings =
@@ -10641,7 +10624,8 @@ class AppModel
 
   /// TODO-1961-c+d：下载内容改名 / 移动（引擎侧动，做种不断；库路径同步迁移）。
   ///
-  /// 后端工厂复用 [_torrentBackendFor]，所以内置引擎与外接 qb 两条路都走得通；
+  /// 后端经统一工厂（[TorrentBackendFactory.forEnqueue]）取，内置引擎与外接 qb
+  /// 两条路都走得通；
   /// 库迁移走 [VideoBookRepository.applyDownloadRelocation]。两步的原子性由
   /// [DownloadRelocateService] 保证（引擎失败则库不动）。
   ///
@@ -10649,7 +10633,7 @@ class AppModel
   /// 流水线是同一份契约。
   DownloadRelocateService get downloadRelocateService =>
       DownloadRelocateService(
-        backendFactory: () => _torrentBackendFor(
+        backendFactory: () => _torrentBackends.forEnqueue(
           effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
         ),
         pathMappings: () async {
@@ -10665,7 +10649,7 @@ class AppModel
       );
 
   /// 视频库「整理文件名」（反馈 ZDYNkAP3Ln）：按刮削资料改文件名，做种的文件
-  /// 走同一个下载后端（[_torrentBackendFor]）在引擎侧改名，路径映射与
+  /// 走同一个下载后端（[TorrentBackendFactory.forEnqueue]）在引擎侧改名，路径映射与
   /// [downloadRelocateService] 同一份契约。确定不可能有种子时不接后端（判据见
   /// [videoFilenameOrganizeShouldConsultBackend]：商店合规无下载中心、内置引擎
   /// 一个种子都没有、外接 qb 没配地址）。
@@ -10687,7 +10671,9 @@ class AppModel
     );
     return VideoFilenameOrganizeService(
       database: database,
-      backendFactory: consult ? () => _torrentBackendFor(config) : null,
+      backendFactory: consult
+          ? () => _torrentBackends.forEnqueue(config)
+          : null,
       pathMappings: () async {
         final VideoDownloadBackendIdentity identity =
             await _currentVideoDownloadBackendIdentity(
@@ -10831,7 +10817,7 @@ class AppModel
 
   TorrentBackend? _peerLendableTorrentBackend() {
     final QbConnectionConfig? config = _peerLendableTorrentConfig();
-    return config == null ? null : _createExactTorrentBackend(config);
+    return config == null ? null : _torrentBackends.exact(config);
   }
 
   /// 可借出后端的只读能力（`/api/pairing` 每次探测都问）：**不建 session**。
@@ -10840,17 +10826,23 @@ class AppModel
   _peerLendableTorrentTraits() {
     final QbConnectionConfig? config = _peerLendableTorrentConfig();
     if (config == null) return null;
-    final String resolved = config.resolveBackend(
-      embeddedSupported: _supportsEmbeddedTorrent(),
+    final EmbeddedTorrentHostCapabilities? caps = _supportsEmbeddedTorrent()
+        ? _embeddedTorrentHostCapabilities()
+        : null;
+    final String? resolved = resolveTorrentBackendExact(
+      config,
+      TorrentBackendAvailability(
+        embeddedSupported: _supportsEmbeddedTorrent(),
+        embeddedReady: caps != null,
+      ),
     );
-    if (resolved == QbConnectionConfig.backendEmbedded) {
-      final EmbeddedTorrentHostCapabilities? caps =
-          _embeddedTorrentHostCapabilities();
-      if (caps == null) return null;
-      return (backend: resolved, capabilities: caps.backendCapabilities);
-    }
-    if (config.baseUrl.trim().isEmpty) return null;
-    return (backend: resolved, capabilities: TorrentBackendCapabilities.all);
+    if (resolved == null) return null;
+    return (
+      backend: resolved,
+      capabilities: resolved == QbConnectionConfig.backendEmbedded
+          ? caps!.backendCapabilities
+          : TorrentBackendCapabilities.all,
+    );
   }
 
   /// 远程任务允许落盘的根：本机下载根（当前 + 历史）与本地受管视频来源根——对端
@@ -11610,69 +11602,11 @@ class AppModel
       _embeddedTorrentHost != null ||
       (isEmbeddedTorrentHostPrepared && isEmbeddedTorrentRuntimeAvailable);
 
-  /// 按配置解析出应使用的下载后端（供下载对话框的推送按钮与轮询服务共用
-  /// 同一选择逻辑）。调用方用完须 `close()`（内置引擎的视图 close 是 no-op，
-  /// 不连累常驻 session）。
+  /// 按配置解析出应使用的下载后端（下载对话框的推送按钮、任务面板与轮询服务共用
+  /// 同一选择规则，见 [TorrentBackendFactory.forEnqueue]）。调用方用完须
+  /// `close()`（内置引擎的视图 close 是 no-op，不连累常驻 session）。
   TorrentBackend createTorrentBackend(QbConnectionConfig config) =>
-      _torrentBackendFor(config);
-
-  /// 内置引擎后端代理（同步交出，方法里再等宿主就绪）。宿主建不出来 → null。
-  ///
-  /// BUG-1053：到这里才是「真的要用下载后端」，session 在此懒建（幂等）。
-  /// BUG-3577：懒建是起工作 isolate，异步；能不能建由 DLL 探测同步判定。
-  TorrentBackend? _embeddedTorrentBackendProxy(QbConnectionConfig config) {
-    final EmbeddedTorrentHostCapabilities? capabilities =
-        _embeddedTorrentHostCapabilities();
-    if (capabilities == null) return null;
-    return EmbeddedTorrentBackendProxy(
-      host: _ensureEmbeddedTorrentHost(),
-      capabilities: capabilities,
-      trackerSubscriptionService: _trackers,
-      autoAddTrackerSubscription: config.autoAddTrackerSubscription,
-      trackerSubscriptionUrl: config.trackerSubscriptionUrl,
-    );
-  }
-
-  /// 「下载后端 = 互联设备」：借那台已配对 host 的 BT 引擎。没选定设备 → null。
-  TorrentBackend? _remoteFushiTorrentBackend(QbConnectionConfig config) {
-    if (!config.isConfigured) return null;
-    return RemoteFushiTorrentBackend(
-      repo: SyncRepository(database),
-      host: InterconnectHostRef.persisted(
-        hostId: config.remoteHostId,
-        anchorUrl: config.remoteHostUrl,
-      ),
-      trackerSubscriptionService: _trackers,
-      autoAddTrackerSubscription: config.autoAddTrackerSubscription,
-      trackerSubscriptionUrl: config.trackerSubscriptionUrl,
-    );
-  }
-
-  /// 后端选择：配置选内置且宿主可用 → 内置引擎的共享 session 视图；否则
-  /// 外接 qBittorrent（默认 / 内置不可用时的回退）。
-  TorrentBackend _torrentBackendFor(QbConnectionConfig config) {
-    final String backend = config.resolveBackend(
-      embeddedSupported: _supportsEmbeddedTorrent(),
-    );
-    if (backend == QbConnectionConfig.backendEmbedded) {
-      final TorrentBackend? embedded = _embeddedTorrentBackendProxy(config);
-      if (embedded != null) return embedded;
-    }
-    if (backend == QbConnectionConfig.backendFushiHost) {
-      final TorrentBackend? remote = _remoteFushiTorrentBackend(config);
-      if (remote != null) return remote;
-    }
-    return QbTorrentBackend(
-      QBittorrentClient(
-        baseUrl: config.baseUrl,
-        username: config.username,
-        password: config.password,
-      ),
-      trackerSubscriptionService: _trackers,
-      autoAddTrackerSubscription: config.autoAddTrackerSubscription,
-      trackerSubscriptionUrl: config.trackerSubscriptionUrl,
-    );
-  }
+      _torrentBackends.forEnqueue(config);
 
   /// 本平台是否具备内置 libtorrent 引擎。UI（后端选择器 / 配置引导）与运行时
   /// 后端解析共用同一判据，别再各处手抄一份 `Platform.isXxx` 串。

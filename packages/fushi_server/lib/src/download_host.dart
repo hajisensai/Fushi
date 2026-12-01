@@ -29,9 +29,9 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
         EmbeddedTorrentHostFactory,
         EmbeddedTorrentHostOpenArgs,
         openEmbeddedTorrentHost;
-import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart';
+import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
@@ -78,7 +78,7 @@ class ServerDownloadHost implements HostDownloadHost {
     VideoSubtitleRegistry Function()? subtitleRegistryFactory,
     List<String> Function()? peerTorrentRoots,
     ServerTorrentSessionConfig Function()? torrentSession,
-    bool Function()? embeddedEngineProbe,
+    EmbeddedTorrentHostCapabilities? Function()? embeddedEngineProbe,
     EmbeddedTorrentHostFactory embeddedHostFactory = openEmbeddedTorrentHost,
   }) : _embeddedEngineProbe = embeddedEngineProbe,
        _embeddedHostFactory = embeddedHostFactory,
@@ -98,8 +98,9 @@ class ServerDownloadHost implements HostDownloadHost {
   /// [applyTorrentSessionSettings] 重新铺到常驻会话，不用重启）。
   final ServerTorrentSessionConfig Function() _torrentSession;
 
-  /// 内置引擎可用性探测（测试接缝；默认加载原生库判断，不建 session）。
-  final bool Function()? _embeddedEngineProbe;
+  /// 内置引擎能力探测（测试接缝；默认加载原生库读能力位，不建 session；null =
+  /// 不可用）。
+  final EmbeddedTorrentHostCapabilities? Function()? _embeddedEngineProbe;
 
   /// 工作 isolate 里建宿主的工厂（测试接缝：顶层函数，伪造 C ABI 而不加载原生库）。
   final EmbeddedTorrentHostFactory _embeddedHostFactory;
@@ -204,9 +205,8 @@ class ServerDownloadHost implements HostDownloadHost {
     if (override != null) return action(override);
     switch (_resolvedBackend) {
       case ServerConfig.torrentEngineEmbedded:
-        final EmbeddedTorrentHostClient? host = await _ensureEmbedded();
-        if (host == null) return null;
-        final TorrentBackend view = host.backendView();
+        final TorrentBackend? view = await _embeddedBackend();
+        if (view == null) return null;
         try {
           return await action(view);
         } finally {
@@ -251,13 +251,36 @@ class ServerDownloadHost implements HostDownloadHost {
     TorrentBackend b,
   ) => (capabilities: b.capabilities);
 
-  TorrentBackend _qbBackend() => _backend ??= QbTorrentBackend(
-    QBittorrentClient(
-      baseUrl: config.qbittorrentUrl!,
-      username: config.qbittorrentUsername ?? '',
-      password: config.qbittorrentPassword ?? '',
+  /// 下载后端的唯一构造工厂（选择规则与构造与 app 同一份，见引擎
+  /// `torrent_backend_selection.dart`）：外接 qB 与内置引擎都挂 tracker 订阅；服务端
+  /// 不借别人的引擎（[UnsupportedRemoteTorrentBackendSource]）。
+  late final TorrentBackendFactory _backends = TorrentBackendFactory(
+    embedded: _ServerEmbeddedTorrentSource(this),
+    remote: const UnsupportedRemoteTorrentBackendSource(),
+    trackers: TrackerSubscriptionService(
+      httpClientFactory: () async => createAppHttpIoClient(),
     ),
   );
+
+  /// 内置引擎此刻的能力（会话开着读它的，没开按探测）；null = 不可用。
+  EmbeddedTorrentHostCapabilities? get _embeddedCapabilities =>
+      _embedded.current?.capabilities ??
+      (_embeddedEngineProbe != null
+          ? _embeddedEngineProbe()
+          : EmbeddedTorrentHost.probeCapabilities(
+              libraryPath: _torrentLibraryPath,
+            ));
+
+  /// 外接 qB 的常驻客户端（管线与远程引擎路由共用一份）。
+  TorrentBackend _qbBackend() => _backend ??= _backends.forEnqueue(_qbConfig);
+
+  /// 内置引擎的后端：先把会话建起来（建不出来 → null，调用方按自己的口径报），再经
+  /// 统一工厂取共享会话上的短命视图。
+  Future<TorrentBackend?> _embeddedBackend() async {
+    final EmbeddedTorrentHostClient? host = await _ensureEmbedded();
+    if (host == null) return null;
+    return _backends.forEnqueue(_qbConfig);
+  }
 
   /// 内置引擎 resume 的持有登记：本机任务行 + 远程租约（服务端没有旧 JSON 计划）。
   /// 保留集合由登记派生，宿主的剪枝 / 保存 / 关闭只读推过去的那份。
@@ -302,16 +325,23 @@ class ServerDownloadHost implements HostDownloadHost {
   Future<void> checkSubscriptionsNow() async =>
       _subscriptionService?.checkNow();
 
-  QbConnectionConfig get _qbConfig => _torrentSession().applyTo(
-    QbConnectionConfig(
-      backend: _resolvedBackend == ServerConfig.torrentEngineEmbedded
-          ? QbConnectionConfig.backendEmbedded
-          : QbConnectionConfig.backendQbittorrent,
-      baseUrl: config.qbittorrentUrl ?? '',
-      username: config.qbittorrentUsername ?? '',
-      password: config.qbittorrentPassword ?? '',
-    ),
+  QbConnectionConfig get _qbConfig => _torrentConfig(
+    _resolvedBackend == ServerConfig.torrentEngineEmbedded
+        ? QbConnectionConfig.backendEmbedded
+        : QbConnectionConfig.backendQbittorrent,
   );
+
+  /// `torrent:` 段 + qBittorrent 段折成引擎的下载配置；[backend] 是
+  /// `QbConnectionConfig` 的后端词（`torrent.engine` 的三态与它同词）。
+  QbConnectionConfig _torrentConfig(String backend) =>
+      _torrentSession().applyTo(
+        QbConnectionConfig(
+          backend: backend,
+          baseUrl: config.qbittorrentUrl ?? '',
+          username: config.qbittorrentUsername ?? '',
+          password: config.qbittorrentPassword ?? '',
+        ),
+      );
 
   /// 当前下发给下载后端的完整配置（含 `torrent:` 段会话设置；诊断与测试读映射用）。
   QbConnectionConfig get torrentBackendConfig => _qbConfig;
@@ -342,22 +372,15 @@ class ServerDownloadHost implements HostDownloadHost {
     }
   }
 
-  /// `torrent.engine` 三态 → 实际后端。探测只加载库、不建 session。
+  /// `torrent.engine` 三态 → 实际后端：与 app 的就绪判据同一条规则
+  /// （[readyTorrentBackend]：选中的内置引擎不可用时退到配好了的 qB）。探测只加载
+  /// 库、不建 session。
   String? _resolveEngine() {
     if (backendOverride != null) return ServerConfig.torrentEngineEmbedded;
-    final String want = config.torrentEngine;
-    final bool embeddedOk =
-        _embeddedEngineProbe?.call() ??
-        EmbeddedTorrentHost.probeAvailable(libraryPath: _torrentLibraryPath);
-    switch (want) {
-      case ServerConfig.torrentEngineEmbedded:
-        return embeddedOk ? ServerConfig.torrentEngineEmbedded : null;
-      case ServerConfig.torrentEngineQbittorrent:
-        return _qbConfigured ? ServerConfig.torrentEngineQbittorrent : null;
-      default:
-        if (embeddedOk) return ServerConfig.torrentEngineEmbedded;
-        return _qbConfigured ? ServerConfig.torrentEngineQbittorrent : null;
-    }
+    return readyTorrentBackend(
+      _torrentConfig(config.torrentEngine),
+      _backends.availability,
+    );
   }
 
   Future<void> start() async {
@@ -706,15 +729,15 @@ class ServerDownloadHost implements HostDownloadHost {
     }
     switch (_resolvedBackend) {
       case ServerConfig.torrentEngineEmbedded:
-        final EmbeddedTorrentHostClient? host = await _ensureEmbedded();
-        if (host == null) {
+        final TorrentBackend? view = await _embeddedBackend();
+        if (view == null) {
           throw const VideoDownloadPipelineActionRequired(
             'embedded torrent engine unavailable on this host',
           );
         }
-        // 短命视图，共享常驻 session（与 app 的 backendFactory 每 tick 一致）。
+        // 短命视图，共享常驻 session（与 app 的后端工厂同一份）。
         return VideoDownloadBackendBinding(
-          backend: host.backendView(),
+          backend: view,
           identity: _identity(),
         );
       case ServerConfig.torrentEngineQbittorrent:
@@ -828,4 +851,22 @@ class _ForwardingSubscriptionHost implements HostSubscriptionHost {
   @override
   Future<void> delete(String subscriptionId) =>
       _current().delete(subscriptionId);
+}
+
+/// 服务端的内置引擎来源（[TorrentBackendFactory] 的端口）。
+final class _ServerEmbeddedTorrentSource
+    implements EmbeddedTorrentBackendSource {
+  _ServerEmbeddedTorrentSource(this._host);
+
+  final ServerDownloadHost _host;
+
+  @override
+  bool get supported => true;
+
+  @override
+  EmbeddedTorrentHostCapabilities? get capabilities =>
+      _host._embeddedCapabilities;
+
+  @override
+  Future<EmbeddedTorrentHostClient?> ensure() => _host._ensureEmbedded();
 }
