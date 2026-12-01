@@ -7,10 +7,13 @@
 //   - 冷启动：一次回复重建的缓存 > COLD_THRESHOLD，且读到的缓存不到上一次回复上下文的一半。
 //     原因按顺序判：会话第一条 start（不上报）→ 中间压缩过 compact → 换了模型 model → 距上次回复超过缓存档位 idle → other。
 //   - 主会话 / 子任务：Claude Code 的 <会话>/subagents/agent-*.jsonl 与 isSidechain 行是子任务；Codex 看 session_meta 的 subagent 来源。
-// 比公开页 /usage 多发的内容：项目目录名（cwd 的末级目录）与会话 id 前 12 位。不发提示词、回复或文件路径。
+// 比公开页 /usage 多发的内容：会话 id 前 12 位与项目目录名。项目名只有白名单前缀（默认 fushi）的原样发，
+// 其余在本机换成「项目 #xxxx」（名字哈希的前 4 位，同一个项目始终同一个代号）再发，真名不出这台机器。
+// 不发提示词、回复或文件路径。
 
 import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { basename, dirname, join, sep } from 'node:path';
 
 const DAY_MS = 86400 * 1000;
@@ -46,6 +49,22 @@ export function projectName(cwd) {
   else if (root.length >= 2 && GENERIC_DIRS.has(name.toLowerCase()) && !/^[A-Za-z]:$/.test(root.at(-2))) name = `${root.at(-2)}/${name}`;
   // eslint-disable-next-line no-control-regex
   return name.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 64);
+}
+
+/** 默认只有这些前缀的项目名原样上传。 */
+export const DEFAULT_SHOW_PROJECTS = ['fushi'];
+
+/**
+ * 不在白名单里的项目名换成代号。空名与 (scratch) 这类归并桶不是真名，原样保留。
+ * @param {string} name
+ * @param {string[]} show  原样显示的项目名前缀（不分大小写）
+ * @returns {string}
+ */
+export function maskProject(name, show = DEFAULT_SHOW_PROJECTS) {
+  if (!name || name.startsWith('(')) return name;
+  const lower = name.toLowerCase();
+  if (show.some((p) => p && lower.startsWith(p.toLowerCase()))) return name;
+  return `项目 #${createHash('sha256').update(lower).digest('hex').slice(0, 4)}`;
 }
 
 /** @param {string} dir @param {number} sinceMs @returns {Generator<{path: string, birth: number}>} */
@@ -223,9 +242,10 @@ const COLD_FIELD = { idle: 'coldIdle', compact: 'coldCompact', model: 'coldModel
  * @param {{claude?: string, codex?: string}} dirs
  * @param {number} days
  * @param {number} now
+ * @param {{showProjects?: string[]}} [opts]
  * @returns {{day: string, rows: object[], sessions: object[]}[]}
  */
-export function aggregateDetail(dirs, days, now = Date.now()) {
+export function aggregateDetail(dirs, days, now = Date.now(), { showProjects = DEFAULT_SHOW_PROJECTS } = {}) {
   const firstDay = new Date(now - days * DAY_MS).toISOString().slice(0, 10);
   const sinceMs = Date.parse(`${firstDay}T00:00:00Z`);
   const files = [];
@@ -246,6 +266,7 @@ export function aggregateDetail(dirs, days, now = Date.now()) {
       continue;
     }
     if (!lane) continue;
+    lane.project = maskProject(lane.project, showProjects);
     let lastAt = 0;
     let lastCtx = 0;
     let lastTtl = 0;

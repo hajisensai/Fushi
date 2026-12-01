@@ -32,7 +32,7 @@ export const DETAIL_LIMITS = {
   maxRangeDays: 400,
   /** 会话费用榜默认 / 展开后列几条。 */
   sessionTop: 30,
-  sessionAll: 500,
+  sessionAll: 5000,
   /** 浪费速览每栏列几条。 */
   wasteTop: 5,
   /** 趋势图最多几个分组，其余并成「其它」。 */

@@ -12,6 +12,8 @@
 //   FUSHI_USAGE_TOKEN / token   服务端 secret USAGE_UPLOAD_TOKEN 的同值
 //   FUSHI_USAGE_URL   / url     默认 https://rank.fushi.moe
 //   FUSHI_USAGE_SOURCE / source 机器标签（小写字母数字 - _），默认主机名
+//   FUSHI_USAGE_PROJECTS / projects 明细里原样显示的项目名前缀（环境变量用逗号分隔，配置文件用数组），默认 ["fushi"]；
+//                               其余项目在本机换成「项目 #xxxx」代号再上传
 //
 // 统计口径：同一次 API 响应（message.id + requestId）在日志里会因流式落盘与 fork / 子代理复制父会话
 // 出现多次，按它去重并取输出 token 最大的一条。每次上传整天的完整汇总，服务端整行覆盖，重复跑幂等。
@@ -115,7 +117,7 @@ export function aggregate(projects, days, now = Date.now()) {
   return [...rows.values()].sort((a, b) => a.day.localeCompare(b.day) || a.model.localeCompare(b.model));
 }
 
-/** @returns {{token?: string, url: string, source: string}} */
+/** @returns {{token?: string, url: string, source: string, showProjects?: string[]}} */
 function loadConfig() {
   let file = {};
   const p = join(homedir(), '.fushi', 'usage-upload.json');
@@ -125,6 +127,9 @@ function loadConfig() {
     token: process.env.FUSHI_USAGE_TOKEN || file.token,
     url: (process.env.FUSHI_USAGE_URL || file.url || 'https://rank.fushi.moe').replace(/\/$/, ''),
     source,
+    showProjects: process.env.FUSHI_USAGE_PROJECTS !== undefined
+      ? process.env.FUSHI_USAGE_PROJECTS.split(',').map((s) => s.trim()).filter(Boolean)
+      : Array.isArray(file.projects) ? file.projects.filter((s) => typeof s === 'string') : undefined,
   };
 }
 
@@ -138,7 +143,8 @@ const DETAIL_BATCH_BYTES = 1000 * 1000;
  * @returns {Promise<void>}
  */
 async function uploadDetail(args, cfg) {
-  const days = aggregateDetail({ claude: args.projects, codex: args.codex }, args.days);
+  const days = aggregateDetail({ claude: args.projects, codex: args.codex }, args.days, Date.now(),
+    cfg.showProjects ? { showProjects: cfg.showProjects } : {});
   const index = await loadPriceIndex();
   const prices = index ? resolvePrices(index, [...new Set(days.flatMap((d) => d.rows.map((r) => r.model)))]) : [];
   const stateFile = join(homedir(), '.fushi', 'usage-detail-state.json');

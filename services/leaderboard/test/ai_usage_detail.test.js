@@ -9,7 +9,7 @@ import {
   buildUsageView, coldExtra, fmtMoney, fmtTokens, normalizeDetail, parseUsageQuery, rowCost,
 } from '../src/ai_usage_detail.js';
 import {
-  COLD_THRESHOLD, aggregateDetail, buildPriceIndex, modelCandidates, projectName, resolvePrices,
+  COLD_THRESHOLD, aggregateDetail, buildPriceIndex, maskProject, modelCandidates, projectName, resolvePrices,
 } from '../../../tool/agent_usage_detail.mjs';
 
 const NOW = Date.UTC(2026, 11, 1, 12);
@@ -284,7 +284,7 @@ describe('上传端汇总（tool/agent_usage_detail.mjs）', () => {
       line('f1', '2026-12-01T01:00:30Z', { cache_read_input_tokens: big }, { sessionId: 'sess-0002-cccc' }),
     ].join('\n'));
 
-    const out = aggregateDetail({ claude: join(root, 'claude'), codex: join(root, 'nope') }, 3, NOW);
+    const out = aggregateDetail({ claude: join(root, 'claude'), codex: join(root, 'nope') }, 3, NOW, { showProjects: ['demo'] });
     expect(out).toHaveLength(1);
     const [d] = out;
     const main = d.rows.find((r) => r.kind === 'main');
@@ -315,6 +315,19 @@ describe('上传端汇总（tool/agent_usage_detail.mjs）', () => {
     const [d] = aggregateDetail({ claude: join(root, 'nope'), codex: join(root, 'codex') }, 3, NOW);
     expect(d.rows).toHaveLength(1);
     expect(d.rows[0]).toMatchObject({ harness: 'codex', model: 'gpt-6.2-sol', project: 'fushi', kind: 'main', requests: 2, input: 31000, cacheRead: 30000, output: 120, coldN: 0 });
+  });
+
+  it('白名单之外的项目名在本机换成代号', () => {
+    expect(maskProject('fushi')).toBe('fushi');
+    expect(maskProject('Fushi.moe')).toBe('Fushi.moe');
+    expect(maskProject('fushi-subtitles')).toBe('fushi-subtitles');
+    expect(maskProject('edf6-all-forces/main')).toMatch(/^项目 #[0-9a-f]{4}$/);
+    expect(maskProject('edf6-all-forces/main')).toBe(maskProject('EDF6-all-forces/main'));
+    expect(maskProject('botxiaoxiao')).not.toBe(maskProject('edf6-all-forces/main'));
+    expect(maskProject('')).toBe('');
+    expect(maskProject('(scratch)')).toBe('(scratch)');
+    expect(maskProject('fushi', [])).toMatch(/^项目 #/);
+    expect(maskProject('secret', ['sec'])).toBe('secret');
   });
 
   it('项目名与模型价目匹配', () => {
