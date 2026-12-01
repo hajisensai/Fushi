@@ -36,6 +36,9 @@ enum ManifestLiveShape {
   perDevice,
 }
 
+/// [ManifestLiveShape.perDevice] 的 host GET 体里装各设备清单的键。
+const String _kPerDeviceManifestsKey = 'manifests';
+
 /// 一个清单类种类。
 ///
 /// 解码不是虚方法：远端 JSON 只能交给声明处查过的解析回调（`@remoteJsonParser`，只能标在
@@ -63,6 +66,15 @@ sealed class ManifestKind<M extends CanonicalJsonManifest> {
 
   /// [ManifestLiveShape.perDevice] 时一份清单属于哪台设备；并集种类恒 null。
   String? deviceOf(M manifest) => null;
+
+  /// [ManifestLiveShape.perDevice] 的 host GET 体：`{"manifests": [...]}`（解码见
+  /// [ManifestKindCodec.decodeLiveBody]）。
+  Map<String, Object?> perDeviceLiveBody(Iterable<M> manifests) =>
+      <String, Object?>{
+        _kPerDeviceManifestsKey: <Map<String, dynamic>>[
+          for (final M m in manifests) m.toJson(),
+        ],
+      };
 
   /// 清单里没有任何内容（本端从没发布过时不为它建空文件）。
   bool isEmpty(M manifest);
@@ -257,7 +269,7 @@ extension ManifestKindCodec<M extends CanonicalJsonManifest>
       case ManifestLiveShape.union:
         return <M>[decode(json)];
       case ManifestLiveShape.perDevice:
-        final Object? list = json is Map ? json['manifests'] : null;
+        final Object? list = json is Map ? json[_kPerDeviceManifestsKey] : null;
         if (list is! List) {
           throw FormatException('$fileStem manifests: bad body');
         }

@@ -199,11 +199,7 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
         final List<OnlineLibraryManifest> manifests = await host
             .getOnlineLibraryManifests();
         return shelf.Response.ok(
-          jsonEncode(<String, Object?>{
-            'manifests': <Map<String, dynamic>>[
-              for (final OnlineLibraryManifest m in manifests) m.toJson(),
-            ],
-          }),
+          jsonEncode(kOnlineLibraryManifestKind.perDeviceLiveBody(manifests)),
           headers: const <String, String>{
             'Content-Type': 'application/json; charset=utf-8',
           },
@@ -214,7 +210,7 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
         if (json == null) return shelf.Response(400, body: 'Invalid JSON');
         final OnlineLibraryManifest incoming;
         try {
-          incoming = OnlineLibraryManifest.fromJson(json);
+          incoming = kOnlineLibraryManifestKind.decode(json);
         } on FormatException catch (e) {
           return shelf.Response(400, body: 'Invalid manifest: $e');
         }
