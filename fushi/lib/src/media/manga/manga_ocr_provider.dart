@@ -26,19 +26,12 @@ export 'package:fushi/src/media/manga/manga_ocr_service_factory.dart'
 final Provider<MangaOcrService> mangaOcrServiceProvider =
     Provider<MangaOcrService>((Ref ref) {
       final String key = ref.watch(
-        appProvider.select(
-          (AppModel app) => app.isInitialised
-              ? app.mangaOcrLocalModel
-              : kDefaultMangaOcrLocalModel.key,
-        ),
+        appProvider.select((AppModel app) => app.mangaOcrLocalModel),
       );
       return createMangaOcrService(
         localModel: MangaOcrLocalModel.forPlatform(key),
         // 开关现读：设置里改了不必重建服务，下一次识别就按新值组装识别器与缓存签名。
-        ignoreFurigana: () {
-          final AppModel app = ref.read(appProvider);
-          return app.isInitialised && app.mangaOcrIgnoreFurigana;
-        },
+        ignoreFurigana: () => ref.read(appProvider).mangaOcrIgnoreFurigana,
       );
     });
 
@@ -49,7 +42,7 @@ final Provider<MangaOcrService> mangaOcrServiceProvider =
 /// `mangaOcrJobRegistryProvider.overrideWithValue(registry)` 注入预置任务。
 ///
 /// 跨书并发上限按设备自适应（[resolveMangaOcrJobConcurrency]），每次排到时现读，
-/// 低内存模式开关即时生效；AppModel 初始化前按未开低内存模式算。
+/// 低内存模式开关即时生效。
 final Provider<MangaOcrJobRegistry> mangaOcrJobRegistryProvider =
     Provider<MangaOcrJobRegistry>((Ref ref) {
       final MangaOcrJobRegistry registry = MangaOcrJobRegistry(
@@ -57,11 +50,9 @@ final Provider<MangaOcrJobRegistry> mangaOcrJobRegistryProvider =
           final AppModel appModel = ref.read(appProvider);
           return resolveMangaOcrJobConcurrency(
             isMobile: isMobilePlatform,
-            lowMemoryMode: appModel.isInitialised && appModel.lowMemoryMode,
+            lowMemoryMode: appModel.lowMemoryMode,
             processors: Platform.numberOfProcessors,
-            requestedTasks: appModel.isInitialised
-                ? appModel.mangaOcrParallelTasks
-                : 0,
+            requestedTasks: appModel.mangaOcrParallelTasks,
             maxTasks: hostMangaOcrMaxParallelTasks(),
           );
         },

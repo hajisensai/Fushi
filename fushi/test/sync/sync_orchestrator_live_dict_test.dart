@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -82,7 +83,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 /// 用 [backend] 构造只开 syncDictionary 的 orchestrator。
 SyncOrchestrator _orchestrator(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   Directory dictRoot,
   Directory tmp,
 ) => SyncOrchestrator(
@@ -91,12 +92,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: dictRoot,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: true,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.dictionaries},
 );
 
 // ── Fake staged backend（同 sync_orchestrator_test.dart 里的 FakeSyncBackend）──

@@ -209,7 +209,7 @@ void main() {
       final ServerLog log = ServerLog(file: File(p.join(tmp.path, 'srv.log')));
       resetEngineBindings();
       installServerHostBindings(config: config, paths: paths, log: log);
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
       final HeadlessHost host = HeadlessHost(
         srsRwkvHttpClient: noNetworkHttpClient,

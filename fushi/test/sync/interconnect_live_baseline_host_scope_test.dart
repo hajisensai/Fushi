@@ -21,6 +21,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:path/path.dart' as p;
@@ -176,12 +177,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
 void main() {
@@ -243,7 +239,7 @@ void main() {
       Directory(p.join(work.path, 't'))..createSync(),
     );
     final SyncRunReport first = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(first, backend);
+    await orch.runKinds(first, const <SyncKindId>{SyncKindId.bookProgress});
     expect(first.errors, isEmpty, reason: '${first.errors}');
     expect(
       (await _positionOf(hostA.db, 'BookV'))!.sectionIndex,
@@ -262,7 +258,7 @@ void main() {
     expect(backend.resolvedHostBaseUrl, hostB.base);
 
     final SyncRunReport second = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(second, backend);
+    await orch.runKinds(second, const <SyncKindId>{SyncKindId.bookProgress});
     expect(second.errors, isEmpty, reason: '${second.errors}');
     final ReaderPositionRow local = (await _positionOf(localDb, 'BookV'))!;
     expect(local.sectionIndex, 2, reason: 'B 的进度不得静默覆盖本机');
@@ -339,50 +335,63 @@ void main() {
     );
   });
 
-  test('sweep 第二条起会话换 host：报一条 host changed，之后不写，B 的作用域无行', () async {
-    final FushiDatabase localDb = _memDb();
-    addTearDown(localDb.close);
-    for (final String uid in <String>['video/1', 'video/2']) {
-      await _seedHostVideo(hostA.db, work, uid);
-      await hostA.db.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 0);
-      await hostA.db.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 1000);
-      await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 5000);
-      await localDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 2000);
-      // 上次与 A 一致在 0，之后只有本机动了 → pushLocal。
-      await localDb.setSyncBaseline(
-        uid,
-        _scoped(kInterconnectVideoPositionDimension, 'a'),
-        0,
+  // 换 host 是整段失败（视频进度阶段对新 host 一条都判不了）：显式选集把它原样抛给
+  // 调用方（[SyncStageFailurePolicy.propagate]），全量 sweep 里由执行器记一条、该阶段
+  // aborted。两种都不许在换 host 之后再写。
+  test(
+    '第二条起会话换 host：整段抛 InterconnectHostChangedException，之后不写，B 的作用域无行',
+    () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      for (final String uid in <String>['video/1', 'video/2']) {
+        await _seedHostVideo(hostA.db, work, uid);
+        await hostA.db.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 0);
+        await hostA.db.setPrefTyped<int>(
+          videoRemotePositionAtPrefKey(uid),
+          1000,
+        );
+        await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 5000);
+        await localDb.setPrefTyped<int>(
+          videoRemotePositionAtPrefKey(uid),
+          2000,
+        );
+        // 上次与 A 一致在 0，之后只有本机动了 → pushLocal。
+        await localDb.setSyncBaseline(
+          uid,
+          _scoped(kInterconnectVideoPositionDimension, 'a'),
+          0,
+        );
+      }
+      final _SwitchingBackend backend = await _buildBackend<_SwitchingBackend>(
+        twoHosts(),
+        create: () => _SwitchingBackend(_probe, switchOnRead: 2, switchTo: 'b'),
       );
-    }
-    final _SwitchingBackend backend = await _buildBackend<_SwitchingBackend>(
-      twoHosts(),
-      create: () => _SwitchingBackend(_probe, switchOnRead: 2, switchTo: 'b'),
-    );
-    final SyncRunReport report = SyncRunReport();
-    await _orchestrator(
-      localDb,
-      backend,
-      Directory(p.join(work.path, 't'))..createSync(),
-    ).syncVideoProgressLiveForTest(report, backend);
-
-    expect(report.errors, hasLength(1), reason: '${report.errors}');
-    expect(report.errors.single, contains('host changed'));
-    final List<int> hostPositions = <int>[
-      for (final String uid in <String>['video/1', 'video/2'])
-        await hostA.db.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
-    ];
-    expect(hostPositions..sort(), <int>[0, 5000], reason: '只有切换前那一条推了');
-    for (final String dim in <String>[
-      kInterconnectVideoPositionDimension,
-      '${kInterconnectVideoPositionDimension}_pending',
-    ]) {
-      expect(
-        await localDb.getSyncBaselinesForDimension(_scoped(dim, 'b')),
-        isEmpty,
+      final SyncRunReport report = SyncRunReport();
+      await expectLater(
+        _orchestrator(
+          localDb,
+          backend,
+          Directory(p.join(work.path, 't'))..createSync(),
+        ).runKinds(report, const <SyncKindId>{SyncKindId.videoProgress}),
+        throwsA(isA<InterconnectHostChangedException>()),
       );
-    }
-  });
+      expect(report.errors, isEmpty, reason: '整段失败不拆成条目错误');
+      final List<int> hostPositions = <int>[
+        for (final String uid in <String>['video/1', 'video/2'])
+          await hostA.db.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
+      ];
+      expect(hostPositions..sort(), <int>[0, 5000], reason: '只有切换前那一条推了');
+      for (final String dim in <String>[
+        kInterconnectVideoPositionDimension,
+        '${kInterconnectVideoPositionDimension}_pending',
+      ]) {
+        expect(
+          await localDb.getSyncBaselinesForDimension(_scoped(dim, 'b')),
+          isEmpty,
+        );
+      }
+    },
+  );
 
   test('老条目多地址（都无 hostId、同一份凭据）：换地址不算换 host，接着推进不冲突、用凭据作用域', () async {
     await _seedBook(hostA.db, 'BookL');
@@ -413,7 +422,9 @@ void main() {
       backend: backend,
     );
     await before.bind();
-    await orch.syncBookProgressLiveForTest(SyncRunReport(), backend);
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.bookProgress,
+    });
 
     _down.add(hostA.base);
     await backend.probeHostReachability();
@@ -437,7 +448,7 @@ void main() {
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
     final SyncRunReport report = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty);
     expect((await _positionOf(hostA.db, 'BookL'))!.sectionIndex, 3);
@@ -496,7 +507,7 @@ void main() {
     );
     await onA.bind();
     final SyncRunReport first = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(first, backend);
+    await orch.runKinds(first, const <SyncKindId>{SyncKindId.bookProgress});
     expect(first.errors, isEmpty, reason: '${first.errors}');
     expect((await _positionOf(legacyA.db, 'BookW'))!.sectionIndex, 2);
 
@@ -510,7 +521,7 @@ void main() {
     );
 
     final SyncRunReport second = SyncRunReport();
-    await orch.syncBookProgressLiveForTest(second, backend);
+    await orch.runKinds(second, const <SyncKindId>{SyncKindId.bookProgress});
     expect(second.errors, isEmpty, reason: '${second.errors}');
     final ReaderPositionRow local = (await _positionOf(localDb, 'BookW'))!;
     expect(local.sectionIndex, 2, reason: 'B 的进度不得静默覆盖本机');
@@ -571,7 +582,7 @@ void main() {
       localDb,
       backend,
       Directory(p.join(work.path, 't'))..createSync(),
-    ).syncBookProgressLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty, reason: '存量基线没丢');
     expect((await _positionOf(hostA.db, 'BookS'))!.sectionIndex, 4);

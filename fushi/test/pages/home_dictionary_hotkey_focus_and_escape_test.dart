@@ -19,6 +19,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 用户请求（Flow Launcher 式用法）：app 外热键「置顶主窗并打开查词页」
 /// （[ShortcutAction.globalExternalOpenLookupPage] → [AppModel.requestHomeDictionaryTab]
@@ -128,6 +129,7 @@ Future<_HotkeyAppModel> _pumpHome(WidgetTester tester) async {
     // 不走 initialise()，注册表得自己装：未装载时 Esc 解析不到 globalBack，
     // 两条通道都成了 no-op，测不出任何东西。
     ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+  wireMemoryHost(appModel, await openMemoryHost(tester: tester));
 
   _windowCalls.clear();
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

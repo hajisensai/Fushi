@@ -21,6 +21,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/fake_just_audio.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// Apple 设计系统（`isGlassDesign`）下的 [FushiNowPlayingBar]：Apple Music
 /// iOS 27 / macOS 27 迷你播放器。中性玻璃、方形小圆角封面、全部裸字形；iOS 档只留
@@ -144,23 +145,25 @@ void main() {
         ? child
         : FushiNowPlayingCollapse(collapsed: collapsed, child: child);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: theme(glass: glass, platform: platform, solid: solid),
-        builder: (BuildContext context, Widget? child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            disableAnimations: true,
-            textScaler: TextScaler.linear(textScale),
+      withShortcutScope(
+        MaterialApp(
+          theme: theme(glass: glass, platform: platform, solid: solid),
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: true,
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: child!,
           ),
-          child: child!,
-        ),
-        home: FushiGlassScope(
-          child: Scaffold(
-            body: Align(
-              alignment: Alignment.bottomCenter,
-              // 宿主只占窗口一栏（分栏详情页等）：窗口宽 = macOS 档度量，条宽却窄。
-              child: paneWidth == null
-                  ? hosted
-                  : SizedBox(width: paneWidth, child: hosted),
+          home: FushiGlassScope(
+            child: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                // 宿主只占窗口一栏（分栏详情页等）：窗口宽 = macOS 档度量，条宽却窄。
+                child: paneWidth == null
+                    ? hosted
+                    : SizedBox(width: paneWidth, child: hosted),
+              ),
             ),
           ),
         ),

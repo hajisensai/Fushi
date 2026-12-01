@@ -86,6 +86,7 @@ void main() {
     db = FushiDatabase.forTesting(
       NativeDatabase.memory().interceptWith(recorder),
     );
+    await db.prefsCore.load();
     // 先打开并迁移，再开始记录。
     await db.customSelect('SELECT 1').get();
     recorder.customStatements.clear();
