@@ -587,10 +587,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// lyrics view, adapter in `music_lyrics_controller_lookup.part.dart`.
   final KaraokeLyricsCursor _lookupCursor = KaraokeLyricsCursor();
   late final _MusicControllerLookupTarget _controllerLookupTarget =
-      _MusicControllerLookupTarget(
-        this,
-        readPref: (String key) => appModelNoUpdate.prefsRepo.getPref(key),
-      );
+      _MusicControllerLookupTarget(this, prefs: appModelNoUpdate.prefsRepo);
 
   /// 把本页路由登记成「播放页」：底下的浏览页据此让网页别跟着播（BUG-4084）。
   final PlaybackRouteMark _playbackRouteMark = PlaybackRouteMark();

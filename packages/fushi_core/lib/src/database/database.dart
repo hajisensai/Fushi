@@ -16,6 +16,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../utils/fushi_debug_print.dart';
 import '../utils/media_title_clean.dart';
+import '../prefs/raw_pref_access.dart';
 import 'activity_event_types.dart';
 import 'book_format.dart';
 import 'collection_order.dart';
@@ -23,6 +24,7 @@ import 'collection_organize.dart';
 import 'collection_book_identity.dart';
 import 'database_background_work.dart';
 import 'db_disk_space.dart';
+import 'storage_write_gate.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
 import 'media_kind.dart';
@@ -1017,6 +1019,23 @@ LazyDatabase _openDb(
   });
 }
 
+/// 能发给别的 isolate 的库连接（[FushiDatabase.backgroundConnection] 产出，可跨
+/// isolate 发送）：drift 的连接端口 + 原连接的只读门归属。别的 isolate 上接同一个库
+/// 只有 [open] 这一条路——新连接的只读门继承原连接，不由接的一方另说。
+final class FushiSharedConnection {
+  const FushiSharedConnection._(this._isolate, this._readonly);
+
+  final DriftIsolate _isolate;
+  final StorageReadonlyLink _readonly;
+
+  /// 在当前 isolate 上接上这个库（用完 `close()`）。
+  Future<FushiDatabase> open() async => FushiDatabase._sharedWith(
+    await _isolate.connect(),
+    DatabaseBackgroundWork(),
+    StorageWriteGate.linked(_readonly),
+  );
+}
+
 /// [_openDb] 开好的连接（拦截器之前那一层），供 [FushiDatabase.backgroundConnection]
 /// 取出 drift 后台 isolate 的 [DriftIsolate]。开库是惰性的：首个查询之前为 null。
 final class _OpenedExecutorRef {
@@ -1288,16 +1307,31 @@ class FushiDatabase extends _$FushiDatabase
         _FushiDbAiAgent,
         _FushiDbItemScrape,
         _FushiDbFavoriteSentences {
+  /// 按目录开主库。[access]：这个连接归不归只读门（必填，见 [StorageWriteAccess]）。
+  ///
   /// [isMainProcess] gates the TODO-905 sidecar rebuild: the main app passes
   /// the default `true` (it may physically delete a poisoned `-wal`/`-shm`),
   /// while the separate `:popup` process passes `false` so it backs off on an
   /// IOERR instead of racing the main process to delete the same sidecar.
+  FushiDatabase.open(
+    String dbDirectory, {
+    required StorageWriteAccess access,
+    bool isMainProcess = true,
+  }) : this._opened(
+         dbDirectory,
+         isMainProcess,
+         _OpenedExecutorRef(),
+         DatabaseBackgroundWork(),
+         StorageWriteGate(access),
+       );
+
+  /// 测试专用：按目录开库，不归只读门。产品代码一律用 [FushiDatabase.open] 并写明
+  /// 归属（`fushi_storage_write_access` 规则：产品代码里调本构造直接红）。
   FushiDatabase(String dbDirectory, {bool isMainProcess = true})
-    : this._opened(
+    : this.open(
         dbDirectory,
-        isMainProcess,
-        _OpenedExecutorRef(),
-        DatabaseBackgroundWork(),
+        access: const StorageWriteAccess.exempt('测试库'),
+        isMainProcess: isMainProcess,
       );
 
   // 每个库实例自带一份 [DatabaseBackgroundWork]，拦截器绑在它上面：库封口（[close]）后
@@ -1307,48 +1341,83 @@ class FushiDatabase extends _$FushiDatabase
     bool isMainProcess,
     _OpenedExecutorRef ref,
     this.backgroundWork,
+    this.writeGate,
   ) : _isMainProcess = isMainProcess,
       _openedRef = ref,
       super(
-        _openDb(
-          dbDirectory,
-          isMainProcess: isMainProcess,
-          ref: ref,
-        ).interceptWith(DatabaseWorkInterceptor(backgroundWork)),
+        _openDb(dbDirectory, isMainProcess: isMainProcess, ref: ref)
+            .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+            .interceptWith(StorageWriteGateInterceptor(writeGate)),
       );
 
   /// Opens a specific `.db` FILE (not a directory). Backup MERGE import
   /// (TODO-888) uses this to migrate an extracted backup DB to the current
-  /// schema before merging it into the live DB.
+  /// schema before merging it into the live DB. [access] 同 [FushiDatabase.open]。
+  FushiDatabase.openFile(
+    String dbFilePath, {
+    required StorageWriteAccess access,
+    bool isMainProcess = true,
+  }) : this._intercepted(
+         _openDbFile(dbFilePath, isMainProcess: isMainProcess),
+         isMainProcess,
+         DatabaseBackgroundWork(),
+         StorageWriteGate(access),
+       );
+
+  /// 测试专用：[FushiDatabase.openFile] 的不归只读门版（产品代码里调它直接红）。
   FushiDatabase.atFile(String dbFilePath, {bool isMainProcess = true})
-    : this._intercepted(
-        _openDbFile(dbFilePath, isMainProcess: isMainProcess),
-        isMainProcess,
-        DatabaseBackgroundWork(),
+    : this.openFile(
+        dbFilePath,
+        access: const StorageWriteAccess.exempt('测试库'),
+        isMainProcess: isMainProcess,
       );
 
-  FushiDatabase.forTesting(QueryExecutor e)
-    : this._intercepted(e, true, DatabaseBackgroundWork());
+  /// 在给定执行器上开库（内存库等）。[access] 同 [FushiDatabase.open]。
+  FushiDatabase.openExecutor(
+    QueryExecutor executor, {
+    required StorageWriteAccess access,
+  }) : this._intercepted(
+         executor,
+         true,
+         DatabaseBackgroundWork(),
+         StorageWriteGate(access),
+       );
+
+  /// 测试专用：[FushiDatabase.openExecutor]，归属默认不归只读门（测只读门的用例传
+  /// [access]）。产品代码里调它直接红。
+  FushiDatabase.forTesting(
+    QueryExecutor e, {
+    StorageWriteAccess access = const StorageWriteAccess.exempt('测试库'),
+  }) : this.openExecutor(e, access: access);
 
   FushiDatabase._intercepted(
     QueryExecutor executor,
     bool isMainProcess,
     this.backgroundWork,
+    this.writeGate,
   ) : _isMainProcess = isMainProcess,
       _openedRef = null,
-      super(executor.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
+      super(
+        executor
+            .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+            .interceptWith(StorageWriteGateInterceptor(writeGate)),
+      );
 
-  /// 在**另一个 isolate** 里接上同一个库：[connection] 来自
-  /// [backgroundConnection]（`DriftIsolate.connect()`）。语句与事务都经同一个 drift
-  /// 服务端串行（与本库原连接同一把 sqlite 连接，不另开库），写入的表更新会通知回
-  /// 其它连接上的 stream 查询。库早已由原连接开好、迁移跑完，这里不会再跑迁移。
-  FushiDatabase.shared(DatabaseConnection connection)
-    : this._sharedWith(connection, DatabaseBackgroundWork());
-
-  FushiDatabase._sharedWith(DatabaseConnection connection, this.backgroundWork)
-    : _isMainProcess = false,
+  /// 在**另一个 isolate** 里接上同一个库（[FushiSharedConnection.open]）。语句与事务
+  /// 都经同一个 drift 服务端串行（与本库原连接同一把 sqlite 连接，不另开库），写入的
+  /// 表更新会通知回其它连接上的 stream 查询。库早已由原连接开好、迁移跑完，这里不会
+  /// 再跑迁移。只读门继承原连接的归属（[StorageWriteGate.linked]）。
+  FushiDatabase._sharedWith(
+    DatabaseConnection connection,
+    this.backgroundWork,
+    this.writeGate,
+  ) : _isMainProcess = false,
       _openedRef = null,
-      super(connection.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
+      super(
+        connection
+            .interceptWith(DatabaseWorkInterceptor(backgroundWork))
+            .interceptWith(StorageWriteGateInterceptor(writeGate)),
+      );
 
   final bool _isMainProcess;
 
@@ -1358,6 +1427,11 @@ class FushiDatabase extends _$FushiDatabase
   /// 后台写手一律经 [runBackgroundWork] 跑；[close] 先封口（此后发给本库的 SQL 不论
   /// 谁发一律拦下），再取消并等登记的工作全部退出，最后关连接。
   final DatabaseBackgroundWork backgroundWork;
+
+  /// 本库实例的只读门（存储写入层的唯一判据与执行点，见 [StorageWriteGate]）：宿主
+  /// 开库后绑判据，此后发给本库的写语句（本机偏好表除外）在只读时一律抛
+  /// [StorageReadonlyException]。
+  final StorageWriteGate writeGate;
 
   /// 见 [DatabaseBackgroundWork.run]。
   Future<T> runBackgroundWork<T>(
@@ -1384,14 +1458,18 @@ class FushiDatabase extends _$FushiDatabase
     _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
-    await super.close();
+    try {
+      await super.close();
+    } finally {
+      writeGate.close();
+    }
   }
 
   /// 见 [_OpenedExecutorRef]；只有按目录开的主库有。
   final _OpenedExecutorRef? _openedRef;
 
-  /// 能发给别的 isolate 的本库连接（在那边 `await c.connect()` 后交给
-  /// [FushiDatabase.shared]）。
+  /// 能发给别的 isolate 的本库连接（在那边 `await c.open()` 拿到库）。只读门的归属
+  /// 随它一起过去（[FushiSharedConnection]）。
   ///
   /// 按目录开的库直接给 drift 后台 isolate 的端口：对端的语句不经本 isolate 中转，
   /// 查询结果也不在本 isolate 解码——整份读取 / 写入的工作量都不落在调用方
@@ -1400,7 +1478,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 只是语句经本 isolate 转一手。
   ///
   /// 不要在 drift 事务里调用（转发服务端会排在事务后面等）。
-  Future<DriftIsolate> backgroundConnection() async {
+  Future<FushiSharedConnection> backgroundConnection() async {
     // 开库是惰性的：先让原连接把库开好（迁移跑完），再交出端口。
     await customSelect('SELECT 1').get();
     final DatabaseConnection? background = _backgroundConnectionOf(
@@ -1410,10 +1488,13 @@ class FushiDatabase extends _$FushiDatabase
       final Object? data = await background.connectionData;
       if (data is DriftIsolate) {
         _forwardBackgroundTableUpdates(background);
-        return data;
+        return FushiSharedConnection._(data, writeGate.link);
       }
     }
-    return await serializableConnection();
+    return FushiSharedConnection._(
+      await serializableConnection(),
+      writeGate.link,
+    );
   }
 
   /// 已在转发表更新的那条后台连接（见 [_forwardBackgroundTableUpdates]）。
@@ -1425,7 +1506,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 本库的执行器是「惰性库 → 拦截器 → 恢复阶梯 → 后台连接」，`GeneratedDatabase`
   /// 因此另建了自己的 stream 存储；服务端广播的更新只进后台连接自己那个存储，没人
   /// 听。不转的话，后台所有者写回的统计 / 收藏 / 浏览历史不会让首页、小组件、伴屏
-  /// 这些监听者刷新（[FushiDatabase.shared] 文档承诺的「通知回其它连接」也不成立）。
+  /// 这些监听者刷新（[FushiSharedConnection] 文档承诺的「通知回其它连接」也不成立）。
   /// 本库自己的写入不经后台连接的存储，转发不会回环、不会重复。恢复阶梯换过连接时
   /// 跟着换；库关闭时后台连接的存储关闭，订阅随之结束。
   void _forwardBackgroundTableUpdates(DatabaseConnection background) {

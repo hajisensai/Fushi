@@ -49,6 +49,7 @@ void main() {
 
   Future<(MusicPluginManager, MusicPluginSource)> install() async {
     final MusicPluginManager m = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,
@@ -95,6 +96,7 @@ void main() {
 
   test('like 能力必须随登录能力声明，否则拒装', () async {
     final MusicPluginManager m = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,

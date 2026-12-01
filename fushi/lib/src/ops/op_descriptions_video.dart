@@ -8,8 +8,6 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart'
     show librarySubtitleFillController;
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart'
     show CtlVideoWorkId, ctlVideoConfirmationId;
 import 'package:fushi/src/ops/op_describe_kit.dart';
@@ -31,25 +29,12 @@ import 'package:fushi/src/ops/op_descriptions_library.dart'
 ///   撤销时恢复到认领前，认领前没有身份的作品回到待确认队列；认领后身份 / 资料 /
 ///   标题 / 封面 / sidecar 被手动改过报 superseded。跳过（skip）什么也不写，撤销即完成。
 List<OpDescription> describeVideoOps(OpDescribeKit kit) {
-  final OpAvailability Function() video = kit.whenModule(ModuleId.video);
-  final OpAvailability Function() discovery = kit.all(
-    <OpAvailability Function()>[
-      video,
-      kit.whenStoreAllows(StoreRestrictedCapability.externalDiscovery),
-    ],
-  );
-  final OpAvailability Function() downloads = kit
-      .all(<OpAvailability Function()>[
-        discovery,
-        kit.whenStoreAllows(StoreRestrictedCapability.downloads),
-        kit.whenModule(ModuleId.browse),
-      ]);
   return <OpDescription>[
-    ..._describeScrapeOps(kit, video),
-    ...describeVideoOrganizeOps(kit, video),
-    ..._describeDiscoveryOps(kit, discovery, downloads),
-    ..._describePlayerOps(kit, video),
-    ..._describeSubtitleOps(kit, video),
+    ..._describeScrapeOps(kit),
+    ...describeVideoOrganizeOps(kit),
+    ..._describeDiscoveryOps(kit),
+    ..._describePlayerOps(kit),
+    ..._describeSubtitleOps(kit),
   ];
 }
 
@@ -83,10 +68,7 @@ const OpParam _waitParam = OpParam.boolean(
 // 刮削
 // ─────────────────────────────────────────────────────────────────────────
 
-List<OpDescription> _describeScrapeOps(
-  OpDescribeKit kit,
-  OpAvailability Function() video,
-) => <OpDescription>[
+List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'video.work.list',
     method: 'GET',
@@ -96,7 +78,6 @@ List<OpDescription> _describeScrapeOps(
         'source, reported with sourceId null) with their scraped identity '
         '(provider:id), or with pending=true the works waiting for confirmation '
         'and why.',
-    availability: video,
     params: const <OpParam>[
       OpParam.boolean(
         'pending',
@@ -111,7 +92,6 @@ List<OpDescription> _describeScrapeOps(
     summary:
         'Search metadata candidates (AniDB / MAL / TMDB) for a work, like the '
         '"re-scrape" search box. Read-only.',
-    availability: video,
     params: const <OpParam>[
       _workIdParam,
       OpParam.string(
@@ -141,7 +121,6 @@ List<OpDescription> _describeScrapeOps(
         'the previous identity and metadata (an unidentified work goes back to '
         'the pending list).',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       _workIdParam,
       OpParam.string(
@@ -186,7 +165,6 @@ List<OpDescription> _describeScrapeOps(
     summary:
         'Scrape status: running batch progress, pending confirmation, manual '
         'queue and recent scrape runs.',
-    availability: video,
     params: const <OpParam>[
       OpParam.integer('limit', description: 'Recent runs to list (1-50).'),
     ],
@@ -199,7 +177,6 @@ List<OpDescription> _describeScrapeOps(
         'Scrape a whole video source (numeric source id) or re-scrape one work '
         '(work id); overwrites scraped metadata. Progress via video.scrape.status.',
     risk: OpRisk.irreversible,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'target',
@@ -229,7 +206,6 @@ List<OpDescription> _describeScrapeOps(
     pattern: '$_video/scrape/cancel',
     summary: 'Cancel the running scrape batch (stops at the next boundary).',
     risk: OpRisk.irreversible,
-    availability: video,
   ),
   OpDescription(
     id: 'video.relation.refresh',
@@ -244,7 +220,6 @@ List<OpDescription> _describeScrapeOps(
         'failed} (absent without a TMDB key), works, worksWithRelations, rows, '
         'bound.',
     risk: OpRisk.irreversible,
-    availability: video,
   ),
   OpDescription(
     id: 'video.scrape.confirmation',
@@ -253,7 +228,6 @@ List<OpDescription> _describeScrapeOps(
     summary:
         'The work currently waiting for confirmation in an interactive scrape '
         'and its numbered candidates (AI suggestion included).',
-    availability: video,
     params: const <OpParam>[
       OpParam.boolean(
         'wait',
@@ -275,7 +249,6 @@ List<OpDescription> _describeScrapeOps(
         'chosen identity and metadata; undo restores the work to before the '
         'answer (back to the pending list if it had no identity).',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'action',
@@ -439,11 +412,7 @@ OpUndo _claimUndo(
 // 发现 / 资源 / 入队
 // ─────────────────────────────────────────────────────────────────────────
 
-List<OpDescription> _describeDiscoveryOps(
-  OpDescribeKit kit,
-  OpAvailability Function() discovery,
-  OpAvailability Function() downloads,
-) => <OpDescription>[
+List<OpDescription> _describeDiscoveryOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'video.discovery.search',
     method: 'GET',
@@ -451,7 +420,6 @@ List<OpDescription> _describeDiscoveryOps(
     summary:
         'Search anime / TV / movie works in the discovery sources. Returns '
         'opaque work ids valid during this app run only.',
-    availability: discovery,
     params: const <OpParam>[
       OpParam.string('q', description: 'Search text.', required: true),
       OpParam.string(
@@ -476,7 +444,6 @@ List<OpDescription> _describeDiscoveryOps(
         'not recommend them: prefer original-language releases with soft '
         '(embedded track / external) subtitles, and only offer a flagged '
         'one when nothing else exists, saying why.',
-    availability: downloads,
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -497,7 +464,6 @@ List<OpDescription> _describeDiscoveryOps(
     risk: OpRisk.write,
     longRunning: true,
     taskStatus: (String id) => opDownloadJobTaskStatus(kit, id),
-    availability: downloads,
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -577,10 +543,7 @@ const OpParam _secondaryParam = OpParam.boolean(
   description: 'Secondary subtitle instead of primary.',
 );
 
-List<OpDescription> _describePlayerOps(
-  OpDescribeKit kit,
-  OpAvailability Function() video,
-) => <OpDescription>[
+List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'video.player.status',
     method: 'GET',
@@ -588,7 +551,6 @@ List<OpDescription> _describePlayerOps(
     summary:
         'State of the open video player: item, position, playing, speed, '
         'volume, audio track, subtitles, current cue. active=false if none.',
-    availability: video,
   ),
   OpDescription(
     id: 'video.player.volume',
@@ -597,7 +559,6 @@ List<OpDescription> _describePlayerOps(
     summary:
         'Set player volume 0-100 or toggle mute (persisted). $_needsPlayer',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       OpParam.number('volume', description: 'Volume 0-100.'),
       OpParam.boolean('mute', description: 'Toggle mute instead.'),
@@ -622,7 +583,6 @@ List<OpDescription> _describePlayerOps(
     method: 'GET',
     pattern: '$_player/audio-tracks',
     summary: 'Audio tracks of the playing video. $_needsPlayer',
-    availability: video,
   ),
   OpDescription(
     id: 'video.player.audio.select',
@@ -631,7 +591,6 @@ List<OpDescription> _describePlayerOps(
     summary:
         'Switch audio track (persisted per series / episode). $_needsPlayer',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -662,7 +621,6 @@ List<OpDescription> _describePlayerOps(
         'Subtitle tracks of the playing video (numbered), current primary / '
         'secondary source, and whether ASR / align / clip are available. '
         '$_needsPlayer',
-    availability: video,
   ),
   OpDescription(
     id: 'video.player.subtitle.select',
@@ -672,7 +630,6 @@ List<OpDescription> _describePlayerOps(
         'Select the primary or secondary subtitle track, or turn it off '
         '(persisted). Give source or off. $_needsPlayer',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'source',
@@ -698,7 +655,6 @@ List<OpDescription> _describePlayerOps(
         'Undo restores the previous selection (the file stays in the track '
         'list). $_needsPlayer',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'path',
@@ -724,7 +680,6 @@ List<OpDescription> _describePlayerOps(
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'source',
@@ -759,7 +714,6 @@ List<OpDescription> _describePlayerOps(
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'language',
@@ -783,7 +737,6 @@ List<OpDescription> _describePlayerOps(
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
-    availability: video,
     params: const <OpParam>[
       _waitParam,
       OpParam.userGate(
@@ -803,7 +756,6 @@ List<OpDescription> _describePlayerOps(
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
-    availability: video,
     params: const <OpParam>[
       OpParam.integer(
         'startMs',
@@ -826,7 +778,6 @@ List<OpDescription> _describePlayerOps(
         'Create an Anki card for a word in the current subtitle sentence '
         '(screenshot, sentence audio). Writes to Anki. $_needsPlayer',
     risk: OpRisk.irreversible,
-    availability: video,
     params: const <OpParam>[
       OpParam.string('word', description: 'Headword.', required: true),
       OpParam.string('reading', description: 'Reading (default: dictionary).'),
@@ -857,14 +808,12 @@ List<OpDescription> _describePlayerOps(
     summary:
         'Recent video jobs (subtitle OCR / transcribe / align / clip / '
         'subtitle generation) of this app run.',
-    availability: video,
   ),
   OpDescription(
     id: 'video.job.get',
     method: 'GET',
     pattern: '$_jobs/:id',
     summary: 'One video job (wait=true waits until it ends).',
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -881,7 +830,6 @@ List<OpDescription> _describePlayerOps(
     pattern: '$_jobs/:id/cancel',
     summary: 'Cancel a running video job.',
     risk: OpRisk.irreversible,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -897,7 +845,6 @@ List<OpDescription> _describePlayerOps(
     pattern: '$_video/mine-queue',
     summary:
         'Cards queued while watching ("mine later") for a video, pending or failed.',
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'bookUid',
@@ -914,7 +861,6 @@ List<OpDescription> _describePlayerOps(
         'delivered (Anki unreachable) stay pending and are counted in '
         '"undelivered".',
     risk: OpRisk.irreversible,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'bookUid',
@@ -928,7 +874,6 @@ List<OpDescription> _describePlayerOps(
     pattern: '$_video/mine-queue/:id/discard',
     summary: 'Discard one queued card (row and its media).',
     risk: OpRisk.irreversible,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'id',
@@ -1027,10 +972,7 @@ OpUndo _subtitleFileUndo() => opCustomUndo(
   },
 );
 
-List<OpDescription> _describeSubtitleOps(
-  OpDescribeKit kit,
-  OpAvailability Function() video,
-) => <OpDescription>[
+List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
     id: 'video.subtitle.generate',
     method: 'POST',
@@ -1047,7 +989,6 @@ List<OpDescription> _describeSubtitleOps(
     longRunning: true,
     taskIdOf: opTaskIdFromId,
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
-    availability: video,
     params: const <OpParam>[
       _bookUidParam,
       _collectionIdParam,
@@ -1094,7 +1035,6 @@ List<OpDescription> _describeSubtitleOps(
         'Read the name glossary (proper nouns, readings, misrecognitions) used '
         'by subtitle generation for a video / collection. Japanese and '
         'Mandarin each have their own table.',
-    availability: video,
     params: const <OpParam>[
       _bookUidParam,
       _collectionIdParam,
@@ -1109,7 +1049,6 @@ List<OpDescription> _describeSubtitleOps(
         'Replace the whole name glossary of a video / collection (per '
         'language). Undo writes the previous table back.',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       _bookUidParam,
       _collectionIdParam,
@@ -1162,7 +1101,6 @@ List<OpDescription> _describeSubtitleOps(
         'and save next to the video. Never overwrites an existing subtitle. '
         'Undo deletes the downloaded file.',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'bookUid',
@@ -1196,7 +1134,6 @@ List<OpDescription> _describeSubtitleOps(
     longRunning: true,
     taskIdOf: (Object? result) => _map(result)['videoJob']?.toString(),
     taskStatus: (String id) => opVideoJobTaskStatus(kit, id),
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'language',
@@ -1254,7 +1191,6 @@ List<OpDescription> _describeSubtitleOps(
     pattern: '$_video/subtitle-fill',
     summary:
         'Progress and per-episode report of the latest library subtitle fill.',
-    availability: video,
   ),
   OpDescription(
     id: 'video.subtitle.fill.undo',
@@ -1267,7 +1203,6 @@ List<OpDescription> _describeSubtitleOps(
         'deleted subtitles can only come back by running the fill again.',
     // 删掉的是生成 / 下载来的字幕文件，复原只能重跑整次补齐（可能几个小时）。
     risk: OpRisk.irreversible,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'jobId',
@@ -1286,7 +1221,6 @@ List<OpDescription> _describeSubtitleOps(
         'video.subtitle.download, valid during this app run only; '
         'a candidate with "mismatch" is for a different work (e.g. a TV episode '
         'for a movie) and should not be offered.',
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'bookUid',
@@ -1306,7 +1240,6 @@ List<OpDescription> _describeSubtitleOps(
         'Download one subtitle candidate and save it next to the video (never '
         'overwrites an existing same-name subtitle). Undo deletes the file.',
     risk: OpRisk.write,
-    availability: video,
     params: const <OpParam>[
       OpParam.string(
         'id',

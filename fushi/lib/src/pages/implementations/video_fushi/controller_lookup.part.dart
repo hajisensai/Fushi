@@ -20,7 +20,7 @@ part of '../video_fushi_page.dart';
 /// * 暂停 / 恢复沿用光标会话语义：进模式即进光标（在播则暂停），退模式退出光标并按
 ///   [PlaybackHoldSet] 的欠账恢复。
 class _VideoControllerLookupTarget extends ControllerLookupTarget {
-  _VideoControllerLookupTarget(this._s, {required super.readPref});
+  _VideoControllerLookupTarget(this._s, {required super.prefs});
 
   final _VideoFushiPageState _s;
 
@@ -181,7 +181,7 @@ extension _VideoControllerLookup on _VideoFushiPageState {
   void _attachControllerLookup() {
     final _VideoControllerLookupTarget target = _VideoControllerLookupTarget(
       this,
-      readPref: (String key) => appModel.prefsRepo.getPref(key),
+      prefs: appModel.prefsRepo,
     );
     _controllerLookupTarget = target;
     ControllerLookupMode.instance.attach(target);

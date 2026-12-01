@@ -502,10 +502,14 @@ void main() {
         2,
         reason: '整本下载与单集下载两个入口都问用户服务器判据。',
       );
-      // 下载中心本体（控制通道入队）仍挂 downloads 门。
+      // 下载中心本体（控制通道入队）仍挂 downloads 门：控制通道的门在 op_gates 里按
+      // 声明组合（OpGates.downloadCenter），下载中心各路由挂的就是它。
       expect(
-        compactCode(read('lib/src/ops/ctl_download_support.dart')),
-        contains('if(!StoreRestrictedCapability.downloads.isAvailable){'),
+        compactCode(read('lib/src/ops/op_gates.dart')),
+        contains(
+          'latefinalOpGatedownloadCenter=allGates(<OpGate>['
+          'storeAllows(StoreRestrictedCapability.downloads,',
+        ),
       );
     });
 

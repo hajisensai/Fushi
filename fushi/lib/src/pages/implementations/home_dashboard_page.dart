@@ -2088,7 +2088,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                 ),
               UpdatesDashboardBanner(service: appModel.updateFeedService),
               // 已迁移只读态（Fushi 迁移 P1-4，仅老包生效）：首屏常驻引导。
-              if (appModel.isMigrationReadonly) ...<Widget>[
+              if (appModel.storageReadonly.isReadonly) ...<Widget>[
                 _MigrationReadonlyBanner(appModel: appModel),
                 SizedBox(height: tokens.spacing.card),
               ],
@@ -2448,7 +2448,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
                   ),
                 UpdatesDashboardBanner(service: appModel.updateFeedService),
-                if (appModel.isMigrationReadonly) ...<Widget>[
+                if (appModel.storageReadonly.isReadonly) ...<Widget>[
                   _MigrationReadonlyBanner(appModel: appModel),
                   SizedBox(height: tokens.spacing.card),
                 ],

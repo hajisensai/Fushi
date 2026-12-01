@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import '../prefs/raw_pref_access.dart';
+
 // ── media_open_history（v80：取代 jidoujisho 血统的 media_items） ────
 /// 「最近打开流」：一行 = 一个媒体条目最近一次被打开的事实。旧 media_items 把
 /// 身份（uniqueKey/mediaIdentifier 双轨）、展示快照（title/author/**base64 图片
@@ -295,6 +297,7 @@ class ActivityEvents extends Table {
 
 // ── preferences (key-value) ─────────────────────────────���───────────
 @DataClassName('PreferenceRow')
+@rawPrefAccess
 class Preferences extends Table {
   TextColumn get key => text()();
   TextColumn get value => text()();

@@ -56,7 +56,7 @@ void main() {
     adblock = FakeWebAdblock();
     routes = buildWebCtlRoutesFor(
       store: () => store,
-      webEnabled: () => true,
+      gates: OpGates.fake(),
       adblock: () => adblock,
       resolveInput: parseWebBrowserAddress,
       openUrl: (Uri url) async {},

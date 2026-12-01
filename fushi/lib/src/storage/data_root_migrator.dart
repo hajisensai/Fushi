@@ -27,6 +27,12 @@ import 'package:fushi/src/sync/backup_path_rebase.dart'
         rebasePath,
         splitPrefTag;
 
+/// 搬数据目录时改写路径的那一次开库不归存储只读门（`fushi_storage_write_access` 账本
+/// 登记）：搬家流程独占已关的库，在新位置上改写路径，是迁移的临时库。
+const StorageWriteAccess _migrationAccess = StorageWriteAccess.exempt(
+  '数据目录搬家：独占已关的库改写路径',
+);
+
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
 ///
 /// **本类只负责把数据从旧根搬到新根并把 DB 内绝对路径改写为新根**；它不接 UI、不重启
@@ -1214,7 +1220,10 @@ class DataRootMigrator {
     required String newSupportRoot,
     required Set<String>? documentsScopeEntries,
   }) async {
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _migrationAccess,
+    );
     try {
       await rebaseOpenDatabasePaths(
         db: db,
