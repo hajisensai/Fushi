@@ -43,7 +43,8 @@ SettingsCliValue contentLanguageCliValue({
   required Future<void> Function(SettingsContext context, String tag) write,
 }) => SettingsCliValue(
   read: (SettingsContext c) => ctlContentLanguageShown(read(c)),
-  write: (SettingsContext c, String raw) =>
+  // async：写法不合法时以失败的 Future 报出（与其它 write 同一契约），不同步抛。
+  write: (SettingsContext c, String raw) async =>
       write(c, parseCtlContentLanguage(raw)),
   help:
       '${ctlContentLanguageOptions().join(' / ')}'
