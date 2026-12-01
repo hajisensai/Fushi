@@ -24,7 +24,7 @@ void main() {
     File(p.join(books, 'B1', 'text', 'ch0.html'))
       ..createSync(recursive: true)
       ..writeAsStringSync('<html>hi</html>');
-    final FushiDatabase src = FushiDatabase(dbDir);
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(dbDir);
     await src.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'B1',
@@ -73,7 +73,7 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDbDir = p.join(curRoot.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
-    final FushiDatabase seed = FushiDatabase(curDbDir);
+    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
     await seed.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'B1',
@@ -104,7 +104,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     addTearDown(cur.close);
     final int epub =
         (await cur
@@ -140,7 +140,7 @@ void main() {
     addTearDown(() => cleanupTempDir(srcRoot));
     final String srcDbDir = p.join(srcRoot.path, 'support');
     Directory(srcDbDir).createSync(recursive: true);
-    final FushiDatabase src = FushiDatabase(srcDbDir);
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDbDir);
     await src
         .into(src.srtBooks)
         .insert(
@@ -166,7 +166,7 @@ void main() {
     addTearDown(() => cleanupTempDir(curRoot));
     final String curDbDir = p.join(curRoot.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
-    final FushiDatabase seed = FushiDatabase(curDbDir);
+    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
     await seed.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'Other',
@@ -186,7 +186,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     addTearDown(cur.close);
     final int srt =
         (await cur

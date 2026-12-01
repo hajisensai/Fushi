@@ -98,7 +98,7 @@ void main() {
     setUp(() {
       db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
-        prefRegistry: registry,
+        hostContext: DatabaseHostContext.forTests(prefRegistry: registry),
       );
     });
     tearDown(() => db.close());
@@ -232,7 +232,7 @@ void main() {
     });
   });
 
-  test('开库方没给登记表：每个键都按未登记的设置抬', () async {
+  test('开库上下文的登记表为空：每个键都按未登记的设置抬', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     await db.setPref('audiobook_pos_b', 'i:5');

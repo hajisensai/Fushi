@@ -44,7 +44,10 @@ void main() {
 
   test('v162 → v163 建表；重跑不报错不清数据；无外键', () async {
     final String path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     await db.getAllTags(); // 触发建库
     await db.close();
 
@@ -53,7 +56,7 @@ void main() {
     raw.execute('PRAGMA user_version = 162');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -78,7 +81,7 @@ void main() {
     probe.execute('PRAGMA user_version = 162');
     probe.dispose();
 
-    final FushiDatabase reopened = FushiDatabase.atFile(
+    final FushiDatabase reopened = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -93,7 +96,7 @@ void main() {
   });
 
   test('同一对端点覆盖成最新一条；按裁决时刻读取与清理', () async {
-    final FushiDatabase db = FushiDatabase.atFile(
+    final FushiDatabase db = FushiDatabase.forTestingFile(
       p.join(tmp.path, 'fushi.db'),
       isMainProcess: false,
     );
@@ -121,7 +124,7 @@ void main() {
 
   // HBK-AUDIT-043：按端点对查，只读回请求的对；超过单条 SELECT 的对数分批、重复的对只算一次。
   test('按端点对批查：只读回请求的、有效期内的对；多于一批的对数照样齐', () async {
-    final FushiDatabase db = FushiDatabase.atFile(
+    final FushiDatabase db = FushiDatabase.forTestingFile(
       p.join(tmp.path, 'fushi.db'),
       isMainProcess: false,
     );

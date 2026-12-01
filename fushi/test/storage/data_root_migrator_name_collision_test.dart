@@ -74,7 +74,7 @@ void main() {
 
   Future<void> openDb() async {
     // 迁移改写库内路径时要有主库；空库即可。
-    final FushiDatabase db = FushiDatabase(support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
     await db.getAllEpubBooks();
     await db.close();
   }
@@ -235,7 +235,7 @@ void main() {
     File(p.join(oldDocs.path, 'dictionaryResources', 'D', 'index.json'))
       ..createSync(recursive: true)
       ..writeAsStringSync('{}');
-    final FushiDatabase seed = FushiDatabase(support.path);
+    final FushiDatabase seed = FushiDatabase.forTestingDirectory(support.path);
     await seed.setPref(
       SandboxRelocation.lastDocumentsRootPrefKey,
       oldDocs.path,
@@ -256,7 +256,7 @@ void main() {
     expect(diagnostics.single, contains('copy + verify, source deleted'));
     expect(diagnostics.single, contains('copied 2 files'));
     expect(diagnostics.single, contains('support root unchanged'));
-    final FushiDatabase db = FushiDatabase(support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
     try {
       expect(
         await db.getPref(SandboxRelocation.lastDocumentsRootPrefKey),

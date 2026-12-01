@@ -14,7 +14,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
+      final FushiDatabase original = FushiDatabase.forTestingFile(
         path,
         isMainProcess: false,
       );
@@ -35,7 +35,7 @@ void main() {
       raw.execute('DROP TABLE collection_book_aliases');
       raw.execute('PRAGMA user_version = 103');
       raw.dispose();
-      final FushiDatabase migrated = FushiDatabase.atFile(
+      final FushiDatabase migrated = FushiDatabase.forTestingFile(
         path,
         isMainProcess: false,
       );
@@ -43,7 +43,7 @@ void main() {
       expect(await migrated.getCollectionBookAliases(), isEmpty);
       await migrated.setCollectionBookAlias('book-uid', 'remote-key');
       await migrated.close();
-      final FushiDatabase reopened = FushiDatabase.atFile(
+      final FushiDatabase reopened = FushiDatabase.forTestingFile(
         path,
         isMainProcess: false,
       );

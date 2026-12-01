@@ -1,0 +1,115 @@
+import 'package:drift/native.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:test/test.dart';
+
+/// 族里一个必然命中的键（前缀 + 片段 + 后缀之间各插一段运行时值）。
+String _probeKey(PrefKeyFamily<Object?> family) =>
+    '${family.prefix}probe${family.marker}probe${family.suffix}';
+
+/// 退役键族（`kV183RetiredPrefKeyFamilies`）的拦截守卫。
+///
+/// 族由各项 PR 追加：追加后，下面按族遍历的用例自动覆盖它——库的每个偏好写入口写它都抛
+/// [StateError]、删除照常放行。判定只认这份列表，不经开库上下文的登记表（测试库用的是
+/// 空登记表，照样拦）。
+void main() {
+  group('v183RetiredPrefFamilyOf', () {
+    final PrefKeyFamily<Object?> prefixed = PrefKeyFamily.retired(
+      prefix: 'zz_old_',
+      movedTo: 'zz_table',
+    );
+    final PrefKeyFamily<Object?> marked = PrefKeyFamily.retired(
+      marker: '::zz_marker::',
+      movedTo: 'zz_other',
+    );
+    final List<PrefKeyFamily<Object?>> families = <PrefKeyFamily<Object?>>[
+      prefixed,
+      marked,
+    ];
+
+    test('按族匹配，返回命中的那一族', () {
+      expect(
+        v183RetiredPrefFamilyOf('zz_old_book-1', families: families),
+        same(prefixed),
+      );
+      expect(
+        v183RetiredPrefFamilyOf('src:a::zz_marker::b', families: families),
+        same(marked),
+      );
+      expect(v183RetiredPrefFamilyOf('zz_new_x', families: families), isNull);
+      expect(isV183RetiredPrefKey('zz_old_x', families: families), isTrue);
+      expect(isV183RetiredPrefKey('other', families: families), isFalse);
+    });
+
+    test('写错误说明值搬去了哪', () {
+      expect(
+        retiredPrefWriteError('zz_old_x', prefixed).message,
+        allOf(contains('zz_old_x'), contains('zz_table')),
+      );
+    });
+
+    test('默认取唯一来源，族全是 retired 形态', () {
+      for (final PrefKeyFamily<Object?> family in kV183RetiredPrefKeyFamilies) {
+        expect(family.isRetired, isTrue, reason: family.staticName);
+        expect(
+          v183RetiredPrefFamilyOf(_probeKey(family)),
+          same(family),
+          reason: family.staticName,
+        );
+      }
+    });
+  });
+
+  group('库的偏好写入口拒写退役键', () {
+    late FushiDatabase db;
+    setUp(() => db = FushiDatabase.forTesting(NativeDatabase.memory()));
+    tearDown(() => db.close());
+
+    for (final PrefKeyFamily<Object?> family in kV183RetiredPrefKeyFamilies) {
+      final String key = _probeKey(family);
+      test('${family.staticName} → ${family.retiredMovedTo}', () async {
+        final Matcher refused = throwsA(isA<StateError>());
+        await expectLater(db.setPref(key, 's:x'), refused);
+        await expectLater(db.setPrefs(<String, String>{key: 's:x'}), refused);
+        await expectLater(db.insertPrefIfAbsent(key, 's:x'), refused);
+        await expectLater(db.putPrefRowUnstamped(key, 's:x'), refused);
+        await expectLater(db.setPrefIfNewer(key, 's:x', updatedAt: 1), refused);
+        await expectLater(
+          db.writePrefRowsDirect(<String, String?>{key: 's:x'}, () async {
+            await db.customStatement(
+              'INSERT INTO preferences (key, value) VALUES (?, ?)',
+              <Object>[key, 's:x'],
+            );
+          }),
+          refused,
+        );
+        expect(
+          await db.getPref(key),
+          isNull,
+          reason: 'refused writes roll back',
+        );
+
+        // 旧行（迁移前遗留）可以删，也只能删：改写同样拒。
+        await db.customStatement(
+          'INSERT INTO preferences (key, value) VALUES (?, ?)',
+          <Object>[key, 's:old'],
+        );
+        await expectLater(
+          db.compareAndSetPref(key, expectedValue: 's:old', newValue: 's:x'),
+          refused,
+        );
+        expect(await db.getPref(key), 's:old');
+        await db.deletePref(key);
+        expect(await db.getPref(key), isNull);
+      });
+    }
+  });
+
+  test('非退役键照常写', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    const String key = 'zz_not_retired_probe';
+    expect(isV183RetiredPrefKey(key), isFalse);
+    await db.setPref(key, 's:x');
+    expect(await db.getPref(key), 's:x');
+  });
+}

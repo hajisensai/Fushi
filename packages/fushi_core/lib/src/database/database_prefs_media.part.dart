@@ -16,18 +16,18 @@ mixin _FushiDbPrefsMedia
   PrefsCore? _prefsCore;
 
   /// 见 [FushiDatabase.prefRegistry]。
-  PrefKeyRegistry? get prefRegistry;
+  PrefKeyRegistry get prefRegistry;
 
   /// 写 [keys] 这一组要不要抬跨进程水位 `prefs_version`：组里只要有一个键按类别要抬
-  /// （[PrefKeyRegistry.signalsOtherProcesses]；没有登记表 = 全按未登记的设置算）就抬
+  /// （[PrefKeyRegistry.signalsOtherProcesses]；空登记表 = 全按未登记的设置算）就抬
   /// 一次。版本键自己不算：直写版本键（同步 / 备份回放持久化的计数）不能在自己的值上
   /// 再抬。下面**每个**偏好写入口（含删除）都经它决定，调用方不挑「这次抬不抬」。
   bool _signalsOtherProcesses(Iterable<String> keys) {
-    final PrefKeyRegistry? registry = prefRegistry;
+    final PrefKeyRegistry registry = prefRegistry;
     return keys.any(
       (String key) =>
           key != FushiDatabase.prefsVersionKey &&
-          (registry == null || registry.signalsOtherProcesses(key)),
+          registry.signalsOtherProcesses(key),
     );
   }
 
@@ -97,10 +97,21 @@ mixin _FushiDbPrefsMedia
 
   /// 登记一次已经执行的偏好行写入（[entries] 值为 null = 删除这一行）。必须在本连接的
   /// [transaction] 体里、语句执行**之后**调：事务外没有帧可记，直接抛。
+  ///
+  /// 每个偏好写入口都经这里，所以退役键族（`kV183RetiredPrefKeyFamilies`，值已由 v183
+  /// 段搬进专用表）的拦截也只在这里做一次：写（值非 null）退役键抛 [StateError]，所在
+  /// 事务整体回滚、乐观写凭据随之摘掉；删除照常放行。
   void _recordPrefWrite(
     Map<String, String?> entries, [
     PrefWriteTicket? ticket,
   ]) {
+    for (final MapEntry<String, String?> entry in entries.entries) {
+      if (entry.value == null) continue;
+      final PrefKeyFamily<Object?>? retired = v183RetiredPrefFamilyOf(
+        entry.key,
+      );
+      if (retired != null) throw retiredPrefWriteError(entry.key, retired);
+    }
     final _PrefTxFrame? frame = _openPrefTxFrame();
     if (frame == null) {
       throw StateError(

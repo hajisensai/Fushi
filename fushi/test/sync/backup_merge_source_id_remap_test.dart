@@ -72,7 +72,7 @@ void main() {
   Future<String> buildSrcDb() async {
     final Directory dir = await Directory.systemTemp.createTemp('srcmap_src_');
     addTearDown(() => cleanupTempDir(dir));
-    final FushiDatabase src = FushiDatabase(dir.path);
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(dir.path);
     srcOnlyInBackup = await src.insertMediaSource(
       source('video', 'E:/OnlyOnBackupDevice', grouping: 'folder'),
     );

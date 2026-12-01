@@ -91,7 +91,7 @@ void main() {
     writeLegacyDb(dbPath, legacyVersion);
     final Uint8List before = File(dbPath).readAsBytesSync();
 
-    final FushiDatabase db = FushiDatabase(tmp.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(tmp.path);
     await expectLater(
       db.customSelect('PRAGMA user_version').getSingle(),
       throwsA(
@@ -136,7 +136,7 @@ void main() {
     await probe.close();
     writeLegacyDb(dbPath, future);
 
-    final FushiDatabase db = FushiDatabase(tmp.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(tmp.path);
     await expectLater(
       db.customSelect('SELECT 1').get(),
       throwsA(
@@ -155,7 +155,7 @@ void main() {
     final String dbPath = p.join(tmp.path, fushiDatabaseFileName);
     writeLegacyDb(dbPath, 1);
 
-    final FushiDatabase db = FushiDatabase(tmp.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(tmp.path);
     await expectLater(
       db.customSelect('SELECT 1').get(),
       throwsA(
@@ -175,7 +175,7 @@ void main() {
     writeLegacyDb(oldPath, 68);
     final Uint8List before = File(oldPath).readAsBytesSync();
 
-    final FushiDatabase db = FushiDatabase(tmp.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(tmp.path);
     await expectLater(
       db.customSelect('SELECT 1').get(),
       throwsA(
@@ -213,7 +213,7 @@ void main() {
     // 改名前的遗留 hibiki.db。只要 fushi.db 存在，就照常打开它。
     File(p.join(tmp.path, fushiDatabaseFileName)).writeAsBytesSync(<int>[]);
     writeLegacyDb(p.join(tmp.path, legacyHibikiDatabaseFileName), 68);
-    final FushiDatabase fresh = FushiDatabase(tmp.path);
+    final FushiDatabase fresh = FushiDatabase.forTestingDirectory(tmp.path);
     await fresh.setPref('k', 'v');
     expect(await fresh.getPref('k'), 'v');
     await fresh.close();

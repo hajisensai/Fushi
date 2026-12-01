@@ -35,6 +35,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 
@@ -301,6 +302,18 @@ class BackupMeta {
   /// `galgames.cover_path` values onto this device's root. Null when the games
   /// category was not packed (or a legacy backup).
   final String? gameCoversRoot;
+
+  /// 源设备的根表（第 3 批设计 §4.1 `forBackupBlob`）：documents = [booksRoot] 的父目录
+  /// （`<documents>/hoshi_books` 或 `fushi_books`），support = [localAudioRoot]。字段缺失
+  /// 的旧包只剩旧根提示，其余路径落 `fushi-ext:`（与「前缀对不上原样保留」一致）。
+  ///
+  /// 打开包内库（会触发 v183 改写）时用 `AppDatabaseHostContexts.backupBlob(sourceRoots)`。
+  StorageRootTable get sourceRoots => StorageRootTable(<StorageRootId, String>{
+    if (booksRoot case final String books when books.isNotEmpty)
+      StorageRootId.documents: p.dirname(books),
+    if (localAudioRoot case final String support when support.isNotEmpty)
+      StorageRootId.support: support,
+  });
 
   /// Exact source video path -> archive-relative path under `videos/`.
   ///
@@ -593,6 +606,13 @@ const List<String> _deviceLocalTables = <String>[
   // 本机 bak 回灌。无外键。
   'music_server_pending_actions',
   'music_server_track_states',
+  // 第 3 批（v183）：段账本（这台设备的迁移 / 宿主文件步骤历史）、更新流检查时刻（与
+  // update_feed_entries 同去向）、LNReader（与 <support>/lnreader/ 目录同去向，子表在前）。
+  'schema_migration_segments',
+  'update_feed_checks',
+  'lnreader_plugin_storage',
+  'lnreader_plugins',
+  'lnreader_stores',
 ];
 
 const List<String> _deviceLocalTablesParentFirst = <String>[
@@ -641,6 +661,11 @@ const List<String> _deviceLocalTablesParentFirst = <String>[
   'music_server_downloads',
   'music_server_pending_actions',
   'music_server_track_states',
+  'schema_migration_segments',
+  'update_feed_checks',
+  'lnreader_stores',
+  'lnreader_plugins',
+  'lnreader_plugin_storage',
 ];
 
 /// Content tables stripped from the exported DB copy when the `statistics`
@@ -683,6 +708,9 @@ const List<String> _statisticsTables = <String>[
   'galgame_sessions',
   'study_segments',
   'study_segment_tombstones',
+  // v183（F5b）：学习时长覆盖窗口（取代 video_watch_coverage_ / music_lyric_coverage_
+  // 偏好键族），统计页的时长来源。
+  'media_play_coverage',
 ];
 
 /// The five profile-layer tables in CHILD-first order, so a DELETE sweep of
@@ -850,7 +878,10 @@ Future<void> _stripExcludedDataCategories(
   bool? dropLegacySrs,
   Set<String>? keepSrsProfileUids,
 }) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase(
+    dbDirectory,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     if (stripProgress) {
       await db.customStatement('DELETE FROM reader_positions');
@@ -921,7 +952,10 @@ Future<void> _stripExcludedDataCategories(
 /// Filtering the rows here makes the "book content" switch / per-book
 /// selection consistent: a book that isn't packed never appears after import.
 Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase(
+    dbDirectory,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     for (final EpubBookRow b in await db.getAllEpubBooks()) {
       if (keep.contains(b.bookKey)) continue;
@@ -946,7 +980,10 @@ Future<void> _retainBooks(String dbDirectory, Set<String> keep) async {
 /// would insert a video record whose file never travelled = an un-openable
 /// "ghost video".
 Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase(
+    dbDirectory,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     for (final VideoBookRow v in await db.allVideoBooks()) {
       if (keep.contains(v.bookUid)) continue;
@@ -970,7 +1007,10 @@ Future<void> _retainVideos(String dbDirectory, Set<String> keep) async {
 /// counted in the audiobooks category (which is `getAllAudiobooks()` = the
 /// epub-attached `Audiobooks` table).
 Future<void> _retainAudiobooks(String dbDirectory, Set<String> keep) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase(
+    dbDirectory,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     for (final AudiobookRow a in await db.getAllAudiobooks()) {
       if (keep.contains(a.bookKey)) continue;
@@ -994,7 +1034,10 @@ Future<void> _retainAudiobooks(String dbDirectory, Set<String> keep) async {
 /// empty strips every game (the games category was unticked). Shared by the
 /// export strip and the overwrite-import strip so the two never diverge.
 Future<void> _retainGames(String dbDirectory, Set<String> keep) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase(
+    dbDirectory,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     final String notKept = keep.isEmpty
         ? ''
@@ -1901,7 +1944,10 @@ class BackupService {
   ///
   /// VACUUM + checkpoint so values are not recoverable from freelist/WAL pages.
   static Future<void> _stripCredentials(String dbDirectory) async {
-    final db = FushiDatabase(dbDirectory);
+    final db = FushiDatabase(
+      dbDirectory,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
       final Map<String, String> allPrefs = await db.getAllPrefs();
       final List<String> redactedPrefKeys = allPrefs.keys
@@ -1978,7 +2024,10 @@ class BackupService {
   /// disabled. Keeping DB metadata without matching `dictionaryResources/`
   /// files would restore ghost dictionaries that cannot be queried.
   static Future<void> _stripDictionaryState(String dbDirectory) async {
-    final db = FushiDatabase(dbDirectory);
+    final db = FushiDatabase(
+      dbDirectory,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
       await db.clearDictionaryHistory();
       await db.clearAllDictionaryMeta();
@@ -2044,7 +2093,10 @@ class BackupService {
     required bool includeVideos,
     required bool includeStatistics,
   }) async {
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase(
+      dbDirectory,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
       // (1) Always-wipe: search history and recent dictionary lookups are
       // private usage traces (BUG-832) — no content to follow, never wanted on
@@ -2274,7 +2326,10 @@ class BackupService {
     required bool stripLocalAudio,
   }) async {
     if (!stripFonts && !stripLocalAudio) return;
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase(
+      dbDirectory,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
       if (stripFonts) {
         for (final String k in <String>[
@@ -2743,7 +2798,10 @@ class BackupService {
     List<String> names,
   ) async {
     if (names.isEmpty) return;
-    final db = FushiDatabase(dbDirectory);
+    final db = FushiDatabase(
+      dbDirectory,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
       for (final String name in names) {
         await db.deleteDictionaryMeta(name);

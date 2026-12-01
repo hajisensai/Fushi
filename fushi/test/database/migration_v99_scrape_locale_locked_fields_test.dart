@@ -19,7 +19,7 @@ void main() {
   /// 建一个真实 v98 形状的库：当前 schema 建满 + 存量行，再 DROP 掉 v99 的两列、
   /// 版本写回 98。
   Future<void> seedV98(String path) async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
+    final FushiDatabase fresh = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -113,7 +113,7 @@ void main() {
     final String path = newDbPath('fushi_v99_upgrade');
     await seedV98(path);
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -154,7 +154,7 @@ void main() {
 
   test('新建库直接就有这两列，且可读写', () async {
     final String path = newDbPath('fushi_v99_fresh');
-    final FushiDatabase fresh = FushiDatabase.atFile(
+    final FushiDatabase fresh = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -205,7 +205,10 @@ void main() {
 
   test('setVideoMetadataWorkLockedFields 写穿并可清空', () async {
     final String path = newDbPath('fushi_v99_setter');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     final int collectionId = await db
         .into(db.mediaCollections)
         .insert(MediaCollectionsCompanion.insert(name: '某番', createdAt: 1));

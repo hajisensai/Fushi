@@ -205,6 +205,8 @@ import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/library_content_audit.dart';
 import 'package:fushi/src/storage/library_sentinel.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
+import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/books_directory.dart';
 import 'package:fushi/src/storage/download_layout.dart';
@@ -224,7 +226,6 @@ import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
-import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart'
     show writeDictionaryMediaCache;
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
@@ -2308,8 +2309,8 @@ class AppModel
       await _openDatabaseSession(
         FushiDatabase(
           _databaseDirectory.path,
+          hostContext: AppDatabaseHostContexts.live,
           isMainProcess: false,
-          prefRegistry: kFushiPrefRegistry,
         ),
         label: 'srsWriteHost',
         srs: (isMainProcess: true, beforePrimaryOpen: null),
@@ -6210,7 +6211,7 @@ class AppModel
       final DatabaseSession session = await _openDatabaseSession(
         FushiDatabase(
           _databaseDirectory.path,
-          prefRegistry: kFushiPrefRegistry,
+          hostContext: AppDatabaseHostContexts.live,
         ),
         label: 'main',
         srs: (
@@ -6220,6 +6221,8 @@ class AppModel
               : null,
         ),
       );
+      // v183 宿主文件步骤：主库升级之后、任何媒体服务读写文件之前（设计 §2.5）。
+      await runAppHostSteps(session.database);
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
@@ -7114,8 +7117,8 @@ class AppModel
       final DatabaseSession session = await _openDatabaseSession(
         FushiDatabase(
           _databaseDirectory.path,
+          hostContext: AppDatabaseHostContexts.live,
           isMainProcess: false,
-          prefRegistry: kFushiPrefRegistry,
         ),
         label: 'popup',
         srs: (isMainProcess: false, beforePrimaryOpen: null),

@@ -116,7 +116,7 @@ void main() {
     )..debugInstall(node);
     bindInterconnectP2pClient(runtime);
 
-    clientDb = FushiDatabase(
+    clientDb = FushiDatabase.forTestingDirectory(
       (await Directory(
         '${dir.path}${Platform.pathSeparator}client',
       ).create()).path,

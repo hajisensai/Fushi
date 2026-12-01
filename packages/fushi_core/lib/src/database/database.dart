@@ -10,6 +10,7 @@ import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
 // 抛错的唯一载体，开库时要靠它还原类型化异常（见 _TypedOpenErrorInterceptor）。
 // ignore: experimental_member_use
 import 'package:drift/remote.dart' show DriftRemoteException;
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
@@ -17,18 +18,25 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import '../utils/fushi_debug_print.dart';
 import '../utils/media_title_clean.dart';
 import 'activity_event_types.dart';
+import 'batch3_tables.dart';
 import 'book_format.dart';
 import 'collection_order.dart';
 import 'collection_organize.dart';
 import 'collection_book_identity.dart';
 import 'database_background_work.dart';
+import 'database_host_context.dart';
 import 'db_disk_space.dart';
+import 'drift_remote_cause.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
 import 'media_kind.dart';
 import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
 import 'media_link_kind.dart';
+import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
+import 'migrations/v183/retired_pref_families.dart'
+    show retiredPrefWriteError, v183RetiredPrefFamilyOf;
+import 'migrations/v183/runner.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
@@ -75,13 +83,22 @@ part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
 
+/// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
+/// 标记。app 层按具体类型分派各自的专屏 / 提示，所以这类异常必须以原类型到达调用方：
+/// 生产开库走 drift 后台连接，迁移钩子里抛的异常回到调用方时被包成（可能多层）
+/// `DriftRemoteException`，[_TypedOpenErrorInterceptor] 按本标记统一剥回原类型。
+///
+/// 新增开库拒绝类型时实现本接口即可自动还原，不在拦截器里逐个补名单。
+abstract interface class FushiDatabaseOpenRefusal {}
+
 /// Thrown when the on-disk database was created by a NEWER build of Fushi than
 /// the one currently running (`db user_version > code schemaVersion`).
 ///
 /// 降级保护：当用户用旧版应用打开由新版创建的库时，绝不 DROP/迁移/重建，而是抛出此
 /// 异常让打开失败、事务回滚、库文件原样保留，并由 UI 提示用户更新应用。这是修复
 /// 「旧 app 启动把用户数据库降级破坏」整类事故的根因拦截。
-class FushiDatabaseDowngradeException implements Exception {
+class FushiDatabaseDowngradeException
+    implements Exception, FushiDatabaseOpenRefusal {
   /// The schema version stored in the on-disk DB file (created by a newer app).
   final int dbVersion;
 
@@ -126,7 +143,8 @@ const String kLegacySchemaBridgeReleaseUrl =
 /// 抛出，迁移事务不提交、`user_version` 不前移、库文件原样保留；绝不建空库顶替。
 /// app 层识别这个类型，提示用户先装 [kLegacySchemaBridgeAppVersion] 打开一次再更新。
 /// 备份恢复 / 合并导入在覆盖或合并前用 [checkSupportedSchemaVersion] 做同样的判定。
-class UnsupportedLegacySchemaException implements Exception {
+class UnsupportedLegacySchemaException
+    implements Exception, FushiDatabaseOpenRefusal {
   /// 库里的 schema（`PRAGMA user_version`）；只发现旧文件名 `hibiki.db` 而未读
   /// 版本时为 null。
   final int? dbVersion;
@@ -240,7 +258,8 @@ FushiDatabaseUnrecoverableException _terminalOpenFailure(
   kind: classifyFushiDatabaseOpenFailure(cause, dbPath: dbPath),
 );
 
-class FushiDatabaseUnrecoverableException implements Exception {
+class FushiDatabaseUnrecoverableException
+    implements Exception, FushiDatabaseOpenRefusal {
   /// Absolute path of the database file that could not be recovered.
   final String dbPath;
 
@@ -525,20 +544,6 @@ Future<QueryExecutor> _recoverSidecarAndReopen(
   }
 }
 
-/// 把（可能多层）[DriftRemoteException] 剥到后台 isolate 里抛出的原始异常。
-(Object, StackTrace) _unwrapDriftRemote(
-  DriftRemoteException e,
-  StackTrace stack,
-) {
-  Object cause = e;
-  StackTrace causeStack = stack;
-  while (cause is DriftRemoteException) {
-    causeStack = cause.remoteStackTrace ?? causeStack;
-    cause = cause.remoteCause;
-  }
-  return (cause, causeStack);
-}
-
 /// BUG-4954：drift 后台连接的开库也走恢复阶梯。
 ///
 /// 此前恢复阶梯只包住 Layer 0 的探测连接；探测关掉之后，`createInBackground` 的后台
@@ -579,10 +584,7 @@ class _RecoveringOpenExecutor extends QueryExecutor {
       return await attempted.ensureOpen(user);
     } on DriftRemoteException catch (e, stack) {
       if (!identical(attempted, _initial)) rethrow;
-      final (Object cause, StackTrace causeStack) = _unwrapDriftRemote(
-        e,
-        stack,
-      );
+      final (Object cause, StackTrace causeStack) = unwrapDriftRemote(e, stack);
       if (!_isSidecarOpenError(cause)) rethrow;
       await (_recovery ??= _recover(cause, causeStack));
       return _inner.ensureOpen(user);
@@ -956,9 +958,9 @@ Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
   throw UnsupportedLegacySchemaException(dbVersion: null, dbPath: oldDb.path);
 }
 
-/// 开库拒绝类异常（[FushiDatabaseDowngradeException] /
-/// [UnsupportedLegacySchemaException]）是 app 层**按类型分派**的契约：各自对应一块
-/// 专屏 / 一句提示。但生产开库走后台 isolate 的 drift 连接，迁移钩子在调用方 isolate
+/// 开库拒绝类异常（[FushiDatabaseOpenRefusal]：[FushiDatabaseDowngradeException] /
+/// [UnsupportedLegacySchemaException] / v183 的 `V183UpgradeRefusal` 等）是 app 层
+/// **按类型分派**的契约：各自对应一块专屏 / 一句提示。但生产开库走后台 isolate 的 drift 连接，迁移钩子在调用方 isolate
 /// 里抛出的异常要经 drift 的请求通道绕一圈回来，到调用方手里已被包成（可能多层）
 /// [DriftRemoteException]——`on FushiDatabaseDowngradeException` 永远接不住，用户
 /// 只看到通用错误屏和一个无效的「重试」。这里在开库这一步把它们原样还原。
@@ -981,13 +983,8 @@ class _TypedOpenErrorInterceptor extends QueryInterceptor {
     try {
       return await executor.ensureOpen(user);
     } on DriftRemoteException catch (e, stack) {
-      final (Object cause, StackTrace causeStack) = _unwrapDriftRemote(
-        e,
-        stack,
-      );
-      if (cause is FushiDatabaseDowngradeException ||
-          cause is UnsupportedLegacySchemaException ||
-          cause is FushiDatabaseUnrecoverableException) {
+      final (Object cause, StackTrace causeStack) = unwrapDriftRemote(e, stack);
+      if (cause is FushiDatabaseOpenRefusal) {
         Error.throwWithStackTrace(cause, causeStack);
       }
       if (_isTerminalOpenError(cause)) {
@@ -1259,6 +1256,28 @@ void _requireOneVideoMetadataOwner({
     AiAgentSessions,
     AiAgentActions,
     RemoteAudioBindings,
+    // ── 第 3 批（v183，batch3_tables.dart） ──
+    SchemaMigrationSegments,
+    ManagedFiles,
+    ManagedFileRefs,
+    SourceEntries,
+    LibraryEnrichmentJobs,
+    VideoProgressRecords,
+    AudiobookIdentities,
+    AudiobookProgressRecords,
+    AudiobookPlaybackSettings,
+    LnreaderStores,
+    LnreaderPlugins,
+    LnreaderPluginStorage,
+    VideoPlaybackSettings,
+    VideoCollectionPlaybackSettings,
+    MediaPlayCoverage,
+    TtsResumePoints,
+    AiringCalendarCache,
+    UpdateFeedChecks,
+    EpubSpreadCache,
+    GalgameCaptureMemories,
+    GalgameLookupSurfaces,
   ],
 )
 class FushiDatabase extends _$FushiDatabase
@@ -1294,18 +1313,34 @@ class FushiDatabase extends _$FushiDatabase
   /// while the separate `:popup` process passes `false` so it backs off on an
   /// IOERR instead of racing the main process to delete the same sidecar.
   ///
-  /// [prefRegistry]：偏好键登记表，偏好写库入口按键类别决定抬不抬 `prefs_version`
-  /// （见 [prefRegistry]）。
+  /// [hostContext] 是开库宿主给的根表与偏好登记表（v183 迁移与 F5 写入口用，见
+  /// [DatabaseHostContext]）。每个生产构造器都必填，漏传编译不过。
   FushiDatabase(
     String dbDirectory, {
+    required DatabaseHostContext hostContext,
     bool isMainProcess = true,
-    PrefKeyRegistry? prefRegistry,
   }) : this._opened(
          dbDirectory,
          isMainProcess,
+         hostContext,
          _OpenedExecutorRef(),
          DatabaseBackgroundWork(),
-         prefRegistry,
+       );
+
+  /// 测试按目录开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。生产代码用
+  /// [FushiDatabase.new]（上下文必填）。
+  @visibleForTesting
+  FushiDatabase.forTestingDirectory(
+    String dbDirectory, {
+    DatabaseHostContext? hostContext,
+    bool isMainProcess = true,
+  }) : this(
+         dbDirectory,
+         // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
+         // 测试开放。
+         // ignore: invalid_use_of_visible_for_testing_member
+         hostContext: hostContext ?? DatabaseHostContext.forTests(),
+         isMainProcess: isMainProcess,
        );
 
   // 每个库实例自带一份 [DatabaseBackgroundWork]，拦截器绑在它上面：库封口（[close]）后
@@ -1313,11 +1348,12 @@ class FushiDatabase extends _$FushiDatabase
   FushiDatabase._opened(
     String dbDirectory,
     bool isMainProcess,
+    this.hostContext,
     _OpenedExecutorRef ref,
     this.backgroundWork,
-    this.prefRegistry,
   ) : _isMainProcess = isMainProcess,
       _openedRef = ref,
+      _dbFilePath = p.join(dbDirectory, fushiDatabaseFileName),
       super(
         _openDb(
           dbDirectory,
@@ -1329,25 +1365,56 @@ class FushiDatabase extends _$FushiDatabase
   /// Opens a specific `.db` FILE (not a directory). Backup MERGE import
   /// (TODO-888) uses this to migrate an extracted backup DB to the current
   /// schema before merging it into the live DB.
+  ///
+  /// 备份恢复 / 合并打开包内库时 [hostContext] 用 [DatabaseHostContext.forBackupBlob]
+  /// （包里记录的源设备根）。
   FushiDatabase.atFile(
     String dbFilePath, {
+    required DatabaseHostContext hostContext,
     bool isMainProcess = true,
-    PrefKeyRegistry? prefRegistry,
   }) : this._intercepted(
          _openDbFile(dbFilePath, isMainProcess: isMainProcess),
          isMainProcess,
+         hostContext,
+         dbFilePath,
          DatabaseBackgroundWork(),
-         prefRegistry,
        );
 
-  FushiDatabase.forTesting(QueryExecutor e, {PrefKeyRegistry? prefRegistry})
-    : this._intercepted(e, true, DatabaseBackgroundWork(), prefRegistry);
+  /// 测试按文件开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。
+  @visibleForTesting
+  FushiDatabase.forTestingFile(
+    String dbFilePath, {
+    DatabaseHostContext? hostContext,
+    bool isMainProcess = true,
+  }) : this.atFile(
+         dbFilePath,
+         // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
+         // 测试开放。
+         // ignore: invalid_use_of_visible_for_testing_member
+         hostContext: hostContext ?? DatabaseHostContext.forTests(),
+         isMainProcess: isMainProcess,
+       );
+
+  /// 测试用任意执行器开库（内存库等）：[hostContext] 缺省为
+  /// [DatabaseHostContext.forTests]。没有库文件，不做升级前快照。
+  @visibleForTesting
+  FushiDatabase.forTesting(QueryExecutor e, {DatabaseHostContext? hostContext})
+    : this._intercepted(
+        e,
+        true,
+        // 同上：默认测试上下文只经本测试构造器取得。
+        // ignore: invalid_use_of_visible_for_testing_member
+        hostContext ?? DatabaseHostContext.forTests(),
+        null,
+        DatabaseBackgroundWork(),
+      );
 
   FushiDatabase._intercepted(
     QueryExecutor executor,
     bool isMainProcess,
+    this.hostContext,
+    this._dbFilePath,
     this.backgroundWork,
-    this.prefRegistry,
   ) : _isMainProcess = isMainProcess,
       _openedRef = null,
       super(executor.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
@@ -1356,26 +1423,37 @@ class FushiDatabase extends _$FushiDatabase
   /// [backgroundConnection]（`DriftIsolate.connect()`）。语句与事务都经同一个 drift
   /// 服务端串行（与本库原连接同一把 sqlite 连接，不另开库），写入的表更新会通知回
   /// 其它连接上的 stream 查询。库早已由原连接开好、迁移跑完，这里不会再跑迁移。
+  ///
+  /// 一般经 [FushiDatabaseLink.connect] 调用（上下文随连接一起交过来）。
   FushiDatabase.shared(
     DatabaseConnection connection, {
-    PrefKeyRegistry? prefRegistry,
-  }) : this._sharedWith(connection, DatabaseBackgroundWork(), prefRegistry);
+    required DatabaseHostContext hostContext,
+  }) : this._sharedWith(connection, hostContext, DatabaseBackgroundWork());
 
   FushiDatabase._sharedWith(
     DatabaseConnection connection,
+    this.hostContext,
     this.backgroundWork,
-    this.prefRegistry,
   ) : _isMainProcess = false,
       _openedRef = null,
+      _dbFilePath = null,
       super(connection.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
 
   final bool _isMainProcess;
 
+  /// 开库宿主给的上下文（见 [DatabaseHostContext]）。
+  final DatabaseHostContext hostContext;
+
   /// 偏好键登记表：偏好写库入口按键类别（[PrefKeyRegistry.signalsOtherProcesses]）决定
-  /// 这次写要不要抬跨进程水位 [prefsVersionKey]（架构重构 F5 第一步）。null = 本库的
-  /// 开库方没有登记表（无头服务端、测试、只读打开的包内库）：每个键都按未登记处理，即按
-  /// 设置抬——保守，别的进程最多多重载一次。
-  final PrefKeyRegistry? prefRegistry;
+  /// 这次写要不要抬跨进程水位 [prefsVersionKey]（架构重构 F5 第一步）。唯一来源是开库
+  /// 上下文（设计 §3.5「类别从 `DatabaseHostContext.prefRegistry` 读」），不另设构造参数：
+  /// 没有登记表的开库方（无头服务端、测试、包内库）给的是空登记表，每个键都按未登记的设置
+  /// 抬——保守，别的进程最多多重载一次。
+  @override
+  PrefKeyRegistry get prefRegistry => hostContext.prefRegistry;
+
+  /// 库文件路径（v183 升级前快照用）；内存库 / 共享连接为 null。
+  final String? _dbFilePath;
 
   /// 本库实例上的后台写库工作（换库的生命周期边界，见 [DatabaseBackgroundWork]）。
   ///
@@ -1425,7 +1503,13 @@ class FushiDatabase extends _$FushiDatabase
   /// 只是语句经本 isolate 转一手。
   ///
   /// 不要在 drift 事务里调用（转发服务端会排在事务后面等）。
-  Future<DriftIsolate> backgroundConnection() async {
+  ///
+  /// 返回的 [FushiDatabaseLink] 连同本库的 [hostContext] 一起交出，对端经
+  /// [FushiDatabaseLink.connect] 开库，上下文不会漏。
+  Future<FushiDatabaseLink> backgroundConnection() async =>
+      FushiDatabaseLink._(await _backgroundIsolate(), hostContext);
+
+  Future<DriftIsolate> _backgroundIsolate() async {
     // 开库是惰性的：先让原连接把库开好（迁移跑完），再交出端口。
     await customSelect('SELECT 1').get();
     final DatabaseConnection? background = _backgroundConnectionOf(
@@ -1683,6 +1767,16 @@ class FushiDatabase extends _$FushiDatabase
       // 类型后提示先装 [kLegacySchemaBridgeAppVersion] 升级一次。
       if (from < kMinSupportedSchemaVersion) {
         throw UnsupportedLegacySchemaException(dbVersion: from);
+      }
+      // 第 3 批（v183）：还有没实现的段时拒绝升级真实旧库（第 3 批设计 §2.2）；随后做
+      // 升级前快照（§2.4）。与上面两道门同理，在任何迁移语句（含 182 以前的旧阶梯）之前
+      // 做：被拒时库原样不动，快照是用户原库的原样副本（带它原本的 user_version）。
+      if (from < kBatch3SchemaVersion) {
+        await prepareV183Upgrade(
+          db: this,
+          host: hostContext,
+          dbFilePath: _dbFilePath,
+        );
       }
       // v84（BUG-1502）：给 preferences 一列 updated_at，让「是内容的偏好行」
       // （书改名的 `override_title://` 覆盖行）能跨端 last-write-wins。
@@ -3939,6 +4033,12 @@ class FushiDatabase extends _$FushiDatabase
           await purgeDanglingVideoBookRefs();
         }
       }
+      if (from < kBatch3SchemaVersion) {
+        // v183（第 3 批，一级迁移）：段账本 + 每段一个事务，见
+        // migrations/v183/runner.dart。只假设输入是 182 的形状，不写存在性守卫。快照已在
+        // onUpgrade 开头做完（prepareV183Upgrade）。
+        await runV183Upgrade(db: this, migrator: m, host: hostContext);
+      }
       // 阶梯之后（列已齐）补统计分区索引：v105 后新装的库 onCreate 曾漏建
       // （video-36i），每次升 schema 都幂等补一次。
       await _ensureStatIndexes();
@@ -3965,6 +4065,8 @@ class FushiDatabase extends _$FushiDatabase
       await _ensureAiAgentSessionProfileIndex();
       await _ensureAiAgentSessionOriginIndex();
       await _ensureStatIndexes();
+      // v183：受管文件触发器 + 全部 v183 段记为完成（新库没有存量可搬）。
+      await completeV183OnCreate(this, m);
     },
     beforeOpen: (details) async {
       // Second, belt-and-suspenders downgrade guard. drift calls beforeOpen
@@ -4105,3 +4207,19 @@ int _epubBookUidCounter = 0;
 String generateEpubBookUid() =>
     'book_${DateTime.now().microsecondsSinceEpoch}_'
     '${_epubBookUidCounter++}';
+
+/// 交给别的 isolate 的本库连接：drift 后台连接的端口 + 本库的开库上下文（见
+/// [FushiDatabase.backgroundConnection]）。两者都可跨 isolate 发送。
+final class FushiDatabaseLink {
+  FushiDatabaseLink._(this.isolate, this.hostContext);
+
+  /// drift 后台连接的端口。
+  final DriftIsolate isolate;
+
+  /// 原库的开库上下文（对端开库时原样带上）。
+  final DatabaseHostContext hostContext;
+
+  /// 在当前 isolate 接上同一个库（见 [FushiDatabase.shared]）。
+  Future<FushiDatabase> connect() async =>
+      FushiDatabase.shared(await isolate.connect(), hostContext: hostContext);
+}

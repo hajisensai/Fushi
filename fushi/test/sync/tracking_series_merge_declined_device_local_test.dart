@@ -61,7 +61,7 @@ void main() {
   /// 来源设备：带着「不合并」清单与一条普通设置，经真实导出得到一个备份包。
   Future<String> exportFromDevice() async {
     final Directory src = await dir('src');
-    final FushiDatabase db = FushiDatabase(src.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(src.path);
     await db.setPref(_plugin, '3,7');
     await db.setPref(_bangumi, '5');
     await db.setPrefTyped<int>('reader_font_size', 19);
@@ -85,7 +85,9 @@ void main() {
     File(
       p.join(unpacked.path, fushiDatabaseFileName),
     ).writeAsBytesSync(entry.content as List<int>);
-    final FushiDatabase packed = FushiDatabase(unpacked.path);
+    final FushiDatabase packed = FushiDatabase.forTestingDirectory(
+      unpacked.path,
+    );
     addTearDown(packed.close);
     expect(await packed.getPref(_plugin), isNull);
     expect(await packed.getPref(_bangumi), isNull);
@@ -95,7 +97,7 @@ void main() {
   test('恢复到别的设备：保留那台设备自己的清单，不换成来源设备的合集 id', () async {
     final String zipPath = await exportFromDevice();
     final Directory device = await dir('device');
-    final FushiDatabase local = FushiDatabase(device.path);
+    final FushiDatabase local = FushiDatabase.forTestingDirectory(device.path);
     await local.setPref(_plugin, '42');
     await local.close();
 
@@ -104,7 +106,9 @@ void main() {
       zipPath: zipPath,
     );
 
-    final FushiDatabase restored = FushiDatabase(device.path);
+    final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+      device.path,
+    );
     addTearDown(restored.close);
     expect(await restored.getPref(_plugin), '42');
     expect(await restored.getPref(_bangumi), isNull);

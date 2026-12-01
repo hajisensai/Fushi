@@ -33,7 +33,7 @@ void main() {
     File(p.join(books, 'B1', 'text', 'ch0.html'))
       ..createSync(recursive: true)
       ..writeAsStringSync('<html>hi</html>');
-    final FushiDatabase src = FushiDatabase(dbDir);
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(dbDir);
     await src.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'B1',
@@ -91,7 +91,7 @@ void main() {
         booksRootDirectory: p.join(curRoot.path, 'documents', 'fushi_books'),
       );
 
-      final FushiDatabase cur = FushiDatabase(curDbDir);
+      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
       addTearDown(cur.close);
       expect(
         await countRows(cur, 'epub_books'),
@@ -124,7 +124,7 @@ void main() {
       booksRootDirectory: p.join(curRoot.path, 'documents', 'fushi_books'),
     );
 
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     addTearDown(cur.close);
     expect(
       await countRows(cur, 'epub_books'),
@@ -168,7 +168,7 @@ void main() {
       booksRootDirectory: p.join(curRoot.path, 'documents', 'fushi_books'),
     );
 
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     addTearDown(cur.close);
     expect(await countRows(cur, 'epub_books'), 1);
     expect(await countRows(cur, 'reading_statistics'), 1);
