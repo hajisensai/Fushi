@@ -39,6 +39,8 @@ const SourceLibraryRow sourcelessLocalVideoScrapeScope = SourceLibraryRow(
   autoScan: false,
   sortOrder: 0,
   createdAt: 0,
+  // 不落库的虚拟范围：没有扫描代次（与列默认值 0 一致）。
+  lastScanId: 0,
 );
 
 /// [source] 是不是无来源范围（[sourcelessLocalVideoScrapeScope]）。
