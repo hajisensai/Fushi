@@ -7027,8 +7027,9 @@ class AppModel
   /// 专屏只有主进程的根组件画（降级 / 库太老 / 库坏了 / 数据根不可用，见 `rootShowsAppShell`）；
   /// `:popup` 与无界面的复习写入宿主只认 [initError]，所以那两条入口的任何失败都记进 [initError]。
   ///
-  /// 它是失败出口（`@failureOutlet`）：三处 catch-all 体只有一句对它的调用，lint 的 ready-check 不把
-  /// 那三处当「靠异常问」，只在这个声明上计一处（账本里写明「落屏、不给默认值」）。
+  /// 它是失败出口（`@failureOutlet`）：三处 catch-all 体只有一句对它的调用、各是所在函数（返回
+  /// `Future<void>`）的最后一条语句，lint 的 ready-check 按调用方各计一处、不按 try 体里的每次访问计
+  /// （账本里逐个写明落到哪种屏、不给默认值）；新的调用方同样要占额度。
   @failureOutlet
   void _recordInitFailure(_InitOutlet outlet, Object e, StackTrace stack) {
     final String tag = switch (outlet) {

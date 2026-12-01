@@ -40,8 +40,10 @@ const ThrowsUntilLoaded throwsUntilLoaded = ThrowsUntilLoaded();
 ///
 /// 进程最外层的出口（应用初始化总出口）必须接住一切失败——再抛只会落到没人接的 zone、停在启动画面——
 /// 但接住「没装载」在句法上与「靠异常问、没装载走另一条路」同形。`fushi_lints` 的 ready-check 按这个
-/// 标记把两者分开：`catch` 子句体**只有一句**对带标记成员的调用时，失败在出口终结，这个 `try` 不算
-/// 「靠异常问」；出口的**声明**本身各算一处 ready-check，只有账本里写明那个终态的有额度。不用
+/// 标记加结构把两者分开：`catch` 子句体**只有一句**对带标记成员的调用、并且这个 `try` 是终态（返回
+/// `void` / `Future<void>` 的具名函数体的最后一条语句，catch 之后直接落到函数结束、没有路能把默认值
+/// 带出去）时，失败在出口终结，这个 `try` 按**调用方**算一处 ready-check（不按 try 体里的每次访问算），
+/// 只有账本里写明那个终态的有额度；出口的声明本身不计。不是终态的照常按访问计。不用
 /// `on PrefsNotLoadedError { rethrow; }` 绕开计数：重抛在最外层没有人接。
 final class FailureOutlet {
   const FailureOutlet();
