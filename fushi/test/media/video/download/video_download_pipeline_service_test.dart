@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/external_provider.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
@@ -1429,6 +1430,133 @@ void main() {
       expect(collections.single.name, 'Show (2026)');
     },
   );
+
+  // batch3 N1 / TODO-1961-c+d：改名 / 移动接在管线任务上（旧计划行的入口随旧系统删掉）。
+  // 只认任务自己绑定的后端；当前种子内路径向后端现取；引擎改完库路径一并迁。
+  group('relocateJob', () {
+    Future<(_PipelineEnvironment, _FakeTorrentBackend, String)> setUpCompleted({
+      String lifecycle = VideoDownloadJobLifecycle.completed,
+      String organizationPolicy = 'library',
+    }) async {
+      final Directory saveRoot = await Directory.systemTemp.createTemp(
+        'fushi-relocate-save-',
+      );
+      addTearDown(() => saveRoot.delete(recursive: true));
+      final _FakeTorrentBackend backend = _FakeTorrentBackend(
+        snapshots: <TorrentSnapshot>[
+          TorrentSnapshot(
+            hash: _torrentHash,
+            name: 'Show',
+            progress: 1,
+            state: 'uploading',
+            savePath: saveRoot.path,
+            contentPath: p.join(saveRoot.path, 'Show'),
+            amountLeft: 0,
+          ),
+        ],
+        files: const <TorrentFileEntry>[
+          TorrentFileEntry(
+            name: 'Show/E02.mkv',
+            size: 1024,
+            progress: 1,
+            index: 0,
+          ),
+        ],
+      );
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(backend: backend);
+      addTearDown(environment.close);
+      const String jobId = 'relocate-job';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.scrape,
+        lifecycle: lifecycle,
+        organizationPolicy: organizationPolicy,
+      );
+      await environment.database.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/relocate-e02'),
+          title: const Value<String>('Show'),
+          videoPath: Value<String>(p.join(saveRoot.path, 'Show', 'E02.mkv')),
+        ),
+      );
+      return (environment, backend, saveRoot.path);
+    }
+
+    test(
+      'rename goes through the bound backend and migrates the library',
+      () async {
+        final (
+          _PipelineEnvironment environment,
+          _FakeTorrentBackend backend,
+          String saveRoot,
+        ) = await setUpCompleted();
+
+        final RelocateOutcome outcome = await environment.service.relocateJob(
+          'relocate-job',
+          const VideoDownloadJobRename(
+            fileIndex: 0,
+            newRelativePath: 'Show/Show - 02.mkv',
+          ),
+        );
+
+        expect(outcome.status, RelocateStatus.success);
+        expect(outcome.rowsMigrated, 1);
+        expect(backend.renameFileCalls, 1);
+        final VideoBookRow book = (await environment.database.allVideoBooks())
+            .singleWhere((VideoBookRow r) => r.bookUid == 'video/relocate-e02');
+        expect(book.videoPath, p.join(saveRoot, 'Show', 'Show - 02.mkv'));
+      },
+    );
+
+    test(
+      'rename of a file index the torrent does not have is refused',
+      () async {
+        final (
+          _PipelineEnvironment environment,
+          _FakeTorrentBackend backend,
+          _,
+        ) = await setUpCompleted();
+
+        await expectLater(
+          environment.service.relocateJob(
+            'relocate-job',
+            const VideoDownloadJobRename(
+              fileIndex: 7,
+              newRelativePath: 'x.mkv',
+            ),
+          ),
+          throwsA(isA<VideoDownloadPipelineActionRequired>()),
+        );
+        expect(backend.renameFileCalls, 0);
+      },
+    );
+
+    test(
+      'jobs the pipeline still owns, and in-place library kinds, are refused',
+      () async {
+        final (_PipelineEnvironment active, _FakeTorrentBackend backend, _) =
+            await setUpCompleted(lifecycle: VideoDownloadJobLifecycle.active);
+        await expectLater(
+          active.service.relocateJob(
+            'relocate-job',
+            const VideoDownloadJobMove('/elsewhere'),
+          ),
+          throwsA(isA<VideoDownloadPipelineActionRequired>()),
+        );
+        expect(backend.moveStorageCalls, 0);
+
+        final (_PipelineEnvironment discovery, _, _) = await setUpCompleted(
+          organizationPolicy: manualDiscoveryOrganizationPolicy(
+            DiscoveryMediaKind.book,
+          ),
+        );
+        final VideoDownloadJobRow job = (await discovery.database
+            .getVideoDownloadJob('relocate-job'))!;
+        expect(videoDownloadJobCanRelocate(job), isFalse);
+      },
+    );
+  });
 
   // batch3 N1：旧 JSON 计划的暂存字幕是原稿（旧版在视频下完那一轮才对轴，计划的
   // `subtitleAlignPending`）。最后一次导入进管线后，装字幕与管线自己下的字幕同一条

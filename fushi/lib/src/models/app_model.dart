@@ -322,7 +322,6 @@ import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
-import 'package:fushi/src/media/torrent/download_relocate_service.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
@@ -412,8 +411,6 @@ import 'package:fushi_engine/media/video/organize/video_filename_organize_servic
     show
         VideoFilenameOrganizeService,
         videoFilenameOrganizeShouldConsultBackend;
-import 'package:fushi_engine/media/video/video_path_migration.dart'
-    show DownloadRelocation;
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
@@ -10597,34 +10594,10 @@ class AppModel
     );
   }
 
-  /// TODO-1961-c+d：下载内容改名 / 移动（引擎侧动，做种不断；库路径同步迁移）。
-  ///
-  /// 后端工厂复用 [_torrentBackendFor]，所以内置引擎与外接 qb 两条路都走得通；
-  /// 库迁移走 [VideoBookRepository.applyDownloadRelocation]。两步的原子性由
-  /// [DownloadRelocateService] 保证（引擎失败则库不动）。
-  ///
-  /// 后端坐标 ↔ 本机坐标走当前后端配置档的下载路径映射（BUG-3539），与下载
-  /// 流水线是同一份契约。
-  DownloadRelocateService get downloadRelocateService =>
-      DownloadRelocateService(
-        backendFactory: () => _torrentBackendFor(
-          effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
-        ),
-        pathMappings: () async {
-          final VideoDownloadBackendIdentity identity =
-              await _currentVideoDownloadBackendIdentity(
-                effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
-                prefsRepo,
-              );
-          return downloadPathMappingsForProfile(identity.profileId);
-        },
-        applyRelocation: (DownloadRelocation relocation) =>
-            VideoBookRepository(database).applyDownloadRelocation(relocation),
-      );
-
   /// 视频库「整理文件名」（反馈 ZDYNkAP3Ln）：按刮削资料改文件名，做种的文件
   /// 走同一个下载后端（[_torrentBackendFor]）在引擎侧改名，路径映射与
-  /// [downloadRelocateService] 同一份契约。确定不可能有种子时不接后端（判据见
+  /// 下载任务改名 / 移动（`VideoDownloadPipelineService.relocateJob`）同一份
+  /// 契约。确定不可能有种子时不接后端（判据见
   /// [videoFilenameOrganizeShouldConsultBackend]：商店合规无下载中心、内置引擎
   /// 一个种子都没有、外接 qb 没配地址）。
   VideoFilenameOrganizeService get videoFilenameOrganizeService {

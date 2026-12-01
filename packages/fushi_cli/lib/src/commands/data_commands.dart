@@ -2,6 +2,7 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import '../ctl_commands.dart';
+import '../ops/specs/download_job_ops.dart';
 import 'settings_ops_commands.dart' show plexLoginCommands, syncCompareCommands;
 
 /// data 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_data_routes.dart`）：
@@ -145,6 +146,16 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         usage: '<jobId> <high|normal|low|N>',
         build: _dlPriority,
         render: _renderDlJob,
+      ),
+      CtlCommandSpec(
+        name: 'relocate',
+        summary:
+            '改名 / 移动已完成任务下好的内容（经下载引擎改，做种不断；库路径跟着迁）：'
+            '--to <目录> 移动整个任务，或 --file <下标> --name <新名> 改一个文件',
+        usage: '<jobId>',
+        configure: _configureDlRelocate,
+        op: DownloadJobOps.relocate,
+        call: _callDlRelocate,
       ),
       CtlCommandSpec(
         name: 'rm',
@@ -891,6 +902,37 @@ String _renderDlTargets(Object? data) {
       ('内容', 'kinds'),
     ], empty: '（无在线 host）'),
   ].join('\n');
+}
+
+void _configureDlRelocate(ArgParser parser) {
+  parser
+    ..addOption('to', help: '移动：本机目标目录（绝对路径）')
+    ..addOption('file', help: '改名：种子内文件下标（dl detail 里看）')
+    ..addOption('name', help: '改名：该文件在种子内的新路径（/ 分隔）');
+}
+
+CtlOpCall _callDlRelocate(CtlCommandContext c) {
+  final String? to = c.option('to');
+  final String? file = c.option('file');
+  final String? name = c.option('name');
+  if ((to != null) == (file != null || name != null)) {
+    throw CtlUsageError('要么 --to <目录>，要么 --file <下标> --name <新名>');
+  }
+  final int? index = file == null ? null : int.tryParse(file.trim());
+  if (file != null && (index == null || index < 0)) {
+    throw CtlUsageError('--file 要非负整数：$file');
+  }
+  if (to == null && name == null) throw CtlUsageError('改名要同时给 --name');
+  return CtlOpCall(
+    pathArgs: <String, String>{
+      DownloadJobOps.id.name: c.positional(0, 'jobId').trim(),
+    },
+    args: <String, Object?>{
+      if (to != null) DownloadJobOps.moveTo.name: p.normalize(p.absolute(to)),
+      DownloadJobOps.fileIndex.name: ?index,
+      DownloadJobOps.name.name: ?name,
+    },
+  );
 }
 
 void _configureDlRm(ArgParser parser) {

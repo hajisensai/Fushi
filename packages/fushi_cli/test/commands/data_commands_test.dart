@@ -210,6 +210,52 @@ void main() {
   });
 
   group('dl', () {
+    test('relocate：--to 移动 / --file + --name 改名，两组恰给一组', () {
+      final CtlRequestSpec move = build('dl', 'relocate', <String>[
+        'j 1',
+        '--to',
+        'dest',
+      ]);
+      expect(
+        (move.method, move.path),
+        ('POST', '/api/admin/downloads/j%201/relocate'),
+      );
+      expect(move.body, <String, Object?>{
+        'moveTo': p.normalize(p.absolute('dest')),
+      });
+      final CtlRequestSpec rename = build('dl', 'relocate', <String>[
+        'j1',
+        '--file',
+        '2',
+        '--name',
+        'Show/E02.mkv',
+      ]);
+      expect(rename.body, <String, Object?>{
+        'fileIndex': 2,
+        'name': 'Show/E02.mkv',
+      });
+      expect(() => build('dl', 'relocate', <String>['j1']), usageError());
+      expect(
+        () =>
+            build('dl', 'relocate', <String>['j1', '--to', 'd', '--file', '1']),
+        usageError(),
+      );
+      expect(
+        () => build('dl', 'relocate', <String>['j1', '--file', '1']),
+        usageError(),
+      );
+      expect(
+        () => build('dl', 'relocate', <String>[
+          'j1',
+          '--file',
+          'x',
+          '--name',
+          'n',
+        ]),
+        usageError(),
+      );
+    });
+
     test('ls / get', () {
       final CtlRequestSpec ls = build('dl', 'ls', <String>[]);
       expect((ls.method, ls.path), ('GET', '/api/admin/downloads'));

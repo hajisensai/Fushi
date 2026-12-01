@@ -29,6 +29,7 @@ export 'src/ops/op_catalog.dart';
 export 'src/ops/op_routes.dart';
 export 'src/ops/op_spec.dart';
 export 'src/ops/op_task_watch.dart';
+export 'src/ops/specs/download_job_ops.dart';
 export 'src/ops/specs/leaderboard_ops.dart';
 export 'src/ops/specs/server_storage_ops.dart';
 export 'src/ops/specs/server_task_ops.dart';

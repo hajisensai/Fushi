@@ -21,6 +21,9 @@ import 'package:fushi/src/media/manga/discovery/manga_discovery_page.dart';
 import 'package:fushi/src/media/torrent/torrent_network_issue_banner.dart';
 import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
+import 'package:fushi/src/pages/implementations/download_relocate_dialog.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart'
+    show RelocateOutcome, RelocateStatus;
 import 'package:fushi/src/pages/implementations/download_task_sources.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/remote_download_tasks_section.dart';
@@ -548,6 +551,59 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   ///
   /// 素材库里配得到字幕/正文时一并预填：身份键取任务记的 [externalId]（发现页
   /// 下载时写的作品主键），没有就退到音频文件名里的键。
+  /// 下载任务「改名 / 移动」（TODO-1961-c+d）：从任务绑定的后端现取保存位置与
+  /// 文件列表 → 用户在对话框里选 → 交给管线 [VideoDownloadPipelineService.relocateJob]
+  /// （引擎先动、成了再迁库）。三种结局分开提示：引擎失败什么都没变；库失败是
+  /// 磁盘已动、库还指着旧路径，用户必须知道。
+  Future<void> _relocateDownloadJob(VideoDownloadJobRow job) async {
+    final VideoDownloadPipelineService? pipeline = ref
+        .read(appProvider)
+        .videoDownloadPipelineService;
+    if (pipeline == null) return;
+    final VideoDownloadJobDetails details = await pipeline.loadJobDetails(
+      job.jobId,
+    );
+    if (!mounted) return;
+    final String savePath = details.snapshot.savePath.trim();
+    if (details.backend == null || savePath.isEmpty) {
+      _showDownloadSnack(t.download_task_relocate_unavailable);
+      return;
+    }
+    final VideoDownloadJobRelocation? choice = await showDownloadRelocateDialog(
+      context: context,
+      savePath: savePath,
+      files: details.files,
+    );
+    if (choice == null || !mounted) return;
+    final RelocateOutcome outcome = await pipeline.relocateJob(
+      job.jobId,
+      choice,
+    );
+    if (!mounted) return;
+    switch (outcome.status) {
+      case RelocateStatus.success:
+        _showDownloadSnack(
+          t.download_task_relocate_ok(rows: '${outcome.rowsMigrated}'),
+        );
+      case RelocateStatus.unchanged:
+        break;
+      case RelocateStatus.engineFailed:
+        _showDownloadSnack(
+          t.download_task_relocate_engine_failed(reason: outcome.error ?? ''),
+        );
+      case RelocateStatus.libraryFailed:
+        _showDownloadSnack(
+          t.download_task_relocate_library_failed(reason: outcome.error ?? ''),
+        );
+    }
+  }
+
+  void _showDownloadSnack(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(FushiSnackBar(content: Text(message)));
+  }
+
   Future<void> _pairDownloadedAudiobook(VideoDownloadJobRow job) async {
     final AppModel appModel = ref.read(appProvider);
     final List<VideoDownloadJobFileRow> rows = await appModel.database
@@ -1078,6 +1134,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onPairAudiobook: (VideoDownloadJobRow job) async {
         await _pairDownloadedAudiobook(job);
       },
+      onRelocate: _relocateDownloadJob,
       onOpenDetails: (VideoDownloadJobRow job) async {
         final appModel = ref.read(appProvider);
         final pipeline = appModel.videoDownloadPipelineService;
