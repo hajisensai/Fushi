@@ -71,14 +71,19 @@ void main() {
       'cues = await _loadExternalSubtitleCues(',
     );
     final int extAt = branch.indexOf('externalSub = subtitle.path;');
-    // 本集状态（H2 起）经这一程的 `seq.state` 读写，不再是页上的 `_episode`；判据是
-    // 「本集的 remoteSubtitlePath 被赋成下载下来的那份」，不钉持有者的拼写。
+    // 本集状态（H2 起）经这一程的 `seq.state` 读写：取流在 await 之后才写，写的必须是
+    // 发起这次取流的那一程。写 `_episode`（= 此刻的当前程）在换集后就落到别的集上，
+    // 所以持有者钉成 `seq.state`。
     final int pathAt =
         RegExp(
-          r'\.remoteSubtitlePath\s*=\s*subtitle\.path;',
+          r'(?<![A-Za-z0-9_$.])seq\.state\.remoteSubtitlePath\s*=\s*subtitle\.path;',
         ).firstMatch(branch)?.start ??
         -1;
-    expect(pathAt, isNonNegative, reason: '默认字幕成功时要记下这一集的字幕路径');
+    expect(
+      pathAt,
+      isNonNegative,
+      reason: '默认字幕成功时要记下这一集（seq.state，不是 _episode）的字幕路径',
+    );
     expect(cuesAt, greaterThan(-1));
     expect(extAt, greaterThan(cuesAt), reason: 'externalSub 应在 cue 解析成功后才赋值');
     expect(

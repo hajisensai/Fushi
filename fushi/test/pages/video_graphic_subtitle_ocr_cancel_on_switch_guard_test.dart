@@ -62,6 +62,16 @@ void main() {
       isEmpty,
       reason: '远端换集：取消是无条件的，不挂在任何分支里',
     );
+    // 表达式级的条件（`c ? _cancel() : null;`、`c && _cancel();`）不是 if 门，另判：
+    // 取消调用必须自成一条语句——前一个有效字符是上一条语句 / 块的边界。
+    final String beforeCancel = loadCode.substring(0, cancelAt).trimRight();
+    expect(
+      <String>[';', '{', '}'],
+      contains(
+        beforeCancel.isEmpty ? '' : beforeCancel[beforeCancel.length - 1],
+      ),
+      reason: '远端换集：取消必须自成一条语句，不挂在表达式条件里',
+    );
     // 远端开新一程的入口都把那一程交给 _loadRemoteStream（没有绕开它直接起播的远端开程）。
     for (final String opener in <String>[
       'Future<void> _openRemoteEpisode(',

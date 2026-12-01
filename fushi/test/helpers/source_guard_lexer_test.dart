@@ -982,4 +982,69 @@ function next() {
       expect(body.contains('sentinel'), isFalse, reason: '不能越界吞掉下一个函数');
     });
   });
+
+  group('enclosingIfConditions：按语句体是否包住调用点判门', () {
+    int at(String src, String needle) => src.indexOf(needle);
+
+    test('带花括号的门由内向外排列', () {
+      const String src = '''
+void f() {
+  if (a) {
+    if (b) {
+      target();
+    }
+  }
+}
+''';
+      expect(enclosingIfConditions(src, at(src, 'target')), <String>['b', 'a']);
+    });
+
+    test('不带花括号的 if 包住调用点也算门', () {
+      const String src = '''
+void f() {
+  if (c != null) target();
+}
+''';
+      expect(enclosingIfConditions(src, at(src, 'target')), <String>[
+        'c != null',
+      ]);
+    });
+
+    test('不带花括号的 if 的语句体跨闭包 / 块语句也算包住', () {
+      const String src = '''
+void f() {
+  if (a) run(() { x(); target(); });
+  if (b) for (final y in ys) { target2(); }
+}
+''';
+      expect(enclosingIfConditions(src, at(src, 'target(')), <String>['a']);
+      expect(enclosingIfConditions(src, at(src, 'target2')), <String>['b']);
+    });
+
+    test('调用点之前已结束的单行早退、else 分支、集合字面量都不算门', () {
+      const String src = '''
+void f() {
+  if (!session.isCurrent) return;
+  if (x) m = {1: 2}; else target2();
+  target();
+}
+''';
+      expect(enclosingIfConditions(src, at(src, 'target(')), isEmpty);
+      expect(enclosingIfConditions(src, at(src, 'target2')), isEmpty);
+    });
+
+    test('花括号门里套不带花括号的门：两层都取到', () {
+      const String src = '''
+void f() {
+  if (outer) {
+    if (inner) target();
+  }
+}
+''';
+      expect(enclosingIfConditions(src, at(src, 'target')), <String>[
+        'inner',
+        'outer',
+      ]);
+    });
+  });
 }

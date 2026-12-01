@@ -146,7 +146,7 @@ void main() {
       const String volumeRead = '_playbackVolume = _readPersistedVolume()';
 
       // 统一合集 Phase 3：单视频与播放列表某一集都照 _loadSingle 加载（每集是独立
-      // VideoBooks 行）；网页档直接 _applyLoad。两条都必须先读到持久化音量。
+      // VideoBooks 行）；蓝光菜单档直接 _applyLoad。两条都必须先读到持久化音量。
       final String localInit = sg.maskComments(
         sg.methodBody(page, 'Future<void> _initVideo('),
       );

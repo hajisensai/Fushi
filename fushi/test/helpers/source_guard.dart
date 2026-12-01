@@ -653,19 +653,29 @@ int bodyEngineWheelListenerStart(String source) {
   return -1;
 }
 
-/// [src] 中下标 [index] 所在的**所有外层 `if` 块的条件**，由内向外排列。
+/// [src] 中下标 [index] 所在的**所有外层 `if` 门的条件**，由内向外排列。
 ///
-/// 用于「这个调用必须落在某个门内」的守卫。旧写法是「往上找最近一行以 `if (` 开头的
-/// 行」——两个方向都错：中间插一句 `if (!session.isCurrent) return;` 这种单行早退，
-/// 守卫就把它当成门（假红）；反过来调用点挪出门外、上方恰好有一行无关的 `if (` 也能
-/// 喂绿。这里按花括号配对往外走，只认「`if (cond) {` / `} else if (cond) {`」开出的块，
-/// 单行早退、闭包体、`else` 块都不算门（`else` 块的门是它那条 `if` 的否定，调用方
-/// 要的是正向门，取不到就该红）。
+/// 用于「这个调用必须落在某个门内」与「这个调用不许挂在任何门下」的守卫。旧写法是
+/// 「往上找最近一行以 `if (` 开头的行」——两个方向都错：中间插一句
+/// `if (!session.isCurrent) return;` 这种单行早退，守卫就把它当成门（假红）；反过来
+/// 调用点挪出门外、上方恰好有一行无关的 `if (` 也能喂绿。
+///
+/// 这里按结构判「门的语句体是否包住 [index]」，两种门都认：
+/// - 带花括号的 `if (cond) {` / `} else if (cond) {`：按花括号配对往外走；
+/// - 不带花括号的 `if (cond) stmt;`：语句体从 `)` 之后到深度 0 的 `;`（或结束这条
+///   语句的配对 `}`），包住 [index] 就算门。
+///
+/// 调用点之前已经结束的单行早退（`if (!x) return;`）语句体不包住 [index]，不算门；
+/// 闭包体、`else` 块也不算门（`else` 块的门是它那条 `if` 的否定，调用方要的是正向门，
+/// 取不到就该红）。
 ///
 /// 配对跑在掩码串上（注释与字符串里的括号不参与），返回的条件原文取自 [src]。
 List<String> enclosingIfConditions(String src, int index) {
   final String structural = maskCommentsAndStrings(src);
-  final List<String> conditions = <String>[];
+  // (门的起点下标, 条件原文)；最后按起点由大到小排，即由内向外。
+  final List<(int, String)> gates = <(int, String)>[];
+
+  // 带花括号的门。
   int depth = 0;
   for (int i = index - 1; i >= 0; i--) {
     final String c = structural[i];
@@ -684,29 +694,105 @@ List<String> enclosingIfConditions(String src, int index) {
       close--;
     }
     if (close < 0 || structural[close] != ')') continue;
-    int parens = 0;
-    int open = -1;
-    for (int j = close; j >= 0; j--) {
-      if (structural[j] == ')') parens++;
-      if (structural[j] == '(') {
-        parens--;
-        if (parens == 0) {
-          open = j;
-          break;
+    final int open = _matchingOpenParen(structural, close);
+    if (open < 0 || !_isIfKeywordBefore(structural, open)) continue;
+    gates.add((open, src.substring(open + 1, close)));
+  }
+
+  // 不带花括号的门：`if (cond)` 后面紧跟的不是 `{`，语句体包住 [index]。
+  final RegExp ifHead = RegExp(r'(?<![A-Za-z0-9_$])if\s*\(');
+  for (final RegExpMatch m in ifHead.allMatches(structural)) {
+    final int open = m.end - 1;
+    if (open >= index) break;
+    final int close = _matchingCloseParen(structural, open);
+    if (close < 0 || close >= index) continue;
+    int bodyStart = close + 1;
+    while (bodyStart < structural.length &&
+        structural[bodyStart].trim().isEmpty) {
+      bodyStart++;
+    }
+    if (bodyStart >= structural.length || structural[bodyStart] == '{') {
+      continue;
+    }
+    if (index < _braceLessStatementEnd(structural, bodyStart)) {
+      gates.add((open, src.substring(open + 1, close)));
+    }
+  }
+
+  gates.sort(((int, String) a, (int, String) b) => b.$1.compareTo(a.$1));
+  return <String>[for (final (int, String) gate in gates) gate.$2];
+}
+
+/// [structural] 中下标 [close] 处 `)` 配对的 `(` 下标；配不上返回 -1。
+int _matchingOpenParen(String structural, int close) {
+  int parens = 0;
+  for (int j = close; j >= 0; j--) {
+    if (structural[j] == ')') parens++;
+    if (structural[j] == '(') {
+      parens--;
+      if (parens == 0) return j;
+    }
+  }
+  return -1;
+}
+
+/// [structural] 中下标 [open] 处 `(` 配对的 `)` 下标；配不上返回 -1。
+int _matchingCloseParen(String structural, int open) {
+  int parens = 0;
+  for (int j = open; j < structural.length; j++) {
+    if (structural[j] == '(') parens++;
+    if (structural[j] == ')') {
+      parens--;
+      if (parens == 0) return j;
+    }
+  }
+  return -1;
+}
+
+/// 下标 [open] 处的 `(` 前面紧挨着（隔空白）的是不是关键字 `if`。
+bool _isIfKeywordBefore(String structural, int open) {
+  int keywordEnd = open;
+  while (keywordEnd > 0 && structural[keywordEnd - 1].trim().isEmpty) {
+    keywordEnd--;
+  }
+  return keywordEnd >= 2 &&
+      structural.substring(keywordEnd - 2, keywordEnd) == 'if' &&
+      (keywordEnd == 2 ||
+          !sourceIdentifierChar.hasMatch(structural[keywordEnd - 3]));
+}
+
+/// 从 [start] 起的一条（不带花括号的 if 的）语句体的结束下标（不含）。
+///
+/// 深度 0 的 `;` 结束语句；语句体本身是 `for (...) { }` 这类块语句时，回到深度 0 的
+/// `}` 之后若接着的是新语句（标识符但不是 `else`、`}` 或文件尾）就在此结束。闭包体、
+/// 集合字面量里的 `;` / `}` 都在更深的层里，不会提前截断。
+int _braceLessStatementEnd(String structural, int start) {
+  int depth = 0;
+  for (int i = start; i < structural.length; i++) {
+    final String c = structural[i];
+    if (c == '(' || c == '[' || c == '{') {
+      depth++;
+      continue;
+    }
+    if (c == ')' || c == ']' || c == '}') {
+      if (depth == 0) return i; // 外层块在这里结束，语句也到头了。
+      depth--;
+      if (c == '}' && depth == 0) {
+        int next = i + 1;
+        while (next < structural.length && structural[next].trim().isEmpty) {
+          next++;
+        }
+        if (next >= structural.length || structural[next] == '}') {
+          return i + 1;
+        }
+        if (sourceIdentifierChar.hasMatch(structural[next]) &&
+            !structural.startsWith(RegExp(r'else(?![A-Za-z0-9_$])'), next)) {
+          return i + 1;
         }
       }
+      continue;
     }
-    if (open < 0) continue;
-    int keywordEnd = open;
-    while (keywordEnd > 0 && structural[keywordEnd - 1].trim().isEmpty) {
-      keywordEnd--;
-    }
-    final bool isIf =
-        keywordEnd >= 2 &&
-        structural.substring(keywordEnd - 2, keywordEnd) == 'if' &&
-        (keywordEnd == 2 ||
-            !sourceIdentifierChar.hasMatch(structural[keywordEnd - 3]));
-    if (isIf) conditions.add(src.substring(open + 1, close));
+    if (c == ';' && depth == 0) return i + 1;
   }
-  return conditions;
+  return structural.length;
 }

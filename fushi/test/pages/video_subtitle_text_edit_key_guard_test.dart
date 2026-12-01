@@ -11,6 +11,48 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
+/// 紧凑条件 [gate]（[compactCode] 之后）按顶层 `&&` 切出的各项；去掉包住整项的冗余
+/// 括号。顶层出现 `||` 时不是合取式，返回 null；其余结构（`?:` 等）留在项里由调用方比对。
+List<String>? topLevelConjuncts(String gate) {
+  String strip(String term) {
+    String t = term;
+    while (t.startsWith('(') && t.endsWith(')')) {
+      int depth = 0;
+      bool wraps = true;
+      for (int i = 0; i < t.length; i++) {
+        if (t[i] == '(') depth++;
+        if (t[i] == ')') depth--;
+        if (depth == 0 && i < t.length - 1) {
+          wraps = false;
+          break;
+        }
+      }
+      if (!wraps) break;
+      t = t.substring(1, t.length - 1);
+    }
+    return t;
+  }
+
+  final String whole = strip(gate);
+  final List<String> terms = <String>[];
+  int depth = 0;
+  int from = 0;
+  for (int i = 0; i < whole.length; i++) {
+    final String c = whole[i];
+    if (c == '(' || c == '[' || c == '{') depth++;
+    if (c == ')' || c == ']' || c == '}') depth--;
+    if (depth != 0) continue;
+    if (whole.startsWith('||', i)) return null;
+    if (whole.startsWith('&&', i)) {
+      terms.add(strip(whole.substring(from, i)));
+      from = i + 2;
+      i++;
+    }
+  }
+  terms.add(strip(whole.substring(from)));
+  return terms;
+}
+
 void main() {
   final String source = File(
     'lib/src/pages/implementations/video_fushi/subtitle_text_edit.part.dart',
@@ -67,13 +109,21 @@ void main() {
       save,
       reloads.single.start,
     ).map(compactCode).toList();
-    final bool comparesKeysWithCurrentLayer = gates.any(
-      (String gate) =>
-          (gate.contains('keys==_subtitleTextOverrideKeys') &&
-              !gate.contains('keys==_subtitleTextOverrideKeysOf')) ||
-          (gate.contains('keys==_subtitleTextOverrideKeysOf(session)') &&
-              gate.contains('session.isCurrent')),
-    );
+    // 判据按条件的顶层 `&&` 项（括号配对切分）判，不按子串：`!session.isCurrent`、
+    // 把 `&&` 换成 `||`、再多挂一个合取项都不是这条门。门只能是两种形态之一——
+    //   旧形态：`keys == _subtitleTextOverrideKeys`；
+    //   H2 形态：`session.isCurrent && keys == _subtitleTextOverrideKeysOf(session)`（项序不限）。
+    final bool comparesKeysWithCurrentLayer = gates.any((String gate) {
+      final List<String>? terms = topLevelConjuncts(gate);
+      if (terms == null) return false;
+      final Set<String> set = terms.toSet();
+      if (set.length != terms.length) return false;
+      return (set.length == 1 &&
+              set.contains('keys==_subtitleTextOverrideKeys')) ||
+          (set.length == 2 &&
+              set.contains('session.isCurrent') &&
+              set.contains('keys==_subtitleTextOverrideKeysOf(session)'));
+    });
     expect(
       comparesKeysWithCurrentLayer,
       isTrue,
