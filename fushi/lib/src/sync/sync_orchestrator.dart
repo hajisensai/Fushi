@@ -59,6 +59,8 @@ import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
 import 'package:fushi_engine/sync/override_title_lookup.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'
     show kMangaChapterProgressCapability;
 import 'package:fushi/src/sync/sync_peer_gap.dart';

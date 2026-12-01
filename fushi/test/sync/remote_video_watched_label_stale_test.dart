@@ -26,6 +26,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
@@ -158,7 +160,10 @@ void main() {
     await prefs.setPref(videoRemotePositionEpisodePrefKey(_uid, 0), 20000);
     await prefs.setPref(videoRemotePositionEpisodeAtPrefKey(_uid, 0), _t1);
     expect(
-      await sync.reportLive(_uid, (positionMs: 20000, updatedAtMs: _t1)),
+      (await sync.reportLive(_uid, (
+        positionMs: 20000,
+        updatedAtMs: _t1,
+      ))).result,
       LiveReportResult.confirmed,
     );
     await _hostWatches(hostDb, 50000, _t2);
@@ -307,7 +312,7 @@ void main() {
         50000,
       );
 
-      final PlaybackBaselineSnapshot? baselines =
+      final RegisterBaselineSnapshot? baselines =
           await remoteVideoCardBaselines(db, backend);
       expect(baselines, isNotNull, reason: '会话已选定 host');
       final RemoteVideoInfo shown = (await withLocalRemoteVideoPositions(
@@ -389,7 +394,7 @@ void main() {
         _t1,
       );
       // 无基线、两端不同：三方判定会判冲突取本机 33 s；这一集不归它管，取较新 → host。
-      const PlaybackBaselineSnapshot none = (
+      const RegisterBaselineSnapshot none = (
         baselines: <String, int>{},
         pending: <String, int>{},
       );
@@ -447,7 +452,8 @@ void main() {
     test('判定用的基线：待确认的推送位置正是 host 当前位置时按它判（与 sweep 同一口径）', () {
       const PlaybackPosition host = (positionMs: 30000, updatedAtMs: _t1);
       expect(
-        InterconnectPlaybackPositionSync.effectiveBaseline(
+        effectiveRegisterBaseline(
+          kPlaybackPositionRegister,
           base: 10000,
           pending: 30000,
           remote: host,
@@ -455,7 +461,8 @@ void main() {
         30000,
       );
       expect(
-        InterconnectPlaybackPositionSync.effectiveBaseline(
+        effectiveRegisterBaseline(
+          kPlaybackPositionRegister,
           base: 10000,
           pending: 20000,
           remote: host,
@@ -464,7 +471,8 @@ void main() {
         reason: 'host 不在待确认的位置上：那次推送没提交',
       );
       expect(
-        InterconnectPlaybackPositionSync.effectiveBaseline(
+        effectiveRegisterBaseline(
+          kPlaybackPositionRegister,
           base: null,
           pending: null,
           remote: host,
@@ -473,7 +481,7 @@ void main() {
       );
       // 推送已在 host 提交、基线没来得及推进，本机又往前看了：按提升后的基线是
       // 「只有本机动了」→ 本机位置；位置相同的两份取时间戳较新的。
-      const PlaybackBaselineSnapshot snapshot = (
+      const RegisterBaselineSnapshot snapshot = (
         baselines: <String, int>{_uid: 10000},
         pending: <String, int>{_uid: 30000},
       );
