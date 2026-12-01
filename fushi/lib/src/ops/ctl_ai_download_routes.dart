@@ -17,8 +17,9 @@ import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/ai_media_acquisition_page.dart'
     show mediaAcquisitionBackendsFor;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
-    show OnlineSourcesDomain, visibleOnlineSourcesDomains;
+    show visibleOnlineSourceKinds;
 import 'package:fushi/src/ops/ctl_ai_download_session.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart'
     show startCtlNovelDownloadTask;
@@ -94,9 +95,9 @@ class _AiDownloadCtl {
     if (resolveMediaAcquireAiProvider(appModel.prefsRepo) == null) {
       throw const HostAssistantUnavailable('no_provider');
     }
-    final OnlineSourcesDomain? onlineDomain = switch (domain) {
-      AiMediaAcquisitionDomain.novel => OnlineSourcesDomain.novel,
-      AiMediaAcquisitionDomain.manga => OnlineSourcesDomain.manga,
+    final OnlineSourceKind? onlineDomain = switch (domain) {
+      AiMediaAcquisitionDomain.novel => OnlineSourceKind.novel,
+      AiMediaAcquisitionDomain.manga => OnlineSourceKind.manga,
       AiMediaAcquisitionDomain.game => null,
     };
     return CtlMediaAcquisitionSession(
@@ -107,7 +108,7 @@ class _AiDownloadCtl {
         domain: domain,
         includeOnlineSources:
             onlineDomain != null &&
-            visibleOnlineSourcesDomains(
+            visibleOnlineSourceKinds(
               appModel.moduleVisibility,
             ).contains(onlineDomain),
       ),

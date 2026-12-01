@@ -10,6 +10,7 @@ import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
+import 'package:fushi/src/media/novel/online/lnreader_source_session.dart';
 import 'package:fushi/src/media/online/online_source_browse_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -59,15 +60,14 @@ class _LnReaderSourceBrowsePageState extends State<LnReaderSourceBrowsePage> {
 }
 
 class _LnReaderCatalog extends OnlineSourceCatalog<LnReaderNovelItem> {
-  _LnReaderCatalog({required this.manager, required this.plugin});
-
-  static const String _popular = 'popular';
-  static const String _latest = 'latest';
+  _LnReaderCatalog({required this.manager, required this.plugin})
+    : session = LnReaderSourceSession(manager: manager, plugin: plugin);
 
   final LnReaderManager manager;
   final LnReaderInstalledPlugin plugin;
-  LnReaderPluginInfo? _info;
-  List<LnReaderFilter> _filters = const <LnReaderFilter>[];
+
+  @override
+  final LnReaderSourceSession session;
 
   @override
   String get title => plugin.name;
@@ -95,68 +95,20 @@ class _LnReaderCatalog extends OnlineSourceCatalog<LnReaderNovelItem> {
   bool get clearQueryOnListingChange => true;
 
   @override
-  Future<void> prepare() async {
-    final LnReaderPluginInfo info = await manager.load(plugin);
-    _info = info;
-    _filters = info.filters;
-  }
-
-  @override
-  List<OnlineBrowseListing> get listings => <OnlineBrowseListing>[
-    OnlineBrowseListing(id: _popular, label: t.mihon_source_popular),
-    OnlineBrowseListing(id: _latest, label: t.mihon_source_latest),
-  ];
-
-  @override
-  bool get hasFilters => _filters.isNotEmpty;
-
-  @override
   Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context) async {
-    if (_filters.isEmpty) return null;
+    if (session.filters.isEmpty) return null;
     final List<LnReaderFilter>? updated =
         await showAppDialog<List<LnReaderFilter>>(
           context: context,
           builder: (BuildContext dialogContext) => LnReaderFilterDialog(
-            initial: _filters,
-            defaults: _info?.filters ?? const <LnReaderFilter>[],
+            initial: session.filters,
+            defaults: session.info?.filters ?? const <LnReaderFilter>[],
           ),
         );
     if (updated == null) return null;
-    _filters = updated;
-    return OnlineBrowseFilterTarget.firstListing;
+    session.filters = updated;
+    return session.filterTarget;
   }
-
-  @override
-  Future<OnlineBrowsePageResult<LnReaderNovelItem>> fetch(
-    OnlineBrowseQuery query,
-    int page,
-  ) async {
-    final List<LnReaderNovelItem> response = query.isSearch
-        ? await manager.runtime.search(plugin.id, query: query.text, page: page)
-        : await manager.runtime.popular(
-            plugin.id,
-            page: page,
-            latest: query.listingId == _latest,
-            // 只在用户动过筛选后才带：没动过时让插件用它自己的默认值。
-            filters: query.filtered ? lnReaderFilterValues(_filters) : null,
-          );
-    return (items: response, hasNextPage: true);
-  }
-
-  /// LNReader 插件不报「还有下一页」：一页有新条目就认为可能还有。
-  @override
-  bool resolveHasNextPage({
-    required bool reported,
-    required bool reset,
-    required int received,
-    required int added,
-  }) => added > 0;
-
-  @override
-  String keyOf(LnReaderNovelItem item) => item.path;
-
-  @override
-  String titleOf(LnReaderNovelItem item) => item.name;
 
   /// 小说 = 光面书皮（与书架同材质）。
   @override
@@ -167,7 +119,7 @@ class _LnReaderCatalog extends OnlineSourceCatalog<LnReaderNovelItem> {
       LnReaderCover(
         url: item.cover,
         site: plugin.site,
-        pluginHeaders: _info?.imageHeaders ?? const <String, String>{},
+        pluginHeaders: session.info?.imageHeaders ?? const <String, String>{},
         cloudflare: manager.cloudflare,
       );
 
@@ -183,7 +135,7 @@ class _LnReaderCatalog extends OnlineSourceCatalog<LnReaderNovelItem> {
           manager: manager,
           plugin: plugin,
           item: item,
-          imageHeaders: _info?.imageHeaders ?? const <String, String>{},
+          imageHeaders: session.info?.imageHeaders ?? const <String, String>{},
         ),
       ),
     );

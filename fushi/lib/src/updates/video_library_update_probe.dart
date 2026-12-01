@@ -29,6 +29,7 @@ import 'package:fushi_engine/updates/update_feed_port.dart';
 
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_source_session.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/media/video/media_server/media_server_library.dart';
@@ -76,15 +77,11 @@ Future<int> _refreshAnimeSourceWorks(
   for (final AnimeSourceBookSpec spec in works) {
     AnimeSourceVideoClient? client;
     try {
-      MangaOnlineSourceRow? sourceRow;
-      for (final MangaOnlineSourceRow candidate in manager.sources) {
-        if (candidate.extensionPackage == spec.extensionPackage &&
-            candidate.sourceId == spec.sourceId &&
-            candidate.enabled) {
-          sourceRow = candidate;
-          break;
-        }
-      }
+      final MangaOnlineSourceRow? sourceRow = findEnabledMihonSource(
+        manager,
+        extensionPackage: spec.extensionPackage,
+        sourceId: spec.sourceId,
+      );
       // 扩展卸载 / 停用：这一部查不了，跳过（重开时播放页会给明确提示）。
       if (sourceRow == null) continue;
       final MihonSourceContext context = await manager.contextForSource(

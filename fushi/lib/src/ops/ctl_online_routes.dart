@@ -38,17 +38,18 @@ import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_source_session.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
-import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/novel/online/lnreader_source_session.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider, srtBooksProvider;
 import 'package:fushi/src/media/video/online/anime_source_library.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart';
@@ -192,35 +193,20 @@ class _OnlineCtl {
 
   // ── 门控与 manager ──────────────────────────────────────────────────────
 
-  /// 与 UI 同一判据：合规门（[StoreRestrictedCapability]）+ 宿主平台门。
-  void _requireKind(OnlineCtlKind kind) {
-    switch (kind) {
-      case OnlineCtlKind.manga:
-        if (!StoreRestrictedCapability.onlineMangaSource.isAvailable) {
-          throw const CtlFailure.rejected('本平台构建不提供在线漫画源（商店合规）');
-        }
-        if (!MihonRuntimeFactory.isSupported) {
-          throw const CtlFailure.unsupported('本平台没有 Mihon 扩展宿主');
-        }
-      case OnlineCtlKind.anime:
-        if (!StoreRestrictedCapability.onlineVideoSource.isAvailable) {
-          throw const CtlFailure.rejected('本平台构建不提供在线视频源（商店合规）');
-        }
-        if (!isVideoOnlineSourcesAvailable) {
-          throw const CtlFailure.unsupported('本平台没有 Aniyomi 扩展宿主');
-        }
-      case OnlineCtlKind.novel:
-        if (!StoreRestrictedCapability.onlineNovelSource.isAvailable) {
-          throw const CtlFailure.rejected('本平台构建不提供在线小说源（商店合规）');
-        }
-        if (!isNovelOnlineSourcesAvailable) {
-          throw const CtlFailure.unsupported('本平台没有 LNReader 插件运行时');
-        }
+  /// 与 UI 同一判据：[OnlineSourceKind.availability]（合规门 × 宿主平台门）。
+  void _requireKind(OnlineSourceKind kind) {
+    switch (kind.availability) {
+      case OnlineSourceAvailability.available:
+        return;
+      case OnlineSourceAvailability.storeRestricted:
+        throw CtlFailure.rejected('本平台构建不提供${kind.complianceName}（商店合规）');
+      case OnlineSourceAvailability.noHost:
+        throw CtlFailure.unsupported('本平台没有${kind.hostName}');
     }
   }
 
-  OnlineCtlKind _kind(CtlCall call) {
-    final OnlineCtlKind kind = OnlineCtlKind.parse(call.optString('kind'));
+  OnlineSourceKind _kind(CtlCall call) {
+    final OnlineSourceKind kind = parseOnlineSourceKind(call.optString('kind'));
     _requireKind(kind);
     return kind;
   }
@@ -229,8 +215,8 @@ class _OnlineCtl {
   ///
   /// 初始化里的仓库目录刷新失败只记在 `manager.error`，本地已装扩展照常可用——
   /// 扩展页对同一失败也只是在页头显示错误，不挡已装源。
-  Future<MihonManager> _mihon(OnlineCtlKind kind) async {
-    final MihonManager manager = kind == OnlineCtlKind.anime
+  Future<MihonManager> _mihon(OnlineSourceKind kind) async {
+    final MihonManager manager = kind == OnlineSourceKind.anime
         ? appModel.animeMihonManager
         : appModel.mihonManager;
     try {
@@ -258,8 +244,8 @@ class _OnlineCtl {
   // ── 扩展仓库 ────────────────────────────────────────────────────────────
 
   Future<Object?> listRepos(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
-    if (kind == OnlineCtlKind.novel) {
+    final OnlineSourceKind kind = _kind(call);
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       return <String, Object?>{
         'kind': kind.name,
@@ -291,9 +277,9 @@ class _OnlineCtl {
   }
 
   Future<Object?> addRepo(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String url = call.requireString('url');
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       if (LnReaderManager.normaliseStoreUrl(url) == null) {
         throw CtlFailure.badRequest('仓库地址必须是 http(s)：$url');
@@ -313,10 +299,10 @@ class _OnlineCtl {
   }
 
   Future<Object?> removeRepo(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String url = call.requireString('url');
     _requireConfirm(call, '删除仓库');
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final LnReaderStore? store = manager.stores
           .where((LnReaderStore s) => s.indexUrl == url)
@@ -334,8 +320,8 @@ class _OnlineCtl {
   }
 
   Future<Object?> syncRepos(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
-    if (kind == OnlineCtlKind.novel) {
+    final OnlineSourceKind kind = _kind(call);
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       await manager.refreshStores();
       return <String, Object?>{
@@ -362,7 +348,7 @@ class _OnlineCtl {
   // ── 扩展 ────────────────────────────────────────────────────────────────
 
   Future<Object?> listExtensions(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final bool withAvailable = call.optBool('available') ?? false;
     final String? query = call.optString('query')?.toLowerCase();
     final String? lang = call.optString('lang')?.toLowerCase();
@@ -371,7 +357,7 @@ class _OnlineCtl {
             name.toLowerCase().contains(query) ||
             id.toLowerCase().contains(query)) &&
         (lang == null || language.toLowerCase().split(',').contains(lang));
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final Set<String> updatable = <String>{
         for (final LnReaderRepoPlugin p in manager.available)
@@ -459,9 +445,9 @@ class _OnlineCtl {
   }
 
   Future<Object?> installExtension(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String id = call.requireString('id');
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final LnReaderRepoPlugin plugin = _lnReaderAvailable(manager, id);
       if (manager.isBusy(id)) throw CtlFailure.conflict('$id 正在安装');
@@ -511,9 +497,9 @@ class _OnlineCtl {
   }
 
   Future<Object?> updateExtensions(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String? id = call.optString('id');
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final List<LnReaderRepoPlugin> targets = <LnReaderRepoPlugin>[
         for (final LnReaderRepoPlugin p in manager.available)
@@ -565,10 +551,10 @@ class _OnlineCtl {
   }
 
   Future<Object?> removeExtension(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String id = call.params['id']!;
     _requireConfirm(call, '卸载扩展');
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final LnReaderInstalledPlugin? plugin = manager.installedById(id);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
@@ -639,8 +625,8 @@ class _OnlineCtl {
   // ── 在线源 ──────────────────────────────────────────────────────────────
 
   Future<Object?> listSources(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
-    if (kind == OnlineCtlKind.novel) {
+    final OnlineSourceKind kind = _kind(call);
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       return <String, Object?>{
         'kind': kind.name,
@@ -728,114 +714,83 @@ class _OnlineCtl {
   }
 
   Future<Object?> searchSource(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
     final String query = call.requireString('q');
     final int page = call.optInt('page') ?? 1;
     if (page < 1) throw const CtlFailure.badRequest('page 从 1 开始');
-    switch (kind) {
-      case OnlineCtlKind.novel:
-        final LnReaderManager manager = await _lnReader();
-        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(
-          manager,
-          sourceId,
-        );
-        await manager.load(plugin);
-        final List<LnReaderNovelItem> items = await manager.runtime.search(
-          plugin.id,
-          query: query,
-          page: page,
-        );
-        return <String, Object?>{
-          'kind': kind.name,
-          'source': plugin.id,
-          'page': page,
-          'items': <Map<String, Object?>>[
-            for (final LnReaderNovelItem item in items)
-              <String, Object?>{
-                'url': item.path,
-                'title': item.name,
-                'cover': item.cover,
-              },
-          ],
-        };
-      case OnlineCtlKind.manga:
-        final MihonManager manager = await _mihon(kind);
-        final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
-        // 与源浏览页 `prepare` + `fetch` 同序：先取源的默认筛选器再搜。
-        final List<MihonFilter> filters = await _mihonErrors(
-          () => manager.runtime.getFilters(
-            ctx.extension,
-            ctx.source,
-            preferences: ctx.preferences,
-          ),
-        );
-        final MihonMangaPage result = await _mihonErrors(
-          () => manager.runtime.search(
-            ctx.extension,
-            ctx.source,
-            page: page,
-            query: query,
-            filters: filters,
-            preferences: ctx.preferences,
-          ),
-        );
-        return _catalogueJson(
-          kind,
-          sourceId,
-          page,
-          result.items,
-          result.hasNextPage,
-        );
-      case OnlineCtlKind.anime:
-        final MihonManager manager = await _mihon(kind);
-        final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
-        final List<MihonFilter> filters = await _mihonErrors(
-          () => manager.animeRuntime.getAnimeFilters(
-            ctx.extension,
-            ctx.source,
-            preferences: ctx.preferences,
-          ),
-        );
-        final MihonAnimePage result = await _mihonErrors(
-          () => manager.animeRuntime.searchAnime(
-            ctx.extension,
-            ctx.source,
-            page: page,
-            query: query,
-            filters: filters,
-            preferences: ctx.preferences,
-          ),
-        );
-        return _catalogueJson(
-          kind,
-          sourceId,
-          page,
-          result.items,
-          result.hasNextPage,
-        );
+    // 与源浏览页同一个取数会话（OnlineSourceSession）：prepare（Mihon 先取源的默认筛选）
+    // 再按搜索取页，调用顺序只在会话里写一次。
+    if (kind == OnlineSourceKind.novel) {
+      final LnReaderSourceSession session = await _lnReaderSession(sourceId);
+      final OnlineBrowsePageResult<LnReaderNovelItem> result = await session
+          .fetch(OnlineBrowseQuery.search(query), page);
+      return <String, Object?>{
+        'kind': kind.name,
+        'source': session.plugin.id,
+        'page': page,
+        'items': _itemsJson(session, result.items),
+      };
     }
+    final MihonSourceSession session = await _mihonSession(
+      await _mihon(kind),
+      sourceId,
+    );
+    final OnlineBrowsePageResult<MihonCatalogueEntry> result =
+        await _mihonErrors(
+          () => session.fetch(OnlineBrowseQuery.search(query), page),
+        );
+    return _catalogueJson(kind, sourceId, page, session, result);
   }
 
+  /// 已启用来源的取数会话（已 prepare）。
+  Future<MihonSourceSession> _mihonSession(
+    MihonManager manager,
+    String raw,
+  ) async {
+    final MihonSourceSession session = MihonSourceSession.forRow(
+      manager,
+      _mihonSourceRow(manager, raw),
+    );
+    await _mihonErrors(session.prepare);
+    return session;
+  }
+
+  /// 已启用插件的取数会话（已 prepare）。
+  Future<LnReaderSourceSession> _lnReaderSession(String id) async {
+    final LnReaderManager manager = await _lnReader();
+    final LnReaderSourceSession session = LnReaderSourceSession(
+      manager: manager,
+      plugin: _lnReaderPlugin(manager, id),
+    );
+    await session.prepare();
+    return session;
+  }
+
+  static List<Map<String, Object?>> _itemsJson<T>(
+    OnlineSourceSession<T> session,
+    List<T> items,
+  ) => <Map<String, Object?>>[
+    for (final T item in items)
+      <String, Object?>{
+        'url': session.keyOf(item),
+        'title': session.titleOf(item),
+        'cover': session.coverOf(item),
+      },
+  ];
+
   static Map<String, Object?> _catalogueJson(
-    OnlineCtlKind kind,
+    OnlineSourceKind kind,
     String sourceId,
     int page,
-    List<MihonCatalogueEntry> items,
-    bool hasNextPage,
+    MihonSourceSession session,
+    OnlineBrowsePageResult<MihonCatalogueEntry> result,
   ) => <String, Object?>{
     'kind': kind.name,
     'source': sourceId,
     'page': page,
-    'hasNextPage': hasNextPage,
-    'items': <Map<String, Object?>>[
-      for (final MihonCatalogueEntry item in items)
-        <String, Object?>{
-          'url': item.url,
-          'title': item.title,
-          'cover': item.coverUrl,
-        },
-    ],
+    'hasNextPage': result.hasNextPage,
+    'items': _itemsJson(session, result.items),
   };
 
   /// 漫画作品：与作品页 / 「AI 下载」同一条——[MihonLibraryAdapter.refresh] 拉详情 + 章节。
@@ -902,11 +857,11 @@ class _OnlineCtl {
   ) => entry.chapters.reversed.toList(growable: false);
 
   Future<Object?> getWork(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
     final String url = call.requireString('url');
     switch (kind) {
-      case OnlineCtlKind.novel:
+      case OnlineSourceKind.novel:
         final LnReaderManager manager = await _lnReader();
         final LnReaderInstalledPlugin plugin = _lnReaderPlugin(
           manager,
@@ -938,7 +893,7 @@ class _OnlineCtl {
               },
           ],
         };
-      case OnlineCtlKind.manga:
+      case OnlineSourceKind.manga:
         final MihonManager manager = await _mihon(kind);
         final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
         final OnlineMangaLibraryEntry entry = await _fetchManga(
@@ -969,7 +924,7 @@ class _OnlineCtl {
               },
           ],
         };
-      case OnlineCtlKind.anime:
+      case OnlineSourceKind.anime:
         final MihonManager manager = await _mihon(kind);
         final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
         final AnimeSourceVideoClient client = await _fetchAnime(
@@ -1028,11 +983,11 @@ class _OnlineCtl {
   }
 
   Future<Object?> addWork(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
     final String url = call.requireString('url');
     switch (kind) {
-      case OnlineCtlKind.novel:
+      case OnlineSourceKind.novel:
         // 作品页「加入书架」：占位 EPUB 入库，章节阅读时按需抓取。
         final LnReaderManager manager = await _lnReader();
         final LnReaderInstalledPlugin plugin = _lnReaderPlugin(
@@ -1056,7 +1011,7 @@ class _OnlineCtl {
           'title': novel.name,
           'chapters': novel.chapters.length,
         };
-      case OnlineCtlKind.manga:
+      case OnlineSourceKind.manga:
         // 作品页「加入书架」：OnlineMangaLibraryService.add。
         final MihonManager manager = await _mihon(kind);
         final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
@@ -1074,7 +1029,7 @@ class _OnlineCtl {
           'title': fetched.series.title,
           'chapters': fetched.chapters.length,
         };
-      case OnlineCtlKind.anime:
+      case OnlineSourceKind.anime:
         // 作品页「加入媒体库」：每集一行在线行，归进作品合集。
         final MihonManager manager = await _mihon(kind);
         final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
@@ -1100,14 +1055,14 @@ class _OnlineCtl {
   }
 
   Future<Object?> downloadWork(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
     final String url = call.requireString('url');
     final String? range = call.optString('chapters');
     switch (kind) {
-      case OnlineCtlKind.novel:
+      case OnlineSourceKind.novel:
         return _downloadNovel(sourceId, url, range);
-      case OnlineCtlKind.manga:
+      case OnlineSourceKind.manga:
         final MihonManager manager = await _mihon(kind);
         final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
         final OnlineMangaLibraryEntry fetched = await _fetchManga(
@@ -1147,7 +1102,7 @@ class _OnlineCtl {
           ],
           'lockedSkipped': picked.length - pending.length,
         };
-      case OnlineCtlKind.anime:
+      case OnlineSourceKind.anime:
         if (!StoreRestrictedCapability.downloads.isAvailable) {
           throw const CtlFailure.rejected('本平台构建不提供下载中心（商店合规）');
         }
@@ -1474,11 +1429,11 @@ class _OnlineCtl {
   /// 扩展页扩展行的启用开关：Mihon `setExtensionEnabled`；LNReader 一个插件就是
   /// 一个源，开关落在插件上（`setEnabled`）。
   Future<Object?> setExtensionEnabled(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String id = call.params['id']!;
     final bool? enabled = call.optBool('enabled');
     if (enabled == null) throw const CtlFailure.badRequest('enabled 缺失');
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final LnReaderInstalledPlugin? plugin = manager.installedById(id);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
@@ -1497,14 +1452,14 @@ class _OnlineCtl {
   /// 「来源」列表一行的启用开关与置顶（Mihon `updateSourceSettings`；LNReader
   /// `setEnabled` / `setPinned`）。只给其中一项时另一项不动。
   Future<Object?> setSourceSettings(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
     final bool? enabled = call.optBool('enabled');
     final bool? pinned = call.optBool('pinned');
     if (enabled == null && pinned == null) {
       throw const CtlFailure.badRequest('enabled / pinned 至少给一项');
     }
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final LnReaderInstalledPlugin? plugin = manager.installedById(sourceId);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$sourceId');
@@ -1544,8 +1499,8 @@ class _OnlineCtl {
     };
   }
 
-  void _requireMihonPreferences(OnlineCtlKind kind) {
-    if (kind == OnlineCtlKind.novel) {
+  void _requireMihonPreferences(OnlineSourceKind kind) {
+    if (kind == OnlineSourceKind.novel) {
       throw const CtlFailure.unsupported(
         'LNReader 插件没有源偏好（筛选见 source filters，登录态清除见 source clear-data）',
       );
@@ -1554,7 +1509,7 @@ class _OnlineCtl {
 
   /// 偏好弹窗打开时的读取（`MihonManager.getPreferences`：运行时定义 + 已存值）。
   Future<Object?> listPreferences(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     _requireMihonPreferences(kind);
     final String sourceId = call.params['sourceId']!;
     final MihonManager manager = await _mihon(kind);
@@ -1571,7 +1526,7 @@ class _OnlineCtl {
 
   /// 偏好弹窗改一项（`MihonManager.setPreference`，写穿运行时与数据库）。
   Future<Object?> setPreference(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     _requireMihonPreferences(kind);
     final String sourceId = call.params['sourceId']!;
     final String key = call.requireString('key');
@@ -1600,10 +1555,10 @@ class _OnlineCtl {
   /// 「清除源数据」：Mihon `clearSourceData`（运行时数据 + 已存偏好）；LNReader
   /// `clearData`（插件的 `@libs/storage`：登录态 / token）。
   Future<Object?> clearSourceData(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
     _requireConfirm(call, '清除源数据');
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final LnReaderInstalledPlugin? plugin = manager.installedById(sourceId);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$sourceId');
@@ -1619,45 +1574,28 @@ class _OnlineCtl {
   /// 源浏览页「筛选」按钮背后的定义：Mihon `getFilters` / `getAnimeFilters`
   /// （只作用于搜索）；LNReader 插件自报的 `filters`（只作用于热门 / 最新）。
   Future<Object?> listFilters(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin plugin = _lnReaderPlugin(manager, sourceId);
-      final LnReaderPluginInfo info = await manager.load(plugin);
+    if (kind == OnlineSourceKind.novel) {
+      final LnReaderSourceSession session = await _lnReaderSession(sourceId);
       return <String, Object?>{
         'kind': kind.name,
-        'source': plugin.id,
+        'source': session.plugin.id,
         'appliesTo': 'listing',
-        'filters': ctlLnReaderFiltersJson(info.filters),
+        'filters': ctlLnReaderFiltersJson(session.filters),
       };
     }
-    final MihonManager manager = await _mihon(kind);
-    final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
+    final MihonSourceSession session = await _mihonSession(
+      await _mihon(kind),
+      sourceId,
+    );
     return <String, Object?>{
       'kind': kind.name,
       'source': sourceId,
       'appliesTo': 'search',
-      'filters': ctlMihonFiltersJson(await _mihonDefaultFilters(manager, ctx)),
+      'filters': ctlMihonFiltersJson(session.filters),
     };
   }
-
-  Future<List<MihonFilter>> _mihonDefaultFilters(
-    MihonManager manager,
-    MihonSourceContext ctx,
-  ) => _mihonErrors(
-    () => manager.kind == MihonMediaKind.anime
-        ? manager.animeRuntime.getAnimeFilters(
-            ctx.extension,
-            ctx.source,
-            preferences: ctx.preferences,
-          )
-        : manager.runtime.getFilters(
-            ctx.extension,
-            ctx.source,
-            preferences: ctx.preferences,
-          ),
-  );
 
   static Map<String, String> _filterAssignments(CtlCall call) {
     final Object? raw = call.body['filters'];
@@ -1671,12 +1609,12 @@ class _OnlineCtl {
     };
   }
 
-  /// 源浏览页的一页：热门 / 最新 / 搜索 + 筛选，与 `_MihonCatalog.fetch` /
-  /// `_LnReaderCatalog.fetch` 同一套调用。筛选只用在该生态允许的列表上：Mihon 只
-  /// 作用于搜索（给了筛选没给关键词 = 空关键词搜索，同 UI 改筛选后的效果），
+  /// 源浏览页的一页：热门 / 最新 / 搜索 + 筛选，与浏览页同一个取数会话
+  /// （[MihonSourceSession] / [LnReaderSourceSession]）。筛选只用在该生态允许的列表上：
+  /// Mihon 只作用于搜索（给了筛选没给关键词 = 空关键词搜索，同 UI 改筛选后的效果），
   /// LNReader 只作用于热门 / 最新。
   Future<Object?> browseSource(CtlCall call) async {
-    final OnlineCtlKind kind = _kind(call);
+    final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
     final String? listing = call.optString('listing')?.toLowerCase();
     final String? query = call.optString('query');
@@ -1689,117 +1627,52 @@ class _OnlineCtl {
       throw const CtlFailure.badRequest('listing 与 query 二选一');
     }
     final Map<String, String> assignments = _filterAssignments(call);
-    if (kind == OnlineCtlKind.novel) {
+    if (kind == OnlineSourceKind.novel) {
       if (query != null && assignments.isNotEmpty) {
         throw const CtlFailure.badRequest('LNReader 的筛选只作用于热门 / 最新，不能与关键词同用');
       }
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin plugin = _lnReaderPlugin(manager, sourceId);
-      final LnReaderPluginInfo info = await manager.load(plugin);
-      final List<LnReaderNovelItem> items = query != null
-          ? await manager.runtime.search(plugin.id, query: query, page: page)
-          : await manager.runtime.popular(
-              plugin.id,
-              page: page,
-              latest: listing == 'latest',
-              // 与浏览页同口径：没动过筛选时让插件用它自己的默认值。
-              filters: assignments.isEmpty
-                  ? null
-                  : lnReaderFilterValues(
-                      applyCtlLnReaderFilters(info.filters, assignments),
-                    ),
-            );
+      final LnReaderSourceSession session = await _lnReaderSession(sourceId);
+      final OnlineBrowseQuery browse;
+      if (query != null) {
+        browse = OnlineBrowseQuery.search(query);
+      } else if (assignments.isEmpty) {
+        // 与浏览页同口径：没动过筛选时让插件用它自己的默认值。
+        browse = OnlineBrowseQuery.listing(listing ?? 'popular');
+      } else {
+        session.filters = applyCtlLnReaderFilters(session.filters, assignments);
+        browse = OnlineBrowseQuery.listing(listing ?? 'popular').withFiltered();
+      }
+      final OnlineBrowsePageResult<LnReaderNovelItem> result = await session
+          .fetch(browse, page);
       return <String, Object?>{
         'kind': kind.name,
-        'source': plugin.id,
+        'source': session.plugin.id,
         'listing': query != null ? 'search' : (listing ?? 'popular'),
         'page': page,
         // LNReader 插件不报「还有下一页」：与浏览页同口径，一页有条目就认为还有。
-        'hasNextPage': items.isNotEmpty,
-        'items': <Map<String, Object?>>[
-          for (final LnReaderNovelItem item in items)
-            <String, Object?>{
-              'url': item.path,
-              'title': item.name,
-              'cover': item.cover,
-            },
-        ],
+        'hasNextPage': result.items.isNotEmpty,
+        'items': _itemsJson(session, result.items),
       };
     }
     if (listing != null && assignments.isNotEmpty) {
       throw const CtlFailure.badRequest('Mihon 的筛选只作用于搜索，不能与热门 / 最新同用');
     }
-    final MihonManager manager = await _mihon(kind);
-    final MihonSourceContext ctx = await _mihonContext(manager, sourceId);
+    final MihonSourceSession session = await _mihonSession(
+      await _mihon(kind),
+      sourceId,
+    );
     final bool search = query != null || assignments.isNotEmpty;
-    final List<MihonFilter> filters = search
-        ? applyCtlMihonFilters(
-            await _mihonDefaultFilters(manager, ctx),
-            assignments,
-          )
-        : const <MihonFilter>[];
-    final String text = query ?? '';
-    final List<MihonCatalogueEntry> items;
-    final bool hasNextPage;
-    if (kind == OnlineCtlKind.anime) {
-      final AnimeMihonRuntime runtime = manager.animeRuntime;
-      final MihonAnimePage response = await _mihonErrors(
-        () => search
-            ? runtime.searchAnime(
-                ctx.extension,
-                ctx.source,
-                page: page,
-                query: text,
-                filters: filters,
-                preferences: ctx.preferences,
-              )
-            : listing == 'latest'
-            ? runtime.getLatestAnime(
-                ctx.extension,
-                ctx.source,
-                page: page,
-                preferences: ctx.preferences,
-              )
-            : runtime.getPopularAnime(
-                ctx.extension,
-                ctx.source,
-                page: page,
-                preferences: ctx.preferences,
-              ),
-      );
-      items = response.items;
-      hasNextPage = response.hasNextPage;
+    final OnlineBrowseQuery browse;
+    if (search) {
+      session.filters = applyCtlMihonFilters(session.filters, assignments);
+      browse = OnlineBrowseQuery.search(query ?? '');
     } else {
-      final MihonRuntime runtime = manager.runtime;
-      final MihonMangaPage response = await _mihonErrors(
-        () => search
-            ? runtime.search(
-                ctx.extension,
-                ctx.source,
-                page: page,
-                query: text,
-                filters: filters,
-                preferences: ctx.preferences,
-              )
-            : listing == 'latest'
-            ? runtime.getLatest(
-                ctx.extension,
-                ctx.source,
-                page: page,
-                preferences: ctx.preferences,
-              )
-            : runtime.getPopular(
-                ctx.extension,
-                ctx.source,
-                page: page,
-                preferences: ctx.preferences,
-              ),
-      );
-      items = response.items;
-      hasNextPage = response.hasNextPage;
+      browse = OnlineBrowseQuery.listing(listing ?? 'popular');
     }
+    final OnlineBrowsePageResult<MihonCatalogueEntry> result =
+        await _mihonErrors(() => session.fetch(browse, page));
     return <String, Object?>{
-      ..._catalogueJson(kind, sourceId, page, items, hasNextPage),
+      ..._catalogueJson(kind, sourceId, page, session, result),
       'listing': search ? 'search' : (listing ?? 'popular'),
     };
   }
@@ -2191,7 +2064,7 @@ CtlOnlineTask startCtlNovelDownloadTask({
   final CtlOnlineTaskRegistry tasks =
       registry ?? CtlOnlineTaskRegistry.instance;
   final CtlOnlineTask task = tasks.start(
-    kind: OnlineCtlKind.novel.name,
+    kind: OnlineSourceKind.novel.name,
     title: novel.name,
     total: chapters.length,
   );

@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookDeleteFailure;
 
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
@@ -149,21 +150,21 @@ void main() {
     });
   });
 
-  group('OnlineCtlKind.parse', () {
+  group('OnlineSourceKind.parse', () {
     test('名字与别名', () {
-      expect(OnlineCtlKind.parse('manga'), OnlineCtlKind.manga);
-      expect(OnlineCtlKind.parse('Video'), OnlineCtlKind.anime);
-      expect(OnlineCtlKind.parse('anime'), OnlineCtlKind.anime);
-      expect(OnlineCtlKind.parse('book'), OnlineCtlKind.novel);
+      expect(parseOnlineSourceKind('manga'), OnlineSourceKind.manga);
+      expect(parseOnlineSourceKind('Video'), OnlineSourceKind.anime);
+      expect(parseOnlineSourceKind('anime'), OnlineSourceKind.anime);
+      expect(parseOnlineSourceKind('book'), OnlineSourceKind.novel);
       expect(
-        OnlineCtlKind.parse(null, fallback: OnlineCtlKind.novel),
-        OnlineCtlKind.novel,
+        parseOnlineSourceKind(null, fallback: OnlineSourceKind.novel),
+        OnlineSourceKind.novel,
       );
     });
 
     test('缺失 / 未知抛 400', () {
-      expect(() => OnlineCtlKind.parse(null), _badRequest());
-      expect(() => OnlineCtlKind.parse('music'), _badRequest());
+      expect(() => parseOnlineSourceKind(null), _badRequest());
+      expect(() => parseOnlineSourceKind('music'), _badRequest());
     });
   });
 

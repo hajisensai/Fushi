@@ -15,6 +15,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/library/online_manga_unavailable.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_source_session.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/utils/misc/bounded_concurrency.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -103,20 +105,20 @@ class MangaGlobalSearchRunner {
       switch (run.source) {
         case MihonGlobalSource(:final MangaOnlineSourceRow row):
           final MihonManager manager = _mihonManager!;
-          final MihonSourceContext context = await manager.contextForSource(
+          // 与源浏览页、AI 操作目录同一个取数会话：先取源的默认筛选再搜。
+          final MihonSourceSession session = MihonSourceSession.forRow(
+            manager,
             row,
           );
-          final MihonMangaPage page = await manager.runtime.search(
-            context.extension,
-            context.source,
-            page: 1,
-            query: query,
-            preferences: context.preferences,
-          );
+          await session.prepare();
+          final List<MihonManga> items = (await session.fetch(
+            OnlineBrowseQuery.search(query),
+            1,
+          )).items.whereType<MihonManga>().toList(growable: false);
           if (isCancelled()) return;
-          run.mihonContext = context;
-          run.mihonItems = page.items;
-          run.status = page.items.isEmpty
+          run.mihonContext = session.context;
+          run.mihonItems = items;
+          run.status = items.isEmpty
               ? MangaSearchRunStatus.empty
               : MangaSearchRunStatus.done;
       }

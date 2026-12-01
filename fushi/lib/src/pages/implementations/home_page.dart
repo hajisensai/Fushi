@@ -130,8 +130,7 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_sessio
     show MediaServerSession, MediaServerPlayRequest;
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_backends.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart'
-    show isVideoOnlineSourcesAvailable;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart'
     show MihonExtensionsPage;
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart'
@@ -2600,7 +2599,7 @@ class _HomePageState extends BasePageState<HomePage>
   }
 
   /// 作品详情页「获取途径」的生产装配。合规门在这里决定传不传某个渠道：
-  /// 在线源过 [isVideoOnlineSourcesAvailable]（onlineVideoSource + Mihon 宿主），
+  /// 在线源过 [OnlineSourceKind.anime.isAvailable]（onlineVideoSource + Mihon 宿主），
   /// BT 搜索过 [StoreRestrictedCapability.downloads]，关掉的渠道整组不出现。
   List<VideoAcquisitionChannelBackend> _videoWorkAcquisitionBackends(
     VideoDiscoveryItem item,
@@ -2610,7 +2609,7 @@ class _HomePageState extends BasePageState<HomePage>
         find: (VideoMediaReference reference) =>
             _findLibraryAcquisitionHit(item),
       ),
-      if (isVideoOnlineSourcesAvailable)
+      if (OnlineSourceKind.anime.isAvailable)
         OnlineSourceAcquisitionBackend(
           targets: () =>
               mihonAnimeAcquisitionTargets(appModelNoUpdate.animeMihonManager),

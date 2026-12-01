@@ -2,6 +2,7 @@ import 'dart:async' show unawaited;
 
 import 'package:flutter/widgets.dart';
 
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
 import 'package:fushi/src/models/app_model.dart';
@@ -18,13 +19,13 @@ import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
 /// 按钮整颗不渲染。
 ///
 /// [onlineDomain] 非空时，在线来源是否参与搜索与「来源」页签同一门
-/// （[visibleOnlineSourcesDomains]），在点击那一刻求值。
+/// （[visibleOnlineSourceKinds]），在点击那一刻求值。
 ValueChanged<String>? discoveryAiAcquireAction({
   required BuildContext context,
   required AppModel Function() readAppModel,
   required AiMediaAcquisitionDomain domain,
   required String domainLabel,
-  OnlineSourcesDomain? onlineDomain,
+  OnlineSourceKind? onlineDomain,
 }) {
   final AppModel appModel = readAppModel();
   final bool gates =
@@ -43,7 +44,7 @@ ValueChanged<String>? discoveryAiAcquireAction({
         domainLabel: domainLabel,
         includeOnlineSources:
             onlineDomain != null &&
-            visibleOnlineSourcesDomains(
+            visibleOnlineSourceKinds(
               current.moduleVisibility,
             ).contains(onlineDomain),
         initialQuery: query,

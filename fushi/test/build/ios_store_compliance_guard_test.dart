@@ -203,10 +203,7 @@ void main() {
       );
       expect(
         reader,
-        contains(
-          'finalboolonline=isOnlineSourcesDomainAvailable('
-          'OnlineSourcesDomain.novel,);',
-        ),
+        contains('finalboolonline=OnlineSourceKind.novel.isDomainAvailable;'),
         reason: '书架来源 / 扩展必须问小说在线源的合规 + 平台门。',
       );
       for (final String kind in <String>['onlineSources', 'extensions']) {
@@ -274,7 +271,7 @@ void main() {
         expect(
           manga,
           contains(
-            'if(isOnlineSourcesDomainAvailable(OnlineSourcesDomain.manga))'
+            'if(OnlineSourceKind.manga.isDomainAvailable)'
             'MediaLibraryViewSpec(kind:MediaLibraryViewKind.$kind,',
           ),
           reason: '漫画「$kind」视图必须挂在在线漫画源合规门后。',
@@ -295,10 +292,7 @@ void main() {
       );
       expect(
         video,
-        contains(
-          'finalboolonline=isOnlineSourcesDomainAvailable('
-          'OnlineSourcesDomain.video,);',
-        ),
+        contains('finalboolonline=OnlineSourceKind.anime.isDomainAvailable;'),
       );
       for (final String section in <String>['onlineSources', 'extensions']) {
         expect(
@@ -373,7 +367,7 @@ void main() {
         expectAllGated(
           manga,
           'MediaLibraryViewSpec(kind:MediaLibraryViewKind.$kind,',
-          'if(isOnlineSourcesDomainAvailable(OnlineSourcesDomain.manga))',
+          'if(OnlineSourceKind.manga.isDomainAvailable)',
         );
         expectAllGated(
           video,
@@ -693,7 +687,7 @@ void main() {
           read('lib/src/pages/implementations/browse_online_sources_view.dart'),
         ),
         contains(
-          'OnlineSourcesDomain.manga=>'
+          'OnlineSourceKind.manga=>'
           'StoreRestrictedCapability.onlineMangaSource.isAvailable,',
         ),
         // 漫画域只问合规门、不再叠 Mihon 宿主门：内置 mokuro.moe 不需要扩展宿主，
@@ -836,17 +830,25 @@ void main() {
     });
 
     test('视频在线源三段（Aniyomi，浏览模块）由 onlineVideoSource 门控', () {
-      // 判据只写在 video_online_sources_gate.dart 一处（合规门 + 运行时平台门），
+      // 判据只写在 OnlineSourceKind.availability 一处（合规门 × 运行时平台门），
       // 浏览页只问它——这条边界失效是静默的（本地与 CI 全绿、上架才被拒）。
       final String gate = compactCode(
-        read('lib/src/media/video/online/video_online_sources_gate.dart'),
+        read('lib/src/media/online/host/online_source_kind.dart'),
       );
       expect(
         gate,
-        contains(
-          'boolgetisVideoOnlineSourcesAvailable=>'
-          'StoreRestrictedCapability.onlineVideoSource.isAvailable&&'
-          'MihonRuntimeFactory.isSupported;',
+        allOf(
+          contains(
+            'anime(capability:StoreRestrictedCapability.onlineVideoSource,',
+          ),
+          contains(
+            'if(!capability.isAvailable){'
+            'returnOnlineSourceAvailability.storeRestricted;}',
+          ),
+          contains(
+            'OnlineSourceKind.manga||'
+            'OnlineSourceKind.anime=>MihonRuntimeFactory.isSupported,',
+          ),
         ),
       );
       expect(
@@ -863,13 +865,15 @@ void main() {
         sources,
         contains(
           'MihonManager?get_animeManager=>'
-          'isVideoOnlineSourcesAvailable?_appModel.animeMihonManager:null;',
+          'OnlineSourceKind.anime.isAvailable?_appModel.animeMihonManager:null;',
         ),
         reason: '浏览页取 animeMihonManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
       expect(
         sources,
-        contains('OnlineSourcesDomain.video=>isVideoOnlineSourcesAvailable,'),
+        contains(
+          'if(visibility.isEnabled(domain.module)&&domain.isDomainAvailable)',
+        ),
         reason: '浏览页签是否出现视频域也问同一道门。',
       );
       expect(
@@ -893,7 +897,7 @@ void main() {
         read('lib/src/pages/implementations/video_fushi_page.dart'),
       );
       const String gate =
-          'if(!isVideoOnlineSourcesAvailable){'
+          'if(!OnlineSourceKind.anime.isAvailable){'
           'throwconstAnimeSourceLaunchUnavailable(';
       const String use = 'manager:appModel.animeMihonManager,';
       expect(page, contains(gate));
@@ -933,14 +937,14 @@ void main() {
     test('收藏跳回在线源集时，重建客户端挂在同一道门后', () {
       // 在线源收藏（originSourceId = anime-source:…）经同步出现在任何平台上；收藏夹 /
       // 手机遥控跳回它时若在门外取扩展 manager，iOS 上就会起在线源宿主。真实来源只在
-      // AppModel 装配一处，门的判据由 live 工厂接 isVideoOnlineSourcesAvailable，
+      // AppModel 装配一处，门的判据由 live 工厂接 OnlineSourceKind.anime.isAvailable，
       // 解析器先问门、门不过不碰 onlineEpisode。
       final String resolver = compactCode(
         read('lib/src/media/favorites/favorite_video_origin.dart'),
       );
       expect(
         resolver,
-        contains('onlineSourcesAvailable:isVideoOnlineSourcesAvailable,'),
+        contains('onlineSourcesAvailable:OnlineSourceKind.anime.isAvailable,'),
       );
       const String gate =
           'if(!sources.onlineSourcesAvailable){'
@@ -961,14 +965,15 @@ void main() {
 
     test('小说源三段（LNReader，浏览模块）由 onlineNovelSource 门控', () {
       final String gate = compactCode(
-        read('lib/src/media/novel/online/novel_online_sources_gate.dart'),
+        read('lib/src/media/online/host/online_source_kind.dart'),
       );
       expect(
         gate,
-        contains(
-          'boolgetisNovelOnlineSourcesAvailable=>'
-          'StoreRestrictedCapability.onlineNovelSource.isAvailable&&'
-          'isLnReaderRuntimeSupported;',
+        allOf(
+          contains(
+            'novel(capability:StoreRestrictedCapability.onlineNovelSource,',
+          ),
+          contains('OnlineSourceKind.novel=>_lnReaderRuntimeSupported,'),
         ),
       );
       expect(
@@ -990,13 +995,9 @@ void main() {
         sources,
         contains(
           'LnReaderManager?get_novelManager=>'
-          'isNovelOnlineSourcesAvailable?_appModel.lnReaderManager:null;',
+          'OnlineSourceKind.novel.isAvailable?_appModel.lnReaderManager:null;',
         ),
         reason: '浏览页取 lnReaderManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
-      );
-      expect(
-        sources,
-        contains('OnlineSourcesDomain.novel=>isNovelOnlineSourcesAvailable,'),
       );
       expect(
         sources,
@@ -1011,8 +1012,8 @@ void main() {
       expect(
         onlineBook,
         contains(
-          'if(!(onlineSourcesAvailable??isNovelOnlineSourcesAvailable))'
-          'returnnull;',
+          'if(!(onlineSourcesAvailable??OnlineSourceKind.novel.isAvailable))'
+          '{returnnull;}',
         ),
         reason: '阅读器开在线书时取 lnReaderManager 必须先过在线小说门。',
       );

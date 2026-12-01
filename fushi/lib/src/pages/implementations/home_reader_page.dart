@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/types/reader_media_type.dart';
 import 'package:fushi/src/pages/base_tab_page.dart';
@@ -51,9 +52,7 @@ class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
   /// （[userServerDiscoverViewAvailable]，2026-10-27 用户拍板）。
   @override
   Widget build(BuildContext context) {
-    final bool online = isOnlineSourcesDomainAvailable(
-      OnlineSourcesDomain.novel,
-    );
+    final bool online = OnlineSourceKind.novel.isDomainAvailable;
     final bool mediaServers = ref.watch(
       userMediaServersAvailableProvider(UserMediaServersDomain.book),
     );
@@ -94,7 +93,7 @@ class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
                     readAppModel: () => appModelNoUpdate,
                     domain: AiMediaAcquisitionDomain.novel,
                     domainLabel: t.books,
-                    onlineDomain: OnlineSourcesDomain.novel,
+                    onlineDomain: OnlineSourceKind.novel,
                   ),
                   onManageSources: discoveryManageSourcesAction(
                     context: context,
@@ -122,7 +121,7 @@ class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
             label: t.library_view_sources,
             builder: (BuildContext context, Widget navigation) =>
                 LibraryOnlineSourcesView(
-                  domain: OnlineSourcesDomain.novel,
+                  domain: OnlineSourceKind.novel,
                   section: OnlineSourcesSection.sources,
                   navigation: navigation,
                 ),
@@ -135,7 +134,7 @@ class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
             label: t.media_import_segment_extensions,
             builder: (BuildContext context, Widget navigation) =>
                 LibraryOnlineSourcesView(
-                  domain: OnlineSourcesDomain.novel,
+                  domain: OnlineSourceKind.novel,
                   section: OnlineSourcesSection.extensions,
                   navigation: navigation,
                 ),

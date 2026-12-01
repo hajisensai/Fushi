@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_installed_sources_section.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_catalog_view.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart';
@@ -41,7 +41,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 ///
 /// 平台差异只在**内容**：没有 Mihon 扩展宿主的平台渲染不可用提示。
 /// `AppModel.mihonManager` 在这些平台会抛 [UnsupportedError]，故一切读它的路径
-/// 都必须先过 [MihonRuntimeFactory.isSupported]。iOS 上整个「浏览」模块不存在
+/// 都必须先过 [OnlineSourceKind.manga] 的 [OnlineSourceKind.isAvailable]。iOS 上整个「浏览」模块不存在
 /// （[StoreRestrictedCapability.onlineMangaSource]），这里再判一次只是纵深防御。
 class MangaOnlineSourcesView extends ConsumerStatefulWidget {
   const MangaOnlineSourcesView({required this.section, super.key});
@@ -61,7 +61,7 @@ class _MangaOnlineSourcesViewState
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!MihonRuntimeFactory.isSupported) return;
+    if (!OnlineSourceKind.manga.isAvailable) return;
     final MihonManager manager = ref.read(appProvider).mihonManager;
     if (identical(manager, _manager)) return;
     _manager?.removeListener(_changed);
@@ -152,7 +152,7 @@ class _MangaOnlineSourcesViewState
             onOpenSource: _openMihonSource,
             emptyLabel: t.manga_online_sources_empty,
             onBrowseExtensions: () =>
-                openOnlineSourceExtensions(context, OnlineSourcesDomain.manga),
+                openOnlineSourceExtensions(context, OnlineSourceKind.manga),
           )
         else if (onlineSourcesAvailable)
           SliverToBoxAdapter(
@@ -172,7 +172,7 @@ class _MangaOnlineSourcesViewState
           key: ValueKey<String>('manga_mihon_extensions_${section.name}'),
           embedded: true,
           onOpenStores: section == OnlineSourcesSection.extensions
-              ? () => openOnlineSourceStores(context, OnlineSourcesDomain.manga)
+              ? () => openOnlineSourceStores(context, OnlineSourceKind.manga)
               : null,
           sections: <MihonExtensionsSection>[
             if (section == OnlineSourcesSection.stores)

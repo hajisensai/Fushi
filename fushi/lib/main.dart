@@ -1479,7 +1479,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     // 桌面 Mihon sidecar 是无头 JVM，被 Cloudflare 拦下时由宿主弹 WebView 解题；
     // Android 有自己的 CloudflareChallengeActivity，不走这条。
-    if (MihonRuntimeFactory.isSupported && !Platform.isAndroid) {
+    if (MihonRuntimeFactory.usesDesktopSidecar) {
       installMihonCloudflareResolver(ref.read(appProvider).navigatorKey);
     }
     // 发现页直链下载撞上下载网关的人机验证（BUG-4354）时，由宿主弹 WebView 解题。

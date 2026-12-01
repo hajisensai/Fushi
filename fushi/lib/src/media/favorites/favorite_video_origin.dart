@@ -26,8 +26,7 @@ import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
 import 'package:fushi/src/media/video/online/anime_source_launch.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart'
     show AnimeSourceVideoClient, kAnimeSourceVideoIdPrefix;
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart'
-    show isVideoOnlineSourcesAvailable;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/sync/cloud_remote_video_client.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_library_cache.dart';
@@ -136,7 +135,7 @@ final class FavoriteVideoOriginSources {
       },
       // 合规门 + 运行时平台门：iOS 不带在线源宿主、没有 Mihon 宿主的平台不起
       // 宿主（与播放页重开入库在线行同一判据）。
-      onlineSourcesAvailable: isVideoOnlineSourcesAvailable,
+      onlineSourcesAvailable: OnlineSourceKind.anime.isAvailable,
       onlineEpisode: (AnimeSourceBookSpec spec, String bookUid) async {
         final ({AnimeSourceVideoClient client, RemoteVideoInfo info}) launch =
             await buildAnimeSourceEpisodeLaunch(
@@ -160,7 +159,7 @@ final class FavoriteVideoOriginSources {
   /// 或现在用的不是这种云盘。
   final Future<FavoriteRemoteVideoLibrary?> Function(String sourceId) cloud;
 
-  /// 本机能不能跑在线视频源（[isVideoOnlineSourcesAvailable]：iOS 商店合规不带在线源
+  /// 本机能不能跑在线视频源（[OnlineSourceKind.anime.isAvailable]：iOS 商店合规不带在线源
   /// 宿主，或平台没有 Mihon 宿主）。为假时在线源收藏一律
   /// [FavoriteVideoOriginFailure.onlineSourceUnsupported]，不碰 [onlineEpisode]——
   /// 门外取扩展 manager 会在不该有宿主的平台上起宿主。

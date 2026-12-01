@@ -11,6 +11,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_source_session.dart';
 import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 
@@ -64,15 +65,11 @@ launchAnimeSourceMembers({
   // 联网刷新仓库索引（慢网 / 仓库站点不通时一挂就是几十秒），扩展装没装跟它无关。
   // 真实 app 里 manager 首次取用时已在后台跑 initialise，这里不等它。
   await manager.reload();
-  MangaOnlineSourceRow? sourceRow;
-  for (final MangaOnlineSourceRow candidate in manager.sources) {
-    if (candidate.extensionPackage == spec.extensionPackage &&
-        candidate.sourceId == spec.sourceId &&
-        candidate.enabled) {
-      sourceRow = candidate;
-      break;
-    }
-  }
+  final MangaOnlineSourceRow? sourceRow = findEnabledMihonSource(
+    manager,
+    extensionPackage: spec.extensionPackage,
+    sourceId: spec.sourceId,
+  );
   if (sourceRow == null) {
     throw AnimeSourceLaunchUnavailable(
       'extension ${spec.extensionPackage} / source ${spec.sourceId} '

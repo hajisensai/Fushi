@@ -55,8 +55,7 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/update_probes.dart';
 import 'package:fushi/src/updates/video_library_update_probe.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart'
-    show isVideoOnlineSourcesAvailable;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/favorites/favorite_video_origin.dart'
     show FavoriteVideoOriginSources;
 import 'package:fushi/src/sync/remote_library_cache.dart'
@@ -2519,7 +2518,7 @@ class AppModel
           loadMediaServers: SyncRepository(database).getMediaServers,
           // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）；平台 / 合规门外
           // 恒为 null。
-          animeManager: isVideoOnlineSourcesAvailable
+          animeManager: OnlineSourceKind.anime.isAvailable
               ? _animeMihonManager
               : null,
         ),
@@ -8870,7 +8869,7 @@ class AppModel
 
   /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
   /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
-  /// 扩展 manager 只在解析器过了 [isVideoOnlineSourcesAvailable] 门、真要重建在线集
+  /// 扩展 manager 只在解析器过了 [OnlineSourceKind.anime.isAvailable] 门、真要重建在线集
   /// 时才取（门外取会在 iOS / 没有 Mihon 宿主的平台上起宿主）；字幕语言与在线作品页
   /// 同一条链；[cache] 是库页的远端清单缓存。
   FavoriteVideoOriginSources favoriteVideoOriginSources({
@@ -8914,14 +8913,10 @@ class AppModel
       MihonMediaKind.anime => _animeMihonManager,
     };
     if (existing != null) return existing;
-    if (!mihonExtensionAutoUpdate || !MihonRuntimeFactory.isSupported) {
+    if (!mihonExtensionAutoUpdate ||
+        !OnlineSourceKind.ofMihon(kind).isAvailable) {
       return null;
     }
-    final StoreRestrictedCapability capability = switch (kind) {
-      MihonMediaKind.manga => StoreRestrictedCapability.onlineMangaSource,
-      MihonMediaKind.anime => StoreRestrictedCapability.onlineVideoSource,
-    };
-    if (!capability.isAvailable) return null;
     final List<MangaExtensionRow> installed = await database.getMangaExtensions(
       mediaKind: kind.dbValue,
     );
@@ -9031,7 +9026,7 @@ class AppModel
 
   /// 小说在线源（LNReader 插件）管理器。按首次访问懒建，只有进入书的「导入」
   /// 视图在线源三段才会碰；插件运行时（headless WebView）更要等第一次真正调用
-  /// 插件才起。平台门在 [isNovelOnlineSourcesAvailable]，没过门的平台别来取。
+  /// 插件才起。平台门在 [OnlineSourceKind.novel.isAvailable]，没过门的平台别来取。
   late final OwnedSlot<LnReaderManager> _lnReaderManagerSlot =
       OwnedSlot<LnReaderManager>(
         'lnReaderManager',
