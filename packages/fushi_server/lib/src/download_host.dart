@@ -191,8 +191,10 @@ class ServerDownloadHost implements HostDownloadHost {
   /// resume 保留集合 = 本机任务行 ∪ 这些租约，否则重启剪枝会删掉远程任务。
   late final PeerTorrentLeaseStore peerTorrentLeases = PeerTorrentLeaseStore(
     File(p.join(paths.torrentResume.parent.path, kPeerTorrentLeaseFileName)),
-    // 租约一变就重报全量并推给宿主：宿主自己的维护时钟按登记剪枝，不能等下一轮。
-    onChanged: (Set<String> _) => _publishTorrentRetention(),
+    // 租约一变就把租约这一类持有者的全量记进登记并推给宿主：宿主自己的维护时钟按登记
+    // 剪枝，不能等下一轮。租约表交来的就是全量，不回头重读。
+    onChanged: (Set<String> hashes) =>
+        _reportTorrentRetention(TorrentRetentionHolder.peerLeases, hashes),
   );
 
   /// 远程任务允许落盘的根：本机下载根 + `torrent.peer_roots`（典型：挂载进来的
@@ -365,15 +367,30 @@ class ServerDownloadHost implements HostDownloadHost {
     return true;
   }
 
-  /// 两类持有者重报全量并推给在跑的宿主（没有会话时什么也不做，不为此拉起引擎；
-  /// 下次打开按当时的登记恢复）。维护扫描与 resume 周期落盘是宿主自己的时钟
-  /// （[EmbeddedTorrentHost.runMaintenance]），这里只负责登记跟上变更。
-  Future<void> _publishTorrentRetention() {
+  /// 一类持有者报了自己的全量（下载运行时的保留集合观察 / 租约表），记进登记并推给在跑
+  /// 的宿主。
+  Future<void> _reportTorrentRetention(
+    TorrentRetentionHolder holder,
+    Set<String> hashes,
+  ) {
+    _torrentRetention.report(holder, hashes);
+    return _publishTorrentRetention(() async => _torrentRetention.current);
+  }
+
+  /// 把 [retention] 给出的保留集合按序推给在跑的宿主（没有会话时什么也不做，不为此拉起
+  /// 引擎；下次打开按当时的登记恢复）。维护扫描与 resume 周期落盘是宿主自己的时钟
+  /// （[EmbeddedTorrentHost.runMaintenance]），这里只负责登记跟上变更。默认两类持有者都
+  /// 按库重读（投递后的 checkpoint 要在强制落盘前确认登记已含新任务）。
+  Future<void> _publishTorrentRetention([
+    Future<TorrentRetention> Function()? retention,
+  ]) {
+    final Future<TorrentRetention> Function() read =
+        retention ?? _refreshTorrentRetention;
     final Future<void> next = _retentionPublishes.then((_) async {
       final EmbeddedTorrentHostClient? host = _embedded.current;
       if (host == null) return;
       try {
-        await host.publishRetention(await _refreshTorrentRetention());
+        await host.publishRetention(await read());
       } on Object catch (e, st) {
         engineLog.log('ServerDownloadHost.publishTorrentRetention', e, st);
       }
@@ -382,12 +399,12 @@ class ServerDownloadHost implements HostDownloadHost {
     return next;
   }
 
-  /// `torrent.engine` 三态 → 实际后端：与 app 的就绪判据同一条规则
-  /// （[readyTorrentBackend]：选中的内置引擎不可用时退到配好了的 qB）。探测只加载
-  /// 库、不建 session。
+  /// `torrent.engine` 三态 → 新任务落在哪个后端：与 app 的落点 / 就绪判据同一条规则
+  /// （[resolveTorrentBackendForPlacement]：显式选的后端不可用就是不可用，只有 `auto`
+  /// 在内置引擎不可用时退到配好了的 qB）。探测只加载库、不建 session。
   String? _resolveEngine() {
     if (backendOverride != null) return ServerConfig.torrentEngineEmbedded;
-    return readyTorrentBackend(
+    return resolveTorrentBackendForPlacement(
       _torrentConfig(config.torrentEngine),
       _backends.availability,
     );
@@ -481,30 +498,35 @@ class ServerDownloadHost implements HostDownloadHost {
     ),
     // 目标来源失效的任务重试时改绑到服务端自己的下载来源（BUG-2755）。
     defaultTargetSourceId: () async => _sourceId,
-    embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
-      _checkpointEmbedded,
+    pipelineHooks: VideoDownloadPipelineHooks(
+      embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
+        _checkpointEmbedded,
+      ),
+      downloadOnlyCompleted:
+          const HostNotYetWired<DownloadOnlyCompletedHandler>(
+            '有声书「只下载」完成后的转录后入库队列：服务端没有转录队列'
+            '（server-parity-gaps.md「Download runtime」）',
+          ),
+      updateFeed: const HostNotApplicable<UpdateFeedPublisher>(
+        '更新提醒是 app 的通知 / 首页卡片；服务端没有界面可投递',
+      ),
+      discArtwork: const HostNotYetWired<DiscCollectionReadyHook>(
+        '原盘盘面图写入走 app 的 MediaCoverService（server-parity-gaps.md「Download runtime」）；'
+        '合集照常入库，回落刮削图',
+      ),
+      releaseAudio: const HostNotYetWired<DownloadReleaseAudioHandOff>(
+        '服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」）',
+      ),
+      releaseCompanionsRelocated:
+          const HostNotYetWired<DownloadReleaseCompanionsRelocated>(
+            '服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」）',
+          ),
     ),
-    retentionRefresh: HostProvided<DownloadRetentionRefresh>(
-      _publishTorrentRetention,
+    // 保留集合本身变了才报（引擎运行时从任务表 / 来源表观察派生，与 app 同一个信号源）。
+    downloadJobRetention: HostProvided<DownloadJobRetentionReport>(
+      (Set<String> hashes) =>
+          _reportTorrentRetention(TorrentRetentionHolder.downloadJobs, hashes),
     ),
-    downloadOnlyCompleted: const HostNotYetWired<DownloadOnlyCompletedHandler>(
-      '有声书「只下载」完成后的转录后入库队列：服务端没有转录队列'
-      '（server-parity-gaps.md「Download runtime」）',
-    ),
-    updateFeed: const HostNotApplicable<UpdateFeedPublisher>(
-      '更新提醒是 app 的通知 / 首页卡片；服务端没有界面可投递',
-    ),
-    discArtwork: const HostNotYetWired<DiscCollectionReadyHook>(
-      '原盘盘面图写入走 app 的 MediaCoverService（server-parity-gaps.md「Download runtime」）；'
-      '合集照常入库，回落刮削图',
-    ),
-    releaseAudio: const HostNotYetWired<DownloadReleaseAudioHandOff>(
-      '服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」）',
-    ),
-    releaseCompanionsRelocated:
-        const HostNotYetWired<DownloadReleaseCompanionsRelocated>(
-          '服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」）',
-        ),
   );
 
   /// 内置引擎接到新任务后：保留集合按库刷新、强制落一次 resume——进程在下一次周期保存

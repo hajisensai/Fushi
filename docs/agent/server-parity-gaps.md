@@ -72,10 +72,16 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 <!-- END GENERATED: server-engine-host-bindings -->
 
 Download runtime (`DownloadRuntimeAssembly`, the dependencies `ServerDownloadHost` hands to the
-engine's `DownloadRuntime`; the app's assembly in `AppModel` provides every slot). Both hosts
-build the download pipeline and subscriptions only through `DownloadRuntime.start`
-(`download_runtime_assembly_guard_test.dart`), and the backend choice and construction come
-from `torrent_backend_selection.dart` on both sides. Preference switches the runtime reads
+engine's `DownloadRuntime`; the app's assembly in `AppModel` provides every slot). The pipeline's
+host capabilities are `VideoDownloadPipelineHooks` (also `@hostAssembly`, required by the pipeline
+constructor), so a new pipeline hook breaks both assemblies and every test until it is spelled
+out. Both hosts build the download pipeline and subscriptions only through `DownloadRuntime.start`
+(`download_runtime_assembly_guard_test.dart`), and the backend choice (one placement rule,
+`resolveTorrentBackendForPlacement`: an explicitly chosen backend that is unavailable is
+unavailable, only `auto` falls back to qBittorrent) and construction come from
+`torrent_backend_selection.dart` on both sides. Tracker subscription (auto-add trackers from a
+public list) is on by default on both sides; the server switch is `torrent.tracker_subscription`
+/ `torrent.tracker_subscription_url` (yaml, admin API, WebUI). Preference switches the runtime reads
 itself from the shared `preferences` table (skip extras, subscription auto-disable) are not
 slots: they work the same on the server.
 
@@ -128,7 +134,7 @@ transfer, live positions), each holding its own dependencies; a module whose dep
 missing is not constructed, and `LibraryHostModules` lists which ones exist. Nothing throws
 `UnsupportedError` at request time (`local_library_host_assembly_guard_test.dart`).
 
-Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`, `DownloadRuntimeAssembly`,
+Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`, `DownloadRuntimeAssembly`, `VideoDownloadPipelineHooks`,
 `FushiHostAssembly`, `LibraryHostModules`, `LibraryHostDependencies`, `EngineHostBindings`,
 `AppHostServices`, `AppLibraryHost`, `InterconnectHostRuntime`, the library modules) is checked
 by shape by the fushi_lints rule `fushi_host_assembly_shape` (AST and resolved elements, so

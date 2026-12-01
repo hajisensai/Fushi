@@ -75,6 +75,7 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/host_slot.dart';
 
 enum VideoDownloadSubtitlePolicy { none, bestEffort, required }
 
@@ -941,6 +942,58 @@ Future<Set<String>> loadEmbeddedTorrentResumeIds(FushiDatabase database) async {
   );
 }
 
+/// [loadEmbeddedTorrentResumeIds] 的变更流：任务表或来源表变了就按同一判据
+/// （[legacyEmbeddedTorrentResumeIds]）从观察交来的行重算，**集合真变了才发**。
+///
+/// 下载中的任务每轮都写行（进度、观察到的落盘路径、租约认领 / 续期），但这些写入
+/// 不改变哪些行持有哪颗种子；保留登记只关心集合本身，所以这里按集合相等去重，进度
+/// 写入不会一路传到宿主（BUG-5692）。订阅一开始两张表各交一次快照后发首个集合。
+Stream<Set<String>> watchEmbeddedTorrentResumeIds(FushiDatabase database) {
+  late final StreamController<Set<String>> controller;
+  StreamSubscription<List<VideoDownloadJobRow>>? jobsWatch;
+  StreamSubscription<Set<int>>? sourcesWatch;
+  List<VideoDownloadJobRow>? jobs;
+  Set<int>? liveSourceIds;
+  Set<String>? published;
+  void derive() {
+    final List<VideoDownloadJobRow>? currentJobs = jobs;
+    final Set<int>? currentSources = liveSourceIds;
+    if (currentJobs == null || currentSources == null) return;
+    final Set<String> ids = legacyEmbeddedTorrentResumeIds(
+      currentJobs,
+      liveSourceIds: currentSources,
+    );
+    final Set<String>? previous = published;
+    if (previous != null &&
+        previous.length == ids.length &&
+        previous.containsAll(ids)) {
+      return;
+    }
+    published = ids;
+    controller.add(Set<String>.unmodifiable(ids));
+  }
+
+  controller = StreamController<Set<String>>(
+    onListen: () {
+      jobsWatch = database.watchVideoDownloadJobs().listen((
+        List<VideoDownloadJobRow> rows,
+      ) {
+        jobs = rows;
+        derive();
+      }, onError: controller.addError);
+      sourcesWatch = database.watchMediaSourceIds().listen((Set<int> ids) {
+        liveSourceIds = ids;
+        derive();
+      }, onError: controller.addError);
+    },
+    onCancel: () async {
+      await jobsWatch?.cancel();
+      await sourcesWatch?.cancel();
+    },
+  );
+  return controller.stream;
+}
+
 class VideoDownloadPipelineActionRequired implements Exception {
   const VideoDownloadPipelineActionRequired(this.message);
 
@@ -1083,13 +1136,86 @@ abstract interface class VideoDownloadTaskSnapshotSource {
   void refreshTaskSnapshots();
 }
 
+/// 内置引擎接到一个新任务之后的 resume checkpoint（保留集合按库刷新 + 强制落盘）。
+typedef DownloadEmbeddedCheckpoint =
+    Future<void> Function(VideoDownloadJobRow job);
+
+/// 「只下载」任务完成后的后续（有声书：排进转录后入库队列）。
+typedef DownloadOnlyCompletedHandler =
+    Future<void> Function(DiscoveryMediaKind kind, List<String> paths);
+
+/// 发布里随附的纯音频（CD / OST）交给音乐库。
+typedef DownloadReleaseAudioHandOff =
+    Future<void> Function(MediaSourceRow source, List<String> audioPaths);
+
+/// 存量补搬把外挂件搬走后，按搬走前的路径重扫所在音乐来源。
+typedef DownloadReleaseCompanionsRelocated =
+    Future<void> Function(List<String> movedFromPaths);
+
+/// 管线向宿主要的能力（架构重构 N4，审计 app-server-download-runtime-fork）。
+///
+/// 以前这些是管线构造器上的可空钩子：管线加一个钩子，宿主不接也编得过，服务端于是静默缺
+/// 功能。现在它们是这一个 `@hostAssembly` 类的 required [HostSlot]：管线新增一项能力 = 这里
+/// 加一个槽位，下载运行时的两处宿主装配（app / fushi_server）和所有测试一起编不过，必须
+/// 明说「接了 / 不适用 / 未接」。没接的那些由 [slots] 列出，`server-parity-gaps.md` 的
+/// 下载运行时钩子表由它生成。
+@hostAssembly
+final class VideoDownloadPipelineHooks {
+  const VideoDownloadPipelineHooks({
+    required this.embeddedCheckpoint,
+    required this.downloadOnlyCompleted,
+    required this.updateFeed,
+    required this.discArtwork,
+    required this.releaseAudio,
+    required this.releaseCompanionsRelocated,
+  });
+
+  /// 内置引擎接到新任务后的 resume checkpoint：流水线等它跑完才把 `stage=download`
+  /// 写进库（进程在下一次周期保存前被杀，刚投递的任务也能续传）。
+  final HostSlot<DownloadEmbeddedCheckpoint> embeddedCheckpoint;
+
+  /// 「只下载」任务（`download-only-<域>` 策略，如 CoreAudio/TMW 合集单卷）完成之后调一次：
+  /// 参数是该任务落盘的已选文件绝对路径。这类任务不能改走 importAfterDownload（同包多卷的
+  /// 种子槽位接力挂在「只下载」上），宿主要在下完后做的事（有声书：排进转录后入库队列）从
+  /// 这里接。此刻任务已经完成并落库，端口抛的异常只记日志、不回滚任务。
+  final HostSlot<DownloadOnlyCompletedHandler> downloadOnlyCompleted;
+
+  /// 订阅新集等更新提醒的投递口（app：UpdateFeedService）。
+  final HostSlot<UpdateFeedPublisher> updateFeed;
+
+  /// 下载的原盘入库后、盘合集就绪时调用（BUG-4245）：补盘面图（与扫描导入同一份）。没接 =
+  /// 合集照常入库，回落刮削图。
+  final HostSlot<DiscCollectionReadyHook> discArtwork;
+
+  /// 任务入库后，种子里随发布的纯音频（BD 附带的 CD / OST / 特典 CD）交给音乐库：参数是任务的
+  /// 受管视频来源和这些音频在本机的绝对路径（[videoDownloadJobReleaseAudioPaths]）。下载入库
+  /// 不走来源扫描，不交接的话新下载发布里的 CD 永远进不了音乐库。端口抛的异常只记日志，不回滚
+  /// 入库（[VideoDownloadPipelineService.replayReleaseAudioHandOff] 还会再交一次）。
+  final HostSlot<DownloadReleaseAudioHandOff> releaseAudio;
+
+  /// 存量补搬（[VideoDownloadPipelineService.relocateStrandedReleaseCompanions]）把外挂件从原
+  /// 发布目录搬走后调用，参数是它们**搬走前**的本机绝对路径：宿主据此重扫那些曲目所在的音乐
+  /// 来源，把已不在的曲目对账掉。抛错只记日志。
+  final HostSlot<DownloadReleaseCompanionsRelocated> releaseCompanionsRelocated;
+
+  /// 全部槽位（钩子表由其中没接的那些生成）。
+  List<HostSlotEntry> get slots => <HostSlotEntry>[
+    HostSlotEntry('embeddedCheckpoint', embeddedCheckpoint),
+    HostSlotEntry('downloadOnlyCompleted', downloadOnlyCompleted),
+    HostSlotEntry('updateFeed', updateFeed),
+    HostSlotEntry('discArtwork', discArtwork),
+    HostSlotEntry('releaseAudio', releaseAudio),
+    HostSlotEntry('releaseCompanionsRelocated', releaseCompanionsRelocated),
+  ];
+}
+
 class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   VideoDownloadPipelineService({
     required this.database,
     required this.resourceRegistry,
     required this.backendResolver,
     required this.scrapeCoordinator,
-    this.onBackendTaskAdded,
+    required this.hooks,
     VideoSubtitleRegistry? subtitleRegistry,
     VideoSubtitleRegistrySource? subtitleRegistrySource,
     this.subtitleAligner,
@@ -1097,20 +1223,15 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     VideoDownloadSubtitleLanguagesReader? subtitleLanguages,
     this.subtitleLanguageResolver,
     this.discoveryImporter,
-    this.onDownloadOnlyCompleted,
     this.manualTorrentDirectory,
     Iterable<String>? preferredSubtitleLanguages,
     String? workerId,
     this.pollInterval = const Duration(seconds: 5),
     this.leaseDuration = const Duration(minutes: 2),
-    this.updateFeed,
     VideoCoverExtractor? coverExtractor,
     this.videoCoversDirectory,
     this.skipDownloadExtras,
     this.defaultTargetSourceId,
-    this.onDiscCollectionImported,
-    this.onReleaseAudioImported,
-    this.onReleaseCompanionsRelocated,
     DateTime Function()? now,
   }) : assert(
          subtitleRegistry == null || subtitleRegistrySource == null,
@@ -1173,46 +1294,16 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   final VideoDownloadSubtitleLanguageResolver? subtitleLanguageResolver;
   final VideoDownloadBackendResolver backendResolver;
   final VideoSourceScrapeCoordinator scrapeCoordinator;
-  final Future<void> Function(VideoDownloadJobRow job)? onBackendTaskAdded;
+
+  /// 宿主能力钩子（[VideoDownloadPipelineHooks]：全部 required，没有的写明原因）。
+  final VideoDownloadPipelineHooks hooks;
 
   /// 见 [VideoDownloadDiscoveryImporter]。
   final VideoDownloadDiscoveryImporter? discoveryImporter;
 
-  /// 「只下载」任务（`download-only-<域>` 策略，如 CoreAudio/TMW 合集单卷）完成
-  /// 之后调一次：参数是该任务落盘的已选文件绝对路径。这类任务不能改走
-  /// importAfterDownload（同包多卷的种子槽位接力挂在「只下载」上），宿主要在
-  /// 下完后做的事（有声书：排进转录后入库队列）从这里接。
-  ///
-  /// 此刻任务已经完成并落库，端口抛的异常只记日志、不回滚任务——下载本身是
-  /// 成功的，补救入口（任务面板的「配对」）仍在。
-  final Future<void> Function(DiscoveryMediaKind kind, List<String> paths)?
-  onDownloadOnlyCompleted;
-
   /// 手动任务 .torrent 元数据的落盘目录（`<jobId>.torrent`）。null 时手动
   /// 任务只接受磁力链接。
   final Directory? manualTorrentDirectory;
-
-  /// 下载的原盘入库后、盘合集就绪时调用（BUG-4245）：app 在这里补盘面图（封面
-  /// 写入走 app 层服务，与扫描器同一份）。null（服务端 / 测试）= 不补，合集照常
-  /// 回落刮削图。
-  final DiscCollectionReadyHook? onDiscCollectionImported;
-
-  /// 任务入库后，种子里随发布的纯音频（BD 附带的 CD / OST / 特典 CD）交给音乐库：参数是
-  /// 任务的受管视频来源和这些音频在本机的绝对路径（[videoDownloadJobReleaseAudioPaths]）。
-  ///
-  /// 视频来源扫描会把纯音频交给音乐库，但下载入库不走来源扫描——视频来源没开自动扫描
-  /// 时，新下载的发布里的 CD 永远进不了音乐库。null（服务端 / 测试）= 不交接。
-  /// 端口抛的异常只记日志，不回滚入库（视频已经进库，下次 [replayReleaseAudioHandOff]
-  /// 还会再交一次）。
-  final Future<void> Function(MediaSourceRow source, List<String> audioPaths)?
-  onReleaseAudioImported;
-
-  /// 存量补搬（[relocateStrandedReleaseCompanions]）把外挂件从原发布目录搬走后调用，
-  /// 参数是它们**搬走前**的本机绝对路径。早先滞留在原位、旁边没有视频的整片外挂音轨
-  /// 被视频来源扫描当纯音频收进了音乐库，app 据此重扫那些曲目所在的音乐来源，把
-  /// 已不在的曲目对账掉。抛错只记日志。
-  final Future<void> Function(List<String> movedFromPaths)?
-  onReleaseCompanionsRelocated;
 
   /// 订阅新集提醒的配图抽取（默认 [extractVideoCover]，ffmpeg 抽帧）；测试注入。
   final VideoCoverExtractor _coverExtractor;
@@ -1222,11 +1313,6 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   final String workerId;
   final Duration pollInterval;
   final Duration leaseDuration;
-
-  /// v101 更新提醒的投递口。可空：测试与不需要提醒的装配传 null，判据本身不因此
-  /// 走两条路径。
-  /// 更新提醒的投递端口（app 注入 UpdateFeedService；服务端可以不给）。
-  final UpdateFeedPublisher? updateFeed;
 
   /// 全局偏好「下载时跳过特典」（PV / CM / 预告 / NCOP / NCED / 菜单 / 特典…）。
   ///
@@ -2838,7 +2924,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       _extrasSkipAppliedJobIds.remove(job.jobId);
     }
     final Future<void> Function(VideoDownloadJobRow job)? checkpoint =
-        onBackendTaskAdded;
+        hooks.embeddedCheckpoint.valueOrNull;
     if (checkpoint != null) {
       await checkpoint(job);
       _ensureLeaseHeld();
@@ -3669,7 +3755,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       }
     }
     final Future<void> Function(List<String>)? hook =
-        onReleaseCompanionsRelocated;
+        hooks.releaseCompanionsRelocated.valueOrNull;
     if (hook != null && movedFrom.isNotEmpty) {
       try {
         await hook(movedFrom);
@@ -5336,7 +5422,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       ],
       sourceId: source?.id,
       restoreDissolvedGroups: true,
-      onCollectionReady: onDiscCollectionImported,
+      onCollectionReady: hooks.discArtwork.valueOrNull,
     );
     _ensureLeaseHeld();
     final DiscLibraryImportReport dvd = await importer.importDvdDiscs(
@@ -5402,7 +5488,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   VideoMetadataLookup? _confirmedMetadataLookup(VideoDownloadJobRow job) =>
       videoDownloadJobConfirmedLookup(job);
 
-  /// 把一条任务随发布的纯音频交给音乐库（[onReleaseAudioImported]）。没有钩子 / 没有
+  /// 把一条任务随发布的纯音频交给音乐库（[VideoDownloadPipelineHooks.releaseAudio]）。没有钩子 / 没有
   /// 纯音频时什么也不做；钩子抛错只记日志。
   Future<void> _handOffReleaseAudio(
     MediaSourceRow source,
@@ -5410,7 +5496,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     String jobId,
   ) async {
     final Future<void> Function(MediaSourceRow, List<String>)? hook =
-        onReleaseAudioImported;
+        hooks.releaseAudio.valueOrNull;
     if (hook == null) return;
     final List<String> audio = videoDownloadJobReleaseAudioPaths(
       sourceRoot: source.rootPath,
@@ -5432,7 +5518,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// CD 从没交过；交接本身幂等（已被音乐来源覆盖的目录不再登记），重复调用无副作用。
   /// 只看非 legacy、受管来源还在、至少有一个文件已入库的任务。返回交出音频的任务数。
   Future<int> replayReleaseAudioHandOff() async {
-    if (onReleaseAudioImported == null) return 0;
+    if (hooks.releaseAudio.valueOrNull == null) return 0;
     int handed = 0;
     for (final VideoDownloadJobRow job
         in await database.getVideoDownloadJobs()) {
@@ -5470,7 +5556,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
 
   Future<void> _notifyDownloadOnlyCompleted(VideoDownloadJobRow job) async {
     final Future<void> Function(DiscoveryMediaKind, List<String>)? hook =
-        onDownloadOnlyCompleted;
+        hooks.downloadOnlyCompleted.valueOrNull;
     final DiscoveryMediaKind? kind = downloadOnlyKindOfOrganizationPolicy(
       job.organizationPolicy,
     );
@@ -5965,7 +6051,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     required List<VideoDownloadJobFileRow> files,
     required SplitPlaylistImportResult result,
   }) async {
-    final UpdateFeedPublisher? feed = updateFeed;
+    final UpdateFeedPublisher? feed = hooks.updateFeed.valueOrNull;
     if (feed == null) return;
     final VideoDownloadSubscriptionItemRow? item = await database
         .videoDownloadSubscriptionItemForJob(job.jobId);

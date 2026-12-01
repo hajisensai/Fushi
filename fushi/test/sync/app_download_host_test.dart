@@ -32,6 +32,7 @@ import 'package:fushi/src/sync/app_download_host.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 const VideoDownloadBackendIdentity _identity = VideoDownloadBackendIdentity(
   kind: 'embedded',
@@ -56,6 +57,7 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = SyncRepository(db);
     pipeline = VideoDownloadPipelineService(
+      hooks: testPipelineHooks(),
       database: db,
       resourceRegistry: VideoResourceRegistry(const <VideoResourceProvider>[]),
       backendResolver: (_) async => throw StateError('pipeline not started'),
@@ -420,6 +422,7 @@ void main() {
     );
     final VideoDownloadPipelineService
     withTorrents = VideoDownloadPipelineService(
+      hooks: testPipelineHooks(),
       database: db,
       resourceRegistry: VideoResourceRegistry(const <VideoResourceProvider>[]),
       backendResolver: (_) async => throw StateError('pipeline not started'),

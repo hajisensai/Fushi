@@ -433,7 +433,9 @@ void main() {
       bool checkpointLanded = false;
       final Future<void> checkpoint = model
           .videoDownloadPipelineService!
-          .onBackendTaskAdded!(job)
+          .hooks
+          .embeddedCheckpoint
+          .valueOrNull!(job)
           .whenComplete(() => checkpointLanded = true);
       final Future<void> closing = model.closeDatabase();
       expect(session.isOpen, isFalse, reason: '关库一被调用，这一代就已经在关');
@@ -476,9 +478,11 @@ void main() {
       final _PipelineAppModel model = await opened();
       await model.launchVideoDownloadPipelineForTesting();
 
-      await model.videoDownloadPipelineService!.onBackendTaskAdded!(
-        embeddedJob(),
-      );
+      await model
+          .videoDownloadPipelineService!
+          .hooks
+          .embeddedCheckpoint
+          .valueOrNull!(embeddedJob());
 
       expect(model.torrentRetentionForTesting.keep, isNull);
       await model.closeDatabase();

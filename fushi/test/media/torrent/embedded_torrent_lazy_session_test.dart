@@ -110,8 +110,19 @@ void main() {
         appModel,
         'bool get isEmbeddedTorrentReady',
       );
+      // 就绪判定只有一个来源：后端工厂的能力快照（落点 / 就绪 / 可借出共用），快照读
+      // _embeddedTorrentHostCapabilities，后者走运行库探测、不要求 session。
       expect(
-        ready.contains('isEmbeddedTorrentRuntimeAvailable'),
+        ready.contains('_torrentBackends.availability'),
+        isTrue,
+        reason: '就绪判定不再手搭能力快照，与落点规则读同一份',
+      );
+      final String capabilities = methodBody(
+        appModel,
+        'EmbeddedTorrentHostCapabilities? _embeddedTorrentHostCapabilities()',
+      );
+      expect(
+        capabilities.contains('isEmbeddedTorrentRuntimeAvailable'),
         isTrue,
         reason: 'BUG-1053：就绪判定若仍要求 session 存在，启动就又得开 session',
       );

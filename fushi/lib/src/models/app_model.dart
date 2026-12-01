@@ -9425,10 +9425,17 @@ class AppModel
   /// 内置宿主**能**建出来时同步给出 DLL 能力（不建 session、不起 isolate）；
   /// 不支持的平台 / 无保存路径 / 已为数据根迁移释放 / DLL 不可用 → null，调用方
   /// 回退外接 qb。同步的后端工厂靠它决定交不交内置代理。
+  ///
+  /// 这是 app 里「内置引擎此刻能不能接任务」的唯一来源：后端工厂的能力快照
+  /// （[TorrentBackendFactory.availability]）读它，[isEmbeddedTorrentReady]、就绪判据、
+  /// 落点身份、可借出能力都从那份快照派生，不再各自手搭。
   EmbeddedTorrentHostCapabilities? _embeddedTorrentHostCapabilities() {
+    // 会话已经开着：就是它的能力。
+    final EmbeddedTorrentHostClient? open = _embeddedTorrentHost;
+    if (open != null) return open.capabilities;
     // 数据根迁移已把引擎停下、resume 交给迁移器改写（BUG-3541）：本进程随后
     // 重启，不得再懒建一个按旧路径落盘的 session。
-    if (!isEmbeddedTorrentHostPrepared || !_supportsEmbeddedTorrent()) {
+    if (!isEmbeddedTorrentHostPrepared || !isEmbeddedTorrentRuntimeAvailable) {
       return null;
     }
     return EmbeddedTorrentHost.probeCapabilities();
@@ -9961,10 +9968,10 @@ class AppModel
         backendFactory: _torrentBackends.forEnqueue,
         // 维护扫描与 resume 周期落盘是内置引擎宿主自己的时钟
         // （EmbeddedTorrentHost.runMaintenance），这里只把旧计划这一类持有者的
-        // 保留登记跟上（旧计划没有别的变更信号）。
+        // 保留登记跟上（旧计划没有别的变更信号；任务行与租约各有自己的信号）。
         onTick: () => session.postResourceCallback(
-          'torrent.retentionTick',
-          _refreshEmbeddedTorrentRetentionTick,
+          'torrent.legacyPlanRetentionTick',
+          _refreshLegacyPlanRetentionTick,
         ),
       )..start(),
     );
@@ -10099,22 +10106,31 @@ class AppModel
     }
   }
 
+  /// 新任务的落点身份：后端按引擎的落点规则
+  /// （[resolveTorrentBackendForPlacement]，与就绪判据 [readyVideoDownloadBackend]、服务端
+  /// 启动解析同一条，BUG-5731）。没有落点时按配置选的那个后端构造身份，让它如实抛出
+  /// 「内置引擎不可用」/「qB 地址不合法」/「没选设备」。
   Future<VideoDownloadBackendIdentity> _currentVideoDownloadBackendIdentity(
     QbConnectionConfig config,
     PreferencesRepository prefs,
   ) async {
-    final String resolved = config.resolveBackend(
-      embeddedSupported: _supportsEmbeddedTorrent(),
+    final TorrentBackendAvailability availability =
+        _torrentBackends.availability;
+    final String? placed = resolveTorrentBackendForPlacement(
+      config,
+      availability,
     );
     final String installationId = await prefs
         .ensureVideoDownloadEmbeddedInstallationId();
     return buildVideoDownloadBackendIdentity(
       config: config,
-      resolvedBackend: resolved,
+      resolvedBackend:
+          placed ??
+          config.resolveBackend(
+            embeddedSupported: availability.embeddedSupported,
+          ),
       embeddedInstallationId: installationId,
-      embeddedAvailable:
-          resolved != QbConnectionConfig.backendEmbedded ||
-          isEmbeddedTorrentReady,
+      embeddedAvailable: placed != null,
     );
   }
 
@@ -10145,14 +10161,11 @@ class AppModel
   /// `127.0.0.1:8080`；两套判据一松一严时「非空」会放行 → 落库 → 身份解析抛
   /// ArgumentError → 调用方当「未配置」再弹一次配置引导，用户出不去。
   ///
-  /// 规则本身在引擎 [readyTorrentBackend]（与服务端启动解析同一份）；这里只给出
-  /// 本机的能力快照。
-  String? get readyVideoDownloadBackend => readyTorrentBackend(
+  /// 规则本身是引擎的落点规则 [resolveTorrentBackendForPlacement]（与新任务落点身份、
+  /// 服务端启动解析同一条）；能力快照取后端工厂那一份。
+  String? get readyVideoDownloadBackend => resolveTorrentBackendForPlacement(
     effectiveTorrentConfig(qbConnectionConfig),
-    TorrentBackendAvailability(
-      embeddedSupported: _supportsEmbeddedTorrent(),
-      embeddedReady: isEmbeddedTorrentReady,
-    ),
+    _torrentBackends.availability,
   );
 
   /// 互联 host 的代下载 / 订阅面（设计 §3.3）：对端交来的任务投进本机管线。
@@ -10445,53 +10458,61 @@ class AppModel
         ),
         // 目标来源被删的任务重试时改绑到默认下载来源（BUG-2755）。
         defaultTargetSourceId: _defaultVideoDownloadSourceId,
-        embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
-          (VideoDownloadJobRow job) => session.runResourceCallback<void>(
+        // 保留集合本身变了才报（引擎运行时从任务表 / 来源表观察派生，与服务端同一个
+        // 信号源）：只报 downloadJobs 这一类持有者，不顺带重读旧计划与租约。
+        downloadJobRetention: HostProvided<DownloadJobRetentionReport>(
+          (Set<String> hashes) => session.runResourceCallback<void>(
             (SessionCallback callback) =>
-                _checkpointEmbeddedVideoDownload(job, callback),
+                _reportDownloadJobRetention(hashes, callback),
           ),
         ),
-        // 任务表一变就重报保留登记（引擎运行时订阅任务表，与服务端同一个信号源）。
-        retentionRefresh: HostProvided<DownloadRetentionRefresh>(
-          () => session.runResourceCallback<void>(
-            _refreshEmbeddedTorrentRetentionTick,
-          ),
-        ),
-        // 「只下载」有声书（CoreAudio/TMW 合集单卷）下完：同样交执行器分类——
-        // 只有音频 → 转录后入库队列（开关关 / 本机无 ASR 时什么也不做，任务
-        // 面板的「配对」入口照旧）。
-        downloadOnlyCompleted: HostProvided<DownloadOnlyCompletedHandler>(
-          _onDownloadOnlyCompleted,
-        ),
-        updateFeed: HostProvided<UpdateFeedPublisher>(updateFeedService),
-        // 下载的原盘入库后补盘面图，与扫描导入同一份（BUG-4245）。
-        discArtwork: HostProvided<DiscCollectionReadyHook>(
-          (int collectionId, String discRootPath) =>
-              applyBlurayDiscCollectionArtwork(db, collectionId, discRootPath),
-        ),
-        // 发布里随附的 CD / OST 交给音乐库（下载入库不走来源扫描，否则视频来源没开
-        // 自动扫描时这些音频永远进不了音乐库）。
-        releaseAudio: HostProvided<DownloadReleaseAudioHandOff>(
-          (MediaSourceRow source, List<String> audio) =>
-              adoptDownloadedReleaseAudio(
-                db: db,
-                intake: MusicAudioIntake(db),
-                source: source,
-                audioPaths: audio,
-              ),
-        ),
-        // 补搬走的外挂件里，早先被误收成「歌」的整片外挂音轨：重扫所在音乐来源对账掉。
-        releaseCompanionsRelocated:
-            HostProvided<DownloadReleaseCompanionsRelocated>(
-              (List<String> movedFrom) => rescanMusicSourcesOfMovedFiles(
-                db: db,
-                movedFromPaths: movedFrom,
-                rescan: (MediaSourceRow source) => SourceLibraryScanner(
-                  db,
-                  transcribeAudiobook: null,
-                ).scan(source),
-              ),
+        pipelineHooks: VideoDownloadPipelineHooks(
+          embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
+            (VideoDownloadJobRow job) => session.runResourceCallback<void>(
+              (SessionCallback callback) =>
+                  _checkpointEmbeddedVideoDownload(job, callback),
             ),
+          ),
+          // 「只下载」有声书（CoreAudio/TMW 合集单卷）下完：同样交执行器分类——
+          // 只有音频 → 转录后入库队列（开关关 / 本机无 ASR 时什么也不做，任务
+          // 面板的「配对」入口照旧）。
+          downloadOnlyCompleted: HostProvided<DownloadOnlyCompletedHandler>(
+            _onDownloadOnlyCompleted,
+          ),
+          updateFeed: HostProvided<UpdateFeedPublisher>(updateFeedService),
+          // 下载的原盘入库后补盘面图，与扫描导入同一份（BUG-4245）。
+          discArtwork: HostProvided<DiscCollectionReadyHook>(
+            (int collectionId, String discRootPath) =>
+                applyBlurayDiscCollectionArtwork(
+                  db,
+                  collectionId,
+                  discRootPath,
+                ),
+          ),
+          // 发布里随附的 CD / OST 交给音乐库（下载入库不走来源扫描，否则视频来源没开
+          // 自动扫描时这些音频永远进不了音乐库）。
+          releaseAudio: HostProvided<DownloadReleaseAudioHandOff>(
+            (MediaSourceRow source, List<String> audio) =>
+                adoptDownloadedReleaseAudio(
+                  db: db,
+                  intake: MusicAudioIntake(db),
+                  source: source,
+                  audioPaths: audio,
+                ),
+          ),
+          // 补搬走的外挂件里，早先被误收成「歌」的整片外挂音轨：重扫所在音乐来源对账掉。
+          releaseCompanionsRelocated:
+              HostProvided<DownloadReleaseCompanionsRelocated>(
+                (List<String> movedFrom) => rescanMusicSourcesOfMovedFiles(
+                  db: db,
+                  movedFromPaths: movedFrom,
+                  rescan: (MediaSourceRow source) => SourceLibraryScanner(
+                    db,
+                    transcribeAudiobook: null,
+                  ).scan(source),
+                ),
+              ),
+        ),
       ),
     );
     undo.add(() => unawaited(downloads.dispose()));
@@ -10838,24 +10859,7 @@ class AppModel
   ({String backend, TorrentBackendCapabilities? capabilities})?
   _peerLendableTorrentTraits() {
     final QbConnectionConfig? config = _peerLendableTorrentConfig();
-    if (config == null) return null;
-    final EmbeddedTorrentHostCapabilities? caps = _supportsEmbeddedTorrent()
-        ? _embeddedTorrentHostCapabilities()
-        : null;
-    final String? resolved = resolveTorrentBackendExact(
-      config,
-      TorrentBackendAvailability(
-        embeddedSupported: _supportsEmbeddedTorrent(),
-        embeddedReady: caps != null,
-      ),
-    );
-    if (resolved == null) return null;
-    return (
-      backend: resolved,
-      capabilities: resolved == QbConnectionConfig.backendEmbedded
-          ? caps!.backendCapabilities
-          : TorrentBackendCapabilities.all,
-    );
+    return config == null ? null : _torrentBackends.exactTraits(config);
   }
 
   /// 远程任务允许落盘的根：本机下载根（当前 + 历史）与本地受管视频来源根——对端
@@ -11538,25 +11542,39 @@ class AppModel
     await session.whileOpen(_ensureEmbeddedTorrentHost());
   }
 
-  /// 把保留登记刷到宿主：宿主自己的维护时钟按它剪枝 resume
-  /// （[EmbeddedTorrentHost.runMaintenance]），登记跟不上就会剪掉刚投递的任务。两个来路：
-  /// 下载运行时的任务表观察（任务行变了）与旧下载服务的 tick（旧计划没有别的变更信号）。
-  /// 没有会话时不为此读库。[callback] 指向发起它的资源所属的那一代（资源回调：那一代
-  /// 关闭途中在飞的这一次照常刷完）。
-  Future<void> _refreshEmbeddedTorrentRetentionTick(
-    SessionCallback callback,
-  ) async {
-    if (_embeddedTorrentHost == null) return;
+  /// 旧下载服务的 tick：把旧 JSON 计划这一类持有者的全量重报进登记并推给宿主（旧计划
+  /// 没有别的变更信号）。宿主自己的维护时钟按登记剪枝 resume
+  /// （[EmbeddedTorrentHost.runMaintenance]）。任务行（[_reportDownloadJobRetention]）与
+  /// 远程租约（[_onPeerTorrentLeasesChanged]）各有自己的变更信号，这里不碰。没有会话时不为
+  /// 此读盘。[callback] 指向发起它的资源所属的那一代（那一代已关完就只返回、不写登记）。
+  Future<void> _refreshLegacyPlanRetentionTick(SessionCallback callback) async {
+    final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
+    if (_embeddedTorrentHost == null || store == null) return;
     try {
-      await _refreshTorrentRetentionInCallback(
-        _animeDownloadPlanStore,
-        callback,
-      );
+      final Set<String> plans = <String>{
+        for (final AnimeDownloadPlan plan in await store.loadAll()) plan.id,
+      };
+      if (callback.sessionClosed) return;
+      await _recordTorrentRetention(<TorrentRetentionHolder, Set<String>>{
+        TorrentRetentionHolder.legacyPlans: plans,
+      });
     } catch (e) {
       // 刷新失败不打断下载轮询（下轮再试），但必须留痕：登记长期跟不上等于剪枝
       // 按旧集合删 resume，静默吞掉用户和开发者都看不见。
-      debugPrint('[torrent] retention refresh tick failed: $e');
+      debugPrint('[torrent] legacy plan retention tick failed: $e');
     }
+  }
+
+  /// 下载运行时报来 downloadJobs 这一类持有者的新全量（保留集合本身变了才报）：记进登记
+  /// 并推给宿主。[callback] 那一代已关完时不写——上一代的报告不能盖掉下一代刚报的那份。
+  Future<void> _reportDownloadJobRetention(
+    Set<String> hashes,
+    SessionCallback callback,
+  ) async {
+    if (callback.sessionClosed) return;
+    await _recordTorrentRetention(<TorrentRetentionHolder, Set<String>>{
+      TorrentRetentionHolder.downloadJobs: hashes,
+    });
   }
 
   /// 下载完成的书籍（epub）入库回调：逐个走 [EpubImporter] 进阅读库
@@ -11615,8 +11633,7 @@ class AppModel
   /// 已经开着）。新任务的后端选择、上传同意弹窗、后端身份都看这一位；要回答
   /// 「运行库在不在」用 [isEmbeddedTorrentRuntimeAvailable]。
   bool get isEmbeddedTorrentReady =>
-      _embeddedTorrentHost != null ||
-      (isEmbeddedTorrentHostPrepared && isEmbeddedTorrentRuntimeAvailable);
+      _torrentBackends.availability.embeddedReady;
 
   /// 按配置解析出应使用的下载后端（下载对话框的推送按钮、任务面板与轮询服务共用
   /// 同一选择规则，见 [TorrentBackendFactory.forEnqueue]）。调用方用完须

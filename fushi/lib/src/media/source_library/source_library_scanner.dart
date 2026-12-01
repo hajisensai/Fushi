@@ -3951,7 +3951,7 @@ class SourceLibraryScanner {
 }
 
 /// 盘合集的盘面图（[SourceLibraryScanner] 扫描导入与下载流水线入库原盘共用，BUG-4245：
-/// 后者经 `VideoDownloadPipelineService.onDiscCollectionImported` 接进来）。规则见
+/// 后者经 `VideoDownloadPipelineHooks.discArtwork` 接进来）。规则见
 /// [SourceLibraryScanner._applyBlurayDiscArtwork]。
 Future<void> applyBlurayDiscCollectionArtwork(
   FushiDatabase db,

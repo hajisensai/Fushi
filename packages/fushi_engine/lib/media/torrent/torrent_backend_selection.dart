@@ -1,17 +1,21 @@
 /// 下载后端的**选择规则**与**构造工厂**：app 与 fushi_server 共用这一处。
 ///
-/// 以前「该用哪个后端」在 app 写了四份（`_torrentBackendFor` 静默退到 qB、
+/// 以前「该用哪个后端」在 app 写了五份（`_torrentBackendFor` 静默退到 qB、
 /// `_createExactTorrentBackend` 返回 null、就绪判据 `readyVideoDownloadBackend`、
-/// 可借出判据），服务端又写一份（`_resolveEngine`），构造 qB 客户端时服务端还漏挂
-/// tracker 订阅。现在规则只有下面三个纯函数，构造只有 [TorrentBackendFactory]：
+/// 可借出判据、新任务落点身份 `_currentVideoDownloadBackendIdentity`），服务端又写一份
+/// （`_resolveEngine`），构造 qB 客户端时服务端还漏挂 tracker 订阅。现在规则只有下面三个
+/// 纯函数，构造只有 [TorrentBackendFactory]：
 ///
-/// - [resolveTorrentBackendForEnqueue]：投递新任务 / 打开任务面板时用哪个后端。
-///   选中内置引擎而它此刻不可用（DLL 缺失、下载服务还没备好路径）→ 外接 qB；
+/// - [resolveTorrentBackendForEnqueue]：投递新任务 / 打开任务面板时问哪个后端。**显式
+///   选的后端就是它**：显式选了内置引擎而它此刻不可用（DLL 缺失、下载服务还没备好路径）
+///   → null（不可用，不悄悄换到 qB 上）；只有 `auto` 在内置引擎不可用时退到外接 qB。
 ///   选中互联设备却没选定设备 → 外接 qB（qB 的探测会如实报「没配置」）。
-/// - [readyTorrentBackend]：上面那个后端是否**真的配好了**（qB 要有合法地址、互联
-///   设备要已选定）；没配好 → null。就绪判据、能力位、服务端启动都看它。
+/// - [resolveTorrentBackendForPlacement]：新任务**落在**哪个后端——上面那个后端真的配好了
+///   （qB 要有合法地址、互联设备要已选定）才算；没配好 → null。新任务落点身份、就绪判据、
+///   能力位、服务端启动解析都只看它（BUG-5731：落点与就绪以前各按一条规则算，选内置但
+///   运行库缺失、配了 qB 时一个放行一个抛错）。
 /// - [resolveTorrentBackendExact]：认领**已有**任务（旧任务迁移、借给已配对设备）
-///   时只认配置解析出的那个后端，不回退——回退会把任务认领到另一台后端上。
+///   时只认配置解析出的那个后端，连 `auto` 也不回退——回退会把任务认领到另一台后端上。
 ///
 /// 与设计系统无关的纯 Dart 层（引擎包，不依赖 Flutter）。
 library;
@@ -24,7 +28,9 @@ import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
-    show normalizeQbBackendAddress;
+    show
+        normalizeQbBackendAddress,
+        videoDownloadEmbeddedBackendUnavailableMessage;
 
 /// 选择后端时的本机能力快照。
 final class TorrentBackendAvailability {
@@ -40,8 +46,9 @@ final class TorrentBackendAvailability {
   final bool embeddedReady;
 }
 
-/// 投递新任务用哪个后端（`embedded` / `qbittorrent` / `fushi_host`），见库注释。
-String resolveTorrentBackendForEnqueue(
+/// 投递新任务问哪个后端（`embedded` / `qbittorrent` / `fushi_host`），见库注释；null =
+/// 显式选的内置引擎此刻不可用。
+String? resolveTorrentBackendForEnqueue(
   QbConnectionConfig config,
   TorrentBackendAvailability availability,
 ) {
@@ -50,7 +57,10 @@ String resolveTorrentBackendForEnqueue(
   );
   if (kind == QbConnectionConfig.backendEmbedded &&
       !availability.embeddedReady) {
-    return QbConnectionConfig.backendQbittorrent;
+    // 显式选的就是它：不可用如实报不可用。`auto` 才按「有内置用内置、否则外接」退。
+    return config.backend == QbConnectionConfig.backendAuto
+        ? QbConnectionConfig.backendQbittorrent
+        : null;
   }
   if (kind == QbConnectionConfig.backendFushiHost && !config.isConfigured) {
     return QbConnectionConfig.backendQbittorrent;
@@ -69,20 +79,20 @@ bool torrentBackendConfigured(String kind, QbConnectionConfig config) =>
       _ => normalizeQbBackendAddress(config.baseUrl).isNotEmpty,
     };
 
-/// 就绪的后端名；null = 本机没配好任何能接任务的后端。
+/// 新任务落在哪个后端；null = 本机没配好任何能接任务的后端（就绪判据就是它的非空）。
 ///
 /// 选了互联设备就只认它：没选定设备 = 没配好，不悄悄退回本机后端（构造时的
 /// [resolveTorrentBackendForEnqueue] 会退到 qB，那只是为了让面板有个如实报
 /// 「没配置」的后端可问）。
-String? readyTorrentBackend(
+String? resolveTorrentBackendForPlacement(
   QbConnectionConfig config,
   TorrentBackendAvailability availability,
 ) {
   if (config.backend == QbConnectionConfig.backendFushiHost) {
     return config.isConfigured ? QbConnectionConfig.backendFushiHost : null;
   }
-  final String kind = resolveTorrentBackendForEnqueue(config, availability);
-  return torrentBackendConfigured(kind, config) ? kind : null;
+  final String? kind = resolveTorrentBackendForEnqueue(config, availability);
+  return kind != null && torrentBackendConfigured(kind, config) ? kind : null;
 }
 
 /// 认领已有任务用的后端：配置解析出的那一个，没配好 / 内置引擎不可用 → null，
@@ -162,17 +172,46 @@ final class TorrentBackendFactory {
   );
 
   /// 投递新任务 / 任务面板 / 改名移动用的后端（[resolveTorrentBackendForEnqueue]）。
-  /// 恒有返回：没配好的 qB 也照建，它的探测与操作会如实报「没配置」。调用方用完
-  /// `close()`（内置引擎的视图 close 不连累常驻会话）。
+  /// 恒有返回：没配好的 qB 也照建，它的探测与操作会如实报「没配置」；显式选的内置引擎
+  /// 不可用时给 [UnavailableTorrentBackend]（探测如实报不可用，不悄悄改问 qB）。调用方
+  /// 用完 `close()`（内置引擎的视图 close 不连累常驻会话）。
   TorrentBackend forEnqueue(QbConnectionConfig config) {
     final EmbeddedTorrentHostCapabilities? capabilities = embedded.supported
         ? embedded.capabilities
         : null;
-    final String kind = resolveTorrentBackendForEnqueue(
+    final String? kind = resolveTorrentBackendForEnqueue(
       config,
       _availability(capabilities),
     );
+    if (kind == null) {
+      return const UnavailableTorrentBackend(
+        videoDownloadEmbeddedBackendUnavailableMessage,
+      );
+    }
     return _build(kind, config, capabilities);
+  }
+
+  /// 可借给已配对设备的那个后端（[resolveTorrentBackendExact]）此刻的能力：内置引擎读
+  /// DLL 能力位（不建会话、不起 isolate），外接 qB 能力齐全；没有可借的 → null。选择与
+  /// 能力读同一份快照。
+  ({String backend, TorrentBackendCapabilities capabilities})? exactTraits(
+    QbConnectionConfig config,
+  ) {
+    final EmbeddedTorrentHostCapabilities? capabilities = embedded.supported
+        ? embedded.capabilities
+        : null;
+    final String? kind = resolveTorrentBackendExact(
+      config,
+      _availability(capabilities),
+    );
+    return switch (kind) {
+      null => null,
+      QbConnectionConfig.backendEmbedded => (
+        backend: kind,
+        capabilities: capabilities!.backendCapabilities,
+      ),
+      _ => (backend: kind, capabilities: TorrentBackendCapabilities.all),
+    };
   }
 
   /// 认领已有任务用的后端（[resolveTorrentBackendExact]）；没有 → null。
@@ -217,4 +256,58 @@ final class TorrentBackendFactory {
         );
     }
   }
+}
+
+/// 问到一个此刻不可用的后端（显式选的内置引擎缺运行库 / 下载服务还没备好路径）时给的
+/// 后端：探测如实报 [reason]，所有操作按 [TorrentBackend] 的容错契约返回失败值。它让
+/// 「显式选的后端不可用」不必悄悄换成另一台后端（BUG-5731）。
+final class UnavailableTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
+  const UnavailableTorrentBackend(this.reason);
+
+  /// 不可用的原因（探测结果里交给用户看）。
+  final String reason;
+
+  @override
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      TorrentProbeOutcome.failed(reason);
+
+  @override
+  Future<bool> prepareCategory(String category) async => false;
+
+  @override
+  Future<bool> addTorrent(
+    String magnetOrUrl, {
+    required String category,
+    String? savePath,
+    bool sequential = false,
+    bool firstLastPiecePrio = false,
+  }) async => false;
+
+  @override
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
+
+  @override
+  Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
+      const <TorrentFileEntry>[];
+
+  @override
+  Future<TorrentStorageResult> renameFile(
+    String torrentId,
+    int fileIndex,
+    String newPath,
+  ) async => TorrentStorageResult.failure(reason);
+
+  @override
+  Future<TorrentStorageResult> moveStorage(
+    String torrentId,
+    String newSavePath,
+  ) async => TorrentStorageResult.failure(reason);
+
+  @override
+  void close() {}
 }

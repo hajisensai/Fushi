@@ -73,6 +73,7 @@ void main() {
         'LocalLivePositionWriteHost',
         'OnlineLibraryHostEndpoint',
         'DownloadRuntimeAssembly',
+        'VideoDownloadPipelineHooks',
       ]),
     );
   });

@@ -4,7 +4,9 @@
 // 以前 app 与 fushi_server 各自 new 管线，管线的新能力以可空钩子加入，宿主不接也编得过，
 // 于是服务端静默缺功能（跳过特典无效、投递后 resume 不落盘……）。现在宿主只交
 // `DownloadRuntimeAssembly`（@hostAssembly，全部 required，没有的能力写成 HostSlot 的
-// 「不适用 / 未接」）。这条守卫堵住「绕过运行时、在宿主里直接 new 一个管线」的回头路。
+// 「不适用 / 未接」）；管线向宿主要的能力是 `VideoDownloadPipelineHooks`（同样 @hostAssembly，
+// 管线构造器 required），管线新增钩子时两端装配与测试一起编不过。这条守卫再堵住「绕过运行时、
+// 在宿主里直接 new 一个管线」的回头路。
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -20,9 +22,10 @@ const List<String> _roots = <String>[
 /// 唯一允许构造的文件。
 const String _runtime = 'lib/media/video/download/download_runtime.dart';
 
-/// `new` 一个管线 / 订阅服务（构造器声明本身 `Xxx({` 不算）。
+/// `new` 一个管线 / 订阅服务（构造器声明本身 `Xxx({` 不算），或拆下构造器
+/// （`Xxx.new`）留到别处再调——两种写法都是绕过运行时的构造。
 final RegExp _construct = RegExp(
-  r'\bVideoDownload(?:Pipeline|Subscription)Service\((?!\{)',
+  r'\bVideoDownload(?:Pipeline|Subscription)Service(?:\((?!\{)|\.new\b)',
 );
 
 void main() {
