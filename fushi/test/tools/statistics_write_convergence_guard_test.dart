@@ -83,6 +83,9 @@ const List<String> kStatPages = <String>[
   'lib/src/pages/implementations/video_stat_aggregates.dart',
   // 游戏首页「今日 / 近 7 天」指标卡：按 StatWindow.lastDayKeys 切事实面游戏日面。
   'lib/src/mining/galgame_home_selection.dart',
+  // 游戏详情页「今日」与每日时长柱：按 StatWindow.todayKey / lastDayKeys 取统计日
+  // （BUG-5700，与会话行 dateKey 同一语义）。
+  'lib/src/pages/implementations/galgame_detail_page.dart',
   'lib/src/pages/implementations/stat_activity.dart',
   'lib/src/pages/implementations/stat_source_totals.dart',
   'lib/src/pages/implementations/activity_feed.dart',
@@ -196,8 +199,9 @@ void main() {
   });
 
   test('③ 统计页经 loadStatFacts 取数', () {
-    // 「不直读统计表」由 analyzer 规则 fushi_stat_fact_reads_via_service 报
-    // （packages/fushi_lints，账本里是同步 / 「最近观看」的存量豁免）；这里只钉正面：
+    // 「不直读统计表」由 analyzer 规则 fushi_stat_fact_reads_via_service 按表报
+    // （packages/fushi_lints：统计读取方法 + 直接碰表；账本里是同步 / 导入 / 整库
+    // 备份 / 游戏库仓储的存量豁免）；这里只钉正面：
     // 三个统计主入口确实走统一事实面。
     for (final String path in <String>[
       'lib/src/pages/implementations/reading_statistics_page.dart',
