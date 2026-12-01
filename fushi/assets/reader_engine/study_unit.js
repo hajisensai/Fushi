@@ -1,36 +1,33 @@
-/// 阅读器 WebView 侧「学习单位」计数判据的**唯一** JS 源。
-///
-/// Dart 侧的对应实现是 `package:fushi_engine/stats/study_char_count.dart` 的
-/// [countStudyChars]，两份必须同口径——JS 算出的 `charOffset` 会写进 DB 的
-/// `char_offset` 列，并在 `absoluteCharOffsetOf`（`reader_fushi_page.dart`）与
-/// `computeBookProgress`（`reader_fushi_source.dart`）里与 Dart 算出的每章
-/// `characters` **直接相加**。对拍守卫见
-/// `fushi/test/stats/study_char_count_parity_test.dart`（node 真跑本段 JS）。
-///
-/// ## 为什么是「单位结束」而不是「这个字符计不计」
-///
-/// 旧判据 `isMatchableChar(char)` 只看单个字符，逐字符累加即得字数。新口径里西文
-/// 一整串字母才算**一个**单位，单看一个字符答不了「计不计」。但所有调用点都在按
-/// 顺序走同一段文本、且手里有 `text` 与下标，所以把谓词换成
-/// `isUnitEnd(text, index)`——「这个位置是不是一个学习单位的最后一个码点」——逐位置
-/// 累加仍然得到正确单位数，而且每个调用点只需改一行，几何与结构一律不动。
-///
-/// 前缀语义：`isUnitEnd` 只在词串**结束**处计数，所以走到词中间的前缀比
-/// [countStudyChars] 对同一前缀少算 1（那一个词还没写完）。整段文本走完两者一致，
-/// 而 `buildNodeOffsets` / `charOffsetInRange` 用的是整节点总数，`scrollToCharOffset`
-/// 用的是同一套逐位置累加的逆向查找——同口径闭合，不会互相错位。
-///
-/// ## 与匹配 / 归一化的分界
-///
-/// `isMatchableChar` / `normalizeText` / `readerRegexNegated` **不动**：那套白名单是
-/// 有声书 cue 重定位（`foldNormalize`、`buildSentenceAudioNormIndex`）和纯图片章判定
-/// 的坐标系，与 Dart 的 `AudioTextNormalizer` 逐值对齐，跟着改会打断有声书高亮。
-/// 计数与匹配是两个问题，这次只统一计数那一个。
-library;
-
-/// 定义 `window.fushiStudyUnits`（幂等）。两个 shell 各自内嵌同一份，谁先跑谁定义，
-/// 不引入注入顺序依赖。
-const String kStudyUnitJs = r"""
+// 阅读器 WebView 侧「学习单位」计数判据的**唯一** JS 源。
+//
+// Dart 侧的对应实现是 `package:fushi_engine/stats/study_char_count.dart` 的
+// [countStudyChars]，两份必须同口径——JS 算出的 `charOffset` 会写进 DB 的
+// `char_offset` 列，并在 `absoluteCharOffsetOf`（`reader_fushi_page.dart`）与
+// `computeBookProgress`（`reader_fushi_source.dart`）里与 Dart 算出的每章
+// `characters` **直接相加**。对拍守卫见
+// `fushi/test/stats/study_char_count_parity_test.dart`（node 真跑本段 JS）。
+//
+// ## 为什么是「单位结束」而不是「这个字符计不计」
+//
+// 旧判据 `isMatchableChar(char)` 只看单个字符，逐字符累加即得字数。新口径里西文
+// 一整串字母才算**一个**单位，单看一个字符答不了「计不计」。但所有调用点都在按
+// 顺序走同一段文本、且手里有 `text` 与下标，所以把谓词换成
+// `isUnitEnd(text, index)`——「这个位置是不是一个学习单位的最后一个码点」——逐位置
+// 累加仍然得到正确单位数，而且每个调用点只需改一行，几何与结构一律不动。
+//
+// 前缀语义：`isUnitEnd` 只在词串**结束**处计数，所以走到词中间的前缀比
+// [countStudyChars] 对同一前缀少算 1（那一个词还没写完）。整段文本走完两者一致，
+// 而 `buildNodeOffsets` / `charOffsetInRange` 用的是整节点总数，`scrollToCharOffset`
+// 用的是同一套逐位置累加的逆向查找——同口径闭合，不会互相错位。
+//
+// ## 与匹配 / 归一化的分界
+//
+// `isMatchableChar` / `normalizeText` / `readerRegexNegated` **不动**：那套白名单是
+// 有声书 cue 重定位（`foldNormalize`、`buildSentenceAudioNormIndex`）和纯图片章判定
+// 的坐标系，与 Dart 的 `AudioTextNormalizer` 逐值对齐，跟着改会打断有声书高亮。
+// 计数与匹配是两个问题，这次只统一计数那一个。
+// 定义 `window.fushiStudyUnits`（幂等）。两个 shell 各自内嵌同一份，谁先跑谁定义，
+// 不引入注入顺序依赖。
 if (!window.fushiStudyUnits) {
   window.fushiStudyUnits = (function() {
     // 与 Dart study_char_count.dart 逐条对应：透明 / 字母数字 / 无空格文字。
@@ -127,4 +124,3 @@ if (!window.fushiStudyUnits) {
     return { isUnitEnd: isUnitEnd, count: count, unitStartOffset: unitStartOffset };
   })();
 }
-""";

@@ -9,7 +9,7 @@
 // [SourceLibraryScanner.scan] is the thin IO orchestration: list via
 // SourceFileSystem (M1b wires only LocalSourceFileSystem) -> planScanFromFileList
 // -> reuse existing importers (EpubImporter.importFromPath /
-// VideoBookRepository.saveVideoBook) with sourceId -> updateMediaSourceScanResult.
+// VideoLibraryIntake.admitLocalFiles) with sourceId -> updateMediaSourceScanResult.
 //
 // 架构重构 E1：本扫描器在 fushi_engine，app 与无头服务端共用这一份实现；平台相关的
 // 部分（网络传输与凭据、iOS 书签、进度 UI、PDF 栅格化、音乐 / 游戏库、盘面图、入库后
@@ -42,7 +42,6 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show
         kSubtitleScriptSniffRemoteBytes,
@@ -100,8 +99,6 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/strm_file.dart' show kStrmExtension;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_path_migration.dart'
-    show MovedMediaFiles;
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
@@ -114,6 +111,7 @@ import 'package:fushi_engine/media/source_library/library_prune_guard.dart'
     show LibraryPruneReport;
 import 'package:fushi_engine/media/video/stream_video_spec.dart';
 import 'package:fushi_engine/media/video/video_library_import.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart'
     show pruneMissingVideoRows;
 
@@ -3966,67 +3964,10 @@ class SourceLibraryScanner {
     }
     // 网络（SFTP/WebDAV/AList 能走到这里，[scan] 入口已拒 FTP）：条目路径就是
     // 可流播地址（http(s) URL，或 SFTP 的 `sftp://` 稳定地址），按流媒体书**原地**
-    // 入库——videoPath=地址、sidecar 字幕地址进
-    // streamSpecJson，播放走既有 stream 通道（isStreamVideoBook 判据 =
-    // videoPath 是 http）。不下载视频、不抽封面、不解析 cue（字幕由播放页按
-    // spec.subtitleUrl 现下载，认证头打开时按 sourceId 现解析）。
+    // 入库——videoPath=地址、sidecar 字幕地址进 streamSpecJson，播放走既有 stream 通道
+    // （isStreamVideoBook 判据 = videoPath 是 http）。不下载视频、不抽封面、不解析 cue
+    // （字幕由播放页按 spec.subtitleUrl 现下载，认证头打开时按 sourceId 现解析）。
     final bool streamInPlace = !fs.isLocal;
-    final List<VideoBookRow> existingRows = await _videoRepo.listAll();
-    // Existing book_uid set for silent same-name dedup (matches import dialog).
-    final Set<String> existingKeys = existingRows
-        .map((VideoBookRow r) => r.bookUid)
-        .toSet();
-    // TODO-1237 ②: existing physical paths (normalized) for re-scan dedup — a
-    // folder re-scan must SKIP files already imported instead of suffixing
-    // `X (2)` duplicates (mirrors _importBooks' skip policy, BUG-443). Grown as
-    // we insert so a same-batch duplicate path is skipped too.
-    final Set<String> existingPaths = existingRows
-        .map((VideoBookRow r) => normalizeVideoPath(r.videoPath))
-        .toSet();
-    // BUG-2979：文件被搬走（整个剧目录挪进另一个文件夹再加成来源）时，旧行的
-    // bookUid 与新路径派生的 bookUid 相同、路径不同——不认出来就会以 `X (2)`
-    // 再建一行，同一集在库里两行、合集详情页每集两张卡。
-    final Map<String, VideoBookRow> rowByUid = <String, VideoBookRow>{
-      for (final VideoBookRow r in existingRows) r.bookUid: r,
-    };
-    final Map<String, VideoBookRow> rowByPath = <String, VideoBookRow>{
-      for (final VideoBookRow r in existingRows)
-        normalizeVideoPath(r.videoPath): r,
-    };
-    List<MediaCollectionItemRow>? collectionItems;
-    // 内容指纹（v165，搬家识别）：本地传输才有。整表一次取齐；本轮算过的新路径指纹
-    // 记在 [contentByPath]，搬家判据与入库后记账共用一次计算。
-    final Map<String, VideoContentFingerprintRow> fingerprintByUid =
-        streamInPlace
-        ? <String, VideoContentFingerprintRow>{}
-        : await _db.allVideoContentFingerprints();
-    final Map<String, VideoContentFingerprint?> contentByPath =
-        <String, VideoContentFingerprint?>{};
-    Future<VideoContentFingerprint?> contentOf(String path) async =>
-        contentByPath.containsKey(path)
-        ? contentByPath[path]
-        : contentByPath[path] = await computeVideoContentFingerprint(path);
-    // 搬家候选（旧行有整文件哈希、新文件同大小）才整份读新文件；算过的随改指记回去，
-    // 后台升级不再重读（拍板台 hbk-audit-004-video-move-full-hash）。
-    final Map<String, VideoContentFingerprint?> fullByPath =
-        <String, VideoContentFingerprint?>{};
-    Future<VideoContentFingerprint?> fullContentOf(String path) async =>
-        fullByPath.containsKey(path)
-        ? fullByPath[path]
-        : fullByPath[path] = await computeVideoContentFullHash(path);
-    // 本轮扫到、库里已有的行：扫描结束后复查它们的指纹（原地换了文件就重算）。
-    final Set<String> seenUids = <String>{};
-    // BUG-5530：本轮认出的搬家（旧 → 新，含跟着视频一起搬走的 sidecar）与改指的行。
-    // 循环结束后一次 [VideoBookRepository.applyMediaFileMoves] 事务迁全部按路径关联
-    // 的列，再把这些行的归属源改成本源——文件已经在本源的根下。
-    final Map<String, String> rebindMoves = <String, String>{};
-    final List<String> rebindUids = <String>[];
-    List<String>? sidecarArtifactPaths;
-    // 修复前改指过的行：路径已在本源根下、归属源的根却不含它（BUG-5530 用户库里
-    // 那 241 集）。重扫本源时按同一判据把归属改过来；重叠来源（归属源的根也含这个
-    // 路径）不动。
-    final List<String> reownUids = <String>[];
-    Map<int, String>? sourceRootById;
 
     // Temp dir only used by non-local transports (copyToLocal downloads here);
     // for local transport copyToLocal returns the original path unchanged.
@@ -4038,8 +3979,11 @@ class SourceLibraryScanner {
     // （`ScanVideoItem.subtitleScriptSniff`）读候选正文、与播放器同一份判据重挑
     // （`pickSidecarWithScriptSniff`）。本地读整份；远端（流播来源，零下载）只按区间读
     // 开头一段（`readSourceFileHead`），不落地。读不出的候选由那份契约按书写系统未知排，
-    // 不连累视频入库。入库与搬家改绑都只认这里的结果。
-    Future<String?> subtitleOf(ScanVideoItem item) async {
+    // 不连累视频入库。新建行的内容与搬家时的字幕改绑都只认这里的结果，同一条目只挑一次；
+    // 已在库复用的条目不挑（不为它读盘）。
+    final Map<ScanVideoItem, Future<String?>> pickedSubtitles =
+        <ScanVideoItem, Future<String?>>{};
+    Future<String?> pickSubtitle(ScanVideoItem item) async {
       final ScanSubtitleScriptSniff? sniff = item.subtitleScriptSniff;
       if (sniff == null) return item.subtitlePath;
       final String? picked = await pickSidecarWithScriptSniff(
@@ -4056,196 +4000,137 @@ class SourceLibraryScanner {
       return picked == null ? null : sniff.candidatePaths[picked];
     }
 
+    Future<String?> subtitleOf(ScanVideoItem item) =>
+        pickedSubtitles[item] ??= pickSubtitle(item);
+
+    // 身份（同路径复用 / 同一批去重 / 搬家改指与并重复行 / 归属错位改正 / 新建 uid）全由
+    // 入库单一入口定（BUG-443、BUG-2979、BUG-4820、BUG-5530）；本方法只给出「这一行长
+    // 什么样」：标题、sidecar 字幕与它的 cue。
+    Future<VideoRowDraft> draftFor(ScanVideoItem item, String bookUid) async {
+      // 标题用解码后的文件名：WebDAV 条目路径是百分号编码的 href，直接取 basename
+      // 会把 %20 之类渗进书架标题。
+      final String title = streamInPlace
+          ? p.basenameWithoutExtension(sourceEntryBasename(item.videoPath))
+          : p.basenameWithoutExtension(item.videoPath);
+      final String? subtitlePath = await subtitleOf(item);
+      if (streamInPlace) {
+        return VideoRowDraft(
+          title: title,
+          fields: VideoBooksCompanion(
+            coverPath: const Value<String?>(null),
+            streamSpecJson: Value<String?>(
+              StreamVideoSpec(
+                subtitleUrl: subtitlePath,
+                subtitleFileName: subtitlePath == null
+                    ? null
+                    : sourceEntryBasename(subtitlePath),
+              ).toStorageJson(),
+            ),
+            embeddedSubtitleTrack: const Value<int?>(0),
+          ),
+        );
+      }
+      if (subtitlePath == null) {
+        // 封面一律留空入库，抽帧交给书架的补齐产线（见本方法文档 BUG-2569）。
+        return VideoRowDraft(
+          title: title,
+          fields: const VideoBooksCompanion(
+            coverPath: Value<String?>(null),
+            embeddedSubtitleTrack: Value<int?>(0),
+          ),
+        );
+      }
+      final String fmt = _extOf(p.basename(subtitlePath));
+      final String localSub = await fs.copyToLocal(
+        subtitlePath,
+        scratch().path,
+      );
+      // readTextWithEncoding(File) keeps the non-UTF-8 charset detection; local
+      // copyToLocal returns the original path so behaviour is unchanged.
+      final String content = await readTextWithEncoding(File(localSub));
+      return VideoRowDraft(
+        title: title,
+        fields: VideoBooksCompanion(
+          coverPath: const Value<String?>(null),
+          subtitleSource: Value<String?>(subtitlePath),
+          subtitleFormat: Value<String?>(fmt),
+          embeddedSubtitleTrack: const Value<int?>(null),
+        ),
+        cues: await parseSubtitleCues(
+          content: content,
+          format: fmt,
+          bookUid: bookUid,
+        ),
+      );
+    }
+
+    final VideoLibraryIntake intake = VideoLibraryIntake(_db);
     try {
+      void report(String path) =>
+          _host.activity.reportImportItem(sourceId, path);
+      // BUG-2570：一个文件的失败只作废这个文件（逐条事务），失败逐条记账，扫描结束后
+      // 汇总成一条指名道姓的错误，成功的照常入库。已在库的无归属行不被本源认领（手动
+      // 导入的行移除来源时不连带删掉）。
+      final List<VideoAdmissionOutcome> outcomes = streamInPlace
+          ? await intake.admitRemoteReferences(
+              <RemoteVideoReferenceAdmission>[
+                for (final ScanVideoItem item in plan.videos)
+                  RemoteVideoReferenceAdmission(
+                    path: item.videoPath,
+                    prepare: (String uid, VideoBookRow? existing) =>
+                        draftFor(item, uid),
+                  ),
+              ],
+              sourceId: sourceId,
+              claim: VideoSourceClaim.newRowsOnly,
+              onItem: report,
+            )
+          : await intake.admitLocalFiles(
+              <LocalVideoFileAdmission>[
+                for (final ScanVideoItem item in plan.videos)
+                  LocalVideoFileAdmission(
+                    path: item.videoPath,
+                    movedSubtitle: () => subtitleOf(item),
+                    prepare: (String uid, VideoBookRow? existing) =>
+                        draftFor(item, uid),
+                  ),
+              ],
+              sourceId: sourceId,
+              claim: VideoSourceClaim.newRowsOnly,
+              onItem: report,
+            );
       final List<String> createdPaths = <String>[];
       final List<String> createdUids = <String>[];
       final List<String> failedPaths = <String>[];
+      // 本轮扫到、库里已有的行：扫描结束后复查它们的指纹（原地换了文件就重算）。
+      final Set<String> seenUids = <String>{};
       Object? firstError;
-      for (final ScanVideoItem item in plan.videos) {
-        _host.activity.reportImportItem(sourceId, item.videoPath);
-        final String normalizedPath = normalizeVideoPath(item.videoPath);
-        // BUG-2979：同名旧行的文件已经不在原处，**而且有正证据**说明这就是搬走的那个
-        // 文件（[videoRowMoveEvidence]）。光凭「旧文件没了」不算：app 内扫描不回收
-        // 已删文件的行，删掉 A 剧再放进 B 剧的 `01.mkv` 时旧文件同样不在。
-        final VideoBookRow? moved = streamInPlace
-            ? null
-            : rowByUid[singleVideoBookUid(item.videoPath)];
-        final VideoMoveEvidence evidence = moved == null
-            ? VideoMoveEvidence.none
-            : await videoRowMoveEvidence(
-                moved,
-                item.videoPath,
-                knownSizeOf: _knownVideoFileSize,
-                knownContent: fingerprintByUid[moved.bookUid],
-                contentOf: contentOf,
-                fullContentOf: fullContentOf,
-              );
-        if (moved != null && evidence != VideoMoveEvidence.none) {
-          final VideoBookRow? live = rowByPath[normalizedPath];
-          if (live == null) {
-            // 首次扫到搬家后的文件：原行改指新路径，进度 / 字幕 cue / 标签 /
-            // 合集归属 / 统计全在原 bookUid 上，原样保住，不再另建 `X (2)`。
-            // 字幕 sidecar 只在旧字幕已失效、新位置有字幕时才跟着换。
-            rebindMoves[moved.videoPath] = item.videoPath;
-            if (await _isDeadLocalPath(moved.subtitleSource)) {
-              if (await subtitleOf(item) case final String subtitle) {
-                rebindMoves[moved.subtitleSource!] = subtitle;
-              }
-            }
-            sidecarArtifactPaths ??= <String>[
-              for (final VideoSidecarArtifactRow a
-                  in await _db.select(_db.videoSidecarArtifacts).get())
-                a.path,
-            ];
-            rebindMoves.addAll(
-              await movedVideoCompanionFiles(
-                oldVideoPath: moved.videoPath,
-                newVideoPath: item.videoPath,
-                candidates: <String?>[
-                  moved.coverPath,
-                  moved.secondarySubtitleSource,
-                  ...sidecarArtifactPaths,
-                ],
-              ),
+      for (final VideoAdmissionOutcome outcome in outcomes) {
+        switch (outcome) {
+          case VideoAdmissionFailed(
+            :final Object error,
+            :final StackTrace stackTrace,
+          ):
+            failedPaths.add(outcome.requestedPath);
+            firstError ??= error;
+            _log(
+              'SourceLibraryScanner video import failed for '
+              '${outcome.requestedPath}: $error\n$stackTrace',
             );
-            rebindUids.add(moved.bookUid);
-            // 指纹跟着行走：同一份内容，修改时刻按新位置刷新；认定时算过整文件哈希
-            // 就记整文件哈希，不降回采样指纹。
-            await _recordContentFingerprint(
-              moved.bookUid,
-              fullByPath[item.videoPath] ?? await contentOf(item.videoPath),
-            );
-            existingPaths.add(normalizedPath);
-            rowByPath[normalizedPath] = moved;
-            continue;
-          }
-          if (live.bookUid != moved.bookUid) {
-            // 修复前已经建出了 `X (2)`：把旧行并进在世的那一行再删旧行。
-            collectionItems ??= await _db.getAllCollectionItems();
-            await _mergeMovedVideoDuplicate(
-              stale: moved,
-              live: live,
-              collectionItems: collectionItems,
-            );
-            rowByUid.remove(moved.bookUid);
-          }
+          case VideoAdmitted(
+            kind: VideoAdmissionKind.created,
+            :final String bookUid,
+          ):
+            createdPaths.add(outcome.requestedPath);
+            createdUids.add(bookUid);
+          case VideoAdmitted(
+            kind: VideoAdmissionKind.reused,
+            :final String bookUid,
+          ):
+            seenUids.add(bookUid);
+          case VideoAdmitted():
+            break;
         }
-        // Skip already-imported physical files (library or same-batch dup).
-        if (!existingPaths.add(normalizedPath)) {
-          final VideoBookRow? already = rowByPath[normalizedPath];
-          if (already != null) {
-            seenUids.add(already.bookUid);
-            final int? owner = already.sourceId;
-            if (!streamInPlace && owner != null && owner != sourceId) {
-              sourceRootById ??= <int, String>{
-                for (final MediaSourceRow src in await _db.getAllMediaSources())
-                  src.id: src.rootPath,
-              };
-              final String? ownerRoot = sourceRootById[owner];
-              if (ownerRoot != null &&
-                  !videoPathWithinRoot(item.videoPath, ownerRoot)) {
-                reownUids.add(already.bookUid);
-              }
-            }
-          }
-          continue;
-        }
-        // BUG-2570：一个文件的失败只作废这个文件。此前整个循环共用 [scan] 的总
-        // catch，任何一处抛错（读不了的 sidecar 字幕、坏编码、单行落库约束冲突）
-        // 都会把**本批其余全部视频**一起掀掉——已经成功解析的也不落库，用户拿到
-        // 的是「一句裸异常 + 零条入库」。失败路径逐条记账，扫描结束后汇总成一条
-        // 指名道姓的错误，成功的照常入库。
-        try {
-          final String bookUid = uniqueVideoBookUid(
-            singleVideoBookUid(item.videoPath),
-            existingKeys,
-          );
-          existingKeys.add(bookUid);
-
-          String? subtitleSource;
-          String? subtitleFormat;
-          String? streamSpecJson;
-          List<AudioCue> cues = const <AudioCue>[];
-          final String? subtitlePath = await subtitleOf(item);
-          if (streamInPlace) {
-            final String? subUrl = subtitlePath;
-            streamSpecJson = StreamVideoSpec(
-              subtitleUrl: subUrl,
-              subtitleFileName: subUrl == null
-                  ? null
-                  : sourceEntryBasename(subUrl),
-            ).toStorageJson();
-          } else if (subtitlePath != null) {
-            final String fmt = _extOf(p.basename(subtitlePath));
-            final String localSub = await fs.copyToLocal(
-              subtitlePath,
-              scratch().path,
-            );
-            // readTextWithEncoding(File) keeps the non-UTF-8 charset detection;
-            // local copyToLocal returns the original path so behaviour is
-            // unchanged.
-            final String content = await readTextWithEncoding(File(localSub));
-            cues = await parseSubtitleCues(
-              content: content,
-              format: fmt,
-              bookUid: bookUid,
-            );
-            subtitleSource = subtitlePath;
-            subtitleFormat = fmt;
-          }
-
-          // 标题用解码后的文件名：WebDAV 条目路径是百分号编码的 href，直接取
-          // basename 会把 %20 之类渗进书架标题。
-          final String title = streamInPlace
-              ? p.basenameWithoutExtension(sourceEntryBasename(item.videoPath))
-              : p.basenameWithoutExtension(item.videoPath);
-          // 封面一律留空入库，抽帧交给书架的补齐产线（见本方法文档 BUG-2569）。
-          await _videoRepo.saveVideoBook(
-            VideoBooksCompanion(
-              bookUid: Value(bookUid),
-              title: Value(title),
-              videoPath: Value(item.videoPath),
-              coverPath: const Value<String?>(null),
-              subtitleSource: Value<String?>(subtitleSource),
-              subtitleFormat: Value<String?>(subtitleFormat),
-              streamSpecJson: Value<String?>(streamSpecJson),
-              embeddedSubtitleTrack: subtitleSource == null
-                  ? const Value<int?>(0)
-                  : const Value<int?>(null),
-              importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-            ),
-            sourceId: sourceId,
-          );
-          if (cues.isNotEmpty) {
-            await _videoRepo.saveCues(bookUid: bookUid, cues: cues);
-          }
-          if (!streamInPlace) {
-            // 文件还在原处时就记下指纹：以后搬了家才认得出是同一个文件。
-            await _recordContentFingerprint(
-              bookUid,
-              await contentOf(item.videoPath),
-            );
-          }
-          createdPaths.add(item.videoPath);
-          createdUids.add(bookUid);
-        } catch (e, stack) {
-          // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
-          if (e is DatabaseWorkCancelledException) rethrow;
-          failedPaths.add(item.videoPath);
-          firstError ??= e;
-          _log(
-            'SourceLibraryScanner video import failed for '
-            '${item.videoPath}: $e\n$stack',
-          );
-        }
-      }
-      if (rebindUids.isNotEmpty) {
-        await _videoRepo.applyMediaFileMoves(
-          moved: MovedMediaFiles(rebindMoves),
-        );
-      }
-      for (final String uid in <String>[...rebindUids, ...reownUids]) {
-        await _videoRepo.assignSource(uid, sourceId);
       }
       if (!streamInPlace) {
         // 补算：本轮扫到的已有行复查（原地换了文件就重算），库里其余还没有指纹的
@@ -4256,7 +4141,7 @@ class SourceLibraryScanner {
             _db,
             rows: await _videoRepo.listAll(),
             recheckUids: seenUids,
-            fingerprintOf: contentOf,
+            fingerprintOf: intake.contentProbe.sampled,
           );
         } catch (e, stack) {
           // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
@@ -4286,71 +4171,6 @@ class SourceLibraryScanner {
     }
   }
 
-  /// 给 [bookUid] 记下内容指纹；[fingerprint] 为 null（读不了 / 算的期间在变）就不记。
-  Future<void> _recordContentFingerprint(
-    String bookUid,
-    VideoContentFingerprint? fingerprint,
-  ) async {
-    if (fingerprint == null) return;
-    await recordVideoContentFingerprint(_db, bookUid, fingerprint);
-  }
-
-  /// 规格缓存（`video_file_specs`，ffprobe 探过才有行）里记的 [filePath] 的字节数；
-  /// 没探过为 null。
-  Future<int?> _knownVideoFileSize(String filePath) async =>
-      (await _db.videoFileSpec(filePath))?.fileSizeBytes;
-
-  /// BUG-2979：把「文件搬走后旧行没认出、又以 `X (2)` 建出的新行」归并成一行。
-  ///
-  /// 留在世的 [live]（路径有效、挂着来源、刮削资料 / 规范分集绑定都在它身上），
-  /// 把 [stale] 上的用户状态搬过去后删掉 [stale]：观看进度取较晚播放的一份、
-  /// 看完取两者之一、标签与合集归属并入（[live] 已在的合集不重复加）。
-  /// 学习统计按 bookUid 记账，留在旧键上不迁（统计只累加、不随行删除）。
-  Future<void> _mergeMovedVideoDuplicate({
-    required VideoBookRow stale,
-    required VideoBookRow live,
-    required List<MediaCollectionItemRow> collectionItems,
-  }) async {
-    final bool staleNewer =
-        (stale.lastPlayedAt ?? 0) > (live.lastPlayedAt ?? 0);
-    await (_db.update(
-      _db.videoBooks,
-    )..where((t) => t.bookUid.equals(live.bookUid))).write(
-      VideoBooksCompanion(
-        lastPositionMs: staleNewer
-            ? Value<int>(stale.lastPositionMs)
-            : const Value<int>.absent(),
-        lastPlayedAt: staleNewer
-            ? Value<int?>(stale.lastPlayedAt)
-            : const Value<int?>.absent(),
-        completedAt: live.completedAt == null && stale.completedAt != null
-            ? Value<DateTime?>(stale.completedAt)
-            : const Value<DateTime?>.absent(),
-      ),
-    );
-    for (final BookTagRow tag in await _db.getTagsForVideoBook(stale.bookUid)) {
-      await _db.addTagToVideoBook(live.bookUid, tag.id);
-    }
-    final String video = MediaKind.video.dbValue;
-    final Set<int> liveCollections = <int>{
-      for (final MediaCollectionItemRow item in collectionItems)
-        if (item.mediaType == video && item.entryKey == live.bookUid)
-          item.collectionId,
-    };
-    for (final MediaCollectionItemRow item in collectionItems) {
-      if (item.mediaType != video || item.entryKey != stale.bookUid) continue;
-      if (liveCollections.add(item.collectionId)) {
-        await _db.addToCollection(
-          item.collectionId,
-          MediaKind.video,
-          live.bookUid,
-          userIntent: false,
-        );
-      }
-    }
-    await _videoRepo.deleteVideoBooks(<String>[stale.bookUid]);
-  }
-
   /// Imports every m3u8/m3u playlist in the plan into a playlist VideoBook;
   /// returns the count successfully inserted (TODO-1237).
   ///
@@ -4359,7 +4179,7 @@ class SourceLibraryScanner {
   /// [resolveM3uEntryPath]: relative -> the m3u8's own dir, absolute /
   /// backslash / UNC handled), then splits it into N independent per-episode
   /// VideoBook rows + one `'playlist'` [MediaCollections] (统一合集 Phase 2, via
-  /// [VideoBookRepository.importSplitPlaylist], byte-aligned with the v38
+  /// [VideoLibraryIntake.admitSplitPlaylist], byte-aligned with the v38
   /// migration).
   ///
   /// Re-scan dedup: there is no single playlist row to key on any more, so the
@@ -4389,7 +4209,7 @@ class SourceLibraryScanner {
     // 统一合集：拆集后无单条 playlist 行 → 用「同名 playlist 合集是否已存在」区分
     // 首次导入 vs 重扫。合集名 = m3u8 basename（**不随 manifest 内集路径编辑而变** →
     // 编辑集路径重扫仍幂等，不产生 X (2) 重复，TODO-1237 ②）。首导（不存在）走
-    // importSplitPlaylist；已存在走 reconcileSplitPlaylist 把成员对齐到当前清单
+    // admitSplitPlaylist；已存在走 reconcileSplitPlaylist 把成员对齐到当前清单
     // （BUG-830：磁盘上编辑 m3u8 增删某集后合集成员永不更新）。故必须逐个解析清单
     // （不再「同名即整体跳过」），per-playlist 多读一个小文本清单的开销可接受。
     final Map<String, int> existingPlaylistIds = <String, int>{
@@ -4442,7 +4262,7 @@ class SourceLibraryScanner {
         if (existingId != null) {
           // 已存在同名 playlist 合集：以当前清单为准对齐成员（增删差异），不重导、
           // 不计入「新增合集数」；封面首导时已抽，无需重抽。
-          await _videoRepo.reconcileSplitPlaylist(
+          await VideoLibraryIntake(_db).reconcileSplitPlaylist(
             collectionId: existingId,
             entries: entries,
             sourceId: sourceId,
@@ -4450,7 +4270,7 @@ class SourceLibraryScanner {
           continue;
         }
 
-        // BUG-1739：用户删过同名 playlist 合集 → 重扫不复活（importSplitPlaylist
+        // BUG-1739：用户删过同名 playlist 合集 → 重扫不复活（admitSplitPlaylist
         // 的 createMediaCollection 会清墓碑，把删除静默撤销）。清单文件还在扫描
         // 根里不代表用户想要回这个合集；显式重导（导入对话框）不走本路径。
         if (!restoreDissolvedGroups &&
@@ -4461,8 +4281,8 @@ class SourceLibraryScanner {
           continue;
         }
 
-        final SplitPlaylistImportResult result = await _videoRepo
-            .importSplitPlaylist(
+        final SplitPlaylistImportResult result = await VideoLibraryIntake(_db)
+            .admitSplitPlaylist(
               collectionName: collectionName,
               entries: entries,
               sourceId: sourceId,
@@ -4558,255 +4378,6 @@ class SourceLibraryScanner {
         );
     return (imported: report.imported, failed: report.failed);
   }
-}
-
-/// 「[VideoBookRow] 的文件被搬到了新路径」的正证据。
-///
-/// 改指（旧行指向新文件）与合并（旧行并进新行再删）用同一道门槛：改指错了同样是把
-/// A 剧的进度 / 字幕 cue / 标签绑到 B 剧的文件上，不比删行轻。
-enum VideoMoveEvidence {
-  /// 没有证据：不是搬家（或判不出来），新文件按新文件入库、旧行不动。
-  none,
-
-  /// 旧行在文件还在原处时记过整文件 SHA-256（`video_content_fingerprints`），新文件
-  /// 算出来一模一样。最强的证据，不看目录名；采样指纹（`osh:`）相同不算。
-  sameContent,
-
-  /// 新旧路径的目录尾段连着对得上，而且对上的名字里至少有一个不是通用目录名
-  /// （[isGenericVideoDirectoryName]）：`剧/Season 03/x.mkv` 整棵挪了位置。只对上
-  /// `Season 01` 这种名字不算——`剧A/Season 01/01.mkv` 与 `剧B/Season 01/01.mkv`
-  /// 也长这样。
-  directoryChain,
-
-  /// 旧路径在规格缓存里记过字节数，新文件大小与它相等。
-  sameSize,
-}
-
-/// [name]（一层目录名）是不是哪部剧里都会出现的通用名：季目录（`Season 01` / `S1` /
-/// `第2季` / 纯数字）、分盘分卷（`Disc 1` / `CD2` / `Vol.3`）、特典与原盘结构目录。
-/// 这种名字对得上不说明是同一部作品。
-bool isGenericVideoDirectoryName(String name) {
-  final String n = name.trim().toLowerCase();
-  return _genericVideoDirectoryNames.contains(n) ||
-      _numberedVideoDirectoryName.hasMatch(n);
-}
-
-const Set<String> _genericVideoDirectoryNames = <String>{
-  'specials',
-  'special',
-  'sp',
-  'sps',
-  'extras',
-  'extra',
-  'bonus',
-  'featurettes',
-  'ova',
-  'ovas',
-  'oad',
-  'movie',
-  'movies',
-  'nc',
-  'ncop',
-  'nced',
-  'op',
-  'ed',
-  'pv',
-  'cm',
-  'menu',
-  'trailers',
-  'sample',
-  'samples',
-  'subs',
-  'subtitles',
-  'video',
-  'videos',
-  'bdmv',
-  'stream',
-  'video_ts',
-  '特典',
-  '映像特典',
-  '番外',
-  '正片',
-};
-
-/// `Season 01` / `S1` / `第2季` / `Disc 1` / `Vol.3` / `01` 一类「词 + 序号」目录名。
-final RegExp _numberedVideoDirectoryName = RegExp(
-  r'^(?:season|series|s|disc|disk|cd|dvd|bd|vol|volume|part|第)?'
-  r'[\s._-]*[0-9一二三四五六七八九十]+[\s._-]*(?:季|期|部|卷|巻)?$',
-);
-
-/// BUG-2979 / BUG-4820：[row] 是不是「被搬到 [newPath] 的那个文件」的旧行，证据有多强。
-///
-/// 前提（缺一个就是 [VideoMoveEvidence.none]）：同文件名（bookUid 同源派生，调用方已
-/// 按它取出 [row]）、路径不同、旧行是普通本地文件（不是流媒体 / 播放列表 / URL）、
-/// 旧文件已不存在，而且**旧路径所在的盘还在线**——网络盘 / 移动硬盘没挂上时旧文件
-/// 当然「不存在」，那不是搬家，绝不能把仍然有效的旧行并掉。
-///
-/// 前提全是**反证**：通用文件名（`01.mkv`、`NCOP.mkv`）加上「旧文件没了」在这个 app
-/// 里是常态——扫描有意不回收已删文件的行（BUG-4055）。所以还要一条正证据：
-///
-/// - [knownContent] 有（旧行记过内容指纹）→ 先看内容（[matchVideoContent]）：整文件
-///   哈希相同 = [VideoMoveEvidence.sameContent]，字节数或指纹不同 = 不是同一个文件
-///   （目录名怎么对得上都不算）。拍板台 design-nmv-video-move-fingerprint：目录名判据会
-///   漏判（目录改了名）也会误判（名单外的通用名连着两层撞上），内容指纹两头都堵住。
-///   拍板台 hbk-audit-004-video-move-full-hash：只有**整文件** SHA-256 能认定——采样
-///   指纹（`osh:`，首尾各 64 KiB）相同而中间不同的文件会被当成同一个，把旧片的进度
-///   绑过去、甚至并掉删旧行。旧行只有采样指纹（后台整文件哈希还没算到）且采样相同时
-///   不下结论，按没有指纹的行处理（下两条）：有采样指纹的行不比没指纹的行判得更松；
-/// - 没有指纹、采样待确认、或新文件读不了时退回下面两条：
-/// - [knownSizeOf] 给得出旧路径的字节数（规格缓存里探过）→ 只看大小：相等 =
-///   [VideoMoveEvidence.sameSize]，不等 = 不是同一个文件；
-/// - 给不出（没探过）→ 比目录尾段（[_matchedTrailingDirectories]）：连着对上至少两层
-///   （或两边的目录整条都对上），且对上的名字不全是通用目录名 =
-///   [VideoMoveEvidence.directoryChain]。只对上一层不算：`剧A/Season 01/01.mkv` 删掉
-///   后放进 `剧B/Season 01/01.mkv` 也是这个形状（BUG-4820）。没探过规格、目录名又
-///   改了的真搬家因此认不出，回到另建 `X (2)`——宁可漏判，不把进度绑到别的剧上。
-///
-/// 文件判据 async：扫描跑在 UI isolate，源库常是网络盘（rclone / SMB），同步 stat
-/// 冷目录要数秒、冻结界面与同 isolate 的互联 host（BUG-3756）。
-Future<VideoMoveEvidence> videoRowMoveEvidence(
-  VideoBookRow row,
-  String newPath, {
-  required Future<int?> Function(String oldPath) knownSizeOf,
-  VideoContentFingerprintRow? knownContent,
-  Future<VideoContentFingerprint?> Function(String newPath) contentOf =
-      computeVideoContentFingerprint,
-  Future<VideoContentFingerprint?> Function(String newPath) fullContentOf =
-      computeVideoContentFullHash,
-}) async {
-  final String oldPath = row.videoPath;
-  if (row.playlistJson != null || row.streamSpecJson != null) {
-    return VideoMoveEvidence.none;
-  }
-  if (oldPath.contains('://')) return VideoMoveEvidence.none;
-  if (normalizeVideoPath(oldPath) == normalizeVideoPath(newPath)) {
-    return VideoMoveEvidence.none;
-  }
-  if (_crossPlatformBasename(oldPath).toLowerCase() !=
-      _crossPlatformBasename(newPath).toLowerCase()) {
-    return VideoMoveEvidence.none;
-  }
-  if (!p.isAbsolute(oldPath)) return VideoMoveEvidence.none;
-  final String root = p.rootPrefix(oldPath);
-  if (root.isEmpty || !await Directory(root).exists()) {
-    return VideoMoveEvidence.none;
-  }
-  // 原盘成员按它背后的真实文件判（DVD title 是虚拟路径，裸 File 恒「不存在」）；
-  // async：库根常在网络盘上（BUG-3756）。
-  if (await videoMemberExists(oldPath)) return VideoMoveEvidence.none;
-
-  if (knownContent != null) {
-    switch (await matchVideoContent(
-      knownContent,
-      newPath,
-      sampledOf: contentOf,
-      fullHashOf: fullContentOf,
-    )) {
-      case VideoContentMatch.same:
-        return VideoMoveEvidence.sameContent;
-      case VideoContentMatch.different:
-        return VideoMoveEvidence.none;
-      case VideoContentMatch.unconfirmed:
-      case VideoContentMatch.unknown:
-        break;
-    }
-  }
-  final int? oldSize = await knownSizeOf(oldPath);
-  if (oldSize != null) {
-    final int? newSize = await _fileSizeOrNull(newPath);
-    return newSize == oldSize
-        ? VideoMoveEvidence.sameSize
-        : VideoMoveEvidence.none;
-  }
-  final List<String> oldDirs = _directoryNames(oldPath);
-  final List<String> newDirs = _directoryNames(newPath);
-  final List<String> matched = _matchedTrailingDirectories(oldDirs, newDirs);
-  final bool wholeChain =
-      matched.isNotEmpty &&
-      matched.length == oldDirs.length &&
-      matched.length == newDirs.length;
-  if (matched.length < 2 && !wholeChain) return VideoMoveEvidence.none;
-  return matched.every(isGenericVideoDirectoryName)
-      ? VideoMoveEvidence.none
-      : VideoMoveEvidence.directoryChain;
-}
-
-/// [a] 与 [b]（[_directoryNames]，由近到远）从最近一层起连着相同的那一段。
-List<String> _matchedTrailingDirectories(List<String> a, List<String> b) {
-  final List<String> matched = <String>[];
-  for (int i = 0; i < a.length && i < b.length && a[i] == b[i]; i++) {
-    matched.add(a[i]);
-  }
-  return matched;
-}
-
-/// [path] 的字节数；读不到（刚被挪走、没权限）为 null。
-Future<int?> _fileSizeOrNull(String path) async {
-  try {
-    return await File(path).length();
-  } on FileSystemException {
-    return null;
-  }
-}
-
-/// [path] 所在的各层目录名，由近到远（小写；Windows 路径不分大小写）。盘符不算
-/// 目录名：`D:\01.mkv` 没有可比的父目录。
-List<String> _directoryNames(String path) {
-  final List<String> segments = path
-      .split(RegExp(r'[\\/]'))
-      .where((String s) => s.isNotEmpty)
-      .toList();
-  if (segments.isEmpty) return const <String>[];
-  segments.removeLast();
-  if (segments.isNotEmpty && segments.first.endsWith(':')) segments.removeAt(0);
-  return <String>[
-    for (final String name in segments.reversed) name.toLowerCase(),
-  ];
-}
-
-String _crossPlatformBasename(String path) {
-  final int cut = path.lastIndexOf(RegExp(r'[\\/]'));
-  return cut < 0 ? path : path.substring(cut + 1);
-}
-
-/// [path] 是否落在来源根 [root] 下（含等于根）；比较走 `p.canonicalize`
-/// （Windows 大小写不敏感、`/` `\` 混用）。
-@visibleForTesting
-bool videoPathWithinRoot(String path, String root) {
-  final String c = p.canonicalize(path);
-  final String r = p.canonicalize(root);
-  return c == r || p.isWithin(r, c);
-}
-
-/// BUG-5530：扫描认出视频从 [oldVideoPath] 搬到 [newVideoPath] 时，[candidates]
-/// （库里按路径记着的旁挂文件：封面、副字幕、刮削写出的 nfo / 图）里哪些是跟着
-/// 视频一起搬走的，返回 `旧 → 新`。
-///
-/// 判据要正证据，不按目录前缀整体平移（BUG-3538）：旧文件与旧视频同目录且已经不在，
-/// 新视频目录下有同名文件。不同目录的（app 缓存里的封面等）、原地还在的一律不动。
-@visibleForTesting
-Future<Map<String, String>> movedVideoCompanionFiles({
-  required String oldVideoPath,
-  required String newVideoPath,
-  required Iterable<String?> candidates,
-}) async {
-  final Map<String, String> moves = <String, String>{};
-  final String newDir = p.dirname(newVideoPath);
-  for (final String? candidate in candidates) {
-    if (candidate == null || candidate == oldVideoPath) continue;
-    if (!MovedMediaFiles.sameDirectory(candidate, oldVideoPath)) continue;
-    if (!await _isDeadLocalPath(candidate)) continue;
-    final String target = p.join(newDir, p.basename(candidate));
-    if (await File(target).exists()) moves[candidate] = target;
-  }
-  return moves;
-}
-
-/// 本地路径已失效（null / URL / 哨兵值都不算失效，不去动它）。
-Future<bool> _isDeadLocalPath(String? path) async {
-  if (path == null || path.isEmpty || path.contains('://')) return false;
-  if (!p.isAbsolute(path)) return false;
-  return !await File(path).exists();
 }
 
 /// [a] 与 [b] 两份 `chaptersJson` 的章节 href 序列是否逐个相同（字数等别的字段不比）。

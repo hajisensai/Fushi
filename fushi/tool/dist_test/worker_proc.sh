@@ -111,7 +111,8 @@ wp_group_cpu() {
 # Some member of the process group $1 is alive.
 wp_group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 
-# Ends each given process with its descendants and its process group: TERM,
+# Ends each given process with its descendants and its process group (a
+# wp_spawn child's pid is its group's id): TERM,
 # up to WP_KILL_GRACE seconds (10) to go, then KILL. A parent that dies hands
 # its children to init, so every victim is gathered before the first signal.
 wp_kill() {
@@ -163,6 +164,34 @@ wp_kill() {
   kill -KILL $victims 2>/dev/null
   for p in "$@"; do kill -KILL -- "-$p" 2>/dev/null; done
   return 0
+}
+
+# Starts "$@" in the background as the work's child, in a process group of
+# its own (job control on for the fork only), and sets wp_child to its pid,
+# which is also the group's id. Everything the work starts stays in that
+# group unless it leaves on purpose, so wp_kill / wp_reap / worker_kill.sh
+# reach the whole tree by the group, even the parts whose parent is gone.
+# Redirect the call (`wp_spawn cmd < /dev/null > log`): the child inherits.
+# 2026-12-02: the children were started with a plain `&`, which in a script
+# leaves them in the script's (or the ssh login shell's) group, so every
+# `kill -- -<child>` hit nothing and only the tree gathered at kill time was
+# ended; a flutter_tester whose flutter tool was already gone sat on
+# self-linux as a child of init for a day and a half (0.9 GB).
+wp_spawn() {
+  set -m
+  "$@" &
+  wp_child=$!
+  set +m
+}
+
+# After the work's child $1 (from wp_spawn) has exited, whichever way: ends
+# what is left of its process group (a tester its tool did not stop, a
+# daemon it started) and says so on stderr.
+wp_reap() {
+  [ -n "${1:-}" ] || return 0
+  wp_group_alive "$1" || return 0
+  echo "dist worker: ending what the work left running (process group $1)" >&2
+  wp_kill "$1"
 }
 
 # Says in <state>/holder that this script ($$) works on the checkout as $2,

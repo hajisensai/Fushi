@@ -45,7 +45,7 @@ void main() {
     int position = 0,
     String? coverPath,
     String? subtitlePath,
-  }) => repository.saveVideoBook(
+  }) => repository.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(path.split('/').last.split('.').first),
@@ -53,8 +53,7 @@ void main() {
       lastPositionMs: Value<int>(position),
       coverPath: Value<String?>(coverPath),
       subtitleSource: Value<String?>(subtitlePath),
-    ),
-    sourceId: sourceId,
+    ).copyWith(sourceId: Value<int?>(sourceId)),
   );
 
   test('一级难度目录的 1500 个不相关文件保持三个合集，重扫幂等且不生成刮削计划', () async {

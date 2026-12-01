@@ -5,6 +5,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/reader_position_single_writer.dart';
 import '../ratchet.dart';
 
@@ -111,7 +112,7 @@ const Set<String> _valueTypes = <String>{
 /// `PositionSampleToken` 是 record typedef：认别名。
 const String _tokenAlias = 'PositionSampleToken';
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector({required this.countOwners});
 
   final bool countOwners;

@@ -83,11 +83,11 @@ void main() {
     );
   });
 
-  test('视频播放列表导入走 importSplitPlaylist（拆集），不再写整本 playlistJson', () {
+  test('视频播放列表导入走 admitSplitPlaylist（拆集），不再写整本 playlistJson', () {
     expect(
-      importSrc.contains('importSplitPlaylist('),
+      importSrc.contains('admitSplitPlaylist('),
       isTrue,
-      reason: '播放列表导入必须拆成独立行 + 合集（单一真相源 importSplitPlaylist）',
+      reason: '播放列表导入必须拆成独立行 + 合集（单一真相源 admitSplitPlaylist）',
     );
     // 导入对话框绝不再往 VideoBooks 写 playlistJson 整本列（拆集后该列恒 NULL）。
     expect(

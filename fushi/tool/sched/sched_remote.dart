@@ -31,6 +31,7 @@ class SchedProbe {
     this.paused = false,
     this.freeDiskGb,
     this.minFreeDiskGb,
+    this.memTotalMb,
     this.setupWhy,
     this.why,
     this.executables,
@@ -44,6 +45,10 @@ class SchedProbe {
   final bool paused;
   final int? freeDiskGb;
   final int? minFreeDiskGb;
+
+  /// The node's RAM (`mem_total_mb`), from which its memory budget is
+  /// derived (SchedNode.memBudgetMb); null when it did not say.
+  final int? memTotalMb;
 
   /// Non-null: the worker's installed shim is too old for what the daemon
   /// needs (the owner must rerun worker_setup); the text says what.

@@ -7,13 +7,14 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3886：墨水屏下有声书当前句的线在注音词、着重号处断开，字形被切。
 ///
@@ -46,7 +47,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode(writingMode);
-    await settings.setViewMode(viewMode);
+    await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
     // 正文用随测试入库的 CJK 子集字体（Noto Sans JP，只含本页用字，带 vmtx / vert），竖排标点子集
     // 换成 data URI：Linux CI 没有 CJK 字体，回退字形的宽度会让句子不换行、取样带错位；宿主字体
     // 不同也会让线与字形盒的相对位置逐机不同。harness 断言这两款字体都已加载。
@@ -65,15 +66,12 @@ void main() {
           ),
           dataUri(ReaderVerticalPunctuationFont.assetKey),
         );
-    final bool vn = viewMode == 'vn';
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: vn,
-      continuousMode: viewMode == 'continuous',
+    final String engine = readerEngineShellScript(
+      ReaderViewMode.fromStored(viewMode),
     );
     final String text = baseText(cue);
     final Map<String, Object?> config = <String, Object?>{
-      'vnMode': vn,
-      'continuousMode': viewMode == 'continuous',
+      'viewMode': ReaderViewMode.fromStored(viewMode).storedName,
       'dartPageWidth': 1280,
       'dartPageHeight': 800,
       'chromeTopInset': 0,

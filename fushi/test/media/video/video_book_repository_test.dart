@@ -58,13 +58,13 @@ class _PausingDeleteVideoBookRepository extends VideoBookRepository {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'saveVideoBook + saveCues + getByBookUid + loadCues round-trips',
+    'upsertVideoBook + saveCues + getByBookUid + loadCues round-trips',
     () async {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
 
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/1'),
           title: Value('T'),
@@ -100,7 +100,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/off'),
           title: Value('Off'),
@@ -131,7 +131,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/relocated'),
           title: Value('Relocated'),
@@ -162,7 +162,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/relink'),
         title: Value('Relink'),
@@ -196,7 +196,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/sel'),
           title: Value('Sel'),
@@ -240,7 +240,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/dual'),
         title: Value('Dual'),
@@ -311,14 +311,14 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/a'),
         title: Value('A'),
         videoPath: Value('/a.mp4'),
       ),
     );
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/b'),
         title: Value('B'),
@@ -334,7 +334,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/playlist/x'),
         title: Value('PL'),
@@ -361,7 +361,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/playlist/p'),
           title: Value('PL'),
@@ -390,7 +390,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/ep2'),
         title: Value('EP2'),
@@ -430,7 +430,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/d'),
         title: Value('D'),
@@ -456,7 +456,7 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       for (final String uid in <String>['video/m1', 'video/m2']) {
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
@@ -572,7 +572,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/del'),
           title: Value('Del'),
@@ -590,7 +590,7 @@ void main() {
         ..audioFileIndex = 0;
       await repo.saveCues(bookUid: 'video/del', cues: [cue]);
       // A second, unrelated video's cues must NOT be collaterally deleted.
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/other'),
           title: Value('Other'),
@@ -630,7 +630,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/a'),
           title: Value('A'),
@@ -639,7 +639,7 @@ void main() {
           subtitleSource: Value('/docs/video_subtitles/a.ass'),
         ),
       );
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/b'),
           title: Value('B'),
@@ -670,7 +670,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/keep'),
           title: Value('Keep'),
@@ -679,7 +679,7 @@ void main() {
           subtitleSource: Value('/docs/video_subtitles/keep.ass'),
         ),
       );
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         const VideoBooksCompanion(
           bookUid: Value('video/del'),
           title: Value('Del'),
@@ -705,7 +705,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/vac'),
         title: Value('Vac'),
@@ -724,7 +724,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/rename'),
         title: Value('Old Episode Filename'),
@@ -745,7 +745,7 @@ void main() {
     final repo = VideoBookRepository(db);
 
     // 库内导入的身份是 video/<basename>。
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/movie.mkv'),
         title: Value('Movie'),
@@ -783,7 +783,7 @@ void main() {
     final repo = VideoBookRepository(db);
 
     // 库内导入存的是 file_picker 原始路径：Windows 反斜杠分隔符。
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/bar.mp4'),
         title: Value('Bar'),
@@ -803,7 +803,7 @@ void main() {
     expect(redundant!.bookUid, 'video/bar.mp4');
 
     // 反向：库内存正斜杠、查询用反斜杠，同样命中（归一对称）。
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/baz.mkv'),
         title: Value('Baz'),
@@ -823,7 +823,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/cover-gate'),
         title: Value('Cover gate'),
@@ -849,7 +849,7 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final repo = _PausingDeleteVideoBookRepository(db);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('video/delete-gate'),
         title: Value('Delete gate'),
@@ -915,7 +915,7 @@ void main() {
       ]);
 
       for (final String ep in <String>['ep01', 'ep02']) {
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: Value('video/$ep'),
             title: Value(ep),
@@ -950,7 +950,7 @@ void main() {
         'ep01.mkv',
         'ep01.srt',
       ]);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/ep01'),
           title: const Value('ep01'),
@@ -976,7 +976,7 @@ void main() {
       ]);
       // 同一个物理文件被两行引用（重复导入派生出第二身份）。
       for (final String uid in <String>['video/a', 'video/b']) {
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
@@ -1008,7 +1008,7 @@ void main() {
         'ep01.srt',
         'ep02.mkv',
       ]);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/ep01'),
           title: const Value('ep01'),
@@ -1016,7 +1016,7 @@ void main() {
         ),
       );
       // ep02 用的是 ep01 的字幕（用户手动挂的）。
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/ep02'),
           title: const Value('ep02'),
@@ -1050,7 +1050,7 @@ void main() {
         'ep02.mkv',
         'ep02.ja.srt',
       ]);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/list'),
           title: const Value('list'),
@@ -1133,7 +1133,7 @@ void main() {
         ('bd/extra', extra),
         ('dvd/1', dvd),
       ]) {
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
@@ -1187,14 +1187,14 @@ void main() {
       final String copySub = await touch(copyDir, 'ep01.srt');
       final String original = await touch(userDir, 'ep02.mkv');
       final String originalSub = await touch(userDir, 'ep02.srt');
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/copy'),
           title: const Value('copy'),
           videoPath: Value(copy),
         ),
       );
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/original'),
           title: const Value('original'),
@@ -1220,7 +1220,7 @@ void main() {
       final repo = VideoBookRepository(db);
       final String copy = await touch(copyDir, 'shared.mp4');
       for (final String uid in <String>['video/a', 'video/b']) {
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
@@ -1241,7 +1241,7 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       final String copy = await touch(copyDir, 'drama.flac');
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/drama'),
           title: const Value('drama'),

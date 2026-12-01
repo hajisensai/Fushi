@@ -8,7 +8,7 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 旧实现方法开头 `_cachedAllCues = null;` 主动丢弃缓存再 `_loadHighlightCues()`
 /// 全书重查——而 `_resolveAudioSlot → _primeAudioCuesForCurrentBook` 在开书时
 /// 已查过同一份并灌进 `_cachedAllCues`。这个重复查询串行挡在每次引擎注入之前
-/// （首帧路径），且清缓存后若加载失败，`_injectAudiobookBridge` 会静默拿到 null
+/// （首帧路径），且清缓存后若加载失败，`_prepareAudiobookBridge` 会静默拿到 null
 /// 跳过 cue 装载（竞态隐患）。
 ///
 /// 修复后的不变量：
@@ -24,9 +24,7 @@ void main() {
   final int prepStart = src.indexOf(
     'Future<String?> _prepareSentenceAudioCuesJson() async {',
   );
-  final int injectStart = src.indexOf(
-    'Future<void> _injectAudiobookBridge() async {',
-  );
+  final int injectStart = src.indexOf('_prepareAudiobookBridge() async {');
 
   test('方法边界可定位（防守卫因重命名失效）', () {
     expect(prepStart, greaterThanOrEqualTo(0));

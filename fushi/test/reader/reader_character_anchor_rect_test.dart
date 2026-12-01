@@ -1,11 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   test('production character geometry rejects empty WebKit caret origins', () {
-    final String shell = ReaderPaginationScripts.paginatedShellSource();
+    final String shell = readerEngineModeJs(ReaderViewMode.paginated);
     // BUG-3431：characterAnchorRect 在空 caret 盒时委托给 characterGlyphRect（量起点那个字
     // 自己的字形盒），两者要一起取出来跑；只取前者会在 node 里撞 `not a function`。
     String property(String name) {
@@ -29,8 +31,8 @@ void main() {
   });
 
   test('both scroll modes use shared geometry before scrolling', () {
-    final String paged = ReaderPaginationScripts.paginatedShellSource();
-    final String continuous = ReaderPaginationScripts.continuousShellSource();
+    final String paged = readerEngineModeJs(ReaderViewMode.paginated);
+    final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
     expect(paged, contains('var rect = this.characterAnchorRect(range);'));
     // BUG-3431：连续模式先对齐目标字自己的字形盒（软换行处塌缩光标归上一列末），量不到
     // 才退回 caret 几何；两者都是 shell 共享的同一套几何 helper。

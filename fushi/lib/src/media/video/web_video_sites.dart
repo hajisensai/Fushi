@@ -11,6 +11,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show downloadVideoCoverToPath, videoCoverFileName;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
@@ -218,18 +219,30 @@ Future<VideoBookRow?> ensureWebVideoEpisodeBook(
   required String episodeUrl,
   required String title,
 }) async {
-  final String bookUid = streamVideoBookUid(episodeUrl);
-  final VideoBookRow? existing = await repo.getByBookUid(bookUid);
-  if (existing != null) return existing;
-  await repo.saveVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value(bookUid),
-      title: Value(title),
-      videoPath: Value(episodeUrl),
-      streamSpecJson: Value<String?>(const StreamVideoSpec().toStorageJson()),
-      importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-    ),
-  );
-  await repo.recordVideoImportActivity(bookUid: bookUid, title: title);
-  return repo.getByBookUid(bookUid);
+  final VideoAdmitted admitted =
+      (await VideoLibraryIntake(repo.database).admitRemoteReferences(
+        <RemoteVideoReferenceAdmission>[
+          RemoteVideoReferenceAdmission(
+            path: episodeUrl,
+            identity: VideoUidIdentity(streamVideoBookUid(episodeUrl)),
+            prepare: videoRowDraft(
+              VideoRowDraft(
+                title: title,
+                fields: VideoBooksCompanion(
+                  streamSpecJson: Value<String?>(
+                    const StreamVideoSpec().toStorageJson(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      )).single.admittedOrThrow;
+  if (admitted.isNew) {
+    await repo.recordVideoImportActivity(
+      bookUid: admitted.bookUid,
+      title: title,
+    );
+  }
+  return repo.getByBookUid(admitted.bookUid);
 }

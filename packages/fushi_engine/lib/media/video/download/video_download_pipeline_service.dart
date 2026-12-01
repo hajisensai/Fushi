@@ -63,6 +63,7 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
@@ -5245,8 +5246,8 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
             ),
           )
           .toList();
-      final SplitPlaylistImportResult result = await _videoRepository
-          .importSplitPlaylist(
+      final SplitPlaylistImportResult result =
+          await VideoLibraryIntake(database).admitSplitPlaylist(
             collectionName: videoDownloadCollectionName(
               title: job.title,
               year: job.year,
@@ -5293,48 +5294,39 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         mainFileId: movieMain?.id,
         mainTitle: job.title,
       );
-      final List<VideoBookRow> existing = await database.allVideoBooks();
-      final Set<String> taken = existing
-          .map((VideoBookRow row) => row.bookUid)
-          .toSet();
-      String? firstCreatedUid;
-      for (final VideoDownloadJobFileRow file in files) {
-        VideoBookRow? book;
-        final String normalized = normalizeVideoPath(file.finalAbsolutePath!);
-        for (final VideoBookRow row in existing) {
-          if (normalizeVideoPath(row.videoPath) == normalized) {
-            book = row;
-            break;
-          }
-        }
-        if (book == null) {
-          final String uid = coreUniqueVideoBookUid(
-            coreSingleVideoBookUid(file.finalAbsolutePath!),
-            taken,
-          );
-          taken.add(uid);
-          await _videoRepository.saveVideoBook(
-            VideoBooksCompanion(
-              bookUid: Value<String>(uid),
-              title: Value<String>(
-                file.id == movieMain?.id
-                    ? job.title
-                    : siblingTitles[file.id] ?? job.title,
-              ),
-              videoPath: Value<String>(file.finalAbsolutePath!),
-              embeddedSubtitleTrack: const Value<int?>(0),
-              importedAt: Value<int?>(_now().millisecondsSinceEpoch),
-            ),
+      // 身份（同路径复用 / 搬家 / 新建）由入库单一入口定；旧版（legacy）任务不认领
+      // 已在库的无归属行。
+      final List<VideoDownloadJobFileRow> admittedFiles = files.toList();
+      final List<VideoAdmissionOutcome> outcomes =
+          await VideoLibraryIntake(database).admitLocalFiles(
+            <LocalVideoFileAdmission>[
+              for (final VideoDownloadJobFileRow file in admittedFiles)
+                LocalVideoFileAdmission(
+                  path: file.finalAbsolutePath!,
+                  prepare: videoRowDraft(
+                    VideoRowDraft(
+                      title: file.id == movieMain?.id
+                          ? job.title
+                          : siblingTitles[file.id] ?? job.title,
+                      fields: const VideoBooksCompanion(
+                        embeddedSubtitleTrack: Value<int?>(0),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
             sourceId: source?.id,
+            claim: legacy
+                ? VideoSourceClaim.newRowsOnly
+                : VideoSourceClaim.unownedRows,
+            atomicity: VideoAdmissionAtomicity.allOrNothing,
           );
-          _ensureLeaseHeld();
-          book = await database.getVideoBookByBookUid(uid);
-          firstCreatedUid ??= book?.bookUid;
-        } else if (!legacy && book.sourceId == null) {
-          await _videoRepository.assignSourceIfNull(book.bookUid, source!.id);
-        }
-        if (book == null) throw StateError('video import did not create a row');
-        bookUidByFileId[file.id] = book.bookUid;
+      _ensureLeaseHeld();
+      String? firstCreatedUid;
+      for (int i = 0; i < admittedFiles.length; i++) {
+        final VideoAdmitted admitted = outcomes[i].admittedOrThrow;
+        if (admitted.isNew) firstCreatedUid ??= admitted.bookUid;
+        bookUidByFileId[admittedFiles[i].id] = admitted.bookUid;
       }
       if (firstCreatedUid != null) {
         await _videoRepository.recordVideoImportActivity(
@@ -5475,7 +5467,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
               .basename(a.finalAbsolutePath!)
               .compareTo(p.basename(b.finalAbsolutePath!)),
         );
-      await _videoRepository.importSplitPlaylist(
+      await VideoLibraryIntake(database).admitSplitPlaylist(
         collectionName: p.basename(group.key),
         entries: <PlaylistEntry>[
           for (final VideoDownloadJobFileRow row in rows)
@@ -6048,7 +6040,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   ///
   /// 三个刻意的判据：
   /// * 挂在 **`createdEpisodeUids`** 上而不是「下载完成」——那份判据由
-  ///   `importSplitPlaylist` 在事务内按归一路径算出，调用方自己重扫会把崩溃重放
+  ///   `admitSplitPlaylist` 在事务内按归一路径算出，调用方自己重扫会把崩溃重放
   ///   误判成新增（BUG-1417 的形状）；
   /// * 只提醒**订阅**拉起来的任务，手动下载不提醒（用户自己刚点的）；
   /// * 挂在**入库之后**，所以提醒出现时那一集已经能点开就播。

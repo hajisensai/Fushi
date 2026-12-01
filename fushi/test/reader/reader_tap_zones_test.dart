@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// indZkg2A0I：小说阅读器「点击翻页区域」模板。
 ///
@@ -170,15 +171,18 @@ void main() {
   });
 
   group('宿主接线（源码切片）', () {
-    final String webview = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    final String webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    );
     final String chrome = File(
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
     ).readAsStringSync();
-    final String selection = File(
-      'lib/src/reader/reader_selection_scripts.dart',
-    ).readAsStringSync();
+    final String selection = readReaderSources(
+      engine: const <String>['selection', 'long_press_drag'],
+    );
 
     String slice(String src, String start, String end) {
       final int a = src.indexOf(start);
@@ -198,13 +202,14 @@ void main() {
     test('onTapEmpty：查词弹窗先关，再按模板翻页，未命中才落到工具栏', () {
       final String handler = slice(
         webview,
-        "handlerName: 'onTapEmpty',",
-        "handlerName: 'onVnBlankTap',",
+        'case ReaderTapEmpty():',
+        'case ReaderVnBlankTap():',
       );
+      expect(handler, contains('_handleReaderBlankTap('));
       expect(
         handler,
-        contains('_handleReaderBlankTap(args, sizeIndex: 2);'),
-        reason: 'onTapEmpty 的 args 是 (x, y, 视口宽, 视口高)，尺寸从下标 2 起',
+        contains('viewportHeight: event.viewportHeight,'),
+        reason: 'onTapEmpty 带回点击坐标与视口尺寸（ReaderTapEmpty 已解码好）',
       );
       final String body = slice(
         chrome,
@@ -212,9 +217,7 @@ void main() {
         'void _handleVnBlankTap()',
       );
       final int dict = body.indexOf('if (isDictionaryShown) {');
-      final int zone = body.indexOf(
-        '_turnPageByTapZone(args, 0, sizeIndex: sizeIndex)',
-      );
+      final int zone = body.indexOf('_turnPageByTapZone(');
       final int chromeBranch = body.indexOf('_handleFloatingChromeReveal()');
       expect(dict, greaterThanOrEqualTo(0));
       expect(zone, greaterThan(dict), reason: '弹窗在场时点空白是关弹窗，不是翻页');
@@ -224,11 +227,13 @@ void main() {
     test('onTap：栏收起时模板先认领两侧，中间唤栏；不查词', () {
       final String body = slice(
         webview,
-        "handlerName: 'onTap',",
-        '_selectTextAt(x, y);',
+        'void _onBodyTap(ReaderTap event) {',
+        '_selectTextAt(event.x, event.y);',
       );
-      final int hidden = body.indexOf('if (!shiftKey && !_tapGateChrome) {');
-      final int zone = body.indexOf('_turnPageByTapZone(args, 0)');
+      final int hidden = body.indexOf(
+        'if (!event.shiftKey && !_tapGateChrome) {',
+      );
+      final int zone = body.indexOf('_turnPageByTapZone(');
       final int toggle = body.indexOf('_toggleChrome();');
       expect(hidden, greaterThanOrEqualTo(0));
       expect(zone, greaterThan(hidden));
@@ -238,26 +243,27 @@ void main() {
     test('onTap：单击查词关闭时，点正文与点空白同语义（GitHub #3088）', () {
       final String body = slice(
         webview,
-        "handlerName: 'onTap',",
-        '_selectTextAt(x, y);',
+        'void _onBodyTap(ReaderTap event) {',
+        '_selectTextAt(event.x, event.y);',
       );
       final int gate = body.indexOf(
-        'if (!shiftKey && !ReaderFushiSource.instance.highlightOnTap) {',
+        'if (!event.shiftKey && !ReaderFushiSource.instance.highlightOnTap) {',
       );
       expect(gate, greaterThanOrEqualTo(0));
       final String branch = body.substring(gate, body.indexOf('return;', gate));
+      expect(branch, contains('_handleReaderBlankTap('));
       expect(
         branch,
-        contains('_handleReaderBlankTap(args, sizeIndex: 3);'),
+        contains('viewportHeight: event.viewportHeight,'),
         reason:
-            'onTap 的 args 是 (x, y, shift, 视口宽, 视口高)；关掉单击查词后这一击'
+            'onTap 带回 (x, y, shift, 视口宽, 视口高)；关掉单击查词后这一击'
             '必须走空白单击的全部语义（关弹窗 / 清拖选 / 翻页区域 / 悬浮栏唤出），'
             '不能只夺回焦点就吞掉',
       );
     });
 
     test('JS 的 VN「点击空白前进」先于选词脚本：VN 开了点击前进时模板不参与', () {
-      final int vn = webview.indexOf("callHandler('onVnBlankTap')");
+      final int vn = webview.indexOf("fushiBridge.emit('onVnBlankTap')");
       final int select = webview.indexOf(
         'window.fushiSelection.selectText(x, y, tapGate.maxLen || 400, false);',
       );

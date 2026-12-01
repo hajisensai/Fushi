@@ -104,6 +104,7 @@ import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/disc/disc_share_manifest.dart'
     show DiscShareFile;
 import 'package:fushi/src/media/video/video_library_delete.dart';
@@ -4475,26 +4476,36 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         RemoteCollectionAdoptionService(appModelNoUpdate.database);
     final ({String? source, String? format, List<AudioCue> cues}) subtitle =
         await _downloadRemoteSubtitleForBook(client, video, bookUid);
-    await widget.repo.saveVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value(bookUid),
-        title: Value(video.title),
-        videoPath: Value(dest.path),
-        subtitleSource: Value<String?>(subtitle.source),
-        subtitleFormat: Value<String?>(subtitle.format),
-        embeddedSubtitleTrack: subtitle.source == null
-            ? const Value<int?>(0)
-            : const Value<int?>(null),
-        importedAt: Value(
-          video.importedAt ?? DateTime.now().millisecondsSinceEpoch,
+    // 身份是对端的视频 id：本机文件就是它的落点，重复下载覆盖同一行。
+    (await VideoLibraryIntake(widget.repo.database).admitLocalFiles(
+      <LocalVideoFileAdmission>[
+        LocalVideoFileAdmission(
+          path: dest.path,
+          identity: VideoUidIdentity(bookUid),
+          prepare: videoRowDraft(
+            VideoRowDraft(
+              title: video.title,
+              fields: VideoBooksCompanion(
+                subtitleSource: Value<String?>(subtitle.source),
+                subtitleFormat: Value<String?>(subtitle.format),
+                embeddedSubtitleTrack: subtitle.source == null
+                    ? const Value<int?>(0)
+                    : const Value<int?>(null),
+                importedAt: Value(
+                  video.importedAt ?? DateTime.now().millisecondsSinceEpoch,
+                ),
+                completedAt: Value<DateTime?>(
+                  video.completedAt == null
+                      ? null
+                      : DateTime.fromMillisecondsSinceEpoch(video.completedAt!),
+                ),
+              ),
+            ),
+          ),
         ),
-        completedAt: Value<DateTime?>(
-          video.completedAt == null
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(video.completedAt!),
-        ),
-      ),
-    );
+      ],
+      atomicity: VideoAdmissionAtomicity.allOrNothing,
+    )).single.admittedOrThrow;
     await adoption.adoptVideo(video);
     if (subtitle.cues.isNotEmpty) {
       await widget.repo.saveCues(bookUid: bookUid, cues: subtitle.cues);
@@ -4580,7 +4591,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 把刚下载到本机的**云后端**视频 [dest] 登记成本地 [VideoBooksCompanion] 行
   /// （多端库联合视图 §2.2/§2.6）。与 [_registerDownloadedVideo] 同一「勿双重导入」语义
-  /// （bookUid = 稳定的远端 [RemoteVideoInfo.id]，saveVideoBook 是 upsert），但云清单
+  /// （bookUid = 稳定的远端 [RemoteVideoInfo.id]，入库单一入口按 uid 覆盖同一行），但云清单
   /// 无外挂字幕/标签，故：无字幕（回退内嵌轨 0）、无标签重建；封面先试云端封面资产
   /// （[CloudRemoteVideoClient.getRemoteVideoCover]，可选），无则本地抽帧兜底。
   Future<void> _registerDownloadedCloudVideo(
@@ -4589,16 +4600,26 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     File dest,
   ) async {
     final String bookUid = video.id;
-    await widget.repo.saveVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value(bookUid),
-        title: Value(video.title),
-        videoPath: Value(dest.path),
-        // 云视频无外挂字幕：回退内嵌默认轨（与 _registerDownloadedVideo 无字幕分支一致）。
-        embeddedSubtitleTrack: const Value<int?>(0),
-        importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-      ),
-    );
+    // 身份是云清单的视频 id：本机文件就是它的落点，重复下载覆盖同一行。
+    (await VideoLibraryIntake(widget.repo.database).admitLocalFiles(
+      <LocalVideoFileAdmission>[
+        LocalVideoFileAdmission(
+          path: dest.path,
+          identity: VideoUidIdentity(bookUid),
+          prepare: videoRowDraft(
+            VideoRowDraft(
+              title: video.title,
+              fields: VideoBooksCompanion(
+                // 云视频无外挂字幕：回退内嵌默认轨（与 _registerDownloadedVideo 无字幕分支一致）。
+                embeddedSubtitleTrack: const Value<int?>(0),
+                importedAt: Value(DateTime.now().millisecondsSinceEpoch),
+              ),
+            ),
+          ),
+        ),
+      ],
+      atomicity: VideoAdmissionAtomicity.allOrNothing,
+    )).single.admittedOrThrow;
     await _adoptCloudStreamPosition(bookUid);
     await RemoteCollectionAdoptionService(
       appModelNoUpdate.database,
