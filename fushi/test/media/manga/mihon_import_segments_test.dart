@@ -49,7 +49,7 @@ void main() {
       rootDirectory: root,
       runtime: _PageRuntime(),
     );
-    await manager.reload();
+    await manager.ensureLocalReady();
     manager.available = <MihonAvailableExtension>[
       _extension(
         name: 'Fixture Extension',

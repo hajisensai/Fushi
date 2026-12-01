@@ -309,7 +309,7 @@ void main() {
     await tester.tap(languageFilter);
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey<String>('novel_extension_language_English')),
+      find.byKey(const ValueKey<String>('novel_extension_language_english')),
     );
     await tester.pumpAndSettle();
     expect(find.byType(MangaExtensionManagementTile), findsOneWidget);

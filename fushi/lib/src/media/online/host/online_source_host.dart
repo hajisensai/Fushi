@@ -77,8 +77,12 @@ class ExtensionCatalogEntry<C> {
   final String id;
   final String name;
 
-  /// 语言码，统一折成小写：仓库里大小写不统一时筛选项不分裂。
+  /// 语言（显示形态，原样保留：LNReader 是「English」「日本語」这类名字，折成
+  /// 小写就显示成「english」）。筛选 / 分组一律用 [languageKey]。
   final String language;
+
+  /// 语言的比较键（小写）：仓库里大小写不统一时筛选项不分裂。
+  String get languageKey => language.toLowerCase();
 
   /// 给人看的版本号。
   final String version;
@@ -126,8 +130,11 @@ class InstalledExtensionEntry<I> {
   final String id;
   final String name;
 
-  /// 小写语言码，与 [ExtensionCatalogEntry.language] 同一值域。
+  /// 语言（显示形态），与 [ExtensionCatalogEntry.language] 同一值域。
   final String language;
+
+  /// 语言的比较键（小写），与 [ExtensionCatalogEntry.languageKey] 同一值域。
+  String get languageKey => language.toLowerCase();
   final String version;
   final bool enabled;
   final List<String> searchTerms;
@@ -188,11 +195,14 @@ sealed class OnlineSourceHost<C, I> implements Listenable {
   /// 这个宿主的扩展新版投递到哪个更新中心域。
   UpdateFeedKind get updateFeedKind;
 
-  /// 完整就绪（幂等）：本地状态 + 第一轮仓库刷新。
+  /// 完整就绪（幂等）：本地状态 + 第一轮仓库刷新（是否刷新由宿主的构造参数定，
+  /// 单测构造的宿主不碰外网）。由宿主的持有者（`AppModel`）发起，共用 UI 不调它。
   Future<void> initialise();
 
-  /// 只等本地状态（仓库 / 已装列表读出来），不发网络请求。已装源列表据此从
-  /// 骨架切到真实内容。失败时可能抛（Mihon 读库）或落进 [loadError]（LNReader）。
+  /// 只等本地状态（仓库 / 已装列表读出来），不发网络请求。共用扩展段与已装源
+  /// 列表在 `initState`（构建期）里调它，据此从骨架切到真实内容，所以实现**不得**
+  /// 在调用的同步段里通知监听者（否则已建好的祖先在构建期 setState）。失败时
+  /// 可能抛（Mihon 读库）或落进 [loadError]（LNReader）。
   Future<void> ensureLocalReady();
 
   /// 本地状态没读出来（LNReader 的 state.json 读失败等）；null = 正常。非 null

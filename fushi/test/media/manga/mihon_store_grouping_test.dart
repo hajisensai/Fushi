@@ -298,7 +298,7 @@ void main() {
         rootDirectory: root,
         runtime: _StubRuntime(),
       );
-      await manager.reload();
+      await manager.ensureLocalReady();
     });
 
     tearDown(() async {

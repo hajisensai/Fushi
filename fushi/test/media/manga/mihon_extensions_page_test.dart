@@ -43,7 +43,7 @@ void main() {
       rootDirectory: root,
       runtime: _PageRuntime(),
     );
-    await manager.reload();
+    await manager.ensureLocalReady();
     manager.available = <MihonAvailableExtension>[
       _extension(
         name: 'フェイト Extension',
@@ -112,7 +112,8 @@ void main() {
         runtime: _PageRuntime(),
       );
       manager = blocking;
-      await manager.reload();
+      // 本地就绪有真实文件 IO：在 fake async 里跑会挂住，交给真异步。
+      await tester.runAsync(manager.ensureLocalReady);
       manager.available = <MihonAvailableExtension>[
         _extension(
           name: 'Slow extension',

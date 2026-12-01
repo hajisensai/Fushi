@@ -8,6 +8,8 @@ import 'package:fushi/src/media/manga/extension_management_tile.dart';
 import 'package:fushi/src/media/manga/extension_store_list.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/online/host/online_host_load_error_notice.dart';
+import 'package:fushi/src/media/online/installed_online_source_row.dart'
+    show onlineSourceLanguageLabel;
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -40,7 +42,7 @@ List<ExtensionCatalogEntry<C>> visibleExtensionCatalog<C>(
       .where(
         (ExtensionCatalogEntry<C> entry) =>
             (store == '*' || entry.storeUrl == store) &&
-            (language == '*' || entry.language == language) &&
+            (language == '*' || entry.languageKey == language) &&
             // 下载量筛选只对**有数据**的条目成立（见 passesExtensionMinDownloads）。
             passesExtensionMinDownloads(entry.downloadCount, minDownloads),
       )
@@ -294,13 +296,15 @@ class _OnlineExtensionsSectionState<C, I>
   void initState() {
     super.initState();
     _host.addListener(_changed);
-    unawaited(_initialise());
+    unawaited(_ensureLocalReady());
   }
 
-  /// 失败已由宿主自己记下（loadError / 仓库错误 / 错误日志），页面只需重建。
-  Future<void> _initialise() async {
+  /// 只等本地状态（与已装源列表同一入口）；首轮仓库刷新由宿主的持有者
+  /// （`AppModel` 建宿主时）发起，这里在构建期不触发网络与同步通知。失败已由
+  /// 宿主自己记下（loadError / 错误日志），页面只需重建。
+  Future<void> _ensureLocalReady() async {
     try {
-      await _host.initialise();
+      await _host.ensureLocalReady();
     } on Object {
       // 见方法注释。
     }
@@ -312,7 +316,7 @@ class _OnlineExtensionsSectionState<C, I>
     if (identical(oldWidget.host, widget.host)) return;
     oldWidget.host.removeListener(_changed);
     widget.host.addListener(_changed);
-    unawaited(_initialise());
+    unawaited(_ensureLocalReady());
   }
 
   @override
@@ -753,7 +757,8 @@ class _OnlineExtensionsSectionState<C, I>
     );
   }
 
-  Widget _buildFilters(List<String> languages) {
+  /// [languageLabels]：语言比较键 → 显示写法（选项值是键，显示用写法）。
+  Widget _buildFilters(Map<String, String> languageLabels) {
     // 只列出目录里真有扩展的仓库：停用 / 刷新失败的仓库选了也是空表。
     final Set<String> storesWithEntries = <String>{
       for (final ExtensionCatalogEntry<C> entry in _host.extensionCatalog)
@@ -789,7 +794,9 @@ class _OnlineExtensionsSectionState<C, I>
           ],
           selectedStore: _effectiveStore(),
           onStoreChanged: (String value) => setState(() => _store = value),
-          languages: languages,
+          languages: languageLabels.keys.toList()..sort(),
+          languageLabelOf: (String key) =>
+              onlineSourceLanguageLabel(languageLabels[key] ?? key),
           selectedLanguage: _language,
           languageLabel: t.mihon_extension_language_filter,
           allLanguagesLabel: t.mihon_extension_language_all,
@@ -826,15 +833,14 @@ class _OnlineExtensionsSectionState<C, I>
           for (final InstalledExtensionEntry<I> entry in installed)
             entry.id: entry,
         };
-    // 语言码已是小写：大小写不统一时不分裂成两项。`all`（多语言扩展）是一个
-    // 普通语言项，不混进每一种语言（BUG-1441）。
-    final List<String> languages =
-        catalog
-            .map((ExtensionCatalogEntry<C> entry) => entry.language)
-            .where((String language) => language.isNotEmpty)
-            .toSet()
-            .toList()
-          ..sort();
+    // 选项值是比较键（小写）：大小写不统一时不分裂成两项；显示用该键第一次
+    // 出现时的原样写法。`all`（多语言扩展）是一个普通语言项，不混进每一种语言
+    // （BUG-1441）。
+    final Map<String, String> languageLabels = <String, String>{};
+    for (final ExtensionCatalogEntry<C> entry in catalog) {
+      if (entry.languageKey.isEmpty) continue;
+      languageLabels.putIfAbsent(entry.languageKey, () => entry.language);
+    }
     final List<ExtensionCatalogEntry<C>> visible = _filteredCatalog();
     final List<ExtensionCatalogListRow<C>> rows = buildExtensionCatalogRows<C>(
       stores: _host.extensionStores,
@@ -853,7 +859,7 @@ class _OnlineExtensionsSectionState<C, I>
                 (InstalledExtensionEntry<I> entry) =>
                     allStores &&
                     !catalogIds.contains(entry.id) &&
-                    (_language == '*' || entry.language == _language),
+                    (_language == '*' || entry.languageKey == _language),
               )
               .toList(growable: false),
           _searchQuery,
@@ -870,7 +876,7 @@ class _OnlineExtensionsSectionState<C, I>
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: _buildFilters(languages),
+            child: _buildFilters(languageLabels),
           ),
         )
       else if (actions.isNotEmpty)
