@@ -111,8 +111,10 @@ def prepareAniyomiSourceApi = tasks.register("prepareAniyomiSourceApi", Sync) {
     }
     // 源偏好快照的台账规则（「Drift 变了才写」，BUG-3520 / 第 3 批 M2a）：桌面 sidecar 与
     // Android 原生宿主（MihonPreferenceBridge）共用这一份，改语义只改这一个文件。
-    from(new File(aniyomiOverlayRoot, "mextensionserver/impl")) {
-        include "HostPreferenceSnapshot.kt"
+    // 源只给这一个文件，不给 impl 目录再 include：子 spec 的 include 会与下面父 spec 的
+    // `**/*.kt` 取并集，整个 impl 目录（依赖 NanoHTTPD / jackson / 日志库的 sidecar 代码）
+    // 都会被抄进来，app 编译失败。
+    from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostPreferenceSnapshot.kt")) {
         into "mextensionserver/impl"
     }
     include "**/*.kt", "**/*.java"
