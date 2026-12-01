@@ -1,7 +1,7 @@
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 
 /// TODO-1123 / BUG-539 regression: the debug channel serves a mirrored

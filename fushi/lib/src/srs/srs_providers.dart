@@ -3,7 +3,7 @@
 /// - [srsModuleEnabledProvider]：复习模块（[ModuleId.srs]，默认关）此刻是否可见。
 ///   **模块关着时一切 SRS 状态都不建**：[srsStoreProvider] 直接给 null，不碰数据库。
 /// - [srsEngineProvider]：FSRS 原生内核（fushi_fsrs 是硬依赖：加载不了直接抛
-///   `FushiFsrsUnavailableError`，没有「排程内核不可用」这种运行状态）。测试里覆写成假引擎。
+///   `NativeLibraryUnavailableError`，没有「排程内核不可用」这种运行状态）。测试里覆写成假引擎。
 /// - [srsStorageProvider]：进程级 SRS 存储（`srs.db`，[AppModel.srsStorage]）；模块关着时为 null，
 ///   不打开文件。非主进程在主进程完成首次搬迁之前也为 null（见 `SrsStorageHost`）。
 /// - [srsStoreProvider]：按当前 profile 打开的 [SrsDbStore]；切 profile 时随
@@ -55,6 +55,9 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
+
+export 'package:fushi_engine/srs/srs_unavailable.dart';
 
 /// 复习模块此刻是否可见（用户意愿 + 平台判据的唯一合成，见 [ModuleVisibility]）。
 final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
@@ -273,7 +276,7 @@ final FutureProvider<SrsMiningChoices?> srsMiningChoicesProvider =
       );
     });
 
-/// FSRS 排程内核。原生库加载不了抛 `FushiFsrsUnavailableError`（带库名与试过的路径）。
+/// FSRS 排程内核。原生库加载不了抛 `NativeLibraryUnavailableError`（带库名与试过的路径）。
 final Provider<FsrsEngine> srsEngineProvider = Provider<FsrsEngine>(
   (Ref ref) => FfiFsrsEngine.create(),
 );
@@ -1119,24 +1122,6 @@ Future<SrsDbStore?> readSrsStore(WidgetRef ref) =>
 /// 等复习会话的库就绪（复习会话可达的页面用；远程复习的作用域里是主机的库）。null / 抛错的含义同 [readSrsStore]。
 Future<SrsCollection?> readSrsCollection(WidgetRef ref) =>
     ref.read(srsCollectionProvider.future);
-
-/// 复习页载入 / 动作的**预期**失败：这里没有复习库（[readSrsStore] 给 null 的那两种情形），或要的牌组 / 笔记 /
-/// 类型 / 模板 / 卡片已经不在（例如刚被同步删掉）。是运行期数据状态，不是编程错误，所以是 [Exception]：页面的
-/// `on Exception` 错误边界接住它进错误态 / 失败 toast；编程错误（[Error]）照常上抛。
-final class SrsUnavailableException implements Exception {
-  const SrsUnavailableException(this.message);
-
-  /// 没有复习库：模块关着，或存储此刻不可用。
-  const SrsUnavailableException.noStore() : message = 'srs store unavailable';
-
-  /// [what] 已经不在复习库里。
-  SrsUnavailableException.missing(String what) : message = '$what not found';
-
-  final String message;
-
-  @override
-  String toString() => 'SrsUnavailableException: $message';
-}
 
 /// [readSrsStore]，没有复习库就抛 [SrsUnavailableException.noStore]（页面动作 / 载入里用，交给错误边界）。
 Future<SrsDbStore> requireSrsStore(WidgetRef ref) async =>

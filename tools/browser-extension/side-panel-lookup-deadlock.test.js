@@ -118,6 +118,7 @@ function loadSidePanel() {
   };
   sandbox.window.window = sandbox.window;
   sandbox.self = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(SIDE_PANEL, sandbox, { filename: 'side-panel.js' });

@@ -10,8 +10,7 @@ import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/ops/ctl_settings_body_discovery.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/settings_flow_ops_discovery.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -31,7 +30,10 @@ void main() {
   late Directory tempDir;
 
   final List<SettingsItem> items = <SettingsItem>[
-    for (final CtlBodyPage page in buildCtlDiscoveryBodyPages()) ...page.items,
+    ...discoverySourcesFlowOps(),
+    ...opdsServerFlowOps(),
+    ...alistSiteFlowOps(),
+    ...audiobookshelfServerFlowOps(),
   ];
 
   SettingsCliList listOf(String id) =>

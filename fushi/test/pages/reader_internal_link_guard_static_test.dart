@@ -34,7 +34,7 @@ void main() {
       );
       expect(
         readerSource,
-        contains("callHandler('onInternalLink'"),
+        contains("fushiBridge.emit('onInternalLink'"),
         reason: '把解析后的绝对 href 转发给 Dart',
       );
 
@@ -45,7 +45,7 @@ void main() {
         clickIdx,
       );
       final int forwardIdx = readerSource.indexOf(
-        "callHandler('onInternalLink'",
+        "fushiBridge.emit('onInternalLink'",
         clickIdx,
       );
       expect(preventIdx, isNonNegative);
@@ -63,18 +63,18 @@ void main() {
     () {
       expect(
         readerSource,
-        contains("handlerName: 'onInternalLink'"),
+        contains('case ReaderInternalLink():'),
         reason: '必须注册 onInternalLink JS 处理器',
       );
 
       final String handler = _functionSource(
         readerSource,
-        "handlerName: 'onInternalLink'",
-        "handlerName: 'onTap'",
+        'case ReaderInternalLink():',
+        'case ReaderTap():',
       );
       expect(
         handler,
-        contains('_handleInternalLinkUrl(args[0]'),
+        contains('_handleInternalLinkUrl(event.url)'),
         reason: 'onInternalLink 必须调用共享解析方法 _handleInternalLinkUrl',
       );
     },

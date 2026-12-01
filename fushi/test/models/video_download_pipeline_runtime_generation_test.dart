@@ -402,7 +402,7 @@ void main() {
       );
       await model.startAnimeDownloadService();
       expect(
-        model.animeDownloadKeepIdsForTesting,
+        model.torrentRetentionForTesting.keep,
         isNot(contains(hash)),
         reason: '启动时算的保留集合里还没有这个任务',
       );
@@ -415,7 +415,9 @@ void main() {
       final Completer<void> saving = Completer<void>();
       final List<({Set<String>? keepIds, bool force, int connectionCloses})>
       saves = <({Set<String>? keepIds, bool force, int connectionCloses})>[];
-      model.resumeSaver = (Set<String>? keepIds, {bool force = false}) async {
+      model.resumeSaver = ({bool force = false}) async {
+        // 落盘按宿主持有的保留集合剪枝：记下落盘那一刻登记派生出的那份。
+        final Set<String>? keepIds = model.torrentRetentionForTesting.keep;
         saveReached.complete();
         await saving.future;
         saves.add((
@@ -463,7 +465,7 @@ void main() {
       expect(saves.single.keepIds, contains(hash), reason: '保留集合读自这一代的库');
       expect(saves.single.connectionCloses, 0, reason: '落盘先于关连接');
       expect(
-        model.animeDownloadKeepIdsForTesting,
+        model.torrentRetentionForTesting.keep,
         contains(hash),
         reason: '紧接着的数据根迁移 / 退出落盘按这份集合剪枝：必须是刷新过的',
       );
@@ -478,7 +480,7 @@ void main() {
         embeddedJob(),
       );
 
-      expect(model.animeDownloadKeepIdsForTesting, isNull);
+      expect(model.torrentRetentionForTesting.keep, isNull);
       await model.closeDatabase();
     });
   });

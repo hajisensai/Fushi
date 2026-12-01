@@ -25,8 +25,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
-import 'package:fushi/src/settings/settings_kit_core.dart'
-    show SettingsKitScaffold;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
@@ -165,89 +163,6 @@ const double kSettingsPickerMinInlineWidth = 120;
 /// would otherwise run a long list (app languages, dozens of Anki decks) off
 /// the screen edge. Short option sets keep the inline control.
 const int kSettingsPickerInlineLimit = 8;
-
-class AdaptiveSettingsScaffold extends StatelessWidget {
-  const AdaptiveSettingsScaffold({
-    required this.title,
-    required this.children,
-    super.key,
-    this.actions,
-    this.padding,
-    this.bottom,
-    this.subtitle,
-  });
-
-  final Widget title;
-
-  /// 页名下一行（可交互，如词典管理页的「配置 · 名字」按钮）。与 [title] 分开
-  /// 传：[title] 保持纯 [Text] 才走统一的页头大字；把副标题拼进标题组件会让整页
-  /// 退回旧胶囊顶栏（BUG-5410）。
-  final Widget? subtitle;
-  final List<Widget> children;
-  final List<Widget>? actions;
-  final EdgeInsetsGeometry? padding;
-
-  /// 钉在列表下方、不随内容滚动的一条（多选态的批量操作栏用）。为空时布局与
-  /// 加它之前逐字相同。
-  final Widget? bottom;
-
-  @override
-  Widget build(BuildContext context) {
-    final EdgeInsets mediaPadding = MediaQuery.of(context).padding;
-    final EdgeInsetsGeometry listPadding =
-        padding ?? EdgeInsets.fromLTRB(16, 8, 16, 8 + mediaPadding.bottom);
-
-    // 设置类子页统一壳（settings kit）：标题是纯文字时走 SettingsKitScaffold——
-    // 浮动页头（返回 + 标题胶囊 + 动作组，随滚动收缩）+ 页内 ≥ 2 个带标题分组时
-    // 的分组跳转条，与 schema 详情页同一套外观。标题是自定义组件时保持原工具栏。
-    final Widget titleWidget = title;
-    if (titleWidget is Text && titleWidget.data != null) {
-      return SettingsKitScaffold(
-        title: titleWidget.data!,
-        subtitle: subtitle,
-        actions: actions ?? const <Widget>[],
-        // 列表滚到叠放的页头底下：顶部内边距加上壳的页头让位。
-        bodyConsumesTopPadding: true,
-        bodyBuilder:
-            (
-              BuildContext context,
-              ScrollController controller,
-              SettingsSectionSpy spy,
-            ) {
-              final Widget list = ListView(
-                controller: controller,
-                padding: listPadding.add(
-                  EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-                ),
-                children: children,
-              );
-              return bottom == null
-                  ? list
-                  : Column(
-                      children: <Widget>[
-                        Expanded(child: list),
-                        bottom!,
-                      ],
-                    );
-            },
-      );
-    }
-    final Widget list = ListView(padding: listPadding, children: children);
-    return FushiToolScaffold.customTitle(
-      title: title,
-      subtitle: subtitle,
-      actions: actions ?? const <Widget>[],
-      body: bottom == null
-          ? list
-          : Column(
-              children: <Widget>[
-                Expanded(child: list),
-                bottom!,
-              ],
-            ),
-    );
-  }
-}
 
 enum SettingsSectionTitlePlacement { outside, inside }
 
@@ -562,10 +477,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
               // 玻璃：iOS 披露箭头 chevron_forward 展开时转到朝下（1/4 圈）。
               turns: expanded ? (glassDesign ? 0.25 : 0.5) : 0.0,
               // eink 下动画归零（连续重绘=残影），箭头直接跳到目标朝向。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               child: glassDesign
                   ? const FushiAppleChevron()
                   : FushiIcon(
@@ -580,10 +492,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
         // 平滑高度过渡，ClipRect 防过渡帧溢出。eink 下高度过渡同样归零。
         child: ClipRect(
           child: FushiAnimatedSize(
-            duration: einkSafeDuration(
-              context,
-              const Duration(milliseconds: 180),
-            ),
+            duration: fushiMotionDuration(context, FushiMotion.short),
             curve: Curves.easeInOut,
             alignment: Alignment.topCenter,
             child: expanded
@@ -736,10 +645,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
             AnimatedRotation(
               turns: expanded ? 0.5 : 0.0,
               // eink 下动画归零（连续重绘=残影）。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               child: FushiIcon(
                 Icons.expand_more,
                 size: 22,
@@ -758,10 +664,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
           // 收起时行不入树（不可聚焦、不参与焦点驱动）。
           ClipRect(
             child: FushiAnimatedSize(
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               curve: Curves.easeInOut,
               alignment: Alignment.topCenter,
               child: expanded
@@ -3089,7 +2992,7 @@ class _SegmentedStripScrollerState extends State<_SegmentedStripScroller> {
     if (animate) {
       _controller.animateTo(
         clamped,
-        duration: const Duration(milliseconds: 200),
+        duration: fushiMotionDuration(context, Durations.short4),
         curve: Curves.easeOutCubic,
       );
     } else {

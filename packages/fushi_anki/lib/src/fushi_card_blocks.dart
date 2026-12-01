@@ -6,6 +6,7 @@
 /// 的首次出现顺序与这里一致，两条渲染路径不会显示不同的字段集合 / 顺序。
 library;
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -745,7 +746,7 @@ typedef FushiCardLayoutProbe = ({List<FushiCardItem>? items, String? mismatch});
 const String kFushiCardSkeletonMarker = 'fushi-card-skeleton';
 
 final RegExp _skeletonMarker = RegExp(
-  '<!--\\s*$kFushiCardSkeletonMarker:([0-9a-f]{64})\\s*-->',
+  '<!--\\s*$kFushiCardSkeletonMarker:($kSha256HexPattern)\\s*-->',
 );
 
 /// 规范形文本的 sha256（十六进制）。

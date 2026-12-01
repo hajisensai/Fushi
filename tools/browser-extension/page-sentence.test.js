@@ -132,6 +132,7 @@ function loadWorld(opts) {
     fushiSelection: selection,
   };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   // manifest content_scripts 的真实顺序（同一 isolated world 里这些脚本互相提供全局）。
   vm.runInContext(fs.readFileSync(BRIDGE, 'utf8'), sandbox, { filename: 'bridge-shim.js' });

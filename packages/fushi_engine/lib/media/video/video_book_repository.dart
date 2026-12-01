@@ -13,7 +13,6 @@ import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
     show backfillVideoContentFingerprints, VideoContentFullHashUpgrader;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
-import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/collection_member_policy.dart'
     show multiMemberCollectionIdByVideoUid;
@@ -42,27 +41,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
-
-/// [VideoBookRepository.importSplitPlaylist] 的落库结果。
-///
-/// * [collectionId] —— playlist 合集 id；`createMediaCollection` 按自然键
-///   `(name, collectionType)` 查重复用，所以它**可能是既有合集**。
-/// * [episodeUids] —— 各集 uid，有序，长度恒 = 入参 `entries`；复用到的既有 uid 和
-///   本次新建的 uid 混在一起，**无法**从这个列表判断新旧。
-/// * [createdEpisodeUids] —— **本次调用真新建**的那几集（[episodeUids] 的有序子集）。
-///
-/// [createdEpisodeUids] 是 `reuseExistingPaths` 复用判据的**唯一真相源**：
-/// `importSplitPlaylist` 在事务内按 [normalizeVideoPath] 归一路径判「已在库」，只有
-/// 它知道哪几集是这一次插进去的。调用方**不得**在方法外拿路径自己重扫一遍去猜——
-/// 那份判据必须与事务内的规则逐字节一致，一旦漂移就会把崩溃重放误判成新增
-/// （BUG-1417：番剧下载重放重复记 `added` 活动事件的形状）。
-/// `reuseExistingPaths == false` 时每集都是新建，[createdEpisodeUids] 恒等于
-/// [episodeUids]。
-typedef SplitPlaylistImportResult = ({
-  int collectionId,
-  List<String> episodeUids,
-  List<String> createdEpisodeUids,
-});
 
 /// 批量删除里一条视频行删失败的记录（BUG-2754）。
 class VideoBookDeleteFailure {
@@ -181,18 +159,6 @@ class VideoBookRepository {
   void requestContentFullHashUpgrade() =>
       VideoContentFullHashUpgrader.of(_db).request();
 
-  /// 写入/更新一本视频书。
-  ///
-  /// TODO-817 M1b：可选 [sourceId] 指向归属的网络/本地来源库（[MediaSources].id）；
-  /// 默认 null = 手动导入无来源（向后兼容，现有手动导入调用点一字不改）。只在
-  /// [book] 自身没显式设过 sourceId 时才合并进 companion，避免覆盖调用方意图。
-  Future<void> saveVideoBook(VideoBooksCompanion book, {int? sourceId}) {
-    final VideoBooksCompanion withSource = sourceId == null
-        ? book
-        : book.copyWith(sourceId: Value(sourceId));
-    return _db.upsertVideoBook(withSource);
-  }
-
   /// 复用同路径视频时只回填空的来源归属，不覆盖任何媒体或用户字段。
   Future<bool> assignSourceIfNull(String bookUid, int sourceId) async =>
       await _db.assignVideoBookSourceIfNull(bookUid, sourceId) > 0;
@@ -224,7 +190,7 @@ class VideoBookRepository {
   /// 扫描根就是入库动作，整本 1 条；重扫 reconcile 不 emit），以及番剧下载完成后的自动入库
   /// （anime_download_importer，BUG-1417：整本 1 条、title=系列名、mediaKey=首集 uid；幂等看
   /// createdEpisodeUids，崩溃重放复用既有条目时一条都不记）——刻意**不放进
-  /// [saveVideoBook]**，让散装文件批量扫描、远端打开（home_video_page，打开≠导入）、
+  /// 入库单一入口 `VideoLibraryIntake`**，让散装文件批量扫描、远端打开（home_video_page，打开≠导入）、
   /// 云同步（local_library_host_service）等路径天然不 emit，避免刷屏或语义错误
   /// （对齐 EpubImporter 只在用户导入管线 emit 的做法）。timestamp/dateKey 用调用
   /// 时刻。best-effort：记账失败只 log，不影响视频已导入。
@@ -281,111 +247,6 @@ class VideoBookRepository {
     remoteTombstones: remoteTombstones,
   );
 
-  /// 统一合集 Phase 2：把一个多集播放列表拆成 N 条独立 VideoBooks 行 + 一个 playlist
-  /// [MediaCollections]（成员按序）。是「导入时拆集」的单一真相源，落库形状沿用已
-  /// 删除的 v38 拆集迁移（每集自带 positionMs 进 lastPositionMs；
-  /// 每集 uid = coreUniqueVideoBookUid(coreSingleVideoBookUid(path))；playlistJson 不写、
-  /// currentEpisode 恒 0；completed_at 不设）。整批包一个事务：全成或全回滚。
-  ///
-  /// 封面不在此处理（ffmpeg 属 app 层，且需先知集 uid 命名封面文件）——调用方在拿到
-  /// [episodeUids] 后自行抽封面并 [updateCover] 到首集。
-  ///
-  /// [origin] / [organizeKey]：新建合集带的整理身份（原盘入库传 `rule` + 确定性分组键，
-  /// 之后改名 / 被整理合并都按键认回；默认 `user`、无键，与既有导入一致）。
-  ///
-  /// 返回 [SplitPlaylistImportResult]：合集 id + 各集 uid（有序）+ 本次真新建的集。
-  Future<SplitPlaylistImportResult> importSplitPlaylist({
-    required String collectionName,
-    required List<PlaylistEntry> entries,
-    int? sourceId,
-    bool reuseExistingPaths = false,
-    CollectionOrigin origin = CollectionOrigin.user,
-    String? organizeKey,
-  }) async {
-    final List<String> epUids = <String>[];
-    final List<String> createdUids = <String>[];
-    int collectionId = 0;
-    await _db.transaction(() async {
-      final List<VideoBookRow> existingBooks = await listAll();
-      final Set<String> taken = existingBooks
-          .map((VideoBookRow r) => r.bookUid)
-          .toSet();
-      // 归一路径 → 行，只建一次（与 [reconcileSplitPlaylist] 的 existingByPath
-      // 同形）。旧实现对每一集线性扫全库并逐行重算 normalizeVideoPath，几千集的
-      // 频道列表 × 几千行视频库是 O(N·M) 次路径归一。同一路径多行时保留**第一行**，
-      // 与旧的「扫到第一个就 break」逐字节一致。
-      final Map<String, VideoBookRow> existingByPath = <String, VideoBookRow>{};
-      if (reuseExistingPaths) {
-        for (final VideoBookRow row in existingBooks) {
-          existingByPath.putIfAbsent(
-            normalizeVideoPath(row.videoPath),
-            () => row,
-          );
-        }
-      }
-      for (final PlaylistEntry e in entries) {
-        if (reuseExistingPaths) {
-          final VideoBookRow? existing =
-              existingByPath[normalizeVideoPath(e.path)];
-          if (existing != null) {
-            epUids.add(existing.bookUid);
-            if (sourceId != null && existing.sourceId == null) {
-              await assignSourceIfNull(existing.bookUid, sourceId);
-            }
-            continue;
-          }
-        }
-        final String uid = coreUniqueVideoBookUid(
-          coreSingleVideoBookUid(e.path),
-          taken,
-        );
-        taken.add(uid);
-        epUids.add(uid);
-        createdUids.add(uid);
-        await saveVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value(uid),
-            title: Value(
-              e.title.isNotEmpty ? e.title : p.basenameWithoutExtension(e.path),
-            ),
-            videoPath: Value(e.path),
-            lastPositionMs: Value(e.positionMs),
-            embeddedSubtitleTrack: const Value<int?>(0),
-            importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-          ),
-          sourceId: sourceId,
-        );
-        if (reuseExistingPaths) {
-          // 同一份清单里同一路径出现两次：第二次复用本次刚建的那行。
-          final VideoBookRow created = (await _db.getVideoBookByBookUid(uid))!;
-          existingByPath.putIfAbsent(
-            normalizeVideoPath(created.videoPath),
-            () => created,
-          );
-        }
-      }
-      collectionId = await _db.createMediaCollection(
-        collectionName,
-        collectionType: 'playlist',
-        origin: origin,
-        organizeKey: organizeKey,
-      );
-      for (final String uid in epUids) {
-        await _db.addToCollection(
-          collectionId,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
-      }
-    });
-    return (
-      collectionId: collectionId,
-      episodeUids: epUids,
-      createdEpisodeUids: createdUids,
-    );
-  }
-
   /// Deterministically repairs the episode order of a collection populated by
   /// independent automatic download jobs. Manual playlist imports deliberately
   /// keep their authored order; only the download pipeline calls this method.
@@ -409,119 +270,6 @@ class VideoBookRepository {
           (mediaType: item.mediaType, entryKey: item.entryKey),
       ], videoPathByUid: videoPathByUid),
     );
-  }
-
-  /// 统一合集：把**已存在**的 playlist 合集 [collectionId] 的成员对齐到当前 m3u8 清单
-  /// [entries]（增删差异同步）。补 [importSplitPlaylist] 只在首次导入落库、之后再没有
-  /// 任何路径拿「当前清单」对账成员表的缺口（BUG-830：磁盘上编辑 m3u8 增删某集后，
-  /// 合集成员永不更新）。
-  ///
-  /// 对齐以**清单为准**、按集的**稳定基身份** [coreSingleVideoBookUid]（取文件名去
-  /// 扩展名、与目录/绝对路径无关，见 fushi_core `video_book_uid`）匹配，**不是**按
-  /// 完整 `videoPath`：同一集换目录（相对路径改绝对 / 移动文件夹）基身份不变 → 判为
-  /// 「未变」不增删、不误制孤儿行（对齐首导 uid 派生规则与重扫 relocation 幂等契约）。
-  /// - 清单有、成员没有的基身份 → 建独立 VideoBook 行（uid 同 [importSplitPlaylist] 去重）
-  ///   + `addToCollection`；
-  /// - 成员有、清单已删的基身份 → **只 `removeFromCollection` 解绑，不删 VideoBook 本体**
-  ///   （保留其观看进度；条目脱离合集后作为独立视频存在，非破坏性）。
-  ///
-  /// 先加后删：整批替换时先加新集让合集非空，再删旧集，绝不让合集瞬时空掉被
-  /// [FushiDatabase.removeFromCollection] 的「移空自删」误删。已在清单里的集不重建
-  /// （不重跑 [importSplitPlaylist]，避免 [coreUniqueVideoBookUid] 撞已存在 uid 加后缀
-  /// 造重复行——这正是重扫从前整体跳过的原因）。返回 (新增, 移除) 计数。
-  Future<({int added, int removed})> reconcileSplitPlaylist({
-    required int collectionId,
-    required List<PlaylistEntry> entries,
-    int? sourceId,
-  }) async {
-    // 当前成员 bookUid → 其稳定基身份（用于与清单按基身份对齐）。
-    final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
-      collectionId,
-    );
-    final Map<String, String> memberBaseByUid = <String, String>{};
-    for (final MediaCollectionItemRow item in items) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? row = await _db.getVideoBookByBookUid(item.entryKey);
-      if (row != null) {
-        memberBaseByUid[item.entryKey] = coreSingleVideoBookUid(row.videoPath);
-        if (sourceId != null && row.sourceId == null) {
-          await assignSourceIfNull(row.bookUid, sourceId);
-        }
-      }
-    }
-    final Set<String> memberBases = memberBaseByUid.values.toSet();
-    final Set<String> manifestBases = entries
-        .map((PlaylistEntry e) => coreSingleVideoBookUid(e.path))
-        .toSet();
-
-    int added = 0;
-    int removed = 0;
-    final List<VideoBookRow> existingBooks = await listAll();
-    final Set<String> taken = existingBooks
-        .map((VideoBookRow r) => r.bookUid)
-        .toSet();
-    final Map<String, VideoBookRow> existingByPath = <String, VideoBookRow>{
-      for (final VideoBookRow row in existingBooks)
-        normalizeVideoPath(row.videoPath): row,
-    };
-    await _db.transaction(() async {
-      // 先加：清单有、成员没有的基身份。
-      for (final PlaylistEntry e in entries) {
-        final String base = coreSingleVideoBookUid(e.path);
-        if (memberBases.contains(base)) continue;
-        final VideoBookRow? existing =
-            existingByPath[normalizeVideoPath(e.path)];
-        if (existing != null) {
-          if (sourceId != null && existing.sourceId == null) {
-            await assignSourceIfNull(existing.bookUid, sourceId);
-          }
-          await _db.addToCollection(
-            collectionId,
-            MediaKind.video,
-            existing.bookUid,
-            userIntent: false,
-          );
-          memberBases.add(base);
-          added++;
-          continue;
-        }
-        final String uid = coreUniqueVideoBookUid(base, taken);
-        taken.add(uid);
-        await saveVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value(uid),
-            title: Value(
-              e.title.isNotEmpty ? e.title : p.basenameWithoutExtension(e.path),
-            ),
-            videoPath: Value(e.path),
-            lastPositionMs: Value(e.positionMs),
-            embeddedSubtitleTrack: const Value<int?>(0),
-            importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-          ),
-          sourceId: sourceId,
-        );
-        await _db.addToCollection(
-          collectionId,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
-        memberBases.add(base);
-        added++;
-      }
-      // 后删：成员有、清单已删的基身份（只解绑，保留 VideoBook 本体）。
-      for (final MapEntry<String, String> m in memberBaseByUid.entries) {
-        if (manifestBases.contains(m.value)) continue;
-        await _db.removeFromCollection(
-          collectionId,
-          MediaKind.video,
-          m.key,
-          userIntent: false,
-        );
-        removed++;
-      }
-    });
-    return (added: added, removed: removed);
   }
 
   Future<VideoBookRow?> getByBookUid(String bookUid) =>
@@ -647,138 +395,6 @@ class VideoBookRepository {
       );
 
   Future<List<VideoBookRow>> listAll() => _db.allVideoBooks();
-
-  /// 监听视频库行集合（uid）变化，供库页在任意导入路径（页内 / 拖拽 / 外部
-  /// 「用 Fushi 打开」/ 远端下载）落库后自动刷新（BUG-793）。
-  Stream<List<String>> watchVideoBookUids() => _db.watchVideoBookUids();
-
-  /// 监听视频库观看进度（断点 / 时刻 / 看完标记 / 集指针 / 逐集进度）变化，供库页
-  /// 在任何入口播放、同步回灌写下进度后自动重读（BUG-3610，见
-  /// [FushiDatabase.watchVideoWatchProgressChanged]）。
-  Stream<void> watchVideoWatchProgressChanged() =>
-      _db.watchVideoWatchProgressChanged();
-
-  /// 视频库书架展示用列表：在 [listAll] 基础上自愈被数据根迁移遗弃的封面绝对路径
-  /// （[_repairMovedCoverPaths]）。**只给展示层用**——删除 GC（[collectReferencedAssetPaths]）
-  /// 与去重（[findByVideoPath]）走纯 [listAll]，不引入 path_provider 依赖与写副作用。
-  Future<List<VideoBookRow>> listForShelf() =>
-      _listForShelfFrom(_db.allVideoBooks);
-
-  /// [listForShelf] 的按 uid 版本（同样自愈封面路径），只取这几行：库页刮削增量
-  /// 刷新只换标题 / 封面变了的书架行，不为几行重列整库。不存在的 uid 不在结果里。
-  Future<List<VideoBookRow>> listForShelfByUids(Iterable<String> bookUids) =>
-      _listForShelfFrom(() => _db.getVideoBooksByBookUids(bookUids));
-
-  Future<List<VideoBookRow>> _listForShelfFrom(
-    Future<List<VideoBookRow>> Function() read,
-  ) {
-    final VideoScrapeOperationLease? lease =
-        VideoScrapeOperationGate.tryEnterOperation();
-    // maintenance 活跃时仍允许纯读展示，但绝不在它结束后拿旧快照做路径自愈写回。
-    if (lease == null) return read();
-    return _listForShelfUnlocked(read).whenComplete(lease.release);
-  }
-
-  /// 书架展示的**读**路径不持 [VideoCoverMutationGate]。
-  ///
-  /// 这条路径每次库页刷新都会走，而 gate 是一条**进程级全局串行队列**：整段读挂在
-  /// 队列上，一是把所有封面写入排到每一次列表加载之后（过度串行），二是这条读的
-  /// future 一旦被丢弃（页面销毁、widget 树拆除、测试 zone 结束），队列尾就永远
-  /// 不完成，此后全进程的封面写入**全部死锁**。真正需要串行的只有下面
-  /// [_repairMovedCoverPaths] 里那次极少发生的指针回写，锁就只加在那里。
-  Future<List<VideoBookRow>> _listForShelfUnlocked(
-    Future<List<VideoBookRow>> Function() read,
-  ) async {
-    final List<VideoBookRow> rows = await read();
-    return _repairMovedCoverPaths(rows);
-  }
-
-  /// TODO-1255：自愈被数据根迁移遗弃的封面绝对路径。
-  ///
-  /// 视频封面（[extractVideoCover] / 手动设封面）恒落 `<documents>/video_covers`，
-  /// DB `cover_path` 存的是**绝对路径**。桌面自定义数据根迁移会把 `video_covers/*`
-  /// 物理搬到新根，但历史迁移漏改 `video_books.cover_path`（epub/srt 都改了），使这些
-  /// 行的封面路径指向已空的旧 Documents → 书架封面全占位。迁移侧已补 rebase
-  /// （[DataRootMigrator]），但**已经迁移过的旧库**里的坏路径无法再靠迁移修复。
-  ///
-  /// 这里在列出时兜底：某行 `cover_path` 非空且**文件不存在**，但当前
-  /// [VideoStorage.coversDir] 里有同名文件（封面文件名由 bookUid 派生、1:1 对应），
-  /// 就把 `cover_path` 回写到当前根下的真实位置（幂等、只指向已存在的文件、不搬不删，
-  /// 修好后后续 [File.existsSync] 命中不再触发写）。文件名兜底同时也让**未来任何一次
-  /// 数据根变动**都能自愈，不依赖迁移逐列覆盖。远端视频（`RemoteVideoInfo`，coverUrl）
-  /// 不经本表，天然不受影响。
-  Future<List<VideoBookRow>> _repairMovedCoverPaths(
-    List<VideoBookRow> rows,
-  ) async {
-    if (rows.isEmpty) return rows;
-    // 封面目录列一次成集合：绝大多数封面都在 coversDir 下（自动抽帧 / 刮削落地），
-    // 存在性查集合即可，不再对每一行 `existsSync`——这条读路径每次库页刷新、每次
-    // 回填成功都走，几千个视频就是几千次同步 stat 在 UI isolate 上。
-    //
-    // 目录外的封面（刮削把媒体目录里的 sidecar 海报路径写进 cover_path，常在
-    // 网络盘上）也不逐行 stat：自愈的成立条件是「原路径不存在 **且** coversDir
-    // 里有同名文件」，后一半查集合即可——没有同名文件就不可能自愈，原路径在不在
-    // 都不用问。只有同名文件确实存在的少数行才去问原路径，且走 async
-    // [File.exists]，不在 UI isolate 上同步等网络盘。
-    //
-    // 目录解析失败（无 path_provider 的测试宿主）退回逐行问文件系统，判定结果
-    // 与从前一致，只是改成 async。
-    final _CoverDirSnapshot? snapshot = await _CoverDirSnapshot.take();
-    Directory? coversDir = snapshot?.dir;
-    final List<VideoBookRow> out = <VideoBookRow>[];
-    for (final VideoBookRow row in rows) {
-      final String? cover = row.coverPath;
-      if (cover == null || cover.isEmpty) {
-        out.add(row);
-        continue;
-      }
-      final bool candidateExists;
-      final String candidate;
-      if (snapshot != null) {
-        candidate = p.join(snapshot.dir.path, p.basename(cover));
-        candidateExists =
-            candidate != cover && snapshot.names.contains(p.basename(cover));
-        // 目录内的封面：在集合里就是存在；不在集合里时 candidate 就是它自己
-        // （或同一文件的另一种写法），candidateExists 必为 false。
-        if (!candidateExists ||
-            (snapshot.contains(cover) ?? await File(cover).exists())) {
-          out.add(row);
-          continue;
-        }
-      } else {
-        // 没有目录快照可查，只能逐行问文件系统——也走 async，不在 UI isolate
-        // 上同步 stat。
-        if (await File(cover).exists()) {
-          out.add(row);
-          continue;
-        }
-        coversDir ??= await VideoStorage.coversDir();
-        candidate = p.join(coversDir.path, p.basename(cover));
-        candidateExists = candidate != cover && await File(candidate).exists();
-      }
-      if (candidateExists) {
-        // 只有这一次指针回写需要与其他封面写入串行。锁内必须按 bookUid 重读当前
-        // cover_path：这批 rows 是进锁前的快照，期间用户可能刚手选了封面，拿旧快照
-        // 覆盖等于把手选结果抹掉（正是 gate 当初要防的那个竞态）。
-        final bool repaired = await VideoCoverMutationGate.runExclusive(
-          () async {
-            final VideoBookRow? current = await _db.getVideoBookByBookUid(
-              row.bookUid,
-            );
-            if (current == null || current.coverPath != cover) return false;
-            await _db.updateVideoBookCover(row.bookUid, candidate);
-            return true;
-          },
-        );
-        out.add(
-          repaired ? row.copyWith(coverPath: Value<String?>(candidate)) : row,
-        );
-      } else {
-        out.add(row);
-      }
-    }
-    return out;
-  }
 
   /// 写播放断点。[playedAt] 默认取当下（本机播放路径）——断点与「什么时候留下的」
   /// 同一次落库，合集续播才能按「刚才在看哪一集」选集（BUG-1542）。远端进度回灌
@@ -1288,6 +904,10 @@ class VideoBookRepository {
   Future<void> updatePlaylistJson(String bookUid, String playlistJson) =>
       _db.updateVideoBookPlaylistJson(bookUid, playlistJson);
 
+  /// 换掉已在库那一行的流规格（`streamSpecJson`）；行不存在返回 0。不是入库。
+  Future<int> updateStreamSpec(String bookUid, String? streamSpecJson) =>
+      _db.updateVideoBookStreamSpec(bookUid, streamSpecJson);
+
   /// 更新音画延迟（毫秒）：字幕 cue 同步偏移，跨重启保留。
   Future<void> updateDelayMs(String bookUid, int delayMs) =>
       _db.updateVideoBookDelayMs(bookUid, delayMs);
@@ -1298,7 +918,7 @@ class VideoBookRepository {
       _db.updateVideoBookSecondaryDelayMs(bookUid, secondaryDelayMs);
 
   /// 更新用户选中的字幕源（外挂存绝对路径；内嵌存 `embedded:<n>`；用户显式关闭存
-  /// `off:` 哨兵 `SubtitleSource.offSentinel`，TODO-818；null=无偏好/从未选过，按
+  /// `off:` 哨兵 `SubtitleTrackOff`，TODO-818；null=无偏好/从未选过，按
   /// 「自动选默认」恢复，与「显式关闭」区分，勿混用）。
   Future<void> updateSubtitleSource(String bookUid, String? subtitleSource) =>
       _db.updateVideoBookSubtitleSource(bookUid, subtitleSource);
@@ -2184,51 +1804,4 @@ class VideoPathIndex {
   /// 空路径不匹配任何行。
   VideoBookRow? find(String videoPath) =>
       videoPath.isEmpty ? null : _byPath[normalizeVideoPath(videoPath)];
-}
-
-/// [VideoStorage.coversDir] 的一次性快照：目录下的文件名集合。
-///
-/// 给 `_repairMovedCoverPaths` 判断封面存在性用——目录内的封面、以及「目录里
-/// 有没有同名文件」都查集合、零系统调用；目录解析失败（测试宿主没有
-/// path_provider）时 [take] 返回 null，调用方退回逐个 stat。
-class _CoverDirSnapshot {
-  const _CoverDirSnapshot(this.dir, this.names);
-
-  final Directory dir;
-  final Set<String> names;
-
-  static Future<_CoverDirSnapshot?> take() async {
-    final Directory dir;
-    try {
-      dir = await VideoStorage.coversDir();
-    } catch (_) {
-      return null;
-    }
-    final Set<String> names = <String>{};
-    try {
-      if (dir.existsSync()) {
-        // 必须是 listSync，不能是 `await for (… in dir.list())`。
-        // 异步目录流的完成事件走真实事件循环，而 widget 测试在 fake-async 里推进
-        // 时钟——那个事件永远送不到，`listForShelf()` 的 future 因此永不 resolve，
-        // 加载转圈一直排帧，`pumpAndSettle` 必然超时（home_video_page_menu_test
-        // 的 5 条用例就是这么红的）。
-        // 省掉「每行一次 existsSync」这个收益与同步/异步无关：一次目录列举 vs
-        // N 次 stat，listSync 照样是一次。
-        for (final FileSystemEntity entity in dir.listSync(
-          followLinks: false,
-        )) {
-          if (entity is File) names.add(p.basename(entity.path));
-        }
-      }
-    } catch (_) {
-      return null;
-    }
-    return _CoverDirSnapshot(dir, names);
-  }
-
-  /// [path] 在本目录下时按集合判；否则 null（调用方自己判原路径）。
-  bool? contains(String path) {
-    if (!p.equals(p.dirname(path), dir.path)) return null;
-    return names.contains(p.basename(path));
-  }
 }

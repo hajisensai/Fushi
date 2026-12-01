@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -244,7 +245,7 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
           final AppModel appModel = await readyAppModel(tester);
           final ReaderFushiSource src = ReaderFushiSource.instance;
-          await src.setReaderViewMode('vn');
+          await src.setReaderViewMode(ReaderViewMode.vn);
           await src.setReaderVisualNovelScreenMode('sentences');
           await src.setReaderVisualNovelSentencesPerScreen(2);
           await src.setReaderVisualNovelRevealSpeed(0);

@@ -1,6 +1,7 @@
 part of '../interconnect_sync_backend.dart';
 
-/// 整份清单端点：聚合（统计 + 收藏）、合集、标签、作品图谱、在线书架。
+/// 整份清单端点：聚合（统计 + 收藏）与清单类种类（合集、标签、作品图谱、在线源条目，
+/// `kinds/manifest_kind.dart`——四种共用下面一对 GET / 推送，按种类描述取路径与编解码）。
 ///
 /// 这里只有端点代码：建请求、读应答、解析。会话（选哪台 host）、凭据、钉扎、超时与
 /// 换地址都在 [_InterconnectSession] 的请求漏斗里，经 `InterconnectHostChannel` 出去。
@@ -36,12 +37,11 @@ mixin _ManifestEndpoints on _InterconnectSession {
     _checkStatus(res.statusCode, 'PUT $_aggregatePath');
   }
 
-  // ── Live collections (interconnect-only) ──────────────────────────
-  // 合集双向同步（多端库联合视图 §2.3 任务5.3）：直打 /api/library/collections，
-  // 不经资产层的 __collections__ 资产（互联资产层是 live 端点适配，语义不同）。读-合并-写：GET host 清单 → 引擎合并 → 应用本地 → POST 合并后清单。
+  // ── 清单类种类（互联 live 端点）───────────────────────────────────────
+  // 直打 host 的清单端点，不经资产层的 __collections__ 资产（互联资产层是 live 端点适配，
+  // 语义不同）。读-合并-写由编排器的清单内核做（`sync_orchestrator/manifest_sync.part.dart`）。
 
-  /// 三条清单 GET（合集 / 标签 / 作品图谱）的条件请求缓存，键是路由（BUG-5606 审查
-  /// 第 8 条）。只在内存里，与本实例同寿。
+  /// 清单 GET 的条件请求缓存，键是路由（BUG-5606 审查第 8 条）。只在内存里，与本实例同寿。
   final Map<String, _ManifestEtagSlot> _manifestSlots =
       <String, _ManifestEtagSlot>{};
 
@@ -133,120 +133,32 @@ mixin _ManifestEndpoints on _InterconnectSession {
     return value;
   }
 
-  /// GET 对端 host 当前合集清单（读）。老 host 无该端点返回 404 时优雅降级返回 null
-  /// （调用方跳过整个合集同步步骤，绝不因老 server 缺端点崩溃，与 [getRemoteAggregateBody]
-  /// 的 404 降级同纪律）。返回的清单已按 [CollectionManifest.fromJson] 解码；host 带
-  /// ETag 时经条件请求复用上一次的结果（[_getManifestConditional]）。
-  Future<CollectionManifest?> getRemoteCollectionManifest() =>
-      _getManifestConditional<CollectionManifest>(
-        _collectionsPath,
-        CollectionManifest.fromJson,
-      );
+  /// GET 清单类种类 [kind] 在 host 上的那一份（[ManifestLiveShape.union]）或各设备的那几份
+  /// （[ManifestLiveShape.perDevice]，含 host 自己的；单份坏清单只丢那一份）。老 host 无该
+  /// 端点（404）→ null，调用方记「对端版本过旧」后跳过这个种类。host 带 ETag 时经条件请求
+  /// 复用上一次的结果（[_getManifestConditional]）：client 侧对每个种类都支持，但目前只有
+  /// 并集种类的 host 端点发 ETag；在线源条目（`online-items`）的 host 端点暂不发，那条路径
+  /// 每轮整份下载。
+  Future<List<M>?> getLiveManifests<M extends CanonicalJsonManifest>(
+    ManifestKind<M> kind,
+  ) => _getManifestConditional<List<M>>(
+    kind.liveEndpointPath,
+    (Object? json) => List<M>.unmodifiable(kind.decodeLiveBody(json)),
+  );
 
-  /// POST 本端合并后清单到对端 host（写），host 并入自己 DB（成员并集 + 墓碑防复活 +
-  /// 手动序 LWW）并返回其合并结果。返回体供调用方核对/调试；互联读-合并-写的收敛
-  /// 已在 client 端 GET+merge 阶段完成，本方法只负责把结果推给 host 落库。
-  Future<CollectionManifest> putRemoteCollectionManifest(
-    CollectionManifest manifest,
+  /// 把本机清单推给 host：并集种类 POST（host 并入自己 DB），按设备分份的种类 PUT（覆盖
+  /// host 存着的本机那份）。host 的应答体不读：收敛已在 client 的 GET + 并入阶段完成。
+  Future<void> pushLiveManifest<M extends CanonicalJsonManifest>(
+    ManifestKind<M> kind,
+    M manifest,
   ) async {
     await _ensureResolved();
-    final _HostRequest req = _request('POST', '$_apiBase$_collectionsPath');
+    final String route = kind.liveEndpointPath;
+    final String method = kind.livePushMethod;
+    final _HostRequest req = _request(method, '$_apiBase$route');
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
     req.add(utf8.encode(manifest.canonicalJson()));
     final _HostReply res = await _send(req);
-    _checkStatus(res.statusCode, 'POST $_collectionsPath');
-    return res.decode((dynamic json) => CollectionManifest.fromJson(json));
-  }
-
-  // ── Live tags (interconnect-only) ─────────────────────────────────────
-  // 互联标签同步（`tag_sync.dart`）：直打 /api/library/tags，同合集清单的读-合并-写。
-
-  /// GET 对端 host 标签清单。老 host 无端点（404）返回 null，调用方跳过标签维度。
-  /// 经条件请求复用上一次的结果（[_getManifestConditional]）。
-  Future<TagManifest?> getRemoteTagManifest() =>
-      _getManifestConditional<TagManifest>(_tagsPath, TagManifest.fromJson);
-
-  /// POST 本机标签清单到 host，host 按 LWW 并入自己 DB 并回并入后的清单。
-  Future<TagManifest> putRemoteTagManifest(TagManifest manifest) async {
-    await _ensureResolved();
-    final _HostRequest req = _request('POST', '$_apiBase$_tagsPath');
-    req.setHeader('Content-Type', 'application/json; charset=utf-8');
-    req.add(utf8.encode(manifest.canonicalJson()));
-    final _HostReply res = await _send(req);
-    _checkStatus(res.statusCode, 'POST $_tagsPath');
-    return res.decode((dynamic json) => TagManifest.fromJson(json));
-  }
-
-  // ── Live media links (interconnect-only) ──────────────────────────────
-  // 互联作品图谱同步（`media_link_sync.dart`）：直打 /api/library/media-links。
-
-  /// GET 对端 host 作品图谱清单。老 host 无端点（404）返回 null，调用方跳过。
-  /// 经条件请求复用上一次的结果（[_getManifestConditional]）。
-  Future<MediaLinkManifest?> getRemoteMediaLinkManifest() =>
-      _getManifestConditional<MediaLinkManifest>(
-        _mediaLinksPath,
-        MediaLinkManifest.fromJson,
-      );
-
-  /// POST 本机作品图谱清单到 host，host 按整行 LWW 并入并回并入后的清单。
-  Future<MediaLinkManifest> putRemoteMediaLinkManifest(
-    MediaLinkManifest manifest,
-  ) async {
-    await _ensureResolved();
-    final _HostRequest req = _request('POST', '$_apiBase$_mediaLinksPath');
-    req.setHeader('Content-Type', 'application/json; charset=utf-8');
-    req.add(utf8.encode(manifest.canonicalJson()));
-    final _HostReply res = await _send(req);
-    _checkStatus(res.statusCode, 'POST $_mediaLinksPath');
-    return res.decode((dynamic json) => MediaLinkManifest.fromJson(json));
-  }
-
-  // ── Live online library items (interconnect-only) ──────────────────────
-  // 在线源条目清单（`online_library_sync.dart`，拍板台 mY5VWg1nD-）。
-
-  /// GET host 上的各设备在线源条目清单（含 host 自己的）。老 host 无端点（404）
-  /// 返回 null，调用方记「对端版本过旧」后跳过。
-  Future<List<OnlineLibraryManifest>?> getRemoteOnlineLibraryManifests() async {
-    await _ensureResolved();
-    final _HostRequest req = _request(
-      'GET',
-      '$_apiBase$kOnlineLibraryItemsPath',
-    );
-    final _HostReply res = await _send(req);
-    if (res.statusCode == 404) {
-      return null;
-    }
-    _checkStatus(res.statusCode, 'GET $kOnlineLibraryItemsPath');
-    return res.decode((Object? decoded) {
-      final Object? list = decoded is Map ? decoded['manifests'] : null;
-      if (list is! List) {
-        throw const FormatException('online library manifests: bad body');
-      }
-      final List<OnlineLibraryManifest> out = <OnlineLibraryManifest>[];
-      for (final Object? raw in list) {
-        // 单份坏清单只丢那一份（那台设备下次推送时覆盖），不让整轮作废。
-        try {
-          out.add(OnlineLibraryManifest.fromJson(raw));
-        } on FormatException {
-          continue;
-        }
-      }
-      return out;
-    });
-  }
-
-  /// PUT 本机在线源条目清单到 host。
-  Future<void> putRemoteOnlineLibraryManifest(
-    OnlineLibraryManifest manifest,
-  ) async {
-    await _ensureResolved();
-    final _HostRequest req = _request(
-      'PUT',
-      '$_apiBase$kOnlineLibraryItemsPath',
-    );
-    req.setHeader('Content-Type', 'application/json; charset=utf-8');
-    req.add(utf8.encode(manifest.canonicalJson()));
-    final _HostReply res = await _send(req);
-    _checkStatus(res.statusCode, 'PUT $kOnlineLibraryItemsPath');
+    _checkStatus(res.statusCode, '$method $route');
   }
 }

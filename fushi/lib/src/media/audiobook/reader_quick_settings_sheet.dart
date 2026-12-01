@@ -71,6 +71,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 面板的呈现形态。
 enum ReaderQuickSettingsPresentation {
@@ -618,7 +619,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         await src.setReaderWritingMode(value as String);
         widget.onPageMarginChanged?.call();
       case 'viewMode':
-        await src.setReaderViewMode(value as String);
+        await src.setReaderViewMode(value as ReaderViewMode);
       case 'theme':
         await src.setReaderTheme(value as String);
       case 'hideFurigana':

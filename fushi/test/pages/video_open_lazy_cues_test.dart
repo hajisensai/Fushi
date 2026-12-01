@@ -172,7 +172,7 @@ void main() {
   testWidgets('字幕显式关闭：不读 DB 缓存 cue', (WidgetTester tester) async {
     final _CountingRepository repo = await openWith(
       tester,
-      subtitleSource: SubtitleSource.offSentinel,
+      subtitleSource: const SubtitleTrackOff().persisted,
     );
     expect(repo.loadCuesCalls, 0);
     await tester.pumpWidget(const SizedBox.shrink());

@@ -56,6 +56,7 @@ class ServerPrefs implements PrefStore {
       _core.setRaw(key, PrefCodec.encode(value));
 
   /// 读原始字符串（不经 PrefCodec；给 token / id 这类裸字符串键）。
+  @rawPrefAccess
   Future<String?> getRaw(String key) => _db.getPref(key);
 
   Future<void> setRaw(String key, String value) => _db.setPref(key, value);

@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -258,7 +259,7 @@ class FushiRemoteMiningClient
     required String pairingIdentity,
   }) async {
     CardSourceLink.validateSourceId(sourceId);
-    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(pairingIdentity)) {
+    if (!isSha256Hex(pairingIdentity)) {
       throw const FormatException('Missing or invalid saved pairing identity');
     }
     final Uri? saved = Uri.tryParse(peerUrl);

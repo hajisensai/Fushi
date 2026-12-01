@@ -10,7 +10,10 @@ import '../helpers/source_guard.dart';
 ///
 /// 原先两个入口各抄一套六条件闸，本守卫按方法名在两个方法体里各找一遍——只补一处
 /// 的回归能被抓到，但判据本身仍是两份。现在钉的是：
-/// 1. 共用函数里判据齐全、位置对（取样前记身份，取样后、返回前判）；
+/// 1. 共用函数里判据位置对：取样前向阅读位置机要一枚样本令牌（代际 / 章号 / 引擎代次），
+///    取样后、返回前问位置机这枚令牌还作不作数（判据本身——换文档、恢复又起、内容
+///    未就绪、引擎换了——是位置机 `trustsSample` 的行为测，见 fushi_engine
+///    `test/epub/reading_position_machine_test.dart`）；
 /// 2. 两个入口都经它取样，且自己不再直接向 WebView 要 `stableProgressInvocation`
 ///    （否则就又多出一条没有闸的路）；
 /// 3. 两个入口在拿到 `null` 时先 return，之后才解析 / 写任何状态。
@@ -20,7 +23,7 @@ void main() {
   ).readAsStringSync();
 
   const String takeSignature =
-      'Future<Object?> _takeStableProgressSnapshot(String errorSource) async {';
+      '_takeStableProgressSnapshot(String errorSource) async {';
 
   group('_takeStableProgressSnapshot：唯一取样口', () {
     final String code = maskComments(methodBody(source, takeSignature));
@@ -39,14 +42,18 @@ void main() {
       );
     });
 
-    test('取样之前记下 controller / 代际 / 章号', () {
+    test('取样之前记下 controller 与位置机的样本令牌', () {
       final String before = code.substring(0, request);
       expect(
         before,
         contains('final InAppWebViewController? controller = _controller;'),
       );
-      expect(before, contains('final int generation = _navigateGeneration;'));
-      expect(before, contains('final int chapter = _currentChapter;'));
+      expect(
+        before,
+        contains(
+          'final PositionSampleToken token = _position.state.sampleToken;',
+        ),
+      );
     });
 
     test('evaluateJavascript 有错误边界，fail-open 且按调用方给的 source 记日志', () {
@@ -63,40 +70,15 @@ void main() {
     });
 
     test('取样之后、返回结果之前把过期快照丢掉', () {
-      final int returnResult = code.lastIndexOf('return result;');
+      final int returnResult = code.lastIndexOf(
+        'return (token: token, result: result);',
+      );
       expect(returnResult, greaterThan(request));
       final String gate = code.substring(request, returnResult);
-      // controller 那条钉不变式而不是写法：`!=` 与 `identical` 判的是同一件事。
-      expect(
-        gate,
-        anyOf(
-          contains('_controller != controller'),
-          matches(RegExp(r'identical\(\s*controller\s*,\s*_controller\s*\)')),
-          matches(RegExp(r'identical\(\s*_controller\s*,\s*controller\s*\)')),
-        ),
-        reason: '必须比较 controller 与 _controller（换了 WebView 的快照要丢掉）',
-      );
-      // 这两对只钉「被比较过」——`!=` 两侧顺序无关。
-      for (final List<String> pair in <List<String>>[
-        <String>['_navigateGeneration', 'generation'],
-        <String>['_currentChapter', 'chapter'],
-      ]) {
-        expect(
-          gate,
-          matches(
-            RegExp(
-              '(${pair[0]}\\s*!=\\s*${pair[1]}'
-              '|${pair[1]}\\s*!=\\s*${pair[0]})',
-            ),
-          ),
-          reason: '必须比较 ${pair[0]} 与 ${pair[1]}（导航/换章后的快照要丢掉）',
-        );
-      }
       for (final String condition in <String>[
         '!mounted',
-        '_restoreInFlight',
-        // BUG-2399：内容还没就绪时晚到的快照同样不得写进恢复锚。
-        '!_readerContentReady',
+        'result == null',
+        '!_position.state.trustsSample(token)',
       ]) {
         expect(gate, contains(condition));
       }
@@ -104,19 +86,15 @@ void main() {
       expect(
         gate,
         matches(RegExp(r'\)\s*\{\s*return null;\s*\}\s*$')),
-        reason: '闸与 `return result;` 之间不得有别的语句',
+        reason: '闸与返回之间不得有别的语句',
       );
     });
 
     test('自己不写任何进度 / 恢复锚 / 账本状态', () {
       for (final String write in <String>[
-        '_lastProgressSection',
-        '_lastProgressValue',
-        '_lastProgressCharOffset',
-        '_adoptLiveProgressAsRestoreAnchor',
+        '_dispatchPosition',
         '_readLedger',
         '_persistPosition',
-        '_debouncedSavePosition',
       ]) {
         expect(
           containsIdentifier(code, write),
@@ -148,7 +126,7 @@ void main() {
         reason: '同上',
       );
       final int parse = code.indexOf(
-        'parseReaderStableProgressDetails(result)',
+        'parseReaderStableProgressDetails(sample.result)',
       );
       expect(parse, greaterThan(take));
       // 取样之后、解析之前：null（被闸丢弃 / eval 失败 / JS 早退）必须先 return，
@@ -156,14 +134,11 @@ void main() {
       final String between = code.substring(take, parse);
       expect(
         between,
-        matches(RegExp(r'if \(result == null\) \{\s*return;\s*\}')),
+        matches(RegExp(r'if \(sample == null\)')),
         reason: '拿到 null 必须立刻 return',
       );
       for (final String write in <String>[
-        '_lastProgressSection',
-        '_lastProgressValue',
-        '_lastProgressCharOffset',
-        '_adoptLiveProgressAsRestoreAnchor',
+        '_dispatchPosition',
         '_readLedger',
         '_applyImagePageProgressFallback',
       ]) {

@@ -236,7 +236,8 @@ class LyricsPlayerData {
 
 /// 播放位置与读数的读口。控件层用 Ticker / 定时器轮询（只读、无副作用）。
 abstract class LyricsPlayerClock implements FushiPlaybackClock {
-  /// 全书播放位置（多文件有声书已换算成全书时间轴）。
+  /// 全书播放位置（多文件有声书已换算成全书时间轴）。按位置的 seek 在途时报它的
+  /// 目标（有声书控制器的 SeekTracker），进度条松手后不回弹、也不自己猜落地。
   @override
   Duration get position;
 

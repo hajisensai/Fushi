@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 
 /// BUG-438 / TODO-889：手柄重连后阅读器无限 loading。
 ///
@@ -17,86 +16,14 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 /// 修复两处根因：
 ///   1. didChangeMetrics 改走与 _onReaderConstraintsChanged 同一条 ~50ms 尾沿防抖
 ///      （_resizeRepaginateDebounce），抖动不再每帧触发重导航。
-///   2. _startContentReadyTimeout 改 wall-clock 绝对 deadline（纯函数
-///      contentReadyTimeoutDeadline）：抖动重武装保留旧 deadline 不外推，兜底仍能
-///      到点解除 loading。
+///   2. 恢复看门狗用 wall-clock 绝对截止时刻：抖动重复导航保留仍在未来的截止时刻
+///      不外推，兜底仍能到点解除 loading。截止时刻现由位置机
+///      （`ReadingPositionMachine`）算，行为测在 fushi_engine
+///      `test/epub/reading_position_machine_test.dart`「BUG-438」用例。
 ///
-/// 本文件：
-///   A. 纯函数 contentReadyTimeoutDeadline 行为（含抖动场景，撤修复转红）。
-///   B. 源码守卫，锁死两处根因不变式 + Android 焦点框重应用加固。
+/// 本文件：源码守卫，锁死页面侧的根因不变式（去抖、计时器只按位置机给的截止时刻
+/// 起）+ Android 焦点框重应用加固。
 void main() {
-  group('contentReadyTimeoutDeadline (BUG-438 wall-clock deadline)', () {
-    final DateTime t0 = DateTime(2026, 6, 27, 12, 0, 0);
-
-    test('null existing deadline opens a fresh now+8s window', () {
-      final DateTime d = contentReadyTimeoutDeadline(
-        now: t0,
-        existingDeadline: null,
-      );
-      expect(d, t0.add(const Duration(seconds: 8)));
-    });
-
-    test('expired existing deadline opens a fresh now+8s window', () {
-      // 上一周期 deadline 已过期（在 now 之前）。
-      final DateTime expired = t0.subtract(const Duration(seconds: 1));
-      final DateTime d = contentReadyTimeoutDeadline(
-        now: t0,
-        existingDeadline: expired,
-      );
-      expect(d, t0.add(const Duration(seconds: 8)));
-    });
-
-    test(
-      'deadline exactly equal to now is treated as expired (not in future)',
-      () {
-        final DateTime d = contentReadyTimeoutDeadline(
-          now: t0,
-          existingDeadline: t0,
-        );
-        expect(d, t0.add(const Duration(seconds: 8)));
-      },
-    );
-
-    test(
-      'future existing deadline is PRESERVED (jitter does not extend it)',
-      () {
-        // 第一次武装记下 t0+8s。
-        final DateTime firstDeadline = contentReadyTimeoutDeadline(
-          now: t0,
-          existingDeadline: null,
-        );
-        expect(firstDeadline, t0.add(const Duration(seconds: 8)));
-
-        // 关键回归：手柄抖动在 8s 内反复重武装——每次都必须返回同一个 firstDeadline，
-        // 绝不外推。撤掉 wall-clock 修复（回到「每次重起 8s」）则下面任一断言转红。
-        for (final int dtMs in <int>[10, 100, 1000, 3000, 5000, 7990]) {
-          final DateTime later = t0.add(Duration(milliseconds: dtMs));
-          final DateTime d = contentReadyTimeoutDeadline(
-            now: later,
-            existingDeadline: firstDeadline,
-          );
-          expect(
-            d,
-            firstDeadline,
-            reason: '抖动 +${dtMs}ms 时 deadline 被外推 = 无限 loading 回归',
-          );
-        }
-      },
-    );
-
-    test('once original deadline passes, the next arm opens a new window', () {
-      // 第一次武装记下 t0+8s（值见上一个用例，这里只关心「越过后重开新窗口」）。
-      // 时间越过原 deadline 后（兜底已到点 → 实现里 deadline 被清空成 null），
-      // 下一次真实导航重新拿到新窗口。
-      final DateTime afterFire = t0.add(const Duration(seconds: 9));
-      final DateTime d = contentReadyTimeoutDeadline(
-        now: afterFire,
-        existingDeadline: null,
-      );
-      expect(d, afterFire.add(const Duration(seconds: 8)));
-    });
-  });
-
   group('BUG-438 source guards', () {
     final String readerSrc = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
@@ -145,31 +72,19 @@ void main() {
       },
     );
 
-    test('_startContentReadyTimeout uses wall-clock absolute deadline', () {
-      final int start = navSrc.indexOf('void _startContentReadyTimeout()');
-      expect(start, isNonNegative, reason: '找不到 _startContentReadyTimeout');
-      final int end = navSrc.indexOf('void _clearContentReadyTimeout()');
+    // 看门狗计时器按位置机给的绝对截止时刻起、抖动重导航不外推：计时器在位置驱动器
+    // 里，行为测 test/reader/reading_position_driver_test.dart「看门狗按位置机的绝对截止
+    // 时刻到点，抖动重导航不外推（BUG-438）」。
+    test('page never arms its own fixed restore timer', () {
       expect(
-        end,
-        greaterThan(start),
-        reason: '找不到 _clearContentReadyTimeout（清 deadline 的配套 helper）',
-      );
-      final String body = navSrc.substring(start, end);
-      expect(
-        body.contains('contentReadyTimeoutDeadline'),
-        isTrue,
-        reason: '兜底超时必须用纯函数 contentReadyTimeoutDeadline 算绝对 deadline',
-      );
-      expect(
-        body.contains('_contentReadyDeadline'),
-        isTrue,
-        reason: '必须维护 _contentReadyDeadline 绝对截止时刻字段',
-      );
-      // 旧的「每次固定起 8s 相对 timer」写法不得复活。
-      expect(
-        body.contains('Timer(const Duration(seconds: 8)'),
+        navSrc.contains('Timer(const Duration(seconds: 8)'),
         isFalse,
         reason: '不得再用固定 8s 相对 timer（抖动会反复推迟兜底 = 无限 loading）',
+      );
+      expect(
+        navSrc.contains('RestoreWatchdogExpired('),
+        isFalse,
+        reason: '看门狗只由位置驱动器按 WatchdogArmed 效果武装',
       );
     });
 

@@ -30,7 +30,7 @@ import 'package:url_launcher/url_launcher.dart';
 ///
 /// 三态引导（依据 Fushi 是否已安装）：未装 → 下载；已装 → 开始迁移；
 /// 全部批次导出完成 → 打开 Fushi + 本应用进入只读态（P1-4 标志位落
-/// [kMigrationReadonlyPrefKey]，注销 PROCESS_TEXT 系统入口；重传通道保留——
+/// [MigrationReadonlyPref]，注销 PROCESS_TEXT 系统入口；重传通道保留——
 /// 本页随时可「重新导出」）。
 ///
 /// 仅 Android 挂入口（跨包名迁移只存在于 Android；桌面端数据可直接搬）。
@@ -65,8 +65,7 @@ class _MigrationPageState extends State<MigrationPage> {
   void initState() {
     super.initState();
     _refreshTarget();
-    _allDone =
-        widget.appModel.prefsRepo.getPref(kMigrationReadonlyPrefKey) == true;
+    _allDone = MigrationReadonlyPref.read(widget.appModel.prefsRepo);
   }
 
   Future<void> _refreshTarget() async {
@@ -148,7 +147,7 @@ class _MigrationPageState extends State<MigrationPage> {
         setState(() => _doneBatches.add(batch.name));
       }
       // 全批完成：置只读标志（每次启动生效）+ 注销系统取词入口（P1-4）。
-      await appModel.prefsRepo.setPref(kMigrationReadonlyPrefKey, true);
+      await MigrationReadonlyPref.set(appModel.prefsRepo);
       await _channel.setProcessTextEnabled(false);
       if (!mounted) return;
       setState(() => _allDone = true);

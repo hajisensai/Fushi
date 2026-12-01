@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# dist_test worker: `flutter analyze` of this checkout, for tool/heavy.dart's
-# offload (tool/dist_test.dart --analyze).
+# dist_test worker: one analyze job of this checkout (tool/heavy.dart's
+# offload, tool/dist_test.dart --analyze): the analyzer that was typed, run
+# from the package directory it was typed in, over the paths it was given
+# (dist_plan.dart DistAnalyze).
 #   bash fushi/tool/dist_test/worker_analyze.sh [--[no-]fatal-infos] [--[no-]fatal-warnings]
-# Paths arrive one per line on stdin (none: the whole app); each must lie under
-# lib/ test/ tool/ integration_test/ test_driver/ or bin/ and exist, nothing
-# else is accepted. stdout and the exit code are flutter analyze's.
+# stdin: the line `<flutter|dart> <fushi|packages/<name>>`, then one path per
+# line relative to the checkout root, inside fushi/ or packages/<name>/
+# (none: that directory itself). Every path must exist and match the pattern
+# below (kDistAnalyzeRepoPathPattern); nothing else is accepted. Each path is
+# passed to the analyzer relative to the directory it runs in
+# (distAnalyzeRelative), so its output reads as it does on the machine that
+# asked. stdout and the exit code are the analyzer's.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=worker_proc.sh
 . tool/dist_test/worker_proc.sh
-state="$(cd .. && pwd)/.git/fushi-dist"
+root="$(cd .. && pwd)"
+state="$root/.git/fushi-dist"
 mkdir -p "$state"
 
 for a in "$@"; do
@@ -19,23 +26,51 @@ for a in "$@"; do
   esac
 done
 
-path_re='^(lib|test|tool|integration_test|test_driver|bin)(/[A-Za-z0-9_.-]+)*/?$'
+head_re='^(flutter|dart) (fushi|packages/[a-z0-9_]+)$'
+path_re='^(fushi|packages/[a-z0-9_]+)(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$'
+header=
+IFS= read -r header || true
+header=${header%$'\r'}
+if ! grep -Eq "$head_re" <<< "$header"; then
+  echo "error: rejected analyze request '$header' (want '<flutter|dart> <fushi|packages/<name>>' first)" >&2
+  exit 2
+fi
+tool=${header%% *}
+dir=${header#* }
+if [ ! -f "$root/$dir/pubspec.yaml" ]; then
+  echo "error: no package at '$dir'" >&2
+  exit 2
+fi
+# The way from $dir back to the checkout root (distAnalyzeRelative).
+up=
+rest=$dir
+while [ -n "$rest" ]; do
+  up="../$up"
+  case "$rest" in */*) rest=${rest#*/} ;; *) rest= ;; esac
+done
+
+app=no
+[ "$dir" = fushi ] && app=yes
 paths=()
 while IFS= read -r f || [ -n "$f" ]; do
   f=${f%$'\r'}
   [ -z "$f" ] && continue
-  case "$f" in
-    *..*) echo "error: rejected path '$f'" >&2; exit 2 ;;
-  esac
   if ! grep -Eq "$path_re" <<< "$f"; then
     echo "error: rejected path '$f'" >&2
     exit 2
   fi
-  if [ ! -e "$f" ]; then
+  if [ ! -e "$root/$f" ]; then
     echo "error: no such path '$f'" >&2
     exit 2
   fi
-  paths+=("$f")
+  case "$f" in fushi|fushi/*) app=yes ;; esac
+  if [ "$f" = "$dir" ]; then
+    paths+=(".")
+  elif [ "${f#"$dir"/}" != "$f" ]; then
+    paths+=("${f#"$dir"/}")
+  else
+    paths+=("$up$f")
+  fi
 done
 
 # The holder record and the heartbeat of the checkout lock, as in
@@ -44,25 +79,35 @@ pid=
 trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; exit 143' TERM INT HUP
 wp_work_begin "$state" analyze
 
-# pubspec.yaml lists the Flutter GPU shader bundles (build/shaderbundles/,
-# untracked hook output) as assets and analyze runs no build hook: build them
-# with the app's own hook first, its output on stderr so stdout stays the
-# analyzer's (tool/gen_shader_bundles.dart).
-"$(dirname "$(command -v flutter)")/dart" tool/gen_shader_bundles.dart >&2 < /dev/null &
-pid=$!
-wp_holder "$state" analyze "$pid"
-wait "$pid"
-gen=$?
-if [ "$gen" -ne 0 ]; then
-  echo "error: tool/gen_shader_bundles.dart failed (exit $gen)" >&2
-  wp_work_end "$state"
-  exit "$gen"
+dart_bin="$(dirname "$(command -v flutter)")/dart"
+if [ "$app" = yes ]; then
+  # The app's pubspec.yaml lists the Flutter GPU shader bundles
+  # (build/shaderbundles/, untracked hook output) as assets and analyze runs
+  # no build hook: build them with the app's own hook first, its output on
+  # stderr so stdout stays the analyzer's (tool/gen_shader_bundles.dart).
+  wp_spawn "$dart_bin" tool/gen_shader_bundles.dart >&2 < /dev/null
+  pid=$wp_child
+  wp_holder "$state" analyze "$pid"
+  wp_wait "$pid"
+  gen=$?
+  wp_reap "$pid"
+  if [ "$gen" -ne 0 ]; then
+    echo "error: tool/gen_shader_bundles.dart failed (exit $gen)" >&2
+    wp_work_end "$state"
+    exit "$gen"
+  fi
 fi
 
-flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null &
-pid=$!
+cd "$root/$dir" || { wp_work_end "$state"; exit 2; }
+if [ "$tool" = flutter ]; then
+  wp_spawn flutter analyze --no-pub "$@" ${paths[@]+"${paths[@]}"} < /dev/null
+else
+  wp_spawn "$dart_bin" analyze "$@" ${paths[@]+"${paths[@]}"} < /dev/null
+fi
+pid=$wp_child
 wp_holder "$state" analyze "$pid"
-wait "$pid"
+wp_wait "$pid"
 rc=$?
+wp_reap "$pid"
 wp_work_end "$state"
 exit "$rc"

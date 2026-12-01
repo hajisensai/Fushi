@@ -32,6 +32,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart' show AssetEntry;
@@ -540,11 +541,14 @@ void main() {
       expect(
         (await store.listChildren(kSyncCollectionsNamespace))
             .map((AssetEntry e) => e.name)
-            .where(isOnlineLibraryManifestName)
+            .where(kOnlineLibraryManifestKind.isFileName)
             .toSet(),
         <String>{'online-library-devA.json', 'online-library-devB.json'},
       );
-      expect(isCollectionsManifestName('online-library-devA.json'), isFalse);
+      expect(
+        kCollectionsManifestKind.isFileName('online-library-devA.json'),
+        isFalse,
+      );
     });
   });
 

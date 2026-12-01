@@ -110,7 +110,7 @@ class FushiP2pEndpoint {
   /// 创建端点。[secretKeyHex] 为 null = 新生成（之后从 [info] 取出持久化）；
   /// [relayUrls] 为空 = iroh 默认 n0 公共中继，否则只用这些自建 iroh-relay。
   ///
-  /// 原生库加载不了抛 [FushiP2pUnavailableError]；创建失败抛 [FushiP2pException]。
+  /// 原生库加载不了抛 [NativeLibraryUnavailableError]；创建失败抛 [FushiP2pException]。
   static FushiP2pEndpoint create({
     FushiP2p? library,
     String? secretKeyHex,
@@ -272,13 +272,10 @@ class FushiP2pEndpoint {
     _handle = nullptr;
     final String? path = _lib.libraryPath;
     await Isolate.run(() {
-      // 同一路径再 open 拿到的是同一个已加载模块，句柄地址在其中仍然有效。
-      final DynamicLibrary dl = path == null
-          ? DynamicLibrary.process()
-          : DynamicLibrary.open(path);
-      FushiP2pBindings(
-        dl,
-      ).fp2p_endpoint_close(Pointer<Fp2pEndpoint>.fromAddress(address));
+      // 同一路径再加载拿到的是同一个已加载模块，句柄地址在其中仍然有效。
+      FushiP2p.load(libraryPath: path).bindings.fp2p_endpoint_close(
+        Pointer<Fp2pEndpoint>.fromAddress(address),
+      );
     });
   }
 

@@ -36,7 +36,7 @@ import 'test_helpers.dart';
 /// 本用例恰好等满 throttle 后发下一拍，就把两者分开了：新代码该放行，
 /// 旧代码因为冷却窗还没过期而把输入吞掉。
 ///
-/// 驱动走生产通道 `callHandler('onBoundarySwipe', dir)`（与用户滚轮滚到章末时 JS 侧
+/// 驱动走生产通道 `fushiBridge.emit('onBoundarySwipe', dir)`（与用户滚轮滚到章末时 JS 侧
 /// 发出的是同一事件；只传方向 ⇒ Dart 侧 pointerKind 缺省按鼠标推断，正是用户场景）。
 ///
 /// Run (PowerShell, from fushi/)：
@@ -143,7 +143,7 @@ void main() {
         final int before = ReaderChapterPerfTrace.completed.length;
         final Stopwatch watch = Stopwatch()..start();
         await ReaderFushiPage.debugEvaluateJavascript!(
-          "window.flutter_inappwebview.callHandler('onBoundarySwipe', '$dir');",
+          "window.fushiBridge.emit('onBoundarySwipe', '$dir');",
         );
         for (int p = 0; p < 1500; p++) {
           await tester.pump(const Duration(milliseconds: 20));

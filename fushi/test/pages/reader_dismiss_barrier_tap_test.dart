@@ -341,18 +341,18 @@ void main() {
     });
 
     test('reader onTapEmpty clears the stack when a popup is visible', () {
-      // 正文 WebView 与歌词覆盖层 WebView 各注册一个 onTapEmpty：两个都必须在有
-      // 可见弹窗时关栈。歌词那个经 lyricsTapEmptyConsumed() 收口。
+      // 正文 WebView 与歌词覆盖层 WebView 各落地一个 onTapEmpty（各自 router 的 switch）：
+      // 两个都必须在有可见弹窗时关栈。歌词那个经 _lyricsTapEmptyConsumed() 收口。
       final List<int> handlers = <int>[];
       for (
-        int i = corpus.indexOf("handlerName: 'onTapEmpty'");
+        int i = corpus.indexOf('case ReaderTapEmpty()');
         i >= 0;
-        i = corpus.indexOf("handlerName: 'onTapEmpty'", i + 1)
+        i = corpus.indexOf('case ReaderTapEmpty()', i + 1)
       ) {
         handlers.add(i);
       }
       expect(handlers, isNotEmpty);
-      final int helperIdx = corpus.indexOf('bool lyricsTapEmptyConsumed() {');
+      final int helperIdx = corpus.indexOf('bool _lyricsTapEmptyConsumed() {');
       final String helper = helperIdx < 0
           ? ''
           : corpus.substring(helperIdx, helperIdx + 400);

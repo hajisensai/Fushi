@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
+
 /// macOS 应用内自动更新的「跨重启握手」标记（Phase 3）。
 ///
 /// 与 Windows 的 [WindowsUpdateHandoff] 同构但更精简：macOS 的替换发生在一段
@@ -101,7 +103,7 @@ abstract final class MacUpdateHandoff {
     final MacUpdateHandoffRecord? existing = await read(markerFile);
     final bool sameTarget =
         existing != null &&
-        _isSameHandoffTarget(existing.targetVersion, targetVersion);
+        isSameReleaseTarget(existing.targetVersion, targetVersion);
     await _write(
       markerFile,
       MacUpdateHandoffRecord(
@@ -143,7 +145,7 @@ abstract final class MacUpdateHandoff {
   }) async {
     final MacUpdateHandoffRecord? record = await read(markerFile);
     if (record == null) return false;
-    return _isSameHandoffTarget(record.targetVersion, candidateVersion);
+    return isSameReleaseTarget(record.targetVersion, candidateVersion);
   }
 
   /// 读脚本写的 result 文件（`{"status":"installed"|"failed","message":"..."}`）。
@@ -249,12 +251,6 @@ abstract final class MacUpdateHandoff {
       // best-effort。
     }
   }
-
-  static bool _isSameHandoffTarget(String a, String b) {
-    final String left = _stripLeadingV(a.trim());
-    final String right = _stripLeadingV(b.trim());
-    return left.isNotEmpty && left == right;
-  }
 }
 
 class _MacSwapResult {
@@ -270,69 +266,4 @@ DateTime? _dateTime(Object? raw) {
 }
 
 bool _isVersionAtLeast(String current, String target) =>
-    _compareVersions(current, target) >= 0;
-
-/// 与 update_handoff.dart 的比较同语义：strip 前导 v + 剪 `+build`，逐段数值比，
-/// 再按预发布段比（无预发布段 > 有预发布段）。debug 通道用 `-debug.<seq>` 区分，
-/// 序号递增即更新。
-int _compareVersions(String a, String b) {
-  final String left = _stripBuildMetadata(_stripLeadingV(a.trim()));
-  final String right = _stripBuildMetadata(_stripLeadingV(b.trim()));
-  final int base = _compareBase(_basePart(left), _basePart(right));
-  if (base != 0) return base;
-  final String? leftPre = _prereleasePart(left);
-  final String? rightPre = _prereleasePart(right);
-  if (leftPre == null && rightPre == null) return 0;
-  if (leftPre == null) return 1;
-  if (rightPre == null) return -1;
-  return _comparePrerelease(leftPre, rightPre);
-}
-
-String _stripLeadingV(String value) => value.replaceFirst(RegExp(r'^[vV]'), '');
-String _stripBuildMetadata(String value) => value.split('+').first;
-String _basePart(String value) => value.split('-').first;
-
-String? _prereleasePart(String value) {
-  final int hyphen = value.indexOf('-');
-  if (hyphen < 0 || hyphen == value.length - 1) return null;
-  return value.substring(hyphen + 1);
-}
-
-int _compareBase(String a, String b) {
-  final List<int> left = _segments(a);
-  final List<int> right = _segments(b);
-  final int length = left.length > right.length ? left.length : right.length;
-  for (int i = 0; i < length; i++) {
-    final int lv = i < left.length ? left[i] : 0;
-    final int rv = i < right.length ? right[i] : 0;
-    if (lv != rv) return lv.compareTo(rv);
-  }
-  return 0;
-}
-
-List<int> _segments(String value) => value
-    .split('.')
-    .map((String part) => int.tryParse(part) ?? 0)
-    .toList(growable: false);
-
-int _comparePrerelease(String a, String b) {
-  final List<String> left = a.split('.');
-  final List<String> right = b.split('.');
-  final int length = left.length > right.length ? left.length : right.length;
-  for (int i = 0; i < length; i++) {
-    if (i >= left.length) return -1;
-    if (i >= right.length) return 1;
-    final int part = _comparePrereleasePart(left[i], right[i]);
-    if (part != 0) return part;
-  }
-  return 0;
-}
-
-int _comparePrereleasePart(String a, String b) {
-  final int? ai = int.tryParse(a);
-  final int? bi = int.tryParse(b);
-  if (ai != null && bi != null) return ai.compareTo(bi);
-  if (ai != null) return -1;
-  if (bi != null) return 1;
-  return a.compareTo(b);
-}
+    compareReleaseVersions(current, target) >= 0;

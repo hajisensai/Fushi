@@ -9,6 +9,8 @@ import 'package:fushi/src/platform/widget_snapshot_labels.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goals.dart' show studyGoalCompactText;
+import 'package:fushi_engine/media/torrent/torrent_backend.dart'
+    show TorrentPhase;
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
 import 'package:fushi/src/utils/misc/channel_constants.dart';
@@ -2323,23 +2325,29 @@ void main() {
       expect(
         widgetDownloadStateForJob(
           lifecycle: 'active',
-          backendState: 'pausedDL',
+          backendPhase: TorrentPhase.paused,
         ),
         WidgetDownloadState.paused,
       );
       expect(
         widgetDownloadStateForJob(
           lifecycle: 'active',
-          backendState: 'queuedDL',
+          backendPhase: TorrentPhase.queued,
         ),
         WidgetDownloadState.queued,
       );
       expect(
-        widgetDownloadStateForJob(lifecycle: 'active', backendState: 'error'),
+        widgetDownloadStateForJob(
+          lifecycle: 'active',
+          backendPhase: TorrentPhase.error,
+        ),
         WidgetDownloadState.failed,
       );
       expect(
-        widgetDownloadStateForJob(lifecycle: 'active', backendState: 'seeding'),
+        widgetDownloadStateForJob(
+          lifecycle: 'active',
+          backendPhase: TorrentPhase.seeding,
+        ),
         isNull,
       );
       expect(widgetDownloadStateForJob(lifecycle: 'completed'), isNull);

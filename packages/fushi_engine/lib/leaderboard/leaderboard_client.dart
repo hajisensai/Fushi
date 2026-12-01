@@ -629,11 +629,19 @@ class LeaderboardClient {
   // 反馈人接口不要求账户：凭提交时拿到的 ticket（X-Fushi-Ticket）读进度、追加说明、补传附件。
   // 本客户端没有 identity 时同样可用（匿名）。开发者接口要求签名且账户 role = dev。
 
-  static final RegExp _feedbackSlot = RegExp(r'^(log|s[0-2])$');
-
+  /// 反馈人能读 / 补传的内联槽位（日志 + 截图），只从生成的线协议常量派生
+  /// （services/leaderboard/contract/feedback_wire.js），不在这里手写槽位个数。
   static String _feedbackSlotOf(String slot) {
-    if (!_feedbackSlot.hasMatch(slot)) {
-      throw ArgumentError.value(slot, 'slot', 'log | s0..s2');
+    if (slot != FeedbackLimits.logSlot &&
+        !FeedbackLimits.screenshotSlots.contains(slot)) {
+      throw ArgumentError.value(
+        slot,
+        'slot',
+        <String>[
+          FeedbackLimits.logSlot,
+          ...FeedbackLimits.screenshotSlots,
+        ].join(' | '),
+      );
     }
     return slot;
   }
@@ -735,7 +743,8 @@ class LeaderboardClient {
     return FeedbackReceipt.fromJson(j);
   }
 
-  /// 补传附件：[slot] = `log`（gzip 字节）/ `s0`..`s2`（PNG / JPEG / WebP）。
+  /// 补传附件：[slot] = [FeedbackLimits.logSlot]（gzip 字节）/
+  /// [FeedbackLimits.screenshotSlots] 之一（PNG / JPEG / WebP）。
   /// 同一槽位服务端只收一次：重试撞上 409 `slot_taken` 说明上次其实已传成功，按成功返回。
   Future<void> uploadFeedbackAttachment(
     String id,
@@ -748,7 +757,7 @@ class LeaderboardClient {
         'PUT',
         '/v1/feedback/${_segment(id)}/attachments/${_feedbackSlotOf(slot)}',
         bytes: bytes,
-        contentType: slot == 'log'
+        contentType: slot == FeedbackLimits.logSlot
             ? 'application/gzip'
             : 'application/octet-stream',
         signed: false,
@@ -790,7 +799,7 @@ class LeaderboardClient {
     );
   }
 
-  /// 补传样本文件（槽位 `f0`..`f2`，≤ [FeedbackLimits.fileMaxBytes]，扩展名须在
+  /// 补传样本文件（槽位 ∈ [FeedbackLimits.fileSlots]，≤ [FeedbackLimits.fileMaxBytes]，扩展名须在
   /// [FeedbackLimits.fileExtensions] 里；服务端另按扩展名核对文件头）。[name] 是原文件名
   /// （`X-Fushi-File-Name`，percent-encoded），服务端清洗后存下给开发者看。流式上传、
   /// 超时、`slot_taken` 的处理同 [uploadFeedbackVideo]。
@@ -804,7 +813,11 @@ class LeaderboardClient {
     void Function(int sent)? onProgress,
   }) async {
     if (!FeedbackLimits.isFileSlot(slot)) {
-      throw ArgumentError.value(slot, 'slot', 'f0..f2');
+      throw ArgumentError.value(
+        slot,
+        'slot',
+        FeedbackLimits.fileSlots.join(' | '),
+      );
     }
     if (length <= 0 || length > FeedbackLimits.fileMaxBytes) {
       throw ArgumentError.value(length, 'length', 'file size out of range');
@@ -939,14 +952,18 @@ class LeaderboardClient {
     );
   }
 
-  /// 反馈人取回自己那条反馈的截图（[slot] = `s0`..`s2`；日志服务端不回传）。
+  /// 反馈人取回自己那条反馈的截图（[slot] ∈ [FeedbackLimits.screenshotSlots]；日志服务端不回传）。
   Future<Uint8List> feedbackScreenshot(
     String id,
     String ticket,
     String slot,
   ) async {
-    if (!RegExp(r'^s[0-2]$').hasMatch(slot)) {
-      throw ArgumentError.value(slot, 'slot', 's0..s2');
+    if (!FeedbackLimits.screenshotSlots.contains(slot)) {
+      throw ArgumentError.value(
+        slot,
+        'slot',
+        FeedbackLimits.screenshotSlots.join(' | '),
+      );
     }
     final ({bool signed, Map<String, String>? headers}) auth = _reporterAuth(
       ticket,

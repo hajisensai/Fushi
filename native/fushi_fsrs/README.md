@@ -15,7 +15,7 @@ Fushi SRS（间隔重复）的排程内核：[fsrs-rs](https://github.com/open-s
 | `ffsrs_free_string(char*)` | 释放上面三个返回的串 |
 | `ffsrs_zstd_decompress(const u8*, usize, usize* out_len) -> u8*` | zstd 解码（.apkg 新格式），失败返回 NULL |
 | `ffsrs_free_bytes(u8*, usize)` | 释放解码缓冲区 |
-| `ffsrs_abi_version() -> i32` | ABI 版本（当前 5，见 `src/lib.rs` `ABI_VERSION`）；Dart 侧不一致即加载失败（抛 `FushiFsrsUnavailableError`） |
+| `ffsrs_abi_version() -> i32` | ABI 版本（当前 5，见 `src/lib.rs` `ABI_VERSION`）；Dart 侧不一致即加载失败（抛 `NativeLibraryUnavailableError`） |
 | `ffsrs_boot_time_ms() -> i64` | 自本次开机以来的毫秒，含睡眠、不受改系统时间影响（Linux / Android `CLOCK_BOOTTIME`、Apple `CLOCK_MONOTONIC`、Windows `GetTickCount64`；见 `src/boot_clock.rs`）；取不到返回 -1。SRS 可信时间按它推算 |
 | `ffsrs_search_corpus_new(const u8* text, usize, const u32* layout, usize, char** err) -> Corpus*` | Anki 搜索语料的结构：笔记类型 / 字段名 / 标签 / 牌组 / 模板名（UTF-8 拼接）与字段排布（u32 布局，见 `src/search.rs` `Corpus::new`），**不含字段值**；失败返回 NULL 并在 `err`（可空）写错误串。句柄内部带锁，可跨线程调用 |
 | `ffsrs_search_corpus_free(Corpus*)` | 释放语料（Dart 侧挂在 `NativeFinalizer` 上） |
@@ -79,7 +79,7 @@ Dart 侧 `SrsSearchCorpus.prepare` 把编码分给多个 isolate（每个 isolat
 `retrievability` FSRS-7 1529 ms / FSRS-6 1242 ms，`ffsrs_retrievability_batch` 19 ms / 16 ms。
 
 Dart 侧：`FushiFsrs`（`fushi_fsrs_library.dart`，定位 + ABI 核对；加载不了——缺库、ABI 不符——抛
-`FushiFsrsUnavailableError`，没有「返回 null」的出口）、
+`NativeLibraryUnavailableError`，没有「返回 null」的出口）、
 `FushiFsrsBindings`（lookup 名写成字符串字面量，`verify_abi.sh` 从这里抓期望符号集）、
 `FfiFsrsEngine implements FsrsEngine`（JSON 往返，错误转 `SrsFsrsException`）、
 `NativeSrsOptimizerControl`（calloc 的 int32 取消标志 + int64[2] 进度，地址可跨 isolate 传，
@@ -105,7 +105,7 @@ native lib 目录、macOS `Contents/Frameworks`、Linux `bundle/lib/`）；iOS �
   Android `checkFushiNativeLibs`（挂每个变体的 `merge*JniLibFolders`）失败，iOS 编译前
   `fushi/ios/check_native_libs.sh` 失败，Debug 构建也一样。没装 Rust 的机器出不了包；`tool/bootstrap.*` /
   `tool/native_libs.ps1` 事先备好。Dart 侧加载不了（缺库、ABI 不符、安装损坏）一律抛
-  `FushiFsrsUnavailableError`（带库名与逐个候选路径的失败原因），没有「复习不可用」这种运行状态。
+  `NativeLibraryUnavailableError`（带库名与逐个候选路径的失败原因），没有「复习不可用」这种运行状态。
 - 构建脚本只断言文件存在；`verify_abi.sh <二进制> [nm]` 按 Dart 绑定里 lookup 的 `ffsrs_*`
   名逐个核对导出表（ELF `.so` / Mach-O dylib 与可执行文件 / ar 静态库）。
 - `target/`、`prebuilt/` 不入库。访问 crates.io（fsrs-rs 是 `=7.0.0` 精确钉版本的 crates.io 依赖）不稳时设
@@ -179,7 +179,7 @@ llvm-nm 核对，12 个 `fp2p_*` + 7 个 `ffsrs_*` 全是 `T`（2026-10-18 加 `
 | | ubuntu | `cargo test --release --locked`（lib.rs 单元测试） |
 | `release-server.yml` | Linux x64 / Windows x64 | 编 → 放 `bundle/lib/` → 拿 bundle 里那份跑真 FFI 测试 |
 
-真 FFI 测试在库加载失败时直接红（`FushiFsrsUnavailableError`，带库名与试过的每条路径），
+真 FFI 测试在库加载失败时直接红（`NativeLibraryUnavailableError`，带库名与试过的每条路径），
 CI 以退出码为判据。路径门正则（`changes` job）已把 `native/fushi_fsrs/`、
 `packages/fushi_srs/` 路由给四个平台 job、`native/fushi_ios_umbrella/` 路由给 iOS，守卫
 `fushi/test/build/multiplatform_pr_gating_guard_test.dart`。

@@ -99,7 +99,7 @@ final class EpubChapterScan {
 }
 
 /// EPUB 章节 XHTML 的 DOM 派生量（`ffc_parse_epub_chapter`）。唯一实现在 Rust，没有
-/// Dart 回退；原生库或符号缺失时 [instance] 抛 [FushiComputeUnavailableError]。
+/// Dart 回退；原生库或符号缺失时 [instance] 抛 [NativeLibraryUnavailableError]。
 final class EpubChapterScanner implements Finalizable {
   EpubChapterScanner._(this._scan, this._freeUnits);
 
@@ -172,15 +172,21 @@ final class EpubChapterScanner implements Finalizable {
         _outPtr,
         _outLen,
       );
-      if (status == FfcStatus.badInput) {
-        // 旧 `package:html` 的 `parse()` 在这类输入上抛异常（数字字符引用溢出 64 位
-        // 等），这里同样抛，调用方的「这一章解析失败」分支照旧生效。
-        throw const FormatException(
-          'ffc_parse_epub_chapter: chapter HTML cannot be parsed',
-        );
-      }
-      if (status != FfcStatus.ok) {
-        throw StateError('ffc_parse_epub_chapter failed with status $status');
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        'ffc_parse_epub_chapter',
+        status,
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) {
+          // 旧 `package:html` 的 `parse()` 在这类输入上抛异常（数字字符引用溢出 64 位
+          // 等），这里同样抛，调用方的「这一章解析失败」分支照旧生效。
+          throw FormatException(
+            failed.explain(
+              'ffc_parse_epub_chapter: chapter HTML cannot be parsed',
+            ),
+          );
+        }
+        throw failed;
       }
       final Pointer<Uint16> out = _outPtr.value;
       final int len = _outLen.value;

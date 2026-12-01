@@ -4,6 +4,7 @@ import 'dart:typed_data' show Float64List;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 /// 粗滚轮一档才需要补间；触控板 / 高精度滚轮本来就连续上报小 delta，再套一层动画
@@ -170,7 +171,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     }
     if (event is! PointerScrollEvent) return;
     if (event.kind != PointerDeviceKind.mouse) return;
-    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return;
+    if (!fushiMotionEnabled(context)) return;
     if (!_classifyCoarse(event)) return;
     _resolving = event;
     _steps.clear();
@@ -291,7 +292,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       p
           .animateTo(
             target,
-            duration: kDesktopWheelScrollDuration,
+            duration: fushiMotionDuration(context, kDesktopWheelScrollDuration),
             curve: Curves.easeOutCubic,
           )
           .whenComplete(() {

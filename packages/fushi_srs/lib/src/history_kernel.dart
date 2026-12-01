@@ -6,7 +6,7 @@
 ///   缓存刷新走这条，日志不在 Dart 侧解码。
 /// - [srsSelectHistories]：内存里的 [SrsReviewLog] → 排序与选取标记（[SrsCardHistory] 的构造）。
 ///
-/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，没有 Dart 回退。
+/// 原生库是硬依赖：加载失败抛 [NativeLibraryUnavailableError]，没有 Dart 回退。
 library;
 
 import 'dart:convert';

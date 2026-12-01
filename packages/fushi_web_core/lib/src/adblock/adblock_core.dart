@@ -95,7 +95,7 @@ class AdblockCore implements ffi.Finalizable {
   }
 
   /// 打开 [dataDir] 下的状态（快：只读 `state.json`）。[wantContentBlocking]：本平台需要
-  /// WebKit 内容拦截规则（iOS / macOS）。原生库缺失抛 [FushiWebCoreLibraryMissing]。
+  /// WebKit 内容拦截规则（iOS / macOS）。原生库缺失抛 [NativeLibraryUnavailableError]。
   factory AdblockCore.open(
     String dataDir, {
     bool wantContentBlocking = false,

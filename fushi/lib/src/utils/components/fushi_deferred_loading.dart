@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
@@ -157,10 +156,7 @@ class _FushiDeferredLoadingState extends State<FushiDeferredLoading> {
   @override
   Widget build(BuildContext context) {
     if (!_present) return const SizedBox.shrink();
-    final bool instant =
-        isEinkTheme(context) ||
-        (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-    final Duration fade = instant ? Duration.zero : kDeferredLoadingFade;
+    final Duration fade = fushiMotionDuration(context, kDeferredLoadingFade);
     final Color? background = widget.background;
     // 延迟期内不建指示器（不跑它的动画）；露出时从 0 淡入。
     Widget content = _indicatorShown

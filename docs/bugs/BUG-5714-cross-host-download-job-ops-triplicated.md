@@ -1,0 +1,23 @@
+## BUG-5714 · 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份
+- **报告**：2026-12-01（架构审查 C3「跨宿主能力只写一份」盘点，`docs/reviews/2026-11-28-architecture-audit/cli-ops.md`）
+- **真实性**：✅ 真问题（结构性，与订阅同一类）。订阅已在 arch/capability-ops 收成一份（声明 `packages/fushi_cli/lib/src/ops/specs/subscription_ops.dart`，实现 `packages/fushi_engine/lib/sync/subscriptions/subscription_ops.dart` 的 `buildSubscriptionOps`，三个宿主只注入门面）；同一类里还有两项各宿主手写：
+  - **宿主任务（jobs）**：服务端 admin `admin_api.dart`（`ServerOps.jobList` / `jobDelete`）与互联 `packages/fushi_engine/lib/sync/host_jobs/host_job_routes.dart`（`/api/jobs` 子树手工切路径）。两份已分叉：admin 删不存在的任务回 500、没有任务管理器时静默回 ok，互联拒 `..` 而 admin 不拒。
+  - **下载任务**：app 控制通道 `fushi/lib/src/ops/ctl_data_routes.dart` `_downloadRoutes`（`/api/admin/downloads*`，手写 `CtlRoute` + `op_descriptions_data.dart` 的 `OpDescription`，含 resume / priority / details / targets 四条服务端没有的，外加 `device` 转发到互联 host、`direct:` 直链队列两层本机复用），服务端 admin `admin_api.dart` `_downloads` / `_addDownload` + `admin_endpoints.dart` 的 `ServerOps.download*` + `admin_ops.dart` 的撤销，互联 host `packages/fushi_engine/lib/sync/downloads/host_download_routes.dart`（`/api/downloads` 子树手工切路径）。三份已分叉：服务端删一个不存在的任务静默回 ok、新建的撤销服务端只取消而 app 连已下完的任务一起删、互联拒 `..` 而 admin 不拒、回包各一个形状。
+- **[x] ① 修复**（arch/capability-ops）
+  - 宿主任务：声明 `packages/fushi_cli/lib/src/ops/specs/host_job_ops.dart`（`HostJobOpMount.server` / `.interconnect`，服务端 id `server.job.list` / `server.job.delete` 沿用），实现 `packages/fushi_engine/lib/sync/host_jobs/host_job_ops.dart` 的 `buildHostJobOps` + 互联独有的上传 / 取产物原始端点 `buildHostJobRawRoutes`；admin 路由表与服务端 AI 操作目录、互联模块挂同一份。删不存在的任务两面都 404，id 判据同一条，没有任务能力时 admin 列表空、删除 404。
+  - 下载任务：声明 `packages/fushi_cli/lib/src/ops/specs/download_ops.dart`（`DownloadOpMount.app` / `.server` / `.interconnect`，app 的 `downloads.job.*` 与服务端的 `server.download.*` id 沿用已持久化的那组，新增 `downloads.job.subtitles` 与 `server.download.get` / `details` / `resume` / `priority`），实现 `packages/fushi_engine/lib/sync/downloads/download_ops.dart` 的 `buildDownloadOps(mount, host)`；宿主只注入任务门面（`DownloadOpFacade`）：服务端与互联是 `HostDownloadOpFacade` 包 `HostDownloadHost`（`HostDownloadHost` 补齐 get / resume / priority / details，`ServerDownloadHost` 与 `AppDownloadHost` 共用 `PipelineHostDownloadJobs`），app 在 `fushi/lib/src/ops/ctl_download_job_routes.dart` 按 `device` / 任务 id 前缀选门面（本机管线、`direct:` 直链队列、互联 host 的 `RemoteDownloadOpFacade`），共用实现里不写特例。撤销读得出每一代旧载荷（服务端 `{jobId}` / `{jobId, lifecycle}`、app `{jobId, device}` / `{id, device}` / `snapshotUndo` 的 `{params, old, new}`）。CLI `dl` 组改引用 `AppDownloadOps`，补 `dl subtitles`。
+  - 「容忍调用方多发字段」不再按声明逐条开（`ignoreUnknownParams`）或按挂载面开（`peerWire`）：按总方案 C1「HTTP 未知参数先告警不拒绝」，经 HTTP 进来的调用（唯一的 HTTP 分发器 `CtlShelfDispatcher` 给 `CtlCall.ignoredParams`）未声明的键一律忽略并写进回包头 `x-fushi-ignored-params`，CLI 据此在 stderr 告警；进程内调用（AI 调用器、撤销 / 组合、admin 进程内 invoke）照旧 400 `未知参数`。三个宿主的 HTTP 面同一个口径，新的互联模块不可能「漏开宽松」。
+- **[x] ② 自动化测试**：宿主任务 `packages/fushi_server/test/host_job_ops_contract_test.dart`；下载任务 `packages/fushi_server/test/download_ops_contract_test.dart`（同一个假 host 从 `FushiSyncServer` 整条请求管线、admin 路由表、app 控制通道 HTTP 监听各打一遍，核对状态码与回包；撤销含旧载荷）。
+- **行为变化**（wire 只增不减；以下是错误码 / 语义收齐到同一口径）：
+  - 服务端删除 / 取消 / 重试一个不存在的任务：200 → 404；互联删除不存在的任务同样 404。
+  - 新建的撤销三面统一：没下完的连同数据一起移除，已下完的不动（以前服务端只取消、app 连已下完的也删）。
+  - 下载后端要用户先处理（`ActionRequired`）：app 由 422 `rejected` 改为 409 `action_required`（与服务端 / 互联一致）。
+  - app 控制通道删除任务不带 `confirm`：400 → 422 `rejected`（`confirmation_required`），与 app 删除订阅同一条表态门。
+  - 服务端新建可以给 `.torrent`（base64，模型调用不收）、磁链不再必填；app 新建的旧名 `magnet` 照收（= `target`，两个都给 400），互联的旧名 `fileIndexes` 照收（= `files`）——旧名统一由参数声明 `OpParam.legacyNames` 归一，不进 schema、模型不收。没给标题时取磁链 `dn` / 种子名。
+  - 经 HTTP 进来的调用多给未声明的参数：三个面一律告警不拒绝（总方案 C1），回包头 `x-fushi-ignored-params` 列出被忽略的键，CLI 在 stderr 告警；以前 app / admin 回 400 `未知参数`。进程内调用（AI 调用器、撤销 / 组合）照旧 400。
+  - app 新建落到互联 host（「下载执行设备」偏好或给了 `device`）时，AI 长任务读数的任务 id 写成 `<设备名>/<jobId>`、按设备名回那台 host 读（以前拿远端 jobId 问本机，读数 404）；本机任务 id 不变。
+  - 文件下标收数字字符串（`"2"`），以前只收 JSON 整数。
+  - app 控制通道 HTTP 直连先按声明校验参数再判模块门（OpSpec 路由统一入口的顺序）：新建缺 `target`、改优先级缺 `priority` 回 400，以前先回模块关闭；参数带齐时模块门照旧（`route_gate_replies_test.dart` 登记为 `paramsBeforeModule`）。
+  - 服务端没有下载能力：HTTP 400 与 `error` 文案不变、错误体多 `reason: unsupported`；进程内（AI 调用）错误短码 `bad_request` → `unsupported`。
+  - 服务端 admin 下载路由先校验请求体和参数，再判断有没有下载能力；状态码不变（400），`error` 文案改为具体校验原因。
+- **备注**：互联面的下载 / 任务回包是已配对设备在用的 wire，迁移时只增不减（互联错误体沿用纯文本 / 冲突 JSON 的旧形状，对端多带的字段忽略；`metadataProvider` 不在声明层设大小写敏感的枚举，老对端发的 `TMDB` 照收）。

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
@@ -7,6 +8,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'package:drift/drift.dart' show ResultSetImplementation;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
@@ -611,7 +613,7 @@ class HomeDashboardPage extends BaseModuleTabPage with SectionDeferredBuild {
   /// Jellyfin / Emby / Plex 与 Audiobookshelf 真取）；生产恒 null。
   final Future<List<ServerContinueCandidate>> Function()? serverContinueLoader;
 
-  /// 视频库仓库：仪表盘「继续观看」与视频计数的数据源（[VideoBookRepository.listForShelf]）。
+  /// 视频库仓库：仪表盘「继续观看」与视频计数的数据源（行经 `VideoLibraryProjection` 读缓存）。
   final VideoBookRepository videoRepo;
 
   /// 测试缝：打开本地视频播放页的实现覆盖（默认走共享 [openLocalVideoBook] 真实
@@ -1123,11 +1125,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     unawaited(_loadServerContinue());
     // 阅读/观看/导入写库 → 表级变更 → 防抖后重查聚合，首页自动刷新（竞态无关：
     // 信号在写入 commit 后才发，重查读到的是已落库数据）。
-    _dataChangeSub = ref
-        .read(appProvider)
-        .database
-        .watchDashboardDataChanges()
-        .listen((_) => _scheduleReload());
+    _dataChangeSub = watchHomeDataChanges(
+      ref.read(appProvider).database,
+    ).listen((_) => _scheduleReload());
     final FushiDatabase db = ref.read(appProvider).database;
     _profileChangeSub = db
         .watchPrefRowsOrTablesChanged(
@@ -1137,7 +1137,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // P4：游戏改名/刮削（库页写穿 galgames 表后 GalgameRepository.load() 通知）
     // 也要刷新日明细/时间轴的游戏显示名——galgames 表不在
     // watchDashboardDataChanges 的表集里，走仓储 ChangeNotifier 这条既有通道
-    // 与视频（videoBooks 表级信号）对齐失效语义。
+    // 与视频（书库行读缓存的展示变化，见 watchHomeDataChanges）对齐失效语义。
     _galgameRepo = ref.read(appProvider).galgameRepo
       ..addListener(_scheduleReload);
     // Bangumi 同步状态：outbox 与偏好都不在 watchDashboardDataChanges 的表集里，
@@ -1378,7 +1378,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _armMidnightReload(loadedAt);
     // 视频书架、统计事实面、合集/附加图四张表互不依赖：一次全部发出，让 Drift
     // 后台执行器流水线化（首页首绘被这串 await 串行 gate）。
-    final Future<List<VideoBookRow>> videosF = widget.videoRepo.listForShelf();
+    final Future<List<VideoBookRow>> videosF = VideoLibraryProjection.of(
+      db,
+    ).rows();
     // v92：学习统计只经统一事实面读取（study_segments + 冻结的 legacy 投影表，
     // 游戏时长来自 galgame_sessions、游戏 hook 字数来自 legacy game 行 + 段），
     // 首页不再自己读六张表各自累加——与阅读/视频/游戏统计页同一份事实。
@@ -2088,7 +2090,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                 ),
               UpdatesDashboardBanner(service: appModel.updateFeedService),
               // 已迁移只读态（Fushi 迁移 P1-4，仅老包生效）：首屏常驻引导。
-              if (appModel.isMigrationReadonly) ...<Widget>[
+              if (appModel.storageReadonly.isReadonly) ...<Widget>[
                 _MigrationReadonlyBanner(appModel: appModel),
                 SizedBox(height: tokens.spacing.card),
               ],
@@ -2448,7 +2450,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
                   ),
                 UpdatesDashboardBanner(service: appModel.updateFeedService),
-                if (appModel.isMigrationReadonly) ...<Widget>[
+                if (appModel.storageReadonly.isReadonly) ...<Widget>[
                   _MigrationReadonlyBanner(appModel: appModel),
                   SizedBox(height: tokens.spacing.card),
                 ],
@@ -4252,7 +4254,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 书封面：正常主题 700ms 淡入；eink 下直接出图——淡入是一串灰阶中间帧，
   /// 墨水屏上每帧都是一次局部刷新（残影）。`FadeInImage` 不接受零时长
-  /// （TweenSequence 权重断言 > 0），所以不能靠 einkSafeDuration，只能换 widget。
+  /// （TweenSequence 权重断言 > 0），所以不能靠 fushiMotionDuration，只能换 widget。
   Widget _bookCoverImage(
     FushiDesignTokens tokens,
     ImageProvider image, {

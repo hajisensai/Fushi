@@ -20,6 +20,7 @@ library;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_search_text.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/second_screen/companion/companion_bridge.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
@@ -291,6 +292,7 @@ abstract interface class CompanionLibraryData {
   /// Opens [ref] (at [entry] when given and supported) the way the library
   /// cards do; false = gone / cannot open. A local collection opens its
   /// Continue member (or [entry], a member ref key).
+  @startsPlayback
   Future<bool> open(String ref, {String? entry});
 
   /// The library's own "mark finished / watched" write; false = not

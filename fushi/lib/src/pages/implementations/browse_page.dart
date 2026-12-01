@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -207,7 +208,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   );
 
   /// 来源 / 扩展共用的内容域选择（在两者之间来回切不丢选择）。
-  OnlineSourcesDomain _onlineDomain = OnlineSourcesDomain.novel;
+  OnlineSourceKind _onlineDomain = OnlineSourceKind.novel;
 
   /// 「在线源」页签里此刻显示来源还是扩展（2026-10-14 用户：库页顶栏把来源 /
   /// 扩展并成「在线源」后，「浏览模块也可以做」）。两者共用一个顶层页签
@@ -299,7 +300,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       gamesForm: initialAppModel.gamesModuleForm,
     );
     if (domains.isNotEmpty) _resourceDomain = domains.first;
-    final List<OnlineSourcesDomain> onlineDomains = visibleOnlineSourcesDomains(
+    final List<OnlineSourceKind> onlineDomains = visibleOnlineSourceKinds(
       initialAppModel.moduleVisibility,
     );
     if (onlineDomains.isNotEmpty) _onlineDomain = onlineDomains.first;
@@ -353,7 +354,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       length: tabs.length,
       initialIndex: index,
       // eink：TabBarView 的 300ms 横滑 = 整页一串局部刷新的残影，归零。
-      animationDuration: einkSafeDuration(context, kTabScrollDuration),
+      animationDuration: fushiMotionDuration(context, kTabScrollDuration),
       vsync: this,
     );
     next.addListener(() {
@@ -380,7 +381,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 不依赖扩展宿主；三个库模块全关时就只剩发现与下载）；发现页签跟四个库模块
   /// 走；下载恒在。
   List<BrowseTab> _visibleTabs(AppModel appModel) {
-    final bool online = visibleOnlineSourcesDomains(
+    final bool online = visibleOnlineSourceKinds(
       appModel.moduleVisibility,
     ).isNotEmpty;
     // 发现页签自己再问一次合规门，不只靠整个模块委托的 downloads 能力：两种能力
@@ -408,7 +409,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     BrowseTab.downloads => t.nav_downloads,
   };
 
-  void _selectOnlineDomain(OnlineSourcesDomain domain) {
+  void _selectOnlineDomain(OnlineSourceKind domain) {
     if (domain == _onlineDomain) return;
     _chrome.resetToTop();
     setState(() => _onlineDomain = domain);
@@ -427,19 +428,19 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 在线来源面。
   Widget _buildOnlineTab() {
     final AppModel appModel = ref.watch(appProvider);
-    final List<OnlineSourcesDomain> domains = visibleOnlineSourcesDomains(
+    final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
       appModel.moduleVisibility,
     );
     if (domains.isEmpty) return const SizedBox.shrink();
-    final OnlineSourcesDomain selected = domains.contains(_onlineDomain)
+    final OnlineSourceKind selected = domains.contains(_onlineDomain)
         ? _onlineDomain
         : domains.first;
     const BrowseTab tab = BrowseTab.sources;
-    return _BrowseSwipeSections<OnlineSourcesDomain>(
+    return _BrowseSwipeSections<OnlineSourceKind>(
       pickerKey: ValueKey<String>('browse-${tab.name}-domain-picker'),
-      tabs: <LibrarySectionTab<OnlineSourcesDomain>>[
-        for (final OnlineSourcesDomain domain in domains)
-          LibrarySectionTab<OnlineSourcesDomain>(
+      tabs: <LibrarySectionTab<OnlineSourceKind>>[
+        for (final OnlineSourceKind domain in domains)
+          LibrarySectionTab<OnlineSourceKind>(
             value: domain,
             label: onlineSourcesDomainLabel(domain),
           ),
@@ -461,7 +462,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   }
 
   /// 在线源一个内容域的页面：来源 / 扩展两个分区各自惰性构建、保活。
-  Widget _buildOnlineDomainPage(OnlineSourcesDomain domain) => Stack(
+  Widget _buildOnlineDomainPage(OnlineSourceKind domain) => Stack(
     children: <Widget>[
       for (final OnlineSourcesSection section in OnlineSourcesSection.values)
         if (_onlineVisited.contains(section))
@@ -514,7 +515,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     setState(() {
       switch (_controllerTabs[target]) {
         case BrowseTab.sources || BrowseTab.extensions:
-          final List<OnlineSourcesDomain> domains = visibleOnlineSourcesDomains(
+          final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
             appModel.moduleVisibility,
           );
           if (domains.isNotEmpty) {
@@ -628,7 +629,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 以本页自己的路由为界弹掉上面压着的路由（全源搜索页、详情页），与压了几层
   /// 无关——与库页壳 `MediaLibraryShell` 的「回到壳」同一口径。
   VoidCallback? _mangaSourcesAction() =>
-      _onlineSourcesAction(OnlineSourcesDomain.manga);
+      _onlineSourcesAction(OnlineSourceKind.manga);
 
   /// 书 / 游戏发现页（[MediaDiscoveryPage]）「⋯ › 管理来源」与无来源引导块的
   /// 去处：「设置 › 在线服务」。这两域的来源是内置发现源（启停在「发现来源」）
@@ -641,8 +642,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
 
   /// 「回到本页并切到『在线源 › [domain]』」。该域此刻不可见时为 null（不给
   /// 点了没反应的入口）。
-  VoidCallback? _onlineSourcesAction(OnlineSourcesDomain domain) {
-    final List<OnlineSourcesDomain> domains = visibleOnlineSourcesDomains(
+  VoidCallback? _onlineSourcesAction(OnlineSourceKind domain) {
+    final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
       ref.read(appProvider).moduleVisibility,
     );
     if (!domains.contains(domain)) return null;
@@ -687,15 +688,15 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   ///
   /// 门与点击行为在 [discoveryAiAcquireAction]（库页「发现」子标签共用）。
   ValueChanged<String>? _aiAcquireAction(_DownloadsResourceDomain domain) {
-    final (AiMediaAcquisitionDomain, OnlineSourcesDomain?)? target =
+    final (AiMediaAcquisitionDomain, OnlineSourceKind?)? target =
         switch (domain) {
           _DownloadsResourceDomain.books => (
             AiMediaAcquisitionDomain.novel,
-            OnlineSourcesDomain.novel,
+            OnlineSourceKind.novel,
           ),
           _DownloadsResourceDomain.manga => (
             AiMediaAcquisitionDomain.manga,
-            OnlineSourcesDomain.manga,
+            OnlineSourceKind.manga,
           ),
           _DownloadsResourceDomain.games => (
             AiMediaAcquisitionDomain.game,
@@ -704,7 +705,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           _DownloadsResourceDomain.video => null,
         };
     if (target == null) return null;
-    final (AiMediaAcquisitionDomain aiDomain, OnlineSourcesDomain? online) =
+    final (AiMediaAcquisitionDomain aiDomain, OnlineSourceKind? online) =
         target;
     return discoveryAiAcquireAction(
       context: context,
@@ -1045,10 +1046,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onAddTask: _openManualTaskDialog,
       executionDeviceLabel: _executionDeviceLabel,
       onOpenExecutionSettings: _openDownloadSettings,
-      metricsLoader: ref
-          .read(appProvider)
-          .videoDownloadPipelineService
-          ?.loadTaskSnapshots,
+      snapshotSource: ref.read(appProvider).videoDownloadPipelineService,
       onRetry: (VideoDownloadJobRow job) async {
         await ref
             .read(appProvider)
@@ -1318,7 +1316,7 @@ class _BrowseSwipeSectionsState<T extends Object>
       length: values.length,
       initialIndex: _selectedIndex,
       // eink：横滑动画 = 一串局部刷新的残影，归零。
-      animationDuration: einkSafeDuration(context, kTabScrollDuration),
+      animationDuration: fushiMotionDuration(context, kTabScrollDuration),
       vsync: this,
     );
     next.addListener(() {

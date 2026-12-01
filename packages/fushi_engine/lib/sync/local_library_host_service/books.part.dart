@@ -512,7 +512,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   }
 
   /// 带回执与可选前置条件的书进度写入（BUG-4431，[LivePositionWriteHost]）。判定口径
-  /// 只在 [resolveLiveBookProgressWrite] 一处。
+  /// 只在 [resolveRegisterWrite] 一处。
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {
@@ -548,7 +548,8 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         // 未来时间戳防护在判定函数里：上报戳截到 host 当前时刻 + 余量，已存的
         // 超限毒戳按 0 比较。
         final ({LiveWriteResult result, RemoteBookProgress next}) decision =
-            resolveLiveBookProgressWrite(
+            resolveRegisterWrite(
+              kBookProgressRegister,
               current: current,
               incoming: progress,
               expected: expected,
