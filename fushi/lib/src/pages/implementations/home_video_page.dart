@@ -6460,8 +6460,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final double cardWidth = videoHomePosterCardWidth(contentWidth);
     // 两份候选只在输入换掉时重算（[_continueItemsMemo] /
     // [_subscriptionUpdatesMemo]）。片长（[_knownDurationMs]）读偏好、不进键：
-    // 它只在播放时写，播放回来的进度通知会重拉行列表（[_refreshAfterPlayback]），
-    // 行列表换代即重算。
+    // 它只在播放时写，播放写断点时读缓存会发新一代书库行，行列表换代即重算。
     final List<Object?> slotInputs = <Object?>[
       filtered,
       remoteVideos,
