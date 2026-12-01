@@ -364,7 +364,7 @@ class _MediaLinkIdentities {
             ? null
             : (kind: kind!, key: collectionTagEntryKey(row.id));
       case MediaLinkKind.game:
-        final String? id = _books.games.resolve(e.allKeys);
+        final String? id = _books.games.resolve(e.allKeys).matchedId;
         return id == null ? null : (kind: kind!, key: id);
       case null:
         return null;

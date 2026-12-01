@@ -391,6 +391,7 @@ class BackupMergeEngine {
         );
       }
       await _db.customStatement('DROP TABLE IF EXISTS $_gameMapTable');
+      await _db.customStatement('DROP TABLE IF EXISTS $_gameAmbiguousTable');
       await _db.customStatement('DROP TABLE IF EXISTS $_sourceMapTable');
       await _db.customStatement('DROP TABLE IF EXISTS $_excludedBookKeysTable');
     });
@@ -742,24 +743,41 @@ class BackupMergeEngine {
   /// dropped at the end of [merge].
   static const String _gameMapTable = 'temp.merge_game_map';
 
+  /// TEMP table `(src_id)` of the src games whose identity is ambiguous on this
+  /// device ([GameIdentityAmbiguous]: no key hits exactly one local game, some
+  /// key hits several — the user has the work in the library more than once).
+  /// They are neither mapped nor inserted: inserting would add a third copy,
+  /// mapping would guess which copy. Their game-keyed child rows have no host
+  /// and are skipped, like the rows of unticked games.
+  static const String _gameAmbiguousTable = 'temp.merge_game_ambiguous';
+
   /// Builds [_gameMapTable] — the ONE cross-device game identity every
   /// game-keyed row of this merge resolves through. It is the identity online
   /// sync uses, [GameIdentityIndex] (decision `design-b7-backup-game-identity`,
   /// 2026-12-02): each src game publishes its wire identity on the backup's
   /// index [srcGames] (scrape ids `vndb:` / `bgm:` / `dlsite:`, normalised exe
   /// path, titles, then the raw id as the last alias) and is resolved on this
-  /// device's index exactly like an online peer's identity — first key that is
-  /// unique here wins, a hard scrape-id conflict refuses the match, an
-  /// ambiguous key (two local games claim it) never guesses.
+  /// device's index exactly like an online peer's identity — the same raw id
+  /// is the same game (even when it was re-scraped to another entry since the
+  /// backup; this device's row and scrape snapshots win), else the first key
+  /// that is unique here decides, a hard scrape-id conflict refuses the match.
   ///
-  /// Unmatched src games stay out of the map until [_insertMissingGalgames]
-  /// inserts them; while games are unticked their child rows therefore have no
-  /// host and are skipped instead of dangling.
+  /// The resolution keeps its three misses apart ([GameIdentityResolution]):
+  /// unknown and conflicting src games stay out of the map until
+  /// [_insertMissingGalgames] inserts them as new games — the raw-id level
+  /// guarantees their id is free here; ambiguous ones go to
+  /// [_gameAmbiguousTable] and are never inserted. While games are unticked
+  /// nothing is inserted, so unmatched games' child rows have no host and are
+  /// skipped instead of dangling.
   Future<void> _buildGameIdMap(GameIdentityIndex srcGames) async {
     await _db.customStatement('DROP TABLE IF EXISTS $_gameMapTable');
+    await _db.customStatement('DROP TABLE IF EXISTS $_gameAmbiguousTable');
     await _db.customStatement(
       'CREATE TEMP TABLE merge_game_map '
       '(src_id TEXT PRIMARY KEY, dst_id TEXT NOT NULL)',
+    );
+    await _db.customStatement(
+      'CREATE TEMP TABLE merge_game_ambiguous (src_id TEXT PRIMARY KEY)',
     );
     final GameIdentityIndex local = await GameIdentityIndex.load(_db);
     final List<QueryRow> srcIds = await _db
@@ -769,22 +787,28 @@ class BackupMergeEngine {
       final String srcId = row.read<String>('id');
       final ({String key, List<String> aliases}) identity = srcGames
           .wireIdentity(srcId);
-      final String? dstId = local.resolve(<String>[
-        identity.key,
-        ...identity.aliases,
-      ]);
-      if (dstId == null) continue;
-      await _db.customStatement(
-        'INSERT INTO $_gameMapTable (src_id, dst_id) VALUES (?, ?)',
-        <Object?>[srcId, dstId],
-      );
+      switch (local.resolve(<String>[identity.key, ...identity.aliases])) {
+        case GameIdentityMatched(:final String id):
+          await _db.customStatement(
+            'INSERT INTO $_gameMapTable (src_id, dst_id) VALUES (?, ?)',
+            <Object?>[srcId, id],
+          );
+        case GameIdentityAmbiguous():
+          await _db.customStatement(
+            'INSERT INTO $_gameAmbiguousTable (src_id) VALUES (?)',
+            <Object?>[srcId],
+          );
+        case GameIdentityUnknown() || GameIdentityConflicting():
+          break;
+      }
     }
   }
 
   /// Galgames push-only UNION: inserts every src game that [_buildGameIdMap]
-  /// could not match (keeping its src id — the id is a stable string minted
-  /// once, not an autoincrement), extends the map with the identity mapping
-  /// for those rows, then unions `galgame_sources` under the remapped game id
+  /// found unknown or conflicting here (keeping its src id — the id is a stable
+  /// string minted once, not an autoincrement, and [GameIdentityIndex.resolve]
+  /// matches any src id that already exists here, so it is free), extends the
+  /// map with the identity mapping for the rows that now exist here, then unions `galgame_sources` under the remapped game id
   /// (the target keeps its own snapshot for a `(game, source)` it already has).
   /// `cover_path` is inserted verbatim (source-device path) and re-homed by the
   /// caller's `_rebaseGameCoverPaths` after the covers are copied in.
@@ -796,11 +820,16 @@ class BackupMergeEngine {
       'INSERT INTO galgames ($colList) '
       'SELECT $colList FROM $_srcAlias.galgames AS s '
       'WHERE NOT EXISTS '
-      '(SELECT 1 FROM $_gameMapTable AS m WHERE m.src_id = s.id)',
+      '(SELECT 1 FROM $_gameMapTable AS m WHERE m.src_id = s.id) '
+      'AND NOT EXISTS '
+      '(SELECT 1 FROM $_gameAmbiguousTable AS a WHERE a.src_id = s.id)',
     );
+    // Only ids that now exist here: an ambiguous src game was not inserted and
+    // must not map onto itself (its child rows would dangle).
     await _db.customStatement(
       'INSERT OR IGNORE INTO $_gameMapTable (src_id, dst_id) '
-      'SELECT s.id, s.id FROM $_srcAlias.galgames AS s',
+      'SELECT s.id, s.id FROM $_srcAlias.galgames AS s '
+      'WHERE EXISTS (SELECT 1 FROM galgames AS t WHERE t.id = s.id)',
     );
     // OR IGNORE: several src games can map to ONE target game (duplicate
     // library entries on the source), yielding the same (game, source) twice
@@ -2330,7 +2359,7 @@ final class _GameRemap {
   final Map<String, String> _srcToDst;
 
   ({String key, List<String> aliases})? _remap(Iterable<String> keys) {
-    final String? srcId = _src.resolve(keys);
+    final String? srcId = _src.resolve(keys).matchedId;
     final String? dstId = srcId == null ? null : _srcToDst[srcId];
     return dstId == null ? null : _dst.wireIdentity(dstId);
   }

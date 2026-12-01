@@ -600,7 +600,7 @@ void main() {
       await seedGame(db, 'g2', name: 'dup', exe: 'X:\\a.exe');
       final GameIdentityIndex index = await GameIdentityIndex.load(db);
       expect(index.wireIdentity('g1').key, 'g1');
-      expect(index.resolve(<String>['g1']), 'g1');
+      expect(index.resolve(<String>['g1']).matchedId, 'g1');
     });
   });
 
@@ -633,7 +633,11 @@ void main() {
         (await GameIdentityIndex.load(
           client,
         )).resolve(<String>['vndb:v4', 'exe:z:/vn/h1/h1.exe', 'title:clannad']),
-        isNull,
+        isA<GameIdentityConflicting>().having(
+          (GameIdentityConflicting r) => r.localId,
+          'localId',
+          'c1',
+        ),
       );
     });
 

@@ -512,7 +512,7 @@ Future<int> applyTagManifest(
       }
     } else if (e.kind == TagHostKind.game.dbValue) {
       kind = TagHostKind.game;
-      localKey = identities.games.resolve(e.allKeys);
+      localKey = identities.games.resolve(e.allKeys).matchedId;
     } else if (e.kind == TagHostKind.musicAlbum.dbValue) {
       kind = TagHostKind.musicAlbum;
       albumUids ??= <String>{
