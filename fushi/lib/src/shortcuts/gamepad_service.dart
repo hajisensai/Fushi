@@ -94,10 +94,11 @@ bool tryGlobalExternalLookupGamepadButton(
   return (action: action, ranOnPopup: ranOnPopup);
 }
 
-/// 按 dictionaryPopup scope 解析 [button] 并在 [hooks] 上执行。
-/// [tryDictionaryPopupGamepadButton]（app 内弹窗兜底）、视频页弹窗面上的选词光标
-/// （模态，弹窗独占输入）与 P5 的游戏内卡片独占路由（[GalIngameLookupGamepadRoute]）
-/// 共用这一个解析/执行体。
+/// 按 dictionaryPopup scope 解析 [button] 并在 [hooks] 上执行。只给 app 根一侧的
+/// 派发器用：[tryDictionaryPopupGamepadButton]（app 内弹窗兜底）与 P5 的游戏内卡片
+/// 独占路由（[GalIngameLookupGamepadRoute]）。页面（含视频页弹窗面上的模态选词光标）
+/// 一律经 [resolveSurfaceGamepadButton] 解析，不自己取 `DictionaryPopupGamepadRegistry`
+/// 再派发（`shortcut_surface_plan_test` 守着）。
 bool dispatchDictionaryPopupGamepadButton(
   DictionaryPopupGamepadHooks hooks,
   FushiShortcutRegistry? registry,

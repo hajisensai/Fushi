@@ -9,6 +9,8 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
+import '../helpers/source_mask.dart';
+
 /// O4 分派计划单表（`ShortcutSurface`）的行为钉子：运行时解析与冲突检测从同一张表
 /// 推导，默认表在这张表下零冲突。
 void main() {
@@ -327,35 +329,144 @@ void main() {
     });
 
     test('页面里不手写「先问弹窗再问页面」：弹窗优先级只由分派计划决定', () {
-      // tryDictionaryPopupGamepadButton 是排在页面层之后的覆盖层的派发入口，只属于
-      // app 根的两个派发器；页面要让弹窗排在前面，只能在 ShortcutSurface 的层表里
-      // 声明，并经 resolveSurfaceGamepadButton 解析。
+      // 行为钉子在 popup_gamepad_mapping_test 的 resolveSurfaceGamepadButton 组；这里
+      // 守的是「页面绕过计划自己取弹窗再派发」这一类写法，不只是某一个函数名：
+      //   · app 根侧的两个弹窗派发入口（排在页面层之后的覆盖层、P5 卡片路由）与弹窗
+      //     钩子登记表都不许出现在页面里——页面要让弹窗排在前面只能在层表里声明，经
+      //     resolveSurfaceGamepadButton 解析（视频页弹窗面上的模态选词光标也是：按
+      //     ShortcutSurface.dictionaryPopup 解析）；
+      //   · 阅读器 / 视频页（含各自的 part 文件）不许自己构造 GamepadShortcutInput 直接
+      //     resolve——那等于另开一条不带弹窗可见条件的手柄解析路。
+      const List<String> forbidden = <String>[
+        'tryDictionaryPopupGamepadButton',
+        'dispatchDictionaryPopupGamepadButton',
+        'DictionaryPopupGamepadRegistry.current',
+      ];
+      // 弹窗控制器是钩子的登记方（push / pop），不读 current、不派发。
       final List<String> offenders = <String>[
-        for (final FileSystemEntity f in Directory(
-          'lib/src/pages',
-        ).listSync(recursive: true))
-          if (f is File &&
-              f.path.endsWith('.dart') &&
-              f.readAsStringSync().contains('tryDictionaryPopupGamepadButton'))
-            f.path,
-        for (final FileSystemEntity f in Directory(
-          'lib/src/media',
-        ).listSync(recursive: true))
-          if (f is File &&
-              f.path.endsWith('.dart') &&
-              f.readAsStringSync().contains('tryDictionaryPopupGamepadButton'))
-            f.path,
+        for (final String root in <String>['lib/src/pages', 'lib/src/media'])
+          for (final FileSystemEntity f in Directory(
+            root,
+          ).listSync(recursive: true))
+            if (f is File && f.path.endsWith('.dart'))
+              for (final String token in forbidden)
+                if (maskComments(f.readAsStringSync()).contains(token))
+                  '${f.path}: $token',
       ];
       expect(offenders, isEmpty, reason: offenders.join('\n'));
-      for (final String path in <String>[
-        'lib/src/pages/implementations/reader_fushi/caret.part.dart',
-        'lib/src/pages/implementations/video_fushi_page.dart',
+
+      List<File> pageLibrary(String page, String partsDir) => <File>[
+        File(page),
+        for (final FileSystemEntity f in Directory(
+          partsDir,
+        ).listSync(recursive: true))
+          if (f is File && f.path.endsWith('.dart')) f,
+      ];
+      for (final ({String page, String parts}) lib
+          in <({String page, String parts})>[
+            (
+              page: 'lib/src/pages/implementations/reader_fushi_page.dart',
+              parts: 'lib/src/pages/implementations/reader_fushi',
+            ),
+            (
+              page: 'lib/src/pages/implementations/video_fushi_page.dart',
+              parts: 'lib/src/pages/implementations/video_fushi',
+            ),
+          ]) {
+        final List<File> files = pageLibrary(lib.page, lib.parts);
+        final List<String> rawResolves = <String>[
+          for (final File f in files)
+            if (maskComments(
+              f.readAsStringSync(),
+            ).contains('GamepadShortcutInput('))
+              f.path,
+        ];
+        expect(
+          rawResolves,
+          isEmpty,
+          reason: '${lib.page} 的手柄解析须一律经 resolveSurfaceGamepadButton（含弹窗覆盖层）',
+        );
+        expect(
+          files.any(
+            (File f) => maskComments(
+              f.readAsStringSync(),
+            ).contains('resolveSurfaceGamepadButton('),
+          ),
+          isTrue,
+          reason: '${lib.page} 的手柄处理器须经分派计划一次解析',
+        );
+      }
+    });
+
+    test('首页 / 漫画的手柄 global 归 app 根段：页内不解析（漫画全屏除外），排在弹窗覆盖层之后', () {
+      // 首页 / 漫画的手柄处理器不执行 global 动作（解析到也返回未消费冒泡），运行时
+      // 顺序是 页面 → tryDictionaryPopupGamepadButton → app 根；计划必须如实反映。
+      const GamepadShortcutInput r3 = GamepadShortcutInput(
+        GamepadButton.thumbRight,
+      );
+      registry.updateBinding(
+        ShortcutAction.globalOpenAiAssistant,
+        const ShortcutBindingSet(
+          gamepadBindings: <GamepadBinding>[
+            GamepadBinding(GamepadButton.thumbRight),
+          ],
+        ),
+      );
+      for (final ShortcutSurface surface in <ShortcutSurface>[
+        ShortcutSurface.home,
+        ShortcutSurface.manga,
       ]) {
         expect(
-          File(path).readAsStringSync(),
-          contains('resolveSurfaceGamepadButton('),
-          reason: '$path 的手柄处理器须经分派计划一次解析（含弹窗覆盖层）',
+          registry.resolve(surface, r3, dictionaryPopupVisible: true),
+          isNull,
+          reason: '$surface 的页面处理器不执行手柄 global 命令，不该在页内解析到它',
         );
+      }
+      expect(
+        registry.resolveAll(ShortcutSurface.appRoot, r3),
+        contains(ShortcutAction.globalOpenAiAssistant),
+      );
+      // 键盘 / 鼠标通道照旧在页内解析（首页滚动仲裁、右键菜单）。
+      expect(
+        ShortcutSurface.home.resolvedLayers.any(
+          (ScopeLayer l) =>
+              l.covers(ShortcutAction.globalContextMenu, ShortcutChannel.mouse),
+        ),
+        isTrue,
+      );
+      // 漫画手柄全屏在页内执行（inputActionForShortcut），计划里在页面层。
+      registry.updateBinding(
+        ShortcutAction.globalToggleFullscreen,
+        const ShortcutBindingSet(
+          gamepadBindings: <GamepadBinding>[
+            GamepadBinding(GamepadButton.thumbRight),
+          ],
+        ),
+      );
+      expect(
+        registry.resolve(ShortcutSurface.manga, r3),
+        ShortcutAction.globalToggleFullscreen,
+      );
+      expect(registry.resolve(ShortcutSurface.home, r3), isNull);
+      // 两页的层表里，覆盖层之前的层都不在手柄通道上解析 global 命令（漫画全屏除外）。
+      for (final ShortcutSurface surface in <ShortcutSurface>[
+        ShortcutSurface.home,
+        ShortcutSurface.manga,
+      ]) {
+        final List<ScopeLayer> layers = surface.layers;
+        final int overlay = layers.indexWhere(
+          (ScopeLayer l) => l.dispatch == ShortcutLayerDispatch.overlay,
+        );
+        for (final ScopeLayer l in layers.take(overlay)) {
+          if (l.scope != ShortcutScope.global) continue;
+          expect(
+            l.actionsOn(ShortcutChannel.gamepad),
+            surface == ShortcutSurface.manga
+                ? everyElement(ShortcutAction.globalToggleFullscreen)
+                : isEmpty,
+            reason: '$surface 覆盖层之前不该有手柄 global 层',
+          );
+        }
       }
     });
 

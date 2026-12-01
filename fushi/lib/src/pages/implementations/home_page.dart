@@ -1587,8 +1587,10 @@ class _HomePageState extends BasePageState<HomePage>
       child: Actions(
         // Desktop gamepad path: the GamepadService dispatches
         // GamepadButtonIntent here (no gameButton* key events on desktop).
-        // Resolving it against home/global routes polled controller input
-        // through the same actions as the key-event path.
+        // Resolving it against the home plan (home → universal on the gamepad
+        // channel; gamepad global actions bubble to the app root, after the
+        // dictionary-popup overlay) routes polled controller input through the
+        // same actions as the key-event path.
         actions: <Type, Action<Intent>>{
           GamepadButtonIntent: CallbackAction<GamepadButtonIntent>(
             onInvoke: (GamepadButtonIntent intent) =>

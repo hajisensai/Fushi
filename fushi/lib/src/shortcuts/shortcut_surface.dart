@@ -277,6 +277,25 @@ const ScopeLayer _globalCommands = ScopeLayer(
   pageScroll: false,
 );
 
+/// 首页 / 漫画在页内只按键盘 / 鼠标通道解析的 global 层。手柄通道上这两页的处理器
+/// 不执行 global 动作（解析到也返回未消费、冒泡），手柄的 global 归 app 根段——排在
+/// 查词弹窗覆盖层之后，与运行时 `GamepadService._dispatchButton` 的「页面 Actions →
+/// `tryDictionaryPopupGamepadButton` → app 根」一致。键盘 / 鼠标通道上首页在页内把
+/// 整页滚动与方向键焦点仲裁走同一条路、右键菜单由页内 `ContextMenuTrigger` 执行。
+const ScopeLayer _pageGlobalScroll = ScopeLayer(
+  ShortcutScope.global,
+  pageScroll: true,
+  channels: <ShortcutChannel>{ShortcutChannel.keyboard, ShortcutChannel.mouse},
+  yieldsToHigherLayers: true,
+);
+
+/// 见 [_pageGlobalScroll]。
+const ScopeLayer _pageGlobalCommands = ScopeLayer(
+  ShortcutScope.global,
+  pageScroll: false,
+  channels: <ShortcutChannel>{ShortcutChannel.keyboard, ShortcutChannel.mouse},
+);
+
 /// 页面手柄键压过查词弹窗手柄动作的统一理由（首页 / 漫画：覆盖层排在页面层之后）：
 /// 弹窗开着时页面已占用的键仍归页面，页面没占的键（漫画 / 首页词典的 X）直达弹窗。
 const String _pageOverPopupGamepad = '手柄重设计 P2：弹窗层排在页面之后，页面专属键优先';
@@ -354,8 +373,9 @@ enum ShortcutSurface {
       _globalScroll,
       _globalCommands,
     ],
-    // 首页在页内把 global 也解析掉（整页滚动要与方向键焦点仲裁同走一条路），没接的
-    // global 动作返回 ignored 冒泡给 app 根执行。
+    // 首页在页内按键盘 / 鼠标把 global 也解析掉（整页滚动要与方向键焦点仲裁同走一条
+    // 路、右键菜单页内执行），没接的 global 动作返回 ignored 冒泡给 app 根执行；手柄
+    // 只自解析 home → universal，弹窗覆盖层紧随其后，global 全归 app 根段。
     ShortcutSurface.home => const <ScopeLayer>[
       ScopeLayer(
         ShortcutScope.home,
@@ -370,8 +390,8 @@ enum ShortcutSurface {
         },
       ),
       _universal,
-      _globalScroll,
-      _globalCommands,
+      _pageGlobalScroll,
+      _pageGlobalCommands,
       _dictionaryPopupOverlay,
     ],
     // 弹窗覆盖层排在最前（抢占层之后）：阅读器把 X / Y 绑给了有声书下一句 / 开关界面，
@@ -456,8 +476,15 @@ enum ShortcutSurface {
         },
       ),
       _universal,
-      _globalScroll,
-      _globalCommands,
+      // 手柄通道上漫画页处理器只执行全屏切换（`MangaFushiPage.inputActionForShortcut`），
+      // 其余 global 动作冒泡，排在弹窗覆盖层之后的 app 根段。
+      ScopeLayer(
+        ShortcutScope.global,
+        only: <ShortcutAction>{ShortcutAction.globalToggleFullscreen},
+        channels: <ShortcutChannel>{ShortcutChannel.gamepad},
+      ),
+      _pageGlobalScroll,
+      _pageGlobalCommands,
       _dictionaryPopupOverlay,
     ],
     // 视频页：弹窗覆盖层排在最前（抢占层之后）——视频页把 dpad 上下 / X / Y 绑给了

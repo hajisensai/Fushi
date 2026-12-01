@@ -430,14 +430,11 @@ import 'package:fushi/src/media/video/video_player_shortcuts.dart';
 // （原生按键归一）+ ShortcutAction/ShortcutScope（video 作用域绑定解析）。
 import 'package:fushi/src/shortcuts/dictionary_caret_controller.dart'
     show CaretSurface, DictionaryCaretController, DictionaryCaretHost;
-import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart'
-    show DictionaryPopupGamepadHooks, DictionaryPopupGamepadRegistry;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show
         GamepadButtonIntent,
         GamepadButtonReleaseIntent,
         GamepadLongPressIntent,
-        dispatchDictionaryPopupGamepadButton,
         focusedEditableText,
         resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart'
