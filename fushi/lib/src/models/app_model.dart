@@ -10169,12 +10169,11 @@ class AppModel
   /// `127.0.0.1:8080`；两套判据一松一严时「非空」会放行 → 落库 → 身份解析抛
   /// ArgumentError → 调用方当「未配置」再弹一次配置引导，用户出不去。
   ///
-  /// 规则本身是引擎的落点规则 [resolveTorrentBackendForPlacement]（与新任务落点身份、
-  /// 服务端启动解析同一条）；能力快照取后端工厂那一份。
-  String? get readyVideoDownloadBackend => resolveTorrentBackendForPlacement(
-    effectiveTorrentConfig(qbConnectionConfig),
-    _torrentBackends.availability,
-  );
+  /// 规则本身是引擎的落点规则（[TorrentBackendFactory.placement]，与新任务落点身份、
+  /// 管线取后端、服务端启动解析同一份解析结果）。
+  String? get readyVideoDownloadBackend => _torrentBackends
+      .placement(effectiveTorrentConfig(qbConnectionConfig))
+      ?.backend;
 
   /// 互联 host 的代下载 / 订阅面（设计 §3.3）：对端交来的任务投进本机管线。
   /// 全部按闭包现取——管线是 fire-and-forget 起来的，host 可能先绑上端口。
@@ -16765,13 +16764,13 @@ String youtubeMineAbortMessage(String? abortReason) {
   return 'YouTube 制卡失败：$reason';
 }
 
-/// 内置引擎会话的 resume 落盘口（[EmbeddedTorrentHostClient.saveResumeSnapshot] 的形状）。
 /// 本机当前落点后端与按它建的身份（[AppModel._videoDownloadPlacement]）。
 typedef _VideoDownloadPlacement = ({
   TorrentBackendPlacement placement,
   VideoDownloadBackendIdentity identity,
 });
 
+/// 内置引擎会话的 resume 落盘口（[EmbeddedTorrentHostClient.saveResumeSnapshot] 的形状）。
 typedef EmbeddedResumeSnapshotSaver = Future<int?> Function({bool force});
 
 /// 「某一代要下载流水线运行时」的登记项：那一代、它开始时的偏好仓库、它的启动 / 重建队列。
