@@ -32,10 +32,8 @@ import java.util.List;
 import java.util.Map;
 
 import app.fushi.reader.constants.FushiEngineChannels;
-import io.flutter.FlutterInjector;
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
-import io.flutter.embedding.engine.dart.DartExecutor;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -63,7 +61,6 @@ import io.flutter.plugin.common.MethodChannel;
 public class SecondScreenActivity extends FlutterActivity
         implements DisplayManager.DisplayListener {
     private static final String TAG = "SecondScreen";
-    private static final String ENTRYPOINT = "secondScreenMain";
 
     /** Intent extra: the display this panel was launched for. */
     static final String EXTRA_DISPLAY_ID = "app.fushi.reader.extra.SECOND_SCREEN_DISPLAY_ID";
@@ -175,11 +172,8 @@ public class SecondScreenActivity extends FlutterActivity
         // channels this engine must carry come from the channel manifest
         // (FushiEngineChannels.SecondScreenEngine).
         FloatingDictPluginRegistrant.registerPlugins(engine);
-        FushiEngineChannels.bindSecondScreenEngine(engine, new PanelEngineChannels(context));
-        final String bundlePath =
-                FlutterInjector.instance().flutterLoader().findAppBundlePath();
-        engine.getDartExecutor().executeDartEntrypoint(
-                new DartExecutor.DartEntrypoint(bundlePath, ENTRYPOINT));
+        // 装通道与执行 Dart 入口（secondScreenMain）由生成的 startSecondScreenEngine 一步完成。
+        FushiEngineChannels.startSecondScreenEngine(engine, new PanelEngineChannels(context));
         return engine;
     }
 

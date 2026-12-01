@@ -20,7 +20,7 @@ import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/linux_atspi_context.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 typedef _KeybdEventNative =
     Void Function(Uint8 bVk, Uint8 bScan, Uint32 dwFlags, IntPtr dwExtraInfo);

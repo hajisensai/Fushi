@@ -4,10 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/shortcut_icon_sync.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
 import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 应用图标「真正换上去」的执行体：原生图标切换 + 偏好落盘 + 发布当前选择。
 ///

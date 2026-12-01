@@ -37,10 +37,10 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_launch_presence/fushi_launch_presence.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 日志 source 标签（不是 i18n key）。
 const String kPreviousExitUncleanSource = 'Process.previousExitUnclean';

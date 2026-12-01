@@ -24,19 +24,37 @@ library;
 enum ChannelPlatform { android, ios, macos, windows, linux }
 
 /// Android 上起 Flutter 引擎的地方。每种引擎在 `FushiEngineChannels` 里生成一个绑定接口
-/// 和一个 `bind<Engine>` 入口，原生入口只调这一处。
+/// 和一个入口，原生入口只调这一处；Dart 侧的入口函数也在这里声明一次：生成的
+/// `start<Engine>Engine` 用它执行 Dart 入口，守卫据此查 Dart 入口第一句声明了引擎。
 enum AndroidEngine {
-  /// `MainActivity.configureFlutterEngine`。
-  main,
+  /// `MainActivity.configureFlutterEngine`（FlutterActivity 自己执行 `main`，生成的是
+  /// `bindMainEngine`）。
+  main('main', 'lib/main.dart', hostRunsEntrypoint: true),
 
   /// `:popup` 进程 app 外查词引擎（`PopupEngineHolder`）。
-  popup,
+  popup('popupMain', 'lib/popup_main.dart'),
 
   /// 第二块屏面板引擎（`SecondScreenActivity.provideFlutterEngine`）。
-  secondScreen,
+  secondScreen('secondScreenMain', 'lib/second_screen_main.dart'),
 
   /// 主界面不在时替辅助进程执行复习写入的无界面引擎（`SrsWriteRelay.startHeadless`）。
-  srsWriteHost,
+  srsWriteHost('srsWriteHostMain', 'lib/srs_write_host_main.dart');
+
+  const AndroidEngine(
+    this.dartEntrypoint,
+    this.dartLibrary, {
+    this.hostRunsEntrypoint = false,
+  });
+
+  /// 引擎执行的 Dart 顶层函数（`@pragma('vm:entry-point')`，第一句声明引擎）。
+  final String dartEntrypoint;
+
+  /// [dartEntrypoint] 的定义所在（相对 `fushi/`）。
+  final String dartLibrary;
+
+  /// 宿主（FlutterActivity）自己执行 Dart 入口：只生成 `bind<Engine>Engine`。否则生成
+  /// `start<Engine>Engine`，装通道与执行 [dartEntrypoint] 一步完成，两者配不错。
+  final bool hostRunsEntrypoint;
 }
 
 enum ChannelKind {
@@ -751,6 +769,29 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     testOnly: true,
   ),
 ];
+
+/// 随仓 vendored 的第三方插件包（`packages/<目录>`）：协议归上游插件，守卫不扫。
+/// `packages/` 下其余目录一律当第一方包扫描（新包默认在扫描面里）；这里的条目必须
+/// 真实存在、不许是 `fushi_*` 第一方包。
+const Map<String, String> kVendoredThirdPartyPackages = <String, String>{
+  'flutter_inappwebview_linux':
+      'flutter_inappwebview 的 Linux 实现（WPE WebKit，回移到 platform_interface 1.3.0）',
+  'flutter_inappwebview_windows':
+      'flutter_inappwebview 的 Windows 实现 fork（平台视图通道 custom_platform_view_<id>）',
+  'gamepads_android_stub': 'gamepads 联合插件的 Android 空实现（手柄走引擎原生按键事件）',
+  'gamepads_ios': 'gamepads_ios 0.1.3+3 的 fork（Joy-Con / 扳机键修正）',
+  'gamepads_windows': 'gamepads 的 Windows 实现 fork（通道 xyz.luan/gamepads）',
+};
+
+/// 插件自建的 Flutter 引擎执行的 Dart 根入口（`@pragma('vm:entry-point')`）：这些引擎
+/// 不装任何 app 通道，入口不声明 Android 引擎，清单派生的 `isSupported` 在其上对 Android
+/// app 通道一律答「不支持」。守卫枚举 `lib` 下全部顶层根入口，不是 [AndroidEngine] 的入口
+/// 就必须在这里写明是哪个插件起的引擎。
+const Map<String, String> kPluginEngineEntrypoints = <String, String>{
+  'feedbackReplyBackgroundDispatcher':
+      'workmanager 插件自建的后台引擎（lib/src/feedback/feedback_reply_background.dart）：'
+      '只跑反馈回复检查，用插件通道（path_provider 等），不用 app 通道',
+};
 
 /// 归别的包所有、不进本清单的 app 前缀通道（插件包自带契约）。守卫据此放行。
 const Map<String, String> kPluginOwnedChannels = <String, String>{

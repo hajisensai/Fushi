@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 final RegExp _captureReasonPattern = RegExp(r'^[a-z0-9_]{1,64}$');
 

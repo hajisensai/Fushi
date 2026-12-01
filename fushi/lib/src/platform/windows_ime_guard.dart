@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show focusedEditableText;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-1450：Windows 上中文输入法激活时全表面快捷键失效的根治开关。
 ///

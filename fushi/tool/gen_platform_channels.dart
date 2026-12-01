@@ -25,7 +25,10 @@ kPlatformChannelOutputs = <String, String Function(List<ChannelSpec>)>{
       renderCppHeader(s, ChannelPlatform.linux),
 };
 
-const String kDartOutput = 'lib/src/utils/misc/channel_constants.dart';
+/// Dart 契约生成进 app 与第一方包（如 `fushi_anki`）都依赖的 `fushi_platform`，经
+/// `package:fushi_platform/fushi_channels.dart` 导出：第一方包不必、也不许手写通道名。
+const String kDartOutput =
+    '../packages/fushi_platform/lib/src/channels/channel_constants.dart';
 
 const String _source = 'tool/platform_channels/manifest.dart';
 const String _regen = 'dart tool/gen_platform_channels.dart';
@@ -200,9 +203,13 @@ String renderDart(List<ChannelSpec> specs) {
     ..writeln('// Source: $_source')
     ..writeln('// Regenerate: $_regen')
     ..writeln()
-    ..writeln("import 'package:fushi/src/platform/fushi_channel.dart';")
+    ..writeln(
+      "import 'package:fushi_platform/src/channels/fushi_channel.dart';",
+    )
     ..writeln()
-    ..writeln("export 'package:fushi/src/platform/fushi_channel.dart';")
+    ..writeln(
+      "export 'package:fushi_platform/src/channels/fushi_channel.dart';",
+    )
     ..writeln()
     ..writeln('/// App 自有的平台通道（唯一源：`$_source`）。')
     ..writeln('///')
@@ -379,7 +386,9 @@ String renderJavaEngines(List<ChannelSpec> specs) {
     ..writeln()
     ..writeln('import androidx.annotation.NonNull;')
     ..writeln()
+    ..writeln('import io.flutter.FlutterInjector;')
     ..writeln('import io.flutter.embedding.engine.FlutterEngine;')
+    ..writeln('import io.flutter.embedding.engine.dart.DartExecutor;')
     ..writeln('import io.flutter.plugin.common.BinaryMessenger;')
     ..writeln('import io.flutter.plugin.common.EventChannel;')
     ..writeln('import io.flutter.plugin.common.MethodCall;')
@@ -388,7 +397,10 @@ String renderJavaEngines(List<ChannelSpec> specs) {
     ..writeln('/**')
     ..writeln(' * 每种 Flutter 引擎该注册哪些 app 通道（唯一源：通道清单）。')
     ..writeln(' *')
-    ..writeln(' * <p>通道由这里的 {@code bind<Engine>Engine} 按清单名创建，引擎入口只提供')
+    ..writeln(
+      ' * <p>通道由这里的 {@code start<Engine>Engine}（主引擎由 FlutterActivity 执行 Dart',
+    )
+    ..writeln(' * 入口，是 {@code bindMainEngine}）按清单名创建，引擎入口只提供')
     ..writeln(' * handler：每条通道一个 {@code <Channel>Binder} 接口，')
     ..writeln(
       ' * {@code <id>Handler(engine, channel)} 交回非 null 的 handler（channel 可留着往 Dart',
@@ -490,8 +502,8 @@ String renderJavaEngines(List<ChannelSpec> specs) {
         '    /** 按清单在 engine 上创建 {@code ${e.name}} 引擎的全部 app 通道并挂上 handler。 */',
       )
       ..writeln(
-        '    public static void bind${_engineInterface(e)}('
-        '@NonNull FlutterEngine engine,',
+        '    ${e.hostRunsEntrypoint ? 'public' : 'private'} static void '
+        'bind${_engineInterface(e)}(@NonNull FlutterEngine engine,',
       )
       ..writeln('            @NonNull ${_engineInterface(e)} binder) {')
       ..writeln(
@@ -520,6 +532,39 @@ String renderJavaEngines(List<ChannelSpec> specs) {
       }
     }
     b.writeln('    }');
+    if (e.hostRunsEntrypoint) continue;
+    b
+      ..writeln()
+      ..writeln(
+        '    /** {@code ${e.name}} 引擎的 Dart 入口（清单 AndroidEngine.dartEntrypoint）。 */',
+      )
+      ..writeln(
+        '    public static final String ${_upperSnake(e.name)}_DART_ENTRYPOINT = '
+        '"${e.dartEntrypoint}";',
+      )
+      ..writeln()
+      ..writeln('    /**')
+      ..writeln(
+        '     * 装好 {@code ${e.name}} 引擎的全部 app 通道，再执行它的 Dart 入口 '
+        '{@code ${e.dartEntrypoint}}：',
+      )
+      ..writeln('     * 通道种类与入口函数出自清单同一条目，配不错。')
+      ..writeln('     */')
+      ..writeln(
+        '    public static void start${_engineInterface(e)}('
+        '@NonNull FlutterEngine engine,',
+      )
+      ..writeln('            @NonNull ${_engineInterface(e)} binder) {')
+      ..writeln('        bind${_engineInterface(e)}(engine, binder);')
+      ..writeln('        engine.getDartExecutor().executeDartEntrypoint(')
+      ..writeln('                new DartExecutor.DartEntrypoint(')
+      ..writeln(
+        '                        FlutterInjector.instance().flutterLoader().findAppBundlePath(),',
+      )
+      ..writeln(
+        '                        ${_upperSnake(e.name)}_DART_ENTRYPOINT));',
+      )
+      ..writeln('    }');
   }
   b
     ..writeln()

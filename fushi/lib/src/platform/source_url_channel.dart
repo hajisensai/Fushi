@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'package:fushi/src/platform/incoming_fushi_link.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// macOS source links from Launch Services, including links queued during launch.
 ///

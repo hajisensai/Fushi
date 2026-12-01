@@ -12,7 +12,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart'
@@ -20,6 +19,7 @@ import 'package:fushi/src/pages/implementations/music/music_track_list.dart'
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
     show FushiMastheadHeader;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_platform_services.dart';

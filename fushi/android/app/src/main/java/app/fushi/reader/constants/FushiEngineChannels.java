@@ -6,7 +6,9 @@ package app.fushi.reader.constants;
 
 import androidx.annotation.NonNull;
 
+import io.flutter.FlutterInjector;
 import io.flutter.embedding.engine.FlutterEngine;
+import io.flutter.embedding.engine.dart.DartExecutor;
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.EventChannel;
 import io.flutter.plugin.common.MethodCall;
@@ -15,7 +17,8 @@ import io.flutter.plugin.common.MethodChannel;
 /**
  * 每种 Flutter 引擎该注册哪些 app 通道（唯一源：通道清单）。
  *
- * <p>通道由这里的 {@code bind<Engine>Engine} 按清单名创建，引擎入口只提供
+ * <p>通道由这里的 {@code start<Engine>Engine}（主引擎由 FlutterActivity 执行 Dart
+ * 入口，是 {@code bindMainEngine}）按清单名创建，引擎入口只提供
  * handler：每条通道一个 {@code <Channel>Binder} 接口，
  * {@code <id>Handler(engine, channel)} 交回非 null 的 handler（channel 可留着往 Dart
  * 发回调）；每种引擎一个把它该有的 Binder 全部继承下来的接口。清单给某引擎加了
@@ -485,7 +488,7 @@ public final class FushiEngineChannels {
     }
 
     /** 按清单在 engine 上创建 {@code popup} 引擎的全部 app 通道并挂上 handler。 */
-    public static void bindPopupEngine(@NonNull FlutterEngine engine,
+    private static void bindPopupEngine(@NonNull FlutterEngine engine,
             @NonNull PopupEngine binder) {
         final BinaryMessenger messenger = engine.getDartExecutor().getBinaryMessenger();
         final MethodChannel ankiChannel = new MethodChannel(messenger, ChannelNames.ANKI);
@@ -504,6 +507,22 @@ public final class FushiEngineChannels {
         srsWriteRelayChannel.setMethodCallHandler(require(binder.srsWriteRelayHandler(engine, srsWriteRelayChannel), ChannelNames.SRS_WRITE_RELAY));
     }
 
+    /** {@code popup} 引擎的 Dart 入口（清单 AndroidEngine.dartEntrypoint）。 */
+    public static final String POPUP_DART_ENTRYPOINT = "popupMain";
+
+    /**
+     * 装好 {@code popup} 引擎的全部 app 通道，再执行它的 Dart 入口 {@code popupMain}：
+     * 通道种类与入口函数出自清单同一条目，配不错。
+     */
+    public static void startPopupEngine(@NonNull FlutterEngine engine,
+            @NonNull PopupEngine binder) {
+        bindPopupEngine(engine, binder);
+        engine.getDartExecutor().executeDartEntrypoint(
+                new DartExecutor.DartEntrypoint(
+                        FlutterInjector.instance().flutterLoader().findAppBundlePath(),
+                        POPUP_DART_ENTRYPOINT));
+    }
+
     /** {@code secondScreen} 引擎上的全部 app 通道。 */
     public interface SecondScreenEngine extends
             AnkiBinder,
@@ -515,7 +534,7 @@ public final class FushiEngineChannels {
     }
 
     /** 按清单在 engine 上创建 {@code secondScreen} 引擎的全部 app 通道并挂上 handler。 */
-    public static void bindSecondScreenEngine(@NonNull FlutterEngine engine,
+    private static void bindSecondScreenEngine(@NonNull FlutterEngine engine,
             @NonNull SecondScreenEngine binder) {
         final BinaryMessenger messenger = engine.getDartExecutor().getBinaryMessenger();
         final MethodChannel ankiChannel = new MethodChannel(messenger, ChannelNames.ANKI);
@@ -532,6 +551,22 @@ public final class FushiEngineChannels {
         srsWriteRelayChannel.setMethodCallHandler(require(binder.srsWriteRelayHandler(engine, srsWriteRelayChannel), ChannelNames.SRS_WRITE_RELAY));
     }
 
+    /** {@code secondScreen} 引擎的 Dart 入口（清单 AndroidEngine.dartEntrypoint）。 */
+    public static final String SECOND_SCREEN_DART_ENTRYPOINT = "secondScreenMain";
+
+    /**
+     * 装好 {@code secondScreen} 引擎的全部 app 通道，再执行它的 Dart 入口 {@code secondScreenMain}：
+     * 通道种类与入口函数出自清单同一条目，配不错。
+     */
+    public static void startSecondScreenEngine(@NonNull FlutterEngine engine,
+            @NonNull SecondScreenEngine binder) {
+        bindSecondScreenEngine(engine, binder);
+        engine.getDartExecutor().executeDartEntrypoint(
+                new DartExecutor.DartEntrypoint(
+                        FlutterInjector.instance().flutterLoader().findAppBundlePath(),
+                        SECOND_SCREEN_DART_ENTRYPOINT));
+    }
+
     /** {@code srsWriteHost} 引擎上的全部 app 通道。 */
     public interface SrsWriteHostEngine extends
             AnkiBinder,
@@ -543,7 +578,7 @@ public final class FushiEngineChannels {
     }
 
     /** 按清单在 engine 上创建 {@code srsWriteHost} 引擎的全部 app 通道并挂上 handler。 */
-    public static void bindSrsWriteHostEngine(@NonNull FlutterEngine engine,
+    private static void bindSrsWriteHostEngine(@NonNull FlutterEngine engine,
             @NonNull SrsWriteHostEngine binder) {
         final BinaryMessenger messenger = engine.getDartExecutor().getBinaryMessenger();
         final MethodChannel ankiChannel = new MethodChannel(messenger, ChannelNames.ANKI);
@@ -558,6 +593,22 @@ public final class FushiEngineChannels {
         srsWriteRelayChannel.setMethodCallHandler(require(binder.srsWriteRelayHandler(engine, srsWriteRelayChannel), ChannelNames.SRS_WRITE_RELAY));
         final MethodChannel srsWriteRelayHostChannel = new MethodChannel(messenger, ChannelNames.SRS_WRITE_RELAY_HOST);
         srsWriteRelayHostChannel.setMethodCallHandler(require(binder.srsWriteRelayHostHandler(engine, srsWriteRelayHostChannel), ChannelNames.SRS_WRITE_RELAY_HOST));
+    }
+
+    /** {@code srsWriteHost} 引擎的 Dart 入口（清单 AndroidEngine.dartEntrypoint）。 */
+    public static final String SRS_WRITE_HOST_DART_ENTRYPOINT = "srsWriteHostMain";
+
+    /**
+     * 装好 {@code srsWriteHost} 引擎的全部 app 通道，再执行它的 Dart 入口 {@code srsWriteHostMain}：
+     * 通道种类与入口函数出自清单同一条目，配不错。
+     */
+    public static void startSrsWriteHostEngine(@NonNull FlutterEngine engine,
+            @NonNull SrsWriteHostEngine binder) {
+        bindSrsWriteHostEngine(engine, binder);
+        engine.getDartExecutor().executeDartEntrypoint(
+                new DartExecutor.DartEntrypoint(
+                        FlutterInjector.instance().flutterLoader().findAppBundlePath(),
+                        SRS_WRITE_HOST_DART_ENTRYPOINT));
     }
 
     /** Kotlin 平台类型 / 反射等仍可能交回 null：当场失败，不留没挂 handler 的通道。 */

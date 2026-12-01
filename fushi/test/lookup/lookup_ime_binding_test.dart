@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 输入法语言绑定的行为契约。最要紧的是**还原**：桌面端切的是系统全局输入法，
 /// 漏掉一次还原，用户去别的应用打字就会发现自己在打日语。
@@ -123,9 +123,11 @@ void main() {
 
   group('persistForNativeSurfaces（给原生查词输入框的持久化值）', () {
     // 只有 Android 登记了 persistLanguage（原生查词输入框在那里）。
-    setUp(
-      () => debugFushiChannelPlatformOverride = FushiChannelPlatform.android,
-    );
+    setUp(() {
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.android;
+      declareFushiAndroidEngine(FushiAndroidEngine.main);
+    });
+    tearDown(debugResetFushiAndroidEngine);
 
     test('发的是 persistLanguage，不碰切换通道', () async {
       await LookupImeChannel.persistForNativeSurfaces('ja');
@@ -164,6 +166,15 @@ void main() {
         }
       }
       expect(FushiLookupImeMethods.persistLanguage.isSupported, isTrue);
+    });
+
+    test('没声明引擎的 isolate（插件自建的引擎）不当成主引擎：一律不支持', () async {
+      debugResetFushiAndroidEngine();
+      expect(currentFushiAndroidEngine, isNull);
+      expect(FushiLookupImeMethods.persistLanguage.isSupported, isFalse);
+      expect(FushiChannels.anki.isSupported, isFalse);
+      await LookupImeChannel.persistForNativeSurfaces('ja');
+      expect(persisted, isEmpty);
     });
 
     test('Android 上不发 setLanguage（清单没登记，切不了系统输入法）', () async {

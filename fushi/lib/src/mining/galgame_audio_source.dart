@@ -13,7 +13,7 @@ import 'package:fushi/src/mining/galgame_audio_encode.dart'
 import 'package:fushi/src/mining/gal_voice_dump_index.dart';
 import 'package:fushi_core/fushi_core.dart'
     show scratchSessionDirectory, systemTempRootDirectory;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// galgame 一键制卡（docs/specs/galgame-mining）的音频来源抽象。
 ///

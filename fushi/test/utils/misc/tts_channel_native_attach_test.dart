@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-3439：Android 原生 `TtsChannelHandler` 随 Activity 新建 / 销毁，引擎却被
 /// audio_service 缓存复用。Activity 重建后新 handler 的本地音频库列表是空的，而

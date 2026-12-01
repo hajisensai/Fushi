@@ -11,7 +11,6 @@ import 'package:fushi/src/mining/galgame_helper_installer.dart'
 import 'package:fushi/src/platform/desktop/windows_native_pre_exit.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/platform/desktop/windows_process_query.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/flatpak_updater.dart';
 import 'package:fushi/src/utils/misc/mac_update_handoff.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart';
@@ -27,6 +26,7 @@ export 'update_handoff.dart'
         WindowsInstallerDiagnostics,
         WindowsProcessInfo,
         parseWindowsInnoDeleteFileFailures;
+import 'package:fushi_platform/fushi_channels.dart';
 
 enum UpdateChannel { stable, beta, debug }
 

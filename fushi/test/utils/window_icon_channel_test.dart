@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -5,13 +5,13 @@ import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/platform/fushi_channel.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
 import 'package:fushi/src/srs/srs_write_relay.dart';
 import 'package:fushi/src/srs/srs_write_relay_channel.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Android 主进程里的无界面复习写入执行引擎（BUG-5542，拍板 D10「弹窗里的制卡转交主进程」）。
 ///

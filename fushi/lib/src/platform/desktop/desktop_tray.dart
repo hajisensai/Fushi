@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/platform/host_platform.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 托盘菜单里的一项动作。
 ///

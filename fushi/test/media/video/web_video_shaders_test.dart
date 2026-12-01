@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/media/video/web_video_shaders.dart';
-import 'package:fushi/src/platform/fushi_channel.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 void main() {

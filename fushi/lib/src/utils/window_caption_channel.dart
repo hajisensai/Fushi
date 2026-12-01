@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:macos_window_utils/macos_window_utils.dart'
     show NSVisualEffectViewMaterial, WindowManipulator;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 桌面 runner 的窗口命令（`app.fushi/window`，方法级契约见通道清单）。
 ///

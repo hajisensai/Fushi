@@ -11,8 +11,8 @@ import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi_core/fushi_core.dart'
     show createScratchTemp, scratchSessionDirectory;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 typedef AnkiMobileUrlOpener = Future<bool> Function(Uri uri);
 typedef AnkiMobileInfoReader = Future<AnkiMobilePasteboardRead> Function();

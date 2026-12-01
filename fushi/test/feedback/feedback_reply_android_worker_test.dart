@@ -19,8 +19,8 @@ import 'package:fushi/src/leaderboard/leaderboard_service.dart'
     show kLeaderboardDefaultBaseUrl;
 import 'package:fushi/src/updates/local_update_notifier.dart'
     show kUpdateNotificationChannelId;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 import '../helpers/source_guard.dart' show maskComments;
 

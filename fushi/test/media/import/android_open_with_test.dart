@@ -12,7 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/android_open_with.dart';
 import 'package:fushi/src/media/import/external_book.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 const String _manifestPath = 'android/app/src/main/AndroidManifest.xml';

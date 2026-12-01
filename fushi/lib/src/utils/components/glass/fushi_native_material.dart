@@ -1,11 +1,11 @@
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show StandardMessageCodec;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 宿主进程是否真能挂原生材质视图（真 macOS / iOS 进程）。测试可覆盖。
 ///

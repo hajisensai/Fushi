@@ -11,7 +11,7 @@ library;
 import 'package:flutter/services.dart';
 
 import 'package:fushi_asr_core/asr_core.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 平台通道。原生侧实现同名方法（`apple/FushiSpeechTranscriber.swift`）。
 const MethodChannel kAppleSpeechChannel = FushiChannels.appleSpeech;

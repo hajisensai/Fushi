@@ -6,9 +6,9 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show Uint8List, debugPrint;
 import 'package:flutter/services.dart' show PlatformException;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// TODO-901：Windows 桌面换图标后，把桌面 / 开始菜单的快捷方式（.lnk）图标同步成
 /// 用户当前选的图。纯 Dart 侧负责 PNG → 多尺寸 .ico 编码 + 落盘（带内容哈希文件

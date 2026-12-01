@@ -39,7 +39,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 原生侧通道。只有 iOS 注册。
 const MethodChannel kIosBackgroundDownloadChannel =

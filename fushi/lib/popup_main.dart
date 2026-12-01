@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
@@ -25,7 +26,6 @@ import 'package:fushi/src/pages/implementations/popup_dictionary_loading_view.da
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show dictionaryPopupWebViewUsesHybridComposition;
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
-import 'package:fushi/src/platform/fushi_channel.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/profile/profile_view_model.dart'
     show invalidateAnkiStateAfterPrefsChange;

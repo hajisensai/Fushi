@@ -29,9 +29,9 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show FloatingLyricStyle;
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 const Duration _hold = Duration(seconds: 15);
 const MethodChannel _test = FushiChannels.testFloatingLyric;

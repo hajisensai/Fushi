@@ -7,12 +7,12 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:fushi/src/media/video/video_shader_manager.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
-import 'package:fushi/src/platform/fushi_channel.dart';
 
 /// fork `custom_platform_view.cc` 的每视图方法通道前缀（守卫测试比对字面量；通道清单
 /// `kThirdPartyChannelPrefixes` 登记）。

@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_engine/media/video/video_dynamic_range.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Windows HDR / 10-bit 输出（`docs/specs/2026-10-06-hdr-in-flutter-compositor.md`）。
 ///

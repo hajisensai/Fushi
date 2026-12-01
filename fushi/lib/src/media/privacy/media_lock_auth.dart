@@ -30,7 +30,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 系统安全存储的最小接口（测试注入内存实现）。只放本机状态（输错冷却）。
 abstract interface class MediaLockSecretStore {

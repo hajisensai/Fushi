@@ -13,7 +13,7 @@ import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/media/video/cover_backfill_ledger.dart'
     show debugVideoCoverBackfillEnabled;
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
-import 'package:fushi/src/platform/fushi_channel.dart'
+import 'package:fushi_platform/fushi_channels.dart'
     show debugNoNativeChannelHost;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;

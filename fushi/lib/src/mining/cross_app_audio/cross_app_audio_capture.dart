@@ -26,8 +26,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show immersionMiningAudioExtension;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// [CrossAppAudioCapture.start] 的结果：是否录起来了 + 没录起来的原因码
 /// （`denied` / `unsupported` / `busy` / `start_failed` / `missing_plugin`）。

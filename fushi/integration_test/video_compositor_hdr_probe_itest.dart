@@ -13,11 +13,11 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'test_helpers.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 合成器内 HDR 取证（`docs/specs/2026-10-06-hdr-in-flutter-compositor.md`）：在真实 app
 /// 里把一个 HDR 片源以「总是」模式播出来，让补丁引擎按 `FUSHI_HDR_PROBE=repeat` 每 30 帧

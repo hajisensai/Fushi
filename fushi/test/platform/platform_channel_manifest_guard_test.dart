@@ -17,20 +17,60 @@ final RegExp _appChannelLiteral = RegExp(
   r'''['"]((?:app\.fushi[a-z.]*)/[A-Za-z0-9_/.:-]+)['"]''',
 );
 
-/// 各语言「开一条平台通道」的构造调用：类名以 `MethodChannel` / `EventChannel` /
-/// `BasicMessageChannel` / `ContractChannel` 结尾的一切类型（含子类，如
-/// `FushiMethodChannel`、Swift 的 `FlutterMethodChannel`，可带 `.init`）、C++ 的
-/// `flutter::MethodChannel<…>(`（含 `make_unique<…MethodChannel<…>>(`）、GLib 的
-/// `fl_*_channel_new(`。
+/// 类名以 `MethodChannel` / `EventChannel` / `BasicMessageChannel` / `ContractChannel`
+/// 结尾的类型（含 `FushiMethodChannel`、Swift 的 `FlutterMethodChannel` 等）。
+const String _channelTypeName =
+    r'(?:_?[A-Z]\w*)?(?:Method|Event|BasicMessage|Contract)Channel';
+
+/// C++ 模板实参（最多两层嵌套）。
+const String _cppTemplateArgs =
+    r'<(?:[^<>;{}()]|<(?:[^<>;{}()]|<[^<>;{}()]*>)*>)*>';
+
+/// 非 Dart 语言「开一条平台通道」的构造调用：[_channelTypeName] 的构造（Swift 可带
+/// `.init`）、C++ 的 `flutter::MethodChannel<…>(` / `{`（含 `make_unique<…MethodChannel<…>>(`）、
+/// GLib 的 `fl_*_channel_new(`，以及绕过通道类直接在 messenger 上按名字收发的
+/// `fl_binary_messenger_set_message_handler_on_channel(` / `fl_binary_messenger_send_on_channel(`。
+/// Dart 另走 [_dartChannelOpenings]（要认子类与构造声明的 `super(…)`）。
 final RegExp _channelCtor = RegExp(
-  r'(?<!\w)(?:(?:_?[A-Z]\w*)?(?:Method|Event|BasicMessage|Contract)Channel'
+  '(?<!\\w)(?:$_channelTypeName'
   r'(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?>?\s*(?:\.init\s*)?|'
-  r'fl_(?:method|event|basic_message)_channel_new\s*)\(',
+  r'fl_(?:method|event|basic_message)_channel_new\s*|'
+  r'fl_binary_messenger_(?:set_message_handler_on_channel|send_on_channel)\s*)([({])',
 );
 
-/// Objective-C 的 `[FlutterMethodChannel methodChannelWithName:<名字> binaryMessenger:…]`。
+/// C++ 声明式直接初始化：`flutter::MethodChannel<T> ch(messenger, <名字>, …);` /
+/// `… ch{messenger, <名字>, …};`。
+final RegExp _cppChannelDecl = RegExp(
+  '\\b(?:flutter::)?\\w*(?:Method|Event|BasicMessage)Channel\\s*$_cppTemplateArgs'
+  r'\s+\w+\s*([({])',
+);
+
+/// C++ 类型为 `*Channel<…>` 的成员（构造函数初始化列表里给它传名字）。
+final RegExp _cppChannelMember = RegExp(
+  '\\b(?:flutter::)?\\w*(?:Method|Event|BasicMessage)Channel\\s*$_cppTemplateArgs'
+  r'\s+(\w+)\s*;',
+);
+
+/// 绕过通道类、直接在 BinaryMessenger 上按名字收发（Dart / Java / Kotlin / C++，名字是
+/// 第一个实参）：`defaultBinaryMessenger.setMessageHandler(<名字>, …)`、
+/// `getBinaryMessenger().send(…)`、`dartExecutor.send(…)`、`messenger->SetMessageHandler(…)`。
+final RegExp _rawMessengerCall = RegExp(
+  r'\w*(?:[Mm]essenger|[Dd]artExecutor)(?:\(\))?\s*(?:\?\.|!!\.|\.|->)\s*'
+  r'(?:setMessageHandler|setMockMessageHandler|send|SetMessageHandler|Send)\s*(\()',
+);
+
+/// Swift 直接在 messenger 上按名字收发：`setMessageHandlerOnChannel(<名字>, …)` /
+/// `send(onChannel: <名字>, …)`。
+final RegExp _swiftRawMessengerCall = RegExp(
+  r'\.\s*(?:setMessageHandlerOnChannel|send(?=\s*\(\s*onChannel\s*:))\s*(\()',
+);
+
+/// Objective-C：`[FlutterMethodChannel methodChannelWithName:<名字> binaryMessenger:…]`，
+/// 以及直接在 messenger 上的 `setMessageHandlerOnChannel:<名字> binaryMessageHandler:…` /
+/// `sendOnChannel:<名字> message:…`。
 final RegExp _objcChannelCtor = RegExp(
-  r'(?:methodChannel|eventChannel|messageChannel)WithName:\s*([^\]]*?)\s+\w+:',
+  r'(?:(?:methodChannel|eventChannel|messageChannel)WithName|'
+  r'setMessageHandlerOnChannel|sendOnChannel):\s*([^\]]*?)\s+\w+:',
 );
 
 /// 清单生成的通道名常量（四种语言）。
@@ -90,20 +130,22 @@ List<String> _splitTopLevel(String text, String sep, {bool angle = false}) {
 
 /// 一次构造调用的名字实参；`null` = 这是构造函数声明（`this.name` / `super.name`
 /// 形参），不是开通道。
-String? _nameArgument(String path, String args) {
+String? _nameArgument(String path, String args, {bool firstArg = false}) {
   final List<String> parts = _splitTopLevel(args, ',', angle: true);
   if (parts.isEmpty) return '';
   if (parts.any((String a) => RegExp(r'^(?:this|super)\.\w+$').hasMatch(a))) {
     return null;
   }
-  if (path.endsWith('.dart')) return parts.first;
   if (path.endsWith('.swift')) {
     for (final String a in parts) {
-      final RegExpMatch? m = RegExp(r'^name\s*:\s*([\s\S]+)$').firstMatch(a);
+      final RegExpMatch? m = RegExp(
+        r'^(?:name|onChannel)\s*:\s*([\s\S]+)$',
+      ).firstMatch(a);
       if (m != null) return m[1]!.trim();
     }
-    return '';
+    return firstArg ? parts.first : '';
   }
+  if (firstArg || path.endsWith('.dart')) return parts.first;
   // Java / Kotlin / C++ / GLib：(messenger, name, …)。
   return parts.length > 1 ? parts[1] : '';
 }
@@ -205,6 +247,261 @@ _NameVerdict _resolveName(String expr, String src, int at, [int depth = 0]) {
   return delegated ? const _Delegated() : _Unresolved('$e：在这里可见的范围里找不到它的常量声明');
 }
 
+/// Dart 里「是一条通道」的类：名字以 [_channelTypeName] 结尾的类型（SDK 的
+/// `MethodChannel` / `OptionalMethodChannel` / `EventChannel` / `BasicMessageChannel`、
+/// `FushiMethodChannel` 等），以及扫描面里 `extends` 它们的类（递归，名字不限，如
+/// `class Foo extends MethodChannel`）。
+final class _DartChannelTypes {
+  const _DartChannelTypes(this.forwards, this.namedCtors);
+
+  /// 扫描面里声明的通道子类 → 它的构造是否把名字实参转交父类（`super.name` 形参或
+  /// `: super(<形参>)`）。转交的，它的构造调用逐个查名字实参；不转交的，名字在类里
+  /// 的 `super(…)` 处定死，查那一处。
+  final Map<String, bool> forwards;
+
+  /// 通道子类声明的命名构造（`Foo._` 的 `_`）：`Foo.x(` 只有 x 是命名构造时才是开通道，
+  /// 否则是静态方法调用（如 `IosUrlEventChannel.getInitialUrl()`）。
+  final Map<String, Set<String>> namedCtors;
+
+  static const _DartChannelTypes none = _DartChannelTypes(
+    <String, bool>{},
+    <String, Set<String>>{},
+  );
+
+  /// `type.named(` 是不是构造调用（SDK 通道类没有命名构造）。
+  bool isNamedCtor(String type, String named) =>
+      namedCtors[type]?.contains(named) ?? false;
+
+  /// 构造调用带不带名字实参（扫描面外的通道类按 SDK 约定：名字是第一个实参）。
+  bool callCarriesName(String type) => forwards[type] ?? true;
+}
+
+final RegExp _dartClassDecl = RegExp(
+  r'\bclass\s+(\w+)(?:<[^{;]*?>)?\s+extends\s+(?:\w+\.)?(\w+)',
+);
+
+/// 一个 Dart 构造声明：[paren] 是形参表左括号下标；[superCall] / [superArgs] 是初始化列表里
+/// `super(…)` / `super.x(…)` / `this(…)` 的位置与实参原文。
+typedef _DartCtorDecl = ({
+  String? named,
+  int paren,
+  String params,
+  int? superCall,
+  String? superArgs,
+});
+
+/// [cls] 类体 [body] 里它自己的构造声明（只认类体的直接成员）。
+List<_DartCtorDecl> _dartCtorDecls(String src, String cls, (int, int) body) {
+  final RegExp decl = RegExp(
+    r'[;{}]\s*(?:@\w+(?:\([^()]*\))?\s*)*(?:(?:const|factory|external)\s+)*'
+    '${RegExp.escape(cls)}(?:\\.(\\w+))?\\s*\\(',
+  );
+  final List<_DartCtorDecl> out = <_DartCtorDecl>[];
+  for (final RegExpMatch m in decl.allMatches(
+    src.substring(0, body.$2),
+    body.$1,
+  )) {
+    final int paren = m.end - 1;
+    if (_enclosingBlock(src, paren).$1 != body.$1) continue;
+    final String params = _callArgs(src, paren);
+    final int afterParams = paren + params.length + 2;
+    final RegExpMatch? init = RegExp(
+      r'^\s*:([^{;]*?)(?:\{|;|=>)',
+    ).firstMatch(src.substring(afterParams));
+    int? superCall;
+    String? superArgs;
+    if (init != null) {
+      final int initStart = afterParams + init[0]!.indexOf(':') + 1;
+      final RegExpMatch? sc = RegExp(
+        r'\b(?:super|this)(?:\.\w+)?\s*\(',
+      ).firstMatch(init[1]!);
+      if (sc != null) {
+        superCall = initStart + sc.start;
+        superArgs = _callArgs(src, initStart + sc.end - 1);
+      }
+    }
+    out.add((
+      named: m[1],
+      paren: paren,
+      params: params,
+      superCall: superCall,
+      superArgs: superArgs,
+    ));
+  }
+  return out;
+}
+
+/// 收齐扫描面里 Dart 的通道子类（[sources]：去掉注释后的 Dart 源码）。
+_DartChannelTypes _dartChannelTypes(Iterable<String> sources) {
+  final Map<String, (String, String, (int, int))> classes =
+      <String, (String, String, (int, int))>{};
+  for (final String src in sources) {
+    for (final RegExpMatch m in _dartClassDecl.allMatches(src)) {
+      classes[m[1]!] = (m[2]!, src, _bodyAfter(src, m.end));
+    }
+  }
+  final RegExp suffix = RegExp('^$_channelTypeName\$');
+  final Set<String> channel = <String>{};
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (final MapEntry<String, (String, String, (int, int))> c
+        in classes.entries) {
+      if (channel.contains(c.key)) continue;
+      final String parent = c.value.$1;
+      if (suffix.hasMatch(parent) || channel.contains(parent)) {
+        channel.add(c.key);
+        grew = true;
+      }
+    }
+  }
+  final Map<String, List<_DartCtorDecl>> ctors = <String, List<_DartCtorDecl>>{
+    for (final String cls in channel)
+      cls: _dartCtorDecls(classes[cls]!.$2, cls, classes[cls]!.$3),
+  };
+  return _DartChannelTypes(
+    <String, bool>{
+      for (final String cls in channel)
+        cls: ctors[cls]!.any(
+          (_DartCtorDecl d) =>
+              RegExp(r'\bsuper\.\w+').hasMatch(d.params) ||
+              (d.superArgs != null &&
+                  _forwardedParam(d.params, d.superArgs!) != null),
+        ),
+    },
+    <String, Set<String>>{
+      for (final String cls in channel)
+        cls: <String>{
+          for (final _DartCtorDecl d in ctors[cls]!)
+            if (d.named case final String n) n,
+        },
+    },
+  );
+}
+
+/// `super(<x>)` 的名字实参 x 是不是本构造自己的形参（转交）：是就返回它。
+String? _forwardedParam(String params, String superArgs) {
+  final List<String> parts = _splitTopLevel(superArgs, ',', angle: true);
+  if (parts.isEmpty) return null;
+  final String first = parts.first;
+  if (!RegExp(r'^\w+$').hasMatch(first)) return null;
+  return RegExp(
+        '\\b${RegExp.escape(first)}\\s*(?:[,)}\\]=]|\$)',
+      ).hasMatch(params)
+      ? first
+      : null;
+}
+
+/// 一个 Dart 文件里开通道处的名字实参：通道类的构造调用（转交名字的子类与 SDK 类），
+/// 以及通道子类构造声明里 `super(…)` 定死的名字。
+List<(int, String)> _dartChannelOpenings(String src, _DartChannelTypes types) {
+  final List<(int, String)> out = <(int, String)>[];
+  final Set<int> declParens = <int>{};
+  for (final RegExpMatch m in _dartClassDecl.allMatches(src)) {
+    final String cls = m[1]!;
+    if (!types.forwards.containsKey(cls)) continue;
+    for (final _DartCtorDecl d in _dartCtorDecls(
+      src,
+      cls,
+      _bodyAfter(src, m.end),
+    )) {
+      declParens.add(d.paren);
+      if (d.superArgs == null) continue;
+      if (_forwardedParam(d.params, d.superArgs!) != null) continue;
+      final String? arg = _nameArgument('x.dart', d.superArgs!);
+      if (arg != null) out.add((d.superCall!, arg));
+    }
+  }
+  final String names = <String>[
+    ...types.forwards.keys.map(RegExp.escape),
+    _channelTypeName,
+  ].join('|');
+  for (final RegExpMatch m in RegExp(
+    '(?<![\\w\$])($names)'
+    r'(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?(?:\.(\w+))?\s*\(',
+  ).allMatches(src)) {
+    final int paren = m.end - 1;
+    if (declParens.contains(paren)) continue;
+    // `Type.x(`：只有 x 是该类声明的命名构造才是开通道，否则是静态方法调用
+    // （`IosUrlEventChannel.getInitialUrl()`）。
+    if (m[2] != null && !types.isNamedCtor(m[1]!, m[2]!)) continue;
+    if (!types.callCarriesName(m[1]!)) continue;
+    final String? arg = _nameArgument('x.dart', _callArgs(src, paren));
+    if (arg != null) out.add((m.start, arg));
+  }
+  return out;
+}
+
+/// 收齐扫描面里 C / C++ 类型为 `*Channel<…>` 的成员名（[sources]：去掉注释后的源码）。
+Set<String> _cppChannelMembers(Iterable<String> sources) => <String>{
+  for (final String src in sources)
+    for (final RegExpMatch m in _cppChannelMember.allMatches(src)) m[1]!,
+};
+
+/// 一个源文件里所有「按名字开通道 / 直接按名字收发」处的名字实参：(位置, 实参原文)。
+List<(int, String)> _channelNameArgs(
+  String path,
+  String src, {
+  _DartChannelTypes dartTypes = _DartChannelTypes.none,
+  Set<String> cppMembers = const <String>{},
+}) {
+  final bool dart = path.endsWith('.dart');
+  final bool swift = path.endsWith('.swift');
+  final bool cpp = RegExp(r'\.(?:h|cc|cpp)$').hasMatch(path);
+  final List<(int, String)> out = <(int, String)>[
+    if (dart) ..._dartChannelOpenings(src, dartTypes),
+  ];
+  void add(int at, int open, {bool firstArg = false}) {
+    final String args = _callArgs(src, open);
+    final String? arg = _nameArgument(path, args, firstArg: firstArg);
+    if (arg != null) out.add((at, arg));
+  }
+
+  if (!dart) {
+    for (final RegExpMatch m in _channelCtor.allMatches(src)) {
+      // 花括号初始化只有 C++ 有（Swift 的 `extension FlutterMethodChannel {` 不是开通道）。
+      if (m[1] == '{' && !cpp) continue;
+      add(m.start, m.end - 1);
+    }
+  }
+  if (cpp) {
+    for (final RegExpMatch m in _cppChannelDecl.allMatches(src)) {
+      // 空实参是返回通道的函数声明，不是直接初始化。
+      if (_callArgs(src, m.end - 1).trim().isEmpty) continue;
+      add(m.start, m.end - 1);
+    }
+    if (cppMembers.isNotEmpty) {
+      for (final RegExpMatch m in RegExp(
+        '[:,]\\s*(?:${cppMembers.map(RegExp.escape).join('|')})\\s*([({])',
+      ).allMatches(src)) {
+        if (_callArgs(src, m.end - 1).trim().isEmpty) continue;
+        add(m.start, m.end - 1);
+      }
+    }
+  }
+  for (final RegExpMatch m
+      in (swift ? _swiftRawMessengerCall : _rawMessengerCall).allMatches(src)) {
+    final String? arg = _nameArgument(
+      path,
+      _callArgs(src, m.end - 1),
+      firstArg: true,
+    );
+    if (arg == null) continue;
+    // messenger 的 API 收字符串：生成常量的 `.name` 就是它的名字。
+    out.add((
+      m.start,
+      arg.replaceFirstMapped(
+        RegExp(r'^(FushiChannels\.\w+)\.name$'),
+        (Match g) => g[1]!,
+      ),
+    ));
+  }
+  for (final RegExpMatch m in _objcChannelCtor.allMatches(src)) {
+    out.add((m.start, m[1]!));
+  }
+  return out;
+}
+
 /// 从 [offset] 所在的花括号块里取出整块（含首尾花括号）。
 (int, int) _enclosingBlock(String src, int offset) {
   int depth = 0;
@@ -245,24 +542,55 @@ _NameVerdict _resolveName(String expr, String src, int at, [int depth = 0]) {
   return (open, src.length);
 }
 
-/// 生成的 Android 绑定入口调用：`FushiEngineChannels.bind<Engine>Engine(<引擎变量>`。
+/// 生成的 Android 装通道入口调用：`FushiEngineChannels.start<Engine>Engine(<引擎变量>`
+/// （装通道 + 执行 Dart 入口）/ 主引擎的 `bindMainEngine(<引擎变量>`。
 final RegExp _androidBind = RegExp(
-  r'FushiEngineChannels\.bind(\w+)Engine\(\s*(\w+)',
+  r'FushiEngineChannels\.(?:bind|start)(\w+)Engine\(\s*(\w+)',
 );
 
-/// [name] 在 [offset] 处可见的作用域：往前找它最近的声明（Java `T name` / Kotlin
-/// `val|var name`），取声明所在的块（先声明、在 try 块里赋值也照样算）；找不到声明
-/// （字段由别处声明）就是整个文件。
-(int, int) _varScope(String src, String name, int offset) {
+/// [start]（块的左花括号下标）这一块是类型体（class / interface / enum / object /
+/// 匿名类），不是方法体或方法里的块。
+bool _isTypeBody(String src, int start) {
+  if (start <= 0 || src[start] != '{') return true;
+  final int stmt = src.lastIndexOf(RegExp(r'[;{}]'), start - 1) + 1;
+  final String header = src.substring(stmt, start);
+  return RegExp(
+        r'\b(?:class|interface|enum|object|record)\b',
+      ).hasMatch(header) ||
+      RegExp(r'\bnew\s+[\w.<>]+\s*\([^;{}]*\)\s*$').hasMatch(header);
+}
+
+/// [offset] 所在的方法体：从调用点往外逐层取块，直到外面一层是类型体为止。调用点直接在
+/// 类型体里（字段初始化）时为 null。
+(int, int)? _methodBody(String src, int offset) {
+  (int, int) block = _enclosingBlock(src, offset);
+  if (_isTypeBody(src, block.$1)) return null;
+  while (true) {
+    final (int, int) outer = _enclosingBlock(src, block.$1);
+    if (outer == block || _isTypeBody(src, outer.$1)) return block;
+    block = outer;
+  }
+}
+
+/// [name] 在 [offset] 处的作用域，只在调用点所在方法体 [method] 里找：方法里有它的局部
+/// 声明（Java `T name` / Kotlin `val|var name`）且声明所在块包住调用点，就取那一块
+/// （先声明、在 try 块里赋值也照样算）；否则（字段、别处声明）就是整个方法体——
+/// 不退回整个文件。
+(int, int) _varScope(String src, String name, int offset, (int, int) method) {
   final String n = RegExp.escape(name);
-  final Iterable<RegExpMatch> decls = RegExp(
+  (int, int) scope = method;
+  for (final RegExpMatch d in RegExp(
     r'(?:\b(?:val|var)\s+|'
     r'\b(?!(?:return|else|new|throw|case|this)\b)[A-Za-z_][\w.<>?]*\s+)'
     '$n'
     r'\b\s*[:=;]',
-  ).allMatches(src.substring(0, offset));
-  if (decls.isEmpty) return (0, src.length);
-  return _enclosingBlock(src, decls.last.start);
+  ).allMatches(src.substring(0, offset), method.$1)) {
+    final (int, int) block = _enclosingBlock(src, d.start);
+    if (block.$1 >= scope.$1 && block.$1 <= offset && offset < block.$2) {
+      scope = block;
+    }
+  }
+  return scope;
 }
 
 /// 一个 Android 源文件里「造引擎 / 拿到引擎」的调用点数，以及没给那个引擎装通道的点。
@@ -300,10 +628,13 @@ final RegExp _androidBind = RegExp(
       r'(\w+)\s*(?::\s*[\w.<>?]+)?\s*=\s*(?:new\s+)?'
       r'(?:[\w.]+(?:\([^()]*\))?\.)*$',
     ).firstMatch(src.substring(stmt, m.start));
+    final (int, int)? method = _methodBody(src, m.start);
     if (lhs == null) {
       problems.add('${at(m.start)}: 造出的引擎没落到变量上，无从查它装没装通道');
-    } else if (!bindsIn(_varScope(src, lhs[1]!, m.start), lhs[1]!)) {
-      problems.add('${at(m.start)}: ${lhs[1]} 建了引擎却没在同一块里 bind');
+    } else if (method == null) {
+      problems.add('${at(m.start)}: 在字段初始化里造引擎，没有方法体可查装通道');
+    } else if (!bindsIn(_varScope(src, lhs[1]!, m.start, method), lhs[1]!)) {
+      problems.add('${at(m.start)}: ${lhs[1]} 建了引擎却没在同一方法 / 块里装通道');
     }
   }
 
@@ -326,17 +657,23 @@ final RegExp _androidBind = RegExp(
     sites++;
     final List<String> args = _splitTopLevel(_callArgs(src, m.end - 1), ',');
     final String engineVar = args.length > 1 ? args[1] : '';
+    final (int, int)? method = _methodBody(src, m.start);
     if (!RegExp(r'^\w+$').hasMatch(engineVar) ||
-        !bindsIn(_enclosingBlock(src, m.start), engineVar)) {
+        method == null ||
+        !bindsIn(_varScope(src, engineVar, m.start, method), engineVar)) {
       problems.add(
-        '${at(m.start)}: 放进 FlutterEngineCache 的 $engineVar 没在同一块里 bind',
+        '${at(m.start)}: 放进 FlutterEngineCache 的 $engineVar 没在同一方法 / 块里装通道',
       );
     }
   }
   return (sites, problems);
 }
 
-const List<String> _scanRoots = <String>[
+/// 通道运行期类型（`FushiChannelPlatform` / `FushiAndroidEngine` / `FushiContractChannel`）。
+const String _fushiChannelSource =
+    '../packages/fushi_platform/lib/src/channels/fushi_channel.dart';
+
+const List<String> _appScanRoots = <String>[
   'lib',
   'integration_test',
   'test_driver',
@@ -347,6 +684,19 @@ const List<String> _scanRoots = <String>[
   'windows/runner',
   'linux',
 ];
+
+/// `packages/` 下的第一方包：除 [kVendoredThirdPartyPackages] 显式豁免的目录外一律扫
+/// （新包默认在扫描面里，不靠谁记得加进来）。包的 `test/` 不扫（与 app 的 `test/` 同理）。
+final List<String> _packageRoots = <String>[
+  for (final Directory d
+      in Directory('../packages').listSync().whereType<Directory>().toList()
+        ..sort((Directory a, Directory b) => a.path.compareTo(b.path)))
+    if (!kVendoredThirdPartyPackages.containsKey(_baseName(d))) _rel(d),
+];
+
+final List<String> _scanRoots = <String>[..._appScanRoots, ..._packageRoots];
+
+String _baseName(FileSystemEntity e) => _rel(e).split('/').last;
 
 const Set<String> _scanExtensions = <String>{
   '.dart',
@@ -360,17 +710,25 @@ const Set<String> _scanExtensions = <String>{
   '.cpp',
 };
 
-String _rel(File f) => f.path.replaceAll(r'\', '/');
+String _rel(FileSystemEntity f) => f.path.replaceAll(r'\', '/');
 
 List<File> _sources(String root) {
   final Directory dir = Directory(root);
   if (!dir.existsSync()) return const <File>[];
+  final bool package = root.startsWith('../packages/');
   return dir
       .listSync(recursive: true)
       .whereType<File>()
       .where((File f) => _scanExtensions.any((String e) => f.path.endsWith(e)))
-      // `flutter/ephemeral/` 是工具链生成的插件软链与注册器，不是本仓源码。
-      .where((File f) => !_rel(f).contains('/flutter/ephemeral/'))
+      .where((File f) {
+        final String p = _rel(f).substring(root.length);
+        // `flutter/ephemeral/` 是工具链生成的插件软链与注册器、`.dart_tool/` / `build/`
+        // 是构建产物，都不是本仓源码。
+        return !p.contains('/flutter/ephemeral/') &&
+            !p.contains('/.dart_tool/') &&
+            !p.contains('/build/') &&
+            !(package && p.startsWith('/test/'));
+      })
       .toList();
 }
 
@@ -394,13 +752,15 @@ String _stripComments(String src) => src
       (Match m) => m[1]!,
     );
 
-/// 从 [open]（左括号下标）起配对到右括号，返回括号内的参数原文。
+/// 从 [open]（左圆括号或左花括号下标）起配对到对应的右括号，返回括号内的参数原文。
 String _callArgs(String src, int open) {
+  final String l = src[open];
+  final String r = l == '{' ? '}' : ')';
   int depth = 0;
   for (int i = open; i < src.length; i++) {
     final String c = src[i];
-    if (c == '(') depth++;
-    if (c == ')') {
+    if (c == l) depth++;
+    if (c == r) {
       depth--;
       if (depth == 0) return src.substring(open + 1, i);
     }
@@ -472,6 +832,43 @@ void main() {
     );
   });
 
+  test('packages/ 下的第一方包都在扫描面里（vendored 豁免逐条登记）', () {
+    final Set<String> dirs = <String>{
+      for (final Directory d in Directory(
+        '../packages',
+      ).listSync().whereType<Directory>())
+        _baseName(d),
+    };
+    expect(
+      kVendoredThirdPartyPackages.keys.toSet().difference(dirs),
+      isEmpty,
+      reason: 'kVendoredThirdPartyPackages 里有已经不存在的目录，删掉',
+    );
+    expect(
+      kVendoredThirdPartyPackages.keys.where(
+        (String d) => d.startsWith('fushi_'),
+      ),
+      isEmpty,
+      reason: '第一方包不许豁免',
+    );
+    expect(
+      _packageRoots.map((String r) => r.split('/').last).toSet(),
+      dirs.difference(kVendoredThirdPartyPackages.keys.toSet()),
+    );
+    // 哨兵：通道契约所在的包与已知用 app 通道的第一方包确实在扫描面里。
+    expect(
+      _packageRoots,
+      containsAll(<String>[
+        '../packages/fushi_anki',
+        '../packages/fushi_platform',
+      ]),
+    );
+    expect(
+      handWritten(<String>['../packages/fushi_anki']).map(_rel),
+      contains('../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart'),
+    );
+  });
+
   test('任何语言开通道时的名字实参都追到生成常量或逐条登记（不按前缀放行）', () {
     final Set<String> allowed = <String>{
       ...kPluginOwnedChannels.keys,
@@ -481,17 +878,27 @@ void main() {
     final Set<String> seenPrefixes = <String>{};
     final List<String> offenders = <String>[];
     int ctorCalls = 0;
-    for (final File f in handWritten(_scanRoots)) {
-      final String path = _rel(f);
-      final String src = _stripComments(f.readAsStringSync());
-      final List<(int, String)> names = <(int, String)>[
-        for (final RegExpMatch m in _channelCtor.allMatches(src))
-          if (_nameArgument(path, _callArgs(src, m.end - 1))
-              case final String arg)
-            (m.start, arg),
-        for (final RegExpMatch m in _objcChannelCtor.allMatches(src))
-          (m.start, m[1]!),
-      ];
+    final Map<String, String> sources = <String, String>{
+      for (final File f in handWritten(_scanRoots))
+        _rel(f): _stripComments(f.readAsStringSync()),
+    };
+    final _DartChannelTypes dartTypes = _dartChannelTypes(<String>[
+      for (final MapEntry<String, String> e in sources.entries)
+        if (e.key.endsWith('.dart')) e.value,
+    ]);
+    final Set<String> cppMembers = _cppChannelMembers(<String>[
+      for (final MapEntry<String, String> e in sources.entries)
+        if (RegExp(r'\.(?:h|cc|cpp)$').hasMatch(e.key)) e.value,
+    ]);
+    for (final MapEntry<String, String> e in sources.entries) {
+      final String path = e.key;
+      final String src = e.value;
+      final List<(int, String)> names = _channelNameArgs(
+        path,
+        src,
+        dartTypes: dartTypes,
+        cppMembers: cppMembers,
+      );
       for (final (int at, String arg) in names) {
         ctorCalls++;
         final String where = '$path:${_lineOf(src, at)}';
@@ -538,20 +945,29 @@ void main() {
   });
 
   test('名字实参判定拦得住各种绕法（变异自检）', () {
+    // 片段里每个开通道处的判定，按位置排、空格连接。
     String? verdict(String path, String src) {
       final String code = _stripComments(src);
-      for (final RegExpMatch m in _channelCtor.allMatches(code)) {
-        final String? arg = _nameArgument(path, _callArgs(code, m.end - 1));
-        if (arg == null) continue;
-        return switch (_resolveName(arg, code, m.start)) {
-          _Generated() => 'generated',
-          _Delegated() => 'delegated',
-          _Literal(:final String value) => 'literal:$value',
-          _Dynamic(:final String prefix) => 'dynamic:$prefix',
-          _Unresolved() => 'unresolved',
-        };
-      }
-      return null;
+      final List<(int, String)> sites = _channelNameArgs(
+        path,
+        code,
+        dartTypes: _dartChannelTypes(<String>[
+          if (path.endsWith('.dart')) code,
+        ]),
+        cppMembers: _cppChannelMembers(<String>[code]),
+      )..sort(((int, String) a, (int, String) b) => a.$1.compareTo(b.$1));
+      if (sites.isEmpty) return null;
+      return sites
+          .map(
+            ((int, String) s) => switch (_resolveName(s.$2, code, s.$1)) {
+              _Generated() => 'generated',
+              _Delegated() => 'delegated',
+              _Literal(:final String value) => 'literal:$value',
+              _Dynamic(:final String prefix) => 'dynamic:$prefix',
+              _Unresolved() => 'unresolved',
+            },
+          )
+          .join(' ');
     }
 
     final Map<(String, String), String?> cases = <(String, String), String?>{
@@ -619,6 +1035,101 @@ void main() {
         'class W { const W(this.name); final String name; '
             'get c => MethodChannel(name); }',
       ): 'unresolved',
+      // C++ 声明式直接初始化 / 花括号初始化 / 成员初始化列表。
+      (
+        'a.cc',
+        'void r() { flutter::MethodChannel<flutter::EncodableValue> '
+            'zz_channel(messenger, "zz.mut/cppdirect", &codec); }',
+      ): 'literal:zz.mut/cppdirect',
+      (
+        'a.cc',
+        'void r() { flutter::MethodChannel<flutter::EncodableValue> '
+            'ch{messenger, "zz/brace", &codec}; }',
+      ): 'literal:zz/brace',
+      (
+        'a.cc',
+        'class H { H(M* m);\n'
+            '  flutter::MethodChannel<flutter::EncodableValue> channel_; };\n'
+            'H::H(M* m) : other_(1), channel_(m, "zz/member", &codec) {}',
+      ): 'literal:zz/member',
+      (
+        'a.cc',
+        'flutter::MethodChannel<flutter::EncodableValue> MakeChannel();',
+      ): null,
+      // 绕过通道类、直接在 messenger 上按名字收发。
+      (
+        'a.dart',
+        'f() => ServicesBinding.instance.defaultBinaryMessenger'
+            ".setMessageHandler('zz.mut/raw', h);",
+      ): 'literal:zz.mut/raw',
+      (
+        'a.dart',
+        "const _n = 'zz/rs'; f() => defaultBinaryMessenger.send(_n, null);",
+      ): 'literal:zz/rs',
+      ('a.dart', 'f(SendPort p) => p.send(1);'): null,
+      (
+        'a.dart',
+        'f(B b) => b.defaultBinaryMessenger'
+            '.setMockMessageHandler(FushiChannels.hdrOutput.name, h);',
+      ): 'generated',
+      (
+        'a.dart',
+        'class IosUrlEventChannel { const IosUrlEventChannel._(); '
+            "static f() => IosUrlEventChannel.getInitialUrl('x'); }",
+      ): null,
+      (
+        'a.kt',
+        'engine.dartExecutor.binaryMessenger.setMessageHandler("zz/kt", h)',
+      ): 'literal:zz/kt',
+      (
+        'a.java',
+        'engine.getDartExecutor().getBinaryMessenger().send("zz/j2", buf);',
+      ): 'literal:zz/j2',
+      ('a.cpp', 'messenger->SetMessageHandler("zz/cpp2", h);'):
+          'literal:zz/cpp2',
+      (
+        'a.swift',
+        'messenger.setMessageHandlerOnChannel("zz/sw2", binaryMessageHandler: h)',
+      ): 'literal:zz/sw2',
+      ('a.swift', 'messenger.send(onChannel: "zz/sw3", message: d)'):
+          'literal:zz/sw3',
+      ('a.swift', 'subject.send(value)'): null,
+      ('a.swift', 'extension FlutterMethodChannel { func x() {} }'): null,
+      (
+        'a.cc',
+        'fl_binary_messenger_set_message_handler_on_channel('
+            'messenger, "zz/gl", h, d, n);',
+      ): 'literal:zz/gl',
+      (
+        'a.m',
+        '[messenger setMessageHandlerOnChannel:@"zz/objc" '
+            'binaryMessageHandler:h];',
+      ): 'literal:zz/objc',
+      // Dart 子类：名字在 `super(…)` 定死的（类名不必以 MethodChannel 结尾），查那一处；
+      // 转交名字的（`super.name` / `: super(<形参>)`，可递归），查它的构造调用。
+      (
+        'a.dart',
+        "class Foo extends MethodChannel { Foo._() : super('zz/sub'); "
+            'static final Foo i = Foo._(); }',
+      ): 'literal:zz/sub',
+      (
+        'a.dart',
+        'class Foo extends MethodChannel { Foo._() : super(_n); '
+            "static const String _n = 'zz/subc'; }",
+      ): 'literal:zz/subc',
+      (
+        'a.dart',
+        'class Bar extends MethodChannel { Bar(String n) : super(n); }\n'
+            "final Bar b = Bar('zz/fw');",
+      ): 'literal:zz/fw',
+      (
+        'a.dart',
+        'class Bar extends MethodChannel { const Bar(super.name); }\n'
+            'class Baz extends Bar { const Baz(super.name); }\n'
+            "final Baz b = Baz('zz/tr');",
+      ): 'literal:zz/tr',
+      ('a.dart', 'class Foo extends EventChannel { Foo() : super(pick()); }'):
+          'unresolved',
     };
     for (final MapEntry<(String, String), String?> c in cases.entries) {
       expect(verdict(c.key.$1, c.key.$2), c.value, reason: c.key.$2);
@@ -636,7 +1147,11 @@ void main() {
 
   test('清单里每条 Dart 条目都有人用（不留死条目）', () {
     final String dart = readAll(
-      handWritten(<String>['lib', 'integration_test']),
+      handWritten(<String>[
+        'lib',
+        'integration_test',
+        ..._packageRoots,
+      ]).where((File f) => f.path.endsWith('.dart')),
     );
     // 已知死通道（BUG-5670）：原生侧仍注册、Dart 调用方已删。修掉后从这里移除。
     const Set<String> knownDead = <String>{'cloudflareProxyBrowser'};
@@ -743,13 +1258,12 @@ void main() {
   });
 
   test('登记了方法的通道 Dart 侧只经类型化入口收发', () {
-    final String constants = File(
-      'lib/src/utils/misc/channel_constants.dart',
-    ).readAsStringSync();
+    final String constants = File(kDartOutput).readAsStringSync();
     final List<File> dartFiles = handWritten(<String>[
       'lib',
       'integration_test',
-    ]).toList();
+      ..._packageRoots,
+    ]).where((File f) => f.path.endsWith('.dart')).toList();
     final String dart = readAll(dartFiles);
     final List<String> problems = <String>[];
     for (final ChannelSpec s in kChannelSpecs) {
@@ -776,9 +1290,7 @@ void main() {
       }
     }
     // 类型化入口本身不暴露按字符串发方法的口子。
-    final String channelSrc = File(
-      'lib/src/platform/fushi_channel.dart',
-    ).readAsStringSync();
+    final String channelSrc = File(_fushiChannelSource).readAsStringSync();
     final int start = channelSrc.indexOf('class FushiContractChannel');
     final int end = channelSrc.indexOf('\n}\n', start);
     final String body = channelSrc.substring(start, end);
@@ -824,14 +1336,26 @@ void main() {
       AndroidEngine.values
           .map((AndroidEngine e) => _upperCamel(e.name))
           .toSet(),
-      reason: '清单里每种 Android 引擎都要有人调它的 bind 入口',
+      reason: '清单里每种 Android 引擎都要有人调它的装通道入口',
+    );
+    // Dart 入口只由生成的 start<Engine>Engine 执行（入口函数与装的通道出自清单同一条目），
+    // 手写代码不自己 executeDartEntrypoint / 构造 DartEntrypoint。
+    final List<String> handExecuted = <String>[
+      for (final File f in handWritten(<String>['android/app/src/main']))
+        for (final RegExpMatch m in RegExp(
+          r'\b(?:executeDartEntrypoint|DartEntrypoint)\s*\(',
+        ).allMatches(_stripComments(f.readAsStringSync())))
+          '${_rel(f)}:${_lineOf(_stripComments(f.readAsStringSync()), m.start)}',
+    ];
+    expect(
+      handExecuted,
+      isEmpty,
+      reason: '改用生成的 FushiEngineChannels.start<Engine>Engine',
     );
   });
 
   test('Dart 侧按「平台 + Android 引擎」判 isSupported：每个引擎入口都声明自己', () {
-    final String channelSrc = File(
-      'lib/src/platform/fushi_channel.dart',
-    ).readAsStringSync();
+    final String channelSrc = File(_fushiChannelSource).readAsStringSync();
     final RegExpMatch? enumDecl = RegExp(
       r'enum FushiAndroidEngine \{([^}]*)\}',
     ).firstMatch(channelSrc);
@@ -845,36 +1369,29 @@ void main() {
       AndroidEngine.values.map((AndroidEngine e) => e.name).toList(),
       reason: 'FushiAndroidEngine 与清单 AndroidEngine 一一对应',
     );
-    // 每种引擎的 Dart 入口（原生侧 executeDartEntrypoint 的那个函数）开头声明自己。
-    const Map<AndroidEngine, (String, String)> entries =
-        <AndroidEngine, (String, String)>{
-          AndroidEngine.main: ('lib/main.dart', 'void main('),
-          AndroidEngine.popup: ('lib/popup_main.dart', 'void popupMain('),
-          AndroidEngine.secondScreen: (
-            'lib/second_screen_main.dart',
-            'void secondScreenMain(',
-          ),
-          AndroidEngine.srsWriteHost: (
-            'lib/srs_write_host_main.dart',
-            'void srsWriteHostMain(',
-          ),
-        };
-    expect(entries.keys.toSet(), AndroidEngine.values.toSet());
+    // 每种引擎的 Dart 入口（清单 AndroidEngine.dartEntrypoint，生成的 start<Engine>Engine
+    // 执行的那个函数）第一句声明自己。
     final List<String> missing = <String>[];
-    for (final MapEntry<AndroidEngine, (String, String)> e in entries.entries) {
-      final String src = _stripComments(File(e.value.$1).readAsStringSync());
-      final int at = src.indexOf(e.value.$2);
-      expect(at, greaterThanOrEqualTo(0), reason: e.value.$1);
-      final (int start, int end) = _bodyAfter(src, at);
+    for (final AndroidEngine e in AndroidEngine.values) {
+      final String src = _stripComments(File(e.dartLibrary).readAsStringSync());
+      final RegExpMatch? decl = RegExp(
+        '^void ${e.dartEntrypoint}\\(',
+        multiLine: true,
+      ).firstMatch(src);
+      if (decl == null) {
+        missing.add('${e.dartLibrary}: 没有顶层函数 ${e.dartEntrypoint}');
+        continue;
+      }
+      final (int start, int end) = _bodyAfter(src, decl.start);
       final String firstStatement = src
           .substring(start + 1, end)
           .trimLeft()
           .split(';')
           .first;
       if (firstStatement !=
-          'declareFushiAndroidEngine(FushiAndroidEngine.${e.key.name})') {
+          'declareFushiAndroidEngine(FushiAndroidEngine.${e.name})') {
         missing.add(
-          '${e.value.$1}: 第一句不是 declareFushiAndroidEngine(…${e.key.name})',
+          '${e.dartLibrary}: 第一句不是 declareFushiAndroidEngine(…${e.name})',
         );
       }
     }
@@ -883,9 +1400,48 @@ void main() {
       RegExp(
         r'declareFushiAndroidEngine\(',
       ).allMatches(readAll(handWritten(<String>['lib']))).length,
-      // 入口 4 处 + fushi_channel.dart 里的定义。
-      entries.length + 1,
+      AndroidEngine.values.length,
       reason: '只有引擎入口声明引擎',
+    );
+
+    // lib 里全部顶层根入口（`@pragma('vm:entry-point')` 的顶层函数）：要么是清单里某种
+    // 引擎的 Dart 入口（含 main.dart 里同名的转发），要么是插件自建引擎的入口、在
+    // kPluginEngineEntrypoints 写明不装 app 通道（不声明引擎，isSupported 一律答不支持）。
+    final Set<String> engineEntries = <String>{
+      for (final AndroidEngine e in AndroidEngine.values) e.dartEntrypoint,
+    };
+    final Set<String> pluginSeen = <String>{};
+    final List<String> undeclared = <String>[];
+    for (final File f in handWritten(<String>['lib'])) {
+      final String src = _stripComments(f.readAsStringSync());
+      for (final RegExpMatch m in RegExp(
+        r'''^@pragma\(['"]vm:entry-point['"]\)\s*'''
+        r'(?:@\w+(?:\([^()]*\))?\s*)*'
+        r'(?!(?:abstract|base|final|sealed|interface|mixin|class|enum|extension|typedef|const|var|late)\b)'
+        r'(?:[\w<>?, ]+\s+)?(\w+)\s*\(',
+        multiLine: true,
+      ).allMatches(src)) {
+        final String fn = m[1]!;
+        if (engineEntries.contains(fn)) continue;
+        if (kPluginEngineEntrypoints.containsKey(fn)) {
+          pluginSeen.add(fn);
+          continue;
+        }
+        undeclared.add('${_rel(f)}:${_lineOf(src, m.start)}: $fn');
+      }
+    }
+    expect(
+      undeclared,
+      isEmpty,
+      reason:
+          '新根入口：是 app 自己起的 Android 引擎就进清单 AndroidEngine（生成 '
+          'start<Engine>Engine、入口第一句声明引擎）；是插件起的引擎就登记进 '
+          'kPluginEngineEntrypoints',
+    );
+    expect(
+      kPluginEngineEntrypoints.keys.toSet().difference(pluginSeen),
+      isEmpty,
+      reason: 'kPluginEngineEntrypoints 里有已经不存在的入口，删掉',
     );
   });
 
@@ -958,6 +1514,40 @@ void main() {
         'void a() { FlutterEngineCache.getInstance().put("id", other); }',
       ),
       hasLength(1),
+    );
+    // 字段引擎：作用域是造引擎调用点所在的方法体，不退回整个文件（另一个方法里 bind
+    // 了同名字段不算）。
+    expect(
+      problems(
+        'ZzMut2.java',
+        'class ZzMut2 {\n  FlutterEngine engine;\n'
+            '  void a(Context c) { engine = new FlutterEngine(c); }\n'
+            '  void b(Context c) { engine = new FlutterEngine(c); '
+            'FushiEngineChannels.startPopupEngine(engine, x); }\n}',
+      ),
+      hasLength(1),
+      reason: '字段引擎按方法体判',
+    );
+    expect(
+      problems(
+        'A.kt',
+        'object H {\n  private var engine: FlutterEngine? = null\n'
+            '  fun a(c: Context) {\n    if (engine == null) {\n'
+            '      val e = FlutterEngine(c)\n'
+            '      FushiEngineChannels.startPopupEngine(e, x)\n'
+            '      engine = e\n    }\n  }\n}',
+      ),
+      isEmpty,
+      reason: 'start<Engine>Engine 也是装通道入口；方法里的内层块照样能查',
+    );
+    expect(
+      problems(
+        'A.java',
+        'class A { final FlutterEngine engine = new FlutterEngine(c); '
+            'void b() { FushiEngineChannels.startPopupEngine(engine, x); } }',
+      ),
+      hasLength(1),
+      reason: '字段初始化里造的引擎没有方法体可查',
     );
   });
 }

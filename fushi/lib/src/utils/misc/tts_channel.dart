@@ -5,7 +5,6 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_music/fushi_music.dart'
     show MusicTagField, MusicTagFieldsIo, MusicTagWriteException;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
@@ -20,6 +19,7 @@ import 'package:fushi/src/utils/misc/local_audio_db.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart';
 import 'package:fushi/src/utils/misc/system_tts_voices.dart';
 import 'package:fushi_engine/tts/tts_types.dart' show TtsVoice;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 一个本地音频库推给查询层的配置：库路径 + 启用子来源的优先级序。
 ///

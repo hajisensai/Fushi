@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomePage, HomeTab;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,7 +10,6 @@ import 'helpers/library_fixture.dart' show readyAppModel, seedDictionary;
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// BUG-3131 macOS 真机取证：查词页手动输入框「查到词就退出输入框、打不了字，
 /// 清空后再触发一次」。

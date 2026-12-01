@@ -3,7 +3,7 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // contentBlockers 平台（iOS / macOS）的 WebKit 内容拦截规则表：**进程级、按内容寻址、
 // 只编译一次**（BUG-4013）。

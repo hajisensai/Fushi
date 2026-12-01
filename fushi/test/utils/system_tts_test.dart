@@ -6,11 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/desktop_tts.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-3669：系统语音不再写死日语、失败不再静默。
 void main() {
@@ -90,9 +90,10 @@ void main() {
     late List<MethodCall> calls;
 
     // 系统语音的原生半段只在清单登记了 ttsToFile 的平台走：钉成 Android。
-    setUp(
-      () => debugFushiChannelPlatformOverride = FushiChannelPlatform.android,
-    );
+    setUp(() {
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.android;
+      declareFushiAndroidEngine(FushiAndroidEngine.main);
+    });
 
     void answer(Object? Function(MethodCall call) handler) {
       calls = <MethodCall>[];
@@ -107,6 +108,7 @@ void main() {
 
     tearDown(() {
       debugFushiChannelPlatformOverride = null;
+      debugResetFushiAndroidEngine();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel.debugMethodChannel, null);
     });

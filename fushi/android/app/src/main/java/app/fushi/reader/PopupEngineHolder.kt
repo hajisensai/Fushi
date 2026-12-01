@@ -4,10 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import app.fushi.reader.constants.FushiEngineChannels
-import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
-import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 
 /**
@@ -24,7 +22,6 @@ import io.flutter.plugin.common.MethodChannel
  */
 object PopupEngineHolder {
     const val ENGINE_ID: String = "fushi_popup_engine"
-    private const val ENTRYPOINT: String = "popupMain"
 
     @Volatile
     private var pendingText: String = ""
@@ -153,7 +150,8 @@ object PopupEngineHolder {
         // 本引擎该有的 app 通道由通道清单生成的 PopupEngine 接口约束（BUG-865 / BUG-3663
         // 那类副引擎漏注册写不出来）。
         val appContext = context.applicationContext
-        FushiEngineChannels.bindPopupEngine(
+        // 装通道与执行 Dart 入口（popupMain）由生成的 startPopupEngine 一步完成。
+        FushiEngineChannels.startPopupEngine(
             engine,
             object : SecondaryEngineChannelBindings(appContext), FushiEngineChannels.PopupEngine {
                 override fun selectionActionsHandler(
@@ -166,11 +164,6 @@ object PopupEngineHolder {
                     channel: MethodChannel,
                 ): MethodChannel.MethodCallHandler = popupChannelHandler(channel)
             },
-        )
-
-        val bundlePath = FlutterInjector.instance().flutterLoader().findAppBundlePath()
-        engine.dartExecutor.executeDartEntrypoint(
-            DartExecutor.DartEntrypoint(bundlePath, ENTRYPOINT)
         )
         cache.put(ENGINE_ID, engine)
         return true

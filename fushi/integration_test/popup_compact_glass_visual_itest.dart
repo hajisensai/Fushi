@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,7 +20,6 @@ import 'helpers/library_fixture.dart'
 import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 真机取证（用户 2026-11-27）：查词浮层词典卡的紧凑行高 + Apple 半透卡 / 面板光感。
 ///

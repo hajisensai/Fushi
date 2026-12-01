@@ -1,3 +1,4 @@
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +15,6 @@ import 'helpers/library_fixture.dart'
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// BUG-2948 macOS 真机取证：快捷键「无法识别」。
 ///

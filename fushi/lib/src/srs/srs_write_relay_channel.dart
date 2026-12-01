@@ -12,7 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 辅助进程一侧：把一条请求交给主进程，等回包。
 const MethodChannel _clientChannel = FushiChannels.srsWriteRelay;

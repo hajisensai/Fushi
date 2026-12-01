@@ -32,7 +32,7 @@ import 'package:fushi/src/feedback/feedback_reply_state.dart';
 import 'package:fushi/src/feedback/feedback_store.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 原生推送能力。
 abstract class RemotePushPlatform {

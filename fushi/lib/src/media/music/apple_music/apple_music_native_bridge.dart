@@ -19,7 +19,7 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_library_client.
     show AppleMusicUserCredentials;
 
 import 'package:fushi/src/media/music/apple_music/apple_music_bridge.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 原生事件 map → 播放器事件（原生与测试共用）。不认识的类型回 null。
 AppleMusicPlayerEvent? parseAppleMusicNativeEvent(Object? raw) {

@@ -1,5 +1,5 @@
 import 'package:flutter/services.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 class IosUrlEventChannel {
   const IosUrlEventChannel._();

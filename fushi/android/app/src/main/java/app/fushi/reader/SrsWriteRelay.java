@@ -15,9 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import io.flutter.FlutterInjector;
 import io.flutter.embedding.engine.FlutterEngine;
-import io.flutter.embedding.engine.dart.DartExecutor;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -40,7 +38,6 @@ import io.flutter.plugin.common.MethodChannel;
  */
 final class SrsWriteRelay {
     private static final String TAG = "SrsWriteRelay";
-    private static final String HEADLESS_ENTRYPOINT = "srsWriteHostMain";
 
     /** 执行引擎装好处理器（{@code ready}）的时限：主界面冷启动时初始化、闪退提示都在它前面。 */
     private static final long READY_TIMEOUT_MS = 90_000L;
@@ -215,11 +212,9 @@ final class SrsWriteRelay {
         FloatingDictPluginRegistrant.registerPlugins(engine);
         // 本引擎该有的 app 通道由通道清单生成的 SrsWriteHostEngine 接口约束；执行端通道
         // 绑定时把 headless 指向新目标。
-        FushiEngineChannels.bindSrsWriteHostEngine(engine, new HeadlessEngineChannels(context));
+        // 执行 Dart 入口（srsWriteHostMain）与装通道由生成的 startSrsWriteHostEngine 一步完成。
+        FushiEngineChannels.startSrsWriteHostEngine(engine, new HeadlessEngineChannels(context));
         final Target t = headless;
-        engine.getDartExecutor().executeDartEntrypoint(new DartExecutor.DartEntrypoint(
-                FlutterInjector.instance().flutterLoader().findAppBundlePath(),
-                HEADLESS_ENTRYPOINT));
         MAIN.postDelayed(() -> {
             if (headless != t || t.ready) return;
             Log.e(TAG, "srs write engine never became ready");

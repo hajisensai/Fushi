@@ -2,9 +2,9 @@
 // Source: tool/platform_channels/manifest.dart
 // Regenerate: dart tool/gen_platform_channels.dart
 
-import 'package:fushi/src/platform/fushi_channel.dart';
+import 'package:fushi_platform/src/channels/fushi_channel.dart';
 
-export 'package:fushi/src/platform/fushi_channel.dart';
+export 'package:fushi_platform/src/channels/fushi_channel.dart';
 
 /// App 自有的平台通道（唯一源：`tool/platform_channels/manifest.dart`）。
 ///
