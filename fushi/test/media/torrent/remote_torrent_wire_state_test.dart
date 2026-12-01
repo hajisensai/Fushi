@@ -22,6 +22,55 @@ TorrentSnapshot _snap({
 );
 
 void main() {
+  group('旧 state 词合成', () {
+    test('没有后端原词时每个阶段都合成一个非空词，且经词表读回同一阶段', () {
+      for (final TorrentPhase phase in TorrentPhase.values) {
+        for (final bool done in <bool>[false, true]) {
+          final TorrentSnapshot s = TorrentSnapshot(
+            hash: 'abcd',
+            name: 'x',
+            progress: done ? 1 : 0.5,
+            phase: phase,
+            downloadDone: done,
+            savePath: '/d',
+            contentPath: '/d/x',
+            amountLeft: done ? 0 : 10,
+          );
+          final String word = torrentLegacyStateWord(s);
+          expect(word, isNotEmpty, reason: '$phase done=$done');
+          final TorrentStateWord back = torrentStateFromWord(word);
+          expect(back.phase, phase, reason: '$phase → $word');
+          if (phase != TorrentPhase.error && phase != TorrentPhase.unknown) {
+            expect(
+              back.downloadDone ||
+                  TorrentSnapshot(
+                    hash: 'abcd',
+                    name: 'x',
+                    progress: s.progress,
+                    phase: back.phase,
+                    downloadDone: back.downloadDone,
+                    savePath: '/d',
+                    contentPath: '/d/x',
+                    amountLeft: s.amountLeft,
+                  ).isComplete,
+              s.isComplete,
+              reason: '$phase done=$done → $word',
+            );
+          }
+        }
+      }
+    });
+
+    test('后端给了原词就原样发', () {
+      expect(
+        torrentLegacyStateWord(
+          _snap(phase: TorrentPhase.seeding, rawState: 'stalledUP'),
+        ),
+        'stalledUP',
+      );
+    });
+  });
+
   group('快照 wire', () {
     test('新对端按 phase 往返；原词随 state 走', () {
       final Map<String, Object?> wire = torrentSnapshotToWire(

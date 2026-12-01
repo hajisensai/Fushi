@@ -18,13 +18,20 @@ library;
 /// 持有内置引擎种子的一类子系统。
 enum TorrentRetentionHolder {
   /// Drift 视频 / 发现下载任务（`loadEmbeddedTorrentResumeIds`）。
-  downloadJobs,
+  downloadJobs(perDataGeneration: true),
 
-  /// 已配对设备借本机引擎下载时登记的租约（`PeerTorrentLeaseStore`）。
-  peerLeases,
+  /// 已配对设备借本机引擎下载时登记的租约（`PeerTorrentLeaseStore`）。进程级，
+  /// 不随库换代。
+  peerLeases(perDataGeneration: false),
 
-  /// app 侧旧 JSON 下载计划（`AnimeDownloadPlanStore`；服务端没有）。
-  legacyPlans,
+  /// app 侧旧 JSON 下载计划（`AnimeDownloadPlanStore`；服务端没有）。跟数据根走。
+  legacyPlans(perDataGeneration: true);
+
+  const TorrentRetentionHolder({required this.perDataGeneration});
+
+  /// 这类持有者报的集合属于某一代数据（库 / 数据根）：换代时作废，新一代重新
+  /// 报过之前登记不完整（[TorrentRetentionLedger.startDataGeneration]）。
+  final bool perDataGeneration;
 }
 
 /// 某一时刻的保留集合（不可变）。[keep] 为 null = 登记还不完整（有声明过的持有者
@@ -105,6 +112,11 @@ final class TorrentRetentionLedger {
     });
   }
 
-  /// 换一代数据（换库 / 数据根）时清空登记：新一代每个持有者重新报过才完整。
-  void reset() => _reported.clear();
+  /// 换一代数据（换库 / 数据根）：作废属于上一代的报告
+  /// （[TorrentRetentionHolder.perDataGeneration]），新一代这些持有者重新报过之前
+  /// 登记不完整，宿主按旧一代的集合剪枝 / 恢复的路被结构堵死。进程级持有者
+  /// （远程租约）的报告不受影响。
+  void startDataGeneration() => _reported.removeWhere(
+    (TorrentRetentionHolder holder, Set<String> _) => holder.perDataGeneration,
+  );
 }

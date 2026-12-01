@@ -590,6 +590,54 @@ void main() {
     },
   );
 
+  test('同一轮 drain 先观察 A、再投递 B：B 不被投递前的旧快照判为缺失', () async {
+    const String hashB = 'fedcba9876543210fedcba9876543210fedcba98';
+    final List<TorrentSnapshot> live = <TorrentSnapshot>[
+      _downloadingSnapshot(progress: 0.4),
+    ];
+    final _FakeTorrentBackend backend = _FakeTorrentBackend(snapshots: live);
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: backend,
+    );
+    addTearDown(environment.close);
+    backend.beforeAdd = () async {
+      live.add(
+        const TorrentSnapshot(
+          hash: hashB,
+          name: 'Show B',
+          progress: 0.3,
+          phase: TorrentPhase.downloading,
+          savePath: '/downloads',
+          contentPath: '/downloads/ShowB',
+          amountLeft: 100,
+        ),
+      );
+    };
+    await environment.insertJob(
+      jobId: 'observed-first',
+      stage: VideoDownloadJobStage.download,
+    );
+    await environment.insertJob(
+      jobId: 'added-second',
+      stage: VideoDownloadJobStage.enqueue,
+      torrentHash: hashB,
+    );
+
+    environment.service.wake();
+    final VideoDownloadJobRow job = await _waitForJob(
+      environment.database,
+      'added-second',
+      (VideoDownloadJobRow row) =>
+          row.lastError != null || row.stageProgress == 0.3,
+    );
+
+    expect(backend.addCalls, 1);
+    expect(job.stage, VideoDownloadJobStage.download);
+    expect(job.lastError, isNull);
+    expect(job.attemptCount, 0);
+    expect(job.stageProgress, 0.3);
+  });
+
   test(
     'legacy job imports original files and copies staged subtitle without moving either',
     () async {

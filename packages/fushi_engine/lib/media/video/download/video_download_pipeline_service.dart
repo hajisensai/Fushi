@@ -1814,7 +1814,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
         .trim();
     if (torrentId.isNotEmpty) {
-      final VideoDownloadBackendBinding? binding = await backendResolver(job);
+      final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
       _validateBackendBinding(job, binding);
       final TorrentBackend backend = binding!.backend;
       final bool backendTaskExists = await lookup.contains(backend, torrentId);
@@ -1874,7 +1874,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
     final String? backendTaskId = job.backendTaskId?.trim();
     if (backendTaskId?.isNotEmpty == true) {
-      final VideoDownloadBackendBinding? binding = await backendResolver(job);
+      final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
       _validateBackendBinding(job, binding);
       final TorrentBackend backend = binding!.backend;
       if (backend.capabilities.has(TorrentEngineFeature.pause)) {
@@ -1983,7 +1983,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         'This download job has no torrent in the download backend',
       );
     }
-    final VideoDownloadBackendBinding? binding = await backendResolver(job);
+    final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
     _validateBackendBinding(job, binding);
     final TorrentBackend backend = binding!.backend;
     if (!backend.capabilities.has(TorrentEngineFeature.pause)) {
@@ -2029,7 +2029,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     List<VideoDownloadPathMapping> configured =
         const <VideoDownloadPathMapping>[];
     try {
-      final VideoDownloadBackendBinding? binding = await backendResolver(job);
+      final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
       _validateBackendBinding(job, binding);
       configured = binding!.pathMappings;
     } on Object {
@@ -2106,7 +2106,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     List<TorrentFileEntry>? liveFiles;
     if (torrentId.isNotEmpty) {
       try {
-        final VideoDownloadBackendBinding? binding = await backendResolver(job);
+        final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
         _validateBackendBinding(job, binding);
         backend = binding!.backend;
         backendOnline = true;
@@ -2151,7 +2151,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         .trim();
     if (torrentId.isEmpty) return false;
     try {
-      final VideoDownloadBackendBinding? binding = await backendResolver(job);
+      final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
       _validateBackendBinding(job, binding);
       final TorrentBackend backend = binding!.backend;
       if (!backend.capabilities.has(TorrentEngineFeature.detail)) {
@@ -2234,7 +2234,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           .trim();
       if (torrentId.isEmpty) continue;
       try {
-        final VideoDownloadBackendBinding? binding = await backendResolver(job);
+        final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
         _validateBackendBinding(job, binding);
         final TorrentBackend backend = binding!.backend;
         if (!backend.capabilities.has(TorrentEngineFeature.removal)) continue;
@@ -2318,7 +2318,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         const <VideoDownloadPathMapping>[];
     if (torrentId.isNotEmpty) {
       try {
-        final VideoDownloadBackendBinding? binding = await backendResolver(job);
+        final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
         _validateBackendBinding(job, binding);
         pathMappings = binding!.pathMappings;
         final TorrentBackend backend = binding.backend;
@@ -2378,7 +2378,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 分类只在**投递**新种子时决定落点（[TorrentBackend.addTorrent]），不参与认领。
   static Future<List<TorrentSnapshot>> _listBackendTorrentsForJobs(
     TorrentBackend backend,
-  ) => backend.listTorrents();
+  ) => TorrentObservationHub.listEntireBackend(backend);
 
   /// 任务行认领种子用的 info hash（小写；没有 = 空串）。
   static String _jobTorrentId(VideoDownloadJobRow job) =>
@@ -2410,7 +2410,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 按 hash 认领、不按分类过滤（[_listBackendTorrentsForJobs]）。
   TorrentSnapshotLister _bindingLister(VideoDownloadJobRow representative) =>
       () async {
-        final VideoDownloadBackendBinding? binding = await backendResolver(
+        final VideoDownloadBackendBinding? binding = await _resolveBackend(
           representative,
         );
         _validateBackendBinding(representative, binding);
@@ -2512,7 +2512,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   }
 
   @override
-  void refreshTaskSnapshots() => _snapshotHub.refreshAll();
+  void refreshTaskSnapshots() => _snapshotHub.invalidateAll();
 
   void start() {
     if (_disposed || _timer != null) return;
@@ -2699,9 +2699,30 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
   }
 
+  /// 管线解析任务后端的唯一入口：返回的后端句柄经快照总线包过一层
+  /// （[TorrentObservationHub.trackMutations]），对它做的投递 / 删除 / 暂停 /
+  /// 恢复 / 挪位置都会作废该绑定的观测，同一轮 drain 里刚投递的种子不会被投递前
+  /// 的旧快照判成「后端里没有」。
+  Future<VideoDownloadBackendBinding?> _resolveBackend(
+    VideoDownloadJobRow job,
+  ) async {
+    final VideoDownloadBackendBinding? binding = await backendResolver.call(
+      job,
+    );
+    if (binding == null) return null;
+    return VideoDownloadBackendBinding(
+      backend: _snapshotHub.trackMutations(
+        _snapshotBindingKey(job),
+        binding.backend,
+      ),
+      identity: binding.identity,
+      pathMappings: binding.pathMappings,
+    );
+  }
+
   Future<VideoDownloadBackendBinding> _binding(VideoDownloadJobRow job) async {
     _ensureLeaseHeld();
-    final VideoDownloadBackendBinding? binding = await backendResolver(job);
+    final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
     _ensureLeaseHeld();
     _validateBackendBinding(job, binding);
     return binding!;
@@ -3626,7 +3647,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           );
           continue;
         }
-        final VideoDownloadBackendBinding? binding = await backendResolver(job);
+        final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
         _validateBackendBinding(job, binding);
         moved += await _relocateStrandedCompanions(
           job,

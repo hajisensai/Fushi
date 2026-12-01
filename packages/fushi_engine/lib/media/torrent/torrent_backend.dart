@@ -243,13 +243,32 @@ typedef TorrentStateWord = ({TorrentPhase phase, bool downloadDone});
 TorrentPhase torrentPhaseFromStateWord(String state) =>
     torrentStateFromWord(state).phase;
 
-/// 对外 wire 上的旧 `state` 词（远程引擎、ctl 输出等只认词表的旧消费方）：暂停
-/// 阶段换成 qB 的 `pausedDL` / `pausedUP`（旧版内置引擎本来就这样合成），其余
-/// 原样发后端原词。新消费方读 [TorrentSnapshot.phase]。
-String torrentLegacyStateWord(TorrentSnapshot s) =>
-    s.phase == TorrentPhase.paused
-    ? (s.downloadDone || s.isComplete ? 'pausedUP' : 'pausedDL')
-    : s.rawState;
+/// 对外 wire 上的旧 `state` 词（远程引擎、ctl 输出等只认词表的旧消费方），全局
+/// 只在这里合成，保证旧键永远有值且经 [torrentStateFromWord] 读回同一阶段：
+/// - 暂停阶段换成 qB 的 `pausedDL` / `pausedUP`（旧版内置引擎本来就这样合成）；
+/// - 后端给了原词就原样发；
+/// - 没有原词（持久化详情、由阶段构造的快照）时由 [TorrentSnapshot.phase] 与
+///   下载侧是否完成合成一个词表里的词。
+///
+/// 新消费方读 [TorrentSnapshot.phase]（wire 键 `phase`）。
+String torrentLegacyStateWord(TorrentSnapshot s) {
+  final bool done = s.downloadDone || s.isComplete;
+  if (s.phase == TorrentPhase.paused) return done ? 'pausedUP' : 'pausedDL';
+  if (s.rawState.isNotEmpty) return s.rawState;
+  return switch (s.phase) {
+    TorrentPhase.metadata => 'metaDL',
+    TorrentPhase.checking => done ? 'checkingUP' : 'checkingDL',
+    TorrentPhase.queued => done ? 'queuedUP' : 'queuedDL',
+    TorrentPhase.downloading => 'downloading',
+    TorrentPhase.stalled => 'stalledDL',
+    TorrentPhase.paused => done ? 'pausedUP' : 'pausedDL',
+    TorrentPhase.seeding => 'uploading',
+    TorrentPhase.finished => 'finished',
+    TorrentPhase.moving => 'moving',
+    TorrentPhase.error => 'error',
+    TorrentPhase.unknown => 'unknown',
+  };
+}
 
 /// 后端可选能力的值域。能力是运行期事实（随包 DLL 的符号组、qB 版本、远端
 /// 宣告），所以不用静态类型表达，只由 [TorrentBackend.capabilities] 回答。

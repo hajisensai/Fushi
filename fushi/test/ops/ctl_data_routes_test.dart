@@ -403,6 +403,30 @@ void main() {
         'progress': 1.0,
       });
     });
+
+    test('downloadJobDetailsToWire：无实时快照的已完成任务，旧 state 键不为空', () {
+      // buildPersistedVideoDownloadJobDetails 的形状：phase 由持久化阶段推出，
+      // 没有后端原词。
+      final Map<String, Object?> wire = downloadJobDetailsToWire(
+        const VideoDownloadJobDetails(
+          snapshot: TorrentSnapshot(
+            hash: 'abc',
+            name: 'Show',
+            progress: 1,
+            phase: TorrentPhase.finished,
+            savePath: '/dl',
+            contentPath: '/dl/Show',
+            amountLeft: 0,
+          ),
+          files: <TorrentFileEntry>[],
+          liveDataAbsence: VideoDownloadLiveDataAbsence.backendOffline,
+        ),
+      );
+      final Map<String, Object?> torrent =
+          wire['torrent']! as Map<String, Object?>;
+      expect(torrent['phase'], 'finished');
+      expect(torrent['state'], 'finished');
+    });
   });
 
   group('互联第二轮', () {

@@ -2015,7 +2015,13 @@ class AppModel
     // 互联服务不随库换代重启。它从库派生、跨请求存活的状态（已配对凭据快照、设备名、合集清单缓存、
     // 导出包、流票……）按连接身份自己失效（engine 的 library_generation.dart），不靠这一声；这一声
     // 只让已配对设备列表按新库重拉。第一代没有可重拉的东西。
-    if (previous != null) syncServerController.databaseGenerationChanged();
+    if (previous != null) {
+      syncServerController.databaseGenerationChanged();
+      // 内置引擎 resume 的保留登记里，任务行 / 旧计划两类是上一代数据报的：作废它们，
+      // 新一代重新报过之前登记不完整，宿主拒绝按旧集合剪枝 / 恢复。
+      _torrentRetention.startDataGeneration();
+      unawaited(_publishTorrentRetention(_torrentRetention.current));
+    }
     // 「连接要关了」的信号，每一代关闭开始时发一次，每条关库路径都一样（不在各路径里手写）：
     // * [isInitialised] 置 false——关库前要等的写手（[addDatabaseCloseQuiescer]）据此不开
     //   新一轮，只等在跑的一轮收尾；

@@ -2,12 +2,16 @@
 /// [TorrentBackend.listTorrents]，管线观察、任务面板、桌面小组件等观测方都从这里
 /// 读或订阅，不再各自起 Timer 去拉全量。
 ///
-/// - [read]：一次性读取。比 [notBefore] 新的结果直接复用；同一绑定正在拉时并入
-///   那一次（不并发重复读同一后端）。管线每轮 drain 用本轮起点当 [notBefore]，
-///   于是一轮里同一后端只列一次，结果分给本轮各任务。
-/// - [watch]：订阅。有订阅者时每个绑定一个轮询循环（[activeInterval]），最后
+/// - [TorrentObservationHub.read]：一次性读取。比 `notBefore` 新、且在该绑定
+///   最近一次变更**之后**才开始的结果直接复用；同一绑定同一变更代里正在拉时并入
+///   那一次。管线每轮 drain 用本轮起点当 `notBefore`，于是一轮里同一后端只列一次，
+///   结果分给本轮各任务。
+/// - [TorrentObservationHub.watch]：订阅。有订阅者时每个绑定一个轮询循环，最后
 ///   一个订阅者取消即停；没有订阅者不轮询。
-/// - [refresh]：立刻补一轮（用户动作后面板要马上看到新状态）。
+/// - [TorrentObservationHub.invalidate]：「后端变了」的唯一口子（投递 / 删除 /
+///   暂停 / 恢复 / 挪位置 / 用户动作）。作废该绑定已有的观测与变更前就在飞的那次
+///   拉取，有订阅者时立刻补拉一轮。对后端的写操作经
+///   [TorrentObservationHub.trackMutations] 包一层后自动走这里。
 ///
 /// 与设计系统无关的纯 Dart 观测层（无 Flutter 依赖）。
 library;
@@ -17,6 +21,7 @@ import 'dart:async';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 
 /// 列出某个绑定当前全部种子的函数（调用方负责解析出真实后端、用完关闭）。
+/// 拉全量一律经 [TorrentObservationHub.listEntireBackend]。
 typedef TorrentSnapshotLister = Future<List<TorrentSnapshot>> Function();
 
 /// 某个绑定一次观测的结果（按小写 info hash 索引）。
@@ -44,14 +49,21 @@ final class TorrentObservationHub {
   final Map<String, _Binding> _bindings = <String, _Binding>{};
   bool _disposed = false;
 
+  /// 列出 [backend] 里**全部**种子：观测方拉全量的唯一入口（按 hash 认领、
+  /// 不按分类过滤）。找一颗用 [findTorrentByHash]，持续观测订阅本总线。
+  static Future<List<TorrentSnapshot>> listEntireBackend(
+    TorrentBackend backend,
+  ) => backend.listTorrents();
+
   _Binding _binding(String key) =>
       _bindings.putIfAbsent(key, () => _Binding(key));
 
   /// 最近一次观测；从没观测过 = null。
   TorrentObservation? latest(String key) => _bindings[key]?.latest;
 
-  /// 一次性读取：已有不早于 [notBefore] 的结果就复用，否则并入正在进行的那次
-  /// 拉取或新拉一次。拉取失败向调用方抛出（不缓存失败）。
+  /// 一次性读取：已有不早于 [notBefore]、且开始于最近一次变更之后的结果就复用，
+  /// 否则并入同一变更代里正在进行的那次拉取或新拉一次。拉取失败向调用方抛出
+  /// （不缓存失败）。
   Future<TorrentObservation> read(
     String key,
     TorrentSnapshotLister list, {
@@ -61,6 +73,7 @@ final class TorrentObservationHub {
     final _Binding binding = _binding(key);
     final TorrentObservation? cached = binding.latest;
     if (cached != null &&
+        binding.latestEpoch == binding.epoch &&
         notBefore != null &&
         !cached.observedAt.isBefore(notBefore)) {
       return Future<TorrentObservation>.value(cached);
@@ -73,7 +86,11 @@ final class TorrentObservationHub {
     TorrentSnapshotLister list,
   ) {
     final Future<TorrentObservation>? inflight = binding.inflight;
-    if (inflight != null) return inflight;
+    // 变更前就在飞的拉取看不到这次变更，不并给变更后的读者。
+    if (inflight != null && binding.inflightEpoch == binding.epoch) {
+      return inflight;
+    }
+    final int epoch = binding.epoch;
     final DateTime startedAt = _now();
     final Future<TorrentObservation> pull = () async {
       final List<TorrentSnapshot> snapshots = await list();
@@ -83,11 +100,16 @@ final class TorrentObservationHub {
         },
         observedAt: startedAt,
       );
-      binding.latest = observation;
-      binding.controller?.add(observation);
+      // 较旧变更代的拉取晚到时不覆盖较新的观测，也不向订阅者回放旧状态。
+      if (epoch >= binding.latestEpoch) {
+        binding.latest = observation;
+        binding.latestEpoch = epoch;
+        binding.controller?.add(observation);
+      }
       return observation;
     }();
     binding.inflight = pull;
+    binding.inflightEpoch = epoch;
     unawaited(
       pull.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
         if (identical(binding.inflight, pull)) binding.inflight = null;
@@ -110,20 +132,45 @@ final class TorrentObservationHub {
     return controller.stream;
   }
 
-  /// 立刻补拉一轮（有订阅者的绑定才有意义；没有就什么也不做）。
-  void refresh(String key) {
-    final _Binding? binding = _bindings[key];
-    final TorrentSnapshotLister? list = binding?.lister;
-    if (binding == null || list == null || binding.timer == null) return;
+  /// 后端 [key] 变了：作废已有观测与变更前在飞的拉取（之后的 [read] 不再复用
+  /// 它们）；有订阅者时立刻补拉一轮，面板不必等下一个轮询节拍。
+  void invalidate(String key) {
+    if (_disposed) return;
+    final _Binding binding = _binding(key);
+    binding.epoch += 1;
+    final TorrentSnapshotLister? list = binding.lister;
+    if (list == null || binding.timer == null) return;
     unawaited(_pull(binding, list).then<void>((_) {}, onError: (Object _) {}));
   }
 
-  /// 全部有订阅者的绑定立刻补拉一轮。
-  void refreshAll() {
+  /// 全部绑定都按「后端变了」处理（用户动作后面板要马上看到新状态）。
+  void invalidateAll() {
     for (final String key in _bindings.keys.toList(growable: false)) {
-      refresh(key);
+      invalidate(key);
     }
   }
+
+  /// 把 [backend] 包一层：每次写操作（投递、删除、暂停、恢复、挪位置、改名、
+  /// 改优先级、加 tracker）结束后都 [invalidate] 绑定 [key]，于是经这个句柄做的
+  /// 变更不可能被同一绑定上的旧观测掩盖。
+  ///
+  /// 同一 ([key], [backend]) 总是拿到同一个包装（身份稳定：按后端实例去重的
+  /// 调用方不会因为包装而多列一次）。
+  TorrentBackend trackMutations(String key, TorrentBackend backend) {
+    if (backend is _MutationTrackingBackend &&
+        identical(backend.hub, this) &&
+        backend.key == key) {
+      return backend;
+    }
+    final Expando<_MutationTrackingBackend> wrappers = _wrappers.putIfAbsent(
+      key,
+      () => Expando<_MutationTrackingBackend>('torrent mutation tracking'),
+    );
+    return wrappers[backend] ??= _MutationTrackingBackend(this, key, backend);
+  }
+
+  final Map<String, Expando<_MutationTrackingBackend>> _wrappers =
+      <String, Expando<_MutationTrackingBackend>>{};
 
   void _startPolling(_Binding binding) {
     if (_disposed || binding.timer != null) return;
@@ -158,9 +205,170 @@ final class _Binding {
   _Binding(this.key);
 
   final String key;
+
+  /// 变更代：每次 [TorrentObservationHub.invalidate] 加一。
+  int epoch = 0;
   TorrentObservation? latest;
+
+  /// [latest] 那次拉取开始时的变更代。
+  int latestEpoch = -1;
   Future<TorrentObservation>? inflight;
+
+  /// [inflight] 开始时的变更代。
+  int inflightEpoch = -1;
   StreamController<TorrentObservation>? controller;
   TorrentSnapshotLister? lister;
   Timer? timer;
+}
+
+/// [TorrentObservationHub.trackMutations] 的包装：读操作原样转发，写操作结束后
+/// （无论成败——失败的写也可能已改了后端一半）作废绑定的观测。
+final class _MutationTrackingBackend implements TorrentBackend {
+  _MutationTrackingBackend(this.hub, this.key, this.inner);
+
+  final TorrentObservationHub hub;
+  final String key;
+  final TorrentBackend inner;
+
+  Future<T> _mutating<T>(Future<T> Function() write) async {
+    try {
+      return await write();
+    } finally {
+      hub.invalidate(key);
+    }
+  }
+
+  @override
+  TorrentBackendCapabilities get capabilities => inner.capabilities;
+
+  @override
+  Future<String?> probeConnection() => inner.probeConnection();
+
+  @override
+  Future<bool> prepareCategory(String category) =>
+      inner.prepareCategory(category);
+
+  @override
+  Future<bool> addTorrent(
+    String magnetOrUrl, {
+    required String category,
+    String? savePath,
+    bool sequential = false,
+    bool firstLastPiecePrio = false,
+  }) => _mutating(
+    () => inner.addTorrent(
+      magnetOrUrl,
+      category: category,
+      savePath: savePath,
+      sequential: sequential,
+      firstLastPiecePrio: firstLastPiecePrio,
+    ),
+  );
+
+  @override
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) => inner.listTorrents(category: category, hashes: hashes);
+
+  @override
+  Future<List<TorrentFileEntry>> listFiles(String torrentId) =>
+      inner.listFiles(torrentId);
+
+  @override
+  Future<TorrentStorageResult> renameFile(
+    String torrentId,
+    int fileIndex,
+    String newPath,
+  ) => _mutating(() => inner.renameFile(torrentId, fileIndex, newPath));
+
+  @override
+  Future<TorrentStorageResult> moveStorage(
+    String torrentId,
+    String newSavePath,
+  ) => _mutating(() => inner.moveStorage(torrentId, newSavePath));
+
+  @override
+  Future<bool> addTorrentMetainfo(
+    TorrentMetainfoPayload payload, {
+    required String category,
+    String? savePath,
+    bool sequential = false,
+    bool firstLastPiecePrio = false,
+  }) => _mutating(
+    () => inner.addTorrentMetainfo(
+      payload,
+      category: category,
+      savePath: savePath,
+      sequential: sequential,
+      firstLastPiecePrio: firstLastPiecePrio,
+    ),
+  );
+
+  @override
+  Future<bool> addTorrentMetainfoPaused(
+    TorrentMetainfoPayload payload, {
+    required String category,
+    String? savePath,
+  }) => _mutating(
+    () => inner.addTorrentMetainfoPaused(
+      payload,
+      category: category,
+      savePath: savePath,
+    ),
+  );
+
+  @override
+  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls) =>
+      _mutating(() => inner.addTrackers(torrentId, trackerUrls));
+
+  @override
+  Future<bool> removeTorrent(String torrentId, {bool deleteFiles = false}) =>
+      _mutating(() => inner.removeTorrent(torrentId, deleteFiles: deleteFiles));
+
+  @override
+  Future<bool> pauseTorrent(String torrentId) =>
+      _mutating(() => inner.pauseTorrent(torrentId));
+
+  @override
+  Future<bool> resumeTorrent(String torrentId) =>
+      _mutating(() => inner.resumeTorrent(torrentId));
+
+  @override
+  Future<List<TorrentPeerDetail>?> listPeers(String torrentId) =>
+      inner.listPeers(torrentId);
+
+  @override
+  Future<List<TorrentTrackerDetail>?> listTrackers(String torrentId) =>
+      inner.listTrackers(torrentId);
+
+  @override
+  Future<List<TorrentFilePriority>?> filePriorities(String torrentId) =>
+      inner.filePriorities(torrentId);
+
+  @override
+  Future<bool> setFilePriority(
+    String torrentId,
+    int fileIndex,
+    TorrentFilePriority priority,
+  ) => _mutating(() => inner.setFilePriority(torrentId, fileIndex, priority));
+
+  @override
+  Future<bool> setFilePriorities(
+    String torrentId,
+    Iterable<int> fileIndexes,
+    TorrentFilePriority priority,
+  ) => _mutating(
+    () => inner.setFilePriorities(torrentId, fileIndexes, priority),
+  );
+
+  @override
+  Future<TorrentSessionStatusInfo?> sessionStatus() => inner.sessionStatus();
+
+  @override
+  Future<TorrentPieceStates?> pieceStates(String torrentId) =>
+      inner.pieceStates(torrentId);
+
+  @override
+  void close() => inner.close();
 }

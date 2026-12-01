@@ -148,6 +148,42 @@ void main() {
       }, reason: '撤销的租约随同一次报告移出，新租约随同一次报告并入');
     });
 
+    test('换一代数据：上一代的任务行 / 旧计划报告作废，进程级租约保留', () {
+      final TorrentRetentionLedger ledger = appLedger()
+        ..report(TorrentRetentionHolder.legacyPlans, <String>['plan'])
+        ..report(TorrentRetentionHolder.downloadJobs, <String>['job'])
+        ..report(TorrentRetentionHolder.peerLeases, <String>['lease']);
+      expect(ledger.current.keep, <String>{'plan', 'job', 'lease'});
+      ledger.startDataGeneration();
+      expect(
+        ledger.current.complete,
+        isFalse,
+        reason: '新一代还没报：不能按上一代的集合剪枝 / 恢复',
+      );
+      ledger
+        ..report(TorrentRetentionHolder.legacyPlans, const <String>[])
+        ..report(TorrentRetentionHolder.downloadJobs, <String>['job2']);
+      expect(ledger.current.keep, <String>{
+        'job2',
+        'lease',
+      }, reason: '租约不随库换代，不用重报');
+    });
+
+    test('app 换代时作废登记（_beginDatabaseSession 接线）', () {
+      final String source = File(
+        p.join('lib', 'src', 'models', 'app_model.dart'),
+      ).readAsStringSync();
+      final int start = source.indexOf(
+        'DatabaseSession _beginDatabaseSession(',
+      );
+      expect(start, isNonNegative);
+      final String body = source.substring(
+        start,
+        source.indexOf('\n  }\n', start),
+      );
+      expect(body, contains('_torrentRetention.startDataGeneration();'));
+    });
+
     test('没声明的持有者报进来是装配错误', () {
       final TorrentRetentionLedger server = TorrentRetentionLedger(
         <TorrentRetentionHolder>{
