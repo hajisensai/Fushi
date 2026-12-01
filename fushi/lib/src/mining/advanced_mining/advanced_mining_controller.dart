@@ -28,7 +28,11 @@ enum PanelModelDownloadOutcome {
   /// 被取消（本页或别处取消了这次安装）：不当失败提示。
   cancelled,
 
-  /// 失败（或这一页没有下载入口 / 已在下载）。
+  /// 没有发起：这一页没有下载入口，或这一页的下载已在进行（进度照旧由那次显示）。
+  /// 不是失败，不提示。
+  notStarted,
+
+  /// 下载失败。
   failed,
 }
 
@@ -1183,7 +1187,7 @@ class AdvancedMiningController extends ChangeNotifier {
     final AdvancedMiningMangaImageSection? section = mangaSection;
     final Stream<int> Function()? download = section?.downloadPanelModel;
     if (section == null || download == null || downloadingPanelModel) {
-      return PanelModelDownloadOutcome.failed;
+      return PanelModelDownloadOutcome.notStarted;
     }
     downloadedBytes = 0;
     _notify();

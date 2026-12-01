@@ -18,8 +18,11 @@
 //
 // 下载到盘的文件必须在下面四类里恰好落一类：
 // 1. 自己就是 `ModelAsset` provider（同文件 `extends ModelAsset`）——而且文件里的
-//    下载只能写在 provider 类体、或从它经私有声明可达的私有声明里；公开的顶层函数 /
-//    别的类里另写一条下载流就绕过了 `install`，照样红；
+//    下载只能从 provider 的 `install` 走到：其余每个能从外面调的入口（公开顶层声明、
+//    别的类、provider 里 `install` 以外的公开成员含 static）连同它经私有名可达的
+//    全部声明一起判，下载到盘就红——公开包装转调私有下载流、provider 里另开公开
+//    static 下载、别的公开成员调构造接线进私有字段的下载流，都算绕过 `install`
+//    （provider 的构造只接线、不算入口）；
 // 2. [_wrappedPrimitives]：只定义下载流，由登记的 provider 文件包成 `ModelAsset`
 //    （守卫核对 provider 确实 `extends ModelAsset` 且经登记的库拿到它）；
 // 3. [_pending]：还没收编的模型下载，写明 BUG 号（BUG 文件须存在）；
@@ -394,31 +397,157 @@ String? _declarationName(String header) {
   return RegExp(r'(\w+)\s*(?:<[^<>]*>)?\s*$').firstMatch(prefix)?.group(1);
 }
 
-/// provider 文件里不归 provider 管的代码：除 `extends ModelAsset` 的类体、以及从它们
-/// 经私有声明可达的私有声明以外的全部顶层声明（指令除外）。这里要是还下载到盘，
-/// 就有一条下载流绕过了 `install`。
-String _codeOutsideProviders(String source) {
-  final List<_TopLevel> decls = _topLevelDeclarations(source);
-  final Map<String, _TopLevel> privates = <String, _TopLevel>{
-    for (final _TopLevel d in decls)
-      if (d.name != null && d.name!.startsWith('_')) d.name!: d,
-  };
-  final Set<_TopLevel> owned = <_TopLevel>{
-    for (final _TopLevel d in decls)
-      if (_providerClass.hasMatch(d.header)) d,
-  };
-  final List<_TopLevel> frontier = owned.toList();
-  while (frontier.isNotEmpty) {
-    final _TopLevel d = frontier.removeLast();
-    for (final RegExpMatch m in RegExp(r'\b_\w+').allMatches(d.code)) {
-      final _TopLevel? target = privates[m.group(0)];
-      if (target != null && owned.add(target)) frontier.add(target);
+/// provider 类体拆成成员（构造 / 字段 / 方法 / getter，各算一个声明）。
+List<_TopLevel> _classMembers(_TopLevel cls) {
+  final String skeleton = _DartScrubber(cls.code, blankStrings: true).run();
+  final int open = skeleton.indexOf('{');
+  final int close = skeleton.lastIndexOf('}');
+  if (open < 0 || close <= open) return const <_TopLevel>[];
+  return <_TopLevel>[
+    for (final _TopLevel m in _topLevelDeclarations(
+      cls.code.substring(open + 1, close),
+    ))
+      if (m.name != null) m,
+  ];
+}
+
+/// [member] 是不是类 [className] 的构造函数（含命名构造 / factory / const）。
+bool _isConstructor(String className, _TopLevel member) => RegExp(
+  '^(?:const\\s+|factory\\s+|external\\s+)*$className(?:\\.\\w+)?\\s*\\(',
+).hasMatch(member.header);
+
+/// 构造函数初始化列表里给私有字段赋的值，各算一个以字段名命名的声明——私有字段
+/// 的「定义」就是这些赋值：别的成员调 `_download(...)` 时，可达闭包里要带上构造里
+/// 塞给它的下载流。
+List<_TopLevel> _fieldInitializers(_TopLevel ctor) {
+  final String code = ctor.code;
+  final String skel = _DartScrubber(code, blankStrings: true).run();
+  final int open = skel.indexOf('(');
+  if (open < 0) return const <_TopLevel>[];
+  int depth = 0;
+  int i = open;
+  for (; i < skel.length; i++) {
+    final String c = skel[i];
+    if (c == '(' || c == '[' || c == '{') depth++;
+    if (c == ')' || c == ']' || c == '}') {
+      depth--;
+      if (depth == 0) break;
     }
   }
+  final int colon = skel.indexOf(RegExp(r'\S'), i + 1);
+  if (colon < 0 || skel[colon] != ':') return const <_TopLevel>[];
+  // 初始化列表到构造体 `{` / 结尾 `;` 为止，按深度 0 的逗号切段。深度 0 的 `{` 前
+  // 若是闭包参数表 `(...)`（左括号前不是标识符）或 `async` / `sync*`，算闭包体。
+  bool closureBody(int brace) {
+    final String before = skel.substring(0, brace).trimRight();
+    if (RegExp(r'(?:\basync\*?|\bsync\*)$').hasMatch(before)) return true;
+    if (!before.endsWith(')')) return false;
+    int d = 0;
+    for (int k = before.length - 1; k >= 0; k--) {
+      if (before[k] == ')') d++;
+      if (before[k] == '(') {
+        d--;
+        if (d == 0) {
+          final String lead = before.substring(0, k).trimRight();
+          return lead.isEmpty || !RegExp(r'[\w$>]$').hasMatch(lead);
+        }
+      }
+    }
+    return false;
+  }
+
+  final List<_TopLevel> out = <_TopLevel>[];
+  int start = colon + 1;
+  void cut(int end) {
+    final RegExpMatch? m = RegExp(
+      r'^\s*(?:this\.)?(_\w+)\s*=(?!=)',
+    ).firstMatch(skel.substring(start, end));
+    if (m != null) {
+      out.add((
+        name: m.group(1),
+        code: code.substring(start, end),
+        header: m.group(0)!.trim(),
+      ));
+    }
+    start = end + 1;
+  }
+
+  depth = 0;
+  for (int k = colon + 1; k < skel.length; k++) {
+    final String c = skel[k];
+    if (c == '{' && depth == 0 && !closureBody(k)) {
+      cut(k);
+      return out;
+    }
+    if (c == '(' || c == '[' || c == '{') {
+      depth++;
+    } else if (c == ')' || c == ']' || c == '}') {
+      depth--;
+    } else if (depth == 0 && (c == ',' || c == ';')) {
+      cut(k);
+      if (c == ';') return out;
+    }
+  }
+  cut(skel.length);
+  return out;
+}
+
+/// provider 文件里绕过 `install` 的下载入口：返回下载到盘的入口名。
+///
+/// 一个 provider 文件里，下载唯一的合法入口是 `extends ModelAsset` 类的 `install`
+/// 成员（管理器经 `ensure` 调它，单飞 / 进度 / 取消都在那一层）。provider 的构造
+/// 函数也不算入口：它只把下载流接线进实例的私有字段（字段的初始化单独成一个声明，
+/// 别的成员调那个字段时一并判）。其余能从外面调到的声明都是入口：公开的顶层声明、
+/// 别的类整体、provider 类里除 `install` / 构造以外的公开成员（含 static）。每个入口连同它经私有名（顶层私有声明、provider 类的私有成员）
+/// 能走到的全部声明一起判——公开函数转调 `install` 也在用的私有下载流、provider
+/// 类里另开一个公开 static 自己下载，都算绕过。
+List<String> _bypassDownloads(String source) {
+  final List<_TopLevel> units = <_TopLevel>[];
+  final Set<_TopLevel> roots = <_TopLevel>{};
+  for (final _TopLevel d in _topLevelDeclarations(source)) {
+    if (d.name == null) continue;
+    if (!_providerClass.hasMatch(d.header)) {
+      units.add(d);
+      continue;
+    }
+    for (final _TopLevel m in _classMembers(d)) {
+      units.add(m);
+      if (_isConstructor(d.name!, m)) {
+        roots.add(m);
+        units.addAll(_fieldInitializers(m));
+      } else if (m.name == 'install' && !m.header.startsWith('static')) {
+        roots.add(m);
+      }
+    }
+  }
+  final Map<String, List<_TopLevel>> privates = <String, List<_TopLevel>>{};
+  for (final _TopLevel u in units) {
+    if (u.name!.startsWith('_')) {
+      (privates[u.name!] ??= <_TopLevel>[]).add(u);
+    }
+  }
+  String closure(_TopLevel entry) {
+    final Set<_TopLevel> reached = <_TopLevel>{entry};
+    final List<_TopLevel> frontier = <_TopLevel>[entry];
+    while (frontier.isNotEmpty) {
+      final _TopLevel d = frontier.removeLast();
+      for (final RegExpMatch m in RegExp(r'\b_\w+').allMatches(d.code)) {
+        for (final _TopLevel target
+            in privates[m.group(0)] ?? const <_TopLevel>[]) {
+          if (reached.add(target)) frontier.add(target);
+        }
+      }
+    }
+    return reached.map((_TopLevel d) => d.code).join('\n');
+  }
+
   return <String>[
-    for (final _TopLevel d in decls)
-      if (d.name != null && !owned.contains(d)) d.code,
-  ].join('\n');
+    for (final _TopLevel u in units)
+      if (!u.name!.startsWith('_') &&
+          !roots.contains(u) &&
+          _downloadsToDisk(closure(u)))
+        u.name!,
+  ];
 }
 
 void main() {
@@ -440,9 +569,9 @@ void main() {
             _nonModelDownloads.containsKey(path);
         if (_isProvider(code)) {
           if (registered) providersStillRegistered.add(path);
-          if (_downloadsToDisk(_codeOutsideProviders(source))) {
-            providerLeaks.add(path);
-          }
+          final List<String> bypass = _bypassDownloads(source);
+          if (bypass.isNotEmpty)
+            providerLeaks.add('$path ${bypass.join(', ')}');
           continue;
         }
         if (!registered) offenders.add(path);
@@ -461,8 +590,9 @@ void main() {
       providerLeaks,
       isEmpty,
       reason:
-          'provider 文件里有不经 install 的下载：下载只能写在 `extends ModelAsset` '
-          '的类体、或从它可达的私有声明里，公开函数 / 别的类另起的下载流绕过了管理器',
+          'provider 文件里有不经 install 的下载入口：下载只能从 `extends ModelAsset` '
+          '类的 install 走到；公开函数 / 别的类 / provider 里别的公开成员（含 static）'
+          '自己下载或转调 install 用的私有下载流，都绕过了管理器',
     );
     expect(
       providersStillRegistered,
@@ -557,28 +687,99 @@ Future<void> fetchModel(http.Client client, File dest) async {
       );
     });
 
-    test('provider 文件：下载写在类体 / 可达私有函数里算归 provider；另起的公开下载流不算', () {
+    test('provider 文件：只有 install 走得到的下载算归 provider，其余入口下载即绕过', () {
       const String owned = '''
 import 'dart:io';
 class PanelAsset extends ModelAsset {
-  Stream<int> install() => _downloadOnce(HttpClient());
+  PanelAsset(this._dir);
+  final String _dir;
+  @override
+  String get id => 'panel';
+  @override
+  Stream<ModelAssetItemProgress> install() => _downloadOnce(HttpClient(), _dir);
 }
-Stream<int> _downloadOnce(HttpClient c) async* {
+Stream<int> _downloadOnce(HttpClient c, String dir) async* {
   final r = await (await c.getUrl(u)).close();
   await r.pipe(File('\${dir}/m.part').openWrite());
 }
-Stream<int> startPanelDownload() => modelAssets.ensure(PanelAsset());
+Stream<int> startPanelDownload() => modelAssets.ensure(PanelAsset('d'));
 ''';
-      expect(_downloadsToDisk(_codeOutsideProviders(owned)), isFalse);
-      const String bypass =
-          '''
+      expect(_bypassDownloads(owned), isEmpty);
+      // 另起一条公开下载流。
+      expect(
+        _bypassDownloads('''
 $owned
 Future<void> quickDownload(HttpClient c) async {
   final r = await (await c.getUrl(u)).close();
   await r.pipe(File('m.onnx').openWrite());
 }
+'''),
+        <String>['quickDownload'],
+      );
+      // 公开包装转调 install 也在用的私有下载流（自身代码里没有下载特征）。
+      expect(
+        _bypassDownloads('''
+$owned
+Stream<int> downloadPanelMut(HttpClient c, String d) => _downloadOnce(c, d);
+'''),
+        <String>['downloadPanelMut'],
+      );
+      // provider 类体里另开公开 static 自己下载。
+      expect(
+        _bypassDownloads(
+          owned.replaceFirst('  @override\n  String get id', '''
+  static Future<void> grabMut(File dest) async {
+    final r = await (await HttpClient().getUrl(u)).close();
+    await r.pipe(dest.openWrite());
+  }
+  @override
+  String get id'''),
+        ),
+        <String>['grabMut'],
+      );
+      // provider 类里别的公开成员转调私有下载流。
+      expect(
+        _bypassDownloads(
+          owned.replaceFirst(
+            '  @override\n  String get id',
+            '  Stream<int> warm() => _downloadOnce(HttpClient(), _dir);\n'
+                '  @override\n  String get id',
+          ),
+        ),
+        <String>['warm'],
+      );
+    });
+
+    test('provider 构造把下载流接进私有字段不算入口；别的公开成员调那个字段算绕过', () {
+      const String wired = '''
+class UpscaleAsset extends ModelAsset {
+  UpscaleAsset({required this.dir, Fetch? fetch})
+    : _fetch = fetch ?? ((String d) => _downloadOnce(HttpClient(), d)),
+      _label = 'x';
+  UpscaleAsset.named(String d) : this(dir: d);
+  final String dir;
+  final Fetch _fetch;
+  final String _label;
+  @override
+  String get id => _label;
+  @override
+  Stream<ModelAssetItemProgress> install() => _fetch(dir);
+}
+Stream<int> _downloadOnce(HttpClient c, String dir) async* {
+  final r = await (await c.getUrl(u)).close();
+  await r.pipe(File('m.part').openWrite());
+}
 ''';
-      expect(_downloadsToDisk(_codeOutsideProviders(bypass)), isTrue);
+      expect(_bypassDownloads(wired), isEmpty);
+      expect(
+        _bypassDownloads(
+          wired.replaceFirst(
+            '  @override\n  String get id',
+            '  Stream<int> warm() => _fetch(dir);\n  @override\n  String get id',
+          ),
+        ),
+        <String>['warm'],
+      );
     });
   });
 

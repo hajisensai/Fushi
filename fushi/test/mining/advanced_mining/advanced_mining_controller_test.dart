@@ -240,6 +240,38 @@ void main() {
       expect(await done, PanelModelDownloadOutcome.failed);
       expect(c.panelModelAvailable, isFalse);
     });
+
+    test('下载模型：已在下载时再点 → notStarted，不当失败，原下载照常', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(host.mangaPage(modelAvailable: false)),
+      );
+      final Future<PanelModelDownloadOutcome> first = c.downloadPanelModel();
+      await pumpEventQueue();
+      expect(
+        await c.downloadPanelModel(),
+        PanelModelDownloadOutcome.notStarted,
+      );
+      expect(c.downloadingPanelModel, isTrue);
+      await host.downloadController!.close();
+      expect(await first, PanelModelDownloadOutcome.installed);
+    });
+
+    test('下载模型：这一页没有下载入口 → notStarted', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(
+          host.capabilities(
+            deck: host.deck(),
+            sentence: host.sentence(),
+            manga: host.manga(modelAvailable: false, downloadable: false),
+          ),
+        ),
+      );
+      expect(
+        await c.downloadPanelModel(),
+        PanelModelDownloadOutcome.notStarted,
+      );
+      expect(c.downloadedBytes, isNull);
+    });
   });
 
   group('句子', () {
