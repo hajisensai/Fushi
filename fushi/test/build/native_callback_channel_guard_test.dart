@@ -105,6 +105,4 @@ void main() {
 }
 
 /// 系统 API 的同步回调（回调在那次调用返回前跑完，不跨 isolate 生命周期）。只减不增。
-const Set<String> _syncSystemCallbacks = <String>{
-  'packages/fushi_anki/lib/src/ankiconnect/anki_desktop_foreground.dart',
-};
+const Set<String> _syncSystemCallbacks = <String>{};
