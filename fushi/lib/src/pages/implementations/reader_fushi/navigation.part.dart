@@ -18,88 +18,15 @@ part of '../reader_fushi_page.dart';
 /// these blocks remain in the shell, reachable via the shared private class
 /// scope.
 extension _ReaderNavigation on _ReaderFushiPageState {
-  /// 位置机（[_position]）的**唯一**调用口：发事件，按顺序执行它返回的效果，再把
-  /// 效果交回调用方（调用方据此决定后续，例如样本被拒就不做账本 / UI）。本页任何
-  /// 改变阅读位置、恢复态、内容就绪的动作都只能经这里。
-  List<ReadingPositionEffect> _dispatchPosition(ReadingPositionEvent event) {
-    final List<ReadingPositionEffect> effects = _position.dispatch(event);
-    for (final ReadingPositionEffect effect in effects) {
-      switch (effect) {
-        case ContentReadyChanged():
-          _rebuild(() {});
-        case RestoreBegan():
-          // 新的一代：上一代的等待方立即放行（false），换新的等待句柄。
-          final Completer<bool>? previous = _restoreCompleter;
-          if (previous != null && !previous.isCompleted)
-            previous.complete(false);
-          _restoreCompleter = Completer<bool>();
-        case WatchdogArmed(:final DateTime deadline):
-          _armRestoreWatchdog(deadline);
-        case WatchdogDisarmed():
-          _restoreWatchdogTimer?.cancel();
-          _restoreWatchdogTimer = null;
-        case RestoreSucceeded():
-          _onRestoreSucceeded(effect);
-        case RestoreFailed():
-          _onRestoreFailed(effect);
-        case RestoreReceiptIgnored():
-          debugPrint(
-            '[ReaderFushi] stale restore receipt ignored: '
-            'current=$_navigateGeneration',
-          );
-        case PersistScheduled(:final ReadingAnchor anchor):
-          _schedulePositionPersist(anchor);
-        case ScrollSampleDeferredPastSettle():
-          // BUG-2227：窗内丢掉的可能不只是瞬态归零，也可能是用户紧接着的真实滚动 /
-          // 翻页落点。窗关后补采一次，让落点页及时成为账本当前单元——否则只能等 10s
-          // 轮询，期间关书 / 跳转结算的是上一次采样的旧页。与听书 reveal 共用同一个
-          // 单 Timer。
-          _scheduleReanchorSettleProgressRefresh();
-        case ScrollSampleThrottled(:final DateTime at):
-          final Duration wait = at.difference(DateTime.now());
-          _scrollSampleThrottleTimer?.cancel();
-          _scrollSampleThrottleTimer = Timer(
-            wait.isNegative ? Duration.zero : wait,
-            () {
-              _scrollSampleThrottleTimer = null;
-              if (!mounted) return;
-              // v92 阅读空闲门：尾沿补采同样是用户滚动的延续，喂时钟。
-              _studyClock?.touch();
-              _dispatchPosition(ScrollThrottleElapsed(now: DateTime.now()));
-            },
-          );
-        case ScrollThrottleCancelled():
-          _scrollSampleThrottleTimer?.cancel();
-          _scrollSampleThrottleTimer = null;
-        case ScrollSampleNow():
-          _runScrollSample();
-        case ViewportSampleAccepted():
-        case ViewportSampleRejected():
-        case ScrollIgnored():
-        case ScrollSampleCoalesced():
-          break;
-      }
-    }
-    return effects;
-  }
-
-  /// 恢复看门狗计时器（截止时刻由位置机给，见 [ReadingPositionMachine.restoreWatchdog]）。
-  /// 到点只是叫醒位置机：恢复已经落定 / 被新一代顶掉（截止时刻已后移）时它什么都不做。
-  void _armRestoreWatchdog(DateTime deadline) {
-    final Duration remaining = deadline.difference(DateTime.now());
-    _restoreWatchdogTimer?.cancel();
-    _restoreWatchdogTimer = Timer(
-      remaining.isNegative ? Duration.zero : remaining,
-      () {
-        _restoreWatchdogTimer = null;
-        if (!mounted) return;
-        _dispatchPosition(RestoreWatchdogExpired(now: DateTime.now()));
-      },
-    );
-  }
+  /// 位置机的**唯一**调用口：经 [_position]（[ReadingPositionDriver]）发事件、按顺序
+  /// 执行位置机返回的效果，再把效果交回调用方（调用方据此决定后续，例如样本被拒就
+  /// 不做账本 / UI）。本页任何改变阅读位置、恢复态、内容就绪的动作都只能经这里；效果
+  /// 里要页面做的事由 [_ReaderPositionHost] 转回本页。
+  List<ReadingPositionEffect> _dispatchPosition(ReadingPositionEvent event) =>
+      _position.dispatch(event);
 
   /// 恢复失败的统一收尾（[RestoreFailed]）：JS 回报失败、文档装载失败、引擎注入
-  /// 抛错、渲染进程死亡、看门狗到点、等待方超时、页面销毁，七种来由一份处理。
+  /// 抛错、渲染进程死亡、看门狗到点、页面销毁，六种来由一份处理。
   ///
   /// 先解开这次导航（[_unwindNavigation]）；遮罩因此撤下（[RestoreFailed.revealed]）
   /// 时再放行积压翻页、补 chrome insets、落焦、起阅读计时，并按来由提示用户（看门狗
@@ -155,6 +82,13 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         reportedGeneration: reportedGeneration,
       ),
     );
+  }
+
+  /// 新一代恢复开始（[RestoreBegan]）：上一代的等待方立即放行（false），换新的等待句柄。
+  void _onRestoreBegan() {
+    final Completer<bool>? previous = _restoreCompleter;
+    if (previous != null && !previous.isCompleted) previous.complete(false);
+    _restoreCompleter = Completer<bool>();
   }
 
   /// 恢复成功落地（[RestoreSucceeded]）：正文章节与图片双页两种文档各一份收尾。
@@ -701,18 +635,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 被拒的导航没有自己的 restore completer：不能去等**上一次**导航残留的那个
     // （它可能仍在飞，等到的是别人的结局）。
     if (!started) return false;
-    final bool success =
-        await _restoreCompleter?.future.timeout(
-          const Duration(seconds: 10),
-          onTimeout: () {
-            debugPrint('[ReaderFushi] _navigateToChapterAndWait timed out');
-            // 与装载失败 / 看门狗共用同一份失败收尾：completer complete(false) 让其它
-            // 等待方也立即放行，不再各等各的超时。
-            _abandonNavigation(RestoreAbandonCause.waitTimedOut);
-            return false;
-          },
-        ) ??
-        false;
+    // 不另起墙钟超时：这一代的恢复一定会落定——回执成功 complete(true)，任何一种
+    // 失败（看门狗到点、装载 / 注入失败、引擎丢失、页面销毁）都经 [_unwindNavigation]
+    // complete(false)。看门狗是唯一的时间兜底（[ReadingPositionMachine.restoreWatchdog]）。
+    final bool success = await _restoreCompleter?.future ?? false;
     return success && _currentChapter == resolvedChapter;
   }
 
@@ -1528,33 +1454,26 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
   }
 
-  /// 位置机要求落库（[PersistScheduled]）：500ms 防抖，同一时刻只留最后一次。
-  void _schedulePositionPersist(ReadingAnchor anchor) {
-    _saveDebounce?.cancel();
-    _saveDebounce = Timer(const Duration(milliseconds: 500), () {
-      _persistPosition(anchor);
-    });
-  }
+  /// 这一刻允许写 `reader_positions`（[ReadingPositionHost.acceptsPositionWrites]）。
+  ///
+  /// BUG-459: 临时浏览跳转（收藏句 / 制卡历史跳回原文）整页生命周期内不落盘——保住
+  /// 用户真实阅读进度，不被跳转锚覆盖。v82：位置键 = EpubBooks.uid（[_bookUid]，开书
+  /// 定位时解析）。uid 缺失（书行不在库——正常路径 init 早已 pop，此处仅防御）时跳过
+  /// 写入，不拿 bookKey 兜底造永远 JOIN 不上的孤儿行。防抖落库与退出 flush 都经
+  /// [ReadingPositionDriver] 汇聚到这一处判断。
+  bool get _acceptsPositionWrites =>
+      !_suppressPositionPersist && _bookUid != null;
 
-  /// 位置落库的唯一写口：[anchor] 只来自位置机（防抖的 [PersistScheduled] 或退出
-  /// flush 的 [ReadingPositionState.flushAnchor]）。
+  /// 位置落库的唯一写口（[ReadingPositionHost.writePosition]）：[anchor] 只来自位置机
+  /// （防抖的 [PersistScheduled] 或退出 flush 的 [ReadingPositionState.flushAnchor]），
+  /// 由 [ReadingPositionDriver] 在 [_acceptsPositionWrites] 为真、[PersistIssued] 已告诉
+  /// 位置机之后调用。
   Future<void> _persistPosition(ReadingAnchor anchor) async {
     final int section = anchor.section;
     final double progress = anchor.progress;
     final int charOffset = anchor.charOffset;
-    // BUG-459: 临时浏览跳转（收藏句 / 制卡历史跳回原文）整页生命周期内不落盘——保住
-    // 用户真实阅读进度，不被跳转锚覆盖。debounce 保存与退出 flush 都汇聚此处，单点拦截。
-    if (_suppressPositionPersist) {
-      return;
-    }
-    // v82：位置键 = EpubBooks.uid（[_bookUid]，开书定位时解析）。uid 缺失（书行
-    // 不在库——正常路径 init 早已 pop，此处仅防御）时跳过写入，不拿 bookKey 兜底
-    // 造永远 JOIN 不上的孤儿行。
     final String? bookUid = _bookUid;
-    if (bookUid == null) {
-      return;
-    }
-    _dispatchPosition(PersistIssued(anchor: anchor));
+    if (bookUid == null) return;
 
     // BUG-162/BUG-285：量化 + 精确锚取舍已凿进纯函数 readerPositionSaveArgs
     // （有真行为测），此处只做接线。
@@ -1781,12 +1700,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     await _trackingProgressReporter.whenSettled();
   }
 
-  Future<void> _flushPosition() async {
-    _saveDebounce?.cancel();
-    final ReadingAnchor? anchor = _position.state.flushAnchor;
-    if (anchor == null) return;
-    await _persistPosition(anchor);
-  }
+  /// 丢掉防抖，把位置机给的可信位置直接落库（[ReadingPositionDriver.flush]）。
+  Future<void> _flushPosition() => _position.flush();
 
   int _absoluteCharPosition(double progress) {
     if (_chapterCumulativeChars.isEmpty ||
@@ -1960,4 +1875,53 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   Future<void> _flushReadingStats() async {
     await _studyClock?.flushNow();
   }
+}
+
+/// 位置驱动器（[ReadingPositionDriver]）的宿主：把位置机效果里要页面做的事转回本页。
+/// 只转发，不持有状态、不做判断。
+final class _ReaderPositionHost implements ReadingPositionHost {
+  _ReaderPositionHost(this._page);
+
+  final _ReaderFushiPageState _page;
+
+  @override
+  bool get positionHostActive => _page.mounted;
+
+  @override
+  void onContentReadyChanged() => _page._rebuild(() {});
+
+  @override
+  void onRestoreBegan() => _page._onRestoreBegan();
+
+  @override
+  void onRestoreSucceeded(RestoreSucceeded success) =>
+      _page._onRestoreSucceeded(success);
+
+  @override
+  void onRestoreFailed(RestoreFailed failure) =>
+      _page._onRestoreFailed(failure);
+
+  @override
+  void onStaleRestoreReceipt() => debugPrint(
+    '[ReaderFushi] stale restore receipt ignored: '
+    'current=${_page._navigateGeneration}',
+  );
+
+  @override
+  void onSampleDeferredPastSettle() =>
+      _page._scheduleReanchorSettleProgressRefresh();
+
+  // v92 阅读空闲门：节流尾沿补采同样是用户滚动的延续，喂时钟。
+  @override
+  void onScrollThrottleElapsed() => _page._studyClock?.touch();
+
+  @override
+  void sampleViewportNow() => _page._runScrollSample();
+
+  @override
+  bool get acceptsPositionWrites => _page._acceptsPositionWrites;
+
+  @override
+  Future<void> writePosition(ReadingAnchor anchor) =>
+      _page._persistPosition(anchor);
 }

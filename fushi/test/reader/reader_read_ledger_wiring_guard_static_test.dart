@@ -339,21 +339,20 @@ void main() {
     });
 
     test('恢复失败（含看门狗到点）一律经 _unwindNavigation（同一份收尾）', () {
-      // 七种失败来由（JS 回报 / 文档装载 / 引擎注入 / 引擎丢失 / 看门狗 / 等待超时 /
-      // 销毁）都由位置机收成一个 RestoreFailed 效果，页面一份处理。
+      // 六种失败来由（JS 回报 / 文档装载 / 引擎注入 / 引擎丢失 / 看门狗 / 销毁）都由
+      // 位置机收成一个 RestoreFailed 效果，驱动器交给宿主（驱动器行为测），页面一份处理。
       final String failed = methodBody(
         corpus,
         'void _onRestoreFailed(RestoreFailed failure)',
       );
       expect(containsCodeLine(failed, '_unwindNavigation();'), isTrue);
-      final String dispatch = methodBody(
-        corpus,
-        'List<ReadingPositionEffect> _dispatchPosition(',
-      );
       expect(
-        compactCode(dispatch),
+        compactCode(masked),
         contains(
-          compactCode('case RestoreFailed(): _onRestoreFailed(effect);'),
+          compactCode(
+            'void onRestoreFailed(RestoreFailed failure) => '
+            '_page._onRestoreFailed(failure);',
+          ),
         ),
       );
       expect(
@@ -588,21 +587,16 @@ void main() {
     });
 
     test('B-3 窗内丢弃 scroll 回传时也排同一个补刷（BUG-2227）', () {
-      // 判「窗内丢弃」的是位置机（ScrollSampleDeferredPastSettle，机测）；页面执行这条
-      // 效果时排同一个补刷。
-      final String body = methodBody(
-        corpus,
-        'List<ReadingPositionEffect> _dispatchPosition(',
-      );
-      final int gate = body.indexOf('case ScrollSampleDeferredPastSettle():');
-      final int schedule = body.indexOf(
-        '_scheduleReanchorSettleProgressRefresh();',
-        gate,
-      );
-      expect(gate, isNonNegative);
+      // 判「窗内丢弃」的是位置机（ScrollSampleDeferredPastSettle，机测）；驱动器把这条
+      // 效果交给宿主的 onSampleDeferredPastSettle（驱动器行为测），宿主排同一个补刷。
       expect(
-        schedule,
-        greaterThan(gate),
+        compactCode(masked),
+        contains(
+          compactCode(
+            'void onSampleDeferredPastSettle() => '
+            '_page._scheduleReanchorSettleProgressRefresh();',
+          ),
+        ),
         reason: '丢弃不变，但窗关后必须补刷一次，落点页不能只靠 10s 轮询',
       );
       expect(

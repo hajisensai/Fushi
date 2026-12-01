@@ -172,6 +172,8 @@ import 'package:fushi/src/reader/reader_audio_position.dart';
 import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
+import 'package:fushi/src/reader/reader_chapter_install.dart';
+import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/page_curl/page_curl.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
@@ -2103,8 +2105,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// 阅读位置的唯一所有者（架构重构 G1，见 [ReadingPositionMachine]）：文档章号、
   /// 导航代际、恢复在飞 / 内容就绪、恢复目标、可信位置、落库去重、样本可信判据
-  /// 全在这里。本页不持有任何位置镜像字段，只经 [_dispatchPosition] 发事件。
-  final ReadingPositionMachine _position = ReadingPositionMachine();
+  /// 全在这里。本页不持有任何位置镜像字段，只经 [_dispatchPosition] 发事件；效果由
+  /// [ReadingPositionDriver] 执行（三只计时器在它那里），要页面做的事经
+  /// [_ReaderPositionHost] 转回来。
+  late final ReadingPositionDriver _position = ReadingPositionDriver(
+    _ReaderPositionHost(this),
+  );
 
   /// WebView 里当前文档的章号（只读视图，写入只经 [_position]）。
   int get _currentChapter => _position.state.section;
@@ -2228,7 +2234,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   void _onSourceReviewChanged() {
     if (!mounted) return;
     if (_sourceReviewWasActive && !_sourceReviewActive) {
-      _saveDebounce?.cancel();
+      _position.cancelPendingPersist();
       _readLedger.reset();
       _suppressPositionPersist = false;
       _syncStudyClockRunState();
@@ -2422,8 +2428,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// （用户刚换的字号/主题被预取章悄悄换回旧样式）。
   int _styleEpoch = 0;
 
-  Timer? _saveDebounce;
-
   /// 进程退出 flush 回调引用（TODO-086/BUG-191）：initState 登记到
   /// [ExitFlushRegistry]，dispose 注销。退出路径统一 await，保证未到 debounce
   /// 的阅读位置/统计在 exit(0) 前落库。
@@ -2497,10 +2501,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 先关，见 [resolveReaderBackStep]）只针对用户的路由返回；面板「退出」、
   /// 重导入后正文作废这类显式退书路径不能被它截成「关弹窗」。
   bool _exitBookRequested = false;
-  // 位置机效果的两只计时器（只负责叫醒，截止时刻与判据都在 [_position] 里）：恢复
-  // 看门狗（[RestoreWatchdogExpired]）与滚动采样的节流尾沿（[ScrollThrottleElapsed]）。
-  Timer? _restoreWatchdogTimer;
-  Timer? _scrollSampleThrottleTimer;
   Timer? _gamepadAHoldTimer;
   // HBK-AUDIT-120: volume-key throttle uses a last-fire timestamp instead of an
   // empty-callback Timer. The old timer-as-flag pattern obscured intent and left
@@ -4166,8 +4166,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     }
     _releaseKavitaSync();
     // Search navigation can still be awaiting restore while the route closes.
-    // Complete it as failed now (and clear its precise-locate request) instead
-    // of leaving the callback alive until the 10-second timeout.
+    // Complete it as failed now (and clear its precise-locate request): the
+    // watchdog timer is about to stop with the driver, nothing else would.
     _abandonNavigation(RestoreAbandonCause.disposed);
     assert(() {
       // TODO-2603：页面走了就释放钩子所有权，下一个阅读器才能装（无条件清，与旧行为
@@ -4209,9 +4209,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _jumpAutoHideOrNull?.dispose();
     _jumpPrefsOrNull?.dispose();
     _revealProgressRefreshTimer?.cancel();
-    _saveDebounce?.cancel();
-    _scrollSampleThrottleTimer?.cancel();
-    _restoreWatchdogTimer?.cancel();
+    _position.dispose();
     final MemoryImage? chapterTransitionSnapshot = _chapterTransitionSnapshot;
     _chapterTransitionSnapshot = null;
     if (chapterTransitionSnapshot != null) {

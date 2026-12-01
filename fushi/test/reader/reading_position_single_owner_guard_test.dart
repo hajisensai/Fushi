@@ -11,13 +11,23 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// 恢复、导航、重锚、跟读、滚动、退出 flush 各自去写，漏一处就是一类 bug（恢复锚
 /// 停在章首被重建写回、旧代回执清掉新代的恢复旗、某条重锚漏开 settle 窗……）。
 ///
-/// 现在页面只持有一台位置机，位置相关的状态只有只读视图；任何改变位置、恢复态、内容
-/// 就绪的动作都是经 `_dispatchPosition` 发事件、执行它返回的效果。本守卫钉住：
-/// 1. 旧的镜像字段 / 旁路 helper 不得回来；
-/// 2. 位置机只经 `_dispatchPosition` 驱动，页面里只有一台、不可替换；
+/// 现在页面只持有一个位置驱动器（`ReadingPositionDriver`，位置机的效果执行器），位置
+/// 相关的状态只有只读视图；任何改变位置、恢复态、内容就绪的动作都是经
+/// `_dispatchPosition` 发事件，效果里要页面做的事经 `_ReaderPositionHost` 转回来。
+///
+/// 按解析出的元素能判的不变式在 analyzer 规则 `fushi_reader_position_single_writer`
+/// （`packages/fushi_lints`）：`reader_positions` 的写入 API 引用、表对象 / companion、
+/// 位置所有者的新建、位置值类型的可写字段，页面层每一处都要登记在它的账本里（小说阅读器
+/// 只有 `navigation.part.dart` 一处写、`reader_fushi_page.dart` 一个所有者）。本守卫钉
+/// 规则按文件计数管不到的那几件：
+/// 1. 旧的镜像字段 / 旁路 helper 不得回来（`int` / `double` 的镜像规则看不见）；
+/// 2. 驱动器只经 `_dispatchPosition` 驱动，字段 final；
 /// 3. 位置视图是只读 getter（编译器保证没有别处能写）；
-/// 4. `reader_positions` 只有一个写口 `_persistPosition(ReadingAnchor)`，它的参数只来自
-///    位置机（防抖的 `PersistScheduled` 与退出 flush 的 `flushAnchor`）。
+/// 4. 那一处写库在 `_persistPosition` 里，`_persistPosition` 只由宿主的 `writePosition`
+///    调用（驱动器保证它只在防抖到点与 flush 时、PersistIssued 之后调用，见
+///    `reading_position_driver_test.dart`）；
+/// 5. 宿主只转发：每个回调都落到页面上对应的那一个方法；
+/// 6. `onLoadStop` 之后的注入走 `runReaderChapterInstall`，恢复失败的归因不在页面里另写。
 void main() {
   final String corpus = readReaderPageSource();
   final String code = maskComments(corpus);
@@ -45,6 +55,12 @@ void main() {
       '_scrollProgressPending',
       '_scrollProgressThrottleTimer',
       '_lastScrollProgressAt',
+      // 位置机效果的计时器（都在驱动器里）。
+      '_saveDebounce',
+      '_restoreWatchdogTimer',
+      '_scrollSampleThrottleTimer',
+      '_armRestoreWatchdog',
+      '_schedulePositionPersist',
       // 旁路写入 / 收尾 helper。
       '_advanceNavigationGeneration',
       '_adoptLiveProgressAsRestoreAnchor',
@@ -68,30 +84,89 @@ void main() {
     }
   });
 
-  test('页面只有一台位置机，只经 _dispatchPosition 驱动', () {
+  test('页面只有一个位置驱动器，只经 _dispatchPosition 驱动', () {
     expect(
-      'ReadingPositionMachine('.allMatches(code),
-      hasLength(1),
-      reason: '一个页面一台位置机',
-    );
-    expect(
-      containsCodeLine(
-        code,
-        'final ReadingPositionMachine _position = ReadingPositionMachine();',
+      compactCode(code),
+      contains(
+        compactCode(
+          'late final ReadingPositionDriver _position = ReadingPositionDriver( '
+          '_ReaderPositionHost(this), );',
+        ),
       ),
-      isTrue,
-      reason: '位置机字段 final：不得整台换掉绕开状态转移',
+      reason: '驱动器字段 final：不得整台换掉绕开状态转移',
     );
     expect(
       '_position.dispatch('.allMatches(code),
       hasLength(1),
-      reason: '只有 _dispatchPosition 能发事件（它负责执行全部效果）',
+      reason: '只有 _dispatchPosition 能发事件',
     );
-    final String dispatch = methodBody(
+    expect(
+      compactCode(code),
+      contains(
+        compactCode(
+          'List<ReadingPositionEffect> _dispatchPosition(ReadingPositionEvent '
+          'event) => _position.dispatch(event);',
+        ),
+      ),
+    );
+    expect(
+      'RestoreAbandonCause.engineInstallFailed'.allMatches(code),
+      isEmpty,
+      reason: '引擎注入失败的归因只在 runReaderChapterInstall 里',
+    );
+  });
+
+  test('onLoadStop 之后的注入走 runReaderChapterInstall，页面不自己兜恢复失败', () {
+    final String install = methodBody(
       code,
-      'List<ReadingPositionEffect> _dispatchPosition(',
+      'Future<void> _onChapterLoadComplete(InAppWebViewController controller)',
     );
-    expect(containsCodeLine(dispatch, '_position.dispatch(event);'), isTrue);
+    expect(containsIdentifierCall(install, 'runReaderChapterInstall'), isTrue);
+    expect(
+      RegExp(r'\bcatch\b').hasMatch(install),
+      isFalse,
+      reason: '失败归因在流水线里：引擎没装上才算恢复失败，旁路注入只记日志',
+    );
+    expect(RegExp(r'\bRestoreAbandoned\(').hasMatch(install), isFalse);
+    expect(
+      compactCode(install),
+      contains(
+        compactCode(
+          'await controller.evaluateJavascript(source: setupScript); '
+          "ReaderChapterPerfTrace.mark('evalSetupScript'); return true; }, "
+          'sideSteps: <ReaderChapterSideStep>[',
+        ),
+      ),
+      reason: '引擎注入（setup 脚本）是 installEngine 的最后一步，之后的都是旁路',
+    );
+  });
+
+  test('宿主只转发：每个回调落到页面上对应的那一个方法', () {
+    final String host = compactCode(
+      code.substring(
+        code.indexOf(
+          'final class _ReaderPositionHost implements ReadingPositionHost',
+        ),
+      ),
+    );
+    for (final String line in <String>[
+      'bool get positionHostActive => _page.mounted;',
+      'void onContentReadyChanged() => _page._rebuild(() {});',
+      'void onRestoreBegan() => _page._onRestoreBegan();',
+      'void onRestoreSucceeded(RestoreSucceeded success) => '
+          '_page._onRestoreSucceeded(success);',
+      'void onRestoreFailed(RestoreFailed failure) => '
+          '_page._onRestoreFailed(failure);',
+      'void onSampleDeferredPastSettle() => '
+          '_page._scheduleReanchorSettleProgressRefresh();',
+      'void onScrollThrottleElapsed() => _page._studyClock?.touch();',
+      'void sampleViewportNow() => _page._runScrollSample();',
+      'bool get acceptsPositionWrites => _page._acceptsPositionWrites;',
+      'Future<void> writePosition(ReadingAnchor anchor) => '
+          '_page._persistPosition(anchor);',
+    ]) {
+      expect(host, contains(compactCode(line)), reason: line);
+    }
   });
 
   test('位置视图是位置机状态的只读 getter', () {
@@ -126,67 +201,27 @@ void main() {
     }
   });
 
-  test('reader_positions 只有一个写口，参数只来自位置机', () {
-    expect(
-      'ReaderPositionRepository('.allMatches(code),
-      hasLength(2),
-      reason: '开书读一次（findByBookUid）+ _persistPosition 写一次',
-    );
+  test('reader_positions 的那一处写在 _persistPosition，它只由宿主调用', () {
     final String persist = methodBody(
       code,
       'Future<void> _persistPosition(ReadingAnchor anchor) async',
     );
     expect(containsCodeLine(persist, 'await repo.save('), isTrue);
     expect(
-      containsCodeLine(
-        persist,
-        '_dispatchPosition(PersistIssued(anchor: anchor));',
-      ),
-      isTrue,
-      reason: '落库后告诉位置机，去重判据（上次落库值）只在位置机里',
-    );
-    expect(
-      RegExp(r'\.save\(\s*bookUid:').allMatches(code),
-      hasLength(1),
-      reason: '阅读器里不得再出现第二处位置写库',
-    );
-    final List<String> callers = RegExp(r'_persistPosition\(([^)]*)\)')
-        .allMatches(code)
-        .map((Match m) => m.group(1)!.trim())
-        .where((String arg) => arg != 'ReadingAnchor anchor')
-        .toList();
-    expect(callers, <String>['anchor', 'anchor']);
-    expect(
-      containsCodeLine(
-        methodBody(code, 'void _schedulePositionPersist(ReadingAnchor anchor)'),
-        '_persistPosition(anchor);',
-      ),
-      isTrue,
-    );
-    expect(
-      compactCode(methodBody(code, 'Future<void> _flushPosition() async')),
-      contains(
-        compactCode(
-          'final ReadingAnchor? anchor = _position.state.flushAnchor; '
-          'if (anchor == null) return; await _persistPosition(anchor);',
-        ),
-      ),
-    );
-    expect(
-      compactCode(
-        methodBody(code, 'List<ReadingPositionEffect> _dispatchPosition('),
-      ),
-      contains(
-        compactCode(
-          'case PersistScheduled(:final ReadingAnchor anchor): '
-          '_schedulePositionPersist(anchor);',
-        ),
-      ),
-    );
-    expect(
-      '_schedulePositionPersist('.allMatches(code),
+      RegExp(r'_persistPosition\(').allMatches(code),
       hasLength(2),
-      reason: '定义 + PersistScheduled 一处',
+      reason: '定义 + 宿主的 writePosition 一处',
+    );
+    expect(
+      compactCode(methodBody(code, 'bool get _acceptsPositionWrites =>')),
+      contains(compactCode('!_suppressPositionPersist && _bookUid != null;')),
+      reason: 'BUG-459 临时浏览不落盘、缺 uid 不写：驱动器在发 PersistIssued 前问它',
+    );
+    expect(
+      compactCode(code),
+      contains(
+        compactCode('Future<void> _flushPosition() => _position.flush();'),
+      ),
     );
   });
 }

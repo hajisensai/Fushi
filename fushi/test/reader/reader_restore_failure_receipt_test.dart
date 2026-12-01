@@ -72,12 +72,8 @@ void main() {
     });
 
     test('failure receipt and 8 s fallback share one abort path', () {
-      // 两条来由在位置机里都收成 RestoreFailed，页面一份处理。
-      final String watchdog = methodBody(
-        src,
-        'void _armRestoreWatchdog(DateTime deadline)',
-      );
-      expect(containsCodeLine(watchdog, 'RestoreWatchdogExpired('), isTrue);
+      // 两条来由在位置机里都收成 RestoreFailed（看门狗到点由位置驱动器叫醒，驱动器
+      // 行为测），页面一份处理。
       final String failed = methodBody(
         src,
         'void _onRestoreFailed(RestoreFailed failure)',

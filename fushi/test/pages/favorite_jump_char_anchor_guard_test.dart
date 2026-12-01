@@ -108,24 +108,30 @@ void main() {
     );
   });
 
-  test('_persistPosition 单点拦截：preserve 跳转不落盘覆盖原进度', () {
+  test('落库单点拦截：preserve 跳转不落盘覆盖原进度', () {
     final String src = File(
       'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
     ).readAsStringSync();
-    // 抑制守卫必须在告诉位置机「已落库」/ upsert 之前（debounce 与退出 flush 都汇聚此处）。
-    final int guardIdx = src.indexOf('if (_suppressPositionPersist)');
-    final int persistIdx = src.indexOf(
-      '_dispatchPosition(PersistIssued(anchor: anchor));',
+    // debounce 与退出 flush 都经位置驱动器汇聚到宿主的 acceptsPositionWrites：为假时
+    // 驱动器既不告诉位置机「已落库」也不写库（行为测 reading_position_driver_test.dart
+    // 「宿主不收写入（临时浏览跳转）时不写、也不记成已落库」）。
+    expect(
+      compactCode(src),
+      contains(
+        compactCode(
+          'bool get _acceptsPositionWrites => '
+          '!_suppressPositionPersist && _bookUid != null;',
+        ),
+      ),
+      reason: '临时浏览跳转（_suppressPositionPersist）必须挡在落库之前',
     );
     expect(
-      guardIdx,
-      greaterThanOrEqualTo(0),
-      reason: '_persistPosition 必须有 _suppressPositionPersist 抑制守卫',
-    );
-    expect(
-      persistIdx,
-      greaterThan(guardIdx),
-      reason: '抑制守卫必须在落盘写入之前（早返回不覆盖原 ReaderPosition）',
+      compactCode(src),
+      contains(
+        compactCode(
+          'bool get acceptsPositionWrites => _page._acceptsPositionWrites;',
+        ),
+      ),
     );
   });
 }

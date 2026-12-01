@@ -33,7 +33,7 @@ import 'package:meta/meta.dart';
 /// - [PositionRestoring]：一次导航 / 重载 / 引擎首装的恢复在飞，带代际与看门狗截止
 ///   时刻。离开它只有三条路：引擎回执成功（[RestoreCompleted]）、任何一种失败
 ///   （[RestoreAbandoned]：JS 回报失败、文档装载失败、引擎注入抛错、引擎丢失、看门狗
-///   到点、等待方超时、页面销毁），或被新的导航顶掉（代际 +1，重新进入本态）。
+///   到点、页面销毁），或被新的导航顶掉（代际 +1，重新进入本态）。
 ///
 /// 与 phase 正交的两个时间判据也在这里：程序化滚动（重锚提交、跟读滚动）之后的
 /// settle 窗（[ReadingPositionState.settleUntil]），以及滚动回传的采样节流
@@ -41,7 +41,8 @@ import 'package:meta/meta.dart';
 /// 直接测。
 ///
 /// 页面侧的接线规则：页面不持有任何位置镜像字段；所有改变位置的动作都是
-/// `dispatch(事件)`，执行返回的效果。守卫
+/// `dispatch(事件)`，效果由 app 的 `ReadingPositionDriver`（`fushi/lib/src/reader/`）
+/// 执行。analyzer 规则 `fushi_reader_position_single_writer` 与守卫
 /// `fushi/test/reader/reading_position_single_owner_guard_test.dart` 钉住这一点。
 final class ReadingPositionMachine {
   ReadingPositionMachine([ReadingPositionState? initial])
@@ -571,9 +572,6 @@ enum RestoreAbandonCause {
 
   /// 看门狗到点：引擎一直没说话（见 [ReadingPositionMachine.restoreWatchdog]）。
   watchdogExpired,
-
-  /// 等这次导航落地的调用方自己等超时了。
-  waitTimedOut,
 
   /// 页面销毁时还在飞。
   disposed,

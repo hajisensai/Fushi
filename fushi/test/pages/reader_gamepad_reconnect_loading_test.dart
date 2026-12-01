@@ -72,28 +72,19 @@ void main() {
       },
     );
 
-    test('restore watchdog timer is armed from the machine deadline', () {
-      final int start = navSrc.indexOf(
-        'void _armRestoreWatchdog(DateTime deadline)',
-      );
-      expect(start, isNonNegative, reason: '找不到 _armRestoreWatchdog');
-      final int end = navSrc.indexOf('\n  }\n', start);
-      final String body = navSrc.substring(start, end);
-      expect(
-        body.contains('deadline.difference(DateTime.now())'),
-        isTrue,
-        reason: '看门狗计时器必须按位置机给的绝对截止时刻起（抖动不外推）',
-      );
-      // 旧的「每次固定起 8s 相对 timer」写法不得复活。
+    // 看门狗计时器按位置机给的绝对截止时刻起、抖动重导航不外推：计时器在位置驱动器
+    // 里，行为测 test/reader/reading_position_driver_test.dart「看门狗按位置机的绝对截止
+    // 时刻到点，抖动重导航不外推（BUG-438）」。
+    test('page never arms its own fixed restore timer', () {
       expect(
         navSrc.contains('Timer(const Duration(seconds: 8)'),
         isFalse,
         reason: '不得再用固定 8s 相对 timer（抖动会反复推迟兜底 = 无限 loading）',
       );
       expect(
-        navSrc.contains('case WatchdogArmed(:final DateTime deadline):'),
-        isTrue,
-        reason: '计时器只由位置机的 WatchdogArmed 效果武装',
+        navSrc.contains('RestoreWatchdogExpired('),
+        isFalse,
+        reason: '看门狗只由位置驱动器按 WatchdogArmed 效果武装',
       );
     });
 

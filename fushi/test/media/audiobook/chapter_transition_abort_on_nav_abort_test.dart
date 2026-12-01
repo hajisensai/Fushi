@@ -125,15 +125,15 @@ void main() {
 
     test('位置机的每个失败结局（含看门狗到点）都经 _unwindNavigation 收口', () {
       // 看门狗到点、JS 失败回执、文档装载失败、引擎丢失……在位置机里都收成一个
-      // RestoreFailed 效果（机测）；页面只有一份处理。
-      final String dispatch = methodBody(
-        navigation,
-        'List<ReadingPositionEffect> _dispatchPosition(',
-      );
+      // RestoreFailed 效果（机测），驱动器交给宿主的 onRestoreFailed（驱动器行为测
+      // reading_position_driver_test.dart，含看门狗按绝对截止时刻到点）；页面只有一份处理。
       expect(
-        compactCode(dispatch),
+        compactCode(navigation),
         contains(
-          compactCode('case RestoreFailed(): _onRestoreFailed(effect);'),
+          compactCode(
+            'void onRestoreFailed(RestoreFailed failure) => '
+            '_page._onRestoreFailed(failure);',
+          ),
         ),
       );
       final String failed = methodBody(
@@ -147,11 +147,6 @@ void main() {
             '看门狗到点是「WebView 回执永远不来」的那条路径，'
             '它必须走同一个收口点，否则守卫解除绕不到它',
       );
-      final String watchdog = methodBody(
-        navigation,
-        'void _armRestoreWatchdog(DateTime deadline) {',
-      );
-      expect(containsCodeLine(watchdog, 'RestoreWatchdogExpired('), isTrue);
     });
 
     test('章节装载失败也经同一收口', () {

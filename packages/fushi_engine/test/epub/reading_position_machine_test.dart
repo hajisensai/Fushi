@@ -315,7 +315,6 @@ void main() {
       for (final RestoreAbandonCause cause in <RestoreAbandonCause>[
         RestoreAbandonCause.documentLoadFailed,
         RestoreAbandonCause.engineInstallFailed,
-        RestoreAbandonCause.waitTimedOut,
       ]) {
         final ReadingPositionMachine m = opened();
         m.dispatch(

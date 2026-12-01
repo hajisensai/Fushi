@@ -110,15 +110,11 @@ void main() {
     );
 
     test('_runScrollSample 只由位置机的 ScrollSampleNow 驱动（穿过节流闸门之后）', () {
-      final int dispatchIdx = source.indexOf(
-        'List<ReadingPositionEffect> _dispatchPosition(',
-      );
-      expect(dispatchIdx, greaterThanOrEqualTo(0));
-      final int nowIdx = source.indexOf('case ScrollSampleNow():', dispatchIdx);
-      expect(nowIdx, greaterThanOrEqualTo(0));
+      // 位置机判「现在采」（ScrollSampleNow）→ 驱动器交给宿主的 sampleViewportNow
+      // （驱动器行为测：在飞合并 + 50ms 节流尾沿）→ 宿主转到 _runScrollSample。
       expect(
-        source.indexOf('_runScrollSample();', nowIdx) - nowIdx,
-        lessThan(80),
+        source.replaceAll(RegExp(r'\s+'), ' '),
+        contains('void sampleViewportNow() => _page._runScrollSample();'),
         reason:
             '焦点环跟随必须复用位置机的 50ms 节流 / 尾沿去抖，不得另起 Future.delayed '
             '轮询或逐 scroll 回传重测',

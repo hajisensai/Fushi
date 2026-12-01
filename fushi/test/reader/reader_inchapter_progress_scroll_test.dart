@@ -193,23 +193,16 @@ void main() {
     });
 
     test('BUG-380/卡死：采样由位置机效果驱动（在飞合并 + 50ms 节流尾沿）', () {
-      final String dispatch = methodBody(
-        src,
-        'List<ReadingPositionEffect> _dispatchPosition(',
-      );
+      // 位置机判「现在采」才采；节流尾沿（保证停止后最终位置被刷到）的计时器在位置
+      // 驱动器里，到点交回位置机——行为测 reading_position_driver_test.dart「滚动采样：
+      // 在飞合并、50ms 节流尾沿叫醒宿主后再采」。页面只把「现在采」接到 _runScrollSample。
       expect(
-        containsCodeLine(dispatch, 'case ScrollSampleNow():'),
-        isTrue,
+        compactCode(src),
+        contains(
+          compactCode('void sampleViewportNow() => _page._runScrollSample();'),
+        ),
         reason: '位置机判「现在采」才采',
       );
-      expect(containsCodeLine(dispatch, '_runScrollSample();'), isTrue);
-      // 节流尾沿：位置机给出补采时刻，页面只起计时器、到点交回位置机。
-      expect(
-        containsCodeLine(dispatch, '_scrollSampleThrottleTimer = Timer('),
-        isTrue,
-        reason: '节流尾沿 timer 必须存在（保证停止后最终位置被刷到）',
-      );
-      expect(containsCodeLine(dispatch, 'ScrollThrottleElapsed('), isTrue);
       final String run = methodBody(src, 'void _runScrollSample()');
       expect(
         containsCodeLine(run, '_refreshProgress().whenComplete('),

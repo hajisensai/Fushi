@@ -11,8 +11,9 @@ import 'package:test/test.dart';
 /// 现在恢复、遮罩、文档装载三样在飞态都归阅读位置机：看门狗到点
 /// （`RestoreWatchdogExpired`）在位置机里一次解开三样（行为测：fushi_engine
 /// `test/epub/reading_position_machine_test.dart`「看门狗到点前不动，到点按失败收尾并
-/// 撤遮罩」），并发出 `RestoreFailed`。本守卫钉页面侧：
-/// ① 计时器到点只叫醒位置机，不自己改任何状态；
+/// 撤遮罩」），并发出 `RestoreFailed`。计时器在位置驱动器里，到点只叫醒位置机
+/// （行为测：`test/reader/reading_position_driver_test.dart`「看门狗按位置机的绝对截止
+/// 时刻到点」）。本守卫钉页面侧：
 /// ② `RestoreFailed` 一律经 `_onRestoreFailed` → `_unwindNavigation`，后者放行并清空
 ///    等待句柄（`_restoreCompleter`），否则 `_navigateToChapterAndWait` 永远挂着；
 /// ③ 翻页闸只读位置机的三样在飞态，不另存镜像旗。
@@ -37,28 +38,16 @@ void main() {
     );
   });
 
-  test('看门狗计时器到点只叫醒位置机', () {
-    final String armed = body(
-      nav,
-      'void _armRestoreWatchdog(DateTime deadline) {',
-    );
-    expect(
-      armed.contains(
-        '_dispatchPosition(RestoreWatchdogExpired(now: DateTime.now()));',
-      ),
-      isTrue,
-      reason: '到点必须交给位置机判（恢复已落定 / 被新一代顶掉时它什么都不做）',
-    );
-    expect(armed.contains('_readerContentReady'), isFalse);
-    expect(armed.contains('_restoreCompleter'), isFalse);
-  });
-
   test('恢复失败一律经 _unwindNavigation 放行并清空等待句柄', () {
     expect(
-      nav.contains(
-        'case RestoreFailed():\n          _onRestoreFailed(effect);',
-      ),
+      nav
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .contains(
+            'void onRestoreFailed(RestoreFailed failure) => '
+            '_page._onRestoreFailed(failure);',
+          ),
       isTrue,
+      reason: '驱动器把 RestoreFailed 交给宿主，宿主转到 _onRestoreFailed',
     );
     final String failed = body(
       nav,

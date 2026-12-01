@@ -220,9 +220,10 @@ void main() {
       reason: 'generation gate must run before restore side effects settle',
     );
     expect(
-      navigation,
+      navigation.replaceAll(RegExp(r'\s+'), ' '),
       contains(
-        'case RestoreSucceeded():\n          _onRestoreSucceeded(effect);',
+        'void onRestoreSucceeded(RestoreSucceeded success) => '
+        '_page._onRestoreSucceeded(success);',
       ),
     );
   });
