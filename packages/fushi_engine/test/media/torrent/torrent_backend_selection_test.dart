@@ -201,6 +201,30 @@ void main() {
       backend.close();
     });
 
+    test('placement：auto 内置不可用时定成 qB，配置与构造都是那个具体后端', () {
+      final TorrentBackendPlacement? placed = dllMissing.placement(
+        _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
+      );
+      expect(placed, isNotNull);
+      expect(placed!.backend, _qb);
+      expect(placed.config.backend, _qb, reason: '`auto` 不原样流到下游');
+      expect(placed.config.baseUrl, 'http://nas:8080');
+      final TorrentBackend backend = placed.open();
+      expect(backend, isA<QbTorrentBackend>());
+      backend.close();
+    });
+
+    test('placement：显式内置不可用 / qB 没配地址 → 没有落点', () {
+      expect(
+        dllMissing.placement(_config(_embedded, baseUrl: 'http://nas:8080')),
+        isNull,
+      );
+      expect(
+        dllMissing.placement(_config(QbConnectionConfig.backendAuto)),
+        isNull,
+      );
+    });
+
     test('exactTraits：选择与能力读同一份快照', () {
       expect(dllMissing.exactTraits(_config(_embedded)), isNull);
       expect(dllMissing.exactTraits(_config(_qb, baseUrl: 'http://nas:8080')), (

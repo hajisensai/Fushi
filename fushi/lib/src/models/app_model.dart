@@ -9435,10 +9435,10 @@ class AppModel
     if (open != null) return open.capabilities;
     // 数据根迁移已把引擎停下、resume 交给迁移器改写（BUG-3541）：本进程随后
     // 重启，不得再懒建一个按旧路径落盘的 session。
-    if (!isEmbeddedTorrentHostPrepared || !isEmbeddedTorrentRuntimeAvailable) {
+    if (!isEmbeddedTorrentHostPrepared || !supportsEmbeddedTorrent) {
       return null;
     }
-    return EmbeddedTorrentHost.probeCapabilities();
+    return probeEmbeddedTorrentCapabilities();
   }
 
   /// 需要真会话时才建（幂等、并发去重）。不支持的平台 / 无保存路径 / DLL 不可用
@@ -10033,19 +10033,17 @@ class AppModel
     final QbConnectionConfig config = effectiveTorrentConfig(
       prefs.qbConnectionConfig,
     );
-    VideoDownloadBackendIdentity? identity;
+    _VideoDownloadPlacement? placed;
     try {
-      identity = await session.whileOpen(
-        _currentVideoDownloadBackendIdentity(config, prefs),
-      );
+      placed = await session.whileOpen(_videoDownloadPlacement(config, prefs));
     } on VideoDownloadBackendUnavailable {
       // Release 包缺少内置引擎时也必须完成迁移并继续启动；新旧任务会在
       // pipeline 中得到可操作的 needsAttention 原因。
-      identity = null;
+      placed = null;
     } on ArgumentError {
       // 未配置可用后端时仍要完成 JSON→Drift 的幂等迁移；任务会保留为
       // needsAttention，而不是让整个下载 runtime 因身份无法构造而启动失败。
-      identity = null;
+      placed = null;
     }
     // 被放弃的那一次（这一代在迁移途中开始关闭）只可能继续写它自己这一代的连接：连接是
     // 上面按 session 取的。它没有登记成库的后台工作（不在取消令牌的 Zone 里），关库不等
@@ -10057,13 +10055,15 @@ class AppModel
         database: session.database,
         baseDirectory: baseDir,
         torrentMatcher: (LegacyTorrentProbe probe) async {
-          final VideoDownloadBackendIdentity? confirmedIdentity = identity;
-          if (confirmedIdentity == null) return null;
+          final _VideoDownloadPlacement? confirmed = placed;
+          if (confirmed == null) return null;
+          final VideoDownloadBackendIdentity confirmedIdentity =
+              confirmed.identity;
           // 旧记录自己的分类就是它的事实：拿它去后端核对 hash+title 即可。
           // 不能再要求它等于**当前配置**的分类——用户改一次分类（或升级后默认
           // 分类漂移）会让全部旧任务无法被认领（BUG-1879）。
-          final TorrentBackend? backend = _torrentBackends.exact(config);
-          if (backend == null) return null;
+          // 与身份同一个落点：认领到的就是身份所指的那台后端。
+          final TorrentBackend backend = confirmed.placement.open();
           try {
             final TorrentSnapshot? snapshot = await session.whileOpen(
               findTorrentByHash(
@@ -10106,33 +10106,41 @@ class AppModel
     }
   }
 
-  /// 新任务的落点身份：后端按引擎的落点规则
-  /// （[resolveTorrentBackendForPlacement]，与就绪判据 [readyVideoDownloadBackend]、服务端
-  /// 启动解析同一条，BUG-5731）。没有落点时按配置选的那个后端构造身份，让它如实抛出
-  /// 「内置引擎不可用」/「qB 地址不合法」/「没选设备」。
-  Future<VideoDownloadBackendIdentity> _currentVideoDownloadBackendIdentity(
+  /// 本机当前的落点后端（[TorrentBackendFactory.placement]，与就绪判据
+  /// [readyVideoDownloadBackend]、服务端启动解析同一条规则）及按它建的身份。新任务落点
+  /// 身份、管线认领任务时取后端、旧任务迁移都从这**一个**值派生：配置已定成具体后端，
+  /// `auto` 不会原样流到别处再按另一条规则解析（BUG-5731 复审：落点按落点规则、取后端
+  /// 按 exact 规则时，`auto` + 内置不可用 + 配了 qB 的任务按 qB 身份落库、管线却取不到
+  /// 后端而卡死）。没有落点时如实抛出「内置引擎不可用」/「后端没配好」。
+  Future<_VideoDownloadPlacement> _videoDownloadPlacement(
     QbConnectionConfig config,
     PreferencesRepository prefs,
   ) async {
-    final TorrentBackendAvailability availability =
-        _torrentBackends.availability;
-    final String? placed = resolveTorrentBackendForPlacement(
-      config,
-      availability,
-    );
+    final TorrentBackendFactory backends = _torrentBackends;
+    final TorrentBackendPlacement? placement = backends.placement(config);
     final String installationId = await prefs
         .ensureVideoDownloadEmbeddedInstallationId();
-    return buildVideoDownloadBackendIdentity(
-      config: config,
-      resolvedBackend:
-          placed ??
-          config.resolveBackend(
-            embeddedSupported: availability.embeddedSupported,
-          ),
-      embeddedInstallationId: installationId,
-      embeddedAvailable: placed != null,
+    if (placement == null) {
+      throwNoVideoDownloadPlacement(
+        config,
+        embeddedSupported: backends.embedded.supported,
+      );
+    }
+    return (
+      placement: placement,
+      identity: buildVideoDownloadBackendIdentity(
+        config: placement.config,
+        resolvedBackend: placement.backend,
+        embeddedInstallationId: installationId,
+      ),
     );
   }
+
+  /// 新任务的落点身份（[_videoDownloadPlacement] 的身份部分）。
+  Future<VideoDownloadBackendIdentity> _currentVideoDownloadBackendIdentity(
+    QbConnectionConfig config,
+    PreferencesRepository prefs,
+  ) async => (await _videoDownloadPlacement(config, prefs)).identity;
 
   /// 当前新任务的落点：后端实例身份 + 此刻设置里的投放分类。UI 只保存此快照，
   /// 流水线执行时还会再次对比 kind/profile/fingerprint，配置切换后不会被另一
@@ -10438,8 +10446,8 @@ class AppModel
         subscriptionWorkerId:
             'video-sub-${generateVideoDownloadInstallationId()}',
         pollInterval: const Duration(seconds: 5),
-        backendResolver: (VideoDownloadJobRow job) =>
-            _resolveVideoDownloadBackend(job, prefs, backend),
+        backendResolver: (VideoDownloadJobRow _) =>
+            _resolveVideoDownloadBackend(prefs, backend),
         scrapeCoordinator: scrape,
         subtitleSource: FixedVideoSubtitleRegistrySource(subtitles),
         subtitleLanguages: () => subtitleLanguages,
@@ -10635,26 +10643,36 @@ class AppModel
     });
   }
 
+  /// 管线的后端解析（[_resolveVideoDownloadBackend]）的测试入口。
+  @visibleForTesting
+  Future<VideoDownloadBackendBinding?> resolveVideoDownloadBackendForTesting(
+    VideoDownloadBackendCache cache,
+  ) => _resolveVideoDownloadBackend(prefsRepo, cache);
+
+  /// 管线认领任务时取的后端：与新任务落点身份同一个落点（[_videoDownloadPlacement]）。
+  /// 任务该不该交给它由管线按身份指纹核对。
   Future<VideoDownloadBackendBinding?> _resolveVideoDownloadBackend(
-    VideoDownloadJobRow job,
     PreferencesRepository prefs,
     VideoDownloadBackendCache cache,
   ) async {
     final QbConnectionConfig config = effectiveTorrentConfig(
       prefs.qbConnectionConfig,
     );
-    final VideoDownloadBackendIdentity identity;
+    final _VideoDownloadPlacement placed;
     try {
-      identity = await _currentVideoDownloadBackendIdentity(config, prefs);
+      placed = await _videoDownloadPlacement(config, prefs);
     } on VideoDownloadBackendUnavailable catch (error) {
       throw VideoDownloadPipelineActionRequired(error.message);
     }
+    final VideoDownloadBackendIdentity identity = placed.identity;
+    // 取后端与身份同一个落点（配置已定成具体后端，`auto` 翻转时键随之变）；任务是否属于
+    // 这台后端由管线按身份指纹核对，不靠取后端时拒绝回退。
     final String cacheKey =
-        '${encodeQbConnectionConfig(config)}\u0000'
+        '${encodeQbConnectionConfig(placed.placement.config)}\u0000'
         '${identity.fingerprint}';
     final TorrentBackend? backend = cache.resolve(
       cacheKey,
-      () => _torrentBackends.exact(config),
+      placed.placement.open,
     );
     if (backend == null) return null;
     final List<VideoDownloadPathMapping> mappings =
@@ -11614,12 +11632,14 @@ class AppModel
   /// 真会话由 [_ensureEmbeddedTorrentHost] 在要下载时才建。
   bool get isEmbeddedTorrentRuntimeAvailable =>
       _embeddedTorrentHost != null ||
-      (supportsEmbeddedTorrent && probeEmbeddedTorrentRuntime());
+      (supportsEmbeddedTorrent && probeEmbeddedTorrentCapabilities() != null);
 
-  /// DLL 探测本体（只加载引擎、不建 session、结果由宿主缓存）。单独成方法只为
-  /// 让测试在没有原生库的环境里替换掉它。
+  /// DLL 探测本体（只加载引擎、不建 session、结果由宿主缓存）：可加载时带回能力位，
+  /// 不可加载 → null。「运行库在不在」与「能力快照」都只从这一处来，单独成方法只为让
+  /// 测试在没有原生库的环境里替换掉它（两者不会一真一假）。
   @protected
-  bool probeEmbeddedTorrentRuntime() => EmbeddedTorrentHost.probeAvailable();
+  EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities() =>
+      EmbeddedTorrentHost.probeCapabilities();
 
   /// 下载服务是否已为内置引擎备好落盘路径（下载根 + resume 目录），且本进程没有
   /// 为数据根迁移把引擎释放掉。与 [_embeddedTorrentHostCapabilities] 同一判据：
@@ -16746,6 +16766,12 @@ String youtubeMineAbortMessage(String? abortReason) {
 }
 
 /// 内置引擎会话的 resume 落盘口（[EmbeddedTorrentHostClient.saveResumeSnapshot] 的形状）。
+/// 本机当前落点后端与按它建的身份（[AppModel._videoDownloadPlacement]）。
+typedef _VideoDownloadPlacement = ({
+  TorrentBackendPlacement placement,
+  VideoDownloadBackendIdentity identity,
+});
+
 typedef EmbeddedResumeSnapshotSaver = Future<int?> Function({bool force});
 
 /// 「某一代要下载流水线运行时」的登记项：那一代、它开始时的偏好仓库、它的启动 / 重建队列。

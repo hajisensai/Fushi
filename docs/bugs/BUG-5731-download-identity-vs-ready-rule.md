@@ -13,9 +13,23 @@
   `readyVideoDownloadBackend`、服务端 `_resolveEngine`（`_identity` 由它的结果派生）都只调它；构造面板 / 旧下载服务
   后端的 `TorrentBackendFactory.forEnqueue` 在显式内置不可用时给 `UnavailableTorrentBackend`（探测如实报不可用），
   不再悄悄改问 qB。能力快照在 app 端也收成一份（`_torrentBackends.availability`）。
-  集成方代为拍板（用户可见变化，见 PR #4758 正文）：app 显式内置 + 运行库缺失 + 配了 qB 时，「添加任务」从
-  「放行后提交失败」变成「入口直接提示后端不可用」；auto + 运行库缺失 + 配了 qB 时，新任务从「提交失败」变成落到 qB。
+  复审补修（同一类：「本机当前后端」在 app 里仍有两份解析）：落点身份按落点规则、管线认领任务时取后端却按
+  `resolveTorrentBackendExact`（连 `auto` 也不回退），而 app 交进去的配置是原样的 `auto`。`auto` + 内置不可用 +
+  配了 qB 时就绪判据放行、任务按 qB 身份落库，管线取后端拿到 null、任务刚建就卡在「原后端没配置」。现在引擎的
+  `TorrentBackendFactory.placement` 是唯一解析结果：按落点规则定出具体后端、把配置定成这个具体后端（与服务端
+  `_qbConfig` 一样，`auto` 不原样流到下游），并按同一份能力快照构造后端；app 的落点身份、管线取后端
+  （`_resolveVideoDownloadBackend`）、旧任务迁移的认领都从它派生（`AppModel._videoDownloadPlacement`）。防止
+  认领到别的后端靠管线 `_validateBackendBinding` 的身份指纹比对，不靠取后端时拒绝回退；`exact` 只剩「借给已配对
+  设备」一处用。没有落点时的报错收成 `throwNoVideoDownloadPlacement`，`buildVideoDownloadBackendIdentity` 去掉了
+  `embeddedAvailable` 开关。app 的能力快照与「运行库在不在」也同出一处可覆写的探测
+  `probeEmbeddedTorrentCapabilities`。
+  用户可见变化见拍板台条目 `review-n4-backend-placement`（集成方登记）：app 显式内置 + 运行库缺失 + 配了 qB 时，
+  「添加任务」从「放行后提交失败」变成「入口直接提示后端不可用」，任务面板 / 改名 / 整理不再改问 qB；auto + 运行库
+  缺失 + 配了 qB 时，新任务落到 qB 并能正常下载（以前入口直接拒绝）。
 - **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/torrent/torrent_backend_selection_test.dart`
-  （落点 / 投递 / 工厂三层）、`packages/fushi_server/test/download_host_engine_resolution_test.dart`
+  （落点 / 投递 / 工厂三层，含 `placement` 定成具体后端）、`fushi/test/models/video_download_backend_placement_test.dart`
+  （app 层：auto + 内置不可用 + 配了 qB 时就绪判据、`currentVideoDownloadBackendTarget()` 与管线后端解析给出同一个
+  qB、binding 非空；显式内置不可用三处一致报不可用）、`packages/fushi_server/test/download_host_engine_resolution_test.dart`
   （显式 embedded + 无库 + 配了 qB → 不起下载后端；auto 退 qB）。
-- **备注**：拍板台条目待集成方补登（本会话没有拍板台写入凭据），内容见 PR #4758 正文「待拍板」。
+- **备注**：拍板台条目 `review-n4-backend-placement` 由集成方补登（实现会话没有拍板台写入凭据），内容见 PR #4758
+  正文「待拍板」。

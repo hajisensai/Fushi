@@ -14,8 +14,15 @@
 ///   （qB 要有合法地址、互联设备要已选定）才算；没配好 → null。新任务落点身份、就绪判据、
 ///   能力位、服务端启动解析都只看它（BUG-5731：落点与就绪以前各按一条规则算，选内置但
 ///   运行库缺失、配了 qB 时一个放行一个抛错）。
-/// - [resolveTorrentBackendExact]：认领**已有**任务（旧任务迁移、借给已配对设备）
-///   时只认配置解析出的那个后端，连 `auto` 也不回退——回退会把任务认领到另一台后端上。
+/// - [resolveTorrentBackendExact]：借给已配对设备的后端只认配置解析出的那一个，连 `auto`
+///   也不回退（对端问的是「这台设备选的引擎」，不借一台它没选的）。
+///
+/// 本机「当前后端」只有一份解析结果：[TorrentBackendFactory.placement]。它按落点规则定出
+/// 具体后端、把配置定成这个具体后端（`auto` 不原样流到下游），并按同一份能力快照构造
+/// 后端；app 的新任务落点身份、管线认领任务时取后端、旧任务迁移都从这一个值派生
+/// （BUG-5731 复审：落点按落点规则、取后端按 exact 规则时，`auto` + 内置不可用 + 配了 qB
+/// 会让任务按 qB 身份落库、管线却取不到后端而卡死）。防止把任务认领到别的后端上靠管线
+/// 的身份指纹比对，不靠取后端时拒绝回退。
 ///
 /// 与设计系统无关的纯 Dart 层（引擎包，不依赖 Flutter）。
 library;
@@ -191,6 +198,26 @@ final class TorrentBackendFactory {
     return _build(kind, config, capabilities);
   }
 
+  /// 本机当前的落点后端（[resolveTorrentBackendForPlacement]）；没配好任何能接任务的
+  /// 后端 → null。返回值里的配置已定成具体后端，建身份、算缓存键、构造后端都用它，
+  /// 构造读的是与选择同一份能力快照。
+  TorrentBackendPlacement? placement(QbConnectionConfig config) {
+    final EmbeddedTorrentHostCapabilities? capabilities = embedded.supported
+        ? embedded.capabilities
+        : null;
+    final String? kind = resolveTorrentBackendForPlacement(
+      config,
+      _availability(capabilities),
+    );
+    if (kind == null) return null;
+    final QbConnectionConfig pinned = config.copyWith(backend: kind);
+    return TorrentBackendPlacement._(
+      backend: kind,
+      config: pinned,
+      open: () => _build(kind, pinned, capabilities),
+    );
+  }
+
   /// 可借给已配对设备的那个后端（[resolveTorrentBackendExact]）此刻的能力：内置引擎读
   /// DLL 能力位（不建会话、不起 isolate），外接 qB 能力齐全；没有可借的 → null。选择与
   /// 能力读同一份快照。
@@ -214,7 +241,8 @@ final class TorrentBackendFactory {
     };
   }
 
-  /// 认领已有任务用的后端（[resolveTorrentBackendExact]）；没有 → null。
+  /// 可借给已配对设备的后端（[resolveTorrentBackendExact]）；没有 → null。本机自己的
+  /// 任务取后端走 [placement]。
   TorrentBackend? exact(QbConnectionConfig config) {
     final EmbeddedTorrentHostCapabilities? capabilities = embedded.supported
         ? embedded.capabilities
@@ -256,6 +284,26 @@ final class TorrentBackendFactory {
         );
     }
   }
+}
+
+/// 本机当前落点后端的唯一解析结果（[TorrentBackendFactory.placement]）。
+final class TorrentBackendPlacement {
+  const TorrentBackendPlacement._({
+    required this.backend,
+    required this.config,
+    required TorrentBackend Function() open,
+  }) : _open = open;
+
+  /// 具体后端名（`embedded` / `qbittorrent` / `fushi_host`，不会是 `auto`）。
+  final String backend;
+
+  /// 定成 [backend] 的配置（`backend` 字段已是具体后端）。
+  final QbConnectionConfig config;
+
+  final TorrentBackend Function() _open;
+
+  /// 构造这个后端（与选择同一份能力快照）；调用方用完 `close()`。
+  TorrentBackend open() => _open();
 }
 
 /// 问到一个此刻不可用的后端（显式选的内置引擎缺运行库 / 下载服务还没备好路径）时给的

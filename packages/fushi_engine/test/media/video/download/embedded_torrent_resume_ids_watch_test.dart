@@ -13,6 +13,7 @@ const String _hash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 VideoDownloadJobRow _job({
   double stageProgress = 0,
   String lifecycle = VideoDownloadJobLifecycle.active,
+  int? targetSourceId,
 }) => VideoDownloadJobRow(
   jobId: 'job-1',
   resourceProvider: 'nyaa:default',
@@ -33,7 +34,7 @@ VideoDownloadJobRow _job({
   backendProfileId: 'default',
   fingerprint: 'embedded-test',
   category: 'fushi-video',
-  targetSourceId: null,
+  targetSourceId: targetSourceId,
   collectionId: null,
   organizationPolicy: 'library',
   subtitlePolicy: 'bestEffort',
@@ -89,6 +90,38 @@ void main() {
     await pumpEventQueue();
     expect(emitted, hasLength(3));
     expect(emitted.last, isEmpty);
+  });
+
+  test('BUG-2776：已完成任务的来源被删，发出不含它的集合', () async {
+    final int sourceId = await db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        label: 'Anime',
+        mediaKind: 'video',
+        rootPath: '/library/anime',
+        createdAt: 1,
+      ),
+    );
+    await db.upsertVideoDownloadJob(
+      _job(
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        targetSourceId: sourceId,
+      ).toCompanion(false),
+    );
+    final List<Set<String>> emitted = <Set<String>>[];
+    final StreamSubscription<Set<String>> sub = watchEmbeddedTorrentResumeIds(
+      db,
+    ).listen(emitted.add);
+    addTearDown(sub.cancel);
+    await pumpEventQueue();
+    expect(emitted, <Set<String>>[
+      <String>{_hash},
+    ], reason: '来源在：完成的受管任务继续做种');
+
+    await db.deleteMediaSource(sourceId);
+    await pumpEventQueue();
+    expect(emitted, hasLength(2), reason: '删来源改变了保留集合，必须通知宿主');
+    expect(emitted.last, isEmpty, reason: '来源已删的完成种子不再保留');
+    expect(emitted.last, await loadEmbeddedTorrentResumeIds(db));
   });
 
   test('与 loadEmbeddedTorrentResumeIds 同一判据', () async {

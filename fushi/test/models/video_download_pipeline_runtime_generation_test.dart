@@ -24,6 +24,8 @@ import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
+    show EmbeddedTorrentHostCapabilities;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
@@ -157,7 +159,7 @@ class _PipelineAppModel extends AppModel {
 
   /// 测试机上没有内置引擎的原生库。
   @override
-  bool probeEmbeddedTorrentRuntime() => false;
+  EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities() => null;
 
   @override
   Future<void> initialise() async {

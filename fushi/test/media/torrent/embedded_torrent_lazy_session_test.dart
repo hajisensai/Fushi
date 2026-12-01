@@ -122,20 +122,29 @@ void main() {
         'EmbeddedTorrentHostCapabilities? _embeddedTorrentHostCapabilities()',
       );
       expect(
-        capabilities.contains('isEmbeddedTorrentRuntimeAvailable'),
+        capabilities.contains('probeEmbeddedTorrentCapabilities()'),
         isTrue,
         reason: 'BUG-1053：就绪判定若仍要求 session 存在，启动就又得开 session',
       );
+      // 运行库判据与能力快照同出一处探测（可覆写的那一个）：测试替换探测时两者不会
+      // 一真一假。
       final String runtime = _expressionBodyMember(
         appModel,
         'bool get isEmbeddedTorrentRuntimeAvailable',
       );
-      expect(runtime.contains('probeEmbeddedTorrentRuntime()'), isTrue);
+      expect(runtime.contains('probeEmbeddedTorrentCapabilities()'), isTrue);
       final String probe = _expressionBodyMember(
         appModel,
-        'bool probeEmbeddedTorrentRuntime()',
+        'EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities()',
       );
-      expect(probe.contains('EmbeddedTorrentHost.probeAvailable()'), isTrue);
+      expect(probe.contains('EmbeddedTorrentHost.probeCapabilities()'), isTrue);
+      expect(
+        maskCommentsAndStrings(
+          capabilities,
+        ).contains('EmbeddedTorrentHost.probeCapabilities()'),
+        isFalse,
+        reason: '能力快照不得绕过可覆写的探测直接问静态宿主',
+      );
     });
 
     test('运行库判据只看 DLL，不掺下载服务是否已备好路径', () {
