@@ -97,6 +97,19 @@ final Map<RegExp, Map<String, String>> _storageWrites =
         'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
         'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
       },
+      // 复习同步位置偏好（关掉的位置 / 加密密钥，按位置身份 `interconnect:<host 键>` 记）：
+      // 读改写只经 PreferencesRepository._updateSrsLocation（互联位置经
+      // _srsLocationIdIn 收 HostKeyedScope 规范化）。
+      RegExp(
+        r"\bkSrsDisabledLocationsPrefKey\b|\bkSrsLocationKeysPrefKey\b|"
+        r"\bsrsDisabledLocationsKey\b|\bsrsLocationKeysKey\b|"
+        r"'srs_sync2_disabled_locations'|'srs_sync2_location_keys'",
+      ): <String, String>{
+        'fushi/lib/src/models/preferences_repository.dart':
+            '_updateSrsLocation：互联位置经 _srsLocationIdIn（收 HostKeyedScope）规范化',
+        'fushi/lib/src/sync/host_keyed_state.dart': '偏好键定义处 / 键归并',
+        'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
+      },
       // 有声书版本记录（sourceId 里带 host 键）只在存储里造；不分 host 的写口只在存储文件
       // 里用（recordRemoteAudiobookPackageDownload 按「有没有 host」分流）。
       RegExp(
@@ -124,6 +137,7 @@ final Map<String, List<RegExp>> _scopedWrites = <String, List<RegExp>>{
   ],
   'fushi/lib/src/models/preferences_repository.dart': <RegExp>[
     RegExp(r'\b_putHiddenRemoteBook\(\s*HostKeyedScope\? scope\b'),
+    RegExp(r'\b_srsLocationIdIn\(\s*HostKeyedScope scope\b'),
   ],
   'fushi/lib/src/sync/remote_audiobook_revision_store.dart': <RegExp>[
     RegExp(r'\brecordHostedRevision\(\s*HostKeyedScope scope\b'),
@@ -137,6 +151,10 @@ _users = <String, ({Set<String> states, String why})>{
   'fushi/lib/src/models/app_model.dart': (
     states: <String>{'remoteDictionaryCatalog', 'sessionIdentity'},
     why: '词典来源名按目录 host 键；查词对端按身份分组',
+  ),
+  'fushi/lib/src/models/preferences_repository.dart': (
+    states: <String>{'srsLocationPrefs'},
+    why: '复习同步位置偏好按规范化后的 host 键拼位置身份',
   ),
   'fushi/lib/src/pages/implementations/home_video_page.dart': (
     states: <String>{'videoRemoteCoverCache'},

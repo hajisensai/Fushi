@@ -1763,36 +1763,37 @@ class SyncRepository {
   /// - 写入前后两本身份账按 [hostKeyMerges] 算出要并的键（老 host 学到 / 认领到
   ///   真实 hostId、换了凭据、规范键随老地址增删而变），与配对事实同一事务落盘
   ///   （[mergeHostKeyedState]），任何一步失败都不落。
-  /// - [keepRowCredentials]：这次全局凭据的变化只是「最近一次配对的凭据」跟着变（链接
-  ///   配对一台 host），不是在说别的行也改用它——先把行内凭据为空、靠旧全局凭据鉴权的
-  ///   行实体化为行内旧凭据（[pinFallbackCredential]），再交给 [urls]。它们的身份与鉴权
-  ///   都不变，不会按凭据相等被认领成刚配对的那台、把另一台 host 的状态并过去。用户手贴
-  ///   全局凭据（[overrideFushiClientToken]）是显式覆盖，不走这条。
-  /// - [urls] 返回同一个实例、[token] 与现值相同 = 不写盘。
+  /// - [issue]（链接配对签发凭据，与 [urls] 二选一）拿到写入前的地址列表与全局凭据——
+  ///   「同一台 host」按写入前的身份账判（[applyIssuedInterconnectToken]）；它认定的
+  ///   「锚点写入前的身份就是这台 host」（[HostCredentialIssue.reissued]）交给
+  ///   [hostKeyMerges]，凭据与按 host 记账的状态按同一个判定走。
+  /// - [urls] / [issue] 返回同一个实例、[token] 与现值相同 = 不写盘。
   Future<List<FushiClientUrl>> _updatePairing({
     List<FushiClientUrl> Function(List<FushiClientUrl> current)? urls,
+    HostCredentialIssue<FushiClientUrl> Function(
+      List<FushiClientUrl> current,
+      String? currentToken,
+    )?
+    issue,
     (String?,)? token,
-    bool keepRowCredentials = false,
   }) async {
+    assert(urls == null || issue == null, 'urls 与 issue 二选一');
     final (List<FushiClientUrl> after, bool changed) = await _db.transaction(
       () async {
         final List<FushiClientUrl> before = await getFushiClientUrls();
         final String? beforeToken = await getFushiClientToken();
         final String? afterToken = token == null ? beforeToken : token.$1;
-        final List<FushiClientUrl> base = keepRowCredentials
-            ? pinFallbackCredential<FushiClientUrl>(
-                before,
-                from: beforeToken,
-                to: afterToken,
-                withCredential: (FushiClientUrl u, String credential) =>
-                    u.copyWith(token: credential),
-              )
-            : before;
-        final List<FushiClientUrl> after = urls == null
-            ? base
+        final HostCredentialIssue<FushiClientUrl>? issued = issue?.call(
+          before,
+          beforeToken,
+        );
+        final List<FushiClientUrl> edited =
+            issued?.rows ?? urls?.call(before) ?? before;
+        final List<FushiClientUrl> after = identical(edited, before)
+            ? before
             : inheritInterconnectLookupDisabled(
-                base,
-                urls(base),
+                before,
+                edited,
                 fallbackToken: afterToken,
               );
         final bool urlsChanged = !identical(after, before);
@@ -1808,6 +1809,7 @@ class SyncRepository {
               before,
               fallbackToken: beforeToken,
             ),
+            reissued: issued?.reissued,
           ),
         );
         return (after, true);
@@ -1990,9 +1992,9 @@ class SyncRepository {
   ///
   /// 两处都写的理由：地址行上的 token 让「多台对端各自一份凭据」成立（这是本 bug
   /// 的根因修复）；全局键继续维持，是给之后手动补的、行内没有凭据的同 host 备用地址
-  /// 用的。全局键这一变只是「最近一次配对的凭据」跟着变：写入前就靠旧全局键鉴权的行
-  /// 先实体化为行内旧凭据（`keepRowCredentials`），身份与鉴权都不随之漂移——否则另一
-  /// 台老 host 的行会 401，且按凭据相等被认领成这台，把它的状态并过来（批 3 B5 复审）。
+  /// 用的。全局键这一变只是「最近一次配对的凭据」跟着变：别的 host 上靠旧全局键鉴权的
+  /// 行实体化为行内旧凭据，这台 host 的全部行（按写入前的身份账判，含被认领进来的老行）
+  /// 换上新凭据，见 [applyIssuedInterconnectToken]（批 3 B5 复审）。
   ///
   /// [url] 不在列表里时只写全局键（配对流程会在此之前把地址 append 进去，正常路径
   /// 不会走到；防御性处理避免凭据丢失）。
@@ -2011,15 +2013,16 @@ class SyncRepository {
     bool reassignOwner = false,
   }) async {
     await _updatePairing(
-      urls: (List<FushiClientUrl> urls) => applyIssuedInterconnectToken(
-        urls,
-        url: url,
-        token: token,
-        hostId: hostId,
-        reassignOwner: reassignOwner,
-      ),
+      issue: (List<FushiClientUrl> urls, String? currentToken) =>
+          applyIssuedInterconnectToken(
+            urls,
+            url: url,
+            token: token,
+            fallbackToken: currentToken,
+            hostId: hostId,
+            reassignOwner: reassignOwner,
+          ),
       token: (token,),
-      keepRowCredentials: true,
     );
   }
 

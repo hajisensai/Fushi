@@ -312,9 +312,12 @@ Future<void> _mergeAudiobookRevisions(
 /// - 关掉的位置（[kSrsDisabledLocationsPrefKey]）：任一旧键或规范键关着 → 规范键关着。
 ///   这个清单只记「关」，规范键不在里面不代表用户在那里选过「开」；宁可多关一个（用户
 ///   在复习同步页一键打开），也不把整个复习库传给用户明确关掉的 host。
-/// - 加密密钥（[kSrsLocationKeysPrefKey]）：规范键已有密钥 → 以它为准，旧键的删掉；没有
-///   → 旧键名下的密钥都相同才搬过去，彼此不同（来源不可考）→ 都不搬，下一轮按「需要
-///   口令」请用户重新输入，不拿可能错的密钥去解另一份数据。
+/// - 加密密钥（[kSrsLocationKeysPrefKey]）：旧键名下的密钥彼此相同、且规范键下没有密钥
+///   或就是同一把 → 搬到规范键（旧键的条目随之去掉）。否则（旧键之间不一致、或规范键下
+///   另有一把）是冲突：**不搬也不删**，旧位置身份下的条目原样留着。密钥是设备本地凭据，
+///   不进备份，删了就找不回来；规范键下那把未必是对的，留着旧的，用户还能从这份偏好里
+///   找回。读侧只认规范键，留着的旧条目不会被拿去解别的数据；规范键下没有密钥时下一轮
+///   按「需要口令」请用户输入。
 ///
 /// 待忘清单（`srs_sync2_forget_pending`）只记文件夹位置（`folder:<id>`，见
 /// `PreferencesRepository.removeSrsFolderLocation`），不含互联位置，不在这里搬。
@@ -359,17 +362,23 @@ Future<void> _mergeSrsLocationPrefs(
   if (keys != null) {
     bool changed = false;
     for (int variant = 0; variant < intoIds.length; variant++) {
-      final Set<String> candidates = <String>{};
-      Object? carried;
-      for (final List<String> ids in fromIds) {
-        if (!keys.containsKey(ids[variant])) continue;
-        final Object? value = keys.remove(ids[variant]);
-        changed = true;
-        if (candidates.add(jsonEncode(value))) carried = value;
+      final String into = intoIds[variant];
+      final List<String> found = <String>[
+        for (final List<String> ids in fromIds)
+          if (keys.containsKey(ids[variant])) ids[variant],
+      ];
+      if (found.isEmpty) continue;
+      final Set<String> distinct = <String>{
+        for (final String id in found) jsonEncode(keys[id]),
+        if (keys.containsKey(into)) jsonEncode(keys[into]),
+      };
+      // 冲突：不搬也不删（见上）。
+      if (distinct.length != 1) continue;
+      keys[into] ??= keys[found.first];
+      for (final String id in found) {
+        keys.remove(id);
       }
-      if (candidates.length == 1 && !keys.containsKey(intoIds[variant])) {
-        keys[intoIds[variant]] = carried;
-      }
+      changed = true;
     }
     if (changed) {
       await db.setPrefTyped<String>(kSrsLocationKeysPrefKey, jsonEncode(keys));

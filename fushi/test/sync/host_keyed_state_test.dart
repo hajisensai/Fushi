@@ -16,6 +16,8 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/profile/profile_document.dart'
     show kProfileSettingCategoryRemoteDictionaryMeta;
+import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart'
+    show SrsKdf, SrsLocationKey;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteBookInfo;
 import 'package:fushi_engine/sync/host_identity.dart';
@@ -336,7 +338,7 @@ void main() {
     });
   });
 
-  group('链接配对另一台 host（全局凭据随之改变）', () {
+  group('链接配对（全局凭据随之改变）', () {
     const String m1Lan = 'http://192.168.1.10:8765';
     const String m1Wan = 'http://m1.ddns.net:8765';
     const String xUrl = 'https://192.168.1.20:8766';
@@ -379,6 +381,78 @@ void main() {
         ),
         isEmpty,
       );
+    });
+
+    test('重配同一台 host：被认领的备用地址换上新凭据，身份仍是这台', () async {
+      // S1：LAN 行带 hostId、行内 T1；WAN 是手填地址、行内凭据为空、靠全局键 T1。
+      const String lan = 'https://192.168.1.10:8766';
+      const String wan = 'http://m1.ddns.net:8765';
+      await sync.setFushiClientUrls(const <FushiClientUrl>[
+        FushiClientUrl(
+          url: lan,
+          hostId: hostId,
+          fingerprintSha256: 'aa:bb',
+          token: 'T1',
+        ),
+        FushiClientUrl(url: wan),
+      ]);
+      await sync.setFushiClientToken('T1');
+      await seedAll(hostId);
+      expect(
+        (await sync.getHostIdentityBook()).identityOf(
+          (await sync.getFushiClientUrls())[1],
+        ),
+        const HostIdentity.hostId(hostId),
+      );
+
+      await sync.setFushiClientTokenForUrl(lan, 'T2', hostId: hostId);
+
+      final List<FushiClientUrl> rows = await sync.getFushiClientUrls();
+      expect(
+        <String, String?>{for (final FushiClientUrl u in rows) u.url: u.token},
+        <String, String?>{lan: 'T2', wan: 'T2'},
+        reason: 'host 重新配对即作废 T1：备用地址不能还拿着它',
+      );
+      final HostIdentityBook<FushiClientUrl> book = await sync
+          .getHostIdentityBook();
+      expect(book.identityOf(rows[1]), const HostIdentity.hostId(hostId));
+      expect(book.hosts, <HostIdentity>[const HostIdentity.hostId(hostId)]);
+      await expectAllUnder(hostId);
+    });
+
+    test('重配一台只有老地址的 host：两条地址都归它，状态与基线槽跟过去', () async {
+      // S2：两条老地址靠共享口令 S 鉴权（一个凭据作用域，规范键是字典序最小那条）。
+      const String lan = 'http://a-lan:8765';
+      const String wan = 'http://b-wan:8765';
+      final String sSlot = remoteScopedKey(
+        logical,
+        HostIdentity.credentialTagOf('S'),
+      );
+      await sync.setFushiClientUrls(const <FushiClientUrl>[
+        FushiClientUrl(url: lan),
+        FushiClientUrl(url: wan),
+      ]);
+      await sync.setFushiClientToken('S');
+      await seedAll(lan);
+      await db.setSyncBaseline('book-1', sSlot, 7);
+
+      await sync.setFushiClientTokenForUrl(lan, 'T2', hostId: hostId);
+
+      final List<FushiClientUrl> rows = await sync.getFushiClientUrls();
+      expect(
+        <String, String?>{for (final FushiClientUrl u in rows) u.url: u.token},
+        <String, String?>{lan: 'T2', wan: 'T2'},
+      );
+      final HostIdentityBook<FushiClientUrl> book = await sync
+          .getHostIdentityBook();
+      expect(book.hosts, <HostIdentity>[
+        const HostIdentity.hostId(hostId),
+      ], reason: '同一台机器不显示成两台');
+      await expectAllUnder(hostId);
+      expect(await db.getSyncBaselinesForDimension(hostSlot), <String, int>{
+        'book-1': 7,
+      });
+      expect(await db.getSyncBaselinesForDimension(sSlot), isEmpty);
     });
 
     test('手贴全局凭据是显式覆盖：同一次写入清掉行内凭据', () async {
@@ -460,7 +534,7 @@ void main() {
       });
     });
 
-    test('新旧位置身份并存：密钥以规范键为准，旧键的删掉', () async {
+    test('新旧位置身份并存且密钥不同：不搬也不删，旧条目原样留着', () async {
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
         FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
@@ -476,11 +550,32 @@ void main() {
       await sync.settleHostKeys();
 
       expect(await locationKeys(), <String, Object?>{
+        'interconnect:http://ddns:8765': <String, Object?>{'k': 'old'},
         'interconnect:$hostId': <String, Object?>{'k': 'canonical'},
+      }, reason: '密钥是设备本地凭据，删了就找不回来');
+    });
+
+    test('新旧位置身份下是同一把密钥：旧条目并掉', () async {
+      await rawPairing(const <FushiClientUrl>[
+        FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
+        FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+      ]);
+      await db.setPrefTyped<String>(
+        kSrsLocationKeysPrefKey,
+        jsonEncode(<String, Object?>{
+          'interconnect:http://ddns:8765': <String, Object?>{'k': 'same'},
+          'interconnect:$hostId': <String, Object?>{'k': 'same'},
+        }),
+      );
+
+      await sync.settleHostKeys();
+
+      expect(await locationKeys(), <String, Object?>{
+        'interconnect:$hostId': <String, Object?>{'k': 'same'},
       });
     });
 
-    test('多个旧键的密钥彼此不同：来源不可考，都不搬', () async {
+    test('多个旧键的密钥彼此不同：来源不可考，不搬也不删', () async {
       // b 的旧口径别名有两个：原样地址（带结尾 /）与地址伪 id。
       await rawPairing(const <FushiClientUrl>[
         FushiClientUrl(url: 'http://b:8765/', token: 'tk'),
@@ -500,8 +595,101 @@ void main() {
 
       await sync.settleHostKeys();
 
-      expect(await locationKeys(), isEmpty);
+      expect(await locationKeys(), <String, Object?>{
+        'interconnect:http://b:8765': <String, Object?>{'k': 'one'},
+        'interconnect:http://b:8765/': <String, Object?>{'k': 'two'},
+      });
       expect(await disabled(), <String>{'interconnect:http://a:8765'});
+    });
+
+    SrsLocationKey key(String hex, {bool pending = false}) => SrsLocationKey(
+      keyHex: hex,
+      kdf: SrsKdf(saltHex: '00' * 16),
+      pendingEnable: pending,
+    );
+
+    Future<Map<String, SrsLocationKey>> storedKeys() async {
+      final PreferencesRepository fresh = PreferencesRepository(db);
+      await fresh.loadFromDb();
+      return fresh.srsLocationKeys;
+    }
+
+    test('写入方拿着已被并走的位置身份：开关与密钥落到规范键下', () async {
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await prefs.loadFromDb();
+      await rawPairing(const <FushiClientUrl>[
+        FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
+        FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+      ]);
+      await sync.settleHostKeys();
+
+      // 复习页 / 调度器在归并前算好的位置身份（DDNS 老地址的地址伪 id）。
+      await prefs.setSrsLocationEnabled('interconnect:http://ddns:8765', false);
+      await prefs.setSrsLocationKey(
+        'obfuscated:interconnect:http://ddns:8765',
+        key('aa', pending: true),
+      );
+
+      expect(await disabled(), <String>{'interconnect:$hostId'});
+      expect(prefs.srsDisabledLocations, <String>{'interconnect:$hostId'});
+      expect((await storedKeys()).keys, <String>[
+        'obfuscated:interconnect:$hostId',
+      ]);
+
+      await prefs.setSrsLocationEnabled('interconnect:http://ddns:8765', true);
+      expect(await disabled(), isEmpty);
+    });
+
+    test('标「已生效」只认库里现存的同一把密钥', () async {
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await prefs.loadFromDb();
+      await rawPairing(const <FushiClientUrl>[
+        FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
+        FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
+      ]);
+      await prefs.setSrsLocationKey('interconnect:$hostId', key('bb'));
+
+      // 调度器一轮开头读到的是另一把（旧位置身份下的 aa），回报时规范键下已是 bb。
+      await prefs.markSrsLocationKeyEnabled(
+        'interconnect:http://ddns:8765',
+        key('aa').enabled(),
+      );
+      expect((await storedKeys())['interconnect:$hostId']?.keyHex, 'bb');
+
+      await prefs.setSrsLocationKey(
+        'interconnect:$hostId',
+        key('bb', pending: true),
+      );
+      await prefs.markSrsLocationKeyEnabled(
+        'interconnect:http://ddns:8765',
+        key('bb').enabled(),
+      );
+      final SrsLocationKey? now = (await storedKeys())['interconnect:$hostId'];
+      expect(now?.keyHex, 'bb');
+      expect(now?.pendingEnable, isFalse);
+    });
+
+    test('已不在配对列表里的 host 不写；文件夹与本机目录照常写', () async {
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await prefs.loadFromDb();
+      await rawPairing(const <FushiClientUrl>[
+        FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
+      ]);
+      final String self = await sync.getOrCreateDeviceId();
+
+      await prefs.setSrsLocationEnabled('interconnect:gone-host', false);
+      await prefs.setSrsLocationKey('interconnect:gone-host', key('cc'));
+      expect(
+        await db.getPrefTyped<String>(kSrsDisabledLocationsPrefKey, ''),
+        isEmpty,
+      );
+      expect(await storedKeys(), isEmpty);
+
+      await prefs.setSrsLocationEnabled('folder:x', false);
+      await prefs.setSrsLocationEnabled('interconnect:$self', false);
+      await prefs.setSrsLocationKey('interconnect:$self', key('dd'));
+      expect(await disabled(), <String>{'folder:x', 'interconnect:$self'});
+      expect((await storedKeys()).keys, <String>['interconnect:$self']);
     });
   });
 

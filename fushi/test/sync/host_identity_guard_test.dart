@@ -76,7 +76,7 @@ const Map<String, ({int count, String why})> _allowed =
         why: '配对链接并组闸门：比较行标签与链接自带 hostId',
       ),
       'fushi/lib/src/sync/interconnect_peer_addresses.dart': (
-        count: 8,
+        count: 7,
         why: '配对写入层：学地址 / 并组 / 锚点认领 / ping 核对读写行标签',
       ),
       'fushi/lib/src/sync/remote_dictionary_catalog_service.dart': (

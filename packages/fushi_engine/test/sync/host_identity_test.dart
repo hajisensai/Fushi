@@ -15,6 +15,13 @@ final class _Row implements HostAddressFacts {
   final String? token;
 }
 
+_Row _withToken(_Row r, String c) => _Row(
+  r.url,
+  hostId: r.hostId,
+  fingerprintSha256: r.fingerprintSha256,
+  token: c,
+);
+
 void main() {
   group('HostIdentity.of', () {
     test('row with its own hostId is that host', () {
@@ -286,22 +293,21 @@ void main() {
         _Row('http://192.168.1.10:8765'),
         _Row('http://m1.ddns.net:8765'),
       ];
-      final List<_Row> pinned = pinFallbackCredential<_Row>(
-        before,
-        from: 'T1',
-        to: 'T2',
-        withCredential: (_Row r, String c) =>
-            _Row(r.url, hostId: r.hostId, token: c),
+      const _Row x = _Row(
+        'https://192.168.1.20:8766',
+        hostId: 'Hx',
+        fingerprintSha256: 'aa:bb',
       );
-      final List<_Row> after = <_Row>[
-        ...pinned,
-        const _Row(
-          'https://192.168.1.20:8766',
-          hostId: 'Hx',
-          fingerprintSha256: 'aa:bb',
-          token: 'T2',
-        ),
-      ];
+      final List<_Row> after = issueHostCredential<_Row>(
+        HostIdentityBook<_Row>(<_Row>[...before, x], fallbackToken: 'T1'),
+        <_Row>[...before, x],
+        anchor: 2,
+        credential: 'T2',
+        reportedHostId: 'Hx',
+        anchorDetached: false,
+        withCredential: _withToken,
+      );
+      expect(after.map((_Row r) => r.token), <String?>['T1', 'T1', 'T2']);
       final HostIdentityBook<_Row> a = HostIdentityBook<_Row>(
         after,
         fallbackToken: 'T2',
@@ -375,11 +381,14 @@ void main() {
       const List<_Row> rows = <_Row>[_Row('http://a', token: 'own')];
       expect(
         identical(
-          pinFallbackCredential<_Row>(
+          issueHostCredential<_Row>(
+            HostIdentityBook<_Row>(rows, fallbackToken: 'g'),
             rows,
-            from: 'g',
-            to: 'h',
-            withCredential: (_Row r, String c) => _Row(r.url, token: c),
+            anchor: null,
+            credential: 'h',
+            reportedHostId: null,
+            anchorDetached: false,
+            withCredential: _withToken,
           ),
           rows,
         ),
@@ -388,16 +397,131 @@ void main() {
       const List<_Row> bare = <_Row>[_Row('http://b')];
       expect(
         identical(
-          pinFallbackCredential<_Row>(
+          issueHostCredential<_Row>(
+            HostIdentityBook<_Row>(bare, fallbackToken: 'g'),
             bare,
-            from: 'g',
-            to: 'g',
-            withCredential: (_Row r, String c) => _Row(r.url, token: c),
+            anchor: null,
+            credential: 'g',
+            reportedHostId: null,
+            anchorDetached: false,
+            withCredential: _withToken,
           ),
           bare,
         ),
         isTrue,
       );
+    });
+
+    test('re-pairing a host moves its claimed fallback rows along', () {
+      // S1：LAN 行带 hostId H、行内 T1；WAN 是手填地址、行内凭据为空、靠全局键 T1
+      // （凭据相等被认领成 H）。经 LAN 重配拿到 T2：WAN 也换 T2，身份仍是 H。
+      const List<_Row> before = <_Row>[
+        _Row(
+          'https://lan:8766',
+          hostId: 'H',
+          fingerprintSha256: 'aa',
+          token: 'T1',
+        ),
+        _Row('http://wan.ddns:8765'),
+      ];
+      final HostIdentityBook<_Row> b = HostIdentityBook<_Row>(
+        before,
+        fallbackToken: 'T1',
+      );
+      expect(b.identityOf(before[1]), const HostIdentity.hostId('H'));
+      final List<_Row> after = issueHostCredential<_Row>(
+        b,
+        before,
+        anchor: 0,
+        credential: 'T2',
+        reportedHostId: 'H',
+        anchorDetached: false,
+        withCredential: _withToken,
+      );
+      expect(after.map((_Row r) => r.token), <String?>['T2', 'T2']);
+      final HostIdentityBook<_Row> a = HostIdentityBook<_Row>(
+        after,
+        fallbackToken: 'T2',
+      );
+      expect(a.identityOf(after[1]), const HostIdentity.hostId('H'));
+      expect(a.hosts, <HostIdentity>[const HostIdentity.hostId('H')]);
+    });
+
+    test('re-pairing a credential-scope host keeps all its addresses '
+        'together', () {
+      // S2：两条老地址靠共享口令 S 鉴权（一个凭据作用域）。经 LAN 重配拿到 hostId H 与
+      // T2：两条都换 T2、都归 H；账本键并进 H，不留在 WAN 那个残留的作用域下。
+      const List<_Row> before = <_Row>[
+        _Row('http://a-lan:8765'),
+        _Row('http://b-wan:8765'),
+      ];
+      final HostIdentityBook<_Row> b = HostIdentityBook<_Row>(
+        before,
+        fallbackToken: 'S',
+      );
+      final List<_Row> tagged = <_Row>[
+        const _Row('http://a-lan:8765', hostId: 'H'),
+        before[1],
+      ];
+      final List<_Row> after = issueHostCredential<_Row>(
+        b,
+        tagged,
+        anchor: 0,
+        credential: 'T2',
+        reportedHostId: 'H',
+        anchorDetached: false,
+        withCredential: _withToken,
+      );
+      expect(after.map((_Row r) => r.token), <String?>['T2', 'T2']);
+      final HostIdentityBook<_Row> a = HostIdentityBook<_Row>(
+        after,
+        fallbackToken: 'T2',
+      );
+      const HostIdentity h = HostIdentity.hostId('H');
+      expect(a.hosts, <HostIdentity>[h]);
+      final List<HostKeyMerge> merges = hostKeyMerges(a, before: b);
+      expect(merges.map((HostKeyMerge m) => m.into), <HostIdentity>[h]);
+      expect(merges.single.keys, contains('http://a-lan:8765'));
+      expect(
+        merges.single.baselineTags,
+        contains(b.identityOf(before[0])!.baselineTag),
+      );
+    });
+
+    test('a detached anchor does not reissue its former host', () {
+      const List<_Row> before = <_Row>[
+        _Row('https://x:1', hostId: 'Hold', token: 'old'),
+        _Row('https://y:1', hostId: 'Hold', token: 'old'),
+      ];
+      final List<_Row> after = issueHostCredential<_Row>(
+        HostIdentityBook<_Row>(before, fallbackToken: null),
+        <_Row>[const _Row('https://x:1', hostId: 'Hnew'), before[1]],
+        anchor: 0,
+        credential: 'new',
+        reportedHostId: 'Hnew',
+        anchorDetached: true,
+        withCredential: _withToken,
+      );
+      expect(after.map((_Row r) => r.token), <String?>['new', 'old']);
+    });
+
+    test('an anchor claimed by another hostId does not reissue that host', () {
+      // 锚点写入前凭凭据被认领成 H1，host 这次自报的却是 H2（认领判据不成立）：H1 的行
+      // 不换凭据，只实体化。
+      const List<_Row> before = <_Row>[
+        _Row('https://h1:1', hostId: 'H1', fingerprintSha256: 'aa', token: 'g'),
+        _Row('http://anchor:1'),
+      ];
+      final List<_Row> after = issueHostCredential<_Row>(
+        HostIdentityBook<_Row>(before, fallbackToken: 'g'),
+        before,
+        anchor: 1,
+        credential: 'new',
+        reportedHostId: 'H2',
+        anchorDetached: false,
+        withCredential: _withToken,
+      );
+      expect(after.map((_Row r) => r.token), <String?>['g', 'new']);
     });
 
     test('live keys are never merged away', () {

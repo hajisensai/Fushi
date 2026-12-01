@@ -34,6 +34,7 @@ void main() {
             fingerprintSha256: _fp,
             hostId: 'host-1',
             token: 'old',
+            fallbackToken: null,
             learned: true,
           ),
           const FushiClientUrl(
@@ -47,7 +48,7 @@ void main() {
         // 签发方必须证明自己就是这一行的归属 host（不报 hostId 会撞地址归属闸，
         // 见下方「V-A2」组）。
         hostId: 'host-1',
-      );
+      ).rows;
       expect(out.map((FushiClientUrl u) => u.token), <String?>[
         'new',
         'new',
@@ -66,8 +67,9 @@ void main() {
         ],
         url: 'https://my.example.cn:38765',
         token: 'new',
+        fallbackToken: null,
         hostId: 'host-1',
-      );
+      ).rows;
       expect(out[1].hostId, 'host-1');
       expect(out.map((FushiClientUrl u) => u.token), <String?>['new', 'new']);
     });
@@ -83,17 +85,23 @@ void main() {
         ],
         url: 'https://evil:38765',
         token: 'evil-token',
+        fallbackToken: null,
         hostId: 'host-1',
-      );
+      ).rows;
       expect(out[1].hostId, isNull);
       expect(out[0].token, 'old', reason: '绝不能把 token 改到另一台机器的地址上');
       expect(out[1].token, 'evil-token');
     });
 
-    test('url 不在列表里 → 原样返回', () {
+    test('url 不在列表里、没有靠全局键鉴权的行 → 原样返回', () {
       final List<FushiClientUrl> list = <FushiClientUrl>[_lan()];
       expect(
-        applyIssuedInterconnectToken(list, url: 'https://x:1', token: 't'),
+        applyIssuedInterconnectToken(
+          list,
+          url: 'https://x:1',
+          token: 't',
+          fallbackToken: null,
+        ).rows,
         same(list),
       );
     });
@@ -121,6 +129,7 @@ void main() {
           list,
           url: plain,
           token: 'b',
+          fallbackToken: null,
           hostId: 'B',
         ),
         throwsA(
@@ -142,7 +151,12 @@ void main() {
 
     test('v1 签发方没报 hostId → 同样冲突', () {
       expect(
-        () => applyIssuedInterconnectToken(rows(), url: plain, token: 'b'),
+        () => applyIssuedInterconnectToken(
+          rows(),
+          url: plain,
+          token: 'b',
+          fallbackToken: null,
+        ),
         throwsA(isA<InterconnectAddressOwnerConflict>()),
       );
     });
@@ -152,9 +166,10 @@ void main() {
         rows(),
         url: plain,
         token: 'b',
+        fallbackToken: null,
         hostId: 'B',
         reassignOwner: true,
-      );
+      ).rows;
       expect(out, hasLength(2));
       expect(out[0].url, plain);
       expect(out[0].hostId, 'B');

@@ -78,3 +78,20 @@ List<String> srsInterconnectLocationIds(String hostKey) {
   final String base = srsInterconnectDirectoryKey(hostKey);
   return <String>[base, '$kSrsObfuscatedDirectoryPrefix$base'];
 }
+
+/// 位置身份 [locationId] 是不是互联目录（`interconnect:<host 键>`，可带混淆前缀）：是 →
+/// 所连 host 的键与是否混淆；文件夹 / 云盘等别的位置 → null。[srsInterconnectLocationIds]
+/// 的反函数：`srsInterconnectLocationIds(hostKey)[obfuscated ? 1 : 0] == locationId`。
+({String hostKey, bool obfuscated})? srsInterconnectLocationOf(
+  String locationId,
+) {
+  final String prefix = srsInterconnectDirectoryKey('');
+  final bool obfuscated = locationId.startsWith(kSrsObfuscatedDirectoryPrefix);
+  final String rest = obfuscated
+      ? locationId.substring(kSrsObfuscatedDirectoryPrefix.length)
+      : locationId;
+  if (!rest.startsWith(prefix)) return null;
+  final String hostKey = rest.substring(prefix.length);
+  if (hostKey.isEmpty) return null;
+  return (hostKey: hostKey, obfuscated: obfuscated);
+}

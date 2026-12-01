@@ -50,34 +50,116 @@ String? hostAddressCredential(HostAddressFacts row, String? fallbackToken) {
   return null;
 }
 
-/// 全局配对凭据要从 [from] 换成 [to]、而这次换不是在说「别的行也改用 [to]」（链接配对一台
-/// host 时全局键随之改成新签发的凭据）：把行内凭据为空、靠 [from] 鉴权的行实体化为行内
-/// [from]，返回新列表；没有要改的行、或 [from] 为空 / 与 [to] 相同 → 原样返回 [rows]（同一
-/// 个实例）。
+/// [issueHostCredential] 的结果。
+@immutable
+final class HostCredentialIssue<T extends HostAddressFacts> {
+  const HostCredentialIssue(this.rows, {this.reissued});
+
+  /// 签发后的配对地址行；没有要改的行时就是传入的那个实例。
+  final List<T> rows;
+
+  /// 锚点写入前的身份——这次签发认定它就是锚点此后所在的那台 host，把它的全部行换上了
+  /// 新凭据（[issueHostCredential] 第 1 条第二款）。[hostKeyMerges] 的 `reissued` 收它：
+  /// 这台 host 的凭据因重新配对而换掉、旧凭据作用域随之消失时，它名下的状态照样并进
+  /// 新身份，不因「凭据变了」被当成没有身份证据。没有锚点 / 锚点刚脱离旧 host → null。
+  final HostIdentity? reissued;
+}
+
+/// 链接配对时 host 给本机签发了新凭据 [credential]（全局键随之改成它）：算出每一行此后
+/// 的凭据（[HostCredentialIssue.rows]）。
 ///
-/// 全局回落凭据只表示「最近一次配对的凭据」，不是 host 身份的证据：老行若跟着它漂到新
-/// 凭据，就会按凭据相等被认领成刚配对的那台（[HostIdentity.of] 第 2 条），把另一台 host
-/// 的按 host 记账的状态并过去，鉴权也随之 401。实体化之后这些行的身份与鉴权都不变。
-/// [withCredential] 造一份行内凭据为给定值的行（app 的 `FushiClientUrl.copyWith`）。
-List<T> pinFallbackCredential<T extends HostAddressFacts>(
+/// [before] 是写入前的那本账（行 + 旧全局凭据）；[rows] 是已改写完行标签（地址归属闸
+/// 让锚点脱离旧 host、锚点补标 hostId）的行，与 `before.rows` 下标一一对应。[anchor] 是
+/// 配对用的那一行在 [rows] 里的下标（不在列表里 → null，只做下面第 2 条）。
+///
+/// 1. **与锚点是同一台 host 的全部行**换成行内 [credential]（host 按设备只认一份凭据，
+///    重新配对即作废旧的，53NT7G_tSO）。「同一台」看写入前的身份账，不看裸 hostId 相等：
+///    - 锚点写入后行上记着 hostId H → 行上记着 H 的行，以及写入前被认领成 H 的老行
+///      （凭指纹 / 凭据相等，[HostIdentity.of] 第 2 条；手补的 DDNS 地址、BUG-1550
+///      之前没有 hostId、靠全局键鉴权的行）。
+///    - 锚点写入前的身份（[anchorDetached] 为 false 时）的全部成员：它是凭据作用域
+///      （同一份凭据 = 同一台），或与 [reportedHostId]（host 这次自报的 hostId）一致的
+///      hostId。锚点写入前被认领成另一台 hostId、或刚经地址归属闸脱离了旧 host，那台的
+///      行不算。
+/// 2. **其余行**：行内凭据为空、靠旧全局凭据鉴权的，实体化为行内旧凭据。全局回落凭据
+///    只表示「最近一次配对的凭据」，不是 host 身份的证据：另一台 host 的老行若跟着它漂到
+///    [credential]，就会按凭据相等被认领成刚配对的那台（[HostIdentity.of] 第 2 条），把
+///    那台的按 host 记账的状态并过去，鉴权也随之 401。
+///
+/// 结果：配对另一台 host 时老行的身份与鉴权都不变；重配同一台 host 时它的全部地址都换上
+/// 新凭据，并继续归在这台 host 下，它名下的状态随之并进此后的身份
+/// （[HostCredentialIssue.reissued]）。没有要改的行 → [HostCredentialIssue.rows] 就是
+/// [rows]（同一个实例）。[withCredential] 造一份行内凭据为给定值的行（app 的
+/// `FushiClientUrl.copyWith`）。
+HostCredentialIssue<T> issueHostCredential<T extends HostAddressFacts>(
+  HostIdentityBook<T> before,
   List<T> rows, {
-  required String? from,
-  required String? to,
+  required int? anchor,
+  required String credential,
+  required String? reportedHostId,
+  required bool anchorDetached,
   required T Function(T row, String credential) withCredential,
 }) {
-  if (from == null || from.isEmpty || from == to) return rows;
+  if (rows.length != before.rows.length) {
+    throw ArgumentError.value(
+      rows.length,
+      'rows',
+      'must be index-aligned with before.rows (${before.rows.length})',
+    );
+  }
+  final Set<int> sameHost = <int>{};
+  HostIdentity? reissued;
+  if (anchor != null) {
+    sameHost.add(anchor);
+    final List<HostIdentity?> was = <HostIdentity?>[
+      for (final T row in before.rows) before.identityOf(row),
+    ];
+    final String? anchorHostId = _ownHostIdOf(rows[anchor]);
+    if (anchorHostId != null) {
+      final HostIdentity host = HostIdentity.hostId(anchorHostId);
+      for (int i = 0; i < rows.length; i++) {
+        if (_ownHostIdOf(rows[i]) == anchorHostId || was[i] == host) {
+          sameHost.add(i);
+        }
+      }
+    }
+    final HostIdentity? anchorWas = anchorDetached ? null : was[anchor];
+    final String? reported = reportedHostId?.trim();
+    final bool wasSameHost = switch (anchorWas) {
+      null => false,
+      CredentialScopeIdentity() => true,
+      HostIdIdentity(:final String hostId) =>
+        reported == null || reported.isEmpty || reported == hostId,
+    };
+    if (wasSameHost) {
+      reissued = anchorWas;
+      for (int i = 0; i < rows.length; i++) {
+        if (was[i] == anchorWas) sameHost.add(i);
+      }
+    }
+  }
+  final String? from = before.fallbackToken;
+  final bool pin = from != null && from.isNotEmpty && from != credential;
   bool changed = false;
   final List<T> out = <T>[];
-  for (final T row in rows) {
+  for (int i = 0; i < rows.length; i++) {
+    final T row = rows[i];
     final String? own = row.token;
-    if (own == null || own.isEmpty) {
+    if (sameHost.contains(i)) {
+      if (own == credential) {
+        out.add(row);
+      } else {
+        changed = true;
+        out.add(withCredential(row, credential));
+      }
+    } else if (pin && (own == null || own.isEmpty)) {
       changed = true;
       out.add(withCredential(row, from));
     } else {
       out.add(row);
     }
   }
-  return changed ? out : rows;
+  return HostCredentialIssue<T>(changed ? out : rows, reissued: reissued);
 }
 
 /// 行上记的 hostId（空串当没有）。
@@ -378,15 +460,19 @@ final class HostKeyMerge {
 ///   - 写入后不在了，它的地址行（按 URL 对齐）写入后全落在**同一台** host A 上，且至少
 ///     有一行是**凭据没变**落到 A 的（同一份凭据学到 / 认领到 A 的 hostId：凭据是那台
 ///     host 签发的随机值，这才是「B 就是 A」的身份证据）→ B 的键、别名与基线标签并进 A。
-///     只靠 URL 对齐、凭据却换了（重新配对，可能已是另一台机器；全局凭据改了而老行
-///     回落到它）不算证据，不并：首轮判冲突，不丢数据，也不把别的 host 的状态并进来
-///     （BUG-4434 取舍 T6「URL 不是 host 身份」）。落在多台上 → 来源不可考，不并。
+///     只靠 URL 对齐、凭据却换了（可能已是另一台机器；全局凭据改了而老行回落到它）不算
+///     证据，不并：首轮判冲突，不丢数据，也不把别的 host 的状态并进来（BUG-4434 取舍 T6
+///     「URL 不是 host 身份」）。例外是 [reissued]：链接配对这一次签发已认定 B 就是锚点
+///     此后所在的 host、把 B 的全部行换上了新凭据（[HostCredentialIssue.reissued]）——
+///     凭据与状态按同一个判定走，不让行跟过去、状态留在一个已消失的键名下。落在多台上
+///     → 来源不可考，不并。
 ///     hostId 身份消失不并（地址改归另一台 host 是换了机器）。
 ///
 /// 任何一台现存 host 的规范键 / 基线标签都不会被当成旧键并走。
 List<HostKeyMerge> hostKeyMerges<T extends HostAddressFacts>(
   HostIdentityBook<T> after, {
   HostIdentityBook<T>? before,
+  HostIdentity? reissued,
 }) {
   final List<HostIdentity> hosts = after.hosts;
   final Set<String> liveKeys = <String>{
@@ -430,9 +516,8 @@ List<HostKeyMerge> hostKeyMerges<T extends HostAddressFacts>(
           sameCredential.add(id);
         }
       }
-      if (landed.length != 1 || !sameCredential.contains(landed.single)) {
-        continue;
-      }
+      if (landed.length != 1) continue;
+      if (!sameCredential.contains(landed.single) && was != reissued) continue;
       keys[landed.single]!.addAll(wasKeys);
       tags[landed.single]!.add(was.baselineTag);
     }

@@ -1038,23 +1038,45 @@ final class InterconnectAddressOwnerConflict implements Exception {
 ///
 /// [hostId] 是配对时 `/api/ping` 回报的 host 身份：这一行还没有 hostId 时，按
 /// 与地址学习同一判据（[_anchorMayClaimHostId]：同组已钉扎的证书指纹必须相同）
-/// 给它补标，再按组同步。不满足判据（对不上指纹 / 明文地址想并入已有组）就只改
-/// 这一行，绝不把 token 发去另一台机器。[url] 不在列表里 → 原样返回。
+/// 给它补标，再按组同步。不满足判据（对不上指纹 / 明文地址想并入已有组）就不并进
+/// 那一组，只改这一行（与写入前同属它那个凭据作用域的老行），绝不把 token 发去另一台机器。
 ///
 /// 地址归属闸：这一行已归另一台 host（[interconnectAddressOwnerConflict]）时，
 /// [reassignOwner] 为 false 抛 [InterconnectAddressOwnerConflict]、列表不动——以前
 /// 这里不改标签却把 token 写进了旧 host 的整组；为 true（用户已确认「作为新设备
 /// 配对」）则这一行脱离旧组（清 hostId / token / 展示名 / learned），再按「行还没有
 /// hostId」处理，旧组其余各行一律不动。
-List<FushiClientUrl> applyIssuedInterconnectToken(
+///
+/// 「同一台 host」按写入前的身份账判（[issueHostCredential]），不看裸 hostId 相等：
+/// 被认领进这台 host 的老行（手补的 DDNS 地址、BUG-1550 之前没有 hostId、靠全局键
+/// [fallbackToken] 鉴权的行）一并换上新 token，继续归在这台 host 下；别的 host 上靠
+/// 全局键鉴权的行实体化为行内旧凭据——全局键随之改成 [token] 只是「最近一次配对的
+/// 凭据」变了，不是在说它们也改用它（批 3 B5 复审）。[fallbackToken] 是写入前的全局
+/// 配对凭据。[url] 不在列表里时只做后一条。
+HostCredentialIssue<FushiClientUrl> applyIssuedInterconnectToken(
   List<FushiClientUrl> list, {
   required String url,
   required String token,
+  required String? fallbackToken,
   String? hostId,
   bool reassignOwner = false,
 }) {
+  final HostIdentityBook<FushiClientUrl> before =
+      HostIdentityBook<FushiClientUrl>(list, fallbackToken: fallbackToken);
+  FushiClientUrl withCredential(FushiClientUrl u, String credential) =>
+      u.copyWith(token: credential);
   final int index = list.indexWhere((FushiClientUrl u) => u.url == url);
-  if (index < 0) return list;
+  if (index < 0) {
+    return issueHostCredential<FushiClientUrl>(
+      before,
+      list,
+      anchor: null,
+      credential: token,
+      reportedHostId: hostId,
+      anchorDetached: false,
+      withCredential: withCredential,
+    );
+  }
   List<FushiClientUrl> rows = list;
   final FushiClientUrl? owner = interconnectAddressOwnerConflict(
     list,
@@ -1078,23 +1100,22 @@ List<FushiClientUrl> applyIssuedInterconnectToken(
         addressKind: owner.addressKind,
       );
   }
-  FushiClientUrl row = rows[index];
+  final FushiClientUrl row = rows[index];
   if (hostId != null &&
       hostId.isNotEmpty &&
       HostIdentity.ownHostIdOf(row) == null &&
       _anchorMayClaimHostId(rows, index, hostId)) {
-    row = row.copyWith(hostId: hostId);
+    rows = <FushiClientUrl>[...rows]..[index] = row.copyWith(hostId: hostId);
   }
-  final String? group = row.hostId;
-  return <FushiClientUrl>[
-    for (int i = 0; i < rows.length; i++)
-      if (i == index)
-        row.copyWith(token: token)
-      else if (group != null && group.isNotEmpty && rows[i].hostId == group)
-        rows[i].copyWith(token: token)
-      else
-        rows[i],
-  ];
+  return issueHostCredential<FushiClientUrl>(
+    before,
+    rows,
+    anchor: index,
+    credential: token,
+    reportedHostId: hostId,
+    anchorDetached: owner != null,
+    withCredential: withCredential,
+  );
 }
 
 /// 把 host 公布的地址集合并进候选列表（纯函数，便于单测）。

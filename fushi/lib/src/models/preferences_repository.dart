@@ -17,6 +17,8 @@ import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
+import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
+    show srsInterconnectLocationIds, srsInterconnectLocationOf;
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart'
     show RemoteMiningTarget;
@@ -4708,31 +4710,75 @@ class PreferencesRepository extends ChangeNotifier
 
   Set<String> get srsDisabledLocations {
     final Object? raw = getPref(srsDisabledLocationsKey, defaultValue: '');
-    if (raw is! String || raw.isEmpty) return const <String>{};
+    return raw is String ? _decodeSrsDisabledLocations(raw) : <String>{};
+  }
+
+  /// 开 / 关位置 [locationId] 的复习同步。互联位置按所连 host 的键记账，经
+  /// [_updateSrsLocation] 在库事务里按现读的配对账本规范化后再读改写。
+  Future<void> setSrsLocationEnabled(String locationId, bool enabled) async {
+    _ensureWritable('setSrsLocationEnabled');
+    await _updateSrsLocation(locationId, (String id) async {
+      final Set<String> disabled = _decodeSrsDisabledLocations(
+        await _db.getPrefTyped<String>(srsDisabledLocationsKey, ''),
+      );
+      final bool changed = enabled ? disabled.remove(id) : disabled.add(id);
+      if (!changed) return;
+      await _db.setPrefTyped<String>(
+        srsDisabledLocationsKey,
+        jsonEncode(disabled.toList()..sort()),
+      );
+    });
+    notifyListeners();
+  }
+
+  /// 复习同步位置偏好（[srsDisabledLocationsKey] / [srsLocationKeysKey]）唯一的读改写口
+  /// （批 3 B5 复审）。
+  ///
+  /// 互联位置（`interconnect:<host 键>`，可带混淆前缀）属按 host 记账的状态
+  /// （`host_keyed_state.dart` 的 srsLocationPrefs）：调用方（复习页、同步调度器隔了一次
+  /// 网络往返的回写）手里的位置身份可能已被配对写口并进了规范键。所以经
+  /// [SyncRepository.updateHostKeyedState] 在库事务里现读配对账本，把位置身份规范化
+  /// （[_srsLocationIdIn]）后交给 [write]；这台 host 已不在配对列表里 → 不写，不在已消失
+  /// 的键下造孤儿。文件夹 / 云盘位置、本机作为 host 时自己的目录（键是本机设备 id，
+  /// 不是所连 host）不按 host 记账，直接在一个库事务里读改写。[write] 收到的是要读改写
+  /// 的位置身份，读改写都在库里做（提交报告把结果推进偏好缓存）。
+  Future<void> _updateSrsLocation(
+    String locationId,
+    Future<void> Function(String id) write,
+  ) async {
+    final ({String hostKey, bool obfuscated})? at = srsInterconnectLocationOf(
+      locationId,
+    );
+    final SyncRepository sync = SyncRepository(_db);
+    if (at == null || at.hostKey == await sync.getOrCreateDeviceId()) {
+      await _db.transaction(() => write(locationId));
+      return;
+    }
+    await sync.updateHostKeyedState<void>(
+      at.hostKey,
+      (HostKeyedScope scope) =>
+          write(_srsLocationIdIn(scope, obfuscated: at.obfuscated)),
+    );
+  }
+
+  /// [scope] 那台 host 的互联位置身份（规范键；[obfuscated] = 混淆后端那一个）。
+  static String _srsLocationIdIn(
+    HostKeyedScope scope, {
+    required bool obfuscated,
+  }) => srsInterconnectLocationIds(scope.key)[obfuscated ? 1 : 0];
+
+  static Set<String> _decodeSrsDisabledLocations(String raw) {
+    if (raw.isEmpty) return <String>{};
     try {
       final Object? j = jsonDecode(raw);
-      if (j is! List) return const <String>{};
+      if (j is! List) return <String>{};
       return <String>{
         for (final Object? e in j)
           if (e is String && e.isNotEmpty) e,
       };
     } on FormatException {
-      return const <String>{};
+      return <String>{};
     }
-  }
-
-  Future<void> setSrsLocationEnabled(String locationId, bool enabled) async {
-    final Set<String> disabled = <String>{...srsDisabledLocations};
-    if (enabled) {
-      disabled.remove(locationId);
-    } else {
-      disabled.add(locationId);
-    }
-    await setPref(
-      srsDisabledLocationsKey,
-      jsonEncode(disabled.toList()..sort()),
-    );
-    notifyListeners();
   }
 
   /// 复习同步 v2 各存储位置的端到端加密密钥（JSON：位置身份 → [SrsLocationKey]）。**凭据**：设备本地，
@@ -4741,40 +4787,79 @@ class PreferencesRepository extends ChangeNotifier
 
   Map<String, SrsLocationKey> get srsLocationKeys {
     final Object? raw = getPref(srsLocationKeysKey, defaultValue: '');
-    if (raw is! String || raw.isEmpty) return const <String, SrsLocationKey>{};
+    return raw is String
+        ? _decodeSrsLocationKeys(raw)
+        : <String, SrsLocationKey>{};
+  }
+
+  /// 设位置 [locationId] 的密钥；[key] 为 null = 删掉。互联位置经 [_updateSrsLocation]
+  /// 按现读的配对账本规范化。
+  Future<void> setSrsLocationKey(String locationId, SrsLocationKey? key) =>
+      _rewriteSrsLocationKey(locationId, (SrsLocationKey? _) => key);
+
+  /// 同步调度器回报：位置 [locationId] 上本机刚开的加密已写进 `meta.json`，把本机那把
+  /// 密钥标成已生效。只在库里现存的密钥就是 [key] 那一把（同一份密钥材料）时才改——
+  /// 调度器在一轮开头读到 [key]，隔了网络往返才回报，期间用户可能已换了口令、或这个
+  /// 位置身份已被并进规范键而那里另有一把；不拿一把过期的密钥盖掉现存的。
+  Future<void> markSrsLocationKeyEnabled(
+    String locationId,
+    SrsLocationKey key,
+  ) => _rewriteSrsLocationKey(
+    locationId,
+    (SrsLocationKey? current) => current != null && current.keyHex == key.keyHex
+        ? current.enabled()
+        : current,
+  );
+
+  Future<void> _rewriteSrsLocationKey(
+    String locationId,
+    SrsLocationKey? Function(SrsLocationKey? current) update,
+  ) async {
+    _ensureWritable('setSrsLocationKey');
+    await _updateSrsLocation(locationId, (String id) async {
+      // 只换 [id] 这一项，别的条目（含归并冲突时留下的旧位置身份的密钥）原样写回。
+      final Map<String, Object?> all = _decodeJsonObject(
+        await _db.getPrefTyped<String>(srsLocationKeysKey, ''),
+      );
+      final SrsLocationKey? before = _srsLocationKeyOf(all[id]);
+      final SrsLocationKey? after = update(before);
+      if (identical(before, after)) return;
+      if (after == null) {
+        all.remove(id);
+      } else {
+        all[id] = after.toJson();
+      }
+      await _db.setPrefTyped<String>(srsLocationKeysKey, jsonEncode(all));
+    });
+    notifyListeners();
+  }
+
+  /// JSON 对象；空串 / 坏值 / 不是对象 → 空表。
+  static Map<String, Object?> _decodeJsonObject(String raw) {
+    if (raw.isEmpty) return <String, Object?>{};
     try {
       final Object? j = jsonDecode(raw);
-      if (j is! Map) return const <String, SrsLocationKey>{};
-      return <String, SrsLocationKey>{
-        for (final MapEntry<Object?, Object?> e in j.entries)
-          if (e.key is String && e.value is Map)
-            e.key! as String: SrsLocationKey.fromJson(
-              (e.value! as Map).cast<String, Object?>(),
-            ),
-      };
+      return j is Map ? j.cast<String, Object?>() : <String, Object?>{};
     } on FormatException {
-      return const <String, SrsLocationKey>{};
+      return <String, Object?>{};
     }
   }
 
-  /// [key] 为 null = 删掉这个位置的密钥。
-  Future<void> setSrsLocationKey(String locationId, SrsLocationKey? key) async {
-    final Map<String, SrsLocationKey> all = <String, SrsLocationKey>{
-      ...srsLocationKeys,
-    };
-    if (key == null) {
-      all.remove(locationId);
-    } else {
-      all[locationId] = key;
+  /// 逐项解码：坏的一项只丢它自己，不连累别的位置的密钥。
+  static Map<String, SrsLocationKey> _decodeSrsLocationKeys(
+    String raw,
+  ) => <String, SrsLocationKey>{
+    for (final MapEntry<String, Object?> e in _decodeJsonObject(raw).entries)
+      if (_srsLocationKeyOf(e.value) case final SrsLocationKey k) e.key: k,
+  };
+
+  static SrsLocationKey? _srsLocationKeyOf(Object? json) {
+    if (json is! Map) return null;
+    try {
+      return SrsLocationKey.fromJson(json.cast<String, Object?>());
+    } on FormatException {
+      return null;
     }
-    await setPref(
-      srsLocationKeysKey,
-      jsonEncode(<String, Object?>{
-        for (final MapEntry<String, SrsLocationKey> e in all.entries)
-          e.key: e.value.toJson(),
-      }),
-    );
-    notifyListeners();
   }
 
   /// 升级到同步 v2 后，用户确认过「首次同步把各设备的数据并到一起」（设备本地：每台设备各确认一次）。
