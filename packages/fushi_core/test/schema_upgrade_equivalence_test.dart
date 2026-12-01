@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart'
     show GeneratedColumn, Index, QueryRow, Table, TableInfo, Variable;
 import 'package:drift/native.dart';
+import 'package:drift/remote.dart' show DriftRemoteException;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
@@ -71,6 +72,75 @@ void main() {
       );
     });
   }
+
+  group('开库对账的测试态严格模式', () {
+    Future<String> currentDbWith(String damage) async {
+      final Directory dir = Directory(p.join(tmp.path, 'drifted'))
+        ..createSync();
+      final FushiDatabase seed = FushiDatabase(dir.path);
+      await seed.customSelect('SELECT 1').get();
+      await seed.close();
+      final sqlite3.Database raw = sqlite3.sqlite3.open(
+        p.join(dir.path, fushiDatabaseFileName),
+      );
+      try {
+        raw.execute(damage);
+      } finally {
+        raw.close();
+      }
+      return dir.path;
+    }
+
+    test('测试里默认严格', () {
+      expect(debugSchemaDriftPolicyOverride, isNull);
+      expect(schemaDriftPolicy, SchemaDriftPolicy.failOnExistingTableDrift);
+    });
+
+    test('已存在的表缺列：开库抛 SchemaShapeDriftError 并列出补项', () async {
+      final String dir = await currentDbWith(
+        'ALTER TABLE dictionary_metadata DROP COLUMN expanded_languages_json',
+      );
+      final FushiDatabase db = FushiDatabase(dir);
+      addTearDown(db.close);
+      // 对账跑在客户端的迁移回调里，错误经开库 isolate 的 drift 服务端转一圈回来，
+      // 包成 DriftRemoteException（跨 isolate 只保得住错误文本）。
+      await expectLater(
+        db.customSelect('SELECT 1').get(),
+        throwsA(
+          isA<DriftRemoteException>().having(
+            (DriftRemoteException e) => '${e.remoteCause}',
+            'remoteCause',
+            allOf(
+              startsWith('SchemaShapeDriftError'),
+              endsWith('：column dictionary_metadata.expanded_languages_json'),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('整表缺失暂不算漂移（BUG-5688 的局部夹具收掉前）', () async {
+      final String dir = await currentDbWith('DROP TABLE clipboard_history');
+      final FushiDatabase db = FushiDatabase(dir);
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+      expect(db.schemaShapeRepairs, contains('table clipboard_history'));
+    });
+
+    test('切到生产处置时补齐并记下补项', () async {
+      debugSchemaDriftPolicyOverride = SchemaDriftPolicy.repairAndLog;
+      addTearDown(() => debugSchemaDriftPolicyOverride = null);
+      final String dir = await currentDbWith(
+        'ALTER TABLE dictionary_metadata DROP COLUMN expanded_languages_json',
+      );
+      final FushiDatabase db = FushiDatabase(dir);
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+      expect(db.schemaShapeRepairs, <String>[
+        'column dictionary_metadata.expanded_languages_json',
+      ]);
+    });
+  });
 
   test('表定义片段解析：CHECK / COLLATE / 表选项都进形状', () {
     expect(

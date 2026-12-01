@@ -126,7 +126,7 @@ void main() {
       )) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
         scannedFiles++;
-        final String masked = maskComments(entity.readAsStringSync());
+        final String masked = maskCommentsAndStrings(entity.readAsStringSync());
         for (final int offset in schemaVersionTautologyOffsets(masked)) {
           final int line = '\n'.allMatches(masked.substring(0, offset)).length;
           offenders.add('${entity.path.replaceAll(r'\', '/')}:${line + 1}');

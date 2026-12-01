@@ -2,6 +2,8 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../../packages/fushi_core/test/support/real_schema_seed.dart';
+
 /// v76 迁移（v39 的另一半）：`lookup_mining_counters` 的 `book_key` 进唯一键，
 /// 根治同名不同视频的查词/制卡计数互串。
 ///
@@ -15,53 +17,27 @@ void main() {
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
-          // v75 时代的旧表：book_key 可空、唯一键不含身份。
-          rawDb.execute('''
-CREATE TABLE lookup_mining_counters (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  book_key TEXT,
-  title TEXT NOT NULL DEFAULT '',
-  source_type TEXT NOT NULL,
-  date_key TEXT NOT NULL,
-  lookup_count INTEGER NOT NULL DEFAULT 0,
-  mine_count INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (title, source_type, date_key)
-)
-''');
-          // 回填 JOIN 面（只需 title/身份列；其余列给满足 NOT NULL 的最小集）。
-          rawDb.execute('''
-CREATE TABLE epub_books (
-  book_key TEXT NOT NULL PRIMARY KEY,
-  title TEXT NOT NULL
-)
-''');
-          rawDb.execute('''
-CREATE TABLE video_books (
-  book_uid TEXT NOT NULL PRIMARY KEY,
-  title TEXT NOT NULL
-)
-''');
-          // addLookupCount / addMineCountPerBook 建行时清墓碑要摸这张表。
-          rawDb.execute('''
-CREATE TABLE statistics_tombstones (
-  title TEXT NOT NULL,
-  source_type TEXT NOT NULL,
-  deleted_at INTEGER NOT NULL,
-  PRIMARY KEY (title, source_type)
-)
-''');
+          // v75 真实库（lookup_mining_counters 仍是 book_key 可空、唯一键不含身份的
+          // 旧形；回填 JOIN 面 epub_books / video_books、清墓碑要摸的
+          // statistics_tombstones 都按 v75 真实定义）。
+          seedRealV75Schema(rawDb);
           rawDb.execute(
-            "INSERT INTO epub_books (book_key, title) VALUES ('bk-a', '吾輩は猫である')",
+            'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+            'chapter_count, chapters_json, imported_at) '
+            "VALUES ('bk-a', '吾輩は猫である', '/a.epub', '/books/a', 1, '[]', 1)",
           );
           rawDb.execute(
-            "INSERT INTO video_books (book_uid, title) VALUES ('uid-u', '独占名视频')",
+            'INSERT INTO video_books (book_uid, title, video_path) '
+            "VALUES ('uid-u', '独占名视频', '/v/uid-u.mkv')",
           );
           // 同名双视频：回填必须放弃（保持 ''），不许瞎猜归属。
           rawDb.execute(
-            "INSERT INTO video_books (book_uid, title) VALUES ('uid-1', '同名')",
+            'INSERT INTO video_books (book_uid, title, video_path) '
+            "VALUES ('uid-1', '同名', '/v/uid-1.mkv')",
           );
           rawDb.execute(
-            "INSERT INTO video_books (book_uid, title) VALUES ('uid-2', '同名')",
+            'INSERT INTO video_books (book_uid, title, video_path) '
+            "VALUES ('uid-2', '同名', '/v/uid-2.mkv')",
           );
 
           // 旧计数行：全部 book_key NULL（v76 前部分写入方也确实存过 NULL）。
