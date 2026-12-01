@@ -5,7 +5,7 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 void main() {
   test('disc PGS wins over stored Off and external subtitle candidates', () {
     for (final String previous in <String>[
-      SubtitleSource.offSentinel,
+      const SubtitleTrackOff().persisted,
       'old.srt',
     ]) {
       final BlurayDiscTrackSelection selection =
@@ -17,7 +17,7 @@ void main() {
             currentSubtitleSource: previous,
             currentSecondarySubtitleSource: 'old-secondary.ass',
           );
-      expect(selection.subtitleSource, '${SubtitleSource.embeddedPrefix}1');
+      expect(selection.subtitleSource, 'embedded:1');
       expect(selection.secondarySubtitleSource, isNull);
       expect(selection.audioId, '3');
     }
@@ -37,7 +37,7 @@ void main() {
           );
       expect(resolve(false).subtitleSource, 'manual.srt');
       expect(resolve(false).secondarySubtitleSource, 'manual-secondary.srt');
-      expect(resolve(true).subtitleSource, SubtitleSource.offSentinel);
+      expect(resolve(true).subtitleSource, const SubtitleTrackOff().persisted);
       expect(resolve(true).secondarySubtitleSource, isNull);
     },
   );

@@ -8,8 +8,10 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_download_counts.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
@@ -17,10 +19,13 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
+
+part 'mihon_source_session.dart';
 
 /// 扩展仓库**不内置**（2026-10-09 用户口径：「扩展仓库内置仓库全部不内置」）。
 ///
@@ -44,7 +49,7 @@ class MihonManager extends ChangeNotifier
   MihonManager({
     required this.database,
     required this.rootDirectory,
-    required this.runtime,
+    required MihonRuntime runtime,
     MihonExtensionStoreClient? storeClient,
     MihonDownloadCountsClient? downloadCountsClient,
     this.fetchDownloadCounts = false,
@@ -53,7 +58,8 @@ class MihonManager extends ChangeNotifier
     Duration coverCacheMaxAge = const Duration(
       days: kMangaCoverCacheDefaultMaxAgeDays,
     ),
-  }) : _storeClient = storeClient ?? MihonExtensionStoreClient(),
+  }) : _runtime = runtime,
+       _storeClient = storeClient ?? MihonExtensionStoreClient(),
        _downloadCountsClient =
            downloadCountsClient ?? MihonDownloadCountsClient() {
     coverCache = MihonCoverCache(
@@ -69,7 +75,16 @@ class MihonManager extends ChangeNotifier
 
   final FushiDatabase database;
   final Directory rootDirectory;
-  final MihonRuntime runtime;
+  final MihonRuntime _runtime;
+
+  /// 运行时对外的调用面：扩展安装 / 源列表 / 详情 / 章节 / 页图 / 偏好。
+  ///
+  /// 取目录（列表 / 搜索 / 筛选）不在这个类型上，一律经 [MihonSourceSession]
+  /// （架构重构 M3，审计 ops-reimplements-catalog）：调用顺序只在会话里写一次。
+  MihonHostRuntime get runtime => _runtime;
+
+  /// 完整运行时，只给同库的 [MihonSourceSession] 取目录。
+  MihonRuntime get _catalogueRuntime => _runtime;
 
   /// 本 manager 管的是哪个生态的扩展（漫画 / 视频）。
   ///
@@ -1796,8 +1811,11 @@ class MihonManager extends ChangeNotifier
 
   /// 视频生态需要 [AnimeMihonRuntime] 能力；生产的两个运行时都经
   /// `MihonBridgeRuntime` 具备，缺的只可能是测试 fake 或未来的新宿主。
-  AnimeMihonRuntime get animeRuntime {
-    final Object candidate = runtime;
+  AnimeMihonHostRuntime get animeRuntime => _animeCatalogueRuntime;
+
+  /// 完整的视频调用面，只给同库的 [MihonSourceSession] 取目录。
+  AnimeMihonRuntime get _animeCatalogueRuntime {
+    final Object candidate = _runtime;
     if (candidate is AnimeMihonRuntime) return candidate;
     throw const MihonRuntimeException(
       'ANIME_UNSUPPORTED',

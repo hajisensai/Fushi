@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// BUG-1140 第二阶段①：阅读器引擎 JS 的**每次导航参数**。
 ///
@@ -11,8 +12,8 @@ import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 /// platform channel，又要让 WebView 的 JS 引擎从零解析编译（`evaluateJavascript` 的字符串
 /// 没有 V8 code cache）。实测 `evalSetupScript` 中位数 24ms，与章节体量无关 = 纯固定开销。
 ///
-/// 修法：引擎源码变成**零插值的静态资源**（`<script src>` 走 fushi.local 拦截器 + 强缓存，
-/// 见 `ReaderEngineScript`），只暴露一个 `window.__fushiEngine.install(C)`；本类就是那个
+/// 修法：引擎源码变成**零插值的静态源码**（`assets/reader_engine/*.js`，按 mode memoize，
+/// 见 `ReaderEngineBundle`），只暴露一个 `window.__fushiEngine.install(C)`；本类就是那个
 /// `C`——每次导航只下发这一小份 JSON，引擎在**运行时读取**它。
 ///
 /// 因此本类是「per-nav 参数」的唯一真相源：**任何随导航/设置变化的值都必须落在这里**，
@@ -22,8 +23,7 @@ import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 class ReaderEngineConfig {
   const ReaderEngineConfig({
     required this.navigationGeneration,
-    required this.continuousMode,
-    required this.vnMode,
+    required this.viewMode,
     required this.vnClickAdvance,
     required this.scanNonJapaneseText,
     required this.hoverAutoLookup,
@@ -79,8 +79,8 @@ class ReaderEngineConfig {
   final int navigationGeneration;
 
   // ── 视图模式 / 手势 ────────────────────────────────────────────────
-  final bool continuousMode;
-  final bool vnMode;
+  /// 选哪个 mode 模块（[ReaderViewMode.storedName] = JS 的 `C.viewMode`）。
+  final ReaderViewMode viewMode;
   final bool vnClickAdvance;
   final bool scanNonJapaneseText;
   final bool hoverAutoLookup;
@@ -111,7 +111,7 @@ class ReaderEngineConfig {
   /// 同一手势中途滚到边界后继续推是否也算（[ContinuousChapterTurnResistance.pinMidGesture]）。
   final bool continuousTurnPinMidGesture;
 
-  // ── 翻页动画（只分页 shell 读，见 reader_page_turn_script.dart）──────────
+  // ── 翻页动画（只分页 shell 读，见 assets/reader_engine/part_page_turn.js）──────────
   /// 实际播放的效果 key（`none` / `slide` / `cover` / `fade`），Dart 侧已按墨水屏与
   /// 系统「减弱动态效果」降级（`effectivePageTurnAnimation`）。
   final String pageTurnAnimation;
@@ -192,8 +192,7 @@ class ReaderEngineConfig {
   /// 除 [sasayakiCuesJson] 外的全部字段（它是已编码的 JSON 片段，见 [toJsLiteral]）。
   Map<String, Object?> toJson() => <String, Object?>{
     'navigationGeneration': navigationGeneration,
-    'continuousMode': continuousMode,
-    'vnMode': vnMode,
+    'viewMode': viewMode.storedName,
     'vnClickAdvance': vnClickAdvance,
     'scanNonJapaneseText': scanNonJapaneseText,
     'hoverAutoLookup': hoverAutoLookup,

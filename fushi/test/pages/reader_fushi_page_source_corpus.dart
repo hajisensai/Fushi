@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../helpers/part_corpus.dart';
 
 /// TODO-589: `reader_fushi_page.dart` 正被分批拆成主壳 + `reader_fushi/*.part.dart`
@@ -20,6 +22,29 @@ const String kReaderFushiPartDir = 'lib/src/pages/implementations/reader_fushi';
 List<String> readerFushiPageFiles() =>
     partCorpusFiles(shell: _readerFushiShell, partDir: kReaderFushiPartDir);
 
-/// 读「阅读器页合并语料」：主壳 + 全部 part 文件拼成单个字符串，供静态守卫切片/断言。
-/// 统一把 CRLF 归一成 LF，与逐文件守卫此前的隐式假设一致。
-String readReaderPageSource() => readPartCorpus(readerFushiPageFiles());
+/// 阅读器页注入正文文档的 JS 引擎源码目录（`assets/reader_engine/*.js`）。
+const String kReaderEngineAssetDir = 'assets/reader_engine';
+
+/// 引擎 JS 文件（磁盘枚举 + 排序，理由同 part 清单）。引擎以前是 webview.part.dart 里的
+/// Dart 字符串，守卫在页语料里断言它的语句；搬成真源码文件后仍是这一页的一部分，不进语料
+/// 的话那些负向断言会真空通过。
+List<String> readerEngineAssetFiles() {
+  final Directory dir = Directory(kReaderEngineAssetDir);
+  if (!dir.existsSync()) {
+    throw StateError('$kReaderEngineAssetDir 不存在——引擎源码目录被搬走了');
+  }
+  return dir
+      .listSync()
+      .whereType<File>()
+      .map((File f) => f.path.replaceAll(r'\', '/'))
+      .where((String p) => p.endsWith('.js'))
+      .toList()
+    ..sort();
+}
+
+/// 读「阅读器页合并语料」：主壳 + 全部 part 文件 + 引擎 JS 文件拼成单个字符串，供静态
+/// 守卫切片/断言。统一把 CRLF 归一成 LF，与逐文件守卫此前的隐式假设一致。
+String readReaderPageSource() => readPartCorpus(<String>[
+  ...readerFushiPageFiles(),
+  ...readerEngineAssetFiles(),
+]);

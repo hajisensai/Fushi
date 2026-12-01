@@ -4,7 +4,7 @@
 #
 # 构建脚本自己只断言「文件存在」，而 FFI 的失败形态恰恰是「文件在、符号不在」：
 # iOS 上 -force_load / dead-strip / strip 任何一环不对，符号会被静默去掉，
-# `DynamicLibrary.process().lookup` 抛 ArgumentError → 运行时 FushiWebCoreLibraryMissing，而 CI 全绿。
+# `DynamicLibrary.process().lookup` 抛 ArgumentError → 运行时 NativeLibraryUnavailableError，而 CI 全绿。
 # 期望集直接取自 packages/fushi_web_core/lib/src/ffi/fushi_web_core_bindings.dart 的 lookup 名，
 # 所以 lib.rs 与绑定新增符号时这里自动跟上，不用手改清单。
 #

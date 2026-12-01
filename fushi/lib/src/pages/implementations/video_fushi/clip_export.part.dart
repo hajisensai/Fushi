@@ -49,7 +49,7 @@ extension _VideoClipExport on _VideoFushiPageState {
         return;
       }
       _rebuild(() {
-        _clipExportGeneration++;
+        _episodeSlot.cancelTask(VideoEpisodeTaskKind.clipExport);
         _clipExportMarking = true;
         _clipExportStartMs = positionMs;
         _clipExportStartPath = sourceKey;
@@ -83,7 +83,9 @@ extension _VideoClipExport on _VideoFushiPageState {
       return;
     }
 
-    final int generation = _clipExportGeneration;
+    final VideoEpisodeTask generation = _episodeSlot.currentTask(
+      VideoEpisodeTaskKind.clipExport,
+    );
     final int? audioStreamIndex = _clipExportStartAudioStreamIndex;
     final int? audioStreamCount = _clipExportStartAudioStreamCount;
     // 桌面弹「另存为」让用户自选目录/文件名（BUG-917 用户诉求「没法设导出路径」），
@@ -111,8 +113,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       _focusOwnership.reclaim(FocusReclaimCause.overlayClosed);
       return;
     }
-    if (generation != _clipExportGeneration ||
-        _clipExportSourceKey() != startPath) {
+    if (!generation.isCurrent || _clipExportSourceKey() != startPath) {
       _rebuild(_clearClipExportState);
       _showOsd(
         t.video_clip_export_source_changed,
@@ -160,8 +161,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       }
       return;
     }
-    if (generation != _clipExportGeneration ||
-        _clipExportSourceKey() != startPath) {
+    if (!generation.isCurrent || _clipExportSourceKey() != startPath) {
       await _deleteClipOutput(result.outputPath ?? outputPath);
       if (mounted) {
         _rebuild(_clearClipExportState);
@@ -378,16 +378,16 @@ extension _VideoClipExport on _VideoFushiPageState {
   /// 在线源 / 直链，没有 host 端裁切）与无源 → null，入口据此要求先下载到本机。
   String? _clipExportSourceKey() {
     if (!_isRemote) return _currentVideoPath;
-    final (InterconnectSyncBackend, String, int)? target =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     if (target == null) return null;
-    final (_, String id, int episode) = target;
-    return 'interconnect:$id#$episode';
+    final (_, String id, HostEpisodeIndex episode) = target;
+    return 'interconnect:$id#${episode.value}';
   }
 
   /// 互联 host 是否支持片段原料端点；不支持 / 探测失败时当场给出原因并返回 false。
   Future<bool> _remoteHostSupportsClipExport() async {
-    final (InterconnectSyncBackend, String, int)? target =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     if (target == null) return false;
     try {
@@ -429,14 +429,18 @@ extension _VideoClipExport on _VideoFushiPageState {
     required int? audioStreamIndex,
     required int? audioStreamCount,
   }) async {
-    final (InterconnectSyncBackend, String, int)? target =
+    final (InterconnectSyncBackend, String, HostEpisodeIndex)? target =
         _remoteHostVideoTarget();
     if (target == null) {
       return const VideoClipExportResult.failure(
         VideoClipExportFailure.inputMissing,
       );
     }
-    final (InterconnectSyncBackend backend, String id, int episode) = target;
+    final (
+      InterconnectSyncBackend backend,
+      String id,
+      HostEpisodeIndex episode,
+    ) = target;
     final Directory tmp = await createScratchTemp('fushi_remote_clip');
     try {
       final File source = File(p.join(tmp.path, 'source.mp4'));
@@ -488,7 +492,7 @@ extension _VideoClipExport on _VideoFushiPageState {
   }
 
   void _clearClipExportState() {
-    _clipExportGeneration++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.clipExport);
     _clipExportMarking = false;
     _clipExporting = false;
     _clipExportStartMs = null;

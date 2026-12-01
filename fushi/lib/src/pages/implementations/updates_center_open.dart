@@ -7,6 +7,7 @@
 /// 走应用内检查 + 下载安装。这里没有 `launchUrl`——「更新」不该把人送出 app。
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 
@@ -18,18 +19,15 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
-import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
-    show OnlineSourcesDomain, openOnlineSourceExtensions;
+    show openOnlineSourceExtensions;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/debug_pulse_panel.dart';
 import 'package:fushi/src/pages/implementations/updates_center_page.dart';
 import 'package:fushi/src/updates/debug_pulse_service.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart'
-    show UpdateChannel, updaterForCurrentPlatform;
-import 'package:fushi/src/utils/misc/update_checker.dart'
-    show channelForUpdateVersion, currentReleaseSequence;
+    show updaterForCurrentPlatform;
 import 'package:fushi/src/utils/misc/build_version.dart'
     show resolveCurrentAppVersion;
 import 'package:fushi_engine/updates/debug_pulse.dart';
@@ -156,7 +154,7 @@ Future<void> openUpdateFeedEntry(
       // 视频扩展页 = 同一个扩展页挂视频（Aniyomi）manager。条目只会在有视频
       // 在线源的平台投递（探针自己过门），这里再问一次门：旧库搬到 iOS 上点开
       // 也不能起在线源宿主。
-      if (!isVideoOnlineSourcesAvailable) return;
+      if (!OnlineSourceKind.anime.isAvailable) return;
       final AppModel animeAppModel = ProviderScope.containerOf(
         context,
         listen: false,
@@ -170,8 +168,8 @@ Future<void> openUpdateFeedEntry(
       );
     case UpdateFeedKind.novelExtension:
       // 小说插件扩展目录（与「浏览 › 扩展 › 小说」同一页）。合规 / 平台门外不开。
-      if (!isNovelOnlineSourcesAvailable || !context.mounted) return;
-      openOnlineSourceExtensions(context, OnlineSourcesDomain.novel);
+      if (!OnlineSourceKind.novel.isAvailable || !context.mounted) return;
+      openOnlineSourceExtensions(context, OnlineSourceKind.novel);
     case UpdateFeedKind.appRelease:
       // app 新版本走应用内更新：检查 → 「发现新版本」对话框 → 下载 + 安装。
       // detailJson 里的 releaseUrl 只是投递时的元数据，**不是**落点——把用户丢

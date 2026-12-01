@@ -64,7 +64,7 @@ class VideoSourceScrapeWork {
 /// 范围刮削）。无来源范围（[sourcelessLocalVideoScrapeScope]）的目录模式按视频
 /// 自己记下的分组判（[videoBookInScrapeScope]）。
 bool videoSourcePlansScrapeWorks(SourceLibraryRow source) =>
-    source.mediaKind == 'video' &&
+    source.mediaKind == SourceLibraryKind.video.dbValue &&
     source.videoGroupingMode != 'folder' &&
     !isOneShotImportSource(source);
 

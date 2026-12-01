@@ -3534,7 +3534,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
           if (motion)
             TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: 0.45, end: 1),
-              duration: const Duration(milliseconds: 900),
+              duration: fushiMotionDuration(context, Durations.extralong3),
               curve: FushiMotion.standard,
               builder: (BuildContext _, double v, Widget? child) =>
                   Opacity(opacity: v, child: child),

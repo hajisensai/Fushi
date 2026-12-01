@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -152,7 +153,7 @@ const String _probeJs = r'''
     bodyClientH: document.body.clientHeight,
     padT: parseFloat(bs.paddingTop) || 0,
     padB: parseFloat(bs.paddingBottom) || 0,
-    vertical: !!(r && r.isVertical && r.isVertical()),
+    vertical: !!(r && r.isVertical()),
     pending: !!(r && r._reanchorPending === true)
   });
 })()
@@ -262,7 +263,9 @@ void main() {
           // ── A. BUG-2468：竖排分页（非连续） ────────────────────────────
           // 隔离根上这两项本就是默认值；显式写一遍让证据不依赖默认值不变。
           await ReaderFushiSource.instance.setReaderWritingMode('vertical-rl');
-          await ReaderFushiSource.instance.setReaderViewMode('paginated');
+          await ReaderFushiSource.instance.setReaderViewMode(
+            ReaderViewMode.paginated,
+          );
           await _pumpForPref(tester);
 
           final String bookKey = await seedReaderBook(

@@ -580,9 +580,9 @@ void main() {
 
   /// 按 kind 分支、直取具体宿主、认具体宿主类型的写法。
   const List<String> hostBranchTokens = <String>[
-    'OnlineCtlKind.novel',
-    'OnlineCtlKind.manga',
-    'OnlineCtlKind.anime',
+    'OnlineSourceKind.novel',
+    'OnlineSourceKind.manga',
+    'OnlineSourceKind.anime',
     '_lnReader(',
     '_mihon(',
     'MihonManager',
@@ -608,6 +608,8 @@ void main() {
     '_mihonContext',
     '_lnReaderPlugin',
     'searchSource',
+    '_mihonSession',
+    '_lnReaderSession',
     '_fetchManga',
     '_fetchAnime',
     'getWork',
@@ -622,7 +624,6 @@ void main() {
     'setPreference',
     'clearSourceData',
     'listFilters',
-    '_mihonDefaultFilters',
     'browseSource',
   };
 
@@ -646,11 +647,11 @@ void main() {
   test('守卫自测：扩展层成员（含辅助函数）按 kind / 具体宿主分支都判红', () {
     const String good = '''
 class _OnlineCtl {
-  OnlineCtlKind _kind(CtlCall call) => OnlineCtlKind.values.byName('x');
-  Future<OnlineSourceHost<Object?, Object?>> _host(OnlineCtlKind kind) async =>
+  OnlineSourceKind _kind(CtlCall call) => OnlineSourceKind.values.byName('x');
+  Future<OnlineSourceHost<Object?, Object?>> _host(OnlineSourceKind kind) async =>
       switch (kind) {
-        OnlineCtlKind.novel => await _lnReader(),
-        OnlineCtlKind.manga || OnlineCtlKind.anime => await _mihon(kind),
+        OnlineSourceKind.novel => await _lnReader(),
+        OnlineSourceKind.manga || OnlineSourceKind.anime => await _mihon(kind),
       };
   Future<Object?> setExtensionEnabled(CtlCall call) async {
     final OnlineSourceHost<Object?, Object?> host = await _host(_kind(call));
@@ -661,9 +662,9 @@ class _OnlineCtl {
     expect(opsBranchOffenders(good), isEmpty);
     for (final String mutant in <String>[
       // 第 3 轮复审的变异：分支挪进辅助函数。
-      '  bool _isNovelMut(OnlineCtlKind k) => k == OnlineCtlKind.novel;\n',
+      '  bool _isNovelMut(OnlineSourceKind k) => k == OnlineSourceKind.novel;\n',
       '  Future<Object?> listRepos(CtlCall call) async {\n'
-          '    if (_kind(call) == OnlineCtlKind.anime) return null;\n'
+          '    if (_kind(call) == OnlineSourceKind.anime) return null;\n'
           '    return null;\n'
           '  }\n',
       // 认具体宿主类型（不看 kind 也是两支）。

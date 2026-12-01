@@ -30,9 +30,9 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
         EmbeddedTorrentHostOpenArgs,
         openEmbeddedTorrentHost;
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/remote_torrent_wire.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -54,7 +54,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/config/server_torrent_session_config.dart';
 import 'package:fushi_server/src/discovery_import_host.dart';
-import 'package:fushi_server/src/native_libs.dart';
+import 'package:fushi_torrent/fushi_torrent.dart' show kFushiTorrentSpec;
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
@@ -63,7 +63,7 @@ import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
-class ServerDownloadHost implements HostDownloadHost {
+class ServerDownloadHost with PipelineHostDownloadJobs {
   ServerDownloadHost({
     required this.config,
     required this.paths,
@@ -167,13 +167,14 @@ class ServerDownloadHost implements HostDownloadHost {
   bool get configured => _resolvedBackend != null;
   bool get _qbConfigured => (config.qbittorrentUrl ?? '').trim().isNotEmpty;
 
-  /// 内置引擎库：配置显式路径 > bundle/lib 随包 > 系统搜索路径（null = 裸名）。
+  /// 内置引擎库：配置显式路径（只试这一个）；null = 加载器的默认候选（`FUSHI_TORRENT_LIB`、
+  /// 可执行文件旁、bundle 的 `lib/`、裸名，见 `NativeLibraryLoader`）。
   String? get _torrentLibraryPath {
     final String? configured = config.torrentLibraryPath;
     if (configured != null && configured.trim().isNotEmpty) {
       return configured.trim();
     }
-    return locateBundledLibrary(torrentLibraryName());
+    return null;
   }
 
   Directory get downloadRoot =>
@@ -220,20 +221,16 @@ class ServerDownloadHost implements HostDownloadHost {
 
   /// 远程引擎能力位的只读快照（`/api/pairing` 的 `torrentEngine` 用）：**不拉起**
   /// 内置引擎——任何已配对设备探一次能力就在本机起 libtorrent 是不该有的副作用。
-  /// 引擎还没起时按类型报全套能力、运行期能力位报 null（未知；对端乐观处理，真不
-  /// 支持时命令如实回失败）。没有可用后端 → null。
-  ({Set<String> features, bool? pause, bool? detail})? peerBackendTraits() {
+  /// 引擎还没起时能力报 null（未知；对端乐观处理，真不支持时命令如实回失败）。
+  /// 没有可用后端 → null。
+  ({TorrentBackendCapabilities? capabilities})? peerBackendTraits() {
     final TorrentBackend? override = backendOverride;
     if (override != null) return _traitsOf(override);
     switch (_resolvedBackend) {
       case ServerConfig.torrentEngineEmbedded:
         final EmbeddedTorrentHostClient? host = _embedded.current;
         if (host == null) {
-          return (
-            features: kAllTorrentEngineFeatures,
-            pause: null,
-            detail: null,
-          );
+          return (capabilities: null);
         }
         final TorrentBackend view = host.backendView();
         try {
@@ -251,13 +248,9 @@ class ServerDownloadHost implements HostDownloadHost {
   bool get embeddedEngineActive =>
       _embedded.current != null || _embedded.isOpening;
 
-  static ({Set<String> features, bool? pause, bool? detail}) _traitsOf(
+  static ({TorrentBackendCapabilities? capabilities}) _traitsOf(
     TorrentBackend b,
-  ) => (
-    features: torrentEngineFeaturesOf(b),
-    pause: b is TorrentPauseBackend && b.pauseControlAvailable,
-    detail: b is TorrentDetailBackend && b.detailAvailable,
-  );
+  ) => (capabilities: b.capabilities);
 
   TorrentBackend _qbBackend() => _backend ??= QbTorrentBackend(
     QBittorrentClient(
@@ -267,11 +260,26 @@ class ServerDownloadHost implements HostDownloadHost {
     ),
   );
 
-  /// 内置引擎的 resume 保留集合：本机任务行 + 远程租约。
-  Future<Set<String>> _embeddedKeepIds() async => <String>{
-    ...await loadEmbeddedTorrentResumeIds(db),
-    ...await peerTorrentLeases.hashes(),
-  };
+  /// 内置引擎 resume 的持有登记：本机任务行 + 远程租约（服务端没有旧 JSON 计划）。
+  /// 保留集合由登记派生，宿主的剪枝 / 保存 / 关闭只读推过去的那份。
+  final TorrentRetentionLedger _torrentRetention = TorrentRetentionLedger(
+    const <TorrentRetentionHolder>{
+      TorrentRetentionHolder.downloadJobs,
+      TorrentRetentionHolder.peerLeases,
+    },
+  );
+
+  /// 两类持有者各报全量，返回派生出的保留集合。
+  Future<TorrentRetention> _refreshTorrentRetention() async {
+    _torrentRetention.report(
+      TorrentRetentionHolder.downloadJobs,
+      await loadEmbeddedTorrentResumeIds(db),
+    );
+    return _torrentRetention.report(
+      TorrentRetentionHolder.peerLeases,
+      await peerTorrentLeases.hashes(),
+    );
+  }
 
   // ── 「AI 下视频」助手会话（assistant_host.dart）的装配面：与 app 的
   // `createAppVideoAcquisitionService` 接同一组端口。后端没起来时前三项为 null。
@@ -328,7 +336,8 @@ class ServerDownloadHost implements HostDownloadHost {
     if (host == null) return;
     host.postMaintenanceSweep();
     try {
-      await host.saveResumeSnapshot(await _embeddedKeepIds());
+      await host.updateRetention(await _refreshTorrentRetention());
+      await host.saveResumeSnapshot();
     } on Object catch (e, st) {
       engineLog.log('ServerDownloadHost.saveResumeSnapshot', e, st);
     }
@@ -359,7 +368,7 @@ class ServerDownloadHost implements HostDownloadHost {
       engineLog.logDiagnostic(
         'ServerDownloadHost',
         'no torrent backend: engine=${config.torrentEngine}, '
-            'embedded lib=${_torrentLibraryPath ?? torrentLibraryName()} unavailable, '
+            'embedded lib=${_torrentLibraryPath ?? kFushiTorrentSpec.fileName} unavailable, '
             'qbittorrent ${_qbConfigured ? 'configured' : 'not configured'}',
       );
       return;
@@ -531,16 +540,16 @@ class ServerDownloadHost implements HostDownloadHost {
 
   Future<EmbeddedTorrentHostClient?> _openEmbedded() async {
     await paths.torrentResume.create(recursive: true);
-    // 计划集合 = video_download_jobs 里仍活着的 embedded 任务 + 已配对设备的远程
+    // 保留集合 = video_download_jobs 里仍活着的 embedded 任务 + 已配对设备的远程
     // 租约；resume 目录只是它的镜像。
-    final Set<String> restoreIds = await _embeddedKeepIds();
+    final TorrentRetention retention = await _refreshTorrentRetention();
     final EmbeddedTorrentHostClient? host =
         await EmbeddedTorrentHostClient.open(
           EmbeddedTorrentHostOpenArgs(
             libraryPath: _torrentLibraryPath,
             baseSavePath: downloadRoot.path,
             resumeDir: paths.torrentResume.path,
-            restoreIds: restoreIds,
+            retention: retention,
             listenInterfaces: config.torrentListen,
           ),
           factory: _embeddedHostFactory,
@@ -605,15 +614,8 @@ class ServerDownloadHost implements HostDownloadHost {
 
   /// 当前 registry 里实际注册的用户 BT 站 id（启用且对至少一个视频域生效的站点；
   /// WebUI 标「生效中」用）。
-  List<String> get activeBtSiteIds {
-    final VideoResourceRegistry registry =
-        (_subscriptions ??= _buildSubscriptionHost()).registry;
-    return <String>[
-      for (final VideoResourceProvider provider in registry.providers)
-        if (isBtSiteProviderId(provider.id) && provider.id.contains(':'))
-          provider.id.substring(provider.id.indexOf(':') + 1),
-    ];
-  }
+  List<String> get activeBtSiteIds =>
+      (_subscriptions ??= _buildSubscriptionHost()).activeBtSiteIds;
 
   PipelineSubscriptionHost _buildSubscriptionHost() => PipelineSubscriptionHost(
     db: db,
@@ -653,7 +655,8 @@ class ServerDownloadHost implements HostDownloadHost {
     _backend = null;
     final EmbeddedTorrentHostClient? embedded = await _embedded.take();
     if (embedded != null) {
-      await embedded.dispose(keepIds: await _embeddedKeepIds());
+      await embedded.updateRetention(await _refreshTorrentRetention());
+      await embedded.dispose();
     }
   }
 
@@ -727,7 +730,10 @@ class ServerDownloadHost implements HostDownloadHost {
   };
 
   @override
-  Future<List<VideoDownloadJobRow>> listJobs() => db.getVideoDownloadJobs();
+  FushiDatabase get jobsDatabase => db;
+
+  @override
+  VideoDownloadPipelineService? get jobsPipeline => _pipeline;
 
   @override
   Future<String> add(HostDownloadAddRequest request) async {
@@ -743,6 +749,11 @@ class ServerDownloadHost implements HostDownloadHost {
     }
     final VideoDownloadPipelineService? pipeline = _pipeline;
     final int? sourceId = _sourceId;
+    // 服务端只有一个受管视频来源（`<documents>/downloads`），没有目标库可选。
+    final int? requested = request.targetSourceId;
+    if (requested != null && (kind != null || requested != sourceId)) {
+      throw ArgumentError('this host has no video library $requested');
+    }
     if (pipeline == null || sourceId == null) {
       throw const VideoDownloadPipelineActionRequired(
         'downloads are not configured on this host',
@@ -762,30 +773,13 @@ class ServerDownloadHost implements HostDownloadHost {
   }
 
   @override
-  Future<List<VideoDownloadJobSubtitleRow>?> listJobSubtitles(
-    String jobId,
-  ) async {
-    if (await db.getVideoDownloadJob(jobId) == null) return null;
-    return db.getVideoDownloadJobSubtitles(jobId);
+  Future<bool> deleteJob(String jobId, {bool? deleteFiles}) async {
+    // [deleteFiles] 是对端的显式选择（BUG-3437），按字面执行；缺省（旧客户端 /
+    // admin WebUI 不带参数）保持历史行为：整台机器为对端服务，连下载数据一起删。
+    final bool effective = deleteFiles ?? true;
+    await requireJobsPipeline.deleteJob(jobId, deleteFiles: effective);
+    return effective;
   }
-
-  VideoDownloadPipelineService get _requirePipeline =>
-      _pipeline ??
-      (throw const VideoDownloadPipelineActionRequired(
-        'downloads are not configured on this host',
-      ));
-
-  @override
-  Future<void> cancelJob(String jobId) => _requirePipeline.cancelJob(jobId);
-
-  @override
-  Future<void> retryJob(String jobId) => _requirePipeline.retryJob(jobId);
-
-  @override
-  Future<void> deleteJob(String jobId, {bool? deleteFiles}) =>
-      // [deleteFiles] 是对端的显式选择（BUG-3437），按字面执行；缺省（旧客户端 /
-      // admin WebUI 不带参数）保持历史行为：整台机器为对端服务，连下载数据一起删。
-      _requirePipeline.deleteJob(jobId, deleteFiles: deleteFiles ?? true);
 }
 
 /// 见 [ServerDownloadHost.subscriptions]：每次调用转给当前那一份订阅面。
@@ -819,4 +813,21 @@ class _ForwardingSubscriptionHost implements HostSubscriptionHost {
   @override
   Future<void> delete(String subscriptionId) =>
       _current().delete(subscriptionId);
+
+  @override
+  Future<List<VideoDownloadSubscriptionItemRow>> items(String subscriptionId) =>
+      _current().items(subscriptionId);
+
+  @override
+  Future<VideoDownloadSubscriptionRow> update(
+    String subscriptionId,
+    VideoDownloadSubscriptionRuleEdit edit,
+  ) => _current().update(subscriptionId, edit);
+
+  @override
+  SubscriptionProviderCatalog providerCatalog() => _current().providerCatalog();
+
+  @override
+  Future<bool> acceptsTargetSource(int sourceId) =>
+      _current().acceptsTargetSource(sourceId);
 }

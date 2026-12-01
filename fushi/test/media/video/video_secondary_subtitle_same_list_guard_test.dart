@@ -68,7 +68,7 @@ void main() {
       reason: '副字幕恢复必须支持外挂源（否则重开视频外挂副字幕丢失）',
     );
     expect(
-      body.contains('await File(persisted).exists()'),
+      body.contains('await File(ref.path).exists()'),
       isTrue,
       reason:
           '外挂恢复须校验文件仍在（与主字幕 _restorePersistedSubtitle 同判据）；'
@@ -76,7 +76,7 @@ void main() {
     );
     expect(body.contains('existsSync('), isFalse, reason: 'BUG-3756');
     expect(
-      body.contains('SubtitleSource.embeddedPrefix'),
+      body.contains('ref is SubtitleTrackEmbedded'),
       isTrue,
       reason: '内嵌轨恢复路径仍须保留',
     );

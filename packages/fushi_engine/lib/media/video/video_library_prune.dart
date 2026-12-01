@@ -29,7 +29,6 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
@@ -40,28 +39,6 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show videoMemberExistsSync;
 import 'package:fushi_engine/sync/deletion_propagation.dart';
-
-/// 枚举 [root] 下现存的视频文件路径（[normalizeVideoPath] 归一）。纯文件系统读。
-Future<Set<String>> enumerateLocalVideoPaths(
-  Directory root, {
-  bool recursive = true,
-}) async {
-  final Set<String> out = <String>{};
-  await for (final FileSystemEntity e in root.list(
-    recursive: recursive,
-    followLinks: false,
-  )) {
-    if (e is! File) continue;
-    // 与服务端视频根扫描收录同一张表（[kVideoExtensions]；纯音频不进视频库，
-    // 归音乐库）。旧版按「无画面视频」收进来的音频行不在枚举里，但
-    // [selectStaleVideoRows] 还要文件真不存在才判失效，文件在就不会被修剪。
-    if (!kVideoExtensions.contains(p.extension(e.path).toLowerCase())) {
-      continue;
-    }
-    out.add(normalizeVideoPath(e.path));
-  }
-  return out;
-}
 
 /// 纯函数：挑出落在 [rootPath] 内的候选行（归一后前缀匹配）。
 ///
@@ -115,7 +92,9 @@ List<VideoBookRow> selectStaleVideoRows({
 
 /// 对 [root] 下的视频库做一次对账：挑出文件已消失的行并回收。
 ///
-/// [foundPaths] 为空时自行枚举（调用方已经枚举过就传进来，避免重复遍历磁盘）。
+/// [foundPaths] 是磁盘上现存的视频（[normalizeVideoPath] 归一），**必须**由调用方按与
+/// 扫描同一份列目录 + 归类判据给出（引擎 `scanPlanVideoFoundPaths`）：对账自己不列目录，
+/// 「什么算一个视频」只有扫描器一份判据（BUG-5658）。
 /// [baselineBookUids] 是**本轮扫描导入前**库里已有的行：扫描器先导入、后对账，
 /// 给了基线就只在这些行上判失效与算护栏比例——否则「整库改名 / 搬家」时本轮新加
 /// 的行会把分母撑大一倍，让本该被拦下的整批删除刚好卡在阈值上放行。
@@ -130,7 +109,7 @@ List<VideoBookRow> selectStaleVideoRows({
 Future<LibraryPruneReport> pruneMissingVideoRows({
   required VideoBookRepository repository,
   required Directory root,
-  Set<String>? foundPaths,
+  required Set<String> foundPaths,
   Set<String>? baselineBookUids,
   LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
   bool force = false,
@@ -149,9 +128,7 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
     return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
   }
   final bool rootExists = await root.exists();
-  final Set<String> found =
-      foundPaths ??
-      (rootExists ? await enumerateLocalVideoPaths(root) : <String>{});
+  final Set<String> found = foundPaths;
   // 库根不存在 / 空挂载点：绝不 prune。NFS 未挂载 / USB 拔掉会把整库删光，
   // 这是本模块最大的事故面（护栏与书 / 漫画根共用）。
   final String? rootSkip = force

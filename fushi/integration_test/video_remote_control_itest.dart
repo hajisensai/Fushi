@@ -124,7 +124,7 @@ Future<String> _seedVideoWithSrt(
     '2\n00:00:04,000 --> 00:00:08,000\n猫が寝ている\n',
   );
   final String uid = singleVideoBookUid(video.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: const Value('remote-control'),

@@ -31,7 +31,7 @@ class SettingsSearchEntry {
     this.sectionTitle,
     this.isBodyEntry = false,
     this.hasRevealTarget = true,
-    this.subPagePath = const <SettingsNavigationItem>[],
+    this.subPagePath = const <SettingsItem>[],
     String? resolvedTitle,
     String? resolvedSubtitle,
     this.optionLabels = const <String>[],
@@ -73,7 +73,7 @@ class SettingsSearchEntry {
 
   /// 从顶层分类走到 [item] 所在页要依次推入的子页（[SettingsNavigationItem.child]
   /// 链）；空 = 行就在顶层分类里。
-  final List<SettingsNavigationItem> subPagePath;
+  final List<SettingsItem> subPagePath;
 
   /// 由自绘正文元数据合成。是否可精确定位由 hasRevealTarget 单独声明。
   final bool isBodyEntry;
@@ -159,7 +159,7 @@ List<SettingsSearchEntry> flattenVisibleSettings(
       root: destination,
       page: destination,
       context: context,
-      subPagePath: const <SettingsNavigationItem>[],
+      subPagePath: const <SettingsItem>[],
       pageTitle: null,
     );
   }
@@ -177,7 +177,7 @@ void _flattenPageInto(
   required SettingsDestination root,
   required SettingsDestination page,
   required SettingsContext context,
-  required List<SettingsNavigationItem> subPagePath,
+  required List<SettingsItem> subPagePath,
   required String? pageTitle,
 }) {
   // Body forms use the same recursive navigation path as schema controls.
@@ -216,8 +216,7 @@ void _flattenPageInto(
           ),
         );
       }
-      if (item is! SettingsNavigationItem) continue;
-      final SettingsDestination Function()? childBuilder = item.child;
+      final SettingsDestination Function()? childBuilder = item.subPage;
       if (childBuilder == null) continue;
       // 深度上限：`child` 是闭包，每次调用返回**新实例**，所以基于 identical 的
       // 环检测无效。A 的子页是 B、B 的子页又是 A 这种写法会让索引器在用户往搜索框
@@ -239,7 +238,7 @@ void _flattenPageInto(
         root: root,
         page: child,
         context: context,
-        subPagePath: <SettingsNavigationItem>[...subPagePath, item],
+        subPagePath: <SettingsItem>[...subPagePath, item],
         pageTitle: _joinBreadcrumb(pageTitle, child.title),
       );
     }

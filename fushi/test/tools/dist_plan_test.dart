@@ -785,6 +785,129 @@ void main() {
     expect(pick(mac, 'u@mac'), isNull, reason: 'the only Mac');
   });
 
+  group('analyze jobs', () {
+    DistAnalyzeParse parse(
+      String tool,
+      String dir,
+      List<String> args, {
+      Set<String> present = const <String>{},
+    }) => parseDistAnalyze(
+      tool: tool,
+      dir: dir,
+      args: args,
+      exists: present.contains,
+    );
+
+    test('paths land checkout-relative, the command stays as typed', () {
+      final DistAnalyzeParse p = parse(
+        'dart',
+        'fushi',
+        <String>[
+          '--fatal-infos',
+          r'.\lib\main.dart',
+          '../packages/fushi_engine/lib/sync/',
+          '.',
+        ],
+        present: <String>{
+          'lib/main.dart',
+          '../packages/fushi_engine/lib/sync',
+          '.',
+        },
+      );
+      final DistAnalyze a = (p as DistAnalyzeJob).analyze;
+      expect(a.paths, <String>[
+        'fushi/lib/main.dart',
+        'packages/fushi_engine/lib/sync',
+        'fushi',
+      ]);
+      expect(a.command, <String>[
+        'dart',
+        'analyze',
+        '--fatal-infos',
+        'lib/main.dart',
+        '../packages/fushi_engine/lib/sync',
+        '.',
+      ]);
+      expect(
+        distAnalyzeRelative('packages/fushi_core', 'fushi/lib'),
+        '../../fushi/lib',
+      );
+      expect(
+        distAnalyzeRelative('packages/fushi_core', 'packages/fushi_core/lib'),
+        'lib',
+      );
+    });
+
+    test('flutter drops --no-pub, dart refuses it', () {
+      final DistAnalyze f =
+          (parse('flutter', 'packages/fushi_core', <String>['--no-pub'])
+                  as DistAnalyzeJob)
+              .analyze;
+      expect(f.options, isEmpty);
+      expect(f.paths, isEmpty);
+      expect(
+        parse('dart', 'fushi', <String>['--no-pub']),
+        isA<DistAnalyzeRejected>(),
+      );
+    });
+
+    test('refuses what a worker must not get, with a reason', () {
+      for (final (String, String, List<String>) c
+          in <(String, String, List<String>)>[
+            ('dart', '', <String>[]),
+            ('dart', 'fushi/android', <String>[]),
+            ('dartdoc', 'fushi', <String>[]),
+            ('flutter', 'fushi', <String>['--watch']),
+            ('flutter', 'fushi', <String>['--format=json']),
+            ('flutter', 'fushi', <String>['../tool']),
+            ('flutter', 'fushi', <String>['../../etc']),
+            ('flutter', 'fushi', <String>['/etc']),
+            ('flutter', 'fushi', <String>[r'C:\x']),
+            ('flutter', 'fushi', <String>['lib/a b.dart']),
+            ('flutter', 'fushi', <String>[r'lib/$(touch x)']),
+            ('flutter', 'fushi', <String>['lib;rm']),
+            ('flutter', 'fushi', <String>['.dart_tool']),
+            ('flutter', 'fushi', <String>['lib/-x']),
+            ('flutter', 'fushi', <String>['lib/missing.dart']),
+          ]) {
+        final DistAnalyzeParse p = parse(
+          c.$1,
+          c.$2,
+          c.$3,
+          present: <String>{'lib/missing.dart.not', '../tool', '/etc'},
+        );
+        expect(p, isA<DistAnalyzeRejected>(), reason: '$c');
+        expect((p as DistAnalyzeRejected).reason, isNotEmpty);
+      }
+    });
+
+    test('the wire path pattern', () {
+      for (final String ok in <String>[
+        'fushi',
+        'fushi/lib/main.dart',
+        'packages/fushi_engine/lib/sync',
+        'packages/a_b/test/x_test.dart',
+      ]) {
+        expect(isSafeDistAnalyzeRepoPath(ok), isTrue, reason: ok);
+      }
+      for (final String bad in <String>[
+        '',
+        'lib',
+        'tool/x.dart',
+        'fushi/../x',
+        'fushi/./lib',
+        'fushi/lib/',
+        'packages',
+        'packages/A/lib',
+        'fushi/.git',
+        'fushi/lib/a b',
+        '/fushi/lib',
+      ]) {
+        expect(isSafeDistAnalyzeRepoPath(bad), isFalse, reason: bad);
+      }
+    });
+  });
+
   group('packages', () {
     test('the app or packages/<name>, nothing else', () {
       expect(isDistPackageDir(kDistAppPackage), isTrue);

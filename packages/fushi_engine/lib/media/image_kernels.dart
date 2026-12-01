@@ -8,7 +8,7 @@
 ///   这些格式按 0..255 取值，结果本来就是错的，这里是有意的行为变化；
 /// - 多帧图逐帧缩放，元数据（EXIF / ICC / 帧信息）随 `Image.fromResized` 带过去。
 ///
-/// 原生库缺失时 [FushiComputeImage.instance] 抛 [FushiComputeUnavailableError]，不退回。
+/// 原生库缺失时 [FushiComputeImage.instance] 抛 [NativeLibraryUnavailableError]，不退回。
 library;
 
 import 'dart:typed_data';

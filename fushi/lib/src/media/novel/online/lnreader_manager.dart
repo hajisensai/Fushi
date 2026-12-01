@@ -5,16 +5,20 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_download_counts.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
-import 'package:fushi_engine/updates/update_feed_kind.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/extension_artifact_fetch.dart';
+import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
+
+part 'lnreader_source_session.dart';
 
 /// LNReader 官方插件仓库地址。**不再内置**（2026-10-09 用户口径：「扩展仓库内置
 /// 仓库全部不内置」）——仓库列表与漫画 / 视频一样从空开始，由用户自己添加。
@@ -66,7 +70,7 @@ class LnReaderManager extends ChangeNotifier
         DirectInstallSourceHost<LnReaderRepoPlugin, LnReaderInstalledPlugin> {
   LnReaderManager({
     required this.rootDirectory,
-    required this.runtime,
+    required LnReaderRuntime runtime,
     required HttpClient Function() httpClientFactory,
     this.legacyBuiltinStoreUrl = kLnReaderLegacyOfficialStoreUrl,
     this.refreshOnInitialise = false,
@@ -74,14 +78,19 @@ class LnReaderManager extends ChangeNotifier
     this.fetchDownloadCounts = false,
     LnReaderDownloadCountsClient? downloadCountsClient,
     int Function()? clock,
-  }) : _httpClientFactory = httpClientFactory,
+  }) : _runtime = runtime,
+       _httpClientFactory = httpClientFactory,
        _downloadCountsClient =
            downloadCountsClient ??
            LnReaderDownloadCountsClient(httpClientFactory: httpClientFactory),
        _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch);
 
   final Directory rootDirectory;
-  final LnReaderRuntime runtime;
+  final LnReaderRuntime _runtime;
+
+  /// 插件执行面对外的部分。取目录（热门 / 最新 / 搜索）不在这个类型上，一律经
+  /// [LnReaderSourceSession]（架构重构 M3，审计 ops-reimplements-catalog）。
+  LnReaderHostRuntime get runtime => _runtime;
 
   /// 与 [runtime] 的出站桥共用的 Cloudflare 放行状态；页面据此给出「站点验证」。
   /// null = 不支持验证（单测）。

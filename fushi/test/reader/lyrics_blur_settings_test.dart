@@ -27,6 +27,7 @@ FushiDatabase _testDb() {
 
 String _generate({required bool blur, bool vertical = false}) {
   return LyricsModeHtml.generate(
+    documentId: 1,
     cues: <AudioCue>[_cue(0), _cue(1)],
     currentIndex: 0,
     backgroundColor: 'rgba(255,255,255,1.00)',

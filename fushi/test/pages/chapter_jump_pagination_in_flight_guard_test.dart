@@ -11,7 +11,7 @@ import 'reader_fushi_page_source_corpus.dart';
 /// onSwipe/onWheelPaginate 汇合的 _paginate；跨章手势绕过 _paginate 直接调
 /// _handlePageTurnLimit 的 onBoundarySwipe）都必须在导航/恢复在飞窗口拦下输入，
 /// 统一走 _paginationInFlight（_restoreInFlight || !_readerContentReady ||
-/// _isNavigatingToChapter）。
+/// 文档装载在飞）。三样都是阅读位置机的状态（只读视图），页面不另存镜像旗。
 ///
 /// BUG-2424：拦下来的输入现在是**入队等重放**，不再是丢弃（丢弃就是用户报的
 /// 「按了没反应」）。守卫本身的必要性没变（在飞时 fushiReader 未就绪，就地执行
@@ -32,7 +32,7 @@ void main() {
     );
     expect(getter, contains('_restoreInFlight'));
     expect(getter, contains('!_readerContentReady'));
-    expect(getter, contains('_isNavigatingToChapter'));
+    expect(getter, contains('_position.state.awaitingDocument'));
   });
 
   test('_paginate 在调用 paginator 之前用 _paginationInFlight 丢弃在飞输入', () {
@@ -91,8 +91,8 @@ void main() {
   test('onBoundarySwipe（跨章手势绕行路径）在调 _handlePageTurnLimit 之前也守卫', () {
     final String handler = _slice(
       source,
-      "handlerName: 'onBoundarySwipe'",
-      "handlerName: 'onImageDetected'",
+      'Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event)',
+      '\n  }\n',
     );
     final int guardIndex = handler.indexOf('if (_paginationInFlight)');
     // 匹配真实调用 _handlePageTurnLimit('forward') 而非注释里的字样提及。

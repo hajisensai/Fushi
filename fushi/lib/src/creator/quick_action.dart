@@ -1,3 +1,4 @@
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -93,6 +94,7 @@ abstract class QuickAction {
   }
 
   /// Execute the functionality of this action.
+  @startsPlayback
   Future<void> executeAction({
     required BuildContext context,
     required WidgetRef ref,

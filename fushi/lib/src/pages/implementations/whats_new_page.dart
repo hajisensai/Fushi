@@ -9,6 +9,7 @@
 ///   更新日志」页同一个版本卡片）。
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async' show unawaited;
 
 import 'package:material_ui/material_ui.dart';
@@ -32,13 +33,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart' show UpdateChannel;
 import 'package:fushi/src/utils/misc/update_checker.dart'
-    show
-        channelForUpdateVersion,
-        fetchAllGitHubReleases,
-        isAppVersionRelease,
-        isVersionNewer;
+    show fetchAllGitHubReleases;
 import 'package:fushi_engine/updates/debug_pulse.dart';
 
 /// 版本落在 `(fromVersion, toVersion]` 的应用版本 release（保持输入顺序）。
@@ -54,10 +50,11 @@ List<Map<String, dynamic>> releasesBetween(
         r,
 ];
 
-/// release 的版本串（tag 去掉前导 v）。[isAppVersionRelease] 已保证 tag 是版本号。
+/// release 的版本串（release 模型的规范化：去前导 v、剪掉 `+build`）。
+/// [isAppVersionRelease] 已保证 tag 是版本号。
 String? _releaseVersion(Map<String, dynamic> release) {
   final Object? tag = release['tag_name'];
-  return tag is String ? tag.trim().replaceFirst(RegExp('^[vV]'), '') : null;
+  return tag is String ? normalizeReleaseVersionTag(tag) : null;
 }
 
 /// 调试包走流水线的条件：本机是调试包，且上次 / 现在的序号都知道。

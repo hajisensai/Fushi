@@ -193,7 +193,7 @@ extension _VideoCompanion on _HomeVideoPageState {
   }
 
   VideoBookRow? _companionVideo(String uid) {
-    for (final VideoBookRow b in _videosCache ?? const <VideoBookRow>[]) {
+    for (final VideoBookRow b in _libraryRows ?? const <VideoBookRow>[]) {
       if (b.bookUid == uid) return b;
     }
     return null;

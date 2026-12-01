@@ -78,6 +78,7 @@ final class SharedServerListKind {
   }
 
   /// 本机清单的原始条目（保留顺序；不是数组 / 解析失败 = 空）。
+  @rawPrefAccess
   Future<List<Map<String, Object?>>> read(FushiDatabase db) async {
     final String? stored = await db.getPref(prefKey);
     if (stored == null || stored.isEmpty) return const <Map<String, Object?>>[];

@@ -8,6 +8,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_library_organize_routes.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -80,6 +81,7 @@ void main() {
     prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     routes = buildLibraryOrganizeCtlRoutesFor(
+      gates: OpGates.fake(),
       database: () => db,
       prefs: () => prefs,
       nameLanguage: () => 'ja',
@@ -118,7 +120,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(method: method, path: path, params: params, body: body),
       );
     }

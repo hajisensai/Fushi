@@ -21,8 +21,9 @@
 //   * A command other machines may run (test_flow/heavy_offload.dart: a
 //     `flutter test` of the app from fushi/ -- `--coverage` included --, a
 //     `flutter test` / `dart test` of a package from packages/<name>/, a
-//     `flutter analyze` from fushi/, with --check-only a compile check
-//     `flutter build apk|appbundle|windows|macos` from fushi/ or `gradlew
+//     `flutter analyze` / `dart analyze` from fushi/ or packages/<name>/
+//     over paths inside fushi/ and packages/*/, with --check-only a compile
+//     check `flutter build apk|appbundle|windows|macos` from fushi/ or `gradlew
 //     :app:assemble*` from fushi/android/) is submitted as a scheduler job
 //     when a dist worker config exists (FUSHI_DIST_CONFIG, else
 //     fushi/tool/dist_test/workers.local.json): a test run is split into
@@ -372,6 +373,9 @@ class _Heavy {
       checkOnly: own.contains('--check-only'),
       exists: (String p) =>
           FileSystemEntity.typeSync('$cwd/$p') != FileSystemEntityType.notFound,
+      whyHere: (String reason) => stderr.writeln(
+        'heavy: no other machine can run this one ($reason); it runs here',
+      ),
     );
     if (plan == null) return null;
     final String appDir =

@@ -49,7 +49,9 @@ void main() {
   });
 }
 
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   String? added;
   String? category;
   bool sequential = false;
@@ -72,10 +74,15 @@ class _FakeBackend implements TorrentBackend {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _FakeMetainfoBackend extends _FakeBackend
-    implements TorrentMetainfoBackend {
+class _FakeMetainfoBackend extends _FakeBackend {
   TorrentMetainfoPayload? received;
   bool firstLastPiecePrio = false;
+
+  @override
+  TorrentBackendCapabilities get capabilities =>
+      const TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.metainfo,
+      });
 
   @override
   Future<bool> addTorrentMetainfo(

@@ -5,6 +5,8 @@
 import 'dart:async';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -28,7 +30,7 @@ Future<Object?> _call(
     if (route.method != method) continue;
     final Map<String, String>? params = route.match(path);
     if (params == null) continue;
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -91,7 +93,7 @@ List<CtlRoute> _routesFor(SrsDbStore? store, {bool Function()? enabled}) =>
     buildSrsCtlRoutesFor(
       SrsCtlDeps(
         store: () async => store,
-        moduleEnabled: enabled ?? () => true,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => enabled?.call() ?? true),
       ),
     );
 
@@ -122,7 +124,7 @@ void main() {
       final List<CtlRoute> routes = buildSrsCtlRoutesFor(
         SrsCtlDeps(
           store: () async => null,
-          moduleEnabled: () => false,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => false),
           libraryDir: () {
             dirAsked = true;
             return 'D:/lib';
