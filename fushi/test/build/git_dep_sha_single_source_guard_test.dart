@@ -16,7 +16,7 @@ import '../../tool/patched_pub.dart';
 /// - Dart 侧：sha 只是 `ci/patches/git/<repo>-<sha>/` 的目录名，地址只在
 ///   `ci/patches/git.urls`；根 pubspec 的 dependency_overrides 指向按它建的补丁副本，
 ///   workspace 成员一律写 `any`，**不得再写该仓库的 git 源**。
-/// - Rust 侧：`native/*/Cargo.toml` 的 rev 与 `native/*/Cargo.lock` 解析出的 rev 必须
+/// - Rust 侧：`native/*/Cargo.toml` 只钉 rev，它与 `native/*/Cargo.lock` 实际解析的提交必须
 ///   都是这个 sha（Dart 绑定与 C ABI 同版本）。
 ///
 /// 升级只跑 `dart fushi/tool/bump_git_dep.dart <repo> <sha>`。
@@ -75,7 +75,7 @@ void main() {
       );
     });
 
-    test('$repo：Cargo.toml 的 rev 与 Cargo.lock 都与补丁目录的 sha 一致', () {
+    test('$repo：Cargo.toml 只钉 rev 且与 Cargo.lock 实际解析的提交都等于补丁目录的 sha', () {
       final List<Directory> pinned = <Directory>[
         for (final Directory d in subdirs('ci/patches/git'))
           if (rel(d.path).split('/').last.startsWith('$repo-')) d,
@@ -90,62 +90,159 @@ void main() {
       ).split('/').last.substring(repo.length + 1);
       expect(isFullSha(sha), isTrue, reason: '补丁目录名里的 sha 必须是完整 40 位');
 
-      final RegExp tomlRev = RegExp(
-        'git\\s*=\\s*"${RegExp.escape(stem(url))}(?:\\.git)?"\\s*,\\s*rev\\s*=\\s*"([0-9a-f]+)"',
-      );
-      final Map<String, List<String>> revs = <String, List<String>>{};
-      for (final Directory crate in subdirs('native')) {
-        final File toml = File('${crate.path}/Cargo.toml');
-        if (toml.existsSync()) {
-          final List<String> r = <String>[
-            for (final RegExpMatch m in tomlRev.allMatches(
-              toml.readAsStringSync(),
-            ))
-              m.group(1)!,
-          ];
-          if (r.isNotEmpty) revs[rel(toml.path)] = r;
-        }
-        final File lock = File('${crate.path}/Cargo.lock');
-        if (lock.existsSync()) {
-          final List<String> r = lockRevsFrom(lock.readAsStringSync(), url);
-          if (r.isNotEmpty) revs[rel(lock.path)] = r;
-        }
-      }
-      final Map<String, List<String>> stale = <String, List<String>>{
-        for (final MapEntry<String, List<String>> e in revs.entries)
-          if (e.value.any((String r) => r != sha)) e.key: e.value,
+      Map<String, String> crateFiles(String file) => <String, String>{
+        for (final Directory crate in subdirs('native'))
+          if (File('${crate.path}/$file').existsSync())
+            rel(crate.path): File('${crate.path}/$file').readAsStringSync(),
       };
+      // 与 bump_git_dep 同一个解析器：Cargo.toml 按表解析（不依赖键序、内联或分节都认，
+      // branch / tag / 缺 rev 判红），Cargo.lock 取 `#<commit>`（不管 ?rev / ?branch /
+      // ?tag），并要求 Rust 侧至少扫到一处钉法——写法一变扫描失效就红，不静默变绿。
+      final List<String> problems = cargoGitPinProblems(
+        url: url,
+        sha: sha,
+        cargoTomls: crateFiles('Cargo.toml'),
+        cargoLocks: crateFiles('Cargo.lock'),
+      );
       expect(
-        stale,
+        problems,
         isEmpty,
         reason:
             'Rust 侧钉的 $repo 与补丁目录的 $sha 对不上（Dart 绑定与 C ABI 会错版本，'
-            '只在运行时 lookup / ABI 核对处炸）：$stale\n'
+            '只在运行时 lookup / ABI 核对处炸）：\n${problems.join('\n')}\n'
             '别手改，跑 `dart fushi/tool/bump_git_dep.dart $repo <sha>`。',
       );
     });
   }
 
-  test('bump_git_dep 的 Cargo 改写只动目标仓库的 rev', () {
+  group('cargoGitPinProblems（守卫与 bump_git_dep 共用的解析器）', () {
+    const String url = 'https://github.com/hajisensai/fushi-subtitles';
+    const String sha = '5284dbf0f607a0b4a7b8f4f7733072795d2233fb';
+    const String other = '1111111111111111111111111111111111111111';
+    const String goodToml =
+        'fushi_asr_cue_post = { git = "$url", rev = "$sha" }\n';
+    String lockAt(String source) =>
+        '[[package]]\nname = "fushi_asr_cue_post"\nversion = "0.1.0"\n'
+        'source = "$source"\n';
+    final String goodLock = lockAt('git+$url?rev=$sha#$sha');
+
+    List<String> check(String toml, String lock) => cargoGitPinProblems(
+      url: url,
+      sha: sha,
+      cargoTomls: <String, String>{'native/fushi_compute': toml},
+      cargoLocks: <String, String>{
+        'native/fushi_compute': lock,
+        'native/fushi_ios_umbrella': lock,
+      },
+    );
+
+    test('现状写法通过', () {
+      expect(check(goodToml, goodLock), isEmpty);
+    });
+
+    test('复审变异：toml 改 branch、两份 lock 改成 ?branch=main#<别的提交> → 红', () {
+      final List<String> problems = check(
+        'fushi_asr_cue_post = { git = "$url", branch = "main" }\n',
+        lockAt('git+$url?branch=main#$other'),
+      );
+      expect(problems, contains(contains('must pin with rev only')));
+      expect(
+        problems.where((String s) => s.contains('resolved at "$other"')),
+        hasLength(2),
+      );
+    });
+
+    test('tag 写法、rev 与 branch 并存、缺 rev 都红', () {
+      for (final String table in <String>[
+        '{ git = "$url", tag = "v1" }',
+        '{ git = "$url", rev = "$sha", branch = "main" }',
+        '{ git = "$url" }',
+      ]) {
+        expect(
+          check('fushi_asr_cue_post = $table\n', goodLock),
+          contains(contains('must pin with rev only')),
+          reason: table,
+        );
+      }
+    });
+
+    test('键序调换、.git 后缀、分节表都按表解析', () {
+      expect(
+        check('x = { rev = "$sha", git = "$url.git" }\n', goodLock),
+        isEmpty,
+      );
+      expect(
+        check('x = { rev = "$other", git = "$url" }\n', goodLock),
+        contains(contains('rev = "$other"')),
+      );
+      expect(
+        check(
+          '[dependencies.fushi_asr_cue_post]\nrev = "$sha"\ngit = "$url"\n'
+          '\n[dependencies.y]\nrev = "$other"\n',
+          goodLock,
+        ),
+        isEmpty,
+      );
+      expect(
+        check(
+          '[dependencies.fushi_asr_cue_post]\ngit = "$url"\nbranch = "main"\n',
+          goodLock,
+        ),
+        contains(contains('must pin with rev only')),
+      );
+    });
+
+    test('lock 不论 ?rev / ?tag / 无查询，都比 #<commit>', () {
+      expect(
+        check(goodToml, lockAt('git+$url?rev=$sha#$other')),
+        contains(contains('resolved at "$other"')),
+      );
+      expect(
+        check(goodToml, lockAt('git+$url.git?tag=v1#$other')),
+        contains(contains('resolved at "$other"')),
+      );
+      expect(check(goodToml, lockAt('git+$url#$sha')), isEmpty);
+    });
+
+    test('Rust 侧一处都没扫到 → 红（防写法变了守卫静默变绿）', () {
+      expect(
+        check('x = "1.0"\n', goodLock),
+        contains(contains('Rust side not found')),
+      );
+    });
+
+    test('toml 钉了、同 crate 的 lock 却没解析到 → 红', () {
+      expect(
+        check(goodToml, lockAt('registry+https://example.invalid/index')),
+        contains(contains('does not resolve')),
+      );
+    });
+  });
+
+  test('bump_git_dep 的 Cargo 改写只动目标仓库的 rev（任意键序）', () {
     const String url = 'https://github.com/o/r.git';
     const String old = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     const String sha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
     const String toml =
         'x = { git = "https://github.com/o/r", rev = "$old" }\n'
+        'w = { rev = "$old", git = "https://github.com/o/r" }\n'
         'y = { git = "https://github.com/o/other", rev = "$old" }\n';
     expect(
       rewriteCargoRev(toml, url, old, sha),
       'x = { git = "https://github.com/o/r", rev = "$sha" }\n'
+      'w = { rev = "$sha", git = "https://github.com/o/r" }\n'
       'y = { git = "https://github.com/o/other", rev = "$old" }\n',
     );
     const String lock =
         '[[package]]\nname = "x"\nversion = "0.1.0"\n'
         'source = "git+https://github.com/o/r?rev=$old#$old"\n\n'
+        '[[package]]\nname = "v"\nversion = "0.1.0"\n'
+        'source = "git+https://github.com/o/r?branch=main#$sha"\n\n'
         '[[package]]\nname = "y"\nversion = "0.1.0"\n'
         'source = "git+https://github.com/o/other?rev=$old#$old"\n\n'
         '[[package]]\nname = "z"\nversion = "1.0.0"\n'
         'source = "registry+https://github.com/rust-lang/crates.io-index"\n';
-    expect(lockPackagesFrom(lock, url), <String>['x']);
-    expect(lockRevsFrom(lock, url), <String>[old]);
+    expect(lockPackagesFrom(lock, url), <String>['v', 'x']);
+    expect(lockRevsFrom(lock, url), <String>[old, sha]);
   });
 }
