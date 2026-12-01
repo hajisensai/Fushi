@@ -305,7 +305,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     // 指标卡与时间线共用同一次事实面加载（共享缓存条目）。
     final StatFacts facts = await loadStatFacts(_db);
     final _GameKpis kpis = _computeKpis(visible, facts);
-    final List<ActivityEventRow> rows = _timelineRows(games, facts);
+    final List<ActivityEventRow> rows = _gameTimelineRows(games, facts);
     if (!mounted) return;
     setState(() {
       _games = games;
@@ -342,7 +342,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   /// 「添加」事件（游戏添加当前不落 activity_events，合成后「添加」筛选才有内容）。
   /// 同 (设备, 日期, 类型, 媒体类型, mediaKey——缺失回落标题) 的重复会在
   /// [aggregateActivityEvents] 里并成一条（BUG-1350 后语义）。
-  List<ActivityEventRow> _timelineRows(
+  List<ActivityEventRow> _gameTimelineRows(
     List<GalgameEntry> games,
     StatFacts facts,
   ) {
