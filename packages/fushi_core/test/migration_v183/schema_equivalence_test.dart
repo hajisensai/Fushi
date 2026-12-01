@@ -14,7 +14,9 @@ import 'support/schema_shape.dart';
 /// 触发器、视图）。
 ///
 /// - v182（v3.4.2）：第 3 批 v183 台阶的真实输入；
-/// - v104（v2.7.0）：现存最老、能无头新装的正式版，走完现有阶梯再进 v183。
+/// - v104（v2.7.0）：`fushi_core` 成为纯 Dart 后的第一个正式版；
+/// - v94（v2.2.4）：支持范围（`kMinSupportedSchemaVersion` = 75）内最老的正式版，
+///   走完现有阶梯 94 → 182 再进 v183。
 ///
 /// 失败时把全部差异逐条列出：升级库少一列 / 多一个索引 / 默认值不同，都意味着「老用户
 /// 的库」与「新用户的库」从此是两种形状，代码只按其中一种写。
@@ -52,19 +54,15 @@ void main() {
         expect(readUserVersion(dbPath), codeVersion);
         final List<String> diff = fresh.diff(readShape(dbPath));
 
-        final ({String bug, Set<String> extraTables})? residue =
-            kKnownLadderResidue[fixture];
-        if (residue != null) {
-          final List<String> residueLines = <String>[
-            for (final String t in residue.extraTables)
-              'table $t: 新装库没有，升级库多出来',
-          ];
+        for (final LadderResidue residue
+            in kKnownLadderResidue[fixture] ?? const <LadderResidue>[]) {
+          final List<String> residueLines = residue.diffLines;
           expect(
             diff,
             containsAll(residueLines),
             reason:
                 '${residue.bug} 的阶梯残留没再出现：bug 修好了就删掉 '
-                'kKnownLadderResidue 里 ${fixture.name} 这一条',
+                'kKnownLadderResidue 里 ${fixture.name} 的这一条',
           );
           diff.removeWhere(residueLines.contains);
           final sqlite3.Database db = sqlite3.sqlite3.open(
@@ -96,12 +94,53 @@ void main() {
   }
 }
 
-/// 已登记 bug、修复前的阶梯残留：该 fixture 升级后比新装库**多出且只多出**这些空表。
-final Map<ReleaseFixture, ({String bug, Set<String> extraTables})>
-kKnownLadderResidue = <ReleaseFixture, ({String bug, Set<String> extraTables})>{
-  // v117 步给从来没有 SRS 数据的老库建出 9 张协议 1 的 SRS 空表（BUG-5717）。
-  ReleaseFixture.v104: (
-    bug: 'BUG-5717',
-    extraTables: kLegacySrsTableDdl.keys.toSet(),
-  ),
-};
+/// 一条已登记 bug 的阶梯残留：升级库比新装库**多出**这些（空）表 / 这些索引。
+final class LadderResidue {
+  const LadderResidue({
+    required this.bug,
+    this.extraTables = const <String>{},
+    this.extraIndexes = const <String, Set<String>>{},
+  });
+
+  /// 登记的 bug 号。
+  final String bug;
+
+  /// 新装库没有、升级库多出来的表（必须为空）。
+  final Set<String> extraTables;
+
+  /// 表 → 新装库没有、升级库多出来的索引。
+  final Map<String, Set<String>> extraIndexes;
+
+  /// 这些残留在 [SchemaShape.diff] 里对应的差异行。
+  List<String> get diffLines => <String>[
+    for (final String t in extraTables) 'table $t: 新装库没有，升级库多出来',
+    for (final MapEntry<String, Set<String>> e in extraIndexes.entries)
+      for (final String index in e.value)
+        'table ${e.key} index $index: 新装库没有，升级库多出来',
+  ];
+}
+
+/// v117 步给从来没有 SRS 数据的老库建出 9 张协议 1 的 SRS 空表。
+final LadderResidue _legacySrsTables = LadderResidue(
+  bug: 'BUG-5717',
+  extraTables: kLegacySrsTableDdl.keys.toSet(),
+);
+
+/// 已登记 bug、修复前的阶梯残留：该 fixture 升级后比新装库**多出且只多出**这些。
+final Map<ReleaseFixture, List<LadderResidue>> kKnownLadderResidue =
+    <ReleaseFixture, List<LadderResidue>>{
+      ReleaseFixture.v104: <LadderResidue>[_legacySrsTables],
+      ReleaseFixture.v94: <LadderResidue>[
+        _legacySrsTables,
+        // v102 步只在升级路径上建这两条索引，新装库没有。
+        const LadderResidue(
+          bug: 'BUG-5752',
+          extraIndexes: <String, Set<String>>{
+            'update_feed_entries': <String>{
+              'idx_update_feed_discovered',
+              'idx_update_feed_kind_seen',
+            },
+          },
+        ),
+      ],
+    };
