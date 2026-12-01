@@ -7,8 +7,6 @@ import 'package:fushi_core/fushi_core.dart'
         EpubBookRow,
         MangaDownloadJobRow,
         MangaDownloadJobStatus,
-        MangaExtensionRow,
-        MangaExtensionStoreRow,
         MangaOnlineSourceRow;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
@@ -34,7 +32,6 @@ import 'package:fushi/src/media/manga/download/manga_download_service.dart'
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';

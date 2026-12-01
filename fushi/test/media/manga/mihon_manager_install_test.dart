@@ -149,7 +149,7 @@ void main() {
     runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
     final File apk = await _fixtureApk(root, 'scope.apk', <int>[8, 8, 1]);
     MihonInstallProposal? seen;
-    final Object failure = StateError('trustSigner 不是布尔值');
+    final StateError failure = StateError('trustSigner 不是布尔值');
 
     await expectLater(
       manager.withLocalInstallProposal(apk.path, (

@@ -254,6 +254,28 @@ void main() {
       }
     }
 
+    // 建宿主的成员（函数体里构造宿主类）只许交给槽位：在构造 OnlineHostSlot 的
+    // 成员之外引用它，就是绕过槽位另建一份、不标在用的宿主。
+    final Set<String> creators = <String>{
+      for (final (String name, int start, int end) in all)
+        if (hosts.any(
+          (String host) =>
+              RegExp('\\b$host\\(').hasMatch(source.substring(start, end)),
+        ))
+          name,
+    };
+    for (final (String name, int start, int end) in all) {
+      final String body = source.substring(start, end);
+      if (creators.contains(name) || body.contains('OnlineHostSlot<')) {
+        continue;
+      }
+      for (final String creator in creators) {
+        if (RegExp('\\b$creator\\b').hasMatch(body)) {
+          offenders.add('$name 绕过槽位直接用 $creator 建宿主');
+        }
+      }
+    }
+
     // 登记表与它引用的成员不得经用户侧入口取宿主（会把后台检查判成在用）。
     final Set<String> slots = <String>{
       for (final Match m in RegExp(
@@ -304,6 +326,7 @@ void main() {
   late final OnlineHostSlot<LnReaderManager> _lnSlot =
       OnlineHostSlot<LnReaderManager>(create: _create);
   LnReaderManager get lnReaderManager => _lnSlot.obtain();
+  LnReaderManager _create() => LnReaderManager(root: root);
   Map<UpdateFeedKind, OnlineHostRegistration>
   get _extensionHostsForUpdateCheck => <UpdateFeedKind, OnlineHostRegistration>{
     UpdateFeedKind.novelExtension: _lnSlot.updateCheckRegistration(
@@ -332,6 +355,8 @@ void main() {
       // 登记表之外再产出一条登记行（拿它取宿主同样不标在用）。
       '  OnlineHostRegistration get _extra => _lnSlot.updateCheckRegistration(\n'
           '        shouldCreate: _shouldCreate, prepareCreated: _prepare);\n',
+      // 绕过槽位直接建一份宿主（不标在用，也不归槽位管）。
+      '  LnReaderManager get rawHost => _create();\n',
       // 宿主装回裸 OwnedSlot（绕开 OnlineHostSlot）。
       '  late final OwnedSlot<LnReaderManager> _raw = OwnedSlot();\n',
     ]) {
