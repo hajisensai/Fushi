@@ -4,7 +4,7 @@
   - 规则来自 Yomitan english-transforms.js 的移植 `fushi/assets/transforms/en.json`：`past` 的 `ed → ''`、`comparative` 的 `er → ''` / `er → e` 等只按后缀剥，Yomitan 本身也没有词形条件，全靠词典词条自带的词性兜底（past 要求 `v`、comparative 要求 `adj`）。
   - 整本无词性的词典按 BUG-2543 的设计当词性通配（`native/fushidicts/fushidicts_src/query.cpp:728` `rules_wildcard`，`lookup.cpp:629` `filter_by_pos` 恒放行），这层兜底不存在；于是 `native/fushidicts/fushidicts_src/deinflector.cpp:406`（修前）的剥离结果只要恰好是词条就成立：`used → us`（ed → ''）、`bigger → bigg`（er → ''）、`bigger → bigge`（er → e）。ECDICT 收了大量罕见词 / 人名（bigg「一种大麦」、bigge「[人名]」），所以特别显眼。
   - 这些候选不是「词性不对」而是**拼写上不可能**：单音节「(辅音)+单元音+单辅音」加 -ed / -er 必须双写末辅音（us → ussed、big → bigger），所以 used 不可能来自 us；bigger 的 gg 已由双写规则 gger → g 解释；短元音的双写辅音后不会再跟表长元音的不发音 e（bigge）。
-- **[x] ① 已修复** — 本 PR：
+- **[x] ① 已修复** — 提交 `bebf6cd9797`：
   - 引擎：transforms JSON 的 suffix 规则新增 `stemExclude`（ECMAScript 正则，整串匹配还原出的词形即规则不成立），`Deinflector::stem_admitted`（`deinflector.cpp`）在主循环与短语动词动词头两处执行；同一模式只编译一次，非法模式记日志按不约束处理。与词性无关，对带词性的词典同样成立。
   - 数据：en.json 的 past / ing / -able / comparative / superlative / -y 六组的剥离规则（`→ ''`）挂「单音节 CVC 或单音节+双写非 f/l/s/z 辅音」，还原 e 的规则（`→ e`）挂「单音节+双写辅音+e」；辅音集与各组 Yomitan 双写规则一致（被挡的拼写总有双写规则给出正确原形）。自带双写辅音的真词作为 wholeWord 例外：add / birr / burr / butt / chirr / churr / ebb / egg / err / purr / putt 的 -ed / -ing，odd 的 -er / -est（清单由 ECDICT exchange 字段穷举得到）。
   - 量化（ECDICT exchange 字段 58294 个屈折形逐个模拟）：词条恰好存在的错误候选 9483 → 7934；真原形丢失 0 个真词（只丢 aked→ak、hering→her 这类 ECDICT 自身的垃圾 exchange 条目）。
