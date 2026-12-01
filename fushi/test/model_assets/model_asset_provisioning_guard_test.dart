@@ -22,10 +22,14 @@
 //    别的类、provider 里 `install` 以外的公开成员含 static）连同它经私有名可达的
 //    全部声明一起判，下载到盘就红——公开包装转调私有下载流、provider 里另开公开
 //    static 下载、别的公开成员调构造接线进私有字段的下载流、同文件里直接调
-//    `.install`，都算绕过 `install`。provider 的构造只免检初始化列表（那是给私有
-//    字段接线），构造体与 factory 照样是入口。跨库直调 `install` 由语言层拦：
-//    `ModelAsset.install` 与每个 provider 的覆写都标 `@visibleForOverriding`（本守卫
-//    核对覆写带着它），库外一调用就是 analyzer warning；
+//    `.install`，都算绕过 `install`。provider 的构造照入口判：参数表、构造体、
+//    factory，以及初始化列表里构造时立即求值的部分（调用）；初始化列表里只免检
+//    构造时不执行的东西——函数字面量与撕下的私有名（那是给私有字段接线，字段被别的
+//    成员调到时连同接进来的下载流一并判）。跨库直调 `install` 由语言层拦：
+//    `ModelAsset.install` 与每个覆写都标 `@visibleForOverriding`，库外一调用就是
+//    analyzer warning。本守卫核对 lib 里**每个** `ModelAsset` 子类（含经中间类
+//    间接继承、implements / with）的 install 覆写都带着它——不论该文件自己下不下载：
+//    把下载委托给别处的 provider 一样能被库外按具体类型直调；
 // 2. [_wrappedPrimitives]：只定义下载流，由登记的 provider 文件包成 `ModelAsset`
 //    （守卫核对 provider 确实 `extends ModelAsset` 且经登记的库拿到它）；
 // 3. [_pending]：还没收编的模型下载，写明 BUG 号（BUG 文件须存在）；
@@ -429,8 +433,8 @@ bool _isConstructor(String className, _TopLevel member) => RegExp(
 /// - `fields`：初始化列表里给私有字段赋的值，各算一个以字段名命名的声明——私有字段
 ///   的「定义」就是这些赋值：别的成员调 `_download(...)` 时，可达闭包里要带上构造里
 ///   塞给它的下载流；
-/// - `entry`：去掉初始化列表后剩下的部分（参数表 + 构造体；factory / 无初始化列表
-///   的构造就是整段）。它在构造时就执行，按入口判。
+/// - `entry`：构造时就执行的部分——参数表 + 初始化列表里立即求值的部分（见
+///   [_eagerInitializer]）+ 构造体；factory / 无初始化列表的构造就是整段。按入口判。
 ({List<_TopLevel> fields, String entry}) _splitConstructor(_TopLevel ctor) {
   final String code = ctor.code;
   final String skel = _DartScrubber(code, blankStrings: true).run();
@@ -471,24 +475,25 @@ bool _isConstructor(String className, _TopLevel member) => RegExp(
   }
 
   final List<_TopLevel> out = <_TopLevel>[];
+  final List<String> eager = <String>[];
   int start = colon + 1;
   void cut(int end) {
+    final String segment = code.substring(start, end);
     final RegExpMatch? m = RegExp(
       r'^\s*(?:this\.)?(_\w+)\s*=(?!=)',
     ).firstMatch(skel.substring(start, end));
     if (m != null) {
-      out.add((
-        name: m.group(1),
-        code: code.substring(start, end),
-        header: m.group(0)!.trim(),
-      ));
+      out.add((name: m.group(1), code: segment, header: m.group(0)!.trim()));
     }
+    eager.add(_eagerInitializer(segment));
     start = end + 1;
   }
 
   ({List<_TopLevel> fields, String entry}) done(int bodyStart) => (
     fields: out,
-    entry: code.substring(0, colon) + code.substring(bodyStart),
+    entry:
+        '${code.substring(0, colon)}\n${eager.join(',\n')}\n'
+        '${code.substring(bodyStart)}',
   );
 
   depth = 0;
@@ -511,6 +516,80 @@ bool _isConstructor(String className, _TopLevel member) => RegExp(
   return done(skel.length);
 }
 
+/// [skel] 里 [open] 处括号的配对下标；配不上返回 -1。
+int _matchingBracket(String skel, int open) {
+  int depth = 0;
+  for (int i = open; i < skel.length; i++) {
+    final String c = skel[i];
+    if (c == '(' || c == '[' || c == '{') depth++;
+    if (c == ')' || c == ']' || c == '}') {
+      depth--;
+      if (depth == 0) return i;
+    }
+  }
+  return -1;
+}
+
+/// 初始化列表的一段（`_x = expr` / `super(...)` / `assert(...)`）里构造时立即求值的
+/// 部分：抹掉函数字面量（`(..) => ..` / `(..) {..}`，构造时只造出闭包、不执行）和
+/// 不被调用的私有名（赋值左侧、撕下的引用 `_x = _downloadOnce`），剩下的调用
+/// （`_x = _grab()`、`super(_grab())`）照入口判。
+String _eagerInitializer(String segment) {
+  final String skel = _DartScrubber(segment, blankStrings: true).run();
+  final List<String> out = segment.split('');
+  void blank(int from, int to) {
+    for (int k = from; k < to && k < out.length; k++) {
+      if (out[k] != '\n') out[k] = ' ';
+    }
+  }
+
+  for (int i = 0; i < skel.length; i++) {
+    if (skel[i] != '(') continue;
+    final String lead = skel.substring(0, i).trimRight();
+    // `f(` / `f<T>(` 是调用，不是参数表。
+    if (RegExp(r'[\w$]$').hasMatch(lead) ||
+        (lead.endsWith('>') && !lead.endsWith('=>'))) {
+      continue;
+    }
+    final int close = _matchingBracket(skel, i);
+    if (close < 0) break;
+    final RegExpMatch? after = RegExp(
+      r'^\s*(?:async\*?|sync\*)?\s*(=>|\{)',
+    ).firstMatch(skel.substring(close + 1));
+    if (after == null) continue;
+    int end;
+    if (after.group(1) == '{') {
+      end = _matchingBracket(skel, close + 1 + after.end - 1) + 1;
+      if (end <= 0) end = skel.length;
+    } else {
+      // 箭头体到同层的 `,` / `;` 或收回外层的右括号为止。
+      int depth = 0;
+      end = skel.length;
+      for (int k = close + 1 + after.end; k < skel.length; k++) {
+        final String c = skel[k];
+        if (c == '(' || c == '[' || c == '{') depth++;
+        if (c == ')' || c == ']' || c == '}') {
+          if (depth == 0) {
+            end = k;
+            break;
+          }
+          depth--;
+        }
+        if (depth == 0 && (c == ',' || c == ';')) {
+          end = k;
+          break;
+        }
+      }
+    }
+    blank(i, end);
+    i = end - 1;
+  }
+  return out.join().replaceAllMapped(
+    RegExp(r'\b_\w+\b(?!\s*(?:\(|<[^<>;]*>\s*\(|\.|\?\.|!|\[))'),
+    (Match m) => ' ' * m.group(0)!.length,
+  );
+}
+
 /// 构造的显示名：`Class` / `Class.named`。
 String _constructorName(String className, _TopLevel ctor) =>
     RegExp(
@@ -527,9 +606,11 @@ bool _installMarkedVisibleForOverriding(_TopLevel member) => RegExp(
 ///
 /// 一个 provider 文件里，下载唯一的合法入口是 `extends ModelAsset` 类的 `install`
 /// 成员（管理器经 `ensure` 调它，单飞 / 进度 / 取消都在那一层）。provider 的构造
-/// 函数也不算入口：它只把下载流接线进实例的私有字段（字段的初始化单独成一个声明，
-/// 别的成员调那个字段时一并判）。其余能从外面调到的声明都是入口：公开的顶层声明、
-/// 别的类整体、provider 类里除 `install` / 构造以外的公开成员（含 static）。每个入口连同它经私有名（顶层私有声明、provider 类的私有成员）
+/// 在构造时就执行，按入口判；只有初始化列表里给私有字段接线的部分（函数字面量、
+/// 撕下的引用）免检——字段的初始化单独成一个声明，别的成员调那个字段时一并判
+/// （见 [_splitConstructor]）。其余能从外面调到的声明都是入口：公开的顶层声明、
+/// 别的类整体、provider 类里除 `install` / 构造以外的公开成员（含 static）。
+/// 每个入口连同它经私有名（顶层私有声明、provider 类的私有成员）
 /// 能走到的全部声明一起判——公开函数转调 `install` 也在用的私有下载流、provider
 /// 类里另开一个公开 static 自己下载，都算绕过。
 List<String> _bypassDownloads(String source) {
@@ -604,49 +685,104 @@ List<String> _bypassDownloads(String source) {
   ];
 }
 
-/// provider 文件里没标 `@visibleForOverriding` 的 `install` 覆写：返回类名。
-List<String> _installsNotVisibleForOverriding(String source) => <String>[
-  for (final _TopLevel d in _topLevelDeclarations(source))
-    if (d.name != null && _providerClass.hasMatch(d.header))
-      for (final _TopLevel m in _classMembers(d))
-        if (m.name == 'install' &&
-            !m.header.startsWith('static') &&
-            !_installMarkedVisibleForOverriding(m))
-          d.name!,
-];
+/// 类声明头里的超类型名（`extends` / `with` / `implements` / `on` 之后，去掉泛型实参）。
+Set<String> _superTypes(String header) {
+  String head = header;
+  final int brace = head.indexOf('{');
+  if (brace >= 0) head = head.substring(0, brace);
+  for (String prev = ''; prev != head;) {
+    prev = head;
+    head = head.replaceAll(RegExp(r'<[^<>]*>'), '');
+  }
+  final RegExpMatch? clause = RegExp(
+    r'\b(?:extends|with|implements|on)\b',
+  ).firstMatch(head);
+  if (clause == null) return const <String>{};
+  return <String>{
+    for (final RegExpMatch m in RegExp(
+      r'\b\w+\b',
+    ).allMatches(head.substring(clause.start)))
+      if (!const <String>{
+        'extends',
+        'with',
+        'implements',
+        'on',
+      }.contains(m.group(0)))
+        m.group(0)!,
+  };
+}
+
+/// 没标 `@visibleForOverriding` 的 `install` 覆写：返回 `路径 类名`。
+///
+/// 范围是 [sources] 里**全部** `ModelAsset` 子类型——直接或经中间类间接
+/// `extends` / `with` / `implements`（跨文件按类名求闭包）——不只本文件自己下载到盘
+/// 的 provider：把下载委托出去的 provider 一样能被库外拿具体类型直调 install，而
+/// analyzer 只看被调元素自己的注解。
+List<String> _openInstalls(Map<String, String> sources) {
+  final List<({String path, _TopLevel cls, Set<String> supers})>
+  types = <({String path, _TopLevel cls, Set<String> supers})>[
+    for (final MapEntry<String, String> file in sources.entries)
+      for (final _TopLevel d in _topLevelDeclarations(file.value))
+        if (d.name != null &&
+            RegExp(
+              r'^(?:abstract\s+|base\s+|final\s+|sealed\s+|interface\s+|mixin\s+)*'
+              r'(?:class|mixin)\s',
+            ).hasMatch(d.header))
+          (path: file.key, cls: d, supers: _superTypes(d.header)),
+  ];
+  final Set<String> assets = <String>{'ModelAsset'};
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (final ({String path, _TopLevel cls, Set<String> supers}) t in types) {
+      if (t.supers.any(assets.contains) && assets.add(t.cls.name!)) {
+        grew = true;
+      }
+    }
+  }
+  return <String>[
+    for (final ({String path, _TopLevel cls, Set<String> supers}) t in types)
+      if (t.supers.any(assets.contains))
+        for (final _TopLevel m in _classMembers(t.cls))
+          if (m.name == 'install' &&
+              !m.header.startsWith('static') &&
+              !_installMarkedVisibleForOverriding(m))
+            '${t.path} ${t.cls.name}',
+  ];
+}
 
 void main() {
   test('下载到盘的文件都分了类：provider / 包着的原语 / 待收编 / 非模型', () {
     expect(Directory('lib/src/model_assets').existsSync(), isTrue);
     final List<String> offenders = <String>[];
     final List<String> providerLeaks = <String>[];
-    final List<String> installsCallable = <String>[];
     final List<String> providersStillRegistered = <String>[];
     final Set<String> seen = <String>{};
-    for (final String root in _libRoots()) {
-      for (final String path in _dartFiles(root)) {
-        final String source = File(path).readAsStringSync();
-        final String code = _code(source);
-        if (!_downloadsToDisk(code)) continue;
-        seen.add(path);
-        final bool registered =
-            _wrappedPrimitives.containsKey(path) ||
-            _pending.containsKey(path) ||
-            _nonModelDownloads.containsKey(path);
-        if (_isProvider(code)) {
-          if (registered) providersStillRegistered.add(path);
-          final List<String> bypass = _bypassDownloads(source);
-          if (bypass.isNotEmpty) {
-            providerLeaks.add('$path ${bypass.join(', ')}');
-          }
-          final List<String> open = _installsNotVisibleForOverriding(source);
-          if (open.isNotEmpty) {
-            installsCallable.add('$path ${open.join(', ')}');
-          }
-          continue;
+    final Map<String, String> sources = <String, String>{
+      for (final String root in _libRoots())
+        for (final String path in _dartFiles(root))
+          path: File(path).readAsStringSync(),
+    };
+    // 注解核对不依附「本文件下载到盘」：委托出去下载的 provider 也要核。
+    final List<String> installsCallable = _openInstalls(sources);
+    for (final MapEntry<String, String> file in sources.entries) {
+      final String path = file.key;
+      final String source = file.value;
+      final String code = _code(source);
+      if (!_downloadsToDisk(code)) continue;
+      seen.add(path);
+      final bool registered =
+          _wrappedPrimitives.containsKey(path) ||
+          _pending.containsKey(path) ||
+          _nonModelDownloads.containsKey(path);
+      if (_isProvider(code)) {
+        if (registered) providersStillRegistered.add(path);
+        final List<String> bypass = _bypassDownloads(source);
+        if (bypass.isNotEmpty) {
+          providerLeaks.add('$path ${bypass.join(', ')}');
         }
-        if (!registered) offenders.add(path);
+        continue;
       }
+      if (!registered) offenders.add(path);
     }
     expect(
       offenders,
@@ -670,8 +806,9 @@ void main() {
       installsCallable,
       isEmpty,
       reason:
-          'provider 的 install 覆写要标 `@visibleForOverriding`：analyzer 只看被调用'
-          '的那个元素自己的注解，覆写不标的话库外拿具体类型直调 install 不报警',
+          '`ModelAsset` 子类（含间接继承、委托出去下载的）的 install 覆写要标 '
+          '`@visibleForOverriding`：analyzer 只看被调用的那个元素自己的注解，覆写不标'
+          '的话库外拿具体类型直调 install 不报警',
     );
     expect(
       providersStillRegistered,
@@ -859,7 +996,37 @@ Stream<int> _downloadOnce(HttpClient c, String dir) async* {
         ),
         <String>['warm'],
       );
-      // 构造体在构造时就跑：体里自己起下载即绕过（初始化列表照旧免检）。
+      // 初始化列表里立即求值的调用在构造时就跑：私有字段赋值右侧、super 实参里
+      // 调到下载都算绕过；撕下引用（接线）照旧免检。
+      expect(
+        _bypassDownloads(
+          wired.replaceFirst(
+            "      _label = 'x';",
+            "      _label = 'x',\n      _eager = _downloadOnce(HttpClient(), dir);",
+          ),
+        ),
+        <String>['UpscaleAsset'],
+      );
+      expect(
+        _bypassDownloads(
+          wired.replaceFirst(
+            "      _label = 'x';",
+            "      _label = 'x',\n      super(_downloadOnce(HttpClient(), dir));",
+          ),
+        ),
+        <String>['UpscaleAsset'],
+      );
+      expect(
+        _bypassDownloads(
+          wired.replaceFirst(
+            "      _label = 'x';",
+            "      _label = 'x',\n      _wired = _downloadOnce,\n"
+                "      _lazy = (() async* { yield* _downloadOnce(HttpClient(), ''); });",
+          ),
+        ),
+        isEmpty,
+      );
+      // 构造体在构造时就跑：体里自己起下载即绕过。
       expect(
         _bypassDownloads(
           wired.replaceFirst(
@@ -933,12 +1100,51 @@ Stream<ModelAssetItemProgress> Function() tearOff() => PanelAsset().install;
 '''),
         <String>['tearOff'],
       );
-      expect(_installsNotVisibleForOverriding(owned), isEmpty);
+      expect(_openInstalls(<String, String>{'a.dart': owned}), isEmpty);
       expect(
-        _installsNotVisibleForOverriding(
-          owned.replaceFirst('  @visibleForOverriding\n', ''),
-        ),
-        <String>['PanelAsset'],
+        _openInstalls(<String, String>{
+          'a.dart': owned.replaceFirst('  @visibleForOverriding\n', ''),
+        }),
+        <String>['a.dart PanelAsset'],
+      );
+    });
+
+    test('install 注解核对不依附下载特征：委托式 provider、间接子类都核', () {
+      // install 委托给别处下载，本文件没有任何下载特征。
+      const String delegating = '''
+class MossAsset extends ModelAsset {
+  @override
+  @visibleForOverriding
+  Stream<ModelAssetItemProgress> install() => ensureMoss(backend);
+}
+''';
+      expect(_downloadsToDisk(_code(delegating)), isFalse);
+      expect(_openInstalls(<String, String>{'a.dart': delegating}), isEmpty);
+      final String bare = delegating.replaceFirst(
+        '  @visibleForOverriding\n',
+        '',
+      );
+      expect(_openInstalls(<String, String>{'a.dart': bare}), <String>[
+        'a.dart MossAsset',
+      ]);
+      // 另一个文件经中间类（带泛型、implements）间接继承，覆写不标同样红。
+      const String sub = '''
+abstract class BaseAsset<T> extends ModelAsset {}
+final class LiteMoss extends BaseAsset<int> implements Comparable<int> {
+  @override
+  Stream<ModelAssetItemProgress> install() => const Stream.empty();
+}
+class FakeAsset implements MossAsset {
+  @override
+  Stream<ModelAssetItemProgress> install() => const Stream.empty();
+}
+class Unrelated {
+  Stream<int> install() => const Stream.empty();
+}
+''';
+      expect(
+        _openInstalls(<String, String>{'a.dart': delegating, 'b.dart': sub}),
+        <String>['b.dart LiteMoss', 'b.dart FakeAsset'],
       );
     });
   });
