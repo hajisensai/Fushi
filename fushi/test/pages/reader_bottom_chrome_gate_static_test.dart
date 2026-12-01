@@ -11,9 +11,11 @@ import 'reader_fushi_page_source_corpus.dart';
 /// 瞬间底栏卸载再挂回的真实帧 —— 故以结构守卫钉死「门控不变式」：
 /// - 底栏可见性必须门控在 set-once 的 `_hasEverLoaded`（只置 true、从不复位），不得
 ///   退回每切章都翻转的 `_readerContentReady`（84f1a22af 主修复，切章不闪）。
-/// - spread（漫画双页）路径只发 'spreadReady'、不发 'onRestoreComplete'，必须在
-///   spreadReady 回调里也置 `_hasEverLoaded = true`，否则 spread 书冷开底栏(有声书条/
-///   设置条)要等 8s `_startContentReadyTimeout` 兜底才出现。
+///   `_hasEverLoaded` 是阅读位置机 `everReady` 的只读视图，set-once 是位置机的行为
+///   （fushi_engine `test/epub/reading_position_machine_test.dart`）。
+/// - spread（漫画双页）路径只发 'spreadReady'、不发 'onRestoreComplete'，spreadReady
+///   回调必须把它作为这次导航的落地回执（`RestoreSurface.spread`）交给位置机，否则
+///   spread 书冷开底栏(有声书条/设置条)要等 8s 恢复看门狗兜底才出现。
 ///
 /// 任一门控退回，对应断言红。
 void main() {
@@ -110,11 +112,14 @@ void main() {
         "handlerName: 'onPointerSeek'",
       );
       expect(
-        spread,
-        contains('_hasEverLoaded = true'),
+        spread.replaceAll(RegExp(r'\s+'), ''),
+        contains(
+          'RestoreCompleted(reportedGeneration:generation,'
+          'surface:RestoreSurface.spread,',
+        ),
         reason:
-            "spread 路径只发 'spreadReady' 不发 'onRestoreComplete'，必须在此置 "
-            '_hasEverLoaded = true，否则 spread 书冷开底栏要等 8s 超时才出现。',
+            "spread 路径只发 'spreadReady' 不发 'onRestoreComplete'，必须在此把落地"
+            '回执交给位置机，否则 spread 书冷开底栏要等 8s 看门狗才出现。',
       );
     },
   );
@@ -122,17 +127,16 @@ void main() {
   test(
     '_hasEverLoaded is set-once (no reset to false except its declaration)',
     () {
-      // 只数「复位赋值语句」（必带结尾 `;`），不数 prose 注释里出现的 `_hasEverLoaded
-      // = false` 字样 —— 注释描述状态不是复位点，旧正则漏算 `;` 会把注释误判成复位。
-      final int resets = RegExp(
-        r'_hasEverLoaded\s*=\s*false\s*;',
-      ).allMatches(src).length;
+      // 页面里它只是位置机 everReady 的只读视图，没有任何赋值语句（编译器保证别处
+      // 写不了）；set-once 本身是位置机的行为测。
       expect(
-        resets,
-        1,
-        reason:
-            '_hasEverLoaded 必须 set-once：除声明行 `bool _hasEverLoaded = false;` '
-            '外不得有任何复位语句（复位会让切章底栏重新闪烁）。',
+        src,
+        contains('bool get _hasEverLoaded => _position.state.everReady;'),
+      );
+      expect(
+        RegExp(r'_hasEverLoaded\s*=[^=>]').allMatches(src).length,
+        0,
+        reason: '_hasEverLoaded 不得有任何赋值语句（复位会让切章底栏重新闪烁）。',
       );
     },
   );
