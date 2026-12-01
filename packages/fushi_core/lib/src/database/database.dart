@@ -1344,6 +1344,9 @@ class FushiDatabase extends _$FushiDatabase
     bool isMainProcess = true,
   }) : this(
          dbDirectory,
+         // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
+         // 测试开放。
+         // ignore: invalid_use_of_visible_for_testing_member
          hostContext: hostContext ?? DatabaseHostContext.forTests(),
          isMainProcess: isMainProcess,
        );
@@ -1393,6 +1396,9 @@ class FushiDatabase extends _$FushiDatabase
     bool isMainProcess = true,
   }) : this.atFile(
          dbFilePath,
+         // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
+         // 测试开放。
+         // ignore: invalid_use_of_visible_for_testing_member
          hostContext: hostContext ?? DatabaseHostContext.forTests(),
          isMainProcess: isMainProcess,
        );
@@ -1404,6 +1410,8 @@ class FushiDatabase extends _$FushiDatabase
     : this._intercepted(
         e,
         true,
+        // 同上：默认测试上下文只经本测试构造器取得。
+        // ignore: invalid_use_of_visible_for_testing_member
         hostContext ?? DatabaseHostContext.forTests(),
         null,
         DatabaseBackgroundWork(),
