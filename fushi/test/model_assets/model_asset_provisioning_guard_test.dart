@@ -139,7 +139,7 @@ const Map<String, String> _nonModelDownloads = <String, String>{
   'lib/src/onboarding/recommended_pack_download_controller.dart':
       '新手推荐字典包（下载控制器，Dio）',
   'lib/src/ops/ctl_library_manage_routes.dart': '按 URL 导入媒体',
-  'lib/src/ops/ctl_settings_body_fonts.dart': '阅读器正文字体（CLI 路由，经字体下载服务）',
+  'lib/src/ops/settings_flow_ops_font_catalog.dart': '阅读器正文字体（CLI 路由，经字体下载服务）',
   'lib/src/pages/implementations/subtitle_collection_panel.dart': '在线字幕',
   'lib/src/pages/implementations/subtitle_search_panel.dart': '在线字幕',
   'lib/src/pages/implementations/custom_fonts_page.dart': '自定义字体（经字体下载服务）',
