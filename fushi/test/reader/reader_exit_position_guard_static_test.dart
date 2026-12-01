@@ -31,7 +31,7 @@ void main() {
     final String syncAndFlush = _functionSource(
       source,
       '  Future<void> _syncAndFlushPosition() async',
-      '  Future<void> _flushPosition() async',
+      '  Future<void> _flushPosition() =>',
     );
 
     expect(

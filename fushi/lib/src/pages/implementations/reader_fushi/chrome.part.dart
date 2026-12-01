@@ -32,12 +32,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// （数百 ms restore），跨章那一下之后排队的翻页 tick 会在新章 restore 未落定时
   /// 立即再翻——章首插图页/首页整页被越过；更糟 fushiReader 尚未就绪时
   /// evaluateJavascript 返 null → _didScroll(null)=false → 又 _handlePageTurnLimit →
-  /// **跳两章**。本 getter 只在「导航在飞（_isNavigatingToChapter）/ 恢复在飞
-  /// （_restoreInFlight）/ 内容未就绪（!_readerContentReady）」这三个瞬态窗口为真；
-  /// 正常连续翻页三者皆稳态（false/false/true），不受影响。内容就绪有 8s 兜底超时
-  /// （_startContentReadyTimeout）强制置真，故绝不会永久卡死翻页。
+  /// **跳两章**。本 getter 只在「自己发起的装载在飞 / 恢复在飞 / 内容未就绪」这三个
+  /// 瞬态窗口为真（全由位置机持有）；正常连续翻页三者皆稳态，不受影响。恢复的每一种
+  /// 失败（含看门狗）都把位置机收回空闲并撤遮罩，故绝不会永久卡死翻页。
   bool get _paginationInFlight =>
-      _restoreInFlight || !_readerContentReady || _isNavigatingToChapter;
+      _restoreInFlight ||
+      !_readerContentReady ||
+      _position.state.awaitingDocument;
 
   /// BUG-2424：消费一次积压的翻页意图并重放。
   ///
@@ -1137,9 +1138,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // 章内位置也要带过去：插图册与书架端插图库用同一把尺判「读到没读到」
     // （BUG-2559）。缓存的分数属于别的章时（刚跳章、还没回报进度）退到章首 0，
     // 与落库时的同款判据一致。
-    final int currentNormCharOffset = _lastProgressSection == currentChapter
-        ? (_lastProgressValue.clamp(0.0, 1.0) * 10000).round()
-        : 0;
+    final int currentNormCharOffset =
+        (_position.state.committedIn(currentChapter).progress.clamp(0.0, 1.0) *
+                10000)
+            .round();
     // BUG-2208：插图画廊是从阅读器 push 出去的全页路由，压住期间停表。
     unawaited(
       _withStudyClockPaused(
@@ -1579,7 +1581,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 1. 在缩放重建那一帧**同步**采样首个可见字符偏移并置 `_reanchorPending`
   ///    （[ReaderPaginationScripts.beginUiScaleReanchorInvocation]）——置旗挡住 reflow
   ///    自发的归零 scroll 经 webview.part.dart 的 `_reanchorPending` 守卫不再回传，
-  ///    污染不到 `_lastProgressValue`/落库。
+  ///    污染不到可信位置 / 落库。
   /// 2. 等过渡帧 settle（box.size 是 FittedBox 逐帧过渡，单帧 rAF 不保证稳定，沿用
   ///    [_syncPageSize] 的 `addPostFrameCallback` settle 时机）后把锚滚回视口首边并清旗
   ///    （[ReaderPaginationScripts.commitUiScaleReanchorInvocation]）。
@@ -1594,13 +1596,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // 存活复检 / 错误上报，使其能在 headless 单测下真执行（TODO-697）。这里只负责把本
     // State 的实例字段绑进那些回调，行为与原内联实现逐句等价。
     return runUiScaleReanchorOrchestration(
-      // 运行中改缩放：门控含 !restoreInFlight 早返回（恢复期程序化滚动中不重锚）。
-      gateAllowed: readerUiScaleReanchorAllowed(
+      // 运行中改缩放：恢复期程序化滚动中不重锚（门控真值表在位置机里）。
+      gateAllowed: _position.state.mayReanchor(
+        ReanchorKind.uiScale,
         controllerAvailable: _controller != null,
-        readerContentReady: _readerContentReady,
-        // 覆盖层架构：歌词不再替换正文文档，正文重锚不看歌词态。
-        lyricsMode: false,
-        restoreInFlight: _restoreInFlight,
         continuousMode: _settings?.isContinuousMode == true,
       ),
       // 阶段 1：同步采样锚 + 置旗。必须先于过渡帧落地，使后续 reflow 归零 scroll 被
@@ -1608,15 +1607,16 @@ extension _ReaderChrome on _ReaderFushiPageState {
       evalBegin: () => _controller!.evaluateJavascript(
         source: ReaderPaginationScripts.beginUiScaleReanchorInvocation(),
       ),
-      // 阶段 2：等过渡帧 settle 后提交滚动并清旗，并打 _reanchorClearedAt 武装 B-3 窗。
+      // 阶段 2：等过渡帧 settle 后提交滚动并清旗，并开 settle 窗（B-3）。
       evalCommit: () async {
         await _controller!.evaluateJavascript(
           source: ReaderPaginationScripts.commitUiScaleReanchorInvocation(),
         );
-        // TODO-797 同根因 sibling：appUiScale 缩放（TODO-693）重锚 commit 清旗后的 settle 尾沿与
-        // 恢复重锚同样会被 reflow 归零落库 progress≈0 → 弹回章首；删 B-4 后此路径同样裸奔。对齐
-        // 样式/恢复路径打点 _reanchorClearedAt，让 B-3 窗一并覆盖缩放 settle 尾沿。
-        if (mounted) _reanchorClearedAt = DateTime.now();
+        // TODO-797 同根因 sibling：缩放重锚 commit 清旗后的 settle 尾沿与恢复重锚一样会被
+        // reflow 归零落库 progress≈0 → 弹回章首，三条重锚 commit 一律开 settle 窗。
+        if (mounted) {
+          _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
+        }
       },
       schedulePostFrame: (void Function() commit) =>
           WidgetsBinding.instance.addPostFrameCallback((_) => commit()),
@@ -1638,15 +1638,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `_reanchorPending` 串行旗（[runUiScaleReanchorOrchestration]）：阶段1 同步采样恢复后
   /// 落定的首个可见字符锚 + 置旗（webview.part.dart 的 `_reanchorPending` 守卫挡住归零
   /// scroll 不回传落库），阶段2 等过渡帧 settle 后把锚滚回视口首边并清旗。差异只在门控：
-  /// 走 [readerRestoreReanchorAllowed]（不含 restoreInFlight 早返回——本路径下它必为 false）。
+  /// 走 [ReanchorKind.restore]（不看恢复在飞——本路径恰在恢复刚落定那一刻）。
   Future<void> _reanchorContinuousAfterRestore() {
     return runUiScaleReanchorOrchestration(
-      // 恢复完成路径专用门控：调用点已置 _restoreInFlight=false，故不复用含 !restoreInFlight
-      // 早返回的 readerUiScaleReanchorAllowed（要求②：避开会早返回的那个门控）。
-      gateAllowed: readerRestoreReanchorAllowed(
+      // 恢复完成路径专用门控：调用点恰在恢复刚落定那一刻。
+      gateAllowed: _position.state.mayReanchor(
+        ReanchorKind.restore,
         controllerAvailable: _controller != null,
-        readerContentReady: _readerContentReady,
-        lyricsMode: false,
         continuousMode: _settings?.isContinuousMode == true,
       ),
       // 阶段 1：取恢复自己的精确字符锚 + 置旗。BUG-2652：不能现场采样——iOS 上同一个
@@ -1655,18 +1653,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
       evalBegin: () => _controller!.evaluateJavascript(
         source: ReaderPaginationScripts.beginRestoreReanchorInvocation(),
       ),
-      // 阶段 2：等过渡帧 settle 后提交滚动并清旗，并打 _reanchorClearedAt 武装 B-3 窗。
+      // 阶段 2：等过渡帧 settle 后提交滚动并清旗，并开 settle 窗（B-3）。
       evalCommit: () async {
         await _controller!.evaluateJavascript(
           source: ReaderPaginationScripts.commitUiScaleReanchorInvocation(),
         );
-        // TODO-797 回归根因：commit 清旗后，连续模式 WebView settle reflow 仍会在随后几帧把裸
-        // window.scrollY 瞬时归 0，归零 scroll 经 _handleReaderScroll 落库 progress≈0 → 退出再进恒
-        // 章首。ea096d866 删 B-4 伪归零守卫时论证「commit 清旗后的 settle 尾沿由 B-3 250ms 窗拦掉」
-        // 只对样式重锚成立（_reanchorForStyleChange 的 commit 打 _reanchorClearedAt）——本恢复重锚
-        // （TODO-718）路径从未打点 B-3，故归零裸奔落库 → 滚动模式历史记录恒回章首。对齐样式路径
-        // 打点，让既有 B-3 窗覆盖恢复 settle 尾沿（根因式，复用已测机制，不复用被证伪的「无输入=伪」）。
-        if (mounted) _reanchorClearedAt = DateTime.now();
+        // TODO-797：commit 清旗后，连续模式 WebView settle reflow 仍会在随后几帧把裸
+        // window.scrollY 瞬时归 0，归零 scroll 落库 → 退出再进恒章首。三条重锚 commit 一律
+        // 开同一个 settle 窗（以前三处各自手打时间戳，恢复路径漏打过一次）。
+        if (mounted) {
+          _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
+        }
       },
       schedulePostFrame: (void Function() commit) =>
           WidgetsBinding.instance.addPostFrameCallback((_) => commit()),
@@ -1705,32 +1702,34 @@ extension _ReaderChrome on _ReaderFushiPageState {
   ///   ① 用样式专用入口 [ReaderPaginationScripts.beginStyleReanchorInvocation]（同步换 CSS
   ///      + 采精确锚 + 失效 metrics + 置旗）/ [commitStyleReanchorInvocation]（settle 后滚回
   ///      + 清旗），**不复用** appUiScale 那对（那对只采锚滚回不换 CSS，改字号会坏）。
-  ///   ② 门控走 [readerStyleReanchorAllowed]（两种排版模式都放行，不限连续）。
-  ///   ③ commit 完成（无论成败）写 `_reanchorClearedAt`（B-3）：清旗那一刻打点，
-  ///      [_handleReaderScroll] 进门若距此 250ms 内则尾沿 scroll 直接 return 不落库，
+  ///   ② 门控走 [ReanchorKind.style]（两种排版模式都放行，不限连续）。
+  ///   ③ commit 完成（无论成败）开 settle 窗（[ProgrammaticScrollIssued]，B-3）：窗内
+  ///      [_handleReaderScroll] 回传的尾沿 scroll 不采样不落库，
   ///      治 reflow settle 尾沿把瞬态归零 scroll 当真实滚动落库 → 翻页多次改字号跳章首。
   ///
   /// settle 检测沿用 [_syncPageSize] 的单帧 `addPostFrameCallback`（与 TODO-718 编排一致·
   /// 保守首版）。真机若改字号锚偏一点再加多帧探测（follow-up，本次不做）。
   Future<void> _reanchorForStyleChange(String jsonCss) {
     return runUiScaleReanchorOrchestration(
-      gateAllowed: readerStyleReanchorAllowed(
+      gateAllowed: _position.state.mayReanchor(
+        ReanchorKind.style,
         controllerAvailable: _controller != null,
-        readerContentReady: _readerContentReady,
-        lyricsMode: false,
+        continuousMode: _settings?.isContinuousMode == true,
       ),
       // 阶段 1：同步换 CSS + 采精确锚 + 置旗（必须先于 reflow 落地，挡住归零 scroll 污染落库）。
       evalBegin: () => _controller!.evaluateJavascript(
         source: ReaderPaginationScripts.beginStyleReanchorInvocation(jsonCss),
       ),
-      // 阶段 2：等过渡帧 settle 后滚回 + 清旗 + 打 _reanchorClearedAt（B-3 去抖打点）。
+      // 阶段 2：等过渡帧 settle 后滚回 + 清旗 + 开 settle 窗（B-3）。
       evalCommit: () async {
         await _controller!.evaluateJavascript(
           source: ReaderPaginationScripts.commitStyleReanchorInvocation(),
         );
-        // B-3：清旗那一刻打点（commit 即清 _reanchorPending）。距此 250ms 内的尾沿 scroll
-        // 由 _handleReaderScroll 抑制落库。无论 JS 是否真有锚可滚，settle 都已发生。
-        if (mounted) _reanchorClearedAt = DateTime.now();
+        // B-3：清旗那一刻开窗（commit 即清 _reanchorPending）。无论 JS 是否真有锚可滚，
+        // settle 都已发生。
+        if (mounted) {
+          _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
+        }
       },
       schedulePostFrame: (void Function() commit) =>
           WidgetsBinding.instance.addPostFrameCallback((_) => commit()),
@@ -2387,7 +2386,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 共用这一份。
   Map<String, Object?> _readerAiContext() {
     final AudiobookPlayerController? audio = _audiobookController;
-    final int pct = (_lastProgressValue.clamp(0.0, 1.0) * 100).round();
+    final int pct =
+        ((_position.state.committed?.progress ?? 0).clamp(0.0, 1.0) * 100)
+            .round();
     return <String, Object?>{
       'itemKind': 'book',
       'itemId': _bookUid ?? widget.bookKey,
@@ -3282,9 +3283,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 分数折算的估计值；都没有返回 null（按章首处理）。位置缓存属于别的章时同样
   /// 返回 null。
   int? _tocCharOffsetFor(int chapter) {
-    if (_lastProgressSection != chapter) return null;
-    if (_lastProgressCharOffset >= 0) return _lastProgressCharOffset;
-    final String? fragment = _initialFragment;
+    final ReadingAnchor? committed = _position.state.committed;
+    if (committed == null || committed.section != chapter) return null;
+    if (committed.charOffset >= 0) return committed.charOffset;
+    final String? fragment = _position.state.target.fragment;
     if (fragment != null) {
       final int? anchor = _tocAnchorCharOffsetFor(chapter, fragment);
       if (anchor != null) return anchor;
@@ -3292,7 +3294,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (chapter >= 0 &&
         chapter < _chapterCharCounts.length &&
         _chapterCharCounts[chapter] > 0) {
-      return (_lastProgressValue.clamp(0.0, 1.0) * _chapterCharCounts[chapter])
+      return (committed.progress.clamp(0.0, 1.0) * _chapterCharCounts[chapter])
           .round();
     }
     return null;
@@ -3352,10 +3354,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // （图片内联在顶部）而非独立单图页，避免重复。非吸收章 no-op。
     final int hostChapter = _resolveNavChapter(_currentChapter);
     if (hostChapter != _currentChapter) {
-      _currentChapter = hostChapter;
-      _lastProgressSection = _currentChapter;
-      _lastProgressValue = 0.0;
-      _lastProgressCharOffset = -1;
+      _dispatchPosition(SectionRedirected(section: hostChapter));
     }
     if (_lyricsMode) unawaited(_loadLyricsPage());
     final InAppWebViewController controller = _controller!;
@@ -3384,35 +3383,25 @@ extension _ReaderChrome on _ReaderFushiPageState {
     }
     final ReaderStableProgressDetails? snapshot =
         parseReaderStableProgressDetails(result);
-    final bool hasSameChapterCache = _lastProgressSection == _currentChapter;
-    _initialProgress =
-        snapshot?.progress ?? (hasSameChapterCache ? _lastProgressValue : 0.0);
     // BUG-162 / TODO-219: reload 是同章程序化重建，优先沿用稳定精确锚；
-    // stable gate 暂时不给快照时保留同章缓存，避免把瞬态章首 0 当新位置。
-    _initialCharOffset =
-        snapshot?.charOffset ??
-        (hasSameChapterCache ? _lastProgressCharOffset : -1);
-    _lastProgressSection = _currentChapter;
-    _lastProgressValue = _initialProgress;
-    _lastProgressCharOffset = _initialCharOffset;
-
-    final int gen = ++_navigateGeneration;
-    _restoreExpectedGeneration = gen;
-    if (_restoreCompleter != null && !_restoreCompleter!.isCompleted) {
-      _restoreCompleter!.complete(false);
-    }
-    _restoreCompleter = Completer<bool>();
-    _restoreInFlight = true;
+    // stable gate 暂时不给快照时保留同章的可信位置，避免把瞬态章首 0 当新位置。
+    final ReadingAnchor cached = _position.state.committedIn(_currentChapter);
+    _dispatchPosition(
+      NavigationStarted(
+        section: _currentChapter,
+        target: ReaderRestoreAnchor(
+          progress: snapshot?.progress ?? cached.progress,
+          charOffset: snapshot?.charOffset ?? cached.charOffset,
+        ),
+        now: DateTime.now(),
+      ),
+    );
     debugPrint(
       '[ReaderFushi] reloadWithCurrentSettings: '
-      'chapter=$_currentChapter progress=$_initialProgress '
-      'generation=$gen continuous=${_settings?.isContinuousMode}',
+      'chapter=$_currentChapter target=${_position.state.target} '
+      'generation=$_navigateGeneration '
+      'continuous=${_settings?.isContinuousMode}',
     );
-
-    _rebuild(() {
-      _readerContentReady = false;
-    });
-    _startContentReadyTimeout();
 
     try {
       await _loadChapterDirectly(_currentChapter);
@@ -3424,9 +3413,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
       );
       debugPrint('[ReaderFushi] reloadWithCurrentSettings failed: $e');
       // BUG-3798：重载已经递增了导航代际（上一代在飞导航的回执此后一律判旧丢弃），
-      // 装载又失败 = 这一代的回执也永远不会来。走统一中止收尾，连同有声书跨章守卫
-      // 一起释放；旧的手写收尾只解开 restore 态，守卫要白等 8s 兜底计时器。
-      _failNavigation();
+      // 装载又失败 = 这一代的回执也永远不会来。走统一失败收尾，连同有声书跨章守卫
+      // 一起释放。
+      _abandonNavigation(RestoreAbandonCause.documentLoadFailed);
     }
   }
 
@@ -4630,15 +4619,18 @@ extension _ReaderChrome on _ReaderFushiPageState {
         progress: details.progress,
       );
     }
-    if (_lastProgressSection == section && _lastProgressCharOffset >= 0) {
+    final ReadingAnchor? committed = _position.state.committed;
+    if (committed != null &&
+        committed.section == section &&
+        committed.charOffset >= 0) {
       return (
         range: (
           section: section,
-          charStart: _lastProgressCharOffset,
+          charStart: committed.charOffset,
           charEnd: -1,
           chapterCharCount: _bookmarkChapterCharCount(section),
         ),
-        progress: _lastProgressValue,
+        progress: committed.progress,
       );
     }
     return null;
