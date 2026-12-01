@@ -79,6 +79,8 @@ void main() {
   });
 }
 
-/// 并发升级时后到一方允许得到的类型化失败（`runtimeType` 名）。P0 落地「主程序正在升级
-/// 数据」的异常类型后登记在这里；之外的任何失败都算红。
-const List<String> kTypedConcurrentUpgradeFailures = <String>[];
+/// 并发升级时后到一方允许得到的类型化失败（`runtimeType` 名）：「主程序正在升级数据」
+/// （`runner.dart` 把段事务里的 `SQLITE_BUSY` 译成它）。之外的任何失败都算红。
+const List<String> kTypedConcurrentUpgradeFailures = <String>[
+  'V183UpgradeBusyException',
+];

@@ -2,8 +2,8 @@
 // 按生产开库路径升级、读结构形状 / 整库导出。各项 PR 的回填用例、结构等价守卫、重入与并发用例
 // 都从这里拿库，不各自拼开库代码。
 //
-// 开库只在 [openWithCurrentCode] 一处：P0 给 `FushiDatabase` 加上必填的开库上下文
-// （`DatabaseHostContext`）后，只改这一处。
+// 开库只在 [openWithCurrentCode] 一处：测试开库上下文（`DatabaseHostContext.forTests`）
+// 由调用方按需给（根表、偏好登记表、故障注入、是否放行 `PendingSegment`）。
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
@@ -89,12 +89,18 @@ String materializeFixture(ReleaseFixture fixture, Directory dir) {
 
 /// 用**当前代码**按生产路径（按目录开库、后台 isolate 连接）打开 [dir] 里的库：新库走
 /// `onCreate`，旧库走迁移；开好即关。迁移抛的异常原样抛出。
+///
+/// [hostContext] 缺省为 `DatabaseHostContext.forTests()`：不做升级前快照、放行还没实现的
+/// v183 段（按空操作跳过）。验 `PendingSegment` 门的用例自己传
+/// `allowPendingV183Segments: false`。
 Future<void> openWithCurrentCode(
   Directory dir, {
   bool isMainProcess = true,
+  DatabaseHostContext? hostContext,
 }) async {
-  final FushiDatabase db = FushiDatabase(
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(
     dir.path,
+    hostContext: hostContext,
     isMainProcess: isMainProcess,
   );
   try {
@@ -137,8 +143,45 @@ int readUserVersion(String dbPath) => readDatabase(
       db.select('PRAGMA user_version').first.values.first! as int,
 );
 
-/// [dbPath] 的整库导出（[dumpDatabase] 口径），用于「两次结果逐字节相同」类断言。
-String dumpDatabaseFile(String dbPath) => readDatabase(dbPath, dumpDatabase);
+/// 迁移写入「当前时刻」的诊断列（`表.列`）：比较两次升级结果前一律抹掉。只放账本这类
+/// 诊断列——业务列里出现墙钟时刻，说明迁移该从上下文拿时钟，不该加到这里。
+const Set<String> kMigrationVolatileColumns = <String>{
+  'schema_migration_segments.completed_at',
+};
+
+/// [dbPath] 的整库导出（[dumpDatabase] 口径），[volatileColumns] 里的列抹成 NULL（NOT NULL
+/// 列抹成 0），用于「两次结果逐字节相同」类断言。不改 [dbPath]：在内存副本上抹。
+String dumpDatabaseFile(
+  String dbPath, {
+  Set<String> volatileColumns = kMigrationVolatileColumns,
+}) {
+  final String raw = readDatabase(dbPath, dumpDatabase);
+  if (volatileColumns.isEmpty) return raw;
+  final sqlite3.Database db = sqlite3.sqlite3.openInMemory();
+  try {
+    loadDump(db, raw);
+    bool masked = false;
+    for (final String tc in volatileColumns) {
+      final int dot = tc.indexOf('.');
+      final String table = tc.substring(0, dot);
+      final String column = tc.substring(dot + 1);
+      final sqlite3.ResultSet info = db.select(
+        'SELECT "notnull" FROM pragma_table_info(?) WHERE name = ?',
+        <Object?>[table, column],
+      );
+      if (info.isEmpty) continue;
+      final bool notNull = (info.first['notnull'] as int) != 0;
+      db.execute(
+        'UPDATE ${quoteIdentifier(table)} SET ${quoteIdentifier(column)} = '
+        '${notNull ? '0' : 'NULL'}',
+      );
+      masked = true;
+    }
+    return masked ? dumpDatabase(db) : raw;
+  } finally {
+    db.close();
+  }
+}
 
 /// 删除临时目录；Windows 上后台 isolate 的句柄可能晚一步释放，残留无害。
 void deleteTempDir(Directory dir) {
