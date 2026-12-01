@@ -192,6 +192,38 @@ void main() {
       );
     });
 
+    test('注释掉的钉法不算钉法；单引号字面串照样按值解析', () {
+      // 复审变异：留一行注释掉的旧钉法，真依赖改成单引号 branch 写法。
+      final List<String> problems = check(
+        '# fushi_asr_cue_post = { git = "$url", rev = "$sha" }\n'
+        "fushi_asr_cue_post = { git = '$url', branch = 'main' }\n",
+        goodLock,
+      );
+      expect(problems, contains(contains('must pin with rev only')));
+      // 只剩注释里的钉法 → Rust 侧一处都没扫到。
+      expect(
+        check(
+          'x = "1.0" # { git = "$url", rev = "$sha" }\n'
+          '# [dependencies.fushi_asr_cue_post]\n# git = "$url"\n',
+          goodLock,
+        ),
+        contains(contains('Rust side not found')),
+      );
+      expect(check("x = { git = '$url', rev = '$sha' }\n", goodLock), isEmpty);
+      expect(
+        check("x = { git = '$url', rev = '$other' }\n", goodLock),
+        contains(contains('rev = "$other"')),
+      );
+      // 字符串里的 # 不是注释起点。
+      expect(
+        check(
+          'x = { git = "$url", rev = "$sha", features = ["a#b"] }\n',
+          goodLock,
+        ),
+        isEmpty,
+      );
+    });
+
     test('lock 不论 ?rev / ?tag / 无查询，都比 #<commit>', () {
       expect(
         check(goodToml, lockAt('git+$url?rev=$sha#$other')),
@@ -232,6 +264,15 @@ void main() {
       'x = { git = "https://github.com/o/r", rev = "$sha" }\n'
       'w = { rev = "$sha", git = "https://github.com/o/r" }\n'
       'y = { git = "https://github.com/o/other", rev = "$old" }\n',
+    );
+    // 单引号字面串照改；注释里的旧钉法不动（它不是钉法）。
+    const String quoted =
+        "x = { git = 'https://github.com/o/r', rev = '$old' } # rev = \"$old\"\n"
+        '# w = { git = "https://github.com/o/r", rev = "$old" }\n';
+    expect(
+      rewriteCargoRev(quoted, url, old, sha),
+      "x = { git = 'https://github.com/o/r', rev = '$sha' } # rev = \"$old\"\n"
+      '# w = { git = "https://github.com/o/r", rev = "$old" }\n',
     );
     const String lock =
         '[[package]]\nname = "x"\nversion = "0.1.0"\n'

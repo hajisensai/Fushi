@@ -180,25 +180,72 @@ final class CargoGitDep {
   }
 }
 
+// A TOML string value: basic (`"..."`, group 1) or literal (`'...'`, group 2).
+const String _tomlString = r'''(?:"((?:[^"\\]|\\.)*)"|'([^']*)')''';
 final RegExp _tomlGitKey = RegExp(
-  r'(?:^|[\s,{])git\s*=\s*"([^"]*)"',
+  '(?:^|[\\s,{])git\\s*=\\s*$_tomlString',
   multiLine: true,
 );
 final RegExp _tomlStringKey = RegExp(
-  r'(?:^|[\s,{])([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"',
+  '(?:^|[\\s,{])([A-Za-z0-9_-]+)\\s*=\\s*$_tomlString',
+  multiLine: true,
+);
+final RegExp _tomlRevKey = RegExp(
+  '(?:^|[\\s,{])rev\\s*=\\s*$_tomlString',
   multiLine: true,
 );
 final RegExp _tomlHeader = RegExp(r'^\s*\[', multiLine: true);
 
+/// The value of a [_tomlString] match whose string alternatives start at
+/// group [first].
+String _tomlValue(RegExpMatch m, int first) =>
+    m.group(first) ?? m.group(first + 1)!;
+
+/// [toml] with every comment (`#` outside a string, to end of line) blanked to
+/// spaces: same length and offsets, so spans found in it index the original.
+/// A commented-out pin is not a pin -- without this a stale `# x = { git = ...,
+/// rev = ... }` line would count as the Rust side's pin while the real one is
+/// written some way the parser misses.
+String _tomlCode(String toml) {
+  final StringBuffer out = StringBuffer();
+  String? quote;
+  bool comment = false;
+  for (int i = 0; i < toml.length; i++) {
+    final String c = toml[i];
+    if (c == '\n') {
+      comment = false;
+      quote = null; // single-line strings end at the line end at the latest
+      out.write(c);
+    } else if (comment) {
+      out.write(c == '\r' ? c : ' ');
+    } else if (quote != null) {
+      out.write(c);
+      if (quote == '"' && c == r'\' && i + 1 < toml.length) {
+        out.write(toml[++i]);
+      } else if (c == quote) {
+        quote = null;
+      }
+    } else if (c == '#') {
+      comment = true;
+      out.write(' ');
+    } else {
+      if (c == '"' || c == "'") quote = c;
+      out.write(c);
+    }
+  }
+  return out.toString();
+}
+
 /// Every dependency of a Cargo.toml that names [url] as its `git` source, in
-/// file order, whatever the key order or table style. The guard and
-/// [rewriteCargoRev] share this parser, so a pin the rewrite cannot move is a
-/// pin the guard reports.
-List<CargoGitDep> cargoTomlGitDepsOf(String toml, String url) {
+/// file order, whatever the key order, table style, quote style or comments.
+/// The guard and [rewriteCargoRev] share this parser, so a pin the rewrite
+/// cannot move is a pin the guard reports.
+List<CargoGitDep> cargoTomlGitDepsOf(String source, String url) {
+  final String toml = _tomlCode(source);
   final String stem = _urlStem(url);
   final List<CargoGitDep> deps = <CargoGitDep>[];
   for (final RegExpMatch m in _tomlGitKey.allMatches(toml)) {
-    if (_urlStem(m.group(1)!) != stem) continue;
+    if (_urlStem(_tomlValue(m, 1)) != stem) continue;
     final int lineStart = toml.lastIndexOf('\n', m.start) + 1;
     final int brace = toml.lastIndexOf('{', m.end);
     int start;
@@ -229,7 +276,7 @@ List<CargoGitDep> cargoTomlGitDepsOf(String toml, String url) {
           for (final RegExpMatch k in _tomlStringKey.allMatches(
             toml.substring(start, end),
           ))
-            k.group(1)!: k.group(2)!,
+            k.group(1)!: _tomlValue(k, 2),
         },
       ),
     );
@@ -237,23 +284,24 @@ List<CargoGitDep> cargoTomlGitDepsOf(String toml, String url) {
   return deps;
 }
 
-/// Rewrites the `rev = "<old>"` of every [url] dependency of a Cargo.toml to
-/// [sha] (any key order, inline or section table). Other repos are untouched.
+/// Rewrites the `rev` of every [url] dependency of a Cargo.toml from [old] to
+/// [sha] (any key order, inline or section table, either quote style; comments
+/// untouched). Other repos are untouched.
 String rewriteCargoRev(String toml, String url, String old, String sha) {
-  final RegExp rev = RegExp('(rev\\s*=\\s*")${RegExp.escape(old)}(")');
+  final String code = _tomlCode(toml);
   String out = toml;
   // Back to front: earlier spans keep their offsets while later ones change.
   for (final CargoGitDep dep in cargoTomlGitDepsOf(toml, url).reversed) {
     if (dep.rev != old) continue;
-    final String table = out.substring(dep.start, dep.end);
-    out = out.replaceRange(
-      dep.start,
-      dep.end,
-      table.replaceAllMapped(
-        rev,
-        (Match m) => '${m.group(1)}$sha${m.group(2)}',
-      ),
-    );
+    final List<RegExpMatch> revs = _tomlRevKey
+        .allMatches(code.substring(dep.start, dep.end))
+        .toList();
+    for (final RegExpMatch m in revs.reversed) {
+      if (_tomlValue(m, 1) != old) continue;
+      // The value sits right before the closing quote the match ends on.
+      final int valueEnd = dep.start + m.end - 1;
+      out = out.replaceRange(valueEnd - old.length, valueEnd, sha);
+    }
   }
   return out;
 }

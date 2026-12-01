@@ -351,7 +351,8 @@ class MusicLibraryScanner {
     ];
     // CUE 与待导入的播放列表有界并发地取（远程每个文件一次往返，串行时扫描时延随文件数
     // 线性放大）。CUE 每次都要：库里没记 CUE 文件本身的修改时刻 / 大小与它覆盖了哪些整轨，
-    // 跳过「没变的 CUE」要先把这两样落库（第 3 批迁移），在那之前跳过会把分轨曲目当成消失。
+    // 在那之前跳过会把分轨曲目当成消失。落库与 Rust 游标「CUE 没变就沿用分轨」的契约见
+    // BUG-5707（第 3 批迁移）。
     final Map<String, Uint8List> fetched = await readMusicRemoteFiles(<String>[
       for (final MusicListedFile f in files)
         if (f.path.toLowerCase().endsWith('.cue')) f.path,
