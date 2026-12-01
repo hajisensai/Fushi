@@ -179,7 +179,8 @@ void main() {
   test('标签与在线同步同一语义：备份里较新的移除、私密 / NSFW / 上锁与口令按时钟并进本机', () async {
     final FushiDatabase t = await buildTarget();
     await t.setMediaLockCredential('mine');
-    final String mine = (await t.mediaLockCredential())!.verifier;
+    final String? mine = (await t.mediaLockCredential())!.verifier;
+    expect(mine, isNotNull);
     // 本机的加入 / 口令都在这之前；备份那批戳严格更新，且在未来余量之内（不是毒戳）。
     await Future<void>.delayed(const Duration(milliseconds: 5));
     final String src = await buildSrcWithClocks(
@@ -200,7 +201,13 @@ void main() {
   test('备份里的毒戳（超出未来余量）压不住本机：移除 / 标记 / 口令都不生效', () async {
     final FushiDatabase t = await buildTarget();
     await t.setMediaLockCredential('mine');
-    final String before = (await t.mediaLockCredential())!.verifier;
+    // 本机对三个标记都有真实的「取消」戳；毒戳按 0 比较，压不过它们（与在线同步
+    // manifest_primitive_poison_stamp_test 同一纪律：本机没表过态时毒戳的设照样落地）。
+    await t.setMediaPrivate(TagHostKind.epub, 'shared', false);
+    await t.setMediaNsfw(TagHostKind.epub, 'shared', false);
+    await t.setMediaLocked(TagHostKind.epub, 'shared', false);
+    final String? before = (await t.mediaLockCredential())!.verifier;
+    expect(before, isNotNull);
     final String src = await buildSrcWithClocks(
       DateTime.now().millisecondsSinceEpoch +
           const Duration(days: 1).inMilliseconds,
@@ -528,41 +535,28 @@ void main() {
           ),
         ],
       );
-      ({List<String> order, int at}) run(
-        int localAt,
-        int remoteAt, {
-        required bool adopt,
-      }) {
+
+      /// 合并结果的「成员序@手动序戳」（记录里的 List 不按值比较，拼成字符串比）。
+      String run(int localAt, int remoteAt, {required bool adopt}) {
         final CollectionManifestEntry c = CollectionSyncEngine.mergeUnionOnly(
           local: one(<String>['a', 'b'], localAt),
           remote: one(<String>['b', 'a', 'c'], remoteAt),
           adoptRemoteOrder: adopt,
           nowMs: 1000,
         ).merged.collections.single;
-        return (
-          order: <String>[
-            for (final CollectionManifestMember x in c.members) x.entryKey,
-          ],
-          at: c.orderUpdatedAt,
-        );
+        final String order = <String>[
+          for (final CollectionManifestMember x in c.members) x.entryKey,
+        ].join(',');
+        return '$order@${c.orderUpdatedAt}';
       }
 
-      expect(run(10, 20, adopt: true), (
-        order: <String>['b', 'a', 'c'],
-        at: 20,
-      ));
-      expect(run(20, 20, adopt: true), (
-        order: <String>['a', 'b', 'c'],
-        at: 20,
-      ));
-      expect(run(10, 20, adopt: false), (
-        order: <String>['a', 'b', 'c'],
-        at: 10,
-      ));
+      expect(run(10, 20, adopt: true), 'b,a,c@20');
+      expect(run(20, 20, adopt: true), 'a,b,c@20');
+      expect(run(10, 20, adopt: false), 'a,b,c@10');
       // 备份里的毒戳序（超出未来余量）不压本机：按 0 比较。
       expect(
         run(10, 1000 + const Duration(days: 1).inMilliseconds, adopt: true),
-        (order: <String>['a', 'b', 'c'], at: 10),
+        'a,b,c@10',
       );
     });
 
