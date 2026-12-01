@@ -14,8 +14,10 @@ import '../helpers/source_guard.dart';
 ///
 /// 1. OS 视图焦点只在 `native_surface_focus_arbiter.dart` 一处请求，由
 ///    `PageFocusOwnership.reclaim` 在判据放行后与 Flutter 焦点一起恢复；
-/// 2. 持有 `PageFocusOwnership` 的页面（连同它的 part 文件）不得绕过它裸调
-///    `requestFocus`；页面内两个 Flutter 节点之间的搬运按**接收者节点**逐个登记
+/// 2. 持有 `PageFocusOwnership` 的页面模块——页面库连同它的 part，以及 part
+///    所在目录（页面的私有模块目录，如 `video_fushi/`、`reader_fushi/`、
+///    `manga/reader/`）下的全部库——不得绕过它裸调 `requestFocus`；页面内两个
+///    Flutter 节点之间的搬运按**接收者节点 + 处数**逐个登记
 ///    （[_intraPageFocusTransfer]），不整份文件豁免；
 /// 3. 原生表面宿主按**传递闭包**推导：直接构造原生表面的类，以及（经登记的原生
 ///    表面组件 [_surfaceComponents]）构造 / 混入 / 继承 / 引用它们的类，一路推到
@@ -71,9 +73,18 @@ void main() {
       widget.node?.requestFocus();
       _queryFocus.requestFocus(_other);
     ''';
-    final List<String> hits = _bareRequestFocus(code, <String>{'_queryFocus'});
+    final List<String> hits = _bareRequestFocus(code, <String, int>{
+      '_queryFocus': 1,
+    });
     expect(hits, hasLength(5), reason: '$hits');
     expect(hits.first, contains('_focusNode.requestFocus'));
+    // 登记的是处数，不是接收者：同一接收者多写一处，所有处都判红。
+    final List<String> extra = _bareRequestFocus(
+      '_queryFocus.requestFocus(); _queryFocus.requestFocus();',
+      <String, int>{'_queryFocus': 1},
+    );
+    expect(extra, hasLength(2), reason: '$extra');
+    expect(extra.first, contains('登记 1 处'));
   });
 
   test('持焦页面不得绕过 PageFocusOwnership 裸调 requestFocus', () {
@@ -92,14 +103,25 @@ void main() {
         reason: '$owner 的回收必须自证原因（cause），判据按 cause 分流',
       );
     }
+    expect(
+      model.ownerModuleDirs,
+      containsAll(<String>[
+        'lib/src/pages/implementations/video_fushi',
+        'lib/src/pages/implementations/reader_fushi',
+        'lib/src/media/manga/reader',
+      ]),
+      reason: '持焦页面的模块目录（part 所在目录）必须纳入扫描',
+    );
     for (final _Source s in sources) {
-      if (!model.ownerLibraries.contains(s.library)) continue;
-      final Map<String, String> allowed =
-          _intraPageFocusTransfer[s.path] ?? const <String, String>{};
-      for (final String hit in _bareRequestFocus(
-        s.code,
-        allowed.keys.toSet(),
-      )) {
+      if (!model.inOwnerModule(s)) continue;
+      final Map<String, ({int count, String why})> allowed =
+          _intraPageFocusTransfer[s.path] ??
+          const <String, ({int count, String why})>{};
+      for (final String hit in _bareRequestFocus(s.code, <String, int>{
+        for (final MapEntry<String, ({int count, String why})> e
+            in allowed.entries)
+          e.key: e.value.count,
+      })) {
         violations.add('${s.path}: $hit');
       }
       for (final String receiver in allowed.keys) {
@@ -110,8 +132,8 @@ void main() {
     }
     for (final String path in _intraPageFocusTransfer.keys) {
       final _Source? s = model.byPath[path];
-      if (s == null || !model.ownerLibraries.contains(s.library)) {
-        stale.add('$path（不是持焦页面的库）');
+      if (s == null || !model.inOwnerModule(s)) {
+        stale.add('$path（不在持焦页面模块里）');
       }
     }
     expect(
@@ -236,22 +258,32 @@ const Set<String> _requiredOwners = <String>{
   'lib/src/pages/implementations/srs/srs_browse_page.dart',
 };
 
-/// 持焦页面里允许裸 `<接收者>.requestFocus()` 的**节点**（按文件 → 接收者登记）：
-/// 在两个都由 Flutter 拥有的节点之间搬运焦点（不是从原生控件手里夺回），套 cause
-/// 模型是硬凑。只放行 `<接收者>.requestFocus()` 这一种写法；同文件里别的接收者、
+/// 持焦页面模块里允许裸 `<接收者>.requestFocus()` 的**节点**（按文件 → 接收者 →
+/// 允许处数与理由登记，处数精确比对）：在两个都由 Flutter 拥有的节点之间搬运焦点
+/// （不是从原生控件手里夺回），套 cause 模型是硬凑。只放行 `<接收者>.requestFocus()`
+/// 这一种写法且只放行登记的处数——同一接收者再多写一处、同文件里别的接收者、
 /// `FocusScope.of(context).requestFocus(x)`、经局部变量中转一律照样判红。
-const Map<String, Map<String, String>> _intraPageFocusTransfer =
-    <String, Map<String, String>>{
-      'lib/src/pages/implementations/reader_fushi/caret.part.dart':
-          <String, String>{
-            '_popupHeaderScope': '光标在弹窗顶部按上：焦点从正文搬到查词浮层顶栏（Flutter 按钮）',
-            '_focusNode':
-                '顶栏 ↔ 正文来回搬运时光标正忙（caretBusy），PageFocusOwnership 的判据'
-                '按设计拒绝回收；这是 caret 域内的 Flutter 节点切换，不是从原生控件夺回',
-          },
-      'lib/src/pages/implementations/srs/srs_browse_page.dart':
-          <String, String>{'_queryFocus': 'Ctrl+F 聚焦顶部搜索框（页面内 Flutter 输入框）'},
-    };
+const Map<String, Map<String, ({int count, String why})>>
+_intraPageFocusTransfer = <String, Map<String, ({int count, String why})>>{
+  'lib/src/pages/implementations/reader_fushi/caret.part.dart':
+      <String, ({int count, String why})>{
+        '_popupHeaderScope': (
+          count: 1,
+          why: '_focusPopupHeader：光标在弹窗顶部按上，焦点从正文搬到查词浮层顶栏（Flutter 按钮）',
+        ),
+        '_focusNode': (
+          count: 2,
+          why:
+              '_focusPopupHeader 顶栏无可聚焦按钮时撤销、_returnToPopupContent 从顶栏'
+              '搬回正文：光标正忙（caretBusy），PageFocusOwnership 的判据按设计拒绝'
+              '回收；这是 caret 域内的 Flutter 节点切换，不是从原生控件夺回',
+        ),
+      },
+  'lib/src/pages/implementations/srs/srs_browse_page.dart':
+      <String, ({int count, String why})>{
+        '_queryFocus': (count: 1, why: 'Ctrl+F 聚焦顶部搜索框（页面内 Flutter 输入框）'),
+      },
+};
 
 /// 原生表面组件：自己不持焦，把原生表面转手交给使用方——**义务继续上推**，使用方
 /// （构造 / 混入 / 继承 / 经 provider 取用它的库）同样必须归类。
@@ -364,19 +396,34 @@ RegExp _receiverCall(String receiver) => RegExp(
   r'(?<![\w$.?])' + RegExp.escape(receiver) + r'\s*\.\s*requestFocus\s*\(\s*\)',
 );
 
-/// [code]（已掩码）里每一处 `requestFocus`，除了 `<allowed 接收者>.requestFocus()`。
-List<String> _bareRequestFocus(String code, Set<String> allowed) {
-  final List<RegExp> exempt = <RegExp>[
-    for (final String r in allowed) _receiverCall(r),
-  ];
-  final Set<int> exemptAt = <int>{
-    for (final RegExp e in exempt)
-      for (final RegExpMatch m in e.allMatches(code))
+/// [code]（已掩码）里每一处 `requestFocus`，除了登记的 `<接收者>.requestFocus()`。
+///
+/// [allowed] 是接收者 → 允许处数：实际处数与登记不等时，该接收者的**每一处**都
+/// 判红（多写一处不能借已登记的豁免混过去，少了说明登记过期）。
+List<String> _bareRequestFocus(String code, Map<String, int> allowed) {
+  final Set<int> exemptAt = <int>{};
+  final List<String> mismatched = <String>[];
+  for (final MapEntry<String, int> e in allowed.entries) {
+    final List<int> at = <int>[
+      for (final RegExpMatch m in _receiverCall(e.key).allMatches(code))
         m.start + code.substring(m.start, m.end).indexOf('requestFocus'),
-  };
+    ];
+    if (at.length == e.value) {
+      exemptAt.addAll(at);
+    } else if (at.isNotEmpty) {
+      for (final int offset in at) {
+        mismatched.add(
+          '${_lineAt(code, offset)}（${e.key} 登记 ${e.value} 处，实际 '
+          '${at.length} 处）',
+        );
+        exemptAt.add(offset);
+      }
+    }
+  }
   return <String>[
     for (final RegExpMatch m in _requestFocusWord.allMatches(code))
       if (!exemptAt.contains(m.start)) _lineAt(code, m.start),
+    ...mismatched,
   ];
 }
 
@@ -456,6 +503,20 @@ class _Model {
           s.code.contains('PageFocusOwnership('))
         s.library,
   };
+
+  /// 持焦页面的模块目录：它的 part 文件所在的目录。目录下的独立库（如
+  /// `manga_reader_chrome.dart`、`video_fushi/` 里的非 part 组件）是页面的私有
+  /// 组成部分，同样不得绕过所有者裸调 requestFocus。
+  late final Set<String> ownerModuleDirs = <String>{
+    for (final _Source s in sources)
+      if (s.library != s.path && ownerLibraries.contains(s.library))
+        s.path.substring(0, s.path.lastIndexOf('/')),
+  };
+
+  /// [s] 属于某个持焦页面模块：本身是持焦库（或其 part），或位于模块目录下。
+  bool inOwnerModule(_Source s) =>
+      ownerLibraries.contains(s.library) ||
+      ownerModuleDirs.any((String d) => s.path.startsWith('$d/'));
 
   late final List<_Unit> units = <_Unit>[
     for (final _Source s in sources) ..._unitsOf(s),
