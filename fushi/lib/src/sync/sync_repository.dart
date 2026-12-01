@@ -1848,24 +1848,31 @@ class SyncRepository {
 
   /// 加载时归并：升级前就已存在的认领关系 / 同一份凭据下的多条老地址，它们按旧口径
   /// （每条地址各自的伪 id）落库的状态不会经历任何一次「写入」，所以第一次读配对
-  /// 身份前在写链上把别名并进规范键（[hostKeyMerges]，不带 before）。之后的变化都由
+  /// 身份前把别名并进规范键（[hostKeyMerges]，不带 before）。之后的变化都由
   /// [_updatePairing] 在写入事务里并掉，本进程不再重复。失败则下次读时重来。
+  ///
+  /// 配对列表在**同一个库事务里**读出并归并，不排进写链 [_urlsWriteChain]：读身份的
+  /// 一方不该等写链（写链是进程级静态链，排在它后面会把读侧绑在别处的写上）；与写链
+  /// 交错也安全——归并只由列表推出、全部幂等，写口自己的事务会再按写后的列表并一次。
   Future<void> _settleHostKeys() {
     final Future<void>? done = _hostKeysSettled[_db];
     if (done != null) return done;
-    final Future<void> run = _urlsWriteChain.then((_) async {
-      final HostIdentityBook<FushiClientUrl> book =
-          HostIdentityBook<FushiClientUrl>(
-            await getFushiClientUrls(),
-            fallbackToken: await getFushiClientToken(),
+    final Future<void> run = _db
+        .transaction<bool>(() async {
+          final List<HostKeyMerge> merges = hostKeyMerges(
+            HostIdentityBook<FushiClientUrl>(
+              await getFushiClientUrls(),
+              fallbackToken: await getFushiClientToken(),
+            ),
           );
-      final List<HostKeyMerge> merges = hostKeyMerges(book);
-      if (merges.isEmpty) return;
-      await _db.transaction(() => mergeHostKeyedState(_db, merges));
-      hostKeyedStateMergedRevision.value++;
-    });
+          if (merges.isEmpty) return false;
+          await mergeHostKeyedState(_db, merges);
+          return true;
+        })
+        .then((bool merged) {
+          if (merged) hostKeyedStateMergedRevision.value++;
+        });
     _hostKeysSettled[_db] = run;
-    _urlsWriteChain = run.then<void>((_) {}, onError: (Object _) {});
     return run.catchError((Object e, StackTrace st) {
       _hostKeysSettled[_db] = null;
       Error.throwWithStackTrace(e, st);
