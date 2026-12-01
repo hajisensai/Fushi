@@ -46,11 +46,12 @@ fushi_pub_flutter_root() {
 }
 
 # Prints the Dart binary bundled in Flutter SDK <root>
-# (<root>/bin/cache/dart-sdk/bin/dart[.exe]); fails when that SDK has none.
+# (<root>/bin/cache/dart-sdk/bin/dart[.exe]) when it is there and executable;
+# fails when that SDK has none.
 fushi_bundled_dart() {
   [ -n "$1" ] || return 1
   for _fushi_c in "$1/bin/cache/dart-sdk/bin/dart.exe" "$1/bin/cache/dart-sdk/bin/dart"; do
-    if [ -f "$_fushi_c" ]; then
+    if [ -f "$_fushi_c" ] && [ -x "$_fushi_c" ]; then
       printf '%s\n' "$_fushi_c"
       return 0
     fi

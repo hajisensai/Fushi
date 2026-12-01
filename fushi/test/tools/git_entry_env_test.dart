@@ -21,37 +21,37 @@ import 'package:test/test.dart';
 /// 这里分两层钉死整类：
 ///  1. 登记面：git 能跑的入口只有 `tool/git_hooks/` 下的脚本（钩子块调用的、
 ///     setup 注册成驱动 / 过滤器 / 别名的），且每一个都在下面的实跑场景里。
-///     新加一个 git 入口而不进场景就红。
+///     新加一个 git 入口而不进场景就红；认不出来的注册写法（键名或值来自变量、
+///     提到「git 会执行的键」却不是可解析的 `git config` 写入）同样红，不默默漏过。
 ///  2. 实跑：临时仓库 + linked worktree，装真钩子块、按 setup 注册的原样命令
 ///     接驱动，FLUTTER_ROOT 指向一份假 SDK——它的启动脚本和自带 dart 都是记录
-///     `GIT_DIR` 的探针。每次 checkout / merge 后探针看到的必须是 `<unset>`；
-///     同一钩子里用户自己的一行（对照组）必须看得到 `GIT_DIR`，证明场景确实
-///     带着这些变量。探针不是真 SDK，测试本身绝不会把跑测试那台机器的 SDK
-///     写坏。
+///     身份与 `GIT_DIR` 的探针。每次 checkout / merge 后入口起的必须是 SDK 自带
+///     的 dart 二进制、且看到的 `GIT_DIR` 是 `<unset>`；同一钩子里用户自己的一行
+///     （对照组）必须看得到 `GIT_DIR`，证明场景确实带着这些变量。探针不是真
+///     SDK，测试本身绝不会把跑测试那台机器的 SDK 写坏。
 void main() {
   final Directory repoRoot = Directory('..').absolute;
   String read(String rel) =>
       File('${repoRoot.path}/$rel').readAsStringSync().replaceAll('\r\n', '\n');
 
-  /// setup / bootstrap 往 git config 里注册的、由 git 执行的命令
-  /// （key → 命令）。
-  Map<String, String> registeredGitCommands() {
-    final RegExp config = RegExp(
-      r'''config\s+((?:merge\.[\w.-]+\.driver)|(?:filter\.[\w.-]+\.(?:clean|smudge|process))|(?:diff\.[\w.-]+\.(?:textconv|command))|(?:alias\.[\w.-]+)|core\.hooksPath|core\.sshCommand|core\.fsmonitor|core\.editor|sequence\.editor)\s+["']([^"']+)["']''',
-    );
-    final Map<String, String> out = <String, String>{};
-    for (final String rel in <String>[
-      'tool/setup_worktree.ps1',
-      'tool/bootstrap.ps1',
-      'tool/bootstrap.sh',
-      'tool/git_hooks/install.sh',
-    ]) {
+  /// setup / bootstrap 往 git config 里注册命令的源文件。
+  const List<String> registrationSources = <String>[
+    'tool/setup_worktree.ps1',
+    'tool/bootstrap.ps1',
+    'tool/bootstrap.sh',
+    'tool/git_hooks/install.sh',
+  ];
+
+  /// 扫全部注册源：git 会执行的键 → 命令，外加认不出来的写法。
+  GitConfigScan registeredGitCommands() {
+    final GitConfigScan all = GitConfigScan();
+    for (final String rel in registrationSources) {
       if (!File('${repoRoot.path}/$rel').existsSync()) continue;
-      for (final RegExpMatch m in config.allMatches(read(rel))) {
-        out[m.group(1)!] = m.group(2)!;
-      }
+      final GitConfigScan one = scanGitConfigRegistrations(read(rel));
+      all.commands.addAll(one.commands);
+      all.problems.addAll(one.problems.map((String p) => '$rel: $p'));
     }
-    return out;
+    return all;
   }
 
   /// install.sh 写进钩子块、由钩子调用的脚本。
@@ -66,8 +66,63 @@ void main() {
   /// 实跑场景覆盖到的 git 入口脚本。新入口要先在下面加场景再加进这里。
   const Set<String> covered = <String>{'gen_i18n.sh', 'i18n_merge_driver.sh'};
 
+  group('登记面解析器', () {
+    test('git config 的各种写入写法都解析得出键与值', () {
+      for (final String src in <String>[
+        r'& git -C $here config --local merge.x.driver "dart fushi/tool/x.dart %O %A %B"',
+        'git config set merge.x.driver "dart fushi/tool/x.dart %O %A %B"',
+        'git config set --local --comment c merge.x.driver '
+            "'dart fushi/tool/x.dart %O %A %B'",
+        'git config --replace-all merge.x.driver \\\n'
+            '  "dart fushi/tool/x.dart %O %A %B"',
+        '& git config `\n  merge.x.driver "dart fushi/tool/x.dart %O %A %B"',
+      ]) {
+        final GitConfigScan s = scanGitConfigRegistrations(src);
+        expect(s.problems, isEmpty, reason: src);
+        expect(s.commands, <String, String>{
+          'merge.x.driver': 'dart fushi/tool/x.dart %O %A %B',
+        }, reason: src);
+      }
+    });
+
+    test('只读 / 删除 / 注释 / 无关键不算注册', () {
+      final GitConfigScan s = scanGitConfigRegistrations(
+        '# git config core.hooksPath .githooks\n'
+        'git config --get merge.x.driver\n'
+        'git config unset alias.gen\n'
+        r'git -C $here config merge.x.name "X merge"'
+        '\n'
+        'git config core.autocrlf false\n',
+      );
+      expect(s.problems, isEmpty);
+      expect(s.commands, isEmpty);
+    });
+
+    test('认不出来的写法判红，不默默漏过', () {
+      for (final String src in <String>[
+        r'git config alias.gen $cmd',
+        r'git config alias.gen "sh $script"',
+        r'git config $key "sh tool/git_hooks/x.sh"',
+        r"$k = 'alias.gen'",
+        'git config',
+      ]) {
+        expect(
+          scanGitConfigRegistrations(src).problems,
+          isNotEmpty,
+          reason: src,
+        );
+      }
+    });
+  });
+
   test('登记面：git 能跑的入口都在 tool/git_hooks/ 下，且都在实跑场景里', () {
-    final Map<String, String> registered = registeredGitCommands();
+    final GitConfigScan scan = registeredGitCommands();
+    expect(
+      scan.problems,
+      isEmpty,
+      reason: '注册源里有认不出来的 git 命令注册写法：键名与值都要写成字面量的 `git config <键> <值>`',
+    );
+    final Map<String, String> registered = scan.commands;
     expect(
       registered.keys,
       contains('merge.fushi-i18n-json.driver'),
@@ -113,21 +168,33 @@ void main() {
     final String log = '$root/probe.log';
 
     // 假 SDK：启动脚本与自带 dart 都是探针，记下 `<身份> <参数1> <GIT_DIR>`；
-    // 被当合并驱动的 dart 调用时把 theirs 写进 %A。
+    // 被当合并驱动的 dart 调用时把 theirs 写进 %A。身份逐个写死（不从 $0 推，
+    // `bin/dart` 与 `dart-sdk/bin/dart` 的末两段一样，推不出是谁）。
     final String sdk = '$root/sdk';
-    const String probe = r'''#!/bin/sh
-printf '%s %s %s\n' "$(basename "$(dirname "$0")")/$(basename "$0")" "$(basename "${1:-none}")" "${GIT_DIR-<unset>}" >> "$PROBE_LOG"
-case "${1:-}" in *i18n_merge_driver.dart) cp "$4" "$3" ;; esac
-exit 0
-''';
-    for (final String rel in <String>[
-      'bin/dart',
-      'bin/flutter',
-      'bin/cache/dart-sdk/bin/dart',
-    ]) {
-      File('$sdk/$rel')
+    const String bundledDart = 'sdk-dart';
+    final Map<String, String> probes = <String, String>{
+      'bin/dart': 'launcher-dart',
+      'bin/flutter': 'launcher-flutter',
+      'bin/cache/dart-sdk/bin/dart': bundledDart,
+    };
+    for (final MapEntry<String, String> p in probes.entries) {
+      final String path = '$sdk/${p.key}';
+      File(path)
         ..createSync(recursive: true)
-        ..writeAsStringSync(probe);
+        ..writeAsStringSync('''#!/bin/sh
+printf '%s %s %s\\n' ${p.value} "\$(basename "\${1:-none}")" "\${GIT_DIR-<unset>}" >> "\$PROBE_LOG"
+case "\${1:-}" in *i18n_merge_driver.dart) cp "\$4" "\$3" ;; esac
+exit 0
+''');
+      // 入口脚本与对照组都直接执行探针（和真 SDK 的二进制一样），POSIX 上要
+      // 可执行位；Windows 的 MSYS sh 凭 shebang 认可执行，不需要。
+      if (!Platform.isWindows) {
+        final ProcessResult chmod = Process.runSync('chmod', <String>[
+          '+x',
+          path,
+        ]);
+        expect(chmod.exitCode, 0, reason: 'chmod +x $path: ${chmod.stderr}');
+      }
     }
 
     final Map<String, String> env = <String, String>{
@@ -186,7 +253,7 @@ exit 0
     ok(main, <String>['config', 'core.autocrlf', 'false']);
     // 驱动按 setup_worktree.ps1 注册的原样命令接上。
     final String driver =
-        registeredGitCommands()['merge.fushi-i18n-json.driver']!;
+        registeredGitCommands().commands['merge.fushi-i18n-json.driver']!;
     // 注册命令若不经入口脚本（例如直接 `dart …`），下面的合并会带着 GIT_DIR 起
     // 本机真 SDK 的启动脚本、把它写坏——先拦下，不跑。
     expect(
@@ -250,6 +317,7 @@ exit 0
           .toList();
       expect(control, isNotEmpty, reason: '$what：对照组没跑，测不到东西：$rows');
       for (final List<String> r in control) {
+        expect(r[0], bundledDart, reason: '$what：对照组该起假 SDK 自带的 dart：$rows');
         expect(
           r.sublist(2).join(' '),
           isNot('<unset>'),
@@ -262,6 +330,13 @@ exit 0
         reason: '$what：入口脚本该起的 Dart 没起：$rows',
       );
       for (final List<String> r in entry) {
+        expect(
+          r[0],
+          bundledDart,
+          reason:
+              '$what：${r[1]} 经 ${r[0]} 起了——入口只许起 SDK 自带的 dart 二进制'
+              '（bin/cache/dart-sdk/bin/dart），不起会碰 SDK git 状态的启动脚本：$rows',
+        );
         expect(
           r.sublist(2).join(' '),
           '<unset>',
@@ -309,4 +384,179 @@ exit 0
       reason: '合并驱动（探针）的结果没落到工作区，驱动没按注册命令跑通',
     );
   }, timeout: const Timeout(Duration(minutes: 3)));
+}
+
+/// [scanGitConfigRegistrations] 的结果。
+class GitConfigScan {
+  /// git 会当命令执行的键 → 注册的值。
+  final Map<String, String> commands = <String, String>{};
+
+  /// 认不出来的写法（每条带行文本）。
+  final List<String> problems = <String>[];
+}
+
+/// git 会把值当命令（或命令位置）执行的 config 键。git 的节名与键名不分大小写。
+final RegExp _executedKey = RegExp(
+  r'(?<![\w.-])(?:merge\.[\w.-]+\.driver'
+  r'|filter\.[\w.-]+\.(?:clean|smudge|process)'
+  r'|diff\.[\w.-]+\.(?:textconv|command)'
+  r'|alias\.[\w.-]+'
+  r'|core\.(?:hookspath|sshcommand|fsmonitor|editor|pager|askpass)'
+  r'|sequence\.editor|credential\.helper|gpg\.program)(?![\w.-])',
+  caseSensitive: false,
+);
+
+/// shell / PowerShell 的一个词：去掉引号后的文本，以及它是不是字面量
+/// （不含 `$` 展开、命令替换、PowerShell 反引号转义）。
+class _Word {
+  const _Word(this.text, {required this.literal});
+  final String text;
+  final bool literal;
+}
+
+/// 把一行拆成词。未加引号处的 `#` 开头的词起到行尾都是注释。
+List<_Word> _words(String line) {
+  final List<_Word> out = <_Word>[];
+  int i = 0;
+  while (i < line.length) {
+    while (i < line.length && (line[i] == ' ' || line[i] == '\t')) {
+      i++;
+    }
+    if (i >= line.length || line[i] == '#') break;
+    final StringBuffer text = StringBuffer();
+    bool literal = true;
+    while (i < line.length && line[i] != ' ' && line[i] != '\t') {
+      final String c = line[i];
+      if (c == "'") {
+        final int end = line.indexOf("'", i + 1);
+        final int stop = end < 0 ? line.length : end;
+        text.write(line.substring(i + 1, stop));
+        if (end < 0) literal = false;
+        i = stop + 1;
+      } else if (c == '"') {
+        final int end = line.indexOf('"', i + 1);
+        final int stop = end < 0 ? line.length : end;
+        final String seg = line.substring(i + 1, stop);
+        if (end < 0 || seg.contains(r'$') || seg.contains('`')) {
+          literal = false;
+        }
+        text.write(seg);
+        i = stop + 1;
+      } else {
+        if (c == r'$' || c == '`' || c == '(' || c == ')') literal = false;
+        text.write(c);
+        i++;
+      }
+    }
+    out.add(_Word(text.toString(), literal: literal));
+  }
+  return out;
+}
+
+/// 带一个参数的 `git config` 选项（不写成 `--opt=值` 时下一个词是它的参数）。
+const Set<String> _configOptionsWithArg = <String>{
+  '-f',
+  '--file',
+  '--blob',
+  '--type',
+  '--comment',
+  '--default',
+  '--value',
+  '--url',
+};
+
+/// 不写入的 `git config` 选项与子命令（读、删、列、改节名、开编辑器）。
+final RegExp _configNonWrite = RegExp(
+  r'^(?:--get(?:-all|-regexp|-urlmatch|-color|-colorbool)?|--unset(?:-all)?'
+  r'|--list|-l|--rename-section|--remove-section|--edit|-e'
+  r'|get|unset|list|rename-section|remove-section|edit)$',
+);
+
+/// 从 shell / PowerShell 源码里找出所有 `git config` 写入的、git 会执行的键。
+///
+/// 写法认得：`git [-C <dir>] config [选项] [set] [选项] <键> <值>`，含
+/// `--local` / `--replace-all` / `--add` / `--file x` 等选项和新版 `set` 子命令，
+/// 续行用 `\`（sh）或反引号（PowerShell）。键名或值不是字面量、或者某行提到
+/// git 会执行的键却不是可解析的 `git config` 调用（例如先赋给变量再传），一律记进
+/// [GitConfigScan.problems]——宁可红，不默默漏过。
+GitConfigScan scanGitConfigRegistrations(String source) {
+  final GitConfigScan scan = GitConfigScan();
+  final List<String> lines = <String>[];
+  final StringBuffer pending = StringBuffer();
+  for (final String raw in source.replaceAll('\r\n', '\n').split('\n')) {
+    final String trimmed = raw.trimRight();
+    if (trimmed.endsWith(r'\') || trimmed.endsWith('`')) {
+      pending
+        ..write(trimmed.substring(0, trimmed.length - 1))
+        ..write(' ');
+      continue;
+    }
+    pending.write(raw);
+    lines.add(pending.toString());
+    pending.clear();
+  }
+  if (pending.isNotEmpty) lines.add(pending.toString());
+
+  for (final String line in lines) {
+    final List<_Word> words = _words(line);
+    final Set<String> handledKeys = <String>{};
+    final int gitAt = words.indexWhere(
+      (_Word w) => RegExp(r'(?:^|[/\\])git(?:\.exe)?$').hasMatch(w.text),
+    );
+    final int configAt = gitAt < 0
+        ? -1
+        : words.indexWhere((_Word w) => w.text == 'config', gitAt + 1);
+    if (configAt >= 0) {
+      int j = configAt + 1;
+      bool write = true;
+      bool skipOptions() {
+        while (j < words.length && words[j].text.startsWith('-')) {
+          final String opt = words[j].text;
+          if (_configNonWrite.hasMatch(opt)) write = false;
+          j += _configOptionsWithArg.contains(opt) ? 2 : 1;
+        }
+        return j < words.length;
+      }
+
+      if (skipOptions() && words[j].text == 'set') {
+        j++;
+        skipOptions();
+      } else if (j < words.length && _configNonWrite.hasMatch(words[j].text)) {
+        write = false;
+        j++;
+        skipOptions();
+      }
+      if (j >= words.length || !words[j].literal) {
+        if (write) {
+          scan.problems.add('认不出 git config 的键名：$line');
+        }
+      } else {
+        final String key = words[j].text;
+        handledKeys.add(key.toLowerCase());
+        if (write && _isExecutedKey(key)) {
+          if (j + 1 >= words.length || !words[j + 1].literal) {
+            scan.problems.add('$key 的值不是字面量（来自变量 / 展开），看不出 git 会跑什么：$line');
+          } else {
+            scan.commands[key] = words[j + 1].text;
+          }
+        }
+      }
+    }
+    // 兜底：非注释部分提到 git 会执行的键，却不是上面认出的 git config 调用。
+    final String code = words.map((_Word w) => w.text).join(' ');
+    for (final RegExpMatch m in _executedKey.allMatches(code)) {
+      final String key = m.group(0)!.toLowerCase();
+      if (!handledKeys.contains(key)) {
+        scan.problems.add(
+          '提到 git 会执行的键 ${m.group(0)}，但不是可解析的 git config 写入：$line',
+        );
+      }
+    }
+  }
+  return scan;
+}
+
+bool _isExecutedKey(String key) {
+  final Match? m = _executedKey.matchAsPrefix(key);
+  return m != null && m.end == key.length;
 }
