@@ -224,6 +224,7 @@ import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart'
     show writeDictionaryMediaCache;
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
@@ -2305,7 +2306,11 @@ class AppModel
     try {
       await _prepareRuntimeDirectories();
       await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase(
+          _databaseDirectory.path,
+          isMainProcess: false,
+          prefRegistry: kFushiPrefRegistry,
+        ),
         label: 'srsWriteHost',
         srs: (isMainProcess: true, beforePrimaryOpen: null),
       );
@@ -6203,7 +6208,10 @@ class AppModel
       ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
       // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path),
+        FushiDatabase(
+          _databaseDirectory.path,
+          prefRegistry: kFushiPrefRegistry,
+        ),
         label: 'main',
         srs: (
           isMainProcess: true,
@@ -7104,7 +7112,11 @@ class AppModel
       // TODO-905 D3: the :popup process must NOT delete a poisoned -wal/-shm
       // sidecar (the main process owns recovery); it backs off on IOERR.
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase(
+          _databaseDirectory.path,
+          isMainProcess: false,
+          prefRegistry: kFushiPrefRegistry,
+        ),
         label: 'popup',
         srs: (isMainProcess: false, beforePrimaryOpen: null),
       );
