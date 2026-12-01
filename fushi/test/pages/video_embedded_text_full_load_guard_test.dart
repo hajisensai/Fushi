@@ -58,8 +58,8 @@ void main() {
     });
 
     test('选择世代：每次选择 +1，结束时世代变了就作废', () {
-      expect(body, contains('++_primarySubtitleSelectSeq'));
-      expect(body, contains('selectSeq == _primarySubtitleSelectSeq'));
+      expect(body, contains('VideoEpisodeTaskKind.primarySubtitleSelect'));
+      expect(body, contains('selectSeq.isCurrent'));
       final int seqCheck = body.indexOf('if (!stillChosen()) return false;');
       final int apply = body.indexOf('completeEmbeddedTextBridge(');
       expect(seqCheck, isNonNegative);
@@ -82,7 +82,11 @@ void main() {
         '  Future<void> _forgetDeletedSubtitleSelection(',
       ]) {
         final String body = _bodyOf(subtitlePart, sig);
-        expect(body, contains('_primarySubtitleSelectSeq++'), reason: sig);
+        expect(
+          body,
+          contains('cancelTask(VideoEpisodeTaskKind.primarySubtitleSelect)'),
+          reason: sig,
+        );
         expect(body, contains('_primaryEmbeddedFullLoad = null'), reason: sig);
       }
     });
@@ -92,7 +96,7 @@ void main() {
         subtitlePart,
         '  Future<bool> _selectSecondarySubtitleSource(',
       );
-      expect(body, contains('++_secondarySubtitleSelectSeq'));
+      expect(body, contains('VideoEpisodeTaskKind.secondarySubtitleSelect'));
       final int embeddedLoad = body.indexOf('onExtractionStarted:');
       final int overlay = body.indexOf('_showSubtitleLoadingOverlay(');
       expect(embeddedLoad, isNonNegative);
@@ -102,7 +106,10 @@ void main() {
         subtitlePart,
         '  Future<void> _selectSecondarySubtitleOff(',
       );
-      expect(off, contains('_secondarySubtitleSelectSeq++'));
+      expect(
+        off,
+        contains('cancelTask(VideoEpisodeTaskKind.secondarySubtitleSelect)'),
+      );
     });
   });
 
