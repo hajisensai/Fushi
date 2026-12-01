@@ -156,6 +156,22 @@ Object f(FushiDatabase db) => db.addTagToBook;
 ''';
         await t.check(src, <ExpectedDiagnostic>[t.lintAt(src, 'addTagToBook')]);
       },
+      'dao_constructorAndRunTimeTableName_reported':
+          (BackupMergeKernelTablesTest t) async {
+            const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db, String table) async {
+  KernelWriter(db);
+  await db.insertRow(table);
+  await db.insertRow('epub_books');
+}
+''';
+            await t.check(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'KernelWriter(db)', length: 'KernelWriter'.length),
+              t.lintAt(src, 'table);', length: 'table'.length),
+            ]);
+          },
       'dao_readsAndOtherReceivers_clean':
           (BackupMergeKernelTablesTest t) async {
             await t.check('''
@@ -258,7 +274,19 @@ final class WritesSyncKernelTable {
 
 const WritesSyncKernelTable writesSyncKernelTable = WritesSyncKernelTable();
 
+final class WrittenTableName {
+  const WrittenTableName();
+}
+
+const WrittenTableName writtenTableName = WrittenTableName();
+
+class KernelWriter {
+  @writesSyncKernelTable
+  KernelWriter(FushiDatabase db);
+}
+
 class FushiDatabase {
+  Future<void> insertRow(@writtenTableName String table) async {}
   $MediaLinksTable get mediaLinks => throw 0;
   $TagAssignmentsTable get tagAssignments => throw 0;
   void into(Object table) {}

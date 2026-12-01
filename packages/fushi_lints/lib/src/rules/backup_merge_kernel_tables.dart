@@ -1,8 +1,9 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/backup_merge_kernel_tables.dart';
 import '../ratchet.dart';
 import 'sync_kernel_ast.dart';
@@ -26,7 +27,9 @@ import 'sync_kernel_ast.dart';
 /// - [BackupMergeKernelTables.daoKind]：引用（调用 / 拆下 / 级联）带 `@writesSyncKernelTable`
 ///   标注的声明——写内核表的 DAO。标注从定义处派生：`fushi_sync_kernel_write_marked` 逼着
 ///   fushi_core 里每个写内核表的声明（含间接经别的带标注声明写的）都带上，所以不按方法名、
-///   不按接收者类型猜；子类覆盖了带标注的成员也算（[marksKernelWrite]）。
+///   不按接收者类型猜；子类覆盖了带标注的成员也算（[marksKernelWrite]），构造函数、
+///   带标注字段的隐式访问器同样算。给通用写入 helper 的表名形参（`@writtenTableName`）
+///   传运行时才定的表名也算（拼得出内核表名的串已按 [BackupMergeKernelTables.sqlKind] 报）。
 ///
 /// **边界**：经函数类型变量 / 动态调用间接拿到的 DAO、fushi_engine 里写好再被调用的写法，
 /// 规则看不见（lint 拿不到别的库的解析结果；fushi_core 之外的声明不归标注规则管）——
@@ -70,14 +73,11 @@ class BackupMergeKernelTablesRule extends RatchetedRule {
   }
 }
 
-class _Collector extends GeneralizingAstVisitor<void> {
+class _Collector extends CodeGeneralizingVisitor {
   _Collector(this.strings);
 
   final StringEvaluator strings;
   final List<RuleSite> sites = <RuleSite>[];
-
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitDirective(Directive node) {}
@@ -113,14 +113,49 @@ class _Collector extends GeneralizingAstVisitor<void> {
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     if (!node.inDeclarationContext() && marksKernelWrite(node.element)) {
-      sites.add(
-        RuleSite(
-          node,
-          BackupMergeKernelTables.daoKind,
-          '${node.name} is marked @writesSyncKernelTable',
-        ),
-      );
+      _dao(node, '${node.name} is marked @writesSyncKernelTable');
     }
     super.visitSimpleIdentifier(node);
+  }
+
+  /// `Foo()` / `Foo.new` / 重定向工厂的目标：构造函数不经 [SimpleIdentifier] 引用。
+  @override
+  void visitConstructorName(ConstructorName node) {
+    if (marksKernelWrite(node.element)) {
+      _dao(node, '${node.type} is marked @writesSyncKernelTable');
+    }
+    super.visitConstructorName(node);
+  }
+
+  @override
+  void visitSuperConstructorInvocation(SuperConstructorInvocation node) {
+    if (marksKernelWrite(node.element)) {
+      _dao(node, 'the super constructor is marked @writesSyncKernelTable');
+    }
+    super.visitSuperConstructorInvocation(node);
+  }
+
+  @override
+  void visitArgumentList(ArgumentList node) {
+    for (final (
+          :Argument argument,
+          :FormalParameterElement parameter,
+          :Expression value,
+        )
+        in writtenTableNameArguments(node)) {
+      final String text = strings.evaluate(value);
+      if (spelledKernelTable(text) == null && text.contains(wildcard)) {
+        _dao(
+          argument,
+          'passes a run-time table name to ${parameter.name} '
+          '(@writtenTableName)',
+        );
+      }
+    }
+    super.visitArgumentList(node);
+  }
+
+  void _dao(AstNode node, String detail) {
+    sites.add(RuleSite(node, BackupMergeKernelTables.daoKind, detail));
   }
 }

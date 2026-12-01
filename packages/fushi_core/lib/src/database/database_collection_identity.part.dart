@@ -227,6 +227,9 @@ mixin _FushiDbCollectionIdentity
         return id;
       });
 
+  // 快照里的级联 / 改指行按表名（`t`）写回：合集的子表里有内核表（成员、标签挂载、
+  // 作品图谱……），表名运行时才定。
+  @writesSyncKernelTable
   Future<void> _restoreSnapshotDependents(
     Map<String, Object?> snapshot, {
     required int origId,
@@ -287,7 +290,7 @@ mixin _FushiDbCollectionIdentity
 
   /// 外键检查过才插：[table] 的每条外键，值非 null 时父行必须在。返回是否插了。
   Future<bool> _insertSnapshotRowIfParentsPresent(
-    String table,
+    @writtenTableName String table,
     Map<String, Object?> values,
   ) async {
     final Set<String> columns = await _tableColumns(table);
@@ -308,7 +311,7 @@ mixin _FushiDbCollectionIdentity
 
   /// `INSERT OR IGNORE` 一行（列取 [values] 与当前表结构的交集），返回 rowid。
   Future<int> _insertSnapshotRow(
-    String table,
+    @writtenTableName String table,
     Map<String, Object?> values,
   ) async {
     final Set<String> columns = await _tableColumns(table);

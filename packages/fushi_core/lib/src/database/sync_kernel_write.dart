@@ -15,5 +15,20 @@ final class WritesSyncKernelTable {
   const WritesSyncKernelTable();
 }
 
-/// 标在写同步内核表的方法 / 函数 / getter 上（见 [WritesSyncKernelTable]）。
+/// 标在写同步内核表的方法 / 函数 / getter / 构造函数 / 带初始化式的字段与顶层变量上
+/// （见 [WritesSyncKernelTable]）。
 const WritesSyncKernelTable writesSyncKernelTable = WritesSyncKernelTable();
+
+/// 「这个形参给出要写的表名」的标注（架构重构 B7 第 5 次复审）：通用写入 helper 的 SQL
+/// 表名经字符串形参传进来（`'INSERT OR IGNORE INTO "$table" …'`），helper 自己看不出写的
+/// 是哪张表，由调用方定。`fushi_sync_kernel_write_marked` 据此把判据挪到调用处：调用方给
+/// 这个形参传的串拼得出内核表名，调用方就是写内核表的（要带 [writesSyncKernelTable]）；
+/// 传的是求不出的名字，调用方自己也要表态——经自己的 [writtenTableName] 形参往上交、带
+/// [writesSyncKernelTable]，或在账本里登记成动态表名写入。表名在运行时才定、又不经形参
+/// 的写入同样要这样表态。用常量 [writtenTableName] 标注，不直接 new。
+final class WrittenTableName {
+  const WrittenTableName();
+}
+
+/// 标在通用写入 helper 的表名形参上（见 [WrittenTableName]）。
+const WrittenTableName writtenTableName = WrittenTableName();

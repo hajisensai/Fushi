@@ -1,10 +1,10 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 
+import '../code_visitor.dart';
 import '../ledger/backup_merge_kernel_tables.dart';
 
 /// 两条同步内核表规则（`fushi_backup_merge_kernel_tables`、`fushi_sync_kernel_write_marked`）
@@ -15,7 +15,8 @@ import '../ledger/backup_merge_kernel_tables.dart';
 /// （写入载荷）而不是表对象。
 typedef KernelTableType = ({String table, bool companion});
 
-bool _inCore(Element element) =>
+/// [element] 声明在 fushi_core 里。
+bool isCoreElement(Element element) =>
     element.library?.uri.toString().startsWith(
       BackupMergeKernelTables.corePackage,
     ) ??
@@ -29,7 +30,7 @@ KernelTableType? kernelTableOfType(DartType? type) {
     ...type.element.allSupertypes,
   ]) {
     final InterfaceElement element = t.element;
-    if (!_inCore(element)) continue;
+    if (!isCoreElement(element)) continue;
     for (final MapEntry<String, String> e
         in BackupMergeKernelTables.kernelTables.entries) {
       if (element.name == e.value) return (table: e.key, companion: false);
@@ -50,18 +51,29 @@ bool parentHasSameKernelType(Expression node) {
       kernelTableOfType(parent.staticType) != null;
 }
 
-bool _isMarkAnnotation(ElementAnnotation a) {
+bool _isCoreAnnotation(ElementAnnotation a, String className) {
   final DartObject? value = a.computeConstantValue();
   final DartType? type = value?.type;
   return type is InterfaceType &&
-      type.element.name == BackupMergeKernelTables.writeMarkClass &&
-      _inCore(type.element);
+      type.element.name == className &&
+      isCoreElement(type.element);
 }
 
-bool _hasMark(Element element) =>
-    element.metadata.annotations.any(_isMarkAnnotation);
+bool _isMarkAnnotation(ElementAnnotation a) =>
+    _isCoreAnnotation(a, BackupMergeKernelTables.writeMarkClass);
 
-/// [element]（被引用的方法 / 函数 / getter / setter）是否带「写内核表」标注。类成员连同
+bool _isTableNameAnnotation(ElementAnnotation a) =>
+    _isCoreAnnotation(a, BackupMergeKernelTables.tableNameMarkClass);
+
+/// 声明本身带标注；字段 / 顶层变量的隐式 getter / setter 看变量上的标注（标注写在
+/// 字段声明上）。
+bool _hasMark(Element element) =>
+    element.metadata.annotations.any(_isMarkAnnotation) ||
+    (element is PropertyAccessorElement &&
+        element.variable.metadata.annotations.any(_isMarkAnnotation));
+
+/// [element]（被引用的方法 / 函数 / getter / setter / 构造函数，字段与顶层变量经它们的
+/// 隐式 getter / setter）是否带「写内核表」标注。类成员连同
 /// 它在超类型里同名的被覆盖成员一起看：子类覆盖了带标注的 DAO 却没标，引用子类成员
 /// 照样算。
 bool marksKernelWrite(Element? element) {
@@ -89,6 +101,65 @@ Annotation? writeMarkOf(NodeList<Annotation> metadata) {
   }
   return null;
 }
+
+/// 形参声明上的「表名形参」标注（`@writtenTableName`，返回那条标注，供报「多余的
+/// 标注」定位）。
+Annotation? tableNameMarkOf(NodeList<Annotation> metadata) {
+  for (final Annotation a in metadata) {
+    final ElementAnnotation? e = a.elementAnnotation;
+    if (e != null && _isTableNameAnnotation(e)) return a;
+  }
+  return null;
+}
+
+/// [element] 是带 `@writtenTableName` 标注的形参：通用写入 helper 的表名由它给出。
+bool isWrittenTableNameParameter(Element? element) =>
+    element is FormalParameterElement &&
+    element.baseElement.metadata.annotations.any(_isTableNameAnnotation);
+
+/// 调用的实参表 [arguments] 里交给被调方带 `@writtenTableName` 形参的实参（位置实参或
+/// `name: value`）：实参节点、形参与实参的值表达式。
+Iterable<
+  ({Argument argument, FormalParameterElement parameter, Expression value})
+>
+writtenTableNameArguments(ArgumentList arguments) sync* {
+  for (final Argument a in arguments.arguments) {
+    final FormalParameterElement? parameter = a.correspondingParameter;
+    if (parameter != null && isWrittenTableNameParameter(parameter)) {
+      yield (argument: a, parameter: parameter, value: a.argumentExpression);
+    }
+  }
+}
+
+/// [node] 子树里引用到的 `@writtenTableName` 形参（SQL 的表名段由它们给出）。
+Set<Element> writtenTableNameParametersIn(AstNode node) {
+  final _TableNameParameters visitor = _TableNameParameters();
+  node.accept(visitor);
+  return visitor.found;
+}
+
+class _TableNameParameters extends CodeVisitor {
+  final Set<Element> found = <Element>{};
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final Element? element = node.element;
+    if (isWrittenTableNameParameter(element)) found.add(element!.baseElement);
+    super.visitSimpleIdentifier(node);
+  }
+}
+
+/// 写语句（`INSERT [OR x] INTO` / `REPLACE INTO` / `UPDATE [OR x]` / `DELETE FROM`）后面
+/// 的目标表名段（求值后的小写文本）。
+final RegExp _writeTarget = RegExp(
+  r'\b(?:insert(?:\s+or\s+[a-z]+)?\s+into|replace\s+into|'
+  r'update(?:\s+or\s+[a-z]+)?|delete\s+from)\s+([^\s(]+)',
+);
+
+/// 求值后的 SQL [text] 里有写语句、目标表名却含求不出的段（表名运行时才定）。
+bool writesTableNamedAtRunTime(String text) => _writeTarget
+    .allMatches(text)
+    .any((RegExpMatch m) => m.group(1)!.contains(wildcard));
 
 /// 求值结果里的通配段。
 const String wildcard = '\u0000';
@@ -180,7 +251,7 @@ class StringEvaluator {
 }
 
 /// 同单元里带初始化式的变量（局部 / 顶层 / 字段）：元素 → 初始化式。
-class _Initializers extends RecursiveAstVisitor<void> {
+class _Initializers extends CodeVisitor {
   _Initializers(this.byElement);
 
   final Map<Element, Expression> byElement;

@@ -1,6 +1,7 @@
 import 'package:fushi_lints/src/ledger/sync_kernel_write_marked.dart';
 import 'package:fushi_lints/src/rules/sync_kernel_write_marked.dart';
-import 'package:test/test.dart' show expect, isEmpty, test;
+import 'package:fushi_lints/src/ratchet.dart';
+import 'package:test/test.dart' show expect, isNotEmpty, test;
 
 import 'rule_test_base.dart';
 
@@ -13,35 +14,36 @@ import 'package:fushi_core/fushi_core.dart';
 ''';
 
 void main() {
-  defineRuleTests<SyncKernelWriteMarkedTest>(
-    SyncKernelWriteMarkedTest.new,
-    <String, RuleCase<SyncKernelWriteMarkedTest>>{
-      'driftWrite_unmarked_reported': (SyncKernelWriteMarkedTest t) async {
-        const String src = '''${_head}class Dao extends Db {
+  defineRuleTests<SyncKernelWriteMarkedTest>(SyncKernelWriteMarkedTest.new, <
+    String,
+    RuleCase<SyncKernelWriteMarkedTest>
+  >{
+    'driftWrite_unmarked_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}class Dao extends Db {
   Future<void> confirm() => into(mediaLinks).go();
 }
 ''';
-        await t.check(src, <ExpectedDiagnostic>[
-          t.lintAt(src, 'mediaLinks).go', length: 'mediaLinks'.length),
-        ]);
-      },
-      'companion_unmarked_reported': (SyncKernelWriteMarkedTest t) async {
-        const String src = '''${_head}Object build() => MediaLinksCompanion();
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'mediaLinks).go', length: 'mediaLinks'.length),
+      ]);
+    },
+    'companion_unmarked_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}Object build() => MediaLinksCompanion();
 ''';
-        await t.check(src, <ExpectedDiagnostic>[
-          t.lintAt(src, 'MediaLinksCompanion()'),
-        ]);
-      },
-      'sql_unmarked_reported': (SyncKernelWriteMarkedTest t) async {
-        const String src = '''${_head}Future<void> purge(Db db) =>
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'MediaLinksCompanion()'),
+      ]);
+    },
+    'sql_unmarked_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}Future<void> purge(Db db) =>
     db.customStatement('DELETE FROM ' 'media_links WHERE x');
 ''';
-        await t.check(src, <ExpectedDiagnostic>[
-          t.lintAt(src, "'DELETE FROM ' 'media_links WHERE x'"),
-        ]);
-      },
-      'transitive_unmarked_reported': (SyncKernelWriteMarkedTest t) async {
-        const String src = '''${_head}class Dao extends Db {
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, "'DELETE FROM ' 'media_links WHERE x'"),
+      ]);
+    },
+    'transitive_unmarked_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}class Dao extends Db {
   @writesSyncKernelTable
   Future<void> write() => into(mediaLinks).go();
 
@@ -50,12 +52,12 @@ void main() {
   }
 }
 ''';
-        await t.check(src, <ExpectedDiagnostic>[
-          t.lintAt(src, 'write());', length: 'write'.length),
-        ]);
-      },
-      'marked_writesAndReads_clean': (SyncKernelWriteMarkedTest t) async {
-        await t.check('''${_head}class Dao extends Db {
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'write());', length: 'write'.length),
+      ]);
+    },
+    'marked_writesAndReads_clean': (SyncKernelWriteMarkedTest t) async {
+      await t.check('''${_head}class Dao extends Db {
   @writesSyncKernelTable
   Future<void> write() => into(mediaLinks).go();
 
@@ -87,53 +89,178 @@ void main() {
   );
 }
 ''', const <ExpectedDiagnostic>[]);
-      },
-      'marked_withoutWrite_reported': (SyncKernelWriteMarkedTest t) async {
-        const String src = '''${_head}class Dao extends Db {
+    },
+    'marked_withoutWrite_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}class Dao extends Db {
   @writesSyncKernelTable
   Future<List<int>> read() => select(mediaLinks).get();
 }
 ''';
-        await t.check(src, <ExpectedDiagnostic>[
-          t.lintAt(src, '@writesSyncKernelTable'),
-        ]);
-      },
-      'tableObjectHandedToHelper_unmarked_reported':
-          (SyncKernelWriteMarkedTest t) async {
-            const String src = '''${_head}class Dao extends Db {
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, '@writesSyncKernelTable'),
+      ]);
+    },
+    'tableObjectHandedToHelper_unmarked_reported':
+        (SyncKernelWriteMarkedTest t) async {
+          const String src = '''${_head}class Dao extends Db {
   Future<void> helper(Object table) async {}
   Future<void> f() => helper(mediaLinks);
 }
 ''';
-            await t.check(src, <ExpectedDiagnostic>[
-              t.lintAt(src, 'mediaLinks);', length: 'mediaLinks'.length),
-            ]);
-          },
-      'otherTables_clean': (SyncKernelWriteMarkedTest t) async {
-        await t.check('''${_head}class Dao extends Db {
+          await t.check(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'mediaLinks);', length: 'mediaLinks'.length),
+          ]);
+        },
+    // 第 5 次复审的三个绕过探针：表名经形参交给通用写入 helper、字段初始化式里的闭包、
+    // 构造函数体。
+    'probe_tableNameViaParameter_callerReported':
+        (SyncKernelWriteMarkedTest t) async {
+          const String src = '''${_head}class Dao extends Db {
+  Future<void> _insertRow(@writtenTableName String table) =>
+      customStatement('INSERT OR IGNORE INTO "\$table" (a) VALUES (1)');
+
+  Future<void> restore() => _insertRow('media_links');
+}
+''';
+          await t.check(src, <ExpectedDiagnostic>[
+            t.lintAt(src, "'media_links'"),
+          ]);
+        },
+    'probe_fieldInitializerClosure_reported':
+        (SyncKernelWriteMarkedTest t) async {
+          const String src = '''${_head}class Dao extends Db {
+  late final Future<void> Function() purge = () => into(mediaLinks).go();
+}
+''';
+          await t.check(src, <ExpectedDiagnostic>[
+            t.lintAt(src, 'mediaLinks).go', length: 'mediaLinks'.length),
+          ]);
+        },
+    'probe_constructorBody_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}class Writer {
+  Writer(Db db) {
+    db.into(db.mediaLinks).go();
+  }
+}
+''';
+      await t.check(src, <ExpectedDiagnostic>[t.lintAt(src, 'db.mediaLinks')]);
+    },
+    'markedFieldAndConstructor_propagate': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}class Writer {
+  @writesSyncKernelTable
+  Writer(Db db) : _done = db.into(db.mediaLinks).go();
+
+  final Future<void> _done;
+}
+
+class Dao extends Db {
+  @writesSyncKernelTable
+  late final Future<void> Function() purge = () => into(mediaLinks).go();
+
+  Future<void> run() => purge();
+
+  Object make() => Writer(this);
+}
+''';
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'purge();', length: 'purge'.length),
+        t.lintAt(src, 'Writer(this)', length: 'Writer'.length),
+      ]);
+    },
+    'topLevelInitializer_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}final Future<void> Function(Db) purgeAll =
+    (Db db) => db.into(db.mediaLinks).go();
+''';
+      await t.check(src, <ExpectedDiagnostic>[t.lintAt(src, 'db.mediaLinks')]);
+    },
+    'dynamicTable_unmarkedHelper_reported':
+        (SyncKernelWriteMarkedTest t) async {
+          const String src = '''${_head}class Dao extends Db {
+  Future<void> put(String table) => customStatement('DELETE FROM \$table');
+}
+''';
+          await t.check(src, <ExpectedDiagnostic>[
+            t.lintAt(src, "'DELETE FROM \$table'"),
+          ]);
+        },
+    'dynamicTable_runTimeNameToHelper_reported':
+        (SyncKernelWriteMarkedTest t) async {
+          const String src = '''${_head}class Dao extends Db {
+  Future<void> _insertRow(@writtenTableName String table) =>
+      customStatement('INSERT INTO "\$table" (a) VALUES (1)');
+
+  Future<void> replay(Map<String, Object?> m) => _insertRow(m['t'] as String);
+}
+''';
+          await t.check(src, <ExpectedDiagnostic>[
+            t.lintAt(src, "m['t'] as String"),
+          ]);
+        },
+    'dynamicTable_forwardedOrMarked_clean':
+        (SyncKernelWriteMarkedTest t) async {
+          await t.check('''${_head}class Dao extends Db {
+  Future<void> _insertRow(@writtenTableName String table) =>
+      customStatement('INSERT INTO "\$table" (a) VALUES (1)');
+
+  Future<void> _guarded({@writtenTableName required String table}) =>
+      _insertRow(table);
+
+  Future<void> epub() => _guarded(table: 'epub_books');
+
+  @writesSyncKernelTable
+  Future<void> replay(Map<String, Object?> m) => _insertRow(m['t'] as String);
+
+  Future<void> otherDynamic(String c) =>
+      customStatement('UPDATE epub_books SET \$c = 1');
+}
+''', const <ExpectedDiagnostic>[]);
+        },
+    'unneededTableNameMark_reported': (SyncKernelWriteMarkedTest t) async {
+      const String src = '''${_head}class Dao extends Db {
+  Future<void> f(@writtenTableName String table) =>
+      customSelect('SELECT * FROM \$table');
+}
+''';
+      await t.check(src, <ExpectedDiagnostic>[
+        t.lintAt(src, '@writtenTableName'),
+      ]);
+    },
+    'tableToKernelTypedCoreParameter_clean':
+        (SyncKernelWriteMarkedTest t) async {
+          await t.check('''${_head}class Dao extends Db {
+  Object _idOf(\$MediaLinksTable t) => t.id;
+
+  Object byId() => _idOf(mediaLinks);
+}
+''', const <ExpectedDiagnostic>[]);
+        },
+    'otherTables_clean': (SyncKernelWriteMarkedTest t) async {
+      await t.check('''${_head}class Dao extends Db {
   Future<void> f() => into(epubBooks).go();
   Future<void> g() => customStatement('DELETE FROM epub_books');
 }
 ''', const <ExpectedDiagnostic>[]);
-      },
-      'abstract_clean': (SyncKernelWriteMarkedTest t) async {
-        await t.check('''${_head}abstract class Store {
+    },
+    'abstract_clean': (SyncKernelWriteMarkedTest t) async {
+      await t.check('''${_head}abstract class Store {
   @writesSyncKernelTable
   Future<void> write();
 }
 ''', const <ExpectedDiagnostic>[]);
-      },
-      'outOfScope_clean': (SyncKernelWriteMarkedTest t) async {
-        final String path = t.writePackageFile('tool/x.dart', '''${_head}
+    },
+    'outOfScope_clean': (SyncKernelWriteMarkedTest t) async {
+      final String path = t.writePackageFile('tool/x.dart', '''${_head}
 Future<void> f(Db db) => db.into(db.mediaLinks).go();
 ''');
-        await t.assertNoDiagnosticsInFile(path);
-      },
+      await t.assertNoDiagnosticsInFile(path);
     },
-  );
+  });
 
-  test('没有豁免', () {
-    expect(SyncKernelWriteMarks.ledger.allowances, isEmpty);
+  test('只豁免动态表名写入（写内核表的声明没有豁免），且每条都写了理由', () {
+    for (final Allowance a in SyncKernelWriteMarks.ledger.allowances) {
+      expect(a.kind, SyncKernelWriteMarks.dynamicKind);
+      expect(a.reason, isNotEmpty);
+    }
   });
 }
 
@@ -150,6 +277,12 @@ final class WritesSyncKernelTable {
 }
 
 const WritesSyncKernelTable writesSyncKernelTable = WritesSyncKernelTable();
+
+final class WrittenTableName {
+  const WrittenTableName();
+}
+
+const WrittenTableName writtenTableName = WrittenTableName();
 
 class Table {}
 

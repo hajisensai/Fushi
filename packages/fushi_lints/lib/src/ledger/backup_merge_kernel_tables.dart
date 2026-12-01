@@ -48,6 +48,10 @@ abstract final class BackupMergeKernelTables {
   /// 用常量 `writesSyncKernelTable` 标注）。
   static const String writeMarkClass = 'WritesSyncKernelTable';
 
+  /// 「这个形参给出要写的表名」标注的类名（同一文件，用常量 `writtenTableName` 标在通用
+  /// 写入 helper 的表名形参上）：调用方传给它的表名决定调用方写不写内核表。
+  static const String tableNameMarkClass = 'WrittenTableName';
+
   /// SQL 字符串命中至少要有这么多个内核表名的字符落在已知（非通配）片段上：通配段
   /// 前后各一个字母不算拼出了表名。
   static const int minLiteralChars = 5;
