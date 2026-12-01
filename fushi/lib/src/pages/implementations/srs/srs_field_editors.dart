@@ -478,7 +478,9 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
 
   Future<SrsMediaStore> _mediaStore() async {
     final SrsMediaStore? store = await ref.read(srsMediaStoreProvider.future);
-    if (store == null) throw StateError('srs media store unavailable');
+    if (store == null) {
+      throw const SrsUnavailableException('srs media store unavailable');
+    }
     return store;
   }
 

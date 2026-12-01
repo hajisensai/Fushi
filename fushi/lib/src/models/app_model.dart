@@ -2314,7 +2314,13 @@ class AppModel
       _adoptLoadedPrefs(prefs);
       _isInitialised = true;
       notifyListeners();
-    } on Exception catch (e, stack) {
+    } on PrefsNotLoadedError {
+      // 初始化途中读了还没装载的偏好 / 词典仓库：编程错误，照常上抛，不当成初始化失败吞掉。
+      rethrow;
+    } catch (e, stack) {
+      // 初始化总出口：启动链上其余任何失败（含原生库加载失败这类 Error，见原生库无回退守卫的
+      // 登记）都记进 _initError、停在「初始化失败」专屏；调用方是启动流程本身，再抛没有人接。
+      // 不收窄成 on Exception：收窄了，原生库缺失就成了未处理异常、永远停在启动画面。
       ErrorLogService.instance.log('AppModel.srsWriteHostInit', e, stack);
       _initError = '$e';
       notifyListeners();
@@ -7057,7 +7063,13 @@ class AppModel
       _unrecoverableDbError = e;
       _initError = '$e';
       notifyListeners();
-    } on Exception catch (e, stack) {
+    } on PrefsNotLoadedError {
+      // 初始化途中读了还没装载的偏好 / 词典仓库：编程错误，照常上抛，不当成初始化失败吞掉。
+      rethrow;
+    } catch (e, stack) {
+      // 初始化总出口：启动链上其余任何失败（含原生库加载失败这类 Error，见原生库无回退守卫的
+      // 登记）都记进 _initError、停在「初始化失败」专屏；调用方是启动流程本身，再抛没有人接。
+      // 不收窄成 on Exception：收窄了，原生库缺失就成了未处理异常、永远停在启动画面。
       debugPrint('[Fushi] init FAILED: $e\n$stack');
       ErrorLogService.instance.log('AppModel.initialise', e, stack);
       _initError = '$e';
@@ -7223,7 +7235,13 @@ class AppModel
       debugPrint('[Fushi-popup] init: DONE');
       _isInitialised = true;
       notifyListeners();
-    } on Exception catch (e, stack) {
+    } on PrefsNotLoadedError {
+      // 初始化途中读了还没装载的偏好 / 词典仓库：编程错误，照常上抛，不当成初始化失败吞掉。
+      rethrow;
+    } catch (e, stack) {
+      // 初始化总出口：启动链上其余任何失败（含原生库加载失败这类 Error，见原生库无回退守卫的
+      // 登记）都记进 _initError、停在「初始化失败」专屏；调用方是启动流程本身，再抛没有人接。
+      // 不收窄成 on Exception：收窄了，原生库缺失就成了未处理异常、永远停在启动画面。
       ErrorLogService.instance.log('AppModel.popupInit', e, stack);
       debugPrint('[Fushi-popup] init FAILED: $e\n$stack');
       _initError = '$e';
