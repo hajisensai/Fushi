@@ -49,7 +49,7 @@ void main() {
     String? explicitTarget,
   }) async {
     final Directory src = await dir('backup_src');
-    final FushiDatabase db = FushiDatabase(src.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(src.path);
     // 与 app 写入同一编码（PrefCodec），模拟真实的包。
     if (marker != null) await db.setPrefTyped<String>(_marker, marker);
     await db.setPrefTyped<bool>('onboarding_completed', true);
@@ -96,7 +96,7 @@ void main() {
   /// 本机：一个已跑过启动判定的安装（走真实的 settle）。返回 support 目录。
   Future<String> settledDevice({required bool existingUser}) async {
     final Directory support = await dir('device');
-    final FushiDatabase db = FushiDatabase(support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
     final PreferencesRepository repo = PreferencesRepository(db);
     await repo.loadFromDb();
     if (existingUser) await repo.setPref('last_selected_deck', 'Mining');
@@ -113,7 +113,7 @@ void main() {
     String support, {
     bool freshOnboardingPackImport = false,
   }) async {
-    final FushiDatabase db = FushiDatabase(support);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(support);
     final PreferencesRepository repo = PreferencesRepository(db);
     try {
       await repo.loadFromDb();
@@ -152,7 +152,7 @@ void main() {
         ]) {
       test('${c.name}的导出产物里没有判定键（偏好表与 Profile 快照都没有）', () async {
         final Directory src = await dir('export_src');
-        final FushiDatabase db = FushiDatabase(src.path);
+        final FushiDatabase db = FushiDatabase.forTestingDirectory(src.path);
         await db.setPrefTyped<String>(_marker, 'anki');
         await db.setPrefTyped<int>('reader_font_size', 19);
         // 修复前留下的 Profile 快照行（ProfileKeys 早就排除了，这里兜存量）。
@@ -190,7 +190,9 @@ void main() {
         File(
           p.join(unpacked.path, fushiDatabaseFileName),
         ).writeAsBytesSync(entry.content as List<int>);
-        final FushiDatabase packed = FushiDatabase(unpacked.path);
+        final FushiDatabase packed = FushiDatabase.forTestingDirectory(
+          unpacked.path,
+        );
         addTearDown(packed.close);
         expect(await packed.getPref(_marker), isNull);
         final List<QueryRow> snapshotRows = await packed
@@ -207,7 +209,7 @@ void main() {
   group('导入', () {
     /// 导入后、重启前直接读库里的判定键（PrefCodec 解码）。
     Future<String?> storedMarker(String support) async {
-      final FushiDatabase db = FushiDatabase(support);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(support);
       try {
         final String value = await db.getPrefTyped<String>(_marker, '');
         return value.isEmpty ? null : value;
@@ -301,7 +303,7 @@ void main() {
     test('崩溃恢复重放导入设置的恢复：本机旧值与外来值同样清掉', () async {
       final Directory support = await dir('crashed');
       // 中途崩溃的导入：活库已是备份的（带外来判定 'anki'），sidecar 记着本机的 'srs'。
-      final FushiDatabase db = FushiDatabase(support.path);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
       await db.setPrefTyped<String>(_marker, 'anki');
       await db.close();
       await File(

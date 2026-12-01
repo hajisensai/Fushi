@@ -148,7 +148,9 @@ void main() {
   test('shared backup strips all five device-local download tables', () async {
     final Directory sourceDirectory = Directory(p.join(root.path, 'source'));
     await sourceDirectory.create(recursive: true);
-    final FushiDatabase source = FushiDatabase(sourceDirectory.path);
+    final FushiDatabase source = FushiDatabase.forTestingDirectory(
+      sourceDirectory.path,
+    );
     await seedDownloadGraph(source, withLocalReferences: true);
     final String zipPath = p.join(root.path, 'shared.hibiki.zip');
     await BackupService(
@@ -165,7 +167,9 @@ void main() {
       dbDirectory: restoredDirectory.path,
       zipPath: zipPath,
     );
-    final FushiDatabase restored = FushiDatabase(restoredDirectory.path);
+    final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+      restoredDirectory.path,
+    );
     addTearDown(restored.close);
 
     for (final String table in <String>[
@@ -185,7 +189,9 @@ void main() {
       p.join(root.path, 'other-device'),
     );
     await backupDirectory.create(recursive: true);
-    final FushiDatabase backupDatabase = FushiDatabase(backupDirectory.path);
+    final FushiDatabase backupDatabase = FushiDatabase.forTestingDirectory(
+      backupDirectory.path,
+    );
     await backupDatabase.setPref('reader_font_size', '19');
     final String zipPath = p.join(root.path, 'other.hibiki.zip');
     await BackupService(
@@ -199,7 +205,9 @@ void main() {
       p.join(root.path, 'current-device'),
     );
     await currentDirectory.create(recursive: true);
-    final FushiDatabase before = FushiDatabase(currentDirectory.path);
+    final FushiDatabase before = FushiDatabase.forTestingDirectory(
+      currentDirectory.path,
+    );
     await seedDownloadGraph(before, withLocalReferences: true);
     await before.close();
 
@@ -207,7 +215,9 @@ void main() {
       dbDirectory: currentDirectory.path,
       zipPath: zipPath,
     );
-    final FushiDatabase after = FushiDatabase(currentDirectory.path);
+    final FushiDatabase after = FushiDatabase.forTestingDirectory(
+      currentDirectory.path,
+    );
     addTearDown(after.close);
 
     final VideoDownloadJobRow job = (await after.getVideoDownloadJobs()).single;
@@ -249,7 +259,9 @@ void main() {
       p.join(root.path, 'crashed-current'),
     );
     await currentDirectory.create(recursive: true);
-    final FushiDatabase before = FushiDatabase(currentDirectory.path);
+    final FushiDatabase before = FushiDatabase.forTestingDirectory(
+      currentDirectory.path,
+    );
     await seedDownloadGraph(before, withLocalReferences: true);
     await before.close();
 
@@ -270,7 +282,9 @@ void main() {
       p.join(root.path, 'crashed-replacement'),
     );
     await replacementDirectory.create(recursive: true);
-    final FushiDatabase replacement = FushiDatabase(replacementDirectory.path);
+    final FushiDatabase replacement = FushiDatabase.forTestingDirectory(
+      replacementDirectory.path,
+    );
     await replacement.setPref('reader_font_size', '21');
     await replacement.close();
     for (final String suffix in <String>['-wal', '-shm']) {
@@ -300,7 +314,9 @@ void main() {
     expect(File(sidecarPath).existsSync(), isTrue);
     expect(File(bakPath).existsSync(), isTrue);
 
-    final FushiDatabase overwritten = FushiDatabase(currentDirectory.path);
+    final FushiDatabase overwritten = FushiDatabase.forTestingDirectory(
+      currentDirectory.path,
+    );
     for (final String table in <String>[
       'video_download_jobs',
       'video_download_job_files',
@@ -325,7 +341,9 @@ void main() {
     // A second startup must be a no-op rather than duplicating graph rows.
     await BackupRestoreService.recoverPendingRestore(currentDirectory.path);
 
-    final FushiDatabase recovered = FushiDatabase(currentDirectory.path);
+    final FushiDatabase recovered = FushiDatabase.forTestingDirectory(
+      currentDirectory.path,
+    );
     addTearDown(recovered.close);
     for (final String table in <String>[
       'video_download_jobs',
@@ -370,7 +388,9 @@ void main() {
         p.join(root.path, 'attached'),
       );
       await attachedDirectory.create(recursive: true);
-      final FushiDatabase attached = FushiDatabase(attachedDirectory.path);
+      final FushiDatabase attached = FushiDatabase.forTestingDirectory(
+        attachedDirectory.path,
+      );
       await seedDownloadGraph(attached);
       await attached.close();
 

@@ -82,7 +82,7 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('mus145');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase fresh = FushiDatabase.atFile(
+    final FushiDatabase fresh = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -226,7 +226,7 @@ void main() {
       );
     }
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );

@@ -16,7 +16,7 @@ Future<FushiDatabase> _openRealDb() async {
   addTearDown(() async {
     await dir.delete(recursive: true);
   });
-  final db = FushiDatabase(dir.path);
+  final db = FushiDatabase.forTestingDirectory(dir.path);
   addTearDown(db.close);
   return db;
 }

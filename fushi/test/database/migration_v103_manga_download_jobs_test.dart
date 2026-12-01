@@ -15,7 +15,7 @@ void main() {
   /// 造一个 v102 形态的库：建好全表后把 v103 的产物删掉、版本号写回 102。
   Future<String> seedV102Database(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
+    final FushiDatabase original = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -114,7 +114,7 @@ void main() {
   });
 
   test('v102 → v103 建出表与两条索引，既有 device-local 行零丢失', () async {
-    final FushiDatabase upgraded = FushiDatabase.atFile(
+    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -158,13 +158,13 @@ void main() {
 
   test('fresh 库与升级库索引集合一致（_ensureIndexes 与 v103 步不能各说各话）', () async {
     final String freshPath = '${directory.path}/fresh.db';
-    final FushiDatabase fresh = FushiDatabase.atFile(
+    final FushiDatabase fresh = FushiDatabase.forTestingFile(
       freshPath,
       isMainProcess: false,
     );
     await fresh.listMangaDownloadJobs();
     await fresh.close();
-    final FushiDatabase upgraded = FushiDatabase.atFile(
+    final FushiDatabase upgraded = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -190,7 +190,10 @@ void main() {
   });
 
   test('CHECK 拒绝非法 kind / status / 负进度 / 空身份', () async {
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     addTearDown(db.close);
 
     Future<void> expectRejected(String sql) async {
@@ -232,7 +235,10 @@ void main() {
   });
 
   test('同一 (kind, book_key, chapter_key) 不同 job_id 被唯一索引拒绝', () async {
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     addTearDown(db.close);
     await db.upsertMangaDownloadJob(job('a', chapterKey: 'c1', createdAt: 1));
     await expectLater(
@@ -253,7 +259,10 @@ void main() {
   });
 
   test('DAO 往返：进度 / 状态 / 删除 / 列表过滤', () async {
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     addTearDown(db.close);
     await db.upsertMangaDownloadJob(job('a', chapterKey: 'c1', createdAt: 1));
     await db.upsertMangaDownloadJob(job('b', chapterKey: 'c2', createdAt: 2));
@@ -337,7 +346,10 @@ void main() {
   });
 
   test('resetRunningMangaDownloadJobs 只动 running，进度保留', () async {
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     addTearDown(db.close);
     await db.upsertMangaDownloadJob(
       job(
@@ -387,7 +399,10 @@ void main() {
   });
 
   test('claimNextQueuedMangaDownloadJob 按 created_at 取最早并置 running', () async {
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     addTearDown(db.close);
     expect(await db.claimNextQueuedMangaDownloadJob(updatedAt: 1), isNull);
 
@@ -429,7 +444,10 @@ void main() {
   });
 
   test('watchMangaDownloadJobs 在写入后发信号，取消不留 pending timer', () async {
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     addTearDown(db.close);
     int ticks = 0;
     final StreamSubscription<void> sub = db.watchMangaDownloadJobs().listen(
@@ -442,7 +460,7 @@ void main() {
   });
 
   test('重复打开幂等：第二次开库不因表已存在而报错', () async {
-    final FushiDatabase first = FushiDatabase.atFile(
+    final FushiDatabase first = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -450,7 +468,7 @@ void main() {
       job('a', chapterKey: 'c1', createdAt: 1),
     );
     await first.close();
-    final FushiDatabase second = FushiDatabase.atFile(
+    final FushiDatabase second = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );

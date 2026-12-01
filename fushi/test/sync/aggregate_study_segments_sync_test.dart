@@ -29,7 +29,7 @@ import 'temp_dir_cleanup.dart';
 Future<FushiDatabase> _freshDb(String prefix) async {
   final Directory dir = await Directory.systemTemp.createTemp(prefix);
   addTearDown(() => cleanupTempDir(dir));
-  final FushiDatabase db = FushiDatabase(dir.path);
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
   addTearDown(db.close);
   return db;
 }
@@ -561,7 +561,7 @@ void main() {
         'segbk_cur_',
       );
       addTearDown(() => cleanupTempDir(curDir));
-      final FushiDatabase cur = FushiDatabase(curDir.path);
+      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
       await cur.upsertStudySegment(_seg('shared', updatedAt: 10, ms: 100));
       await cur.upsertStudySegment(_seg('local', key: 'v2', updatedAt: 10));
       await cur.upsertStudySegment(_seg('doomed', key: 'v3', updatedAt: 10));
@@ -571,7 +571,7 @@ void main() {
         'segbk_src_',
       );
       addTearDown(() => cleanupTempDir(srcDir));
-      final FushiDatabase src = FushiDatabase(srcDir.path);
+      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
       await src.upsertStudySegment(_seg('shared', updatedAt: 20, ms: 900));
       await src.upsertStudySegment(_seg('backup', key: 'v4', updatedAt: 10));
       await src.upsertStudySegment(
@@ -609,7 +609,9 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase merged = FushiDatabase(curDir.path);
+      final FushiDatabase merged = FushiDatabase.forTestingDirectory(
+        curDir.path,
+      );
       addTearDown(merged.close);
       final Map<String, StudySegmentRow> byUid = <String, StudySegmentRow>{
         for (final StudySegmentRow r in await merged.getStudySegments())
@@ -635,7 +637,7 @@ void main() {
         'segbk2_cur_',
       );
       addTearDown(() => cleanupTempDir(curDir));
-      final FushiDatabase cur = FushiDatabase(curDir.path);
+      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
       // 本机：v1 删除前的开放段（updatedAt 已越过碑戳）+ 删除后的新段。
       await cur.upsertStudySegment(
         _seg('open', key: 'v1', startAt: 100, updatedAt: 9000),
@@ -649,7 +651,7 @@ void main() {
         'segbk2_src_',
       );
       addTearDown(() => cleanupTempDir(srcDir));
-      final FushiDatabase src = FushiDatabase(srcDir.path);
+      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
       await src.upsertStudySegmentTombstone(
         mediaKind: kActivityMediaVideo,
         mediaKey: 'v1',
@@ -671,7 +673,9 @@ void main() {
         dbDirectory: curDir.path,
         zipPath: zip,
       );
-      final FushiDatabase merged = FushiDatabase(curDir.path);
+      final FushiDatabase merged = FushiDatabase.forTestingDirectory(
+        curDir.path,
+      );
       addTearDown(merged.close);
       expect(
         (await merged.getStudySegments()).map((r) => r.uid).toList(),

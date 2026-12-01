@@ -37,12 +37,12 @@ void main() {
       'video shell)', () async {
     final curDir = await _tempDir('vr_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase(curDir.path);
+    final cur = FushiDatabase.forTestingDirectory(curDir.path);
     await cur.close();
 
     final srcDir = await _tempDir('vr_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase(srcDir.path);
+    final src = FushiDatabase.forTestingDirectory(srcDir.path);
     // A local-file video whose file does not exist → nothing to pack.
     await src.upsertVideoBook(_video('local-vid', '/fake/missing.mp4'));
     // A streaming video (http) is self-contained → must be kept.
@@ -60,7 +60,7 @@ void main() {
       zipPath: zip,
     );
 
-    final after = FushiDatabase(curDir.path);
+    final after = FushiDatabase.forTestingDirectory(curDir.path);
     addTearDown(after.close);
     final uids = (await after.allVideoBooks()).map((v) => v.bookUid).toSet();
     // Only the streaming video imported; the dead local shell was skipped.
@@ -72,7 +72,7 @@ void main() {
     () async {
       final curDir = await _tempDir('vr_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase(curDir.path);
+      final cur = FushiDatabase.forTestingDirectory(curDir.path);
       await cur.close();
 
       // Source device: a real video file under its videos root.
@@ -83,7 +83,7 @@ void main() {
 
       final srcDir = await _tempDir('vr_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase(srcDir.path);
+      final src = FushiDatabase.forTestingDirectory(srcDir.path);
       await src.upsertVideoBook(_video('real-vid', srcFile.path));
       final zipDir = await _tempDir('vr_zip_');
       addTearDown(() => cleanupTempDir(zipDir));
@@ -103,7 +103,7 @@ void main() {
         videosRootDirectory: curVideos.path,
       );
 
-      final after = FushiDatabase(curDir.path);
+      final after = FushiDatabase.forTestingDirectory(curDir.path);
       addTearDown(after.close);
       final uids = (await after.allVideoBooks()).map((v) => v.bookUid).toSet();
       expect(uids, <String>{'real-vid'}); // reachable local video imported
@@ -115,12 +115,12 @@ void main() {
     () async {
       final curDir = await _tempDir('vr_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase(curDir.path);
+      final cur = FushiDatabase.forTestingDirectory(curDir.path);
       addTearDown(cur.close);
 
       final srcDir = await _tempDir('vr_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase(srcDir.path);
+      final src = FushiDatabase.forTestingDirectory(srcDir.path);
       await src.upsertVideoBook(_video('local-vid', '/fake/missing.mp4'));
       await src.upsertVideoBook(_video('stream-vid', 'https://example.com/v'));
       final zipDir = await _tempDir('vr_zip_');
@@ -145,7 +145,7 @@ void main() {
       'not reported as 0 books)', () async {
     final srcDir = await _tempDir('vr_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase(srcDir.path);
+    final src = FushiDatabase.forTestingDirectory(srcDir.path);
     // Two streaming videos, zero EPUBs.
     await src.upsertVideoBook(_video('v1', 'https://example.com/a'));
     await src.upsertVideoBook(_video('v2', 'https://example.com/b'));
@@ -178,12 +178,12 @@ void main() {
       'streams: exported, counted, previewed and merged', () async {
     final curDir = await _tempDir('vr_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase(curDir.path);
+    final cur = FushiDatabase.forTestingDirectory(curDir.path);
     addTearDown(cur.close);
 
     final srcDir = await _tempDir('vr_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase(srcDir.path);
+    final src = FushiDatabase.forTestingDirectory(srcDir.path);
     await src.upsertVideoBook(_video('local-vid', '/fake/missing.mp4'));
     await src.upsertVideoBook(
       _video('anime-source:pkg:42:/ep/1', 'anime-source://pkg/42/Show - E01'),
@@ -212,7 +212,7 @@ void main() {
       dbDirectory: curDir.path,
       zipPath: zip,
     );
-    final after = FushiDatabase(curDir.path);
+    final after = FushiDatabase.forTestingDirectory(curDir.path);
     addTearDown(after.close);
     final uids = (await after.allVideoBooks()).map((v) => v.bookUid).toSet();
     expect(uids, <String>{
@@ -228,11 +228,11 @@ void main() {
       'as reachable streaming books', () async {
     final curDir = await _tempDir('vr_cur_');
     addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase(curDir.path);
+    final cur = FushiDatabase.forTestingDirectory(curDir.path);
 
     final srcDir = await _tempDir('vr_src_');
     addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase(srcDir.path);
+    final src = FushiDatabase.forTestingDirectory(srcDir.path);
     await src.upsertVideoBook(_video('ch-rtsp', 'rtsp://10.0.0.1:554/live/1'));
     await src.upsertVideoBook(_video('ch-udp', 'udp://@239.0.0.1:1234'));
     // 协议大小写不敏感：Dart 判据小写化比较，SQLite LIKE 对 ASCII 不分大小写。
@@ -263,7 +263,7 @@ void main() {
       dbDirectory: curDir.path,
       zipPath: zip,
     );
-    final after = FushiDatabase(curDir.path);
+    final after = FushiDatabase.forTestingDirectory(curDir.path);
     addTearDown(after.close);
     final uids = (await after.allVideoBooks()).map((v) => v.bookUid).toSet();
     expect(uids, <String>{'ch-rtsp', 'ch-udp', 'ch-rtmp'});
@@ -274,7 +274,7 @@ void main() {
     () async {
       final curDir = await _tempDir('vr_cur_');
       addTearDown(() => cleanupTempDir(curDir));
-      final cur = FushiDatabase(curDir.path);
+      final cur = FushiDatabase.forTestingDirectory(curDir.path);
       await cur.close();
 
       // 本地 `.strm` 是磁盘上的真实文件（一行流地址）：不属于「网络流」，照常随包。
@@ -285,7 +285,7 @@ void main() {
 
       final srcDir = await _tempDir('vr_src_');
       addTearDown(() => cleanupTempDir(srcDir));
-      final src = FushiDatabase(srcDir.path);
+      final src = FushiDatabase.forTestingDirectory(srcDir.path);
       await src.upsertVideoBook(_video('strm-vid', strm.path));
       final zipDir = await _tempDir('vr_zip_');
       addTearDown(() => cleanupTempDir(zipDir));
@@ -303,7 +303,7 @@ void main() {
         zipPath: zip,
         videosRootDirectory: curVideos.path,
       );
-      final after = FushiDatabase(curDir.path);
+      final after = FushiDatabase.forTestingDirectory(curDir.path);
       addTearDown(after.close);
       final uids = (await after.allVideoBooks()).map((v) => v.bookUid).toSet();
       expect(uids, <String>{'strm-vid'});

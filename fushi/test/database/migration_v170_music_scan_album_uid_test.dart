@@ -17,7 +17,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
+    final FushiDatabase original = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -39,7 +39,10 @@ void main() {
     );
     raw.dispose();
 
-    FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
+    FushiDatabase migrated = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     Future<void> expectGrouped(FushiDatabase db) async {
       final MusicTrackRow h1 = (await db.getMusicTrack('h1'))!;
@@ -56,7 +59,7 @@ void main() {
     final sqlite.Database again = sqlite.sqlite3.open(path);
     again.execute('PRAGMA user_version = 169');
     again.dispose();
-    migrated = FushiDatabase.atFile(path, isMainProcess: false);
+    migrated = FushiDatabase.forTestingFile(path, isMainProcess: false);
     await expectGrouped(migrated);
     await migrated.close();
   });

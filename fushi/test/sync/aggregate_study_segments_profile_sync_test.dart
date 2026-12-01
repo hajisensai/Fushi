@@ -24,7 +24,7 @@ import 'temp_dir_cleanup.dart';
 Future<FushiDatabase> _freshDb(String prefix) async {
   final Directory dir = await Directory.systemTemp.createTemp(prefix);
   addTearDown(() => cleanupTempDir(dir));
-  final FushiDatabase db = FushiDatabase(dir.path);
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
   addTearDown(db.close);
   return db;
 }
@@ -257,7 +257,7 @@ void main() {
         'segpbk_cur_',
       );
       addTearDown(() => cleanupTempDir(curDir));
-      final FushiDatabase cur = FushiDatabase(curDir.path);
+      final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir.path);
       final int curJp = await _profile(cur, 'JP', activate: true);
       await cur.upsertStudySegment(_seg('local'));
       await cur.close();
@@ -266,7 +266,7 @@ void main() {
         'segpbk_src_',
       );
       addTearDown(() => cleanupTempDir(srcDir));
-      final FushiDatabase src = FushiDatabase(srcDir.path);
+      final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
       // src 的 Profile 自增 id 与 cur 错开（先建一个占位再建 JP / EN）。
       await _profile(src, 'Placeholder');
       final int srcJp = await _profile(src, 'JP', activate: true);
@@ -298,7 +298,9 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase merged = FushiDatabase(curDir.path);
+      final FushiDatabase merged = FushiDatabase.forTestingDirectory(
+        curDir.path,
+      );
       addTearDown(merged.close);
       final Map<String, int> idByName = <String, int>{
         for (final ProfileRow p in await merged.getAllProfiles()) p.name: p.id,

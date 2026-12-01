@@ -75,7 +75,9 @@ void main() {
     final Directory hostDir = await Directory.systemTemp.createTemp(
       'fushi_sync_host_',
     );
-    final FushiDatabase hostDb = FushiDatabase(hostDir.path);
+    final FushiDatabase hostDb = FushiDatabase.forTestingDirectory(
+      hostDir.path,
+    );
     await hostDb.upsertStudySegment(_segment('h1', 30));
     await hostDb.upsertStudySegment(_segment('h2', 15));
     hostSnapshot = (await AggregateSyncService(
@@ -92,7 +94,9 @@ void main() {
     await ServerConfig.defaults(dataDir: dataDir).save(configFile);
     paths = ServerPaths(dataDir);
     await paths.ensureLayout();
-    final FushiDatabase db = FushiDatabase(paths.support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      paths.support.path,
+    );
     await db.upsertStudySegment(_segment('local1', 5));
     await db.close();
     out = StringBuffer();
@@ -124,7 +128,9 @@ void main() {
   }
 
   Future<Set<String>> localSegmentUids() async {
-    final FushiDatabase db = FushiDatabase(paths.support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      paths.support.path,
+    );
     try {
       return (await db.select(db.studySegments).get())
           .map((StudySegmentRow r) => r.uid)

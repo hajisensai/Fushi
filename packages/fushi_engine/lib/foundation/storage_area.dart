@@ -20,7 +20,10 @@
 /// 引擎只带 id：类目的标题与图标、确认文案留在 app 层。
 library;
 
+export 'package:fushi_core/fushi_core.dart' show StorageRootId;
+
 import 'package:fushi_anki/fushi_anki_core.dart' show kAnkiMediaStagingDirName;
+import 'package:fushi_core/fushi_core.dart' show StorageRootId;
 import 'package:path/path.dart' as p;
 
 /// 书库正文目录 `fushi_books` 的存量旧名（W2-7：启动就地改名，改名失败时仍可能留在
@@ -33,61 +36,9 @@ const String kSrsDatabaseFileName = 'srs.db';
 /// 新代复习库的文件名（native/fushi_fsrs/src/store/gen4/files.rs `GEN4_FILE`）。
 const String kSrsGen4DatabaseFileName = 'srs4.db';
 
-/// 区域挂在哪个根下。根的绝对路径由宿主解析（app：`AppPaths`；服务端：`ServerPaths`）。
-enum StorageRootId {
-  /// 内容 / 书库根（数据根的 documents 半边；老安装扁平布局下 = 共享的用户 Documents）。
-  documents(migratesWithDataRoot: true, wholeRootIsCache: false),
-
-  /// 数据库 / 模型根（数据根的 support 半边）。它搬不搬由迁移请求整体决定
-  /// （BUG-1188：默认根迁移时数据库留在原地），区域自己不单独决定。
-  support(migratesWithDataRoot: true, wholeRootIsCache: false),
-
-  /// 平台的 Application Support 目录本身（`getApplicationSupportDirectory()`）。默认
-  /// 数据根下它与 [support] 是同一个目录；用户把数据根搬到别处后 [support] 跟着走，
-  /// 这里的东西（诊断日志、制卡暂存、桌面小组件封面…）**留在原地**——它们从来不经
-  /// 数据根解析，也不参与数据根迁移。无头服务端没有这个根。
-  platformSupport(migratesWithDataRoot: false, wholeRootIsCache: false),
-
-  /// 临时根。app：移动端是 `getTemporaryDirectory()`（沙盒里的缓存目录，系统托管），
-  /// 桌面端就是 [scratch]（系统临时目录全系统共享，Fushi 只用自己的独占子目录）；
-  /// 无头服务端：`<data_dir>/tmp`。
-  temp(migratesWithDataRoot: false, wholeRootIsCache: true),
-
-  /// Fushi 专属的工作临时根（fushi_core `scratchRootDirectory()`，D5）：桌面 = 系统
-  /// 临时目录下的独占子目录 `fushi_scratch`；移动端 = 系统临时目录本身（已在沙盒里，
-  /// 系统托管）。只靠 `dart:io` 同步求出、任何 isolate 一致，所以两个宿主同一个落点，
-  /// 不经宿主解析。名字固定的临时目录登记成它下面的区域（`appScratchDirectory`）；
-  /// 一次性工作目录（`createScratchTemp`）直接建在根下，不登记，按纯缓存算。
-  ///
-  /// 桌面 app 上它与 [temp] 是同一个目录，所以两个根下的顶层名共用一个名字空间
-  /// （[StorageAreaRegistry] 构造期校验）。
-  scratch(migratesWithDataRoot: false, wholeRootIsCache: true),
-
-  /// 本 app 专属缓存根（`getApplicationCacheDirectory()`）。
-  appCache(migratesWithDataRoot: false, wholeRootIsCache: true),
-
-  /// 用户可见的导出基目录（Android 外部 app 专属目录 / iOS「文件」App 可见的
-  /// Documents / 桌面平台 Documents）。直连平台目录，刻意**不**随数据根走：
-  /// 那里放的是交给用户的导出物，搬走反而与读写方脱节。
-  userExports(migratesWithDataRoot: false, wholeRootIsCache: false),
-
-  /// 无头服务端的 `data_dir` 本身（`interconnect/`、`logs/` 挂在这里）。app 没有这个根。
-  hostData(migratesWithDataRoot: false, wholeRootIsCache: false);
-
-  const StorageRootId({
-    required this.migratesWithDataRoot,
-    required this.wholeRootIsCache,
-  });
-
-  /// 挂在这个根下的区域是否随数据根迁移。
-  final bool migratesWithDataRoot;
-
-  /// 整个根都是缓存 / 暂存（系统随时可能清掉它，里面没有任何库行 / 配置 / 用户产物
-  /// 指着的东西）。只有这种根下**没登记成区域**的东西可以进「一键清除全部缓存」
-  /// （[unregisteredEntryDeletability]）；挂在它下面的区域也只能是
-  /// [StorageLifecycle.cache]（[StorageAreaRegistry] 构造期校验）。
-  final bool wholeRootIsCache;
-
+/// [StorageRootId] 下没登记成区域的直接子项的可删性（枚举本身在 fushi_core，可删性是
+/// 存储页的概念，留在引擎）。
+extension StorageRootDeletability on StorageRootId {
   /// 这个根下没登记成区域的直接子项的可删性：缓存根 = 纯缓存，其余根 = 不可删
   /// （不知道是谁的东西，只读展示）。通用文件明细的可删性只有两个出处——区域
   /// （[StorageAreaPath.entryDeletability]）和这里，扫描器不自己写。

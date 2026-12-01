@@ -461,7 +461,7 @@ void main() {
       final String databasePath =
           '${temp.path}${Platform.pathSeparator}fushi.db';
 
-      final FushiDatabase first = FushiDatabase.atFile(databasePath);
+      final FushiDatabase first = FushiDatabase.forTestingFile(databasePath);
       final int sourceId = await _insertVideoSource(first);
       final int runId = await first.insertVideoSourceScrapeRun(
         VideoSourceScrapeRunsCompanion.insert(
@@ -474,7 +474,7 @@ void main() {
       );
       await first.close();
 
-      final FushiDatabase secondary = FushiDatabase.atFile(
+      final FushiDatabase secondary = FushiDatabase.forTestingFile(
         databasePath,
         isMainProcess: false,
       );
@@ -485,7 +485,7 @@ void main() {
       );
       await secondary.close();
 
-      final FushiDatabase reopened = FushiDatabase.atFile(databasePath);
+      final FushiDatabase reopened = FushiDatabase.forTestingFile(databasePath);
       addTearDown(reopened.close);
       final VideoSourceScrapeRunRow recovered = (await reopened
           .getVideoSourceScrapeRun(runId))!;

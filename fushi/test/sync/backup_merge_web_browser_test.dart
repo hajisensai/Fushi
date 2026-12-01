@@ -24,7 +24,7 @@ void main() {
   ) async {
     final Directory dir = await Directory.systemTemp.createTemp('web_merge_');
     addTearDown(() => cleanupTempDir(dir));
-    final FushiDatabase src = FushiDatabase(dir.path);
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(dir.path);
     await seed(src);
     await src.close();
     return p.join(dir.path, 'fushi.db');

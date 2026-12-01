@@ -17,7 +17,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
+    final FushiDatabase original = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -36,7 +36,10 @@ void main() {
     expect(hasColumn(raw, 'item_scrape_meta', 'locked_fields'), isFalse);
     raw.dispose();
 
-    FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
+    FushiDatabase migrated = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     ItemScrapeMetaRow row = (await migrated.getItemScrapeMeta(
       MediaKind.epub,
@@ -55,7 +58,7 @@ void main() {
     again.execute('PRAGMA user_version = 176');
     again.dispose();
 
-    migrated = FushiDatabase.atFile(path, isMainProcess: false);
+    migrated = FushiDatabase.forTestingFile(path, isMainProcess: false);
     row = (await migrated.getItemScrapeMeta(MediaKind.epub, 'b1'))!;
     expect(row.lockedFields, 'summary', reason: '列已在时跳过，已有锁不丢');
     await migrated.close();

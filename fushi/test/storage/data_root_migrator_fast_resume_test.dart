@@ -142,7 +142,9 @@ void main() {
         p.join(resume.path, 'bbbb.resume'),
       ).writeAsBytesSync(resumeBytes(externalRoot));
       File(p.join(resume.path, 'user_paused.json')).writeAsStringSync('[]');
-      final FushiDatabase db = FushiDatabase(oldSupport.path);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        oldSupport.path,
+      );
       await db.setPref('seed', '1');
       await db.close();
     });
@@ -238,7 +240,7 @@ void main() {
       );
     final Directory support = Directory(p.join(tmp.path, 'support'))
       ..createSync(recursive: true);
-    final FushiDatabase db = FushiDatabase(support.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
     addTearDown(db.close);
     await db.setPref(SandboxRelocation.lastDocumentsRootPrefKey, oldRoot);
 

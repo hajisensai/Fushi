@@ -62,7 +62,7 @@ void main() {
   Future<FushiDatabase> openDb(String prefix) async {
     final Directory dir = await Directory.systemTemp.createTemp(prefix);
     addTearDown(() => cleanupTempDir(dir));
-    final FushiDatabase db = FushiDatabase(dir.path);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
     addTearDown(db.close);
     return db;
   }
@@ -287,7 +287,7 @@ void main() {
       'bug1502_src_',
     );
     addTearDown(() => cleanupTempDir(srcDir));
-    final FushiDatabase src = FushiDatabase(srcDir.path);
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
     for (final String key in <String>['书甲', '书乙', '书丙', '书丁']) {
       await src.insertEpubBook(book(key, key));
     }

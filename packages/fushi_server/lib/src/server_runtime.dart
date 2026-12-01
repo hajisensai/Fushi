@@ -19,6 +19,7 @@ import 'package:fushi_server/src/self_update/server_self_updater.dart'
     show kExitSelfUpdated;
 import 'package:fushi_server/src/self_update/server_update_recovery.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -218,7 +219,10 @@ Future<int> _withInstalledRuntime(
   await primeAppProxy();
   final String? ffmpegProblem = await validateFfmpeg(config);
   if (ffmpegProblem != null) log.info(ffmpegProblem);
-  final FushiDatabase db = FushiDatabase(paths.support.path);
+  final FushiDatabase db = FushiDatabase(
+    paths.support.path,
+    hostContext: serverDatabaseHostContext(paths),
+  );
   final ServerPrefs prefs = ServerPrefs(db);
   await prefs.warmUp();
   await settleServerLegacyBuiltinBtSites(db, prefs);

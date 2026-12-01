@@ -69,8 +69,8 @@ void main() {
   group('DriftAnkiSettingsStore', () {
     test('两个连接打开同一库文件：A 写，B 下一次读立刻是新值', () async {
       final Directory dir = await _tempDir('anki_store_xproc_');
-      final FushiDatabase a = FushiDatabase(dir.path);
-      final FushiDatabase b = FushiDatabase(dir.path);
+      final FushiDatabase a = FushiDatabase.forTestingDirectory(dir.path);
+      final FushiDatabase b = FushiDatabase.forTestingDirectory(dir.path);
       addTearDown(() async {
         await a.close();
         await b.close();
@@ -221,8 +221,8 @@ void main() {
         'fushi_anki_settings': legacy,
       });
       final Directory dir = await _tempDir('anki_store_race_');
-      final FushiDatabase a = FushiDatabase(dir.path);
-      final FushiDatabase b = FushiDatabase(dir.path);
+      final FushiDatabase a = FushiDatabase.forTestingDirectory(dir.path);
+      final FushiDatabase b = FushiDatabase.forTestingDirectory(dir.path);
       addTearDown(() async {
         await a.close();
         await b.close();
@@ -312,7 +312,9 @@ void main() {
 
     test('备份导出剔除 anki_settings（含 AnkiConnect apiKey）', () async {
       final Directory srcDir = await _tempDir('anki_store_bk_src_');
-      final FushiDatabase srcDb = FushiDatabase(srcDir.path);
+      final FushiDatabase srcDb = FushiDatabase.forTestingDirectory(
+        srcDir.path,
+      );
       await DriftAnkiSettingsStore(
         () => srcDb,
       ).write(_settingsJson(deck: 'D', apiKey: 'SECRET-KEY'));
@@ -332,7 +334,9 @@ void main() {
         dbDirectory: dstDir.path,
         zipPath: zipPath,
       );
-      final FushiDatabase dstDb = FushiDatabase(dstDir.path);
+      final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(
+        dstDir.path,
+      );
       addTearDown(dstDb.close);
       expect(await dstDb.getPref(kAnkiSettingsPrefKey), isNull);
       expect(
