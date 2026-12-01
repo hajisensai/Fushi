@@ -10,6 +10,7 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
+import '../../helpers/model_assets_test_support.dart';
 
 class _FakeService implements MangaOcrService {
   _FakeService({this.ready = false, this.diskBytes = 0});
@@ -57,6 +58,7 @@ class _FakeService implements MangaOcrService {
 }
 
 void main() {
+  cancelModelAssetsAfterEachTest();
   late ProviderContainer container;
   late Map<MangaOcrLocalModel, _FakeService> services;
 

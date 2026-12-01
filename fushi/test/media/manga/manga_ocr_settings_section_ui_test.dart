@@ -25,6 +25,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/model_assets_test_support.dart';
 
 /// Fake 服务，模型状态与下载流可编程。
 class _FakeOcrService implements MangaOcrService {
@@ -222,6 +223,7 @@ Widget _reduceMotion(BuildContext context, Widget? child) => MediaQuery(
 );
 
 void main() {
+  cancelModelAssetsAfterEachTest();
   Widget wrap(Widget child) {
     return ProviderScope(
       child: TranslationProvider(

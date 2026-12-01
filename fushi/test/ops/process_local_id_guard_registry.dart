@@ -81,8 +81,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'bundled web asset file names',
 
   // ── 操作层 import 得到的文件（app） ──
-  'lib/src/asr_host/asr_model_downloads.dart#AsrModelDownloads._slots':
-      'ASR model pack id from the pack catalog',
+  // 在装的模型资产：键是资产 id（模型包 id / OCR 模型 key / GPU 环境种类拼的单飞键）。
+  '../packages/fushi_engine/lib/model_assets/model_asset_manager.dart#ModelAssetManager._flights':
+      'model asset id derived from the pack / model catalogs',
   'lib/src/feedback/feedback_service.dart#FeedbackService._transfers':
       'feedback id issued by the feedback server',
   'lib/src/media/audiobook/audiobook_controller.dart#AudiobookPlayerController._sectionFirstCueCache':

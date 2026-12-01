@@ -14,6 +14,7 @@ import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/model_assets_test_support.dart';
 
 class _FakeOcrService implements MangaOcrService {
   _FakeOcrService({required this.ready});
@@ -51,6 +52,7 @@ class _FakeOcrService implements MangaOcrService {
 }
 
 void main() {
+  cancelModelAssetsAfterEachTest();
   late FushiDatabase db;
   late Directory imageDir;
   late Map<MangaOcrLocalModel, _FakeOcrService> services;
