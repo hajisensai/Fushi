@@ -8798,30 +8798,34 @@ class AppModel
   ///
   /// manager 握着这一代的连接（三张扩展表的读写全走它）：随这一代销毁，下一代按新连接
   /// 懒建；共用的运行时（[_sharedMihonRuntime]）是进程级的，不跟着换。
+  ///
+  /// 槽位只在字段初始化里构造（守卫 online_source_host_guard_test 判）：不留可调用
+  /// 的槽位工厂，否则任何成员都能经工厂现建一个槽位再 obtain，多建一份宿主。
   late final OnlineHostSlot<MihonManager> _mihonManagerSlot =
-      _mihonManagerSlotFor(MihonMediaKind.manga, label: 'mihonManager');
+      OnlineHostSlot<MihonManager>(
+        label: 'mihonManager',
+        runtime: OnlineHostRuntime.mihon,
+        usage: _onlineHostUsage,
+        scope: () => _ownerScope,
+        create: () => _createMihonManager(MihonMediaKind.manga),
+        close: (MihonManager manager) => manager.dispose(),
+      );
 
   /// 用户侧取漫画扩展宿主（取即标 Mihon 运行时在用，见 [OnlineHostSlot.obtain]）。
   MihonManager get mihonManager => _mihonManagerSlot.obtain();
-
-  /// [kind] 这个生态的宿主槽位：在当前这一代上懒建（manager 握着这一代的连接）。
-  OnlineHostSlot<MihonManager> _mihonManagerSlotFor(
-    MihonMediaKind kind, {
-    required String label,
-  }) => OnlineHostSlot<MihonManager>(
-    label: label,
-    runtime: OnlineHostRuntime.mihon,
-    usage: _onlineHostUsage,
-    scope: () => _ownerScope,
-    create: () => _createMihonManager(kind),
-    close: (MihonManager manager) => manager.dispose(),
-  );
 
   /// 视频（Aniyomi）扩展的 manager：与 [mihonManager] 共用同一个运行时，只是
   /// 三张扩展表按 `media_kind` 分片、默认仓库不同、根目录不同（`mihon_anime/`，
   /// 扩展 APK / 暂存 / 封面缓存各自独立，删一边的缓存不波及另一边）。
   late final OnlineHostSlot<MihonManager> _animeMihonManagerSlot =
-      _mihonManagerSlotFor(MihonMediaKind.anime, label: 'animeMihonManager');
+      OnlineHostSlot<MihonManager>(
+        label: 'animeMihonManager',
+        runtime: OnlineHostRuntime.mihon,
+        usage: _onlineHostUsage,
+        scope: () => _ownerScope,
+        create: () => _createMihonManager(MihonMediaKind.anime),
+        close: (MihonManager manager) => manager.dispose(),
+      );
 
   /// 用户侧取视频扩展宿主（取即标 Mihon 运行时在用）。
   MihonManager get animeMihonManager => _animeMihonManagerSlot.obtain();

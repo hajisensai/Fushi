@@ -9,6 +9,7 @@ import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_download_counts.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
+import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -473,7 +474,7 @@ class LnReaderManager extends ChangeNotifier
       await temp.writeAsString(contents, flush: true);
       await temp.rename(target.path);
     } on Object {
-      if (await temp.exists()) await temp.delete();
+      await deleteHostLeftover(temp, context: 'LnReaderManager.writeFile');
       rethrow;
     }
   }
@@ -815,8 +816,12 @@ class LnReaderManager extends ChangeNotifier
       await _writeState();
       _notify();
       await runtime.forget(plugin.id);
-      final File code = pluginFile(plugin.id);
-      if (await code.exists()) await code.delete();
+      // 状态已落盘，插件算卸掉了：删代码文件只尽力（下次装同一插件会覆盖），
+      // 删不掉也不能跳过用户要的清除数据（登录态 / token）。
+      await deleteHostLeftover(
+        pluginFile(plugin.id),
+        context: 'LnReaderManager.pluginCode',
+      );
       if (clearData) await _deleteStorage(plugin.id);
     } finally {
       _busy.remove(plugin.id);

@@ -71,6 +71,31 @@ class _UnwritableFile implements File {
   );
 }
 
+/// 删不掉的文件（被杀软 / 索引器占着）：只有删除失败，其余照常。
+class _UndeletableFile implements File {
+  _UndeletableFile(this._real);
+
+  final File _real;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Directory get parent => _real.parent;
+
+  @override
+  Future<bool> exists() => _real.exists();
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async =>
+      throw FileSystemException('The process cannot access the file', path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
+    'undeletable file: ${invocation.memberName} must not be called',
+  );
+}
+
 /// 在 [body] 里，名字以 [suffix] 结尾的文件在 [unreadable] 返回 true 时读不出来。
 Future<T> _withUnreadable<T>(
   String suffix,
@@ -450,6 +475,39 @@ void main() {
     await m.uninstallExtension(m.installed.single, clearData: true);
     expect(m.installed, isEmpty);
     expect(storage.existsSync(), isFalse);
+  });
+
+  // 与 Mihon 落库后收尾同一类（第 6 轮复审）：状态落盘后删插件代码文件抛了，
+  // 曾跳过用户要的「清除数据」，登录态 / token 留在盘上，调用方还收到卸载失败。
+  test('卸载时插件代码文件删不掉：仍按 clearData 删存储，不报卸载失败', () async {
+    final LnReaderManager m = await ready();
+    final LnReaderRepoPlugin plugin = m.available.firstWhere(
+      (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
+    );
+    await m.install(plugin);
+    await m.persistStorage(plugin.id, <String, Object?>{'token': 'x'});
+    final File storage = File('${root.path}/storage/yomou.syosetu.json');
+    expect(storage.existsSync(), isTrue);
+    final int loggedBefore = ErrorLogService.instance.entries.length;
+
+    await IOOverrides.runZoned<Future<void>>(
+      () => m.uninstallExtension(m.installed.single, clearData: true),
+      createFile: (String path) {
+        final File real = Zone.root.run<File>(() => File(path));
+        return path.endsWith('yomou.syosetu.js')
+            ? _UndeletableFile(real)
+            : real;
+      },
+    );
+
+    expect(m.installed, isEmpty);
+    expect(storage.existsSync(), isFalse, reason: '清除数据不能被代码文件拖住');
+    expect(
+      ErrorLogService.instance.entries
+          .skip(loggedBefore)
+          .map((ErrorLogEntry e) => e.source),
+      contains(contains('LnReaderManager.pluginCode')),
+    );
   });
 
   test('插件存储随装载送进运行时；插件 id 不能逃出根目录', () async {

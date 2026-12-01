@@ -267,8 +267,33 @@ void main() {
       }
     }
 
-    // 建宿主的成员（函数体里构造宿主类）只许交给槽位：在构造 OnlineHostSlot 的
-    // 成员之外引用它，就是绕过槽位另建一份、不标在用的宿主。
+    // 槽位只许是字段：`late final OnlineHostSlot<X> name = OnlineHostSlot<X>(...)`。
+    // 槽位工厂（返回槽位的函数 / getter）谁都能调来现建一个槽位再 obtain，等于
+    // 绕过槽位多建一份宿主，后台闭包也只认得字段名（第 6 轮复审：
+    // `_mihonManagerSlotFor(...).obtain()` 让本守卫全绿）。所以构造与返回槽位都
+    // 只许出现在槽位字段的声明里。
+    final Set<String> slots = <String>{
+      for (final Match m in RegExp(
+        r'OnlineHostSlot<\w+>\s+(\w+)\s*=',
+      ).allMatches(source))
+        m.group(1)!,
+    };
+    final RegExp slotConstruction = RegExp(
+      r'\bOnlineHostSlot\s*(?:<[\w\s,<>?]*>)?\s*\(',
+    );
+    final RegExp slotReturning = RegExp(
+      r'^\s*(?:static\s+)?OnlineHostSlot\s*<[\w\s,<>?]*>\??\s+(?:get\s+)?\w+\s*[({=]',
+    );
+    for (final (String name, int start, int end) in all) {
+      if (slots.contains(name)) continue;
+      final String body = source.substring(start, end);
+      if (slotConstruction.hasMatch(body) || slotReturning.hasMatch(body)) {
+        offenders.add('$name 在槽位字段之外构造 / 返回 OnlineHostSlot（槽位工厂）');
+      }
+    }
+
+    // 建宿主的成员（函数体里构造宿主类）只许交给槽位字段：在槽位字段的初始化
+    // 之外引用它，就是绕过槽位另建一份、不标在用的宿主。
     final Set<String> creators = <String>{
       for (final (String name, int start, int end) in all)
         if (hosts.any(
@@ -279,9 +304,7 @@ void main() {
     };
     for (final (String name, int start, int end) in all) {
       final String body = source.substring(start, end);
-      if (creators.contains(name) || body.contains('OnlineHostSlot<')) {
-        continue;
-      }
+      if (creators.contains(name) || slots.contains(name)) continue;
       for (final String creator in creators) {
         if (RegExp('\\b$creator\\b').hasMatch(body)) {
           offenders.add('$name 绕过槽位直接用 $creator 建宿主');
@@ -293,12 +316,6 @@ void main() {
     // 后台检查自己判成「在用」，扩展自动更新被它自己推迟。按 AppModel 成员算
     // 引用的传递闭包（第 4 轮复审：只看一层时，套一层私有辅助函数就绕过去了；
     // 探针表里的闭包经用户侧入口取宿主也没人查）。
-    final Set<String> slots = <String>{
-      for (final Match m in RegExp(
-        r'OnlineHostSlot<\w+>\s+(\w+)\s*=',
-      ).allMatches(source))
-        m.group(1)!,
-    };
     // 字符串字面量只留插值表达式：槽位的 `label: 'mihonManager'` 不是引用。
     String codeOnly(String body) => body.replaceAllMapped(
       RegExp(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*["]"""),
@@ -433,6 +450,14 @@ void main() {
       '  LnReaderManager get rawHost => _create();\n',
       // 宿主装回裸 OwnedSlot（绕开 OnlineHostSlot）。
       '  late final OwnedSlot<LnReaderManager> _raw = OwnedSlot();\n',
+      // 第 6 轮复审的变异：可调用的槽位工厂（谁都能现建一个槽位再 obtain）。
+      '  OnlineHostSlot<LnReaderManager> _lnSlotFor(String label) =>\n'
+          '      OnlineHostSlot<LnReaderManager>(label: label, create: _create);\n',
+      '  OnlineHostSlot<LnReaderManager> get _anotherSlot => _lnSlot;\n',
+      // 用户侧现建槽位再 obtain（多建一份宿主）。
+      '  LnReaderManager get viaNewSlot =>\n'
+          "      OnlineHostSlot<LnReaderManager>(label: 'x', create: _create)\n"
+          '          .obtain();\n',
     ]) {
       expect(
         hostAccessOffenders('$good$mutant', hosts),
@@ -478,6 +503,13 @@ void main() {
       ),
       // 把整个槽位传出去。
       ('host: () => built', 'host: () => _pick(_lnSlot)', ''),
+      // 第 6 轮复审的变异：后台闭包经槽位工厂现建槽位再 obtain。
+      (
+        'final LnReaderManager? built = _lnSlot.peekUnmarked;',
+        "final LnReaderManager? built = _lnSlotFor('probe').obtain();",
+        '  OnlineHostSlot<LnReaderManager> _lnSlotFor(String label) =>\n'
+            '      OnlineHostSlot<LnReaderManager>(label: label, create: _create);\n',
+      ),
       // 第 4 轮复审的变异：追更探针改回用户侧的服务入口。
       ('_serviceOn(k, host: () => built)', 'service(k)', ''),
       ('host: () => built', 'host: () => lnReaderManager', ''),

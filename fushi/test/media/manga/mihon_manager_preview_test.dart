@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 /// 扩展「装之前先试用」的生命周期不变量。
@@ -273,6 +275,47 @@ void main() {
     expect(manager.isExtensionBusy('org.example.fixture'), isFalse);
   });
 
+  // 第 6 轮复审：落库后删旧版备份抛 FileSystemException 时，后面的运行时失效与
+  // reload 被跳过——sidecar 继续跑旧代码、installed 还是旧列表，调用方还收到
+  // 「安装失败」，可库里已是新版。落库后的收尾只尽力，失效与 reload 一定执行。
+  test('升级落库后删旧版备份失败：仍失效运行时、reload，不报安装失败', () async {
+    await manager.commitInstall(
+      await prepare(<int>[1, 2, 3]),
+      trustSigner: true,
+    );
+    runtime.versionCode = 2;
+    final MihonInstallProposal upgrade = await prepare(<int>[4, 5, 6]);
+    runtime.invalidatedPackages.clear();
+    final int loggedBefore = ErrorLogService.instance.entries.length;
+
+    await IOOverrides.runZoned<Future<void>>(
+      () => manager.commitInstall(upgrade, trustSigner: true),
+      createFile: (String path) {
+        final File real = Zone.root.run<File>(() => File(path));
+        return path.endsWith('.previous') ? _UndeletableFile(real) : real;
+      },
+    );
+
+    expect(
+      (await database.getMangaExtension('org.example.fixture'))!.versionCode,
+      2,
+    );
+    expect(runtime.invalidatedPackages, <String>['org.example.fixture']);
+    expect(
+      manager.installed.single.versionCode,
+      2,
+      reason: '落库后必须 reload，内存列表不能停在旧版',
+    );
+    expect(
+      ErrorLogService.instance.entries
+          .skip(loggedBefore)
+          .map((ErrorLogEntry e) => e.source),
+      contains(contains('MihonManager.previousApk')),
+      reason: '删不掉的备份要记进错误日志',
+    );
+    expect(manager.isExtensionBusy('org.example.fixture'), isFalse);
+  });
+
   test('上次进程在预览中途被杀，下次启动清掉标记和半成品', () async {
     // 直接伪造崩溃现场：标记还在、staged APK 还在、库里没有对应记录。
     manager.dispose();
@@ -317,6 +360,29 @@ Future<List<FileSystemEntity>> _stagedApks(Directory root) async {
       .list()
       .where((FileSystemEntity entity) => entity.path.endsWith('.apk.part'))
       .toList();
+}
+
+/// 删不掉的文件：模拟 Windows 上被杀软 / 索引器占着的旧版备份（`*.previous`）。
+class _UndeletableFile extends Fake implements File {
+  _UndeletableFile(this._real);
+
+  final File _real;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  Future<bool> exists() => _real.exists();
+
+  @override
+  bool existsSync() => _real.existsSync();
+
+  @override
+  Future<File> rename(String newPath) => _real.rename(newPath);
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async =>
+      throw FileSystemException('locked', path);
 }
 
 class _PreviewRuntime extends Fake implements MihonRuntime {

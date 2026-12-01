@@ -15,6 +15,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -778,8 +779,7 @@ class MihonManager extends ChangeNotifier
     // 语义：占到 commit / discard）。被占着时把刚落地的文件删掉再抛。
     final String packageName = proposal.inspection.packageName;
     if (!tryBeginExtensionAction(packageName)) {
-      final File temp = File(proposal.tempPath);
-      if (await temp.exists()) await temp.delete();
+      await _deleteStagedApk(proposal);
       throw ExtensionBusyException(packageName);
     }
     _proposalClaims[proposal] = packageName;
@@ -883,7 +883,7 @@ class MihonManager extends ChangeNotifier
         signerTrusted: trusted,
       );
     } catch (_) {
-      if (await temp.exists()) await temp.delete();
+      await deleteHostLeftover(temp, context: 'MihonManager.stagedApk');
       rethrow;
     }
   }
@@ -921,14 +921,11 @@ class MihonManager extends ChangeNotifier
 
   /// 删掉提案暂存在 `tmp/` 的包。删不掉只是留个残骸（最大 100 MiB），
   /// [_clearStagedApks] 下次启动会清；不让它盖住调用方手上的真正错误。
-  Future<void> _deleteStagedApk(MihonInstallProposal proposal) async {
-    final File temp = File(proposal.tempPath);
-    try {
-      if (await temp.exists()) await temp.delete();
-    } on FileSystemException {
-      // 见上。
-    }
-  }
+  Future<void> _deleteStagedApk(MihonInstallProposal proposal) =>
+      deleteHostLeftover(
+        File(proposal.tempPath),
+        context: 'MihonManager.stagedApk',
+      );
 
   /// [onPersisted] 在扩展行与源列表的事务提交后立刻调用：从这一刻起扩展算装上，
   /// 之后的失效 / reload 失败不改变这个事实（见 [commitInstall]）。
@@ -1036,18 +1033,27 @@ class MihonManager extends ChangeNotifier
         });
       } catch (_) {
         if (desktop) {
-          if (await target.exists()) await target.delete();
-          if (await backup.exists()) await backup.rename(target.path);
+          // 回滚失败只记日志：抛出去会盖住调用方要看的真正错误（rethrow 那个）。
+          try {
+            if (await target.exists()) await target.delete();
+            if (await backup.exists()) await backup.rename(target.path);
+          } on FileSystemException catch (error, stack) {
+            ErrorLogService.instance.log(
+              'MihonManager.rollbackApk($packageName)',
+              error,
+              stack,
+            );
+          }
         }
         rethrow;
       }
       // 事务已提交，扩展算装上了。之后的收尾（删旧版备份、暂存包）失败不能再走
-      // 上面的文件回滚——那会把库里已是新版的扩展的 APK 换回旧版。
+      // 上面的文件回滚——那会把库里已是新版的扩展的 APK 换回旧版；也不能抛——
+      // 那会跳过下面的运行时失效与 reload（sidecar 继续跑旧代码、installed 还是
+      // 旧列表），调用方还收到一个「安装失败」，可库里已是新版。所以只尽力删。
       onPersisted();
-      if (await backup.exists()) await backup.delete();
-      if (await File(proposal.tempPath).exists()) {
-        await File(proposal.tempPath).delete();
-      }
+      await deleteHostLeftover(backup, context: 'MihonManager.previousApk');
+      await _deleteStagedApk(proposal);
       // 批量安装把整批的失效攒到最后一次（[installMany]）：桌面端每次失效都要
       // 重启 Java sidecar，逐个装等于重启 N 次。
       if (invalidateRuntime) await runtime.invalidateExtension(packageName);
@@ -1315,8 +1321,7 @@ class MihonManager extends ChangeNotifier
   Future<void> discardProposal(MihonInstallProposal proposal) async {
     if (!_proposalClaims.containsKey(proposal)) return;
     try {
-      final File temp = File(proposal.tempPath);
-      if (await temp.exists()) await temp.delete();
+      await _deleteStagedApk(proposal);
     } finally {
       await _settleKeptPreview(proposal, installed: false);
       _releaseProposal(proposal);
