@@ -420,40 +420,68 @@ void main() {
       await expectAllUnder(hostId);
     });
 
-    test('重配一台只有老地址的 host：两条地址都归它，状态与基线槽跟过去', () async {
-      // S2：两条老地址靠共享口令 S 鉴权（一个凭据作用域，规范键是字典序最小那条）。
-      const String lan = 'http://a-lan:8765';
-      const String wan = 'http://b-wan:8765';
-      final String sSlot = remoteScopedKey(
-        logical,
-        HostIdentity.credentialTagOf('S'),
-      );
-      await sync.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: lan),
-        FushiClientUrl(url: wan),
-      ]);
-      await sync.setFushiClientToken('S');
-      await seedAll(lan);
-      await db.setSyncBaseline('book-1', sSlot, 7);
+    for (final bool ownCredential in <bool>[false, true]) {
+      test(
+        ownCredential
+            ? '经带行内凭据的老地址重配：同一作用域的地址都归它，状态与基线槽跟过去'
+            : '经只借全局键的老地址重配：只有这一条归新身份，其余老行与状态留在原作用域',
+        () async {
+          // S2：两条老地址都靠 S 鉴权（一个凭据作用域，规范键是字典序最小那条）。
+          // ownCredential = false：两条都只借全局键 S（BUG-1550 之前配对的老配置）——这份
+          // 数据与「先记下新 host 的地址再配对」一模一样，判不出 WAN 是不是同一台。
+          const String lan = 'http://a-lan:8765';
+          const String wan = 'http://b-wan:8765';
+          final String sSlot = remoteScopedKey(
+            logical,
+            HostIdentity.credentialTagOf('S'),
+          );
+          await sync.setFushiClientUrls(<FushiClientUrl>[
+            FushiClientUrl(url: lan, token: ownCredential ? 'S' : null),
+            const FushiClientUrl(url: wan),
+          ]);
+          await sync.setFushiClientToken('S');
+          await seedAll(lan);
+          await db.setSyncBaseline('book-1', sSlot, 7);
 
-      await sync.setFushiClientTokenForUrl(lan, 'T2', hostId: hostId);
+          await sync.setFushiClientTokenForUrl(lan, 'T2', hostId: hostId);
 
-      final List<FushiClientUrl> rows = await sync.getFushiClientUrls();
-      expect(
-        <String, String?>{for (final FushiClientUrl u in rows) u.url: u.token},
-        <String, String?>{lan: 'T2', wan: 'T2'},
+          final List<FushiClientUrl> rows = await sync.getFushiClientUrls();
+          final HostIdentityBook<FushiClientUrl> book = await sync
+              .getHostIdentityBook();
+          if (ownCredential) {
+            expect(
+              <String, String?>{
+                for (final FushiClientUrl u in rows) u.url: u.token,
+              },
+              <String, String?>{lan: 'T2', wan: 'T2'},
+            );
+            expect(book.hosts, <HostIdentity>[
+              const HostIdentity.hostId(hostId),
+            ], reason: '同一台机器不显示成两台');
+            await expectAllUnder(hostId);
+            expect(
+              await db.getSyncBaselinesForDimension(hostSlot),
+              <String, int>{'book-1': 7},
+            );
+            expect(await db.getSyncBaselinesForDimension(sSlot), isEmpty);
+          } else {
+            expect(
+              <String, String?>{
+                for (final FushiClientUrl u in rows) u.url: u.token,
+              },
+              <String, String?>{lan: 'T2', wan: 'S'},
+            );
+            expect(book.identityOf(rows[0]), const HostIdentity.hostId(hostId));
+            expect(book.identityOf(rows[1])!.key, wan);
+            await expectAllUnder(wan);
+            expect(await db.getSyncBaselinesForDimension(sSlot), <String, int>{
+              'book-1': 7,
+            });
+            expect(await db.getSyncBaselinesForDimension(hostSlot), isEmpty);
+          }
+        },
       );
-      final HostIdentityBook<FushiClientUrl> book = await sync
-          .getHostIdentityBook();
-      expect(book.hosts, <HostIdentity>[
-        const HostIdentity.hostId(hostId),
-      ], reason: '同一台机器不显示成两台');
-      await expectAllUnder(hostId);
-      expect(await db.getSyncBaselinesForDimension(hostSlot), <String, int>{
-        'book-1': 7,
-      });
-      expect(await db.getSyncBaselinesForDimension(sSlot), isEmpty);
-    });
+    }
 
     test('手贴全局凭据是显式覆盖：同一次写入清掉行内凭据', () async {
       await sync.setFushiClientUrls(const <FushiClientUrl>[

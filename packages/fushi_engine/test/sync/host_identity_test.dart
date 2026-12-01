@@ -293,20 +293,25 @@ void main() {
         _Row('http://192.168.1.10:8765'),
         _Row('http://m1.ddns.net:8765'),
       ];
+      // 配对前先记下 X 的地址（还没有 hostId、借着全局键 T1），签发时锚点补标 Hx。
+      const _Row xAdded = _Row(
+        'https://192.168.1.20:8766',
+        fingerprintSha256: 'aa:bb',
+      );
       const _Row x = _Row(
         'https://192.168.1.20:8766',
         hostId: 'Hx',
         fingerprintSha256: 'aa:bb',
       );
       final List<_Row> after = issueHostCredential<_Row>(
-        HostIdentityBook<_Row>(<_Row>[...before, x], fallbackToken: 'T1'),
+        HostIdentityBook<_Row>(<_Row>[...before, xAdded], fallbackToken: 'T1'),
         <_Row>[...before, x],
         anchor: 2,
         credential: 'T2',
         reportedHostId: 'Hx',
         anchorDetached: false,
         withCredential: _withToken,
-      );
+      ).rows;
       expect(after.map((_Row r) => r.token), <String?>['T1', 'T1', 'T2']);
       final HostIdentityBook<_Row> a = HostIdentityBook<_Row>(
         after,
@@ -389,7 +394,7 @@ void main() {
             reportedHostId: null,
             anchorDetached: false,
             withCredential: _withToken,
-          ),
+          ).rows,
           rows,
         ),
         isTrue,
@@ -405,7 +410,7 @@ void main() {
             reportedHostId: null,
             anchorDetached: false,
             withCredential: _withToken,
-          ),
+          ).rows,
           bare,
         ),
         isTrue,
@@ -437,7 +442,7 @@ void main() {
         reportedHostId: 'H',
         anchorDetached: false,
         withCredential: _withToken,
-      );
+      ).rows;
       expect(after.map((_Row r) => r.token), <String?>['T2', 'T2']);
       final HostIdentityBook<_Row> a = HostIdentityBook<_Row>(
         after,
@@ -447,10 +452,11 @@ void main() {
       expect(a.hosts, <HostIdentity>[const HostIdentity.hostId('H')]);
     });
 
-    test('re-pairing a credential-scope host keeps all its addresses '
-        'together', () {
-      // S2：两条老地址靠共享口令 S 鉴权（一个凭据作用域）。经 LAN 重配拿到 hostId H 与
-      // T2：两条都换 T2、都归 H；账本键并进 H，不留在 WAN 那个残留的作用域下。
+    test('re-pairing through a borrowed legacy row only moves that row', () {
+      // S2：两条老地址都只借全局键 S，谁也没有行内凭据。经 LAN 重配拿到 hostId H 与 T2。
+      // 这份数据与「先记下新 host 的地址再配对」（上面 pairing a second host）一模一样，
+      // 判不出 WAN 是不是同一台：LAN 归 H，WAN 实体化 S、仍按 S 归一台，状态跟着 S 的
+      // 作用域走（规范键换成 WAN），不并给 H。
       const List<_Row> before = <_Row>[
         _Row('http://a-lan:8765'),
         _Row('http://b-wan:8765'),
@@ -459,33 +465,136 @@ void main() {
         before,
         fallbackToken: 'S',
       );
-      final List<_Row> tagged = <_Row>[
-        const _Row('http://a-lan:8765', hostId: 'H'),
-        before[1],
-      ];
-      final List<_Row> after = issueHostCredential<_Row>(
+      final HostCredentialIssue<_Row> issue = issueHostCredential<_Row>(
         b,
-        tagged,
+        <_Row>[const _Row('http://a-lan:8765', hostId: 'H'), before[1]],
         anchor: 0,
         credential: 'T2',
         reportedHostId: 'H',
         anchorDetached: false,
         withCredential: _withToken,
       );
-      expect(after.map((_Row r) => r.token), <String?>['T2', 'T2']);
+      expect(issue.reissued, isNull);
+      expect(issue.rows.map((_Row r) => r.token), <String?>['T2', 'S']);
       final HostIdentityBook<_Row> a = HostIdentityBook<_Row>(
-        after,
+        issue.rows,
+        fallbackToken: 'T2',
+      );
+      final HostIdentity scope = b.identityOf(before[0])!;
+      expect(a.identityOf(issue.rows[1]), scope);
+      final List<HostKeyMerge> merges = hostKeyMerges(
+        a,
+        before: b,
+        reissued: issue.reissued,
+      );
+      for (final HostKeyMerge m in merges) {
+        if (m.into == const HostIdentity.hostId('H')) {
+          expect(m.keys, isNot(contains('http://a-lan:8765')), reason: '$m');
+          expect(m.baselineTags, isNot(contains(scope.baselineTag)));
+        }
+      }
+      expect(
+        merges.singleWhere((HostKeyMerge m) => m.into == scope).keys,
+        contains('http://a-lan:8765'),
+      );
+    });
+
+    test('re-pairing through a row with its own credential moves its scope '
+        'along', () {
+      // 锚点带着行内凭据 old（host 签发给它的），另一条老地址借全局键 old：同一个作用域。
+      // 经锚点重配拿到 H 与 T2：两条都换 T2、都归 H，作用域的键与基线槽并进 H。
+      const List<_Row> before = <_Row>[
+        _Row('http://a-lan:8765', token: 'old'),
+        _Row('http://b-wan:8765'),
+      ];
+      final HostIdentityBook<_Row> b = HostIdentityBook<_Row>(
+        before,
+        fallbackToken: 'old',
+      );
+      final HostIdentity scope = b.identityOf(before[0])!;
+      final HostCredentialIssue<_Row> issue = issueHostCredential<_Row>(
+        b,
+        <_Row>[
+          const _Row('http://a-lan:8765', hostId: 'H', token: 'old'),
+          before[1],
+        ],
+        anchor: 0,
+        credential: 'T2',
+        reportedHostId: 'H',
+        anchorDetached: false,
+        withCredential: _withToken,
+      );
+      expect(issue.reissued, scope);
+      expect(issue.rows.map((_Row r) => r.token), <String?>['T2', 'T2']);
+      final HostIdentityBook<_Row> a = HostIdentityBook<_Row>(
+        issue.rows,
         fallbackToken: 'T2',
       );
       const HostIdentity h = HostIdentity.hostId('H');
       expect(a.hosts, <HostIdentity>[h]);
-      final List<HostKeyMerge> merges = hostKeyMerges(a, before: b);
+      final List<HostKeyMerge> merges = hostKeyMerges(
+        a,
+        before: b,
+        reissued: issue.reissued,
+      );
       expect(merges.map((HostKeyMerge m) => m.into), <HostIdentity>[h]);
       expect(merges.single.keys, contains('http://a-lan:8765'));
+      expect(merges.single.baselineTags, contains(scope.baselineTag));
+      // 没有签发的认定，同样的前后两本账不并（凭据换了不算证据）。
       expect(
-        merges.single.baselineTags,
-        contains(b.identityOf(before[0])!.baselineTag),
+        hostKeyMerges(a, before: b),
+        everyElement(
+          isA<HostKeyMerge>().having(
+            (HostKeyMerge m) => m.baselineTags,
+            'baselineTags',
+            isNot(contains(scope.baselineTag)),
+          ),
+        ),
       );
+    });
+
+    test('a borrowed anchor does not pull in the owner of the credential', () {
+      // BUG-1550：A 已配对（行内 ta），B 是刚记下、借全局键 ta 的地址。配对 B（v1 没报
+      // hostId）：只有 B 换 tb，A 不动。
+      const List<_Row> before = <_Row>[
+        _Row('http://peer-a:8765', token: 'ta'),
+        _Row('http://peer-b:8765'),
+      ];
+      final HostCredentialIssue<_Row> issue = issueHostCredential<_Row>(
+        HostIdentityBook<_Row>(before, fallbackToken: 'ta'),
+        before,
+        anchor: 1,
+        credential: 'tb',
+        reportedHostId: null,
+        anchorDetached: false,
+        withCredential: _withToken,
+      );
+      expect(issue.reissued, isNull);
+      expect(issue.rows.map((_Row r) => r.token), <String?>['ta', 'tb']);
+    });
+
+    test('a borrowed anchor confirmed by the reported hostId reissues its '
+        'host', () {
+      // S1 经 WAN 重配：WAN 借全局键 T1、按凭据相等被认领成 H，host 这次自报的也是 H。
+      const List<_Row> before = <_Row>[
+        _Row(
+          'https://lan:8766',
+          hostId: 'H',
+          fingerprintSha256: 'aa',
+          token: 'T1',
+        ),
+        _Row('http://wan.ddns:8765'),
+      ];
+      final HostCredentialIssue<_Row> issue = issueHostCredential<_Row>(
+        HostIdentityBook<_Row>(before, fallbackToken: 'T1'),
+        before,
+        anchor: 1,
+        credential: 'T2',
+        reportedHostId: 'H',
+        anchorDetached: false,
+        withCredential: _withToken,
+      );
+      expect(issue.rows.map((_Row r) => r.token), <String?>['T2', 'T2']);
     });
 
     test('a detached anchor does not reissue its former host', () {
@@ -501,7 +610,7 @@ void main() {
         reportedHostId: 'Hnew',
         anchorDetached: true,
         withCredential: _withToken,
-      );
+      ).rows;
       expect(after.map((_Row r) => r.token), <String?>['new', 'old']);
     });
 
@@ -520,7 +629,7 @@ void main() {
         reportedHostId: 'H2',
         anchorDetached: false,
         withCredential: _withToken,
-      );
+      ).rows;
       expect(after.map((_Row r) => r.token), <String?>['g', 'new']);
     });
 

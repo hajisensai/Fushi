@@ -34,7 +34,6 @@ void main() {
             fingerprintSha256: _fp,
             hostId: 'host-1',
             token: 'old',
-            fallbackToken: null,
             learned: true,
           ),
           const FushiClientUrl(
@@ -45,6 +44,7 @@ void main() {
         ],
         url: 'https://192.168.1.30:38765',
         token: 'new',
+        fallbackToken: null,
         // 签发方必须证明自己就是这一行的归属 host（不报 hostId 会撞地址归属闸，
         // 见下方「V-A2」组）。
         hostId: 'host-1',

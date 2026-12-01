@@ -77,10 +77,13 @@ final class HostCredentialIssue<T extends HostAddressFacts> {
 ///    - 锚点写入后行上记着 hostId H → 行上记着 H 的行，以及写入前被认领成 H 的老行
 ///      （凭指纹 / 凭据相等，[HostIdentity.of] 第 2 条；手补的 DDNS 地址、BUG-1550
 ///      之前没有 hostId、靠全局键鉴权的行）。
-///    - 锚点写入前的身份（[anchorDetached] 为 false 时）的全部成员：它是凭据作用域
-///      （同一份凭据 = 同一台），或与 [reportedHostId]（host 这次自报的 hostId）一致的
-///      hostId。锚点写入前被认领成另一台 hostId、或刚经地址归属闸脱离了旧 host，那台的
-///      行不算。
+///    - 锚点写入前的身份（[anchorDetached] 为 false 时）的全部成员，前提是锚点自己
+///      证得了这个身份：锚点行上记着 hostId 或带着行内凭据（host 签发给这条地址的）——
+///      身份是 hostId 时还要与 [reportedHostId]（host 这次自报的）一致；锚点只是借用
+///      全局回落凭据的，只有被认领到的 hostId 恰是 [reportedHostId] 才算（host 自己证实）。
+///      借用全局凭据**不是**锚点身份的证据：配对前先记下的新地址同样借着它，与老 host
+///      的行落在同一个作用域里，凭它并组就会把新 host 的凭据发给老 host（老 host 401、
+///      状态并过去）。锚点刚经地址归属闸脱离旧 host → 那台的行不算。
 /// 2. **其余行**：行内凭据为空、靠旧全局凭据鉴权的，实体化为行内旧凭据。全局回落凭据
 ///    只表示「最近一次配对的凭据」，不是 host 身份的证据：另一台 host 的老行若跟着它漂到
 ///    [credential]，就会按凭据相等被认领成刚配对的那台（[HostIdentity.of] 第 2 条），把
@@ -88,7 +91,11 @@ final class HostCredentialIssue<T extends HostAddressFacts> {
 ///
 /// 结果：配对另一台 host 时老行的身份与鉴权都不变；重配同一台 host 时它的全部地址都换上
 /// 新凭据，并继续归在这台 host 下，它名下的状态随之并进此后的身份
-/// （[HostCredentialIssue.reissued]）。没有要改的行 → [HostCredentialIssue.rows] 就是
+/// （[HostCredentialIssue.reissued]）。各行都只借全局凭据、谁也没有行内凭据的老配置
+/// （BUG-1550 之前配对的）里经其中一条重配：这份数据与「先记下新 host 的地址再配对」
+/// 一模一样，判不出其余老行是不是同一台，所以锚点归新身份，其余老行实体化旧凭据、仍按
+/// 那份凭据归一台（它们的状态不丢，也不并给新身份）；根本解是退役全局回落凭据（拍板台）。
+/// 没有要改的行 → [HostCredentialIssue.rows] 就是
 /// [rows]（同一个实例）。[withCredential] 造一份行内凭据为给定值的行（app 的
 /// `FushiClientUrl.copyWith`）。
 HostCredentialIssue<T> issueHostCredential<T extends HostAddressFacts>(
@@ -124,12 +131,18 @@ HostCredentialIssue<T> issueHostCredential<T extends HostAddressFacts>(
       }
     }
     final HostIdentity? anchorWas = anchorDetached ? null : was[anchor];
+    final T anchorBefore = before.rows[anchor];
+    final String? anchorOwnToken = anchorBefore.token;
+    final bool ownEvidence =
+        _ownHostIdOf(anchorBefore) != null ||
+        (anchorOwnToken != null && anchorOwnToken.isNotEmpty);
     final String? reported = reportedHostId?.trim();
+    final bool hasReported = reported != null && reported.isNotEmpty;
     final bool wasSameHost = switch (anchorWas) {
       null => false,
-      CredentialScopeIdentity() => true,
+      CredentialScopeIdentity() => ownEvidence,
       HostIdIdentity(:final String hostId) =>
-        reported == null || reported.isEmpty || reported == hostId,
+        hasReported ? reported == hostId : ownEvidence,
     };
     if (wasSameHost) {
       reissued = anchorWas;
