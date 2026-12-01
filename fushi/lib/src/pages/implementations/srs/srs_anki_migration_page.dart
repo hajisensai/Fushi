@@ -18,8 +18,8 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_anki_migration_setup_page.dart';
@@ -224,7 +224,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
         snapshot = await snapshotAnkiCollection(
           collection: profile.collection,
           mediaDir: profile.mediaDir,
-          tempParent: await getTemporaryDirectory(),
+          tempParent: await AppPaths.sessionTempDirectory(),
         );
       } on AnkiSnapshotException catch (e, stack) {
         ErrorLogService.instance.log('SrsAnkiMigration.snapshot', e, stack);

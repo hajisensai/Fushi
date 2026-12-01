@@ -1,189 +1,185 @@
-// Replays the recorded runs (heavy_history.dart) through the lease's own
-// admission rules (heavy_budget.dart) under other slot counts, budgets or
-// bookings: `dart tool/heavy.dart --replay[=days]` (2026-11-18).
+// Replays the recorded runs (heavy_history.dart) through the scheduler's own
+// placement policy (sched/sched_policy.dart schedPlace) in simulated time:
+// `dart tool/heavy.dart --replay[=days]`.
 //
-// A change to the lease used to be judged by how the queue felt afterwards.
-// The history has when each run was submitted, how long it ran and what it
-// booked, which is enough to ask "how long would these same runs have queued
-// under that rule" before the rule ships.
+// A change to the policy, the slot count, the memory budget or the bookings
+// is judged by asking "how long would these same runs have queued under it"
+// before it ships: every run that ran on this machine is submitted again at
+// the moment it was submitted then, as a single-unit job for this machine
+// alone, and schedPlace decides at each submission and each end what starts.
 //
-// What the replay cannot know, so its totals are for comparing two rules on
-// the same runs, not a forecast:
+// What the replay cannot know, so its totals are for comparing two settings
+// on the same runs, not a forecast:
 //   * a run takes as long as it did (more runs at once make each slower);
-//   * the per-worktree lock is left out (lines since 2026-11-20 say which
-//     worktree each run was for, HeavyHistoryEntry.cwd). pre_push_check,
-//     flutter_test_failures and dist_test's local worker write history since
-//     then (HeavyHistoryEntry.via) and are replayed like any run; before that
-//     they held slots unseen, so a replay of older days leaves them out;
-//   * a run another machine took leaves the queue when it did then, unless
-//     the replay admits it here first.
+//   * a test run the scheduler split across machines is one unit here, and
+//     runs that went to another machine are left out (the other machines'
+//     queues are not on record);
+//   * the worktree rule (no two build-writing runs of one checkout at once)
+//     is kept for runs whose line says which checkout (HeavyHistoryEntry.cwd).
 //
 // Pure; unit-tested (test/tools/heavy_replay_test.dart).
+import 'dart:io';
+
+import '../sched/sched_model.dart';
+import '../sched/sched_policy.dart';
+import 'dist_plan.dart' show DistPlatform;
 import 'heavy_budget.dart';
 import 'heavy_history.dart';
 
 /// How long each replayed run queued, by its index in the entries given to
-/// [replayHeavyHistory]. Runs another machine took at once are not in it.
+/// [replayHeavyHistory]. Runs that did not run here are not in it.
 typedef HeavyReplay = Map<int, Duration>;
 
 class _Job {
-  _Job(
-    this.index,
-    this.submitMs,
-    this.ranMs,
-    this.bookMb,
-    this.light,
-    this.takenAtMs,
-  );
+  _Job(this.index, this.submitUs, this.ranMs, this.bookMb, this.kind, this.cwd);
   final int index;
-  final int submitMs;
+  final int submitUs;
   final int ranMs;
   final int bookMb;
-  final bool light;
+  final String kind;
+  final String? cwd;
 
-  /// When another machine took it (it then left the queue here), or null.
-  final int? takenAtMs;
+  String get id => 'r$index';
+  bool get light => kind == HeavyKind.analyze.name;
+  bool get exclusive =>
+      cwd != null &&
+      (kind == HeavyKind.test.name || kind == HeavyKind.build.name);
+
+  /// The checkout this run kept others of the same checkout from, as the
+  /// scheduler compares checkouts (made once: it reads the file system).
+  late final SchedWorktree? worktree = exclusive
+      ? SchedWorktree.of(cwd!)
+      : null;
 }
 
-class _Running {
-  _Running(this.endMs, this.holder);
-  final int endMs;
-  final HeavyHolder holder;
-}
-
-/// Queues [entries] again in the order they were submitted: [slots] regular
-/// slots, [lightSlots] for analyze, bookings ([bookOf]) within [budgetMb],
-/// first come first served with [heavyMayGoAhead], every waiter looking
-/// again each [poll] as the lease does.
+/// Queues the runs of [entries] that ran here again, in the order they were
+/// submitted, through [schedPlace]: one node (this machine) with [slots]
+/// regular slots, [lightSlots] light lanes for analyze and [budgetMb] of
+/// bookings (null: not limited by booking); run i books [books] i (default:
+/// [heavyReplayStaticBook]).
 HeavyReplay replayHeavyHistory(
   List<HeavyHistoryEntry> entries, {
   required int slots,
-  required int budgetMb,
-  required int Function(HeavyHistoryEntry entry) bookOf,
+  required int? budgetMb,
+  List<int>? books,
   int lightSlots = kLightSlotCount,
-  Duration poll = const Duration(seconds: 5),
 }) {
   final List<_Job> jobs = <_Job>[];
   for (int i = 0; i < entries.length; i++) {
     final HeavyHistoryEntry e = entries[i];
-    final bool elsewhere = e.where == HeavyRanWhere.elsewhere;
-    // Taken there before it ever queued here: no part of this queue.
-    if (elsewhere && e.queued == Duration.zero) continue;
-    final int startMs = e.at.millisecondsSinceEpoch - e.ran.inMilliseconds;
+    if (e.where != HeavyRanWhere.here) continue;
+    final int startUs = e.at.microsecondsSinceEpoch - e.ran.inMicroseconds;
     jobs.add(
       _Job(
         i,
-        startMs - e.queued.inMilliseconds,
-        e.ran.inMilliseconds,
-        bookOf(e),
-        e.kind == HeavyKind.analyze.name,
-        elsewhere ? startMs : null,
+        startUs - e.queued.inMicroseconds,
+        e.ran.inMilliseconds < 1 ? 1 : e.ran.inMilliseconds,
+        books?[i] ?? heavyReplayStaticBook(e),
+        e.kind,
+        e.cwd,
       ),
     );
   }
   jobs.sort((_Job a, _Job b) {
-    final int byTime = a.submitMs.compareTo(b.submitMs);
+    final int byTime = a.submitUs.compareTo(b.submitUs);
     return byTime != 0 ? byTime : a.index.compareTo(b.index);
   });
   final HeavyReplay waited = <int, Duration>{};
   if (jobs.isEmpty) return waited;
 
+  final SchedNode node = SchedNode(
+    name: kSchedLocalNode,
+    platform: Platform.isMacOS
+        ? DistPlatform.macos
+        : Platform.isLinux
+        ? DistPlatform.linux
+        : DistPlatform.windows,
+    capabilities: const <String>{},
+    slots: slots,
+    lightSlots: lightSlots,
+    memBudgetMb: budgetMb,
+  );
+  final Map<String, _Job> byId = <String, _Job>{
+    for (final _Job j in jobs) j.id: j,
+  };
   final List<_Job> waiting = <_Job>[];
-  final List<_Running> running = <_Running>[];
+  final List<SchedRunning> running = <SchedRunning>[];
   int next = 0;
-  int now = jobs.first.submitMs;
-  while (next < jobs.length || waiting.isNotEmpty) {
-    if (waiting.isEmpty && next < jobs.length && jobs[next].submitMs > now) {
-      now = jobs[next].submitMs;
-    }
-    while (next < jobs.length && jobs[next].submitMs <= now) {
+  int now = jobs.first.submitUs;
+  int task = 0;
+  while (next < jobs.length || waiting.isNotEmpty || running.isNotEmpty) {
+    while (next < jobs.length && jobs[next].submitUs <= now) {
       waiting.add(jobs[next++]);
     }
-    running.removeWhere((_Running r) => r.endMs <= now);
-    waiting.removeWhere((_Job j) {
-      final int? taken = j.takenAtMs;
-      if (taken == null || taken > now) return false;
-      waited[j.index] = Duration(milliseconds: taken - j.submitMs);
-      return true;
-    });
-    // One admission at a time, oldest waiter first, until nobody else fits.
-    while (true) {
-      final _Job? admitted = _nextAdmitted(
-        waiting,
-        running,
-        slots: slots,
-        lightSlots: lightSlots,
-        budgetMb: budgetMb,
-      );
-      if (admitted == null) break;
-      waiting.remove(admitted);
-      waited[admitted.index] = Duration(milliseconds: now - admitted.submitMs);
+    running.removeWhere(
+      (SchedRunning r) => r.startedUs + r.estMs * 1000 <= now,
+    );
+    final List<SchedPlacement> placed = waiting.isEmpty
+        ? const <SchedPlacement>[]
+        : schedPlace(
+            SchedWorld(
+              nowUs: now,
+              nodes: <SchedNode>[node],
+              running: running,
+              jobs: <SchedJob>[
+                for (final _Job j in waiting)
+                  SchedJob(
+                    id: j.id,
+                    session: j.id,
+                    kind: _kindOf(j.kind),
+                    submittedUs: j.submitUs,
+                    pending: <SchedUnit>[
+                      SchedUnit(id: 0, path: j.kind, weightMs: j.ranMs),
+                    ],
+                    localMemMb: j.bookMb,
+                    light: j.light,
+                    worktreeExclusive: j.worktree,
+                  ),
+              ],
+            ),
+          );
+    for (final SchedPlacement p in placed) {
+      final _Job? j = byId[p.job];
+      if (j == null || !waiting.remove(j)) continue;
+      waited[j.index] = Duration(microseconds: now - j.submitUs);
       running.add(
-        _Running(
-          now + admitted.ranMs,
-          HeavyHolder(
-            slot: admitted.light ? kLightSlotBase : 0,
-            pid: 0,
-            startedAtMs: now,
-            label: '',
-            cwd: '',
-            capMb: admitted.bookMb,
-          ),
+        SchedRunning(
+          task: 't${task++}',
+          job: j.id,
+          node: p.node,
+          slot: p.slot,
+          units: p.units,
+          memMb: p.memMb,
+          startedUs: now,
+          // The replay's clock: a run takes what it took.
+          estMs: j.ranMs,
+          light: p.light,
+          worktreeExclusive: j.worktree,
         ),
       );
     }
-    // A run looks the moment it is submitted, then everyone again each poll.
-    final int tick = now + poll.inMilliseconds;
-    now = next < jobs.length && jobs[next].submitMs < tick
-        ? jobs[next].submitMs
-        : tick;
+    // The next moment anything can change: a submission or an end.
+    int? at = next < jobs.length ? jobs[next].submitUs : null;
+    for (final SchedRunning r in running) {
+      final int end = r.startedUs + r.estMs * 1000;
+      if (at == null || end < at) at = end;
+    }
+    if (at == null) {
+      // Waiters nothing can ever place (a booking above the budget): they
+      // never start.
+      break;
+    }
+    now = at > now ? at : now + 1;
   }
   return waited;
 }
 
-/// The oldest waiter the lease would admit right now, or null.
-_Job? _nextAdmitted(
-  List<_Job> waiting,
-  List<_Running> running, {
-  required int slots,
-  required int lightSlots,
-  required int budgetMb,
-}) {
-  final List<HeavyHolder> holders = <HeavyHolder>[
-    for (final _Running r in running) r.holder,
-  ];
-  final List<int> held = <int>[for (final HeavyHolder h in holders) h.bookedMb];
-  final int lightBusy = holders
-      .where((HeavyHolder h) => h.slot == kLightSlotBase)
-      .length;
-  final int regularBusy = running.length - lightBusy;
-  final List<HeavyEarlier> earlier = <HeavyEarlier>[];
-  for (final _Job j in waiting) {
-    final bool fits =
-        heavyBudgetBlocker(
-          needMb: j.bookMb,
-          heldCapsMb: held,
-          budgetMb: budgetMb,
-        ) ==
-        null;
-    if (j.light) {
-      // Analyze holds no ticket: a free light slot and room in the budget.
-      if (fits && lightBusy < lightSlots) return j;
-      continue;
-    }
-    final bool turn =
-        earlier.isEmpty ||
-        heavyMayGoAhead(
-          needMb: j.bookMb,
-          earlier: earlier,
-          holders: holders,
-          budgetMb: budgetMb,
-        );
-    if (turn && fits && regularBusy < slots) return j;
-    earlier.add((bookedMb: j.bookMb, enqueuedUs: j.submitMs * 1000));
-  }
-  return null;
-}
+SchedJobKind _kindOf(String kind) => switch (kind) {
+  'test' => SchedJobKind.test,
+  'analyze' => SchedJobKind.analyze,
+  'build' => SchedJobKind.build,
+  _ => SchedJobKind.other,
+};
 
 /// The booking a run had when bookings were fixed per kind and closure: its
 /// class ([HeavyHistoryEntry.bookingClassMb]), or the largest ceiling for a
@@ -221,35 +217,55 @@ String _span(int seconds) => seconds < 120
     ? '${seconds ~/ 60}m${(seconds % 60).toString().padLeft(2, '0')}s'
     : '${seconds ~/ 3600}h${((seconds % 3600) ~/ 60).toString().padLeft(2, '0')}m';
 
-/// One line per kind for each named replay: how long the runs that ended up
-/// on this machine queued (p50 / p90 / max) and what all runs queued in all.
+/// The settings, then one line per kind: how long the runs that ran here
+/// queued then (recorded) and in the replay (p50 / p90 / max / in all), and
+/// how many the replay never started.
 String renderHeavyReplay(
   List<HeavyHistoryEntry> entries,
-  Map<String, HeavyReplay> replays,
-) {
-  final StringBuffer out = StringBuffer();
-  for (final MapEntry<String, HeavyReplay> r in replays.entries) {
-    final int all = r.value.values.fold<int>(
-      0,
-      (int s, Duration d) => s + d.inSeconds,
+  HeavyReplay replay, {
+  required int days,
+  required int slots,
+  required int? budgetMb,
+}) {
+  final StringBuffer out = StringBuffer()
+    ..writeln(
+      'replay of the last $days day(s) through the scheduler policy: '
+      '$slots slot(s) + $kLightSlotCount light, '
+      '${budgetMb == null ? 'no memory budget' : 'budget $budgetMb MB'}',
     );
-    out.writeln('${r.key}: ${_span(all)} queued in all');
-    final Map<String, List<int>> byKind = <String, List<int>>{};
-    for (final MapEntry<int, Duration> w in r.value.entries) {
-      final HeavyHistoryEntry e = entries[w.key];
-      if (e.where != HeavyRanWhere.here) continue;
-      byKind.putIfAbsent(e.kind, () => <int>[]).add(w.value.inSeconds);
+  final Map<String, List<int>> was = <String, List<int>>{};
+  final Map<String, List<int>> now = <String, List<int>>{};
+  final Map<String, int> never = <String, int>{};
+  for (int i = 0; i < entries.length; i++) {
+    final HeavyHistoryEntry e = entries[i];
+    if (e.where != HeavyRanWhere.here) continue;
+    was.putIfAbsent(e.kind, () => <int>[]).add(e.queued.inSeconds);
+    final Duration? q = replay[i];
+    if (q == null) {
+      never[e.kind] = (never[e.kind] ?? 0) + 1;
+    } else {
+      now.putIfAbsent(e.kind, () => <int>[]).add(q.inSeconds);
     }
-    for (final String kind in byKind.keys.toList()..sort()) {
-      final List<int> q = byKind[kind]!;
-      out.writeln(
-        '  ${kind.padRight(8)} ${'${q.length}'.padLeft(4)} run(s) here  '
-        'queued p50 ${_span(heavyPercentile(q, 0.5))} / '
+  }
+  String stats(List<int>? q) {
+    if (q == null || q.isEmpty) return '-';
+    return 'p50 ${_span(heavyPercentile(q, 0.5))} / '
         'p90 ${_span(heavyPercentile(q, 0.9))} / '
         'max ${_span(q.reduce((int a, int b) => a > b ? a : b))}, '
-        '${_span(q.fold<int>(0, (int s, int v) => s + v))} in all',
+        '${_span(q.fold<int>(0, (int s, int v) => s + v))} in all';
+  }
+
+  for (final String kind in was.keys.toList()..sort()) {
+    out
+      ..writeln(
+        '  ${kind.padRight(8)} ${'${was[kind]!.length}'.padLeft(4)} run(s)  '
+        'recorded ${stats(was[kind])}',
+      )
+      ..writeln(
+        '  ${''.padRight(8)} ${''.padLeft(4)}          replay   '
+        '${stats(now[kind])}'
+        '${never[kind] == null ? '' : ', ${never[kind]} never started'}',
       );
-    }
   }
   return out.toString();
 }

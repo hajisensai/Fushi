@@ -1,7 +1,7 @@
 // Pre-push check: the parts of CI a local run can reproduce cheaply, in one
 // command, so that "it passed locally" means "CI will not turn red on it".
 //
-//   dart run tool/pre_push_check.dart [--base=<ref>] [--list] [--quick|--wide]
+//   dart tool/pre_push_check.dart [--base=<ref>] [--list] [--quick|--wide]
 //                                     [--skip-analyze] [--parallel]
 //                                     [--concurrency=4] [--batch-size=20]
 //                                     [--gate=1] [--gate-timeout-min=0]
@@ -24,9 +24,9 @@
 //   * analyze runs after the tests, not alongside (--parallel restores the old
 //     overlap for a machine nobody else is using);
 //   * every `flutter test` batch and every analyze holds the machine-wide
-//     heavy-run lease (test_flow/heavy_lease.dart, shared with tool/heavy.dart
-//     and flutter_test_failures.dart): an OS-locked slot and the worktree's
-//     build/ to itself (no memory admission since 2026-10-03). Steps queue
+//     heavy-run lease (the machine's scheduler, tool/sched/, shared with
+//     tool/heavy.dart and flutter_test_failures.dart): a slot whose memory
+//     booking fits next to the others', and the worktree's build/ to itself. Steps queue
 //     first come, first served until admitted; only an explicit
 //     --gate-timeout-min=N fails a step not admitted in time. The old
 //     process-counting gate ran "anyway" and raced, which is how the machine
@@ -89,12 +89,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_client.dart';
+import 'sched/sched_entry.dart';
 import 'test_flow/ci_workflows.dart';
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
-import 'test_flow/heavy_lease.dart';
+import 'test_flow/heavy_job.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
@@ -121,7 +123,7 @@ class _Step {
   final Duration elapsed;
 }
 
-/// The machine-wide heavy-run lease (test_flow/heavy_lease.dart) around every
+/// The machine-wide heavy-run lease (the scheduler, sched/sched_entry.dart) around every
 /// Flutter test batch and analyze: a free slot and, for test batches, this
 /// worktree's build/ to itself. Steps queue until admitted; only with an
 /// explicit --gate-timeout-min=N does a step that is never admitted fail (it
@@ -151,7 +153,7 @@ class _Leases {
   void carryWait(Duration waited) => _carried += waited;
 
   /// Runs one step under the lease of its [kind] and in a job of its own
-  /// (heavy_lease.dart HeavyStepJob), which [body] hands to every process it
+  /// (heavy_job.dart HeavyStepJob), which [body] hands to every process it
   /// starts ([_spawn]): the step has its kind's memory ceiling -- an analyze
   /// 16 GB, a test batch 12 GB -- and whatever it leaves behind (an analysis
   /// server orphaned by a crashed `flutter analyze`, a lingering
@@ -169,24 +171,54 @@ class _Leases {
     }
     final HeavyNeed need = heavyNeedFor(kind);
     final String label = 'pre-push $what';
-    final HeavyLease lease;
     final Duration? limit = heavyRemainingWait(waitMax, _carried);
     _carried = Duration.zero;
+    // One connection per step: this tool ends by setting exitCode, and an
+    // open connection would keep it alive.
+    final SchedEntry entry;
     try {
-      lease = await acquireHeavyLease(
-        need: need,
-        label: label,
-        worktreeRoot: root,
-        waitMax: limit,
+      entry = await SchedEntry.open(
+        label,
         log: (String l) => stdout.writeln('   $l'),
       );
-    } on HeavyLeaseTimeout catch (e) {
+    } on SchedUnavailable catch (e) {
       _refused = true;
-      notes.add('$what not admitted: ${e.message}');
+      notes.add('$what not run: $e');
+      return (false, 'not run: $e (see gate notes)');
+    }
+    final SchedHeld lease;
+    try {
+      lease = await entry.holdHere(
+        SchedLeaseRequest(
+          kind: kind,
+          label: label,
+          cwd: root,
+          worktreeRoot: root,
+          bookMb: need.bookedMb,
+          capMb: need.capMb,
+          light: need.light,
+          worktreeExclusive: need.worktreeExclusive,
+          waitMax: limit,
+          via: kHeavyViaPrePush,
+        ),
+        log: (String l) => stdout.writeln('   $l'),
+      );
+    } on Object catch (e) {
+      await entry.close();
+      final String? why = switch (e) {
+        SchedHopeless() || HeavyWaitTimeout() => '$e',
+        SchedUnavailable() => '$e',
+        _ => null,
+      };
+      if (why == null) rethrow;
+      _refused = true;
+      notes.add('$what not admitted: $why');
       return (
         false,
-        'not run: the machine had no room within ${waitMax?.inMinutes} min '
-            '(see gate notes)',
+        e is SchedUnavailable
+            ? 'not run: $e (see gate notes)'
+            : 'not run: not admitted, the machine had no room within '
+                  '${waitMax?.inMinutes} min (see gate notes)',
       );
     }
     if (lease.skipReason != null && notes.isEmpty) {
@@ -213,7 +245,7 @@ class _Leases {
       if (kind == HeavyKind.test) {
         final HostNativeLibsResult? native =
             await recheckHostNativeLibsAdmitted(
-              lease: lease,
+              holdsWorktreeLock: lease.holdsWorktreeLock,
               repoRoot: root,
               log: (String l) => stdout.writeln('   $l'),
             );
@@ -230,7 +262,8 @@ class _Leases {
       // every step so far and said nothing about this one.
       final int? peak = step?.peakMb() ?? job?.peakMb();
       step?.close();
-      lease.release();
+      await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
+      await entry.close();
       // A holder of the machine-wide queue like a heavy.dart run: one
       // history line (heavy.dart --stats / --replay); none without a slot.
       if (lease.slot != null) {
@@ -513,9 +546,13 @@ Future<void> main(List<String> args) async {
             )
             .toList()
           ..sort());
-  final List<String> analyzePackages = changedTestablePackages(
-    changed,
-  ).where(kSeparatelyAnalyzedPackages.contains).toList()..sort();
+  final Set<String> changedPackages = changedTestablePackages(changed);
+  final List<String> analyzePackages = changedPackages.isEmpty
+      ? <String>[]
+      : (changedPackages
+            .where(_separatelyAnalyzedPackages(root).contains)
+            .toList()
+          ..sort());
   final bool js = !appTestsOnly && touchesJsSuites(changed);
   final Set<LocalGate> scheduled = scheduledGates(
     due,
@@ -642,7 +679,7 @@ Future<void> main(List<String> args) async {
           );
           gate.carryWait(native.lockWaited);
           return (native.ok, native.message);
-        } on HeavyLeaseTimeout catch (e) {
+        } on HeavyWaitTimeout catch (e) {
           return (false, e.message);
         }
       }),
@@ -848,24 +885,72 @@ Future<void> main(List<String> args) async {
     return out;
   }
 
-  Future<List<_Step>> packageTestSteps() async => <_Step>[
-    for (final String p in packages)
-      await _timed(
-        'package tests (packages/$p)',
-        () => gate.run(
-          HeavyKind.test,
-          'packages/$p tests',
-          (HeavyStepJob? step) => _flutterTests(
-            flutter,
-            '$root/packages/$p',
-            const <String>[],
-            '$root/.codex-test/pre-push/pkg-$p',
-            concurrency,
-            step: step,
+  /// The CI steps that fetch an input the package tests load
+  /// ([GateCoverage.provisionsPackageTests]): their command lines, as written
+  /// in the workflow, from the step's directory and environment.
+  Future<List<_Step>> provisionSteps() async {
+    final List<_Step> out = <_Step>[];
+    for (final CiGateStep s in ciStepsOf(LocalGate.packageTests, workflows)) {
+      if (!s.coverage.provisionsPackageTests) continue;
+      out.add(
+        await _timed('${s.step.name} [${s.workflow}]', () async {
+          final String? no = ciStepNotReproducible(
+            s.step,
+            conditionIsLocalSelection: true,
+          );
+          if (no != null) return (false, 'cannot run this CI step here: $no');
+          final String cwd = localDirOfCiStep(s.step, root);
+          final Map<String, String> env = localEnvOfCiStep(s.step);
+          for (final String line in s.step.commands) {
+            stdout.writeln('   \$ $line');
+            final List<String>? argv = localArgvOfCiCommand(
+              line,
+              cwd,
+              env: env,
+            );
+            if (argv == null) {
+              return (false, 'cannot run this CI command here: $line');
+            }
+            final int code = await _stream(
+              argv.first,
+              argv.sublist(1),
+              cwd,
+              env: env,
+            );
+            if (code != 0) return (false, 'exit $code: $line');
+          }
+          return (true, '${s.step.commands.length} command(s)');
+        }),
+      );
+    }
+    return out;
+  }
+
+  Future<List<_Step>> packageTestSteps() async {
+    // As the CI job: the inputs first (a red one is its own verdict; the
+    // packages that do not load it are still tested), then each package.
+    final List<_Step> out = await provisionSteps();
+    for (final String p in packages) {
+      out.add(
+        await _timed(
+          'package tests (packages/$p)',
+          () => gate.run(
+            HeavyKind.test,
+            'packages/$p tests',
+            (HeavyStepJob? step) => _flutterTests(
+              flutter,
+              '$root/packages/$p',
+              const <String>[],
+              '$root/.codex-test/pre-push/pkg-$p',
+              concurrency,
+              step: step,
+            ),
           ),
         ),
-      ),
-  ];
+      );
+    }
+    return out;
+  }
 
   Future<List<_Step>> packageAnalyzeSteps() async => <_Step>[
     for (final String p in analyzePackages)
@@ -1176,6 +1261,27 @@ void _report(List<_Step> steps, {List<String> gateNotes = const <String>[]}) {
         : 'PRE-PUSH VERDICT: FAILED - fix the steps above before pushing',
   );
   exitCode = ok ? 0 : 1;
+}
+
+/// The packages CI analyzes on their own, listed by the command CI lists them
+/// with ([kListLintMountsArgs]).
+Set<String> _separatelyAnalyzedPackages(String root) {
+  final ProcessResult r = Process.runSync(
+    Platform.resolvedExecutable,
+    kListLintMountsArgs,
+    workingDirectory: root,
+  );
+  if (r.exitCode != 0) {
+    _fail(
+      'listing the fushi_lints mounts failed (exit ${r.exitCode}): '
+      'dart ${kListLintMountsArgs.join(' ')}\n${r.stderr}',
+    );
+  }
+  final Set<String> packages = separatelyAnalyzedPackagesOf('${r.stdout}');
+  if (packages.isEmpty) {
+    _fail('dart ${kListLintMountsArgs.join(' ')} listed no package');
+  }
+  return packages;
 }
 
 Never _fail(String message) {
