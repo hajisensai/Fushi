@@ -110,7 +110,7 @@ import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/media/source_library/source_library_transports.dart';
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/media/source_library/source_library_credential_store.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';

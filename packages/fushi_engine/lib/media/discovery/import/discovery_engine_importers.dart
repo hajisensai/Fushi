@@ -1,11 +1,11 @@
-/// [DiscoveryDomainImporters] 里纯 Dart 的那几个域原语：EPUB / 文本 / 漫画图包 /
+/// [DiscoveryDomainImporters] 里宿主无关的域原语：EPUB / 文本 / PDF / 漫画图包 /
 /// 有声书对齐。app 的生产装配（`discovery_import_production.dart`）与无头服务端
 /// （`fushi_server` 的 `ServerDownloadHost`）共用这一份，两边对同一个下载包的
-/// 入库结果一致。
+/// 入库结果一致。PDF 走引擎的 `PdfImporter`（pdfrx_engine，宿主只经 `pdfium`
+/// 钩子提供 PDFium 初始化）。
 ///
-/// 不在这里的两个域：PDF（`PdfImporter` 靠 pdfrx 插件栅格化封面）与游戏登记
-/// （`GalgameRepository` 是 app 的库），它们只在 app 里接线；没有它们的宿主用
-/// [unsupportedDiscoveryImporter] 如实挡下。
+/// 不在这里的域：游戏登记（`GalgameRepository` 是 app 的库），只在 app 里接线；
+/// 没有它的宿主用 [unsupportedDiscoveryImporter] 如实挡下。
 ///
 /// 策略全部是 `DuplicatePolicy.skip()`：后台批量入库不弹交互，同名已在库即跳过
 /// （返回 null，任务显示 0 条新增）。
@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
 /// EPUB：`EpubImporter.importFromPath`。
@@ -56,6 +57,21 @@ Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
       db: db,
       bytes: bytes,
       fileName: '$title.epub',
+      policy: const DuplicatePolicy.skip(),
+    );
+  } on DuplicateImportCancelledException {
+    return null;
+  }
+}
+
+/// PDF：`PdfImporter.importFromPath`，同名已在库跳过（返回 null）。
+Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) async {
+  try {
+    return await PdfImporter.importFromPath(
+      db: db,
+      filePath: filePath,
+      fileName: discoveryImportFileName(filePath),
+      title: discoveryImportStem(filePath),
       policy: const DuplicatePolicy.skip(),
     );
   } on DuplicateImportCancelledException {

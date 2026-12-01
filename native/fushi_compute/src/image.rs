@@ -2752,6 +2752,76 @@ pub unsafe extern "C" fn ffc_image_rgba_fit_jpeg(
     })
 }
 
+/// [ffc_image_bgra_encode] 的 `format`：JPEG（`quality` 生效）。
+pub const BGRA_ENCODE_JPEG: u32 = 0;
+/// [ffc_image_bgra_encode] 的 `format`：PNG（无损，`quality` 忽略）。
+pub const BGRA_ENCODE_PNG: u32 = 1;
+
+/// 不透明 BGRA8888（`width × height`，行跨度 `stride`；PDFium 渲染出的页图就是这个布局）原尺寸
+/// 编码：`format` = [BGRA_ENCODE_JPEG]（RGB JPEG，`quality` 1..=100，4:4:4）或
+/// [BGRA_ENCODE_PNG]（RGB PNG）。alpha 丢弃（调用方渲染时已铺白底）。
+///
+/// 一次调用完成「换通道 + 编码」，取代 Flutter 引擎里 `ImageDescriptor` → `Image.toByteData`
+/// 的那条 dart:ui 编码链：引擎层（fushi_engine）与无头服务端都能用。
+///
+/// # Safety
+/// 指针按给定长度可读 / 可写。
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn ffc_image_bgra_encode(
+    bgra: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+    format: u32,
+    quality: u32,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    guard(|| {
+        if bgra.is_null() || out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        if format > BGRA_ENCODE_PNG
+            || (format == BGRA_ENCODE_JPEG && !(1..=100).contains(&quality))
+            || width == 0
+            || height == 0
+            || width > u16::MAX as u32
+            || height > u16::MAX as u32
+        {
+            return status::INVALID_ARGUMENT;
+        }
+        let src = match View::new(slice(bgra, len), stride, 4, 0, 0, width, height) {
+            Ok(v) => v,
+            Err(code) => return code,
+        };
+        match bgra_encode(&src, format, quality as u8) {
+            Ok(bytes) => {
+                crate::hand_over_bytes(bytes, out_ptr, out_len);
+                status::OK
+            }
+            Err(code) => code,
+        }
+    })
+}
+
+/// [ffc_image_bgra_encode] 的本体。
+fn bgra_encode(src: &View, format: u32, quality: u8) -> Result<Vec<u8>, i32> {
+    let bgra = copy_view(src);
+    let mut rgb = Vec::with_capacity(src.w * src.h * 3);
+    for px in bgra.chunks_exact(4) {
+        rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+    }
+    drop(bgra);
+    let (w, h) = (src.w as u32, src.h as u32);
+    if format == BGRA_ENCODE_PNG {
+        encode_png(&rgb, w, h, 3)
+    } else {
+        encode_fit_jpeg(&rgb, w, h, 3, quality, None)
+    }
+}
+
 /// [ffc_image_rgba_fit_jpeg] 的本体。
 fn rgba_fit_jpeg(src: &View, dw: usize, dh: usize, quality: u8) -> Result<Vec<u8>, i32> {
     let rgba = if dw == src.w && dh == src.h {
@@ -3083,6 +3153,60 @@ mod tests {
             )
         };
         assert_eq!(code, status::INVALID_ARGUMENT);
+    }
+
+    fn bgra_encode_call(px: &[u8], w: u32, h: u32, stride: usize, format: u32) -> (i32, Vec<u8>) {
+        let mut out_ptr: *mut u8 = std::ptr::null_mut();
+        let mut out_len = 0usize;
+        unsafe {
+            let code = ffc_image_bgra_encode(
+                px.as_ptr(),
+                px.len(),
+                w,
+                h,
+                stride,
+                format,
+                90,
+                &mut out_ptr,
+                &mut out_len,
+            );
+            if out_ptr.is_null() {
+                return (code, Vec::new());
+            }
+            let v = std::slice::from_raw_parts(out_ptr, out_len).to_vec();
+            crate::ffc_free_bytes(out_ptr, out_len);
+            (code, v)
+        }
+    }
+
+    #[test]
+    fn bgra_encode_swaps_channels_for_png_and_jpeg() {
+        let (w, h, stride) = (5usize, 3usize, 24usize);
+        // 纯色 BGRA：B=10, G=20, R=200，行尾填充 0xEE。
+        let mut px = vec![0xEEu8; stride * h];
+        for y in 0..h {
+            for x in 0..w {
+                let o = y * stride + x * 4;
+                px[o..o + 4].copy_from_slice(&[10, 20, 200, 255]);
+            }
+        }
+        let (code, png) = bgra_encode_call(&px, w as u32, h as u32, stride, BGRA_ENCODE_PNG);
+        assert_eq!(code, status::OK);
+        let d = image::load_from_memory(&png).unwrap().into_rgb8();
+        assert_eq!((d.width(), d.height()), (w as u32, h as u32));
+        assert!(d.pixels().all(|p| p.0 == [200, 20, 10]));
+
+        let (code, jpeg) = bgra_encode_call(&px, w as u32, h as u32, stride, BGRA_ENCODE_JPEG);
+        assert_eq!(code, status::OK);
+        let d = image::load_from_memory(&jpeg).unwrap().into_rgb8();
+        assert_eq!((d.width(), d.height()), (w as u32, h as u32));
+        let p = d.get_pixel(2, 1).0;
+        assert!(p[0] > 180 && p[1] < 50 && p[2] < 40, "{p:?}");
+
+        let (code, _) = bgra_encode_call(&px, w as u32, h as u32, stride, 7);
+        assert_eq!(code, status::INVALID_ARGUMENT);
+        let (code, _) = bgra_encode_call(&px[..10], w as u32, h as u32, stride, BGRA_ENCODE_PNG);
+        assert_ne!(code, status::OK);
     }
 
     fn view(data: &[u8], w: u32, h: u32, ch: u32) -> View<'_> {

@@ -41,6 +41,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_r
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
@@ -1117,11 +1118,13 @@ class HeadlessHost {
     videoCoverExtractor:
         ({required String videoPath, required String bookUid}) =>
             extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-    hostDependencies: const LibraryHostDependencies(
-      pdfBookImporter: HostNotApplicable<LibraryPdfBookImporter>(
-        '服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书',
+    hostDependencies: LibraryHostDependencies(
+      // 推来的 PDF 原件：与 app 同一份引擎导入（PDFium 经 `pdfium` 钩子由 initServerPdfium 加载）。
+      pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
+        (File pdfFile, String title) =>
+            PdfImporter.importPushed(db, pdfFile, title),
       ),
-      bookDiskCleanup: HostNotApplicable<LibraryBookDiskCleanup>(
+      bookDiskCleanup: const HostNotApplicable<LibraryBookDiskCleanup>(
         '服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行',
       ),
       onlineMangaReader: HostNotApplicable<OnlineMangaHostReader>(

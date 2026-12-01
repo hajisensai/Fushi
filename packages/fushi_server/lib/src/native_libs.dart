@@ -42,6 +42,13 @@ String onnxRuntimeLibraryName() {
   return 'libonnxruntime.so';
 }
 
+/// 各平台 PDFium 裸库名（pdfium_dart 的 native asset `libpdfium`，`dart build cli` 放进 bundle/lib）。
+String pdfiumLibraryName() {
+  if (Platform.isWindows) return 'pdfium.dll';
+  if (Platform.isMacOS) return 'libpdfium.dylib';
+  return 'libpdfium.so';
+}
+
 /// 各平台内置 torrent 引擎裸库名（与 `EmbeddedTorrentEngine.defaultLibraryNames` 同）。
 String torrentLibraryName() {
   if (Platform.isWindows) return 'fushi_torrent_ffi.dll';

@@ -1,12 +1,14 @@
+/// PDF 文本层：有声书对齐的「正文」与阅读器高亮的区间换算（app 与服务端共用）。
+library;
+
 import 'dart:async';
 
-import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:pdfrx/pdfrx.dart';
-
-import 'package:fushi/src/epub/book_file_location.dart';
-import 'package:fushi/src/pdf/pdf_engine.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
+import 'package:fushi_engine/pdf/pdfium_runtime.dart';
+import 'package:fushi_engine/sync/pdf_sync_package.dart' show pdfBookFilePath;
+import 'package:pdfrx_engine/pdfrx_engine.dart';
 
 /// PDF 有声书的「正文」：文本层逐页全文，第 i 页（0 起）= 匹配器的 section i。
 ///
@@ -26,10 +28,8 @@ String pdfPageSectionHref(int pageIndex) => 'pdf-page-${pageIndex + 1}';
 /// 漏掉一页会让其后所有页的高亮错位一页。扫描图 PDF（无文本层）得到全空 section，
 /// 匹配器 0 命中，有声书照常能播、只是没有正文高亮。
 Future<List<EpubSection>> loadPdfTextSections(EpubBookRow row) async {
-  await PdfEngine.ensureInitialized();
-  final PdfDocument document = await PdfDocument.openFile(
-    bookMainFilePath(row),
-  );
+  await ensurePdfium();
+  final PdfDocument document = await PdfDocument.openFile(pdfBookFilePath(row));
   try {
     final List<PdfPage> pages = document.pages;
     final List<EpubSection> sections = <EpubSection>[];
@@ -38,7 +38,7 @@ Future<List<EpubSection>> loadPdfTextSections(EpubBookRow row) async {
       try {
         text = (await pages[i].loadStructuredText()).fullText;
       } catch (e, stack) {
-        ErrorLogService.instance.log('PdfTextSections.loadPage', e, stack);
+        engineLog.log('PdfTextSections.loadPage', e, stack);
       }
       sections.add(
         EpubSection(index: i, href: pdfPageSectionHref(i), text: text),

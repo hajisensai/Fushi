@@ -43,7 +43,7 @@ import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 
 /// 「只有音频」的有声书排进转录队列（`AudiobookTranscribeImportQueue.enqueue` 的

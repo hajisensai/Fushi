@@ -1,21 +1,23 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
-import 'package:meta/meta.dart';
-import 'package:path/path.dart' as p;
-import 'package:pdfrx/pdfrx.dart';
-
+import 'package:fushi_compute/fushi_compute.dart' show FfcBgraEncoding;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_content_restore.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/epub/pdf_book_layout.dart';
-import 'package:fushi/src/pdf/pdf_engine.dart';
+import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException, writeCoverBytesAtomically;
-import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/pdf/pdf_raster.dart';
+import 'package:fushi_engine/pdf/pdfium_runtime.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
+import 'package:meta/meta.dart';
+import 'package:path/path.dart' as p;
+import 'package:pdfrx_engine/pdfrx_engine.dart';
 
 /// PDF 阅读器（Phase 1）的导入器：把一份 PDF 作为「第二种书」落进 `EpubBooks`
 /// 表（`format='pdf'`），复用整套书架 / 进度 / 删除管线，而非另建平行表。
@@ -29,7 +31,9 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 ///   Phase 3 的事）。
 ///
 /// 删除零改动复用 [FushiDatabase.deleteEpubBook]（按 bookKey 级联）+
-/// [ReaderFushiSource.deleteBook] 的磁盘清理（`EpubStorage.deleteBookDir`）。
+/// 阅读器侧删书时的磁盘清理（`EpubStorage.deleteBookDir`）。
+///
+/// 引擎层实现（PDFium 经 [ensurePdfium] 由宿主装配），app 与无头服务端共用。
 class PdfImporter {
   PdfImporter._();
 
@@ -44,6 +48,20 @@ class PdfImporter {
   /// （cover_write_sink_bug_2496_guard_test 按锚点数这一行）。
   static Future<File> _copyPdfInto(String filePath, String dir) =>
       File(filePath).copy(p.join(dir, kPdfFileName));
+
+  /// 互联 `pdfBooks` 模块收下对端推来的 PDF 原件（`LibraryPdfBookImporter`）：
+  /// app 与无头服务端的 `LibraryHostDependencies.pdfBookImporter` 都接这一份，
+  /// 两边收同一份 PDF 的落库结果一致。
+  static Future<String> importPushed(
+    FushiDatabase db,
+    File pdfFile,
+    String title,
+  ) => importFromPath(
+    db: db,
+    filePath: pdfFile.path,
+    fileName: '$title.pdf',
+    title: title,
+  );
 
   /// 从磁盘路径导入一份 PDF。成功返回 bookKey（= 净化后的标题，`EpubBooks` 主键）；
   /// 用户在同名弹窗取消时抛 [DuplicateImportCancelledException]（由调用方按取消处理）；
@@ -67,7 +85,7 @@ class PdfImporter {
       policy: policy,
     );
 
-    await PdfEngine.ensureInitialized();
+    await ensurePdfium();
 
     // 先探测页数并栅格化首页当封面（打开一次 PDF 文档）。渲染在 bookKey 解析前完成，
     // 失败即整体失败、不落任何行/目录。
@@ -174,7 +192,7 @@ class PdfImporter {
               );
               coverRel = kCoverFileName;
             } on CoverImageInvalidException catch (e) {
-              ErrorLogService.instance.logDiagnostic('PdfImporter.cover', e);
+              engineLog.logDiagnostic('PdfImporter.cover', e);
             }
           }
           staged = true;
@@ -229,11 +247,7 @@ class PdfImporter {
           timestampMs: placed.importedAtMs,
         );
       } catch (e) {
-        ErrorLogService.instance.log(
-          'PdfImporter.addActivityEvent',
-          e,
-          StackTrace.current,
-        );
+        engineLog.log('PdfImporter.addActivityEvent', e, StackTrace.current);
       }
 
       return placed.bookKey;
@@ -245,11 +259,7 @@ class PdfImporter {
         try {
           await db.deleteEpubBook(inserted);
         } catch (rollbackError, stack) {
-          ErrorLogService.instance.log(
-            'PdfImporter.rollbackDelete',
-            rollbackError,
-            stack,
-          );
+          engineLog.log('PdfImporter.rollbackDelete', rollbackError, stack);
         }
       }
       for (final String? own in <String?>[placedDir, stagedDir]) {
@@ -258,11 +268,7 @@ class PdfImporter {
           final Directory dir = Directory(own);
           if (dir.existsSync()) dir.deleteSync(recursive: true);
         } catch (cleanupError, stack) {
-          ErrorLogService.instance.log(
-            'PdfImporter.rollbackDir',
-            cleanupError,
-            stack,
-          );
+          engineLog.log('PdfImporter.rollbackDir', cleanupError, stack);
         }
       }
       rethrow;
@@ -281,7 +287,7 @@ class PdfImporter {
     required String filePath,
     required String extractDir,
   }) async {
-    await PdfEngine.ensureInitialized();
+    await ensurePdfium();
     final int pageCount;
     Uint8List? coverPng;
     final PdfDocument document = await PdfDocument.openFile(filePath);
@@ -323,7 +329,7 @@ class PdfImporter {
           );
           coverRel = kCoverFileName;
         } on CoverImageInvalidException catch (e) {
-          ErrorLogService.instance.logDiagnostic('PdfImporter.cover', e);
+          engineLog.logDiagnostic('PdfImporter.cover', e);
         }
       }
       await EpubStorage.withBookPlacementLock(() async {
@@ -339,11 +345,7 @@ class PdfImporter {
         final Directory dir = Directory(staging);
         if (dir.existsSync()) dir.deleteSync(recursive: true);
       } catch (cleanupError, stack) {
-        ErrorLogService.instance.log(
-          'PdfImporter.rebuildInPlace',
-          cleanupError,
-          stack,
-        );
+        engineLog.log('PdfImporter.rebuildInPlace', cleanupError, stack);
       }
       rethrow;
     }
@@ -384,7 +386,7 @@ class PdfImporter {
     required String title,
     required String bookDir,
   }) async {
-    await PdfEngine.ensureInitialized();
+    await ensurePdfium();
     final PdfDocument document = await PdfDocument.openFile(
       p.join(bookDir, kPdfFileName),
     );
@@ -412,10 +414,11 @@ class PdfImporter {
   }
 
   /// 把 PDF 首页栅格化成封面 PNG 字节（失败返回 null，不阻断导入——书仍可无封面入架）。
-  /// 目标宽度约 600px 以保证书架封面清晰；高度按页面纵横比等比。
-  ///
-  /// 栅格化与 PNG 编码本体在 [PdfEngine]：「PDF → 漫画」转化要逐页导出同款页图，
-  /// 两处各写一份的话背景色/缩放/dispose 时机随时能漂。
-  static Future<Uint8List?> _renderCoverPng(PdfPage page) =>
-      PdfEngine.renderPagePng(page, targetWidth: 600);
+  /// 宽 [kPdfCoverRasterWidth]，高度按页面纵横比等比。封面仍是 PNG（[kCoverFileName] 是存量
+  /// 持久化名）。栅格化与编码本体在 `pdf_raster.dart`，与「PDF → 漫画」逐页页图同一条路径。
+  static Future<Uint8List?> _renderCoverPng(PdfPage page) => renderPdfPage(
+    page,
+    targetWidth: kPdfCoverRasterWidth,
+    encoding: FfcBgraEncoding.png,
+  );
 }

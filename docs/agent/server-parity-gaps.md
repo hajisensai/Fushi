@@ -40,7 +40,6 @@ Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules
 <!-- BEGIN GENERATED: server-interconnect-host-slots -->
 | 槽位 | 状态 | 说明 |
 |---|---|---|
-| `library.pdfBooks` | 不适用 | 服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书 |
 | `library.deps.bookDiskCleanup` | 不适用 | 服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行 |
 | `library.deps.onlineMangaReader` | 不适用 | 服务端没有在线漫画源运行时：只供已下载的章 |
 | `library.deps.onlineLibraryParticipant` | 不适用 | 服务端自己没有在线书架：只当信箱，替各设备转存清单 |
@@ -67,7 +66,6 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 | `ffmpegPathOverride` | 不适用 | 配置里没写 ffmpeg 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffprobePathOverride` | 不适用 | 配置里没写 ffprobe 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffmpegRemoteInputRoute` | 不适用 | 服务端没有在线视频源的本机中继：远端输入直连 |
-| `pdfTextSections` | 不适用 | 服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位 |
 | `platformSystemProxyReader` | 不适用 | 服务端只跑在桌面三平台，引擎自己有原生的系统代理读取 |
 <!-- END GENERATED: server-engine-host-bindings -->
 
@@ -311,14 +309,11 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   browsing (`media-server plex`). It cannot register a media server as a library source.
 - **Scraping for books, manga and music**: none. Only video scraping runs on the server
   (`video_scrape_host.dart`).
-- **Manga PDF**: not imported. Rasterizing needs the app's pdfium/pdfrx. Downloads with a
-  PDF are blocked with `unsupportedOnThisHost`, and manga roots skip `.pdf`.
-- **PDF books over interconnect (receiving)**: the server declares
-  `pdfBookImporter` not applicable (PDF import needs pdfrx for the page count and cover), so it
-  advertises `liveLibrary.pdfBooks=false` and clients keep their PDF books local instead of
-  pushing them; the client's sync report says so once per round ("the peer does not
-  support this", not "update"). The server still lists and serves any PDF already in its library
-  (`hasPdfContent`, BUG-4381).
+- **PDF**: the PDF engine lives in `packages/fushi_engine/lib/pdf/` (pdfrx_engine); the
+  server provides the `pdfium` engine binding (`initServerPdfium` pins the bundled
+  `lib/<pdfium>`), so PDF books from downloads / `import auto`, PDF books pushed over
+  interconnect (`liveLibrary.pdfBooks`) and PDF audiobook text sections work the same as in the
+  app. Manga library roots still skip `.pdf` (the source scanner's own rule).
 - **Subtitles (what is still app-only)**: downloads source subtitles and
   `POST /api/library/videos/<id>/subtitle/backfill` works on the server (one provider
   assembly in `packages/fushi_server/lib/src/server_subtitle_providers.dart`; the backfill

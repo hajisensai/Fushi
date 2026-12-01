@@ -280,18 +280,22 @@ void main() {
       expect(item['error'], contains('.bin'));
     });
 
-    test('PDF 在服务端如实挡下（unsupportedOnThisHost），不假装导入', () async {
-      final File pdf = File(p.join(h.tmp.path, 'a.pdf'))
-        ..writeAsStringSync('%PDF-1.4');
-      expect(
-        await h.run(module, <String>['import', 'auto', pdf.path, '--json']),
-        1,
-      );
-      final Map<Object?, Object?> item =
-          (h.json()['items']! as List<Object?>).single!
-              as Map<Object?, Object?>;
-      expect(item['error'], startsWith('unsupportedOnThisHost'));
-    });
+    test(
+      'PDF 在服务端走引擎 PdfImporter：坏 PDF 如实报错，不再按 unsupportedOnThisHost 挡',
+      () async {
+        final File pdf = File(p.join(h.tmp.path, 'a.pdf'))
+          ..writeAsStringSync('%PDF-1.4');
+        expect(
+          await h.run(module, <String>['import', 'auto', pdf.path, '--json']),
+          1,
+        );
+        final Map<Object?, Object?> item =
+            (h.json()['items']! as List<Object?>).single!
+                as Map<Object?, Object?>;
+        expect(item['error'], isNotNull);
+        expect(item['error'], isNot(startsWith('unsupportedOnThisHost')));
+      },
+    );
   });
 
   group('routeAutoImport', () {

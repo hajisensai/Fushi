@@ -245,7 +245,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/dictionary/dict_resource_materializer.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
@@ -1478,12 +1478,8 @@ class AppModel
             // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（服务器按内容嗅探后交给 `pdfBooks` 模块）。
             // 接了它本 host 才有这个模块、才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
             pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
-              (File pdfFile, String title) => PdfImporter.importFromPath(
-                db: database,
-                filePath: pdfFile.path,
-                fileName: '$title.pdf',
-                title: title,
-              ),
+              (File pdfFile, String title) =>
+                  PdfImporter.importPushed(database, pdfFile, title),
             ),
             // 对端删书时 host 上 DB 行以外的东西：有声书 / 配对字幕书持久目录、override
             // 书名与封面（#3722 c37 审查遗留，同 BUG-4973）。

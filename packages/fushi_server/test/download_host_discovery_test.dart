@@ -287,22 +287,26 @@ void main() {
     expect(legacy.existsSync(), isFalse, reason: '旧客户端不带参数：服务端历史缺省连数据一起删');
   });
 
-  test('小说包里的 PDF：服务端接不了，任务带 unsupportedOnThisHost 挡下、书库不动', () async {
-    host = await build(<(String, List<int>)>[
-      ('Novel/scan.pdf', '%PDF-1.4\n'.codeUnits),
-    ]);
-    final String jobId = await host.add(
-      HostDownloadAddRequest.magnet(
-        magnetUri: magnet,
-        title: 'scan',
-        discoveryKind: 'novel',
-      ),
-    );
-    final VideoDownloadJobRow row = await waitFor(jobId, settled);
-    expect(row.lifecycle, isNot(VideoDownloadJobLifecycle.completed));
-    expect(row.lastError, contains('unsupportedOnThisHost'));
-    expect(await db.getAllEpubBooks(), isEmpty);
-  });
+  test(
+    '小说包里的 PDF 走引擎 PdfImporter：坏 PDF 如实失败、书库不动（不再按 unsupportedOnThisHost 挡）',
+    () async {
+      host = await build(<(String, List<int>)>[
+        ('Novel/scan.pdf', '%PDF-1.4\n'.codeUnits),
+      ]);
+      final String jobId = await host.add(
+        HostDownloadAddRequest.magnet(
+          magnetUri: magnet,
+          title: 'scan',
+          discoveryKind: 'novel',
+        ),
+      );
+      final VideoDownloadJobRow row = await waitFor(jobId, settled);
+      expect(row.lifecycle, isNot(VideoDownloadJobLifecycle.completed));
+      expect(row.lastError, isNotNull);
+      expect(row.lastError, isNot(contains('unsupportedOnThisHost')));
+      expect(await db.getAllEpubBooks(), isEmpty);
+    },
+  );
 }
 
 /// 永远「已下载完成」的假后端：文件已经在 [TorrentSnapshot.savePath] 下。

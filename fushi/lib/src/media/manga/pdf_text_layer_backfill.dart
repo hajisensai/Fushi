@@ -7,12 +7,12 @@ import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
-import 'package:fushi/src/pdf/pdf_engine.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/pdf/pdfium_runtime.dart' show ensurePdfium;
 
 /// 读 [pdfPath] 每一页的文字层，按 [pageSizes]（对应页图的像素尺寸）换算成页图坐标。
 ///
@@ -83,7 +83,7 @@ abstract final class MangaPdfTextLayer {
     String pdfPath,
     List<MokuroSize> pageSizes,
   ) async {
-    await PdfEngine.ensureInitialized();
+    await ensurePdfium();
     final PdfDocument document = await PdfDocument.openFile(pdfPath);
     try {
       final List<PdfPage> pages = document.pages;
@@ -103,7 +103,7 @@ abstract final class MangaPdfTextLayer {
           continue;
         }
         // toRect 处理了 /Rotate 与 PDF 左下原点 → 页图左上原点；页图是按页面比例
-        // 等比栅格化的（PdfEngine.renderPagePng），按页图尺寸缩放即与像素对齐。
+        // 等比栅格化的（引擎 pdf_raster.dart），按页图尺寸缩放即与像素对齐。
         final Size scaled = Size(size.width, size.height);
         result.add(
           pdfTextLayerGlyphs(raw.fullText, <MokuroRect>[
