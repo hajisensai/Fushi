@@ -70,7 +70,7 @@ void main() {
         <String, Object?>{'indexUrl': legacy, 'name': 'LNReader'},
         // 重复仓库只留第一条。
         <String, Object?>{'indexUrl': other, 'name': 'dup'},
-        // 坏条目跳过。
+        // 坏条目跳过，记进 unreadable。
         <String, Object?>{'name': 'no url'},
       ],
       'installed': <Object?>[
@@ -132,15 +132,84 @@ void main() {
       'token': 'abc',
       'nested': <String, Object?>{'n': 1},
     });
-    expect(snapshot.unreadable, isEmpty);
+    expect(snapshot.unreadable, <String>['state.json:stores[3]']);
     expect(snapshot.toDetail(), <String, Object?>{
       'stores': 2,
       'plugins': 2,
       'storagePlugins': 2,
       'storageKeys': 3,
+      'unreadable': <String>['state.json:stores[3]'],
       // 卸载后保留的存储没有插件登记可反查，按安全名导入（重装时认领）。
       'storageWithoutPlugin': <String>['gone'],
     });
+  });
+
+  test('state.json 是对象但项 / 字段类型不对：不抛，记进 unreadable，其余照导', () async {
+    await writeState(<String, Object?>{
+      'stores': <Object?>[
+        <String, Object?>{'indexUrl': other, 'name': 7},
+        'not an object',
+        <String, Object?>{'indexUrl': 42},
+      ],
+      'installed': <Object?>[
+        <String, Object?>{
+          ...installed('kakuyomu', other),
+          'sortOrder': '3',
+          'installedAt': <Object?>[],
+          'enabled': 'no',
+          'name': 1,
+        },
+        <String, Object?>{...installed('x', other), 'id': 5},
+        installed('syosetu', other, sortOrder: 2),
+      ],
+      kLnReaderLegacyStoreMigratedKey: 'yes',
+    });
+
+    final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(
+      root,
+      legacyBuiltinStoreUrl: legacy,
+    );
+
+    expect(snapshot.stores.map((LnReaderStore s) => s.indexUrl), <String>[
+      other,
+    ]);
+    expect(snapshot.stores.single.name, '');
+    expect(snapshot.plugins.map((LnReaderInstalledPlugin p) => p.id), <String>[
+      'kakuyomu',
+      'syosetu',
+    ]);
+    final LnReaderInstalledPlugin kakuyomu = snapshot.plugins.first;
+    expect(kakuyomu.sortOrder, 0, reason: '类型不对的字段按缺省值导入');
+    expect(kakuyomu.installedAt, 0);
+    expect(kakuyomu.enabled, isTrue);
+    expect(kakuyomu.name, '');
+    expect(kakuyomu.storeUrl, other, reason: '类型对的字段照导');
+    expect(snapshot.plugins.last.sortOrder, 2);
+    expect(snapshot.unreadable, <String>[
+      'state.json:stores[0].name',
+      'state.json:stores[1]',
+      'state.json:stores[2]',
+      'state.json:installed[0].name',
+      'state.json:installed[0].enabled',
+      'state.json:installed[0].sortOrder',
+      'state.json:installed[0].installedAt',
+      'state.json:installed[1]',
+      'state.json:$kLnReaderLegacyStoreMigratedKey',
+    ]);
+  });
+
+  test('state.json 的 stores / installed 不是数组：不抛，记进 unreadable', () async {
+    await writeState(<String, Object?>{
+      'stores': <String, Object?>{'indexUrl': other},
+      'installed': 'kakuyomu',
+    });
+    final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(root);
+    expect(snapshot.stores, isEmpty);
+    expect(snapshot.plugins, isEmpty);
+    expect(snapshot.unreadable, <String>[
+      'state.json:stores',
+      'state.json:installed',
+    ]);
   });
 
   test('存储文件名是安全名：按已装插件反查回原 id', () async {

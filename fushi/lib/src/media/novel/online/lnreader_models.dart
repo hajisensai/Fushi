@@ -122,12 +122,26 @@ class LnReaderInstalledPlugin {
 
   /// 读 v182 `state.json` 的 `installed` 项，只给旧状态导入
   /// （`lnreader_legacy_state.dart`）用；下一个正式版随导入一起删除。
-  static LnReaderInstalledPlugin? tryFromJson(Object? raw) {
+  ///
+  /// 旧文件是不可信输入，**全程不抛**：不是对象或没有字符串 `id` 返回 null；
+  /// 某个字段在但类型不对就按缺省值读，并把字段名报给 [malformed]（导入记进
+  /// 快照的 `unreadable`）。缺字段不算坏（老版本没有 `mergeLineBreaks`）。
+  static LnReaderInstalledPlugin? tryFromJson(
+    Object? raw, {
+    void Function(String field)? malformed,
+  }) {
     if (raw is! Map) return null;
-    final String id = (raw['id'] ?? '').toString();
-    if (id.isEmpty) return null;
-    String field(String key) => (raw[key] ?? '').toString();
-    int number(String key) => (raw[key] as num?)?.toInt() ?? 0;
+    final Object? id = raw['id'];
+    if (id is! String || id.isEmpty) return null;
+    T read<T extends Object>(String key, T fallback) {
+      final Object? value = raw[key];
+      if (value is T) return value;
+      if (value != null) malformed?.call(key);
+      return fallback;
+    }
+
+    String field(String key) => read<String>(key, '');
+    int number(String key) => read<num>(key, 0).toInt();
     return LnReaderInstalledPlugin(
       id: id,
       name: field('name'),
@@ -137,11 +151,11 @@ class LnReaderInstalledPlugin {
       url: field('url'),
       iconUrl: field('iconUrl'),
       storeUrl: field('storeUrl'),
-      enabled: raw['enabled'] != false,
-      pinned: raw['pinned'] == true,
+      enabled: read<bool>('enabled', true),
+      pinned: read<bool>('pinned', false),
       sortOrder: number('sortOrder'),
       installedAt: number('installedAt'),
-      mergeLineBreaks: raw['mergeLineBreaks'] == true,
+      mergeLineBreaks: read<bool>('mergeLineBreaks', false),
     );
   }
 
@@ -174,11 +188,20 @@ class LnReaderStore {
 
   /// 读 v182 `state.json` 的 `stores` 项，只给旧状态导入
   /// （`lnreader_legacy_state.dart`）用；下一个正式版随导入一起删除。
-  static LnReaderStore? tryFromJson(Object? raw) {
+  ///
+  /// 与 [LnReaderInstalledPlugin.tryFromJson] 同一口径：全程不抛，不是对象或
+  /// 没有字符串 `indexUrl` 返回 null，`name` 在但不是字符串就按空串读并报给
+  /// [malformed]。
+  static LnReaderStore? tryFromJson(
+    Object? raw, {
+    void Function(String field)? malformed,
+  }) {
     if (raw is! Map) return null;
-    final String url = (raw['indexUrl'] ?? '').toString();
-    if (url.isEmpty) return null;
-    return LnReaderStore(indexUrl: url, name: (raw['name'] ?? '').toString());
+    final Object? url = raw['indexUrl'];
+    if (url is! String || url.isEmpty) return null;
+    final Object? name = raw['name'];
+    if (name != null && name is! String) malformed?.call('name');
+    return LnReaderStore(indexUrl: url, name: name is String ? name : '');
   }
 
   final String indexUrl;

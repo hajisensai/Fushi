@@ -83,8 +83,11 @@ class LnReaderLegacySnapshot {
   /// 插件 id → 存储键 → 值（任意 JSON 值）。含已卸载但保留了存储的插件。
   final Map<String, Map<String, Object?>> storage;
 
-  /// 内容不是 JSON 对象、因而没导入的文件名（相对 LNReader 根）。读不出来（IO
-  /// 失败）不在这里：那会让整步失败、下次启动重跑。这些文件随改名留底保留。
+  /// 没能原样导入的内容（相对 LNReader 根）：内容不是 JSON 对象、因而没导入的
+  /// 文件名（`state.json`、`storage/<名>.json`）；`state.json` 是对象但项 / 字段
+  /// 类型不对的位置——`state.json:<键>` 不是数组、`state.json:<键>[<下标>]` 整项
+  /// 没导入、`state.json:<键>[<下标>].<字段>` 该字段按缺省值导入。读不出来（IO
+  /// 失败）不在这里：那会让整步失败、下次启动重跑。原文件随改名留底保留。
   final List<String> unreadable;
 
   /// [storage] 里没有对应已装插件的条目（卸载后保留的登录态）。v182 只按安全文件名
@@ -119,7 +122,10 @@ Directory _storageDirectory(Directory root) =>
 /// **读不出来（IO 失败：占用、权限、磁盘错误）就抛**：文件多半完好，步骤不完成，
 /// 下次启动从头再跑。内容不是 JSON 对象的文件（v182 的读盘会把它改名留底、按空
 /// 起）照旧不拖垮导入：记进 [LnReaderLegacySnapshot.unreadable]，原文件随
-/// [retireLnReaderLegacyFiles] 的改名留底保留。
+/// [retireLnReaderLegacyFiles] 的改名留底保留。旧文件是不可信输入，内容再怪
+/// （字段类型不对、数组变对象）也**不抛**：解析只做类型检查不做类型断言，
+/// 对不上的同样记进 unreadable——这里抛出的 `Error` 会绕过宿主步骤的失败策略、
+/// 拖垮整个初始化。
 Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
   Directory root, {
   String legacyBuiltinStoreUrl = kLnReaderLegacyOfficialStoreUrl,
@@ -138,26 +144,55 @@ Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
     }
   }
 
+  // `state.json` 是对象但里面的项 / 字段类型不对，与坏文件同一口径：不抛，
+  // 记进 unreadable（`state.json:<键>[<下标>]` 整项没导入，
+  // `state.json:<键>[<下标>].<字段>` 该字段按缺省值导入），其余照导。
+  List<Object?> list(String key) {
+    final Object? value = state[key];
+    if (value is List<Object?>) return value;
+    if (value != null) unreadable.add('state.json:$key');
+    return const <Object?>[];
+  }
+
   final Set<String> storeUrls = <String>{};
-  final List<LnReaderStore> stored = <LnReaderStore>[
-    if (state['stores'] case final List<Object?> raw)
-      for (final Object? item in raw)
-        if (LnReaderStore.tryFromJson(item) case final LnReaderStore store)
-          if (storeUrls.add(store.indexUrl)) store,
-  ];
+  final List<LnReaderStore> stored = <LnReaderStore>[];
+  final List<Object?> rawStores = list('stores');
+  for (int i = 0; i < rawStores.length; i++) {
+    final LnReaderStore? store = LnReaderStore.tryFromJson(
+      rawStores[i],
+      malformed: (String field) =>
+          unreadable.add('state.json:stores[$i].$field'),
+    );
+    if (store == null) {
+      unreadable.add('state.json:stores[$i]');
+    } else if (storeUrls.add(store.indexUrl)) {
+      stored.add(store);
+    }
+  }
   final Set<String> pluginIds = <String>{};
-  final List<LnReaderInstalledPlugin> plugins = <LnReaderInstalledPlugin>[
-    if (state['installed'] case final List<Object?> raw)
-      for (final Object? item in raw)
-        if (LnReaderInstalledPlugin.tryFromJson(item)
-            case final LnReaderInstalledPlugin plugin)
-          if (pluginIds.add(plugin.id)) plugin,
-  ];
+  final List<LnReaderInstalledPlugin> plugins = <LnReaderInstalledPlugin>[];
+  final List<Object?> rawInstalled = list('installed');
+  for (int i = 0; i < rawInstalled.length; i++) {
+    final LnReaderInstalledPlugin? plugin = LnReaderInstalledPlugin.tryFromJson(
+      rawInstalled[i],
+      malformed: (String field) =>
+          unreadable.add('state.json:installed[$i].$field'),
+    );
+    if (plugin == null) {
+      unreadable.add('state.json:installed[$i]');
+    } else if (pluginIds.add(plugin.id)) {
+      plugins.add(plugin);
+    }
+  }
+  final Object? migrated = state[kLnReaderLegacyStoreMigratedKey];
+  if (migrated != null && migrated is! bool) {
+    unreadable.add('state.json:$kLnReaderLegacyStoreMigratedKey');
+  }
   final List<LnReaderStore> stores = migrateLegacyBuiltinLnReaderStore(
     stores: stored,
     installed: plugins,
     legacyUrl: legacyBuiltinStoreUrl,
-    migrated: state[kLnReaderLegacyStoreMigratedKey] == true,
+    migrated: migrated == true,
   );
 
   // 安全文件名 → 插件 id：已装插件按它反查；卸载后保留下来的存储（卸载默认留
