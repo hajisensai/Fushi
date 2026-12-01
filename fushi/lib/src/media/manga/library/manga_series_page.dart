@@ -41,7 +41,6 @@ import 'package:fushi/src/media/selection/media_selection_controller.dart';
 import 'package:fushi/src/media/selection/selection_gestures.dart';
 import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
 import 'package:fushi/src/media/online/online_shelf_removal.dart';
-import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/media/online/online_work_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
@@ -52,6 +51,7 @@ import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show fushiPageBackgroundColor;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
+import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
@@ -638,7 +638,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       ErrorLogService.instance.log('MangaSeriesPage.enqueue', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -795,7 +795,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       );
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -876,7 +876,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       ErrorLogService.instance.log('MangaSeriesPage.downloadAll', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -995,7 +995,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     } on OnlineMangaUnavailable catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.sibling', error, stack);
       if (mounted) {
-        FushiToast.show(msg: error.userMessage, severity: ToastSeverity.error);
+        FushiToast.show(
+          msg: onlineMangaFailureText(error),
+          severity: ToastSeverity.error,
+        );
       }
       return;
     } finally {
@@ -1042,7 +1045,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     } on Object catch (error) {
       if (!mounted) return;
       FushiToast.show(
-        msg: describeOnlineSourceError(error),
+        msg: onlineMangaFailureText(error),
         severity: ToastSeverity.error,
       );
     }
@@ -1211,7 +1214,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       ErrorLogService.instance.log('MangaSeriesPage.subscribe', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -1445,7 +1448,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       if (!mounted) return;
       final OnlineMangaUnavailable wrapped = OnlineMangaUnavailable(
         OnlineMangaUnavailableReason.runtimeFailure,
-        describeOnlineSourceError(error),
+        onlineMangaFailureText(error),
         cause: error,
       );
       setState(() => _refreshError = wrapped);
@@ -1477,7 +1480,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       ErrorLogService.instance.log('MangaSeriesPage.add', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -1553,7 +1556,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       ErrorLogService.instance.log('MangaSeriesPage.remove', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -1645,13 +1648,16 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       if (mounted) {
         _challengeRetry = () => _openChapterAt(index);
         setState(() => _refreshError = error);
-        FushiToast.show(msg: error.userMessage, severity: ToastSeverity.error);
+        FushiToast.show(
+          msg: onlineMangaFailureText(error),
+          severity: ToastSeverity.error,
+        );
       }
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.openChapter', error, stack);
       if (mounted) {
         FushiToast.show(
-          msg: describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -2505,7 +2511,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           icon: FushiIcons.error,
           tone: FushiPlaceholderTone.error,
           message: t.manga_online_detail_load_failed,
-          detail: describeOnlineSourceError(error),
+          detail: onlineMangaFailureText(error),
           detailMaxLines: 6,
           action: FushiFilledButton.icon(
             key: const ValueKey<String>('manga_series_fatal_retry'),

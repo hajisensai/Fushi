@@ -69,11 +69,11 @@ import 'package:fushi/src/media/manga/library/manga_adjacent_chapter.dart';
 import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
+import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
@@ -3208,9 +3208,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       if (mounted) {
         FushiToast.show(
           // 原始异常已进上面的错误日志；toast 只给归一后的短句。
-          msg: error is OnlineMangaUnavailable
-              ? error.userMessage
-              : describeOnlineSourceError(error),
+          msg: onlineMangaFailureText(error),
           severity: ToastSeverity.error,
         );
       }
@@ -3286,11 +3284,17 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
   }
 
+  /// 下载表每变一次就试一次：同一章同一种失败只提示一次（[_arrivedReloadNotice]），日志每次照记。
   Future<void> _reloadIfCurrentChapterArrived() => guardMangaChapterNavigation(
     'reloadArrivedChapter',
     _reloadIfCurrentChapterArrivedUnguarded,
     mounted: () => mounted,
+    notice: _arrivedReloadNotice,
+    noticeScope: _shelfChapterKey ?? '',
   );
+
+  final MangaNavigationNoticeOnce _arrivedReloadNotice =
+      MangaNavigationNoticeOnce();
 
   Future<void> _reloadIfCurrentChapterArrivedUnguarded() async {
     final OnlineMangaLibraryService? service = _shelfLibraryService;
@@ -4363,10 +4367,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   /// 读到当前章的边界（[delta] > 0 = 想往后翻）。
+  ///
+  /// 失败时清空翻页队列：长按 / 连滑撞到章边界时队列里还攒着步数，它们都冲着这次失败的换章去，
+  /// 留着就是每一步再撞一次边界、再失败一次、再弹一次错（换章成功时 [_switchToChapter] 同样清队列）。
   Future<void> _onReachedChapterEdge(int delta) => guardMangaChapterNavigation(
     'chapterEdge',
     () => _onReachedChapterEdgeUnguarded(delta),
     mounted: () => mounted,
+    onFailure: _turnQueue.clear,
   );
 
   Future<void> _onReachedChapterEdgeUnguarded(int delta) async {

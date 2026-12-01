@@ -19,3 +19,18 @@
 - **[x] ② 已加自动化测试** — `fushi/test/media/manga/online_manga_library_test.dart`：真库上选一个不在章表里的章，
   fire-and-forget 经边界，不冒未处理异步错误、出现「章节已不在列表」提示；`Error` 不被吞。页面本身是 WebView，
   入口接线没有页面级测试。
+- **审查返修（PR #4762）**
+  - 失败文案收成库层唯一一份：`fushi/lib/src/media/manga/library/online_manga_failure_text.dart` 的
+    `onlineMangaFailureText`（章不在章表 / 条目不可用 / 其余归一）。阅读器导航边界、阅读器直读开章
+    （`_openStreamingChapter`）、作品页开章与作品页其余失败提示都用它，作品页开章撞上章不在章表时不再落成通用文案。
+  - 翻页撞章边界失败时清空翻页队列（`guardMangaChapterNavigation` 的 `onFailure: _turnQueue.clear`）：长按攒下的
+    步数原先会一步一步再撞同一个失败、再弹一次错。
+  - 下载表驱动的自动装载（`_reloadIfCurrentChapterArrived`）同一章同一种失败只提示一次
+    （`MangaNavigationNoticeOnce`），日志每次照记。
+  - 源码守卫 `fushi/test/media/manga/manga_chapter_navigation_boundary_guard_test.dart`：选章 / 开章 / 换章原语
+    （`selectChapter`、`_openShelfChapter`、`_switchToChapter`）在 `lib/` 里的每一处使用都要落在边界里（导航边界
+    实参、`...Unguarded` 方法且其引用只经边界、带 `on Exception` 的 `try`、或逐条写明理由的例外），局限写在文件头。
+    守卫一上来就抓到两处漏网入口：伴屏点章 `_companionGoToChapter`（`unawaited`）与跳转历史跨章
+    `_restoreMangaJumpPoint`，都已包进边界。
+  - 测试：`fushi/test/media/manga/manga_chapter_navigation_guard_test.dart`（队列清空、页面接线源码断言、
+    同章同失败只提示一次）。

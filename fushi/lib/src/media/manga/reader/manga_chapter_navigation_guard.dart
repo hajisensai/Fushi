@@ -1,7 +1,5 @@
-import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
-import 'package:fushi/src/media/manga/library/online_manga_unavailable.dart';
-import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
@@ -17,21 +15,39 @@ import 'package:fushi/src/utils/misc/toast_severity.dart';
 ///
 /// [operation] 进日志标签（`MangaFushiPage.<operation>`）；[mounted] 为 false 时只记日志不提示
 /// （页面已关，提示会落到别的页面上）。
+///
+/// [onFailure]：失败后入口自己要撤掉的状态（翻页撞章边界时攒在翻页队列里的步数——它们都是冲着这次
+/// 失败的换章去的，留着就是每步再撞一次、再弹一次错）。[notice]：会被反复触发的入口（下载表每变一次
+/// 就试着装载一次）用它把同一件事的同一种失败压成一条提示；日志照记。
 Future<void> guardMangaChapterNavigation(
   String operation,
   Future<void> Function() body, {
   required bool Function() mounted,
+  void Function()? onFailure,
+  MangaNavigationNoticeOnce? notice,
+  String noticeScope = '',
 }) async {
   try {
     await body();
   } on Exception catch (error, stack) {
+    onFailure?.call();
     reportMangaChapterNavigationFailure(
       operation,
       error,
       stack,
       mounted: mounted(),
+      notice: notice,
+      noticeScope: noticeScope,
     );
   }
+}
+
+/// 同一件事（[claim] 的 `scope`，如章 key）的同一种失败只提示一次。
+class MangaNavigationNoticeOnce {
+  final Set<String> _shown = <String>{};
+
+  /// 第一次见到（[scope], [text]）返回 true（该提示），之后都返回 false。
+  bool claim(String scope, String text) => _shown.add('$scope\u0000$text');
 }
 
 /// [guardMangaChapterNavigation] 接住失败后的呈现：记日志，页面还在就弹错误提示。自带收尾逻辑的
@@ -41,18 +57,12 @@ void reportMangaChapterNavigationFailure(
   Exception error,
   StackTrace stack, {
   required bool mounted,
+  MangaNavigationNoticeOnce? notice,
+  String noticeScope = '',
 }) {
   ErrorLogService.instance.log('MangaFushiPage.$operation', error, stack);
   if (!mounted) return;
-  FushiToast.show(
-    msg: mangaChapterNavigationFailureText(error),
-    severity: ToastSeverity.error,
-  );
+  final String text = onlineMangaFailureText(error);
+  if (notice != null && !notice.claim(noticeScope, text)) return;
+  FushiToast.show(msg: text, severity: ToastSeverity.error);
 }
-
-/// 导航失败给用户看的短句（原始异常已进错误日志）。
-String mangaChapterNavigationFailureText(Exception error) => switch (error) {
-  OnlineMangaChapterNotListed() => t.manga_reader_chapter_not_listed,
-  final OnlineMangaUnavailable unavailable => unavailable.userMessage,
-  _ => describeOnlineSourceError(error),
-};
