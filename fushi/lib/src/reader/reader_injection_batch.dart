@@ -2,7 +2,8 @@ import 'dart:convert';
 
 /// 装章 / 无缝换章时并进**同一次** `evaluateJavascript` 的各段脚本。
 ///
-/// 段的顺序就是执行顺序；每段是一个独立的失败域（见 [ReaderInjectionBatch]）。
+/// 段的顺序就是执行顺序；每段各自隔离运行时异常（见 [ReaderInjectionBatch]）。解析
+/// 错误隔离不了：任一段有语法错误时整批都不执行，由成败表缺失归因。
 enum ReaderInjectionSegment {
   /// 这份文档的事件发送口 `window.fushiBridge`（带信封，`webViewEventBridgeScript`）。
   /// 必须排第一：其余各段与它们的失败回报都经它发事件。
@@ -55,7 +56,7 @@ enum ReaderInjectionSegment {
 /// JS 侧报告某段执行失败的 handler 名：`(segmentWireName, errorText)`。
 const String kReaderInjectionSegmentFailedHandler = 'onInjectionSegmentFailed';
 
-/// 把几段脚本拼成一次 `evaluateJavascript`，**每段各自一个失败域**。
+/// 把几段脚本拼成一次 `evaluateJavascript`，**每段各自隔离运行时异常**。
 ///
 /// 以前这几块是各自独立的 evaluate：引擎 install 同步抛错（`R.assertInterface`、
 /// BUG-1017 那类）不会连带有声书桥、高亮桥。合成一次往返后若仍是一整段脚本，第一段
@@ -80,6 +81,11 @@ const String kReaderInjectionSegmentFailedHandler = 'onInjectionSegmentFailed';
 /// 用段函数的参数 `deferred(fn)` 包住回调：回调抛错时同样以本段名经
 /// [kReaderInjectionSegmentFailedHandler] 回报（成败表早已返回，不再改它），不落到引擎
 /// 等待队列只打 console 的那层兜底里。
+///
+/// 隔离只覆盖**运行时**异常：各段仍是同一份脚本文本，任一段有语法错误时整份脚本解析
+/// 失败、一段都不执行，evaluate 返回 null、也不经 onInjectionSegmentFailed 回报——
+/// 成败表缺失就是这种情况的唯一信号，消费方须把「段不在成败表上」当没执行处理
+/// （装章见 `readerEngineInstallOutcomeOf`，旁路段见 [ReaderInjectionResult.succeeded]）。
 class ReaderInjectionBatch {
   ReaderInjectionBatch(Map<ReaderInjectionSegment, String> segments)
     : segments = Map<ReaderInjectionSegment, String>.unmodifiable(segments);
@@ -129,7 +135,7 @@ class ReaderInjectionBatch {
 
 /// [ReaderInjectionBatch] 的 evaluate 返回值：各段是否执行成功。
 class ReaderInjectionResult {
-  const ReaderInjectionResult._(this._succeeded, this._failed);
+  const ReaderInjectionResult._(this._succeeded);
 
   /// 读 evaluate 的返回值（JSON 文本；个别平台已解码成 Map）。读不出来时一律当失败：
   /// 宁可不提交，也不在 JS 没装好的情况下认定桥已就位。
@@ -143,26 +149,17 @@ class ReaderInjectionResult {
       }
     }
     final Set<ReaderInjectionSegment> ok = <ReaderInjectionSegment>{};
-    final Set<ReaderInjectionSegment> failed = <ReaderInjectionSegment>{};
     if (decoded is Map) {
       decoded.forEach((Object? key, Object? value) {
         final ReaderInjectionSegment? segment =
             ReaderInjectionSegment.fromWireName(key);
-        if (segment == null) return;
-        (value == true ? ok : failed).add(segment);
+        if (segment != null && value == true) ok.add(segment);
       });
     }
-    return ReaderInjectionResult._(ok, failed);
+    return ReaderInjectionResult._(ok);
   }
 
   final Set<ReaderInjectionSegment> _succeeded;
-
-  final Set<ReaderInjectionSegment> _failed;
-
-  /// 成败表上明确报了失败、且在恢复链上（[ReaderInjectionSegment.onRestoreChain]）的
-  /// 段。没提交的段不在表里，不算失败；读不出成败表时为空（说不出是哪一段）。
-  Iterable<ReaderInjectionSegment> get failedRestoreChain =>
-      _failed.where((ReaderInjectionSegment segment) => segment.onRestoreChain);
 
   bool succeeded(ReaderInjectionSegment segment) =>
       _succeeded.contains(segment);

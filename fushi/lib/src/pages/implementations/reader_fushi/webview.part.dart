@@ -1499,9 +1499,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
         // 装章要注入的其余几块所需的数据（有声书按章 cue、本章收藏）先查齐，再把全部
         // 脚本拼成**一次** evaluateJavascript：发送口 + 引擎（按 view-mode memoized）+
         // boot config + 光标重锚 + 有声书桥 + 收藏高亮。实测那条通道的固定往返约
-        // 7.5ms、与载荷大小几乎无关；以前这里是串行的五次往返。每段是独立的失败域
-        // （[ReaderInjectionBatch]）：旁路段抛错不连带引擎，失败经
-        // onInjectionSegmentFailed 回报；恢复链上的段失败由成败表交给流水线归因。
+        // 7.5ms、与载荷大小几乎无关；以前这里是串行的五次往返。每段各自隔离运行时
+        // 异常（[ReaderInjectionBatch]）：旁路段抛错不连带引擎，失败经
+        // onInjectionSegmentFailed 回报；恢复链三段须在成败表上都确认成功才算装上，
+        // 否则（含任一段语法错误使整批不执行、成败表读不出来）由流水线归引擎没装上。
         // 旁路段的数据查不出来只少装那一段，不拦引擎。
         final ({String script, void Function() commit})? audiobookBridge =
             await _prepareInjectionSideData(
@@ -1523,9 +1524,18 @@ extension _ReaderWebView on _ReaderFushiPageState {
           navigationGeneration: gen,
           sentenceAudioCuesJson: sentenceAudioCuesJson,
         );
-        // 这份文档的事件发送口（带信封 {doc, gen}），先于一切会发事件的段装好。
-        final int documentId =
-            _bodyJsRouter.currentDocument ?? _bodyJsRouter.beginDocument();
+        // 这份文档的事件发送口（带信封 {doc, gen}），先于一切会发事件的段装好。文档
+        // id 由发起这次装载的导航（_loadChapterDirectly / _navigateToSpread）铸好；这里
+        // 没有 = 装章前置条件被破坏，不在半路另铸一个把它掩盖掉，按引擎没装上收尾。
+        final int? documentId = _bodyJsRouter.currentDocument;
+        if (documentId == null) {
+          _logChapterInstallFailure(
+            'bridgeDocument',
+            StateError('chapter install without a begun body document'),
+            StackTrace.current,
+          );
+          return ReaderEngineInstallOutcome.failed;
+        }
         final Map<ReaderInjectionSegment, String>
         segments = <ReaderInjectionSegment, String>{
           ReaderInjectionSegment.bridge: _bodyJsRouter.bridgeScript(

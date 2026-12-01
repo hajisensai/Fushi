@@ -384,22 +384,55 @@ void main() {
       });
     });
 
-    test('成败表读不出来：说不出哪一段失败，不在流水线里归因（回执 / 看门狗收尾）', () {
+    test('成败表读不出来 / 恢复链段缺席：整批没执行 = 引擎没装上', () {
+      // 段只隔离运行时异常：任一段（含旁路段）语法错误时整份脚本不执行，
+      // evaluateJavascript 返回 null 而不抛。
       expect(
         readerEngineInstallOutcomeOf(ReaderInjectionResult.parse(null)),
-        ReaderEngineInstallOutcome.installed,
+        ReaderEngineInstallOutcome.failed,
       );
       expect(
         readerEngineInstallOutcomeOf(ReaderInjectionResult.parse('not json')),
-        ReaderEngineInstallOutcome.installed,
+        ReaderEngineInstallOutcome.failed,
       );
-      // 没提交的段不在表里，不算失败（无缝换章那批没有引擎段）。
       expect(
         readerEngineInstallOutcomeOf(
-          ReaderInjectionResult.parse('{"sentenceAudioCues":true}'),
+          ReaderInjectionResult.parse('{"bridge":true,"engine":true}'),
+        ),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(
+          ReaderInjectionResult.parse(
+            '{"bridge":true,"engine":true,"boot":true}',
+          ),
         ),
         ReaderEngineInstallOutcome.installed,
       );
+    });
+
+    test('整批没执行（evaluate 返回 null）：立刻按引擎没装上收尾，不等看门狗', () {
+      fakeAsync((FakeAsync async) {
+        final (:driver, :host) = build(async);
+        openBook(driver, async);
+        bool sideRan = false;
+        install(
+          driver,
+          generation: driver.state.generation,
+          engine: () async =>
+              readerEngineInstallOutcomeOf(ReaderInjectionResult.parse(null)),
+          steps: <ReaderChapterSideStep>[
+            ReaderChapterSideStep('prefetch', () => sideRan = true),
+          ],
+        );
+        async.flushMicrotasks();
+        expect(
+          host.failed.single.cause,
+          RestoreAbandonCause.engineInstallFailed,
+        );
+        expect(sideRan, isFalse);
+        expect(driver.state.restoreInFlight, isFalse);
+      });
     });
 
     test('旧一代的引擎注入失败不中止新导航', () {
