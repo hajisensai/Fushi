@@ -243,7 +243,7 @@ String sidecarPathFor(
 /// 并调用入库回调（骨架对齐 `VideoWatchTracker` 的 start/stop + Timer.periodic）。
 ///
 /// 职责边界：**不直接碰 Drift/仓库**——入库逻辑经 [importer] 回调注入
-/// （AppModel 接线时组装 importSplitPlaylist 等），使本服务可纯 fake 测试。
+/// （AppModel 接线时组装 admitSplitPlaylist 等），使本服务可纯 fake 测试。
 /// [AnimeDownloadService.deletePlan] 的结果。
 ///
 /// 三个事实必须分开回报，揉成一个 bool 就必然有一个被谎报：计划有没有从本地记录里

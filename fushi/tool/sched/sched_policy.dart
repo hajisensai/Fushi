@@ -922,6 +922,7 @@ SchedJob _jobWith(
   nodes: j.nodes,
   avoid: j.avoid,
   memMb: j.memMb,
+  capMb: j.capMb,
   light: j.light,
   worktreeExclusive: j.worktreeExclusive,
   flutterVersion: j.flutterVersion,

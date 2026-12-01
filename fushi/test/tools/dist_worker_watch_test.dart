@@ -357,6 +357,73 @@ wp_reap "\$pid"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
+    test('the work ends by saying what it took: its peak, and that it was '
+        'ended past its ceiling', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+echo 4321 > "\$wp_peak_file"
+echo "4000 4321" > "\$wp_peak_file.over"
+wp_work_end "\$1"
+ls "\$1" | grep -c '^peak' || true
+''');
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final List<String> err = '${r.stderr}'.trim().split('\n');
+      expect(err, contains('$kDistOverCapMarker 4000 4321'));
+      expect(err, contains('$kDistPeakMarker 4321'));
+      expect('${r.stdout}'.trim(), '0', reason: 'its files are gone');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'the sampler keeps the peak of the work\'s process group and ends it '
+      'past DIST_MEM_CAP_MB (2026-12-02: self-linux OOM-killed full analyzes '
+      'instead)',
+      () async {
+        File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+state=\$1
+wp_work_begin "\$state" run
+wp_spawn bash -c 'x=\$(head -c 300000000 /dev/zero | tr "\\0" a); sleep 60' < /dev/null
+pid=\$wp_child
+wait "\$pid"
+echo "rc=\$?"
+wp_reap "\$pid"
+wp_work_end "\$state"
+''');
+        final Stopwatch sw = Stopwatch()..start();
+        final ProcessResult r = await Process.run(
+          bash,
+          <String>['$checkout/runner.sh', state],
+          environment: <String, String>{
+            'DIST_ALIVE_EVERY': '60',
+            'DIST_MEM_EVERY': '1',
+            'DIST_MEM_CAP_MB': '100',
+          },
+        );
+        expect('${r.stdout}', isNot(contains('rc=0')), reason: '${r.stderr}');
+        expect(sw.elapsed, lessThan(const Duration(seconds: 40)));
+        final String over = '${r.stderr}'
+            .split('\n')
+            .firstWhere((String l) => l.startsWith(kDistOverCapMarker));
+        final List<String> w = over
+            .substring(kDistOverCapMarker.length)
+            .trim()
+            .split(' ');
+        expect(w.first, '100');
+        expect(int.parse(w.last), greaterThan(100));
+        expect('${r.stderr}', contains(kDistPeakMarker));
+      },
+      // Git Bash cannot see the resident memory of the Windows programs it
+      // starts (worker_proc.sh wp_group_rss_mb).
+      skip: Platform.isWindows ? 'no process group memory in Git Bash' : null,
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
     test('the probe line is the one the coordinator drops', () {
       expect(
         File('$_scripts/worker_proc.sh').readAsStringSync(),

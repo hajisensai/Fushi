@@ -21,6 +21,10 @@
 #     file to tell a run who has the checkout.
 
 WP_ALIVE='::fushi-dist alive::'
+# What the work took (sched_worker_config.dart kDistPeakMarker /
+# kDistOverCapMarker), written to stderr as the work ends.
+WP_PEAK='::fushi-dist peak-mb::'
+WP_OVER_CAP='::fushi-dist over-cap::'
 
 wp_now() { date +%s; }
 
@@ -108,6 +112,49 @@ wp_group_cpu() {
   esac
 }
 
+# Resident memory of the process group $1 now, in MB: every member's
+# resident set, summed. Empty where it cannot be read (Git Bash sees only
+# msys processes, not the dart / flutter_tester under them).
+wp_group_rss_mb() {
+  case "$(uname -s)" in
+    Linux)
+      local page
+      page=$(getconf PAGESIZE 2>/dev/null || echo 4096)
+      cat /proc/[0-9]*/stat 2>/dev/null |
+        awk -v g="$1" -v page="$page" '
+          { sub(/^.*\) /, ""); if ($3 == g) t += $22 }
+          END { printf "%d\n", t * page / 1048576 }' ;;
+    Darwin)
+      ps -A -o pgid=,rss= 2>/dev/null |
+        awk -v g="$1" '$1 == g { t += $2 } END { printf "%d\n", t / 1024 }' ;;
+  esac
+}
+
+# The work's memory sampler (started by wp_spawn for a script that called
+# wp_work_begin): every DIST_MEM_EVERY seconds (2) while the process group $1
+# lives, keeps the most it took in $wp_peak_file; past DIST_MEM_CAP_MB (the
+# ceiling the scheduler sets, sched_model.dart schedRemoteCapMb) it says so
+# in $wp_peak_file.over and ends the group -- the work is reported as over
+# its ceiling instead of the kernel's OOM killer taking it, or whatever else
+# runs on the machine (2026-12-02: self-linux, 16 GB without swap, killed 36
+# of 64 full analyzes that way).
+wp_mem_watch() {
+  local g=$1 rss peak cap=${DIST_MEM_CAP_MB:-0}
+  case "$cap" in ''|*[!0-9]*) cap=0 ;; esac
+  while wp_group_alive "$g"; do
+    rss=$(wp_group_rss_mb "$g")
+    [ -n "$rss" ] || return 0
+    peak=$(cat "$wp_peak_file" 2>/dev/null || true)
+    [ "$rss" -gt "${peak:-0}" ] && echo "$rss" > "$wp_peak_file"
+    if [ "$cap" -gt 0 ] && [ "$rss" -gt "$cap" ]; then
+      echo "$cap $rss" > "$wp_peak_file.over"
+      wp_kill "$g"
+      return 0
+    fi
+    sleep "${DIST_MEM_EVERY:-2}"
+  done
+}
+
 # Some member of the process group $1 is alive.
 wp_group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 
@@ -182,12 +229,19 @@ wp_spawn() {
   "$@" &
   wp_child=$!
   set +m
+  wp_mem_pid=
+  if [ -n "${wp_peak_file:-}" ]; then
+    wp_mem_watch "$wp_child" < /dev/null > /dev/null 2>&1 &
+    wp_mem_pid=$!
+  fi
 }
 
 # After the work's child $1 (from wp_spawn) has exited, whichever way: ends
 # what is left of its process group (a tester its tool did not stop, a
 # daemon it started) and says so on stderr.
 wp_reap() {
+  wp_stop "${wp_mem_pid:-}"
+  wp_mem_pid=
   [ -n "${1:-}" ] || return 0
   wp_group_alive "$1" || return 0
   echo "dist worker: ending what the work left running (process group $1)" >&2
@@ -224,6 +278,9 @@ wp_holder_clear() {
 # pipes is gone -- every batch would come back up to DIST_ALIVE_EVERY late.
 wp_work_begin() {
   local state=$1 main=$$
+  wp_peak_file="$state/peak.$$"
+  # One work per checkout at a time: any other peak file is a killed one's.
+  rm -f "$state"/peak.*
   wp_holder "$state" "$2"
   touch -c "$state/lock" 2>/dev/null
   (
@@ -240,8 +297,27 @@ wp_work_begin() {
   wp_heartbeat=$!
 }
 
+# Ends this script's background helper $1 (heartbeat, sampler) and waits
+# for it, so bash 3.2 (macOS) prints no "Terminated" line for it.
+wp_stop() {
+  [ -n "${1:-}" ] || return 0
+  kill "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+  return 0
+}
+
 # The end of wp_work_begin, whichever way the work ended.
 wp_work_end() {
-  [ -z "${wp_heartbeat:-}" ] || kill "$wp_heartbeat" 2>/dev/null
+  local peak over
+  wp_stop "${wp_heartbeat:-}"
+  wp_stop "${wp_mem_pid:-}"
+  wp_mem_pid=
+  if [ -n "${wp_peak_file:-}" ]; then
+    over=$(cat "$wp_peak_file.over" 2>/dev/null || true)
+    peak=$(cat "$wp_peak_file" 2>/dev/null || true)
+    [ -z "$over" ] || echo "$WP_OVER_CAP $over" >&2 2> /dev/null
+    [ -z "$peak" ] || echo "$WP_PEAK $peak" >&2 2> /dev/null
+    rm -f "$wp_peak_file" "$wp_peak_file.over"
+  fi
   wp_holder_clear "$1"
 }

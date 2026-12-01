@@ -67,6 +67,18 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     );
   }
 
+  /// 图片双页（spread）文档的 `spreadReady`：它这次导航的落地回执，代际判据同
+  /// [_acceptRestoreComplete]。
+  void _acceptSpreadReady({required int reportedGeneration}) {
+    if (!mounted) return;
+    _dispatchPosition(
+      RestoreCompleted(
+        reportedGeneration: reportedGeneration,
+        surface: RestoreSurface.spread,
+      ),
+    );
+  }
+
   /// gap-readerjs1-2：JS 引擎初始化 / 初次恢复链同步抛出时发来的失败回执
   /// （`notifyRestoreFailed`）。代际判据同 [_acceptRestoreComplete]：晚到的旧文档
   /// 回执不能中止当前导航。当前代的失败立刻收尾，不等看门狗。
@@ -1031,11 +1043,13 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // （`onSpaceKey`，经 resolveReaderSpaceOverride 分流有声书播放/暂停 vs 翻页）。
     // 两座桥各自裹 IIFE + 幂等安装守卫，同一 document 共存互不覆盖。
     final String keyBridgeScript =
-        '${webViewKeyBridgeScript(handlerName: 'onSpreadKey', keys: spreadKeyBridgeTokens(appModel.shortcutRegistry))}\n${webViewKeyBridgeScript(handlerName: 'onSpaceKey', keys: const <String>[' '])}';
+        '${webViewKeyBridgeScript(handlerName: 'onSpreadKey', keys: spreadKeyBridgeTokens(appModel.shortcutRegistry), viaEventBridge: true)}\n${webViewKeyBridgeScript(handlerName: 'onSpaceKey', keys: const <String>[' '], viaEventBridge: true)}';
 
     final String html = buildSpreadPageHtml(
       // 调用方 [_navigateToSpread] 已在 [_beginNavigation] 里递增代际。
       navigationGeneration: _navigateGeneration,
+      // 新文档从这一刻起才是事件的合法来源。
+      documentId: _bodyJsRouter.beginDocument(),
       leftUrl: leftUrl,
       rightUrl: rightUrl,
       swipeDistThreshold: swipeThresholds.dist,

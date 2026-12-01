@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// BUG-1280 守卫：从书架打开书后自动切进「双页漫画」（spread）展开，就再也唤不出
 /// 底栏、退不出这本书。
@@ -38,6 +39,7 @@ void main() {
     const String leftUrl = 'fushi.local/OEBPS/img/left.png';
     const String rightUrl = 'fushi.local/OEBPS/img/right.png';
     final String html = buildSpreadPageHtml(
+      documentId: 1,
       navigationGeneration: 1,
       leftUrl: leftUrl,
       rightUrl: rightUrl,
@@ -49,7 +51,7 @@ void main() {
     test('图片以外的点击有专桥回传 Dart', () {
       expect(
         html,
-        contains("callHandler('$kEmptyTapBridge')"),
+        contains("fushiBridge.emit('$kEmptyTapBridge')"),
         reason: 'spread 页没有这条桥就没有任何唤出底栏的手势 → 退不出书',
       );
       expect(
@@ -60,7 +62,9 @@ void main() {
     });
 
     test('点在图片上仍走图片查看器，不误报成空白点（位置断言）', () {
-      final int bridgeIdx = html.indexOf("callHandler('$kEmptyTapBridge')");
+      final int bridgeIdx = html.indexOf(
+        "fushiBridge.emit('$kEmptyTapBridge')",
+      );
       final int guardIdx = html.indexOf("tagName === 'IMG'");
       expect(guardIdx, greaterThan(0), reason: '缺少 IMG 短路');
       expect(
@@ -70,7 +74,7 @@ void main() {
       );
       expect(
         html,
-        contains("callHandler('onImageTap'"),
+        contains("fushiBridge.emit('onImageTap'"),
         reason: '点图片查看原图是既有行为，不得被本次修复吃掉',
       );
     });
@@ -108,9 +112,9 @@ void main() {
     });
 
     test('空白桥与 spreadReady 就绪门控互不干扰 (TODO-1229 不回退)', () {
-      expect(html, contains("callHandler('spreadReady', 1)"));
+      expect(html, contains("fushiBridge.emit('spreadReady', 1)"));
       expect(html, contains('function signalReady'));
-      expect("callHandler('spreadReady', 1)".allMatches(html).length, 1);
+      expect("fushiBridge.emit('spreadReady', 1)".allMatches(html).length, 1);
     });
   });
 
@@ -118,12 +122,8 @@ void main() {
     final String source = readReaderPageSource();
 
     test('注册了 $kEmptyTapBridge 处理器，且无条件翻转底栏 + 夺回焦点', () {
-      final int idx = source.indexOf("handlerName: '$kEmptyTapBridge'");
-      expect(idx, greaterThan(0), reason: 'JS 发了桥而 Dart 不接 = 桥是死的');
-      // 切到下一个 handler 注册为止，只看本处理器函数体。
-      final int end = source.indexOf('addJavaScriptHandler', idx + 1);
-      expect(end, greaterThan(idx));
-      final String body = source.substring(idx, end);
+      // JS 发了桥而 Dart 不接 = 桥是死的；只看正文 router 里该事件的落地处。
+      final String body = readerJsEventCaseBody(source, 'ReaderSpreadTapEmpty');
 
       expect(
         body,
@@ -144,11 +144,7 @@ void main() {
     });
 
     test('点图片路径夺回阅读焦点，ESC 仍能退出', () {
-      final int idx = source.indexOf("handlerName: 'onImageTap'");
-      expect(idx, greaterThan(0));
-      final int end = source.indexOf('addJavaScriptHandler', idx + 1);
-      expect(end, greaterThan(idx));
-      final String body = source.substring(idx, end);
+      final String body = readerJsEventCaseBody(source, 'ReaderImageTap');
 
       expect(
         body,
@@ -177,7 +173,7 @@ void main() {
       );
 
       final int guardIdx = body.indexOf('if (_spreadDocumentLoaded)');
-      final int injectIdx = body.indexOf('readerEngineSource(');
+      final int injectIdx = body.indexOf('ReaderEngineBundle.source(');
       expect(guardIdx, greaterThan(0), reason: '守卫必须是真分支，不是提一嘴的注释');
       expect(injectIdx, greaterThan(0), reason: '正文引擎注入点没了，本守卫需要跟着重写');
       expect(guardIdx, lessThan(injectIdx), reason: '守卫必须在注入之前，放在后面等于没有');

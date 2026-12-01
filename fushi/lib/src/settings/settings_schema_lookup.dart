@@ -52,6 +52,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 void _showSettingsSnackBar(SettingsContext settingsContext, String message) {
   final BuildContext ctx = settingsContext.context;
@@ -518,7 +519,8 @@ SettingsDestination _buildLookupPopupDestination() {
             subtitle: t.reader_popup_scroll_dismiss_hint,
             icon: Icons.swap_vert_outlined,
             visible: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.readerViewMode == 'continuous',
+                settingsContext.readerSource.readerViewMode ==
+                ReaderViewMode.continuous,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 20),
             value: (SettingsContext settingsContext) =>
                 settingsContext.readerSource.dismissPopupOnScroll,

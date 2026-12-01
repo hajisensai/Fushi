@@ -2,8 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2711：VN 拆屏判据认「字形墨迹落在内容盒内」，flex 居中却认段落 margin 盒。
@@ -20,7 +21,7 @@ void main() {
   late String centerBody;
 
   setUpAll(() {
-    shell = ReaderVisualNovelScripts.vnShellScript();
+    shell = readerEngineModeJs(ReaderViewMode.vn);
     final String method = methodBody(
       shell,
       'centerScreenInk: function(content)',

@@ -101,7 +101,7 @@ void main() {
         ),
       );
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('itest smart subtitle mask'),

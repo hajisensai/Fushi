@@ -18,6 +18,7 @@ import 'seek_landing_guess.dart';
 import 'storage_write_access.dart';
 import 'sync_stage_error_boundary.dart';
 import 'tree_bytes_via_storage_walk.dart';
+import 'video_rows_via_intake.dart';
 
 /// 全部规则的账。`lib/src/rules.dart` 的规则类各持其中一份，门校验两边一一对应。
 List<RuleLedger> fushiLedgers() => <RuleLedger>[
@@ -40,4 +41,5 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   RawPrefAccessLedger.ledger,
   ReaderPositionWriters.ledger,
   TreeBytesWalks.ledger,
+  VideoRowsViaIntake.ledger,
 ];

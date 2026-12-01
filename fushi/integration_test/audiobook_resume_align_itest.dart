@@ -133,7 +133,7 @@ const String _kViewportProbeJs = r'''
   var details = '';
   try { details = window.fushiProgressDetails ? String(window.fushiProgressDetails()) : 'no-fn'; } catch (e) { details = 'err:' + e; }
   var p = -1;
-  try { p = r && r.calculateProgress ? r.calculateProgress() : -1; } catch (e) { p = 'err:' + e; }
+  try { p = r ? r.calculateProgress() : -1; } catch (e) { p = 'err:' + e; }
   return JSON.stringify({
     innerW: window.innerWidth, innerH: window.innerHeight,
     clientW: document.documentElement.clientWidth, clientH: document.documentElement.clientHeight,
