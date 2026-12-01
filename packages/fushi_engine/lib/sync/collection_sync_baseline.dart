@@ -27,5 +27,7 @@ Future<void> writeCollectionsSyncBaselineMs(
   FushiDatabase db,
   SyncChannelScope scope,
   int ms,
-) =>
-    db.putPrefStateRow(scope.key(kCollectionsSyncBaselineMsKey), ms.toString());
+) => db.putPrefRowUnstamped(
+  scope.key(kCollectionsSyncBaselineMsKey),
+  ms.toString(),
+);

@@ -448,10 +448,10 @@ class SyncRepository {
   Future<void> setRootFolderId(SyncChannelScope scope, String? id) async {
     final String key = scope.key(_keyRootFolderId);
     if (id == null) {
-      await _db.deletePrefStateRows(<String>[key]);
+      await _db.deletePrefs(<String>[key]);
       return;
     }
-    await _db.putPrefStateRow(key, id);
+    await _db.putPrefRowUnstamped(key, id);
   }
 
   Future<Map<String, String>> getFolderCache(SyncChannelScope scope) async {
@@ -464,7 +464,10 @@ class SyncRepository {
     SyncChannelScope scope,
     Map<String, String> cache,
   ) async {
-    await _db.putPrefStateRow(scope.key(_keyFolderCache), jsonEncode(cache));
+    await _db.putPrefRowUnstamped(
+      scope.key(_keyFolderCache),
+      jsonEncode(cache),
+    );
   }
 
   /// [scope] 通道的云盘内容判型缓存（`CloudLegacyMangaSniffer`）；没有或损坏返回空表。
@@ -489,14 +492,14 @@ class SyncRepository {
     SyncChannelScope scope,
     Map<String, Object?> entries,
   ) async {
-    await _db.putPrefStateRow(
+    await _db.putPrefRowUnstamped(
       scope.key(_keyContentSniffCache),
       jsonEncode(entries),
     );
   }
 
   Future<void> clearFolderCache(SyncChannelScope scope) async {
-    await _db.deletePrefStateRows(<String>[
+    await _db.deletePrefs(<String>[
       scope.key(_keyRootFolderId),
       scope.key(_keyFolderCache),
     ]);
@@ -516,7 +519,7 @@ class SyncRepository {
         scope.key(_keyFolderCache),
       ],
     ];
-    await _db.deletePrefStateRows(keys);
+    await _db.deletePrefs(keys);
   }
 
   /// 一次性清理解耦前的**全局** folder 缓存键（BUG-1576 迁移）。
@@ -530,7 +533,7 @@ class SyncRepository {
   ///
   /// 幂等：键已不存在时是 no-op。
   Future<void> migrateFolderCacheToPerChannel() async {
-    await _db.deletePrefStateRows(<String>[_keyRootFolderId, _keyFolderCache]);
+    await _db.deletePrefs(<String>[_keyRootFolderId, _keyFolderCache]);
   }
 
   // ── Sync settings ─────────────────────────────────────────────────
@@ -2073,13 +2076,14 @@ class SyncRepository {
       policy: PrefPolicy.local,
       kind: PrefKind.state,
     ),
-    // 主进程此刻打开的作品会话（值是本库自增配置 id，只给本机弹窗进程镜像用）。
-    // 主进程此刻打开的作品会话（发给弹窗进程镜像）：与 active_profile_id 同族。
+    // 主进程此刻打开的作品会话（值是本库自增配置 id，发给本机弹窗进程镜像）：策略与
+    // active_profile_id 同族。弹窗进程从**自己的偏好缓存**读它（`mirrorMainProcessWorkSession`），
+    // 只能靠 `prefs_version` 看到变化，所以类别是跨进程状态、写入抬水位。
     PrefKey<String>(
       kWorkProfileSessionPrefKey,
       defaultValue: '',
       policy: PrefPolicy.local,
-      kind: PrefKind.state,
+      kind: PrefKind.crossProcessState,
     ),
     // 「本版新内容」看到哪个版本：描述这台设备装过的包，跟去别的设备会误判。
     // 「本版新内容」看到哪个版本：描述本机装过的包，与新手引导标志同族。
@@ -3045,6 +3049,25 @@ class SyncRepository {
           policy: PrefPolicy.local,
           kind: PrefKind.state,
         ),
+    // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelSyncStateBases]）：只把类别登记
+    // 成状态（写入不抬 `prefs_version`，同步一轮不让弹窗进程整表重载），策略照登记前的
+    // 生效策略（未登记起算 + `sync_` 形状兜底 = profileUnsynced），各通道判定不变。
+    for (final String base in _perChannelSyncStateBases)
+      for (final SyncChannelScope scope in SyncChannelScope.all)
+        PrefKey.untyped(
+          scope.key(base),
+          policy: PrefPolicy.profileUnsynced,
+          kind: PrefKind.state,
+        ),
+  ];
+
+  /// 按通道分槽、每轮同步都写、但不在设备本地清单里的状态键基名（见 [prefKeyDefs]
+  /// 末尾）：冷却戳（解耦前就随备份恢复，见 [_perChannelDeviceLocalBases]）与云盘目录
+  /// 缓存。
+  static const List<String> _perChannelSyncStateBases = <String>[
+    _keyLastSyncMs,
+    _keyRootFolderId,
+    _keyFolderCache,
   ];
 
   // ── Helpers ───────────────────────────────────────────────────────
@@ -3058,12 +3081,12 @@ class SyncRepository {
   }
 
   Future<void> _deleteKey(String key) async {
-    await _db.deletePrefStateRows(<String>[key]);
+    await _db.deletePrefs(<String>[key]);
   }
 
   Future<String?> _getStringOrNull(String key) => _db.getPref(key);
 
   Future<void> _setString(String key, String value) async {
-    await _db.putPrefStateRow(key, value);
+    await _db.putPrefRowUnstamped(key, value);
   }
 }

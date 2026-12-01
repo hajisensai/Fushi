@@ -1178,7 +1178,7 @@ mixin _FushiDbContentMisc
       ...wholeKeys,
       ...episodeKeys,
     ], _kVideoDeleteChunkSize)) {
-      await self.deletePrefStateRows(chunk);
+      await self.deletePrefs(chunk);
     }
   }
 
@@ -1346,7 +1346,7 @@ mixin _FushiDbContentMisc
     final List<PreferenceRow> coverage = await self.getPrefRowsByPrefix(
       kVideoWatchCoveragePrefPrefix,
     );
-    await self.deletePrefStateRows(<String>[
+    await self.deletePrefs(<String>[
       for (final PreferenceRow row in coverage) row.key,
     ]);
     if (!await legacyStatsVisibleTo(profileId)) return;

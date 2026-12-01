@@ -15,6 +15,22 @@ mixin _FushiDbPrefsMedia
   // ── preferences helpers ─────────────────────────────────────────
   PrefsCore? _prefsCore;
 
+  /// 见 [FushiDatabase.prefRegistry]。
+  PrefKeyRegistry? get prefRegistry;
+
+  /// 写 [keys] 这一组要不要抬跨进程水位 `prefs_version`：组里只要有一个键按类别要抬
+  /// （[PrefKeyRegistry.signalsOtherProcesses]；没有登记表 = 全按未登记的设置算）就抬
+  /// 一次。版本键自己不算：直写版本键（同步 / 备份回放持久化的计数）不能在自己的值上
+  /// 再抬。下面**每个**偏好写入口（含删除）都经它决定，调用方不挑「这次抬不抬」。
+  bool _signalsOtherProcesses(Iterable<String> keys) {
+    final PrefKeyRegistry? registry = prefRegistry;
+    return keys.any(
+      (String key) =>
+          key != FushiDatabase.prefsVersionKey &&
+          (registry == null || registry.signalsOtherProcesses(key)),
+    );
+  }
+
   /// 本连接的偏好缓存：进程内读偏好的唯一入口（见 [PrefsCore]）。下面每个偏好写入口都在
   /// 事务体里、语句执行之后登记改过的行（[_recordPrefWrite]），最外层事务提交后整批报告给
   /// 它，所以经哪个入口写都不会留下第二份过期副本。没人取过它的连接（后台 isolate 的只写
@@ -97,38 +113,47 @@ mixin _FushiDbPrefsMedia
   }
 
   /// 不经 [setPref] 系入口、直接对 `preferences` 行下语句的库内代码的唯一通道：[write] 在
-  /// 事务里执行，执行完把 [rows]（值为 null = 删除）登记进这次事务的提交报告。绕开它的
-  /// 直写不会进 [prefsCore]（守卫 `prefs_single_cache_guard_test` 按文件钉住）。
+  /// 事务里执行，执行完把 [rows]（值为 null = 删除）登记进这次事务的提交报告，并按键类别
+  /// 抬 `prefs_version`。绕开它的直写不会进 [prefsCore]（守卫
+  /// `prefs_single_cache_guard_test` 按文件钉住）。
   Future<void> writePrefRowsDirect(
     Map<String, String?> rows,
     Future<void> Function() write,
   ) => transaction(() async {
     await write();
+    if (_signalsOtherProcesses(rows.keys)) await _bumpPrefsVersion();
     _recordPrefWrite(rows);
   });
 
-  /// `preferences` 表里的**状态行**（同步游标、远端目录缓存、设备清单这类不是用户设置的
-  /// KV）的写入口：与 [setPref] 的区别只有不抬 `prefs_version`（它们变了不该让别的进程整表
-  /// 重读）、不动 LWW 戳。照样进提交报告，所以本连接的 [prefsCore] 里不会留一份过期的行。
-  Future<void> putPrefStateRow(String key, String value) =>
+  /// 不动 LWW 戳的写入口（同步游标、远端目录缓存、同步后端配置这类不参与跨设备 LWW 的
+  /// 行）：与 [setPref] 的区别只有新插入的行戳为 0、已有行保留原戳。抬不抬 `prefs_version`
+  /// 与别的入口一样按键类别。照样进提交报告，本连接的 [prefsCore] 里不会留一份过期的行。
+  Future<void> putPrefRowUnstamped(String key, String value) =>
       transaction(() async {
         await into(preferences).insertOnConflictUpdate(
           PreferencesCompanion.insert(key: key, value: value),
         );
+        if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
         _recordPrefWrite(<String, String?>{key: value});
       });
 
-  /// 删一批状态行（见 [putPrefStateRow]）；空集合不开事务。
-  Future<void> deletePrefStateRows(Iterable<String> keys) async {
+  /// 一个事务删掉一批键，按键类别抬一次 `prefs_version`；空集合不开事务。
+  Future<void> deletePrefs(Iterable<String> keys) async {
     final List<String> rows = keys.toList(growable: false);
     if (rows.isEmpty) return;
     await transaction(() async {
       await (delete(preferences)..where((t) => t.key.isIn(rows))).go();
+      if (_signalsOtherProcesses(rows)) await _bumpPrefsVersion();
       _recordPrefWrite(<String, String?>{
         for (final String key in rows) key: null,
       });
     });
   }
+
+  /// 偏好快照被整体换掉（切 Profile）时告诉别的进程「整表重载」：无条件抬一次
+  /// `prefs_version`。逐键写入口只按键类别抬，换进来的快照可能一个设置键都没写（空快照、
+  /// 只删不写、与当前值全同），这一次替换本身仍然要让别的进程重新对账。
+  Future<void> signalPrefsSnapshotReplaced() => transaction(_bumpPrefsVersion);
 
   Future<String?> getPref(String key) async {
     final q = select(preferences)..where((t) => t.key.equals(key));
@@ -352,17 +377,12 @@ mixin _FushiDbPrefsMedia
           onConflict: _keepStampIfUnchanged,
         );
       }
-      // Bump the cross-process change signal once for the whole group (it is a
-      // change *signal*, not a per-key counter). Skip when the group only
-      // carries the version key itself (a direct write of it — e.g. a
-      // sync/backup restore replaying the persisted counter — must NOT
-      // recursively bump on top of its own value, which would double-count and
-      // break monotonic alignment).
-      if (entries.keys.any(
-        (String key) => key != FushiDatabase.prefsVersionKey,
-      )) {
-        await _bumpPrefsVersion();
-      }
+      // Bump the cross-process change signal at most once for the whole group
+      // (it is a change *signal*, not a per-key counter), and only when some
+      // key's class asks for it (F5 step 1: [_signalsOtherProcesses] — app
+      // state such as playback positions does not make other processes reload,
+      // and the version key itself never bumps on top of its own value).
+      if (_signalsOtherProcesses(entries.keys)) await _bumpPrefsVersion();
       _recordPrefWrite(entries, ticket);
     });
   }
@@ -379,15 +399,17 @@ mixin _FushiDbPrefsMedia
   ///
   /// Same BUG-906 (A) invariant as [setPref]: the business writes and the bump
   /// land together, so no reader ever pairs a new value with a stale version.
-  /// The bump happens once for the whole group (it is a change *signal*, not a
-  /// per-key counter) and is skipped when the group only carries the version
-  /// key itself. An empty map is a no-op — no transaction, no bump.
+  /// The bump happens at most once for the whole group (it is a change
+  /// *signal*, not a per-key counter) and only when some key's class asks for
+  /// it ([_signalsOtherProcesses]). An empty map is a no-op — no transaction,
+  /// no bump.
   Future<void> setPrefs(Map<String, String> entries) =>
       _setPrefs(entries, null);
 
   /// Atomically replaces one preference only while its raw persisted value is
-  /// still [expectedValue]. A successful non-version write advances
-  /// [FushiDatabase.prefsVersionKey] in the same transaction; a failed comparison changes
+  /// still [expectedValue]. A successful write advances
+  /// [FushiDatabase.prefsVersionKey] in the same transaction when the key's
+  /// class asks for it ([_signalsOtherProcesses]); a failed comparison changes
   /// neither row.
   ///
   /// This is the DB-level primitive for migrations that start from a cached
@@ -414,9 +436,7 @@ mixin _FushiDbPrefsMedia
                 ),
               );
       if (updated != 1) return false;
-      if (key != FushiDatabase.prefsVersionKey) {
-        await _bumpPrefsVersion();
-      }
+      if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
       _recordPrefWrite(<String, String?>{key: newValue});
       return true;
     });
@@ -450,9 +470,7 @@ mixin _FushiDbPrefsMedia
         updateKind: UpdateKind.insert,
       );
       if (inserted != 1) return false;
-      if (key != FushiDatabase.prefsVersionKey) {
-        await _bumpPrefsVersion();
-      }
+      if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
       _recordPrefWrite(<String, String?>{key: value});
       return true;
     });
@@ -465,9 +483,9 @@ mixin _FushiDbPrefsMedia
   /// [setPref]) to avoid re-entering the recursion guard above.
   ///
   /// BUG-906 (A): this read-modify-write is NOT atomic on its own. It MUST be
-  /// called from within an enclosing transaction — which every caller
-  /// ([setPref] / [setPrefs] / [compareAndSetPref] / [setPrefIfNewer] /
-  /// [insertPrefIfAbsent]) provides — so that drift's
+  /// called from within an enclosing transaction — which every caller (the
+  /// write entries above and below, gated by [_signalsOtherProcesses], and
+  /// [signalPrefsSnapshotReplaced]) provides — so that drift's
   /// single-writer transaction lock serializes the read+write against every
   /// other pref write. Called bare (outside a transaction) it can lose
   /// increments under concurrency; do not add such a caller.
@@ -501,8 +519,9 @@ mixin _FushiDbPrefsMedia
   ///    book this device has never renamed still picks up the peer's name even
   ///    when the peer sends stamp 0.
   ///
-  /// Bumps the cross-process prefs version exactly when it writes, so a popup /
-  /// second process re-reads instead of serving a stale cached name.
+  /// Bumps the cross-process prefs version when it writes a key whose class
+  /// asks for it, so a popup / second process re-reads instead of serving a
+  /// stale cached name.
   Future<bool> setPrefIfNewer(
     String key,
     String value, {
@@ -520,9 +539,7 @@ mixin _FushiDbPrefsMedia
           updatedAt: Value<int>(updatedAt),
         ),
       );
-      if (key != FushiDatabase.prefsVersionKey) {
-        await _bumpPrefsVersion();
-      }
+      if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
       _recordPrefWrite(<String, String?>{key: value});
       return true;
     });
@@ -619,6 +636,7 @@ mixin _FushiDbPrefsMedia
   Future<void> _deletePref(String key, PrefWriteTicket? ticket) =>
       transaction(() async {
         await (delete(preferences)..where((t) => t.key.equals(key))).go();
+        if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
         _recordPrefWrite(<String, String?>{key: null}, ticket);
       });
 

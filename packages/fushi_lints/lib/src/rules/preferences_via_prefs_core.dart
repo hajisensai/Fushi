@@ -125,7 +125,7 @@ class PreferencesViaPrefsCoreRule extends RatchetedRule {
     "Don't touch the preferences table outside the preference entry ({0}): {1}",
     correctionMessage:
         'Read and write preferences through FushiDatabase.getPref / '
-        'getPrefsByPrefix / setPref / putPrefStateRow / deletePrefStateRows / '
+        'getPrefsByPrefix / setPref / putPrefRowUnstamped / deletePrefs / '
         'writePrefRowsDirect / watchPref* (database_prefs_media.part.dart), or '
         'through PrefsCore (appPrefsCore(db) / prefsRepo / prefProvider). Read '
         'preferences directly after initialisation instead of branching on the '

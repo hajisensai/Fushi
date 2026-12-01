@@ -34,7 +34,7 @@ abstract final class PreferencesViaPrefsCore {
   static const String readyCheck = 'ready-check';
 
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /
-  /// `setPref` 系 / `putPrefStateRow` / `deletePrefStateRows` / `writePrefRowsDirect` /
+  /// `setPref` 系 / `putPrefRowUnstamped` / `deletePrefs` / `writePrefRowsDirect` /
   /// 变化信号 `watchPref*`）与 `PrefsCore` 的持久层适配都在这一个文件里。
   static const String entry =
       'packages/fushi_core/lib/src/database/database_prefs_media.part.dart';
