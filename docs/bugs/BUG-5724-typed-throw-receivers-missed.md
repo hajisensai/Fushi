@@ -50,3 +50,9 @@
   - 作用域：插件挂到全部纯 Dart 包（新挂 `fushi_cli`、`fushi_compute`、`fushi_corpus`、`fushi_ffi_view`、`fushi_p2p`、
     `fushi_srs`、`fushi_torrent`、`fushi_web_core`），规则作用域同步加上；Flutter 插件包没挂（它们的 `lib/` 现在没有
     StateError 接收方，挂载要另过插件包的解析）。
+  - 复审：泛型使用的类型实参（显式写出的与**推断得出的**一样算）是 `StateError` 时，按被调方声明签名分接收方 /
+    生产方——对应类型形参出现在回调的参数位置（`future.onError((StateError e, st) => …)`），或不出现在任何值形参里
+    （`whereType<StateError>()`、`const Filter<StateError>()`、`Filter<StateError>.new`、点简写 `.new()`、
+    `extends Filter<StateError>`、扩展覆盖 `G<StateError>(x)`）才算接收方；直接作为值形参类型的
+    （`Box(StateError('x'))`、`Future.value(…)`、`List.filled(1, …)`）与只在回调返回位置的（`xs.map((x) => StateError(…))`）
+    是生产方，不算。变量 / 字段 / 参数 / 返回值上的**类型标注**（`Catcher<StateError> c`）不算接收方。

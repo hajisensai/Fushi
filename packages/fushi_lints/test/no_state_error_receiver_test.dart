@@ -198,6 +198,68 @@ Catcher<StateError>? f(Catcher<StateError> c) {
 }
 ''');
       },
+      'producerTypeArguments_clean': (NoStateErrorReceiverTest t) async {
+        // 类型形参直接是值形参类型 / 只在回调返回位置：拿进 / 造出 StateError 值，不是接收方。
+        await t.assertNoDiagnostics('''
+class Box<T> {
+  Box(this.v);
+  final T v;
+}
+
+Object a() => Box(StateError('x'));
+
+Future<Object> b() => Future.value(StateError('x'));
+
+Iterable<Object> c(List<int> xs) => xs.map((int x) => StateError('\$x'));
+
+List<Object> d() => List.filled(1, StateError('x'));
+''');
+      },
+      'constructorTearOff_dotShorthand_extends_reported':
+          (NoStateErrorReceiverTest t) async {
+            const String src = '''
+class Filter<E extends Object> {
+  const Filter();
+  bool test(Object e) => e is E;
+}
+
+Filter<StateError> Function() a() => Filter<StateError>.new;
+
+Filter<StateError> b() => .new();
+
+class StateFilter extends Filter<StateError> {}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'StateError', occurrence: 1),
+              t.lintAt(src, 'new', occurrence: 1),
+              t.lintAt(src, 'StateError', occurrence: 3),
+            ]);
+          },
+      'extensionOverride_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+extension G<T extends Object> on Object {
+  bool matches() => this is T;
+}
+
+bool a(Object e) => G<StateError>(e).matches();
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+        ]);
+      },
+      'cascade_and_implicitTearOff_reported':
+          (NoStateErrorReceiverTest t) async {
+            const String src = '''
+List<Object> a(List<Object> xs) => xs..whereType<StateError>();
+
+Iterable<StateError> Function() b(List<Object> xs) => xs.whereType;
+''';
+            // 返回类型标注里的 StateError 不算；隐式实例化的 tear-off 报在 `xs.whereType` 上。
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'StateError'),
+              t.lintAt(src, 'xs.whereType'),
+            ]);
+          },
       'typedException_subclass_and_throw_clean':
           (NoStateErrorReceiverTest t) async {
             // 接具体异常、接 StateError 的具名子类（带名字的契约）、抛 StateError、同名的别的类都不算。
