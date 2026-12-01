@@ -406,6 +406,508 @@ KeyEventResult _backOnRootRoute(NavigatorState nav) {
   return KeyEventResult.handled;
 }
 
+/// BUG-1266：吞掉**没有任何处理器认领**且带系统兜底的手柄键，阻断 Android 的
+/// `Generic.kcm` fallback 合成第二个键。
+///
+/// Android 的 `Generic.kcm` 为游戏手柄的 `BUTTON_B` 定义了 `fallback BACK`：当 app
+/// 的 view 层不消费 `KEYCODE_BUTTON_B` 时，系统会**另外合成一个 `KEYCODE_BACK`** 派发
+/// 下来。那条兜底路径完全绕过 Fushi 的快捷键注册表，于是：
+///   * 用户把「返回」改绑到 RB 后，B 仍然退出页面（改键在 B 上根本是假的）；
+///   * 页面尚未拿到键盘焦点时（如视频页首帧未就绪），B 连页面自己的绑定都还没轮到，
+///     就被系统直接判成返回——用户「进视频想回退两句，结果一路退回桌面」正是它。
+/// 把 B 在最外层就地消费，等于把「B 是不是返回键」的决定权完整交回注册表：绑了
+/// globalBack 就在上面的 [_handleGlobalBack] 里 pop（默认绑定，行为不变），改绑走了
+/// 就静默无操作，绝不再有第二条隐形返回路径。
+///
+/// B 不是唯一有系统兜底的键。AOSP `Generic.kcm`（2026-09 对照原文核对）给每个手柄
+/// 键都定义了 fallback，之前「X/Y/Start/Select 没有 fallback」的说法是错的：
+///   * `BUTTON_B` → BACK；
+///   * `BUTTON_X` → **DEL**、`BUTTON_Y` → **SPACE**：没人认领的 X/Y 会在聚焦的文本框里
+///     退格删字 / 打出空格（搜索框里按 Y 多一个空格、按 X 少一个字）；
+///   * `BUTTON_START` / `BUTTON_THUMBL` / `BUTTON_THUMBR` → DPAD_CENTER：没绑定的
+///     Start / L3 / R3 会「确认」当前焦点控件；`BUTTON_SELECT` → MENU；
+///   * `BUTTON_A` → DPAD_CENTER（= 确认焦点控件），是有益能力，**保留**；
+///   * `BUTTON_MODE`（Xbox 键）→ HOME：与系统「Guide 键回桌面」惯例一致，**放行**；
+///   * LB / RB / LT / RT 与 D-pad 没有 fallback：肩键扳机吞不吞等价，D-pad 仍需放行
+///     给方向焦点移动，绝不能在此吞掉。
+/// 于是策略统一为：**没绑定的手柄键 = 无操作**，只保留 A 的确认与 Mode 的回桌面。
+///
+/// DOWN / UP / REPEAT 三个边沿都要消费：Android 的兜底动作（BACK 等）实际发生在
+/// **ACTION_UP**，只吞按下边沿会让抬起边沿照样合成出兜底键，等于没修。
+///
+/// 判据独立成可单测的纯函数，让「吞哪些键」这条边界有直接断言，而不是只能从
+/// widget 行为反推。
+@visibleForTesting
+bool gamepadSystemFallbackMustBeSwallowed(KeyEvent event) {
+  switch (GamepadButton.fromKeyEvent(event)) {
+    case GamepadButton.b:
+    case GamepadButton.x:
+    case GamepadButton.y:
+    case GamepadButton.start:
+    case GamepadButton.select:
+    case GamepadButton.thumbLeft:
+    case GamepadButton.thumbRight:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/// Desktop window-level fullscreen toggle for the remappable
+/// [ShortcutAction.globalToggleFullscreen] key (TODO-1093). Distinct from the
+/// video player's own [ShortcutAction.videoToggleFullscreen] (which only toggles
+/// the video surface): this flips the whole app window between fullscreen and
+/// windowed via [WindowManager.setFullScreen], reading the current state the same
+/// way [DesktopWindowPlacement.saveCurrentBoundsNow] does
+/// ([WindowManager.isFullScreen]). Only meaningful on desktop (Windows / macOS /
+/// Linux) where a native window exists; on mobile there is no such window, so the
+/// binding resolves but the toggle is a no-op (guarded by
+/// [desktopWindowFullscreenSupported]).
+///
+/// Resolution is synchronous so [Focus.onKeyEvent] can return a [KeyEventResult]
+/// immediately; the actual (async) [WindowManager] round-trip is fired
+/// unawaited only after the key is confirmed bound to globalToggleFullscreen.
+KeyEventResult _handleGlobalToggleFullscreen(KeyEvent event) {
+  if (event is! KeyDownEvent) return KeyEventResult.ignored;
+  // Bound but no desktop window (mobile): consume the key (it is intentionally
+  // assigned) but do nothing — there is no window to toggle.
+  if (desktopWindowFullscreenSupported) {
+    unawaited(_toggleWindowFullscreen());
+  }
+  return KeyEventResult.handled;
+}
+
+/// 「呼出 AI 助手」（[ShortcutAction.globalOpenAiAssistant]，spec D4 ②）的执行面：
+/// 打开 AI 浮层并返回「这次按键是否被认领」。AI 模块关着 / 导航还没起来时返回
+/// false，按键照常冒泡（不做「绑了键却吞掉」的黑洞）。装配在 `main.dart`
+/// （`openAiAgentFromShortcut`）；测试直接注入。
+typedef GlobalOpenAiAssistant = bool Function();
+
+/// 「打开待发卡片」（[ShortcutAction.globalOpenPendingCards]，应用内反馈 OElRvCndxk）的
+/// 执行面：在主导航器上推待发卡片列表，返回「这次按键是否被认领」（导航还没起来时
+/// false，按键照常冒泡）。装配在 `main.dart`，与「已加入待发队列」提示上的「查看队列」
+/// 同一个落点；测试直接注入。
+typedef GlobalOpenPendingCards = bool Function();
+
+/// app 根「直接做一件事」的 global 动作（窗口全屏、呼出 AI 助手、打开待发卡片）的唯一
+/// 执行体，键盘 / Android 手柄键事件（[_handleGlobalCommand]）、鼠标
+/// （[_executeGlobalMouseAction]）、桌面手柄（`GamepadService.runGlobalCommand`，main.dart
+/// 装上）三条入口共用。返回是否认领：执行面没装 / 不认领（AI 模块关着）时 false，调用方
+/// 让按键照常往下走；不是这类动作也 false。全屏在没有桌面窗口的平台照样认领、只是不做事
+/// （键是用户有意分配的，与 [_handleGlobalToggleFullscreen] 同口径）。
+bool runGlobalCommandAction(
+  ShortcutAction? action, {
+  GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
+}) {
+  switch (action) {
+    case ShortcutAction.globalToggleFullscreen:
+      if (desktopWindowFullscreenSupported) {
+        unawaited(_toggleWindowFullscreen());
+      }
+      return true;
+    case ShortcutAction.globalOpenAiAssistant:
+      return openAiAssistant?.call() ?? false;
+    case ShortcutAction.globalOpenPendingCards:
+      return openPendingCards?.call() ?? false;
+    default:
+      return false;
+  }
+}
+
+/// 键盘 / 手柄键事件解析到「呼出 AI 助手」/「打开待发卡片」时交给对应执行面
+/// （[runGlobalCommandAction]）。只认按下沿（重复沿不重开）；解析不到或执行面不认领时
+/// ignored。
+KeyEventResult _handleGlobalCommand(
+  KeyEvent event,
+  ShortcutAction action, {
+  GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
+}) {
+  if (event is! KeyDownEvent) return KeyEventResult.ignored;
+  // 改绑成裸字母时，在输入框里打这个字母是打字，不是呼出 AI / 打开列表。
+  if (keyTypesIntoFocusedTextField(event)) return KeyEventResult.ignored;
+  if (action != ShortcutAction.globalOpenAiAssistant &&
+      action != ShortcutAction.globalOpenPendingCards) {
+    return KeyEventResult.ignored;
+  }
+  return runGlobalCommandAction(
+        action,
+        openAiAssistant: openAiAssistant,
+        openPendingCards: openPendingCards,
+      )
+      ? KeyEventResult.handled
+      : KeyEventResult.ignored;
+}
+
+/// Whether the running platform has a desktop window whose fullscreen state can
+/// be toggled via [WindowManager] (mirrors [DesktopWindowPlacement] desktop gate).
+bool get desktopWindowFullscreenSupported =>
+    Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
+/// 键盘的页面滚动兜底（global scope 六件套：默认 PageUp/PageDown 整屏、↑/↓ 单步、
+/// Home/End 到顶到底）。服务所有自己没有键盘滚动语义的表面——库页 / 设置 / 统计 /
+/// 详情 / 对话框……阅读器 / 漫画 / 视频三页在更近的处理器里先消费了自己绑定的键
+/// （翻页 / 音量 / 章节），到不了这里；它们没绑的键（如视频页的 Home/End）落到这里
+/// 也只会滚它们路由里真实可见的纵向列表，没有就放行。
+///
+/// 按下沿与 OS 自动重复都接：按住 ↓ 要连续滚，与「按住方向键连续移焦」同款
+/// （[arrowFocusMoveDirection] 的理由）。
+///
+/// 三条**让位**规则，缺一条就是回归：
+///   1. 文本框聚焦 → 一律放行（↑/↓ 归光标 / 逃出单行框，Home/End 归行首行尾）；
+///   2. 触发键是方向键 → 先问焦点引擎（[arrowKeyClaimedByFocus]）：焦点在真实控件
+///      上且该方向有目标就移焦不滚；只有没目标（列表边缘 / 纯展示页 / 焦点停在
+///      兜底节点）才滚。实验性焦点导航开启且焦点已在受管控件上的情形根本到不了
+///      这里——[_handleGlobalArrowFocus] 在前面已经 handled（它的尽头同样落到滚动）；
+///   3. 弹层（对话框 / bottom sheet）里焦点还停在路由 FocusScope 上时，方向键
+///      **先让框架 bootstrap 焦点**（ignored → WidgetsApp 的 DirectionalFocusAction
+///      把焦点送进第一个按钮），而不是先滚内容：否则同一个对话框内容溢出时 ↓ 永远
+///      在滚、焦点进不了按钮，不溢出时才 bootstrap——语义随窗口高度漂移。焦点一旦
+///      落到按钮上，再按 ↓ 走规则 2，无目标时照常滚对话框内容；
+///   4. 解析到了但当前页没有任何能朝该方向滚的 Scrollable → 返回 ignored 而不是
+///      handled：纯展示页到底之后方向键也不变成黑洞。
+KeyEventResult _handleGlobalScroll(
+  GlobalKey<NavigatorState> navigatorKey,
+  KeyEvent event,
+  ShortcutAction action,
+) {
+  if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    return KeyEventResult.ignored;
+  }
+  if (focusedEditableText() != null) return KeyEventResult.ignored;
+  final PageScrollRequest? request = pageScrollRequestFor(action);
+  if (request == null) return KeyEventResult.ignored;
+  final BuildContext? focusContext =
+      FocusManager.instance.primaryFocus?.context;
+  final TraversalDirection? arrow = arrowTraversalDirection(event.logicalKey);
+  if (arrow != null) {
+    final BuildContext? arbiter = focusContext ?? navigatorKey.currentContext;
+    if (arbiter != null && arrowKeyClaimedByFocus(arbiter, arrow)) {
+      return KeyEventResult.handled;
+    }
+    if (directionalFocusOrigin() == null && _topRouteIsPopup(navigatorKey)) {
+      return KeyEventResult.ignored;
+    }
+  }
+  final bool scrolled = executePageScroll(
+    request,
+    focusContext: focusContext,
+    navigator: navigatorKey.currentState,
+  );
+  return scrolled ? KeyEventResult.handled : KeyEventResult.ignored;
+}
+
+/// app 根的**鼠标绑定兜底派发**：服务那些自己没有鼠标派发入口的表面（设置页 / 书架 /
+/// 统计页 / 对话框……）。
+///
+/// 它与键盘那条链的分工逐字对应：键盘走到最外层这个 `Focus`，说明更近的页面处理器
+/// 全都返回了 ignored；鼠标没有 ignored 可回，那个「更近的处理器已经接管」的事实由
+/// [MouseBindingDispatch] 表达——页面真派发出去时会认领这次按下，本层看到已被认领
+/// 就让路，否则同一次按下会被页面与根各派发一次（详见该类文档）。
+///
+/// 阶梯是 universal → global：与阅读器 / 漫画 / 视频三页键盘阶梯的尾段一致
+/// （页面 scope → universal → global）。两者值域不相交时先后无差别，相交（用户把同
+/// 一个键既绑「返回上一级」又绑某个 global 动作）时按与键盘相同的一侧赢。
+void _handleGlobalPointerDown(
+  BuildContext context,
+  GlobalKey<NavigatorState> navigatorKey,
+  FushiShortcutRegistry registry,
+  PointerDownEvent event,
+  GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
+) {
+  final ShortcutAction? action = resolveMouseBindingAction(
+    registry: registry,
+    buttons: event.buttons,
+    surface: ShortcutSurface.appRoot,
+  );
+  if (action == null) return;
+  bool run() => _executeGlobalMouseAction(
+    context,
+    navigatorKey,
+    action,
+    openAiAssistant,
+    openPendingCards,
+  );
+  dispatchClaimedMouseAction(
+    event,
+    run,
+    // 按住连发：只有逐行 / 整屏滚动（[mouseBindingRepeatsWhileHeld]），与键盘长按
+    // 方向键 / PageDown 连续滚动对齐。
+    onHeldRepeat: mouseBindingRepeatsWhileHeld(action)
+        ? () => context.mounted && run()
+        : null,
+  );
+}
+
+/// [ShortcutScope.global] / [ShortcutScope.universal] 三个 + 一个动作的鼠标执行体。
+///
+/// 每个分支都复用该动作**键盘/手柄通道已有的**落地方式，不新造第二套语义：
+///   · [ShortcutAction.globalBack] → [Navigator.maybePop]（与 [_handleGlobalBack] 同）；
+///   · [ShortcutAction.globalToggleFullscreen] → [_toggleWindowFullscreen]（与
+///     [_handleGlobalToggleFullscreen] 同，移动端无窗口时有意 no-op）；
+///   · [ShortcutAction.globalOpenAiAssistant] / [ShortcutAction.globalOpenPendingCards]
+///     → 注入的执行面（与 [_handleGlobalCommand] 同一个 [runGlobalCommandAction]）；
+///   · 页面滚动六件套（[ShortcutAction.globalScrollPageUp] 等）→ 与键盘 / 手柄
+///     LB/RB 完全同一个执行体 [executePageScroll]（目标解析在
+///     `FushiFocusScroll.resolveActivePageScrollable`）。
+///
+/// global scope 里只有 [ShortcutAction.globalContextMenu] 有意落在 `default` 上并返回
+/// **false**：它是「哪个鼠标键唤出右键菜单」的按钮归属声明，执行体分散在各表面自己的
+/// [ContextMenuTrigger]（那一层是更内层的 Listener，先于本兜底认领）。这里返回 false 而
+/// 不是 true 是关键——解析到却没执行的层若也认领，就会把同一按钮上其它层的合法绑定白白
+/// 挡掉。除它以外的四个动作都在上面有真执行体，故不存在「绑了没反应」的死项。
+///
+/// 返回**本次是否真的执行了**：false 时调用方不得认领这次按下（见
+/// [MouseBindingDispatch] 的两步用法），否则「解析到但没执行」会把同一按钮上其它层
+/// 的合法绑定白白挡掉。
+bool _executeGlobalMouseAction(
+  BuildContext context,
+  GlobalKey<NavigatorState> navigatorKey,
+  ShortcutAction action,
+  GlobalOpenAiAssistant? openAiAssistant,
+  GlobalOpenPendingCards? openPendingCards,
+) {
+  switch (action) {
+    case ShortcutAction.globalBack:
+      // BUG-2953：查词浮层菜单先关（同 [_handleGlobalBack]）。
+      if (LookupOverlayNavigator.popActiveMenu()) return true;
+      final NavigatorState? nav = navigatorKey.currentState;
+      if (nav == null || !nav.canPop()) return false;
+      // 键盘那条路对 Escape + 弹层有一条「让给框架」的例外（barrierDismissible
+      // 契约）。鼠标键不是 Escape，触发不了那条例外，故这里无对应分支。
+      nav.maybePop();
+      return true;
+    case ShortcutAction.globalToggleFullscreen:
+      // 移动端没有可切换的窗口：键盘那条路在这种情况下仍然 handled（键是用户有意
+      // 分配的，不该再冒泡去干别的），鼠标同口径——认领掉，只是不做事。
+      if (desktopWindowFullscreenSupported) {
+        unawaited(_toggleWindowFullscreen());
+      }
+      return true;
+    case ShortcutAction.globalOpenAiAssistant:
+    case ShortcutAction.globalOpenPendingCards:
+      // 与键盘同一个执行面；不认领（AI 模块关着 / 导航还没起来）时同一按钮上其它层的
+      // 绑定照常。
+      return runGlobalCommandAction(
+        action,
+        openAiAssistant: openAiAssistant,
+        openPendingCards: openPendingCards,
+      );
+    case ShortcutAction.globalScrollPageUp:
+    case ShortcutAction.globalScrollPageDown:
+    case ShortcutAction.globalScrollLineUp:
+    case ShortcutAction.globalScrollLineDown:
+    case ShortcutAction.globalScrollToTop:
+    case ShortcutAction.globalScrollToBottom:
+      // 鼠标没有「焦点在哪」的语义，前三级按 [context]（app 根，Navigator 之上，
+      // 查不到任何 Scrollable / PrimaryScrollController）自然落空，实际靠已登记的
+      // PageScrollRegistry 与当前路由子树兜底——与改造前的可达面只增不减。
+      return executePageScroll(
+        pageScrollRequestFor(action)!,
+        focusContext: FocusManager.instance.primaryFocus?.context ?? context,
+        navigator: navigatorKey.currentState,
+      );
+    default:
+      return false;
+  }
+}
+
+/// 裸空格中和：焦点确认永不走空格（确认键统一 Enter / 手柄 A，由框架默认提供），故在
+/// 无文本输入时吞掉裸空格的按下沿，阻断 [WidgetsApp] 默认的 space→ActivateIntent。
+///
+/// **但仅在没有文本框聚焦时中和**。以前把 `space → DoNothingIntent` 挂进 [Shortcuts]，
+/// 而 [DoNothingAction.consumesKey] 恒为 true——它无条件吞空格，包括文本框聚焦时
+/// （BUG-962）。文本框里裸空格没有任何 text-editing 动作，不会在近处被消费，会一路冒泡
+/// 到全局被吞掉；物理键盘走 KeyEvent 管线故被吞，屏幕键盘走 IME text-input 通道绕过快捷
+/// 键层故能打——「重命名对话框只有屏幕键盘能打空格」正是这个漏判。现改为：仅按下沿且
+/// [focusedEditableText] 为空时才消费——文本框聚焦时放行，空格落到 text-input 正常插入。
+///
+/// 只吞按下沿（[KeyDownEvent]），与原 [SingleActivator] 一致（激活是按下沿动作）；
+/// repeat/up 放行无害。阅读器翻页 / 视频·有声书播放暂停在更近作用域先消费空格，根本到
+/// 不了这里，故不受影响。始终生效，不受实验性焦点导航开关影响。
+KeyEventResult _neutralizeBareSpace(KeyEvent event) {
+  if (event is! KeyDownEvent ||
+      event.logicalKey != LogicalKeyboardKey.space ||
+      focusedEditableText() != null) {
+    return KeyEventResult.ignored;
+  }
+  return KeyEventResult.handled;
+}
+
+/// Flips the main window between fullscreen and windowed.
+///
+/// TODO-1375：全屏切换必须由 NSWindow 的**唯一所有者**执行。macOS 壳用
+/// macos_window_utils（[WindowManipulator]）持有 NSWindow.delegate（透明标题栏 /
+/// sidebar vibrancy / 全屏 presentation options 都挂它），而 window_manager 想把
+/// 自己设成 delegate 却在初始化时被 macos_window_utils 覆盖——两者各持一份 NSWindow
+/// 引用与各自的全屏认知。若 macOS 仍走 [WindowManager.setFullScreen]（内部
+/// `toggleFullScreen(nil)`），进出全屏时 delegate 通知全被 macos_window_utils 截获、
+/// window_manager 的 WindowListener 收不到，状态机在双栈间走岔（TODO-1375 症状①：
+/// 全屏退出后 sidebar 卡死）。故 macOS 全屏统一改走 [WindowManipulator]
+/// （enter/exit/isWindowFullscreened，底层同样是 `toggleFullScreen`，但由 delegate
+/// 所有者自洽驱动）。Windows / Linux 无此双栈问题，保持 window_manager。
+///
+/// 任何 platform-channel 失败都以 debug 日志吞掉，杂散按键永不崩应用。
+Future<void> _toggleWindowFullscreen() async {
+  try {
+    // 用户裁定：全屏是**内容模块**（小说 / 漫画 / 视频）的能力，首页 / 书架 / 设置页
+    // 按全屏键不该把整个窗口变成无边框全屏。判据不写成「路由名 == …」的 if 阶梯
+    // （那是把页面清单硬编码进快捷键层，新增内容页必漏改），而是问一个由内容页自己
+    // 声明的布尔量——见 [WindowFullscreenHosts]。
+    //
+    // 门是**非对称**的，这不是疏漏而是必须：只门住「进入」，「退出」永远放行。若两边
+    // 都门住，用户在内容页进全屏、退回首页之后，就再没有任何键能退出全屏——桌面全屏
+    // 是 runner 自绘的保边框巨窗（BUG-1933），系统并不提供第二个出口，那等于把人锁死
+    // 在全屏里。宿主可见时布尔量直接短路，不会多花一次 platform channel 往返；只有
+    // 「非宿主页面按了全屏键」这一种情况才需要读一次真值来判断是不是退出。
+    if (!WindowFullscreenHosts.hasVisibleHost &&
+        (await readDesktopWindowFullscreen()) != true) {
+      return;
+    }
+    await toggleDesktopWindowFullscreen();
+  } catch (e) {
+    debugPrint('[Fushi] window fullscreen toggle skipped: $e');
+  }
+}
+
+/// 当前若处于窗口全屏就退出它，并返回「确实退了」。
+///
+/// 两个调用场景共用这一个原语：
+///   · 内容页「返回上一级」阶梯里的**先退全屏**那一级（用户裁定：Esc 也能退全屏）。
+///     返回 true 表示这次返回已被全屏消费，调用方**不该**再退页。
+///   · 最后一个 [WindowFullscreenHost] 离场时的归还（见该类文档）。
+///
+/// 判据只认 native 真值，不认「这次全屏是不是我进的」：用户按 F11 进的全屏和按页面
+/// 全屏按钮进的全屏，在他眼里是同一个全屏，Esc 都该先把它退掉。先读后写而不是无条件
+/// 写 false，是为了不在「本来就不是全屏」的常态路径上白打一次 platform channel。
+Future<bool> exitWindowFullscreenIfActive() async {
+  if (!desktopWindowFullscreenSupported) return false;
+  if ((await readDesktopWindowFullscreen()) != true) return false;
+  await setDesktopWindowFullscreen(false);
+  return true;
+}
+
+/// Reads the desktop window fullscreen state from its single native owner.
+/// Mobile returns null.
+Future<bool?> readDesktopWindowFullscreen() async {
+  try {
+    // `return await`, never a bare `return <future>`: in an async function the
+    // bare form hands the future to the caller and the enclosing try/catch is
+    // already gone when it rejects. Every branch here exists to *swallow*
+    // platform-channel failures (the callers `unawaited()` them), so a branch
+    // that lets its error escape turns a benign unavailable-window read into an
+    // unhandled zone error -- and in widget tests, into a failing test whose
+    // only message is "Test failed. See exception logs above.".
+    if (Platform.isMacOS) {
+      return await WindowManipulator.isWindowFullscreened();
+    }
+    if (Platform.isWindows) {
+      // BUG-1933：Windows 全屏由 runner 自有实现拥有（保边框巨窗，见
+      // WindowCaptionChannel.setFullscreen 的文档）；window_manager 在 Windows
+      // 上不再进入全屏、其 isFullScreen 恒 false，状态只能问 runner。
+      final bool fullscreen = await WindowCaptionChannel.isFullscreen();
+      FushiDesktopTitleBar.setWindowManagerFullscreen(fullscreen);
+      return fullscreen;
+    }
+    if (Platform.isLinux) {
+      return await windowManager.isFullScreen();
+    }
+  } catch (e) {
+    debugPrint('[Fushi] window fullscreen state unavailable: $e');
+  }
+  return null;
+}
+
+/// Applies [fullscreen] to the native Windows window and returns the state that
+/// is actually in effect.
+///
+/// BUG-1933：变更与读取都走 runner 自有实现（`app.fushi/window` channel）。
+/// window_manager 的 `setFullScreen` 剥 `WS_CAPTION|WS_THICKFRAME` 触发 DWM
+/// 重建窗口 visual，进出全屏各露一帧表面色（浅色主题=白帧）；runner 改为保留
+/// 边框、把窗口放大到客户区盖满显示器（边框悬屏外）+ TOPMOST，与最大化同合成
+/// 路径，实测零露出。runner 是唯一真相源；channel 自身吞平台异常（widget 测试
+/// / 旧宿主下退化为 no-op + false），故此处不再需要 window_manager 式的双重
+/// 读回退，读到什么就是什么。
+Future<bool?> _resolveWindowsFullscreen(bool fullscreen) async {
+  await WindowCaptionChannel.setFullscreen(fullscreen);
+  return WindowCaptionChannel.isFullscreen();
+}
+
+/// Sets the desktop window fullscreen state through the platform's single
+/// native-window owner and returns the resulting state. Mobile returns null.
+Future<bool?> setDesktopWindowFullscreen(bool fullscreen) async {
+  try {
+    if (Platform.isMacOS) {
+      final bool current = await WindowManipulator.isWindowFullscreened();
+      if (current != fullscreen) {
+        if (fullscreen) {
+          await WindowManipulator.enterFullscreen();
+        } else {
+          await WindowManipulator.exitFullscreen();
+        }
+      }
+      return fullscreen;
+    }
+    if (Platform.isWindows) {
+      // Update the app frame explicitly. window_manager's Windows plugin does
+      // not emit leave-full-screen when a fullscreen window returns to its
+      // previous maximized state, so WindowListener alone can remain stuck.
+      final bool previousChromeState =
+          FushiDesktopTitleBar.isWindowManagerFullscreen;
+      // Claim the hidden-caption state before the native flip so the app frame
+      // never paints over the fullscreen surface for a frame.
+      if (fullscreen) {
+        FushiDesktopTitleBar.setWindowManagerFullscreen(true);
+      }
+      // One resolve, one write: the chrome owner is derived from the single
+      // authoritative value below instead of being poked at every step.
+      final bool? applied = await _resolveWindowsFullscreen(fullscreen);
+      FushiDesktopTitleBar.setWindowManagerFullscreen(
+        applied ?? previousChromeState,
+      );
+      return applied;
+    }
+    if (Platform.isLinux) {
+      await windowManager.setFullScreen(fullscreen);
+      return await windowManager.isFullScreen();
+    }
+  } catch (e) {
+    debugPrint('[Fushi] window fullscreen change skipped: $e');
+  }
+  return null;
+}
+
+/// Flips the main desktop window between fullscreen and windowed.
+Future<bool?> toggleDesktopWindowFullscreen() async {
+  final bool? current = await readDesktopWindowFullscreen();
+  if (current == null) return null;
+  return setDesktopWindowFullscreen(!current);
+}
+
+/// Wrap [child] (typically MaterialApp's builder child) with app-wide keyboard /
+/// gamepad navigation:
+
+///
+/// * Escape pops the current full-page route ("退出层级") — desktop is where
+///   hardware Escape matters, and it is harmless elsewhere. Popups keep the
+///   framework's own Escape handling.
+/// * The gamepad B button triggers a global back/dismiss.
+/// * [focusNavigationEnabled] 为实验性「键盘/手柄焦点导航」总开关（默认关闭，见
+///   AppModel.experimentalFocusNavigationEnabled）。它只控制**方向键/摇杆移焦**这
+///   套实验性焦点导航；**手柄按钮分发与注册表 globalBack 不再受它门控**（BUG-1266）：
+///   手柄改键是正式功能（快捷键设置里有完整 UI 与默认绑定表），把它挂在一个默认关闭
+///   的实验开关上，等于在默认安装上「配了手柄绑定却永不解析」。**关闭时还把
+///   Tab / Shift+Tab 中和成
+///   [DoNothingIntent]**，停掉 Flutter [WidgetsApp] 内建的 Tab 焦点遍历——用户裁定
+///   没开焦点导航时按 Tab 不该有动作（TODO-112）。开启时不中和，原生 Tab 遍历照常。
+///   与焦点导航无关、始终生效的两件事不受其影响：
+///     * Escape 退出整页层级（桌面键盘惯例）；
+///     * 裸空格中和（[_neutralizeBareSpace]），使焦点确认永不走空格（确认键统一
+///       Enter / 手柄 A，由框架默认提供）。**仅在没有文本框聚焦时中和**——文本框输入
+///       空格必须放行，否则重命名等输入框打不出空格（BUG-962）。空格被更近作用域消费
+///       （阅读器翻页 / 视频·有声书播放暂停）时根本到不了这里，故不受影响。
 Widget wrapWithGlobalNavigation({
   required GlobalKey<NavigatorState> navigatorKey,
   required Widget child,
