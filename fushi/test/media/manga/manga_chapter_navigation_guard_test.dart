@@ -70,7 +70,9 @@ void main() {
     expect(body, contains('onFailure: _turnQueue.clear'));
   });
 
-  testWidgets('重复触发的入口：同一章同一种失败只提示一次，换一章再提示', (WidgetTester tester) async {
+  testWidgets('重复触发的入口：同一章同一种失败只提示一次，换一章再提示；装上过一次就重新计', (
+    WidgetTester tester,
+  ) async {
     final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
     FushiToast.navigatorKey = navigator;
     addTearDown(FushiToast.debugReset);
@@ -78,54 +80,66 @@ void main() {
       MaterialApp(navigatorKey: navigator, home: const SizedBox()),
     );
     final MangaNavigationNoticeOnce notice = MangaNavigationNoticeOnce();
+    // 模拟页面的「本章未下载」态：装载成功才翻成 false。
+    bool chapterNotDownloaded = true;
 
-    Future<void> attempt(String chapterKey) => guardMangaChapterNavigation(
-      'reloadArrivedChapter',
-      () async => throw OnlineMangaChapterNotListed(chapterKey),
-      mounted: () => true,
-      notice: notice,
-      noticeScope: chapterKey,
-    );
+    // 与页面 _reloadIfCurrentChapterArrived 同一种接法（下面的源码断言钉住页面的 succeeded 判据）。
+    Future<void> attempt(String chapterKey, {required bool loads}) =>
+        guardMangaChapterNavigation(
+          'reloadArrivedChapter',
+          () async {
+            if (!loads) throw OnlineMangaChapterNotListed(chapterKey);
+            chapterNotDownloaded = false;
+          },
+          mounted: () => true,
+          notice: notice,
+          noticeScope: chapterKey,
+          succeeded: () => !chapterNotDownloaded,
+        );
 
     Future<void> dismiss() async {
       FushiToast.debugReset();
       await tester.pumpAndSettle();
     }
 
-    await attempt('/c/1');
+    Finder toast() => find.text(t.manga_reader_chapter_not_listed);
+
+    await attempt('/c/1', loads: false);
     await tester.pump();
-    expect(find.text(t.manga_reader_chapter_not_listed), findsOneWidget);
+    expect(toast(), findsOneWidget);
     await dismiss();
 
     // 下载表又变了一次，同一章同一种失败：不再提示。
-    await attempt('/c/1');
+    await attempt('/c/1', loads: false);
     await tester.pump();
-    expect(find.text(t.manga_reader_chapter_not_listed), findsNothing);
+    expect(toast(), findsNothing);
 
     // 换到另一章：照常提示。
-    await attempt('/c/2');
+    await attempt('/c/2', loads: false);
     await tester.pump();
-    expect(find.text(t.manga_reader_chapter_not_listed), findsOneWidget);
+    expect(toast(), findsOneWidget);
     await dismiss();
 
-    // /c/1 装上过一次（页面在装载成功后 forget）：之后再失败照常提示。
-    notice.forget('/c/1');
-    await attempt('/c/1');
+    // /c/1 这次装上了；之后（比如源刷新后它又被移出章表）再失败照常提示。
+    await attempt('/c/1', loads: true);
+    chapterNotDownloaded = true;
+    await attempt('/c/1', loads: false);
     await tester.pump();
-    expect(find.text(t.manga_reader_chapter_not_listed), findsOneWidget);
+    expect(toast(), findsOneWidget);
     await dismiss();
   });
 
-  test('页面的自动装载在这一章装上后清掉它的失败记录', () {
+  test('页面的自动装载按「已不是本章未下载态」判装上了', () {
     final String body = methodBody(
       File(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync(),
-      'Future<void> _reloadIfCurrentChapterArrivedUnguarded()',
+      'Future<void> _reloadIfCurrentChapterArrived()',
     );
-    final int open = body.indexOf('_openShelfChapter(');
-    final int forget = body.indexOf('_arrivedReloadNotice.forget(chapterKey)');
-    expect(open, greaterThanOrEqualTo(0));
-    expect(forget, greaterThan(open), reason: '装载成功之后才清');
+    expect(body, contains('notice: _arrivedReloadNotice'));
+    expect(
+      body,
+      contains('succeeded: () => mounted && !_chapterNotDownloaded'),
+    );
   });
 }

@@ -37,3 +37,11 @@
   - 自动装载的失败去重在这一章装上之后清掉（`MangaNavigationNoticeOnce.forget`），以后再失败照常提示。
   - 测试：`fushi/test/media/manga/manga_chapter_navigation_guard_test.dart`（队列清空、页面接线源码断言、
     同章同失败只提示一次、装上后重新计）；规则测试 `packages/fushi_lints/test/manga_chapter_navigation_boundary_test.dart`。
+  - 复审收紧规则：原语只剩 `selectChapter`（沿覆写链）与 `_openShelfChapter`（`_switchToChapter` 自带边界，移出原语、
+    账本的 `goToChapter` 条目随之删掉）；原语的值必须直接被 await / return / 作箭头体，且所在函数体是「直接交给
+    guard 的闭包」「`...Unguarded` 可执行元素（任何库，含顶层函数）」或「catch 调用 `reportMangaChapterNavigationFailure`
+    且不再抛的 try」之一；`...Unguarded` 的每处引用全仓都必须交给 guard；文档注释里的引用不算。作品页开章的
+    `on Exception` 改走 `reportMangaChapterNavigationFailure`（`source: 'MangaSeriesPage'`）；阅读器首次打开
+    `_loadOnlineBookFromShelf` 的失败呈现是整页「加载失败」态，进账本写明理由。歌词页不属于这套约定的
+    `_loadLyricsPageUnguarded` 改名 `_loadLyricsPageBody`。自动装载的「装上了」判据收进 guard 的 `succeeded`
+    （`mounted && !_chapterNotDownloaded`），widget 测试按「失败 → 装上 → 再失败」断言提示再出现。

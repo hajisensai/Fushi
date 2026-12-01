@@ -281,13 +281,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 照常能退出歌词模式，下一次触发会重装。
   Future<void> _loadLyricsPage() async {
     try {
-      await _loadLyricsPageUnguarded();
+      await _loadLyricsPageBody();
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.loadLyricsPage', e, stack);
     }
   }
 
-  Future<void> _loadLyricsPageUnguarded() async {
+  Future<void> _loadLyricsPageBody() async {
     final InAppWebViewController? lyricsController = _lyricsController;
     if (lyricsController == null || _audiobookController == null) return;
     final int loadGeneration = ++_lyricsLoadGeneration;

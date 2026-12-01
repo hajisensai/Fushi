@@ -18,10 +18,10 @@ abstract final class MangaChapterNavigationBoundary {
     // ALLOWANCES-BEGIN
     Allowance(
       'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
-      'outside_boundary:goToChapter',
-      1,
-      '远程控制跳章：调用前只有同步的下标检查，_switchToChapter 自己就是边界'
-          '（体内 try / on Exception → reportMangaChapterNavigationFailure），结果按落点回 bool',
+      'outside_boundary:_loadOnlineBookFromShelf',
+      2,
+      '首次打开书架条目（选章 + 开章）：失败的呈现是整页「加载失败」态（_presentLoadFailure，带重试），'
+          '不是导航失败的 toast；try / on Exception 记日志后进这个态',
     ),
     // ALLOWANCES-END
   ];

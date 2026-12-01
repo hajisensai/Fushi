@@ -3291,6 +3291,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     mounted: () => mounted,
     notice: _arrivedReloadNotice,
     noticeScope: _shelfChapterKey ?? '',
+    // 这一章装上了（不再是「本章未下载」态）：之前记下的失败作废，以后它再失败照常提示。
+    succeeded: () => mounted && !_chapterNotDownloaded,
   );
 
   final MangaNavigationNoticeOnce _arrivedReloadNotice =
@@ -3318,9 +3320,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       entry: entry,
       chapterIndex: _shelfChapterIndex,
     );
-    // 这一章装上了：之前记下的失败作废，以后它再失败照常提示。
-    if (mounted && !_chapterNotDownloaded)
-      _arrivedReloadNotice.forget(chapterKey);
   }
 
   /// 当前本地模型能否从本卷记录的旧版逐页缓存原地只补行几何（BUG-2813）：整卷

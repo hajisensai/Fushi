@@ -2,11 +2,23 @@ import 'package:fushi_lints/src/rules/manga_chapter_navigation_boundary.dart';
 
 import 'rule_test_base.dart';
 
-/// 账里登记了 `outside_boundary:goToChapter` 一处的文件。
+/// 账里登记了 `outside_boundary:_loadOnlineBookFromShelf` 两处的文件。
 const String _allowed = 'lib/src/media/manga/reader/manga_fushi_page.dart';
 
-/// 阅读器库的骨架：状态类（私有原语）、库服务、导航边界。
-const String _prelude = '''
+/// `lib/test.dart`（assertDiagnostics 的默认文件）用的导入头。
+const String _imports = '''
+import 'dart:async';
+
+import 'src/media/manga/library/online_manga_library_service.dart';
+import 'src/media/manga/reader/manga_chapter_navigation_guard.dart';
+
+// 导入都得有人用，否则 unused_import 混进期望。
+Completer<void>? keepAsync;
+Object keepGuard() => guardMangaChapterNavigation;
+''';
+
+/// 阅读器库的骨架：状态类（私有原语 `_openShelfChapter`）与自带边界的换章。
+const String _reader = '''
 import 'dart:async';
 
 import '../library/online_manga_library_service.dart';
@@ -14,7 +26,6 @@ import 'manga_chapter_navigation_guard.dart';
 
 Completer<void>? keepAsync;
 
-// 私有状态类同样得有人用。
 Object keepState() => _MangaFushiPageState();
 
 class _MangaFushiPageState {
@@ -23,224 +34,305 @@ class _MangaFushiPageState {
 
   Future<void> _openShelfChapter(int index) async {}
 
+  Future<void> keep() => _switchToChapter(0);
+
   Future<void> _switchToChapter(int index) async {
     try {
       await service.selectChapter(chapterKey: 'k');
       await _openShelfChapter(index);
-    } on Exception catch (error) {
-      report(error);
+    } on Exception catch (error, stack) {
+      reportMangaChapterNavigationFailure(
+        'switchChapter',
+        error,
+        stack,
+        mounted: mounted,
+      );
     }
-  }
-
-  void report(Object error) {}
-
-  // 骨架里的私有成员与 import 都得有人用，否则 unused_* 诊断混进期望。
-  Object keepGuard() => guardMangaChapterNavigation;
-
-  void keep() {
-    try {
-      unawaited(_switchToChapter(0));
-    } catch (_) {}
   }
 ''';
 
-/// 在阅读器库路径（不是账里登记的那个文件）写一份「骨架 + [members] + 收尾」，返回源码与路径。
-({String src, String path}) _reader(
+({String src, String path}) _readerFile(
   MangaChapterNavigationBoundaryTest t,
   String members, {
   String inPackage = 'lib/src/media/manga/reader/reader_lib.dart',
 }) {
-  final String src = '$_prelude$members}\n';
+  final String src = '$_reader$members}\n';
   return (src: src, path: t.writePackageFile(inPackage, src));
 }
 
+typedef _T = MangaChapterNavigationBoundaryTest;
+
 void main() {
-  defineRuleTests<MangaChapterNavigationBoundaryTest>(
-    MangaChapterNavigationBoundaryTest.new,
-    <String, RuleCase<MangaChapterNavigationBoundaryTest>>{
-      'fireAndForgetSelectChapter_reported':
-          (MangaChapterNavigationBoundaryTest t) async {
-            final ({String src, String path}) r = _reader(t, '''
+  defineRuleTests<_T>(_T.new, <String, RuleCase<_T>>{
+    'fireAndForget_reported': (_T t) async {
+      const String src =
+          '''
+$_imports
+void a(OnlineMangaLibraryService s) {
+  unawaited(s.selectChapter(chapterKey: 'k'));
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 0),
+      ]);
+    },
+    'handedToGuard_clean': (_T t) async {
+      // 箭头体、await、return、Unguarded 方法的 tear-off 直接作实参、前缀导入的 guard、文档注释里的引用。
+      final ({String src, String path}) r = _readerFile(t, '''
 
-  void continueSourceReading() {
-    unawaited(service.selectChapter(chapterKey: 'k'));
-  }
-''');
-            await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
-              t.lintAt(r.src, 'selectChapter', occurrence: 1),
-            ]);
-          },
-      'closureAndTearOff_reported':
-          (MangaChapterNavigationBoundaryTest t) async {
-            final ({String src, String path}) r = _reader(t, '''
-
-  void Function() onTap() => () => unawaited(_switchToChapter(1));
-
-  Future<void> Function(int) tearOff() => _switchToChapter;
-''');
-            await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
-              t.lintAt(r.src, '_switchToChapter', occurrence: 2),
-              t.lintAt(r.src, '_switchToChapter', occurrence: 3),
-            ]);
-          },
-      'tryCatchingOnlySpecificType_reported':
-          (MangaChapterNavigationBoundaryTest t) async {
-            final ({String src, String path}) r = _reader(t, '''
-
-  Future<void> load() async {
-    try {
-      await _openShelfChapter(1);
-    } on FormatException {
-      return;
-    }
-  }
-''');
-            await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
-              t.lintAt(r.src, '_openShelfChapter', occurrence: 2),
-            ]);
-          },
-      'tryCatchingException_clean':
-          (MangaChapterNavigationBoundaryTest t) async {
-            final ({String src, String path}) r = _reader(t, '''
-
-  Future<void> load() async {
-    try {
-      await _openShelfChapter(1);
-    } on FormatException {
-      return;
-    } on Exception catch (error) {
-      report(error);
-    }
-  }
-
-  Future<void> loadAll() async {
-    try {
-      await service.selectChapter(chapterKey: 'k');
-    } catch (error) {
-      report(error);
-    }
-  }
-''');
-            await t.assertNoDiagnosticsInFile(r.path);
-          },
-      'insideGuard_and_unguardedViaGuard_clean':
-          (MangaChapterNavigationBoundaryTest t) async {
-            final ({String src, String path}) r = _reader(t, '''
-
-  Future<void> continueSourceReading() => guardMangaChapterNavigation(
+  /// 继续阅读：[OnlineMangaLibraryService.selectChapter] 再 [_openShelfChapter]。
+  Future<void> continueReading() => guardMangaChapterNavigation(
     'continue',
     () => service.selectChapter(chapterKey: 'k'),
     mounted: () => mounted,
   );
 
-  Future<void> goToAdjacent() => guardMangaChapterNavigation(
+  Future<void> reopen() => guardMangaChapterNavigation('reopen', () async {
+    await _openShelfChapter(1);
+  }, mounted: () => mounted);
+
+  Future<void> reselect() => guardMangaChapterNavigation('reselect', () {
+    return service.selectChapter(chapterKey: 'k');
+  }, mounted: () => mounted);
+
+  Future<void> adjacent() => guardMangaChapterNavigation(
     'adjacent',
-    _goToAdjacentUnguarded,
+    _adjacentUnguarded,
     mounted: () => mounted,
   );
 
-  Future<void> _goToAdjacentUnguarded() async {
-    await _switchToChapter(2);
+  Future<void> _adjacentUnguarded() async {
+    await service.selectChapter(chapterKey: 'k');
+    await _openShelfChapter(2);
   }
 ''');
-            await t.assertNoDiagnosticsInFile(r.path);
-          },
-      'unguardedCalledDirectly_reported':
-          (MangaChapterNavigationBoundaryTest t) async {
-            final ({String src, String path}) r = _reader(t, '''
-
-  void onTap() {
-    unawaited(_goToAdjacentUnguarded());
-  }
-
-  Future<void> _goToAdjacentUnguarded() async {
-    await _switchToChapter(2);
-  }
-''');
-            await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
-              t.lintAt(r.src, '_goToAdjacentUnguarded'),
-            ]);
-          },
-      'prefixImportedGuard_clean_inheritedSelectChapter_reported':
-          (MangaChapterNavigationBoundaryTest t) async {
-            // 前缀导入的边界照样认；子类继承来的 selectChapter 解析到的还是原语。
-            const String src = '''
-import 'dart:async';
-
+      await t.assertNoDiagnosticsInFile(r.path);
+    },
+    'prefixImportedGuard_clean': (_T t) async {
+      const String src = '''
 import 'src/media/manga/library/online_manga_library_service.dart' as lib;
 import 'src/media/manga/reader/manga_chapter_navigation_guard.dart' as nav;
 
-class CachedService extends lib.OnlineMangaLibraryService {}
-
-Future<void> guarded(lib.OnlineMangaLibraryService s) =>
+Future<void> a(lib.OnlineMangaLibraryService s) =>
     nav.guardMangaChapterNavigation(
       'x',
       () => s.selectChapter(chapterKey: 'k'),
       mounted: () => true,
     );
+''';
+      await t.assertNoDiagnostics(src);
+    },
+    'guardClosureNotAwaiting_reported': (_T t) async {
+      // guard 实参里的闭包没 await：Future 的失败离开了边界。
+      const String src =
+          '''
+$_imports
+Future<void> a(OnlineMangaLibraryService s) =>
+    guardMangaChapterNavigation('x', () async {
+      unawaited(s.selectChapter(chapterKey: 'k'));
+    }, mounted: () => true);
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 0),
+      ]);
+    },
+    'tryWithoutAwait_or_closureStoredInTry_reported': (_T t) async {
+      const String src =
+          '''
+$_imports
+Future<void> Function()? later;
 
-void bare(CachedService s) {
+void a(OnlineMangaLibraryService s) {
+  try {
+    unawaited(s.selectChapter(chapterKey: 'k'));
+    later = () => s.selectChapter(chapterKey: 'k');
+  } on Exception catch (error, stack) {
+    reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
+  }
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 0),
+        t.lintAt(src, 'selectChapter', occurrence: 1),
+      ]);
+    },
+    'tryCatchNotReporting_reported': (_T t) async {
+      // 只记日志、report 后 rethrow、只接具体类型：都不算边界。
+      const String src =
+          '''
+$_imports
+void log(Object e) {}
+
+Future<void> a(OnlineMangaLibraryService s) async {
+  try {
+    await s.selectChapter(chapterKey: 'a');
+  } on Exception catch (error) {
+    log(error);
+  }
+  try {
+    await s.selectChapter(chapterKey: 'b');
+  } on Exception catch (error, stack) {
+    reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
+    rethrow;
+  }
+  try {
+    await s.selectChapter(chapterKey: 'c');
+  } on FormatException catch (error, stack) {
+    reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
+  }
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 0),
+        t.lintAt(src, 'selectChapter', occurrence: 1),
+        t.lintAt(src, 'selectChapter', occurrence: 2),
+      ]);
+    },
+    'tryCatchReporting_clean': (_T t) async {
+      const String src =
+          '''
+$_imports
+Future<void> a(OnlineMangaLibraryService s) async {
+  try {
+    await s.selectChapter(chapterKey: 'a');
+  } on FormatException {
+    return;
+  } catch (error, stack) {
+    if (error is Exception) {
+      reportMangaChapterNavigationFailure('a', error, stack, mounted: true);
+    }
+  }
+}
+''';
+      await t.assertNoDiagnostics(src);
+    },
+    'topLevelUnguarded_calledDirectly_reported': (_T t) async {
+      // 顶层的 ...Unguarded 函数体照样豁免，但引用它的地方必须交给 guard。
+      const String src =
+          '''
+$_imports
+Future<void> openUnguarded(OnlineMangaLibraryService s) =>
+    s.selectChapter(chapterKey: 'k');
+
+void a(OnlineMangaLibraryService s) {
+  unawaited(openUnguarded(s));
+}
+
+Future<void> b(OnlineMangaLibraryService s) =>
+    guardMangaChapterNavigation('b', () => openUnguarded(s), mounted: () => true);
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'openUnguarded', occurrence: 1),
+      ]);
+    },
+    'unguardedInAnotherLibrary_reported': (_T t) async {
+      t.writePackageFile('lib/src/other/steps.dart', '''
+import '../media/manga/library/online_manga_library_service.dart';
+
+Future<void> selectUnguarded(OnlineMangaLibraryService s) async {
+  await s.selectChapter(chapterKey: 'k');
+}
+''');
+      const String src = '''
+import 'dart:async';
+
+import 'src/media/manga/library/online_manga_library_service.dart';
+import 'src/other/steps.dart';
+
+void a(OnlineMangaLibraryService s) {
+  unawaited(selectUnguarded(s));
+}
+''';
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectUnguarded'),
+      ]);
+    },
+    'overriddenSelectChapter_reported': (_T t) async {
+      const String src =
+          '''
+$_imports
+class CachedService extends OnlineMangaLibraryService {
+  @override
+  Future<void> selectChapter({required String chapterKey}) async {}
+}
+
+void a(CachedService s) {
   unawaited(s.selectChapter(chapterKey: 'k'));
 }
 ''';
-            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
-              t.lintAt(src, 'selectChapter', occurrence: 1),
-            ]);
-          },
-      'sameNamesElsewhere_clean': (MangaChapterNavigationBoundaryTest t) async {
-        // 别的类上同名的方法不是原语（按解析出的元素认）。
-        final String path = t.writePackageFile('lib/src/other.dart', '''
+      await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+        t.lintAt(src, 'selectChapter', occurrence: 1),
+      ]);
+    },
+    'sameNamesElsewhere_clean': (_T t) async {
+      // 别的类上同名的方法不是原语（按解析出的元素认）。
+      final String path = t.writePackageFile('lib/src/other.dart', '''
 import 'dart:async';
 
 class Playlist {
   Future<void> selectChapter({required String chapterKey}) async {}
-  Future<void> _switchToChapter(int index) async {}
+  Future<void> _openShelfChapter(int index) async {}
 
   void onTap() {
     unawaited(selectChapter(chapterKey: 'k'));
-    unawaited(_switchToChapter(1));
+    unawaited(_openShelfChapter(1));
   }
 }
 ''');
-        await t.assertNoDiagnosticsInFile(path);
-      },
-      'allowance_exactCount_clean':
-          (MangaChapterNavigationBoundaryTest t) async {
-            final ({String src, String path}) r = _reader(t, '''
-
-  Future<bool> goToChapter(int index) async {
-    await _switchToChapter(index);
-    return true;
-  }
-''', inPackage: _allowed);
-            await t.assertNoDiagnosticsInFile(r.path);
-          },
-      'allowance_exceeded_reportsAll':
-          (MangaChapterNavigationBoundaryTest t) async {
-            final ({String src, String path}) r = _reader(t, '''
-
-  Future<bool> goToChapter(int index) async {
-    await _switchToChapter(index);
-    await _switchToChapter(index);
-    return true;
-  }
-''', inPackage: _allowed);
-            await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
-              t.lintAt(r.src, '_switchToChapter', occurrence: 2),
-              t.lintAt(r.src, '_switchToChapter', occurrence: 3),
-            ]);
-          },
-      'allowance_unused_isStale': (MangaChapterNavigationBoundaryTest t) async {
-        final ({String src, String path}) r = _reader(t, '''
-
-  Future<bool> goToChapter(int index) async => true;
-''', inPackage: _allowed);
-        await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
-          t.staleAllowance(),
-        ]);
-      },
+      await t.assertNoDiagnosticsInFile(path);
     },
-  );
+    'allowance_exactCount_clean': (_T t) async {
+      final ({String src, String path}) r = _readerFile(t, '''
+
+  Future<void> _loadOnlineBookFromShelf() async {
+    try {
+      await service.selectChapter(chapterKey: 'k');
+      await _openShelfChapter(0);
+    } on Exception catch (error) {
+      presentLoadFailure(error);
+    }
+  }
+
+  Future<void> load() => _loadOnlineBookFromShelf();
+
+  void presentLoadFailure(Object error) {}
+''', inPackage: _allowed);
+      await t.assertNoDiagnosticsInFile(r.path);
+    },
+    'allowance_exceeded_reportsAll': (_T t) async {
+      final ({String src, String path}) r = _readerFile(t, '''
+
+  Future<void> _loadOnlineBookFromShelf() async {
+    try {
+      await service.selectChapter(chapterKey: 'k');
+      await _openShelfChapter(0);
+      await _openShelfChapter(1);
+    } on Exception catch (error) {
+      presentLoadFailure(error);
+    }
+  }
+
+  Future<void> load() => _loadOnlineBookFromShelf();
+
+  void presentLoadFailure(Object error) {}
+''', inPackage: _allowed);
+      await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
+        t.lintAt(r.src, 'selectChapter', occurrence: 1),
+        t.lintAt(r.src, '_openShelfChapter', occurrence: 2),
+        t.lintAt(r.src, '_openShelfChapter', occurrence: 3),
+      ]);
+    },
+    'allowance_unused_isStale': (_T t) async {
+      final ({String src, String path}) r = _readerFile(
+        t,
+        '',
+        inPackage: _allowed,
+      );
+      await t.assertDiagnosticsInFile(r.path, <ExpectedDiagnostic>[
+        t.staleAllowance(),
+      ]);
+    },
+  });
 }
 
 class MangaChapterNavigationBoundaryTest extends FushiRuleTest {
@@ -270,6 +362,13 @@ Future<void> guardMangaChapterNavigation(
     return;
   }
 }
+
+void reportMangaChapterNavigationFailure(
+  String operation,
+  Exception error,
+  StackTrace stack, {
+  required bool mounted,
+}) {}
 ''',
     );
   }

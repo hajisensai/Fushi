@@ -12,12 +12,14 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 导航入口自己身上，调用方随便 fire-and-forget：运行期失败（[Exception]）记错误日志、给用户一条提示；
 /// 编程错误（[Error]）照常上抛。
 ///
-/// [operation] 进日志标签（`MangaFushiPage.<operation>`）；[mounted] 为 false 时只记日志不提示
+/// [operation] 进日志标签（`MangaFushiPage.<operation>`；[reportMangaChapterNavigationFailure] 的 `source` 可换前缀）；[mounted] 为 false 时只记日志不提示
 /// （页面已关，提示会落到别的页面上）。
 ///
 /// [onFailure]：失败后入口自己要撤掉的状态（翻页撞章边界时攒在翻页队列里的步数——它们都是冲着这次
 /// 失败的换章去的，留着就是每步再撞一次、再弹一次错）。[notice]：会被反复触发的入口（下载表每变一次
-/// 就试着装载一次）用它把同一件事的同一种失败压成一条提示；日志照记。
+/// 就试着装载一次）用它把同一件事的同一种失败压成一条提示；日志照记。[succeeded]：body 正常返回后这件事
+/// 是否真的办成了（自动装载可能什么也没做就返回），办成了就清掉 [notice] 里这件事的失败记录，以后它再
+/// 失败照常提示。
 Future<void> guardMangaChapterNavigation(
   String operation,
   Future<void> Function() body, {
@@ -25,9 +27,13 @@ Future<void> guardMangaChapterNavigation(
   void Function()? onFailure,
   MangaNavigationNoticeOnce? notice,
   String noticeScope = '',
+  bool Function()? succeeded,
 }) async {
   try {
     await body();
+    if (notice != null && succeeded != null && succeeded()) {
+      notice.forget(noticeScope);
+    }
   } on Exception catch (error, stack) {
     onFailure?.call();
     reportMangaChapterNavigationFailure(
@@ -62,8 +68,9 @@ void reportMangaChapterNavigationFailure(
   required bool mounted,
   MangaNavigationNoticeOnce? notice,
   String noticeScope = '',
+  String source = 'MangaFushiPage',
 }) {
-  ErrorLogService.instance.log('MangaFushiPage.$operation', error, stack);
+  ErrorLogService.instance.log('$source.$operation', error, stack);
   if (!mounted) return;
   final String text = onlineMangaFailureText(error);
   if (notice != null && !notice.claim(noticeScope, text)) return;

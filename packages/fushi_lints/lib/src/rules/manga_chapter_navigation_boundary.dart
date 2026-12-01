@@ -10,28 +10,30 @@ import '../ratchet.dart';
 
 /// 漫画章节导航的原语只在错误边界里用（BUG-5729）。
 ///
-/// 选章 / 开章 / 换章要先读写库，失败时抛运行期异常（章已不在章表的 `OnlineMangaChapterNotListed`、源
-/// 不可用……）；而导航入口大多是 fire-and-forget（按钮回调、下载表监听、来源回看结束时的继续阅读、伴屏
-/// 点章），没人接就成了未处理异步错误、用户什么也看不到。所以原语的每一处使用都必须落在边界里。
+/// 选章 / 开章要先读写库，失败时抛运行期异常（章已不在章表的 `OnlineMangaChapterNotListed`、源不可用……）；
+/// 而导航入口大多是 fire-and-forget（按钮回调、下载表监听、来源回看结束时的继续阅读、伴屏点章），没人接
+/// 就成了未处理异步错误、用户什么也看不到。所以原语的每一处使用都必须落在边界里。
 ///
-/// 原语（按解析出的元素认）：
-/// - `OnlineMangaLibraryService.selectChapter`；
-/// - 漫画阅读器状态类 `_MangaFushiPageState` 的 `_openShelfChapter`、`_switchToChapter`。
+/// 原语（按解析出的元素认）：`OnlineMangaLibraryService.selectChapter`（含子类沿覆写链的覆写）与漫画
+/// 阅读器状态类 `_MangaFushiPageState` 的 `_openShelfChapter`。换章 `_switchToChapter` 不是原语：它自己
+/// 就是一个边界（体内 try，catch 经 `reportMangaChapterNavigationFailure` 呈现），本规则照样查它体内的原语。
 ///
-/// 边界只认三种（调用与 tear-off 一样判）：
-/// 1. 落在顶层函数 `guardMangaChapterNavigation`（声明在 `manga_chapter_navigation_guard.dart`）的实参里，
-///    含实参闭包的体；
-/// 2. 所在成员名以 `Unguarded` 结尾——这种成员把边界让给唯一的入口，于是它的**每一处引用**都必须落在
-///    `guardMangaChapterNavigation` 的实参里（`unguarded_ref`，只在声明阅读器状态类的库里查）；
-/// 3. 在一个 `try` 的主体里，且这个 `try` 有接住 `Exception`（`on Exception` / `on Object` / 裸 `catch`）的
-///    子句。
+/// 一次使用（调用或 tear-off；文档注释里的引用不算）必须满足下面之一：
+/// 1. **交给导航边界**：原语的 Future 直接作为 `guardMangaChapterNavigation` 的实参（tear-off），或在直接作为
+///    它实参的闭包里**被 await / 被 return / 是箭头体**；
+/// 2. **在 `...Unguarded` 可执行元素的体里被 await / return**——这种元素把边界让给唯一的入口，于是任何库里
+///    名字以 `Unguarded` 结尾的方法 / 函数，它的**每一处引用**同样必须按第 1 条交给导航边界（`unguarded_ref`）；
+///    豁免与引用检查用同一个元素谓词；
+/// 3. **在会呈现失败的 try 里被 await / return**：所在 `try` 的主体（不跨闭包）里，且它有一个接住 `Exception`
+///    （`on Exception` / `on Object` / 裸 `catch`）的子句，子句体（不跨闭包）调用了
+///    `reportMangaChapterNavigationFailure` 且不 `throw` / `rethrow`。
 ///
-/// 其余位置报 `outside_boundary:<所在成员>`；确实不需要边界的（原语之前没有会抛的步骤、调用方自己接）
+/// 「被 await / return」要求原语的值直接在 `await` / `return` / 箭头体下；`unawaited(...)`、存进变量、在闭包里
+/// 调用都不算——那样 Future 的失败离开了边界。其余位置报 `outside_boundary:<所在成员>`；确实另有呈现的
 /// 只能在账本里按「文件 × 成员 × 个数」登记理由。
 ///
-/// 边界（规则管不到的，评审要人看）：落在 guard 实参里就算过，不核对实参是不是真被 await；`try` 只认
-/// 词法包含，调用方在另一个函数里包的 `try` 不算（那一处照样报，按账本登记）；存进变量再间接调用的那一跳
-/// 不追。
+/// 边界（规则管不到的，评审要人看）：`guardMangaChapterNavigation` 本身会不会 await 它的 body 不归本规则；
+/// 原语的 Future 被 await 之后、结果再被别处丢弃不追。
 class MangaChapterNavigationBoundaryRule extends RatchetedRule {
   MangaChapterNavigationBoundaryRule()
     : super(
@@ -41,28 +43,27 @@ class MangaChapterNavigationBoundaryRule extends RatchetedRule {
 
   static const String ruleName = MangaChapterNavigationBoundary.ruleName;
 
-  /// 阅读器状态类：私有原语与 `...Unguarded` 成员都属于声明它的库。
+  /// 阅读器状态类：私有原语 `_openShelfChapter` 的宿主。
   static const String readerStateClass = '_MangaFushiPageState';
 
   static const String serviceClass = 'OnlineMangaLibraryService';
 
   static const String guardFunction = 'guardMangaChapterNavigation';
 
+  static const String reportFunction = 'reportMangaChapterNavigationFailure';
+
   static const String guardLibrarySuffix =
       '/media/manga/reader/manga_chapter_navigation_guard.dart';
-
-  static const Set<String> readerPrimitives = <String>{
-    '_openShelfChapter',
-    '_switchToChapter',
-  };
 
   static const LintCode code = LintCode(
     ruleName,
     'Manga chapter navigation outside an error boundary ({0}): {1}',
     correctionMessage:
-        'Wrap the entry in guardMangaChapterNavigation (or move the step into '
-        'an ...Unguarded member handed to it); a step that really needs no '
-        'boundary is registered in packages/fushi_lints/lib/src/ledger/'
+        'Await / return it inside a closure handed directly to '
+        'guardMangaChapterNavigation (or inside an ...Unguarded member handed '
+        'to it), or inside a try whose Exception catch calls '
+        'reportMangaChapterNavigationFailure. A step with its own presentation '
+        'is registered in packages/fushi_lints/lib/src/ledger/'
         'manga_chapter_navigation_boundary.dart with a reason.',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -94,68 +95,173 @@ class _Collector extends RecursiveAstVisitor<void> {
   final List<RuleSite> sites = <RuleSite>[];
 
   @override
+  void visitComment(Comment node) {
+    // 文档注释里的 `[selectChapter]` 也解析到元素，但它不是使用。
+  }
+
+  @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     final Element? element = node.element;
     if (element is ExecutableElement) {
       if (_isPrimitive(element)) {
-        _primitiveUse(node, element.name ?? '');
-      } else if (_isUnguardedMember(element)) {
-        _unguardedRef(node);
+        if (!_handedToGuard(node) &&
+            !_awaitedInUnguarded(node) &&
+            !_awaitedInReportingTry(node)) {
+          sites.add(
+            RuleSite(
+              node,
+              '${MangaChapterNavigationBoundary.outsideBoundaryKind}:'
+                  '${_memberName(node)}',
+              '${element.name} can throw (chapter no longer listed, source '
+                  'unavailable) and navigation entries are mostly fire-and-forget.',
+            ),
+          );
+        }
+      } else if (_isUnguarded(element)) {
+        if (!_handedToGuard(node) && !_awaitedInUnguarded(node)) {
+          sites.add(
+            RuleSite(
+              node,
+              '${MangaChapterNavigationBoundary.unguardedRefKind}:'
+                  '${_memberName(node)}',
+              '${node.name} has no boundary of its own; only hand it to '
+                  '${MangaChapterNavigationBoundaryRule.guardFunction}.',
+            ),
+          );
+        }
       }
     }
     super.visitSimpleIdentifier(node);
   }
 
-  void _primitiveUse(SimpleIdentifier node, String primitive) {
-    final String member = _memberName(node);
-    if (member.endsWith('Unguarded')) return;
-    if (_insideGuardArguments(node) || _insideCatchingTry(node)) return;
-    sites.add(
-      RuleSite(
-        node,
-        '${MangaChapterNavigationBoundary.outsideBoundaryKind}:$member',
-        '$primitive can throw (chapter no longer listed, source unavailable) '
-            'and navigation entries are mostly fire-and-forget.',
-      ),
-    );
-  }
-
-  void _unguardedRef(SimpleIdentifier node) {
-    if (_insideGuardArguments(node)) return;
-    sites.add(
-      RuleSite(
-        node,
-        '${MangaChapterNavigationBoundary.unguardedRefKind}:${_memberName(node)}',
-        '${node.name} has no boundary of its own; only hand it to '
-            '${MangaChapterNavigationBoundaryRule.guardFunction}.',
-      ),
-    );
-  }
-
   static bool _isPrimitive(ExecutableElement element) {
     if (element is! MethodElement) return false;
     final Element? owner = element.enclosingElement;
-    if (owner is! ClassElement) return false;
-    return switch (owner.name) {
-      MangaChapterNavigationBoundaryRule.serviceClass =>
-        element.name == 'selectChapter',
-      MangaChapterNavigationBoundaryRule.readerStateClass =>
-        MangaChapterNavigationBoundaryRule.readerPrimitives.contains(
-          element.name,
-        ),
-      _ => false,
-    };
+    if (owner is! InterfaceElement) return false;
+    if (element.name == '_openShelfChapter') {
+      return owner.name == MangaChapterNavigationBoundaryRule.readerStateClass;
+    }
+    if (element.name != 'selectChapter') return false;
+    // 沿覆写链：服务类自己，或它的任何子类（覆写的 selectChapter 解析到子类的方法元素）。
+    bool isService(InterfaceElement e) =>
+        e.name == MangaChapterNavigationBoundaryRule.serviceClass;
+    return isService(owner) ||
+        owner.allSupertypes.any((InterfaceType t) => isService(t.element));
   }
 
-  /// 阅读器库（声明阅读器状态类的库，含它的 part）里名字以 `Unguarded` 结尾的成员。
-  static bool _isUnguardedMember(ExecutableElement element) {
-    final String name = element.name ?? '';
-    if (!name.endsWith('Unguarded')) return false;
-    if (element is! MethodElement) return false;
-    return element.library.getClass(
-          MangaChapterNavigationBoundaryRule.readerStateClass,
-        ) !=
-        null;
+  /// 名字以 `Unguarded` 结尾的方法 / 函数（任何库）。豁免（第 2 条）与引用检查共用它。
+  static bool _isUnguarded(Element? element) =>
+      element is ExecutableElement &&
+      element is! ConstructorElement &&
+      (element.name ?? '').endsWith('Unguarded');
+
+  static bool _isGuard(Element? element) =>
+      element is TopLevelFunctionElement &&
+      element.name == MangaChapterNavigationBoundaryRule.guardFunction &&
+      element.library.uri.path.endsWith(
+        MangaChapterNavigationBoundaryRule.guardLibrarySuffix,
+      );
+
+  static bool _isReport(Element? element) =>
+      element is TopLevelFunctionElement &&
+      element.name == MangaChapterNavigationBoundaryRule.reportFunction &&
+      element.library.uri.path.endsWith(
+        MangaChapterNavigationBoundaryRule.guardLibrarySuffix,
+      );
+
+  /// 标识符所代表的那个值（调用 / tear-off 整体，含 `a.b` / `a?.b` 的前缀）。
+  static Expression _valueOf(SimpleIdentifier id) {
+    final AstNode? parent = id.parent;
+    if (parent is MethodInvocation && identical(parent.methodName, id)) {
+      return parent;
+    }
+    if (parent is PrefixedIdentifier && identical(parent.identifier, id)) {
+      return parent;
+    }
+    if (parent is PropertyAccess && identical(parent.propertyName, id)) {
+      return parent;
+    }
+    return id;
+  }
+
+  static AstNode? _skipParens(Expression value) {
+    AstNode? p = value.parent;
+    while (p is ParenthesizedExpression) {
+      p = p.parent;
+    }
+    return p;
+  }
+
+  /// 值被直接 await / return / 作为箭头体时，消费它的那个函数体；否则 null。
+  static FunctionBody? _consumingBody(Expression value) {
+    final AstNode? p = _skipParens(value);
+    if (p is ExpressionFunctionBody) return p;
+    if (p is AwaitExpression || p is ReturnStatement) {
+      return p!.thisOrAncestorOfType<FunctionBody>();
+    }
+    return null;
+  }
+
+  static bool _isGuardArguments(AstNode? node) {
+    if (node is! ArgumentList) return false;
+    final AstNode? call = node.parent;
+    return call is MethodInvocation && _isGuard(call.methodName.element);
+  }
+
+  /// 第 1 条：tear-off 直接作为 guard 实参，或在直接作为 guard 实参的闭包里被 await / return / 是箭头体。
+  static bool _handedToGuard(SimpleIdentifier id) {
+    final Expression value = _valueOf(id);
+    if (_isGuardArguments(_skipParens(value))) return true;
+    final FunctionBody? body = _consumingBody(value);
+    final AstNode? closure = body?.parent;
+    return closure is FunctionExpression && _isGuardArguments(closure.parent);
+  }
+
+  /// 第 2 条：在 `...Unguarded` 方法 / 函数自己的体里（不跨闭包）被 await / return。
+  static bool _awaitedInUnguarded(SimpleIdentifier id) {
+    final FunctionBody? body = _consumingBody(_valueOf(id));
+    final AstNode? owner = body?.parent;
+    final Element? element = switch (owner) {
+      MethodDeclaration() => owner.declaredFragment?.element,
+      FunctionExpression(:final AstNode? parent)
+          when parent is FunctionDeclaration =>
+        parent.declaredFragment?.element,
+      _ => null,
+    };
+    return _isUnguarded(element);
+  }
+
+  /// 第 3 条：被 await / return，且在同一函数体内某个会呈现失败的 try 的主体里。
+  static bool _awaitedInReportingTry(SimpleIdentifier id) {
+    final Expression value = _valueOf(id);
+    final FunctionBody? body = _consumingBody(value);
+    if (body == null) return false;
+    AstNode child = value;
+    for (AstNode? n = value.parent; n != null; child = n, n = n.parent) {
+      if (identical(n, body)) return false;
+      if (n is TryStatement &&
+          identical(child, n.body) &&
+          n.catchClauses.any(_reportsFailure)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _reportsFailure(CatchClause clause) {
+    final TypeAnnotation? type = clause.exceptionType;
+    if (type != null) {
+      final DartType? caught = type.type;
+      if (caught is! InterfaceType) return false;
+      final InterfaceElement element = caught.element;
+      if (element.library.uri.toString() != 'dart:core' ||
+          (element.name != 'Exception' && element.name != 'Object')) {
+        return false;
+      }
+    }
+    final _CatchBodyScan scan = _CatchBodyScan();
+    clause.body.accept(scan);
+    return scan.reports && !scan.throws;
   }
 
   /// 所在的类成员 / 顶层函数名（局部函数、闭包算进外层成员）。
@@ -168,45 +274,31 @@ class _Collector extends RecursiveAstVisitor<void> {
     }
     return '<top>';
   }
+}
 
-  static bool _insideGuardArguments(AstNode node) {
-    for (AstNode? n = node.parent; n != null; n = n.parent) {
-      if (n is ArgumentList) {
-        final AstNode? call = n.parent;
-        if (call is MethodInvocation && _isGuard(call.methodName.element)) {
-          return true;
-        }
-      }
-    }
-    return false;
+/// catch 体（不进闭包）：有没有调用失败呈现、有没有再抛。
+class _CatchBodyScan extends RecursiveAstVisitor<void> {
+  bool reports = false;
+  bool throws = false;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (_Collector._isReport(node.methodName.element)) reports = true;
+    super.visitMethodInvocation(node);
   }
 
-  static bool _isGuard(Element? element) =>
-      element is TopLevelFunctionElement &&
-      element.name == MangaChapterNavigationBoundaryRule.guardFunction &&
-      element.library.uri.path.endsWith(
-        MangaChapterNavigationBoundaryRule.guardLibrarySuffix,
-      );
-
-  static bool _insideCatchingTry(AstNode node) {
-    AstNode child = node;
-    for (AstNode? n = node.parent; n != null; child = n, n = n.parent) {
-      if (n is TryStatement &&
-          identical(child, n.body) &&
-          n.catchClauses.any(_catchesException)) {
-        return true;
-      }
-    }
-    return false;
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    throws = true;
+    super.visitThrowExpression(node);
   }
 
-  static bool _catchesException(CatchClause clause) {
-    final TypeAnnotation? type = clause.exceptionType;
-    if (type == null) return true;
-    final DartType? caught = type.type;
-    if (caught is! InterfaceType) return false;
-    final InterfaceElement element = caught.element;
-    return element.library.uri.toString() == 'dart:core' &&
-        (element.name == 'Exception' || element.name == 'Object');
+  @override
+  void visitRethrowExpression(RethrowExpression node) {
+    throws = true;
+    super.visitRethrowExpression(node);
   }
 }
