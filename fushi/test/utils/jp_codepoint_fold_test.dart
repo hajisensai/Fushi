@@ -12,7 +12,7 @@ import 'package:test/test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// G7：日文归一化码点原语（`hibiki_core` `jp_codepoint_fold.dart`）。
+/// G7：日文归一化码点原语（`fushi_compute` `jp_codepoint_fold.dart`）。
 ///
 /// 三套 normalizer（媒体库搜索 / 视频刮削 TitleNormalizer / 有声书-阅读器
 /// AudioTextNormalizer 及其 ReaderPaginationScripts Dart 影子）共用这批原语；
@@ -166,6 +166,60 @@ void main() {
     );
   });
 
+  // 同一类问题的 Rust 侧：fushi_compute 内只在 parse/fold.rs 的
+  // `fullwidth_ascii_to_halfwidth` 写一次。别的 crate 是独立出库的 cdylib、互不依赖，
+  // 眼下各自的副本登记在 BUG-5712（建共用的 Rust 原语包后删掉），清单只减不增。
+  test('Rust 源码里不再手写全角 ASCII 平移（crate 内调 fullwidth_ascii_to_halfwidth）', () {
+    const String owner = 'native/fushi_compute/src/parse/fold.rs';
+    const Map<String, int> knownRustCopies = <String, int>{
+      'native/fushi_fsrs/src/card_cache.rs': 1, // BUG-5712
+      'native/fushi_fsrs/src/store/browse.rs': 1, // BUG-5712（全角数字取值）
+      'native/fushi_music/src/uid.rs': 1, // BUG-5712
+    };
+    final Map<String, int> hits = <String, int>{};
+    final List<String> offenders = <String>[];
+    int scanned = 0;
+    for (final FileSystemEntity crate in Directory('../native').listSync()) {
+      final Directory src = Directory('${crate.path}/src');
+      if (crate is! Directory || !src.existsSync()) continue;
+      for (final FileSystemEntity f in src.listSync(recursive: true)) {
+        if (f is! File || !f.path.endsWith('.rs')) continue;
+        scanned++;
+        final String rel = f.path.replaceAll(r'\', '/').substring(3);
+        final List<String> lines = maskComments(
+          f.readAsStringSync(),
+        ).split('\n');
+        for (int i = 0; i < lines.length; i++) {
+          if (fullwidthShiftOperand(lines[i]) == null) continue;
+          hits[rel] = (hits[rel] ?? 0) + 1;
+          if (rel != owner && !knownRustCopies.containsKey(rel)) {
+            offenders.add('$rel:${i + 1}');
+          }
+        }
+      }
+    }
+    expect(scanned, greaterThan(50));
+    expect(
+      hits[owner],
+      1,
+      reason: '$owner 的 fullwidth_ascii_to_halfwidth 是 fushi_compute 内唯一一份',
+    );
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          'fushi_compute 内调 parse::fold::fullwidth_ascii_to_halfwidth；'
+          '别的 crate 先看 BUG-5712，别再加副本。',
+    );
+    for (final MapEntry<String, int> e in knownRustCopies.entries) {
+      expect(
+        hits[e.key] ?? 0,
+        e.value,
+        reason: '${e.key} 的副本数变了：收掉了就从 knownRustCopies 删（BUG-5712）',
+      );
+    }
+  });
+
   test('平移判据认得各种写法、不误报区间比较', () {
     // 平移量 0xFEE0（65248）：不管是不是加减操作数、是不是复合赋值 / 具名常量。
     expect(fullwidthShiftOperand('c - 0xFEE0'), isNotNull);
@@ -186,6 +240,20 @@ void main() {
     expect(fullwidthShiftOperand("c - '！'.codeUnitAt(0) + 0x21"), isNotNull);
     expect(fullwidthShiftOperand('c - "Ａ".runes.first + 0x41'), isNotNull);
     expect(fullwidthShiftOperand("'０'.codeUnitAt(0) + d"), isNotNull);
+    // 数字分隔符（Dart 3.6+）。
+    expect(fullwidthShiftOperand('c - 0xFE_E0'), isNotNull);
+    expect(fullwidthShiftOperand('c += 65_248;'), isNotNull);
+    expect(fullwidthShiftOperand('c - 0xFF_01 + 0x21'), isNotNull);
+    expect(fullwidthShiftOperand('c - 0xFF_00 + 0x2_0'), isNotNull);
+    // Rust 写法：类型后缀、char 区间分支。
+    expect(fullwidthShiftOperand('c as u32 - 0xFEE0u32'), isNotNull);
+    expect(fullwidthShiftOperand('cp - 0xFF01_u32 + 0x21'), isNotNull);
+    expect(
+      fullwidthShiftOperand(
+        "'\\u{FF01}'..='\\u{FF5E}' => char::from_u32(ch as u32 - 0xFEE0)",
+      ),
+      isNotNull,
+    );
 
     expect(fullwidthShiftOperand('if (c >= 0xFF01 && c <= 0xFF5E) {'), isNull);
     expect(fullwidthShiftOperand("if (c == '！'.codeUnitAt(0)) {"), isNull);
@@ -194,16 +262,28 @@ void main() {
     expect(fullwidthShiftOperand('x - 0x10'), isNull);
     expect(fullwidthShiftOperand('mask & 0xFF00'), isNull);
     expect(fullwidthShiftOperand('hi = c - 0xFF00;'), isNull);
+    expect(fullwidthShiftOperand('mask & 0xFF_00'), isNull);
+    expect(fullwidthShiftOperand('0xFF01..=0xFF5E => out,'), isNull);
+    expect(fullwidthShiftOperand('x_65248 - 1'), isNull);
   });
 }
 
-final RegExp _numericLiteral = RegExp(r'\b(0[xX][0-9a-fA-F]+|\d+)\b');
+/// 整数字面量（十进制 / 十六进制，含数字分隔符 `_`：Dart 3.6+ 的 `0xFE_E0`、`65_248`，
+/// Rust 同样写法；以及 Rust 的整数类型后缀 `0xFEE0u32` / `0xFF01_u32`）。两条数值判据与
+/// Dart / Rust 两边的扫描共用这一份，写法变体只在这里认一次。
+const String _literal =
+    r'(?:0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?|\d(?:[\d_]*\d)?)'
+    r'(?:_?[ui](?:8|16|32|64|128|size))?';
+
+final RegExp _rustIntSuffix = RegExp(r'_?[ui](?:8|16|32|64|128|size)$');
+
+final RegExp _numericLiteral = RegExp('\\b($_literal)\\b');
 
 /// 加减操作数位置上的数值字面量：`- 0x..` / `-= 0x..` / `0x.. +`（排除 `++` / `--` / `+=` 的
 /// 左操作数）。
 final RegExp _additiveOperand = RegExp(
-  r'(?:[-+]=?\s*(0[xX][0-9a-fA-F]+|\d+)\b)|'
-  r'(?:\b(0[xX][0-9a-fA-F]+|\d+)\s*[-+](?![-+=]))',
+  '(?:[-+]=?\\s*($_literal)\\b)|'
+  '(?:\\b($_literal)\\s*[-+](?![-+=]))',
 );
 
 /// 全角 ASCII 字符字面量取码点（`'！'.codeUnitAt(0)` / `"Ａ".runes.first` / `.codeUnits`）并与
@@ -213,9 +293,14 @@ final RegExp _fullwidthCharCodeOperand = RegExp(
   r'''(?:['"][！-～]['"]\s*\.\s*(?:codeUnitAt\s*\([^)]*\)|codeUnits\S*|runes\.\w+)\s*[-+](?![-+=]))''',
 );
 
-int? _literalValue(String literal) => literal.startsWith(RegExp('0[xX]'))
-    ? int.tryParse(literal.substring(2), radix: 16)
-    : int.tryParse(literal);
+int? _literalValue(String literal) {
+  final String bare = literal
+      .replaceFirst(_rustIntSuffix, '')
+      .replaceAll('_', '');
+  return bare.startsWith(RegExp('0[xX]'))
+      ? int.tryParse(bare.substring(2), radix: 16)
+      : int.tryParse(bare);
+}
 
 /// [line] 里手写「全角 ASCII ↔ 半角」平移时返回命中的片段，否则 null。认四种写法：
 /// - 平移量 0xFEE0（65248）出现在任何位置（这个常量没有别的正当用途：具名常量、复合赋值都算）；

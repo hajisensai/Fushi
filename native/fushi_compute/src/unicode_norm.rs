@@ -3,7 +3,8 @@
 //! Dart 标准库没有 `String.normalize`，以前需要 NFKC 的地方要么把整张标量映射表写进 Dart
 //! 源码（galgame 校准 OCR 的 4937 行常量表），要么各写一份「近似 NFKC」小映射。完整 NFKC
 //! 一律调这里；刻意只要子集（全角 ASCII → 半角等，键已落库、口径不能变）的折叠在
-//! `packages/fushi_compute/lib/src/text/jp_codepoint_fold.dart`，那里写明了与 NFKC 的差异。
+//! `packages/fushi_compute/lib/src/text/jp_codepoint_fold.dart`，那里写明了与 NFKC 的差异；
+//! 本 crate 内的同一平移是 `parse::fold::fullwidth_ascii_to_halfwidth`。
 //!
 //! Unicode 版本由 `unicode-normalization` 的版本钉死（见 Cargo.toml 与
 //! `tests::unicode_version_is_pinned`）。

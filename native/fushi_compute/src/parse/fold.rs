@@ -23,7 +23,7 @@ use crate::parse::{StudyCharClass, study_char_class};
 use crate::{guard, status};
 
 /// 半角片假名 U+FF66..U+FF9D → 全角片假名（索引 = 码点 - 0xFF66，56 项）。
-/// 与 fushi_core `kHalfwidthKatakanaToFullwidth` 逐项一致。
+/// 与 fushi_compute `kHalfwidthKatakanaToFullwidth`（jp_codepoint_fold.dart）逐项一致。
 const HALFWIDTH_KATAKANA_TO_FULLWIDTH: [u16; 56] = [
     // ｦｧｨｩｪｫｬｭ
     0x30F2, 0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30E3, 0x30E5,
@@ -71,16 +71,27 @@ fn is_keepable(c: u32) -> bool {
     )
 }
 
+/// 全角 ASCII（U+FF01..U+FF5E）→ 半角（U+0021..U+007E），其余码点原样。
+///
+/// 本 crate 里这个平移只在这里写一次（Dart 侧对应 fushi_compute 的
+/// `fullwidthAsciiToHalfwidth`，jp_codepoint_fold.dart）；fushi/test 的
+/// `jp_codepoint_fold_test.dart` 扫 native 源码，别处手写会红。
+#[inline]
+pub fn fullwidth_ascii_to_halfwidth(cp: u32) -> u32 {
+    if (0xFF01..=0xFF5E).contains(&cp) {
+        cp - 0xFEE0
+    } else {
+        cp
+    }
+}
+
 /// 单码点折叠：不在白名单返回 `None`，否则返回归一化后的码点。
 #[inline]
 pub fn fold_code_point(cp: u32) -> Option<u32> {
     if !is_keepable(cp) {
         return None;
     }
-    let mut out = cp;
-    if (0xFF01..=0xFF5E).contains(&out) {
-        out -= 0xFEE0;
-    }
+    let mut out = fullwidth_ascii_to_halfwidth(cp);
     if (0x41..=0x5A).contains(&out) {
         out += 0x20;
     }
