@@ -4,7 +4,7 @@ import 'dart:isolate';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:test/test.dart';
 
-/// 模拟原生库加载失败（`Error` 一族，与 `Fushi*UnavailableError` 同形）。
+/// 模拟原生库加载失败（`Error` 一族，与 `NativeLibraryUnavailableError` 同形）。
 final class _LoadFailure extends Error {
   _LoadFailure(this.library);
   final String library;

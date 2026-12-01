@@ -2889,9 +2889,9 @@ class Service {
 /// `ServerDictionaryHost.start` 加载失败直接抛（`NativeLibraryUnavailableError`），`available` /
 /// `unavailableReason` 与 admin / WebUI 的词典可用性契约一并删了。新增条目必须先过拍板台。
 ///
-/// 第一条是**加载失败的终点**（`dict add` 的那条已收掉：它改成先发「确认原生库可用」的
-/// 引擎命令、只点名接 `FushiBackgroundLookupException` 转成退出码 69，不再用兜底子句罩住
-/// 入口）：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
+/// 两条都是**加载失败的终点**（`dict add` 自己那条已收掉：它先发「确认原生库可用」的引擎
+/// 命令、不接加载失败，交给 CLI 的总出口；服务端各命令共用那一个出口，取代了每个命令各自
+/// 点名接的写法）：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
 /// 变成用户看得见的终态（专屏、失败遮罩、非零退出码），程序没有带着「没加载上」继续跑，再往外抛只会
 /// 落到没人接的 zone。每条的理由写在表里。它们被登记而不是被规则放行：守卫认不出「这个函数是终点」，
 /// 所以由身份（规则|文件|处理块罩住的入口）逐条点名，同一个入口多一处兜底、或换一个入口，都会对不上。
@@ -2903,10 +2903,15 @@ const Map<String, String> _registered = <String, String>{
       '终点：AppModel.initialise 的总出口。启动链上任何失败（含原生库加载失败）都记进 _initError、'
       '停在「初始化失败」专屏（main.dart 按 initError 渲染），_isInitialised 保持 false，app 不进入'
       '可运行状态；它的调用方是启动流程本身，再抛没有人接',
+  '3|packages/fushi_server/lib/src/cli.dart|on NativeLibraryUnavailableError':
+      '终点：fushi_server CLI 的总出口（runFushiServerCli，main 只把它的返回值交给进程退出码）。'
+      '任何命令里第一方原生库加载失败（serve 启动、dict add 先探 fushidicts、其余命令首次用到的库）'
+      '= 命令失败：经 CommandIo.fail 写出加载器的逐候选原因与修法、以 69（EX_UNAVAILABLE）退出，'
+      '没有带着缺库的引擎继续跑',
 };
 
 /// [_registered] 的条数上限。只许调小。
-const int _registeredCeiling = 1;
+const int _registeredCeiling = 2;
 
 final class _AlwaysCrate {
   const _AlwaysCrate(this.name, this.dartPackage, this.artifacts);
