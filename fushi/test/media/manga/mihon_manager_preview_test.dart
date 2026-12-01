@@ -362,12 +362,12 @@ class _PreviewRuntime extends Fake implements MihonRuntime {
   final List<List<String>> invalidatedBatches = <List<String>>[];
 
   /// 非空时 [invalidateExtension] 记下调用后抛它（模拟平台调用失败）。
-  Object? invalidateError;
+  Exception? invalidateError;
 
   @override
   Future<void> invalidateExtension(String packageName) async {
     invalidatedPackages.add(packageName);
-    final Object? error = invalidateError;
+    final Exception? error = invalidateError;
     if (error != null) throw error;
   }
 
