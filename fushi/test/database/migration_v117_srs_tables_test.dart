@@ -102,7 +102,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       await migrated.customSelect('SELECT 1').get();
       await migrated.close();
 

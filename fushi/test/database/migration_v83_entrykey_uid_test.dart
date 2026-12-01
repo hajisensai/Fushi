@@ -143,11 +143,6 @@ CREATE TABLE media_collection_items (
         .customSelect('PRAGMA user_version')
         .getSingle();
     expect(version.read<int>('user_version'), db.schemaVersion);
-    expect(
-      db.schemaVersion,
-      kFushiDbSchemaVersion,
-      reason: 'v83 = shelf_entries / media_collection_items epub 键切 uid',
-    );
 
     // ── shelf_entries：epub 命中换 uid、透传照抄、非 epub 照抄、零丢行 ──
     expect(await count(db, 'shelf_entries'), 5, reason: 'shelf_entries 零丢行');

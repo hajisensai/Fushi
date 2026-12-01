@@ -6213,6 +6213,9 @@ class AppModel
               : null,
         ),
       );
+      // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
+      // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
+      await session.database.interruptStaleVideoScrapeRuns();
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。

@@ -451,8 +451,11 @@ void main() {
     );
   });
 
+  // F8：开库层不再替业务表收尾（beforeOpen 只管 schema）。硬退出留下的 `running` run
+  // 由宿主进程在发起刮削之前调 interruptStaleVideoScrapeRuns 收掉；开库本身（含主进程侧
+  // 临时开的库）一行都不动。
   test(
-    'opening the database interrupts a scrape left running by a hard exit',
+    'opening the database leaves runs alone; the host interrupts stale ones',
     () async {
       final Directory temp = await Directory.systemTemp.createTemp(
         'fushi-video-scrape-recovery-',
@@ -472,28 +475,37 @@ void main() {
           updatedAt: 100,
         ),
       );
+      final int finishedId = await first.insertVideoSourceScrapeRun(
+        VideoSourceScrapeRunsCompanion.insert(
+          sourceId: Value<int?>(sourceId),
+          scope: 'source',
+          status: 'completed',
+          startedAt: 50,
+          updatedAt: 60,
+        ),
+      );
       await first.close();
-
-      final FushiDatabase secondary = FushiDatabase.atFile(
-        databasePath,
-        isMainProcess: false,
-      );
-      expect(
-        (await secondary.getVideoSourceScrapeRun(runId))!.status,
-        'running',
-        reason: 'a popup/secondary process must not interrupt the main task',
-      );
-      await secondary.close();
 
       final FushiDatabase reopened = FushiDatabase.atFile(databasePath);
       addTearDown(reopened.close);
+      expect(
+        (await reopened.getVideoSourceScrapeRun(runId))!.status,
+        'running',
+        reason: 'opening the database must not touch business rows',
+      );
+
+      expect(await reopened.interruptStaleVideoScrapeRuns(), 1);
       final VideoSourceScrapeRunRow recovered = (await reopened
           .getVideoSourceScrapeRun(runId))!;
-
       expect(recovered.status, 'interrupted');
       expect(recovered.phase, 'interrupted');
       expect(recovered.finishedAt, isNotNull);
       expect(recovered.updatedAt, recovered.finishedAt);
+      expect(
+        (await reopened.getVideoSourceScrapeRun(finishedId))!.status,
+        'completed',
+        reason: 'terminal runs stay untouched',
+      );
     },
   );
 

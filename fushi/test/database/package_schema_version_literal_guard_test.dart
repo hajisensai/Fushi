@@ -99,4 +99,51 @@ void main() {
           '违规位置：\n${offenders.join('\n')}',
     );
   });
+
+  // F8（migration-ladder-patch-stack）：`FushiDatabase.schemaVersion` 就是
+  // `=> kFushiDbSchemaVersion`，`expect(db.schemaVersion, kFushiDbSchemaVersion)`
+  // 拿常量和它自己比，永远绿，什么都没测到；曾经散在约 96 处迁移测试里，给人
+  // 「升级跑完了」的假象。升级是否真的落到当前版本要断言库里的 `user_version`
+  // （`PRAGMA user_version` 读出来与 `schemaVersion` 比），升级结果的形状由
+  // `packages/fushi_core/test/schema_upgrade_equivalence_test.dart` 与新装逐项对账。
+  test('测试里不得拿 schemaVersion 与 kFushiDbSchemaVersion 自比（恒真断言）', () {
+    final RegExp tautology = RegExp(
+      r'schemaVersion\s*,\s*kFushiDbSchemaVersion\b',
+    );
+    final List<Directory> roots = <Directory>[
+      Directory('test'),
+      for (final FileSystemEntity pkg in packagesDir.listSync())
+        if (pkg is Directory) Directory('${pkg.path}/test'),
+    ];
+    final List<String> offenders = <String>[];
+    int scannedFiles = 0;
+    for (final Directory root in roots) {
+      if (!root.existsSync()) continue;
+      for (final FileSystemEntity entity in root.listSync(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        scannedFiles++;
+        final String masked = maskComments(entity.readAsStringSync());
+        for (final RegExpMatch m in tautology.allMatches(masked)) {
+          final int line = '\n'.allMatches(masked.substring(0, m.start)).length;
+          offenders.add('${entity.path.replaceAll(r'\', '/')}:${line + 1}');
+        }
+      }
+    }
+    expectScanScale(
+      scannedFiles,
+      what: 'fushi/test 与 packages/*/test 下的 .dart',
+      atLeast: 6000,
+      measured: 7425,
+    );
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          'schemaVersion 恒等于 kFushiDbSchemaVersion，这条断言永远绿。要验升级'
+          '落到当前版本就读库里的 PRAGMA user_version：\n${offenders.join('\n')}',
+    );
+  });
 }

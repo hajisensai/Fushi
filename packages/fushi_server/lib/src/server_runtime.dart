@@ -219,6 +219,9 @@ Future<int> _withInstalledRuntime(
   final String? ffmpegProblem = await validateFfmpeg(config);
   if (ffmpegProblem != null) log.info(ffmpegProblem);
   final FushiDatabase db = FushiDatabase(paths.support.path);
+  // 上一个进程硬退出留下的 `running` 刮削 run 收成中断，先于本进程任何刮削批次
+  // （与 app 主进程 initialise 对偶；F8：不再挂在开库的 beforeOpen 里）。
+  await db.interruptStaleVideoScrapeRuns();
   final ServerPrefs prefs = ServerPrefs(db);
   await prefs.warmUp();
   await settleServerLegacyBuiltinBtSites(db, prefs);
