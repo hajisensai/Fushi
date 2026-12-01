@@ -406,8 +406,7 @@ mixin _FushiDbContentMisc
         .toList(growable: false);
   }
 
-  /// 监听 EPUB 书 bookKey 集合，供书架在任意导入路径落库后自动刷新（同
-  /// [watchVideoBookUids]，BUG-793）。消费方按集合 `.distinct` 去重，改作者/封面等
+  /// 监听 EPUB 书 bookKey 集合，供书架在任意导入路径落库后自动刷新（BUG-793）。消费方按集合 `.distinct` 去重，改作者/封面等
   /// 纯列更新（集合不变）不触发重算。
   ///
   /// 只投影 bookKey 列：这条流在 `epub_books` 每次写入时都重跑，之前是全列

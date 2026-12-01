@@ -52,7 +52,7 @@ sealed class InheritedSubtitleIntent {
   const InheritedSubtitleIntent();
 }
 
-/// 兄弟集显式关了字幕（[SubtitleSource.offSentinel]）：新集同样关着起播。
+/// 兄弟集显式关了字幕（[SubtitleTrackOff]）：新集同样关着起播。
 final class InheritSubtitleOff extends InheritedSubtitleIntent {
   const InheritSubtitleOff();
 }
@@ -85,24 +85,23 @@ final class InheritSidecarSubtitle extends InheritedSubtitleIntent {
 ///   的档、从别的文件夹挑的档，都只属于那一集，搬到新集上就是字幕卡在上一集（BUG-165）。
 /// - 互联 host 的外挂编码（`hostsidecar:`）、坏掉的 `embedded:` 值。
 InheritedSubtitleIntent? inheritedSubtitleIntent(SiblingSubtitleChoice choice) {
-  final String persisted = choice.subtitleSource;
-  if (SubtitleSource.isOff(persisted)) return const InheritSubtitleOff();
-  if (SubtitleSource.isEmbeddedPersisted(persisted)) {
-    final int? index = int.tryParse(
-      persisted.substring(SubtitleSource.embeddedPrefix.length),
-    );
-    if (index == null || index < 0) return null;
-    return InheritEmbeddedSubtitle(
-      previousVideoPath: choice.videoPath,
-      streamIndex: index,
-    );
+  switch (SubtitleTrackRef.parse(choice.subtitleSource)) {
+    case SubtitleTrackOff():
+      return const InheritSubtitleOff();
+    case SubtitleTrackEmbedded(:final int streamIndex):
+      return InheritEmbeddedSubtitle(
+        previousVideoPath: choice.videoPath,
+        streamIndex: streamIndex,
+      );
+    case SubtitleTrackFile(:final String path):
+      final String? suffix = sidecarSubtitleSuffix(
+        videoPath: choice.videoPath,
+        subtitlePath: path,
+      );
+      return suffix == null ? null : InheritSidecarSubtitle(suffix);
+    case SubtitleTrackHostSidecar() || SubtitleTrackUnrecognized() || null:
+      return null;
   }
-  if (SubtitleSource.isHostSidecarPersisted(persisted)) return null;
-  final String? suffix = sidecarSubtitleSuffix(
-    videoPath: choice.videoPath,
-    subtitlePath: persisted,
-  );
-  return suffix == null ? null : InheritSidecarSubtitle(suffix);
 }
 
 /// [subtitlePath] 是 [videoPath] 的同目录同名 sidecar 时，返回去掉视频主名后剩下的

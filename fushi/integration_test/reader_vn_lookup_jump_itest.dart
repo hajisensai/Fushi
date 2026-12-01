@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -323,13 +324,13 @@ void main() {
           await enableFocusNavigation(tester);
           expect(await seedDictionary(tester), isTrue);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String oldViewMode = source.readerViewMode;
+          final ReaderViewMode oldViewMode = source.readerViewMode;
           final String oldWritingMode = source.readerWritingMode;
           final String oldScreenMode = source.readerVisualNovelScreenMode;
           final int oldRevealSpeed = source.readerVisualNovelRevealSpeed;
           final bool oldLyricsMode = source.lyricsMode;
           try {
-            await source.setReaderViewMode('vn');
+            await source.setReaderViewMode(ReaderViewMode.vn);
             await source.setReaderVisualNovelScreenMode('block');
             await source.setReaderVisualNovelRevealSpeed(0);
             await source.setLyricsMode(false);

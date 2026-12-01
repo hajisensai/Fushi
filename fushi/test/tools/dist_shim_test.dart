@@ -533,17 +533,17 @@ wait "\$pid"
   );
 
   group('worker_analyze.sh', () {
-    /// Runs it in this checkout with [paths] on stdin; it must refuse before
-    /// flutter starts.
+    /// Runs it in this checkout with [lines] on stdin and [environment].
     Future<ProcessResult> analyze(
-      List<String> paths, {
+      List<String> lines, {
       List<String> options = const <String>[],
+      Map<String, String>? environment,
     }) async {
       final Process p = await Process.start(bash, <String>[
         'tool/dist_test/worker_analyze.sh',
         ...options,
-      ]);
-      p.stdin.write(paths.map((String l) => '$l\n').join());
+      ], environment: environment);
+      p.stdin.write(lines.map((String l) => '$l\n').join());
       await p.stdin.close();
       final Future<String> out = p.stdout
           .transform(const SystemEncoding().decoder)
@@ -554,24 +554,90 @@ wait "\$pid"
       return ProcessResult(p.pid, await p.exitCode, await out, await err);
     }
 
-    test('refuses paths outside the app sources and unknown options', () async {
-      for (final String bad in <String>[
-        '../secrets',
-        'lib/../../x',
-        '/etc',
-        'android/app',
-        'lib/a b.dart',
-        r'lib/$(touch x)',
-        'lib/no_such_file_xyz.dart',
+    test('refuses other requests, paths outside fushi/ and packages/*/, '
+        'unknown options -- before any analyzer starts', () async {
+      for (final List<String> bad in <List<String>>[
+        <String>['lib/main.dart'],
+        <String>[''],
+        <String>['bash fushi'],
+        <String>['dart fushi/android'],
+        <String>['dart packages/no_such_package_xyz'],
+        <String>['dart fushi', '../secrets'],
+        <String>['dart fushi', 'fushi/lib/../../x'],
+        <String>['dart fushi', '/etc'],
+        <String>['dart fushi', 'tool/heavy.dart'],
+        <String>['dart fushi', 'fushi/.dart_tool'],
+        <String>['dart fushi', 'fushi/lib/a b.dart'],
+        <String>['dart fushi', r'fushi/lib/$(touch x)'],
+        <String>['dart fushi', 'fushi/lib/no_such_file_xyz.dart'],
       ]) {
-        final ProcessResult r = await analyze(<String>[bad]);
+        final ProcessResult r = await analyze(bad);
         expect(r.exitCode, 2, reason: '$bad\n${r.stderr}');
       }
       final ProcessResult opt = await analyze(
-        const <String>[],
+        const <String>['flutter fushi'],
         options: <String>['--write=x'],
       );
       expect(opt.exitCode, 2, reason: '${opt.stderr}');
+    });
+
+    test('runs the analyzer as typed from its directory, paths relative to it, '
+        'and exits with its code', () async {
+      final Directory bin = Directory.systemTemp.createTempSync(
+        'fushi_analyze_bin_',
+      );
+      addTearDown(() => bin.deleteSync(recursive: true));
+      // Stand-ins for the SDK's flutter and dart: say where they run and
+      // with what, and exit with FAKE_RC.
+      for (final String name in <String>['flutter', 'dart']) {
+        File('${bin.path}/$name').writeAsStringSync(
+          '#!/usr/bin/env bash\n'
+          'echo "$name \$(basename "\$(dirname "\$PWD")")/'
+          '\$(basename "\$PWD") \$*"\n'
+          'exit "\${FAKE_RC:-0}"\n',
+        );
+      }
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+        Process.runSync('chmod', <String>['+x', '${bin.path}/dart']);
+      }
+      final String pathKey = Platform.environment.keys.firstWhere(
+        (String k) => k.toUpperCase() == 'PATH',
+        orElse: () => 'PATH',
+      );
+      final String pathNow = Platform.environment[pathKey] ?? '';
+      Future<ProcessResult> fake(List<String> lines, int rc) => analyze(
+        lines,
+        options: <String>['--fatal-infos'],
+        environment: <String, String>{
+          pathKey: Platform.isWindows
+              ? '${bin.path};$pathNow'
+              : '${bin.path}:$pathNow',
+          'FAKE_RC': '$rc',
+        },
+      );
+
+      final ProcessResult d = await fake(<String>[
+        'dart packages/fushi_engine',
+        'packages/fushi_core/lib',
+        'packages/fushi_engine/lib',
+        'packages/fushi_engine',
+      ], 3);
+      expect(d.exitCode, 3, reason: '${d.stderr}');
+      expect(
+        (d.stdout as String).trim().split('\n').last,
+        'dart packages/fushi_engine analyze --fatal-infos ../../packages/fushi_core/lib '
+        'lib .',
+      );
+
+      final ProcessResult f = await fake(<String>[
+        'flutter packages/fushi_engine',
+      ], 1);
+      expect(f.exitCode, 1, reason: '${f.stderr}');
+      expect(
+        (f.stdout as String).trim().split('\n').last,
+        'flutter packages/fushi_engine analyze --no-pub --fatal-infos',
+      );
     });
   });
 }

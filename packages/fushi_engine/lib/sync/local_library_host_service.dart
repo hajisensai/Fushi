@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
@@ -37,7 +39,14 @@ import 'package:fushi_engine/media/video/strm_file.dart'
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey, dandanplayFileKeyOf;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show isImportedExternalSubtitlePath;
+    show
+        SubtitleTrackEmbedded,
+        SubtitleTrackFile,
+        SubtitleTrackFileFormat,
+        SubtitleTrackHostSidecar,
+        SubtitleTrackOff,
+        SubtitleTrackRef,
+        SubtitleTrackUnrecognized;
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
     show VideoPendingScrapeWork, planScrapeWorksForCollection;
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
@@ -62,6 +71,7 @@ import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show videoBookDiscTitlePath, videoBookEpisodePath;

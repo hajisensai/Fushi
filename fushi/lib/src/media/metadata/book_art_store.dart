@@ -22,6 +22,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show ManagedFileWrites;
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart'
     show evictImageCacheForFile;
 import 'package:fushi_engine/media/cover_file_writer.dart'
@@ -239,6 +240,10 @@ class BookArtStore extends ChangeNotifier {
   final Directory thumbnailsDirectory;
   final DateTime Function() _now;
 
+  /// 刮削层是数据目录里的受管文件：每个改动入口先过存储只读门（与库同一个判据）。
+  static void _ensureWritable(String what) =>
+      ManagedFileWrites.ensureWritable('book art $what');
+
   /// 撤销备份保留多久（与书元数据写回同口径）。
   static const Duration backupRetention = Duration(days: 30);
 
@@ -365,6 +370,7 @@ class BookArtStore extends ChangeNotifier {
     List<int>? coverBytes,
     bool removeCover = false,
   }) async {
+    _ensureWritable('write');
     final String bookKey = record.bookKey;
     await _coverDir.create(recursive: true);
     if (coverBytes == null && removeCover) {
@@ -404,6 +410,7 @@ class BookArtStore extends ChangeNotifier {
 
   /// 写横幅文件（同系列共用）。调用方应先 [holdBanner]，记录落盘后再释放。
   Future<void> writeBanner(String bannerKey, List<int> bytes) async {
+    _ensureWritable('banner');
     await _bannerDir.create(recursive: true);
     await writeCoverBytesAtomically(
       bytes: bytes,
@@ -423,6 +430,7 @@ class BookArtStore extends ChangeNotifier {
 
   /// 删除一本书的刮削层（卷封面 + 元数据），并回收不再被引用的横幅。
   Future<void> remove(String bookKey) async {
+    _ensureWritable('remove');
     final String hash = fileKeyFor(bookKey);
     final File meta = File(_recordPathFor(bookKey));
     await _deleteCover(bookKey);
@@ -435,6 +443,7 @@ class BookArtStore extends ChangeNotifier {
   /// 用户判定这本书的刮削封面贴错了：删掉卷封面与横幅引用，只留否决记录（把这张
   /// 图的 URL 记进 [BookArtRecord.rejectedCoverUrls]），重刮不会再把它写回来。
   Future<void> rejectCover(String bookKey) async {
+    _ensureWritable('reject cover');
     final BookArtRecord? previous = recordFor(bookKey);
     final String? url = previous?.coverUrl;
     final List<String> rejected = <String>[
@@ -458,6 +467,7 @@ class BookArtStore extends ChangeNotifier {
 
   /// 回收没有任何书引用的横幅文件。
   Future<int> collectOrphanBanners() async {
+    _ensureWritable('collect banners');
     final Directory dir = _bannerDir;
     if (!dir.existsSync()) return 0;
     final Set<String> referenced = <String>{};
@@ -499,6 +509,7 @@ class BookArtStore extends ChangeNotifier {
   /// 写入 / 清除前调用：把旧刮削层（卷封面、横幅、元数据）备份出来，返回可撤销的
   /// 快照。横幅也备份：清除时它可能因无人引用被回收，撤销要能把它拿回来。
   Future<BookArtSnapshot> snapshot(String bookKey) async {
+    _ensureWritable('snapshot');
     final BookArtRecord? record = recordFor(bookKey);
     final File cover = File(coverPathFor(bookKey));
     final String? bannerKey = record?.bannerKey;
@@ -568,6 +579,7 @@ class BookArtStore extends ChangeNotifier {
   /// 把刮削层恢复成 [snapshot]（之前没有 → 清除）。备份已不在时抛 [StateError]
   /// （不拿别的图凑数）；调用方应先用 [canRestore] 逐本检查。
   Future<void> restore(BookArtSnapshot snapshot) async {
+    _ensureWritable('restore');
     final BookArtRecord? record = snapshot.record;
     final String? backup = snapshot.coverBackupPath;
     if (record == null && backup == null) {

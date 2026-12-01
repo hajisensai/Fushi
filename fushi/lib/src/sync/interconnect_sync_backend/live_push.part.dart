@@ -79,7 +79,7 @@ mixin _LivePushEndpoints
   /// 钉住 [pin] 读 host 视频播放位置（内容同 [remoteVideoPosition]）。
   Future<LivePosition> getLiveVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     InterconnectHostPin? pin,
   }) => _pinned(pin, () => remoteVideoPosition(id, episodeIndex: episodeIndex));
 
@@ -101,11 +101,13 @@ mixin _LivePushEndpoints
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     required List<int> expectedPositionsMs,
     InterconnectHostPin? pin,
   }) {
-    final String query = episodeIndex > 0 ? '?episode=$episodeIndex' : '';
+    final String query = episodeIndex.isPlaylistEpisode
+        ? '?episode=${episodeIndex.value}'
+        : '';
     return _pinned(
       pin,
       () => _putLive<LivePosition>(
@@ -343,13 +345,13 @@ mixin _LivePushEndpoints
   @override
   Future<DandanplayFileKey?> remoteVideoDanmakuKey(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await _ensureResolved();
     final _HostRequest req = _request(
       'GET',
       '$_apiBase/api/library/videos/${_encodeVideoId(id)}/danmakukey'
-          '${episodeIndex > 0 ? '?episode=$episodeIndex' : ''}',
+          '${episodeIndex.isPlaylistEpisode ? '?episode=${episodeIndex.value}' : ''}',
     );
     final _HostReply res = await _send(req);
     if (res.statusCode == 404) {

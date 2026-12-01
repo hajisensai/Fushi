@@ -43,11 +43,14 @@ const String _peerToken = 'peer-token-1';
 /// 迁移前（815279ce19，即 develop d095b87a48 + 设计稿）的服务器在 [_startFull] 同样装配下 `/api/capabilities` 的原文，
 /// 加上之后新增、与模块层无关的能力位（`liveLibrary.onlineItems`，在线源条目同步 1037455d2a；
 /// `liveLibrary.videoSidecarAudio`，远端外挂音轨 1f681d0624 / BUG-5509）。
+/// `torrentEngine.features`：测试桩只给 supported、不给能力，能力单层化后「未知」
+/// 按全套宣告（真实 host 引擎未起时本来就宣告全套 + 两个 null 位，wire 不变）。
 const String _kLegacyCapabilitiesJson =
     '{"srsChangesV1":true,"mangaOcr":{"supported":false,"modelsReady":fal'
     'se},"jobs":{"kinds":[]},"downloads":{"supported":true,"backend":"emb'
     'edded","kinds":["video"],"deleteFilesParam":true},"torrentEngine":{"'
-    'supported":true,"backend":"embedded","features":[],"pauseControlAvai'
+    'supported":true,"backend":"embedded","features":["bulkPriority","det'
+    'ail","metainfo","pause","pausedMetainfo","removal","trackers"],"pauseControlAvai'
     'lable":null,"detailAvailable":null,"allowedRoots":[]},"subscriptions'
     '":{"supported":true,"providers":["nyaa"]},"assistant":{"available":t'
     'rue},"lookup":{"dictionary":false,"history":false},"mining":false,"g'

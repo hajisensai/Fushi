@@ -7,6 +7,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/sync_stage_error_boundary.dart';
 import '../ratchet.dart';
 
@@ -112,7 +113,7 @@ class SyncStageErrorBoundaryRule extends RatchetedRule {
 /// 一个接住失败的位点「正常离开」的情况。
 typedef _Exits = ({bool leaves, bool leavesUnnoted});
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector(this.library);
 
   final LibraryElement? library;

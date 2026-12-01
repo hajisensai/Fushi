@@ -82,7 +82,7 @@ Future<String> _seedVideoWithSrt(VideoBookRepository repo) async {
     '${dir.path}${Platform.pathSeparator}$title.srt',
   ).writeAsString(srt);
   final String bookUid = singleVideoBookUid(videoFile.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value(title),

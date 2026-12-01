@@ -59,7 +59,7 @@ void main() {
     'BUG-3490 remote review streams directly; every server report is gated',
     () {
       // 回看远端视频不再要求先下载：起播协商前不得有回看拦截。
-      final int load = video.indexOf('Future<void> _loadRemoteEpisode(');
+      final int load = video.indexOf('Future<void> _loadRemoteStream(');
       // 取流自 gap-remote-4（3bad0d66de）起与开播位置并行发：先用
       // `.remoteVideoStreamUrls(info.id, ...)` 拿 Future、后 await，锚点跟着改。
       final int request = video.indexOf('.remoteVideoStreamUrls(info.id', load);
@@ -82,10 +82,15 @@ void main() {
       for (final String gated in <String>[
         '_remoteReportGate.position(',
         '_remoteReportGate.start(',
-        '.paused(session, info.id, positionMs, paused: !playing)',
+        '.paused(session, playback.info.id, positionMs, paused: !playing)',
         '_remoteReportGate.stop(',
       ]) {
-        expect(video, contains(gated), reason: gated);
+        // 按去空白比：dart format 会把 `_remoteReportGate\n.start(` 折成链式两行。
+        expect(
+          guard.compactCode(video),
+          contains(guard.compactCode(gated)),
+          reason: gated,
+        );
       }
       expect(
         video,
@@ -101,10 +106,10 @@ void main() {
         contains('_startRemotePlaybackSession('),
       );
       final int start = video.indexOf('void _startRemotePlaybackSession(');
-      final int startSend = video.indexOf('_remoteReportGate.start(', start);
+      final int startSend = video.indexOf('_remoteReportGate', start);
       expect(
         video.substring(start, startSend),
-        contains('if (_lastReportedRemotePlaying != null) return;'),
+        contains('if (playback.lastReportedPlaying != null) return;'),
       );
       // 媒体库在线条目（粘贴链接 / YouTube / 在线视频源剧集）同样直接在线回看：
       // 不再提示先下载，回看中也不进网页播放器（站点播放器会记观看记录）。

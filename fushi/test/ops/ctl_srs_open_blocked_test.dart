@@ -2,6 +2,8 @@
 // 回可机读的 409 + 稳定错误码，不再是 500 internal（R0 实测：v3.3.0 根上 `srs/decks|cards|stats` 都是 500
 // `SrsStoreNotMigrated(needsMigration)`，调用方只能认文本）。真错误照旧原样抛（ctl 回 500）。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart'
@@ -17,7 +19,7 @@ import 'package:fushi_srs/fushi_srs.dart'
 
 SrsCtlDeps _deps(Object error) => SrsCtlDeps(
   store: () => Future<SrsDbStore?>.error(error),
-  moduleEnabled: () => true,
+  gates: OpGates.fake(moduleOn: (ModuleId _) => true),
 );
 
 Matcher _blocked(String code) => throwsA(
@@ -69,7 +71,7 @@ void main() {
         (CtlRoute r) => r.method == 'GET' && r.match(path) != null,
       );
       await expectLater(
-        route.handler(CtlCall(method: 'GET', path: path)),
+        route.invoke(CtlCall(method: 'GET', path: path)),
         _blocked('srs_needs_migration'),
         reason: path,
       );
@@ -87,7 +89,10 @@ void main() {
   test('模块关 / 库没就绪仍是 422', () {
     expect(
       requireSrsCtlStore(
-        SrsCtlDeps(store: () async => null, moduleEnabled: () => true),
+        SrsCtlDeps(
+          store: () async => null,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => true),
+        ),
       ),
       throwsA(
         isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 422),
@@ -95,7 +100,10 @@ void main() {
     );
     expect(
       requireSrsCtlStore(
-        SrsCtlDeps(store: () async => null, moduleEnabled: () => false),
+        SrsCtlDeps(
+          store: () async => null,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => false),
+        ),
       ),
       throwsA(
         isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 422),

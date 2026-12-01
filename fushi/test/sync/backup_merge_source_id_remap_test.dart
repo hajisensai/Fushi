@@ -186,11 +186,17 @@ void main() {
 
       // 不相干的本机来源一条都没被挂上。
       expect(
-        await target.countMediaBySourceId(tgtUnrelated, 'video'),
+        await target.countMediaBySourceId(
+          tgtUnrelated,
+          SourceLibraryKind.video,
+        ),
         0,
         reason: '备份里的视频不得挂到本机同号的不相干来源上',
       );
-      expect(await target.countMediaBySourceId(tgtAnime, 'video'), 1);
+      expect(
+        await target.countMediaBySourceId(tgtAnime, SourceLibraryKind.video),
+        1,
+      );
     }
 
     await verify();

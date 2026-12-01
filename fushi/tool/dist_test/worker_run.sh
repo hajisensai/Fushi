@@ -123,12 +123,17 @@ fi
 trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; rm -rf "$tmp"; exit 143' TERM INT HUP
 wp_work_begin "$state" run
 
-# Runs "$@" in the background as the killable child and waits for it.
+# Runs "$@" in the background as the killable child (a process group of its
+# own: wp_spawn) and waits for it; then ends whatever it left running.
 run_child() {
-  "$@" < /dev/null &
-  pid=$!
+  local status
+  wp_spawn "$@" < /dev/null
+  pid=$wp_child
   wp_holder "$state" run "$pid"
-  wait "$pid"
+  wp_wait "$pid"
+  status=$?
+  wp_reap "$pid"
+  return "$status"
 }
 
 rc=0

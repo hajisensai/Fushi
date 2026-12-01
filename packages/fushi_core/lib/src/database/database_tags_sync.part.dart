@@ -1594,6 +1594,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   // 读取在 _FushiDbStatistics，mixin 只能向下看，公共解析点必须在两者之下。
 
   /// 按行现读经偏好入口（[FushiDatabase.getPref]）。
+  @rawPrefAccess
   Future<String?> _prefValueOf(String key) =>
       (this as FushiDatabase).getPref(key);
 

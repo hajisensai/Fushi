@@ -268,17 +268,11 @@ AiFeature? parseCtlAiFeature(String raw) {
 }
 
 /// 协议名：`openai` / `anthropic` / `gemini`（也接受完整枚举名）。
-AiWireProtocol parseCtlAiProtocol(String raw) {
-  switch (raw.trim().toLowerCase()) {
-    case 'openai' || 'openaicompatible':
-      return AiWireProtocol.openAiCompatible;
-    case 'anthropic' || 'anthropicmessages':
-      return AiWireProtocol.anthropicMessages;
-    case 'gemini' || 'geminigeneratecontent':
-      return AiWireProtocol.geminiGenerateContent;
-  }
-  throw CtlFailure.badRequest('协议只能是 openai / anthropic / gemini，收到「$raw」');
-}
+AiWireProtocol parseCtlAiProtocol(String raw) =>
+    AiWireProtocol.fromCliName(raw) ??
+    (throw CtlFailure.badRequest(
+      '协议只能是 ${AiWireProtocol.values.map((AiWireProtocol p) => p.cliName).join(' / ')}，收到「$raw」',
+    ));
 
 /// 推理档位名。
 AiReasoningEffort parseCtlAiReasoning(String raw) {

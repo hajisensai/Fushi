@@ -8,6 +8,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 Future<ReaderSettings> _settings({
@@ -23,7 +24,7 @@ Future<ReaderSettings> _settings({
   final ReaderSettings settings = ReaderSettings(db);
   await settings.refreshFromDb();
   await settings.setWritingMode(writingMode);
-  await settings.setViewMode(viewMode);
+  await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
   await settings.setPageSpread(spread);
   await settings.setPageCrease(crease);
   return settings;
@@ -208,6 +209,7 @@ void main() {
 
   test('EPUB 图片跨页：铰链缝进两半之间，无缝时不发', () {
     String html(double gutter) => buildSpreadPageHtml(
+      documentId: 1,
       navigationGeneration: 1,
       leftUrl: 'l.jpg',
       rightUrl: 'r.jpg',

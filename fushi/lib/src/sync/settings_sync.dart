@@ -224,6 +224,9 @@ Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
 
 /// 把 [adopt] 写进本机（沿用对端时刻，严格更新才写，判据与 [settingsToAdopt] 同一个
 /// [nowMs]）；返回实际改动的行数。在线同步与备份合并导入都经这里落库。
+///
+/// 键是 [adopt] 的各个键，调用处看不出读的是哪些键（[rawPrefOpaqueAccess]）。
+@rawPrefOpaqueAccess
 Future<int> applyAdoptedSettings(
   FushiDatabase db,
   Map<String, PortableSettingValue> adopt, {

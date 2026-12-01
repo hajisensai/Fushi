@@ -49,19 +49,27 @@ void main() {
     // 所以 `on Object` 那支基本收不到东西。这两处不记，用户报「漫画打不开 / 刷
     // 不出来」时事后捞日志就是空的 —— 而 stage/diagnostics 这套东西本来就是为
     // 排障建的。
-    final List<String> sites = <String>[
-      'MangaSeriesPage.refresh',
-      'MangaSeriesPage.openChapter',
-    ];
-    for (final String site in sites) {
-      final int typed = code.indexOf('} on OnlineMangaUnavailable catch');
-      expect(typed, greaterThanOrEqualTo(0));
-      expect(
-        code,
-        contains("ErrorLogService.instance.log(\n        '$site["),
-        reason: '$site 的 OnlineMangaUnavailable 分支必须记日志（带 reason 分流）',
-      );
-    }
+    expect(
+      code.indexOf('} on OnlineMangaUnavailable catch'),
+      greaterThanOrEqualTo(0),
+    );
+    expect(
+      code,
+      contains(
+        "ErrorLogService.instance.log(\n        'MangaSeriesPage.refresh[",
+      ),
+      reason: 'refresh 的 OnlineMangaUnavailable 分支必须记日志（带 reason 分流）',
+    );
+    // 开章走与阅读器同一个失败呈现（BUG-5729），日志键是
+    // `MangaSeriesPage.openChapter[<reason>]`。
+    expect(
+      code,
+      contains(
+        "reportMangaChapterNavigationFailure(\n"
+        "        'openChapter[\${error.reason.name}]',",
+      ),
+      reason: 'openChapter 的 OnlineMangaUnavailable 分支必须经失败呈现记日志（带 reason 分流）',
+    );
 
     // 负向：不得退回「只有兜底 on Object 记日志」的形状。
     expect(

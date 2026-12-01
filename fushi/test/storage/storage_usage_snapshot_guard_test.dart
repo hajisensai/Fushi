@@ -188,7 +188,7 @@ void main() {
       consumers,
       containsAll(<String>[
         'lib/src/settings/settings_schema_storage.dart',
-        'lib/src/ops/ctl_settings_body_storage.dart',
+        'lib/src/ops/settings_flow_ops_storage.dart',
         'lib/src/ops/ctl_data_routes.dart',
       ]),
     );

@@ -65,33 +65,6 @@ class AiAgentSessionSummary {
 
 mixin _FushiDbAiAgent
     on _$FushiDatabase, _FushiDbInfra, _FushiDbSrs, _FushiDbTagsSync {
-  Future<void> _ensureAiAgentIndexes() async {
-    const List<String> stmts = <String>[
-      'CREATE INDEX IF NOT EXISTS idx_ai_agent_sessions_updated '
-          'ON ai_agent_sessions (updated_at)',
-      'CREATE INDEX IF NOT EXISTS idx_ai_agent_actions_session '
-          'ON ai_agent_actions (session_id, created_at)',
-      'CREATE INDEX IF NOT EXISTS idx_ai_agent_actions_created '
-          'ON ai_agent_actions (created_at)',
-    ];
-    for (final String stmt in stmts) {
-      await customStatement(stmt);
-    }
-  }
-
-  /// v144：已配对设备列自己发起的远端会话（按发起设备过滤、按更新时刻倒序）。
-  Future<void> _ensureAiAgentSessionOriginIndex() => customStatement(
-    'CREATE INDEX IF NOT EXISTS idx_ai_agent_sessions_origin_updated '
-    'ON ai_agent_sessions (origin_peer_id, updated_at)',
-  );
-
-  /// v141：会话列表按 Profile 过滤、按更新时刻倒序。不放进 [_ensureAiAgentIndexes]：
-  /// 那个在 v136 步就调，彼时存量表还没有 `profile_uid` 列。
-  Future<void> _ensureAiAgentSessionProfileIndex() => customStatement(
-    'CREATE INDEX IF NOT EXISTS idx_ai_agent_sessions_profile_updated '
-    'ON ai_agent_sessions (profile_uid, updated_at)',
-  );
-
   /// v141 迁移：归属不明（空串）的存量会话归到当前激活 Profile。
   ///
   /// 没有待回填的行就不去解析激活 Profile：迁移阶梯上 `preferences` / `profiles`

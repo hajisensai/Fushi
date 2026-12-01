@@ -56,6 +56,7 @@ String _html({
   String fontFamilyCss = '',
   TargetPlatform platform = TargetPlatform.windows,
 }) => LyricsModeHtml.generate(
+  documentId: 1,
   cues: <AudioCue>[_cue(0, '「“彼女”は言った」'), _cue(1, '雪ノ下を見る。')],
   currentIndex: 0,
   backgroundColor: 'transparent',

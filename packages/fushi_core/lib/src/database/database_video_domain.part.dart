@@ -1693,8 +1693,14 @@ mixin _FushiDbVideoDomain
           .getSingleOrNull() !=
       null;
 
-  /// 进程异常退出不会经过 Flutter dispose；下次启动把遗留 running 任务诚实标成
-  /// interrupted，避免任务面板永久显示正在运行。
+  /// 上一个进程留下的 `running` 刮削 run 一律收成 `interrupted`，返回收了几条。
+  ///
+  /// 硬退出跑不到 HomePage.dispose，`running` 行否则永远挂着「进行中」；真在跑的任务
+  /// 活不过进程边界，终态行不动。由**宿主进程**在发起本进程任何刮削批次之前调一次：
+  /// app 主进程开好主库会话后（`AppModel.initialise`）、服务端开库后
+  /// （`runWithServerRuntime`）。F8 之前它挂在开库的 beforeOpen 里按 `isMainProcess`
+  /// 跑——开库层替业务表做事，且任何一次主进程侧开库（备份恢复 / 路径改写 / 数据根迁移
+  /// 临时开的库）都会把同进程里正在跑的 run 误收成中断。
   Future<int> interruptStaleVideoSourceScrapeRuns({int? finishedAt}) {
     final int now = finishedAt ?? DateTime.now().millisecondsSinceEpoch;
     return (update(
@@ -1703,8 +1709,10 @@ mixin _FushiDbVideoDomain
         .write(
           VideoSourceScrapeRunsCompanion(
             status: const Value<String>('interrupted'),
-            phase: const Value<String>('interrupted'),
-            lastError: const Value<String>('应用在任务完成前退出'),
+            phase: const Value<String?>('interrupted'),
+            lastError: const Value<String?>(
+              'Application ended before the scrape completed',
+            ),
             updatedAt: Value<int>(now),
             finishedAt: Value<int?>(now),
           ),
@@ -3395,154 +3403,12 @@ mixin _FushiDbVideoDomain
     videoDownloadSubscriptionItems,
   )..where(($VideoDownloadSubscriptionItemsTable t) => t.id.equals(id))).go();
 
-  /// 监听视频库 uid 集合。插入/删除行时发出更新后的 uid 列表；库页据此在任意
-  /// 导入路径（页内 / 拖拽 / 外部「用 Fushi 打开」/ 远端下载）落库后自动重查，
-  /// 无需每个调用点各自记得刷新（BUG-793）。注意 Drift 的表级失效会让纯列更新
-  /// （封面回写、播放进度）也触发本流，故消费方按集合是否变化去重，避免自愈
-  /// 写回引发的重刷环。
-  /// BUG-793/BUG-834：监听 videoBooks 集合变化改用 [tableUpdates] 手动重查，而非 drift
-  /// keyed `.watch()`。keyed 查询流在最后一个订阅取消时会安排一个缓存保留 `Timer.run`
-  /// （drift 内部「多留一会缓存」优化）；真机上它下一拍即触发无害，但在 widget 测试里页面
-  /// dispose 取消订阅后该 Timer 仍 pending，触发 flutter_test `!timersPending` 断言并让
-  /// flutter_tester isolate 永不退出（BUG-834：所有挂载 HomeVideoPage 的 suite 挂死、
-  /// CI 全量单测卡 60min）。[tableUpdates] 流不是 QueryStream、取消时不走 markAsClosed、
-  /// 不安排该 Timer，故切走视频页不再遗留孤儿 async。消费方（`_onVideoUidsChanged`）按
-  /// 集合去重，表内非集合变更（进度/封面回写）触发的额外重查无害。
+  /// 仅发出 video_books 表级更新通知，不改任何业务列。
   ///
-  /// gap-scanner-4：首次扫描逐条提交，每条都发一次表级通知。重查只选 `book_uid`
-  /// 一列（不再整行读 `video_books`），且同一时刻最多一条在途：在途期间来的通知只记
-  /// 一笔，在途那条回来后再补查一次，N 条连发的通知收敛成至多两次查询，结果也按
-  /// 查询顺序发出、不会乱序。
-  Stream<List<String>> watchVideoBookUids() {
-    Future<List<String>> currentUids() async {
-      final JoinedSelectStatement<$VideoBooksTable, VideoBookRow> query =
-          selectOnly(videoBooks)
-            ..addColumns(<Expression<Object>>[videoBooks.bookUid]);
-      return <String>[
-        for (final TypedResult row in await query.get())
-          row.read(videoBooks.bookUid)!,
-      ];
-    }
-
-    late final StreamController<List<String>> controller;
-    StreamSubscription<void>? updatesSub;
-    bool inFlight = false;
-    bool dirty = false;
-    Future<void> refresh() async {
-      if (inFlight) {
-        dirty = true;
-        return;
-      }
-      inFlight = true;
-      try {
-        do {
-          dirty = false;
-          final List<String> uids = await currentUids();
-          if (controller.isClosed) return;
-          controller.add(uids);
-        } while (dirty);
-      } catch (error, stack) {
-        if (!controller.isClosed) controller.addError(error, stack);
-      } finally {
-        inFlight = false;
-      }
-    }
-
-    controller = StreamController<List<String>>(
-      onListen: () {
-        // 初始 emit：等同旧 drift keyed `.watch()` 首发，库页首次加载不回归。
-        unawaited(refresh());
-        // 表级变更重查：BUG-793 自动刷新保留。
-        updatesSub = tableUpdates(
-          TableUpdateQuery.onTable(videoBooks),
-        ).listen((_) => unawaited(refresh()));
-      },
-      // BUG-834 follow-up：async* + `await for` 广播流的订阅 cancel() 永不完成，
-      // 让 flutter_test 的 awaited tearDown 挂死超时。改为手动 StreamController，
-      // onCancel 里 await 内层 listen 订阅的 cancel()（会正常完成），使取消收敛。
-      onCancel: () async {
-        await updatesSub?.cancel();
-      },
-    );
-    return controller.stream;
-  }
-
-  /// 监听视频库**观看进度**变化（BUG-3610）：video_books 任一行的断点
-  /// （`lastPositionMs`）、断点时刻（`lastPlayedAt`）、看完标记（`completedAt`）、
-  /// 集指针（`currentEpisode`）或逐集进度（`playlistJson`）变了才 emit（不带数据，
-  /// 消费方自行重读列表）。行增删也算变化（uid 集合本身就在签名里）。
-  ///
-  /// 库页列表是一次性快照，[watchVideoBookUids] 的消费方按 uid 集合去重、刻意忽略
-  /// 纯列更新——于是播放页（不论从库页、合集详情页、首页还是别的入口进入）写下的
-  /// 进度、同步回灌的对端进度都不会让库页重读，要下拉刷新或重启才看得到。这里在
-  /// 数据层把「进度变了」单独做成信号，与「集合变了」分开：封面回写、字幕源 /
-  /// 延迟等其余列的写入不改签名、不 emit，消费方不会因自愈回写陷入重刷环。
-  ///
-  /// 首次查询只登记基线、不 emit（消费方进页时已首载）。同 [watchVideoBookUids]
-  /// 用 [tableUpdates] + 手动 [StreamController]，不用 drift keyed `.watch()`
-  /// （BUG-834：取消订阅遗留 `Timer.run` 挂死 widget 测试）。
-  Stream<void> watchVideoWatchProgressChanged() {
-    Future<String> currentSignature() async {
-      final List<VideoBookRow> rows = await (select(
-        videoBooks,
-      )..orderBy([(t) => OrderingTerm(expression: t.bookUid)])).get();
-      final StringBuffer buffer = StringBuffer();
-      for (final VideoBookRow row in rows) {
-        buffer
-          ..write(row.bookUid)
-          ..write('\u0001')
-          ..write(row.lastPositionMs)
-          ..write('\u0001')
-          ..write(row.lastPlayedAt)
-          ..write('\u0001')
-          ..write(row.completedAt?.millisecondsSinceEpoch)
-          ..write('\u0001')
-          ..write(row.currentEpisode)
-          ..write('\u0001')
-          ..write(row.playlistJson?.hashCode)
-          ..write('\u0002');
-      }
-      return buffer.toString();
-    }
-
-    late final StreamController<void> controller;
-    StreamSubscription<void>? updatesSub;
-    String? lastSignature;
-    // 串行化：连发的表级通知各查一次，按到达顺序比较，避免乱序落地把旧签名
-    // 当成「最新」而漏发一次变化。
-    Future<void> pending = Future<void>.value();
-    void check() {
-      pending = pending
-          .then((_) async {
-            final String signature = await currentSignature();
-            if (controller.isClosed) return;
-            final String? previous = lastSignature;
-            lastSignature = signature;
-            if (previous != null && previous != signature) controller.add(null);
-          })
-          .catchError((Object error, StackTrace stack) {
-            if (!controller.isClosed) controller.addError(error, stack);
-          });
-    }
-
-    controller = StreamController<void>(
-      onListen: () {
-        check();
-        updatesSub = tableUpdates(TableUpdateQuery.onTable(videoBooks)).listen((
-          _,
-        ) {
-          check();
-        });
-      },
-      onCancel: () async {
-        await updatesSub?.cancel();
-      },
-    );
-    return controller.stream;
-  }
-
-  /// 仅发出 video_books 表级更新通知，不改任何业务列。导入事务和 metadata apply
-  /// 在写入多个关联表后可显式调用，让当前视频页统一重查；消费方仍按 uid 集合去重。
+  /// 架构重构 H5 之后已没有听众：`video_books` 的表级监听只剩书库行读缓存
+  /// （`VideoLibraryProjection`），它只认逐行变更日志，这一声对它是一次空增量；首页
+  /// 等汇总视图改为按数据订阅（行变化走读缓存、合集走合集两表）。调用点随
+  /// BUG-5701 一次删掉（其中下载管线三处在 arch/video-intake 的地盘里，等它合入）。
   void notifyVideoLibraryChanged() {
     notifyUpdates(<TableUpdate>{
       TableUpdate.onTable(videoBooks, kind: UpdateKind.update),
@@ -3689,6 +3555,32 @@ mixin _FushiDbVideoDomain
     String? subtitleSource,
   ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
     VideoBooksCompanion(subtitleSource: Value(subtitleSource)),
+  );
+
+  /// 换掉主字幕的落库三列（外挂源 / 格式 / 内嵌轨），行不存在就什么都不做——不是
+  /// 入库：只改已在库的行（互联 host 收字幕 / 清字幕）。[embeddedSubtitleTrack] 不给
+  /// 时不动该列。
+  Future<void> updateVideoBookPrimarySubtitle(
+    String bookUid, {
+    required String? subtitleSource,
+    required String? subtitleFormat,
+    Value<int?> embeddedSubtitleTrack = const Value<int?>.absent(),
+  }) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
+    VideoBooksCompanion(
+      subtitleSource: Value<String?>(subtitleSource),
+      subtitleFormat: Value<String?>(subtitleFormat),
+      embeddedSubtitleTrack: embeddedSubtitleTrack,
+    ),
+  );
+
+  /// 换掉一行的流规格（`stream_spec_json`），行不存在就什么都不做——不是入库：只改已在
+  /// 库的行（同一地址再次「从 URL 导入」时把这次填的字幕 / 请求头并进原行，撤销时还原）。
+  /// 返回改到的行数。
+  Future<int> updateVideoBookStreamSpec(
+    String bookUid,
+    String? streamSpecJson,
+  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
+    VideoBooksCompanion(streamSpecJson: Value<String?>(streamSpecJson)),
   );
 
   /// 更新用户选中的副字幕源（TODO-857）：与 [updateVideoBookSubtitleSource] 同款

@@ -1,27 +1,24 @@
-// TODO-1961-a 审查修复：resume 剪枝的**数据销毁级**启动竞态守卫。
+// TODO-1961-a 审查修复：resume 剪枝的**数据销毁级**守卫。
 //
-// 竞态长什么样（PR#437 原实现）：
-//   startAnimeDownloadService()
-//     ├─ AnimeDownloadService(..)..start()            ← 立刻 unawaited(tick())
-//     │    └─ _torrentBackendFor → _ensureEmbeddedTorrentHost()
-//     │         └─ EmbeddedTorrentHost.open(restoreIds: _animeDownloadPlanIds)
-//     │              └─ restoreFromResume({}) → 剪枝 keepIds = 空集合
-//     │                   └─ **删光 resume 目录里所有 .resume**
-//     └─ await _restoreEmbeddedTorrentSession(store)  ← 计划 id 到这里才加载
-// 结果：目标功能（重启后续传/继续做种）被反向实现成一次静默的数据销毁 ——
-// 用户所有下载中/做种中的任务在下一次启动全部蒸发，UI 上无声无息。
+// 历史竞态（PR#437 原实现）：service `..start()` 立刻 tick → 懒建宿主 → 按
+// 「还没加载的计划 id = 空集合」剪枝 → 删光 resume 目录里所有 `.resume`，用户
+// 所有下载中 / 做种中的任务在下一次启动全部蒸发。
 //
-// 两道防线，本文件两组都守：
-//   ① 顺序：service `..start()` 之前必须 await 一次计划 id 加载。
-//   ② 哨兵：`keepIds == null`（尚未加载）时 [pruneResumeFiles] 拒绝执行，
-//      且必须与「真的一个计划都没有」（空集合 → 合法全删）区分得开。
+// 现在保留集合由持有登记派生（[TorrentRetentionLedger]）：每个宿主声明自己有哪些
+// 持有者，有声明过的持有者没报过时保留集合不完整，剪枝 / 恢复一律拒绝——完整性
+// 由登记结构保证，不靠启动顺序。本文件守：
+//   ① 登记：不完整 ≠ 空集合；持有者报的是全量（撤销同一条路径）；没声明的持有者报
+//      进来直接抛。
+//   ② 剪枝：不完整拒绝（-1）、完整的空集合合法全删、大小写不影响判定。
+//   ③ 源码：app 的登记读 Drift 真相源；宿主 API 不再收调用方拼的集合。
 //
-// 行为层用例走顶层 [pruneResumeFiles] 而不是 EmbeddedTorrentHost：host 的每个
-// 方法都要真 DLL（`FUSHI_TORRENT_LIB`），在 CI 上永远 skip，守不住任何东西。
+// 行为层用例走顶层 [pruneResumeFiles] 与纯 Dart 的登记表，不走 EmbeddedTorrentHost：
+// host 的每个方法都要真 DLL（`FUSHI_TORRENT_LIB`），在 CI 上永远 skip。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/source_guard.dart';
@@ -29,7 +26,7 @@ import '../../helpers/source_guard.dart';
 String _read(String relPath) => File(relPath).readAsStringSync();
 
 void main() {
-  group('resume 剪枝：计划 id 未加载时绝不删文件', () {
+  group('resume 剪枝：登记不完整时绝不删文件', () {
     late Directory tempDir;
     late String resumeDir;
 
@@ -56,24 +53,28 @@ void main() {
             .toList()
           ..sort();
 
-    test('keepIds == null（尚未加载）→ 拒绝剪枝，一个文件都不许删', () {
+    test('登记不完整 → 拒绝剪枝，一个文件都不许删', () {
       expect(
-        pruneResumeFiles(resumeDir: resumeDir, keepIds: null),
+        pruneResumeFiles(
+          resumeDir: resumeDir,
+          retention: TorrentRetention.incomplete,
+        ),
         -1,
-        reason: '哨兵路径必须有独立返回值，不能和「删了 0 个」混为一谈',
+        reason: '不完整必须有独立返回值，不能和「删了 0 个」混为一谈',
       );
-      expect(
-        resumeNames(),
-        <String>['aaaa1111.resume', 'bbbb2222.resume', 'cccc3333.resume'],
-        reason:
-            '计划 id 未加载时剪枝 = 删光用户所有下载/做种任务，'
-            '这是数据销毁，不是「清理」',
-      );
+      expect(resumeNames(), <String>[
+        'aaaa1111.resume',
+        'bbbb2222.resume',
+        'cccc3333.resume',
+      ], reason: '登记不完整时剪枝 = 删光用户所有下载/做种任务，这是数据销毁');
     });
 
-    test('keepIds == 空集合（真的没有计划）→ 合法全删，与哨兵区分得开', () {
+    test('完整的空集合（真的没有持有者）→ 合法全删，与不完整区分得开', () {
       expect(
-        pruneResumeFiles(resumeDir: resumeDir, keepIds: const <String>{}),
+        pruneResumeFiles(
+          resumeDir: resumeDir,
+          retention: TorrentRetention.of(const <String>[]),
+        ),
         3,
       );
       expect(resumeNames(), isEmpty);
@@ -81,28 +82,124 @@ void main() {
       expect(File(p.join(resumeDir, 'notes.txt')).existsSync(), isTrue);
     });
 
-    test('keepIds 有值 → 只删无主的；keepIds 的大小写不影响判定', () {
+    test('完整集合 → 只删无主的；大小写不影响判定', () {
       expect(
         pruneResumeFiles(
           resumeDir: resumeDir,
-          keepIds: <String>{'AAAA1111', 'cccc3333'},
+          retention: TorrentRetention.of(<String>['AAAA1111', 'cccc3333']),
         ),
         1,
       );
       expect(resumeNames(), <String>['aaaa1111.resume', 'cccc3333.resume']);
     });
 
-    test('目录不存在：null 仍拒绝、非 null 是无害 no-op', () {
+    test('目录不存在：不完整仍拒绝、完整是无害 no-op', () {
       final String missing = p.join(tempDir.path, 'no-such-resume');
-      expect(pruneResumeFiles(resumeDir: missing, keepIds: null), -1);
       expect(
-        pruneResumeFiles(resumeDir: missing, keepIds: const <String>{}),
+        pruneResumeFiles(
+          resumeDir: missing,
+          retention: TorrentRetention.incomplete,
+        ),
+        -1,
+      );
+      expect(
+        pruneResumeFiles(
+          resumeDir: missing,
+          retention: TorrentRetention.of(const <String>[]),
+        ),
         0,
       );
     });
   });
 
-  group('resume 剪枝：启动顺序源码守卫', () {
+  group('保留登记：完整性由结构保证', () {
+    TorrentRetentionLedger appLedger() =>
+        TorrentRetentionLedger(<TorrentRetentionHolder>{
+          TorrentRetentionHolder.legacyPlans,
+          TorrentRetentionHolder.downloadJobs,
+          TorrentRetentionHolder.peerLeases,
+        });
+
+    test('有声明过的持有者没报过 → 不完整（不是空集合）', () {
+      final TorrentRetentionLedger ledger = appLedger();
+      expect(ledger.current.complete, isFalse);
+      ledger
+        ..report(TorrentRetentionHolder.downloadJobs, <String>['AAAA'])
+        ..report(TorrentRetentionHolder.peerLeases, const <String>[]);
+      expect(
+        ledger.current.keep,
+        isNull,
+        reason: '旧 JSON 计划还没报：此刻剪枝会删掉计划持有的 resume',
+      );
+      ledger.report(TorrentRetentionHolder.legacyPlans, <String>['bbbb']);
+      expect(ledger.current.keep, <String>{'aaaa', 'bbbb'});
+    });
+
+    test('持有者报的是全量：撤销与新增同一条路径', () {
+      final TorrentRetentionLedger ledger = appLedger()
+        ..report(TorrentRetentionHolder.legacyPlans, const <String>[])
+        ..report(TorrentRetentionHolder.downloadJobs, <String>['job'])
+        ..report(TorrentRetentionHolder.peerLeases, <String>['lease1']);
+      expect(ledger.current.keep, <String>{'job', 'lease1'});
+      ledger.report(TorrentRetentionHolder.peerLeases, <String>['lease2']);
+      expect(ledger.current.keep, <String>{
+        'job',
+        'lease2',
+      }, reason: '撤销的租约随同一次报告移出，新租约随同一次报告并入');
+    });
+
+    test('换一代数据：上一代的任务行 / 旧计划报告作废，进程级租约保留', () {
+      final TorrentRetentionLedger ledger = appLedger()
+        ..report(TorrentRetentionHolder.legacyPlans, <String>['plan'])
+        ..report(TorrentRetentionHolder.downloadJobs, <String>['job'])
+        ..report(TorrentRetentionHolder.peerLeases, <String>['lease']);
+      expect(ledger.current.keep, <String>{'plan', 'job', 'lease'});
+      ledger.startDataGeneration();
+      expect(
+        ledger.current.complete,
+        isFalse,
+        reason: '新一代还没报：不能按上一代的集合剪枝 / 恢复',
+      );
+      ledger
+        ..report(TorrentRetentionHolder.legacyPlans, const <String>[])
+        ..report(TorrentRetentionHolder.downloadJobs, <String>['job2']);
+      expect(ledger.current.keep, <String>{
+        'job2',
+        'lease',
+      }, reason: '租约不随库换代，不用重报');
+    });
+
+    test('app 换代时作废登记（_beginDatabaseSession 接线）', () {
+      final String source = File(
+        p.join('lib', 'src', 'models', 'app_model.dart'),
+      ).readAsStringSync();
+      final int start = source.indexOf(
+        'DatabaseSession _beginDatabaseSession(',
+      );
+      expect(start, isNonNegative);
+      final String body = source.substring(
+        start,
+        source.indexOf('\n  }\n', start),
+      );
+      expect(body, contains('_torrentRetention.startDataGeneration();'));
+    });
+
+    test('没声明的持有者报进来是装配错误', () {
+      final TorrentRetentionLedger server = TorrentRetentionLedger(
+        <TorrentRetentionHolder>{
+          TorrentRetentionHolder.downloadJobs,
+          TorrentRetentionHolder.peerLeases,
+        },
+      );
+      expect(
+        () =>
+            server.report(TorrentRetentionHolder.legacyPlans, const <String>[]),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  group('resume 剪枝：源码守卫', () {
     late String appModel;
     late String host;
 
@@ -113,110 +210,51 @@ void main() {
       );
     });
 
-    test('计划 id 集合是可空哨兵，不许退化成 const {}', () {
-      expect(
-        appModel.contains('Set<String>? _animeDownloadPlanIds;'),
-        isTrue,
-        reason: '空集合初值 = 「没有任何计划」，会让第一次剪枝删光 resume',
-      );
-      expect(
-        appModel.contains('Set<String> _animeDownloadPlanIds = const'),
-        false,
-        reason: '回归：哨兵被改回空集合初值',
-      );
-    });
-
-    test('startAnimeDownloadService 必须先 await 计划 id 再 start service', () {
-      final int start = appModel.indexOf(
-        'Future<void> startAnimeDownloadService()',
-      );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = appModel.indexOf('\n  }', start);
-      final String body = appModel.substring(start, end > start ? end : start);
-
-      // needle 用赋值形式：方法名 `startAnimeDownloadService()` 自身就含子串
-      // `AnimeDownloadService(`，直接找会命中函数签名（永远在最前面）。
-      final int refresh = body.indexOf(
-        'await session.whileOpen(_refreshAnimeDownloadPlanIds(',
-      );
-      final int service = body.indexOf('_animeDownloadServiceSlot.obtain(');
-      final int subscription = body.indexOf(
-        '_animeDownloadSubscriptionServiceSlot.obtain(',
-      );
-      expect(
-        refresh,
-        greaterThanOrEqualTo(0),
-        reason: '启动路径必须 await 一次计划 id 加载',
-      );
-      expect(service, greaterThanOrEqualTo(0));
-      expect(subscription, greaterThanOrEqualTo(0));
-      expect(
-        refresh,
-        lessThan(service),
-        reason:
-            'AnimeDownloadService..start() 会立刻 tick → 懒建 host → 剪枝；'
-            '计划 id 必须在它之前就位',
-      );
-      expect(refresh, lessThan(subscription), reason: '订阅服务同样会 tick → 懒建 host');
-    });
-
-    test('JSON 归档后 keepIds 继续合并 v78 未完成 embedded 旧任务', () {
+    test('app 的登记读 Drift 真相源（JSON 归档后 v78 旧任务仍被持有）', () {
       // loadEmbeddedTorrentResumeIds = Drift 任务行 + 当前来源（BUG-2776）。
-      // 读集合的只有一层（`_loadAnimeDownloadKeepIds`），库由调用方按自己握的那一代给：
-      // 启动流程给 `session.database`，资源回调给 `callback.database`。
+      // 读报告的只有一层（`_loadTorrentRetentionReports`），库由调用方按自己握的那一代给。
       final String loadBody = methodBody(
         appModel,
-        'Future<Set<String>> _loadAnimeDownloadKeepIds(',
+        'Future<Map<TorrentRetentionHolder, Set<String>>> '
+        '_loadTorrentRetentionReports(',
       );
       expect(
-        loadBody.contains('await loadEmbeddedTorrentResumeIds(db)') &&
-            loadBody.contains('...resumeIds,'),
+        compactCode(loadBody).contains(
+          'TorrentRetentionHolder.downloadJobs:awaitloadEmbeddedTorrentResumeIds(db,)',
+        ),
         isTrue,
         reason:
-            'Importer 会归档 plans JSON；若只读空 store，首次 host 恢复会把仍由 '
-            'v78 接管的旧任务 resume 当成孤儿删除；keepIds 必须从 Drift 真相源重建',
+            'Importer 会归档 plans JSON；若只读空 store，首次恢复会把仍由 v78 接管的'
+            '旧任务 resume 当成孤儿删除；任务持有必须从 Drift 真相源重建',
       );
       expect(
         methodBody(
           appModel,
-          'Future<Set<String>> _refreshAnimeDownloadPlanIds(',
-        ).contains('_loadAnimeDownloadKeepIds(store, session.database)'),
+          'Future<TorrentRetention> _refreshTorrentRetention(',
+        ).contains('_loadTorrentRetentionReports(store, session.database);'),
         isTrue,
-        reason: '启动 / 恢复流程的保留集合读自它那一代的库',
+        reason: '启动 / 恢复流程的登记读自它那一代的库',
       );
       expect(
         compactCode(
           methodBody(
             appModel,
-            'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(',
+            'Future<TorrentRetention> _refreshTorrentRetentionInCallback(',
           ),
-        ).contains('_loadAnimeDownloadKeepIds(store,callback.database,)'),
+        ).contains('_loadTorrentRetentionReports(store,callback.database)'),
         isTrue,
-        reason: '投递后 checkpoint / 周期保存 / 租约变更的保留集合读自回调那一代的库',
+        reason: '投递后 checkpoint / 周期保存的登记读自回调那一代的库',
       );
     });
 
-    test('剪枝/恢复/保存的 keepIds 一律可空（哨兵能穿到底）', () {
-      expect(host.contains('required Set<String>? keepIds,'), isTrue);
+    test('宿主 API 不再收调用方拼的集合（保留集合只由登记推来）', () {
+      expect(host.contains('Set<String>? keepIds'), isFalse);
+      expect(host.contains('restoreIds'), isFalse);
+      expect(appModel.contains('keepIds'), isFalse);
+      expect(appModel.contains('_animeDownloadPlanIds'), isFalse);
       expect(
-        host.contains('int restoreFromResume(Set<String>? keepIds)'),
-        true,
-      );
-      expect(
-        RegExp(
-          r'int\? saveResumeSnapshot\(\s*Set<String>\? keepIds,',
-        ).hasMatch(host),
+        host.contains('int updateRetention(TorrentRetention retention)'),
         isTrue,
-      );
-      expect(
-        host.contains('void dispose({Set<String>? keepIds})'),
-        isTrue,
-        reason: 'dispose 的 keepIds 默认值若是空集合，退出时同样会删光 resume',
-      );
-      expect(
-        host.contains('Set<String> restoreIds = const <String>{}'),
-        false,
-        reason: '回归：open 的 restoreIds 默认空集合 = 竞态里删光 resume',
       );
     });
 

@@ -21,7 +21,8 @@
 #   git-receive-pack '<work|work-N>'   receive the run's snapshot commit
 #   prepare <slot> <sha>               check it out, pub get, native libraries
 #   run <slot> <concurrency> [args]    one batch; test files on stdin
-#   analyze <slot> [--[no-]fatal-*]    flutter analyze; paths on stdin
+#   analyze <slot> [--[no-]fatal-*]    flutter / dart analyze; `<tool> <dir>`
+#                                      then paths on stdin (worker_analyze.sh)
 #   build <slot> flutter|gradle ...    compile check (worker_build.sh); only
 #                                      its log comes back, never what it built
 #   kill <slot>                        stop that slot's batch / analyze / build
@@ -96,6 +97,16 @@ free_mem_mb() {
     # number as FreePhysicalMemory). Not WMI: under sshd a standard account
     # is denied Get-CimInstance, which read as 0 and turned every batch busy.
     windows) awk '/^MemFree:/ { printf "%d\n", $2 / 1024 }' /proc/meminfo ;;
+    *) echo 0 ;;
+  esac
+}
+
+# The machine's RAM, from which the scheduler derives this worker's memory
+# budget (sched_model.dart SchedNode.memBudgetMb); 0 when unknown.
+total_mem_mb() {
+  case "$(os_kind)" in
+    macos) echo $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 )) ;;
+    linux|windows) awk '/^MemTotal:/ { printf "%d\n", $2 / 1024 }' /proc/meminfo ;;
     *) echo 0 ;;
   esac
 }
@@ -226,6 +237,7 @@ cmd_hello() {
   echo "flutter=$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | head -1)"
   echo "cores=$(cores)"
   echo "free_mem_mb=$(free_mem_mb)"
+  echo "mem_total_mb=$(total_mem_mb)"
   echo "free_disk_gb=$(free_disk_gb)"
   echo "min_free_disk_gb=$(limit MIN_FREE_DISK_GB 20)"
   echo "max_slots=$(max_slots)"
@@ -400,7 +412,10 @@ quiet_step() { # <what> <command...>
     done
   ) < /dev/null &
   dog=$!
-  wait "$pid"
+  # bash 3.2 (macOS) reports a child a signal ended from inside `wait`, on
+  # the step's stderr; the builtin writes nothing else (worker_proc.sh
+  # wp_wait, which this standalone script does not source).
+  wait "$pid" 2>/dev/null
   rc=$?
   why=$(cat "$state/step.ended" 2>/dev/null)
   if [ -z "$why" ]; then
@@ -496,8 +511,10 @@ cmd_analyze() {
   need=$(limit MIN_FREE_MEM_MB 4096)
   [ "$mem" -ge "$need" ] || busy "low memory: ${mem} MB free (MIN_FREE_MEM_MB=$need)"
   cd "$dir" || die "no checkout"
-  # worker_analyze.sh reads the paths from stdin and accepts only existing
-  # lib/ test/ tool/ ... paths of this checkout.
+  # worker_analyze.sh reads `<flutter|dart> <fushi|packages/<name>>` and then
+  # the paths from stdin, and accepts only existing paths inside fushi/ or
+  # packages/<name>/ of this checkout (dist_plan.dart
+  # kDistAnalyzeRepoPathPattern); the snapshot's own copy of it runs.
   exec bash fushi/tool/dist_test/worker_analyze.sh "$@"
 }
 
