@@ -80,16 +80,21 @@ class CollectionSyncEngine {
   ///   条目再并。
   /// - **本机的墓碑 / 删除照常生效**（基线 = 0，本端墓碑一律是新闻）：备份不复活本机
   ///   已移出的成员、已删的合集。
-  /// - **对侧的手动序一律不采纳**（对侧序戳当 0，平手保留本机）：旧手写 SQL 的语义——
-  ///   备份只补成员，不改本机合集的顺序；新建的合集与旧 SQL 新插入的一样不带手动序戳。
-  ///   备份按时钟改本机顺序是用户可见的行为变化，等拍板（拍板台事项
-  ///   `design-b7-backup-collection-order`）。
+  /// - **对侧的手动序**：[adoptRemoteOrder] 为 true 时与 [merge] 同一个整合集 LWW——对侧
+  ///   序戳**严格新于**本机（[compareSyncStamps]，毒戳按 0）才整表采纳对侧顺序，平手保留
+  ///   本机（单向导入不需要收敛，不像 [merge] 平手取远端）。为 false 时对侧序戳当 0、一律
+  ///   不采纳（只补缺：不改本机任何既有合集的顺序）。拍板台 `design-b7-backup-collection-order`
+  ///   （2026-12-02 已拍板：备份严格更新时采纳，平手保留本机）。
+  ///
+  /// 对侧「用户建的空合集」（[CollectionManifestEntry.createdEmptyAt]，BUG-5715）照常并入：
+  /// 本机没有、也没有比它新的移出知识时建出空合集。
   ///
   /// 变更集里不会有删除（死条目 / 移空的活壳都滤掉）：只并集的导入不解散本机任何合集。
   /// [nowMs] 是跨设备时间戳纪律的「现在」（同 [merge]）。
   static CollectionSyncOutcome mergeUnionOnly({
     required CollectionManifest local,
     required CollectionManifest remote,
+    required bool adoptRemoteOrder,
     CollectionRuleOrder? ruleOrder,
     int? nowMs,
   }) {
@@ -97,15 +102,9 @@ class CollectionSyncEngine {
       collections: <CollectionManifestEntry>[
         for (final CollectionManifestEntry e in remote.collections)
           if (e.deletedAt == null)
-            CollectionManifestEntry(
-              name: e.name,
-              collectionType: e.collectionType,
-              members: e.members,
-              tagNames: e.tagNames,
-              episodeOrdered: e.episodeOrdered,
-              origin: e.origin,
-              organizeKey: e.organizeKey,
-              organizeAliases: e.organizeAliases,
+            e.copyWith(
+              orderUpdatedAt: adoptRemoteOrder ? e.orderUpdatedAt : 0,
+              memberTombstones: const <CollectionMemberTombstone>[],
             ),
       ],
     );
@@ -122,7 +121,9 @@ class CollectionSyncEngine {
       merged: outcome.merged,
       changes: CollectionLocalChanges(<CollectionManifestEntry>[
         for (final CollectionManifestEntry e in outcome.changes.entries)
-          if (e.deletedAt == null && e.members.isNotEmpty) e,
+          if (e.deletedAt == null &&
+              (e.members.isNotEmpty || e.createdEmptyAt != null))
+            e,
       ]),
     );
   }
@@ -265,13 +266,8 @@ class CollectionSyncEngine {
       }
     }
     if (!deadNeedsStamp && !tombNeedsStamp) return e;
-    return CollectionManifestEntry(
-      name: e.name,
-      collectionType: e.collectionType,
-      orderUpdatedAt: e.orderUpdatedAt,
-      deletedAt: e.deletedAt,
+    return e.copyWith(
       deletedPublishedAt: deadNeedsStamp ? nowMs : e.deletedPublishedAt,
-      members: e.members,
       memberTombstones: <CollectionMemberTombstone>[
         for (final CollectionMemberTombstone t in e.memberTombstones)
           stampTomb(t)
@@ -283,13 +279,6 @@ class CollectionSyncEngine {
                 )
               : t,
       ],
-      // 盖发布戳时重建整个 entry：必须透传 tagNames，否则每轮盖戳都会丢标签。
-      tagNames: e.tagNames,
-      episodeOrdered: e.episodeOrdered,
-      origin: e.origin,
-      organizeKey: e.organizeKey,
-      organizeAliases: e.organizeAliases,
-      organizeMerged: e.organizeMerged,
     );
   }
 
@@ -307,8 +296,8 @@ class CollectionSyncEngine {
   }) {
     // 单侧知识：原样并入（对侧从未见过该合集/墓碑）。
     if (l == null && r == null) return null;
-    if (l == null) return _prune(r!.toEntry());
-    if (r == null) return _prune(l.toEntry());
+    if (l == null) return _prune(r!.toEntry(), nowMs: nowMs);
+    if (r == null) return _prune(l.toEntry(), nowMs: nowMs);
 
     final int? lDead = l.deletedAt;
     final int? rDead = r.deletedAt;
@@ -329,7 +318,8 @@ class CollectionSyncEngine {
       // v124：对侧是整理器把它「并掉」、本端用户已经接手了它 ⇒ 用户胜（两端同时发生：
       // 用户在这边改它，那边的整理器还按旧状态把它当整理器合集并掉了）。用户的合集
       // 永不当败方（AI 整理库 spec §8）。
-      if (r.organizeMerged && _isUserOwned(l)) return _prune(l.toEntry());
+      if (r.organizeMerged && _isUserOwned(l))
+        return _prune(l.toEntry(), nowMs: nowMs);
       // 本端活 / 对侧死：删除是新闻 ⇒ 生效；旧闻且本端活着 ⇒ 本端重建 ⇒ 活胜。
       return _deleteIsNews(
             rDead,
@@ -344,10 +334,11 @@ class CollectionSyncEngine {
               organizeKey: r.organizeKey ?? l.organizeKey,
               organizeMerged: r.organizeMerged,
             )
-          : _prune(l.toEntry());
+          : _prune(l.toEntry(), nowMs: nowMs);
     }
     if (lDead != null) {
-      if (l.organizeMerged && _isUserOwned(r)) return _prune(r.toEntry());
+      if (l.organizeMerged && _isUserOwned(r))
+        return _prune(r.toEntry(), nowMs: nowMs);
       // 本端死 / 对侧活：本端删除未发布(新闻) ⇒ 死胜；已发布过 ⇒ 对侧重建 ⇒ 活胜。
       return _deleteIsNews(
             lDead,
@@ -362,7 +353,7 @@ class CollectionSyncEngine {
               organizeKey: l.organizeKey ?? r.organizeKey,
               organizeMerged: l.organizeMerged,
             )
-          : _prune(r.toEntry());
+          : _prune(r.toEntry(), nowMs: nowMs);
     }
 
     // ── 双活：成员并集 + 墓碑裁决 + 手动序整合集 LWW ────────────────
@@ -464,7 +455,14 @@ class CollectionSyncEngine {
         origin: mergeWireOrigin(l.origin, r.origin),
         organizeKey: identity.key,
         organizeAliases: identity.aliases.toList()..sort(),
+        // BUG-5715：两侧「空合集」标记取新；留不留由 [_prune] 对照移出墓碑裁决。
+        createdEmptyAt: newerSyncStamp(
+          l.createdEmptyAt,
+          r.createdEmptyAt,
+          nowMs: nowMs,
+        ),
       ),
+      nowMs: nowMs,
     );
   }
 
@@ -485,20 +483,11 @@ class CollectionSyncEngine {
           for (final CollectionManifestMember m in current)
             (mediaType: m.mediaType, entryKey: m.entryKey),
         ]);
-    return CollectionManifestEntry(
-      name: e.name,
-      collectionType: e.collectionType,
-      orderUpdatedAt: e.orderUpdatedAt,
+    return e.copyWith(
       members: _reindexed(<String>[
         for (final CollectionMemberKey m in ordered)
           _memberKey(m.mediaType, m.entryKey),
       ], _pinnedKeys(e.members)),
-      memberTombstones: e.memberTombstones,
-      tagNames: e.tagNames,
-      episodeOrdered: true,
-      origin: e.origin,
-      organizeKey: e.organizeKey,
-      organizeAliases: e.organizeAliases,
     );
   }
 
@@ -538,19 +527,7 @@ class CollectionSyncEngine {
       }
     }
     if (same) return e;
-    return CollectionManifestEntry(
-      name: e.name,
-      collectionType: e.collectionType,
-      orderUpdatedAt: e.orderUpdatedAt,
-      members: _reindexed(next, _pinnedKeys(e.members)),
-      memberTombstones: e.memberTombstones,
-      tagNames: e.tagNames,
-      episodeOrdered: e.episodeOrdered,
-      origin: e.origin,
-      organizeKey: e.organizeKey,
-      organizeAliases: e.organizeAliases,
-      organizeMerged: e.organizeMerged,
-    );
+    return e.copyWith(members: _reindexed(next, _pinnedKeys(e.members)));
   }
 
   /// 一条墓碑「对本端是不是新闻」：对端侧用 publishedAt（首次进共享清单的时刻，回退
@@ -598,12 +575,46 @@ class CollectionSyncEngine {
     return a <= b ? a : b;
   }
 
-  /// 全空的活壳（无成员、无墓碑）不携带知识：从清单剪掉，防止清单无限膨胀。
-  /// 死条目（合集墓碑）永远保留——它就是知识本身。
-  static CollectionManifestEntry? _prune(CollectionManifestEntry e) =>
-      e.deletedAt == null && e.members.isEmpty && e.memberTombstones.isEmpty
-      ? null
-      : e;
+  /// 合并结果条目的收尾：先裁「用户建的空合集」标记（BUG-5715，
+  /// [CollectionManifestEntry.createdEmptyAt]），再剪掉不携带知识的全空活壳。
+  ///
+  /// - 死条目（合集墓碑）永远保留——它就是知识本身，不带标记。
+  /// - 有成员的活条目不带标记：它以后再被移空就是「移空的壳」，照常解散。
+  /// - 无成员的活条目：标记比条目里最新的成员移出戳严格新（[compareSyncStamps]，毒戳
+  ///   按 0）才留——那是移空之后又建了一个空合集；否则是旧的空合集后来被移空过，标记
+  ///   作废。留下的标记截到 [capFutureSyncStamp]，毒戳不随结果扩散。
+  /// - 剩下无成员、无墓碑、无标记的活壳：从清单剪掉，防止清单无限膨胀。
+  ///
+  /// 与参数顺序无关（标记已按 [newerSyncStamp] 取新，墓碑集合是合并后的），两端以任意
+  /// 顺序合并落到同一结果。
+  static CollectionManifestEntry? _prune(
+    CollectionManifestEntry e, {
+    required int nowMs,
+  }) {
+    if (e.deletedAt != null) {
+      return e.createdEmptyAt == null ? e : e.copyWith(createdEmptyAt: null);
+    }
+    final int? marker = e.createdEmptyAt;
+    int? keptMarker;
+    if (marker != null && e.members.isEmpty) {
+      int? newestRemoval;
+      for (final CollectionMemberTombstone t in e.memberTombstones) {
+        newestRemoval = newerSyncStamp(
+          newestRemoval,
+          t.removedAt,
+          nowMs: nowMs,
+        );
+      }
+      if (newestRemoval == null ||
+          compareSyncStamps(marker, newestRemoval, nowMs: nowMs) > 0) {
+        keptMarker = capFutureSyncStamp(marker, nowMs: nowMs);
+      }
+    }
+    if (e.members.isEmpty && e.memberTombstones.isEmpty && keptMarker == null) {
+      return null;
+    }
+    return keptMarker == marker ? e : e.copyWith(createdEmptyAt: keptMarker);
+  }
 
   static CollectionManifestEntry _deadEntry(
     _NormalizedEntry key,
@@ -640,7 +651,8 @@ class CollectionSyncEngine {
       // 本地一无所知：仅当合并结果也不要求任何本地物化时才算一致。
       return m.deletedAt == null &&
           m.members.isEmpty &&
-          m.memberTombstones.isEmpty;
+          m.memberTombstones.isEmpty &&
+          m.createdEmptyAt == null;
     }
     if (m.deletedAt != null) {
       return l.deletedAt == m.deletedAt &&
@@ -650,6 +662,14 @@ class CollectionSyncEngine {
           l.organizeMerged == m.organizeMerged;
     }
     if (l.deletedAt != null) return false;
+    // BUG-5715：无成员时，本地有没有合集行（本地清单里有行的空合集恒带标记）要与合并
+    // 结果说的一致——结果留着空合集而本地只有移出墓碑 ⇒ 要建行；结果不留而本地有空行
+    // ⇒ 要解散。标记的具体值不比（建行时刻各端本就不同）。
+    if (m.members.isEmpty &&
+        l.memberOrder.isEmpty &&
+        (m.createdEmptyAt == null) != (l.createdEmptyAt == null)) {
+      return false;
+    }
     // 成员序列一致？
     final List<String> mergedOrder = <String>[
       for (final CollectionManifestMember mm in m.members)
@@ -784,6 +804,7 @@ class CollectionSyncEngine {
         origin: e.origin,
         organizeKey: e.organizeKey,
         organizeAliases: e.organizeAliases.toSet(),
+        createdEmptyAt: e.createdEmptyAt,
       );
     }
     return out;
@@ -1018,8 +1039,12 @@ Future<CollectionManifest> loadLocalCollectionManifest(FushiDatabase db) async {
     if (row.name.isEmpty || row.collectionType.isEmpty) continue;
     final String key = nk(row.name, row.collectionType);
     if (!seen.add(key)) continue; // 历史重名行：取 min id 者（同应用端对齐方向）。
-    final List<MediaCollectionItemRow> items =
-        itemsByCollection[row.id] ?? const <MediaCollectionItemRow>[];
+    final List<MediaCollectionItemRow> items = <MediaCollectionItemRow>[
+      for (final MediaCollectionItemRow it
+          in itemsByCollection[row.id] ?? const <MediaCollectionItemRow>[])
+        // 空成员键是脏数据：跳过（对端 codec 会拒空键）。
+        if (it.mediaType.isNotEmpty && it.entryKey.isNotEmpty) it,
+    ];
     // 合集标签进清单（只增不删并集载荷；空清单键由 toJson 省略保幂等）。
     final List<BookTagRow> rowTags =
         tagsByCollection[row.id] ?? const <BookTagRow>[];
@@ -1030,15 +1055,13 @@ Future<CollectionManifest> loadLocalCollectionManifest(FushiDatabase db) async {
         orderUpdatedAt: row.orderUpdatedAt,
         members: <CollectionManifestMember>[
           for (int i = 0; i < items.length; i++)
-            // 空成员键是脏数据：跳过（对端 codec 会拒空键）。
-            if (items[i].mediaType.isNotEmpty && items[i].entryKey.isNotEmpty)
-              CollectionManifestMember(
-                mediaType: items[i].mediaType,
-                // epub：本地 uid → wire bookKey（透传行照抄，见上）。
-                entryKey: wireEntryKey(items[i].mediaType, items[i].entryKey),
-                sortIndex: i,
-                pinned: items[i].pinnedByUser,
-              ),
+            CollectionManifestMember(
+              mediaType: items[i].mediaType,
+              // epub：本地 uid → wire bookKey（透传行照抄，见上）。
+              entryKey: wireEntryKey(items[i].mediaType, items[i].entryKey),
+              sortIndex: i,
+              pinned: items[i].pinnedByUser,
+            ),
         ],
         memberTombstones: <CollectionMemberTombstone>[
           for (final CollectionMemberTombstoneRow t
@@ -1064,6 +1087,8 @@ Future<CollectionManifest> loadLocalCollectionManifest(FushiDatabase db) async {
         organizeKey: row.organizeKey,
         organizeAliases: (decodeOrganizeAliases(row.organizeAliases).toList()
           ..sort()),
+        // BUG-5715：有行、没成员 = 用户建的空合集（移空的会被移空自删，留不下行）。
+        createdEmptyAt: items.isEmpty ? row.createdAt : null,
       ),
     );
   }
@@ -1237,8 +1262,9 @@ Future<int> applyCollectionLocalChanges(
       }
 
       // 目标态 = 活：成员序列/序时间戳/成员墓碑全部镜像清单。
-      if (e.members.isEmpty) {
-        // 活壳（全成员被移出）：本地沿用「移空自删」语义，不留 0 成员合集卡。
+      if (e.members.isEmpty && e.createdEmptyAt == null) {
+        // 活壳（全成员被移出）：本地沿用「移空自删」语义，不留 0 成员合集卡。用户建的
+        // 空合集带 [CollectionManifestEntry.createdEmptyAt]，走下面的建行分支（BUG-5715）。
         if (row != null) {
           dissolved.add(row);
           dissolvedImagePaths.addAll(
@@ -1255,6 +1281,8 @@ Future<int> applyCollectionLocalChanges(
               // v124：新建行按清单来源落库（默认 user 再按秩合并会把 ai 吞掉）。
               origin: CollectionOrigin.parse(e.origin),
               organizeKey: e.organizeKey,
+              // BUG-5715：空合集按清单里的建行时刻落库，各端同一个值。
+              createdAt: e.createdEmptyAt,
             );
         // 调和成员：删多余、按位置 upsert（sortIndex = 清单位置序号）。
         final List<MediaCollectionItemRow> current = await db
@@ -1382,10 +1410,14 @@ class _NormalizedEntry {
     this.organizeKey,
     this.organizeAliases = const <String>{},
     this.organizeMerged = false,
+    this.createdEmptyAt,
   });
 
   final String name;
   final String collectionType;
+
+  /// 见 [CollectionManifestEntry.createdEmptyAt]（死条目恒 null）。
+  final int? createdEmptyAt;
 
   /// v124 整理身份（见 [CollectionManifestEntry.origin] 等）。死条目只带 [organizeKey]。
   final String? origin;
@@ -1445,6 +1477,7 @@ class _NormalizedEntry {
     organizeKey: organizeKey,
     organizeAliases: organizeAliases.toList()..sort(),
     organizeMerged: organizeMerged,
+    createdEmptyAt: createdEmptyAt,
   );
 }
 
@@ -1495,6 +1528,9 @@ class _FoldGroup {
   bool _deadOrganizeMerged = true; // 取与：任一份说「用户删的」就是用户删的。
   // 标了集号序（BUG-2941）的活文件中最新 lastWrittenAt；-1 = 没有。
   int _episodeOrderedFileTimeMax = -1;
+  // BUG-5715：各活文件「空合集」标记里最新的那只（原始戳，[newerSyncStamp]）；留不留由
+  // [CollectionSyncEngine._prune] 对照折叠后的移出墓碑裁决。
+  int? _createdEmptyAt;
 
   void observe(_NormalizedEntry e, int fileTime) {
     if (e.deletedAt != null) {
@@ -1532,6 +1568,11 @@ class _FoldGroup {
       _episodeOrderedFileTimeMax = fileTime;
     }
     if (fileTime > _aliveFileTimeMax) _aliveFileTimeMax = fileTime;
+    _createdEmptyAt = newerSyncStamp(
+      _createdEmptyAt,
+      e.createdEmptyAt,
+      nowMs: _nowMs,
+    );
     final int orderCmp = _orderCandidateAt == null
         ? 1
         : compareSyncStamps(
@@ -1659,7 +1700,9 @@ class _FoldGroup {
         origin: _origin,
         organizeKey: _organizeKey,
         organizeAliases: _organizeAliases.toList()..sort(),
+        createdEmptyAt: _createdEmptyAt,
       ),
+      nowMs: _nowMs,
     );
   }
 

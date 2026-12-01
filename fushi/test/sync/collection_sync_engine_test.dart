@@ -856,6 +856,136 @@ void main() {
       reason: 'apply 把清单标签物化到 DB（getOrCreate + addTagToCollection）',
     );
   });
+
+  group('BUG-5715 用户建的空合集与移空的壳', () {
+    Future<MediaCollectionRow?> rowOf(FushiDatabase db, String name) =>
+        db.getMediaCollectionByNaturalKey(name, 'collection');
+
+    test('新建未放内容的合集同步到对端，往返一轮仍在', () async {
+      await a.db.createMediaCollection('Empty');
+      final int createdAt = (await rowOf(a.db, 'Empty'))!.createdAt;
+      await a.sync(cloud);
+      expect(
+        cloud.manifest.collections.single.createdEmptyAt,
+        createdAt,
+        reason: '本机有行、没成员 ⇒ 清单带「用户建的空合集」标记',
+      );
+      await b.sync(cloud);
+      final MediaCollectionRow? onB = await rowOf(b.db, 'Empty');
+      expect(onB, isNotNull, reason: '对端建出空合集');
+      expect(onB!.createdAt, createdAt, reason: '建行时刻随清单，各端同一个值');
+      await tick();
+      await a.sync(cloud);
+      await b.sync(cloud);
+      expect(await rowOf(a.db, 'Empty'), isNotNull);
+      expect(await rowOf(b.db, 'Empty'), isNotNull);
+    });
+
+    test('有成员的合集被移空：照旧解散，对端也解散', () async {
+      final int c = await a.db.createMediaCollection('Shell');
+      await a.db.addToCollection(c, MediaKind.video, 'v1');
+      await tick();
+      await a.sync(cloud);
+      await b.sync(cloud);
+      final MediaCollectionRow onB = (await rowOf(b.db, 'Shell'))!;
+      await tick();
+      await b.db.removeFromCollection(onB.id, MediaKind.video, 'v1');
+      expect(await rowOf(b.db, 'Shell'), isNull, reason: '本机移空自删');
+      await tick();
+      await b.sync(cloud);
+      expect(
+        cloud.manifest.collections.single.createdEmptyAt,
+        isNull,
+        reason: '移空的壳不带标记',
+      );
+      await a.sync(cloud);
+      expect(await rowOf(a.db, 'Shell'), isNull, reason: '对端照移空语义解散');
+    });
+
+    test('移空之后又建同名空合集：标记新于移出墓碑，留下', () async {
+      final int c = await a.db.createMediaCollection('Again');
+      await a.db.addToCollection(c, MediaKind.video, 'v1');
+      await tick();
+      await a.db.removeFromCollection(c, MediaKind.video, 'v1');
+      await tick();
+      await a.db.createMediaCollection('Again');
+      await a.sync(cloud);
+      await b.sync(cloud);
+      expect(await rowOf(b.db, 'Again'), isNotNull);
+      expect(await rowOf(a.db, 'Again'), isNotNull, reason: '本机的空合集不被自己的旧墓碑解散');
+    });
+
+    test('标记不新于移出墓碑：作废、剪掉，与合并顺序无关', () {
+      const CollectionManifest stale = CollectionManifest(
+        collections: <CollectionManifestEntry>[
+          CollectionManifestEntry(
+            name: 'X',
+            collectionType: 'collection',
+            createdEmptyAt: 100,
+          ),
+        ],
+      );
+      const CollectionManifest emptied = CollectionManifest(
+        collections: <CollectionManifestEntry>[
+          CollectionManifestEntry(
+            name: 'X',
+            collectionType: 'collection',
+            memberTombstones: <CollectionMemberTombstone>[
+              CollectionMemberTombstone(
+                mediaType: 'video',
+                entryKey: 'v1',
+                removedAt: 200,
+                publishedAt: 200,
+              ),
+            ],
+          ),
+        ],
+      );
+      for (final (CollectionManifest l, CollectionManifest r)
+          in <(CollectionManifest, CollectionManifest)>[
+            (stale, emptied),
+            (emptied, stale),
+          ]) {
+        final CollectionManifestEntry x = CollectionSyncEngine.merge(
+          local: l,
+          remote: r,
+          lastSyncedAtMs: 0,
+          nowMs: 1000,
+        ).merged.collections.single;
+        expect(x.createdEmptyAt, isNull);
+        expect(x.memberTombstones, hasLength(1));
+      }
+      expect(
+        CollectionSyncEngine.combinePeers(<CollectionManifest>[
+          stale,
+          emptied,
+        ], nowMs: 1000).collections.single.createdEmptyAt,
+        isNull,
+      );
+    });
+
+    test('wire：缺字段 / 非法值读成 null，null 不写 key（旧清单逐字节不变）', () {
+      const CollectionManifestEntry e = CollectionManifestEntry(
+        name: 'N',
+        collectionType: 'collection',
+        createdEmptyAt: 5,
+      );
+      expect(e.toJson()['createdEmptyAt'], 5);
+      expect(CollectionManifestEntry.fromJson(e.toJson()).createdEmptyAt, 5);
+      final Map<String, dynamic> legacy = const CollectionManifestEntry(
+        name: 'N',
+        collectionType: 'collection',
+      ).toJson();
+      expect(legacy.containsKey('createdEmptyAt'), isFalse);
+      expect(
+        CollectionManifestEntry.fromJson(<String, dynamic>{
+          ...legacy,
+          'createdEmptyAt': -1,
+        }).createdEmptyAt,
+        isNull,
+      );
+    });
+  });
 }
 
 /// 共享云清单（模拟 `__collections__/collections.json`）。

@@ -158,29 +158,158 @@ void main() {
     ]);
   });
 
-  test('标签只并集：备份里的移除、私密 / NSFW / 上锁与口令不并进本机（拍板前）', () async {
+  /// 备份里给 `shared` 这本书带上标签移除、私密 / NSFW / 上锁与解锁口令，都戳在 [at]。
+  Future<String> buildSrcWithClocks(int at) async {
     final String src = await buildSrc();
     final FushiDatabase s = FushiDatabase(p.dirname(src));
-    final int future = DateTime.now().millisecondsSinceEpoch + 60000;
     await s.mergeRemoteTagClocks(
       TagHostKind.epub,
       'shared',
       remoteAddedAt: const <String, int>{},
-      remoteTombstones: <String, int>{'日語': future},
+      remoteTombstones: <String, int>{'日語': at},
     );
-    await s.setMediaPrivate(TagHostKind.epub, 'shared', true, at: future);
-    await s.setMediaNsfw(TagHostKind.epub, 'shared', true, at: future);
-    await s.setMediaLocked(TagHostKind.epub, 'shared', true, at: future);
-    await s.setMediaLockCredential('backup-pass', at: future);
+    await s.setMediaPrivate(TagHostKind.epub, 'shared', true, at: at);
+    await s.setMediaNsfw(TagHostKind.epub, 'shared', true, at: at);
+    await s.setMediaLocked(TagHostKind.epub, 'shared', true, at: at);
+    await s.setMediaLockCredential('backup-pass', at: at);
     await s.close();
+    return src;
+  }
+
+  test('标签与在线同步同一语义：备份里较新的移除、私密 / NSFW / 上锁与口令按时钟并进本机', () async {
     final FushiDatabase t = await buildTarget();
     await t.setMediaLockCredential('mine');
+    final String mine = (await t.mediaLockCredential())!.verifier;
+    // 本机的加入 / 口令都在这之前；备份那批戳严格更新，且在未来余量之内（不是毒戳）。
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final String src = await buildSrcWithClocks(
+      DateTime.now().millisecondsSinceEpoch + 60000,
+    );
+    await mergeInto(t, src);
+    expect((await _project(t))['tags'], isNot(contains('epub|shared|日語')));
+    expect(await t.isMediaPrivate(TagHostKind.epub, 'shared'), isTrue);
+    expect(await t.isMediaNsfw(TagHostKind.epub, 'shared'), isTrue);
+    expect(await t.isMediaLocked(TagHostKind.epub, 'shared'), isTrue);
+    expect(
+      (await t.mediaLockCredential())!.verifier,
+      isNot(mine),
+      reason: '备份的口令更新，取代本机的',
+    );
+  });
+
+  test('备份里的毒戳（超出未来余量）压不住本机：移除 / 标记 / 口令都不生效', () async {
+    final FushiDatabase t = await buildTarget();
+    await t.setMediaLockCredential('mine');
+    final String before = (await t.mediaLockCredential())!.verifier;
+    final String src = await buildSrcWithClocks(
+      DateTime.now().millisecondsSinceEpoch +
+          const Duration(days: 1).inMilliseconds,
+    );
     await mergeInto(t, src);
     expect((await _project(t))['tags'], contains('epub|shared|日語'));
     expect(await t.isMediaPrivate(TagHostKind.epub, 'shared'), isFalse);
     expect(await t.isMediaNsfw(TagHostKind.epub, 'shared'), isFalse);
     expect(await t.isMediaLocked(TagHostKind.epub, 'shared'), isFalse);
-    expect((await t.mediaLockCredential())!.verifier, 'mine');
+    expect((await t.mediaLockCredential())!.verifier, before);
+  });
+
+  test('只补缺：本机已有的标签知识不被备份的较新时钟改写', () async {
+    final FushiDatabase t = await buildTarget();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final String src = await buildSrcWithClocks(
+      DateTime.now().millisecondsSinceEpoch + 60000,
+    );
+    await mergeInto(t, src, fillMissingOnly: true);
+    expect((await _project(t))['tags'], contains('epub|shared|日語'));
+  });
+
+  test('pinned 取或经应用器落地：任一侧 pinned 的成员结果都是 pinned', () async {
+    final String src = await buildSrc();
+    final FushiDatabase s = FushiDatabase(p.dirname(src));
+    final int srcPins = await s.createMediaCollection('Pins');
+    await s.addToCollectionRaw(
+      srcPins,
+      'video',
+      'v-src',
+      userIntent: false,
+      pinnedByUser: true,
+    );
+    await s.addToCollectionRaw(
+      srcPins,
+      'video',
+      'v-removed',
+      userIntent: false,
+      pinnedByUser: false,
+    );
+    await s.close();
+    final FushiDatabase t = await buildTarget();
+    final int tgtPins = await t.createMediaCollection('Pins');
+    await t.addToCollectionRaw(
+      tgtPins,
+      'video',
+      'v-src',
+      userIntent: false,
+      pinnedByUser: false,
+    );
+    await t.addToCollectionRaw(
+      tgtPins,
+      'video',
+      'v-removed',
+      userIntent: false,
+      pinnedByUser: true,
+    );
+    await mergeInto(t, src);
+    final Map<String, bool> pinned = <String, bool>{
+      for (final MediaCollectionItemRow m in await t.getCollectionItems(
+        tgtPins,
+      ))
+        m.entryKey: m.pinnedByUser,
+    };
+    expect(pinned, <String, bool>{'v-src': true, 'v-removed': true});
+  });
+
+  test('游戏按跨端身份对号（GameIdentityIndex）：同名改过名的游戏不再重复入库', () async {
+    final String src = await buildSrc();
+    final FushiDatabase s = FushiDatabase(p.dirname(src));
+    // 备份里一款装在别的路径、没刮削，但标题与本机那款相同的游戏。
+    await s.upsertGalgame(
+      GalgamesCompanion.insert(
+        id: 'G3',
+        name: 'Same Title',
+        exePath: r'D:\elsewhere\start.exe',
+        workdir: r'D:\elsewhere',
+        addedAt: 1,
+      ),
+    );
+    final int c = await s.createMediaCollection('Games');
+    await s.addToCollection(c, MediaKind.game, 'G3');
+    await s.close();
+    final FushiDatabase t = await buildTarget();
+    await t.upsertGalgame(
+      GalgamesCompanion.insert(
+        id: 'T3',
+        name: 'Same Title',
+        exePath: r'E:\games\start.exe',
+        workdir: r'E:\games',
+        addedAt: 1,
+      ),
+    );
+    await mergeInto(t, src);
+    expect(
+      (await t.getAllGalgames()).map((GalgameRow g) => g.id),
+      isNot(contains('G3')),
+      reason: '标题对上了本机唯一一款，不当新游戏插入',
+    );
+    final MediaCollectionRow games = (await t.getMediaCollectionByNaturalKey(
+      'Games',
+      'collection',
+    ))!;
+    expect(
+      (await t.getCollectionItems(
+        games.id,
+      )).map((MediaCollectionItemRow m) => m.entryKey),
+      <String>['T3'],
+    );
   });
 
   test('同一份备份并两次与并一次落出同一个结果（幂等）', () async {
@@ -320,6 +449,7 @@ void main() {
       final CollectionSyncOutcome out = CollectionSyncEngine.mergeUnionOnly(
         local: local,
         remote: remote,
+        adoptRemoteOrder: true,
       );
       expect(
         out.changes.entries.where(
@@ -385,7 +515,7 @@ void main() {
       );
     });
 
-    test('mergeUnionOnly：对侧的手动序不采纳（拍板前保持旧 SQL 语义）', () {
+    test('mergeUnionOnly：对侧手动序严格更新才采纳，平手 / 只补缺保留本机', () {
       CollectionManifest one(List<String> order, int at) => CollectionManifest(
         collections: <CollectionManifestEntry>[
           CollectionManifestEntry(
@@ -398,50 +528,85 @@ void main() {
           ),
         ],
       );
-      final CollectionSyncOutcome out = CollectionSyncEngine.mergeUnionOnly(
-        local: one(<String>['a', 'b'], 10),
-        remote: one(<String>['b', 'a', 'c'], 20),
-      );
+      ({List<String> order, int at}) run(
+        int localAt,
+        int remoteAt, {
+        required bool adopt,
+      }) {
+        final CollectionManifestEntry c = CollectionSyncEngine.mergeUnionOnly(
+          local: one(<String>['a', 'b'], localAt),
+          remote: one(<String>['b', 'a', 'c'], remoteAt),
+          adoptRemoteOrder: adopt,
+          nowMs: 1000,
+        ).merged.collections.single;
+        return (
+          order: <String>[
+            for (final CollectionManifestMember x in c.members) x.entryKey,
+          ],
+          at: c.orderUpdatedAt,
+        );
+      }
+
+      expect(run(10, 20, adopt: true), (
+        order: <String>['b', 'a', 'c'],
+        at: 20,
+      ));
+      expect(run(20, 20, adopt: true), (
+        order: <String>['a', 'b', 'c'],
+        at: 20,
+      ));
+      expect(run(10, 20, adopt: false), (
+        order: <String>['a', 'b', 'c'],
+        at: 10,
+      ));
+      // 备份里的毒戳序（超出未来余量）不压本机：按 0 比较。
       expect(
-        out.merged.collections.single.members.map(
-          (CollectionManifestMember x) => x.entryKey,
-        ),
-        <String>['a', 'b', 'c'],
+        run(10, 1000 + const Duration(days: 1).inMilliseconds, adopt: true),
+        (order: <String>['a', 'b', 'c'], at: 10),
       );
-      expect(out.merged.collections.single.orderUpdatedAt, 10);
     });
 
-    test('tagManifestAddsOnly：只留加入知识，剥掉移除 / 标记时钟 / 口令', () {
-      const TagManifest remote = TagManifest(
-        lockCredential: (verifier: 'v', updatedAt: 9),
-        entries: <TagManifestEntry>[
-          TagManifestEntry(
-            kind: 'epub',
-            key: 'k',
-            aliases: <String>['k2'],
-            addedAt: <String, int>{'a': 1},
-            tombstones: <String, int>{'b': 2},
-            privacy: (privateAt: 3, clearedAt: null),
-            nsfw: (nsfwAt: 3, clearedAt: null),
-            locked: (lockedAt: 3, clearedAt: null),
+    test('mergeUnionOnly：备份里用户建的空合集建出来，本机移空得更晚的不复活', () {
+      const CollectionManifest remote = CollectionManifest(
+        collections: <CollectionManifestEntry>[
+          CollectionManifestEntry(
+            name: 'Fresh',
+            collectionType: 'collection',
+            createdEmptyAt: 50,
           ),
-          TagManifestEntry(
-            kind: 'epub',
-            key: 'only-flags',
-            privacy: (privateAt: 3, clearedAt: null),
+          CollectionManifestEntry(
+            name: 'EmptiedHere',
+            collectionType: 'collection',
+            createdEmptyAt: 50,
           ),
         ],
       );
-      final TagManifest adds = tagManifestAddsOnly(remote);
-      expect(adds.lockCredential, isNull);
-      final TagManifestEntry k = adds.entries.single;
-      expect(k.key, 'k');
-      expect(k.aliases, <String>['k2']);
-      expect(k.addedAt, <String, int>{'a': 1});
-      expect(k.tombstones, isEmpty);
-      expect(k.privacy, isNull);
-      expect(k.nsfw, isNull);
-      expect(k.locked, isNull);
+      const CollectionManifest local = CollectionManifest(
+        collections: <CollectionManifestEntry>[
+          CollectionManifestEntry(
+            name: 'EmptiedHere',
+            collectionType: 'collection',
+            memberTombstones: <CollectionMemberTombstone>[
+              CollectionMemberTombstone(
+                mediaType: 'video',
+                entryKey: 'v',
+                removedAt: 60,
+              ),
+            ],
+          ),
+        ],
+      );
+      final CollectionSyncOutcome out = CollectionSyncEngine.mergeUnionOnly(
+        local: local,
+        remote: remote,
+        adoptRemoteOrder: true,
+        nowMs: 1000,
+      );
+      expect(
+        out.changes.entries.map((CollectionManifestEntry e) => e.name),
+        <String>['Fresh'],
+      );
+      expect(out.changes.entries.single.createdEmptyAt, 50);
     });
 
     test('mediaLinkManifestMissingFrom：本机已有的连接（无向关系两端互换也算）不带', () {

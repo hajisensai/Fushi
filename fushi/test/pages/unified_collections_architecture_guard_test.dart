@@ -71,8 +71,9 @@ void main() {
     );
     // 合集与在线同步走同一个内核（架构重构 B7）：按自然键（名 + 类型）对齐的清单「只并集」
     // 合并，经同一个应用器落地——不按自增 id 直搬、不另写 SQL（后者由 fushi_lints 规则
-    // fushi_backup_merge_kernel_tables 守）。成员按复合主键去重、pinned 取或的结果由
-    // test/sync/backup_merge_kernel_test.dart 的对拍用例钉住。
+    // fushi_backup_merge_kernel_tables 守）。成员按复合主键去重由
+    // test/sync/backup_merge_kernel_test.dart 的对拍用例钉住，pinned 取或（一侧 pinned、
+    // 另一侧没有的同一成员，两个方向）由同文件的「pinned 取或经应用器落地」钉住。
     expect(
       bodyOf(
         'Future<void> _applyKernelKinds(',

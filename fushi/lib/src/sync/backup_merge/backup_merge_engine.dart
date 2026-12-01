@@ -58,10 +58,11 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 ///   never double-counts.
 /// - favorites / mined sentences / activity events -> dedupe-UNION (both kept,
 ///   duplicates dropped).
-/// - galgames -> push-only UNION keyed by a cross-device game identity (same
-///   id / same scrape identity / same exe path, see [_buildGameIdMap]); every
-///   game-keyed child row (sources, sessions, study segments, activity rows,
-///   tags) is remapped through that one map.
+/// - galgames -> push-only UNION keyed by the cross-device game identity online
+///   sync uses ([GameIdentityIndex]: scrape ids, exe path, titles, raw id — see
+///   [_buildGameIdMap]); every game-keyed child row (sources, sessions, study
+///   segments, activity rows, collection members, tags, work-graph endpoints)
+///   is remapped through that one map.
 /// - favorite SENTENCES (the `favorite_sentences` table since v166; a
 ///   preference JSON blob before) -> content dedupe-UNION, delegated to
 ///   [AggregateMergeService] (identity is the content key, not the local id).
@@ -70,9 +71,10 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 /// - manifest sync kinds (collections / tags / media links, see
 ///   [backupMergeCoverageOf]) -> NOT hand-written SQL: the backup's manifest is
 ///   materialised with the online-sync loader and landed through the same
-///   kernel and applier as online sync, in union-only mode (a backup shares no
-///   baseline with this device, so it adds and its tombstones never delete
-///   local content) — [_applyKernelKinds].
+///   kernel and applier as online sync — [_applyKernelKinds]. Tags and work-graph
+///   links carry per-fact clocks and merge exactly like online sync; collections
+///   merge union-only (member rows carry no add time, so without a shared
+///   baseline the backup's removals cannot be told from later re-adds).
 ///
 /// The aggregate MAX-union / dedupe-union families are the relational
 /// projection of the pure folds defined in [AggregateMergeService]; that class
@@ -303,7 +305,7 @@ class BackupMergeEngine {
       // activity rows / sessions) resolves through, whether or not the games
       // category itself is ticked. Ticking games additionally inserts the
       // unmatched src games (extending the map) + their scrape snapshots.
-      await _buildGameIdMap();
+      await _buildGameIdMap(source.games);
       if (_wants('games')) {
         await _insertMissingGalgames();
       }
@@ -418,10 +420,11 @@ class BackupMergeEngine {
   /// 合并期间不变，物化与落地之间没有竞态。
   ///
   /// 物化的是跨端身份（书 wire 键、合集自然键、游戏跨端身份），所以两库各自的自增
-  /// id 不需要映射表。游戏是例外：备份合并的游戏对号一向走 [_buildGameIdMap]（同 id /
-  /// 刮削身份 / exe 路径三级 + 本次新插入的游戏），落地前把清单里的游戏端点按它换成本机
-  /// 游戏（合集成员的裸 `galgames.id`、标签宿主与作品图谱端点的跨端身份都是，见
-  /// [_GameRemap]），与旧 SQL 同一口径。
+  /// id 不需要映射表。游戏端点（合集成员的裸 `galgames.id`、标签宿主与作品图谱端点的
+  /// 跨端身份）落地前统一按 [_buildGameIdMap] 的对号换成本机游戏（[_GameRemap]）：那张
+  /// 映射本身就是 [GameIdentityIndex] 在两库上的对号（拍板台
+  /// `design-b7-backup-game-identity`，2026-12-02 已拍板），一次合并里每一行游戏数据都
+  /// 落到同一款本机游戏上。
   Future<_SourceManifests> _materializeSourceManifests() async {
     final FushiDatabase view = FushiDatabase.atFile(
       await _srcFilePath(),
@@ -443,11 +446,6 @@ class BackupMergeEngine {
       }
       final CollectionBookIdentityIndex ids =
           await CollectionBookIdentityIndex.load(view, withGames: false);
-      final Set<int> withMembers = <int>{
-        for (final MediaCollectionItemRow item
-            in await view.getAllCollectionItems())
-          item.collectionId,
-      };
       final Map<(String, String), _CollectionCarry> carry =
           <(String, String), _CollectionCarry>{};
       final List<MediaCollectionRow> collections = List<MediaCollectionRow>.of(
@@ -459,9 +457,6 @@ class BackupMergeEngine {
         carry.putIfAbsent(
           (c.name, c.collectionType),
           () => _CollectionCarry(
-            empty: !withMembers.contains(c.id),
-            origin: CollectionOrigin.parse(c.origin),
-            organizeKey: c.organizeKey,
             createdAt: c.createdAt,
             coverMediaType: bar > 0 ? cover!.substring(0, bar) : null,
             coverWireKey: bar > 0
@@ -488,10 +483,13 @@ class BackupMergeEngine {
   /// 每种都是在线同步的同一个落地函数（跨设备时间戳纪律在落地原语里，[_nowMs] 同一口径）；
   /// 备份只决定自己的三件事：
   /// - 合集按「只并集」模式并（没有共同基线，[CollectionSyncEngine.mergeUnionOnly]）；
+  ///   备份里的手动序严格更新时采纳、平手保留本机，只补缺模式下不采纳（拍板台
+  ///   `design-b7-backup-collection-order`，2026-12-02 已拍板）；
   /// - 游戏端点按备份合并的游戏对号换成本机游戏（[_GameRemap]）；
-  /// - 标签只并集（[tagManifestAddsOnly]：备份里的移除、私密 / NSFW / 上锁时钟与口令记录
-  ///   不并进本机，拍板台事项 `design-b7-backup-tag-clocks` 待定），只补缺模式下再滤掉
-  ///   本机已有的知识（`…MissingFrom`）。
+  /// - 标签与在线同步同一语义：备份里的加入 / 移除、私密 / NSFW / 上锁时钟与解锁口令都按
+  ///   时钟并进本机（拍板台 `design-b7-backup-tag-clocks`，2026-12-02 已拍板；毒戳纪律在
+  ///   落地原语里）；只补缺模式下滤掉本机已有的知识（`…MissingFrom`），本机已有的一样
+  ///   不改。
   Future<void> _applyKernelKinds(_SourceManifests source) async {
     final _GameRemap games = _GameRemap(
       source.games,
@@ -505,9 +503,7 @@ class BackupMergeEngine {
         case CollectionsManifestKind():
           await _applyCollections(src as CollectionManifest, source.carry);
         case TagsManifestKind():
-          final TagManifest tags = tagManifestAddsOnly(
-            games.tags(src as TagManifest),
-          );
+          final TagManifest tags = games.tags(src as TagManifest);
           await applyTagManifest(
             _db,
             _fillMissingOnly
@@ -539,9 +535,9 @@ class BackupMergeEngine {
   /// 游戏、落不了地的丢掉；再与本机清单「只并集」合并，变更集经在线同步同一个应用器
   /// [applyCollectionLocalChanges] 落地。
   ///
-  /// 同步清单表达不了的三样由备份自己带（[_CollectionCarry]）：新建合集的创建时刻、
-  /// 封面借用，以及**空合集**——清单把无成员的活合集当成「移空自删」的壳剪掉，备份里
-  /// 用户建了还没放东西的合集照样建出来（本机删过的不复活）。
+  /// 同步清单表达不了的两样由备份自己带（[_CollectionCarry]）：新建合集的创建时刻与
+  /// 封面借用（在线同步不同步这两样：封面是设备本地路径）。空合集由清单自己表达
+  /// （[CollectionManifestEntry.createdEmptyAt]，BUG-5715），与在线同步同一判据。
   Future<void> _applyCollections(
     CollectionManifest src,
     Map<(String, String), _CollectionCarry> carry,
@@ -551,12 +547,7 @@ class BackupMergeEngine {
     final CollectionManifest remote = CollectionManifest(
       collections: <CollectionManifestEntry>[
         for (final CollectionManifestEntry e in src.collections)
-          CollectionManifestEntry(
-            name: e.name,
-            collectionType: e.collectionType,
-            orderUpdatedAt: e.orderUpdatedAt,
-            deletedAt: e.deletedAt,
-            deletedPublishedAt: e.deletedPublishedAt,
+          e.copyWith(
             members: <CollectionManifestMember>[
               for (final CollectionManifestMember m in e.members)
                 if (m.mediaType != game)
@@ -569,12 +560,6 @@ class BackupMergeEngine {
                     pinned: m.pinned,
                   ),
             ],
-            tagNames: e.tagNames,
-            episodeOrdered: e.episodeOrdered,
-            origin: e.origin,
-            organizeKey: e.organizeKey,
-            organizeAliases: e.organizeAliases,
-            organizeMerged: e.organizeMerged,
           ),
       ],
     );
@@ -586,31 +571,11 @@ class BackupMergeEngine {
     final CollectionSyncOutcome outcome = CollectionSyncEngine.mergeUnionOnly(
       local: await loadLocalCollectionManifest(_db),
       remote: remote,
+      adoptRemoteOrder: !_fillMissingOnly,
       ruleOrder: await loadBookSeriesRuleOrder(_db),
       nowMs: _nowMs,
     );
     await applyCollectionLocalChanges(_db, outcome.changes);
-    final Set<(String, String)> deletedHere = <(String, String)>{
-      for (final CollectionMemberTombstoneRow t
-          in await _db.getAllCollectionMemberTombstones())
-        if (t.mediaType == FushiDatabase.collectionTombstoneSentinel &&
-            t.entryKey == FushiDatabase.collectionTombstoneSentinel)
-          (t.collectionName, t.collectionType),
-    };
-    for (final MapEntry<(String, String), _CollectionCarry> e
-        in carry.entries) {
-      if (!e.value.empty ||
-          before.contains(e.key) ||
-          deletedHere.contains(e.key)) {
-        continue;
-      }
-      await _db.createMediaCollection(
-        e.key.$1,
-        collectionType: e.key.$2,
-        origin: e.value.origin,
-        organizeKey: e.value.organizeKey,
-      );
-    }
     final CollectionBookIdentityIndex ids =
         await CollectionBookIdentityIndex.load(_db, withGames: false);
     for (final MediaCollectionRow c in await _db.getAllMediaCollections()) {
@@ -779,50 +744,42 @@ class BackupMergeEngine {
   static const String _gameMapTable = 'temp.merge_game_map';
 
   /// Builds [_gameMapTable] — the ONE cross-device game identity every
-  /// game-keyed row resolves through. A src game maps to a target game when,
-  /// in priority order:
-  ///  1. the same `id` exists on the target (same-device restore / re-merge of
-  ///     a backup that was itself merged before — ids are µs-timestamp strings
-  ///     minted once per game, so an id collision IS the same game);
-  ///  2. any scrape identity `(source, external_id)` in `galgame_sources`
-  ///     matches — a bgm/vndb subject id is the stable cross-device identity
-  ///     (two machines scraping the same game get the same id);
-  ///  3. the exact `exe_path` matches (same install path on both sides).
-  /// A src game with several target candidates (the user added the same game
-  /// twice) maps to the smallest id, deterministically. Unmatched src games
-  /// stay out of the map until [_insertMissingGalgames] inserts them; while
-  /// games are unticked their child rows therefore have no host and are
-  /// skipped instead of dangling.
-  Future<void> _buildGameIdMap() async {
+  /// game-keyed row of this merge resolves through. It is the identity online
+  /// sync uses, [GameIdentityIndex] (decision `design-b7-backup-game-identity`,
+  /// 2026-12-02): each src game publishes its wire identity on the backup's
+  /// index [srcGames] (scrape ids `vndb:` / `bgm:` / `dlsite:`, normalised exe
+  /// path, titles, then the raw id as the last alias) and is resolved on this
+  /// device's index exactly like an online peer's identity — first key that is
+  /// unique here wins, a hard scrape-id conflict refuses the match, an
+  /// ambiguous key (two local games claim it) never guesses.
+  ///
+  /// Unmatched src games stay out of the map until [_insertMissingGalgames]
+  /// inserts them; while games are unticked their child rows therefore have no
+  /// host and are skipped instead of dangling.
+  Future<void> _buildGameIdMap(GameIdentityIndex srcGames) async {
     await _db.customStatement('DROP TABLE IF EXISTS $_gameMapTable');
     await _db.customStatement(
       'CREATE TEMP TABLE merge_game_map '
       '(src_id TEXT PRIMARY KEY, dst_id TEXT NOT NULL)',
     );
-    await _db.customStatement(
-      'INSERT INTO $_gameMapTable (src_id, dst_id) '
-      'SELECT s.id, s.id FROM $_srcAlias.galgames AS s '
-      'WHERE EXISTS (SELECT 1 FROM galgames AS t WHERE t.id = s.id)',
-    );
-    await _db.customStatement(
-      'INSERT OR IGNORE INTO $_gameMapTable (src_id, dst_id) '
-      'SELECT ss.game_id, MIN(ts.game_id) '
-      'FROM $_srcAlias.galgame_sources AS ss '
-      'JOIN galgame_sources AS ts '
-      'ON ts.source = ss.source AND ts.external_id = ss.external_id '
-      "WHERE ss.external_id IS NOT NULL AND ss.external_id != '' "
-      'AND NOT EXISTS '
-      '(SELECT 1 FROM $_gameMapTable AS m WHERE m.src_id = ss.game_id) '
-      'GROUP BY ss.game_id',
-    );
-    await _db.customStatement(
-      'INSERT OR IGNORE INTO $_gameMapTable (src_id, dst_id) '
-      'SELECT s.id, MIN(t.id) FROM $_srcAlias.galgames AS s '
-      'JOIN galgames AS t ON t.exe_path = s.exe_path '
-      'WHERE NOT EXISTS '
-      '(SELECT 1 FROM $_gameMapTable AS m WHERE m.src_id = s.id) '
-      'GROUP BY s.id',
-    );
+    final GameIdentityIndex local = await GameIdentityIndex.load(_db);
+    final List<QueryRow> srcIds = await _db
+        .customSelect('SELECT id FROM $_srcAlias.galgames')
+        .get();
+    for (final QueryRow row in srcIds) {
+      final String srcId = row.read<String>('id');
+      final ({String key, List<String> aliases}) identity = srcGames
+          .wireIdentity(srcId);
+      final String? dstId = local.resolve(<String>[
+        identity.key,
+        ...identity.aliases,
+      ]);
+      if (dstId == null) continue;
+      await _db.customStatement(
+        'INSERT INTO $_gameMapTable (src_id, dst_id) VALUES (?, ?)',
+        <Object?>[srcId, dstId],
+      );
+    }
   }
 
   /// Galgames push-only UNION: inserts every src game that [_buildGameIdMap]
@@ -2362,10 +2319,10 @@ class BackupMergeEngine {
 }
 
 /// 备份库视图上物化出来的清单类种类清单（[BackupMergeEngine._materializeSourceManifests]）。
-/// 备份清单里的游戏端点 → 本机游戏（备份合并的游戏对号口径，与旧 SQL 相同）：备份侧
-/// 跨端身份先在备份库的索引上解回备份的 `galgames.id`，再经 [_gameMapTable] 的映射
-/// （同 id / 刮削身份 / exe 路径三级 + 本次新插入的游戏）换成本机游戏，最后写成本机
-/// 游戏的跨端身份交给同步落地函数。对不上号的端点整条丢掉（宁缺毋错，旧 SQL 同律）。
+/// 备份清单里的游戏端点 → 本机游戏：备份侧跨端身份先在备份库的索引上解回备份的
+/// `galgames.id`，再经 [BackupMergeEngine._gameMapTable] 的映射（[GameIdentityIndex]
+/// 对号 + 本次新插入的游戏）换成本机游戏，最后写成本机游戏的跨端身份交给同步落地函数。
+/// 与游戏行、会话、学习段等全部游戏数据同一张映射。对不上号的端点整条丢掉（宁缺毋错）。
 final class _GameRemap {
   _GameRemap(this._src, this._dst, this._srcToDst);
 
@@ -2437,21 +2394,11 @@ final class _SourceManifests {
 
 final class _CollectionCarry {
   const _CollectionCarry({
-    required this.empty,
-    required this.origin,
-    required this.organizeKey,
     required this.createdAt,
     required this.coverMediaType,
     required this.coverWireKey,
     required this.coverVerbatim,
   });
-
-  /// 备份里这个合集没有成员（同步清单不带空合集，见 [BackupMergeEngine._applyCollections]）。
-  final bool empty;
-
-  /// 空合集新建时的来源与分组键（有成员的合集由清单带）。
-  final CollectionOrigin origin;
-  final String? organizeKey;
 
   final int createdAt;
 

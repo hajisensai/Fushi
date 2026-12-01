@@ -664,27 +664,6 @@ TagManifest tagManifestMissingFrom(TagManifest remote, TagManifest local) {
   );
 }
 
-/// [remote] 只留「加入」知识（备份合并的标签只并集，架构重构 B7）：剥掉移除墓碑、私密 /
-/// NSFW / 上锁时钟与口令记录，没有加入戳的条目整条去掉。结果经 [applyTagManifest] 落地
-/// 只会给本机加标签（本机移除得比备份的加入晚的照样不复活），不按备份的时钟移除标签、
-/// 改私密 / NSFW / 上锁标记或替换解锁口令。
-///
-/// 这与旧手写 SQL「标签只并集」同一语义；备份按时钟并入这些标记是用户可见的行为变化，
-/// 等拍板（拍板台事项 `design-b7-backup-tag-clocks`）。
-TagManifest tagManifestAddsOnly(TagManifest remote) => TagManifest(
-  tags: remote.tags,
-  entries: <TagManifestEntry>[
-    for (final TagManifestEntry e in remote.entries)
-      if (e.addedAt.isNotEmpty)
-        TagManifestEntry(
-          kind: e.kind,
-          key: e.key,
-          aliases: e.aliases,
-          addedAt: e.addedAt,
-        ),
-  ],
-);
-
 /// 远端私密时钟逐戳不比本机旧（本机没有私密知识时恒为 true；口径 [syncStampCovers]）。
 bool _privacyCovers(
   MediaPrivacyClock? remote,
