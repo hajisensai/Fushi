@@ -39,6 +39,9 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
     show HostSubscriptionHost;
 import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
+import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart'
+    show HostJobManager;
+import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
@@ -280,7 +283,6 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(ServerOps.status);
   expose(ServerOps.storageUsage);
   expose(ServerOps.libraryList);
-  expose(ServerOps.jobList);
   expose(ServerOps.downloadList);
   expose(ServerOps.downloadSubtitles);
   expose(ServerOps.scrapePending);
@@ -685,7 +687,6 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(ServerOps.scrapeSweep);
   expose(ServerOps.scrapeAiIdentify);
   expose(ServerOps.downloadDelete);
-  expose(ServerOps.jobDelete);
   expose(ServerOps.ankiSync);
   expose(ServerOps.srsSync, view: srsAgentView);
   expose(ServerOps.srsMigrationStart);
@@ -698,13 +699,20 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
 /// 服务端操作目录（远端 AI 助手的工具集）。[srs]：现取复习库，给了才带复习库内容的
 /// 操作（与 app 同一份 engine 路由 / 描述 / 撤销，见 admin_srs_ctl.dart）。
 /// [subscriptions]：现取订阅门面，给了才带订阅操作（同理，见 engine `subscription_ops.dart`）。
+/// [jobs]：现取宿主任务管理器；任务操作一直在目录里（与 admin 端点、互联 `/api/jobs` 同一份
+/// engine 实现，见 `host_job_ops.dart`），没给 = 这台机器没有任务能力（列表为空）。
 OpCatalog buildServerAdminOpCatalog(
   AdminInvoke Function() invoke, {
   ServerSrs? Function()? srs,
   HostSubscriptionHost? Function()? subscriptions,
+  HostJobManager? Function()? jobs,
 }) {
   final List<FushiOp> ops = <FushiOp>[
     ...buildServerAdminOps(invoke),
+    ...buildHostJobOps(
+      HostJobOpMount.server,
+      HostJobOpHost(jobs: jobs ?? () => null),
+    ),
     // 订阅：与 admin 端点、app、互联同一份 engine 实现（subscription_ops.dart），进程内
     // 直接调订阅门面，不经 admin API 转一道。
     if (subscriptions != null)

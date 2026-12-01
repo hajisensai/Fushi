@@ -8,6 +8,8 @@ library;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show HostSubscriptionCreateRequest;
 import 'package:http/http.dart' as http;
 
 class HostSubscriptionTarget {
@@ -105,64 +107,6 @@ class HostSubscription {
   final int? lastMatchedAt;
   final String? lastError;
   final Map<String, int> itemCounts;
-}
-
-/// 创建请求（wire 字段与引擎 `HostSubscriptionCreateRequest.fromJson` 一一对应）。
-class HostSubscriptionCreate {
-  const HostSubscriptionCreate({
-    required this.title,
-    required this.searchQuery,
-    required this.mediaKind,
-    required this.resourceProvider,
-    this.subscriptionId,
-    this.mode,
-    this.identityJson,
-    this.metadataProvider,
-    this.externalId,
-    this.discoveryCategory,
-    this.year,
-    this.season,
-    this.coverUrl,
-    this.filterJson,
-    this.startAfterEpisode,
-    this.subtitlePolicy,
-  });
-
-  final String title;
-  final String searchQuery;
-  final String mediaKind;
-  final String resourceProvider;
-  final String? subscriptionId;
-  final String? mode;
-  final String? identityJson;
-  final String? metadataProvider;
-  final String? externalId;
-  final String? discoveryCategory;
-  final int? year;
-  final int? season;
-  final String? coverUrl;
-  final String? filterJson;
-  final int? startAfterEpisode;
-  final String? subtitlePolicy;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'title': title,
-    'searchQuery': searchQuery,
-    'mediaKind': mediaKind,
-    'resourceProvider': resourceProvider,
-    if (subscriptionId != null) 'subscriptionId': subscriptionId,
-    if (mode != null) 'mode': mode,
-    if (identityJson != null) 'identityJson': identityJson,
-    if (metadataProvider != null) 'metadataProvider': metadataProvider,
-    if (externalId != null) 'externalId': externalId,
-    if (discoveryCategory != null) 'discoveryCategory': discoveryCategory,
-    if (year != null) 'year': year,
-    if (season != null) 'season': season,
-    if (coverUrl != null) 'coverUrl': coverUrl,
-    if (filterJson != null) 'filterJson': filterJson,
-    if (startAfterEpisode != null) 'startAfterEpisode': startAfterEpisode,
-    if (subtitlePolicy != null) 'subtitlePolicy': subtitlePolicy,
-  };
 }
 
 class HostSubscriptionException implements Exception {
@@ -300,7 +244,7 @@ class InterconnectSubscriptionClient {
 
   Future<HostSubscription> create(
     HostSubscriptionTarget target,
-    HostSubscriptionCreate request,
+    HostSubscriptionCreateRequest request,
   ) async {
     final Map<String, dynamic> body = await _call(
       target,

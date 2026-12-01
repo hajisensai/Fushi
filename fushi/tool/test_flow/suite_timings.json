@@ -3630,7 +3630,6 @@
     "test/sync/host_book_import_wiring_guard_test.dart": 100,
     "test/sync/host_download_routes_test.dart": 100,
     "test/sync/host_jobs_routes_test.dart": 200,
-    "test/sync/host_subscription_routes_test.dart": 100,
     "test/sync/immersion_mine_payload_test.dart": 100,
     "test/sync/install_scoped_prefs_backup_test.dart": 7500,
     "test/sync/interconnect_adaptive_quality_test.dart": 100,

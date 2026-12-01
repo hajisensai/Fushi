@@ -87,7 +87,13 @@ class CtlOpCall {
     this.pathArgs = const <String, String>{},
     this.args = const <String, Object?>{},
     this.nulls = const <String>{},
+    this.op,
   });
+
+  /// 这次改调的声明（缺省是命令自己的 [CtlCommandSpec.op]）。一条命令按位置参数在
+  /// 两个声明之间选时用（`sub check` 不给 id = `sub check-all`）；改调的声明也必须
+  /// 被某条命令直接引用（操作目录覆盖守卫按 [CtlCommandSpec.op] 数）。
+  final OpSpec? op;
 
   final Map<String, String> pathArgs;
   final Map<String, Object?> args;
@@ -243,7 +249,7 @@ class CtlCommandSpec {
     if (spec == null) return _build!(context);
     final CtlOpCall opCall = call!(context);
     return CtlRequestSpec.op(
-      spec,
+      opCall.op ?? spec,
       pathArgs: opCall.pathArgs,
       args: opCall.args,
       nulls: opCall.nulls,
@@ -264,11 +270,17 @@ class CtlCommandGroup {
     required this.name,
     required this.summary,
     required this.commands,
+    this.errorHints = const <String, String>{},
   });
 
   final String name;
   final String summary;
   final List<CtlCommandSpec> commands;
+
+  /// 错误短码 → 给终端用户的处理提示（「本机下载后端没有配好（浏览 › 下载 里配置）」）。
+  /// 提示是 CLI 这一层的渲染：宿主回的是各面共用的短码与原始消息（同一份实现挂在
+  /// app、服务端、互联三个面上，界面文案不进实现），命中的短码在终端换成这句话。
+  final Map<String, String> errorHints;
 
   CtlCommandSpec? find(String command) {
     for (final CtlCommandSpec spec in commands) {

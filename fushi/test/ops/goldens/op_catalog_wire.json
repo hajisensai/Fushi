@@ -3390,12 +3390,7 @@
           {
             "name": "metadataProvider",
             "type": "string",
-            "description": "Identity provider, given together with externalId.",
-            "enum": [
-              "anidb",
-              "mal",
-              "tmdb"
-            ]
+            "description": "Identity provider of externalId as given by discovery (anidb, mal, tmdb, anilist, bangumi…), given together with externalId."
           },
           {
             "name": "externalId",
@@ -3485,12 +3480,7 @@
           },
           "metadataProvider": {
             "type": "string",
-            "description": "Identity provider, given together with externalId.",
-            "enum": [
-              "anidb",
-              "mal",
-              "tmdb"
-            ]
+            "description": "Identity provider of externalId as given by discovery (anidb, mal, tmdb, anilist, bangumi…), given together with externalId."
           },
           "externalId": {
             "type": "string",

@@ -163,6 +163,11 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'sub',
     summary: '视频下载订阅（同浏览 › 下载 › 订阅；发现页 / aidl 也能新建）',
+    errorHints: <String, String>{
+      'unsupported': '本机下载后端没有配好（浏览 › 下载 里配置）',
+      'disabled': '订阅已停用，先 sub enable',
+      'not_found': '没有这个订阅（sub ls 查看）',
+    },
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'ls',
@@ -197,10 +202,10 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'check',
-        summary: '立即检查这一条订阅',
-        usage: '<subscriptionId>',
+        summary: '立即检查：给 id 只查这一条，不给 = 全部检查（同 sub check-all）',
+        usage: '[<subscriptionId>]',
         op: AppSubscriptionOps.check,
-        call: _callSubId,
+        call: _callSubCheck,
       ),
       CtlCommandSpec(
         name: 'check-all',
@@ -952,6 +957,11 @@ Map<String, String> _subPath(CtlCommandContext c) => <String, String>{
 
 CtlOpCall _callSubId(CtlCommandContext c) => CtlOpCall(pathArgs: _subPath(c));
 
+/// `sub check` 不给 id = 全部检查（`check-all` 出现之前的用法，脚本照旧能用）。
+CtlOpCall _callSubCheck(CtlCommandContext c) => c.optionalPositional(0) == null
+    ? const CtlOpCall(op: AppSubscriptionOps.checkAll)
+    : CtlOpCall(pathArgs: _subPath(c));
+
 String _renderSubLs(Object? data) {
   final Object? rows = data is Map ? data['subscriptions'] : null;
   final String table = renderCtlTable(
@@ -1016,7 +1026,11 @@ void _configureSubAdd(ArgParser parser) {
   parser
     ..addOption('title', help: '作品标题（必填）')
     ..addOption('query', help: '发给资源来源的搜索词（必填）')
-    ..addOption('kind', allowed: <String>['movie', 'tv'], help: '电影 / 剧集（必填）')
+    ..addOption(
+      'kind',
+      allowed: SubscriptionOps.mediaKind.enumValues,
+      help: '电影 / 剧集（必填）',
+    )
     ..addOption(
       'provider',
       help: '资源来源：ls 回包 providerOptions 的 value，或持久化 provider id（必填）',
@@ -1024,13 +1038,13 @@ void _configureSubAdd(ArgParser parser) {
     ..addOption('id', help: '订阅 id（缺省按内容身份派生）')
     ..addOption(
       'mode',
-      allowed: <String>['oneShot', 'ongoing'],
+      allowed: SubscriptionOps.mode.enumValues,
       help: '一次性 / 追更（缺省电影一次性、剧集追更）',
     )
     ..addOption(
       'metadata-provider',
-      allowed: <String>['anidb', 'mal', 'tmdb'],
-      help: '身份来源（与 --external-id 一起给）',
+      help:
+          '身份来源，如 anidb / mal / tmdb / anilist / bangumi（与 --external-id 一起给）',
     )
     ..addOption('external-id', help: '在身份来源上的 id')
     ..addOption('identity', help: '发现页身份快照（JSON）')
@@ -1042,7 +1056,7 @@ void _configureSubAdd(ArgParser parser) {
     ..addOption('start-after', help: '只下这一集之后的（整数）')
     ..addOption(
       'subtitles',
-      allowed: <String>['none', 'bestEffort', 'required'],
+      allowed: SubscriptionOps.subtitlePolicy.enumValues,
       help: '字幕策略',
     );
 }
@@ -1091,7 +1105,7 @@ void _configureSubEdit(ArgParser parser) {
     ..addOption('start-after', help: '只下这一集之后的（整数）；none = 清掉，从头下')
     ..addOption(
       'subtitles',
-      allowed: <String>['none', 'bestEffort', 'required'],
+      allowed: SubscriptionOps.subtitlePolicy.enumValues,
       help: '字幕策略',
     )
     ..addOption('source', help: '目标库（受管视频来源 id，dl targets 查看）')

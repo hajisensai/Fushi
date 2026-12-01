@@ -184,14 +184,6 @@ abstract final class ServerOps {
         'List the library roots the server scans (id, path, kind, whether the folder exists).',
   );
 
-  static const OpSpec jobList = OpSpec(
-    id: 'server.job.list',
-    method: 'GET',
-    pattern: '/api/admin/jobs',
-    paths: CtlPathStyle.span,
-    summary: 'List background jobs (ASR / OCR / subtitle) on the server.',
-  );
-
   static const OpSpec downloadList = OpSpec(
     id: 'server.download.list',
     method: 'GET',
@@ -529,16 +521,6 @@ abstract final class ServerOps {
     paths: CtlPathStyle.spanRaw,
     summary:
         'Delete a download job; the server also deletes its downloaded data.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
-  );
-
-  static const OpSpec jobDelete = OpSpec(
-    id: 'server.job.delete',
-    method: 'DELETE',
-    pattern: '/api/admin/jobs/:id',
-    paths: CtlPathStyle.spanRaw,
-    summary: 'Delete a background job record and its output.',
     risk: OpRisk.irreversible,
     params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
   );

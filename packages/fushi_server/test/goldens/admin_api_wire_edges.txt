@@ -359,76 +359,76 @@
 {"error":"task \"a/\" not found (the server restarted since it was started, or it finished long ago)"}
 
 > DELETE /api/admin/jobs/a/b
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"bad job id: a/b","reason":"bad_request"}
 
 > DELETE /api/admin/jobs/a/b {bad
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"bad job id: a/b","reason":"bad_request"}
 
 > DELETE /api/admin/jobs/a/b [1]
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"bad job id: a/b","reason":"bad_request"}
 
 > DELETE /api/admin/jobs/a%2Fb
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/a%2Fb {bad
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/a%2Fb [1]
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/%zz
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/%zz {bad
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/%zz [1]
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/x%25y
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/x%25y {bad
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/x%25y [1]
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > DELETE /api/admin/jobs/
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"id 缺失","reason":"bad_request"}
 
 > DELETE /api/admin/jobs/ {bad
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"id 缺失","reason":"bad_request"}
 
 > DELETE /api/admin/jobs/ [1]
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"id 缺失","reason":"bad_request"}
 
 > DELETE /api/admin/jobs/a/
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"bad job id: a/","reason":"bad_request"}
 
 > DELETE /api/admin/jobs/a/ {bad
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"bad job id: a/","reason":"bad_request"}
 
 > DELETE /api/admin/jobs/a/ [1]
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 400 content-type: application/json; charset=utf-8
+{"error":"bad job id: a/","reason":"bad_request"}
 
 > POST /api/admin/downloads/a/b/cancel
 < 400 content-type: application/json; charset=utf-8

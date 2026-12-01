@@ -629,7 +629,9 @@ void main() {
         build('sub', 'check', <String>['s1']).path,
         '/api/admin/subscriptions/s1/check',
       );
-      expect(() => build('sub', 'check', <String>[]), usageError());
+      // 不给 id = 全部检查（check-all 出现之前的用法）。
+      final CtlRequestSpec bare = build('sub', 'check', <String>[]);
+      expect((bare.method, bare.path), ('POST', all.path));
       expect(() => build('sub', 'get', <String>[]), usageError());
     });
 
@@ -723,6 +725,42 @@ void main() {
           '-1',
         ]),
         usageError(),
+      );
+    });
+
+    test('add：身份来源不设枚举（anilist 等发现源照收）；枚举选项取自声明', () {
+      final CtlRequestSpec r = build('sub', 'add', <String>[
+        '--title',
+        'T',
+        '--query',
+        'q',
+        '--kind',
+        'tv',
+        '--provider',
+        'p',
+        '--metadata-provider',
+        'anilist',
+        '--external-id',
+        '154587',
+      ]);
+      expect(r.body!['metadataProvider'], 'anilist');
+      expect(
+        () => build('sub', 'add', <String>[
+          '--title',
+          'T',
+          '--query',
+          'q',
+          '--kind',
+          'ova',
+          '--provider',
+          'p',
+        ]),
+        throwsA(isA<ArgParserException>()),
+      );
+      expect(
+        SubscriptionOps.mediaKind.enumValues,
+        isNotNull,
+        reason: '--kind 的可选值取自声明',
       );
     });
 

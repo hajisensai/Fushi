@@ -293,16 +293,18 @@ class _Cli {
       _fail(failure.message, failure.exitCode);
       return failure.exitCode;
     } on CtlException catch (error) {
-      final int code = switch (error.code) {
-        kCtlErrorUnauthorized => kCliExitNoPerm,
-        kCtlErrorNotReady || 'conflict' => kCliExitTempFail,
-        kCtlErrorUnreachable => kCliExitUnavailable,
-        _ => kCliExitFailed,
-      };
+      final int code = _exitCodeOf(error);
       _fail(_describe(error), code);
       return code;
     }
   }
+
+  static int _exitCodeOf(CtlException error) => switch (error.code) {
+    kCtlErrorUnauthorized => kCliExitNoPerm,
+    kCtlErrorNotReady || 'conflict' => kCliExitTempFail,
+    kCtlErrorUnreachable => kCliExitUnavailable,
+    _ => kCliExitFailed,
+  };
 
   Future<int> _runGroup(CtlCommandGroup group, ArgResults groupArgs) async {
     final ArgResults? sub = groupArgs.command;
@@ -327,12 +329,19 @@ class _Cli {
       return kCliExitUsage;
     }
     await _ensureReady();
-    final Object? data = await _client!.call(
-      request.method,
-      request.path,
-      query: request.query,
-      body: request.body,
-    );
+    final Object? data;
+    try {
+      data = await _client!.call(
+        request.method,
+        request.path,
+        query: request.query,
+        body: request.body,
+      );
+    } on CtlException catch (error) {
+      final String? hint = group.errorHints[error.code];
+      if (hint == null) rethrow;
+      throw _CliFailure(_exitCodeOf(error), hint);
+    }
     final Future<int> Function(CtlFollowContext, Object?)? follow = spec.follow;
     if (follow != null) {
       return follow(

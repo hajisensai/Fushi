@@ -44,6 +44,19 @@ void main() {
         ),
       ],
     ),
+    CtlCommandGroup(
+      name: 'hinted',
+      summary: '带错误提示的组',
+      errorHints: <String, String>{'not_found': '换成终端提示：先 library ls 看看'},
+      commands: <CtlCommandSpec>[
+        CtlCommandSpec(
+          name: 'rm',
+          summary: '删除',
+          usage: '<key>',
+          build: _rmBook,
+        ),
+      ],
+    ),
   ];
 
   Future<int> run(
@@ -264,6 +277,13 @@ void main() {
     await startApp();
     expect(await run(<String>['library', 'rm', 'zzz']), kCliExitFailed);
     expect(err.toString(), contains('没有这本书'));
+  });
+
+  test('域命令：命中组的错误提示 → 终端显示提示，退出码按短码', () async {
+    await startApp();
+    expect(await run(<String>['hinted', 'rm', 'zzz']), kCliExitFailed);
+    expect(err.toString(), contains('换成终端提示'));
+    expect(err.toString(), isNot(contains('没有这本书')));
   });
 
   test('域命令：缺位置参数 → 64，且不拉起 app', () async {

@@ -130,6 +130,29 @@ class HostSubscriptionCreateRequest {
 
   String get effectiveMode =>
       mode ?? (mediaKind == 'movie' ? 'oneShot' : 'ongoing');
+
+  /// 线上形状（互联客户端 `InterconnectSubscriptionClient.create` 发的就是它）：与
+  /// [HostSubscriptionCreateRequest.fromJson] 互逆，客户端的序列化与 host 的解析 / 操作
+  /// 声明是同一个类型，不会各写一份再分叉（`subscription_ops_contract_test.dart` 把它的
+  /// 输出喂给三个宿主）。
+  Map<String, Object?> toJson() => <String, Object?>{
+    'title': title,
+    'searchQuery': searchQuery,
+    'mediaKind': mediaKind,
+    'resourceProvider': resourceProvider,
+    'subscriptionId': ?subscriptionId,
+    'mode': ?mode,
+    'identityJson': ?identityJson,
+    'metadataProvider': ?metadataProvider,
+    'externalId': ?externalId,
+    'discoveryCategory': ?discoveryCategory,
+    'year': ?year,
+    'season': ?season,
+    'coverUrl': ?coverUrl,
+    'filterJson': filterJson,
+    'startAfterEpisode': ?startAfterEpisode,
+    'subtitlePolicy': subtitlePolicy,
+  };
 }
 
 /// 订阅 id 的唯一判据（三个宿主的路径参数与新建请求里客户端给的 `subscriptionId` 都过它）：

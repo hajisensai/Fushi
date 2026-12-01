@@ -58,6 +58,7 @@ final class SubscriptionOpMount {
     required this.check,
     required this.setEnabled,
     required this.delete,
+    this.deleteConfirmsEveryCaller = false,
     this.getOne,
     this.items,
     this.edit,
@@ -76,6 +77,7 @@ final class SubscriptionOpMount {
     setEnabled: AppSubscriptionOps.setEnabled,
     edit: AppSubscriptionOps.edit,
     delete: AppSubscriptionOps.delete,
+    deleteConfirmsEveryCaller: true,
   );
 
   /// 服务端 admin（id 是服务端操作记录里既有的那一组）。
@@ -109,6 +111,11 @@ final class SubscriptionOpMount {
 
   /// 诊断用的挂载面名。
   final String surface;
+
+  /// 删除的表态门约束每一个调用方，而不只是模型发起的调用：app 控制通道上直连的
+  /// 脚本 / 外部代理没有自己的确认界面，删除一直要求显式 `confirm`（CLI `--yes`）。
+  /// 服务端 admin 与互联面的人手调用由 WebUI / 手机端的确认框把关，只约束模型。
+  final bool deleteConfirmsEveryCaller;
 
   /// 路由根。
   final String root;
@@ -216,10 +223,15 @@ abstract final class SubscriptionOps {
     description: 'Discovery identity snapshot (JSON) for title / id matching.',
   );
 
+  /// 身份来源不设枚举：发现页的作品身份来自哪个资料源（anidb / mal / tmdb / anilist /
+  /// bangumi…）由发现源决定，host 原样存进订阅行、只用来派生作品身份
+  /// （`video_download_subscription_service.dart` 的 `_mediaReference`）；在声明里抄一份
+  /// 枚举就会把新资料源的订阅拒在门外（AniList 发现项建订阅曾因此 400）。
   static const OpParam metadataProvider = OpParam.string(
     'metadataProvider',
-    description: 'Identity provider, given together with externalId.',
-    enumValues: <String>['anidb', 'mal', 'tmdb'],
+    description:
+        'Identity provider of externalId as given by discovery (anidb, mal, '
+        'tmdb, anilist, bangumi…), given together with externalId.',
   );
 
   static const OpParam externalId = OpParam.string(
@@ -550,6 +562,10 @@ abstract final class ServerSubscriptionOps {
 }
 
 /// 互联 host 上的订阅操作（已配对设备；不进任何操作目录）。
+///
+/// 这一面是不同版本的已配对设备之间的 wire：新版客户端多带的字段，老 host 照旧忽略
+/// （[OpSpec.ignoreUnknownParams]），不因为一个没见过的键整条拒掉——与迁移前
+/// `HostSubscriptionCreateRequest.fromJson` 直接解析时的口径一致。
 abstract final class InterconnectSubscriptionOps {
   static const String _root = SubscriptionOps.interconnectRoot;
 
@@ -557,6 +573,7 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.list',
     method: 'GET',
     pattern: _root,
+    ignoreUnknownParams: true,
     summary: _Shape.listSummary,
   );
 
@@ -564,6 +581,7 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.create',
     method: 'POST',
     pattern: _root,
+    ignoreUnknownParams: true,
     summary: _Shape.createSummary,
     risk: OpRisk.write,
     params: _Shape.createParams,
@@ -573,6 +591,7 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.check-all',
     method: 'POST',
     pattern: '$_root/check',
+    ignoreUnknownParams: true,
     summary: _Shape.checkAllSummary,
     risk: OpRisk.irreversible,
     params: _Shape.checkAllParams,
@@ -582,6 +601,7 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.check',
     method: 'POST',
     pattern: '$_root/:id/check',
+    ignoreUnknownParams: true,
     summary: _Shape.checkSummary,
     risk: OpRisk.irreversible,
     params: _Shape.byIdConfirmed,
@@ -591,6 +611,7 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.set-enabled',
     method: 'POST',
     pattern: '$_root/:id/enable',
+    ignoreUnknownParams: true,
     summary: _Shape.setEnabledSummary,
     risk: OpRisk.write,
     params: _Shape.setEnabledParams,
@@ -600,6 +621,7 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.remove',
     method: 'DELETE',
     pattern: '$_root/:id',
+    ignoreUnknownParams: true,
     summary: _Shape.deleteSummary,
     risk: OpRisk.irreversible,
     params: _Shape.byIdConfirmed,

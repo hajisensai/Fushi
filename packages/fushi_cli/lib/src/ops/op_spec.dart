@@ -54,6 +54,7 @@ class OpSpec {
     this.requiresReady = true,
     this.inProcessOnly = false,
     this.exposeToAgent = true,
+    this.ignoreUnknownParams = false,
     this.paths = CtlPathStyle.segments,
   }) : raw = false;
 
@@ -77,7 +78,8 @@ class OpSpec {
        confirm = false,
        sensitiveResult = false,
        installsCode = false,
-       inProcessOnly = false;
+       inProcessOnly = false,
+       ignoreUnknownParams = false;
 
   /// 点分域名（`url.import`），稳定，持久化进操作记录。
   final String id;
@@ -119,6 +121,11 @@ class OpSpec {
   /// 的端点（配对、凭据设置、监听地址……远端 AI 不该碰的）：只能 [bindRoute] 成路由，
   /// [bind] 直接拒绝——「不进目录」写在声明上，不靠「没写描述」表达。
   final bool exposeToAgent;
+
+  /// 顶层未声明的键忽略而不是回 400 `未知参数：x`（[OpArgs.parse]）。只给「不同版本的
+  /// 对端之间的 wire」用（互联 host 的端点：新版客户端多带的字段，老 host 照旧忽略）；
+  /// 本机控制通道、admin 与操作目录一律严格校验，参数名写错立刻 400。
+  final bool ignoreUnknownParams;
 
   /// 原始端点，见 [OpSpec.raw]。
   final bool raw;
@@ -362,7 +369,8 @@ class OpArgs extends CtlCall {
   final Map<String, Object> _coerced = <String, Object>{};
 
   /// 唯一的参数解析入口：按 [spec] 的参数表读 [call] 的路径参数、body（优先）、query，
-  /// **当场**校验全部参数——未声明的参数（400 `未知参数：x`）、必填、类型、枚举、下限、
+  /// **当场**校验全部参数——未声明的参数（400 `未知参数：x`；声明了
+  /// [OpSpec.ignoreUnknownParams] 的 wire 端点忽略）、必填、类型、枚举、下限、
   /// http(s) 地址。HTTP 直连与进程内调用同一个口径。错误一律 [CtlFailure.badRequest]。
   ///
   /// [typedHandler]：实现用 [OpArgs] 的带类型取值读参数（[OpSpec.bind] 来路）。这时
@@ -382,7 +390,10 @@ class OpArgs extends CtlCall {
     final Map<String, Object?> spreadValues = <String, Object?>{};
     for (final String key in <String>{...call.body.keys, ...call.query.keys}) {
       if (declared.containsKey(key)) continue;
-      if (spread == null) throw CtlFailure.badRequest('未知参数：$key');
+      if (spread == null) {
+        if (spec.ignoreUnknownParams) continue;
+        throw CtlFailure.badRequest('未知参数：$key');
+      }
       spreadValues[key] = call.body[key] ?? call.query[key];
     }
     final OpArgs args = OpArgs._(

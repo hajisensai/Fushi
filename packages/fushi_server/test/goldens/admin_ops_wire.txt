@@ -115,7 +115,7 @@
 
 # server.job.delete DELETE /api/admin/jobs/:id risk=irreversible long=false confirm=false undo=false params=id:string!@path,confirm:boolean?gate
 > server.job.delete [user+gates] {"id":"x1"}
-< ok {"ok":true}
+< CtlFailure 404 not_found jobs not available
 
 > server.job.delete [model no gates] {"id":"x1"}
 < CtlFailure 422 rejected confirmation_required
@@ -124,7 +124,7 @@
 < CtlFailure 400 bad_request 未知参数：nope
 
 > server.job.delete [model stringly] {"id":"x1"}
-< ok {"ok":true}
+< CtlFailure 404 not_found jobs not available
 
 # server.job.list GET /api/admin/jobs risk=read long=false confirm=false undo=false params=
 > server.job.list [user+gates] {}
@@ -459,13 +459,13 @@
 > server.subscription.create [user+gates] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1"}
 < CtlFailure 400 unsupported subscriptions not available
 
-> server.subscription.create [user+gates all] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1","subscriptionId":"x1","mode":"oneShot","identityJson":"x1","metadataProvider":"anidb","externalId":"x1","discoveryCategory":"x1","year":1,"season":1,"coverUrl":"x1","filterJson":"x1","startAfterEpisode":1,"subtitlePolicy":"none"}
+> server.subscription.create [user+gates all] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1","subscriptionId":"x1","mode":"oneShot","identityJson":"x1","metadataProvider":"x1","externalId":"x1","discoveryCategory":"x1","year":1,"season":1,"coverUrl":"x1","filterJson":"x1","startAfterEpisode":1,"subtitlePolicy":"none"}
 < CtlFailure 400 unsupported subscriptions not available
 
 > server.subscription.create [model unknown] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1","nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
-> server.subscription.create [model stringly] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1","subscriptionId":"x1","mode":"oneShot","identityJson":"x1","metadataProvider":"anidb","externalId":"x1","discoveryCategory":"x1","year":"1","season":"1","coverUrl":"x1","filterJson":"x1","startAfterEpisode":"1","subtitlePolicy":"none"}
+> server.subscription.create [model stringly] {"title":"x1","searchQuery":"x1","mediaKind":"movie","resourceProvider":"x1","subscriptionId":"x1","mode":"oneShot","identityJson":"x1","metadataProvider":"x1","externalId":"x1","discoveryCategory":"x1","year":"1","season":"1","coverUrl":"x1","filterJson":"x1","startAfterEpisode":"1","subtitlePolicy":"none"}
 < CtlFailure 400 unsupported subscriptions not available
 
 # server.subscription.delete DELETE /api/admin/subscriptions/:id risk=irreversible long=false confirm=false undo=false params=id:string!@path,confirm:boolean?gate

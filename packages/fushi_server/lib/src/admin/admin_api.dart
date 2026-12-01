@@ -35,7 +35,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/host_jobs/host_job.dart';
+import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -178,6 +178,13 @@ class AdminApi {
     srs.register(t);
     srsCtl.register(t);
     registerAdminSubscriptions(t, () => ctx.host.subscriptions);
+    // 宿主任务：与互联 `/api/jobs` 同一份 engine 实现（host_job_ops.dart）。
+    t.engineOps(
+      buildHostJobOps(
+        HostJobOpMount.server,
+        HostJobOpHost(jobs: () => ctx.host.jobs),
+      ),
+    );
     dictionaries.register(t);
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;
@@ -252,11 +259,6 @@ class AdminApi {
           );
         }
         return _json(task.toJson());
-      })
-      ..json(ServerOps.jobList, none, (CtlCall c) => _jobs())
-      ..json(ServerOps.jobDelete, none, (CtlCall c) async {
-        await ctx.host.jobs?.delete(id(c));
-        return _ok;
       })
       // ── 下载 ──
       ..json(ServerOps.downloadList, none, (CtlCall c) => _downloads())
@@ -955,15 +957,6 @@ class AdminApi {
   }
 
   // ── 任务 / 下载 ─────────────────────────────────────────────────────
-
-  CtlReply _jobs() => _json(<String, Object?>{
-    'jobs':
-        ctx.host.jobs
-            ?.list()
-            .map((HostJobRecord r) => r.toWireJson())
-            .toList() ??
-        const <Object?>[],
-  });
 
   Future<CtlReply> _downloads() async {
     final HostDownloadHost? d = ctx.host.downloads;

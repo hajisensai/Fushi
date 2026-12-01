@@ -247,15 +247,18 @@ void main() {
         for (final OpSpec spec in api.endpoints) api.table.routeOf(spec)!,
       ]);
     final Set<CtlRoute> engine = api.table.engineRoutes;
-    // engine 的两批：复习库（srsCtlRoutes）与订阅（三个宿主共用的同一份声明）。
-    final List<String> subscriptionPatterns = <String>[
+    // engine 的三批：复习库（srsCtlRoutes）、订阅与宿主任务（跨宿主共用的同一份声明，C3）。
+    final List<String> sharedPatterns = <String>[
       for (final SubscriptionOpKind kind in SubscriptionOpMount.server.kinds)
         '${SubscriptionOpMount.server[kind]!.method} '
             '${SubscriptionOpMount.server[kind]!.pattern}',
+      for (final HostJobOpKind kind in HostJobOpMount.server.kinds)
+        '${HostJobOpMount.server[kind]!.method} '
+            '${HostJobOpMount.server[kind]!.pattern}',
     ];
     final Set<String> enginePatterns = <String>{
       for (final CtlRoute r in api.srsCtl.routes) '${r.method} ${r.pattern}',
-      ...subscriptionPatterns,
+      ...sharedPatterns,
     };
     for (final CtlRoute route in api.routes) {
       final bool fromEndpoint = declared.contains(route);
@@ -269,27 +272,26 @@ void main() {
         expect(
           enginePatterns,
           contains('${route.method} ${route.pattern}'),
-          reason: 'engine 入口只收 srsCtlRoutes 与订阅操作那两批',
+          reason: 'engine 入口只收 srsCtlRoutes、订阅与宿主任务那三批',
         );
       }
     }
-    expect(
-      engine,
-      hasLength(api.srsCtl.routes.length + subscriptionPatterns.length),
-    );
-    // engine 入口只有复习库与订阅两处调用。
-    final List<String> callers = <String>[
+    expect(engine, hasLength(api.srsCtl.routes.length + sharedPatterns.length));
+    // engine 入口只有复习库与「共用操作」（engineOps）两处调用；共用操作只登记订阅与
+    // 宿主任务两批。
+    Set<String> callersOf(String pattern) => <String>{
       for (final FileSystemEntity f in Directory(
         'lib/src',
       ).listSync(recursive: true))
         if (f is File &&
             f.path.endsWith('.dart') &&
-            RegExp(r'\.engine\(').hasMatch(_maskComments(f.readAsStringSync())))
+            RegExp(pattern).hasMatch(_maskComments(f.readAsStringSync())))
           p.basename(f.path),
-    ];
-    expect(callers.toSet(), <String>{
-      'admin_srs_ctl.dart',
+    };
+    expect(callersOf(r'\.engine\('), <String>{'admin_srs_ctl.dart'});
+    expect(callersOf(r'\.engineOps\('), <String>{
       'admin_subscriptions.dart',
+      'admin_api.dart',
     });
   });
 
@@ -345,7 +347,7 @@ void main() {
       <String, String>{'id': 'a b'},
     );
     for (final (OpSpec spec, String path) in <(OpSpec, String)>[
-      (ServerOps.jobDelete, '/api/admin/jobs/a%20b'),
+      (ServerHostJobOps.delete, '/api/admin/jobs/a%20b'),
       (ServerOps.downloadDelete, '/api/admin/downloads/a%20b'),
     ]) {
       expect(spec.paths, CtlPathStyle.spanRaw, reason: spec.id);

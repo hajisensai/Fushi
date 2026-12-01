@@ -65,10 +65,10 @@ enum _Change {
   /// 「只有 `""` 被门拦」。
   declaredParams,
 
-  /// ③ 的连带效果：删除订阅的表态只约束模型发起的调用，人手直连不再先回 400
-  /// 「需要确认」，于是模块门在「模块全关」「两者同时」下露出来（只有 `""` 那一次，同
-  /// ③）；「只读」不变。
-  confirmModelOnly,
+  /// ③ 的连带效果：删除订阅的表态门（app 控制通道上约束每个调用方）由 [FushiOp.run] 在
+  /// 模块门之后判，不再像 develop 那样写在处理器里、先于模块门回 400「需要确认」，于是
+  /// 模块门在「模块全关」「两者同时」下露出来（只有 `""` 那一次，同 ③）；「只读」不变。
+  moduleBeforeConfirm,
 }
 
 const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
@@ -113,7 +113,7 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/subscriptions/:id/check': _Change.declaredParams,
   'POST /api/admin/subscriptions/check': _Change.declaredParams,
   'PUT /api/admin/subscriptions/:id': _Change.declaredParams,
-  'DELETE /api/admin/subscriptions/:id': _Change.confirmModelOnly,
+  'DELETE /api/admin/subscriptions/:id': _Change.moduleBeforeConfirm,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
@@ -167,7 +167,7 @@ String? _shapeMismatch(
           return '$state 不是「只有不带额外参数的那一次被门拦、回包同 develop」';
         }
       }
-    case _Change.confirmModelOnly:
+    case _Change.moduleBeforeConfirm:
       if (develop.isNotEmpty) return 'develop 已有门的回包';
       if (branch['readonly'] != null) return '只读状态的回包也变了';
       for (final String state in <String>['modulesOff', 'both']) {

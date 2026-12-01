@@ -111,8 +111,8 @@
 {"jobs":[]}
 
 > DELETE /api/admin/jobs/j1
-< 200 content-type: application/json; charset=utf-8
-{"ok":true}
+< 404 content-type: application/json; charset=utf-8
+{"error":"jobs not available","reason":"not_found"}
 
 > GET /api/admin/downloads
 < 200 content-type: application/json; charset=utf-8

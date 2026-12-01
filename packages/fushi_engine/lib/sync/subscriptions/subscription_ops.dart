@@ -25,7 +25,9 @@
 ///   文案），后端要用户处理 409
 ///   `action_required`；
 /// - 不可逆操作（检查、删除）的表态只约束模型发起的调用：人手调用由各自的界面确认
-///   （CLI `--yes`、WebUI / 手机端的确认框）。
+///   （WebUI / 手机端的确认框）；例外是 app 控制通道上的删除
+///   （[SubscriptionOpMount.deleteConfirmsEveryCaller]）：直连脚本没有确认界面，一直
+///   要求显式 `confirm`（CLI `--yes`）。
 library;
 
 import 'dart:convert';
@@ -111,7 +113,12 @@ List<FushiOp> buildSubscriptionOps(
         SubscriptionOpKind.delete => mount.delete.bind(
           availability: opHost.availability,
           handler: (OpArgs args) => impl.delete(_id(args)),
-          gates: confirmGate,
+          gates: <OpParam, OpGateRule>{
+            SubscriptionOps.confirm: OpGateRule(
+              modelOnly: !mount.deleteConfirmsEveryCaller,
+              refusal: () => const CtlFailure.rejected('confirmation_required'),
+            ),
+          },
         ),
       },
   ];
@@ -169,6 +176,20 @@ Map<String, Object?> _columns(
 ) => <String, Object?>{for (final String c in columns) c: _column(row, c)};
 
 bool _sameJson(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
+
+/// 撤销载荷里的订阅 id。载荷存在操作记录（`ai_agent_actions`）里，是冻结的持久化数据，
+/// 每种历史格式都要读得出：
+/// - 现行格式与服务端 / app 编辑的旧格式：`{id, …}`；
+/// - app 迁移前的启停（`downloads.subscription.set-enabled`，经 `readBackUndo` →
+///   `snapshotUndo` 写的）：`{params: {id}, old, new}`。
+/// 都没有返回 null（撤销按「订阅已不在」处理）。
+String? _payloadId(Map<String, Object?> payload) {
+  final Object? id = payload['id'];
+  if (id is String) return id;
+  final Object? params = payload['params'];
+  if (params is Map && params['id'] is String) return params['id'] as String;
+  return null;
+}
 
 class _SubscriptionOps {
   _SubscriptionOps(this._opHost);
@@ -292,9 +313,9 @@ class _SubscriptionOps {
       );
     },
     revert: (Map<String, Object?> payload) async {
-      final Object? id = payload['id'];
+      final String? id = _payloadId(payload);
       final HostSubscriptionHost? host = _opHost.host();
-      if (id is! String || host == null || await _find(host, id) == null) {
+      if (id == null || host == null || await _find(host, id) == null) {
         return const OpUndoOutcome.superseded('subscription already deleted');
       }
       await host.delete(id);
@@ -332,12 +353,12 @@ class _SubscriptionOps {
       );
     },
     revert: (Map<String, Object?> payload) async {
-      final String id = '${payload['id']}';
+      final String? id = _payloadId(payload);
       final HostSubscriptionHost? host = _opHost.host();
-      final VideoDownloadSubscriptionRow? row = host == null
+      final VideoDownloadSubscriptionRow? row = host == null || id == null
           ? null
           : await _find(host, id);
-      if (host == null || row == null) {
+      if (host == null || id == null || row == null) {
         return const OpUndoOutcome.failed('subscription no longer exists');
       }
       if (row.enabled != (payload['new'] == true)) {
@@ -463,7 +484,7 @@ class _SubscriptionOps {
       );
     },
     revert: (Map<String, Object?> payload) async {
-      final String id = '${payload['id']}';
+      final String? id = _payloadId(payload);
       final List<String> columns = <String>[
         for (final Object? c
             in payload['columns'] as List? ?? const <Object?>[])
@@ -473,10 +494,10 @@ class _SubscriptionOps {
           ? payload['old']! as Map<Object?, Object?>
           : const <Object?, Object?>{};
       final HostSubscriptionHost? host = _opHost.host();
-      final VideoDownloadSubscriptionRow? row = host == null
+      final VideoDownloadSubscriptionRow? row = host == null || id == null
           ? null
           : await _find(host, id);
-      if (host == null || row == null) {
+      if (host == null || id == null || row == null) {
         return const OpUndoOutcome.superseded('subscription already deleted');
       }
       if (!_sameJson(_columns(row, columns), payload['new'])) {

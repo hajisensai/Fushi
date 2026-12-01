@@ -632,6 +632,7 @@ class HeadlessHost {
             invoke: () => adminInvoke,
             srs: () => _srs,
             subscriptions: () => subscriptions,
+            jobs: () => _jobs,
           ),
         }),
       ),

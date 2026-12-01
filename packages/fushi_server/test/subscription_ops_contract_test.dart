@@ -4,17 +4,20 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
 import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
 import 'package:fushi_server/src/admin/admin_subscriptions.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
+import '../../fushi_engine/test/support/host_test_assembly.dart';
+
 /// 订阅能力三个宿主（app 控制通道、服务端 admin、互联 host）挂的是同一份实现
 /// （engine `subscription_ops.dart`，架构重构 C3）。这里用同一个假订阅门面、同一组
-/// 用例从三个宿主各自真实的 HTTP 入口打进去：状态码、错误短码、回包字段必须一致——
+/// 用例从三个宿主各自真实的 HTTP 入口打进去（互联走 [FushiSyncServer] 的整条请求管线：
+/// 端点表、凭据门、子树匹配；admin 走 admin 路由表；app 走控制通道的 HTTP 监听）：状态码、错误短码、回包字段必须一致——
 /// 以前三份手写外壳分叉过（服务端 enable 缺参静默停用、互联拒 `..` 而新建入口不拒、
 /// 回包各一个形状），哪个宿主再自己写一份就会在这里对不上。
 class _FakeHost implements HostSubscriptionHost {
@@ -187,14 +190,18 @@ Future<_Reply> _shelf(
   String method,
   String path,
   Map<String, Object?>? body,
-  Map<String, String>? query,
-) async {
+  Map<String, String>? query, {
+  String? authorization,
+}) async {
   final shelf.Response r = await handler(
     shelf.Request(
       method,
-      Uri.parse('http://h$path').replace(queryParameters: query),
+      Uri.parse('http://127.0.0.1$path').replace(queryParameters: query),
       body: body == null ? null : jsonEncode(body),
-      headers: const <String, String>{'content-type': 'application/json'},
+      headers: <String, String>{
+        'content-type': 'application/json',
+        'authorization': ?authorization,
+      },
     ),
   );
   return (status: r.statusCode, body: _decode(await r.readAsString()));
@@ -232,8 +239,15 @@ void main() {
     tmp = await Directory.systemTemp.createTemp('fushi-sub-contract-');
     http = HttpClient();
 
-    final HostSubscriptionsInterconnectModule interconnect =
-        HostSubscriptionsInterconnectModule(host);
+    const String token = 'contract-token';
+    final FushiSyncServer interconnect = partialSyncServer(
+      syncDataDir: tmp.path,
+      port: 0,
+      token: token,
+      subscriptions: host,
+    );
+    final String credential =
+        'Basic ${base64Encode(utf8.encode('peer:$token'))}';
 
     final AdminRouteTable admin = AdminRouteTable(
       onError: (Object error, StackTrace stack, String method, String path) =>
@@ -264,11 +278,12 @@ void main() {
           Map<String, Object?>? body,
           Map<String, String>? query,
         }) => _shelf(
-          interconnect.dispatch,
+          interconnect.handleInProcess,
           method,
           '${SubscriptionOps.interconnectRoot}$sub',
           body,
           query,
+          authorization: credential,
         ),
         (Map<String, Object?> b) => b['reason'] as String?,
       ),
@@ -487,6 +502,10 @@ void main() {
           method,
           sub,
           body: method == 'POST' ? const <String, Object?>{} : null,
+          // 删除先过表态门（app 控制通道上每个调用方都要），这里只看 id 判据。
+          query: method == 'DELETE'
+              ? const <String, String>{'confirm': 'true'}
+              : null,
         );
         expect(r.status, 400, reason: '${s.name} $method $sub');
       }
@@ -494,7 +513,7 @@ void main() {
     });
   });
 
-  test('检查 / 全部检查回 {ok}；删除回 {ok, subscriptionId}；人手调用不要表态', () async {
+  test('检查 / 全部检查回 {ok}；删除回 {ok, subscriptionId}；人手检查不要表态', () async {
     await onEach((_Surface s) async {
       await s.send('POST', '', body: frieren);
       host.calls.clear();
@@ -502,10 +521,11 @@ void main() {
       expect((r.status, r.body['ok']), (200, true), reason: s.name);
       r = await s.send('POST', '/check');
       expect((r.status, r.body['ok']), (200, true), reason: s.name);
-      r = await s.send('DELETE', '/s1');
+      const Map<String, String> confirmed = <String, String>{'confirm': 'true'};
+      r = await s.send('DELETE', '/s1', query: confirmed);
       expect(r.status, 200, reason: s.name);
       expect(r.body, <String, Object?>{'ok': true, 'subscriptionId': 's1'});
-      r = await s.send('DELETE', '/s1');
+      r = await s.send('DELETE', '/s1', query: confirmed);
       expect(r.status, 404, reason: s.name);
       expect(host.calls, <String>[
         'check:s1',
@@ -513,6 +533,89 @@ void main() {
         'delete:s1',
         'delete:s1',
       ], reason: s.name);
+    });
+  });
+
+  test('删除的表态：app 控制通道上每个调用方都要 confirm，admin / 互联的人手调用不要', () async {
+    await onEach((_Surface s) async {
+      await s.send('POST', '', body: frieren);
+      final _Reply r = await s.send('DELETE', '/s1');
+      if (s.name == 'app') {
+        expect(r.status, isNot(200), reason: '直连脚本没有确认界面，删除要显式 confirm');
+        expect(host.rows, contains('s1'));
+      } else {
+        expect(r.status, 200, reason: s.name);
+        expect(host.rows, isNot(contains('s1')));
+      }
+    });
+  });
+
+  test('互联面：新版客户端多带的字段忽略（仍 200）；admin / app 严格校验', () async {
+    await onEach((_Surface s) async {
+      final _Reply r = await s.send(
+        'POST',
+        '',
+        body: <String, Object?>{...frieren, 'extraFutureField': 1},
+      );
+      if (s.name == 'interconnect') {
+        expect(r.status, 200, reason: '不同版本对端之间的 wire 只增不改');
+        expect(host.rows, contains('s1'));
+      } else {
+        expect(r.status, 400, reason: s.name);
+        expect(host.calls, isEmpty, reason: s.name);
+      }
+    });
+  });
+
+  test('身份来源不设枚举：发现页的 anilist / bangumi 身份照常建订阅', () async {
+    await onEach((_Surface s) async {
+      for (final String provider in <String>['anilist', 'bangumi']) {
+        final _Reply r = await s.send(
+          'POST',
+          '',
+          body: <String, Object?>{
+            ...frieren,
+            'metadataProvider': provider,
+            'externalId': '154587',
+          },
+        );
+        expect(r.status, 200, reason: '${s.name} $provider ${r.body}');
+      }
+    });
+  });
+
+  test('真实客户端的序列化（HostSubscriptionCreateRequest.toJson）三个面都收', () async {
+    // 互联客户端（app `InterconnectSubscriptionClient.create`）发的就是这个类型的 toJson：
+    // 客户端的序列化、host 的解析与操作声明是同一份，不会再各写一份后分叉。
+    const HostSubscriptionCreateRequest request = HostSubscriptionCreateRequest(
+      subscriptionId: 'anilist-154587',
+      title: 'Frieren',
+      searchQuery: 'Frieren',
+      mediaKind: 'tv',
+      mode: 'ongoing',
+      resourceProvider: 'nyaa:nyaa.si',
+      identityJson: '{"providerId":"anilist"}',
+      metadataProvider: 'anilist',
+      externalId: '154587',
+      discoveryCategory: 'anime',
+      year: 2023,
+      season: 1,
+      coverUrl: 'https://img.example/c.jpg',
+      filterJson: '{"resolution":["1080p"]}',
+      startAfterEpisode: 2,
+      subtitlePolicy: 'required',
+    );
+    expect(
+      HostSubscriptionCreateRequest.fromJson(request.toJson()).toJson(),
+      request.toJson(),
+      reason: 'toJson 与 fromJson 互逆',
+    );
+    await onEach((_Surface s) async {
+      final _Reply r = await s.send('POST', '', body: request.toJson());
+      expect(r.status, 200, reason: '${s.name} ${r.body}');
+      final Map<Object?, Object?> sub = r.body['subscription']! as Map;
+      expect(sub['subscriptionId'], 'anilist-154587', reason: s.name);
+      expect(sub['startAfterEpisode'], 2, reason: s.name);
     });
   });
 
@@ -653,6 +756,29 @@ void main() {
         OpUndoStatus.superseded,
       );
       expect(host.rows['s1']!.searchQuery, 'b');
+    });
+
+    test('启停的旧格式撤销载荷（app 迁移前 snapshotUndo 写的 {params: {id}}）照样能撤销', () async {
+      await host.setEnabled('s1', false);
+      // 迁移前 app `downloads.subscription.set-enabled` 存进 ai_agent_actions 的载荷形状。
+      final Map<String, Object?> legacy = <String, Object?>{
+        'params': <String, Object?>{'id': 's1'},
+        'old': true,
+        'new': false,
+      };
+      final OpCatalog app = OpCatalog(
+        buildSubscriptionOps(
+          SubscriptionOpMount.app,
+          SubscriptionOpHost(host: () => host),
+        ),
+      );
+      expect(
+        (await app['downloads.subscription.set-enabled']!.undo!.revert(
+          legacy,
+        )).status,
+        OpUndoStatus.done,
+      );
+      expect(host.rows['s1']!.enabled, isTrue);
     });
 
     test('新建 → 撤销删掉；已被删 → superseded', () async {
