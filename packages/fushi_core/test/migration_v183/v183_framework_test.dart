@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -63,10 +63,23 @@ void main() {
     }
   }
 
-  /// 开库直到迁移结束（或抛）。drift 的迁移错误在后台连接上可能被包一层，按类型名认。
-  Matcher throwsTyped<T>() => throwsA(
-    anyOf(isA<T>(), predicate<Object>((Object e) => '$e'.contains('$T'))),
-  );
+  /// 开库直到迁移结束（或抛）。按目录开的库走生产的 drift 后台连接：v183 的升级拒绝
+  /// （[V183UpgradeRefusal]）必须由开库拦截器剥回原类型到达调用方，这里只认类型，不按
+  /// 字符串兜底——包在 `DriftRemoteException` 里就是红。
+  Matcher throwsTyped<T>() => throwsA(isA<T>());
+
+  /// 账本里登记项（`s00/ledger` + [kV183Steps]）的那几行。段组在升级路径上另有展开段
+  /// 的行（`d2/<表>` 等），口径见 segments.dart 库文档；登记项 id 两条路径都在。
+  List<String> registeredIds(List<String> ledger) {
+    final Set<String> registered = <String>{
+      kV183LedgerSegmentId,
+      for (final V183Step step in kV183Steps) step.id,
+    };
+    return <String>[
+      for (final String id in ledger)
+        if (registered.contains(id)) id,
+    ];
+  }
 
   Future<List<String>> ledgerIds(FushiDatabase db) async => <String>[
     for (final QueryRow row
@@ -218,14 +231,7 @@ void main() {
     );
     await expectLater(
       db.customSelect('SELECT 1').get(),
-      throwsA(
-        anyOf(
-          isA<Batch3IncompleteError>(),
-          predicate<Object>(
-            (Object e) => '$e'.contains('Batch3IncompleteError'),
-          ),
-        ),
-      ),
+      throwsTyped<Batch3IncompleteError>(),
     );
     await db.close();
     expect(File(dbPath()).readAsBytesSync(), before);
@@ -246,7 +252,7 @@ void main() {
     );
     expect(await userVersion(db), 183);
     expect(
-      await ledgerIds(db),
+      registeredIds(await ledgerIds(db)),
       <String>[
         kV183LedgerSegmentId,
         for (final V183Step step in kV183Steps)
@@ -325,7 +331,7 @@ void main() {
     }
     await db.close();
     expect(error, isNotNull);
-    expect('$error', isNot(contains('V183SnapshotNoSpaceException')));
+    expect(error, isNot(isA<V183UpgradeRefusal>()));
     expect('$error', contains('disk I/O error'));
   });
 
@@ -421,9 +427,10 @@ void main() {
     await expectLater(
       db.customSelect('SELECT 1').get(),
       throwsA(
-        anyOf(
-          isA<V183VerificationError>(),
-          predicate<Object>((Object e) => '$e'.contains('zz_retired_family_1')),
+        isA<V183VerificationError>().having(
+          (V183VerificationError e) => e.message,
+          'message',
+          contains('zz_retired_family_1'),
         ),
       ),
     );

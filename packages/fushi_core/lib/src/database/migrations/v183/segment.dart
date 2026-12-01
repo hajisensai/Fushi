@@ -81,25 +81,35 @@ final class PendingSegment extends V183Step {
   const PendingSegment(super.id, {required super.owner});
 }
 
-/// 第 3 批还有段没实现时拒绝升级真实旧库（设计 §2.2）。库原样不动，`user_version`
-/// 不前移；新装库不受影响。
-final class Batch3IncompleteError extends Error {
+/// v183 升级被拒绝的全部类型（设计 §2.2、§2.4、§9）：库原样不动或停在最后一个已提交的
+/// 段，`user_version` 不前移。
+///
+/// 都是开库拒绝（[FushiDatabaseOpenRefusal]）：开库拦截器按这个标记把它们从
+/// `DriftRemoteException` 里剥回原类型，app 层可以 `on V183SnapshotNoSpaceException`
+/// 这样按类型分派（「腾空间」「主程序正在升级数据」……）。新增拒绝类型加在本库里、
+/// 实现本类即可，拦截器与 `switch` 自动覆盖。
+sealed class V183UpgradeRefusal implements FushiDatabaseOpenRefusal {}
+
+/// 第 3 批还有段或宿主文件步骤没实现时拒绝升级真实旧库（设计 §2.2）。库原样不动，
+/// `user_version` 不前移；新装库不受影响。
+final class Batch3IncompleteError extends Error implements V183UpgradeRefusal {
   /// 见字段。
   Batch3IncompleteError(this.pending);
 
-  /// 未实现的段（`<段 id> (<负责 PR>)`）。
+  /// 未实现的段与宿主文件步骤（`<id> (<负责 PR>)`）。
   final List<String> pending;
 
   @override
   String toString() =>
       'Batch3IncompleteError: the v183 migration still has unimplemented '
-      'segments, refusing to upgrade an existing database: '
+      'segments or host steps, refusing to upgrade an existing database: '
       '${pending.join(', ')}';
 }
 
 /// 升级前快照（`fushi.db.pre-v183`）写不下：卷空间不够。拒绝升级、提示腾空间，不跳过
 /// 快照（设计 §2.4、§10 Q7）。库原样不动。
-final class V183SnapshotNoSpaceException implements Exception {
+final class V183SnapshotNoSpaceException
+    implements Exception, V183UpgradeRefusal {
   /// 见字段。
   const V183SnapshotNoSpaceException(this.snapshotPath);
 
@@ -114,7 +124,7 @@ final class V183SnapshotNoSpaceException implements Exception {
 
 /// 另一个进程正持有写锁做 v183 升级（主进程 + `:popup` 同时开同一个旧库），等不到锁。
 /// `:popup` 显示「主程序正在升级数据」并结束本次查词，不在原地重试（设计 §9）。
-final class V183UpgradeBusyException implements Exception {
+final class V183UpgradeBusyException implements Exception, V183UpgradeRefusal {
   /// 见字段。
   const V183UpgradeBusyException(this.segmentId);
 
@@ -128,7 +138,7 @@ final class V183UpgradeBusyException implements Exception {
 }
 
 /// `z99/verify` 的断言不成立：迁移结果不完整，`user_version` 不前移。
-final class V183VerificationError extends Error {
+final class V183VerificationError extends Error implements V183UpgradeRefusal {
   /// 见字段。
   V183VerificationError(this.message);
 

@@ -179,8 +179,8 @@ void main() {
     side: HostStepSide.app,
     faults: faults,
     steps: <HostStep>[
-      const PendingHostStep(V183HostStepId.d2LayoutApp, owner: 'D2-app'),
-      const PendingHostStep(V183HostStepId.m2LnreaderImport, owner: 'M2b'),
+      const PendingHostStep(V183HostStepId.d2LayoutApp),
+      const PendingHostStep(V183HostStepId.m2LnreaderImport),
       VideoDownloadLegacyImportStep(
         baseDirectory: root,
         resolveBackend: () async => backend,
