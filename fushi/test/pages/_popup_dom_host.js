@@ -15,8 +15,12 @@
 // 的话，它对 dict-media.js 顶层函数的调用（constructDictCss / rewriteDictLinks /
 // rewriteDictionaryMediaPath / runDictScripts …）只是碰巧没走到才不炸。
 //
-// 注意 `vm.runInContext` 会被 Sonar 报 javascript:S1523（CRITICAL）。那是这套宿主的
-// 固有代价，只能在 SonarCloud 上标 safe，改代码消不掉。
+// `vm.runInContext` 就是这份宿主的职责（把真 popup.js 装进假 DOM 里跑），Sonar 的
+// javascript:S1523（动态执行代码）对它的命中是设计本身、不是可修的缺陷；本仓走 Automatic
+// Analysis，不认 sonar.issue.ignore.*，所以本文件按 tools/music-plugin-sdk/lib/runner.mjs
+// 的先例整份写进 `.sonarcloud.properties` 的 sonar.exclusions（理由见那里）。它的其它规则
+// 因此也不再被 Sonar 分析，正确性靠 popup 行为测试与单一来源守卫
+// popup_dom_host_single_source_guard_test.dart。
 
 const fs = require('fs');
 const path = require('path');
@@ -237,7 +241,9 @@ function makeElement(tag, log) {
     get textContent() { return this.childNodes.map((c) => c.textContent).join(''); },
     set textContent(v) {
       for (const c of this.childNodes.slice()) detach(c);
-      if (v !== '' && v !== null && v !== undefined) adopt(this, makeTextNode(v), 0);
+      // 真 DOM：赋 null / undefined / '' 都只清空，不留空文本节点。
+      if (v == null || v === '') return;
+      adopt(this, makeTextNode(v), 0);
     },
     get innerText() { return this.textContent; },
     set innerText(v) { this.textContent = v; },
