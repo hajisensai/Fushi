@@ -151,13 +151,14 @@ void main() {
 
   testWidgets('仓库段：全新安装没有任何仓库，空态说明不内置并给出添加入口', (WidgetTester tester) async {
     // 放在 setUp 的临时根下，随 tearDown 一起删。
+    final ({FushiDatabase db, LnReaderStateStore store}) fresh =
+        newLnReaderTestStore();
+    addTearDown(fresh.db.close);
     final LnReaderManager empty = LnReaderManager(
       rootDirectory: Directory('${root.path}/fresh'),
-      store: newLnReaderTestStore().store,
+      store: fresh.store,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
-      store: store,
-      ensureImported: lnReaderAlreadyImported,
       ensureImported: lnReaderAlreadyImported,
     );
     addTearDown(empty.dispose);
@@ -180,13 +181,14 @@ void main() {
   Future<(LnReaderManager, File)> unreadableManager() async {
     final File blocker = File('${root.path}/blocked');
     await blocker.writeAsString('state.json unreadable');
+    final ({FushiDatabase db, LnReaderStateStore store}) fresh =
+        newLnReaderTestStore();
+    addTearDown(fresh.db.close);
     final LnReaderManager broken = LnReaderManager(
       rootDirectory: Directory('${root.path}/broken'),
-      store: newLnReaderTestStore().store,
+      store: fresh.store,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
-      store: store,
-      ensureImported: lnReaderAlreadyImported,
       ensureImported: () async {
         if (await blocker.exists()) {
           throw FileSystemException('Access is denied', blocker.path);

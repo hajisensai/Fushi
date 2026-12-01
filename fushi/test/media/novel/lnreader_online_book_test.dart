@@ -1163,8 +1163,6 @@ void main() {
         store: LnReaderStateStore(db),
         runtime: runtime,
         httpClientFactory: HttpClient.new,
-        store: LnReaderStateStore(db),
-        ensureImported: lnReaderAlreadyImported,
         ensureImported: () async =>
             throw const FileSystemException('Access is denied', 'state.json'),
       );

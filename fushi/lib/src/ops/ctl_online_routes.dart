@@ -259,7 +259,6 @@ class _OnlineCtl {
     final OnlineCtlKind kind = _kind(call);
     if (kind == OnlineCtlKind.novel) {
       final LnReaderReady ready = await _lnReader();
-      final LnReaderManager manager = ready.manager;
       return <String, Object?>{
         'kind': kind.name,
         'repos': <Map<String, Object?>>[
@@ -648,7 +647,6 @@ class _OnlineCtl {
     final OnlineCtlKind kind = _kind(call);
     if (kind == OnlineCtlKind.novel) {
       final LnReaderReady ready = await _lnReader();
-      final LnReaderManager manager = ready.manager;
       return <String, Object?>{
         'kind': kind.name,
         'sources': <Map<String, Object?>>[

@@ -281,7 +281,7 @@ class LnReaderStateStore {
     pinned: plugin.pinned,
     sortOrder: plugin.sortOrder,
     installedAt: plugin.installedAt,
-    mergeLineBreaks: plugin.mergeLineBreaks,
+    mergeLineBreaks: Value<bool>(plugin.mergeLineBreaks),
   );
 
   // ── 插件存储 ─────────────────────────────────────────────────────────
