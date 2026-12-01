@@ -1185,29 +1185,34 @@ mod tests {
     /// 一个标签时两条路一起变、它照样绿；这里拿夹具的期望值钉住每个标签。
     #[test]
     fn text_map_totals_match_shared_fixture() {
-        let fixture = include_str!("../../../../test/js/fixtures/chapter_text_map_cases.json");
-        let field = |line: &str, key: &str| -> Option<String> {
-            line.trim()
-                .strip_prefix(&format!("\"{key}\": "))
-                .map(|v| v.trim_end_matches(',').to_string())
-        };
+        let raw = include_str!("../../../../test/js/fixtures/chapter_text_map_cases.json");
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture is JSON");
+        let entries = fixture["cases"]
+            .as_array()
+            .expect("fixture.cases is an array");
+        // 每例恰好这四个字段：多一个 / 少一个 / 类型不对都红，不静默跳过。
         let mut cases: Vec<(String, u32, usize)> = Vec::new();
-        let mut body: Option<String> = None;
-        let mut study: Option<u32> = None;
-        for line in fixture.lines() {
-            if let Some(b) = field(line, "body") {
-                body = Some(b.trim_matches('"').to_string());
-            } else if let Some(v) = field(line, "studyUnits") {
-                study = Some(v.parse().unwrap());
-            } else if let Some(v) = field(line, "matchableLength") {
-                cases.push((
-                    body.take().unwrap(),
-                    study.take().unwrap(),
-                    v.parse().unwrap(),
-                ));
-            }
+        let mut names = std::collections::BTreeSet::new();
+        for entry in entries {
+            let obj = entry.as_object().expect("case is an object");
+            let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                ["body", "matchableLength", "name", "studyUnits"],
+                "{entry}"
+            );
+            let name = obj["name"].as_str().expect("name is a string");
+            assert!(names.insert(name.to_string()), "duplicate case {name}");
+            cases.push((
+                obj["body"].as_str().expect("body is a string").to_string(),
+                u32::try_from(obj["studyUnits"].as_u64().expect("studyUnits")).unwrap(),
+                usize::try_from(obj["matchableLength"].as_u64().expect("matchableLength")).unwrap(),
+            ));
         }
-        assert!(cases.len() >= 8, "fixture cases: {}", cases.len());
+        // 用例数与夹具原文里的用例条目数精确相等（cases 之外再藏一组、或某例被解析丢掉都会红）。
+        assert_eq!(cases.len(), raw.matches("\"name\":").count());
+        assert!(!cases.is_empty());
         for (body, study_units, matchable_length) in &cases {
             let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
             let map = super::super::text_map::chapter_text_map(&html).unwrap();

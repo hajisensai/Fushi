@@ -1,5 +1,5 @@
 {
-  "generatedBy": "fushi/test/reader/chapter_text_map_test.dart (FUSHI_JS_FIXTURE_WRITE=1 regenerates studyUnits / matchableLength from the Rust map; bodies are hand-written, no double quotes or backslashes)",
+  "generatedBy": "fushi/test/reader/chapter_text_map_test.dart (FUSHI_JS_FIXTURE_WRITE=1 regenerates studyUnits / matchableLength from the Rust map; bodies are hand-written; every consumer, Rust included, reads it as JSON)",
   "cases": [
     {
       "name": "rt and rp are not text",
