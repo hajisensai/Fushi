@@ -68,9 +68,13 @@ class SchedNode {
   /// analyze task prefers a light lane and falls back to a regular slot.
   final int lightSlots;
 
-  /// Memory all running tasks together may book (this machine:
-  /// defaultHeavyBudgetMb); null = not limited by booking (remote nodes
-  /// guard their own memory: worker_shim MIN_FREE_MEM_MB).
+  /// Memory all running tasks together may book: defaultHeavyBudgetMb of
+  /// the node's RAM (this machine: FUSHI_HEAVY_BUDGET_MB or its own RAM; a
+  /// remote node: the RAM its probe reported, SchedProbe.memTotalMb). Null =
+  /// RAM unknown (a shim older than `mem_total_mb`): slots only.
+  /// 2026-12-02: remote nodes had no budget, so self-linux (16 GB, no swap,
+  /// slots 2) ran a full analyze next to a test batch and the kernel's OOM
+  /// killer took the analysis server (flutter analyze exit 247 = -9).
   final int? memBudgetMb;
 
   /// Wall ms per weight ms (DistSpeed.factor); lower is faster.
@@ -157,8 +161,7 @@ class SchedJob {
     this.remoteAllowed = false,
     this.nodes,
     this.avoid = const <String, Set<int>>{},
-    required this.localMemMb,
-    this.remoteMemMb = 0,
+    required this.memMb,
     this.light = false,
     this.worktreeExclusive,
     this.flutterVersion,
@@ -193,10 +196,10 @@ class SchedJob {
   /// infrastructure failure there).
   final Map<String, Set<int>> avoid;
 
-  /// What one batch of this job books on this machine (heavy_budget
-  /// testBookMb / measured book / heavyNeedFor().bookedMb).
-  final int localMemMb;
-  final int remoteMemMb;
+  /// What one batch of this job books on whichever node runs it (heavy_budget
+  /// testBookMb / measured book / heavyNeedFor().bookedMb), counted against
+  /// that node's [SchedNode.memBudgetMb].
+  final int memMb;
 
   /// Analyze: may use a light lane.
   final bool light;
