@@ -1042,7 +1042,7 @@ class _Collector extends RecursiveAstVisitor<void> {
       AstNode? handOff;
       for (final ThrowSite site in t.sitesOf(node.body)) {
         bool asked = false;
-        for (final NotLoadedFailure f in NotLoadedFailure.values) {
+        for (final DerivedFailure f in DerivedFailure.notLoaded) {
           if (!identical(t.escape(site.node, f), node) ||
               !t.throwsAt(site, f)) {
             continue;
