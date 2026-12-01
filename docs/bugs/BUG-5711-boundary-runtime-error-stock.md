@@ -1,8 +1,8 @@
-## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量 447 处待逐批清零
+## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量 457 处待逐批清零
 - **报告**：2026-12-01（架构重构 prefs-core 跟进 PR #4738，BUG-5657 守卫纳入时盘出的存量）
 - **真实性**：✅ 真问题（存量）。`fushi_boundary_failures_are_exceptions` 纳入时，按「从 `on Exception` 错误边界按
-  调用图可达」盘出 447 处、102 个文件（账本 `packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`）：
-  下游调用 437、不可信数据强转 8、直接抛 `Error` 2。每处是边界 `try` 体里一次会以运行期 `Error` 失败、穿过边界的访问。
+  调用图可达」盘出 457 处、105 个文件（账本 `packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`）：
+  下游调用 447、不可信数据强转 8、直接抛 `Error` 2。每处是边界 `try` 体里一次会以运行期 `Error` 失败、穿过边界的访问。
   存量集中在少数咽喉点（盘点时按目标计）：`AppModel.database`（`fushi/lib/src/models/app_model.dart` `_database`
   getter 没开库就抛 `StateError`）43 处、`_isCurrentRoute` 13 处、`readSrsCollection` / `requireSrsCollection` /
   `requireSrsStore` 15 处、偏好 getter（偏好核心解码处的强转）若干。

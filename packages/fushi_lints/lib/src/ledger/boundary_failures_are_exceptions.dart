@@ -281,6 +281,24 @@ abstract final class BoundaryFailures {
       'BUG-5657 纳入时存量（下游调用 4），只减不增',
     ),
     Allowance(
+      'fushi/lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
+      runtimeError,
+      6,
+      'BUG-5657 纳入时存量（下游调用 6），只减不增',
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/reader_fushi/chrome.part.dart',
+      runtimeError,
+      1,
+      'BUG-5657 纳入时存量（下游调用 1），只减不增',
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart',
+      runtimeError,
+      3,
+      'BUG-5657 纳入时存量（下游调用 3），只减不增',
+    ),
+    Allowance(
       'fushi/lib/src/pages/implementations/reader_fushi/kavita.part.dart',
       runtimeError,
       1,

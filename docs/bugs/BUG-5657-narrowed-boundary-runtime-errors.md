@@ -26,7 +26,7 @@
     `AssertionError`），以及 `dynamic` / `Object` 上的 `as`、`dynamic` 上的 `!`。嵌套边界只计最内层；边界内外的
     `try` 接住了的不计。
   - **账本**（只减不增）：`packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`，纳入时按文件
-    盘出 447 处 / 102 个文件（app 与 8 个工作区包里全部含 `on Exception` 的文件逐个 analyze 得出），逐批清零登记为
+    盘出 457 处 / 105 个文件（app 与 8 个工作区包里全部含 `on Exception` 的文件逐个 analyze，再用 app 全量 analyze 与 8 个包的全量 analyze 校对：part 文件单独分析时漏报，要随所在库一起分析），逐批清零登记为
     BUG-5711。
   - **显式 Error 的直接下游**已改抛领域 `Exception`（第 9 轮 8 处，见上；PR #4738：`srs_write_relay_channel.dart`
     类型化解码、`srs_mining._requireMiner`、AnkiConnect 端点「复习不可用」）。「复习库不可用」收成引擎里的
