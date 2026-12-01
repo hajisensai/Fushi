@@ -65,25 +65,40 @@ final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
   ),
 );
 
-/// 本机制卡此刻落到哪里（[AppModel.miningDestination]，唯一解析函数
-/// [resolveMiningDestination]）。
+/// 本机制卡此刻落到哪里（唯一解析函数 [resolveMiningDestination]；与
+/// [AppModel.miningDestination] 同一组输入，这里模块开关读 [srsModuleEnabledProvider]——Riverpod
+/// 图里模块可见性的唯一来源）。
 ///
 /// 制卡装饰链（`ankiRepositoryProvider`）、制卡设置页的 Anki 专属项显隐、首页 / 小组件 /
 /// 伴屏的复习数、弹窗词状态标记都只读这一个 provider 与它上面的 getter
 /// （[MiningDestination.landsInLocalReview] / [MiningDestination.reviewsInFushi]）。
 final Provider<MiningDestination> miningDestinationProvider =
     Provider<MiningDestination>(
-      (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.miningDestination),
+      (Ref ref) => resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
+          target: ref.watch(
+            appProvider.select((AppModel app) => app.srsMiningTarget),
+          ),
+          forwardToPairedHost: ref.watch(
+            appProvider.select((AppModel app) => app.mineToServerEnabled),
+          ),
+        ),
       ),
     );
 
 /// 替别的设备制卡（互联转发 / 读写出处笔记 / 游戏串流接收端）此刻落到哪里：挖词目标读激活
-/// 配置的值、不叠本机作品会话，也不再转发（[AppModel.hostMiningDestination]）。
+/// 配置的值、不叠本机作品会话，也不再转发（与 [AppModel.hostMiningDestination] 同一组输入）。
 final Provider<MiningDestination> hostMiningDestinationProvider =
     Provider<MiningDestination>(
-      (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.hostMiningDestination),
+      (Ref ref) => resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
+          target: ref.watch(
+            appProvider.select((AppModel app) => app.hostSrsMiningTarget),
+          ),
+          forwardToPairedHost: false,
+        ),
       ),
     );
 

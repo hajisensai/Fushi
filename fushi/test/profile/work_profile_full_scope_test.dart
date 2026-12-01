@@ -569,13 +569,8 @@ void main() {
       1,
       reason: '本机制卡链只有本地那条返回路径套本机复习层并跟着作品会话',
     );
-    expect(
-      anki.contains(
-        'return _withPendingQueue(ref, _withAutoReposition(ref, remote));',
-      ),
-      isTrue,
-      reason: '制卡到主机的返回路径不套本机复习层（§4.8）',
-    );
+    // 制卡到主机那条链不套本机复习层（§4.8）由链形状声明保证，见
+    // `test/anki/mining_chain_test.dart`（PairedHostDestination 的本机链没有 review 层）。
     final String floating = File(
       'lib/src/pages/implementations/floating_dict_page.dart',
     ).readAsStringSync();
