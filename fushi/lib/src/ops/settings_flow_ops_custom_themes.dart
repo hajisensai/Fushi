@@ -2,13 +2,12 @@ import 'package:flutter/widgets.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show CustomThemeEntry, kCustomThemeDefaultSeed;
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 /// 自定义主题编辑页（`CustomThemePage`，「外观 › 主题」长按色卡进入，正文是自绘
-/// 编辑器）在控制通道上的条目。
+/// 编辑器）在控制通道上的入口，挂在「外观 › 主题」行之下（`settings_flow_ops.dart`）。
 ///
 /// - `config items appearance.custom_themes.cli.themes ls|add|set|rm`：列出 / 新建 /
 ///   修改 / 删除自定义主题（主题色、界面底色、阅读器文字 / 背景色等各角色色）。
@@ -50,59 +49,54 @@ final Map<String, _ColorRole> _colorRoles = <String, _ColorRole>{
   ),
 };
 
-List<CtlBodyPage> buildCtlCustomThemesBodyPages() => <CtlBodyPage>[
-  CtlBodyPage(
-    breadcrumb: '${t.settings_destination_appearance} › ${t.reader_theme}',
-    items: <SettingsItem>[
-      SettingsCustomItem(
-        id: '${kCtlCustomThemesIdPrefix}themes',
-        builder: (SettingsContext _) => const SizedBox.shrink(),
-        searchTitle: t.reader_theme,
-        cliList: SettingsCliList(
-          list: (SettingsContext c) async => <Map<String, Object?>>[
-            for (final CustomThemeEntry e in c.appModel.customThemes)
-              ctlCustomThemeRecord(c.appModel, e),
-          ],
-          add: _addTheme,
-          update: _updateTheme,
-          remove: _removeTheme,
-          fields: <SettingsCliParam>[
-            const SettingsCliParam('name', help: '主题名（可留空）', required: false),
-            const SettingsCliParam(
-              'accent',
-              help: '主题色 #RRGGBB；派生色都从它出发。新建省略 = 品牌默认色',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'auto_tone',
-              help: 'true = 主题色只作种子、由配色算法自动调色调；false = 钉死原色（新建默认）',
-              required: false,
-            ),
-            for (final MapEntry<String, _ColorRole> role in _colorRoles.entries)
-              SettingsCliParam(
-                role.key,
-                help: '${role.value.help}；#RRGGBB / #AARRGGBB，空串或 none = 清除',
-                required: false,
-              ),
-            const SettingsCliParam(
-              'neutral',
-              help: 'true = 派生色（标签 / 选中项 / 菜单 / 表面）用中性灰',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'follow_system',
-              help: 'true = 主题色跟随系统取色',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'select',
-              help: 'true = 写完后切换到该主题（新建默认 true）',
-              required: false,
-            ),
-          ],
+List<SettingsItem> customThemesFlowOps() => <SettingsItem>[
+  SettingsCustomItem(
+    id: '${kCtlCustomThemesIdPrefix}themes',
+    builder: (SettingsContext _) => const SizedBox.shrink(),
+    searchTitle: t.reader_theme,
+    cliList: SettingsCliList(
+      list: (SettingsContext c) async => <Map<String, Object?>>[
+        for (final CustomThemeEntry e in c.appModel.customThemes)
+          ctlCustomThemeRecord(c.appModel, e),
+      ],
+      add: _addTheme,
+      update: _updateTheme,
+      remove: _removeTheme,
+      fields: <SettingsCliParam>[
+        const SettingsCliParam('name', help: '主题名（可留空）', required: false),
+        const SettingsCliParam(
+          'accent',
+          help: '主题色 #RRGGBB；派生色都从它出发。新建省略 = 品牌默认色',
+          required: false,
         ),
-      ),
-    ],
+        const SettingsCliParam(
+          'auto_tone',
+          help: 'true = 主题色只作种子、由配色算法自动调色调；false = 钉死原色（新建默认）',
+          required: false,
+        ),
+        for (final MapEntry<String, _ColorRole> role in _colorRoles.entries)
+          SettingsCliParam(
+            role.key,
+            help: '${role.value.help}；#RRGGBB / #AARRGGBB，空串或 none = 清除',
+            required: false,
+          ),
+        const SettingsCliParam(
+          'neutral',
+          help: 'true = 派生色（标签 / 选中项 / 菜单 / 表面）用中性灰',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'follow_system',
+          help: 'true = 主题色跟随系统取色',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'select',
+          help: 'true = 写完后切换到该主题（新建默认 true）',
+          required: false,
+        ),
+      ],
+    ),
   ),
 ];
 

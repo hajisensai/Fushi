@@ -9,6 +9,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/ctl_settings_credential_endpoints.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
+import 'package:fushi/src/ops/settings_flow_ops.dart';
 import 'package:fushi/src/settings/settings_actions.dart'
     show notifyReaderSettingsChanged;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -233,7 +234,8 @@ class SettingsIndexEntry {
   final String breadcrumb;
   final bool visible;
 
-  /// 所属一级分类；逃生口页面（[CtlBodyPage]）的条目为 null。
+  /// 所属一级分类；逃生口页面（[CtlBodyPage]）与流程入口
+  /// （`settings_flow_ops.dart`）的条目为 null——它们不是设置行。
   final SettingsDestinationId? destinationId;
 
   /// 分类内的位置（「分区」或「子页 › 分区」）；直接在分类首页、没有分区标题的
@@ -383,6 +385,16 @@ Map<String, SettingsIndexEntry> buildSettingsIndex(
   }) {
     final bool pageVisible =
         parentVisible && safeVisible(() => page.isVisible(context));
+    // 正文是数据视图的顶层分类：它的流程入口挂在分类之下（子页共用父分类 id，
+    // 只认顶层）。
+    for (final SettingsItem op
+        in depth == 0 ? settingsPageFlowOps(page.id) : const <SettingsItem>[]) {
+      add(
+        op,
+        breadcrumb: breadcrumb,
+        visible: pageVisible && safeVisible(() => op.isVisible(context)),
+      );
+    }
     for (final SettingsSection section in page.sections) {
       final bool sectionVisible =
           pageVisible && safeVisible(() => section.isVisible(context));
@@ -406,10 +418,18 @@ Map<String, SettingsIndexEntry> buildSettingsIndex(
           destinationId: destinationId,
           pagePath: sectionPath,
         );
-        if (item is SettingsNavigationItem &&
-            item.child != null &&
-            depth < _kSubPageMaxDepth) {
-          final SettingsDestination child = item.child!();
+        // 本行打开的对话框 / 编辑页里的操作（settings_flow_ops.dart）：挂在本行
+        // 之下，不是设置行（不进伴屏 / 搜索，故不带 destinationId）。
+        for (final SettingsItem op in settingsRowFlowOps(item.id)) {
+          add(
+            op,
+            breadcrumb: '$sectionCrumb › ${settingsFlowOwnerLabel(item)}',
+            visible: visible && safeVisible(() => op.isVisible(context)),
+          );
+        }
+        final SettingsDestination Function()? subPage = item.subPage;
+        if (subPage != null && depth < _kSubPageMaxDepth) {
+          final SettingsDestination child = subPage();
           walk(
             child,
             destinationId: destinationId,

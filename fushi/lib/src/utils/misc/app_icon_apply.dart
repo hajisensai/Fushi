@@ -11,7 +11,7 @@ import 'package:fushi/src/platform/host_platform.dart';
 
 /// 应用图标「真正换上去」的执行体：原生图标切换 + 偏好落盘 + 发布当前选择。
 ///
-/// 从应用图标设置页（`MiscellaneousSettingsBody`）搬出来，页面与控制通道
+/// 从应用图标设置页（`AppIconPresetGrid`）搬出来，页面与控制通道
 /// （`fushi_cli config set/run appearance.app_icon.cli.*`）共用同一份实现。
 /// 只负责业务，不弹框、不管 SnackBar。
 

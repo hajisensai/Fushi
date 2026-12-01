@@ -12,14 +12,11 @@ void main() {
     'anki_settings_page.dart': <String>['AdaptiveSettingsSection'],
     // switch_settings_page.dart：schema 重构后零引用的孤儿页，已删除
     //（设置开关统一走 SettingsSwitchItem schema 渲染）。
-    // TODO-317: miscellaneous_settings_page.dart now exports the no-scaffold
-    // MiscellaneousSettingsBody and projects it through the unified settings
-    // detail shell (buildSettingsDetailShell), mirroring AnkiSettingsBody — so
-    // it no longer carries its own AdaptiveSettingsScaffold; still organises the
-    // body with AdaptiveSettingsSection.
-    'miscellaneous_settings_page.dart': <String>['AdaptiveSettingsSection'],
+    // miscellaneous_settings_page.dart（应用图标）已是 schema 子页
+    // （buildAppIconSettingsDestination，架构重构 O3）：分组由 schema 画，文件里
+    // 只剩图标网格这个自绘行。
     'custom_fonts_page.dart': <String>[
-      'AdaptiveSettingsScaffold',
+      'SettingsKitScaffold.list',
       'AdaptiveSettingsSection',
     ],
     'custom_theme_page.dart': <String>[

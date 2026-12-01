@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -10,7 +9,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
 
 /// 内容语言选择器（[showContentLanguagePicker]）在设置里的两处全局用法在控制
-/// 通道上的条目：外观 › 默认内容语言、查词 › 查词输入法语言。
+/// 通道上的入口：外观 › 默认内容语言、查词 › 查词输入法语言（分别挂在这两行之下，
+/// 见 `settings_flow_ops.dart`）。
 ///
 /// 写入调对话框 `onSelected` 里同一组偏好 setter 与副作用（阅读器实时刷新 /
 /// 原生查词输入框持久化）。条目级的内容语言（词典 / 游戏）走 `fushi_cli dict` /
@@ -44,89 +44,81 @@ String _shown(String stored) =>
 String get _help =>
     '${ctlContentLanguageOptions().join(' / ')}（$kCtlContentLanguageUnset = 未设置）';
 
-List<CtlBodyPage> buildCtlContentLanguageBodyPages() => <CtlBodyPage>[
-  CtlBodyPage(
-    breadcrumb: t.settings_section_general,
-    items: <SettingsItem>[
-      SettingsCustomItem(
-        id: 'appearance.content_language.cli.value',
-        builder: (SettingsContext _) => const SizedBox.shrink(),
-        searchTitle: t.settings_content_language_title,
-        cliValue: SettingsCliValue(
-          read: (SettingsContext c) =>
-              _shown(c.appModel.prefsRepo.defaultContentLanguage),
-          write: (SettingsContext c, String raw) async {
-            await c.appModel.prefsRepo.setDefaultContentLanguage(
-              parseCtlContentLanguage(raw),
-            );
-            // 与设置页同一个副作用（notifyReaderSettingsChanged）：活着的阅读器
-            // 按新语言重选字体链。
-            ReaderFushiSource.onSettingsChangedLive?.call();
-            c.refresh();
-          },
-          help: _help,
-          options: (SettingsContext _) => ctlContentLanguageOptions(),
-        ),
-      ),
-      SettingsActionItem(
-        id: kCtlItemLanguageId,
-        title: t.book_language_action,
-        subtitle: t.book_language_description,
-        cli: SettingsCliAction(
-          run: _itemLanguage,
-          params: <SettingsCliParam>[
-            const SettingsCliParam(
-              'key',
-              help:
-                  '条目键 book:<bookKey> / srt:<uid> / video:<bookUid>（library ls）',
-            ),
-            SettingsCliParam(
-              'language',
-              help:
-                  '${ctlContentLanguageOptions().where((String o) => o != kCtlContentLanguageUnset).join(' / ')}'
-                  ' 或 $kCtlItemLanguageAuto（恢复自动）；省略 = 只查询',
-              required: false,
-            ),
-          ],
-        ),
-        // 逃生口条目不进设置页渲染；界面入口是书架 / 视频库条目菜单。
-        onTap: (SettingsContext _) =>
-            throw UnsupportedError('$kCtlItemLanguageId 只经控制通道执行'),
-      ),
-    ],
+List<SettingsItem> defaultContentLanguageFlowOps() => <SettingsItem>[
+  SettingsCustomItem(
+    id: 'appearance.content_language.cli.value',
+    builder: (SettingsContext _) => const SizedBox.shrink(),
+    searchTitle: t.settings_content_language_title,
+    cliValue: SettingsCliValue(
+      read: (SettingsContext c) =>
+          _shown(c.appModel.prefsRepo.defaultContentLanguage),
+      write: (SettingsContext c, String raw) async {
+        await c.appModel.prefsRepo.setDefaultContentLanguage(
+          parseCtlContentLanguage(raw),
+        );
+        // 与设置页同一个副作用（notifyReaderSettingsChanged）：活着的阅读器
+        // 按新语言重选字体链。
+        ReaderFushiSource.onSettingsChangedLive?.call();
+        c.refresh();
+      },
+      help: _help,
+      options: (SettingsContext _) => ctlContentLanguageOptions(),
+    ),
   ),
-  CtlBodyPage(
-    breadcrumb: t.settings_destination_lookup,
-    items: <SettingsItem>[
-      SettingsCustomItem(
-        id: 'lookup.ime_language.cli.value',
-        builder: (SettingsContext _) => const SizedBox.shrink(),
-        searchTitle: t.settings_lookup_ime_language_title,
-        cliValue: SettingsCliValue(
-          read: (SettingsContext c) =>
-              _shown(c.appModel.prefsRepo.lookupImeLanguage),
-          write: (SettingsContext c, String raw) async {
-            final String tag = parseCtlContentLanguage(raw);
-            await c.appModel.prefsRepo.setLookupImeLanguage(tag);
-            // 原生查词界面（Android 悬浮 / 弹窗词典的 EditText）读这份持久化值。
-            await LookupImeChannel.persistForNativeSurfaces(
-              tag.isEmpty ? null : tag,
-            );
-            c.refresh();
-          },
-          help: _help,
-          options: (SettingsContext _) => ctlContentLanguageOptions(),
+  SettingsActionItem(
+    id: kCtlItemLanguageId,
+    title: t.book_language_action,
+    subtitle: t.book_language_description,
+    cli: SettingsCliAction(
+      run: _itemLanguage,
+      params: <SettingsCliParam>[
+        const SettingsCliParam(
+          'key',
+          help: '条目键 book:<bookKey> / srt:<uid> / video:<bookUid>（library ls）',
         ),
-      ),
-      SettingsActionItem(
-        id: 'lookup.ime_language.cli.check',
-        title: '${t.settings_lookup_ime_language_title} · check',
-        subtitle: '查询当前设定的输入法语言在系统里是否有可用输入法',
-        cli: const SettingsCliAction(run: _checkImeLanguage),
-        onTap: (SettingsContext c) =>
-            _checkImeLanguage(c, const <String, String>{}),
-      ),
-    ],
+        SettingsCliParam(
+          'language',
+          help:
+              '${ctlContentLanguageOptions().where((String o) => o != kCtlContentLanguageUnset).join(' / ')}'
+              ' 或 $kCtlItemLanguageAuto（恢复自动）；省略 = 只查询',
+          required: false,
+        ),
+      ],
+    ),
+    // 逃生口条目不进设置页渲染；界面入口是书架 / 视频库条目菜单。
+    onTap: (SettingsContext _) =>
+        throw UnsupportedError('$kCtlItemLanguageId 只经控制通道执行'),
+  ),
+];
+
+List<SettingsItem> lookupImeLanguageFlowOps() => <SettingsItem>[
+  SettingsCustomItem(
+    id: 'lookup.ime_language.cli.value',
+    builder: (SettingsContext _) => const SizedBox.shrink(),
+    searchTitle: t.settings_lookup_ime_language_title,
+    cliValue: SettingsCliValue(
+      read: (SettingsContext c) =>
+          _shown(c.appModel.prefsRepo.lookupImeLanguage),
+      write: (SettingsContext c, String raw) async {
+        final String tag = parseCtlContentLanguage(raw);
+        await c.appModel.prefsRepo.setLookupImeLanguage(tag);
+        // 原生查词界面（Android 悬浮 / 弹窗词典的 EditText）读这份持久化值。
+        await LookupImeChannel.persistForNativeSurfaces(
+          tag.isEmpty ? null : tag,
+        );
+        c.refresh();
+      },
+      help: _help,
+      options: (SettingsContext _) => ctlContentLanguageOptions(),
+    ),
+  ),
+  SettingsActionItem(
+    id: 'lookup.ime_language.cli.check',
+    title: '${t.settings_lookup_ime_language_title} · check',
+    subtitle: '查询当前设定的输入法语言在系统里是否有可用输入法',
+    cli: const SettingsCliAction(run: _checkImeLanguage),
+    onTap: (SettingsContext c) =>
+        _checkImeLanguage(c, const <String, String>{}),
   ),
 ];
 

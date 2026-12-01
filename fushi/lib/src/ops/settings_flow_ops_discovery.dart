@@ -4,17 +4,15 @@ import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
-import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
-/// 四个逃生口页面在控制通道上的条目：「在线服务 › 资源」下的内置发现来源开关
-/// （iOS 不出），以及「在线服务 › 媒体服务器」下的 OPDS 书目服务器、AList /
-/// OpenList 站点、Audiobookshelf 服务器（用户自配服务器，iOS 也保留）。
+/// 「在线服务」里四个编辑页的控制通道入口，各挂在打开该页的那一行之下
+/// （`settings_flow_ops.dart`）（可见性随那一行：内置发现来源在 iOS 隐藏的「资源」节，
+/// OPDS / AList / Audiobookshelf 在常显的「媒体服务器」节）。
 ///
 /// 读写走页面同一组 `AppModel` 写回口（`setDiscoverySourceEnabled` /
 /// `setDiscoveryOpdsServers` / `setDiscoveryAListSites` /
@@ -24,28 +22,25 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart';
 ///
 /// 凭据（OPDS / AList 密码、ABS 密码 / API key）只收 secret 参数，列表输出只给
 /// `hasPassword` / `signedIn`，不回显。
-List<CtlBodyPage> buildCtlDiscoveryBodyPages() => <CtlBodyPage>[
-  CtlBodyPage(
-    breadcrumb: _crumb(t.discovery_sources_settings_title),
-    visible: _discoveryAvailable,
-    items: <SettingsItem>[_builtinSourcesList()],
-  ),
-  CtlBodyPage(
-    breadcrumb: _mediaServersCrumb(t.discovery_opds_settings_title),
-    // 与 schema 一致：用户自配服务器住「媒体服务器」节，iOS 也保留。
-    visible: _userServersAvailable,
-    items: <SettingsItem>[_opdsList(), _opdsTest()],
-  ),
-  CtlBodyPage(
-    breadcrumb: _mediaServersCrumb(t.discovery_alist_settings_title),
-    visible: _userServersAvailable,
-    items: <SettingsItem>[_alistList(), _alistTest()],
-  ),
-  CtlBodyPage(
-    breadcrumb: _mediaServersCrumb(t.discovery_audiobookshelf_settings_title),
-    visible: _userServersAvailable,
-    items: <SettingsItem>[_absList(), _absSignIn(), _absSignOut(), _absTest()],
-  ),
+List<SettingsItem> discoverySourcesFlowOps() => <SettingsItem>[
+  _builtinSourcesList(),
+];
+
+List<SettingsItem> opdsServerFlowOps() => <SettingsItem>[
+  _opdsList(),
+  _opdsTest(),
+];
+
+List<SettingsItem> alistSiteFlowOps() => <SettingsItem>[
+  _alistList(),
+  _alistTest(),
+];
+
+List<SettingsItem> audiobookshelfServerFlowOps() => <SettingsItem>[
+  _absList(),
+  _absSignIn(),
+  _absSignOut(),
+  _absTest(),
 ];
 
 /// 条目 id。schema 里 `services.discovery_sources` 等是导航行，`.cli.` 段避开它们。
@@ -59,19 +54,6 @@ const String kCtlAbsListId = 'services.audiobookshelf_servers.cli.servers';
 const String kCtlAbsSignInId = 'services.audiobookshelf_servers.cli.sign_in';
 const String kCtlAbsSignOutId = 'services.audiobookshelf_servers.cli.sign_out';
 const String kCtlAbsTestId = 'services.audiobookshelf_servers.cli.test';
-
-String _crumb(String leaf) =>
-    '${t.settings_destination_services} › ${t.section_services_resources} › $leaf';
-
-String _mediaServersCrumb(String leaf) =>
-    '${t.settings_destination_services} › ${t.video_library_media_servers} › $leaf';
-
-/// 用户自己填地址的服务器（OPDS / AList / ABS）：iOS 也保留（2026-10-27 用户拍板）。
-bool _userServersAvailable(SettingsContext _) => userConfiguredServersAvailable;
-
-/// 与 schema 里「资源」分组同一判据：iOS 合规版不登记任何发现源。
-bool _discoveryAvailable(SettingsContext _) =>
-    StoreRestrictedCapability.externalDiscovery.isAvailable;
 
 // ── 通用 ────────────────────────────────────────────────────────────────────
 

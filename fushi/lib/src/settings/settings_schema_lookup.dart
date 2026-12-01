@@ -1417,7 +1417,7 @@ SettingsItem buildManageAudioSourcesItem() {
     icon: Icons.volume_up_outlined,
     // 对话框的主视图 = 当前来源列表；增删改 / 启停 / 排序走
     // `config items lookup.audio_sources.items`，重置 / 本地子来源见
-    // ctl_settings_body_audio_sources.dart（同一套 audio_sources_cli.dart）。
+    // ops/settings_flow_ops_dialogs.dart（同一套 audio_sources_cli.dart）。
     cli: SettingsCliAction(
       run: (SettingsContext c, Map<String, String> _) async =>
           <String, Object?>{'sources': listAudioSourcesForCli(c.appModel)},

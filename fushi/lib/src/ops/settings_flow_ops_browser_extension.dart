@@ -2,14 +2,13 @@ import 'package:fushi/src/lookup/browser_default_detector.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// 桌面「浏览器扩展」页（`BrowserExtensionPage`，安装助手）在控制通道上的条目。
+/// 桌面「浏览器扩展」页（`BrowserExtensionPage`，安装助手）里的操作在控制通道上的
+/// 入口，挂在「本机服务 › 浏览器扩展」行之下（`settings_flow_ops.dart`）。
 ///
 /// 页面上的设置只有「Fushi API 服务器」开关与 API 密钥，它们已在 schema 里
 /// （`local_services.fushi_api_server` / `local_services.fushi_api_key`），这里只声明页面独有的动作：
@@ -25,60 +24,54 @@ const String kCtlBrowserExtensionIdPrefix = 'lookup.browser_extension.cli.';
 
 String _id(String name) => '$kCtlBrowserExtensionIdPrefix$name';
 
-List<CtlBodyPage> buildCtlBrowserExtensionBodyPages() => <CtlBodyPage>[
-  CtlBodyPage(
-    breadcrumb: '${t.settings_destination_lookup} › ${t.nav_browser_extension}',
-    visible: (SettingsContext _) => DesktopLookupService.isDesktop,
-    items: <SettingsItem>[
-      _action(
-        id: 'status',
-        title: t.browser_extension_version_label,
-        cli: const SettingsCliAction(run: browserExtensionStatusForCli),
-      ),
-      _action(
-        id: 'prepare',
-        title: t.browser_extension_prepare_button,
-        subtitle: t.browser_extension_prepare_hint,
-        cli: const SettingsCliAction(run: _prepare),
-      ),
-      _action(
-        id: 'verify',
-        title: t.browser_extension_verify_button,
-        subtitle: t.browser_extension_step_verify,
-        cli: const SettingsCliAction(
-          run: _verify,
-          params: <SettingsCliParam>[
-            SettingsCliParam(
-              'timeout',
-              help: '最多等待秒数（1–120，默认 8）',
-              required: false,
-            ),
-          ],
+List<SettingsItem> browserExtensionFlowOps() => <SettingsItem>[
+  _action(
+    id: 'status',
+    title: t.browser_extension_version_label,
+    cli: const SettingsCliAction(run: browserExtensionStatusForCli),
+  ),
+  _action(
+    id: 'prepare',
+    title: t.browser_extension_prepare_button,
+    subtitle: t.browser_extension_prepare_hint,
+    cli: const SettingsCliAction(run: _prepare),
+  ),
+  _action(
+    id: 'verify',
+    title: t.browser_extension_verify_button,
+    subtitle: t.browser_extension_step_verify,
+    cli: const SettingsCliAction(
+      run: _verify,
+      params: <SettingsCliParam>[
+        SettingsCliParam(
+          'timeout',
+          help: '最多等待秒数（1–120，默认 8）',
+          required: false,
         ),
-      ),
-      _action(
-        id: 'open_test_page',
-        title: t.browser_extension_test_page_action,
-        subtitle: t.browser_extension_test_page_action_desc,
-        cli: const SettingsCliAction(run: _openTestPage),
-      ),
-      _action(
-        id: 'open_extensions_page',
-        title: t.browser_extension_step_open_page,
-        cli: SettingsCliAction(
-          run: _openExtensionsPage,
-          params: <SettingsCliParam>[
-            SettingsCliParam(
-              'browser',
-              help:
-                  '${BrowserKind.values.map((BrowserKind k) => k.name).join(' | ')}'
-                  '；省略 = 系统默认浏览器',
-              required: false,
-            ),
-          ],
+      ],
+    ),
+  ),
+  _action(
+    id: 'open_test_page',
+    title: t.browser_extension_test_page_action,
+    subtitle: t.browser_extension_test_page_action_desc,
+    cli: const SettingsCliAction(run: _openTestPage),
+  ),
+  _action(
+    id: 'open_extensions_page',
+    title: t.browser_extension_step_open_page,
+    cli: SettingsCliAction(
+      run: _openExtensionsPage,
+      params: <SettingsCliParam>[
+        SettingsCliParam(
+          'browser',
+          help:
+              '${BrowserKind.values.map((BrowserKind k) => k.name).join(' | ')}'
+              '；省略 = 系统默认浏览器',
+          required: false,
         ),
-      ),
-    ],
+      ],
+    ),
   ),
 ];
 

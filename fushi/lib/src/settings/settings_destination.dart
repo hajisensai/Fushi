@@ -314,6 +314,11 @@ sealed class SettingsItem {
   /// [subtitle]。
   String? resolveSubtitle(SettingsContext context) =>
       subtitleBuilder?.call(context) ?? subtitle;
+
+  /// 本行推入的子 schema 页：设置搜索、控制通道索引、伴屏、快捷面板投影、凭据
+  /// 地址分组都只经这一个入口走进子页（[SettingsNavigationItem.child] 与自绘
+  /// 入口行 [SettingsCustomItem.child]）。null = 本行没有子页。
+  SettingsDestination Function()? get subPage => null;
 }
 
 class SettingsNavigationItem extends SettingsItem {
@@ -346,6 +351,9 @@ class SettingsNavigationItem extends SettingsItem {
   /// `settings_schema_cache_test` 纪律）。
   final SettingsDestination Function()? child;
   final bool showIcon;
+
+  @override
+  SettingsDestination Function()? get subPage => child;
 }
 
 /// 只读状态行：图标 + 标题 + 状态文本 + 可选一个行尾动作按钮。
@@ -888,6 +896,7 @@ class SettingsCustomItem extends SettingsItem {
     this.reset,
     this.cliValue,
     this.cliList,
+    this.child,
     super.subtitle,
     super.icon,
     super.visible,
@@ -914,6 +923,7 @@ class SettingsCustomItem extends SettingsItem {
     super.reader,
     super.video,
   }) : reset = null,
+       child = null,
        builder = ((SettingsContext context) => Column(
          mainAxisSize: MainAxisSize.min,
          crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -945,6 +955,15 @@ class SettingsCustomItem extends SettingsItem {
 
   /// 控制通道上的记录列表操作（见 [SettingsCliList]）。
   final SettingsCliList? cliList;
+
+  /// 自绘的子页入口行推入的子 schema 页（行要异步状态——「已配置 N 台服务器」
+  /// 要读数据库——[SettingsNavigationItem] 画不了时用）。[builder] 负责画行并在
+  /// 点按时推 `SettingsDetailPage.subPage(child)`；索引 / 搜索经 [subPage] 走进
+  /// 子页，子页里的行与顶层行一样进设置搜索、控制通道与伴屏。
+  final SettingsDestination Function()? child;
+
+  @override
+  SettingsDestination Function()? get subPage => child;
 }
 
 /// [SettingsCustomItem.reset]：自绘行改没改过默认值、怎么恢复、恢复确认框里

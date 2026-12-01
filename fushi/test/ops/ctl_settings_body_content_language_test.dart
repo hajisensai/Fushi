@@ -6,8 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/ops/ctl_settings_body_content_language.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/settings_flow_ops_content_language.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -23,9 +22,10 @@ void main() {
   late SettingsContext sc;
 
   SettingsCliValue valueOf(String id) =>
-      (buildCtlContentLanguageBodyPages()
-                  .expand((CtlBodyPage p) => p.items)
-                  .singleWhere((SettingsItem i) => i.id == id)
+      (<SettingsItem>[
+                ...defaultContentLanguageFlowOps(),
+                ...lookupImeLanguageFlowOps(),
+              ].singleWhere((SettingsItem i) => i.id == id)
               as SettingsCustomItem)
           .cliValue!;
 
@@ -99,9 +99,9 @@ void main() {
   ) async {
     await pumpContext(tester);
     final SettingsCliAction cli =
-        (buildCtlContentLanguageBodyPages()
-                    .expand((CtlBodyPage p) => p.items)
-                    .singleWhere((SettingsItem i) => i.id == kCtlItemLanguageId)
+        (defaultContentLanguageFlowOps().singleWhere(
+                  (SettingsItem i) => i.id == kCtlItemLanguageId,
+                )
                 as SettingsActionItem)
             .cli!;
     await db.insertEpubBook(

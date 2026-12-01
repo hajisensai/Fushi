@@ -4,11 +4,8 @@ import 'package:fushi/src/media/tracking/media_tracking_settings_body.dart';
 import 'package:fushi/src/media/tracking/page/tracking_row_facts.dart';
 import 'package:fushi/src/media/tracking/plugin/bangumi_token_migration.dart'
     show signInBundledBangumiWithToken;
-import 'package:fushi/src/models/module_registry.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/bangumi_api_client.dart';
@@ -17,8 +14,9 @@ import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart';
 import 'package:fushi_engine/media/tracking/tracking_subject_search.dart';
 
-/// 设置 →「媒体追踪」页（`MediaTrackingSettingsBody`，经 `SettingsDestination.body`
-/// 逃生口渲染）在控制通道上的条目。
+/// 设置 →「媒体追踪」页正文（`MediaTrackingSettingsBody`：账号连接、同步、映射）
+/// 里的操作在控制通道上的入口，挂在该分类之下（`settings_flow_ops.dart`）（可见性
+/// 随该页的「功能模块」门控）。
 ///
 /// `connect` signs in Bangumi (a personal access token, not browser OAuth);
 /// `search` and `mappings` work on any connected site (`site`, default
@@ -83,172 +81,160 @@ const SettingsCliParam _siteParam = SettingsCliParam(
   required: false,
 );
 
-List<CtlBodyPage> buildCtlTrackingBodyPages() => <CtlBodyPage>[
-  CtlBodyPage(
-    breadcrumb: t.settings_destination_tracking,
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.mediaTracking,
-      c.appModel.moduleVisibility,
+List<SettingsItem> mediaTrackingFlowOps() => <SettingsItem>[
+  _action(
+    id: 'status',
+    title: t.media_tracking_status_title,
+    subtitle: t.media_tracking_sync_section,
+    cli: SettingsCliAction(
+      run: (SettingsContext c, Map<String, String> _) async {
+        final MediaTrackingService service = _service(c);
+        return mediaTrackingStatusRecord(
+          await service.loadStatus(),
+          home: await service.loadHomeSnapshot(),
+          rowFacts: await loadTrackingRowFacts(c.appModel.database),
+          sites: await service.loadProviderStatuses(),
+          siteName: (String id) =>
+              service.providers.byId(id)?.displayName ?? id,
+        );
+      },
     ),
-    items: <SettingsItem>[
-      _action(
-        id: 'status',
-        title: t.media_tracking_status_title,
-        subtitle: t.media_tracking_sync_section,
-        cli: SettingsCliAction(
-          run: (SettingsContext c, Map<String, String> _) async {
-            final MediaTrackingService service = _service(c);
-            return mediaTrackingStatusRecord(
-              await service.loadStatus(),
-              home: await service.loadHomeSnapshot(),
-              rowFacts: await loadTrackingRowFacts(c.appModel.database),
-              sites: await service.loadProviderStatuses(),
-              siteName: (String id) =>
-                  service.providers.byId(id)?.displayName ?? id,
-            );
-          },
+  ),
+  _action(
+    id: 'connect',
+    title: t.media_tracking_connect,
+    subtitle: t.media_tracking_access_token_hint,
+    cli: SettingsCliAction(
+      run: _connect,
+      params: const <SettingsCliParam>[
+        SettingsCliParam(
+          'token',
+          help:
+              'Bangumi personal access token (create one at ${BangumiApiClient.accessTokenUrl})',
+          secret: true,
         ),
-      ),
-      _action(
-        id: 'connect',
-        title: t.media_tracking_connect,
-        subtitle: t.media_tracking_access_token_hint,
-        cli: SettingsCliAction(
-          run: _connect,
-          params: const <SettingsCliParam>[
-            SettingsCliParam(
-              'token',
-              help:
-                  'Bangumi personal access token (create one at ${BangumiApiClient.accessTokenUrl})',
-              secret: true,
-            ),
-          ],
+      ],
+    ),
+  ),
+  _action(
+    id: 'sync_now',
+    title: t.media_tracking_sync_now,
+    cli: SettingsCliAction(
+      run: (SettingsContext c, Map<String, String> _) async {
+        if (!(await _service(c).loadProviderStatuses()).any(
+          (MediaTrackingProviderStatus s) => s.enabled && s.configured,
+        )) {
+          _requireConfigured(c, _site(c, null));
+        }
+        return _syncRecord(await _service(c).syncNow(force: true));
+      },
+    ),
+  ),
+  _action(
+    id: 'search',
+    title: t.media_tracking_search_site,
+    cli: SettingsCliAction(
+      run: _search,
+      params: const <SettingsCliParam>[
+        SettingsCliParam(
+          'keyword',
+          help: 'Search keyword (a title), a subject id or a site link',
         ),
-      ),
-      _action(
-        id: 'sync_now',
-        title: t.media_tracking_sync_now,
-        cli: SettingsCliAction(
-          run: (SettingsContext c, Map<String, String> _) async {
-            if (!(await _service(c).loadProviderStatuses()).any(
-              (MediaTrackingProviderStatus s) => s.enabled && s.configured,
-            )) {
-              _requireConfigured(c, _site(c, null));
-            }
-            return _syncRecord(await _service(c).syncNow(force: true));
-          },
+        SettingsCliParam(
+          'kind',
+          help: 'anime | novel | manga | game; default anime',
+          required: false,
         ),
-      ),
-      _action(
-        id: 'search',
-        title: t.media_tracking_search_site,
-        cli: SettingsCliAction(
-          run: _search,
-          params: const <SettingsCliParam>[
-            SettingsCliParam(
-              'keyword',
-              help: 'Search keyword (a title), a subject id or a site link',
-            ),
-            SettingsCliParam(
-              'kind',
-              help: 'anime | novel | manga | game; default anime',
-              required: false,
-            ),
-            _siteParam,
-          ],
+        _siteParam,
+      ],
+    ),
+  ),
+  _action(
+    id: 'local_targets',
+    title: t.media_tracking_local_item,
+    cli: SettingsCliAction(
+      run: _localTargets,
+      params: const <SettingsCliParam>[
+        SettingsCliParam(
+          'query',
+          help: 'Filter by title (contains, case-insensitive); omit for all',
+          required: false,
         ),
-      ),
-      _action(
-        id: 'local_targets',
-        title: t.media_tracking_local_item,
-        cli: SettingsCliAction(
-          run: _localTargets,
-          params: const <SettingsCliParam>[
-            SettingsCliParam(
-              'query',
-              help:
-                  'Filter by title (contains, case-insensitive); omit for all',
-              required: false,
-            ),
-          ],
+      ],
+    ),
+  ),
+  SettingsCustomItem(
+    id: _id('mappings'),
+    builder: (SettingsContext _) => const SizedBox.shrink(),
+    searchTitle: t.media_tracking_mappings,
+    cliList: SettingsCliList(
+      list: (SettingsContext c) async {
+        final MediaTrackingService service = _service(c);
+        final MediaTrackingStatus status = await service.loadStatus();
+        final Map<int, MediaTrackingFailure> failures =
+            status.failureByMappingId;
+        return <Map<String, Object?>>[
+          for (final MediaTrackingMappingRow m
+              in (await service.loadHomeSnapshot()).mappings)
+            <String, Object?>{
+              ..._mappingRecord(m),
+              if (failures[m.id] case final MediaTrackingFailure f)
+                'lastError': f.error,
+            },
+        ];
+      },
+      add: _addMapping,
+      remove: (SettingsContext c, String id) async {
+        final int? mappingId = int.tryParse(id);
+        final MediaTrackingMappingRow? mapping = mappingId == null
+            ? null
+            : (await _service(c).loadHomeSnapshot()).mappings
+                  .where((MediaTrackingMappingRow m) => m.id == mappingId)
+                  .firstOrNull;
+        if (mapping == null) {
+          throw ArgumentError('No link "$id" (see the id column of ls)');
+        }
+        await _service(c).removeLink(mapping);
+      },
+      fields: const <SettingsCliParam>[
+        SettingsCliParam(
+          'media_type',
+          help:
+              'Local item type: video | video_collection | book | game (see local_targets)',
         ),
-      ),
-      SettingsCustomItem(
-        id: _id('mappings'),
-        builder: (SettingsContext _) => const SizedBox.shrink(),
-        searchTitle: t.media_tracking_mappings,
-        cliList: SettingsCliList(
-          list: (SettingsContext c) async {
-            final MediaTrackingService service = _service(c);
-            final MediaTrackingStatus status = await service.loadStatus();
-            final Map<int, MediaTrackingFailure> failures =
-                status.failureByMappingId;
-            return <Map<String, Object?>>[
-              for (final MediaTrackingMappingRow m
-                  in (await service.loadHomeSnapshot()).mappings)
-                <String, Object?>{
-                  ..._mappingRecord(m),
-                  if (failures[m.id] case final MediaTrackingFailure f)
-                    'lastError': f.error,
-                },
-            ];
-          },
-          add: _addMapping,
-          remove: (SettingsContext c, String id) async {
-            final int? mappingId = int.tryParse(id);
-            final MediaTrackingMappingRow? mapping = mappingId == null
-                ? null
-                : (await _service(c).loadHomeSnapshot()).mappings
-                      .where((MediaTrackingMappingRow m) => m.id == mappingId)
-                      .firstOrNull;
-            if (mapping == null) {
-              throw ArgumentError('No link "$id" (see the id column of ls)');
-            }
-            await _service(c).removeLink(mapping);
-          },
-          fields: const <SettingsCliParam>[
-            SettingsCliParam(
-              'media_type',
-              help:
-                  'Local item type: video | video_collection | book | game (see local_targets)',
-            ),
-            SettingsCliParam(
-              'media_key',
-              help: 'Local item key (the key column of local_targets)',
-            ),
-            SettingsCliParam(
-              'subject_id',
-              help: 'Subject id on the site (see search)',
-            ),
-            SettingsCliParam(
-              'subject_name',
-              help:
-                  'Subject name; omit to look it up on the site by subject_id',
-              required: false,
-            ),
-            SettingsCliParam(
-              'kind',
-              help:
-                  'anime | novel | manga | game; omit for the local type default',
-              required: false,
-            ),
-            SettingsCliParam(
-              'progress_mode',
-              help:
-                  'episode | chapter | volume | status; omit for the local type default',
-              required: false,
-            ),
-            SettingsCliParam(
-              'progress_offset',
-              help:
-                  'Local 0-based number plus this offset = remote progress; always 0 in status mode',
-              required: false,
-            ),
-            _siteParam,
-          ],
+        SettingsCliParam(
+          'media_key',
+          help: 'Local item key (the key column of local_targets)',
         ),
-      ),
-    ],
+        SettingsCliParam(
+          'subject_id',
+          help: 'Subject id on the site (see search)',
+        ),
+        SettingsCliParam(
+          'subject_name',
+          help: 'Subject name; omit to look it up on the site by subject_id',
+          required: false,
+        ),
+        SettingsCliParam(
+          'kind',
+          help: 'anime | novel | manga | game; omit for the local type default',
+          required: false,
+        ),
+        SettingsCliParam(
+          'progress_mode',
+          help:
+              'episode | chapter | volume | status; omit for the local type default',
+          required: false,
+        ),
+        SettingsCliParam(
+          'progress_offset',
+          help:
+              'Local 0-based number plus this offset = remote progress; always 0 in status mode',
+          required: false,
+        ),
+        _siteParam,
+      ],
+    ),
   ),
 ];
 

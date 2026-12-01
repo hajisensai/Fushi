@@ -40,6 +40,8 @@ import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show appIconSwitchSupported;
 
 /// 「功能模块」开关行的 item id。
 ///
@@ -740,8 +742,8 @@ SettingsDestination buildAppearanceDestination() {
             title: t.app_icon_label,
             subtitle: t.settings_appearance_app_icon_hint,
             icon: FushiIcons.widgets,
-            visible: (_) => hostPlatform.isAndroid || hostPlatform.isWindows,
-            builder: (_) => const MiscellaneousSettingsPage(),
+            visible: (_) => appIconSwitchSupported,
+            child: buildAppIconSettingsDestination,
           ),
           // 应用图标 ↔ 主题色的两个开关，紧挨「应用图标」入口，默认都关。
           // ①「图标跟随主题色」：内置吉祥物 logo（宽屏 rail 品牌位、悬浮球）按
