@@ -625,7 +625,6 @@ SettingsItem buildSubtitleSearchLanguageItem() {
 /// 分组顺序**保持原样**、不把已配置的组挪到前面：位置稳定才有肌肉记忆、顶部
 /// 分区跳转条与焦点遍历顺序也不随配置变化跳动；状态已由摘要在收起时报出。
 String? _servicesSectionSummary(String sectionId, SettingsContext context) {
-  if (!context.appModel.isPreferencesReady) return null;
   final SettingsSection section = buildServicesDestination().sections
       .firstWhere((SettingsSection s) => s.id == sectionId);
   final String configuredLabel = t.settings_service_configured;

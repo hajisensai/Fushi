@@ -13,10 +13,7 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
     if (deviceId.isEmpty) return null;
     final String storageDimension;
     try {
-      storageDimension = (await progressBaselineStorageFor(
-        _db,
-        _backend,
-      )).storageDimension;
+      storageDimension = await progressBaselineStorageFor(_db, _fileStore);
     } on SyncRemoteIdentityUnavailableError {
       // 书阶段自己会把这条错误整段报一次（SyncBooksIncompleteError），这里只是不筛。
       return null;
@@ -72,28 +69,30 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
       for (final AssetEntry e in manifests) {
         final String device = bookManifestDeviceOf(e.name)!;
         try {
-          final Object? json = await _readManifestJson(
-            SyncOrchestrator._kBookManifestMirror,
-            e,
-          );
-          final BookChangeManifest m = BookChangeManifest.fromJson(json);
+          final BookChangeManifest m =
+              await _readManifestJson(
+                SyncOrchestrator._kBookManifestMirror,
+                e,
+                BookChangeManifest.fromJson,
+              ) ??
+              BookChangeManifest.fromJson(null);
           if (device == deviceId) {
             ownHash = m.contentHash();
           } else {
             peers.add(m);
           }
         } catch (err) {
-          _rethrowIfAbortsRound(err);
-          if (device == deviceId) {
-            // 本机那份坏了：收尾时强制重发即可自愈，本轮全扫。
-            ownStale = true;
-          } else {
-            _noteDimensionError(
-              report,
-              'peer book manifest "${e.name}" unreadable; full sweep this run',
-              err,
-            );
-          }
+          // 本机那份坏了也如实记一条（本轮该维度显示 partial）：收尾时强制重发自愈，
+          // 本轮全扫；别的设备那份读不出同样本轮全扫。
+          if (device == deviceId) ownStale = true;
+          _noteDimensionError(
+            report,
+            device == deviceId
+                ? 'own book manifest "${e.name}" unreadable; republishing, '
+                      'full sweep this run'
+                : 'peer book manifest "${e.name}" unreadable; full sweep this run',
+            err,
+          );
           reasons.add('unreadable manifest ${e.name}');
         }
       }
@@ -187,7 +186,7 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
     try {
       await publishOwnBookManifest(
         db: _db,
-        backend: _backend,
+        backend: _fileStore,
         deviceId: deviceId,
         storageDimension: gate.storageDimension,
         force: gate.ownManifestStale,

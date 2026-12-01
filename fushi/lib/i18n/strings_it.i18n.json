@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Dispositivi accoppiati",
   "sync_password": "Password",
   "sync_peer_book_delete_confirm": "Eliminare \"$name\" dal dispositivo peer? I suoi file e i progressi di lettura lì verranno rimossi definitivamente e questo dispositivo non ne ha alcuna copia. L'operazione non può essere annullata.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Raccolte",
   "sync_peer_gap_dim_deletion_tombstones": "Eliminazioni fatte sull'host",
   "sync_peer_gap_dim_local_audio": "Audio locale (abbinato solo per nome visualizzato)",

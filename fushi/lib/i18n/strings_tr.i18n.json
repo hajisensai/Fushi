@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Eşleştirilmiş cihazlar",
   "sync_password": "Parola",
   "sync_peer_book_delete_confirm": "\"$name\" eş cihazdan silinsin mi? Oradaki dosyaları ve okuma ilerlemesi kalıcı olarak kaldırılır ve bu cihazda kopyası yok. Bu işlem geri alınamaz.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Koleksiyonlar",
   "sync_peer_gap_dim_deletion_tombstones": "Ana makinede yapılan silmeler",
   "sync_peer_gap_dim_local_audio": "Yerel ses (yalnızca görünen ada göre eşleştirilir)",

@@ -340,7 +340,7 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
             key: item,
       };
       _error = null;
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('StatsOverviewTab.load', error, stack);
       _error = error.toString();
     }

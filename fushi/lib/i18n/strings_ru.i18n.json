@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Сопряжённые устройства",
   "sync_password": "Пароль",
   "sync_peer_book_delete_confirm": "Удалить «$name» с сопряжённого устройства? Его файлы и прогресс чтения там будут удалены безвозвратно, а на этом устройстве копии нет. Отменить это действие нельзя.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Коллекции",
   "sync_peer_gap_dim_deletion_tombstones": "Удаления, сделанные на хосте",
   "sync_peer_gap_dim_local_audio": "Локальное аудио (сопоставление только по отображаемому имени)",

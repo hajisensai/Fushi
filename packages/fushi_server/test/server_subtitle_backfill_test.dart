@@ -50,7 +50,7 @@ void main() {
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('fushi_server_sub_backfill_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    prefs = ServerPrefs(db);
+    prefs = await ServerPrefs.open(db);
     // 假视频没有内嵌字幕轨，关掉对齐免得去跑 ffmpeg。
     await prefs.setPref(kSubtitleReferenceSyncEnabledPref, false);
     provider = _FakeSubtitleProvider();

@@ -65,7 +65,7 @@ void main() {
           if (e is File &&
               e.path.endsWith('.dart') &&
               RegExp(
-                r'implements[^{]*\bSharedLookupPopupOwner\b',
+                r'class\s+\w+[^{;]*\b(SharedLookupPopupOwner|SharedLookupPopupOwnerState)\b',
               ).hasMatch(maskComments(e.readAsStringSync())))
             e.path.replaceAll(r'\', '/'),
       ];
@@ -123,6 +123,29 @@ void main() {
       offenders,
       isEmpty,
       reason: '这些文件绕过共享原语直接铺单层：${offenders.join(", ")}',
+    );
+  });
+
+  test('弹窗浮层渲染方一律经 SharedLookupPopupOwnerState 接入（失活判据只有一份）', () {
+    // 根 Overlay 浮层在自己的 build 里回调渲染方；渲染方失活当帧（dispose 前）它的
+    // context 已不能往上找。texthooker 曾只判 `mounted`、查词页另判失活，两份判据
+    // 一份漏了就断言。lib 里直接 `implements SharedLookupPopupOwner` 的类就是第二份。
+    final List<String> offenders = <String>[];
+    for (final FileSystemEntity e in libRoot.listSync(recursive: true)) {
+      if (e is! File || !e.path.endsWith('.dart')) continue;
+      final String code = maskComments(e.readAsStringSync());
+      if (RegExp(
+        r'class\s+\w+[^{;]*\bimplements\b[^{;]*\bSharedLookupPopupOwner\b',
+      ).hasMatch(code)) {
+        offenders.add(e.path.replaceAll(r'\', '/'));
+      }
+    }
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '这些渲染方绕过 SharedLookupPopupOwnerState 自写失活判据：'
+          '${offenders.join(", ")}',
     );
   });
 }

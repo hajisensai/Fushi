@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 设置页开关等处掉帧：根 build 在每次 AppModel 通知时都读 theme / darkTheme，
 /// 以前每次都新建 ThemeData（内含新的 `WidgetStateProperty.resolveWith` 闭包，

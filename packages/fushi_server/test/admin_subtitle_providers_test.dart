@@ -59,8 +59,7 @@ void main() {
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(adminToken: 'tok');
     await config.save(configFile);
-    prefs = ServerPrefs(db);
-    await prefs.warmUp();
+    prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     final HeadlessHost host = HeadlessHost(

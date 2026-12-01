@@ -32,6 +32,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 复习页 + 查词弹窗要读的 app 设置（与 srs_card_lookup_test 的 `_LookupApp` 同口径），快捷键按
 /// Windows 默认表装载（[SrsTestAppModel]）。
@@ -101,6 +102,7 @@ Future<_Review> _pumpReview(WidgetTester tester) async {
     ),
   );
   final _App app = _App();
+  await ensureMemoryPrefs(app, tester: tester);
   SrsCardLookupController? lookup;
   SrsCardFace? lastFace;
   final GlobalKey<NavigatorState> nav = GlobalKey<NavigatorState>();

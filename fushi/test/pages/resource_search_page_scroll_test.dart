@@ -32,6 +32,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 用户机型（vivo V2339FA）的逻辑尺寸 384×853。
 const Size _phone = Size(384, 853);
@@ -153,6 +154,7 @@ Future<void> _pumpAnimeTorrentStage(WidgetTester tester) async {
   }
 
   final _FakeAppModel appModel = _FakeAppModel(handler);
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[appProvider.overrideWith((ref) => appModel)],

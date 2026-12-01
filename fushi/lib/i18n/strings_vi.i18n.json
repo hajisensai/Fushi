@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Thiết bị đã ghép nối",
   "sync_password": "Mật khẩu",
   "sync_peer_book_delete_confirm": "Xóa \"$name\" khỏi thiết bị đối tác? Tệp và tiến độ đọc trên thiết bị đó sẽ bị xóa vĩnh viễn, và máy này không có bản sao. Không thể hoàn tác.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Bộ sưu tập",
   "sync_peer_gap_dim_deletion_tombstones": "Các thao tác xóa thực hiện trên máy chủ",
   "sync_peer_gap_dim_local_audio": "Âm thanh cục bộ (chỉ khớp theo tên hiển thị)",

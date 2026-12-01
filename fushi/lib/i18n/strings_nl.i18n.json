@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "Gekoppelde apparaten",
   "sync_password": "Wachtwoord",
   "sync_peer_book_delete_confirm": "\"$name\" van het gekoppelde apparaat verwijderen? De bestanden en leesvoortgang daar worden definitief verwijderd en dit apparaat heeft geen kopie. Dit kan niet ongedaan worden gemaakt.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "Collecties",
   "sync_peer_gap_dim_deletion_tombstones": "Verwijderingen op de host",
   "sync_peer_gap_dim_local_audio": "Lokale audio (alleen op weergavenaam gekoppeld)",

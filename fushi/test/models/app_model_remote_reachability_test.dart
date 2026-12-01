@@ -7,7 +7,7 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -168,7 +168,7 @@ void main() {
     return RemoteDictionaryCatalogService(
       db: db,
       syncRepository: repo,
-      transport: InterconnectPostTransport(repo: repo),
+      transport: InterconnectHostFanout(repo: repo),
       reachability: app.remoteDictionaryReachabilityForTesting,
     );
   }

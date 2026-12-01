@@ -520,7 +520,7 @@ class _SrsCardVideoClipState extends ConsumerState<SrsCardVideoClip>
     try {
       await player.setVolume(ref.read(srsReviewVolumeProvider));
       await player.open(file.path);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       if (!_isCurrent(token)) return null;
       ErrorLogService.instance.logDiagnostic(
         'SrsCardVideoClip.open',
@@ -609,7 +609,7 @@ class _SrsCardVideoClipState extends ConsumerState<SrsCardVideoClip>
       if (generation != _runGeneration) return;
       _runArmed = true;
       await player.play();
-    } on Object catch (e) {
+    } on Exception catch (e) {
       ErrorLogService.instance.logDiagnostic(
         'SrsCardVideoClip.play',
         'play failed: ${widget.name}: $e',

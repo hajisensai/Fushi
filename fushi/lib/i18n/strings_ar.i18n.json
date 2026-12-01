@@ -13132,6 +13132,7 @@
   "sync_paired_peers_title": "الأجهزة المقترنة",
   "sync_password": "كلمة المرور",
   "sync_peer_book_delete_confirm": "هل تريد حذف \"$name\" من الجهاز النظير؟ ستُحذف ملفاته وتقدّم القراءة هناك نهائيًا، ولا توجد نسخة على هذا الجهاز. لا يمكن التراجع عن هذا الإجراء.",
+  "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_collections": "المجموعات",
   "sync_peer_gap_dim_deletion_tombstones": "عمليات الحذف التي جرت على المضيف",
   "sync_peer_gap_dim_local_audio": "الصوت المحلي (مطابق باسم العرض فقط)",

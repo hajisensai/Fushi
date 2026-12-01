@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../pages/reader_history_source_corpus.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-038：桌面端书架卡片只能长按才弹上下文菜单，PC 用户惯例是鼠标右键。
 /// 根因 = `FushiCard`/`_bookCardShell` 从不配线 secondary tap（右键），
@@ -15,15 +16,17 @@ void main() {
       int secondaryTaps = 0;
       int longPresses = 0;
       await tester.pumpWidget(
-        MaterialApp(
-          home: FushiFocusRoot(
-            child: Center(
-              child: FushiCard(
-                focusId: const FushiFocusId('book-card'),
-                onTap: () => taps += 1,
-                onLongPress: () => longPresses += 1,
-                onSecondaryTap: () => secondaryTaps += 1,
-                child: const SizedBox(width: 120, height: 160),
+        withShortcutScope(
+          MaterialApp(
+            home: FushiFocusRoot(
+              child: Center(
+                child: FushiCard(
+                  focusId: const FushiFocusId('book-card'),
+                  onTap: () => taps += 1,
+                  onLongPress: () => longPresses += 1,
+                  onSecondaryTap: () => secondaryTaps += 1,
+                  child: const SizedBox(width: 120, height: 160),
+                ),
               ),
             ),
           ),
@@ -45,13 +48,15 @@ void main() {
     ) async {
       int taps = 0;
       await tester.pumpWidget(
-        MaterialApp(
-          home: FushiFocusRoot(
-            child: Center(
-              child: FushiCard(
-                focusId: const FushiFocusId('plain-card'),
-                onTap: () => taps += 1,
-                child: const SizedBox(width: 120, height: 160),
+        withShortcutScope(
+          MaterialApp(
+            home: FushiFocusRoot(
+              child: Center(
+                child: FushiCard(
+                  focusId: const FushiFocusId('plain-card'),
+                  onTap: () => taps += 1,
+                  child: const SizedBox(width: 120, height: 160),
+                ),
               ),
             ),
           ),
