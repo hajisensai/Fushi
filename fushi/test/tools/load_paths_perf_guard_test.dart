@@ -205,7 +205,7 @@ void main() {
       final String main = read('lib/main.dart');
       expect(main.contains('await Future.wait<void>(<Future<void>>['), isTrue);
       expect(main.contains('await DebugLogService.instance.init();'), isFalse);
-      expect(main.contains('await WgcCaptureLog.foldIntoErrorLog();'), isFalse);
+      expect(main.contains('await foldNativeEvidence();'), isFalse);
     });
   });
 

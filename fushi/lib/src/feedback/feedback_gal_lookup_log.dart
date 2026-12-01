@@ -11,6 +11,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/utils/misc/capped_log_file.dart';
+
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 
 /// 读文件末尾的字节上限。
@@ -69,24 +71,7 @@ List<String> readGalLookupDiagnosticLines({
   int tailBytes = kFeedbackGalLookupLogTailBytes,
 }) {
   final File source = file ?? glookupLogFile();
-  RandomAccessFile? handle;
-  try {
-    if (!source.existsSync()) return const <String>[];
-    handle = source.openSync();
-    final int length = handle.lengthSync();
-    final int start = length > tailBytes ? length - tailBytes : 0;
-    handle.setPositionSync(start);
-    final List<int> bytes = handle.readSync(length - start);
-    String text = utf8.decode(bytes, allowMalformed: true);
-    if (start > 0) {
-      // 从中间截开的首行不完整，丢掉。
-      final int firstBreak = text.indexOf('\n');
-      text = firstBreak < 0 ? '' : text.substring(firstBreak + 1);
-    }
-    return galLookupDiagnosticLines(text);
-  } on FileSystemException {
-    return const <String>[];
-  } finally {
-    handle?.closeSync();
-  }
+  return galLookupDiagnosticLines(
+    readLogTailSync(source, tailBytes: tailBytes),
+  );
 }
