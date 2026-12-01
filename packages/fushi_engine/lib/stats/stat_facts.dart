@@ -224,9 +224,13 @@ Set<String> ambiguousBookTitles(Iterable<EpubBookMeta> rows) => <String>{
     if (e.value.length >= 2) e.key,
 };
 
-/// 「最近阅读 / 观看 / 游玩」时刻的**唯一**投影（每个媒体最后活跃的那一刻）：书架 /
-/// 视频页 / 继续观看 / 首页速览 / 伴屏排序都吃它，不再各自读 legacy 表、各自取
-/// `MAX(end_at)`。
+/// 「最近阅读 / 观看」时刻的**唯一**投影（每个媒体最后活跃的那一刻）：书架 / 视频页 /
+/// 继续观看 / 首页速览 / 伴屏排序都吃它，不再各自读 legacy 表、各自取 `MAX(end_at)`。
+///
+/// 游戏域不用它：事实面的游戏日面来自 `galgame_sessions` 的按日秒数合计，没有每局的
+/// 结束时刻（[StatFact.lastActiveMs] 为 0），「最后游玩」与会话次数由游戏库仓储的
+/// [FushiDatabase.getGalgamePlayTotals] 给（在 `fushi_stat_fact_reads_via_service` 账上
+/// 记账）。
 ///
 /// 口径随事实面：只看该 Profile 的段（v105）、legacy 行只对归属 Profile 露出
 /// （[FushiDatabase.legacyStatsVisibleTo]）、写零的段不算看过（不进事实面）。

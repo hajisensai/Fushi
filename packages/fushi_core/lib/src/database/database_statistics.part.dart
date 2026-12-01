@@ -405,50 +405,6 @@ mixin _FushiDbStatistics
     return query.get();
   }
 
-  /// 按 date_key 聚合某类活动（首页热力图/趋势按天消费）：返回每天的字符增量与
-  /// 时长合计，`chars_delta` / `duration_ms` 为 null 记 0。在 SQL 侧先聚合，避免把
-  /// 整表活动行拉进内存再分组。
-  Future<List<(String dateKey, int charsDelta, int durationMs)>>
-  getActivityDailyTotals(String eventType) async {
-    final List<QueryRow> rows = await customSelect(
-      'SELECT date_key, '
-      'COALESCE(SUM(chars_delta), 0) AS chars_total, '
-      'COALESCE(SUM(duration_ms), 0) AS duration_total '
-      'FROM activity_events WHERE event_type = ? GROUP BY date_key',
-      variables: [Variable.withString(eventType)],
-    ).get();
-    return [
-      for (final QueryRow row in rows)
-        (
-          row.read<String>('date_key'),
-          row.read<int>('chars_total'),
-          row.read<int>('duration_total'),
-        ),
-    ];
-  }
-
-  /// 某日某类活动按 title 聚合（首页某天详情消费）：返回每个标题的字符/时长合计，
-  /// 按时长（duration_ms 合计）降序。null 记 0。
-  Future<List<(String title, int charsDelta, int durationMs)>>
-  getActivityTitleTotalsForDay(String eventType, String dateKey) async {
-    final List<QueryRow> rows = await customSelect(
-      'SELECT title, '
-      'COALESCE(SUM(chars_delta), 0) AS chars_total, '
-      'COALESCE(SUM(duration_ms), 0) AS duration_total '
-      'FROM activity_events WHERE event_type = ? AND date_key = ? '
-      'GROUP BY title ORDER BY duration_total DESC',
-      variables: [Variable.withString(eventType), Variable.withString(dateKey)],
-    ).get();
-    return [
-      for (final QueryRow row in rows)
-        (
-          row.read<String>('title'),
-          row.read<int>('chars_total'),
-          row.read<int>('duration_total'),
-        ),
-    ];
-  }
-
   // ── 活动事件的删除对称性(P4 B2,2026-08-10 用户拍板) ──────────────
   // 决策:活动时间轴是**历史事实日志**,不是现存库的视图——删书/删视频
   // **不**连带删其活动事件("我上个月读过什么"的历史不随删库改写)。
@@ -1150,42 +1106,6 @@ mixin _FushiDbStatistics
     };
   }
 
-  /// 全部游戏按天的游玩时长（秒）与会话数。
-  ///
-  /// 游戏统计页与首页汇总只认 [galgameSessions] 事实表；`activity_events` 是时间线，
-  /// 不能反过来充当时长统计投影。返回全部历史日期，读取端按今日/周/月窗口筛选。
-  Future<Map<String, (int totalSeconds, int sessionCount)>>
-  getAllGalgameDailyTotals() async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT date_key, '
-      'COALESCE(SUM(duration_seconds), 0) AS total_seconds, '
-      'COUNT(*) AS session_count '
-      'FROM galgame_sessions WHERE profile_id = ? GROUP BY date_key',
-      variables: [Variable.withInt(profileId)],
-      readsFrom: {galgameSessions},
-    ).get();
-    return <String, (int, int)>{
-      for (final QueryRow row in rows)
-        row.read<String>('date_key'): (
-          row.read<int>('total_seconds'),
-          row.read<int>('session_count'),
-        ),
-    };
-  }
-
-  /// 某天全部游戏的时长合计（秒），供首页「今日游戏时长」。
-  Future<int> getGalgameSecondsForDay(String dateKey) async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT COALESCE(SUM(duration_seconds), 0) AS total_seconds '
-      'FROM galgame_sessions WHERE profile_id = ? AND date_key = ?',
-      variables: [Variable.withInt(profileId), Variable.withString(dateKey)],
-      readsFrom: {galgameSessions},
-    ).get();
-    return rows.isEmpty ? 0 : rows.first.read<int>('total_seconds');
-  }
-
   /// 首页仪表盘的「数据变了」信号：activity_events / reading_statistics /
   /// video_watch_statistics / video_books 任一表变更即 emit（不带数据，消费方自行
   /// 重查聚合）。首页据此在阅读/观看/导入落库后**自动刷新**热力图 + 时长 + 活动
@@ -1533,7 +1453,8 @@ mixin _FushiDbStatistics
     }
   });
 
-  /// 取某来源（'book' / 'video'）的全部制卡计数行，供统计页按 dateKey 分桶。
+  /// 取某来源（'book' / 'video'）的全部制卡计数行。统计行读取：生产代码一律经事实面
+  /// （`fushi_stat_fact_reads_via_service`），这里只剩库测试按来源断言用。
   Future<List<MiningStatisticRow>> getMiningStatisticsBySource(
     String sourceType,
   ) => (select(
@@ -1815,8 +1736,8 @@ mixin _FushiDbStatistics
     );
   });
 
-  /// 取某来源（'book' / 'video'）的全部查词/制卡计数行，供统计页汇总 + per-book
-  /// tile 按 title 聚合。
+  /// 取某来源（'book' / 'video'）的全部查词/制卡计数行。统计行读取：生产代码一律经
+  /// 事实面（`fushi_stat_fact_reads_via_service`），这里只剩库测试按来源断言用。
   Future<List<LookupMiningCounterRow>> getLookupMiningCountersBySource(
     String sourceType,
   ) => (select(

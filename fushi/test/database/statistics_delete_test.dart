@@ -803,9 +803,9 @@ void main() {
         hasLength(1),
         reason: 'hook 字数段同样是统计，不勾就不动',
       );
-      expect(await db.getAllGalgameDailyTotals(), <String, (int, int)>{
-        '2026-07-05': (60, 1),
-      }, reason: '孤儿会话仍计入统计页的游戏时长');
+      expect(await db.getGalgameDailySecondsByGame(), <(String, String, int)>[
+        ('g1', '2026-07-05', 60),
+      ], reason: '孤儿会话仍计入统计页的游戏时长');
     });
 
     test('调用方没给显示名时快照回落 galgames.name', () async {

@@ -180,77 +180,6 @@ void main() {
     expect(daily, <String, int>{'2026-07-01': 10, '2026-07-31': 20});
   });
 
-  test('getGalgameSecondsForDay：跨全部游戏聚合某一天', () async {
-    final FushiDatabase db = await openDb();
-    await addGame(db, 'a');
-    await addGame(db, 'b');
-
-    await addSession(
-      db,
-      'a',
-      startMs: 1,
-      endMs: 2,
-      durationSeconds: 100,
-      dateKey: '2026-07-24',
-    );
-    await addSession(
-      db,
-      'b',
-      startMs: 3,
-      endMs: 4,
-      durationSeconds: 250,
-      dateKey: '2026-07-24',
-    );
-    await addSession(
-      db,
-      'a',
-      startMs: 5,
-      endMs: 6,
-      durationSeconds: 999,
-      dateKey: '2026-07-23',
-    );
-
-    expect(await db.getGalgameSecondsForDay('2026-07-24'), 350);
-    expect(await db.getGalgameSecondsForDay('2026-07-23'), 999);
-    // 没有任何会话的一天返回 0（COALESCE），不是 null、不抛。
-    expect(await db.getGalgameSecondsForDay('2026-07-25'), 0);
-  });
-
-  test('getAllGalgameDailyTotals：跨游戏按天聚合时长与会话数', () async {
-    final FushiDatabase db = await openDb();
-    await addGame(db, 'a');
-    await addGame(db, 'b');
-
-    await addSession(
-      db,
-      'a',
-      startMs: 1,
-      endMs: 2,
-      durationSeconds: 100,
-      dateKey: '2026-07-24',
-    );
-    await addSession(
-      db,
-      'b',
-      startMs: 3,
-      endMs: 4,
-      durationSeconds: 250,
-      dateKey: '2026-07-24',
-    );
-    await addSession(
-      db,
-      'a',
-      startMs: 5,
-      endMs: 6,
-      durationSeconds: 999,
-      dateKey: '2026-07-23',
-    );
-
-    final Map<String, (int, int)> totals = await db.getAllGalgameDailyTotals();
-    expect(totals['2026-07-24'], (350, 2));
-    expect(totals['2026-07-23'], (999, 1));
-  });
-
   test('getGalgameSessions：按起始时间倒序并支持分页', () async {
     final FushiDatabase db = await openDb();
     await addGame(db, 'a');
@@ -343,7 +272,7 @@ void main() {
     expect(await db.clearAllGalgameStatistics(), 1);
 
     expect(await db.getGalgameSessions('a'), isEmpty);
-    expect(await db.getAllGalgameDailyTotals(), isEmpty);
+    expect(await db.getGalgameDailySecondsByGame(), isEmpty);
     expect(await db.getGalgame('a'), isNotNull);
     final List<ActivityEventRow> activities = await db
         .getRecentActivityEvents();

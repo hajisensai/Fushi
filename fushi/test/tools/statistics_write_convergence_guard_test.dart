@@ -81,7 +81,8 @@ const List<String> kStatPages = <String>[
   'lib/src/pages/implementations/statistics_center_page.dart',
   'lib/src/pages/implementations/stat_period_detail_sheet.dart',
   'lib/src/pages/implementations/video_stat_aggregates.dart',
-  'lib/src/pages/implementations/game_stat_aggregates.dart',
+  // 游戏首页「今日 / 近 7 天」指标卡：按 StatWindow.lastDayKeys 切事实面游戏日面。
+  'lib/src/mining/galgame_home_selection.dart',
   'lib/src/pages/implementations/stat_activity.dart',
   'lib/src/pages/implementations/stat_source_totals.dart',
   'lib/src/pages/implementations/activity_feed.dart',

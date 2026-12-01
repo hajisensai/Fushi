@@ -5881,7 +5881,7 @@ class GalHookSessionController extends ChangeNotifier {
   ///
   /// 时长与字符数是**互补的两条写入**（契约 §3.1）：hook 文本路径只写 `charsDelta`
   /// （durationMs 恒 null），这里只写 `durationMs`（charsDelta 刻意不传）——
-  /// `getActivityDailyTotals` 的 SUM 才不会把同一次游玩计两遍。
+  /// 统计事实面（`loadStatFacts`）的游戏日面才不会把同一次游玩计两遍。
   /// `galgame_sessions` 刻意无统计投影，读取端一律现算 GROUP BY（表注释）。
   GalgamePlaySessionSink _makePlaySessionSink({
     required String gameId,
