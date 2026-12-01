@@ -209,17 +209,19 @@ void main() {
       final int start = source.indexOf('void _setOpenResumePoint({');
       expect(start, isNonNegative);
       final String body = source.substring(start, start + 900);
+      // 章号 / 恢复目标 / 可信位置由阅读位置机一次写齐（ResumePointChosen；行为测在
+      // fushi_engine reading_position_machine_test.dart「起点一次写齐」），这里钉
+      // 写入口把四项都交过去。
+      expect(body, contains('ResumePointChosen('));
       for (final String field in <String>[
-        '_currentChapter = chapter;',
-        '_initialProgress = progress;',
-        '_initialCharOffset = charOffset;',
-        '_initialCharOffsetEnd = charOffsetEnd;',
-        '_lastProgressSection = chapter;',
-        '_lastProgressValue = progress;',
-        '_lastProgressCharOffset = charOffset;',
+        'section: chapter,',
+        'progress: progress,',
+        'charOffset: charOffset,',
+        'charOffsetEnd: charOffsetEnd,',
       ]) {
         expect(body, contains(field));
       }
+      expect('ResumePointChosen('.allMatches(source).length, 1);
       // 起点字段只允许从这一处写：书签 / 存档 / 三条 cue 反查路径都走它。
       final int restoreStart = source.indexOf(
         'final Bookmark? bm = widget.initialBookmarkJump;',
@@ -231,8 +233,9 @@ void main() {
       final String restoreBlock = source.substring(restoreStart, restoreEnd);
       expect(
         restoreBlock,
-        isNot(contains('_initialCharOffset =')),
-        reason: 'restore branches must not assign anchor fields directly',
+        isNot(contains('_dispatchPosition(')),
+        reason:
+            'restore branches must not hand anchors to the machine directly',
       );
       expect(
         '_setOpenResumePoint('.allMatches(source).length,

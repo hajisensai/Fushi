@@ -9,7 +9,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 /// VN 把整章正文 detach 进游离的 sourceRoot，document 里只剩当前一屏的克隆；它不带
 /// 分页 shell 的 `paginationMetrics`，宿主退到 `createWalker()` 兜底时 VN 的 walker
 /// 默认根是当前屏，数出来的「章总字数」其实是本屏字数。于是 `round(p × 本屏字数)`
-/// 恒为 0、progress 恒 0.0，Dart `_debouncedSaveReaderPosition` 的「与上次相差
+/// 恒为 0、progress 恒 0.0，Dart 落库去重（现为阅读位置机）的「与上次相差
 /// < 0.001 不落库」把每一次翻屏都当没动，charOffset 一次也进不了库；渐显未完成时
 /// walker 还会剔掉未揭示节点让 total 归 0、整段返空串。
 ///
