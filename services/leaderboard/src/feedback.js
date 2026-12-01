@@ -69,7 +69,11 @@
 // 解压后过大的、出文本时截流并加「不可信数据」页眉；服务端自记来源（origin）与客户端自报的
 // meta 分开；单条反馈追加说明总数有上限。
 
-import { HttpError, b64urlEncode, background, clampInt, hex, json, randomId, sha256, timingSafeEqual } from './util.js';
+import {
+  HttpError, b64urlEncode, background, clampInt, hex, json, parseJsonBytes, randomId, sha256, timingSafeEqual,
+} from './util.js';
+import { ANY } from './router.js';
+import { DEVELOPER_ROLES, FEEDBACK_VIEWER_ROLES, isDeveloper } from './roles.js';
 import { adjustSpend, deleteMedia, releaseMediaBytes, reserveMediaBytes, spend } from './budget.js';
 import { sniffImage } from './media.js';
 import {
@@ -429,7 +433,7 @@ export async function devView(env, row) {
     meta,
     origin,
     reporter: reporter
-      ? { id: reporter.id, nickname: reporter.nickname, discriminator: reporter.discriminator, isDev: reporter.role === 'dev' }
+      ? { id: reporter.id, nickname: reporter.nickname, discriminator: reporter.discriminator, isDev: isDeveloper(reporter.role) }
       : null,
     attachments: publicAttachments(row),
     messages: await timeline(env, row.id),
@@ -1003,7 +1007,7 @@ export function devUpdateStatements({ row, devId, body, now }) {
 /**
  * 开发者处理：改状态和 / 或回复（两者至少一个）。写库之后在后台（[ctx].waitUntil）给反馈人的
  * iOS 设备发 APNs 推送（通用文案，不带正文），结案的顺带清掉推送令牌——见 feedback_push.js。
- * App 处理台（routeFeedback）与网页处理台（devconsole.js）都走这里，推送不会漏掉任一路径。
+ * App 处理台（FEEDBACK_ROUTES）与网页处理台（devconsole.js）都走这里，推送不会漏掉任一路径。
  */
 export async function devUpdate(env, dev, row, body, now, ctx = null) {
   const { statements, reply, after } = devUpdateStatements({ row, devId: dev.id, body, now });
@@ -1054,7 +1058,7 @@ async function devAccounts(env, accountIds) {
   if (ids.length === 0) return new Map();
   const marks = ids.map((_, i) => `?${i + 1}`).join(', ');
   const rows = await env.DB.prepare(`SELECT id, nickname, role FROM accounts WHERE id IN (${marks})`).bind(...ids).all();
-  return new Map(rows.results.filter((a) => a.role === 'dev').map((a) => [a.id, { id: a.id, nickname: a.nickname }]));
+  return new Map(rows.results.filter((a) => isDeveloper(a.role)).map((a) => [a.id, { id: a.id, nickname: a.nickname }]));
 }
 
 /**
@@ -1276,29 +1280,6 @@ export async function reporterAttachmentResponse(env, row, slot, now) {
  *          反馈人看得到或会推送给对方的动作（回复、改状态）一律没有，处理台其他页面也进不去。
  *   user   普通用户。
  */
-export const ACCOUNT_ROLES = Object.freeze(['dev', 'triage', 'user']);
-
-/**
- * 能看反馈、写内部批注的角色（dev 与 triage）。
- * @param {string | null | undefined} role
- * @returns {boolean}
- */
-export function canViewFeedback(role) {
-  return role === 'dev' || role === 'triage';
-}
-
-/** 回复 / 改状态等对外动作与处理台其余功能：只认 dev。 */
-export function requireDev(account) {
-  if (!account || account.role !== 'dev') throw new HttpError(403, 'not_developer');
-  return account;
-}
-
-/** 只读反馈与写内部批注：dev 或 triage。 */
-export function requireFeedbackViewer(account) {
-  if (!account || !canViewFeedback(account.role)) throw new HttpError(403, 'not_developer');
-  return account;
-}
-
 /** 已结案超过保留期的反馈：删 R2 附件、清空附件列表（每次定时任务最多处理 limit 条）。 */
 export async function purgeFeedbackAttachments(env, now, limit = 20) {
   const rows = await env.DB.prepare(
@@ -1478,184 +1459,188 @@ export async function ciMarkReleased(env, body, now) {
   return { updated };
 }
 
-/** CI 鉴权：没配 FEEDBACK_CI_TOKEN 时整组接口当不存在（404）；token 不对 401。 */
-function requireCi(request, env) {
-  const token = typeof env.FEEDBACK_CI_TOKEN === 'string' ? env.FEEDBACK_CI_TOKEN : '';
-  if (!token) throw new HttpError(404, 'not_found');
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!given || !timingSafeEqual(given, token)) throw new HttpError(401, 'unauthorized');
-}
-
-// ---- 路由（worker.js 在通用读 / 写分发之前调用） ----
+// ---- 路由（routes.js 按序汇总；属性含义见 router.js） ----
 
 const ID = '([A-Za-z0-9_-]{8,16})';
-const RE = {
-  submit: /^\/v1\/feedback$/,
-  status: /^\/v1\/feedback\/status$/,
-  mine: /^\/v1\/feedback\/mine$/,
-  one: new RegExp(`^/v1/feedback/${ID}$`),
-  attach: new RegExp(`^/v1/feedback/${ID}/attachments/([a-z0-9]{1,4})$`),
-  messages: new RegExp(`^/v1/feedback/${ID}/messages$`),
-  message: new RegExp(`^/v1/feedback/${ID}/messages/([1-9][0-9]{0,15})$`),
-  push: new RegExp(`^/v1/feedback/${ID}/push$`),
-  close: new RegExp(`^/v1/feedback/${ID}/close$`),
-  devList: /^\/v1\/dev\/feedback$/,
-  devOne: new RegExp(`^/v1/dev/feedback/${ID}$`),
-  devAttach: new RegExp(`^/v1/dev/feedback/${ID}/attachments/([a-z0-9]{1,4})$`),
-  devNotes: new RegExp(`^/v1/dev/feedback/${ID}/notes$`),
-  ciFixed: /^\/v1\/ci\/feedback\/fixed$/,
-  ciPending: /^\/v1\/ci\/feedback\/pending$/,
-  ciReleased: /^\/v1\/ci\/feedback\/released$/,
-  ciBugs: /^\/v1\/ci\/feedback\/bugs$/,
-};
+const NO_STORE = Object.freeze({ 'Cache-Control': 'no-store' });
+const SMALL_BODY = 16 * 1024;
+const EMPTY = new Uint8Array();
 
-export function isFeedbackPath(path) {
-  return path.startsWith('/v1/feedback') || path.startsWith('/v1/dev/') || path.startsWith('/v1/ci/feedback');
+/** 反馈人接口的公共属性：按 IP 过读限流，凭据是回执或账户签名（处理函数按资源验）。 */
+const reporter = { limiter: 'read', cache: 'none', auth: 'reporter' };
+/** App 端开发者 / 协查接口：签名 + 角色。 */
+const dev = (roles) => ({ limiter: 'read', cache: 'none', auth: 'signature', roles });
+/** CI 回填：Bearer FEEDBACK_CI_TOKEN。 */
+const ci = { limiter: 'read', cache: 'none', auth: 'ciToken' };
+
+/** @type {ReadonlyArray<import('./router.js').Route>} */
+export const FEEDBACK_ROUTES = Object.freeze([
+  // CI（先验 token：没配 secret 时连路径是否存在都不暴露，见末尾的兜底）。
+  {
+    method: 'POST', path: '/v1/ci/feedback/fixed', ...ci, body: SMALL_BODY, doc: 'CI 标记修复 commit',
+    handler: async (c) => json(await ciMarkFixed(c.env, parseBody(c.bytes), c.now), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: '/v1/ci/feedback/pending', ...ci, doc: 'CI 取已修复未发布的反馈',
+    handler: async (c) => json(
+      await ciPending(c.env, c.url.searchParams.get('channel'), c.url.searchParams.get('platform'), c.now), 200, NO_STORE),
+  },
+  {
+    method: 'POST', path: '/v1/ci/feedback/released', ...ci, body: 64 * 1024, doc: 'CI 回填发布版本',
+    handler: async (c) => json(await ciMarkReleased(c.env, parseBody(c.bytes), c.now), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: '/v1/ci/feedback/bugs', ...ci, doc: 'CI 列出仓库 BUG 同步的反馈',
+    handler: async (c) => json(await ciRepoBugList(c.env), 200, NO_STORE),
+  },
+  {
+    method: 'POST', path: '/v1/ci/feedback/bugs', ...ci, body: REPO_BUG_LIMITS.bodyMaxBytes, doc: 'CI 同步仓库 BUG',
+    handler: async (c) => json(await ciRepoBugSync(c.env, parseBody(c.bytes), c.now), 200, NO_STORE),
+  },
+  { method: ANY, path: { prefix: '/v1/ci/feedback' }, ...ci, doc: 'CI 组其余路径', handler: notFound },
+
+  // 反馈人。
+  {
+    method: 'POST', path: '/v1/feedback', limiter: 'auth', cache: 'none', auth: 'signatureIfPresent', body: SMALL_BODY,
+    doc: '提交反馈（带签名 = 关联账户，验签失败照常 401）',
+    handler: async (c) => {
+      const origin = requestOrigin(c.request, c.account !== null);
+      const body = parseBody(c.bytes);
+      const install = await feedbackInstall(c.env, c.request, body, c.bytes, c.now);
+      return json(await createFeedback(c.env, c.account, c.ip, body, c.now, origin, install), 201, NO_STORE);
+    },
+  },
+  {
+    method: 'POST', path: '/v1/feedback/status', limiter: 'read', cache: 'none', auth: 'reporter', body: SMALL_BODY,
+    doc: '批量查进度（每条凭回执）',
+    handler: async (c) => json(await batchStatus(c.env, parseBody(c.bytes)), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: '/v1/feedback/mine', limiter: 'read', cache: 'none', auth: 'signature',
+    doc: '本账户提交过的反馈（游标分页）',
+    handler: async (c) => {
+      const q = c.url.searchParams;
+      return json(await mineList(c.env, c.account, { cursor: q.get('cursor'), limit: q.get('limit') }), 200, NO_STORE);
+    },
+  },
+  {
+    method: 'GET', path: new RegExp(`^/v1/feedback/${ID}$`), ...reporter, doc: '反馈人详情 + 时间线',
+    handler: async (c) => json(await reporterView(c.env, await feedbackForReporter(c.request, c.env, c.params[0], c, EMPTY)),
+      200, NO_STORE),
+  },
+  {
+    method: 'POST', path: new RegExp(`^/v1/feedback/${ID}/close$`), ...reporter, body: SMALL_BODY, doc: '反馈人标记完成',
+    handler: async (c) => {
+      const row = await feedbackForReporter(c.request, c.env, c.params[0], c, c.bytes, { mutating: true });
+      await reporterClose(c.env, row, c.now);
+      return json(await reporterView(c.env, await feedbackById(c.env, row.id)), 200, NO_STORE);
+    },
+  },
+  {
+    method: 'GET', path: new RegExp(`^/v1/feedback/${ID}/attachments/([a-z0-9]{1,4})$`), ...reporter,
+    doc: '反馈人取回自己的截图',
+    handler: async (c) => reporterAttachmentResponse(
+      c.env, await feedbackForReporter(c.request, c.env, c.params[0], c, EMPTY), c.params[1], c.now),
+  },
+  {
+    method: 'PUT', path: new RegExp(`^/v1/feedback/${ID}/attachments/([a-z0-9]{1,4})$`), limiter: 'read', cache: 'none',
+    auth: 'ticket', doc: '补传附件（视频 / 样本文件流式写 R2，不整读进内存）',
+    handler: async (c) => {
+      const row = await feedbackForTicket(c.env, c.params[0], c.request.headers.get('X-Fushi-Ticket') || '');
+      const slot = c.params[1];
+      if (slot === VIDEO_SLOT || FILE_SLOT_RE.test(slot)) {
+        return json(await putStreamedAttachment(c.env, row, slot, c.request, c.now, c.ip), 201, NO_STORE);
+      }
+      const bytes = await c.readBody(ATTACHMENT_MAX_BYTES);
+      return json(await putAttachment(c.env, row, slot, bytes, c.now), 201, NO_STORE);
+    },
+  },
+  {
+    method: 'POST', path: new RegExp(`^/v1/feedback/${ID}/messages$`), ...reporter, body: SMALL_BODY, doc: '追加说明',
+    handler: async (c) => {
+      const row = await feedbackForReporter(c.request, c.env, c.params[0], c, c.bytes, { mutating: true });
+      await addReporterMessage(c.env, row, parseBody(c.bytes), c.now);
+      return json(await reporterView(c.env, await feedbackById(c.env, row.id)), 201, NO_STORE);
+    },
+  },
+  {
+    method: 'DELETE', path: new RegExp(`^/v1/feedback/${ID}/messages/([1-9][0-9]{0,15})$`), ...reporter, body: 4 * 1024,
+    doc: '删除自己的一条追加说明',
+    handler: async (c) => {
+      const row = await feedbackForReporter(c.request, c.env, c.params[0], c, c.bytes, { mutating: true });
+      await deleteReporterMessage(c.env, row, Number(c.params[1]), c.now);
+      return json(await reporterView(c.env, await feedbackById(c.env, row.id)), 200, NO_STORE);
+    },
+  },
+  {
+    method: ['PUT', 'DELETE'], path: new RegExp(`^/v1/feedback/${ID}/push$`), ...reporter, body: 4 * 1024,
+    doc: '登记 / 注销 APNs 推送令牌',
+    handler: async (c) => {
+      const row = await feedbackForReporter(c.request, c.env, c.params[0], c, c.bytes, { mutating: true });
+      const body = parseBody(c.bytes);
+      const out = c.request.method === 'PUT'
+        ? await registerPushToken(c.env, row, body, c.now, { closed: CLOSED_STATUSES.includes(row.status) })
+        : await unregisterPushToken(c.env, row, body);
+      return json(out, 200, NO_STORE);
+    },
+  },
+  { method: ANY, path: { prefix: '/v1/feedback' }, ...reporter, auth: 'none', doc: '反馈人组其余路径', handler: notFound },
+
+  // App 端开发者接口：只读与内部批注 dev / triage 都可；回复、改状态（反馈人可见）只认 dev。
+  {
+    method: 'GET', path: '/v1/dev/feedback', ...dev(FEEDBACK_VIEWER_ROLES), doc: '开发者反馈列表',
+    handler: async (c) => {
+      const q = c.url.searchParams;
+      return json(await devList(c.env, {
+        status: q.get('status'), cursor: q.get('cursor'), limit: q.get('limit'), q: q.get('q'),
+      }), 200, NO_STORE);
+    },
+  },
+  {
+    method: 'GET', path: new RegExp(`^/v1/dev/feedback/${ID}$`), ...dev(FEEDBACK_VIEWER_ROLES), doc: '开发者反馈详情',
+    handler: async (c) => json(await devView(c.env, await feedbackById(c.env, c.params[0])), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: new RegExp(`^/v1/dev/feedback/${ID}/attachments/([a-z0-9]{1,4})$`), ...dev(FEEDBACK_VIEWER_ROLES),
+    doc: '开发者取附件（视频支持 Range）',
+    handler: async (c) => attachmentResponse(
+      c.env, await feedbackById(c.env, c.params[0]), c.params[1], c.url.searchParams.get('view') === 'text', {
+        range: c.request.headers.get('Range'),
+        download: c.url.searchParams.get('download') === '1',
+      }),
+  },
+  {
+    method: 'POST', path: new RegExp(`^/v1/dev/feedback/${ID}$`), ...dev(DEVELOPER_ROLES), body: SMALL_BODY,
+    doc: '回复反馈人 / 改状态',
+    handler: async (c) => {
+      const row = await feedbackById(c.env, c.params[0]);
+      await devUpdate(c.env, c.account, row, parseBody(c.bytes), c.now, c.ctx);
+      return json(await devView(c.env, await feedbackById(c.env, row.id)), 200, NO_STORE);
+    },
+  },
+  {
+    method: 'POST', path: new RegExp(`^/v1/dev/feedback/${ID}/notes$`), ...dev(FEEDBACK_VIEWER_ROLES), body: 64 * 1024,
+    doc: '保存 AI 总结 / 内部批改',
+    handler: async (c) => {
+      const row = await feedbackById(c.env, c.params[0]);
+      await devSaveNotes(c.env, row, parseBody(c.bytes), c.now);
+      return json(await devView(c.env, await feedbackById(c.env, row.id)), 200, NO_STORE);
+    },
+  },
+  { method: ANY, path: { prefix: '/v1/dev/' }, ...reporter, auth: 'none', doc: '开发者组其余路径', handler: notFound },
+]);
+
+/** @returns {never} */
+function notFound() {
+  throw new HttpError(404, 'not_found');
 }
 
 /**
- * @param {Request} request
- * @param {any} env
- * @param {URL} url
- * @param {number} now
- * @param {{
- *   ip: string,
- *   readBody: (max: number) => Promise<Uint8Array>,
- *   parse: (bytes: Uint8Array) => any,
- *   auth: (bytes: Uint8Array, opts: object) => Promise<any>,
- *   ctx?: { waitUntil?: (p: Promise<any>) => void } | null,
- * }} io
+ * @param {Uint8Array | null} bytes
+ * @returns {any}
  */
-export async function routeFeedback(request, env, url, now, io) {
-  const path = url.pathname;
-  const method = request.method;
-  const ticket = request.headers.get('X-Fushi-Ticket') || '';
-  const noStore = { 'Cache-Control': 'no-store' };
-  let m;
-
-  // CI 接口：先验 token（没配 secret 时连路径是否存在都不暴露），再读请求体。
-  if (path.startsWith('/v1/ci/feedback')) {
-    requireCi(request, env);
-    if (method === 'POST' && RE.ciFixed.test(path)) {
-      return json(await ciMarkFixed(env, io.parse(await io.readBody(16 * 1024)), now), 200, noStore);
-    }
-    if (method === 'GET' && RE.ciPending.test(path)) {
-      const q = url.searchParams;
-      return json(await ciPending(env, q.get('channel'), q.get('platform'), now), 200, noStore);
-    }
-    if (method === 'POST' && RE.ciReleased.test(path)) {
-      return json(await ciMarkReleased(env, io.parse(await io.readBody(64 * 1024)), now), 200, noStore);
-    }
-    if (method === 'GET' && RE.ciBugs.test(path)) {
-      return json(await ciRepoBugList(env), 200, noStore);
-    }
-    if (method === 'POST' && RE.ciBugs.test(path)) {
-      return json(await ciRepoBugSync(env, io.parse(await io.readBody(REPO_BUG_LIMITS.bodyMaxBytes)), now), 200, noStore);
-    }
-    return null;
-  }
-
-  if (method === 'POST' && RE.submit.test(path)) {
-    const bytes = await io.readBody(16 * 1024);
-    // 带签名 = 关联账户（验签失败照常 401，别静默降成匿名）。
-    const account = request.headers.get('X-Fushi-Account') ? await io.auth(bytes, { mutating: true }) : null;
-    const origin = requestOrigin(request, account !== null);
-    const body = io.parse(bytes);
-    const install = await feedbackInstall(env, request, body, bytes, now);
-    return json(await createFeedback(env, account, io.ip, body, now, origin, install), 201, noStore);
-  }
-  if (method === 'POST' && RE.status.test(path)) {
-    const bytes = await io.readBody(16 * 1024);
-    return json(await batchStatus(env, io.parse(bytes)), 200, noStore);
-  }
-  // 「我的反馈」先于 RE.one 匹配（mine 只有 4 个字符，RE.one 要 8-16 位，本不会撞，这里显式排前）。
-  if (method === 'GET' && RE.mine.test(path)) {
-    const account = await io.auth(new Uint8Array(), {});
-    const q = url.searchParams;
-    return json(await mineList(env, account, { cursor: q.get('cursor'), limit: q.get('limit') }), 200, noStore);
-  }
-  const empty = new Uint8Array();
-  if (method === 'GET' && (m = RE.one.exec(path))) {
-    return json(await reporterView(env, await feedbackForReporter(request, env, m[1], io, empty)), 200, noStore);
-  }
-  if (method === 'POST' && (m = RE.close.exec(path))) {
-    const bytes = await io.readBody(16 * 1024);
-    const row = await feedbackForReporter(request, env, m[1], io, bytes, { mutating: true });
-    await reporterClose(env, row, now);
-    return json(await reporterView(env, await feedbackById(env, row.id)), 200, noStore);
-  }
-  if (method === 'GET' && (m = RE.attach.exec(path))) {
-    return reporterAttachmentResponse(env, await feedbackForReporter(request, env, m[1], io, empty), m[2], now);
-  }
-  if (method === 'PUT' && (m = RE.attach.exec(path))) {
-    // 补传只认 ticket：签名要覆盖整个请求体，视频没法边收边验。
-    const row = await feedbackForTicket(env, m[1], ticket);
-    // 视频 / 样本文件不走 readBody：100 MB 不整读进内存，直接流式写 R2。
-    if (m[2] === VIDEO_SLOT || FILE_SLOT_RE.test(m[2])) {
-      return json(await putStreamedAttachment(env, row, m[2], request, now, io.ip), 201, noStore);
-    }
-    const bytes = await io.readBody(ATTACHMENT_MAX_BYTES);
-    return json(await putAttachment(env, row, m[2], bytes, now), 201, noStore);
-  }
-  if (method === 'POST' && (m = RE.messages.exec(path))) {
-    const bytes = await io.readBody(16 * 1024);
-    const row = await feedbackForReporter(request, env, m[1], io, bytes, { mutating: true });
-    await addReporterMessage(env, row, io.parse(bytes), now);
-    return json(await reporterView(env, await feedbackById(env, row.id)), 201, noStore);
-  }
-  if (method === 'DELETE' && (m = RE.message.exec(path))) {
-    const bytes = await io.readBody(4 * 1024);
-    const row = await feedbackForReporter(request, env, m[1], io, bytes, { mutating: true });
-    await deleteReporterMessage(env, row, Number(m[2]), now);
-    return json(await reporterView(env, await feedbackById(env, row.id)), 200, noStore);
-  }
-
-  if ((method === 'PUT' || method === 'DELETE') && (m = RE.push.exec(path))) {
-    // 与追加说明同一凭据：本机回执带 ticket，跨设备凭账户列出的条目（没有 ticket）用账户签名。
-    const bytes = await io.readBody(4 * 1024);
-    const row = await feedbackForReporter(request, env, m[1], io, bytes, { mutating: true });
-    const body = io.parse(bytes);
-    const out = method === 'PUT'
-      ? await registerPushToken(env, row, body, now, { closed: CLOSED_STATUSES.includes(row.status) })
-      : await unregisterPushToken(env, row, body);
-    return json(out, 200, noStore);
-  }
-
-  // GET 三个与 POST …/notes 只读 / 内部批注：dev 与 triage 都可；POST …/:id（回复、改状态，反馈人可见）只认 dev。
-  if (method === 'GET' && RE.devList.test(path)) {
-    requireFeedbackViewer(await io.auth(new Uint8Array(), {}));
-    const q = url.searchParams;
-    return json(await devList(env, {
-      status: q.get('status'), cursor: q.get('cursor'), limit: q.get('limit'), q: q.get('q'),
-    }), 200, noStore);
-  }
-  if (method === 'GET' && (m = RE.devOne.exec(path))) {
-    requireFeedbackViewer(await io.auth(new Uint8Array(), {}));
-    return json(await devView(env, await feedbackById(env, m[1])), 200, noStore);
-  }
-  if (method === 'GET' && (m = RE.devAttach.exec(path))) {
-    requireFeedbackViewer(await io.auth(new Uint8Array(), {}));
-    return attachmentResponse(env, await feedbackById(env, m[1]), m[2], url.searchParams.get('view') === 'text', {
-      range: request.headers.get('Range'),
-      download: url.searchParams.get('download') === '1',
-    });
-  }
-  if (method === 'POST' && (m = RE.devOne.exec(path))) {
-    const bytes = await io.readBody(16 * 1024);
-    const dev = requireDev(await io.auth(bytes, { mutating: true }));
-    const row = await feedbackById(env, m[1]);
-    await devUpdate(env, dev, row, io.parse(bytes), now, io.ctx);
-    return json(await devView(env, await feedbackById(env, row.id)), 200, noStore);
-  }
-  if (method === 'POST' && (m = RE.devNotes.exec(path))) {
-    const bytes = await io.readBody(64 * 1024);
-    requireFeedbackViewer(await io.auth(bytes, { mutating: true }));
-    const row = await feedbackById(env, m[1]);
-    await devSaveNotes(env, row, io.parse(bytes), now);
-    return json(await devView(env, await feedbackById(env, row.id)), 200, noStore);
-  }
-  return null;
+function parseBody(bytes) {
+  return parseJsonBytes(bytes || EMPTY);
 }
 
 /** 网页处理台会话 token（Cookie 值）；库里只存 SHA-256。 */

@@ -2,8 +2,11 @@
 // 回复反馈人、改状态（反馈人可见、会推送）与处理台其余页面一律拒。另含 BUG-5493：网页处理台样本文件 f0..f2 下载 404。
 import { describe, expect, it } from 'vitest';
 import { BASE, call, lastCode, makeEnv, nextIp, pngHeader, registerUser } from './harness.js';
-import { ACCOUNT_ROLES, canViewFeedback } from '../src/feedback.js';
-import { consoleRouteAllowed } from '../src/devconsole.js';
+import { ACCOUNT_ROLES, canViewFeedback } from '../src/roles.js';
+import { routeAllowedFor } from '../src/router.js';
+import { ROUTES } from '../src/routes.js';
+
+const consoleRouteAllowed = (role, method, path) => routeAllowedFor(ROUTES, role, method, path);
 
 const NOW = Date.UTC(2026, 10, 26, 12);
 const basic = { Authorization: `Basic ${btoa('admin:pw')}` };
@@ -71,7 +74,7 @@ describe('角色表', () => {
     expect((await as(env, u, 'GET', '/v1/me')).data.role).toBe('triage');
   });
 
-  it('triage 处理台白名单只含反馈只读、批改与自己的反馈密钥', () => {
+  it('triage 处理台可走的路由（路由表 roles 字段）只含反馈只读、批改与自己的反馈密钥', () => {
     const id = 'AbCdEfGh12';
     const ok = [['GET', '/dev'], ['GET', '/dev/feedback.json'], ['GET', `/dev/f/${id}`], ['GET', `/dev/f/${id}.json`],
       ['GET', `/dev/f/${id}/a/log`], ['GET', `/dev/f/${id}/a/s0`], ['GET', `/dev/f/${id}/a/v0`], ['GET', `/dev/f/${id}/a/f2`],

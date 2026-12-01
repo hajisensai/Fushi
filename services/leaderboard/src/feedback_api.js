@@ -12,13 +12,15 @@
 //                                                       批改在这期间被别人改过 → 409 note_changed，不覆盖（批改是整段替换，
 //                                                       代理不先读就写会冲掉别人的批改）。devNote 空串 = 清除。
 //
-// 鉴权只认请求头，不读 Cookie，所以没有 CSRF 面；限流在 worker.js 按 IP 过 READ_LIMITER。
+// 鉴权只认请求头，不读 Cookie，所以没有 CSRF 面；限流与鉴权由路由表（FEEDBACK_API_ROUTES）声明、worker.js 分发器执行。
 
 import { HttpError, json, parseJsonBytes, readBodyBytes } from './util.js';
+import { ANY } from './router.js';
+import { canViewFeedback } from './roles.js';
 import { API_KEY_LIMITS, apiKeyAccount, createApiKey, listApiKeys, revokeApiKey } from './api_keys.js';
 import { cleanKeyLabel } from './decisions_api.js';
 import {
-  FEEDBACK_LIMITS, attachmentResponse, canViewFeedback, cleanDevNoteText, devList, devView, feedbackById,
+  FEEDBACK_LIMITS, attachmentResponse, cleanDevNoteText, devList, devView, feedbackById,
 } from './feedback.js';
 
 export const FEEDBACK_KEY_PREFIX = 'ffk_';
@@ -68,13 +70,6 @@ export function revokeFeedbackKey(env, account, keyId, now) {
   return revokeApiKey(env, FEEDBACK_KEY_KIND, account, keyId, now);
 }
 
-/**
- * @param {string} path
- * @returns {boolean}
- */
-export function isFeedbackApiPath(path) {
-  return path === FEEDBACK_API_PREFIX || path.startsWith(`${FEEDBACK_API_PREFIX}/`);
-}
 
 /** 只在批改仍是读到的那一份时才写（dev_note IS ?4：两边都可为 NULL）。 */
 const SAVE_NOTE_IF_UNCHANGED_SQL = `UPDATE feedback SET dev_note = ?2, dev_note_at = ?3
@@ -120,15 +115,25 @@ async function readJson(request, max) {
 }
 
 /**
- * /v1/agent/feedback/** 的路由。worker.js 已过限流。
+ * /v1/agent/feedback/** 的路由挂载点：整棵子树同一组属性（读限流、反馈密钥、不缓存），分发器在调到
+ * 这里之前已验过密钥。
+ * @type {ReadonlyArray<import('./router.js').Route>}
+ */
+export const FEEDBACK_API_ROUTES = Object.freeze([
+  {
+    method: ANY, path: new RegExp(`^${FEEDBACK_API_PREFIX}(/.*)?$`), limiter: 'read', cache: 'none', auth: 'feedbackKey',
+    doc: '反馈 JSON API（本文件头）', handler: (c) => routeFeedbackApi(c.request, c.env, c.url, c.now),
+  },
+]);
+
+/**
  * @param {Request} request
  * @param {object} env
  * @param {URL} url
  * @param {number} now
  * @returns {Promise<Response>}
  */
-export async function routeFeedbackApi(request, env, url, now) {
-  await apiKeyAccount(env, FEEDBACK_KEY_KIND, request, now);
+async function routeFeedbackApi(request, env, url, now) {
   const path = url.pathname;
   const method = request.method;
   const noStore = { 'Cache-Control': 'private, no-store' };
@@ -163,4 +168,14 @@ export async function routeFeedbackApi(request, env, url, now) {
     return json({ ok: true, ...(await saveNoteIfUnchanged(env, row, body.devNote, body.base, now)) }, 200, noStore);
   }
   throw new HttpError(404, 'not_found');
+}
+
+/**
+ * Bearer 反馈密钥 → 账户（credentials.js feedbackKey）。
+ * @param {object} env
+ * @param {Request} request
+ * @param {number} now
+ */
+export function feedbackKeyAccount(env, request, now) {
+  return apiKeyAccount(env, FEEDBACK_KEY_KIND, request, now);
 }
