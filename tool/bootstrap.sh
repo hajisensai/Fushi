@@ -2,13 +2,13 @@
 set -euo pipefail
 
 # One-command setup for a fresh checkout. Collapses the manual pre-build steps
-# (flutter pub get -> apply pub-cache patches) into a single entry point so
+# (patched pub packages -> flutter pub get) into a single entry point so
 # "git clone + tool/bootstrap.sh + flutter build" works.
 #
 # Use this when you are NOT going through `melos bootstrap` (which runs the same
-# follow-up steps via its post hook). CI invokes `flutter pub get` +
-# `ci/apply-patches.sh` + the .github/actions/gen-i18n action directly and
-# does not need this wrapper.
+# steps via its pre / post hooks). CI invokes `ci/apply-patches.sh` +
+# `flutter pub get` + the .github/actions/gen-i18n action directly and does not
+# need this wrapper.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -24,15 +24,18 @@ else
   python tool/vendored_binaries.py fetch
 fi
 
+# Before pub get: the root pubspec overrides the patched packages with paths
+# under .dart_tool/fushi_patched/ that this links (fushi/tool/patched_pub.dart);
+# it also applies the Flutter SDK patches. The pub cache is not written.
+echo "==> Patched packages + Flutter SDK patches"
+bash ci/apply-patches.sh
+
 echo "==> flutter pub get (fushi/)"
 (cd fushi && flutter pub get)
 
 # Packages outside the workspace resolution (the analyzer plugin): list and
 # reasons in the script.
 bash tool/pub_get_standalone.sh
-
-echo "==> Applying pub-cache patches"
-bash ci/apply-patches.sh
 
 # fushi/lib/i18n/strings.g.dart is not tracked: generate it from the i18n json
 # (stamped, a no-op when nothing changed).

@@ -7,7 +7,9 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dist_snapshot.dart';
-import '../../tool/test_flow/dist_workers.dart';
+import '../../tool/sched/sched_remote_ssh.dart' show schedPushRefspecs;
+import '../../tool/sched/sched_work.dart' show SchedSnapshot;
+import '../../tool/sched/sched_worker_config.dart' show kDistBaseRef;
 
 Future<String> _git(
   Directory repo,
@@ -89,7 +91,15 @@ void main() {
         'push',
         '--progress',
         worker.path,
-        ...distPushRefspecs(s, runId),
+        ...schedPushRefspecs(
+          SchedSnapshot(
+            repoRoot: repo.path,
+            commit: s.commit,
+            base: s.base,
+            tree: s.tree,
+          ),
+          runId,
+        ),
       ], workingDirectory: repo.path);
       expect(r.exitCode, 0, reason: '${r.stderr}');
       // What the run's `finish` does.

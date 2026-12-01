@@ -279,14 +279,16 @@ class MangaOcrFilePageCache implements OcrPageCache {
     if (pageIndex < 0 || pageIndex >= pageNames.length) {
       return null;
     }
-    final File file = _fileFor(pageIndex);
-    if (!file.existsSync()) {
-      return null;
-    }
     try {
+      // 不在锁外先 existsSync：那一下探测会让同一刻写这页的替换失败（BUG-5651）。
+      final String? source = await readAtomicallyWrittenTextFileIfExists(
+        _fileFor(pageIndex),
+      );
+      if (source == null) {
+        return null;
+      }
       final Map<String, dynamic> json =
-          jsonDecode(await readAtomicallyWrittenTextFile(file))
-              as Map<String, dynamic>;
+          jsonDecode(source) as Map<String, dynamic>;
       final FileStat stat = await pageFiles[pageIndex].stat();
       if (json['source_path'] != pageNames[pageIndex] ||
           json['source_size'] != stat.size ||

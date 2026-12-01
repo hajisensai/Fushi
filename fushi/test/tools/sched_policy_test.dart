@@ -1,0 +1,1841 @@
+// Contract of the compute scheduler's placement policy (tool/sched/
+// sched_policy.dart): feasibility, fairness, best slot, hold-back, batch
+// size, memory reservation, speculation, ETA and never-placeable reasons.
+// See docs/specs/2026-11-30-compute-scheduler-redesign.md §3.3.
+
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/sched/sched_model.dart';
+import '../../tool/sched/sched_policy.dart';
+import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+import '../../tool/test_flow/heavy_budget.dart' show kLightSlotBase;
+
+const String _flutter = '3.50.0';
+const int _now = 1000000000000;
+const int _sec = 1000000;
+
+SchedNode _local({
+  int slots = 3,
+  int lightSlots = 2,
+  int? memBudgetMb = 40000,
+  double speed = 1.0,
+  Set<String> capabilities = const <String>{},
+  int foreignBookedMb = 0,
+  int foreignSlots = 0,
+}) => SchedNode(
+  name: kSchedLocalNode,
+  platform: DistPlatform.windows,
+  capabilities: capabilities,
+  slots: slots,
+  lightSlots: lightSlots,
+  memBudgetMb: memBudgetMb,
+  speed: speed,
+  foreignBookedMb: foreignBookedMb,
+  foreignSlots: foreignSlots,
+);
+
+SchedNode _remote(
+  String name, {
+  DistPlatform platform = DistPlatform.linux,
+  int slots = 2,
+  double speed = 1.0,
+  bool healthy = true,
+  String? flutterVersion = _flutter,
+  Set<String> capabilities = const <String>{},
+  Set<String> cannotPrepare = const <String>{},
+  Map<int, String> warm = const <int, String>{},
+  Set<int> busySlots = const <int>{},
+}) => SchedNode(
+  name: name,
+  platform: platform,
+  capabilities: capabilities,
+  slots: slots,
+  speed: speed,
+  healthy: healthy,
+  unhealthyWhy: healthy ? null : 'unreachable',
+  flutterVersion: flutterVersion,
+  cannotPrepare: cannotPrepare,
+  warm: warm,
+  busySlots: busySlots,
+);
+
+SchedUnit _u(
+  int id,
+  int weightMs, {
+  Set<DistPlatform>? platforms,
+  Set<String> capabilities = const <String>{},
+}) => SchedUnit(
+  id: id,
+  path: 'test/s${id}_test.dart',
+  weightMs: weightMs,
+  platforms: platforms,
+  capabilities: capabilities,
+);
+
+List<SchedUnit> _units(int count, int weightMs, {int from = 1}) => <SchedUnit>[
+  for (int i = 0; i < count; i++) _u(from + i, weightMs),
+];
+
+SchedJob _job(
+  String id, {
+  SchedJobKind kind = SchedJobKind.test,
+  int submittedUs = 0,
+  List<SchedUnit> pending = const <SchedUnit>[],
+  int running = 0,
+  int runningSpeculative = 0,
+  bool localAllowed = true,
+  bool remoteAllowed = false,
+  Set<String>? nodes,
+  Map<String, Set<int>> avoid = const <String, Set<int>>{},
+  int localMemMb = 2000,
+  bool light = false,
+  String? worktreeExclusive,
+  String? prepareKey,
+  int? blockedSinceUs,
+  List<SchedUnit> runningUnits = const <SchedUnit>[],
+}) => SchedJob(
+  id: id,
+  session: 's-$id',
+  kind: kind,
+  submittedUs: submittedUs,
+  pending: pending,
+  running: running,
+  runningSpeculative: runningSpeculative,
+  localAllowed: localAllowed,
+  remoteAllowed: remoteAllowed,
+  nodes: nodes,
+  avoid: avoid,
+  localMemMb: localMemMb,
+  light: light,
+  worktreeExclusive: worktreeExclusive == null
+      ? null
+      : SchedWorktree.of(worktreeExclusive),
+  flutterVersion: _flutter,
+  prepareKey: prepareKey,
+  blockedSinceUs: blockedSinceUs,
+  runningUnits: runningUnits,
+);
+
+SchedRunning _run(
+  String task,
+  String job,
+  String node,
+  int slot, {
+  List<int> units = const <int>[999],
+  int memMb = 2000,
+  int startedUs = _now,
+  required int estMs,
+  bool light = false,
+  String? worktreeExclusive,
+  String? duplicateOf,
+}) => SchedRunning(
+  task: task,
+  job: job,
+  node: node,
+  slot: slot,
+  units: units,
+  memMb: memMb,
+  startedUs: startedUs,
+  estMs: estMs,
+  light: light,
+  worktreeExclusive: worktreeExclusive == null
+      ? null
+      : SchedWorktree.of(worktreeExclusive),
+  duplicateOf: duplicateOf,
+);
+
+SchedWorld _world(
+  List<SchedNode> nodes,
+  List<SchedJob> jobs, {
+  List<SchedRunning> running = const <SchedRunning>[],
+  int nowUs = _now,
+}) => SchedWorld(nowUs: nowUs, nodes: nodes, jobs: jobs, running: running);
+
+/// A single-unit build job only remote nodes may run.
+SchedJob _remoteOne(
+  String id,
+  int weightMs, {
+  Set<DistPlatform>? platforms,
+  Set<String> capabilities = const <String>{},
+  Map<String, Set<int>> avoid = const <String, Set<int>>{},
+  Set<String>? nodes,
+  String? prepareKey,
+}) => _job(
+  id,
+  kind: SchedJobKind.build,
+  pending: <SchedUnit>[
+    _u(1, weightMs, platforms: platforms, capabilities: capabilities),
+  ],
+  localAllowed: false,
+  remoteAllowed: true,
+  avoid: avoid,
+  nodes: nodes,
+  prepareKey: prepareKey,
+);
+
+Set<String> _nodesOf(List<SchedPlacement> ps) => <String>{
+  for (final SchedPlacement p in ps) p.node,
+};
+
+void main() {
+  group('feasibility', () {
+    test('schedFeasibleNodes: who may get a job snapshot ahead '
+        '(the prefetch set)', () {
+      final List<SchedNode> nodes = <SchedNode>[
+        _local(),
+        _remote('ok'),
+        _remote('old', flutterVersion: '3.47.6'),
+        _remote('down', healthy: false),
+        _remote('nopub', cannotPrepare: const <String>{'pk'}),
+        _remote('mac', platform: DistPlatform.macos),
+        _remote('busy', slots: 1),
+      ];
+      final SchedJob job = _job(
+        'j',
+        pending: <SchedUnit>[
+          _u(
+            1,
+            1000,
+            platforms: const <DistPlatform>{
+              DistPlatform.windows,
+              DistPlatform.linux,
+            },
+          ),
+        ],
+        remoteAllowed: true,
+        prepareKey: 'pk',
+      );
+      // Slots taken do not matter: only whether the job may ever go there.
+      expect(schedFeasibleNodes(job, nodes), <String>{
+        kSchedLocalNode,
+        'ok',
+        'busy',
+      });
+      expect(
+        schedFeasibleNodes(
+          _job(
+            'k',
+            pending: _units(1, 1000),
+            remoteAllowed: true,
+            nodes: const <String>{'ok'},
+          ),
+          nodes,
+        ),
+        <String>{'ok'},
+      );
+      expect(
+        schedFeasibleNodes(_job('l', pending: _units(1, 1000)), nodes),
+        <String>{kSchedLocalNode},
+        reason: 'remote not allowed: no snapshot to push anywhere',
+      );
+    });
+
+    test('unit platforms pin it to matching nodes', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[
+            _local(),
+            _remote('linux'),
+            _remote('mac', platform: DistPlatform.macos),
+          ],
+          <SchedJob>[
+            _job(
+              'J',
+              remoteAllowed: true,
+              pending: <SchedUnit>[
+                _u(1, 1000, platforms: <DistPlatform>{DistPlatform.macos}),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(ps.single.node, 'mac');
+    });
+
+    test('unit capabilities need a node that has them', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[
+            _remote('a'),
+            _remote('b', capabilities: <String>{'chrome'}),
+          ],
+          <SchedJob>[
+            _remoteOne('J', 1000, capabilities: <String>{'chrome'}),
+          ],
+        ),
+      );
+      expect(ps.single.node, 'b');
+    });
+
+    test('unhealthy nodes take nothing', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[
+            _remote('a', healthy: false),
+            _remote('b', healthy: false),
+          ],
+          <SchedJob>[_remoteOne('J', 1000)],
+        ),
+      );
+      expect(ps, isEmpty);
+    });
+
+    test('remote Flutter version must equal the job\'s, unknown excluded', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[
+            _remote('a', flutterVersion: '3.49.0'),
+            _remote('b', flutterVersion: null),
+            _remote('c'),
+          ],
+          <SchedJob>[_remoteOne('J', 1000)],
+        ),
+      );
+      expect(ps.single.node, 'c');
+    });
+
+    test('a node that failed to prepare the key is skipped', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[
+            _remote('a', cannotPrepare: <String>{'k1'}),
+            _remote('b'),
+          ],
+          <SchedJob>[_remoteOne('J', 1000, prepareKey: 'k1')],
+        ),
+      );
+      expect(ps.single.node, 'b');
+    });
+
+    test('avoided units do not go back to that node', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_remote('a'), _remote('b')],
+          <SchedJob>[
+            _remoteOne(
+              'J',
+              1000,
+              avoid: <String, Set<int>>{
+                'a': <int>{1},
+              },
+            ),
+          ],
+        ),
+      );
+      expect(ps.single.node, 'b');
+    });
+
+    test('job.nodes limits the nodes', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_remote('a', speed: 0.1), _remote('b')],
+          <SchedJob>[
+            _remoteOne('J', 1000, nodes: <String>{'b'}),
+          ],
+        ),
+      );
+      expect(ps.single.node, 'b');
+    });
+
+    test('localAllowed / remoteAllowed gate local and remote nodes', () {
+      final List<SchedNode> nodes = <SchedNode>[
+        _local(speed: 0.1),
+        _remote('a'),
+      ];
+      final SchedJob remoteOnly = _remoteOne('R', 1000);
+      expect(
+        schedPlace(_world(nodes, <SchedJob>[remoteOnly])).single.node,
+        'a',
+      );
+      final SchedJob localOnly = _job(
+        'L',
+        kind: SchedJobKind.build,
+        pending: <SchedUnit>[_u(1, 1000)],
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(speed: 5), _remote('a')],
+            <SchedJob>[localOnly],
+          ),
+        ).single.node,
+        kSchedLocalNode,
+      );
+    });
+
+    test('local memory budget: running + new booking must fit', () {
+      final List<SchedRunning> running = <SchedRunning>[
+        _run('x', 'X', kSchedLocalNode, 0, memMb: 8000, estMs: 60000),
+      ];
+      final List<SchedNode> nodes = <SchedNode>[_local(memBudgetMb: 10000)];
+      expect(
+        schedPlace(
+          _world(nodes, <SchedJob>[
+            _job('big', pending: <SchedUnit>[_u(1, 1000)], localMemMb: 4000),
+          ], running: running),
+        ),
+        isEmpty,
+      );
+      expect(
+        schedPlace(
+          _world(nodes, <SchedJob>[
+            _job('small', pending: <SchedUnit>[_u(1, 1000)], localMemMb: 2000),
+          ], running: running),
+        ).single.memMb,
+        2000,
+      );
+    });
+
+    test('an idle node always admits one task, even over budget', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(memBudgetMb: 40000)],
+          <SchedJob>[
+            _job('a', pending: <SchedUnit>[_u(1, 1000)], localMemMb: 50000),
+            _job(
+              'b',
+              submittedUs: 1,
+              pending: <SchedUnit>[_u(1, 1000)],
+              localMemMb: 50000,
+            ),
+          ],
+        ),
+      );
+      expect(ps.length, 1);
+      expect(ps.single.job, 'a');
+    });
+
+    test('foreign bookings and slots count as taken (and end idleness)', () {
+      final SchedJob j = _job(
+        'J',
+        pending: <SchedUnit>[_u(1, 1000)],
+        localMemMb: 2000,
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(memBudgetMb: 10000, foreignBookedMb: 9000)],
+            <SchedJob>[j],
+          ),
+        ),
+        isEmpty,
+      );
+      expect(
+        schedPlace(
+          _world(<SchedNode>[_local(slots: 3, foreignSlots: 3)], <SchedJob>[j]),
+        ),
+        isEmpty,
+      );
+      final SchedJob huge = _job(
+        'H',
+        pending: <SchedUnit>[_u(1, 1000)],
+        localMemMb: 50000,
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(memBudgetMb: 40000, foreignSlots: 1)],
+            <SchedJob>[huge],
+          ),
+        ),
+        isEmpty,
+        reason: 'a foreign holder makes the node not idle',
+      );
+      expect(
+        schedPlace(
+          _world(<SchedNode>[_local(slots: 3, foreignSlots: 2)], <SchedJob>[j]),
+        ).single.slot,
+        0,
+      );
+    });
+
+    test('worktreeExclusive local tasks of one worktree never overlap', () {
+      final List<SchedRunning> running = <SchedRunning>[
+        _run(
+          'x',
+          'X',
+          kSchedLocalNode,
+          0,
+          estMs: 60000,
+          worktreeExclusive: 'A',
+        ),
+      ];
+      final List<SchedNode> nodes = <SchedNode>[_local(), _remote('r')];
+      SchedJob build(String id, String wx, {bool remote = false}) => _job(
+        id,
+        kind: SchedJobKind.build,
+        pending: <SchedUnit>[_u(1, 1000)],
+        worktreeExclusive: wx,
+        remoteAllowed: remote,
+      );
+      expect(
+        schedPlace(
+          _world(nodes, <SchedJob>[build('a', 'A')], running: running),
+        ),
+        isEmpty,
+      );
+      expect(
+        schedPlace(
+          _world(nodes, <SchedJob>[build('b', 'B')], running: running),
+        ).single.node,
+        kSchedLocalNode,
+      );
+      expect(
+        schedPlace(
+          _world(nodes, <SchedJob>[
+            build('c', 'A', remote: true),
+          ], running: running),
+        ).single.node,
+        'r',
+        reason: 'remote runs do not touch this worktree',
+      );
+    });
+
+    test('one checkout spelled two ways is one worktree (2026-11-30: a '
+        r'lease sent D:\..., a job D:/..., and both wrote build/)', () {
+      final String root = Directory.systemTemp.createTempSync('sched-wx-').path;
+      addTearDown(() => Directory(root).deleteSync(recursive: true));
+      final String back = Platform.isWindows
+          ? root.replaceAll('/', r'\')
+          : root;
+      final String slash = '${root.replaceAll(r'\', '/')}/';
+      expect(SchedWorktree.of(back), SchedWorktree.of(slash));
+      if (Platform.isWindows) {
+        expect(SchedWorktree.of(back.toUpperCase()), SchedWorktree.of(slash));
+      }
+      final SchedWorld w = _world(
+        <SchedNode>[_local(slots: 4)],
+        <SchedJob>[
+          _job(
+            'job',
+            pending: <SchedUnit>[_u(1, 1000)],
+            worktreeExclusive: slash,
+          ),
+        ],
+        running: <SchedRunning>[
+          _run(
+            't1',
+            'lease',
+            kSchedLocalNode,
+            0,
+            estMs: 600000,
+            worktreeExclusive: back,
+          ),
+        ],
+      );
+      expect(schedPlace(w), isEmpty);
+    });
+
+    test('light jobs take a light lane first, then a regular slot', () {
+      final SchedJob analyze = _job(
+        'An',
+        kind: SchedJobKind.analyze,
+        pending: <SchedUnit>[_u(1, 60000)],
+        light: true,
+      );
+      final SchedPlacement lane = schedPlace(
+        _world(<SchedNode>[_local()], <SchedJob>[analyze]),
+      ).single;
+      expect(lane.light, isTrue);
+      expect(lane.slot, kLightSlotBase);
+      final List<SchedRunning> lanesFull = <SchedRunning>[
+        _run('l0', 'X', kSchedLocalNode, kLightSlotBase, estMs: 1, light: true),
+        _run(
+          'l1',
+          'X',
+          kSchedLocalNode,
+          kLightSlotBase + 1,
+          estMs: 1,
+          light: true,
+        ),
+      ];
+      final SchedPlacement regular = schedPlace(
+        _world(<SchedNode>[_local()], <SchedJob>[analyze], running: lanesFull),
+      ).single;
+      expect(regular.light, isFalse);
+      expect(regular.slot, 0);
+    });
+
+    test('non-light jobs never use light lanes', () {
+      final List<SchedRunning> regularFull = <SchedRunning>[
+        for (int i = 0; i < 3; i++)
+          _run('r$i', 'X', kSchedLocalNode, i, estMs: 60000),
+      ];
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local()],
+            <SchedJob>[
+              _job('J', pending: <SchedUnit>[_u(1, 1000)]),
+            ],
+            running: regularFull,
+          ),
+        ),
+        isEmpty,
+      );
+    });
+  });
+
+  group('fairness', () {
+    test('the job with fewer running batches goes first', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local()],
+          <SchedJob>[
+            _job('A', pending: <SchedUnit>[_u(1, 10000)], running: 2),
+            _job('B', submittedUs: 5, pending: _units(10, 10000)),
+          ],
+          running: <SchedRunning>[
+            _run('a0', 'A', kSchedLocalNode, 0, estMs: 60000),
+            _run('a1', 'A', kSchedLocalNode, 1, estMs: 60000),
+          ],
+        ),
+      );
+      expect(ps.single.job, 'B');
+    });
+
+    test('then the least pending weight', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 1)],
+          <SchedJob>[
+            _job('A', pending: <SchedUnit>[_u(1, 100000)]),
+            _job('B', submittedUs: 1, pending: <SchedUnit>[_u(1, 10000)]),
+          ],
+        ),
+      );
+      expect(ps.single.job, 'B');
+    });
+
+    test('then the earliest submission', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 1)],
+          <SchedJob>[
+            _job('A', submittedUs: 9, pending: <SchedUnit>[_u(1, 10000)]),
+            _job('B', submittedUs: 1, pending: <SchedUnit>[_u(1, 10000)]),
+          ],
+        ),
+      );
+      expect(ps.single.job, 'B');
+    });
+
+    test('a big job does not starve a later small one', () {
+      // Freed slot while the big job holds one: the newcomer gets it.
+      final List<SchedPlacement> freed = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 2)],
+          <SchedJob>[
+            _job('big', pending: _units(50, 10000), running: 1),
+            _job('late', submittedUs: 100, pending: _units(60, 10000)),
+          ],
+          running: <SchedRunning>[
+            _run('b0', 'big', kSchedLocalNode, 0, estMs: 60000),
+          ],
+        ),
+      );
+      expect(freed.single.job, 'late');
+      // From scratch on four slots the two interleave.
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 4)],
+          <SchedJob>[
+            _job('big', pending: _units(100, 10000)),
+            _job(
+              'small',
+              submittedUs: 100,
+              pending: _units(3, 10000, from: 500),
+            ),
+          ],
+        ),
+      );
+      expect(ps.length, 4);
+      expect(ps[0].job, 'small', reason: 'less pending weight');
+      expect(ps[1].job, 'big');
+      expect(ps.where((SchedPlacement p) => p.job == 'small').length, 2);
+    });
+  });
+
+  group('best slot', () {
+    test('earliest finish: faster node wins', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_remote('a', speed: 1.0), _remote('b', speed: 0.5)],
+          <SchedJob>[_remoteOne('J', 100000)],
+        ),
+      );
+      expect(ps.single.node, 'b');
+      expect(ps.single.estMs, 50000 + kSchedColdPrepareMs);
+    });
+
+    test('a warm slot saves the cold prepare and is preferred', () {
+      const SchedWorldExtras extras = SchedWorldExtras(
+        jobCommit: <String, String>{'J': 'c1'},
+      );
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[
+            _remote('a'),
+            _remote('b', warm: <int, String>{1: 'c1'}),
+          ],
+          <SchedJob>[_remoteOne('J', 100000)],
+        ),
+        extras: extras,
+      );
+      expect(ps.single.node, 'b');
+      expect(ps.single.slot, 1);
+      expect(ps.single.estMs, 100000);
+    });
+
+    test('local comes last for remote-allowed test jobs on a tie', () {
+      const SchedWorldExtras extras = SchedWorldExtras(
+        jobCommit: <String, String>{'T': 'c1', 'B': 'c1'},
+      );
+      final List<SchedNode> nodes = <SchedNode>[
+        _local(),
+        _remote('zeta', warm: <int, String>{0: 'c1', 1: 'c1'}),
+      ];
+      final List<SchedPlacement> testJob = schedPlace(
+        _world(nodes, <SchedJob>[
+          _job('T', remoteAllowed: true, pending: <SchedUnit>[_u(1, 100000)]),
+        ]),
+        extras: extras,
+      );
+      expect(testJob.single.node, 'zeta');
+      final List<SchedPlacement> buildJob = schedPlace(
+        _world(nodes, <SchedJob>[
+          _job(
+            'B',
+            kind: SchedJobKind.build,
+            remoteAllowed: true,
+            pending: <SchedUnit>[_u(1, 100000)],
+          ),
+        ]),
+        extras: extras,
+      );
+      expect(buildJob.single.node, kSchedLocalNode, reason: 'ties by name');
+    });
+  });
+
+  group('hold back', () {
+    const SchedWorldExtras extras = SchedWorldExtras(
+      jobCommit: <String, String>{'J': 'c'},
+    );
+    List<SchedNode> nodes() => <SchedNode>[
+      _remote('fast', slots: 1, speed: 0.25, warm: <int, String>{0: 'c'}),
+      _remote('slow', slots: 1, warm: <int, String>{0: 'c'}),
+    ];
+
+    test('a single unit waits for a busy node that would finish earlier', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          nodes(),
+          <SchedJob>[_remoteOne('J', 100000)],
+          running: <SchedRunning>[_run('x', 'X', 'fast', 0, estMs: 10000)],
+        ),
+        extras: extras,
+      );
+      expect(ps, isEmpty);
+    });
+
+    test('it starts now when waiting would not pay', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          nodes(),
+          <SchedJob>[_remoteOne('J', 100000)],
+          running: <SchedRunning>[_run('x', 'X', 'fast', 0, estMs: 90000)],
+        ),
+        extras: extras,
+      );
+      expect(ps.single.node, 'slow');
+    });
+
+    group('only this scheduler\'s own task estimates are waited for '
+        '(2026-11-30: a one-suite job held back six minutes for a node '
+        'another run kept busy)', () {
+      // One Windows-only suite: this machine (free, slow) or wight-win
+      // (fast, warm).
+      SchedJob one({String? prepareKey}) => _job(
+        'J',
+        pending: <SchedUnit>[
+          _u(1, 60000, platforms: <DistPlatform>{DistPlatform.windows}),
+        ],
+        remoteAllowed: true,
+        prepareKey: prepareKey,
+      );
+      SchedNode win({
+        int slots = 1,
+        Set<int> busySlots = const <int>{},
+        bool healthy = true,
+        Set<String> cannotPrepare = const <String>{},
+      }) => _remote(
+        'wight-win',
+        platform: DistPlatform.windows,
+        slots: slots,
+        speed: 0.25,
+        warm: <int, String>{for (int i = 0; i < slots; i++) i: 'c'},
+        busySlots: busySlots,
+        healthy: healthy,
+        cannotPrepare: cannotPrepare,
+      );
+
+      test('a run of ours about to end there is worth waiting for', () {
+        final List<SchedPlacement> ps = schedPlace(
+          _world(
+            <SchedNode>[_local(slots: 1), win()],
+            <SchedJob>[one()],
+            running: <SchedRunning>[
+              _run('x', 'X', 'wight-win', 0, estMs: 10000),
+            ],
+          ),
+          extras: extras,
+        );
+        expect(ps, isEmpty);
+      });
+
+      test('a slot someone else holds (busy) is not: it runs here now', () {
+        final List<SchedPlacement> ps = schedPlace(
+          _world(
+            <SchedNode>[
+              _local(slots: 1),
+              win(busySlots: <int>{0}),
+            ],
+            <SchedJob>[one()],
+          ),
+          extras: extras,
+        );
+        expect(ps.single.node, kSchedLocalNode);
+      });
+
+      test('nor is a node that is unhealthy or failed to prepare the job, '
+          'whatever of ours runs there', () {
+        for (final SchedNode n in <SchedNode>[
+          win(healthy: false),
+          win(cannotPrepare: <String>{'pk'}),
+        ]) {
+          final List<SchedPlacement> ps = schedPlace(
+            _world(
+              <SchedNode>[_local(slots: 1), n],
+              <SchedJob>[one(prepareKey: 'pk')],
+              running: <SchedRunning>[
+                _run('x', 'X', 'wight-win', 0, estMs: 10000),
+              ],
+            ),
+            extras: extras,
+          );
+          expect(ps.single.node, kSchedLocalNode, reason: n.unhealthyWhy);
+        }
+      });
+
+      test('a busy slot is never taken; a run of ours on another slot of the '
+          'node is still waited for', () {
+        final List<SchedPlacement> free = schedPlace(
+          _world(
+            <SchedNode>[
+              _local(slots: 1),
+              win(slots: 2, busySlots: <int>{0}),
+            ],
+            <SchedJob>[one()],
+          ),
+          extras: extras,
+        );
+        expect(free.single.node, 'wight-win');
+        expect(free.single.slot, 1);
+        final List<SchedPlacement> held = schedPlace(
+          _world(
+            <SchedNode>[
+              _local(slots: 1),
+              win(slots: 2, busySlots: <int>{0}),
+            ],
+            <SchedJob>[one()],
+            running: <SchedRunning>[
+              _run('x', 'X', 'wight-win', 1, estMs: 10000),
+            ],
+          ),
+          extras: extras,
+        );
+        expect(held, isEmpty);
+      });
+
+      test('the ETA does not count on a busy slot freeing', () {
+        final SchedJob j = _job(
+          'J',
+          pending: one().pending,
+          localAllowed: false,
+          remoteAllowed: true,
+        );
+        expect(
+          schedEta(
+            _world(
+              <SchedNode>[
+                win(busySlots: <int>{0}),
+              ],
+              <SchedJob>[j],
+            ),
+            'J',
+            extras: extras,
+          ),
+          isNull,
+        );
+      });
+    });
+
+    test('jobs with more than one unit do not hold back', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          nodes(),
+          <SchedJob>[
+            _job(
+              'J',
+              localAllowed: false,
+              remoteAllowed: true,
+              pending: <SchedUnit>[_u(1, 100000), _u(2, 100000)],
+            ),
+          ],
+          running: <SchedRunning>[_run('x', 'X', 'fast', 0, estMs: 10000)],
+        ),
+        extras: extras,
+      );
+      expect(ps.single.node, 'slow');
+    });
+  });
+
+  group('batch size', () {
+    const SchedWorldExtras extras = SchedWorldExtras(
+      jobCommit: <String, String>{'J': 'c'},
+    );
+
+    List<SchedPlacement> placeOnMac({
+      required double macSpeed,
+      required bool alsoRunningElsewhere,
+    }) => schedPlace(
+      _world(
+        <SchedNode>[
+          _remote(
+            'mac',
+            platform: DistPlatform.macos,
+            slots: 1,
+            speed: macSpeed,
+            warm: <int, String>{0: 'c'},
+          ),
+          _remote('linux', slots: 1, warm: <int, String>{0: 'c'}),
+        ],
+        <SchedJob>[
+          _job(
+            'J',
+            localAllowed: false,
+            remoteAllowed: true,
+            pending: _units(24, 10000),
+            running: alsoRunningElsewhere ? 1 : 0,
+          ),
+        ],
+        running: <SchedRunning>[
+          if (alsoRunningElsewhere) _run('j0', 'J', 'linux', 0, estMs: 300000),
+          if (!alsoRunningElsewhere) _run('x', 'X', 'linux', 0, estMs: 300000),
+        ],
+      ),
+      extras: extras,
+    );
+
+    test('more participating nodes: smaller batches', () {
+      // 240 s eligible; alone: half of it; next to an equal node: a quarter.
+      expect(
+        placeOnMac(
+          macSpeed: 1.0,
+          alsoRunningElsewhere: false,
+        ).single.units.length,
+        12,
+      );
+      expect(
+        placeOnMac(
+          macSpeed: 1.0,
+          alsoRunningElsewhere: true,
+        ).single.units.length,
+        6,
+      );
+    });
+
+    test('faster node: a bigger share', () {
+      // share = (1/f) / (1 + 1/f): f 0.5 -> 2/3 (80 s), f 2.0 -> 1/3 (40 s).
+      final SchedPlacement fast = placeOnMac(
+        macSpeed: 0.5,
+        alsoRunningElsewhere: true,
+      ).single;
+      expect(fast.units.length, 8);
+      expect(fast.estMs, 40000);
+      expect(
+        placeOnMac(
+          macSpeed: 2.0,
+          alsoRunningElsewhere: true,
+        ).single.units.length,
+        4,
+      );
+    });
+
+    test('pinned first, heaviest first, at least one unit', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 1)],
+          <SchedJob>[
+            _job(
+              'J',
+              pending: <SchedUnit>[
+                _u(1, 1000),
+                _u(2, 2000000),
+                _u(3, 500, platforms: <DistPlatform>{DistPlatform.windows}),
+              ],
+            ),
+          ],
+        ),
+      );
+      // Budget is capped at 4 min: the pinned unit, then the over-budget
+      // heavy one is skipped, then the small one.
+      expect(ps.single.units, <int>[3, 1]);
+      final List<SchedPlacement> heavy = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 1)],
+          <SchedJob>[
+            _job('J', pending: <SchedUnit>[_u(2, 2000000), _u(4, 1900000)]),
+          ],
+        ),
+      );
+      expect(heavy.single.units, <int>[2]);
+    });
+  });
+
+  group('memory reservation', () {
+    List<SchedPlacement> place(int blockedForUs) => schedPlace(
+      _world(
+        <SchedNode>[_local(memBudgetMb: 10000)],
+        <SchedJob>[
+          _job(
+            'R',
+            pending: _units(10, 10000),
+            localMemMb: 6000,
+            blockedSinceUs: _now - blockedForUs,
+          ),
+          _job(
+            'S',
+            submittedUs: 10,
+            pending: <SchedUnit>[_u(1, 1000)],
+            localMemMb: 3000,
+          ),
+        ],
+        running: <SchedRunning>[
+          _run('x', 'X', kSchedLocalNode, 0, memMb: 6000, estMs: 600000),
+        ],
+      ),
+    );
+
+    test('blocked past kSchedReserveAfter: others keep its share free', () {
+      expect(place(kSchedReserveAfter.inMicroseconds + _sec), isEmpty);
+    });
+
+    test('blocked for less: others may go ahead', () {
+      expect(place(kSchedReserveAfter.inMicroseconds - _sec).single.job, 'S');
+    });
+
+    test('the clock starts at the first memory block and runs on', () {
+      expect(
+        schedBlockedSince(previousUs: null, memoryBlocked: false, nowUs: _now),
+        isNull,
+      );
+      final int? first = schedBlockedSince(
+        previousUs: null,
+        memoryBlocked: true,
+        nowUs: _now,
+      );
+      expect(first, _now);
+      // Small jobs took the slots first: the reason is "slots busy" for a
+      // round, the clock is not reset (else a stream of small jobs starves
+      // the big one forever).
+      expect(
+        schedBlockedSince(
+          previousUs: first,
+          memoryBlocked: false,
+          nowUs: _now + 60 * _sec,
+        ),
+        first,
+      );
+      expect(
+        schedBlockedSince(
+          previousUs: first,
+          memoryBlocked: true,
+          nowUs: _now + 120 * _sec,
+        ),
+        first,
+      );
+    });
+
+    test('a job booking more than the whole budget drains, then runs', () {
+      SchedWorld world(List<SchedRunning> running) => _world(
+        <SchedNode>[_local(memBudgetMb: 10000)],
+        <SchedJob>[
+          _job(
+            'R',
+            pending: <SchedUnit>[_u(1, 10000)],
+            localMemMb: 12000,
+            blockedSinceUs: _now - 10 * 60 * _sec,
+          ),
+          _job(
+            'S',
+            submittedUs: 10,
+            pending: <SchedUnit>[_u(2, 1000)],
+            localMemMb: 1000,
+          ),
+        ],
+        running: running,
+      );
+      // Reserving: nothing else starts while anything still runs.
+      expect(
+        schedPlace(
+          world(<SchedRunning>[
+            _run('x', 'X', kSchedLocalNode, 0, memMb: 1000, estMs: 600000),
+          ]),
+        ),
+        isEmpty,
+      );
+      // Drained: it runs alone.
+      expect(schedPlace(world(<SchedRunning>[])).single.job, 'R');
+    });
+
+    test('the reserving job itself starts when its memory frees', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(memBudgetMb: 10000)],
+          <SchedJob>[
+            _job(
+              'R',
+              pending: <SchedUnit>[_u(1, 10000)],
+              localMemMb: 6000,
+              blockedSinceUs: _now - 10 * 60 * _sec,
+            ),
+          ],
+          running: <SchedRunning>[
+            _run('x', 'X', kSchedLocalNode, 0, memMb: 3000, estMs: 600000),
+          ],
+        ),
+      );
+      expect(ps.single.job, 'R');
+    });
+  });
+
+  group('speculation', () {
+    const SchedWorldExtras extras = SchedWorldExtras(
+      jobCommit: <String, String>{'T': 'c', 'O': 'c'},
+    );
+    final SchedUnit tailUnit = _u(1, 300000);
+
+    SchedWorld tail({
+      double macSpeed = 0.5,
+      int startedAgoMs = 10000,
+      int estMs = 300000,
+      List<SchedRunning> extra = const <SchedRunning>[],
+      List<SchedJob> others = const <SchedJob>[],
+      List<SchedNode> moreNodes = const <SchedNode>[],
+      List<SchedUnit>? runningUnits,
+      SchedJobKind kind = SchedJobKind.analyze,
+    }) => _world(
+      <SchedNode>[
+        _remote('linux', slots: 1, warm: <int, String>{0: 'c'}),
+        _remote(
+          'mac',
+          platform: DistPlatform.macos,
+          slots: 1,
+          speed: macSpeed,
+          warm: <int, String>{0: 'c'},
+        ),
+        ...moreNodes,
+      ],
+      <SchedJob>[
+        _job(
+          'T',
+          kind: kind,
+          localAllowed: false,
+          remoteAllowed: true,
+          running: 1 + extra.length,
+          runningSpeculative: extra.length,
+          runningUnits: runningUnits ?? <SchedUnit>[tailUnit],
+        ),
+        ...others,
+      ],
+      running: <SchedRunning>[
+        _run(
+          't1',
+          'T',
+          'linux',
+          0,
+          units: <int>[1],
+          startedUs: _now - startedAgoMs * 1000,
+          estMs: estMs,
+        ),
+        ...extra,
+      ],
+    );
+
+    test('only jobs whose verdict is a function of their snapshot get '
+        'copies: a test batch never (a copy passing first would hide the '
+        "original's red or hang; review of #4694)", () {
+      for (final SchedJobKind k in SchedJobKind.values) {
+        expect(
+          schedPlace(tail(kind: k), extras: extras).isNotEmpty,
+          schedKindSpeculates(k),
+          reason: k.name,
+        );
+      }
+      expect(schedKindSpeculates(SchedJobKind.test), isFalse);
+      expect(schedKindSpeculates(SchedJobKind.itest), isFalse);
+      expect(schedKindSpeculates(SchedJobKind.analyze), isTrue);
+      expect(schedKindSpeculates(SchedJobKind.build), isTrue);
+    });
+
+    test('a long tail task gets a copy on a faster free node', () {
+      final SchedPlacement p = schedPlace(tail(), extras: extras).single;
+      expect(p.duplicateOf, 't1');
+      expect(p.node, 'mac');
+      expect(p.units, <int>[1]);
+      expect(p.estMs, 150000);
+    });
+
+    test('a straggler far past its estimate gets a copy (2026-11-30: a '
+        'local batch estimated at ~2 min ran 923 s while self-mac sat idle, '
+        'because "overdue" read as "ends now")', () {
+      // A compile check weighing 100 s on the loaded local machine, running
+      // for 600 s; the Mac is free (cold: + 20 s).
+      final List<SchedUnit> batch = _units(25, 4000);
+      final SchedWorld w = _world(
+        <SchedNode>[
+          _local(),
+          _remote('self-mac', platform: DistPlatform.macos, slots: 2),
+        ],
+        <SchedJob>[
+          _job(
+            'J',
+            kind: SchedJobKind.build,
+            remoteAllowed: true,
+            running: 1,
+            runningUnits: batch,
+          ),
+        ],
+        running: <SchedRunning>[
+          _run(
+            't1',
+            'J',
+            kSchedLocalNode,
+            0,
+            units: <int>[for (final SchedUnit u in batch) u.id],
+            startedUs: _now - 600 * _sec,
+            estMs: 100000,
+          ),
+        ],
+      );
+      final SchedPlacement p = schedPlace(w).single;
+      expect(p.duplicateOf, 't1');
+      expect(p.node, 'self-mac');
+      expect(p.units.length, 25);
+      // The ETA stays optimistic: the overdue task ends now.
+      final SchedRunning r = w.running.single;
+      expect(schedExpectedEndUs(r, _now), _now + 600 * _sec);
+      expect(
+        schedExpectedEndUs(r, r.startedUs + 120 * _sec),
+        r.startedUs + 150 * _sec,
+        reason: 'a little over its estimate: ends by 1.5 x estimate',
+      );
+      expect(
+        schedExpectedEndUs(r, r.startedUs + 50 * _sec),
+        r.startedUs + 100 * _sec,
+      );
+    });
+
+    test('schedLiveSpeed: a running batch slower than the measured speed '
+        'corrects it at once', () {
+      expect(schedLiveSpeed(1.0, const <({int ranMs, int weightMs})>[]), 1.0);
+      expect(
+        schedLiveSpeed(1.0, const <({int ranMs, int weightMs})>[
+          (ranMs: 923000, weightMs: 100000),
+          (ranMs: 10000, weightMs: 100000),
+        ]),
+        closeTo(9.23, 1e-9),
+      );
+      expect(
+        schedLiveSpeed(2.0, const <({int ranMs, int weightMs})>[
+          (ranMs: 50000, weightMs: 100000),
+        ]),
+        2.0,
+        reason: 'a batch still within the measured pace says nothing',
+      );
+    });
+
+    test('not when the task is nearly done', () {
+      expect(
+        schedPlace(tail(startedAgoMs: 220000), extras: extras),
+        isEmpty,
+        reason: '80 s left < kSchedSpeculateMinMs',
+      );
+    });
+
+    test('not when the copy would not gain enough', () {
+      expect(schedPlace(tail(macSpeed: 0.9), extras: extras), isEmpty);
+    });
+
+    test('at most one copy per task; never copies of copies', () {
+      expect(
+        schedPlace(
+          tail(
+            moreNodes: <SchedNode>[
+              _remote('pc', slots: 1, speed: 0.3, warm: <int, String>{0: 'c'}),
+            ],
+            extra: <SchedRunning>[
+              _run(
+                'c1',
+                'T',
+                'pc',
+                0,
+                units: <int>[1],
+                startedUs: _now - 10000000,
+                estMs: 600000,
+                duplicateOf: 't1',
+              ),
+            ],
+          ),
+          extras: extras,
+        ),
+        isEmpty,
+      );
+      // A lone copy (its original ended elsewhere in the books) is not copied.
+      final SchedWorld onlyCopy = _world(
+        <SchedNode>[
+          _remote('linux', slots: 1),
+          _remote('mac', slots: 1, speed: 0.1),
+        ],
+        <SchedJob>[
+          _job(
+            'T',
+            kind: SchedJobKind.analyze,
+            localAllowed: false,
+            remoteAllowed: true,
+            running: 1,
+            runningSpeculative: 1,
+            runningUnits: <SchedUnit>[tailUnit],
+          ),
+        ],
+        running: <SchedRunning>[
+          _run(
+            'c1',
+            'T',
+            'linux',
+            0,
+            units: <int>[1],
+            estMs: 600000,
+            duplicateOf: 't0',
+          ),
+        ],
+      );
+      expect(schedPlace(onlyCopy), isEmpty);
+    });
+
+    test('not while the job still has pending units', () {
+      final SchedWorld w = tail();
+      final SchedWorld pending = _world(w.nodes, <SchedJob>[
+        _job(
+          'T',
+          kind: SchedJobKind.analyze,
+          localAllowed: false,
+          remoteAllowed: true,
+          running: 1,
+          pending: <SchedUnit>[
+            _u(2, 1000, platforms: <DistPlatform>{DistPlatform.windows}),
+          ],
+          runningUnits: <SchedUnit>[tailUnit],
+        ),
+      ], running: w.running);
+      expect(schedPlace(pending, extras: extras), isEmpty);
+    });
+
+    test('not on a slot another job could use', () {
+      // O is held back (a busy faster node frees soon) but could use mac.
+      final List<SchedPlacement> ps = schedPlace(
+        tail(
+          moreNodes: <SchedNode>[
+            _remote('fast', slots: 1, speed: 0.1, warm: <int, String>{0: 'c'}),
+          ],
+          extra: const <SchedRunning>[],
+          others: <SchedJob>[_remoteOne('O', 100000)],
+        ),
+        extras: extras,
+      );
+      expect(ps.where((SchedPlacement p) => p.job == 'O'), isNotEmpty);
+      final List<SchedPlacement> held = schedPlace(
+        _world(
+          <SchedNode>[
+            ...tail().nodes,
+            _remote('fast', slots: 1, speed: 0.1, warm: <int, String>{0: 'c'}),
+          ],
+          <SchedJob>[...tail().jobs, _remoteOne('O', 100000)],
+          running: <SchedRunning>[
+            ...tail().running,
+            _run('z', 'Z', 'fast', 0, estMs: 5000),
+          ],
+        ),
+        extras: extras,
+      );
+      expect(held, isEmpty, reason: 'O waits for fast; mac stays O\'s');
+    });
+
+    test('never on the same node, never without unit facts', () {
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_remote('linux', slots: 2)],
+            tail().jobs,
+            running: tail().running,
+          ),
+          extras: extras,
+        ),
+        isEmpty,
+      );
+      expect(
+        schedPlace(tail(runningUnits: const <SchedUnit>[]), extras: extras),
+        isEmpty,
+      );
+    });
+  });
+
+  group('schedEta', () {
+    test('null when it can start now', () {
+      final SchedWorld w = _world(
+        <SchedNode>[_local()],
+        <SchedJob>[
+          _job('J', pending: <SchedUnit>[_u(1, 1000)]),
+        ],
+      );
+      expect(schedEta(w, 'J'), isNull);
+    });
+
+    test('waits for the running task to end', () {
+      final SchedWorld w = _world(
+        <SchedNode>[_local(slots: 1)],
+        <SchedJob>[
+          _job('J', pending: <SchedUnit>[_u(1, 1000)]),
+        ],
+        running: <SchedRunning>[
+          _run(
+            'x',
+            'X',
+            kSchedLocalNode,
+            0,
+            startedUs: _now - 30 * _sec,
+            estMs: 60000,
+          ),
+        ],
+      );
+      expect(schedEta(w, 'J'), const Duration(seconds: 30));
+    });
+
+    test('an overdue task is taken to end now', () {
+      final SchedWorld w = _world(
+        <SchedNode>[_local(slots: 1)],
+        <SchedJob>[
+          _job('J', pending: <SchedUnit>[_u(1, 1000)]),
+        ],
+        running: <SchedRunning>[
+          _run(
+            'x',
+            'X',
+            kSchedLocalNode,
+            0,
+            startedUs: _now - 120 * _sec,
+            estMs: 60000,
+          ),
+        ],
+      );
+      expect(schedEta(w, 'J'), Duration.zero);
+    });
+
+    test('counts the jobs placed before it', () {
+      final SchedWorld w = _world(
+        <SchedNode>[_local(slots: 1)],
+        <SchedJob>[
+          _job('A', pending: <SchedUnit>[_u(1, 50000)]),
+          _job('B', submittedUs: 1, pending: <SchedUnit>[_u(1, 20000)]),
+        ],
+        running: <SchedRunning>[
+          _run('x', 'X', kSchedLocalNode, 0, estMs: 10000),
+        ],
+      );
+      expect(schedEta(w, 'A'), const Duration(seconds: 30));
+      expect(schedEta(w, 'B'), const Duration(seconds: 10));
+    });
+
+    test('null when no node can ever serve it', () {
+      final SchedWorld w = _world(
+        <SchedNode>[_local()],
+        <SchedJob>[
+          _job(
+            'J',
+            pending: <SchedUnit>[
+              _u(1, 1000, platforms: <DistPlatform>{DistPlatform.macos}),
+            ],
+          ),
+        ],
+      );
+      expect(schedEta(w, 'J'), isNull);
+    });
+
+    test('null when foreign holders block forever and nothing runs', () {
+      final SchedWorld w = _world(
+        <SchedNode>[_local(slots: 2, foreignSlots: 2)],
+        <SchedJob>[
+          _job('J', pending: <SchedUnit>[_u(1, 1000)]),
+        ],
+      );
+      expect(schedEta(w, 'J'), isNull);
+    });
+
+    test('null for an unknown job', () {
+      expect(
+        schedEta(_world(<SchedNode>[_local()], const <SchedJob>[]), 'nope'),
+        isNull,
+      );
+    });
+  });
+
+  group('schedNeverPlaceable', () {
+    final SchedUnit macOnly = _u(
+      1,
+      1000,
+      platforms: <DistPlatform>{DistPlatform.macos},
+    );
+
+    test('a platform no node has', () {
+      final String? why = schedNeverPlaceable(
+        _job('J', remoteAllowed: true),
+        macOnly,
+        <SchedNode>[_local(), _remote('linux')],
+      );
+      expect(why, contains('platform'));
+      expect(why, contains('test/s1_test.dart'));
+    });
+
+    test('health, unknown Flutter and failed prepares are not forever', () {
+      expect(
+        schedNeverPlaceable(
+          _job('J', remoteAllowed: true, prepareKey: 'k'),
+          macOnly,
+          <SchedNode>[
+            _remote(
+              'mac',
+              platform: DistPlatform.macos,
+              healthy: false,
+              flutterVersion: null,
+              cannotPrepare: <String>{'k'},
+            ),
+          ],
+        ),
+        isNull,
+      );
+    });
+
+    test('a wrong Flutter version, avoid and job limits are', () {
+      final SchedNode mac = _remote('mac', platform: DistPlatform.macos);
+      expect(
+        schedNeverPlaceable(
+          _job('J', remoteAllowed: true),
+          macOnly,
+          <SchedNode>[
+            _remote('mac', platform: DistPlatform.macos, flutterVersion: '1.0'),
+          ],
+        ),
+        contains('Flutter'),
+      );
+      expect(
+        schedNeverPlaceable(
+          _job(
+            'J',
+            remoteAllowed: true,
+            avoid: <String, Set<int>>{
+              'mac': <int>{1},
+            },
+          ),
+          macOnly,
+          <SchedNode>[mac],
+        ),
+        contains('avoided'),
+      );
+      expect(
+        schedNeverPlaceable(_job('J'), macOnly, <SchedNode>[mac]),
+        contains('remote not allowed'),
+      );
+      expect(
+        schedNeverPlaceable(
+          _job('J', remoteAllowed: true, nodes: <String>{'other'}),
+          macOnly,
+          <SchedNode>[mac],
+        ),
+        isNotNull,
+      );
+      expect(
+        schedNeverPlaceable(
+          _job('J', remoteAllowed: true),
+          macOnly,
+          <SchedNode>[mac],
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('schedUnitOutlet: the one judgment of a way out', () {
+    final SchedUnit linuxOnly = _u(
+      1,
+      1000,
+      platforms: <DistPlatform>{DistPlatform.linux},
+    );
+
+    test('open while a healthy node may take it, slots taken or not', () {
+      expect(
+        schedUnitOutlet(_job('J', remoteAllowed: true), linuxOnly, <SchedNode>[
+          _local(),
+          _remote('linux'),
+        ]).open,
+        isTrue,
+      );
+    });
+
+    test('never once the only possible node failed it (the 2026-11-30 '
+        'stuck unit), and noNode tells that apart from nothing configured', () {
+      final SchedOutlet failed = schedUnitOutlet(
+        _job(
+          'J',
+          remoteAllowed: true,
+          avoid: <String, Set<int>>{
+            'linux': <int>{1},
+          },
+        ),
+        linuxOnly,
+        <SchedNode>[
+          _local(),
+          _remote('mac', platform: DistPlatform.macos),
+          _remote('linux'),
+        ],
+      );
+      expect(failed.never, contains('linux: avoided'));
+      expect(failed.never, contains('local: platform windows'));
+      expect(failed.noNode, isFalse);
+
+      final SchedOutlet none = schedUnitOutlet(
+        _job('J', remoteAllowed: true),
+        linuxOnly,
+        <SchedNode>[_local(), _remote('mac', platform: DistPlatform.macos)],
+      );
+      expect(none.never, isNotNull);
+      expect(none.noNode, isTrue);
+    });
+
+    test('noNode only when the config has no node for the unit at all: a '
+        'Linux node barred for this job (Flutter mismatch, no snapshot so '
+        'remote not allowed, left out by --workers) is not "no node"', () {
+      final List<SchedNode> withLinux = <SchedNode>[
+        _local(),
+        _remote('linux', flutterVersion: '3.49.0'),
+      ];
+      // Flutter 3.49.0 on the Linux node, the job pins 3.50.0.
+      final SchedOutlet mismatch = schedUnitOutlet(
+        _job('J', remoteAllowed: true),
+        linuxOnly,
+        withLinux,
+      );
+      expect(mismatch.never, contains('linux: Flutter 3.49.0'));
+      expect(mismatch.noNode, isFalse);
+      // The snapshot could not be made: remote not allowed.
+      final SchedOutlet noSnapshot = schedUnitOutlet(
+        _job('J'),
+        linuxOnly,
+        <SchedNode>[_local(), _remote('linux')],
+      );
+      expect(noSnapshot.never, contains('linux: remote not allowed'));
+      expect(noSnapshot.noNode, isFalse);
+      // --workers=local leaves the Linux node out.
+      final SchedOutlet excluded = schedUnitOutlet(
+        _job('J', remoteAllowed: true, nodes: <String>{kSchedLocalNode}),
+        linuxOnly,
+        <SchedNode>[_local(), _remote('linux')],
+      );
+      expect(excluded.never, contains('linux: not in job nodes'));
+      expect(excluded.noNode, isFalse);
+      expect(schedNoConfiguredNode(linuxOnly, <SchedNode>[_local()]), isTrue);
+      expect(
+        schedNoConfiguredNode(
+          _u(2, 1000, capabilities: <String>{'golden'}),
+          <SchedNode>[_local(), _remote('linux')],
+        ),
+        isTrue,
+      );
+    });
+
+    test('stalled while every possible node is unhealthy, cannot prepare, '
+        'or unavailable; open again when one is not', () {
+      final SchedJob j = _job('J', remoteAllowed: true, prepareKey: 'k');
+      expect(
+        schedUnitOutlet(j, linuxOnly, <SchedNode>[
+          _local(),
+          _remote('a', healthy: false),
+          _remote('b', cannotPrepare: <String>{'k'}),
+          _remote('c', busySlots: <int>{0, 1}),
+        ]).stalled,
+        allOf(
+          contains('a: unhealthy'),
+          contains('b: cannot prepare k'),
+          contains('c: every slot busy'),
+        ),
+      );
+      expect(
+        schedUnitOutlet(j, linuxOnly, <SchedNode>[_local(), _remote('c')]).open,
+        isTrue,
+      );
+    });
+  });
+
+  group('scenarios: local 3 slots 40 GB + mac 2 + linux 2', () {
+    const SchedWorldExtras extras = SchedWorldExtras(
+      jobCommit: <String, String>{'T': 'c', 'T2': 'c'},
+    );
+    List<SchedNode> nodes() => <SchedNode>[
+      _local(capabilities: <String>{'itest'}),
+      _remote(
+        'mac',
+        platform: DistPlatform.macos,
+        speed: 0.6,
+        warm: <int, String>{0: 'c', 1: 'c'},
+      ),
+      _remote('linux', speed: 0.9, warm: <int, String>{0: 'c', 1: 'c'}),
+    ];
+
+    void expectSane(SchedWorld w, List<SchedPlacement> ps) {
+      final Map<String, int> perNode = <String, int>{};
+      int localMem = 0;
+      for (final SchedPlacement p in ps) {
+        if (!p.light) perNode[p.node] = (perNode[p.node] ?? 0) + 1;
+        if (p.node == kSchedLocalNode) localMem += p.memMb;
+      }
+      for (final SchedNode n in w.nodes) {
+        expect(perNode[n.name] ?? 0, lessThanOrEqualTo(n.slots));
+      }
+      expect(localMem, lessThanOrEqualTo(40000));
+      final Map<String, Set<int>> seen = <String, Set<int>>{};
+      for (final SchedPlacement p in ps) {
+        final Set<int> s = seen.putIfAbsent(p.job, () => <int>{});
+        for (final int id in p.units) {
+          expect(s.add(id), isTrue, reason: 'unit $id of ${p.job} twice');
+        }
+      }
+    }
+
+    test('a remote-allowed test run fills the remote slots first', () {
+      final SchedWorld w = _world(nodes(), <SchedJob>[
+        _job(
+          'T',
+          remoteAllowed: true,
+          pending: _units(200, 5000),
+          localMemMb: 4000,
+        ),
+      ]);
+      final List<SchedPlacement> ps = schedPlace(w, extras: extras);
+      expectSane(w, ps);
+      expect(_nodesOf(ps.take(4).toList()), <String>{'mac', 'linux'});
+      expect(ps.first.node, 'mac', reason: 'fastest first');
+    });
+
+    test('mixed submissions land where they belong', () {
+      final SchedWorld w = _world(nodes(), <SchedJob>[
+        _job(
+          'An',
+          kind: SchedJobKind.analyze,
+          pending: <SchedUnit>[_u(1, 120000)],
+          light: true,
+          localMemMb: 8000,
+        ),
+        _job(
+          'B',
+          kind: SchedJobKind.build,
+          submittedUs: 1,
+          pending: <SchedUnit>[_u(1, 300000)],
+          worktreeExclusive: 'wt1',
+          localMemMb: 6000,
+        ),
+        _job(
+          'I',
+          kind: SchedJobKind.itest,
+          submittedUs: 2,
+          pending: <SchedUnit>[
+            _u(1, 60000, capabilities: <String>{'itest'}),
+            _u(2, 60000, capabilities: <String>{'itest'}),
+          ],
+          localMemMb: 3000,
+        ),
+        _job(
+          'T',
+          submittedUs: 3,
+          remoteAllowed: true,
+          pending: _units(60, 10000),
+          localMemMb: 4000,
+        ),
+      ]);
+      final List<SchedPlacement> ps = schedPlace(w, extras: extras);
+      expectSane(w, ps);
+      final SchedPlacement an = ps.firstWhere(
+        (SchedPlacement p) => p.job == 'An',
+      );
+      expect(an.light, isTrue);
+      expect(
+        ps
+            .where((SchedPlacement p) => p.job == 'I')
+            .map((SchedPlacement p) => p.node)
+            .toSet(),
+        <String>{kSchedLocalNode},
+      );
+      expect(
+        ps.where((SchedPlacement p) => p.job == 'I').length,
+        2,
+        reason: 'both itest files run side by side',
+      );
+      expect(
+        ps.singleWhere((SchedPlacement p) => p.job == 'B').node,
+        kSchedLocalNode,
+      );
+      final List<SchedPlacement> t = <SchedPlacement>[
+        for (final SchedPlacement p in ps)
+          if (p.job == 'T') p,
+      ];
+      expect(t.length, 4);
+      expect(_nodesOf(t), <String>{'mac', 'linux'});
+    });
+
+    test('local busy, remotes idle: test batches go remote, none wait', () {
+      final SchedWorld w = _world(
+        nodes(),
+        <SchedJob>[
+          _job(
+            'T2',
+            remoteAllowed: true,
+            pending: _units(40, 10000),
+            localMemMb: 4000,
+          ),
+          _job('L', submittedUs: 1, pending: _units(5, 10000, from: 100)),
+        ],
+        running: <SchedRunning>[
+          for (int i = 0; i < 3; i++)
+            _run('b$i', 'X', kSchedLocalNode, i, estMs: 600000),
+        ],
+      );
+      final List<SchedPlacement> ps = schedPlace(w, extras: extras);
+      expect(ps.length, 4);
+      expect(ps.every((SchedPlacement p) => p.job == 'T2'), isTrue);
+      expect(_nodesOf(ps), <String>{'mac', 'linux'});
+      // The local-only job waits for the earliest local slot.
+      expect(schedEta(w, 'L', extras: extras), const Duration(minutes: 10));
+    });
+  });
+}

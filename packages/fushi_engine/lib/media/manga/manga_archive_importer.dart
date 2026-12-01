@@ -1205,7 +1205,7 @@ abstract final class MangaArchiveImporter {
       opened = null;
       final String extractionPath =
           probeDir ??
-          (ownedExtraction = Directory.systemTemp.createTempSync(
+          (ownedExtraction = createScratchTempSync(
             'fushi_manga_epub_probe_',
           )).path;
       // BUG-3845：spine 直接是 SVG 内容文档（每页 `<svg><image>`）的漫画，默认

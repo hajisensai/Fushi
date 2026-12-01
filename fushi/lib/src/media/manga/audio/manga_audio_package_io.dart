@@ -1,6 +1,6 @@
 /// 有声漫画导出包的读写底层：错误类型、取消令牌、在独立 isolate 里流式写包 / 解包。
 ///
-/// 写包与解包都在 `Isolate.spawn` 起的工作 isolate 里跑（几百 MB 的页图与音频不能占住
+/// 写包与解包都在 `runIsolateJob` 起的工作 isolate 里跑（几百 MB 的页图与音频不能占住
 /// UI isolate），进度按字节经 [SendPort] 回传；取消 = 直接杀掉工作 isolate，再由调用方
 /// 删掉半成品（写包写的是 `<目标>.part`，解包解在调用方独占的暂存目录里）。zip 条目
 /// 一律流式（`native_zip.dart`：原生 zlib / CRC，任何时刻只有一个读块在内存里）。

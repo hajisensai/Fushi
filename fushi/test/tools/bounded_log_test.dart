@@ -1,0 +1,69 @@
+// The state-directory logs grow through one capped append
+// (tool/test_flow/bounded_log.dart): tasks.jsonl used to have no cap at all
+// while daemon.log and history.jsonl each carried their own (2026-11-30).
+
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/test_flow/bounded_log.dart';
+
+void main() {
+  test('appends whole lines; past the cap keeps the newer half', () {
+    final Directory dir = Directory.systemTemp.createTempSync('bounded-log-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final File f = File('${dir.path}/x.jsonl');
+    for (int i = 0; i < 100; i++) {
+      appendBoundedLog(f, '{"i":$i}\n', maxBytes: 400);
+      expect(f.lengthSync(), lessThanOrEqualTo(400 + 10));
+    }
+    final List<String> lines = f.readAsLinesSync();
+    expect(lines.last, '{"i":99}');
+    // Cut at a line start: every line is whole.
+    for (final String l in lines) {
+      expect(l, matches(RegExp(r'^\{"i":\d+\}$')));
+    }
+    expect(lines.length, lessThan(100));
+  });
+
+  test('state-directory logs append through appendBoundedLog only', () {
+    // Every `FileMode.append` under tool/ is the capped append itself, a lock
+    // file opened in append mode (never written), or a log of one run's own
+    // directory (bounded by the run).
+    const Set<String> perRunLogs = <String>{
+      // .codex-test/dist/<runId>/run.log, batches.jsonl, <what>.<node>.log
+      'tool/sched/sched_dist_job.dart',
+    };
+    final List<String> offenders = <String>[];
+    int seen = 0;
+    for (final FileSystemEntity e in Directory(
+      'tool',
+    ).listSync(recursive: true)) {
+      if (e is! File || !e.path.endsWith('.dart')) continue;
+      final String path = e.path.replaceAll(r'\', '/');
+      if (path == 'tool/test_flow/bounded_log.dart') continue;
+      final List<String> lines = e.readAsLinesSync();
+      for (int i = 0; i < lines.length; i++) {
+        if (!lines[i].contains('FileMode.append')) continue;
+        seen++;
+        final String after = lines
+            .sublist(i, (i + 12).clamp(0, lines.length))
+            .join('\n');
+        final bool lockFile =
+            lines[i].contains('openSync(mode: FileMode.append)') &&
+            after.contains('lockSync');
+        if (lockFile || perRunLogs.contains(path)) continue;
+        offenders.add('$path:${i + 1}: ${lines[i].trim()}');
+      }
+    }
+    expect(seen, greaterThan(0), reason: 'the scan found nothing to judge');
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          'a log under the heavy / scheduler state directory must grow through '
+          'appendBoundedLog (tool/test_flow/bounded_log.dart), or it grows '
+          'without bound',
+    );
+  });
+}

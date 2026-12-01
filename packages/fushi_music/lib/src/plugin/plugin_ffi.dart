@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
@@ -460,7 +461,7 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
     final Isolate isolate;
     final SendPort send;
     try {
-      isolate = await Isolate.spawn<SendPort>(
+      isolate = await spawnOwnedIsolate<SendPort>(
         _main,
         replies.sendPort,
         debugName: _name,

@@ -658,11 +658,13 @@ Object _metaTypeIn(String dir) {
 /// 引擎 isolate 的宿主侧客户端（每个宿主 isolate 一个，惰性启动）。
 ///
 /// 生命周期：
-/// * 第一条命令时 `Isolate.spawn`，之后常驻；启动后先送配置（库路径、过滤器缓存
+/// * 第一条命令时起 isolate（[spawnOwnedIsolate]），之后常驻；启动后先送配置（库路径、过滤器缓存
 ///   目录、变形表、变形标签译文）与要补发的 spec。
 /// * 回信端口只在有命令在等时 `keepIsolateAlive`，空闲时不拖住宿主 isolate 退出。
 /// * [shutdown]：未开始的查词作废，停掉 isolate（引擎随之销毁）。
 /// * 引擎 isolate 意外退出：在等的命令以错误结束，下一条命令重新拉起并补发 spec。
+/// * 宿主 isolate 退出（没调 [shutdown]）：引擎 isolate 跟着退出（[spawnOwnedIsolate]）。宿主不一定与进程
+///   同寿：`dart test` 每个测试文件一个 isolate、跑完 kill，不绑的话引擎 isolate 连同整个 isolate 组留在进程里。
 /// * 热重启 / 进程退出：VM 连同引擎 isolate 一起收掉。
 class _EngineClient {
   _EngineClient() {
@@ -804,7 +806,8 @@ class _EngineClient {
     final Completer<SendPort> started = _starting = Completer<SendPort>();
     final RawReceivePort port = _port = RawReceivePort(_onMessage);
     port.keepIsolateAlive = true;
-    Isolate.spawn<SendPort>(
+    // 客户端按 isolate 各一份，没 [shutdown] 时常驻到所有者退出为止。
+    spawnOwnedIsolate<SendPort>(
       _dictEngineMain,
       port.sendPort,
       debugName: kDictEngineIsolateName,

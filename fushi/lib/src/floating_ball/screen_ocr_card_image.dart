@@ -32,6 +32,7 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart' show SystemOcrTextLine;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show MiningImageCrop, MiningMosaicRegion, MiningRequestOverrides;
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/manga/manga_page_crop.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression;
@@ -302,7 +303,7 @@ Future<({String path, Directory dir})?> writeScreenOcrCardImage(
       mosaic: mosaic,
     );
     if (cropped == null) return null;
-    dir = await Directory.systemTemp.createTemp('fushi_screen_ocr_card_');
+    dir = await createScratchTemp('fushi_screen_ocr_card_');
     // 扩展名跟着真实编码走：两个 Anki 后端都按扩展名推导媒体类型。
     final File out = File(p.join(dir.path, 'card.${cropped.extension}'));
     await out.writeAsBytes(cropped.bytes, flush: true);

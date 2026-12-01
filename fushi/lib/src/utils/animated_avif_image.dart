@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
@@ -73,6 +74,15 @@ class FushiAnimatedAvifImage extends StatefulWidget {
   State<FushiAnimatedAvifImage> createState() => _FushiAnimatedAvifImageState();
 }
 
+/// [FushiAnimatedAvifImage] 的 State 给测试的观察点：帧在后台 isolate 与引擎里真异步地
+/// 解，测试要等「下一帧已解好、等着按时长换上」这个状态，而不是按固定的真实时长去猜它
+/// 该好了（机器一忙就猜错）。经 `tester.state(find.byType(FushiAnimatedAvifImage))` 取。
+@visibleForTesting
+abstract interface class FushiAnimatedAvifImageProbe {
+  /// 下一帧已经解好，到时长就换上。
+  bool get debugNextFrameReady;
+}
+
 /// [FushiAnimatedAvifImage] 解不开文件（不是 AVIF / 坏图）或原生侧报错。
 class FushiAnimatedAvifException implements Exception {
   const FushiAnimatedAvifException(this.path, this.message);
@@ -85,7 +95,8 @@ class FushiAnimatedAvifException implements Exception {
 }
 
 class _FushiAnimatedAvifImageState extends State<FushiAnimatedAvifImage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin
+    implements FushiAnimatedAvifImageProbe {
   late final Ticker _ticker = createTicker(_onTick);
   final Key _visibilityKey = UniqueKey();
 
@@ -113,6 +124,9 @@ class _FushiAnimatedAvifImageState extends State<FushiAnimatedAvifImage>
   bool _visible = true;
   bool _tickerEnabled = true;
   bool _motionEnabled = true;
+
+  @override
+  bool get debugNextFrameReady => _next != null;
 
   @override
   void didChangeDependencies() {
@@ -494,7 +508,7 @@ class _AvifWorker {
     // 各自在自己的 zone 里接 Future 的回调。
     Zone.root.run(() {
       _receive = RawReceivePort(_onMessage, 'fushi-avif-reply');
-      Isolate.spawn<SendPort>(
+      spawnOwnedIsolate<SendPort>(
         _avifWorkerMain,
         _receive.sendPort,
         debugName: 'fushi-avif',

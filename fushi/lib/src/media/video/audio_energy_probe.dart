@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTempSync;
 import 'package:fushi_engine/media/video/strm_file.dart'
     show lacksLocalMediaFile;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -256,7 +257,7 @@ Duration audioEnergyProbeTimeoutForBytes(int sizeBytes) {
 /// ——波形视图按段懒抽就是 `startMs = 段起点, limitMs = 段长`。
 ///
 /// 超时复用 [subtitleExtractTimeoutForBytes]（按容器字节数放大，BUG-104 同范式）。
-/// 逐帧行经 `ametadata` 的 `file=` 写进 [Directory.systemTemp] 下的临时文件（五端都可写：
+/// 逐帧行经 `ametadata` 的 `file=` 写进专属临时根下的临时文件（五端都可写：
 /// 桌面是系统临时目录，Android / iOS 是 app 缓存目录），读完即删；文件没有逐帧行时回退
 /// 解析 stderr。失败 / 超时 / 两路都空一律返回空列表（优雅降级），并 `debugPrint` 诊断，
 /// 空包络会让上层自动对轴按置信门控降级，**不**错误平移。
@@ -287,7 +288,7 @@ Future<List<double>> extractAudioEnergyEnvelope({
       : null;
   Directory? tempDir;
   try {
-    tempDir = Directory.systemTemp.createTempSync('fushi_audio_energy_');
+    tempDir = createScratchTempSync('fushi_audio_energy_');
     final File metadataFile = File(
       '${tempDir.path}${Platform.pathSeparator}rms.txt',
     );

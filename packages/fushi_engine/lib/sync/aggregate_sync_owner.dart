@@ -91,7 +91,7 @@ final class AggregateSyncOwner {
     final ReceivePort exit = ReceivePort('$kAggregateSyncOwnerDebugName/exit');
     final Isolate isolate;
     try {
-      isolate = await Isolate.spawn<(SendPort, DriftIsolate)>(
+      isolate = await spawnOwnedIsolate<(SendPort, DriftIsolate)>(
         _ownerMain,
         (replies.sendPort, connection),
         debugName: kAggregateSyncOwnerDebugName,
