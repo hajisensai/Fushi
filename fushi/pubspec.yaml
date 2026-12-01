@@ -263,6 +263,10 @@ dev_dependencies:
   # 的补丁真的打上了（file 路径不得百分号编码）。flutter_local_notifications
   # 的传递依赖，声明只为测试 import。
   flutter_local_notifications_windows: ^2.0.1
+  # 动画时长门控守卫（test/helpers/motion_gate_scan.dart）用未解析 AST 按词法
+  # 作用域解析标识符（parseString）；版本跟随 workspace 里代码生成器解出的那一版，
+  # 升大版本时一起改 AST 访问（ClassNamePart / FormalParameterDefaultClause 等）。
+  analyzer: ^13.3.0
   dependency_validator: ^3.0.0
   flutter_lints: ^2.0.1
   flutter_native_splash: ^2.2.8

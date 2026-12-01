@@ -527,6 +527,9 @@ class _FushiSearchViewConfig {
   final FushiSearchViewMode mode;
 }
 
+/// MD3 搜索视图从搜索栏展开到全屏的时长（M3 规范的 SearchView 展开节奏）。
+const Duration _kSearchViewOpenDuration = Duration(milliseconds: 500);
+
 class _FushiSearchViewRoute extends PopupRoute<String> {
   _FushiSearchViewRoute({
     required this.capturedThemes,
@@ -557,16 +560,16 @@ class _FushiSearchViewRoute extends PopupRoute<String> {
   Color? get barrierColor => null;
 
   @override
-  Duration get transitionDuration {
-    if (!motionEnabled) return Duration.zero;
-    return appleFade?.duration ?? const Duration(milliseconds: 500);
-  }
+  Duration get transitionDuration => fushiRouteMotionDuration(
+    this,
+    appleFade?.duration ?? _kSearchViewOpenDuration,
+  );
 
   @override
-  Duration get reverseTransitionDuration {
-    if (!motionEnabled) return Duration.zero;
-    return appleFade?.duration ?? FushiMotion.longReverse;
-  }
+  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
+    this,
+    appleFade?.duration ?? FushiMotion.longReverse,
+  );
 
   @override
   Widget buildPage(

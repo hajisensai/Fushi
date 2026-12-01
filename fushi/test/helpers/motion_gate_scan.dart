@@ -1,48 +1,65 @@
 /// 动画时长门控扫描（`motion_type_token_guard_test.dart` 的结构约束）。
 ///
-/// 纯 Dart（只依赖 [maskCommentsAndStrings] 掩过的源码），不 import flutter_test，
-/// 方便守卫与临时脚本共用同一份判据。
+/// 纯 Dart，不 import flutter_test，守卫与临时脚本共用同一份判据。源码用
+/// `package:analyzer` 的 [parseString] 解析成**未解析 AST**，标识符按词法作用域
+/// 找声明（块内局部变量 → 外层函数 / 方法 / 构造形参 → 类成员（含库内父类、
+/// mixin、extension 的 on 类型）→ 库顶层，part 之间共享顶层与类型），不按文本
+/// 里「最近一条同名声明」或「同库任意同名赋值」猜。
 ///
-/// 判定方向是**白名单**：动画时长实参的值只有能证明「随墨水屏 / 减弱动态效果
-/// 归零」才算门控——
+/// 判定方向是**白名单**：动画时长的值只有能证明「随墨水屏 / 减弱动态效果归零」
+/// 才算门控——
 ///
-/// - 含 `fushiMotionDuration(`、`context.fushiMotion` / `.fushiMotion.`、
-///   `FushiMotionScheme.of(`（这些都经 `fushiMotionEnabled` 一处判据）；
-/// - 等于 `Duration.zero`；
-/// - `fushiMotionEnabled(context) ? … : Duration.zero`（同一判据的手写形式）；
-/// - 标识符能在同文件里解析到上面这些：局部变量 / 字段的每一处赋值都已门控、
-///   `FushiMotionScheme` 类型的变量 / 参数、`=>` 体已门控的同文件 Duration 函数。
+/// - `fushiMotionDuration(…)`、链上带 `.fushiMotion`、`FushiMotionScheme.of(…)`
+///   （都经 `fushiMotionEnabled` 一处判据），声明类型是 `FushiMotionScheme` 的变量；
+/// - `Duration.zero`；
+/// - `fushiMotionEnabled(ctx) ? … : Duration.zero`（同一判据的手写形式，反向亦可）；
+/// - 解析到的声明的**全部来源**都已门控：局部变量 = 初值 + 作用域内全部改写；
+///   字段 = 初值 + 构造初始化列表 + 本类（含 extension / part）里全部
+///   `name =` / `this.name =` 改写，构造形参 `this.name` 一律算未门控（调用方传什么
+///   都行）；getter / 返回 Duration 的函数 = 全部 return 值。
 ///
-/// 其余一律算未门控：`widget.x`、只由构造参数赋值的字段（构造默认值写在
-/// `this.x = …` 里也一样）、原始 token（`FushiMotion.*` / `Durations.*`）、
-/// `Duration(` 字面量、别的文件里的常量、无法解析的来源。三元 / `??` 的每个分支
-/// 分别判定。
+/// 一律算未门控：形参（门控放在消费处）、`widget.x`、原始 token（`FushiMotion.*` /
+/// `Durations.*` / `FushiSprings.*` / `fushiMd3StateDuration`）、`Duration(` 字面量、
+/// 别的文件里的常量、循环变量、解析不出来源的值。三元 / `??` / switch 表达式的每个
+/// 分支分别判定；`*` `/` `~/` 的右操作数是倍数，不算时长来源。
 library;
 
-import 'source_mask.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/source/line_info.dart';
 
-/// 一处没能证明已门控的动画时长实参。
+/// 一处没能证明已门控的动画时长。
 class UngatedMotionArg {
-  UngatedMotionArg(this.offset, this.call, this.arg, this.why);
+  UngatedMotionArg(this.path, this.line, this.call, this.arg, this.why);
 
-  /// 实参名在掩码源码里的偏移。
-  final int offset;
+  /// 所在文件（调用方给的路径）。
+  final String path;
 
-  /// 外层调用名（如 `AnimatedOpacity`、`position.animateTo`）。
+  /// 1 起算的行号。
+  final int line;
+
+  /// 外层调用名（如 `AnimatedOpacity`、`position.animateTo`、`.duration =`、
+  /// `get transitionDuration`）。
   final String call;
 
-  /// 实参名（`duration` / `insetAnimationDuration` …）。
+  /// 实参 / 属性名（`duration` / `insetAnimationDuration` / `transitionDuration` …）。
   final String arg;
 
   /// 为什么算未门控。
   final String why;
+
+  @override
+  String toString() => '$path:$line $call $arg（$why）';
 }
 
-/// 吃时长实参的动画原语：隐式动画、补间、控制器、滚动动画、对话框嵌入动画、
-/// liquid_glass 弹簧。`AnimationStyle(…)` 是样式对象的**定义**（token 层），
-/// 门控在它被路由 / 弹层消费处（见 BUG 登记），不在这里扫。
+/// 吃时长实参的动画原语：隐式动画、补间、控制器（含 `AnimationController.unbounded`
+/// 等具名构造）、滚动动画、对话框嵌入动画、liquid_glass 弹簧。`AnimationStyle(…)`
+/// 是样式对象的**定义**（token 层），门控在它被路由 / 弹层消费处（BUG-5709），不在
+/// 这里扫。
 final RegExp motionPrimitiveCall = RegExp(
-  r'^(?:\w*Animated\w*|AnimationController|TweenAnimationBuilder|'
+  r'^(?:\w*Animated\w*|AnimationController(?:\.\w+)?|TweenAnimationBuilder|'
   r'animateTo|ensureVisible|animateToPage|nextPage|'
   r'previousPage|Dialog|Dialog\.fullscreen|GlassSpring\.\w+)$',
 );
@@ -50,365 +67,866 @@ final RegExp motionPrimitiveCall = RegExp(
 /// 实参名本身就表明是动画时长（任何调用都算）：`transitionDuration`、
 /// `insetAnimationDuration`、`animationDuration`、`controlsTransitionDuration` …
 final RegExp _animationNamedArg = RegExp(r'[Aa]nimation|[Tt]ransition');
+final RegExp _durationArg = RegExp(r'^\w*[Dd]uration$');
 
-final RegExp _durationArg = RegExp(r'[(,]\s*(\w*[Dd]uration)\s*:(?!:)');
-final RegExp _numericLiteral = RegExp(r'^[\d.]+$');
+/// 路由 / 转场类重写的时长 getter（`ModalRoute.transitionDuration` 等）。
+final RegExp _transitionGetter = RegExp(r'^(?:reverse)?[Tt]ransitionDuration$');
 
-/// 未经门控的原始时长来源：动效 token（`fushi_motion_tokens.dart` 里的
-/// `FushiMotion.*`、`FushiSprings.*`、`fushiMd3StateDuration`）与 M3 [Durations] 档位。
-final RegExp rawMotionToken = RegExp(
-  r'\b(?:FushiMotion\.(?:micro|short|medium|long|longReverse|staggerStep|'
-  r'strokeSweepPerEm|ambientDrift|ambientSpin|ambientBreath|ambientBreathBusy|'
-  r'ambientFrameInterval)|Durations\.\w+|FushiSprings\.\w+|'
-  r'fushiMd3StateDuration)\b',
-);
-final RegExp _rawDurationLiteral = RegExp(r'\bDuration\(');
-final RegExp _gateMarker = RegExp(
-  r'fushiMotionDuration\(|\.fushiMotion\b|FushiMotionScheme\.of\(',
-);
-final RegExp _handGate = RegExp(
-  r'^fushiMotionEnabled\(\w+\)\s*\?[^?:]*:\s*Duration\.zero$',
-);
-final RegExp _bareIdentifier = RegExp(r'(?<![\w$.])([A-Za-z_]\w*)\b');
-const Set<String> _neutralIdentifiers = <String>{
-  'context',
-  'this',
-  'const',
-  'null',
-  'true',
-  'false',
-  'Duration',
-  'GATED',
+/// 未经门控的原始时长来源的类名前缀（`fushi_motion_tokens.dart` 的 token 与 M3
+/// [Durations] 档位）。
+const Set<String> _rawTokenOwners = <String>{
+  'FushiMotion',
+  'Durations',
+  'FushiSprings',
 };
+const Set<String> _rawTokenNames = <String>{'fushiMd3StateDuration'};
 
-/// [code]（已掩码）里没能证明已门控的动画时长实参。标识符在 [library]（同一个库
-/// 的主文件与全部 part 拼起来的掩码源码，part 之间共享作用域）里解析，缺省即 [code]。
-List<UngatedMotionArg> ungatedMotionArgs(String code, {String? library}) {
+const String _neutral = '\u0000neutral';
+
+/// 门控入口：`fushiMotionDuration(context, d)` 与路由时长 getter 用的
+/// `fushiRouteMotionDuration(route, d)`（取 route 所在 Navigator 的 context，同一判据）。
+const Set<String> _gateFunctions = <String>{
+  'fushiMotionDuration',
+  'fushiRouteMotionDuration',
+};
+const String _unproven = '无法证明已门控';
+
+/// [source] 单文件里没能证明已门控的动画时长（自测用）。
+List<UngatedMotionArg> ungatedMotionArgs(
+  String source, {
+  String path = 'snippet.dart',
+}) => ungatedMotionArgsInLibrary(<String, String>{path: source});
+
+/// 一个库（主文件 + 全部 part：路径 → 原始源码）里没能证明已门控的动画时长，
+/// 按路径、行号排序。
+List<UngatedMotionArg> ungatedMotionArgsInLibrary(Map<String, String> files) {
+  final _Library lib = _Library(files);
   final List<UngatedMotionArg> out = <UngatedMotionArg>[];
-  for (final RegExpMatch m in _durationArg.allMatches(code)) {
-    final String arg = m.group(1)!;
-    final String call = enclosingCallName(code, m.start + 1);
-    if (call.endsWith('SnackBar')) continue;
-    if (!_animationNamedArg.hasMatch(arg) &&
-        !motionPrimitiveCall.hasMatch(call) &&
-        !motionPrimitiveCall.hasMatch(call.split('.').last)) {
-      continue;
-    }
-    final String value = argValue(code, m.end).trim();
-    // 场景参数里同名的秒数（double），不是 Duration。
-    if (_numericLiteral.hasMatch(value)) continue;
-    final String? why = ungatedReason(
-      value,
-      library ?? code,
-      file: code,
-      at: m.start,
-      allowNull: arg.startsWith('reverse'),
-    );
-    if (why != null) {
-      out.add(
-        UngatedMotionArg(m.start + m.group(0)!.indexOf(arg), call, arg, why),
-      );
-    }
-  }
-  // 控制器构造后改时长（`_c.duration = …` / `..reverseDuration = …`）与构造实参
-  // 同一类：改写成未门控的值，减弱动态效果下照样播放。
-  for (final RegExpMatch m in _durationAssign.allMatches(code)) {
-    final String value = _cascadeHead(argValue(code, m.end)).trim();
-    final String? why = ungatedReason(
-      value,
-      library ?? code,
-      file: code,
-      at: m.start,
-      allowNull: m.group(1)!.startsWith('reverse'),
-    );
-    if (why != null) {
+  for (final _Unit u in lib.units) {
+    final _SiteCollector sites = _SiteCollector();
+    u.unit.accept(sites);
+    for (final _Site s in sites.sites) {
+      final String? why = _Resolver(lib, allowNull: s.allowNull).top(s.value);
+      if (why == null) continue;
       out.add(
         UngatedMotionArg(
-          m.start + m.group(0)!.indexOf(m.group(1)!),
-          '.${m.group(1)} =',
-          m.group(1)!,
+          u.path,
+          u.lines.getLocation(s.at).lineNumber,
+          s.call,
+          s.arg,
           why,
         ),
       );
     }
   }
-  out.sort((UngatedMotionArg a, UngatedMotionArg b) => a.offset - b.offset);
+  out.sort((UngatedMotionArg a, UngatedMotionArg b) {
+    final int byPath = a.path.compareTo(b.path);
+    return byPath != 0 ? byPath : a.line - b.line;
+  });
   return out;
 }
 
-/// 级联里的赋值值到同层下一个 `..` 为止（`_c..duration = d..forward()`）。
-String _cascadeHead(String value) {
-  int depth = 0;
-  for (int i = 0; i + 1 < value.length; i++) {
-    final String c = value[i];
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      depth--;
-    } else if (depth == 0 && c == '.' && value[i + 1] == '.') {
-      return value.substring(0, i);
-    }
-  }
-  return value;
+/// 动画时长里的一处 `Duration(` 字面量。
+class MotionDurationLiteral {
+  MotionDurationLiteral(this.path, this.line);
+
+  final String path;
+  final int line;
+
+  @override
+  String toString() => '$path:$line';
 }
 
-/// `x.duration = …` / `..reverseDuration = …`（`this.duration = …` 是构造参数默认值，
-/// 不是改写控制器）。
-final RegExp _durationAssign = RegExp(
-  r'(?:(?<!\bthis)\.|\.\.)\s*(duration|reverseDuration)\s*=(?![=>])',
-);
+/// 直接写成 `Duration(` 字面量就算动画时长的实参名（任何调用都算，SnackBar 的展示
+/// 时长除外）。
+const Set<String> _durationLiteralArgs = <String>{
+  'duration',
+  'reverseDuration',
+  'animationDuration',
+  'transitionDuration',
+  'reverseTransitionDuration',
+};
 
-/// [value] 为什么不算门控；已门控返回 null。
-///
-/// 标识符先在 [file] 里 [at] 之前找最近的局部声明（`final Duration d = …`，局部
-/// 变量遮蔽同名字段）；找不到再在 [library] 里看它的**每一处**赋值。
-/// [allowNull]：反向时长（`reverseDuration` 等）为 null 即沿用已门控的正向时长。
-String? ungatedReason(
-  String value,
-  String library, {
-  String? file,
-  int at = -1,
-  bool allowNull = false,
-}) => _Resolver(library, file, allowNull: allowNull).value(value.trim(), at);
+/// 一个库里动画时长写成 `Duration(` 字面量的位置：门控扫描的全部站点（动画原语的
+/// 时长实参、名字带 Animation / Transition 的时长实参、控制器 `.duration =` 改写、
+/// 路由转场 getter 的返回值）与门控入口的时长实参
+/// （`fushiMotionDuration(context, Duration(…))`），字面量嵌在三元 / `??` 等分支里
+/// 同样算；另收任何调用里直接写成 `duration: Duration(…)` 的实参。闭包体不算（那是
+/// 另一处消费）。
+List<MotionDurationLiteral> motionDurationLiteralsInLibrary(
+  Map<String, String> files,
+) {
+  final _Library lib = _Library(files);
+  final List<MotionDurationLiteral> out = <MotionDurationLiteral>[];
+  for (final _Unit u in lib.units) {
+    final _SiteCollector sites = _SiteCollector(literalArgs: true);
+    u.unit.accept(sites);
+    final Set<int> seen = <int>{};
+    for (final Expression value in <Expression>[
+      for (final _Site s in sites.sites) s.value,
+      ...sites.gateArgs,
+    ]) {
+      final _LiteralCollector c = _LiteralCollector();
+      value.accept(c);
+      for (final int at in c.offsets) {
+        if (seen.add(at)) {
+          out.add(
+            MotionDurationLiteral(u.path, u.lines.getLocation(at).lineNumber),
+          );
+        }
+      }
+    }
+  }
+  out.sort((MotionDurationLiteral a, MotionDurationLiteral b) {
+    final int byPath = a.path.compareTo(b.path);
+    return byPath != 0 ? byPath : a.line - b.line;
+  });
+  return out;
+}
+
+class _LiteralCollector extends RecursiveAstVisitor<void> {
+  final List<int> offsets = <int>[];
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (_isDurationLiteral(node)) offsets.add(node.offset);
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (_isDurationLiteral(node)) offsets.add(node.offset);
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+}
+
+class _Unit {
+  _Unit(this.path, String source)
+    : unit = parseString(
+        content: source,
+        path: path,
+        throwIfDiagnostics: false,
+      ).unit;
+
+  final String path;
+  final CompilationUnit unit;
+
+  LineInfo get lines => unit.lineInfo;
+}
+
+class _Library {
+  _Library(Map<String, String> files)
+    : units = <_Unit>[
+        for (final MapEntry<String, String> f in files.entries)
+          _Unit(f.key, f.value),
+      ] {
+    for (final _Unit u in units) {
+      for (final CompilationUnitMember m in u.unit.declarations) {
+        switch (m) {
+          case TopLevelVariableDeclaration():
+            for (final VariableDeclaration v in m.variables.variables) {
+              (topLevel[v.name.lexeme] ??= <AstNode>[]).add(v);
+            }
+          case FunctionDeclaration():
+            if (!m.isSetter) (topLevel[m.name.lexeme] ??= <AstNode>[]).add(m);
+          case ClassDeclaration():
+            types[m.namePart.typeName.lexeme] = m;
+          case MixinDeclaration():
+            types[m.name.lexeme] = m;
+          case EnumDeclaration():
+            types[m.namePart.typeName.lexeme] = m;
+          case ExtensionTypeDeclaration():
+            types[m.namePart.typeName.lexeme] = m;
+          case ExtensionDeclaration():
+            final Token? name = m.name;
+            if (name != null) types[name.lexeme] = m;
+          default:
+            break;
+        }
+      }
+      u.unit.accept(_AssignmentCollector(assignments));
+    }
+  }
+
+  final List<_Unit> units;
+
+  /// 顶层变量 / 函数 / getter（库内全部 unit 共享）。
+  final Map<String, List<AstNode>> topLevel = <String, List<AstNode>>{};
+
+  /// 库内类型声明，查父类 / mixin / extension on 类型的成员用。
+  final Map<String, AstNode> types = <String, AstNode>{};
+
+  /// 赋值目标名（`name =` / `this.name =`）→ 赋值表达式。
+  final Map<String, List<AssignmentExpression>> assignments =
+      <String, List<AssignmentExpression>>{};
+}
+
+class _AssignmentCollector extends RecursiveAstVisitor<void> {
+  _AssignmentCollector(this.out);
+
+  final Map<String, List<AssignmentExpression>> out;
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final String? name = _assignedName(node.leftHandSide);
+    if (name != null) (out[name] ??= <AssignmentExpression>[]).add(node);
+    super.visitAssignmentExpression(node);
+  }
+}
+
+/// `name = …` / `this.name = …` 的 name；改写别的对象的属性返回 null。
+String? _assignedName(Expression lhs) {
+  if (lhs is SimpleIdentifier) return lhs.name;
+  if (lhs is PropertyAccess && lhs.target is ThisExpression) {
+    return lhs.propertyName.name;
+  }
+  return null;
+}
+
+class _Site {
+  _Site(this.at, this.call, this.arg, this.value, {required this.allowNull});
+
+  final int at;
+  final String call;
+  final String arg;
+  final Expression value;
+
+  /// 反向时长（`reverseDuration` 等）为 null 即沿用已门控的正向时长。
+  final bool allowNull;
+}
+
+class _SiteCollector extends RecursiveAstVisitor<void> {
+  _SiteCollector({this.literalArgs = false});
+
+  /// 字面量扫描：名字在 [_durationLiteralArgs] 里的实参不论调用名都收。
+  final bool literalArgs;
+
+  final List<_Site> sites = <_Site>[];
+
+  /// 门控入口调用的时长实参（只给字面量扫描用）。
+  final List<Expression> gateArgs = <Expression>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final List<Argument> args = node.argumentList.arguments;
+    if (node.target == null &&
+        _gateFunctions.contains(node.methodName.name) &&
+        args.length >= 2) {
+      gateArgs.add(args[1].argumentExpression);
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitNamedArgument(NamedArgument node) {
+    final String arg = node.name.lexeme;
+    final AstNode? list = node.parent;
+    if (_durationArg.hasMatch(arg) && list is ArgumentList) {
+      final String call = _callName(list.parent);
+      final Expression value = node.argumentExpression;
+      final bool motion =
+          _animationNamedArg.hasMatch(arg) ||
+          motionPrimitiveCall.hasMatch(call) ||
+          motionPrimitiveCall.hasMatch(call.split('.').last);
+      // 字面量扫描另收任何调用里直接写成 `duration: Duration(…)` 的实参（自定义动画
+      // 组件的时长参数）；嵌在分支里的不收——`duration:` 也可能是媒体时长。
+      final bool literal =
+          literalArgs &&
+          _durationLiteralArgs.contains(arg) &&
+          _isDurationLiteral(_unwrap(value));
+      // SnackBar 的展示时长不是动画；场景参数里同名的秒数（double）不是 Duration。
+      if ((motion || literal) &&
+          !call.endsWith('SnackBar') &&
+          !_forwardsToSuper(list.parent) &&
+          value is! IntegerLiteral &&
+          value is! DoubleLiteral) {
+        sites.add(
+          _Site(
+            node.offset,
+            call,
+            arg,
+            value,
+            allowNull: arg.startsWith('reverse'),
+          ),
+        );
+      }
+    }
+    super.visitNamedArgument(node);
+  }
+
+  // 控制器构造后改时长（`_c.duration = …` / `..reverseDuration = …`）与构造实参
+  // 同一类：改写成未门控的值，减弱动态效果下照样播放。`this.duration = …` 是改自己的
+  // 字段，不是改写控制器（字段的来源在被消费处解析）。
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Expression lhs = node.leftHandSide;
+    final String? prop = switch (lhs) {
+      PropertyAccess(
+        :final Expression? target,
+        :final SimpleIdentifier propertyName,
+      )
+          when target is! ThisExpression =>
+        propertyName.name,
+      PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+      _ => null,
+    };
+    if (prop == 'duration' || prop == 'reverseDuration') {
+      sites.add(
+        _Site(
+          lhs.offset,
+          '.$prop =',
+          prop!,
+          node.rightHandSide,
+          allowNull: prop.startsWith('reverse'),
+        ),
+      );
+    }
+    super.visitAssignmentExpression(node);
+  }
+
+  // 路由 / 转场重写的 `Duration get transitionDuration` 不是实参，是 getter 的返回值。
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    final String name = node.name.lexeme;
+    if (node.isGetter && _transitionGetter.hasMatch(name)) {
+      for (final Expression r in _returnValues(node.body)) {
+        sites.add(
+          _Site(
+            r.offset,
+            'get $name',
+            name,
+            r,
+            allowNull: name.startsWith('reverse'),
+          ),
+        );
+      }
+    }
+    super.visitMethodDeclaration(node);
+  }
+}
+
+/// `super.animateTo(…, duration: duration)` 写在 `animateTo` 的重写里：只是把调用方
+/// 的实参原样交给父类，时长的消费处是调用这个重写的地方（那里另被扫描）。
+bool _forwardsToSuper(AstNode? call) {
+  if (call is! MethodInvocation || call.target is! SuperExpression) {
+    return false;
+  }
+  for (AstNode? n = call.parent; n != null; n = n.parent) {
+    if (n is FunctionExpression) return false;
+    if (n is MethodDeclaration) {
+      return n.name.lexeme == call.methodName.name;
+    }
+  }
+  return false;
+}
+
+/// 实参表所属调用的名字：`AnimatedOpacity`、`AnimationController.unbounded`、
+/// `_scroll.position.animateTo`、`Dialog.fullscreen`。
+String _callName(AstNode? call) {
+  switch (call) {
+    case InstanceCreationExpression():
+      final ConstructorName c = call.constructorName;
+      final String type = c.type.name.lexeme;
+      final SimpleIdentifier? ctor = c.name;
+      return ctor == null ? type : '$type.${ctor.name}';
+    case MethodInvocation():
+      final Expression? target = call.target;
+      final String head = target == null ? '' : _dottedName(target);
+      return head.isEmpty
+          ? call.methodName.name
+          : '$head.${call.methodName.name}';
+    default:
+      return '';
+  }
+}
+
+/// 纯标识符链（`a.b.c`）的文本；别的表达式返回空串。
+String _dottedName(Expression e) => switch (e) {
+  SimpleIdentifier() => e.name,
+  PrefixedIdentifier() => '${e.prefix.name}.${e.identifier.name}',
+  PropertyAccess(
+    :final Expression? target,
+    :final SimpleIdentifier propertyName,
+  )
+      when target != null =>
+    _dottedName(target).isEmpty
+        ? ''
+        : '${_dottedName(target)}.${propertyName.name}',
+  _ => '',
+};
+
+/// 函数体的全部返回值（不进嵌套闭包 / 局部函数）。
+List<Expression> _returnValues(FunctionBody body) {
+  if (body is ExpressionFunctionBody) return <Expression>[body.expression];
+  final _ReturnCollector c = _ReturnCollector();
+  body.visitChildren(c);
+  return c.values;
+}
+
+class _ReturnCollector extends RecursiveAstVisitor<void> {
+  final List<Expression> values = <Expression>[];
+
+  @override
+  void visitReturnStatement(ReturnStatement node) {
+    final Expression? e = node.expression;
+    if (e != null) values.add(e);
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+}
 
 class _Resolver {
-  _Resolver(this.library, this.file, {required this.allowNull});
+  _Resolver(this.lib, {required this.allowNull});
 
-  final String library;
-  final String? file;
+  final _Library lib;
   final bool allowNull;
-  final Set<String> visiting = <String>{};
+  final Set<AstNode> visiting = <AstNode>{};
 
-  String? value(String v, int at) {
-    if (_handGate.hasMatch(v)) return null;
-    for (final String branch in _branches(v)) {
-      final String? why = leaf(branch, at);
-      if (why != null) return why;
+  /// 站点值的判定：null = 已门控；其余 = 未门控原因。
+  String? top(Expression e) {
+    final String? why = expr(e);
+    return why == _neutral ? _unproven : why;
+  }
+
+  /// null = 已门控；[_neutral] = 不是时长来源；其余 = 未门控原因。
+  String? expr(Expression e) {
+    final Expression v = _unwrap(e);
+    switch (v) {
+      case ConditionalExpression():
+        if (_isHandGate(v)) return null;
+        return _all(<Expression>[v.thenExpression, v.elseExpression]);
+      case SwitchExpression():
+        return _all(<Expression>[
+          for (final SwitchExpressionCase c in v.cases) c.expression,
+        ]);
+      case BinaryExpression():
+        final TokenType op = v.operator.type;
+        if (op == TokenType.QUESTION_QUESTION ||
+            op == TokenType.PLUS ||
+            op == TokenType.MINUS) {
+          return _all(<Expression>[v.leftOperand, v.rightOperand]);
+        }
+        if (op == TokenType.STAR ||
+            op == TokenType.SLASH ||
+            op == TokenType.TILDE_SLASH) {
+          return expr(v.leftOperand);
+        }
+        return _neutral;
+      case NullLiteral():
+        return allowNull ? null : _neutral;
+      case ListLiteral():
+        return _all(<Expression>[
+          for (final CollectionElement x in v.elements)
+            if (x is Expression) x,
+        ]);
+      case DotShorthandPropertyAccess():
+        return v.propertyName.name == 'zero' ? null : _unproven;
+      default:
+        break;
+    }
+    if (_isGate(v)) return null;
+    if (v is PrefixedIdentifier &&
+        v.prefix.name == 'Duration' &&
+        v.identifier.name == 'zero') {
+      return null;
+    }
+    if (_isDurationLiteral(v)) return 'Duration 字面量';
+    final Expression root = _chainRoot(v);
+    if (root is PrefixedIdentifier &&
+        _rawTokenOwners.contains(root.prefix.name)) {
+      return root.toSource();
+    }
+    if (root is SimpleIdentifier && _rawTokenNames.contains(root.name)) {
+      return root.name;
+    }
+    if (root is SimpleIdentifier &&
+        root.name == 'widget' &&
+        !identical(root, v)) {
+      return 'widget.x 转手（门控要放在消费处）';
+    }
+    if (root is PrefixedIdentifier && root.prefix.name == 'widget') {
+      return 'widget.x 转手（门控要放在消费处）';
+    }
+    if (root is MethodInvocation && root.target == null) {
+      return _function(root.methodName);
+    }
+    if (root is PrefixedIdentifier) return _identifier(root.prefix);
+    if (root is SimpleIdentifier) return _identifier(root);
+    return _neutral;
+  }
+
+  /// 每个来源都要门控：任一未门控即未门控；有门控来源即门控；全是中性即中性。
+  String? _all(Iterable<Expression> sources) {
+    bool gated = false;
+    for (final Expression s in sources) {
+      final String? why = expr(s);
+      if (why == null) {
+        gated = true;
+      } else if (why != _neutral) {
+        return why;
+      }
+    }
+    return gated ? null : _neutral;
+  }
+
+  /// [name] 的声明（词法作用域）及其来源。
+  String? _identifier(SimpleIdentifier id) {
+    final String name = id.name;
+    if (name == 'context' || name == 'this') return _neutral;
+    final AstNode? decl = _declarationOf(name, id);
+    if (decl == null) return _neutral;
+    if (_isMotionScheme(_declaredType(decl))) return null;
+    if (!visiting.add(decl)) return _neutral;
+    try {
+      final String? why = _sourcesOf(name, decl);
+      return why == null || why == _neutral ? why : '$name ← $why';
+    } finally {
+      visiting.remove(decl);
+    }
+  }
+
+  /// 被调用的同库函数 / 方法：返回 Duration 的看全部 return 值，别的不是时长来源。
+  String? _function(SimpleIdentifier id) {
+    final String name = id.name;
+    if (_gateFunctions.contains(name)) return null;
+    final AstNode? decl = _declarationOf(name, id);
+    final FunctionBody? body = switch (decl) {
+      FunctionDeclaration() => decl.functionExpression.body,
+      MethodDeclaration() => decl.body,
+      _ => null,
+    };
+    if (body == null) return _neutral;
+    final TypeAnnotation? type = _declaredType(decl!);
+    if (_isMotionScheme(type)) return null;
+    if (!_isDuration(type)) return _neutral;
+    if (!visiting.add(decl)) return _neutral;
+    try {
+      final String? why = _all(_returnValues(body));
+      return why == null || why == _neutral ? why : '$name() ← $why';
+    } finally {
+      visiting.remove(decl);
+    }
+  }
+
+  String? _sourcesOf(String name, AstNode decl) {
+    switch (decl) {
+      case FormalParameter():
+        return '形参 $name（门控要放在消费处）';
+      case DeclaredIdentifier():
+        return '循环变量 $name';
+      case CatchClauseParameter():
+        return _neutral;
+      case FunctionDeclaration():
+        if (!decl.isGetter) return _neutral;
+        return _all(_returnValues(decl.functionExpression.body));
+      case MethodDeclaration():
+        if (!decl.isGetter) return _neutral;
+        return _all(_returnValues(decl.body));
+      case VariableDeclaration():
+        final List<Expression> sources = <Expression>[
+          if (decl.initializer case final Expression init) init,
+          for (final AssignmentExpression a
+              in lib.assignments[name] ?? const <AssignmentExpression>[])
+            if (identical(_assignmentTarget(name, a), decl)) a.rightHandSide,
+        ];
+        final AstNode? type = _fieldOwner(decl);
+        if (type != null) {
+          for (final ConstructorDeclaration c in _members(
+            type,
+          ).whereType<ConstructorDeclaration>()) {
+            for (final FormalParameter p in c.parameters.parameters) {
+              if (p is FieldFormalParameter && p.name.lexeme == name) {
+                return '字段 $name 由构造参数转手（门控要放在消费处）';
+              }
+            }
+            for (final ConstructorInitializer i in c.initializers) {
+              if (i is ConstructorFieldInitializer &&
+                  i.fieldName.name == name) {
+                sources.add(i.expression);
+              }
+            }
+          }
+        }
+        if (sources.isEmpty) return '$name 没有可证明的赋值';
+        return _all(sources);
+      default:
+        return _neutral;
+    }
+  }
+
+  /// 赋值 [a] 的目标声明（`this.name` 取所在类型的成员）。
+  AstNode? _assignmentTarget(String name, AssignmentExpression a) {
+    final Expression lhs = a.leftHandSide;
+    if (lhs is SimpleIdentifier) return _declarationOf(name, lhs);
+    for (AstNode? n = a.parent; n != null; n = n.parent) {
+      if (_isTypeDecl(n)) return _memberOf(n, name, <AstNode>{});
     }
     return null;
   }
 
-  String? leaf(String leaf, int at) {
-    final String b = leaf.replaceFirst(RegExp(r'^const\s+'), '').trim();
-    if (b == 'Duration.zero') return null;
-    if (allowNull && b == 'null') return null;
-    bool evidence = _gateMarker.hasMatch(b);
-    final String rest = _blankGateCalls(b);
-    final RegExpMatch? token = rawMotionToken.firstMatch(rest);
-    if (token != null) return token.group(0);
-    if (_rawDurationLiteral.hasMatch(rest)) return 'Duration 字面量';
-    if (RegExp(r'\bwidget\s*\??\.').hasMatch(rest)) {
-      return 'widget.x 转手（门控要放在消费处）';
-    }
-    // 调用的实参不是时长来源（`fushiTiltEaseDuration(context, p)` 的 p 是坐标），
-    // 来源看被调函数本身。
-    final String heads = _blankCallArgs(rest);
-    for (final RegExpMatch m in _bareIdentifier.allMatches(heads)) {
-      final String name = m.group(1)!;
-      if (_neutralIdentifiers.contains(name)) continue;
-      final String after = heads.substring(m.end);
-      // `ctx.fushiMotion.<token>`：ctx 是 BuildContext，门控在 fushiMotion 里。
-      if (RegExp(r'^\s*\.\s*fushiMotion\b').hasMatch(after)) continue;
-      final String? why = _identifier(name, after, at);
-      if (why == _neutral) continue;
-      if (why != null) return why;
-      evidence = true;
-    }
-    return evidence ? null : '无法证明已门控';
-  }
-
-  /// null = 已门控；[_neutral] = 不是时长来源（不计证据）；其余 = 未门控原因。
-  String? _identifier(String name, String after, int at) {
-    final String n = RegExp.escape(name);
-    if (RegExp(r'^\s*(?:<[^()]*>)?\s*\(').hasMatch(after)) {
-      final RegExpMatch? fn = RegExp(
-        r'\bDuration\??\s+' + n + r'\s*\([^)]*\)\s*=>',
-      ).firstMatch(library);
-      if (fn == null) return _neutral;
-      return _follow('$name()', <String>[argValue(library, fn.end)], -1);
-    }
-    if (RegExp(r'\bFushiMotionScheme\??\s+' + n + r'\b').hasMatch(library)) {
-      return null;
-    }
-    final String? local = file;
-    if (local != null && at >= 0) {
-      RegExpMatch? decl;
-      for (final RegExpMatch d in RegExp(
-        r'\b(?:final|var|late)\s+(?:Duration\??\s+)?' +
-            n +
-            r'\s*=(?![=>])|\bDuration\??\s+' +
-            n +
-            r'\s*=(?![=>])',
-      ).allMatches(local)) {
-        if (d.start >= at) break;
-        decl = d;
-      }
-      if (decl != null) {
-        return _follow(name, <String>[argValue(local, decl.end)], decl.start);
+  /// 从 [use] 往外逐层找 [name] 的声明。
+  AstNode? _declarationOf(String name, AstNode use) {
+    AstNode? child = use;
+    for (AstNode? n = use.parent; n != null; child = n, n = n.parent) {
+      switch (n) {
+        case Block():
+          final AstNode? d = _inStatements(n.statements, name);
+          if (d != null) return d;
+        case SwitchMember():
+          final AstNode? d = _inStatements(n.statements, name);
+          if (d != null) return d;
+        case ForStatement():
+          final AstNode? d = _inLoopParts(n.forLoopParts, name);
+          if (d != null) return d;
+        case ForElement():
+          final AstNode? d = _inLoopParts(n.forLoopParts, name);
+          if (d != null) return d;
+        case CatchClause():
+          for (final CatchClauseParameter? p in <CatchClauseParameter?>[
+            n.exceptionParameter,
+            n.stackTraceParameter,
+          ]) {
+            if (p != null && p.name.lexeme == name) return p;
+          }
+        case FunctionExpression():
+          final AstNode? d = _inParameters(n.parameters, name);
+          if (d != null) return d;
+        case MethodDeclaration():
+          final AstNode? d = _inParameters(n.parameters, name);
+          if (d != null) return d;
+        case ConstructorDeclaration():
+          // 构造体里 `this.x` 形参名指向字段（初始化列表里才指向形参）。
+          final bool inInitializer = child is ConstructorInitializer;
+          for (final FormalParameter p in n.parameters.parameters) {
+            if (p.name?.lexeme != name) continue;
+            if (p is FieldFormalParameter && !inInitializer) continue;
+            return p;
+          }
+        case CompilationUnit():
+          final List<AstNode>? top = lib.topLevel[name];
+          return top == null || top.isEmpty ? null : top.first;
+        default:
+          if (_isTypeDecl(n)) {
+            final AstNode? m = _memberOf(n, name, <AstNode>{});
+            if (m != null) return m;
+          }
       }
     }
-    final List<String> assigns = <String>[
-      for (final RegExpMatch a in RegExp(
-        r'(?<![\w$.])' + n + r'\s*=(?![=>])|\bget\s+' + n + r'\s*=>',
-      ).allMatches(library))
-        argValue(library, a.end),
-    ];
-    if (assigns.isNotEmpty) return _follow(name, assigns, -1);
-    if (RegExp(r'\bDuration\??\s+' + n + r'\b').hasMatch(library)) {
-      return '$name：字段 / 参数，来源未门控（门控要放在消费处）';
-    }
-    return _neutral;
+    return null;
   }
 
-  String? _follow(String name, List<String> sources, int at) {
-    if (!visiting.add(name)) return '$name 循环引用';
-    try {
-      for (final String s in sources) {
-        final String? why = value(s.trim(), at);
-        if (why != null) return '$name ← $why';
-      }
-      return null;
-    } finally {
-      visiting.remove(name);
-    }
-  }
-}
-
-const String _neutral = '\u0000neutral';
-
-/// 把每个调用的实参表清空：`f(a, b)` → `f()`。
-String _blankCallArgs(String s) {
-  final StringBuffer out = StringBuffer();
-  int i = 0;
-  for (final RegExpMatch m in RegExp(
-    r'\w\s*(?:<[^()]*>)?\s*\(',
-  ).allMatches(s)) {
-    if (m.start < i) continue;
-    out.write(s.substring(i, m.end));
-    int depth = 1;
-    int j = m.end;
-    for (; j < s.length && depth > 0; j++) {
-      if (s[j] == '(') {
-        depth++;
-      } else if (s[j] == ')') {
-        depth--;
-      }
-    }
-    out.write(')');
-    i = j;
-  }
-  out.write(s.substring(i));
-  return out.toString();
-}
-
-/// 把 `fushiMotionDuration(…)` 整段换成占位，里面的原始 token 是被门控的实参。
-String _blankGateCalls(String s) {
-  final StringBuffer out = StringBuffer();
-  int i = 0;
-  while (true) {
-    final int at = s.indexOf('fushiMotionDuration(', i);
-    if (at < 0) break;
-    out.write(s.substring(i, at));
-    int depth = 0;
-    int j = at + 'fushiMotionDuration'.length;
-    for (; j < s.length; j++) {
-      if (s[j] == '(') {
-        depth++;
-      } else if (s[j] == ')' && --depth == 0) {
-        break;
-      }
-    }
-    out.write('GATED');
-    i = j + 1;
-    if (i > s.length) i = s.length;
-  }
-  out.write(s.substring(i));
-  return out.toString();
-}
-
-/// 顶层三元 / `??` 的各个分支（条件本身不算时长来源）。
-List<String> _branches(String v) {
-  int depth = 0;
-  int question = -1;
-  int nested = 0;
-  for (int i = 0; i < v.length; i++) {
-    final String c = v[i];
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      depth--;
-    } else if (depth == 0 && c == '?') {
-      final String next = i + 1 < v.length ? v[i + 1] : '';
-      if (next == '?') {
-        if (question < 0) {
-          return <String>[
-            ..._branches(v.substring(0, i)),
-            ..._branches(v.substring(i + 2)),
-          ];
+  AstNode? _inStatements(NodeList<Statement> statements, String name) {
+    for (final Statement s in statements) {
+      if (s is VariableDeclarationStatement) {
+        for (final VariableDeclaration v in s.variables.variables) {
+          if (v.name.lexeme == name) return v;
         }
-        i++;
-        continue;
+      } else if (s is FunctionDeclarationStatement &&
+          s.functionDeclaration.name.lexeme == name) {
+        return s.functionDeclaration;
       }
-      if (next == '.') continue;
-      if (question < 0) {
-        question = i;
-      } else {
-        nested++;
-      }
-    } else if (depth == 0 && c == ':' && question >= 0) {
-      if (nested > 0) {
-        nested--;
-        continue;
-      }
-      return <String>[
-        ..._branches(v.substring(question + 1, i)),
-        ..._branches(v.substring(i + 1)),
-      ];
     }
+    return null;
   }
-  return <String>[v.trim()];
+
+  AstNode? _inLoopParts(ForLoopParts parts, String name) {
+    if (parts is ForPartsWithDeclarations) {
+      for (final VariableDeclaration v in parts.variables.variables) {
+        if (v.name.lexeme == name) return v;
+      }
+    } else if (parts is ForEachPartsWithDeclaration &&
+        parts.loopVariable.name.lexeme == name) {
+      return parts.loopVariable;
+    }
+    return null;
+  }
+
+  AstNode? _inParameters(FormalParameterList? params, String name) {
+    if (params == null) return null;
+    for (final FormalParameter p in params.parameters) {
+      if (p.name?.lexeme == name) return p;
+    }
+    return null;
+  }
+
+  /// 类型 [type] 的成员 [name]：本类型，再库内父类 / mixin / on 类型。
+  AstNode? _memberOf(AstNode type, String name, Set<AstNode> seen) {
+    if (!seen.add(type)) return null;
+    for (final ClassMember m in _members(type)) {
+      if (m is FieldDeclaration) {
+        for (final VariableDeclaration v in m.fields.variables) {
+          if (v.name.lexeme == name) return v;
+        }
+      } else if (m is MethodDeclaration &&
+          !m.isSetter &&
+          m.name.lexeme == name) {
+        return m;
+      }
+    }
+    for (final String superName in _superTypes(type)) {
+      final AstNode? s = lib.types[superName];
+      if (s == null) continue;
+      final AstNode? found = _memberOf(s, name, seen);
+      if (found != null) return found;
+    }
+    return null;
+  }
 }
 
-/// 从 [from] 起到同层 `,` / `;` / 闭括号为止的实参表达式。
-String argValue(String code, int from) {
-  int depth = 0;
-  for (int i = from; i < code.length; i++) {
-    final String c = code[i];
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      if (depth == 0) return code.substring(from, i);
-      depth--;
-    } else if ((c == ',' || c == ';') && depth == 0) {
-      return code.substring(from, i);
-    }
-  }
-  return code.substring(from);
+bool _isTypeDecl(AstNode n) =>
+    n is ClassDeclaration ||
+    n is MixinDeclaration ||
+    n is EnumDeclaration ||
+    n is ExtensionDeclaration ||
+    n is ExtensionTypeDeclaration;
+
+List<ClassMember> _members(AstNode type) => switch (type) {
+  ClassDeclaration() => type.body.members,
+  MixinDeclaration() => type.body.members,
+  EnumDeclaration() => type.body.members,
+  ExtensionDeclaration() => type.body.members,
+  ExtensionTypeDeclaration() => type.body.members,
+  _ => const <ClassMember>[],
+};
+
+List<String> _superTypes(AstNode type) => <String>[
+  if (type case ClassDeclaration(:final ExtendsClause? extendsClause))
+    if (extendsClause != null) extendsClause.superclass.name.lexeme,
+  if (type case ClassDeclaration(:final WithClause? withClause))
+    if (withClause != null)
+      for (final NamedType t in withClause.mixinTypes) t.name.lexeme,
+  if (type case MixinDeclaration(:final MixinOnClause? onClause))
+    if (onClause != null)
+      for (final NamedType t in onClause.superclassConstraints) t.name.lexeme,
+  if (type case ExtensionDeclaration(:final ExtensionOnClause? onClause))
+    if (onClause case ExtensionOnClause(:final NamedType extendedType))
+      extendedType.name.lexeme,
+];
+
+/// 字段（非局部 / 顶层变量）所在的类型声明。
+AstNode? _fieldOwner(VariableDeclaration v) {
+  final AstNode? field = v.parent?.parent;
+  if (field is! FieldDeclaration) return null;
+  final AstNode? body = field.parent;
+  return body?.parent;
 }
 
-final RegExp _trailingIdentifier = RegExp(r'([\w.]+)\s*(?:<[^()]*>)?\s*$');
+TypeAnnotation? _declaredType(AstNode decl) => switch (decl) {
+  VariableDeclaration(:final AstNode? parent) =>
+    parent is VariableDeclarationList ? parent.type : null,
+  FormalParameter() => decl.type,
+  MethodDeclaration() => decl.returnType,
+  FunctionDeclaration() => decl.returnType,
+  _ => null,
+};
 
-/// [offset] 所在实参列表的调用名（向前找到未闭合的 `(`，取它前面的标识符）。
-String enclosingCallName(String code, int offset) {
-  int depth = 0;
-  for (int i = offset - 1; i >= 0; i--) {
-    final String c = code[i];
-    if (c == ')' || c == ']' || c == '}') {
-      depth++;
-    } else if (c == '(' || c == '[' || c == '{') {
-      if (depth > 0) {
-        depth--;
-        continue;
-      }
-      if (c != '(') return '';
-      final int from = i > 200 ? i - 200 : 0;
-      return _trailingIdentifier
-              .firstMatch(code.substring(from, i))
-              ?.group(1) ??
-          '';
+bool _isMotionScheme(TypeAnnotation? t) =>
+    t is NamedType && t.name.lexeme == 'FushiMotionScheme';
+
+/// 返回类型是 Duration（或没写类型，按返回值判）。
+bool _isDuration(TypeAnnotation? t) =>
+    t == null || (t is NamedType && t.name.lexeme == 'Duration');
+
+Expression _unwrap(Expression e) {
+  Expression v = e;
+  while (true) {
+    if (v is ParenthesizedExpression) {
+      v = v.expression;
+    } else if (v is PostfixExpression && v.operator.type == TokenType.BANG) {
+      v = v.operand;
+    } else if (v is AsExpression) {
+      v = v.expression;
+    } else {
+      return v;
     }
   }
-  return '';
+}
+
+/// 链的根：`a.b.c` → `a`（`Foo.bar` 这种两段停在 [PrefixedIdentifier]），
+/// `f().x` → `f()`，`x[i]` → `x`。
+Expression _chainRoot(Expression e) {
+  Expression v = _unwrap(e);
+  while (true) {
+    final Expression? next = switch (v) {
+      PropertyAccess() => v.realTarget,
+      MethodInvocation() => v.realTarget,
+      IndexExpression() => v.realTarget,
+      CascadeExpression() => v.target,
+      _ => null,
+    };
+    if (next == null) return v;
+    v = _unwrap(next);
+  }
+}
+
+/// 门控形式：`fushiMotionDuration(…)`、链上带 `.fushiMotion`、`FushiMotionScheme.of(…)`。
+bool _isGate(Expression e) {
+  Expression v = _unwrap(e);
+  while (true) {
+    switch (v) {
+      case MethodInvocation():
+        final String m = v.methodName.name;
+        final Expression? t = v.realTarget;
+        if (t == null && _gateFunctions.contains(m)) return true;
+        if (m == 'of' &&
+            t is SimpleIdentifier &&
+            t.name == 'FushiMotionScheme') {
+          return true;
+        }
+        if (t == null) return false;
+        v = _unwrap(t);
+      case PropertyAccess():
+        if (v.propertyName.name == 'fushiMotion') return true;
+        v = _unwrap(v.realTarget);
+      case PrefixedIdentifier():
+        return v.identifier.name == 'fushiMotion';
+      case IndexExpression():
+        v = _unwrap(v.realTarget);
+      default:
+        return false;
+    }
+  }
+}
+
+/// `fushiMotionEnabled(ctx) ? … : Duration.zero` / `!fushiMotionEnabled(ctx) ?
+/// Duration.zero : …`。
+bool _isHandGate(ConditionalExpression c) {
+  bool isEnabledCall(Expression e) {
+    final Expression v = _unwrap(e);
+    return v is MethodInvocation &&
+        v.target == null &&
+        v.methodName.name == 'fushiMotionEnabled';
+  }
+
+  bool isZero(Expression e) {
+    final Expression v = _unwrap(e);
+    return v is PrefixedIdentifier &&
+        v.prefix.name == 'Duration' &&
+        v.identifier.name == 'zero';
+  }
+
+  final Expression cond = _unwrap(c.condition);
+  if (isEnabledCall(cond)) return isZero(c.elseExpression);
+  if (cond is PrefixExpression &&
+      cond.operator.type == TokenType.BANG &&
+      isEnabledCall(cond.operand)) {
+    return isZero(c.thenExpression);
+  }
+  return false;
+}
+
+bool _isDurationLiteral(Expression v) {
+  if (v is InstanceCreationExpression) {
+    return v.constructorName.type.name.lexeme == 'Duration' &&
+        v.constructorName.name == null;
+  }
+  return v is MethodInvocation &&
+      v.target == null &&
+      v.methodName.name == 'Duration';
 }
 
 final RegExp _partOfDirective = RegExp(r"^part of '([^']+)';", multiLine: true);

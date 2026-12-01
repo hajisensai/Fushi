@@ -238,9 +238,16 @@ class FushiDialogRoute<T> extends DialogRoute<T> {
         : animationStyle;
   }
 
+  // 时长门控在消费处（与 fushiMotionEnabled 同一判据），不只靠调用方传 reduceMotion。
   @override
-  Duration get reverseTransitionDuration =>
-      _style.reverseDuration ?? transitionDuration;
+  Duration get transitionDuration =>
+      fushiRouteMotionDuration(this, super.transitionDuration);
+
+  @override
+  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
+    this,
+    _style.reverseDuration ?? super.transitionDuration,
+  );
 
   CurvedAnimation? _scale;
   CurvedAnimation? _fade;

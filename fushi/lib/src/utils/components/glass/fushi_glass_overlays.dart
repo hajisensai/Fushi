@@ -1835,8 +1835,6 @@ Future<T?> showFushiMenu<T>({
   final _FushiMenuRoute<T> route = _FushiMenuRoute<T>(
     apple: apple,
     appleRadius: apple ? _menuRadius(context) : 0,
-    // 墨水屏与系统减弱动效同一入口（fushiMotionEnabled），HBK-AUDIT-042。
-    reduceMotion: !fushiMotionEnabled(context),
     focusItemOnOpen: keyboardOpened,
     position: position,
     positionBuilder: positionBuilder,
@@ -1892,7 +1890,6 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
   _FushiMenuRoute({
     required this.apple,
     required this.appleRadius,
-    required this.reduceMotion,
     required this.focusItemOnOpen,
     required this.position,
     required this.positionBuilder,
@@ -1916,7 +1913,6 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
 
   final bool apple;
   final double appleRadius;
-  final bool reduceMotion;
 
   /// 打开时是否把焦点落进菜单项（当前项，否则第一项）。
   final bool focusItemOnOpen;
@@ -1945,22 +1941,31 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
   @override
   bool get barrierDismissible => true;
 
-  bool get _noAnimation =>
-      reduceMotion || popUpAnimationStyle?.duration == Duration.zero;
+  /// 调用方显式要了无动画（[AnimationStyle.noAnimation]）。墨水屏与系统减弱动效
+  /// 走 [fushiRouteMotionDuration]（同 fushiMotionEnabled 一处判据，HBK-AUDIT-042）。
+  bool get _noAnimation => popUpAnimationStyle?.duration == Duration.zero;
 
   @override
   Duration get transitionDuration {
     if (_noAnimation) return Duration.zero;
     // Apple 的弹簧时长由弹簧本身决定，不吃调用方的 MD3 动效时长。
-    if (apple) return _kAppleMenuOpenDuration;
-    return popUpAnimationStyle?.duration ?? _kMd3MenuOpenDuration;
+    return fushiRouteMotionDuration(
+      this,
+      apple
+          ? _kAppleMenuOpenDuration
+          : popUpAnimationStyle?.duration ?? _kMd3MenuOpenDuration,
+    );
   }
 
   @override
   Duration get reverseTransitionDuration {
     if (_noAnimation) return Duration.zero;
-    if (apple) return _kAppleMenuCloseDuration;
-    return popUpAnimationStyle?.reverseDuration ?? _kMd3MenuCloseDuration;
+    return fushiRouteMotionDuration(
+      this,
+      apple
+          ? _kAppleMenuCloseDuration
+          : popUpAnimationStyle?.reverseDuration ?? _kMd3MenuCloseDuration,
+    );
   }
 
   /// 面板几何进度（Apple：弹簧；MD3：展开曲线）。

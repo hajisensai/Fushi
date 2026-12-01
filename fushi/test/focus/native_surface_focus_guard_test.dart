@@ -87,6 +87,23 @@ void main() {
     expect(extra.first, contains('登记 1 处'));
   });
 
+  test('持焦页面模块目录只取 part 的专属子目录', () {
+    const String owner =
+        'final PageFocusOwnership o = PageFocusOwnership(node);\n';
+    final _Model model = _Model(<_Source>[
+      _Source('lib/p/a_page.dart', "part 'a_page/x.part.dart';\n$owner"),
+      _Source('lib/p/a_page/x.part.dart', "part of '../a_page.dart';\n"),
+      _Source('lib/p/b_page.dart', "part 'b_page_y.part.dart';\n$owner"),
+      _Source('lib/p/b_page_y.part.dart', "part of 'b_page.dart';\n"),
+      _Source('lib/p/other_page.dart', 'void f(FocusNode n) {}\n'),
+    ]);
+    expect(model.ownerModuleDirs, <String>{'lib/p/a_page'});
+    expect(
+      model.inOwnerModule(model.byPath['lib/p/other_page.dart']!),
+      isFalse,
+    );
+  });
+
   test('持焦页面不得绕过 PageFocusOwnership 裸调 requestFocus', () {
     final _Model model = _Model(sources);
     expect(
@@ -112,6 +129,15 @@ void main() {
       ]),
       reason: '持焦页面的模块目录（part 所在目录）必须纳入扫描',
     );
+    for (final String dir in model.ownerModuleDirs) {
+      for (final String owner in model.ownerLibraries) {
+        expect(
+          '${_dirOf(owner)}/'.startsWith('$dir/'),
+          isFalse,
+          reason: '模块目录 $dir 是持焦库 $owner 所在（或上级）目录，会把整个共享目录当成页面模块',
+        );
+      }
+    }
     for (final _Source s in sources) {
       if (!model.inOwnerModule(s)) continue;
       final Map<String, ({int count, String why})> allowed =
@@ -479,6 +505,9 @@ class _Unit {
   String toString() => name;
 }
 
+/// [path]（`/` 分隔）所在目录。
+String _dirOf(String path) => path.substring(0, path.lastIndexOf('/'));
+
 final RegExp _typeDecl = RegExp(
   r'^(?:abstract\s+|final\s+|base\s+|sealed\s+|interface\s+)*'
   r'(?:class|mixin|extension)\s+(\w+)([^{]*)\{',
@@ -504,13 +533,17 @@ class _Model {
         s.library,
   };
 
-  /// 持焦页面的模块目录：它的 part 文件所在的目录。目录下的独立库（如
+  /// 持焦页面的模块目录：它的 part 文件所在的**专属子目录**。目录下的独立库（如
   /// `manga_reader_chrome.dart`、`video_fushi/` 里的非 part 组件）是页面的私有
-  /// 组成部分，同样不得绕过所有者裸调 requestFocus。
+  /// 组成部分，同样不得绕过所有者裸调 requestFocus。part 与持焦库同目录（或在它
+  /// 的上级目录）时那是共享目录、不是页面模块，不算——否则整个
+  /// `pages/implementations/` 都会被当成页面模块扫描。
   late final Set<String> ownerModuleDirs = <String>{
     for (final _Source s in sources)
-      if (s.library != s.path && ownerLibraries.contains(s.library))
-        s.path.substring(0, s.path.lastIndexOf('/')),
+      if (s.library != s.path &&
+          ownerLibraries.contains(s.library) &&
+          !'${_dirOf(s.library)}/'.startsWith('${_dirOf(s.path)}/'))
+        _dirOf(s.path),
   };
 
   /// [s] 属于某个持焦页面模块：本身是持焦库（或其 part），或位于模块目录下。

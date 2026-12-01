@@ -527,6 +527,17 @@ Duration fushiMotionDuration(BuildContext context, Duration duration) {
   return fushiMotionEnabled(context) ? duration : Duration.zero;
 }
 
+/// 路由转场时长（`transitionDuration` / `reverseTransitionDuration` 重写）的门控：
+/// getter 拿不到 BuildContext，按 [route] 所在 Navigator 的 context 走
+/// [fushiMotionDuration]（Flutter 的 MaterialPageRoute 读主题转场时长也取
+/// `navigator.context`）。动画控制器在 `install` 时读时长，那时 navigator 已挂上；
+/// 还没挂上 / 已卸载时没有控制器在读，原样返回。
+Duration fushiRouteMotionDuration(Route<Object?> route, Duration duration) {
+  final NavigatorState? navigator = route.navigator;
+  if (navigator == null || !navigator.mounted) return duration;
+  return fushiMotionDuration(navigator.context, duration);
+}
+
 /// 把可能**过冲**的动画（弹簧曲线 [FushiSpringCurve.spatial] /
 /// [FushiMotion.release] 等阻尼比 < 1 的 spatial 曲线，值会短暂越过 1）夹到
 /// [0, 1] 再喂给透明度 / 颜色：`Opacity` 与下游曲线只认 0..1，越界会触发

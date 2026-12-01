@@ -1705,6 +1705,13 @@ class _VideoControlPopoverPlacement {
   final Offset gapDirection;
 }
 
+/// 视频控制条显隐淡入淡出（[_VideoFushiPageState._videoControlsTransitionDuration]）
+/// 的桌面档：与 media_kit `controlsTransitionDuration` 的桌面默认 150ms 对齐。
+const Duration _kDesktopVideoControlsFade = Duration(milliseconds: 150);
+
+/// 同上的移动档：media_kit 移动端默认 300ms。
+const Duration _kMobileVideoControlsFade = Duration(milliseconds: 300);
+
 class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     with DictionaryPageMixin, WidgetsBindingObserver
     implements VideoFushiTestHooks, DictionaryCaretHost {
@@ -8715,8 +8722,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   Duration get _videoControlsTransitionDuration => fushiMotionDuration(
     context,
     _isDesktopVideoControls
-        ? const Duration(milliseconds: 150)
-        : const Duration(milliseconds: 300),
+        ? _kDesktopVideoControlsFade
+        : _kMobileVideoControlsFade,
   );
 
   /// 当前是否有承载光标操作的 overlay 打开（设置 / 音轨等浮层 [_videoSidePanel]，或

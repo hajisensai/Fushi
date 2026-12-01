@@ -123,39 +123,52 @@ void main() {
   });
 
   test(
-    'duration literal scanner: animation args only, snackbar display time exempt',
+    'duration literal scanner: motion sites, gate args and direct duration args; snackbar exempt',
     () {
-      final String code = maskCommentsAndStrings(r'''
-      AnimatedOpacity(duration: const Duration(milliseconds: 120));
-      x.animateTo(1, duration: Duration(milliseconds: 200));
-      fushiMotionDuration(context, const Duration(milliseconds: 180));
-      FushiSnackBar(content: Text(m), duration: const Duration(seconds: 6));
-      Timer(const Duration(seconds: 1), f);
-      const Duration kNamed = Duration(milliseconds: 300);
-      AnimatedSize(duration: fushiMotionDuration(context, FushiMotion.short));
-    ''');
-      expect(_durationLiteralOffsets(code), hasLength(3));
+      const String code = r'''
+void f(BuildContext context, bool m, ScrollController x) {
+  AnimatedOpacity(duration: const Duration(milliseconds: 120));
+  x.animateTo(1, duration: Duration(milliseconds: 200));
+  fushiMotionDuration(context, const Duration(milliseconds: 180));
+  FushiSnackBar(content: Text(m), duration: const Duration(seconds: 6));
+  Timer(const Duration(seconds: 1), f);
+  const Duration kNamed = Duration(milliseconds: 300);
+  AnimatedSize(duration: fushiMotionDuration(context, FushiMotion.short));
+  OcrJob(duration: m ? Duration(milliseconds: 5) : null);
+  CustomFade(duration: const Duration(milliseconds: 90));
+  AnimatedSwitcher(duration: m ? const Duration(milliseconds: 90) : Duration.zero);
+}
+class R extends PopupRoute<void> {
+  Duration get transitionDuration => const Duration(milliseconds: 500);
+}
+''';
+      expect(
+        motionDurationLiteralsInLibrary(<String, String>{
+          'a.dart': code,
+        }).map((MotionDurationLiteral l) => l.line).toList(),
+        <int>[2, 3, 4, 10, 11, 14],
+      );
     },
   );
 
   test('lib/ 动画时长不写裸 Duration 字面量（用 FushiMotion / Durations token）', () {
-    final List<String> offenders = <String>[];
-    for (final _LibSource s in _libSources()) {
-      if (s.path == _motionTokenSource) continue;
-      for (final int at in _durationLiteralOffsets(s.code)) {
-        final int line = '\n'.allMatches(s.code.substring(0, at)).length + 1;
-        offenders.add('${s.path}:$line');
-      }
-    }
+    final List<String> offenders = <String>[
+      for (final Map<String, String> library in _libraries().values)
+        for (final MotionDurationLiteral l in motionDurationLiteralsInLibrary(
+          library,
+        ))
+          if (l.path != _motionTokenSource) '$l',
+    ];
     expect(
       offenders,
       isEmpty,
       reason:
-          '动画时长（duration / reverseDuration / animationDuration / '
-          'transitionDuration 实参，以及 fushiMotionDuration 的第二个参数）只从 '
-          'token 取：FushiMotion.* / Durations.*（M3 官方档位）/ 组件文件里带文档的'
-          '具名常量；要随墨水屏与「减弱动态效果」归零的补间一律包 '
-          'fushiMotionDuration(context, …)。SnackBar 的展示时长不是动画，已豁免。'
+          '动画时长（动画原语 / 名字带 Animation、Transition 的时长实参、控制器 '
+          '`.duration =`、路由转场 getter 的返回值、fushiMotionDuration / '
+          'fushiRouteMotionDuration 的时长实参，以及任何调用里直接写的 '
+          '`duration: Duration(…)`）只从 token 取：FushiMotion.* / Durations.*（M3 官方'
+          '档位）/ 组件文件里带文档的具名常量；要随墨水屏与「减弱动态效果」归零的补间'
+          '一律包 fushiMotionDuration(context, …)。SnackBar 的展示时长不是动画，已豁免。'
           '命中：\n${offenders.join('\n')}',
     );
   });
@@ -176,106 +189,241 @@ void main() {
   test(
     'animation gate scanner: whitelist — only provably gated values pass',
     () {
-      final String code = maskCommentsAndStrings(r'''
-      const Duration _kFade = Duration(milliseconds: 150);
-      AnimatedOpacity(duration: FushiMotion.medium);
-      AnimatedOpacity(duration: motion ? const Duration(milliseconds: 200) : Duration.zero);
-      AnimatedScale(duration: _kFade);
-      final Duration d = Durations.short3; x.animateTo(1, duration: d);
-      RawDialogRoute(transitionDuration: on ? FushiMotion.long : Duration.zero);
-      AnimationController(vsync: this, duration: FushiMotion.short);
-      AnimatedOpacity(duration: fushiMotionDuration(context, FushiMotion.medium));
-      AnimatedSize(duration: context.fushiMotion.spatialDefault.duration);
-      AnimatedSwitcher(duration: _pressed ? Duration.zero : fushiMotionDuration(context, _kFade));
-      FushiSnackBar(duration: const Duration(seconds: 4));
-      Timer(FushiMotion.short, f);
-      TweenAnimationBuilder<double>(duration: FushiMotion.medium);
-      TweenAnimationBuilder<double>(duration: widget.fadeDuration);
-      Dialog(insetAnimationDuration: insetAnimationDuration);
-      ButtonStyle(animationDuration: fushiMotionEnabled(context) ? null : Duration.zero);
-      _c.duration = widget.duration;
-      _c..duration = fushiMotionDuration(context, widget.duration)..forward();
-      SomeWidget(waitDuration: FushiMotion.long);
-    ''');
-      final List<UngatedMotionArg> hits = ungatedMotionArgs(
-        code,
-        library: '$code final Duration insetAnimationDuration;',
+      const String code = r'''
+const Duration _kFade = Duration(milliseconds: 150);
+late final Duration insetAnimationDuration;
+void f(BuildContext context, bool motion, bool on, bool pressed, ScrollController x, AnimationController c, State<W> self) {
+  AnimatedOpacity(duration: FushiMotion.medium);
+  AnimatedOpacity(duration: motion ? const Duration(milliseconds: 200) : Duration.zero);
+  AnimatedScale(duration: _kFade);
+  final Duration d = Durations.short3;
+  x.animateTo(1, duration: d);
+  RawDialogRoute(transitionDuration: on ? FushiMotion.long : Duration.zero);
+  AnimationController(vsync: self, duration: FushiMotion.short);
+  AnimationController.unbounded(vsync: self, duration: FushiMotion.short);
+  AnimatedOpacity(duration: fushiMotionDuration(context, FushiMotion.medium));
+  AnimatedSize(duration: context.fushiMotion.spatialDefault.duration);
+  AnimatedSwitcher(duration: pressed ? Duration.zero : fushiMotionDuration(context, _kFade));
+  AnimatedSwitcher(duration: fushiMotionEnabled(context) ? _kFade : Duration.zero);
+  FushiSnackBar(duration: const Duration(seconds: 4));
+  Timer(FushiMotion.short, f);
+  TweenAnimationBuilder<double>(duration: FushiMotion.medium);
+  TweenAnimationBuilder<double>(duration: self.widget.fadeDuration);
+  Dialog(insetAnimationDuration: insetAnimationDuration);
+  ButtonStyle(animationDuration: fushiMotionEnabled(context) ? null : Duration.zero);
+  c.duration = self.widget.duration;
+  c..duration = fushiMotionDuration(context, FushiMotion.long)..forward();
+  SomeWidget(waitDuration: FushiMotion.long);
+}
+class R extends PopupRoute<void> {
+  @override
+  Duration get transitionDuration => FushiMotion.short;
+  @override
+  Duration get reverseTransitionDuration =>
+      fushiRouteMotionDuration(this, FushiMotion.short);
+}
+''';
+      expect(
+        ungatedMotionArgs(code).map((UngatedMotionArg h) => h.call).toList(),
+        <String>[
+          'AnimatedOpacity',
+          'AnimatedOpacity',
+          'AnimatedScale',
+          'x.animateTo',
+          'RawDialogRoute',
+          'AnimationController',
+          'AnimationController.unbounded',
+          'TweenAnimationBuilder',
+          'TweenAnimationBuilder',
+          'Dialog',
+          '.duration =',
+          'get transitionDuration',
+        ],
       );
-      expect(hits.map((UngatedMotionArg h) => h.call).toList(), <String>[
-        'AnimatedOpacity',
-        'AnimatedOpacity',
-        'AnimatedScale',
-        'x.animateTo',
-        'RawDialogRoute',
-        'AnimationController',
-        'TweenAnimationBuilder',
-        'TweenAnimationBuilder',
-        'Dialog',
-        '.duration =',
-      ]);
     },
   );
 
   test(
-    'animation gate scanner: forwarding through a field / ctor default is ungated',
+    'animation gate scanner: forwarding through a field / ctor default / parameter is ungated',
     () {
-      // 2026-12 复审变异（w3r-mut-1）：原始值写在构造默认值里、经字段转手，黑名单
-      // 判定会放行；白名单下没有门控证据就红。
-      final String forwarded = maskCommentsAndStrings(r'''
-      class Fade extends StatelessWidget {
-        const Fade({this.d = FushiMotion.medium});
-        final Duration d;
-        Widget build(BuildContext context) => AnimatedOpacity(duration: d);
-      }
-    ''');
+      // 2026-12 复审变异（w3r-mut-1）：原始值写在构造默认值里、经字段转手；白名单下
+      // 没有门控证据就红。
+      const String forwarded = r'''
+class Fade extends StatelessWidget {
+  const Fade({this.d = FushiMotion.medium});
+  final Duration d;
+  Widget build(BuildContext context) => AnimatedOpacity(duration: d);
+}
+''';
       expect(ungatedMotionArgs(forwarded), hasLength(1));
-      final String untyped = maskCommentsAndStrings(r'''
-      class Fade extends StatelessWidget {
-        const Fade({this.d = FushiMotion.medium});
-        final d;
-        Widget build(BuildContext context) => AnimatedOpacity(duration: d);
-      }
-    ''');
+      const String untyped = r'''
+class Fade extends StatelessWidget {
+  const Fade({this.d = FushiMotion.medium});
+  final d;
+  Widget build(BuildContext context) => AnimatedOpacity(duration: d);
+}
+''';
       expect(ungatedMotionArgs(untyped), hasLength(1));
-      final String gatedAtUse = maskCommentsAndStrings(r'''
-      class Fade extends StatelessWidget {
-        const Fade({this.d = FushiMotion.medium});
-        final Duration d;
-        Widget build(BuildContext context) {
-          final Duration gated = fushiMotionDuration(context, d);
-          return AnimatedOpacity(duration: gated);
-        }
-      }
-    ''');
+      const String gatedAtUse = r'''
+class Fade extends StatelessWidget {
+  const Fade({this.d = FushiMotion.medium});
+  final Duration d;
+  Widget build(BuildContext context) {
+    final Duration gated = fushiMotionDuration(context, d);
+    return AnimatedOpacity(duration: gated);
+  }
+}
+''';
       expect(ungatedMotionArgs(gatedAtUse), isEmpty);
-      final String gatedHelper = maskCommentsAndStrings(r'''
-      Duration ease(BuildContext context, Offset? p) =>
-          fushiMotionDuration(context, p == null ? FushiMotion.medium : FushiMotion.short);
-      Widget f(BuildContext context, Offset? p) =>
-          TweenAnimationBuilder<Offset>(duration: ease(context, p));
-    ''');
+      const String gatedHelper = r'''
+Duration ease(BuildContext context, Offset? p) =>
+    fushiMotionDuration(context, p == null ? FushiMotion.medium : FushiMotion.short);
+Widget f(BuildContext context, Offset? p) =>
+    TweenAnimationBuilder<Offset>(duration: ease(context, p));
+''';
       expect(ungatedMotionArgs(gatedHelper), isEmpty);
+      // 形参一律未门控：门控放在消费处（调用方门控过，消费处再套一次仍对）。
+      const String param = r'''
+Widget row(BuildContext context, Duration fade) => AnimatedOpacity(duration: fade);
+Widget gatedRow(BuildContext context, Duration fade) =>
+    AnimatedOpacity(duration: fushiMotionDuration(context, fade));
+''';
+      expect(
+        ungatedMotionArgs(param).map((UngatedMotionArg h) => h.line),
+        <int>[1],
+      );
+    },
+  );
+
+  test(
+    'animation gate scanner: identifiers resolve by lexical scope (2026-12 复审变异)',
+    () {
+      // 用例 O：字段带门控初值，构造后在 didChangeDependencies 改写成原始 token。
+      const String reassignedField = r'''
+class _S extends State<W> {
+  Duration _mutD = Duration.zero;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _mutD = FushiMotion.long;
+  }
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(duration: _mutD);
+}
+''';
+      expect(ungatedMotionArgs(reassignedField), hasLength(1));
+      // 用例 A：别的方法里已门控的同名局部变量不遮蔽本方法读的字段。
+      const String shadowedField = r'''
+class _MutFade extends StatelessWidget {
+  const _MutFade({this.duration = FushiMotion.long});
+  final Duration duration;
+  Widget other(BuildContext context) {
+    final Duration duration = fushiMotionDuration(context, FushiMotion.short);
+    return AnimatedOpacity(duration: duration);
+  }
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(duration: duration);
+}
+''';
+      expect(
+        ungatedMotionArgs(shadowedField).map((UngatedMotionArg h) => h.line),
+        <int>[9],
+      );
+      // 用例 D：前面函数里已门控的同名局部变量不遮蔽后面 helper 的形参。
+      const String shadowedParam = r'''
+Widget gated(BuildContext context) {
+  final Duration duration = fushiMotionDuration(context, FushiMotion.short);
+  return AnimatedOpacity(duration: duration);
+}
+Widget _mutFade(Widget c, Duration duration) =>
+    AnimatedOpacity(duration: duration, child: c);
+''';
+      expect(
+        ungatedMotionArgs(shadowedParam).map((UngatedMotionArg h) => h.line),
+        <int>[6],
+      );
+      // 用例 B / N：同库另一个类里已门控的同名赋值不替本类字段作保。
+      const String otherClass = r'''
+class A {
+  Duration d = Duration.zero;
+  void f(BuildContext context) {
+    d = fushiMotionDuration(context, FushiMotion.short);
+  }
+}
+class B extends StatelessWidget {
+  const B({required this.d});
+  final Duration d;
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(duration: d);
+}
+''';
+      expect(
+        ungatedMotionArgs(otherClass).map((UngatedMotionArg h) => h.line),
+        <int>[11],
+      );
+      // 局部变量：声明 + 同一作用域里的全部改写都门控才放行。
+      const String locals = r'''
+Widget f(BuildContext context, bool b) {
+  Duration d = fushiMotionDuration(context, FushiMotion.short);
+  if (b) d = fushiMotionDuration(context, FushiMotion.long);
+  Duration e = Duration.zero;
+  if (b) e = FushiMotion.long;
+  return Column(children: <Widget>[
+    AnimatedOpacity(duration: d),
+    AnimatedOpacity(duration: e),
+  ]);
+}
+''';
+      expect(
+        ungatedMotionArgs(locals).map((UngatedMotionArg h) => h.line),
+        <int>[8],
+      );
+      // part 之间共享作用域：part 里 extension 改写主文件 State 的字段也算来源。
+      expect(
+        ungatedMotionArgsInLibrary(<String, String>{
+          'lib/a.dart': r'''
+part 'a_part.dart';
+class _S extends State<W> {
+  Duration _d = Duration.zero;
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(duration: _d);
+}
+''',
+          'lib/a_part.dart': r'''
+part of 'a.dart';
+extension _Motion on _S {
+  void retime() {
+    _d = FushiMotion.long;
+  }
+}
+''',
+        }).map((UngatedMotionArg h) => '${h.path}:${h.line}'),
+        <String>['lib/a.dart:5'],
+      );
+      // 重写里把实参原样交给 super 不是消费处（调用这个重写的地方另被扫描）；
+      // 交给 super 的别的方法仍要门控。
+      const String superForward = r'''
+class P extends ScrollPosition {
+  @override
+  Future<void> animateTo(double to, {required Duration duration, required Curve curve}) =>
+      super.animateTo(to, duration: duration, curve: curve);
+  Future<void> glide(double to, Duration duration) =>
+      super.animateTo(to, duration: duration, curve: FushiMotion.standard);
+}
+''';
+      expect(
+        ungatedMotionArgs(superForward).map((UngatedMotionArg h) => h.line),
+        <int>[6],
+      );
     },
   );
 
   test('lib/ 动画时长实参一律经 fushiMotionDuration 门控', () {
-    final List<_LibSource> sources = _libSources();
-    final Map<String, StringBuffer> scopes = <String, StringBuffer>{};
-    for (final _LibSource s in sources) {
-      (scopes[s.library] ??= StringBuffer()).writeln(s.code);
-    }
     final Map<String, List<String>> hits = <String, List<String>>{};
-    for (final _LibSource s in sources) {
-      if (s.path == _motionTokenSource) continue;
-      final String library = scopes[s.library].toString();
-      for (final UngatedMotionArg h in ungatedMotionArgs(
-        s.code,
-        library: library,
-      )) {
-        final int line = '\n'.allMatches(s.code.substring(0, h.offset)).length;
-        (hits[s.path] ??= <String>[]).add(
-          '${s.path}:${line + 1} ${h.call} ${h.arg}（${h.why}）',
-        );
+    for (final Map<String, String> library in _libraries().values) {
+      for (final UngatedMotionArg h in ungatedMotionArgsInLibrary(library)) {
+        if (h.path == _motionTokenSource) continue;
+        (hits[h.path] ??= <String>[]).add('$h');
       }
     }
     final List<String> offenders = <String>[
@@ -292,9 +440,11 @@ void main() {
       reason:
           '动画时长（Animated* / TweenAnimationBuilder / AnimationController / 滚动动画 / '
           'Dialog 嵌入动画 / liquid_glass 弹簧的时长实参，名字带 Animation / Transition '
-          '的任何时长实参，以及控制器的 `.duration =` 改写）必须能证明经 '
-          'fushiMotionDuration 门控：直接喂 FushiMotion.* / Durations.* / 字面量、'
-          '`widget.x` 或字段转手（含构造默认值）、`motion ? … : Duration.zero` 手写门控，'
+          '的任何时长实参，控制器的 `.duration =` 改写，路由的 transitionDuration / '
+          'reverseTransitionDuration getter）必须能证明经 fushiMotionDuration（路由 getter '
+          '用 fushiRouteMotionDuration）门控：直接喂 FushiMotion.* / Durations.* / 字面量、'
+          '`widget.x`、形参、字段转手（含构造默认值、构造后改写）、`motion ? … : '
+          'Duration.zero` 手写门控，'
           '都会在系统「减弱动态效果」/ 墨水屏下照样播放（BUG-5663 这一类）。门控放在'
           '时长被消费的那一处（fushiMotionDuration 幂等，调用方已门控再套一次仍对）。'
           '构造时长不能归零、运行另有门控的控制器 / 弹簧，按真实时间走的进度，'
@@ -330,16 +480,19 @@ void main() {
 }
 
 class _LibSource {
-  _LibSource(this.path, String raw)
+  _LibSource(this.path, this.raw)
     : code = maskCommentsAndStrings(raw),
       library = libraryOf(path, raw);
 
   final String path;
 
+  /// 原始源码（AST 扫描用）。
+  final String raw;
+
   /// 已掩掉注释与字符串的源码。
   final String code;
 
-  /// 所属库的主文件（part 之间共享作用域，标识符按整个库解析）。
+  /// 所属库的主文件（part 之间共享顶层与类型）。
   final String library;
 }
 
@@ -348,6 +501,15 @@ List<_LibSource> _libSources() => <_LibSource>[
     if (e is File && e.path.endsWith('.dart') && !e.path.endsWith('.g.dart'))
       _LibSource(e.path.replaceAll(r'\', '/'), e.readAsStringSync()),
 ];
+
+/// lib/ 按库分组（主文件路径 → 库内全部文件的路径 → 原始源码）。
+Map<String, Map<String, String>> _libraries() {
+  final Map<String, Map<String, String>> out = <String, Map<String, String>>{};
+  for (final _LibSource s in _libSources()) {
+    (out[s.library] ??= <String, String>{})[s.path] = s.raw;
+  }
+  return out;
+}
 
 /// 动效 token 的定义源：token 本身必须写字面量。
 const String _motionTokenSource =
@@ -374,10 +536,12 @@ const Map<String, String> _contextFreeReducedMotionReaders = <String, String>{
 /// 已逐处核实、不经 fushiMotionDuration 也不会在「减弱动态效果」/ 墨水屏下播放
 /// （或本就不是装饰动效）的未门控时长（文件 → 处数与理由，处数精确比对）。
 ///
-/// 只收三类：① 构造时长不能 / 不该归零的控制器与弹簧，运行另由
+/// 只收四类：① 构造时长不能 / 不该归零的控制器与弹簧，运行另由
 /// `fushiMotionEnabled` 门控（不 repeat / 直接写 value / 目标值恒定）；② 按真实
 /// 时间走的进度（长按计时环、倒计时）；③ 样式对象的透传（门控在被消费处，见
-/// BUG-5709）。调用方已门控的转手**不**登记——门控挪到消费处。
+/// BUG-5709）；④ 拿不到 context 的 PageTransitionsBuilder 时长 getter（减弱动态
+/// 效果下由 buildTransitions 退化成淡入）。调用方已门控的转手**不**登记——门控
+/// 挪到消费处。
 const Map<String, ({int count, String why})>
 _registeredUngatedMotion = <String, ({int count, String why})>{
   'lib/src/media/import/import_glyph.dart': (
@@ -432,6 +596,25 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
     count: 1,
     why: '手势演示只在 animate && fushiMotionEnabled 时播放',
   ),
+  'lib/src/utils/adaptive/fushi_page_backdrop.dart': (
+    count: 2,
+    why:
+        'FushiBackdropPageTransitionsBuilder 的两个时长 getter 原样委托内层 builder'
+        '（PageTransitionsBuilder 没有 context；内层即下面两条登记的 builder）',
+  ),
+  'lib/src/utils/adaptive/fushi_page_transitions.dart': (
+    count: 2,
+    why:
+        'PageTransitionsBuilder 的时长 getter 拿不到 context：减弱动态效果下 '
+        'buildTransitions 按 fushiMotionEnabled 退化成线性淡入（不位移不压暗），'
+        '墨水屏主题整套换 EinkNoPageTransitionsBuilder',
+  ),
+  'lib/src/utils/adaptive/predictive_back_page_transitions.dart': (
+    count: 1,
+    why:
+        'Android 预测性返回转场委托 Flutter FadeForwardsPageTransitionsBuilder 的'
+        '时长（上游兼容层，清理条件见文件头）；手势期间进度跟手，不是定时补间',
+  ),
   'lib/src/utils/adaptive/adaptive_navigation.dart': (
     count: 3,
     why:
@@ -479,19 +662,6 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
     why: 'didChangeDependencies 用 fushiMotionDuration 改写 _enter.duration',
   ),
 };
-
-final RegExp _durationLiteral = RegExp(
-  r'\b(?:duration|reverseDuration|animationDuration|transitionDuration|'
-  r'reverseTransitionDuration)\s*:\s*(?:const\s+)?Duration\(|'
-  r'\bfushiMotionDuration\(\s*[\w.]+\s*,\s*(?:const\s+)?Duration\(',
-);
-
-/// [code]（已掩掉注释与字符串）里动画时长写成裸 `Duration(` 的位置。
-/// 外层调用是 `…SnackBar(` 的展示时长不算动画，跳过。
-List<int> _durationLiteralOffsets(String code) => <int>[
-  for (final RegExpMatch m in _durationLiteral.allMatches(code))
-    if (!enclosingCallName(code, m.start).endsWith('SnackBar')) m.start,
-];
 
 final RegExp _curvePattern = RegExp(r'\bCurves\.\w+');
 final RegExp _fontSizePattern = RegExp(r'fontSize:\s*[0-9]');
