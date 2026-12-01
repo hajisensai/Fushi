@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../algorithm.dart';
@@ -586,7 +587,7 @@ class NativeSrsOptimizerControl implements SrsOptimizerControl {
 
   void _checkAlive() {
     if (_disposed) {
-      throw StateError('NativeSrsOptimizerControl already disposed');
+      throw InvariantError('NativeSrsOptimizerControl already disposed');
     }
   }
 }

@@ -64,7 +64,10 @@
   - Galgame Hook 域 `gal_ingame_lookup_controller.dart:1598` 与 `setSessionActive` 链（先按
     `docs/agent/galgame-hooking.md` 走）。
   - 约 40 处 `on StateError` 接法（如 `manga.part.dart:635` `_requireMangaRow`、`leaderboard_account_page.dart:192`）：
-    抛方改领域 Exception、接方接那个类型。
+    抛方改领域 Exception、接方接那个类型。**接收方一侧只有一套机制**：develop 的 `fushi_no_state_error_receiver`
+    （BUG-5724，账本 `packages/fushi_lints/lib/src/ledger/no_state_error_receiver.dart`）。本条清抛出方时，凡把
+    `throw StateError` 改成领域 `Exception` 的，同一提交里把那份账本里接它的接收方改接具体类型、账减一行；改成
+    `InvariantError`（继承 `StateError`）的接收方照旧接得住、不动账。本条不另设接收方守卫。
 - **剩余（按类，第二批时的记录）**：
   - SRS 内核应答（`srs_db_store.dart` `_sync2` 返回的 JSON 形状映射上的 `!` / `as`，首见证 50 处）：要给内核应答一层
     类型化解码（独立的应答类型，形状不符是内核契约破坏 → `InvariantError`），不能给 `Map` 加通用扩展——那会把外部

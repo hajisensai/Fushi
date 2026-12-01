@@ -1825,7 +1825,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         in (reply['foreign'] as List<Object?>?) ?? const <Object?>[]) {
       final int i = at! as int;
       if (i < 0 || i >= drafts.length) {
-        throw StateError(
+        throw InvariantError(
           'srs: the `apply` reply has foreign index $i outside the '
           '${drafts.length} drafts (the native core and Dart do not match)',
         );
@@ -1867,7 +1867,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       if (w.superseded) continue;
       final String? row = w.row;
       if (row == null) {
-        throw StateError(
+        throw InvariantError(
           'srs: ${w.tags ? 'the tags of ${w.entity}' : 'edit ${w.writer}/${w.seq}'} '
           'from the `apply` reply carries no stored row and is not marked '
           'superseded (the native core and Dart do not match)',
@@ -2032,7 +2032,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (existed != null) {
       final Object? ids = r['existed'];
       if (ids is! List) {
-        throw StateError(
+        throw InvariantError(
           'srs: `import_drafts` reply has no `existed` (the native core and '
           'Dart do not match)',
         );
@@ -2227,14 +2227,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         final List<Uint8List> back = srsIngestRequeued(rest, r['requeue']);
         if (done >= rest.length && back.isNotEmpty) {
           // 内核只在截断时交回；整片交完还交回 = 契约坏了，不原地打转。
-          throw StateError('sync2 ingest requeued without truncating: $r');
+          throw InvariantError('sync2 ingest requeued without truncating: $r');
         }
         if (done >= rest.length) {
           // 段都交完了，但收尾投等待缓冲时这一片的预算用完、还有接得上的（`drainMore`）：不带段再收一片接着投。
           // 投递片必有进展（内核只在确有一项接得上却没投时才报 drainMore）；没有就是契约坏了。
           if (r['drainMore'] != true) break;
           if (rest.isEmpty && spent == 0) {
-            throw StateError('sync2 ingest drain made no progress: $r');
+            throw InvariantError('sync2 ingest drain made no progress: $r');
           }
           rest = const <Uint8List>[];
           continue;
@@ -2242,7 +2242,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         if (done == 0 && spent == 0) {
           // 进展只认内核报的 `spent`（落库 + 新进等待缓冲的项）：依赖方的段排在前面时一片可能全停进等待缓冲、
           // `landed` 为 0，那也是进展。交完的段与新工作都是 0 = 契约坏了，不原地打转。
-          throw StateError('sync2 ingest slice made no progress: $r');
+          throw InvariantError('sync2 ingest slice made no progress: $r');
         }
         rest = <Uint8List>[...rest.sublist(done), ...back];
       }
@@ -2262,7 +2262,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         if (i is int && i >= 0 && i < slice.length)
           slice[i]
         else
-          throw StateError('sync2 ingest requeue index out of range: $i'),
+          throw InvariantError('sync2 ingest requeue index out of range: $i'),
     ];
   }
 
@@ -2924,7 +2924,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsReadResult res = await _read(q, args);
     final SrsColumns t = res.table;
     final SrsColumns? e = res.tables['e'];
-    if (e == null) throw StateError('$q: reply has no edit table');
+    if (e == null) throw InvariantError('$q: reply has no edit table');
     final SrsStringColumn id = t.strings('id');
     final SrsStringColumn v = t.strings('v');
     final SrsIntColumn n = t.ints('n');
@@ -3042,7 +3042,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsColumns? e = res.tables['e'];
     final SrsColumns? f = res.tables['f'];
     if (e == null || f == null) {
-      throw StateError('note_views: reply has no edit / field table');
+      throw InvariantError('note_views: reply has no edit / field table');
     }
     final SrsStringColumn id = t.strings('id');
     final SrsStringColumn v = t.strings('v');
@@ -3151,7 +3151,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
               min(at + kSrsEntityViewsBatchMax, wanted.length),
             ),
           })).tables['t'];
-      if (t == null) throw StateError('entity_views: reply has no view table');
+      if (t == null)
+        throw InvariantError('entity_views: reply has no view table');
       final SrsStringColumn id = t.strings('id');
       final SrsStringColumn tag = t.strings('tag');
       final SrsStringColumn json = t.strings('v');
@@ -3303,7 +3304,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         return Hlc.decode(hlc);
       }
     }
-    throw StateError(
+    throw InvariantError(
       'srs: the `apply` reply has no HLC for the answered log $logId '
       '(the native core and Dart do not match)',
     );
@@ -3889,7 +3890,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// [srsEntityWritesByInput] 的第 [at] 项：身份记录草稿必定落一条（已有的实体也照样追加），缺了是内核与 Dart 对不上。
   static String _landedEntity(List<String?> entities, int at) =>
       entities[at] ??
-      (throw StateError(
+      (throw InvariantError(
         'srs: the `apply` reply has no entityWrites item for input $at '
         '(the native core and Dart do not match)',
       ));
@@ -5749,7 +5750,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (dayEnd.length != rows.length || current.length != answered.length) {
       // 违反 [SrsRwkvScheduling] 的契约（与候选同序同长）：不是「没准备好」，当成 pending 的话复习页会一直等
       // 一个已经来过的「就绪」。
-      throw StateError(
+      throw InvariantError(
         'SrsDbStore: RWKV returned ${dayEnd.length} + ${current.length} scores '
         'for ${rows.length} + ${answered.length} cards',
       );
@@ -6495,7 +6496,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Object? revision = r['localRevision'];
     final Object? epoch = r['localEpoch'];
     if (revision is! int || epoch is! String) {
-      throw StateError(
+      throw InvariantError(
         'srs: a projecting command reply lacks `localRevision` / `localEpoch` '
         '(the native core did not write the local state row)',
       );
@@ -7305,7 +7306,7 @@ List<String?> srsEntityWritesByInput(int inputs, Map<String, Object?> reply) {
     final Object? at = e[0];
     if (at == null) continue;
     if (at is! int || at < 0 || at >= inputs || out[at] != null) {
-      throw StateError(
+      throw InvariantError(
         'srs: the `apply` reply claims entity input $at twice or out of range '
         '(the native core and Dart do not match)',
       );
@@ -7350,7 +7351,7 @@ List<SrsWrittenItem?> srsWrittenByInput(
   void claim(Object? at, SrsWrittenItem item) {
     if (at == null) return;
     if (at is! int || at < 0 || at >= inputs || out[at] != null) {
-      throw StateError(
+      throw InvariantError(
         'srs: the `apply` reply claims input $at twice or out of range '
         '(the native core and Dart do not match)',
       );
