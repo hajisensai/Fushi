@@ -308,6 +308,7 @@ flutter:
     - assets/lnreader/
     - assets/meta/
     - assets/popup/
+    - assets/reader_engine/
     - assets/transforms/
     - assets/transforms/i18n/
     # 内置追踪插件（Bangumi）打好的包；源码在仓库根 plugins/tracking/bangumi/，

@@ -127,7 +127,8 @@ extension _ReaderPageCurl on _ReaderFushiPageState {
   /// 减弱动态效果已在 [_effectivePageTurnAnimation] 降级）。
   bool get _pageCurlEnabled =>
       !_lyricsMode &&
-      (_settings?.viewMode ?? 'paginated') == 'paginated' &&
+      (_settings?.viewMode ?? ReaderViewMode.paginated) ==
+          ReaderViewMode.paginated &&
       _effectivePageTurnAnimation == PageTurnAnimation.curl;
 
   PageCurlController _ensurePageCurl() {

@@ -6,6 +6,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../helpers/fake_just_audio.dart';
 import '../../helpers/source_guard.dart';
+import '../../helpers/reader_source_corpus.dart';
 
 /// 反馈 yk2XDOGh-H（BUG-3830）：有声书暂停时用户**显式**跳句（上一句 / 下一句按钮、
 /// 快捷键、音量键句子导航），阅读器视口要跟到目标句（必要时翻页 / 跨章）；被动的
@@ -189,12 +190,12 @@ void main() {
     });
 
     test('翻页 / 滚动（同一个分页脚本对象）与 VN 的高亮入口只按 reveal 参数带进视口', () {
-      final String pagination = File(
+      final String pagination = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
-      final String vn = File(
+      );
+      final String vn = readReaderSourceCorpus(
         'lib/src/reader/reader_visual_novel_scripts.dart',
-      ).readAsStringSync();
+      );
       for (final ({String mode, String src, String signature}) entry
           in <({String mode, String src, String signature})>[
             (

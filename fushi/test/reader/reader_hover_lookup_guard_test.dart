@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// 悬停查词（hover）路径的连续化守卫（「按住 Shift 一路滑，弹窗跟着光标走」）。
 ///
@@ -93,9 +94,9 @@ void main() {
     test(
       'JS selectText same-word short-circuit keeps selection under fromHover',
       () {
-        final String js = File(
+        final String js = readReaderSourceCorpus(
           'lib/src/reader/reader_selection_scripts.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n');
+        ).replaceAll('\r\n', '\n');
         // 同词分支：命中的还是当前选区起点 → fromHover 时必须先 return null，且这个
         // return 出现在 clearSelection() 之前（保留高亮）。BUG-3978 起同词判据比的是
         // selectionStartFor 归一后的起点（tapStart），不再是原始 hit；ssJjbvbAbs 起 ruby 命中

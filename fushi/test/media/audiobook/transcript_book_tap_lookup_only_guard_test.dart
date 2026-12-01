@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/reader_source_corpus.dart';
 
 /// 反馈 C9wcnKaPq_：纯转录（合成）有声书里点一下句子既弹词典又跳到这句播放。
 ///
@@ -14,7 +15,7 @@ import '../../helpers/source_guard.dart';
 ///
 /// 这些守卫钉住三件事：左键跳句桥不得回来；合成书仍能被中键反查命中；触屏入口在。
 void main() {
-  String read(String path) => File(path).readAsStringSync();
+  String read(String path) => readReaderSourceCorpus(path);
 
   /// [src] 中从 [startMarker] 起、到其后第一个 [endMarker] 为止的片段。
   String slice(String src, String startMarker, String endMarker) {

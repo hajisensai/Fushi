@@ -1,13 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:fushi/i18n/strings.g.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_color.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// WebView ↔ Flutter 双向通道，用于有声书句子高亮和点击跳转。
 ///
@@ -278,14 +278,14 @@ window.__fushiIsSkippable = function(c) {
 };
 
 window.__fushiClearSentenceAudioApplied = function() {
-  if (window.fushiReader && typeof window.fushiReader.clearSentenceAudioCue === 'function') {
+  if (window.fushiReader) {
     window.fushiReader.clearSentenceAudioCue();
   }
 };
 
 window.__fushiApplySentenceAudioCues = function(sectionIndex, cuesJson) {
   if (!document.body && !document.documentElement) return;
-  if (window.fushiReader && typeof window.fushiReader.applySentenceAudioCues === 'function') {
+  if (window.fushiReader) {
     window.fushiReader.applySentenceAudioCues(cuesJson);
     return;
   }
@@ -319,7 +319,7 @@ window.__fushiHighlightSentenceAudioCueById = function(key, reveal, pauseEnabled
                                                        fromChapterStart) {
   if (reveal === undefined) reveal = true;
   var r = window.fushiReader;
-  if (!r || typeof r.highlightSentenceAudioCue !== 'function') return false;
+  if (!r) return false;
   var anchor = window.__fushiSentenceAudioAnchorEl(key);
   var revealedImage = false;
   if (anchor && typeof window.__fushiImagePauseAdvance === 'function') {
@@ -427,7 +427,6 @@ window.__fushiAnnotate = function(chapterHref) {
   /// 各段都是顶层 `window.x = function` 赋值（不声明顶层变量），原样首尾相接与
   /// 逐段执行等价。结尾的 `void 0` 让求值结果是 undefined，不把最后一个函数对象
   /// 序列化回 Dart。
-  @visibleForTesting
   static String buildInjectScript(Color primaryColor) {
     final String cssJsonStr = jsonEncode(_buildCss(primaryColor));
     return '''
@@ -526,11 +525,14 @@ void 0;
     InAppWebViewController controller,
   ) async {
     await controller.evaluateJavascript(
-      source:
-          'if(typeof __fushiResetPrevHighlight!=="undefined")'
-          '__fushiResetPrevHighlight();',
+      source: resetImagePauseAnchorInvocation,
     );
   }
+
+  /// [resetImagePauseAnchor] 发出的那段脚本（无缝换章时并进章内数据的同一次往返）。
+  static const String resetImagePauseAnchorInvocation =
+      'if(typeof __fushiResetPrevHighlight!=="undefined")'
+      '__fushiResetPrevHighlight();';
 
   /// 分页「读到页边就翻」（反馈 tUJsiLpL9d）：刚揭示的这句（[cueKey] =
   /// `cue.textFragmentId`）跨页时，落点页及之前的可数字数与整句字数；不跨页、不是
@@ -718,11 +720,14 @@ void 0;
     required String chapterHref,
   }) async {
     await controller.evaluateJavascript(
-      source:
-          'if(typeof __fushiAnnotate!=="undefined")'
-          '__fushiAnnotate(${jsonEncode(chapterHref)});',
+      source: annotateInvocation(chapterHref),
     );
   }
+
+  /// [annotate] 发出的那段脚本（装章时并进引擎注入的同一次往返）。
+  static String annotateInvocation(String chapterHref) =>
+      'if(typeof __fushiAnnotate!=="undefined")'
+      '__fushiAnnotate(${jsonEncode(chapterHref)});';
 
   /// 请求跳转到指定章节。Dart 侧通过 callHandler 处理。
   static Future<void> requestSectionNav(

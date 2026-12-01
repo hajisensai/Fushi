@@ -4,11 +4,10 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ownership_script.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 查词卡顿的三处加速（音频坐标前缀表、cue 反查索引、逐字命中兜底的行盒剪枝）必须与
 /// 各自保留的旧实现逐位一致：在真 Chrome DOM 上对分页 / 连续两个 shell 逐节点逐偏移比对。
@@ -24,12 +23,12 @@ void main() {
       }
       final Map<String, Object> payload = <String, Object>{
         'shells': <String>[
-          ReaderPaginationScripts.paginatedShellSource(),
-          ReaderPaginationScripts.continuousShellSource(),
+          readerEngineModeJs(ReaderViewMode.paginated),
+          readerEngineModeJs(ReaderViewMode.continuous),
         ],
         'selection': ReaderSelectionScripts.source(),
         'units':
-            '$kStudyUnitJs\n$kSentenceAudioOwnershipJs\n$kSentenceAudioRelocationJs',
+            '${readerEngineFile('study_unit')}\n${readerEngineFile('sentence_audio_ownership')}\n${readerEngineFile('sentence_audio_relocation')}',
       };
       // 内层进程超时（75s）小于外层测试超时（90s），挂住时报出进程输出而不是被外层硬杀。
       final NodeHarnessResult run = await runNodeHarness(

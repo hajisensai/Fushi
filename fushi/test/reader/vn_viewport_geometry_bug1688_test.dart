@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-1688 守卫 —— VN view-mode 的可用盒必须与分页/连续 shell 同源。
 ///
@@ -19,7 +21,7 @@ void main() {
   late String shell;
 
   setUpAll(() {
-    shell = ReaderVisualNovelScripts.vnShellScript();
+    shell = readerEngineModeJs(ReaderViewMode.vn);
   });
 
   group('BUG-1688 VN viewport geometry guard', () {
@@ -29,7 +31,7 @@ void main() {
       // 下发的量全被按错单位解释。Android 默认 device-width、桌面窗口普遍 ≥980，
       // 所以这个缺口只在 iOS 上显形——即"iOS 上 VN 不可用"的主因。
       expect(
-        shell.contains(ReaderPaginationScripts.sharedInitViewportJs),
+        shell.contains(readerEngineFile('core')),
         isTrue,
         reason:
             'VN shell must inline the SAME viewport-meta rewrite the '

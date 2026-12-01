@@ -1,15 +1,16 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 void main() {
   test('阅读器注册并在 dispose 清理 debugCaptureWebView 钩子', () {
     final String page = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    final String webviewPart = File(
+    final String webviewPart = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    );
 
     expect(
       page.contains(
@@ -39,9 +40,9 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    final String webviewPart = File(
+    final String webviewPart = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    );
     expect(
       webviewPart.contains('debugCallDevToolsProtocol ='),
       isTrue,

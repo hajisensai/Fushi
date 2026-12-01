@@ -8,6 +8,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-1349 回归守卫（源码扫描 + 生成产物扫描，CI 可跑）：往前翻到上一章必须落到
 /// 该章的**最后部分**（章尾），而非章首（封面/第一张图）。
@@ -30,7 +34,8 @@ void main() {
   final File paginationFile = File(
     'lib/src/reader/reader_pagination_scripts.dart',
   );
-  String src() => paginationFile.readAsStringSync();
+  String src() =>
+      readReaderSourceCorpus('lib/src/reader/reader_pagination_scripts.dart');
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
 
   group('TODO-1349 backward-turn lands at chapter end (not cover)', () {
@@ -55,8 +60,7 @@ void main() {
     test(
       'continuous restoreProgress routes progress>=0.99 to scrollToChapterEnd',
       () {
-        final String continuous =
-            ReaderPaginationScripts.continuousShellSource();
+        final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
         final String n = norm(continuous);
         // 连续 restoreProgress 里 progress>=0.99 分支必须走 scrollToChapterEnd。
         expect(

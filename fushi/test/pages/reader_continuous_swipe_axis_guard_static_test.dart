@@ -1,4 +1,5 @@
 import 'package:test/test.dart';
+
 import 'reader_fushi_page_source_corpus.dart';
 
 /// BUG-239 源码守卫：阅读器统一手势 `_gestureEnd` 的 onSwipe 回传必须被连续模式
@@ -15,12 +16,14 @@ void main() {
 
   test('setup script injects the continuousMode flag from settings', () {
     expect(
-      source.contains('final bool continuousMode = s.isContinuousMode;'),
+      source.contains(
+        'final bool continuousMode = viewMode == ReaderViewMode.continuous;',
+      ),
       isTrue,
       reason: '必须从 ReaderSettings.isContinuousMode 注入 continuousMode 标志',
     );
     expect(
-      source.contains(r'var fushiContinuousMode = C.continuousMode;'),
+      source.contains("var fushiContinuousMode = C.viewMode === 'continuous';"),
       isTrue,
       reason: 'setup 脚本必须把 continuousMode 注入成 JS 变量 fushiContinuousMode',
     );

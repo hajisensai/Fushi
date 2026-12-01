@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 // BUG-748：VN 居中竖排布局下「点击空白翻页」永不触发。_fushiVnTapIsBlank 靠
 // caretPositionFromPoint/caretRangeFromPoint，它们把任意点（含空白边距）clamp 到
@@ -12,9 +13,9 @@ import 'package:test/test.dart';
 void main() {
   test('BUG-748: _fushiVnTapIsBlank uses client-rect hit-test, not just a '
       'clamped text-node check', () {
-    final String src = File(
+    final String src = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    );
 
     final int fnStart = src.indexOf('function _fushiVnTapIsBlank(');
     expect(

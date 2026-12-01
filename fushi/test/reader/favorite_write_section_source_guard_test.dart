@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-492 (TODO-1053 Bug A) 源码守卫：收藏/制卡写入的 sectionIndex 必须绑定到「选中该句
 /// 时」的真实章号，不能在写入时刻再读裸 _currentChapter（有声书连续推进/跨章滚动会在选区
@@ -12,7 +13,7 @@ import 'package:test/test.dart';
 /// 而非裸 _lookupSectionIndex；③ 三个选区缓存点都同批快照 section；④ 恢复端对越界 charAnchor
 /// 有回退章首兜底（护住旧脏收藏），不静默停错位。
 void main() {
-  String read(String path) => File(path).readAsStringSync();
+  String read(String path) => readReaderSourceCorpus(path);
 
   test('page shell 定义选区章号快照字段 + _favoriteSectionIndex 消费 getter', () {
     final String src = read(

@@ -18,6 +18,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 void main() {
   const List<String> popupCopies = <String>[
@@ -133,9 +134,9 @@ void main() {
     });
 
     test('caret 注入带守卫：未定义的 fushiCaret 不得中止整条注入串', () {
-      final String src = File(
+      final String src = readReaderSourceCorpus(
         'lib/src/reader/reader_caret_scripts.dart',
-      ).readAsStringSync();
+      );
       expect(
         src,
         contains(

@@ -6,11 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/reader_source_corpus.dart';
 
 FushiDatabase _testDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
-String _read(String relPath) => File(relPath).readAsStringSync();
+String _read(String relPath) => readReaderSourceCorpus(relPath);
 
 void main() {
   group('TODO-861① paragraph spacing persistence (ReaderSettings)', () {

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// BUG-2556：VN 模式下宿主 `fushiProgressDetails` 的分母必须是**章级**字数。
 ///
@@ -18,7 +20,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 void main() {
   test('VN 形态 reader（无 paginationMetrics、有 totalChapterChars）分母取章级字数', () {
     final String payload = jsonEncode(<String, String>{
-      'engine': readerFushiEngineSourceUncompacted(vnMode: true),
+      'engine': ReaderEngineBundle.assemble(ReaderViewMode.vn),
     });
     final Directory temp = Directory.systemTemp.createTempSync(
       'fushi-vn-progress-total-',

@@ -1,12 +1,13 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 void main() {
   test('paginated chrome inset changes invalidate cached pagination metrics', () {
-    final String source = File(
+    final String source = readReaderSourceCorpus(
       'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
+    );
     final int start = source.indexOf(
       '  setChromeInsets: function(topPx, bottomPx) {',
     );
@@ -41,9 +42,9 @@ void main() {
       // body padding。initialize() 按初始 inset（底栏/顶栏尚未占位）取的快照若不在这里
       // 重算，首次就绪补发 inset 后整页插图比列高多出一条 chrome 高，Blink 把整块 <img>
       // 切到相邻三列：前一页底部一条、本页主体、后一页顶部一条。
-      final String source = File(
+      final String source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
       const String marker = '  setChromeInsets: function(topPx, bottomPx) {';
       final List<int> starts = <int>[];
       int from = 0;
@@ -88,9 +89,9 @@ void main() {
   test(
     'partial terminal page uses the browser physical endpoint exactly once',
     () {
-      final String source = File(
+      final String source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
       final String context = _functionSource(
         source,
         '  getScrollContext: function() {',

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-1028 / BUG-481 source guard: the reader must clear the native
 /// double-click text selection (so it stops hijacking single-tap lookup), while
@@ -31,7 +32,9 @@ void main() {
   });
 
   test('TODO-1028 fix: capture-phase dblclick clears native selection', () {
-    final String src = webview.readAsStringSync();
+    final String src = readReaderSourceCorpus(
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    );
     // The clear-selection dblclick listener: getSelection + removeAllRanges,
     // registered with capture (third arg true).
     expect(
@@ -69,7 +72,9 @@ void main() {
   test('furigana dblclick whole-page toggle stays removed (three-state)', () {
     // 振假名三态改造：整页揭示改走 readerToggleFurigana 快捷键，dblclick 不再
     // 切 show-all-rt；否则双击选词又会顺带翻振假名。
-    final String src = webview.readAsStringSync();
+    final String src = readReaderSourceCorpus(
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    );
     expect(
       src.contains("document.body.classList.toggle('show-all-rt')"),
       isFalse,

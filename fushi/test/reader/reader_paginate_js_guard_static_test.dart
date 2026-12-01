@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-169 源码守卫：JS `paginate()` 的翻页步长必须从「当前页边界」整页步进
 /// （forward = floor(currentScroll/pitch)+1，backward = ceil(currentScroll/pitch)-1），
@@ -15,9 +16,9 @@ void main() {
   );
 
   setUpAll(() {
-    final String source = File(
+    final String source = readReaderSourceCorpus(
       'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
+    );
     paginate = _functionSource(
       source,
       '  paginate: function(direction) {',
@@ -118,9 +119,9 @@ void main() {
     });
 
     test('源文件已无 _stepWithFreshMetrics 定义', () {
-      final String source = File(
+      final String source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
       expect(
         source.contains('_stepWithFreshMetrics: function'),
         isFalse,
@@ -129,9 +130,9 @@ void main() {
     });
 
     test('getScrollContext 已收敛单量纲：无 columnPitch、maxScroll 减 pageStep', () {
-      final String source = File(
+      final String source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
       final String ctx = _functionSource(
         source,
         '  getScrollContext: function() {',
@@ -169,9 +170,9 @@ void main() {
     // 渲染 N 列 → 每次翻页只前进一列、相邻列与上一页重叠露出。columnCount 读不到有效数字时
     // 必须从真实几何反推 N，而不是硬塌成 1。
     test('TODO-1285 columnCount 回读失败时从几何反推 N（不塌成单列步长）', () {
-      final String source = File(
+      final String source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
       final String ctx = _functionSource(
         source,
         '  getScrollContext: function() {',
@@ -214,9 +215,9 @@ void main() {
   group('TODO-734: 竖排列高用纯视口高 V（CSS+JS 成对，不得只改一半）', () {
     late String source;
     setUpAll(() {
-      source = File(
+      source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
     });
 
     test('CSS 半边：竖排 column-width 引用 --reader-viewport-height', () {
@@ -304,9 +305,9 @@ void main() {
   group('卷页预览不放弃图片 late-load 重锚资格', () {
     late String source;
     setUpAll(() {
-      source = File(
+      source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
     });
 
     test('adjacentPageStep / curlPreview 不清资格，paginate 两条落位都清', () {

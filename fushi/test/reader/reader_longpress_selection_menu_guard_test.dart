@@ -9,6 +9,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_source_corpus.dart';
+
 /// BUG-624 / TODO-1317：手机「长按没有选择了，变成长按选择文字查词了」回归守卫。
 ///
 /// 根因：BUG-609（7edfec52c）为「触屏长按拖选」把松手 `endRangeSelection` 直接
@@ -109,8 +112,7 @@ void main() {
 
   group('不破坏 BUG-609（无原生双选区 + 原地长按可选择）', () {
     final String js = ReaderSelectionScripts.source();
-    final String gestureJs =
-        ReaderSelectionScripts.longPressDragGestureScript();
+    final String gestureJs = readerEngineFile('long_press_drag');
 
     test('原地长按（未拖动）也走 endRangeSelection，不再退回 selectText', () {
       expect(gestureJs, contains('endRangeSelection'));
@@ -143,9 +145,9 @@ void main() {
 
   group('Dart 端：选区菜单同时给「复制」与「查词」两条出口（共存）', () {
     test('webview.part.dart 注册 onSelectionMenu -> _handleSelectionMenu', () {
-      final String src = File(
+      final String src = readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      );
       expect(
         src,
         contains("handlerName: 'onSelectionMenu'"),

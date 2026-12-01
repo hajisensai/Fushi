@@ -6,6 +6,9 @@
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-568 / TODO-1229 案B + BUG-1140 第二轮 源码/生成产物守卫：
 /// 恢复落点冻结快照 → 图片 late-load 语义重锚。
@@ -32,8 +35,8 @@ void main() {
   late String continuous;
 
   setUpAll(() {
-    paginated = ReaderPaginationScripts.paginatedShellSource();
-    continuous = ReaderPaginationScripts.continuousShellSource();
+    paginated = readerEngineModeJs(ReaderViewMode.paginated);
+    continuous = readerEngineModeJs(ReaderViewMode.continuous);
   });
 
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');

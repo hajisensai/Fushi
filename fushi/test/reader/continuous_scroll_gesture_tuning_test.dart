@@ -13,12 +13,14 @@ import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
@@ -345,7 +347,7 @@ void main() {
   });
 
   group('JS / 页面接线', () {
-    final String shell = ReaderPaginationScripts.continuousShellSource();
+    final String shell = readerEngineModeJs(ReaderViewMode.continuous);
 
     test('判轴角度阈值与补位常量从 Dart 单一出处注入', () {
       expect(

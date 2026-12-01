@@ -1,5 +1,4 @@
 import 'package:drift/native.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -10,10 +9,12 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/test_platform_services.dart';
 
-/// 滚动（连续）模式的鼠标滚轮是无极滚动（`kContinuousWheelScrollJs`），不翻页，
+/// 滚动（连续）模式的鼠标滚轮是无极滚动（`readerEngineFile('install')`），不翻页，
 /// 「滚轮翻页间隔」在那里没有可调的东西 → 隐藏；分页与 VN 的滚轮仍按它限速 → 显示。
 void main() {
   late FushiDatabase db;

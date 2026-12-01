@@ -1,7 +1,11 @@
 import 'dart:io';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:test/test.dart';
+
+import '../helpers/reader_engine_sources.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-461 回归守卫（源码扫描）：连续(滚动)模式收藏句跳转必须把句长(句尾偏移)透传到
 /// JS，按字符**区间**整句对齐进可见区，而不是只把句首贴顶（句尾被阅读底栏切 = 用户报的
@@ -9,15 +13,15 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///
 /// 数据流：`FavoriteSentence.normCharLength` → `_CollectionItem.normCharLength` →
 /// `Bookmark.charAnchorLength` → 阅读器 `_initialCharOffsetEnd`(charAnchor+len) →
-/// `ReaderPaginationScripts.paginatedShellSource()` → 连续 shell
+/// `readerEngineModeJs(ReaderViewMode.paginated)` → 连续 shell
 /// `restoreToCharOffset(start, end)` → 连续 `scrollToCharOffset(start, endCharOffset)`
 /// 句尾区间对齐。
 ///
 /// 谁把这条链任一环断掉（句长没透传 / 连续 scrollToCharOffset 退回只锚句首），本测试红。
 void main() {
-  final String jsSrc = File(
+  final String jsSrc = readReaderSourceCorpus(
     'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
+  );
   final String collectionsSrc = File(
     'lib/src/pages/implementations/collections_page.dart',
   ).readAsStringSync();

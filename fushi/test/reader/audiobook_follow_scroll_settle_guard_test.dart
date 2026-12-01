@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-825：连续/滚动模式有声书逐句高亮跟随滚动，恢复平滑动画且不再「滚动结束闪一下屏幕」。
 ///
@@ -25,26 +26,13 @@ import 'package:test/test.dart';
 /// 本守卫双向锁住修复点：跟随滚动若再退化成 instant（动画被砍）→ 红；
 /// 跟随滚动 reveal 分支若不武装 settle 窗（闪屏修复被撤）→ 红。
 void main() {
-  final String scripts = File(
-    'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
   final String audiobookPart = File(
     'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
   ).readAsStringSync();
 
-  /// 取 `_continuousShellScript` 函数体（连续模式那份 fushiReader），避免误把分页 shell
-  /// 的滚动函数当成命中。从签名起到下一个顶层 `static String` 声明之间。
-  String continuousShellBody() {
-    final int start = scripts.indexOf('static String continuousShellSource(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '找不到 continuousShellSource 定义',
-    );
-    final int next = scripts.indexOf('\n  static ', start + 1);
-    final int end = next >= 0 ? next : scripts.length;
-    return scripts.substring(start, end);
-  }
+  /// 连续模式那份 fushiReader（`assets/reader_engine/mode_continuous.js`），避免误把分页
+  /// mode 的滚动函数当成命中。
+  String continuousShellBody() => readerEngineFile('mode_continuous');
 
   /// 取 `scrollToTarget` 函数体（从签名到本函数末尾 `},` 之前）。
   String scrollToTargetBody() {

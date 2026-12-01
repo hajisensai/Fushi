@@ -1,13 +1,16 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
 import 'package:fushi/src/reader/reader_script_compactor.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-perf（跨章）：setup 脚本注入前的整行注释/空行剥离必须是**语义等价**的——
 /// 它跑在每次跨章的热路径上，一旦剥错行就是整本书白屏。
@@ -18,7 +21,7 @@ import 'package:fushi/src/reader/reader_selection_scripts.dart';
 /// 2. **全部**真实注入 JS 载荷（selection / longPressDrag / caret / 分页 / 连续 / VN
 ///    三种 shell）——断言扫描器扫完干净、被删的每一行都确实是空行或整行注释、幂等。
 /// 3. 用 node `--check` 真解析：**最终拼装脚本**（= 引擎源码，
-///    `readerFushiEngineSourceUncompacted()`）压缩前后都必须是合法 JS。这才是生产上
+///    `ReaderEngineBundle.assemble(ReaderViewMode.paginated)`）压缩前后都必须是合法 JS。这才是生产上
 ///    真正被 compact 的东西。
 /// 4. **装配完整性**（见 group「setup 装配完整性」）：reader 侧还有约 100 条守卫只断言
 ///    某个生成函数**返回的字符串**里含某符号——它们证明不了这个串真的被拼进最终注入的
@@ -246,9 +249,9 @@ tail`;
   group('setup 装配完整性（子载荷真的被拼进最终脚本）', () {
     // 三种 view-mode 各自的最终拼装脚本（生产上真正交给压缩器的那份）。
     final Map<String, String> assembledByMode = <String, String>{
-      'paged': readerFushiEngineSourceUncompacted(),
-      'continuous': readerFushiEngineSourceUncompacted(continuousMode: true),
-      'vn': readerFushiEngineSourceUncompacted(vnMode: true),
+      'paged': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
+      'continuous': ReaderEngineBundle.assemble(ReaderViewMode.continuous),
+      'vn': ReaderEngineBundle.assemble(ReaderViewMode.vn),
     };
     final String assembled = assembledByMode['paged']!;
 
@@ -259,7 +262,7 @@ tail`;
       final Map<String, String> payloads = <String, String>{
         'selection': ReaderSelectionScripts.source(),
         'caret': ReaderCaretScripts.source(),
-        'longPressDrag': ReaderSelectionScripts.longPressDragGestureScript(),
+        'longPressDrag': readerEngineFile('long_press_drag'),
         'keyBridge': webViewKeyBridgeScript(
           handlerName: 'onSpaceKey',
           keys: const <String>[' '],
@@ -276,13 +279,11 @@ tail`;
       }
       // 每种 view-mode 的引擎必须整段带上**自己那一份** shell。
       final Map<String, String> shells = <String, String>{
-        'paged': _stripScriptTags(
-          ReaderPaginationScripts.paginatedShellSource(),
-        ),
+        'paged': _stripScriptTags(readerEngineModeJs(ReaderViewMode.paginated)),
         'continuous': _stripScriptTags(
-          ReaderPaginationScripts.continuousShellSource(),
+          readerEngineModeJs(ReaderViewMode.continuous),
         ),
-        'vn': _stripScriptTags(ReaderVisualNovelScripts.vnShellScript()),
+        'vn': _stripScriptTags(readerEngineModeJs(ReaderViewMode.vn)),
       };
       shells.forEach((String mode, String shell) {
         expect(
@@ -366,7 +367,7 @@ tail`;
 /// 全部真正被 [ReaderScriptCompactor.compact] 处理过的 JS 载荷。
 ///
 /// `engine` 是**最终拼装脚本**——生产上交给压缩器的正是它（`_buildReaderEngineSource`
-/// 的返回值，经 `readerFushiEngineSourceUncompacted()` 直接取到）。
+/// 的返回值，经 `ReaderEngineBundle.assemble(ReaderViewMode.paginated)` 直接取到）。
 ///
 /// BUG-1140 第二阶段①之前，这里是把 `webview.part.dart` 的三引号模板抠出来、按一张
 /// 手写 `subs` 替身表重建一遍。那张表是**查找表**：新增插值会 fail，**删掉**一个载荷
@@ -376,7 +377,7 @@ tail`;
 Map<String, String> _realPayloads() {
   return <String, String>{
     'selection': ReaderSelectionScripts.source(),
-    'longPressDrag': ReaderSelectionScripts.longPressDragGestureScript(),
+    'longPressDrag': readerEngineFile('long_press_drag'),
     'caret': ReaderCaretScripts.source(),
     // PR#480 的裸 Space 键盘桥：它同样被拼进引擎后一起压缩，必须有独立的
     // scansCleanly / 幂等 / node --check 覆盖，不能只靠 engine 顺带带过。
@@ -385,13 +386,13 @@ Map<String, String> _realPayloads() {
       keys: const <String>[' '],
     ),
     'pagination.paginated': _stripScriptTags(
-      ReaderPaginationScripts.paginatedShellSource(),
+      readerEngineModeJs(ReaderViewMode.paginated),
     ),
     'pagination.continuous': _stripScriptTags(
-      ReaderPaginationScripts.continuousShellSource(),
+      readerEngineModeJs(ReaderViewMode.continuous),
     ),
-    'pagination.vn': _stripScriptTags(ReaderVisualNovelScripts.vnShellScript()),
-    'engine': readerFushiEngineSourceUncompacted(),
+    'pagination.vn': _stripScriptTags(readerEngineModeJs(ReaderViewMode.vn)),
+    'engine': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
   };
 }
 

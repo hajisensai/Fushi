@@ -4,6 +4,7 @@ import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:test/test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// 路线图 m1 / novel-17e：拦截器的「路径 → 章号」反查走按书建一次的表，结果与旧的
 /// 「从第 0 章起逐章算路径、命中即返回」逐个一致；章节表换了（网文追加章节）或解包目录
@@ -65,9 +66,9 @@ void main() {
 
   test('the interceptor looks chapters up through the table, not a scan', () {
     final String source = maskComments(
-      File(
+      readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync(),
+      ),
     );
     final int start = source.indexOf(
       'int _chapterIndexForFilePath(String filePath) {',

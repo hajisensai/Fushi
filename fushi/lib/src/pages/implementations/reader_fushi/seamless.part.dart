@@ -125,33 +125,31 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
       if (stale()) return;
 
       // ── 按章重新下发章内数据（与 [_onChapterLoadComplete] 的章内部分同一套）──
-      if (_audiobookController != null) {
-        final String? cuesJson = await _prepareSentenceAudioCuesJson();
-        if (stale()) return;
-        if (cuesJson != null) {
-          await controller.evaluateJavascript(
-            source:
-                'window.fushiReader && window.fushiReader.applySentenceAudioCues($cuesJson)',
-          );
-          if (stale()) return;
-        }
-        await _injectAudiobookBridge();
-        if (stale()) return;
-      }
-      await _applyChapterHighlights();
+      // ack 是代次握手（JS 侧从此用新代次上报），单独先发；其余章内数据先查齐，再拼成
+      // 一次 evaluateJavascript。
+      final String? cuesJson = _audiobookController != null
+          ? await _prepareSentenceAudioCuesJson()
+          : null;
+      final ({String script, void Function() commit})? audiobookBridge =
+          _audiobookController != null ? await _prepareAudiobookBridge() : null;
+      final List<FavoriteSentence> chapterFavs =
+          await _favoriteSentencesForSection(to);
       if (stale()) return;
+      await controller.evaluateJavascript(
+        source: <String>[
+          if (cuesJson != null)
+            'window.fushiReader && window.fushiReader.applySentenceAudioCues($cuesJson);',
+          if (audiobookBridge != null) audiobookBridge.script,
+          _chapterHighlightsScript(chapterFavs),
+          AudiobookBridge.resetImagePauseAnchorInvocation,
+          if (_caretOnReader)
+            readerCaretReanchorScript(to > from ? 'forward' : 'backward'),
+        ].join('\n'),
+      );
+      if (stale()) return;
+      audiobookBridge?.commit();
       await _applyJumpTargetMark();
       if (stale()) return;
-      await AudiobookBridge.resetImagePauseAnchor(controller);
-      if (stale()) return;
-      if (_caretOnReader) {
-        await _caretReanchor(
-          to > from
-              ? ReaderNavigationDirection.forward
-              : ReaderNavigationDirection.backward,
-        );
-        if (stale()) return;
-      }
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.seamlessActivated', e, stack);
       return;

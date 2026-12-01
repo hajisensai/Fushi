@@ -11,9 +11,11 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3886：墨水屏下有声书当前句的线在注音词、着重号处断开，字形被切。
 ///
@@ -66,14 +68,12 @@ void main() {
           dataUri(ReaderVerticalPunctuationFont.assetKey),
         );
     final bool vn = viewMode == 'vn';
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: vn,
-      continuousMode: viewMode == 'continuous',
+    final String engine = readerEngineShellScript(
+      ReaderViewMode.fromStored(viewMode),
     );
     final String text = baseText(cue);
     final Map<String, Object?> config = <String, Object?>{
-      'vnMode': vn,
-      'continuousMode': viewMode == 'continuous',
+      'viewMode': ReaderViewMode.fromStored(viewMode).storedName,
       'dartPageWidth': 1280,
       'dartPageHeight': 800,
       'chromeTopInset': 0,

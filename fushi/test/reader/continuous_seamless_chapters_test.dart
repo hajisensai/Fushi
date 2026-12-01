@@ -8,18 +8,21 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_script_compactor.dart';
 import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
@@ -37,8 +40,7 @@ ReaderEngineConfig _config({
   List<ReaderSeamlessChapterEntry> order = const <ReaderSeamlessChapterEntry>[],
 }) => ReaderEngineConfig(
   navigationGeneration: 1,
-  continuousMode: true,
-  vnMode: false,
+  viewMode: ReaderViewMode.continuous,
   vnClickAdvance: false,
   scanNonJapaneseText: false,
   hoverAutoLookup: false,
@@ -153,33 +155,30 @@ void main() {
   });
 
   group('模块只在连续 shell、只按 C.seamlessChapters 安装（关闭时行为不变）', () {
-    final String continuous = ReaderPaginationScripts.continuousShellSource();
-    final String paginated = ReaderPaginationScripts.paginatedShellSource();
-    final String vn = ReaderPaginationScripts.engineShell(
-      vnMode: true,
-      continuousMode: false,
-    );
+    final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
+    final String paginated = readerEngineModeJs(ReaderViewMode.paginated);
+    final String vn = readerEngineShellScript(ReaderViewMode.vn);
 
     test('连续 shell 含模块；翻页 / VN shell 与引擎源码都不含', () {
-      expect(continuous, contains(kSeamlessChaptersInstallJs));
+      expect(continuous, contains(readerEngineFile('part_seamless_chapters')));
       for (final String other in <String>[
         paginated,
         vn,
-        readerFushiEngineSource(),
-        readerFushiEngineSource(vnMode: true),
+        ReaderEngineBundle.source(ReaderViewMode.paginated),
+        ReaderEngineBundle.source(ReaderViewMode.vn),
       ]) {
         expect(other, isNot(contains('__fushiSeamless')));
         expect(other, isNot(contains('onSeamlessChapterActivated')));
         expect(other, isNot(contains(kSeamlessChapterHostTag)));
       }
       expect(
-        readerFushiEngineSource(continuousMode: true),
+        ReaderEngineBundle.source(ReaderViewMode.continuous),
         contains('onSeamlessChapterActivated'),
       );
     });
 
     test('安装的第一道闸是 C.seamlessChapters !== true → return', () {
-      final List<String> lines = kSeamlessChaptersInstallJs
+      final List<String> lines = readerEngineFile('part_seamless_chapters')
           .split('\n')
           .map((String l) => l.trim())
           .where((String l) => l.isNotEmpty)
@@ -190,7 +189,7 @@ void main() {
 
     test('模块之外，连续 shell 没有任何一处引用 __fushiSeamless（关闭时零接入点）', () {
       final String withoutModule = continuous.replaceFirst(
-        kSeamlessChaptersInstallJs,
+        readerEngineFile('part_seamless_chapters'),
         '',
       );
       expect(withoutModule, isNot(contains('__fushiSeamless')));
@@ -198,15 +197,17 @@ void main() {
     });
 
     test('模块在 boot 之前安装（装饰的 notifyRestoreComplete 要先于初次恢复就位）', () {
-      final int module = continuous.indexOf(kSeamlessChaptersInstallJs);
+      final int module = continuous.indexOf(
+        readerEngineFile('part_seamless_chapters'),
+      );
       final int boot = continuous.lastIndexOf('function _fushiBootInitialize');
       expect(module, greaterThan(0));
       expect(boot, greaterThan(module));
     });
 
     test('压缩器能完整扫过含模块的真实注入引擎', () {
-      final String source = readerFushiEngineSourceUncompacted(
-        continuousMode: true,
+      final String source = ReaderEngineBundle.assemble(
+        ReaderViewMode.continuous,
       );
       expect(ReaderScriptCompactor.scansCleanly(source), isTrue);
       expect(
@@ -216,7 +217,7 @@ void main() {
     });
 
     test('晋升只认用户驱动的滚动、带迟滞带；进度在 ack 前返回 null', () {
-      final String code = kSeamlessChaptersInstallJs;
+      final String code = readerEngineFile('part_seamless_chapters');
       expect(
         containsCodeLine(
           code,
@@ -268,8 +269,8 @@ void main() {
         expect(syncPart, contains(needle), reason: needle);
       }
       expect(body, contains('window.__fushiSeamless.ack(\$seq, \$generation)'));
-      expect(body, contains('_applyChapterHighlights()'));
-      expect(body, contains('_injectAudiobookBridge()'));
+      expect(body, contains('_chapterHighlightsScript(chapterFavs)'));
+      expect(body, contains('_prepareAudiobookBridge()'));
       expect(body, contains('notifySectionRestoreCompleted('));
     });
 
@@ -301,8 +302,8 @@ void main() {
   // 手势起点的文档尽头 pin 再回传 onBoundarySwipe，Dart 从新章号再跨一章。真渲染复现与
   // 修复验证在探针 runSlowDragLateMount / runShortNeighborBoundaryPull；这里锁结构接线。
   group('无缝模式是文档内换章的唯一所有者（不与边界换章叠加）', () {
-    final String continuous = ReaderPaginationScripts.continuousShellSource();
-    final String module = kSeamlessChaptersInstallJs;
+    final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
+    final String module = readerEngineFile('part_seamless_chapters');
 
     test('连续 shell 默认不在文档内换章：计数恒 0、从不认领边界换章', () {
       expect(

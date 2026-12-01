@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 String _between(String source, String start, String end) {
   final int startAt = source.indexOf(start);
@@ -119,9 +120,9 @@ void main() {
   test(
     'ordinary Android native selection menu has all four requested actions',
     () {
-      final String webview = File(
+      final String webview = readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      );
       final String menu = _between(
         webview,
         'contextMenu: isWindowsPlatform',

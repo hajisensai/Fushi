@@ -557,7 +557,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final AudioCue? cue = _lyricsReadingCue(ctrl);
     if (readingPoint != null && readingPoint.chapter != _currentChapter) {
       // 正文不在音频所在章：按学习单位锚落到那一句。章装载完成时
-      // [_injectAudiobookBridge] 会按新章重灌控制器的章 cue。脱开保持到这次导航
+      // [_prepareAudiobookBridge] 会按新章重灌控制器的章 cue。脱开保持到这次导航
       // 落定——否则控制器一接回正文面，下一个播放 tick 就会自己再发一次同目标的
       // 跨章，两条导航抢同一章。
       try {
@@ -1324,7 +1324,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       return;
     }
     // 整书 cue 窗口：已装的那段必须仍是控制器**当前**整书 cue 的同一段（元素身份）。
-    // reader 每装一章都重灌整书 cue（`_injectAudiobookBridge`），歌词模式下正文跟着
+    // reader 每装一章都重灌整书 cue（`_prepareAudiobookBridge`），歌词模式下正文跟着
     // 音频跨章——元素没换 → 窗口照常用，跨章不重载（BUG-4202，旧码装章后无条件整页
     // 重载）；元素换了（重新对齐 / SRT 重建）→ 窗口下标已对不上，先重载，不下发错位
     // 的 setCue。

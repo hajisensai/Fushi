@@ -2,8 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -16,7 +17,7 @@ void main() {
   setUpAll(() {
     final String source = readReaderPageSource();
     final int setupStart = source.indexOf(
-      'var fushiContinuousMode = C.continuousMode;',
+      "var fushiContinuousMode = C.viewMode === 'continuous';",
     );
     final int setupEnd = source.indexOf(
       'window.fushiProgressDetails = function()',
@@ -39,7 +40,7 @@ void main() {
   });
 
   test('VN paginator shape reproduces the former capability mismatch', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     expect(shell, contains('paginate: function(direction)'));
     expect(
       shell,

@@ -6,6 +6,9 @@
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-1349（BUG-671，BUG-661 续）回归守卫（生成产物扫描，CI 可跑）：往前翻
 /// `restoreProgress(0.99)`（章尾语义）必须落到该章**最后部分**；尾图若迟到 load，
@@ -13,10 +16,8 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 /// `scrollToChapterEnd`，分页走 `scrollToProgressPaged`）。
 void main() {
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
-  final String paged = norm(ReaderPaginationScripts.paginatedShellSource());
-  final String continuous = norm(
-    ReaderPaginationScripts.continuousShellSource(),
-  );
+  final String paged = norm(readerEngineModeJs(ReaderViewMode.paginated));
+  final String continuous = norm(readerEngineModeJs(ReaderViewMode.continuous));
 
   group('BUG-671 sparse cover chapter backward-turn lands at chapter end', () {
     test(

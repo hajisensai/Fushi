@@ -14,11 +14,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const scriptsPath = path.resolve(
-  __dirname,
-  '../../lib/src/reader/reader_pagination_scripts.dart',
-);
-const source = fs.readFileSync(scriptsPath, 'utf8').replace(/\r\n/g, '\n');
+const { paginationSources } = require('../helpers/reader_engine_js.cjs');
+const source = paginationSources();
 
 const startMarker = '  scrollToTarget: function(target) {';
 const endMarker = '\n  revealElement: function(element) {';

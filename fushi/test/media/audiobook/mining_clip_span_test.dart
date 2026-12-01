@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/reader_engine_sources.dart';
+
 /// TODO-1104: audiobook mining from a DRAG selection that spans multiple
 /// sentences must capture the WHOLE dragged span — both the card sentence text
 /// and the sentence-normalized range that feeds the audio clip — not just the
@@ -17,7 +19,7 @@ import 'package:test/test.dart';
 ///     the start sentence;
 ///   * BUG-2058: `getNormalizedOffset` 的边界值（句首 / 句中 / 句尾 / 跨节点 / 西文
 ///     词中前缀）在**真**学习单位口径下逐点对上 —— harness 直接跑
-///     `reader_study_unit_script.dart` 的 `kStudyUnitJs`，与真机注入同一个常量。
+///     `reader_study_unit_script.dart` 的 `readerEngineFile('study_unit')`，与真机注入同一个常量。
 ///
 /// The JS runs via Node (same harness pattern as
 /// reader_get_sentence_context_boundary_test). When no `node` is on PATH the

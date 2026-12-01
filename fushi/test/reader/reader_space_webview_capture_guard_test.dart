@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-1078 源码守卫：桌面 Windows 阅读器裸 Space 在 WebView2 抢走 OS 键盘焦点后，
 /// 不再被 Chromium 默认 scrollByPage 吞掉，而是走「JS 捕获 → callHandler → Dart 解析」
@@ -29,7 +30,9 @@ void main() {
       isTrue,
       reason: 'webview.part.dart 不存在，路径变了须更新守卫',
     );
-    final String src = webview.readAsStringSync();
+    final String src = readReaderSourceCorpus(
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    );
     final String flat = squash(src);
 
     // ① 内容层 keydown 捕获经共享生成器注入（JS 本身的不变式——只拦裸键、放行

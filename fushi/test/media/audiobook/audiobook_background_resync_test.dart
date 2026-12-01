@@ -241,7 +241,7 @@ void main() {
       expect(c.lyricsCueAllBookIdx, 4);
       expect(c.currentCue?.startMs, 2000, reason: '前提：正文跟随句冻结');
 
-      // reader 装完第 13 章：_injectAudiobookBridge 重灌章 cue + 整书 cue（新列表、同元素）。
+      // reader 装完第 13 章：_prepareAudiobookBridge 重灌章 cue + 整书 cue（新列表、同元素）。
       c.setChapterCues(cues);
       c.setAllBookCues(cues);
       expect(c.lyricsCueAllBookIdx, 4, reason: '旧码：-1 → 退回跟随句 2');

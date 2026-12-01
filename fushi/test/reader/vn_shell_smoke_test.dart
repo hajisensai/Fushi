@@ -7,13 +7,16 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_search_navigation.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_source_corpus.dart';
 
 void main() {
   test('VN shell builds and contains the object + restore + deps', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     expect(shell.contains('<script>'), isTrue);
     expect(shell.contains('window.fushiReader = {'), isTrue);
     expect(shell.contains('global.fushiReaderTextSemantics'), isTrue);
@@ -38,7 +41,7 @@ void main() {
   });
 
   test('VN reveal speed comes from runtime config', () {
-    final String shell0 = ReaderVisualNovelScripts.vnShellScript();
+    final String shell0 = readerEngineModeJs(ReaderViewMode.vn);
     expect(
       shell0.contains('revealSpeed: C.vnRevealSpeed,'),
       isTrue,
@@ -103,7 +106,7 @@ void main() {
   // 遮罩只能等 8s 兜底才消。根因修复：readyPromise 补 .catch 兜底仍 fire notify。
   test('BUG-513①: VN initialize readyPromise has a .catch that still fires '
       'notifyRestoreComplete (fail-open, never a permanent mask)', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     final String notifyBody = _extractBraceBlock(
       shell,
       'notifyRestoreComplete: function()',
@@ -143,9 +146,9 @@ void main() {
 
   test('restore handler validates and gates the reported document generation '
       'before settling Dart state', () {
-    final String webview = File(
+    final String webview = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    );
     final String callback = _extractRestoreHandlerCallback(webview);
 
     // The generation (args[1]) is parsed by the single shared validator that
@@ -231,7 +234,7 @@ void main() {
   // applyImageMaxVars 设变量 + setupReaderImages 把大图提升为 .block-img。
   test('BUG-513②: VN shell sets --fushi-image-max vars and promotes large '
       'images to .block-img so they are not tiny', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     // The image viewport vars are set (single source of truth ratio 0.95).
     expect(
       shell.contains("setProperty('--fushi-image-max-width'"),
@@ -306,7 +309,7 @@ void main() {
   test(
     'BUG-513: paginated shell is unchanged (VN-only promoteBlockImages)',
     () {
-      final String paginated = ReaderPaginationScripts.paginatedShellSource();
+      final String paginated = readerEngineModeJs(ReaderViewMode.paginated);
       expect(
         paginated.contains('this.promoteBlockImages('),
         isFalse,
@@ -325,7 +328,7 @@ void main() {
   // 挤出可视区）；「逐句跟随不略过图片屏」改由两条跟随路径经 pauseAtCrossedMediaScreen
   // 停在图上。几何与跟随行为由真 Chrome 跑手 vn_illustration_screen_test 覆盖。
   test('BUG-3395 VN image screens stay standalone; follow pauses on them', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     expect(
       shell,
       isNot(contains('attachMediaScreensToAdjacentText')),
@@ -356,7 +359,7 @@ void main() {
   // 方法先定义再被调用），且 boot restore 套 try/catch，任何 restore 错误都不再
   // 连累 cloak 移除。headless WebView 跑不到真实 cloak 时序，这里钉死源码顺序契约。
   test('BUG-718: charOffset-restore shim is defined BEFORE the boot calls it', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     // boot must restore by charOffset for a saved position（现在读运行时 C）。
     final int bootCall = shell.indexOf(
       'window.fushiReader.restoreToCharOffset(C.initialCharOffset)',
@@ -399,10 +402,7 @@ void main() {
       reason: 'boot restore must be wrapped in try/catch',
     );
     // 引擎里三种 shell 并存时，VN 那份仍保持 shim-before-boot 顺序。
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: true,
-      continuousMode: false,
-    );
+    final String engine = readerEngineShellScript(ReaderViewMode.vn);
     final int engShim = engine.indexOf('vn.restoreToCharOffset = ');
     final int engBoot = engine.indexOf(
       'window.fushiReader.restoreToCharOffset(C.initialCharOffset)',
@@ -421,7 +421,7 @@ void main() {
   // 功能上静默失效（跟随不翻屏 / 搜索点了没反应），而且 JS 的 TypeError 在
   // evaluateJavascript 通道上抓不到，线上只表现为「没反应」。
   test('BUG-1742/1573: VN 实现全部宿主接口（跟随 + 章内文本定位）', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     for (final String method in <String>[
       'contentRoot',
       'screenIndexForCharOffset',
@@ -436,16 +436,13 @@ void main() {
       );
     }
     // 引擎三 shell 并存时 VN 那份同样要带齐。
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: true,
-      continuousMode: false,
-    );
+    final String engine = readerEngineShellScript(ReaderViewMode.vn);
     expect(engine.contains('vn.highlightSelectorCue = '), isTrue);
     expect(engine.contains('vn.scrollToSearchMatch = '), isTrue);
   });
 
   test('BUG-1742: VN 的正文根取 sourceRoot，绝不是 document', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     final int start = shell.indexOf('vn.contentRoot = ');
     expect(start, greaterThanOrEqualTo(0));
     final String body = shell.substring(start, start + 200);
@@ -459,7 +456,7 @@ void main() {
   });
 
   test('BUG-1742: 选择器跟随走「字符偏移 → 屏」链路，而不是滚动', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     final int start = shell.indexOf('vn.highlightSelectorCue = ');
     expect(start, greaterThanOrEqualTo(0));
     final int end = shell.indexOf('vn.scrollToSearchMatch = ', start);
@@ -489,7 +486,7 @@ void main() {
   });
 
   test('BUG-1743: VN 搜索在整章 contentStream 上匹配并做坐标换算', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     final int start = shell.indexOf('vn.scrollToSearchMatch = ');
     expect(start, greaterThanOrEqualTo(0));
     final int end = shell.indexOf('vn.clearSearchHighlight = ', start);

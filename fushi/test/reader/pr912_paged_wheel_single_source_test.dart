@@ -2,12 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show
-        buildSpreadPageHtml,
-        kPagedWheelGestureHelperJs,
-        readerFushiEngineSourceUncompacted;
+import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -21,7 +20,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// 「两份实现语义相同」，而是「源码里根本不存在第二份」。
 ///
 /// 三层：
-/// ① 同源：两个注入点的产物都**逐字包含** [kPagedWheelGestureHelperJs]；
+/// ① 同源：两个注入点的产物都**逐字包含** [readerEngineFile('wheel_paged')]；
 /// ② 唯一：全语料里 `function _isTrackpadWheel(` / `function _handlePagedWheelTick(`
 ///    / `callHandler('onWheelPaginate'` 各只出现一次（再抄一遍立刻转红）；
 /// ③ 行为：把 **生产 spread HTML 里的脚本**原样丢进 node 真跑，断言四条
@@ -32,16 +31,18 @@ void main() {
   group('BUG-1745 分页滚轮手势桥单一真值源', () {
     test('正文引擎与 spread 双页文档拼的是同一份常量（逐字包含）', () {
       expect(
-        kPagedWheelGestureHelperJs,
+        readerEngineFile('wheel_paged'),
         contains('function _isTrackpadWheel(e)'),
         reason: '常量本体就是那份 JS，空壳常量骗不过后两条断言但先在这里挡一道',
       );
 
       // 正文引擎：取压缩**之前**那份（压缩器会删整行注释，逐字比对必须在压缩前做）。
-      final String engine = readerFushiEngineSourceUncompacted();
+      final String engine = ReaderEngineBundle.assemble(
+        ReaderViewMode.paginated,
+      );
       expect(
         engine,
-        contains(kPagedWheelGestureHelperJs),
+        contains(readerEngineFile('wheel_paged')),
         reason: '正文引擎必须拼常量本体，而不是自己再写一份',
       );
 
@@ -55,7 +56,7 @@ void main() {
       );
       expect(
         spread,
-        contains(kPagedWheelGestureHelperJs),
+        contains(readerEngineFile('wheel_paged')),
         reason: 'spread 文档必须拼同一份常量；手抄第二遍正是 BUG-1745 漏改的根因',
       );
     });

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-904 源码守卫：阅读器正文 WebView native 实例创建失败时可见恢复，不再永久 spinner。
 ///
@@ -25,7 +26,7 @@ void main() {
   String read(String rel) {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: '文件不存在：$rel');
-    return f.readAsStringSync().replaceAll('\r\n', '\n');
+    return readReaderSourceCorpus(rel).replaceAll('\r\n', '\n');
   }
 
   test('fork CustomPlatformView 暴露 onCreationError 且失败路径不再静默吞', () {

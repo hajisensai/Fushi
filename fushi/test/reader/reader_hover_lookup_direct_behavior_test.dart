@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// 查词卡顿（P0-2）：阅读器正文的悬停查词在 JS 里直接 `fushiSelection.selectText`，不再
 /// 经 `onShiftHover → Dart → evaluateJavascript` 绕一圈；一帧最多选一次，宿主回执
@@ -26,9 +27,9 @@ void main() {
     skip: runtime.skipReason,
     () {
       final String node = runtime.requireNode();
-      final String source = File(
+      final String source = readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
+      ).replaceAll('\r\n', '\n');
       final int start = source.indexOf('  var _shiftHoverLastX = -1');
       const String endMarker = '  }, {passive: true});\n';
       final int end = source.indexOf(endMarker, start);

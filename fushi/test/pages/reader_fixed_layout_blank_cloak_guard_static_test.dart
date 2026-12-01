@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-1017 源码守卫：固定版式 SVG 竖排 EPUB 打开一片空白。
 ///
@@ -23,7 +24,7 @@ void main() {
   String read(String rel) {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: '文件不存在：$rel');
-    return f.readAsStringSync().replaceAll('\r\n', '\n');
+    return readReaderSourceCorpus(rel).replaceAll('\r\n', '\n');
   }
 
   test('分页/连续外壳共享的 boot 必须 try/catch 包 initialize()（BUG-1017 ①）', () {

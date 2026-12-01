@@ -2,13 +2,14 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show kContinuousWheelScrollJs, readerFushiEngineSourceUncompacted;
-
-import '../helpers/source_guard.dart';
-import '../pages/reader_fushi_page_source_corpus.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
+import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// 滚动（连续）模式的鼠标滚轮「无极滚动」+ 触控板按手机手势跟手。
 ///
@@ -24,7 +25,7 @@ void main() {
       return;
     }
     final Map<String, String> payload = <String, String>{
-      'helper': kContinuousWheelScrollJs,
+      'helper': readerEngineFile('install'),
     };
     final NodeHarnessResult result = await runNodeHarness(
       nodeExe,
@@ -57,8 +58,8 @@ void main() {
 
     test('continuous engine injects the helper verbatim', () {
       expect(
-        readerFushiEngineSourceUncompacted(continuousMode: true),
-        contains(kContinuousWheelScrollJs),
+        ReaderEngineBundle.assemble(ReaderViewMode.continuous),
+        contains(readerEngineFile('install')),
       );
     });
 

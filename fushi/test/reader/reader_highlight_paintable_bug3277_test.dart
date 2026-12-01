@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3323：iOS / macOS 分页阅读器里长按拖选、查词、收藏、搜索高亮全部不画，只剩
 /// 选区手柄（issue #2108 图二）。
@@ -79,8 +81,8 @@ void main() {
 
   test('搜索高亮：分页 / 连续与 VN 两处建 Range 前先过助手', () {
     for (final (String name, String shell) in <(String, String)>[
-      ('分页', ReaderPaginationScripts.paginatedShellSource()),
-      ('连续', ReaderPaginationScripts.continuousShellSource()),
+      ('分页', readerEngineModeJs(ReaderViewMode.paginated)),
+      ('连续', readerEngineModeJs(ReaderViewMode.continuous)),
     ]) {
       expectPaintableBeforeRange(
         shell,
@@ -89,7 +91,7 @@ void main() {
       );
     }
     expectPaintableBeforeRange(
-      ReaderVisualNovelScripts.vnShellScript(),
+      readerEngineModeJs(ReaderViewMode.vn),
       'if (!startNode || !endNode) return false;',
       'VN 搜索',
     );

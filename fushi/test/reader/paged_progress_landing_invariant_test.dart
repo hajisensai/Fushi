@@ -4,8 +4,10 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-5015：分页 progress 落点只由章节排版决定，与调用前停在哪一页、度量缓存
 /// （`paginationMetrics`）刚被作废与否都无关。真 Chrome 跑生产分页 shell，横排 / 竖排单条 /
@@ -25,14 +27,8 @@ void main() {
         return;
       }
       final Map<String, String> payload = <String, String>{
-        'engine': ReaderPaginationScripts.engineShell(
-          vnMode: false,
-          continuousMode: false,
-        ),
-        'continuousEngine': ReaderPaginationScripts.engineShell(
-          vnMode: false,
-          continuousMode: true,
-        ),
+        'engine': readerEngineShellScript(ReaderViewMode.paginated),
+        'continuousEngine': readerEngineShellScript(ReaderViewMode.continuous),
         'spreadCss': ReaderContentStyles.verticalSpreadCss(
           marginLeftCss: '20px',
           marginRightCss: '28px',

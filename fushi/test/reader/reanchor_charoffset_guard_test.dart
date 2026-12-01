@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-109 / TODO-736 回归守卫（源码扫描，沿用 `reader_live_settings_guard_test.dart` 的
 /// `File(...).readAsStringSync()` + `contains` 模式）。
@@ -24,9 +25,9 @@ import 'package:test/test.dart';
 /// 谁把 begin/commit 退回粗粒度重锚（`calculateProgress` / `scrollToProgress*`）或重新
 /// 自驱 rAF 清旗，本测试红。
 void main() {
-  final String src = File(
+  final String src = readReaderSourceCorpus(
     'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
+  );
 
   group('样式专用两阶段重锚入口（TODO-736 B-1，取代旧 reanchorAfterStyleChange）', () {
     test('旧单函数 reanchorAfterStyleChange 已删（死代码，零调用者）', () {

@@ -4,11 +4,10 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ownership_script.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// chj2rZn89F：点 ruby 词的后半个基字时，查词起点与高亮范围必须一致——查词从 ruby 基字段
 /// 开头起，高亮只在完整覆盖 ruby 全部基字时整元素加类，部分覆盖按字符范围画。
@@ -24,12 +23,12 @@ void main() {
       }
       final Map<String, Object> payload = <String, Object>{
         'shells': <String>[
-          ReaderPaginationScripts.paginatedShellSource(),
-          ReaderPaginationScripts.continuousShellSource(),
+          readerEngineModeJs(ReaderViewMode.paginated),
+          readerEngineModeJs(ReaderViewMode.continuous),
         ],
         'selection': ReaderSelectionScripts.source(),
         'units':
-            '$kStudyUnitJs\n$kSentenceAudioOwnershipJs\n$kSentenceAudioRelocationJs',
+            '${readerEngineFile('study_unit')}\n${readerEngineFile('sentence_audio_ownership')}\n${readerEngineFile('sentence_audio_relocation')}',
       };
       // 内层进程超时（75s）小于外层测试超时（90s），挂住时报出进程输出而不是被外层硬杀。
       final NodeHarnessResult run = await runNodeHarness(

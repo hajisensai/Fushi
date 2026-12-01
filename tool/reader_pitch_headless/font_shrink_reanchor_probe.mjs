@@ -20,7 +20,7 @@ const paras = Array.from({length: 90}, (_, i) => `<p>P${i} これはテスト本
 // 按真实装配顺序安装：完整引擎产物（工厂 + 学习单位 JS + __fushiInstallShell）→
 // `__fushiInstallShell(C)` 建 window.fushiReader → load 时自动 boot initialize。
 const CONFIG = {
-  vnMode: false, continuousMode: false, perfTraceEnabled: false,
+  viewMode: 'paginated', perfTraceEnabled: false,
   chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: W, dartPageHeight: H,
   initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
 };

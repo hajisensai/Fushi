@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -37,7 +39,7 @@ void main() {
     // 但因为语料已掩码，这两个标记不可能锚到注释里的同名文本上。
     setupScript = _between(
       source,
-      r'var fushiContinuousMode = C.continuousMode;',
+      "var fushiContinuousMode = C.viewMode === 'continuous';",
       'window.fushiProgressDetails = function()',
     );
   });
@@ -222,7 +224,7 @@ void main() {
       // 里同名的 `Math.abs(e.deltaY) >= Math.abs(e.deltaX)`（基底就存在，与本守卫要守的
       // 分页侧无关）；把分页侧改回旧裸符号判据时 21 条 wheel 守卫全绿 = 零覆盖。
       // PR#912：`_handlePagedWheelTick` / `_isTrackpadWheel` 已提成
-      // `kPagedWheelGestureHelperJs` 常量（正文引擎与 spread 双页文档拼同一份），
+      // `readerEngineFile('wheel_paged')` 常量（正文引擎与 spread 双页文档拼同一份），
       // 于是它不再落在 `setupScript` 这个 `_between` 窗口里 —— 窗口改成整份掩码语料，
       // 由 [methodBody] 的花括号配对给出真实边界。
       final String tick = methodBody(

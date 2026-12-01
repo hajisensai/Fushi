@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-2603（BUG-1386 派生）接线守卫：阅读器要具备 renderer 死后**重建**的能力，
 /// 三处前置必须一直接在真实路径上。
@@ -14,9 +15,9 @@ void main() {
   final String navigation = File(
     'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
   ).readAsStringSync();
-  final String webview = File(
+  final String webview = readReaderSourceCorpus(
     'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-  ).readAsStringSync();
+  );
   final String page = File(
     'lib/src/pages/implementations/reader_fushi_page.dart',
   ).readAsStringSync();

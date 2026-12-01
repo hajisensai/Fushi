@@ -30,13 +30,13 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const readSrc = (f) => fs.readFileSync(path.resolve(__dirname, '../../lib/src/reader/' + f), 'utf8');
+const { engineFile, engineFiles, paginationSources } = require('../helpers/reader_engine_js.cjs');
 // The grouping is one shared snippet inserted into every shell's
 // `window.fushiReader` literal (BUG-2917); each shell is tested with it attached.
-const gapSource = readSrc('reader_sentence_audio_ruby_gap_script.dart');
-const source = readSrc('reader_pagination_scripts.dart') + '\n' + gapSource;
-const vnSource = readSrc('reader_visual_novel_scripts.dart') + '\n' + gapSource;
-const selectionSource = readSrc('reader_selection_scripts.dart');
+const gapSource = engineFile('part_ruby_gap');
+const source = paginationSources() + '\n' + gapSource;
+const vnSource = engineFiles('core', 'mode_vn') + '\n' + gapSource;
+const selectionSource = engineFile('selection');
 
 // 阅读器共享的切开 / 搬移保护（reader_selection_scripts.dart 的 __fushiLiveRanges 安装器），
 // 从工作区源码原样切出，与查词选区的 noteTextNodeSplit 一起装进每个 fake 阅读器。

@@ -44,8 +44,7 @@ if (typeof window.__fushiMarkLocatedRange !== 'function') {
     return function(start, end) {
       var reader = window.fushiReader;
       if (!window.__fushiCssHighlightsSupported || !reader ||
-          typeof reader.createWalker !== 'function' ||
-          typeof reader.countChars !== 'function' || !window.fushiStudyUnits) {
+          !window.fushiStudyUnits) {
         return false;
       }
       var from = Number(start);

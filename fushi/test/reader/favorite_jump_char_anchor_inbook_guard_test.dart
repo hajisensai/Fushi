@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-1308 问题②（BUG-696）源码守卫：导航跳转落章节开头的三个根因不得回归。
 ///
@@ -30,9 +31,9 @@ void main() {
   final String nav = File(
     'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
   ).readAsStringSync();
-  final String js = File(
+  final String js = readReaderSourceCorpus(
     'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
+  );
 
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
 

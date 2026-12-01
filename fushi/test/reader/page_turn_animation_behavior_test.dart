@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// 小说阅读器翻页动画（reader_page_turn_script.dart）的**生产 JS 行为测试**。
 ///
@@ -13,7 +16,7 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 /// 竖排前进方向标记。
 void main() {
   test('JS 侧不另立兜底时长：没有 Dart 下发的时长就不播动画', () {
-    final String source = ReaderPaginationScripts.paginatedShellSource();
+    final String source = readerEngineModeJs(ReaderViewMode.paginated);
     expect(source, contains('return ms > 0 ? ms : 0;'));
     expect(source, contains('if (!(this.pageTurnDurationMs() > 0)) return'));
     expect(source, contains('var(--fushi-pt-duration,0ms)'));
@@ -21,11 +24,11 @@ void main() {
 
   test('只有分页 shell 带翻页动画片段', () {
     expect(
-      ReaderPaginationScripts.paginatedShellSource(),
+      readerEngineModeJs(ReaderViewMode.paginated),
       contains('turnPageAnimated: function'),
     );
     expect(
-      ReaderPaginationScripts.continuousShellSource(),
+      readerEngineModeJs(ReaderViewMode.continuous),
       isNot(contains('turnPageAnimated: function')),
     );
   });
@@ -39,7 +42,8 @@ void main() {
 
   test('production paginated shell page-turn behavior (node)', () {
     final String payload = jsonEncode(<String, String>{
-      'paged': ReaderPaginationScripts.paginatedShellSource(),
+      'paged': readerEngineModeJs(ReaderViewMode.paginated),
+      'support': File('test/reader/reader_harness_support.js').absolute.path,
     });
     final Directory temp = Directory.systemTemp.createTempSync(
       'fushi-page-turn-js-',
@@ -75,13 +79,7 @@ function assert(value, message) {
   if (!value) throw new Error(message);
 }
 function objectLiteral(source) {
-  const marker = 'window.fushiReader = {';
-  const start = source.indexOf(marker);
-  if (start < 0) throw new Error('fushiReader object missing');
-  const brace = source.indexOf('{', start);
-  const end = source.indexOf('\n};', brace);
-  if (end < 0) throw new Error('fushiReader object terminator missing');
-  return source.slice(brace, end + 2);
+  return require(data.support).shellObjectLiteral(source);
 }
 
 function makeEnv(opts) {

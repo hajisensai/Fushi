@@ -2,10 +2,12 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2492：分页首字探针兜底返章首 0 → 统计把整段前文计成已读（iOS 一页记 5172 字）。
 ///
@@ -45,9 +47,9 @@ void main() {
       );
 
       final Map<String, String> payload = <String, String>{
-        'paged': ReaderPaginationScripts.paginatedShellSource(),
-        'studyUnits': kStudyUnitJs,
-        'engine': readerFushiEngineSourceUncompacted(),
+        'paged': readerEngineModeJs(ReaderViewMode.paginated),
+        'studyUnits': readerEngineFile('study_unit'),
+        'engine': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
       };
       final NodeHarnessResult result = await runNodeHarness(
         nodeExe,

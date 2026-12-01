@@ -38,16 +38,13 @@ const { readPayload } = require('./reader_harness_support.js');
 // the full handler slice below) was extracted verbatim to
 // reader_fushi/webview.part.dart. The slice markers are unchanged, so the
 // harness now reads the part file (the slice lives entirely inside it).
-const readerPath = path.resolve(
-  __dirname,
-  '../../lib/src/pages/implementations/reader_fushi/webview.part.dart',
-);
-const source = fs.readFileSync(readerPath, 'utf8');
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const source = engineFile('install');
 
 // Extract the self-contained handler slice: from the continuous-mode flag down
 // to (but excluding) the non-left mouse seek listener. Every function the
 // handlers call is declared inside this slice, so it runs standalone.
-const sliceStart = source.indexOf('var fushiContinuousMode = C.continuousMode;');
+const sliceStart = source.indexOf("var fushiContinuousMode = C.viewMode === 'continuous';");
 assert.ok(sliceStart >= 0, 'missing handler slice start marker');
 const sliceEndMarker = '// 非左键';
 const sliceEnd = source.indexOf(sliceEndMarker, sliceStart);
@@ -182,10 +179,8 @@ function makeHarness(continuousMode, opts) {
   // 同名 config 传进去即可（少一层「替身表漏一项就语法报错」的脆弱耦合）。
   // tapSlop 仍是 Dart 编译期常量插值（不随导航变化，故留在源码里），单独替换。
   const config = {
-    continuousMode: !!continuousMode,
-    // TODO-909: VN flags default false here (this harness exercises the paged
-    // path); keeps the slice self-contained when VN tap-advance was added.
-    vnMode: !!opts.vnMode,
+    // TODO-909: VN defaults off here (this harness exercises the paged path).
+    viewMode: opts.vnMode ? 'vn' : (continuousMode ? 'continuous' : 'paginated'),
     vnClickAdvance: !!opts.vnClickAdvance,
     hoverAutoLookup: false,
     swipeDistThreshold: SWIPE_DIST,
@@ -199,9 +194,9 @@ function makeHarness(continuousMode, opts) {
     highlightOnTap: opts.highlightOnTap === undefined ? true : !!opts.highlightOnTap,
     showChrome: true,
   };
-  const prepared = '(function(C){\n'
-    + rawSlice.replace(/\$tapSlop/g, '10')
-    + '\n})(' + JSON.stringify(config) + ');';
+  const prepared = '(function(C, K){\n'
+    + rawSlice
+    + '\n})(' + JSON.stringify(config) + ', { tapSlopPx: 10 });';
 
   vm.createContext(sandbox);
   vm.runInContext(prepared, sandbox, { filename: 'reader-handlers.js' });

@@ -3,8 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ruby_gap_script.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2780：有声书跟随高亮在带振假名的词上断开留缝（iOS 真机「会|釈|をす」）或
 /// 叠出一条深色带（iOS 26.5 模拟器，ruby 背景盒与后文 span 叠 7.7px）。
@@ -42,9 +43,9 @@ void main() {
   test('BUG-2917: every reader shell carries exactly one shared grouping '
       'implementation and no per-wrapper gap fill', () {
     final Map<String, String> shells = <String, String>{
-      'paginated': ReaderPaginationScripts.paginatedShellSource(),
-      'continuous': ReaderPaginationScripts.continuousShellSource(),
-      'vn': ReaderVisualNovelScripts.vnShellScript(),
+      'paginated': readerEngineModeJs(ReaderViewMode.paginated),
+      'continuous': readerEngineModeJs(ReaderViewMode.continuous),
+      'vn': readerEngineModeJs(ReaderViewMode.vn),
     };
     for (final MapEntry<String, String> shell in shells.entries) {
       for (final String fn in <String>[
@@ -82,17 +83,17 @@ void main() {
 
     final Map<String, String> wrapBodies = <String, String>{
       'paginated': slice(
-        ReaderPaginationScripts.paginatedShellSource(),
+        readerEngineModeJs(ReaderViewMode.paginated),
         'applySentenceAudioCues: function',
         'highlightSentenceAudioCue: function',
       ),
       'continuous': slice(
-        ReaderPaginationScripts.continuousShellSource(),
+        readerEngineModeJs(ReaderViewMode.continuous),
         'applySentenceAudioCues: function',
         'highlightSentenceAudioCue: function',
       ),
       'vn': slice(
-        ReaderVisualNovelScripts.vnShellScript(),
+        readerEngineModeJs(ReaderViewMode.vn),
         'wrapSentenceAudioCueRanges: function',
         'prepareSentenceAudioInlineTargets: function',
       ),
@@ -117,13 +118,18 @@ void main() {
         reason: '${body.key} must not copy book text with extractContents',
       );
     }
-    expect(kSentenceAudioRubyGapJs, isNot(contains('extractContents(')));
     expect(
-      RegExp(r'(?<!guard)\.splitText\(').hasMatch(kSentenceAudioRubyGapJs),
+      readerEngineFile('part_ruby_gap'),
+      isNot(contains('extractContents(')),
+    );
+    expect(
+      RegExp(
+        r'(?<!guard)\.splitText\(',
+      ).hasMatch(readerEngineFile('part_ruby_gap')),
       isFalse,
       reason: 'text nodes are split only via __fushiLiveRanges.splitText',
     );
-    expect(kSentenceAudioRubyGapJs, contains('guard.moveNodes('));
+    expect(readerEngineFile('part_ruby_gap'), contains('guard.moveNodes('));
 
     final String selection = ReaderSelectionScripts.source();
     final int guardAt = selection.indexOf('if (!window.__fushiLiveRanges) {');

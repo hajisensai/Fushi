@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-2276 守卫：阅读设置 / 导航抽屉开着时，点正文必须把抽屉关掉。
 ///
@@ -94,9 +95,9 @@ void main() {
 
     // 反馈 C9wcnKaPq_ 删掉了合成书左键跳句桥 onCueTap（左键只查词），故不再列它。
     test('正文 tap 桥都必须先过 _closeSideSheetForWebViewPointer', () {
-      final String src = File(
+      final String src = readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      );
 
       // 桥名 → 该 handler 体内必须出现的门控调用。逐个定位 handlerName，再在其后
       // 一小段窗口里找门控——窗口取到下一个 handler 注册之前即可。

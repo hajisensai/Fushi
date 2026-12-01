@@ -14,6 +14,8 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 高亮条一律一个字高（用户 2026-10-15「所有字体都要一个字高」）。
 ///
@@ -67,9 +69,8 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
     final bool vn = viewMode == 'vn';
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: vn,
-      continuousMode: viewMode == 'continuous',
+    final String engine = readerEngineShellScript(
+      ReaderViewMode.fromStored(viewMode),
     );
     final String t1 = baseText(p1);
     final String t2 = baseText(p2);
@@ -83,8 +84,7 @@ void main() {
       },
     ];
     final Map<String, Object?> config = <String, Object?>{
-      'vnMode': vn,
-      'continuousMode': viewMode == 'continuous',
+      'viewMode': ReaderViewMode.fromStored(viewMode).storedName,
       'dartPageWidth': 1280,
       'dartPageHeight': 800,
       'chromeTopInset': 0,

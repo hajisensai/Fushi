@@ -1124,7 +1124,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 分页模式且「跨页句子」选了「读到页边就翻」（默认）。歌词模式正文脱开，不算。
   bool get _audiobookPageEdgeFollowActive =>
       !_lyricsMode &&
-      _settings?.viewMode == 'paginated' &&
+      _settings?.viewMode == ReaderViewMode.paginated &&
       ReaderFushiSource.instance.audiobookPageSplitFollow ==
           kAudiobookPageSplitPageEdge;
 

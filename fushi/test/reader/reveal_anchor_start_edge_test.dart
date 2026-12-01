@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-881：有声书自动读逐句 reveal 翻页抖动（中点锚 → 起始边锚）。
 ///
@@ -140,9 +141,9 @@ void main() {
   });
 
   group('TODO-881 源码守卫：scrollToRange 必须用起始边锚（中点回归即红）', () {
-    final String scripts = File(
+    final String scripts = readReaderSourceCorpus(
       'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
+    );
 
     /// 取 `scrollToRange` 函数体（从签名到下一个对象方法 `notifyRestoreComplete`
     /// 之前；同对象字面量里方法以 `name: function` 形式排列）。

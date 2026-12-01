@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_source_corpus.dart';
+
 /// BUG-110 回归守卫（源码扫描；`::highlight` 在真 WebView 内的 ruby 渲染 headless
 /// 不可跑，故守结构契约）。
 ///
@@ -18,12 +21,12 @@ import 'package:test/test.dart';
 /// 谁把 ruby 节点放回 `::highlight` range（删掉 rubyForNode 分流 / ruby class），
 /// 本测试红。
 void main() {
-  final String pagination = File(
+  final String pagination = readReaderSourceCorpus(
     'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
-  final String selection = File(
+  );
+  final String selection = readReaderSourceCorpus(
     'lib/src/reader/reader_selection_scripts.dart',
-  ).readAsStringSync();
+  );
   final String styles = File(
     'lib/src/reader/reader_content_styles.dart',
   ).readAsStringSync();
@@ -90,7 +93,7 @@ void main() {
         'applySentenceAudioCues: function(cues)',
       );
       expect(applyStart, isNonNegative);
-      // rubyForNode 等 ruby 缝方法已搬进共享片段 kSentenceAudioRubyGapJs（BUG-2917），
+      // rubyForNode 等 ruby 缝方法已搬进共享片段 readerEngineFile('part_ruby_gap')（BUG-2917），
       // 这里以紧随其后的方法为终点，只切 applySentenceAudioCues 本体。
       final int applyEnd = pagination.indexOf(
         'highlightSentenceAudioCue: function',

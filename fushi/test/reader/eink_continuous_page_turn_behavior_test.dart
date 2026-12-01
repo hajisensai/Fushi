@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 墨水屏「每 N 页全刷」（拍板台 oF0jVdOTIE）：连续滚动模式下点击区 / 音量键 / 键盘 /
 /// 手柄 / 翻页按钮的一步翻页必须计一页。
@@ -24,7 +26,7 @@ void main() {
     );
     expect(jsTest.existsSync(), isTrue);
     final Map<String, String> payload = <String, String>{
-      'continuous': ReaderPaginationScripts.continuousShellSource(),
+      'continuous': readerEngineModeJs(ReaderViewMode.continuous),
     };
     final NodeHarnessResult result = await runNodeHarness(
       nodeExe,

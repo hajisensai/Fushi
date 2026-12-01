@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show readerFushiEngineSourceUncompacted;
+import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// Executes the real paginated shell against an explicitly modeled DOM.
 ///
@@ -64,7 +66,7 @@ void main() {
 /// The harness receives an installer function, never a path or executable text
 /// from command-line arguments. The complete shell remains under test.
 String _productionFixtureSource(File jsTest) {
-  final String shell = ReaderPaginationScripts.paginatedShellSource().trim();
+  final String shell = readerEngineModeJs(ReaderViewMode.paginated).trim();
   const String openingTag = '<script>';
   const String closingTag = '</script>';
   expect(shell, startsWith(openingTag));
@@ -74,7 +76,7 @@ String _productionFixtureSource(File jsTest) {
     shell.length - closingTag.length,
   );
   // 生产注入的进度组装（落库的 char_offset 就从这里来），原样执行。
-  final String engine = readerFushiEngineSourceUncompacted();
+  final String engine = ReaderEngineBundle.assemble(ReaderViewMode.paginated);
   final int progressStart = engine.indexOf(
     'window.fushiProgressDetails = function()',
   );
@@ -88,7 +90,7 @@ String _productionFixtureSource(File jsTest) {
   return '''
 const runCases = require(${jsonEncode(jsTest.absolute.path)});
 function installStudyUnits(window) {
-$kStudyUnitJs
+${readerEngineFile('study_unit')}
 }
 function installProductionShell(window, document, getComputedStyle, Node,
     NodeFilter, requestAnimationFrame, setTimeout, CSS, Highlight) {

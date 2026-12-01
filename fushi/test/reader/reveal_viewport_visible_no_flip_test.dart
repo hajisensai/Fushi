@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// 分页 reveal 落页的**网格相位**契约：BUG-875 与 BUG-1764 是同一个缺陷的两面。
 ///
@@ -190,9 +191,9 @@ void main() {
   });
 
   group('源码守卫：落页网格必须带相位，且不得复活 client 视口可见短路', () {
-    final String scripts = File(
+    final String scripts = readReaderSourceCorpus(
       'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
+    );
 
     String functionBody(String signature, String nextSignature) {
       final int start = scripts.indexOf(signature);

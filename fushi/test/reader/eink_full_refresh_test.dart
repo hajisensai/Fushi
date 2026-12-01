@@ -8,6 +8,7 @@ import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/reader_source_corpus.dart';
 
 class _FakeDevice implements EinkDeviceRefresher {
   _FakeDevice({required this.supported});
@@ -252,7 +253,7 @@ void main() {
   });
 
   group('接线', () {
-    String read(String path) => File(path).readAsStringSync();
+    String read(String path) => readReaderSourceCorpus(path);
 
     test('小说：分页 / VN 章内翻页、翻页跨章落定、连续滚过一屏各计一页', () {
       final String chrome = read(

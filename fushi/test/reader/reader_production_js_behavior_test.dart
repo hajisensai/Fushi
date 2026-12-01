@@ -3,16 +3,20 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   test('production reader JS executes terminal and VN media behavior', () {
     final String payload = jsonEncode(<String, String>{
-      'paged': ReaderPaginationScripts.paginatedShellSource(),
-      'continuous': ReaderPaginationScripts.continuousShellSource(),
-      'vn': ReaderVisualNovelScripts.vnShellScript(),
-      'engine': readerFushiEngineSourceUncompacted(),
+      'paged': readerEngineModeJs(ReaderViewMode.paginated),
+      'support': File('test/reader/reader_harness_support.js').absolute.path,
+      'continuous': readerEngineModeJs(ReaderViewMode.continuous),
+      'vn': readerEngineModeJs(ReaderViewMode.vn),
+      'engine': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
     });
     final Directory temp = Directory.systemTemp.createTempSync(
       'fushi-reader-production-js-',
@@ -48,13 +52,7 @@ function assert(value, message) {
   if (!value) throw new Error(message);
 }
 function objectLiteral(source) {
-  const marker = 'window.fushiReader = {';
-  const start = source.indexOf(marker);
-  if (start < 0) throw new Error('fushiReader object missing');
-  const brace = source.indexOf('{', start);
-  const end = source.indexOf('\n};', brace);
-  if (end < 0) throw new Error('fushiReader object terminator missing');
-  return source.slice(brace, end + 2);
+  return require(data.support).shellObjectLiteral(source);
 }
 function fragment() {
   return {

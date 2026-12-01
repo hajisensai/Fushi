@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 // BUG-3049: route/bridge wiring guard. Actual DOM geometry and Android platform
 // composition still require the device matrix; a source guard is not a UI test.
@@ -10,9 +11,9 @@ void main() {
   final String chrome = File(
     'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
   ).readAsStringSync();
-  final String webview = File(
+  final String webview = readReaderSourceCorpus(
     'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-  ).readAsStringSync();
+  );
 
   for (final (String, String) route in <(String, String)>[
     ('Future<void> _presentSideSheet(', 'showReaderSettingsSideDialog'),
@@ -192,9 +193,9 @@ void main() {
   // 新字段的发送端要有守卫咬住：删掉这一行时，行为 harness（37 场景）仍然全绿 —— 所以
   // 「harness 绿」不能证明 emit→parse→map 这条新链路被锁住（HBK-AUDIT-200 同批发现）。
   test('selection menu payload carries per-grip boxes', () {
-    final String scripts = File(
+    final String scripts = readReaderSourceCorpus(
       'lib/src/reader/reader_selection_scripts.dart',
-    ).readAsStringSync();
+    );
     final int send = scripts.indexOf(
       'payload.handlesBoxes = this.selectionHandlesBoxes();',
     );

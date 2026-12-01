@@ -11,9 +11,11 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 有声书跟读的两种新跟随方式（反馈 tUJsiLpL9d / GitHub #3300，所有者拍板 A+B）。
 ///
@@ -76,9 +78,8 @@ void main() {
           ),
           dataUri(ReaderVerticalPunctuationFont.assetKey),
         );
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: false,
-      continuousMode: viewMode == 'continuous',
+    final String engine = readerEngineShellScript(
+      ReaderViewMode.fromStored(viewMode),
     );
     final List<String> texts = sentences();
     final List<Map<String, Object>> cues = <Map<String, Object>>[];
@@ -97,8 +98,7 @@ void main() {
     }
     body.write('</p>');
     final Map<String, Object?> config = <String, Object?>{
-      'vnMode': false,
-      'continuousMode': viewMode == 'continuous',
+      'viewMode': ReaderViewMode.fromStored(viewMode).storedName,
       'dartPageWidth': 1280,
       'dartPageHeight': 800,
       'chromeTopInset': 0,

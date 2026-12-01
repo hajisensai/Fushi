@@ -4,13 +4,13 @@ import 'dart:ui' show AppLifecycleState;
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
 import 'package:fushi/src/media/range_playback.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio/just_audio.dart';
@@ -1622,7 +1622,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     // BUG-2781：换 cue 列表不是音频推进。旧列表里的当前句若仍在新列表里，就保住它的
     // 身份（只换下标）；否则按位置重算出的**同一句**会被 [_updateCurrentCue] 判成
     // 「cue 变了」，走变更分支——清掉手动翻页护栏、无视暂停直接发跨章。reader 每章
-    // 文档载入都会重灌一次整书 cue（`_injectAudiobookBridge`），于是有声书暂停时
+    // 文档载入都会重灌一次整书 cue（`_prepareAudiobookBridge`），于是有声书暂停时
     // 用户翻到别的章，新章一载入就被拽回音频所在章。旧句不在新列表（逐章 cue 列表
     // 换章）时照旧从空开始按位置解析。
     final AudioCue? previousCue = _currentCue;

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-1195：视觉小说（VN）模式点屏幕只会翻页，控制栏（菜单）永远唤不出来。
 ///
@@ -143,9 +144,9 @@ void main() {
     late String page;
 
     setUpAll(() {
-      webview = File(
+      webview = readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      );
       chrome = File(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       ).readAsStringSync();
@@ -258,9 +259,9 @@ void main() {
     late String chrome;
 
     setUpAll(() {
-      webview = File(
+      webview = readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      );
       chrome = File(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       ).readAsStringSync();

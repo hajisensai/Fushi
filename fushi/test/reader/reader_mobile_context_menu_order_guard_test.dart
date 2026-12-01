@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-544 源码守卫：移动端阅读器选区右键菜单顺序不得回退。
 ///
@@ -23,7 +24,9 @@ void main() {
       isTrue,
       reason: 'webview.part.dart 不存在，路径变了须更新守卫',
     );
-    final String src = webview.readAsStringSync();
+    final String src = readReaderSourceCorpus(
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    );
 
     // ① 移动端隐藏系统默认项：全文不得再出现保留系统项的 false 值。
     expect(

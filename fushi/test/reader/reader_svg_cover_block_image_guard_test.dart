@@ -6,11 +6,14 @@
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../pages/reader_fushi_page_source_corpus.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/reader_engine_sources.dart';
+import '../pages/reader_fushi_page_source_corpus.dart';
 
 // BUG-025 · 固定布局 EPUB 封面（<svg><image>，非 <img>）在阅读器里被当作内联内容：
 // 竖排 reflow 下漂到页面右缘（不居中）、且不像本文 <img> 插图那样能点击放大。
@@ -68,12 +71,12 @@ void main() {
 
   group('BUG-025 _sharedInitImages SVG promotion', () {
     test('paginated shell promotes large <svg><image> to block-img', () {
-      final String js = ReaderPaginationScripts.paginatedShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.paginated);
       _expectSvgPromotion(js);
     });
 
     test('continuous shell promotes large <svg><image> to block-img', () {
-      final String js = ReaderPaginationScripts.continuousShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.continuous);
       _expectSvgPromotion(js);
     });
   });

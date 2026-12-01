@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// PR#914 阻塞③：冷启动恢复重定向到「宿主正文章」时，必须把三个恢复锚一起归零。
 ///
@@ -83,7 +84,7 @@ void main() {
 String _readSource(String relativePath) {
   final File file = File(relativePath);
   expect(file.existsSync(), isTrue, reason: '源文件不存在：$relativePath');
-  return file.readAsStringSync().replaceAll('\r\n', '\n');
+  return readReaderSourceCorpus(relativePath).replaceAll('\r\n', '\n');
 }
 
 /// 切出 [start] 到 [end] 之间的片段。两个标记都必须存在，否则守卫会静默扫空区间。

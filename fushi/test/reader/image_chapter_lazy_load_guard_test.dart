@@ -6,6 +6,9 @@
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-1074 源码守卫：图片章加载/换章不再被「等所有 <img> decode 完」整页阻塞。
 ///
@@ -28,8 +31,8 @@ void main() {
   late String continuous;
 
   setUpAll(() {
-    paginated = ReaderPaginationScripts.paginatedShellSource();
-    continuous = ReaderPaginationScripts.continuousShellSource();
+    paginated = readerEngineModeJs(ReaderViewMode.paginated);
+    continuous = readerEngineModeJs(ReaderViewMode.continuous);
   });
 
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');

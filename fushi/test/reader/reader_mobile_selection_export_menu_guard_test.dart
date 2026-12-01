@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-1366：手机拖选选区菜单补「导出片段」守卫（自绘拖选 TODO-1317/BUG-624 的遗留缺口）。
 ///
@@ -122,9 +123,9 @@ void main() {
 
   group('④ 点空白取消残留拖选（自然清除路径）', () {
     test('onTapEmpty 清除 app 自绘选区', () {
-      final String webview = File(
+      final String webview = readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      );
       final String chromePart = File(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       ).readAsStringSync();

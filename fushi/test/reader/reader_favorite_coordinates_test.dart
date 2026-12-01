@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// Runs production scripts against real DOM Range and CSS Highlight APIs.
 /// Set CHROME_EXECUTABLE on machines where Chromium is not in a standard path.
@@ -31,9 +33,9 @@ void main() {
           .split("_js = '''")[1]
           .split("''';")[0]
           .replaceAll(r'\\', r'\');
-      final String visualNovelSource = File(
+      final String visualNovelSource = readReaderSourceCorpus(
         'lib/src/reader/reader_visual_novel_scripts.dart',
-      ).readAsStringSync();
+      );
       final String matchableRegex = RegExp(
         r'var readerRegex = (.+);',
       ).firstMatch(visualNovelSource)!.group(1)!.replaceAll(r'\\', r'\');
@@ -46,7 +48,7 @@ void main() {
       try {
         final File html = File('${temp.path}/test.html');
         html.writeAsStringSync('''<!doctype html><meta charset="utf-8"><head>
-<script>$kStudyUnitJs</script>
+<script>${readerEngineFile('study_unit')}</script>
 <script>${ReaderSelectionScripts.source()}</script>
 <script>$bridge</script>
 </head><body><script>

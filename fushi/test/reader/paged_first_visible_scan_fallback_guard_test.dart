@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-773 P0 源码守卫（源码扫描，沿用 `reader_paginate_js_guard_static_test.dart` 的
 /// `File(...).readAsStringSync()` + 函数切片 + `contains` 模式）。
@@ -47,9 +48,9 @@ void main() {
   late String pagedIsBeforeCode;
 
   setUpAll(() {
-    source = File(
+    source = readReaderSourceCorpus(
       'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
+    );
     // 分页版 getFirstVisibleCharOffset 紧跟 paginate 之后、scrollToCharOffset(charOffset,
     // hintScroll)（带 hintScroll 形参是分页版独有）之前。
     pagedGetFirst = _functionSource(

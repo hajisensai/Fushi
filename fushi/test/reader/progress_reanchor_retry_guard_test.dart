@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-493 (TODO-1053 Bug B) 源码守卫：重锚时序竞态致进度概率不显示——事件驱动版。
 ///
@@ -18,7 +19,7 @@ import '../helpers/source_guard.dart';
 /// 机制整体删除。本守卫盯死：清旗单点化（除 setter 外无直接赋值）、settle 通知存在、
 /// Dart handler 接线、轮询不复活、onAfterCommit 补刷仍在。
 void main() {
-  String read(String path) => File(path).readAsStringSync();
+  String read(String path) => readReaderSourceCorpus(path);
 
   test('JS 侧 _reanchorPending 写入单点化（唯一赋值在 _setReanchorPending 内）', () {
     final String js = read('lib/src/reader/reader_pagination_scripts.dart');

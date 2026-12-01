@@ -2,8 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const dart = fs.readFileSync(path.join(__dirname, '../../lib/src/reader/reader_selection_scripts.dart'), 'utf8');
-const source = dart.split('static String source() => r"""')[1].split('""";')[0];
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const source = engineFile('selection');
 const window = { CSS: {}, getSelection: () => null };
 const document = { elementFromPoint: () => null, createRange: () => ({
   setStart() {}, setEnd() {}, getClientRects: () => [],

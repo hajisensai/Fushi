@@ -6,14 +6,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ownership_script.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3741：VN 模式有声书高亮推进时排版变化。
 ///
@@ -42,10 +40,10 @@ void main() {
       final String css = ReaderContentStyles.css(settings: settings);
 
       final Map<String, String> payload = <String, String>{
-        'shell': ReaderVisualNovelScripts.vnShellScript(),
+        'shell': readerEngineModeJs(ReaderViewMode.vn),
         'selection': ReaderSelectionScripts.source(),
         'units':
-            '$kStudyUnitJs\n$kSentenceAudioOwnershipJs\n$kSentenceAudioRelocationJs',
+            '${readerEngineFile('study_unit')}\n${readerEngineFile('sentence_audio_ownership')}\n${readerEngineFile('sentence_audio_relocation')}',
         'css': css,
       };
       final NodeHarnessResult result = await runNodeHarness(

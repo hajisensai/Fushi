@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// 诊断观测守卫（TODO-656 / TODO-630）。
 ///
@@ -28,9 +29,9 @@ void main() {
     late String paginationScripts;
     setUpAll(() {
       corpus = readReaderPageSource();
-      paginationScripts = File(
+      paginationScripts = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
+      ).replaceAll('\r\n', '\n');
     });
 
     test('触摸/指针边界手势带 src 标记并打印几何', () {

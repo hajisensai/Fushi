@@ -26,6 +26,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show dictionaryPopupWebViewUsesHybridComposition;
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/platform/platform_services.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/profile/profile_view_model.dart'
     show invalidateAnkiStateAfterPrefsChange;
 import 'package:fushi/src/platform/platform_providers.dart';
@@ -40,6 +41,8 @@ void popupMain() {
       // 本 engine 不跑 main()：引擎数据根 / 日志等装配点自己装，否则在线 TTS
       // 兜底取缓存目录即抛，app 外查词没有兜底发音（BUG-4940）。
       installEntryPointHostBindings();
+      // 查词弹窗的 WebView 同步读阅读器 JS 引擎源码（选区 / 光标脚本），runApp 前装好。
+      await ReaderEngineAssets.preload();
       // BUG-2790：本引擎缓存复用、关窗只 detach，查词 WebView 必须走 TLHC，见
       // [dictionaryPopupWebViewUsesHybridComposition]。
       dictionaryPopupWebViewUsesHybridComposition = false;

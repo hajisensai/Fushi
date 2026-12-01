@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -63,7 +64,7 @@ void main() {
       contains('width=device-width'),
     );
     expect(
-      ReaderPaginationScripts.sharedInitViewportJs,
+      readerEngineFile('core'),
       contains("'${ReaderPaginationScripts.readerViewportContent}'"),
     );
   });

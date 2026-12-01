@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-909 源码守卫：TODO-792 / 753 竖排翻页漂移取证已完成，一次性诊断探针
 /// （`[792-REVEAL]` / `[792-REVEAL-RB]` / `[792-RPITCH]` / `[792-TURN]` /
@@ -16,12 +17,12 @@ void main() {
   late String webview;
 
   setUpAll(() {
-    scripts = File(
+    scripts = readReaderSourceCorpus(
       'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
-    webview = File(
+    );
+    webview = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    );
   });
 
   test('reader_pagination_scripts.dart 不再出现竖排取证探针标记字符串', () {

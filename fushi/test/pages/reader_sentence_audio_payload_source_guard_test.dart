@@ -28,12 +28,12 @@ void main() {
   ).readAsStringSync();
 
   /// 截取 _prepareSentenceAudioCuesJson 方法体：从其签名到下一个方法
-  /// _injectAudiobookBridge 之前（reader 文件里这两个方法相邻）。
+  /// _prepareAudiobookBridge 之前（reader 文件里这两个方法相邻）。
   final int prepStart = readerSrc.indexOf(
     'Future<String?> _prepareSentenceAudioCuesJson() async {',
   );
   final int injectStart = readerSrc.indexOf(
-    'Future<void> _injectAudiobookBridge() async {',
+    '_prepareAudiobookBridge() async {',
   );
 
   test('方法边界可定位（防止守卫因重命名而失效）', () {

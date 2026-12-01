@@ -1,10 +1,10 @@
 @Tags(<String>['chrome'])
 library;
 
-import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:test/test.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 反馈 cdWxWwe-iz：连续模式无缝衔接在章节交界慢拖，一下跳过整章。
 ///
@@ -23,7 +23,7 @@ void main() {
     final NodeHarnessResult result = await runNodeHarness(
       nodeExe,
       'test/reader/seamless_promote_anchor_harness.mjs',
-      <String, String>{'seamless': kSeamlessChaptersInstallJs},
+      <String, String>{'seamless': readerEngineFile('part_seamless_chapters')},
     );
     if (result.exitCode == 77) {
       markTestSkipped('Chrome unavailable: ${result.stdout}');

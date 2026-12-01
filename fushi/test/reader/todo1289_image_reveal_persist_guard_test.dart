@@ -9,7 +9,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-1289 守卫：图片防剧透遮罩「点击揭开后又恢复」。
 ///
@@ -20,12 +23,12 @@ import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
 ///   1. 分页/连续脚本在 C.blurImages 为真时消费 C.revealedKeys 并跳过已揭开图片；
 ///   2. 揭开 key 计算器 `window.__fushiImageRevealKey` 暴露给点击/焦点两条揭开路径；
 ///   3. 点击（webview.part.dart）与键盘/手柄（caret）揭开都回传 onImageRevealed。
-String _read(String relPath) => File(relPath).readAsStringSync();
+String _read(String relPath) => readReaderSourceCorpus(relPath);
 
 void main() {
   group('TODO-1289 分页脚本消费已揭开集（不再无条件重新遮罩）', () {
     test('blurImages=true 时嵌入 revealedKeys 并让 _fushiBlurImage 跳过命中项', () {
-      final String js = ReaderPaginationScripts.paginatedShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.paginated);
       // 已揭开集被嵌入并建成查找表。
       expect(js, contains('var _fushiRevealedKeys = Object.create(null);'));
       // BUG-1140 第二阶段①：已揭开集不再插进源码，改由运行时 C.revealedKeys 读。
@@ -40,16 +43,15 @@ void main() {
     });
 
     test('连续模式同样透传 revealedKeys（重排/重载不复原遮罩）', () {
-      final String js = ReaderPaginationScripts.continuousShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.continuous);
       expect(js, contains('var _fushiRevealedKeys = Object.create(null);'));
       expect(js, contains('var __fushiKeys = C.revealedKeys;'));
       expect(js, contains('if (key && _fushiRevealedKeys[key]) return;'));
     });
 
     test('VN 逐屏克隆复用同一图片身份语义并真实加遮罩', () {
-      final String shared =
-          ReaderPaginationScripts.imageRevealSemanticsScript();
-      final String vn = ReaderVisualNovelScripts.vnShellScript();
+      final String shared = readerEngineFile('core');
+      final String vn = readerEngineModeJs(ReaderViewMode.vn);
       expect(vn, contains(shared), reason: '三种阅读模式的稳定 reveal key 与会话集必须同源');
       expect(
         vn,
@@ -66,7 +68,7 @@ void main() {
     test('blurImages=false 时不装遮罩/揭开副作用（边界，零行为变化）', () {
       // 改动前是「blurImages 为假整段不注入」；引擎静态化后函数照常定义，
       // **副作用**（重新遮罩、两个 window 全局的暴露）仍受同一个开关门控。
-      final String js = ReaderPaginationScripts.paginatedShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.paginated);
       expect(js, contains('if (C.blurImages) _fushiBlurImage(svg);'));
       expect(js, contains('if (C.blurImages) _fushiBlurImage(img);'));
       expect(

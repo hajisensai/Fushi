@@ -8,8 +8,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-060：高亮坐标改由实时 DOM 权威定位。验证搜索逻辑三不变量：
 /// ① 上游 N 字漂移自愈（用 cue 原文在 DOM 就近重定位，不用死的偏移）；
@@ -25,9 +27,9 @@ List<int> _resolve(
   window: window,
 );
 
-/// 三种 view mode 共用的重定位算法函数体（`kSentenceAudioRelocationJs` 的 resolveSpans）。
+/// 三种 view mode 共用的重定位算法函数体（`readerEngineFile('sentence_audio_relocation')` 的 resolveSpans）。
 String _relocationBody() {
-  const String src = kSentenceAudioRelocationJs;
+  const String src = readerEngineFile('sentence_audio_relocation');
   final int fnStart = src.indexOf('var WINDOW = ');
   expect(fnStart, greaterThanOrEqualTo(0));
   final int fnEnd = src.indexOf('return {', fnStart);
@@ -206,10 +208,10 @@ void main() {
     test('JS 用 cue 原文在实时 DOM 就近重定位（非死偏移逐字计数）', () {
       // 建全文 / needle 在分页 shell，搜索算法在三种 view mode 共用的重定位模块。
       final String src =
-          File(
+          readReaderSourceCorpus(
             'lib/src/reader/reader_pagination_scripts.dart',
-          ).readAsStringSync() +
-          kSentenceAudioRelocationJs;
+          ) +
+          readerEngineFile('sentence_audio_relocation');
 
       // 运行时按 DOM 文本建归一化反查表。
       expect(
@@ -393,9 +395,9 @@ void main() {
   group(
     'JS sentenceAudioHighlight value-folding wiring guard (TODO-630/BUG-366)',
     () {
-      final String src = File(
+      final String src = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
 
       test('JS 定义 foldCodePoint / foldNormalize 值折叠函数', () {
         expect(
@@ -433,9 +435,9 @@ void main() {
   group(
     'JS sentenceAudioHighlight highlight observability guard (TODO-630)',
     () {
-      final String src = File(
+      final String src = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
 
       test(
         'applySentenceAudioCues 打 payload cue 数 + 一次性诊断（cssHighlights/背景色）',

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-1140 源码守卫：跨章提速的三个确定性结构不许被悄悄退回去。
 ///
@@ -26,7 +27,7 @@ void main() {
   String read(String rel) {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: '文件不存在：$rel');
-    return f.readAsStringSync().replaceAll('\r\n', '\n');
+    return readReaderSourceCorpus(rel).replaceAll('\r\n', '\n');
   }
 
   /// 取 `_settleAndNotify: function(` 起到下一个同层属性 `restoreProgress:` 为止的体，

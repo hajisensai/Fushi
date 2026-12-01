@@ -6,6 +6,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
 
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-693：改 appUiScale（整体界面缩放）时，**连续/滚动模式**阅读位置被弹回章节开头。
 ///
@@ -135,9 +136,9 @@ void main() {
 
     setUpAll(() {
       js = maskCommentsAndScriptLines(
-        File(
+        readReaderSourceCorpus(
           'lib/src/reader/reader_pagination_scripts.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n'),
+        ).replaceAll('\r\n', '\n'),
       );
       continuousShell = _continuousShellJs(js);
     });

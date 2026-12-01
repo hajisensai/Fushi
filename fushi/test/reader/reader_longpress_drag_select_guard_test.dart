@@ -10,9 +10,12 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import '../helpers/reader_engine_sources.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// TODO-1317: 手机「长按没办法选中文本（书籍）」根因守卫。
 ///
@@ -159,23 +162,22 @@ void main() {
   });
 
   group('长按拖选手势 IIFE（longPressDragGestureScript）', () {
-    final String js = ReaderSelectionScripts.longPressDragGestureScript();
+    final String js = readerEngineFile('long_press_drag');
 
     test('长按定时器 + 移动阈值消歧（长按拖选 vs 滑动翻页/滚动）', () {
       expect(js, contains('setTimeout'));
+      expect(js, contains('var LPS_DELAY = K.longPressDelayMs;'));
       expect(
-        js,
-        contains('var LPS_DELAY = 400;'),
+        ReaderEngineConstants.values['longPressDelayMs'],
+        400,
         reason:
             'BUG-2919：默认长按时限对齐 Android ViewConfiguration 的 400ms。'
             '280ms 会把翻页前的自然停顿判成长按，翻页变成选中。',
       );
+      expect(js, contains('var LPS_SLOP_SQ = K.tapSlopPx * K.tapSlopPx;'));
       expect(
-        js,
-        contains(
-          'var LPS_SLOP_SQ = '
-          '${ReaderSettings.tapSlopPx * ReaderSettings.tapSlopPx};',
-        ),
+        ReaderEngineConstants.values['tapSlopPx'],
+        ReaderSettings.tapSlopPx,
         reason:
             'BUG-2919：长按容差取单击判据同一个真值 ReaderSettings.tapSlopPx。'
             '放宽到 16px 会让慢于 16px/280ms 的滑动先被长按计时器抢走；翻页距离阈值'
@@ -229,18 +231,21 @@ void main() {
     });
 
     test('时限/阈值可配置', () {
-      final String custom = ReaderSelectionScripts.longPressDragGestureScript(
-        delayMs: 321,
-        slop: 7,
+      final String custom = readerEngineModuleScript(
+        'long_press_drag',
+        constants: const <String, Object>{
+          'longPressDelayMs': 321,
+          'tapSlopPx': 7,
+        },
       );
-      expect(custom, contains('var LPS_DELAY = 321;'));
-      expect(custom, contains('var LPS_SLOP_SQ = 49;'));
+      expect(custom, contains('"longPressDelayMs":321'));
+      expect(custom, contains('"tapSlopPx":7'));
     });
   });
 
   group('翻页/边界手势对拖选让路（消歧守卫）', () {
     test('连续模式边界跨章手势见到拖选标志即让路（不误跨章）', () {
-      final String js = ReaderPaginationScripts.continuousShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.continuous);
       expect(
         js,
         contains('if (window.__fushiTextSelectDragActive) return;'),

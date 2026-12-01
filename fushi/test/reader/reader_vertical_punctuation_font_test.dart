@@ -8,6 +8,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-3606：竖排引号方向不一致（「」、。横着躺、ー …… 竖着）。
 ///
@@ -193,9 +194,9 @@ void main() {
     });
 
     test('阅读器拦截器下发这一固定路径', () {
-      final String source = File(
+      final String source = readReaderSourceCorpus(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      );
       expect(
         source,
         contains('if (path == ReaderVerticalPunctuationFont.urlPath)'),

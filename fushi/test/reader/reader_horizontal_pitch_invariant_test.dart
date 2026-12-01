@@ -4,6 +4,7 @@ library;
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-753 横排亚像素 pageStep 守卫（双保险：源码 + 真实 headless 几何）。
 ///
@@ -27,9 +28,9 @@ void main() {
     late String source;
 
     setUpAll(() {
-      source = File(
+      source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
     });
 
     test(

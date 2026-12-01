@@ -2,13 +2,16 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_source_corpus.dart';
 
 void main() {
   test('all reader engines expose a physical terminal predicate', () {
-    final String paged = ReaderPaginationScripts.paginatedShellSource();
-    final String continuous = ReaderPaginationScripts.continuousShellSource();
-    final String vn = ReaderVisualNovelScripts.vnShellScript();
+    final String paged = readerEngineModeJs(ReaderViewMode.paginated);
+    final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
+    final String vn = readerEngineModeJs(ReaderViewMode.vn);
 
     expect(
       paged,
@@ -33,9 +36,9 @@ void main() {
   });
 
   test('host clamps only a physical terminal snapshot to total', () {
-    final String webview = File(
+    final String webview = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    );
     expect(webview, contains("typeof r.isAtEnd === 'function' && r.isAtEnd()"));
     expect(
       webview,

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// 重锚落定的帧调度必须能在隐藏页面里落定（`_reanchorFrame`：可见走 rAF，
 /// `document.hidden` 走 setTimeout(0)）。2026-09-12 Mac 隐藏 runner 探针实测
@@ -9,9 +10,9 @@ import 'package:test/test.dart';
 /// 行为本体在 `reader_reanchor_hidden_fallback_behavior_test.js`；这里钉源码形状 +
 /// 驱动 node。
 void main() {
-  final String src = File(
+  final String src = readReaderSourceCorpus(
     'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
+  );
 
   test('_reanchorFrame：hidden → setTimeout(0)，否则 requestAnimationFrame', () {
     final int s = src.indexOf('  _reanchorFrame: function(fn) {');

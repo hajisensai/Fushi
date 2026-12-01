@@ -166,11 +166,11 @@ import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_controller_word_step_scripts.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
-import 'package:fushi/src/reader/reader_ruby_metrics_script.dart';
 import 'package:fushi/src/reader/reader_audio_position.dart';
 import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/page_curl/page_curl.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
@@ -309,6 +309,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassContainer, LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 part 'reader_fushi/lyrics.part.dart';
 part 'reader_fushi/mining.part.dart';
@@ -718,10 +719,10 @@ FushiReaderPalette? readerFollowThemePalette({
 /// 「无」时（墨水屏已由 [effectivePageTurnAnimation] 降成无）。滚动与 VN 模式的跨章
 /// 观感不变。
 bool readerChapterFadeInEnabled({
-  required String? viewMode,
+  required ReaderViewMode? viewMode,
   required PageTurnAnimation effect,
 }) =>
-    (viewMode ?? 'paginated') == 'paginated' &&
+    (viewMode ?? ReaderViewMode.paginated) == ReaderViewMode.paginated &&
     effect != PageTurnAnimation.none;
 
 /// 墨水屏下阅读器的 Dart 侧角色色：底 / 字 / 链接与正文 CSS 的墨水屏分支
@@ -946,7 +947,7 @@ bool studyClockMayRun({
 /// `_onChapterLoadComplete` 的 spread 守卫（BUG-1280 ③）把整份正文引擎挡在门外，
 /// 而滚轮 / 横扫 / 键桥全在那份引擎里 ⇒ 进了双页页面滚轮和翻页键一起失效。三条通道
 /// 都直连**既有** Dart handler，Dart 侧不新增翻页语义：
-/// * `wheel` → `onWheelPaginate`（直接拼 [kPagedWheelGestureHelperJs]，与正文引擎
+/// * `wheel` → `onWheelPaginate`（直接拼引擎的 `wheel_paged.js`，与正文引擎
 ///   注入的是**同一份**常量：主轴取绝对值更大的那个 + 抖动余量，`delta > 0` =
 ///   forward，并回传 trackpad / mouse 供 Dart 侧的手势闸门分流）；
 /// * 单指横扫 → `onSwipe`（与正文 `touchend` 分支同款判据：横向分量占优，且位移过
@@ -1014,15 +1015,15 @@ $gutterCss
   });
   // BUG-1426：翻页输入。正文引擎（滚轮 / 横扫 / 键桥都在里面）对 spread 文档是
   // 被守卫挡住的，本文档必须自带，否则进了双页页面滚轮和翻页键一起没反应。
-  // 滚轮：直接拼 [kPagedWheelGestureHelperJs]——正文引擎注入的就是同一个常量，
+  // 滚轮：直接拼引擎的 `assets/reader_engine/wheel_paged.js`——正文引擎装的就是同一个文件，
   // 「逐字同款」由此成为**结构事实**而不再是一句注释承诺。节流 / 跨章冷却 /
   // 虚拟页翻页全在 Dart 侧那一份，这里不重复实现。
   //
   // BUG-1745：改动前这里是手抄的第二份实现（旧的「轴」判据、只传 2 个参数），
   // 于是触摸板聚合闸门只修好了正文侧，双页模式上下滑一次照样翻 3 页。
-$kPagedWheelGestureHelperJs
+${ReaderEngineAssets.file('wheel_paged')}
   document.addEventListener('wheel', function(e){
-    _handlePagedWheelTick(e);
+    window.__fushiPagedWheel.handleTick(e);
   }, {passive: false});
   // 单指横扫：判据与阈值同正文 touchend 分支（横向分量占优 + 距离/速度二选一），
   // 方向约定同样是 dx < 0 → 'left'，直送既有 onSwipe handler（那里按书写方向和
@@ -5487,20 +5488,20 @@ $liveConfigJs
     final List<FavoriteSentence> chapterFavs =
         await _favoriteSentencesForSection(_currentChapter);
     if (!mounted || _controller == null) return;
-    if (chapterFavs.isNotEmpty) {
-      await HighlightBridge.applyHighlights(
-        _controller!,
-        chapterFavs,
-        backgroundHex: _readerBackgroundHex,
-      );
-      if (!mounted || _controller == null) return;
-      await _controller!.evaluateJavascript(
-        source:
-            'if (!window.__fushiCssHighlightsSupported) { window.fushiReader && window.fushiReader.buildNodeOffsets(); }',
-      );
-      // HBK-AUDIT-117: theme persistence moved to _onThemeChanged — it is
-      // unrelated to highlight application and must not be gated on favorites.
-    }
+    if (chapterFavs.isEmpty) return;
+    await _controller!.evaluateJavascript(
+      source: _chapterHighlightsScript(chapterFavs),
+    );
+    // HBK-AUDIT-117: theme persistence moved to _onThemeChanged — it is
+    // unrelated to highlight application and must not be gated on favorites.
+  }
+
+  /// 把本章收藏画上去的脚本（无收藏时为空串）。装章时并进引擎注入的同一次往返；
+  /// 旧内核没有 CSS Highlight 时，画完重建字符偏移表（包裹元素改了文本节点）。
+  String _chapterHighlightsScript(List<FavoriteSentence> chapterFavs) {
+    if (chapterFavs.isEmpty) return '';
+    return '${HighlightBridge.applyHighlightsInvocation(chapterFavs, backgroundHex: _readerBackgroundHex)}\n'
+        'if (!window.__fushiCssHighlightsSupported) { window.fushiReader && window.fushiReader.buildNodeOffsets(); }';
   }
 
   /// BUG-4103：把跳转落点句（[_jumpTargetSpan]）画成 `fushi-search` 标记。

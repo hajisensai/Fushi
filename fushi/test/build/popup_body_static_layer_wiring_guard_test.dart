@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// 查词弹窗打开期间给宿主正文 WebView 开静态硬件层（Android Hybrid Composition，
 /// `PopupBodyStaticLayerGate`）——钉住唯一收口点与每个宿主的接线。
@@ -18,7 +19,7 @@ void main() {
   String read(String path) {
     final File f = File(path);
     expect(f.existsSync(), isTrue, reason: '$path missing');
-    return maskComments(f.readAsStringSync());
+    return maskComments(readReaderSourceCorpus(path));
   }
 
   test('DictionaryPopupController 是唯一收口：监听自身变化并在 dispose 关层', () {

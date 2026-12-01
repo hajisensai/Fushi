@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-1179「分页模式跳章时开头或末尾一两行被跳过」守卫。
 ///
@@ -276,9 +277,9 @@ void main() {
     });
 
     test('JS buildPaginationMetrics 的 lastContentScroll 同样减相位（与影子同算法）', () {
-      final String source = File(
+      final String source = readReaderSourceCorpus(
         'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      );
       final int start = source.indexOf(
         '  buildPaginationMetrics: function() {',
       );

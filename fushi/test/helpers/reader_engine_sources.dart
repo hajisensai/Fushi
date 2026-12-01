@@ -1,0 +1,67 @@
+import 'dart:convert';
+
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+/// 引擎源码文件 `assets/reader_engine/<name>.js` 的内容（套件在
+/// `flutter_test_config.dart` 里已从磁盘装好 [ReaderEngineAssets]）。
+String readerEngineFile(String name) => ReaderEngineAssets.file(name);
+
+/// 组成 [mode] 下 `window.fushiReader` 的全部 JS：core（共用方法与契约表）、各 mode 共用的
+/// 片段，再加该 mode 自己的模块（清单顺序）。即改动前「这个 mode 的 shell」的内容。
+String readerEngineModeJs(ReaderViewMode mode) {
+  final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
+  return <String>[
+    ReaderEngineAssets.file('core'),
+    ReaderEngineAssets.file('part_ruby_gap'),
+    for (final String name in manifest.modes[mode]!)
+      ReaderEngineAssets.file(name),
+  ].join('\n');
+}
+
+/// 测试夹具用：一段 `<script>`，定义 `window.__fushiInstallShell(C)`——跑与生产相同的
+/// shell 阶段模块（学习单位、有声书 cue 归属 / 重定位、core、共用片段、[mode] 的模块），
+/// 然后按 `C.viewMode` 装 mode。不含 install.js 的手势层与 Dart 提供的跨宿主片段。
+String readerEngineShellScript(ReaderViewMode mode) {
+  final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
+  final List<String> names = <String>[
+    'study_unit',
+    'sentence_audio_ownership',
+    'sentence_audio_relocation',
+    'core',
+    'part_ruby_gap',
+    ...manifest.modes[mode]!,
+  ];
+  final StringBuffer out = StringBuffer()
+    ..writeln('<script>')
+    ..writeln(
+      'window.__fushiEngineK = ${jsonEncode(ReaderEngineConstants.values)};',
+    )
+    ..writeln('window.__fushiInstallShell = function(C) {')
+    ..writeln('  var K = window.__fushiEngineK;');
+  for (final String name in names) {
+    out
+      ..writeln('  (function(C, K) {')
+      ..writeln(ReaderEngineAssets.file(name))
+      ..writeln('  })(C, K);');
+  }
+  out
+    ..writeln('  return window.__fushiInstallShell(C);')
+    ..writeln('};')
+    ..writeln('</script>');
+  return out.toString();
+}
+
+/// 单个共用模块（`function(C, K){<name>.js}` 那一类）包成可独立执行的脚本：K 取
+/// [ReaderEngineConstants.values]，[constants] 里的键覆盖之（测试用旧参数复现回归）。
+String readerEngineModuleScript(
+  String name, {
+  Map<String, Object> constants = const <String, Object>{},
+}) {
+  final Map<String, Object> k = <String, Object>{
+    ...ReaderEngineConstants.values,
+    ...constants,
+  };
+  return '(function(C, K) {\n${ReaderEngineAssets.file(name)}\n})'
+      '({}, ${jsonEncode(k)});';
+}

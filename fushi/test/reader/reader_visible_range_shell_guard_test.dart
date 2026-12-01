@@ -2,9 +2,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// 可见字符区间 `[start, end)` 的 shell 侧守卫（统计口径「翻走即计 + 覆盖并集」）。
 ///
@@ -30,12 +32,12 @@ void main() {
   late String webview;
 
   setUpAll(() {
-    paginated = ReaderPaginationScripts.paginatedShellSource();
-    continuous = ReaderPaginationScripts.continuousShellSource();
-    vn = ReaderVisualNovelScripts.vnShellScript();
-    webview = File(
+    paginated = readerEngineModeJs(ReaderViewMode.paginated);
+    continuous = readerEngineModeJs(ReaderViewMode.continuous);
+    vn = readerEngineModeJs(ReaderViewMode.vn);
+    webview = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
+    ).replaceAll('\r\n', '\n');
   });
 
   group('三个 shell 都暴露 getLastVisibleCharOffset', () {

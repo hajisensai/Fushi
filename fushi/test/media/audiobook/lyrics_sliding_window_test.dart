@@ -273,7 +273,7 @@ void main() {
       final String source = readReaderPageSource();
       final String inject = _between(
         source,
-        '  Future<void> _injectAudiobookBridge() async {',
+        '  _prepareAudiobookBridge() async {',
         '\n  }\n',
       );
       expect(inject, contains('setAllBookCues('));

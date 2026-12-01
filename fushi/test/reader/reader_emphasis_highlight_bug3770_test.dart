@@ -9,9 +9,11 @@ import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3776：Blink 上任何生效的 CSS Custom Highlight 都会裁掉它覆盖的着重号（傍点）。VN 的有声书
 /// 当前句自 BUG-3741 起在 Blink 上也走 Range + CSS.highlights，播到带傍点的句子时傍点只剩一角。
@@ -50,14 +52,12 @@ void main() {
       selectionTextColor: selectionTextColor,
     );
     final bool vn = viewMode == 'vn';
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: vn,
-      continuousMode: viewMode == 'continuous',
+    final String engine = readerEngineShellScript(
+      ReaderViewMode.fromStored(viewMode),
     );
     final String text = baseText(paragraph);
     final Map<String, Object?> config = <String, Object?>{
-      'vnMode': vn,
-      'continuousMode': viewMode == 'continuous',
+      'viewMode': ReaderViewMode.fromStored(viewMode).storedName,
       'dartPageWidth': 1280,
       'dartPageHeight': 800,
       'chromeTopInset': 0,

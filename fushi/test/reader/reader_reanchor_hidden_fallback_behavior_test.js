@@ -12,12 +12,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const src = fs
-  .readFileSync(
-    path.resolve(__dirname, '../../lib/src/reader/reader_pagination_scripts.dart'),
-    'utf8',
-  )
-  .replace(/\r\n/g, '\n');
+const { paginationSources } = require('../helpers/reader_engine_js.cjs');
+const src = paginationSources();
 const start = src.indexOf('  _reanchorFrame: function(fn) {');
 assert.ok(start >= 0, '_reanchorFrame not found');
 const end = src.indexOf('\n  },\n', start);

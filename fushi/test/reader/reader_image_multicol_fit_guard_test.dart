@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-679 (TODO-1285) 源码守卫：分页多列(pageColumns>=2)时整页插图必须收进**子列**，
 /// 不得按整 content-box 撑开越界盖住相邻列正文。根因是图片 max 约束过去恒用整
@@ -13,9 +14,9 @@ void main() {
   late String source;
 
   setUpAll(() {
-    source = File(
+    source = readReaderSourceCorpus(
       'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
+    );
   });
 
   test(

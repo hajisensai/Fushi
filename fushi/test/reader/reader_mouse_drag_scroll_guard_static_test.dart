@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -23,7 +24,7 @@ void main() {
     // 下标与原文逐字节对齐，切片位置不变、注释不再能满足任何断言。
     setupScript = _between(
       maskCommentsAndScriptLines(readReaderPageSource()),
-      r'var fushiContinuousMode = C.continuousMode;',
+      "var fushiContinuousMode = C.viewMode === 'continuous';",
       'window.fushiProgressDetails = function()',
     );
   });

@@ -8,15 +8,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const sources = Object.fromEntries(Object.entries({
-  pagination: 'reader_pagination_scripts.dart',
-  // 翻页动画片段（分页 shell 的 fushiReader 里原样插入）：paginate → turnPageAnimated，
+const { engineFile, paginationSources } = require('../helpers/reader_engine_js.cjs');
+const sources = {
+  pagination: paginationSources(),
+  // 翻页动画片段（分页 mode 的 fushiReader 里原样合入）：paginate → turnPageAnimated，
   // setPagePosition → finishPageTurnAnimation + _setPagePositionNow。
-  pageTurn: 'reader_page_turn_script.dart',
-  selection: 'reader_selection_scripts.dart',
-  vn: 'reader_visual_novel_scripts.dart',
-}).map(([key, file]) => [key, fs.readFileSync(
-  path.resolve(__dirname, '../../lib/src/reader', file), 'utf8').replace(/\r/g, '')]));
+  pageTurn: engineFile('part_page_turn'),
+  selection: engineFile('selection'),
+  vn: engineFile('mode_vn'),
+};
 
 function method(source, name, occurrence = 0) {
   const marker = `  ${name}: function(`;

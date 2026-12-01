@@ -1,0 +1,269 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:fushi/src/focus/webview_key_bridge.dart';
+import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
+import 'package:fushi/src/reader/page_turn_animation.dart';
+import 'package:fushi/src/reader/reader_content_styles.dart';
+import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_script_compactor.dart';
+import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
+import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+/// 阅读器 JS 引擎的源码文件：`assets/reader_engine/*.js`，装配顺序见同目录的
+/// `manifest.json`（Dart 装配与 test/js 的 jsdom 测试读同一份清单）。
+///
+/// JS 是真源码文件，不再是 Dart 字符串：改引擎只改 .js。进程启动时 [preload] 一次
+/// （`main()` 的并发启动步骤里；测试套件在 `flutter_test_config.dart` 里从磁盘装），
+/// 之后 [file] 同步可读——阅读器、查词弹窗、漫画、卡面、浏览器这些宿主拼 HTML / 注入
+/// 脚本的地方都是同步的。没装就读直接抛 [StateError]，不静默给空串。
+abstract final class ReaderEngineAssets {
+  static const String directory = 'assets/reader_engine';
+  static const String manifestPath = '$directory/manifest.json';
+
+  static ReaderEngineManifest? _manifest;
+  static Map<String, String>? _files;
+  static Future<void>? _loading;
+
+  /// 从 asset bundle 读清单与全部文件（幂等，并发调用共用同一次读取）。
+  static Future<void> preload() => _loading ??= _loadFromBundle();
+
+  static Future<void> _loadFromBundle() async {
+    final String manifestJson = await rootBundle.loadString(manifestPath);
+    final ReaderEngineManifest manifest = ReaderEngineManifest.parse(
+      manifestJson,
+    );
+    final List<String> names = manifest.allFiles;
+    final List<String> bodies = await Future.wait<String>(<Future<String>>[
+      for (final String name in names)
+        rootBundle.loadString('$directory/$name.js'),
+    ]);
+    install(manifestJson, <String, String>{
+      for (int i = 0; i < names.length; i++) names[i]: bodies[i],
+    });
+  }
+
+  /// 装入清单与文件内容（[files] 的键是不带 `.js` 的文件名）。清单点到的文件缺一个就抛。
+  static void install(String manifestJson, Map<String, String> files) {
+    final ReaderEngineManifest manifest = ReaderEngineManifest.parse(
+      manifestJson,
+    );
+    for (final String name in manifest.allFiles) {
+      if (!files.containsKey(name)) {
+        throw StateError('reader engine file "$name.js" is missing');
+      }
+    }
+    _manifest = manifest;
+    _files = Map<String, String>.unmodifiable(files);
+    ReaderEngineBundle._cache.clear();
+  }
+
+  static bool get isLoaded => _files != null;
+
+  static ReaderEngineManifest get manifest {
+    final ReaderEngineManifest? manifest = _manifest;
+    if (manifest == null) {
+      throw StateError(
+        'ReaderEngineAssets.preload() has not completed; '
+        'the reader engine sources are not loaded',
+      );
+    }
+    return manifest;
+  }
+
+  /// 文件 `<name>.js` 的内容。
+  static String file(String name) {
+    final Map<String, String>? files = _files;
+    if (files == null) {
+      throw StateError(
+        'ReaderEngineAssets.preload() has not completed; '
+        'cannot read "$name.js"',
+      );
+    }
+    final String? body = files[name];
+    if (body == null) {
+      throw StateError('reader engine file "$name.js" is not in the manifest');
+    }
+    return body;
+  }
+}
+
+/// `assets/reader_engine/manifest.json` 的解析结果。
+class ReaderEngineManifest {
+  const ReaderEngineManifest({
+    required this.modules,
+    required this.modes,
+    required this.entry,
+    required this.hostSnippets,
+  });
+
+  /// 解析并校验：每种 [ReaderViewMode] 都必须有自己的模块表（穷举由枚举保证）。
+  factory ReaderEngineManifest.parse(String json) {
+    final Map<String, Object?> raw = jsonDecode(json) as Map<String, Object?>;
+    List<String> names(Object? value) =>
+        (value as List<Object?>).cast<String>().toList(growable: false);
+    final Map<String, Object?> rawModes = raw['modes'] as Map<String, Object?>;
+    final Map<ReaderViewMode, List<String>>
+    modes = <ReaderViewMode, List<String>>{
+      for (final ReaderViewMode mode in ReaderViewMode.values)
+        mode: names(
+          rawModes[mode.storedName] ??
+              (throw StateError(
+                'manifest.json has no module list for mode "${mode.storedName}"',
+              )),
+        ),
+    };
+    if (rawModes.length != ReaderViewMode.values.length) {
+      throw StateError('manifest.json lists an unknown view mode: $rawModes');
+    }
+    return ReaderEngineManifest(
+      modules: names(raw['modules']),
+      modes: modes,
+      entry: raw['entry'] as String,
+      hostSnippets: names(raw['host']),
+    );
+  }
+
+  /// 各 mode 共用的模块，按 install 调用顺序以外的任意顺序定义（install.js 按名调用）。
+  final List<String> modules;
+
+  /// 每种 mode 额外的模块，按清单顺序在 core 之后执行（最后一个登记 mode 工厂）。
+  final Map<ReaderViewMode, List<String>> modes;
+
+  /// 入口文件（定义 `window.__fushiEngine`），不包成模块函数。
+  final String entry;
+
+  /// 由 Dart 提供、跨 WebView 宿主共用的脚本片段名（见 [ReaderEngineBundle.hostSnippets]）。
+  final List<String> hostSnippets;
+
+  /// 清单点到的全部文件名。
+  List<String> get allFiles => <String>{
+    ...modules,
+    for (final List<String> list in modes.values) ...list,
+    entry,
+  }.toList(growable: false);
+}
+
+/// 引擎 JS 里的 `K.<名>` 常量表：Dart 侧常量是唯一出处，装配时整张表写进
+/// `window.__fushiEngineK`。JS 里引用的每个 `K.x` 都必须在这里（守卫
+/// `test/reader/reader_engine_bundle_test.dart`）。
+abstract final class ReaderEngineConstants {
+  /// 长按拖选的起选延时（毫秒）。
+  static const int longPressSelectDelayMs = 400;
+
+  static Map<String, Object> get values => <String, Object>{
+    'viewportContent': ReaderPaginationScripts.readerViewportContent,
+    'imageWidthRatio': ReaderLayoutDefaults.imageWidthViewportRatio,
+    'bottomOverlapPx': ReaderLayoutDefaults.bottomOverlapPx,
+    'trailingSpacerHeightCss': ReaderLayoutDefaults.trailingSpacerHeightCss,
+    'trailingSpacerWidthCss': ReaderLayoutDefaults.trailingSpacerWidthCss,
+    // 四位小数足够（角度误差 < 0.01°），与纯函数影子用同一个四舍五入值。
+    'continuousOffAxisTan': double.parse(
+      ReaderPaginationScripts.continuousGestureMaxOffAxisTan.toStringAsFixed(4),
+    ),
+    'continuousPanAssistMinMainPx':
+        ReaderPaginationScripts.continuousPanAssistMinMainPx,
+    'continuousPanAssistSettleMs':
+        ReaderPaginationScripts.continuousPanAssistSettleMs,
+    'continuousPanAssistFlingDecayPerMs':
+        ReaderPaginationScripts.continuousPanAssistFlingDecayPerMs,
+    'continuousPanAssistFlingMinVelocity':
+        ReaderPaginationScripts.continuousPanAssistFlingMinVelocity,
+    'continuousPanAssistFlingMaxVelocity':
+        ReaderPaginationScripts.continuousPanAssistFlingMaxVelocity,
+    'continuousTurnPullPx': ContinuousChapterTurnResistance.standard.pullPx,
+    'tapSlopPx': ReaderSettings.tapSlopPx,
+    'longPressDelayMs': longPressSelectDelayMs,
+    'seamlessPromoteHysteresisPx': kSeamlessPromoteHysteresisPx,
+    'seamlessTapSlopPx': kSeamlessTapSlopPx,
+    'seamlessChapterHostTag': kSeamlessChapterHostTag,
+    'pageTurnMaxAnimatedDistance': kPageTurnAnimationMaxAnimatedDistance,
+    'pageTurnFollowCommitFraction': kPageTurnFollowCommitFraction,
+    'pageTurnFollowFlingVelocity': kPageTurnFollowFlingVelocity,
+  };
+}
+
+/// 把 [ReaderEngineAssets] 装配成一次 `evaluateJavascript` 的引擎源码。
+///
+/// 产物结构（每种 mode 一份，进程内 memoize）：
+/// ```
+/// window.__fushiEngineK = {…};                 // ReaderEngineConstants
+/// window.__fushiEngineHost = {name: function(){…}, …};   // Dart 提供的跨宿主片段
+/// window.__fushiEngineModules = {name: function(C, K){<name>.js}, …};
+/// window.__fushiEngineModeModules = [function(C, K){<mode 文件>}, …];
+/// <install.js>                                 // window.__fushiEngine.install(C)
+/// ```
+/// 模块函数体与改动前「内联在 install 函数体里」的执行时刻、执行序一致：install.js
+/// 在原位置按名调用它们，`C` / `K` 是参数。
+abstract final class ReaderEngineBundle {
+  static final Map<ReaderViewMode, String> _cache = <ReaderViewMode, String>{};
+
+  /// Dart 提供的跨宿主脚本片段（键名必须与清单的 `host` 一一对应）。
+  static Map<String, String> get hostSnippets => <String, String>{
+    'mouseHoldRepeat': webViewMouseHoldRepeatScript,
+    'spaceKeyBridge': webViewKeyBridgeScript(
+      handlerName: 'onSpaceKey',
+      keys: const <String>[' '],
+    ),
+  };
+
+  /// 注入用的引擎源码（剥整行注释与空行，见 [ReaderScriptCompactor]）。
+  static String source(ReaderViewMode mode) => _cache.putIfAbsent(
+    mode,
+    () => ReaderScriptCompactor.compact(assemble(mode)),
+  );
+
+  /// 压缩前的装配产物。
+  static String assemble(ReaderViewMode mode) {
+    final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
+    final Map<String, String> host = hostSnippets;
+    final Set<String> declared = manifest.hostSnippets.toSet();
+    if (declared.length != host.length || !declared.containsAll(host.keys)) {
+      throw StateError(
+        'manifest.json host snippets ${manifest.hostSnippets} do not match '
+        'the Dart-provided ${host.keys.toList()}',
+      );
+    }
+    final StringBuffer out = StringBuffer()
+      ..writeln(
+        'window.__fushiEngineK = ${jsonEncode(ReaderEngineConstants.values)};',
+      )
+      ..writeln('window.__fushiEngineHost = {');
+    for (final String name in manifest.hostSnippets) {
+      out
+        ..writeln('${jsonEncode(name)}: function() {')
+        ..writeln(host[name])
+        ..writeln('},');
+    }
+    out
+      ..writeln('};')
+      ..writeln('window.__fushiEngineModules = {');
+    for (final String name in manifest.modules) {
+      out
+        ..writeln('${jsonEncode(name)}: function(C, K) {')
+        ..writeln(ReaderEngineAssets.file(name))
+        ..writeln('},');
+    }
+    out
+      ..writeln('};')
+      ..writeln('window.__fushiEngineModeModules = [');
+    for (final String name in manifest.modes[mode]!) {
+      out
+        ..writeln('function(C, K) {')
+        ..writeln(ReaderEngineAssets.file(name))
+        ..writeln('},');
+    }
+    out
+      ..writeln('];')
+      ..write(ReaderEngineAssets.file(manifest.entry));
+    return out.toString();
+  }
+
+  /// 每次导航下发的那一小份：config + 一次 install 调用。与 [source] 拼在**同一次**
+  /// `evaluateJavascript` 里发出去；分开只是为了让引擎那半边可以 memoize。
+  static String boot(ReaderEngineConfig config) =>
+      'window.__fushiReaderConfig = ${config.toJsLiteral()};'
+      'window.__fushiEngine.install(window.__fushiReaderConfig);';
+}

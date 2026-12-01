@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
 import '../helpers/source_guard.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-2058 的**结构性**守卫：口径统一这件事本身此前零护栏。
 ///
@@ -499,7 +500,7 @@ void main() {
 
     test('取函数体的锚点自身可信（不会把相邻函数一起吞进来）', () {
       final String src = maskCommentsAndScriptLines(
-        File(selectionPath).readAsStringSync(),
+        readReaderSourceCorpus(selectionPath),
       );
       final List<String> bodies = jsFunctionBodies(
         src,

@@ -2,9 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3431：滚动（连续）模式每次杀进程重开都回退一列（竖排 912 → 874 → 837）。
 ///
@@ -39,8 +40,8 @@ void main() {
       );
 
       final Map<String, String> payload = <String, String>{
-        'continuous': ReaderPaginationScripts.continuousShellSource(),
-        'studyUnits': kStudyUnitJs,
+        'continuous': readerEngineModeJs(ReaderViewMode.continuous),
+        'studyUnits': readerEngineFile('study_unit'),
       };
       final NodeHarnessResult result = await runNodeHarness(
         nodeExe,

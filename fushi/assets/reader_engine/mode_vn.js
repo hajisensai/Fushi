@@ -1,104 +1,11 @@
-// TODO-909: Visual-Novel reader view-mode, ported from hoshi a
-// (Hoshi-Reader-Android origin/main @ 24361a9):
-//   app/src/main/assets/hoshi-web/reader/{reader-text-semantics,
-//   reader-vn-content-stream, reader-vn-range-map, reader-visual-novel}.js
-//
-// VN is the third book view-mode (alongside 'paginated' / 'continuous'): it
-// detaches the chapter into an off-screen source root, splits it into per-Block
-// screens, renders one screen at a time onto a `fushi-vn-stage`, advances on
-// `paginate("forward")`, and restores by char-offset -> screen index.
-//
-// Fushi adaptations vs hoshi a (see [vnShellScript]):
-//   * The 4 injected dependency scripts (text-semantics / vn-content-stream /
-//     vn-range-map / media-semantics) are inlined ahead of `window.fushiReader`.
-//   * `notifyRestoreComplete` forwards to InAppWebView's `onRestoreComplete`
-//     handler instead of hoshi's native `FushiReaderRestore.postMessage`.
-//   * Images render from cloned chapter markup; block-image promotion stays
-//     VN-specific, while spoiler/reveal identity reuses the shared reader
-//     image semantics.
-//   * Sasayaki cues take the same in-page path in every mode, e-ink too: live
-//     Ranges in the `fushi-sentence-audio` CSS highlight wherever the engine
-//     supports CSS Highlight (BUG-3518 / BUG-3741: the DOM is never cut while the
-//     sentence is on screen), the inline `.fushi-sentence-audio-cue` wrapper only
-//     on older WebViews. hoshi swaps to a native rect overlay under e-ink
-//     (`popupHost.renderSentenceAudioHighlight`); Fushi never ported that host,
-//     so the branch rendered nothing at all and the read-along highlight was
-//     invisible in VN + e-ink. `ReaderContentStyles` styles both the
-//     `::highlight(fushi-sentence-audio)` and the wrapper class in e-ink.
-//   * Config placeholders become Dart interpolation; `clickAdvance` is NOT a
-//     hoshi JS concern -- the host (webview.part.dart) binds blank-tap ->
-//     `paginate("forward")`.
-//
-// `window.fushiReader` here exposes the same method names the Dart side already
-// invokes via short-circuit guards (paginate / calculateProgress /
-// applySasayakiCues / highlightSasayakiCue / clearSasayakiCue). Methods the VN
-// object does not define (pageInfo / scrollToCharOffset / beginUiScaleReanchor /
-// fushiProgressDetails) stay no-op via those `&&` / `typeof` guards.
-//
-// ignore_for_file: lines_longer_than_80_chars
-library;
-
-import 'package:fushi/src/reader/reader_pagination_scripts.dart'
-    show ReaderPaginationScripts;
-import 'package:fushi/src/reader/reader_content_styles.dart'
-    show ReaderLayoutDefaults;
-import 'package:fushi/src/reader/reader_sentence_audio_ruby_gap_script.dart';
-
-/// Builds the VN-mode reader shell `<script>` for the reader WebView. Mirrors
-/// [ReaderPaginationScripts.shellScript]'s shells but installs the hoshi a
-/// Visual-Novel `window.fushiReader`.
-class ReaderVisualNovelScripts {
-  ReaderVisualNovelScripts._();
-
-  /// VN shell 的静态源码（`<script>…</script>`，零 per-nav 插值）。
-  ///
-  /// BUG-1140 第二阶段①：原来 `vnShellScript({initialProgress, revealSpeed, …})`
-  /// 把每次导航的参数插进源码；现在整段被包成 `window.__fushiShells.vn = function(C)`，
-  /// 参数由运行时读 `C`。恢复锚三选一的优先级与旧 Dart 三元式逐条相同。
-  static String vnShellScript() => _shell();
-
-  /// 恢复锚三选一的运行时分派（旧实现在 Dart 侧三元式挑一条语句）。
-  ///
-  /// BUG-4975 续：VN 的恢复入口是 async 函数（先等 readyPromise 再切屏），渲染时抛的
-  /// 异常只让它返回的 promise 变成 rejected；boot 的 try/catch 只接得住同步异常。
-  /// 这里给那个 promise 接上 catch：记 console.error（不再是无人处理的 rejection），
-  /// 再走 notifyRestoreFailed。注意生产时序：`initialize()` 的 readyPromise 成功分支
-  /// （失败分支 fail-open 同样）先发了 onRestoreComplete，入口的 `await ensureReady()`
-  /// 之后才继续，所以入口在那之后抛出时回执早已发过，notifyRestoreFailed 按「一个文档
-  /// 一个结局」不补发——VN 这里从来没有「干等 8 秒兜底」，遮罩已按初始屏摘掉；
-  /// 这条 catch 的作用是不丢异常诊断，失败回执只在回执尚未发出时才生效。
-  static const String _initialRestoreJs = '''
-    var initialRestore;
-    if (C.initialFragment !== null && C.initialFragment !== undefined) {
-      initialRestore = window.fushiReader.jumpToFragment(C.initialFragment);
-    } else if (C.initialCharOffset >= 0) {
-      initialRestore = window.fushiReader.restoreToCharOffset(C.initialCharOffset);
-    } else {
-      initialRestore = window.fushiReader.restoreProgress(C.initialProgress);
-    }
-    Promise.resolve(initialRestore).catch(function(restoreError) {
-      try { if (window.console && console.error) console.error('[FushiVN] initial restore failed', restoreError); } catch (_ignored) {}
-      window.fushiReader.notifyRestoreFailed(restoreError);
-    });''';
-
-  static String _shell() {
-    const String initialRestoreScript = _initialRestoreJs;
-    // BUG-1688：与分页/连续 shell 同一份视口 meta 重写（单一真相源）。
-    const String sharedInitViewport =
-        ReaderPaginationScripts.sharedInitViewportJs;
-    final String imageRevealSemantics =
-        ReaderPaginationScripts.imageRevealSemanticsScript();
-    // TODO-1085 (BUG-513): single source of truth for the image viewport ratio,
-    // shared with the paginated shell (ReaderLayoutDefaults.imageWidthViewportRatio),
-    // consumed by applyImageMaxVars below.
-    const double imageWidthRatio = ReaderLayoutDefaults.imageWidthViewportRatio;
-    return '''<script>
 window.__fushiShells.vn = function(C) {
+var R = window.__fushiReaderCore;
+var P = window.__fushiReaderParts;
 (function(global) {
   'use strict';
 
-  var readerRegexNegated = /[^0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゞァ-ヺー０-９Ａ-Ｚａ-ｚｦ-ﾝ\\p{Radical}\\p{Unified_Ideograph}]+/gimu;
-  var readerRegex = /[0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゞァ-ヺー０-９Ａ-Ｚａ-ｚｦ-ﾝ\\p{Radical}\\p{Unified_Ideograph}]/iu;
+  var readerRegexNegated = /[^0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゞァ-ヺー０-９Ａ-Ｚａ-ｚｦ-ﾝ\p{Radical}\p{Unified_Ideograph}]+/gimu;
+  var readerRegex = /[0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゞァ-ヺー０-９Ａ-Ｚａ-ｚｦ-ﾝ\p{Radical}\p{Unified_Ideograph}]/iu;
 
   function normalizeText(text) {
     return String(text || '').replace(readerRegexNegated, '');
@@ -125,7 +32,9 @@ window.__fushiShells.vn = function(C) {
     countRawChars: countRawChars
   };
 })(window);
-$imageRevealSemantics
+  var _fushiImageReveal = R.imageReveal(C);
+  var _fushiBlurImage = _fushiImageReveal.blur;
+
 (function(global) {
   'use strict';
   // VN keeps its own block-image promotion because it renders one cloned
@@ -210,7 +119,7 @@ $imageRevealSemantics
     if (!node || node.nodeType !== ELEMENT_NODE) return false;
     if (node.classList && node.classList.contains) return node.classList.contains(className);
     var value = node.getAttribute && node.getAttribute('class');
-    return String(value || '').split(/\\s+/).indexOf(className) >= 0;
+    return String(value || '').split(/\s+/).indexOf(className) >= 0;
   }
 
   function hasMeaningfulText(node) {
@@ -911,7 +820,7 @@ $imageRevealSemantics
   };
 })(window);
 
-window.fushiReader = {
+window.fushiReader = Object.assign({
   revealSpeed: C.vnRevealSpeed,
   screenMode: C.vnScreenMode,
   sentencesPerScreen: C.vnSentencesPerScreen,
@@ -932,7 +841,7 @@ window.fushiReader = {
   // BUG-3518 / BUG-3741：支持 CSS Highlight 的引擎上当前屏的句子不包裹，登记成 live Range
   // （见选区脚本 window.__fushiCueRanges.availableForLiveText）。
   cueRanges: new Map(),
-$kSentenceAudioRubyGapJs
+}, R.restoreProtocol(C), P.rubyGap(C), {
   cueSourceRanges: new Map(),
   nodeStartOffsets: new WeakMap(),
   nodeStartRawOffsets: new WeakMap(),
@@ -1013,36 +922,10 @@ $kSentenceAudioRubyGapJs
     var rect = target.getClientRects()[0];
     return rect || target.getBoundingClientRect();
   },
-  // gap-readerjs1-2：与分页 / 连续 shell 同一份契约——每个文档的初次恢复只有一个结局，
-  // 已发过回执就不再补发失败回执。
-  _restoreReceiptSent: false,
-  notifyRestoreComplete: function() {
-    this._restoreReceiptSent = true;
-    // Fushi adaptation: hoshi a posts to a native @JavascriptInterface
-    // (FushiReaderRestore). Fushi is InAppWebView, so forward to the same
-    // 'onRestoreComplete' handler the paginated/continuous shells use.
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler(
-        'onRestoreComplete',
-        null,
-        C.navigationGeneration
-      );
-    }
-  },
-  // gap-readerjs1-2：boot 里 initialize / 初次恢复同步抛出时的失败出口（与分页 /
-  // 连续 shell 的 notifyRestoreFailed 同一协议），Dart 收到后立刻走导航中止收尾，
-  // 不再等 8 秒内容就绪兜底。
-  notifyRestoreFailed: function(error) {
-    if (this._restoreReceiptSent === true) return;
-    this._restoreReceiptSent = true;
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler(
-        'onRestoreFailed',
-        String(error && error.message ? error.message : error),
-        C.navigationGeneration
-      );
-    }
-  },
+  // 初次恢复回执（notifyRestoreComplete / notifyRestoreFailed）用 core 的共用实现：
+  // 与分页 / 连续同一份契约——每个文档的初次恢复只有一个结局，已发过回执就不再补发
+  // 失败回执（gap-readerjs1-2）。hoshi 原版经原生 @JavascriptInterface
+  // (FushiReaderRestore) 回报，Fushi 是 InAppWebView，走同一个 'onRestoreComplete'。
   buildNodeOffsets: function() {
     var offsets = new WeakMap();
     var rawOffsets = new WeakMap();
@@ -1225,7 +1108,8 @@ $kSentenceAudioRubyGapJs
     }
   },
   applyViewportMeta: function() {
-$sharedInitViewport
+  R.initViewport();
+
   },
   applyViewportVars: function() {
     // BUG-1688：VN 舞台的可用盒由 `_vnLayoutCss` 写成
@@ -1270,7 +1154,7 @@ $sharedInitViewport
     // screen the same way it does in paginated mode.
     var root = document.documentElement;
     if (!root || !root.style) return;
-    var ratio = $imageWidthRatio;
+    var ratio = K.imageWidthRatio;
     // BUG-1688：「实际 VN 视口」就是 `.fushi-vn-screen` 这个盒——它已扣掉 chrome
     // 预留带与用户边距。原来读 window.innerWidth/Height（整个视口）会把插图算到
     // 能盖住顶栏/底栏的尺寸。取不到盒时才回退整视口（首屏极早期调用）。
@@ -3585,17 +3469,16 @@ $sharedInitViewport
     parents.forEach(function(parent) { guard.normalize(parent); });
     this.buildNodeOffsets();
   }
-};
+});
 
 
 
-// ── Fushi host-compat shims (TODO-909) ──────────────────────────────────────
-// The Dart side calls a few methods on window.fushiReader that hoshi a's VN
-// object does not define. Add minimal, correct equivalents so the shared Dart
-// reader paths behave under VN mode.
+// ── VN 对宿主契约（R.INTERFACE）的实现 ───────────────────────────────────────
+// hoshi a 的 VN 对象（上面的字面量）没有这些方法；Fushi 的宿主会调它们，所以 VN 在这里
+// 直接实现。以前是 21 处 `if (typeof vn.X !== 'function')` 事后补接口，缺一个就静默；
+// 现在一律直接定义，齐不齐由 core 在 boot 前对 R.INTERFACE 逐项核对。
 (function() {
   var vn = window.fushiReader;
-  if (!vn) return;
   // BUG-1688：可用盒变了（视口尺寸 or chrome 预留带）就得按新盒重切屏并停在原处。
   // updatePageSize / setChromeInsets 只在「写哪几个 CSS 变量」上不同，重切动作同一份。
   // 可选 anchorCharOffset（BUG-2261 样式重锚用）：给了就落到覆盖该字符偏移的屏，
@@ -3607,169 +3490,147 @@ $sharedInitViewport
   // 首屏、关掉查词选区。只有当前屏的内容真的变了才重渲。样式重锚（给了偏移）照旧重渲。
   // rebuildBaseScreens = true（迟到的图片改了归类）：连 baseScreens 一起按现状重建，
   // 查不到同一片内容时按重切前当前屏的首字符偏移落回。
-  if (typeof vn.screenSliceKey !== 'function') {
-    vn.screenSliceKey = function(screen) {
-      if (!screen) return '';
-      return [
-        this.screenStartRawCount(screen),
-        this.screenEndRawCount(screen),
-        this.screenStartCharCount(screen),
-        this.screenEndCharCount(screen),
-        screen.standalone ? 1 : 0,
-        screen.splittable ? 1 : 0,
-        screen.mediaStop ? 1 : 0,
-        screen.order === undefined ? '' : screen.order,
-        screen.preorder === undefined ? '' : screen.preorder
-      ].join('|');
-    };
-  }
+  vn.screenSliceKey = function(screen) {
+    if (!screen) return '';
+    return [
+      this.screenStartRawCount(screen),
+      this.screenEndRawCount(screen),
+      this.screenStartCharCount(screen),
+      this.screenEndCharCount(screen),
+      screen.standalone ? 1 : 0,
+      screen.splittable ? 1 : 0,
+      screen.mediaStop ? 1 : 0,
+      screen.order === undefined ? '' : screen.order,
+      screen.preorder === undefined ? '' : screen.preorder
+    ].join('|');
+  };
   // 新屏表里与 before 同一片内容的屏；查无或有歧义（多屏同 key，例如没有顺序号的零宽屏）
   // 返回 -1，调用方照旧重渲。
-  if (typeof vn.screenIndexOfSameSlice !== 'function') {
-    vn.screenIndexOfSameSlice = function(before) {
-      if (!before || !this.screens) return -1;
-      var key = this.screenSliceKey(before);
-      var found = -1;
-      for (var i = 0; i < this.screens.length; i++) {
-        if (this.screenSliceKey(this.screens[i]) !== key) continue;
-        if (found >= 0) return -1;
-        found = i;
-      }
-      return found;
-    };
-  }
+  vn.screenIndexOfSameSlice = function(before) {
+    if (!before || !this.screens) return -1;
+    var key = this.screenSliceKey(before);
+    var found = -1;
+    for (var i = 0; i < this.screens.length; i++) {
+      if (this.screenSliceKey(this.screens[i]) !== key) continue;
+      if (found >= 0) return -1;
+      found = i;
+    }
+    return found;
+  };
   // 屏上内容不动，只认领新下标并补做随可用盒变化的几何（墨迹居中、窄条层）。
-  if (typeof vn.keepCurrentScreenAt !== 'function') {
-    vn.keepCurrentScreenAt = function(index) {
-      this.currentScreenIndex = index;
-      this.centerScreenInk(this.screen ? this.screen.firstElementChild : null);
-      if (window.__fushiLanes) window.__fushiLanes.repaint();
-      if (typeof this.reportTextLeadsScreenCues === 'function') this.reportTextLeadsScreenCues(false);
-    };
-  }
-  if (typeof vn.refitScreensToCurrentViewport !== 'function') {
-    vn.refitScreensToCurrentViewport = function(anchorCharOffset, rebuildBaseScreens) {
-      if (!this.screens || !this.screens.length) return;
-      var before = this.screens[this.currentScreenIndex];
-      var progress = this.calculateProgress();
-      this.applyImageMaxVars();
-      if (rebuildBaseScreens) {
-        // 拆屏用的逐字表按「哪些块是原子块」过滤，归类变了要一起重建。
-        this.viewportFitTextItems = null;
-        this.buildScreens();
-      } else {
-        this.screens = this.fitScreensToViewport(this.baseScreens
-          ? this.mergeSentenceAudioCrossScreenScreens(this.baseScreens)
-          : this.screens);
-        this.assignScreenProgressAnchors();
+  vn.keepCurrentScreenAt = function(index) {
+    this.currentScreenIndex = index;
+    this.centerScreenInk(this.screen ? this.screen.firstElementChild : null);
+    if (window.__fushiLanes) window.__fushiLanes.repaint();
+    if (typeof this.reportTextLeadsScreenCues === 'function') this.reportTextLeadsScreenCues(false);
+  };
+  vn.refitScreensToCurrentViewport = function(anchorCharOffset, rebuildBaseScreens) {
+    if (!this.screens || !this.screens.length) return;
+    var before = this.screens[this.currentScreenIndex];
+    var progress = this.calculateProgress();
+    this.applyImageMaxVars();
+    if (rebuildBaseScreens) {
+      // 拆屏用的逐字表按「哪些块是原子块」过滤，归类变了要一起重建。
+      this.viewportFitTextItems = null;
+      this.buildScreens();
+    } else {
+      this.screens = this.fitScreensToViewport(this.baseScreens
+        ? this.mergeSentenceAudioCrossScreenScreens(this.baseScreens)
+        : this.screens);
+      this.assignScreenProgressAnchors();
+    }
+    var anchor = anchorCharOffset;
+    if (anchor === undefined) {
+      var same = this.screenIndexOfSameSlice(before);
+      if (same >= 0) {
+        this.keepCurrentScreenAt(same);
+        return;
       }
-      var anchor = anchorCharOffset;
-      if (anchor === undefined) {
-        var same = this.screenIndexOfSameSlice(before);
-        if (same >= 0) {
-          this.keepCurrentScreenAt(same);
-          return;
-        }
-        if (rebuildBaseScreens) anchor = this.screenStartCharCount(before);
-      }
-      var index = this.screenIndexForCharOffset(anchor === undefined ? -1 : anchor);
-      if (index < 0) index = this.screenIndexForProgress(progress);
-      this.renderScreen(index, true);
-    };
-  }
+      if (rebuildBaseScreens) anchor = this.screenStartCharCount(before);
+    }
+    var index = this.screenIndexForCharOffset(anchor === undefined ? -1 : anchor);
+    if (index < 0) index = this.screenIndexForProgress(progress);
+    this.renderScreen(index, true);
+  };
   // BUG-2261：样式实时下发的两阶段重锚入口（与分页/连续 shell 同名同契约：begin 同步
   // 换 CSS + 采锚、返回字符偏移或 -1；commit 在 Dart postFrame settle 后落位）。VN 曾整体
   // 缺席这对方法 → Dart 侧 gate 开时把换 CSS 全托付给它，结果 CSS 一次都没换，字号/
   // 边距/主题等纯 CSS 设置在 VN 下退出重进才生效。VN 没有滚动轴，「落位」= 按新 CSS
   // 重切屏后翻到原来那一屏的字符偏移；没有 _reanchorPending 旗要置（VN 不回传 scroll）。
-  if (typeof vn.beginStyleReanchor !== 'function') {
-    vn.beginStyleReanchor = function(styleEl, css) {
-      var charOffset = this.getFirstVisibleCharOffset();
-      if (styleEl) styleEl.textContent = css;
-      if (this.paginationMetrics !== undefined) this.paginationMetrics = null;
-      if (!(charOffset >= 0)) return -1;
-      this._styleReanchorOffset = charOffset;
-      return charOffset;
-    };
-  }
-  if (typeof vn.commitStyleReanchor !== 'function') {
-    vn.commitStyleReanchor = function() {
-      var off = this._styleReanchorOffset;
-      this._styleReanchorOffset = undefined;
-      if (!(off >= 0)) return false;
-      this.refitScreensToCurrentViewport(off);
-      return true;
-    };
-  }
-  if (typeof vn.updatePageSize !== 'function') {
-    vn.updatePageSize = function(width, height) {
-      // BUG-1688：原实现整个忽略入参，`--page-width/--page-height` 于是永远是 VN
-      // 从没写过的空值，量尺只能退回 100vw/100vh。这里与分页 shell 的 updatePageSize
-      // 写同一组变量（含 `--reader-viewport-height`），再按新盒重切屏。
-      var root = document.documentElement;
-      var w = Math.round(Number(width) || 0);
-      var h = Math.round(Number(height) || 0);
-      if (root && root.style) {
-        if (w > 0) root.style.setProperty('--page-width', w + 'px');
-        if (h > 0) {
-          root.style.setProperty('--page-height', h + 'px');
-          root.style.setProperty('--reader-viewport-height', h + 'px');
-        }
+  vn.beginStyleReanchor = function(styleEl, css) {
+    var charOffset = this.getFirstVisibleCharOffset();
+    if (styleEl) styleEl.textContent = css;
+    if (this.paginationMetrics !== undefined) this.paginationMetrics = null;
+    if (!(charOffset >= 0)) return -1;
+    this._styleReanchorOffset = charOffset;
+    return charOffset;
+  };
+  vn.commitStyleReanchor = function() {
+    var off = this._styleReanchorOffset;
+    this._styleReanchorOffset = undefined;
+    if (!(off >= 0)) return false;
+    this.refitScreensToCurrentViewport(off);
+    return true;
+  };
+  vn.updatePageSize = function(width, height) {
+    // BUG-1688：原实现整个忽略入参，`--page-width/--page-height` 于是永远是 VN
+    // 从没写过的空值，量尺只能退回 100vw/100vh。这里与分页 shell 的 updatePageSize
+    // 写同一组变量（含 `--reader-viewport-height`），再按新盒重切屏。
+    var root = document.documentElement;
+    var w = Math.round(Number(width) || 0);
+    var h = Math.round(Number(height) || 0);
+    if (root && root.style) {
+      if (w > 0) root.style.setProperty('--page-width', w + 'px');
+      if (h > 0) {
+        root.style.setProperty('--page-height', h + 'px');
+        root.style.setProperty('--reader-viewport-height', h + 'px');
       }
-      if (window.__fushiApplyReaderMargins) {
-        window.__fushiApplyReaderMargins(w, h);
-      }
-      this.refitScreensToCurrentViewport();
-    };
-  }
-  if (typeof vn.getFirstVisibleCharOffset !== 'function') {
-    vn.getFirstVisibleCharOffset = function() {
-      var screen = this.screens && this.screens[this.currentScreenIndex];
-      return screen ? this.screenStartCharCount(screen) : -1;
-    };
-  }
+    }
+    if (window.__fushiApplyReaderMargins) {
+      window.__fushiApplyReaderMargins(w, h);
+    }
+    this.refitScreensToCurrentViewport();
+  };
+  vn.getFirstVisibleCharOffset = function() {
+    var screen = this.screens && this.screens[this.currentScreenIndex];
+    return screen ? this.screenStartCharCount(screen) : -1;
+  };
   // 当前屏可见字符区间终点（半开 end）。VN 的 progress 口径本就是屏尾，start / end 都
   // 直接取屏表（screenStartCharCount / screenEndCharCount），不做几何探测。
-  if (typeof vn.getLastVisibleCharOffset !== 'function') {
-    vn.getLastVisibleCharOffset = function() {
-      var screen = this.screens && this.screens[this.currentScreenIndex];
-      return screen ? this.screenEndCharCount(screen) : -1;
-    };
-  }
-  if (typeof vn.setChromeInsets !== 'function') {
-    vn.setChromeInsets = function(topPx, bottomPx) {
-      // BUG-1688：这里原来是 `return null` 的空壳，于是 Dart 侧
-      // `_applyChromeInsets`（chrome.part.dart）每次下发的顶栏/底栏预留在 VN 下全部
-      // 丢掉，`.fushi-vn-stage` 的 `var(--chrome-*-inset, 0px)` 恒取兜底 0px。
-      // 与分页/连续 shell 的 setChromeInsets 写同一组变量，再按新的可用盒重切屏
-      // （预留带变化会改变每屏能装多少行，只改 padding 不重切会留下溢出的旧屏）。
-      //
-      // 下发值与已生效的内联值逐值相同时可用盒没变，直接返回（与分页 / 连续 shell 的
-      // _chromeInsetsUnchanged 同一判据）：悬浮底栏下预留恒为 0，开关工具栏前后数值相同，
-      // 此前每次都把整章每个可拆屏重量一遍。applyViewportVars 在初始化时写的是同一组内联
-      // 变量，所以首次内容就绪的补发也在这里短路。
-      var root = document.documentElement;
-      if (root && root.style) {
-        if (root.style.getPropertyValue('--chrome-top-inset') === (Number(topPx) || 0) + 'px' &&
-            root.style.getPropertyValue('--chrome-bottom-inset') === (Number(bottomPx) || 0) + 'px') {
-          return null;
-        }
-        root.style.setProperty('--chrome-top-inset', (Number(topPx) || 0) + 'px');
-        root.style.setProperty('--chrome-bottom-inset', (Number(bottomPx) || 0) + 'px');
+  vn.getLastVisibleCharOffset = function() {
+    var screen = this.screens && this.screens[this.currentScreenIndex];
+    return screen ? this.screenEndCharCount(screen) : -1;
+  };
+  vn.setChromeInsets = function(topPx, bottomPx) {
+    // BUG-1688：这里原来是 `return null` 的空壳，于是 Dart 侧
+    // `_applyChromeInsets`（chrome.part.dart）每次下发的顶栏/底栏预留在 VN 下全部
+    // 丢掉，`.fushi-vn-stage` 的 `var(--chrome-*-inset, 0px)` 恒取兜底 0px。
+    // 与分页/连续 shell 的 setChromeInsets 写同一组变量，再按新的可用盒重切屏
+    // （预留带变化会改变每屏能装多少行，只改 padding 不重切会留下溢出的旧屏）。
+    //
+    // 下发值与已生效的内联值逐值相同时可用盒没变，直接返回（与分页 / 连续 shell 的
+    // _chromeInsetsUnchanged 同一判据）：悬浮底栏下预留恒为 0，开关工具栏前后数值相同，
+    // 此前每次都把整章每个可拆屏重量一遍。applyViewportVars 在初始化时写的是同一组内联
+    // 变量，所以首次内容就绪的补发也在这里短路。
+    var root = document.documentElement;
+    if (root && root.style) {
+      if (root.style.getPropertyValue('--chrome-top-inset') === (Number(topPx) || 0) + 'px' &&
+          root.style.getPropertyValue('--chrome-bottom-inset') === (Number(bottomPx) || 0) + 'px') {
+        return null;
       }
-      this.refitScreensToCurrentViewport();
-      return null;
-    };
-  }
+      root.style.setProperty('--chrome-top-inset', (Number(topPx) || 0) + 'px');
+      root.style.setProperty('--chrome-bottom-inset', (Number(bottomPx) || 0) + 'px');
+    }
+    this.refitScreensToCurrentViewport();
+    return null;
+  };
   // BUG-1742：VN 在 detachChapterSource 里把整章正文搬进一个**游离**的 div
   // (this.sourceRoot)，document.body 里从此只剩当前一屏的克隆。任何靠
   // document.querySelector 找正文元素的宿主路径在 VN 下都必然落空——这正是
   // 「非 sasayaki 书的有声书自动跟随失效」的根。正文根必须从这里取。
-  if (typeof vn.contentRoot !== 'function') {
-    vn.contentRoot = function() {
-      return this.sourceRoot || document.body;
-    };
-  }
+  vn.contentRoot = function() {
+    return this.sourceRoot || document.body;
+  };
   // 文字领读（Dart text_leads_page_stop.dart）：每次换屏把当前屏的有声书句子首尾报给
   // 宿主，宿主据此在本屏末句句末停播、翻屏后从新屏首句续播。句子按「句首落在本屏」
   // 归属（跨屏长句归它开头那一屏）；本屏一个句首都没有（整屏都在一句长句中间）时
@@ -3778,78 +3639,74 @@ $sharedInitViewport
   // `{type:'sid'}`（id = sentenceIndex）；插图屏 / 无句子报 `{type:'none'}`。
   // 同一屏同一范围不重复报（force 除外：宿主刚打开文字领读 / 恢复落定时要一份当前
   // 值）。adopt = 宿主只登记范围、不当成用户翻屏（文字领读刚生效的那次补报）。
-  if (typeof vn.textLeadsScreenCues !== 'function') {
-    vn.textLeadsScreenCues = function() {
-      var index = this.currentScreenIndex;
-      var screen = this.screens && this.screens[index];
-      if (!screen) return { type: 'none' };
-      var cues = this.sentenceAudioCues;
-      if (cues && cues.length) {
-        var screenStart = this.screenMatchableOffset(screen, false);
-        var screenEnd = this.screenMatchableOffset(screen, true);
-        var first = null, last = null, anyFirst = null, anyLast = null;
-        for (var i = 0; i < cues.length; i++) {
-          var cue = this.sentenceAudioCueForInput(cues[i]);
-          if (!cue || !cue.id) continue;
-          if (!this.sentenceAudioCueIntersectsScreen(cue, screen)) continue;
-          var start = this.sentenceAudioCueStart(cue);
-          if (!anyFirst || start < this.sentenceAudioCueStart(anyFirst)) anyFirst = cue;
-          if (!anyLast || start > this.sentenceAudioCueStart(anyLast)) anyLast = cue;
-          if (screenStart === null || screenEnd === null) continue;
-          if (start < screenStart || start >= screenEnd) continue;
-          if (!first || start < this.sentenceAudioCueStart(first)) first = cue;
-          if (!last || start > this.sentenceAudioCueStart(last)) last = cue;
-        }
-        if (!first) { first = anyFirst; last = anyLast; }
-        if (!first || !last) return { type: 'none' };
-        return { type: 'frag', first: first.id, last: last.id };
+  vn.textLeadsScreenCues = function() {
+    var index = this.currentScreenIndex;
+    var screen = this.screens && this.screens[index];
+    if (!screen) return { type: 'none' };
+    var cues = this.sentenceAudioCues;
+    if (cues && cues.length) {
+      var screenStart = this.screenMatchableOffset(screen, false);
+      var screenEnd = this.screenMatchableOffset(screen, true);
+      var first = null, last = null, anyFirst = null, anyLast = null;
+      for (var i = 0; i < cues.length; i++) {
+        var cue = this.sentenceAudioCueForInput(cues[i]);
+        if (!cue || !cue.id) continue;
+        if (!this.sentenceAudioCueIntersectsScreen(cue, screen)) continue;
+        var start = this.sentenceAudioCueStart(cue);
+        if (!anyFirst || start < this.sentenceAudioCueStart(anyFirst)) anyFirst = cue;
+        if (!anyLast || start > this.sentenceAudioCueStart(anyLast)) anyLast = cue;
+        if (screenStart === null || screenEnd === null) continue;
+        if (start < screenStart || start >= screenEnd) continue;
+        if (!first || start < this.sentenceAudioCueStart(first)) first = cue;
+        if (!last || start > this.sentenceAudioCueStart(last)) last = cue;
       }
-      var scope = this.screen;
-      var root = this.contentRoot();
-      var stream = this.contentStream;
-      if (!scope || !scope.querySelectorAll) return { type: 'none' };
-      var seen = {};
-      var ids = [];
-      Array.prototype.forEach.call(scope.querySelectorAll('[data-cue-id]'), function(el) {
-        var id = el.getAttribute('data-cue-id');
-        if (id === null || seen[id]) return;
-        seen[id] = true;
-        ids.push(id);
-      });
-      if (!ids.length) return { type: 'none' };
-      var starting = [];
-      if (root && root.querySelector && stream && typeof stream.sourcePositionForNode === 'function') {
-        for (var j = 0; j < ids.length; j++) {
-          var node = null;
-          try {
-            var escaped = (window.CSS && CSS.escape) ? CSS.escape(String(ids[j])) : String(ids[j]);
-            node = root.querySelector('[data-cue-id="' + escaped + '"]');
-          } catch (_ignored) {}
-          var position = node ? stream.sourcePositionForNode(node) : null;
-          if (position && this.screenIndexForCharOffset(position.startChar) === index) {
-            starting.push(ids[j]);
-          }
+      if (!first) { first = anyFirst; last = anyLast; }
+      if (!first || !last) return { type: 'none' };
+      return { type: 'frag', first: first.id, last: last.id };
+    }
+    var scope = this.screen;
+    var root = this.contentRoot();
+    var stream = this.contentStream;
+    if (!scope || !scope.querySelectorAll) return { type: 'none' };
+    var seen = {};
+    var ids = [];
+    Array.prototype.forEach.call(scope.querySelectorAll('[data-cue-id]'), function(el) {
+      var id = el.getAttribute('data-cue-id');
+      if (id === null || seen[id]) return;
+      seen[id] = true;
+      ids.push(id);
+    });
+    if (!ids.length) return { type: 'none' };
+    var starting = [];
+    if (root && root.querySelector && stream && typeof stream.sourcePositionForNode === 'function') {
+      for (var j = 0; j < ids.length; j++) {
+        var node = null;
+        try {
+          var escaped = (window.CSS && CSS.escape) ? CSS.escape(String(ids[j])) : String(ids[j]);
+          node = root.querySelector('[data-cue-id="' + escaped + '"]');
+        } catch (_ignored) {}
+        var position = node ? stream.sourcePositionForNode(node) : null;
+        if (position && this.screenIndexForCharOffset(position.startChar) === index) {
+          starting.push(ids[j]);
         }
       }
-      var picked = starting.length ? starting : ids;
-      return { type: 'sid', first: picked[0], last: picked[picked.length - 1] };
-    };
-  }
-  if (typeof vn.reportTextLeadsScreenCues !== 'function') {
-    vn.reportTextLeadsScreenCues = function(force, adopt) {
-      if (!window.flutter_inappwebview || !window.flutter_inappwebview.callHandler) return;
-      var payload;
-      try {
-        payload = JSON.stringify(this.textLeadsScreenCues());
-      } catch (_ignored) {
-        payload = JSON.stringify({ type: 'none' });
-      }
-      var key = this.currentScreenIndex + '|' + payload;
-      if (!force && key === this.lastTextLeadsReportKey) return;
-      this.lastTextLeadsReportKey = key;
-      window.flutter_inappwebview.callHandler('onTextLeadsScreenCues', payload, adopt ? 'adopt' : 'change');
-    };
-  }
+    }
+    var picked = starting.length ? starting : ids;
+    return { type: 'sid', first: picked[0], last: picked[picked.length - 1] };
+  };
+  vn.reportTextLeadsScreenCues = function(force, adopt) {
+    if (!window.flutter_inappwebview || !window.flutter_inappwebview.callHandler) return;
+    var payload;
+    try {
+      payload = JSON.stringify(this.textLeadsScreenCues());
+    } catch (_ignored) {
+      payload = JSON.stringify({ type: 'none' });
+    }
+    var key = this.currentScreenIndex + '|' + payload;
+    if (!force && key === this.lastTextLeadsReportKey) return;
+    this.lastTextLeadsReportKey = key;
+    window.flutter_inappwebview.callHandler('onTextLeadsScreenCues', payload, adopt ? 'adopt' : 'change');
+  };
   // 中键「跳到点击句」反查（Dart `_seekToClickedSentence` 调 cueIdAtPoint，查词载荷的
   // audioCuePayload 调 cueIdAtDomPoint）。分页 / 连续 shell 按 cue↔DOM 映射表反查，VN 屏上
   // 是克隆、映射表只在播放到某句时才对那一句建——此前 VN 整个缺这对方法，中键恒拿到 null、
@@ -3857,49 +3714,45 @@ $sharedInitViewport
   // 点击处换算到同一坐标（getMatchableOffset，克隆 / 源节点都认）再按区间找所属句，
   // 回 `{type:'frag', id}`（id 即 textFragmentId，见 AudiobookBridge）。点在注音上按所属
   // ruby 的基字起点算。
-  if (typeof vn.cueIdAtPoint !== 'function') {
-    vn.cueIdAtPoint = function(x, y) {
-      // 合成书（SRT / VTT / LRC）的句子不进 sentenceAudioCues，身份在屏上克隆保留的
-      // [data-cue-id] 上（与共享段 cueIdAtPoint 同一顺序：先认它，再按章内坐标找）。
-      var hit = document.elementFromPoint(x, y);
-      var sidEl = hit && hit.closest ? hit.closest('[data-cue-id]') : null;
-      if (sidEl) {
-        var sid = sidEl.getAttribute('data-cue-id');
-        if (sid !== null) return JSON.stringify({ type: 'sid', id: sid });
+  vn.cueIdAtPoint = function(x, y) {
+    // 合成书（SRT / VTT / LRC）的句子不进 sentenceAudioCues，身份在屏上克隆保留的
+    // [data-cue-id] 上（与共享段 cueIdAtPoint 同一顺序：先认它，再按章内坐标找）。
+    var hit = document.elementFromPoint(x, y);
+    var sidEl = hit && hit.closest ? hit.closest('[data-cue-id]') : null;
+    if (sidEl) {
+      var sid = sidEl.getAttribute('data-cue-id');
+      if (sid !== null) return JSON.stringify({ type: 'sid', id: sid });
+    }
+    if (!window.fushiSelection || !window.fushiSelection.getCaretRange) return null;
+    var caret = window.fushiSelection.getCaretRange(x, y);
+    if (!caret) return null;
+    return this.cueIdAtDomPoint(caret.startContainer, caret.startOffset);
+  };
+  vn.cueIdAtDomPoint = function(node, off) {
+    if (!node) return null;
+    var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    var sidEl = el && el.closest ? el.closest('[data-cue-id]') : null;
+    if (sidEl) return JSON.stringify({ type: 'sid', id: sidEl.getAttribute('data-cue-id') });
+    var cues = this.sentenceAudioCues;
+    if (!cues || !cues.length) return null;
+    var annotation = el && el.closest ? el.closest('rt, rp') : null;
+    if (annotation) {
+      var ruby = annotation.closest('ruby');
+      node = ruby ? this.createWalker(ruby).nextNode() : null;
+      off = 0;
+    }
+    if (!node || node.nodeType !== Node.TEXT_NODE) return null;
+    var offset = this.getMatchableOffset(node, off);
+    if (offset === null) return null;
+    for (var i = 0; i < cues.length; i++) {
+      var cue = cues[i];
+      if (!cue || !cue.id) continue;
+      if (offset >= this.sentenceAudioCueStart(cue) && offset < this.sentenceAudioCueEnd(cue)) {
+        return JSON.stringify({ type: 'frag', id: cue.id });
       }
-      if (!window.fushiSelection || !window.fushiSelection.getCaretRange) return null;
-      var caret = window.fushiSelection.getCaretRange(x, y);
-      if (!caret) return null;
-      return this.cueIdAtDomPoint(caret.startContainer, caret.startOffset);
-    };
-  }
-  if (typeof vn.cueIdAtDomPoint !== 'function') {
-    vn.cueIdAtDomPoint = function(node, off) {
-      if (!node) return null;
-      var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-      var sidEl = el && el.closest ? el.closest('[data-cue-id]') : null;
-      if (sidEl) return JSON.stringify({ type: 'sid', id: sidEl.getAttribute('data-cue-id') });
-      var cues = this.sentenceAudioCues;
-      if (!cues || !cues.length) return null;
-      var annotation = el && el.closest ? el.closest('rt, rp') : null;
-      if (annotation) {
-        var ruby = annotation.closest('ruby');
-        node = ruby ? this.createWalker(ruby).nextNode() : null;
-        off = 0;
-      }
-      if (!node || node.nodeType !== Node.TEXT_NODE) return null;
-      var offset = this.getMatchableOffset(node, off);
-      if (offset === null) return null;
-      for (var i = 0; i < cues.length; i++) {
-        var cue = cues[i];
-        if (!cue || !cue.id) continue;
-        if (offset >= this.sentenceAudioCueStart(cue) && offset < this.sentenceAudioCueEnd(cue)) {
-          return JSON.stringify({ type: 'frag', id: cue.id });
-        }
-      }
-      return null;
-    };
-  }
+    }
+    return null;
+  };
   // 章内字符偏移 → 屏索引：**唯一**一份两段式查找（先找覆盖该偏移的屏，再取第一个
   // 末尾越过它的屏，覆盖偏移落在屏间空白 / 媒体单元的情况）。跟随
   // （highlightSelectorCue）、搜索（scrollToSearchMatch）、恢复（restoreToCharOffset）
@@ -3908,20 +3761,18 @@ $sharedInitViewport
   //
   // 查无返回 -1。「查无之后该怎么办」按调用方分：恢复要兜底到进度比例最近的一屏，
   // 跟随 / 搜索则必须什么都不做（乱翻屏比不翻更糟），所以兜底不在本 helper 里。
-  if (typeof vn.screenIndexForCharOffset !== 'function') {
-    vn.screenIndexForCharOffset = function(charOffset) {
-      var target = Number(charOffset);
-      if (!Number.isFinite(target) || target < 0) return -1;
-      if (!this.screens || !this.screens.length) return -1;
-      for (var i = 0; i < this.screens.length; i++) {
-        if (this.screenContainsCharOffset(this.screens[i], target)) return i;
-      }
-      for (var j = 0; j < this.screens.length; j++) {
-        if (this.screenEndCharCount(this.screens[j]) >= target) return j;
-      }
-      return -1;
-    };
-  }
+  vn.screenIndexForCharOffset = function(charOffset) {
+    var target = Number(charOffset);
+    if (!Number.isFinite(target) || target < 0) return -1;
+    if (!this.screens || !this.screens.length) return -1;
+    for (var i = 0; i < this.screens.length; i++) {
+      if (this.screenContainsCharOffset(this.screens[i], target)) return i;
+    }
+    for (var j = 0; j < this.screens.length; j++) {
+      if (this.screenEndCharCount(this.screens[j]) >= target) return j;
+    }
+    return -1;
+  };
   // BUG-1742：非 sasayaki 书（SRT/VTT/LRC 合成书）的 cue 是纯 CSS 选择器
   // `[data-cue-id="N"]`，宿主原本用 __fushiHighlight → document.querySelector
   // 找它。在 VN 下目标多半根本不在 document 里，querySelector 返回 null 后那条
@@ -3930,52 +3781,50 @@ $sharedInitViewport
   // VN 的「跟随」语义本来就不是滚动而是翻屏，所以这里与 sasayaki 的
   // highlightSentenceAudioCue 收敛到同一条链路：选择器 → 源节点 → 字符偏移 →
   // 屏索引 → renderScreen。
-  if (typeof vn.highlightSelectorCue !== 'function') {
-    // async + await ensureReady()：与 restoreToCharOffset / restoreProgress /
-    // jumpToFragment 同款。章节加载期到达的 cue 此前因为 this.screens 还是空的而被
-    // screenIndexForCharOffset 判成 -1、静默丢弃——正是 BUG-1742 本身的形状。
-    // 宿主（audiobook_bridge.dart）是 fire-and-forget 的 evaluateJavascript，不消费
-    // 返回值，改成 Promise 对调用方零影响。
-    vn.highlightSelectorCue = async function(selector, reveal, pauseEnabled, fromChapterStart) {
-      if (!selector) return null;
-      await this.ensureReady();
-      var root = this.contentRoot();
-      var node = (root && root.querySelector) ? root.querySelector(selector) : null;
-      if (!node) return null;
-      var stream = this.contentStream;
-      if (!stream || typeof stream.sourcePositionForNode !== 'function') return null;
-      var position = stream.sourcePositionForNode(node);
-      var index = this.screenIndexForCharOffset(position ? position.startChar : -1);
-      if (index < 0) return null;
-      var markActive = (function() {
-        // 当前屏是克隆出来的，class 每次 renderScreen 都会重建——所以只能在
-        // 渲染之后打，且不必清理旧的（下一次渲染自然没有）。
-        try {
-          var scope = this.screen;
-          if (!scope || !scope.querySelectorAll) return;
-          Array.prototype.forEach.call(
-            scope.querySelectorAll('.fushi-active'),
-            function(el) { el.classList.remove('fushi-active'); }
-          );
-          var clone = scope.querySelector(selector);
-          if (clone && clone.classList) clone.classList.add('fushi-active');
-        } catch (_ignored) {}
-      }).bind(this);
-      if (reveal && this.pauseAtCrossedMediaScreen(index, pauseEnabled, fromChapterStart)) {
-        return this.calculateProgress();
-      }
-      if (index !== this.currentScreenIndex) {
-        // reveal=false 是「别打断用户当前阅读位置」的显式请求，不许翻屏。
-        if (!reveal) return null;
-        this.renderScreen(index, true);
-        markActive();
-        return this.calculateProgress();
-      }
-      if (reveal && !this.revealComplete) this.completeCurrentReveal();
+  // async + await ensureReady()：与 restoreToCharOffset / restoreProgress /
+  // jumpToFragment 同款。章节加载期到达的 cue 此前因为 this.screens 还是空的而被
+  // screenIndexForCharOffset 判成 -1、静默丢弃——正是 BUG-1742 本身的形状。
+  // 宿主（audiobook_bridge.dart）是 fire-and-forget 的 evaluateJavascript，不消费
+  // 返回值，改成 Promise 对调用方零影响。
+  vn.highlightSelectorCue = async function(selector, reveal, pauseEnabled, fromChapterStart) {
+    if (!selector) return null;
+    await this.ensureReady();
+    var root = this.contentRoot();
+    var node = (root && root.querySelector) ? root.querySelector(selector) : null;
+    if (!node) return null;
+    var stream = this.contentStream;
+    if (!stream || typeof stream.sourcePositionForNode !== 'function') return null;
+    var position = stream.sourcePositionForNode(node);
+    var index = this.screenIndexForCharOffset(position ? position.startChar : -1);
+    if (index < 0) return null;
+    var markActive = (function() {
+      // 当前屏是克隆出来的，class 每次 renderScreen 都会重建——所以只能在
+      // 渲染之后打，且不必清理旧的（下一次渲染自然没有）。
+      try {
+        var scope = this.screen;
+        if (!scope || !scope.querySelectorAll) return;
+        Array.prototype.forEach.call(
+          scope.querySelectorAll('.fushi-active'),
+          function(el) { el.classList.remove('fushi-active'); }
+        );
+        var clone = scope.querySelector(selector);
+        if (clone && clone.classList) clone.classList.add('fushi-active');
+      } catch (_ignored) {}
+    }).bind(this);
+    if (reveal && this.pauseAtCrossedMediaScreen(index, pauseEnabled, fromChapterStart)) {
+      return this.calculateProgress();
+    }
+    if (index !== this.currentScreenIndex) {
+      // reveal=false 是「别打断用户当前阅读位置」的显式请求，不许翻屏。
+      if (!reveal) return null;
+      this.renderScreen(index, true);
       markActive();
-      return null;
-    };
-  }
+      return this.calculateProgress();
+    }
+    if (reveal && !this.revealComplete) this.completeCurrentReveal();
+    markActive();
+    return null;
+  };
   // BUG-1743：VN 此前完全没有 scrollToSearchMatch，而宿主是裸调
   // `window.fushiReader.scrollToSearchMatch(...)`——VN 下必抛 TypeError，表现为
   // 「搜索结果点了没反应」/「跨章只跳到目标章第一屏」。
@@ -3983,66 +3832,64 @@ $sharedInitViewport
   // 不能沿用分页版实现：那一版用 createWalker() 只走当前屏，且靠 scrollToRange
   // 滚动，两个前提在 VN 下都不成立。VN 版在整章的 contentStream 上匹配，再走
   // 与 restoreToCharOffset 同款的「字符偏移 → 屏」链路翻屏。
-  if (typeof vn.scrollToSearchMatch !== 'function') {
-    vn.scrollToSearchMatch = function(query, hintOffset) {
-      if (!query) return null;
-      var stream = this.contentStream;
-      if (!stream || !stream.textEntries || !stream.textEntries.length) return null;
-      var entries = stream.textEntries;
-      var segments = [];
-      var full = '';
-      for (var i = 0; i < entries.length; i++) {
-        var text = String(entries[i].text || '');
-        segments.push({ entry: entries[i], start: full.length, text: text });
-        full += text;
-      }
-      var lowerQuery = String(query).toLowerCase();
-      var lowerFull = full.toLowerCase();
-      var matches = [];
-      var searchFrom = 0;
-      while (searchFrom <= lowerFull.length) {
-        var idx = lowerFull.indexOf(lowerQuery, searchFrom);
-        if (idx < 0) break;
-        matches.push(idx);
-        searchFrom = idx + 1;
-      }
-      if (!matches.length) return null;
-      // 就近策略与分页版一致：同章多处命中时取离 hintOffset 最近的一处。
-      var hint = Number(hintOffset);
-      if (!Number.isFinite(hint)) hint = 0;
-      var best = matches[0];
-      var bestDist = Math.abs(best - hint);
-      for (var m = 1; m < matches.length; m++) {
-        var dist = Math.abs(matches[m] - hint);
-        if (dist < bestDist) { best = matches[m]; bestDist = dist; }
-      }
-      var seg = null;
-      for (var s = 0; s < segments.length; s++) {
-        if (best < segments[s].start + segments[s].text.length) { seg = segments[s]; break; }
-      }
-      if (!seg) seg = segments[segments.length - 1];
-      // 命中下标是「拼接后的原始文本」坐标，而屏索引吃的是**可匹配字符**坐标
-      // （countChars 会跳过空白/不可匹配字符）。直接拿 best 当 charOffset 用会
-      // 在任何含空白的章节上系统性偏移，必须经命中所在 entry 的前缀换算。
-      var localRaw = Math.max(0, best - seg.start);
-      var prefix = seg.text.slice(0, localRaw);
-      var countChars = (typeof stream.countChars === 'function')
-        ? stream.countChars.bind(stream)
-        : function(t) { return String(t || '').length; };
-      var charOffset = seg.entry.startChar + countChars(prefix);
-      var index = this.screenIndexForCharOffset(charOffset);
-      if (index < 0) return null;
-      if (index !== this.currentScreenIndex) {
-        this.renderScreen(index, true);
-      } else if (!this.revealComplete) {
-        // 停在当前屏时也得先把这一屏渲完，否则命中词还没被打字机揭开，屏内
-        // 文本节点里根本没有它 → 高亮建不出来。
-        this.completeCurrentReveal();
-      }
-      this.highlightSearchMatchOnScreen(query);
-      return this.calculateProgress();
-    };
-  }
+  vn.scrollToSearchMatch = function(query, hintOffset) {
+    if (!query) return null;
+    var stream = this.contentStream;
+    if (!stream || !stream.textEntries || !stream.textEntries.length) return null;
+    var entries = stream.textEntries;
+    var segments = [];
+    var full = '';
+    for (var i = 0; i < entries.length; i++) {
+      var text = String(entries[i].text || '');
+      segments.push({ entry: entries[i], start: full.length, text: text });
+      full += text;
+    }
+    var lowerQuery = String(query).toLowerCase();
+    var lowerFull = full.toLowerCase();
+    var matches = [];
+    var searchFrom = 0;
+    while (searchFrom <= lowerFull.length) {
+      var idx = lowerFull.indexOf(lowerQuery, searchFrom);
+      if (idx < 0) break;
+      matches.push(idx);
+      searchFrom = idx + 1;
+    }
+    if (!matches.length) return null;
+    // 就近策略与分页版一致：同章多处命中时取离 hintOffset 最近的一处。
+    var hint = Number(hintOffset);
+    if (!Number.isFinite(hint)) hint = 0;
+    var best = matches[0];
+    var bestDist = Math.abs(best - hint);
+    for (var m = 1; m < matches.length; m++) {
+      var dist = Math.abs(matches[m] - hint);
+      if (dist < bestDist) { best = matches[m]; bestDist = dist; }
+    }
+    var seg = null;
+    for (var s = 0; s < segments.length; s++) {
+      if (best < segments[s].start + segments[s].text.length) { seg = segments[s]; break; }
+    }
+    if (!seg) seg = segments[segments.length - 1];
+    // 命中下标是「拼接后的原始文本」坐标，而屏索引吃的是**可匹配字符**坐标
+    // （countChars 会跳过空白/不可匹配字符）。直接拿 best 当 charOffset 用会
+    // 在任何含空白的章节上系统性偏移，必须经命中所在 entry 的前缀换算。
+    var localRaw = Math.max(0, best - seg.start);
+    var prefix = seg.text.slice(0, localRaw);
+    var countChars = (typeof stream.countChars === 'function')
+      ? stream.countChars.bind(stream)
+      : function(t) { return String(t || '').length; };
+    var charOffset = seg.entry.startChar + countChars(prefix);
+    var index = this.screenIndexForCharOffset(charOffset);
+    if (index < 0) return null;
+    if (index !== this.currentScreenIndex) {
+      this.renderScreen(index, true);
+    } else if (!this.revealComplete) {
+      // 停在当前屏时也得先把这一屏渲完，否则命中词还没被打字机揭开，屏内
+      // 文本节点里根本没有它 → 高亮建不出来。
+      this.completeCurrentReveal();
+    }
+    this.highlightSearchMatchOnScreen(query);
+    return this.calculateProgress();
+  };
   // BUG-1743 ②：翻到屏之后还得给出**视觉命中标记**。分页版一直有
   // （`CSS.highlights.set('fushi-search', …)`，reader_pagination_scripts.dart），
   // VN 版此前只有下面 clearSearchHighlight 的「删」、没有「建」——那把删除是死代码，
@@ -4052,113 +3899,84 @@ $sharedInitViewport
   // ::highlight 只对 document 内的 Range 生效。所以在**当前屏的克隆**上重新定位一次
   // ——命中就在这一屏（否则不会翻到这里），按屏内文本节点的拼接坐标建 Range。
   // 命中横跨屏边界时屏内找不到完整串，如实返回 false 不建高亮（翻屏本身仍然生效）。
-  if (typeof vn.highlightSearchMatchOnScreen !== 'function') {
-    vn.highlightSearchMatchOnScreen = function(query) {
-      if (!window.__fushiCssHighlightsSupported) return false;
-      var scope = this.screen;
-      var needle = String(query || '');
-      if (!scope || !needle) return false;
-      try {
-        var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
-        var segments = [];
-        var full = '';
-        var node;
-        while ((node = walker.nextNode())) {
-          var text = String(node.textContent || '');
-          if (!text) continue;
-          segments.push({ node: node, start: full.length, length: text.length });
-          full += text;
-        }
-        var from = full.toLowerCase().indexOf(needle.toLowerCase());
-        if (from < 0) return false;
-        var to = from + needle.length;
-        var startNode = null, startOffset = 0, endNode = null, endOffset = 0;
-        for (var i = 0; i < segments.length; i++) {
-          var seg = segments[i];
-          var segEnd = seg.start + seg.length;
-          if (!startNode && from < segEnd) {
-            startNode = seg.node;
-            startOffset = from - seg.start;
-          }
-          if (startNode && to <= segEnd) {
-            endNode = seg.node;
-            endOffset = to - seg.start;
-            break;
-          }
-        }
-        if (!startNode || !endNode) return false;
-        // BUG-3323: make every covered text node paintable before the Range
-        // exists (see __fushiEnsureHighlightPaintable in the selection script).
-        if (typeof window.__fushiEnsureHighlightPaintable === 'function') {
-          var paintFrom = false;
-          for (var segIdx = 0; segIdx < segments.length; segIdx++) {
-            if (segments[segIdx].node === startNode) paintFrom = true;
-            if (paintFrom) window.__fushiEnsureHighlightPaintable(segments[segIdx].node);
-            if (segments[segIdx].node === endNode) break;
-          }
-        }
-        var range = document.createRange();
-        range.setStart(startNode, startOffset);
-        range.setEnd(endNode, endOffset);
-        CSS.highlights.set('fushi-search', new Highlight(range));
-        return true;
-      } catch (_ignored) {
-        return false;
+  vn.highlightSearchMatchOnScreen = function(query) {
+    if (!window.__fushiCssHighlightsSupported) return false;
+    var scope = this.screen;
+    var needle = String(query || '');
+    if (!scope || !needle) return false;
+    try {
+      var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
+      var segments = [];
+      var full = '';
+      var node;
+      while ((node = walker.nextNode())) {
+        var text = String(node.textContent || '');
+        if (!text) continue;
+        segments.push({ node: node, start: full.length, length: text.length });
+        full += text;
       }
-    };
-  }
-  if (typeof vn.clearSearchHighlight !== 'function') {
-    vn.clearSearchHighlight = function() {
-      if (window.__fushiCssHighlightsSupported) {
-        try { CSS.highlights.delete('fushi-search'); } catch (_ignored) {}
+      var from = full.toLowerCase().indexOf(needle.toLowerCase());
+      if (from < 0) return false;
+      var to = from + needle.length;
+      var startNode = null, startOffset = 0, endNode = null, endOffset = 0;
+      for (var i = 0; i < segments.length; i++) {
+        var seg = segments[i];
+        var segEnd = seg.start + seg.length;
+        if (!startNode && from < segEnd) {
+          startNode = seg.node;
+          startOffset = from - seg.start;
+        }
+        if (startNode && to <= segEnd) {
+          endNode = seg.node;
+          endOffset = to - seg.start;
+          break;
+        }
       }
-    };
-  }
-  if (typeof vn.restoreToCharOffset !== 'function') {
-    vn.restoreToCharOffset = async function(charOffset) {
-      await this.ensureReady();
-      var target = Number(charOffset);
-      // 两段式查找只有 screenIndexForCharOffset 一份（此处曾是逐字重复的第二份，
-      // 且已经和 helper 分叉）。恢复独有的进度兜底留在这里：helper 查无 = -1 时，
-      // 恢复必须落到某一屏，不能像跟随 / 搜索那样什么都不做。
-      var index = this.screenIndexForCharOffset(target);
-      if (index < 0) {
-        index = this.screenIndexForProgress(this.totalChapterChars
-          ? target / this.totalChapterChars
-          : 0);
+      if (!startNode || !endNode) return false;
+      // BUG-3323: make every covered text node paintable before the Range
+      // exists (see __fushiEnsureHighlightPaintable in the selection script).
+      if (typeof window.__fushiEnsureHighlightPaintable === 'function') {
+        var paintFrom = false;
+        for (var segIdx = 0; segIdx < segments.length; segIdx++) {
+          if (segments[segIdx].node === startNode) paintFrom = true;
+          if (paintFrom) window.__fushiEnsureHighlightPaintable(segments[segIdx].node);
+          if (segments[segIdx].node === endNode) break;
+        }
       }
-      this.renderScreen(index, true);
-      this.notifyRestoreComplete();
-    };
-  }
+      var range = document.createRange();
+      range.setStart(startNode, startOffset);
+      range.setEnd(endNode, endOffset);
+      CSS.highlights.set('fushi-search', new Highlight(range));
+      return true;
+    } catch (_ignored) {
+      return false;
+    }
+  };
+  vn.clearSearchHighlight = function() {
+    if (window.__fushiCssHighlightsSupported) {
+      try { CSS.highlights.delete('fushi-search'); } catch (_ignored) {}
+    }
+  };
+  vn.restoreToCharOffset = async function(charOffset) {
+    await this.ensureReady();
+    var target = Number(charOffset);
+    // 两段式查找只有 screenIndexForCharOffset 一份（此处曾是逐字重复的第二份，
+    // 且已经和 helper 分叉）。恢复独有的进度兜底留在这里：helper 查无 = -1 时，
+    // 恢复必须落到某一屏，不能像跟随 / 搜索那样什么都不做。
+    var index = this.screenIndexForCharOffset(target);
+    if (index < 0) {
+      index = this.screenIndexForProgress(this.totalChapterChars
+        ? target / this.totalChapterChars
+        : 0);
+    }
+    this.renderScreen(index, true);
+    this.notifyRestoreComplete();
+  };
 })();
 
-// Fushi adaptation: initialize on load, then run the restore script. This MUST
-// run AFTER the host-compat shim IIFE above: a charOffset restore calls
-// window.fushiReader.restoreToCharOffset, which only the shim defines. Placed
-// before the shim it threw a synchronous TypeError that aborted the outer
-// reader-setup IIFE before its tail removed #fushi-cloak, leaving the page
-// visibility:hidden (blank) on any restore-by-charOffset VN entry. The
-// try/catch also stops a future restore error from ever stranding the cloak.
-window.addEventListener('load', function() {
-  try {
-    window.fushiReader.initialize();
-    $initialRestoreScript
-  } catch (e) {
-    try { if (window.console && console.error) console.error('[FushiVN] boot restore failed', e); } catch (_ignored) {}
-    try { window.fushiReader.notifyRestoreFailed(e); } catch (_ignored) {}
-  }
+// boot：initialize 之后跑初次恢复（三选一同分页 mode，R.restoreInitialPosition）。
+// 必须在上面的契约实现之后：charOffset 恢复要用 restoreToCharOffset。
+R.bootInitializeOnLoad(C, function() {
+  return R.restoreInitialPosition(C, false);
 });
-if (document.readyState === 'complete') {
-  try {
-    window.fushiReader.initialize();
-    $initialRestoreScript
-  } catch (e) {
-    try { if (window.console && console.error) console.error('[FushiVN] boot restore failed', e); } catch (_ignored) {}
-    try { window.fushiReader.notifyRestoreFailed(e); } catch (_ignored) {}
-  }
-}
 };
-</script>''';
-  }
-}

@@ -4,8 +4,10 @@ import 'dart:ui' show Offset, Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// BUG-2508：macOS 阅读器 Shift 悬停查词无反应。
 ///
@@ -133,8 +135,7 @@ void main() {
     test('默认 false（JS 腿维持），序列化进 JS 配置', () {
       const ReaderEngineConfig config = ReaderEngineConfig(
         navigationGeneration: 1,
-        continuousMode: false,
-        vnMode: false,
+        viewMode: ReaderViewMode.paginated,
         vnClickAdvance: false,
         scanNonJapaneseText: false,
         hoverAutoLookup: false,
@@ -180,9 +181,9 @@ void main() {
 
   group('BUG-2508 接线守卫', () {
     final String src = readReaderPageSource();
-    final String js = File(
+    final String js = readReaderSourceCorpus(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
+    ).replaceAll('\r\n', '\n');
     final String lyrics = File(
       'lib/src/media/audiobook/lyrics_mode_html.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');

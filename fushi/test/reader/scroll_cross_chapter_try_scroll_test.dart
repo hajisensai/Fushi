@@ -11,6 +11,7 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_source_corpus.dart';
 
 /// TODO-656「试滚范式」根治：跨章不再用瞬时坐标阈值 `scrollTop<=2`，而是「内容真的
 /// 滚不动」才到边界。触摸看手势起点是否已在边界，滚轮看相邻拍位置是否无变化 / 竖排
@@ -95,9 +96,9 @@ void main() {
       // 本来就原样写在生产注释里（webview.part.dart 的 TODO-656 说明段就有），裸
       // contains 会被注释满足：把实现删光只留注释，旧写法照样全绿。
       paginationScripts = maskCommentsAndScriptLines(
-        File(
+        readReaderSourceCorpus(
           'lib/src/reader/reader_pagination_scripts.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n'),
+        ).replaceAll('\r\n', '\n'),
       );
       corpus = maskCommentsAndScriptLines(readReaderPageSource());
     });
