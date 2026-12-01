@@ -163,7 +163,7 @@ ID_AUDIT_FEATURE = "id_audit"
 CRATE_KEYS = frozenset(
     {
         "name", "language", "dart_package", "abi_symbol", "host_test_lib", "test_features", "id_audit",
-        "aggregate", "server", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
+        "aggregate", "server", "server_helper", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
         "env_prefix",
     }
 )
@@ -204,6 +204,9 @@ class Crate:
     toolchain_file: Optional[str]
     build: Dict[str, str]
     platforms: Dict[str, PlatformEntry] = field(default_factory=dict)
+    # Registry `server_helper`: a helper executable (not a library) the headless fushi_server bundle
+    # ships next to its executable (bundle/bin), built by its own build.linux script.
+    server_helper: bool = False
     # Registry `env_prefix`: only for a library whose variables predate the registry and are read
     # outside the repo (fushidicts: the documented FUSHI_DICTS_LIB of the headless server).
     env_prefix_override: Optional[str] = None
@@ -303,6 +306,7 @@ def load(root: Optional[Path] = None) -> List[Crate]:
                 id_audit=bool(raw.get("id_audit", False)),
                 aggregate=raw.get("aggregate"),
                 server=bool(raw.get("server", False)),
+                server_helper=bool(raw.get("server_helper", False)),
                 external_sources=tuple(raw.get("external_sources", [])),
                 key_extra_inputs=tuple(raw.get("key_extra_inputs", [])),
                 toolchain_file=raw.get("toolchain_file"),
@@ -757,6 +761,10 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
                     f"references {c.dir} (it compiles the library from source inside the gradle build)"
                 )
         problems.extend(_check_build_contract(root, c))
+        if c.server and c.server_helper:
+            problems.append(f"{c.name}: server (bundled library) and server_helper (bundled executable) are exclusive")
+        if c.server_helper and "linux" not in c.build:
+            problems.append(f"{c.name}: server_helper=true needs build.linux (the server bundle ships it)")
         if c.server:
             linux = c.platforms.get("linux")
             if linux is None or not linux.artifact or "linux" not in c.build:

@@ -8,10 +8,13 @@ fushi_music, ... that the server depends on):
 * packages/<p>/ for every package reachable from packages/fushi_server/pubspec.yaml through
   `dependencies:` path entries (transitively; dev_dependencies do not ship);
 * native/<crate>/ for every crate in native/crates.json that ships in the server bundle
-  (`"server": true`: linux-server builds it). A crate whose Dart package the server depends on
-  but that is not in the bundle (fushi_music) is not built there.
+  (`"server": true`: a library linux-server builds; `"server_helper": true`: a helper executable
+  it builds into bundle/bin). A crate whose Dart package the server depends
+  on but that is not in the bundle (fushi_music) is not built there;
+* those crates' `key_extra_inputs` (their toolchain setup actions).
 
-Output: `packages/(a|b|...)/|native/(x|y|...)/` (an ERE alternation fragment, no anchors).
+Output: `packages/(a|b|...)/|native/(x|y|...)/|<input>/|...` (an ERE alternation fragment, no
+anchors).
 Usage: server_path_filter.py [repo-root]
 """
 import json
@@ -43,15 +46,24 @@ def server_packages() -> list[str]:
     return sorted(seen)
 
 
-def server_crates() -> list[str]:
+def server_crates() -> list[dict]:
     registry = json.loads((ROOT / 'native' / 'crates.json').read_text(encoding='utf-8'))
-    return sorted(c['name'] for c in registry['crates'] if c.get('server') is True)
+    return sorted(
+        (c for c in registry['crates'] if c.get('server') is True or c.get('server_helper') is True),
+        key=lambda c: c['name'],
+    )
 
 
 def main() -> None:
     packages = server_packages()
     crates = server_crates()
-    print(f"packages/({'|'.join(packages)})/|native/({'|'.join(crates)})/")
+    inputs = sorted({i.rstrip('/') for c in crates for i in c.get('key_extra_inputs', [])})
+    parts = [
+        f"packages/({'|'.join(packages)})/",
+        f"native/({'|'.join(c['name'] for c in crates)})/",
+        *(i.replace('.', r'\.') + '/' for i in inputs),
+    ]
+    print('|'.join(parts))
 
 
 if __name__ == '__main__':
