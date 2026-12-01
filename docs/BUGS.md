@@ -37,6 +37,20 @@
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
 > 共 4947 条。点号进各自文件。
+> 共 4945 条。点号进各自文件。
+> 共 4944 条。点号进各自文件。
+> 共 4902 条。点号进各自文件。
+> 共 4906 条。点号进各自文件。
+> 共 4899 条。点号进各自文件。
+> 共 4902 条。点号进各自文件。
+> 共 4904 条。点号进各自文件。
+> 共 4903 条。点号进各自文件。
+> 共 4902 条。点号进各自文件。
+> 共 4904 条。点号进各自文件。
+> 共 4902 条。点号进各自文件。
+> 共 4903 条。点号进各自文件。
+> 共 4904 条。点号进各自文件。
+> 共 4942 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -45,9 +59,44 @@
 | [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | 🚧 | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
 | [BUG-5736](bugs/BUG-5736-chapter-char-count-caliber-differs-from-text-map.md) | 🚧 | 🚧 | 章字数 / 目录锚点（章节纯文本口径）与映射表学习单位在跨节点拉丁词处不同 |
 | [BUG-5733](bugs/BUG-5733-reader-coordinate-types-stop-at-module-boundaries.md) | 🚧 | 🚧 | 阅读器坐标类型止于页面边界：fragment、选区、歌词位置仍是裸 int |
+| [BUG-5744](bugs/BUG-5744-worker-orphan-test-process.md) | ✅ | ✅ | dist worker 作业子进程不在自己的进程组：结束/取消后留下父进程为 init 的 flutter_tester |
+| [BUG-5741](bugs/BUG-5741-sched-remote-no-memory-budget.md) | ✅ | ✅ | dist 远端节点无内存预算：self-linux 上全量 flutter analyze 被 OOM killer 杀（exit 247） |
+| [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | 🚧 | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
+| [BUG-5729](bugs/BUG-5729-manga-continue-reading-unawaited-chapter-error.md) | ✅ | ✅ | 漫画阅读器 fire-and-forget 的选章 / 换章入口漏接错误，章被移出章表时冒未处理异步错误 |
+| [BUG-5724](bugs/BUG-5724-typed-throw-receivers-missed.md) | ✅ | ✅ | 抛出点改成类型化异常后，靠 on StateError 接它的接收方静默漏接 |
 | [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
 | [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
 | [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | ✅ | ✅ | srt-listall-read-path-writes |
+| [BUG-5653](bugs/BUG-5653-video-move-identity-only-in-app-scanner.md) | ✅ | ✅ | 视频搬家身份只在 app 来源扫描一个入口上认，其余入库路径照样另建 X 2 |
+| [BUG-5642](bugs/BUG-5642-web-video-poll-deadline-loops.md) | 🚧 | 🚧 | 网页播放页等站点状态用「截止时刻 + 定时轮询」：切音轨等 3 秒、制卡导航等 30 秒 |
+| [BUG-5641](bugs/BUG-5641-audiobook-two-hold-sets-one-player.md) | 🚧 | 🚧 | 有声书主播放器被两套 PlaybackHoldSet 各自按住：插图停留到点续播会顶掉查词弹窗的暂停 |
+| [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
+| [BUG-5630](bugs/BUG-5630-audiobook-seek-tracker-migration.md) | ✅ | ✅ | 有声书显式 seek 仍按位置猜落地，未收编进 SeekTracker |
+> 共 4893 条。点号进各自文件。
+
+| BUG | 修复 | 测试 | 标题 |
+|---|:--:|:--:|---|
+| [BUG-5629](bugs/BUG-5629-music-plugin-ops-listed-without-runtime.md) | ✅ | ✅ | 音乐插件操作在无插件运行时的构建上进了 AI 可用操作清单 |
+> 共 4895 条。点号进各自文件。
+> 共 4896 条。点号进各自文件。
+> 共 4901 条。点号进各自文件。
+> 共 4903 条。点号进各自文件。
+
+| BUG | 修复 | 测试 | 标题 |
+|---|:--:|:--:|---|
+| [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
+| [BUG-5698](bugs/BUG-5698-cloud-tags-legacy-carriers.md) | 🚧 | 🚧 | 云通道标签三份载体双写双读，旧载体待退役 |
+| [BUG-5690](bugs/BUG-5690-host-manifest-object-path-dual-track.md) | 🚧 | 🚧 | host-manifest-object-path-dual-track |
+| [BUG-5697](bugs/BUG-5697-sync-kind-register-shape-column.md) | 🚧 | 🚧 | 同步种类描述表没有标注进度类种类的寄存器形态 |
+| [BUG-5656](bugs/BUG-5656-reader-restore-watchdog-fallback.md) | 🚧 | 🚧 | 恢复看门狗 8s 仍是 JS 永不回报时的兜底，缺「引擎活着却不回执」的根因信号 |
+| [BUG-5655](bugs/BUG-5655-reader-position-db-writers-not-unified.md) | 🚧 | 🚧 | reader_positions 的 DB 层写者（同步 / 互联 / Kavita / 重置 / 导入）各写各的，没有单一进度仓 |
+| [BUG-5654](bugs/BUG-5654-reader-settle-window-needs-reanchor-seq.md) | 🚧 | 🚧 | 阅读器 settle 时间窗仍是 250ms 时钟判据，待 G3 信封带 reanchorSeq 后改为序号判据 |
+| [BUG-5688](bugs/BUG-5688-migration-tests-partial-fixture-guards.md) | 🚧 | 🚧 | 迁移测试手搭局部表，生产迁移台阶反过来为夹具写存在性守卫（v182 的 9 个 _tableExists） |
+| [BUG-5687](bugs/BUG-5687-fushi-db-read-pool-unmeasured.md) | 🚧 | 🚧 | fushi.db 只有一条连接，长读（统计聚合、库管家扫描）与 UI 短读、写事务同一条队列排队；读池接不接待实测 |
+| [BUG-5689](bugs/BUG-5689-subtitle-slot-controller-pairs.md) | 🚧 | 🚧 | 字幕主/副两槽的挂载链按「槽 × 后端」成对复制（SubtitleSlotController 未落地） |
+| [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
+| [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
+| [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | 🚧 | 🚧 | srt-listall-read-path-writes |
 | [BUG-5704](bugs/BUG-5704-server-video-library-maintenance-missing.md) | 🚧 | 🚧 | server-video-library-maintenance-missing |
 | [BUG-5703](bugs/BUG-5703-video-library-maintenance-ui-isolate.md) | 🚧 | 🚧 | video-library-maintenance-ui-isolate |
 | [BUG-5702](bugs/BUG-5702-video-remote-positions-prefix-scan.md) | 🚧 | 🚧 | video-remote-positions-prefix-scan |

@@ -67,6 +67,18 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     );
   }
 
+  /// 图片双页（spread）文档的 `spreadReady`：它这次导航的落地回执，代际判据同
+  /// [_acceptRestoreComplete]。
+  void _acceptSpreadReady({required int reportedGeneration}) {
+    if (!mounted) return;
+    _dispatchPosition(
+      RestoreCompleted(
+        reportedGeneration: reportedGeneration,
+        surface: RestoreSurface.spread,
+      ),
+    );
+  }
+
   /// gap-readerjs1-2：JS 引擎初始化 / 初次恢复链同步抛出时发来的失败回执
   /// （`notifyRestoreFailed`）。代际判据同 [_acceptRestoreComplete]：晚到的旧文档
   /// 回执不能中止当前导航。当前代的失败立刻收尾，不等看门狗。

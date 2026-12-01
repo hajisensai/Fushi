@@ -117,9 +117,9 @@ void main() {
       // **从不发 onRestoreComplete**，spreadReady 是它唯一的 content-ready 完成点。
       // 漏掉这行，用户在换章加载期拨的滚轮会一直压在队列里，直到下一次真实导航才
       // 突然连翻——正是队列化必须在每个完成点都接线的原因。
-      final int handlerIdx = source.indexOf(
-        'void _onSpreadReady(int generation) {',
-      );
+      // 回执经位置机判过代际后，落地效果（RestoreSucceeded, surface: spread）在
+      // _onSpreadReady 里收尾。
+      final int handlerIdx = source.indexOf('void _onSpreadReady() {');
       expect(handlerIdx, greaterThan(0));
       final int handlerEnd = source.indexOf('\n  }\n', handlerIdx);
       expect(handlerEnd, greaterThan(handlerIdx));

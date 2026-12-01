@@ -129,7 +129,9 @@ void main() {
     final String src = read(
       'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
     );
-    final int start = src.indexOf('void _onRestoreComplete() {');
+    final int start = src.indexOf(
+      'void _onRestoreComplete({required bool revealed}) {',
+    );
     expect(start, greaterThan(-1), reason: '找不到 _onRestoreComplete');
     // 以收尾内容定位块（_onRestoreComplete 里不只一个 postFrame 回调），
     // 再向前找包着它的 addPostFrameCallback。

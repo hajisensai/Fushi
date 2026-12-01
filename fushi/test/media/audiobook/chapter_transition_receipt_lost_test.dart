@@ -3,7 +3,6 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show buildSpreadPageHtml;
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
-import 'package:fushi/src/reader/reader_search_navigation.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
@@ -204,20 +203,27 @@ void main() {
       // test/epub/reading_position_machine_test.dart「旧代的回执被忽略」。
     });
 
-    test('spreadReady 落地点把信封代际交给位置机，落地通知有声书控制器', () {
+    test('spreadReady 落地点把信封里的代际交给位置机，落地通知有声书控制器', () {
       final String source = maskComments(corpus);
-      final int caseAt = source.indexOf('case ReaderSpreadReady():');
-      expect(caseAt, isNonNegative);
-      final String handler = source.substring(
-        caseAt,
-        source.indexOf('return null;', caseAt),
+      expect(
+        compactCode(source),
+        contains(
+          compactCode(
+            'case ReaderSpreadReady(): '
+            '_acceptSpreadReady(reportedGeneration: event.generation);',
+          ),
+        ),
+      );
+      final String handler = maskComments(
+        methodBody(corpus, 'void _acceptSpreadReady('),
       );
       final int receipt = handler.indexOf('RestoreCompleted(');
-      expect(receipt, isNonNegative, reason: '代际判据在位置机里，回执必须带代际');
       expect(
-        compactCode(handler.substring(receipt)),
-        contains(compactCode('reportedGeneration: event.generation,')),
+        compactCode(handler),
+        contains(compactCode('reportedGeneration: reportedGeneration,')),
+        reason: '代际判据在位置机里，回执必须带信封里的代际',
       );
+      expect(receipt, isNonNegative);
       expect(
         compactCode(handler.substring(receipt)),
         contains(compactCode('surface: RestoreSurface.spread,')),

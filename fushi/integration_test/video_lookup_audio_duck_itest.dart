@@ -76,7 +76,7 @@ void main() {
         reason: '先 adb push duck_probe.mp4 / word.mp3（见文件头）',
       );
       const String bookUid = 'video/itest-lookup-audio-duck';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value<String>(bookUid),
           title: const Value<String>('lookup audio duck probe'),

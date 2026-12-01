@@ -1,9 +1,11 @@
 import 'episode_session_threading.dart';
 import 'host_assembly_shape.dart';
 import 'ledger.dart';
+import 'manga_chapter_navigation_boundary.dart';
 import 'no_legacy_design_import.dart';
 import 'ops_gate_reads.dart';
 import 'no_raw_design_controls.dart';
+import 'no_state_error_receiver.dart';
 import 'platform_dirs_via_app_paths.dart';
 import 'playback_play_sites.dart';
 import 'preferences_via_prefs_core.dart';
@@ -16,12 +18,15 @@ import 'seek_landing_guess.dart';
 import 'storage_write_access.dart';
 import 'sync_stage_error_boundary.dart';
 import 'tree_bytes_via_storage_walk.dart';
+import 'video_rows_via_intake.dart';
 
 /// 全部规则的账。`lib/src/rules.dart` 的规则类各持其中一份，门校验两边一一对应。
 List<RuleLedger> fushiLedgers() => <RuleLedger>[
   HostAssemblyShapes.ledger,
+  MangaChapterNavigationBoundary.ledger,
   LegacyDesignImports.ledger,
   DesignControls.ledger,
+  StateErrorReceivers.ledger,
   PlatformDirs.ledger,
   PreferencesViaPrefsCore.ledger,
   ProcessEntries.ledger,
@@ -36,4 +41,5 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   RawPrefAccessLedger.ledger,
   ReaderPositionWriters.ledger,
   TreeBytesWalks.ledger,
+  VideoRowsViaIntake.ledger,
 ];

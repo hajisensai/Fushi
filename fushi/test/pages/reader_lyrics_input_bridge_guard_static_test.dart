@@ -152,9 +152,11 @@ void main() {
         ),
       );
       // EPUB 内容就绪 + 有声书已挂载后再切歌词（等价手动切、规避 iOS 白屏），一次性触发。
-      final int t = src.indexOf('if (_pendingLyricsRestore) {');
+      // 它是装章流水线引擎装好之后的一步旁路（runReaderChapterInstall 的 sideSteps）。
+      final int t = src.indexOf("ReaderChapterSideStep('lyricsRestore', () {");
       expect(t, greaterThanOrEqualTo(0));
-      final String block = src.substring(t, t + 220);
+      final String block = src.substring(t, t + 320);
+      expect(block, contains('if (!_pendingLyricsRestore) return;'));
       expect(block, contains('_pendingLyricsRestore = false;'));
       expect(block, contains('_audiobookController != null'));
       expect(block, contains('_toggleLyricsMode()'));

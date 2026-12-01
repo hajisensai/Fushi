@@ -1,6 +1,7 @@
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chapter_install.dart';
+import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi_engine/epub/reading_position_machine.dart';
 
@@ -240,7 +241,7 @@ void main() {
     Future<void> install(
       ReadingPositionDriver driver, {
       required int generation,
-      Future<bool> Function()? engine,
+      Future<ReaderEngineInstallOutcome> Function()? engine,
       List<ReaderChapterSideStep> steps = const <ReaderChapterSideStep>[],
       bool Function()? isCurrent,
       List<String>? logged,
@@ -248,7 +249,7 @@ void main() {
       position: driver,
       generation: generation,
       isCurrent: isCurrent ?? () => driver.state.generation == generation,
-      installEngine: engine ?? () async => true,
+      installEngine: engine ?? () async => ReaderEngineInstallOutcome.installed,
       sideSteps: steps,
       logFailure: (String step, Object e, StackTrace s) => logged?.add(step),
     );
@@ -267,7 +268,7 @@ void main() {
             ReaderChapterSideStep('caretReanchor', () => ran.add('caret')),
             ReaderChapterSideStep('highlights', () async {
               ran.add('highlights');
-              throw StateError('HighlightBridge.inject failed');
+              throw Exception('HighlightBridge.inject failed');
             }),
             ReaderChapterSideStep('prefetch', () => ran.add('prefetch')),
           ],
@@ -303,7 +304,7 @@ void main() {
           driver,
           generation: driver.state.generation,
           logged: logged,
-          engine: () async => throw StateError('evaluateJavascript failed'),
+          engine: () async => throw Exception('evaluateJavascript failed'),
           steps: <ReaderChapterSideStep>[
             ReaderChapterSideStep('highlights', () => sideRan = true),
           ],
@@ -315,6 +316,120 @@ void main() {
           RestoreAbandonCause.engineInstallFailed,
         );
         expect(host.failed.single.revealed, isTrue);
+        expect(sideRan, isFalse);
+        expect(driver.state.restoreInFlight, isFalse);
+      });
+    });
+
+    test('整批注入里恢复链的段（发送口 / 引擎 / boot）报失败：按 engineInstallFailed 收尾', () {
+      for (final ReaderInjectionSegment segment in <ReaderInjectionSegment>[
+        ReaderInjectionSegment.bridge,
+        ReaderInjectionSegment.engine,
+        ReaderInjectionSegment.boot,
+      ]) {
+        fakeAsync((FakeAsync async) {
+          final (:driver, :host) = build(async);
+          openBook(driver, async);
+          bool sideRan = false;
+          final Map<String, bool> table = <String, bool>{
+            for (final ReaderInjectionSegment s
+                in ReaderInjectionSegment.values)
+              s.wireName: s != segment,
+          };
+          install(
+            driver,
+            generation: driver.state.generation,
+            engine: () async => readerEngineInstallOutcomeOf(
+              ReaderInjectionResult.parse(table),
+            ),
+            steps: <ReaderChapterSideStep>[
+              ReaderChapterSideStep('prefetch', () => sideRan = true),
+            ],
+          );
+          async.flushMicrotasks();
+          expect(
+            host.failed.single.cause,
+            RestoreAbandonCause.engineInstallFailed,
+            reason: '${segment.wireName} 不在 = 回执不会来',
+          );
+          expect(sideRan, isFalse);
+          expect(driver.state.restoreInFlight, isFalse);
+        });
+      }
+    });
+
+    test('整批注入里只有旁路段报失败：不归恢复失败，恢复仍在飞', () {
+      fakeAsync((FakeAsync async) {
+        final (:driver, :host) = build(async);
+        openBook(driver, async);
+        final List<String> ran = <String>[];
+        install(
+          driver,
+          generation: driver.state.generation,
+          engine: () async => readerEngineInstallOutcomeOf(
+            ReaderInjectionResult.parse(
+              '{"bridge":true,"engine":true,"boot":true,'
+              '"caretReanchor":false,"audiobookBridge":false,'
+              '"highlightBridge":false,"chapterHighlights":false}',
+            ),
+          ),
+          steps: <ReaderChapterSideStep>[
+            ReaderChapterSideStep('prefetch', () => ran.add('prefetch')),
+          ],
+        );
+        async.flushMicrotasks();
+        expect(host.failed, isEmpty);
+        expect(ran, <String>['prefetch']);
+        expect(driver.state.restoreInFlight, isTrue);
+      });
+    });
+
+    test('成败表读不出来 / 恢复链段缺席：整批没执行 = 引擎没装上', () {
+      // 段只隔离运行时异常：任一段（含旁路段）语法错误时整份脚本不执行，
+      // evaluateJavascript 返回 null 而不抛。
+      expect(
+        readerEngineInstallOutcomeOf(ReaderInjectionResult.parse(null)),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(ReaderInjectionResult.parse('not json')),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(
+          ReaderInjectionResult.parse('{"bridge":true,"engine":true}'),
+        ),
+        ReaderEngineInstallOutcome.failed,
+      );
+      expect(
+        readerEngineInstallOutcomeOf(
+          ReaderInjectionResult.parse(
+            '{"bridge":true,"engine":true,"boot":true}',
+          ),
+        ),
+        ReaderEngineInstallOutcome.installed,
+      );
+    });
+
+    test('整批没执行（evaluate 返回 null）：立刻按引擎没装上收尾，不等看门狗', () {
+      fakeAsync((FakeAsync async) {
+        final (:driver, :host) = build(async);
+        openBook(driver, async);
+        bool sideRan = false;
+        install(
+          driver,
+          generation: driver.state.generation,
+          engine: () async =>
+              readerEngineInstallOutcomeOf(ReaderInjectionResult.parse(null)),
+          steps: <ReaderChapterSideStep>[
+            ReaderChapterSideStep('prefetch', () => sideRan = true),
+          ],
+        );
+        async.flushMicrotasks();
+        expect(
+          host.failed.single.cause,
+          RestoreAbandonCause.engineInstallFailed,
+        );
         expect(sideRan, isFalse);
         expect(driver.state.restoreInFlight, isFalse);
       });
@@ -335,7 +450,7 @@ void main() {
         install(
           driver,
           generation: stale,
-          engine: () async => throw StateError('old document'),
+          engine: () async => throw Exception('old document'),
         );
         async.flushMicrotasks();
         expect(host.failed, isEmpty);
@@ -353,7 +468,7 @@ void main() {
         install(
           driver,
           generation: driver.state.generation,
-          engine: () async => throw StateError('torn down'),
+          engine: () async => throw Exception('torn down'),
         );
         async.flushMicrotasks();
         expect(host.failed, isEmpty);
@@ -368,7 +483,7 @@ void main() {
         install(
           driver,
           generation: driver.state.generation,
-          engine: () async => false,
+          engine: () async => ReaderEngineInstallOutcome.superseded,
           steps: <ReaderChapterSideStep>[
             ReaderChapterSideStep('caretReanchor', () => ran.add('caret')),
           ],

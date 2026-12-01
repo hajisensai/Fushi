@@ -90,10 +90,9 @@ void main() {
     );
     expect(domain, isNotEmpty);
     for (final CtlRoute route in domain) {
-      // 已经接过 translateStorageFailure：再接一个别的会抛。
       expect(
-        () => route.bindFailureTranslator((Object _) => null),
-        throwsStateError,
+        route.translatesWith(translateStorageFailure),
+        isTrue,
         reason: '${route.method} ${route.pattern}',
       );
     }

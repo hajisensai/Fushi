@@ -5,6 +5,7 @@ import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/ops_gate_reads.dart';
 import '../ratchet.dart';
 import 'raw_pref_access.dart';
@@ -227,7 +228,7 @@ Map<String, String> gateStateKeysFor(LibraryElement? library) {
   return keys;
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector(this.stateKeys);
 
   /// 门状态偏好键的值 → kind（[gateStateKeysFor]）。

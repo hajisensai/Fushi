@@ -8,6 +8,7 @@ import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_mask.dart' show compactCode;
 
 /// 守卫：阅读器引擎 JS 的 per-nav 参数走 [ReaderEngineConfig] 运行时读取，引擎源码本身
 /// 只依赖 view-mode 与编译期常量。
@@ -37,7 +38,7 @@ void main() {
   group('1. 引擎源码与导航状态无关', () {
     test('引擎源码只由 view-mode 决定（memoize 的地基）', () {
       // ReaderEngineBundle 是 static、只收一个 ReaderViewMode：编译器保证引擎源码不可能
-      // 掺进 _settings / _initialProgress / MediaQuery 这类每次导航才知道的值。
+      // 掺进 _settings / 恢复目标 / MediaQuery 这类每次导航才知道的值。
       final String bundle = File(
         'lib/src/reader/reader_engine_bundle.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
@@ -336,7 +337,7 @@ void main() {
       );
       expect(start, isNonNegative);
       expect(end, greaterThan(start));
-      final String region = webview.substring(start, end);
+      final String region = compactCode(webview.substring(start, end));
       expect('evaluateJavascript('.allMatches(region).length, 1);
       // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
       // onInjectionSegmentFailed 报回 Dart）。
@@ -352,7 +353,7 @@ void main() {
         'ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript',
         'ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(',
       ]) {
-        expect(region, contains(part));
+        expect(region, contains(compactCode(part)));
       }
       // 注入之后不再有逐块的补发往返。
       final String tail = webview.substring(

@@ -175,7 +175,9 @@ void main() {
       final String navSrc = File(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       ).readAsStringSync();
-      final int restoreIdx = navSrc.indexOf('void _onRestoreComplete()');
+      final int restoreIdx = navSrc.indexOf(
+        'void _onRestoreComplete({required bool revealed})',
+      );
       expect(restoreIdx, greaterThan(-1));
       // 截到下一个方法 _startProgressPoll 之前，确保重置在恢复完成方法体内。
       final int endIdx = navSrc.indexOf(

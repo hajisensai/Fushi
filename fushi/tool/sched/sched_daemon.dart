@@ -183,7 +183,7 @@ class _Job {
     required this.cwd,
     required this.units,
     required this.work,
-    required this.localMemMb,
+    required this.memMb,
     required this.localCapMb,
     required this.localAllowed,
     required this.snapshot,
@@ -213,7 +213,7 @@ class _Job {
   final String cwd;
   final Map<int, SchedUnit> units;
   final SchedWork? work;
-  final int localMemMb;
+  final int memMb;
   final int localCapMb;
   final bool localAllowed;
   final SchedSnapshot? snapshot;
@@ -344,6 +344,15 @@ class _RemoteNode {
   bool healthy = false;
   String? unhealthyWhy = 'not probed yet';
   String? flutterVersion;
+
+  /// RAM its last probe reported (SchedProbe.memTotalMb): its memory budget
+  /// is defaultHeavyBudgetMb of it, as this machine's is of its own.
+  int? memTotalMb;
+  int? get memBudgetMb {
+    final int? total = memTotalMb;
+    return total == null ? null : defaultHeavyBudgetMb(total);
+  }
+
   int lastProbeUs = 0;
 
   /// The host executables its last probe that asked for them found
@@ -935,7 +944,7 @@ class SchedDaemon {
         0: SchedUnit(id: 0, path: r.label, weightMs: run.inMilliseconds),
       },
       work: null,
-      localMemMb: r.bookMb,
+      memMb: r.bookMb,
       localCapMb: r.capMb,
       localAllowed: true,
       snapshot: null,
@@ -985,7 +994,7 @@ class SchedDaemon {
       cwd: r.cwd,
       units: units,
       work: r.work,
-      localMemMb: r.localBookMb,
+      memMb: r.localBookMb,
       localCapMb: r.localCapMb,
       localAllowed: r.localAllowed,
       snapshot: r.snapshot,
@@ -1038,7 +1047,7 @@ class SchedDaemon {
     if (waitMax != null) j.waitTimer = Timer(waitMax, _kick);
     _log(
       '${j.key} ${j.isLease ? 'lease' : 'job'} ${j.kind.name} "${j.label}" '
-      '${j.units.length} unit(s), ${j.localMemMb} MB'
+      '${j.units.length} unit(s), ${j.memMb} MB'
       '${j.remoteAllowed ? ', remote ok' : ''}',
     );
     _kick();
@@ -1423,6 +1432,7 @@ class SchedDaemon {
           platform: n.remote.platform,
           capabilities: <String>{...n.remote.capabilities, ...n.exes},
           slots: n.remote.slots,
+          memBudgetMb: n.memBudgetMb,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -1463,7 +1473,7 @@ class SchedDaemon {
         for (final MapEntry<String, Set<int>> e in j.avoid.entries)
           e.key: Set<int>.of(e.value),
       },
-      localMemMb: j.localMemMb,
+      memMb: j.memMb,
       light: j.light,
       worktreeExclusive: j.worktreeExclusive,
       flutterVersion: j.flutterVersion,
@@ -1641,7 +1651,7 @@ class SchedDaemon {
       node: p.node,
       slot: slot,
       units: units,
-      memMb: local ? p.memMb : 0,
+      memMb: p.memMb,
       startedUs: now,
       estMs: p.estMs,
       light: p.light,
@@ -2076,10 +2086,8 @@ class SchedDaemon {
       final bool idle = local.isEmpty && _foreign.isEmpty;
       if (!slotFree) {
         parts.add('all $slots local slots busy');
-      } else if (budget != null && !idle && booked + j.localMemMb > budget) {
-        parts.add(
-          'memory: $booked/$budget MB booked, needs ${j.localMemMb} MB',
-        );
+      } else if (budget != null && !idle && booked + j.memMb > budget) {
+        parts.add('memory: $booked/$budget MB booked, needs ${j.memMb} MB');
         memoryOnly = true;
       } else if (j.worktreeExclusive != null &&
           local.any((_Task t) => t.worktreeExclusive == j.worktreeExclusive)) {
@@ -2093,8 +2101,19 @@ class SchedDaemon {
                 n.healthy && (j.nodes == null || j.nodes!.contains(n.name)),
           )
           .length;
+      // A healthy node with a free slot that the job's booking does not
+      // fit: say so (the policy's rule, _slotFor), not "slots busy".
+      final List<String> memory = <String>[
+        for (final _RemoteNode n in _remotes.values)
+          if (n.healthy && (j.nodes == null || j.nodes!.contains(n.name)))
+            if (_remoteMemoryShort(n, j) case final String why) why,
+      ];
       parts.add(
-        healthy == 0 ? 'no remote node available' : 'remote slots busy',
+        healthy == 0
+            ? 'no remote node available'
+            : memory.isNotEmpty
+            ? 'remote memory: ${memory.join(', ')}'
+            : 'remote slots busy',
       );
       memoryOnly = memoryOnly && healthy == 0;
     }
@@ -2102,6 +2121,32 @@ class SchedDaemon {
       parts.isEmpty ? 'behind earlier jobs' : parts.join('; '),
       memoryOnly,
     );
+  }
+
+  /// Why [j]'s booking does not fit remote node [n] although a slot there
+  /// is free ("<node> booked/budget MB, needs N MB"), or null.
+  String? _remoteMemoryShort(_RemoteNode n, _Job j) {
+    final int? budget = n.memBudgetMb;
+    if (budget == null) return null;
+    final List<_Task> mine = <_Task>[
+      for (final _Task t in _tasks.values)
+        if (t.node == n.name) t,
+    ];
+    final int taken = <int>{
+      for (final _Task t in mine) t.slot,
+      ...n.busyUntilUs.keys,
+    }.length;
+    if (taken >= n.remote.slots) return null;
+    if (mine.isEmpty && n.busyUntilUs.isEmpty) return null;
+    final int booked = mine.fold<int>(0, (int s, _Task t) => s + t.memMb);
+    final int need = schedBookMbOn(
+      j.kind,
+      j.memMb,
+      local: false,
+      platform: n.remote.platform,
+    );
+    if (booked + need <= budget) return null;
+    return '${n.name} $booked/$budget MB booked, needs $need MB';
   }
 
   // ------------------------------------------------------------ remote runs
@@ -2455,6 +2500,7 @@ class SchedDaemon {
               n.healthy = why == null;
               n.unhealthyWhy = why;
               n.flutterVersion = p.flutterVersion;
+              n.memTotalMb = p.memTotalMb;
               _kick();
             },
             onError: (Object e, StackTrace st) {
@@ -2677,6 +2723,8 @@ class SchedDaemon {
       out.add(
         'node ${n.name}: ${n.healthy ? 'healthy' : 'unhealthy (${n.unhealthyWhy})'}'
         ', Flutter ${n.flutterVersion ?? '?'}, $used/${n.remote.slots} slots, '
+        'booked ${_tasks.values.where((_Task t) => t.node == n.name).fold<int>(0, (int s, _Task t) => s + t.memMb)}'
+        '/${n.memBudgetMb ?? '-'} MB, '
         'speed ${_speed(n.name, SchedJobKind.test).factor.toStringAsFixed(2)}'
         ', caps ${_capsText(<String>{...n.remote.capabilities, ...n.exes})}'
         '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
@@ -2688,7 +2736,7 @@ class SchedDaemon {
       out.add(
         'running ${t.id}: ${t.label} on ${t.node}#${t.slot}, '
         '${t.units.length} unit(s), ${mins(now - t.startedUs)}'
-        '${t.local ? ', ${t.memMb} MB' : ''}'
+        ', ${t.memMb} MB'
         '${t.duplicateOf == null ? '' : ', copy of ${t.duplicateOf}'}'
         '${t.killed ? ', stopping' : ''}',
       );

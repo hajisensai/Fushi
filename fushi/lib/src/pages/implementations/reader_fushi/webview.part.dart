@@ -1503,8 +1503,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
     final int gen = _navigateGeneration;
     final int chapterSnapshot = _currentChapter;
-    // 失败归因只在 [runReaderChapterInstall] 里写一次：只有「引擎没装上」算这一代的
-    // 恢复失败；引擎装好之后的旁路注入各自兜住、只记日志，恢复由引擎的异步回执落定。
+    // 失败归因只在 [runReaderChapterInstall] 里写一次：只有恢复链（发送口 / 引擎 /
+    // boot）没装上算这一代的恢复失败；其余段与 Dart 侧旁路各自兜住、只记日志，恢复由
+    // 引擎的异步回执落定。
     await runReaderChapterInstall(
       position: _position,
       generation: gen,
@@ -1515,32 +1516,48 @@ extension _ReaderWebView on _ReaderFushiPageState {
           sentenceAudioCuesJson = await _prepareSentenceAudioCuesJson();
         }
         ReaderChapterPerfTrace.mark('sentenceAudioCues');
-        // 装章要注入的其余几块所需的数据（有声书按章 cue、本章收藏）先查齐，再把全部脚本
-        // 拼成**一次** evaluateJavascript：引擎（按 view-mode memoized）+ boot config +
-        // 光标重锚 + 有声书桥 + 收藏高亮。实测那条通道的固定往返约 7.5ms、与载荷大小几乎
-        // 无关；以前这里是串行的五次往返。每段仍是独立的失败域（[ReaderInjectionBatch]）：
-        // 引擎 install 抛错不连带有声书桥 / 高亮桥，失败经 onInjectionSegmentFailed 回报。
+        // 装章要注入的其余几块所需的数据（有声书按章 cue、本章收藏）先查齐，再把全部
+        // 脚本拼成**一次** evaluateJavascript：发送口 + 引擎（按 view-mode memoized）+
+        // boot config + 光标重锚 + 有声书桥 + 收藏高亮。实测那条通道的固定往返约
+        // 7.5ms、与载荷大小几乎无关；以前这里是串行的五次往返。每段各自隔离运行时
+        // 异常（[ReaderInjectionBatch]）：旁路段抛错不连带引擎，失败经
+        // onInjectionSegmentFailed 回报；恢复链三段须在成败表上都确认成功才算装上，
+        // 否则（含任一段语法错误使整批不执行、成败表读不出来）由流水线归引擎没装上。
+        // 旁路段的数据查不出来只少装那一段，不拦引擎。
         final ({String script, void Function() commit})? audiobookBridge =
-            _audiobookController != null
-            ? await _prepareAudiobookBridge()
-            : null;
-        final List<FavoriteSentence> chapterFavs =
-            await _favoriteSentencesForSection(chapterSnapshot);
+            await _prepareInjectionSideData(
+              'audiobookBridge',
+              () async => _audiobookController != null
+                  ? await _prepareAudiobookBridge()
+                  : null,
+            );
+        final List<FavoriteSentence>? chapterFavs =
+            await _prepareInjectionSideData(
+              'chapterHighlights',
+              () => _favoriteSentencesForSection(chapterSnapshot),
+            );
         ReaderChapterPerfTrace.mark('chapterData');
-        if (!mounted ||
-            _currentChapter != chapterSnapshot ||
-            _navigateGeneration != gen) {
-          return false;
+        if (_currentChapter != chapterSnapshot || _navigateGeneration != gen) {
+          return ReaderEngineInstallOutcome.superseded;
         }
         final ReaderEngineConfig engineConfig = _buildReaderEngineConfig(
           navigationGeneration: gen,
           sentenceAudioCuesJson: sentenceAudioCuesJson,
         );
-        // 这份文档的事件发送口（带信封 {doc, gen}），先于一切会发事件的段装好。
-        final int documentId =
-            _bodyJsRouter.currentDocument ?? _bodyJsRouter.beginDocument();
-        final String
-        setupScript = ReaderInjectionBatch(<ReaderInjectionSegment, String>{
+        // 这份文档的事件发送口（带信封 {doc, gen}），先于一切会发事件的段装好。文档
+        // id 由发起这次装载的导航（_loadChapterDirectly / _navigateToSpread）铸好；这里
+        // 没有 = 装章前置条件被破坏，不在半路另铸一个把它掩盖掉，按引擎没装上收尾。
+        final int? documentId = _bodyJsRouter.currentDocument;
+        if (documentId == null) {
+          _logChapterInstallFailure(
+            'bridgeDocument',
+            StateError('chapter install without a begun body document'),
+            StackTrace.current,
+          );
+          return ReaderEngineInstallOutcome.failed;
+        }
+        final Map<ReaderInjectionSegment, String>
+        segments = <ReaderInjectionSegment, String>{
           ReaderInjectionSegment.bridge: _bodyJsRouter.bridgeScript(
             doc: documentId,
             gen: gen,
@@ -1549,9 +1566,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
             engineConfig.viewMode,
           ),
           ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
-          // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在新章
-          // 重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经 deferred
-          // 记在本段名下回报。（光标在弹窗上时正文光标环已隐藏，不动。）
+          // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在
+          // 新章重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经
+          // deferred 记在本段名下回报。（光标在弹窗上时正文光标环已隐藏，不动。）
           if (_caretOnReader)
             ReaderInjectionSegment.caretReanchor:
                 'window.fushiReader.whenInitialRestoreSettled('
@@ -1560,33 +1577,24 @@ extension _ReaderWebView on _ReaderFushiPageState {
           if (audiobookBridge != null)
             ReaderInjectionSegment.audiobookBridge: audiobookBridge.script,
           ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript,
-          ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
-            chapterFavs,
-          ),
-        }).script;
+          if (chapterFavs != null)
+            ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
+              chapterFavs,
+            ),
+        };
+        final String setupScript = ReaderInjectionBatch(segments).script;
         ReaderChapterPerfTrace.mark('buildSetupScript');
         ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
         final ReaderInjectionResult injected = ReaderInjectionResult.parse(
           await controller.evaluateJavascript(source: setupScript),
         );
         ReaderChapterPerfTrace.mark('evalSetupScript');
-        // 发送口、引擎、boot 任一段没执行成功 = 这一代的恢复回执永远不会来（发送口没装上
-        // 时连失败回报都发不出来，只能从 evaluate 的成败表上看到）：按「引擎没装上」收尾。
-        for (final ReaderInjectionSegment segment in <ReaderInjectionSegment>[
-          ReaderInjectionSegment.bridge,
-          ReaderInjectionSegment.engine,
-          ReaderInjectionSegment.boot,
-        ]) {
-          if (!injected.succeeded(segment)) {
-            throw StateError('reader injection segment ${segment.name} failed');
-          }
-        }
         // Dart 侧的 cue 装载只在桥那段真的执行成功后才做：桥没装上时认定「桥已就位」
         // 会让跟读对着不存在的 JS 函数发高亮（失败本身已经 onInjectionSegmentFailed 记过）。
         if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
           audiobookBridge?.commit();
         }
-        return true;
+        return readerEngineInstallOutcomeOf(injected);
       },
       sideSteps: <ReaderChapterSideStep>[
         ReaderChapterSideStep(
@@ -1618,15 +1626,32 @@ extension _ReaderWebView on _ReaderFushiPageState {
           }
         }),
       ],
-      logFailure: (String step, Object e, StackTrace stack) {
-        ErrorLogService.instance.log(
-          'ReaderFushi._onChapterLoadComplete.$step',
-          e,
-          stack,
-        );
-        debugPrint('[ReaderFushi] _onChapterLoadComplete $step failed: $e');
-      },
+      logFailure: _logChapterInstallFailure,
     );
+  }
+
+  /// 装章流水线里某一步失败的日志口（[runReaderChapterInstall] 的 `logFailure`）。
+  void _logChapterInstallFailure(String step, Object e, StackTrace stack) {
+    ErrorLogService.instance.log(
+      'ReaderFushi._onChapterLoadComplete.$step',
+      e,
+      stack,
+    );
+    debugPrint('[ReaderFushi] _onChapterLoadComplete $step failed: $e');
+  }
+
+  /// 装章注入里旁路段（有声书桥、本章收藏高亮）要的数据。查不出来只记日志、返回
+  /// null（那一段不装），不拦恢复链上的引擎——与旁路段在 JS 里抛错同一个失败域。
+  Future<T?> _prepareInjectionSideData<T>(
+    String step,
+    Future<T?> Function() prepare,
+  ) async {
+    try {
+      return await prepare();
+    } on Exception catch (e, stack) {
+      _logChapterInstallFailure(step, e, stack);
+      return null;
+    }
   }
 
   /// 正文 WebView（章节文档与双页 spread 文档）事件的落地点：[_bodyJsRouter] 剥完信封、
@@ -1657,8 +1682,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
       case ReaderSelectionMenu():
         return _handleSelectionMenu(event.selection);
 
-      // 装章 / 无缝换章那一次注入里某段脚本抛错（[ReaderInjectionBatch]）。其余段照常
-      // 执行，这里只负责不吞。
       case ReaderTextMapMismatch():
         // 映射表与运行时 DOM 失步：有声书 / 收藏 / 统计的坐标换算会一起错。
         ErrorLogService.instance.log(
@@ -1670,6 +1693,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
         );
         return null;
 
+      // 装章 / 无缝换章那一次注入里某段脚本抛错（[ReaderInjectionBatch]）。其余段照常
+      // 执行，这里只负责不吞。
       case ReaderInjectionSegmentFailed():
         ErrorLogService.instance.log(
           'ReaderFushi.injection.${event.segment}',
@@ -1721,9 +1746,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
         return null;
 
       // BUG-213: 章内原生滚动（连续模式 window 滚动 / 分页模式触摸·trackpad·键盘箭头落
-      // body 的原生滚动）经 scroll reporter 回传，刷新章内进度条。门控由
-      // readerScrollProgressRefreshAllowed 纯函数统一判定，恢复期/歌词/未就绪一律不触发
-      // （JS 侧已抑制 _reanchorPending 重锚瞬态）。
+      // body 的原生滚动）经 scroll reporter 回传，刷新章内进度条。采不采样由位置机判
+      // （[ScrollReported]），恢复期/歌词/未就绪/settle 窗一律不采（JS 侧已抑制
+      // _reanchorPending 重锚瞬态）。
       case ReaderScrolled():
         _handleReaderScroll();
         return null;
@@ -1915,15 +1940,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
       case ReaderImageLongPress():
         return _showReaderImageActions(event.url);
 
+      // spread 文档的就绪就是它这次导航的落地回执（spread 路径从不发
+      // onRestoreComplete）。代际取自信封；是不是当前导航由位置机判（BUG-3798：被新
+      // 导航顶掉的 spread 文档晚到的就绪消息不能把当前在飞导航判成完成）。
       case ReaderSpreadReady():
-        // spread 文档就绪就是这次导航的落地回执（[generation] 取自信封）；是不是当前
-        // 导航由位置机按代际判（BUG-3798），收尾在 [_onRestoreSucceeded]。
-        _dispatchPosition(
-          RestoreCompleted(
-            reportedGeneration: event.generation,
-            surface: RestoreSurface.spread,
-          ),
-        );
+        _acceptSpreadReady(reportedGeneration: event.generation);
         return null;
 
       // 页内鼠标按住连发（[webViewMouseHoldRepeatScript]）的每一跳。返回 false 让页内

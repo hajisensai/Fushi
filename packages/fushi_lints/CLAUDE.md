@@ -4,7 +4,7 @@
 
 ## 怎么生效
 
-- 挂载点：`fushi/analysis_options.yaml` 与 `packages/{fushi_core,fushi_audio,fushi_engine,fushi_server}/analysis_options.yaml` 顶层的 `plugins: fushi_lints: path: ../…/fushi_lints`。规则一律 `registerWarningRule`，挂上插件即全部生效，不用逐条打开。
+- 挂载点：`fushi/analysis_options.yaml` 与 `packages/{fushi_anki,fushi_audio,fushi_cli,fushi_compute,fushi_core,fushi_corpus,fushi_dictionary,fushi_engine,fushi_ffi_view,fushi_music,fushi_p2p,fushi_rwkv,fushi_server,fushi_srs,fushi_torrent,fushi_web_core}/analysis_options.yaml`（全部纯 Dart 包；Flutter 插件包没挂） 顶层的 `plugins: fushi_lints: path: ../…/fushi_lints`。规则一律 `registerWarningRule`，挂上插件即全部生效，不用逐条打开。
 - 分析服务器会把本包当路径依赖装进 `~/.dartServer/.plugin_manager/<hash>/`（Windows 在 `%LOCALAPPDATA%\.dartServer`）：为启用的插件生成一个合成包、自己跑 pub 求解、编成 AOT（官方说明：`analysis_server_plugin` 的 `doc/using_plugins.md`）。这次求解跟任何 lock 都无关，**需要能访问 pub.dev 或本机 pub 缓存里已有对应版本**。
 - **本包不是根 pub workspace 的成员**（2026-11-29）：没有 `resolution: workspace`，有自己入库的 `pubspec.lock`。插件的依赖本来就由分析服务器单独求解；留在 workspace 里只会把它要的 `analyzer` 大版本和应用侧代码生成器（`fushi_core` 钉的 `drift_dev` 等）绑进同一次求解，互相卡死。本包自己的解析只给门（`tool/gate.dart`）与包测试用，入口是仓库根的 `tool/pub_get_standalone.sh`——`tool/bootstrap.ps1` / `tool/bootstrap.sh` / melos 的 post 钩子 / dist worker 的 prepare / `tool/ci_gate.sh` 都调它，清单只在那一个脚本里；对齐守卫 `fushi/test/build/standalone_packages_guard_test.dart`（packages/ 下的包要么是 workspace 成员、要么登记在那里，登记了的 lock 必须入库，每个入口都得调它）。改了本包的依赖：在本目录 `dart pub get`，把 `pubspec.lock` 一起提交（CI 用 `--enforce-lockfile`，对不上就红）。
 - **装不上时分析器不报错、只是没有插件诊断，`analyze` 照样 `No issues found`**。所以「analyze 绿」本身不能证明规则在跑，由下面的门证明。
