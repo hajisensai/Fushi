@@ -125,6 +125,15 @@ void main() {
       final String kindUi = _read(
         'lib/src/media/source_library/source_kind_ui.dart',
       );
+      const String kindUiAnchor = 'SourceKindUi? sourceKindUiOf(';
+      final int kindUiStart = kindUi.indexOf(kindUiAnchor);
+      expect(
+        kindUiStart,
+        isNonNegative,
+        reason:
+            'source_kind_ui.dart 里找不到 `$kindUiAnchor`：种类 → UI 登记函数'
+            '改名或改签名后，本守卫要跟着改锚点',
+      );
       const List<String> arms = <String>[
         'SourceLibraryKind.book =>',
         'SourceLibraryKind.video =>',
@@ -141,7 +150,7 @@ void main() {
         final String arm = switchCaseBody(
           kindUi,
           'SourceLibraryKind.$kind =>',
-          searchFrom: kindUi.indexOf('SourceKindUi? sourceKindUiOf('),
+          searchFrom: kindUiStart,
           nextLabels: arms,
         );
         expect(

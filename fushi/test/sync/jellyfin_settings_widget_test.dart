@@ -185,15 +185,11 @@ Widget _harness({
               if (!wholePage) return body(sctx);
               // 整页：两枚全局开关是本页的 schema 行（O3 起不在正文里），按生产
               // 渲染器把 sections 与正文接在一起；正文换成接假服务器的同一个组件。
-              final SettingsDestination page =
-                  buildJellyfinSettingsDestination();
+              // 只换 body，其余字段（含决定正文与 sections 先后的
+              // bodyBeforeSections）一律取生产对象，不手抄。
               return MaterialSettingsRenderer().buildDetailContent(
                 settingsContext: sctx,
-                destination: SettingsDestination(
-                  id: page.id,
-                  title: page.title,
-                  icon: page.icon,
-                  sections: page.sections,
+                destination: buildJellyfinSettingsDestination().copyWith(
                   body: body,
                 ),
                 shrinkWrap: true,

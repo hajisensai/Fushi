@@ -222,7 +222,9 @@ class _DirectDownloadFacade implements DownloadOpFacade {
   /// 不问库开没开：下载操作都要求宿主已就绪（`OpSpec.requiresReady`，入口按
   /// `isInitialised` 判），而 `isInitialised` 只在这一代库开好、偏好装载完后置 true，
   /// 在库开始关的同一个同步段里置 false（`DatabaseSession.onConnectionClosing`），
-  /// 所以进得了处理器就有库。
+  /// 所以**进入处理器那一刻**一定有库。处理器之后每个 `await` 之间库仍可能被关
+  /// （与原先在这里判库的写法同样存在检查与使用之间的时间差）；要根治须由操作
+  /// 分发层在处理器执行期间持有这一代库会话的租约，统一解决，不在单个处理器里各判。
   DiscoveryDownloadQueue get _queue => _appModel.discoveryDownloadQueue;
 
   DiscoveryDownloadTask _task(String id) {
