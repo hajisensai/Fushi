@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:drift/drift.dart'
     show GeneratedColumn, Index, QueryRow, Table, TableInfo, Variable;
 import 'package:drift/native.dart';
-import 'package:drift/remote.dart' show DriftRemoteException;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
@@ -103,15 +102,16 @@ void main() {
       final FushiDatabase db = FushiDatabase(dir);
       addTearDown(db.close);
       // 对账跑在客户端的迁移回调里，错误经开库 isolate 的 drift 服务端转一圈回来，
-      // 包成 DriftRemoteException（跨 isolate 只保得住错误文本）。
+      // 包成 drift 的远端异常（跨 isolate 只保得住错误文本；该类型在 drift 里仍是
+      // experimental API，这里只按文本判）。
       await expectLater(
         db.customSelect('SELECT 1').get(),
         throwsA(
-          isA<DriftRemoteException>().having(
-            (DriftRemoteException e) => '${e.remoteCause}',
-            'remoteCause',
+          isA<Object>().having(
+            (Object e) => '$e',
+            'error text',
             allOf(
-              startsWith('SchemaShapeDriftError'),
+              contains('SchemaShapeDriftError'),
               endsWith('：column dictionary_metadata.expanded_languages_json'),
             ),
           ),
