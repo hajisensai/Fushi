@@ -133,6 +133,24 @@ void main() {
       });
     });
 
+    test('卷键：可插拔存储容器下与「存储在不在线」同一个卷根，其余 POSIX 取根下两级', () {
+      expect(
+        mediaVolumeKeyOf('/storage/emulated/0/Movies/a.mkv'),
+        '/storage/emulated/0',
+      );
+      expect(
+        mediaVolumeKeyOf('/storage/1A2B-3C4D/a.mkv'),
+        isNot(mediaVolumeKeyOf('/storage/emulated/0/a.mkv')),
+      );
+      expect(
+        mediaVolumeKeyOf('/run/media/me/A/x.mkv'),
+        isNot(mediaVolumeKeyOf('/run/media/me/B/x.mkv')),
+        reason: '同一用户插着的两块盘不能一处卡住两块一起熔断',
+      );
+      expect(mediaVolumeKeyOf('/home/me/videos/a.mkv'), '/home/me');
+      expect(mediaVolumeKeyOf('/run/user/1000/gvfs/a.mkv'), '/run/user');
+    });
+
     test('卷键：盘符 / UNC 大小写不敏感，POSIX 取根下两级', () {
       expect(mediaVolumeKeyOf(r'Z:\a\b.mkv'), mediaVolumeKeyOf('z:/c.mkv'));
       expect(

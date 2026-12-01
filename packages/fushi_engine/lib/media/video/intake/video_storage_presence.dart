@@ -1,9 +1,12 @@
 /// 库里一行本地视频的文件「还在不在」：在 / 不在而存储在线 / 存储不在线（BUG-5530 一类）。
 ///
-/// 只服务视频入库单一入口 `VideoLibraryIntake` 的两条身份判据：搬家判据
-/// （`videoRowMoveEvidence`）与按内容认身份。两边同一条规则——旧文件「不在」只有在它
-/// 所在的存储在线时才说明文件真的没了；移动硬盘没插、网络盘没挂、SD 卡没装上时文件当然
-/// 「不在」，那不是搬家，也不能把旧行改指到别处。规则与挂载点粒度只在这里写一次。
+/// 「路径所在的存储卷是哪块、在不在线」的唯一判据，挂载点粒度只在这里写一次：
+/// - 视频入库单一入口 `VideoLibraryIntake` 的两条身份判据：搬家判据
+///   （`videoRowMoveEvidence`）与按内容认身份。同一条规则——旧文件「不在」只有在它所在
+///   的存储在线时才说明文件真的没了；移动硬盘没插、网络盘没挂、SD 卡没装上时文件当然
+///   「不在」，那不是搬家，也不能把旧行改指到别处。
+/// - 内容指纹回填与整文件哈希升级：卷不在线的行整卷跳过（[videoStorageVolumeOnline]）。
+/// - 媒体探测的卡死熔断（`mediaVolumeKeyOf`）：可插拔存储容器下的卷按这里的卷根分。
 library;
 
 import 'dart:io';
@@ -29,12 +32,19 @@ Future<VideoRowFilePresence> videoRowFilePresence(String videoPath) async {
   if (await videoMemberExists(videoPath)) return VideoRowFilePresence.present;
   final String? volume = videoStorageVolumeRoot(videoPath);
   if (volume == null) return VideoRowFilePresence.storageOffline;
+  return await videoStorageVolumeOnline(volume)
+      ? VideoRowFilePresence.missing
+      : VideoRowFilePresence.storageOffline;
+}
+
+/// [videoStorageVolumeRoot] 给出的卷根 [volumeRoot] 现在是否在线（挂载目录在）。
+/// 读不了按不在线处理。
+Future<bool> videoStorageVolumeOnline(String volumeRoot) async {
+  if (volumeRoot.isEmpty) return false;
   try {
-    return await Directory(volume).exists()
-        ? VideoRowFilePresence.missing
-        : VideoRowFilePresence.storageOffline;
+    return await Directory(volumeRoot).exists();
   } on FileSystemException {
-    return VideoRowFilePresence.storageOffline;
+    return false;
   }
 }
 

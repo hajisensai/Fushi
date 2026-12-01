@@ -9,6 +9,8 @@
 //   不收进持久目录、落库后删掉；
 // - 同大小不同内容 → 新建，行上存的是收进持久目录后的路径，指纹记在新路径上；
 // - 同一份内容的旧行文件已不在 → 改指到收进持久目录后的副本，进度留在原 uid；
+// - 同一份内容的旧行所在存储不在线（SD 卡没装上 / 盘没插）→ 不认、不改指，另建；
+//   与「在线而文件不在 → 改指」「文件还在 → 复用」三态一起钉住；
 // - 旧行只记了采样指纹（后台还没升级到整文件哈希）→ 两边各整份算一次再认；
 // - 旧行存的就是易失的选择器路径（iOS 导入模式 `tmp/<文件名>`，同名每次同一路径）时
 //   重选同一份内容：改指到持久副本，不当「多余副本」删掉；内容对不上时不认那一行；
@@ -39,6 +41,23 @@ Future<VideoContentFingerprint?> _dartFullHash(String path) async {
     modifiedAtMs: stat.modified.millisecondsSinceEpoch,
     value: 'sha256:${sha256.convert(await file.readAsBytes())}',
   );
+}
+
+/// 一个所在存储卷不在线的绝对路径：Windows 取一个不存在的盘符，POSIX 取安卓 SD 卡
+/// 挂载容器下一个不存在的卷号（卷根判据 `videoStorageVolumeRoot`）。
+String _offlineVolumePath() {
+  if (Platform.isWindows) {
+    for (int c = 'Z'.codeUnitAt(0); c >= 'D'.codeUnitAt(0); c--) {
+      final String drive = '${String.fromCharCode(c)}:\\';
+      if (!Directory(drive).existsSync()) {
+        return '${drive}Movies\\movie.mkv';
+      }
+    }
+    fail('no free drive letter to stand for an offline volume');
+  }
+  const String path = '/storage/FUSHI-0FF1/Movies/movie.mkv';
+  expect(Directory('/storage/FUSHI-0FF1').existsSync(), isFalse);
+  return path;
 }
 
 void main() {
@@ -183,6 +202,79 @@ void main() {
     expect(p.isWithin(copies.path, rows.single.videoPath), isTrue);
     expect(rows.single.lastPositionMs, 9000);
     expect(adoptedUids, <String>[created.bookUid]);
+  });
+
+  group('同一份内容的旧行文件三态（判据 videoRowFilePresence）', () {
+    final List<int> bytes = List<int>.generate(3072, (int i) => (i * 11) % 256);
+
+    /// 在库里放一行记着 [bytes] 整文件 SHA-256 指纹的行，再把它的路径改到 [rowPath]。
+    Future<String> seedRow(String rowPath) async {
+      final String real = _write(
+        p.join(temp.path, 'seed', 'movie.mkv'),
+        bytes,
+      ).path;
+      final VideoAdmitted created = await admitOne(admission(real));
+      final VideoContentFingerprintRow fp = (await db
+          .allVideoContentFingerprints())[created.bookUid]!;
+      expect(isFullVideoContentHash(fp.fingerprint), isTrue);
+      await (db.update(db.videoBooks)
+            ..where(($VideoBooksTable t) => t.bookUid.equals(created.bookUid)))
+          .write(VideoBooksCompanion(videoPath: Value<String>(rowPath)));
+      if (rowPath != real) File(real).deleteSync();
+      return created.bookUid;
+    }
+
+    Future<VideoAdmitted> pickSameContent() async {
+      final String picked = _write(
+        p.join(temp.path, 'cache', 'pick', 'movie.mkv'),
+        bytes,
+      ).path;
+      return admitOne(admission(picked, transientCopy: pickedCopy(picked)));
+    }
+
+    test('存储不在线（SD 卡没装上 / 盘没插）：不认、不改指，另建一行', () async {
+      final String offline = _offlineVolumePath();
+      final String uid = await seedRow(offline);
+
+      final VideoAdmitted picked = await pickSameContent();
+
+      expect(picked.kind, VideoAdmissionKind.created);
+      expect(picked.bookUid, isNot(uid));
+      expect(
+        (await db.getVideoBookByBookUid(uid))!.videoPath,
+        offline,
+        reason: '盘回来时旧行仍要指着它',
+      );
+      expect(await db.allVideoBooks(), hasLength(2));
+    });
+
+    test('存储在线、文件不在：改指到这次的文件', () async {
+      final String gone = p.join(temp.path, 'old', 'movie.mkv');
+      final String uid = await seedRow(gone);
+
+      final VideoAdmitted picked = await pickSameContent();
+
+      expect(picked.kind, VideoAdmissionKind.moved);
+      expect(picked.bookUid, uid);
+      final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
+      expect(p.isWithin(copies.path, row.videoPath), isTrue);
+      expect(await db.allVideoBooks(), hasLength(1));
+    });
+
+    test('文件还在：复用那一行，旧路径不动', () async {
+      final String kept = _write(
+        p.join(temp.path, 'lib', 'movie.mkv'),
+        bytes,
+      ).path;
+      final String uid = await seedRow(kept);
+
+      final VideoAdmitted picked = await pickSameContent();
+
+      expect(picked.kind, VideoAdmissionKind.reused);
+      expect(picked.bookUid, uid);
+      expect((await db.getVideoBookByBookUid(uid))!.videoPath, kept);
+      expect(await db.allVideoBooks(), hasLength(1));
+    });
   });
 
   test('旧行只记了采样指纹：两边各整份算一次，相同才复用', () async {

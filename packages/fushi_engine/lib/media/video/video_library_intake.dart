@@ -756,15 +756,19 @@ class VideoLibraryIntake {
       if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
         s.claimIfUnowned(row.bookUid);
       }
+      // 不变量：按内容认回的行，路径一定不是这次交来的文件。路径对得上的行在
+      // [_resolveByPath] 已交给 [_resolveVolatileRow]，那边只在内容 different 时放手，
+      // 而内容 different 的行 [_sameContent] 不会认回来。下面仍按它守住删除：万一不变量
+      // 被改坏，副本就是行上的文件，删了就丢数据。
+      final bool copyIsRowFile =
+          normalizeVideoPath(row.videoPath) == normalizeVideoPath(item.path);
+      assert(!copyIsRowFile, 'content match on the admitted file own row path');
       return _Plan.reuse(
         item,
         row.bookUid,
         row.videoPath,
-        // 行上那份文件在别处还在：这次交来的临时副本多余。路径对得上（行存的就是
-        // 这个副本）时副本就是行的文件，不能删——那种行在 [_resolveByPath] 已改指。
-        discardsTransientCopy:
-            item.transientCopy != null &&
-            normalizeVideoPath(row.videoPath) != normalizeVideoPath(item.path),
+        // 行上那份文件在别处还在：这次交来的临时副本多余，落库后删掉。
+        discardsTransientCopy: item.transientCopy != null && !copyIsRowFile,
       );
     }
     return null;
