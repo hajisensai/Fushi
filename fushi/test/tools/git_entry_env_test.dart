@@ -171,7 +171,7 @@ void main() {
         "_git(repo, <String>['config', key, value]);",
         r"_git(repo, <String>['-c', 'alias.x=${cmd}', 'x']);",
         r'$env:GIT_CONFIG_KEY_0 = $key',
-        "export GIT_CONFIG_GLOBAL=tool/fushi.gitconfig",
+        'export GIT_CONFIG_GLOBAL=tool/fushi.gitconfig',
         "export GIT_CONFIG_PARAMETERS=\"'alias.x=!dart'\"",
       ]) {
         expect(problemsOf(src), isNotEmpty, reason: src);
