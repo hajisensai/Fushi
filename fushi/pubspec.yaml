@@ -239,6 +239,9 @@ dependencies:
   # Pointer.asTypedList 的唯一入口（绕开 Dart JIT 去优化物化视图的崩溃，见包内注释）。
   fushi_ffi_view:
     path: ../packages/fushi_ffi_view
+  # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
+  fushi_failures:
+    path: ../packages/fushi_failures
 
 dev_dependencies:
   # BUG-3003: native hot-restart regression waits for worker IsolateExit events.

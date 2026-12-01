@@ -12,7 +12,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
-import 'package:fushi_ffi_view/native_library_unavailable.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../ffi/fushi_fsrs_library.dart';

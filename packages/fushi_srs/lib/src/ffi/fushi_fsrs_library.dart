@@ -1,7 +1,7 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:fushi_ffi_view/native_library_unavailable.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 import 'fushi_fsrs_bindings.dart';
 

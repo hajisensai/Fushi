@@ -32,9 +32,9 @@ dependencies:
     path: ../fushi_dictionary
   fushi_engine:
     path: ../fushi_engine
-  # 原生库加载失败的公共基类型（fushidicts 加载失败继承它）。
-  fushi_ffi_view:
-    path: ../fushi_ffi_view
+  # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
+  fushi_failures:
+    path: ../fushi_failures
   # 复习内核（FSRS 排程 + SrsCore），服务端复习库用；原生库 fushi_fsrs 随包放 bin/../lib/。
   fushi_srs:
     path: ../fushi_srs

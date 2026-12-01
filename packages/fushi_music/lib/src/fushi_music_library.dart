@@ -1,7 +1,7 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:fushi_ffi_view/native_library_unavailable.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
 const String kFushiMusicLibEnv = 'FUSHI_MUSIC_LIB';

@@ -7,7 +7,7 @@ import 'package:ffi/ffi.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
-import 'package:fushi_ffi_view/native_library_unavailable.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:path/path.dart' as p;
 
 /// The bundled `native/fushi_aacs` module that libbluray loads as libaacs.

@@ -1,0 +1,12 @@
+name: fushi_failures
+resolution: workspace
+description: >-
+  失败分类的声明类型（BUG-5657）：原生库加载失败的公共基类型
+  NativeLibraryUnavailableError，与编程错误 InvariantError / ContractError。
+  错误边界收窄成 `on Exception` 后，运行期失败要是领域 Exception、编程错误要穿过边界；
+  fushi_lints 的 fushi_boundary_failures_are_exceptions 按这里的类型（声明库 + 类名）
+  认编程错误。所有 fushi 包都要能依赖它，所以放在最底层、零依赖。纯 Dart。
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"

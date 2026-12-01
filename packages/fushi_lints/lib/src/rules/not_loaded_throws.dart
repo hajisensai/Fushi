@@ -129,20 +129,32 @@ bool isRepoLibrary(Uri uri) =>
 
 /// 原生库加载失败的公共基类型 `NativeLibraryUnavailableError` 的声明库。
 final Uri nativeLibraryUnavailableLibrary = Uri.parse(
-  'package:fushi_ffi_view/native_library_unavailable.dart',
+  'package:fushi_failures/src/native_library_unavailable.dart',
 );
 
-/// [t] 是不是 fushi_ffi_view 的 `NativeLibraryUnavailableError`（按声明库 + 类名认，不按类名
+/// [t] 是不是 fushi_failures 的 `NativeLibraryUnavailableError`（按声明库 + 类名认，不按类名
 /// 后缀：运行期状态起名带 `Unavailable` 很自然，按名字认会让它们绕过守卫）。
 bool _isNativeLibraryUnavailable(InterfaceType t) =>
     t.element.name == 'NativeLibraryUnavailableError' &&
     t.element.library.uri == nativeLibraryUnavailableLibrary;
 
+/// fushi_failures 的编程错误声明类型（`InvariantError` / `ContractError`）的声明库。
+final Uri programmingErrorsLibrary = Uri.parse(
+  'package:fushi_failures/src/programming_errors.dart',
+);
+
+/// [t] 是不是 fushi_failures 声明的编程错误类型（按声明库 + 类名认）。
+bool _isDeclaredProgrammingError(InterfaceType t) =>
+    (t.element.name == 'InvariantError' || t.element.name == 'ContractError') &&
+    t.element.library.uri == programmingErrorsLibrary;
+
 /// [type] 是不是「运行期失败却以 `Error` 抛出」：`Error` 的子类型，且不是编程错误白名单里的
-/// 类型——装载状态（`PrefsNotLoadedError`）、`UnimplementedError`、`AssertionError`、
-/// 原生库加载失败（`NativeLibraryUnavailableError` 的子类型：原生库是硬依赖，加载失败落
-/// 初始化失败屏，见原生库无回退守卫）。`StateError` / `ArgumentError` / `RangeError` 一律算：
-/// 表达运行期状态（库不可用、对端没回、数据不符合预期）的改抛领域 `Exception`。
+/// 类型——装载状态（`PrefsNotLoadedError`）、fushi_failures 声明的编程错误（`InvariantError` /
+/// `ContractError`）、`UnimplementedError`、`AssertionError`、原生库加载失败
+/// （`NativeLibraryUnavailableError` 的子类型：原生库是硬依赖，加载失败落初始化失败屏，见
+/// 原生库无回退守卫）。白名单一律按类型（声明库 + 类名）认。其余 `StateError` /
+/// `ArgumentError` / `RangeError` / `UnsupportedError` 一律算：表达运行期状态（库不可用、对端
+/// 没回、数据不符合预期）的改抛领域 `Exception`，确属编程错误的改抛声明类型。
 bool isRuntimeError(DartType? type) {
   if (type is! InterfaceType) return false;
   final List<InterfaceType> chain = <InterfaceType>[
@@ -157,7 +169,8 @@ bool isRuntimeError(DartType? type) {
     (InterfaceType t) =>
         core(t, 'UnimplementedError') ||
         core(t, 'AssertionError') ||
-        _isNativeLibraryUnavailable(t),
+        _isNativeLibraryUnavailable(t) ||
+        _isDeclaredProgrammingError(t),
   );
 }
 
@@ -414,6 +427,17 @@ final class NotLoadedThrows {
 
   /// [site] 会抛 [failure] 的一条证据链（经过的可执行体，末尾是来源的位置与源码），供诊断
   /// 说明「去哪里改」；直接来源时就是它自己。求不到 = null。
+  /// [site] 可达的全部直接来源（盘点用，见 [_Solver.sourcesOf]）。
+  Set<String> allSources(ThrowSite site, DerivedFailure failure) {
+    if (site.direct != null) return <String>{describeSource(site.node)};
+    final Object? target = site.target;
+    final Set<String> out = <String>{};
+    if (target != null) {
+      _resolved.sourcesOfKey(_keyOf(target), failure, out, <Object>{});
+    }
+    return out;
+  }
+
   String? explain(ThrowSite site, DerivedFailure failure) {
     if (site.direct != null) return describeSource(site.node);
     final Object? target = site.target;
@@ -604,6 +628,22 @@ final class _World {
     }
     if (!derives(key, failure)) return null;
     return _solver(failure).explain(key);
+  }
+
+  /// [key] 可达的全部直接来源（见 [_Solver.sourcesOf]）。
+  void sourcesOfKey(
+    Object key,
+    DerivedFailure failure,
+    Set<String> into,
+    Set<Object> seen,
+  ) {
+    final _World? parsed = _parsed;
+    if (parsed != null && !language.ownsKey(key)) {
+      parsed.sourcesOfKey(key, failure, into, seen);
+      return;
+    }
+    if (!derives(key, failure)) return;
+    _solver(failure).sourcesOf(key, into, seen);
   }
 
   bool derives(Object key, DerivedFailure failure) {
@@ -821,6 +861,10 @@ final class _Solver {
   /// 派生成立的证据：[_source] 是体里直接的来源（说明文字），[_via] 是体里一次会抛的访问
   /// 指向的下一个节点（同世界或别的世界）。只为说明诊断用（[explain]），不参与求解。
   final Map<Object, String> _source = <Object, String>{};
+
+  /// 体里全部直接来源与全部会抛的边（[sourcesOf] 用；同 [_source] / [_via]，只为说明）。
+  final Map<Object, List<String>> _sources = <Object, List<String>>{};
+  final Map<Object, List<Object>> _edges = <Object, List<Object>>{};
   final Map<Object, Object> _via = <Object, Object>{};
   final Map<Object, int> _index = <Object, int>{};
   final Map<Object, int> _low = <Object, int>{};
@@ -850,7 +894,9 @@ final class _Solver {
         }
         if (world.isSource(site, failure)) {
           r = true;
-          _source[v] ??= describeSource(site.node, v);
+          final String described = describeSource(site.node, v);
+          _source[v] ??= described;
+          (_sources[v] ??= <String>[]).add(described);
           continue;
         }
         final Object? target = site.target;
@@ -863,22 +909,28 @@ final class _Solver {
           if (world.derives(w, failure)) {
             r = true;
             _via[v] ??= w;
+            (_edges[v] ??= <Object>[]).add(w);
           }
           continue;
         }
         final bool? done = _done[w];
         if (done != null) {
-          if (done) _via[v] ??= w;
+          if (done) {
+            _via[v] ??= w;
+            (_edges[v] ??= <Object>[]).add(w);
+          }
           r = r || done;
         } else if (!_index.containsKey(w)) {
           if (_visit(w)) {
             r = true;
             _via[v] ??= w;
+            (_edges[v] ??= <Object>[]).add(w);
           }
           _low[v] = _min(_low[v]!, _low[w]!);
         } else if (_onStack.contains(w)) {
           _low[v] = _min(_low[v]!, _index[w]!);
           _via[v] ??= w;
+          (_edges[v] ??= <Object>[]).add(w);
         }
       }
     }
@@ -921,6 +973,21 @@ final class _Solver {
       k = next;
     }
     return null;
+  }
+
+  /// [key] 派生图里可达的全部直接来源（说明文字）；跨世界的交给那个世界。只为清理存量时的
+  /// 盘点（`FUSHI_LINTS_SOURCES_OUT`），不参与求解。
+  void sourcesOf(Object key, Set<String> into, Set<Object> seen) {
+    if (!seen.add(key)) return;
+    if (!world.language.ownsKey(key)) {
+      world.sourcesOfKey(key, failure, into, seen);
+      return;
+    }
+    if (_done[key] != true) return;
+    into.addAll(_sources[key] ?? const <String>[]);
+    for (final Object w in _edges[key] ?? const <Object>[]) {
+      sourcesOf(w, into, seen);
+    }
   }
 
   static int _min(int a, int b) => a < b ? a : b;

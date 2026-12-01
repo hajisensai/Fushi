@@ -1,7 +1,7 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:fushi_ffi_view/native_library_unavailable.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
 const String kFushiComputeLibEnv = 'FUSHI_COMPUTE_LIB';
@@ -19,6 +19,38 @@ abstract final class FfcStatus {
   static const int ioError = -5;
   static const int cancelled = -6;
   static const int panic = -100;
+}
+
+/// 把 fushi_compute 原生调用的失败状态码翻成失败类型。各域绑定一律经它抛，不再各自
+/// `throw StateError(...)`——`StateError` 说不清是运行期失败还是编程错误（BUG-5657）。
+///
+/// * [FfcStatus.badInput]：内核拒收输入数据（文件 / 源站 / 用户内容）→ [FormatException]，
+///   运行期失败；
+/// * [FfcStatus.ioError]：读写文件失败 → [FileSystemException]，运行期失败；
+/// * [FfcStatus.cancelled]：调用方取消 → [FfcCallCancelled]，运行期；
+/// * 其余（空指针 / 参数非法 / 缓冲区不够 / panic / 未知码）：Dart 绑定与内核之间的契约被
+///   破坏，是编程错误 → [InvariantError]，穿过 `on Exception` 边界进未处理异常报告。
+Never throwFfcStatus(String symbol, int status) {
+  switch (status) {
+    case FfcStatus.badInput:
+      throw FormatException('$symbol rejected its input (status $status)');
+    case FfcStatus.ioError:
+      throw FileSystemException('$symbol failed with an I/O error');
+    case FfcStatus.cancelled:
+      throw FfcCallCancelled(symbol);
+    default:
+      throw InvariantError('$symbol failed with status $status');
+  }
+}
+
+/// 原生调用被调用方取消（[FfcStatus.cancelled]）。
+final class FfcCallCancelled implements Exception {
+  const FfcCallCancelled(this.symbol);
+
+  final String symbol;
+
+  @override
+  String toString() => 'FfcCallCancelled: $symbol';
 }
 
 /// fushi_compute 原生库加载失败（或缺某个域的符号）。

@@ -54,14 +54,18 @@ String boundary(Object? raw, dynamic json) {
             ]);
           },
       'exceptionsWhitelistAndTypedCasts_clean': (BoundaryFailuresTest t) async {
-        // 抛 Exception、编程错误白名单里的原生库加载失败（继承 fushi_ffi_view 的
+        // 抛 Exception、编程错误白名单里的原生库加载失败（继承 fushi_failures 的
         // NativeLibraryUnavailableError）、有静态类型担保的强转（num → int）、转成 Object? 都
         // 不算。（UnimplementedError / AssertionError 的白名单按 dart:core 的声明认，测试用的
         // mock SDK 里没有它们。）
         await t.assertNoDiagnostics('''
-import 'package:fushi_ffi_view/native_library_unavailable.dart';
+import 'package:fushi_failures/src/native_library_unavailable.dart';
+import 'package:fushi_failures/src/programming_errors.dart';
 
 final class FushiFooUnavailableError extends NativeLibraryUnavailableError {}
+
+int lifecycle() => throw InvariantError('db before init');
+int contract(int n) => n < 0 ? throw ContractError.value(n, 'n') : n;
 
 class PeerSilent implements Exception {}
 
@@ -72,6 +76,8 @@ Object? boundary(num n, dynamic j) {
   try {
     a(1);
     d();
+    lifecycle();
+    contract(1);
     final Object? o = j as Object?;
     return (n as int) + (o == null ? 0 : 1);
   } on Exception {
@@ -132,7 +138,13 @@ String boundary(
         const String src = '''
 class NativeLibraryUnavailableError extends Error {}
 
+class InvariantError extends Error {
+  InvariantError(Object? message);
+}
+
 final class SrsStoreUnavailableError extends Error {}
+
+int lookalike() => throw InvariantError('not the fushi_failures one');
 
 final class FakeNativeUnavailableError extends NativeLibraryUnavailableError {}
 
@@ -141,7 +153,7 @@ int fake() => throw FakeNativeUnavailableError();
 
 int boundary() {
   try {
-    return store() + fake();
+    return store() + fake() + lookalike();
   } on Exception {
     return 0;
   }
@@ -150,6 +162,7 @@ int boundary() {
         await t.assertDiagnostics(src, <ExpectedDiagnostic>[
           t.lintAt(src, 'store', occurrence: 1),
           t.lintAt(src, 'fake', occurrence: 1),
+          t.lintAt(src, 'lookalike', occurrence: 1),
         ]);
       },
       'catchAllOrInnerCatch_notBoundaryOrHandled':
@@ -291,6 +304,20 @@ void handwritten() {
 }
 ''';
 
+const String _programmingErrors = '''
+// 测试用 mock SDK 没有 StateError / ArgumentError，按类型认的白名单只看声明库 + 类名，
+// 继承链换成 Error 不影响判定。
+final class InvariantError extends Error {
+  InvariantError(Object? message);
+}
+
+final class ContractError extends Error {
+  ContractError(Object? message, [String? name]);
+
+  ContractError.value(Object? value, [String? name, Object? message]);
+}
+''';
+
 const String _codec = '''
 class ClosedError extends Error {}
 
@@ -318,10 +345,12 @@ class BoundaryFailuresTest extends FushiRuleTest {
       ..addFile('lib/strings.g.dart', _generated)
       ..addFile('lib/fake.g.dart', _fakeGenerated);
     newPackage('third').addFile('lib/third.dart', _third);
-    newPackage('fushi_ffi_view').addFile(
-      'lib/native_library_unavailable.dart',
-      'abstract class NativeLibraryUnavailableError extends Error {}\n',
-    );
+    newPackage('fushi_failures')
+      ..addFile('lib/src/programming_errors.dart', _programmingErrors)
+      ..addFile(
+        'lib/src/native_library_unavailable.dart',
+        'abstract class NativeLibraryUnavailableError extends Error {}\n',
+      );
     super.setUp();
   }
 }

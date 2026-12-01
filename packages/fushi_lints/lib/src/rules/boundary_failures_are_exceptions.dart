@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
@@ -8,6 +10,11 @@ import 'package:analyzer/error/error.dart';
 import '../ledger/boundary_failures_are_exceptions.dart';
 import '../ratchet.dart';
 import 'not_loaded_throws.dart';
+
+/// 清理存量时的盘点开关：设成一个文件路径，规则把每处计数可达的全部直接来源（不只证据链上
+/// 的第一个）按 `来源<TAB>边界库` 一行追加进去。只在本机 `dart analyze` 下生效（dist 分析
+/// 不转发环境变量）。
+const String sourcesOutEnvVar = 'FUSHI_LINTS_SOURCES_OUT';
 
 /// `on Exception` 错误边界接得住它下游的运行期失败（BUG-5657）。
 ///
@@ -20,9 +27,11 @@ import 'not_loaded_throws.dart';
 /// 「会以运行期 `Error` 失败」按调用图派生、跨库闭合，复用 `not_loaded_throws.dart` 的派生
 /// （[DerivedFailure.runtime]），来源有两种：
 /// * 显式：`throw` 一个 `Error` 子类型、又不在编程错误白名单里的值（[isRuntimeError]）。白名单
-///   按**类型**认（声明库 + 类名），不按类名：装载状态 `PrefsNotLoadedError`、原生库加载失败
-///   `NativeLibraryUnavailableError`（fushi_ffi_view）的子类型、`UnimplementedError`、
-///   `AssertionError`；
+///   按**类型**认（声明库 + 类名），不按类名后缀：装载状态 `PrefsNotLoadedError`；fushi_failures
+///   声明的编程错误 `InvariantError`（不变式被破坏、生命周期误用）/ `ContractError`（调用方违反
+///   参数契约）；原生库加载失败 `NativeLibraryUnavailableError`（fushi_failures）的子类型；
+///   `UnimplementedError`、`AssertionError`。`StateError` / `ArgumentError` 本身不在白名单里：
+///   两种用法都有，名字说不清，确属编程错误的改抛上面两个声明类型；
 /// * 隐式：不可信数据上会以 `Error` 失败的操作——`dynamic` / `Object` 上 `as` 成具体类型，以及
 ///   外部数据决定形状的 SDK 操作（[isUntrustedShapeOp]：`dynamic` 上的 `!`、JSON 形状映射 /
 ///   进程外映射查表结果上的 `!`、`tryParse` / `firstMatch` 结果上的 `!`、`split` 结果上可能
@@ -35,8 +44,14 @@ import 'not_loaded_throws.dart';
 /// 处理），就计一处；嵌套的边界只计在最内层。诊断消息带派生的证据链（`[source: …]`：经过的
 /// 可执行体与来源的位置），告诉改的人去哪里改。
 ///
+/// catch-all（`catch (e)` / `on Object`）不是收窄边界，不计：交给失败出口（fushi_core 的
+/// `@failureOutlet`，如 `AppModel._recordInitFailure`）的那几处 catch-all 体只有一句对出口的
+/// 调用，任何失败（含编程错误）都落到出口的失败屏 / 报告，`fushi_preferences_via_prefs_core`
+/// 按出口计数；本规则只管 `on Exception` 边界放过去的运行期失败。
+///
 /// 改法（不是放宽）：下游表达运行期状态的 `StateError` / `ArgumentError` 改抛领域
-/// `Exception`；不可信数据经一层类型化解析，形状不符抛 `FormatException`（范式：
+/// `Exception`；确属编程错误的改抛 `InvariantError` / `ContractError`；原生调用的失败状态码经
+/// 各原生库的单一映射（如 fushi_compute 的 `throwFfcStatus`）翻成失败类型；不可信数据经一层类型化解析，形状不符抛 `FormatException`（范式：
 /// `packages/fushi_engine/lib/srs/srs_remote_store.dart` 的 `guard`、
 /// `fushi/lib/src/srs/srs_write_relay_channel.dart` 的 `decodeSrsWriteRelayMessage`）。
 ///
@@ -130,6 +145,7 @@ class _Boundaries extends RecursiveAstVisitor<void> {
           continue;
         }
         if (!identical(_innermostBoundary(site.node), node)) continue;
+        _dumpSources(site);
         sites.add(
           RuleSite(
             site.node,
@@ -140,6 +156,21 @@ class _Boundaries extends RecursiveAstVisitor<void> {
       }
     }
     super.visitTryStatement(node);
+  }
+
+  /// 设了 [sourcesOutEnvVar] 时，把 [site] 可达的全部直接来源追加进那个文件（一行一个，
+  /// 「来源	边界所在文件」）：清理存量时盘点用（诊断消息只带第一条证据链）。平时不设。
+  void _dumpSources(ThrowSite site) {
+    final String? out = Platform.environment[sourcesOutEnvVar];
+    if (out == null || out.isEmpty) return;
+    final String where = site.node.root is CompilationUnit
+        ? '${(site.node.root as CompilationUnit).declaredFragment?.source.uri}'
+        : '';
+    final StringBuffer lines = StringBuffer();
+    for (final String s in throws.allSources(site, DerivedFailure.runtime)) {
+      lines.writeln('$s	$where');
+    }
+    File(out).writeAsStringSync(lines.toString(), mode: FileMode.append);
   }
 
   /// 包着 [node] 的最内层边界（[node] 在它的 `try` 体里）。
