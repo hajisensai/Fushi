@@ -98,6 +98,7 @@ class _RecordingPipeline implements VideoDownloadPipelineService {
 
 const MediaSourceRow _kVideoSource = MediaSourceRow(
   videoGroupingMode: 'series',
+  lastScanId: 0,
   isPrivate: false,
   autoScan: false,
   id: 1,

@@ -880,8 +880,13 @@ void main() {
       }
 
       for (final String id in <String>['managed', 'domain']) {
+        // 点行里的标题：行中心可能正落在标题旁可点的方式 / 来源标签上（标签点按
+        // 弹说明，不展开行），同 unified_download_jobs_panel_test。
         await tester.tap(
-          find.byKey(ValueKey<String>('download-task-toggle-$id')),
+          find.descendant(
+            of: find.byKey(ValueKey<String>('download-task-toggle-$id')),
+            matching: find.text('Show $id'),
+          ),
         );
         await tester.pumpAndSettle();
       }
