@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -196,50 +198,171 @@ void main() {
       );
     });
 
-    test('查词弹窗手柄层夹在页面与 app 根之间（运行时顺序）', () {
+    test('查词弹窗手柄覆盖层的位置按界面声明，与运行时派发一一对应', () {
+      // 阅读器 / 视频页：页面处理器经 resolveSurfaceGamepadButton 先问覆盖层（页面
+      // 手柄键占满了 dpad 上下 / X / Y，不先给弹窗就不可达）；其余界面：页面
+      // Actions 没消费才由 GamepadService / wrapWithGlobalNavigation 问覆盖层。
+      const Set<ShortcutSurface> popupAbovePage = <ShortcutSurface>{
+        ShortcutSurface.reader,
+        ShortcutSurface.video,
+      };
+      const Set<ShortcutSurface> noPopup = <ShortcutSurface>{
+        ShortcutSurface.controllerLookup,
+        ShortcutSurface.dictionaryPopup,
+        ShortcutSurface.globalExternal,
+      };
       for (final ShortcutSurface surface in ShortcutSurface.values) {
         final List<ScopeLayer> layers = surface.layers;
-        final int overlay = layers.indexWhere(
-          (ScopeLayer l) => l.dispatch == ShortcutLayerDispatch.overlay,
-        );
-        final bool hostsPopup = <ShortcutSurface>{
-          ShortcutSurface.controllerLookup,
-          ShortcutSurface.dictionaryPopup,
-          ShortcutSurface.globalExternal,
-        }.every((ShortcutSurface s) => s != surface);
-        if (!hostsPopup) {
-          expect(overlay, -1, reason: '$surface 不该有弹窗覆盖层');
+        final List<int> overlays = <int>[
+          for (int i = 0; i < layers.length; i++)
+            if (layers[i].dispatch == ShortcutLayerDispatch.overlay) i,
+        ];
+        if (noPopup.contains(surface)) {
+          expect(overlays, isEmpty, reason: '$surface 不该有弹窗覆盖层');
           continue;
         }
-        expect(overlay, isNot(-1), reason: '$surface 缺弹窗覆盖层');
+        expect(overlays, hasLength(1), reason: '$surface 须恰好声明一处弹窗覆盖层');
+        final int overlay = overlays.single;
         expect(layers[overlay].scope, ShortcutScope.dictionaryPopup);
         expect(layers[overlay].channels, <ShortcutChannel>{
           ShortcutChannel.gamepad,
         });
-        // 之前只能是抢占层或本界面自解析的层，之后只能是 app 根兜底层（app 根自己
-        // 的层在 appRoot 界面上是 surface）。
-        for (int i = 0; i < overlay; i++) {
+        final List<ShortcutLayerDispatch> before = <ShortcutLayerDispatch>[
+          for (int i = 0; i < overlay; i++) layers[i].dispatch,
+        ];
+        final List<ShortcutLayerDispatch> after = <ShortcutLayerDispatch>[
+          for (int i = overlay + 1; i < layers.length; i++) layers[i].dispatch,
+        ];
+        if (popupAbovePage.contains(surface)) {
+          // 抢占层之后、页面层之前。
+          expect(before, <ShortcutLayerDispatch>[
+            ShortcutLayerDispatch.preempt,
+          ], reason: '$surface 的弹窗覆盖层应紧跟抢占层');
           expect(
-            layers[i].dispatch,
-            surface == ShortcutSurface.appRoot
-                ? ShortcutLayerDispatch.preempt
-                : isNot(ShortcutLayerDispatch.appRoot),
+            after.first,
+            ShortcutLayerDispatch.surface,
+            reason: '$surface 的弹窗覆盖层应排在页面层之前',
           );
-        }
-        for (int i = overlay + 1; i < layers.length; i++) {
+        } else {
+          // 页面层（app 根上即它自己的层）之后、app 根兜底之前。
           expect(
-            layers[i].dispatch,
-            surface == ShortcutSurface.appRoot
-                ? ShortcutLayerDispatch.surface
-                : ShortcutLayerDispatch.appRoot,
+            before.skip(1),
+            everyElement(ShortcutLayerDispatch.surface),
+            reason: '$surface 的弹窗覆盖层应排在页面层之后',
+          );
+          expect(
+            after,
+            everyElement(
+              surface == ShortcutSurface.appRoot
+                  ? ShortcutLayerDispatch.surface
+                  : ShortcutLayerDispatch.appRoot,
+            ),
+            reason: '$surface 的弹窗覆盖层应排在 app 根兜底之前',
           );
         }
       }
     });
 
+    test('弹窗可见时按界面声明的位置解析：阅读器 / 视频页弹窗优先，首页 / 漫画页面优先', () {
+      const GamepadShortcutInput y = GamepadShortcutInput(GamepadButton.y);
+      const GamepadShortcutInput x = GamepadShortcutInput(GamepadButton.x);
+      const GamepadShortcutInput up = GamepadShortcutInput(
+        GamepadButton.dpadUp,
+      );
+      // 弹窗关着：覆盖层不生效，键归页面。
+      expect(
+        registry.resolve(ShortcutSurface.reader, y),
+        ShortcutAction.readerToggleChrome,
+      );
+      expect(
+        registry.resolve(ShortcutSurface.video, x),
+        ShortcutAction.videoPreviousSubtitle,
+      );
+      // 弹窗开着：阅读器 / 视频页弹窗绑定优先。
+      expect(
+        registry.resolve(
+          ShortcutSurface.reader,
+          y,
+          dictionaryPopupVisible: true,
+        ),
+        ShortcutAction.popupPlayAudio,
+      );
+      expect(
+        registry.resolve(
+          ShortcutSurface.reader,
+          x,
+          dictionaryPopupVisible: true,
+        ),
+        ShortcutAction.popupMineEntry,
+      );
+      expect(
+        registry.resolve(
+          ShortcutSurface.video,
+          x,
+          dictionaryPopupVisible: true,
+        ),
+        ShortcutAction.popupMineEntry,
+      );
+      expect(
+        registry.resolve(
+          ShortcutSurface.video,
+          up,
+          dictionaryPopupVisible: true,
+        ),
+        ShortcutAction.popupPrevEntry,
+      );
+      // 首页 / 漫画：覆盖层排在页面层之后，页面专属键仍优先。
+      expect(
+        registry.resolve(ShortcutSurface.home, y, dictionaryPopupVisible: true),
+        ShortcutAction.homeFocusSearch,
+      );
+      expect(
+        registry.resolve(
+          ShortcutSurface.manga,
+          y,
+          dictionaryPopupVisible: true,
+        ),
+        ShortcutAction.mangaToggleChrome,
+      );
+    });
+
+    test('页面里不手写「先问弹窗再问页面」：弹窗优先级只由分派计划决定', () {
+      // tryDictionaryPopupGamepadButton 是排在页面层之后的覆盖层的派发入口，只属于
+      // app 根的两个派发器；页面要让弹窗排在前面，只能在 ShortcutSurface 的层表里
+      // 声明，并经 resolveSurfaceGamepadButton 解析。
+      final List<String> offenders = <String>[
+        for (final FileSystemEntity f in Directory(
+          'lib/src/pages',
+        ).listSync(recursive: true))
+          if (f is File &&
+              f.path.endsWith('.dart') &&
+              f.readAsStringSync().contains('tryDictionaryPopupGamepadButton'))
+            f.path,
+        for (final FileSystemEntity f in Directory(
+          'lib/src/media',
+        ).listSync(recursive: true))
+          if (f is File &&
+              f.path.endsWith('.dart') &&
+              f.readAsStringSync().contains('tryDictionaryPopupGamepadButton'))
+            f.path,
+      ];
+      expect(offenders, isEmpty, reason: offenders.join('\n'));
+      for (final String path in <String>[
+        'lib/src/pages/implementations/reader_fushi/caret.part.dart',
+        'lib/src/pages/implementations/video_fushi_page.dart',
+      ]) {
+        expect(
+          File(path).readAsStringSync(),
+          contains('resolveSurfaceGamepadButton('),
+          reason: '$path 的手柄处理器须经分派计划一次解析（含弹窗覆盖层）',
+        );
+      }
+    });
+
     test('页面手柄键与弹窗手柄动作撞键报冲突，登记过的页面专属键不报', () {
       const GamepadBinding x = GamepadBinding(GamepadButton.x);
-      // 用户把阅读器「打开菜单」绑到 X：弹窗开着时制卡永远触发不到，必须报。
+      // 用户把阅读器「打开菜单」绑到 X：阅读器的弹窗覆盖层排在页面层之前，弹窗开着
+      // 时 X 被制卡拿走、打开菜单触发不到，必须报。
       expect(
         shortcutBindingsConflict(
           ShortcutAction.readerOpenMenu,
@@ -248,7 +371,8 @@ void main() {
         ),
         isTrue,
       );
-      // 默认的阅读器 X（有声书下一句）/ 视频 X（上一句）是登记过的有意遮蔽。
+      // 默认的阅读器 X（有声书下一句）/ 视频 X（上一句）在弹窗开着时让给制卡，是
+      // 登记在覆盖层上的有意遮蔽；漫画 Y（开关界面）压过发音，登记在漫画层上。
       expect(
         shortcutBindingsConflict(
           ShortcutAction.audiobookNextSentence,
@@ -262,6 +386,14 @@ void main() {
           ShortcutAction.videoPreviousSubtitle,
           ShortcutAction.popupMineEntry,
           x,
+        ),
+        isFalse,
+      );
+      expect(
+        shortcutBindingsConflict(
+          ShortcutAction.mangaToggleChrome,
+          ShortcutAction.popupPlayAudio,
+          const GamepadBinding(GamepadButton.y),
         ),
         isFalse,
       );

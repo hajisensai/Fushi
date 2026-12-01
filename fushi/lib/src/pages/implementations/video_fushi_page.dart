@@ -430,13 +430,16 @@ import 'package:fushi/src/media/video/video_player_shortcuts.dart';
 // （原生按键归一）+ ShortcutAction/ShortcutScope（video 作用域绑定解析）。
 import 'package:fushi/src/shortcuts/dictionary_caret_controller.dart'
     show CaretSurface, DictionaryCaretController, DictionaryCaretHost;
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart'
+    show DictionaryPopupGamepadHooks, DictionaryPopupGamepadRegistry;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show
         GamepadButtonIntent,
         GamepadButtonReleaseIntent,
         GamepadLongPressIntent,
+        dispatchDictionaryPopupGamepadButton,
         focusedEditableText,
-        tryDictionaryPopupGamepadButton;
+        resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show
         GamepadButton,
@@ -10482,23 +10485,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (_videoNavigablePanelOpen && isVideoPanelFocusNavButton(button)) {
       return false;
     }
-    // 视频页分派计划：video 专属键先解析，未命中才落到「返回上一级」（universal，
-    // 默认手柄 B）——B 的逐级退出（原 videoEscape）现在就走这条。
-    final ShortcutAction? action = appModel.shortcutRegistry.resolve(
-      ShortcutSurface.video,
-      GamepadShortcutInput(button),
-    );
-    if (action == null) return false;
-    // 手柄重设计 P2：浮层可见时先给浮层自己的 dictionaryPopup 绑定一次消费机会，再落到
-    // 下面的「已绑键 = 关浮层」。少了这一步，dpad 上下 / X / Y 在 video scope 全都
-    // 有绑定（音量 / 上下条字幕），于是 P2 的词条导航 / 制卡 / 发音四个默认绑定在
-    // 视频页**结构性不可达**——GamepadService 的弹窗兜底排在页面 Actions 之后，
-    // 这里已经 return true 了，永远轮不到。设置里能配、按了没反应正是要禁的形态。
-    // B 不在 dictionaryPopup 绑定里，逐级退出关浮层的行为不变。
-    if (_hasVisiblePopup &&
-        tryDictionaryPopupGamepadButton(appModel.shortcutRegistry, button)) {
-      return true;
-    }
+    // 视频页分派计划（ShortcutSurface.video）：查词弹窗可见时弹窗覆盖层排最前
+    // （dpad 上下 / X / Y 的词条导航 / 制卡 / 发音压过音量 / 上下条字幕，命中就在
+    // 弹窗上执行完）；然后 video 专属键，未命中才落到「返回上一级」（universal，
+    // 默认手柄 B）——B 的逐级退出（原 videoEscape）现在就走这条。B 不在
+    // dictionaryPopup 绑定里，逐级退出关浮层的行为不变。
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.video,
+          button,
+        );
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    final ShortcutAction action = hit.action;
     // BUG-924：词典浮层可见时，任一已绑手柄键先关顶层浮层并消费（对齐阅读器 + 键盘通道），
     // 而非穿透控制后台视频。放在解析出 action 之后——未绑定的键仍交回 GamepadService 兜底
     // （焦点移动等），不误吞导航。

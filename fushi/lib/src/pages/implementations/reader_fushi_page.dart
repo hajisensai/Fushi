@@ -280,7 +280,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         GamepadButtonIntent,
         GamepadLongPressIntent,
         focusedEditableText,
-        tryDictionaryPopupGamepadButton;
+        resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/models/module_id.dart';

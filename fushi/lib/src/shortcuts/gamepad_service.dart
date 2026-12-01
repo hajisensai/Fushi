@@ -27,8 +27,12 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 /// dictionaryPopup scope 的手柄兜底（手柄重设计 P2）：页面 Actions **未消费**的
 /// 按钮，在有可见查词弹窗时按弹窗绑定解析并执行（词条导航/制卡/发音）。桌面轮询
 /// （[GamepadService._dispatchButton]）与 Android 键事件链
-/// （`wrapWithGlobalNavigation`）共用这一个入口——页面专属键永远优先，弹窗只吃
-/// 页面没占的按钮，与 universal「返回上一级」同一哲学。
+/// （`wrapWithGlobalNavigation`）共用这一个入口，对应分派计划里排在页面层**之后**
+/// 的查词弹窗覆盖层（[ShortcutLayerDispatch.overlay]）。
+///
+/// 只给这两个 app 根派发器用：覆盖层排在页面层之前的界面（阅读器 / 视频页）由页面
+/// 处理器经 [resolveSurfaceGamepadButton] 按分派计划解析，页面里不手写「先问弹窗
+/// 再问页面」（`shortcut_surface_plan_test` 的源码守卫）。
 bool tryDictionaryPopupGamepadButton(
   FushiShortcutRegistry? registry,
   GamepadButton button,
@@ -67,9 +71,33 @@ bool tryGlobalExternalLookupGamepadButton(
   return true;
 }
 
+/// 页面手柄处理器在 [surface] 上的统一解析入口：按分派计划逐层比对，查词弹窗可见时
+/// 连同该界面层表里声明的弹窗覆盖层一起（位置由计划决定，不由页面手写）。命中覆盖层
+/// 的弹窗动作就地在可见弹窗上执行，返回 `ranOnPopup: true`；命中页面层返回该动作交
+/// 页面执行；都没命中返回 null（交回 [GamepadService] 的 app 根兜底）。
+({ShortcutAction action, bool ranOnPopup})? resolveSurfaceGamepadButton(
+  FushiShortcutRegistry? registry,
+  ShortcutSurface surface,
+  GamepadButton button,
+) {
+  if (registry == null) return null;
+  final DictionaryPopupGamepadHooks? popup =
+      DictionaryPopupGamepadRegistry.current;
+  final ShortcutAction? action = registry.resolve(
+    surface,
+    GamepadShortcutInput(button),
+    dictionaryPopupVisible: popup != null,
+  );
+  if (action == null) return null;
+  final bool ranOnPopup =
+      popup != null && runDictionaryPopupGamepadAction(popup, action);
+  return (action: action, ranOnPopup: ranOnPopup);
+}
+
 /// 按 dictionaryPopup scope 解析 [button] 并在 [hooks] 上执行。
-/// [tryDictionaryPopupGamepadButton]（app 内弹窗兜底）与 P5 的游戏内卡片独占
-/// 路由（[GalIngameLookupGamepadRoute]）共用这一个解析/执行体。
+/// [tryDictionaryPopupGamepadButton]（app 内弹窗兜底）、视频页弹窗面上的选词光标
+/// （模态，弹窗独占输入）与 P5 的游戏内卡片独占路由（[GalIngameLookupGamepadRoute]）
+/// 共用这一个解析/执行体。
 bool dispatchDictionaryPopupGamepadButton(
   DictionaryPopupGamepadHooks hooks,
   FushiShortcutRegistry? registry,
@@ -80,6 +108,14 @@ bool dispatchDictionaryPopupGamepadButton(
     ShortcutSurface.dictionaryPopup,
     GamepadShortcutInput(button),
   );
+  return action != null && runDictionaryPopupGamepadAction(hooks, action);
+}
+
+/// 在 [hooks] 指向的可见弹窗上执行查词弹窗的手柄动作；[action] 不是弹窗动作返回 false。
+bool runDictionaryPopupGamepadAction(
+  DictionaryPopupGamepadHooks hooks,
+  ShortcutAction action,
+) {
   switch (action) {
     case ShortcutAction.popupNextEntry:
       unawaited(hooks.entryMove(true));

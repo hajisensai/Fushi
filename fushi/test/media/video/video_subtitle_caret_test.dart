@@ -413,7 +413,7 @@ void main() {
       expect(gp, contains('ReaderCaretRouter.decideGamepad(button)'));
       expect(
         gp,
-        contains('tryDictionaryPopupGamepadButton('),
+        contains('dispatchDictionaryPopupGamepadButton('),
         reason: '弹窗面上 X 制卡 / Y 发音与手柄查词模式同键，不能被模态路由吞掉',
       );
       expect(gp, isNot(contains('videoEnterCaret')));

@@ -6,12 +6,11 @@
 /// 依赖必须单向（pages → shortcuts）。controller 在自己那侧构造好钩子注册进来，
 /// 服务侧只见函数，不见弹窗类型。
 ///
-/// 分发次序（`GamepadService._dispatchButton` / `wrapWithGlobalNavigation`）：
-/// **页面 Actions 永远优先**，弹窗解析只吃页面没消费的按钮——与 universal
-/// 「返回上一级」同一哲学（页面专属键优先，兜底才轮到跨页面能力）。因此
-/// dictionaryPopup 的手柄默认键必须挑各媒体页没占用的位（dpad上下/X/Y 会被
-/// video 的音量与字幕句跳转先吃掉，那是**有意**的让位，不是 bug——视频页
-/// 弹窗内导航走字幕选字光标）。
+/// 分发次序由分派计划（`ShortcutSurface` 各界面层表里的查词弹窗覆盖层）决定：
+/// 阅读器 / 视频页把覆盖层排在页面层之前（页面手柄键位占满了 dpad 上下 / X / Y，
+/// 不先给弹窗就不可达），由页面处理器经 `resolveSurfaceGamepadButton` 解析；其余
+/// 界面排在页面层之后，页面 Actions 没消费的按钮由 `GamepadService._dispatchButton`
+/// / `wrapWithGlobalNavigation` 经 `tryDictionaryPopupGamepadButton` 解析。
 library;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;

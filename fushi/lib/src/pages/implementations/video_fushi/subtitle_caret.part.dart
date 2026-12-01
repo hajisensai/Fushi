@@ -163,7 +163,17 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
       unawaited(_runVideoCaretAction(caretAction));
       return true;
     }
-    tryDictionaryPopupGamepadButton(appModel.shortcutRegistry, button);
+    // 弹窗面上的选词是模态：输入归弹窗界面独占（不与页面层比先后），只按
+    // dictionaryPopup scope 解析。
+    final DictionaryPopupGamepadHooks? popup =
+        DictionaryPopupGamepadRegistry.current;
+    if (popup != null) {
+      dispatchDictionaryPopupGamepadButton(
+        popup,
+        appModel.shortcutRegistry,
+        button,
+      );
+    }
     return true;
   }
 

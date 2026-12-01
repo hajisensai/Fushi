@@ -646,14 +646,23 @@ class FushiShortcutRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 把一次输入在 [surface] 上解析成动作：按 [ShortcutSurface.resolvedLayers] 的
-  /// 优先级逐层比对，首个命中的层赢；层内按动作声明序取首个。键盘探针按「精确 →
-  /// 物理键回退」逐层比对（同层先精确，见 [KeyboardShortcutInput]）。
+  /// 把一次输入在 [surface] 上解析成动作：按
+  /// [ShortcutSurface.resolutionLayers] 的优先级逐层比对，首个命中的层赢；层内按动作
+  /// 声明序取首个。键盘探针按「精确 → 物理键回退」逐层比对（同层先精确，见
+  /// [KeyboardShortcutInput]）。
   ///
-  /// 只走界面自解析的层：抢占层（app 外查词）与 app 根兜底层由各自的派发器经
+  /// 只走界面自己的层表：抢占层（app 外查词）与 app 根兜底层由各自的派发器经
   /// [ShortcutSurface.globalExternal] / [ShortcutSurface.appRoot] 解析。
-  ShortcutAction? resolve(ShortcutSurface surface, ShortcutInput input) {
-    for (final ScopeLayer layer in surface.resolvedLayers) {
+  /// [dictionaryPopupVisible] 为 true 时，界面层表里声明的查词弹窗手柄覆盖层按其位置
+  /// 参与（页面手柄处理器经 `resolveSurfaceGamepadButton` 传入，不手写先后）。
+  ShortcutAction? resolve(
+    ShortcutSurface surface,
+    ShortcutInput input, {
+    bool dictionaryPopupVisible = false,
+  }) {
+    for (final ScopeLayer layer in surface.resolutionLayers(
+      dictionaryPopupVisible: dictionaryPopupVisible,
+    )) {
       final ShortcutAction? hit = _resolveLayer(layer, input);
       if (hit != null) return hit;
     }

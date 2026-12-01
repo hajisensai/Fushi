@@ -828,10 +828,10 @@ class ShortcutDefaults {
       keyboardBindings: <InputBinding>[
         _key(LogicalKeyboardKey.enter, {ModifierKey.ctrl}),
       ],
-      // 手柄 X = 制卡（P2，Dart 侧弹窗兜底派发）。reader 的 X=有声书下一句、video
-      // 的 X=上一句在各自页面先命中——弹窗可见时它们仍优先，这是「页面专属键优先」
-      // 的既定哲学，在分派计划里登记为有意遮蔽（`intentionalShadows`）；漫画/首页
-      // 词典/独立查词页没占 X，弹窗制卡直达。
+      // 手柄 X = 制卡（P2）。阅读器 / 视频页的弹窗覆盖层排在页面层之前：弹窗可见时
+      // X 制卡压过有声书下一句 / 上一句（不然制卡在这两个页面永远不可达），弹窗关着
+      // 时 X 照旧归页面；漫画 / 首页词典的覆盖层排在页面层之后，它们没占 X，弹窗制卡
+      // 直达。两种遮蔽都在分派计划里登记（`intentionalShadows`）。
       gamepadBindings: const <GamepadBinding>[_gX],
     ),
     // 发音（P2 新增）：默认只有手柄 Y——键盘/鼠标用户点按钮已经够近，而手柄用户

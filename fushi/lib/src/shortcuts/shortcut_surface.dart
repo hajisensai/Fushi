@@ -155,14 +155,20 @@ enum ShortcutLayerDispatch {
   /// 登记进各界面只为让冲突检测看见「它会抢走这个界面的键」。
   preempt,
 
-  /// 界面自己的处理器解析的层（[FushiShortcutRegistry.resolve] 只走这些层）。
+  /// 界面自己的处理器无条件解析的层（[FushiShortcutRegistry.resolve] 走这些层，外加
+  /// 调用方声明弹窗可见时的 [overlay] 层）。
   surface,
 
-  /// 条件覆盖层：只在某个浮层可见时插进来的层。目前只有查词弹窗的手柄层——页面
-  /// Actions 没消费的手柄按钮，弹窗可见时由 `GamepadService` /
-  /// `wrapWithGlobalNavigation` 经 `tryDictionaryPopupGamepadButton` 按
-  /// [ShortcutSurface.dictionaryPopup] 解析，排在页面之后、app 根兜底之前。这里
-  /// 登记进各界面只为让冲突检测看见「弹窗开着时它夹在页面与 app 根之间」。
+  /// 条件覆盖层：只在某个浮层可见时生效的层。目前只有查词弹窗的手柄层（弹窗可见
+  /// 时按 dictionaryPopup scope 解析词条导航 / 制卡 / 发音）。它在计划里的**位置**
+  /// 由每个界面在自己的层表里写明，运行时按位置分两种派发：
+  ///   · 排在页面层**之前**（阅读器 / 视频页：页面手柄键位已占满 dpad 上下 / X / Y，
+  ///     弹窗不先拿键，P2 的默认绑定就结构性不可达）——由页面处理器经
+  ///     `resolveSurfaceGamepadButton` 一次解析（[ShortcutSurface.resolutionLayers]
+  ///     的 `dictionaryPopupVisible`），命中就在弹窗上执行；
+  ///   · 排在页面层**之后**、app 根之前（其余界面）——页面 Actions 没消费的按钮由
+  ///     `GamepadService` / `wrapWithGlobalNavigation` 经
+  ///     `tryDictionaryPopupGamepadButton` 解析。
   overlay,
 
   /// 界面没消费、冒泡到 app 根 `wrapWithGlobalNavigation` / `GamepadService` 兜底的
@@ -271,12 +277,17 @@ const ScopeLayer _globalCommands = ScopeLayer(
   pageScroll: false,
 );
 
-/// 页面手柄键压过查词弹窗手柄动作的统一理由（手柄重设计 P2「页面专属键优先」）：
-/// 弹窗层排在页面 Actions 之后，弹窗开着时页面已占用的键仍归页面；页面没占的键
-/// （漫画 / 首页词典 / 独立查词页的 X）才直达弹窗。
+/// 页面手柄键压过查词弹窗手柄动作的统一理由（首页 / 漫画：覆盖层排在页面层之后）：
+/// 弹窗开着时页面已占用的键仍归页面，页面没占的键（漫画 / 首页词典的 X）直达弹窗。
 const String _pageOverPopupGamepad = '手柄重设计 P2：弹窗层排在页面之后，页面专属键优先';
 
-/// 查词弹窗可见时的手柄条件覆盖层（见 [ShortcutLayerDispatch.overlay]）。
+/// 查词弹窗手柄动作压过页面手柄键的统一理由（阅读器 / 视频页：覆盖层排在页面层之前）：
+/// 这两个页面把 dpad 上下 / X / Y 全占了，弹窗不先拿键，词条导航 / 制卡 / 发音的
+/// 默认绑定在弹窗开着时永远触发不到；弹窗关着时覆盖层不生效，键照旧归页面。
+const String _popupOverPageGamepad = '手柄重设计 P2 可达性：弹窗可见时弹窗绑定优先';
+
+/// 查词弹窗可见时的手柄条件覆盖层（见 [ShortcutLayerDispatch.overlay]），排在页面层
+/// 之后的界面共用这一份；排在页面层之前的界面（阅读器 / 视频页）各自带遮蔽登记。
 const ScopeLayer _dictionaryPopupOverlay = ScopeLayer(
   ShortcutScope.dictionaryPopup,
   channels: <ShortcutChannel>{ShortcutChannel.gamepad},
@@ -287,9 +298,9 @@ const ScopeLayer _universal = ScopeLayer(ShortcutScope.universal);
 
 /// 一个会接收快捷键的界面。
 ///
-/// 每个界面的 [layers] 是它**完整的有效优先级**：抢占层 → 界面自解析的层 → 条件
-/// 覆盖层（查词弹窗可见时的手柄层）→ 冒泡到 app 根的兜底层。运行时各派发器只解析属于自己的那一段（见
-/// [ShortcutLayerDispatch]），冲突检测看整条。
+/// 每个界面的 [layers] 是它**完整的有效优先级**：抢占层 → 界面自己的层表（其中写明
+/// 查词弹窗手柄覆盖层插在哪里）→ 冒泡到 app 根的兜底层。运行时各派发器只解析属于
+/// 自己的那一段（见 [ShortcutLayerDispatch]），冲突检测看整条。
 enum ShortcutSurface {
   /// app 根（`wrapWithGlobalNavigation` 的键盘 / 鼠标兜底 + `GamepadService` 的手柄
   /// 兜底）：服务没有自己派发入口的表面（设置 / 书架 / 统计 / 对话框……），也是所有
@@ -324,17 +335,20 @@ enum ShortcutSurface {
   controllerLookup,
 
   /// 查词弹窗：键盘 / 滚轮绑定注入弹窗 WebView 的 JS 消费（弹窗 WebView 有焦点时
-  /// 独占）。手柄由 `tryDictionaryPopupGamepadButton` 在弹窗可见时解析，但排在宿主
-  /// 页面的 Actions **之后**、app 根兜底之前，所以它同时作为条件覆盖层
-  /// （[ShortcutLayerDispatch.overlay]）插进每个冒泡到 app 根的界面。
+  /// 独占）。手柄不是独立界面的输入：它作为条件覆盖层（[ShortcutLayerDispatch.overlay]）
+  /// 写进每个冒泡到 app 根的界面的层表，位置由各界面自己声明。
   dictionaryPopup,
 
   /// app 外全局查词：键盘走 OS 级热键，手柄由 `GamepadService` 在页面之前解析。
   globalExternal;
 
-  /// 界面自己解析的层（不含抢占层与 app 根兜底层）。
+  /// 界面自己的层表（不含抢占层与 app 根兜底层），含查词弹窗手柄覆盖层的位置：
+  /// 冒泡到 app 根的界面必须恰好写一处（`shortcut_surface_plan_test` 守着）。
   List<ScopeLayer> get _ownLayers => switch (this) {
+    // 设置 / 书架……没有页面 Actions：弹窗覆盖层排在 app 根兜底之前。其余界面在自己
+    // 的层表里声明覆盖层的位置，拼接 app 根兜底时不再带这一层（见 [layers]）。
     ShortcutSurface.appRoot => const <ScopeLayer>[
+      _dictionaryPopupOverlay,
       _universal,
       ScopeLayer(ShortcutScope.gamepad, yieldsToHigherLayers: true),
       _globalScroll,
@@ -358,10 +372,35 @@ enum ShortcutSurface {
       _universal,
       _globalScroll,
       _globalCommands,
+      _dictionaryPopupOverlay,
     ],
+    // 弹窗覆盖层排在最前（抢占层之后）：阅读器把 X / Y 绑给了有声书下一句 / 开关界面，
+    // 弹窗开着时不先拿键，制卡 / 发音的默认绑定永远不可达（P2）。dpad 四向在这之前
+    // 由页面的字级光标路由按上下文截获（不在分派计划里：那是查词的操作方式本身）。
     // 键盘 / 手柄：reader → audiobook → universal（global 冒泡给 app 根）；鼠标没有
     // 冒泡，页内把 global 也解析掉（BUG-2031：Flutter 腿与 WebView 腿共用这一条）。
     ShortcutSurface.reader => const <ScopeLayer>[
+      ScopeLayer(
+        ShortcutScope.dictionaryPopup,
+        channels: <ShortcutChannel>{ShortcutChannel.gamepad},
+        dispatch: ShortcutLayerDispatch.overlay,
+        intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
+          ShortcutAction.popupPlayAudio: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.readerToggleChrome,
+              GamepadBinding(GamepadButton.y),
+              reason: _popupOverPageGamepad,
+            ),
+          ],
+          ShortcutAction.popupMineEntry: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.audiobookNextSentence,
+              GamepadBinding(GamepadButton.x),
+              reason: _popupOverPageGamepad,
+            ),
+          ],
+        },
+      ),
       ScopeLayer(
         ShortcutScope.reader,
         intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
@@ -375,13 +414,6 @@ enum ShortcutSurface {
               reason: '查词与进入光标模式共用 Enter，进入光标模式走谓词查询',
             ),
           ],
-          ShortcutAction.readerToggleChrome: <IntentionalShadow>[
-            IntentionalShadow(
-              ShortcutAction.popupPlayAudio,
-              GamepadBinding(GamepadButton.y),
-              reason: _pageOverPopupGamepad,
-            ),
-          ],
         },
       ),
       ScopeLayer(
@@ -393,13 +425,6 @@ enum ShortcutSurface {
               ShortcutAction.globalBack,
               GamepadBinding(GamepadButton.b),
               reason: 'TODO-700：书内手柄 B 归有声书上一句，不被返回夺舍',
-            ),
-          ],
-          ShortcutAction.audiobookNextSentence: <IntentionalShadow>[
-            IntentionalShadow(
-              ShortcutAction.popupMineEntry,
-              GamepadBinding(GamepadButton.x),
-              reason: _pageOverPopupGamepad,
             ),
           ],
         },
@@ -433,49 +458,56 @@ enum ShortcutSurface {
       _universal,
       _globalScroll,
       _globalCommands,
+      _dictionaryPopupOverlay,
     ],
-    // 视频页：制卡键（查词弹窗 scope 的 popupMineEntry）最先，覆盖同键的视频动作；
-    // video → universal；键盘只从 global 认领全屏键（BUG-2462：F11 接成视频自己的
-    // 全屏切换，其余 global 动作留给 app 根）；鼠标页内解析整条 global。
+    // 视频页：弹窗覆盖层排在最前（抢占层之后）——视频页把 dpad 上下 / X / Y 绑给了
+    // 音量 / 上下条字幕，弹窗开着时不先拿键，词条导航 / 制卡 / 发音的默认绑定永远
+    // 不可达（P2）；弹窗不吃的已绑键由页面处理器一律用来关浮层（BUG-924）。键盘制卡键
+    // （查词弹窗 scope 的 popupMineEntry）覆盖同键的视频动作；video → universal；
+    // 键盘只从 global 认领全屏键（BUG-2462：F11 接成视频自己的全屏切换，其余 global
+    // 动作留给 app 根）；鼠标页内解析整条 global。
     ShortcutSurface.video => const <ScopeLayer>[
+      ScopeLayer(
+        ShortcutScope.dictionaryPopup,
+        channels: <ShortcutChannel>{ShortcutChannel.gamepad},
+        dispatch: ShortcutLayerDispatch.overlay,
+        intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
+          ShortcutAction.popupMineEntry: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.videoPreviousSubtitle,
+              GamepadBinding(GamepadButton.x),
+              reason: _popupOverPageGamepad,
+            ),
+          ],
+          ShortcutAction.popupPlayAudio: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.videoNextSubtitle,
+              GamepadBinding(GamepadButton.y),
+              reason: _popupOverPageGamepad,
+            ),
+          ],
+          ShortcutAction.popupPrevEntry: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.videoVolumeUp,
+              GamepadBinding(GamepadButton.dpadUp),
+              reason: _popupOverPageGamepad,
+            ),
+          ],
+          ShortcutAction.popupNextEntry: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.videoVolumeDown,
+              GamepadBinding(GamepadButton.dpadDown),
+              reason: _popupOverPageGamepad,
+            ),
+          ],
+        },
+      ),
       ScopeLayer(
         ShortcutScope.dictionaryPopup,
         only: <ShortcutAction>{ShortcutAction.popupMineEntry},
         channels: <ShortcutChannel>{ShortcutChannel.keyboard},
       ),
-      ScopeLayer(
-        ShortcutScope.video,
-        intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
-          ShortcutAction.videoPreviousSubtitle: <IntentionalShadow>[
-            IntentionalShadow(
-              ShortcutAction.popupMineEntry,
-              GamepadBinding(GamepadButton.x),
-              reason: _pageOverPopupGamepad,
-            ),
-          ],
-          ShortcutAction.videoNextSubtitle: <IntentionalShadow>[
-            IntentionalShadow(
-              ShortcutAction.popupPlayAudio,
-              GamepadBinding(GamepadButton.y),
-              reason: _pageOverPopupGamepad,
-            ),
-          ],
-          ShortcutAction.videoVolumeUp: <IntentionalShadow>[
-            IntentionalShadow(
-              ShortcutAction.popupPrevEntry,
-              GamepadBinding(GamepadButton.dpadUp),
-              reason: _pageOverPopupGamepad,
-            ),
-          ],
-          ShortcutAction.videoVolumeDown: <IntentionalShadow>[
-            IntentionalShadow(
-              ShortcutAction.popupNextEntry,
-              GamepadBinding(GamepadButton.dpadDown),
-              reason: _pageOverPopupGamepad,
-            ),
-          ],
-        },
-      ),
+      ScopeLayer(ShortcutScope.video),
       _universal,
       ScopeLayer(
         ShortcutScope.global,
@@ -496,19 +528,23 @@ enum ShortcutSurface {
     ],
     ShortcutSurface.webBrowser => const <ScopeLayer>[
       ScopeLayer(ShortcutScope.webBrowser),
+      _dictionaryPopupOverlay,
     ],
     ShortcutSurface.musicLibrary => const <ScopeLayer>[
       ScopeLayer(ShortcutScope.music),
+      _dictionaryPopupOverlay,
     ],
     ShortcutSurface.musicPlayer => const <ScopeLayer>[
       ScopeLayer(ShortcutScope.musicPlayer),
       ScopeLayer(ShortcutScope.music),
+      _dictionaryPopupOverlay,
     ],
     // 复习页的 WebView 键桥已 preventDefault 掉了按键，桥那一路必须自己兜底返回，
     // 故 universal 在页内。
     ShortcutSurface.srsReview => const <ScopeLayer>[
       ScopeLayer(ShortcutScope.srsReview),
       _universal,
+      _dictionaryPopupOverlay,
     ],
     ShortcutSurface.controllerLookup => const <ScopeLayer>[
       ScopeLayer(ShortcutScope.controllerLookup),
@@ -523,7 +559,7 @@ enum ShortcutSurface {
 
   /// 本界面没消费的输入是否冒泡到 app 根兜底。手柄查词模式（模式期间独占）、查词
   /// 弹窗（键盘 / 滚轮由弹窗 JS 消费；手柄不是独立界面的输入，而是宿主界面上的条件
-  /// 覆盖层，见 [layers]）与 app 外查词（OS 级）不冒泡。
+  /// 覆盖层）与 app 外查词（OS 级）不冒泡。
   bool get _bubblesToAppRoot => switch (this) {
     ShortcutSurface.appRoot ||
     ShortcutSurface.controllerLookup ||
@@ -532,11 +568,12 @@ enum ShortcutSurface {
     _ => true,
   };
 
-  /// 完整的有效优先级（高 → 低）：app 外查词抢占层 → 本界面自解析的层 → 查词弹窗
-  /// 手柄覆盖层 → app 根兜底层。与运行时顺序逐一对应：`GamepadService._dispatchButton`
-  /// / `wrapWithGlobalNavigation` 依次是 app 外查词 → 页面 Actions → 弹窗可见时的
-  /// `tryDictionaryPopupGamepadButton` → app 根 `resolveAll(appRoot)`。app 根自己
-  /// （设置 / 书架……没有页面 Actions）同样先过弹窗层再兜底。
+  /// 完整的有效优先级（高 → 低）：app 外查词抢占层 → 本界面的层表（含它声明的查词
+  /// 弹窗手柄覆盖层位置）→ app 根兜底层。与运行时顺序逐一对应：
+  /// `GamepadService._dispatchButton` / `wrapWithGlobalNavigation` 依次是 app 外查词 →
+  /// 页面 Actions（阅读器 / 视频页在页内经 `resolveSurfaceGamepadButton` 先问弹窗覆盖
+  /// 层再问页面层）→ 弹窗可见时的 `tryDictionaryPopupGamepadButton`（覆盖层排在页面
+  /// 层之后的界面）→ app 根 `resolveAll(appRoot)`。
   List<ScopeLayer> get layers => <ScopeLayer>[
     // 只有键盘（win32 RegisterHotKey 全系统吞键）与手柄（GamepadService 排在页面
     // 之前）真的抢键；鼠标侧键走 RawInput 只监听不拦截，页面照常收到同一次按下。
@@ -549,33 +586,43 @@ enum ShortcutSurface {
         },
         dispatch: ShortcutLayerDispatch.preempt,
       ),
-    if (this != ShortcutSurface.appRoot) ..._ownLayers,
-    if (this == ShortcutSurface.appRoot || _bubblesToAppRoot) ...<ScopeLayer>[
-      _dictionaryPopupOverlay,
-      ...ShortcutSurface.appRoot._ownLayers.map(
-        (ScopeLayer l) => this == ShortcutSurface.appRoot
-            ? l
-            : l._as(ShortcutLayerDispatch.appRoot),
-      ),
-    ],
+    ..._ownLayers,
+    if (_bubblesToAppRoot)
+      for (final ScopeLayer l in ShortcutSurface.appRoot._ownLayers)
+        if (l.dispatch != ShortcutLayerDispatch.overlay)
+          l._as(ShortcutLayerDispatch.appRoot),
   ];
 
-  /// 本界面自己的处理器解析的层（[ShortcutLayerDispatch.surface]），按优先级。
-  List<ScopeLayer> get resolvedLayers => _ownLayers;
+  /// 本界面自己的处理器**无条件**解析的层（[ShortcutLayerDispatch.surface]），按优先级。
+  List<ScopeLayer> get resolvedLayers => _ownLayers
+      .where((ScopeLayer l) => l.dispatch == ShortcutLayerDispatch.surface)
+      .toList(growable: false);
 
-  /// 本界面自己解析的 scope（去重、按优先级）。
+  /// 本界面的处理器在当前浮层状态下要逐层比对的层（[FushiShortcutRegistry.resolve]
+  /// 走这里）：自解析层 + 查词弹窗可见时它在层表里声明的覆盖层，保持层表顺序。
+  List<ScopeLayer> resolutionLayers({required bool dictionaryPopupVisible}) =>
+      _ownLayers
+          .where(
+            (ScopeLayer l) =>
+                l.dispatch == ShortcutLayerDispatch.surface ||
+                (dictionaryPopupVisible &&
+                    l.dispatch == ShortcutLayerDispatch.overlay),
+          )
+          .toList(growable: false);
+
+  /// 本界面自己解析的 scope（去重、按优先级，不含条件覆盖层）。
   List<ShortcutScope> get resolvedScopes => <ShortcutScope>{
-    for (final ScopeLayer layer in _ownLayers) layer.scope,
+    for (final ScopeLayer layer in resolvedLayers) layer.scope,
   }.toList(growable: false);
 
   /// [scope] 的「主界面」：设置页可视化键盘 / 手柄图按它的解析口径展开高亮。取首个
   /// 自解析层以 [scope] 打头的界面；没有就取首个自解析 [scope] 的界面。
   static ShortcutSurface primaryFor(ShortcutScope scope) {
     for (final ShortcutSurface surface in values) {
-      if (surface._ownLayers.first.scope == scope) return surface;
+      if (surface.resolvedLayers.first.scope == scope) return surface;
     }
     for (final ShortcutSurface surface in values) {
-      if (surface._ownLayers.any((ScopeLayer l) => l.scope == scope)) {
+      if (surface.resolvedLayers.any((ScopeLayer l) => l.scope == scope)) {
         return surface;
       }
     }

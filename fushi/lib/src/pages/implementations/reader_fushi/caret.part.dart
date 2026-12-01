@@ -502,27 +502,23 @@ extension _ReaderCaret on _ReaderFushiPageState {
     }
     // 手柄不再有「进光标」入口（2026-11-22 手柄查词统一：手柄查词只走查词模式，
     // 光标只在查词模式按「进入结果」后落在弹窗上时由上面的分支驱动）；键盘进光标不变。
-    // 手柄重设计 P2：排在 caret 路由**之后**、reader/audiobook 解析**之前**。
-    // caret 保留 dpad 四向（方向键移动字级光标去选词，是查词的操作方式本身，不能
-    // 让给词条翻页）；但 X / Y 在 reader+audiobook scope 都有绑定
-    // （audiobookNextSentence / readerToggleChrome），不在这里拦一次，P2 的制卡 /
-    // 发音两个默认绑定在阅读器里永远不可达——GamepadService 的弹窗兜底排在页面
-    // Actions 之后，页面已经消费掉了就永远轮不到。弹窗不可见时
-    // DictionaryPopupGamepadRegistry.current 为 null，直接返回 false，对非查词
-    // 场景零影响。
-    if (tryDictionaryPopupGamepadButton(appModel.shortcutRegistry, button)) {
-      return true;
-    }
+    // caret 保留 dpad 四向（方向键移动字级光标去选词，是查词的操作方式本身）。
     // TODO-700 T8: the bottom bar is excluded from focus traversal, so D-pad
     // Down no longer routes focus into the chrome. It falls through to normal
     // gamepad shortcut resolution below; the bar is operated by touch/mouse.
-    // 阅读器分派计划（reader → audiobook → universal）：书内 B 先命中
-    // audiobookPrevSentence（上一句），不退书；只有用户把 B 从上一句上解绑、或把返回
-    // 改绑到别的键时，universal 的「返回上一级」才会接管（TODO-700）。
-    final ShortcutAction? resolved = appModel.shortcutRegistry.resolve(
-      ShortcutSurface.reader,
-      GamepadShortcutInput(button),
-    );
+    // 阅读器分派计划（ShortcutSurface.reader）：查词弹窗可见时弹窗覆盖层排最前
+    // （X 制卡 / Y 发音压过有声书下一句 / 开关界面，命中就在弹窗上执行完）；然后
+    // reader → audiobook → universal：书内 B 先命中 audiobookPrevSentence（上一句），
+    // 不退书；只有用户把 B 从上一句上解绑、或把返回改绑到别的键时，universal 的
+    // 「返回上一级」才会接管（TODO-700）。
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          appModel.shortcutRegistry,
+          ShortcutSurface.reader,
+          button,
+        );
+    if (hit != null && hit.ranOnPopup) return true;
+    final ShortcutAction? resolved = hit?.action;
     final ShortcutAction? bound = _pageScopeOnly(resolved);
     // D-pad 左 / 右跟随阅读方向（竖排 vertical-rl 下一页在左），与键盘方向键、漫画
     // D-pad 同一原语；只接管出厂绑定（反馈 uz_2m0E_Eu）。
