@@ -26,6 +26,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
+import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/local/irodori_batch_worker.dart';
 import 'package:fushi_engine/tts/local/irodori_voice_pack.dart';
 import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
@@ -496,6 +497,8 @@ class AppMangaRenderBackend implements MangaRenderBackend {
     final Directory scratch = Directory(
       p.join(_cache.root.path, '.irodori_batch', 'm${_batchSeq++}'),
     );
+    final Set<String> probedVoices = <String>{};
+    TtsCancelToken? probeCancel;
     for (final MangaRenderItem item in items) {
       if (item.source case MangaRenderSynth(
         :final String voice,
@@ -508,6 +511,26 @@ class AppMangaRenderBackend implements MangaRenderBackend {
           v = await _voice(voice);
         } on MangaLineFailure {
           continue; // 声音解析失败由逐句合成报成这一句的失败。
+        }
+        final bool hasDirective =
+            (line.emotion != null && line.emotion != CastEmotion.neutral) ||
+            (line.tone != null && line.tone!.trim().isNotEmpty);
+        if (hasDirective &&
+            v.provider is TtsDirectionProbe &&
+            probedVoices.add(voice)) {
+          cancel.throwIfCancelled();
+          probeCancel ??= () {
+            final TtsCancelToken t = TtsCancelToken();
+            cancel.onCancel(t.cancel);
+            return t;
+          }();
+          try {
+            await probeTtsDirectionSupport(v.provider, cancel: probeCancel);
+          } on TtsFailure catch (e) {
+            if (cancel.isCancelled || e.code == TtsFailureCode.cancelled) {
+              cancel.throwIfCancelled();
+            }
+          }
         }
         if (!v.isVoicePack) continue;
         for (final String segment in segments) {
