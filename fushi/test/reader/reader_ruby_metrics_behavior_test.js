@@ -24,13 +24,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const dart = fs.readFileSync(
-  path.resolve(__dirname, '../../lib/src/reader/reader_ruby_metrics_script.dart'),
-  'utf8',
-);
-const m = dart.match(/kReaderRubyMetricsJs = r'''([\s\S]*?)''';/);
-assert.ok(m, 'kReaderRubyMetricsJs not found');
-const script = m[1];
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const script = engineFile('ruby_metrics');
 
 // One fake <ruby>. `rtRects` / `baseRects` are what getClientRects() returns, so a
 // ruby whose annotation was split across two columns (BUG-2810) has two rt rects.

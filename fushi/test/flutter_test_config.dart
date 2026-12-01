@@ -10,6 +10,7 @@ import 'helpers/fake_audiobook_duration_probe.dart';
 import 'helpers/fake_inappwebview_platform.dart';
 import 'helpers/fake_video_specs_probe.dart';
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/media/video/cover_backfill_ledger.dart'
     show debugVideoCoverBackfillEnabled;
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
@@ -86,7 +87,24 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 找不到不在这里报错——用到它的测试第一次加载时抛 FushiWebCoreLibraryMissing，照常失败。
   useDevFushiWebCoreLibrary();
   installPerTestInterconnectCapabilitiesCache();
+  installReaderEngineAssetsFromDisk();
   await testMain();
+}
+
+/// 阅读器 JS 引擎源码（`assets/reader_engine`）：生产在 `main()` 里经 asset bundle
+/// [ReaderEngineAssets.preload]；套件里从包根的同一批文件同步装入（`flutter test` 的工作
+/// 目录就是包根），之后各宿主的同步读取与生产一致。
+void installReaderEngineAssetsFromDisk() {
+  final Directory dir = Directory(ReaderEngineAssets.directory);
+  ReaderEngineAssets.install(
+    File(ReaderEngineAssets.manifestPath).readAsStringSync(),
+    <String, String>{
+      for (final FileSystemEntity f in dir.listSync())
+        if (f is File && f.path.endsWith('.js'))
+          f.uri.pathSegments.last.replaceFirst(RegExp(r'\.js$'), ''): f
+              .readAsStringSync(),
+    },
+  );
 }
 
 /// 互联能力表缓存（[resetInterconnectCapabilitiesCache]）是进程级的：同一个测试文件里

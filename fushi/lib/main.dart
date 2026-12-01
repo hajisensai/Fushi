@@ -230,6 +230,7 @@ import 'package:fushi/src/platform/engine_deep_link_route_guard.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/floating_ball/app_floating_ball_host.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/feedback/crash_report.dart';
 import 'package:fushi/src/feedback/feedback_service.dart'
@@ -797,6 +798,9 @@ void main([List<String> args = const <String>[]]) {
         // 去屈折规则表（随包资源）：之后新建的词典引擎实例才装得上，须先于
         // AppModel.initialise()。
         FushiDicts.preloadTransforms(),
+        // 阅读器 JS 引擎源码（assets/reader_engine）：阅读器、查词弹窗、漫画、卡面、
+        // 浏览器拼 HTML / 注入脚本都同步读它，须在任何 WebView 宿主建起来之前装好。
+        ReaderEngineAssets.preload(),
         DebugLogService.instance.init(),
         // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时不采样、零开销。
         StatusMonitor.instance.init(),

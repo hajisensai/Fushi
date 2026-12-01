@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 章节 HTML 流水线里与插图有关的两件事：
 ///   1. 生成章节 HTML 时去掉 `<img>` 的 `loading` 属性（分页几何要计入每张插图的真实
@@ -10,10 +11,12 @@ import '../helpers/source_guard.dart';
 ///      `buildChapterHtmlBytes` 必须**无条件**带上这一步——不得按章节类型挑着跳过。
 ///   2. 预热下一章插图（承担不懒加载后的首开读图开销）有配额、跟随阅读方向。
 void main() {
-  final File webviewFile = File(
-    'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+  String webviewSrc() => readReaderSources(
+    dart: const <String>[
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    ],
+    engine: const <String>['install', 'wheel_paged'],
   );
-  String webviewSrc() => webviewFile.readAsStringSync();
 
   test('章节 HTML 流水线无条件去掉 <img> 的 loading 属性', () {
     final String facade = methodBody(

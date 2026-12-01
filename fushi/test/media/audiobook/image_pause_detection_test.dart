@@ -11,7 +11,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 /// 0.3）永不达阈值 → `onImageDetected` 永不回调 → 暂停永不发生（功能形同虚设）。
 /// 修法把检测挂到 `__fushiHighlight`：cue 推进到新句子时，用 `compareDocumentPosition`
 /// 判定上一句锚点（`__fushiPrevHighlight`）到当前句之间是否存在 `img/svg`，有则
-/// `callHandler('onImageDetected')`——离散翻页跳过整页插图也能确定性抓到。
+/// `fushiBridge.emit('onImageDetected')`——离散翻页跳过整页插图也能确定性抓到。
 ///
 /// 检测是 WebView 内 JS，真行为只能设备验证；此处锁定 JS 检测机制契约不被回退。
 void main() {
@@ -37,7 +37,7 @@ void main() {
     );
     expect(
       src,
-      contains("callHandler('onImageDetected')"),
+      contains("fushiBridge.emit('onImageDetected')"),
       reason: '检测到锚点间插图须通知 Dart 暂停',
     );
   });

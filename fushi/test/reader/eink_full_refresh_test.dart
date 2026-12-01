@@ -1,13 +1,13 @@
 // 墨水屏「每 N 页全刷」（拍板台 oF0jVdOTIE）：计数 / 方式选择 / 黑屏闪刷画布的行为，
 // 以及小说三种 view mode、漫画、根 Stack、Android 通道的接线。
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/reader_engine_sources.dart';
 
 class _FakeDevice implements EinkDeviceRefresher {
   _FakeDevice({required this.supported});
@@ -252,7 +252,8 @@ void main() {
   });
 
   group('接线', () {
-    String read(String path) => File(path).readAsStringSync();
+    String read(String path, {List<String> engine = const <String>[]}) =>
+        readReaderSources(dart: <String>[path], engine: engine);
 
     test('小说：分页 / VN 章内翻页、翻页跨章落定、连续滚过一屏各计一页', () {
       final String chrome = read(
@@ -280,12 +281,16 @@ void main() {
 
       final String webview = read(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        engine: const <String>['install', 'wheel_paged'],
       );
-      expect(webview, contains("handlerName: 'onEinkScrollPage'"));
+      expect(webview, contains('case ReaderEinkScrollPage():'));
 
-      final String js = read('lib/src/reader/reader_pagination_scripts.dart');
+      final String js = read(
+        'lib/src/reader/reader_pagination_scripts.dart',
+        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+      );
       expect(js, contains('this._noteEinkScroll(previous, position);'));
-      expect(js, contains("callHandler('onEinkScrollPage')"));
+      expect(js, contains("fushiBridge.emit('onEinkScrollPage')"));
     });
 
     test('漫画：只在真翻页处计，开章 / 切布局写 _pageNotifier 不计', () {

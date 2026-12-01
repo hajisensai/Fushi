@@ -1124,7 +1124,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 分页模式且「跨页句子」选了「读到页边就翻」（默认）。歌词模式正文脱开，不算。
   bool get _audiobookPageEdgeFollowActive =>
       !_lyricsMode &&
-      _settings?.viewMode == 'paginated' &&
+      _settings?.viewMode == ReaderViewMode.paginated &&
       ReaderFushiSource.instance.audiobookPageSplitFollow ==
           kAudiobookPageSplitPageEdge;
 
@@ -2406,7 +2406,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 文字领读刚生效：补报当前屏，只登记范围（屏幕不是用户翻到的，不挪音频）。
   void _adoptTextLeadsScreen() => _requestTextLeadsScreenReport(adopt: true);
 
-  /// 让 VN 引擎强制补报一次当前屏。[adopt] = 只登记范围（见
+  /// 让引擎强制补报一次当前屏（宿主契约方法，只有 VN 有「屏」；分页 / 连续显式不报，
+  /// 见 core.js `R.wholeDocumentSemantics`）。[adopt] = 只登记范围（见
   /// [AudiobookPlayerController.onReaderPageBounds] 的 `adoptOnly`）；恢复 / 跨章落定
   /// 的补报不是 adopt——那一屏是用户翻章 / 跳章落到的，音频要跟过去。
   void _requestTextLeadsScreenReport({required bool adopt}) {
@@ -2416,8 +2417,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       controller
           .evaluateJavascript(
             source:
-                'if(window.fushiReader&&typeof window.fushiReader'
-                '.reportTextLeadsScreenCues==="function")'
+                'if(window.fushiReader)'
                 'window.fushiReader.reportTextLeadsScreenCues(true,$adopt);',
           )
           .catchError((Object e, StackTrace s) {
@@ -2428,18 +2428,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   /// VN 引擎 `onTextLeadsScreenCues` 回调：当前屏句子首尾 → 控制器。
-  void _onTextLeadsScreenCues(List<dynamic> args) {
+  void _onTextLeadsScreenCues(ReaderTextLeadsScreenCues event) {
     final AudiobookPlayerController? ctrl = _audiobookController;
-    if (ctrl == null || !ctrl.textLeads || args.isEmpty) return;
+    if (ctrl == null || !ctrl.textLeads) return;
     // 进章 / 恢复位置期间 VN 可能先渲一屏过渡屏再落到目标屏：只认落定后的那一屏
     // （_onRestoreComplete 会强制补报），否则音频会先跳到过渡屏再跳回来。
     if (_restoreInFlight) return;
     final TextLeadsPageBounds? bounds = textLeadsBoundsFromPayload(
-      args[0]?.toString() ?? '',
+      event.payload,
       _cachedAllCues ?? const <AudioCue>[],
     );
-    final bool adoptOnly = args.length > 1 && args[1] == 'adopt';
-    unawaited(ctrl.onReaderPageBounds(bounds, adoptOnly: adoptOnly));
+    unawaited(ctrl.onReaderPageBounds(bounds, adoptOnly: event.adoptOnly));
   }
 }
 

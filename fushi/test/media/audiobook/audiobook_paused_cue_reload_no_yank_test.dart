@@ -13,7 +13,7 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 /// 往回翻，上一章 ch10 刚露一帧就被拉回 ch12，再往回翻落到插图章又被拉回——
 /// 插图位置永远翻不过去。
 ///
-/// 根因：每章文档载入 `_injectAudiobookBridge` 都会 `setChapterCues(allCues)`，而
+/// 根因：每章文档载入 `_prepareAudiobookBridge` 都会 `setChapterCues(allCues)`，而
 /// 它先把 `_currentCue` 清空、`_currentCueIndex = -1` 再按位置重算——同一句被判成
 /// 「cue 变了」，走变更分支：清掉手动翻页护栏、无视暂停直接 `_maybeEmitCrossChapter`。
 /// 换 cue 列表不是音频推进，不得借此发跨章。
