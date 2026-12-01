@@ -4,6 +4,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/storage_write_access.dart';
 import '../ratchet.dart';
 
@@ -74,7 +75,7 @@ bool _isClass(InterfaceElement? element, String name, String library) =>
 const Set<String> _productOpens = <String>{'open', 'openFile', 'openExecutor'};
 const Set<String> _testOpens = <String>{'new', 'atFile', 'forTesting'};
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   final List<RuleSite> sites = <RuleSite>[];
 
   /// 已经按实参判过的构造名（`InstanceCreationExpression` / 点简写里的那一个），
