@@ -10,6 +10,7 @@ import 'rules/preferences_via_prefs_core.dart';
 import 'rules/process_entry_claims_scratch_session.dart';
 import 'rules/pure_dart_package_imports.dart';
 import 'rules/raw_pref_access.dart';
+import 'rules/reader_position_single_writer.dart';
 import 'rules/remote_json_parse.dart';
 import 'rules/seek_landing_guess.dart';
 import 'rules/storage_write_access.dart';
@@ -33,5 +34,6 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   StorageWriteAccessRule(),
   OpsGateReadsRule(),
   RawPrefAccessRule(),
+  ReaderPositionSingleWriter(),
   TreeBytesViaStorageWalk(),
 ];

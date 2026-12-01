@@ -577,7 +577,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (!mounted || _lyricsMode) return;
     final InAppWebViewController? controller = _controller;
     if (controller == null || !_readerContentReady || cue == null) return;
-    _reanchorClearedAt = DateTime.now();
+    _dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));
     // 放飞的高亮必须接住错误：WebView 正在销毁 / 换文档时 evaluateJavascript 会抛，
     // 裸调就是一条未处理的异步错误（BUG-4811 的第四处，c04 没收的那一处）。
     unawaited(

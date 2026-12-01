@@ -10,6 +10,7 @@ import 'preferences_via_prefs_core.dart';
 import 'process_entry_claims_scratch_session.dart';
 import 'pure_dart_package_imports.dart';
 import 'raw_pref_access.dart';
+import 'reader_position_single_writer.dart';
 import 'remote_json_parse.dart';
 import 'seek_landing_guess.dart';
 import 'storage_write_access.dart';
@@ -33,5 +34,6 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   StorageWriteAccessLedger.ledger,
   OpsGateReads.ledger,
   RawPrefAccessLedger.ledger,
+  ReaderPositionWriters.ledger,
   TreeBytesWalks.ledger,
 ];

@@ -72,10 +72,7 @@ void main() {
   });
 
   test('_beginNavigation 在 loadUrl 前清旧 pending 并绑定本次代际', () {
-    final String body = slice(
-      'void _beginNavigation({',
-      '_startContentReadyTimeout();',
-    );
+    final String body = slice('void _beginNavigation({', '_rebuild(() {});');
     expect(
       body,
       contains('_preciseLocateQueue.clear();'),
@@ -95,6 +92,11 @@ void main() {
       body,
       contains('generation: _navigateGeneration,'),
       reason: '本次 pending 必须绑定已经递增的 _navigateGeneration',
+    );
+    expect(
+      body.indexOf('_preciseLocateQueue.replace('),
+      greaterThan(body.indexOf('NavigationStarted(')),
+      reason: '绑定的必须是位置机递增之后的代际',
     );
 
     final String navigate = slice(
@@ -142,9 +144,14 @@ void main() {
     final String body = slice('void dispose() {', 'super.dispose();');
     expect(
       body,
-      contains('_failNavigation();'),
+      contains('_abandonNavigation(RestoreAbandonCause.disposed);'),
       reason: 'dispose 必须立即 complete(false) 并清 pending，不能让搜索回调挂到超时',
     );
+    // 销毁也是位置机的一个失败结局：RestoreFailed → _onRestoreFailed →
+    // _unwindNavigation（放行等待方 + 清 pending）。
+    final String unwind = slice('void _unwindNavigation() {', '\n  }\n');
+    expect(unwind, contains('_preciseLocateQueue.clear();'));
+    expect(unwind, contains('completer.complete(false);'));
   });
 
   test(
@@ -152,7 +159,7 @@ void main() {
     () {
       // 非连续（分页/VN）：章节 restore 完成即已分页 snap，直接应用。
       final String restore = slice(
-        'void _onRestoreComplete() {',
+        'void _onRestoreComplete({required bool revealed}) {',
         '_startProgressPoll();',
       );
       final int reanchorIdx = restore.indexOf(
