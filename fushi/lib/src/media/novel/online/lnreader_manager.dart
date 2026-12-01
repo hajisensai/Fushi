@@ -213,6 +213,14 @@ class LnReaderManager extends ChangeNotifier
           if (hasUpdate(entry.raw)) entry,
       ];
 
+  /// 同一个插件出现在多个仓库时取目录里的最后一条（LNReader 没有整数版本号可比；
+  /// 与以前 ops `ext install` 的取法相同）。
+  @override
+  ExtensionCatalogEntry<LnReaderRepoPlugin>? installCandidate(String id) =>
+      extensionCatalog
+          .where((ExtensionCatalogEntry<LnReaderRepoPlugin> e) => e.id == id)
+          .lastOrNull;
+
   /// 已登记的仓库。
   List<LnReaderStore> get stores => _stores;
 

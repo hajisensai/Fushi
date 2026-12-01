@@ -149,12 +149,17 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
     }
   }
 
+  /// 占用由 [MihonManager.prepareStoreInstall] 在入口原子地拿、提案走到 commit /
+  /// discard 才放（跨页面重建与导航，签名确认框期间也一直占着）；这里不另外占。
+  /// 连点时第二下撞上占用（[ExtensionBusyException]）静默忽略：第一下的流程还在走。
   Future<void> _install(MihonAvailableExtension extension) async {
     try {
       final MihonInstallProposal proposal = await _manager!.prepareStoreInstall(
         extension,
       );
       await _confirmAndInstall(proposal);
+    } on ExtensionBusyException {
+      return;
     } catch (error) {
       if (mounted) {
         unawaited(
@@ -166,21 +171,6 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
         );
       }
     }
-  }
-
-  void _runExtensionAction(
-    MihonAvailableExtension extension,
-    Future<void> Function() action,
-  ) {
-    final String packageName = extension.packageName;
-    if (!_manager!.tryBeginExtensionAction(packageName)) return;
-    unawaited(() async {
-      try {
-        await action();
-      } finally {
-        _manager!.endExtensionAction(packageName);
-      }
-    }());
   }
 
   /// 「装之前先看看这个源有什么漫画」。
@@ -210,6 +200,9 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
       // keep 时落地的文件留给 commitInstall 复用，只清运行时缓存与崩溃标记。
       await _manager!.endPreview(started, keep: install);
       if (install) await _confirmAndInstall(started.proposal);
+    } on ExtensionBusyException {
+      // 同 [_install]：连点撞上占用，第一下的流程还在走。
+      return;
     } catch (error) {
       final MihonPreviewSession? pending = session;
       if (pending != null) {
@@ -345,6 +338,12 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
       await _manager!.commitInstall(proposal, trustSigner: true);
       return true;
     } catch (error) {
+      // commit 失败提案就作废了（占用已由 commit 放掉），`tmp/` 里的包当场删。
+      try {
+        await _manager!.discardProposal(proposal);
+      } on Object {
+        // 删不掉只是留个残骸，下次启动会清；别盖住真正的错误。
+      }
       if (mounted) {
         unawaited(
           showErrorDetails(
@@ -433,13 +432,11 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
       installed: row,
       busy: busy,
       showPreview: row == null,
-      onInstall: busy
-          ? null
-          : () => _runExtensionAction(extension, () => _install(extension)),
+      onInstall: busy ? null : () => unawaited(_install(extension)),
       // 只对未安装的开放：Android 的 native install 会覆盖 exts/ 里同包名的
       // 文件，对已装扩展预览等于拿未确认的版本顶掉用户正在用的那份。
       onPreview: row == null && !busy
-          ? () => _runExtensionAction(extension, () => _preview(extension))
+          ? () => unawaited(_preview(extension))
           : null,
       onUninstall: row == null ? null : () => unawaited(_uninstall(row)),
       onEnabledChanged: row == null

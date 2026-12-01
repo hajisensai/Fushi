@@ -471,8 +471,10 @@ class _BlockingActionManager extends MihonManager {
   int prepareCalls = 0;
   Completer<MihonInstallProposal> _pending = Completer<MihonInstallProposal>();
 
+  // 只替换占用之后的下载 + 校验：占用仍由真实的 prepareStoreInstall 在入口拿，
+  // 连点 / 离开再进时按钮的禁用态走的是生产路径。
   @override
-  Future<MihonInstallProposal> prepareStoreInstall(
+  Future<MihonInstallProposal> stageStoreInstall(
     MihonAvailableExtension extension,
   ) {
     prepareCalls++;

@@ -357,92 +357,63 @@ class _OnlineCtl {
     final bool withAvailable = call.optBool('available') ?? false;
     final String? query = call.optString('query')?.toLowerCase();
     final String? lang = call.optString('lang')?.toLowerCase();
-    bool matches(String name, String id, String language) =>
+    bool matches(String name, String id, String languageKey) =>
         (query == null ||
             name.toLowerCase().contains(query) ||
             id.toLowerCase().contains(query)) &&
-        (lang == null || language.toLowerCase().split(',').contains(lang));
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final Set<String> updatable = <String>{
-        for (final LnReaderRepoPlugin p in manager.available)
-          if (manager.hasUpdate(p)) p.id,
-      };
-      return <String, Object?>{
-        'kind': kind.name,
-        'installed': <Map<String, Object?>>[
-          for (final LnReaderInstalledPlugin p in manager.installed)
-            if (matches(p.name, p.id, p.lang))
-              <String, Object?>{
-                'id': p.id,
-                'name': p.name,
-                'version': p.version,
-                'lang': p.lang,
-                'site': p.site,
-                'enabled': p.enabled,
-                'hasUpdate': updatable.contains(p.id),
-              },
-        ],
-        if (withAvailable)
-          'available': <Map<String, Object?>>[
-            for (final LnReaderRepoPlugin p in manager.available)
-              if (matches(p.name, p.id, p.lang))
-                <String, Object?>{
-                  'id': p.id,
-                  'name': p.name,
-                  'version': p.version,
-                  'lang': p.lang,
-                  'site': p.site,
-                  'repo': p.storeUrl,
-                  'installed': manager.installedById(p.id) != null,
-                  'downloads': p.downloadCount,
-                },
-          ],
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
-    final Map<String, MihonExtensionUpdate> updates =
-        <String, MihonExtensionUpdate>{
-          for (final MihonExtensionUpdate u in mihonExtensionUpdates(
-            available: manager.available,
-            installed: manager.installed,
-          ))
-            u.packageName: u,
+        (lang == null || languageKey.split(',').contains(lang));
+    // 只经宿主契约：installed / available / hasUpdate 一律由 installedExtensions、
+    // extensionCatalog、extensionUpdates 派生——「有更新」与扩展页角标、一键更新、
+    // 更新提醒同一判据，契约改了这里跟着变。宿主专属的字段（Mihon 的 lib 版本、
+    // 仓库错误）从条目的 raw / 宿主能力补，wire 只增不改。
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final Map<String, ExtensionCatalogEntry<Object?>> updates =
+        <String, ExtensionCatalogEntry<Object?>>{
+          for (final ExtensionCatalogEntry<Object?> u in host.extensionUpdates)
+            u.id: u,
         };
-    final Set<String> installedPackages = <String>{
-      for (final MangaExtensionRow row in manager.installed) row.packageName,
+    final Set<String> installedIds = <String>{
+      for (final InstalledExtensionEntry<Object?> e in host.installedExtensions)
+        e.id,
     };
     return <String, Object?>{
       'kind': kind.name,
-      'error': manager.error,
+      if (host case MihonManager(:final String? error)) 'error': error,
       'installed': <Map<String, Object?>>[
-        for (final MangaExtensionRow row in manager.installed)
-          if (matches(row.name, row.packageName, row.language))
+        for (final InstalledExtensionEntry<Object?> e
+            in host.installedExtensions)
+          if (matches(e.name, e.id, e.languageKey))
             <String, Object?>{
-              'id': row.packageName,
-              'name': row.name,
-              'version': row.versionName,
-              'lang': row.language,
-              'lib': row.libVersion,
-              'enabled': row.enabled,
-              'hasUpdate': updates.containsKey(row.packageName),
-              if (updates[row.packageName] case final MihonExtensionUpdate u)
-                'updateVersion': u.available.versionName,
+              'id': e.id,
+              'name': e.name,
+              'version': e.version,
+              'lang': e.language,
+              'site': e.site,
+              if (e.raw case MangaExtensionRow(:final String libVersion))
+                'lib': libVersion,
+              'enabled': e.enabled,
+              'hasUpdate': updates.containsKey(e.id),
+              if (updates[e.id] case final ExtensionCatalogEntry<Object?> u)
+                'updateVersion': u.version,
             },
       ],
       if (withAvailable)
         'available': <Map<String, Object?>>[
-          for (final MihonAvailableExtension e in manager.available)
-            if (matches(e.name, e.packageName, e.language))
+          for (final ExtensionCatalogEntry<Object?> e in host.extensionCatalog)
+            if (matches(e.name, e.id, e.languageKey))
               <String, Object?>{
-                'id': e.packageName,
+                'id': e.id,
                 'name': e.name,
-                'version': e.versionName,
+                'version': e.version,
                 'lang': e.language,
-                'lib': e.libVersion,
-                'nsfw': e.contentWarning > 0,
+                'site': e.site,
+                if (e.raw case MihonAvailableExtension(
+                  :final String libVersion,
+                ))
+                  'lib': libVersion,
+                'nsfw': e.nsfw,
                 'repo': e.storeUrl,
-                'installed': installedPackages.contains(e.packageName),
+                'installed': installedIds.contains(e.id),
                 'downloads': e.downloadCount,
               },
         ],
@@ -452,51 +423,55 @@ class _OnlineCtl {
   Future<Object?> installExtension(CtlCall call) async {
     final OnlineCtlKind kind = _kind(call);
     final String id = call.requireString('id');
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderRepoPlugin plugin = _lnReaderAvailable(manager, id);
-      await _hostErrors(() => manager.install(plugin));
-      return <String, Object?>{
-        'kind': kind.name,
-        'id': id,
-        'version': plugin.version,
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
-    final MihonAvailableExtension target = _mihonAvailable(manager, id);
-    if (!manager.tryBeginExtensionAction(id)) {
-      throw CtlFailure.conflict('$id 正在安装或卸载');
-    }
-    try {
-      // 与扩展页 `_install` 同一条：下载 + 校验 → 签名确认 → commit。签名确认在
-      // CLI 上是显式的 `trustSigner`：没信任过的签名不替用户点「信任」。
-      final MihonInstallProposal proposal = await _mihonErrors(
-        () => manager.prepareStoreInstall(target),
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final ExtensionCatalogEntry<Object?>? target = host.installCandidate(id);
+    if (target == null) {
+      throw CtlFailure.notFound(
+        '仓库目录里没有扩展 $id（先 `ext repo sync --kind ${kind.name}`）',
       );
-      final bool trust = call.optBool('trustSigner') ?? false;
-      if (!proposal.signerTrusted && !trust) {
-        await manager.discardProposal(proposal);
-        throw CtlFailure.rejected(
-          '签名者尚未受信任（${proposal.inspection.name}，SHA-256 '
-          '${proposal.inspection.signerSha256}）；核对后加 --trust-signer 重试',
+    }
+    // 按宿主的安装能力分派（契约的 sealed 子类型），不看 kind。占用由宿主入口
+    // 原子地拿，被占时抛 ExtensionBusyException → 409。
+    switch (host) {
+      case DirectInstallSourceHost<Object?, Object?>():
+        await _hostErrors(() => host.install(target.raw));
+        return <String, Object?>{
+          'kind': kind.name,
+          'id': id,
+          'version': target.version,
+        };
+      case VerifiedInstallSourceHost<
+        Object?,
+        Object?,
+        VerifiedInstallProposal
+      >():
+        // 与扩展页 `_install` 同一条：下载 + 校验 → 签名确认 → commit。签名确认在
+        // CLI 上是显式的 `trustSigner`：没信任过的签名不替用户点「信任」。
+        final VerifiedInstallProposal proposal = await _hostErrors(
+          () => host.prepareStoreInstall(target.raw),
         );
-      }
-      try {
-        await _mihonErrors(
-          () => manager.commitInstall(proposal, trustSigner: trust),
-        );
-      } on Object {
-        await manager.discardProposal(proposal);
-        rethrow;
-      }
-      return <String, Object?>{
-        'kind': kind.name,
-        'id': id,
-        'version': proposal.inspection.versionName,
-        'signer': proposal.inspection.signerSha256,
-      };
-    } finally {
-      manager.endExtensionAction(id);
+        final bool trust = call.optBool('trustSigner') ?? false;
+        if (!proposal.signerTrusted && !trust) {
+          await host.discardProposal(proposal);
+          throw CtlFailure.rejected(
+            '签名者尚未受信任（${proposal.extensionName}，SHA-256 '
+            '${proposal.signerSha256}）；核对后加 --trust-signer 重试',
+          );
+        }
+        try {
+          await _hostErrors(
+            () => host.commitInstall(proposal, trustSigner: trust),
+          );
+        } on Object {
+          await host.discardProposal(proposal);
+          rethrow;
+        }
+        return <String, Object?>{
+          'kind': kind.name,
+          'id': id,
+          'version': proposal.version,
+          'signer': proposal.signerSha256,
+        };
     }
   }
 
@@ -544,33 +519,6 @@ class _OnlineCtl {
       () => host.uninstallExtension(extension.raw, clearData: clearData),
     );
     return null;
-  }
-
-  LnReaderRepoPlugin _lnReaderAvailable(LnReaderManager manager, String id) {
-    final LnReaderRepoPlugin? plugin = manager.available
-        .where((LnReaderRepoPlugin p) => p.id == id)
-        .lastOrNull;
-    if (plugin == null) {
-      throw CtlFailure.notFound(
-        '仓库目录里没有插件 $id（先 `ext repo sync --kind novel`）',
-      );
-    }
-    return plugin;
-  }
-
-  /// 同包多仓库时取版本最高的那条（与「有更新」角标同一口径）。
-  MihonAvailableExtension _mihonAvailable(MihonManager manager, String id) {
-    MihonAvailableExtension? best;
-    for (final MihonAvailableExtension e in manager.available) {
-      if (e.packageName != id) continue;
-      if (best == null || e.extensionVersionCode > best.extensionVersionCode) {
-        best = e;
-      }
-    }
-    if (best == null) {
-      throw CtlFailure.notFound('仓库目录里没有扩展 $id（先 `ext repo sync`，或检查 --kind）');
-    }
-    return best;
   }
 
   /// Mihon 运行时错误（稳定错误码）转成 422，别让它们变成 500。

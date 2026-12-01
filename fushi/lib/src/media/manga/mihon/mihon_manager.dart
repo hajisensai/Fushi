@@ -209,16 +209,48 @@ class MihonManager extends ChangeNotifier
           mihonCatalogEntry(update.available),
       ];
 
-  /// Claims a package for the complete user-facing preview/install flow.
-  /// This survives page rebuilds and navigation while a dialog is open.
+  @override
+  ExtensionCatalogEntry<MihonAvailableExtension>? installCandidate(String id) {
+    // 同包多仓库时取 versionCode 最高的那条（与「有更新」角标同一口径）；同分取
+    // 先出现的。
+    ExtensionCatalogEntry<MihonAvailableExtension>? best;
+    for (final ExtensionCatalogEntry<MihonAvailableExtension> entry
+        in extensionCatalog) {
+      if (entry.id != id) continue;
+      if (best == null ||
+          entry.raw.extensionVersionCode > best.raw.extensionVersionCode) {
+        best = entry;
+      }
+    }
+    return best;
+  }
+
+  /// 占住一个扩展（安装 / 预览 / 卸载共用这一把）。占用在宿主的入口里原子地拿
+  /// （[prepareStoreInstall]、[prepareLocalInstall]、[uninstallExtension]、
+  /// [installMany]），调用方不另外占用；跨页面重建与导航都保留（签名确认框、
+  /// 试用预览期间一直占着）。测试用它摆出「正被占着」。
+  @visibleForTesting
   bool tryBeginExtensionAction(String packageName) {
     if (!_extensionActionPackages.add(packageName)) return false;
     _notify();
     return true;
   }
 
+  @visibleForTesting
   void endExtensionAction(String packageName) {
     if (_extensionActionPackages.remove(packageName)) _notify();
+  }
+
+  /// 单条安装提案 → 它占着的包名。提案由 [prepareStoreInstall] /
+  /// [prepareLocalInstall] 产出时占住，[commitInstall] / [discardProposal] /
+  /// [endPreview]（放弃）释放。批量安装 [installMany] 自己占、自己放，它的提案
+  /// 不进这里。
+  final Map<MihonInstallProposal, String> _proposalClaims =
+      Map<MihonInstallProposal, String>.identity();
+
+  void _releaseProposal(MihonInstallProposal proposal) {
+    final String? packageName = _proposalClaims.remove(proposal);
+    if (packageName != null) endExtensionAction(packageName);
   }
 
   /// Desktop window close ends in a process-level fast exit, so ordinary
@@ -559,8 +591,32 @@ class MihonManager extends ChangeNotifier
     await reload();
   }
 
+  /// 下载并校验一条仓库扩展，产出安装提案（占用见 [VerifiedInstallSourceHost]）：
+  /// 入口同步段里原子地占住包名，被占时抛 [ExtensionBusyException]、什么都不下；
+  /// 准备失败当场释放，成功则一直占到 [commitInstall] / [discardProposal]。
   @override
   Future<MihonInstallProposal> prepareStoreInstall(
+    MihonAvailableExtension extension,
+  ) async {
+    final String packageName = extension.packageName;
+    if (!tryBeginExtensionAction(packageName)) {
+      throw ExtensionBusyException(packageName);
+    }
+    try {
+      final MihonInstallProposal proposal = await stageStoreInstall(extension);
+      _proposalClaims[proposal] = packageName;
+      return proposal;
+    } catch (_) {
+      endExtensionAction(packageName);
+      rethrow;
+    }
+  }
+
+  /// [prepareStoreInstall] 占住包名之后的实际工作：重解析索引、下载、校验。不碰
+  /// 占用，只给 [prepareStoreInstall] 调（测试替身覆写它来卡住「准备中」）。
+  @protected
+  @visibleForOverriding
+  Future<MihonInstallProposal> stageStoreInstall(
     MihonAvailableExtension extension,
   ) async {
     final MangaExtensionStoreRow? store = stores
@@ -680,7 +736,19 @@ class MihonManager extends ChangeNotifier
         'Extension APK exceeds the 100 MiB limit',
       );
     }
-    return _prepareInstallBytes(await file.readAsBytes());
+    final MihonInstallProposal proposal = await _prepareInstallBytes(
+      await file.readAsBytes(),
+    );
+    // 本地包的包名要拆开才知道，占用在校验完拿（与 [prepareStoreInstall] 同一
+    // 语义：占到 commit / discard）。被占着时把刚落地的文件删掉再抛。
+    final String packageName = proposal.inspection.packageName;
+    if (!tryBeginExtensionAction(packageName)) {
+      final File temp = File(proposal.tempPath);
+      if (await temp.exists()) await temp.delete();
+      throw ExtensionBusyException(packageName);
+    }
+    _proposalClaims[proposal] = packageName;
+    return proposal;
   }
 
   Future<MihonInstallProposal> _prepareInstallBytes(
@@ -785,11 +853,29 @@ class MihonManager extends ChangeNotifier
     }
   }
 
+  /// 落地安装提案。无论成败都释放提案占着的扩展（失败后提案作废：要重试得重新
+  /// [prepareStoreInstall]）；失败时 `tmp/` 里的包由调用方 [discardProposal] 删。
   @override
   Future<void> commitInstall(
     MihonInstallProposal proposal, {
     required bool trustSigner,
     bool invalidateRuntime = true,
+  }) async {
+    try {
+      await _commitInstall(
+        proposal,
+        trustSigner: trustSigner,
+        invalidateRuntime: invalidateRuntime,
+      );
+    } finally {
+      _releaseProposal(proposal);
+    }
+  }
+
+  Future<void> _commitInstall(
+    MihonInstallProposal proposal, {
+    required bool trustSigner,
+    required bool invalidateRuntime,
   }) async {
     final String signer = _normalizeFingerprint(
       proposal.inspection.signerSha256,
@@ -1163,10 +1249,16 @@ class MihonManager extends ChangeNotifier
   /// [prepareStoreInstall] / [prepareLocalInstall] 成功后 APK 已经落在 `tmp/`，
   /// 用户在签名确认框点取消时那份文件就没人认领了（最大 100 MiB）。
   /// [_clearStagedApks] 会在下次启动兜底，但当场删掉才是对的。
+  ///
+  /// 同时释放提案占着的扩展（删文件失败也放）。
   @override
   Future<void> discardProposal(MihonInstallProposal proposal) async {
-    final File temp = File(proposal.tempPath);
-    if (await temp.exists()) await temp.delete();
+    try {
+      final File temp = File(proposal.tempPath);
+      if (await temp.exists()) await temp.delete();
+    } finally {
+      _releaseProposal(proposal);
+    }
   }
 
   /// 开一次「装之前先看看这个源有什么漫画」的试用预览。
@@ -1259,9 +1351,16 @@ class MihonManager extends ChangeNotifier
         await _clearPreviewMarker();
         return;
       }
-      await _guarded(
-        () => _discardPreview(packageName, tempPath: session.proposal.tempPath),
-      );
+      try {
+        await _guarded(
+          () =>
+              _discardPreview(packageName, tempPath: session.proposal.tempPath),
+        );
+      } finally {
+        // 放弃 = 提案作废（文件已删），释放它占着的扩展；keep 时提案还要去
+        // commit，占用留给 commit / discard 放。
+        _releaseProposal(session.proposal);
+      }
     } finally {
       if (_activePreviewPackage == packageName) {
         _activePreviewPackage = null;
@@ -1745,7 +1844,7 @@ class MihonManager extends ChangeNotifier
 }
 
 @immutable
-class MihonInstallProposal {
+class MihonInstallProposal implements VerifiedInstallProposal {
   const MihonInstallProposal({
     required this.tempPath,
     required this.apkSha256,
@@ -1760,7 +1859,17 @@ class MihonInstallProposal {
   final MihonExtensionInspection inspection;
   final MihonAvailableExtension? expected;
   final MangaExtensionRow? current;
+  @override
   final bool signerTrusted;
+
+  @override
+  String get extensionName => inspection.name;
+
+  @override
+  String get version => inspection.versionName;
+
+  @override
+  String get signerSha256 => inspection.signerSha256;
 }
 
 /// 一次进行中的扩展试用预览。

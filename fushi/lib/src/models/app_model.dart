@@ -8833,36 +8833,44 @@ class AppModel
   ///
   /// manager 握着这一代的连接（三张扩展表的读写全走它）：随这一代销毁，下一代按新连接
   /// 懒建；共用的运行时（[_sharedMihonRuntime]）是进程级的，不跟着换。
-  late final OwnedSlot<MihonManager> _mihonManagerSlot =
-      OwnedSlot<MihonManager>(
-        'mihonManager',
-        (MihonManager manager) => manager.dispose(),
+  late final OnlineHostSlot<MihonManager> _mihonManagerSlot =
+      OnlineHostSlot<MihonManager>(
+        label: 'mihonManager',
+        runtime: OnlineHostRuntime.mihon,
+        usage: _onlineHostUsage,
+        close: (MihonManager manager) => manager.dispose(),
       );
   MihonManager? get _mihonManager => _mihonManagerSlot.valueOrNull;
-  MihonManager get mihonManager {
-    _onlineHostUsage.markInUse(OnlineHostRuntime.mihon);
-    return _mihonManagerOf(MihonMediaKind.manga);
-  }
+  MihonManager get mihonManager => _mihonManagerOf(
+    MihonMediaKind.manga,
+    access: OnlineHostAccess.userFacing,
+  );
 
-  /// [kind] 这个生态的 manager：没有就在当前这一代上建一个并登记。
-  MihonManager _mihonManagerOf(MihonMediaKind kind) => switch (kind) {
+  /// [kind] 这个生态的 manager：没有就在当前这一代上建一个并登记。[access] 见
+  /// [OnlineHostAccess]：用户侧取即标 Mihon 运行时在用。
+  MihonManager _mihonManagerOf(
+    MihonMediaKind kind, {
+    required OnlineHostAccess access,
+  }) => switch (kind) {
     MihonMediaKind.manga => _mihonManagerSlot,
     MihonMediaKind.anime => _animeMihonManagerSlot,
-  }.obtain(_ownerScope, () => _createMihonManager(kind));
+  }.obtain(_ownerScope, () => _createMihonManager(kind), access: access);
 
   /// 视频（Aniyomi）扩展的 manager：与 [mihonManager] 共用同一个运行时，只是
   /// 三张扩展表按 `media_kind` 分片、默认仓库不同、根目录不同（`mihon_anime/`，
   /// 扩展 APK / 暂存 / 封面缓存各自独立，删一边的缓存不波及另一边）。
-  late final OwnedSlot<MihonManager> _animeMihonManagerSlot =
-      OwnedSlot<MihonManager>(
-        'animeMihonManager',
-        (MihonManager manager) => manager.dispose(),
+  late final OnlineHostSlot<MihonManager> _animeMihonManagerSlot =
+      OnlineHostSlot<MihonManager>(
+        label: 'animeMihonManager',
+        runtime: OnlineHostRuntime.mihon,
+        usage: _onlineHostUsage,
+        close: (MihonManager manager) => manager.dispose(),
       );
   MihonManager? get _animeMihonManager => _animeMihonManagerSlot.valueOrNull;
-  MihonManager get animeMihonManager {
-    _onlineHostUsage.markInUse(OnlineHostRuntime.mihon);
-    return _mihonManagerOf(MihonMediaKind.anime);
-  }
+  MihonManager get animeMihonManager => _mihonManagerOf(
+    MihonMediaKind.anime,
+    access: OnlineHostAccess.userFacing,
+  );
 
   /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
   /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
@@ -8883,11 +8891,10 @@ class AppModel
 
   /// 扩展后台自动更新的「在用」判据，按宿主运行时登记（见 [OnlineHostUsage]）。
   ///
-  /// 宿主的公开 getter（[mihonManager] / [animeMihonManager] 标 Mihon 运行时，
-  /// [lnReaderManager] 标 LNReader 运行时）只在在线源相关的地方被取：在线源页、
-  /// 扩展页、在线阅读 / 播放 / 章节下载、全局搜索、桌面 ctl 在线路由。后台检查
-  /// 自己取宿主走登记表的 `obtainForUpdateCheck`（直接 obtain 槽位），不经公开
-  /// getter，不会把自己判成「在用」。
+  /// 宿主都装在 [OnlineHostSlot] 里，取宿主必须带 [OnlineHostAccess]：公开 getter
+  /// （[mihonManager] / [animeMihonManager] / [lnReaderManager]，只在在线源相关的
+  /// 地方被取）带 `userFacing`，取即标在用；登记表的 `obtainForUpdateCheck` 带
+  /// `updateCheck`，后台检查不会把自己判成「在用」。
   final OnlineHostUsage _onlineHostUsage = OnlineHostUsage();
 
   /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
@@ -8920,7 +8927,10 @@ class AppModel
       mediaKind: kind.dbValue,
     );
     if (installed.isEmpty) return null;
-    final MihonManager manager = _mihonManagerOf(kind);
+    final MihonManager manager = _mihonManagerOf(
+      kind,
+      access: OnlineHostAccess.updateCheck,
+    );
     // 构造时已经起了 initialise（读库 + 拉索引）；等它完成再比版本，否则
     // installed 还是空表。
     await manager.initialise();
@@ -8956,8 +8966,10 @@ class AppModel
     if (!mihonExtensionAutoUpdate || !isNovelOnlineSourcesAvailable) {
       return null;
     }
-    // 直接 obtain 槽位，不经公开 getter：后台检查不能把自己判成「在用」。
-    final LnReaderManager manager = _obtainLnReaderManager();
+    // 后台检查不能把自己判成「在用」。
+    final LnReaderManager manager = _obtainLnReaderManager(
+      access: OnlineHostAccess.updateCheck,
+    );
     await manager.initialise();
     return manager.installed.isEmpty ? null : manager;
   }
@@ -9050,18 +9062,23 @@ class AppModel
   /// 小说在线源（LNReader 插件）管理器。按首次访问懒建，只有进入书的「导入」
   /// 视图在线源三段才会碰；插件运行时（headless WebView）更要等第一次真正调用
   /// 插件才起。平台门在 [isNovelOnlineSourcesAvailable]，没过门的平台别来取。
-  late final OwnedSlot<LnReaderManager> _lnReaderManagerSlot =
-      OwnedSlot<LnReaderManager>(
-        'lnReaderManager',
-        (LnReaderManager manager) => manager.dispose(),
+  late final OnlineHostSlot<LnReaderManager> _lnReaderManagerSlot =
+      OnlineHostSlot<LnReaderManager>(
+        label: 'lnReaderManager',
+        runtime: OnlineHostRuntime.lnReader,
+        usage: _onlineHostUsage,
+        close: (LnReaderManager manager) => manager.dispose(),
       );
-  LnReaderManager get lnReaderManager {
-    _onlineHostUsage.markInUse(OnlineHostRuntime.lnReader);
-    return _obtainLnReaderManager();
-  }
+  LnReaderManager get lnReaderManager =>
+      _obtainLnReaderManager(access: OnlineHostAccess.userFacing);
 
-  LnReaderManager _obtainLnReaderManager() =>
-      _lnReaderManagerSlot.obtain(_processLifetime, _createLnReaderManager);
+  /// [access] 见 [OnlineHostAccess]：用户侧取即标 LNReader 运行时在用。
+  LnReaderManager _obtainLnReaderManager({required OnlineHostAccess access}) =>
+      _lnReaderManagerSlot.obtain(
+        _processLifetime,
+        _createLnReaderManager,
+        access: access,
+      );
 
   LnReaderManager _createLnReaderManager() {
     late final LnReaderManager manager;

@@ -153,42 +153,228 @@ void main() {
     }
   });
 
-  test('宿主公开 getter 都标记自己的运行时「在用」，后台检查不经公开 getter 取宿主', () {
-    // 复审 high：「在用」以前只有 Mihon 的 getter 写，只读在线小说时自动更新照样
-    // 卸掉正在用的插件。
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
-    ).readAsStringSync();
-    const Map<String, String> getters = <String, String>{
-      'MihonManager get mihonManager {': 'OnlineHostRuntime.mihon',
-      'MihonManager get animeMihonManager {': 'OnlineHostRuntime.mihon',
-      'LnReaderManager get lnReaderManager {': 'OnlineHostRuntime.lnReader',
-    };
-    for (final MapEntry<String, String> getter in getters.entries) {
-      final int at = appModel.indexOf(getter.key);
-      expect(at, isNot(-1), reason: '${getter.key} 不见了（或改成了表达式体）');
-      final String body = appModel.substring(at, appModel.indexOf('}', at));
-      expect(
-        body,
-        contains('_onlineHostUsage.markInUse(${getter.value})'),
-        reason: '${getter.key} 没标记 ${getter.value} 在用',
-      );
+  // ── 「在用」登记：取宿主与标在用是同一步（OnlineHostSlot） ──────────────────
+  //
+  // 复审 high：「在用」以前只有 Mihon 的 getter 写，只读在线小说时自动更新照样卸掉
+  // 正在用的插件。第一轮改成每个公开 getter 自己调 markInUse、守卫写死三个 getter
+  // 名——复审实测再加一个不标记的 getter，守卫照绿。现在宿主只能装在
+  // `OnlineHostSlot` 里、取宿主必须显式带 `OnlineHostAccess`（编译期强制），守卫
+  // 按位置判：`OnlineHostAccess.updateCheck` 只许出现在登记表引用的后台实现里。
+
+  /// 去掉 `//` 注释（含 `///`），只看代码。
+  String stripComments(String source) =>
+      source.replaceAll(RegExp(r'//[^\n]*'), '');
+
+  /// [source] 里实现了宿主契约的类名。
+  Set<String> hostClassNames(String source) => <String>{
+    for (final Match m in RegExp(
+      r'class\s+(\w+)[^{]*\bimplements\s+(?:DirectInstall|VerifiedInstall)SourceHost<',
+    ).allMatches(source))
+      m.group(1)!,
+  };
+
+  /// 从 [from]（一个 `{` 的位置）起配平花括号，返回闭合 `}` 之后的位置。
+  int closeBrace(String source, int from) {
+    int depth = 0;
+    for (int i = from; i < source.length; i++) {
+      final String c = source[i];
+      if (c == '{') depth++;
+      if (c == '}' && --depth == 0) return i + 1;
     }
-    final int start = appModel.indexOf('get _extensionHostsForUpdateCheck');
-    final String registry = appModel.substring(
+    return source.length;
+  }
+
+  /// 成员 [name] 的声明区间（块体到配平的 `}`，表达式体到 `;`）。
+  (int, int)? memberRange(String source, String name) {
+    final Match? decl = RegExp(
+      '^  (?=[^ \\n])[^\\n]*\\b$name\\s*(?:\\([^)]*\\))?\\s*(?:async\\s*)?(\\{|=>)',
+      multiLine: true,
+    ).firstMatch(source);
+    if (decl == null) return null;
+    final int end = decl.group(1) == '{'
+        ? closeBrace(source, decl.end - 1)
+        : source.indexOf(';', decl.end) + 1;
+    return (decl.start, end);
+  }
+
+  /// [source] 里宿主登记表的 `obtainForUpdateCheck` 引用的成员名。
+  List<String> updateCheckImplementations(String source) {
+    final int start = source.indexOf('get _extensionHostsForUpdateCheck');
+    if (start == -1) return const <String>[];
+    final String registry = source.substring(
       start,
-      appModel.indexOf('};', start),
+      source.indexOf('};', start),
     );
-    for (final String publicGetter in <String>[
-      'mihonManager',
-      'animeMihonManager',
-      'lnReaderManager',
-    ]) {
+    return <String>[
+      for (final Match m in RegExp(
+        r'obtainForUpdateCheck:\s*(?:\(\)\s*(?:async\s*)?=>\s*)?(_\w+)',
+      ).allMatches(registry))
+        m.group(1)!,
+    ];
+  }
+
+  /// 违规项：宿主没装进 OnlineHostSlot、后台取法出现在登记表实现之外、
+  /// 登记表实现经用户侧入口取宿主。[source] 是去掉注释的 AppModel，[hosts]
+  /// 是宿主类名。
+  List<String> hostAccessOffenders(String source, Set<String> hosts) {
+    final List<String> offenders = <String>[
+      for (final String host in hosts)
+        if (RegExp('\\bOwnedSlot<$host>').hasMatch(source))
+          '$host 装在裸 OwnedSlot 里（必须用 OnlineHostSlot，取宿主才带在用登记）',
+    ];
+    final List<String> implementations = updateCheckImplementations(source);
+    if (implementations.isEmpty) offenders.add('宿主登记表不见了');
+    final List<(int, int)> allowed = <(int, int)>[
+      for (final String name in implementations)
+        if (memberRange(source, name) case final (int, int) range) range,
+    ];
+    for (final Match m in RegExp(
+      r'OnlineHostAccess\.updateCheck',
+    ).allMatches(source)) {
+      if (!allowed.any(((int, int) r) => m.start >= r.$1 && m.end <= r.$2)) {
+        final int line = '\n'.allMatches(source.substring(0, m.start)).length;
+        offenders.add('第 ${line + 1} 行：后台取法出现在登记表实现之外');
+      }
+    }
+    // 用户侧入口（带 userFacing 取宿主的成员）不得被登记表实现调用。
+    final Set<String> userFacing = <String>{
+      for (final Match m in RegExp(
+        r'OnlineHostAccess\.userFacing',
+      ).allMatches(source))
+        if (RegExp(
+              // 只认两格缩进的成员声明行，不认续行。
+              r'^  (?=[^ \n])[^\n]*?\b(?:get\s+)?(\w+)\s*(?:\(|=>|\{)',
+              multiLine: true,
+            ).allMatches(source.substring(0, m.start)).lastOrNull
+            case final Match decl)
+          decl.group(1)!,
+    };
+    for (final String name in implementations) {
+      final (int, int)? range = memberRange(source, name);
+      if (range == null) continue;
+      final String body = source.substring(range.$1, range.$2);
+      for (final String entry in userFacing) {
+        if (entry != name && RegExp('\\b$entry\\b').hasMatch(body)) {
+          offenders.add('登记表实现 $name 经用户侧入口 $entry 取宿主');
+        }
+      }
+    }
+    return offenders;
+  }
+
+  test('守卫自测：漏标在用的写法都判红', () {
+    const String good = '''
+  late final OnlineHostSlot<LnReaderManager> _slot = OnlineHostSlot<LnReaderManager>();
+  LnReaderManager get lnReaderManager =>
+      _obtain(access: OnlineHostAccess.userFacing);
+  LnReaderManager _obtain({required OnlineHostAccess access}) =>
+      _slot.obtain(scope, create, access: access);
+  Map<UpdateFeedKind, OnlineHostRegistration>
+  get _extensionHostsForUpdateCheck => <UpdateFeedKind, OnlineHostRegistration>{
+    UpdateFeedKind.novelExtension: OnlineHostRegistration(
+      obtainForUpdateCheck: _forUpdateCheck,
+    ),
+  };
+  Future<LnReaderManager?> _forUpdateCheck() async {
+    final LnReaderManager m = _obtain(access: OnlineHostAccess.updateCheck);
+    return m;
+  }
+''';
+    const Set<String> hosts = <String>{'LnReaderManager'};
+    expect(hostAccessOffenders(good, hosts), isEmpty);
+    // 复审的变异：新入口用后台取法（不标在用）。
+    expect(
+      hostAccessOffenders(
+        '$good  LnReaderManager get novelSourcesHost =>\n'
+        '      _obtain(access: OnlineHostAccess.updateCheck);\n',
+        hosts,
+      ),
+      isNotEmpty,
+    );
+    // 宿主装回裸 OwnedSlot（绕开 OnlineHostSlot.obtain 的在用登记）。
+    expect(
+      hostAccessOffenders(
+        '$good  late final OwnedSlot<LnReaderManager> _raw = OwnedSlot();\n',
+        hosts,
+      ),
+      isNotEmpty,
+    );
+    // 登记表实现经用户侧入口取宿主（会把后台检查判成在用）。
+    expect(
+      hostAccessOffenders(
+        good.replaceFirst(
+          '_obtain(access: OnlineHostAccess.updateCheck)',
+          'lnReaderManager',
+        ),
+        hosts,
+      ),
+      isNotEmpty,
+    );
+  });
+
+  test('宿主只经 OnlineHostSlot 取，后台取法只在登记表实现里', () {
+    final Set<String> hosts = <String>{
+      for (final File file in dartFiles(lib))
+        ...hostClassNames(file.readAsStringSync()),
+    };
+    expect(hosts, isNotEmpty, reason: '没找到实现宿主契约的类');
+    for (final File file in dartFiles(lib)) {
+      final String source = stripComments(file.readAsStringSync());
+      if (rel(file).endsWith('src/models/app_model.dart')) {
+        expect(hostAccessOffenders(source, hosts), isEmpty);
+        continue;
+      }
+      // AppModel 之外：宿主不另开槽位，也不用后台取法。
+      for (final String host in hosts) {
+        expect(
+          RegExp('\\bOwnedSlot<$host>').hasMatch(source),
+          isFalse,
+          reason: '${rel(file)} 把 $host 装在裸 OwnedSlot 里',
+        );
+      }
       expect(
-        RegExp('\\b$publicGetter\\b').hasMatch(registry),
+        source.contains('OnlineHostAccess.updateCheck'),
         isFalse,
-        reason: '登记表经公开 getter $publicGetter 取宿主，会把后台检查判成在用',
+        reason: '${rel(file)} 用了后台取法；后台检查只经 AppModel 的宿主登记表',
       );
     }
+  });
+
+  test('ops 扩展层（/api/admin/extensions 下的路由）只经宿主契约，不按 kind 分支', () {
+    // 复审：listExtensions / installExtension 曾按 `kind == novel` 分两支、各读
+    // 具体 manager，契约的 extensionUpdates 改了 ops 不跟着变。扩展层处理函数从
+    // 路由表派生（新长一条扩展路由自动纳入），函数体里不许出现按 kind 分支或
+    // 直取具体宿主。源层（/sources）的分支见 BUG-5694。
+    final String routes = File(
+      'lib/src/ops/ctl_online_routes.dart',
+    ).readAsStringSync();
+    final List<String> handlers = <String>[
+      for (final Match m in RegExp(
+        r"CtlRoute\.\w+\(\s*'/api/admin/extensions[^']*',\s*ctl\.(\w+)\s*,?\s*\)",
+      ).allMatches(routes))
+        m.group(1)!,
+    ];
+    expect(handlers, isNotEmpty, reason: '扩展路由不见了');
+    const List<String> forbidden = <String>[
+      'OnlineCtlKind.novel',
+      'OnlineCtlKind.manga',
+      'OnlineCtlKind.anime',
+      '_lnReader(',
+      '_mihon(',
+    ];
+    final List<String> offenders = <String>[];
+    for (final String handler in handlers) {
+      final Match? decl = RegExp(
+        'Future<Object\\?> $handler\\(CtlCall call\\) async \\{',
+      ).firstMatch(routes);
+      expect(decl, isNotNull, reason: '$handler 的声明不见了');
+      final String body = stripComments(
+        routes.substring(decl!.start, closeBrace(routes, decl.end - 1)),
+      );
+      for (final String token in forbidden) {
+        if (body.contains(token)) offenders.add('$handler: $token');
+      }
+    }
+    expect(offenders, isEmpty, reason: '扩展层 ops 只调 OnlineSourceHost 契约');
   });
 }

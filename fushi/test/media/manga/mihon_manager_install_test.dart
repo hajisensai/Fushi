@@ -46,6 +46,8 @@ void main() {
     );
     expect(untrusted.signerTrusted, isFalse);
     expect(untrusted.inspection.signerSha256, 'AA:BB');
+    // 提案占着包名，放弃后才能再拿同一个包的提案。
+    await manager.discardProposal(untrusted);
 
     await database.trustMangaSigner(
       MangaTrustedSignersCompanion.insert(
@@ -89,6 +91,55 @@ void main() {
     expect(manager.isExtensionBusy(row.packageName), isTrue);
     manager.endExtensionAction(row.packageName);
     expect(manager.isExtensionBusy(row.packageName), isFalse);
+  });
+
+  // 复审 nit：契约写「占用由宿主入口原子地拿」，但两步安装以前由调用方经
+  // tryBeginExtensionAction 占。现在提案一产出就占着包名，commit（无论成败）/
+  // discard 释放，与卸载同一语义；通用调用方照契约写不会漏占。
+  test('安装提案占住包名：同包再拿提案抛 ExtensionBusyException，discard / commit 释放', () async {
+    runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
+    final MihonInstallProposal first = await manager.prepareLocalInstall(
+      (await _fixtureApk(root, 'claim-a.apk', <int>[7, 7, 1])).path,
+    );
+    final String packageName = first.inspection.packageName;
+    expect(manager.isExtensionBusy(packageName), isTrue);
+
+    final File other = await _fixtureApk(root, 'claim-b.apk', <int>[7, 7, 2]);
+    await expectLater(
+      manager.prepareLocalInstall(other.path),
+      throwsA(isA<ExtensionBusyException>()),
+    );
+    // 撞占用的那份已落地的包当场删掉，不留残骸。
+    expect(
+      Directory('${root.path}${Platform.pathSeparator}tmp')
+          .listSync()
+          .whereType<File>()
+          .where((File f) => f.path != first.tempPath),
+      isEmpty,
+    );
+    expect(manager.isExtensionBusy(packageName), isTrue);
+
+    await manager.discardProposal(first);
+    expect(manager.isExtensionBusy(packageName), isFalse);
+
+    final MihonInstallProposal second = await manager.prepareLocalInstall(
+      other.path,
+    );
+    expect(manager.isExtensionBusy(packageName), isTrue);
+    // 签名没信任又不给 trustSigner：commit 失败，提案作废，照样释放。
+    await expectLater(
+      manager.commitInstall(second, trustSigner: false),
+      throwsA(isA<MihonRuntimeException>()),
+    );
+    expect(manager.isExtensionBusy(packageName), isFalse);
+    await manager.discardProposal(second);
+
+    final MihonInstallProposal third = await manager.prepareLocalInstall(
+      other.path,
+    );
+    await manager.commitInstall(third, trustSigner: true);
+    expect(manager.isExtensionBusy(packageName), isFalse);
+    expect(manager.installed.single.packageName, packageName);
   });
 
   test(

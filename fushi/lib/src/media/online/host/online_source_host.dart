@@ -173,8 +173,9 @@ class ExtensionBulkReport {
 }
 
 /// 扩展正被另一条安装 / 卸载流程占着（[OnlineSourceHost.uninstallExtension]、
-/// [DirectInstallSourceHost.install] 原子地占用，被占时抛它）。ops 映射成 409，
-/// 批量安装记进 [ExtensionBulkReport.skipped]。
+/// [DirectInstallSourceHost.install]、[VerifiedInstallSourceHost.prepareStoreInstall]
+/// 在入口原子地占用，被占时抛它）。ops 映射成 409，批量安装记进
+/// [ExtensionBulkReport.skipped]。
 class ExtensionBusyException implements Exception {
   const ExtensionBusyException(this.id);
 
@@ -228,11 +229,17 @@ sealed class OnlineSourceHost<C, I> implements Listenable {
   /// 更新提醒、ops 共用这一判据。
   List<ExtensionCatalogEntry<C>> get extensionUpdates;
 
+  /// 单条安装 / 升级 [id] 时装目录里的哪一条：同一个扩展出现在多个仓库时由宿主
+  /// 定取哪条（Mihon 取 versionCode 最高的，与「有更新」同一口径）。目录里没有
+  /// 这个扩展时为 null。
+  ExtensionCatalogEntry<C>? installCandidate(String id);
+
   /// 这个扩展正被某条安装 / 卸载流程占着（UI 据此转圈、禁用按钮）。
   ///
   /// 只用来**显示**。「检查空闲 → 动手」不能拆成两步：中间任何一个 await 都会让
-  /// 另一条流程插进来。占用由宿主的安装 / 卸载入口自己原子地拿，被占时抛
-  /// [ExtensionBusyException]。
+  /// 另一条流程插进来。占用由宿主的安装 / 卸载入口自己原子地拿（[uninstallExtension]、
+  /// [DirectInstallSourceHost.install]、[VerifiedInstallSourceHost.prepareStoreInstall]），
+  /// 被占时抛 [ExtensionBusyException]；调用方不另外占用。
   bool isExtensionBusy(String id);
 
   /// 加一个仓库。地址经 `checkExtensionStoreUrl` 归一化与校验；明文 http 必须由
@@ -295,13 +302,38 @@ abstract class DirectInstallSourceHost<C, I> extends OnlineSourceHost<C, I> {
   Future<void> install(C entry);
 }
 
+/// 签名信任提案里给人 / 给 ops 看的部分（宿主无关）。
+abstract interface class VerifiedInstallProposal {
+  /// 包里的扩展名。
+  String get extensionName;
+
+  /// 包里的版本号（给人看的）。
+  String get version;
+
+  /// 签名者证书指纹（SHA-256）。
+  String get signerSha256;
+
+  /// 这个签名者此前已被用户信任过。为 false 时 commit 必须显式 `trustSigner`。
+  bool get signerTrusted;
+}
+
 /// 单条安装必须先经签名信任提案的宿主（Mihon）。
 ///
 /// 安装分两步，中间必须有用户看过指纹的确认：[prepareStoreInstall] 下载并校验，
 /// 产出提案 [P]；确认后 [commitInstall]，放弃则 [discardProposal]。契约上没有
 /// 一步到位的 `install`，通用代码只能走批量（[installMany]，升级从不顺手信任
 /// 新签名）。
-abstract class VerifiedInstallSourceHost<C, I, P>
+///
+/// 占用与 [uninstallExtension]、[DirectInstallSourceHost.install] 同一语义，只是
+/// 跨两步：[prepareStoreInstall] 在入口原子地占住这个扩展（已被占着时立即抛
+/// [ExtensionBusyException]，什么都不下），提案活着期间一直占着（含中间的签名
+/// 确认框 / 试用预览），[commitInstall]（无论成败）或 [discardProposal] 释放。
+/// 调用方不另外占用，但拿到提案后必须走到二者之一。
+abstract class VerifiedInstallSourceHost<
+  C,
+  I,
+  P extends VerifiedInstallProposal
+>
     extends OnlineSourceHost<C, I> {
   Future<P> prepareStoreInstall(C entry);
 
