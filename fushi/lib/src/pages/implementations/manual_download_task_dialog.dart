@@ -69,7 +69,7 @@ Future<_ManualDownloadBackend> _resolveBackend(AppModel appModel) async {
       pipeline: pipeline,
       target: await appModel.currentVideoDownloadBackendTarget(),
     );
-  } on Object catch (error) {
+  } on Exception catch (error) {
     return _ManualDownloadBackend(pipeline: pipeline, error: error);
   }
 }

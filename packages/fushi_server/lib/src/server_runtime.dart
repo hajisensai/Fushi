@@ -228,8 +228,7 @@ Future<int> _withInstalledRuntime(
     paths.support.path,
     access: _serverAccess,
   );
-  final ServerPrefs prefs = ServerPrefs(db);
-  await prefs.warmUp();
+  final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
   final ServerRuntime rt = ServerRuntime(

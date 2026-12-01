@@ -8,6 +8,7 @@ import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/memory_prefs.dart';
 
 /// BUG（#3722 c48 gap-novelmisc-1）：书架「重新定位文件」只改写 `srt_books` 一侧，
 /// EPUB 有声书的 `audiobooks` 行仍指着坏路径。会话启动器优先读 `audiobooks` 行：
@@ -19,6 +20,8 @@ import 'package:path/path.dart' as p;
 /// 拿到全部新路径，播放进度不动。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // 来源偏好（覆盖书名等）只读写接了库的 PrefsCore：整份文件接一份装载好的内存库。
+  declareMemoryMediaSourceDb();
 
   late Directory docsDir;
   late FushiDatabase db;

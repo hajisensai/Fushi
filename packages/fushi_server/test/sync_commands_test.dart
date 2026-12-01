@@ -31,8 +31,9 @@ class _MemoryRemote implements AggregateRemote {
   bool closed = false;
 
   @override
-  Future<Uint8List?> fetch() async =>
-      snapshot == null ? null : encodeAggregateWireJson(snapshot);
+  Future<AggregateRemoteRead> fetch() async => snapshot == null
+      ? const AggregateRemoteEndpointMissing()
+      : AggregateRemoteSnapshot(encodeAggregateWireJson(snapshot));
 
   @override
   Future<void> push(Uint8List body) async =>
@@ -200,6 +201,18 @@ void main() {
       );
     });
 
+    test('老 host 无端点：--push 也 = 69，且一次都不 PUT（GET 与 PUT 同一处理器）', () async {
+      remote.snapshot = null;
+      expect(
+        await sync(
+          <String>['pull', 'http://127.0.0.1:38765', '--allow-http', '--push'],
+          env: <String, String>{kSyncTokenEnv: 'tok'},
+        ),
+        69,
+      );
+      expect(remote.pushed, isEmpty);
+    });
+
     test('已配对记录提供 token 与指纹', () async {
       await SyncPeerCredentialStore.under(paths.support).upsert(
         const SyncPeerCredential(
@@ -350,9 +363,12 @@ void main() {
 
     test('Basic hibiki:<token>，GET / PUT 同一端点', () async {
       final HttpAggregateRemote c = client();
-      expect(decodeAggregateWireJson((await c.fetch())!), <String, Object?>{
-        'version': 1,
-      });
+      expect(
+        decodeAggregateWireJson(
+          (await c.fetch() as AggregateRemoteSnapshot).body,
+        ),
+        <String, Object?>{'version': 1},
+      );
       await c.push(encodeAggregateWireJson(<String, Object?>{'version': 1}));
       c.close();
       expect(auths.toSet(), <String>{
@@ -364,10 +380,10 @@ void main() {
       ]);
     });
 
-    test('404 = 老 host（null）；401 = 69；500 = 1', () async {
+    test('404 = 老 host（端点不存在）；401 = 69；500 = 1', () async {
       final HttpAggregateRemote c = client();
       status = 404;
-      expect(await c.fetch(), isNull);
+      expect(await c.fetch(), isA<AggregateRemoteEndpointMissing>());
       status = 401;
       await expectLater(
         c.fetch(),

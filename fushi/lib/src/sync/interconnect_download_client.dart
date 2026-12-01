@@ -134,11 +134,9 @@ class InterconnectDownloadClient {
 
   final SyncRepository _repo;
 
-  /// 借用的明文 client（测试缝 / 调用方共享）：本 client 不关它。
+  /// 测试缝：换掉通道的明文 client（本 client 不关它）。null（生产）→ 通道租用进程级
+  /// 共享的明文 client，本 client 不自带。
   final http.Client? _borrowedPlain;
-
-  /// 没借到时自建、各通道共用，[close] 时关。
-  http.Client? _ownedPlain;
   final http.Client Function(String expectedFingerprint)? _pinnedClientFactory;
   final Duration _probeTimeout;
   final Duration _requestTimeout;
@@ -157,7 +155,7 @@ class InterconnectDownloadClient {
       () => InterconnectHostChannel(
         repo: _repo,
         host: host,
-        plainClient: _borrowedPlain ?? (_ownedPlain ??= http.Client()),
+        plainClientFactory: interconnectTestPlainClientFactory(_borrowedPlain),
         pinnedClientFactory: _pinnedClientFactory,
       ),
     );
@@ -172,8 +170,6 @@ class InterconnectDownloadClient {
       c.close();
     }
     _channels.clear();
-    _ownedPlain?.close();
-    _ownedPlain = null;
   }
 
   /// 第一台宣告 `downloads.supported` 的已配对 host（按配对清单顺序，各台并发探）。

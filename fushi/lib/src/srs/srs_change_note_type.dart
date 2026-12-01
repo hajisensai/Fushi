@@ -42,7 +42,7 @@ Future<bool> showSrsChangeNoteTypeFlow(
   final SrsCollection? store;
   try {
     store = await container.read(srsCollectionProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('showSrsChangeNoteTypeFlow.store', e, stack);
     return false;
   }
@@ -105,7 +105,7 @@ Future<bool> showSrsMigrateToFushiCardFlow(
   final SrsCollection? store;
   try {
     store = await container.read(srsCollectionProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('showSrsMigrateToFushiCard.store', e, stack);
     return false;
   }

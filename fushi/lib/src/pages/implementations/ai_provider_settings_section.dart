@@ -253,7 +253,6 @@ class _AiProviderSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     if (!identical(_listenedPrefs, appModel.prefsRepo)) {
       _listenedPrefs?.removeListener(_onPrefsChanged);
       _listenedPrefs = appModel.prefsRepo..addListener(_onPrefsChanged);

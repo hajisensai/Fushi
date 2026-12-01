@@ -1802,7 +1802,8 @@ void main() {
       "video.part.dart: reqPath == '/api/library/videos'": 1,
       "video.part.dart: reqPath.startsWith('/api/library/videos/'": 2,
       'video.part.dart: reqPath.startsWith(prefix': 1,
-      "video_metadata.part.dart: reqPath == '/api/library/metadata'": 1,
+      'video_metadata.part.dart: reqPath == syncLiveEndpointPath(SyncKindId.videoMetadata':
+          1,
       "video_metadata.part.dart: reqPath == '/api/library/metadata/candidates'":
           1,
       "video_metadata.part.dart: reqPath == '/api/library/metadata/scrape'": 1,
@@ -1838,7 +1839,7 @@ void main() {
       'library.part.dart': 10,
       'lookup.part.dart': 2,
       'video.part.dart': 12,
-      'video_metadata.part.dart': 3,
+      'video_metadata.part.dart': 2,
     };
     final RegExp literal = RegExp('[\'"]/api/');
     final Map<String, int> found = <String, int>{};

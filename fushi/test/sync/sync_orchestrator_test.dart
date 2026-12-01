@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
@@ -190,12 +191,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: dictRoot,
   audioDatabaseRoot: audioRoot,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: true,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.dictionaries},
 );
 
 void main() {
@@ -306,12 +302,10 @@ void main() {
       dictionaryResourceRoot: dictRoot,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: true,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.dictionaries,
+      },
       onProgress: events.add,
     );
     await orchestrator.syncDictionaries(
@@ -399,12 +393,10 @@ void main() {
             dictionaryResourceRoot: tmp,
             audioDatabaseRoot: audioRoot,
             tempDir: tmp,
-            syncStats: false,
-            syncAudioBookPosition: false,
-            syncContent: false,
-            syncMangaContent: false,
-            syncAudioBookFiles: true,
-            syncDictionary: false,
+            enabled: const <SyncToggle>{
+              SyncToggle.favorites,
+              SyncToggle.audiobookFiles,
+            },
           );
 
       // ── Source device: book keyed by title + its audiobook/srt/cues/files ──
@@ -659,12 +651,10 @@ void main() {
         dictionaryResourceRoot: dictRoot,
         audioDatabaseRoot: tmp,
         tempDir: tmp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: true,
+        enabled: const <SyncToggle>{
+          SyncToggle.favorites,
+          SyncToggle.dictionaries,
+        },
         onProgress: events.add,
       ).syncDictionaries(SyncRunReport(), direction: SyncAssetDirection.upload);
 
@@ -719,12 +709,7 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
       localAudioEntries: entries,
       onLocalAudioImported: onImported,
     );
@@ -903,12 +888,10 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: audioRoot,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: true,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.audiobookFiles,
+      },
       onProgress: events.add,
     );
 
@@ -1247,12 +1230,21 @@ void main() {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
 
-      await expectLater(
-        _orchestrator(db, backend, tmp, tmp, tmp).run(),
-        throwsA(isA<StateError>()),
+      // 词典阶段没跑完：错误记进报告（其余阶段照跑，不因它整轮到不了）……
+      final SyncRunReport report = await _orchestrator(
+        db,
+        backend,
+        tmp,
+        tmp,
+        tmp,
+      ).run();
+      expect(
+        report.errors.where((String e) => e.startsWith('dictionaries: ')),
+        hasLength(1),
+        reason: '${report.errors}',
       );
 
-      // 中断态被丢弃：lastSyncMs 未写 -> 下次 app-open 自动同步重新整轮重试。
+      // ……但这一轮不算跑完：lastSyncMs 未写 -> 下次 app-open 自动同步重新整轮重试。
       expect(
         await SyncRepository(db).getLastSyncMs(SyncChannelScope.unscoped),
         isNull,
@@ -1313,9 +1305,10 @@ class _InterruptDuringDictBackend extends FakeSyncBackend {
   _InterruptDuringDictBackend(super.store);
 
   @override
-  Future<String> ensureNamespace(String name) async => throw StateError(
-    'sweep interrupted during dictionary phase (TODO-1332 test)',
-  );
+  Future<String> ensureNamespace(String name) async =>
+      throw const FileSystemException(
+        'sweep interrupted during dictionary phase (TODO-1332 test)',
+      );
 }
 
 /// [FakeSyncBackend] 变体（DRXb43v3fA / y3tzvcnrPU）：记下有声书阶段碰远端的次数。

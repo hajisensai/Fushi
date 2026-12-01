@@ -15,6 +15,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-1245：桌面端右键（secondary tap）应打开与移动端长按（onLongPress）
 /// 完全相同的条目菜单（`_showItemDialog` → 居中的 CollectionItemDialogFrame）。
@@ -56,7 +57,9 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    appModel = AppModel(testPlatformServices())..wireDatabaseForTesting(db);
+    appModel = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..wirePreferencesForTesting(prefs);
   });
 
   tearDown(() async {
@@ -82,7 +85,7 @@ void main() {
   Widget buildPage() => ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
-      child: const MaterialApp(home: CollectionsPage()),
+      child: withShortcutScope(const MaterialApp(home: CollectionsPage())),
     ),
   );
 

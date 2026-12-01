@@ -52,10 +52,12 @@ void main() {
   late int rebuildCount;
   late DictionaryRepository repo;
 
-  setUp(() {
+  setUp(() async {
     db = makeDb();
     rebuildCount = 0;
     repo = DictionaryRepository(db, onCacheRebuild: () => rebuildCount++);
+    // 生产里仓库在初始化完成前装载；装载前读派生数据抛（BUG-5637）。用例数的是装载之后的增量。
+    await repo.loadFromDb();
   });
 
   tearDown(() async {

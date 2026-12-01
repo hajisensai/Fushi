@@ -25,11 +25,5 @@ Future<void> writeCollectionsSyncBaselineMs(
   FushiDatabase db,
   SyncChannelScope scope,
   int ms,
-) => db
-    .into(db.preferences)
-    .insertOnConflictUpdate(
-      PreferencesCompanion.insert(
-        key: scope.key(kCollectionsSyncBaselineMsKey),
-        value: ms.toString(),
-      ),
-    );
+) =>
+    db.putPrefStateRow(scope.key(kCollectionsSyncBaselineMsKey), ms.toString());

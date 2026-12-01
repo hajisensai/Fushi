@@ -43,6 +43,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/cover_block_title_finder.dart';
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 假服务器：记 [listAlbums] 调了几次，专辑名带 serverId 以区分数据源。
 class _FakeBrowser implements MusicServerBrowser {
@@ -167,21 +168,23 @@ Widget _host(AppModel app, Widget home, {bool glass = false}) {
   return ProviderScope(
     overrides: [appProvider.overrideWith((Ref ref) => app)],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: glass
-            ? buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glassDesign: true,
-              ).copyWith(platform: TargetPlatform.macOS)
-            : ThemeData(useMaterial3: true),
-        builder: (BuildContext context, Widget? child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: glass
+              ? buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glassDesign: true,
+                ).copyWith(platform: TargetPlatform.macOS)
+              : ThemeData(useMaterial3: true),
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: glass
+              ? FushiGlassScope(child: Scaffold(body: home))
+              : Scaffold(body: home),
         ),
-        home: glass
-            ? FushiGlassScope(child: Scaffold(body: home))
-            : Scaffold(body: home),
       ),
     ),
   );

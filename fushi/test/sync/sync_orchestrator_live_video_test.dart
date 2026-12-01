@@ -14,6 +14,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -61,7 +62,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 
 SyncOrchestrator _orchestrator({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required Directory tmp,
 }) => SyncOrchestrator(
   db: db,
@@ -69,13 +70,7 @@ SyncOrchestrator _orchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncVideoFiles: true,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.videoFiles},
 );
 
 void main() {

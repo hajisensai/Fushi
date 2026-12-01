@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/popup_mining_target_overrides.dart';
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 记下每次整队打开（[openPair]）的假后端：重建队列 = 多一次 openPair。
 class _Backend implements MusicOutputBackend {
@@ -181,13 +182,15 @@ Future<({MusicPlayerEngine engine, _Backend backend})> _pumpLibrary(
         ...popupMiningTargetTestOverrides(),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            builder: (BuildContext context, Widget? child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: const Scaffold(body: MusicLibraryPage()),
           ),
-          home: const Scaffold(body: MusicLibraryPage()),
         ),
       ),
     ),

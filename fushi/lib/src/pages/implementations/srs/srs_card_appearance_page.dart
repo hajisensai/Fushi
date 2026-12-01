@@ -241,7 +241,7 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
         if (mine != null) break;
       }
       if (mounted && mine != null) setState(() => _mine = mine);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsCardAppearance.load', e, stack);
     }
   }

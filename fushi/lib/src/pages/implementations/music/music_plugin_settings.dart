@@ -232,11 +232,7 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody> {
       destructive: true,
     );
     if (!ok) return;
-    await uninstallMusicPlugin(
-      _manager,
-      widget.appModel.isPreferencesReady ? widget.appModel.prefsRepo : null,
-      p.id,
-    );
+    await uninstallMusicPlugin(_manager, widget.appModel.prefsRepo, p.id);
     _reload();
   }
 

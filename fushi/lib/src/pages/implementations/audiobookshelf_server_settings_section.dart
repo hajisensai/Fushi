@@ -68,7 +68,6 @@ class _AudiobookshelfServerSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     if (!_loaded) {
       _loaded = true;
       _drafts = <_AbsDraft>[

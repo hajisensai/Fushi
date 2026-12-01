@@ -699,6 +699,8 @@ plugins:
         'plugins:\n  fushi_lints:\n    path: ../packages/fushi_lints\n',
       );
       write('fushi/lib/a.dart', '');
+      // 只管同步目录的规则（fushi_sync_stage_error_boundary）要有一个文件可管。
+      write('fushi/lib/src/sync/s.dart', '');
       // 作用域最窄的规则（控制通道目录）也要有文件可管。
       write('fushi/lib/src/ops/c.dart', '');
       write('packages/fushi_core/pubspec.yaml', 'name: fushi_core\n');

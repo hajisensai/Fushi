@@ -142,6 +142,8 @@ class AdminApi {
     if (error is VideoDownloadPipelineActionRequired) {
       return _err(409, error.message);
     }
+    // 只有 Exception 落成 500；Error（编程错误）照常上抛，不吞成回包。
+    if (error is! Exception) Error.throwWithStackTrace(error, stack);
     ctx.log.log('AdminApi $method $path', error, stack);
     return _err(500, '$error');
   }

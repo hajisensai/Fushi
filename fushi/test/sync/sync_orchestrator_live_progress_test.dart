@@ -14,6 +14,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart' show summarizeSyncReport;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
@@ -148,7 +149,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 
 SyncOrchestrator _orchestrator({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required Directory tmp,
 }) => SyncOrchestrator(
   db: db,
@@ -156,12 +157,7 @@ SyncOrchestrator _orchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
 void main() {
@@ -228,7 +224,9 @@ void main() {
         );
 
         final SyncRunReport report = SyncRunReport();
-        await orch.syncBookProgressLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{
+          SyncKindId.bookProgress,
+        });
         expect(report.errors, isEmpty, reason: '${report.errors}');
 
         final ReaderPositionRow? hostRow = await _positionOf(hostDb, 'BookA');
@@ -279,7 +277,9 @@ void main() {
           tmp: tmp,
         );
 
-        await orch.syncBookProgressLiveForTest(SyncRunReport(), backend);
+        await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+          SyncKindId.bookProgress,
+        });
 
         final ReaderPositionRow? localRow = await _positionOf(localDb, 'BookB');
         expect(localRow!.sectionIndex, 9);
@@ -325,7 +325,9 @@ void main() {
           tmp: tmp,
         );
 
-        await orch.syncBookProgressLiveForTest(SyncRunReport(), backend);
+        await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+          SyncKindId.bookProgress,
+        });
 
         final ReaderPositionRow? localRow = await _positionOf(localDb, 'BookC');
         expect(localRow!.sectionIndex, 7);
@@ -373,7 +375,7 @@ void main() {
       );
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
       expect(report.errors, isEmpty, reason: '${report.errors}');
 
       // 旧实现（纯 LWW）在这里把本端 (3,300) 盖成 host 的 (9,9000)——用户报的
@@ -433,7 +435,7 @@ void main() {
       );
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
 
       expect(report.conflicts.map((SyncConflict c) => c.assetKey), <String>[
         'BookNoBase',
@@ -483,7 +485,7 @@ void main() {
       );
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(report.conflicts, isEmpty, reason: 'host 只是重开过书、位置没动，不是分叉');
 
@@ -560,7 +562,7 @@ void main() {
       );
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
       expect(report.conflicts, isEmpty);
       final ReaderPositionRow? localRow = await _positionOf(
         localDb,
@@ -625,7 +627,9 @@ void main() {
         );
 
         final SyncRunReport report = SyncRunReport();
-        await orch.syncBookProgressLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{
+          SyncKindId.bookProgress,
+        });
 
         // Progress actually landed locally...
         final ReaderPositionRow? localRow = await _positionOf(
@@ -684,7 +688,7 @@ void main() {
       );
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
 
       // Local was already newest → nothing pulled → no needless shelf refresh.
       expect(
@@ -727,7 +731,9 @@ void main() {
           tmp: tmp,
         );
 
-        await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+        await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+          SyncKindId.videoProgress,
+        });
 
         final int hostPos = await hostDb.getPrefTyped<int>(
           videoRemotePositionPrefKey('video/v1'),
@@ -787,7 +793,9 @@ void main() {
           tmp: tmp,
         );
 
-        await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+        await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+          SyncKindId.videoProgress,
+        });
 
         final VideoBookRow? row = await localDb.getVideoBookByBookUid(
           'video/v2',
@@ -824,7 +832,9 @@ void main() {
           tmp: tmp,
         );
 
-        await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+        await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+          SyncKindId.videoProgress,
+        });
 
         final int hostPos = await hostDb.getPrefTyped<int>(
           videoRemotePositionPrefKey('video/stream'),
@@ -888,7 +898,9 @@ void main() {
           tmp: tmp,
         );
 
-        await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+        await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+          SyncKindId.videoProgress,
+        });
 
         final int localPos = await localDb.getPrefTyped<int>(
           videoRemotePositionPrefKey('video/stream2'),
@@ -952,7 +964,9 @@ void main() {
         backend: backend,
         tmp: tmp,
       );
-      await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
 
       expect(
         await hostDb.getPrefTyped<int>(audiobookDelayPrefKey('abk-push'), 0),
@@ -1009,7 +1023,9 @@ void main() {
         tmp: tmp,
       );
 
-      await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
 
       expect(
         await hostDb.getPrefTyped<int>(
@@ -1115,7 +1131,9 @@ void main() {
         backend: backend,
         tmp: tmp,
       );
-      await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.videoProgress,
+      });
 
       for (final String uid in <String>[webUid, strmUid]) {
         final VideoBookRow? row = await localDb.getVideoBookByBookUid(uid);
@@ -1172,7 +1190,7 @@ void main() {
         tmp: tmp,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncVideoProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
 
       expect(
         report.errors,
@@ -1288,7 +1306,9 @@ void main() {
         backend: backend,
         tmp: tmp,
       );
-      await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.videoProgress,
+      });
 
       expect(
         await hostDb.getPrefTyped<int>(videoRemoteDelayPrefKey(uid), 0),
@@ -1337,7 +1357,9 @@ void main() {
           tmp: tmp,
         );
 
-        await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+        await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+          SyncKindId.videoProgress,
+        });
 
         expect(
           await hostDb.getPrefTyped<int>(
@@ -1397,7 +1419,9 @@ void main() {
           tmp: tmp,
         );
 
-        await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+        await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+          SyncKindId.videoProgress,
+        });
 
         expect(
           await localDb.getPrefTyped<int>(
@@ -1448,7 +1472,9 @@ void main() {
         );
 
         final SyncRunReport report = SyncRunReport();
-        await orch.syncAudiobookProgressLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{
+          SyncKindId.audiobookProgress,
+        });
         expect(report.errors, isEmpty, reason: '${report.errors}');
 
         expect(
@@ -1488,7 +1514,9 @@ void main() {
         tmp: tmp,
       );
 
-      await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
 
       expect(
         await localDb.getPrefTyped<int>(audiobookPositionPrefKey('AB2'), 0),
@@ -1526,7 +1554,9 @@ void main() {
         tmp: tmp,
       );
 
-      await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
 
       expect(
         await localDb.getPrefTyped<int>(audiobookPositionPrefKey('AB3'), 0),
@@ -1568,7 +1598,9 @@ void main() {
       );
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
       expect(report.errors, isEmpty);
       // host 无该有声书 → 不写脏 prefs。
       expect(
@@ -1627,7 +1659,9 @@ void main() {
           tmp: tmp,
         );
         final SyncRunReport report = SyncRunReport();
-        await orch.syncVideoProgressLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{
+          SyncKindId.videoProgress,
+        });
 
         expect(report.errors, isEmpty, reason: '${report.errors}');
         expect(report.conflicts, hasLength(1));
@@ -1687,7 +1721,7 @@ void main() {
         tmp: tmp,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncVideoProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
 
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(report.conflicts, hasLength(1));
@@ -1754,7 +1788,7 @@ void main() {
         tmp: tmp,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncVideoProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
 
       expect(report.conflicts, isEmpty);
       expect(
@@ -1810,7 +1844,9 @@ void main() {
         tmp: tmp,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
 
       expect(report.conflicts, hasLength(1));
       expect(
@@ -1850,7 +1886,9 @@ void main() {
         backend: backend,
         tmp: tmp,
       );
-      await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
 
       expect(
         await localDb.getSyncBaseline(
@@ -1984,12 +2022,7 @@ void main() {
         dictionaryResourceRoot: tmp,
         audioDatabaseRoot: tmp,
         tempDir: tmp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
         onProgress: (SyncProgress progress) {
           if (progress.phase == SyncPhase.readingData &&
               progress.title == 'BookA' &&
@@ -2027,10 +2060,9 @@ void main() {
           );
       await lockHeld.future;
       final SyncRunReport report = SyncRunReport();
-      final Future<void> sweep = orch.syncBookProgressLiveForTest(
-        report,
-        backend,
-      );
+      final Future<void> sweep = orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.bookProgress,
+      });
       expect(await exitBook, isNull, reason: '退出书：host 在基线上，直接推本机');
       expect((await _positionOf(hostDb, 'BookA'))!.normCharOffset, 3000);
       await sweep;
@@ -2094,7 +2126,7 @@ void main() {
           await orchFor(localDb, 'sum-v-in');
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncVideoProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(
         await localDb.getPrefTyped<int>(
@@ -2110,7 +2142,7 @@ void main() {
       expect(summary, contains(t.sync_now_video_progress_in(count: 1)));
 
       final SyncRunReport again = SyncRunReport();
-      await orch.syncVideoProgressLiveForTest(again, backend);
+      await orch.runKinds(again, const <SyncKindId>{SyncKindId.videoProgress});
       expect(again.errors, isEmpty, reason: '${again.errors}');
       expect(again.videoPositionsReceived, 0);
       expect(again.videoPositionsSent, 0);
@@ -2146,7 +2178,7 @@ void main() {
           await orchFor(localDb, 'sum-v-out');
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncVideoProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(
         await hostDb.getPrefTyped<int>(
@@ -2189,7 +2221,9 @@ void main() {
             await orchFor(localDb, 'sum-v-same');
 
         final SyncRunReport report = SyncRunReport();
-        await orch.syncVideoProgressLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{
+          SyncKindId.videoProgress,
+        });
         expect(report.errors, isEmpty, reason: '${report.errors}');
         expect(report.videoPositionsReceived, 0);
         expect(report.videoPositionsSent, 0);
@@ -2243,7 +2277,7 @@ void main() {
           await orchFor(localDb, 'sum-b');
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect((await _positionOf(localDb, 'SumBookIn'))!.sectionIndex, 9);
       expect((await _positionOf(hostDb, 'SumBookOut'))!.sectionIndex, 7);
@@ -2306,7 +2340,9 @@ void main() {
           await orchFor(localDb, 'sum-a');
 
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(report.audiobookPositionsReceived, 1);
       expect(report.audiobookPositionsSent, 1);

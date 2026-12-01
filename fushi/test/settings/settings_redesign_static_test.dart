@@ -541,7 +541,10 @@ void main() {
     expect(_yamlDeclares(pubspec, 'cupertino_icons:'), isTrue);
   });
 
-  test('profile switching waits for reader settings refresh', () {
+  test('profile switching waits for the prefs snapshot replay', () {
+    // 阅读器设置是偏好缓存上的视图：切配置不点名刷新它，等的是「偏好快照替换」那一次
+    // 重放（缓存整份重读 + 各登记镜像跑完）。行为由
+    // test/prefs/prefs_single_cache_guard_test.dart 的「切配置后字体目录」用例盯。
     final String source = readNormalizedSource(
       'lib/src/profile/profile_view_model.dart',
     );
@@ -549,10 +552,11 @@ void main() {
     expect(
       containsCodeLine(
         source,
-        'await ReaderFushiSource.readerSettings?.refreshFromDb()',
+        '.refreshPrefCache(PrefsSnapshotCause.profileSwitch);',
       ),
       isTrue,
     );
+    expect(source.contains('readerSettings?.refreshFromDb'), isFalse);
   });
 
   test(

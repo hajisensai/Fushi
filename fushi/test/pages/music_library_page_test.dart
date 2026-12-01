@@ -37,6 +37,8 @@ import 'package:fushi/src/pages/implementations/music/music_cover.dart'
 
 import '../helpers/cover_block_title_finder.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 MusicTracksCompanion _track(
   String uid,
@@ -101,18 +103,21 @@ Future<FushiDatabase> _seed() async {
 }
 
 Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
+  await ensureMemoryPrefs(app, tester: tester);
   LocaleSettings.setLocale(AppLocale.en);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [appProvider.overrideWith((Ref ref) => app)],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            builder: (BuildContext context, Widget? child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(body: home),
           ),
-          home: Scaffold(body: home),
         ),
       ),
     ),
