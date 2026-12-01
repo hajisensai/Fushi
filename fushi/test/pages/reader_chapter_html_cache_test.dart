@@ -32,7 +32,7 @@ void main() {
       expect(
         containsCodeLine(
           src,
-          'LinkedHashMap<String, Uint8List> _sanitizedHtmlCache',
+          'LinkedHashMap<EpubResolvedPath, Uint8List> _sanitizedHtmlCache',
         ),
         isTrue,
         reason: '跨章 HTML 缓存必须用 LinkedHashMap 维护 LRU 顺序',

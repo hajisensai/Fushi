@@ -168,21 +168,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   File? _readerImageFileForUrl(String imgUrl) {
     final Uri? uri = Uri.tryParse(imgUrl);
-    if (uri == null || _extractDir == null) return null;
+    final EpubExtractRoot? root = _extractRoot;
+    if (uri == null || root == null) return null;
     if (uri.host != ReaderFushiSource.kHost) return null;
     if (!uri.path.startsWith('/epub/')) return null;
     final String epubPath = Uri.decodeComponent(
       uri.path.substring('/epub/'.length),
     );
-    // BUG-1218：真实路径保留大小写（越界判据仍走 canonicalize），否则大小写敏感
-    // 平台上图片查看器/分享取不到 EPUB 内插图。
-    final String joined = p.join(_extractDir!, epubPath);
-    if (!p.isWithin(p.canonicalize(_extractDir!), p.canonicalize(joined))) {
-      return null;
-    }
-    final String filePath = p.normalize(joined);
-    final File file = File(filePath);
-    if (!file.existsSync()) return null;
+    // BUG-1218：与资源服务同一个越界解析器（真实路径保留大小写），否则大小写敏感
+    // 平台上图片查看器 / 分享取不到 EPUB 内插图。
+    final File? file = root.resolve(epubPath)?.file;
+    if (file == null || !file.existsSync()) return null;
     return file;
   }
 
@@ -1122,14 +1118,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   Future<void> _openGallery() async {
-    final EpubBook? book = _book;
-    if (book == null) return;
+    final OpenedEpubBook? opened = _openedBook;
+    if (opened == null) return;
+    final EpubBook book = opened.book;
     await _clearReaderAppSelection();
     if (!mounted) return;
-    final List<EpubImageRef> images = await _loadBookImagesOffUiIsolate(
-      book,
-      _extractDir,
-    );
+    final List<EpubImageRef> images = await opened.images();
     if (!mounted || !identical(_book, book)) return;
     final int currentChapter = _currentChapter;
     final List<TtuTocEntry> toc = _buildTtuToc();

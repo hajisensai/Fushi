@@ -9,6 +9,7 @@ import 'package:xml/xml.dart';
 
 import 'package:fushi_engine/epub/book_original_layout.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/isbn.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -458,27 +459,19 @@ class EpubParser {
         extractDir,
       );
 
-      final String canonExtract = p.canonicalize(extractDir);
+      final EpubExtractRoot root = EpubExtractRoot(extractDir);
       final List<String> cssPaths = <String>[];
       for (final _ManifestItem item in manifest.values) {
         if (item.mediaType.toLowerCase().trim() != 'text/css') {
           continue;
         }
-        // Mirror _safeArchivePath / resource-map handling: validate the zip-slip
-        // boundary with the canonicalized path (lower-cased on Windows), but
-        // build the on-disk/relative path with the case-preserving normalized
-        // form so display titles and reads keep their real casing.
-        final String absNormalized = p.normalize(p.join(opfDir, item.href));
-        if (!p.isWithin(canonExtract, p.canonicalize(absNormalized))) {
+        // 与资源表同一个越界解析器：越出解压根的条目丢掉，真实路径保留大小写，
+        // 显示名与读取都用真实大小写。
+        final EpubResolvedPath? css = root.resolve(item.href, from: opfDir);
+        if (css == null || !css.file.existsSync()) {
           continue;
         }
-        if (!File(absNormalized).existsSync()) {
-          continue;
-        }
-        final String relPath = p
-            .relative(absNormalized, from: extractDir)
-            .replaceAll('\\', '/');
-        cssPaths.add(relPath);
+        cssPaths.add(root.relativeHref(css));
       }
       return cssPaths;
     } catch (e, stack) {
@@ -527,18 +520,22 @@ class EpubParser {
       dir.createSync(recursive: true);
     }
 
-    final String canonicalBase = p.canonicalize(extractDir);
-    // 每个条目的安全落盘路径只算一次（`_safeArchivePath` 内含两次 canonicalize，
-    // 以前目录集合与写盘循环各算一遍：一本几千页的漫画 EPUB 白做上万次）。
+    final EpubExtractRoot root = EpubExtractRoot(extractDir);
+    // 每个条目的安全落盘路径只算一次（越界解析内含一次 canonicalize，以前目录集合与
+    // 写盘循环各算一遍：一本几千页的漫画 EPUB 白做上万次）。
+    //
+    // TODO-739：落盘路径必须保留条目大小写（[EpubExtractRoot] 的规则：校验用
+    // canonicalize、真实路径用 normalize）。拿 canonicalize 的结果当写盘路径，Windows
+    // 上 'META-INF/container.xml' 会写成 'meta-inf/...'，重新打包传给大小写敏感的对端
+    // 后 parseFromExtracted 找不到 container.xml。
     final List<(ArchiveFile, String)> entries = <(ArchiveFile, String)>[
       for (final ArchiveFile file in archive)
-        if (_safeArchivePath(extractDir, canonicalBase, file.name)
-            case final String filePath)
-          (file, filePath),
+        if (root.resolve(file.name) case final EpubResolvedPath filePath)
+          (file, filePath.path),
     ];
     final Set<String> archiveDirectories = _archiveDirectoryPaths(
       entries,
-      canonicalBase,
+      root,
     );
     return <_PlannedEntry>[
       for (final (ArchiveFile file, String filePath) in entries)
@@ -561,54 +558,28 @@ class EpubParser {
   // correct and is kept.
   static Set<String> _archiveDirectoryPaths(
     List<(ArchiveFile, String)> entries,
-    String canonicalBase,
+    EpubExtractRoot root,
   ) {
     final Set<String> directories = <String>{};
     for (final (ArchiveFile file, String filePath) in entries) {
       if (!file.isFile) {
         directories.add(filePath);
       }
-      _addParentDirectories(directories, filePath, canonicalBase);
+      _addParentDirectories(directories, filePath, root);
     }
     return directories;
   }
 
-  static String? _safeArchivePath(
-    String extractDir,
-    String canonicalBase,
-    String name,
-  ) {
-    // TODO-739: the zip-slip boundary check and the on-disk write path must use
-    // DIFFERENT forms of the joined path. p.canonicalize lower-cases the whole
-    // path on case-insensitive platforms (Windows), so using its result as the
-    // real write path stored 'META-INF/container.xml' on disk as 'meta-inf/...'.
-    // When a Windows host re-packages the extract dir (repackageExtractedEpub)
-    // and ships it to a case-sensitive peer (Android/Linux), the peer extracts a
-    // lower-cased 'meta-inf' and parseFromExtracted can no longer find the
-    // upper-case 'META-INF/container.xml' -> FormatException.
-    //
-    // Fix: keep full zip-slip protection by validating the boundary with the
-    // canonicalized path (a '../' or absolute entry escaping extractDir is still
-    // rejected), but write to disk using the case-preserving joined path.
-    final String joined = p.join(extractDir, name);
-    // p.normalize collapses '.'/'..' segments WITHOUT lower-casing, so the
-    // case-sensitive boundary check below still rejects a traversal entry.
-    final String normalized = p.normalize(joined);
-    if (!p.isWithin(canonicalBase, p.canonicalize(joined)) ||
-        !p.isWithin(p.normalize(extractDir), normalized)) {
-      return null;
-    }
-    return normalized;
-  }
-
+  /// [filePath] 在解压根之内的各级父目录记进 [directories]。某一级已在集合里时它的
+  /// 祖先也都已登记过，直接停（几千个条目只按不同目录数走，不逐条走到根）。
   static void _addParentDirectories(
     Set<String> directories,
     String filePath,
-    String canonicalBase,
+    EpubExtractRoot root,
   ) {
     String parent = p.dirname(filePath);
-    while (p.isWithin(canonicalBase, parent)) {
-      directories.add(parent);
+    while (root.contains(parent)) {
+      if (!directories.add(parent)) return;
       final String next = p.dirname(parent);
       if (next == parent) {
         return;
@@ -630,7 +601,7 @@ class EpubParser {
   /// matching on both path segments.
   ///
   /// TODO-739: the canonical EPUB layout is upper-case `META-INF/container.xml`,
-  /// and the extraction side ([_safeArchivePath]) now preserves the archive
+  /// and the extraction side ([_planArchiveExtraction]) now preserves the archive
   /// entry case. But books that were extracted by older builds (which
   /// lower-cased the path via `p.canonicalize`) sit on disk as
   /// `meta-inf/container.xml`. When such a book is opened on a case-sensitive
@@ -1262,32 +1233,15 @@ class EpubParser {
   // ── Helpers ────────────────────────────────────────────────────────────────
 
   /// BUG-1218：把 [opfDir] 下的一个 manifest/TOC href 解析成磁盘绝对路径，越出
-  /// [extractDir] 时返回 null。
-  ///
-  /// 关键在于**边界校验**与**真实路径**必须用同一条路径的两种不同形式：
-  /// - 校验用 `p.canonicalize`（在 Windows/macOS 等大小写不敏感平台会整体小写化，
-  ///   正好让 `../` 逃逸判定不被大小写差异绕过）；
-  /// - 返回值用 `p.normalize`（同样折叠 `.`/`..` 段，但**保留大小写**）。
-  ///
-  /// 此前四处直接拿 canonicalize 的结果当真实路径，于是
-  /// `OEBPS/Dick_9780345508553_epub_c01_r1.htm` 被记成 `oebps/dick_...htm`：
-  /// Windows 文件系统不区分大小写所以侥幸能读，但在 **Android / Linux 上
-  /// `existsSync()` 全部为 false**，spine 里的章节被逐条静默跳过，整本书只剩
-  /// 路径恰好全小写的那一两章，且不写任何错误日志。
-  ///
-  /// [_safeArchivePath] 早在 TODO-739 就为**解压**侧修好了同一个坑（注释详述了
-  /// 大小写折叠如何把 `META-INF` 写成 `meta-inf`），这里让**解析**侧跟上同款做法。
+  /// [extractDir] 时返回 null。越界判据与大小写规则只在 [EpubExtractRoot] 写一次
+  /// （校验用 canonicalize、真实路径用保留大小写的 normalize）——此前这里拿
+  /// canonicalize 的结果当真实路径，`OEBPS/Dick_x.htm` 被记成 `oebps/dick_x.htm`，
+  /// Android / Linux 上 spine 章节被逐条静默跳过。
   static String? _resolveWithinExtract(
     String opfDir,
     String href,
     String extractDir,
-  ) {
-    final String joined = p.join(opfDir, href);
-    if (!p.isWithin(p.canonicalize(extractDir), p.canonicalize(joined))) {
-      return null;
-    }
-    return p.normalize(joined);
-  }
+  ) => EpubExtractRoot(extractDir).resolve(href, from: opfDir)?.path;
 
   /// [_resolveWithinExtract] 的结果转成 extractDir 相对、正斜杠、[normalizeHref]
   /// 归一化的 href（**大小写保留**）。

@@ -1068,8 +1068,8 @@ class MangaFushiPage extends BaseSourcePage {
   /// 返回值会流出本次读取——`_updateCurrentPageImagePath` 把它存进
   /// `_currentPageImagePath`，制卡时经 `ensureMangaCoverPng` 直接当作 Anki 封面
   /// 源路径，媒体名因此被小写化；在大小写敏感平台上更是 `existsSync` 直接为 false
-  /// （页图 404、制卡无封面）。与 `EpubParser._resolveWithinExtract`（BUG-1218）
-  /// 及 `_safeArchivePath`（TODO-739）同款做法。
+  /// （页图 404、制卡无封面）。与 EPUB 侧的 `EpubExtractRoot.resolve`（BUG-1218 /
+  /// TODO-739）同款做法。
   ///
   /// 注意比 EPUB 侧多一个 `p.absolute`：本函数的契约是返回**绝对**路径，而
   /// `p.normalize` 与 `canonicalize` 不同、**不会**绝对化。

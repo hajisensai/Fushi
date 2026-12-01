@@ -1,18 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show ReaderPosition, ReaderPositionRepository;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubBook, EpubImageRef;
+import 'package:fushi_engine/epub/epub_extract_root.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart'
+    show OpenedEpubBook, tocAnchorKey;
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
     show TtuTocEntry;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show computeTocAnchorCharOffsets, tocAnchorKey;
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart';
 import 'package:fushi/src/reader/image_actions_sheet.dart';
 import 'package:fushi/src/reader/reader_collection_volumes.dart'
@@ -124,7 +124,7 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
       // 按章分），与阅读器那条后台计算同一处理。
       Map<String, int> anchorOffsets;
       try {
-        anchorOffsets = await compute(computeTocAnchorCharOffsets, book);
+        anchorOffsets = await OpenedEpubBook.tocAnchorCharOffsets(book);
       } catch (e, stack) {
         ErrorLogService.instance.log(
           'IllustrationsViewer.tocAnchorOffsets',
@@ -184,7 +184,15 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
     }
   }
 
-  File? _fileFor(EpubImageRef ref) => epubImageFileFor(widget.extractDir, ref);
+  /// 本书解压根（插图文件的越界解析，[EpubExtractRoot.resolve]）。
+  late final EpubExtractRoot? _root = widget.extractDir.isEmpty
+      ? null
+      : EpubExtractRoot(widget.extractDir);
+
+  File? _fileFor(EpubImageRef ref) {
+    final EpubExtractRoot? root = _root;
+    return root == null ? null : epubImageFileFor(root, ref);
+  }
 
   /// 与阅读器正文 / 阅读器插图册同一条缩放路径；Windows 右键保存 / 复制、移动端
   /// 长按弹图片动作面板（TODO-093 / BUG-177 的两个入口）。

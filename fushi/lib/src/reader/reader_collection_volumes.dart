@@ -12,9 +12,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
     show TtuTocEntry;
@@ -192,19 +192,16 @@ class ReaderVolumeBookCache {
   }
 }
 
-/// 兄弟卷的插图文件解析：与阅读器 `_readerImageFileForUrl` 同一越界判据
-/// （canonicalize 后必须落在该卷解压目录内），只是根目录换成该卷的。
+/// 兄弟卷的插图文件解析：与阅读器 `_readerImageFileForUrl` 同一个越界解析器
+/// （[EpubExtractRoot.resolve]），只是根目录换成该卷的。
 File? volumeImageFile(ReaderVolume volume, EpubImageRef ref) =>
-    epubImageFileFor(volume.extractDir, ref);
+    volume.extractDir.isEmpty
+    ? null
+    : epubImageFileFor(EpubExtractRoot(volume.extractDir), ref);
 
-/// 按解压目录 [extractDir] 解析 [ref] 指向的插图文件：canonicalize 后必须落在
-/// 目录内、且文件真实存在，否则 null。兄弟卷与书架端插图册共用。
-File? epubImageFileFor(String extractDir, EpubImageRef ref) {
-  if (extractDir.isEmpty) return null;
-  final String joined = p.join(extractDir, ref.src);
-  if (!p.isWithin(p.canonicalize(extractDir), p.canonicalize(joined))) {
-    return null;
-  }
-  final File file = File(p.normalize(joined));
-  return file.existsSync() ? file : null;
+/// 按解压根 [root] 解析 [ref] 指向的插图文件：必须落在根内、且文件真实存在，否则
+/// null。兄弟卷与书架端插图册共用。
+File? epubImageFileFor(EpubExtractRoot root, EpubImageRef ref) {
+  final File? file = root.resolve(ref.src)?.file;
+  return file != null && file.existsSync() ? file : null;
 }

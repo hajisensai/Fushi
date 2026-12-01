@@ -14,6 +14,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:html/dom.dart' as html_dom;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/book_original_layout.dart';
+import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/reader_resource_host.dart';
 
@@ -138,24 +139,23 @@ class EpubBook {
     final String normalized = normalizeHref(path);
     final EpubResource? resource = resources[normalized];
     if (resource != null) return resource.readBytes();
-    final String? diskPath = rootFilePath(normalized);
-    if (diskPath == null) return null;
-    final File file = File(diskPath);
-    if (file.existsSync()) return file.readAsBytesSync();
+    final File? file = rootFilePath(normalized)?.file;
+    if (file != null && file.existsSync()) return file.readAsBytesSync();
     return null;
   }
+
+  /// 解压根（[rootDirectory]）的越界解析器；没有解压根为 null。
+  late final EpubExtractRoot? extractRoot = switch (rootDirectory) {
+    final String root => EpubExtractRoot(root),
+    null => null,
+  };
 
   /// [path]（相对 EPUB 根的 href）在解压根 [rootDirectory] 下对应的盘上路径。没有
   /// 解压根、或 href 经 `..` / 绝对路径落到根目录之外时为 null——书里的引用是不可信
   /// 数据，读（[readResource]）和挪（漫画导入把页图 rename 进 staging）都只认根内
-  /// 文件，与解析器资源表的 `p.isWithin` 校验同一口径。
-  String? rootFilePath(String path) {
-    final String? root = rootDirectory;
-    if (root == null) return null;
-    final String joined = p.normalize(p.join(root, normalizeHref(path)));
-    if (!p.isWithin(p.canonicalize(root), p.canonicalize(joined))) return null;
-    return joined;
-  }
+  /// 文件，与解析器资源表同一个 [EpubExtractRoot]。
+  EpubResolvedPath? rootFilePath(String path) =>
+      extractRoot?.resolve(normalizeHref(path));
 
   String mediaType(String path) {
     return resources[normalizeHref(path)]?.mediaType ?? fallbackMimeType(path);
@@ -1048,6 +1048,26 @@ String normalizeHref(String href) => href
     .first
     .split('?')
     .first;
+
+/// 目录 href 的 `#fragment`（章内锚），没有 / 为空时 null。
+///
+/// 口径与 [EpubBook.resolveInternalLink] 一致：那里取 `Uri.fragment`（percent
+/// 已解码），锚点最终喂给 WebView 的 `getElementById`，两条路径必须给出同一个
+/// id，否则目录跳转和点书里的内链会落在不同地方。href 是不可信输入，
+/// percent 转义坏了就退回原文，绝不因此丢掉整条目录项。
+String? tocHrefFragment(String? href) {
+  if (href == null) return null;
+  final int hash = href.indexOf('#');
+  if (hash < 0 || hash + 1 >= href.length) return null;
+  final String raw = href.substring(hash + 1);
+  if (raw.isEmpty) return null;
+  try {
+    final String decoded = Uri.decodeComponent(raw);
+    return decoded.isEmpty ? null : decoded;
+  } on ArgumentError {
+    return raw;
+  }
+}
 
 /// manifest 未声明 mediaType 时按扩展名兜底的 MIME（阅读器 WebView 拦截器 / 分享用）。
 ///

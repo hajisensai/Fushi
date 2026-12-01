@@ -885,7 +885,7 @@ class LnReaderOnlineChapterLoader extends SerialOnlineNovelChapterLoader
       extractDir,
       index,
     );
-    // 读改写放进事务：阅读器后台整本重算的写回（`persistRecomputedChapterCharCounts`）
+    // 读改写放进事务：阅读器后台整本重算的写回（`OpenedEpubBook.persistChapterCharCounts`）
     // 也是对同一行 chaptersJson 的读改写。不串行的话，一方读到旧行、另一方中途
     // 写入、前者再整列写回，就把后者的值盖掉（正文字数被写回成占位页字数，或口径
     // 标记被冲掉）。数字在事务外算好，事务里只有两条 SQL。
