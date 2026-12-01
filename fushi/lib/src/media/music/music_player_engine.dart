@@ -292,8 +292,26 @@ class MusicPlayerEngine extends ChangeNotifier {
   MusicQueueContext _context = MusicQueueContext.mixed;
   MusicPlaySource? _source;
   bool _shuffled = false;
-  @playIntentState
+
+  /// 此刻真在出声（[isPlaying]）：只由后端的播放态事件和出声 / 暂停续体写（续体按
+  /// [_intentGen] 判这次结果还算不算数）。不是播放意图，要不要暂停 / 切换 / 按住读
+  /// [playIntent]。
   bool _playing = false;
+
+  /// 播放意图：按键那一刻同步落地——[play] / [pause] / [_openCurrent] / [_dropPlayIntent]
+  /// 一进来就写，不等后端回来。打开在途时它就是「落定后要不要出声」，不另记一份。后端
+  /// 自己变了播放态（系统控制中心暂停、设备断开）且没有我们发的起播 / 暂停在途时，跟着
+  /// 后端走（[_onBackendEvent]）。
+  @playIntentState
+  bool _wantPlay = false;
+
+  /// 我们发给后端、还没落定的起播 / 暂停命令数。在途期间后端报的播放态是这些命令的
+  /// 回声（或被更晚按键顶掉的那次的回声），只写 [_playing]，不改写 [_wantPlay]。
+  int _transportInFlight = 0;
+
+  /// 打开在途时按的跳转（最新一次说了算）：后端里还没有可跳的文件，打开落定后再跳；
+  /// 下一次打开开头作废。
+  Duration? _seekOnSettle;
   Duration _position = Duration.zero;
 
   /// 已通知「开始播」（[onTrackStarted]）的那一首在位置清零前播到了哪；[_announced] 表示
@@ -360,35 +378,47 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 原位重开时本来就停着）与打开期间被按了暂停的打开同样在取流，意图看 [playIntent]。
   bool _resolving = false;
 
-  /// 在途那次打开落定后要不要出声——打开期间唯一的出声意图：[_openCurrent] 开头写成它
-  /// 的 `play`，打开期间按 [play] / [pause] 就地改写（最新一次按键说了算），打开落定
-  /// （`finally`）、失败、停止时回落。落定后按它决定出声或停在暂停，不另记「落定后暂停」
-  /// 「等落定再播」。
-  @playIntentState
-  bool _openIntent = false;
-
   /// 当前曲目打开失败：后端里没有它（或停在失败处），[play] / [seek] 必须重开而不是续播。
   bool _needsReopen = false;
 
-  /// 当前的播放意图：在播，或在途的打开落定后要出声。原位重开 / 失败后要不要接着播
-  /// 都按它，不把「正在取流」当成「要播」。
+  /// 当前的播放意图（[_wantPlay]）：在播，或在途的打开 / 起播落定后要出声。按键那一刻
+  /// 就是新值，不等后端。原位重开 / 失败后要不要接着播都按它，不把「正在取流」当成
+  /// 「要播」。
   ///
   /// 对外的「要不要暂停 / 切换 / 按住」一律读它，不读 [isPlaying]：从停着的状态打开
-  /// 新曲（取流中）时 [isPlaying] 为假、意图为真，按 [isPlaying] 判的暂停 / 按住会漏掉
-  /// 这次打开，落定后照样出声。[isPlaying] 只给界面显示「真在出声」。
+  /// 新曲（取流中）或起播命令还没回来时 [isPlaying] 为假、意图为真，按 [isPlaying] 判的
+  /// 暂停 / 按住会漏掉这次起播，落定后照样出声。[isPlaying] 只给界面显示「真在出声」。
   @playIntentState
-  bool get playIntent => _playing || _openIntent;
+  bool get playIntent => _wantPlay;
 
-  /// 按键代次：每次表达新的播放意图（[play] / [pause] / 打开 / 意图回落）加一。等后端
-  /// 的出声 / 暂停续体落定时核对它：期间有更晚的意图（按了暂停 / 播放、换曲、停止）就
-  /// 不再按这次的结果写播放态，以最新那次为准。
+  /// 按键代次：每次表达新的播放意图（[play] / [pause] / 打开 / 意图回落 / 后端自己变了
+  /// 播放态）加一。等后端的出声 / 暂停续体落定时核对它：期间有更晚的意图（按了暂停 /
+  /// 播放、换曲、停止）就不再按这次的结果写 [_playing]，以最新那次为准。
   int _intentGen = 0;
 
-  /// 播放意图回落（暂停 / 停止 / 播完 / 失败）：在播与在途打开的出声意图一起清掉。
+  /// 播放意图回落（停止 / 播完 / 失败）：意图清掉，后端也已不出声。
   void _dropPlayIntent() {
     _intentGen++;
+    _wantPlay = false;
     _playing = false;
-    _openIntent = false;
+  }
+
+  /// 把起播（[play] 为真）/ 暂停命令发给 [backend]，期间计入 [_transportInFlight]
+  /// （后端回声不改写意图）。
+  Future<void> _transport(
+    MusicOutputBackend backend, {
+    @playbackGate required bool play,
+  }) async {
+    _transportInFlight++;
+    try {
+      if (play) {
+        await backend.play();
+      } else {
+        await backend.pause();
+      }
+    } finally {
+      _transportInFlight--;
+    }
   }
 
   /// 连续拿不到流而自动跳过的曲目数（成功出声即清零）。
@@ -499,7 +529,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   }
 
   /// 此刻真在出声（界面的播放 / 暂停图标、歌词时钟、学习计时用）。要不要暂停 / 切换 /
-  /// 按住读 [playIntent]：取流中的打开此值为假，但落定后会出声。
+  /// 按住读 [playIntent]：取流中的打开、还没回来的起播命令此值为假，但落定后会出声。
   bool get isPlaying => _playing;
 
   /// 正在打开当前曲目（在线曲目向插件取流中）：界面显示加载中。取流期间旧曲已停，
@@ -791,13 +821,14 @@ class MusicPlayerEngine extends ChangeNotifier {
     _ended = false;
     _needsReopen = false;
     _intentGen++;
-    _openIntent = play;
+    _wantPlay = play;
     _resolving = true;
+    _seekOnSettle = null;
     _pendingExternalNowPlaying = null;
     notifyListeners();
     if (play) onWillPlay?.call();
-    // 落定那一刻的出声意图（[_openIntent] 在 `finally` 里回落前读出）。
-    bool soundOnSettle = false;
+    // 打开期间按的跳转（在 `finally` 里取出）。
+    Duration? seekOnSettle;
     try {
       final Future<Duration> Function(MusicPlayItem, EpisodeStartIntent)?
       resolver = resolveStartPosition;
@@ -812,7 +843,8 @@ class MusicPlayerEngine extends ChangeNotifier {
         // 读断点期间用户又切了别的：这次作废（读到的断点不套到别的曲目上）。
         if (gen != _openGen) return;
       }
-      if (startFrom > Duration.zero) {
+      // 读断点期间用户已经按了跳转：界面停在跳转目标，落定后跳过去，不再守断点。
+      if (startFrom > Duration.zero && _seekOnSettle == null) {
         _position = startFrom;
         _resumeTarget = startFrom;
       }
@@ -835,11 +867,11 @@ class MusicPlayerEngine extends ChangeNotifier {
       _onTrackFailed(e.failure, autoSkip: wanted);
       return;
     } finally {
-      // 被更晚的打开顶掉时意图已归那一次，这里不动。
+      // 被更晚的打开顶掉时取流状态与待跳转已归那一次，这里不动。
       if (gen == _openGen) {
-        soundOnSettle = _openIntent;
         _resolving = false;
-        _openIntent = false;
+        seekOnSettle = _seekOnSettle;
+        _seekOnSettle = null;
       }
     }
     // 打开期间用户又切了别的：那一次说了算，这次的结果作废（不记播放事件）。
@@ -851,6 +883,16 @@ class MusicPlayerEngine extends ChangeNotifier {
     }
     final MusicPlayItem? pendingNowPlaying = _pendingExternalNowPlaying;
     _pendingExternalNowPlaying = null;
+    if (seekOnSettle != null) {
+      // 打开期间按了跳转：后端里现在有文件了，跳过去（最新一次说了算）。
+      await backend.seek(seekOnSettle);
+      if (gen != _openGen) return;
+      _position = seekOnSettle;
+      _resumeTarget = null;
+    }
+    // 落定那一刻的播放意图：打开期间的按键（[play] / [pause]）已同步写进它。
+    final bool soundOnSettle = playIntent;
+    final int intent = _intentGen;
     if (play) {
       if (external) {
         // 后端还没报（或在打开期间才报了）在放哪首：第一条 NowPlayingChanged 时再记「开始播」。
@@ -862,17 +904,18 @@ class MusicPlayerEngine extends ChangeNotifier {
         _playing = true;
       } else {
         // 打开期间用户按了暂停：后端按打开时的「播放」起播了，停回暂停。
-        await backend.pause();
+        await _transport(backend, play: false);
         if (gen != _openGen) return;
+        // 等后端暂停期间又按了播放：以那次为准，不把「在出声」清掉。
+        if (intent == _intentGen) _playing = false;
       }
     } else if (soundOnSettle) {
       // 不出声的打开（seek 重开 / 停着时原位重开）期间用户按了播放：落定后出声，与
       // [play] 续播同一条路径。
-      final int intent = _intentGen;
       onWillPlay?.call();
-      await backend.play();
+      await _transport(backend, play: true);
       if (gen != _openGen) return;
-      // 等后端起播期间又按了暂停（或别的意图）：以那次为准，不写回「在播」。
+      // 等后端起播期间又按了暂停（或别的意图）：以那次为准，不写回「在出声」。
       if (intent == _intentGen) _playing = true;
     }
     if (external && pendingNowPlaying != null) {
@@ -930,11 +973,13 @@ class MusicPlayerEngine extends ChangeNotifier {
   Future<void> play() async {
     final MusicOutputBackend? backend = _backend;
     if (backend == null || current == null) return;
+    // 意图在按键这一刻落地：后端起播回来之前再按切换 / 按住，读到的已是「要播」。
     final int intent = ++_intentGen;
+    final bool changed = !_wantPlay;
+    _wantPlay = true;
     if (_resolving) {
-      // 打开在途、后端里还没有可播的：只改写落定后的出声意图，由 [_openCurrent] 落定时
-      // 按它出声（之后再按暂停照样改回来）。
-      _openIntent = true;
+      // 打开在途、后端里还没有可播的：意图已改写，由 [_openCurrent] 落定时按它出声
+      // （之后再按暂停照样改回来）。
       notifyListeners();
       return;
     }
@@ -947,9 +992,10 @@ class MusicPlayerEngine extends ChangeNotifier {
       );
       return;
     }
+    if (changed) notifyListeners();
     onWillPlay?.call();
-    await backend.play();
-    // 等后端起播期间按了暂停（或换曲 / 停止）：最新那次说了算，不写回「在播」。
+    await _transport(backend, play: true);
+    // 等后端起播期间按了暂停（或换曲 / 停止）：最新那次说了算，不写回「在出声」。
     if (intent != _intentGen) return;
     _playing = true;
     notifyListeners();
@@ -958,17 +1004,20 @@ class MusicPlayerEngine extends ChangeNotifier {
   Future<void> pause() async {
     final MusicOutputBackend? backend = _backend;
     if (backend == null) return;
+    // 意图在按键这一刻回落：后端暂停回来之前再按切换，读到的已是「不播」。
+    final int intent = ++_intentGen;
+    final bool changed = _wantPlay;
+    _wantPlay = false;
     if (_resolving) {
-      // 取流还没回来、后端里没有可暂停的：意图回落，打开落定后停在暂停。
-      _dropPlayIntent();
+      // 取流还没回来、后端里没有可暂停的：意图已回落，打开落定后停在暂停。
       notifyListeners();
       return;
     }
-    final int intent = ++_intentGen;
-    await backend.pause();
-    // 等后端暂停期间又按了播放（或换曲）：最新那次说了算，不把它的「在播」清掉。
+    if (changed) notifyListeners();
+    await _transport(backend, play: false);
+    // 等后端暂停期间又按了播放（或换曲）：最新那次说了算，不把「在出声」清掉。
     if (intent != _intentGen) return;
-    _dropPlayIntent();
+    _playing = false;
     notifyListeners();
   }
 
@@ -980,7 +1029,14 @@ class MusicPlayerEngine extends ChangeNotifier {
     final Duration clamped = position < Duration.zero
         ? Duration.zero
         : (_duration != null && position > _duration! ? _duration! : position);
-    if (_resolving) return;
+    if (_resolving) {
+      // 打开在途、后端里还没有可跳的文件：记下来，落定后跳（[_openCurrent]）。
+      _seekOnSettle = clamped;
+      _position = clamped;
+      _resumeTarget = null;
+      notifyListeners();
+      return;
+    }
     if (_ended || _needsReopen) {
       await _openCurrent(play: false);
       // 重开又失败了（或被别的打开顶掉）：没有可跳的文件。
@@ -1087,7 +1143,7 @@ class MusicPlayerEngine extends ChangeNotifier {
     final bool wasLast = _index == _queue.length - 1;
     _queue = <MusicPlayItem>[..._queue, ...items];
     _original = <MusicPlayItem>[..._original, ...items];
-    if (wasLast && _ended && !_playing) {
+    if (wasLast && _ended && !playIntent) {
       _index++;
       await _openCurrent(
         play: true,
@@ -1395,8 +1451,18 @@ class MusicPlayerEngine extends ChangeNotifier {
         if (duration != null && duration > Duration.zero) _duration = duration;
         notifyListeners();
       case MusicBackendPlaying(:final bool playing):
-        if (_playing == playing) return;
+        // 我们发的起播 / 暂停还没落定：这是命令的回声（或被更晚按键顶掉那次的回声），
+        // 只更新「在出声」，意图以按键为准。没有命令在途时后端自己变了（系统控制中心 /
+        // 耳机线控 / 设备断开）：意图跟着后端走，否则按住 / 切换会按过时的意图动作。
+        // 边界：后端事件不带命令序号，回声晚于命令落定才到（mpv 属性事件晚于 IPC 返回、
+        // 期间连按了两下）时会被当成后端自己变了，按序到达的下一条回声再改回来。
+        final bool follow = _transportInFlight == 0 && _wantPlay != playing;
+        if (_playing == playing && !follow) return;
         _playing = playing;
+        if (follow) {
+          _intentGen++;
+          _wantPlay = playing;
+        }
         notifyListeners();
       case MusicBackendAdvanced(:final String? trackUid):
         // 后端已经无缝切到我们预排的下一首（以实际出声为准）：推进队列、补新的下一首。

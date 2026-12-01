@@ -57,8 +57,10 @@ class MusicRangePreview {
     if (!identical(_active, playback)) return playback;
     await _engine.play();
     if (!identical(_active, playback)) return playback;
-    if (!_engine.isPlaying || _engine.current?.trackUid != _trackUid) {
-      // 起播失败（后端重开失败 / 换曲）：如实结束，不留一个永远不完成的句柄。
+    // 起播被拒（后端重开失败、期间被暂停 / 按住、换了曲）：播放意图已回落或曲目变了，
+    // 如实结束，不留一个永远不完成的句柄。意图还在、只是还没出声的是起播在途（这一首
+    // 正在打开 / 取流）：照常挂上监听，落定的结果（出声 / 失败回落）由 [_onEngine] 判。
+    if (_settledAway()) {
       _finish(RangePlaybackEnd.interrupted);
       return playback;
     }
@@ -93,11 +95,17 @@ class MusicRangePreview {
       unawaited(_engine.pause());
       return;
     }
-    if (!_engine.isPlaying) {
-      // 被别处暂停（系统媒体键 / 耳机拔出 / 播放失败）。
+    if (!_engine.playIntent) {
+      // 被别处暂停（系统媒体键 / 耳机拔出 / 播放失败 / 起播在途时打开失败）。按意图判
+      // 而不按 [MusicPlayerEngine.isPlaying]：起播在途（取流中）还没出声，不是被打断。
       _finish(RangePlaybackEnd.interrupted);
     }
   }
+
+  /// 这一段已经播不起来了：引擎的播放意图回落了（起播被拒 / 被暂停 / 失败），或当前
+  /// 曲目已不是试听的那一首。
+  bool _settledAway() =>
+      !_engine.playIntent || _engine.current?.trackUid != _trackUid;
 
   void _finish(RangePlaybackEnd reason, {bool release = true}) {
     final RangePlayback? playback = _active;
