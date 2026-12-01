@@ -37,6 +37,18 @@ const String sourcesOutEnvVar = 'FUSHI_LINTS_SOURCES_OUT';
 ///   进程外映射查表结果上的 `!`、`tryParse` / `firstMatch` 结果上的 `!`、`split` 结果上可能
 ///   越界的定位访问）。有类型的集合上的一般访问（`l[i]`、`l.first`、值有类型的映射查表 `!`、
 ///   `firstWhere`）不算：它们是本进程的不变式，失败是编程错误，收窄的边界就该放它过去。
+///   `split` 结果跟着单次赋值的局部（`final` 或从不重新赋值的 `var`）与保形链
+///   （`toList` / `where` / `skip` / `take` 等）走；`List<dynamic>` / `List<Object?>` 上的定位
+///   访问（下标、`first` / `last` / `single`）同样算。
+/// * **支配性校验不算来源**（`not_loaded_throws.dart` 的 `_dominated`）：同一函数里有条件支配
+///   这次访问、且推得出它不会失败的——`if` 的真 / 假分支、条件表达式两支、`&&` / `||` 右操作数、
+///   同一块里前面的 `if (不成立) return / throw / continue / break;`——不计。认两类条件：段数
+///   （`parts.length >= 2`、`parts.isNotEmpty` 等推得出下标在界内）与判型（`m['k'] is String`
+///   之后的 `m['k'] as String`，取值须是只读的局部 / 字面量键查表 / 属性链，按源码比）。
+///
+/// 不可信数据的取值一律经 fushi_failures 的 `parseUntrusted`（远端同步 JSON 经委托给它的
+/// `parseRemoteJson`）：解码回调（闭包，本规则不进闭包体）里的取值失败被定型成
+/// `FormatException`，所以写在回调里的 `as` / 下标不计来源，回调外面的取值照常计。
 ///
 /// 边界：`try` 有一个 `on Exception` 子句（只经 `rethrow` / `throw` 离开的不算），而且没有
 /// 子句接得住 `Error`。边界 `try` 体里（闭包体不算）的每次访问 / 抛出 / 强转，只要会抛运行期

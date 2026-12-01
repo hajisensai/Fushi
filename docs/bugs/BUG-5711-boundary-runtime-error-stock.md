@@ -1,4 +1,4 @@
-## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → app 184 + 包 7）
+## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → app 153 + 包 7）
 - **报告**：2026-12-01（架构重构 prefs-core 跟进 PR #4738，BUG-5657 守卫纳入时盘出的存量）
 - **真实性**：✅ 真问题（存量）。`fushi_boundary_failures_are_exceptions` 纳入时，按「从 `on Exception` 错误边界按
   调用图可达」盘出 457 处、105 个文件（账本 `packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`）：
@@ -28,7 +28,34 @@
   - 显式抛出逐个定性（生命周期 / 参数契约 / 内核输出畸形 → 编程错误类型；文件 / 源数据 / 运行时状态 → 领域
     `Exception`），连带把「拿 `StateError` 当信号再翻译」的调用方（AACS 中继、TS 解复用、排行榜私钥）改成直接抛 /
     接领域异常。
-- **剩余（按类）**：
+- **进展（PR #4738 第一次返工，2026-12-02）**：合入 develop 后重盘，app 184 → 153 处（68 文件），包内 7 处（3 文件）
+  仍沿用纳入时盘点（本机 `dart analyze` 排队预计 40～50 分钟，包内未重盘）。本轮的机制：
+  - **规则认支配性校验**（`not_loaded_throws.dart` `_dominated`）：`split` 段数守卫、判型后强转（`m['k'] is T` 之后
+    的 `m['k'] as T`）、守过长度的 JSON 列表不再算来源；同时补上绕过写法（`var` 局部、`split().toList()[i]`、
+    `List<dynamic>` / `List<Object?>` 的下标与 `first` / `last` / `single`）。规则文档写明了。
+  - **不可信数据的单一形状边界**：fushi_failures 的 `parseUntrusted`（回调里的取值失败 → `FormatException`），
+    develop 的 `parseRemoteJson` 改为委托它，同步 JSON 与其它外部 JSON 是同一个边界。
+  - **fushi_compute 单一映射收口**：所有非 ok 状态码只经 `throwFfcStatus`（域输入失败走 `inputFailure` /
+    `inputStatuses`，invalidArgument → `ContractError`），取消只剩 `FfcCallCancelled`，守卫
+    `packages/fushi_compute/test/ffc_status_single_mapping_guard_test.dart` 禁止别处按 `FfcStatus` 自抛。
+  - 显式抛出：有声书定位越界 → `AudiobookLocatorOutOfRange`（领域 Exception）；下载重试次数 → `ContractError`；
+    排行榜标量补零 / Fushi Card 模板缺脚本 → `InvariantError`；下载设备未选 → `VideoDownloadBackendUnavailable`。
+- **剩余（按类，2026-12-02 盘点，app 153 处）**：
+  - SRS 内核应答 `_sync2` / `_sync2Raw`（首见证 `srs_db_store.dart:677` 52 处、`:5280` 1 处、`srs_core.dart:1438`
+    `SrsSync2Result.map` 4 处、`search_parser.dart:140` 1 处）：给 34 处 `_sync2` 调用一层内核应答类型（形状不符 →
+    `InvariantError`）。
+  - 显式 `StateError` / `ArgumentError`：`process_directory_lock.dart:72`（13）、`video_download_backend_identity.dart:116`
+    qBittorrent 地址空（3）、`video_download_pipeline_service.dart:1378`、`aacs_media_session.dart:50`，以及 develop
+    合入的同步阶段 `throw StateError`（约 15 处，待分类）。
+  - 外部 JSON 改走 `parseUntrusted` / `parseRemoteJson`：`sync_repository.dart:1733`（8）、`audiobook_repository.dart:552`
+    （6）、`library_organize_apply.dart:1718`（6）、`remote_library_cache.dart:404/107`（6）、`reader_settings.dart`
+    （5）、`dictionary_font_css.dart:189`（3）、`manga_audio_render.dart:434`（3）、`theme_notifier.dart:2694`（3）、
+    `srs_html_card_css.dart:1160` `parts[1]`（4）及约 25 个 1～2 处的解码点（见 analyze 证据链）。
+  - Galgame Hook 域 `gal_ingame_lookup_controller.dart:1598` 与 `setSessionActive` 链（先按
+    `docs/agent/galgame-hooking.md` 走）。
+  - 约 40 处 `on StateError` 接法（如 `manga.part.dart:635` `_requireMangaRow`、`leaderboard_account_page.dart:192`）：
+    抛方改领域 Exception、接方接那个类型。
+- **剩余（按类，第二批时的记录）**：
   - SRS 内核应答（`srs_db_store.dart` `_sync2` 返回的 JSON 形状映射上的 `!` / `as`，首见证 50 处）：要给内核应答一层
     类型化解码（独立的应答类型，形状不符是内核契约破坏 → `InvariantError`），不能给 `Map` 加通用扩展——那会把外部
     JSON 的运行期失败也当编程错误。

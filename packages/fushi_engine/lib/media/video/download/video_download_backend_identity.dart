@@ -99,7 +99,10 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
         : 'url:${config.remoteHostUrl.trim()}';
     if (config.remoteHostUrl.trim().isEmpty &&
         config.remoteHostId.trim().isEmpty) {
-      throw ArgumentError('download device must be chosen');
+      // 设置里还没选下载设备：用户配置的运行期状态，不是调用方违约。
+      throw const VideoDownloadBackendUnavailable(
+        'download device must be chosen',
+      );
     }
     final String identity = _sha256('fushi_host|$hostKey');
     return VideoDownloadBackendIdentity(

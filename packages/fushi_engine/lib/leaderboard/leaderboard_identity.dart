@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
 /// P-256 SPKI DER 的固定前缀（SEQUENCE { AlgorithmIdentifier{ecPublicKey, prime256v1}, BIT STRING }）。
 /// 后面紧跟 65 字节未压缩点 `04‖x‖y`，总长 91。
@@ -53,7 +54,8 @@ BigInt _bytesToBigInt(List<int> bytes) {
   return out;
 }
 
-/// 大端补零到 [length] 字节；超长抛 [ArgumentError]。
+/// 大端补零到 [length] 字节。调用方只交本模块算出的标量 / 坐标（都小于 P-256 的阶），超长是
+/// 不变式被破坏 → [InvariantError]。
 Uint8List _bigIntToBytes(BigInt value, int length) {
   final Uint8List out = Uint8List(length);
   BigInt v = value;
@@ -62,7 +64,7 @@ Uint8List _bigIntToBytes(BigInt value, int length) {
     v = v >> 8;
   }
   if (v != BigInt.zero) {
-    throw ArgumentError.value(value, 'value', 'does not fit $length bytes');
+    throw InvariantError('$value does not fit $length bytes');
   }
   return out;
 }

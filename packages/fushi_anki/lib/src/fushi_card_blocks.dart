@@ -1090,7 +1090,8 @@ String fushiCardDefinitionsTemplateFor(FushiCardBlockItem defs) {
   const String t = kFushiCardBackTemplate;
   final int script = t.indexOf('<script>');
   if (script < 0) {
-    throw StateError('Fushi Card back template lost its script');
+    // 模板是本库的常量：缺了 <script> 是常量被改坏，编程错误。
+    throw InvariantError('Fushi Card back template lost its script');
   }
   return '<div class="fc fc-back fc-defs-only" lang="ja">\n'
       '  ${fushiCardItemSnippet(defs)}\n'

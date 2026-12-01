@@ -3,3 +3,4 @@ library;
 
 export 'src/native_library_unavailable.dart';
 export 'src/programming_errors.dart';
+export 'src/untrusted_shape.dart';

@@ -1242,7 +1242,7 @@ class VideoDownloadPipelineService {
     );
     _validateManagedSource(source);
     if (request.maxAttempts <= 0) {
-      throw ArgumentError.value(request.maxAttempts, 'maxAttempts');
+      throw ContractError.value(request.maxAttempts, 'maxAttempts', 'must be positive');
     }
     final String? rawHash = request.resource.infoHash?.trim().toLowerCase();
     final String? hash = rawHash == null || rawHash.isEmpty ? null : rawHash;
@@ -1370,7 +1370,7 @@ class VideoDownloadPipelineService {
       throw ContractError.value(request.title, 'title', 'must not be blank');
     }
     if (request.maxAttempts <= 0) {
-      throw ArgumentError.value(request.maxAttempts, 'maxAttempts');
+      throw ContractError.value(request.maxAttempts, 'maxAttempts', 'must be positive');
     }
     Set<int>? selectedFileIndexes = request.selectedFileIndexes;
     if (selectedFileIndexes != null) {
