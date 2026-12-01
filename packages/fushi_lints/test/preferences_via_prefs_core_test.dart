@@ -950,6 +950,79 @@ bool e(AppModel app) {
             t.lint(src.indexOf('flagPref', src.indexOf('bool e(')), 8),
           ]);
         },
+    'readyCheck_failureOutlet_countedOnceAtDeclaration':
+        (PreferencesViaPrefsCoreTest t) async {
+          // 复审 prefs-core should-fix 1：初始化总出口不用 `on PrefsNotLoadedError { rethrow; }`
+          // 绕开计数（重抛在最外层没人接，停在启动画面）。catch 体只有一句对 `@failureOutlet`
+          // 成员的调用时那个 try 不计，出口的声明计一处；体里多一句（拿默认值、return）、或
+          // 交给没标记的函数，照样计；标在字段上不吃额度。
+          t.writePackageFile('lib/src/models/app_model.dart', _appModel);
+          const String src = '''
+import 'package:fushi_core/src/prefs/load_state.dart';
+import 'package:test/src/models/app_model.dart';
+
+class Host {
+  String? error;
+
+  @failureOutlet
+  void fail(Object e) {
+    error = '\$e';
+  }
+
+  @failureOutlet
+  Future<void> failAsync(Object e) async {
+    error = '\$e';
+  }
+
+  @failureOutlet
+  final int notAnOutlet = 0;
+
+  void plain(Object e) {
+    error = '\$e';
+  }
+
+  Future<void> init(AppModel app) async {
+    try {
+      app.flagPref;
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  Future<void> initAwait(AppModel app) async {
+    try {
+      app.flagPref;
+    } catch (e) {
+      await failAsync(e);
+    }
+  }
+
+  bool defaults(AppModel app) {
+    try {
+      return app.flagPref;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  }
+
+  void unmarked(AppModel app) {
+    try {
+      app.flagPref;
+    } catch (e) {
+      plain(e);
+    }
+  }
+}
+''';
+          await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+            t.lintAt(src, '@failureOutlet', occurrence: 0),
+            t.lintAt(src, '@failureOutlet', occurrence: 1),
+            t.lintAt(src, '@failureOutlet', occurrence: 2),
+            t.lint(src.indexOf('flagPref', src.indexOf('bool defaults(')), 8),
+            t.lint(src.indexOf('flagPref', src.indexOf('void unmarked(')), 8),
+          ]);
+        },
     'readyCheck_redundantMarker_reported':
         (PreferencesViaPrefsCoreTest t) async {
           // 复审 wave1i nit：`@throwsUntilLoaded` 只留在派生看不见的地方——抽象 / external
@@ -1682,6 +1755,12 @@ final class ThrowsUntilLoaded {
 }
 
 const ThrowsUntilLoaded throwsUntilLoaded = ThrowsUntilLoaded();
+
+final class FailureOutlet {
+  const FailureOutlet();
+}
+
+const FailureOutlet failureOutlet = FailureOutlet();
 
 // 测试用的 SDK 替身没有 StateError：在这里补一个（真库里是 dart:core 的那个）。
 class StateError extends Error {

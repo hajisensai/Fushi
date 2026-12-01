@@ -578,10 +578,11 @@ class SrsAppRuntime {
       handler: SrsAnkiConnectHandler(
         store: () async {
           final SrsDbStore? store = await _readStore();
-          if (store == null)
+          if (store == null) {
             throw const SrsUnavailableException(
               'Fushi review is not available',
             );
+          }
           return store;
         },
         instanceId: instanceId,
@@ -603,10 +604,11 @@ class SrsAppRuntime {
         },
         mediaSink: (String filename, Uint8List bytes) async {
           final SrsMediaStore? media = await _readMedia();
-          if (media == null)
+          if (media == null) {
             throw const SrsUnavailableException(
               'Fushi review is not available',
             );
+          }
           return media.store(filename, bytes);
         },
       ),

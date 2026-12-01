@@ -31,8 +31,8 @@ abstract final class PreferencesViaPrefsCore {
   /// 工作……）有额度，理由里写明那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
   /// 错误边界也没有额度：接得住「没装载」的 catch-all 一律收窄为 `on Exception`
   /// （`PrefsNotLoadedError` 是 `StateError`，不再被吞，2026-11-30 拍板）。唯一的例外是初始化
-  /// 总出口（`AppModel` 三条初始化入口共用的 `_recordInitFailure`）：它是终态，任何失败都落到
-  /// 用户看得见的「初始化失败」屏、不给默认值，按生命周期门登记理由（不用 `rethrow` 绕开计数）。
+  /// 总出口：fushi_core 的 `@failureOutlet`（`AppModel._recordInitFailure`）。catch 子句体只有一句对
+  /// 失败出口的调用时那个 `try` 不计，出口的声明计一处、按终态登记理由（不用 `rethrow` 绕开计数）。
   static const String readyCheck = 'ready-check';
 
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /
@@ -185,10 +185,10 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/models/app_model.dart',
       readyCheck,
-      26,
-      '初始化总出口（initialise / initialiseForDictionaryPopup / initialiseForSrsWriteHost 三处 '
-          'catch-all，都只调 _recordInitFailure）：启动链上任何失败（含原生库加载失败、初始化途中读了没装载的'
-          '偏好这类编程错误）都落到专屏或「初始化失败」屏，_isInitialised 保持 false，不拿默认值往下跑；'
+      24,
+      '初始化总出口：失败出口 _recordInitFailure（@failureOutlet，initialise / initialiseForDictionaryPopup / '
+          'initialiseForSrsWriteHost 三处 catch-all 体只调它）把启动链上任何失败（含原生库加载失败、初始化途中读了'
+          '没装载的偏好这类编程错误）落到专屏或「初始化失败」屏，_isInitialised 保持 false，不拿默认值往下跑；'
           'AppModel 自己的装载 / 关库流程：初始化幂等与串行（重复调 initialise* 直接返回、复习写入'
           '转交等初始化完成、第二块屏控制器初始化完再起）、dispose 只释放已装载的仓库（装载前退出也要释放）；库的生命周期门'
           '（绑库服务的 database 闭包换库窗口给 null、换库窗口不开新的库工作、通知落点 / 互联 / '

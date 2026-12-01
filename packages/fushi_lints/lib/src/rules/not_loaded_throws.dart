@@ -43,6 +43,27 @@ bool hasLoadState(Element? element) => markerOn(element, 'LoadState') != null;
 bool hasThrowsMarker(Element? element) =>
     markerOn(element, 'ThrowsUntilLoaded') != null;
 
+/// [element] 带不带 `@failureOutlet`（fushi_core 的 `FailureOutlet`）。
+bool hasFailureOutletMarker(Element? element) =>
+    markerOn(element, 'FailureOutlet') != null;
+
+/// catch 子句体 [handler] 是不是只把失败交给失败出口：整块只有一句表达式语句（可带
+/// `await`），是对带 `@failureOutlet` 成员的调用。只认已解析的 AST（出口的计数在声明处，
+/// 见 fushi_core 的 `FailureOutlet`）。
+bool handlerHandsToOutlet(Block handler) {
+  if (handler.statements.length != 1) return false;
+  final Statement statement = handler.statements.single;
+  if (statement is! ExpressionStatement) return false;
+  Expression e = statement.expression.unParenthesized;
+  if (e is AwaitExpression) e = e.expression.unParenthesized;
+  final Element? target = switch (e) {
+    MethodInvocation(:final SimpleIdentifier methodName) => methodName.element,
+    FunctionExpressionInvocation(:final Element? element) => element,
+    _ => null,
+  };
+  return hasFailureOutletMarker(target);
+}
+
 /// [type] 是不是 fushi_core 的 `PrefsNotLoadedError`（或它的子类型）。
 bool isPrefsNotLoaded(DartType? type) {
   if (type is! InterfaceType) return false;
@@ -174,6 +195,11 @@ final class NotLoadedThrows {
   /// 那个 `try`；先碰到函数体就返回函数体（失败带出了这个函数）。
   AstNode escape(AstNode site, NotLoadedFailure failure) =>
       _resolved.escape(site, failure, null);
+
+  /// [node] 里按 Dart 的 catch 语义接住 [failure] 的子句（源码顺序第一个类型覆盖它的）；
+  /// 没有 = null。
+  CatchClause? catchingClause(TryStatement node, NotLoadedFailure failure) =>
+      _resolved.catchingClause(node, failure, null);
 
   /// [library] 在不在派生范围里（见类文档）。
   bool inDomain(LibraryElement library) => _session.inDomain(library);
@@ -386,6 +412,19 @@ final class _World {
       child = p;
     }
     return child;
+  }
+
+  /// 见 [NotLoadedThrows.catchingClause]。
+  CatchClause? catchingClause(
+    TryStatement node,
+    NotLoadedFailure failure,
+    Object? ctx,
+  ) {
+    final DartType type = cache.failureType(failure);
+    for (final CatchClause c in node.catchClauses) {
+      if (_catches(c, type, ctx)) return c;
+    }
+    return null;
   }
 
   bool _catches(CatchClause clause, DartType failure, Object? ctx) {

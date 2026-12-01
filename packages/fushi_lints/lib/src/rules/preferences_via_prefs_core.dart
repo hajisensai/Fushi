@@ -848,6 +848,24 @@ class _Collector extends RecursiveAstVisitor<void> {
   @override
   void visitAnnotation(Annotation node) {
     final DartType? type = node.elementAnnotation?.computeConstantValue()?.type;
+    // 失败出口（fushi_core 的 `FailureOutlet`）：交给它的 catch 不计，出口的声明本身算一处；
+    // 只有方法 / 函数能当出口（catch 体对它的调用才认得出来），标在别处不吃额度。
+    if (type is InterfaceType &&
+        type.element.name == 'FailureOutlet' &&
+        type.element.library.uri == loadStateLibrary) {
+      final AstNode? declaration = node.parent;
+      sites.add(
+        RuleSite(
+          node,
+          PreferencesViaPrefsCore.readyCheck,
+          'a failure outlet takes every not-loaded failure handed to it; it '
+          'must end in a terminal state the user sees (never defaults)',
+          allowable:
+              declaration is MethodDeclaration ||
+              declaration is FunctionDeclaration,
+        ),
+      );
+    }
     if (type is InterfaceType &&
         type.element.name == 'ThrowsUntilLoaded' &&
         type.element.library.uri == loadStateLibrary &&
@@ -1011,9 +1029,13 @@ class _Collector extends RecursiveAstVisitor<void> {
     final NotLoadedThrows? t = throws;
     if (t != null && node.catchClauses.isNotEmpty) {
       for (final ThrowSite site in t.sitesOf(node.body)) {
+        // 接住它的子句只把失败交给失败出口（`@failureOutlet`）：失败在出口终结成用户看得见的
+        // 终态，不是「没装载走另一条路」——不计在这里，计在出口的声明上（见 [visitAnnotation]）。
         final bool asked = NotLoadedFailure.values.any(
           (NotLoadedFailure f) =>
-              identical(t.escape(site.node, f), node) && t.throwsAt(site, f),
+              identical(t.escape(site.node, f), node) &&
+              t.throwsAt(site, f) &&
+              !handlerHandsToOutlet(t.catchingClause(node, f)!.body),
         );
         if (asked) {
           _add(
