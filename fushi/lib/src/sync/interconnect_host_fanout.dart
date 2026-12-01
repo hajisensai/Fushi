@@ -504,10 +504,8 @@ typedef InterconnectPostOutcome = ({
   FushiClientUrl? candidate,
 });
 
-/// [InterconnectHostFanout.getJson] 的结局：`json` 为第一个可用响应体（任意 JSON
-/// 值），`allUnreachable` / `candidate` 同 [InterconnectPostOutcome]。
-/// [InterconnectHostFanout.postDecoded] 的结局：`value` 是 [decode] 成形的回包，
-/// 其余字段同 [InterconnectPostOutcome]。
+/// [InterconnectHostFanout.postDecoded] 的结局：`value` 是该方法 `decode` 形参
+/// 成形的回包，其余字段同 [InterconnectPostOutcome]。
 typedef InterconnectDecodedOutcome<T> = ({
   T? value,
   bool allUnreachable,
@@ -515,6 +513,8 @@ typedef InterconnectDecodedOutcome<T> = ({
   FushiClientUrl? candidate,
 });
 
+/// [InterconnectHostFanout.getJson] 的结局：`json` 为第一个可用响应体（任意 JSON
+/// 值），`allUnreachable` / `candidate` 同 [InterconnectPostOutcome]。
 typedef InterconnectGetOutcome = ({
   Object? json,
   bool allUnreachable,
