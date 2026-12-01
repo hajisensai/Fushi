@@ -40,6 +40,16 @@
     `packages/fushi_compute/test/ffc_status_single_mapping_guard_test.dart` 禁止别处按 `FfcStatus` 自抛。
   - 显式抛出：有声书定位越界 → `AudiobookLocatorOutOfRange`（领域 Exception）；下载重试次数 → `ContractError`；
     排行榜标量补零 / Fushi Card 模板缺脚本 → `InvariantError`；下载设备未选 → `VideoDownloadBackendUnavailable`。
+- **进展（PR #4738 第二次返工，2026-12-02）**：集成方按 BUG-5657 方案 a 拍板「本 PR 一次清完、账本归零再关」。本轮做了
+  机制侧的复审项，账本数字未动：
+  - fushi_compute：通用状态码在任何域都是同一种失败（archive 的 ioError / cancelled 不再映射成自己的失败枚举；域码经
+    `throwFfcStatus` 的 `domainFailure`；crypto 的 syncIoError 走同一入口；AACS 解码结局改成 `AacsUnitOutcome`），
+    单一映射守卫改按 AST。
+  - 规则的局部变量按指代认（`LocalFacts`）：`split` 来源跟全部取值、守卫按元素认且判后被再写的作废。这会让存量里
+    「被再赋值的 split 局部」「被再写的守卫」新算成来源，账本按下一次 app 全量 analyze 重盘。
+  - **存量清理没有开始**：本机与 dist 的 analyze 队列预计 77～108 分钟（`flutter analyze --no-pub` 外包到 self-linux 一次
+    被 SIGKILL，exit 247），拿不到逐处证据链与清理后的计数；账本必须与现状逐文件相等，不能盲改。清理要在能跑 app 全量
+    analyze 的会话里按下面的类做，每类做完重盘一次。
 - **剩余（按类，2026-12-02 盘点，app 153 处）**：
   - SRS 内核应答 `_sync2` / `_sync2Raw`（首见证 `srs_db_store.dart:677` 52 处、`:5280` 1 处、`srs_core.dart:1438`
     `SrsSync2Result.map` 4 处、`search_parser.dart:140` 1 处）：给 34 处 `_sync2` 调用一层内核应答类型（形状不符 →
