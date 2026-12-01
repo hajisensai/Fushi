@@ -1517,6 +1517,119 @@ void main() {
     },
   );
 
+  // batch3 N1 续跑：上一轮已把对过轴的产物落在视频旁（原稿登记在对齐备份里），
+  // 崩溃在改字幕行之前。这一轮必须经对齐备份反查出原稿 == 暂存件，把它认领为
+  // placed——不能当成用户自己放的字幕标 skipped，也不能另写一份 .fushiN。
+  test(
+    'legacy staged subtitle resume adopts its own aligned sidecar',
+    () async {
+      final Uint8List staged = Uint8List.fromList(<int>[49, 10, 50, 10]);
+      final Uint8List firstRunAligned = Uint8List.fromList(<int>[
+        50,
+        10,
+        51,
+        10,
+      ]);
+      final EnginePaths savedPaths = enginePaths;
+      final Directory pathsRoot = await Directory.systemTemp.createTemp(
+        'fushi-legacy-align-backup-',
+      );
+      enginePaths = FixedEnginePaths(
+        documents: pathsRoot,
+        support: pathsRoot,
+        temp: pathsRoot,
+      );
+      addTearDown(() async {
+        enginePaths = savedPaths;
+        await pathsRoot.delete(recursive: true);
+      });
+      await saveSubtitleAlignmentOriginal(
+        original: staged,
+        aligned: firstRunAligned,
+      );
+      int alignerCalls = 0;
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(),
+            // 这一轮的对齐器给出不同结果：认领判据只看对齐备份，不重新对轴。
+            subtitleAligner: (Uint8List bytes, String videoPath) async {
+              alignerCalls++;
+              return Uint8List.fromList(<int>[57, 10]);
+            },
+          );
+      addTearDown(environment.close);
+      const String jobId = 'legacy-staged-resume-job';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.subtitle,
+        organizationPolicy: 'legacy',
+      );
+      final Directory folder = Directory(p.join(environment.root.path, 'Show'));
+      await folder.create(recursive: true);
+      final File video = File(p.join(folder.path, 'Show - 02.mkv'));
+      await video.writeAsBytes(<int>[0, 1, 2, 3], flush: true);
+      final File sidecar = File(p.join(folder.path, 'Show - 02.ja.srt'));
+      await sidecar.writeAsBytes(firstRunAligned, flush: true);
+      final File stagedFile = File(
+        p.join(environment.root.path, 'plans-subs', 'Show - 02.ja.srt'),
+      );
+      await stagedFile.parent.create(recursive: true);
+      await stagedFile.writeAsBytes(staged, flush: true);
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      await environment.database.upsertVideoDownloadJobFile(
+        VideoDownloadJobFilesCompanion.insert(
+          jobId: jobId,
+          backendFileIndex: const Value<int?>(0),
+          originalRelativePath: p.basename(video.path),
+          currentRelativePath: p.basename(video.path),
+          targetRelativePath: Value<String?>(p.basename(video.path)),
+          finalAbsolutePath: Value<String?>(video.path),
+          kind: const Value<String>('video'),
+          episode: const Value<int?>(2),
+          sizeBytes: Value<int?>(await video.length()),
+          status: const Value<String>(VideoDownloadJobFileStatus.organized),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await environment.database.upsertVideoDownloadJobSubtitle(
+        VideoDownloadJobSubtitlesCompanion.insert(
+          subtitleId: '$jobId:legacy-0',
+          jobId: jobId,
+          provider: 'legacy',
+          language: const Value<String?>('ja'),
+          episode: const Value<int?>(2),
+          originalFileName: const Value<String?>('Show - 02.ja.srt'),
+          stagedPath: Value<String?>(stagedFile.path),
+          status: const Value<String>(VideoDownloadJobSubtitleStatus.staged),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      environment.service.wake();
+      await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.stage != VideoDownloadJobStage.subtitle,
+      );
+
+      final VideoDownloadJobSubtitleRow subtitle =
+          (await environment.database.getVideoDownloadJobSubtitles(
+            jobId,
+          )).single;
+      expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
+      expect(subtitle.finalPath, sidecar.path);
+      expect(await sidecar.readAsBytes(), firstRunAligned);
+      expect(alignerCalls, 0, reason: '认领上一轮的产物，不重新对轴');
+      final List<String> names = <String>[
+        for (final FileSystemEntity e in folder.listSync()) p.basename(e.path),
+      ]..sort();
+      expect(names, <String>['Show - 02.ja.srt', 'Show - 02.mkv']);
+    },
+  );
+
   test(
     'restart adopts a previously aligned sidecar even if alignment would now differ',
     () async {
