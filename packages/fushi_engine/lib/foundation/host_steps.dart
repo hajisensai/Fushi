@@ -74,47 +74,70 @@ final class HostStepReport {
   final List<V183HostStepId> pending;
 }
 
+/// 核对宿主的步骤清单恰好覆盖 [side] 上的全部步骤、按 [V183HostStepId] 的顺序给出：
+/// 漏一个、多一个、顺序不对都抛 [ArgumentError]。
+void checkHostStepsCoverage(HostStepSide side, List<HostStep> steps) {
+  final List<V183HostStepId> expected = V183HostStepId.on(side);
+  final List<V183HostStepId> given = <V183HostStepId>[
+    for (final HostStep step in steps) step.id,
+  ];
+  if (given.length != expected.length ||
+      !Iterable<int>.generate(
+        given.length,
+      ).every((int i) => given[i] == expected[i])) {
+    throw ArgumentError.value(
+      given.map((V183HostStepId s) => s.id).toList(),
+      'steps',
+      'must be exactly ${expected.map((V183HostStepId s) => s.id).toList()} '
+          'for ${side.name}',
+    );
+  }
+}
+
+/// 核对宿主的步骤清单与登记一致：先按 [checkHostStepsCoverage] 查覆盖与顺序，再要求每一步
+/// [PendingHostStep] ⇔ [V183HostStepId.implemented] 为 false，不一致抛 [StateError]。
+///
+/// 升级门（`pendingV183Segments`）只看登记位、看不到清单里放的是哪种实现，所以「登记与
+/// 清单一致」必须单独核对。这是唯一实现，两处共用：
+///
+/// * CI：app 与服务端各有一条静态守卫对 `kAppHostSteps` / `kServerHostSteps` 调它
+///   （`fushi/test/storage/app_host_steps_registry_guard_test.dart`、
+///   `packages/fushi_server/test/server_host_steps_registry_guard_test.dart`），不依赖
+///   任何开库上下文——测试库默认放行未实现段，跳过了 [HostStepRunner] 的运行期核对。
+/// * 运行期：[HostStepRunner] 在生产上下文里构造时再核一次（兜底，不是主防线）。
+void checkHostStepsMatchRegistry(HostStepSide side, List<HostStep> steps) {
+  checkHostStepsCoverage(side, steps);
+  for (final HostStep step in steps) {
+    if ((step is PendingHostStep) == step.id.implemented) {
+      final String problem = step is PendingHostStep
+          ? 'is still a PendingHostStep but V183HostStepId.implemented is true'
+          : 'is implemented but V183HostStepId.implemented is false';
+      throw StateError('host step ${step.id.id} $problem');
+    }
+  }
+}
+
 /// 宿主文件步骤执行器（见库文档）。
 final class HostStepRunner {
-  /// [steps] 必须恰好覆盖 [side] 上的全部步骤、按 [V183HostStepId] 的顺序给出——
-  /// 漏一个、多一个、顺序不对都在构造期抛 [ArgumentError]。
+  /// [steps] 必须恰好覆盖 [side] 上的全部步骤、按 [V183HostStepId] 的顺序给出
+  /// （[checkHostStepsCoverage]），否则构造期抛 [ArgumentError]。
   ///
-  /// 生产上下文（`db.hostContext.allowPendingV183Segments` 为 false）里还要求每一步的
-  /// 实现位与登记一致：[PendingHostStep] ⇔ [V183HostStepId.implemented] 为 false，否则
-  /// 构造期抛 [StateError]。漏改登记（换成了 [FileHostStep] 却没把 `implemented` 改成
-  /// true）会让升级门一直拒绝；反过来（登记已实现、清单里还是 [PendingHostStep]）会让
-  /// 升级门放行半套迁移——两者都在第一次启动时暴露，不会悄悄进用户库。
+  /// 生产上下文（`db.hostContext.allowPendingV183Segments` 为 false）里还按
+  /// [checkHostStepsMatchRegistry] 核对实现位与登记一致，否则构造期抛 [StateError]。
+  /// 这只是兜底：清单与登记不一致的主防线是 CI 里的静态守卫（见
+  /// [checkHostStepsMatchRegistry]）——测试开库默认放行未实现段，会跳过这里的核对；
+  /// 而运行期才暴露时，登记已实现、清单还是 [PendingHostStep] 的那个方向已经让升级门
+  /// 放行、库已升上 183，宿主步骤却在每次启动时失败。
   HostStepRunner({
     required this.db,
     required this.side,
     required List<HostStep> steps,
     this.faults,
   }) : steps = List<HostStep>.unmodifiable(steps) {
-    final List<V183HostStepId> expected = V183HostStepId.on(side);
-    final List<V183HostStepId> given = <V183HostStepId>[
-      for (final HostStep step in steps) step.id,
-    ];
-    if (given.length != expected.length ||
-        !Iterable<int>.generate(
-          given.length,
-        ).every((int i) => given[i] == expected[i])) {
-      throw ArgumentError.value(
-        given.map((V183HostStepId s) => s.id).toList(),
-        'steps',
-        'must be exactly ${expected.map((V183HostStepId s) => s.id).toList()} '
-            'for ${side.name}',
-      );
-    }
-    if (!db.hostContext.allowPendingV183Segments) {
-      for (final HostStep step in steps) {
-        if ((step is PendingHostStep) == step.id.implemented) {
-          final String problem = step is PendingHostStep
-              ? 'is still a PendingHostStep but V183HostStepId.implemented '
-                    'is true'
-              : 'is implemented but V183HostStepId.implemented is false';
-          throw StateError('host step ${step.id.id} $problem');
-        }
-      }
+    if (db.hostContext.allowPendingV183Segments) {
+      checkHostStepsCoverage(side, steps);
+    } else {
+      checkHostStepsMatchRegistry(side, steps);
     }
   }
 
