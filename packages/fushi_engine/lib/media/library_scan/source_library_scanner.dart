@@ -4021,9 +4021,9 @@ class SourceLibraryScanner {
     Directory scratch() =>
         subtitleTmp ??= createScratchTempSync('m1c_scan_subs_');
 
-    // 视频的外挂字幕：规划按文件名挑好了；规划分不出繁简的（[ScanVideoItem.
-    // subtitleScriptSniff]）经来源传输把候选落到本地读正文，与播放器同一份判据重挑
-    // （[pickSidecarWithScriptSniff]）。入库与搬家改绑都只认这里的结果。
+    // 视频的外挂字幕：规划按文件名挑好了；规划分不出繁简的
+    // （`ScanVideoItem.subtitleScriptSniff`）经来源传输把候选落到本地读正文，与播放器
+    // 同一份判据重挑（`pickSidecarWithScriptSniff`）。入库与搬家改绑都只认这里的结果。
     Future<String?> subtitleOf(ScanVideoItem item) async {
       final ScanSubtitleScriptSniff? sniff = item.subtitleScriptSniff;
       if (sniff == null) return item.subtitlePath;
