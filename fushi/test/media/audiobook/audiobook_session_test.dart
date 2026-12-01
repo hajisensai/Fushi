@@ -1066,6 +1066,111 @@ void main() {
         expect(c.coordinator.clipPreview, isA<NoClipPreview>());
         expect(c.isPlaying, isTrue, reason: '片段试听结束，主播放器按意图恢复');
       });
+
+      // 装源 await 窗口（setAudioSource / seek / setSpeed）里片段被收掉：句柄已由收尾方以
+      // interrupted 结束，本次调用只能退出——不起播、不再收尾、不把被收掉的播放器上的
+      // 错误抛给调用方，也不碰接替它的那一段的监听。
+      test('装源途中被 stopClip：不抛错、不起播，句柄以 interrupted 结束，主播放器恢复', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        final Completer<void> gate = Completer<void>();
+        platform.loadGate = gate;
+        final Future<RangePlayback?> pendingA = c.playRange(rangeA);
+        await platform.gateReached.future;
+        platform.loadGate = null;
+        final _FakePlayer clipA = platform.players.last;
+
+        await c.stopClip();
+        gate.complete();
+        final RangePlayback? a = await pendingA;
+        await pumpEventQueue();
+
+        expect(a, isNotNull, reason: '已起头的这一段交回被收掉的句柄');
+        expect(a!.isEnded, isTrue);
+        expect(await a.ended, RangePlaybackEnd.interrupted);
+        expect(clipA.playCalls, 0, reason: '被收掉的片段不再起播');
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue, reason: '片段试听结束，主播放器按意图恢复');
+      });
+
+      test('装源途中被下一段顶掉且旧装源失败：旧调用不抛错，新片段的阶段与播放器不受牵连', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        final Completer<void> gate = Completer<void>();
+        platform.loadGate = gate;
+        final Future<RangePlayback?> pendingA = c.playRange(rangeA);
+        await platform.gateReached.future;
+        platform.loadGate = null;
+        final _FakePlayer clipA = platform.players.last;
+
+        RangePlayback? b;
+        unawaited(c.playRange(rangeB).then((RangePlayback? p) => b = p));
+        await pumpEventQueue();
+        final _FakePlayer clipB = platform.players.last;
+        expect(clipB, isNot(same(clipA)), reason: '前提：B 建了自己的播放器');
+        expect(b, isNotNull, reason: '前提：B 已起播');
+
+        clipA.loadThrows = true;
+        gate.complete();
+        final RangePlayback? a = await pendingA;
+        await pumpEventQueue();
+
+        expect(a, isNotNull);
+        expect(await a!.ended, RangePlaybackEnd.interrupted);
+        expect(clipA.playCalls, 0);
+        expect(b!.isEnded, isFalse, reason: 'A 的收尾不误杀 B');
+        expect(c.coordinator.clipPreview, inClipResumingMain);
+        expect(c.isPlaying, isFalse, reason: 'B 还在播，主播放器仍让出');
+
+        // B 的终点监听仍在：播到终点以 reachedEnd 结束，阶段随之结束、主播放器恢复。
+        clipB.emit(
+          rangeB.endMs,
+          ProcessingStateMessage.completed,
+          playing: false,
+        );
+        await pumpEventQueue();
+        expect(await b!.ended, RangePlaybackEnd.reachedEnd);
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue);
+      });
+
+      test('seek 途中被下一段顶掉：旧调用放行后不改写新片段的终点监听', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        final Completer<void> gate = Completer<void>();
+        platform.seekGate = gate;
+        final Future<RangePlayback?> pendingA = c.playRange(rangeA);
+        await platform.gateReached.future;
+        platform.seekGate = null;
+        final _FakePlayer clipA = platform.players.last;
+
+        RangePlayback? b;
+        unawaited(c.playRange(rangeB).then((RangePlayback? p) => b = p));
+        await pumpEventQueue();
+        final _FakePlayer clipB = platform.players.last;
+        expect(clipB, isNot(same(clipA)), reason: '前提：B 建了自己的播放器');
+        expect(b, isNotNull, reason: '前提：B 已起播');
+
+        // A 的 seek 放行时不出错：装源窗口正常走完，只能靠「这一段还归不归我」退出。
+        gate.complete();
+        final RangePlayback? a = await pendingA;
+        await pumpEventQueue();
+
+        expect(await a!.ended, RangePlaybackEnd.interrupted);
+        expect(clipA.playCalls, 0);
+        expect(b!.isEnded, isFalse);
+
+        clipB.emit(
+          rangeB.endMs,
+          ProcessingStateMessage.completed,
+          playing: false,
+        );
+        await pumpEventQueue();
+        expect(b!.isEnded, isTrue, reason: 'B 的终点监听没被 A 换掉');
+        expect(await b!.ended, RangePlaybackEnd.reachedEnd);
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue);
+      });
     });
   });
 }
@@ -1110,9 +1215,20 @@ class _FakePlatform extends JustAudioPlatform {
   bool failLoads = false;
   Completer<void>? disposeGate;
   Completer<void> disposeStarted = Completer<void>();
+
+  /// 设了时之后新建的播放器在 load / seek 里先停在这道闸（模拟片段装源的 await
+  /// 窗口），停下时完成 [gateReached]。播放器建好后清掉，后来的播放器就不受影响。
+  Completer<void>? loadGate;
+  Completer<void>? seekGate;
+  Completer<void> gateReached = Completer<void>();
+
   @override
   Future<AudioPlayerPlatform> init(InitRequest request) async {
-    player = _FakePlayer(request.id)..loadThrows = failLoads;
+    player = _FakePlayer(request.id)
+      ..loadThrows = failLoads
+      ..loadGate = loadGate
+      ..seekGate = seekGate
+      ..gateReached = gateReached;
     players.add(player!);
     return player!;
   }
@@ -1123,7 +1239,9 @@ class _FakePlatform extends JustAudioPlatform {
   ) async {
     if (!disposeStarted.isCompleted) disposeStarted.complete();
     await disposeGate?.future;
-    await player?.dispose(DisposeRequest());
+    for (final _FakePlayer p in players) {
+      if (p.id == request.id) await p.dispose(DisposeRequest());
+    }
     return DisposePlayerResponse();
   }
 
@@ -1131,7 +1249,9 @@ class _FakePlatform extends JustAudioPlatform {
   Future<DisposeAllPlayersResponse> disposeAllPlayers(
     DisposeAllPlayersRequest request,
   ) async {
-    await player?.dispose(DisposeRequest());
+    for (final _FakePlayer p in players) {
+      await p.dispose(DisposeRequest());
+    }
     return DisposeAllPlayersResponse();
   }
 }
@@ -1140,11 +1260,27 @@ class _FakePlayer extends AudioPlayerPlatform {
   _FakePlayer(super.id);
   LoadRequest? lastLoad;
   bool loadThrows = false;
+  Completer<void>? loadGate;
+  Completer<void>? seekGate;
+  Completer<void>? gateReached;
+
+  /// 平台收到的起播请求数。
+  int playCalls = 0;
   final List<Duration?> seeks = <Duration?>[];
+
+  Future<void> _waitAt(Completer<void>? gate) async {
+    if (gate == null) return;
+    final Completer<void>? reached = gateReached;
+    if (reached != null && !reached.isCompleted) reached.complete();
+    await gate.future;
+  }
+
   final StreamController<PlaybackEventMessage> _events =
       StreamController<PlaybackEventMessage>.broadcast();
 
   void emit(int ms, ProcessingStateMessage state, {required bool playing}) {
+    // 已释放的播放器（闸门放行时可能已被收掉）不再发事件。
+    if (_events.isClosed) return;
     _events.add(
       PlaybackEventMessage(
         processingState: state,
@@ -1165,6 +1301,7 @@ class _FakePlayer extends AudioPlayerPlatform {
   @override
   Future<LoadResponse> load(LoadRequest request) async {
     lastLoad = request;
+    await _waitAt(loadGate);
     if (loadThrows) {
       throw PlatformException(code: 'load', message: 'fake load failure');
     }
@@ -1179,10 +1316,15 @@ class _FakePlayer extends AudioPlayerPlatform {
   @override
   Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
   @override
-  Future<PlayResponse> play(PlayRequest request) async => PlayResponse();
+  Future<PlayResponse> play(PlayRequest request) async {
+    playCalls++;
+    return PlayResponse();
+  }
+
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
     seeks.add(request.position);
+    await _waitAt(seekGate);
     emit(
       request.position?.inMilliseconds ?? 0,
       ProcessingStateMessage.ready,
