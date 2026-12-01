@@ -115,6 +115,12 @@ class MihonManager extends ChangeNotifier
   @override
   bool isExtensionBusy(String id) => _extensionActionPackages.contains(id);
 
+  /// 已装扩展 / 源 / 仓库已从库里读出来（[ensureLocalReady] 的读库那一步）。
+  bool _localStateReady = false;
+
+  @override
+  bool get isLocalReady => _localStateReady;
+
   // ── 宿主契约视图（OnlineSourceHost）────────────────────────────────────
 
   @override
@@ -272,6 +278,7 @@ class MihonManager extends ChangeNotifier
     ).create(recursive: true);
     await Directory(p.join(rootDirectory.path, 'tmp')).create(recursive: true);
     await reload();
+    _localStateReady = true;
     if (!firstAttempt) return;
     // 必须在 reload 之后：判断孤儿要拿 installed 跟标记里的包名比对。
     await _recoverAbandonedPreview();

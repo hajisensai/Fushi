@@ -175,6 +175,11 @@ class _OnlineInstalledSourcesSectionState<T, G>
   }
 
   void _awaitReady() {
+    // 宿主早已就绪（再次进页、AppModel 早早建好的宿主）：同步定下来，不闪骨架。
+    if (widget.host.isLocalReady) {
+      _ready = true;
+      return;
+    }
     // 读失败照样结束骨架：错误由宿主自己记（loadError / 错误日志），这里只管
     // 「不再显示加载中」。
     unawaited(

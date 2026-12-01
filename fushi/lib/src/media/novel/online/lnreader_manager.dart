@@ -236,6 +236,10 @@ class LnReaderManager extends ChangeNotifier
   @override
   bool isExtensionBusy(String id) => _busy.contains(id);
 
+  /// state.json 已读到，或读失败已落进 [loadError]。
+  @override
+  bool get isLocalReady => _stateLoaded || _stateError != null;
+
   File get _stateFile => File(p.join(rootDirectory.path, 'state.json'));
 
   File pluginFile(String pluginId) =>
