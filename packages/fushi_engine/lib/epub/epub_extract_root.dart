@@ -25,7 +25,7 @@ extension type const EpubResolvedPath._(String path) implements Object {
 /// 书里的引用（manifest / spine / TOC / 正文里的 src、zip 条目名）都是不可信数据，
 /// 越出根目录的一律得 null。解析器、阅读器资源服务、图片查看器、合集卷、漫画导入都走
 /// 这里；架构守卫 `fushi/test/reader/epub_path_resolution_guard_test.dart` 禁止 epub /
-/// reader 目录下再手写 `p.isWithin(p.canonicalize(...))`。
+/// reader 目录下（白名单外）出现 `isWithin(`，不论写成内联还是分步。
 final class EpubExtractRoot {
   EpubExtractRoot(String directory)
     : directory = p.normalize(directory),

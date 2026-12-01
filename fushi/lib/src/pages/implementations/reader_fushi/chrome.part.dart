@@ -3109,15 +3109,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 开书后装载同合集卷上下文；当前书的已解析结构 seed 进缓存（不重复解析）。
   Future<void> _loadVolumeContext(FushiDatabase db) async {
     final String? uid = _bookUid;
-    final EpubBook? book = _book;
-    if (uid == null || book == null) return;
+    final OpenedEpubBook? opened = _openedBook;
+    if (uid == null || opened == null) return;
     try {
       final ReaderVolumeContext? ctx = await loadReaderVolumeContext(
         db,
         bookUid: uid,
       );
       if (!mounted || ctx == null) return;
-      _volumeBooks.seed(ctx.current, book);
+      _volumeBooks.seed(ctx.current, opened);
       _volumeContext = ctx;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.loadVolumeContext', e, stack);
@@ -3128,8 +3128,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Future<List<TtuTocEntry>> _volumeTocOf(int volume) async {
     final ReaderVolume v = _volumeContext!.volumes[volume];
     if (!v.canPeek) return const <TtuTocEntry>[];
-    final EpubBook book = await _volumeBooks.bookFor(v);
-    return buildTtuTocForBook(book, autoLabel: (int n) => t.auto_chapter(n: n));
+    final OpenedEpubBook opened = await _volumeBooks.bookFor(v);
+    return buildTtuTocForBook(
+      opened.book,
+      autoLabel: (int n) => t.auto_chapter(n: n),
+    );
   }
 
   ReaderTocVolumeSwitch? _tocVolumeSwitch() {
@@ -3158,9 +3161,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
             fileForRef: _noVolumeImage,
           );
         }
-        final EpubBook book = await _volumeBooks.bookFor(v);
+        final OpenedEpubBook opened = await _volumeBooks.bookFor(v);
         return ReaderGalleryVolumeImages(
-          images: book.images,
+          images: await opened.images(),
           fileForRef: (EpubImageRef ref) => volumeImageFile(v, ref),
         );
       },

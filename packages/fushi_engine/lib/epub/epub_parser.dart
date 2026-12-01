@@ -342,17 +342,15 @@ class EpubParser {
     }
     final String opfDir = p.dirname(opfFile.path);
     final XmlDocument opfXml = XmlDocument.parse(_readText(opfFile));
+    // 整本书的 href 越界解析共用这一个根（根目录只 canonicalize 一次）。
+    final EpubExtractRoot root = EpubExtractRoot(extractDir);
 
-    final Map<String, _ManifestItem> manifest = _parseManifest(
-      opfXml,
-      opfDir,
-      extractDir,
-    );
+    final Map<String, _ManifestItem> manifest = _parseManifest(opfXml);
     final List<EpubChapter> chapters = _parseSpine(
       opfXml,
       manifest,
       opfDir,
-      extractDir,
+      root,
       includeImageSpineItems: includeImageSpineItems,
     );
     if (chapters.isEmpty) {
@@ -365,18 +363,8 @@ class EpubParser {
     final String? author = _parseMetadata(opfXml, 'creator');
     final String? language = _parseMetadata(opfXml, 'language');
     final String? isbn = _parseIsbn(opfXml);
-    final String? coverHref = _parseCoverHref(
-      opfXml,
-      manifest,
-      opfDir,
-      extractDir,
-    );
-    final List<EpubTocItem> toc = _parseToc(
-      opfXml,
-      manifest,
-      opfDir,
-      extractDir,
-    );
+    final String? coverHref = _parseCoverHref(opfXml, manifest, opfDir, root);
+    final List<EpubTocItem> toc = _parseToc(opfXml, manifest, opfDir, root);
     final String? renditionSpread = _parseRenditionSpread(opfXml);
     final String? pageProgressionDirection = _parsePageProgressionDirection(
       opfXml,
@@ -385,18 +373,14 @@ class EpubParser {
 
     final Map<String, EpubResource> resources = <String, EpubResource>{};
     for (final _ManifestItem item in manifest.values) {
-      // BUG-1218：键与 filePath 都保留真实大小写，见 [_resolveWithinExtract]。
+      // BUG-1218：键与 filePath 都保留真实大小写，见 [EpubExtractRoot.resolve]。
       // 大小写敏感平台上 filePath 折成小写就读不到；键折成小写则拦截器（BUG-1203）
       // 按真实 href 回查 OPF media-type 时查不中，静默退回扩展名兜底。
-      final String? absPath = _resolveWithinExtract(
-        opfDir,
-        item.href,
-        extractDir,
-      );
+      final String? absPath = root.resolve(item.href, from: opfDir)?.path;
       if (absPath == null) {
         continue;
       }
-      resources[_relHref(absPath, extractDir)] = EpubResource(
+      resources[_relHref(absPath, root)] = EpubResource(
         mediaType: item.mediaType,
         filePath: absPath,
       );
@@ -453,11 +437,7 @@ class EpubParser {
       }
       final String opfDir = p.dirname(opfFile.path);
       final XmlDocument opfXml = XmlDocument.parse(_readText(opfFile));
-      final Map<String, _ManifestItem> manifest = _parseManifest(
-        opfXml,
-        opfDir,
-        extractDir,
-      );
+      final Map<String, _ManifestItem> manifest = _parseManifest(opfXml);
 
       final EpubExtractRoot root = EpubExtractRoot(extractDir);
       final List<String> cssPaths = <String>[];
@@ -708,11 +688,7 @@ class EpubParser {
 
   // ── OPF manifest ───────────────────────────────────────────────────────────
 
-  static Map<String, _ManifestItem> _parseManifest(
-    XmlDocument opf,
-    String opfDir,
-    String extractDir,
-  ) {
+  static Map<String, _ManifestItem> _parseManifest(XmlDocument opf) {
     final Map<String, _ManifestItem> result = <String, _ManifestItem>{};
     for (final XmlElement item in _elements(opf, 'item')) {
       final String? id = item.getAttribute('id');
@@ -737,7 +713,7 @@ class EpubParser {
     XmlDocument opf,
     Map<String, _ManifestItem> manifest,
     String opfDir,
-    String extractDir, {
+    EpubExtractRoot root, {
     required bool includeImageSpineItems,
   }) {
     final List<EpubChapter> chapters = <EpubChapter>[];
@@ -771,12 +747,8 @@ class EpubParser {
       }
 
       // BUG-1218：真实路径必须保留大小写，否则 Android/Linux 上 existsSync 全 false
-      // → 整个 spine 被逐条静默跳过。见 [_resolveWithinExtract]。
-      final String? absPath = _resolveWithinExtract(
-        opfDir,
-        item.href,
-        extractDir,
-      );
+      // → 整个 spine 被逐条静默跳过。见 [EpubExtractRoot.resolve]。
+      final String? absPath = root.resolve(item.href, from: opfDir)?.path;
       if (absPath == null) {
         continue;
       }
@@ -818,7 +790,7 @@ class EpubParser {
       chapters.add(
         EpubChapter.lazy(
           id: item.id,
-          href: _relHref(absPath, extractDir),
+          href: _relHref(absPath, root),
           mediaType: item.mediaType,
           filePath: absPath,
           spineIndex: index,
@@ -902,16 +874,16 @@ class EpubParser {
     XmlDocument opf,
     Map<String, _ManifestItem> manifest,
     String opfDir,
-    String extractDir,
+    EpubExtractRoot root,
   ) {
     final Map<String, _ManifestItem> byPath = <String, _ManifestItem>{};
     for (final _ManifestItem item in manifest.values) {
-      final String? abs = _resolveWithinExtract(opfDir, item.href, extractDir);
+      final String? abs = root.resolve(item.href, from: opfDir)?.path;
       if (abs != null) byPath[_pathKey(abs)] = item;
     }
     final List<String> candidates = <String>[];
     void addHref(String href) {
-      final String? abs = _resolveWithinExtract(opfDir, href, extractDir);
+      final String? abs = root.resolve(href, from: opfDir)?.path;
       if (abs != null) candidates.add(abs);
     }
 
@@ -942,20 +914,15 @@ class EpubParser {
     final Set<String> tried = <String>{};
     for (final String candidate in candidates) {
       if (!tried.add(_pathKey(candidate))) continue;
-      final String? image = _coverImageFrom(
-        candidate,
-        byPath,
-        extractDir,
-        depth: 0,
-      );
-      if (image != null) return _relHref(image, extractDir);
+      final String? image = _coverImageFrom(candidate, byPath, root, depth: 0);
+      if (image != null) return _relHref(image, root);
     }
     // Fallback: first raster image resource
     for (final _ManifestItem item in manifest.values) {
       if (!_isRasterMediaType(item.mediaType)) continue;
-      final String? abs = _resolveWithinExtract(opfDir, item.href, extractDir);
+      final String? abs = root.resolve(item.href, from: opfDir)?.path;
       if (abs != null && File(abs).existsSync()) {
-        return _relHref(abs, extractDir);
+        return _relHref(abs, root);
       }
     }
     return null;
@@ -971,7 +938,7 @@ class EpubParser {
   static String? _coverImageFrom(
     String absPath,
     Map<String, _ManifestItem> byPath,
-    String extractDir, {
+    EpubExtractRoot root, {
     required int depth,
   }) {
     final File file = File(absPath);
@@ -1002,16 +969,14 @@ class EpubParser {
       }
       final String base = ref.split('#').first.split('?').first;
       if (base.isEmpty) continue;
-      final String? target = _resolveWithinExtract(
-        pageDir,
-        _decodeHrefPath(base),
-        extractDir,
-      );
+      final String? target = root
+          .resolve(_decodeHrefPath(base), from: pageDir)
+          ?.path;
       if (target == null) continue;
       final String? image = _coverImageFrom(
         target,
         byPath,
-        extractDir,
+        root,
         depth: depth + 1,
       );
       if (image != null) return image;
@@ -1031,17 +996,13 @@ class EpubParser {
     XmlDocument opf,
     Map<String, _ManifestItem> manifest,
     String opfDir,
-    String extractDir,
+    EpubExtractRoot root,
   ) {
     // EPUB 3: nav document
     for (final _ManifestItem item in manifest.values) {
       if (item.properties != null && item.properties!.contains('nav')) {
         // BUG-1218：大小写保留，否则大小写敏感平台上找不到 nav 文档 → TOC 空。
-        final String? navPath = _resolveWithinExtract(
-          opfDir,
-          item.href,
-          extractDir,
-        );
+        final String? navPath = root.resolve(item.href, from: opfDir)?.path;
         if (navPath == null) {
           continue;
         }
@@ -1050,7 +1011,7 @@ class EpubParser {
           final List<EpubTocItem> toc = _parseNavDoc(
             _readText(navFile),
             p.dirname(navFile.path),
-            extractDir,
+            root,
           );
           if (toc.isNotEmpty) {
             return toc;
@@ -1064,21 +1025,13 @@ class EpubParser {
       if (tocId != null && manifest.containsKey(tocId)) {
         final _ManifestItem ncxItem = manifest[tocId]!;
         // BUG-1218：同上，NCX 路径保留大小写。
-        final String? ncxPath = _resolveWithinExtract(
-          opfDir,
-          ncxItem.href,
-          extractDir,
-        );
+        final String? ncxPath = root.resolve(ncxItem.href, from: opfDir)?.path;
         if (ncxPath == null) {
           return <EpubTocItem>[];
         }
         final File ncxFile = File(ncxPath);
         if (ncxFile.existsSync()) {
-          return _parseNcx(
-            _readText(ncxFile),
-            p.dirname(ncxFile.path),
-            extractDir,
-          );
+          return _parseNcx(_readText(ncxFile), p.dirname(ncxFile.path), root);
         }
       }
     }
@@ -1089,7 +1042,7 @@ class EpubParser {
   static List<EpubTocItem> _parseNavDoc(
     String navHtml,
     String navDir,
-    String extractDir,
+    EpubExtractRoot root,
   ) {
     try {
       final XmlDocument doc = XmlDocument.parse(navHtml);
@@ -1098,7 +1051,7 @@ class EpubParser {
         if (epubType == 'toc') {
           final XmlElement? ol = _childElement(nav, 'ol');
           if (ol != null) {
-            return _parseNavOl(ol, navDir, extractDir);
+            return _parseNavOl(ol, navDir, root);
           }
         }
       }
@@ -1112,7 +1065,7 @@ class EpubParser {
   static List<EpubTocItem> _parseNavOl(
     XmlElement ol,
     String navDir,
-    String extractDir,
+    EpubExtractRoot root,
   ) {
     final List<EpubTocItem> items = <EpubTocItem>[];
     for (final XmlElement li in ol.childElements) {
@@ -1133,12 +1086,12 @@ class EpubParser {
           }
           final String? rawHref = child.getAttribute('href');
           if (rawHref != null) {
-            href = _resolveTocHref(rawHref, navDir, extractDir);
+            href = _resolveTocHref(rawHref, navDir, root);
           }
         } else if (child.name.local == 'span') {
           label ??= child.innerText.trim();
         } else if (child.name.local == 'ol') {
-          children = _parseNavOl(child, navDir, extractDir);
+          children = _parseNavOl(child, navDir, root);
         }
       }
 
@@ -1171,7 +1124,7 @@ class EpubParser {
   static List<EpubTocItem> _parseNcx(
     String ncxContent,
     String ncxDir,
-    String extractDir,
+    EpubExtractRoot root,
   ) {
     try {
       final XmlDocument doc = XmlDocument.parse(ncxContent);
@@ -1179,7 +1132,7 @@ class EpubParser {
       if (navMaps.isEmpty) {
         return <EpubTocItem>[];
       }
-      return _parseNavPoints(navMaps.first, ncxDir, extractDir);
+      return _parseNavPoints(navMaps.first, ncxDir, root);
     } catch (e, stack) {
       engineLog.log('EpubParser.parseNcx', e, stack);
       return <EpubTocItem>[];
@@ -1189,7 +1142,7 @@ class EpubParser {
   static List<EpubTocItem> _parseNavPoints(
     XmlElement parent,
     String ncxDir,
-    String extractDir,
+    EpubExtractRoot root,
   ) {
     final List<EpubTocItem> items = <EpubTocItem>[];
     for (final XmlElement navPoint in parent.childElements) {
@@ -1208,7 +1161,7 @@ class EpubParser {
         } else if (child.name.local == 'content') {
           final String? src = child.getAttribute('src');
           if (src != null) {
-            href = _resolveTocHref(src, ncxDir, extractDir);
+            href = _resolveTocHref(src, ncxDir, root);
           }
         }
       }
@@ -1216,7 +1169,7 @@ class EpubParser {
       final List<EpubTocItem> children = _parseNavPoints(
         navPoint,
         ncxDir,
-        extractDir,
+        root,
       );
 
       if (label.isNotEmpty) {
@@ -1232,32 +1185,21 @@ class EpubParser {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  /// BUG-1218：把 [opfDir] 下的一个 manifest/TOC href 解析成磁盘绝对路径，越出
-  /// [extractDir] 时返回 null。越界判据与大小写规则只在 [EpubExtractRoot] 写一次
-  /// （校验用 canonicalize、真实路径用保留大小写的 normalize）——此前这里拿
-  /// canonicalize 的结果当真实路径，`OEBPS/Dick_x.htm` 被记成 `oebps/dick_x.htm`，
-  /// Android / Linux 上 spine 章节被逐条静默跳过。
-  static String? _resolveWithinExtract(
-    String opfDir,
-    String href,
-    String extractDir,
-  ) => EpubExtractRoot(extractDir).resolve(href, from: opfDir)?.path;
-
-  /// [_resolveWithinExtract] 的结果转成 extractDir 相对、正斜杠、[normalizeHref]
+  /// [EpubExtractRoot.resolve] 的结果转成解压根相对、正斜杠、[normalizeHref]
   /// 归一化的 href（**大小写保留**）。
   ///
   /// 这个形式同时是 [EpubBook.resources] 的键，阅读器拦截器（BUG-1203）按同构造
   /// 的相对路径回查 OPF 声明的 media-type，两侧必须一致。
-  static String _relHref(String absPath, String extractDir) {
+  static String _relHref(String absPath, EpubExtractRoot root) {
     return normalizeHref(
-      p.relative(absPath, from: p.normalize(extractDir)).replaceAll('\\', '/'),
+      p.relative(absPath, from: root.directory).replaceAll('\\', '/'),
     );
   }
 
   static String? _resolveTocHref(
     String rawHref,
     String baseDir,
-    String extractDir,
+    EpubExtractRoot root,
   ) {
     final String cleaned = rawHref
         .trim()
@@ -1280,7 +1222,7 @@ class EpubParser {
     // the decoded chapter key. Decode the path part here too (HBK-AUDIT-010).
     final String absPath = p.join(baseDir, _decodeHrefPath(base));
     final String relPath = p
-        .relative(absPath, from: extractDir)
+        .relative(absPath, from: root.directory)
         .replaceAll('\\', '/');
     final String normalized = normalizeHref(relPath);
     return fragment.isEmpty ? normalized : '$normalized$fragment';

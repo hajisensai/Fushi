@@ -1827,8 +1827,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 不在多卷合集里。消费点：章节列表卷 chip、画廊卷 chip、[_switchToVolume]。
   ReaderVolumeContext? _volumeContext;
 
-  /// 兄弟卷 EPUB 结构缓存（isolate 解析、按卷一次）；当前书开书后 seed 进去。
-  final ReaderVolumeBookCache _volumeBooks = ReaderVolumeBookCache();
+  /// 兄弟卷打开结果缓存（[OpenedEpubBook.open]、按卷一次）；当前书开书后 seed 进去。
+  late final ReaderVolumeBookCache _volumeBooks = ReaderVolumeBookCache(
+    appModelNoUpdate.database,
+  );
 
   /// 库内 part 文件（extension）改状态的入口：扩展不被视作 State 子类实例成员，
   /// 直接调 @protected 的 setState 会报 invalid_use_of_protected_member。由本 State
